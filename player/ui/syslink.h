@@ -53,7 +53,7 @@ public:
     virtual bool charging() const = 0;
     virtual bool powered() const { return false; }
     virtual bool battery_ok() const = 0;
-    virtual bool update_check() = 0;
+    virtual bool update_check(const std::string& path = "") = 0;
     virtual bool update_checking() const = 0;
     virtual bool update_busy() const { return update_checking(); }
     virtual bool update_run() = 0;
@@ -155,7 +155,7 @@ public:
     bool charging() const override { return s_.charging(); }
     bool powered() const override { return s_.powered(); }
     bool battery_ok() const override { return s_.battery_ok(); }
-    bool update_check() override { return s_.update_check(); }
+    bool update_check(const std::string& path) override { return s_.update_check(path); }
     bool update_checking() const override { return s_.update_checking(); }
     bool update_busy() const override { return s_.update_busy(); }
     bool update_run() override { return s_.update_run(); }

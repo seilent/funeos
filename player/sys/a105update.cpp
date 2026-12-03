@@ -22,6 +22,10 @@ namespace fd {
 namespace {
 
 constexpr size_t kChunk = 1u << 20;
+constexpr off_t kExtSuper = 1024;
+constexpr uint16_t kExtValid = 1, kExtError = 2;
+constexpr int64_t kRemoveMs = 30000;
+constexpr char kPlslotBin[] = "/usr/bin/funeos-plslot";
 
 bool size_of(const std::string& path, uint64_t& out)
 {
@@ -133,7 +137,8 @@ bool charger_boot(const std::string& cmdline)
     return c.find(" androidboot.mode=charger ") != std::string::npos;
 }
 
-std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file)
+std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
+                    const std::function<std::string()>& before)
 {
     AbConfig cfg;
     if (!ab_config(env.ab_conf, env.cmdline, cfg))
@@ -153,7 +158,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file)
     std::string name = base_of(file);
     if (name.empty() || name.size() >= kRecFile)
         return "bad file name";
-    int fd = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
+    int fd = ::open(file.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     struct stat st;
     if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
         if (fd >= 0)
@@ -206,6 +211,11 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file)
     r.seq = h.seq;
     r.floor = env.own_seq;
     r.file = name;
+    if (before) {
+        std::string w = before();
+        if (!w.empty())
+            return w;
+    }
     uint8_t s[kMiscSector];
     bcb_compose(s, BcbCommand::Recovery, "", &r);
     e = sector_write(env.misc, s, env.io);
@@ -590,10 +600,12 @@ enum class Copy { Ok, Unread, Unwritten };
 Copy copy_file(const std::string& from, const std::string& to, sig::Sha256* h, uint64_t& total,
                const std::function<void()>& feed)
 {
-    int in = ::open(from.c_str(), O_RDONLY | O_CLOEXEC);
+    int in = ::open(from.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (in < 0)
         return Copy::Unread;
-    int out = ::open(to.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    int out = ::unlink(to.c_str()) == 0 || errno == ENOENT
+                  ? ::open(to.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600)
+                  : -1;
     if (out < 0) {
         close(in);
         return Copy::Unwritten;
@@ -672,7 +684,7 @@ bool Engine::source(std::string& why)
         why = "nofile";
         return false;
     }
-    int fd = ::open(copy_.c_str(), O_RDONLY | O_CLOEXEC);
+    int fd = ::open(copy_.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     uint8_t sha[32];
     UptError e = fd >= 0 ? upt_scan(fd, r_.file_size, head_, sha, nullptr, h_.feed) : UptError::Io;
     if (fd >= 0)
@@ -729,7 +741,7 @@ bool Engine::write_image(size_t i)
     if (!touch(mark))
         log("funeos.writing not written");
     for (int attempt = 0; attempt < 2; attempt++) {
-        int in = ::open(copy_.c_str(), O_RDONLY | O_CLOEXEC);
+        int in = ::open(copy_.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
         int out = in >= 0 ? env_.io.open(dev.c_str(), O_WRONLY | O_CLOEXEC) : -1;
         bool ok = in >= 0 && out >= 0;
         for (uint64_t at = 0; ok && at < e.size;) {
@@ -764,7 +776,7 @@ bool Engine::write_system()
     if (!touch(mark))
         log("funeos.writing not written");
     for (int attempt = 0; attempt < 2; attempt++) {
-        int in = ::open(copy_.c_str(), O_RDONLY | O_CLOEXEC);
+        int in = ::open(copy_.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
         int out = in >= 0 ? env_.io.open(dev.c_str(), O_WRONLY | O_CLOEXEC) : -1;
         auto put_at = [&](const uint8_t* p, size_t n, uint64_t at) {
             feed();
@@ -1000,7 +1012,7 @@ UpdCard card_file(const UpdEnv& env, const UpdRecord& r, const std::string& f, c
         return access(f.c_str(), F_OK) == 0 ? UpdCard::Unreadable : UpdCard::NoFile;
     if (n != r.file_size || r.floor > UINT32_MAX)
         return UpdCard::Other;
-    int fd = ::open(f.c_str(), O_RDONLY | O_CLOEXEC);
+    int fd = ::open(f.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0)
         return UpdCard::Unreadable;
     std::vector<uint8_t> buf(kChunk);
@@ -1292,6 +1304,89 @@ bool upd_mount_data(const UpdEnv& env, const std::string& at, const std::functio
         return true;
     umount(at.c_str());
     return false;
+}
+
+UpdData upd_mount_data_rw(const UpdEnv& env, const std::string& at, const std::function<void()>& feed)
+{
+    if (!upd_mount_data(env, at, feed))
+        return UpdData::NotMounted;
+    std::string dev = emmc_part("funeos", env.sys_block, env.dev_dir);
+    uint8_t sb[64];
+    int fd = ::open(dev.c_str(), O_RDONLY | O_CLOEXEC);
+    bool read =
+        fd >= 0 && pread(fd, sb, sizeof sb, kExtSuper) == (ssize_t)sizeof sb && sb[56] == 0x53 && sb[57] == 0xef;
+    if (fd >= 0)
+        close(fd);
+    uint16_t state = read ? (uint16_t)(sb[58] | sb[59] << 8) : 0;
+    UpdData r = !read                                         ? UpdData::NotMounted
+                : (state & kExtError) || !(state & kExtValid) ? UpdData::Check
+                                                              : UpdData::Ok;
+    if (r == UpdData::Ok && env.mount(dev.c_str(), at.c_str(), "ext4",
+                                      MS_REMOUNT | MS_NODEV | MS_NOSUID | MS_NOEXEC | MS_NOATIME, nullptr) != 0)
+        r = UpdData::NotMounted;
+    if (r != UpdData::Ok)
+        umount(at.c_str());
+    return r;
+}
+
+bool upd_data_slot(const UpdEnv& env, const std::string& at, const std::function<void()>& feed)
+{
+    if (!upd_mount_data(env, at, feed))
+        return false;
+    struct stat st;
+    bool slot = false;
+    for (const char* n : {"player", "player.new", "player.gone"})
+        slot = slot || lstat((at + "/funeos/" + n).c_str(), &st) == 0;
+    umount(at.c_str());
+    return slot;
+}
+
+UpdData upd_builtin(const UpdEnv& env, const std::string& at, const UpdHooks& h, std::string& line)
+{
+    std::string mark = env.run_dir + "/funeos.writing";
+    line.clear();
+    if (!touch(mark)) {
+        line = "funeos.writing not written";
+        return UpdData::Failed;
+    }
+    umount(at.c_str());
+    UpdData r = upd_mount_data_rw(env, at, h.feed);
+    if (r != UpdData::Ok) {
+        unlink(mark.c_str());
+        return r;
+    }
+    auto add = [&line](const char* w) { line += (line.empty() ? "" : ", ") + std::string(w); };
+    auto synced = [&at] {
+        int d = ::open(at.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        bool ok = d >= 0 && syncfs(d) == 0;
+        if (d >= 0)
+            close(d);
+        return ok;
+    };
+    std::string out;
+    bool cut = false;
+    int sig = 0;
+    int rc = h.run ? h.run({kPlslotBin, "--data", at + "/funeos", "remove", "rescue"}, kRemoveMs, out, cut, sig) : -1;
+    line = trim(out);
+    if (rc != 0) {
+        r = UpdData::Failed;
+        if (line.empty())
+            line = !h.run   ? "no runner for funeos-plslot"
+                   : cut    ? "funeos-plslot cut at 30 s"
+                   : sig    ? "funeos-plslot stopped"
+                   : rc < 0 ? "funeos-plslot did not run"
+                            : "funeos-plslot exit " + std::to_string(rc);
+    }
+    if (!synced()) {
+        r = UpdData::Failed;
+        add("data not synced");
+    }
+    if (umount(at.c_str()) != 0 && !(synced() && umount(at.c_str()) == 0)) {
+        add("data not unmounted");
+        return UpdData::Failed;
+    }
+    unlink(mark.c_str());
+    return r;
 }
 
 bool upd_mount_card(const UpdEnv& env, const std::string& at, const std::function<void()>& feed,

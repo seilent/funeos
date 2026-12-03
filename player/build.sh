@@ -1083,7 +1083,8 @@ compile() {
         "$ob"/gfx_{canvas,present,drm,glclient,gpudev,slottable}.cpp.o "$ob"/{svc_spawn,lib_util,core_log}.cpp.o \
         -lpthread
     [[ $board == a105 ]] && pool binary "$dir/funeos-abrefill" "$cxx" "$@" "$ob/tools_abrefill.cpp.o" "$ob"/sys_{abdata,partro}.cpp.o \
-        "$ob"/lib_util.cpp.o "$ob"/sys_{a105update,a105upt}.cpp.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
+        "$ob"/{lib_util,bt_spawn}.cpp.o "$ob"/sys_{a105update,a105upt}.cpp.o "${sobj0[@]}" "${mobj0[@]}" \
+        -Wl,--gc-sections -lpthread
     [[ $board == a105 ]] && pool binary "$dir/funeos-kernbench" "$cxx" "$@" "$ob/tools_kernbench.cpp.o" \
         "$ob"/gfx_{canvas,compose,kernels,mip,warp,xform}.cpp.o "$ob/core_curves.cpp.o"
     [[ $board == a105 ]] && pool binary "$dir/funeos-gcprobe" "$cxx" "$@" "$ob/tools_gcprobe.cpp.o"

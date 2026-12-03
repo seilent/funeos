@@ -14,12 +14,36 @@ void crash_toast(RecoveryPage& page, int64_t now)
     page.toast("funeos crashed 3 times in a row", "pick boot android, or use a computer", now);
 }
 
+void package_toast(RecoveryPage& page, int64_t now)
+{
+    page.toast("player update not started", "pick built in player", now);
+}
+
+RecoveryRun::~RecoveryRun()
+{
+    if (worker_.joinable())
+        worker_.join();
+}
+
 void RecoveryRun::act(RecoveryPage::Act a, int64_t now)
 {
-    if (done_)
+    if (done_ || worker_.joinable())
         return;
     if (a == RecoveryPage::Act::PowerOff) {
         done_ = "funeos.poweroff";
+        return;
+    }
+    if (a == RecoveryPage::Act::BuiltIn && io_.builtin) {
+        menu_line_ = page_.line();
+        menu_rows_ = page_.rows();
+        page_.working("working");
+        finished_ = false;
+        worker_ = std::thread([this] {
+            result_ = io_.builtin(line_);
+            finished_ = true;
+            if (io_.wake)
+                io_.wake();
+        });
         return;
     }
     BootTarget t;
@@ -42,6 +66,29 @@ void RecoveryRun::act(RecoveryPage::Act a, int64_t now)
     } else {
         page_.toast(std::string(boot_target_name(t)) + " failed", why, now);
     }
+}
+
+void RecoveryRun::tick(int64_t now)
+{
+    if (!worker_.joinable() || !finished_.load())
+        return;
+    worker_.join();
+    std::vector<RecoveryPage::Row> rows;
+    int at = 0;
+    for (const RecoveryPage::Row& r : menu_rows_) {
+        if (result_ == UpdData::Ok && r.act == RecoveryPage::Act::BuiltIn)
+            continue;
+        if (r.act == RecoveryPage::Act::Funeos)
+            at = (int)rows.size();
+        rows.push_back(r);
+    }
+    page_.menu(menu_line_, rows, at);
+    if (result_ == UpdData::Ok)
+        page_.toast("built in player in use", "boot funeos to use it", now);
+    else if (result_ == UpdData::Check)
+        page_.toast("data not mounted", "boot funeos to check the storage", now);
+    else
+        page_.toast("built in player not set", result_ == UpdData::NotMounted ? "data not mounted" : line_, now);
 }
 
 bool RecoveryRun::finish(int64_t now, bool lost)

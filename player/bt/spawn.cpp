@@ -1,11 +1,16 @@
 #include "spawn.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <csignal>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
 #if defined(__SANITIZE_THREAD__)
 #include <dlfcn.h>
 #endif
 #include <fcntl.h>
+#include <poll.h>
 #include <sched.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -175,6 +180,72 @@ int spawn_wait(const std::vector<std::string>& argv, std::string* out)
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
     }
     return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+int spawn_for(const std::vector<std::string>& argv, int64_t bound_ms, const std::atomic<bool>* cancel, std::string& out,
+              bool& cut, int* sig)
+{
+    auto mono_ms = [] {
+        timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+    };
+    int p[2];
+    cut = false;
+    if (sig)
+        *sig = 0;
+    if (pipe2(p, O_CLOEXEC) != 0)
+        return -1;
+    pid_t pid = spawn(argv, p[1]);
+    close(p[1]);
+    if (pid < 0) {
+        fprintf(stderr, "funeos: %s %s not started: %s\n", argv[0].c_str(), argv[1].c_str(), strerror(errno));
+        close(p[0]);
+        return -1;
+    }
+    int64_t end = mono_ms() + bound_ms;
+    for (;;) {
+        int64_t left = end - mono_ms();
+        if (left <= 0 || (cancel && cancel->load())) {
+            cut = true;
+            break;
+        }
+        pollfd f{p[0], POLLIN, 0};
+        int r = poll(&f, 1, (int)std::min<int64_t>(left, 100));
+        if (r < 0 && errno != EINTR)
+            break;
+        if (r <= 0)
+            continue;
+        char buf[512];
+        ssize_t n = read(p[0], buf, sizeof buf);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        out.append(buf, (size_t)n);
+    }
+    close(p[0]);
+    int st = 0;
+    while (!cut) {
+        pid_t w = waitpid(pid, &st, WNOHANG);
+        if (w < 0 && errno == EINTR)
+            continue;
+        if (w != 0)
+            break;
+        if (mono_ms() >= end || (cancel && cancel->load()))
+            cut = true;
+        else
+            usleep(10000);
+    }
+    if (cut) {
+        ::kill(-pid, SIGKILL);
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+        }
+    }
+    out.erase(out.find_last_of('\n') + 1);
+    if (sig && !cut && WIFSIGNALED(st))
+        *sig = WTERMSIG(st);
+    return cut || !WIFEXITED(st) ? -1 : WEXITSTATUS(st);
 }
 
 }

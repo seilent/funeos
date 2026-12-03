@@ -4,6 +4,7 @@
 #include <functional>
 #include <string>
 #include <sys/mount.h>
+#include <vector>
 
 #include "abdata.h"
 
@@ -36,6 +37,7 @@ enum class UpdExit : uint8_t { Done, NoRecord, NoAndroid, Failed };
 enum class UpdCrash : uint8_t { Done, Refused, NoTries, Failed };
 enum class UpdOff : uint8_t { PowerOff, Fastboot };
 enum class UpdCard : uint8_t { Ready, NoCard, NoFile, Other, NotSigned, Unreadable };
+enum class UpdData : uint8_t { Ok, NotMounted, Check, Failed };
 
 struct UpdShow {
     std::string status;
@@ -82,6 +84,7 @@ struct UpdHooks {
     std::function<bool(uint8_t src, std::string& root)> mount;
     std::function<void(uint8_t src)> umount;
     std::function<bool(const char* stage)> stop;
+    std::function<int(const std::vector<std::string>& argv, int64_t ms, std::string& out, bool& cut, int& sig)> run;
 };
 
 UpdEnv upd_env();
@@ -91,7 +94,8 @@ bool part_sha(const std::string& dev, uint64_t n, uint8_t* sha, const std::funct
               const MiscIo& io = {}, const std::atomic<bool>* cancel = nullptr);
 bool rec_stale(const UpdRecord& r, const uint8_t* boot_sha);
 bool charger_boot(const std::string& cmdline);
-std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file);
+std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
+                    const std::function<std::string()>& before = {});
 Early upd_early(const UpdEnv& env, std::string& word, std::string& why);
 const char* rec_entry(const uint8_t* sector);
 UpdEnd upd_run(const UpdEnv& env, const UpdHooks& h, std::string* why = nullptr);
@@ -109,6 +113,9 @@ const char* upd_card_word(UpdCard c);
 std::string upd_card_seen(const UpdEnv& env, const UpdRecord& r, const std::string& at);
 UpdCard upd_card_check(const UpdEnv& env, const UpdRecord& r, const std::string& at, const std::function<bool()>& go);
 bool upd_mount_data(const UpdEnv& env, const std::string& at, const std::function<void()>& feed, bool noload = false);
+UpdData upd_mount_data_rw(const UpdEnv& env, const std::string& at, const std::function<void()>& feed);
+bool upd_data_slot(const UpdEnv& env, const std::string& at, const std::function<void()>& feed);
+UpdData upd_builtin(const UpdEnv& env, const std::string& at, const UpdHooks& h, std::string& line);
 bool upd_mount_card(const UpdEnv& env, const std::string& at, const std::function<void()>& feed,
                     const std::function<void(int)>& sleep_ms);
 AbError upd_setup_gpt(const UpdEnv& env, const std::string& name, const std::string& at, int out,

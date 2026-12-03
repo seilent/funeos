@@ -19,7 +19,9 @@ namespace fd {
 namespace {
 
 constexpr char kMagic[8] = {'F', 'N', 'A', '1', '0', '5', 'U', '1'};
+constexpr char kBlockMagic[8] = {'F', 'N', 'A', '1', '0', '5', 'C', '1'};
 constexpr size_t kEntriesAt = 24, kReleaseAt = kEntriesAt + kUptEntries * kUptEntrySize, kCrcAt = kUptHead - 4;
+constexpr size_t kBlockAt = kReleaseAt + kUptRelease, kTextAt = kBlockAt + 12, kTextMax = kCrcAt - kTextAt;
 constexpr size_t kChunk = 1u << 20;
 
 uint32_t le32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -98,9 +100,15 @@ UptError upt_head(const uint8_t* raw, uint64_t file_size, UptHead& out)
     out.seq = le64(raw + 16);
     if (!padded(raw + kReleaseAt, kUptRelease, out.release) || out.release.empty())
         return UptError::Layout;
-    for (size_t i = kReleaseAt + kUptRelease; i < kCrcAt; i++)
-        if (raw[i])
+    auto set = [](uint8_t b) { return b != 0; };
+    if (std::any_of(raw + kBlockAt, raw + kCrcAt, set)) {
+        uint32_t n = le32(raw + kBlockAt + 8);
+        if (memcmp(raw + kBlockAt, kBlockMagic, sizeof(kBlockMagic)) != 0 || n == 0 || n > kTextMax ||
+            std::any_of(raw + kTextAt + n, raw + kCrcAt, set) ||
+            !sig::changes_problem((const char*)raw + kTextAt, n, "").empty())
             return UptError::Layout;
+        out.changes.assign((const char*)raw + kTextAt, n);
+    }
     if (file_size > kUptTotalMax)
         return UptError::Size;
     uint64_t end = kUptHead;
@@ -165,7 +173,7 @@ UptError upt_sig(const std::string& sig_path, const uint8_t* sha, uint64_t size,
                  UptSig& out)
 {
     out = UptSig{};
-    int sfd = ::open(sig_path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    int sfd = ::open(sig_path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
     if (sfd < 0)
         return UptError::Ok;
     struct stat st;
@@ -251,7 +259,7 @@ SlotMatch slot_same(const UptHead& h, const UpdEnv& env, const std::atomic<bool>
 UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel, UptStamp* stamp, UptInfo* info,
                         uint32_t floor, const UpdEnv* env)
 {
-    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0)
         return UptCheck::Missing;
     struct stat st;
@@ -286,6 +294,7 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
     info->sign = s.sign;
     info->version = s.version;
     info->why = e == UptError::Ok ? s.why : upt_error_name(e);
+    info->changes = head.changes;
     return UptCheck::Ok;
 }
 
@@ -318,11 +327,13 @@ uint64_t file_size(const std::string& p)
 
 bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& io)
 {
-    int in = ::open(from.c_str(), O_RDONLY | O_CLOEXEC);
+    int in = ::open(from.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (in < 0)
         return false;
     std::string part = to + ".part";
-    int out = ::open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, board::kDataMode);
+    int out = ::unlink(part.c_str()) == 0 || errno == ENOENT
+                  ? ::open(part.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, board::kDataMode)
+                  : -1;
     bool ok = out >= 0;
     std::vector<uint8_t> buf(kChunk);
     while (ok) {
@@ -427,6 +438,8 @@ std::string upt_arm_text(const std::string& why)
     if (why.rfind("container: ", 0) == 0 || why.rfind("statement seq ", 0) == 0 ||
         why.find(" above its partition") != std::string::npos)
         return f + " does not check";
+    if (why == "the player update was not removed")
+        return why;
     return "the update record was not written";
 }
 

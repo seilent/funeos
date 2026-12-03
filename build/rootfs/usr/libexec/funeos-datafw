@@ -12,7 +12,6 @@ lk=$r/tmp/funeos-datafw.lock
 tab=$r/etc/funeos/datatable
 mk=$r/usr/libexec/funeos-logmask.sed
 tw=$r/tmp/funeos-datafw.$$.w
-ps=$r/sys/class/power_supply
 board=
 read -r board 2> /dev/null < "$r/etc/funeos/board"
 locked=0
@@ -341,13 +340,17 @@ built() {
 }
 
 cmd_battery() {
-    local f c= a= u=
+    local f bp ap up c= a= u=
     [ $# = 0 ] || usage
     f=$(awk '$1 == "battery" {print $2; exit}' "$tab" 2> /dev/null)
     case $f in '' | *[!0-9]*) say "no battery floor in $tab"; return 1 ;; esac
-    read -r c 2> /dev/null < "$ps/battery/capacity"
-    read -r a 2> /dev/null < "$ps/ac/online"
-    read -r u 2> /dev/null < "$ps/usb/online"
+    read -r bp ap up << EOF
+$(awk '$1 == "supply" && NF == 4 {print $2, $3, $4; exit}' "$tab" 2> /dev/null)
+EOF
+    [ -n "$up" ] || { say "no supply line in $tab"; return 1; }
+    read -r c 2> /dev/null < "$r$bp/capacity"
+    [ "$ap" = - ] || read -r a 2> /dev/null < "$r$ap"
+    [ "$up" = - ] || read -r u 2> /dev/null < "$r$up"
     if [ "$a" = 1 ] || [ "$u" = 1 ]; then
         say "battery ok, external power"
         return 0

@@ -46,6 +46,7 @@ hook_kernel() {
             add 755 "$o/a64/funeos" usr/bin/funeos player
             add 755 "$o/a64/funeos-abrefill" usr/bin/funeos-abrefill player
             add 755 "$o/a64/funeos-fbmsg" usr/bin/funeos-fbmsg player
+            add 755 "$o/a64/funeos-plslot" usr/bin/funeos-plslot player
             add 755 "$adbd/a64/adbd" usr/bin/adbd adbd
             add 755 "$repo/build/stage/rootfs/sbin/usb_adb_enable.sh" sbin/usb_adb_enable.sh stage
             add 755 "$repo/build/stage/rootfs/etc/init.d/S05adb" etc/init.d/S05adb stage
@@ -89,6 +90,7 @@ ksz, rsz, page = struct.unpack_from("<I", d, 8)[0], struct.unpack_from("<I", d, 
 at = page + -(-ksz // page) * page
 old_end = at + -(-rsz // page) * page
 new_end = at + -(-len(r) // page) * page
+print(f"fw-a105: slot b ramdisk {len(r)} bytes, room {old_end - at} bytes", flush=True)
 assert new_end <= old_end, f"ramdisk {len(r)} bytes, the slot b image holds {old_end - at}"
 struct.pack_into("<I", d, 16, len(r))
 d[at:old_end] = r + bytes(old_end - at - len(r))
@@ -390,17 +392,19 @@ hook_pack() {
             echo "fw-a105: ${upt##*/} accepted by the host funeos-fwsig built with the device flags"
             ;;
         upt)
-            local p seq ver sha md5 note tc
+            local p seq ver sha md5 note tc c
             for p in system boot dtbo dtbo-004 vbmeta; do
                 [[ -f $out/$p.img ]] || die "no $out/$p.img, run build/a105/fw.sh pack"
             done
             hook_pack keys
             hook_pack test
+            c=$(awk '$1 == "./etc/funeos/changes" && $2 == "f" {print $5}' "$dir/a105.files")
+            [[ -n $c && -f $c ]] || die "a105.files: no etc/funeos/changes"
             seq=$(cat "$o/seq")
-            python3 - "$upt.tmp" "$seq" "$release" "$out/system.img" "$out/dtbo.img" "$out/dtbo-004.img" "$out/vbmeta.img" \
-                "$out/boot.img" <<'EOF' || die "container not written"
+            python3 - "$upt.tmp" "$seq" "$release" "$c" "$out/system.img" "$out/dtbo.img" "$out/dtbo-004.img" \
+                "$out/vbmeta.img" "$out/boot.img" <<'EOF' || die "container not written"
 import hashlib, struct, sys, zlib
-dst, seq, release, *imgs = sys.argv[1:]
+dst, seq, release, changes, *imgs = sys.argv[1:]
 names = ["system", "dtbo", "dtbo-004", "vbmeta", "boot"]
 head = bytearray(4096)
 head[0:8] = b"FNA105U1"
@@ -409,6 +413,12 @@ r = release.encode()
 assert 0 < len(r) <= 64, f"release {release}"
 at = 24 + 64 * len(names)
 head[at:at + len(r)] = r
+c = open(changes, "rb").read()
+assert len(c) <= 3672, f"{changes} {len(c)} bytes, the change block holds 3672"
+if c:
+    head[408:416] = b"FNA105C1"
+    struct.pack_into("<I", head, 416, len(c))
+    head[420:420 + len(c)] = c
 at, body = 4096, []
 for i, (n, p) in enumerate(zip(names, imgs)):
     d = open(p, "rb").read()
@@ -447,11 +457,14 @@ EOF
             echo "fw-a105: $upt $(stat -c %s "$upt") bytes, seq $seq, sha256 $sha$note"
             ;;
         check)
-            local tc
+            local tc c
             tc=$(trust_class "$o") || exit 1
-            python3 - "$upt" "$out/build.txt" "$(cat "$o/seq")" "$release" "$out" "$tc" <<'EOF' || die "${upt##*/} check failed"
+            c=$(awk '$1 == "./etc/funeos/changes" && $2 == "f" {print $5}' "$dir/a105.files")
+            [[ -n $c && -f $c ]] || die "a105.files: no etc/funeos/changes"
+            python3 - "$upt" "$out/build.txt" "$(cat "$o/seq")" "$release" "$out" "$tc" \
+                "$c" <<'EOF' || die "${upt##*/} check failed"
 import hashlib, os, struct, sys, zlib
-upt, build, seq, release, out, cls = sys.argv[1:7]
+upt, build, seq, release, out, cls, changes = sys.argv[1:8]
 seq = int(seq)
 name = os.path.basename(upt)
 d = open(upt, "rb").read()
@@ -462,7 +475,14 @@ assert ver == 2 and count == 5, f"version {ver}, entry count {count}"
 assert struct.unpack_from("<I", h, 4092)[0] == zlib.crc32(h[:4092]), "header crc"
 assert s == seq, f"seq {s}, the build has {seq}"
 assert h[344:408].rstrip(b"\0").decode() == release, f"release {h[344:408]}"
-assert not h[408:4092].strip(b"\0"), "reserved header bytes set"
+text = b""
+if h[408:4092].strip(b"\0"):
+    n = struct.unpack_from("<I", h, 416)[0]
+    assert h[408:416] == b"FNA105C1", f"change block magic {h[408:416]}"
+    assert 1 <= n <= 3672, f"change block length {n}, want 1 to 3672"
+    assert not h[420 + n:4092].strip(b"\0"), "change block bytes after the text"
+    text = h[420:420 + n]
+assert text == open(changes, "rb").read(), f"change block text is not {changes}"
 at = 4096
 for i, n in enumerate(["system", "dtbo", "dtbo-004", "vbmeta", "boot"]):
     e, off, size, sha = struct.unpack_from("<16sQQ32s", h, 24 + 64 * i)

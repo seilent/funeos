@@ -62,7 +62,7 @@ enum class UpdateNote { Missing, Bad, Battery, Other, Result };
 
 struct SysEvent {
     enum Type { Toast, LowBattery, UsbDialog, UsbDialogClose, ConfirmClose, UpdateReady, UpdateFailed, FwReady,
-                FwChecked, VendorFailed, PlFinished, PlEnded } type;
+                FwChecked, VendorFailed, PlFinished, PlEnded, UpdateCancelled } type;
     SdNote note = SdNote::CardError;
     int capacity = 0;
     UpdateNote update = UpdateNote::Missing;
@@ -178,7 +178,7 @@ public:
     void power_off_now(bool battery);
     bool poweroff_wanted() const { return poweroff_; }
     bool power_pending() const { return power_wait_; }
-    bool update_check();
+    bool update_check(const std::string& path = "");
     bool update_checking() const { return upt_.running() || fw_.running() || pl_.running(); }
     bool update_busy() const { return upt_.busy() || fw_.busy(); }
     bool fw_list();
@@ -284,7 +284,7 @@ private:
     bool poweroff_ = false, recovery_ = false, power_wait_ = false, battery_off_ = false, cable_ = false;
     UsbMode usb_start_ = UsbMode::Storage;
     bool usb_start_set_ = false;
-    std::string upt_root_, upt_path_, hold_path_;
+    std::string upt_root_, upt_path_, upt_want_, hold_path_;
     bool hold_ = false;
     UptChecker upt_;
     FwLister fw_;
@@ -294,7 +294,7 @@ private:
     UptStamp upt_stamp_;
     UptInfo upt_info_;
     uint32_t upt_floor_ = sig::running_seq();
-    bool upt_ok_ = false;
+    bool upt_ok_ = false, upt_data_ = false;
     const UpdEnv* upd_env_ = nullptr;
 #ifdef FD_BOARD_A105
     UptKeepIo keep_io_;

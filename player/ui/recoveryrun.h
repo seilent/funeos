@@ -14,23 +14,39 @@
 namespace fd {
 
 void crash_toast(RecoveryPage& page, int64_t now);
+void package_toast(RecoveryPage& page, int64_t now);
 
 class RecoveryRun {
 public:
-    RecoveryRun(RecoveryPage& page, std::function<std::string(BootTarget)> write, std::string run_dir)
-        : page_(page), write_(std::move(write)), run_(std::move(run_dir))
+    struct Io {
+        std::function<UpdData(std::string& line)> builtin;
+        std::function<void()> wake;
+    };
+
+    RecoveryRun(RecoveryPage& page, std::function<std::string(BootTarget)> write, std::string run_dir, Io io = {})
+        : page_(page), write_(std::move(write)), run_(std::move(run_dir)), io_(std::move(io))
     {
     }
+    ~RecoveryRun();
+    RecoveryRun(const RecoveryRun&) = delete;
+    RecoveryRun& operator=(const RecoveryRun&) = delete;
     void act(RecoveryPage::Act a, int64_t now);
+    void tick(int64_t now);
     bool finish(int64_t now, bool lost);
-    bool busy() const { return done_ != nullptr; }
+    bool busy() const { return done_ != nullptr || worker_.joinable(); }
 
 private:
     RecoveryPage& page_;
     std::function<std::string(BootTarget)> write_;
     std::string run_;
+    Io io_;
     const char* done_ = nullptr;
     bool hold_toast_ = false;
+    std::thread worker_;
+    std::atomic<bool> finished_{false};
+    UpdData result_ = UpdData::Failed;
+    std::string line_, menu_line_;
+    std::vector<RecoveryPage::Row> menu_rows_;
 };
 
 struct HoldRead {

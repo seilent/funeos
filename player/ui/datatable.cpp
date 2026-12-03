@@ -2,6 +2,7 @@
 
 #include <fnmatch.h>
 
+#include "../board/board.h"
 #include "../sys/update.h"
 #include "rescueset.h"
 
@@ -341,8 +342,10 @@ const char* data_tag_word(DataTag t)
 
 std::string data_table_text()
 {
+    auto path = [](const char* p) { return *p ? std::string(p) : std::string("-"); };
     std::string o =
         "version " + std::to_string(kDataTableVersion) + "\nbattery " + std::to_string(update_battery_min()) + "\n";
+    o += "supply " + path(board::kBatterySupply) + " " + path(board::kAcOnline) + " " + path(board::kUsbOnline) + "\n";
     for (const DataKey& k : data_keys())
         o += std::string("key ") + data_tag_word(k.tag) + " " + k.name + (k.board ? " board" : "") +
              (k.loud ? " loud" : "") + (k.live ? " live" : "") + "\n";

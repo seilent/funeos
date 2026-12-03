@@ -27,7 +27,7 @@ asked() {
 
 adb_up() {
     case $aw in
-        1 | owner | crashadb) "$r/etc/init.d/S05adb" on ;;
+        1 | owner | crashadb | packageadb) "$r/etc/init.d/S05adb" on ;;
         *)
             say "recovery adb off, $aw"
             "$r/etc/init.d/S05adb" gadget
@@ -52,7 +52,7 @@ mkdir -p -m 755 "$t"
 aw=1
 if [ "$(cat "$r/etc/funeos/testkey" 2> /dev/null)" != 1 ]; then
     aw=$("$r/usr/bin/funeos-abrefill" entry 2> /dev/null)
-    case $aw in owner | reflash | crash | crashadb) ;; *) aw=unknown ;; esac
+    case $aw in owner | reflash | crash | crashadb | package | packageadb) ;; *) aw=unknown ;; esac
 fi
 adb_up < /dev/null > /dev/null 2>&1 &
 i=0

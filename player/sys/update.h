@@ -23,7 +23,7 @@ struct UptStamp {
 
 struct UptInfo {
     UptSign sign = UptSign::Unsigned;
-    std::string name, version, other, why, title;
+    std::string name, version, other, why, title, changes;
     bool running = false;
 };
 
@@ -37,12 +37,12 @@ UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel = nu
 
 UptCheck fw_check(const std::string& path, uint32_t floor, FwImage& m, const std::atomic<bool>* cancel = nullptr);
 FwList fw_list(const std::string& card, const char* board, uint32_t floor, const std::string& running, FwClock now,
-               const std::atomic<bool>* cancel = nullptr, const char* old_key = nullptr);
+               const std::atomic<bool>* cancel = nullptr, const char* old_key = nullptr, const std::string& data = "");
 
 class FwLister {
 public:
     ~FwLister();
-    bool list(const std::string& card, uint32_t floor, const std::string& running);
+    bool list(const std::string& card, uint32_t floor, const std::string& running, const std::string& data = "");
     bool check(const std::string& card, const FwImage& m, uint32_t floor);
     void cancel() { cancel_ = true; }
     void stop();
@@ -101,7 +101,7 @@ private:
 class UptChecker {
 public:
     ~UptChecker();
-    bool start(const std::string& card_root, uint32_t floor, const UpdEnv* env = nullptr);
+    bool start(const std::string& card_root, uint32_t floor, const UpdEnv* env = nullptr, const std::string& path = "");
     void cancel() { cancel_ = true; }
     void stop();
     bool running() const { return th_.joinable() && !done_.load(); }

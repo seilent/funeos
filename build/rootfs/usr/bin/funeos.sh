@@ -67,7 +67,7 @@ rnames="$board.upt update.upt"
 . "$r/usr/libexec/funeos-bounded.sh"
 build=
 if [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = dx160 ] || [ $fam = mt8590 ] || [ $fam = ap80 ]; then
-    if [ $fam = x1600 ] || [ $fam = mt8590 ] || [ $fam = ap80 ]; then
+    if [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = mt8590 ] || [ $fam = ap80 ]; then
         read -r build 2> /dev/null < "$r/etc/funeos/build"
     fi
     case $build in *[!0-9a-f]*) build= ;; esac
@@ -1106,7 +1106,7 @@ devtrust() {
 
 slot() {
     local p
-    [ $fam = x1600 ] || return 1
+    [ $fam = x1600 ] || [ $fam = a105 ] || return 1
     for p in "$@"; do
         { [ -e "$d/$p" ] || [ -L "$d/$p" ]; } && return 0
     done
@@ -1142,6 +1142,7 @@ plfail() {
         say "$1, rescue"
         return 0
     fi
+    [ $fam = a105 ] && to_rec "$1" "$2" "$1" package
     say "$1, no rescue"
     crash_dead "$1" "$2"
 }
@@ -1174,6 +1175,75 @@ plpick() {
             ;;
     esac
     [ -z "$resc" ]
+}
+
+plresult() {
+    local l="fune $hver not installed: $1"
+    case $2:$1 in
+        1:card | 1:battery | 1:busy | 1:rescue)
+            quiet_mark "$1" "$3"
+            return 0
+            ;;
+        1:*) l="quiet $l" ;;
+    esac
+    say "$l"
+    rm -f "$d/player.result.tmp" && (umask 077 && echo "$l" > "$d/player.result.tmp") &&
+        mv -f "$d/player.result.tmp" "$d/player.result"
+}
+
+plinstall() {
+    local l="$1" rc=0 h x m y w q= cdir= own=
+    case $l in
+        "install "*) l="player ${l#install }" ;;
+        *) q=1 ;;
+    esac
+    if ! hand_read "$l"; then
+        say "exit $status, player handoff refused"
+        [ -z "$q" ] || quiet_mark handoff "$1"
+        return 0
+    fi
+    while read -r x m y x; do
+        [ "$m" = "$asd" ] && cdir=$asd
+    done < "$r/proc/mounts"
+    if [ -z "$cdir" ] && [ -e "$r/dev/mmcblk1p1" ]; then
+        mkdir -p "$t/mnt-pkg"
+        for x in vfat exfat; do
+            [ -z "$cdir" ] && [ $hung = 0 ] &&
+                bounded "$r/bin/mount" -t $x -o ro,nodev,nosuid,noexec "$r/dev/mmcblk1p1" "$t/mnt-pkg" &&
+                cdir=$t/mnt-pkg own=1
+        done
+    fi
+    if [ -z "$cdir" ]; then
+        say "exit $status, fune $hver not installed, the card not read"
+        plresult card "$q" "$1"
+        return 0
+    fi
+    h=$hung
+    bounded_for 10 sh "$r/usr/libexec/funeos-datafw" battery || rc=$?
+    hung=$h
+    if [ $rc != 0 ]; then
+        [ -z "$own" ] || bounded "$r/bin/umount" "$t/mnt-pkg"
+        say "exit $status, fune $hver not installed, battery"
+        plresult battery "$q" "$1"
+        return 0
+    fi
+    pst=$(slot_id)
+    echo $blv 2> /dev/null > "$bl"
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "installing fune $hver"
+    plslot 300 install ${q:+--quiet} --card "$cdir" "$board" "$himg" "$hver" "$hseq" "$hsize" "$hmt" "$hneed" || rc=$?
+    [ -z "$own" ] || bounded "$r/bin/umount" "$t/mnt-pkg"
+    slot_reset
+    pst=
+    say "exit $status, funeos-plslot install exit $rc${pline:+, $pline}"
+    if [ $rc != 0 ] && slot player.job; then
+        rc=0
+        plslot 30 clean || rc=$?
+        say "exit $status, funeos-plslot clean exit $rc${pline:+, $pline}"
+        return 0
+    fi
+    case $rc in [1-9] | 1[0-3] | 15) w=$pline ;; esac
+    case $w in '' | *[!a-z]*) w=rescue ;; esac
+    [ $rc = 0 ] || [ -e "$d/player.result" ] || plresult "$w" "$q" "$1"
 }
 
 fix_words() {
@@ -1283,7 +1353,7 @@ recovery_gate() {
 }
 
 arm() {
-    if bounded_for 60 "$r/usr/bin/funeos-abrefill" arm "$1" "$2"; then
+    if bounded_for 120 "$r/usr/bin/funeos-abrefill" arm --player-off "$1" "$2"; then
         say "$3, $1 armed from $2, reboot"
         fix_card
         rm -rf "$lock"
@@ -1301,13 +1371,17 @@ a105_msg() {
 }
 
 to_rec() {
-    local i=0 rc=0 l2="$2"
+    local i=0 rc=0 l2="$2" e="$4"
     if ! put_n 0; then
         say "$1, runs not reset"
         a105_msg "$l2" "Its start count cannot be reset." "Hold Volume Down at power on."
         quit "$3"
     fi
-    a105_msg "$l2" "Pick BOOT ANDROID," "or install funeos again from a computer." "Recovery starts in 10 s."
+    if [ -n "$e" ]; then
+        a105_msg "$l2" "Pick BUILT IN PLAYER." "Recovery starts in 10 s."
+    else
+        a105_msg "$l2" "Pick BOOT ANDROID," "or install funeos again from a computer." "Recovery starts in 10 s."
+    fi
     while [ $i -lt 5 ]; do
         [ -e "$lock/stop" ] && quit "$1, recovery held by a stop"
         wd_feed
@@ -1316,9 +1390,9 @@ to_rec() {
     done
     [ -e "$lock/stop" ] && quit "$1, recovery held by a stop"
     if adb_want; then
-        bounded "$r/usr/bin/funeos-abrefill" crash adb || rc=$?
+        bounded "$r/usr/bin/funeos-abrefill" crash ${e:+"$e"} adb || rc=$?
     else
-        bounded "$r/usr/bin/funeos-abrefill" crash || rc=$?
+        bounded "$r/usr/bin/funeos-abrefill" crash ${e:+"$e"} || rc=$?
     fi
     if [ $rc = 0 ]; then
         say "$1, crash net, recovery"
@@ -2411,7 +2485,8 @@ quiet_mark() {
     case $v in '' | .* | -* | *..* | *[!A-Za-z0-9._+-]*) v=- ;; esac
     case $s in '' | *[!0-9]* | ???????????*) s=0 ;; esac
     say "quiet fune $v ends with no result, $1"
-    (umask 077 && echo "$1 $v $s" > "$t/funeos.quiet.tmp") && mv -f "$t/funeos.quiet.tmp" "$t/funeos.quiet"
+    rm -f "$t/funeos.quiet.tmp" && (umask 077 && echo "$1 $v $s" > "$t/funeos.quiet.tmp") &&
+        mv -f "$t/funeos.quiet.tmp" "$t/funeos.quiet"
 }
 
 rescue_ok() {
@@ -3247,7 +3322,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             fi
             continue
         fi
-        if [ $fam = x1600 ] && [ -e "$t/funeos.player" ]; then
+        if { [ $fam = x1600 ] || [ $fam = a105 ]; } && [ -e "$t/funeos.player" ]; then
             hand=
             [ "$(find "$t/funeos.player" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$t/funeos.player" ] &&
                 hand=$(head -c 1024 "$t/funeos.player" 2> /dev/null | head -n 1)
@@ -3263,6 +3338,13 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
                 fi
                 continue
             fi
+            case $fam:$hand in
+                "a105:install "* | "a105:quiet "*)
+                    put_n 0
+                    plinstall "$hand"
+                    continue
+                    ;;
+            esac
             say "exit $status, player mark refused"
         fi
         if [ -e "$t/funeos.recovery" ] && [ $fam = a105 ]; then

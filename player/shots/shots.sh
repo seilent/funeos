@@ -174,6 +174,9 @@ shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones set
 [[ $board == v1 ]] && shot_list+=(settings:500:package:prompt:navon settings:500:package:rows:bottom
     settings:500:package:longrun:bottom settings:500:package:longrun:root settings:500:about:sysnews:navon)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package:prompt:turn settings:500:package:prompt16:back)
+[[ $board == a105 ]] && shot_list+=(settings:500:package settings:500:package:rows settings:500:package:rows:bottom
+    settings:500:package:minor settings:500:package:empty settings:500:package:nocard settings:500:package:confirm
+    settings:500:package:uptconfirm settings:500:package:uptpush)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bt:500:headphones:none)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookkeys:500 bookkeys:500:slow)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookpage:2500 bookpage:2500:long bookhist:1000 bookhist:500:sheet
@@ -299,7 +302,8 @@ for e in {0..18}; do setup_list+=("setup:500:error:$e"); done
     recovery:500:install:card:3 recovery:500:install:card:4 recovery:500:install:card:5 recovery:500:installing
     recovery:500:install:failed recovery:500:install:lowbattery recovery:500:chargewait:unread
     recovery:500:failed recovery:500:crash recovery:500:slotreset vendorfail:500 nav:500:power nav:500:reboot
-    nav:500:bootandroid)
+    nav:500:bootandroid recovery:500:builtin recovery:500:builtinconfirm recovery:500:builtinwork
+    recovery:500:builtindone recovery:500:builtinfail recovery:500:package)
 [[ $board == a105 ]] && for e in {4..17}; do shot_list+=("settings:500:updatefail:$e"); done
 
 rate_list=(settings:500:rate:44100:pcm settings:500:rate:352800:dop settings:500:rate:705600:dop settings:500:rate:384000:pcm

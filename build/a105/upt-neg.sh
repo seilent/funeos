@@ -57,6 +57,19 @@ elif how == "version":
     struct.pack_into("<I", d, 8, 1)
 elif how == "order":
     d[88:152], d[152:216] = d[152:216], d[88:152]
+elif how == "cmagic":
+    d[408:416] = b"FNA105C2"
+elif how.startswith("clen"):
+    d[408:416] = b"FNA105C1"
+    struct.pack_into("<I", d, 416, int(how[4:]))
+elif how == "cafter":
+    n = struct.unpack_from("<I", d, 416)[0] or 1
+    d[408:416] = b"FNA105C1"
+    struct.pack_into("<I", d, 416, n)
+    d[420 + n] = 0x41
+elif how == "cline":
+    t = b"v0.6.0 " + b"x" * 41 + b"\n"
+    d[408:4092] = b"FNA105C1" + struct.pack("<I", len(t)) + t + bytes(3672 - len(t))
 if how != "byte" and how != "byte004":
     struct.pack_into("<I", d, 4092, zlib.crc32(bytes(d[:4092])))
 open(path, "wb").write(bytes(d))
@@ -111,6 +124,16 @@ edit version
 run "a version 1 container" "version 1, entry count 5"
 edit order
 run "dtbo-004 before dtbo" "entry 1 is b'dtbo-004"
+edit cmagic
+run "a change block magic FNA105C2" "change block magic b'FNA105C2'"
+edit clen0
+run "a change block of length 0" "change block length 0, want 1 to 3672"
+edit clen3673
+run "a change block of length 3673" "change block length 3673, want 1 to 3672"
+edit cafter
+run "a byte after the change block text" "change block bytes after the text"
+edit cline
+run "a change block with a 41 byte line" "change block text is not"
 sed -i '/^upt /d' "$o/build.txt"
 run "a container absent from build.txt" "build.txt has no a105.upt line"
 rm -f "$u"

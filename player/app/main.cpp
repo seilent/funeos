@@ -98,6 +98,7 @@
 #include <sys/eventfd.h>
 #include <sys/mount.h>
 
+#include "../bt/spawn.h"
 #include "../sys/a105update.h"
 #include "../sys/abdata.h"
 #include "../sys/boottarget.h"
@@ -491,7 +492,7 @@ struct ShotSys : SysLink {
     int battery() const override { return 72; }
     bool charging() const override { return false; }
     bool battery_ok() const override { return true; }
-    bool update_check() override { return checking = true; }
+    bool update_check(const std::string&) override { return checking = true; }
     bool update_checking() const override { return checking; }
     bool update_run() override { return true; }
     bool formattable() const override { return !exp && !fmt; }
@@ -2370,7 +2371,9 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
     std::string line = slot_b  ? boot_slot_line("other=funeos\nown=stock\n", "androidboot.slot_suffix=_b", ab)
                        : own_b ? boot_slot_line("other=stock\n", "androidboot.slot_suffix=_b", ab)
                                : boot_slot_line("other=stock\n", "androidboot.slot_suffix=_a", ab);
-    page.menu(line, slot_b ? 0 : 1);
+    bool player = how == "builtin" || how == "builtinconfirm" || how == "builtindone" || how == "builtinfail" ||
+                  how == "package" || how == "crash";
+    page.menu(line, slot_b ? "bootfuneos" : "bootandroid", player, how == "package" ? "a105builtin" : "");
     bool hold = how == "hold" && (sub.empty() || sub == "copy" || sub == "confirm");
     bool install = how == "install" && (sub.empty() || sub == "confirm" || sub == "failed" || sub == "lowbattery" ||
                                         (sub == "card" && n >= 0 && n <= (int)UpdCard::Unreadable));
@@ -2388,6 +2391,24 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
         page.open_confirm(0);
     } else if (how == "crash") {
         crash_toast(page, 0);
+    } else if (how == "builtin") {
+        page.event({Ev::Next, 0}, 0);
+    } else if (how == "builtinconfirm") {
+        page.tap_row(1, 0);
+    } else if (how == "builtinwork") {
+        page.working("working");
+    } else if (how == "builtindone" || how == "builtinfail") {
+        RecoveryRun::Io io;
+        UpdData r = how == "builtindone" ? UpdData::Ok : UpdData::NotMounted;
+        io.builtin = [r](std::string&) { return r; };
+        RecoveryRun rr(page, [](BootTarget) { return std::string(); }, "", io);
+        rr.act(RecoveryPage::Act::BuiltIn, 0);
+        for (int i = 0; i < 5000 && rr.busy(); i++) {
+            usleep(1000);
+            rr.tick(0);
+        }
+    } else if (how == "package") {
+        package_toast(page, 0);
     } else if (how == "slotreset") {
         RecoveryRun rr(page, [](BootTarget) { return std::string(kBootSlotReset); }, "");
         rr.act(RecoveryPage::Act::Funeos, 0);
@@ -2428,8 +2449,9 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
     } else {
         fprintf(stderr, "funeos: recovery shot %s, want menu[:N], confirm, crash, slotreset, restarting, checking, "
                         "writing, battery, batterywriting, finished, failed, slotb[:N], slotbconfirm, menub, "
-                        "hold[:copy|:confirm], install[:confirm|:failed|:lowbattery|:card:N], installing or "
-                        "chargewait:unread\n",
+                        "hold[:copy|:confirm], install[:confirm|:failed|:lowbattery|:card:N], installing, "
+                        "chargewait:unread, builtin, builtinconfirm, builtinwork, builtindone, builtinfail or "
+                        "package\n",
                 how.c_str());
         return 2;
     }
@@ -2595,6 +2617,9 @@ UpdHooks recovery_hooks(const UpdEnv& e, const std::string& run, int& dog, int64
         return src == kRecData ? upd_mount_data(e, root, feed) : upd_mount_card(e, root, feed, pause);
     };
     h.umount = [run](uint8_t src) { umount((run + (src == kRecData ? "/mnt-data" : "/mnt-card")).c_str()); };
+    h.run = [](const std::vector<std::string>& argv, int64_t ms, std::string& out, bool& cut, int& sig) {
+        return spawn_for(argv, ms, nullptr, out, cut, &sig);
+    };
 #if FUNEOS_SEQ == 0
     h.stop = [&e, run, feed, pause, stop_at = std::string(), stop_read = false](const char* stage) mutable {
         if (!stop_read) {
@@ -2768,23 +2793,50 @@ int run_recovery(Fonts& fonts)
         self = ir.get();
         ir->start(rec, why, now_ns() / 1000000);
     }
-    int confirm_row = boot_switches(BootTarget::Funeos) ? 0 : boot_switches(BootTarget::Android) ? 1 : -1;
+    const char* confirm = boot_switches(BootTarget::Funeos)    ? "bootfuneos"
+                          : boot_switches(BootTarget::Android) ? "bootandroid"
+                                                               : "";
     std::string slot = boot_slot_line();
+    bool player = false;
     if (!ir) {
-        page.menu(slot, confirm_row);
+        player = upd_data_slot(e, run + "/mnt-data", recovery_hooks(e, run, dog, fed).feed);
         uint8_t s[kMiscSector];
         std::string w = !e.misc.empty() && sector_read(e.misc, s, e.io) == AbError::Ok ? rec_entry(s) : "";
-        if (w == "crash" || w == "crashadb") {
+        bool pkg = w == "package" || w == "packageadb";
+        page.menu(slot, confirm, player, pkg ? "a105builtin" : "");
+        if (w == "crash" || w == "crashadb" || pkg)
             printf("funeos: recovery %s entry\n", w.c_str());
+        if (w == "crash" || w == "crashadb")
             crash_toast(page, now_ns() / 1000000);
-        }
+        if (pkg)
+            package_toast(page, now_ns() / 1000000);
     }
-    printf("funeos: recovery %s, %s, confirm row %d\n", FUNEOS_VERSION, slot.c_str(), confirm_row);
+    printf("funeos: recovery %s, %s, confirm %s, player %s\n", FUNEOS_VERSION, slot.c_str(),
+           *confirm ? confirm : "none", player ? "yes" : "no");
+    RecoveryRun::Io rio;
+    rio.builtin = [&e, run, &dog](std::string& line) {
+        int64_t own = 0;
+        UpdHooks h = recovery_hooks(e, run, dog, own);
+        h.feed = nullptr;
+        UpdData r = upd_builtin(e, run + "/mnt-data", h, line);
+        printf("funeos: recovery built in player %s%s%s\n",
+               r == UpdData::Ok           ? "set"
+               : r == UpdData::NotMounted ? "not set, data not mounted"
+               : r == UpdData::Check      ? "not set, the storage wants a check"
+                                          : "not set",
+               line.empty() ? "" : ", ", line.c_str());
+        return r;
+    };
+    rio.wake = [wake] {
+        uint64_t one = 1;
+        if (write(wake, &one, sizeof one) < 0)
+            perror("funeos: recovery wake");
+    };
     RecoveryRun rr(page, [](BootTarget t) {
         std::string why = boot_target(t);
         printf("funeos: recovery %s%s%s\n", boot_target_name(t), why.empty() ? "" : ", ", why.c_str());
         return why;
-    }, run);
+    }, run, rio);
     bool running = true;
     std::vector<Event> evs;
     int64_t drawn = -1;
@@ -2833,6 +2885,8 @@ int run_recovery(Fonts& fonts)
         }
         if (ir)
             ir->tick(nms);
+        else
+            rr.tick(nms);
         gone = page_lost || p.lost();
         if ((!ir || !ir->dark()) && !gone && page.animating(nms) && p.claim()) {
             page.frame(nms, p);
@@ -6237,6 +6291,13 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 fl = FwList{};
                 fl.busy = m == "busy";
             }
+            if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+                fl.images = false;
+                fl.recovery_row = m != "empty" && m != "busy" && m != "nocard";
+                fl.recovery.name = fl.recovery.path = board::kUpdateFile;
+                if (m == "empty")
+                    fl.rows.clear();
+            }
             if (how == "builtin") {
                 open(at, K::About);
                 key(at + 300, Ev::KnobCw);
@@ -6317,13 +6378,31 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                     app.sys_event(e, t);
                                 }});
                 at += 300;
+            } else if (m == "uptconfirm" || m == "uptpush") {
+                if (m == "uptpush") {
+                    acts.push_back(
+                        {at, [&app](int t) { app.link_update_ready(t, false, board::kUpdateFile, "", "", 0); }});
+                    at += 300;
+                }
+                acts.push_back({at, [&app](int t) {
+                                    SysEvent e{SysEvent::UpdateReady};
+                                    e.upt.name = board::kUpdateFile;
+                                    e.upt.version = "v0.6.0";
+                                    e.upt.sign = UptSign::Signed;
+                                    for (const FwChange& c : shot_news("1"))
+                                        for (const std::string& l : c.lines)
+                                            e.upt.changes += e.upt.version + " " + l + "\n";
+                                    app.sys_event(e, t);
+                                }});
+                at += 300;
             } else if (m == "low") {
                 acts.push_back({at, [&app](int t) { app.set_unit_low(true, t); }});
             } else if (m == "result") {
                 acts.push_back({at, [&app](int t) {
                                     SysEvent e{SysEvent::UpdateFailed};
                                     e.update = UpdateNote::Result;
-                                    std::pair<std::string, std::string> r = fw_pl_result("fune v0.5.1 installed");
+                                    std::pair<std::string, std::string> r =
+                                        fw_pl_result("fune v0.5.1 installed", update_battery_min());
                                     e.upt.title = r.first;
                                     e.upt.other = r.second;
                                     app.sys_event(e, t);
@@ -13663,9 +13742,14 @@ int main(int argc, char** argv)
             running = false;
 #endif
         if (running && !powered_off && !app.power_shown() && app.rescue_wanted()) {
-            std::string hand = app.rescue_line().empty() ? "" : app.rescue_line() + "\n";
-            if (!write_atomic(dirs.run + "/funeos.rescue", hand.data(), hand.size()))
-                fprintf(stderr, "funeos: %s/funeos.rescue not written\n", dirs.run.c_str());
+            std::string hand = app.rescue_line().empty() ? "" : app.rescue_line() + "\n", mark = "/funeos.rescue";
+            if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+                mark = "/funeos.player";
+                if (hand.compare(0, 7, "player ") == 0)
+                    hand = "install " + hand.substr(7);
+            }
+            if (!write_atomic(dirs.run + mark, hand.data(), hand.size()))
+                fprintf(stderr, "funeos: %s%s not written\n", dirs.run.c_str(), mark.c_str());
             running = false;
         }
         if (running && !powered_off && !app.power_shown() && app.builtin_wanted()) {

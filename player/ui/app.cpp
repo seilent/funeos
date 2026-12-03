@@ -693,6 +693,7 @@ FwImage upt_image(const UptInfo& u)
     m.older = u.sign == UptSign::Older;
     m.test = u.sign == UptSign::TestSigned;
     m.id = m.rescue = true;
+    m.changes = u.changes;
     return m;
 }
 
@@ -8810,6 +8811,10 @@ void App::link_update_ready(int64_t now, bool package, const std::string& name, 
     PlJob j;
     j.name = name;
     if (!package) {
+        if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+            upt_push_ = true;
+            return;
+        }
         if constexpr (board::kUpdateKind != board::UpdateKind::V1Ota || !board::kRescue) {
             toast_.show(now, "firmware ready", "settings > system > about");
             return;
@@ -9059,6 +9064,10 @@ void App::pl_tick(int64_t now)
         fw_pick_ = pl_prompt_;
         fw_keep_ = false;
         fw_ask(fw_pick_, false, now);
+    }
+    if (upt_push_ && !sys_->update_checking() && sys_->update_check()) {
+        upt_push_ = false;
+        upt_pushed_ = true;
     }
     if (!card_mounted() || sys_->pl_running() || !upd_art_)
         return;
@@ -10650,8 +10659,18 @@ void App::sys_event(const SysEvent& e, int64_t now)
             close_overlay(now);
         break;
     case SysEvent::UpdateReady:
-        update_pending_ = true;
+        if (upt_pushed_)
+            upt_ready_ = true;
+        else
+            update_pending_ = true;
+        upt_pushed_ = false;
         upd_info_ = e.upt;
+        break;
+    case SysEvent::UpdateCancelled:
+        if (upt_pushed_) {
+            upt_pushed_ = false;
+            upt_push_ = true;
+        }
         break;
     case SysEvent::FwReady:
         fw_list_ = e.fw;
@@ -10692,7 +10711,7 @@ void App::sys_event(const SysEvent& e, int64_t now)
         break;
     case SysEvent::UpdateFailed: {
         upd_hold_ = false;
-        fw_norec_ = false;
+        fw_norec_ = upt_pushed_ = false;
         if (board::kPlayerPkg && e.update == UpdateNote::Result && e.upt.other == "player updated" && sys_) {
             pl_ok_ = pl_start_ = true;
             sys_->set_run_note("funeos.prune", "due");
@@ -15892,7 +15911,9 @@ std::vector<App::RowItem> App::row_group()
             out.push_back({SettingsPage::Key::None, EqField::Type, m.title,
                            !fw_keep_ && m.name == fw_checking_ ? "checking" : fw_value(m), m.name, false, true});
         const FwImage& r = fw_list_.recovery;
-        if (fw_list_.recovery_row && !fw_list_.recovery_hidden)
+        if (fw_list_.recovery_row && !fw_list_.recovery_hidden && !fw_list_.images)
+            out.push_back({SettingsPage::Key::None, EqField::Type, r.name, "", "\nrecovery", false, true});
+        else if (fw_list_.recovery_row && !fw_list_.recovery_hidden)
             out.push_back({SettingsPage::Key::None, EqField::Type, fw_shown(r.version, r.build, r.name),
                            !fw_keep_ && r.name == fw_checking_ ? "checking" : r.name, "\nrecovery", false, true});
         if (const FwImage* k = fw_keep_item())
@@ -15981,9 +16002,11 @@ void App::begin_rows(const RowItem& focus, int64_t now)
 
 bool App::update_start()
 {
-    bool list = !fw_recovery_ && board::kUpdateKind == board::UpdateKind::V1Ota && board::kRescue;
+    constexpr bool a105 = board::kUpdateKind == board::UpdateKind::A105Ab;
+    bool list = !fw_recovery_ && ((board::kUpdateKind == board::UpdateKind::V1Ota && board::kRescue) || a105);
+    std::string path = a105 && fw_recovery_ ? fw_list_.recovery.path : "";
     fw_recovery_ = false;
-    return sys_ && (list ? sys_->fw_list() : sys_->update_check());
+    return sys_ && (list ? sys_->fw_list() : sys_->update_check(path));
 }
 
 const FwImage* App::fw_keep_item() const
@@ -16071,7 +16094,7 @@ void App::fw_ask(const FwImage& m, bool keep, int64_t now)
 void App::fw_go(bool keep, int64_t now)
 {
     std::string line;
-    if (!sys_ || !board::kRescue || !sys_->fw_hand(fw_pick_, keep, line)) {
+    if (!sys_ || !(board::kRescue || fw_pick_.package) || !sys_->fw_hand(fw_pick_, keep, line)) {
         fprintf(stderr, "funeos: firmware handoff refused\n");
         upd_hold_ = false;
         toast_.show(now, fw_pick_.title + (keep ? " not kept" : " not installed"), "the file changed since it was picked");
@@ -16384,7 +16407,8 @@ void App::row_accept(int64_t now)
             return;
         if (it.path == "\nrecovery") {
             close_row_sheet(false, now);
-            fw_recovery_ = fw_norec_ = true;
+            fw_recovery_ = true;
+            fw_norec_ = fw_list_.images;
             settings_act(SettingsPage::Act::Update, now);
             return;
         }
@@ -40124,8 +40148,9 @@ void App::frame_at(int64_t now, Presenter& p)
         fw_dialog(DialogKind::BuiltIn, "built in player?", {"fune " + version_ + " is removed", "the card copy stays"},
                   "use built in", "keep player", nullptr, now);
     }
-    if (update_pending_ && over_ == Over::None && page_settled()) {
-        update_pending_ = false;
+    bool pushed = upt_ready_ && !off_ && !kbd_.active() && !rescue_;
+    if ((update_pending_ || pushed) && over_ == Over::None && page_settled()) {
+        update_pending_ = upt_ready_ = false;
         FwImage m = upt_image(upd_info_);
         bool norec = fw_norec_;
         fw_norec_ = false;
@@ -40134,6 +40159,7 @@ void App::frame_at(int64_t now, Presenter& p)
                       now);
         else
             open_dialog(DialogKind::Update, fw_title(m).c_str(), {"update firmware", "keep firmware"}, 1, now);
+        fw_notes(m);
     }
     if (upd_wait_ && upd_art_->update_hold_acked(upd_mark_)) {
         upd_wait_ = false;

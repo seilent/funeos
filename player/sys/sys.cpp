@@ -124,7 +124,7 @@ void Sys::start(int64_t now)
             push(q);
         } else if (!line.empty()) {
             UptInfo info;
-            std::pair<std::string, std::string> t = fw_pl_result(line);
+            std::pair<std::string, std::string> t = fw_pl_result(line, update_battery_min());
             info.title = t.first;
             info.other = t.second;
             update_note(UpdateNote::Result, ("result " + line).c_str(), info);
@@ -327,7 +327,7 @@ bool Sys::fw_list()
 {
     if (card_changing() || card_run() || upt_.running())
         return false;
-    return fw_.list(upt_root_, upt_floor_, fw_build_);
+    return fw_.list(upt_root_, upt_floor_, fw_build_, data_ + "/update");
 }
 
 bool Sys::fw_check(const FwImage& m)
@@ -465,6 +465,7 @@ void Sys::poll_update()
         return;
     if (r == UptCheck::Cancelled) {
         log_info("funeos: update check cancelled\n");
+        push({SysEvent::UpdateCancelled});
         return;
     }
     if (r == UptCheck::Other) {
@@ -509,18 +510,20 @@ void Sys::poll_update()
     upt_ok_ = true;
     upt_stamp_ = stamp;
     upt_info_ = info;
-    upt_path_ = upt_root_ + "/" + info.name;
+    upt_path_ = upt_want_.empty() ? upt_root_ + "/" + info.name : upt_want_;
+    upt_data_ = !upt_want_.empty() && upt_want_.compare(0, upt_root_.size() + 1, upt_root_ + "/") != 0;
     SysEvent e{SysEvent::UpdateReady};
     e.upt = info;
     push(e);
 }
 
-bool Sys::update_check()
+bool Sys::update_check(const std::string& path)
 {
     upt_ok_ = false;
-    if (card_changing() || card_run())
+    if (card_changing() || card_run() || !upt_.start(upt_root_, upt_floor_, upd_env_, path))
         return false;
-    return upt_.start(upt_root_, upt_floor_, upd_env_);
+    upt_want_ = path;
+    return true;
 }
 
 bool Sys::update_run()
@@ -528,7 +531,7 @@ bool Sys::update_run()
     if (sd_.state() == SdState::Exported || card_changing() || card_run() || poweroff_)
         return false;
     UptStamp now;
-    if (upt_ok_ && recovery_pick(upt_root_) != std::vector<std::string>{upt_info_.name}) {
+    if (upt_ok_ && !upt_data_ && recovery_pick(upt_root_) != std::vector<std::string>{upt_info_.name}) {
         upt_ok_ = false;
         update_note(UpdateNote::Other, "recovery images changed since the check", upt_info_);
         return false;
@@ -543,7 +546,7 @@ bool Sys::update_run()
         return false;
     }
 #ifdef FD_BOARD_A105
-    std::string why = upt_keep(upt_path_, sd_.paths().fix_side + "/update", keep_io_);
+    std::string why = upt_data_ ? "" : upt_keep(upt_path_, sd_.paths().fix_side + "/update", keep_io_);
     if (!why.empty()) {
         UptInfo info;
         info.other = upt_keep_text(why);

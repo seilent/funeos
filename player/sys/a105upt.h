@@ -29,7 +29,7 @@ struct UptEntry {
 struct UptHead {
     uint32_t version = 0;
     uint64_t seq = 0;
-    std::string release;
+    std::string release, changes;
     UptEntry e[kUptEntries];
 };
 

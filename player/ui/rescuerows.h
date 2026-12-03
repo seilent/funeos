@@ -80,6 +80,6 @@ int rescue_list_pages(int items);
 std::string rescue_list_line(int items, int at);
 std::vector<RecoveryPage::Row> rescue_list(const std::vector<RecoveryPage::Row>& items, int at);
 std::vector<RecoveryPage::Row> rescue_top(const std::vector<RecoveryPage::Row>& rows, int at);
-std::vector<RecoveryPage::Row> recovery_rows(int confirm_row);
+std::vector<RecoveryPage::Row> recovery_rows(const std::string& confirm, bool player);
 
 }

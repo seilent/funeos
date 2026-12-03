@@ -3,11 +3,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <functional>
 #include <string>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
 
 #include "../board/board.h"
+#include "../bt/spawn.h"
 #include "../lib/util.h"
 #include "../sys/a105update.h"
 #include "../sys/abdata.h"
@@ -15,13 +18,14 @@
 namespace {
 
 volatile sig_atomic_t g_stop = 0;
+constexpr int64_t kOffMs = 30000;
 
 int usage()
 {
     fprintf(stderr, "usage: funeos-abrefill [--misc DEV] [show|reset|unbootable|recovery|bootloader|clear|result|early|entry|"
                     "install-exit]\n"
-                    "       funeos-abrefill [--misc DEV] arm update|reflash FILE\n"
-                    "       funeos-abrefill [--misc DEV] crash [adb]\n"
+                    "       funeos-abrefill [--misc DEV] arm [--player-off] update|reflash FILE\n"
+                    "       funeos-abrefill [--misc DEV] crash [package] [adb]\n"
                     "       funeos-abrefill md5 NAME [BYTES] | md5 disk OFFSET BYTES\n"
                     "       funeos-abrefill dump NAME MD5FILE | dump disk OFFSET BYTES MD5FILE\n"
                     "       funeos-abrefill setro NAME | stock-copy | setup-gpt NAME MD5FILE\n");
@@ -137,6 +141,24 @@ int fail(const char* what, fd::AbError e)
     return 1;
 }
 
+std::string player_off()
+{
+    struct stat st;
+    bool slot = false;
+    for (const char* n : {"player", "player.new", "player.gone"})
+        slot = slot || lstat((std::string("/data/funeos/") + n).c_str(), &st) == 0;
+    if (!slot)
+        return "";
+    std::string out;
+    bool cut = false;
+    int rc = fd::spawn_for({"/usr/bin/funeos-plslot", "remove", "flash"}, kOffMs, nullptr, out, cut);
+    out = fd::trim(out);
+    printf("funeos-abrefill: funeos-plslot remove flash %s%s%s\n",
+           cut ? "cut at 30 s" : ("exit " + std::to_string(rc)).c_str(), out.empty() ? "" : ", ", out.c_str());
+    fflush(stdout);
+    return rc == 0 ? "" : "the player update was not removed";
+}
+
 const char* stage_name(fd::RecStage s)
 {
     static const char* names[] = {"none", "system", "dtbo", "vbmeta", "boot", "reset"};
@@ -187,8 +209,11 @@ int main(int argc, char** argv)
         return disk_verb(op, argc - i, argv + i);
     if (update && op == "setup-gpt")
         return i + 2 == argc ? setup_gpt(argv[i], argv[i + 1]) : usage();
-    bool adb = op == "crash" && i + 1 == argc && strcmp(argv[i], "adb") == 0;
-    if (op == "arm" ? !update || i + 2 != argc : i != argc && !adb)
+    bool off = op == "arm" && i < argc && strcmp(argv[i], "--player-off") == 0;
+    i += off;
+    bool pkg = op == "crash" && i < argc && strcmp(argv[i], "package") == 0;
+    bool adb = op == "crash" && i + pkg + 1 == argc && strcmp(argv[i + pkg], "adb") == 0;
+    if (op == "arm" ? !update || i + 2 != argc : i + pkg + adb != argc)
         return usage();
     if (op != "refill" && op != "show" && op != "reset" && op != "unbootable" && op != "recovery" &&
         op != "bootloader" && op != "clear" && op != "result" &&
@@ -216,9 +241,11 @@ int main(int argc, char** argv)
             env.misc = misc;
             if (op == "crash") {
                 std::string why;
-                fd::UpdCrash x = fd::upd_crash(env, adb ? fd::BcbCrash::CrashAdb : fd::BcbCrash::Crash, why);
+                fd::BcbCrash c = pkg ? (adb ? fd::BcbCrash::PackageAdb : fd::BcbCrash::Package)
+                                     : (adb ? fd::BcbCrash::CrashAdb : fd::BcbCrash::Crash);
+                fd::UpdCrash x = fd::upd_crash(env, c, why);
                 if (x == fd::UpdCrash::Done) {
-                    printf("funeos-abrefill: crash entry written%s\n", adb ? ", adb" : "");
+                    printf("funeos-abrefill: %s entry written%s\n", pkg ? "package" : "crash", adb ? ", adb" : "");
                     return 0;
                 }
                 fprintf(stderr, "funeos-abrefill: crash refused: %s\n", why.c_str());
@@ -238,8 +265,8 @@ int main(int argc, char** argv)
                 std::string kind = argv[i];
                 if (kind != "update" && kind != "reflash")
                     return usage();
-                std::string why =
-                    fd::upd_arm(env, kind == "update" ? fd::RecKind::Update : fd::RecKind::Reflash, argv[i + 1]);
+                std::string why = fd::upd_arm(env, kind == "update" ? fd::RecKind::Update : fd::RecKind::Reflash,
+                                              argv[i + 1], off ? player_off : std::function<std::string()>());
                 if (!why.empty()) {
                     fprintf(stderr, "funeos-abrefill: arm refused: %s\n", why.c_str());
                     return 1;

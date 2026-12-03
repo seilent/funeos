@@ -21,6 +21,8 @@ using S = RescueShow;
 const std::vector<RescueRow> kTable = {
     {"bootfuneos", "boot funeos", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0, {kSwitchFuneos},
      A::Funeos},
+    {"a105builtin", "built in player", kRescueA105, P::Top, S::Player, K::Boot, 0, P::None, nullptr, {}, 0,
+     {"use the built in player?"}, A::BuiltIn, "the player update is removed", "use built in", "cancel"},
     {"bootandroid", "boot android", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0,
      {kSwitchAndroid}, A::Android},
     {"fastboot", "reboot to fastboot", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0, {},
@@ -313,14 +315,14 @@ std::vector<RecoveryPage::Row> rescue_top(const std::vector<RecoveryPage::Row>& 
     return out;
 }
 
-std::vector<RecoveryPage::Row> recovery_rows(int confirm_row)
+std::vector<RecoveryPage::Row> recovery_rows(const std::string& confirm, bool player)
 {
     std::vector<RecoveryPage::Row> out;
     for (const RescueRow& r : kTable) {
-        if (r.kind != K::Boot)
+        if (r.kind != K::Boot || (r.show == S::Player && !player))
             continue;
         out.push_back(rescue_page_row(r));
-        if ((int)out.size() - 1 != confirm_row)
+        if (r.act != A::BuiltIn && confirm != r.id)
             out.back().asks.clear();
     }
     return out;

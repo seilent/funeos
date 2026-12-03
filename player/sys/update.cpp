@@ -161,51 +161,6 @@ static_assert(kPlslotIface == 2);
 constexpr char kPlslot[] = "/usr/bin/funeos-plslot";
 constexpr int64_t kPlCheckMs = 120000;
 
-int pl_run(const std::vector<std::string>& argv, int64_t bound_ms, const std::atomic<bool>* cancel, std::string& out,
-           bool& cut)
-{
-    int p[2];
-    cut = false;
-    if (pipe2(p, O_CLOEXEC) != 0)
-        return -1;
-    pid_t pid = spawn(argv, p[1]);
-    close(p[1]);
-    if (pid < 0) {
-        fprintf(stderr, "funeos: %s %s not started: %s\n", argv[0].c_str(), argv[1].c_str(), strerror(errno));
-        close(p[0]);
-        return -1;
-    }
-    int64_t end = clock_ms(CLOCK_MONOTONIC) + bound_ms;
-    for (;;) {
-        int64_t left = end - clock_ms(CLOCK_MONOTONIC);
-        if (left <= 0 || (cancel && cancel->load())) {
-            cut = true;
-            break;
-        }
-        pollfd f{p[0], POLLIN, 0};
-        int r = poll(&f, 1, (int)std::min<int64_t>(left, 100));
-        if (r < 0 && errno != EINTR)
-            break;
-        if (r <= 0)
-            continue;
-        char buf[512];
-        ssize_t n = read(p[0], buf, sizeof buf);
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n <= 0)
-            break;
-        out.append(buf, (size_t)n);
-    }
-    close(p[0]);
-    if (cut)
-        ::kill(-pid, SIGKILL);
-    int st = 0;
-    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
-    }
-    out.erase(out.find_last_of('\n') + 1);
-    return cut || !WIFEXITED(st) ? -1 : WEXITSTATUS(st);
-}
-
 int pl_rank(const FwImage& m, std::vector<uint32_t>& v)
 {
     std::string n = m.name.substr(m.name.rfind('/') + 1);
@@ -263,7 +218,7 @@ std::vector<FwImage> pl_list(const FwWalk& w, const std::atomic<bool>* cancel, F
         argv.push_back(m.path);
     std::string out;
     bool cut = false;
-    int rc = pl_run(argv, kFwBudgetMs, cancel, out, cut);
+    int rc = spawn_for(argv, kFwBudgetMs, cancel, out, cut);
     std::vector<std::string> ls = lines(out);
     if (rc != 0)
         fprintf(stderr, "funeos: %s list exit %d%s, %zu of %zu read\n", kPlslot, rc, cut ? " at its bound" : "",
@@ -292,7 +247,7 @@ UptCheck pl_check(const std::string& path, FwImage& m, const std::atomic<bool>* 
     }
     std::string out;
     bool cut = false;
-    int rc = pl_run({kPlslot, "check", path}, kPlCheckMs, cancel, out, cut);
+    int rc = spawn_for({kPlslot, "check", path}, kPlCheckMs, cancel, out, cut);
     if (cancel && cancel->load())
         return UptCheck::Cancelled;
     std::vector<std::string> ls = lines(out);
@@ -396,7 +351,7 @@ int pl_fit(uint64_t size, uint64_t need, const std::atomic<bool>* cancel)
 {
     std::string out;
     bool cut = false;
-    return pl_run({kPlslot, "fit", std::to_string(size), std::to_string(need)}, kPlFitMs, cancel, out, cut);
+    return spawn_for({kPlslot, "fit", std::to_string(size), std::to_string(need)}, kPlFitMs, cancel, out, cut);
 }
 
 PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
@@ -442,7 +397,7 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
             m.word = rc == 12 ? "space" : "file";
             break;
         }
-        if (pl_run({kDatafw, "battery"}, kPlBatteryMs, cancel, out, cut) != 0) {
+        if (spawn_for({kDatafw, "battery"}, kPlBatteryMs, cancel, out, cut) != 0) {
             m.word = "battery";
             break;
         }
@@ -466,7 +421,7 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
         d.matched = true;
         FwImage c;
         std::vector<std::string> ls;
-        if (pl_run({kPlslot, "list", path}, kFwBudgetMs, cancel, out, cut) == 0)
+        if (spawn_for({kPlslot, "list", path}, kFwBudgetMs, cancel, out, cut) == 0)
             ls = lines(out);
         d.ok = !ls.empty() && fw_pl_read(ls[0], c) && c.word == "ok" && c.version == m.version && c.seq == m.seq &&
                m.seq >= j.seq;
@@ -619,9 +574,30 @@ UptCheck fw_check(const std::string& path, uint32_t floor, FwImage& m, const std
 }
 
 FwList fw_list(const std::string& card, const char* board, uint32_t floor, const std::string& running, FwClock now,
-               const std::atomic<bool>* cancel, const char* old_key)
+               const std::atomic<bool>* cancel, const char* old_key, const std::string& data)
 {
     FwList L;
+    if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+        FwWalk w = fw_walk(card, board, kFwEntries, kFwWalkMs, now, false);
+        L.images = false;
+        L.capped = w.capped;
+        L.walk_timed = w.timed;
+        std::vector<std::string> at = {card + "/" + board::kUpdateFile};
+        if (!data.empty())
+            at.push_back(data + "/" + board::kUpdateFile);
+        struct stat st;
+        for (const std::string& p : at) {
+            if (L.recovery_row || lstat(p.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+                continue;
+            L.recovery.path = p;
+            L.recovery.name = board::kUpdateFile;
+            L.recovery.size = (int64_t)st.st_size;
+            L.recovery.mtime = (int64_t)st.st_mtime;
+            L.recovery_row = true;
+        }
+        fw_packages(L, pl_list(w, cancel, L));
+        return L;
+    }
     int64_t t0 = now();
     std::string b = board, rec = card + "/" + b + ".upt.k";
     struct stat st;
@@ -671,14 +647,15 @@ bool FwLister::begin()
     return true;
 }
 
-bool FwLister::list(const std::string& card, uint32_t floor, const std::string& running)
+bool FwLister::list(const std::string& card, uint32_t floor, const std::string& running, const std::string& data)
 {
     if (!begin())
         return false;
     checking_ = false;
-    th_ = std::thread([this, card, floor, running] {
+    th_ = std::thread([this, card, floor, running, data] {
         lower_priority(10, true);
-        list_ = fw_list(card, board::kName, floor, running, [] { return clock_ms(CLOCK_MONOTONIC); }, &cancel_);
+        list_ = fw_list(card, board::kName, floor, running, [] { return clock_ms(CLOCK_MONOTONIC); }, &cancel_,
+                        nullptr, data);
         checked_ = cancel_.load() ? UptCheck::Cancelled : UptCheck::Ok;
         done_ = true;
     });
@@ -721,7 +698,7 @@ void UptChecker::stop()
         th_.join();
 }
 
-bool UptChecker::start(const std::string& card_root, uint32_t floor, const UpdEnv* env)
+bool UptChecker::start(const std::string& card_root, uint32_t floor, const UpdEnv* env, const std::string& path)
 {
     if (th_.joinable() && !done_.load())
         return false;
@@ -729,11 +706,11 @@ bool UptChecker::start(const std::string& card_root, uint32_t floor, const UpdEn
         th_.join();
     done_ = false;
     cancel_ = false;
-    th_ = std::thread([this, card_root, floor, env] {
+    th_ = std::thread([this, card_root, floor, env, path] {
         lower_priority(10, true);
         stamp_ = UptStamp{};
         info_ = UptInfo{};
-        std::vector<std::string> names = recovery_pick(card_root);
+        std::vector<std::string> names = path.empty() ? recovery_pick(card_root) : std::vector<std::string>{path};
         if (names.empty()) {
             result_ = UptCheck::Missing;
         } else if (names.size() > 1) {
@@ -741,8 +718,9 @@ bool UptChecker::start(const std::string& card_root, uint32_t floor, const UpdEn
             info_.other = names[1];
             result_ = UptCheck::Other;
         } else {
-            info_.name = names[0];
-            result_ = check_upt(card_root + "/" + names[0], &cancel_, &stamp_, &info_, floor, env);
+            info_.name = names[0].substr(names[0].rfind('/') + 1);
+            result_ = check_upt(path.empty() ? card_root + "/" + names[0] : path, &cancel_, &stamp_, &info_, floor,
+                                env);
         }
         done_ = true;
     });

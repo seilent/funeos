@@ -28,7 +28,7 @@ struct AbSlot {
 enum class AbError { Ok, Io, Magic, Version, Crc, Slot, Unbootable, Readback };
 enum class AbEdit { Refill, Reset, Unbootable };
 enum class BcbCommand { Clear, Recovery, Bootloader };
-enum class BcbCrash { None, Crash, CrashAdb };
+enum class BcbCrash { None, Crash, CrashAdb, Package, PackageAdb };
 enum class SlotRole { Stock, Funeos };
 
 enum class RecKind : uint8_t { Update = 1, Reflash = 2, Install = 3 };

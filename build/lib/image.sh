@@ -1050,7 +1050,7 @@ stage_inputs() {
     for f in "${fallnames[@]}"; do
         fall+=("$o/fallback/${f%%:*}")
     done
-    want=("${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "${fonts[@]}" "${sysfonts[@]}" "${fall[@]}")
+    want=("${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "$o/formats" "${fonts[@]}" "${sysfonts[@]}" "${fall[@]}")
     if package ca; then
         want+=("$o/ca/ca.der" "$o/ca/ca.idx")
     fi
@@ -1140,7 +1140,7 @@ account() {
 }
 
 stage_rootfs() {
-    local p d f a m tag path files tc lics n= size
+    local p d f a m tag path files tc lics n= size ver
     hook_kernel check
     stage_inputs
     fall_check "$o/fallback"
@@ -1223,6 +1223,11 @@ stage_rootfs() {
     testkey_mark "$o" > "$dir/testkey"
     add 644 "$dir/testkey" etc/funeos/testkey player
     add 644 "$o/datatable" etc/funeos/datatable player
+    add 644 "$o/formats" etc/funeos/formats player
+    md5sum < "$o/$arch/funeos" | cut -c1-32 | text 644 etc/funeos/build
+    ver=$(tag_of "$o/$arch/funeos")
+    [[ $ver =~ ^[A-Za-z0-9._+-]+$ ]] || die "$o/$arch/funeos carries no single FUNEOS_VERSION tag"
+    echo "$ver" | text 644 etc/funeos/version
     mkdir -p "$dir/gen/etc/funeos"
     changes_cut "$o" "$(tag_of "$o/$arch/funeos")" "$dir/gen/etc/funeos/changes"
     add 644 "$dir/gen/etc/funeos/changes" etc/funeos/changes player
@@ -1363,8 +1368,8 @@ class_guard() {
         [[ -f $m ]] || die "no $m, run build/$b/fw.sh all"
         s=$(awk '$1 == "./etc/funeos/seq" && $2 == "f" {print $5}' "$m")
         [[ -n $s && -f $s && $(cat "$s") == 0 ]] || continue
-        mapfile -t bins < <(awk '$1 ~ /^\.\/usr\/bin\/funeos(-fwsig|-abrefill)?$/ && $2 == "f" {print $5}' "$m")
-        ((${#bins[@]})) || die "${m##*/}: no funeos, funeos-fwsig or funeos-abrefill"
+        mapfile -t bins < <(awk '$1 ~ /^\.\/usr\/bin\/funeos(-fwsig|-abrefill|-plslot)?$/ && $2 == "f" {print $5}' "$m")
+        ((${#bins[@]})) || die "${m##*/}: no funeos, funeos-fwsig, funeos-abrefill or funeos-plslot"
         if [[ $tc == release ]]; then
             python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "${bins[@]}" ||
                 die "${m##*/}: seq 0 class release with a test key in a binary"
@@ -1498,6 +1503,13 @@ EOF
     ((rc != 0)) || die "the mtd0 write helper's marker in system.img: ${bad//$'\n'/ }"
     ((rc == 1)) || die "the mtd0 write helper's marker search failed"
     [[ $(cat "$t/rn/etc/funeos/board") == "$b" ]] || die "etc/funeos/board is not $b"
+    cmp -s "$t/rn/etc/funeos/formats" "$o/formats" || die "etc/funeos/formats differs from the player build"
+    [[ $(cat "$t/rn/etc/funeos/build") == "$(md5sum < "$t/rn/usr/bin/funeos" | cut -c1-32)" ]] ||
+        die "etc/funeos/build is not the md5 of usr/bin/funeos"
+    f=$(tag_of "$t/rn/usr/bin/funeos")
+    [[ -n $f && $(cat "$t/rn/etc/funeos/version") == "$f" ]] ||
+        die "etc/funeos/version is not the FUNEOS_VERSION ${f:-none} of usr/bin/funeos"
+    echo "fw-$b: etc/funeos/formats as the player build, etc/funeos/build and version those of usr/bin/funeos"
     [[ ! -e $t/rn/usr/libexec/funeos-cardfw ]] || tar_rows "$t/rn"
     init_exit "$t/rn" "$t/rn"/etc/init.d/S* "$t/rn/etc/init.d/rcS" "$t/rn/etc/init.d/rcK"
     syntax "$t/rn"/etc/init.d/S* "$t/rn/etc/init.d/rcS" "$t/rn/etc/init.d/rcK" "$t/rn"/usr/libexec/*.sh

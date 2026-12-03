@@ -45,7 +45,7 @@ struct FwList {
     int not_listed = 0, not_read = 0;
     bool capped = false, timed = false, walk_timed = false, cut = false, update = false, record = false;
     bool pkg_cut = false, recovery_row = false, recovery_hidden = false, update_ours = false, k_bad = false;
-    bool busy = false;
+    bool busy = false, images = true;
 };
 
 struct FwChange {
@@ -76,7 +76,8 @@ bool fw_name_ok(const std::string& s);
 std::string fw_name(const std::string& claim, const std::string& build, const std::string& md5);
 std::string fw_shown(const std::string& claim, const std::string& build, const std::string& file);
 bool fw_record(const std::string& text, const std::string& board, FwRecord& out);
-FwWalk fw_walk(const std::string& card, const char* board, int max_entries, int64_t budget_ms, FwClock now);
+FwWalk fw_walk(const std::string& card, const char* board, int max_entries, int64_t budget_ms, FwClock now,
+               bool images = true);
 void fw_newest(std::vector<FwImage>& found);
 std::string fw_list_line(const FwImage& m);
 bool fw_list_read(const std::string& line, FwImage& m);
@@ -93,7 +94,7 @@ std::string fw_line(const FwList& L, const FwLineCtx& c);
 std::string fw_handoff(const FwImage& m);
 std::string fw_keep_handoff(const FwImage& m);
 bool fw_pl_read(const std::string& line, FwImage& m);
-std::pair<std::string, std::string> fw_pl_result(const std::string& line);
+std::pair<std::string, std::string> fw_pl_result(const std::string& line, int battery_min);
 void fw_packages(FwList& L, std::vector<FwImage> got);
 std::string fw_pl_why(const std::string& word, const std::string& pin);
 std::string fw_pl_handoff(const FwImage& m, uint64_t need, bool quiet = false);

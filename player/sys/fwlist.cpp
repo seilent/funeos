@@ -7,6 +7,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 
+#include "../board/board.h"
 #include "../core/ifaces.h"
 
 namespace fd {
@@ -152,7 +153,8 @@ bool fw_record(const std::string& text, const std::string& board, FwRecord& out)
     return true;
 }
 
-FwWalk fw_walk(const std::string& card, const char* board, int max_entries, int64_t budget_ms, FwClock now)
+FwWalk fw_walk(const std::string& card, const char* board, int max_entries, int64_t budget_ms, FwClock now,
+               bool images)
 {
     FwWalk L;
     int64_t t0 = now();
@@ -160,7 +162,7 @@ FwWalk fw_walk(const std::string& card, const char* board, int max_entries, int6
     std::vector<std::string> dirs = {card};
     struct stat rs;
     std::string rf = card + "/" + board + ".upt";
-    if (lstat(rf.c_str(), &rs) == 0 && S_ISREG(rs.st_mode)) {
+    if (images && lstat(rf.c_str(), &rs) == 0 && S_ISREG(rs.st_mode)) {
         FwImage m;
         m.path = L.root = rf;
         m.name = rf.substr(card.size() + 1);
@@ -191,8 +193,8 @@ FwWalk fw_walk(const std::string& card, const char* board, int max_entries, int6
             }
             struct stat st;
             bool pkg = ends(ln, ".fnpl");
-            if ((!pkg && !ends(ln, ".upt")) || ln.find(".part.") != std::string::npos || (top && ln == own) ||
-                lstat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+            if ((!pkg && (!images || !ends(ln, ".upt"))) || ln.find(".part.") != std::string::npos ||
+                (top && ln == own) || lstat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
                 continue;
             if (top && ln == "update.upt") {
                 L.update = true;
@@ -508,6 +510,8 @@ std::string fw_line(const FwList& L, const FwLineCtx& c)
             return c.card;
         if (L.busy)
             return "the card was busy";
+        if (!L.images)
+            return "";
         if (L.update && L.record)
             return L.update_ours ? "update.upt blocks flashing, move it"
                                  : "remove update.upt on a computer";
@@ -523,9 +527,11 @@ std::string fw_line(const FwList& L, const FwLineCtx& c)
         return first.empty() ? c.image : first + "\n" + c.image;
     if (!first.empty())
         return first;
-    bool only_k = std::all_of(L.rows.begin(), L.rows.end(), [](const FwImage& m) { return m.known; });
-    if (only_k && L.not_listed == 0 && L.not_read == 0 && !L.capped)
-        return "copy a funeOS .upt to a card folder";
+    bool only_k = L.images && std::all_of(L.rows.begin(), L.rows.end(), [](const FwImage& m) { return m.known; });
+    bool none = !L.images && !L.recovery_row && L.rows.empty();
+    if ((only_k || none) && L.not_listed == 0 && L.not_read == 0 && !L.capped)
+        return only_k ? std::string("copy a funeOS .upt to a card folder")
+                      : "copy " + std::string(board::kUpdateFile) + " to the card root";
     if (L.not_listed > 0)
         return std::to_string(L.not_listed) + " not listed: old, unsigned, other unit";
     if (L.not_read > 0)
@@ -580,12 +586,17 @@ bool fw_pl_read(const std::string& line, FwImage& m)
     return true;
 }
 
-std::pair<std::string, std::string> fw_pl_result(const std::string& line)
+std::pair<std::string, std::string> fw_pl_result(const std::string& line, int battery_min)
 {
     size_t c = line.find(": ");
-    if (c != std::string::npos)
-        return {line.substr(0, c), line.substr(c + 2)};
-    return {line, ends(line, " installed") ? "player updated" : ""};
+    if (c == std::string::npos)
+        return {line, ends(line, " installed") ? "player updated" : ""};
+    std::string w = line.substr(c + 2);
+    if (w.empty() || !std::all_of(w.begin(), w.end(), [](char x) { return x >= 'a' && x <= 'z'; }))
+        return {line.substr(0, c), w};
+    if (w == "battery")
+        return {line.substr(0, c), "battery under " + std::to_string(battery_min) + "%, charge or plug in first"};
+    return {line.substr(0, c), fw_pl_why(w, "not for this firmware")};
 }
 
 void fw_packages(FwList& L, std::vector<FwImage> got)
@@ -612,6 +623,8 @@ void fw_packages(FwList& L, std::vector<FwImage> got)
 
 std::string fw_pl_why(const std::string& w, const std::string& pin)
 {
+    bool a105 = board::kUpdateKind == board::UpdateKind::A105Ab;
+    const char* rescue = a105 ? "the install stopped" : "rescue did not start";
     return w == "signature" || w == "size"      ? "file damaged"
            : w == "key"                         ? "signed with an unknown key"
            : w == "board"                       ? "not for this player"
@@ -625,7 +638,7 @@ std::string fw_pl_why(const std::string& w, const std::string& pin)
            : w == "busy"                        ? "try again in a minute"
            : w == "card"                        ? "the card was busy"
            : w == "handoff"                     ? "the install did not start"
-           : w == "rescue"                      ? "rescue did not start"
+           : w == "rescue"                      ? rescue
            : w == "bound"                       ? "the check took too long"
                                                 : "the file did not read";
 }

@@ -15,7 +15,21 @@ namespace fd {
 
 class RecoveryPage {
 public:
-    enum class Act : uint8_t { None, Funeos, Android, Fastboot, PowerOff, Blockie, Wipe, Install, Skip, Row, Pick, Back };
+    enum class Act : uint8_t {
+        None,
+        Funeos,
+        Android,
+        Fastboot,
+        PowerOff,
+        Blockie,
+        Wipe,
+        Install,
+        Skip,
+        Row,
+        Pick,
+        Back,
+        BuiltIn,
+    };
     struct Row {
         const char* id;
         std::string title;
@@ -28,7 +42,8 @@ public:
     };
 
     explicit RecoveryPage(Fonts& f) : fonts_(f) {}
-    void menu(const std::string& line, int confirm_row = 1);
+    void menu(const std::string& line, const std::string& confirm = "bootandroid", bool player = false,
+              const std::string& focus = "");
     void menu(const std::string& line, const std::vector<Row>& rows, int focus);
     void set_row(int row, const std::string& value, std::vector<std::string> asks);
     void redraw() { dirty_ = true; }

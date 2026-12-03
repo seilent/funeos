@@ -31,6 +31,9 @@ if [[ $b == a30 ]]; then
 fi
 n=$(find "$o/fonts" -maxdepth 1 -type f 2> /dev/null | wc -l)
 [[ $n == 12 && -f $o/fonts/selawk.ttf ]] || die "$o/fonts holds $n files, want the 12 with selawk.ttf"
+for f in default.otf Korean.ttf; do
+    [[ -f $o/fallback/$f ]] || die "no $o/fallback/$f, run BOARD=$b player/build.sh dev"
+done
 c=$(python3 "$repo/player/sig/keys.py" --trust "$repo/build/sign" "$o/a32/funeos") ||
     die "keys.py --trust refuses $o/a32/funeos"
 [[ $(< "$o/trust") == "$c" ]] || die "$o/a32/funeos is a $c build, $o/trust says $(< "$o/trust")"
@@ -38,7 +41,7 @@ bb=$(BOARD=a30 "$repo/build/pkg/busybox.sh" a32) || die "BOARD=a30 build/pkg/bus
 e2=$("$repo/build/pkg/e2fsprogs.sh" a32) || die "build/pkg/e2fsprogs.sh a32 failed"
 [[ -f ${bb%/bin}/busybox.links ]] || die "no ${bb%/bin}/busybox.links"
 umask 022
-mkdir -p "$out/usr/bin" "$out/usr/libexec/funeos-bin" "$out/usr/share/funeos/fonts" "$out/usr/share/funeos/fallback" \
+mkdir -p "$out/usr/bin" "$out/usr/libexec/funeos-bin" "$out/usr/share/funeos/fonts" "$out/usr/resource/fonts" \
     "$out/etc/funeos"
 install -m 755 "$o/a32/funeos" "$o/a32/funeos-fbmsg" "$repo/build/rootfs/usr/bin/funeos.sh" "$out/usr/bin/"
 install -m 750 "$o/a32g/funeos-gl" "$out/usr/bin/funeos-gl"
@@ -55,9 +58,10 @@ for a in sh dd od tr md5sum mount umount mv cp wc readlink mkdir rmdir ls grep h
     [[ -L $out/usr/libexec/funeos-bin/$a ]] || die "busybox has no $a applet, which our scripts run"
 done
 install -m 644 "$o"/fonts/* "$out/usr/share/funeos/fonts/"
+install -m 644 "$o/fallback/default.otf" "$o/fallback/Korean.ttf" "$out/usr/resource/fonts/"
 install -m 644 "$repo/build/a30/rootfs/etc/mke2fs.conf" "$out/etc/mke2fs.conf"
 if [[ $b == a30 ]]; then
-    install -d -m 755 "$out/usr/libexec/funeos-bt" "$out/etc/funeos-bt/system.d" "$out/usr/share/doc/funeos/licenses"
+    install -d -m 755 "$out/usr/libexec/funeos-bt" "$out/etc/funeos-bt/system.d"
     install -m 755 "$bt/bin/bluetoothd" "$bt/bin/bluealsad" "$bt/bin/funeos-stpbt" \
         "$repo/build/rootfs/usr/libexec/funeos-bt/funeos-bt" "$out/usr/libexec/funeos-bt/"
     install -m 644 "$km/bluetooth.ko" "$km/rfcomm.ko" "$km/hci_vhci.ko" "$out/usr/libexec/funeos-bt/"
@@ -66,8 +70,25 @@ if [[ $b == a30 ]]; then
         "$out/etc/funeos-bt/"
     install -m 644 "$repo/build/rootfs/etc/funeos-bt/system.d/bluetooth.conf" \
         "$repo/build/rootfs/etc/funeos-bt/system.d/org.bluealsa.conf" "$out/etc/funeos-bt/system.d/"
-    install -m 644 "$bt"/licenses/*.txt "$out/usr/share/doc/funeos/licenses/"
 fi
+lics=("$o/licenses" "$o/audio/$b/licenses")
+[[ $b != a30 ]] || lics+=("$bt/licenses")
+install -d -m 755 "$out/usr/share/doc/funeos/licenses"
+install -m 644 "$repo/LICENSE" "$repo/THIRD_PARTY.md" "$out/usr/share/doc/funeos/"
+install -m 644 "${bb%/bin}/LICENSE" "$out/usr/share/doc/funeos/licenses/busybox.txt"
+install -m 644 "$e2/NOTICE" "$out/usr/share/doc/funeos/licenses/e2fsprogs.txt"
+install -m 644 "$repo/kernel/COPYING" "$out/usr/share/doc/funeos/licenses/linux.txt"
+for d in "${lics[@]}"; do
+    compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
+    for f in "$d"/*.txt; do
+        p=$out/usr/share/doc/funeos/licenses/${f##*/}
+        if [[ -e $p ]]; then
+            cmp -s "$f" "$p" || die "${p#"$out"/} differs between two license sources"
+            continue
+        fi
+        install -m 644 "$f" "$p"
+    done
+done
 echo "$b" > "$out/etc/funeos/board"
 md5sum < "$o/a32/funeos" | cut -c1-32 > "$out/etc/funeos/build"
 echo "$c" > "$out/etc/funeos/trust"

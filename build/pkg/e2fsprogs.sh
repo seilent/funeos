@@ -25,7 +25,7 @@ case $target in
     host)
         dst=$cache/e2fsprogs-host-$ver
         src=$cache/src/e2fsprogs-host-$ver
-        bins=(misc/mke2fs misc/dumpe2fs debugfs/debugfs)
+        bins=(misc/mke2fs misc/dumpe2fs debugfs/debugfs e2fsck/e2fsck)
         ;;
     *) echo "e2fsprogs.sh: target $target, want a64, a32 or host" >&2; exit 2 ;;
 esac
@@ -77,7 +77,7 @@ else
         --disable-defrag --without-libarchive --without-pthread > build.log 2>&1 ||
         { tail -n 30 build.log >&2; echo "e2fsprogs.sh: configure failed, $src/build.log" >&2; exit 1; }
     make -j"$jobs" libs >> build.log 2>&1 && make -j"$jobs" -C misc mke2fs dumpe2fs >> build.log 2>&1 &&
-        make -j"$jobs" -C debugfs debugfs >> build.log 2>&1 ||
+        make -j"$jobs" -C debugfs debugfs >> build.log 2>&1 && make -j"$jobs" -C e2fsck e2fsck >> build.log 2>&1 ||
         { tail -n 30 build.log >&2; echo "e2fsprogs.sh: build failed, $src/build.log" >&2; exit 1; }
 fi
 rm -rf "$dst.part"

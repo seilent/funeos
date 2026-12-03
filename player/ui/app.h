@@ -1876,9 +1876,13 @@ public:
     const char* home_item_name(int i) const { return items_[(size_t)i].name; }
     const char* home_item_sub(int i) const { return items_[(size_t)i].sub; }
     const Scroll& home_scroll() const { return home_scroll_; }
-    enum class WalkTarget : uint8_t { Home, Row, Col, Ring, Back, Mark, Art, Peek, Center, Top, Bottom, Pitch, Room };
+    enum class WalkTarget : uint8_t {
+        Home, Row, Col, Ring, Back, Mark, Art, Peek, Center, Top, Bottom, Pitch, Room, Repeat, Strip, QpPlaying, Jump,
+        Volume, Lyric
+    };
     bool walk_point(WalkTarget t, int index, fx& x, fx& y);
     bool walk_clear(fx x, fx y) const;
+    bool lyrics_sheet_up() const { return over_ == Over::Sheet && sheet_.lyrics; }
     bool walk_calm() const;
     bool walk_settled(int64_t now) const;
 

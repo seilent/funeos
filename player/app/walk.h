@@ -20,6 +20,7 @@
 #include "../core/log.h"
 #include "../lib/library.h"
 #include "../lib/search.h"
+#include "../lib/section.h"
 #include "../lib/util.h"
 #include "../ui/app.h"
 #include "../ui/size.h"
@@ -78,7 +79,8 @@ struct Walk {
     static constexpr const char* kBlocked = "no point off a bluetooth row";
 
     enum class Verb : uint8_t {
-        Wait, Hold, Home, Pivot, Open, Scroll, Play, Volume, Lyrics, Quickplay, Saver, Wake, Back, NowPlaying, Resume
+        Wait, Hold, Home, Pivot, Open, Scroll, Play, Volume, Lyrics, Quickplay, Saver, Wake, Back, NowPlaying, Resume,
+        Repeat, QpSwipe, BackSwipe, QpPlaying, LetterUp, Letter, Jump, VolStep, Offset
     };
     struct Line {
         int no = 0;
@@ -97,11 +99,12 @@ struct Walk {
     int64_t start_ms;
     std::string record;
     std::vector<Line> lines;
-    std::string skips;
+    std::string skips, repeat_was;
     std::function<void(int, int, const char*)> shoot;
-    std::function<bool()> playing, will_play;
+    std::function<bool()> playing, will_play, book_queue;
+    std::function<int()> percent;
     bool live = false, acted = false, vol_open = false, more = false;
-    int at = -1, tries = 0, cycle = -1;
+    int at = -1, tries = 0, cycle = -1, vol_from = -1;
     int64_t hold_until = -1, busy_at = 0, calm_at = 0, acted_at = 0, until = -1, goal = 0, film_until = -1,
             film_left = 0;
     uint32_t film_dropped = 0;
@@ -129,7 +132,8 @@ struct Walk {
         static const std::pair<const char*, Verb> bare[] = {{"play", Verb::Play}, {"volume", Verb::Volume},
                                                             {"quickplay", Verb::Quickplay}, {"saver", Verb::Saver},
                                                             {"wake", Verb::Wake}, {"back", Verb::Back},
-                                                            {"nowplaying", Verb::NowPlaying}, {"resume", Verb::Resume}};
+                                                            {"nowplaying", Verb::NowPlaying}, {"resume", Verb::Resume},
+                                                            {"letter", Verb::Letter}, {"offset", Verb::Offset}};
         lines.clear();
         int no = 0;
         for (size_t p = 0; p < text.size(); no++) {
@@ -187,11 +191,48 @@ struct Walk {
                     why = v + " takes a name";
                     return false;
                 }
+            } else if (v == "scroll" && w.size() == 3 && w[1] == "up" && w[2] == "letter") {
+                l.verb = Verb::LetterUp;
             } else if (v == "scroll") {
                 l.verb = Verb::Scroll;
                 l.flag = w.size() == 3 && w[1] == "down";
                 if (w.size() != 3 || (w[1] != "down" && w[1] != "up") || !number(w[2], 1, kMaxRows, l.n)) {
                     why = "scroll takes down or up and a number of rows from 1 to " + std::to_string(kMaxRows);
+                    return false;
+                }
+            } else if (v == "repeat") {
+                l.verb = Verb::Repeat;
+                if (w.size() != 2 || w[1] != "one") {
+                    why = "repeat takes one";
+                    return false;
+                }
+            } else if (v == "quickplay" && w.size() > 1) {
+                l.verb = w[1] == "playing" ? Verb::QpPlaying : Verb::QpSwipe;
+                if (w.size() != 2 || (w[1] != "swipe" && w[1] != "playing")) {
+                    why = "quickplay takes nothing, swipe or playing";
+                    return false;
+                }
+            } else if (v == "back" && w.size() > 1) {
+                l.verb = Verb::BackSwipe;
+                if (w.size() != 2 || w[1] != "swipe") {
+                    why = "back takes nothing or swipe";
+                    return false;
+                }
+            } else if (v == "volume" && w.size() > 1) {
+                l.verb = Verb::VolStep;
+                l.flag = w[1] == "up";
+                if (w.size() != 2 || (w[1] != "up" && w[1] != "down")) {
+                    why = "volume takes nothing, up or down";
+                    return false;
+                }
+            } else if (v == "jump") {
+                l.verb = Verb::Jump;
+                l.name = rest;
+                std::string fold = search_fold(rest);
+                while (l.n < kSectionCount && fold != section_letter(l.n) && rest != section_letter(l.n))
+                    l.n++;
+                if (w.size() != 2 || l.n == kSectionCount) {
+                    why = "jump takes one letter of the letter grid";
                     return false;
                 }
             } else if (v == "lyrics") {
@@ -264,6 +305,7 @@ struct Walk {
         cycle++;
         live = true;
         vol_open = more = false;
+        vol_from = -1;
         at = -1;
         busy_at = calm_at = now;
         hold_until = now + hold_after(0, 0);
@@ -376,7 +418,7 @@ struct Walk {
     void done(int64_t now, int64_t ms)
     {
         Verb v = lines[(size_t)at].verb;
-        vol_open = v == Verb::Volume || (vol_open && v == Verb::Wait);
+        vol_open = v == Verb::Volume || v == Verb::VolStep || (vol_open && v == Verb::Wait);
         hold_until = now + hold_after(at + 1, ms);
         if (shoot && still(v) && app.walk_settled(now))
             shoot(cycle, lines[(size_t)at].no, word(v));
@@ -388,10 +430,12 @@ struct Walk {
             return false;
         PageId t = app.top();
         if (v == Verb::Back)
-            return app.phase() == Phase::Page &&
-                   (t == PageId::Hub || t == PageId::Books || t == PageId::Artist || t == PageId::Album ||
-                    t == PageId::List || t == PageId::Settings);
-        return (v == Verb::Scroll || v == Verb::Open || v == Verb::Pivot || v == Verb::Home) &&
+            return (app.phase() == Phase::Home && !app.quickplay_front()) ||
+                   (app.phase() == Phase::Page &&
+                    (t == PageId::Hub || t == PageId::Books || t == PageId::Artist || t == PageId::Album ||
+                     t == PageId::List || t == PageId::Settings || t == PageId::AlbumCol));
+        return (v == Verb::Scroll || v == Verb::Open || v == Verb::Pivot || v == Verb::Home ||
+                v == Verb::QpSwipe || v == Verb::BackSwipe || v == Verb::LetterUp || v == Verb::Jump) &&
                (app.phase() == Phase::Page || app.phase() == Phase::Home);
     }
 
@@ -399,6 +443,7 @@ struct Walk {
     {
         switch (v) {
         case Verb::Scroll:
+        case Verb::LetterUp:
             return "scroll";
         case Verb::Open:
             return "open";
@@ -407,7 +452,12 @@ struct Walk {
         case Verb::Home:
             return "home";
         case Verb::Back:
+        case Verb::BackSwipe:
             return "back";
+        case Verb::QpSwipe:
+            return "quickplay";
+        case Verb::Jump:
+            return "jump";
         default:
             return "";
         }
@@ -581,13 +631,14 @@ struct Walk {
             std::shared_ptr<const Snapshot> s = h.library();
             return s && section_find(h.model(), *s, named, row, col);
         }
-        const ListModel* m = app.top() == PageId::Artist  ? app.artist_page().pane().model()
-                             : app.top() == PageId::Album ? app.album_page().pane().model()
-                             : app.top() == PageId::List  ? app.list_page().pane().model()
-                                                          : nullptr;
+        const ListModel* m = app.top() == PageId::Artist     ? app.artist_page().pane().model()
+                             : app.top() == PageId::Album    ? app.album_page().pane().model()
+                             : app.top() == PageId::List     ? app.list_page().pane().model()
+                             : app.top() == PageId::AlbumCol ? app.albcol_page().pane().model()
+                                                             : nullptr;
         col = 0;
         row = list_find(m, [&](const Row& r, const std::string&) {
-            return r.kind == Row::Item && named(r.primary.c_str());
+            return r.kind == Row::Item && !r.cells[0].letter && named(r.primary.c_str());
         });
         return row >= 0;
     }
@@ -733,6 +784,11 @@ struct Walk {
                 stop(now, "the volume overlay takes no exit tap and does not close");
             return;
         }
+        if (app.overlay() == Over::Sheet) {
+            if (!app.lyrics_sheet_up() || !app.walk_point(T::Back, 0, x, y))
+                return stop(now, "the sheet takes no back tap");
+            return tap(now, x, y, kTapMs);
+        }
         if (app.mv_session())
             return touch(now, T::Center, "back");
         bool none = app.overlay() == Over::None && !app.saver_shown();
@@ -783,12 +839,214 @@ struct Walk {
         acted_at = now;
     }
 
+    void repeat(int64_t now)
+    {
+        std::string r = app.now_playing().repeat_word();
+        if (r == "one")
+            return done(now, kHoldMs);
+        if (!acted && (app.receiver_hold() || app.phone_track()))
+            return stop(now, "repeat is refused in the receiver role");
+        if (!book_queue)
+            return stop(now, "repeat has no player state");
+        if (!acted && book_queue())
+            return stop(now, "a book queue takes no repeat");
+        if (acted && r == repeat_was) {
+            if (now - acted_at >= kReactMs)
+                stop(now, "repeat changed nothing on the screen");
+            return;
+        }
+        fx x, y;
+        if (++tries > 2)
+            return stop(now, "repeat did not reach one");
+        if (!app.walk_point(T::Repeat, 0, x, y))
+            return stop(now, "repeat has no ring to tap on this screen");
+        repeat_was = r;
+        tap(now, x, y, kTapMs);
+    }
+
+    void qp_swipe(int64_t now)
+    {
+        if (acted)
+            return react(now, "quickplay swipe");
+        if (app.phase() != Phase::Home || app.quickplay_front())
+            return stop(now, "not on home");
+        if (!app.prefs().quickplay)
+            return skip(now, "QUICKPLAY is off");
+        swipe(now, false);
+        before = sig();
+        acted = true;
+        acted_at = now;
+    }
+
+    void back_swipe(int64_t now)
+    {
+        if (acted)
+            return react(now, "back swipe");
+        fx x, y;
+        if (!app.walk_point(T::Strip, 0, x, y))
+            return stop(now, "Quickplay is not in front");
+        if (!app.walk_clear(x, y))
+            return stop(now, kBlocked);
+        line(x, y, x - canvas_w() / 3, y, kSwipeFrames, false);
+        before = sig();
+        acted = true;
+        acted_at = now;
+    }
+
+    void qp_playing(int64_t now)
+    {
+        if (acted) {
+            if (app.phase() == Phase::Np)
+                return done(now, kHoldMs);
+            if (now - acted_at >= kReactMs)
+                stop(now, "quickplay playing changed nothing on the screen");
+            return;
+        }
+        if (app.phase() != Phase::Home || !app.quickplay_front())
+            return stop(now, "Quickplay is not in front");
+        if (app.receiver_hold() || app.phone_track())
+            return stop(now, "quickplay playing is refused in the receiver role");
+        if (!app.quickplay().playing_shown())
+            return skip(now, "nothing is playing");
+        fx x, y;
+        if (app.walk_point(T::QpPlaying, 0, x, y))
+            return tap(now, x, y, kTapMs);
+        if (++tries > kTries || !reach(now, y))
+            stop(now, "the playing tile not reached");
+    }
+
+    bool albums() const
+    {
+        return app.phase() == Phase::Page && app.top() == PageId::Hub && app.hub().pivot() == kAlbumPivot;
+    }
+
+    bool letter_cell(int& row, int& col)
+    {
+        const SectionModel* m = albums() ? app.hub().model() : nullptr;
+        fx x, y;
+        for (row = 0; m && row < m->count(); row++)
+            for (col = 0; col < m->cells(row); col++)
+                if (m->is_letter(row, col) && app.walk_point(T::Row, row, x, y))
+                    return true;
+        return false;
+    }
+
+    void letter_up(int64_t now)
+    {
+        int row, col;
+        fx x, up, pitch;
+        if (!albums())
+            return stop(now, "not on the albums grid");
+        if (letter_cell(row, col))
+            return done(now, kHoldMs);
+        if (!app.walk_point(T::Room, 0, x, up) || up <= 0)
+            return stop(now, "no letter above");
+        if (!app.walk_point(T::Pitch, 0, x, pitch) || pitch <= 0)
+            return stop(now, "no list to scroll");
+        if (++tries > kTries)
+            return stop(now, "no letter after " + std::to_string(kTries) + " strokes");
+        stroke(now, -pitch);
+    }
+
+    void letter(int64_t now)
+    {
+        if (acted) {
+            if (app.overlay() == Over::Jump)
+                return done(now, kHoldMs);
+            if (now - acted_at >= kReactMs)
+                stop(now, "letter changed nothing on the screen");
+            return;
+        }
+        int row, col;
+        fx x, y, cy;
+        if (!letter_cell(row, col))
+            return stop(now, "no letter cell whole on screen");
+        if (!app.walk_point(T::Row, row, x, y) || !app.walk_point(T::Col, col, x, cy))
+            return stop(now, "no letter cell point");
+        tap(now, x, y, kTapMs);
+    }
+
+    void jump(int64_t now, const Line& l)
+    {
+        if (acted) {
+            if (app.phase() == Phase::Page && app.top() == PageId::AlbumCol)
+                return done(now, kHoldMs);
+            if (now - acted_at >= kReactMs)
+                stop(now, app.overlay() == Over::Jump ? "the letter grid is still up" : "no letter page opened");
+            return;
+        }
+        if (app.overlay() != Over::Jump)
+            return stop(now, "no letter grid up");
+        if (!app.jump().has(l.n))
+            return stop(now, "letter " + l.name + " is dim");
+        fx x, y;
+        if (app.walk_point(T::Jump, l.n, x, y))
+            return tap(now, x, y, kTapMs);
+        if (++tries > kTries || !reach(now, y))
+            stop(now, "letter " + l.name + " not reached");
+    }
+
+    void vol_step(int64_t now, const Line& l)
+    {
+        if (!percent)
+            return stop(now, "volume has no player state");
+        if (acted) {
+            int n = percent();
+            bool pair = !l.flag && vol_from >= 0;
+            if (l.flag ? n > goal : pair ? n <= vol_from : n < goal) {
+                if (!l.flag)
+                    vol_from = -1;
+                return done(now, kHoldMs);
+            }
+            if (app.overlay() != Over::Volume)
+                return stop(now, "the volume overlay closed");
+            if (now - acted_at >= kReactMs && pair)
+                stop(now, "volume down left the level at " + std::to_string(n) + ", not " +
+                              std::to_string(vol_from));
+            else if (now - acted_at >= kReactMs)
+                stop(now, std::string("volume ") + (l.flag ? "up" : "down") + " changed nothing");
+            return;
+        }
+        fx x, y, stride;
+        if (app.overlay() != Over::Volume)
+            return stop(now, "the volume overlay is not up");
+        if (!app.walk_point(T::Volume, 2, x, stride) || !app.walk_point(T::Volume, l.flag ? 0 : 1, x, y) ||
+            !app.walk_clear(x, y))
+            return stop(now, "the volume overlay takes no drag now");
+        fx slop = std_u(tok::touchSlop) + kOne, lead = l.flag ? y - slop : y + slop,
+           to = l.flag ? lead - stride : lead + stride;
+        line(x, y, x, lead, 1, true);
+        line(x, lead, x, to, kSwipeFrames, true);
+        line(x, to, x, to, kStillFrames, false);
+        goal = percent();
+        if (l.flag)
+            vol_from = (int)goal;
+        acted = true;
+        acted_at = now;
+    }
+
+    void offset(int64_t now)
+    {
+        if (acted) {
+            if (app.lyrics_sheet_up())
+                return done(now, kHoldMs);
+            if (now - acted_at >= kReactMs)
+                stop(now, "offset changed nothing on the screen");
+            return;
+        }
+        fx x, y;
+        if (!app.walk_point(T::Lyric, 0, x, y))
+            return stop(now, "the lyrics sheet is not allowed here");
+        tap(now, x, y, kTapMs);
+    }
+
     void run(int64_t now)
     {
         const Line& l = lines[(size_t)at];
         bool reacting = acted && l.verb != Verb::Scroll && l.verb != Verb::Saver;
         if (app.overlay() != Over::None && l.verb != Verb::Wait && !reacting &&
-            !(l.verb == Verb::Back && app.overlay() == Over::Volume))
+            !((l.verb == Verb::Back || l.verb == Verb::VolStep) && app.overlay() == Over::Volume) &&
+            !(l.verb == Verb::Jump && app.overlay() == Over::Jump) && !(l.verb == Verb::Back && app.lyrics_sheet_up()))
             return stop(now, "an overlay is up");
         switch (l.verb) {
         case Verb::Wait:
@@ -827,6 +1085,24 @@ struct Walk {
             return now_playing(now);
         case Verb::Resume:
             return resume(now);
+        case Verb::Repeat:
+            return repeat(now);
+        case Verb::QpSwipe:
+            return qp_swipe(now);
+        case Verb::BackSwipe:
+            return back_swipe(now);
+        case Verb::QpPlaying:
+            return qp_playing(now);
+        case Verb::LetterUp:
+            return letter_up(now);
+        case Verb::Letter:
+            return letter(now);
+        case Verb::Jump:
+            return jump(now, l);
+        case Verb::VolStep:
+            return vol_step(now, l);
+        case Verb::Offset:
+            return offset(now);
         }
     }
 

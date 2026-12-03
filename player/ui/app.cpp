@@ -9266,6 +9266,7 @@ bool App::walk_point(WalkTarget t, int index, fx& x, fx& y)
     ListView* lv = phase_ == Phase::Page ? list_view(top()) : nullptr;
     bool settings = phase_ == Phase::Page && top() == PageId::Settings;
     bool home = phase_ == Phase::Home && !qp_front_ && over_ == Over::None;
+    bool qp = phase_ == Phase::Home && qp_front_ && over_ == Over::None, grid = over_ == Over::Jump && !over_moving_;
     fx reach = 4 * canvas_h(), bottom = bar_here() ? NavBar::top() : canvas_h();
     x = home ? (kHome.bar_x + canvas_w()) / 2 : canvas_w() / 2;
     y = canvas_h() / 2;
@@ -9309,6 +9310,11 @@ bool App::walk_point(WalkTarget t, int index, fx& x, fx& y)
             x = tok::vol_exitX;
             y = tok::vol_exitY;
             return !vol_.closing(now_ + ms(tok::motion_volumeRestSlow) + kLandMs) && vol_.hit(x, y) == VolumeHud::Exit;
+        }
+        if (over_ == Over::Sheet && sheet_.lyrics) {
+            x = canvas_w() / 2;
+            y = fx_div(fx_int(menu_.bottom_px() - menu_.panel_h()), ppu()) / 2;
+            return !over_moving_ && !row_field();
         }
         if (over_ != Over::None)
             return false;
@@ -9356,10 +9362,44 @@ bool App::walk_point(WalkTarget t, int index, fx& x, fx& y)
     case WalkTarget::Center:
         x = canvas_w() / 2;
         return true;
+    case WalkTarget::Repeat:
+        np_.ring_center(1, x, y);
+        return phase_ == Phase::Np && over_ == Over::None && !saver_.visible(now_) && !np_.lyrics_shown() &&
+               !np_.variant() && !(player_ && player_->book_queue());
+    case WalkTarget::Strip:
+        x = (kHome.qp_w + canvas_w()) / 2;
+        return qp;
+    case WalkTarget::QpPlaying: {
+        qp_.tile_center(0, x, y);
+        const QpTile* tile = qp_.tile(0);
+        return qp && qp_.playing_shown() && tile && tile->section == kPlayingSection &&
+               y >= tok::statusTop + tok::statusHeight && y < canvas_h() && qp_.tile_at(x, y) == 0;
+    }
+    case WalkTarget::Jump: {
+        jump_.cell_center(index, x, y);
+        fx half = (jump_lay().pitch - jump_lay().gap) / 2;
+        return grid && jump_.has(index) && jump_.hit(x, y) == index && y - half >= tok::edge &&
+               y + half <= surface_bottom() - tok::edge;
+    }
+    case WalkTarget::Volume: {
+        Scope kept(Fit::Kept, "walk.vol");
+        fx ring = vol_lay().ring_y;
+        x = tok::canvasW / 2;
+        y = index == 2 ? tok::vol_slideStride : index ? (tok::vol_plusY + ring) / 2 : (ring + tok::vol_minusY) / 2;
+        return over_ == Over::Volume && !vol_.closing(now_ + ms(tok::motion_volumeRestSlow) + kLandMs) &&
+               (index == 2 || vol_.hit(x, y) == VolumeHud::None);
+    }
+    case WalkTarget::Lyric:
+        x = canvas_w() / 2;
+        return phase_ == Phase::Np && over_ == Over::None && !saver_.visible(now_) && np_.lyrics_shown() &&
+               !mv_session_ && lyrics_sheet_can() && !back_ring_hit(x, y, kNpBackRing);
     case WalkTarget::Top:
     case WalkTarget::Bottom: {
         pos64 lo = 0, hi = bottom;
-        if (lv) {
+        if (grid) {
+            lo = tok::edge;
+            hi = surface_bottom();
+        } else if (lv) {
             lo = (pos64)lv->top() - lv->lift();
             hi = lv->bottom();
             if (top() == PageId::Album)
@@ -9367,16 +9407,25 @@ bool App::walk_point(WalkTarget t, int index, fx& x, fx& y)
         } else if (settings) {
             lo = tok::page_contentTop;
             hi = content_bottom();
-        } else if (!home) {
+        } else if (!home && !qp) {
             return false;
         }
         y = (fx)std::clamp<pos64>(t == WalkTarget::Top ? lo : hi, -reach, reach);
         return hi > lo;
     }
     case WalkTarget::Pitch:
-        y = lv ? lv->pitch() : settings ? sz().settingsPitch : kHome.pitch;
-        return lv || settings || home;
+        y = grid       ? jump_lay().pitch
+            : lv       ? lv->pitch()
+            : settings ? sz().settingsPitch
+            : qp       ? kHome.qp_tile + tok::qpGutter
+                       : kHome.pitch;
+        return grid || lv || settings || qp || home;
     case WalkTarget::Room: {
+        if (grid || qp) {
+            pos64 pos = grid ? jump_.offset() : qp_.view().pos, limit = grid ? jump_.limit() : qp_.view().limit;
+            y = (fx)std::clamp<pos64>(index > 0 ? limit - pos : pos, 0, INT32_MAX);
+            return true;
+        }
         const Scroll* s = lv ? &lv->scroll() : settings ? &settings_.scroll() : home ? &home_scroll_ : nullptr;
         if (!s)
             return false;
@@ -9393,9 +9442,15 @@ bool App::walk_clear(fx x, fx y) const
     Event e{Ev::TouchDown, now_, x, y};
     if (kbd_.active())
         return false;
+    if (over_ == Over::Jump)
+        return !over_moving_ && y < surface_bottom();
+    if (over_ == Over::Sheet && sheet_.lyrics)
+        return !over_moving_ && !lyr_field_.editing() &&
+               y < fx_div(fx_int(menu_.bottom_px() - menu_.panel_h()), ppu());
     if (over_ != Over::None) {
         Scope kept(Fit::Kept, "walk.clear.vol");
-        return over_ == Over::Volume && vol_.hit(x, y) == VolumeHud::Exit;
+        int h = vol_.hit(x, y);
+        return over_ == Over::Volume && (h == VolumeHud::Exit || h == VolumeHud::None);
     }
     if (y >= NavBar::top() && (np_phase(phase_) ? strip_hit(e, now_) : bar_here()))
         return false;
@@ -9418,16 +9473,19 @@ bool App::walk_calm() const
 
 bool App::walk_settled(int64_t now) const
 {
-    if (!walk_calm() || move_.live() || pan_moving_ || pan_drag_ || finger_ || wake_.t0 >= 0)
+    if (!walk_calm() || move_.live() || pan_moving_ || pan_drag_ || finger_ || wake_.t0 >= 0 || albcol_due_ ||
+        albcol_pending_ >= 0)
         return false;
     if (saver_.visible(now))
         return saver_.shown() && now >= saver_.first_at();
     if (over_ == Over::Volume)
         return now >= vol_.end_at() && !vol_.closing(now);
+    if (over_ == Over::Jump)
+        return !over_moving_ && !jump_.moving() && !jump_.dragging();
     if (over_ != Over::None)
         return !over_moving_;
     if (phase_ == Phase::Home)
-        return !home_scroll_.moving() && !home_drag_ && !home_moving(now);
+        return !home_scroll_.moving() && !home_drag_ && !home_moving(now) && !(qp_front_ && qp_.scrolling());
     if (phase_ == Phase::Page)
         return page_idle(top(), now);
     return var_at_ < 0 && !np_.backdrop_fading(now) && !np_.press_moving(now) && !np_.dim_moving(now) &&

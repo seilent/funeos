@@ -11960,6 +11960,8 @@ int main(int argc, char** argv)
     walk.film(film_path);
     walk.playing = [&player] { return player.playing(); };
     walk.will_play = [&player] { return player.will_play(); };
+    walk.book_queue = [&player] { return player.book_queue(); };
+    walk.percent = [&player] { return player.percent(); };
     bool film_was = false;
     int shot_warned = -1;
     walk.shoot = [&](int cycle, int line, const char* verb) {

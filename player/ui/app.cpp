@@ -25215,7 +25215,7 @@ void App::np_home_layer(int64_t now, LayerBuf& dst, Rect band)
     }
 #endif
     Canvas c = layer_canvas(dst);
-    c.set_keyed(&dst != &layer_[0]);
+    c.set_keyed(&dst != &layer_[0], palette(ui_scheme()).bg);
     buf_ground(dst) = flat_ground(c, ui_scheme());
     c.set_bound(band);
     c.set_clip(band);

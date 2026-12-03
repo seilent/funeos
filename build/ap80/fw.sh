@@ -73,6 +73,14 @@ player_files() {
     install -m 664 "$o/seq" "$dst/etc/funeos/seq"
     md5sum < "$o/mips/funeos" | cut -c1-32 > "$dst/etc/funeos/build"
     chmod 664 "$dst/etc/funeos/build"
+    local tag s
+    tag=$(strings -n 8 "$o/mips/funeos" | sed -n 's/^FUNEOS_VERSION //p' | LC_ALL=C sort -u)
+    s=$(cat "$o/seq")
+    [[ $s != 0 ]] || s=$("$repo/build/sign/fwseq.sh" "${tag%%-*}")
+    python3 "$repo/build/sign/fwstate.py" imgchanges --changes "$repo/build/release/changes.txt" --seq "$s" \
+        --out "$dst/etc/funeos/changes" > /dev/null ||
+        { echo "fw: no changes cut for $tag (seq $s) from build/release/changes.txt" >&2; exit 1; }
+    chmod 664 "$dst/etc/funeos/changes"
     local bt=${FUNEOS_BT_OUT:-$repo/player/bt/out}
     [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad ]] ||
         { echo "fw: no Bluetooth build in $bt/bin, run player/bt/build.sh" >&2; exit 1; }

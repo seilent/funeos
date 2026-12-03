@@ -113,8 +113,8 @@ touch_off() {
 bootmode() {
     local p=$t/funeos.rebootcmd m=
     [ -x "$r/usr/bin/funeos-early" ] && [ ! -e "$t/funeos.poweroff" ] || return 0
-    [ "$(find "$t" -maxdepth 0 -type d -user 0 ! -perm /022 2> /dev/null)" = "$t" ] || return 0
-    [ "$(find "$p" -maxdepth 0 -type f -user 0 ! -perm /022 2> /dev/null)" = "$p" ] || return 0
+    [ "$(find "$t" -maxdepth 0 -type d -user 0 ! -perm -020 ! -perm -002 2> /dev/null)" = "$t" ] || return 0
+    [ "$(find "$p" -maxdepth 0 -type f -user 0 ! -perm -020 ! -perm -002 2> /dev/null)" = "$p" ] || return 0
     read -r m 2> /dev/null < "$p"
     [ "$m" = loader ] || return 0
     "$r/usr/bin/funeos-early" loader || say "funeos-early loader failed, plain reboot"

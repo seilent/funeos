@@ -65,6 +65,7 @@ private:
     Toast toast_;
     Buffer page_, layer_;
     Rect bounds_;
+    std::string why_;
 };
 
 }

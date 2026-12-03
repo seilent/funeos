@@ -227,6 +227,7 @@ trait kDeviceName "fune ap80"
 trait kPlayerPkg 0
 trait kPlayerFile ""
 trait kUsbMaker "fune"
+trait kSetupForm None
 trait kGlBufKb 0
 trait kGlUpSpans 0
 trait kWebId 0
@@ -254,4 +255,5 @@ pred hosted 0
 pred net 0
 pred pkg 0
 pred rescue 0
+pred setup 0
 pred spans 0

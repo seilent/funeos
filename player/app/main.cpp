@@ -24,6 +24,7 @@
 #include <sys/statvfs.h>
 #include <sys/timerfd.h>
 #include <sys/un.h>
+#include <thread>
 #include <time.h>
 #include <unistd.h>
 #include <vector>
@@ -32,6 +33,7 @@
 #include "../bt/bt.h"
 #include "../bt/btart.h"
 #include "../bt/link.h"
+#include "../bt/spawn.h"
 #include "../core/clock.h"
 #include "../core/crash.h"
 #include "../core/ifaces.h"
@@ -95,7 +97,6 @@
 #include <mutex>
 #include <sys/eventfd.h>
 #include <sys/mount.h>
-#include <thread>
 
 #include "../sys/a105update.h"
 #include "../sys/abdata.h"
@@ -104,13 +105,13 @@
 #include "../sys/update.h"
 #include "../ui/recoverypage.h"
 #include "../ui/recoveryrun.h"
-#include "../ui/setuppage.h"
 #endif
 #include "../ui/accent.h"
 #include "../ui/app.h"
 #include "../ui/fill.h"
 #include "../ui/player.h"
 #include "../ui/qppan.h"
+#include "../ui/setuppage.h"
 #include "../ui/size.h"
 #include "../ui/tiles.h"
 #include "powerdown.h"
@@ -2963,6 +2964,158 @@ int run_chargewait(Fonts& fonts)
 }
 #endif
 
+template <class P> struct PageLoop {
+    std::string run, mark;
+    P p;
+    Input in{KeyUse::Menu};
+    Markers mk;
+    std::thread worker;
+    std::atomic<bool> done{false};
+    bool busy = false, quit = false, first = true, running = true;
+    int sfd = -1, ep = -1, hfd = -1;
+
+    void watch(int fd)
+    {
+        epoll_event e{};
+        e.events = EPOLLIN;
+        e.data.fd = fd;
+        epoll_ctl(ep, EPOLL_CTL_ADD, fd, &e);
+    }
+
+    bool open(const std::string& data, const char* what)
+    {
+        sigset_t mask;
+        sigemptyset(&mask);
+        for (int sig : {SIGTERM, SIGINT, SIGHUP, SIGUSR1, SIGCHLD})
+            sigaddset(&mask, sig);
+        sigprocmask(SIG_BLOCK, &mask, nullptr);
+        sfd = signalfd(-1, &mask, SFD_CLOEXEC);
+        set_ui_scheme(App::pref_scheme(Prefs{}));
+        if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
+            return false;
+        in.open_all(false);
+        mk.start(run, paths().dev + "/healthy_s", data + "/clean");
+        ep = epoll_create1(EPOLL_CLOEXEC);
+        hfd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+        if (sfd < 0 || ep < 0 || hfd < 0) {
+            perror((std::string("funeos: ") + what + " event setup").c_str());
+            return false;
+        }
+        watch(sfd);
+        watch(hfd);
+        if (p.event_fd() >= 0)
+            watch(p.event_fd());
+        for (int fd : in.fds())
+            watch(fd);
+        itimerspec hb{};
+        hb.it_value.tv_sec = 2;
+        hb.it_interval.tv_sec = 2;
+        timerfd_settime(hfd, 0, &hb, nullptr);
+        return true;
+    }
+
+    template <class F> void work(F fn)
+    {
+        busy = true;
+        done = false;
+        worker = std::thread([this, fn]() mutable {
+            fn();
+            done = true;
+        });
+    }
+
+    void dump()
+    {
+        Surface s = p.screen();
+        std::vector<Pix> rows((size_t)kPortraitW * kPortraitH);
+        for (int y = 0; y < kPortraitH; y++)
+            std::copy_n(s.row(y), kPortraitW, rows.data() + (size_t)y * kPortraitW);
+        write_atomic(run + "/funeos.fb", rows.data(), rows.size() * sizeof(Pix), "", 0600);
+    }
+
+    template <class Act, class Settled> int loop(SetupPage& page, Act act, Settled settled)
+    {
+        std::vector<Event> evs;
+        int64_t drawn = -1;
+        while (running) {
+            int64_t nms = now_ns() / 1000000;
+            int timeout = !p.lost() && page.animating(nms) ? p.frame_wait(nms, drawn) : busy ? 16 : -1;
+            for (int64_t at : {page.wake_at(nms), in.deadline()})
+                if (at >= 0) {
+                    int d = (int)std::clamp<int64_t>(at - nms, 0, 60000);
+                    timeout = timeout < 0 ? d : std::min(timeout, d);
+                }
+            epoll_event ev[8];
+            int n = epoll_wait(ep, ev, 8, timeout);
+            nms = now_ns() / 1000000;
+            evs.clear();
+            for (int i = 0; i < n; i++) {
+                int fd = ev[i].data.fd;
+                if (fd == sfd) {
+                    signalfd_siginfo si;
+                    if (read(sfd, &si, sizeof si) != sizeof si)
+                        continue;
+                    if (si.ssi_signo == SIGUSR1) {
+                        dump();
+                    } else if (si.ssi_signo == SIGHUP) {
+                        log_info_set(env("FUNEOS_LOG_INFO", "0") == "1" ||
+                                     access((paths().dev + "/log").c_str(), F_OK) == 0);
+                        printf("funeos: debug log %s\n", log_info_on() ? "on" : "off");
+                    } else if (si.ssi_signo == SIGTERM || si.ssi_signo == SIGINT) {
+                        quit = true;
+                    }
+                } else if (fd == hfd) {
+                    uint64_t x;
+                    if (read(hfd, &x, sizeof x) > 0)
+                        mk.heartbeat(nms);
+                } else if (fd == p.event_fd()) {
+                    uint64_t x;
+                    ssize_t r = read(fd, &x, sizeof x);
+                    (void)r;
+                } else {
+                    in.read(fd, evs);
+                }
+            }
+            in.tick(nms, evs);
+            for (const Event& e : evs) {
+                SetupPage::Act a = page.event(e, nms);
+                if (a == SetupPage::Act::PowerOff) {
+                    mk.poweroff();
+                    mk.stop();
+                    running = false;
+                } else {
+                    act(a, nms);
+                }
+            }
+            if (busy && done.load()) {
+                worker.join();
+                busy = false;
+                settled(nms);
+            }
+            if (page.animating(nms) && p.claim()) {
+                page.frame(nms, p);
+                drawn = nms;
+                if (first) {
+                    mk.first_frame(nms);
+                    first = false;
+                }
+            }
+            if (!mark.empty() && (p.lost() || !page.animating(now_ns() / 1000000))) {
+                write_atomic(run + "/" + mark, "", 0);
+                running = false;
+            }
+            if (quit && !busy)
+                running = false;
+            if (p.lost() && !busy)
+                running = false;
+        }
+        if (worker.joinable())
+            worker.join();
+        p.stop();
+        return p.lost() ? 1 : 0;
+    }
+};
+
 #ifdef FD_BOARD_A105
 const char* const kSetupWhys[] = {"protective mbr", "primary header crc", "backup entry crc", "primary entry 5 renamed",
     "primary entry 29 present", "primary entry 13 overlaps", "primary userdata not last", "backup sector count",
@@ -3054,21 +3207,6 @@ std::string repair_gate(EmmcDev& disk, const DiskCheck& k)
     return setup_battery_ok() ? "" : battery_line();
 }
 
-void setup_dump(Presenter& p, const std::string& run)
-{
-    Surface s = p.screen();
-    std::vector<Pix> rows((size_t)kPortraitW * kPortraitH);
-    for (int y = 0; y < kPortraitH; y++)
-        std::copy_n(s.row(y), kPortraitW, rows.data() + (size_t)y * kPortraitW);
-    write_atomic(run + "/funeos.fb", rows.data(), rows.size() * sizeof(Pix), "", 0600);
-}
-
-void setup_debug_log()
-{
-    log_info_set(env("FUNEOS_LOG_INFO", "0") == "1" ||
-                 access((paths().dev + "/log").c_str(), F_OK) == 0);
-}
-
 int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
 {
     std::string mode = env("FUNEOS_DATA_MODE", "normal"), run = paths().run;
@@ -3102,49 +3240,15 @@ int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
         disk_id = disk_guid(k);
         return -1;
     }
-    sigset_t mask;
-    sigemptyset(&mask);
-    for (int sig : {SIGTERM, SIGINT, SIGHUP, SIGUSR1, SIGCHLD})
-        sigaddset(&mask, sig);
-    sigprocmask(SIG_BLOCK, &mask, nullptr);
-    int sfd = signalfd(-1, &mask, SFD_CLOEXEC);
-    set_ui_scheme(App::pref_scheme(Prefs{}));
-    Presenter p;
-    if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
+    PageLoop<Presenter> lp;
+    lp.run = run;
+    if (!lp.open(data, "setup"))
         return 1;
-    Input in(KeyUse::Menu);
-    in.open_all(false);
-    Markers mk;
-    mk.start(run, paths().dev + "/healthy_s", data + "/clean");
-    int ep = epoll_create1(EPOLL_CLOEXEC), hfd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
-    if (sfd < 0 || ep < 0 || hfd < 0) {
-        perror("funeos: setup event setup");
-        return 1;
-    }
-    auto watch = [&](int fd) {
-        epoll_event e{};
-        e.events = EPOLLIN;
-        e.data.fd = fd;
-        epoll_ctl(ep, EPOLL_CTL_ADD, fd, &e);
-    };
-    watch(sfd);
-    watch(hfd);
-    if (p.event_fd() >= 0)
-        watch(p.event_fd());
-    for (int fd : in.fds())
-        watch(fd);
-    itimerspec hb{};
-    hb.it_value.tv_sec = 2;
-    hb.it_interval.tv_sec = 2;
-    timerfd_settime(hfd, 0, &hb, nullptr);
 
     SetupPage page(fonts);
     std::vector<std::string> values, items;
     setup_words(k.sizes, values, items);
-    std::thread worker;
-    std::atomic<bool> done{false};
     std::string result;
-    bool busy = false, reboot = false, quit = false, first = true, running = true;
     auto tell = [&status](const std::string& word) {
         std::string l = word + "\n";
         write_atomic(status, l.data(), l.size());
@@ -3160,12 +3264,7 @@ int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
     auto start = [&](const char* line, const char* word, std::function<std::string()> fn) {
         page.working(line);
         tell(word);
-        busy = true;
-        done = false;
-        worker = std::thread([&result, &done, fn] {
-            result = fn();
-            done = true;
-        });
+        lp.work([&result, fn] { result = fn(); });
     };
     auto format = [&] {
         start("formatting", "formatting", [&] {
@@ -3208,49 +3307,9 @@ int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
     } else {
         fail(!k.why.empty() ? k.why : mode == "error" ? "two funeos partitions" : "no funeos partition", t0);
     }
-    std::vector<Event> evs;
-    int64_t drawn = -1;
-    while (running) {
-        int64_t nms = now_ns() / 1000000;
-        int timeout = !p.lost() && page.animating(nms) ? p.frame_wait(nms, drawn) : busy ? 16 : -1;
-        for (int64_t at : {page.wake_at(nms), in.deadline()})
-            if (at >= 0) {
-                int d = (int)std::clamp<int64_t>(at - nms, 0, 60000);
-                timeout = timeout < 0 ? d : std::min(timeout, d);
-            }
-        epoll_event ev[8];
-        int n = epoll_wait(ep, ev, 8, timeout);
-        nms = now_ns() / 1000000;
-        evs.clear();
-        for (int i = 0; i < n; i++) {
-            int fd = ev[i].data.fd;
-            if (fd == sfd) {
-                signalfd_siginfo si;
-                if (read(sfd, &si, sizeof si) != sizeof si)
-                    continue;
-                if (si.ssi_signo == SIGUSR1) {
-                    setup_dump(p, run);
-                } else if (si.ssi_signo == SIGHUP) {
-                    setup_debug_log();
-                    printf("funeos: debug log %s\n", log_info_on() ? "on" : "off");
-                } else if (si.ssi_signo == SIGTERM || si.ssi_signo == SIGINT) {
-                    quit = true;
-                }
-            } else if (fd == hfd) {
-                uint64_t x;
-                if (read(hfd, &x, sizeof x) > 0)
-                    mk.heartbeat(nms);
-            } else if (fd == p.event_fd()) {
-                uint64_t x;
-                ssize_t r = read(fd, &x, sizeof x);
-                (void)r;
-            } else {
-                in.read(fd, evs);
-            }
-        }
-        in.tick(nms, evs);
-        for (const Event& e : evs) {
-            SetupPage::Act a = page.event(e, nms);
+    return lp.loop(
+        page,
+        [&](SetupPage::Act a, int64_t nms) {
             if (a == SetupPage::Act::Start && !setup_battery_ok()) {
                 page.toast(battery_line(), "charge or plug in first", nms);
                 tell("battery");
@@ -3267,10 +3326,6 @@ int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
                 });
             } else if (a == SetupPage::Act::Format) {
                 format();
-            } else if (a == SetupPage::Act::PowerOff) {
-                mk.poweroff();
-                mk.stop();
-                running = false;
             } else if (a == SetupPage::Act::Fastboot || a == SetupPage::Act::Android) {
                 BootTarget t = a == SetupPage::Act::Fastboot ? BootTarget::Fastboot : BootTarget::Android;
                 std::string why = boot_target(t);
@@ -3278,47 +3333,71 @@ int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
                 if (why.empty()) {
                     page.working("restarting");
                     tell("restarting");
-                    reboot = true;
+                    lp.mark = "funeos.reboot";
                 } else {
                     page.failed(std::string(boot_target_name(t)) + " failed", why, nms);
                 }
             }
-        }
-        if (busy && done.load()) {
-            worker.join();
-            busy = false;
+        },
+        [&](int64_t nms) {
             printf("funeos: setup %s\n", result.empty() ? "written" : result.c_str());
             if (result.empty()) {
                 page.working("restarting");
                 tell("restarting");
-                reboot = true;
+                lp.mark = "funeos.reboot";
             } else {
                 fail(result, nms);
             }
-        }
-        if (page.animating(nms) && p.claim()) {
-            page.frame(nms, p);
-            drawn = nms;
-            if (first) {
-                mk.first_frame(nms);
-                first = false;
-            }
-        }
-        if (reboot && (p.lost() || !page.animating(now_ns() / 1000000))) {
-            write_atomic(run + "/funeos.reboot", "", 0);
-            running = false;
-        }
-        if (quit && !busy)
-            running = false;
-        if (p.lost() && !busy)
-            running = false;
-    }
-    if (worker.joinable())
-        worker.join();
-    p.stop();
-    return p.lost() ? 1 : 0;
+        });
 }
 #endif
+
+template <class P> int run_format(Fonts& fonts)
+{
+    if (env("FUNEOS_DATA_MODE", "normal") != "choice")
+        return -1;
+    std::string root = env("FUNEOS_ROOT", ""), line = env("FUNEOS_DATA_LINE", "not read");
+    PageLoop<P> lp;
+    lp.run = paths().run;
+    std::string status = lp.run + "/funeos.setup";
+    if (!lp.open(paths().data, "format page"))
+        return 1;
+    SetupPage page(fonts);
+    int rc = -1;
+    auto tell = [&status](const std::string& word) {
+        std::string l = word + "\n";
+        write_atomic(status, l.data(), l.size());
+    };
+    page.error(line, now_ns() / 1000000);
+    tell("error " + line);
+    printf("funeos: format page, internal storage %s\n", line.c_str());
+    return lp.loop(
+        page,
+        [&](SetupPage::Act a, int64_t) {
+            if (a != SetupPage::Act::Format)
+                return;
+            page.working("formatting");
+            tell("formatting");
+            lp.work([&rc, &line, root] {
+                int x = spawn_wait({root + "/usr/libexec/funeos-data", "erase"});
+                std::string l = trim(read_small(root + "/tmp/funeos-data"));
+                rc = x == 0 && l == "formatted" ? 0 : 1;
+                if (rc != 0)
+                    line = l.rfind("choice ", 0) == 0 ? l.substr(7) : "format failed";
+            });
+        },
+        [&](int64_t nms) {
+            printf("funeos: format page, %s\n", rc == 0 ? "formatted" : line.c_str());
+            if (rc == 0) {
+                page.working("restarting");
+                tell("restarting");
+                lp.mark = "funeos.restart";
+            } else {
+                page.error(line, nms);
+                tell("error " + line);
+            }
+        });
+}
 
 struct ShotAct {
     int at;
@@ -11212,6 +11291,11 @@ int main(int argc, char** argv)
     if (setup >= 0)
         return setup;
 #endif
+    if constexpr (board::kSetupForm == board::SetupForm::Format) {
+        int fmt = run_format<Presenter>(fonts);
+        if (fmt >= 0)
+            return fmt;
+    }
 
     sigset_t mask;
     sigemptyset(&mask);

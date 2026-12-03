@@ -3151,6 +3151,11 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
                 esac
                 export FUNEOS_DATA_MODE FUNEOS_BOOT_MODE
             fi
+            if [ $fam = mt8590 ] && [ -z "$r" ] && ! data_on; then
+                FUNEOS_DATA_MODE=choice
+                read -r s FUNEOS_DATA_LINE 2> /dev/null < "$r/tmp/funeos-data"
+                export FUNEOS_DATA_MODE FUNEOS_DATA_LINE
+            fi
             exec "$bin" $arg
         ) 3>&- < /dev/null >> "$log" 2>&1 &
         child=$!

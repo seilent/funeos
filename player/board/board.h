@@ -44,6 +44,7 @@ constexpr bool kFourthKey = kKeyPrev < 0 && kKeyPlay >= 0 && kKeyNext >= 0 && kK
 namespace dflt {
 constexpr int kGlUpSpans = 0;
 constexpr long kGlBufKb = 0;
+constexpr SetupForm kSetupForm = SetupForm::None;
 }
 using namespace dflt;
 }

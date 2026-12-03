@@ -227,6 +227,7 @@ trait kDeviceName "fune v1"
 trait kPlayerPkg 1
 trait kPlayerFile "v1-player.fnpl"
 trait kUsbMaker "fune"
+trait kSetupForm None
 trait kGlBufKb 0
 trait kGlUpSpans 0
 trait kWebId 1061
@@ -254,4 +255,5 @@ pred hosted 0
 pred net 1
 pred pkg 1
 pred rescue 1
+pred setup 0
 pred spans 0

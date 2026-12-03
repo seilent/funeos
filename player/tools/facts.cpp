@@ -190,6 +190,19 @@ const char* name(board::BackendKind v)
     return nullptr;
 }
 
+const char* name(board::SetupForm v)
+{
+    switch (v) {
+    case board::SetupForm::None:
+        return "None";
+    case board::SetupForm::Split:
+        return "Split";
+    case board::SetupForm::Format:
+        return "Format";
+    }
+    return nullptr;
+}
+
 [[maybe_unused]] const char* name(board::GlRoute v)
 {
     switch (v) {
@@ -424,6 +437,7 @@ int values()
     FD_TRAIT(kUpdateFile) FD_TRAIT(kUpdateOther) FD_TRAIT(kRecoveryNames) FD_TRAIT(kUpdateProduct) FD_TRAIT(kDeviceName)
     FD_TRAIT(kPlayerPkg) FD_TRAIT(kPlayerFile)
     FD_TRAIT(kUsbMaker) FD_TRAIT(kGpuCounts) FD_TRAIT(kGpuCountsTileGlow) FD_TRAIT(kSetupDisk) FD_TRAIT(kGlId)
+    FD_TRAIT(kSetupForm)
     FD_TRAIT(kGlLibDir) FD_TRAIT(kGlLibs) FD_TRAIT(kGlVersion) FD_TRAIT(kGlOom) FD_TRAIT(kGlAsBaseKb)
     FD_TRAIT(kGlAsFloorKb) FD_TRAIT(kGlNofile) FD_TRAIT(kGlLateNs) FD_TRAIT(kGlHungNs) FD_TRAIT(kGlReapNs)
     FD_TRAIT(kGlHelperNodes) FD_TRAIT(kGlPlayerRefuse) FD_TRAIT(kGpuUpRate) FD_TRAIT(kGpuFrameUs)
@@ -456,6 +470,7 @@ int values()
     pred("net", !strcmp(FD_STR(FD_NET), "1"));
     pred("pkg", board::kPlayerPkg);
     pred("rescue", board::kRescue);
+    pred("setup", board::kSetupForm != board::SetupForm::None);
     pred("spans", board::kGlUpSpans > 0);
     return fflush(stdout) == 0 && !ferror(stdout) ? 0 : 1;
 }

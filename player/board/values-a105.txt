@@ -231,6 +231,7 @@ trait kGpuCounts {16,2,2,2,2,8,4,16,4,2,6,2,2,2,2,2,4,4,2,2,2,2,2,2,0,1,1,1,1,3,
 trait kGpuCountsTileGlow 4
 trait kSetupDisk "/dev/mmcblk2"
 trait kGlId 1030
+trait kSetupForm Split
 trait kGlLibDir "/vendor/lib64"
 trait kGlLibs {"libGAL.so","libVSC.so","libGLSLC.so","egl/libGLESv2_VIVANTE.so","libdrm_vivante.so","egl/libEGL_VIVANTE.so"}
 trait kGlVersion "V6.2.4.p4.190076"
@@ -288,4 +289,5 @@ pred hosted 0
 pred net 1
 pred pkg 0
 pred rescue 0
+pred setup 1
 pred spans 0

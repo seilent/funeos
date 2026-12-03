@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "../board/board.h"
 #include "../core/curves.h"
 #include "../core/gesture.h"
 #include "../gfx/compose.h"
@@ -53,7 +54,12 @@ void SetupPage::error(const std::string& why, int64_t now)
 {
     form_ = Form::Blank;
     line_.clear();
-    open(Over::Error, "storage check failed", {why, "power off", "reboot to fastboot"}, 0, 1, now);
+    if constexpr (board::kSetupForm == board::SetupForm::Format) {
+        why_ = why;
+        open(Over::Error, "storage check failed", {why, "format", "power off"}, 1, 1, now);
+    } else {
+        open(Over::Error, "storage check failed", {why, "power off", "reboot to fastboot"}, 0, 1, now);
+    }
 }
 
 void SetupPage::choice(int64_t now)
@@ -72,7 +78,10 @@ void SetupPage::open_sheet(int64_t now)
 
 void SetupPage::open_confirm(int64_t now)
 {
-    open(Over::Confirm, "erases android data", {"erase and set up", "cancel"}, 1, 0, now);
+    if constexpr (board::kSetupForm == board::SetupForm::Format)
+        open(Over::Confirm, "erases internal storage", {"erase and format", "cancel"}, 1, 0, now);
+    else
+        open(Over::Confirm, "erases android data", {"erase and set up", "cancel"}, 1, 0, now);
 }
 
 void SetupPage::toast(const std::string& line, const std::string& sub, int64_t now)
@@ -98,6 +107,12 @@ void SetupPage::open_next(int64_t now)
         open(Over::Android, kSwitchAndroid, {"boot android", "cancel"}, 1, 0, now);
     else if (n == Over::Choice)
         choice(now);
+    if constexpr (board::kSetupForm == board::SetupForm::Format) {
+        if (n == Over::Confirm)
+            open_confirm(now);
+        else if (n == Over::Error)
+            error(why_, now);
+    }
 }
 
 void SetupPage::open(Over o, const std::string& title, std::vector<std::string> items, int focus, int lead, int64_t now)
@@ -122,6 +137,9 @@ void SetupPage::close(int64_t now)
     closing_ = true;
     over_at_ = now;
     dirty_ = true;
+    if constexpr (board::kSetupForm == board::SetupForm::Format)
+        if (over_ == Over::Confirm)
+            next_ = Over::Error;
 }
 
 int SetupPage::duration() const
@@ -144,10 +162,21 @@ SetupPage::Act SetupPage::accept(int item, int64_t now)
     }
     if (o == Over::Confirm) {
         close(now);
+        if constexpr (board::kSetupForm == board::SetupForm::Format)
+            return item != 0 ? Act::None : Act::Format;
         return item != 0 ? Act::None : Act::Start;
     }
-    if (o == Over::Error)
+    if (o == Over::Error) {
+        if constexpr (board::kSetupForm == board::SetupForm::Format) {
+            if (item == 0) {
+                close(now);
+                next_ = Over::Confirm;
+                return Act::None;
+            }
+            return item == 1 ? Act::PowerOff : Act::None;
+        }
         return item == 0 ? Act::PowerOff : item == 1 ? Act::Fastboot : Act::None;
+    }
     if ((o == Over::Choice && item == 1) || (o == Over::Android && item == 1)) {
         close(now);
         next_ = o == Over::Choice ? Over::Android : Over::Choice;

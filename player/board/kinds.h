@@ -12,6 +12,7 @@ enum class JackKind { None, Switch, Extcon };
 enum class Display { Fbdev, Drm, Wayland };
 enum class LedKind { Pattern, Pwm2 };
 enum class BackendKind { Cpu, Gl };
+enum class SetupForm { None, Split, Format };
 
 struct EqCost {
     double band, pcm, dsd[4], out[5], pipe[5], ldac, budget;

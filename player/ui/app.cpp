@@ -4070,7 +4070,7 @@ constexpr uint16_t kNpRestLayers[] = {kNpRest, kTailNpRest1, kNpText0, kNpText0 
 int64_t App::ahead_left(uint64_t sent) const
 {
     if (ahead_cap_ < 0)
-        return gpu_rest_tick_ - backend_.ahead_used() - (int64_t)(backend_.stats().upload - sent);
+        return gpu_rest_tick_ - hold_take_ - backend_.ahead_used() - (int64_t)(backend_.stats().upload - sent);
     return ahead_cap_ - (int64_t)(backend_.stats().upload - ahead_sent_) - (backend_.painted() - ahead_painted_);
 }
 
@@ -21670,6 +21670,10 @@ void App::handle(Event e, int64_t now)
         input_kind_ = (int)e.kind;
         input_src_ = (int)e.src;
         sleep_off_at_ = -1;
+#ifdef FD_GL
+        backend_.hold_tick(0);
+        hold_take_ = 0;
+#endif
         if (peek_run_.stage && !peek_run_.rows && peek_home_next()) {
             peek_run_.stage = 0;
             log_info("funeos: sprite build peek drop, input\n");
@@ -23307,6 +23311,10 @@ void App::tick_at(int64_t now)
         scheme_switch(scheme_want_);
 #ifdef FD_GL
     np_.set_covers_ahead(ahead_on_ && phase_ == Phase::Np && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_);
+    bool hold_rest = !pan_moving_ && !pan_drag_ && (phase_ == Phase::Home || phase_ == Phase::HomeEnter) && !finger_ &&
+                     !down_tick_ && undrawn_ >= 2 && backend_.holding() && !(input_waiting_ && input_waiting_());
+    backend_.hold_tick(hold_rest ? gpu_rest_tick_ : 0);
+    hold_take_ = hold_rest ? std::min(backend_.twins_owed(), gpu_rest_tick_) : 0;
     if (!pan_moving_ && !pan_drag_) {
         bool up = gpu_p_ && gpu_p_->gpu_up(), moving = animating();
         backend_.tick(moving);
@@ -28022,7 +28030,7 @@ void App::gpu_glow_layer(int item, const TextStyle& st, int frac, bool live, int
 
 int64_t App::gpu_ahead_room() const
 {
-    return !qp_front_ && animating() ? 0 : gpu_rest_tick_ - backend_.ahead_used();
+    return !qp_front_ && animating() ? 0 : gpu_rest_tick_ - hold_take_ - backend_.ahead_used();
 }
 
 void App::pan_glow_ops(Frame& f)
@@ -39142,7 +39150,7 @@ void App::frame_at(int64_t now, Presenter& p)
         !peek_run_.stage && !qp_.scrolling() && (qp_lv_owed() || (!qp_ready(true) && !qp_ready(false)))) {
         int cap = fonts_.budget();
         uint64_t sent = backend_.stats().upload;
-        qp_slices(now, false, backend_.tick_budget() - backend_.ahead_used());
+        qp_slices(now, false, backend_.tick_budget() - hold_take_ - backend_.ahead_used());
         backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
         fonts_.begin_frame(cap);
     }

@@ -1719,6 +1719,10 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
             ups_.miss_h = l->t.h;
             ups_.miss_budget = budget;
         }
+    twins_owed_ = 0;
+    for (int k = 0; k < n; k++)
+        if (const GpuLayer* l = twins_->twin(ids[k]); l->rows < l->t.h)
+            twins_owed_ += (int64_t)(l->t.h - l->rows) * l->t.w * (int64_t)sizeof(uint32_t);
     ups_.twins = (int64_t)(table_.upload() - sent);
     ups_.warmmiss = paths_.warmmiss - misses;
     ups_.skips = table_.skips() - skips;
@@ -1744,7 +1748,7 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
     if (g == 0 || twins_->bad())
         return Try::Slot;
     if (o.cpu_run_uploads || run_.path != GpuPath::Cpu)
-        uploads(f, src, p, tick_ - ahead_used_, h);
+        uploads(f, src, p, std::max(tick_, hold_tick_) - ahead_used_, h);
     why_ = 3;
     if (g < 0)
         return Try::Hold;

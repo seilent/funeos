@@ -1630,7 +1630,7 @@ public:
     bool shot_chrome_ready() const { return chrome_ready(); }
     std::string shot_chrome_rest() const;
     int shot_strip_flat() const { return gpu_mv_[gl::Strip0 - gl::MvB0].flat; }
-    int64_t shot_ahead_left() const { return gpu_rest_tick_ - backend_.ahead_used(); }
+    int64_t shot_ahead_left() const { return gpu_rest_tick_ - hold_take_ - backend_.ahead_used(); }
     uint32_t shot_strip_stamp() const { return gpu_mv_[gl::Strip0 - gl::MvB0].stamp; }
     uint64_t shot_gpu_run_seq() const { return backend_.run_seq(); }
 #endif
@@ -5290,7 +5290,7 @@ private:
     GlHeld held_last_;
     const char* held_label_ = "";
     bool held_owed_ = false;
-    int64_t ahead_cap_ = -1, ahead_painted_ = 0;
+    int64_t ahead_cap_ = -1, ahead_painted_ = 0, hold_take_ = 0;
     uint64_t ahead_sent_ = 0;
 #endif
     uint32_t np_strip_renders_ = 0;

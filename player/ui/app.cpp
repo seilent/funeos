@@ -29323,12 +29323,15 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
     Rect panel = pan_qp();
     Projection pq = qp_projection(t), pm = menu_projection(t);
     int lq = mip_pick(panel, pq, pan_form_.sw), lm = mip_pick(kScreen, pm, pan_form_.sw);
+    Rect qb = pq.scale > 0 ? projected_bounds(panel, pq).intersect(kScreen) : Rect{};
+    Sample sq = op_sample(pan_tap(panel, pq, Rect{}, pan_form_.qp)),
+           sm = op_sample(pan_tap(kScreen, pm, qb, pan_form_.menu));
     if (Op* o = f.add(OpKind::Quad, kOpMenu)) {
         o->layer = kLayerMenu;
         o->src = menu_ink_;
         o->xf = Xform::of(pm);
         o->a = am;
-        o->sample = op_sample(pan_form_.menu);
+        o->sample = sm;
         o->level = lm;
     }
     if (Op* o = f.add(OpKind::Quad, kOpMark)) {
@@ -29336,7 +29339,7 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
         o->src = watermark_rect();
         o->xf = Xform::of(pm);
         o->a = (mark_alpha(t) * am + 128) >> 8;
-        o->sample = op_sample(pan_form_.menu);
+        o->sample = sm;
         o->level = lm;
     }
     auto ring = [&] {
@@ -29369,7 +29372,7 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
                 o->src = panel;
                 o->xf = Xform::of(pq);
                 o->clip = rb;
-                o->sample = op_sample(pan_form_.qp);
+                o->sample = sq;
             }
             for (Rect r : pan_tiles_) {
                 Rect d = projected_bounds(r, pq).grow(-2).intersect(rb);
@@ -29389,11 +29392,17 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
         o->src = panel;
         o->xf = Xform::of(pq);
         o->a = aq;
-        o->sample = op_sample(pan_form_.qp);
+        o->sample = sq;
         o->level = lq;
     }
     if (over)
         ring();
+}
+
+MipForm App::pan_tap(Rect s, const Projection& pr, Rect busy, MipForm fm) const
+{
+    bool near = pan_identity(pr) || (pan_moved_ && !pan_tap_small(projected_bounds(s, pr), busy));
+    return pan_form_.near_move && near ? MipForm::Nearest : fm;
 }
 
 void App::pan_compose(const Frame& f, const Surface& dst)
@@ -29407,12 +29416,8 @@ void App::pan_compose(const Frame& f, const Surface& dst)
     if (!q || !m)
         return;
     Projection pq = q->xf.projection(), pm = m->xf.projection();
-    auto form = [&](Rect s, const Projection& pr, Rect busy, MipForm fm) {
-        bool near = pan_identity(pr) || (pan_moved_ && !pan_tap_small(projected_bounds(s, pr), busy));
-        return pan_form_.near_move && near ? MipForm::Nearest : fm;
-    };
     Rect qb = pq.scale > 0 ? projected_bounds(q->src, pq).intersect(kScreen) : Rect{};
-    MipForm fq = form(q->src, pq, Rect{}, mip_form(*q)), fm = form(kScreen, pm, qb, mip_form(*m));
+    MipForm fq = pan_tap(q->src, pq, Rect{}, mip_form(*q)), fm = pan_tap(kScreen, pm, qb, mip_form(*m));
     {
         prof::Scope pm5(prof::MipMenu);
         MipLayer ink = lm_;

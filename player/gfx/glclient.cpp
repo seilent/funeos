@@ -720,6 +720,9 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
         gp::Hello h;
         memcpy(&h, m, sizeof h);
         h.why[sizeof h.why - 1] = 0;
+        for (char* c = h.why; *c; c++)
+            if ((unsigned char)*c < 0x20 || (unsigned char)*c > 0x7e)
+                *c = '?';
         if (h.board != board::kGlBoard) {
             terminal_ = true;
             return fail(GlFault::Init,

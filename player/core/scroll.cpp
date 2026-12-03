@@ -312,6 +312,8 @@ void Scroll::release(int64_t now, int64_t v_finger)
         last_ = now;
         return;
     }
+    if (kind_ == ScrollKind::Quickplay)
+        v_finger = (v_finger * tok::motion_qpFlingScale) >> kFxBits;
     int64_t v = fling_velocity(v_finger);
     if (abs64(v) < stop_of(kind_))
         return;

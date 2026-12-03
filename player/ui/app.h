@@ -5285,6 +5285,11 @@ private:
 #ifdef FD_GL
     bool down_tick_ = false, tick_lag_ = false, tick_stale_ = false, tick_ahead_ = false;
     uint32_t ahead_tskips_ = 0, held_said_ = 0;
+    uint8_t held_try_ = 0;
+    int held_key_ = 0, held_ticks_ = 0;
+    GlHeld held_last_;
+    const char* held_label_ = "";
+    bool held_owed_ = false;
     int64_t ahead_cap_ = -1, ahead_painted_ = 0;
     uint64_t ahead_sent_ = 0;
 #endif

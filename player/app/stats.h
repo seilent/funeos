@@ -10,6 +10,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <new>
+#include <sched.h>
 #include <string>
 #include <unistd.h>
 #include <utility>
@@ -1259,6 +1260,8 @@ struct Stats {
         if (f.vmread_ns >= 0)
             l += " nr_vmscan_write " + std::to_string(f.nr_vmscan_write) + " nr_free_pages " +
                  std::to_string(f.nr_free_pages);
+        if (f.cpu >= 0)
+            l += " cpu " + std::to_string(f.cpu);
         if (f.mhz >= 0)
             l += " mhz " + std::to_string(f.mhz);
         if (f.stime_ns >= 0)
@@ -1332,9 +1335,9 @@ struct Stats {
         int kswapd = 0;
         clockid_t kswapd_id{};
         const char* vm_path = "/proc/vmstat";
-        const char* freq_path = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq";
-        int freq_fd = -1;
-        bool freq_absent = false;
+        static constexpr int kCpus = 16;
+        std::array<int, kCpus> freq_fd = prof::filled<int, kCpus>(-1);
+        std::array<bool, kCpus> freq_absent{};
 
         ~Waits()
         {
@@ -1369,19 +1372,25 @@ struct Stats {
         }
         void close_freq()
         {
-            if (freq_fd >= 0)
-                close(freq_fd);
-            freq_fd = -1;
-            freq_absent = false;
+            for (int c = 0; c < kCpus; c++) {
+                if (freq_fd[c] >= 0)
+                    close(freq_fd[c]);
+                freq_fd[c] = -1;
+                freq_absent[c] = false;
+            }
         }
-        long khz()
+        long khz(int cpu)
         {
-            if (freq_fd < 0 && !freq_absent) {
-                freq_fd = open(freq_path, O_RDONLY | O_CLOEXEC);
-                freq_absent = freq_fd < 0;
+            if (cpu < 0 || cpu >= kCpus)
+                return -1;
+            if (freq_fd[cpu] < 0 && !freq_absent[cpu]) {
+                char path[64];
+                snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", cpu);
+                freq_fd[cpu] = open(path, O_RDONLY | O_CLOEXEC);
+                freq_absent[cpu] = freq_fd[cpu] < 0;
             }
             char b[24];
-            ssize_t n = freq_fd < 0 ? -1 : pread(freq_fd, b, sizeof b - 1, 0);
+            ssize_t n = freq_fd[cpu] < 0 ? -1 : pread(freq_fd[cpu], b, sizeof b - 1, 0);
             if (n <= 0)
                 return -1;
             b[n] = 0;
@@ -1455,7 +1464,8 @@ struct Stats {
                 f.fontnice = nice;
             }
             f.nr_free_pages = count(buf, "nr_free_pages ");
-            long khz_now = khz();
+            f.cpu = sched_getcpu();
+            long khz_now = khz(f.cpu);
             f.mhz = khz_now >= 0 ? khz_now / 1000 : -1;
             seen = true;
             busy = busy_us;

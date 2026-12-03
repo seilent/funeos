@@ -188,7 +188,7 @@ struct Frame {
     long fontbusy = -1, pgmajfault = -1, pswpin = -1, mhz = -1;
     long fontboost = -1, fontnice = -1, nr_vmscan_write = -1, nr_free_pages = -1;
     int64_t vmread_ns = -1, stime_ns = -1, ev_stime_ns = -1;
-    int pan_t = -1;
+    int pan_t = -1, cpu = -1;
     int64_t dec_ns = -1, out_ns = -1, mix_ns = -1, font_ns = -1, art_ns = -1, queue_ns = -1, persist_ns = -1;
     int64_t kswapd_ns = -1, thr_span_ns = -1;
     int dec_nice = INT32_MIN;

@@ -61,6 +61,7 @@ public:
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
     Rect update(Canvas& c, int64_t now);
     bool animating(int64_t now) const;
+    bool in_motion(int64_t now) const;
     bool idle(int64_t now) const { return !touch_down_ && !chrome_.moving(now); }
     void hold_presses(int64_t now) { press_.hold(now); }
     bool presses_rest(int64_t now) const { return press_.rest(now); }

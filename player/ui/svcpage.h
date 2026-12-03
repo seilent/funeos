@@ -174,6 +174,10 @@ public:
     void set_bottom(fx b) override;
     ListView& pane() override { return panes_[pivot_]; }
     const ListView& pane() const override { return panes_[pivot_]; }
+    bool in_motion(int64_t now) const override
+    {
+        return DetailPage::in_motion(now) || motion_.active(now) || chrome_.moving(now);
+    }
     bool idle(int64_t now) const override
     {
         return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now);

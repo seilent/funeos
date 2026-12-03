@@ -7258,6 +7258,71 @@ bool App::page_animating(PageId id, int64_t now, bool pan) const
     return false;
 }
 
+bool App::page_in_motion(PageId id, int64_t now) const
+{
+    if (const ThumbFade* f = page_fade(id); f && f->fading(now))
+        return true;
+    switch (id) {
+    case PageId::Hub:
+    case PageId::Search:
+    case PageId::Books:
+        return hub_at(id).in_motion(now);
+    case PageId::Artist:
+        return artist_.in_motion(now);
+    case PageId::Album:
+        return album_.in_motion(now);
+    case PageId::AlbumCol:
+        return albcol_.in_motion(now);
+    case PageId::Np:
+        return np_in_motion(now);
+    case PageId::Queue:
+        return queue_.in_motion(now);
+    case PageId::Settings:
+        return settings_.in_motion(now);
+    case PageId::Playlists:
+        return playlists_.in_motion(now);
+    case PageId::History:
+        return history_.in_motion(now);
+    case PageId::Eq:
+        return eq_.in_motion(now);
+    case PageId::Bt:
+        return bt_page_.in_motion(now);
+    case PageId::UsbDac:
+        return usb_dac_page_.in_motion(now);
+    case PageId::Led:
+        return led_page_.in_motion(now);
+    case PageId::Web:
+        return web_page_.in_motion(now);
+    case PageId::List:
+        return list_page_.in_motion(now);
+    case PageId::CompanionPair:
+        return pair_page_.in_motion(now);
+    case PageId::Wifi:
+        return wifi_page_.in_motion(now);
+    case PageId::Stream:
+        return stream_page_.in_motion(now);
+    case PageId::Apps:
+        return apps_page_.in_motion(now);
+    case PageId::Rescan:
+        return band_moving(rescan_band_, -1);
+    case PageId::Service:
+        return svc_page_.in_motion(now);
+    case PageId::SvcArtist:
+        return svc_artist_.in_motion(now);
+    case PageId::SvcAlbum:
+        return svc_album_.in_motion(now);
+    case PageId::SvcLogin:
+        return svc_login_.in_motion(now);
+    }
+    return false;
+}
+
+bool App::np_in_motion(int64_t now) const
+{
+    return var_at_ >= 0 || np_.in_motion(now) || np_.slide_live() || np_.slide_busy() || np_.lyr_moving(now) ||
+           np_.art_ramping(now) || np_.dim_moving(now) || np_.seeking();
+}
+
 bool App::page_idle(PageId id, int64_t now) const
 {
     switch (id) {
@@ -27494,6 +27559,58 @@ const char* App::animating_term(bool pan) const
 
 bool App::animating(bool pan) const { return animating_term(pan) != nullptr; }
 
+const char* App::motion_term() const
+{
+    if (off_)
+        return nullptr;
+    if (over_ == Over::Volume && vol_.moving(now_))
+        return "volume";
+    if (po_)
+        return nullptr;
+    if (over_ == Over::PullDown && (pull_.moving(now_) || pull_.look(now_).dy != pull_drawn_.dy))
+        return "pulldown";
+    if (over_ == Over::Adjust && adj_hud_.moving(now_))
+        return "adjust";
+    if (over_ != Over::None && (over_moving_ || menu_moving(now_) || over_thumb_fading(now_)))
+        return "overlay";
+    if (bar_over() && nav_moving(now_))
+        return "nav bar";
+    if (toast_.in_motion(now_))
+        return "toast";
+    if (lift_ && lift_->moving())
+        return "lift";
+    if (nav_on() && phase_ == Phase::Np && strip_.moving(now_))
+        return "nav strip";
+    if (nav_up(now_) && nav_moving(now_))
+        return "nav bar";
+    if (wake_.t0 >= 0)
+        return "saver wake";
+    if (saver_.visible(now_))
+        return saver_.moving(now_) ? "saver fade" : saver_.drifting(now_) ? "saver drift" : nullptr;
+    if (lock_shown_)
+        return (lock_.moving(now_) || lock_.committing() || lock_.offset(now_) != lock_.drawn_offset() ||
+                lock_.sheet_alpha(now_) != lock_.drawn_alpha())
+                   ? "lock"
+                   : nullptr;
+    if (storage_ && page_settled())
+        return (mount_shown() && band_moving(mount_band_, mount_fill())) ? "busy band" : nullptr;
+    if (turning() || move_.live())
+        return "page move";
+    if (phase_ == Phase::Np)
+        return np_in_motion(now_) ? "now playing" : nullptr;
+    if (phase_ == Phase::Page)
+        return page_in_motion(top(), now_) ? "page" : nullptr;
+    if (pan_moving_ || (pan_drag_ && pan_.at(now_) != pan_drawn_))
+        return "quickplay pan";
+    if (home_scroll_.moving() || home_drag_ || qp_.scrolling())
+        return "home scroll";
+    if (qp_.tile_moving(now_))
+        return "quickplay press";
+    if (home_moving(now_) || home_press_.stale(now_) || now_ < peek_enter_.end())
+        return "home";
+    return nullptr;
+}
+
 void App::item_measure(Item& it)
 {
     Scope scope(Fit::Std, "home");
@@ -44692,18 +44809,28 @@ void App::nav_settle(int64_t now)
 
 bool App::nav_due(int64_t now) const
 {
-    if (!nav_on() || stack_.empty() || storage_ || off_ || saver_.visible(now) || lock_shown_ || over_ != Over::None)
-        return false;
-    if (phase_ != Phase::Home && phase_ != Phase::Page && phase_ != Phase::Np)
-        return false;
-    if (phase_ == Phase::Np && !strip_.visible(now))
+    if (!nav_up(now))
         return false;
     if (phase_ != Phase::Np && (!nav_shown_ || nav_page_set() != nav_set_drawn_ || turns_ != nav_turns_))
         return true;
     return look_due(now);
 }
 
+bool App::nav_up(int64_t now) const
+{
+    if (!nav_on() || stack_.empty() || storage_ || off_ || saver_.visible(now) || lock_shown_ || over_ != Over::None)
+        return false;
+    if (phase_ != Phase::Home && phase_ != Phase::Page && phase_ != Phase::Np)
+        return false;
+    return phase_ != Phase::Np || strip_.visible(now);
+}
+
 bool App::look_due(int64_t now) const
+{
+    return nav_moving(now) || (nav_glyph_ && strcmp(nav_custom(), nav_glyph_) != 0);
+}
+
+bool App::nav_moving(int64_t now) const
 {
     if (nav_.press.stale(now) || (nav_swap_at_ >= 0 && now - nav_swap_at_ < ms(tok::motion_toggle)) ||
         nav_drawn_.pop != kOne)
@@ -44711,7 +44838,7 @@ bool App::look_due(int64_t now) const
     for (int i = 0; phase_ != Phase::Np && i < NavBar::kSlots; i++)
         if (alpha256(nav_fade_[i].at(now)) != alpha256(nav_drawn_.alpha[i]))
             return true;
-    return nav_glyph_ && strcmp(nav_custom(), nav_glyph_) != 0;
+    return false;
 }
 
 NavBar::Look App::nav_glyphs(int64_t now, int y)

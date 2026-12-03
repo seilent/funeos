@@ -65,6 +65,7 @@ public:
     Act event(const Event& e, int64_t now);
     bool draw_content(Canvas& c, int64_t now, bool hide_focus);
     bool animating(int64_t now, int64_t drawn_at) const;
+    bool in_motion(int64_t now, int64_t drawn_at) const;
     bool held(int64_t now, int64_t drawn_at, HeldRows& out) const;
     fx enter_of(int row, int64_t now) const;
     void land_rows();

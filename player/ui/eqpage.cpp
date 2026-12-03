@@ -233,6 +233,11 @@ bool EqPage::idle(int64_t now) const
     return eq_pane().settled() && !motion_.active(now) && !chrome().moving(now) && !animating(now);
 }
 
+bool EqPage::in_motion(int64_t now) const
+{
+    return motion_.active(now) || chrome().moving(now) || eq_pane().in_motion(now, drawn_at_);
+}
+
 bool EqPage::still(int64_t now) const
 {
     return eq_pane().still(now) && !motion_.active(now) && !chrome().moving(now) && !animating(now);

@@ -2022,6 +2022,12 @@ bool SettingsPage::animating(int64_t now) const
 
 bool SettingsPage::idle(int64_t now) const { return !scroll_.moving() && !down_ && !animating(now); }
 
+bool SettingsPage::in_motion(int64_t now) const
+{
+    return scroll_.moving() || drag_ || motion_.active(now) || chrome_.moving(now) || glow_.moving(now) ||
+           back_glow_.moving(now) || !alpha_in_.done(now) || !alpha_out_.done(now);
+}
+
 bool SettingsPage::still(int64_t now) const
 {
     return !scroll_.moving() && !animating(now) && !glow_.live(now) && !back_glow_.live(now);

@@ -350,6 +350,7 @@ public:
     }
     bool animating(bool pan = true) const;
     const char* animating_term(bool pan = true) const;
+    const char* motion_term() const;
     bool saver_panning() const { return animating() && !animating(false); }
     Phase phase() const { return phase_; }
     PageId top() const { return stack_.empty() ? PageId::Hub : stack_.back().id; }
@@ -1701,6 +1702,7 @@ public:
     const uint8_t* menu_mask();
     const uint8_t* qp_mask();
     bool page_idle(PageId id, int64_t now) const;
+    bool page_in_motion(PageId id, int64_t now) const;
     bool page_still(PageId id, int64_t now) const;
     bool page_held(PageId id, int64_t now, HeldRows* out) const;
     fx pan_at(int64_t now) const { return pan_.at(now); }
@@ -2222,6 +2224,7 @@ private:
     Rect draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandStep& s, fx top, bool whole);
     bool band_due(const BusyBand& b, int64_t now, int fill, const BandStep& s, bool pan = true) const;
     static bool band_text_due(const BusyBand& b, int64_t now, const BandStep& s);
+    static bool band_moving(const BusyBand& b, int fill) { return fill < 0 && b.fill < 0 && b.t0 >= 0; }
     Rect draw_mount_band(Canvas& c, int64_t now, bool whole);
     bool mount_due(int64_t now, bool pan = true) const;
     uint32_t ask_rescan();
@@ -3114,7 +3117,10 @@ private:
     const char* nav_custom() const;
     void nav_alpha(int64_t now, fx a[NavBar::kSlots]) const;
     bool nav_due(int64_t now) const;
+    bool nav_up(int64_t now) const;
     bool look_due(int64_t now) const;
+    bool nav_moving(int64_t now) const;
+    bool np_in_motion(int64_t now) const;
     void overlay_band(const Surface& dst, int64_t now);
     void nav_settle(int64_t now);
     NavBar::Look nav_glyphs(int64_t now, int y);

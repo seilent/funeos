@@ -81,6 +81,7 @@ public:
     bool animating(int64_t now) const;
     bool stale(int64_t now) const { return animating(now) || animating(drawn_at_); }
     bool idle(int64_t now) const;
+    bool in_motion(int64_t now) const;
     bool still(int64_t now) const;
     bool held(int64_t now, HeldRows* out) const;
     int64_t wake_at(int64_t now) const;

@@ -129,6 +129,7 @@ public:
     bool animating(int64_t now) const;
     bool others_moving() const;
     bool scrolling() const { return scroll_.moving() || drag_; }
+    bool tile_moving(int64_t now) const;
     bool pressed() const { return down_; }
     bool pressed_tile() const { return down_ && !drag_ && down_tile_ >= 0; }
     Rect press_damage() const;
@@ -247,7 +248,6 @@ private:
     int hit(fx x, fx y) const;
     pos64 content_limit() const;
     bool focus_span(pos64& top, pos64& bottom) const;
-    bool tile_moving(int64_t now) const;
     void draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest, uint32_t gen, fx level);
     bool art_tile(int i) const;
     GlowRec glow_of(int i, fx level) const;

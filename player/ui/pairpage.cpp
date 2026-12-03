@@ -339,6 +339,11 @@ bool PairPage::animating(int64_t now) const
     return m_.window != BtWindow::None && bt_seconds(m_, now) != drawn_secs_;
 }
 
+bool PairPage::in_motion(int64_t now) const
+{
+    return chrome_.moving(now) || now - ring_pulse_ < ms_of(tok::motion_pulse_t4) || press_.stale(now);
+}
+
 int64_t PairPage::wake_at(int64_t now) const
 {
     if (m_.window == BtWindow::None)

@@ -454,6 +454,7 @@ public:
         target_ = false;
     }
     bool moving(int64_t now) const;
+    bool in_motion(int64_t now) const;
     int64_t wake_at(int64_t now) const;
     Rect rect() const;
     bool covers(int64_t now) const;

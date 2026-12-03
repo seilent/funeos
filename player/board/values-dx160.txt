@@ -91,6 +91,9 @@ trait kGlyphsAhead 0
 trait kFontCopyLock 0
 trait kCpuBoost 0
 trait kBoostMovesOnly 0
+trait kGpuFloorNode "/sys/class/devfreq/ffa30000.rogue-g6110"
+trait kGpuFloorHz 576000000
+trait kGpuFloorRestHz 200000000
 trait kRowsOut 0
 trait kMvSmooth 1
 trait kUiRt 0
@@ -287,6 +290,7 @@ pred cpuboost 0
 pred drm_presenter 1
 pred dx160 1
 pred gl 1
+pred gpufloor 1
 pred hosted 0
 pred net 0
 pred pkg 0

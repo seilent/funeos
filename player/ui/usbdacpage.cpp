@@ -436,6 +436,13 @@ bool UsbDacPage::idle(int64_t now) const
            (pivot_ != Eq || (eq_.settled() && !eq_.animating(now, drawn_at_)));
 }
 
+bool UsbDacPage::in_motion(int64_t now) const
+{
+    return motion_.active(now) || chrome_.moving(now) || glow_.moving(now) || back_glow_.moving(now) ||
+           (pivot_ == Settings && !mix_.done(now)) ||
+           (pivot_ == Eq && (eq_.in_motion(now, drawn_at_) || eq_.list().offset() != drawn_off_));
+}
+
 bool UsbDacPage::still(int64_t now) const
 {
     return !touch_down_ && !motion_.active(now) && !chrome_.moving(now) &&

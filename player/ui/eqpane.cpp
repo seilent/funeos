@@ -692,14 +692,13 @@ bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
     return ok;
 }
 
-bool EqPane::animating(int64_t now, int64_t drawn_at) const
+bool EqPane::animating(int64_t now, int64_t drawn_at) const { return dirty_ || in_motion(now, drawn_at); }
+
+bool EqPane::in_motion(int64_t now, int64_t drawn_at) const
 {
-    if (dirty_ || list_.animating(now) || list_.animating(drawn_at) || list_.dragging() ||
-        (enter_at_ >= 0 && !enter_held_) ||
-        (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)) || glow_.moving(now) ||
-        back_glow_.moving(now))
-        return true;
-    return false;
+    return list_.animating(now) || list_.animating(drawn_at) || list_.dragging() || (enter_at_ >= 0 && !enter_held_) ||
+           (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)) || glow_.moving(now) ||
+           back_glow_.moving(now);
 }
 
 bool EqPane::held(int64_t now, int64_t drawn_at, HeldRows& out) const

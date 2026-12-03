@@ -2005,9 +2005,14 @@ int Toast::strip_top(int64_t now) const
 bool Toast::moving(int64_t now) const
 {
     Scope scope(Fit::Page, "toast");
+    return in_motion(now) || (phase(now) != Hidden && changed_);
+}
+
+bool Toast::in_motion(int64_t now) const
+{
+    Scope scope(Fit::Page, "toast");
     Phase p = phase(now);
-    return p == In || p == Out ||
-           (p != Hidden && (changed_ || press_.stale(now) || pos(now) != drawn_e_ || fade(now) != drawn_f_));
+    return p == In || p == Out || (p != Hidden && (press_.stale(now) || pos(now) != drawn_e_ || fade(now) != drawn_f_));
 }
 
 int64_t Toast::wake_at(int64_t now) const

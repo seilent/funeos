@@ -656,6 +656,12 @@ bool WifiPage::idle(int64_t now) const
     return !list_.moving() && !list_.pressed() && !touch_down_ && !motion_.active(now) && !chrome_.moving(now);
 }
 
+bool WifiPage::in_motion(int64_t now) const
+{
+    return motion_.active(now) || chrome_.moving(now) || list_.moving() || list_.animating(now) ||
+           list_.animating(drawn_at_) || list_.glow_moving(now) || list_.offset() != drawn_off_;
+}
+
 bool WifiPage::still(int64_t now) const
 {
     return !list_.moving() && !list_.pressed() && !list_.animating(now) && !list_.glow_live(now) &&

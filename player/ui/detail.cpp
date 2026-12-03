@@ -303,6 +303,12 @@ bool DetailPage::idle(int64_t now) const
     return !p.moving() && !p.animating(now) && !p.pressed() && !touch_down_;
 }
 
+bool DetailPage::in_motion(int64_t now) const
+{
+    const ListView& p = pane();
+    return p.moving() || p.animating(now) || p.animating(drawn_at_) || p.glow_moving(now) || pressing(now);
+}
+
 bool DetailPage::still(int64_t now) const
 {
     const ListView& p = pane();

@@ -91,6 +91,9 @@ trait kGlyphsAhead 0
 trait kFontCopyLock 0
 trait kCpuBoost 1
 trait kBoostMovesOnly 1
+trait kGpuFloorNode ""
+trait kGpuFloorHz 0
+trait kGpuFloorRestHz 0
 trait kRowsOut 0
 trait kMvSmooth 1
 trait kUiRt 0
@@ -252,6 +255,7 @@ pred cpuboost 1
 pred drm_presenter 0
 pred dx160 0
 pred gl 0
+pred gpufloor 0
 pred hosted 0
 pred net 1
 pred pkg 1

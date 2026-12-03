@@ -137,6 +137,7 @@ public:
     bool animating(int64_t now) const;
     virtual bool idle(int64_t now) const;
     virtual bool still(int64_t now) const;
+    virtual bool in_motion(int64_t now) const;
     virtual bool held(int64_t now, HeldRows* out) const;
     virtual bool rows_local() const { return false; }
     const HeldRows* rows_owed() const { return rows_drew_ ? &rows_owed_ : nullptr; }
@@ -289,6 +290,10 @@ public:
     }
     ListView& pane() override { return panes_[pivot_]; }
     const ListView& pane() const override { return panes_[pivot_]; }
+    bool in_motion(int64_t now) const override
+    {
+        return DetailPage::in_motion(now) || motion_.active(now) || chrome_.moving(now);
+    }
     int pivot() const { return pivot_; }
     bool rows_local() const override { return pivot_ == 1; }
     void set_pivot(int p);
@@ -660,6 +665,7 @@ public:
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
+    bool in_motion(int64_t now) const override { return DetailPage::in_motion(now) || chrome_.moving(now); }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;

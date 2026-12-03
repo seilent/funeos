@@ -1562,6 +1562,13 @@ bool Hub::idle(int64_t now) const
            !chrome_.moving(now);
 }
 
+bool Hub::in_motion(int64_t now) const
+{
+    const ListView& pane = panes_[pivot_];
+    return pane.moving() || pane.animating(now) || pane.animating(drawn_at_) || pane.glow_moving(now) ||
+           motion_.active(now) || chrome_.moving(now);
+}
+
 bool Hub::still(int64_t now) const
 {
     const ListView& pane = panes_[pivot_];

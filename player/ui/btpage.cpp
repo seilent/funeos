@@ -969,6 +969,29 @@ bool BtPage::idle(int64_t now) const
            (pivot_ != Eq || (eq_.settled() && !eq_.animating(now, drawn_at_)));
 }
 
+bool BtPage::in_motion(int64_t now) const
+{
+    if (motion_.active(now) || chrome_.moving(now) || glow_.moving(now) || back_glow_.moving(now) ||
+        now - ring_pulse_ < ms_of(tok::motion_pulse_t4))
+        return true;
+    switch (pivot_) {
+    case Settings:
+        return !settings_mix_.done(now);
+    case Pairing:
+        return press_.stale(now);
+    case Phone:
+        return (phone_.active && phone_press_.stale(now)) || phones_list_.moving() || phones_list_.animating(now) ||
+               phones_list_.animating(drawn_at_) || phones_list_.glow_moving(now) ||
+               phones_list_.offset() != drawn_off_;
+    case Eq:
+        return eq_.in_motion(now, drawn_at_) || eq_.list().offset() != drawn_off_;
+    case Headphones:
+        return list_.moving() || list_.animating(now) || list_.animating(drawn_at_) || list_.glow_moving(now) ||
+               list_.offset() != drawn_off_;
+    }
+    return false;
+}
+
 bool BtPage::still(int64_t now) const
 {
     if (pivot_ == Pairing || pivot_ == Settings)

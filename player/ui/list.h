@@ -241,6 +241,7 @@ public:
     bool step(int64_t now);
     bool moving() const { return scroll_.moving() || drag_; }
     bool glow_live(int64_t now) const { return glow_.live(now) || back_glow_.live(now); }
+    bool glow_moving(int64_t now) const { return glow_.moving(now) || back_glow_.moving(now); }
     bool animating(int64_t now) const;
     bool focus_moving(int64_t now) const;
     Rect row_rect(int row, int pad) const;

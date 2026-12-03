@@ -336,6 +336,7 @@ public:
     void drew(int64_t now);
     Rect damage(int64_t now) const;
     bool stale(int64_t now, bool pan = true) const;
+    bool drifting(int64_t now) const;
     int64_t wake_at(int64_t now) const;
     int64_t event_at(int64_t now) const;
     void invalidate() { full_ = true; }
@@ -699,6 +700,7 @@ private:
     Pt origin(const Lane& l, Pt pen, const G& g, int copy) const;
     Rect glyph_rect(const Lane& l, Pt pen, const G& g, int copy) const;
     bool moved(const Lane& l, int64_t now) const;
+    bool drifted(const Lane& l, int64_t now) const;
     static uint64_t held_key(uint16_t face, uint32_t gid, int px, int angle, int code);
     void reindex();
     Held* find(const Lane& l, const G& g, int code);

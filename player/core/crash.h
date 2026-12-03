@@ -54,6 +54,7 @@ inline int g_pipe[2] = {-1, -1};
 inline std::atomic<const char*> g_mark{nullptr};
 inline std::atomic<uint32_t> g_beat{0};
 inline std::atomic<int> g_claim{0};
+inline std::atomic<void (*)()> g_restore{nullptr};
 inline char g_prog[16] = "none";
 inline char g_version[64] = "none";
 inline uintptr_t g_base = 0, g_text0 = 0, g_text1 = 0;
@@ -364,6 +365,8 @@ inline void on_fault(int sig, siginfo_t* si, void* uc)
         return;
     }
     record(sig, si, uc);
+    if (void (*f)() = g_restore.load())
+        f();
     dfl(sig);
     raise(sig);
 }
@@ -395,6 +398,8 @@ inline int record_fd() { return g_fd; }
 inline void mark(const char* name) { g_mark.store(name, std::memory_order_release); }
 
 inline void beat(uint32_t seq) { g_beat.store(seq, std::memory_order_relaxed); }
+
+inline void at_fault(void (*f)()) { g_restore.store(f); }
 
 inline std::atomic<bool> g_end{false};
 

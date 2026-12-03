@@ -41,6 +41,7 @@ public:
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
+    bool in_motion(int64_t now) const override { return DetailPage::in_motion(now) || chrome_.moving(now); }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;

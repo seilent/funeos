@@ -333,6 +333,7 @@ public:
     bool animating(int64_t now) const;
     bool stale(int64_t now) const { return animating(now) || animating(drawn_at_); }
     bool idle(int64_t now) const;
+    bool in_motion(int64_t now) const;
     bool still(int64_t now) const;
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     const Chrome& chrome() const { return chrome_; }

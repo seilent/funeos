@@ -150,6 +150,12 @@ bool LedPage::idle(int64_t now) const
     return !list_.moving() && !list_.pressed() && !touch_down_ && !chrome_.moving(now) && !animating(now);
 }
 
+bool LedPage::in_motion(int64_t now) const
+{
+    return list_.moving() || list_.animating(now) || list_.animating(drawn_at_) || list_.glow_moving(now) ||
+           glow_.moving(now) || back_glow_.moving(now) || chrome_.moving(now);
+}
+
 bool LedPage::still(int64_t now) const
 {
     return !list_.moving() && !list_.pressed() && (lit_.row < 0 || lit_.until <= now) && !chrome_.moving(now) &&

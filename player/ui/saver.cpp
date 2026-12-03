@@ -4565,8 +4565,12 @@ void Saver::render_lane(Canvas& c, int i, int64_t now, Rect r)
 
 bool Saver::moved(const Lane& l, int64_t now) const
 {
-    return fine_of(l, now) != l.drawn_f || (l.drawn.x != kNoPen && alpha(l, now) != l.drawn_a) ||
-           (!l.time.empty() && lane_in(l, now) && !time_text().empty() && time_text() != l.time);
+    return drifted(l, now) || (!l.time.empty() && lane_in(l, now) && !time_text().empty() && time_text() != l.time);
+}
+
+bool Saver::drifted(const Lane& l, int64_t now) const
+{
+    return fine_of(l, now) != l.drawn_f || (l.drawn.x != kNoPen && alpha(l, now) != l.drawn_a);
 }
 
 uint64_t Saver::held_key(uint16_t face, uint32_t gid, int px, int angle, int code)
@@ -5078,6 +5082,17 @@ bool Saver::stale(int64_t now, bool pan) const
         return false;
     for (const Lane& l : lanes_)
         if (moved(l, now))
+            return true;
+    return false;
+}
+
+bool Saver::drifting(int64_t now) const
+{
+    Scope scope(Fit::Kept, "saver");
+    if (mv_on_)
+        return mv_moving(now) || mv_pos(now) != mv_drawn_;
+    for (const Lane& l : lanes_)
+        if (drifted(l, now))
             return true;
     return false;
 }

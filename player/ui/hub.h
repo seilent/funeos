@@ -220,6 +220,7 @@ public:
     uint32_t animating_why(int64_t now) const;
     int64_t drawn_at() const { return drawn_at_; }
     bool idle(int64_t now) const;
+    bool in_motion(int64_t now) const;
     bool still(int64_t now) const;
     uint32_t top_album() const
     {

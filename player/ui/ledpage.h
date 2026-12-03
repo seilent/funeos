@@ -36,6 +36,7 @@ public:
     bool step(int64_t now) { return list_.step(now); }
     bool animating(int64_t now) const;
     bool idle(int64_t now) const;
+    bool in_motion(int64_t now) const;
     bool still(int64_t now) const;
     bool held(int64_t now, HeldRows* out) const;
     const Chrome& chrome() const { return chrome_; }

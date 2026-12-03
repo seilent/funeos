@@ -81,6 +81,7 @@
 #include "../sys/backlight.h"
 #include "../sys/cpuboost.h"
 #include "../sys/fatdir.h"
+#include "../sys/gpufloor.h"
 #include "../sys/jackwatch.h"
 #include "../sys/led.h"
 #include "../sys/memgate.h"
@@ -12884,6 +12885,10 @@ int main(int argc, char** argv)
         player.set_start_hook([&] { boost.hold(now_ns() / 1000000, true); });
     }
 #endif
+    Floor gpu_floor;
+#ifdef FD_ALSA
+    gpu_floor.open(board::kGpuFloorNode, board::kGpuFloorHz, board::kGpuFloorRestHz);
+#endif
     UiSched rt;
     bool radios_up = false, restore_up = false;
 #ifdef FD_ALSA
@@ -13056,6 +13061,8 @@ int main(int argc, char** argv)
         if constexpr (board::kCpuBoost)
             if (boost.next_at() >= 0)
                 limit(boost.next_at());
+        if (gpu_floor.next_at() >= 0)
+            limit(gpu_floor.next_at());
 #ifdef FD_BOARD_PB
         if (wl_fd >= 0) {
             p.flush();
@@ -14006,6 +14013,8 @@ int main(int argc, char** argv)
         if constexpr (board::kCpuBoost)
             boost_frame(boost, now_ns() / 1000000, player.starting(), !still && (frame || want_frame),
                         app.move_boost());
+        if constexpr (kGpuFloorOn)
+            gpu_floor.tick(now_ns() / 1000000, (!still && (frame || want_frame)) ? app.motion_term() : nullptr);
         if (still) {
             want_frame = false;
             prof::idle();
@@ -14260,6 +14269,7 @@ int main(int argc, char** argv)
         player.set_start_hook(nullptr);
         boost.stop();
     }
+    gpu_floor.stop(now_ns() / 1000000);
     art.set_ui_fifo(nullptr);
     app.set_rt_give(nullptr);
     rt.stop();

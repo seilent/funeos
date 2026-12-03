@@ -408,6 +408,7 @@ int values()
     FD_TRAIT(kPanNearMove) FD_TRAIT(kScrollNearMove) FD_TRAIT(kMipPan) FD_TRAIT(kWarpPrefetch) FD_TRAIT(kWarpRowWalk)
     FD_TRAIT(kNpStartMs)
     FD_TRAIT(kBackend) FD_TRAIT(kGlyphsAhead) FD_TRAIT(kFontCopyLock) FD_TRAIT(kCpuBoost) FD_TRAIT(kBoostMovesOnly)
+    FD_TRAIT(kGpuFloorNode) FD_TRAIT(kGpuFloorHz) FD_TRAIT(kGpuFloorRestHz)
     FD_TRAIT(kRowsOut)
     FD_TRAIT(kMvSmooth)
     FD_TRAIT(kUiRt) FD_TRAIT(kOutPace) FD_TRAIT(kWordResident) FD_TRAIT(kWordColor) FD_TRAIT(kWordNamed)
@@ -476,6 +477,7 @@ int values()
     pred("drm_presenter", board::kDisplay != board::Display::Fbdev);
     pred("dx160", !strcmp(board::kName, "dx160"));
     pred("gl", board::kBackend == board::BackendKind::Gl);
+    pred("gpufloor", *board::kGpuFloorNode);
     pred("hosted", board::kHosted);
     pred("net", !strcmp(FD_STR(FD_NET), "1"));
     pred("pkg", board::kPlayerPkg);
@@ -518,6 +520,8 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kPlayerFile", board::kPlayerFile);
     flag("kLateStage", board::kLateStage);
     flag("kCpuBoost", board::kCpuBoost);
+    text("kGpuFloorNode", board::kGpuFloorNode);
+    num("kGpuFloorRestHz", static_cast<long long>(board::kGpuFloorRestHz));
     flag("kUiRt", board::kUiRt);
     text("kJackKind", name(board::kJackKind));
     num("kMem.prefetch", static_cast<long long>(board::kMem.prefetch));

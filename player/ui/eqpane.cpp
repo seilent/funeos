@@ -12,7 +12,6 @@ namespace {
 
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms_of(fx t) { return t >> kFxBits; }
-int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
 const char* kFieldTitles[4] = {"type", "frequency", "gain", "q"};
 
@@ -686,7 +685,7 @@ bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
         return true;
     bool ok = true;
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
-        int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
+        int top = list_.row_px(r);
         if (!draw_row(c, r, top, now, r == list_.focus_row()))
             ok = false;
     }

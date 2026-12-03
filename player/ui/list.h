@@ -248,6 +248,8 @@ public:
     void touch_rows(HeldRows& out, int64_t now) const;
     void owe_rows(HeldRows& drawn, Rect body, HeldRows& out, int64_t now) const;
     pos64 offset() const { return scroll_.pos(); }
+    int view_px() const { return px64((pos64)top_ - scroll_.pos()); }
+    int row_px(int row) const { return px64((pos64)row * pitch_) + view_px(); }
     uint32_t gen() const { return gen_; }
     pos64 lift() const { return lift_at(scroll_.pos()); }
     Scroll& scroll() { return scroll_; }

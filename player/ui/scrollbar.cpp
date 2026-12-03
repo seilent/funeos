@@ -10,8 +10,6 @@ namespace fd {
 
 namespace {
 
-int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
-
 constexpr int kHold = tok::scrollbar_hold >> kFxBits;
 constexpr int kFade = tok::scrollbar_fade >> kFxBits;
 

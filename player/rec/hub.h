@@ -164,7 +164,7 @@ private:
     void draw_band(Canvas& c, int64_t now, bool ground);
     void draw_page(Canvas& c, int64_t now);
     void draw_move(Canvas& c, const Surface& dst, int64_t now);
-    void bands(Pivot p, std::vector<fx>& tops, std::vector<fx>& heights) const;
+    void bands(Pivot p, std::vector<Rect>& rows) const;
 
     Fonts& fonts_;
     Form form_ = Form::Hub;
@@ -197,7 +197,7 @@ private:
     int ask_confirm_ = -1;
     bool picked_ = false;
     std::string ask_key_, sure_ask_, sure_word_, pick_key_, pick_word_;
-    std::vector<fx> out_tops_, out_heights_, in_tops_, in_heights_;
+    std::vector<Rect> out_rows_, in_rows_;
     Progress prog_;
     Sub sub_;
     PageMove pmove_;

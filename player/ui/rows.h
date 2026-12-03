@@ -233,18 +233,21 @@ public:
     void compose(Canvas& c, Rect area, pos64 top, const std::vector<fx>& tops, const std::vector<fx>& heights,
                  pos64 off, int first, int last, int64_t now, PaneGround ground = {}) const;
     void compose(Canvas& c, Rect area, const Rect* rows, int n, int64_t now, PaneGround ground = {}) const;
-    static Rect row_rect(Rect clip, pos64 y, fx h);
+    static Rect row_rect(Rect clip, pos64 y, fx h) { return row_rect(clip, 0, y, h); }
+    static Rect row_rect(Rect clip, int view, pos64 y, fx h);
     template <class Fn> void rows(Rect area, pos64 top, fx pitch, pos64 off, int first, int last, Fn&& fn) const
     {
+        int view = px64(top - off);
         for (int r = first; r <= last; r++)
-            fn(row_rect(area, top + (pos64)r * pitch - off, pitch));
+            fn(row_rect(area, view, (pos64)r * pitch, pitch));
     }
     template <class Fn>
     void rows(Rect area, pos64 top, const std::vector<fx>& tops, const std::vector<fx>& heights, pos64 off, int first,
               int last, Fn&& fn) const
     {
+        int view = px64(top - off);
         for (int r = first; r <= last; r++)
-            fn(row_rect(area, top + (pos64)tops[(size_t)r] - off, heights[(size_t)r]));
+            fn(row_rect(area, view, tops[(size_t)r], heights[(size_t)r]));
     }
     static void set_extent_room(size_t bytes);
     void set_plain_band(bool on) { plain_ = on; }

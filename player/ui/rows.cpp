@@ -670,11 +670,9 @@ const PaneExtent* PivotMotion::extents(const Surface& s, bool in, Rect b, const 
     return r.ext.data();
 }
 
-Rect PivotMotion::row_rect(Rect clip, pos64 y, fx h)
+Rect PivotMotion::row_rect(Rect clip, int view, pos64 y, fx h)
 {
-    int y0 = (int)((((y * ppu()) >> kFxBits) + kHalf) >> kFxBits);
-    int y1 = (int)(((((y + h) * ppu()) >> kFxBits) + kHalf) >> kFxBits);
-    return Rect{0, y0, kPortraitW, y1}.intersect(clip);
+    return Rect{0, view + px64(y), kPortraitW, view + px64(y + h)}.intersect(clip);
 }
 
 void PivotMotion::blend_row(Canvas& c, Rect b, int64_t now, const Pix* g) const
@@ -872,7 +870,7 @@ bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle&
     const Row& r = v.slot(row);
     if (r.kind != Row::Item || r.accent || r.primary.empty())
         return false;
-    int top = (int)((((y * ppu()) >> kFxBits) + kHalf) >> kFxBits);
+    int top = v.row_px(row);
     st = primary_role(r).style();
     int base_px = list_row_base(f, r, top, st);
     int x64 = row_title_x64(f, r, r.ring) + px(v.left) * 64, right = px(canvas_w() - tok::hubEdge);

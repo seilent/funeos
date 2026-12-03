@@ -15,8 +15,6 @@ namespace {
 
 constexpr int ms_of(fx t) { return t >> kFxBits; }
 
-int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
-
 }
 
 void ListView::attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collapse)
@@ -321,7 +319,7 @@ void ListView::press(fx x, fx y, int64_t at, int64_t now)
     const Row& hit = slot(r);
     ring_down_ = hit.collection && hit.ring && std::abs((int64_t)x - tok::rowPlayRingX) * 2 <= tok::rowPlayRing;
     if (ring_r > 0) {
-        int64_t dx = px(x) - ring_x, dy = px(y) - px64((pos64)top_ + (pos64)r * pitch_ - scroll_.pos()) - ring_y;
+        int64_t dx = px(x) - ring_x, dy = px(y) - row_px(r) - ring_y;
         ring_down_ = ring_down_ || dx * dx + dy * dy <= (int64_t)ring_r * ring_r;
     }
     int wr = row_, wc = col_;
@@ -428,8 +426,7 @@ Rect ListView::row_rect(int row, int pad) const
     int n = m_ ? m_->count() : 0;
     if (row < 0 || row >= n || row < first_visible() || row > last_visible())
         return {};
-    int y0 = px64((pos64)top_ + (pos64)row * pitch_ - scroll_.pos());
-    int y1 = px64((pos64)top_ + (pos64)(row + 1) * pitch_ - scroll_.pos());
+    int y0 = row_px(row), y1 = row_px(row + 1);
     return Rect{0, y0 - pad, kPortraitW, y1 + pad}.intersect(kScreen);
 }
 
@@ -579,7 +576,7 @@ int ListView::bands(int* y, int max) const
     int n = 0, first = first_visible(), last = last_visible();
     y[n++] = px(top_);
     for (int r = first + 1; r <= last && n < max; r++) {
-        int t = px64((pos64)top_ + (pos64)r * pitch_ - scroll_.pos());
+        int t = row_px(r);
         if (t > y[n - 1])
             y[n++] = t;
     }

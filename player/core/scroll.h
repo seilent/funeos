@@ -9,6 +9,7 @@ using pos64 = int64_t;
 
 constexpr pos64 pos_u(fx u) { return (pos64)u; }
 constexpr pos64 pos_int(int64_t u) { return u << kFxBits; }
+inline int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
 class Velocity {
 public:

@@ -34,8 +34,6 @@ const char* kBookNames[kBookPivots] = {"books"};
 
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 
-int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
-
 Role caption_role() { return role::gridCaption; }
 
 const Role& letter_role() { return role::letterGlyph; }
@@ -1093,8 +1091,7 @@ bool Hub::row_thumb(int row, Rect& r, uint32_t& album)
     Row& rw = pane.slot(row);
     if (rw.kind != Row::Item || !rw.thumbs || rw.thumbs->empty())
         return false;
-    pos64 top = (pos64)pane.top() + (pos64)row * pane.pitch() - pane.offset();
-    int y = row_thumbs_top(rw, px64(top));
+    int y = row_thumbs_top(rw, pane.row_px(row));
     bool any = false;
     each_row_thumb(rw, [&](uint32_t al, int x, int side) {
         if (any)
@@ -1134,8 +1131,7 @@ bool Hub::letter_tile(int row, Rect& r)
     Row& rw = pane.slot(row);
     if (rw.kind != Row::Divider)
         return false;
-    pos64 top = (pos64)pane.top() + (pos64)row * pane.pitch() - pane.offset();
-    r = divider_tile(fonts_, rw, px64(top));
+    r = divider_tile(fonts_, rw, pane.row_px(row));
     return true;
 }
 
@@ -1191,31 +1187,33 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
         glows_.clear();
         glow_holes_.clear();
         for (int r = drawn; r <= last; r++) {
-            pos64 top = (pos64)pane.top() + (pos64)r * pane.pitch() - pane.offset();
+            int top = pane.row_px(r);
             Row& row = pane.slot(r);
             if (query_row(r)) {
                 fx a = pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-                if (!draw_search_box(c, fonts_, row.primary, px64(top), pane.box_l, pane.box_r, a, pane.glow(r, now),
+                if (!draw_search_box(c, fonts_, row.primary, top, pane.box_l, pane.box_r, a, pane.glow(r, now),
                                      now))
                     retry_ = true;
             } else if (grid_row(r, grid)) {
-                c.set_clip((px64(top) >= area.y0 ? edge : area).intersect(keep));
-                draw_grid_row(c, row, px64(top), r, hide_focus, now,
+                c.set_clip((top >= area.y0 ? edge : area).intersect(keep));
+                draw_grid_row(c, row, top, r, hide_focus, now,
                               r < first ? -1 : (down ? last - r : r - first) * cols, hidden_);
                 c.set_clip(area.intersect(keep));
             } else if (row.kind == Row::Label)
                 draw_text(c, label_role().style(), label_text(row.primary), to64(tok::hubEdge),
-                          px64(top) + px(sz().rowHeight) - px(sz().settingsLabelBaselineInset),
-                          alpha256(label_role().alpha), {0, px64(top), px(canvas_w() - tok::hubEdge), px64(top + sz().rowHeight)},
+                          top + px(sz().rowHeight) - px(sz().settingsLabelBaselineInset),
+                          alpha256(label_role().alpha),
+                          {0, top, px(canvas_w() - tok::hubEdge),
+                           px64((pos64)r * pane.pitch() + sz().rowHeight) + pane.view_px()},
                           {}, kWhite);
-            else if (!draw_list_row(c, fonts_, &glyphs_, row, px64(top),
+            else if (!draw_list_row(c, fonts_, &glyphs_, row, top,
                                     row.bold ? pane.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim)
                                              : pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
                                     !hide_focus && r == pane.focus_row(), pane.glow(r, now),
                                     now, !hide_focus && !covered))
                 retry_ = true;
             if (thumbs_row(row, grid))
-                draw_row_thumbs(c, row, px64(top), now, r < first ? band_rank : thumb_rank, pane.press_draw(r, 0, now));
+                draw_row_thumbs(c, row, top, now, r < first ? band_rank : thumb_rank, pane.press_draw(r, 0, now));
         }
         draw_press_glows(c, glows_, glow_holes_);
         if (grid && pane.slow()) {
@@ -1239,8 +1237,8 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
         }
         if (set_ == HubSet::Search && hits_ && !static_cast<const QueryModel*>(pane.model())->hits()) {
             std::string word = std::string("no ") + chrome_.name(pivot_) + " found";
-            pos64 top = (pos64)pane.top() + pane.pitch() - pane.offset();
-            draw_text(c, role::quickplayHint.style(), word, to64(tok::hubEdge), px64(top + tok::qpHintDrop),
+            draw_text(c, role::quickplayHint.style(), word, to64(tok::hubEdge),
+                      px64((pos64)pane.pitch() + tok::qpHintDrop) + pane.view_px(),
                       alpha256(role::quickplayHint.alpha), area, {}, kWhite);
         }
     }
@@ -1651,7 +1649,7 @@ bool Hub::grid_tile(Rect& r, uint32_t& album, fx& press, int64_t now)
     int row = pane.focus_row(), col = pane.focus_col();
     if (col < 0 || col >= (int)pane.cell_x.size())
         return false;
-    int x = px(pane.cell_x[col]), top = px64((pos64)pane.top() + (pos64)row * pane.pitch() - pane.offset());
+    int x = px(pane.cell_x[col]), top = pane.row_px(row);
     int tile = std_px(kGrid.tile);
     r = Rect{x, top, x + tile, top + tile};
     press = kOne;

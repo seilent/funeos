@@ -8,8 +8,6 @@ namespace fd {
 
 namespace {
 
-int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
-
 uint64_t hash_id(const std::string& s)
 {
     uint64_t h = 1469598103934665603ull;
@@ -141,7 +139,7 @@ void StreamPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
     (void)hide_focus;
     page_ground(c, content_rect(), ui_scheme());
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
-        int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
+        int top = list_.row_px(r);
         fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
         if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false))
             retry_ = true;

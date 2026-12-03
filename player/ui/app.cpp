@@ -46,7 +46,6 @@ namespace {
 
 constexpr int ms(fx t) { return t >> kFxBits; }
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
-int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 constexpr int64_t kSettled = 1 << 30;
 constexpr int64_t kSleepFadeMs = 500;
 constexpr int64_t kIdleWarnMs = 60000;
@@ -698,10 +697,10 @@ FwImage upt_image(const UptInfo& u)
     return m;
 }
 
-Rect home_ring_rect(fx off, bool halo = true)
+Rect home_ring_rect(int view, bool halo = true)
 {
     Scope scope(Fit::Std, "home");
-    int d = px(tok::homeRingSize), cx = px(tok::homeRingX), cy = px(tok::homeRingY - off);
+    int d = px(tok::homeRingSize), cx = px(tok::homeRingX), cy = px(tok::homeRingY) + view;
     int r = d / 2 + 1 + (halo ? px(tok::homeRingHalo) + px(tok::homeRingHaloSpread) : 0);
     return Rect{cx - r, cy - r, cx + r, cy + r};
 }
@@ -906,7 +905,7 @@ void App::menu_layer_done(std::vector<Rec> recs, int watermark_a, int64_t press_
 #endif
     menu_ink_ = watermark_rect();
     if (landscape())
-        menu_ink_ = menu_ink_.unite(home_ring_rect(home_off()));
+        menu_ink_ = menu_ink_.unite(home_ring_rect(home_view_px()));
     for (const Rec& r : recs)
         menu_ink_ = menu_ink_.unite(r.r);
     menu_ink_ = menu_ink_.grow(2).intersect(kScreen);
@@ -1009,7 +1008,7 @@ uint64_t App::front_sig_rest(int64_t now)
     uint64_t h = qp_.stamp(now, qp_.offset(), false);
     if (!h)
         return 0;
-    Rect rr = home_ring_rect(home_off(), false);
+    Rect rr = home_ring_rect(home_view_px(), false);
     h = qp_terms(h);
     for (uint64_t v : {(uint64_t)pan_form_.menu, (uint64_t)menu_sprite_gen_, (uint64_t)(int64_t)qp_.focus(),
                        (uint64_t)np_track(), (uint64_t)(int64_t)rr.x0, (uint64_t)(int64_t)rr.y0,
@@ -1798,7 +1797,7 @@ bool App::pan_layers(bool front, int64_t now)
 void App::pan_ring()
 {
     if constexpr (board::kMipPan) {
-        Rect rr = home_ring_rect(home_off(), false);
+        Rect rr = home_ring_rect(home_view_px(), false);
         bool lit = np_track();
         if (ring_current(rr, lit))
             return;
@@ -1896,7 +1895,7 @@ void App::pan_press(int64_t now)
     Rect box = pp.r;
     if (pp.layer == 2) {
         home_recs(pp.at, recs_);
-        for (int v : {wa, px(watermark_baseline() - home_off()), (int)items_.size()})
+        for (int v : {wa, px(watermark_baseline()) + home_view_px(), (int)items_.size()})
             mix((uint64_t)(uint32_t)v);
         for (size_t i = 0; i < items_.size(); i++) {
             const Rec& rc = recs_[i];
@@ -2332,7 +2331,7 @@ Rect App::watermark_rect() const
 {
     Scope scope(Fit::Std, "home");
     TextStyle ws = role::watermark.style();
-    int wx = px(kHome.text_x), wb = px(watermark_baseline() - home_off());
+    int wx = px(kHome.text_x), wb = px(watermark_baseline()) + home_view_px();
     return {wx, wb - fonts_.ascent(ws.px), wx + (fonts_.width64(ws, kOsName) >> 6) + 2, wb + fonts_.descent(ws.px)};
 }
 
@@ -2346,7 +2345,7 @@ Rect App::pan_watermark(fx t)
     layer1_gen_++;
     Canvas lc = layer_canvas(layer_[1]);
     TextStyle ws = role::watermark.style();
-    int wb = px(watermark_baseline() - home_off());
+    int wb = px(watermark_baseline()) + home_view_px();
     Rect wr = watermark_rect();
     lc.set_clip(wr);
     lc.ground(wr, menu_ground_);
@@ -4000,7 +3999,7 @@ bool App::qp_front_ready() const
 bool App::ring_rest_owed() const
 {
     return pan_ring_on_ &&
-           (!ring_current(home_ring_rect(home_off(), false), np_track()) || (lr_.l0.v && !backend_.pan_rows(4)));
+           (!ring_current(home_ring_rect(home_view_px(), false), np_track()) || (lr_.l0.v && !backend_.pan_rows(4)));
 }
 
 bool App::pan_ring_rest()
@@ -4453,7 +4452,7 @@ Rect App::gpu_hole(int level) const
 int App::mark_shift() const
 {
     Scope scope(Fit::Std, "home");
-    return px(watermark_baseline() - home_off()) - px(watermark_baseline());
+    return home_view_px();
 }
 
 bool App::mark_tex(MarkTex& mt)
@@ -5440,6 +5439,12 @@ void App::move_focus(int to, int64_t now, bool animate)
             std::swap(home_glow_, home_back_glow_);
         home_glow_.down(to, now);
     }
+}
+
+int App::home_view_px() const
+{
+    Scope scope(Fit::Std, "home");
+    return px64(-home_scroll_.pos());
 }
 
 pos64 App::home_view() const
@@ -27550,14 +27555,14 @@ void App::home_recs(int64_t now, std::vector<Rec>& recs)
 {
     Scope scope(Fit::Std, "home");
     recs.assign(items_.size(), Rec{});
+    int view = home_view_px();
     for (size_t i = 0; i < items_.size(); i++) {
         const Item& it = items_[i];
         fx enter = it.enter.at(now);
-        fx y = item_baseline((int)i) - home_off();
         fx v = enter;
         Rec& r = recs[i];
         r.x64 = to64(kHome.text_x) + 64 * px(fx_mul(tok::motion_homeEnterShift, kOne - enter));
-        r.base = fx_round(to_px(y));
+        r.base = px(item_baseline((int)i)) + view;
         fx a = home_lit_.on((int)i, now) ? tok::alpha_full : it.alpha.at(now);
         r.a = alpha256(fx_mul(v, a));
         r.v = alpha256(fx_mul(v, role::homeSubtitle.alpha));
@@ -27569,7 +27574,7 @@ void App::draw_home_ring(Canvas& c, int a, fx lit, int ox, int oy)
 {
     Scope scope(Fit::Std, "home");
     int size = px(tok::homeRingSize), stroke = px(tok::homeRingStroke);
-    int cx = px(tok::homeRingX) - ox, cy = px(tok::homeRingY - home_off()) - oy;
+    int cx = px(tok::homeRingX) - ox, cy = px(tok::homeRingY) + home_view_px() - oy;
     draw_ring_press(c, glyphs_, size, stroke, cx, cy, lit, a, px(tok::homeRingHalo), px(tok::homeRingHaloSpread),
                     tok::homeRingHaloAlpha);
     draw_centered(c, glyphs_.ring(size, stroke), cx, cy, kWhite, a);
@@ -27600,10 +27605,10 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, bool
     } else if (peek && prefs().quickplay) {
         draw_sprite(c, peek_sprite_, pa);
     }
-    if (!fonts_.draw(c, role::watermark.style(), kOsName, to64(kHome.text_x), px(watermark_baseline() - home_off()),
+    if (!fonts_.draw(c, role::watermark.style(), kOsName, to64(kHome.text_x), px(watermark_baseline()) + home_view_px(),
                      kWhite, watermark_a))
         watermark_owed_ = true;
-    if (peek && !home_ring_rect(home_off()).intersect(dmg).empty())
+    if (peek && !home_ring_rect(home_view_px()).intersect(dmg).empty())
         draw_home_ring(c, ring_a < 0 ? ring_alpha(now) : ring_a, home_press_.look(ring_at < 0 ? now : ring_at), 0, 0);
     TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
     for (size_t i = 0; i < items_.size(); i++) {
@@ -27674,9 +27679,9 @@ Rect App::draw_home(int64_t now, Presenter& p)
             if (!(recs[i] == drawn_[i]))
                 dmg = dmg.unite(recs[i].r.grow(reach)).unite(drawn_[i].r.grow(reach));
         if (pa != peek_drawn_)
-            dmg = dmg.unite(projected_bounds(qp_.panel(), qp_projection(0))).unite(home_ring_rect(home_off()));
+            dmg = dmg.unite(projected_bounds(qp_.panel(), qp_projection(0))).unite(home_ring_rect(home_view_px()));
         if (home_press_.stale(now) || ra != ring_drawn_)
-            dmg = dmg.unite(home_ring_rect(home_off()));
+            dmg = dmg.unite(home_ring_rect(home_view_px()));
         for (size_t i = 0; i < recs.size(); i++)
             if (home_items_.stale((int)i, now))
                 dmg = dmg.unite(recs[i].r.grow(reach)).unite(drawn_[i].r.grow(reach));
@@ -27786,7 +27791,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
                 Rect g = box(q), in = g.intersect(d.drawn);
                 return !q.shown || g.empty() || (in.x0 == g.x0 && in.y0 == g.y0 && in.x1 == g.x1 && in.y1 == g.y1);
             };
-            d.leave = all ? d.drawn : projected_bounds(home_ring_rect(home_off()), menu_projection(kOne)).grow(1);
+            d.leave = all ? d.drawn : projected_bounds(home_ring_rect(home_view_px()), menu_projection(kOne)).grow(1);
             d.recs.resize(cur.size());
             for (size_t i = 0; i < cur.size(); i++) {
                 bool fresh = all || cur[i].same(d.recs[i]) || (inside(cur[i]) && inside(d.recs[i]));
@@ -29157,7 +29162,7 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
     Scope scope(Fit::Std, "home");
     bool full = full_ || drawn_.size() != recs.size();
     f.reset(palette(ui_scheme()).bg, "home", (int)Phase::Home, (int)Over::None, full ? kFrameFull : 0u);
-    fx scroll = to_px(home_off());
+    fx scroll = fx_int(-home_view_px());
     item_ver_.resize(recs.size());
     if (pa != peek_drawn_) {
         peek_ver_++;
@@ -29189,14 +29194,14 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
         o->clip = kNoClip;
     }
     if (Op* o = f.add(OpKind::Quad, kOpMark)) {
-        o->xf = Xform::at(0, fx_int(px(watermark_baseline() - home_off()) - px(watermark_baseline())) + scroll);
+        o->xf = Xform::at(0, fx_int(home_view_px()) + scroll);
         o->bounds = watermark_rect();
         o->clip = kNoClip;
         o->a = alpha256(role::watermark.alpha);
         o->version = mark_ver_;
     }
     if (Op* o = f.add(OpKind::Quad, kOpRing)) {
-        o->bounds = home_ring_rect(home_off());
+        o->bounds = home_ring_rect(home_view_px());
         o->xf = Xform::at(fx_int(o->bounds.x0), fx_int(o->bounds.y0) + scroll);
         o->a = ra;
         o->clip = kNoClip;
@@ -29287,7 +29292,7 @@ const char* App::home_held(const std::vector<Rec>& recs, Rect* rs, int& n, int c
             add(recs[(size_t)k].r.grow(reach));
     if (prefs().quickplay)
         add(peek_sprite_.r);
-    add(home_ring_rect(home_off()));
+    add(home_ring_rect(home_view_px()));
     if (menu_wa_ != alpha256(role::watermark.alpha))
         add(watermark_rect());
     return nullptr;
@@ -29399,7 +29404,7 @@ void App::shot_page_mask(std::vector<uint8_t>& out)
 void App::front_ops(Frame& f, Rect damage)
 {
     Scope scope(Fit::Std, "home");
-    Rect ring = projected_bounds(home_ring_rect(home_off()), menu_projection(kOne)).grow(1);
+    Rect ring = projected_bounds(home_ring_rect(home_view_px()), menu_projection(kOne)).grow(1);
     f.reset(palette(ui_scheme()).bg, "home", (int)Phase::Home, (int)Over::None,
             kFrameFront | (damage.empty() ? kFrameFull : 0));
     f.damage = damage.empty() ? kScreen : damage.unite(ring).intersect(kScreen);
@@ -29415,12 +29420,12 @@ void App::front_ops(Frame& f, Rect damage)
     if (Op* o = f.add(OpKind::Quad, kOpRing)) {
         o->layer = kLayerPanRing;
         o->rgb = kWhite;
-        o->src = home_ring_rect(home_off(), false);
+        o->src = home_ring_rect(home_view_px(), false);
         o->xf = Xform::of(menu_projection(kOne));
         o->a = alpha256(peek_enter_.at(now_));
         o->sample = Sample::Linear;
     }
-    Rect rb = projected_bounds(home_ring_rect(home_off(), false), menu_projection(kOne)).intersect(kScreen);
+    Rect rb = projected_bounds(home_ring_rect(home_view_px(), false), menu_projection(kOne)).intersect(kScreen);
     cut_rects_.clear();
     if (pan_cut_on_ && !rb.empty())
         for (const QpRec& q : qp_.look_ahead(now_, true, false))
@@ -29444,7 +29449,7 @@ Rect App::front_damage(int64_t now)
     if (cur.size() != was.size())
         return kScreen;
     int reach = qp_.frame_reach();
-    Rect d = projected_bounds(home_ring_rect(home_off()), menu_projection(kOne)).grow(1);
+    Rect d = projected_bounds(home_ring_rect(home_view_px()), menu_projection(kOne)).grow(1);
     for (size_t i = 0; i < cur.size(); i++) {
         if (cur[i].same(was[i]) && was[i].ok)
             continue;
@@ -29635,7 +29640,7 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
         if (Op* o = f.add(OpKind::Quad, kOpRing)) {
             o->layer = kLayerPanRing;
             o->rgb = kWhite;
-            o->src = home_ring_rect(home_off(), false);
+            o->src = home_ring_rect(home_view_px(), false);
             o->xf = Xform::of(pm);
             o->a = alpha256(peek);
             o->sample = Sample::Linear;
@@ -29647,7 +29652,7 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
 #endif
     if (!over) {
         ring();
-        Rect rb = projected_bounds(home_ring_rect(home_off(), false), pm).intersect(kScreen);
+        Rect rb = projected_bounds(home_ring_rect(home_view_px(), false), pm).intersect(kScreen);
         cut_rects_.clear();
         if (pan_ring_on_ && pan_cut_on_ && !rb.empty()) {
             if (Op* o = f.add(OpKind::Quad, kOpCut)) {
@@ -31283,13 +31288,13 @@ bool App::move_home_ops(RetainedOps& out)
             return false;
         q->layer = kLayerHomeMark;
         q->src = gpu_mark_r_;
-        q->xf = Xform::at(0, fx_int(px(watermark_baseline() - home_off()) - px(watermark_baseline())));
+        q->xf = Xform::at(0, fx_int(home_view_px()));
         q->a = wa;
         q->clip = kNoClip;
         q->version = mark_ver_;
     }
     int ra = alpha256(fx_mul(ring_level(), ha));
-    Rect rr = home_ring_rect(home_off());
+    Rect rr = home_ring_rect(home_view_px());
     if (ra > 0) {
         const GpuLayer& l = gpu_ring_;
         if (!l.painted || l.over || l.zoom != home_press_.lit(at) || l.at.x1 != rr.x1 - rr.x0 ||
@@ -32197,16 +32202,15 @@ Rect App::press_rows(PageId id, int row)
     if (id == PageId::Settings) {
         if (row >= settings_.row_count())
             return {};
-        pos64 t = (pos64)tok::page_contentTop + (pos64)settings_.row_top(row) - settings_.offset();
-        return Rect{0, px64(t) - reach, kPortraitW, px64(t + settings_.row_height(row)) + reach}.intersect(kScreen);
+        int y1 = px64((pos64)settings_.row_top(row) + settings_.row_height(row)) + settings_.view_px();
+        return Rect{0, settings_.row_px(row) - reach, kPortraitW, y1 + reach}.intersect(kScreen);
     }
     ListView* v = list_view(id);
     if (!v || !v->cell_x.empty() || v->pitch() <= 0)
         return {};
     if (v->art_rows)
         reach = std::max(reach, tile_glow_reach() + 2);
-    pos64 t = (pos64)v->top() + (pos64)row * v->pitch() - v->offset();
-    return Rect{0, px64(t) - reach, kPortraitW, px64(t + v->pitch()) + reach}.intersect(kScreen);
+    return Rect{0, v->row_px(row) - reach, kPortraitW, v->row_px(row + 1) + reach}.intersect(kScreen);
 }
 
 void App::twin_press(PageId id, int row)
@@ -34451,7 +34455,7 @@ bool App::word_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         if (k == MoveKind::T4h && item >= 0) {
             Scope scope(Fit::Std, "home");
             ix = to_px(kHome.text_x);
-            iy = fx_int(fx_round(to_px(item_baseline(item) - home_off())));
+            iy = fx_int(px(item_baseline(item)) + home_view_px());
         }
         fx sm = fx_div(fx_int(ip), fx_int(std::max(1, hs.px)));
         e.word = item >= 0;
@@ -35691,7 +35695,8 @@ Rect App::move_paint_bounds(const Op& o)
         int reach = px(tok::pressGlowDilate) + px(tok::pressGlow);
         int dx = fx_round(move_.at(Part::Peek, Prop::X, m.shown));
         Rect pk = peek_sprite_.r;
-        Rect b = watermark_rect().unite(home_ring_rect(home_off())).unite(Rect{pk.x0 + dx, pk.y0, pk.x1 + dx, pk.y1});
+        Rect b = watermark_rect().unite(home_ring_rect(home_view_px()));
+        b = b.unite(Rect{pk.x0 + dx, pk.y0, pk.x1 + dx, pk.y1});
         for (const Rec& r : recs)
             b = b.unite(r.r);
         return b.grow(reach).intersect(kScreen);
@@ -36444,7 +36449,7 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         if (!items_.empty()) {
             double pm[9];
             Xform::of(menu_projection(kOne)).forward(pm);
-            double y = px(item_baseline(0) - home_off() - fx_mul(tok::capHeight, role::homeItem.size));
+            double y = px(item_baseline(0) - fx_mul(tok::capHeight, role::homeItem.size)) + home_view_px();
             auto at = [&](double x, int& ox, int& oy) {
                 double w = pm[6] * x + pm[7] * y + pm[8];
                 ox = (int)std::lround((pm[0] * x + pm[1] * y + pm[2]) / w);

@@ -11,8 +11,6 @@ namespace fd {
 
 namespace {
 
-int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
-
 fx kept_exact(fx v) { return ppu() == tok::u ? v : (fx)(((int64_t)std_to_px(v) * kOne + ppu() - 1) / ppu()); }
 
 }
@@ -198,7 +196,7 @@ bool AlbumColPage::row_target(Kind& k, uint32_t& index) const
 
 int AlbumColPage::row_top(int row) const
 {
-    return px64((pos64)list_.top() + (pos64)row * list_.pitch() - list_.offset());
+    return list_.row_px(row);
 }
 
 bool AlbumColPage::art_rect(uint32_t album, Rect& r) const

@@ -1055,21 +1055,22 @@ void NowPlaying::draw_plain(Canvas& c, int64_t now)
     int x64 = to64(tok::edge), right64 = to64(tok::canvasW - tok::edge);
     int cap = px(tok::scrollbar_x), room_y1 = px(tok::npLyricBottom);
     bool rtl = lyr_dir_ == Dir::Rtl, end = plain_wrapped() && off >= plain_scroll_.limit();
-    int a = alpha256(r.alpha);
+    int a = alpha256(r.alpha), view = px64((pos64)top - off);
     fx half = (pitch + fx_mul(tok::capHeight, r.size)) / 2;
     for (size_t i = (size_t)(plain_scroll_.pos_in() / pitch); i < plain_lines_.size(); i++) {
-        pos64 slot = top + (pos64)i * pitch - off;
-        if (slot >= bottom)
+        pos64 doc = (pos64)i * pitch;
+        if (top + doc - off >= bottom)
             break;
         const GlyphRun& w = plain_lines_[i];
         if (!w.is_plain && w.g.empty())
             continue;
-        int base = px((fx)slot + half);
+        int base = px64(doc + half) + view;
         Rect rc = clip;
         if (end && i + 1 == plain_lines_.size())
             rc.y1 = std::max(rc.y1, std::min(room_y1, base + ((w.ink_bottom64 + 63) >> 6)));
         Ink ink(c, InkRole::Plane, kPartTitle, (int)i);
-        draw_row(c, (int)i, w, rtl ? right64 - w.width64 : x64, base, a, rc, cap, px((fx)slot), px((fx)slot + pitch));
+        draw_row(c, (int)i, w, rtl ? right64 - w.width64 : x64, base, a, rc, cap, px64(doc) + view,
+                 px64(doc + pitch) + view);
     }
     plain_bar_ = thumb_of(plain_scroll_, top, bottom);
     plain_fade_.track(plain_bar_.on(), plain_scroll_.moving() || plain_drag_, now);

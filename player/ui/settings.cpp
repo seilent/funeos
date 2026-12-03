@@ -22,7 +22,6 @@ namespace {
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms_of(fx t) { return t >> kFxBits; }
 constexpr int kAccentOff = -1;
-int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
 const char* kPivotNames[] = {"output", "effects", "library", "display", "screens", "power", "connect", "system"};
 static_assert(std::size(kPivotNames) == (size_t)SettingsPage::Pivot::Count);
@@ -2100,7 +2099,7 @@ bool SettingsPage::row_word(int i, std::string& text, TextStyle& st, fx& x, fx& 
     if (r.lines.size() != 1 || r.swatch || y < 0 || y + heights_[(size_t)i] > view())
         return false;
     st = role::pageRowTitle.style();
-    int top = px64((pos64)tok::page_contentTop + y) + r.pad, h = r.band < 0 ? px(sz().settingsPitch) : r.band;
+    int top = row_px(i) + r.pad, h = r.band < 0 ? px(sz().settingsPitch) : r.band;
     int asc = fonts_.ascent(st.px), desc = fonts_.descent(st.px), x64 = to64(tok::hubEdge);
     int right64 = to64(canvas_w() - tok::hubEdge), clip_x = right64 >> 6;
     if (!r.value.empty()) {
@@ -2129,7 +2128,7 @@ int SettingsPage::bands(int* y, int max) const
         pos64 t = (pos64)tops_[i] - off;
         if (t <= 0 || t >= view())
             continue;
-        int p = px64((pos64)tok::page_contentTop + t);
+        int p = row_px((int)i);
         if (p > y[n - 1])
             y[n++] = p;
     }
@@ -2154,7 +2153,7 @@ void SettingsPage::draw_content(Canvas& c, int64_t now)
         pos64 y = (pos64)tops_[(size_t)i] - off;
         if (y + heights_[(size_t)i] <= 0 || y >= view())
             continue;
-        if (!draw_row(c, i, px64((pos64)tok::page_contentTop + y), now))
+        if (!draw_row(c, i, row_px(i), now))
             retry_ = true;
     }
 }

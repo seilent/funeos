@@ -248,7 +248,7 @@ protected:
     void draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, fx lit = 0);
     Act list_touch(const Event& e, int64_t now, int& row);
     void draw_card_status(Canvas& c, pos64 top) { draw_line(c, top, status_); }
-    void draw_line(Canvas& c, pos64 top, const std::string& text);
+    void draw_line(Canvas& c, pos64 top, const std::string& text, int view = 0);
 
     Fonts& fonts_;
     TileCache& tiles_;
@@ -531,7 +531,7 @@ public:
     pos64 text_x() const;
     pos64 rows_top() const { return art_top() + art_side() + kept_u(tok::albumRowsGap); }
     bool has_rings() const { return !rows_.tracks.empty(); }
-    pos64 ring_top() const { return (pos64)kept_u(tok::albumRowsTop) - list_.offset(); }
+    int ring_top_px() const { return px64((pos64)kept_u(tok::albumRowsTop) - list_.top()) + list_.view_px(); }
     pos64 ring_bottom() const { return (pos64)list_.top() - list_.offset(); }
     pos64 ring_fade_start() const
     {

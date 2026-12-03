@@ -2074,6 +2074,7 @@ private:
     void move_focus(int to, int64_t now, bool animate = true);
     pos64 home_view() const;
     fx home_off() const { return (fx)home_scroll_.pos(); }
+    int home_view_px() const;
     fx watermark_baseline() const;
     int strip_offset(int64_t now) const;
     void home_limit();

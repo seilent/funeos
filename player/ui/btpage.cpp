@@ -13,7 +13,6 @@ namespace {
 
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms_of(fx t) { return t >> kFxBits; }
-int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
 constexpr fx kNameBase = tok::page_contentTop + tok::btNameDrop;
 fx state_base() { return tok::page_contentTop + sz().btStateDrop; }
@@ -750,7 +749,7 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
     Rect keep = c.clip();
     c.set_clip(Rect{0, px(l.top()), kPortraitW, px(content_bottom())}.intersect(keep));
     for (int r = l.first_visible(); r <= l.last_visible() && r < n; r++) {
-        int top = px64((pos64)l.top() + (pos64)r * l.pitch() - l.offset());
+        int top = l.row_px(r);
         const Row& row = l.slot(r);
         bool focused = !hide_focus && phone_focus_ == 2 && r == l.focus_row();
         fx a = phone_focus_ == 2 ? l.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim)
@@ -775,7 +774,7 @@ void BtPage::draw_headphones(Canvas& c, int64_t now, bool hide_focus)
     ListView& l = list_;
     int n = rows_.count();
     for (int r = l.first_visible(); r <= l.last_visible() && r < n; r++) {
-        int top = px64((pos64)l.top() + (pos64)r * l.pitch() - l.offset());
+        int top = l.row_px(r);
         Row row = l.slot(r);
         const HRow& h = rows_.v[(size_t)r];
         if (h.search && m_.window == BtWindow::Source && !down_ && !off())

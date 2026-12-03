@@ -198,20 +198,16 @@ int HubPage::index_in(int item) const
 
 fx HubPage::rows_top(Pivot p) const { return p == Pivot::Boot ? lay().boot_top : lay().hub_top; }
 
-void HubPage::bands(Pivot p, std::vector<fx>& tops, std::vector<fx>& heights) const
+void HubPage::bands(Pivot p, std::vector<Rect>& rows) const
 {
-    tops.clear();
-    heights.clear();
+    rows.clear();
     fx band = rows_top(p) - lay().hub_top;
-    if (band) {
-        tops.push_back(0);
-        heights.push_back(band);
-    }
+    if (band)
+        rows.push_back(PivotMotion::row_rect(lay().screen, lay().hub_top, band));
+    int view = px64((pos64)rows_top(p) - off(p));
     std::vector<int> l = shown_items(p);
-    for (size_t k = 0; k < l.size(); k++) {
-        tops.push_back(lay().row(band, (int)k) - (fx)off(p));
-        heights.push_back(lay().pitch);
-    }
+    for (size_t k = 0; k < l.size(); k++)
+        rows.push_back(PivotMotion::row_rect(lay().screen, view, lay().row(0, (int)k), lay().pitch));
 }
 
 int HubPage::row_hit(fx x, fx y) const
@@ -616,8 +612,9 @@ Rect HubPage::row_rect(int item) const
 {
     bool page = form_ == Form::Page;
     fx top = page ? lay().sub_top : rows_top(active_);
-    fx y = page ? lay().row(top, item) - (fx)sub_scroll_.pos() : lay().row(top, index_in(item)) - (fx)off(active_);
-    return Rect{0, px(y), lay().screen.x1, px(y + lay().pitch)}.intersect(
+    fx y = lay().row(0, page ? item : index_in(item));
+    int view = px64((pos64)top - (page ? sub_scroll_.pos() : off(active_)));
+    return Rect{0, px64(y) + view, lay().screen.x1, px64((pos64)y + lay().pitch) + view}.intersect(
         Rect{0, px(top), lay().screen.x1, px(lay().bottom)});
 }
 
@@ -684,7 +681,7 @@ void HubPage::leave(int64_t now)
     fonts_.begin_frame(-1);
     page_ground(pc, lay().content, Scheme::Dark);
     draw_content(pc, active_, now);
-    bands(active_, out_tops_, out_heights_);
+    bands(active_, out_rows_);
     motion_.prepare(pane_stamp());
 }
 
@@ -741,7 +738,7 @@ HubPage::Side HubPage::row_side(int item) const
     s.look = tok::type_settingsItem_alpha;
     s.x = of64(to64(lay().edge));
     int k = std::max(0, index_in(item));
-    int top = px(lay().row(rows_top(active_), k) - (fx)off(active_));
+    int top = px64(lay().row(0, k)) + px64((pos64)rows_top(active_) - off(active_));
     s.y = fx_int(title_base(fonts_, top));
     return s;
 }
@@ -1202,12 +1199,13 @@ void HubPage::draw_content(Canvas& c, Pivot p, int64_t now, int hide, int only)
     fx m = mix_.at(now);
     std::vector<int> l = shown_items(p);
     c.set_clip(Rect{0, px(rows_top(p)), lay().screen.x1, px(lay().bottom)}.intersect(keep));
+    int view = px64((pos64)rows_top(p) - off(p));
     for (size_t k = 0; k < l.size(); k++) {
         int i = l[k];
         if (only >= 0 && i != only)
             continue;
         fx f = i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
-        int top = px(lay().row(rows_top(p), (int)k) - (fx)off(p));
+        int top = px64(lay().row(0, (int)k)) + view;
         PressGlow* g = glow_.key() == i ? &glow_ : nullptr;
         const Item& it = items_[(size_t)i];
         const std::string& title = i == hide ? std::string() : it.title;
@@ -1223,12 +1221,13 @@ void HubPage::draw_sub(Canvas& c, int64_t now, int only)
     Rect keep = c.clip();
     c.set_clip(Rect{0, px(lay().sub_top), lay().screen.x1, px(lay().bottom)}.intersect(keep));
     fx m = sub_mix_.at(now);
+    int view = px64((pos64)lay().sub_top - sub_scroll_.pos());
     for (size_t k = 0; k < sub_.rows.size(); k++) {
         int i = (int)k;
         if (only >= 0 && i != only)
             continue;
         fx f = !sub_.head && i == sub_.focus ? m : i == sub_.prev ? kOne - m : 0;
-        int top = px(lay().row(lay().sub_top, i) - (fx)sub_scroll_.pos());
+        int top = px64(lay().row(0, i)) + view;
         PressGlow* g = glow_.key() == i ? &glow_ : nullptr;
         const Item& it = sub_.rows[k];
         row_draws_++;
@@ -1349,13 +1348,12 @@ void HubPage::draw_page(Canvas& c, int64_t now)
         motion_.band_done(band, area, !dirty_);
         dirty_ = was || dirty_;
         if (band.y0 == area.y0)
-            bands(active_, in_tops_, in_heights_);
+            bands(active_, in_rows_);
     }
     bool in = motion_.entering(now);
-    const std::vector<fx>& tops = in ? in_tops_ : out_tops_;
-    const std::vector<fx>& heights = in ? in_heights_ : out_heights_;
-    if (!tops.empty())
-        motion_.compose(c, area, lay().hub_top, tops, heights, 0, 0, (int)tops.size() - 1, now);
+    const std::vector<Rect>& rows = in ? in_rows_ : out_rows_;
+    if (!rows.empty())
+        motion_.compose(c, area, rows.data(), (int)rows.size(), now);
     c.set_clip(keep);
 }
 

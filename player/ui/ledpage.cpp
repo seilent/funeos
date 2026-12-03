@@ -8,12 +8,6 @@
 
 namespace fd {
 
-namespace {
-
-int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
-
-}
-
 bool LedPage::Rows::find(uint64_t k, int& row, int& col) const
 {
     for (int r = 0; r < count(); r++)
@@ -105,7 +99,7 @@ bool LedPage::draw_content(Canvas& c, int64_t now)
         return true;
     bool ok = true;
     for (int i = list_.first_visible(); i <= list_.last_visible(); i++) {
-        int top = px64((pos64)list_.top() + (pos64)i * list_.pitch() - list_.offset());
+        int top = list_.row_px(i);
         const LRow& r = rows_.v[(size_t)i];
         if (glow_.key() == i && !lit_.on(i, now) && !glow_.live(now))
             glow_.clear();

@@ -24,8 +24,6 @@ constexpr const char* kPlaying = "Playing";
 constexpr const char* kPaused = "Paused";
 const char* kHeaders[3] = {"Pins", "History", "New"};
 
-int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
-
 fx hint_base() { return tok::qpHintBase; }
 
 fx hint_step() { return tok::qpHintStep; }
@@ -391,7 +389,8 @@ void Quickplay::layout()
 Rect Quickplay::tile_rect(int i, pos64 off) const
 {
     Scope scope(Fit::Kept, "qp");
-    int x = px(tile_x(i)), y = px64((pos64)tile_top(i) - off), side = std_px(tile_side(i));
+    int view = px64(-off);
+    int x = px(tile_x(i)), y = px64((pos64)tile_top(i)) + view, side = std_px(tile_side(i));
     return {x, y, x + side, y + side};
 }
 
@@ -399,8 +398,9 @@ void Quickplay::cut_rows(std::vector<Rect>& out) const
 {
     Scope scope(Fit::Kept, "qp");
     pos64 off = scroll_.pos();
+    int view = px64(-off);
     auto line = [&](const TextStyle& st, pos64 base) {
-        int b = px64(base - off);
+        int b = px64(base) + view;
         out.push_back({0, b - fonts_.ink_ascent(st.px), kPortraitW, b + fonts_.ink_descent(st.px)});
     };
     TextStyle hs = role::quickplayHeader.style();
@@ -436,9 +436,9 @@ void Quickplay::look_up(int64_t now, bool active, bool hide_focus, pos64 off, bo
 {
     Scope scope(Fit::Kept, "qp");
     recs_.assign((size_t)count(), QpRec{});
-    int b = px(tok::focus_border);
+    int b = px(tok::focus_border), view = px64(-off);
     for (int i = 0; !waiting_ && i < count(); i++) {
-        int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i) - off);
+        int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i)) + view;
         if (y >= kPortraitH || y + side + b <= 0)
             continue;
         const QpTile& t = tiles_v_[i];
@@ -481,17 +481,17 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
     {
         prof::Scope pt(prof::QpText);
         TextStyle hs = role::quickplayHeader.style();
-        int ha = alpha256(role::quickplayHeader.alpha);
+        int ha = alpha256(role::quickplayHeader.alpha), view = px64(-off);
         if (playing_)
             fonts_.draw(c, hs, paused_ ? kPaused : kPlaying, to64(tok::qpTextX),
-                        px64((pos64)section_top(kPlayingSection) - off), kWhite, ha);
+                        px64((pos64)section_top(kPlayingSection)) + view, kWhite, ha);
         for (int s = 0; s < 3; s++)
-            fonts_.draw(c, hs, kHeaders[s], to64(tok::qpTextX), px64((pos64)section_top(s) - off), kWhite, ha);
+            fonts_.draw(c, hs, kHeaders[s], to64(tok::qpTextX), px64((pos64)section_top(s)) + view, kWhite, ha);
         if (counts_[0] == 0 && !waiting_) {
             TextStyle ts = role::qpHint.style();
             for (size_t i = 0; i < hint_.size(); i++)
                 fonts_.draw(c, ts, hint_[i].c_str(), to64(tok::qpTextX),
-                            px64((pos64)section_top(0) + hint_base() + (fx)i * hint_step() - off), kWhite,
+                            px64((pos64)section_top(0) + hint_base() + (fx)i * hint_step()) + view, kWhite,
                             alpha256(role::qpHint.alpha));
         }
     }
@@ -594,9 +594,9 @@ uint64_t Quickplay::stamp(int64_t now, pos64 off, bool presses)
         text(s);
     mix((uint64_t)off);
     mix(board::kScrollNearMove && scrolling());
-    int b = px(tok::focus_border);
+    int b = px(tok::focus_border), view = px64(-off);
     for (int i = 0; !waiting_ && i < count(); i++) {
-        int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i) - off);
+        int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i)) + view;
         if (y >= kPortraitH || y + side + b <= 0)
             continue;
         if (presses && (press_.look(i, now) != 0 || press_.ring(i, now) != 0))

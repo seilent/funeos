@@ -13,8 +13,6 @@ namespace {
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr size_t kRows = (size_t)(tok::history_rows >> kFxBits);
 
-int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
-
 }
 
 std::string songs_label(size_t n) { return std::to_string(n) + (n == 1 ? " song" : " songs"); }
@@ -157,7 +155,7 @@ void PlaylistsPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool c
         return;
     }
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
-        int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
+        int top = list_.row_px(r);
         fx a = list_.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim);
         if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, !hide_focus && r == list_.focus_row(),
                            list_.glow(r, now), now, !hide_focus && !covered))
@@ -318,7 +316,7 @@ void ListPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covere
         return;
     }
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
-        int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
+        int top = list_.row_px(r);
         fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
         if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.glow(r, now), now,
                            !hide_focus && !covered))
@@ -730,7 +728,7 @@ void HistoryPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cov
         return;
     }
     for (int r = p.first_visible(); r <= p.last_visible(); r++) {
-        int top = px64((pos64)p.top() + (pos64)r * p.pitch() - p.offset());
+        int top = p.row_px(r);
         fx a = p.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
         if (!draw_list_row(c, fonts_, &glyphs_, p.slot(r), top, a, false, p.glow(r, now), now,
                            !hide_focus && !covered))

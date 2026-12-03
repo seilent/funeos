@@ -369,6 +369,8 @@ public:
     const std::string& value_of(Key k, const std::string& svc = std::string()) const;
     const std::string& service() const { return service_; }
     pos64 offset() const { return scroll_.pos(); }
+    int view_px() const { return px64((pos64)tok::page_contentTop - scroll_.pos()); }
+    int row_px(int i) const { return px64(tops_[(size_t)i]) + view_px(); }
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
     bool row_word(int i, std::string& text, TextStyle& st, fx& x, fx& base, fx& look) const;

@@ -179,9 +179,9 @@ ui/pulldown.cpp|f.draw(c, ts, info_.title.c_str(), to64(tok::edge), tb, kWhite, 
 ui/pulldown.cpp|f.draw(c, as, info_.artist.c_str(), to64(tok::edge), tb - px(tok::overlayTextPitch), kWhite,|1
 ui/pulldown.cpp|f.draw(c, ls, "exit", ex, eb, kWhite, alpha256(tok::overlayDim));|1
 ui/pulldown.cpp|c.fill_aa(Rect64::of(v, Zoom{}), tok::color_tile, 256);|1
-ui/quickplay.cpp|px64((pos64)section_top(kPlayingSection) - off), kWhite, ha);|1
-ui/quickplay.cpp|fonts_.draw(c, hs, kHeaders[s], to64(tok::qpTextX), px64((pos64)section_top(s) - off), kWhite, ha);|1
-ui/quickplay.cpp|px64((pos64)section_top(0) + hint_base() + (fx)i * hint_step() - off), kWhite,|1
+ui/quickplay.cpp|px64((pos64)section_top(kPlayingSection)) + view, kWhite, ha);|1
+ui/quickplay.cpp|fonts_.draw(c, hs, kHeaders[s], to64(tok::qpTextX), px64((pos64)section_top(s)) + view, kWhite, ha);|1
+ui/quickplay.cpp|px64((pos64)section_top(0) + hint_base() + (fx)i * hint_step()) + view, kWhite,|1
 ui/recoverypage.cpp|fonts_.draw(c, role::hubHeader.style(), title_.c_str(), to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,|1
 ui/recoverypage.cpp|fonts_.draw(c, ts, ls[i].c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline) + (int)i * pitch, kWhite,|1
 ui/recoverypage.cpp|lc.fill(kScreen, tok::color_black);|1

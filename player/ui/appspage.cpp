@@ -17,8 +17,6 @@ namespace fd {
 
 namespace {
 
-int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
-
 uint64_t hash_id(const std::string& s)
 {
     uint64_t h = 1469598103934665603ull;
@@ -238,13 +236,13 @@ void AppsPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
     if (!rows_.count()) {
         std::vector<std::string> lines = empty_lines();
         for (size_t i = 0; i < lines.size(); i++)
-            draw_line(c, (pos64)list_.top() - list_.offset() + (pos64)i * tok::qpHintPitch, lines[i]);
+            draw_line(c, (pos64)i * tok::qpHintPitch, lines[i], list_.view_px());
         return;
     }
     glows_.clear();
     glow_holes_.clear();
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
-        int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
+        int top = list_.row_px(r);
         draw_row(c, rows_.v[(size_t)r], top, r, now);
     }
     draw_press_glows(c, glows_, glow_holes_);

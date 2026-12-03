@@ -19,8 +19,6 @@ static_assert(!landscape() || !board::kHasWifi,
 
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 
-int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
-
 std::string ascii_lower(const std::string& s)
 {
     std::string out = s;
@@ -1136,7 +1134,7 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
     int n = p.model() ? p.model()->count() : 0;
     std::string status = rows_[pivot_].status();
     if (!status.empty())
-        draw_line(c, (pos64)p.top() + (pos64)rows_[pivot_].lead() * p.pitch() - p.offset(), status);
+        draw_line(c, (pos64)rows_[pivot_].lead() * p.pitch(), status, p.view_px());
     if (n == 0)
         return;
     const SvcRows& m = rows_[pivot_];
@@ -1144,7 +1142,7 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
     glows_.clear();
     glow_holes_.clear();
     for (int r = p.first_visible(); r <= p.last_visible(); r++) {
-        int top = px64((pos64)p.top() + (pos64)r * p.pitch() - p.offset());
+        int top = p.row_px(r);
         Row& row = p.slot(r);
         if (row.kind == Row::Grid) {
             draw_grid_row(c, row, top, r, hide_focus, now);

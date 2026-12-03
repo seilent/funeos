@@ -10,8 +10,6 @@ namespace fd {
 
 namespace {
 
-int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
-
 uint64_t hash_row(const std::string& s, int tag)
 {
     uint64_t h = 1469598103934665603ull ^ (uint64_t)tag;
@@ -566,7 +564,7 @@ void WifiPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     ListView& l = list_;
     int n = rows_.count();
     for (int r = l.first_visible(); r <= l.last_visible() && r < n; r++) {
-        int top = px64((pos64)l.top() + (pos64)r * l.pitch() - l.offset());
+        int top = l.row_px(r);
         Row row = l.slot(r);
         fx a = l.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
         if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, !hide_focus && r == l.focus_row(), l.glow(r, now), now))

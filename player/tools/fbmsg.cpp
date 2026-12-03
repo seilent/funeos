@@ -30,7 +30,7 @@ void put(int page, int x, int y, int v)
         return;
     uint8_t* p = mem + (size_t)(page * var.yres + y) * fix.line_length + (size_t)x * (var.bits_per_pixel / 8);
     unsigned c = channel(v, var.red) | channel(v, var.green) | channel(v, var.blue);
-#ifdef FD_BOARD_A30
+#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
     if (var.transp.length)
         c |= channel(255, var.transp);
 #endif
@@ -97,7 +97,7 @@ int main(int argc, char** argv)
     }
     for (int page = 0; page < pages && page < 2; page++) {
         memset(mem + (size_t)page * var.yres * fix.line_length, 0, (size_t)var.yres * fix.line_length);
-#ifdef FD_BOARD_A30
+#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
         if (var.transp.length)
             for (int y = 0; y < (int)var.yres; y++)
                 for (int x = 0; x < (int)var.xres; x++)

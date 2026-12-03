@@ -215,7 +215,7 @@ searchband_list+=(search:500:nav:artists:navon:navsearch search:500:nav:songs:na
 [[ $board == v1 || $board == r1 ]] && searchband_list+=(search:500:rtl)
 shot_list+=("${searchband_list[@]}")
 [[ $board != pb ]] && shot_list+=(settings:1200:pivot:connect settings:1200:pivot:connect:wifion:usbon)
-[[ $board == dx160 || $board == a30 ]] && shot_list+=(settings:1200:pivot:power:bottom settings:1200:pivot:power:bottom:menuoff)
+[[ $board == dx160 || $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(settings:1200:pivot:power:bottom settings:1200:pivot:power:bottom:menuoff)
 [[ $board == a105 ]] && shot_list+=(settings:500:reboot:menuoff settings:500:suspend:jackin:menuoff:sleepflag)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(settings:1200:pivot:power:bottom
     settings:1200:pivot:power:bottom:menuoff settings:500:editkey:powermenu settings:500:editkey:powermenu:hold

@@ -1,7 +1,7 @@
 #pragma once
 #ifdef FD_TOKENS_HEADER
 #include FD_TOKENS_HEADER
-#elif defined(FD_BOARD_R1) || defined(FD_BOARD_A30)
+#elif defined(FD_BOARD_R1) || defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 #include "tokens-r1.h"
 #elif defined(FD_BOARD_V1)
 #include "tokens-v1.h"

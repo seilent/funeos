@@ -43,7 +43,7 @@ case $board in
         as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
         bl=$r/sys/class/backlight/backlight/brightness blv=50
         ;;
-    a30)
+    a30 | a40 | a50)
         fam=mt8590 lun=$g/f_mass_storage/lun/file
         bl=$r/sys/class/leds/lcd-backlight/brightness blv=89
         ;;

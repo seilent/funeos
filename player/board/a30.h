@@ -9,7 +9,13 @@
 
 namespace fd::board {
 
+#if defined(FD_BOARD_A50)
+constexpr const char* kName = "a50";
+#elif defined(FD_BOARD_A40)
+constexpr const char* kName = "a40";
+#else
 constexpr const char* kName = "a30";
+#endif
 constexpr uint8_t kSvcBoard = 0;
 
 constexpr int kScreenW = 480;
@@ -219,7 +225,13 @@ constexpr int kMtpUsbBuffer = 0x4000;
 constexpr int kGlId = 1030;
 constexpr int kWebId = 0;
 constexpr char kMkfs[] = "/sbin/mkdosfs";
+#if defined(FD_BOARD_A50)
+constexpr const char* kMkfsLabel = "FUNEA50";
+#elif defined(FD_BOARD_A40)
+constexpr const char* kMkfsLabel = "FUNEA40";
+#else
 constexpr const char* kMkfsLabel = "FUNEA30";
+#endif
 constexpr bool kMkfsExcl = false;
 constexpr UpdateKind kUpdateKind = UpdateKind::None;
 constexpr const char* kUpdateFile = "";
@@ -228,7 +240,13 @@ constexpr const char* kRecoveryNames[] = {""};
 constexpr const char* kUpdateProduct = "";
 constexpr bool kPlayerPkg = false;
 constexpr const char* kPlayerFile = "";
+#if defined(FD_BOARD_A50)
+constexpr const char* kDeviceName = "fune a50";
+#elif defined(FD_BOARD_A40)
+constexpr const char* kDeviceName = "fune a40";
+#else
 constexpr const char* kDeviceName = "fune a30";
+#endif
 constexpr const char* kUsbMaker = "fune";
 
 constexpr const char* kGlLibDir = "/system/lib";
@@ -265,7 +283,11 @@ constexpr GlRoute kGlRoutes[] = {GlRoute::Held, GlRoute::End, GlRoute::Held, GlR
 constexpr uint32_t kGlNeed = 0;
 constexpr const char* kGlExts[] = {"EGL_KHR_fence_sync"};
 constexpr bool kGlFragHigh = false;
+#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+constexpr uint32_t kGlBoard = kGlBoardA50;
+#else
 constexpr uint32_t kGlBoard = kGlBoardA30;
+#endif
 constexpr GlLoss kGlLoss = GlLoss::End;
 constexpr int kGlUpSpans = 384;
 

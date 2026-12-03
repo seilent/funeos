@@ -55,7 +55,7 @@ END {
     if (alt != "") {
         print "#ifdef FD_TOKENS_HEADER"
         print "#include FD_TOKENS_HEADER"
-        print "#elif defined(FD_BOARD_R1) || defined(FD_BOARD_A30)"
+        print "#elif defined(FD_BOARD_R1) || defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)"
         printf "#include \"%s\"\n", r1
         print "#elif defined(FD_BOARD_V1)"
         printf "#include \"%s\"\n", alt

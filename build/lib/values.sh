@@ -35,10 +35,12 @@ trap 'rm -rf "${t:?}"' EXIT
 "${cxx[@]}" -MMD -MF "$t/facts.d" -MT funeos-facts -o "$t/funeos-facts" "$p/tools/facts.cpp" ||
     { echo "values.sh: player/tools/facts.cpp does not build for board $board" >&2; exit 1; }
 "$t/funeos-facts" values > "$t/values.txt" || { echo "values.sh: the values printer failed for board $board" >&2; exit 1; }
-want=$({ python3 "$repo/build/lib/traitdiff.py" --names "$p/board/$board.h"
+h=$board
+case $board in a40 | a50) h=a30 ;; esac
+want=$({ python3 "$repo/build/lib/traitdiff.py" --names "$p/board/$h.h"
     python3 "$repo/build/lib/traitdiff.py" --names "$p/board/board.h"; } | sort -u)
 got=$(awk '$1 == "trait" {print $2}' "$t/values.txt" | sort)
-[[ $got == "$want" ]] || { echo "values.sh: player/tools/facts.cpp prints other traits than player/board/$board.h declares:" \
+[[ $got == "$want" ]] || { echo "values.sh: player/tools/facts.cpp prints other traits than player/board/$h.h declares:" \
     "$(comm -3 <(echo "$want") <(echo "$got") | tr -s ' \t\n' ' ')" >&2; exit 1; }
 want=$({ sed -n 's/^#define \(FD_[A-Z0-9_]*\) .*/\1/p' "$p/board/board.h"; echo FD_NET; } | sort -u)
 got=$(awk '$1 == "macro" {print $2}' "$t/values.txt" | sort)

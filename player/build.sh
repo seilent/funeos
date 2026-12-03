@@ -24,7 +24,11 @@ case $board in
         out=${FUNEOS_PLAYER_OUT:-$here/out}/dx160 stock_root= arch=a64 ;;
     a30) net=0 board_flags=(-DFD_BOARD_A30 -DFD_NET=0) bdw=480 tokens=$here/ui/tokens-r1.txt
         out=${FUNEOS_PLAYER_OUT:-$here/out}/a30 stock_root= arch=a32 ;;
-    *) echo "build.sh: BOARD $board, want ap80, v1, r1, a105, pb, pbrec, dx160 or a30" >&2; exit 2 ;;
+    a40) net=0 board_flags=(-DFD_BOARD_A40 -DFD_NET=0) bdw=480 tokens=$here/ui/tokens-r1.txt
+        out=${FUNEOS_PLAYER_OUT:-$here/out}/a40 stock_root= arch=a32 ;;
+    a50) net=0 board_flags=(-DFD_BOARD_A50 -DFD_NET=0) bdw=480 tokens=$here/ui/tokens-r1.txt
+        out=${FUNEOS_PLAYER_OUT:-$here/out}/a50 stock_root= arch=a32 ;;
+    *) echo "build.sh: BOARD $board, want ap80, v1, r1, a105, pb, pbrec, dx160, a30, a40 or a50" >&2; exit 2 ;;
 esac
 what=${1:-all}
 lsmode=0
@@ -57,8 +61,8 @@ bt_out=$here/bt/out
 bt_out=${FUNEOS_BT_OUT:-$bt_out}
 version=${FUNEOS_VERSION:-dev}
 [[ $version =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "build.sh: FUNEOS_VERSION $version, want [A-Za-z0-9._+-]" >&2; exit 2; }
-((lsmode)) || [[ $board != a30 || $version == dev ]] ||
-    { echo "build.sh: BOARD=a30 builds only as dev, for no image or release, not FUNEOS_VERSION $version" >&2; exit 2; }
+((lsmode)) || [[ ($board != a30 && $board != a40 && $board != a50) || $version == dev ]] ||
+    { echo "build.sh: BOARD=$board builds only as dev, for no image or release, not FUNEOS_VERSION $version" >&2; exit 2; }
 rules=@rules art_rules=@artrules
 if ((lsmode == 0)); then
     rules=$("$here/tools/rulesid.sh" "$here")
@@ -1475,7 +1479,7 @@ gl_a32g() {
 }
 
 gcc_a32g() {
-    [[ $board == a30 ]] || { echo "build.sh: gcc wants BOARD=a30" >&2; exit 2; }
+    [[ $board == a30 || $board == a40 || $board == a50 ]] || { echo "build.sh: gcc wants BOARD=a30, a40 or a50" >&2; exit 2; }
     local arch=a32g
     tc_vars "$arch"
     toolchain
@@ -1576,7 +1580,7 @@ build_dev() {
     fi
     ((net)) && svc_out
     ((net)) && web_out
-    [[ $board != a30 ]] || (gl_a32g)
+    [[ $board != a30 && $board != a40 && $board != a50 ]] || (gl_a32g)
     return 0
 }
 

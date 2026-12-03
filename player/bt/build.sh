@@ -7,7 +7,7 @@ cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 case ${BOARD:-} in
     a105) bt_arch=a64 cpu_family=aarch64 cpu=cortex-a53 call=R_AARCH64_CALL26 out=$here/out-a64 ;;
     pb) bt_arch=a64g cpu_family=aarch64 cpu=cortex-a53 call=R_AARCH64_CALL26 out=$here/out-pb ;;
-    a30) bt_arch=a32 cpu_family=arm cpu=cortex-a7 call=R_ARM_CALL out=$here/out-a32 ;;
+    a30 | a40 | a50) bt_arch=a32 cpu_family=arm cpu=cortex-a7 call=R_ARM_CALL out=$here/out-a32 ;;
     *) bt_arch=mips cpu_family=mips cpu=mips32r2 call=R_MIPS_CALL16 out=$here/out ;;
 esac
 out=${FUNEOS_BT_OUT:-$out}

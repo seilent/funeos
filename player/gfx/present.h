@@ -683,7 +683,7 @@ using Presenter = DrmPresenter;
 class HostPresenter;
 using Presenter = HostPresenter;
 #endif
-#elif defined(FD_BOARD_A30)
+#elif defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 class FbGlPresenter;
 using Presenter = FbGlPresenter;
 #elif !defined(FD_BOARD_HEADER)
@@ -703,7 +703,7 @@ using Presenter = std::conditional_t<board::kDisplay == board::Display::Fbdev &&
 #ifdef FD_BOARD_PB
 #include "hostpresent.h"
 #endif
-#ifdef FD_BOARD_A30
+#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 #include "fbgl.h"
 #endif
 #ifdef FD_GL

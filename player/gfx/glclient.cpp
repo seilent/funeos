@@ -742,6 +742,10 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
         bool forget = type == gp::kForgotten;
         if (it == imps_.end() || it->second.acked != forget || it->second.forgetting != forget)
             return bad("ack for no pending id");
+        int64_t next = now() + cfg_.ack_ns;
+        for (auto& p : imps_)
+            if ((!p.second.acked || p.second.forgetting) && p.second.deadline < next)
+                p.second.deadline = next;
         if (forget) {
             imps_.erase(it);
             return;

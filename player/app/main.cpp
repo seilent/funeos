@@ -7414,15 +7414,23 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         int pivot = f.size() > 1 ? pivot_of(f[1]) : kSongPivot;
         enter_hub(pivot < 0 ? kSongPivot : pivot);
         int t0 = 2800;
-        fx x = fx_int(120), y = fx_int(300);
-        acts.push_back({t0, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
-        for (int i = 1; i <= 8; i++) {
-            fx yi = y - fx_int(20 * i);
-            acts.push_back({t0 + i * 10, [&app, x, yi](int t) { app.event({Ev::TouchMove, t, x, yi}, t); }});
+        int speed = num(3, 2000);
+        if (speed <= 0) {
+            fprintf(stderr, "funeos: fling:PIVOT:MS:SPEED takes a SPEED above 0 u/s\n");
+            return 2;
         }
-        fx yu = y - fx_int(160);
-        acts.push_back({t0 + 80, [&app, x, yu](int t) { app.event({Ev::TouchUp, t, x, yu}, t); }});
-        end = t0 + 80 + num(2, 0);
+        int gap = f.size() > 3 ? kStep : 10;
+        int n = f.size() > 3 ? std::max(2, (160000 + speed * gap / 2) / (speed * gap)) : 8;
+        fx x = fx_int(120), y = fx_int(300);
+        auto y_of = [&](int i) { return y - (fx)((int64_t)speed * gap * i * kOne / 1000); };
+        acts.push_back({t0, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
+        for (int i = 1; i <= n; i++) {
+            fx yi = y_of(i);
+            acts.push_back({t0 + i * gap, [&app, x, yi](int t) { app.event({Ev::TouchMove, t, x, yi}, t); }});
+        }
+        fx yu = y_of(n);
+        acts.push_back({t0 + n * gap, [&app, x, yu](int t) { app.event({Ev::TouchUp, t, x, yu}, t); }});
+        end = t0 + n * gap + num(2, 0);
     } else if (kind == "gswipe") {
         std::string how = f.size() > 2 ? f[2] : "hub";
         int at = 2800;
@@ -10481,7 +10489,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "t5:MS[:PIVOT[:FROM[:N|@ROW]]], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump:rest|down|held|tap|up|cancel|pan|capture[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
-                        "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS, t12:MS[:close|edge], "
+                        "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS[:SPEED], t12:MS[:close|edge], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N[:ring1]]], fav:MS[:tap|off|card], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six][:rows|:last|:delsheet|:delfile][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob][:padright], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet[:late], qpnp:MS[:glyph|:glyphctl], t8qp:MS, "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "

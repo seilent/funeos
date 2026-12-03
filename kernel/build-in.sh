@@ -243,8 +243,8 @@ mv "$mods" "$o/modules"
 [[ ! -d $o/test.new ]] || mv "$o/test.new" "$o/test"
 mkdir -p "$o/firmware"
 cp "$k/hbc3000/hbc3000.fw" "$o/firmware/hbc3000.fw"
-[[ $(md5sum < "$o/firmware/hbc3000.fw" | cut -c1-32) == 2b0eed552328c5103c8484bff2d7533e ]] ||
-    { echo "kernel: kernel/hbc3000/hbc3000.fw is not the built configuration 2b0eed55" >&2; exit 1; }
+[[ $(md5sum < "$o/firmware/hbc3000.fw" | cut -c1-32) == e4084b85f704bb0c4e39ce9797ea6673 ]] ||
+    { echo "kernel: kernel/hbc3000/hbc3000.fw is not the built configuration e4084b85" >&2; exit 1; }
 python3 "$k/check.py" "$k" "$o" /stock "$o/System.map" "$level" --values --params "$k/params.tsv"
 gcc -O2 -Wall -Wextra -Werror -I"$k/modules/soc_aic" "$k/modules/soc_aic/period_test.c" -o "$o/period_test"
 "$o/period_test" > "$o/period_test.txt" || { grep FAIL "$o/period_test.txt"; echo "kernel: period_test failed" >&2; exit 1; }

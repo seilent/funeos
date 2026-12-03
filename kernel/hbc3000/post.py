@@ -50,6 +50,10 @@ if hdr[4][0] != 0x10:
 hdr[4] = HDR10
 packed = bitmatrix.packbits(bitmatrix.fliplr(out))
 code = int(bitmatrix.bsum(packed[0::2]) * 256 + bitmatrix.bsum(packed[1::2])) & 0xffff
+if len(sys.argv) > 5:
+    if not (len(sys.argv[5]) == 4 and all(ch in "0123456789abcdef" for ch in sys.argv[5])):
+        sys.exit(f"post: user code {sys.argv[5]} is not four lowercase hex digits")
+    code = int(sys.argv[5], 16)
 if ftr[1][0] != 0x0A:
     sys.exit(f"post: footer line 1 is {ftr[1].hex()}, not the 0x0a user code record")
 ftr[1] = bytearray.fromhex(f"{0x0A << 56 | code:016x}")

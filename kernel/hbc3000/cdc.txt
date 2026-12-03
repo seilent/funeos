@@ -1,0 +1,20 @@
+sync run_line run0 the SoC's run line, two flops on osc_clk
+protocol spi_cs s spi_clk idles while spi_cs moves
+protocol spi_d s the SoC moves spi_d while spi_clk is low
+protocol s * the config word shifts in while spi_cs is low and is taken on its rising edge
+protocol soc_data ireg the SoC moves soc_data on the falling bit clock edge, ireg takes it on the rising one
+config code config word, changed only while run is low
+config n config word, changed only while run is low
+config d5 config word, changed only while run is low
+config d4 config word, changed only while run is low
+config d2or4 config word, changed only while run is low
+sync w0t w0s the w0 write toggle, two flops on osc_clk, a third that sets the load four osc_clk periods after the write and the edge flop
+protocol code mcode the MCLK select copy takes the w0 word on the toggle's edge: the word holds from its write to the load and w0 writes are spaced wider than the load latency, checked in the sim (leg 28)
+protocol cm7 mcm7 as code to mcode
+protocol cm8 mcm8 as code to mcode
+static run moves only while bclk48 stands still: run48 gates bclk48
+static run48 rises before bclk48's first edge and stops it when it falls
+sync cap_t cap_so the frame toggle, three flops on osc_clk
+hold cap capo cap_so cap holds for a frame after each toggle, capo takes it two or three osc_clk cycles after it
+sync mpd_n mpds mpd sets the two falling edge osc_clk flops at once and its release reaches the DAC port's registers through them, the DCS selecting osc_clk on mpd itself
+protocol xsel mclk_lut.I0,osc_dcs.CLKSEL,soc_bclk the oscillator select drives the osc mux into the MCLK pin and, at div 5, into the SoC's bit clock, and the DCS select, all raw: it changes only while run is low, checked in the sim (leg 28)

@@ -1,0 +1,18 @@
+remove usr/bin/optproc_for_boot.sh
+remove usr/bin/optproc_for_boot_1291.sh
+remove usr/bin/optproc_for_updater.sh
+remove usr/bin/optproc_for_updater_1291.sh
+remove usr/bin/sony_tovis_updater.sh
+remove usr/bin/cxd3778gf_ucom_fwupdate.sh
+remove usr/bin/cxd3778gf_ucom_fwerase.sh
+remove usr/bin/nfc_cxd225x_updater.sh
+remove etc/firmware/Sony_Tovis_ICX1291_C21_2017-02-09.bin
+remove etc/firmware/cxd3778gf_ucom_fw_00_16.bin
+remove etc/firmware/cxd225x_firmware.bin
+remove etc/firmware/cxd225x_config.txt
+a30 swap zx300-2.02 lib/modules
+a30 over a30-1.20 usr/share/audio_dac
+a30 replace build.prop ro.product.device=BBDMP5_linux
+a30 with build.prop ro.product.device=BBDMP2_linux
+a30 replace build.prop ro.product.board=BBDMP5_linux
+a30 with build.prop ro.product.board=BBDMP2_linux

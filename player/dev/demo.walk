@@ -20,9 +20,11 @@ scroll up 8
 pivot artists
 pivot songs
 pivot albums
+hold 3000
 open #4
-scroll down 3
-scroll up 3
+hold 4000
+scroll down 9
+scroll up 9
 back
 back
 home audiobooks

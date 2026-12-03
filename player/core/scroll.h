@@ -89,6 +89,5 @@ private:
 };
 
 int64_t fling_velocity(int64_t v_finger);
-pos64 fling_travel(int64_t v0, ScrollKind k);
 
 }

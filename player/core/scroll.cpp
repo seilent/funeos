@@ -42,7 +42,6 @@ struct Tables {
     int64_t keep[kMaxStep + 1];
     int64_t travel[kMaxStep + 1];
     int64_t back[kMaxStep + 1];
-    int64_t decay;
 };
 
 constexpr Tables make(fx retention, int back_ms)
@@ -55,7 +54,6 @@ constexpr Tables make(fx retention, int back_ms)
         t.travel[dt] = (int64_t)((1 - f) / k * (1 << kQ) + 0.5);
         t.back[dt] = back_ms > 0 ? (int64_t)(cexp(-(double)dt / back_ms) * (1 << kQ) + 0.5) : 0;
     }
-    t.decay = (int64_t)(k * (1 << kQ) + 0.5);
     return t;
 }
 
@@ -76,7 +74,12 @@ int64_t decay(const int64_t* keep, int64_t v, int64_t dt)
     return v;
 }
 
-int64_t stop_of(ScrollKind k) { return std_u(k == ScrollKind::Quickplay ? tok::motion_qpFlingStop : tok::flingStop); }
+int64_t stop_of(ScrollKind k)
+{
+    return std_u(k == ScrollKind::List        ? tok::motion_listFlingStop
+                 : k == ScrollKind::Quickplay ? tok::motion_qpFlingStop
+                                              : tok::flingStop);
+}
 
 }
 
@@ -139,8 +142,6 @@ int64_t fling_velocity(int64_t v)
     v = std::clamp<int64_t>(v, -(int64_t)std_u(tok::flingCap), std_u(tok::flingCap));
     return -v;
 }
-
-pos64 fling_travel(int64_t v0, ScrollKind k) { return (v0 << kQ) / tab(k).decay; }
 
 bool Scroll::ends() const { return kind_ != ScrollKind::Grid && base_ > 0 && !reach_ && !dropping_; }
 

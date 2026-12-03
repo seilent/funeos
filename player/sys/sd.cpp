@@ -700,8 +700,6 @@ int64_t RealOps::now_ms() { return clock_ms(CLOCK_MONOTONIC); }
 
 SdIo::SdIo(SysOps& ops, std::string fail, Spawn spawn) : ops_(&ops), fail_(std::move(fail))
 {
-    if (!board::kSdManaged)
-        return;
     auto w = std::make_shared<Worker>();
     w->ops = &ops;
     try {
@@ -821,8 +819,61 @@ bool SdMachine::observe()
 {
     if (board::kSdManaged)
         return false;
-    set(mounted() ? SdState::Mounted : SdState::CardOut);
+    if (parked_)
+        return true;
+    MountLine m;
+    bool mt = mounted(&m);
+    if (state_ == SdState::Mounted && !mt) {
+        abandon();
+        left_ = true;
+        hooks_.hold(HoldKind::Gone);
+    }
+    set(mt ? SdState::Mounted : SdState::CardOut);
+    std::string key = mt ? m.src + " " + names_key(m) : "";
+    if (mt && key != dir_key_) {
+        bool boot = dir_key_.empty() && !absent_ && !mounts_;
+        dir_key_ = key;
+        observe_mount(m, boot);
+    }
     return true;
+}
+
+void SdMachine::observe_mount(const MountLine& m, bool boot)
+{
+    std::string src = m.src, part = src[0] == '/' ? p_.root + src : "", blocks = p_.root + "/sys/class/block/";
+    std::string key = dir_key_, names = names_key(m);
+    io("observe",
+       [part, blocks](SysOps& ops, SdJob& j) {
+           j.rc = {part.empty() ? kFatIo : ops.volume(part, &j.vol)};
+           char* r = part.empty() ? nullptr : realpath(part.c_str(), nullptr);
+           std::string node = r ? r : part;
+           free(r);
+           if (!node.empty())
+               j.cid = trim(read_small(blocks + node.substr(node.rfind('/') + 1) + "/../device/cid"));
+       },
+       [this, src, key, names, boot](SdJob& j) {
+           if (state_ != SdState::Mounted || dir_key_ != key)
+               return;
+           if (j.vol.fs.empty()) {
+               fprintf(stderr, "funeos: sd %s volume not read, rc %d, the library has no card\n", src.c_str(),
+                       j.rc[0]);
+           } else if (!ident_same(j)) {
+               ident_ = j.vol;
+               ident_cid_ = j.cid;
+               ident_on_ = true;
+               hooks_.card_ident(&ident_, ident_cid_);
+           }
+           bool left = left_;
+           left_ = false;
+           if (absent_) {
+               absent_ = false;
+               mounts_++;
+           }
+           hooks_.resume(left);
+           hooks_.card_mounted(names);
+           if (!boot)
+               hooks_.rescan();
+       });
 }
 
 void SdMachine::set(SdState s)
@@ -1563,10 +1614,15 @@ void SdMachine::rename_done(int e)
     }
 }
 
+bool SdMachine::ident_same(const SdJob& j) const
+{
+    return ident_on_ && j.vol.fs == ident_.fs && j.vol.has_serial == ident_.has_serial &&
+           j.vol.serial == ident_.serial && j.vol.sectors == ident_.sectors && j.cid == ident_cid_;
+}
+
 void SdMachine::landed(SdJob& j)
 {
-    bool same = ident_on_ && j.vol.fs == ident_.fs && j.vol.has_serial == ident_.has_serial &&
-                j.vol.serial == ident_.serial && j.vol.sectors == ident_.sectors && j.cid == ident_cid_;
+    bool same = ident_same(j);
     ident_quiet_ = adopt_ == Adopt::Kept && ident_on_ && (same || j.vol.fs.empty());
     if (ident_quiet_ || same)
         return;
@@ -1950,6 +2006,11 @@ void SdMachine::abort()
 
 void SdMachine::power_release(int64_t bound, bool repair)
 {
+    if (!board::kSdManaged) {
+        abandon();
+        park();
+        return;
+    }
     stop_check();
     stop_fix();
     abandon();

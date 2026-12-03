@@ -311,6 +311,7 @@ private:
     enum class Adopt { None, Boot, Check, Kept };
 
     bool observe();
+    void observe_mount(const MountLine& m, bool boot);
     void set(SdState s);
     int dir_kind() const;
     void tidy();
@@ -364,6 +365,7 @@ private:
     void rename_done(int e);
     void format_note(bool ok);
     void finish_mount();
+    bool ident_same(const SdJob& j) const;
     void landed(SdJob& j);
     void mount_exit(SdState s);
     bool reader_in_d();

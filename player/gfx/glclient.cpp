@@ -128,7 +128,7 @@ bool gl_write_down(const std::string& data_dir, const std::string& boot_id)
         return false;
     std::string id(b.begin(), b.end());
     id = id.substr(0, id.find('\n')) + "\n";
-    return id.size() > 1 && write_atomic(data_dir + "/shutdown.id", id.data(), id.size());
+    return id.size() > 1 && write_atomic(data_dir + "/shutdown.id", id.data(), id.size(), "", board::kDataMode);
 }
 
 uint64_t gl_as_bytes(uint64_t pool_kb) { return std::max(kGlAsBytes, (board::kGlAsBaseKb + pool_kb + 32768) << 10); }
@@ -299,14 +299,14 @@ void GlClient::write_hang()
             n = target_;
         }
         std::string s = pend_id_ + count_line(n);
-        if (!write_atomic(hang_path(), s.data(), s.size()))
+        if (!write_atomic(hang_path(), s.data(), s.size(), "", board::kDataMode))
             fprintf(stderr, "funeos: gl %s not written: %s\n", hang_path().c_str(), strerror(errno));
     }
 }
 
 bool GlClient::write_pend()
 {
-    if (!write_atomic(pend_path(), pend_id_.data(), pend_id_.size()))
+    if (!write_atomic(pend_path(), pend_id_.data(), pend_id_.size(), "", board::kDataMode))
         return false;
     pend_on_ = true;
     return true;
@@ -361,9 +361,9 @@ void GlClient::apply(int pend, const std::string& fail)
 {
     if (cfg_.write_hook)
         cfg_.write_hook();
-    if (!fail.empty() && !write_atomic(fail_path(), fail.data(), fail.size()))
+    if (!fail.empty() && !write_atomic(fail_path(), fail.data(), fail.size(), "", board::kDataMode))
         fprintf(stderr, "funeos: gl %s not written: %s\n", fail_path().c_str(), strerror(errno));
-    if (pend == 1 && !write_atomic(pend_path(), pend_id_.data(), pend_id_.size()))
+    if (pend == 1 && !write_atomic(pend_path(), pend_id_.data(), pend_id_.size(), "", board::kDataMode))
         fprintf(stderr, "funeos: gl %s not written: %s\n", pend_path().c_str(), strerror(errno));
     if (pend == 0) {
         unlink(pend_path().c_str());
@@ -426,7 +426,7 @@ bool GlClient::start(bool pend_written)
             } else if (n > fails) {
                 fails = n;
                 std::string s = count_line(fails);
-                if (!write_atomic(fail_path(), s.data(), s.size()))
+                if (!write_atomic(fail_path(), s.data(), s.size(), "", board::kDataMode))
                     return refuse(fail_path() + " not written: " + strerror(errno));
                 fprintf(stderr, "funeos: gl %s of an earlier boot counted, gpufail %d\n", hang_path().c_str(), fails);
             }
@@ -439,7 +439,7 @@ bool GlClient::start(bool pend_written)
             if (id != boot && why.empty()) {
                 fails++;
                 std::string s = count_line(fails);
-                if (!write_atomic(fail_path(), s.data(), s.size()))
+                if (!write_atomic(fail_path(), s.data(), s.size(), "", board::kDataMode))
                     return refuse(fail_path() + " not written: " + strerror(errno));
                 fprintf(stderr, "funeos: gl %s left by an earlier boot, gpufail %d\n", pend_path().c_str(), fails);
             } else if (id != boot) {

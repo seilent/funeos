@@ -209,6 +209,7 @@ constexpr const char* kMountRoot = "";
 constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro";
 constexpr const char* kCardGroup = "";
 constexpr const char* kCardMask = "";
+constexpr int kDataMode = 0644;
 constexpr bool kMtp = false;
 constexpr int kMtpId = 0;
 constexpr int kMtpUsbBuffer = 0x10000;

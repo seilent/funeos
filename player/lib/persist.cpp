@@ -395,20 +395,23 @@ void Persist::gate(int jobs)
         cv_.wait(l, [this] { return (gate_ == 0 || q_.empty()) && !busy_seq_; });
 }
 
-uint64_t Persist::write(const std::string& path, std::vector<uint8_t> data, const std::string& tmp)
+uint64_t Persist::write(const std::string& path, std::vector<uint8_t> data, const std::string& tmp, mode_t mode)
 {
     Job j;
     j.path = path;
     j.tmp = tmp;
+    j.mode = mode;
     j.data = std::move(data);
     j.segs = {{j.data.data(), j.data.size()}};
     return push(std::move(j));
 }
 
-uint64_t Persist::write(const std::string& path, std::shared_ptr<const void> owner, std::vector<Segment> segs)
+uint64_t Persist::write(const std::string& path, std::shared_ptr<const void> owner, std::vector<Segment> segs,
+                        mode_t mode)
 {
     Job j;
     j.path = path;
+    j.mode = mode;
     j.owner = std::move(owner);
     j.segs = std::move(segs);
     return push(std::move(j));
@@ -736,7 +739,7 @@ void Persist::run()
                 ok = errno == ENOENT;
         } else {
             errno = 0;
-            ok = mkdirs(dir_of(j.path)) && write_atomic(j.path, j.segs, j.tmp);
+            ok = mkdirs(dir_of(j.path), dir_mode(j.mode)) && write_atomic(j.path, j.segs, j.tmp, j.mode);
             int err = errno;
             if (ok && wrote_)
                 wrote_(j.path);

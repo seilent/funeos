@@ -211,6 +211,7 @@ constexpr const char* kMountRoot = "";
 constexpr const char* kVfatData = "";
 constexpr const char* kCardGroup = "";
 constexpr const char* kCardMask = "";
+constexpr int kDataMode = 0640;
 constexpr bool kMtp = false;
 constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x4000;

@@ -5228,9 +5228,9 @@ void ArtService::write_list(const char* name, std::vector<uint8_t> b)
 {
     std::string path = data_ + "/" + name;
     if (persist_)
-        persist_->write(path, std::move(b));
+        persist_->write(path, std::move(b), "", board::kDataMode);
     else
-        write_atomic(path, b.data(), b.size());
+        write_atomic(path, b.data(), b.size(), "", board::kDataMode);
 }
 
 void ArtService::mark_capped(const ArtSource& s)
@@ -5310,7 +5310,7 @@ void ArtService::recover()
             log_info("funeos: art.refused of another build or decoder set dropped\n");
             bad_.clear();
             std::vector<uint8_t> nb = bad_bytes();
-            write_atomic(data_ + "/art.refused", nb.data(), nb.size());
+            write_atomic(data_ + "/art.refused", nb.data(), nb.size(), "", board::kDataMode);
         }
     }
     if (read_file(data_ + "/art.capped", b, 1 << 20) && b.size() % sizeof(Capped) == 0) {

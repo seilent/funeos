@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../board/board.h"
 #include "../lib/util.h"
 #include "clock.h"
 #include "crash.h"
@@ -94,7 +95,7 @@ void Markers::restart() { put(dir_ + "/funeos.restart", ""); }
 
 void Markers::stop()
 {
-    write_atomic(clean_, "", 0);
+    write_atomic(clean_, "", 0, "", board::kDataMode);
     put(dir_ + "/funeos.stop", "");
 }
 

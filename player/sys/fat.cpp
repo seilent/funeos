@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../board/board.h"
 #include "../lib/cards.h"
 #include "../lib/util.h"
 
@@ -3084,13 +3085,13 @@ long long FatFileStore::size(const std::string& path)
 
 bool FatFileStore::put(const std::string& path, const std::string& data)
 {
-    return write_atomic(path, data.data(), data.size());
+    return write_atomic(path, data.data(), data.size(), "", board::kDataMode);
 }
 
 bool FatFileStore::append(const std::string& path, const std::string& data, bool sync)
 {
     bool fresh = access(path.c_str(), F_OK) != 0;
-    int f = open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    int f = open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, board::kDataMode);
     if (f < 0)
         return false;
     bool ok = true;

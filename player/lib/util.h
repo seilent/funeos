@@ -36,7 +36,8 @@ int read_or_tmp(const std::string& path, std::vector<uint8_t>& out, size_t cap);
 unsigned leftovers(const std::string& path);
 std::string dir_of(const std::string& path);
 std::string base_of(const std::string& path);
-bool mkdirs(const std::string& path);
+constexpr mode_t dir_mode(mode_t file) { return file | ((file & 0444) >> 2); }
+bool mkdirs(const std::string& path, mode_t mode = 0755);
 
 void lower_priority(int nice_value, bool io_idle);
 pid_t self_tid();

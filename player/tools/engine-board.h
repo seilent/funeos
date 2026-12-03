@@ -4,6 +4,7 @@
 
 namespace fd::board {
 
+constexpr int kDataMode = 0644;
 constexpr bool kDop = false;
 constexpr unsigned kDopMaxRate = 0;
 constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},

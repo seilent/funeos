@@ -1982,7 +1982,7 @@ void SdMachine::power_release(int64_t bound, bool repair)
     }
     auto held = [this](const std::string& why) {
         std::string h = holders(), hn = h.empty() ? "none" : h, text = hn + "\n";
-        if (!write_atomic(p_.holders, text.data(), text.size()))
+        if (!write_atomic(p_.holders, text.data(), text.size(), "", board::kDataMode))
             fprintf(stderr, "funeos: sd holders %s not written\n", p_.holders.c_str());
         fail_record(p_.fail, "sd", "busy power " + why + hn);
         return hn;
@@ -2637,7 +2637,7 @@ void SdMachine::formatted(int code)
         std::vector<uint64_t> runs;
         std::string old = read_small(p_.fix_pend), text = fat_pend_drop(old, vol_, &runs);
         if (!runs.empty()) {
-            if (!write_atomic(p_.fix_pend, text.data(), text.size()))
+            if (!write_atomic(p_.fix_pend, text.data(), text.size(), "", board::kDataMode))
                 fprintf(stderr, "funeos: sd format: %s not rewritten\n", p_.fix_pend.c_str());
             char serial[12];
             snprintf(serial, sizeof serial, "%08x", vol_.serial);
@@ -3455,7 +3455,7 @@ void SdMachine::fold_launcher()
 void SdMachine::lend()
 {
     std::string n = std::to_string(strtoull(read_small(p_.writer).c_str(), nullptr, 10) + 1) + "\n";
-    if (!write_atomic(p_.writer, n.data(), n.size()))
+    if (!write_atomic(p_.writer, n.data(), n.size(), "", board::kDataMode))
         fprintf(stderr, "funeos: sd %s not written\n", p_.writer.c_str());
 }
 
@@ -3525,7 +3525,7 @@ void SdMachine::rec(const FatVolume& v, const std::function<void(FatRecord&)>& e
     FatRecord r = fat_record(fat_line(old, v));
     edit(r);
     std::string text = fat_put(old, v, fat_record_text(r));
-    if (text != old && !write_atomic(p_.record, text.data(), text.size()))
+    if (text != old && !write_atomic(p_.record, text.data(), text.size(), "", board::kDataMode))
         fprintf(stderr, "funeos: sd check record %s not written\n", p_.record.c_str());
 }
 

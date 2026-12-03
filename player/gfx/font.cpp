@@ -550,12 +550,13 @@ bool Fonts::open_serif(const std::string& dir)
     return true;
 }
 
-void Fonts::use_copy(const std::string& image, const std::string& dir)
+void Fonts::use_copy(const std::string& image, const std::string& dir, mode_t mode)
 {
     std::lock_guard<std::mutex> lk(copy_mu_);
     Copy& c = copy_;
     c.image = image;
     c.dir = dir;
+    c.mode = mode;
     c.file = dir + "/" + base_of(image);
     c.stamp = c.file + ".src";
     c.tmp = c.file + ".tmp";
@@ -2271,7 +2272,8 @@ void Fonts::copy_item()
         c.checked = true;
         uint64_t need = c.size + (copy_need_ ? copy_need_(card) : 0);
         struct statvfs v;
-        uint64_t free = mkdirs(c.dir) && statvfs(c.dir.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
+        uint64_t free =
+            mkdirs(c.dir, dir_mode(c.mode)) && statvfs(c.dir.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
         if (free < need) {
             log_info("funeos: font copy skipped, %llu kB free of %llu kB wanted\n", (unsigned long long)(free >> 10),
                      (unsigned long long)(need >> 10));
@@ -2288,7 +2290,7 @@ void Fonts::copy_item()
     } else if (fresh && (fstat(c.src, &st) != 0 || (uint64_t)st.st_size != c.size || (int64_t)st.st_mtime != c.mtime)) {
         why = "source changed";
         unlink(c.tmp.c_str());
-    } else if ((fd = ::open(c.tmp.c_str(), O_WRONLY | O_CLOEXEC | (c.off ? 0 : O_CREAT), 0644)) < 0) {
+    } else if ((fd = ::open(c.tmp.c_str(), O_WRONLY | O_CLOEXEC | (c.off ? 0 : O_CREAT), c.mode)) < 0) {
         why = "tmp missing";
     } else if (fstat(fd, &st) != 0 || (uint64_t)st.st_size < c.off) {
         why = "tmp short";
@@ -2359,7 +2361,7 @@ void Fonts::copy_item()
     if (c.off < c.size)
         return;
     if (rename(c.tmp.c_str(), c.file.c_str()) != 0 || !fsync_dir(c.dir) ||
-        !write_atomic(c.stamp, c.source.data(), c.source.size()))
+        !write_atomic(c.stamp, c.source.data(), c.source.size(), "", c.mode))
         fprintf(stderr, "funeos: font copy %s not kept: %s\n", c.file.c_str(), strerror(errno));
     else
         log_info("funeos: font copy %s done, %llu kB in %lld ms\n", c.file.c_str(), (unsigned long long)(c.size >> 10),

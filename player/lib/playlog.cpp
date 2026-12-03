@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include "../board/board.h"
 #include "../core/ifaces.h"
 #include "persist.h"
 #include "util.h"
@@ -74,7 +75,7 @@ bool write_side(const PlayLogIo& io, const std::string& path, const std::vector<
 {
     if (b.empty())
         return unlink(path.c_str()) == 0 || errno == ENOENT;
-    return io.rewrite ? io.rewrite(path, b) : write_atomic(path, b.data(), b.size());
+    return io.rewrite ? io.rewrite(path, b) : write_atomic(path, b.data(), b.size(), "", board::kDataMode);
 }
 
 void side_done(bool ok, const std::string& name, std::atomic<bool>& bad)
@@ -469,10 +470,10 @@ void PlayLog::tick(int64_t now)
             done = io.rewrite(path, img);
         } else {
             errno = 0;
-            done = mkdirs(dir_of(path));
+            done = mkdirs(dir_of(path), dir_mode(board::kDataMode));
             if (done) {
                 side_done(write_side(io, path + kPlayLogSide, svc), name, *side_bad);
-                done = write_atomic(path, img.data(), img.size());
+                done = write_atomic(path, img.data(), img.size(), "", board::kDataMode);
             }
         }
         if (!done) {

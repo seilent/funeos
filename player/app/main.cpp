@@ -10817,7 +10817,7 @@ int run_scan(int argc, char** argv)
                rss_kb(), hwm_kb());
         PlaylistSet set = build_playlists(*s, o.data_dir, o.root, st.playlists, nullptr, st.not_read);
         std::vector<uint8_t> b = playlists_bytes(set);
-        if (!write_atomic(o.data_dir + "/" + kPlaylistsFile, b.data(), b.size()))
+        if (!write_atomic(o.data_dir + "/" + kPlaylistsFile, b.data(), b.size(), "", board::kDataMode))
             return 1;
         printf("SCAN pass %d: %zu playlists\n", pass + 1, set.lists.size());
         std::string eq;
@@ -11105,7 +11105,7 @@ int main(int argc, char** argv)
     fonts.set_copy_need([data = dirs.data](const std::string& d) {
         return card_floor(data, d, kCardFloor, kCardMargin, board::kPlayerPkg);
     });
-    fonts.use_copy(fall + "/default.otf", dirs.data + "/fonts");
+    fonts.use_copy(fall + "/default.otf", dirs.data + "/fonts", board::kDataMode);
     library.store().drop_cache = [&fonts] { return fonts.drop_copy(); };
     library.store().dev_bin = dev_dir + "/funeos";
     bool sys_on = !board::kHosted && env("FUNEOS_SYS", "0") == "1";

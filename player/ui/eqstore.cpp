@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <unordered_set>
 
+#include "../board/board.h"
 #include "../core/log.h"
 #include "../lib/persist.h"
 #include "../lib/scan.h"
@@ -763,8 +764,10 @@ void EqStore::apply_ear(const std::string& name, const EqEar& e, int64_t now)
             bt_default_ = e;
             if (persist_) {
                 std::string a = eq_custom_text(e.custom), b = eq_graphic_text(e.gains);
-                persist_->write(dir_ + "/eq-ear-bluetooth.ini", std::vector<uint8_t>(a.begin(), a.end()));
-                persist_->write(dir_ + "/eq-graphic-ear-bluetooth.ini", std::vector<uint8_t>(b.begin(), b.end()));
+                persist_->write(dir_ + "/eq-ear-bluetooth.ini", std::vector<uint8_t>(a.begin(), a.end()), "",
+                                board::kDataMode);
+                persist_->write(dir_ + "/eq-graphic-ear-bluetooth.ini", std::vector<uint8_t>(b.begin(), b.end()), "",
+                                board::kDataMode);
             }
             if (following(bt))
                 put_ear(bt, e);
@@ -776,8 +779,10 @@ void EqStore::apply_ear(const std::string& name, const EqEar& e, int64_t now)
         owns_[name] = e;
         if (persist_) {
             std::string a = eq_custom_text(e.custom), b = eq_graphic_text(e.gains);
-            persist_->write(dir_ + "/eq-ear/" + name + ".ini", std::vector<uint8_t>(a.begin(), a.end()));
-            persist_->write(dir_ + "/eq-ear/" + name + "-graphic.ini", std::vector<uint8_t>(b.begin(), b.end()));
+            persist_->write(dir_ + "/eq-ear/" + name + ".ini", std::vector<uint8_t>(a.begin(), a.end()), "",
+                            board::kDataMode);
+            persist_->write(dir_ + "/eq-ear/" + name + "-graphic.ini", std::vector<uint8_t>(b.begin(), b.end()), "",
+                            board::kDataMode);
         }
     }
     if (slot >= 0) {
@@ -871,13 +876,13 @@ void EqStore::save_slot(int out)
         park(out, false, store_path(out), false);
     } else if (dirty_[out] && persist_) {
         std::string t = eq_custom_text(custom_[out]);
-        persist_->write(store_path(out), std::vector<uint8_t>(t.begin(), t.end()));
+        persist_->write(store_path(out), std::vector<uint8_t>(t.begin(), t.end()), "", board::kDataMode);
     }
     if (gdirty_[out] && persist_ && (keep_seq(out, true) || stashed(out, true))) {
         park(out, true, graphic_path(out), false);
     } else if (gdirty_[out] && persist_) {
         std::string t = eq_graphic_text(gains_[out]);
-        persist_->write(graphic_path(out), std::vector<uint8_t>(t.begin(), t.end()));
+        persist_->write(graphic_path(out), std::vector<uint8_t>(t.begin(), t.end()), "", board::kDataMode);
     }
     dirty_[out] = gdirty_[out] = false;
 }
@@ -1934,7 +1939,7 @@ void EqStore::store_preset(int out, bool g, const std::string& path, const std::
     auto was = pending_.find(path);
     if (was != pending_.end() && was->second.save)
         e.prior = std::make_shared<const Pending>(was->second);
-    e.seq = persist_ ? persist_->write(path, std::vector<uint8_t>(text.begin(), text.end())) : 0;
+    e.seq = persist_ ? persist_->write(path, std::vector<uint8_t>(text.begin(), text.end()), "", board::kDataMode) : 0;
     pending_[path] = e;
     merge();
     if (out < 0) {
@@ -2297,7 +2302,7 @@ bool EqStore::rename_preset(const std::string& path, const std::string& name, in
     auto prev = pending_.find(to);
     if (prev != pending_.end() && prev->second.save)
         n.prior = std::make_shared<const Pending>(prev->second);
-    n.seq = persist_ ? persist_->write(to, std::vector<uint8_t>(text.begin(), text.end())) : 0;
+    n.seq = persist_ ? persist_->write(to, std::vector<uint8_t>(text.begin(), text.end()), "", board::kDataMode) : 0;
     old.wait = persist_ ? n.seq : 0;
     old.seq = persist_ ? UINT64_MAX : 0;
     pending_[to] = n;
@@ -3004,7 +3009,7 @@ bool EqStore::tick(int64_t now)
         wrote = true;
         if (persist_) {
             std::string t = ear_text();
-            persist_->write(dir_ + "/eqear.ini", std::vector<uint8_t>(t.begin(), t.end()));
+            persist_->write(dir_ + "/eqear.ini", std::vector<uint8_t>(t.begin(), t.end()), "", board::kDataMode);
         }
     }
     for (auto h = parked_.begin(); h != parked_.end();) {
@@ -3023,7 +3028,7 @@ bool EqStore::tick(int64_t now)
             if (h->unlink)
                 persist_->remove(h->path, h->keep);
             else
-                persist_->write(h->path, h->data);
+                persist_->write(h->path, h->data, "", board::kDataMode);
         }
         h = parked_.erase(h);
     }
@@ -3033,7 +3038,7 @@ bool EqStore::tick(int64_t now)
             wrote = true;
             if (persist_) {
                 std::string s = eq_custom_text(custom_[o]);
-                persist_->write(store_path(o), std::vector<uint8_t>(s.begin(), s.end()));
+                persist_->write(store_path(o), std::vector<uint8_t>(s.begin(), s.end()), "", board::kDataMode);
             }
         }
         if (gdirty_[o] && now - gchanged_[o] >= kDelay && !store_held(o, true)) {
@@ -3041,7 +3046,7 @@ bool EqStore::tick(int64_t now)
             wrote = true;
             if (persist_) {
                 std::string s = eq_graphic_text(gains_[o]);
-                persist_->write(graphic_path(o), std::vector<uint8_t>(s.begin(), s.end()));
+                persist_->write(graphic_path(o), std::vector<uint8_t>(s.begin(), s.end()), "", board::kDataMode);
             }
         }
     }

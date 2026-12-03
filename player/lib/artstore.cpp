@@ -11,6 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../board/board.h"
 #include "../core/ifaces.h"
 #include "../core/jpeg.h"
 #include "../core/log.h"
@@ -1977,7 +1978,7 @@ bool ArtistStore::write_sum()
         return false;
     }
     errno = 0;
-    if (!write_atomic(sum_path_, b.data(), b.size(), sum_path_ + ".tmp")) {
+    if (!write_atomic(sum_path_, b.data(), b.size(), sum_path_ + ".tmp", board::kDataMode)) {
         fprintf(stderr, "funeos: art sum %s not written: %s\n", sum_path_.c_str(), strerror(errno ? errno : EIO));
         unlink(sum_path_.c_str());
         sum_ok_ = false;

@@ -3217,7 +3217,7 @@ uint64_t link_boot_id(const std::string& counter, const std::string& kernel)
     if (read_file(counter, raw, 32))
         n = strtoull(std::string(raw.begin(), raw.end()).c_str(), nullptr, 10);
     std::string next = std::to_string(n + 1) + "\n";
-    if (!write_atomic(counter, next.data(), next.size())) {
+    if (!write_atomic(counter, next.data(), next.size(), "", board::kDataMode)) {
         fprintf(stderr, "funeos: link boot id: %s not written, no id for this start\n", counter.c_str());
         return 0;
     }

@@ -171,7 +171,7 @@ private:
 class PathsWriter {
 public:
     ~PathsWriter();
-    bool open(const std::string& path, uint64_t stamp);
+    bool open(const std::string& path, uint64_t stamp, mode_t mode);
     bool add(const PathRec& r, uint32_t& off);
     bool finish();
     void abort();

@@ -120,7 +120,7 @@ SleepLatch Sleeper::check_last(int battery)
         streak++;
     boot_off_ = true;
     if (streak >= 2) {
-        write_atomic(p_.hung, "", 0);
+        write_atomic(p_.hung, "", 0, "", board::kDataMode);
         log("latch hung");
         return SleepLatch::Hung;
     }
@@ -224,10 +224,10 @@ void Sleeper::log(const std::string& line)
         std::string all = slurp(p_.log);
         size_t from = all.find('\n', all.size() / 2);
         std::string keep = from == std::string::npos ? "" : all.substr(from + 1);
-        write_atomic(p_.log, keep.data(), keep.size());
+        write_atomic(p_.log, keep.data(), keep.size(), "", board::kDataMode);
     }
     std::string out = std::to_string(io_.wall()) + " " + line + "\n";
-    int fd = ::open(p_.log.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    int fd = ::open(p_.log.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, board::kDataMode);
     if (fd < 0)
         return;
     ssize_t n = write(fd, out.data(), out.size());

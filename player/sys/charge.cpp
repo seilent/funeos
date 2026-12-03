@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include "../board/board.h"
 #include "../core/log.h"
 #include "../lib/util.h"
 #include "sd.h"
@@ -100,7 +101,10 @@ bool charge_mark_read(const std::string& path, std::string* side)
     return true;
 }
 
-bool charge_mark_write(const std::string& path, const char* side) { return write_atomic(path, side, strlen(side)); }
+bool charge_mark_write(const std::string& path, const char* side)
+{
+    return write_atomic(path, side, strlen(side), "", board::kDataMode);
+}
 
 bool charge_mark_clear(const std::string& path)
 {

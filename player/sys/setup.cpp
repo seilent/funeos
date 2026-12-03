@@ -15,6 +15,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "../board/board.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -496,10 +497,12 @@ std::string setup_format(BlockDev& d, DiskCheck& k, const FormatIo& io)
     if (k.rec.payload) {
         Sectors p = k.lba0, rec((size_t)kRecordSectors * kSector);
         p.insert(p.end(), k.rec.orig_primary.begin(), k.rec.orig_primary.end());
-        if (!mkdirs(dir) || !write_atomic(dir + "/" + kSetupFiles[0], p.data(), p.size()) ||
-            !write_atomic(dir + "/" + kSetupFiles[1], k.rec.orig_backup.data(), k.rec.orig_backup.size()) ||
+        if (!mkdirs(dir_of(dir)) || !mkdirs(dir, dir_mode(board::kDataMode)) ||
+            !write_atomic(dir + "/" + kSetupFiles[0], p.data(), p.size(), "", board::kDataMode) ||
+            !write_atomic(dir + "/" + kSetupFiles[1], k.rec.orig_backup.data(), k.rec.orig_backup.size(), "",
+                          board::kDataMode) ||
             !d.read(record_lba(d.sectors()), rec.data(), (uint32_t)kRecordSectors) ||
-            !write_atomic(dir + "/" + kSetupFiles[2], rec.data(), rec.size()) || !fsync_dir(dir))
+            !write_atomic(dir + "/" + kSetupFiles[2], rec.data(), rec.size(), "", board::kDataMode) || !fsync_dir(dir))
             why = "setup copies";
     }
     std::string mark = guid_text(f.guid) + "\n";

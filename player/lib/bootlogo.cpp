@@ -6,6 +6,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../board/board.h"
 #include "art.h"
 #include "md5.h"
 #include "util.h"
@@ -29,7 +30,7 @@ std::string md5_hex(const std::vector<uint8_t>& b)
 
 bool write_synced(const std::string& path, const std::vector<uint8_t>& b)
 {
-    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, board::kDataMode);
     if (fd < 0)
         return false;
     size_t at = 0;
@@ -57,7 +58,7 @@ bool pair_in(const std::string& dir)
         return false;
     if (!fsync_dir(dir))
         return false;
-    return write_atomic(md5_of(dir), sum.data(), sum.size());
+    return write_atomic(md5_of(dir), sum.data(), sum.size(), "", board::kDataMode);
 }
 
 }

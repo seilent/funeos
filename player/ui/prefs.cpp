@@ -960,7 +960,7 @@ void PrefStore::fit(const Prefs& p)
         return;
     text_ = s;
     if (persist_)
-        persist_->write(path(), std::vector<uint8_t>(s.begin(), s.end()));
+        persist_->write(path(), std::vector<uint8_t>(s.begin(), s.end()), "", board::kDataMode);
 }
 
 bool PrefStore::tick(int64_t now)
@@ -979,7 +979,7 @@ uint64_t PrefStore::flush()
     if (!persist_)
         return 0;
     std::string s = prefs_text(p_);
-    return persist_->write(path(), std::vector<uint8_t>(s.begin(), s.end()));
+    return persist_->write(path(), std::vector<uint8_t>(s.begin(), s.end()), "", board::kDataMode);
 }
 
 }

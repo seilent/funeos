@@ -212,6 +212,7 @@ constexpr const char* kMountRoot = "";
 constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro,noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr const char* kCardGroup = "nodelayed_meta,noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr const char* kCardMask = "noatime,gid=1010,fmask=0007,dmask=0007";
+constexpr int kDataMode = 0640;
 constexpr bool kMtp = true;
 constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x10000;

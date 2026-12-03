@@ -1561,8 +1561,8 @@ void Scan::close_window(uint64_t stamp, Persist* persist)
     std::vector<uint8_t> bytes = tree_bytes(t);
     std::string path = o_.data_dir + "/" + kTreeFile;
     if (persist)
-        persist->write(path, std::move(bytes));
-    else if (!write_atomic(path, bytes.data(), bytes.size()))
+        persist->write(path, std::move(bytes), "", board::kDataMode);
+    else if (!write_atomic(path, bytes.data(), bytes.size(), "", board::kDataMode))
         return no("write");
     st_.sum_written = true;
 }
@@ -2015,7 +2015,7 @@ LibParts Scan::serialize()
 bool Scan::start_paths(uint32_t upto)
 {
     writing_ = true;
-    if (!paths_.open(paths_path_, stamp_)) {
+    if (!paths_.open(paths_path_, stamp_, board::kDataMode)) {
         write_failed_ = true;
         st_.error = paths_path_ + ": cannot write";
         return false;
@@ -2167,8 +2167,8 @@ void Scan::write_splits(Persist* persist)
     else if (splits_out_.empty())
         unlink(path.c_str());
     else if (persist)
-        persist->write(path, std::vector<uint8_t>(splits_out_.begin(), splits_out_.end()));
-    else if (!write_atomic(path, splits_out_.data(), splits_out_.size()))
+        persist->write(path, std::vector<uint8_t>(splits_out_.begin(), splits_out_.end()), "", board::kDataMode);
+    else if (!write_atomic(path, splits_out_.data(), splits_out_.size(), "", board::kDataMode))
         fprintf(stderr, "funeos: scan: %s not written\n", path.c_str());
 }
 
@@ -2204,7 +2204,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         return nullptr;
     }
     dev0_ = rs.st_dev;
-    if (!mkdirs(o_.data_dir)) {
+    if (!mkdirs(o_.data_dir, dir_mode(board::kDataMode))) {
         st_.error = o_.data_dir + ": cannot create";
         done(ScanStatus::Failed);
         return nullptr;
@@ -2354,8 +2354,8 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         return nullptr;
     }
     if (persist)
-        persist->write(lib_path, snap, snap->segments());
-    else if (!write_atomic(lib_path, snap->segments()))
+        persist->write(lib_path, snap, snap->segments(), board::kDataMode);
+    else if (!write_atomic(lib_path, snap->segments(), "", board::kDataMode))
         st_.error = lib_path + ": write failed";
     written.stop();
     staged(stages_.splits, [&] { write_splits(persist); });

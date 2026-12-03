@@ -202,10 +202,10 @@ bool read_exact(const std::string& path, std::string& out)
 
 namespace {
 
-bool write_bytes(const std::string& path, const char* data, size_t size)
+bool write_bytes(const std::string& path, const char* data, size_t size, mode_t mode = 0644)
 {
     std::string tmp = path + ".tmp";
-    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
     if (fd < 0)
         return false;
     size_t done = 0;
@@ -238,9 +238,9 @@ bool write_bytes(const std::string& path, const char* data, size_t size)
 
 }
 
-bool write_atomic(const std::string& path, const std::string& data)
+bool write_atomic(const std::string& path, const std::string& data, mode_t mode)
 {
-    return write_bytes(path, data.data(), data.size());
+    return write_bytes(path, data.data(), data.size(), mode);
 }
 
 void clean_tmp(const std::string& dir)
@@ -673,7 +673,7 @@ bool seekidx_list(const std::string& path, std::vector<Mp3Index>& out)
 }
 
 bool seekidx_put(const std::string& path, const std::vector<Mp3Index>& add, const std::vector<FileKey>& used,
-                 uint64_t cap)
+                 uint64_t cap, mode_t mode)
 {
     if (add.empty() && used.empty())
         return true;
@@ -711,7 +711,7 @@ bool seekidx_put(const std::string& path, const std::vector<Mp3Index>& add, cons
     while (keep < recs.size() && total + rec_bytes(recs[keep].idx) <= cap)
         total += rec_bytes(recs[keep++].idx);
     recs.resize(keep);
-    return write_atomic(path, encode_idx(recs));
+    return write_atomic(path, encode_idx(recs), mode);
 }
 
 }

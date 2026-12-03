@@ -408,7 +408,7 @@ unsigned leftovers(const std::string& path)
     return left;
 }
 
-bool mkdirs(const std::string& path)
+bool mkdirs(const std::string& path, mode_t mode)
 {
     if (path.empty())
         return false;
@@ -416,9 +416,9 @@ bool mkdirs(const std::string& path)
     if (stat(path.c_str(), &st) == 0)
         return S_ISDIR(st.st_mode);
     std::string parent = dir_of(path);
-    if (parent != path && !mkdirs(parent))
+    if (parent != path && !mkdirs(parent, mode))
         return false;
-    return mkdir(path.c_str(), 0755) == 0 || errno == EEXIST;
+    return mkdir(path.c_str(), mode) == 0 || errno == EEXIST;
 }
 
 pid_t self_tid() { return (pid_t)syscall(SYS_gettid); }

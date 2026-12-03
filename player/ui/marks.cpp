@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../board/board.h"
 #include "../core/ifaces.h"
 #include "../lib/cards.h"
 #include "../lib/persist.h"
@@ -656,7 +657,7 @@ void Marks::save_history()
     std::vector<uint8_t> body(history_.size() * 8);
     if (!body.empty())
         memcpy(body.data(), history_.data(), body.size());
-    persist_->write(dir_ + "/history.bin", frame(kHistMagic, (uint32_t)history_.size(), body));
+    persist_->write(dir_ + "/history.bin", frame(kHistMagic, (uint32_t)history_.size(), body), "", board::kDataMode);
 }
 
 void Marks::save_pins()
@@ -668,7 +669,7 @@ void Marks::save_pins()
         body.push_back((uint8_t)p.kind);
         put(body, p.key);
     }
-    persist_->write(dir_ + "/pins.bin", frame(kPinsMagic, (uint32_t)pins_.size(), body));
+    persist_->write(dir_ + "/pins.bin", frame(kPinsMagic, (uint32_t)pins_.size(), body), "", board::kDataMode);
 }
 
 void Marks::save_offsets()
@@ -681,7 +682,7 @@ void Marks::save_offsets()
         put(body, e.first);
         put(body, e.second);
     }
-    persist_->write(dir_ + "/lyroff.bin", frame(kLyrOffMagic, (uint32_t)offsets_.size(), body));
+    persist_->write(dir_ + "/lyroff.bin", frame(kLyrOffMagic, (uint32_t)offsets_.size(), body), "", board::kDataMode);
 }
 
 void Marks::save_books()
@@ -708,7 +709,7 @@ void Marks::save_books()
         put(out, b.seq);
     }
     put(out, crc32(out.data(), out.size()));
-    persist_->write(dir_ + "/" + kBooksFile, std::move(out));
+    persist_->write(dir_ + "/" + kBooksFile, std::move(out), "", board::kDataMode);
 }
 
 void Marks::set_through(const std::string& source)
@@ -724,7 +725,7 @@ void Marks::save_through()
     if (!persist_ || dir_.empty())
         return;
     std::string line = through_ + "\n";
-    persist_->write(dir_ + "/" + kThroughFile, std::vector<uint8_t>(line.begin(), line.end()));
+    persist_->write(dir_ + "/" + kThroughFile, std::vector<uint8_t>(line.begin(), line.end()), "", board::kDataMode);
 }
 
 }

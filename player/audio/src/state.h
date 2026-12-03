@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <sys/types.h>
 #include <vector>
 #include "queue.h"
 #include "seekidx.h"
@@ -28,7 +29,7 @@ struct PlayState {
 };
 
 uint32_t crc32(const void* data, size_t n);
-bool write_atomic(const std::string& path, const std::string& data);
+bool write_atomic(const std::string& path, const std::string& data, mode_t mode = 0644);
 void clean_tmp(const std::string& dir);
 std::vector<uint8_t> encode_queue(const PlayState& st);
 std::vector<uint8_t> encode_queue(const PlayQueue& q);
@@ -43,7 +44,7 @@ bool load_volume(const std::string& dir, int& volume, int& gain, int* number = n
 bool file_key(const std::string& path, FileKey& key);
 bool seekidx_get(const std::string& path, const FileKey& key, Mp3Index& out);
 bool seekidx_put(const std::string& path, const std::vector<Mp3Index>& add, const std::vector<FileKey>& used,
-                 uint64_t cap = kSeekIdxMax);
+                 uint64_t cap = kSeekIdxMax, mode_t mode = 0644);
 bool seekidx_list(const std::string& path, std::vector<Mp3Index>& out);
 
 }

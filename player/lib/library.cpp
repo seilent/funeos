@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <unordered_map>
 
+#include "../board/board.h"
 #include "../core/ifaces.h"
 #include "../core/log.h"
 #include "../ui/tokens.h"
@@ -475,9 +476,9 @@ void Library::publish_eq(std::vector<std::string> files, uint32_t gen)
     std::vector<uint8_t> b = eq_files_bytes(files);
     std::string path = o_.data_dir + "/" + kEqFilesFile;
     if (persist_)
-        persist_->write(path, std::move(b));
+        persist_->write(path, std::move(b), "", board::kDataMode);
     else
-        write_atomic(path, b.data(), b.size());
+        write_atomic(path, b.data(), b.size(), "", board::kDataMode);
     std::lock_guard<std::mutex> l(mu_);
     if (gen != card_gen_)
         return;
@@ -490,9 +491,9 @@ void Library::publish_lists(PlaylistSet set, uint32_t gen)
     std::vector<uint8_t> b = playlists_bytes(set);
     std::string path = o_.data_dir + "/" + kPlaylistsFile;
     if (persist_)
-        persist_->write(path, std::move(b));
+        persist_->write(path, std::move(b), "", board::kDataMode);
     else
-        write_atomic(path, b.data(), b.size());
+        write_atomic(path, b.data(), b.size(), "", board::kDataMode);
     std::lock_guard<std::mutex> l(mu_);
     if (gen != card_gen_)
         return;

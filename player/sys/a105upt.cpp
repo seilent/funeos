@@ -322,7 +322,7 @@ bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& 
     if (in < 0)
         return false;
     std::string part = to + ".part";
-    int out = ::open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    int out = ::open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, board::kDataMode);
     bool ok = out >= 0;
     std::vector<uint8_t> buf(kChunk);
     while (ok) {
@@ -350,7 +350,7 @@ bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& 
 std::string upt_keep(const std::string& path, const std::string& dir, const UptKeepIo& io)
 {
     std::string name = base_of(path), to = dir + "/" + name;
-    if (!mkdirs(dir))
+    if (!mkdirs(dir, dir_mode(board::kDataMode)))
         return "no update dir";
     uint64_t need = file_size(path) + file_size(path + ".sig");
     if (need == 0)

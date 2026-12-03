@@ -561,11 +561,11 @@ bool Snapshot::paths(const std::vector<uint32_t>& tracks, std::vector<std::strin
 
 PathsWriter::~PathsWriter() { abort(); }
 
-bool PathsWriter::open(const std::string& path, uint64_t stamp)
+bool PathsWriter::open(const std::string& path, uint64_t stamp, mode_t mode)
 {
     abort();
     path_ = path;
-    fd_ = ::open((path + ".tmp").c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    fd_ = ::open((path + ".tmp").c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
     if (fd_ < 0)
         return false;
     buf_.assign(kPathHead, 0);

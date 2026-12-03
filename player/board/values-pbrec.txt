@@ -206,6 +206,7 @@ trait kCardGroup ""
 trait kCardMask ""
 trait kMtp 0
 trait kMtpId 1010
+trait kDataMode 420
 trait kMtpUsbBuffer 16384
 trait kMkfs "/sbin/mkdosfs"
 trait kMkfsLabel "FUNEPB"

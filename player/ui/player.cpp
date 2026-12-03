@@ -3660,7 +3660,8 @@ uint64_t Player::save_queue(std::vector<uint8_t>* built)
         return 0;
     if (!built && encode_hook_)
         encode_hook_();
-    uint64_t seq = persist_->write(qd + "/queue.bin", built ? std::move(*built) : fa::encode_queue(q_));
+    uint64_t seq =
+        persist_->write(qd + "/queue.bin", built ? std::move(*built) : fa::encode_queue(q_), "", board::kDataMode);
     saved_rev_ = q_.rev();
     queue_saved_ = true;
     return seq;
@@ -3742,7 +3743,7 @@ void Player::save_state()
     }
     st.save = kept ? frozen_.save : ++save_;
     if (cards_ && !card_.empty())
-        persist_->write(card_ + "/" + kSpotFile, bytes(fa::encode_state(st)));
+        persist_->write(card_ + "/" + kSpotFile, bytes(fa::encode_state(st)), "", board::kDataMode);
     legacy_on_ = legacy_on_ && access((dir_ + "/queue.bin").c_str(), F_OK) == 0;
     if (cards_ && legacy_on_) {
         st.index = legacy_.index;
@@ -3760,7 +3761,7 @@ void Player::save_state()
         st.number = clamped_ ? saved_num_ : num_;
     if (board::kHasFullScale)
         st.gain = fs_;
-    persist_->write(dir_ + "/state.json", bytes(fa::encode_state(st)));
+    persist_->write(dir_ + "/state.json", bytes(fa::encode_state(st)), "", board::kDataMode);
 }
 
 uint32_t Player::resolve(uint32_t row) const
@@ -3927,7 +3928,9 @@ void Player::keep_index(std::shared_ptr<const fa::Mp3Index> x)
 void Player::write_indexes(const std::string& qd)
 {
     idx_job_ = persist_->call([path = qd + "/" + fa::kSeekIdxFile, add = std::move(idx_new_),
-                               used = std::move(idx_used_)] { fa::seekidx_put(path, add, used); });
+                               used = std::move(idx_used_)] {
+        fa::seekidx_put(path, add, used, fa::kSeekIdxMax, board::kDataMode);
+    });
     idx_new_.clear();
     idx_used_.clear();
 }

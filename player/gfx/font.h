@@ -113,7 +113,7 @@ public:
     bool open(const std::string& dir, const std::vector<std::string>& fallback);
     bool open(const std::string& dir, const std::vector<std::string>& fallback, const std::vector<RangedFace>& ranged);
     bool open_serif(const std::string& dir);
-    void use_copy(const std::string& image, const std::string& dir);
+    void use_copy(const std::string& image, const std::string& dir, mode_t mode = 0644);
     uint64_t drop_copy();
     void set_copy_card(const std::string& dir);
     void set_copy_hold(bool hold);
@@ -341,6 +341,7 @@ private:
         std::string image, dir, file, stamp, tmp, source, card;
         uint64_t size = 0, off = 0, hash = 0;
         int src = -1;
+        mode_t mode = 0644;
         int64_t next = 0, began = 0, mtime = 0;
         bool want = false, hold = false, known = false, stop = false, mapped = false, checked = false, pass = true;
     };

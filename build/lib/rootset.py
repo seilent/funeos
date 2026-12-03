@@ -29,7 +29,7 @@ A105_ROOTS = STAGE_ROOTS + [
     "usr/bin/btattach", "usr/bin/btmgmt", "usr/bin/dbus-daemon",
 ]
 A105_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "vendor/", "mnt/", "run/")
-DX160_ROOTS = STAGE_ROOTS + ["etc/init.d/S10_dx160_early", "usr/bin/funeos-early"]
+DX160_ROOTS = STAGE_ROOTS + ["etc/init.d/S10_dx160_early", "usr/bin/funeos-early", "usr/bin/umtprd"]
 DX160_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "vendor/", "mnt/", "run/")
 DX160_MARKERS = STAGE_MARKERS | {"usr/bin/funeos-abrefill", "usr/bin/funeos-wdt", "usr/libexec/funeos-bt/funeos-bt",
                                  "usr/libexec/funeos-wifi/funeos-wifi"}

@@ -129,7 +129,7 @@ constexpr int kVolumeFloorDb2 = -132;
 constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},
                           10.4, 60};
 constexpr bool kPcmCleared = true;
-constexpr bool kUsbCleared = false;
+constexpr bool kUsbCleared = true;
 constexpr bool kAdbdKick = true;
 constexpr bool kUsbDac = false;
 constexpr int kOutputPortPcm = 1;
@@ -219,7 +219,7 @@ constexpr const char* kVfatData = "codepage=437,iocharset=utf8,shortname=mixed,e
 constexpr const char* kCardGroup = "noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr const char* kCardMask = "noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr int kDataMode = 0640;
-constexpr bool kMtp = false;
+constexpr bool kMtp = true;
 constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x4000;
 constexpr int kGlId = 1030;

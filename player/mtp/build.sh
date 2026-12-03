@@ -7,7 +7,7 @@ cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 out=${FUNEOS_MTP_OUT:-$here/out}
 what=${1:-all}
 arch=mips
-[[ ${BOARD:-} == a105 || ${BOARD:-} == pb ]] && arch=a64
+[[ ${BOARD:-} == a105 || ${BOARD:-} == pb || ${BOARD:-} == dx160 ]] && arch=a64
 
 umtp=umtprd-1.8.1
 umtp_url=https://github.com/viveris/uMTP-Responder/archive/refs/tags/$umtp.tar.gz

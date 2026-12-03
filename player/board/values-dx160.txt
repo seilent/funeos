@@ -127,7 +127,7 @@ trait kVolumeCurve 1
 trait kVolumeFloorDb2 -132
 trait kEqCost {band=0.0096,pcm=0.0317,dsd={21.93,28.62,42.46,60.83},out={2.6,4.3,7.4,9.7,10.6},pipe={2.76,4.82,10,15.69,19.96},ldac=10.4,budget=60}
 trait kPcmCleared 1
-trait kUsbCleared 0
+trait kUsbCleared 1
 trait kAdbdKick 1
 trait kUsbDac 0
 trait kOutputPortPcm 1
@@ -211,7 +211,7 @@ trait kMountRoot ""
 trait kVfatData "codepage=437,iocharset=utf8,shortname=mixed,errors=remount-ro,noatime,gid=1010,fmask=0007,dmask=0007"
 trait kCardGroup "noatime,gid=1010,fmask=0007,dmask=0007"
 trait kCardMask "noatime,gid=1010,fmask=0007,dmask=0007"
-trait kMtp 0
+trait kMtp 1
 trait kMtpId 1010
 trait kDataMode 416
 trait kMtpUsbBuffer 16384

@@ -5755,7 +5755,7 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
     std::vector<size_t> third_q, face_q;
     for (size_t k = 0; k < pool.size(); k++)
         (k < nt ? third_q : face_q).push_back(k);
-    int last_face = -1;
+    int last_face = -1, last_pan = -1;
     bool last_third = true;
     std::vector<int> verse_of(p.sections.size(), 0);
     for (size_t j = 0, n = 0; j < p.sections.size(); j++) {
@@ -5804,6 +5804,19 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
             t.move = 1;
             t.dir = t.sec >= 0 && verse_of[(size_t)t.sec] % 2 ? -1 : 1;
             t.z = k < nt ? tight : 0;
+        }
+        if (t.kind == MvScene::Face) {
+            double far = -1;
+            for (const auto& [x, y] : w.subjects)
+                if (double d = std::hypot(x - t.sx, y - t.sy); d > far) {
+                    far = d;
+                    t.tx = x;
+                    t.ty = y;
+                }
+            if (last_pan >= 0 && (shots[(size_t)last_pan].sx != t.sx || shots[(size_t)last_pan].sy != t.sy)) {
+                t.tx = shots[(size_t)last_pan].sx;
+                t.ty = shots[(size_t)last_pan].sy;
+            }
         }
         return t;
     };
@@ -5873,6 +5886,21 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
             roomed[k] = room(i, k) ? 1 : 0;
         return roomed[k] == 1;
     };
+    auto pivot = [&](const MvTake& b, MvTake h) {
+        bool pan = b.kind == MvScene::Face;
+        double hx = sw / (2 * step), hy = sh / (2 * step), cx = hx * 2 >= g ? g / 2 : std::clamp(h.sx, hx, g - hx),
+               cy = hy * 2 >= g ? g / 2 : std::clamp(h.sy, hy, g - hy);
+        h.tx = h.sx;
+        h.ty = h.sy;
+        h.sx = std::clamp(pan ? b.tx : b.sx, cx - hx, cx + hx);
+        h.sy = std::clamp(pan ? b.ty : b.sy, cy - hy, cy + hy);
+        h.to = true;
+        return h;
+    };
+    auto pivots = [&](size_t i) {
+        return i > 0 && shots[i].kind == MvScene::Half && walks(shots[i]) &&
+               (shots[i - 1].kind == MvScene::Face || shots[i - 1].kind == MvScene::White);
+    };
     auto choose = [&](size_t i, bool face) {
         bool fixed =
             i + 1 < shots.size() && (shots[i + 1].kind == MvScene::Entry || shots[i + 1].kind == MvScene::Half);
@@ -5893,9 +5921,14 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
             if (nb > 0)
                 seen[k] = apart_of(open, before[0]);
             if (fixed) {
-                Box last = box(pose_at(t, t.end - 1));
-                seen[k] = std::min(seen[k], apart_of(last, next));
-                calm[k] = apart_of(last, settled);
+                Box last = box(pose_at(t, t.end - 1)), in = next, out = settled;
+                if (pivots(i + 1)) {
+                    MvTake h = pivot(t, shots[i + 1]);
+                    in = box(pose_at(h, h.at));
+                    out = box(pose_at(h, h.end - 1));
+                }
+                seen[k] = std::min(seen[k], apart_of(last, in));
+                calm[k] = apart_of(last, out);
             }
             if (nb > 1)
                 two[k] = apart_of(open, before[1]);
@@ -5916,6 +5949,12 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
         for (size_t n = 0; shown && n < pool.size(); n++)
             if (ok(n) && (k < 0 || score(n) < score((size_t)k)))
                 k = (int)n;
+        for (size_t n = 0; real && last_pan >= 0 && k < 0 && n < face_q.size(); n++)
+            if (pool[face_q[n]].first == shots[(size_t)last_pan].tx &&
+                pool[face_q[n]].second == shots[(size_t)last_pan].ty &&
+                ((int)face_q[n] != last_face || shots[i - 1].kind != MvScene::Face) && ok(face_q[n]) &&
+                has_room(i, face_q[n]))
+                k = (int)face_q[n];
         if (face) {
             for (size_t n = 0; k < 0 && n < face_q.size(); n++)
                 if ((int)face_q[n] != last_face && ok(face_q[n]) && has_room(i, face_q[n])) {
@@ -5992,6 +6031,8 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
                 int k = choose(i, true);
                 s.sx = k < 0 ? g / 2 : pool[(size_t)k].first;
                 s.sy = k < 0 ? g / 2 : pool[(size_t)k].second;
+            } else if (pivots(i)) {
+                s = pivot(shots[i - 1], s);
             }
             continue;
         }
@@ -6007,7 +6048,13 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
         if (k >= 0)
             s = dress(i, (size_t)k);
         else
-            s.sx = s.sy = g / 2;
+            s.sx = s.sy = s.tx = s.ty = g / 2;
+        if (s.kind == MvScene::Face) {
+            last_pan = (int)i;
+            for (size_t n : face_q)
+                if (pool[n].first == s.tx && pool[n].second == s.ty)
+                    last_face = (int)n;
+        }
         if (s.move == 2)
             s.dir = tilts++ % 2 ? 1 : -1;
         else if (!s.chorus) {
@@ -6034,8 +6081,7 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, 
                  pull_tau = std::max(1.0, (double)ms(tok::motion_mvGapPull)),
                  roll_tau = std::max(1.0, (double)ms(tok::motion_mvRoll)),
                  rate = sw * (tok::mvHoldPan / 65536.0) / 1000, travel = sh * (tok::mvTilt / 65536.0),
-                 lift = sh * (tok::mvFaceTilt / 65536.0), ramp = tok::mvPanRamp / 65536.0,
-                 ramp_tau = std::max(1.0, (double)ms(tok::motion_mvPanRamp)),
+                 ramp = tok::mvPanRamp / 65536.0, ramp_tau = std::max(1.0, (double)ms(tok::motion_mvPanRamp)),
                  high = sh * (1 - tok::mvSmallY / 65536.0) / 2;
     MvPose o;
     auto put = [&](double sx, double sy, double ax, double ay, double s, double r) {
@@ -6046,9 +6092,10 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, 
         o.scale = (fx)std::lround(s * kOne);
         o.roll = (fx)std::lround(r * kOne);
     };
-    auto anchor = [&](double sx, double sy, double s, double& ax, double& ay) {
+    auto anchor = [&](double sx, double sy, double tx, double ty, double s, double& ax, double& ay) {
         double hx = sw / (2 * s), hy = sh / (2 * s);
-        double cx = hx * 2 >= g ? g / 2 : std::clamp(sx, hx, g - hx), cy = hy * 2 >= g ? g / 2 : std::clamp(sy, hy, g - hy);
+        double cx = hx * 2 >= g ? g / 2 : std::clamp(tx, hx, g - hx),
+               cy = hy * 2 >= g ? g / 2 : std::clamp(ty, hy, g - hy);
         ax = sw / 2 + s * (sx - cx);
         ay = sh / 2 + s * (sy - cy);
     };
@@ -6110,7 +6157,7 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, 
         auto scale_at = [&](double u) { return rest * (1 + (reframe - 1) * mv_settle((int64_t)u) / 65536.0); };
         double ax = s.ax, ay = s.ay;
         if (!s.anchored)
-            anchor(s.sx, s.sy, rest, ax, ay);
+            anchor(s.sx, s.sy, s.to ? s.tx : s.sx, s.to ? s.ty : s.sy, rest, ax, ay);
         const double times[] = {0, 458, 1000, 2000, 3500, 5000, (double)land, d};
         for (int round = 0; round < 8 && !s.anchored; round++) {
             double dx = 0, dy = 0;
@@ -6137,23 +6184,20 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, 
         k.r = s.sign * roll * lean(t);
         break;
     }
-    case MvShot::Intro:
-    case MvShot::Tilt:
     case MvShot::Face: {
-        bool face = kind == MvShot::Face;
-        double z = face ? rest * reframe : rest, room = std::max(0.0, g - sh / z),
-               dist = std::min((face ? lift : travel) / z, room);
+        double z = rest * reframe, hw = sw / (2 * z), hh = sh / (2 * z), up = high / z;
+        auto at = [&](double v, double h) { return h * 2 >= g ? g / 2 : std::clamp(v, h, g - h); };
+        double x0 = at(s.sx, hw), y0 = at(s.sy + up, hh), x1 = at(s.tx, hw), y1 = at(s.ty + up, hh),
+               dist = std::hypot(x1 - x0, y1 - y0), lift = ramp * rate / z, bump = lift * ends(d),
+               share = bump > dist ? dist / bump : 1, run = (dist - share * bump) * t / d + share * lift * ends(t),
+               q = dist > 0 ? std::min(1.0, run / dist) : 0;
+        centred(x0 + (x1 - x0) * q, y0 + (y1 - y0) * q, z);
+        break;
+    }
+    case MvShot::Intro:
+    case MvShot::Tilt: {
+        double room = std::max(0.0, g - sh / rest), dist = std::min(travel / rest, room);
         double run = dist * (1 - std::exp(-t / tilt_tau));
-        if (face) {
-            double hw = sw / (2 * z), hh = sh / (2 * z), lim = std::max(0.0, hh - sh / kMvBands / z),
-                   a = std::max(hh, s.sy - lim), b = std::min(g - hh, s.sy + lim);
-            if (a > b)
-                a = b = hh * 2 >= g ? g / 2 : std::clamp(s.sy, hh, g - hh);
-            double span = std::min(dist, b - a), top = std::clamp(s.sy - span / 2, a, b - span),
-                   rise = span * (1 - std::exp(-t / tilt_tau));
-            centred(hw * 2 >= g ? g / 2 : std::clamp(s.sx, hw, g - hw), top + span - std::min(span, rise), z);
-            break;
-        }
         int dir = s.sy * 2 < g ? 1 : s.sy * 2 > g ? -1 : s.dir;
         centred(cx, (dir < 0 ? g - hy : hy) + dir * std::min(room, run), rest);
         break;
@@ -6172,7 +6216,7 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, 
         k.z = rest;
         k.sx = s.sx;
         k.sy = s.sy;
-        anchor(s.sx, s.sy, k.z, k.ax, k.ay);
+        anchor(s.sx, s.sy, s.sx, s.sy, k.z, k.ax, k.ay);
         break;
     }
     case MvShot::Count:

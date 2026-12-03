@@ -221,7 +221,8 @@ public:
         int64_t card = -1, least = -1;
         double ax = 0, ay = 0;
         bool anchored = false;
-        double z = 0;
+        double z = 0, tx = 0, ty = 0;
+        bool to = false;
     };
     static MvPlan mv_plan(const Words& w, const std::vector<int32_t>& wide64);
     static void mv_group(const Words& w, MvPlan& p, int& extra);

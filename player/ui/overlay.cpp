@@ -655,10 +655,10 @@ void JumpGrid::press(const Event& in, int64_t now)
 {
     Scope scope(Fit::Kept, "jump");
     Event e = scoped(in);
-    press(e.x, e.y, now);
+    press(e.x, e.y, e.ms, now);
 }
 
-void JumpGrid::press(fx x, fx y, int64_t now)
+void JumpGrid::press(fx x, fx y, int64_t at, int64_t now)
 {
     Scope scope(Fit::Kept, "jump");
     caught_ = scroll_.moving();
@@ -668,7 +668,7 @@ void JumpGrid::press(fx x, fx y, int64_t now)
     down_x_ = x;
     down_y_ = y;
     vel_.clear();
-    vel_.add(now, y);
+    vel_.add(at, y);
     if (caught_)
         return;
     int h = hit(x, y);
@@ -682,15 +682,15 @@ bool JumpGrid::move_touch(const Event& in, int64_t now)
 {
     Scope scope(Fit::Kept, "jump");
     Event e = scoped(in);
-    return move_touch(e.x, e.y, now);
+    return move_touch(e.x, e.y, e.ms, now);
 }
 
-bool JumpGrid::move_touch(fx x, fx y, int64_t now)
+bool JumpGrid::move_touch(fx x, fx y, int64_t at, int64_t now)
 {
     Scope scope(Fit::Kept, "jump");
     if (!down_)
         return false;
-    vel_.add(now, y);
+    vel_.add(at, y);
     if (drag_) {
         pos64 was = scroll_.pos();
         int f = focus_;
@@ -716,16 +716,16 @@ int JumpGrid::release(const Event& in, int64_t now)
 {
     Scope scope(Fit::Kept, "jump");
     Event e = scoped(in);
-    return release(e.x, e.y, now);
+    return release(e.x, e.y, e.ms, now);
 }
 
-int JumpGrid::release(fx x, fx y, int64_t now)
+int JumpGrid::release(fx x, fx y, int64_t at, int64_t now)
 {
     Scope scope(Fit::Kept, "jump");
     if (!down_)
         return -2;
     down_ = false;
-    vel_.add(now, y);
+    vel_.add(at, y);
     if (drag_) {
         drag_ = false;
         scroll_.release(now, vel_.per_s());

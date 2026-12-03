@@ -85,7 +85,7 @@ void Velocity::add(int64_t ms, fx y)
     int keep = 0;
     int old = -1;
     for (int i = 0; i < n_; i++)
-        if (s_[i].ms < ms - kWindow)
+        if (s_[i].ms < ms - 2 * kWindow)
             old = i;
     for (int i = std::max(old, 0); i < n_; i++)
         s_[keep++] = s_[i];
@@ -100,14 +100,17 @@ void Velocity::add(int64_t ms, fx y)
 
 int64_t Velocity::per_s() const
 {
-    if (n_ < 2)
+    int e = n_ - 1;
+    while (e > 0 && s_[e].y == s_[e - 1].y)
+        e--;
+    if (e < 1 || s_[n_ - 1].ms - s_[e].ms > 2 * kWindow)
         return 0;
-    const S& r = s_[n_ - 1];
+    const S& r = s_[e];
     int64_t at = r.ms - kWindow;
     int64_t at_ms = s_[0].ms;
     int64_t at_y = s_[0].y;
     if (at_ms < at) {
-        for (int i = 0; i + 1 < n_; i++) {
+        for (int i = 0; i < e; i++) {
             const S& a = s_[i];
             const S& b = s_[i + 1];
             if (a.ms <= at && b.ms >= at) {

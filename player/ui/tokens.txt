@@ -530,7 +530,7 @@ npBackRingX -6 u
 npBackRingY -15 u
 npBackGlyph 32 u
 touchSlop 25 u
-flingCap 2000 u_per_s
+flingCap 4500 u_per_s
 flingStop 1 u_per_s
 flingMin 50 u_per_s
 npTextTop 86 u
@@ -973,9 +973,9 @@ motion.touchReturnDelay 200 ms
 motion.pressGlow 50 ms
 motion.flingRetention 0.95 ratio
 motion.flingTick 16 ms
-motion.flingWindow 100 ms
+motion.flingWindow 33 ms
 motion.flingMaxStep 33 ms
-motion.listFlingRetention 0.83 ratio
+motion.listFlingRetention 0.844 ratio
 motion.qpFlingRetention 0.974 ratio
 motion.qpFlingStop 50 u_per_s
 motion.overscrollLead 7 ms

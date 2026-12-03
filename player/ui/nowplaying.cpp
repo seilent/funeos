@@ -2522,7 +2522,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         plain_caught_ = plain_down_ && plain_scroll_.grab(e.ms);
         if (plain_down_) {
             plain_vel_.clear();
-            plain_vel_.add(now, e.y);
+            plain_vel_.add(e.ms, e.y);
         }
         return Act::None;
     case Ev::TouchMove: {
@@ -2530,7 +2530,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
             release_presses(false, now);
         if (!plain_down_)
             return Act::None;
-        plain_vel_.add(now, e.y);
+        plain_vel_.add(e.ms, e.y);
         if (!plain_drag_) {
             int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
             int64_t slop = std_u(tok::touchSlop);
@@ -2553,7 +2553,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         touch_down_ = false;
         release_presses(touch_tap(touch_x_, touch_y_, e.x, e.y), now);
         if (plain_drag_) {
-            plain_vel_.add(now, e.y);
+            plain_vel_.add(e.ms, e.y);
             plain_scroll_.release(now, plain_vel_.per_s());
             plain_down_ = plain_drag_ = false;
             mark(kSiteLyricsUp);

@@ -207,11 +207,11 @@ public:
     int hit(fx x, fx y) const;
     bool has(int i) const { return i >= 0 && i < kSectionCount && avail_[i]; }
     void press(const Event& e, int64_t now);
-    void press(fx x, fx y, int64_t now);
+    void press(fx x, fx y, int64_t at, int64_t now);
     bool move_touch(const Event& e, int64_t now);
-    bool move_touch(fx x, fx y, int64_t now);
+    bool move_touch(fx x, fx y, int64_t at, int64_t now);
     int release(const Event& e, int64_t now);
-    int release(fx x, fx y, int64_t now);
+    int release(fx x, fx y, int64_t at, int64_t now);
     bool advance(int64_t now);
     bool moving() const { return scroll_.moving(); }
     bool dragging() const { return drag_; }

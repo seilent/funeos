@@ -2970,18 +2970,23 @@ void App::prebuild(int64_t now)
     PressGlow glow = home_glow_, back = home_back_glow_;
     bool head = false;
 #ifdef FD_GL
-    if (!qp_front_ && menu_run_.stage >= 2 && !peek_run_.stage && !qp_.scrolling() && !qp_art_moved(now) &&
-        (!qp_ready(true) || qp_lv_owed())) {
-        QpView v = qp_.pan_view();
-        head = qp_run_.stage <= 1 || qp_run_.sig != qp_run_key(true, v, qp_.stamp(now, v.pos, false));
-    }
+    head = !qp_front_ && menu_run_.stage >= 2 && !peek_run_.stage && !qp_.scrolling() && !qp_art_moved(now) &&
+           (!qp_ready(true) || qp_lv_owed()) && (qp_run_.stage != 3 || gpu_ahead_room() > 0);
 #endif
+    auto qp = [&] {
+#ifdef FD_GL
+        uint64_t sent = backend_.stats().upload;
+        bool moved = qp_slices(now, !qp_front_, gpu_ahead_room());
+        backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Ahead);
+        return moved;
+#else
+        return qp_slices(now, !qp_front_, INT64_MAX);
+#endif
+    };
     if (menu_due()) {
         if (qp_front_)
             prebuild_menu(now);
-        else if (head)
-            qp_slices(now, true, 0, true);
-        else
+        else if (!head || !qp())
             menu_slices(now);
     } else if (menu_warm_due()) {
         menu_warm(now);
@@ -2989,15 +2994,8 @@ void App::prebuild(int64_t now)
     home_glow_ = glow;
     home_back_glow_ = back;
     if (!menu_run_.stage && !peek_run_.stage && (!qp_ready(!qp_front_) || qp_lv_owed() || qp_art_moved(now)) &&
-        !qp_.scrolling()) {
-#ifdef FD_GL
-        uint64_t sent = backend_.stats().upload;
-        qp_slices(now, !qp_front_, gpu_ahead_room());
-        backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Ahead);
-#else
-        qp_slices(now, !qp_front_, INT64_MAX);
-#endif
-    }
+        !qp_.scrolling())
+        qp();
 }
 
 const char* App::qp_miss(bool active, bool l0) const
@@ -3068,7 +3066,7 @@ void App::qp_land_form(int64_t now)
 }
 #endif
 
-void App::qp_slices(int64_t now, bool active, int64_t room, bool head)
+bool App::qp_slices(int64_t now, bool active, int64_t room)
 {
 #ifdef FD_GL
     uint64_t sent = backend_.stats().upload;
@@ -3079,7 +3077,7 @@ void App::qp_slices(int64_t now, bool active, int64_t room, bool head)
         SpriteRun& r = qp_run_;
         if (!qp_back()) {
             r.stage = 0;
-            return;
+            return false;
         }
         QpView v = active ? qp_.pan_view() : qp_.view();
         uint64_t art = qp_.stamp(now, v.pos, false), key = qp_run_key(active, v, art);
@@ -3097,7 +3095,7 @@ void App::qp_slices(int64_t now, bool active, int64_t room, bool head)
         int64_t t0 = prof::mono_ns();
         int n = 0;
         fonts_.begin_frame(-1);
-        for (; r.stage && (!head || r.stage == 1) && sprite_fits(r.ns[r.stage - 1], n); n++) {
+        for (; r.stage && sprite_fits(r.ns[r.stage - 1], n); n++) {
             int k = r.stage - 1;
             int64_t a = prof::mono_ns();
             if (r.stage == 1) {
@@ -3174,7 +3172,9 @@ void App::qp_slices(int64_t now, bool active, int64_t room, bool head)
         if (n > 0)
             log_info("funeos: qp prebuild slice %d bands %.2f ms, %s\n", n, (prof::mono_ns() - t0) / 1e6,
                      r.stage ? "owed" : "done");
+        return n > 0;
     }
+    return false;
 }
 
 bool App::preload_quiet(int64_t now) const

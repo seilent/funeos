@@ -3553,7 +3553,7 @@ private:
     bool qp_art_moved(int64_t now);
     bool qp_ready(bool active) const { return !qp_miss(active); }
     int64_t prebuild_at() const;
-    void qp_slices(int64_t now, bool active, int64_t room, bool head = false);
+    bool qp_slices(int64_t now, bool active, int64_t room);
     uint64_t qp_run_key(bool active, const QpView& v, uint64_t art) const;
     bool qp_lv_owed() const { return qp_run_.kept && qp_run_.stage != 0; }
 #ifdef FD_GL

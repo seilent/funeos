@@ -23,8 +23,8 @@ pivot albums
 hold 3000
 open #4
 hold 4000
-scroll down 9
-scroll up 9
+scroll down 12
+scroll up 12
 back
 back
 home audiobooks

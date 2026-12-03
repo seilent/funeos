@@ -2905,11 +2905,11 @@ UpdCode ArtService::pkg_sums(const std::string& path, uint8_t* sha, uint8_t* elf
     return code;
 }
 
-UpdCode ArtService::pkg_store()
+UpdCode ArtService::pkg_store(UpdDone& d)
 {
     std::string base = pkg_dir() + "/" + board::kPlayerFile, part = base + ".part";
-    std::string dir = card_root_ + "/funeos-player";
-    std::string dst = dir + "/" + board::kName + "-player-" + pkg_.pl.version + ".fnpl";
+    std::string dir = card_root_ + "/funeos-player", name = std::string(board::kName) + "-player-" + pkg_.pl.version;
+    std::string dst = dir + "/" + name + ".fnpl";
     errno = 0;
     int fd = ::open(part.c_str(), O_WRONLY | O_CLOEXEC);
     bool ok = fd >= 0 && fsync(fd) == 0;
@@ -2922,6 +2922,11 @@ UpdCode ArtService::pkg_store()
         unlink((base + ".inf").c_str());
         unlink((base + ".sig.part").c_str());
         fsync_dir(dir);
+        d.name = "funeos-player/" + name + ".fnpl";
+        d.sha = statement_hash(pkg_.sig);
+        std::string rec = d.name + " " + d.sha + "\n", armed = data_ + "/player.armed";
+        if (minor_.load() && !write_atomic(armed, rec.data(), rec.size(), "", 0600))
+            log_info("funeos: %s not written\n", armed.c_str());
         fsync_dir(pkg_dir());
         stat_card();
     }
@@ -2993,7 +2998,7 @@ void ArtService::upd_job(UpdJob& j)
             d.word = "signature";
             upd_drop(pkg_);
         } else {
-            d.code = pkg_store();
+            d.code = pkg_store(d);
         }
         pkg_.active = false;
     } else {
@@ -3016,6 +3021,7 @@ void ArtService::upd_job(UpdJob& j)
             upd_drop(upd_);
         } else {
             d.code = upd_store(upd_.sig);
+            d.name = board::kUpdateFile;
         }
         upd_.active = false;
     }

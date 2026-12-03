@@ -63,11 +63,42 @@ public:
         (void)m;
         return false;
     }
-    virtual bool fw_hand(const FwImage& m, bool keep, std::string& line)
+    virtual bool fw_hand(const FwImage& m, bool keep, std::string& line, bool quiet = false)
     {
         (void)m;
         (void)keep;
         (void)line;
+        (void)quiet;
+        return false;
+    }
+    virtual bool pl_job(const PlJob& j)
+    {
+        (void)j;
+        return false;
+    }
+    virtual bool pl_running() const { return false; }
+    virtual uint32_t pl_min_seq() const { return 0; }
+    virtual bool pl_refuse(const std::string& line)
+    {
+        (void)line;
+        return false;
+    }
+    virtual bool pl_refused(FwRefused& r) const
+    {
+        (void)r;
+        return false;
+    }
+    virtual bool pl_locked() const { return false; }
+    virtual bool pl_dev() const { return false; }
+    virtual std::string run_note(const std::string& name) const
+    {
+        (void)name;
+        return "";
+    }
+    virtual bool set_run_note(const std::string& name, const std::string& text)
+    {
+        (void)name;
+        (void)text;
         return false;
     }
     virtual std::string fw_build() const { return ""; }
@@ -130,7 +161,22 @@ public:
     bool update_run() override { return s_.update_run(); }
     bool fw_list() override { return s_.fw_list(); }
     bool fw_check(const FwImage& m) override { return s_.fw_check(m); }
-    bool fw_hand(const FwImage& m, bool keep, std::string& line) override { return s_.fw_hand(m, keep, line); }
+    bool fw_hand(const FwImage& m, bool keep, std::string& line, bool quiet) override
+    {
+        return s_.fw_hand(m, keep, line, quiet);
+    }
+    bool pl_job(const PlJob& j) override { return s_.pl_job(j); }
+    bool pl_running() const override { return s_.pl_running(); }
+    uint32_t pl_min_seq() const override { return s_.pl_min_seq(); }
+    bool pl_refuse(const std::string& line) override { return s_.pl_refuse(line); }
+    bool pl_refused(FwRefused& r) const override { return s_.pl_refused(r); }
+    bool pl_locked() const override { return s_.pl_locked(); }
+    bool pl_dev() const override { return s_.pl_dev(); }
+    std::string run_note(const std::string& name) const override { return s_.run_note(name); }
+    bool set_run_note(const std::string& name, const std::string& text) override
+    {
+        return s_.set_run_note(name, text);
+    }
     std::string fw_build() const override { return s_.fw_build(); }
     std::string fw_version() const override { return s_.fw_version(); }
     bool formattable() const override { return s_.formattable(); }

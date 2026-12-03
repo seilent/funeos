@@ -149,6 +149,7 @@ ui/overlay.cpp|c.ground(kScreen, tok::color_black);|1
 ui/overlay.cpp|f.draw(c, ts, title_.c_str(), to64(tok::edge), title_base, kWhite, alpha256(role::dialogTitle.alpha));|1
 ui/overlay.cpp|i == edit_ ? accent(ui_scheme()) : kWhite, alpha256(va));|1
 ui/overlay.cpp|uint32_t ink = i == mark_ ? accent(ui_scheme()) : kWhite;|1
+ui/overlay.cpp|uint32_t nink = kWhite;|1
 ui/overlay.cpp|border(c, sq.grow(2 * b), b, kWhite, alpha256(tok::alpha_full));|1
 ui/overlay.cpp|kWhite, alpha256(sz().listCount.alpha));|1
 ui/overlay.cpp|f.draw(c, es, "exit", ex64, ebase, kWhite, alpha256(focused ? tok::alpha_full : role::jumpExit.alpha));|1

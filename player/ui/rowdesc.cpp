@@ -338,6 +338,11 @@ RowDesc desc(K k, BtRole role)
     }
     case K::Scrobble:
         return words("scrobble", kind::toggle, true, toggle, toggle_words);
+    case K::MinorUpdates: {
+        RowDesc d = words("minorUpdates", kind::toggle, true, toggle, toggle_words);
+        d.flags = {flag::boardOnly};
+        return d;
+    }
     case K::About:
         return fixed("about", kind::info, {flag::readOnly});
     default:
@@ -400,5 +405,9 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
     d.web = d.id && web_row(k);
     return d;
 }
+
+RowDesc update_row() { return fixed("update", kind::action, {flag::readOnly, flag::boardOnly}); }
+
+RowDesc minor_updates_row() { return desc(SettingsPage::Key::MinorUpdates, BtRole::Receiver); }
 
 }

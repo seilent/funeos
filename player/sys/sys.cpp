@@ -1,12 +1,15 @@
 #include "sys.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include "../board/board.h"
+#include "../core/ifaces.h"
 #include "../core/log.h"
 #include "../lib/cards.h"
 #include "../lib/util.h"
@@ -71,6 +74,7 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
         fw_build_.clear();
     fw_version_ = trim(read_small(root + "/etc/funeos/version"));
     data_ = data_dir;
+    run_ = run_dir;
 }
 
 bool Sys::open() { return sock_.open(); }
@@ -112,19 +116,27 @@ void Sys::start(int64_t now)
         }
     }
     if constexpr (board::kPlayerPkg) {
-        std::string res = data_ + "/player.result", line;
-        struct stat st;
-        std::vector<uint8_t> b;
-        if (lstat(res.c_str(), &st) == 0 && S_ISREG(st.st_mode) && read_file(res, b, 4096, O_NOFOLLOW | O_NONBLOCK))
-            line = trim(std::string(b.begin(), b.end()));
+        std::string res = data_ + "/player.result", line = read_mark(res);
         ::unlink(res.c_str());
-        if (!line.empty()) {
+        SysEvent q{SysEvent::PlEnded};
+        if (!line.empty() && fw_quiet_line(line, q.quiet)) {
+            log_info("funeos: quiet result %s\n", line.c_str());
+            push(q);
+        } else if (!line.empty()) {
             UptInfo info;
             std::pair<std::string, std::string> t = fw_pl_result(line);
             info.title = t.first;
             info.other = t.second;
             update_note(UpdateNote::Result, ("result " + line).c_str(), info);
         }
+        std::string mark = run_ + "/funeos.quiet", got = read_mark(mark);
+        if (!got.empty() && fw_quiet_mark(got, q.quiet)) {
+            log_info("funeos: quiet mark %s %s %u\n", q.quiet.word.c_str(), q.quiet.version.c_str(), q.quiet.seq);
+            push(q);
+        } else if (!got.empty()) {
+            log_info("funeos: quiet mark not read: %s\n", got.c_str());
+        }
+        ::unlink(mark.c_str());
     }
     if (board::kGadget == board::Gadget::Configfs && usb_start_set_)
         usb_.preset(usb_start_);
@@ -181,13 +193,17 @@ void Sys::mtp_events(int64_t now)
         return;
     std::vector<std::string> paths;
     bool all = false;
-    if (mtp_.take_batch(now, paths, all))
+    if (mtp_.take_batch(now, paths, all)) {
+        mtp_seen_++;
         r_.mtp_paths(paths, all);
+    }
     if (mtp_.holding() || card_changing())
         return;
     MtpEnd e;
-    while (mtp_.take_end(e))
+    while (mtp_.take_end(e)) {
+        mtp_seen_++;
         r_.mtp_end(e, sd_.state() == SdState::Mounted);
+    }
 }
 
 void Sys::push(const SysEvent& e)
@@ -321,7 +337,87 @@ bool Sys::fw_check(const FwImage& m)
     return fw_.check(upt_root_, m, upt_floor_);
 }
 
-bool Sys::fw_hand(const FwImage& m, bool keep, std::string& line)
+bool Sys::pl_job(PlJob j)
+{
+    if (card_changing() || card_run() || sd_.state() != SdState::Mounted || (j.kind == PlJob::Image && fw_.running()))
+        return false;
+    j.card = upt_root_;
+    j.build = fw_build_;
+    j.need = cards_need(data_);
+    if (j.kind == PlJob::Arm || j.kind == PlJob::Drop)
+        j.record = data_ + "/player.armed";
+    if (j.kind == PlJob::Image)
+        j.seq = upt_floor_;
+    if (j.kind == PlJob::Prune) {
+        j.seq = sig::running_seq();
+        FwRefused r;
+        if (pl_refused(r) && r.seq < j.seq)
+            pl_refuse("");
+    }
+    return pl_.start(j);
+}
+
+bool Sys::exists(const std::string& p)
+{
+    struct stat st;
+    return lstat(p.c_str(), &st) == 0;
+}
+
+bool Sys::pl_dark() const
+{
+    if constexpr (!board::kPlayerPkg)
+        return false;
+    std::string q = std::string(kHandoffQuiet) + " ";
+    return read_mark(data_ + "/player.result").compare(0, q.size(), q) == 0 || exists(run_ + "/funeos.quiet");
+}
+
+bool Sys::pl_refused(FwRefused& r) const
+{
+    std::string line = read_mark(data_ + "/player.refused");
+    if (line.empty())
+        return false;
+    if (!fw_refused(line, r)) {
+        if (line != refused_bad_)
+            log_info("funeos: player.refused not read: %s\n", line.c_str());
+        refused_bad_ = line;
+        return false;
+    }
+    return r.build == fw_build_;
+}
+
+std::string Sys::run_note(const std::string& name) const { return read_mark(run_ + "/" + name); }
+
+bool Sys::set_run_note(const std::string& name, const std::string& text)
+{
+    std::string p = run_ + "/" + name;
+    if (text.empty())
+        return ::unlink(p.c_str()) == 0 || errno == ENOENT;
+    std::string t = text + "\n";
+    return write_atomic(p, t.data(), t.size(), p + ".tmp", 0600);
+}
+
+uint32_t Sys::pl_min_seq() const
+{
+    std::vector<sig::FloorLine> lines;
+    uint64_t top = sig::running_seq();
+    if (sig::floor_load(data_ + "/player.floor", lines, nullptr) > 0)
+        top = std::max<uint64_t>(top, sig::floor_seq(lines, fw_build_));
+    FwRefused r;
+    if (pl_refused(r))
+        top = std::max<uint64_t>(top, r.seq);
+    return (uint32_t)std::min<uint64_t>(top + 1, 0xffffffffull);
+}
+
+bool Sys::pl_refuse(const std::string& line)
+{
+    std::string p = data_ + "/player.refused";
+    if (line.empty())
+        return ::unlink(p.c_str()) == 0 || errno == ENOENT;
+    std::string t = line + "\n";
+    return write_atomic(p, t.data(), t.size(), p + ".tmp", 0600);
+}
+
+bool Sys::fw_hand(const FwImage& m, bool keep, std::string& line, bool quiet)
 {
     UptStamp now;
     if (sd_.state() == SdState::Exported || card_changing() || card_run() || poweroff_)
@@ -335,7 +431,7 @@ bool Sys::fw_hand(const FwImage& m, bool keep, std::string& line)
         update_note(UpdateNote::Battery, "battery low at confirm");
         return false;
     }
-    line = m.package ? fw_pl_handoff(m, cards_need(data_)) : keep ? fw_keep_handoff(m) : fw_handoff(m);
+    line = m.package ? fw_pl_handoff(m, cards_need(data_), quiet) : keep ? fw_keep_handoff(m) : fw_handoff(m);
     return true;
 }
 
@@ -348,16 +444,20 @@ void Sys::poll_update()
     if (fw_.take(fl, fi, fr, was)) {
         if (fr == UptCheck::Cancelled && !was) {
             log_info("funeos: firmware list cancelled\n");
-        } else {
-            SysEvent e{was ? SysEvent::FwChecked : SysEvent::FwReady};
-            e.fw = fl;
-            e.img = fi;
-            e.ok = !was || fr == UptCheck::Ok;
-            if (fr == UptCheck::Cancelled)
-                e.upt.why = "cancelled";
-            push(e);
+            fl = FwList{};
+            fl.busy = true;
         }
+        SysEvent e{was ? SysEvent::FwChecked : SysEvent::FwReady};
+        e.fw = fl;
+        e.img = fi;
+        e.ok = !was || fr == UptCheck::Ok;
+        if (fr == UptCheck::Cancelled)
+            e.upt.why = "cancelled";
+        push(e);
     }
+    SysEvent pe{SysEvent::PlFinished};
+    if (pl_.take(pe.pl))
+        push(pe);
     UptCheck r;
     UptStamp stamp;
     UptInfo info;

@@ -28,6 +28,8 @@ struct LiveRow {
 };
 
 RowDesc row_desc(SettingsPage::Key k, BtRole role);
+RowDesc update_row();
+RowDesc minor_updates_row();
 std::vector<int> row_steps(SettingsPage::Key k);
 
 }

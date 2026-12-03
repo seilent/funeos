@@ -1030,6 +1030,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::SwapKeys:
     case Key::FourthKey:
     case Key::UsbDebug:
+    case Key::MinorUpdates:
         return RowKind::Draft;
     case Key::Balance:
         return RowKind::Step;
@@ -1113,6 +1114,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::FourthKey:
     case Key::BootLogo:
     case Key::Background:
+    case Key::MinorUpdates:
         n = 2;
         break;
     case Key::NavButton:
@@ -1205,6 +1207,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.usb_mode;
     case Key::UsbDebug:
         return info_.usb_debug_held || p.usb_debug;
+    case Key::MinorUpdates:
+        return p.minor_updates;
     case Key::BtCodec:
         return (int)(info_.bt_role == BtRole::Receiver ? p.bt_codec : p.bt_codec_headphones);
     case Key::Gain:
@@ -1429,6 +1433,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::UsbDebug:
         p.usb_debug = v != 0;
+        break;
+    case Key::MinorUpdates:
+        p.minor_updates = v != 0;
         break;
     case Key::WhenIdle:
         p.when_idle = v ? WhenIdle::Sleep : WhenIdle::PowerOff;
@@ -1677,6 +1684,8 @@ std::vector<SettingsPage::Item> SettingsPage::about_items(const SettingsInfo& in
         out.push_back({Key::Adb, "adb", "off", true});
     if (info.unit_low)
         out.push_back({Key::UnitStorage, "unit storage", "low", true});
+    if (info.news)
+        out.push_back({Key::WhatsNew, "what's new", ""});
     if (info.sys)
         out.push_back({Key::Update, info.updating ? "checking" : "update firmware", ""});
     if (info.package)

@@ -61,6 +61,42 @@ private:
     UptCheck checked_ = UptCheck::Missing;
 };
 
+struct PlJob {
+    enum Kind : uint8_t { Ready, Image, Quiet, Arm, Prune, Drop } kind = Ready;
+    std::string card, name, sha, record, build;
+    uint64_t need = 0;
+    uint32_t seq = 0;
+    bool copy = false;
+};
+
+struct PlDone {
+    PlJob::Kind kind = PlJob::Ready;
+    PlJob job;
+    FwImage img;
+    FwList list;
+    std::string sha;
+    int removed = 0;
+    bool ok = false, matched = false, cancelled = false;
+};
+
+PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel = nullptr);
+
+class PlWorker {
+public:
+    ~PlWorker();
+    bool start(const PlJob& j);
+    void cancel() { cancel_ = true; }
+    void stop();
+    bool running() const { return th_.joinable(); }
+    bool take(PlDone& d);
+
+private:
+    std::thread th_;
+    std::atomic<bool> done_{false}, cancel_{false};
+    PlJob job_;
+    PlDone done_job_;
+};
+
 class UptChecker {
 public:
     ~UptChecker();

@@ -49,7 +49,8 @@ int usage()
                     "--image P\n"
                     "       funeos-rescue --rescue firmware --known-good B\n"
                     "       funeos-rescue --rescue keepk --version V --seq S --size N --mtime T --build B --image P\n"
-                    "       funeos-rescue --rescue player --version V --seq S --size N --mtime T --need N --image P\n"
+                    "       funeos-rescue --rescue player --version V --seq S --size N --mtime T --need N --image P "
+                    "[--quiet]\n"
 #ifndef FD_ALSA
                     "       funeos-rescue --shot PATH PAGE\n"
 #endif
@@ -110,7 +111,10 @@ int loop(Fonts& fonts, const RescueEnv& re, const RescueArgs& a)
     Backlight bl;
     bl.open(re.root + board::kBacklight + "/brightness");
     bl.percent(tok::settings_brightnessDefault >> 16);
-    bl.on();
+    if (a.quiet)
+        bl.off();
+    else
+        bl.on();
     Rescue r(fonts, re, a, mono);
     r.open(now);
     printf("funeos-rescue: %s, entry %s%s\n", FUNEOS_VERSION, a.entry.c_str(), a.ums ? ", usb storage" : "");
@@ -155,7 +159,7 @@ int loop(Fonts& fonts, const RescueEnv& re, const RescueArgs& a)
         for (const Event& e : evs)
             r.event(e, now);
         r.tick(now);
-        if (r.dark() != dimmed) {
+        if (!a.quiet && r.dark() != dimmed) {
             dimmed = r.dark();
             if (dimmed) {
                 bl.off();
@@ -315,7 +319,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     if (head == "top")
         a.entry = tail.empty() || tail == "nostart" ? "key" : tail;
     if (a.entry == "package")
-        a.why = "player package damaged: statement";
+        a.why = "player update damaged: statement";
     v.player = a.entry == "package" || slot || (ask && strcmp(ask->id, "builtin") == 0) ||
                (head == "toast" && tail == "builtinfail");
     bool known = ask || tail == "keepold" || tail == "nocard" || tail == "cardunknown" || tail == "nodata" ||
@@ -520,6 +524,8 @@ int main(int argc, char** argv)
             a.ums = true;
         else if (s == "--why" && !held && i + 1 < argc)
             a.why = argv[++i];
+        else if (s == "--quiet" && mode == "--rescue" && !a.quiet)
+            a.quiet = true;
         else if (mode == "--rescue" && a.entry.empty() && s.compare(0, 2, "--") != 0)
             a.entry = s;
         else if (std::string* f = mode == "--rescue" && i + 1 < argc ? hand_field(a, s) : nullptr; f && f->empty())
@@ -544,7 +550,7 @@ int main(int argc, char** argv)
     if (mode == "--shot" && argc == 4)
         return open_fonts(fonts) ? shot(fonts, argv[2], argv[3]) : 1;
 #endif
-    if (mode != "--rescue" || a.entry.empty())
+    if (mode != "--rescue" || a.entry.empty() || (a.quiet && a.entry != "player"))
         return usage();
     if (!open_fonts(fonts))
         return 1;

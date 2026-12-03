@@ -186,6 +186,49 @@ std::string env(const char* k, const char* def)
     return v && *v ? v : def;
 }
 
+std::string changes_read(const std::string& path)
+{
+    struct stat st;
+    std::vector<uint8_t> b;
+    if (lstat(path.c_str(), &st) != 0)
+        return "";
+    std::string t, why = "not a file";
+    if (S_ISREG(st.st_mode) && read_file(path, b, sig::kPlNotesMax, O_NOFOLLOW | O_NONBLOCK)) {
+        t.assign(b.begin(), b.end());
+        why = sig::changes_problem(t.data(), t.size(), "");
+    } else if (S_ISREG(st.st_mode)) {
+        why = "not read";
+    }
+    if (why.empty())
+        return t;
+    fprintf(stderr, "funeos: %s not listed in what's new, %s\n", path.c_str(), why.c_str());
+    return "";
+}
+
+std::vector<FwChange> shot_news(const std::string& m)
+{
+    if (m.empty())
+        return {};
+    if (m == "wide")
+        return {{"v0.5.0", {std::string(sig::kChangeText, 'W')}}};
+    std::vector<FwChange> out = {{"v0.5.0",
+                                  {"Player updates without a full flash", "MINOR UPDATES installs them quietly",
+                                   "WHAT'S NEW in Settings > system > ABOUT"}}};
+    if (m == "16") {
+        out.clear();
+        for (int v = 17; v >= 2; v--)
+            out.push_back({"v0.5." + std::to_string(v),
+                           {"Library loads faster on big cards", "Clock fix", "Scrobbling fixes"}});
+    }
+    return out;
+}
+
+std::vector<FwChange> news_read(const std::string& root, const std::string& data)
+{
+    std::string notes = data.empty() ? "" : changes_read(data + "/player/notes");
+    return fw_news(notes, changes_read(root + "/etc/funeos/changes"), sig::kChangeVersions);
+}
+
 bool is_dir(const std::string& p)
 {
     struct stat st;
@@ -5909,6 +5952,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             }
         } else if (how == "folders" || how == "about" || how == "clock") {
             std::string m = f.size() > 3 ? f[3] : "";
+            if (how == "about" && (m == "news" || m == "sysnews"))
+                app.set_news(shot_news("1"));
+            if (how == "about" && m == "sysnews")
+                app.set_sys(&shot_sys);
             if (how == "about" && (m == "full" || m == "checking" || m == "long" || m == "gpuoff" || m == "adboff" ||
                                    m == "package")) {
                 if (m == "long")
@@ -5919,6 +5966,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                     shot_sys.fw_ver = "v0.5.0";
                     if (f.size() > 4 && f[4] == "low")
                         acts.push_back({100, [&app](int t) { app.set_unit_low(true, t); }});
+                    if (f.size() > 4 && f[4] == "news")
+                        app.set_news(shot_news("1"));
                 }
 #ifdef FD_GL
                 app.shot_gpu_off(m == "gpuoff");
@@ -6050,10 +6099,18 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                 }});
             }
             at += 300;
+        } else if (how == "news") {
+            app.set_news(shot_news(f.size() > 3 ? f[3] : "1"));
+            open(at, K::About);
+            key(at + 600, Ev::KnobSelect);
+            at += 600;
+            if (f.size() > 4 && f[4] == "end")
+                at = knob(at + 600, 64);
         } else if (how == "package" || how == "builtin") {
             std::string m = f.size() > 3 ? f[3] : "";
+            shot_sys.out = m == "nocard";
             app.set_sys(&shot_sys);
-            app.set_about("v0.5.1.2", "/data/funeos/player/funeos", dirs.root);
+            app.set_about(m == "longrun" ? "v0.5.10.12" : "v0.5.1.2", "/data/funeos/player/funeos", dirs.root);
             app.set_package(true);
             shot_sys.fw_ver = "v0.5.0";
             shot_sys.fw_checks = m == "checking";
@@ -6071,6 +6128,12 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                        row("older v0.5.1.1 5001001 v0.5.0", "v0.5.1.1")};
             if (m == "long")
                 pk.push_back(row("pin v0.5.10.12 5010012 v0.5.0.1", "v0.5.10.12"));
+            if (m == "longrun") {
+                FwImage r = row("ok v0.5.10.12 5010012 v0.5.0", "v0.5.10.12");
+                pk.push_back(r);
+                r.name = r.path = std::string(board::kName) + "-player-v0.5.10.12.fnpl";
+                pk.push_back(r);
+            }
             FwList fl;
             fw_packages(fl, pk);
             bool notread = m == "notread" || m == "notreadtimed" || m == "notreadpkg" || m == "notreadboth" ||
@@ -6087,17 +6150,89 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 if (m == "empty") {
                     FwImage k;
                     k.known = true;
-                    k.title = "fune v0.4.5";
+                    k.version = "v0.4.5";
                     k.name = std::string(board::kName) + ".upt.v0.4.5-0123abcd.bak";
                     k.path = k.name;
+                    k.title = fw_shown(k.version, k.build, k.name);
                     fl.rows = {k};
                 }
+            }
+            if (m == "busy" || m == "nocard") {
+                fl = FwList{};
+                fl.busy = m == "busy";
             }
             if (how == "builtin") {
                 open(at, K::About);
                 key(at + 300, Ev::KnobCw);
                 key(at + 420, Ev::KnobSelect);
                 at += 1400;
+            } else if (m == "prompt" || m == "prompt16" || m == "promptwide" || m == "image" || m == "imagenone") {
+                std::string v = f.size() > 4 ? f[4] : "";
+                acts.push_back({at, [&app, m, v](int t) {
+                                    SysEvent e{SysEvent::PlFinished};
+                                    e.pl.ok = true;
+                                    FwImage& r = e.pl.img;
+                                    bool image = m == "image" || m == "imagenone";
+                                    e.pl.kind = image ? PlJob::Image : PlJob::Ready;
+                                    r.package = !image;
+                                    r.version = image ? "v0.6.0" : m == "prompt16" ? "v0.5.17" : "v0.5.1.3";
+                                    r.seq = image ? 6000000 : m == "prompt16" ? 5017000 : 5001003;
+                                    r.cls = FwClass::Signed;
+                                    r.id = r.root = r.cardfw = image;
+                                    r.rescue = image && v != "norescue";
+                                    r.older = image && v == "older";
+                                    r.name = image ? std::string(board::kUpdateFile)
+                                                   : std::string("funeos-player/") + board::kName + "-player-" +
+                                                         r.version + ".fnpl";
+                                    r.title = image ? fw_shown(r.version, r.build, r.name) : "fune " + r.version;
+                                    if (image) {
+                                        FwImage k;
+                                        k.known = true;
+                                        k.version = "v0.4.5";
+                                        k.name = std::string(board::kName) + ".upt.v0.4.5-0123abcd.bak";
+                                        k.title = fw_shown(k.version, k.build, k.name);
+                                        e.pl.list.record = true;
+                                        e.pl.list.rows = {k};
+                                    }
+                                    std::string n = m == "prompt16"     ? "16"
+                                                    : m == "promptwide" ? "wide"
+                                                    : m == "imagenone"  ? ""
+                                                                        : "1";
+                                    for (const FwChange& c : shot_news(n))
+                                        for (const std::string& l : c.lines)
+                                            r.changes += (m == "prompt16" ? c.version : r.version) + " " + l + "\n";
+                                    app.sys_event(e, t);
+                                }});
+                at += 300;
+                if (v == "scrolled" || v == "back") {
+                    key(at + 1000, Ev::KnobCw);
+                    key(at + 1120, Ev::KnobCw);
+                    key(at + 1240, Ev::KnobCw);
+                    at += 1240;
+                }
+                if (v == "turn") {
+                    key(at + 1000, Ev::KnobCw);
+                    at += 1000;
+                }
+                if (v == "back") {
+                    key(at + 120, Ev::KnobCcw);
+                    key(at + 240, Ev::KnobCcw);
+                    at += 240;
+                }
+            } else if (m == "quiet") {
+                acts.push_back({at, [&app](int t) {
+                                    SysEvent e{SysEvent::PlEnded};
+                                    e.quiet = FwQuiet{"ok", "v0.5.1.3", 0, false};
+                                    app.sys_event(e, t);
+                                    SysEvent a{SysEvent::PlFinished};
+                                    a.pl.kind = PlJob::Arm;
+                                    a.pl.matched = true;
+                                    a.pl.img.version = "v0.5.1.3";
+                                    a.pl.img.seq = 5001003;
+                                    app.sys_event(a, t);
+                                }});
+                key(at + 300, Ev::KnobCw);
+                at += 300;
             } else if (m == "confirm") {
                 acts.push_back({at, [&app, r = fl.rows[1]](int t) {
                                     SysEvent e{SysEvent::FwChecked};
@@ -6118,23 +6253,38 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                     app.sys_event(e, t);
                                 }});
             } else {
+                open(at, K::About);
+                at += 600;
                 acts.push_back({at, [&app, fl](int t) {
                                     SysEvent e{SysEvent::FwReady};
                                     e.fw = fl;
                                     app.sys_event(e, t);
                                 }});
-                at += 300;
+                at += 600;
                 if (m == "pin") {
-                    key(at + 1000, Ev::KnobSelect);
-                    at += 1000;
-                } else if (m == "checking") {
                     key(at + 1000, Ev::KnobCw);
                     key(at + 1120, Ev::KnobSelect);
                     at += 1120;
+                } else if (m == "checking") {
+                    key(at + 1000, Ev::KnobCw);
+                    key(at + 1120, Ev::KnobCw);
+                    key(at + 1240, Ev::KnobSelect);
+                    at += 1240;
                 } else if (m == "long" && f.size() > 4 && f[4] == "focus") {
                     key(at + 1000, Ev::KnobCw);
+                    key(at + 1120, Ev::KnobCw);
+                    at += 1120;
+                } else if (m == "rows") {
+                    key(at + 1000, Ev::KnobCw);
                     at += 1000;
+                } else if (m == "minor") {
+                    key(at + 1000, Ev::KnobSelect);
+                    at += 1300;
                 }
+                if (f.size() > 4 && f[4] == "bottom")
+                    at = knob(at + 600, 12);
+                if (f.size() > 4 && f[4] == "root")
+                    at = knob(at + 600, 3);
             }
         } else if (how == "format") {
             app.set_sys(&shot_sys);
@@ -10975,7 +11125,7 @@ size_t frame_dump(Presenter& p, App& app, const std::string& fb, const std::stri
 
 }
 
-static_assert(kLauncherIface == 1);
+static_assert(kLauncherIface == 2);
 
 int main(int argc, char** argv)
 {
@@ -11671,8 +11821,11 @@ int main(int argc, char** argv)
         remote_sw.open(env("FUNEOS_REMOTE_SW", board::kRemoteSw));
     light.percent(prefs.get().brightness);
     std::string battery = env("FUNEOS_BATTERY", (std::string(board::kBatterySupply) + "/capacity").c_str());
+    bool dark = sys && sys->pl_dark();
+    uint32_t mtp_seen = 0;
     p.sleep(false);
-    light.on();
+    if (!dark)
+        light.on();
     bool lit = true;
     int64_t light_at = -1, log_at = 0;
     if (sys) {
@@ -11761,6 +11914,9 @@ int main(int argc, char** argv)
         app.set_net_hold([n = net.get()](bool on) { n->hold(kNetHoldPage, on); });
 #endif
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
+    app.set_news(news_read(env("FUNEOS_SYS_ROOT", ""), exe_path() == dirs.data + "/player/funeos" ? dirs.data : ""));
+    if (dark)
+        app.start_dark(start_ms);
     app.set_dev_keyboard(access((dev_dir + "/kbd").c_str(), F_OK) == 0);
     app.set_snap_check(access((dev_dir + "/snapcheck").c_str(), F_OK) == 0);
     app.set_step_flag(access((dev_dir + "/stepclock").c_str(), F_OK) == 0);
@@ -13057,6 +13213,11 @@ int main(int argc, char** argv)
             }
         }
         app.set_idle_hold(uac.live() || (sys && sys->external_power()));
+        app.set_quiet_hold(uac.live());
+        if (sys && sys->mtp_seen() != mtp_seen) {
+            mtp_seen = sys->mtp_seen();
+            app.quiet_input(nms);
+        }
         if (host_power && host_power->poll(nms))
             app.set_powered(host_power->powered());
         if (bt)

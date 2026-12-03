@@ -50,6 +50,7 @@ int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits);
 constexpr int64_t kSettled = 1 << 30;
 constexpr int64_t kSleepFadeMs = 500;
 constexpr int64_t kIdleWarnMs = 60000;
+constexpr int64_t kQuietIdleMs = 180000;
 constexpr int64_t kSvcGuardMs = 1000;
 constexpr int64_t kSvcAskMs = 60000;
 constexpr int kVolUpPivot = -1;
@@ -8568,10 +8569,334 @@ int64_t App::saver_line_due() const
     return lrc_due(lyrics_.lines, pos_seen_, pos_seen_at_, now_);
 }
 
-void App::link_update_ready(int64_t now, bool package)
+void App::link_update_ready(int64_t now, bool package, const std::string& name, const std::string& sha)
 {
     now = step_time(now);
-    toast_.show(now, package ? "player ready" : "firmware ready", "settings > system > about");
+    PlJob j;
+    j.name = name;
+    if (!package) {
+        if constexpr (board::kUpdateKind != board::UpdateKind::V1Ota || !board::kRescue) {
+            toast_.show(now, "firmware ready", "settings > system > about");
+            return;
+        }
+        j.kind = PlJob::Image;
+        pl_jobs_.push_back(j);
+        return;
+    }
+    if (prefs().minor_updates) {
+        arm_ = PlArm{};
+        arm_.name = name;
+        arm_.sha = sha;
+        arm_.on = true;
+        return;
+    }
+    j.kind = PlJob::Ready;
+    pl_jobs_.push_back(j);
+}
+
+void App::start_dark(int64_t now)
+{
+    off_ = true;
+    off_at_ = sleep_from_ = now;
+    black_pending_ = true;
+    if (player_)
+        player_->set_screen_off(true);
+    log_info("funeos: screen off at start after a quiet install\n");
+}
+
+void App::pl_toast(const std::string& title, const std::string& sub, int64_t now)
+{
+    pl_toasts_.push_back({title, sub});
+    pl_toast_at_ = now;
+}
+
+bool App::quiet_waits() const
+{
+    const std::string& w = arm_.wait;
+    return sys_ && ((w == "battery" && sys_->battery() <= arm_.battery && !sys_->powered() && !sys_->charging()) ||
+                    (w == "busy" && sys_->pl_locked()) || (w == "card" && sys_->mounts() == arm_.mounts) ||
+                    (w == "dev" && sys_->pl_dev()));
+}
+
+bool App::quiet_idle(int64_t now) const
+{
+    return sys_ && now - std::max(quiet_from_, last_input_) >= kQuietIdleMs && sys_->battery_ok() && !quiet_waits();
+}
+
+void App::pl_drop(const std::string& name, bool copy)
+{
+    PlJob j;
+    j.kind = PlJob::Drop;
+    j.name = name;
+    j.copy = copy && !name.empty();
+    pl_jobs_.push_back(j);
+}
+
+void App::minor_changed(bool on)
+{
+    if (upd_art_)
+        upd_art_->set_minor(on);
+    if (on)
+        return;
+    arm_ = PlArm{};
+    pl_drop("", false);
+}
+
+void App::pl_end(FwQuiet q, const std::string& name, const std::string& pin, int64_t now)
+{
+    const std::string& w = q.word;
+    std::string t = "fune " + q.version;
+    bool own = !name.empty();
+    log_info("funeos: quiet end %s %s %u\n", w.empty() ? "with no result" : w.c_str(), q.version.c_str(), q.seq);
+    if (w == "ok") {
+        pl_toast(t + " installed", "about > what's new", now);
+        pl_ok_ = pl_start_ = true;
+        if (sys_)
+            sys_->set_run_note("funeos.prune", "due");
+        if (own)
+            arm_ = PlArm{};
+        return;
+    }
+    if (w == "dev") {
+        if (own)
+            arm_.wait = w;
+        return;
+    }
+    if (w == "battery" || w == "busy" || w == "card" || w.empty()) {
+        std::string key = q.version + " " + std::to_string(q.seq);
+        if (sys_ && sys_->run_note("funeos.transient") != key) {
+            sys_->set_run_note("funeos.transient", key);
+            if (own) {
+                arm_.wait = w;
+                arm_.battery = sys_->battery();
+                arm_.mounts = sys_->mounts();
+            }
+            return;
+        }
+        if (w == "battery")
+            pl_toast("battery under " + std::to_string(update_battery_min()) + "%", "charge or plug in first", now);
+        else
+            pl_toast(t + " not installed",
+                     w == "busy" ? "another install was running" : fw_pl_why(w.empty() ? "rescue" : w, ""), now);
+        if (own) {
+            arm_ = PlArm{};
+            pl_drop(name, false);
+        }
+        return;
+    }
+    bool refusal = fw_refusal(w);
+    bool shown = refusal || w == "signature" || w == "size" || w == "firmware" || w == "unsigned" || w == "cut";
+    if (refusal && q.seq && sys_)
+        sys_->pl_refuse(sys_->fw_build() + " " + std::to_string(q.seq) + " " + w);
+    if (shown)
+        pl_toast(t + (w == "cut" ? " install cut off" : " not installed"),
+                 w == "cut" ? "" : fw_pl_why(w, pin.empty() ? "not for this firmware" : "for fune " + pin), now);
+    if (own) {
+        arm_ = PlArm{};
+        pl_drop(name, shown && w != "space" && w != "rescue");
+    }
+}
+
+void App::pl_done(const PlDone& d, int64_t now)
+{
+    const FwImage& m = d.img;
+    if (d.cancelled) {
+        log_info("funeos: player job %d cancelled\n", (int)d.kind);
+        if (d.kind != PlJob::Quiet)
+            pl_jobs_.insert(pl_jobs_.begin(), d.job);
+        return;
+    }
+    switch (d.kind) {
+    case PlJob::Ready:
+        if (d.ok) {
+            pl_prompt_ = m;
+            pl_prompt_due_ = true;
+        } else {
+            std::string t = m.version.empty() ? std::string("player update") : "fune " + m.version;
+            toast_.show(now, t + " not installed", fw_pl_why(m.word, "for fune " + m.pin_version));
+        }
+        break;
+    case PlJob::Image:
+        if (!d.ok) {
+            toast_.show(now, "update failed", std::string(board::kUpdateFile) + " did not check");
+        } else if (m.lines_bad || fw_name(m.version, "", "") != m.version) {
+            toast_.show(now, m.title + " not installed", "file damaged");
+        } else if (d.list.k_bad) {
+            toast_.show(now, "the known good copy is damaged", "");
+        } else if (d.list.update && d.list.record) {
+            toast_.show(now, "update.upt blocks flashing",
+                        d.list.update_ours ? "move it aside in recovery firmware" : "remove it on a computer");
+        } else {
+            pl_prompt_ = m;
+            pl_list_ = d.list;
+            pl_prompt_due_ = true;
+        }
+        break;
+    case PlJob::Quiet: {
+        if (!arm_.on || arm_.name != m.name)
+            break;
+        if (!d.ok) {
+            pl_end({m.word.empty() ? "file" : m.word, m.version, m.seq, false}, m.name, m.pin_version, now);
+            break;
+        }
+        arm_.version = m.version;
+        arm_.seq = m.seq;
+        std::string line;
+        if (!quiet_idle(now))
+            break;
+        if (sys_->usb_mtp_up() || sys_->exported() || sys_->card_changing() || sys_->card_run() ||
+            sys_->poweroff_wanted() || storage_ || over_ != Over::None || kbd_.active()) {
+            quiet_from_ = now;
+            break;
+        }
+        if (!sys_->fw_hand(m, false, line, true)) {
+            pl_end({sys_->battery_ok() ? "changed" : "battery", m.version, m.seq, false}, m.name, m.pin_version, now);
+            break;
+        }
+        log_info("funeos: quiet handoff %s\n", line.c_str());
+        sys_->set_run_note("funeos.handed", m.version + " " + std::to_string(m.seq));
+        kbd_.close();
+        rescue_line_ = line;
+        rescue_ = true;
+        break;
+    }
+    case PlJob::Arm: {
+        std::vector<FwQuiet> ends;
+        ends.swap(pl_ends_);
+        arm_ = PlArm{};
+        if (d.ok && prefs().minor_updates) {
+            arm_.name = m.name;
+            arm_.sha = d.sha;
+            arm_.version = m.version;
+            arm_.seq = m.seq;
+            arm_.on = true;
+        }
+        std::string handed = sys_ ? sys_->run_note("funeos.handed") : "";
+        bool ended = false;
+        if (sys_)
+            sys_->set_run_note("funeos.handed", "");
+        for (FwQuiet q : ends) {
+            bool own = d.matched && q.version == m.version;
+            if (q.mark && (!own || q.seq != m.seq))
+                continue;
+            ended = ended || own;
+            if (own && !q.seq)
+                q.seq = m.seq;
+            pl_end(q, own ? m.name : "", own ? m.pin_version : "", now);
+        }
+        if (!ended && d.ok && handed == m.version + " " + std::to_string(m.seq))
+            pl_end({"", m.version, m.seq, false}, m.name, m.pin_version, now);
+        if (!d.ok && m.word != "bound")
+            pl_drop(m.name, false);
+        break;
+    }
+    case PlJob::Prune:
+        if (sys_)
+            sys_->set_run_note("funeos.prune", "");
+        log_info("funeos: player store pass, %d copies removed\n", d.removed);
+        break;
+    case PlJob::Drop:
+        break;
+    }
+}
+
+void App::pl_tick(int64_t now)
+{
+    if constexpr (!board::kPlayerPkg)
+        return;
+    if (!sys_)
+        return;
+    if (!pl_toasts_.empty() && !off_ && last_input_ > pl_toast_at_ && !toast_.visible(now)) {
+        toast_.show(now, pl_toasts_.front().first, pl_toasts_.front().second);
+        pl_toasts_.erase(pl_toasts_.begin());
+    }
+    if (pl_prompt_due_ && !off_ && over_ == Over::None && page_settled() && !kbd_.active() && !rescue_) {
+        pl_prompt_due_ = false;
+        if (!pl_prompt_.package)
+            fw_list_ = pl_list_;
+        fw_pick_ = pl_prompt_;
+        fw_keep_ = false;
+        fw_ask(fw_pick_, false, now);
+    }
+    if (!card_mounted() || sys_->pl_running() || !upd_art_)
+        return;
+    if (pl_start_) {
+        pl_start_ = false;
+        if (prefs().minor_updates || !pl_ends_.empty() || pl_ok_) {
+            PlJob a;
+            a.kind = PlJob::Arm;
+            a.seq = sys_->pl_min_seq();
+            pl_jobs_.push_back(a);
+        }
+        if (!sys_->run_note("funeos.prune").empty()) {
+            PlJob p;
+            p.kind = PlJob::Prune;
+            pl_jobs_.push_back(p);
+        }
+        pl_ok_ = false;
+    }
+    if (!pl_jobs_.empty()) {
+        if (sys_->pl_job(pl_jobs_.front()))
+            pl_jobs_.erase(pl_jobs_.begin());
+        return;
+    }
+    if (!arm_.wait.empty() && !quiet_waits())
+        arm_.wait.clear();
+    if (arm_.on && prefs().minor_updates && quiet_idle(now)) {
+        PlJob q;
+        q.kind = PlJob::Quiet;
+        q.name = arm_.name;
+        q.sha = arm_.sha;
+        pl_jobs_.push_back(q);
+    }
+}
+
+namespace {
+
+void note_rows(const std::vector<FwChange>& cs, std::vector<std::string>& lines, std::vector<bool>& gaps,
+               const std::string& shown = "")
+{
+    for (const FwChange& c : cs) {
+        if (!lines.empty() || c.version != shown) {
+            gaps.push_back(!lines.empty());
+            lines.push_back("fune " + c.version);
+        }
+        for (const std::string& l : c.lines) {
+            lines.push_back(l);
+            gaps.push_back(false);
+        }
+    }
+}
+
+}
+
+void App::fw_notes(const FwImage& m)
+{
+    std::vector<std::string> lines;
+    std::vector<bool> gaps;
+    if (m.package || (m.cls == FwClass::Signed && !m.damaged))
+        note_rows(fw_changes_since(m.changes, version_), lines, gaps, m.version);
+    if (!lines.empty())
+        menu_.notes(std::move(lines), std::move(gaps));
+}
+
+void App::open_news(int64_t now)
+{
+    std::vector<std::string> lines;
+    std::vector<bool> gaps;
+    note_rows(news_, lines, gaps);
+    sheet_ = SheetTarget{};
+    sheet_.info = true;
+    sheet_.title = "what's new";
+    sheet_verbs_ = lines;
+    sheet_path_row_ = -1;
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, true, -1, false);
+    menu_.mixed_rows(std::vector<bool>(lines.size(), true));
+    menu_.gap_rows(std::move(gaps));
+    over_closing_ = false;
+    over_moving_ = over_dirty_ = true;
+    over_start_ = now;
+    motion_begin(now);
 }
 
 void App::link_lyrics_changed(uint64_t id)
@@ -10039,10 +10364,8 @@ void App::sys_event(const SysEvent& e, int64_t now)
                         fw_list_.update_ours ? "move it aside in recovery firmware" : "remove it on a computer");
             auto image = [](const FwImage& m) { return !m.package; };
             fw_list_.rows.erase(std::remove_if(fw_list_.rows.begin(), fw_list_.rows.end(), image), fw_list_.rows.end());
-            fw_pending_ = !fw_list_.rows.empty();
-        } else {
-            fw_pending_ = true;
         }
+        fw_pending_ = true;
         break;
     case SysEvent::FwChecked:
         fw_checking_.clear();
@@ -10052,7 +10375,7 @@ void App::sys_event(const SysEvent& e, int64_t now)
                                                  : fw_pl_why(e.img.word, "for fune " + e.img.pin_version));
             break;
         }
-        if (!e.ok || (fw_keep_ && (e.img.damaged || e.img.cls != FwClass::Signed))) {
+        if (!e.ok || e.img.lines_bad || (fw_keep_ && (e.img.damaged || e.img.cls != FwClass::Signed))) {
             toast_.show(now, e.img.title + (fw_keep_ ? " not kept" : " not installed"),
                         e.upt.why == "cancelled" ? "the card was busy, pick it again" : "file damaged");
             break;
@@ -10060,9 +10383,20 @@ void App::sys_event(const SysEvent& e, int64_t now)
         fw_pick_ = e.img;
         fw_asking_ = true;
         break;
+    case SysEvent::PlFinished:
+        pl_done(e.pl, now);
+        break;
+    case SysEvent::PlEnded:
+        pl_ends_.push_back(e.quiet);
+        pl_start_ = true;
+        break;
     case SysEvent::UpdateFailed: {
         upd_hold_ = false;
         fw_norec_ = false;
+        if (board::kPlayerPkg && e.update == UpdateNote::Result && e.upt.other == "player updated" && sys_) {
+            pl_ok_ = pl_start_ = true;
+            sys_->set_run_note("funeos.prune", "due");
+        }
         if ((board::kUpdateKind == board::UpdateKind::A105Ab || board::kPlayerPkg) && e.update == UpdateNote::Result)
             toast_.show(now, e.upt.title.empty() ? "update failed" : e.upt.title, e.upt.other);
         else if (e.update == UpdateNote::Other)
@@ -13127,6 +13461,8 @@ void App::draw_lock(int64_t now, Presenter& p)
 void App::set_prefs(PrefStore* p)
 {
     prefs_ = p;
+    if (upd_art_)
+        upd_art_->set_minor(prefs().minor_updates);
     boot_started_ = false;
     bt_.role = prefs().bt_role;
     player_prefs(prefs());
@@ -13245,7 +13581,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     if (!jack_detect_ && p.output_priority == OutputPriority::Newest)
         p.output_priority = prefs().output_priority;
     bool was = prefs().companion, feedback = prefs().usb_feedback, charge = prefs().charge_limit;
-    bool debug = prefs().usb_debug;
+    bool debug = prefs().usb_debug, minor = prefs().minor_updates;
     int speed = prefs().charge_speed;
     NavOrder nav_order = prefs().nav_order;
     NavButton nav_button = prefs().nav_button;
@@ -13282,6 +13618,8 @@ void App::apply_prefs(const Prefs& in, int64_t now)
         sys_->set_charge_limit(p.charge_limit);
     if (p.usb_debug != debug)
         usb_debug_changed(p.usb_debug);
+    if (p.minor_updates != minor)
+        minor_changed(p.minor_updates);
     if (p.charge_speed != speed && sys_)
         sys_->set_charge_speed(p.charge_speed);
     apply_boot_logo(boot, p.boot_logo);
@@ -13659,7 +13997,9 @@ void App::open_led_form(SettingsPage::Key k, int64_t now)
     if (!settings_.begin_key_pick(k, now))
         return;
     sheet_.led = true;
-    sheet_.title = SettingsPage::led_level_key(k) ? "brightness" : "color";
+    sheet_.title = k == SettingsPage::Key::MinorUpdates ? "minor updates"
+                   : SettingsPage::led_level_key(k)    ? "brightness"
+                                                       : "color";
     value_menu(-1, now);
     over_closing_ = false;
     over_moving_ = over_dirty_ = true;
@@ -13676,9 +14016,9 @@ void App::led_form_close(bool keep, bool motion, int64_t now)
     else
         settings_.end_pick(true, now);
     settings_apply(now);
-    sheet_.title = lower(settings_.title_of(sheet_.row_key));
+    sheet_.title = sheet_.firmware ? "firmware" : lower(settings_.title_of(sheet_.row_key));
     row_items_ = row_group();
-    row_menu({k}, now);
+    row_menu({k, EqField::Type, "", "", k == SettingsPage::Key::MinorUpdates ? "\nminor" : ""}, now);
     over_dirty_ = true;
     if (motion) {
         over_closing_ = false;
@@ -14786,6 +15126,7 @@ void App::about_info(SettingsInfo& i) const
     i.package = pkg_;
     i.firmware = pkg_ && sys_ ? fw_shown(sys_->fw_version(), sys_->fw_build(), "") : "";
     i.unit_low = unit_low_;
+    i.news = !news_.empty();
 #ifdef FD_GL
     i.gpu_off = shot_gpu_off_ || (gpu_p_ && gpu_p_->gpu_off());
 #endif
@@ -15018,7 +15359,10 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
             about_card(now);
             settings_.set_info(settings_info(), now);
         }
-        open_row_sheet(settings_.focus_key(), SettingsPage::Key::None, now);
+        open_row_sheet(settings_.focus_key(),
+                       settings_.focus_key() == SettingsPage::Key::About ? SettingsPage::Key::Update
+                                                                         : SettingsPage::Key::None,
+                       now);
         return;
     case SettingsPage::Act::BootPicture:
         if (!boot_listing_ && !boot_converting_)
@@ -15230,6 +15574,9 @@ std::vector<App::RowItem> App::row_group()
         std::string l = fw_line(fw_list_, c);
         if (!l.empty())
             out.push_back({SettingsPage::Key::None, EqField::Type, l, "", "", true});
+        if constexpr (board::kPlayerPkg)
+            out.push_back({SettingsPage::Key::MinorUpdates, EqField::Type, "minor updates",
+                           prefs().minor_updates ? "on" : "off", "\nminor"});
         for (const FwImage& m : fw_list_.rows)
             out.push_back({SettingsPage::Key::None, EqField::Type, m.title,
                            !fw_keep_ && m.name == fw_checking_ ? "checking" : fw_value(m), m.name, false, true});
@@ -15374,8 +15721,18 @@ void App::fw_dialog(DialogKind kind, const std::string& title, std::pair<std::st
     }
     if (lines.size() > 2)
         lines.resize(2);
+    std::vector<std::string> sl = wrap_lines(fonts_, sz().listCount.style(), body.second, max64, 2);
+    if (sl.size() > 1) {
+        std::vector<std::string> two = settings_title_split(fonts_, sz().listCount, body.second, max64);
+        if (two.size() > 1 &&
+            fonts_.width64(sz().listCount.style(), settings_wide_line(fonts_, sz().listCount, two).c_str()) <= max64)
+            sl = two;
+    }
+    std::string sub;
+    for (const std::string& l : sl)
+        sub += (sub.empty() ? "" : "\n") + l;
     wraps.assign(lines.empty() ? 0 : 1, lines.size() > 1 ? lines[1] : "");
-    subs.assign(lines.empty() ? 0 : 1, body.second);
+    subs.assign(lines.empty() ? 0 : 1, sub);
     if (lines.empty()) {
         open_dialog(kind, title.c_str(), {yes, no}, 1, now);
         return;
@@ -15397,6 +15754,7 @@ void App::fw_ask(const FwImage& m, bool keep, int64_t now)
     bool rec = fw_list_.record;
     fw_dialog(DialogKind::FwPick, fw_title(m), fw_body(m, k, rec), m.package ? "update player" : "update firmware",
               m.package ? "keep player" : "keep firmware", [&] { return fw_body(m, "", rec); }, now);
+    fw_notes(m);
 }
 
 void App::fw_go(bool keep, int64_t now)
@@ -15408,6 +15766,9 @@ void App::fw_go(bool keep, int64_t now)
         toast_.show(now, fw_pick_.title + (keep ? " not kept" : " not installed"), "the file changed since it was picked");
         return;
     }
+    FwRefused refused;
+    if (fw_pick_.package && sys_->pl_refused(refused) && refused.seq == fw_pick_.seq)
+        sys_->pl_refuse("");
     kbd_.close();
     rescue_line_ = line;
     rescue_ = true;
@@ -15704,6 +16065,10 @@ void App::row_accept(int64_t now)
         return;
     }
     if (sheet_.firmware) {
+        if (it.key == SettingsPage::Key::MinorUpdates) {
+            open_led_form(it.key, now);
+            return;
+        }
         if (!fw_checking_.empty())
             return;
         if (it.path == "\nrecovery") {
@@ -15729,7 +16094,7 @@ void App::row_accept(int64_t now)
             fw_asking_ = true;
             return;
         }
-        if (fw_name(m->version, "", "") != m->version) {
+        if (fw_name(m->version, "", "") != m->version || m->lines_bad) {
             toast_.show(now, m->title + (keep ? " not kept" : " not installed"), "file damaged");
             return;
         }
@@ -15789,6 +16154,10 @@ void App::row_accept(int64_t now)
     if (it.key == SettingsPage::Key::BuiltIn) {
         close_row_sheet(false, now);
         builtin_ask_ = true;
+        return;
+    }
+    if (it.key == SettingsPage::Key::WhatsNew) {
+        open_news(now);
         return;
     }
     if (it.key == SettingsPage::Key::Update) {
@@ -19302,11 +19671,16 @@ void App::overlay_event(const Event& e, int64_t now)
             value_step(d, nav_rep_ != 0, now);
         else if (over_ == Over::Sheet && rows_open())
             row_step(d, now);
+        else if (over_ == Over::Dialog && menu_.has_notes() && d > 0 &&
+                 menu_.focus() == (int)menu_.items().size() - 1 && menu_.notes_to(menu_.notes_first() + 1))
+            over_dirty_ = true;
         else if (jump ? jump_.step(d, now) : menu_.step(d, now)) {
             if (jump && !jump_.moving())
                 deco_dirty_ = true;
             else
                 over_dirty_ = true;
+        } else if (over_ == Over::Dialog && menu_.has_notes() && d < 0 && menu_.notes_to(menu_.notes_first() - 1)) {
+            over_dirty_ = true;
         }
         break;
     }
@@ -19329,8 +19703,8 @@ void App::overlay_event(const Event& e, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         touch_at_ = e.pressed();
-        touch_first_ = menu_.first();
-        drag_top_ = jump ? jump_.offset() == 0 : menu_.at_top();
+        touch_first_ = menu_.has_notes() ? menu_.notes_first() : menu_.first();
+        drag_top_ = jump ? jump_.offset() == 0 : menu_.has_notes() ? menu_.notes_first() == 0 : menu_.at_top();
         drag_scrolled_ = false;
         drag_y_min_ = e.y;
         if (over_ == Over::Sheet && row_typed(menu_.hit(e.y))) {
@@ -19368,7 +19742,9 @@ void App::overlay_event(const Event& e, int64_t now)
                 over_dirty_ = true;
             drag_scrolled_ = drag_scrolled_ || jump_.offset() != off;
         }
-        if (!jump && touch_down_ && !row_field() && menu_.scroll_to(touch_first_ + (int)((touch_y_ - e.y) / menu_.row_pitch()), now)) {
+        if (!jump && touch_down_ && !row_field() &&
+            (menu_.has_notes() ? menu_.notes_to(touch_first_ + (int)((touch_y_ - e.y) / menu_.row_pitch()))
+                               : menu_.scroll_to(touch_first_ + (int)((touch_y_ - e.y) / menu_.row_pitch()), now))) {
             over_dirty_ = true;
             drag_scrolled_ = true;
             menu_.set_held(true);
@@ -19411,7 +19787,8 @@ void App::overlay_event(const Event& e, int64_t now)
         if (dx * dx + dy * dy > slop * slop)
             break;
         int i = menu_.hit(touch_y_);
-        bool scrim = menu_.form() == Menu::Dialog ? !menu_.title_hit(touch_x_, touch_y_) && !menu_.lead_hit(touch_y_)
+        bool scrim = menu_.form() == Menu::Dialog ? !menu_.title_hit(touch_x_, touch_y_) && !menu_.lead_hit(touch_y_) &&
+                                                        !menu_.notes_hit(touch_y_)
                                                   : touch_y_ < fx_div(fx_int(menu_.bottom_px() - menu_.panel_h()), ppu());
         if (row_field()) {
             if (i >= 0)
@@ -19657,6 +20034,11 @@ void App::power_tick(int64_t now)
     if ((player_ && player_->playing()) || phone_.active || idle_hold_ || con_hold_ || hub_.scanning() ||
         (link_ && link_->web_active()) || (sys_ && sys_->formatting()) || card)
         idle_from_ = now;
+    if ((player_ && player_->playing()) || phone_.active || quiet_hold_ || con_hold_ || hub_.scanning() ||
+        (link_ && (link_->web_active() || link_->working(now))) ||
+        (sys_ && (sys_->formatting() || sys_->exported() || sys_->usb_mtp_up())) || card || storage_ ||
+        over_ != Over::None || kbd_.active())
+        quiet_from_ = now;
     int64_t idle_ms = (int64_t)idle_after_min() * 60000;
     if (idle_ms <= 0 || sleep_off_at_ >= 0)
         return;
@@ -23914,6 +24296,7 @@ void App::tick_at(int64_t now)
         fw_asking_ = false;
         fw_ask(fw_pick_, fw_keep_, now);
     }
+    pl_tick(now);
     row_tick(now);
     input_depth_++;
     if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))

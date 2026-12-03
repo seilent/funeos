@@ -1112,7 +1112,7 @@ cmd_flash() {
         rc=0
         w=$("$r/usr/bin/funeos-plslot" remove flash) || rc=$?
         say "funeos-plslot remove flash: $rc ${w:-}"
-        [ $rc = 0 ] || { say "$v not installed: the player package was not removed"; return 1; }
+        [ $rc = 0 ] || { say "$v not installed: the player update was not removed"; return 1; }
         break
     done
     [ -n "$nok" ] || cmd_mark "$b" "$bl" || return 1

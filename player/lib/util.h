@@ -32,6 +32,7 @@ bool fail_record(const std::string& path, const char* area, const std::string& w
 bool fsync_dir(const std::string& path);
 bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap, int flags = 0);
 std::string read_small(const std::string& path);
+std::string read_mark(const std::string& path);
 int read_or_tmp(const std::string& path, std::vector<uint8_t>& out, size_t cap);
 unsigned leftovers(const std::string& path);
 std::string dir_of(const std::string& path);

@@ -71,6 +71,8 @@ const char* word(int rc)
     return rc >= kOk && (rc <= kChanged || rc == kBusy) && at < words.size() ? words[at].c_str() : "usage";
 }
 
+std::string fune(bool quiet) { return (quiet ? std::string(fd::kHandoffQuiet) + " " : std::string()) + "fune "; }
+
 const char* refusal_text(int rc)
 {
     switch (rc) {
@@ -766,9 +768,10 @@ int clean_locked()
     if (!none(job)) {
         std::string j = line_of(job), v;
         uint32_t seq = 0;
-        bool quiet = j.size() > 6 && j.compare(j.size() - 6, 6, " quiet") == 0;
+        std::string q = std::string(" ") + fd::kHandoffQuiet;
+        bool quiet = j.size() > q.size() && j.compare(j.size() - q.size(), q.size(), q) == 0;
         if (quiet)
-            j.resize(j.size() - 6);
+            j.resize(j.size() - q.size());
         size_t sp = j.rfind(' ');
         if (j.compare(0, 8, "install ") == 0 && sp != std::string::npos && sp > 8)
             v = j.substr(8, sp - 8);
@@ -785,7 +788,7 @@ int clean_locked()
         }
         if (!parsed)
             note("player.job unreadable");
-        else if (!result((quiet ? "quiet fune " : "fune ") + v + (in ? " installed" : " install cut off")))
+        else if (!result(fune(quiet) + v + (in ? " installed" : " install cut off")))
             ok = false;
         ok = rm_entry("player.job") && ok;
     }
@@ -811,7 +814,7 @@ int pick(int argc)
 {
     if (argc != 2)
         return usage();
-    struct stat ds, ss, fs;
+    struct stat ds, ss, fs, ns;
     if (none(slot))
         return done(kNone, "none");
     if (!owned_dir(data, &ds))
@@ -828,6 +831,11 @@ int pick(int argc)
         return damaged("statement");
     if ((uint64_t)fs.st_size != st.size)
         return damaged("size");
+    std::string notes;
+    if (lstat((slot + "/notes").c_str(), &ns) != 0 || !S_ISREG(ns.st_mode) || ns.st_uid != geteuid() ||
+        (ns.st_mode & 022) || read_reg(slot + "/notes", kPlNotesMax, notes) <= 0 || notes.size() != st.notes_size ||
+        !changes_problem(notes.data(), notes.size(), st.version).empty())
+        return damaged("notes");
     if (st.board != fd::board::kName)
         return damaged("board");
     Unit u = unit();
@@ -871,8 +879,7 @@ int failed(int rc, const Job& j, const std::string& step)
 {
     if (!rm_entry("player.new"))
         note("install " + step + ": " + slot + ".new not removed");
-    if (!result(j.quiet ? "quiet fune " + j.version + " not installed: " + word(rc)
-                        : "fune " + j.version + " not installed: " + refusal_text(rc)))
+    if (!result(fune(j.quiet) + j.version + " not installed: " + (j.quiet ? word(rc) : refusal_text(rc))))
         note("install " + step + ": no result written");
     if (!rm_entry("player.job") || !fd::fsync_dir(data))
         note("install " + step + ": player.job not removed");
@@ -881,7 +888,7 @@ int failed(int rc, const Job& j, const std::string& step)
 
 int quit(int rc, const Job& j, const std::string& step)
 {
-    if (j.quiet && !result("quiet fune " + j.version + " not installed: " + word(rc)))
+    if (j.quiet && !result(fune(true) + j.version + " not installed: " + word(rc)))
         note("install " + step + ": no result written");
     return refuse(rc, "install " + j.version + " step " + step);
 }
@@ -1043,7 +1050,8 @@ int install_locked(const Job& j)
         close(in);
         return quit(rc, j, "0");
     }
-    std::string line = "install " + j.version + " " + std::to_string(j.seq) + (j.quiet ? " quiet" : "") + "\n";
+    std::string line = "install " + j.version + " " + std::to_string(j.seq) +
+                       (j.quiet ? std::string(" ") + fd::kHandoffQuiet : std::string()) + "\n";
     if (!rm_entry("player.job.tmp") || !fd::write_atomic(job, line.data(), line.size(), job + ".tmp", 0600)) {
         close(in);
         return quit(kFile, j, "1");
@@ -1115,8 +1123,7 @@ int install_locked(const Job& j)
         return refuse(kFile, "install " + j.version + " step 8");
     info("install 8");
     idle_hold("8");
-    if (!result((j.quiet ? "quiet fune " : "fune ") + j.version + " installed") || !rm_entry("player.job") ||
-        !fd::fsync_dir(data))
+    if (!result(fune(j.quiet) + j.version + " installed") || !rm_entry("player.job") || !fd::fsync_dir(data))
         return refuse(kFile, "install " + j.version + " step 9");
     info("install 9");
     idle_hold("9");

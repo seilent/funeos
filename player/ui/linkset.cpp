@@ -366,6 +366,8 @@ uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, s
             extra.push_back(led_slot_key((LedSlot)i));
             extra.push_back(led_slot_level_key((LedSlot)i));
         }
+    if (rich && board::kPlayerPkg)
+        extra.push_back(minor_updates_row().id);
     uint8_t r = merge_prefs(text, extra, kept, refused, now, true, false, web);
     if (!r)
         log_info("funeos: companion SET %zu kept, %zu refused\n", kept.size(), refused.size());
@@ -695,7 +697,7 @@ const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web, bool rich
     m.schema_defs[k][legacy] = m.defs;
     out.defs = m.defs;
     out.live.clear();
-    bool led = rich && link_led_rows();
+    bool led = rich && link_led_rows(), pkg = rich && board::kPlayerPkg;
     if (defs) {
         m.builds++;
         out.rows.clear();
@@ -742,6 +744,16 @@ const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web, bool rich
             out.rows[(size_t)x.pivot].rows.push_back(fallback || !legacy ? row(false)
                                                                          : out.legacy[(size_t)x.pivot].rows.back());
         }
+        if (defs && pkg && x.key == K::About) {
+            RowDesc u = update_row();
+            LinkWriter w;
+            w.str(r::key, u.id).str(r::label, "UPDATE FIRMWARE").str(r::pivot, link_pivot((int)x.pivot));
+            w.u8(r::kind, u.kind);
+            for (uint8_t f : u.flags)
+                w.u8(r::flag, f);
+            w.str(r::page, "firmware");
+            out.rows[(size_t)x.pivot].rows.push_back(std::move(w));
+        }
         if (fallback) {
             std::string v = row_upper(x.value);
             std::replace(v.begin(), v.end(), '\r', ' ');
@@ -778,6 +790,19 @@ const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web, bool rich
             out.rows.back().rows.push_back(std::move(b));
         }
     }
+    if (defs && pkg) {
+        RowDesc d = minor_updates_row();
+        LinkWriter w;
+        w.str(r::key, d.id).str(r::label, "MINOR UPDATES").str(r::pivot, "firmware").u8(r::kind, d.kind);
+        for (const std::string& v : d.values)
+            w.str(r::value, v);
+        for (const std::string& v : d.words)
+            w.str(r::word, v);
+        for (uint8_t f : d.flags)
+            w.u8(r::flag, f);
+        out.rows.push_back({"firmware", {}});
+        out.rows.back().rows.push_back(std::move(w));
+    }
     for (const std::string& l : live)
         out.live += l;
     if (defs && web) {
@@ -810,6 +835,8 @@ std::string App::link_settings(int64_t now, bool web, bool rich) const
             keys.push_back(led_slot_key((LedSlot)i));
             keys.push_back(led_slot_level_key((LedSlot)i));
         }
+    if (rich && board::kPlayerPkg)
+        keys.push_back(minor_updates_row().id);
     Prefs shown = prefs();
     if (usb_dac_on())
         shown.usb_mode = UsbMode::Audio;

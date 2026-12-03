@@ -25,8 +25,10 @@ struct FwId {
     bool cardfw = false, rescue = false;
 };
 
+std::string fw_hex(const uint8_t* p, size_t n);
 bool fw_id_read(const std::string& text, FwId& out);
 bool fw_old(const std::string& key, uint32_t seq, const char* board, const char* old_key = kNoCardfwKey);
+bool fw_changes_again(int fd, FwImage& m);
 FwImage fw_identify(const std::string& path, const char* board, uint32_t floor, const char* old_key = kNoCardfwKey);
 
 }

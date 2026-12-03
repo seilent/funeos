@@ -334,15 +334,15 @@ const char* fw_word(const FwImage& m)
 
 std::string fw_value(const FwImage& m)
 {
+    if (m.package && m.word == "pin")
+        return "for fune " + m.pin_version;
     std::vector<std::string> v;
     if (m.running && (m.known || signed_row(m) || m.package))
         v.push_back("running");
     if (m.package) {
-        v.push_back("player");
+        v.push_back("player update");
         if (m.older)
             v.push_back("older");
-        if (m.word == "pin")
-            v.push_back("for fune " + m.pin_version);
     } else if (m.known) {
         v.push_back("known good");
     } else if (signed_row(m)) {
@@ -506,6 +506,8 @@ std::string fw_line(const FwList& L, const FwLineCtx& c)
     std::string first = [&]() -> std::string {
         if (!c.card.empty())
             return c.card;
+        if (L.busy)
+            return "the card was busy";
         if (L.update && L.record)
             return L.update_ours ? "update.upt blocks flashing, move it"
                                  : "remove update.upt on a computer";
@@ -613,7 +615,7 @@ std::string fw_pl_why(const std::string& w, const std::string& pin)
     return w == "signature" || w == "size"      ? "file damaged"
            : w == "key"                         ? "signed with an unknown key"
            : w == "board"                       ? "not for this player"
-           : w == "firmware" || w == "unsigned" ? "not a player package"
+           : w == "firmware" || w == "unsigned" ? "not a player update"
            : w == "pin"                         ? pin
            : w == "trust"                       ? "not for this firmware"
            : w == "older"                       ? "older"
@@ -621,16 +623,104 @@ std::string fw_pl_why(const std::string& w, const std::string& pin)
            : w == "space"                       ? "not enough room on the unit"
            : w == "changed"                     ? "the file changed since it was picked"
            : w == "busy"                        ? "try again in a minute"
+           : w == "card"                        ? "the card was busy"
+           : w == "handoff"                     ? "the install did not start"
+           : w == "rescue"                      ? "rescue did not start"
            : w == "bound"                       ? "the check took too long"
                                                 : "the file did not read";
 }
 
-static_assert(kHandoffIface == 1);
+static_assert(kHandoffIface == 2);
 
-std::string fw_pl_handoff(const FwImage& m, uint64_t need)
+std::string fw_pl_handoff(const FwImage& m, uint64_t need, bool quiet)
 {
-    return "player " + m.version + " " + std::to_string(m.seq) + " " + std::to_string(m.size) + " " +
+    std::string head = quiet ? std::string(kHandoffQuiet) + " " : std::string("player ");
+    return head + m.version + " " + std::to_string(m.seq) + " " + std::to_string(m.size) + " " +
            std::to_string(m.mtime) + " " + std::to_string(need) + " " + m.name;
+}
+
+std::vector<FwChange> fw_changes(const std::string& text)
+{
+    std::vector<FwChange> out;
+    for (size_t at = 0; at < text.size();) {
+        size_t e = text.find('\n', at), sp = text.find(' ', at);
+        if (e == std::string::npos || sp == std::string::npos || sp > e)
+            break;
+        std::string v = text.substr(at, sp - at);
+        if (out.empty() || out.back().version != v)
+            out.push_back({v, {}});
+        out.back().lines.push_back(text.substr(sp + 1, e - sp - 1));
+        at = e + 1;
+    }
+    return out;
+}
+
+std::vector<FwChange> fw_changes_since(const std::string& text, const std::string& running)
+{
+    std::vector<FwChange> out = fw_changes(text);
+    out.erase(std::find_if(out.begin(), out.end(), [&](const FwChange& c) { return c.version == running; }), out.end());
+    return out;
+}
+
+std::vector<FwChange> fw_news(const std::string& notes, const std::string& image, size_t most)
+{
+    std::vector<FwChange> out = fw_changes(notes), more = fw_changes(image);
+    out.insert(out.end(), more.begin(), more.end());
+    if (out.size() > most)
+        out.resize(most);
+    return out;
+}
+
+bool fw_quiet_line(const std::string& line, FwQuiet& q)
+{
+    const std::string head = std::string(kHandoffQuiet) + " fune ";
+    if (line.compare(0, head.size(), head) != 0)
+        return false;
+    size_t sp = line.find(' ', head.size());
+    if (sp == std::string::npos)
+        return false;
+    std::string v = line.substr(head.size(), sp - head.size()), tail = line.substr(sp + 1), w;
+    const std::string no = "not installed: ";
+    if (tail == "installed")
+        w = "ok";
+    else if (tail == "install cut off")
+        w = "cut";
+    else if (tail.compare(0, no.size(), no) == 0)
+        w = tail.substr(no.size());
+    if (!name_ok(v) || w.empty() || !std::all_of(w.begin(), w.end(), [](char c) { return c >= 'a' && c <= 'z'; }))
+        return false;
+    q = FwQuiet{w, v, 0, false};
+    return true;
+}
+
+bool fw_quiet_mark(const std::string& text, FwQuiet& q)
+{
+    std::string rest;
+    std::vector<std::string> f = fields(text.substr(0, text.find('\n')), 2, rest);
+    if (f.empty() || (f[0] != "busy" && f[0] != "battery" && f[0] != "card" && f[0] != "handoff" && f[0] != "rescue") ||
+        !name_ok(f[1]) || !digits(rest, 10) || strtoull(rest.c_str(), nullptr, 10) > 0xffffffffull)
+        return false;
+    q = FwQuiet{f[0], f[1], (uint32_t)strtoull(rest.c_str(), nullptr, 10), true};
+    return true;
+}
+
+bool fw_refusal(const std::string& word)
+{
+    for (const char* w : {"space", "trust", "older", "pin", "board", "key", "handoff", "rescue"})
+        if (word == w)
+            return true;
+    return false;
+}
+
+bool fw_refused(const std::string& line, FwRefused& r)
+{
+    std::string rest;
+    std::vector<std::string> f = fields(line, 2, rest);
+    if (f.empty() || !fw_hex32(f[0]) || !digits(f[1], 10) || strtoull(f[1].c_str(), nullptr, 10) > 0xffffffffull ||
+        !fw_refusal(rest))
+        return false;
+    r = FwRefused{f[0], rest, (uint32_t)strtoull(f[1].c_str(), nullptr, 10)};
+    return true;
 }
 
 }

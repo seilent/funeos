@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/stat.h>
@@ -300,13 +301,222 @@ UptCheck pl_check(const std::string& path, FwImage& m, const std::atomic<bool>* 
     m.word = cut ? "bound" : read ? c.word : "";
     if (rc == 0 && m.word == "ok" && (c.version != m.version || c.seq != m.seq))
         m.word = "changed";
-    if (rc == 0 && m.word == "ok")
+    if (rc == 0 && m.word == "ok") {
+        m.changes = out.substr(out.find('\n') + 1);
         return UptCheck::Ok;
+    }
     fprintf(stderr, "funeos: %s check exit %d%s, %s\n", kPlslot, rc, cut ? " at its bound" : "",
             ls.empty() ? "no line" : ls[0].c_str());
     return UptCheck::Bad;
 }
 
+constexpr char kDatafw[] = "/usr/libexec/funeos-datafw";
+constexpr int64_t kPlFitMs = 5000, kPlBatteryMs = 10000;
+
+bool pl_statement(const std::string& path, FwImage& m, sig::PlStatement& st, std::string& sha)
+{
+    m.path = path;
+    m.package = true;
+    int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    struct stat fs;
+    if (fd < 0 || fstat(fd, &fs) != 0 || !S_ISREG(fs.st_mode)) {
+        if (fd >= 0)
+            close(fd);
+        m.word = "file";
+        return false;
+    }
+    m.size = (int64_t)fs.st_size;
+    m.mtime = (int64_t)fs.st_mtime;
+    uint64_t elf = 0;
+    sig::PlCheck c = sig::pl_read(fd, (uint64_t)fs.st_size, board::kName, st, elf);
+    close(fd);
+    if (c != sig::PlCheck::Ok) {
+        m.word = sig::pl_reason(c);
+        return false;
+    }
+    std::string raw = st.body + std::string((const char*)st.sig, sizeof st.sig);
+    uint8_t h[sig::kShaLen];
+    sig::sha256(raw.data(), raw.size(), h);
+    sha = fw_hex(h, sizeof h);
+    m.version = st.version;
+    m.seq = st.seq;
+    m.pin_version = st.pin_version;
+    m.title = "fune " + st.version;
+    return true;
+}
+
+std::string pl_store_version(const std::string& n)
+{
+    std::string head = std::string("funeos-player/") + board::kName + "-player-", v;
+    if (n.size() <= head.size() + 5 || n.compare(0, head.size(), head) != 0 || n.compare(n.size() - 5, 5, ".fnpl"))
+        return "";
+    v = n.substr(head.size(), n.size() - head.size() - 5);
+    return fw_name_ok(v) ? v : "";
+}
+
+bool pl_store_name(const std::string& n) { return !pl_store_version(n).empty(); }
+
+void pl_prune(const PlJob& j, PlDone& d, const std::atomic<bool>* cancel)
+{
+    FwRecord k;
+    std::string b = board::kName, kbuild;
+    if (!fw_hex32(j.build))
+        return;
+    if (fw_record(read_small(j.card + "/" + b + ".upt.k"), b, k))
+        kbuild = k.build;
+    DIR* dir = opendir((j.card + "/funeos-player").c_str());
+    if (!dir)
+        return;
+    std::vector<std::string> names;
+    while (dirent* e = readdir(dir))
+        if (pl_store_name(std::string("funeos-player/") + e->d_name))
+            names.push_back(std::string("funeos-player/") + e->d_name);
+    closedir(dir);
+    for (const std::string& n : names) {
+        if (cancel && cancel->load())
+            return;
+        FwImage m;
+        sig::PlStatement st;
+        std::string sha;
+        if (!pl_statement(j.card + "/" + n, m, st, sha))
+            continue;
+        std::string pin = fw_hex(st.pin, sizeof st.pin);
+        if (((pin == j.build && st.seq < j.seq) || (pin != j.build && pin != kbuild)) &&
+            unlink((j.card + "/" + n).c_str()) == 0) {
+            fprintf(stderr, "funeos: %s removed, pinned to %s at seq %u\n", n.c_str(), st.pin_version.c_str(),
+                    st.seq);
+            d.removed++;
+        }
+    }
+}
+
+}
+
+PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
+{
+    PlDone d;
+    d.kind = j.kind;
+    d.job = j;
+    FwImage& m = d.img;
+    m.name = j.name;
+    std::string path = j.card + "/" + j.name, out;
+    sig::PlStatement st;
+    bool cut = false;
+    switch (j.kind) {
+    case PlJob::Ready:
+        d.ok = pl_statement(path, m, st, d.sha) && pl_check(path, m, cancel) == UptCheck::Ok;
+        break;
+    case PlJob::Image: {
+        struct stat fs;
+        if (lstat(path.c_str(), &fs) != 0 || !S_ISREG(fs.st_mode)) {
+            m.word = "file";
+            break;
+        }
+        d.list = fw_list(j.card, board::kName, j.seq, j.build, [] { return clock_ms(CLOCK_MONOTONIC); }, cancel);
+        m = fw_identify(path, board::kName, j.seq);
+        m.name = j.name;
+        m.size = (int64_t)fs.st_size;
+        m.mtime = (int64_t)fs.st_mtime;
+        m.root = true;
+        m.title = fw_shown(m.version, m.build, m.name);
+        d.ok = m.cls != FwClass::Hidden && fw_check(path, j.seq, m, cancel) == UptCheck::Ok;
+        break;
+    }
+    case PlJob::Quiet:
+        if (!pl_statement(path, m, st, d.sha))
+            break;
+        if (d.sha != j.sha) {
+            m.word = "changed";
+            break;
+        }
+        if (pl_check(path, m, cancel) != UptCheck::Ok)
+            break;
+        if (int rc = pl_run({kPlslot, "fit", std::to_string(st.size), std::to_string(j.need)}, kPlFitMs, cancel, out,
+                            cut);
+            rc != 0) {
+            m.word = rc == 12 ? "space" : "file";
+            break;
+        }
+        if (pl_run({kDatafw, "battery"}, kPlBatteryMs, cancel, out, cut) != 0) {
+            m.word = "battery";
+            break;
+        }
+        d.ok = true;
+        break;
+    case PlJob::Arm: {
+        std::string rec = read_mark(j.record);
+        size_t sp = rec.find(' ');
+        if (sp == std::string::npos) {
+            m.word = "file";
+            break;
+        }
+        m.name = rec.substr(0, sp);
+        std::string want = rec.substr(sp + 1);
+        path = j.card + "/" + m.name;
+        if (!pl_store_name(m.name) || !pl_statement(path, m, st, d.sha) || d.sha != want) {
+            if (m.word.empty())
+                m.word = "changed";
+            break;
+        }
+        d.matched = true;
+        FwImage c;
+        std::vector<std::string> ls;
+        if (pl_run({kPlslot, "list", path}, kFwBudgetMs, cancel, out, cut) == 0)
+            ls = lines(out);
+        d.ok = !ls.empty() && fw_pl_read(ls[0], c) && c.word == "ok" && c.version == m.version && c.seq == m.seq &&
+               m.seq >= j.seq;
+        m.word = d.ok ? "ok" : !c.word.empty() ? c.word : cut ? "bound" : "file";
+        break;
+    }
+    case PlJob::Prune:
+        pl_prune(j, d, cancel);
+        d.ok = true;
+        break;
+    case PlJob::Drop: {
+        std::string rec = read_mark(j.record);
+        bool named = j.name.empty() || rec.compare(0, j.name.size() + 1, j.name + " ") == 0;
+        d.ok = (!j.copy || !pl_store_name(j.name) || unlink(path.c_str()) == 0 || errno == ENOENT) &&
+               (j.record.empty() || !named || unlink(j.record.c_str()) == 0 || errno == ENOENT);
+        break;
+    }
+    }
+    if (m.package && m.version.empty())
+        m.version = pl_store_version(m.name);
+    d.cancelled = j.kind != PlJob::Drop && cancel && cancel->load();
+    return d;
+}
+
+PlWorker::~PlWorker() { stop(); }
+
+void PlWorker::stop()
+{
+    cancel_ = true;
+    if (th_.joinable())
+        th_.join();
+}
+
+bool PlWorker::start(const PlJob& j)
+{
+    if (th_.joinable())
+        return false;
+    done_ = false;
+    cancel_ = false;
+    job_ = j;
+    th_ = std::thread([this] {
+        lower_priority(10, true);
+        done_job_ = pl_job(job_, &cancel_);
+        done_ = true;
+    });
+    return true;
+}
+
+bool PlWorker::take(PlDone& d)
+{
+    if (!th_.joinable() || !done_.load())
+        return false;
+    th_.join();
+    d = done_job_;
+    return true;
 }
 
 std::string md5_hex(const void* data, size_t n)
@@ -381,6 +591,7 @@ UptCheck fw_check(const std::string& path, uint32_t floor, FwImage& m, const std
         return UptCheck::Missing;
     }
     UptCheck r = UptCheck::Ok;
+    bool sum = true;
     if (m.cls == FwClass::Signed && !m.damaged) {
         UptInfo info;
         r = upt_sign(fd, path, (uint64_t)st.st_size, floor, cancel, info);
@@ -389,12 +600,15 @@ UptCheck fw_check(const std::string& path, uint32_t floor, FwImage& m, const std
             m.running = false;
             r = m.id ? UptCheck::Ok : UptCheck::Bad;
         } else if (r == UptCheck::Ok) {
-            close(fd);
-            return r;
+            sum = false;
         }
     }
-    if (r == UptCheck::Ok)
+    if (r == UptCheck::Ok && sum)
         r = check_fd(fd, cancel);
+    if (r == UptCheck::Ok && !fw_changes_again(fd, m))
+        m.lines_bad = true;
+    if (r == UptCheck::Ok && (fstat(fd, &st) != 0 || (int64_t)st.st_size != m.size || (int64_t)st.st_mtime != m.mtime))
+        r = UptCheck::Missing;
     close(fd);
     return r;
 }

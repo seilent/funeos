@@ -379,6 +379,17 @@ std::string read_small(const std::string& path)
     return s;
 }
 
+std::string read_mark(const std::string& path)
+{
+    struct stat st;
+    std::vector<uint8_t> b;
+    if (lstat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
+        !read_file(path, b, 1024, O_NOFOLLOW | O_NONBLOCK))
+        return "";
+    std::string s(b.begin(), b.end());
+    return trim(s.substr(0, s.find('\n')));
+}
+
 int read_or_tmp(const std::string& path, std::vector<uint8_t>& out, size_t cap)
 {
     out.clear();

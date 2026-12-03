@@ -30,7 +30,7 @@ const std::vector<RescueRow> kTable = {
     {"start", "start funeos", kRescueVR, P::Top, S::Start, K::Exit, 0, P::None, nullptr, {}, 0, {}, A::Row},
     {"safe", "start safe", kRescueVR, P::Top, S::Start, K::Exit, 10, P::None, nullptr, {}, 0, {}, A::Row},
     {"builtin", "built in player", kRescueVR, P::Top, S::Player, K::Write, 0, P::None, kPlslot,
-     {"remove", "rescue"}, 30, {"use the built in player?"}, A::Row, "the player package is removed", "use built in",
+     {"remove", "rescue"}, 30, {"use the built in player?"}, A::Row, "the player update is removed", "use built in",
      "cancel"},
     {"settings", "settings", kRescueVR, P::Top, S::Always, K::Page, 0, P::Settings, nullptr, {}, 0, {}, A::Row},
     {"data", "data", kRescueVR, P::Top, S::Always, K::Page, 0, P::Data, nullptr, {}, 0, {}, A::Row},
@@ -109,6 +109,8 @@ const std::vector<RescueRow> kTable = {
      A::Row},
     {"plinstall", "player", kRescueVR, P::Firmware, S::Never, K::Write, 0, P::None, kPlslot,
      {"install", "<board>"}, 300, {}, A::Row},
+    {"plquiet", "player", kRescueVR, P::Firmware, S::Never, K::Write, 0, P::None, kPlslot,
+     {"install", "--quiet", "<board>"}, 300, {}, A::Row},
 
     {"restoretar", "restore", kRescueVR, P::Backups, S::Never, K::Write, 0, P::None, kDatafw, {"restore"}, 300,
      {"restore this backup?"}, A::Row, nullptr, "restore", "keep current", "EQ, balance and volume limits stay"},

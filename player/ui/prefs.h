@@ -119,6 +119,7 @@ struct Prefs {
     Scrobble scrobble = Scrobble::On;
     bool streaming = false;
     bool lyrics_mode = false;
+    bool minor_updates = false;
 
     bool operator==(const Prefs& o) const
     {
@@ -139,7 +140,7 @@ struct Prefs {
                crossfeed == o.crossfeed && tube == o.tube && width == o.width && resume == o.resume &&
                companion == o.companion && companion_phone == o.companion_phone && dev_name == o.dev_name &&
                bt_audio == o.bt_audio && scrobble == o.scrobble &&
-               streaming == o.streaming && lyrics_mode == o.lyrics_mode;
+               streaming == o.streaming && lyrics_mode == o.lyrics_mode && minor_updates == o.minor_updates;
     }
     bool operator!=(const Prefs& o) const { return !(*this == o); }
 };

@@ -609,7 +609,7 @@ public:
     bool link_card_mounted() const { return !link_card_busy(); }
     bool link_play_busy() const;
     bool link_battery_ok() const { return !sys_ || sys_->battery_ok(); }
-    void link_update_ready(int64_t now, bool package);
+    void link_update_ready(int64_t now, bool package, const std::string& name, const std::string& sha);
     void link_ask_done(const LinkAnswer& a, int64_t now);
     void set_bt_sending(bool sending);
     void set_bt_holding(bool holding) { bt_holding_ = holding; }
@@ -1097,7 +1097,16 @@ public:
     void set_ahead_mem(std::function<bool(long&, long&)> f) { ahead_mem_ = std::move(f); }
     bool mtp_starting();
     const std::vector<uint32_t>& ahead_targets() const { return ahead_targets_; }
-    void set_update_art(ArtService* a) { upd_art_ = a; }
+    void set_update_art(ArtService* a)
+    {
+        upd_art_ = a;
+        if (a)
+            a->set_minor(prefs().minor_updates);
+    }
+    void set_news(std::vector<FwChange> n) { news_ = std::move(n); }
+    void set_quiet_hold(bool on) { quiet_hold_ = on; }
+    void quiet_input(int64_t now) { quiet_from_ = std::max(quiet_from_, now); }
+    void start_dark(int64_t now);
     bool update_hold() const { return upd_hold_ || upd_confirmed_; }
     bool file_read(FileRead& fr);
     void svc_lyrics_ready(const std::string& path);
@@ -2265,6 +2274,16 @@ private:
     void fw_dialog(DialogKind kind, const std::string& title, std::pair<std::string, std::string> body, const char* yes,
                    const char* no, const std::function<std::pair<std::string, std::string>()>& shorter, int64_t now);
     void fw_go(bool keep, int64_t now);
+    void open_news(int64_t now);
+    void pl_tick(int64_t now);
+    void pl_done(const PlDone& d, int64_t now);
+    void pl_end(FwQuiet q, const std::string& name, const std::string& pin, int64_t now);
+    void pl_drop(const std::string& name, bool copy);
+    void pl_toast(const std::string& title, const std::string& sub, int64_t now);
+    bool quiet_idle(int64_t now) const;
+    bool quiet_waits() const;
+    void minor_changed(bool on);
+    void fw_notes(const FwImage& m);
     bool fw_open() const;
     bool update_start();
     const FwImage* fw_keep_item() const;
@@ -4232,6 +4251,21 @@ private:
     bool fw_pending_ = false, fw_asking_ = false, fw_keep_ = false, fw_recovery_ = false, fw_norec_ = false,
          keepk_own_ = false;
     bool pkg_ = false, unit_low_ = false, low_told_ = false, builtin_ask_ = false, builtin_ = false;
+    struct PlArm {
+        std::string name, sha, version, wait;
+        uint32_t seq = 0, mounts = 0;
+        int battery = -1;
+        bool on = false;
+    };
+    PlArm arm_;
+    FwImage pl_prompt_;
+    FwList pl_list_;
+    std::vector<FwQuiet> pl_ends_;
+    std::vector<PlJob> pl_jobs_;
+    std::vector<std::pair<std::string, std::string>> pl_toasts_;
+    std::vector<FwChange> news_;
+    int64_t quiet_from_ = 0, pl_toast_at_ = 0;
+    bool pl_start_ = true, pl_prompt_due_ = false, pl_ok_ = false, quiet_hold_ = false;
     std::function<bool()> keepk_healthy_;
     Lyrics lyrics_;
     Dir lyr_dir_ = Dir::Ltr;

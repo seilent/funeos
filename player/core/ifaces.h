@@ -67,8 +67,8 @@ constexpr uint32_t kCardfwIface = 1;
 constexpr uint32_t kDatafwIface = 1;
 constexpr uint32_t kFwsigIface = 1;
 constexpr uint32_t kFatckIface = 1;
-constexpr uint32_t kLauncherIface = 1;
-constexpr uint32_t kHandoffIface = 1;
+constexpr uint32_t kLauncherIface = 2;
+constexpr uint32_t kHandoffIface = 2;
 constexpr uint64_t kPlayerGrowth = 2u << 20;
 constexpr uint64_t kStageReserve = 2u << 20;
 

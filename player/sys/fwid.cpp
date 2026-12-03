@@ -11,9 +11,7 @@
 
 namespace fd {
 
-namespace {
-
-std::string hex(const uint8_t* p, size_t n)
+std::string fw_hex(const uint8_t* p, size_t n)
 {
     static const char* d = "0123456789abcdef";
     std::string s;
@@ -24,6 +22,8 @@ std::string hex(const uint8_t* p, size_t n)
     return s;
 }
 
+namespace {
+
 bool printable(const std::string& s)
 {
     if (s.empty() || s.size() > sig::kVersionMax)
@@ -32,6 +32,19 @@ bool printable(const std::string& s)
         if ((unsigned char)c < 0x21 || (unsigned char)c > 0x7e)
             return false;
     return true;
+}
+
+int changes_of(int fd, const iso::Dir& top, std::string& out)
+{
+    out.clear();
+    if (!top.count("funeos.changes"))
+        return 0;
+    std::string t;
+    if (!iso::read_text(fd, top, "funeos.changes", t, sig::kPlNotesMax) ||
+        !sig::changes_problem(t.data(), t.size(), "").empty())
+        return -1;
+    out = t;
+    return 1;
 }
 
 }
@@ -83,6 +96,16 @@ bool fw_old(const std::string& key, uint32_t seq, const char* board, const char*
     return key == old_key && no_cardfw_seq(board) > 0 && seq <= no_cardfw_seq(board);
 }
 
+bool fw_changes_again(int fd, FwImage& m)
+{
+    iso::Extent root;
+    iso::Dir top;
+    std::string t;
+    bool ok = iso::joliet_root(fd, root) && iso::read_dir(fd, root, true, top) && changes_of(fd, top, t) >= 0;
+    m.changes = ok ? t : "";
+    return ok;
+}
+
 FwImage fw_identify(const std::string& path, const char* board, uint32_t floor, const char* old_key)
 {
     FwImage m;
@@ -104,9 +127,10 @@ FwImage fw_identify(const std::string& path, const char* board, uint32_t floor, 
     FwId id;
     iso::Extent root;
     iso::Dir top;
-    std::string text;
+    std::string text, changes;
     m.id = iso::joliet_root(fd, root) && iso::read_dir(fd, root, true, top) &&
            iso::read_text(fd, top, "funeos.id", text) && fw_id_read(text, id);
+    int lines = m.id ? changes_of(fd, top, changes) : 0;
     ::close(fd);
     bool stmt = form == sig::FwForm::Trailer || form == sig::FwForm::Sidecar;
     if (c == sig::FwCheck::Board || (m.id && id.board != board)) {
@@ -119,9 +143,11 @@ FwImage fw_identify(const std::string& path, const char* board, uint32_t floor, 
         m.build = id.build;
         m.cardfw = id.cardfw;
         m.rescue = id.rescue;
+        m.changes = changes;
+        m.lines_bad = lines < 0;
     }
     if (stmt && (c == sig::FwCheck::Ok || c == sig::FwCheck::Key))
-        m.key = hex(s.id, sig::kIdLen);
+        m.key = fw_hex(s.id, sig::kIdLen);
     if (stmt && c == sig::FwCheck::Ok) {
         if (m.id && (id.version != s.version || id.seq != s.seq)) {
             m.hide = FwHide::Disagree;

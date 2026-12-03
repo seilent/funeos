@@ -165,7 +165,15 @@ shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones set
     settings:500:package:checking settings:500:package:long:focus settings:500:package:notlisted
     settings:500:package:notread settings:500:package:notreadtimed settings:500:package:notreadpkg
     settings:500:package:notreadboth settings:500:package:pkgtimed settings:500:package:cuttimed
-    settings:500:package:capped settings:500:package:cappedtimed settings:500:package:empty)
+    settings:500:package:capped settings:500:package:cappedtimed settings:500:package:empty settings:500:package:rows
+    settings:500:package:nocard settings:500:package:busy settings:500:package:minor settings:500:package:prompt
+    settings:500:package:prompt16 settings:500:package:prompt16:scrolled settings:500:package:promptwide
+    settings:500:package:image settings:500:package:image:norescue settings:500:package:image:older
+    settings:500:package:imagenone settings:500:package:quiet settings:500:about:news settings:500:about:package:news
+    settings:500:news settings:500:news:16 settings:500:news:16:end settings:500:news:wide settings:500:package:longrun)
+[[ $board == v1 ]] && shot_list+=(settings:500:package:prompt:navon settings:500:package:rows:bottom
+    settings:500:package:longrun:bottom settings:500:package:longrun:root settings:500:about:sysnews:navon)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package:prompt:turn settings:500:package:prompt16:back)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bt:500:headphones:none)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookkeys:500 bookkeys:500:slow)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookpage:2500 bookpage:2500:long bookhist:1000 bookhist:500:sheet

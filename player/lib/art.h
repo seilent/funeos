@@ -257,7 +257,7 @@ struct UpdDone {
     uint32_t id = 0, offset = 0;
     UpdCode code = UpdCode::Ok;
     bool pkg = false;
-    std::string word, pin_version;
+    std::string word, pin_version, name, sha;
 };
 
 constexpr int64_t kUpdStaleS = 7 * 86400;
@@ -479,6 +479,7 @@ public:
     uint32_t set_update_hold(bool on);
     bool update_hold_acked(uint32_t mark) const { return upd_ack_.load() >= mark || !th_.joinable(); }
     bool update_held() const { return upd_hold_.load(); }
+    void set_minor(bool on) { minor_ = on; }
     void set_update_floor(uint32_t seq) { upd_floor_ = seq; }
     uint32_t update_floor() const { return upd_floor_.load(); }
     uint32_t update_verifies() const { return upd_verifies_.load(); }
@@ -727,7 +728,7 @@ private:
     void upd_sweep();
     UpdCode pkg_begin(const UpdJob& j, UpdDone& d);
     UpdCode pkg_sums(const std::string& path, uint8_t* sha, uint8_t* elf, bool& tail);
-    UpdCode pkg_store();
+    UpdCode pkg_store(UpdDone& d);
     std::string pkg_dir() const { return card_dir_ + "/player"; }
     void get_busy(const GetJob& j);
     void boot_job(BootJob& j);
@@ -861,7 +862,7 @@ private:
     } upd_, pkg_;
     void upd_drop(const Upd& u);
     std::string upd_verified_, pkg_verified_;
-    std::atomic<bool> upd_hold_{false};
+    std::atomic<bool> upd_hold_{false}, minor_{false};
     std::atomic<uint32_t> upd_mark_{0}, upd_ack_{0};
     void upd_acked(uint32_t mark);
     std::atomic<uint32_t> upd_floor_{sig::running_seq()}, upd_verifies_{0};

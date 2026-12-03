@@ -223,7 +223,7 @@ void LinkServer::update_done(UpdDone& d, int64_t now)
     if (d.kind == UpdJob::Data)
         return upd_abort_all(d, now);
     if (d.kind == UpdJob::End && d.code == UpdCode::Ok)
-        app_.link_update_ready(now, false);
+        app_.link_update_ready(now, false, d.name, "");
     auto it = std::find_if(pending_.begin(), pending_.end(), [&](const Pending& q) { return q.id == d.id; });
     if (it == pending_.end())
         return;
@@ -334,7 +334,7 @@ void LinkServer::pkg_done(UpdDone& d, int64_t now)
     if (d.kind == UpdJob::Data)
         return upd_abort_all(d, now);
     if (d.kind == UpdJob::End && d.code == UpdCode::Ok)
-        app_.link_update_ready(now, true);
+        app_.link_update_ready(now, true, d.name, d.sha);
     auto it = std::find_if(pending_.begin(), pending_.end(), [&](const Pending& q) { return q.id == d.id; });
     if (it == pending_.end())
         return;

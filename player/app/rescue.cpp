@@ -23,6 +23,16 @@ namespace fd {
 
 namespace {
 
+static_assert(kLauncherIface == 2);
+
+void quiet_mark(const std::string& run, const RescueArgs& a, const char* word)
+{
+    std::string line = std::string(word) + " " + a.version + " " + a.seq + "\n";
+    fprintf(stderr, "funeos-rescue: quiet fune %s ends with no result, %s\n", a.version.c_str(), word);
+    if (!write_atomic(run + "/funeos.quiet", line.data(), line.size(), "", 0600))
+        fprintf(stderr, "funeos-rescue: funeos.quiet not written\n");
+}
+
 constexpr const char* kLogoEnds[] = {"funeos-bootlogo: shown", "funeos-bootlogo: no fb0 after",
                                      "funeos-bootlogo: dev/nobootlogo", "funeos-bootlogo: funeos runs"};
 
@@ -535,7 +545,7 @@ void unread_rows(FwList& L)
     }
 }
 
-static_assert(kHandoffIface == 1);
+static_assert(kHandoffIface == 2);
 
 bool rescue_hand(const RescueArgs& a, std::string& why)
 {
@@ -698,7 +708,13 @@ void Rescue::open(int64_t now)
     beat_at_ = input_at_ = poll_at_ = now;
     card_was_ = exists(path("/dev/mmcblk0p1"));
     refresh();
-    if (run_.adopt(now)) {
+    bool adopted = run_.adopt(now);
+    if (args_.quiet && (adopted || args_.ums || !hand_)) {
+        quiet_mark(env_.run, args_, !hand_ ? "handoff" : adopted ? "busy" : "card");
+        exit_ = kRescueStart;
+        return;
+    }
+    if (adopted) {
         const RescueRow* r = rescue_row(run_.verb().c_str());
         title_ = r ? r->title : run_.verb();
         verb_id_ = run_.verb();
@@ -1026,6 +1042,11 @@ const FwImage* Rescue::image_at(const std::string& p) const
 
 void Rescue::refuse(const std::string& line, const std::string& sub, int64_t now)
 {
+    if (args_.quiet) {
+        quiet_mark(env_.run, args_, "rescue");
+        exit_ = kRescueStart;
+        return;
+    }
     hand_ = asking_ = false;
     pend_line_ = line;
     pend_sub_ = sub;
@@ -1082,12 +1103,22 @@ void Rescue::hand_go(int64_t now)
     if (args_.entry == "player") {
         hand_ = false;
         std::string t = "fune " + args_.version;
-        if (!view_.card)
+        const char* q = !view_.card ? "card" : !image_why_.empty() ? "rescue" : nullptr;
+        if (args_.quiet && q) {
+            quiet_mark(env_.run, args_, q);
+            exit_ = kRescueStart;
+        } else if (!view_.card) {
             refuse(t + " not installed", card_line(card_), now);
-        else if (!image_why_.empty())
+        } else if (!image_why_.empty()) {
             refuse(t + " not installed", image_why_, now);
-        else if (!verb(Job::Battery, rescue_row("plbattery"), {}, "installing " + t, now))
-            refuse(t + " not installed", toast_sub_, now);
+        } else if (!verb(Job::Battery, rescue_row("plbattery"), {}, "installing " + t, now)) {
+            if (args_.quiet) {
+                quiet_mark(env_.run, args_, "battery");
+                exit_ = kRescueStart;
+            } else {
+                refuse(t + " not installed", toast_sub_, now);
+            }
+        }
         return;
     }
     std::string v = args_.version.empty() ? "known good" : args_.version;
@@ -1264,9 +1295,20 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
     case Job::Battery: {
         if (d.known && d.rc == 0 && !d.bound) {
             slot_was_ = slot_statement(env_.data);
-            if (!verb(Job::Install, rescue_row("plinstall"),
-                      {args_.image, args_.version, args_.seq, args_.size, args_.mtime, args_.need}, title_, now))
+            if (verb(Job::Install, rescue_row(args_.quiet ? "plquiet" : "plinstall"),
+                     {args_.image, args_.version, args_.seq, args_.size, args_.mtime, args_.need}, title_, now))
+                return;
+            if (!args_.quiet) {
                 refuse("fune " + args_.version + " not installed", toast_sub_, now);
+            } else {
+                quiet_mark(env_.run, args_, "rescue");
+                exit_ = kRescueStart;
+            }
+            return;
+        }
+        if (args_.quiet) {
+            quiet_mark(env_.run, args_, "battery");
+            exit_ = kRescueStart;
             return;
         }
         std::string line, sub;
@@ -1276,6 +1318,16 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
     }
     case Job::Install: {
         if (d.known && d.rc == 0) {
+            exit_ = kRescueStart;
+            return;
+        }
+        if (args_.quiet) {
+            std::string res = read_mark(env_.data + "/player.result");
+            std::string head = std::string(kHandoffQuiet) + " fune " + args_.version + " ";
+            if (last == "busy")
+                quiet_mark(env_.run, args_, "busy");
+            else if (res.compare(0, head.size(), head) != 0 && !exists(env_.data + "/player.job"))
+                quiet_mark(env_.run, args_, "rescue");
             exit_ = kRescueStart;
             return;
         }

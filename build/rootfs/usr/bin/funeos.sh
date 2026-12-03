@@ -107,7 +107,7 @@ rmode=0
 resc=
 rwhy=
 dwhy=
-hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg= hneed=
+hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg= hneed= hq= rq=
 pbin= pver= pline= pst=
 rums=0
 rlogo=0
@@ -1023,7 +1023,7 @@ recovery() {
         return 2
     fi
     if slot player player.new player.gone && ! plslot 30 remove flash; then
-        plfail "player package not removed${pline:+: $pline}" "The player package was not removed."
+        plfail "player update not removed${pline:+: $pline}" "The player update was not removed."
         return 1
     fi
     if [ $fam = x1600 ] && ! "$r/usr/bin/bootmode.sh" Recovery >> "$log" 2>&1; then
@@ -1153,10 +1153,10 @@ plpick() {
             say "player package $pver"
             ;;
         "1:none" | "3:off pin "*) say "player package $pline" ;;
-        "5:damaged "*) plfail "player package damaged: $w" "The player package is damaged." ;;
+        "5:damaged "*) plfail "player update damaged: $w" "The player update is damaged." ;;
         *)
             say "funeos-plslot pick exit $rc${pline:+, $pline}"
-            plfail "player package check failed" "The player package check failed."
+            plfail "player update check failed" "The player update check failed."
             ;;
     esac
     [ -z "$resc" ]
@@ -2263,7 +2263,7 @@ settle() {
 
 hand_read() {
     local l=$1 v p=
-    hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg= hneed=
+    hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg= hneed= hq=
     case $l in
         "firmware known-good "*)
             v=${l#firmware known-good }
@@ -2280,6 +2280,7 @@ hand_read() {
             ;;
         "keepk "*) l=${l#keepk } ;;
         "player "*) l=${l#player } p=1 ;;
+        "quiet "*) l=${l#quiet } p=1 hq=1 ;;
         *) return 1 ;;
     esac
     case $l in *" "*" "*" "*" "*" "?*) ;; *) return 1 ;; esac
@@ -2311,6 +2312,17 @@ hand_read() {
     hent=firmware
     [ -n "$hcls" ] || hent=keepk
     [ -z "$p" ] || hent=player
+}
+
+quiet_mark() {
+    local l=${2#quiet } v s
+    v=${l%% *}
+    l=${l#* }
+    s=${l%% *}
+    case $v in '' | .* | -* | *..* | *[!A-Za-z0-9._+-]*) v=- ;; esac
+    case $s in '' | *[!0-9]* | ???????????*) s=0 ;; esac
+    say "quiet fune $v ends with no result, $1"
+    (umask 077 && echo "$1 $v $s" > "$t/funeos.quiet.tmp") && mv -f "$t/funeos.quiet.tmp" "$t/funeos.quiet"
 }
 
 rescue_ok() {
@@ -2625,6 +2637,14 @@ rleave() {
     data_stop && settle && data_dir
 }
 
+slot_reset() {
+    if [ -n "$pst" ] && [ "$(slot_id)" != "$pst" ]; then
+        put_n 0 || crash_dead "runs not written" "The run count is not written."
+        put "$crashes" 0
+        put "$memx" 0
+    fi
+}
+
 rexit() {
     local e=$1 rc=0
     if [ -e "$lock/stop" ]; then
@@ -2640,6 +2660,7 @@ rexit() {
         case $status in
             0 | 10)
                 lun_clear
+                [ -z "$rq" ] || vwait
                 [ "$e" != data ] || data_stop || return 0
                 jrun || rc=$?
                 if [ $rc = 1 ]; then
@@ -2657,11 +2678,7 @@ rexit() {
                         put "$memx" 0 || say "rescue exit $status, m not reset"
                         ;;
                 esac
-                if [ -n "$pst" ] && [ "$(slot_id)" != "$pst" ]; then
-                    put_n 0 || crash_dead "runs not written" "The run count is not written."
-                    put "$crashes" 0
-                    put "$memx" 0
-                fi
+                slot_reset
                 safe1=0
                 [ $status = 0 ] || safe1=1
                 resc= rwhy= rums=0 rlogo=0 pst=
@@ -2726,6 +2743,20 @@ rexit() {
     crash_take "$status" "$n" "$c"
     lun_clear
     rums=0
+    if [ -n "$rq" ]; then
+        vwait
+        quiet_mark rescue "$rq"
+        rq= resc= rwhy= rlogo=0
+        if data_stop && settle; then
+            slot_reset
+            safe1=0 pst=
+            data_dir
+            say "rescue exit $status, quiet rescue crash, start funeos"
+        else
+            say "rescue exit $status, quiet rescue crash, rescue $resc"
+        fi
+        return 0
+    fi
     rcrash=$((rcrash + 1))
     if [ $rcrash -lt 3 ]; then
         say "rescue exit $status, rescue crash $rcrash, restart"
@@ -2756,6 +2787,7 @@ rpass() {
     rm -f "$t/funeos.hb" "$t/funeos.home" "$t/funeos.healthy" "$t/funeos.stop" "$t/funeos.rescue" "$t/funeos.web"
     webkeep=0
     bin=$rbin
+    rq=
     set -- --rescue "$e"
     if [ "$e" = firmware ] && [ -n "$hkg" ]; then
         set -- "$@" --known-good "$hkg"
@@ -2764,10 +2796,12 @@ rpass() {
         set -- "$@" --version "$hver" --seq "$hseq" --size "$hsize" --mtime "$hmt" --build "$hbld" --image "$himg"
     elif [ "$e" = player ]; then
         set -- "$@" --version "$hver" --seq "$hseq" --size "$hsize" --mtime "$hmt" --need "$hneed" --image "$himg"
+        [ -z "$hq" ] || set -- "$@" --quiet
+        [ -z "$hq" ] || rq="quiet $hver $hseq"
     fi
     if [ "$e" = firmware ] || [ "$e" = keepk ] || [ "$e" = player ]; then
         resc=menu
-        hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg= hneed=
+        hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg= hneed= hq=
     fi
     [ -z "$rwhy" ] || set -- "$@" --why "$rwhy"
     [ -n "$pst" ] || ! data_up || pst=$(slot_id)
@@ -3091,14 +3125,25 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
                 hand=$(head -c 1024 "$t/funeos.rescue" 2> /dev/null | head -n 1)
             rm -f "$t/funeos.rescue"
             put_n 0
-            if rescue_ok; then
+            if [ "${hand%% *}" = quiet ] && ! { rescue_ok && data_up && hand_read "$hand"; }; then
+                if rescue_ok && data_up; then
+                    quiet_mark handoff "$hand"
+                else
+                    quiet_mark rescue "$hand"
+                fi
+                say "exit $status, quiet handoff ends, funeos starts again"
+            elif rescue_ok; then
                 resc=menu
                 if [ -n "$hand" ] && hand_read "$hand"; then
                     resc=$hent
                 elif [ -n "$hand" ]; then
                     say "rescue handoff refused, the menu instead"
                 fi
-                say "exit $status, rescue from the power menu${hent:+, $hent}"
+                if [ -n "$hq" ]; then
+                    say "exit $status, quiet handoff, rescue installs fune $hver"
+                else
+                    say "exit $status, rescue from the power menu${hent:+, $hent}"
+                fi
             elif [ $fam = x1600 ]; then
                 say "exit $status, rescue mark with no usable rescue"
                 crash_dead "no rescue" "The recovery menu is missing." "funeos stopped."
@@ -3119,7 +3164,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
                     put "$memx" 0
                     say "exit $status, player package removed"
                 else
-                    plfail "player package not removed${pline:+: $pline}" "The player package was not removed."
+                    plfail "player update not removed${pline:+: $pline}" "The player update was not removed."
                 fi
                 continue
             fi

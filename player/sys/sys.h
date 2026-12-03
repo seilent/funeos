@@ -62,13 +62,15 @@ enum class UpdateNote { Missing, Bad, Battery, Other, Result };
 
 struct SysEvent {
     enum Type { Toast, LowBattery, UsbDialog, UsbDialogClose, ConfirmClose, UpdateReady, UpdateFailed, FwReady,
-                FwChecked, VendorFailed } type;
+                FwChecked, VendorFailed, PlFinished, PlEnded } type;
     SdNote note = SdNote::CardError;
     int capacity = 0;
     UpdateNote update = UpdateNote::Missing;
     UptInfo upt;
     FwList fw;
     FwImage img;
+    PlDone pl;
+    FwQuiet quiet;
     std::string part;
     bool ok = false;
 };
@@ -133,6 +135,7 @@ public:
     bool usb_mtp(bool from_dialog);
     bool usb_mtp_up() const { return usb_.mtp_up(); }
     bool usb_mtp_busy() const { return usb_.mtp_busy(); }
+    uint32_t mtp_seen() const { return mtp_seen_; }
     void set_mtp_hook(std::function<bool()> f) { usb_.set_mtp_hook(std::move(f)); }
     CardGate& mtp_gate() { return mtp_.gate(); }
     void mtp_off(int64_t bound_ms) { mtp_.off(bound_ms); }
@@ -176,11 +179,21 @@ public:
     bool poweroff_wanted() const { return poweroff_; }
     bool power_pending() const { return power_wait_; }
     bool update_check();
-    bool update_checking() const { return upt_.running() || fw_.running(); }
+    bool update_checking() const { return upt_.running() || fw_.running() || pl_.running(); }
     bool update_busy() const { return upt_.busy() || fw_.busy(); }
     bool fw_list();
     bool fw_check(const FwImage& m);
-    bool fw_hand(const FwImage& m, bool keep, std::string& line);
+    bool fw_hand(const FwImage& m, bool keep, std::string& line, bool quiet = false);
+    bool pl_job(PlJob j);
+    bool pl_running() const { return pl_.running(); }
+    uint32_t pl_min_seq() const;
+    bool pl_refuse(const std::string& line);
+    bool pl_refused(FwRefused& r) const;
+    bool pl_locked() const { return exists(run_ + "/plslot.lock"); }
+    bool pl_dev() const { return exists(data_ + "/dev/funeos"); }
+    bool pl_dark() const;
+    std::string run_note(const std::string& name) const;
+    bool set_run_note(const std::string& name, const std::string& text);
     const std::string& fw_build() const { return fw_build_; }
     const std::string& fw_version() const { return fw_version_; }
     void set_update_floor(uint32_t seq) { upt_floor_ = seq; }
@@ -212,16 +225,18 @@ public:
 
 private:
     bool charge_full() const { return charge_.done() && cable_ && cable(); }
+    static bool exists(const std::string& p);
     bool charge_cable();
     void hold(HoldKind k) override
     {
         upt_.cancel();
         fw_.cancel();
+        pl_.cancel();
         upt_ok_ = false;
         mtp_.hold(k, ops_.now_ms());
         r_.hold(k);
     }
-    bool held() override { return !upt_.running() && !fw_.running() && mtp_.held() && r_.held(); }
+    bool held() override { return !upt_.running() && !fw_.running() && !pl_.running() && mtp_.held() && r_.held(); }
     std::vector<SdTask> unheld() override;
     void resume(bool left) override;
     void rescan() override { r_.rescan(); }
@@ -265,6 +280,7 @@ private:
     std::deque<SysEvent> ev_;
     int64_t next_ = 0, check_at_ = 0;
     int polls_ = 0;
+    uint32_t mtp_seen_ = 0;
     bool poweroff_ = false, recovery_ = false, power_wait_ = false, battery_off_ = false, cable_ = false;
     UsbMode usb_start_ = UsbMode::Storage;
     bool usb_start_set_ = false;
@@ -272,7 +288,9 @@ private:
     bool hold_ = false;
     UptChecker upt_;
     FwLister fw_;
-    std::string fw_build_, fw_version_, data_;
+    PlWorker pl_;
+    std::string fw_build_, fw_version_, data_, run_;
+    mutable std::string refused_bad_;
     UptStamp upt_stamp_;
     UptInfo upt_info_;
     uint32_t upt_floor_ = sig::running_seq();

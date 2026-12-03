@@ -38,7 +38,7 @@ struct RescueEnv {
 
 struct RescueArgs {
     std::string entry, why;
-    bool ums = false, logo = false;
+    bool ums = false, logo = false, quiet = false;
     std::string cls, version, seq, size, mtime, build, image, known, need, player;
 };
 

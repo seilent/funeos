@@ -11238,14 +11238,33 @@ constexpr uint64_t kShotFloor = 64ull << 20;
 size_t frame_dump(Presenter& p, App& app, const std::string& fb, const std::string& state, mode_t mode)
 {
     p.flush();
+    bool trail = false;
+#ifdef FD_GL
+    uint32_t seq = 0, after = 0;
+    if constexpr (!Presenter::kScanCopy) {
+        auto lk = p.scan_lock();
+        p.scan_front(&seq);
+    }
+#endif
     Surface shown = p.screen();
     Buffer copy;
     Surface out = copy.surface();
     for (int y = 0; y < out.h; y++)
         for (int x = 0; x < out.w; x++)
             out.at(x, y) = shown.at(x, y);
-    Rect secret;
-    if (app.secret(secret))
+#ifdef FD_GL
+    if constexpr (!Presenter::kScanCopy) {
+        {
+            auto lk = p.scan_lock();
+            p.scan_front(&after);
+        }
+        trail = after != seq || seq != p.posted_seq();
+        if (trail)
+            log_info("funeos: frame dump seq %u%s blacked\n", seq, after == seq ? "" : " torn");
+    }
+#endif
+    Rect secret = kScreen;
+    if (trail || app.secret(secret))
         Canvas(out).fill(secret, tok::color_black);
     size_t n = copy.pix.size() * sizeof(Pix);
     std::string line = state_line(app);

@@ -531,8 +531,8 @@ to_loader() {
             ;;
         funeos)
             f=$(fune_serial) || die "funeOS adb is gone"
-            show "$adb_bin -s $f shell echo loader > /tmp/funeos-rebootcmd && reboot    under /tmp/funeos-devlock"
-            held && took=1 && got=$(ash "$f" "umask 077; mkdir /tmp/funeos-devlock 2> /dev/null || { echo held; exit 0; }; echo dx160-$verb > /tmp/funeos-devlock/owner && echo loader > /tmp/funeos-rebootcmd && echo sent && reboot || { rm -f /tmp/funeos-rebootcmd; rm -rf /tmp/funeos-devlock; echo failed; }") ||
+            show "$adb_bin -s $f shell echo loader > /tmp/funeos/funeos.rebootcmd && reboot    under /tmp/funeos-devlock"
+            held && took=1 && got=$(ash "$f" "umask 077; [ \"\$(find /tmp/funeos -maxdepth 0 -type d -user 0 ! -perm /022 2> /dev/null)\" = /tmp/funeos ] || { echo 'no root 755 run dir /tmp/funeos, no loader word written'; exit 0; }; mkdir /tmp/funeos-devlock 2> /dev/null || { echo held; exit 0; }; echo dx160-$verb > /tmp/funeos-devlock/owner && echo loader > /tmp/funeos/funeos.rebootcmd && echo sent && reboot || { rm -f /tmp/funeos/funeos.rebootcmd; rm -rf /tmp/funeos-devlock; echo failed; }") ||
                 got=
             [[ $got == sent ]] || die "the funeOS reboot to the loader: ${got:-no answer}"
             await_loader "$loader_s" || die "no rockusb within $loader_s s of the funeOS reboot"

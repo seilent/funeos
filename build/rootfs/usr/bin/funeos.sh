@@ -2237,7 +2237,7 @@ data_mark() {
     done < "$r/proc/mounts"
     [ "$v" = dx160 ] && return 0
     tell "data mark ${v:-not found}, loader"
-    echo loader 2> /dev/null > "$r/tmp/funeos-rebootcmd" || tell "loader word not written"
+    run_dir && echo loader 2> /dev/null > "$t/funeos.rebootcmd" || tell "loader word not written"
     "$r/sbin/reboot"
     exit 0
 }

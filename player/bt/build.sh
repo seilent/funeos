@@ -566,6 +566,7 @@ st_asrsrt() {
 
 stages=(zlib pcre2 libffi glib expat dbus ncurses readline sbc fdk aptx ldac ldacdec alsa bluez bluealsa ldacrt aptxrt asrsrt host)
 [[ $bt_arch != mips ]] || stages+=(amixer)
+[[ $bt_arch != a32 ]] || stages=(zlib pcre2 libffi glib expat dbus ncurses readline sbc fdk aptx ldac ldacdec alsa bluez bluealsa host)
 
 key() {
     { cd "$here" && sha256sum build.sh ldacdec.h && echo "$fdk_type"
@@ -660,7 +661,7 @@ collect() {
         "$st" -o "$bin/amixer" "$B/alsa-utils/amixer/amixer"
         cp -a "$P/usr/share/alsa" "$out/alsa"
     fi
-    if [[ $bt_arch == a64 ]]; then
+    if [[ $bt_arch == a64 || $bt_arch == a32 ]]; then
         "$st" -o "$bin/btmgmt" "$B/bluez/tools/btmgmt"
         "$st" -o "$bin/dbus-daemon" "$P/usr/bin/dbus-daemon"
     fi
@@ -688,7 +689,7 @@ collect() {
         cp "$S/alsa-lib-1.2.16.1/COPYING" "$lic/alsa-lib.txt"
         cp "$S/alsa-utils-1.2.16/COPYING" "$lic/alsa-utils.txt"
     fi
-    if [[ $bt_arch == a64 ]]; then
+    if [[ $bt_arch == a64 || $bt_arch == a32 ]]; then
         cp "$S/expat-2.9.0/COPYING" "$lic/expat.txt"
         cp "$S/readline-8.3/COPYING" "$lic/readline.txt"
         cp "$S/ncurses-6.6/COPYING" "$lic/ncurses.txt"
@@ -764,10 +765,6 @@ all() {
         host_only
         return 0
     fi
-    if [[ $bt_arch == a32 ]]; then
-        host_only expat dbus
-        return 0
-    fi
     deps
     [[ -f $P/.usr ]] || rm -rf "${P:?}" "${out:?}/stamp"
     mkdir -p "$S" "$B" "$P" "$out/stamp" "$out/log" "$out/tmp" "$out/hostbin"
@@ -782,32 +779,30 @@ all() {
         stage "$s"
     done
     grep "^bt/build.sh: bluez " "$out/log/bluez.log"
-    grep "^ldacrt: " "$out/log/ldacrt.log"
-    grep "^aptxrt: " "$out/log/aptxrt.log"
-    grep "^asrsrt: " "$out/log/asrsrt.log"
-    collect
-    tools
+    if [[ $bt_arch == a32 ]]; then
+        collect
+    else
+        grep "^ldacrt: " "$out/log/ldacrt.log"
+        grep "^aptxrt: " "$out/log/aptxrt.log"
+        grep "^asrsrt: " "$out/log/asrsrt.log"
+        collect
+        tools
+    fi
     repro
     list
     key out > "$out/stamp/out"
 }
 
 host_only() {
-    local e name url sha f s
+    local e name url sha f
     for e in "${sources[@]}"; do
         read -r name url sha <<< "$e"
         case $name in expat-* | dbus-*) fetch "$url" "$cache/$name" "$sha" ;; esac
     done
-    if (($#)); then
-        fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
-        tc_unpack
-    fi
     mkdir -p "$S" "$B" "$P" "$out/stamp" "$out/log" "$out/tmp"
     rm -f "$out/stamp/out"
     export TMPDIR=$out/tmp
-    for s in "$@" host; do
-        stage "$s"
-    done
+    stage host
     for f in "$out/host/bin/dbus-daemon" "$out/host/lib/libdbus-1.a"; do
         [[ -f $f ]] || { echo "bt/build.sh: no $f" >&2; exit 1; }
         echo "bt/build.sh: $f $(stat -c %s "$f") bytes $(md5sum < "$f" | cut -c1-32)"

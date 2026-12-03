@@ -1,0 +1,21 @@
+bootimg 2.bin 7386efc905390b4a212979d6e45b1445
+system 6.bin d147aabde49e1b4de3dc34ff0c54d3cb
+config IKCONFIG 2c029a261ae40e333892f254f50f1be8
+banner Linux version 3.10.26 (slave@azslave5h) (gcc version 4.8 (GCC) ) #1 SMP PREEMPT Wed Jul 31 16:24:44 JST 2019
+module cxd3778gf_dnc_core.ko a8c2b6b399076ba11ad9a2d72cf23828
+module gspca_main.ko c33619fa616af76251f7383c5cdd3299
+module icx_carddet.ko 6585ecdd1d560aebadd19f786f98c016
+module icx_nvp_emmc.ko 135d94b36a57dfd80e50edd691eda58a
+module icx_usbconn.ko 55c987253a1dfb85701cd60e97c3287e
+module icx_usbscsi.ko 3d4d1f69bba436e133467d316b671af6
+module lcd.ko d7771a91814aef44d10e04c503d57a69
+module mtk_stp_bt_soc.ko 85eb05a93e97037f83899f2f88f0b90f
+module mtk_stp_wmt_soc.ko 7e687c2ce5acd3653a50a68a65735368
+module mtk_wmt_detect.ko d0518dc54a1d587b4b3f77c23e797ece
+module radio-si4708icx.ko 42529a35bdfadd99cdfee11c75884889
+module wm_key.ko 770e7d5a7cc201d40f6ec3c7d3f0d785
+rebuilt gspca_main.ko
+rebuilt lcd.ko
+rebuilt mtk_stp_bt_soc.ko
+rebuilt mtk_stp_wmt_soc.ko
+rebuilt mtk_wmt_detect.ko

@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../../.." && pwd)
+cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
+out=${FUNEOS_A30_KERNEL_OUT:-$repo-a30-kernel-out}
+gpl=${FUNEOS_A30_GPL:-$cache/sony/linux-kernel-3.10.26.tar.gz}
+gpl_url=https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/linux-kernel-3.10.26.tar.gz
+gpl_sha=3aef2bdcc4ecd43ab9fed0f038fa384e2515c58851573908dc8b1743febb1609
+tc=$cache/arm-eabi-4.8
+tc_rev=26e93f6af47f7bd3a9beb5c102a5f45e19bfa38a
+tc_url=https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-eabi-4.8/+archive/$tc_rev.tar.gz
+tc_sum=8f1c04726c628172380b7fe9fc423f1c5e4eb3fe87d85f0e3dd85cdc699c6f19
+v2e=$here/v2e.txt
+pins=$here/stock.txt
+
+die() {
+    echo "build/a30/kmod/build.sh: $*" >&2
+    exit 1
+}
+
+pin() {
+    awk -v k="$1" '$1 == k {print $3}' "$pins"
+}
+
+content_sum() {
+    (
+        cd "$1"
+        find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+        find . -type l -printf '%p -> %l\n' | LC_ALL=C sort
+        find . -type f -perm -u+x | LC_ALL=C sort
+    ) | sha256sum | cut -c1-64
+}
+
+fetch() {
+    local url=$1 dst=$2
+    mkdir -p "$(dirname "$dst")"
+    curl -sSfL --retry 4 --connect-timeout 30 --max-time 1800 -o "$dst.part.$$" "$url" ||
+        { rm -f "$dst.part.$$"; die "$url not fetched"; }
+    mv "$dst.part.$$" "$dst"
+}
+
+(( $# == 1 )) || { echo "usage: build/a30/kmod/build.sh PARTS (the dir of Sony's ZX300 2.02 update parts 2.bin and 6.bin)" >&2; exit 2; }
+boot=$1/2.bin
+sys=$1/6.bin
+command -v debugfs > /dev/null || die "no debugfs to read the ZX300 system image with"
+mkdir -p "$out"
+exec 9> "$out/.lock"
+flock -n 9 || die "another build holds $out/.lock"
+
+tcd=$tc/$tc_rev
+if [[ ! -d $tcd || $(content_sum "$tcd") != "$tc_sum" ]]; then
+    a=$tc/arm-eabi-4.8-$tc_rev.tar.gz
+    [[ -f $a ]] || fetch "$tc_url" "$a"
+    x=$(mktemp -d "$tc/x.XXXXXX")
+    tar -C "$x" -xzf "$a"
+    got=$(content_sum "$x")
+    [[ $got == "$tc_sum" ]] || { rm -rf "${x:?}"; die "$a holds content $got, want $tc_sum; remove it to fetch it again"; }
+    rm -rf "${tcd:?}"
+    mv "$x" "$tcd"
+fi
+echo "build/a30/kmod/build.sh: toolchain $tcd content $tc_sum"
+
+[[ -f $gpl ]] || fetch "$gpl_url" "$gpl"
+id=$(stat -c '%s %Y' "$gpl")
+if [[ $(cat "$out/.gpl" 2> /dev/null) != "$id $gpl_sha" ]]; then
+    echo "$gpl_sha  $gpl" | sha256sum -c --status || die "sha256 mismatch for $gpl"
+    echo "$id $gpl_sha" > "$out/.gpl"
+fi
+
+[[ $(md5sum < "$boot" | cut -c1-32) == "$(pin bootimg)" ]] || die "$boot is not md5 $(pin bootimg), the ZX300 2.02 bootimg"
+[[ $(md5sum < "$sys" | cut -c1-32) == "$(pin system)" ]] || die "$sys is not md5 $(pin system), the ZX300 2.02 system"
+st=$out/stock
+stamp="$(md5sum < "$pins" | cut -c1-32) $(md5sum < "$v2e" | cut -c1-32)"
+if [[ $(cat "$st/.src" 2> /dev/null) != "$stamp" ]]; then
+    rm -rf "${st:?}"
+    mkdir -p "$st/modules"
+    python3 - "$boot" "$st" <<'PY'
+import lzma
+import struct
+import sys
+import zlib
+
+d = open(sys.argv[1], "rb").read()
+o = 2048
+if d[o:o + 4] != b"\x88\x16\x88\x58" or d[o + 8:o + 14] != b"KERNEL":
+    sys.exit("build/a30/kmod/build.sh: no MTK KERNEL header at 2048 of the bootimg")
+size, = struct.unpack_from("<I", d, o + 4)
+z = d[o + 512:o + 512 + size]
+i = 0
+while True:
+    i = z.find(b"\xfd7zXZ\x00", i)
+    if i < 0:
+        sys.exit("build/a30/kmod/build.sh: no xz stream in the zImage decompresses")
+    try:
+        raw = lzma.LZMADecompressor(format=lzma.FORMAT_XZ).decompress(z[i:])
+        break
+    except lzma.LZMAError:
+        i += 1
+c = raw.find(b"IKCFG_ST")
+k = raw.find(b"Linux version ")
+if c < 0 or k < 0:
+    sys.exit("build/a30/kmod/build.sh: no IKCONFIG or banner in the kernel")
+open(sys.argv[2] + "/Image", "wb").write(raw)
+open(sys.argv[2] + "/config", "wb").write(zlib.decompressobj(31).decompress(raw[c + 8:]))
+open(sys.argv[2] + "/banner", "wb").write(raw[k:raw.index(b"\n", k) + 1])
+PY
+    [[ $(cat "$st/banner") == "$(sed -n 's/^banner //p' "$pins")" ]] || die "the bootimg kernel says '$(cat "$st/banner")'"
+    [[ $(md5sum < "$st/config" | cut -c1-32) == "$(pin config)" ]] || die "the bootimg IKCONFIG is not md5 $(pin config)"
+    venv=$cache/a30-kmod-venv-$(sha256sum < "$v2e" | cut -c1-12)
+    if [[ ! -x $venv/bin/kallsyms-finder ]]; then
+        { python3 -m venv "$venv" &&
+            "$venv/bin/pip" install -q --require-hashes --no-deps --only-binary :all: -r "$v2e"; } ||
+            die "the kallsyms venv $venv did not install from $v2e"
+    fi
+    "$venv/bin/kallsyms-finder" "$st/Image" 2> "$st/kallsyms.err" |
+        sed -nE 's/^ *([0-9a-fA-F]{8,16} [A-Za-z] [^ ]+) *$/\1/p' > "$st/kallsyms" ||
+        die "kallsyms-finder failed on $st/Image, $st/kallsyms.err"
+    (( $(grep -c ' __ksymtab_' "$st/kallsyms") > 1000 )) || die "kallsyms-finder found too few exports in $st/Image"
+    while read -r k m sum; do
+        [[ $k == module ]] || continue
+        debugfs -R "dump /lib/modules/$m $st/modules/$m" "$sys" 2> /dev/null
+        [[ -f $st/modules/$m && $(md5sum < "$st/modules/$m" | cut -c1-32) == "$sum" ]] ||
+            die "/lib/modules/$m in $sys is not md5 $sum"
+    done < "$pins"
+    echo "$stamp" > "$st/.src"
+fi
+echo "build/a30/kmod/build.sh: stock $(cat "$st/banner")"
+
+image=funeos-kernel:$(sha256sum < "$repo/kernel/Containerfile" | cut -c1-12)
+pm=(podman)
+[[ -z ${FUNEOS_PODMAN_ROOT:-} ]] || pm+=(--root "$FUNEOS_PODMAN_ROOT/user" --runroot "$FUNEOS_PODMAN_ROOT/user-run")
+if ! "${pm[@]}" image exists "$image" 2> /dev/null; then
+    "${pm[@]}" build -q -t "$image" -f "$repo/kernel/Containerfile" "$repo/kernel" > "$out/image.log" 2>&1 ||
+        { tail -n 30 "$out/image.log"; die "podman build failed, log $out/image.log"; }
+fi
+
+hash=$(cd "$here" && find . -type f ! -name '*.pyc' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-64)
+log=$out/build.log
+start=$(date +%s)
+if ! "${pm[@]}" run --rm -v "$here:/a30:ro" -v "$out:/out" -v "$gpl:/gpl.tar.gz:ro" -v "$tcd:/tc:ro" "$image" \
+    bash /a30/build-in.sh "$(nproc)" "$gpl_sha" > "$log" 2>&1; then
+    grep -E '^kernel:' "$log" || true
+    tail -n 30 "$log"
+    die "build failed, log $log"
+fi
+grep -E '^kernel:' "$log" || true
+want=$(awk '$1 == "rebuilt" {print $2}' "$pins" | paste -sd,)
+python3 "$here/modcheck.py" --stock "$st/modules" --rebuilt "$out/rebuilt" --exports "$st/kallsyms" --want "$want" \
+    "$out"/modules/*.ko > "$out/check.txt" || { cat "$out/check.txt"; die "module checks failed, $out/check.txt"; }
+cat "$out/check.txt"
+{
+    echo "tree $hash"
+    echo "toolchain arm-eabi-4.8 $tc_rev content $tc_sum"
+    echo "gpl $gpl_sha"
+    echo "stock bootimg $(pin bootimg) system $(pin system) config $(pin config)"
+    echo "config $(md5sum < "$out/config" | cut -c1-32)"
+    sed 's/^/delta /' "$out/config-delta.txt"
+    for f in "$out"/modules/*.ko; do
+        echo "module ${f##*/} $(stat -c %s "$f") $(md5sum < "$f" | cut -c1-32)"
+    done
+    sed -n 's/^check: //p' "$out/check.txt"
+    echo "time $(( $(date +%s) - start )) s"
+} > "$out/report.txt"
+cat "$out/report.txt"

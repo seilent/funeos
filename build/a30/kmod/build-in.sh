@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+jobs=$1 gpl_sha=$2
+a=/a30
+o=/out
+src=$o/src
+ours=(net/bluetooth/bluetooth.ko net/bluetooth/rfcomm/rfcomm.ko drivers/bluetooth/hci_vhci.ko)
+
+export PATH=/tc/bin:$PATH
+command -v arm-eabi-gcc > /dev/null || { echo "kernel: no arm-eabi-gcc in /tc/bin" >&2; exit 1; }
+echo "kernel: $(arm-eabi-gcc -v 2>&1 | tail -n 1)"
+if [[ $(cat "$src/.funeos-gpl" 2> /dev/null) != "$gpl_sha" ]]; then
+    echo "kernel: extracting the GPL tree"
+    rm -rf "${src:?}"
+    mkdir -p "$src"
+    tar --no-same-owner -xzf /gpl.tar.gz -C "$src"
+    echo "$gpl_sha" > "$src/.funeos-gpl"
+fi
+cd "$src"
+MK=(make ARCH=arm CROSS_COMPILE=arm-eabi- "HOSTCC=gcc -fcommon" LOCALVERSION=)
+
+syms=$(sed -nE 's/^(# )?(CONFIG_[A-Za-z0-9_]+)[= ].*/\2/p' "$a/bt.config" | paste -sd'|')
+grep -v -E "^(# )?($syms)[= ]" "$o/stock/config" > .config
+cat "$a/bt.config" >> .config
+"${MK[@]}" olddefconfig > /dev/null
+cp .config "$o/config"
+awk '
+function parse(line, s) {
+    if (line ~ /^CONFIG_[A-Za-z0-9_]+=/) {
+        s = line
+        sub(/=.*/, "", s)
+        key = s
+        val = substr(line, length(s) + 2)
+        return 1
+    }
+    if (line ~ /^# CONFIG_[A-Za-z0-9_]+ is not set$/) {
+        s = line
+        sub(/^# /, "", s)
+        sub(/ is not set$/, "", s)
+        key = s
+        val = "n"
+        return 1
+    }
+    return 0
+}
+FILENAME == ARGV[1] { if (parse($0)) frag[key] = val; next }
+FILENAME == ARGV[2] { if (parse($0)) stock[key] = val; next }
+{ if (parse($0)) { now[key] = val; order[++n] = key } }
+END {
+    bad = 0
+    for (k in frag)
+        if (!(k in now) || now[k] != frag[k]) { print "lost " k " want " frag[k] " got " (k in now ? now[k] : "absent"); bad = 1 }
+    for (k in stock)
+        if (!(k in frag) && (!(k in now) || now[k] != stock[k])) { print "moved " k " " stock[k] " to " (k in now ? now[k] : "absent"); bad = 1 }
+    for (i = 1; i <= n; i++) {
+        k = order[i]
+        if (k in stock || k in frag)
+            continue
+        print "added " k "=" now[k]
+        if (now[k] != "n" && k !~ /^CONFIG_BT_/)
+            bad = 1
+    }
+    exit bad
+}' "$a/bt.config" "$o/stock/config" .config > "$o/config-delta.txt" ||
+    { cat "$o/config-delta.txt"; echo "kernel: the config moved or set an option outside CONFIG_BT_" >&2; exit 1; }
+echo "kernel: config: the stock config with bt.config, $(grep -c '^added ' "$o/config-delta.txt") options added" \
+    "($(grep -c '^added .*=[^n]' "$o/config-delta.txt" || true) set), none moved"
+
+echo "kernel: make -j$jobs modules"
+"${MK[@]}" -j"$jobs" modules
+rm -rf "${o:?}/modules" "${o:?}/rebuilt"
+mkdir -p "$o/modules" "$o/rebuilt"
+for m in "${ours[@]}"; do
+    [[ -f $m ]] || { echo "kernel: no $m" >&2; exit 1; }
+    arm-eabi-strip --strip-debug -o "$o/modules/${m##*/}" "$m"
+done
+n=0
+while read -r m; do
+    m=${m#kernel/}
+    [[ -f $o/stock/modules/${m##*/} ]] || continue
+    arm-eabi-strip --strip-debug -o "$o/rebuilt/${m##*/}" "$m"
+    n=$((n + 1))
+done < modules.order
+echo "kernel: $(ls "$o/modules" | paste -sd' '), $n shipped modules rebuilt: $(ls "$o/rebuilt" | paste -sd' ')"
+echo "kernel: ok"

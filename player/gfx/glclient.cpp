@@ -64,6 +64,49 @@ const char* node_open()
     return found;
 }
 
+[[maybe_unused]] bool fd_writes(const char* fd_dir, const char* fd)
+{
+    std::string s = read_small(std::string(fd_dir) + "info/" + fd);
+    size_t at = s.find("flags:");
+    unsigned flags = 0;
+    return at == std::string::npos || sscanf(s.c_str() + at, "flags: %o", &flags) != 1 ||
+           (flags & O_ACCMODE) != O_RDONLY;
+}
+
+[[maybe_unused]] std::string node_held()
+{
+    DIR* d = opendir("/proc");
+    if (!d)
+        return std::string("/proc not read: ") + strerror(errno);
+    std::string found;
+    long self = (long)getpid();
+    while (dirent* e = readdir(d)) {
+        if (!found.empty())
+            break;
+        if (e->d_name[0] < '1' || e->d_name[0] > '9' || atol(e->d_name) == self)
+            continue;
+        char dir[64];
+        snprintf(dir, sizeof dir, "/proc/%s/fd", e->d_name);
+        DIR* f = opendir(dir);
+        if (!f)
+            continue;
+        while (dirent* x = readdir(f)) {
+            if (x->d_name[0] == '.')
+                continue;
+            char path[320], link[128] = {};
+            snprintf(path, sizeof path, "%s/%s", dir, x->d_name);
+            if (readlink(path, link, sizeof link - 1) > 0)
+                for (const char* n : board::kGlHelperNodes)
+                    if (!strcmp(link, n) && fd_writes(dir, x->d_name))
+                        found = std::string(n) + " is open for writing in pid " + e->d_name + " (" +
+                                trim(read_small(std::string("/proc/") + e->d_name + "/comm")) + ")";
+        }
+        closedir(f);
+    }
+    closedir(d);
+    return found;
+}
+
 std::string sock_sizes(const int* sv, int want)
 {
     for (int k = 0; k < 2; k++)
@@ -466,6 +509,9 @@ bool GlClient::start(bool pend_written)
     }
     if (const char* n = node_open())
         return refuse(std::string(n) + " is open in the player", nullptr);
+    if constexpr (board::kDisplay == board::Display::Fbdev)
+        if (std::string h = node_held(); !h.empty())
+            return refuse(h, nullptr);
     int exe = ::open(cfg_.exe.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     struct stat st;
     if (exe < 0 || fstat(exe, &st) != 0 || !S_ISREG(st.st_mode) || (st.st_mode & (S_ISUID | S_ISGID)) ||

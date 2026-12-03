@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fd::sig {
@@ -21,6 +22,12 @@ constexpr size_t kSvcBoardsMax = 3;
 constexpr size_t kPlStatementMax = 512;
 constexpr size_t kPlBoardMax = 16;
 constexpr size_t kPinLen = 16;
+constexpr size_t kPlNotesMax = 8192;
+constexpr size_t kChangeVersions = 16;
+constexpr size_t kChangeLines = 3;
+constexpr size_t kChangeText = 40;
+constexpr size_t kFloorLines = 16;
+constexpr size_t kFloorMax = 1u << 16;
 
 struct Key {
     uint8_t id[kIdLen];
@@ -106,8 +113,15 @@ struct PlStatement {
     std::string pin_version;
     uint64_t size = 0;
     uint8_t sha[kShaLen] = {};
+    uint16_t notes_size = 0;
+    uint8_t notes_sha[kShaLen] = {};
     uint8_t sig[kSigLen] = {};
     std::string body;
+};
+
+struct FloorLine {
+    std::string build;
+    uint32_t seq = 0;
 };
 
 enum class PlCheck { Ok, Unsigned, File, Layout, Firmware, Key, Board, Size, Signature };
@@ -118,5 +132,12 @@ PlCheck verify_pl(const PlStatement& st);
 const char* pl_reason(PlCheck c);
 PlCheck pl_read(int fd, uint64_t size, const char* board, PlStatement& st, uint64_t& elf_size);
 bool pl_tail(int fd, uint64_t size);
+bool version_ok(std::string_view v);
+std::string changes_problem(const char* p, size_t n, std::string_view own);
+std::vector<FloorLine> floor_parse(const std::string& text, std::vector<int>* skipped);
+int floor_load(const std::string& path, std::vector<FloorLine>& out, std::vector<int>* skipped);
+std::string floor_text(const std::vector<FloorLine>& lines);
+uint32_t floor_seq(const std::vector<FloorLine>& lines, const std::string& build);
+void floor_put(std::vector<FloorLine>& lines, const std::string& build, uint32_t seq);
 
 }

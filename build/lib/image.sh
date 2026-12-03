@@ -126,6 +126,14 @@ tag_of() {
     strings -n 8 "$1" | sed -n 's/^FUNEOS_VERSION //p' | LC_ALL=C sort -u
 }
 
+changes_cut() {
+    local s
+    s=$(cat "$1/seq")
+    [[ $s != 0 ]] || s=$("$repo/build/sign/fwseq.sh" "${2%%-*}")
+    python3 "$repo/build/sign/fwstate.py" imgchanges --changes "$repo/build/release/changes.txt" --seq "$s" \
+        --out "$3" > /dev/null || die "no changes cut for $2 (seq $s) from build/release/changes.txt"
+}
+
 hooks_check() {
     local rc=0
     grep -qaF 'FUNEOS_WEB_HOOKS 1' "$1" || rc=$?
@@ -369,6 +377,8 @@ player_files() {
     [[ $ver =~ ^[A-Za-z0-9._+-]+$ ]] || die "$o/$arch/funeos carries no single FUNEOS_VERSION tag"
     echo "$ver" > "$g/etc/funeos/version"
     chmod 664 "$g/etc/funeos/version"
+    changes_cut "$o" "$ver" "$g/etc/funeos/changes"
+    chmod 664 "$g/etc/funeos/changes"
     if [[ -n $rootra ]]; then
         install -D -m 775 "$repo/build/lib/rootra/S23_funeos_rootra" "$g/etc/init.d/S23_funeos_rootra"
         echo "$rootra" > "$g/etc/funeos/rootra"
@@ -545,6 +555,8 @@ cmd_pack() {
     cp "$u/iso/ota_config.in" "$iso/ota_config.in"
     [[ -z $compat ]] || printf '%s\n' "$compat" > "$iso/ota_v0/ota_compatibility.in"
     id_root "$stage" > "$iso/funeos.id"
+    sudo -n cat "$stage/etc/funeos/changes" | tee "$iso/funeos.changes" > /dev/null ||
+        die "no etc/funeos/changes in $stage"
     mkdir -p "$(dirname "$out")"
     rm -f "$dir/$b.iso"
     find "$iso" -exec touch -h -d "@$epoch" {} +
@@ -627,8 +639,12 @@ cmd_verify() {
     else
         [[ ! -e $t/iso/ota_v0/ota_compatibility.in ]] || die "ota_v0/ota_compatibility.in in the image, $recipe has no ota_compat line"
     fi
-    diff <({ files "$u/iso"; echo ./funeos.id; [[ -z $compat ]] || echo ./ota_v0/ota_compatibility.in; } | LC_ALL=C sort -u) \
-        <(files "$t/iso") || die "iso file set differs from stock and funeos.id"
+    diff <({
+        files "$u/iso"
+        echo ./funeos.id
+        echo ./funeos.changes
+        [[ -z $compat ]] || echo ./ota_v0/ota_compatibility.in
+    } | LC_ALL=C sort -u) <(files "$t/iso") || die "iso file set differs from stock, funeos.id and funeos.changes"
     cmp -s "$u/iso/ota_config.in" "$t/iso/ota_config.in" && cmp -s "$u/iso/ota_v0/ota_v0.ok" "$t/iso/ota_v0/ota_v0.ok" ||
         die "ota_config.in or ota_v0.ok differs from stock"
     mask() {
@@ -636,7 +652,8 @@ cmd_verify() {
     }
     diff <(mask "$u/iso/ota_v0/ota_update.in") <(mask "$t/iso/ota_v0/ota_update.in") ||
         die "ota_update.in differs from stock beyond the rootfs and kernel size and md5"
-    echo "fw-$b: iso file set as stock with funeos.id${compat:+ and ota_v0/ota_compatibility.in}, ota_config.in, ota_v0.ok and ota_update.in as stock"
+    echo "fw-$b: iso file set as stock with funeos.id, funeos.changes${compat:+ and ota_v0/ota_compatibility.in}," \
+        "ota_config.in, ota_v0.ok and ota_update.in as stock"
     walk "$t/iso/ota_v0" xImage "$t/xImage"
     walk "$t/iso/ota_v0" rootfs.squashfs "$t/rootfs.squashfs"
     cmp -s "$t/xImage" "$(hook_kernel ximage)" || die "xImage differs from $(hook_kernel ximage)"
@@ -847,6 +864,11 @@ EOF
         die "funeos.id does not compare with the rootfs"
     [[ -z $bad ]] || die "funeos.id differs from the rootfs: $bad"
     echo "fw-$b: funeos.id names the rootfs: $(tr '\n' ' ' < "$t/iso/funeos.id")"
+    changes_cut "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b" "$f" "$t/changes.want"
+    sudo -n cat "$t/rn/etc/funeos/changes" | cmp -s - "$t/changes.want" &&
+        cmp -s "$t/iso/funeos.changes" "$t/changes.want" ||
+        die "/etc/funeos/changes or funeos.changes is not the cut of build/release/changes.txt"
+    echo "fw-$b: /etc/funeos/changes and funeos.changes are the cut at its seq, $(wc -l < "$t/changes.want") lines"
     hook_kernel verify
     hook_verify_extra
     reports=()
@@ -874,8 +896,8 @@ cmd_info() {
             die "info: $img ota_v0/ota_compatibility.in is not the ota_compat line of $recipe"
     fi
     diff <(files "$u/iso" | grep -vxF ./ota_v0/ota_compatibility.in) \
-        <(files "$it/iso" | grep -vxF -e ./funeos.id -e ./ota_v0/ota_compatibility.in) > /dev/null ||
-        die "info: $img iso file set differs from stock and funeos.id"
+        <(files "$it/iso" | grep -vxF -e ./funeos.id -e ./funeos.changes -e ./ota_v0/ota_compatibility.in) \
+        > /dev/null || die "info: $img iso file set differs from stock, funeos.id and funeos.changes"
     cmp -s "$u/iso/ota_config.in" "$it/iso/ota_config.in" && cmp -s "$u/iso/ota_v0/ota_v0.ok" "$it/iso/ota_v0/ota_v0.ok" ||
         die "info: $img ota_config.in or ota_v0.ok differs from stock"
     mask() { sed -E '/^img_name=(rootfs|xImage)/,/^$/ s/^img_(size|md5)=.*/img_\1=X/' "$1"; }
@@ -1201,6 +1223,9 @@ stage_rootfs() {
     testkey_mark "$o" > "$dir/testkey"
     add 644 "$dir/testkey" etc/funeos/testkey player
     add 644 "$o/datatable" etc/funeos/datatable player
+    mkdir -p "$dir/gen/etc/funeos"
+    changes_cut "$o" "$(tag_of "$o/$arch/funeos")" "$dir/gen/etc/funeos/changes"
+    add 644 "$dir/gen/etc/funeos/changes" etc/funeos/changes player
     if package ca; then
         add 644 "$o/ca/ca.der" usr/share/funeos/ca.der player
         add 644 "$o/ca/ca.idx" usr/share/funeos/ca.idx player
@@ -1366,6 +1391,11 @@ stage_verify() {
     hook_pack keys
     class_guard "$dir/$b.files"
     hook_kernel verify
+    f=$(awk '$1 == "./etc/funeos/changes" && $2 == "f" {print $5}' "$dir/$b.files")
+    [[ -n $f && -f $f ]] || die "$b.files: no etc/funeos/changes"
+    mkdir -p "$t"
+    changes_cut "$o" "$(tag_of "$o/$arch/funeos")" "$t/changes.want"
+    cmp -s "$f" "$t/changes.want" || die "$b.files: etc/funeos/changes is not the cut of build/release/changes.txt"
     if [[ $fs == ext4 ]]; then
         ext4_check "$out/system.img" system.img
         n=$(stat -c %s "$out/system.img")

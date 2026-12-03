@@ -46,7 +46,6 @@ enum PickExit { kRun = 0, kNone = 1, kOffPin = 3, kUnread = 4, kDamaged = 5 };
 constexpr size_t kBlock = 128u << 10;
 constexpr uint64_t kHoldSpan = 2u << 20;
 constexpr int64_t kHoldCapS = 30 * 60;
-constexpr size_t kFloorLines = 16;
 constexpr int kRmDepth = 64;
 constexpr const char* kTrusts[] = {"release", "fwtest", "testkey"};
 
@@ -54,41 +53,22 @@ std::string root, data, slot, etc, run;
 bool dev_log = false, held = false;
 std::string hold;
 
+std::vector<std::string> split_words(const char* s)
+{
+    std::vector<std::string> out;
+    for (const char* p = s; *p;) {
+        const char* e = strchr(p, ' ');
+        out.emplace_back(p, e ? (size_t)(e - p) : strlen(p));
+        p = e ? e + 1 : p + strlen(p);
+    }
+    return out;
+}
+
 const char* word(int rc)
 {
-    switch (rc) {
-    case kOk:
-        return "ok";
-    case kUnsigned:
-        return "unsigned";
-    case kSignature:
-        return "signature";
-    case kKey:
-        return "key";
-    case kBoard:
-        return "board";
-    case kSize:
-        return "size";
-    case kOlder:
-        return "older";
-    case kFile:
-        return "file";
-    case kFirmware:
-        return "firmware";
-    case kPin:
-        return "pin";
-    case kTrust:
-        return "trust";
-    case kDev:
-        return "dev";
-    case kSpace:
-        return "space";
-    case kChanged:
-        return "changed";
-    case kBusy:
-        return "busy";
-    }
-    return "usage";
+    static const std::vector<std::string> words = split_words(fd::kPlslotWords);
+    size_t at = rc == kBusy ? kChanged + 1 : (size_t)rc;
+    return rc >= kOk && (rc <= kChanged || rc == kBusy) && at < words.size() ? words[at].c_str() : "usage";
 }
 
 const char* refusal_text(int rc)
@@ -107,12 +87,14 @@ const char* refusal_text(int rc)
 
 int usage()
 {
-    fprintf(stderr, "usage: funeos-plslot list FILE...\n"
-                    "       funeos-plslot check FILE [--board BOARD --pin HEX]\n"
-                    "       funeos-plslot pick\n"
-                    "       funeos-plslot install BOARD PATH VERSION SEQ SIZE MTIME NEED\n"
-                    "       funeos-plslot remove WHY\n"
-                    "       funeos-plslot clean\n");
+    fprintf(stderr, "usage: funeos-plslot [--data DIR] list FILE...\n"
+                    "       funeos-plslot [--data DIR] check FILE [--board BOARD --pin HEX]\n"
+                    "       funeos-plslot [--data DIR] fit SIZE NEED\n"
+                    "       funeos-plslot [--data DIR] pick\n"
+                    "       funeos-plslot [--data DIR] install [--quiet] [--card DIR] BOARD PATH VERSION SEQ "
+                    "SIZE MTIME NEED\n"
+                    "       funeos-plslot [--data DIR] remove WHY\n"
+                    "       funeos-plslot [--data DIR] clean\n");
     return kUsage;
 }
 
@@ -193,11 +175,11 @@ bool hex16(const std::string& s, uint8_t* out)
     return true;
 }
 
-bool version_ok(const std::string& v)
+bool abs_ok(const std::string& p)
 {
-    const char* ok = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-";
-    return !v.empty() && v.size() <= kVersionMax && v[0] != '.' && v[0] != '-' && v.find("..") == std::string::npos &&
-           v.find_first_not_of(ok) == std::string::npos;
+    return p.size() > 1 && p[0] == '/' && p.back() != '/' && p.find("//") == p.npos && p.find("/./") == p.npos &&
+           p.find("/../") == p.npos && p.compare(p.size() - 2, 2, "/.") != 0 &&
+           (p.size() < 3 || p.compare(p.size() - 3, 3, "/..") != 0);
 }
 
 bool rel_path(const std::string& p)
@@ -417,37 +399,19 @@ struct Unit {
     std::string trust;
 };
 
-struct FloorLine {
-    std::string build;
-    uint32_t seq;
-};
-
 bool floor_read(std::vector<FloorLine>& out)
 {
-    std::string s;
-    out.clear();
-    if (read_reg(data + "/player.floor", 1u << 16, s) < 0)
+    std::vector<int> skipped;
+    if (floor_load(data + "/player.floor", out, &skipped) < 0)
         return false;
-    size_t at = 0;
-    for (int n = 1; at < s.size(); n++) {
-        size_t e = std::min(s.find('\n', at), s.size());
-        std::string l = s.substr(at, e - at);
-        at = e + 1;
-        uint8_t b[kPinLen];
-        uint32_t v = 0;
-        if (l.size() > 33 && l[32] == ' ' && hex16(l.substr(0, 32), b) && seq_of(l.substr(33), v))
-            out.push_back({l.substr(0, 32), v});
-        else
-            note("player.floor line " + std::to_string(n) + " skipped");
-    }
+    for (int n : skipped)
+        note("player.floor line " + std::to_string(n) + " skipped");
     return true;
 }
 
 bool floor_write(const std::vector<FloorLine>& lines)
 {
-    std::string s;
-    for (const FloorLine& f : lines)
-        s += f.build + " " + std::to_string(f.seq) + "\n";
+    std::string s = floor_text(lines);
     return rm_entry("player.floor.tmp") &&
            fd::write_atomic(data + "/player.floor", s.data(), s.size(), data + "/player.floor.tmp", 0600);
 }
@@ -458,9 +422,7 @@ bool floor_of(const std::string& build, uint32_t& v)
     v = 0;
     if (!floor_read(lines))
         return false;
-    for (const FloorLine& f : lines)
-        if (f.build == build)
-            v = std::max(v, f.seq);
+    v = floor_seq(lines, build);
     return true;
 }
 
@@ -469,17 +431,7 @@ bool floor_raise(const std::string& build, uint32_t seq)
     std::vector<FloorLine> lines;
     if (!floor_read(lines))
         return false;
-    for (auto it = lines.begin(); it != lines.end();) {
-        if (it->build == build) {
-            seq = std::max(seq, it->seq);
-            it = lines.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    lines.push_back({build, seq});
-    if (lines.size() > kFloorLines)
-        lines.erase(lines.begin(), lines.end() - kFloorLines);
+    floor_put(lines, build, seq);
     return floor_write(lines);
 }
 
@@ -529,9 +481,9 @@ int exit_for(PlCheck c)
     return kSignature;
 }
 
-int open_regular(const std::string& path, struct stat& st)
+int open_regular(const std::string& path, struct stat& st, int dir = AT_FDCWD)
 {
-    int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    int fd = openat(dir, path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
     if (fd >= 0 && (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))) {
         close(fd);
         return -1;
@@ -609,6 +561,23 @@ int elf_check(int fd, const PlStatement& st, const std::string& trust)
     return s.marks == 1 && s.cls == trust ? kOk : kTrust;
 }
 
+int notes_check(int fd, const PlStatement& st, std::string& out)
+{
+    out.assign(st.notes_size, '\0');
+    if (!read_at(fd, &out[0], out.size(), st.size))
+        return kFile;
+    Sha256 h;
+    uint8_t sha[kShaLen];
+    h.add(out.data(), out.size());
+    h.end(sha);
+    std::string why = memcmp(sha, st.notes_sha, kShaLen) == 0 ? changes_problem(out.data(), out.size(), st.version)
+                                                              : "sha256";
+    if (why.empty())
+        return kOk;
+    note("notes of " + st.version + " refused, " + why);
+    return kSize;
+}
+
 int list(int argc, char** argv)
 {
     if (argc < 3)
@@ -655,13 +624,19 @@ int check(int argc, char** argv)
     int fd = open_regular(argv[2], fs);
     if (fd < 0)
         return done(kFile, word(kFile));
+    std::string notes;
     int rc = statement(fd, (uint64_t)fs.st_size, u, st);
     if (rc == kOk)
         rc = u.trust.empty() ? kTrust : elf_check(fd, st, u.trust);
+    if (rc == kOk)
+        rc = notes_check(fd, st, notes);
     close(fd);
     if (rc == kOk)
         rc = seq_rc(u, st.seq);
-    return rc == kOk ? done(kOk, "ok " + named(st)) : done(rc, word(rc));
+    if (rc != kOk)
+        return done(rc, word(rc));
+    printf("ok %s\n%s", named(st).c_str(), notes.c_str());
+    return kOk;
 }
 
 int lock()
@@ -770,7 +745,8 @@ int remove_locked(const std::string& why)
 
 int remove_verb(int argc, char** argv)
 {
-    if (argc != 3 || !*argv[2] || strspn(argv[2], "abcdefghijklmnopqrstuvwxyz") != strlen(argv[2]))
+    std::vector<std::string> whys = split_words(fd::kRemoveWhys);
+    if (argc != 3 || std::find(whys.begin(), whys.end(), argv[2]) == whys.end())
         return usage();
     if (none(slot) && none(slot + ".new") && none(slot + ".gone"))
         return done(kOk, "none");
@@ -789,8 +765,11 @@ int clean_locked()
         ok = rm_entry(n) && ok;
     if (!none(job)) {
         std::string j = line_of(job), v;
-        size_t sp = j.rfind(' ');
         uint32_t seq = 0;
+        bool quiet = j.size() > 6 && j.compare(j.size() - 6, 6, " quiet") == 0;
+        if (quiet)
+            j.resize(j.size() - 6);
+        size_t sp = j.rfind(' ');
         if (j.compare(0, 8, "install ") == 0 && sp != std::string::npos && sp > 8)
             v = j.substr(8, sp - 8);
         bool parsed = version_ok(v) && seq_of(j.substr(sp + 1), seq);
@@ -806,7 +785,7 @@ int clean_locked()
         }
         if (!parsed)
             note("player.job unreadable");
-        else if (!result("fune " + v + (in ? " installed" : " install cut off")))
+        else if (!result((quiet ? "quiet fune " : "fune ") + v + (in ? " installed" : " install cut off")))
             ok = false;
         ok = rm_entry("player.job") && ok;
     }
@@ -882,19 +861,28 @@ int pick(int argc)
 }
 
 struct Job {
-    std::string board, path, version;
+    std::string board, path, version, card;
     uint32_t seq = 0;
     uint64_t size = 0, mtime = 0, need = 0;
+    bool quiet = false, card_arg = false;
 };
 
 int failed(int rc, const Job& j, const std::string& step)
 {
     if (!rm_entry("player.new"))
         note("install " + step + ": " + slot + ".new not removed");
-    if (!result("fune " + j.version + " not installed: " + refusal_text(rc)))
+    if (!result(j.quiet ? "quiet fune " + j.version + " not installed: " + word(rc)
+                        : "fune " + j.version + " not installed: " + refusal_text(rc)))
         note("install " + step + ": no result written");
     if (!rm_entry("player.job") || !fd::fsync_dir(data))
         note("install " + step + ": player.job not removed");
+    return refuse(rc, "install " + j.version + " step " + step);
+}
+
+int quit(int rc, const Job& j, const std::string& step)
+{
+    if (j.quiet && !result("quiet fune " + j.version + " not installed: " + word(rc)))
+        note("install " + step + ": no result written");
     return refuse(rc, "install " + j.version + " step " + step);
 }
 
@@ -989,57 +977,76 @@ int copy_elf(int in, int out, const PlStatement& st, uint64_t floor, uint64_t& f
     return kOk;
 }
 
-int fit(const PlStatement& st, uint64_t need)
+int fit(uint64_t size, uint64_t need)
 {
     struct stat ss, os;
     if (lstat(slot.c_str(), &ss) != 0 || !S_ISDIR(ss.st_mode) || lstat((slot + "/funeos").c_str(), &os) != 0 ||
         !S_ISREG(os.st_mode))
         return kOk;
-    uint64_t used = 0, f0 = 0, grow = st.size;
+    uint64_t used = 0, f0 = 0, grow = size, have = 0, want = 0;
     if (!free_bytes(f0))
         return kFile;
-    if (digits(line_of(slot + "/used"), 12, used) && used > 0 && os.st_size > 0 && used <= 2 * (uint64_t)os.st_size)
-        grow = used * st.size / (uint64_t)os.st_size;
-    else
+    if (digits(line_of(slot + "/used"), 12, used) && used > 0 && os.st_size > 0 && used <= 2 * (uint64_t)os.st_size) {
+        if (__builtin_mul_overflow(used, size, &grow))
+            return kSpace;
+        grow /= (uint64_t)os.st_size;
+    } else {
         used = 0;
-    return f0 + used >= grow + need + fd::kPlayerGrowth + fd::kStageReserve ? kOk : kSpace;
+    }
+    if (__builtin_add_overflow(f0, used, &have) || __builtin_add_overflow(grow, need, &want) ||
+        __builtin_add_overflow(want, fd::kPlayerGrowth + fd::kStageReserve, &want))
+        return kSpace;
+    return have >= want ? kOk : kSpace;
 }
 
 int install_locked(const Job& j)
 {
     std::string fresh = slot + ".new", gone = slot + ".gone", job = data + "/player.job";
     if (!owned_dir(data))
-        return refuse(kFile, "install " + j.version);
+        return quit(kFile, j, "0");
     int rc = clean_locked();
     if (rc != kOk)
-        return refuse(rc, "install " + j.version + " clean");
+        return quit(rc, j, "0");
     info("install 0");
     if (!none(data + "/dev/funeos"))
-        return refuse(kDev, "install " + j.version);
+        return quit(kDev, j, "0");
     Unit u = unit();
     if (u.trust.empty())
-        return refuse(kTrust, "install " + j.version);
+        return quit(kTrust, j, "0");
     struct stat cs, ps;
-    int in = open_regular(root + fd::board::kMount + "/" + j.path, cs);
+    if (j.card_arg) {
+        char* card = realpath(j.card.c_str(), nullptr);
+        bool card_ok = card && j.card == card;
+        free(card);
+        if (!card_ok)
+            return quit(kFile, j, "0");
+    }
+    int dir = open(j.card.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int in = dir < 0 ? -1 : open_regular(j.path, cs, dir);
+    if (dir >= 0)
+        close(dir);
     if (in < 0)
-        return refuse(kFile, "install " + j.version);
+        return quit(kFile, j, "0");
     PlStatement st;
+    std::string notes;
     rc = (uint64_t)cs.st_size != j.size || (uint64_t)cs.st_mtime != j.mtime ? kChanged : statement(in, j.size, u, st);
+    if (rc == kOk)
+        rc = notes_check(in, st, notes);
     if (rc == kOk)
         rc = seq_rc(u, st.seq);
     if (rc == kOk && (st.version != j.version || st.seq != j.seq))
         rc = kChanged;
     uint64_t need = std::max<uint64_t>(j.need, fd::kCardFloor + fd::kLauncherMargin);
     if (rc == kOk)
-        rc = fit(st, need);
+        rc = fit(st.size, need);
     if (rc != kOk) {
         close(in);
-        return refuse(rc, "install " + j.version);
+        return quit(rc, j, "0");
     }
-    std::string line = "install " + j.version + " " + std::to_string(j.seq) + "\n";
+    std::string line = "install " + j.version + " " + std::to_string(j.seq) + (j.quiet ? " quiet" : "") + "\n";
     if (!rm_entry("player.job.tmp") || !fd::write_atomic(job, line.data(), line.size(), job + ".tmp", 0600)) {
         close(in);
-        return refuse(kFile, "install " + j.version + " step 1");
+        return quit(kFile, j, "1");
     }
     info("install 1");
     idle_hold("1");
@@ -1093,6 +1100,7 @@ int install_locked(const Job& j)
     std::string raw = st.body + std::string((const char*)st.sig, kSigLen);
     if (rename((fresh + "/funeos.part").c_str(), (fresh + "/funeos").c_str()) != 0 ||
         !fd::write_atomic(fresh + "/statement", raw.data(), raw.size(), fresh + "/statement.tmp", 0600) ||
+        !fd::write_atomic(fresh + "/notes", notes.data(), notes.size(), fresh + "/notes.tmp", 0600) ||
         !fd::write_atomic(fresh + "/used", used.data(), used.size(), fresh + "/used.tmp", 0600) ||
         !fd::fsync_dir(fresh))
         return failed(kFile, j, "6");
@@ -1107,19 +1115,42 @@ int install_locked(const Job& j)
         return refuse(kFile, "install " + j.version + " step 8");
     info("install 8");
     idle_hold("8");
-    if (!result("fune " + j.version + " installed") || !rm_entry("player.job") || !fd::fsync_dir(data))
+    if (!result((j.quiet ? "quiet fune " : "fune ") + j.version + " installed") || !rm_entry("player.job") ||
+        !fd::fsync_dir(data))
         return refuse(kFile, "install " + j.version + " step 9");
     info("install 9");
     idle_hold("9");
     return done(kOk, word(kOk));
 }
 
+int fit_verb(int argc, char** argv)
+{
+    uint64_t size = 0, need = 0;
+    if (argc != 4 || !digits(argv[2], 12, size) || !digits(argv[3], 12, need))
+        return usage();
+    int rc = fit(size, std::max<uint64_t>(need, fd::kCardFloor + fd::kLauncherMargin));
+    return done(rc, word(rc));
+}
+
 int install(int argc, char** argv)
 {
     Job j;
     uint64_t seq = 0;
-    if (argc != 9)
+    j.card = root + fd::board::kMount;
+    int at = 2;
+    for (; at < argc && argv[at][0] == '-'; at++) {
+        if (!strcmp(argv[at], "--quiet") && !j.quiet) {
+            j.quiet = true;
+        } else if (!strcmp(argv[at], "--card") && at + 1 < argc && abs_ok(argv[at + 1])) {
+            j.card = argv[++at];
+            j.card_arg = true;
+        } else {
+            return usage();
+        }
+    }
+    if (argc - at != 7)
         return usage();
+    argv += at - 2;
     j.board = argv[2];
     j.path = argv[3];
     j.version = argv[4];
@@ -1142,16 +1173,33 @@ int main(int argc, char** argv)
     const char* r = getenv("FUNEOS_ROOT");
     root = r ? r : "";
     data = root + "/data/funeos";
+    if (argc > 2 && !strcmp(argv[1], "--data")) {
+        if (!abs_ok(argv[2]))
+            return usage();
+        data = argv[2];
+        argc -= 2;
+        argv += 2;
+    }
     slot = data + "/player";
     etc = root + "/etc/funeos";
     run = root + "/tmp/funeos";
     struct stat st;
     dev_log = lstat((data + "/dev/log").c_str(), &st) == 0;
     std::string mode = argc > 1 ? argv[1] : "";
+    bool host = mode == "check" && argc == 7;
+    if (!host && (mode == "list" || mode == "check" || mode == "fit" || mode == "install" || mode == "remove" ||
+                  mode == "clean") &&
+        !owned_dir(data)) {
+        for (int i = 3; mode == "list" && i < argc; i++)
+            printf("%s\n", word(kFile));
+        return done(kFile, word(kFile));
+    }
     if (mode == "list")
         return list(argc, argv);
     if (mode == "check")
         return check(argc, argv);
+    if (mode == "fit")
+        return fit_verb(argc, argv);
     if (mode == "pick")
         return pick(argc);
     if (mode == "install")

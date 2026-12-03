@@ -242,7 +242,7 @@ int rescue_sheet(const SetSpec& s, int cur, std::vector<std::string>& items, std
     return mark;
 }
 
-static_assert(kPlslotIface == 1 && kDatafwIface == 1);
+static_assert(kPlslotIface == 2 && kDatafwIface == 1);
 
 bool rescue_toast(const std::string& id, const std::string& title, const VerbDone& d, std::string& line,
                   std::string& sub)

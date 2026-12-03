@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
 #ifndef _WIN32
 #include <cerrno>
@@ -368,14 +369,16 @@ bool parse_pl(const uint8_t* p, size_t n, PlStatement& st)
     if (!r.take(magic, kMagicLen) || memcmp(magic, kPlMagic, kMagicLen) != 0)
         return false;
     if (!r.take(st.id, kIdLen) || !r.text(st.board) || !r.text(st.version) || !r.le(st.seq) ||
-        !r.take(st.pin, kPinLen) || !r.text(st.pin_version) || !r.le(st.size) || !r.take(st.sha, kShaLen))
+        !r.take(st.pin, kPinLen) || !r.text(st.pin_version) || !r.le(st.size) || !r.take(st.sha, kShaLen) ||
+        !r.le(st.notes_size) || !r.take(st.notes_sha, kShaLen))
         return false;
     size_t body = r.at;
     if (!r.take(st.sig, kSigLen) || r.at != n)
         return false;
     if (st.board.empty() || st.board.size() > kPlBoardMax || !printable(st.board) || st.version.empty() ||
         st.version.size() > kVersionMax || !printable(st.version) || st.pin_version.empty() ||
-        st.pin_version.size() > kVersionMax || !printable(st.pin_version))
+        st.pin_version.size() > kVersionMax || !printable(st.pin_version) || st.notes_size == 0 ||
+        st.notes_size > kPlNotesMax)
         return false;
     st.body.assign((const char*)p, body);
     return true;
@@ -427,6 +430,106 @@ const char* pl_reason(PlCheck c)
         break;
     }
     return "signature";
+}
+
+bool version_ok(std::string_view v)
+{
+    const char* ok = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-";
+    return !v.empty() && v.size() <= kVersionMax && v[0] != '.' && v[0] != '-' && v.find("..") == v.npos &&
+           v.find_first_not_of(ok) == v.npos;
+}
+
+std::string changes_problem(const char* p, size_t n, std::string_view own)
+{
+    if (n > kPlNotesMax)
+        return "over " + std::to_string(kPlNotesMax) + " bytes";
+    std::string_view s(p, n), last;
+    std::vector<std::string_view> seen;
+    size_t at = 0, run = 0;
+    for (int line = 1; at < s.size(); line++) {
+        std::string at_line = "line " + std::to_string(line);
+        size_t e = s.find('\n', at);
+        if (e == s.npos)
+            return at_line + " has no newline";
+        std::string_view l = s.substr(at, e - at);
+        at = e + 1;
+        size_t sp = l.find(' ');
+        std::string_view v = l.substr(0, sp), t = sp == l.npos ? std::string_view() : l.substr(sp + 1);
+        if (sp == l.npos || !version_ok(v))
+            return at_line + " has no version";
+        auto bad = [](char c) { return (unsigned char)c < 0x20 || (unsigned char)c > 0x7e; };
+        if (t.empty() || t.size() > kChangeText || t.front() == ' ' || t.back() == ' ' ||
+            std::any_of(t.begin(), t.end(), bad))
+            return at_line + " text is not 1 to " + std::to_string(kChangeText) + " printable bytes";
+        if (line == 1 && !own.empty() && v != own)
+            return at_line + " is not " + std::string(own);
+        if (v == last) {
+            if (++run > kChangeLines)
+                return std::string(v) + " has more than " + std::to_string(kChangeLines) + " lines";
+            continue;
+        }
+        if (std::find(seen.begin(), seen.end(), v) != seen.end())
+            return std::string(v) + " is in two runs";
+        seen.push_back(v);
+        if (seen.size() > kChangeVersions)
+            return "more than " + std::to_string(kChangeVersions) + " versions";
+        last = v;
+        run = 1;
+    }
+    if (!own.empty() && seen.empty())
+        return "no line for " + std::string(own);
+    return "";
+}
+
+std::vector<FloorLine> floor_parse(const std::string& text, std::vector<int>* skipped)
+{
+    std::vector<FloorLine> out;
+    size_t at = 0;
+    for (int n = 1; at < text.size(); n++) {
+        size_t e = std::min(text.find('\n', at), text.size());
+        std::string l = text.substr(at, e - at);
+        at = e + 1;
+        std::string seq = l.size() > 33 ? l.substr(33) : "";
+        uint64_t v = strtoull(seq.c_str(), nullptr, 10);
+        if (l.size() > 33 && l[32] == ' ' && l.find_first_not_of("0123456789abcdef") == 32 && seq.size() <= 10 &&
+            seq.find_first_not_of("0123456789") == seq.npos && v <= 0xffffffffull)
+            out.push_back({l.substr(0, 32), (uint32_t)v});
+        else if (skipped)
+            skipped->push_back(n);
+    }
+    return out;
+}
+
+std::string floor_text(const std::vector<FloorLine>& lines)
+{
+    std::string s;
+    for (const FloorLine& f : lines)
+        s += f.build + " " + std::to_string(f.seq) + "\n";
+    return s;
+}
+
+uint32_t floor_seq(const std::vector<FloorLine>& lines, const std::string& build)
+{
+    uint32_t v = 0;
+    for (const FloorLine& f : lines)
+        if (f.build == build)
+            v = std::max(v, f.seq);
+    return v;
+}
+
+void floor_put(std::vector<FloorLine>& lines, const std::string& build, uint32_t seq)
+{
+    for (auto it = lines.begin(); it != lines.end();) {
+        if (it->build == build) {
+            seq = std::max(seq, it->seq);
+            it = lines.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    lines.push_back({build, seq});
+    if (lines.size() > kFloorLines)
+        lines.erase(lines.begin(), lines.end() - kFloorLines);
 }
 
 #ifndef _WIN32
@@ -533,9 +636,31 @@ PlCheck pl_read(int fd, uint64_t size, const char* board, PlStatement& st, uint6
     if (!r.le(len) || len > kPlStatementMax || len > n - kFwTrailerTail ||
         !parse_pl(tail + n - kFwTrailerTail - len, len, st))
         return PlCheck::Layout;
-    elf_size = size - kFwTrailerTail - len;
+    if (size - kFwTrailerTail - len < st.notes_size)
+        return PlCheck::Size;
+    elf_size = size - kFwTrailerTail - len - st.notes_size;
     PlCheck c = check_pl(st, board, elf_size);
     return c == PlCheck::Ok ? verify_pl(st) : c;
+}
+
+int floor_load(const std::string& path, std::vector<FloorLine>& out, std::vector<int>* skipped)
+{
+    out.clear();
+    int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return errno == ENOENT ? 0 : -1;
+    struct stat st;
+    std::string s;
+    bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (uint64_t)st.st_size <= kFloorMax;
+    if (ok) {
+        s.resize((size_t)st.st_size);
+        ok = s.empty() || read_tail(fd, 0, (uint8_t*)&s[0], s.size());
+    }
+    ::close(fd);
+    if (!ok)
+        return -1;
+    out = floor_parse(s, skipped);
+    return 1;
 }
 
 bool pl_tail(int fd, uint64_t size)

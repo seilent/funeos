@@ -15,6 +15,9 @@ SVC_TAG = b"funeos-svc-v1"
 PL_TAG = b"funeos-player-v1"
 FEED_TAG = b"funeos-feed-v1"
 LIST_MAX = 64 * 1024
+NOTES_MAX = 8192
+CHANGE_VERSIONS, CHANGE_LINES, CHANGE_TEXT = 16, 3, 40
+NOTES_CUT = True
 P256_DER = bytes.fromhex("06082a8648ce3d030107")
 END = b"FNFWEND1"
 PL_END = b"FNPLEND1"
@@ -84,6 +87,7 @@ def text(name, value, cap):
 
 
 def sign(a):
+    distinct(a.key, a.image, a.out)
     point = public_point(a.key)
     kid = hashlib.sha256(point).digest()[:8]
     size, sha = sha256_file(a.image)
@@ -157,8 +161,7 @@ def write(path, data):
 
 
 def embed(a):
-    if os.path.realpath(a.out) == os.path.realpath(a.image):
-        fail(f"embed writes a new file, never over {a.image}")
+    distinct(a.image, a.statement, a.out)
     size, sha = sha256_file(a.image)
     s1 = read(a.statement)
     f = statement(s1, a.statement)
@@ -184,10 +187,9 @@ def trailer(data, what):
 
 
 def strip(a):
+    distinct(a.image, a.out)
     data = read(a.image)
     _, body = trailer(data, a.image)
-    if os.path.realpath(a.out) == os.path.realpath(a.image):
-        fail(f"strip writes a new file, never over {a.image}")
     write(a.out, data[:body])
     print(f"fwstate.py: {a.out} the {body} ISO bytes of {a.image}")
 
@@ -258,7 +260,123 @@ def pin_bytes(value):
     return bytes.fromhex(value)
 
 
+def version_ok(v):
+    return re.fullmatch(r"[A-Za-z0-9._+-]{1,64}", v) is not None and v[0] not in ".-" and ".." not in v
+
+
+def changes_problem(b, own):
+    if len(b) > NOTES_MAX:
+        return f"over {NOTES_MAX} bytes"
+    seen, last, run, at, n = [], None, 0, 0, 0
+    while at < len(b):
+        n += 1
+        e = b.find(b"\n", at)
+        if e < 0:
+            return f"line {n} has no newline"
+        v, sp, t = b[at:e].partition(b" ")
+        at, v = e + 1, v.decode("latin-1")
+        if not sp or not version_ok(v):
+            return f"line {n} has no version"
+        if not re.fullmatch(rb"[\x20-\x7e]{1,%d}" % CHANGE_TEXT, t) or t[:1] == b" " or t[-1:] == b" ":
+            return f"line {n} text is not 1 to {CHANGE_TEXT} printable bytes"
+        if n == 1 and own and v != own:
+            return f"line {n} is not {own}"
+        if v == last:
+            run += 1
+            if run > CHANGE_LINES:
+                return f"{v} has more than {CHANGE_LINES} lines"
+            continue
+        if v in seen:
+            return f"{v} is in two runs"
+        seen.append(v)
+        if len(seen) > CHANGE_VERSIONS:
+            return f"more than {CHANGE_VERSIONS} versions"
+        last, run = v, 1
+    if own and not seen:
+        return f"no line for {own}"
+    return ""
+
+
+def notes_of(path, own, pin, tag):
+    with open(path, "rb") as f:
+        b = f.read(NOTES_MAX + 1)
+    why = changes_problem(b, own) or ("" if 1 <= len(b) <= NOTES_MAX else f"{len(b)} bytes, want 1 to {NOTES_MAX}")
+    last = tag + 1
+    for v in [] if why else dict.fromkeys(line.split(b" ", 1)[0].decode() for line in b.splitlines()):
+        q = fwseq(v)
+        if not pin < q <= tag or q >= last:
+            why = f"{v} seq {q} is not newest first above the pin's {pin} and at most {own}'s {tag}"
+            break
+        last = q
+    if why:
+        fail(f"notes {path}: {why}")
+    return b
+
+
+def distinct(*paths):
+    real = [os.path.realpath(p) for p in paths]
+    if len(set(real)) != len(real):
+        fail(f"two of these are one file: {' '.join(paths)}")
+
+
+def changes_runs(path):
+    body = read(path)
+    if body and not body.endswith(b"\n"):
+        fail(f"{path} does not end in a newline")
+    runs = {}
+    for n, line in enumerate(body[:-1].split(b"\n") if body else [], 1):
+        why = changes_problem(line + b"\n", "").replace("line 1 ", "", 1)
+        v = line.split(b" ", 1)[0].decode("latin-1")
+        if not why and v in runs and list(runs)[-1] != v:
+            why = f"{v} is in two runs"
+        if not why and len(runs.get(v, [])) == CHANGE_LINES:
+            why = f"{v} has more than {CHANGE_LINES} lines"
+        if not why and v not in runs and fwseq(v) == 0:
+            why = f"{v} gives no seq"
+        if why:
+            fail(f"{path}:{n}: {why}")
+        runs.setdefault(v, []).append(line + b"\n")
+    return runs, {v: fwseq(v) for v in runs}
+
+
+def imgchanges(a):
+    distinct(a.changes, a.out)
+    runs, seqs = changes_runs(a.changes)
+    pick = sorted((v for v in runs if seqs[v] <= a.seq), key=lambda v: -seqs[v])[:CHANGE_VERSIONS]
+    out = b"".join(b"".join(runs[v]) for v in pick)
+    why = changes_problem(out, "") or ("" if len(out) <= NOTES_MAX else f"{len(out)} bytes, over {NOTES_MAX}")
+    if why:
+        fail(f"the changes at seq {a.seq}: {why}")
+    write(a.out, out)
+    print(f"fwstate.py: {a.out} {len(pick)} versions at or below seq {a.seq}, {len(out)} bytes")
+
+
+def plnotes(a):
+    distinct(a.changes, a.out)
+    runs, seqs = changes_runs(a.changes)
+    if a.version not in runs:
+        fail(f"{a.changes} has no line for {a.version}")
+    tag, pin = fwseq(a.version), fwseq(a.pin)
+    if tag == 0 or pin == 0 or pin >= tag:
+        fail(f"pin {a.pin} seq {pin} is not below {a.version}'s {tag}")
+    pick = sorted((v for v in runs if pin < seqs[v] < tag), key=lambda v: -seqs[v])
+    cut = pick[CHANGE_VERSIONS - 1 :]
+    if cut:
+        if not NOTES_CUT:
+            fail(f"{1 + len(pick)} versions above {a.pin}, over {CHANGE_VERSIONS}: sign a newer image pin first")
+        pick = pick[: CHANGE_VERSIONS - 1]
+    out = b"".join(runs[a.version]) + b"".join(b"".join(runs[v]) for v in pick)
+    why = changes_problem(out, a.version) or ("" if len(out) <= NOTES_MAX else f"{len(out)} bytes, over {NOTES_MAX}")
+    if why:
+        fail(f"the notes of {a.version}: {why}")
+    write(a.out, out)
+    print(f"fwstate.py: {a.out} {a.version} over {a.pin}, {1 + len(pick)} versions, {len(out)} bytes")
+    if cut:
+        print(f"fwstate.py: {a.out} leaves out {' '.join(cut)}")
+
+
 def plsign(a):
+    distinct(a.key, a.elf, a.notes, a.out)
     form = r"v([0-9]+)\.([0-9]+)\.([0-9]+)(\.[0-9]+)?"
     v, p = re.fullmatch(form, a.version), re.fullmatch(form, a.pinver)
     if not v or not v[4] and v[3] == "0":
@@ -280,13 +398,15 @@ def plsign(a):
         fail(f"pin version {a.pinver} is not of {a.version}'s image line {n // 1000000}")
     head = text("board", a.board, 16) + text("version", a.version, 64) + struct.pack("<I", a.seq)
     pin = pin_bytes(a.pin) + text("pin version", a.pinver, 64)
+    notes = notes_of(a.notes, a.version, q, n)
     size, sha = sha256_file(a.elf)
     point = public_point(a.key)
     kid = hashlib.sha256(point).digest()[:8]
-    body = b"FNPLSIG1" + kid + head + pin + struct.pack("<Q", size) + sha
+    body = (b"FNPLSIG1" + kid + head + pin + struct.pack("<Q", size) + sha + struct.pack("<H", len(notes)) +
+            hashlib.sha256(notes).digest())
     write(a.out, body + signed_by(a.key, PL_TAG, body))
     print(f"fwstate.py: {a.out} key {kid.hex()} board {a.board} version {a.version} seq {a.seq} pin {a.pin} "
-          f"pin version {a.pinver} size {size} sha256 {sha.hex()}")
+          f"pin version {a.pinver} size {size} sha256 {sha.hex()} notes {len(notes)}")
 
 
 def unique(pairs):
@@ -329,7 +449,12 @@ def feedbuilt(a):
     print(f"fwstate.py: {a.list} built {built}, above the published {a.published}")
 
 
+def feed_file(point, body, sig):
+    return hashlib.sha256(point).digest()[:8] + sig if verifies(point, FEED_TAG, body, sig) else None
+
+
 def feedsign(a):
+    distinct(a.list, a.key, a.out)
     body = read(a.list)
     built = feed_built(body, a.list, a.published)
     sign = os.path.dirname(os.path.abspath(__file__))
@@ -346,10 +471,10 @@ def feedsign(a):
     pub = os.path.join(keys, kid.hex() + ".pub")
     if os.path.islink(pub) or not os.path.isfile(pub) or read(pub).decode().strip() != point.hex():
         fail(f"the key {kid.hex()} of {a.key} is not {pub}")
-    sig = signed_by(a.key, FEED_TAG, body)
-    if not verifies(point, FEED_TAG, body, sig):
+    out = feed_file(point, body, signed_by(a.key, FEED_TAG, body))
+    if out is None:
         fail(f"the signature over {a.list} does not verify with {pub}")
-    write(a.out, kid + sig)
+    write(a.out, out)
     print(f"fwstate.py: {a.out} key {kid.hex()} over {a.list}, built {built}, {len(body)} bytes "
           f"sha256 {hashlib.sha256(body).hexdigest()}")
 
@@ -374,11 +499,13 @@ def plparse(b):
         return None
     f["seq"], f["pin"] = struct.unpack_from("<I", b, at)[0], b[at + 4 : at + 20].hex()
     at += 20
-    if not label("pinver", 64) or len(b) != at + 8 + 32 + 64:
+    if not label("pinver", 64) or len(b) != at + 8 + 32 + 2 + 32 + 64:
         return None
     f["size"] = struct.unpack_from("<Q", b, at)[0]
     f["sha"] = b[at + 8 : at + 40]
-    return f
+    f["notes_size"] = struct.unpack_from("<H", b, at + 40)[0]
+    f["notes_sha"] = b[at + 42 : at + 74]
+    return f if 1 <= f["notes_size"] <= NOTES_MAX else None
 
 
 def plstatement(b, what):
@@ -389,15 +516,35 @@ def plstatement(b, what):
 
 
 def plembed(a):
-    if os.path.realpath(a.out) == os.path.realpath(a.elf):
-        fail(f"plembed writes a new file, never over {a.elf}")
+    distinct(a.elf, a.statement, a.notes, a.out)
     size, sha = sha256_file(a.elf)
     s = read(a.statement)
     f = plstatement(s, a.statement)
+    notes = read(a.notes)
     if f["size"] != size or f["sha"] != sha:
         fail(f"{a.statement} is not a statement over the {size} bytes of {a.elf}")
-    write(a.out, read(a.elf) + s + struct.pack("<I", len(s)) + PL_END)
-    print(f"fwstate.py: {a.out} {a.elf} with its statement, {size + len(s) + 12} bytes")
+    if f["notes_size"] != len(notes) or f["notes_sha"] != hashlib.sha256(notes).digest():
+        fail(f"{a.statement} is not a statement over the notes {a.notes}")
+    write(a.out, read(a.elf) + notes + s + struct.pack("<I", len(s)) + PL_END)
+    print(f"fwstate.py: {a.out} {a.elf} with its notes and statement, {size + len(notes) + len(s) + 12} bytes")
+
+
+def plstrip(a):
+    distinct(a.file, a.elf, a.notes)
+    data = read(a.file)
+    n = struct.unpack_from("<I", data, len(data) - 12)[0] if len(data) >= 12 and data[-8:] == PL_END else -1
+    if not 0 <= n <= min(STATEMENT_MAX, len(data) - 12):
+        fail(f"{a.file} has no FNPLEND1 trailer")
+    f = plstatement(data[-12 - n : -12], a.file)
+    cut = len(data) - 12 - n - f["notes_size"]
+    elf, notes = data[: max(cut, 0)], data[max(cut, 0) : len(data) - 12 - n]
+    if cut < 0 or len(elf) != f["size"] or hashlib.sha256(elf).digest() != f["sha"]:
+        fail(f"{a.file}: the ELF is not its statement's")
+    if hashlib.sha256(notes).digest() != f["notes_sha"]:
+        fail(f"{a.file}: the notes are not its statement's")
+    write(a.elf, elf)
+    write(a.notes, notes)
+    print(f"fwstate.py: {a.file} gives {a.elf} ({len(elf)} bytes) and {a.notes} ({len(notes)} bytes)")
 
 
 def iso_id(a):
@@ -440,6 +587,7 @@ def iso_id(a):
 
 
 def raw(a):
+    distinct(a.key, a.body, a.out)
     with open(a.body, "rb") as f:
         body = f.read()
     if not body.startswith(b"FNSVCST2") or len(body) < 16:
@@ -540,7 +688,7 @@ def fwseq(version):
 def plvectors(a):
     keys, points = {}, {}
     with tempfile.TemporaryDirectory() as d:
-        for seed in ("funeos-fw-test-1", "funeos-fw-test-2", "funeos-fwother-test-1"):
+        for seed in ("funeos-fw-test-1", "funeos-fw-test-2", "funeos-fwother-test-1", "funeos-feed-test-1"):
             pem = os.path.join(d, seed + ".pem")
             test_key(argparse.Namespace(seed=seed, out=pem))
             point = public_point(pem)
@@ -559,9 +707,13 @@ def plvectors(a):
     def label(v):
         return bytes([len(v)]) + v
 
-    def body(board=b"v1", version=b"v0.5.1", n=seq, pv=pinver.encode(), seed="funeos-fw-test-1"):
+    notes = b"v0.5.1 Player fixes\n"
+    snotes = {"hotfix": b"v0.5.1.1 Clock fix\n" + notes, "hotfix-z0": b"v0.5.0.1 Clock fix\n"}
+
+    def body(board=b"v1", version=b"v0.5.1", n=seq, pv=pinver.encode(), seed="funeos-fw-test-1", nb=notes, ns=None):
         return (b"FNPLSIG1" + kid[seed] + label(board) + label(version) + struct.pack("<I", n) + pin + label(pv) +
-                struct.pack("<Q", len(elf)) + sha)
+                struct.pack("<Q", len(elf)) + sha + struct.pack("<H", len(nb) if ns is None else ns) +
+                hashlib.sha256(nb).digest())
 
     def low(b):
         return 0 < b[0] < 0x80
@@ -577,8 +729,8 @@ def plvectors(a):
     flip[pb.index(b"v0.5.1") + 5] ^= 1
     cases = [
         ("ok", "plain", plain),
-        ("ok", "hotfix", signed(body(version=b"v0.5.1.1", n=fwseq("v0.5.1.1")))),
-        ("ok", "hotfix-z0", signed(body(version=b"v0.5.0.1", n=fwseq("v0.5.0.1")))),
+        ("ok", "hotfix", signed(body(version=b"v0.5.1.1", n=fwseq("v0.5.1.1"), nb=snotes["hotfix"]))),
+        ("ok", "hotfix-z0", signed(body(version=b"v0.5.0.1", n=fwseq("v0.5.0.1"), nb=snotes["hotfix-z0"]))),
         ("ok", "key2", signed(body(seed="funeos-fw-test-2"), seed="funeos-fw-test-2")),
         ("ok", "r-high", signed(pb, lambda r, s: r[0] >= 0x80 and low(s))),
         ("ok", "r-lead0", signed(pb, lambda r, s: r[0] == 0 and low(s))),
@@ -593,6 +745,7 @@ def plvectors(a):
         ("signature", "swap", pb + ps[32:] + ps[:32]),
         ("signature", "fwtag", signed(pb, tag=TAG)),
         ("key", "unknown", signed(body(seed="funeos-fwother-test-1"), seed="funeos-fwother-test-1")),
+        ("key", "feedkey", signed(body(seed="funeos-feed-test-1"), seed="funeos-feed-test-1")),
         ("layout", "fwsig", signed(fwbody + sha, tag=TAG)),
         ("layout", "version65", signed(body(version=b"v" + b"a" * 64))),
         ("layout", "version-ctl", signed(body(version=b"v0.5.1\x01"))),
@@ -601,13 +754,42 @@ def plvectors(a):
         ("layout", "board17", signed(body(board=b"v" * 17))),
         ("layout", "pinver-empty", signed(body(pv=b""))),
         ("layout", "pinver65", signed(body(pv=b"v" + b"a" * 64))),
+        ("layout", "notes0", signed(body(ns=0))),
+        ("layout", "notes8193", signed(body(ns=NOTES_MAX + 1))),
         ("layout", "long", plain + b"\0"),
         ("layout", "short", plain[:-1]),
     ]
+    more = b"".join(b"v0.5.0.%d Fix %d\n" % (i, i) for i in range(15, 0, -1))
+    ncases = [
+        ("ok", "plain", notes),
+        ("ok", "three", notes + b"v0.5.1 Clock fix\nv0.5.1 Scrobbling fixes\n"),
+        ("ok", "sixteen", notes + more),
+        ("bad", "version", notes + b"v0..1 Fix\n"),
+        ("bad", "two-runs", notes + b"v0.5.0.1 Fix\nv0.5.1 Fix\n"),
+        ("bad", "four", notes * 4),
+        ("bad", "seventeen", notes + b"v0.5.0.16 Fix 16\n" + more),
+        ("bad", "text41", b"v0.5.1 " + b"a" * 41 + b"\n"),
+        ("bad", "lead-space", b"v0.5.1  Player fixes\n"),
+        ("bad", "trail-space", b"v0.5.1 Player fixes \n"),
+        ("bad", "byte", b"v0.5.1 Player\x7ffixes\n"),
+        ("bad", "no-newline", notes[:-1]),
+        ("bad", "own", b"v0.5.0.1 Fix\n" + notes),
+    ]
+    feed = b'{"format": "player-1", "built": "2026-12-01T00:00:00Z", "release": [], "early": []}\n'
+    feed_built(feed, "the vector feed", "1970-01-01T00:00:00Z")
+    fk = "funeos-feed-test-1"
+    fcases = [("ok", "signed", fk, FEED_TAG), ("signature", "playertag", fk, PL_TAG),
+              ("key", "fwkey", "funeos-fw-test-1", FEED_TAG)]
+    bad_n = bytearray(notes)
+    bad_n[-2] ^= 1
+    files = [("size", "short", 0, plain + struct.pack("<I", len(plain)) + PL_END),
+             ("size", "notes-sha", len(elf), bytes(bad_n) + plain + struct.pack("<I", len(plain)) + PL_END)]
     table = {kid[k].hex(): points[k] for k in ("funeos-fw-test-1", "funeos-fw-test-2")}
-    fnpl = elf + plain + struct.pack("<I", len(plain)) + PL_END
-    out = [f"elf {len(elf)} 7f {sha.hex()}", f"pin {pin.hex()} {pinver}"]
+    fnpl = elf + notes + plain + struct.pack("<I", len(plain)) + PL_END
+    out = [f"elf {len(elf)} 7f {sha.hex()}", f"notes {len(notes)} {hashlib.sha256(notes).hexdigest()} {notes.hex()}",
+           f"pin {pin.hex()} {pinver}"]
     out += [f"key {kid[k].hex()} {points[k].hex()} {k}" for k in ("funeos-fw-test-1", "funeos-fw-test-2")]
+    out.append(f"feedkey {kid[fk].hex()} {points[fk].hex()} {fk}")
     out.append(f"fnpl {len(fnpl)} {hashlib.sha256(fnpl).hexdigest()}")
     for want, name, b in cases:
         f = plparse(b)
@@ -620,8 +802,53 @@ def plvectors(a):
         if got != want:
             fail(f"{name} reads {got}, want {want}")
         out.append(f"{got} {name} {b.hex()}")
+    for want, name, b in ncases:
+        got = "bad" if changes_problem(b, "v0.5.1") else "ok"
+        if got != want:
+            fail(f"notes {name} reads {got}, want {want}")
+        out.append(f"n{got} {name} {b.hex()}")
+    for name, b in snotes.items():
+        out.append(f"snotes {name} {len(b)} {hashlib.sha256(b).hexdigest()} {b.hex()}")
+    for want, name, at, rest in files:
+        got = fnpl_verdict(elf[:at] + rest, table)
+        if got != want:
+            fail(f"file {name} reads {got}, want {want}")
+        out.append(f"file {got} {name} {at} {rest.hex()}")
+    for want, name, seed, tag in fcases:
+        sig = fixed_sign(keys[seed], tag + b"\0" + feed, lambda r, s: low(r) and low(s))
+        if kid[seed] != kid[fk]:
+            got = "key"
+        else:
+            got = "ok" if feed_file(points[fk], feed, sig) is not None else "signature"
+        if got != want:
+            fail(f"feed {name} reads {got}, want {want}")
+        out.append(f"feed {got} {name} {feed.hex()} {(kid[seed] + sig).hex()}")
+    if fnpl_verdict(fnpl, table) != "ok":
+        fail("the fnpl does not read ok")
     write(a.out, ("\n".join(out) + "\n").encode())
-    print(f"fwstate.py: {a.out} {len(cases)} statements")
+    print(f"fwstate.py: {a.out} {len(cases)} statements, {len(ncases)} notes blocks, {len(files)} files, "
+          f"{len(fcases)} feeds")
+
+
+def fnpl_verdict(data, table):
+    n = struct.unpack_from("<I", data, len(data) - 12)[0] if len(data) >= 12 and data[-8:] == PL_END else -1
+    f = plparse(data[-12 - n : -12]) if 0 <= n <= min(STATEMENT_MAX, len(data) - 12) else None
+    if f is None:
+        return "layout"
+    cut = len(data) - 12 - n - f["notes_size"]
+    if cut < 0:
+        return "size"
+    if f["key"] not in table:
+        return "key"
+    if cut != f["size"]:
+        return "size"
+    if not verifies(table[f["key"]], PL_TAG, data[-12 - n : -76], data[-76:-12]):
+        return "signature"
+    if hashlib.sha256(data[:cut]).digest() != f["sha"]:
+        return "size"
+    if hashlib.sha256(data[cut : len(data) - 12 - n]).digest() != f["notes_sha"]:
+        return "size"
+    return "ok"
 
 
 def pub(a):
@@ -667,10 +894,21 @@ def main():
     ps.add_argument("--pin", required=True)
     ps.add_argument("--pinver", required=True)
     ps.add_argument("--elf", required=True)
+    ps.add_argument("--notes", required=True)
     ps.add_argument("--out", required=True)
+    ic = sub.add_parser("imgchanges")
+    ic.add_argument("--changes", required=True)
+    ic.add_argument("--seq", type=int, required=True)
+    ic.add_argument("--out", required=True)
+    pn = sub.add_parser("plnotes")
+    pn.add_argument("--changes", required=True)
+    pn.add_argument("--pin", required=True)
+    pn.add_argument("--version", required=True)
+    pn.add_argument("--out", required=True)
     pe = sub.add_parser("plembed")
     pe.add_argument("--elf", required=True)
     pe.add_argument("--statement", required=True)
+    pe.add_argument("--notes", required=True)
     pe.add_argument("--out", required=True)
     fs = sub.add_parser("feedsign")
     fs.add_argument("--key", required=True)
@@ -681,6 +919,10 @@ def main():
     fb = sub.add_parser("feedbuilt")
     fb.add_argument("--list", required=True)
     fb.add_argument("--published", required=True)
+    px = sub.add_parser("plstrip")
+    px.add_argument("--file", required=True)
+    px.add_argument("--elf", required=True)
+    px.add_argument("--notes", required=True)
     pv = sub.add_parser("plvectors")
     pv.add_argument("--out", required=True)
     i = sub.add_parser("id")
@@ -701,6 +943,12 @@ def main():
         plsign(a)
     elif a.cmd == "plembed":
         plembed(a)
+    elif a.cmd == "plnotes":
+        plnotes(a)
+    elif a.cmd == "imgchanges":
+        imgchanges(a)
+    elif a.cmd == "plstrip":
+        plstrip(a)
     elif a.cmd == "plvectors":
         plvectors(a)
     elif a.cmd == "feedsign":

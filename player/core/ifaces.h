@@ -58,7 +58,11 @@ constexpr char kWebTokensMagic[] = "fwt2";
 constexpr char kWebLoginMagic[] = "fwl1";
 constexpr char kWebSlotMagic[] = "FWTRASH1";
 constexpr char kWebInfMagic[] = "FWPART01";
-constexpr uint32_t kPlslotIface = 1;
+constexpr uint32_t kPlslotIface = 2;
+constexpr char kPlslotWords[] = "ok unsigned signature key board size older file firmware pin trust dev space changed "
+                                "busy";
+constexpr char kRemoveWhys[] = "user rescue flash";
+constexpr char kHandoffQuiet[] = "quiet";
 constexpr uint32_t kCardfwIface = 1;
 constexpr uint32_t kDatafwIface = 1;
 constexpr uint32_t kFwsigIface = 1;
@@ -141,6 +145,9 @@ constexpr IfaceRow kIfaces[] = {
     FD_IFACE(kWebSlotMagic),
     FD_IFACE(kWebInfMagic),
     FD_IFACE(kPlslotIface),
+    FD_IFACE(kPlslotWords),
+    FD_IFACE(kRemoveWhys),
+    FD_IFACE(kHandoffQuiet),
     FD_IFACE(kCardfwIface),
     FD_IFACE(kDatafwIface),
     FD_IFACE(kFwsigIface),

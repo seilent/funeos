@@ -155,7 +155,7 @@ UptCheck upt_sign(int fd, const std::string& path, uint64_t size, uint32_t floor
     return UptCheck::Ok;
 }
 
-static_assert(kPlslotIface == 1);
+static_assert(kPlslotIface == 2);
 
 constexpr char kPlslot[] = "/usr/bin/funeos-plslot";
 constexpr int64_t kPlCheckMs = 120000;

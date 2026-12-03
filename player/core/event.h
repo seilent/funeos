@@ -69,6 +69,7 @@ struct Event {
     PadKey pad = PadKey::None;
     bool pad_rep = false;
     bool pad_kb = false;
+    int64_t ns = -1;
     int64_t pressed() const { return press_at < 0 ? ms : press_at; }
 };
 

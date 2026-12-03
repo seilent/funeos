@@ -12454,7 +12454,7 @@ int main(int argc, char** argv)
     };
     bool home_done = false;
 
-    int64_t frame_target = 0;
+    int64_t frame_target = 0, input_ns = -1;
     bool armed = false, first = true, running = true, want_frame = false;
 #ifdef FD_BOARD_PB
     std::vector<WlTouch> wl_touch;
@@ -13429,7 +13429,10 @@ int main(int argc, char** argv)
         if (film)
             walk.film_drop(evs, ticked);
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {
+            size_t at = evs.size();
             apply_step(script[next_step], nms, app, prefs, evs);
+            for (; at < evs.size(); at++)
+                evs[at].ns = now;
             if (log_info_on())
                 log_info("funeos: auto step %zu kind %d at %d ms, %s\n", next_step, script[next_step].what,
                          script[next_step].at, stats_label(app, nms).c_str());
@@ -13437,8 +13440,10 @@ int main(int argc, char** argv)
         }
         walk.tick(nms);
         Event drag_ev{Ev::TouchMove};
-        if (drag.live && drag.take(frames_drawn, nms, p.period_ms(), drag_ev))
+        if (drag.live && drag.take(frames_drawn, nms, p.period_ms(), drag_ev)) {
+            drag_ev.ns = now;
             evs.push_back(drag_ev);
+        }
         uint32_t raw_faults = library.scan_raw_faults();
         app.set_scan(library.scanning(), library.found(), library.requested(), library.scan_done(), library.scan_status(),
                      library.scan_ok(), library.scan_not_read(), library.scan_fails(), raw_faults,
@@ -13502,6 +13507,8 @@ int main(int argc, char** argv)
                 boost.tick(nms, true);
         }
         for (const Event& e : evs) {
+            int64_t t = e.ns >= 0 ? e.ns : e.ms * 1000000;
+            input_ns = input_ns < 0 ? t : std::min(input_ns, t);
             if (e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause)
                 app.media_key(e, nms);
             else
@@ -13829,6 +13836,8 @@ int main(int argc, char** argv)
                 at = p.gpu_due(a) / 1000000;
 #endif
             uint32_t none0 = app.none_ticks();
+            int64_t input = input_ns;
+            input_ns = -1;
             app.frame(a / 1000000, p, at);
             frames_drawn++;
 #ifdef FD_GL
@@ -13844,7 +13853,7 @@ int main(int argc, char** argv)
             app.link_present((b - a) / 1000, kFrameBudgetUs);
             if (p.frame_presents() > 1)
                 multi[ph]++;
-            st.add(ph, a, b, p.pan_records() ? p.wait_ns() - w : -1);
+            st.add(ph, a, b, p.pan_records() ? p.wait_ns() - w : -1, input);
 #ifdef FD_GL
             GpuStats g1 = app.gpu_stats();
             if (g1.skips != g0.skips)
@@ -13869,7 +13878,7 @@ int main(int argc, char** argv)
             App::Motion pm = app.motion(App::MotionId::Pan);
             st.motion_begun(pm.label, pm.begin);
 #endif
-            st.label(q, p.posted_seq(), ph);
+            st.label(q, p.posted_seq(), ph, input);
             {
                 const App::T5Probe& t = app.t5_probe();
                 if (t.gen != t5_gen) {
@@ -13890,7 +13899,9 @@ int main(int argc, char** argv)
             st.scrim(app.frame_scratch().scrim_spans, app.frame_scratch().scrim_gaps);
             st.frame(ph, a, b, q, p.posted_seq(), p.pan_records(), log_info_on() ? (uint32_t)p.period_us() : 0,
                      app.np_shifts(), app.arrive_misses(), FrameRing::us_of(app.take_leave_band()), np_move,
-                     app.none_ticks() != none0);
+                     app.none_ticks() != none0, input);
+            if (input >= 0 && p.pan_records() && p.posted_seq() == q && app.none_ticks() == none0)
+                input_ns = input_ns < 0 ? input : std::min(input_ns, input);
             PaceFrame pace_f;
             if (board::kFbTe && st.on && p.take_pace(pace_f))
                 st.pace(ph, pace_f);
@@ -13975,6 +13986,7 @@ int main(int argc, char** argv)
             if constexpr (std::is_same_v<Presenter, RotPresenter>)
                 p.begin_frame(now_ns(), -1);
 #endif
+            input_ns = -1;
             app.frame(now_ns() / 1000000, p);
             p.flip();
             if constexpr (board::kMem.ledger)
@@ -14040,7 +14052,7 @@ int main(int argc, char** argv)
         if (!ask && st.owed()) {
             int64_t ims = app.time_now();
             std::string ik = stats_label(app, ims);
-            st.idle(ik, ik == "nowplaying" ? np_motion_label(app, ims) : kMoveNone, ims);
+            st.idle(ik, ik == "nowplaying" ? np_motion_label(app, ims) : kMoveNone, ims, !in.all_up());
         }
         if (st.log_from >= 0)
             st.log(now_ns());

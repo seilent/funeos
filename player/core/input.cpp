@@ -1401,13 +1401,22 @@ bool Input::read(int fd, std::vector<Event>& out)
         return false;
     input_event ev[32];
     ssize_t n;
+    size_t at = out.size();
+    int64_t at_ns = -1;
+    auto stamp = [&] {
+        for (; at < out.size(); at++)
+            if (out[at].ms == at_ns / 1000000)
+                out[at].ns = at_ns;
+    };
     while ((n = ::read(fd, ev, sizeof ev)) > 0) {
         timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
-        int64_t read_ms = (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+        int64_t read_ns = (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
         for (int i = 0; i < (int)(n / (ssize_t)sizeof *ev); i++) {
             const input_event& e = ev[i];
-            int64_t ms = dev->mono ? (int64_t)e.input_event_sec * 1000 + e.input_event_usec / 1000 : read_ms;
+            stamp();
+            at_ns = dev->mono ? (int64_t)e.input_event_sec * 1000000000 + (int64_t)e.input_event_usec * 1000 : read_ns;
+            int64_t ms = at_ns / 1000000;
             if (dev->kind == DevRemote) {
                 if (e.type == EV_KEY)
                     remote_key(e.code, e.value, ms, out);
@@ -1492,6 +1501,7 @@ bool Input::read(int fd, std::vector<Event>& out)
             }
         }
     }
+    stamp();
     if (n < 0 && errno != EAGAIN && errno != EINTR) {
         fprintf(stderr, "funeos: input %s: %s, dropped\n", dev->name.c_str(), strerror(errno));
         return false;

@@ -253,7 +253,8 @@ tools tools/glesprobe.cpp bgal
 tools tools/glcommon.cpp bgal
 tools tools/glhelper.cpp bgal
 tools gfx/bgal.cpp bgal
-tools gfx/bgalsyms-a105.cpp bgal
+tools gfx/bgalsyms-a105.cpp bgal&!dx160
+tools gfx/bgalsyms-dx160.cpp dx160
 tools tools/glload_bgal.cpp bgal
 tools tools/glload.cpp bgal
 tools tools/gl.cpp bgal

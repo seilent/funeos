@@ -47,9 +47,15 @@ bool bind_api(Egl& egl, Gl& gl)
     B(egl, "egl", MakeCurrent);
     B(egl, "egl", GetError);
     B(egl, "egl", Terminate);
-    B(egl, "egl", CreateImageKHR);
-    B(egl, "egl", DestroyImageKHR);
-    B(gl, "gl", EGLImageTargetTexture2DOES);
+    if constexpr (fd::board::kGlProcAddr) {
+        ok &= glc::bind_proc(egl.CreateImageKHR, "eglCreateImageKHR");
+        ok &= glc::bind_proc(egl.DestroyImageKHR, "eglDestroyImageKHR");
+        ok &= glc::bind_proc(gl.EGLImageTargetTexture2DOES, "glEGLImageTargetTexture2DOES");
+    } else {
+        B(egl, "egl", CreateImageKHR);
+        B(egl, "egl", DestroyImageKHR);
+        B(gl, "gl", EGLImageTargetTexture2DOES);
+    }
     B(gl, "gl", ActiveTexture);
     B(gl, "gl", AttachShader);
     B(gl, "gl", BindFramebuffer);
@@ -91,9 +97,15 @@ bool bind_api(Egl& egl, Gl& gl)
     if (!ok)
         return false;
     O(egl, "egl", DestroyContext);
-    O(egl, "egl", CreateSyncKHR);
-    O(egl, "egl", DestroySyncKHR);
-    O(egl, "egl", DupNativeFenceFDANDROID);
+    if constexpr (fd::board::kGlProcAddr) {
+        glc::bind_proc(egl.CreateSyncKHR, "eglCreateSyncKHR");
+        glc::bind_proc(egl.DestroySyncKHR, "eglDestroySyncKHR");
+        glc::bind_proc(egl.DupNativeFenceFDANDROID, "eglDupNativeFenceFDANDROID");
+    } else {
+        O(egl, "egl", CreateSyncKHR);
+        O(egl, "egl", DestroySyncKHR);
+        O(egl, "egl", DupNativeFenceFDANDROID);
+    }
     O(gl, "gl", ColorMask);
     O(gl, "gl", DeleteFramebuffers);
     O(gl, "gl", DeleteProgram);

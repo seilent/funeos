@@ -12,6 +12,7 @@
 
 #include "../ui/backend.h"
 #include "../ui/tokens.h"
+#endif
 
 namespace fd::board {
 namespace absent {
@@ -22,19 +23,16 @@ constexpr None kColumnW{}, kCtlRouteKept{}, kExfatTreePass{}, kExfatUtf8Charset{
 constexpr None kGlLibDir{}, kGlLibs{}, kGlVersion{}, kGlOom{}, kGlAsBaseKb{}, kGlAsFloorKb{}, kGlNofile{}, kGlLateNs{},
     kGlHungNs{}, kGlReapNs{}, kGlHelperNodes{}, kGlPlayerRefuse{}, kGpuUpRate{}, kGpuFrameUs{}, kGpuDelta0KiB{},
     kGpuRestMs{}, kGpuUpTick{}, kGpuPaintRate{}, kGpuPaintTick{}, kGpuBeginMs{}, kGpuHolds{}, kGpuPoolKb{},
-    kGlRetryNs{}, kGlLoss{}, kGlRoutes{}, kGlNeed{}, kGlExts{}, kGlFragHigh{}, kGlBoard{}, kGlLoader{}, kGlBufDir{};
+    kGlRetryNs{}, kGlLoss{}, kGlRoutes{}, kGlNeed{}, kGlExts{}, kGlFragHigh{}, kGlBoard{}, kGlLoader{}, kGlProcAddr{};
 constexpr None kFbPeriodNs{}, kFbLatchNs{};
-}
-using namespace absent;
-}
+#ifdef FD_FACTS_VALUES
+constexpr None kGlBufDir{};
 #else
-namespace fd::board {
-namespace absent {
 constexpr const char* kGlBufDir = nullptr;
+#endif
 }
 using namespace absent;
 }
-#endif
 
 using namespace fd;
 
@@ -120,6 +118,8 @@ void num(const char* key, long long v)
 {
     printf("%s=%lld\n", key, v);
 }
+
+[[maybe_unused]] void num(const char*, board::None) {}
 
 void flag(const char* key, bool v)
 {
@@ -446,6 +446,7 @@ int values()
     FD_TRAIT(kGlLoss)
     FD_TRAIT(kGlNeed) FD_TRAIT(kGlExts) FD_TRAIT(kGlFragHigh) FD_TRAIT(kGlBoard)
     FD_TRAIT(kGlLoader) FD_TRAIT(kGlBufDir) FD_TRAIT(kGlBufKb) FD_TRAIT(kGlUpSpans)
+    FD_TRAIT(kGlProcAddr)
     FD_TRAIT(kWebId) FD_TRAIT(kColumnW)
     FD_TRAIT(kRecBusybox) FD_TRAIT(kSwapKeys) FD_TRAIT(kFourthKey) FD_TRAIT(kAdbToggle) FD_TRAIT(kAdbScript)
     FD_TRAIT(kGetrandom)
@@ -465,6 +466,7 @@ int values()
     pred("bgal", board::kBackend == board::BackendKind::Gl && loader_bgal(board::kGlLoader));
     pred("cpuboost", board::kCpuBoost);
     pred("drm_presenter", board::kDisplay != board::Display::Fbdev);
+    pred("dx160", !strcmp(board::kName, "dx160"));
     pred("gl", board::kBackend == board::BackendKind::Gl);
     pred("hosted", board::kHosted);
     pred("net", !strcmp(FD_STR(FD_NET), "1"));
@@ -530,8 +532,10 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kCtlNos", board::kCtlNos);
     text("kCtlMute", board::kCtlMute);
     text("kRemoteSw", board::kRemoteSw);
+    num("kGlId", board::kGlId);
 #ifdef FD_GL
     text("kGlLoss", name(board::kGlLoss));
+    text("kGlVersion", board::kGlVersion);
 #endif
 #ifndef FD_FACTS_VALUES
     if (board::kGlBufDir) {

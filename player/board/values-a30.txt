@@ -266,6 +266,7 @@ trait kGlLoader Dl
 trait kGlBufDir "/dev/funeos-gl"
 trait kGlBufKb 160608
 trait kGlUpSpans 384
+trait kGlProcAddr 0
 trait kWebId 0
 trait kSwapKeys 1
 trait kFourthKey 0
@@ -286,6 +287,7 @@ pred ab 0
 pred bgal 0
 pred cpuboost 0
 pred drm_presenter 0
+pred dx160 0
 pred gl 1
 pred hosted 0
 pred net 0

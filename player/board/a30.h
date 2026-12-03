@@ -291,5 +291,6 @@ constexpr uint32_t kGlBoard = kGlBoardA30;
 #endif
 constexpr GlLoss kGlLoss = GlLoss::End;
 constexpr int kGlUpSpans = 384;
+constexpr bool kGlProcAddr = false;
 
 }

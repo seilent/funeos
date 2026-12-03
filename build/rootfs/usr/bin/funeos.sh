@@ -209,7 +209,7 @@ gl_stuck() {
 }
 
 gl_restart() {
-    local k b w="The graphics driver stopped." s=
+    local k b w="The graphics driver stopped." s= h=$hung
     case $fam in
         mt8590)
             k=$(num "$gls")
@@ -228,6 +228,13 @@ gl_restart() {
             rm -rf "$lock"
             mt_off "$w"
             exit 0
+            ;;
+        dx160)
+            tell "gl helper stuck, syncfs and sysrq restart"
+            bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data"
+            hung=$h
+            [ -w "$r/proc/sysrq-trigger" ] && echo b 2> /dev/null > "$r/proc/sysrq-trigger"
+            say "sysrq restart not taken, the crash net goes on"
             ;;
         *) say "no gl restart for $fam, the crash net goes on" ;;
     esac

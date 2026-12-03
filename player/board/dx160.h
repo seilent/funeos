@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <linux/input-event-codes.h>
 
+#include "glkinds.h"
 #include "kinds.h"
 
 namespace fd::board {
@@ -81,7 +82,7 @@ constexpr bool kWarpPrefetch = true;
 constexpr bool kWarpRowWalk = false;
 constexpr bool kMvSmooth = true;
 constexpr int kNpStartMs = 120;
-constexpr BackendKind kBackend = BackendKind::Cpu;
+constexpr BackendKind kBackend = BackendKind::Gl;
 constexpr bool kRowsOut = false;
 constexpr bool kGlyphsAhead = false;
 constexpr bool kFontCopyLock = false;
@@ -94,6 +95,9 @@ constexpr bool kWordColor = true;
 constexpr bool kWordNamed = true;
 constexpr bool kMoveMaskResident = true;
 constexpr bool kPressArriveHome = false;
+constexpr int kGpuCounts[] = {16, 2, 2, 2, 2, 8, 4, 16, 4, 2, 6, 2, 2, 2, 2, 2, 4, 4, 2, 2, 2, 2, 2, 2, 0, 1, 1, 1, 1,
+                               3, 2, 1, 2, 1, 2};
+constexpr int kGpuCountsTileGlow = 4;
 constexpr bool kTilePrewarm = false;
 constexpr bool kHasNav = false;
 constexpr bool kScaleRow = false;
@@ -229,5 +233,41 @@ constexpr bool kPlayerPkg = false;
 constexpr const char* kPlayerFile = "";
 constexpr const char* kDeviceName = "fune dx160";
 constexpr const char* kUsbMaker = "fune";
+
+constexpr const char* kGlLibDir = "/vendor/lib64";
+constexpr const char* kGlLibs[] = {"libsrv_um.so", "libusc.so", "libglslcompiler.so", "libIMGegl.so",
+                                   "egl/libGLESv2_POWERVR_ROGUE.so", "egl/libEGL_POWERVR_ROGUE.so",
+                                   "libpvrANDROID_WSEGL.so", "hw/gralloc.rk3368.so"};
+constexpr const char* kGlVersion = "1.8@4634722";
+constexpr GlLoader kGlLoader = GlLoader::Bgal;
+constexpr int kGlOom = 0;
+constexpr uint64_t kGlAsBaseKb = 33560;
+constexpr uint64_t kGlAsFloorKb = 33560 + 32768;
+constexpr uint64_t kGlNofile = 64;
+constexpr int64_t kGlLateNs = 12000000;
+constexpr int64_t kGlHungNs = 1500000000;
+constexpr int64_t kGlReapNs = 1000000000;
+constexpr const char* kGlHelperNodes[] = {"/dev/dri/card1", "/dev/pvr_sync", "/dev/ion"};
+constexpr const char* kGlPlayerRefuse[] = {"/dev/dri/card1"};
+constexpr int64_t kGpuUpRate = 315 * 1024;
+constexpr int64_t kGpuFrameUs = 15150;
+constexpr int64_t kGpuDelta0KiB = 315;
+constexpr int64_t kGpuRestMs = 15;
+constexpr int64_t kGpuUpTick = kGpuUpRate * 1042 / 1000;
+constexpr int64_t kGpuPaintRate = 0;
+constexpr int64_t kGpuPaintTick = 552960;
+constexpr int64_t kGpuBeginMs = 50;
+constexpr int kGpuHolds = 3;
+constexpr long kGpuPoolKb = 343040;
+constexpr std::array<int64_t, 0> kGlRetryNs{};
+constexpr GlLoss kGlLoss = GlLoss::End;
+constexpr GlRoute kGlRoutes[] = {GlRoute::Held, GlRoute::End, GlRoute::Held, GlRoute::Held,
+                                 GlRoute::Held, GlRoute::End, GlRoute::CpuFrame, GlRoute::LastWhole};
+constexpr uint32_t kGlNeed = 3;
+constexpr const char* kGlExts[] = {"EGL_EXT_image_dma_buf_import", "EGL_KHR_surfaceless_context", "EGL_KHR_fence_sync",
+                                   "EGL_ANDROID_native_fence_sync"};
+constexpr bool kGlFragHigh = true;
+constexpr uint32_t kGlBoard = kGlBoardDx160;
+constexpr bool kGlProcAddr = true;
 
 }

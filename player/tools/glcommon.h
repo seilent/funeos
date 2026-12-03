@@ -173,6 +173,16 @@ bool bind(T& fp, const char* name)
     return fp != nullptr;
 }
 
+template <typename T>
+bool bind_proc(T& fp, const char* name)
+{
+    auto get = (void* (*)(const char*))gl_sym("eglGetProcAddress");
+    fp = get ? (T)get(name) : nullptr;
+    if (!fp)
+        printf("RESULT missing %s\n", name);
+    return fp != nullptr;
+}
+
 struct Ctx {
     Egl& egl;
     Gl& gl;

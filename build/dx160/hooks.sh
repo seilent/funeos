@@ -139,7 +139,7 @@ hook_pack() {
 }
 
 hook_verify_extra() {
-    local w o n=0 h nls g
+    local w o n=0 h nls g v
     [[ $(cat "$t/rn/etc/funeos/board") == dx160 && $(cat "$t/rn/etc/funeos/trust") == release &&
         $(cat "$t/rn/etc/funeos/testkey") == 0 ]] || die "etc/funeos board, trust and testkey are not dx160, release and 0"
     [[ ! -e $t/rn/usr/bin/funeos-wdt ]] || die "usr/bin/funeos-wdt in the image, nothing arms a watchdog on the dx160"
@@ -161,7 +161,7 @@ hook_verify_extra() {
     [[ -L $t/rn/system/vendor && $(readlink "$t/rn/system/vendor") == /vendor ]] || die "system/vendor is not a link to /vendor"
     [[ $(stat -c %a "$t/rn/system") == 755 && $(stat -c %a "$t/rn/vendor") == 755 ]] ||
         die "system is $(stat -c %a "$t/rn/system") and vendor $(stat -c %a "$t/rn/vendor"), want both 755"
-    g=$(sed -n 's/^constexpr int kGlId = \([0-9]*\);$/\1/p' "$repo/player/board/$b.h")
+    g=$("$repo/build/lib/trait.sh" "$b" kGlId)
     [[ -n $g ]] && grep -qx "gl:x:$g:$g:gl:/:/bin/false" "$t/rn/etc/passwd" && grep -qx "gl:x:$g:" "$t/rn/etc/group" ||
         die "etc/passwd and etc/group hold no gl at kGlId ${g:-unread}"
     grep -qF -- '-t ext4 -o ro,noload,nodev,nosuid "$r/dev/$v" "$r/vendor"' "$t/rn/etc/init.d/S10_dx160_early" ||
@@ -169,9 +169,18 @@ hook_verify_extra() {
     grep -qx '    for n in dri/card1 pvr_sync ion; do' "$t/rn/etc/init.d/S10_dx160_early" &&
         ! grep -qE 'card0|renderD|sw_sync|ashmem' "$t/rn/etc/init.d/S10_dx160_early" ||
         die "etc/init.d/S10_dx160_early gives gl other nodes than dri/card1, pvr_sync and ion"
+    grep -qxF '        if [ -c "$r/dev/$n" ] && chown root:gl "$r/dev/$n" && chmod 660 "$r/dev/$n"; then' \
+        "$t/rn/etc/init.d/S10_dx160_early" &&
+        [[ $(grep -c 'chown\|chmod' "$t/rn/etc/init.d/S10_dx160_early") == 1 ]] ||
+        die "etc/init.d/S10_dx160_early grants other than root:gl 660"
+    grep -qx -- '-rwxr-xr-x 0/0 ./usr/bin/funeos-gl' "$t/list" || die "usr/bin/funeos-gl is not 0:0 755"
+    v=$("$repo/build/lib/trait.sh" "$b" kGlVersion)
+    [[ -n $v ]] && grep -qF -- "$v" < <(strings -a "$t/rn/usr/bin/funeos-gl") ||
+        die "usr/bin/funeos-gl does not carry kGlVersion ${v:-unread}"
     echo "fw-dx160: board dx160, trust release, marker 0, no funeos-wdt, touchfb $(cat "$t/rn/etc/funeos/touchfb"), card host $h," \
         "$n codepage and iocharset words in the kernel's NLS tables, system/vendor a link to /vendor, system and vendor 755," \
-        "gl at $g in etc/passwd and etc/group, S10 mounts vendor read only and gives gl dri/card1, pvr_sync and ion"
+        "gl at $g in etc/passwd and etc/group, S10 mounts vendor read only and gives gl dri/card1, pvr_sync and ion," \
+        "root:gl 660 on its one grant line, usr/bin/funeos-gl 0:0 755 for driver $v"
 }
 
 cmd_data() {

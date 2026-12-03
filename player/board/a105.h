@@ -277,5 +277,6 @@ constexpr const char* kGlExts[] = {"EGL_EXT_image_dma_buf_import", "EGL_KHR_surf
                                    "EGL_ANDROID_native_fence_sync"};
 constexpr bool kGlFragHigh = true;
 constexpr uint32_t kGlBoard = kGlBoardA105;
+constexpr bool kGlProcAddr = false;
 
 }

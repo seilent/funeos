@@ -375,7 +375,7 @@ bool ListView::release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& t
     vel_.add(at, y);
     if (drag_) {
         drag_ = false;
-        scroll_.release(now, vel_.per_s());
+        scroll_.release(now, vel_);
         return false;
     }
     int64_t dx = (int64_t)x - down_x_, dy = (int64_t)y - down_y_;

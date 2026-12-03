@@ -1987,7 +1987,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         vel_.add(e.ms, e.y);
         if (drag_) {
             drag_ = false;
-            scroll_.release(now, vel_.per_s());
+            scroll_.release(now, vel_);
             return Act::None;
         }
         if (!touch_tap(down_x_, down_y_, e.x, e.y))

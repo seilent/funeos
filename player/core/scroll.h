@@ -16,12 +16,16 @@ public:
     void clear() { n_ = 0; }
     void add(int64_t ms, fx y);
     int64_t per_s() const;
+    int64_t moved_at() const { return n_ ? s_[moved()].ms : 0; }
+    int64_t last_at() const { return n_ ? s_[n_ - 1].ms : 0; }
+    bool stilled() const { return moved() < n_ - 2; }
 
 private:
     struct S {
         int64_t ms;
         fx y;
     };
+    int moved() const;
     static constexpr int kCap = 32;
     S s_[kCap];
     int n_ = 0;
@@ -47,6 +51,7 @@ public:
     void drag(fx finger, int64_t v_finger = 0);
     void end_drag();
     void release(int64_t now, int64_t v_finger);
+    void release(int64_t now, const Velocity& v);
     void animate(int64_t now, pos64 to, int ms, Curve c);
     void lift(int64_t now, pos64 by, int ms, Curve c);
     void drop(int64_t now, int ms, Curve c);
@@ -75,7 +80,7 @@ private:
     bool dropping_ = false;
     pos64 start_pos_ = 0;
     fx start_finger_ = 0;
-    bool fling_ = false, anim_ = false;
+    bool fling_ = false, anim_ = false, from_move_ = false;
     int64_t v_ = 0, last_ = 0;
     pos64 from_ = 0, to_ = 0;
     int64_t anim_start_ = 0;

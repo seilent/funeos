@@ -900,7 +900,7 @@ int JumpGrid::release(fx x, fx y, int64_t at, int64_t now)
     vel_.add(at, y);
     if (drag_) {
         drag_ = false;
-        scroll_.release(now, vel_.per_s());
+        scroll_.release(now, vel_);
         return -2;
     }
     int64_t dx = (int64_t)x - down_x_, dy = (int64_t)y - down_y_;

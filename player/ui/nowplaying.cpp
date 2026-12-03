@@ -2555,7 +2555,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         release_presses(touch_tap(touch_x_, touch_y_, e.x, e.y), now);
         if (plain_drag_) {
             plain_vel_.add(e.ms, e.y);
-            plain_scroll_.release(now, plain_vel_.per_s());
+            plain_scroll_.release(now, plain_vel_);
             plain_down_ = plain_drag_ = false;
             mark(kSiteLyricsUp);
             return Act::None;

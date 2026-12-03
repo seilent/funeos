@@ -1014,7 +1014,7 @@ int HubPage::event(const Event& e, int64_t now)
         if (drag_) {
             drag_ = false;
             vel_.add(e.ms, e.y);
-            sc.release(now, vel_.per_s());
+            sc.release(now, vel_);
             swipe_.reset();
             content_dirty_ = true;
             return -1;

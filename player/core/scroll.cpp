@@ -98,11 +98,17 @@ void Velocity::add(int64_t ms, fx y)
     s_[n_++] = {ms, y};
 }
 
-int64_t Velocity::per_s() const
+int Velocity::moved() const
 {
     int e = n_ - 1;
     while (e > 0 && s_[e].y == s_[e - 1].y)
         e--;
+    return e;
+}
+
+int64_t Velocity::per_s() const
+{
+    int e = moved();
     if (e < 1 || s_[n_ - 1].ms - s_[e].ms > 2 * kWindow)
         return 0;
     const S& r = s_[e];
@@ -211,7 +217,7 @@ void Scroll::stop()
     if (back_)
         pos_ = end();
     back_ = held_ = past_ = false;
-    fling_ = false;
+    fling_ = from_move_ = false;
     anim_ = false;
     v_ = 0;
 }
@@ -313,6 +319,16 @@ void Scroll::release(int64_t now, int64_t v_finger)
     fling_ = true;
 }
 
+void Scroll::release(int64_t now, const Velocity& v)
+{
+    int64_t at = v.moved_at();
+    release(now, v.per_s());
+    if (!fling_ || v.stilled() || at > now || v.last_at() - at > kWindow)
+        return;
+    last_ = at;
+    from_move_ = true;
+}
+
 void Scroll::animate(int64_t now, pos64 to, int ms, Curve c)
 {
     stop();
@@ -357,23 +373,27 @@ bool Scroll::step(int64_t now)
     }
     if (!fling_)
         return settle();
-    int dt = (int)std::clamp<int64_t>(now - last_, 0, kMaxStep);
+    int64_t span = std::clamp<int64_t>(now - last_, 0, from_move_ ? kWindow + kMaxStep : kMaxStep);
     last_ = now;
-    if (dt == 0)
-        return true;
-    pos64 p = pos_ + ((v_ * t.travel[dt]) >> kQ);
-    if ((p < 0 || p > limit_) && ends()) {
-        pos64 lead = std::min<pos64>(abs64(v_) * kLead / 1000, std_u(tok::motion_overscrollCap));
-        pos_ = p < 0 ? -lead : limit_ + lead;
-        fling_ = false;
-        v_ = 0;
-        back_ = pos_ < 0 || pos_ > limit_;
-        return true;
+    from_move_ = false;
+    for (; span > 0; span -= kMaxStep) {
+        int dt = (int)std::min<int64_t>(span, kMaxStep);
+        pos64 p = pos_ + ((v_ * t.travel[dt]) >> kQ);
+        if ((p < 0 || p > limit_) && ends()) {
+            pos64 lead = std::min<pos64>(abs64(v_) * kLead / 1000, std_u(tok::motion_overscrollCap));
+            pos_ = p < 0 ? -lead : limit_ + lead;
+            fling_ = false;
+            v_ = 0;
+            back_ = pos_ < 0 || pos_ > limit_;
+            return true;
+        }
+        bool inside = write(p);
+        v_ = (v_ * t.keep[dt]) >> kQ;
+        if (!inside || abs64(v_) < stop_of(kind_)) {
+            stop();
+            return true;
+        }
     }
-    bool inside = write(p);
-    v_ = (v_ * t.keep[dt]) >> kQ;
-    if (!inside || abs64(v_) < stop_of(kind_))
-        stop();
     return true;
 }
 

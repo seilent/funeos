@@ -23061,7 +23061,7 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
         if (home_drag_) {
             home_drag_ = false;
             home_vel_.add(e.ms, e.y);
-            home_scroll_.release(now, home_vel_.per_s());
+            home_scroll_.release(now, home_vel_);
             break;
         }
         int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;

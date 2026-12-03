@@ -903,7 +903,7 @@ Quickplay::Act Quickplay::event(const Event& in, int64_t now)
         vel_.add(e.ms, e.y);
         if (drag_) {
             drag_ = false;
-            scroll_.release(now, vel_.per_s());
+            scroll_.release(now, vel_);
             clamp_focus_to_view();
             return Act::None;
         }

@@ -630,10 +630,17 @@ tools() {
         -o "$out/host/bt-fdprobe" "$here/tools/fdprobe.c" -L"$out/host/lib" -ldbus-1 -lpthread
 }
 
+stpbt() {
+    btcc "$T/bin/$H-gcc" $fast $arch -static -Wall -Wextra -o "$out/bin/funeos-stpbt" "$here/tools/stpbt.c" -Wl,--gc-sections
+    ((lsmode)) || "$T/bin/$H-strip" "$out/bin/funeos-stpbt"
+}
+
 bt_lists() {
     lsdir=$(mktemp -d)
     trap 'rm -rf "${lsdir:?}"' EXIT
-    if [[ $bt_arch != a64g && $bt_arch != a32 ]]; then
+    if [[ $bt_arch == a32 ]]; then
+        stpbt > "$lsdir/raw"
+    elif [[ $bt_arch != a64g ]]; then
         (st_ldacrt && st_aptxrt && st_asrsrt && tools) > "$lsdir/raw"
     else
         : > "$lsdir/raw"
@@ -781,6 +788,7 @@ all() {
     grep "^bt/build.sh: bluez " "$out/log/bluez.log"
     if [[ $bt_arch == a32 ]]; then
         collect
+        stpbt
     else
         grep "^ldacrt: " "$out/log/ldacrt.log"
         grep "^aptxrt: " "$out/log/aptxrt.log"

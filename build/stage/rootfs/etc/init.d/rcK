@@ -110,9 +110,14 @@ touch_off() {
     kill -9 $p 2> /dev/null
 }
 
-loader() {
-    [ "$(cat "$r/tmp/funeos-rebootcmd" 2> /dev/null)" = loader ] && [ -x "$r/usr/bin/funeos-early" ] &&
-        [ ! -e "$t/funeos.poweroff" ] && "$r/usr/bin/funeos-early" loader
+bootmode() {
+    local p=$r/tmp/funeos-rebootcmd m=
+    [ -x "$r/usr/bin/funeos-early" ] && [ ! -e "$t/funeos.poweroff" ] || return 0
+    [ "$(find "$p" -maxdepth 0 -type f -user 0 ! -perm /022 2> /dev/null)" = "$p" ] || return 0
+    read -r m 2> /dev/null < "$p"
+    [ "$m" = loader ] || return 0
+    "$r/usr/bin/funeos-early" loader || say "funeos-early loader failed, plain reboot"
+    return 0
 }
 
 w=
@@ -144,6 +149,6 @@ done
 sync
 [ -n "$f" ] && kill "$f" 2> /dev/null
 [ -f "$r/usr/bin/funeos-wdt" ] && release "$w"
-loader
+bootmode
 
 exit 0

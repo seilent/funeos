@@ -56,16 +56,16 @@ trait kAdcHoldMs 500
 trait kPcmCard 0
 trait kPcmDevice 0
 trait kPcmName ""
-trait kCtlLeft ""
+trait kCtlLeft "master volume"
 trait kCtlRight ""
-trait kCtlBalanceL ""
-trait kCtlBalanceR ""
-trait kCtlMute ""
+trait kCtlBalanceL "l balance volume"
+trait kCtlBalanceR "r balance volume"
+trait kCtlMute "playback mute"
 trait kCodecSzcParam ""
 trait kCodecPcmMuteMs 0
 trait kCodecRampMuteMs 0
 trait kCodecDsdMuteMs 0
-trait kCtlPort ""
+trait kCtlPort "output device"
 trait kCodecTables {{"","",0}}
 trait kCtlFilter ""
 trait kCtlDop ""
@@ -115,10 +115,10 @@ trait kLdacSink 0
 trait kNumidMute 0
 trait kNumidPort 0
 trait kNumidFilter 0
-trait kMixerStrict 0
+trait kMixerStrict 1
 trait kMixerReadback 0
 trait kMuteByVolume 0
-trait kVolumeLaw Attenuation
+trait kVolumeLaw Index
 trait kVolumeIndexDb2 {-255}
 trait kVolumeCurve 1
 trait kVolumeFloorDb2 -141
@@ -130,7 +130,7 @@ trait kUsbDac 0
 trait kOutputPortPcm 1
 trait kOutputPortDop 1
 trait kOutputPortOff 0
-trait kPcmNeedsJack 0
+trait kPcmNeedsJack 1
 trait kRunAheadMs 0
 trait kJackDetectMs 0
 trait kLpaSleep 0
@@ -197,7 +197,7 @@ trait kReceiverPeriod 512
 trait kReceiverPeriods 4
 trait kPcmRateMin 44100
 trait kPcmRateMax 192000
-trait kInternalCardId ""
+trait kInternalCardId "sonysoccard"
 trait kCompanionCleared 0
 trait kPcmRateGaps {0}
 trait kPhoneRingKb 0

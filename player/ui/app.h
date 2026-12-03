@@ -4335,6 +4335,7 @@ private:
     bool press_return_on_ = true, pan_clip_on_ = true;
     bool pan_cut_on_ = true, pan_ring_on_ = true;
 #ifdef FD_GL
+    bool pan_cut_op_ = false;
     bool pan_step_ = false, motion_step_ = false;
     int pan_step_n_ = 0;
 #endif

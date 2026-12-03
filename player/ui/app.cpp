@@ -4479,6 +4479,8 @@ int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
     for (int s : {vq, 2 + vm})
         if ((s < 2 ? aq : am) > 0 && !gpu_fill(s, *views[s], gpu_avail(s), INT_MAX))
             return gpu_bad_ ? 0 : -1;
+    if (pan_cut_op_ && !gpu_fill(0, *views[0], gpu_avail(0), INT_MAX))
+        return gpu_bad_ ? 0 : -1;
     took(pan_ups_.visible);
     if (ar > 0 && !gpu_flat(4, lr_.l0))
         return gpu_bad_ ? 0 : -1;
@@ -29350,12 +29352,18 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
         }
     };
     bool over = !pan_front_ && pan_moved_;
+#ifdef FD_GL
+    pan_cut_op_ = false;
+#endif
     if (!over) {
         ring();
         Rect rb = projected_bounds(home_ring_rect(home_off(), false), pm).intersect(kScreen);
         cut_rects_.clear();
         if (pan_ring_on_ && pan_cut_on_ && !rb.empty()) {
             if (Op* o = f.add(OpKind::Quad, kOpCut)) {
+#ifdef FD_GL
+                pan_cut_op_ = true;
+#endif
                 o->layer = kLayerQpCut;
                 o->rgb = palette(ui_scheme()).bg;
                 o->src = panel;

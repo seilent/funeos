@@ -1109,7 +1109,7 @@ motion.mvOut 250 ms
 motion.mvOverlap 83 ms
 mvZoom 1.35 ratio
 motion.mvGap 12000 ms
-motion.mvGapPull 3000 ms
+mvGapPull 0.67 ratio
 motion.mvCut 125 ms
 motion.mvShotMin 1900 ms
 motion.mvShotMax 12600 ms

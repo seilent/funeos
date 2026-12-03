@@ -5717,7 +5717,10 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
             shots.insert(shots.begin() + 1, {a + len * k / n, a + len * (k + 1) / n, MvScene::White, false, 2, 0, 0,
                                              g / 2, g / 2});
     }
-    bool roomy = (g - 2 * lo) * least / sw >= apart - 1e-9;
+    double tau = std::max(1.0, (double)ms(tok::motion_mvPanRamp)),
+           drift = sw * tok::mvHoldPan / 65536.0 / 1000 / least *
+                   (piece + tok::mvPanRamp / 65536.0 * tau * 2 * (1 - std::exp(-(double)piece / tau)));
+    bool roomy = (g - 2 * lo - drift) * least / sw >= apart - 1e-9;
     for (size_t i = 0; i < shots.size(); i++) {
         if (shots[i].kind != MvScene::Gap && shots[i].kind != MvScene::Outro)
             continue;
@@ -6019,6 +6022,7 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
             const MvTake& b = shots[i - 1];
             double x = b.kind == MvScene::Floor ? b.sx : b.dir < 0 ? lo : b.dir > 0 ? g - lo : g / 2;
             s.sx = x * 2 <= g ? g - lo : lo;
+            s.z = least;
             if (tail) {
                 s.card = w.ends[s.sx * 2 < g ? 0 : 1];
                 s.least = std::min(w.ends[0], w.ends[1]);
@@ -6078,7 +6082,7 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, 
     const double reframe = tok::mvReframe / 65536.0, roll = tok::mvRoll / 65536.0, least = std::max(sw, sh) / g;
     const int64_t land = std::max<int64_t>(1, ms(tok::motion_mvReframeEnd));
     const double tilt_tau = std::max(1.0, (double)ms(tok::motion_mvTilt)),
-                 pull_tau = std::max(1.0, (double)ms(tok::motion_mvGapPull)),
+                 pull = tok::mvGapPull / 65536.0,
                  roll_tau = std::max(1.0, (double)ms(tok::motion_mvRoll)),
                  rate = sw * (tok::mvHoldPan / 65536.0) / 1000, travel = sh * (tok::mvTilt / 65536.0),
                  ramp = tok::mvPanRamp / 65536.0, ramp_tau = std::max(1.0, (double)ms(tok::motion_mvPanRamp)),
@@ -6142,16 +6146,15 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, 
     case MvShot::Outro: {
         double r = s.kind == MvScene::Outro ? s.sign * roll * lean(t) : 0, c = std::abs(std::cos(r * M_PI / 180)),
                n = std::abs(std::sin(r * M_PI / 180)), fill = std::max(sw * c + sh * n, sw * n + sh * c) / g,
-               q = 1 - std::exp(-t / pull_tau), sc = std::exp(std::log(rest) + (std::log(fill) - std::log(rest)) * q);
+               e = std::max(1.0, d * pull),
+               q = d < ms(tok::motion_mvShotMin) ? 0 : std::min(1.0, (1 - std::exp(-t / e)) / (1 - std::exp(-d / e))),
+               sc = std::exp(std::log(rest) + (std::log(fill) - std::log(rest)) * q);
         double z = std::max(fill, sc), hb = (sw * c + sh * n) / (2 * z),
                x = g / 2 + s.dir * (g / 2 - sw / (2 * least)) * q;
         centred(hb * 2 >= g ? g / 2 : std::clamp(x, hb, g - hb), g / 2, z);
         k.r = r;
         break;
     }
-    case MvShot::Floor:
-        centred(s.sx, g / 2, least);
-        break;
     case MvShot::Entry:
     case MvShot::Half: {
         auto scale_at = [&](double u) { return rest * (1 + (reframe - 1) * mv_settle((int64_t)u) / 65536.0); };
@@ -6202,6 +6205,7 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, 
         centred(cx, (dir < 0 ? g - hy : hy) + dir * std::min(room, run), rest);
         break;
     }
+    case MvShot::Floor:
     case MvShot::Pan: {
         double z = s.z > 0 ? s.z : rest, hw = sw / (2 * z), hh = sh / (2 * z),
                x = hw * 2 >= g ? g / 2 : std::clamp(s.sx, hw, g - hw),

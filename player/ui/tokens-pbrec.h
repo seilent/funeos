@@ -1122,7 +1122,7 @@ inline constexpr Token kTokens[] = {
     {"motion.mvOverlap", "83", "ms", 5439488},
     {"mvZoom", "1.35", "ratio", 88474},
     {"motion.mvGap", "12000", "ms", 786432000},
-    {"motion.mvGapPull", "3000", "ms", 196608000},
+    {"mvGapPull", "0.67", "ratio", 43909},
     {"motion.mvCut", "125", "ms", 8192000},
     {"motion.mvShotMin", "1900", "ms", 124518400},
     {"motion.mvShotMax", "12600", "ms", 825753600},
@@ -3081,7 +3081,7 @@ inline constexpr int32_t motion_mvOut = (int32_t)kTokens[1107].num;
 inline constexpr int32_t motion_mvOverlap = (int32_t)kTokens[1108].num;
 inline constexpr int32_t mvZoom = (int32_t)kTokens[1109].num;
 inline constexpr int32_t motion_mvGap = (int32_t)kTokens[1110].num;
-inline constexpr int32_t motion_mvGapPull = (int32_t)kTokens[1111].num;
+inline constexpr int32_t mvGapPull = (int32_t)kTokens[1111].num;
 inline constexpr int32_t motion_mvCut = (int32_t)kTokens[1112].num;
 inline constexpr int32_t motion_mvShotMin = (int32_t)kTokens[1113].num;
 inline constexpr int32_t motion_mvShotMax = (int32_t)kTokens[1114].num;

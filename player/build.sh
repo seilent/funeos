@@ -1484,7 +1484,7 @@ gcc_a32g() {
 }
 
 rescue_guards() {
-    local bin=$1 d=$2 f=$2/funeos-rescue ob=$2/obj o n s text size bad=()
+    local bin=$1 d=$2 f=$2/funeos-rescue ob=$2/obj o n s text size t x fs loaded=0 loads=0 bad=()
     declare -A allow=()
     for s in "${rescue_src[@]}" "${rescue_lib[@]}"; do
         allow[$ob/${s//\//_}.o]=1
@@ -1506,9 +1506,24 @@ rescue_guards() {
     no_hw "$bin/$tc_host-nm" "$f"
     "$bin/$tc_host-strip" "$f"
     size=$(stat -c %s "$f")
-    [[ -z $rescue_cap ]] || ((size <= rescue_cap)) ||
-        { echo "build.sh: $f $size bytes, over the cap $rescue_cap" >&2; exit 1; }
-    echo "build.sh: rescue guards pass: link set, watchdog, static, audio, $size bytes${rescue_cap:+, cap $rescue_cap}"
+    while read -r t x x x fs x; do
+        [[ $t == LOAD ]] || continue
+        loads=$((loads + 1))
+        if [[ $fs =~ ^0x[0-9a-f]+$ ]]; then
+            loaded=$((loaded + fs))
+        else
+            bad+=("$f has a LOAD header with FileSiz $fs")
+        fi
+    done < <("$bin/$tc_host-readelf" -lW "$f")
+    ((loads)) || bad+=("$f lists no LOAD header")
+    if ((${#bad[@]})); then
+        printf 'build.sh: rescue guard: %s\n' "${bad[@]}" >&2
+        exit 1
+    fi
+    [[ -z $rescue_cap ]] || ((loaded <= rescue_cap)) ||
+        { echo "build.sh: $f $loaded bytes loaded ($size in the file), over the cap $rescue_cap" >&2; exit 1; }
+    echo "build.sh: rescue guards pass: link set, watchdog, static, audio, $size bytes," \
+        "$loaded loaded${rescue_cap:+, cap $rescue_cap}"
 }
 
 build_dev() {

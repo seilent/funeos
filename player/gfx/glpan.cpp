@@ -112,13 +112,14 @@ int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, 
     texels = texels.intersect({r.x0 - 1, r.y0 - 1, r.x1 + 1, r.y1 + 1});
     if (texels.empty())
         return 0;
-    uint32_t k = lv.k & 0xFFFFFF, edge = coverage ? 0u : 0xFF000000u | (ground & 0xFFFFFF);
+    uint32_t k = lv.k & 0xFFFFFF, edge = coverage ? 0u : 0xFF000000u | (ground & 0xFFFFFF),
+             t = lv.v ? k : lv.tint & 0xFFFFFF;
     uint32_t sub[256];
     if (coverage)
         for (int m = 0; m < 256; m++) {
             sub[m] = 0;
             for (int sh = 0; sh < 24; sh += 8)
-                sub[m] |= (uint32_t)gl_blend_dst((int)(k >> sh & 255), m) << sh;
+                sub[m] |= (uint32_t)gl_blend_dst((int)(t >> sh & 255), m) << sh;
         }
     Rect in = texels.intersect(r);
     int w = texels.x1 - texels.x0;
@@ -129,16 +130,16 @@ int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, 
         std::fill(row.begin(), row.end(), edge);
         if (inside) {
             size_t a = (size_t)(j - lv.oy) * lv.stride + (size_t)(in.x0 - lv.ox);
-            const uint32_t* v = lv.v + a;
+            const uint32_t* v = lv.v ? lv.v + a : nullptr;
             uint32_t* o = row.data() + (in.x0 - texels.x0);
             int cn = in.x1 - in.x0;
             if (!coverage) {
                 for (int i = 0; i < cn; i++)
-                    o[i] = 0xFF000000u | (v[i] & 0xFFFFFF);
+                    o[i] = 0xFF000000u | (v ? v[i] & 0xFFFFFF : t);
             } else {
                 const uint8_t* mk = lv.m ? lv.m + a : nullptr;
                 for (int i = 0; i < cn; i++) {
-                    uint32_t c = v[i] & 0xFFFFFF;
+                    uint32_t c = v ? v[i] & 0xFFFFFF : t;
                     uint32_t m = mk ? mk[i] : c == k ? 0 : 255;
                     if (m == 255) {
                         o[i] = 0xFF000000u | c;

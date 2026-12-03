@@ -3220,6 +3220,9 @@ private:
         App& a;
         bool adjust;
         HudHooks(App& app, bool adj) : a(app), adjust(adj) {}
+#ifdef FD_GL
+        void bind(const Frame& f, Presenter& p) override;
+#endif
         void after(Presenter& p, int64_t& budget) override;
         void posted(uint32_t seq) override;
     };
@@ -3285,6 +3288,7 @@ private:
     static int over_role(uint16_t layer);
     GpuLayer* over_gpu(int role);
     bool over_source(const Op& o, GlSrc& s) const;
+    bool ovpage_source(GlSrc& s) const;
     void over_bind(const Frame& f);
     bool panel_bind(Rect at);
     bool over_lowers() const;
@@ -3308,6 +3312,7 @@ private:
     bool over_lag() const;
     void over_ahead();
     bool over_land_post(int64_t now, Presenter& p, Rect& d);
+    bool hud_land(int64_t now);
     bool over_warm_ready() const;
     bool over_warm_due() const;
     bool over_warm_lag() const;

@@ -11128,6 +11128,16 @@ void App::vol_behind(int64_t now)
         if (!r.empty()) {
             behind_log_.add(layer0_gen_, layer0_gen_ + 1, r);
             layer0_gen_++;
+#ifdef FD_GL
+            if (Rect b = r.intersect(kScreen); ovpage_synced_ && ovpage_seen_ + 1 == layer0_gen_) {
+                Surface from = layer_[0].surface(), to = ovpage_.surface();
+                for (int y = b.y0; y < b.y1; y++)
+                    std::copy(from.row(y) + b.x0, from.row(y) + b.x1, to.row(y) + b.x0);
+                ovpage_log_.add(ovpage_ver_, ovpage_ver_ + 1, b);
+                ovpage_ver_++;
+                ovpage_seen_ = layer0_gen_;
+            }
+#endif
             behind_rows_ += (uint32_t)(r.y1 - r.y0);
             behind_passes_++;
             over_dirty_ = true;
@@ -27763,6 +27773,8 @@ App::GpuLayer* App::Twins::twin(uint16_t layer)
 {
     if (layer_in(LayerBlock::Home, layer) || layer_in(LayerBlock::HomeItems, layer))
         return app->gpu_layer(layer);
+    if (layer == op_ids(OpFamily::Hud).first || layer == op_ids(OpFamily::Adjust).first)
+        return &app->gpu_ovpage_;
     if (layer_in(LayerBlock::Pivot, layer))
         return app->pivot_gpu(pivot_role(layer));
     if (layer_in(LayerBlock::Overlay, layer))
@@ -27779,7 +27791,7 @@ int App::Twins::key(uint16_t layer) const
         bool adj = layer_in(LayerBlock::Adjust, layer);
         int i = layer - op_ids(adj ? OpFamily::Adjust : OpFamily::Hud).first - 2;
         if (i < 0)
-            return 0;
+            return i == -2 ? gl::OvPage : 0;
         return (adj ? gl::AdjStatic : gl::HudStatic) + (hud_layout(adj).group[adj ? i : app->vol_.op_part(i)] >= 0);
     }
     if (layer_in(LayerBlock::Pivot, layer))
@@ -27910,6 +27922,16 @@ bool App::hud_part_source(const Op& o, GlSrc& s) const
 {
     bool adj = layer_in(LayerBlock::Adjust, o.layer);
     int i = o.layer - op_ids(adj ? OpFamily::Adjust : OpFamily::Hud).first - 2;
+    if (i == -2) {
+        if (!ovpage_source(s))
+            return false;
+        if constexpr (kGlPartLayer)
+            if (s.hold) {
+                s.hold = false;
+                s.rows = 0;
+            }
+        return true;
+    }
     if (i < 0 || !gpu_p_)
         return false;
     if (!adj)
@@ -38429,15 +38451,8 @@ bool App::over_source(const Op& o, GlSrc& s) const
     int role = over_role(o.layer);
     if (!role || o.kind != OpKind::Quad || !over_lowers())
         return false;
-    if (role == gl::OvPage) {
-        const GpuLayer& p = gpu_ovpage_;
-        if (!p.painted || p.over || !gpu_p_)
-            return false;
-        s = GlSrc{(uint32_t)role, 0, 0, p.t.w, p.t.h, p.t.x0, p.t.y0, p.t.w > 0 ? p.t.sw / p.t.w : 1, GlFmt::Opaque};
-        s.move = true;
-        s.hold = !ovpage_current() || !backend_.held(role, gpu_key((uint16_t)role, p), p.ver);
-        return true;
-    }
+    if (role == gl::OvPage)
+        return ovpage_source(s);
     const GpuLayer& l = gpu_panel_;
     if (!l.painted || l.over || !gpu_p_ || menu_master_ || layer1_gen_ != over_gen_ ||
         (o.layer == kOvCover && l.opaque))
@@ -38452,6 +38467,17 @@ bool App::over_source(const Op& o, GlSrc& s) const
         held = true;
     }
     s.hold = !held;
+    return true;
+}
+
+bool App::ovpage_source(GlSrc& s) const
+{
+    const GpuLayer& p = gpu_ovpage_;
+    if (!p.painted || p.over || !gpu_p_)
+        return false;
+    s = GlSrc{(uint32_t)gl::OvPage, 0, 0, p.t.w, p.t.h, p.t.x0, p.t.y0, p.t.w > 0 ? p.t.sw / p.t.w : 1, GlFmt::Opaque};
+    s.move = true;
+    s.hold = !ovpage_current() || !backend_.held(gl::OvPage, gpu_key(gl::OvPage, p), p.ver);
     return true;
 }
 
@@ -38509,7 +38535,7 @@ bool App::over_put(int64_t& budget)
     for (int pass = 0; pass < 2 && held && (pass == 0 || cap == was); pass++)
         for (int role : {(int)gl::OvPage, (int)gl::OvPanel}) {
             GpuLayer& l = *over_gpu(role);
-            if (!l.painted || l.over || (role == gl::OvPanel && over_ == Over::None))
+            if (!l.painted || l.over || (role == gl::OvPanel && (over_ == Over::None || !over_lowers())))
                 continue;
             GpuSpan sp{role == gl::OvPage ? &ovpage_log_ : &over_log_, role == gl::OvPage ? kScreen : l.at,
                        Rect{0, 0, l.t.w, l.t.h}};
@@ -38656,6 +38682,26 @@ bool App::over_land_post(int64_t now, Presenter& p, Rect& d)
     over_landing_ = false;
     d = s == fd::Shown::Cpu ? kScreen : Rect{};
     over_land_ = s == fd::Shown::Held;
+    return true;
+}
+
+bool App::hud_land(int64_t now)
+{
+    if (po_ || lock_shown_ || saver_.shown() || storage_ || boot_logo_shown() || !over_page_ok() || !backend_.after() ||
+        !pane_diffs() || frames_hidden() || toast_.visible(now))
+        return false;
+    bool owed = false;
+    {
+        Owed o(fonts_, owed);
+        pane_snap(now, false, false, true);
+    }
+    fonts_.begin_frame(kGlyphCap);
+    if (owed)
+        return false;
+    full_ = front_dirty_ = true;
+    page_full_ = false;
+    over_land_ = true;
+    over_land_seq_ = frame_seq_;
     return true;
 }
 #endif
@@ -38912,11 +38958,18 @@ bool App::prep_take(Over kind, const std::string& key)
 }
 
 #ifdef FD_GL
+void App::HudHooks::bind(const Frame&, Presenter&)
+{
+    a.ovpage_sync();
+    a.ovpage_bind();
+}
+
 void App::HudHooks::after(Presenter&, int64_t& budget)
 {
     a.hud_used_[1] = a.hud_used_[3] = 0;
     for (int k = adjust ? 2 : 0; k < (adjust ? 4 : 2); k++)
         a.hud_atlas_put(k, budget);
+    a.over_put(budget);
 }
 
 void App::HudHooks::posted(uint32_t seq) { a.hud_stamp(seq); }
@@ -38932,7 +38985,12 @@ void App::adjust_ops(int64_t now, Presenter& p)
         adj_ = Adj::None;
         adj_hud_.drop();
         over_ = Over::None;
+#ifdef FD_GL
+        if (!hud_land(now))
+            full_redraw("adjust_ops");
+#else
         full_redraw("adjust_ops");
+#endif
         frame_at(now, p);
         return;
     }
@@ -38946,7 +39004,14 @@ void App::adjust_ops(int64_t now, Presenter& p)
         over_fr_.flags |= kFrameFull;
         over_fr_.damage = kScreen;
         HudHooks h(*this, true);
-        fd::Shown shown = show(over_fr_, hud_src(true), p, now, h);
+        ShowOpts o;
+#ifdef FD_GL
+        if (!(nav_on() && !stack_.empty())) {
+            h.bind(over_fr_, p);
+            o.cold = o.hold_cpu = over_owed(gl::OvPage) > kGpuUpTick;
+        }
+#endif
+        fd::Shown shown = show(over_fr_, hud_src(true), p, now, h, o);
         if (shown != fd::Shown::Held)
             toast_drawn_ = drawn;
         if (shown == fd::Shown::Cpu)
@@ -38963,7 +39028,12 @@ void App::vol_ops(int64_t now, Presenter& p)
         vol_.release();
         behind_log_.clear();
         over_ = Over::None;
+#ifdef FD_GL
+        if (!hud_land(now))
+            full_redraw("vol_ops");
+#else
         full_redraw("vol_ops");
+#endif
         if (!mini_)
             frame_at(now, p);
         return;
@@ -38982,6 +39052,12 @@ void App::vol_ops(int64_t now, Presenter& p)
         o.commit = true;
         o.extra = page_full_ ? kScreen : Rect{};
         page_full_ = false;
+#ifdef FD_GL
+        if (!(nav_on() && !stack_.empty())) {
+            h.bind(over_fr_, p);
+            o.cold = o.hold_cpu = over_owed(gl::OvPage) > kGpuUpTick;
+        }
+#endif
         fd::Shown shown = show(over_fr_, hud_src(false), p, now, h, o);
         if (shown == fd::Shown::Cpu)
             p.present(over_fr_.damage);
@@ -39021,7 +39097,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
 {
 #ifdef FD_GL
     over_leading_ = false;
-    if (!over_lowers())
+    if (!over_lowers() && over_ != Over::Volume && over_ != Over::Adjust)
         gpu_cpu_tick();
 #else
     gpu_cpu_tick();

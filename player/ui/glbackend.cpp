@@ -2228,7 +2228,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         if (lead && now - o.lead < kGpuBeginMs)
             return held();
         paths_.begin50 += lead;
-        if (!post && !lead && (t == Try::Hold || t == Try::Cap) && ++run.holds < kGpuHolds)
+        if (!post && !lead && ((t == Try::Hold && !o.hold_cpu) || t == Try::Cap) && ++run.holds < kGpuHolds)
             return held();
         if (!post) {
             run.path = GpuPath::Cpu;

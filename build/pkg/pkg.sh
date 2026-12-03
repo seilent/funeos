@@ -7,7 +7,8 @@ arch=${FUNEOS_PKG_ARCH:-mips}
 case $arch in
     mips) pkgout=${FUNEOS_PKG_OUT:-$repo/build/pkg/out} ;;
     a64) pkgout=${FUNEOS_PKG_OUT:-$repo/build/pkg/out-a64} ;;
-    *) echo "$me: FUNEOS_PKG_ARCH $arch, want mips or a64" >&2; exit 2 ;;
+    a32) pkgout=${FUNEOS_PKG_OUT:-$repo/build/pkg/out-a32} ;;
+    *) echo "$me: FUNEOS_PKG_ARCH $arch, want mips, a64 or a32" >&2; exit 2 ;;
 esac
 . "$repo/player/objects.sh"
 tc_vars "$arch"
@@ -54,6 +55,11 @@ pkg_elf() {
         h=$("$bin/$tc_host-readelf" -h "$f")
         if [[ $arch == a64 ]]; then
             grep -q 'Machine: *AArch64' <<<"$h" || { echo "$me: $f is not an AArch64 ELF" >&2; exit 1; }
+        elif [[ $arch == a32 ]]; then
+            grep -q 'Class: *ELF32' <<<"$h" && grep -q 'Machine: *ARM' <<<"$h" ||
+                { echo "$me: $f is not an ELF32 ARM" >&2; exit 1; }
+            h=$("$bin/$tc_host-readelf" -A "$f")
+            grep -q 'Tag_ABI_VFP_args: VFP registers' <<<"$h" || { echo "$me: $f is not hard float" >&2; exit 1; }
         else
             grep -q 'Machine: *MIPS R3000' <<<"$h" && grep -q 'Flags:.*, o32' <<<"$h" && ! grep -q nan2008 <<<"$h" ||
                 { echo "$me: $f is not an o32 legacy NaN MIPS ELF" >&2; exit 1; }

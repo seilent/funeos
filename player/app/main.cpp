@@ -12089,6 +12089,9 @@ int main(int argc, char** argv)
     uint32_t frames_drawn = 0;
 #ifdef FD_GL
     uint32_t ahead_tskips_seen = 0;
+    uint64_t carry_up = 0;
+    int64_t carry_end = -1;
+    std::string carry_ph;
 #endif
     if (drag.open_fifo(drag_path))
         watch(drag.fd);
@@ -13851,6 +13854,18 @@ int main(int argc, char** argv)
             if (tsk)
                 st.tskip(ph, tsk);
             st.gpu(ph, g1, p.gpu_fails(), g0.up && g1.frames == g0.frames && p.frame_presents() > 0, app.gpu_paths());
+            if (log_info_on()) {
+                if ((ph != carry_ph || carry_end < 0 || a - carry_end >= Stats::kGapNs) && g0.upload >= carry_up + 1024)
+                    log_info("funeos: gl carry %s: %llu kB in the %lld ms since the last drawn frame, the frame's "
+                             "own %llu kB\n",
+                             ph.c_str(), (unsigned long long)((g0.upload - carry_up) >> 10),
+                             carry_end < 0 ? -1LL : (long long)((a - carry_end) / 1000000),
+                             (unsigned long long)((g1.upload - g0.upload) >> 10));
+                carry_up = g1.upload;
+                carry_end = b;
+                if (ph != carry_ph)
+                    carry_ph = ph;
+            }
             App::Motion pm = app.motion(App::MotionId::Pan);
             st.motion_begun(pm.label, pm.begin);
 #endif

@@ -180,7 +180,8 @@ private:
     bool tfull_[3] = {true, true, true};
     int depth_ = 1;
     Rect thist_[8];
-    int64_t gpost_[3] = {}, gready_[3] = {}, flip_gpu_ns_ = -1, flip_ready_ns_ = -1, flip_post_ns_ = -1;
+    int64_t gpost_[3] = {}, gready_[3] = {}, gdone_at_[3] = {}, flip_gpu_ns_ = -1, flip_ready_ns_ = -1;
+    int64_t flip_post_ns_ = -1, flip_done_ns_ = -1;
     std::vector<PoolBuf> pool_;
     SlotTable* table_ = nullptr;
     std::vector<uint32_t> dropped_;

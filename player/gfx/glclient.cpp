@@ -785,6 +785,7 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
             return fail(GlFault::Bad, "frame " + std::to_string(d.seq) + " error " + std::to_string(d.err));
         }
         it->done = true;
+        it->done_at = now();
         if (!it->late && now() >= it->late_at) {
             it->late = true;
             stats_.late++;
@@ -1096,6 +1097,12 @@ int GlClient::fence(uint32_t seq) const
 {
     const Pend* p = find(seq);
     return p ? p->fence : -1;
+}
+
+int64_t GlClient::done_at(uint32_t seq) const
+{
+    const Pend* p = find(seq);
+    return p ? p->done_at : -1;
 }
 
 void GlClient::release(uint32_t seq)

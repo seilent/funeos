@@ -295,6 +295,7 @@ void GpuDevice::gpu_service()
         else
             for (int i = 0; i < ntgt(); i++)
                 if (gst_[i] == GState::Gpu && g.complete(gseq_[i])) {
+                    gdone_at_[i] = g.done_at(gseq_[i]);
                     g.release(gseq_[i]);
                     gst_[i] = s.scan_dark() ? GState::Free : GState::Ready;
                     gstats_.drops += s.scan_dark();
@@ -370,6 +371,7 @@ void GpuDevice::gpu_flip()
     flip_gpu_ns_ = gready_[best] - gpost_[best];
     flip_ready_ns_ = at - gready_[best];
     flip_post_ns_ = gpost_[best];
+    flip_done_ns_ = gdone_at_[best] >= gpost_[best] ? gdone_at_[best] - gpost_[best] : -1;
     s.scan_flipped();
     gstats_.flips++;
 }

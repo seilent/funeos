@@ -3257,6 +3257,7 @@ private:
     int mark_alpha(fx t) const;
     Rect watermark_rect() const;
     void pan_ring();
+    bool ring_current(Rect rr, bool lit) const;
     Rect pan_qp() const;
     void pan_press_pick(bool front, int64_t now);
     void pan_press(int64_t now);
@@ -3467,10 +3468,19 @@ private:
     int mark_shift() const;
     int gpu_avail(int s) const;
     int gpu_rest_rows(int s) const;
-    bool gpu_rest_ready(int s) const;
+    bool gpu_rest_ready(int s, bool l0 = true) const;
     bool gpu_rest_held(int s) const;
     bool qp_front_ready() const;
-    bool gpu_pan_lag() const;
+    bool ring_rest_owed() const;
+    bool menu_l0_now() const;
+    bool pan_ring_rest();
+    struct SliceFill {
+        bool on = false;
+        int64_t t0 = -1, t1 = -1, bytes = 0;
+    };
+    void slice_add(SliceFill& f, uint64_t u0, int64_t t0);
+    void slices_say(const char* what, SliceFill& f);
+    bool gpu_pan_lag(bool l0 = true) const;
     bool gpu_lag() const;
     bool gpu_focus_due() const;
     void gpu_focus_put(Presenter& p, int64_t budget);
@@ -3539,11 +3549,11 @@ private:
     void prebuild_menu(int64_t now);
     bool icon_due() const;
     void icon_step();
-    const char* qp_miss(bool active) const;
+    const char* qp_miss(bool active, bool l0 = false) const;
     bool qp_art_moved(int64_t now);
     bool qp_ready(bool active) const { return !qp_miss(active); }
     int64_t prebuild_at() const;
-    void qp_slices(int64_t now, bool active, int64_t room);
+    void qp_slices(int64_t now, bool active, int64_t room, bool head = false);
     uint64_t qp_run_key(bool active, const QpView& v, uint64_t art) const;
     bool qp_lv_owed() const { return qp_run_.kept && qp_run_.stage != 0; }
 #ifdef FD_GL
@@ -3899,7 +3909,7 @@ private:
     std::vector<Item> items_;
     Phase phase_ = Phase::HomeEnter;
     int focus_ = 0;
-    int64_t phase_start_ = 0;
+    int64_t phase_start_ = 0, home_at_ = 0;
     int64_t phase_end_ = 0;
     int64_t now_ = 0;
     bool full_ = true;
@@ -3930,6 +3940,7 @@ private:
         uint32_t gen = 0;
         QpView view;
         uint64_t art = 0, rev = 0;
+        bool l0 = false;
     } qpb_;
 #ifdef FD_GL
     QpBuilt qp_land_;
@@ -4337,6 +4348,12 @@ private:
     bool pan_cut_on_ = true, pan_ring_on_ = true;
 #ifdef FD_GL
     bool pan_cut_op_ = false;
+    SliceFill menu_fill_, qp_fill_;
+    int64_t menu_l0_ = -1;
+    const char* pass_term_ = nullptr;
+    bool pass_capped_ = false;
+    bool qp_l0_kept_ = false, qp_put_ = false;
+    int qp_part_ = -1;
     bool pan_step_ = false, motion_step_ = false;
     int pan_step_n_ = 0;
 #endif
@@ -4973,6 +4990,7 @@ private:
     Rect menu_ink_;
     bool peek_stale_ = true, menu_stale_ = true;
     const char* stale_by_ = "start";
+    const char* menu_refused_ = "";
     uint32_t stale_seq_ = 0;
     bool staled(const char* by)
     {

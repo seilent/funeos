@@ -1533,6 +1533,10 @@ struct Stats {
             }
         if (!found)
             return;
+#ifdef FD_GL
+        if (log_info_on() && d.gpu_ns >= 0 && d.post_ns >= 0)
+            gpu_run_add(k, d);
+#endif
         auto e = std::find_if(ph.begin(), ph.end(), [&](const auto& x) { return x.first == k; });
         if (e == ph.end() || e->second.work_us.empty()) {
             pan_end = d.end_ns;
@@ -1563,6 +1567,48 @@ struct Stats {
 #endif
         gap(s, k, d.end_ns, gen, pan_end, pan_last, pan_gen);
     }
+
+#ifdef FD_GL
+    struct GpuRun {
+        std::string label;
+        int64_t end = -1, ready = -1;
+        std::vector<int> r2r, own, done, fence;
+    } grun;
+
+    void gpu_run_add(const std::string& k, const PanDone& d)
+    {
+        if (grun.label != k || grun.end < 0 || d.end_ns - grun.end >= kGapNs)
+            gpu_run_say();
+        grun.label = k;
+        int64_t ready = d.post_ns + d.gpu_ns;
+        if (grun.ready >= 0)
+            grun.r2r.push_back((int)((ready - grun.ready) / 1000));
+        grun.own.push_back((int)((ready - std::max(d.post_ns, grun.ready)) / 1000));
+        if (d.done_ns >= 0 && d.done_ns <= d.gpu_ns) {
+            grun.done.push_back((int)(d.done_ns / 1000));
+            grun.fence.push_back((int)((d.gpu_ns - d.done_ns) / 1000));
+        }
+        grun.ready = ready;
+        grun.end = d.end_ns;
+    }
+
+    void gpu_run_say()
+    {
+        if (!grun.own.empty()) {
+            std::string l = "funeos: gl gpu " + grun.label + " run: " + std::to_string(grun.own.size()) + " frames";
+            auto part = [&](const char* what, const std::vector<int>& v) {
+                if (!v.empty())
+                    l += std::string(", ") + what + " " + summary(v) + " ms";
+            };
+            part("ready to ready", grun.r2r);
+            part("own", grun.own);
+            part("post to done", grun.done);
+            part("done to ready", grun.fence);
+            log_info("%s\n", l.c_str());
+        }
+        grun = GpuRun{};
+    }
+#endif
 
     static std::string summary(std::vector<int> v)
     {
@@ -1616,6 +1662,10 @@ struct Stats {
 
     void log(int64_t now)
     {
+#ifdef FD_GL
+        if (grun.end >= 0 && now - grun.end >= kGapNs)
+            gpu_run_say();
+#endif
         if (on || log_from < 0 || now - log_from < 1000000000)
             return;
         for (auto& e : ph) {

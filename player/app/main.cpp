@@ -11179,6 +11179,58 @@ int run_pool()
             (unsigned long long)bound);
     return 1;
 }
+
+void gl_env(const std::string& dev, std::vector<std::string>& env)
+{
+    int dfd = ::open(dev.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dfd < 0)
+        return;
+    struct stat ds, st;
+    char b[1025];
+    ssize_t n = -1;
+    bool dir = fstat(dfd, &ds) == 0 && ds.st_uid == 0 && !(ds.st_mode & 022);
+    int fd = dir ? openat(dfd, "glenv", O_RDONLY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    bool here = fd >= 0 || (!dir && fstatat(dfd, "glenv", &st, AT_SYMLINK_NOFOLLOW) == 0);
+    if (fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == 0 && !(st.st_mode & 022) &&
+        st.st_size < (off_t)sizeof b)
+        n = read(fd, b, sizeof b - 1);
+    if (fd >= 0)
+        ::close(fd);
+    ::close(dfd);
+    if (!here)
+        return;
+    if (n < 0) {
+        fprintf(stderr, "funeos: dev/glenv not read, it takes a root owned file and dir, neither group nor world "
+                        "writable\n");
+        return;
+    }
+    const std::string dt = "FUNEOS_GL_DRAWTIME=", own = "FUNEOS_GL_OWNTEX=1";
+    std::string text(b, (size_t)n);
+    bool draw_on = false, own_on = false;
+    int ignored = 0;
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        std::string line = trim(text.substr(at, end == std::string::npos ? std::string::npos : end - at));
+        at = end == std::string::npos ? text.size() : end + 1;
+        if (line.empty())
+            continue;
+        std::string v = line.compare(0, dt.size(), dt) == 0 ? line.substr(dt.size()) : std::string();
+        int ms = !v.empty() && v.size() <= 4 && v.find_first_not_of("0123456789") == std::string::npos ? atoi(v.c_str())
+                                                                                                         : 0;
+        if (!draw_on && ms >= 1 && ms <= 1000) {
+            env.push_back(dt + std::to_string(ms));
+            draw_on = true;
+        } else if (!own_on && line == own) {
+            env.push_back(own);
+            own_on = true;
+        } else {
+            ignored++;
+        }
+    }
+    if (ignored)
+        fprintf(stderr, "funeos: dev/glenv ignored %d lines, it takes FUNEOS_GL_DRAWTIME=1 to 1000 and %s\n", ignored,
+                own.c_str());
+}
 #endif
 
 constexpr uint64_t kShotFloor = 64ull << 20;
@@ -11351,6 +11403,7 @@ int main(int argc, char** argv)
             if (sim.find("fence") != std::string::npos)
                 gc.env.push_back("FUNEOS_GL_SIM_FENCE=1");
         }
+        gl_env(dev, gc.env);
         p.gpu_open(gc, App::gpu_classes(up_probe), access((dev + "/nogpu").c_str(), F_OK) == 0, third);
         if constexpr (board::kGlLoss == board::GlLoss::End)
             if (crash::ended())

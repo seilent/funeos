@@ -28,6 +28,7 @@ bl=$r/sys/class/backlight/backlight_pwm0/brightness
 blv=35
 chost=
 bcd=
+blk=/dev
 kick=1
 as=$r/etc/init.d/adb/S440adb
 inq=$k/functions/mass_storage.0/inquiry_string
@@ -47,6 +48,7 @@ case $board in
     a30 | a40 | a50)
         fam=mt8590 lun=$g/f_mass_storage/lun/file as=$r/usr/libexec/funeos-adb
         case $board in a30) bcd=0102 ;; a50) bcd=0104 ;; esac
+        chost=mtk-msdc.1 blk=/dev/block
         bl=$r/sys/class/leds/lcd-backlight/brightness blv=89
         ;;
     ap80) fam=ap80 bl=$r/sys/class/backlight/pwm-backlight.0/brightness blv=140 ;;
@@ -1645,9 +1647,9 @@ fix_card() {
     [ -e "$t/funeos.fatfix.want" ] || return 0
     read -r part vol start x 2>/dev/null < "$t/funeos.fatfix.want"
     rm -f "$t/funeos.fatfix.want"
-    case $part in /dev/mmcblk*p1) ;; *) return 0 ;; esac
+    case $part in "$blk"/mmcblk*p1) ;; *) return 0 ;; esac
     if [ -n "$chost" ]; then
-        x=${part#/dev/}
+        x=${part#"$blk"/}
         on_host "${x%p1}" || { say "card repair $part is not on $chost, not run"; return 0; }
     fi
     case $start in ''|*[!0-9]*) return 0 ;; esac
@@ -3405,6 +3407,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         if [ -e "$t/funeos.poweroff" ] && [ $fam = mt8590 ]; then
             put_n 0
             say "exit $status, poweroff"
+            fix_card
             rm -rf "$lock"
             mt_off
             exit 0

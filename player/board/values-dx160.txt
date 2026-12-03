@@ -177,6 +177,7 @@ trait kCellVoltage ""
 trait kChargeCurrent ""
 trait kChargeNormal 0
 trait kCardHost "ff0c0000.dwmmc"
+trait kBlockDir "/dev"
 trait kKeyOffBoundMs 10000
 trait kKernels {{gadget=Configfs,gadget_path="/sys/kernel/config/usb_gadget/funeos",gadget_lun="/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/file",gadget_inquiry="/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/inquiry_string",card_present="",backlight="/sys/class/backlight/backlight",fb_sleep=0,fb_wait=0,flip_marker="",panel_irq=""}}
 trait kUacFeedback 0

@@ -47,6 +47,7 @@ constexpr int kGlUpSpans = 0;
 constexpr long kGlBufKb = 0;
 constexpr SetupForm kSetupForm = SetupForm::None;
 constexpr const Kernel& kernel() { return kKernels[0]; }
+constexpr const char* kBlockDir = "/dev";
 }
 using namespace dflt;
 }

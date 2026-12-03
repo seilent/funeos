@@ -53,6 +53,8 @@ std::string link_of(const std::string& p)
     return std::string(buf, (size_t)n);
 }
 
+std::string dev_path(const std::string& name) { return std::string(board::kBlockDir) + "/" + name; }
+
 bool on_card_host(const std::string& block, const std::string& name)
 {
     if constexpr (!*board::kCardHost)
@@ -292,7 +294,7 @@ SdPaths SdPaths::at(const std::string& root, const std::string& run_dir, const s
     p.filesystems = root + "/proc/filesystems";
     p.proc = root + "/proc";
     p.mnt = root + board::kMount;
-    p.dev = root + "/dev";
+    p.dev = root + board::kBlockDir;
     p.lun = root + board::kernel().gadget_lun;
     p.marker = run_dir + "/funeos.mkfs";
     p.check_marker = run_dir + "/funeos.fatck";
@@ -1219,7 +1221,7 @@ void SdMachine::mount_prepare()
             refuse(m);
             return;
         }
-        if (present(d) && m.src == "/dev/" + d + "p1" && dev_match(d) == DevMatch::Same && !exists(p_.marker)) {
+        if (present(d) && m.src == dev_path(d) + "p1" && dev_match(d) == DevMatch::Same && !exists(p_.marker)) {
             disk_ = d;
             if (adopt_ == Adopt::None)
                 adopt_ = Adopt::Check;
@@ -1878,7 +1880,7 @@ void SdMachine::release_tail()
     if (have_vol_)
         record("deep");
     phase_ = Phase::Lun;
-    std::string d = disk(), dk = p_.dev + "/" + d, v = "/dev/" + d, lun = p_.lun;
+    std::string d = disk(), dk = p_.dev + "/" + d, v = dev_path(d), lun = p_.lun;
     std::string sys = p_.block + "/" + d + "/" + d + "p1";
     bool rw = !hw_ro();
     io("lun",
@@ -2082,7 +2084,7 @@ void SdMachine::power_release(int64_t bound, bool repair)
             rec(vol_, [&](FatRecord& r) { r.closed = fp; });
             std::string start = trim(read_small(p_.block + "/" + disk_ + "/" + disk_ + "p1/start"));
             if (repair && was.fix && !was.torn && was.fixfail < 2 && !start.empty()) {
-                std::string want = "/dev/" + disk_ + "p1 " + fat_vol(vol_.serial, vol_.total) + " " + start + "\n";
+                std::string want = dev_path(disk_) + "p1 " + fat_vol(vol_.serial, vol_.total) + " " + start + "\n";
                 if (!write_atomic(p_.fix_want, want.data(), want.size()))
                     fprintf(stderr, "funeos: sd repair want %s not written\n", p_.fix_want.c_str());
                 else
@@ -2311,7 +2313,7 @@ bool SdMachine::holding(const MountLine* m, bool pres)
 
 bool SdMachine::p1_mounted() const
 {
-    std::string text = read_small(p_.mounts), src = "/dev/" + disk() + "p1 ";
+    std::string text = read_small(p_.mounts), src = dev_path(disk()) + "p1 ";
     for (size_t a = 0; a < text.size();) {
         if (text.compare(a, src.size(), src) == 0)
             return true;
@@ -2461,7 +2463,7 @@ void SdMachine::check()
     last_disk_ = d;
     MountLine m;
     bool mt = mounted(&m);
-    bool moved = mt && (m.src != "/dev/" + d + "p1" || dev_match(d) == DevMatch::Different);
+    bool moved = mt && (m.src != dev_path(d) + "p1" || dev_match(d) == DevMatch::Different);
     switch (state_) {
     case SdState::Exported:
         if (!clearing_ && lun_empty()) {
@@ -2780,7 +2782,7 @@ void SdMachine::reconcile()
     pid_t run = (pid_t)atoi(trim(read_small(p_.check_marker)).c_str());
     if (!is_child(run, kFatck, ""))
         run = find_child(kFatck, "");
-    if (mt && pres && m.src == "/dev/" + d + "p1" && dev_match(d) == DevMatch::Same) {
+    if (mt && pres && m.src == dev_path(d) + "p1" && dev_match(d) == DevMatch::Same) {
         disk_ = d;
         boot_run_ = run;
         begin_mount(Adopt::Boot, RunTrigger::BootAdopt);

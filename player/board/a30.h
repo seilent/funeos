@@ -183,12 +183,13 @@ constexpr const char* kChargeCurrent = "";
 constexpr int kChargeNormal = 0;
 constexpr Kernel kKernels[] = {{Gadget::AndroidUsb, "/sys/class/android_usb/android0", "", "", "",
                                 "/sys/class/leds/lcd-backlight", 0, 0, "", ""}};
-constexpr const char* kCardHost = "";
+constexpr const char* kCardHost = "mtk-msdc.1";
+constexpr const char* kBlockDir = "/dev/block";
 constexpr bool kAdbToggle = true;
 constexpr const char* kAdbScript = "/usr/libexec/funeos-adb";
 constexpr bool kUacFeedback = false;
 constexpr const char* kUsbRole = "";
-constexpr bool kSdManaged = false;
+constexpr bool kSdManaged = true;
 constexpr SetupForm kSetupForm = SetupForm::Format;
 constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 2796202, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3937428,
                          791700, 467932};
@@ -218,18 +219,18 @@ constexpr bool kPhoneWav = false;
 constexpr bool kExfatReadOnly = false;
 constexpr bool kExfatTreePass = true;
 constexpr bool kExfatUtf8Charset = false;
-constexpr const char* kMount = "/contents";
+constexpr const char* kMount = "/mnt/sd_0";
 constexpr const char* kMountRoot = "";
-constexpr const char* kVfatData = "";
-constexpr const char* kCardGroup = "";
-constexpr const char* kCardMask = "";
+constexpr const char* kVfatData = "codepage=437,iocharset=utf8,shortname=mixed,errors=remount-ro,noatime,gid=1010,fmask=0007,dmask=0007";
+constexpr const char* kCardGroup = "noatime,gid=1010,fmask=0007,dmask=0007";
+constexpr const char* kCardMask = "noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr int kDataMode = 0640;
 constexpr bool kMtp = false;
 constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x4000;
 constexpr int kGlId = 1030;
 constexpr int kWebId = 0;
-constexpr char kMkfs[] = "/sbin/mkdosfs";
+constexpr char kMkfs[] = "/usr/libexec/funeos-bin/mkdosfs";
 #if defined(FD_BOARD_A50)
 constexpr const char* kMkfsLabel = "FUNEA50";
 #elif defined(FD_BOARD_A40)

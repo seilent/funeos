@@ -16,7 +16,7 @@ die() {
     { echo "usage: BOARD=a30|a40|a50 payload.sh <new out dir>" >&2; exit 2; }
 out=$1
 [[ ! -e $out ]] || die "$out exists"
-for f in "$o/a32/funeos" "$o/a32g/funeos-gl" "$o/a32/funeos-fbmsg" "$o/trust" "$o/seq"; do
+for f in "$o/a32/funeos" "$o/a32g/funeos-gl" "$o/a32/funeos-fbmsg" "$o/a32/funeos-fatck" "$o/trust" "$o/seq"; do
     [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh dev"
 done
 if [[ $b == a30 ]]; then
@@ -43,7 +43,8 @@ e2=$("$repo/build/pkg/e2fsprogs.sh" a32) || die "build/pkg/e2fsprogs.sh a32 fail
 umask 022
 mkdir -p "$out/usr/bin" "$out/usr/libexec/funeos-bin" "$out/usr/share/funeos/fonts" "$out/usr/resource/fonts" \
     "$out/etc/funeos"
-install -m 755 "$o/a32/funeos" "$o/a32/funeos-fbmsg" "$repo/build/rootfs/usr/bin/funeos.sh" "$out/usr/bin/"
+install -m 755 "$o/a32/funeos" "$o/a32/funeos-fbmsg" "$o/a32/funeos-fatck" "$repo/build/rootfs/usr/bin/funeos.sh" \
+    "$out/usr/bin/"
 install -m 750 "$o/a32g/funeos-gl" "$out/usr/bin/funeos-gl"
 install -m 644 "$repo/build/rootfs/usr/libexec/funeos-bounded.sh" "$out/usr/libexec/funeos-bounded.sh"
 install -m 755 "$repo/build/a30/rootfs/usr/libexec/funeos-adb" "$repo/build/a30/rootfs/usr/libexec/funeos-data" \
@@ -54,7 +55,7 @@ while read -r a; do
     [[ $a == busybox || -e $out/usr/libexec/funeos-bin/$a ]] || ln -s busybox "$out/usr/libexec/funeos-bin/$a"
 done < "${bb%/bin}/busybox.links"
 for a in sh dd od tr md5sum mount umount mv cp wc readlink mkdir rmdir ls grep head chmod sync rm pidof sleep sed find \
-    tail cat awk chown cut dirname; do
+    tail cat awk chown cut dirname mkdosfs; do
     [[ -L $out/usr/libexec/funeos-bin/$a ]] || die "busybox has no $a applet, which our scripts run"
 done
 install -m 644 "$o"/fonts/* "$out/usr/share/funeos/fonts/"

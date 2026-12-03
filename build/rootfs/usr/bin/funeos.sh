@@ -2064,6 +2064,10 @@ gadget_mt() {
     case $x in *[!0-9A-Za-z]* | '') x=dev ;; esac
     x=fune_${board}_$x
     if [ -z "$r" ]; then
+        if ! data_on; then
+            say "gadget held, /data not mounted"
+            return 0
+        fi
         bw=$bcd
         [ -z "$bw" ] || read -r b 2> /dev/null < "$g/bcdDevice"
         adb_want || fn=mass_storage
@@ -2264,6 +2268,30 @@ data_mark() {
     run_dir && echo loader 2> /dev/null > "$t/funeos.rebootcmd" || tell "loader word not written"
     "$r/sbin/reboot"
     exit 0
+}
+
+data_on() {
+    local x m y p
+    p=$(readlink -f "$r/data")
+    while read -r x m y x; do
+        [ "$m" = "$p" ] && return 0
+    done < "$r/proc/mounts"
+    return 1
+}
+
+data_mt() {
+    local s= w=
+    data_on && return 0
+    read -r s w 2> /dev/null < "$r/tmp/funeos-data"
+    [ "$s" = format ] || return 0
+    tell "internal storage $w, format"
+    echo $blv 2> /dev/null > "$bl"
+    "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "Preparing storage." \
+        "Do not turn the player off." < /dev/null >> "$log" 2>&1
+    "$r/usr/libexec/funeos-data" format < /dev/null >> "$log" 2>&1
+    data_on && return 0
+    read -r s w 2> /dev/null < "$r/tmp/funeos-data"
+    tell "internal storage ${w:-not read}, the format page"
 }
 
 settle() {
@@ -2919,6 +2947,7 @@ launch() {
         exit 1
     fi
     lock_take || exit 0
+    [ $fam = mt8590 ] && [ -z "$r" ] && data_mt
     { [ -e "$t/funeos.touchoff" ] || [ $orphan = 1 ]; } && touch_pair
     wd_open
     rkey $b1

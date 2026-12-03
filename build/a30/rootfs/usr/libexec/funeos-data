@@ -1,0 +1,223 @@
+#!/usr/libexec/funeos-bin/sh
+
+r=${FUNEOS_ROOT:-}
+dev=$r/emmc@contents
+sony=$r/emmc@usrdata
+out=$r/tmp/funeos-data
+bta=$r/tmp/funeos-data.btaddr
+stage=$r/tmp/funeos-data.new
+old=$r/tmp/funeos-data.usrdata
+lock=$r/tmp/funeos-data.lock
+pend=52427100-0ea0-4df9-a1a4-525a8bc5faa4
+fin=887c4643-c898-4de1-ab5a-ab0eae216c78
+pendx=524271000ea04df9a1a4525a8bc5faa4
+finx=887c4643c8984de1ab5aab0eae216c78
+zero4m=b5cfa9d6c8febd618f91ac2843d50a1c
+zero512=bf619eac0cdf3f68d496ea9344137e8b
+PATH=$r/usr/libexec/funeos-bin
+MKE2FS_CONFIG=$r/etc/mke2fs.conf
+export PATH MKE2FS_CONFIG
+umask 077
+
+say() {
+    echo "funeos-data: $*" 2> /dev/null > "$r/dev/kmsg"
+}
+
+result() {
+    say "$*"
+    echo "$*" 2> /dev/null > "$out.tmp" && mv -f "$out.tmp" "$out"
+}
+
+hex() {
+    dd if="$1" bs=1 skip="$2" count="$3" 2> /dev/null | od -An -tx1 | tr -d ' \n'
+}
+
+md5() {
+    local h
+    h=$(dd if="$dev" bs="$1" count="$2" 2> /dev/null | md5sum)
+    echo "${h%% *}"
+}
+
+reads() {
+    if [ "$(md5 65536 64)" = $zero4m ]; then
+        echo blank
+    elif [ "$(hex "$dev" 1080 2)" = 53ef ]; then
+        echo "ext4 $(hex "$dev" 1128 16)"
+    elif [ "$(hex "$dev" 510 2)" = 55aa ] && [ "$(dd if="$dev" bs=1 skip=82 count=8 2> /dev/null)" = "FAT32   " ]; then
+        echo fat32
+    elif [ "$(md5 512 1)" = $zero512 ]; then
+        echo "zero head"
+    else
+        echo unknown
+    fi
+}
+
+words() {
+    case $1 in
+        fat32) echo "reads fat32" ;;
+        "zero head") echo "reads a cut write" ;;
+        ext4\ *) echo "reads another ext4" ;;
+        *) echo "reads unknown data" ;;
+    esac
+}
+
+take() {
+    local p n=0 s
+    while ! mkdir "$lock" 2> /dev/null; do
+        p=$(cat "$lock/pid" 2> /dev/null)
+        if [ -z "$p" ] && [ $n -lt 10 ]; then
+            n=$((n + 1))
+            sleep 0.2
+            continue
+        fi
+        case $(tr '\0' ' ' 2> /dev/null < "$r/proc/$p/cmdline") in
+            *funeos-data*) return 1 ;;
+        esac
+        s=$lock.stale.$$
+        mv "$lock" "$s" 2> /dev/null && rm -rf "$s" && say "stale lock of ${p:-none} taken over"
+    done
+    echo $$ > "$lock/pid"
+    trap 'rm -rf "$lock"' EXIT
+    return 0
+}
+
+failed() {
+    say "$1"
+    result "choice format failed"
+}
+
+mounted() {
+    local x m y p
+    p=$(readlink -f "$1")
+    while read -r x m y x; do
+        [ "$m" = "$p" ] && return 0
+    done < "$r/proc/mounts"
+    return 1
+}
+
+btaddr() {
+    local n a
+    rm -f "$bta"
+    mkdir -p "$old" || { say "bt address record not read: $old not made"; return 0; }
+    if ! mount -t ext4 -o ro,noload,nodev,nosuid,noexec "$sony" "$old"; then
+        say "bt address record not read: usrdata not mounted read only"
+        rmdir "$old"
+        return 0
+    fi
+    n=$(wc -c 2> /dev/null < "$old/BT_Addr")
+    a=$(hex "$old/BT_Addr" 0 6)
+    if [ -z "$n" ] || [ "$n" -lt 36 ] || [ "$n" -gt 64 ]; then
+        say "bt address record not carried: BT_Addr ${n:-absent}, want 36 to 64 bytes"
+    elif [ "$a" = 000000000000 ] || [ "$a" = ffffffffffff ]; then
+        say "bt address record not carried: its address is all 0x${a%??????????}"
+    elif cp "$old/BT_Addr" "$bta"; then
+        say "bt address record read, $n bytes"
+    else
+        say "bt address record not copied"
+    fi
+    umount "$old" || say "usrdata not unmounted from $old"
+    rmdir "$old"
+    return 0
+}
+
+carry() {
+    local p
+    for p in "$r"/data/* "$r"/data/.[!.]* "$r"/data/..?*; do
+        [ -e "$p" ] || [ -L "$p" ] || continue
+        cp -a "$p" "$stage/" || return 1
+    done
+    if [ -f "$bta" ]; then
+        mkdir -p "$stage/funeos/bt" && cp "$bta" "$stage/funeos/bt/BT_Addr" && chmod 600 "$stage/funeos/bt/BT_Addr" ||
+            return 1
+        say "bt address record written to /data/funeos/bt/BT_Addr"
+    fi
+    return 0
+}
+
+format() {
+    local rc
+    if ! take; then
+        say "a format is already running"
+        result "choice format running"
+        return 1
+    fi
+    btaddr
+    say "format, contents reads $1"
+    mke2fs -q -F -t ext4 -T default -U $pend -E nodiscard,lazy_itable_init=0 "$dev" < /dev/null > /dev/null 2>&1
+    rc=$?
+    [ $rc = 0 ] || { failed "mke2fs exit $rc"; return 1; }
+    e2fsck -f -p "$dev" < /dev/null > /dev/null 2>&1
+    rc=$?
+    [ $rc = 0 ] || { failed "e2fsck exit $rc after mke2fs"; return 1; }
+    mkdir -p "$stage" || { failed "$stage not made"; return 1; }
+    if ! mount -t ext4 -o rw,noatime,nodev,nosuid "$dev" "$stage"; then
+        rmdir "$stage"
+        failed "mount after the format failed"
+        return 1
+    fi
+    if ! carry; then
+        umount "$stage"
+        rmdir "$stage"
+        failed "copy of /data into the new filesystem failed"
+        return 1
+    fi
+    sync
+    if ! umount "$stage"; then
+        failed "the new filesystem did not unmount from $stage"
+        return 1
+    fi
+    rmdir "$stage"
+    tune2fs -U $fin "$dev" < /dev/null > /dev/null 2>&1
+    rc=$?
+    [ $rc = 0 ] || { failed "tune2fs exit $rc"; return 1; }
+    rm -f "$bta"
+    ls -l "$r"/proc/[0-9]*/fd 2> /dev/null | grep " -> $r/data/" | head -n 5 | while read -r l; do
+        say "a ram /data file stays open past the mount: ${l##* -> }"
+    done
+    if ! mount -t ext4 -o rw,noatime,nodev,nosuid "$dev" "$r/data"; then
+        failed "mount of ext4 $fin on /data failed"
+        return 1
+    fi
+    result formatted
+}
+
+check() {
+    local rc
+    e2fsck -p "$dev" < /dev/null > /dev/null 2>&1
+    rc=$?
+    if [ $rc -ge 4 ]; then
+        say "e2fsck exit $rc"
+        result "choice check failed"
+        return 1
+    fi
+    if mount -t ext4 -o rw,noatime,nodev,nosuid "$dev" "$r/data"; then
+        result mounted
+        return 0
+    fi
+    say "mount of ext4 $fin failed"
+    result "choice mount failed"
+    return 1
+}
+
+if [ ! -b "$dev" ]; then
+    say "no block device at $dev"
+    result "choice no internal storage"
+    exit 0
+fi
+if mounted "$r/data"; then
+    result mounted
+    exit 0
+fi
+s=$(reads)
+case ${1:-early},$s in
+    early,blank) result "format blank" ;;
+    early,"ext4 $pendx") result "format ext4 $pend" ;;
+    early,"ext4 $finx") check ;;
+    early,*) say "contents reads $s"; result "choice $(words "$s")" ;;
+    format,blank) format blank ;;
+    format,"ext4 $pendx") format "ext4 $pend" ;;
+    format,*) say "contents reads $s"; result "choice $(words "$s")" ;;
+    erase,*) format "$s, erase asked" ;;
+    *) say "usage: funeos-data [early|format|erase]" ;;
+esac
+exit 0

@@ -76,6 +76,12 @@ if [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = dx160 ] || [ $fam = mt8590 ] 
         build=${build%% *}
     fi
 fi
+gpd=
+gpt=
+gpr=
+read -r gpd gpt 2> /dev/null < "$r/etc/funeos/gpufloor"
+case $gpd in /sys/class/devfreq/*/* | /sys/class/devfreq/.*) gpd= ;; /sys/class/devfreq/?*) ;; *) gpd= ;; esac
+case $gpt in ''|*[!0-9]*) gpd= ;; esac
 child=
 devsaid=0
 pendsaid=0
@@ -770,6 +776,34 @@ cpu_floor() {
     read -r m < "$p/cpuinfo_min_freq"
     [ -n "$m" ] && echo "$m" 2> /dev/null > "$p/scaling_min_freq" && return 0
     say "cpufreq floor reset failed"
+}
+
+gpu_rest() {
+    local m= l= f= x
+    [ -n "$gpd" ] || return 0
+    read -r m 2> /dev/null < "$r$gpd/min_freq"
+    read -r f 2> /dev/null < "$r$gpd/available_frequencies"
+    set -f
+    for x in $f; do
+        case $x in *[!0-9]*) continue ;; esac
+        if [ -z "$l" ] || [ "$x" -lt "$l" ]; then
+            l=$x
+        fi
+    done
+    set +f
+    gpr=$m
+    case $gpr in ''|*[!0-9]*) gpr=$gpt ;; esac
+    [ "$gpr" -gt "${l:-$gpt}" ] && gpr=${l:-$gpt}
+    say "gpu floor release $gpr to $gpd/min_freq, found ${m:-unread}, lowest ${l:-unread}"
+}
+
+gpu_put() {
+    echo "$gpr" 2> /dev/null > "$r$gpd/min_freq" || say "gpu floor release $gpr not written to $gpd/min_freq"
+}
+
+gpu_floor() {
+    [ -n "$gpr" ] || return 0
+    ( gpu_put < /dev/null > /dev/null 2>&1 3>&- & )
 }
 
 codec_trim() {
@@ -3117,6 +3151,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         say "n $(num "$runs") from the last boot, no crash sign, n 0"
         put_n 0
     fi
+    gpu_rest
     while :; do
         if [ -e "$lock/stop" ]; then
             [ $rums = 0 ] || lun_clear
@@ -3232,6 +3267,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         [ "${p:-0}" -gt 262144 ] && mv -f "$log" "$log.1"
         if true >> "$log"; then [ "$log" = /dev/null ] || chmod 600 "$log" 2> /dev/null; else nolog; fi
         cpu_floor
+        gpu_floor
         codec_trim
         (
             echo 0 2> /dev/null > "$r/proc/self/oom_score_adj" || exit 125
@@ -3269,6 +3305,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         taint_check
         crash_take "$status" $((n + 1)) "$c"
         cpu_floor
+        gpu_floor
         [ $fam != ap80 ] && [ $fam != mt8590 ] && svc_strays
         [ -e "$lock/stop" ] && quit "exit $status, stopped"
         gl_stuck && gl_restart

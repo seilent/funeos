@@ -32,10 +32,15 @@ EOF
             done
             ;;
         files)
-            local f
+            local f n v
             f=$("$repo/build/lib/trait.sh" "$b" kTouchBlankFb) || die "no kTouchBlankFb in the $b board facts"
             [[ $f =~ ^fb[0-9]+$ ]] || die "kTouchBlankFb '$f', want one fb name"
             echo "$f" | text 644 etc/funeos/touchfb
+            n=$("$repo/build/lib/trait.sh" "$b" kGpuFloorNode) || die "no kGpuFloorNode in the $b board facts"
+            v=$("$repo/build/lib/trait.sh" "$b" kGpuFloorRestHz) || die "no kGpuFloorRestHz in the $b board facts"
+            [[ $n =~ ^/sys/class/devfreq/[A-Za-z0-9_-][A-Za-z0-9._-]*$ && $v =~ ^[1-9][0-9]*$ ]] ||
+                die "kGpuFloorNode '$n' and kGpuFloorRestHz '$v', want a devfreq node and its release frequency"
+            echo "$n $v" | text 644 etc/funeos/gpufloor
             ;;
         ramdisk_rows)
             local f
@@ -139,7 +144,7 @@ hook_pack() {
 }
 
 hook_verify_extra() {
-    local w o n=0 h nls g v
+    local w o n=0 h nls g v gf
     [[ $(cat "$t/rn/etc/funeos/board") == dx160 && $(cat "$t/rn/etc/funeos/trust") == release &&
         $(cat "$t/rn/etc/funeos/testkey") == 0 ]] || die "etc/funeos board, trust and testkey are not dx160, release and 0"
     [[ ! -e $t/rn/usr/bin/funeos-wdt ]] || die "usr/bin/funeos-wdt in the image, nothing arms a watchdog on the dx160"
@@ -148,6 +153,9 @@ hook_verify_extra() {
         die "etc/funeos/touchfb is not the one line kTouchBlankFb"
     h=$("$repo/build/lib/trait.sh" "$b" kCardHost)
     [[ -n $h && $h != ff0f0000.dwmmc ]] || die "kCardHost '$h', want the card host, not empty or the eMMC's ff0f0000.dwmmc"
+    gf="$("$repo/build/lib/trait.sh" "$b" kGpuFloorNode) $("$repo/build/lib/trait.sh" "$b" kGpuFloorRestHz)"
+    [[ $(cat "$t/rn/etc/funeos/gpufloor") == "$gf" && $(wc -l < "$t/rn/etc/funeos/gpufloor") == 1 ]] ||
+        die "etc/funeos/gpufloor is not the one line of kGpuFloorNode and kGpuFloorRestHz"
     read -r -a nls <<< "$(awk '$1 == "nls" {$1 = ""; print substr($0, 2)}' "$table")"
     for w in $(cat "$t/rn/etc/funeos/vfat.opts" "$t/rn/etc/funeos/card.opts" | tr , ' '); do
         case $w in
@@ -178,6 +186,7 @@ hook_verify_extra() {
     [[ -n $v ]] && grep -qF -- "$v" < <(strings -a "$t/rn/usr/bin/funeos-gl") ||
         die "usr/bin/funeos-gl does not carry kGlVersion ${v:-unread}"
     echo "fw-dx160: board dx160, trust release, marker 0, no funeos-wdt, touchfb $(cat "$t/rn/etc/funeos/touchfb"), card host $h," \
+        "gpufloor $gf," \
         "$n codepage and iocharset words in the kernel's NLS tables, system/vendor a link to /vendor, system and vendor 755," \
         "gl at $g in etc/passwd and etc/group, S10 mounts vendor read only and gives gl dri/card1, pvr_sync and ion," \
         "root:gl 660 on its one grant line, usr/bin/funeos-gl 0:0 755 for driver $v"

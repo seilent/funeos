@@ -29098,7 +29098,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         Layer& p = app->mv_.pivrow;
         r.s = p.surface();
         r.mask = p.mask.data();
-        r.key = tok::key_layer;
+        r.key = m.pivrow_ground;
         r.fmt = LayerFmt::Masked;
         r.oy = m.pivrow_y;
         return true;
@@ -29302,7 +29302,7 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
             }
             Surface ps = mv_.pivrow.surface();
             Rect ink = mv_.pivrow_ink.empty() ? ps.rect() : mv_.pivrow_ink;
-            l.v = mip_view(ps, mv_.pivrow.mask.data(), ps.rect(), tok::key_layer);
+            l.v = mip_view(ps, mv_.pivrow.mask.data(), ps.rect(), mv_.pivrow_ground);
             l.v.oy = mv_.pivrow_y;
             l.v.r = l.v.src = Rect{ink.x0, mv_.pivrow_y + ink.y0, ink.x1, mv_.pivrow_y + ink.y1};
             stamp = pivrow_gen_;
@@ -33111,8 +33111,10 @@ void App::pivrow_render(PageId id, int w)
     pivrow_gen_++;
 #endif
     Canvas c(m.pivrow);
-    c.set_keyed(true);
-    c.ground(Rect{0, 0, w, y1 - y0}, tok::key_layer);
+    uint32_t g = palette(ui_scheme()).bg;
+    c.set_keyed(true, g);
+    c.ground(Rect{0, 0, w, y1 - y0}, g);
+    m.pivrow_ground = g;
     ChromePart hidden;
     hidden.hidden = true;
     ch->set_header_part(hidden);

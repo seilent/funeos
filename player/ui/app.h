@@ -4452,6 +4452,7 @@ private:
         int leave_anchor = 0;
         Layer pivrow{0, 0};
         Rect pivrow_ink;
+        uint32_t pivrow_ground = tok::key_layer;
         int pivrow_y = 0;
         bool pivrow_on = false;
         Rect leave_line, arrive_line;

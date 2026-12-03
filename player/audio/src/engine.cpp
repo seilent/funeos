@@ -141,6 +141,8 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
 Engine::~Engine()
 {
     stop();
+    if (mix_held_)
+        pthread_join(mix_thread_, nullptr);
     if (szc_fd_ >= 0)
         close(szc_fd_);
     EqSet* e;
@@ -202,6 +204,10 @@ bool Engine::start(int rt_priority)
     }
     take_pre(false);
     lock_image();
+    if (mix_held_) {
+        pthread_join(mix_thread_, nullptr);
+        mix_held_ = false;
+    }
     quit_ = false;
     sink_->bind_quit(&quit_);
     uint32_t pv = 0;
@@ -214,6 +220,7 @@ bool Engine::start(int rt_priority)
     eq_cap_ = 0;
     out_dre_ = mixer_dre();
     out_fs_ = mixer_full_scale();
+    out_power_ = mixer_ && mixer_->has_power();
     if (mixer_) {
         if (fd::board::kDop)
             mixer_->set_dop(false);
@@ -346,12 +353,14 @@ void Engine::stop()
     mix_quit_ = true;
     if (mix_started_) {
         mix_w_.wake_all();
-        pthread_join(mix_thread_, nullptr);
+        mix_held_ = mix_powering_;
+        if (!mix_held_)
+            pthread_join(mix_thread_, nullptr);
     }
     mix_started_ = false;
-    if (mixer_ && orig_volume_ >= 0)
+    if (mixer_ && orig_volume_ >= 0 && !mix_held_)
         mixer_->set_volume(orig_volume_ > 0 ? std::min(orig_volume_, kSafeVolume) : kSafeVolume);
-    if (mixer_ && fd::board::kDop)
+    if (mixer_ && fd::board::kDop && !mix_held_)
         mixer_->set_dop(false);
     started_ = false;
 }
@@ -1225,6 +1234,10 @@ void Engine::mixer_loop()
             gated = false;
         } else if (op == MixSettled) {
             settled();
+        } else if (op == MixPower) {
+            mix_powering_ = true;
+            mix_power_ok_.store(!mix_quit_ && mixer_->power_on(), std::memory_order_relaxed);
+            mix_powering_ = false;
         } else if (op == MixSzc) {
             if (szc_fd_ < 0)
                 szc_fd_ = open(szc_param_, O_RDONLY | O_CLOEXEC);

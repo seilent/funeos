@@ -802,6 +802,7 @@ audio() {
     done
     [[ $board == a105 ]] && aobjs+=("$a/fa/jackext.o" "$a/fa/prefetch.o")
     [[ $board == pb ]] && aobjs+=("$a/fa/namedsink.o" "$a/fa/hostvolume.o")
+    [[ $board == dx160 ]] && aobjs+=("$a/fa/sysmixer.o")
     [[ $board == pb && $target == "$arch" ]] && aobjs+=("$a/fa/alsalib.o")
     [[ $target == "$arch" && $board != pb ]] && aobjs+=("$a/fa/alsa.o" "$a/fa/alsamixer.o")
     local more=("$a/@find:fdk,mad,alac,ogg,tremor,opus,opusfile,demac")

@@ -1,0 +1,158 @@
+#include "alsa.h"
+#include "engine.h"
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <unistd.h>
+
+namespace fa {
+
+namespace {
+
+int read_attr(int fd)
+{
+    char b[16] = {};
+    return fd >= 0 && pread(fd, b, sizeof b - 1, 0) > 0 ? atoi(b) : -1;
+}
+
+int write_attr(int fd, int value)
+{
+    char b[16];
+    int n = snprintf(b, sizeof b, "%d\n", value);
+    if (fd < 0)
+        return EBADF;
+    ssize_t w = write(fd, b, size_t(n));
+    return w == n ? 0 : w < 0 ? errno : EIO;
+}
+
+}
+
+SysMixer::SysMixer(unsigned) { open(); }
+
+SysMixer::~SysMixer()
+{
+    for (int f : fd_)
+        if (f >= 0)
+            close(f);
+}
+
+bool SysMixer::open()
+{
+    if (ok_ || !fd::board::kPcmCleared)
+        return ok_;
+    std::string dir = fd::board::kCodecSys;
+    if (access(dir.c_str(), F_OK) != 0)
+        return false;
+    bool all = true;
+    for (int a = 0; a < AttrCount; a++) {
+        if (*kAttrNames[a])
+            fd_[a] = ::open((dir + "/" + kAttrNames[a]).c_str(), O_RDWR | O_CLOEXEC);
+        all = all && (fd_[a] >= 0 || !*kAttrNames[a]);
+    }
+    if (fd::board::kMixerStrict && !all) {
+        fprintf(stderr, "funeos: mixer controls missing on %s\n", fd::board::kName);
+        for (int& f : fd_) {
+            if (f >= 0)
+                close(f);
+            f = -1;
+        }
+        return false;
+    }
+    ok_ = true;
+    return true;
+}
+
+bool SysMixer::put(Attr a, int value)
+{
+    if (set_[a] == value)
+        return true;
+    int e = write_attr(fd_[a], value);
+    if (e && e != err_[a])
+        fprintf(stderr, "funeos: codec %s/%s write %d failed: %s\n", fd::board::kCodecSys, kAttrNames[a], value,
+                strerror(e));
+    err_[a] = e;
+    set_[a] = e ? -1 : value;
+    return !e;
+}
+
+bool SysMixer::power_on()
+{
+    if (!ok_ || (*fd::board::kCodecGain && !put(AttrGain, 1)))
+        return false;
+    int p = read_attr(fd_[AttrPower]);
+    if (p == 0) {
+        set_[AttrVolume] = set_[AttrMute] = set_[AttrHardMute] = set_[AttrPower] = -1;
+        if (!put(AttrVolume, volume_) || !put(AttrPower, 1))
+            return false;
+        p = read_attr(fd_[AttrPower]);
+    }
+    if (p != 1)
+        fprintf(stderr, "funeos: codec %s/%s reads %d, not powered on\n", fd::board::kCodecSys,
+                fd::board::kCodecPower, p);
+    return p == 1;
+}
+
+bool SysMixer::get_volume(int& left, int& right)
+{
+    int v = fd::board::kMixerReadback ? read_attr(fd_[AttrVolume]) : -1;
+    if (v < 0)
+        return false;
+    left = right = v;
+    return true;
+}
+
+bool SysMixer::set_volume(int value)
+{
+    volume_ = std::clamp(value, 0, kMaxVolume);
+    return ok_ && put(AttrVolume, volume_);
+}
+
+bool SysMixer::get_mute(bool& on)
+{
+    int v = fd::board::kMixerReadback ? read_attr(fd_[AttrMute]) : -1;
+    if (v < 0)
+        return false;
+    on = v > 0;
+    return true;
+}
+
+bool SysMixer::set_mute(bool on)
+{
+    if (!ok_)
+        return false;
+    if (on) {
+        bool a = put(AttrMute, 1);
+        bool b = !*fd::board::kCodecHardMute || put(AttrHardMute, 1);
+        return a && b;
+    }
+    bool b = !*fd::board::kCodecHardMute || put(AttrHardMute, 0);
+    bool a = put(AttrMute, 0);
+    return a && b;
+}
+
+bool SysMixer::set_port(int value) { return ok_ && put(AttrPort, value); }
+
+bool SysMixer::set_filter(int value)
+{
+    filter_ = value;
+    return ok_ && put(AttrFilter, nos_ ? fd::board::kNosFilter : value);
+}
+
+bool SysMixer::set_nos(bool on)
+{
+    if (!ok_ || !has_nos())
+        return false;
+    nos_ = on;
+    return put(AttrFilter, on ? fd::board::kNosFilter : std::max(filter_, 0));
+}
+
+void SysMixer::set_balance(int half_db)
+{
+    if (ok_)
+        put(AttrBalance, std::clamp(half_db, 0, 99) * 100 + std::clamp(-half_db, 0, 99));
+}
+
+}

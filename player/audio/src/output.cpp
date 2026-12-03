@@ -18,6 +18,7 @@ constexpr uint32_t kMaxDrops = 32;
 constexpr uint32_t kMaxBounds = 32;
 constexpr int kRampMs = 300;
 constexpr int kMixWaitUs = 200000;
+constexpr int kPowerWaitMs = 3000;
 constexpr uint32_t kKeepStepMs = 100, kKeepStepMaxMs = 1000;
 constexpr uint32_t kNosMaxRate = 352800;
 constexpr int kVolTickMs = 20;
@@ -274,12 +275,10 @@ int64_t Engine::second_backstop()
     return o ? now + int64_t(o) * 1000000 : (now / 1000000000 + 1) * 1000000000;
 }
 
-bool Engine::mix_sync(MixOp op, int arg, uint32_t* queued)
+uint32_t Engine::mix_post(MixOp op, int arg)
 {
-    if (queued)
-        *queued = 0;
     if (!mix_started_)
-        return false;
+        return 0;
     if (op == MixVolume)
         mix_want_ = arg;
     uint32_t seq = mix_req_.load(std::memory_order_relaxed) + 1;
@@ -287,12 +286,18 @@ bool Engine::mix_sync(MixOp op, int arg, uint32_t* queued)
     mix_req_.store(seq, std::memory_order_release);
     if (!mix_q_.push(int(op) << 16 | (arg & 0xffff))) {
         mix_req_.store(seq - 1, std::memory_order_release);
-        return false;
+        return 0;
     }
+    mix_w_.wake(WakeCmd);
+    return seq;
+}
+
+bool Engine::mix_sync(MixOp op, int arg, uint32_t* queued)
+{
+    uint32_t seq = mix_post(op, arg);
     if (queued)
         *queued = seq;
-    mix_w_.wake(WakeCmd);
-    return mix_wait(seq);
+    return seq && mix_wait(seq);
 }
 
 bool Engine::mix_wait(uint32_t seq)
@@ -315,6 +320,8 @@ bool Engine::mix_wait(uint32_t seq)
 void Engine::output_loop()
 {
     thread_setup(out_tid_);
+    if (out_power_)
+        mix_post(MixPower, 0);
 
     struct Range {
         uint32_t lo, hi;
@@ -1713,6 +1720,19 @@ void Engine::output_loop()
         return ok;
     };
 
+    auto codec_power = [&]() {
+        int64_t until = mono_ns() + int64_t(kPowerWaitMs) * 1000000;
+        uint32_t q = mix_post(MixPower, 0);
+        bool acked = false;
+        while (q && !acked && !quit_ && mono_ns() < until)
+            acked = mix_wait(q);
+        if (!q)
+            fprintf(stderr, "funeos: output: codec power on not queued\n");
+        else if (!acked && !quit_)
+            fprintf(stderr, "funeos: output: codec power on not acked in %d ms\n", kPowerWaitMs);
+        return acked && mix_power_ok_.load(std::memory_order_relaxed);
+    };
+
     auto dac_open = [&](const PcmFormat& f, SinkInfo& si, const SinkRequest& req = SinkRequest{},
                         bool geometry = false) {
         bool ph = ph_pre();
@@ -1724,6 +1744,10 @@ void Engine::output_loop()
         }
         refused = mix_refused = false;
         rs_begin(true);
+        if (out_power_ && sink_->next_dac() && !codec_power()) {
+            mix_refused = true;
+            return false;
+        }
         mix_sync(MixMute, 1);
         dop = (f.pad & kDopFlag) != 0;
         if (dop && !sink_->next_dac()) {

@@ -11795,7 +11795,7 @@ int main(int argc, char** argv)
 
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
     std::unique_ptr<fa::AlsaSink> sink;
-    std::unique_ptr<fa::AlsaMixer> mixer;
+    std::unique_ptr<fa::BoardMixer> mixer;
 #endif
     fa::PipeSink bt_pipe;
     std::unique_ptr<fa::RouteSink> route;
@@ -11809,7 +11809,7 @@ int main(int argc, char** argv)
     if (env("FUNEOS_NO_AUDIO", "0") == "0" && access((paths().dev + "/noaudio").c_str(), F_OK) != 0) {
         sink = std::make_unique<fa::AlsaSink>(board::kPcmCard, board::kPcmDevice);
         route = std::make_unique<fa::RouteSink>(sink.get(), &bt_pipe);
-        mixer = std::make_unique<fa::AlsaMixer>(board::kPcmCard);
+        mixer = std::make_unique<fa::BoardMixer>(board::kPcmCard);
         engine = fa::board_engine(route.get(), mixer.get());
         if (engine) {
             engine->set_codec_ramp(board::kCodecSzcParam, board::kCodecPcmMuteMs, board::kCodecRampMuteMs);

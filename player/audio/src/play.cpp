@@ -198,7 +198,7 @@ int main(int argc, char** argv)
     signal(SIGPIPE, SIG_IGN);
     signal(SIGUSR1, on_toggle);
 
-    AlsaMixer mixer(fd::board::kPcmCard);
+    BoardMixer mixer(fd::board::kPcmCard);
     Mixer* mx = mixer.ok() ? &mixer : nullptr;
     int l = -1, r = -1;
     bool mute = false;
@@ -373,6 +373,7 @@ int main(int argc, char** argv)
                 break;
             case EngineEvent::Ended:
             case EngineEvent::LiveEnded:
+            case EngineEvent::LiveDelay:
             case EngineEvent::Decoding:
             case EngineEvent::Buffering:
             case EngineEvent::BufferingEnd:

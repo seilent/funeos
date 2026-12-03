@@ -586,7 +586,19 @@ public:
     size_t locked_bytes() const { return locked_bytes_; }
 
 private:
-    enum MixOp : int { MixMute, MixPort, MixVolume, MixFade, MixDop, MixDre, MixFullScale, MixNos, MixSettled, MixSzc };
+    enum MixOp : int {
+        MixMute,
+        MixPort,
+        MixVolume,
+        MixFade,
+        MixDop,
+        MixDre,
+        MixFullScale,
+        MixNos,
+        MixSettled,
+        MixSzc,
+        MixPower
+    };
     enum FadeArg : int { FadeOut, FadeIn, FadeHold };
 
     static void* decode_main(void* self);
@@ -602,6 +614,7 @@ private:
     std::unique_ptr<Decoder> prime_take(uint32_t id);
     void output_loop();
     void mixer_loop();
+    uint32_t mix_post(MixOp op, int arg);
     bool mix_sync(MixOp op, int arg, uint32_t* queued = nullptr);
     bool mix_wait(uint32_t seq);
     void want_volume(int v);
@@ -757,10 +770,13 @@ private:
     std::atomic<bool> settle_watch_{false};
     std::atomic<bool> mix_dop_ok_{false};
     std::atomic<bool> mix_fs_ok_{false};
+    std::atomic<bool> mix_power_ok_{false};
+    std::atomic<bool> mix_powering_{false};
     std::atomic<bool> mix_quit_{false};
     int orig_volume_ = -1;
     bool started_ = false, deferred_ = false, down_ = false;
-    bool out_dre_ = false, out_fs_ = false;
+    bool out_dre_ = false, out_fs_ = false, out_power_ = false;
+    bool mix_held_ = false;
     std::vector<DecodeCmd> pre_dec_;
     std::vector<OutputCmd> pre_out_;
     bool rt_ = false;

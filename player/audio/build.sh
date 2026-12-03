@@ -27,6 +27,7 @@ fa_srcs=(eq eqfit source chunks decoder dec_dr dec_mp3 dec_mp4 dec_adts aac_fdk 
     queue session state jack resample ratestage pipesink xfeed width tube stretch)
 [[ $board == a105 ]] && fa_srcs+=(jackext prefetch)
 [[ $board == pb ]] && fa_srcs+=(namedsink hostvolume)
+[[ $board == dx160 ]] && fa_srcs+=(sysmixer)
 
 dr_rev=dfe8377631000664666519fdb83da193fd8037f4
 headers=(

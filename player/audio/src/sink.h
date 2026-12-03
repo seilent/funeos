@@ -226,6 +226,8 @@ public:
     virtual bool set_full_scale(int value) = 0;
     virtual void set_balance(int half_db) = 0;
     virtual bool hard_mute() const { return false; }
+    virtual bool has_power() const { return false; }
+    virtual bool power_on() { return true; }
     virtual bool route_kept() const { return false; }
     virtual bool paths_settled(uint32_t&) { return false; }
 };

@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <string>
+#include <type_traits>
 #include "../../board/board.h"
 #include "ratestage.h"
 #include "sink.h"
@@ -151,5 +152,58 @@ private:
     bool hard_mute_ = false;
     bool route_kept_ = false;
 };
+
+class SysMixer : public Mixer {
+public:
+    explicit SysMixer(unsigned);
+    ~SysMixer() override;
+    bool open();
+    bool ok() const { return ok_; }
+    bool get_volume(int& left, int& right) override;
+    bool set_volume(int value) override;
+    bool get_mute(bool& on) override;
+    bool set_mute(bool on) override;
+    bool set_port(int value) override;
+    bool set_filter(int value) override;
+    bool set_dop(bool) override { return false; }
+    bool set_dre(bool) override { return false; }
+    bool has_dre() const override { return false; }
+    bool set_nos(bool on) override;
+    bool has_nos() const override { return fd_[AttrFilter] >= 0 && fd::board::kNosFilter >= 0; }
+    bool has_full_scale() const override { return false; }
+    bool set_full_scale(int) override { return false; }
+    void set_balance(int half_db) override;
+    bool hard_mute() const override { return fd_[AttrHardMute] >= 0; }
+    bool has_power() const override { return fd_[AttrPower] >= 0; }
+    bool power_on() override;
+
+private:
+    enum Attr : int {
+        AttrVolume,
+        AttrBalance,
+        AttrMute,
+        AttrHardMute,
+        AttrPort,
+        AttrFilter,
+        AttrPower,
+        AttrGain,
+        AttrCount
+    };
+    static constexpr const char* kAttrNames[AttrCount] = {fd::board::kCtlLeft, fd::board::kCtlBalanceL,
+                                                          fd::board::kCtlMute, fd::board::kCodecHardMute,
+                                                          fd::board::kCtlPort, fd::board::kCtlFilter,
+                                                          fd::board::kCodecPower, fd::board::kCodecGain};
+    bool put(Attr a, int value);
+
+    int fd_[AttrCount] = {-1, -1, -1, -1, -1, -1, -1, -1};
+    int set_[AttrCount] = {-1, -1, -1, -1, -1, -1, -1, -1};
+    int err_[AttrCount] = {};
+    int volume_ = 0;
+    int filter_ = -1;
+    bool nos_ = false;
+    bool ok_ = false;
+};
+
+using BoardMixer = std::conditional_t<*fd::board::kCodecSys != '\0', SysMixer, AlsaMixer>;
 
 }

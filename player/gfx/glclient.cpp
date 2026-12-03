@@ -858,8 +858,12 @@ void GlClient::service()
     if (state_ == GlState::Up) {
         for (auto& [id, imp] : imps_)
             if ((!imp.acked || imp.forgetting) && t >= imp.deadline) {
+                size_t acked = 0;
+                for (const auto& q : imps_)
+                    acked += q.second.acked;
                 fail(GlFault::Hung, std::string(imp.forgetting ? "FORGET " : "IMPORT ") + std::to_string(id) +
-                                        " not acked in " + std::to_string(cfg_.ack_ns / 1000000) + " ms");
+                                        ": no ack in " + std::to_string(cfg_.ack_ns / 1000000) + " ms, " +
+                                        std::to_string(acked) + " of " + std::to_string(imps_.size()) + " acked");
                 break;
             }
     }

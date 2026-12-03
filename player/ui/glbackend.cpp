@@ -2288,7 +2288,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         if (r == GpuPost::Posted && log_info_on()) {
             int64_t px = 0, blended = 0;
             uint32_t linear = 0, fills = 0;
-            bool list = run.posts++ % 8 == 0;
+            bool list = run.posts++ % 8 == 0 || (f.flags & kFramePan);
             for (uint32_t d = 0; d < cmd_.count; d++) {
                 const GlDraw& g = cmd_.draws[d];
                 Rect c = Rect{g.clip.x0, g.clip.y0, g.clip.x1, g.clip.y1}.intersect(kScreen);

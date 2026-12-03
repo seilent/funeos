@@ -1,0 +1,117 @@
+set a30 0x220000 NW-A30Series a35:nvp
+set a50 0x250000 NW-A50Series sony:a50-1.02:config.txt:17,init_nvp.sh:32,SWUpdate.xml
+class 16 04 12000000000 24000000000 25717760 58 3139 64 WALKMAN 3276800 sony:a50-1.02:load_sony_driver:60-62,config_emmc_contents_size.txt:13,format_contents:44-75
+class 32 05 24000000000 48000000000 56253440 92 6866 64 WALKMAN 7110656 sony:a50-1.02:load_sony_driver:63-65,config_emmc_contents_size.txt:15,format_contents:44-75
+class 64 06 48000000000 96000000000 117324800 34 14319 64 WALKMAN 14712832 sony:a50-1.02:load_sony_driver:66-68,config_emmc_contents_size.txt:17,format_contents:44-75
+member a30 16 a35:nvp,a35:partitions
+member a50 16 sony:a50-1.02:load_sony_driver:60-62,load_sony_driver:77-80
+member a50 32 sony:a50-1.02:load_sony_driver:63-65,load_sony_driver:77-80
+member a50 64 sony:a50-1.02:load_sony_driver:66-68,load_sony_driver:77-80
+range a30 0x0 0x92f80000 a35:dumchar,a35:backup
+range a50 0x0 0x92f80000 assume:a35
+layout a30 mbr - 0x0 0x80000 a35:dumchar,a35:backup
+layout a30 ebr1 p1 0x80000 0x80000 a35:dumchar,a35:backup
+layout a30 ebr2 - 0x100000 0x80000 a35:dumchar,a35:backup
+layout a30 ebr3 - 0x180000 0x80000 a35:dumchar,a35:backup
+layout a30 ebr4 - 0x200000 0x80000 a35:dumchar,a35:backup
+layout a30 ebr5 - 0x280000 0x80000 a35:dumchar,a35:backup
+layout a30 ebr6 - 0x300000 0x80000 a35:dumchar,a35:backup
+layout a30 ebr7 - 0x380000 0x80000 a35:dumchar,a35:backup
+layout a30 ebr8 - 0x400000 0x80000 a35:dumchar,a35:backup
+layout a30 ebr9 - 0x480000 0x80000 a35:dumchar,a35:backup
+layout a30 pro_info p2 0x500000 0x300000 a35:dumchar,a35:backup
+layout a30 nvram p3 0x800000 0x500000 a35:dumchar,a35:backup
+layout a30 protect_f p4 0xd00000 0xa00000 a35:dumchar,a35:backup
+layout a30 protect_s p5 0x1700000 0xa00000 a35:dumchar,a35:backup
+layout a30 seccfg p6 0x2100000 0x20000 a35:dumchar,a35:backup
+layout a30 uboot p7 0x2120000 0x60000 a35:dumchar,a35:backup
+layout a30 bootimg p8 0x2180000 0x1000000 a35:dumchar,a35:backup
+layout a30 recovery p9 0x3180000 0x1000000 a35:dumchar,a35:backup
+layout a30 sec_ro p10 0x4180000 0x600000 a35:dumchar,a35:backup
+layout a30 misc p11 0x4780000 0x80000 a35:dumchar,a35:backup
+layout a30 logo p12 0x4800000 0x300000 a35:dumchar,a35:backup
+layout a30 expdb p13 0x4b00000 0xa00000 a35:dumchar,a35:backup
+layout a30 tee1 p14 0x5500000 0x500000 a35:dumchar,a35:backup
+layout a30 tee2 p15 0x5a00000 0x500000 a35:dumchar,a35:backup
+layout a30 kb p16 0x5f00000 0x100000 a35:dumchar,a35:backup
+layout a30 dkb p17 0x6000000 0x100000 a35:dumchar,a35:backup
+layout a30 xhrome p18 0x6100000 0x100000 a35:dumchar,a35:backup
+layout a30 android p19 0x6200000 0x32000000 a35:dumchar,a35:backup
+layout a30 cache p20 0x38200000 0x1c00000 a35:dumchar,a35:backup
+layout a30 cm4 p21 0x39e00000 0x80000 a35:dumchar,a35:backup
+layout a30 nvp p22 0x39e80000 0xf00000 a35:dumchar,a35:backup
+layout a30 var p23 0x3ad80000 0x6e00000 a35:dumchar,a35:backup
+layout a30 db p24 0x41b80000 0x6400000 a35:dumchar,a35:backup
+layout a30 option1 p25 0x47f80000 0x800000 a35:dumchar,a35:backup
+layout a30 option2 p26 0x48780000 0x8000000 a35:dumchar,a35:backup
+layout a30 option3 p27 0x50780000 0x40000000 a35:dumchar,a35:backup
+layout a30 usrdata p28 0x90780000 0x2800000 a35:dumchar,a35:backup
+layout a30 contents p29 0x92f80000 - a35:dumchar,a35:partitions
+layout a30 bmtpool p30 0x20000000000 0x7fe00 a35:chain
+layout a50 mbr - 0x0 0x80000 assume:a35
+layout a50 ebr1 p1 0x80000 0x80000 assume:a35
+layout a50 ebr2 - 0x100000 0x80000 assume:a35
+layout a50 ebr3 - 0x180000 0x80000 assume:a35
+layout a50 ebr4 - 0x200000 0x80000 assume:a35
+layout a50 ebr5 - 0x280000 0x80000 assume:a35
+layout a50 ebr6 - 0x300000 0x80000 assume:a35
+layout a50 ebr7 - 0x380000 0x80000 assume:a35
+layout a50 ebr8 - 0x400000 0x80000 assume:a35
+layout a50 ebr9 - 0x480000 0x80000 assume:a35
+layout a50 pro_info p2 0x500000 0x300000 assume:a35
+layout a50 nvram p3 0x800000 0x500000 assume:a35
+layout a50 protect_f p4 0xd00000 0xa00000 assume:a35
+layout a50 protect_s p5 0x1700000 0xa00000 assume:a35
+layout a50 seccfg p6 0x2100000 0x20000 assume:a35
+layout a50 uboot p7 0x2120000 0x60000 assume:a35
+layout a50 bootimg p8 0x2180000 0x1000000 assume:a35
+layout a50 recovery p9 0x3180000 0x1000000 assume:a35
+layout a50 sec_ro p10 0x4180000 0x600000 assume:a35
+layout a50 misc p11 0x4780000 0x80000 assume:a35
+layout a50 logo p12 0x4800000 0x300000 assume:a35
+layout a50 expdb p13 0x4b00000 0xa00000 assume:a35
+layout a50 tee1 p14 0x5500000 0x500000 assume:a35
+layout a50 tee2 p15 0x5a00000 0x500000 assume:a35
+layout a50 kb p16 0x5f00000 0x100000 assume:a35
+layout a50 dkb p17 0x6000000 0x100000 assume:a35
+layout a50 xhrome p18 0x6100000 0x100000 assume:a35
+layout a50 android p19 0x6200000 0x32000000 sony:a50-1.02:update_common:45,assume:a35
+layout a50 cache p20 0x38200000 0x1c00000 assume:a35
+layout a50 cm4 p21 0x39e00000 0x80000 assume:a35
+layout a50 nvp p22 0x39e80000 0xf00000 assume:a35
+layout a50 var p23 0x3ad80000 0x6e00000 assume:a35
+layout a50 db p24 0x41b80000 0x6400000 assume:a35
+layout a50 option1 p25 0x47f80000 0x800000 assume:a35
+layout a50 option2 p26 0x48780000 0x8000000 assume:a35
+layout a50 option3 p27 0x50780000 0x40000000 assume:a35
+layout a50 usrdata p28 0x90780000 0x2800000 assume:a35
+layout a50 contents p29 0x92f80000 - assume:a35
+layout a50 bmtpool p30 0x20000000000 0x7fe00 assume:a35
+stock a30 android design
+stock a30 bootimg design
+stock a30 tee1 design
+stock a30 tee2 design
+stock a50 android design
+stock a50 bootimg design
+stock a50 tee1 design
+stock a50 tee2 design
+target a30 bootimg bootimg design
+target a30 tee tee1 design
+target a30 tee tee2 design
+target a30 android android design
+target a50 bootimg bootimg design
+target a50 tee tee1 design
+target a50 tee tee2 design
+target a50 android android design
+heads a30 a30-1.20 sony 120 bootimg 6498304 3fe7c9e9881dc0835ec38a0416120335ca408f77d38a39ea99a03c2a316c0530 parts:a30-1.20
+heads a30 a30-1.20 sony 120 tee1 716800 5e4ab48bbea96ba2df79f6a0195cb069036c7fd3868122dd913946262e9f66ea parts:a30-1.20
+heads a30 a30-1.20 sony 120 tee2 716800 5e4ab48bbea96ba2df79f6a0195cb069036c7fd3868122dd913946262e9f66ea parts:a30-1.20
+heads a30 a30-1.20 sony 120 android 838860800 235eaabcc8a186d090c9cd869992696cead56bcf071f7ce53b99a8d205b2aa87 parts:a30-1.20
+heads a30 a35-1.10 sony 110 bootimg 6498304 36e0eaab1bfd8a94fd6572372e792a179957c2a35d398af5faf15110d5fb8b42 a35:backup
+heads a30 a35-1.10 sony 110 tee1 716800 7846618efd6fbd8e856f2ded727030d2e78fe90e0c0cb4a0ecd57e4fc39c1e90 a35:backup
+heads a30 a35-1.10 sony 110 tee2 716800 7846618efd6fbd8e856f2ded727030d2e78fe90e0c0cb4a0ecd57e4fc39c1e90 a35:backup
+heads a30 a35-1.10 sony 110 android 838860800 de0674853b090e7d6991e025c7fb2a97a06e2ffc6181254c8f2095bacfbfd6bb a35:backup
+heads a50 a50-1.02 sony 102 bootimg 7168000 b112753704f8bf767f39daf193238143e2340532f73c8d6b28ce4d3da43fa855 parts:a50-1.02
+heads a50 a50-1.02 sony 102 tee1 733184 aec13310c245940b161e0cc9d76b4fa8c350b65197c82edb21718045e12d48c9 parts:a50-1.02
+heads a50 a50-1.02 sony 102 tee2 733184 aec13310c245940b161e0cc9d76b4fa8c350b65197c82edb21718045e12d48c9 parts:a50-1.02
+heads a50 a50-1.02 sony 102 android 838860800 8907dd89959873945134f92cc46d4604d9b66f434a312f8ef1c12555af467b46 parts:a50-1.02

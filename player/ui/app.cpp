@@ -15698,7 +15698,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         return;
     }
     case SettingsPage::Act::Update:
-        if ((board::kUpdateKind == board::UpdateKind::None && board::kUpdateFile[0] != '\0') || upd_wait_ || (sys_ && sys_->update_checking()))
+        if (board::kUpdateKind == board::UpdateKind::None || upd_wait_ || (sys_ && sys_->update_checking()))
             return;
         upd_hold_ = true;
         if (upd_art_) {

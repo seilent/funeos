@@ -1,0 +1,25 @@
+on early-init
+    setrlimit 4 0 0
+    write /proc/sys/kernel/core_pattern /tmp/core
+
+on init
+    write /sys/class/android_usb/android0/idVendor 054C
+    write /sys/devices/virtual/android_usb/android0/f_mass_storage/nluns 1
+    mkdir /var 0755 root root
+    mkdir /var/run 0755 root root
+    mkdir /mnt 0755 root root
+    symlink /dev/graphics/fb0 /dev/fb0
+    chown root 1030 /dev/ion
+    chmod 0660 /dev/ion
+    mkdir /dev/funeos-gl 0700 root root
+    mount tmpfs funeos-gl /dev/funeos-gl nosuid nodev noexec size=160608k,mode=0700
+
+on boot
+    chmod 0660 /dev/stpbt
+
+service funeos /system/usr/libexec/funeos-bin/busybox env -i PATH=/usr/libexec/funeos-bin HOME=/ /system/usr/libexec/funeos-bin/busybox ash /system/usr/bin/funeos.sh
+    oneshot
+    disabled
+
+on property:sys.sony.bootmode=1
+    start funeos

@@ -1,0 +1,48 @@
+file init.rc 8f140e8d415dd8ea3fb4584a69a020dd
+drop init.rc 4 import init.usbcfg.rc
+drop init.rc 5 import init.hagoromo.rc
+drop init.rc 28 setrlimit 4  -1 -1
+drop init.rc 29 write /proc/sys/kernel/core_pattern "|/bin/sh /sbin/coredump.sh /data/coredump %e %p %h %s %t"
+drop init.rc 77 start bootanimation
+drop init.rc 91 exec /system/bin/format_contents_after_install
+drop init.rc 93 exec /bin/logwrapper /system/bin/fsck_msdos -y /emmc@contents
+replace init.rc 94 exec /system/bin/mount_partition cache usrdata var db option1 option2 option3 contents
+with init.rc 94 exec /system/usr/libexec/funeos-bin/busybox ash /system/usr/libexec/funeos-data
+drop init.rc 95 setprop sys.usb.msc1 /emmc@contents
+drop init.rc 126 start icx_syslog
+drop init.rc 172 start set_iserial
+drop init.rc 218 start adbd
+drop init.rc 219 start sshd
+replace init.rc 245 chown system system /dev/stpbt
+with init.rc 245 chown 1031 1031 /dev/stpbt
+drop init.rc 248 chmod 777 /dev/stpbt
+drop init.rc 249 start mtkbt
+drop init.rc 261 exec /bin/sh /system/usr/bin/optproc_for_boot.sh
+drop init.rc 266 class_start hagoromo
+drop init.rc 271 exec /bin/logwrapper /bin/sh /system/vendor/sony/bin/prepare_contentroot.sh
+drop init.rc 272 stop bootanimation
+drop init.rc 273 start icx_diag
+drop init.rc 281 start icx_console
+drop init.rc 300 service console /bin/sh -I
+drop init.rc 301 console
+drop init.rc 302 user root
+range init.rc 304 306
+a30 replace init.rc 390 service load_sony_driver /system/bin/load_sony_driver
+a30 with init.rc 390 service load_sony_driver /sbin/funeos-sonydrv.sh
+drop init.rc 435 start icx_hdump_log
+drop init.rc 442 start icx_console
+file init.project.rc 98dda59b7ede4c069e1025a7c9d09d6d
+drop init.project.rc 44 chmod 0660 /dev/stpbt
+drop init.project.rc 45 chown bluetooth radio /dev/stpbt
+range init.project.rc 100 104
+file ueventd.icx.rc 177c77b7df32fd20585b92ea79c1391b
+replace ueventd.icx.rc 12 /dev/input/*                0660   system       system
+with ueventd.icx.rc 12 /dev/input/*                0660   root         root
+replace ueventd.icx.rc 13 /dev/graphics/fb*           0660   system       system
+with ueventd.icx.rc 13 /dev/graphics/fb*           0660   root         1030
+replace ueventd.icx.rc 20 /dev/mali                   0660   system       system
+with ueventd.icx.rc 20 /dev/mali                   0660   root         1030
+file install_update_script/update_common 775f5f9e5c1800545daa4b314c0a744b
+range install_update_script/update_common 130 135
+add init.funeos.rc ramdisk/init.funeos.rc init.rc
+a30 cut sbin/funeos-sonydrv.sh bin/load_sony_driver 8e261f1c83e65a60815735a172a25916 80 sbin/boot_complete.sh

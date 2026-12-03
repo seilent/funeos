@@ -3,6 +3,7 @@
 #define DR_FLAC_NO_OGG
 #define DR_WAV_IMPLEMENTATION
 #define DR_WAV_NO_STDIO
+#define DRWAV_MAX_SAMPLE_RATE 768000
 #include "dr_flac.h"
 #include "dr_wav.h"
 #include "decoder.h"

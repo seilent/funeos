@@ -21678,7 +21678,7 @@ void App::handle(Event e, int64_t now)
             peek_run_.stage = 0;
             log_info("funeos: sprite build peek drop, input\n");
         }
-        if (qp_run_.stage && !qp_run_.kept) {
+        if (qp_run_.stage == 1 && !qp_run_.kept) {
             qp_run_.stage = 0;
             log_info("funeos: qp prebuild drop, input\n");
         }

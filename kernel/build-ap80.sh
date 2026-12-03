@@ -15,6 +15,7 @@ patches=(
     0013-mm-page_alloc-don-t-reserve-a-highatomic-pageblock-t.patch
     0015-ALSA-pcm-705600-Hz-as-on-the-vendor-kernel.patch
     0018-usb-gadget-uac-sa-safety.patch
+    0027-usb-dwc2-new-ctrl-buff-holds-back-to-back-setups.patch
     v1-kbuild-gzip-n.patch
     ap80-dts.patch
     ap80-x1000-wdt.patch

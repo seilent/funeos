@@ -3145,15 +3145,16 @@ bool App::qp_slices(int64_t now, bool active, int64_t room)
                         left = room - (int64_t)(backend_.stats().upload - sent);
                 if (left < row)
                     break;
-                int was = backend_.pan_rows(r.row);
+                int s = r.row, was = backend_.pan_rows(s);
                 uint64_t u0 = backend_.stats().upload;
                 int64_t t0 = log_info_on() ? prof::mono_ns() : 0;
-                if (gpu_fill(r.row, mv, INT_MAX, (int)std::min<int64_t>(kGpuBandRows, left / row)))
+                if (gpu_fill(s, mv, INT_MAX, (int)std::min<int64_t>(kGpuBandRows, left / row)))
                     r.row++;
-                else if (gpu_bad_ || backend_.pan_rows(r.row) == was)
+                else if (gpu_bad_ || backend_.pan_rows(s) == was)
                     r.row = 2;
                 if (log_info_on())
                     slice_add(qp_fill_, u0, t0);
+                backend_.ink_scan(s + 1, mv, {}, (uint32_t)s + 1, backend_.pan_version(s));
 #endif
             }
             if (r.stage == 3 && r.row >= 2) {
@@ -4320,6 +4321,7 @@ void App::gpu_ahead(Presenter& p)
                 slice_add(menu_fill_, u0, t0);
             if (menu_fill_.on && gpu_rest_held(2) && gpu_rest_held(3))
                 slices_say("menu", menu_fill_);
+            backend_.ink_scan(s + 1, v, {}, (uint32_t)s + 1, backend_.pan_version(s));
         }
         return;
     }
@@ -4713,6 +4715,13 @@ void App::gpu_pan_bands()
             gpu_fill(s, *views[s], gpu_avail(s), (int)std::min<int64_t>(kGpuBandRows, room / row));
     }
     pan_ups_.bands = (int64_t)(backend_.stats().upload - u0);
+    for (std::vector<Rect>& o : pan_owed_)
+        o.clear();
+    for (const std::pair<int, Rect>& f : gpu_focus_)
+        pan_owed_[f.first - 2].push_back(f.second);
+    for (int s = 0; s < 4; s++)
+        backend_.ink_scan(s + 1, *views[s], {s < 2 ? nullptr : &pan_owed_[s - 2]}, (uint32_t)s + 1,
+                          backend_.pan_version(s));
     if (pan_ups_.bands && log_info_on())
         log_info("funeos: gl pan bands after the post: %lld kB, %.1f ms\n", (long long)(pan_ups_.bands >> 10),
                  (prof::mono_ns() - t0) / 1e6);
@@ -28566,6 +28575,8 @@ bool App::home_source(const Op& o, uint16_t layer, GlSrc& s) const
     s = GlSrc{(uint32_t)slot + 1, 0, 0, t.w, t.h, t.x0, t.y0, t.sw / t.w,
               layer == kLayerQpCut ? GlFmt::Cover : GlFmt::Premul};
     s.hold = a.backend_.pan_rows(slot) < t.h;
+    if (!s.hold)
+        s.ink = a.backend_.ink(slot + 1, s.bins);
     return true;
 }
 

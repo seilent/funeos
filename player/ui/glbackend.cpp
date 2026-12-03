@@ -659,7 +659,7 @@ void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect
 void GlBackend::ink_scan(int key, const MipView& v, std::initializer_list<const std::vector<Rect>*> owed,
                          uint32_t layer, uint32_t version)
 {
-    if (key <= 0 || !open_ || v.shift != 0 || !v.v)
+    if (key <= 0 || !open_ || !v.v)
         return;
     if ((int)ink_.size() <= key)
         ink_.resize((size_t)key + 1);

@@ -4793,6 +4793,7 @@ private:
     GlPanUps pan_ups_;
     int pan_lq_ = 0, pan_lm_ = 0;
     int64_t pan_left_ = 0;
+    std::vector<Rect> pan_owed_[2];
     uint32_t content_ver_ = 0, leave_ver_ = 0;
     int content_rows_ = 0, leave_rows_ = 0, prep_row_ = -1, twin_focus_ = -1, gprep_holds_ = 0;
     bool twin_on_ = false, twin_delta_ = false, twin_settle_ = false, twin_cpath_ = false, twin_rest_done_ = false,

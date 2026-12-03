@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <functional>
 #include <memory>
 #include <string>
 #include <sys/stat.h>
@@ -96,8 +97,9 @@ struct Walk {
     std::string record;
     std::vector<Line> lines;
     std::string skips;
+    std::function<void(int, int, const char*)> shoot;
     bool live = false, acted = false, vol_open = false, more = false;
-    int at = -1, tries = 0;
+    int at = -1, tries = 0, cycle = -1;
     int64_t hold_until = -1, busy_at = 0, calm_at = 0, acted_at = 0, until = -1, goal = 0;
     Sig before;
 
@@ -254,6 +256,7 @@ struct Walk {
         if (lines.empty())
             return refuse(0, path + " holds no step");
         skips.clear();
+        cycle++;
         live = true;
         vol_open = more = false;
         at = -1;
@@ -313,6 +316,39 @@ struct Walk {
         Verb v = lines[(size_t)at].verb;
         vol_open = v == Verb::Volume || (vol_open && v == Verb::Wait);
         hold_until = now + hold_after(at + 1, ms);
+        if (shoot && still(v) && app.walk_settled(now))
+            shoot(cycle, lines[(size_t)at].no, word(v));
+    }
+
+    bool still(Verb v) const
+    {
+        if (app.overlay() != Over::None || app.saver_shown())
+            return false;
+        PageId t = app.top();
+        if (v == Verb::Back)
+            return app.phase() == Phase::Page &&
+                   (t == PageId::Hub || t == PageId::Books || t == PageId::Artist || t == PageId::Album ||
+                    t == PageId::List || t == PageId::Settings);
+        return (v == Verb::Scroll || v == Verb::Open || v == Verb::Pivot || v == Verb::Home) &&
+               (app.phase() == Phase::Page || app.phase() == Phase::Home);
+    }
+
+    static const char* word(Verb v)
+    {
+        switch (v) {
+        case Verb::Scroll:
+            return "scroll";
+        case Verb::Open:
+            return "open";
+        case Verb::Pivot:
+            return "pivot";
+        case Verb::Home:
+            return "home";
+        case Verb::Back:
+            return "back";
+        default:
+            return "";
+        }
     }
 
     void skip(int64_t now, const std::string& why)

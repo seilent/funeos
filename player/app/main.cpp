@@ -21,6 +21,7 @@
 #include <sys/socket.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/timerfd.h>
 #include <sys/un.h>
 #include <time.h>
@@ -10915,6 +10916,27 @@ int run_pool()
 }
 #endif
 
+constexpr uint64_t kShotFloor = 64ull << 20;
+
+size_t frame_dump(Presenter& p, App& app, const std::string& fb, const std::string& state, mode_t mode)
+{
+    p.flush();
+    Surface shown = p.screen();
+    Buffer copy;
+    Surface out = copy.surface();
+    for (int y = 0; y < out.h; y++)
+        for (int x = 0; x < out.w; x++)
+            out.at(x, y) = shown.at(x, y);
+    Rect secret;
+    if (app.secret(secret))
+        Canvas(out).fill(secret, tok::color_black);
+    size_t n = copy.pix.size() * sizeof(Pix);
+    std::string line = state_line(app);
+    bool ok = write_atomic(fb, copy.pix.data(), n, "", 0600);
+    ok = write_atomic(state, line.data(), line.size(), "", mode) && ok;
+    return ok ? n : 0;
+}
+
 }
 
 static_assert(kLauncherIface == 1);
@@ -11742,7 +11764,50 @@ int main(int argc, char** argv)
     if (drag.open_fifo(drag_path))
         watch(drag.fd);
     Walk walk(app, drag, script, next_step, start_ms, dirs.run + "/funeos.walk");
-    std::string walk_path = dev_dir + "/walk";
+    std::string walk_path = dev_dir + "/walk", shots_path = dev_dir + "/walkshots";
+    int shot_warned = -1;
+    walk.shoot = [&](int cycle, int line, const char* verb) {
+        auto warn = [&](const std::string& why) {
+            if (shot_warned != cycle)
+                fprintf(stderr, "funeos: walk shot %s\n", why.c_str());
+            shot_warned = cycle;
+        };
+        int fd = ::open(shots_path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0) {
+            if (errno != ENOENT)
+                warn(shots_path + " did not open: " + strerror(errno));
+            return;
+        }
+        struct stat fs;
+        char b[512];
+        ssize_t r = fstat(fd, &fs) == 0 && S_ISREG(fs.st_mode) ? read(fd, b, sizeof b) : -1;
+        ::close(fd);
+        std::string text = r > 0 ? std::string(b, (size_t)r) : std::string();
+        std::string dir = trim(text.substr(0, text.find('\n')));
+        if (dir.empty() || dir[0] != '/' || dir.back() == '/' || lstat(dir.c_str(), &fs) != 0 ||
+            !S_ISDIR(fs.st_mode) || fs.st_uid != geteuid() || (fs.st_mode & 07777) != 0700)
+            return warn("dir " + dir + " is not a 0700 directory of this user");
+        if (st.on)
+            return warn("skipped while frames are measured");
+        struct statvfs vs;
+        if (statvfs(dir.c_str(), &vs) != 0 || (uint64_t)vs.f_bavail * vs.f_frsize < kShotFloor)
+            return warn("dir " + dir + " has under 64 MiB free");
+        char name[40];
+        snprintf(name, sizeof name, "/shot-%04d-%04d", cycle, line);
+        std::string fb = dir + name + ".fb", state = dir + name + ".state";
+        if (access(fb.c_str(), F_OK) == 0 || access(state.c_str(), F_OK) == 0) {
+            fprintf(stderr, "funeos: walk shot %s exists, not overwritten\n", fb.c_str());
+            return;
+        }
+        int64_t t0 = now_ns();
+        size_t n = frame_dump(p, app, fb, state, 0600);
+        if (!n) {
+            fprintf(stderr, "funeos: walk shot %s not written\n", fb.c_str());
+            return;
+        }
+        log_info("funeos: walk shot %d %d %s %lld %zu\n", cycle, line, verb, (long long)((now_ns() - t0) / 1000000),
+                 n);
+    };
 #if FD_NET
     SvcStream svc_stream_send;
     svc_stream_send.m = svc.get();
@@ -12481,20 +12546,7 @@ int main(int argc, char** argv)
                 signalfd_siginfo si;
                 if (read(sfd, &si, sizeof si) == sizeof si) {
                     if (si.ssi_signo == SIGUSR1) {
-                        p.flush();
-                        Surface shown = p.screen();
-                        Buffer copy;
-                        Surface out = copy.surface();
-                        for (int y = 0; y < out.h; y++)
-                            for (int x = 0; x < out.w; x++)
-                                out.at(x, y) = shown.at(x, y);
-                        Rect secret;
-                        if (app.secret(secret))
-                            Canvas(out).fill(secret, tok::color_black);
-                        write_atomic(dirs.run + "/funeos.fb", copy.pix.data(), copy.pix.size() * sizeof(Pix), "",
-                                     0600);
-                        std::string state = state_line(app);
-                        write_atomic(dirs.run + "/funeos.state", state.data(), state.size(), "", 0644);
+                        frame_dump(p, app, dirs.run + "/funeos.fb", dirs.run + "/funeos.state", 0644);
                     } else if (si.ssi_signo == SIGHUP) {
 #if FD_NET
                         if (net)

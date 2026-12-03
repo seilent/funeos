@@ -175,7 +175,7 @@ trait kCardPresent ""
 trait kCardHost ""
 trait kKeyOffBoundMs 10000
 trait kGadget AndroidUsb
-trait kGadgetPath ""
+trait kGadgetPath "/sys/class/android_usb/android0"
 trait kGadgetLun ""
 trait kGadgetInquiry ""
 trait kUacFeedback 0
@@ -268,8 +268,8 @@ trait kGlUpSpans 384
 trait kWebId 0
 trait kSwapKeys 1
 trait kFourthKey 0
-trait kAdbToggle 0
-trait kAdbScript ""
+trait kAdbToggle 1
+trait kAdbScript "/usr/libexec/funeos-adb"
 trait kGetrandom 0
 macro FD_DRM -
 macro FD_FB_ROTATED -

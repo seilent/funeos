@@ -189,14 +189,17 @@ void Usb::set_debug(bool on, bool user)
         return;
     }
     debug_ = on;
-    bool fn = exists(p_.gadget + "/functions/ffs.adb"), ep0 = exists(p_.ffs + "/ep0");
+    constexpr bool droid = board::kGadget == board::Gadget::AndroidUsb;
+    bool fn = droid ? trim(read_small(p_.gadget + "/functions")).find("adb") != std::string::npos
+                    : exists(p_.gadget + "/functions/ffs.adb"),
+         ep0 = exists(p_.ffs + "/ep0");
     bool srv = running("adbserver.sh"), d = running("adbd");
     bool part = fn || exists(p_.gadget + "/configs/c.1/ffs.adb") || ep0 || srv || d;
     adb_down_ = on && !srv && !d;
     off_owed_ = !on && part && bound() && !sd_.lun_empty();
     if (adb_down_)
         fprintf(stderr, "funeos: usb debugging on and no adb daemon\n");
-    else if (on && !(fn && (srv || (ep0 && d))))
+    else if (on && !(fn && (srv || ((ep0 || droid) && d))))
         fprintf(stderr, "funeos: usb debugging on and the adb function not up\n");
     else if (off_owed_)
         log_info("funeos: usb debugging off, adb off waits for the export to end\n");
@@ -895,8 +898,8 @@ void Usb::gadget(UsbMode to, bool cls)
 {
     tried_mode_ = to;
     if (board::kGadget != board::Gadget::Configfs) {
-        if (write_set(functions_of(to), cls, to == UsbMode::Audio)) {
-            fprintf(stderr, "funeos: usb switch to %s failed\n", functions_of(to));
+        if (write_set(functions_of(to, !board::kAdbToggle || debug_), cls, to == UsbMode::Audio)) {
+            fprintf(stderr, "funeos: usb switch to %s failed\n", functions_of(to, !board::kAdbToggle || debug_));
             failed_ = failed_ || to == UsbMode::Audio;
             storage_failed_ = storage_failed_ || to == UsbMode::Storage;
         } else if (to == UsbMode::Storage) {
@@ -1002,7 +1005,8 @@ void Usb::names()
     if (names_done() || current_ == UsbMode::Audio || !sd_.lun_empty())
         return;
     log_info("funeos: usb names %s\n", board::kDeviceName);
-    write_set(functions_of(current_), false, false);
+    write_set(functions_of(current_, board::kGadget != board::Gadget::AndroidUsb || !board::kAdbToggle || debug_), false,
+              false);
 }
 
 bool Usb::take(UsbEvent& e)

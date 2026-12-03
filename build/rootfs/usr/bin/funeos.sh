@@ -27,6 +27,7 @@ board=$(cat "$r/etc/funeos/board" 2>/dev/null)
 bl=$r/sys/class/backlight/backlight_pwm0/brightness
 blv=35
 chost=
+bcd=
 kick=1
 as=$r/etc/init.d/adb/S440adb
 inq=$k/functions/mass_storage.0/inquiry_string
@@ -44,7 +45,8 @@ case $board in
         bl=$r/sys/class/backlight/backlight/brightness blv=50
         ;;
     a30 | a40 | a50)
-        fam=mt8590 lun=$g/f_mass_storage/lun/file
+        fam=mt8590 lun=$g/f_mass_storage/lun/file as=$r/usr/libexec/funeos-adb
+        case $board in a30) bcd=0102 ;; a50) bcd=0104 ;; esac
         bl=$r/sys/class/leds/lcd-backlight/brightness blv=89
         ;;
     ap80) fam=ap80 bl=$r/sys/class/backlight/pwm-backlight.0/brightness blv=140 ;;
@@ -2034,8 +2036,20 @@ gadget_v1() {
     udc_up $how "$u"
 }
 
+adbd_mt() {
+    local e
+    [ -z "$r" ] || return 0
+    if [ "$1" = mass_storage ]; then
+        adbs off
+    else
+        adbs on
+    fi
+    e=$?
+    [ $e = 0 ] || say "funeos-adb for $1 failed, exit $e"
+}
+
 gadget_mt() {
-    local v= p= f= s= e= l= x= w= a
+    local v= p= f= s= e= l= x= w= a b= fn=mass_storage,adb bw=
     read -r v 2> /dev/null < "$g/idVendor"
     read -r p 2> /dev/null < "$g/idProduct"
     read -r f 2> /dev/null < "$g/functions"
@@ -2049,7 +2063,15 @@ gadget_mt() {
     x=${x#"${x%????}"}
     case $x in *[!0-9A-Za-z]* | '') x=dev ;; esac
     x=fune_${board}_$x
-    [ "$v $p $f $s $e" = "18d1 d002 mass_storage,adb $x 1" ] && return 0
+    if [ -z "$r" ]; then
+        bw=$bcd
+        [ -z "$bw" ] || read -r b 2> /dev/null < "$g/bcdDevice"
+        adb_want || fn=mass_storage
+    fi
+    if [ "$v $p $f $s $e $b" = "18d1 d002 $fn $x 1 $bw" ]; then
+        adbd_mt $fn
+        return 0
+    fi
     read -r l 2> /dev/null < "$lun"
     if [ -n "$l" ] && [ "$e" = 1 ]; then
         say "gadget kept, usb storage exported"
@@ -2061,7 +2083,8 @@ gadget_mt() {
     fi
     echo 18d1 2> /dev/null > "$g/idVendor" || w="$w idVendor"
     echo d002 2> /dev/null > "$g/idProduct" || w="$w idProduct"
-    echo mass_storage,adb 2> /dev/null > "$g/functions" || w="$w functions"
+    [ -z "$bw" ] || echo $bw 2> /dev/null > "$g/bcdDevice" || w="$w bcdDevice"
+    echo $fn 2> /dev/null > "$g/functions" || w="$w functions"
     echo 0 2> /dev/null > "$g/bDeviceClass" || w="$w bDeviceClass"
     echo 0 2> /dev/null > "$g/bDeviceSubClass" || w="$w bDeviceSubClass"
     echo 0 2> /dev/null > "$g/bDeviceProtocol" || w="$w bDeviceProtocol"
@@ -2075,6 +2098,7 @@ gadget_mt() {
         return 1
     fi
     say "gadget restored"
+    adbd_mt $fn
 }
 
 gadget() {

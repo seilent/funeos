@@ -691,32 +691,54 @@ void taps(int n, int r0, int r1, int src, std::vector<Tap>& out)
     }
 }
 
+template <class F, class L> std::vector<Tap> bil_cols;
+template <class F, class L> std::vector<Tap> bil_rows;
+template <class F, class L> std::vector<uint32_t> bil_lines;
+
 template <class F, class L>
 void bilinear(const ImageT<F, L>& img, Rect64 r, Rect out, Rect part, std::vector<typename F::T>& rgb,
               std::vector<uint8_t>& cov)
 {
-    static std::vector<Tap> cols, rows;
+    std::vector<Tap>& cols = bil_cols<F, L>;
+    std::vector<Tap>& rows = bil_rows<F, L>;
+    std::vector<uint32_t>& lines = bil_lines<F, L>;
     int ow = out.x1 - out.x0, oh = out.y1 - out.y0, pw = part.x1 - part.x0;
     rgb.assign((size_t)pw * (part.y1 - part.y0), 0);
     cov.assign((size_t)pw * (part.y1 - part.y0), 0);
     taps(ow, r.x0, r.x1, img.w, cols);
     taps(oh, r.y0, r.y1, img.h, rows);
-    auto at = [&](int sx, int sy) { return F::unpack(img.at(sx, sy)); };
+    lines.resize((size_t)pw * 4);
+    int held[2] = {-1, -1};
+    auto line = [&](int sy, int other) {
+        int s = held[0] == sy ? 0 : held[1] == sy ? 1 : held[0] == other ? 1 : 0;
+        uint32_t* h = lines.data() + (size_t)s * pw * 2;
+        if (held[s] != sy) {
+            held[s] = sy;
+            for (int i = 0; i < pw; i++) {
+                const Tap& tx = cols[(size_t)(part.x0 + i)];
+                uint32_t p = F::unpack(img.at(tx.i0, sy)), q = F::unpack(img.at(tx.i1, sy));
+                uint32_t w0 = 256 - tx.w, w1 = tx.w;
+                h[2 * i] = (p & 0xFF00FF) * w0 + (q & 0xFF00FF) * w1;
+                h[2 * i + 1] = (p & 0xFF00) * w0 + (q & 0xFF00) * w1;
+            }
+        }
+        return (const uint32_t*)h;
+    };
     for (int j = part.y0; j < part.y1; j++) {
         const Tap& ty = rows[(size_t)j];
         if (!ty.cov)
             continue;
+        int wy = ty.w;
+        const uint32_t* t = line(ty.i0, ty.i1);
+        const uint32_t* b = wy ? line(ty.i1, ty.i0) : t;
+        auto mix = [wy](int top, int bot) { return (uint32_t)((top * 256 + (bot - top) * wy + 32768) >> 16); };
         for (int i = part.x0; i < part.x1; i++) {
             const Tap& tx = cols[(size_t)i];
             if (!tx.cov)
                 continue;
-            uint32_t p00 = at(tx.i0, ty.i0), p10 = at(tx.i1, ty.i0), p01 = at(tx.i0, ty.i1), p11 = at(tx.i1, ty.i1);
-            uint32_t o = 0;
-            for (int sh = 0; sh < 24; sh += 8) {
-                int c00 = p00 >> sh & 255, c10 = p10 >> sh & 255, c01 = p01 >> sh & 255, c11 = p11 >> sh & 255;
-                int top = c00 * (256 - tx.w) + c10 * tx.w, bot = c01 * (256 - tx.w) + c11 * tx.w;
-                o |= (uint32_t)((top * (256 - ty.w) + bot * ty.w + 32768) >> 16) << sh;
-            }
+            size_t n = (size_t)(i - part.x0) * 2;
+            uint32_t rbt = t[n], rbb = b[n], gt = t[n + 1] >> 8, gb = b[n + 1] >> 8;
+            uint32_t o = mix(rbt >> 16, rbb >> 16) << 16 | mix(gt, gb) << 8 | mix(rbt & 0xFFFF, rbb & 0xFFFF);
             size_t k = (size_t)(j - part.y0) * pw + (i - part.x0);
             rgb[k] = F::pack(o);
             cov[k] = (uint8_t)std::min(255, tx.cov * ty.cov * 255 / 4096);

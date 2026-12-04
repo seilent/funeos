@@ -3626,6 +3626,14 @@ int hud_digits_h(const Role& r)
     return fx_round(fx_mul(fx_int(p), tok::capHeight)) + p / 8 + 2;
 }
 
+constexpr int kHudInkTopMille = 1322, kHudInkBottomMille = 549;
+
+int hud_line_h(const Role& r)
+{
+    int p = r.style().px;
+    return (kHudInkTopMille * p + 999) / 1000 + (kHudInkBottomMille * p + 999) / 1000;
+}
+
 constexpr int kHudCellDepth = 2;
 constexpr int64_t kHudLaneCost = 7;
 
@@ -3754,8 +3762,8 @@ HudLayout hud_vol_layout()
     int line = px(tok::canvasW - tok::edge) + px(tok::motion_volumeTextOutShift);
     const int gw[] = {room, kPortraitW, line, line};
     const int gh[] = {hud_digits_h(role::volNumber),
-                      std::max(hud_digits_h(role::overlayNumber), hud_digits_h(role::volSeek)), hud_text_h(role::volArtist),
-                      hud_text_h(role::volTitle)};
+                      std::max(hud_digits_h(role::overlayNumber), hud_digits_h(role::volSeek)), hud_line_h(role::volArtist),
+                      hud_line_h(role::volTitle)};
     const bool glast[] = {false, false, true, true};
     const int8_t count[] = {hud_cells(5, 5), hud_cells(2, 1), hud_cells(2, 1), hud_cells(2, 1)};
     return hud_lines(l, 4, gw, gh, glast, count);

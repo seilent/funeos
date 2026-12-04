@@ -77,35 +77,19 @@ template <class F, class L> ImageT<F, L> ImageT<F, L>::from_portrait(const uint3
     img.w = w;
     img.h = h;
     img.mem.resize((size_t)w * h);
-    if constexpr (std::is_same_v<L, Rot>) {
-        for (int k = 0; k < w; k++)
-            for (int j = 0; j < h; j++)
-                img.mem[(size_t)k * h + j] = F::pack(rgb[(size_t)j * w + (w - 1 - k)]);
-    } else {
-        for (size_t i = 0; i < img.mem.size(); i++)
-            img.mem[i] = F::pack(rgb[i]);
-    }
+    for (size_t i = 0; i < img.mem.size(); i++)
+        img.mem[i] = F::pack(rgb[i]);
     return img;
 }
 
 template <class F, class L> void CanvasT<F, L>::paint(Rect r, uint32_t rgb, uint8_t m)
 {
     T v = F::pack(rgb);
-    if constexpr (std::is_same_v<L, Rot>) {
-        Rect mr = s_.mem_rect(r.intersect(clip_));
-        for (int row = mr.y0; row < mr.y1; row++) {
-            T* d = s_.mem_row(row);
-            fill_px(d + mr.x0, v, mr.x1 - mr.x0);
-            if (mask_)
-                std::fill_n(mask_ + (size_t)row * s_.stride + mr.x0, mr.x1 - mr.x0, m);
-        }
-    } else {
-        Rect p = r.intersect(clip_);
-        for (int y = p.y0; y < p.y1; y++) {
-            kern::fill_lines(s_.row(y) + p.x0, v, p.x1 - p.x0);
-            if (mask_)
-                std::fill_n(mask_ + s_.index(p.x0, y), p.x1 - p.x0, m);
-        }
+    Rect p = r.intersect(clip_);
+    for (int y = p.y0; y < p.y1; y++) {
+        kern::fill_lines(s_.row(y) + p.x0, v, p.x1 - p.x0);
+        if (mask_)
+            std::fill_n(mask_ + s_.index(p.x0, y), p.x1 - p.x0, m);
     }
 }
 
@@ -133,35 +117,18 @@ template <class F, class L> void CanvasT<F, L>::blend(Rect r, uint32_t rgb, int 
     if constexpr (std::is_same_v<F, R565>) {
         if (!mask_) {
             Blend565 k(v, a);
-            if constexpr (std::is_same_v<L, Rot>) {
-                Rect m = s_.mem_rect(r.intersect(clip_));
-                for (int row = m.y0; row < m.y1; row++)
-                    k.span(s_.mem_row(row) + m.x0, s_.mem_row(row) + m.x0, m.x1 - m.x0);
-            } else {
-                Rect p = r.intersect(clip_);
-                for (int y = p.y0; y < p.y1; y++)
-                    k.span(s_.row(y) + p.x0, s_.row(y) + p.x0, p.x1 - p.x0);
-            }
+            Rect p = r.intersect(clip_);
+            for (int y = p.y0; y < p.y1; y++)
+                k.span(s_.row(y) + p.x0, s_.row(y) + p.x0, p.x1 - p.x0);
             return;
         }
     }
-    if constexpr (std::is_same_v<L, Rot>) {
-        Rect m = s_.mem_rect(r.intersect(clip_));
-        for (int row = m.y0; row < m.y1; row++) {
-            T* d = s_.mem_row(row);
-            for (int c = m.x0; c < m.x1; c++) {
-                d[c] = F::blend(d[c], v, a);
-                cover((size_t)row * s_.stride + c, a);
-            }
-        }
-    } else {
-        Rect p = r.intersect(clip_);
-        for (int y = p.y0; y < p.y1; y++) {
-            T* d = s_.row(y);
-            for (int x = p.x0; x < p.x1; x++) {
-                d[x] = F::blend(d[x], v, a);
-                cover(s_.index(x, y), a);
-            }
+    Rect p = r.intersect(clip_);
+    for (int y = p.y0; y < p.y1; y++) {
+        T* d = s_.row(y);
+        for (int x = p.x0; x < p.x1; x++) {
+            d[x] = F::blend(d[x], v, a);
+            cover(s_.index(x, y), a);
         }
     }
 }
@@ -182,28 +149,10 @@ void CanvasT<F, L>::vgradient(Rect r, uint32_t base, uint32_t over, int a_top, i
         int a = a_top + (a_bottom - a_top) * t / span;
         return F::pack(blend_px(base, over, a));
     };
-    if constexpr (std::is_same_v<L, Rot>) {
-        Rect m = s_.mem_rect(p);
-        T stack[kMaxDim];
-        std::vector<T> heap;
-        T* line = stack;
-        if (m.x1 > kMaxDim) {
-            heap.resize((size_t)m.x1);
-            line = heap.data();
-        }
-        for (int c = m.x0; c < m.x1; c++)
-            line[c] = color(c);
-        for (int row = m.y0; row < m.y1; row++) {
-            copy_px(s_.mem_row(row) + m.x0, line + m.x0, m.x1 - m.x0);
-            if (mask_)
-                std::fill_n(mask_ + (size_t)row * s_.stride + m.x0, m.x1 - m.x0, (uint8_t)255);
-        }
-    } else {
-        for (int y = p.y0; y < p.y1; y++) {
-            fill_px(s_.row(y) + p.x0, color(y), p.x1 - p.x0);
-            if (mask_)
-                std::fill_n(mask_ + s_.index(p.x0, y), p.x1 - p.x0, (uint8_t)255);
-        }
+    for (int y = p.y0; y < p.y1; y++) {
+        fill_px(s_.row(y) + p.x0, color(y), p.x1 - p.x0);
+        if (mask_)
+            std::fill_n(mask_ + s_.index(p.x0, y), p.x1 - p.x0, (uint8_t)255);
     }
 }
 
@@ -212,37 +161,18 @@ template <class F, class L> void CanvasT<F, L>::blit(const ImageT<F, L>& img, in
     Rect pr = Rect{x, y, x + img.w, y + img.h}.intersect(clip_);
     if (pr.empty() || a <= 0 || !inks(pr))
         return;
-    if constexpr (std::is_same_v<L, Rot>) {
-        Rect m = s_.mem_rect(pr);
-        for (int row = m.y0; row < m.y1; row++) {
-            int pxc = s_.w - 1 - row;
-            int k = img.w - 1 - (pxc - x);
-            const T* s = img.mem.data() + (size_t)k * img.h + (m.x0 - y);
-            T* d = s_.mem_row(row) + m.x0;
-            int n = m.x1 - m.x0;
-            if (a >= 256)
-                copy_px(d, s, n);
-            else
-                for (int i = 0; i < n; i++)
-                    d[i] = F::blend(d[i], s[i], a);
-            if (mask_)
-                for (int i = 0; i < n; i++)
-                    cover((size_t)row * s_.stride + m.x0 + i, a);
-        }
-    } else {
-        int n = pr.x1 - pr.x0;
-        for (int py = pr.y0; py < pr.y1; py++) {
-            const T* s = img.mem.data() + (size_t)(py - y) * img.w + (pr.x0 - x);
-            T* d = s_.row(py) + pr.x0;
-            if (a >= 256)
-                copy_px(d, s, n);
-            else
-                for (int i = 0; i < n; i++)
-                    d[i] = F::blend(d[i], s[i], a);
-            if (mask_)
-                for (int i = 0; i < n; i++)
-                    cover(s_.index(pr.x0 + i, py), a);
-        }
+    int n = pr.x1 - pr.x0;
+    for (int py = pr.y0; py < pr.y1; py++) {
+        const T* s = img.mem.data() + (size_t)(py - y) * img.w + (pr.x0 - x);
+        T* d = s_.row(py) + pr.x0;
+        if (a >= 256)
+            copy_px(d, s, n);
+        else
+            for (int i = 0; i < n; i++)
+                d[i] = F::blend(d[i], s[i], a);
+        if (mask_)
+            for (int i = 0; i < n; i++)
+                cover(s_.index(pr.x0 + i, py), a);
     }
 }
 
@@ -258,55 +188,39 @@ void CanvasT<F, L>::coverage(const uint8_t* cov, int w, int h, int x, int y, uin
         d = aa >= 256 ? v : F::blend(d, v, aa);
         store(i, aa);
     };
-    if constexpr (std::is_same_v<L, Rot>) {
-        Rect m = s_.mem_rect(pr);
-        glyph_mask(a, [&](auto store) {
-            for (int row = m.y0; row < m.y1; row++) {
-                int pxc = s_.w - 1 - row;
-                int k = w - 1 - (pxc - x);
-                const uint8_t* s = cov + (size_t)k * h + (m.x0 - y);
-                T* d = s_.mem_row(row) + m.x0;
-                int n = m.x1 - m.x0;
-                for (int i = 0; i < n; i++)
-                    if (s[i])
-                        put(store, d[i], (size_t)row * s_.stride + m.x0 + i, s[i]);
-            }
-        });
-    } else {
-        int n = pr.x1 - pr.x0;
-        if constexpr (std::is_same_v<F, R565>) {
-            if (!mask_) {
-                uint32_t vrb = lanes565(v), vg = v >> 5 & 63;
-                auto rows = [&](auto aa_at) {
-                    for (int py = pr.y0; py < pr.y1; py++) {
-                        const uint8_t* s = cov + (size_t)(py - y) * w + (pr.x0 - x);
-                        T* d = s_.row(py) + pr.x0;
-                        for (int i = 0; i < n; i++) {
-                            int c = s[i];
-                            if (!c)
-                                continue;
-                            uint32_t aa = aa_at(c);
-                            d[i] = aa >= 256 ? v : blend565_lanes(d[i], vrb, vg, aa);
-                        }
+    int n = pr.x1 - pr.x0;
+    if constexpr (std::is_same_v<F, R565>) {
+        if (!mask_) {
+            uint32_t vrb = lanes565(v), vg = v >> 5 & 63;
+            auto rows = [&](auto aa_at) {
+                for (int py = pr.y0; py < pr.y1; py++) {
+                    const uint8_t* s = cov + (size_t)(py - y) * w + (pr.x0 - x);
+                    T* d = s_.row(py) + pr.x0;
+                    for (int i = 0; i < n; i++) {
+                        int c = s[i];
+                        if (!c)
+                            continue;
+                        uint32_t aa = aa_at(c);
+                        d[i] = aa >= 256 ? v : blend565_lanes(d[i], vrb, vg, aa);
                     }
-                };
-                if (aa_of)
-                    rows([aa_of](int c) { return aa_of[c]; });
-                else
-                    rows([a](int c) { return (uint32_t)((c + 1) * a >> 8); });
-                return;
-            }
+                }
+            };
+            if (aa_of)
+                rows([aa_of](int c) { return aa_of[c]; });
+            else
+                rows([a](int c) { return (uint32_t)((c + 1) * a >> 8); });
+            return;
         }
-        glyph_mask(a, [&](auto store) {
-            for (int py = pr.y0; py < pr.y1; py++) {
-                const uint8_t* s = cov + (size_t)(py - y) * w + (pr.x0 - x);
-                T* d = s_.row(py) + pr.x0;
-                for (int i = 0; i < n; i++)
-                    if (s[i])
-                        put(store, d[i], s_.index(pr.x0 + i, py), s[i]);
-            }
-        });
     }
+    glyph_mask(a, [&](auto store) {
+        for (int py = pr.y0; py < pr.y1; py++) {
+            const uint8_t* s = cov + (size_t)(py - y) * w + (pr.x0 - x);
+            T* d = s_.row(py) + pr.x0;
+            for (int i = 0; i < n; i++)
+                if (s[i])
+                    put(store, d[i], s_.index(pr.x0 + i, py), s[i]);
+        }
+    });
 }
 
 template <class F, class L>
@@ -466,8 +380,6 @@ void tile_into(const ImageT<F, L>& src, int w, int h, int angle, ImageT<F, L>& o
         }
 }
 
-template void tile_into(const ImageT<X888, Rot>&, int, int, int, ImageT<X888, Rot>&, std::vector<uint8_t>&, fx,
-                        fx, bool);
 template void tile_into(const ImageT<X888, Rows>&, int, int, int, ImageT<X888, Rows>&, std::vector<uint8_t>&, fx,
                         fx, bool);
 template void tile_into(const ImageT<R565, Rows>&, int, int, int, ImageT<R565, Rows>&, std::vector<uint8_t>&, fx,
@@ -582,7 +494,6 @@ void area_into(const ImageT<F, L>& src, int w, int h, ImageT<F, L>& out, std::ve
     }
 }
 
-template void area_into(const ImageT<X888, Rot>&, int, int, ImageT<X888, Rot>&, std::vector<uint8_t>&, fx, fx, bool);
 template void area_into(const ImageT<X888, Rows>&, int, int, ImageT<X888, Rows>&, std::vector<uint8_t>&, fx, fx, bool);
 template void area_into(const ImageT<R565, Rows>&, int, int, ImageT<R565, Rows>&, std::vector<uint8_t>&, fx, fx, bool);
 
@@ -637,11 +548,8 @@ void cut_phase(const ImageT<F, L>& from, int form, int w, int h, int angle, fx s
         tile_into(from, w, h, angle, tile, cover, sx, sy, !angle);
 }
 
-template const ImageT<X888, Rot>& cut_box(const ImageT<X888, Rot>&, int, int, int, ImageT<X888, Rot>&);
 template const ImageT<X888, Rows>& cut_box(const ImageT<X888, Rows>&, int, int, int, ImageT<X888, Rows>&);
 template const ImageT<R565, Rows>& cut_box(const ImageT<R565, Rows>&, int, int, int, ImageT<R565, Rows>&);
-template void cut_phase(const ImageT<X888, Rot>&, int, int, int, int, fx, fx, ImageT<X888, Rot>&,
-                        std::vector<uint8_t>&);
 template void cut_phase(const ImageT<X888, Rows>&, int, int, int, int, fx, fx, ImageT<X888, Rows>&,
                         std::vector<uint8_t>&);
 template void cut_phase(const ImageT<R565, Rows>&, int, int, int, int, fx, fx, ImageT<R565, Rows>&,
@@ -766,11 +674,10 @@ template <class F, class L> void CanvasT<F, L>::fill_aa(Rect64 r, uint32_t rgb, 
     Rect o = r.outer().intersect(clip_);
     if (o.empty() || !inks(o))
         return;
-    constexpr bool rot = std::is_same_v<L, Rot>;
-    int l0 = rot ? o.x0 : o.y0, l1 = rot ? o.x1 : o.y1, k0 = rot ? o.y0 : o.x0, k1 = rot ? o.y1 : o.x1;
-    int e0 = rot ? r.x0 : r.y0, e1 = rot ? r.x1 : r.y1, q0 = rot ? r.y0 : r.x0, q1 = rot ? r.y1 : r.x1;
+    int l0 = o.y0, l1 = o.y1, k0 = o.x0, k1 = o.x1;
+    int e0 = r.y0, e1 = r.y1, q0 = r.x0, q1 = r.x1;
     int f0 = std::clamp((q0 + 63) >> 6, k0, k1), f1 = std::clamp(q1 >> 6, f0, k1);
-    auto at = [&](int l, int k) { return rot ? s_.index(l, k) : s_.index(k, l); };
+    auto at = [&](int l, int k) { return s_.index(k, l); };
     auto b = [&] {
         if constexpr (std::is_same_v<F, R565>)
             return Blend565(v, std::min(a, 255));
@@ -933,10 +840,8 @@ void CanvasT<F, L>::blit_bilinear(const ImageT<F, L>& img, Rect64 r, int a, ArtK
         }
 }
 
-template struct ImageT<X888, Rot>;
 template struct ImageT<X888, Rows>;
 template struct ImageT<R565, Rows>;
-template class CanvasT<X888, Rot>;
 template class CanvasT<X888, Rows>;
 template class CanvasT<R565, Rows>;
 

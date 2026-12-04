@@ -168,57 +168,32 @@ void coverage_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, const Surfa
     Rect d{fwd(p.x0, cx) - 1, fwd(p.y0, cy) - 1, fwd(p.x1, cx) + 2, fwd(p.y1, cy) + 2};
     d = d.intersect(dst.rect());
     int64_t inv = ((int64_t)kOne << kFxBits) / scale;
-    if constexpr (std::is_same_v<L, Rot>) {
-        Taps src_col(dst.h);
-        for (int y = d.y0; y < d.y1; y++) {
-            int sy = cy + (int)(((int64_t)(y - cy) * inv + kHalf) >> kFxBits);
-            src_col[y] = sy >= p.y0 && sy < p.y1 ? sy : -1;
-        }
+    using T = typename F::T;
+    T v = F::pack(color);
+    Taps src_x(dst.w);
+    for (int x = d.x0; x < d.x1; x++) {
+        int sx = unscale(x, cx, inv);
+        src_x[x] = sx >= p.x0 && sx < p.x1 ? sx : -1;
+    }
+    for (int y = d.y0; y < d.y1; y++) {
+        int sy = unscale(y, cy, inv);
+        if (sy < p.y0 || sy >= p.y1)
+            continue;
+        const T* s = layer.row(sy);
+        const uint8_t* m = mask ? mask + layer.index(0, sy) : nullptr;
+        T* row = dst.row(y);
         for (int x = d.x0; x < d.x1; x++) {
-            int sx = cx + (int)(((int64_t)(x - cx) * inv + kHalf) >> kFxBits);
-            if (sx < p.x0 || sx >= p.x1)
+            int sc = src_x[x];
+            if (sc < 0)
                 continue;
-            const uint32_t* s = layer.mem_row(layer.w - 1 - sx);
-            uint32_t* row = dst.mem_row(dst.w - 1 - x);
-            for (int y = d.y0; y < d.y1; y++) {
-                int sc = src_col[y];
-                if (sc < 0)
-                    continue;
-                int cov = s[sc] >> 8 & 0xFF;
-                if (!cov)
-                    continue;
-                int aa = (cov + 1) * a >> 8;
-                row[y] = blend_px(row[y], color, aa);
-            }
-        }
-    } else {
-        using T = typename F::T;
-        T v = F::pack(color);
-        Taps src_x(dst.w);
-        for (int x = d.x0; x < d.x1; x++) {
-            int sx = unscale(x, cx, inv);
-            src_x[x] = sx >= p.x0 && sx < p.x1 ? sx : -1;
-        }
-        for (int y = d.y0; y < d.y1; y++) {
-            int sy = unscale(y, cy, inv);
-            if (sy < p.y0 || sy >= p.y1)
+            int cov = m ? m[sc] : (int)(F::unpack(s[sc]) >> 8 & 0xFF);
+            if (!cov)
                 continue;
-            const T* s = layer.row(sy);
-            const uint8_t* m = mask ? mask + layer.index(0, sy) : nullptr;
-            T* row = dst.row(y);
-            for (int x = d.x0; x < d.x1; x++) {
-                int sc = src_x[x];
-                if (sc < 0)
-                    continue;
-                int cov = m ? m[sc] : (int)(F::unpack(s[sc]) >> 8 & 0xFF);
-                if (!cov)
-                    continue;
-                int aa = (cov + 1) * a >> 8;
-                if constexpr (std::is_same_v<F, R565>)
-                    row[x] = motion ? lerp565(row[x], v, alpha5(aa)) : blend565(row[x], v, aa);
-                else
-                    row[x] = F::blend(row[x], v, aa);
-            }
+            int aa = (cov + 1) * a >> 8;
+            if constexpr (std::is_same_v<F, R565>)
+                row[x] = motion ? lerp565(row[x], v, alpha5(aa)) : blend565(row[x], v, aa);
+            else
+                row[x] = F::blend(row[x], v, aa);
         }
     }
 }
@@ -230,63 +205,39 @@ void blend_scaled_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, const S
     if (a <= 0 || scale <= 0)
         return;
     int64_t inv = ((int64_t)kOne << kFxBits) / scale;
-    if constexpr (std::is_same_v<L, Rot>) {
-        Taps src_col(dst.h);
-        for (int y = 0; y < dst.h; y++) {
-            int sy = cy + (int)(((int64_t)(y - cy) * inv + kHalf) >> kFxBits);
-            src_col[y] = sy >= 0 && sy < layer.h ? sy : -1;
-        }
+    using T = typename F::T;
+    T key = F::pack(bg);
+    MaskedPx<F> mp(bg, a, motion);
+    Taps src_x(dst.w);
+    for (int x = 0; x < dst.w; x++) {
+        int sx = unscale(x, cx, inv);
+        src_x[x] = sx >= 0 && sx < layer.w ? sx : -1;
+    }
+    for (int y = 0; y < dst.h; y++) {
+        int sy = unscale(y, cy, inv);
+        if (sy < 0 || sy >= layer.h)
+            continue;
+        const T* s = layer.row(sy);
+        const uint8_t* m = mask ? mask + layer.index(0, sy) : nullptr;
+        T* row = dst.row(y);
         for (int x = 0; x < dst.w; x++) {
-            int sx = cx + (int)(((int64_t)(x - cx) * inv + kHalf) >> kFxBits);
-            if (sx < 0 || sx >= layer.w)
+            int sc = src_x[x];
+            if (sc < 0)
                 continue;
-            const uint32_t* s = layer.mem_row(layer.w - 1 - sx);
-            uint32_t* row = dst.mem_row(dst.w - 1 - x);
-            for (int y = 0; y < dst.h; y++) {
-                int sc = src_col[y];
-                if (sc < 0)
-                    continue;
-                uint32_t v = s[sc];
-                if (v == bg)
-                    continue;
-                row[y] = a >= 256 ? v : blend_px(row[y], v, a);
-            }
-        }
-    } else {
-        using T = typename F::T;
-        T key = F::pack(bg);
-        MaskedPx<F> mp(bg, a, motion);
-        Taps src_x(dst.w);
-        for (int x = 0; x < dst.w; x++) {
-            int sx = unscale(x, cx, inv);
-            src_x[x] = sx >= 0 && sx < layer.w ? sx : -1;
-        }
-        for (int y = 0; y < dst.h; y++) {
-            int sy = unscale(y, cy, inv);
-            if (sy < 0 || sy >= layer.h)
-                continue;
-            const T* s = layer.row(sy);
-            const uint8_t* m = mask ? mask + layer.index(0, sy) : nullptr;
-            T* row = dst.row(y);
-            for (int x = 0; x < dst.w; x++) {
-                int sc = src_x[x];
-                if (sc < 0)
-                    continue;
-                T v = s[sc];
-                if (m) {
-                    if (m[sc]) {
-                        if constexpr (std::is_same_v<F, R565>)
-                            row[x] = mp(row[x], v, m[sc]);
-                        else
-                            row[x] = mp.q ? over_ground256q(row[x], v, m[sc], key, a)
-                                          : over_ground256(row[x], v, m[sc], key, a);
-                    }
-                    continue;
+            T v = s[sc];
+            if (m) {
+                if (m[sc]) {
+                    if constexpr (std::is_same_v<F, R565>)
+                        row[x] = mp(row[x], v, m[sc]);
+                    else
+                        row[x] = mp.q ? over_ground256q(row[x], v, m[sc], key, a)
+                                      : over_ground256(row[x], v, m[sc], key, a);
                 }
-                if (v == key)
-                    continue;
-                row[x] = a >= 256 ? v : F::blend(row[x], v, a);
+                continue;
             }
+            if (v == key)
+                continue;
+            row[x] = a >= 256 ? v : F::blend(row[x], v, a);
         }
     }
 }
@@ -762,63 +713,42 @@ void rect_run(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F
     if constexpr (std::is_same_v<F, R565>)
         if (mask && fm && fm->faint && motion && alpha5(a) == 0)
             return;
-    if constexpr (std::is_same_v<L, Rows>) {
-        if (mask) {
-            masked_rows(layer, mask, dst, sx, sy, xa, xb, ya, yb, MaskedPx<F>(ground, a, motion, base, &tab), fm);
-            return;
-        }
+    if (mask) {
+        masked_rows(layer, mask, dst, sx, sy, xa, xb, ya, yb, MaskedPx<F>(ground, a, motion, base, &tab), fm);
+        return;
     }
     auto run = [&](auto px) {
-        if constexpr (std::is_same_v<L, Rot>) {
-            for (int x = xa; x < xb; x++) {
-                size_t col = (size_t)(layer.w - 1 - sx[x]) * layer.stride;
-                const T* l = layer.px + col;
-                const uint8_t* m = mask ? mask + col : nullptr;
-                T* row = dst.mem_row(dst.w - 1 - x);
-                for (int y = ya; y < yb; y++)
-                    row[y] = px(row[y], l, m, sy[y]);
-            }
-        } else {
-            for (int y = ya; y < yb; y++) {
-                size_t at = layer.index(0, sy[y]);
-                const T* l = layer.px + at;
-                const uint8_t* m = mask ? mask + at : nullptr;
-                T* d = dst.row(y);
-                if constexpr (std::is_same_v<F, R565>)
-                    pair_span(d, xa, xb, [&](int x) { return px(d[x], l, m, sx[x]); });
-                else
-                    for (int x = xa; x < xb; x++)
-                        d[x] = px(d[x], l, m, sx[x]);
-            }
+        for (int y = ya; y < yb; y++) {
+            const T* l = layer.px + layer.index(0, sy[y]);
+            T* d = dst.row(y);
+            if constexpr (std::is_same_v<F, R565>)
+                pair_span(d, xa, xb, [&](int x) { return px(d[x], l, sx[x]); });
+            else
+                for (int x = xa; x < xb; x++)
+                    d[x] = px(d[x], l, sx[x]);
         }
     };
-    if (!mask && mix < 256) {
+    if (mix < 256) {
         T u = F::pack(under);
         if (keyed)
-            run([&](T d, const T* l, const uint8_t*, int i) {
+            run([&](T d, const T* l, int i) {
                 T v = F::blend(u, l[i], mix);
                 return v == key ? d : a >= 256 ? v : F::blend(d, v, a);
             });
         else
-            run([&](T d, const T* l, const uint8_t*, int i) {
+            run([&](T d, const T* l, int i) {
                 T v = F::blend(u, l[i], mix);
                 return a >= 256 ? v : F::blend(d, v, a);
             });
-    } else if (!mask && !keyed) {
-        run([&](T d, const T* l, const uint8_t*, int i) {
+    } else if (!keyed) {
+        run([&](T d, const T* l, int i) {
             T v = l[i];
             return a >= 256 ? v : F::blend(d, v, a);
         });
-    } else if (!mask) {
-        run([&](T d, const T* l, const uint8_t*, int i) {
+    } else {
+        run([&](T d, const T* l, int i) {
             T v = l[i];
             return v == key ? d : a >= 256 ? v : F::blend(d, v, a);
-        });
-    } else {
-        MaskedPx<F> mp(ground, a, motion, base, &tab);
-        run([&](T d, const T* l, const uint8_t* m, int i) {
-            int mm = m[i];
-            return mm ? mp(d, l[i], mm) : d;
         });
     }
 }
@@ -1669,23 +1599,14 @@ void toward_impl(const SurfaceT<F, L>& layer, Rect s, const SurfaceT<F, L>& dst,
         return;
     T g = F::pack(toward);
     auto run = [&](auto px) {
-        if constexpr (std::is_same_v<L, Rot>) {
-            for (int x = xa; x < xb; x++) {
-                const T* l = layer.px + (size_t)(layer.w - 1 - sx[x]) * layer.stride;
-                T* row = dst.mem_row(dst.w - 1 - x);
-                for (int y = ya; y < yb; y++)
-                    row[y] = px(l[sy[y]]);
-            }
-        } else {
-            for (int y = ya; y < yb; y++) {
-                const T* l = layer.row(sy[y]);
-                T* d = dst.row(y);
-                if constexpr (std::is_same_v<F, R565>)
-                    pair_span(d, xa, xb, [&](int x) { return px(l[sx[x]]); });
-                else
-                    for (int x = xa; x < xb; x++)
-                        d[x] = px(l[sx[x]]);
-            }
+        for (int y = ya; y < yb; y++) {
+            const T* l = layer.row(sy[y]);
+            T* d = dst.row(y);
+            if constexpr (std::is_same_v<F, R565>)
+                pair_span(d, xa, xb, [&](int x) { return px(l[sx[x]]); });
+            else
+                for (int x = xa; x < xb; x++)
+                    d[x] = px(l[sx[x]]);
         }
     };
     auto tn = [tone](T v) { return tone ? (*tone)(v) : v; };
@@ -1694,16 +1615,9 @@ void toward_impl(const SurfaceT<F, L>& layer, Rect s, const SurfaceT<F, L>& dst,
     } else if (a >= 256) {
         thread_local std::vector<int> runs;
         runs.clear();
-        if constexpr (std::is_same_v<L, Rot>) {
-            tap_runs(&sy[0], ya, yb, runs);
-            for (int x = xa; x < xb; x++)
-                copy_tap_runs(dst.mem_row(dst.w - 1 - x), layer.px + (size_t)(layer.w - 1 - sx[x]) * layer.stride,
-                              runs.data(), runs.size());
-        } else {
-            tap_runs(&sx[0], xa, xb, runs);
-            for (int y = ya; y < yb; y++)
-                copy_tap_runs(dst.row(y), layer.row(sy[y]), runs.data(), runs.size());
-        }
+        tap_runs(&sx[0], xa, xb, runs);
+        for (int y = ya; y < yb; y++)
+            copy_tap_runs(dst.row(y), layer.row(sy[y]), runs.data(), runs.size());
     } else if (a <= 0) {
         run([&](T) { return g; });
     } else if constexpr (std::is_same_v<F, R565>) {
@@ -1730,63 +1644,44 @@ void cover_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const 
     int yb = rect_taps(sy, c.y0, c.y1, s.y0, s.y1, ty, scale, ya);
     if (xa >= xb || ya >= yb)
         return;
-    CoverPx<F> px{F::pack(color), a, motion, dither && std::is_same_v<L, Rows>};
+    CoverPx<F> px{F::pack(color), a, motion, dither};
     thread_local std::vector<int16_t> tab;
-    if constexpr (std::is_same_v<L, Rot>) {
-        tab.resize((size_t)(yb - ya));
-        int last = -1;
-        for (int x = xa; x < xb; x++) {
-            size_t col = (size_t)(layer.w - 1 - sx[x]) * layer.stride;
-            if (sx[x] != last) {
-                last = sx[x];
-                const T* l = mask ? nullptr : layer.px + col;
-                const uint8_t* m = mask ? mask + col : nullptr;
-                for (int y = ya; y < yb; y++)
-                    tab[(size_t)(y - ya)] = px.weight(px.cover(l, m, sy[y]));
-            }
-            T* row = dst.mem_row(dst.w - 1 - x);
-            for (int y = ya; y < yb; y++)
-                if (int k = tab[(size_t)(y - ya)]; k >= 0)
-                    row[y] = px.put(row[y], k);
+    tab.resize((size_t)(xb - xa));
+    uint8_t th[4];
+    int e0 = sx[xa], e1 = sx[xb - 1] + 1, f0 = e0, f1 = e0, lo[kMaxDim + 1];
+    bool scan = std::is_same_v<F, X888> && mask && e1 - e0 <= kMaxDim;
+    if (scan)
+        for (int e = e0, x = xa; e <= e1; e++) {
+            while (x < xb && sx[x] < e)
+                x++;
+            lo[e - e0] = x - xa;
         }
-    } else {
-        tab.resize((size_t)(xb - xa));
-        uint8_t th[4];
-        int e0 = sx[xa], e1 = sx[xb - 1] + 1, f0 = e0, f1 = e0, lo[kMaxDim + 1];
-        bool scan = std::is_same_v<F, X888> && mask && e1 - e0 <= kMaxDim;
-        if (scan)
-            for (int e = e0, x = xa; e <= e1; e++) {
-                while (x < xb && sx[x] < e)
-                    x++;
-                lo[e - e0] = x - xa;
-            }
-        for (int y = ya; y < yb; y++) {
-            size_t at = layer.index(0, sy[y]);
-            bool fresh = y == ya || sy[y] != sy[y - 1];
-            if (scan) {
-                if (fresh)
-                    ink_span(mask + at, e0, e1, f0, f1);
-                int x0 = lo[f0 - e0], x1 = lo[f1 - e0];
+    for (int y = ya; y < yb; y++) {
+        size_t at = layer.index(0, sy[y]);
+        bool fresh = y == ya || sy[y] != sy[y - 1];
+        if (scan) {
+            if (fresh)
+                ink_span(mask + at, e0, e1, f0, f1);
+            int x0 = lo[f0 - e0], x1 = lo[f1 - e0];
 #if !defined(__aarch64__)
-                if (fresh && (y + 1 >= yb || sy[y + 1] != sy[y])) {
-                    T* d = dst.row(y) + xa;
-                    const uint8_t* m = mask + at;
-                    const int* t = &sx[xa];
-                    for (int x = x0; x < x1; x++)
-                        if (int k = m[t[x]])
-                            d[x] = px.put(d[x], px.weight(k));
-                    continue;
-                }
-#endif
-                if (x0 < x1)
-                    cover_span(dst.row(y) + xa, nullptr, mask + at, &sx[xa], x0, x1, tab.data(), true, fresh, px);
+            if (fresh && (y + 1 >= yb || sy[y + 1] != sy[y])) {
+                T* d = dst.row(y) + xa;
+                const uint8_t* m = mask + at;
+                const int* t = &sx[xa];
+                for (int x = x0; x < x1; x++)
+                    if (int k = m[t[x]])
+                        d[x] = px.put(d[x], px.weight(k));
                 continue;
             }
-            if (px.dithers())
-                dither_row(th, xa, y);
-            cover_span(dst.row(y) + xa, mask ? nullptr : layer.px + at, mask ? mask + at : nullptr, &sx[xa], 0,
-                       xb - xa, tab.data(), true, fresh, px, px.dithers() ? th : nullptr);
+#endif
+            if (x0 < x1)
+                cover_span(dst.row(y) + xa, nullptr, mask + at, &sx[xa], x0, x1, tab.data(), true, fresh, px);
+            continue;
         }
+        if (px.dithers())
+            dither_row(th, xa, y);
+        cover_span(dst.row(y) + xa, mask ? nullptr : layer.px + at, mask ? mask + at : nullptr, &sx[xa], 0, xb - xa,
+                   tab.data(), true, fresh, px, px.dithers() ? th : nullptr);
     }
 }
 
@@ -2382,54 +2277,34 @@ void mix_scaled565(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows>&
 template <class F, class L>
 void scrim_rect(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, Rect p, uint32_t color, int a, bool motion)
 {
-    if constexpr (std::is_same_v<L, Rot>) {
-        Rect m = dst.mem_rect(p);
-        int n = m.x1 - m.x0;
-        for (int r = m.y0; r < m.y1; r++) {
-            const uint32_t* s = page.mem_row(r) + m.x0;
-            uint32_t* d = dst.mem_row(r) + m.x0;
-            if (a <= 0) {
-                if (s != d)
-                    copy_px(d, s, n);
-                continue;
-            }
-            if (a >= 256) {
-                fill_px(d, color, n);
-                continue;
-            }
-            for (int j = 0; j < n; j++)
-                d[j] = blend_px(s[j], color, a);
-        }
-    } else {
-        using T = typename F::T;
-        Rect q = p.intersect(dst.rect());
-        if (q.empty())
+    using T = typename F::T;
+    Rect q = p.intersect(dst.rect());
+    if (q.empty())
+        return;
+    T v = F::pack(color);
+    int n = q.x1 - q.x0;
+    if constexpr (std::is_same_v<F, R565>) {
+        if (a > 0 && a < 256) {
+            if (motion)
+                scrim_motion(page, dst, q, v, alpha5(a));
+            else
+                scrim_lanes(page, dst, q, v, a);
             return;
-        T v = F::pack(color);
-        int n = q.x1 - q.x0;
-        if constexpr (std::is_same_v<F, R565> && std::is_same_v<L, Rows>) {
-            if (a > 0 && a < 256) {
-                if (motion)
-                    scrim_motion(page, dst, q, v, alpha5(a));
-                else
-                    scrim_lanes(page, dst, q, v, a);
-                return;
-            }
         }
-        for (int y = q.y0; y < q.y1; y++) {
-            const T* s = page.row(y);
-            T* d = dst.row(y);
-            if (a <= 0) {
-                if (s != d)
-                    kern::copy_lines(d + q.x0, s + q.x0, n);
-            } else if (a >= 256) {
-                kern::fill_lines(d + q.x0, v, n);
-            } else if constexpr (std::is_same_v<F, X888>) {
-                kern::scrim_span(d + q.x0, s + q.x0, v, a, n);
-            } else {
-                for (int x = q.x0; x < q.x1; x++)
-                    d[x] = F::blend(s[x], v, a);
-            }
+    }
+    for (int y = q.y0; y < q.y1; y++) {
+        const T* s = page.row(y);
+        T* d = dst.row(y);
+        if (a <= 0) {
+            if (s != d)
+                kern::copy_lines(d + q.x0, s + q.x0, n);
+        } else if (a >= 256) {
+            kern::fill_lines(d + q.x0, v, n);
+        } else if constexpr (std::is_same_v<F, X888>) {
+            kern::scrim_span(d + q.x0, s + q.x0, v, a, n);
+        } else {
+            for (int x = q.x0; x < q.x1; x++)
+                d[x] = F::blend(s[x], v, a);
         }
     }
 }
@@ -2455,155 +2330,26 @@ void blend_shifted(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect 
     prof::Scope ps(prof::BlendShifted);
     if (a <= 0)
         return;
-    if constexpr (std::is_same_v<L, Rot>) {
-        Rect m = dst.mem_rect(p);
-        int j0 = std::max(m.x0 + dy, 0), j1 = std::min(m.x1 + dy, dst.h);
-        for (int r = m.y0; r < m.y1; r++) {
-            const uint32_t* s = layer.mem_row(r);
-            uint32_t* d = dst.mem_row(r);
-            if (a >= 256) {
-                if (j1 > j0)
-                    copy_px(d + j0, s + j0 - dy, j1 - j0);
-                continue;
-            }
-            for (int j = j0; j < j1; j++)
-                d[j] = blend_px(d[j], s[j - dy], a);
-        }
-    } else {
-        using T = typename F::T;
-        Rect q = p.intersect(dst.rect());
-        if (q.empty())
-            return;
-        int y0 = std::max(q.y0 + dy, 0), y1 = std::min(q.y1 + dy, dst.h), n = q.x1 - q.x0, k = alpha5(a);
-        for (int y = y0; y < y1; y++) {
-            const T* s = layer.row(y - dy) + q.x0;
-            T* d = dst.row(y) + q.x0;
-            if (a >= 256)
-                copy_px(d, s, n);
-            else if constexpr (std::is_same_v<F, R565>) {
-                if (motion)
-                    for (int i = 0; i < n; i++)
-                        d[i] = lerp565(d[i], s[i], k);
-                else
-                    for (int i = 0; i < n; i++)
-                        d[i] = blend565(d[i], s[i], a);
-            } else
-                for (int i = 0; i < n; i++)
-                    d[i] = F::blend(d[i], s[i], a);
-        }
-    }
-}
-
-namespace {
-
-void scrim_row(const uint32_t* s, uint32_t* d, int j0, int j1, uint32_t color, int a)
-{
-    if (j1 <= j0)
+    using T = typename F::T;
+    Rect q = p.intersect(dst.rect());
+    if (q.empty())
         return;
-    if (a <= 0) {
-        if (s != d)
-            copy_px(d + j0, s + j0, j1 - j0);
-    } else if (a >= 256) {
-        fill_px(d + j0, color, j1 - j0);
-    } else {
-        for (int j = j0; j < j1; j++)
-            d[j] = blend_px(s[j], color, a);
-    }
-}
-
-inline uint32_t scrim_px(uint32_t s, uint32_t color, int a) { return a <= 0 ? s : a >= 256 ? color : blend_px(s, color, a); }
-
-}
-
-template <class F, class L>
-void scrim_shifted_rows(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst,
-                        uint32_t color, int scrim_a, Rect p, int dy, int a, int r0, int r1,
-                        const PageShift<F, L>& shift)
-{
-    if constexpr (std::is_same_v<L, Rot>) {
-        prof::Scope ps(prof::ScrimShifted);
-        Rect m = dst.mem_rect(p);
-        int j0 = std::max(m.x0 + dy, 0), j1 = std::min(m.x1 + dy, dst.h);
-        r0 = std::max(r0, 0);
-        r1 = std::min(r1, dst.w);
-        std::vector<uint32_t> tmp(shift.ground && shift.dy > 0 ? (size_t)dst.h : 0);
-        for (int r = r0; r < r1; r++) {
-            const uint32_t* s = page.mem_row(r);
-            if (!tmp.empty()) {
-                std::copy(s, s + dst.h, tmp.begin());
-                int y1 = std::min(shift.y1, dst.h);
-                for (int j = std::max(shift.y0, 0); j < y1; j++)
-                    tmp[(size_t)j] = j + shift.dy < y1 ? s[j + shift.dy] : shift.ground->at(0, j);
-                s = tmp.data();
-            }
-            uint32_t* d = dst.mem_row(r);
-            if (a <= 0 || r < m.y0 || r >= m.y1 || j1 <= j0) {
-                scrim_row(s, d, 0, dst.h, color, scrim_a);
-                continue;
-            }
-            const uint32_t* l = layer.mem_row(r);
-            scrim_row(s, d, 0, j0, color, scrim_a);
-            if (a >= 256)
-                copy_px(d + j0, l + j0 - dy, j1 - j0);
+    int y0 = std::max(q.y0 + dy, 0), y1 = std::min(q.y1 + dy, dst.h), n = q.x1 - q.x0, k = alpha5(a);
+    for (int y = y0; y < y1; y++) {
+        const T* s = layer.row(y - dy) + q.x0;
+        T* d = dst.row(y) + q.x0;
+        if (a >= 256)
+            copy_px(d, s, n);
+        else if constexpr (std::is_same_v<F, R565>) {
+            if (motion)
+                for (int i = 0; i < n; i++)
+                    d[i] = lerp565(d[i], s[i], k);
             else
-                for (int j = j0; j < j1; j++)
-                    d[j] = blend_px(scrim_px(s[j], color, scrim_a), l[j - dy], a);
-            scrim_row(s, d, j1, dst.h, color, scrim_a);
-        }
-    } else {
-        scrim_shifted(page, layer, dst, color, scrim_a, p, dy, a, false, shift);
-    }
-}
-
-template <class F, class L>
-void scrim_coverage_rows(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst,
-                         uint32_t scrim_color, int scrim_a, Rect p, fx scale, int cx, int cy, uint32_t color, int a,
-                         int r0, int r1)
-{
-    if constexpr (std::is_same_v<L, Rot>) {
-        prof::Scope pc(prof::Coverage);
-        r0 = std::max(r0, 0);
-        r1 = std::min(r1, dst.w);
-        p = p.intersect(layer.rect());
-        bool on = !p.empty() && a > 0 && scale > 0;
-        auto fwd = [&](int v, int c) { return c + (int)(((int64_t)(v - c) * scale) >> kFxBits); };
-        Rect d{};
-        int64_t inv = 0;
-        Taps src_col(dst.h);
-        if (on) {
-            d = Rect{fwd(p.x0, cx) - 1, fwd(p.y0, cy) - 1, fwd(p.x1, cx) + 2, fwd(p.y1, cy) + 2}.intersect(dst.rect());
-            inv = ((int64_t)kOne << kFxBits) / scale;
-            for (int y = d.y0; y < d.y1; y++) {
-                int sy = cy + (int)(((int64_t)(y - cy) * inv + kHalf) >> kFxBits);
-                src_col[y] = sy >= p.y0 && sy < p.y1 ? sy : -1;
-            }
-        }
-        for (int r = r0; r < r1; r++) {
-            const uint32_t* s = page.mem_row(r);
-            uint32_t* row = dst.mem_row(r);
-            int x = dst.w - 1 - r;
-            const uint32_t* l = nullptr;
-            if (on && x >= d.x0 && x < d.x1) {
-                int sx = cx + (int)(((int64_t)(x - cx) * inv + kHalf) >> kFxBits);
-                if (sx >= p.x0 && sx < p.x1)
-                    l = layer.mem_row(layer.w - 1 - sx);
-            }
-            if (!l || d.y1 <= d.y0) {
-                scrim_row(s, row, 0, dst.h, scrim_color, scrim_a);
-                continue;
-            }
-            scrim_row(s, row, 0, d.y0, scrim_color, scrim_a);
-            for (int y = d.y0; y < d.y1; y++) {
-                uint32_t v = scrim_px(s[y], scrim_color, scrim_a);
-                int sc = src_col[y];
-                int cov = sc >= 0 ? l[sc] >> 8 & 0xFF : 0;
-                row[y] = cov ? blend_px(v, color, (cov + 1) * a >> 8) : v;
-            }
-            scrim_row(s, row, d.y1, dst.h, scrim_color, scrim_a);
-        }
-    } else {
-        scrim(page, dst, scrim_color, scrim_a);
-        coverage_scaled(layer, nullptr, dst, p, scale, cx, cy, color, a);
+                for (int i = 0; i < n; i++)
+                    d[i] = blend565(d[i], s[i], a);
+        } else
+            for (int i = 0; i < n; i++)
+                d[i] = F::blend(d[i], s[i], a);
     }
 }
 
@@ -2611,9 +2357,7 @@ template <class F, class L>
 void scrim_shifted(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, uint32_t color,
                    int scrim_a, Rect p, int dy, int a, bool motion, const PageShift<F, L>& shift)
 {
-    if constexpr (std::is_same_v<L, Rot>) {
-        scrim_shifted_rows(page, layer, dst, color, scrim_a, p, dy, a, 0, dst.w, shift);
-    } else if constexpr (!std::is_same_v<F, R565>) {
+    if constexpr (!std::is_same_v<F, R565>) {
         prof::Scope ps(prof::ScrimShifted);
         if (shift.ground && shift.dy > 0) {
             using T = typename F::T;
@@ -4903,31 +4647,7 @@ void blend_scaled_premul(const SurfaceT<F, L>& layer, const uint8_t* alpha, cons
     prof::Scope ps(prof::BlendScaledPremul);
     if (a <= 0 || scale <= 0)
         return;
-    if constexpr (std::is_same_v<L, Rot>) {
-        int64_t inv = ((int64_t)kOne << kFxBits) / scale;
-        Taps src_col(dst.h);
-        for (int y = 0; y < dst.h; y++) {
-            int sy = cy + (int)(((int64_t)(y - cy) * inv + kHalf) >> kFxBits);
-            src_col[y] = sy >= 0 && sy < layer.h ? sy : -1;
-        }
-        for (int x = 0; x < dst.w; x++) {
-            int sx = cx + (int)(((int64_t)(x - cx) * inv + kHalf) >> kFxBits);
-            if (sx < 0 || sx >= layer.w)
-                continue;
-            int sr = layer.w - 1 - sx;
-            const uint32_t* s = layer.mem_row(sr);
-            const uint8_t* al = alpha + (size_t)sr * layer.stride;
-            uint32_t* row = dst.mem_row(dst.w - 1 - x);
-            for (int y = 0; y < dst.h; y++) {
-                int sc = src_col[y];
-                if (sc < 0 || !al[sc])
-                    continue;
-                row[y] = premul888(row[y], s[sc], al[sc], a);
-            }
-        }
-    } else {
-        premul_impl<F, L>(nullptr, nullptr, 0, layer, alpha, dst, scale, cx, cy, a, false);
-    }
+    premul_impl<F, L>(nullptr, nullptr, 0, layer, alpha, dst, scale, cx, cy, a, false);
 }
 
 template <class F, class L>
@@ -4935,12 +4655,7 @@ void mix_scaled_premul(const SurfaceT<F, L>& under, const SurfaceT<F, L>& over, 
                        const uint8_t* alpha, const SurfaceT<F, L>& dst, fx scale, int cx, int cy, int a, bool motion)
 {
     prof::Scope ps(prof::MixScaledPremul);
-    if constexpr (std::is_same_v<L, Rot>) {
-        mix(under, over, dst, mix_a);
-        blend_scaled_premul(layer, alpha, dst, scale, cx, cy, a);
-    } else {
-        premul_impl<F, L>(&under, &over, mix_a, layer, alpha, dst, scale, cx, cy, a, motion);
-    }
+    premul_impl<F, L>(&under, &over, mix_a, layer, alpha, dst, scale, cx, cy, a, motion);
 }
 
 template <class F, class L>
@@ -4951,34 +4666,24 @@ void precompose_premul(const SurfaceT<F, L>& under, const SurfaceT<F, L>& layer,
     Rect b = band.intersect(dst.rect()).intersect(layer.rect());
     if (b.empty())
         return;
-    if constexpr (std::is_same_v<L, Rot>) {
-        for (int y = b.y0; y < b.y1; y++)
-            for (int x = b.x0; x < b.x1; x++) {
-                size_t i = layer.index(x, y);
-                int m = alpha[i];
-                uint32_t u = under.at(x, y);
-                dst.at(x, y) = m >= 255 ? layer.at(x, y) : m ? premul888(u, layer.at(x, y), m, 256) : u;
-            }
-    } else {
-        using T = typename F::T;
-        for (int y = b.y0; y < b.y1; y++) {
-            const T* u = under.row(y);
-            const T* l = layer.row(y);
-            const uint8_t* al = alpha + layer.index(0, y);
-            T* d = dst.row(y);
-            auto px = [&](int x) -> T {
-                int m = al[x];
-                if constexpr (std::is_same_v<F, R565>)
-                    return m >= 255 ? l[x] : m ? premul565(u[x], l[x], m, 256 - (uint32_t)(m + 1), 256) : u[x];
-                else
-                    return m >= 255 ? l[x] : m ? premul888(u[x], l[x], m, 256) : u[x];
-            };
+    using T = typename F::T;
+    for (int y = b.y0; y < b.y1; y++) {
+        const T* u = under.row(y);
+        const T* l = layer.row(y);
+        const uint8_t* al = alpha + layer.index(0, y);
+        T* d = dst.row(y);
+        auto px = [&](int x) -> T {
+            int m = al[x];
             if constexpr (std::is_same_v<F, R565>)
-                pair_span(d, b.x0, b.x1, px);
+                return m >= 255 ? l[x] : m ? premul565(u[x], l[x], m, 256 - (uint32_t)(m + 1), 256) : u[x];
             else
-                for (int x = b.x0; x < b.x1; x++)
-                    d[x] = px(x);
-        }
+                return m >= 255 ? l[x] : m ? premul888(u[x], l[x], m, 256) : u[x];
+        };
+        if constexpr (std::is_same_v<F, R565>)
+            pair_span(d, b.x0, b.x1, px);
+        else
+            for (int x = b.x0; x < b.x1; x++)
+                d[x] = px(x);
     }
 }
 
@@ -5002,20 +4707,7 @@ void mix_scaled(const SurfaceT<F, L>& page, const SurfaceT<F, L>& q, const Surfa
                 x1 = x + 1;
             }
         }
-    if constexpr (std::is_same_v<L, Rot>) {
-        for (int y = 0; y < dst.h; y++) {
-            int sy = on ? unscale(y, cy, inv) : -1;
-            bool in = sy >= 0 && sy < q.h;
-            for (int x = 0; x < dst.w; x++) {
-                T p = page.at(x, y);
-                if (in && x >= x0 && x < x1) {
-                    T v = q.at(src_x[x], sy);
-                    p = a >= 256 ? v : F::blend(p, v, a);
-                }
-                dst.at(x, y) = p;
-            }
-        }
-    } else if constexpr (std::is_same_v<F, R565>) {
+    if constexpr (std::is_same_v<F, R565>) {
         if (a >= 256)
             mix_scaled565<0>(page, q, dst, 0, on, src_x.p, x0, x1, inv, cy);
         else if (motion)
@@ -5053,41 +4745,26 @@ template <class F, class L>
 void mix(const SurfaceT<F, L>& under, const SurfaceT<F, L>& over, const SurfaceT<F, L>& dst, int a, bool motion)
 {
     prof::Scope ps(prof::Mix);
-    if constexpr (std::is_same_v<L, Rot>) {
-        for (int r = 0; r < dst.w; r++) {
-            const uint32_t* u = under.mem_row(r);
-            const uint32_t* o = over.mem_row(r);
-            uint32_t* d = dst.mem_row(r);
-            if (a <= 0)
-                copy_px(d, u, dst.h);
-            else if (a >= 256)
-                copy_px(d, o, dst.h);
-            else
-                for (int j = 0; j < dst.h; j++)
-                    d[j] = blend_px(u[j], o[j], a);
-        }
-    } else {
-        using T = typename F::T;
-        int k = alpha5(a);
-        for (int y = 0; y < dst.h; y++) {
-            const T* u = under.row(y);
-            const T* o = over.row(y);
-            T* d = dst.row(y);
-            if (a <= 0)
-                copy_px(d, u, dst.w);
-            else if (a >= 256)
-                copy_px(d, o, dst.w);
-            else if constexpr (std::is_same_v<F, R565>) {
-                if (motion)
-                    for (int x = 0; x < dst.w; x++)
-                        d[x] = lerp565(u[x], o[x], k);
-                else
-                    for (int x = 0; x < dst.w; x++)
-                        d[x] = blend565(u[x], o[x], a);
-            } else
+    using T = typename F::T;
+    int k = alpha5(a);
+    for (int y = 0; y < dst.h; y++) {
+        const T* u = under.row(y);
+        const T* o = over.row(y);
+        T* d = dst.row(y);
+        if (a <= 0)
+            copy_px(d, u, dst.w);
+        else if (a >= 256)
+            copy_px(d, o, dst.w);
+        else if constexpr (std::is_same_v<F, R565>) {
+            if (motion)
                 for (int x = 0; x < dst.w; x++)
-                    d[x] = F::blend(u[x], o[x], a);
-        }
+                    d[x] = lerp565(u[x], o[x], k);
+            else
+                for (int x = 0; x < dst.w; x++)
+                    d[x] = blend565(u[x], o[x], a);
+        } else
+            for (int x = 0; x < dst.w; x++)
+                d[x] = F::blend(u[x], o[x], a);
     }
 }
 
@@ -5132,35 +4809,29 @@ template <class F, class L>
 PaneExtent pane_extent(const SurfaceT<F, L>& layer, int y, typename F::T g)
 {
     using T = typename F::T;
-    if constexpr (std::is_same_v<L, Rot>) {
-        (void)y;
-        (void)g;
-        return {0, (uint16_t)layer.w};
-    } else {
-        const T* p = layer.row(y);
-        int x0 = 0, x1 = layer.w;
-        if constexpr (std::is_same_v<T, uint16_t>) {
-            uint32_t gw = (uint32_t)g * 0x10001u;
-            if (x0 < x1 && ((uintptr_t)p & 2) && p[0] == g)
-                x0 = 1;
-            if (!((uintptr_t)(p + x0) & 2))
-                while (x0 + 1 < x1 && *(const PixPair*)(p + x0) == gw)
-                    x0 += 2;
-        }
-        while (x0 < x1 && p[x0] == g)
-            x0++;
-        if constexpr (std::is_same_v<T, uint16_t>) {
-            uint32_t gw = (uint32_t)g * 0x10001u;
-            if (x1 > x0 && ((uintptr_t)(p + x1) & 2) && p[x1 - 1] == g)
-                x1--;
-            if (!((uintptr_t)(p + x1) & 2))
-                while (x1 - 2 >= x0 && *(const PixPair*)(p + x1 - 2) == gw)
-                    x1 -= 2;
-        }
-        while (x1 > x0 && p[x1 - 1] == g)
-            x1--;
-        return {(uint16_t)x0, (uint16_t)x1};
+    const T* p = layer.row(y);
+    int x0 = 0, x1 = layer.w;
+    if constexpr (std::is_same_v<T, uint16_t>) {
+        uint32_t gw = (uint32_t)g * 0x10001u;
+        if (x0 < x1 && ((uintptr_t)p & 2) && p[0] == g)
+            x0 = 1;
+        if (!((uintptr_t)(p + x0) & 2))
+            while (x0 + 1 < x1 && *(const PixPair*)(p + x0) == gw)
+                x0 += 2;
     }
+    while (x0 < x1 && p[x0] == g)
+        x0++;
+    if constexpr (std::is_same_v<T, uint16_t>) {
+        uint32_t gw = (uint32_t)g * 0x10001u;
+        if (x1 > x0 && ((uintptr_t)(p + x1) & 2) && p[x1 - 1] == g)
+            x1--;
+        if (!((uintptr_t)(p + x1) & 2))
+            while (x1 - 2 >= x0 && *(const PixPair*)(p + x1 - 2) == gw)
+                x1 -= 2;
+    }
+    while (x1 > x0 && p[x1 - 1] == g)
+        x1--;
+    return {(uint16_t)x0, (uint16_t)x1};
 }
 
 template <class F, class L>
@@ -5171,78 +4842,60 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
     b = b.intersect(dst.rect());
     if (b.empty() || a <= 0)
         return;
-    if constexpr (std::is_same_v<L, Rot>) {
-        (void)g;
-        (void)ext;
-        for (int x = b.x0; x < b.x1; x++) {
-            int sx = x - dx;
-            if (sx < 0 || sx >= layer.w)
-                continue;
-            const uint32_t* s = layer.mem_row(layer.w - 1 - sx);
-            uint32_t* d = dst.mem_row(dst.w - 1 - x);
-            if (a >= 256) {
-                copy_px(d + b.y0, s + b.y0, b.y1 - b.y0);
-                continue;
-            }
-            for (int y = b.y0; y < b.y1; y++)
-                d[y] = blend_px(d[y], s[y], a);
+    using T = typename F::T;
+    int x0 = std::max(b.x0, dx), x1 = std::min(b.x1, layer.w + dx);
+    if (x1 <= x0)
+        return;
+    if (!g) {
+        for (int y = b.y0; y < b.y1; y++) {
+            const T* s = layer.row(y) + x0 - dx;
+            T* d = dst.row(y) + x0;
+            if (a >= 256)
+                copy_px(d, s, x1 - x0);
+            else
+                for (int i = 0; i < x1 - x0; i++)
+                    d[i] = F::blend(d[i], s[i], a);
         }
+        return;
+    }
+    auto rows = [&](auto blend) {
+        for (int y = b.y0; y < b.y1; y++) {
+            int lo = x0, hi = x1;
+            if (ext) {
+                lo = std::max(lo, ext[y].x0 + dx);
+                hi = std::min(hi, ext[y].x1 + dx);
+                if (hi <= lo)
+                    continue;
+            }
+            const T* s = layer.row(y) + lo - dx;
+            T* d = dst.row(y) + lo;
+            if (a >= 256)
+                copy_px(d, s, hi - lo);
+            else
+                blend(y, d, s, lo - dx, hi - lo);
+        }
+    };
+    if constexpr (std::is_same_v<F, R565>) {
+        uint16_t gk = g[b.y0];
+        Blend565 k(gk, 256 - a);
+        rows([&](int y, uint16_t* d, const uint16_t* s, int sx, int n) {
+            if (g[y] != gk) {
+                gk = g[y];
+                k = Blend565(gk, 256 - a);
+            }
+            band565(k, d, s, n, sx, layer.w);
+        });
     } else {
-        using T = typename F::T;
-        int x0 = std::max(b.x0, dx), x1 = std::min(b.x1, layer.w + dx);
-        if (x1 <= x0)
-            return;
-        if (!g) {
-            for (int y = b.y0; y < b.y1; y++) {
-                const T* s = layer.row(y) + x0 - dx;
-                T* d = dst.row(y) + x0;
-                if (a >= 256)
-                    copy_px(d, s, x1 - x0);
-                else
-                    for (int i = 0; i < x1 - x0; i++)
-                        d[i] = F::blend(d[i], s[i], a);
+        rows([&](int y, T* d, const T* s, int, int n) {
+            T gy = g[y], ls = s[0], lr = F::blend(gy, ls, a);
+            for (int i = 0; i < n; i++) {
+                if (s[i] != ls) {
+                    ls = s[i];
+                    lr = F::blend(gy, ls, a);
+                }
+                d[i] = lr;
             }
-            return;
-        }
-        auto rows = [&](auto blend) {
-            for (int y = b.y0; y < b.y1; y++) {
-                int lo = x0, hi = x1;
-                if (ext) {
-                    lo = std::max(lo, ext[y].x0 + dx);
-                    hi = std::min(hi, ext[y].x1 + dx);
-                    if (hi <= lo)
-                        continue;
-                }
-                const T* s = layer.row(y) + lo - dx;
-                T* d = dst.row(y) + lo;
-                if (a >= 256)
-                    copy_px(d, s, hi - lo);
-                else
-                    blend(y, d, s, lo - dx, hi - lo);
-            }
-        };
-        if constexpr (std::is_same_v<F, R565>) {
-            uint16_t gk = g[b.y0];
-            Blend565 k(gk, 256 - a);
-            rows([&](int y, uint16_t* d, const uint16_t* s, int sx, int n) {
-                if (g[y] != gk) {
-                    gk = g[y];
-                    k = Blend565(gk, 256 - a);
-                }
-                band565(k, d, s, n, sx, layer.w);
-            });
-        } else {
-            rows([&](int y, T* d, const T* s, int, int n) {
-                T gy = g[y], ls = s[0], lr = F::blend(gy, ls, a);
-                for (int i = 0; i < n; i++) {
-                    if (s[i] != ls) {
-                        ls = s[i];
-                        lr = F::blend(gy, ls, a);
-                    }
-                    d[i] = lr;
-                }
-            });
-        }
+        });
     }
 }
 
@@ -5272,10 +4925,6 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
     template void blend_band<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, Rect, int, int, const F::T*,         \
                                    const PaneExtent*);                                                                \
     template PaneExtent pane_extent<F, L>(const SurfaceT<F, L>&, int, F::T);                                          \
-    template void scrim_shifted_rows<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, const SurfaceT<F, L>&,       \
-                                           uint32_t, int, Rect, int, int, int, int, const PageShift<F, L>&);          \
-    template void scrim_coverage_rows<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, const SurfaceT<F, L>&,      \
-                                            uint32_t, int, Rect, fx, int, int, uint32_t, int, int, int);              \
     template void blend_scaled_maps<F, L>(const SurfaceT<F, L>&, const uint8_t*, Rect, const SurfaceT<F, L>&, Rect,   \
                                           const int*, const int*, uint32_t, int, bool, const MapsForms*);             \
     template void copy_scaled_toward<F, L>(const SurfaceT<F, L>&, Rect, const SurfaceT<F, L>&, Rect, fx, fx, fx,      \
@@ -5291,10 +4940,8 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
     template void scrim_scaled<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, const SurfaceT<F, L>&, uint32_t,   \
                                      int, fx, int, int, uint32_t, int, bool);
 
-FD_COMPOSE(X888, Rot)
 FD_COMPOSE(X888, Rows)
 FD_COMPOSE(R565, Rows)
-FD_COMPOSE_KEYED(X888, Rot)
 FD_COMPOSE_KEYED(X888, Rows)
 FD_COMPOSE_KEYED(R565, Rows)
 

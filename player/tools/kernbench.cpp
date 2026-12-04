@@ -109,7 +109,7 @@ Projection qp_at(fx t)
 int main(int argc, char** argv)
 {
     size_t n = (size_t)kPortraitW * kPortraitH;
-    std::vector<uint32_t> menu(n), qp(n), a(n), b(n);
+    std::vector<uint32_t> menu(n), qp(n), a(n);
     if (argc > 2) {
         bg = tok::color_bg;
         if (!load(argv[1], menu) || !load(argv[2], qp)) {
@@ -123,7 +123,7 @@ int main(int argc, char** argv)
         layer(qp, 30);
         printf("kernbench %dx%d, %d runs, layers: menu 85%% bg, qp 30%% bg\n", kPortraitW, kPortraitH, kRuns);
     }
-    SurfaceT<X888, Rot> pm{menu.data(), kPortraitH}, pq{qp.data(), kPortraitH}, pb{b.data(), kPortraitH};
+    SurfaceT<X888, Rot> pm{menu.data(), kPortraitH}, pq{qp.data(), kPortraitH};
     std::vector<uint32_t> rm(n), rq(n), rb(n);
     for (int y = 0; y < kPortraitH; y++)
         for (int x = 0; x < kPortraitW; x++) {
@@ -152,11 +152,7 @@ int main(int argc, char** argv)
 
     Canvas ca(sa);
     bench("fill current", [&] { ca.fill(kScreen, bg); });
-    bench("fill new", [&] { kern::fill(pb, kScreen, bg); });
-    same("fill", sa, pb);
     bench("blend current", [&] { ca.blend(kScreen, 0x405060, 100); });
-    bench("blend new", [&] { kern::blend(pb, kScreen, 0x405060, 100); });
-    same("blend", sa, pb);
 
     for (int q : {1, 2, 3}) {
         fx t = kOne * q / 4;
@@ -178,20 +174,11 @@ int main(int argc, char** argv)
         };
         snprintf(nm, sizeof nm, "menu t%d/4 current", q);
         bench(nm, [&] { project(sm, kScreen, sa, kScreen, m, bg, ma); });
-        snprintf(nm, sizeof nm, "menu t%d/4 new", q);
-        bench(nm, [&] { kern::project(pm, kScreen, pb, mo, m, bg, ma); });
         snprintf(nm, sizeof nm, "qp t%d/4 current", q);
         bench(nm, [&] { project(sq, qpr, sa, kScreen, p, bg, pa); });
-        snprintf(nm, sizeof nm, "qp t%d/4 new", q);
-        bench(nm, [&] { kern::project(pq, qpr, pb, po, p, bg, pa); });
         snprintf(nm, sizeof nm, "frame t%d/4 current", q);
         bench(nm, frame_old);
-        snprintf(nm, sizeof nm, "frame t%d/4 new", q);
-        bench(nm, [&] { frame_new(pq, pm, pb); });
         frame_old();
-        frame_new(pq, pm, pb);
-        snprintf(nm, sizeof nm, "frame t%d/4 current = rot new", q);
-        same(nm, sa, pb);
         snprintf(nm, sizeof nm, "frame t%d/4 rows new", q);
         bench(nm, [&] { frame_new(rpq, rpm, rpb); });
         snprintf(nm, sizeof nm, "frame t%d/4 rows new = current", q);

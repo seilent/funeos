@@ -515,17 +515,13 @@ template <class F, class L> void thumb_load(const uint8_t* src, int px, ImageT<F
 {
     out.w = out.h = px;
     out.mem.resize((size_t)px * px);
-    if constexpr (std::is_same_v<F, X888> && std::is_same_v<L, Rot>) {
-        memcpy(out.mem.data(), src, out.mem.size() * 4);
-    } else {
-        for (int k = 0; k < px; k++) {
-            const uint8_t* line = src + (size_t)k * px * 4;
-            int x = px - 1 - k;
-            for (int y = 0; y < px; y++) {
-                uint32_t c;
-                memcpy(&c, line + (size_t)y * 4, 4);
-                out.mem[out.index(x, y)] = F::pack(c);
-            }
+    for (int k = 0; k < px; k++) {
+        const uint8_t* line = src + (size_t)k * px * 4;
+        int x = px - 1 - k;
+        for (int y = 0; y < px; y++) {
+            uint32_t c;
+            memcpy(&c, line + (size_t)y * 4, 4);
+            out.mem[out.index(x, y)] = F::pack(c);
         }
     }
 }
@@ -791,7 +787,7 @@ void weigh_tests(const S8& page, const S8& over)
            bad ? "NO" : "yes");
 }
 
-#if !defined(FD_ROT) && !defined(FD_PIX16)
+#ifndef FD_PIX16
 void plain_weigh(uint32_t* d, const uint32_t* s, const kern::Weigh& w, int n)
 {
     int i = 0;
@@ -855,7 +851,7 @@ void line_weigh_tests(const S8& page)
 }
 #endif
 
-#if !defined(FD_ROT) && !defined(FD_PIX16)
+#ifndef FD_PIX16
 void line_copy_tests(const S8& page)
 {
     B8 one, two;
@@ -892,7 +888,7 @@ void line_copy_tests(const S8& page)
 }
 #endif
 
-#if !defined(FD_ROT) && !defined(FD_PIX16)
+#ifndef FD_PIX16
 void line_fill_tests(const S8& page)
 {
     const uint32_t v = 0x1A2B3C;
@@ -995,7 +991,7 @@ void masked_tests(const S8& page, const S8& layer)
     printf("8888 rows masked rect: %d cases, %d differ, equal to the old %s\n", cases, bad, bad ? "NO" : "yes");
 }
 
-#if !defined(FD_ROT) && !defined(FD_PIX16)
+#ifndef FD_PIX16
 namespace pre {
 
 struct Taps {
@@ -1138,7 +1134,6 @@ template <class F, class L>
 void cover_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const SurfaceT<F, L>& dst, Rect c, fx scale,
                 fx tx, fx ty, uint32_t color, int a, bool motion, bool dither)
 {
-    using T = typename F::T;
     s = s.intersect(layer.rect());
     c = c.intersect(dst.rect());
     if (s.empty() || c.empty() || a <= 0 || scale <= 0)
@@ -1150,35 +1145,16 @@ void cover_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const 
     int yb = rect_taps(sy, c.y0, c.y1, s.y0, s.y1, ty, scale, ya);
     if (xa >= xb || ya >= yb)
         return;
-    CoverPx<F> px{F::pack(color), a, motion, dither && std::is_same_v<L, Rows>};
+    CoverPx<F> px{F::pack(color), a, motion, dither};
     thread_local std::vector<int16_t> tab;
-    if constexpr (std::is_same_v<L, Rot>) {
-        tab.resize((size_t)(yb - ya));
-        int last = -1;
-        for (int x = xa; x < xb; x++) {
-            size_t col = (size_t)(layer.w - 1 - sx[x]) * layer.stride;
-            if (sx[x] != last) {
-                last = sx[x];
-                const T* l = mask ? nullptr : layer.px + col;
-                const uint8_t* m = mask ? mask + col : nullptr;
-                for (int y = ya; y < yb; y++)
-                    tab[(size_t)(y - ya)] = px.weight(px.cover(l, m, sy[y]));
-            }
-            T* row = dst.mem_row(dst.w - 1 - x);
-            for (int y = ya; y < yb; y++)
-                if (int k = tab[(size_t)(y - ya)]; k >= 0)
-                    row[y] = px.put(row[y], k);
-        }
-    } else {
-        tab.resize((size_t)(xb - xa));
-        uint8_t th[4];
-        for (int y = ya; y < yb; y++) {
-            size_t at = layer.index(0, sy[y]);
-            if (px.dithers())
-                dither_row(th, xa, y);
-            cover_span(dst.row(y) + xa, mask ? nullptr : layer.px + at, mask ? mask + at : nullptr, &sx[xa], 0,
-                       xb - xa, tab.data(), true, y == ya || sy[y] != sy[y - 1], px, px.dithers() ? th : nullptr);
-        }
+    tab.resize((size_t)(xb - xa));
+    uint8_t th[4];
+    for (int y = ya; y < yb; y++) {
+        size_t at = layer.index(0, sy[y]);
+        if (px.dithers())
+            dither_row(th, xa, y);
+        cover_span(dst.row(y) + xa, mask ? nullptr : layer.px + at, mask ? mask + at : nullptr, &sx[xa], 0, xb - xa,
+                   tab.data(), true, y == ya || sy[y] != sy[y - 1], px, px.dithers() ? th : nullptr);
     }
 }
 
@@ -1231,7 +1207,7 @@ void cover_tests(const S8& page)
     std::vector<uint8_t> text((size_t)kPx), full((size_t)kPx), dots((size_t)kPx);
     B8 seed, one, two;
     S8 ss = seed.surface(), o1 = one.surface(), o2 = two.surface();
-#if !defined(FD_ROT) && !defined(FD_PIX16)
+#ifndef FD_PIX16
     B8 three;
     S8 o3 = three.surface();
 #endif
@@ -1258,7 +1234,7 @@ void cover_tests(const S8& page)
         bench(n, kPx, [&] { old_cover(page, mask, src, o2, kScreen, 62259, tx, ty, 0xFFFFFF, 200); }, kRuns,
               [&] { two.pix = seed.pix; });
         printf("8888 rows cover rect %s 0.95 equal to the old %s\n", what, one.pix == two.pix ? "yes" : "NO");
-#if !defined(FD_ROT) && !defined(FD_PIX16)
+#ifndef FD_PIX16
         three.pix = seed.pix;
         snprintf(n, sizeof n, "8888 rows cover rect %s 0.95 pre", what);
         bench(
@@ -1287,7 +1263,7 @@ void cover_tests(const S8& page)
     printf("8888 rows cover rect: %d cases, %d differ, equal to the old %s\n", cases, bad, bad ? "NO" : "yes");
 }
 
-#if defined(__mips__) && !defined(FD_ROT) && !defined(FD_PIX16)
+#if defined(__mips__) && !defined(FD_PIX16)
 template <bool Pref, class Put> void line_stores(uint32_t* d, int n, Put put)
 {
     int i = 0, h = std::min(n, (int)((32 - ((uintptr_t)d & 31)) & 31) / 4);
@@ -1876,29 +1852,18 @@ void r565_tests(bool fb, bool coh)
         int tp = 312;
         std::vector<uint8_t> raw((size_t)tp * tp * 4);
         noise((uint32_t*)raw.data(), (size_t)tp * tp);
-        ImageT<X888, Rot> t32;
         ImageT<R565, Rows> t16;
-        bench("thumb load 312 X888 Rot copy", tp * tp, [&] { thumb_load(raw.data(), tp, t32); });
         bench("thumb load 312 R565 Rows", tp * tp, [&] { thumb_load(raw.data(), tp, t16); });
         ImageT<R565, Rows> tl;
         bench("thumb load 312 R565 lut", tp * tp, [&] { thumb_lut(raw.data(), tp, tl); });
         printf("thumb load 312 lut equal %s\n", tl.mem == t16.mem ? "yes" : "NO");
-        bool eq = true;
-        for (int y = 0; y < tp; y++)
-            for (int x = 0; x < tp; x++)
-                eq = eq && t16.at(x, y) == pack565(t32.at(x, y));
-        printf("thumb load 312 R565 equal to pack of the X888 image %s\n", eq ? "yes" : "NO");
     }
 
     {
         Glyphs gl;
         std::vector<uint8_t> keep = in.mask;
-        Buffer32 b32;
-        Surface32 s32 = b32.surface();
-        CanvasT<X888, Rot> c32(s32);
         CanvasT<R565, Rows> c16(o);
         CanvasT<R565, Rows> c16m(o, in.mask.data());
-        bench("render rows X888 Rot", kPx, [&] { render_rows(c32, gl); });
         bench("render rows R565 Rows", kPx, [&] { render_rows(c16, gl); });
         bench("render rows R565 Rows mask", kPx, [&] { render_rows(c16m, gl); });
         bench("mask memset 384000", kPx, [&] { memset(in.mask.data(), 0, in.mask.size()); });
@@ -7525,7 +7490,7 @@ int main(int argc, char** argv)
         bench("memcpy 1.5 MB", kPx, [&] { memcpy(sd.px, sa.px, bytes); });
         bench("fill_px 1.5 MB", kPx, [&] { fill_px(sd.px, 0x102030, kPx); });
         bench("memset 1.5 MB", kPx, [&] { memset(sd.px, 0x10, bytes); });
-#if defined(__mips__) && !defined(FD_ROT) && !defined(FD_PIX16)
+#if defined(__mips__) && !defined(FD_PIX16)
         line_tests(sd.px, sa.px);
 #endif
         bench("memcpy 565 768 KB", kPx, [&] { memcpy(e16.data(), s16.data(), (size_t)kPx * 2); });
@@ -7545,8 +7510,6 @@ int main(int argc, char** argv)
             for (int al : {256, 128}) {
                 turnstile_rows(fx_int(ang), 0, persp, rows.data());
                 char n[64];
-                snprintf(n, sizeof n, "warp %d deg a %d", ang, al);
-                bench(n, kPx, [&] { warp(sa, sd, rows.data(), 0x000000, al); });
                 snprintf(n, sizeof n, "8888 rows warp %d deg a %d", ang, al);
                 bench(n, kPx, [&] {
                     warp(wa, wd, rows.data(), 0x000000, al, false, 0, 0, 0, nullptr, true, board::kWarpRowWalk);
@@ -7558,14 +7521,13 @@ int main(int argc, char** argv)
                 });
                 printf("%s equal to the %s %s\n", n, walk_name(board::kWarpRowWalk), want == d8.pix ? "yes" : "NO");
             }
-        bench("scrim a 141", kPx, [&] { scrim(sa, sd, 0x000000, 141); });
         bench("8888 rows scrim a 141", kPx, [&] { scrim(wa, wd, 0x000000, 141); });
         {
             std::vector<uint32_t> want = d8.pix;
             bench("8888 rows scrim a 141 old", kPx, [&] { old_scrim(wa, wd, 0x000000, 141); });
             printf("8888 rows scrim a 141 equal to the old %s\n", want == d8.pix ? "yes" : "NO");
             weigh_tests(wa, wb);
-#if !defined(FD_ROT) && !defined(FD_PIX16)
+#ifndef FD_PIX16
             line_weigh_tests(wa);
             line_copy_tests(wa);
             line_fill_tests(wa);
@@ -7574,13 +7536,8 @@ int main(int argc, char** argv)
             cover_tests(wa);
             sheet_frames();
         }
-        bench("mix a 128", kPx, [&] { mix(sa, sb, sd, 128); });
         bench("8888 rows mix a 128", kPx, [&] { mix(wa, wb, wd, 128); });
         std::vector<uint8_t> alpha((size_t)kPx, 255);
-        bench("blend_scaled_premul 0.9", kPx, [&] {
-            copy_px(sd.px, sb.px, kPx);
-            blend_scaled_premul(sc, alpha.data(), sd, tok::motion_nowPlayingScale, kPortraitW / 2, kPortraitH / 2, 200);
-        });
         bench("8888 rows blend_scaled_premul 0.9", kPx, [&] {
             copy_px(wd.px, wb.px, kPx);
             blend_scaled_premul(wc, alpha.data(), wd, tok::motion_nowPlayingScale, kPortraitW / 2, kPortraitH / 2, 200);
@@ -7588,11 +7545,7 @@ int main(int argc, char** argv)
         bench("copy_px (premul base)", kPx, [&] { copy_px(sd.px, sb.px, kPx); });
         std::vector<SwivelCol> cols(kPortraitH);
         swivel_cols(fx_int(30), px(tok::motion_swivelHingeY), persp, cols.data());
-        bench("swivel 30 deg", kPx, [&] { swivel(sa, sb, sd, cols.data(), 0x000000, 128, 200); });
         bench("8888 rows swivel 30 deg", kPx, [&] { swivel(wa, wb, wd, cols.data(), 0x000000, 128, 200); });
-        bench("coverage_scaled 0.95", kPx, [&] {
-            coverage_scaled(sc, sd, kScreen, 62259, kPortraitW / 2, kPortraitH / 2, 0xFFFFFF, 200);
-        });
         bench("8888 rows coverage_scaled 0.95", kPx, [&] {
             coverage_scaled(wc, wd, kScreen, 62259, kPortraitW / 2, kPortraitH / 2, 0xFFFFFF, 200);
         });

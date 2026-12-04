@@ -57,14 +57,6 @@ void scrim_shifted(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, cons
                    int scrim_a256, Rect portrait, int dy, int a256, bool motion = false,
                    const PageShift<F, L>& shift = {});
 template <class F = LiveF, class L = LiveL>
-void scrim_shifted_rows(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst,
-                        uint32_t color, int scrim_a256, Rect portrait, int dy, int a256, int r0, int r1,
-                        const PageShift<F, L>& shift = {});
-template <class F = LiveF, class L = LiveL>
-void scrim_coverage_rows(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst,
-                         uint32_t scrim_color, int scrim_a256, Rect portrait, fx scale, int cx, int cy, uint32_t color,
-                         int a256, int r0, int r1);
-template <class F = LiveF, class L = LiveL>
 void coverage_scaled(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect portrait, fx scale, int cx, int cy,
                      uint32_t color, int a256, bool motion = false);
 template <class F = LiveF, class L = LiveL>

@@ -836,7 +836,7 @@ bool Fonts::blend_puts(Canvas& c, uint32_t rgb, int a)
     }
     uint32_t aa_of[256];
     const uint32_t* tab = nullptr;
-    if (std::is_same_v<LiveF, R565> && std::is_same_v<LiveL, Rows> && !c.mask()) {
+    if (std::is_same_v<LiveF, R565> && !c.mask()) {
         for (int v = 0; v < 256; v++)
             aa_of[v] = (uint32_t)((v + 1) * a >> 8);
         tab = aa_of;
@@ -902,16 +902,12 @@ bool Fonts::blend_puts(Canvas& c, uint32_t rgb, int a)
             set_glyphs_++;
             const Put& p = run_puts_[j];
             const Glyph& q = *run_glyphs_[j];
-            if constexpr (std::is_same_v<LiveL, Rows>) {
-                int x0 = std::max(p.x, s.x0), nx = std::min(p.x + q.w, s.x1) - x0;
-                for (int y = std::max(p.y, s.y0); y < std::min(p.y + q.h, s.y1); y++) {
-                    uint8_t* m = mask_.data() + (size_t)(y - s.y0) * mw + (x0 - s.x0);
-                    const uint8_t* v = q.rot.data() + (size_t)(y - p.y) * q.w + (x0 - p.x);
-                    for (int i = 0; i < nx; i++)
-                        m[i] = union8(m[i], v[i]);
-                }
-            } else {
-                add(p, q, s);
+            int x0 = std::max(p.x, s.x0), nx = std::min(p.x + q.w, s.x1) - x0;
+            for (int y = std::max(p.y, s.y0); y < std::min(p.y + q.h, s.y1); y++) {
+                uint8_t* m = mask_.data() + (size_t)(y - s.y0) * mw + (x0 - s.x0);
+                const uint8_t* v = q.rot.data() + (size_t)(y - p.y) * q.w + (x0 - p.x);
+                for (int i = 0; i < nx; i++)
+                    m[i] = union8(m[i], v[i]);
             }
         }
         prof::Scope pb(prof::GlyphBlend);

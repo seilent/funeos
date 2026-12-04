@@ -253,26 +253,12 @@ void mix_rect(const CanvasT<F, L>& dst, Rect q, const Steps<F, L>& st)
     using T = typename F::T;
     SurfaceT<F, L> d = dst.surface();
     uint8_t* mask = dst.mask();
-    if constexpr (std::is_same_v<L, Rot>) {
-        Rect r = d.mem_rect(q);
-        int n = r.x1 - r.x0;
-        for (int row = r.y0; row < r.y1; row++) {
-            int x = d.w - 1 - row;
-            auto at = [&](const SurfaceT<F, L>& s) -> const T* {
-                return s.px ? s.px + (size_t)(s.w - 1 - x) * s.stride + r.x0 : nullptr;
-            };
-            mix_line<C, N, K>(d.mem_row(row) + r.x0, at(st.base), at(st.s[0]), at(st.s[1]), st.mix, n);
-            if (mask)
-                std::fill_n(mask + (size_t)row * d.stride + r.x0, n, (uint8_t)255);
-        }
-    } else {
-        int n = q.x1 - q.x0;
-        for (int y = q.y0; y < q.y1; y++) {
-            auto at = [&](const SurfaceT<F, L>& s) -> const T* { return s.px ? s.row(y) + q.x0 : nullptr; };
-            mix_line<C, N, K>(d.row(y) + q.x0, at(st.base), at(st.s[0]), at(st.s[1]), st.mix, n);
-            if (mask)
-                std::fill_n(mask + d.index(q.x0, y), n, (uint8_t)255);
-        }
+    int n = q.x1 - q.x0;
+    for (int y = q.y0; y < q.y1; y++) {
+        auto at = [&](const SurfaceT<F, L>& s) -> const T* { return s.px ? s.row(y) + q.x0 : nullptr; };
+        mix_line<C, N, K>(d.row(y) + q.x0, at(st.base), at(st.s[0]), at(st.s[1]), st.mix, n);
+        if (mask)
+            std::fill_n(mask + d.index(q.x0, y), n, (uint8_t)255);
     }
 }
 
@@ -315,29 +301,10 @@ void backdrop_mix(const CanvasT<F, L>& dst, const Rect* rects, int n, const Back
     }
 }
 
-template void backdrop_mix<X888, Rot>(const CanvasT<X888, Rot>&, const Rect*, int, const BackdropProgramT<X888, Rot>&);
 template void backdrop_mix<X888, Rows>(const CanvasT<X888, Rows>&, const Rect*, int,
                                        const BackdropProgramT<X888, Rows>&);
 template void backdrop_mix<R565, Rows>(const CanvasT<R565, Rows>&, const Rect*, int,
                                        const BackdropProgramT<R565, Rows>&);
-
-void shade_backdrop(const ImageT<X888, Rot>& img, const SurfaceT<X888, Rot>& dst, uint8_t* mask, Rect clip,
-                    const int* shade, uint32_t bg)
-{
-    prof::Scope ps(prof::Shade);
-    Rect m = dst.mem_rect(clip);
-    if (m.empty())
-        return;
-    for (int row = m.y0; row < m.y1; row++) {
-        int x = dst.w - 1 - row;
-        const uint32_t* src = img.mem.data() + (size_t)(img.w - 1 - x) * img.h;
-        uint32_t* d = dst.mem_row(row);
-        for (int j = m.x0; j < m.x1; j++)
-            d[j] = blend_px(src[j], bg, shade[j]);
-        if (mask)
-            std::fill_n(mask + (size_t)row * dst.stride + m.x0, m.x1 - m.x0, (uint8_t)255);
-    }
-}
 
 void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<R565, Rows>& dst, uint8_t* mask, Rect clip,
                     const int* shade, uint32_t bg)
@@ -355,22 +322,6 @@ void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<R565, Rows>& d
             d[i] = pack565(blend_px(s[i], bg, a));
         if (mask)
             std::fill_n(mask + dst.index(p.x0, y), n, (uint8_t)255);
-    }
-}
-
-void shade_backdrop(const ImageT<X888, Rot>& img, const SurfaceT<X888, Rot>& dst, Rect clip, const int* shade,
-                    uint32_t bg, int a)
-{
-    prof::Scope ps(prof::Shade);
-    Rect m = dst.mem_rect(clip);
-    if (m.empty())
-        return;
-    for (int row = m.y0; row < m.y1; row++) {
-        int x = dst.w - 1 - row;
-        const uint32_t* src = img.mem.data() + (size_t)(img.w - 1 - x) * img.h;
-        uint32_t* d = dst.mem_row(row);
-        for (int j = m.x0; j < m.x1; j++)
-            d[j] = blend_px(d[j], blend_px(src[j], bg, shade[j]), a);
     }
 }
 

@@ -40,22 +40,11 @@ inline uint32_t div_k(uint32_t v, int k) { return (v * kRecip.m[k]) >> 16; }
 
 template <class L> uint32_t* col_of(const SurfaceT<X888, L>& p, int x, int& step)
 {
-    if constexpr (std::is_same_v<L, Rows>) {
-        step = p.stride;
-        return p.px + x;
-    } else {
-        step = 1;
-        return p.px + (size_t)(p.w - 1 - x) * p.stride;
-    }
+    step = p.stride;
+    return p.px + x;
 }
 
-template <class L> Rect mem_of(const SurfaceT<X888, L>& p, Rect r)
-{
-    if constexpr (std::is_same_v<L, Rows>)
-        return r.intersect(p.rect());
-    else
-        return p.mem_rect(r);
-}
+template <class L> Rect mem_of(const SurfaceT<X888, L>& p, Rect r) { return r.intersect(p.rect()); }
 
 struct Cols {
     int n = 0, total = 1;
@@ -95,50 +84,6 @@ inline void put(uint32_t& o, uint32_t rb, uint32_t g, int cnt, int a, const Cols
     uint32_t v = div_k(rb >> 16, cnt) << 16 | div_k(g >> 8, cnt) << 8 | div_k(rb & 0xFFFF, cnt);
     int aa = a * k.cov[cnt] >> 8;
     o = aa >= 256 ? v : blend1(o, v, (uint32_t)aa);
-}
-
-template <int N, class L>
-void project_cols(const SurfaceT<X888, L>& src, Rect s, const SurfaceT<X888, L>& dst, Rect d, const Projection& pr,
-                  const Cols& k, uint32_t bg, int a)
-{
-    const unsigned sh = (unsigned)(s.y1 - s.y0);
-    for (int x = d.x0; x < d.x1; x++) {
-        Col cl = setup_col(x, s, pr, k);
-        if (!cl.live)
-            continue;
-        const uint32_t* col[N];
-        int cstep = 1;
-        int64_t acc[N][N], inc[N];
-        for (int i = 0; i < N; i++) {
-            bool on = i < cl.live;
-            col[i] = col_of(src, cl.sx[on ? i : 0], cstep);
-            inc[i] = on ? cl.step[i] << kFxBits : 0;
-            for (int j = 0; j < N; j++)
-                acc[j][i] = on ? (((int64_t)d.y0 << kFxBits) + k.sub[j] - pr.y) * cl.step[i]
-                               : (int64_t)(s.y0 - 1) * ((int64_t)1 << (2 * kFxBits));
-        }
-        int ostep;
-        uint32_t* out = col_of(dst, x, ostep);
-        for (int y = d.y0; y < d.y1; y++) {
-            uint32_t rb = 0, g = 0;
-            int cnt = 0;
-            for (int j = 0; j < N; j++)
-                for (int i = 0; i < N; i++) {
-                    int sy = (int)(acc[j][i] >> (2 * kFxBits));
-                    acc[j][i] += inc[i];
-                    if ((unsigned)sy - (unsigned)s.y0 >= sh)
-                        continue;
-                    uint32_t v = col[i][(size_t)sy * cstep];
-                    if (v == bg)
-                        continue;
-                    rb += v & 0xFF00FF;
-                    g += v & 0xFF00;
-                    cnt++;
-                }
-            if (cnt)
-                put(out[(size_t)y * ostep], rb, g, cnt, a, k);
-        }
-    }
 }
 
 void project_rows(const SurfaceT<X888, Rows>& src, Rect s, const SurfaceT<X888, Rows>& dst, Rect d,
@@ -202,32 +147,9 @@ void fill_span(uint32_t* d, uint32_t v, int n)
         d[i] = v;
 }
 
-void blend_span(uint32_t* d, uint32_t v, int a, int n)
-{
-    int i = 0;
-#if defined(__aarch64__)
-    uint32x4_t q = vdupq_n_u32(v);
-    for (; i + 4 <= n; i += 4)
-        vst1q_u32(d + i, blend4(vld1q_u32(d + i), q, (uint32_t)a));
-#endif
-    for (; i < n; i++)
-        d[i] = blend1(d[i], v, (uint32_t)a);
-}
-
 template <class L> void fill(const SurfaceT<X888, L>& p, Rect portrait, uint32_t v)
 {
     each_row(p, portrait, [&](uint32_t* d, int n) { fill_span(d, v, n); });
-}
-
-template <class L> void blend(const SurfaceT<X888, L>& p, Rect portrait, uint32_t v, int a)
-{
-    if (a <= 0)
-        return;
-    if (a >= 256) {
-        fill(p, portrait, v);
-        return;
-    }
-    each_row(p, portrait, [&](uint32_t* d, int n) { blend_span(d, v, a, n); });
 }
 
 template <class L>
@@ -247,34 +169,13 @@ void project(const SurfaceT<X888, L>& src, Rect s, const SurfaceT<X888, L>& dst,
     k.c = cos_deg(pr.angle);
     k.sn = sin_deg(pr.angle);
     k.inv = ((int64_t)kOne << kFxBits) / pr.scale;
-    if constexpr (std::is_same_v<L, Rot>) {
-        switch (k.n) {
-        case 1:
-            project_cols<1>(src, s, dst, d, pr, k, bg, a);
-            break;
-        case 2:
-            project_cols<2>(src, s, dst, d, pr, k, bg, a);
-            break;
-        case 3:
-            project_cols<3>(src, s, dst, d, pr, k, bg, a);
-            break;
-        default:
-            project_cols<4>(src, s, dst, d, pr, k, bg, a);
-        }
-    } else {
-        std::vector<Col> cols((size_t)(d.x1 - d.x0));
-        for (int x = d.x0; x < d.x1; x++)
-            cols[(size_t)(x - d.x0)] = setup_col(x, s, pr, k);
-        project_rows(src, s, dst, d, pr, k, cols, bg, a);
-    }
+    std::vector<Col> cols((size_t)(d.x1 - d.x0));
+    for (int x = d.x0; x < d.x1; x++)
+        cols[(size_t)(x - d.x0)] = setup_col(x, s, pr, k);
+    project_rows(src, s, dst, d, pr, k, cols, bg, a);
 }
 
-template void fill(const SurfaceT<X888, Rot>&, Rect, uint32_t);
 template void fill(const SurfaceT<X888, Rows>&, Rect, uint32_t);
-template void blend(const SurfaceT<X888, Rot>&, Rect, uint32_t, int);
-template void blend(const SurfaceT<X888, Rows>&, Rect, uint32_t, int);
-template void project(const SurfaceT<X888, Rot>&, Rect, const SurfaceT<X888, Rot>&, Rect, const Projection&, uint32_t,
-                      int);
 template void project(const SurfaceT<X888, Rows>&, Rect, const SurfaceT<X888, Rows>&, Rect, const Projection&, uint32_t,
                       int);
 

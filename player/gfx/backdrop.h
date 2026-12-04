@@ -4,19 +4,15 @@
 #include <type_traits>
 
 #include "canvas.h"
-#if !defined(FD_ROT) && !defined(FD_PIX16)
+#ifndef FD_PIX16
 #include "../core/prof.h"
 #include "kernels.h"
 #endif
 
 namespace fd {
 
-void shade_backdrop(const ImageT<X888, Rot>& img, const SurfaceT<X888, Rot>& dst, uint8_t* mask, Rect clip,
-                    const int* shade, uint32_t bg);
 void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<R565, Rows>& dst, uint8_t* mask, Rect clip,
                     const int* shade, uint32_t bg);
-void shade_backdrop(const ImageT<X888, Rot>& img, const SurfaceT<X888, Rot>& dst, Rect clip, const int* shade,
-                    uint32_t bg, int a);
 void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<R565, Rows>& dst, Rect clip, const int* shade,
                     uint32_t bg, int a);
 
@@ -35,7 +31,7 @@ template <class F, class L> SurfaceT<F, L> frame_view(const ImageT<F, L>* img)
 {
     SurfaceT<F, L> s{};
     if (img)
-        s = {const_cast<typename F::T*>(img->mem.data()), std::is_same_v<L, Rot> ? img->h : img->w, img->w, img->h};
+        s = {const_cast<typename F::T*>(img->mem.data()), img->w, img->w, img->h};
     return s;
 }
 
@@ -47,7 +43,7 @@ void backdrop_mix(const CanvasT<F, L>& dst, std::initializer_list<Rect> rects, c
     backdrop_mix(dst, rects.begin(), (int)rects.size(), p);
 }
 
-#if !defined(FD_ROT) && !defined(FD_PIX16)
+#ifndef FD_PIX16
 inline void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<X888, Rows>& dst, uint8_t* mask, Rect clip,
                            const int* shade, uint32_t bg)
 {

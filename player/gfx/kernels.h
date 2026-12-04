@@ -39,7 +39,7 @@ struct Weigh {
     }
 };
 
-#if defined(__mips__) && !defined(FD_ROT) && !defined(FD_PIX16)
+#if defined(__mips__) && !defined(FD_PIX16)
 constexpr int kLineBytes = 32;
 static_assert(std::string_view(board::kName) == "ap80", "kLineBytes is the ap80's D cache line");
 
@@ -86,7 +86,7 @@ template <class Put> inline void store_lines(uint32_t* d, int n, Put put)
 
 template <class T> inline void copy_lines(T* d, const T* s, int n)
 {
-#if defined(__mips__) && !defined(FD_ROT) && !defined(FD_PIX16)
+#if defined(__mips__) && !defined(FD_PIX16)
     if constexpr (std::is_same_v<T, uint32_t>) {
         if (apart(d, s, n)) {
             volatile uint32_t* v = d;
@@ -100,7 +100,7 @@ template <class T> inline void copy_lines(T* d, const T* s, int n)
 
 template <class T> inline void fill_lines(T* d, T c, int n)
 {
-#if defined(__mips__) && !defined(FD_ROT) && !defined(FD_PIX16)
+#if defined(__mips__) && !defined(FD_PIX16)
     if constexpr (std::is_same_v<T, uint32_t>) {
         volatile uint32_t* v = d;
         store_lines(d, n, [&](int k) { v[k] = c; });
@@ -113,7 +113,7 @@ template <class T> inline void fill_lines(T* d, T c, int n)
 inline void weigh_span(uint32_t* d, const uint32_t* s, const Weigh& w, int n)
 {
     int i = 0;
-#if defined(__mips__) && !defined(FD_ROT) && !defined(FD_PIX16)
+#if defined(__mips__) && !defined(FD_PIX16)
     if (apart(d, s, n)) {
         const Weigh v = w;
         i = line_head(d, n);
@@ -229,10 +229,8 @@ inline void cover_run_span(uint32_t* d, const int16_t* k, uint32_t v, int n)
 }
 
 void fill_span(uint32_t* d, uint32_t v, int n);
-void blend_span(uint32_t* d, uint32_t v, int a256, int n);
 
 template <class L> void fill(const SurfaceT<X888, L>& p, Rect portrait, uint32_t v);
-template <class L> void blend(const SurfaceT<X888, L>& p, Rect portrait, uint32_t v, int a256);
 template <class L>
 void project(const SurfaceT<X888, L>& src, Rect src_rect, const SurfaceT<X888, L>& dst, Rect out, const Projection& pr,
              uint32_t bg, int a256);

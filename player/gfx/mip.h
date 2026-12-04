@@ -63,7 +63,7 @@ using MipLevel = MipLevelT<MipT<LiveF>>;
 using MipView = MipViewT<MipT<LiveF>>;
 using MipLayer = MipLayerT<MipT<LiveF>>;
 
-static_assert(!board::kMipPan || (std::is_same_v<LiveL, Rows> && std::is_same_v<MipT<LiveF>, LiveF>),
+static_assert(!board::kMipPan || std::is_same_v<MipT<LiveF>, LiveF>,
               "a mip pan board keeps its levels as rows in the live format");
 
 template <class F> constexpr int mip_alpha(int a256) { return std::is_same_v<F, R565> ? alpha5(a256) : a256; }

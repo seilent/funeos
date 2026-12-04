@@ -4187,12 +4187,12 @@ int64_t zm_draw(const char* name, Frame& f, Buffer& out, const FrameSources& src
     return t;
 }
 
-void zm_forms()
+void zm_forms(const std::vector<std::string>& raws, bool t16)
 {
     char name[96];
     ZmNp np;
     ZmSrc src;
-    Layer qp, home, list, arrive, page, menu, dialog, grid;
+    Layer qp, home, list, arrive, page, menu, dialog, grid, bd;
     zk_page(qp, 1);
     zk_page(home, 2);
     zk_page(list, 1);
@@ -4210,6 +4210,85 @@ void zm_forms()
     const int w = kPortraitW, h = kPortraitH;
     printf("zm: board %s, %d now playing parts (art, %zu rows, %zu rings), %d px\n", board::kName, (int)np.parts.size(),
            np.rows.size(), np.rings.size(), kPx);
+    auto t16_rows = [&] {
+        for (int e : {100, 200}) {
+            int d = tok::motion_saverFade >> kFxBits, a = 256 - e * 256 / d;
+            double s = 1.0 + (tok::motion_saverZoom - kOne) / 65536.0 * e / d;
+            f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+            zm_np_ops(f, np, zm_zoom(s), a, 1, 0, 0);
+            snprintf(name, sizeof name, "zm t16 masked-scaled %.3f a%d", s, a);
+            zm_report(name + 3, zm_draw(name, f, out, src, sc), {14.80, 14.80, 14.80});
+        }
+
+        {
+            int plain[kPortraitH];
+            zm_np_shade(plain, 0);
+            ImageT<X888, LiveL> photo;
+            zm_np_photo(photo, 1);
+            std::vector<std::pair<std::string, Image>> grounds(1);
+            zm_np_frame(photo, grounds[0].second, plain);
+            for (const std::string& path : raws) {
+                ImageT<X888, LiveL> x;
+                x.w = kPortraitW;
+                x.h = kPortraitH;
+                x.mem.assign((size_t)kPx, 0);
+                if (!load_raw(path, x.mem.data(), x.mem.size() * sizeof(uint32_t))) {
+                    printf("zm: %s: want %zu bytes of BGRA\n", path.c_str(), x.mem.size() * sizeof(uint32_t));
+                    continue;
+                }
+                for (uint32_t& v : x.mem)
+                    v &= 0xFFFFFF;
+                grounds.push_back({" raw" + std::to_string(grounds.size()), Image{}});
+                zm_np_frame(x, grounds.back().second, plain);
+                printf("zm t16 blur%s: %s\n", grounds.back().first.c_str(), path.c_str());
+            }
+            LayerRef br = zm_ref(bd, LayerFmt::Opaque);
+            br.keyed = false;
+            uint16_t bl = (uint16_t)src.refs.size();
+            src.refs.push_back(br);
+            int d = tok::motion_saverFade >> kFxBits;
+            for (size_t g = 0; g < grounds.size(); g++) {
+                Canvas bc(bd);
+                bc.blit(grounds[g].second, 0, 0);
+                src.refs[bl].gen = (uint32_t)g + 1;
+                const char* tag = grounds[g].first.c_str();
+                for (int e : {33, 100, 167, 233, 267}) {
+                    int a = 256 - e * 256 / d, ga = 256 - a, step = 0;
+                    double s = (kOne + fx_mul(tok::motion_saverZoom - kOne, (fx)((int64_t)e * kOne / d))) / 65536.0;
+                    auto build = [&](bool ground, bool parts) {
+                        f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+                        if (ground) {
+                            if (Op* o = f.add(OpKind::Quad, 50)) {
+                                o->layer = bl;
+                                o->src = o->bounds = kScreen;
+                            }
+                            if (Op* o = f.add(OpKind::Fill, 51)) {
+                                o->src = o->bounds = kScreen;
+                                o->rgb = tok::color_bg;
+                                o->a = ga;
+                            }
+                        }
+                        if (parts)
+                            zm_np_ops(f, np, zm_zoom(s), a, 1, 0, 0);
+                    };
+                    auto moving = [&] { f.ops[1].a = ga + (step++ & 1); };
+                    build(true, true);
+                    snprintf(name, sizeof name, "zm t16 blur %.3f a%d%s", s, a, tag);
+                    zm_report(name + 3, zm_draw(name, f, out, src, sc, kScreen, moving), {14.80, 14.80, 14.80});
+                    build(true, false);
+                    snprintf(name, sizeof name, "zm t16 blur %.3f a%d%s pair", s, a, tag);
+                    zm_report(name + 3, zm_draw(name, f, out, src, sc, kScreen, moving), {0, 0, 0});
+                    build(false, true);
+                    snprintf(name, sizeof name, "zm t16 blur %.3f a%d%s parts", s, a, tag);
+                    zm_report(name + 3, zm_draw(name, f, out, src, sc), {0, 0, 0});
+                }
+            }
+        }
+    };
+    if (t16) {
+        t16_rows();
+        return;
+    }
 
     int64_t ground = bench("zm ground", kPx, [&] {
         Canvas c(out.surface());
@@ -4250,14 +4329,7 @@ void zm_forms()
             zm_report(name + 3, zm_draw(name, f, out, src, sc), {8.0, 3.0, 8.0});
         }
 
-    for (int e : {100, 200}) {
-        int d = tok::motion_saverFade >> kFxBits, a = 256 - e * 256 / d;
-        double s = 1.0 + (tok::motion_saverZoom - kOne) / 65536.0 * e / d;
-        f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
-        zm_np_ops(f, np, zm_zoom(s), a, 1, 0, 0);
-        snprintf(name, sizeof name, "zm t16 masked-scaled %.3f a%d", s, a);
-        zm_report(name + 3, zm_draw(name, f, out, src, sc), {14.80, 14.80, 14.80});
-    }
+    t16_rows();
 
     for (const auto& c : {std::make_pair("list", &list), std::make_pair("arrive", &arrive),
                           std::make_pair("menu", &menu), std::make_pair("home", &home)}) {
@@ -7340,7 +7412,16 @@ int main(int argc, char** argv)
             printf("gfxbench zm %dx%d, %d px, median of %d runs\n", kPortraitW, kPortraitH, kPx, kRuns);
             cpu_clock();
             strip_note();
-            zm_forms();
+            std::vector<std::string> raws;
+            bool t16 = false;
+            for (int k = i + 1; k < argc; k++) {
+                if (!strncmp(argv[k], "raw=", 4))
+                    raws.push_back(argv[k] + 4);
+                t16 = t16 || !strcmp(argv[k], "t16");
+            }
+            zm_forms(raws, t16);
+            if (t16)
+                return 0;
             zm_scenes();
             zm_moves();
             return 0;

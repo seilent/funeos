@@ -4650,6 +4650,81 @@ void App::gpu_pan_bands()
         log_info("funeos: gl pan bands after the post: %.1f ms, %d units, %.1f ms to spare\n",
                  (prof::mono_ns() - t0) / 1e6, units, (end - prof::mono_ns()) / 1e6);
 }
+
+namespace {
+
+struct SlotHead {
+    uint32_t magic = 0x544C5346, ver = 1, w = 0, h = 0, pitch = 0, fmt = 0, slot = 0, twin = 0, flags = 0, version = 0,
+             from = 0, gen = 0, seq = 0, ground = 0, step = 0;
+    int32_t x0 = 0, y0 = 0, hx0 = 0, hy0 = 0, hx1 = 0, hy1 = 0;
+    char why[36] = {};
+};
+
+static_assert(sizeof(SlotHead) == 120, "the slot dump header, as player/dev/slotcmp.py reads it");
+
+}
+
+void App::slot_dump(const std::string& dir)
+{
+    Scope scope(Fit::Std, "home");
+    uint32_t ground = menu_key(mask_of(layer_[1])) & 0xFFFFFF;
+    auto head = [&](const GlPanTex& t, int slot, int step, Rect hole) {
+        SlotHead h;
+        h.w = (uint32_t)t.w;
+        h.h = (uint32_t)t.h;
+        h.slot = (uint32_t)slot;
+        h.step = (uint32_t)step;
+        h.x0 = (int32_t)t.x0;
+        h.y0 = (int32_t)t.y0;
+        int ox = (int)t.x0 / step, oy = (int)t.y0 / step;
+        Rect r = Rect{hole.x0 - ox, hole.y0 - oy, hole.x1 - ox, hole.y1 - oy}.intersect({0, 0, t.w, t.h});
+        h.hx0 = r.x0;
+        h.hy0 = r.y0;
+        h.hx1 = r.x1;
+        h.hy1 = r.y1;
+        return h;
+    };
+    auto put = [&](const char* name, SlotHead h, const std::vector<uint32_t>& px, const char* why) {
+        h.gen = layer1_gen_;
+        h.ground = ground;
+        if (why) {
+            h.w = h.h = 0;
+            snprintf(h.why, sizeof h.why, "%s", why);
+        } else {
+            h.pitch = h.w * 4;
+            h.fmt = 1;
+        }
+        std::vector<Segment> segs{{&h, sizeof h}};
+        if (!why)
+            segs.push_back({px.data(), px.size() * sizeof(uint32_t)});
+        bool ok = write_atomic(dir + "/" + name, segs, "", 0600);
+        if (why)
+            log_info("funeos: slot dump %s absent: %s%s\n", name, why, ok ? "" : ", not written");
+        else
+            log_info("funeos: slot dump %s %ux%u twin %u version %u from %u gen %u seq %u ground %06x step %u at %d,%d "
+                     "hole %d,%d to %d,%d%s%s\n",
+                     name, h.w, h.h, h.twin, h.version, h.from, h.gen, h.seq, h.ground, h.step, h.x0, h.y0, h.hx0,
+                     h.hy0, h.hx1, h.hy1, h.flags & 1 ? ", menu current" : "", ok ? "" : ", not written");
+    };
+    GlBackend::SlotRead r;
+    for (int s : {2, 3}) {
+        backend_.slot_read(s, r);
+        SlotHead h = head(backend_.pan_tex(s), s + 1, s == 2 ? 1 : 2, gpu_hole(s - 2));
+        h.twin = (uint32_t)r.twin;
+        h.version = r.version;
+        h.from = r.from;
+        h.seq = r.seq;
+        put(s == 2 ? "slot-menul0.raw" : "slot-menul1.raw", h, r.px, r.why);
+    }
+    GlPanTex c;
+    bool cpu = menu1_.built && menu_band_ >= menu1_.r.y1;
+    if (cpu)
+        gl_pan_texture(mip_view(menu1_), true, c, 0);
+    SlotHead h = head(c, gl::MenuL1, 2, gpu_hole(1));
+    h.twin = 2;
+    h.flags = gpu_rest_ready(3) && gpu_rest_held(2) ? 1 : 0;
+    put("slot-menul1-cpu.raw", h, c.px, cpu ? nullptr : "no cpu level 1");
+}
 #endif
 
 void App::play_tile(int64_t now, bool knob)

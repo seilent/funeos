@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <utility>
+#include <unistd.h>
 
 #include "../core/crash.h"
 #include "../core/log.h"
@@ -1292,6 +1293,49 @@ void GlBackend::pan_bins(int s)
     for (int b = 0; b < (int)out.size() && !in.empty(); b++)
         for (int i = std::max(0, 2 * b - 1); i <= 2 * b + 1 && i < (int)in.size(); i++)
             out[(size_t)b] = std::max(out[(size_t)b], in[(size_t)i]);
+}
+
+bool GlBackend::slot_read(int s, SlotRead& out)
+{
+    out = SlotRead{};
+    const GlPanTex& t = pan_tex_[s];
+    int key = s + 1, j = table_.cur(key), stride = 0;
+    bool half = s == 1 || s == 3;
+    if (!open_ || !up())
+        out.why = "gl not up";
+    else if (t.w <= 0 || pan_rows_[s] < t.h || j < 0 || !held(key, (uint32_t)key, pan_ver_[s]))
+        out.why = "not whole";
+    else if (half &&
+             (!half_[s >> 1].whole[j] || !half_[s >> 1].owe[j].empty() || !held(s, (uint32_t)s, pan_ver_[s - 1])))
+        out.why = "no current derive";
+    if (out.why)
+        return false;
+    out.w = t.w;
+    out.h = t.h;
+    out.twin = j;
+    out.version = pan_ver_[s];
+    out.from = pan_ver_[half ? s - 1 : s];
+    uint32_t lost = p_->gpu_lost_gen();
+    const uint32_t* px = table_.now(key, &stride, false, nullptr, nullptr, nullptr, nullptr);
+    if (px) {
+        for (int k = 0; k < 100 && table_.buf_sampled(key, j, p_->gpu_done_seq()); k++)
+            usleep(2000);
+        if (table_.buf_sampled(key, j, p_->gpu_done_seq())) {
+            out.why = "busy";
+        } else {
+            out.px.resize((size_t)t.w * t.h);
+            for (int y = 0; y < t.h; y++)
+                std::copy_n(px + (size_t)y * stride, t.w, out.px.data() + (size_t)y * t.w);
+        }
+    } else if constexpr (glproto::kReadback) {
+        out.why = p_->gpu_slot_read(key, j, t.w, t.h, out.px);
+    } else {
+        out.why = "no mapping";
+    }
+    out.seq = p_->gpu_done_seq();
+    if (!out.why && (p_->gpu_lost_gen() != lost || table_.cur(key) != j))
+        out.why = "torn";
+    return !out.why;
 }
 
 bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const

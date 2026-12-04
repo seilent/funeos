@@ -431,7 +431,7 @@ struct Gpu {
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
     Prog fill, tex, expo, strip, cover, ground, box, scrim, mix, mix2, mix3, mix1, list, mixn[3];
-    bool strip_on = true, snap_on = true, mix_probe = false, own_tex = false, no_clear = false;
+    bool strip_on = true, snap_on = true, mix_probe = false, own_tex = false, no_clear = false, slot_read = false;
     int draw_time = 0, timed = 0;
     uint32_t fuse_ink = 0, fuse_art = 0;
     float fuse_r[4] = {};
@@ -455,6 +455,8 @@ struct Pend {
     std::vector<uint32_t> src;
     bool back = false;
     bool show = true;
+    bool slot = false;
+    fd::GlRect rect;
 };
 
 struct Win {
@@ -1257,6 +1259,9 @@ void up(Gpu& g)
     g.snap_on = !(getenv("FUNEOS_GL_SNAP") && !strcmp(getenv("FUNEOS_GL_SNAP"), "0"));
     if (!g.snap_on)
         say("FUNEOS_GL_SNAP=0 set, quads draw at their own edges with no texel correction");
+    g.slot_read = gp::kReadback && getenv("FUNEOS_GL_SLOTREAD") != nullptr;
+    if (g.slot_read)
+        say("FUNEOS_GL_SLOTREAD set, a kGlCmdSlotRead frame reads its group target back into a dump buffer");
     if (const char* lo = getenv("FUNEOS_GL_LINOFF")) {
         g.lin_off = (float)atoi(lo) / 4096.0f;
         say("FUNEOS_GL_LINOFF %d/4096 texel", atoi(lo));
@@ -1587,7 +1592,7 @@ void show(Gpu& g, const Pend& p)
 {
     Win& w = win();
     Buf& t = g.bufs[p.target];
-    if (p.back) {
+    if (p.back || p.slot) {
         Buf* d[2] = {};
         int n = 0;
         for (auto& e : g.bufs)
@@ -1596,9 +1601,10 @@ void show(Gpu& g, const Pend& p)
         if (n < 2)
             bad("readback with no dump buffers", gp::kFrame, 0);
         uint32_t* px = (uint32_t*)d[p.seq & 1]->img;
+        fd::GlRect r = p.slot ? p.rect : fd::GlRect{0, 0, (int32_t)t.w, (int32_t)t.h};
         g.gl.BindFramebuffer(GL_FRAMEBUFFER, t.fbo);
-        g.gl.ReadPixels(0, 0, (GLsizei)t.w, (GLsizei)t.h, GL_RGBA, GL_UNSIGNED_BYTE, px);
-        for (size_t i = 0, e = (size_t)t.w * t.h; i < e; i++) {
+        g.gl.ReadPixels(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        for (size_t i = 0, e = (size_t)(r.x1 - r.x0) * (size_t)(r.y1 - r.y0); i < e; i++) {
             uint32_t v = px[i];
             px[i] = (v & 0xFF00FF00u) | (v >> 16 & 0xFF) | (v & 0xFF) << 16;
         }
@@ -1678,6 +1684,8 @@ void queue(Gpu& g, uint32_t seq, const fd::GlFrameCmd& c)
     p.target = c.target;
     p.sync = sync;
     p.back = c.flags & fd::kGlCmdReadback;
+    p.slot = c.flags & fd::kGlCmdSlotRead;
+    p.rect = c.damage;
     auto it = g.bufs.find(c.target);
     p.show = it != g.bufs.end() && it->second.role == gp::Role::Target;
     for (uint32_t i = 0; i < c.count; i++)
@@ -1759,6 +1767,9 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     if constexpr (kUp)
         frame_tail(f, n, info_of);
     const fd::GlFrameCmd& c = f.cmd;
+    if ((c.flags & fd::kGlCmdSlotRead) &&
+        (!g.slot_read || (int64_t)(c.damage.x1 - c.damage.x0) * (c.damage.y1 - c.damage.y0) > (int64_t)kPx))
+        bad("slot read", f.type, (ssize_t)n);
     std::set<uint32_t> fresh;
     gp::rebinds(c, [&](uint32_t id) { fresh.insert(id); });
     for (uint32_t i = 0; g.mix_probe && i < c.count; i++) {

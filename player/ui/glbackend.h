@@ -495,6 +495,13 @@ public:
     bool pan_want(int s, Rect hole);
     bool pan_half(int s, Rect hole);
     void pan_bins(int s);
+    struct SlotRead {
+        std::vector<uint32_t> px;
+        int w = 0, h = 0, twin = -1;
+        uint32_t version = 0, from = 0, seq = 0;
+        const char* why = nullptr;
+    };
+    bool slot_read(int s, SlotRead& out);
     bool pan_wanted(int s) const { return pan_want_[s]; }
     int pan_rows(int s) const { return pan_rows_[s]; }
     uint32_t pan_version(int s) const { return pan_ver_[s]; }

@@ -526,6 +526,8 @@ bool GlClient::start(bool pend_written)
         s.env.push_back("FUNEOS_GL_ROOT=1");
     if (cfg_.debug)
         s.env.push_back("BGAL_DEBUG=1");
+    if (cfg_.slot_read)
+        s.env.push_back("FUNEOS_GL_SLOTREAD=1");
     if (!cfg_.version.empty())
         s.env.push_back("FUNEOS_GL_VERSION=" + cfg_.version);
     s.env.insert(s.env.end(), cfg_.env.begin(), cfg_.env.end());

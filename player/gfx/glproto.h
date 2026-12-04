@@ -140,8 +140,10 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
         return false;
     BufInfo t = info_of(c.target);
     if ((t.role != Role::Target && t.role != Role::Group) || !rect_in(c.damage, t.w, t.h, false) ||
-        (c.flags & ~(kGlCmdNoClear | (kReadback ? kGlCmdReadback : 0u))) ||
-        ((c.flags & kGlCmdReadback) && t.role != Role::Target))
+        (c.flags & ~(kGlCmdNoClear | (kReadback ? kGlCmdReadback | kGlCmdSlotRead : 0u))) ||
+        ((c.flags & kGlCmdReadback) && t.role != Role::Target) ||
+        ((c.flags & kGlCmdSlotRead) &&
+         (t.role != Role::Group || c.count || !(c.flags & kGlCmdNoClear) || (c.flags & kGlCmdReadback))))
         return false;
     for (uint32_t i = 0; i < c.count; i++) {
         const GlDraw& d = c.draws[i];

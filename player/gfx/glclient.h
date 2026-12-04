@@ -32,7 +32,7 @@ struct GlConfig {
     std::string nogpu;
     uid_t uid = board::kGlId;
     gid_t gid = board::kGlId;
-    bool drop = true, root_owned = true, debug = false, writer = false;
+    bool drop = true, root_owned = true, debug = false, writer = false, slot_read = false;
     uint64_t as_bytes = kGlAsBytes, nofile = board::kGlNofile;
     int sock_buf = (int)kGlSockNeed;
     int64_t init_ns = 2000000000, ack_ns = 500000000, late_ns = board::kGlLateNs, hung_ns = board::kGlHungNs;

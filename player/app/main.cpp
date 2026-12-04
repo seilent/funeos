@@ -11577,6 +11577,7 @@ int main(int argc, char** argv)
         gc.data_dir = paths().data;
         gc.run_dir = paths().run;
         gc.debug = access((dev + "/log").c_str(), F_OK) == 0;
+        gc.slot_read = board::kDisplay == board::Display::Fbdev && access((dev + "/slotdump").c_str(), F_OK) == 0;
         gc.version = FUNEOS_VERSION;
         gc.writer = true;
         gc.nogpu = dev + "/nogpu";
@@ -13128,6 +13129,8 @@ int main(int argc, char** argv)
                                              trail ? " blacked" : "", (long long)((now_ns() - t0) / 1000000));
                                 }
                             }
+                        if (log_info_on() && access((dev_dir + "/slotdump").c_str(), F_OK) == 0)
+                            app.slot_dump(dirs.run);
 #endif
                     } else if (si.ssi_signo == SIGHUP) {
 #if FD_NET

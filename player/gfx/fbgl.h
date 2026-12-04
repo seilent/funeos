@@ -161,6 +161,11 @@ public:
             rb_seq_[seq & 1] = seq;
         return rb_on_;
     }
+    void win_slot(uint32_t seq)
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        rb_seq_[seq & 1] = seq;
+    }
 
 private:
     void note(PresentOp op, Rect r = {})

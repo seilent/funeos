@@ -1717,6 +1717,7 @@ public:
         std::string name() const { return *part ? std::string(label) + "-" + part : std::string(label); }
     };
     Motion motion(MotionId id) const;
+    void slot_dump(const std::string& dir);
 #endif
     struct T5Probe {
         uint32_t gen = 0, shown = 0;

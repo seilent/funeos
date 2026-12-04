@@ -631,6 +631,31 @@ void GpuDevice::gpu_win_mark(GlFrameCmd* c, uint32_t seq)
 
 void GpuDevice::gpu_readback(bool on) { static_cast<Presenter&>(*this).win_readback(on); }
 
+const char* GpuDevice::gpu_slot_read(int slot, int buf, int w, int h, std::vector<uint32_t>& out)
+{
+    GlClient* g = glp_.load(std::memory_order_acquire);
+    if (!g || !g->config().slot_read)
+        return "the helper started without dev/slotdump";
+    if ((uint64_t)w * (uint64_t)h > (uint64_t)kPortraitW * kPortraitH)
+        return "past the dump buffer";
+    GlFrameCmd c;
+    c.flags = kGlCmdNoClear | kGlCmdSlotRead;
+    c.damage = GlRect{0, 0, w, h};
+    uint32_t seq = 0, lost = gpu_lost_gen();
+    if (gpu_flatten(c, slot, buf, seq) != GpuPost::Posted)
+        return "not posted";
+    static_cast<Presenter&>(*this).win_slot(seq);
+    for (int k = 0; k < 250 && (int32_t)(gpu_done_seq() - seq) < 0 && gpu_lost_gen() == lost; k++)
+        usleep(2000);
+    if (gpu_lost_gen() != lost || (int32_t)(gpu_done_seq() - seq) < 0)
+        return "not done";
+    out.resize((size_t)w * h);
+    size_t bytes = out.size() * sizeof(uint32_t);
+    if (pread(dump_[seq & 1].fd, out.data(), bytes, 0) != (ssize_t)bytes)
+        return "not read";
+    return nullptr;
+}
+
 void GpuDevice::gpu_part(const Rect* parts, const Rect* painted, int n)
 {
     static_cast<Presenter&>(*this).win_part(parts, painted, n);

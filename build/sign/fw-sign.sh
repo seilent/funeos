@@ -122,6 +122,7 @@ if [[ -f $ledger ]]; then
 fi
 pl=${ledger%/*}/signed-player.txt
 if [[ -f $pl ]]; then
+    ! awk -v t="$tag" '$1 == t {f = 1} END {exit !f}' "$pl" || die "$pl names $tag: it is a player package tag"
     pseq=$(awk -v b="$board" '$2 == b {s = $3} END {print s}' "$pl")
     [[ -z $pseq || $pseq =~ ^(0|[1-9][0-9]{0,9})$ ]] || die "bad $board line in $pl"
     [[ -z $pseq ]] || ((seq > pseq)) || die "seq $seq is not above the last signed $board player seq $pseq"

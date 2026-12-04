@@ -2306,7 +2306,7 @@ private:
     void minor_changed(bool on);
     void fw_notes(const FwImage& m);
     bool fw_open() const;
-    bool update_start();
+    void update_start(int64_t now);
     const FwImage* fw_keep_item() const;
     void open_band_sheet(int band, int out, EqField focus, int64_t now);
     void open_import_sheet(int64_t now);

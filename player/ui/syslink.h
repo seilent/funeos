@@ -56,6 +56,7 @@ public:
     virtual bool update_check(const std::string& path = "") = 0;
     virtual bool update_checking() const = 0;
     virtual bool update_busy() const { return update_checking(); }
+    virtual bool upt_running() const { return false; }
     virtual bool update_run() = 0;
     virtual bool fw_list() { return false; }
     virtual bool fw_check(const FwImage& m)
@@ -158,6 +159,7 @@ public:
     bool update_check(const std::string& path) override { return s_.update_check(path); }
     bool update_checking() const override { return s_.update_checking(); }
     bool update_busy() const override { return s_.update_busy(); }
+    bool upt_running() const override { return s_.upt_running(); }
     bool update_run() override { return s_.update_run(); }
     bool fw_list() override { return s_.fw_list(); }
     bool fw_check(const FwImage& m) override { return s_.fw_check(m); }

@@ -508,6 +508,7 @@ struct ShotSys : SysLink {
     bool charging() const override { return false; }
     bool battery_ok() const override { return true; }
     bool update_check(const std::string&) override { return checking = true; }
+    bool fw_list() override { return checking = true; }
     bool update_checking() const override { return checking; }
     bool update_run() override { return true; }
     bool formattable() const override { return !exp && !fmt; }

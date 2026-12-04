@@ -180,6 +180,7 @@ public:
     bool power_pending() const { return power_wait_; }
     bool update_check(const std::string& path = "");
     bool update_checking() const { return upt_.running() || fw_.running() || pl_.running(); }
+    bool upt_running() const { return upt_.running(); }
     bool update_busy() const { return upt_.busy() || fw_.busy(); }
     bool fw_list();
     bool fw_check(const FwImage& m);

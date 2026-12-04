@@ -15640,8 +15640,8 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
             upd_art_on_ = true;
             upd_mark_ = upd_art_->set_update_hold(true);
             upd_wait_ = true;
-        } else if (!update_start()) {
-            upd_hold_ = false;
+        } else {
+            update_start(now);
         }
         settings_.set_info(settings_info(), now);
         return;
@@ -15969,13 +15969,24 @@ void App::begin_rows(const RowItem& focus, int64_t now)
     begin_overlay(Over::Sheet, now);
 }
 
-bool App::update_start()
+void App::update_start(int64_t now)
 {
     constexpr bool a105 = board::kUpdateKind == board::UpdateKind::A105Ab;
     bool list = !fw_recovery_ && ((board::kUpdateKind == board::UpdateKind::V1Ota && board::kRescue) || a105);
     std::string path = a105 && fw_recovery_ ? fw_list_.recovery.path : "";
     fw_recovery_ = false;
-    return sys_ && (list ? sys_->fw_list() : sys_->update_check(path));
+    const char* guard = !sys_                   ? nullptr
+                        : sys_->card_changing() ? "card_changing"
+                        : sys_->card_run()      ? "card_run"
+                        : sys_->upt_running()   ? "upt running"
+                                                : "list running";
+    if (sys_ && (list ? sys_->fw_list() : sys_->update_check(path)))
+        return;
+    upd_hold_ = false;
+    if (!guard)
+        return;
+    fprintf(stderr, "funeos: update refused, %s\n", guard);
+    toast_.show(now, "update firmware", "the card was busy, try again");
 }
 
 const FwImage* App::fw_keep_item() const
@@ -24598,6 +24609,18 @@ void App::tick_at(int64_t now)
         settings_.set_info(settings_info(), now);
     power_tick(now);
     value_tick(now);
+    if (upd_wait_ && !po_ && upd_art_->update_hold_acked(upd_mark_)) {
+        upd_wait_ = false;
+        update_start(now);
+        settings_.set_info(settings_info(), now);
+    }
+    if (upd_hold_ && !upd_wait_ && !upd_confirmed_ && !(sys_ && sys_->update_busy()) && !update_pending_ &&
+        !update_open() && !fw_pending_ && !fw_asking_ && !fw_open() && !rescue_)
+        upd_hold_ = false;
+    if (upd_art_ && update_hold() != upd_art_on_) {
+        upd_art_on_ = update_hold();
+        upd_art_->set_update_hold(upd_art_on_);
+    }
     if ((update_pending_ || fw_pending_ || fw_asking_) && over_ == Over::Sheet && sheet_.row &&
         sheet_.row_key == SettingsPage::Key::About)
         close_row_sheet(true, now);
@@ -24612,6 +24635,24 @@ void App::tick_at(int64_t now)
         fw_ask(fw_pick_, fw_keep_, now);
     }
     pl_tick(now);
+    if (builtin_ask_ && !off_ && !po_ && over_ == Over::None && page_settled()) {
+        builtin_ask_ = false;
+        fw_dialog(DialogKind::BuiltIn, "built in player?", {"fune " + version_ + " is removed", "the card copy stays"},
+                  "use built in", "keep player", nullptr, now);
+    }
+    bool pushed = upt_ready_ && !kbd_.active() && !rescue_;
+    if ((update_pending_ || pushed) && !off_ && !po_ && over_ == Over::None && page_settled()) {
+        update_pending_ = upt_ready_ = false;
+        FwImage m = upt_image(upd_info_);
+        bool norec = fw_norec_;
+        fw_norec_ = false;
+        if (norec)
+            fw_dialog(DialogKind::Update, fw_title(m), fw_body(m, "", false), "update firmware", "keep firmware", nullptr,
+                      now);
+        else
+            open_dialog(DialogKind::Update, fw_title(m).c_str(), {"update firmware", "keep firmware"}, 1, now);
+        fw_notes(m);
+    }
     row_tick(now);
     input_depth_++;
     if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
@@ -40013,37 +40054,6 @@ void App::frame_at(int64_t now, Presenter& p)
         backup_pick_ = std::move(backup_ask_);
         backup_ask_.clear();
         open_dialog(DialogKind::ImportSettings, "import settings?", {"import settings", "keep settings"}, 1, now);
-    }
-    if (builtin_ask_ && over_ == Over::None && page_settled()) {
-        builtin_ask_ = false;
-        fw_dialog(DialogKind::BuiltIn, "built in player?", {"fune " + version_ + " is removed", "the card copy stays"},
-                  "use built in", "keep player", nullptr, now);
-    }
-    bool pushed = upt_ready_ && !off_ && !kbd_.active() && !rescue_;
-    if ((update_pending_ || pushed) && over_ == Over::None && page_settled()) {
-        update_pending_ = upt_ready_ = false;
-        FwImage m = upt_image(upd_info_);
-        bool norec = fw_norec_;
-        fw_norec_ = false;
-        if (norec)
-            fw_dialog(DialogKind::Update, fw_title(m), fw_body(m, "", false), "update firmware", "keep firmware", nullptr,
-                      now);
-        else
-            open_dialog(DialogKind::Update, fw_title(m).c_str(), {"update firmware", "keep firmware"}, 1, now);
-        fw_notes(m);
-    }
-    if (upd_wait_ && upd_art_->update_hold_acked(upd_mark_)) {
-        upd_wait_ = false;
-        if (!update_start())
-            upd_hold_ = false;
-        settings_.set_info(settings_info(), now);
-    }
-    if (upd_hold_ && !upd_wait_ && !upd_confirmed_ && !(sys_ && sys_->update_busy()) && !update_pending_ &&
-        !update_open() && !fw_pending_ && !fw_asking_ && !fw_open())
-        upd_hold_ = false;
-    if (upd_art_ && update_hold() != upd_art_on_) {
-        upd_art_on_ = update_hold();
-        upd_art_->set_update_hold(upd_art_on_);
     }
     if (pair_wait_ && over_ == Over::None && page_settled())
         open_pair_ask(now);

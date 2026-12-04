@@ -1184,9 +1184,19 @@ void GlBackend::pan_stale(int s)
 void GlBackend::flats_lost()
 {
     p_->gpu_flats_lost(flats_);
-    for (uint32_t id : flats_)
-        if (int key = buf_key(id); key == gl::QpL1 || key == gl::MenuL1)
+    for (uint32_t id : flats_) {
+        int key = buf_key(id), j = -1;
+        for (int k = 0; k < table_.bufs(key); k++)
+            j = table_.buf_id(key, k) == id ? k : j;
+        if (key == gl::QpL1 || key == gl::MenuL1)
             pan_stale(key - 1);
+        table_.drop(key, j);
+        if (j >= 0 && key < (int)groups_.size()) {
+            GroupRec& g = groups_[(size_t)key];
+            g.whole[j] = false;
+            g.cur = g.cur == j ? -1 : g.cur;
+        }
+    }
 }
 
 bool GlBackend::half_ready(int s)

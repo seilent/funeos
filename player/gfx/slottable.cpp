@@ -280,6 +280,18 @@ void SlotTable::flat(int slot, int j, uint32_t seq, uint32_t layer, uint32_t ver
     b.owed = b.wait = {};
 }
 
+void SlotTable::drop(int slot, int j)
+{
+    if (!bound(slot) || j < 0 || j >= slots_[slot - 1].n)
+        return;
+    Slot& sl = slots_[slot - 1];
+    Rec& b = sl.b[j];
+    b.whole = false;
+    b.layer = b.version = 0;
+    b.rows = 0;
+    sl.band = sl.band == j ? -1 : sl.band;
+}
+
 void SlotTable::ring(int slot, int j, int w, int h)
 {
     if (!bound(slot) || j < 0 || j >= slots_[slot - 1].n)

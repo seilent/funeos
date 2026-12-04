@@ -98,6 +98,7 @@ public:
     bool buf_sampled(int slot, int j, uint32_t done) const;
     void flat(int slot, int j, uint32_t seq);
     void flat(int slot, int j, uint32_t seq, uint32_t layer, uint32_t version);
+    void drop(int slot, int j);
     void ring(int slot, int j, int w, int h);
     bool whole(int slot, uint32_t layer) const;
     int rows(int slot, uint32_t layer, uint32_t version) const;

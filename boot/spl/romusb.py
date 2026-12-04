@@ -303,7 +303,7 @@ def write_log(port, md5, kind, verb):
 
 def need_root():
     if hasattr(os, 'geteuid') and os.geteuid() != 0:
-        raise RomError('needs root; on SePC run as: ssh localhost sudo -n python3 boot/spl/romusb.py ...')
+        raise RomError('needs root: sudo python3 boot/spl/romusb.py ...')
 
 
 def do_info(args):

@@ -4252,6 +4252,33 @@ void zm_forms(const std::vector<std::string>& raws, bool t16)
                 bc.blit(grounds[g].second, 0, 0);
                 src.refs[bl].gen = (uint32_t)g + 1;
                 const char* tag = grounds[g].first.c_str();
+                std::vector<uint16_t> p565((size_t)kPx), row((size_t)kPortraitW + 2);
+                for (size_t k = 0; k < p565.size(); k++)
+                    if constexpr (std::is_same_v<LiveF, R565>)
+                        p565[k] = bd.buf.pix[k];
+                    else
+                        p565[k] = pack565(bd.buf.pix[k]);
+                const int cuts[][4] = {{0, 0, w, 0},     {1, 1, w - 1, 0}, {0, 1, w - 1, 0},
+                                       {0, 0, w - 3, 0}, {0, 0, w, 1},     {1, 1, w - 2, 1}};
+                bool equal = true;
+                for (int e : {33, 100, 167, 233, 267}) {
+                    Blend565 k(pack565(tok::color_bg), e * 256 / d);
+                    const Blend565 r = k;
+                    for (int y = 0; y < kPortraitH; y++)
+                        for (const auto& c : cuts) {
+                            const uint16_t* s = p565.data() + (size_t)y * w + c[1];
+                            uint16_t* o = row.data() + c[0];
+                            if (c[3]) {
+                                std::copy(s, s + c[2], o);
+                                k.span(o, o, c[2]);
+                            } else {
+                                k.span(o, s, c[2]);
+                            }
+                            for (int x = 0; x < c[2]; x++)
+                                equal = equal && o[x] == r.one(s[x]);
+                        }
+                }
+                printf("zm t16 blur%s blend565 span equals the per pixel form %s\n", tag, equal ? "yes" : "NO");
                 for (int e : {33, 100, 167, 233, 267}) {
                     int a = 256 - e * 256 / d, ga = 256 - a, step = 0;
                     double s = (kOne + fx_mul(tok::motion_saverZoom - kOne, (fx)((int64_t)e * kOne / d))) / 65536.0;

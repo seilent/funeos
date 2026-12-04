@@ -52,14 +52,21 @@ struct Blend565 {
         }
         if ((uintptr_t)d & 2)
             d[i++] = k.one(s[0]);
-        for (; i + 1 < n; i += 2) {
-            uint32_t w = *(const PixPair*)(s + i);
+        auto word = [&](int j, uint32_t w) {
             if (w != k.lw) {
                 k.lw = w;
                 k.lr = k.pair(w);
             }
-            *(PixPair*)(d + i) = k.lr;
+            *(PixPair*)(d + j) = k.lr;
+        };
+        for (; i + 3 < n; i += 4) {
+            __builtin_prefetch(s + i + 16);
+            uint32_t w0 = *(const PixPair*)(s + i), w1 = *(const PixPair*)(s + i + 2);
+            word(i, w0);
+            word(i + 2, w1);
         }
+        for (; i + 1 < n; i += 2)
+            word(i, *(const PixPair*)(s + i));
         if (i < n)
             d[i] = k.one(s[i]);
         lw = k.lw;

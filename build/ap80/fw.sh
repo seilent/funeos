@@ -130,6 +130,7 @@ case ${1:-} in
         run verify /work/stock "$2" "/work/out/funeos-$2.upt"
         ;;
     all)
+        python3 "$repo/build/ap80/fbioctl.py" "$repo/kernel/patches/ap80-fb.patch" "$repo/player/board/ap80.h" || exit 1
         stage $(variants | grep -vx stock)
         player_files
         for v in $(variants); do

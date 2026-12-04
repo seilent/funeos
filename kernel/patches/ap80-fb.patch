@@ -1,0 +1,787 @@
+Subject: fbdev: ingenic: ap80 smart LCD with the stock panel init, TE paced pages and screen sleep
+
+diff --git a/drivers/video/fbdev/ingenic/Kconfig b/drivers/video/fbdev/ingenic/Kconfig
+index a83987e..d92dd66 100644
+--- a/drivers/video/fbdev/ingenic/Kconfig
++++ b/drivers/video/fbdev/ingenic/Kconfig
+@@ -54,6 +54,10 @@ config SLCDC_USE_TE
+ 	depends on FB_INGENIC
+ 	default n
+ 
++config FB_INGENIC_AP80
++	bool "Hidizs AP80 smart LCD on the X1000 LCD controller"
++	depends on FB_INGENIC && SOC_X1000 && !FB_INGENIC_X1000
++
+ 
+ 
+ if FB_INGENIC
+diff --git a/drivers/video/fbdev/ingenic/Makefile b/drivers/video/fbdev/ingenic/Makefile
+index 567c3a6..57f8838 100644
+--- a/drivers/video/fbdev/ingenic/Makefile
++++ b/drivers/video/fbdev/ingenic/Makefile
+@@ -1,4 +1,5 @@
+ obj-$(CONFIG_FB_INGENIC_X1000)	+= fb_v10/
++obj-$(CONFIG_FB_INGENIC_AP80)	+= ap80fb.o
+ obj-$(CONFIG_FB_INGENIC_X2000)	+= fb_v11/
+ obj-$(CONFIG_FB_INGENIC_V12) += fb_v12/
+ obj-$(CONFIG_VFB_JZ) +=jz_vfb/
+diff --git a/drivers/video/fbdev/ingenic/ap80fb.c b/drivers/video/fbdev/ingenic/ap80fb.c
+new file mode 100644
+index 0000000..816e497
+--- /dev/null
++++ b/drivers/video/fbdev/ingenic/ap80fb.c
+@@ -0,0 +1,754 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2012 Ingenic Semiconductor Co., Ltd.
++ * Changed for funeOS by seilent, 2026
++ */
++
++#include <linux/clk.h>
++#include <linux/completion.h>
++#include <linux/delay.h>
++#include <linux/dma-mapping.h>
++#include <linux/fb.h>
++#include <linux/gpio.h>
++#include <linux/interrupt.h>
++#include <linux/io.h>
++#include <linux/irq.h>
++#include <linux/mm.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of_gpio.h>
++#include <linux/pinctrl/consumer.h>
++#include <linux/platform_device.h>
++#include <linux/spinlock.h>
++#include <linux/uaccess.h>
++#include <linux/wait.h>
++
++#include "fb_v10/ingenicfb.h"
++#include "fb_v10/lcd_regs.h"
++
++#define AP80FB_PAGES		2
++#define AP80FB_SLEEP		_IOR('F', 0x20, int)
++#define AP80FB_WAIT_DONE	_IOR('F', 0x30, int)
++#define AP80FB_INIT_DIV		256
++#define AP80FB_GRAM_CMD		0x2c2c2c2c
++#define AP80FB_WAIT_MS		300
++#define AP80FB_STOP_POLLS	500
++#define AP80FB_BUSY_POLLS	10000
++#define AP80FB_SLCDC_CTRL	(SLCDC_CTRL_NOT_USE_TE | SLCDC_CTRL_NEW_MODE | \
++				 SLCDC_CTRL_FAST_MODE | SLCDC_CTRL_DMA_MODE)
++
++static int funeos = 1;
++module_param(funeos, int, 0444);
++
++static const struct fb_videomode ap80fb_mode = {
++	.name = "ssd2805",
++	.xres = 360,
++	.yres = 480,
++	.pixclock = KHZ2PICOS(42000),
++	.sync = FB_SYNC_HOR_HIGH_ACT | FB_SYNC_VERT_HIGH_ACT,
++	.vmode = FB_VMODE_NONINTERLACED,
++};
++
++static const struct smart_lcd_data_table ap80fb_table[] = {
++	{SMART_CONFIG_CMD, 0xb900}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xba00}, {SMART_CONFIG_DATA, 0x2701},
++	{SMART_CONFIG_CMD, 0xb900}, {SMART_CONFIG_DATA, 0x0100},
++	{SMART_CONFIG_UDELAY, 10000},
++	{SMART_CONFIG_CMD, 0xd600}, {SMART_CONFIG_DATA, 0x0501},
++	{SMART_CONFIG_CMD, 0xb800}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbb00}, {SMART_CONFIG_DATA, 0x8400},
++	{SMART_CONFIG_CMD, 0xb700}, {SMART_CONFIG_DATA, 0x1002},
++	{SMART_CONFIG_CMD, 0xbe00}, {SMART_CONFIG_DATA, 0xe001},
++	{SMART_CONFIG_CMD, 0x0100}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_UDELAY, 1000},
++	{SMART_CONFIG_CMD, 0x3800}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_UDELAY, 1000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0200},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xb000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0400},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xb390}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0200},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xb800},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0200},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xb000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0400},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xb390}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0200},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xb000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0400},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xb380}, {SMART_CONFIG_DATA, 0x2000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0300},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xbc00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0200},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xbd00},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0600},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xc000}, {SMART_CONFIG_DATA, 0x00b3},
++		{SMART_CONFIG_DATA, 0x0500},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0600},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xc185}, {SMART_CONFIG_DATA, 0x0000},
++		{SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0300},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xc4bb}, {SMART_CONFIG_DATA, 0xd100},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0c00},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xc5af}, {SMART_CONFIG_DATA, 0x0009},
++		{SMART_CONFIG_DATA, 0xa60d}, {SMART_CONFIG_DATA, 0xa211}, {SMART_CONFIG_DATA, 0x1504},
++		{SMART_CONFIG_DATA, 0x1518}, {SMART_CONFIG_DATA, 0x0000}, {SMART_CONFIG_DATA, 0x0000},
++		{SMART_CONFIG_DATA, 0x0c01},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0300},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xc600}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0700},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xccff}, {SMART_CONFIG_DATA, 0xff1f},
++		{SMART_CONFIG_DATA, 0x0100}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0500},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xcd10}, {SMART_CONFIG_DATA, 0x2000},
++		{SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x1700},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xc800}, {SMART_CONFIG_DATA, 0x0403},
++		{SMART_CONFIG_DATA, 0x0b69}, {SMART_CONFIG_DATA, 0x0305}, {SMART_CONFIG_DATA, 0x0b05},
++		{SMART_CONFIG_DATA, 0x004a}, {SMART_CONFIG_DATA, 0x0005}, {SMART_CONFIG_DATA, 0x0905},
++		{SMART_CONFIG_DATA, 0x5309}, {SMART_CONFIG_DATA, 0x0b03}, {SMART_CONFIG_DATA, 0x0400},
++		{SMART_CONFIG_DATA, 0xf000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x1700},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xc908}, {SMART_CONFIG_DATA, 0x0402},
++		{SMART_CONFIG_DATA, 0x0947}, {SMART_CONFIG_DATA, 0x0206}, {SMART_CONFIG_DATA, 0x0807},
++		{SMART_CONFIG_DATA, 0x004a}, {SMART_CONFIG_DATA, 0x0106}, {SMART_CONFIG_DATA, 0x0805},
++		{SMART_CONFIG_DATA, 0x3106}, {SMART_CONFIG_DATA, 0x0903}, {SMART_CONFIG_DATA, 0x0309},
++		{SMART_CONFIG_DATA, 0xf000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x1700},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xca0f}, {SMART_CONFIG_DATA, 0x0303},
++		{SMART_CONFIG_DATA, 0x0b25}, {SMART_CONFIG_DATA, 0x0205}, {SMART_CONFIG_DATA, 0x0906},
++		{SMART_CONFIG_DATA, 0x004a}, {SMART_CONFIG_DATA, 0x0106}, {SMART_CONFIG_DATA, 0x0805},
++		{SMART_CONFIG_DATA, 0x2405}, {SMART_CONFIG_DATA, 0x0a03}, {SMART_CONFIG_DATA, 0x030d},
++		{SMART_CONFIG_DATA, 0xf000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0700},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xd002}, {SMART_CONFIG_DATA, 0x2200},
++		{SMART_CONFIG_DATA, 0xa588}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0400},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xd10a}, {SMART_CONFIG_DATA, 0x9310},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0300},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xd231}, {SMART_CONFIG_DATA, 0x0300},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0700},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xd507}, {SMART_CONFIG_DATA, 0x0042},
++		{SMART_CONFIG_DATA, 0x382c}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0300},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xd972}, {SMART_CONFIG_DATA, 0xff00},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0500},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xfe00}, {SMART_CONFIG_DATA, 0x0040},
++		{SMART_CONFIG_DATA, 0x2000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0f00},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xb800}, {SMART_CONFIG_DATA, 0x181e},
++		{SMART_CONFIG_DATA, 0x0404}, {SMART_CONFIG_DATA, 0x1800}, {SMART_CONFIG_DATA, 0x1818},
++		{SMART_CONFIG_DATA, 0x9f1f}, {SMART_CONFIG_DATA, 0x0f44}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0500},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xb901}, {SMART_CONFIG_DATA, 0xff00},
++		{SMART_CONFIG_DATA, 0xd800},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0200},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xba00},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x1700},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbf00}, {SMART_CONFIG_DATA, 0xbc00}, {SMART_CONFIG_DATA, 0x000c},
++		{SMART_CONFIG_DATA, 0x12ac}, {SMART_CONFIG_DATA, 0x126c}, {SMART_CONFIG_DATA, 0x120c},
++		{SMART_CONFIG_DATA, 0x1203}, {SMART_CONFIG_DATA, 0xffff}, {SMART_CONFIG_DATA, 0x03ff},
++		{SMART_CONFIG_DATA, 0xff10}, {SMART_CONFIG_DATA, 0x7f9f}, {SMART_CONFIG_DATA, 0xbfdf},
++		{SMART_CONFIG_DATA, 0xff00},
++	{SMART_CONFIG_CMD, 0xb700}, {SMART_CONFIG_DATA, 0x5002},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0300},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0x4400}, {SMART_CONFIG_DATA, 0x0000}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_UDELAY, 10000},
++	{SMART_CONFIG_CMD, 0xb700}, {SMART_CONFIG_DATA, 0x5003},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0100},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0x3a00}, {SMART_CONFIG_DATA, 0x5500},
++	{SMART_CONFIG_CMD, 0x3500}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0x3600}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0400},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0x2a00}, {SMART_CONFIG_DATA, 0x0000}, {SMART_CONFIG_DATA, 0x01df},
++	{SMART_CONFIG_CMD, 0x2b00}, {SMART_CONFIG_DATA, 0x0000}, {SMART_CONFIG_DATA, 0x0167},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0x1100}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_UDELAY, 1000},
++	{SMART_CONFIG_CMD, 0x1300}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0200},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_CMD, 0x5300}, {SMART_CONFIG_DATA, 0x2c00},
++	{SMART_CONFIG_CMD, 0x2900}, {SMART_CONFIG_DATA, 0x0000},
++	{SMART_CONFIG_UDELAY, 75000},
++	{SMART_CONFIG_CMD, 0xbc00}, {SMART_CONFIG_DATA, 0x0046},
++	{SMART_CONFIG_CMD, 0xbd00}, {SMART_CONFIG_DATA, 0x0500},
++	{SMART_CONFIG_CMD, 0x2c00},
++	{SMART_CONFIG_CMD, 0xb700}, {SMART_CONFIG_DATA, 0x4102},
++};
++
++struct ap80fb {
++	struct device *dev;
++	void __iomem *base;
++	struct clk *clk;
++	struct clk *pclk;
++	struct pinctrl *pins;
++	struct pinctrl_state *pins_on;
++	struct pinctrl_state *pins_off;
++	int power_gpio;
++	int rst_gpio;
++	int rd_gpio;
++	int irq;
++	int te_irq;
++	char irq_name[16];
++	struct ingenicfb_framedesc *desc;
++	dma_addr_t desc_phys;
++	u32 *cmd;
++	dma_addr_t cmd_phys;
++	void *mem;
++	dma_addr_t mem_phys;
++	size_t mem_size;
++	size_t frame;
++	struct mutex lock;
++	spinlock_t irq_lock;
++	wait_queue_head_t wait;
++	bool on;
++	bool asleep;
++	bool powered;
++	bool te_on;
++	bool busy;
++	int next;
++	u32 queued;
++	u32 started;
++	u32 done;
++	int ofu;
++};
++
++static u32 ap80fb_rd(struct ap80fb *p, int reg)
++{
++	return readl(p->base + reg);
++}
++
++static void ap80fb_wr(struct ap80fb *p, int reg, u32 val)
++{
++	writel(val, p->base + reg);
++}
++
++static void ap80fb_slcd_idle(struct ap80fb *p)
++{
++	int count = AP80FB_BUSY_POLLS;
++
++	while ((ap80fb_rd(p, SLCDC_STATE) & SLCDC_STATE_BUSY) && count--)
++		udelay(10);
++	if (count < 0)
++		dev_err(p->dev, "SLCDC wait busy state wrong\n");
++}
++
++static void ap80fb_send(struct ap80fb *p, u32 word)
++{
++	ap80fb_slcd_idle(p);
++	ap80fb_wr(p, SLCDC_DATA, word);
++}
++
++static void ap80fb_table_send(struct ap80fb *p)
++{
++	const struct smart_lcd_data_table *t;
++
++	for (t = ap80fb_table; t < ap80fb_table + ARRAY_SIZE(ap80fb_table); t++) {
++		switch (t->type) {
++		case SMART_CONFIG_DATA:
++			ap80fb_send(p, SLCDC_DATA_RS_DATA | t->value);
++			break;
++		case SMART_CONFIG_CMD:
++			ap80fb_send(p, SLCDC_DATA_RS_COMMAND | t->value);
++			break;
++		case SMART_CONFIG_UDELAY:
++			usleep_range(t->value, t->value);
++			break;
++		}
++	}
++	ap80fb_slcd_idle(p);
++}
++
++static void ap80fb_lcdc_on(struct ap80fb *p)
++{
++	ap80fb_slcd_idle(p);
++	ap80fb_wr(p, LCDC_STATE, 0);
++	ap80fb_wr(p, LCDC_CTRL, ap80fb_rd(p, LCDC_CTRL) | LCDC_CTRL_ENA);
++}
++
++static void ap80fb_lcdc_off(struct ap80fb *p)
++{
++	ap80fb_wr(p, LCDC_CTRL, ap80fb_rd(p, LCDC_CTRL) & ~LCDC_CTRL_ENA);
++}
++
++static int ap80fb_rate(struct ap80fb *p, unsigned long rate)
++{
++	int ret, on;
++
++	clk_disable_unprepare(p->pclk);
++	ret = clk_set_rate(p->pclk, rate);
++	if (ret)
++		dev_err(p->dev, "cgu_lcd %lu Hz: %d\n", rate, ret);
++	on = clk_prepare_enable(p->pclk);
++	if (on)
++		dev_err(p->dev, "cgu_lcd on: %d\n", on);
++	dev_info(p->dev, "cgu_lcd %lu Hz asked, %lu Hz\n", rate, clk_get_rate(p->pclk));
++	return ret ? ret : on;
++}
++
++static void ap80fb_desc(struct ap80fb *p)
++{
++	struct ingenicfb_framedesc *frame = &p->desc[0], *cmd = &p->desc[1];
++	dma_addr_t cmd_desc = p->desc_phys + sizeof(*frame);
++
++	frame->next = cmd_desc;
++	frame->databuf = p->mem_phys;
++	frame->id = 0xda0da0;
++	frame->cmd = LCDC_CMD_EOFINT | LCDC_CMD_FRM_EN | (p->frame >> 2);
++	frame->offsize = 0;
++	frame->page_width = 0;
++	frame->cpos = LCDC_CPOS_BPP_18_24 | LCDC_CPOS_PREMULTI | LCDC_CPOS_COEF_SLE_1;
++	frame->desc_size = LCDC_DESSIZE_ALPHA_MASK |
++		(((ap80fb_mode.yres - 1) << LCDC_DESSIZE_HEIGHT_BIT) & LCDC_DESSIZE_HEIGHT_MASK) |
++		(((ap80fb_mode.xres - 1) << LCDC_DESSIZE_WIDTH_BIT) & LCDC_DESSIZE_WIDTH_MASK);
++
++	cmd->next = p->desc_phys;
++	cmd->databuf = p->cmd_phys;
++	cmd->id = 0xda0da2;
++	cmd->cmd = LCDC_CMD_CMD | LCDC_CMD_FRM_EN | 1;
++	cmd->offsize = 0;
++	cmd->page_width = 0;
++	cmd->cpos = 1;
++	cmd->desc_size = 0;
++
++	ap80fb_wr(p, LCDC_DA0, cmd_desc);
++}
++
++static int ap80fb_init(struct ap80fb *p)
++{
++	int ret, run;
++
++	ap80fb_wr(p, LCDC_VAT, (ap80fb_mode.xres << 16) | ap80fb_mode.yres);
++	ap80fb_wr(p, LCDC_DAH, ap80fb_mode.xres);
++	ap80fb_wr(p, LCDC_DAV, ap80fb_mode.yres);
++	ap80fb_wr(p, LCDC_HSYNC, 0);
++	ap80fb_wr(p, LCDC_VSYNC, 0);
++	ap80fb_wr(p, SLCDC_CFG, SLCDC_CFG_DWIDTH_24BIT | SLCDC_CFG_CWIDTH_16BIT);
++	ap80fb_wr(p, SLCDC_CTRL, AP80FB_SLCDC_CTRL);
++	ap80fb_wr(p, SLCDC_CFG_NEW, SLCDC_NEW_CFG_DWIDTH_16BIT | SLCDC_NEW_CFG_DTIME_ONCE);
++	ap80fb_wr(p, SLCDC_WTIME, 0);
++	ap80fb_wr(p, SLCDC_TAS, 0);
++	ap80fb_wr(p, LCDC_CFG, LCDC_CFG_NEWDES | LCDC_CFG_RECOVER | LCD_TYPE_SLCD |
++		  LCDC_CFG_PSM | LCDC_CFG_CLSM | LCDC_CFG_SPLM | LCDC_CFG_REVM);
++	ap80fb_wr(p, LCDC_CTRL, ap80fb_rd(p, LCDC_CTRL) | LCDC_CTRL_BST_64 | LCDC_CTRL_EOFM | LCDC_CTRL_OFUM);
++	ap80fb_wr(p, LCDC_PCFG, 0xC0000000 | (511 << 18) | (400 << 9) | 256);
++	ap80fb_wr(p, LCDC_RGBC, LCDC_RGBC_RGBFMT | LCDC_RGBC_ODD_RGB | LCDC_RGBC_EVEN_RGB);
++	ap80fb_desc(p);
++
++	ret = ap80fb_rate(p, DIV_ROUND_UP(clk_get_rate(clk_get_parent(p->pclk)), AP80FB_INIT_DIV));
++	ap80fb_lcdc_on(p);
++	ap80fb_table_send(p);
++	ap80fb_lcdc_off(p);
++	ap80fb_wr(p, SLCDC_CFG_NEW, ap80fb_rd(p, SLCDC_CFG_NEW) | SLCDC_NEW_CFG_FMT_CONV_EN);
++	ap80fb_wr(p, SLCDC_CTRL, AP80FB_SLCDC_CTRL | SLCDC_CTRL_DMA_EN);
++	run = ap80fb_rate(p, PICOS2KHZ(ap80fb_mode.pixclock) * 1000);
++	return ret ? ret : run;
++}
++
++static int ap80fb_pins(struct ap80fb *p, struct pinctrl_state *state)
++{
++	int ret = pinctrl_select_state(p->pins, state);
++
++	if (ret)
++		dev_err(p->dev, "slcd pins: %d\n", ret);
++	return ret;
++}
++
++static void ap80fb_te(struct ap80fb *p, bool on)
++{
++	if (p->te_on == on)
++		return;
++	if (on)
++		enable_irq(p->te_irq);
++	else
++		disable_irq(p->te_irq);
++	p->te_on = on;
++}
++
++static int ap80fb_wake(struct ap80fb *p)
++{
++	int ret, step;
++
++	ret = clk_prepare_enable(p->clk);
++	if (ret)
++		dev_err(p->dev, "gate_lcd on: %d\n", ret);
++	step = clk_prepare_enable(p->pclk);
++	if (step)
++		dev_err(p->dev, "cgu_lcd on: %d\n", step);
++	ret = ret ? ret : step;
++	if (!p->powered) {
++		step = ap80fb_pins(p, p->pins_on);
++		ret = ret ? ret : step;
++		gpio_set_value(p->power_gpio, 1);
++		msleep(10);
++		gpio_set_value(p->rd_gpio, 1);
++		gpio_set_value(p->rst_gpio, 1);
++		msleep(10);
++		p->powered = true;
++	}
++	step = ap80fb_init(p);
++	ret = ret ? ret : step;
++	ap80fb_lcdc_on(p);
++	spin_lock_irq(&p->irq_lock);
++	p->on = true;
++	spin_unlock_irq(&p->irq_lock);
++	ap80fb_te(p, true);
++	return ret;
++}
++
++static int ap80fb_sleep(struct ap80fb *p)
++{
++	int i, ret;
++
++	ap80fb_te(p, false);
++	for (i = 0; i < AP80FB_STOP_POLLS && (ap80fb_rd(p, SLCDC_CTRL) & SLCDC_CTRL_DMA_START); i++)
++		usleep_range(1000, 1000);
++	ap80fb_lcdc_off(p);
++	spin_lock_irq(&p->irq_lock);
++	p->on = false;
++	p->busy = false;
++	p->next = -1;
++	spin_unlock_irq(&p->irq_lock);
++	wake_up_all(&p->wait);
++	clk_disable_unprepare(p->pclk);
++	clk_disable_unprepare(p->clk);
++	gpio_set_value(p->power_gpio, 0);
++	gpio_set_value(p->rst_gpio, 0);
++	gpio_set_value(p->rd_gpio, 0);
++	ret = ap80fb_pins(p, p->pins_off);
++	p->powered = false;
++	return ret;
++}
++
++static irqreturn_t ap80fb_te_irq(int irq, void *data)
++{
++	struct ap80fb *p = data;
++
++	spin_lock(&p->irq_lock);
++	if (p->on && p->next >= 0 && !p->busy && !(ap80fb_rd(p, SLCDC_STATE) & SLCDC_STATE_BUSY)) {
++		p->desc[0].databuf = p->mem_phys + p->next * p->frame;
++		wmb();
++		p->started = p->queued;
++		p->next = -1;
++		p->busy = true;
++		ap80fb_wr(p, SLCDC_CTRL, ap80fb_rd(p, SLCDC_CTRL) | SLCDC_CTRL_DMA_START | SLCDC_CTRL_DMA_MODE);
++	}
++	spin_unlock(&p->irq_lock);
++	return IRQ_HANDLED;
++}
++
++static irqreturn_t ap80fb_irq(int irq, void *data)
++{
++	struct ap80fb *p = data;
++	u32 state = ap80fb_rd(p, LCDC_STATE);
++	irqreturn_t ret = IRQ_NONE;
++
++	if (state & LCDC_STATE_EOF) {
++		ap80fb_wr(p, LCDC_STATE, state & ~LCDC_STATE_EOF);
++		spin_lock(&p->irq_lock);
++		p->busy = false;
++		p->done = p->started;
++		spin_unlock(&p->irq_lock);
++		wake_up_all(&p->wait);
++		ret = IRQ_HANDLED;
++	}
++	if (state & LCDC_STATE_OFU) {
++		ap80fb_wr(p, LCDC_STATE, state & ~LCDC_STATE_OFU);
++		if (p->ofu++ > 100) {
++			p->ofu = 0;
++			ap80fb_wr(p, LCDC_CTRL, ap80fb_rd(p, LCDC_CTRL) & ~LCDC_CTRL_OFUM);
++			dev_err(p->dev, "disable OFU irq\n");
++		}
++		ret = IRQ_HANDLED;
++	}
++	return ret;
++}
++
++static void ap80fb_var(struct fb_var_screeninfo *var)
++{
++	fb_videomode_to_var(var, &ap80fb_mode);
++	var->yres_virtual = ap80fb_mode.yres * AP80FB_PAGES;
++	var->width = 31;
++	var->height = 31;
++	var->bits_per_pixel = 32;
++	var->red = (struct fb_bitfield){ 16, 8, 0 };
++	var->green = (struct fb_bitfield){ 8, 8, 0 };
++	var->blue = (struct fb_bitfield){ 0, 8, 0 };
++	var->transp = (struct fb_bitfield){ 24, 8, 0 };
++}
++
++static int ap80fb_check_var(struct fb_var_screeninfo *var, struct fb_info *info)
++{
++	if (var->xres != ap80fb_mode.xres || var->yres != ap80fb_mode.yres)
++		return -EINVAL;
++	ap80fb_var(var);
++	return 0;
++}
++
++static int ap80fb_open(struct fb_info *info, int user)
++{
++	struct ap80fb *p = info->par;
++	int ret = 0;
++
++	mutex_lock(&p->lock);
++	if (p->asleep) {
++		ret = ap80fb_wake(p);
++		p->asleep = false;
++	}
++	mutex_unlock(&p->lock);
++	return ret;
++}
++
++static int ap80fb_pan_display(struct fb_var_screeninfo *var, struct fb_info *info)
++{
++	struct ap80fb *p = info->par;
++	u32 ticket;
++	int ret = 0;
++
++	mutex_lock(&p->lock);
++	if (!p->on) {
++		ret = -EBUSY;
++		goto out;
++	}
++	spin_lock_irq(&p->irq_lock);
++	p->next = var->yoffset / ap80fb_mode.yres;
++	ticket = ++p->queued;
++	spin_unlock_irq(&p->irq_lock);
++	if (!wait_event_timeout(p->wait, (s32)(READ_ONCE(p->done) - ticket) >= 0,
++				msecs_to_jiffies(AP80FB_WAIT_MS))) {
++		spin_lock_irq(&p->irq_lock);
++		p->next = -1;
++		p->busy = false;
++		p->done = p->started;
++		spin_unlock_irq(&p->irq_lock);
++		wake_up_all(&p->wait);
++		dev_err_ratelimited(p->dev,
++				    "pan to page %u: no transfer end in %d ms, lcdc %08x slcd %08x ctrl %08x\n",
++				    var->yoffset / ap80fb_mode.yres, AP80FB_WAIT_MS, ap80fb_rd(p, LCDC_STATE),
++				    ap80fb_rd(p, SLCDC_STATE), ap80fb_rd(p, SLCDC_CTRL));
++		ret = -ETIMEDOUT;
++	}
++out:
++	mutex_unlock(&p->lock);
++	return ret;
++}
++
++static int ap80fb_ioctl(struct fb_info *info, unsigned int cmd, unsigned long arg)
++{
++	struct ap80fb *p = info->par;
++	int v, ret = 0;
++
++	switch (cmd) {
++	case AP80FB_SLEEP:
++		if (copy_from_user(&v, (void __user *)arg, sizeof(v)))
++			return -EFAULT;
++		mutex_lock(&p->lock);
++		if (v && !p->asleep) {
++			ret = ap80fb_sleep(p);
++			p->asleep = true;
++		} else if (!v && p->asleep) {
++			ret = ap80fb_wake(p);
++			p->asleep = false;
++		}
++		mutex_unlock(&p->lock);
++		return ret;
++	case AP80FB_WAIT_DONE:
++		if (READ_ONCE(p->on) && !wait_event_timeout(p->wait, !READ_ONCE(p->busy),
++							   msecs_to_jiffies(AP80FB_WAIT_MS)))
++			return -ETIMEDOUT;
++		return 0;
++	}
++	return -ENOTTY;
++}
++
++static int ap80fb_mmap(struct fb_info *info, struct vm_area_struct *vma)
++{
++	unsigned long size = vma->vm_end - vma->vm_start;
++	unsigned long len = info->fix.smem_len;
++
++	if (vma->vm_pgoff > len >> PAGE_SHIFT || size > len - (vma->vm_pgoff << PAGE_SHIFT))
++		return -EINVAL;
++	vma->vm_flags |= VM_IO;
++	pgprot_val(vma->vm_page_prot) &= ~_CACHE_MASK;
++	pgprot_val(vma->vm_page_prot) |= _CACHE_CACHABLE_WA;
++	if (io_remap_pfn_range(vma, vma->vm_start, (info->fix.smem_start >> PAGE_SHIFT) + vma->vm_pgoff, size,
++			       vma->vm_page_prot))
++		return -EAGAIN;
++	return 0;
++}
++
++static struct fb_ops ap80fb_ops = {
++	.owner = THIS_MODULE,
++	.fb_open = ap80fb_open,
++	.fb_check_var = ap80fb_check_var,
++	.fb_pan_display = ap80fb_pan_display,
++	.fb_ioctl = ap80fb_ioctl,
++	.fb_mmap = ap80fb_mmap,
++};
++
++static int ap80fb_gpio(struct ap80fb *p, const char *prop, unsigned long flags, const char *label, int *gpio)
++{
++	*gpio = of_get_named_gpio(p->dev->of_node, prop, 0);
++	if (*gpio < 0)
++		return *gpio;
++	return devm_gpio_request_one(p->dev, *gpio, flags, label);
++}
++
++static int ap80fb_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct resource *res;
++	struct fb_info *fb;
++	struct ap80fb *p;
++	int te, ret;
++
++	p = devm_kzalloc(dev, sizeof(*p), GFP_KERNEL);
++	fb = framebuffer_alloc(0, dev);
++	if (!p || !fb) {
++		ret = -ENOMEM;
++		goto err;
++	}
++	fb->par = p;
++	p->dev = dev;
++	p->asleep = true;
++	p->powered = true;
++	p->next = -1;
++	p->frame = ap80fb_mode.xres * 4 * ap80fb_mode.yres;
++	p->mem_size = PAGE_ALIGN(p->frame * AP80FB_PAGES);
++	mutex_init(&p->lock);
++	spin_lock_init(&p->irq_lock);
++	init_waitqueue_head(&p->wait);
++
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	p->base = devm_ioremap_resource(dev, res);
++	if (IS_ERR(p->base)) {
++		ret = PTR_ERR(p->base);
++		goto err;
++	}
++	p->clk = devm_clk_get(dev, "gate_lcd");
++	p->pclk = devm_clk_get(dev, "cgu_lcd");
++	if (IS_ERR(p->clk) || IS_ERR(p->pclk)) {
++		ret = IS_ERR(p->clk) ? PTR_ERR(p->clk) : PTR_ERR(p->pclk);
++		goto err;
++	}
++	p->pins = devm_pinctrl_get(dev);
++	if (IS_ERR(p->pins)) {
++		ret = PTR_ERR(p->pins);
++		goto err;
++	}
++	p->pins_on = pinctrl_lookup_state(p->pins, PINCTRL_STATE_DEFAULT);
++	p->pins_off = pinctrl_lookup_state(p->pins, PINCTRL_STATE_SLEEP);
++	if (IS_ERR(p->pins_on) || IS_ERR(p->pins_off)) {
++		ret = -EINVAL;
++		goto err;
++	}
++
++	ret = ap80fb_gpio(p, "ingenic,power-gpio", GPIOF_OUT_INIT_HIGH, "lcd power", &p->power_gpio);
++	if (!ret)
++		ret = ap80fb_gpio(p, "ingenic,rst-gpio", GPIOF_OUT_INIT_HIGH, "lcd rst", &p->rst_gpio);
++	if (!ret)
++		ret = ap80fb_gpio(p, "ingenic,rd-gpio", GPIOF_OUT_INIT_HIGH, "lcd rd", &p->rd_gpio);
++	if (!ret)
++		ret = ap80fb_gpio(p, "ingenic,te-gpio", GPIOF_IN, "lcd vsync", &te);
++	if (ret)
++		goto err;
++
++	p->mem = dmam_alloc_coherent(dev, p->mem_size, &p->mem_phys, GFP_KERNEL);
++	p->desc = dmam_alloc_coherent(dev, 2 * sizeof(*p->desc), &p->desc_phys, GFP_KERNEL);
++	p->cmd = dmam_alloc_coherent(dev, PAGE_SIZE, &p->cmd_phys, GFP_KERNEL);
++	if (!p->mem || !p->desc || !p->cmd) {
++		ret = -ENOMEM;
++		goto err;
++	}
++	*p->cmd = AP80FB_GRAM_CMD;
++
++	p->te_irq = gpio_to_irq(te);
++	if (p->te_irq < 0) {
++		ret = p->te_irq;
++		goto err;
++	}
++	irq_set_status_flags(p->te_irq, IRQ_NOAUTOEN);
++	ret = devm_request_irq(dev, p->te_irq, ap80fb_te_irq, IRQF_TRIGGER_RISING, "slcd_vsync", p);
++	if (ret)
++		goto err;
++	p->irq = platform_get_irq(pdev, 0);
++	if (p->irq < 0) {
++		ret = p->irq;
++		goto err;
++	}
++	snprintf(p->irq_name, sizeof(p->irq_name), "lcdc%d", pdev->id);
++	ret = devm_request_irq(dev, p->irq, ap80fb_irq, 0, p->irq_name, p);
++	if (ret)
++		goto err;
++
++	fb->fbops = &ap80fb_ops;
++	fb->flags = FBINFO_DEFAULT;
++	strlcpy(fb->fix.id, "ap80fb", sizeof(fb->fix.id));
++	fb->fix.type = FB_TYPE_PACKED_PIXELS;
++	fb->fix.visual = FB_VISUAL_TRUECOLOR;
++	fb->fix.ypanstep = ap80fb_mode.yres;
++	fb->fix.accel = FB_ACCEL_NONE;
++	fb->fix.line_length = ap80fb_mode.xres * 4;
++	fb->fix.smem_start = p->mem_phys;
++	fb->fix.smem_len = p->mem_size;
++	fb->fix.mmio_start = res->start;
++	fb->fix.mmio_len = resource_size(res);
++	fb->screen_base = (char __iomem *)p->mem;
++	ap80fb_var(&fb->var);
++	ret = register_framebuffer(fb);
++	if (!ret)
++		return 0;
++
++err:
++	framebuffer_release(fb);
++	return ret;
++}
++
++static const struct of_device_id ap80fb_of_match[] = {
++	{ .compatible = "hidizs,ap80-fb" },
++	{ }
++};
++
++static struct platform_driver ap80fb_driver = {
++	.probe = ap80fb_probe,
++	.driver = {
++		.name = "ap80-fb",
++		.of_match_table = ap80fb_of_match,
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_platform_driver(ap80fb_driver);

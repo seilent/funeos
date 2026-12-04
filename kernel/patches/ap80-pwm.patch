@@ -1,0 +1,210 @@
+Subject: pwm: ap80: the X1000 TCU PWM, mainline pwm-jz4740 on the 4.4 PWM ops
+
+diff --git a/drivers/pwm/Kconfig b/drivers/pwm/Kconfig
+index 2f4641a..d37683c 100644
+--- a/drivers/pwm/Kconfig
++++ b/drivers/pwm/Kconfig
+@@ -189,6 +189,10 @@ config PWM_JZ4740
+ 	  To compile this driver as a module, choose M here: the module
+ 	  will be called pwm-jz4740.
+ 
++config PWM_AP80
++	bool "Hidizs AP80 backlight PWM on the X1000 TCU"
++	depends on SOC_X1000 && OF
++
+ config PWM_LP3943
+ 	tristate "TI/National Semiconductor LP3943 PWM support"
+ 	depends on MFD_LP3943
+diff --git a/drivers/pwm/Makefile b/drivers/pwm/Makefile
+index 69b8275..ad16dc1 100644
+--- a/drivers/pwm/Makefile
++++ b/drivers/pwm/Makefile
+@@ -16,6 +16,7 @@ obj-$(CONFIG_PWM_FSL_FTM)	+= pwm-fsl-ftm.o
+ obj-$(CONFIG_PWM_IMG)		+= pwm-img.o
+ obj-$(CONFIG_PWM_IMX)		+= pwm-imx.o
+ obj-$(CONFIG_PWM_JZ4740)	+= pwm-jz4740.o
++obj-$(CONFIG_PWM_AP80)		+= pwm-ap80.o
+ obj-$(CONFIG_PWM_LP3943)	+= pwm-lp3943.o
+ obj-$(CONFIG_PWM_LPC18XX_SCT)	+= pwm-lpc18xx-sct.o
+ obj-$(CONFIG_PWM_LPC32XX)	+= pwm-lpc32xx.o
+diff --git a/drivers/pwm/pwm-ap80.c b/drivers/pwm/pwm-ap80.c
+new file mode 100644
+index 0000000..d235ec8
+--- /dev/null
++++ b/drivers/pwm/pwm-ap80.c
+@@ -0,0 +1,175 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ *  Copyright (C) 2010, Lars-Peter Clausen <lars@metafoo.de>
++ *  Changed for funeOS by seilent, 2026
++ */
++
++#include <linux/clk.h>
++#include <linux/err.h>
++#include <linux/io.h>
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/pwm.h>
++#include <soc/tcu.h>
++
++#define AP80_PWM_NUM			5
++#define AP80_TCSR_EXT			BIT(2)
++#define AP80_TCSR_PRESCALE_LSB		3
++#define AP80_TCSR_PRESCALE_MASK		0x38
++
++struct ap80_pwm_chip {
++	struct pwm_chip chip;
++	void __iomem *base;
++	struct clk *ext;
++};
++
++static inline struct ap80_pwm_chip *to_ap80(struct pwm_chip *chip)
++{
++	return container_of(chip, struct ap80_pwm_chip, chip);
++}
++
++static void ap80_pwm_write(struct ap80_pwm_chip *ap, unsigned int reg, u32 val)
++{
++	writel(val, ap->base + reg);
++}
++
++static void ap80_pwm_update(struct ap80_pwm_chip *ap, unsigned int reg, u32 mask, u32 val)
++{
++	writel((readl(ap->base + reg) & ~mask) | val, ap->base + reg);
++}
++
++static int ap80_pwm_request(struct pwm_chip *chip, struct pwm_device *pwm)
++{
++	struct ap80_pwm_chip *ap = to_ap80(chip);
++
++	ap80_pwm_write(ap, CH_TCSR(pwm->hwpwm), AP80_TCSR_EXT);
++	ap80_pwm_write(ap, TCU_TSCR, BIT(pwm->hwpwm));
++	return 0;
++}
++
++static void ap80_pwm_free(struct pwm_chip *chip, struct pwm_device *pwm)
++{
++	ap80_pwm_write(to_ap80(chip), TCU_TSSR, BIT(pwm->hwpwm));
++}
++
++static void ap80_pwm_stop(struct ap80_pwm_chip *ap, unsigned int ch)
++{
++	ap80_pwm_write(ap, CH_TDHR(ch), 0xffff);
++	ap80_pwm_write(ap, CH_TDFR(ch), 0);
++	ap80_pwm_update(ap, CH_TCSR(ch), TCSR_PWM_EN, 0);
++	ap80_pwm_write(ap, TCU_TECR, BIT(ch));
++}
++
++static int ap80_pwm_enable(struct pwm_chip *chip, struct pwm_device *pwm)
++{
++	struct ap80_pwm_chip *ap = to_ap80(chip);
++
++	ap80_pwm_update(ap, CH_TCSR(pwm->hwpwm), TCSR_PWM_HIGH, TCSR_PWM_HIGH);
++	ap80_pwm_update(ap, CH_TCSR(pwm->hwpwm), TCSR_PWM_EN, TCSR_PWM_EN);
++	ap80_pwm_write(ap, TCU_TESR, BIT(pwm->hwpwm));
++	return 0;
++}
++
++static void ap80_pwm_disable(struct pwm_chip *chip, struct pwm_device *pwm)
++{
++	struct ap80_pwm_chip *ap = to_ap80(chip);
++
++	ap80_pwm_stop(ap, pwm->hwpwm);
++	ap80_pwm_update(ap, CH_TCSR(pwm->hwpwm), TCSR_PWM_HIGH, 0);
++}
++
++static int ap80_pwm_config(struct pwm_chip *chip, struct pwm_device *pwm, int duty_ns, int period_ns)
++{
++	struct ap80_pwm_chip *ap = to_ap80(chip);
++	unsigned long long tmp = 0xffffull * NSEC_PER_SEC;
++	unsigned long rate = clk_get_rate(ap->ext), period, duty;
++	unsigned int ch = pwm->hwpwm, prescale = 0;
++
++	do_div(tmp, period_ns);
++	while (prescale < 5 && (rate >> (prescale * 2)) > tmp)
++		prescale++;
++	rate >>= prescale * 2;
++
++	tmp = (unsigned long long)rate * period_ns;
++	do_div(tmp, NSEC_PER_SEC);
++	period = tmp;
++
++	tmp = (unsigned long long)rate * duty_ns;
++	do_div(tmp, NSEC_PER_SEC);
++	duty = tmp;
++
++	if (duty >= period)
++		duty = period - 1;
++
++	ap80_pwm_stop(ap, ch);
++	ap80_pwm_update(ap, CH_TCSR(ch), AP80_TCSR_PRESCALE_MASK, prescale << AP80_TCSR_PRESCALE_LSB);
++	ap80_pwm_write(ap, CH_TCNT(ch), 0);
++	ap80_pwm_write(ap, CH_TDHR(ch), duty);
++	ap80_pwm_write(ap, CH_TDFR(ch), period);
++	ap80_pwm_update(ap, CH_TCSR(ch), TCSR_PWM_SD, TCSR_PWM_SD);
++	if (pwm_is_enabled(pwm))
++		ap80_pwm_enable(chip, pwm);
++	return 0;
++}
++
++static const struct pwm_ops ap80_pwm_ops = {
++	.request = ap80_pwm_request,
++	.free = ap80_pwm_free,
++	.config = ap80_pwm_config,
++	.enable = ap80_pwm_enable,
++	.disable = ap80_pwm_disable,
++	.owner = THIS_MODULE,
++};
++
++static int ap80_pwm_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct ap80_pwm_chip *ap;
++	struct resource *res;
++	struct clk *gate;
++	int ret;
++
++	ap = devm_kzalloc(dev, sizeof(*ap), GFP_KERNEL);
++	if (!ap)
++		return -ENOMEM;
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	if (!res)
++		return -ENODEV;
++	ap->base = devm_ioremap(dev, res->start, resource_size(res));
++	if (!ap->base)
++		return -ENOMEM;
++	gate = devm_clk_get(dev, "gate_tcu");
++	if (IS_ERR(gate))
++		return PTR_ERR(gate);
++	ap->ext = devm_clk_get(dev, "ext");
++	if (IS_ERR(ap->ext))
++		return PTR_ERR(ap->ext);
++	ret = clk_prepare_enable(gate);
++	if (ret)
++		return ret;
++
++	ap->chip.dev = dev;
++	ap->chip.ops = &ap80_pwm_ops;
++	ap->chip.npwm = AP80_PWM_NUM;
++	ap->chip.base = -1;
++	ret = pwmchip_add(&ap->chip);
++	if (ret)
++		clk_disable_unprepare(gate);
++	return ret;
++}
++
++static const struct of_device_id ap80_pwm_dt_ids[] = {
++	{ .compatible = "hidizs,ap80-pwm" },
++	{ }
++};
++
++static struct platform_driver ap80_pwm_driver = {
++	.driver = {
++		.name = "ap80-pwm",
++		.of_match_table = ap80_pwm_dt_ids,
++		.suppress_bind_attrs = true,
++	},
++	.probe = ap80_pwm_probe,
++};
++builtin_platform_driver(ap80_pwm_driver);

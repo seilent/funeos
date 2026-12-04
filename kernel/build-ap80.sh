@@ -24,6 +24,8 @@ patches=(
     ap80-progress.patch
     ap80-usbphy.patch
     ap80-power.patch
+    ap80-fb.patch
+    ap80-pwm.patch
 )
 frags=(base ${dev:+"$dev"})
 level=m2

@@ -46,8 +46,6 @@ public:
     }
     void pivot_prepare(int64_t now);
     void keep_leave(int64_t now);
-    void pivot_drag(fx dx, int64_t now);
-    void pivot_release(int64_t now);
     void pivot_drop() { land(); }
     void unpress_focus(int64_t now) { list_.unpress_focus(now); }
     void drop_unpress() { list_.drop_unpress(); }

@@ -67,7 +67,6 @@ void EqPage::switch_pivot(int p, int64_t now)
     p = std::clamp(p, 0, pivots() - 1);
     if (p == pivot_)
         return;
-    fx from = motion_.dragging() ? motion_.offset() : 0;
     bool ready = scratch_.px && motion_.prepared(pane_stamp());
     panes_[pivot_].close(now);
     panes_[p].reset(now);
@@ -81,11 +80,13 @@ void EqPage::switch_pivot(int p, int64_t now)
     land();
     if (!ready)
         leave(now);
+    else
+        from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
     pivot_ = p;
     fade_.show(now);
     chrome().switch_to(p, now);
-    motion_.begin(now, dir, from);
+    motion_.begin(now, dir);
     dirty_ = true;
 }
 
@@ -112,27 +113,6 @@ void EqPage::pivot_prepare(int64_t now)
 {
     if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp()))
         leave(now);
-}
-
-void EqPage::pivot_drag(fx dx, int64_t now)
-{
-    if (!scratch_.px)
-        return;
-    if (!motion_.dragging()) {
-        if (motion_.active(now))
-            land();
-        pivot_prepare(now);
-    }
-    motion_.drag(dx);
-    dirty_ = true;
-}
-
-void EqPage::pivot_release(int64_t now)
-{
-    if (!motion_.dragging())
-        return;
-    motion_.release(now);
-    dirty_ = true;
 }
 
 uint64_t EqPage::pane_stamp() const

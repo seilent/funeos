@@ -298,7 +298,6 @@ void WifiPage::switch_pivot(int p, int64_t now)
     p = std::clamp(p, (int)Networks, (int)Saved);
     if (p == pivot_)
         return;
-    fx from = motion_.dragging() ? motion_.offset() : 0;
     bool ready = scratch_.px && motion_.prepared(pane_stamp());
     cancel_touch();
     list_.reset_presses();
@@ -315,6 +314,8 @@ void WifiPage::switch_pivot(int p, int64_t now)
     land();
     if (!ready)
         leave(now);
+    else
+        from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
     pivot_ = p;
     fade_.show(now);
@@ -322,7 +323,7 @@ void WifiPage::switch_pivot(int p, int64_t now)
     list_.set_focus(0, 0, now, false);
     list_.scroll().set(0);
     chrome_.switch_to(p, now);
-    motion_.begin(now, dir, from);
+    motion_.begin(now, dir);
     dirty_ = true;
 }
 
@@ -348,27 +349,6 @@ void WifiPage::pivot_prepare(int64_t now)
 {
     if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp()))
         leave(now);
-}
-
-void WifiPage::pivot_drag(fx dx, int64_t now)
-{
-    if (!scratch_.px)
-        return;
-    if (!motion_.dragging()) {
-        if (motion_.active(now))
-            land();
-        pivot_prepare(now);
-    }
-    motion_.drag(dx);
-    dirty_ = true;
-}
-
-void WifiPage::pivot_release(int64_t now)
-{
-    if (!motion_.dragging())
-        return;
-    motion_.release(now);
-    dirty_ = true;
 }
 
 uint64_t WifiPage::pane_stamp() const

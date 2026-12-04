@@ -4066,8 +4066,8 @@ int64_t App::gpu_ahead_wake() const
 
 bool App::gpu_lag() const
 {
-    if (gpu_pan_lag() || np_rest_lag() || twin_lag() || chrome_lag() || np_page_lag() || hud_atlas_lag() ||
-        album_lag() || over_lag() || over_warm_lag())
+    if (gpu_pan_lag() || np_rest_lag() || twin_lag() || chrome_lag() || pivot_hold_lag() || np_page_lag() ||
+        hud_atlas_lag() || album_lag() || over_lag() || over_warm_lag())
         return true;
     if (!board::kMipPan || gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up() || phase_ != Phase::Home ||
         over_ != Over::None || pan_moving_ || pan_drag_ || off_)
@@ -4232,6 +4232,7 @@ void App::gpu_ahead(Presenter& p)
     if (phase_ == Phase::Page) {
         ahead_page_++;
         int64_t chrome = ahead_left();
+        pivot_hold_put(chrome);
         if (chrome_ready() && chrome > 0)
             pivot_rest(chrome);
         if (chrome > 0)
@@ -17940,10 +17941,7 @@ void App::touch_cut(int64_t now)
 
 void App::take_touch(bool np)
 {
-    if (pdrag_) {
-        pdrag_ = false;
-        with_pivot_page(pdrag_id_, [](auto& pg) { pg.pivot_drop(); });
-    }
+    pivot_unlock();
     qp_.cancel();
     qp_veto();
     row_veto();
@@ -18177,6 +18175,8 @@ void App::select_edge(bool down, int64_t now)
     }
     if (phase_ != Phase::Page)
         return;
+    if (top() == pdrag_id_)
+        pivot_unlock();
     switch (top()) {
     case PageId::Hub:
     case PageId::Search:
@@ -19010,6 +19010,8 @@ bool App::pad_page(const Event& e, int64_t now)
 {
     PadKey k = e.pad;
     PageId id = top();
+    if (id == pdrag_id_)
+        pivot_unlock();
     int d = k == PadKey::R2 ? 1 : -1;
     if (k == PadKey::Up || k == PadKey::Down || k == PadKey::Left || k == PadKey::Right) {
         if (hub_page(id))
@@ -22737,6 +22739,8 @@ void App::handle(Event e, int64_t now)
         row_word_warm(top(), top() == PageId::Settings ? settings_.touch_row(e.y) : list_view(top())->row_at(e.y));
     if (phase_ == Phase::Page && e.kind == Ev::TouchUp && row_warm_seq_)
         row_warm_up_ = true;
+    if (!touch && phase_ == Phase::Page && !stack_.empty() && top() == pdrag_id_)
+        pivot_unlock();
     if (phase_ == Phase::Page && hub_page(top())) {
         switch (hub_at(top()).event(e, now)) {
         case Hub::Act::Back:
@@ -24118,6 +24122,12 @@ void App::tick_at(int64_t now)
     if (!pan_moving_ && !pan_drag_) {
         bool up = gpu_p_ && gpu_p_->gpu_up(), moving = animating();
         backend_.tick(moving);
+        if (pivot_hold_lag()) {
+            uint64_t sent = backend_.stats().upload;
+            int64_t budget = backend_.tick_budget() - hold_take_ - backend_.ahead_used();
+            pivot_hold_put(budget);
+            backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
+        }
         bool lag = up && gpu_lag(),
              run = backend_.path() == GpuPath::Gpu && backend_.run_seq() != 0 && !backend_.directed(),
              press = moving && !presses_rest(now);
@@ -40914,7 +40924,10 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now)
     pane_check(id);
     block_lock(id);
     PaneMark leave = pane_mark(id);
-    bool drag = pdrag_ && pdrag_id_ == id;
+    bool live = false;
+    with_pivot_page(id, [&](auto& pg) { live = pg.pane_live(now); });
+    if (live && pdrag_id_ == id)
+        pivot_unlock();
     pdrag_ = false;
     cancel_touch();
     switch (id) {
@@ -40962,8 +40975,6 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now)
     default:
         return false;
     }
-    if (drag)
-        with_pivot_page(id, [&](auto& pg) { pg.pivot_release(now); });
     pane_check(id, &leave);
     return true;
 }
@@ -40997,36 +41008,42 @@ void App::pivot_follow(const Event& e, int64_t now)
         return;
     if (!swipe_took_)
         swipe_take(e.x, now);
-    bool lock = !pdrag_;
-    if (lock) {
-        pivot_settle(top(), now);
-        pane_check(top());
-        block_lock(top());
-    }
+    if (pdrag_)
+        return;
+    with_pivot_page(top(), [&](auto& pg) {
+        if (pg.pivot_motion().active(now))
+            pg.pivot_drop();
+    });
+    pivot_settle(top(), now);
+    pane_check(top());
+    block_lock(top());
     PaneMark leave = pane_mark(top());
     pdrag_ = true;
     pdrag_id_ = top();
-    with_pivot_page(pdrag_id_, [&](auto& pg) { pg.pivot_drag(back ? 0 : dx, now); });
+    with_pivot_page(pdrag_id_, [&](auto& pg) { pg.pivot_prepare(now); });
     pane_check(pdrag_id_, &leave);
 #ifdef FD_GL
-    if (const Chrome* ch = chrome_of(pdrag_id_); ch && lock && !back && dx != 0)
+    if (const Chrome* ch = chrome_of(pdrag_id_); ch && dx != 0)
         pivot_declare(pdrag_id_, ch->active() + (dx < 0 ? 1 : -1));
-#else
-    (void)lock;
 #endif
+}
+
+void App::pivot_unlock()
+{
+    if (!pdrag_)
+        return;
+    pdrag_ = false;
+    with_pivot_page(pdrag_id_, [](auto& pg) { pg.pivot_drop(); });
 }
 
 void App::pivot_lift(int64_t now)
 {
     if (!pdrag_ && (phase_ != Phase::Page || stack_.empty()))
         return;
-    bool drag = pdrag_;
-    PageId id = drag ? pdrag_id_ : top();
+    PageId id = pdrag_ ? pdrag_id_ : top();
     pdrag_ = false;
     with_pivot_page(id, [&](auto& pg) {
-        if (drag)
-            pg.pivot_release(now);
-        else if (!pg.pivot_motion().active(now))
+        if (!pg.pivot_motion().active(now))
             pg.pivot_motion().end();
     });
 }
@@ -41171,7 +41188,7 @@ void App::block_rest(int64_t now)
     bool busy = true;
     with_block(id, [&](auto& pg) {
         const PivotMotion& m = pg.pivot_motion();
-        busy = m.dragging() || m.active(now) || pg.pressing(now);
+        busy = (pdrag_ && pdrag_id_ == id) || m.active(now) || pg.pressing(now);
     });
     if (busy)
         return;
@@ -41373,7 +41390,7 @@ void App::pivot_settle(PageId id, int64_t now)
         twin_unpress(id, now);
 #endif
         PivotMotion& m = pg.pivot_motion();
-        if (m.dragging() || m.active(now) || !m.split())
+        if ((pdrag_ && pdrag_id_ == id) || m.active(now) || !m.split())
             return;
         PaneMark want = pane_mark(id);
         bool live = pg.pane_live(now);
@@ -41436,33 +41453,6 @@ void App::pivot_settle(PageId id, int64_t now)
         }
     });
 }
-
-#ifndef FD_ALSA
-std::string App::shot_pane_marks(PageId id)
-{
-    PaneMark want = pane_mark(id);
-    std::string s;
-    char b[240];
-    for (int k = 0; k < 2; k++) {
-        const PaneMark& m = pane_mark_[k];
-        snprintf(b, sizeof b, "%s %s on %d page %d pivot %d of %d version %s gen %u of %u over %u of %u", k ? ";" : "",
-                 k ? "content" : "layer0", (int)m.on, (int)m.page, m.pivot, want.pivot,
-                 m.version == want.version ? "same" : "moved", m.gen, buf_gen(k ? content_ : layer_[0]), m.over,
-                 over_seq_);
-        s += b;
-    }
-    with_pivot_page(id, [&](auto& pg) {
-        const PivotMotion& m = pg.pivot_motion();
-        auto name = [&](const void* px) {
-            return px == layer_[0].surface().px ? "layer0" : px == content_.surface().px ? "content" : "other";
-        };
-        snprintf(b, sizeof b, "; out %s in %s, split %d, live %d, dragging %d", name(m.out().px), name(m.in().px),
-                 (int)m.split(), (int)pg.pane_live(now_), (int)m.dragging());
-        s += b;
-    });
-    return s;
-}
-#endif
 
 bool App::pivot_scene(PageId id) const { return pivot_page(id); }
 
@@ -41654,6 +41644,56 @@ void App::pane_bind(int k)
     GpuSlotSize want = backend_.shape(role);
     l.over = l.t.w > want.w || l.t.h > want.h;
     l.painted = true;
+}
+
+void App::pane_put(int k, int64_t& budget)
+{
+    int role = pivot_role(k ? kPivPaneC : kPivPaneL);
+    GpuLayer& l = *pivot_gpu(role);
+    if (!l.painted || l.over)
+        return;
+    GpuSpan sp{&piv_log_[k], kScreen, Rect{0, 0, l.t.w, l.t.h}};
+    SlotDamage d = sp.damage();
+    backend_.upload(role, l, budget, false, &d);
+    if (backend_.held(role, gpu_key((uint16_t)role, l), l.ver))
+        l.rows = l.t.h;
+}
+
+int App::pivot_hold_pane() const
+{
+    if (!pdrag_ || phase_ != Phase::Page || stack_.empty() || top() != pdrag_id_)
+        return -1;
+    App& a = const_cast<App&>(*this);
+    uint16_t leave = 0;
+    a.with_pivot_page(pdrag_id_, [&](auto& pg) {
+        const PivotMotion& m = pg.pivot_motion();
+        if (!m.active(now_))
+            leave = a.pane_layer(m.out().px);
+    });
+    return leave == kPivPaneL ? 0 : leave == kPivPaneC ? 1 : -1;
+}
+
+bool App::pivot_hold_lag() const
+{
+    int k = pivot_hold_pane();
+    if (k < 0 || !gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ || off_)
+        return false;
+    App& a = const_cast<App&>(*this);
+    int role = pivot_role(k ? kPivPaneC : kPivPaneL);
+    const GpuLayer& l = *pivot_gpu(role);
+    GpuLayer t;
+    t.gen = piv_lgen_[k];
+    return !(l.painted && l.over) && (a.buf_gen(k ? a.content_ : a.layer_[0]) != piv_lseen_[k] ||
+                                      !backend_.pane_held(role, gpu_key((uint16_t)role, t), piv_lver_[k]));
+}
+
+void App::pivot_hold_put(int64_t& budget)
+{
+    int k = pivot_hold_pane();
+    if (k < 0 || budget <= 0)
+        return;
+    pane_bind(k);
+    pane_put(k, budget);
 }
 
 bool App::pane_diffs() const { return gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && !off_; }
@@ -41858,14 +41898,6 @@ bool App::pivot_source(const Op& o, GlSrc& s) const
     return true;
 }
 
-int App::PivHooks::warm(uint16_t* ids, int cap)
-{
-    int n = 0;
-    if (strip && n < cap)
-        ids[n++] = strip;
-    return n;
-}
-
 int App::PivHooks::land(uint16_t* keys, int cap)
 {
     int n = 0;
@@ -42046,17 +42078,8 @@ void App::PivHooks::after(Presenter&, int64_t& budget)
             a.twin_wait_at_ = -1;
         }
     }
-    for (int k = 0; k < (album ? 1 : 2) && budget > 0; k++) {
-        int role = pivot_role(k ? kPivPaneC : kPivPaneL);
-        GpuLayer& l = *a.pivot_gpu(role);
-        if (!l.painted || l.over)
-            continue;
-        GpuSpan sp{&a.piv_log_[k], kScreen, Rect{0, 0, l.t.w, l.t.h}};
-        SlotDamage d = sp.damage();
-        a.backend_.upload(role, l, budget, false, &d);
-        if (a.backend_.held(role, gpu_key((uint16_t)role, l), l.ver))
-            l.rows = l.t.h;
-    }
+    for (int k = 0; k < (album ? 1 : 2) && budget > 0; k++)
+        a.pane_put(k, budget);
     a.pivot_ahead(budget);
 }
 
@@ -42413,18 +42436,12 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
 #ifdef FD_GL
     PivHooks hooks(*this);
     uint16_t in = 0, shown = 0;
-    int drag = 0;
     with_pivot_page(id, [&](auto& pg) {
         const PivotMotion& m = pg.pivot_motion();
         in = pane_layer(m.in().px);
         shown = pane_layer(m.shown(now).px);
         hooks.leave = pane_layer(m.out().px);
-        if (m.dragging() && m.offset() != 0)
-            drag = m.offset() < 0 ? 1 : -1;
     });
-    if (const Chrome* ch = chrome_of(id); ch && drag)
-        if (int k = pivot_target(id, ch->active() + drag); k >= 0)
-            hooks.strip = kPivStrips[k];
     pivot_bind(f, in);
     const GpuLayer* sl = pivot_gpu(pivot_role(shown));
     o.cold = !sl || !sl->painted || !backend_.layer_whole(shown, sl->ver);

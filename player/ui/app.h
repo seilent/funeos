@@ -1232,7 +1232,6 @@ public:
     int shot_block_need(PageId id, int k);
     uint32_t shot_block_writes() const { return blk_writes_; }
     void shot_block_owe(int n) { shot_block_owe_ = n; }
-    std::string shot_pane_marks(PageId id);
     bool shot_album_cpu(Canvas& c, int64_t now);
     int shot_album_marks();
     Rect shot_album_at(AlbumRaster r) const { return alb_at_[(int)r]; }
@@ -3774,6 +3773,7 @@ private:
     }
     void pivot_tap_down(const Event& e, int64_t now);
     void pivot_follow(const Event& e, int64_t now);
+    void pivot_unlock();
     void pivot_lift(int64_t now);
     void pivot_book(PageId id, int64_t now);
     struct PaneSeen {
@@ -4947,11 +4947,10 @@ private:
     uint32_t over_tried_[2] = {~0u, ~0u};
     struct PivHooks : FrameHooks {
         App& a;
-        uint16_t strip = 0, leave = 0;
+        uint16_t leave = 0;
         bool album = false;
         int64_t over = 0;
         explicit PivHooks(App& app) : a(app) {}
-        int warm(uint16_t* ids, int cap) override;
         int land(uint16_t* keys, int cap) override;
         void after(Presenter& p, int64_t& budget) override;
     };
@@ -4961,6 +4960,10 @@ private:
     const GpuLayer* pivot_gpu(int role) const;
     void pivot_bind(const Frame& f, uint16_t in);
     void pane_bind(int k);
+    void pane_put(int k, int64_t& budget);
+    int pivot_hold_pane() const;
+    bool pivot_hold_lag() const;
+    void pivot_hold_put(int64_t& budget);
     bool album_bind_art();
     bool album_rest(int64_t& budget);
     bool album_lag() const;

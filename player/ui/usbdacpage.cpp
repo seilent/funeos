@@ -220,7 +220,6 @@ void UsbDacPage::switch_pivot(int p, int64_t now)
     p = std::clamp(p, 0, chrome_.pivots() - 1);
     if (p == pivot_)
         return;
-    fx from = motion_.dragging() ? motion_.offset() : 0;
     bool ready = scratch_.px && motion_.prepared(pane_stamp());
     cancel_touch();
     if (pivot_ == Eq)
@@ -237,11 +236,13 @@ void UsbDacPage::switch_pivot(int p, int64_t now)
     land();
     if (!ready)
         leave(now);
+    else
+        from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
     pivot_ = p;
     fade_.show(now);
     chrome_.switch_to(p, now);
-    motion_.begin(now, dir, from);
+    motion_.begin(now, dir);
     dirty_ = true;
 }
 
@@ -267,27 +268,6 @@ void UsbDacPage::pivot_prepare(int64_t now)
 {
     if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp()))
         leave(now);
-}
-
-void UsbDacPage::pivot_drag(fx dx, int64_t now)
-{
-    if (!scratch_.px)
-        return;
-    if (!motion_.dragging()) {
-        if (motion_.active(now))
-            land();
-        pivot_prepare(now);
-    }
-    motion_.drag(dx);
-    dirty_ = true;
-}
-
-void UsbDacPage::pivot_release(int64_t now)
-{
-    if (!motion_.dragging())
-        return;
-    motion_.release(now);
-    dirty_ = true;
 }
 
 uint64_t UsbDacPage::pane_stamp() const

@@ -1337,19 +1337,20 @@ void Hub::switch_pivot(int p, int64_t now)
         fade_.show(now);
         return;
     }
-    fx from = motion_.dragging() ? motion_.offset() : 0;
     bool ready = motion_.prepared(pane_stamp());
     land();
     panes_[pivot_].reset_presses();
     if (!ready)
         leave(now);
+    else
+        from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
     tiles_.leave(&panes_[pivot_]);
     panes_[pivot_].scroll().land();
     pivot_ = p;
     fade_.show(now);
     chrome_.switch_to(p, now);
-    motion_.begin(now, dir, from);
+    motion_.begin(now, dir);
     dirty_ = true;
 }
 
@@ -1377,27 +1378,6 @@ void Hub::pivot_prepare(int64_t now)
         panes_[pivot_].cut_rings(now);
         leave(now);
     }
-}
-
-void Hub::pivot_drag(fx dx, int64_t now)
-{
-    if (!scratch_.px)
-        return;
-    if (!motion_.dragging()) {
-        if (motion_.active(now))
-            land();
-        pivot_prepare(now);
-    }
-    motion_.drag(dx);
-    dirty_ = true;
-}
-
-void Hub::pivot_release(int64_t now)
-{
-    if (!motion_.dragging())
-        return;
-    motion_.release(now);
-    dirty_ = true;
 }
 
 uint64_t Hub::pane_stamp() const

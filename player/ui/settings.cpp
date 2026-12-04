@@ -698,7 +698,6 @@ void SettingsPage::switch_pivot(int p, int64_t now)
         p = std::clamp(p + (p > pivot_ ? 1 : -1), 0, (int)Pivot::Count - 1);
     if (p == pivot_)
         return;
-    fx from = motion_.dragging() ? motion_.offset() : 0;
     bool ready = scratch_.px && motion_.prepared(pane_stamp());
     cancel_touch();
     if (!scratch_.px) {
@@ -710,10 +709,12 @@ void SettingsPage::switch_pivot(int p, int64_t now)
     land();
     if (!ready)
         leave(now);
+    else
+        from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
     show_pivot(p, now);
     chrome_.switch_to(shown_of(p), now);
-    motion_.begin(now, dir, from);
+    motion_.begin(now, dir);
 }
 
 void SettingsPage::leave(int64_t now)
@@ -739,27 +740,6 @@ void SettingsPage::pivot_prepare(int64_t now)
 {
     if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp()))
         leave(now);
-}
-
-void SettingsPage::pivot_drag(fx dx, int64_t now)
-{
-    if (!scratch_.px)
-        return;
-    if (!motion_.dragging()) {
-        if (motion_.active(now))
-            land();
-        pivot_prepare(now);
-    }
-    motion_.drag(dx);
-    dirty_ = true;
-}
-
-void SettingsPage::pivot_release(int64_t now)
-{
-    if (!motion_.dragging())
-        return;
-    motion_.release(now);
-    dirty_ = true;
 }
 
 uint64_t SettingsPage::pane_stamp() const

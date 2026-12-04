@@ -731,7 +731,6 @@ void SvcPage::switch_pivot(int p, int64_t now)
     p = std::clamp(p, 0, std::max(0, chrome_.pivots() - 1));
     if (p == pivot_ || mode_ == Mode::Album)
         return;
-    fx from = motion_.dragging() ? motion_.offset() : 0;
     bool ready = scratch_.px && motion_.prepared(pane_stamp());
     land();
     pane().reset_presses();
@@ -742,7 +741,7 @@ void SvcPage::switch_pivot(int p, int64_t now)
     pivot_ = p;
     chrome_.switch_to(p, now);
     if (scratch_.px)
-        motion_.begin(now, dir, from);
+        motion_.begin(now, dir);
     if (mode_ == Mode::Artist && rows_[p].count() == 0)
         rings_.on = true;
     dirty_ = true;
@@ -773,27 +772,6 @@ void SvcPage::pivot_prepare(int64_t now)
         pane().cut_rings(now);
         leave(now);
     }
-}
-
-void SvcPage::pivot_drag(fx dx, int64_t now)
-{
-    if (!scratch_.px)
-        return;
-    if (!motion_.dragging()) {
-        if (motion_.active(now))
-            land();
-        pivot_prepare(now);
-    }
-    motion_.drag(dx);
-    dirty_ = true;
-}
-
-void SvcPage::pivot_release(int64_t now)
-{
-    if (!motion_.dragging())
-        return;
-    motion_.release(now);
-    dirty_ = true;
 }
 
 uint64_t SvcPage::pane_stamp() const

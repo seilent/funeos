@@ -8785,8 +8785,8 @@ void Saver::mv_line_ops(Frame& f, const MvSlot& s, int64_t pos, int64_t now, int
         int x0 = (g.x0 - j->ink.x0 + j->pad) / kMvCellDiv, y0 = (g.y0 - j->ink.y0 + j->pad) / kMvCellDiv,
             x1 = (g.x1 - j->ink.x0 + j->pad + kMvCellDiv - 1) / kMvCellDiv,
             y1 = (g.y1 - j->ink.y0 + j->pad + kMvCellDiv - 1) / kMvCellDiv;
-        qd.add({c.x0 + x0, c.y0 + y0, std::min(c.x1, c.x0 + x1), std::min(c.y1, c.y0 + y1)}, tx + kMvCellDiv * x0,
-               ty + kMvCellDiv * y0, fx_int(kMvCellDiv), ink, qa);
+        qd.add({c.x0 + x0, c.y0 + y0, std::min(c.x1, c.x0 + x1), std::min(c.y1, c.y0 + y1)}, tx - kMvCellDiv * c.x0,
+               ty - kMvCellDiv * c.y0, fx_int(kMvCellDiv), ink, qa);
     };
     for (int pass = 0; pass < 2; pass++) {
         uint32_t rgb = pass ? ink : halo;

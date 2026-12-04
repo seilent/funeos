@@ -102,7 +102,7 @@ public:
     S last() const { return {}; }
 
     bool pan_records() const { return false; }
-    int64_t wait_ns() const { return 0; }
+    int64_t wait_ns() const { return wait_ns_; }
     uint32_t waits() const { return 0; }
     uint32_t pans() const { return pans_; }
     uint32_t posted_seq() const { return 0; }
@@ -188,6 +188,7 @@ private:
     void* map_ = nullptr;
     size_t len_ = 0;
     uint32_t pans_ = 0;
+    int64_t wait_ns_ = 0;
     std::vector<uint32_t> back_buf_;
     std::vector<uint32_t> band_;
     std::vector<uint32_t> mem_fb_;

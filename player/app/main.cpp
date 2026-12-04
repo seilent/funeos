@@ -13889,8 +13889,8 @@ int main(int argc, char** argv)
 #endif
             if constexpr (board::kMem.ledger)
                 mem::frame();
-            int64_t b = now_ns();
-            app.link_present((b - a) / 1000, kFrameBudgetUs);
+            int64_t b = now_ns(), work = board::kFbTe ? b - a - (p.wait_ns() - w) : b - a;
+            app.link_present(work / 1000, board::kFrameBudgetUs);
             if (p.frame_presents() > 1)
                 multi[ph]++;
             st.add(ph, a, b, p.pan_records() ? p.wait_ns() - w : -1, input);
@@ -13937,7 +13937,7 @@ int main(int argc, char** argv)
                 }
             }
             st.scrim(app.frame_scratch().scrim_spans, app.frame_scratch().scrim_gaps);
-            st.frame(ph, a, b, q, p.posted_seq(), p.pan_records(), log_info_on() ? (uint32_t)p.period_us() : 0,
+            st.frame(ph, work, b, q, p.posted_seq(), p.pan_records(), log_info_on() ? (uint32_t)p.period_us() : 0,
                      app.np_shifts(), app.arrive_misses(), FrameRing::us_of(app.take_leave_band()), np_move,
                      app.none_ticks() != none0, input);
             if (input >= 0 && p.pan_records() && p.posted_seq() == q && app.none_ticks() == none0)

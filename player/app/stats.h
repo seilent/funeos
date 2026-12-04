@@ -26,18 +26,6 @@
 
 namespace fd {
 
-#if defined(FD_BOARD_V1)
-constexpr uint32_t kFrameBudgetUs = 15680;
-#elif defined(FD_BOARD_R1)
-constexpr uint32_t kFrameBudgetUs = 14800;
-#elif defined(FD_BOARD_A105)
-constexpr uint32_t kFrameBudgetUs = 15150;
-#elif defined(FD_BOARD_DX160)
-constexpr uint32_t kFrameBudgetUs = 15950;
-#else
-constexpr uint32_t kFrameBudgetUs = 0;
-#endif
-
 enum : uint8_t {
     kRecShown = 1,
     kRecHeld = 2,
@@ -147,7 +135,7 @@ struct FrameRing {
     int labels = 0, last_id = -1, cur = -1, mcur = -1, wait_run = -1;
     uint32_t tick = 0, map_at = 0, dropped = 0, wait_gen = 0, idle_gen = 0, none_gen = 0;
     bool was_held = false;
-    uint32_t budget_us = kFrameBudgetUs;
+    uint32_t budget_us = board::kFrameBudgetUs;
     Seq map[kMap] = {};
     char begin_label[kName] = {};
     int64_t begin_ms = -1, begin_seen = -1;
@@ -375,7 +363,7 @@ struct FrameRing {
         return m.state != kFree && m.gen == e.mgen ? &m : nullptr;
     }
 
-    void frame(const char* k, int64_t t0, int64_t t1, uint32_t from, uint32_t to, bool later, uint32_t period_us,
+    void frame(const char* k, int64_t work, int64_t t1, uint32_t from, uint32_t to, bool later, uint32_t period_us,
                uint8_t flags, uint8_t why, uint32_t misses = 0, uint32_t leave_us = 0, uint8_t motion = kMoveNone,
                uint32_t warmmiss = 0, uint32_t spans = 0, uint32_t gaps = 0, bool none = false, int64_t input = -1)
     {
@@ -410,7 +398,7 @@ struct FrameRing {
         FrameRec& f = recs[t & (kRecs - 1)];
         bool held = later && to == from && !none;
         uint8_t reason = (uint8_t)(why & ~kWhyBegin50);
-        f.work_us = us_of(t1 - t0);
+        f.work_us = us_of(work);
         f.iv_us = f.post_us = 0;
         f.label = (uint8_t)id;
         f.run = (uint8_t)cur;
@@ -896,7 +884,7 @@ struct Stats {
         gaps_seen = gaps;
     }
 
-    void frame(const std::string& k, int64_t t0, int64_t t1, uint32_t from, uint32_t to, bool later,
+    void frame(const std::string& k, int64_t work, int64_t t1, uint32_t from, uint32_t to, bool later,
                uint32_t period_us, uint32_t shifts, uint32_t misses = 0, uint32_t leave_us = 0,
                uint8_t motion = kMoveNone, bool none = false, int64_t input = -1)
     {
@@ -913,7 +901,7 @@ struct Stats {
 #endif
         idled = false;
         if (log_info_on())
-            ring.frame(k.c_str(), t0, t1, from, to, later, period_us, flags, why, missed, leave_us, motion, warm, spans,
+            ring.frame(k.c_str(), work, t1, from, to, later, period_us, flags, why, missed, leave_us, motion, warm, spans,
                        gaps, none, input);
     }
 

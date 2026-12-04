@@ -26,6 +26,7 @@ constexpr int kFbRed = 16, kFbGreen = 8, kFbBlue = 0;
 constexpr bool kFbRotated = false;
 constexpr bool kFbFlip = false;
 constexpr bool kFbTe = false;
+constexpr uint32_t kFrameBudgetUs = 0;
 constexpr int64_t kFbPeriodNs = 16442000;
 constexpr int64_t kFbLatchNs = 13420000;
 constexpr Display kDisplay = Display::Fbdev;

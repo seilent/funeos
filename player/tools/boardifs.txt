@@ -1,5 +1,5 @@
 app/main.cpp 74 warn
-app/stats.h 5 warn
+app/stats.h 1 warn
 audio/src/prefetch.h 2 warn
 gfx/drm.cpp 1 warn
 gfx/mip.cpp 2 warn

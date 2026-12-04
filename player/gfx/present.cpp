@@ -289,6 +289,7 @@ int64_t RotPresenter::spin()
     int v = 0;
     io_(fd_, kFbWaitDone, &v);
     int64_t b = clock_now(), c = clock_cpu() - c0, s = b - a;
+    wait_ns_ += s;
     pf_.spin_ns = std::max<int64_t>(pf_.spin_ns, 0) + s;
     if (s > kSpinWall || c > kSpinBound) {
         trip(std::max(s, c));
@@ -381,7 +382,9 @@ void RotPresenter::sync()
     int64_t d = fresh(now) ? due(te_pan_) : -1;
     if (d >= 0 && d - kTeLead > now) {
         prof::Scope pw(prof::Wait);
+        int64_t t0 = clock_now();
         clock_sleep(d - kTeLead);
+        wait_ns_ += clock_now() - t0;
     }
     bool past = d >= 0 && clock_now() >= d;
     for (;;) {
@@ -401,7 +404,9 @@ void RotPresenter::sync()
             break;
         }
         prof::Scope pw(prof::Wait);
+        int64_t t0 = clock_now();
         clock_sleep(std::min(now + kTePoll, started));
+        wait_ns_ += clock_now() - t0;
     }
     te_pan_ = -1;
 }
@@ -430,7 +435,9 @@ bool RotPresenter::acquire()
         if (now >= bound)
             return false;
         prof::Scope pw(prof::Wait);
+        int64_t t0 = clock_now();
         clock_sleep(std::min(now + kTePoll, bound));
+        wait_ns_ += clock_now() - t0;
     }
 }
 
@@ -479,7 +486,9 @@ bool RotPresenter::burst(Rect m)
     int64_t s = gate(first, l);
     if (s - kTeWake > now) {
         prof::Scope pw(prof::Wait);
+        int64_t t0 = clock_now();
         clock_sleep(s - kTeWake);
+        wait_ns_ += clock_now() - t0;
     }
     bool sampled = false;
     int64_t band = (int64_t)kTeBand * (m.x1 - m.x0) * kpx_ns_ / 1024;
@@ -500,10 +509,12 @@ bool RotPresenter::burst(Rect m)
             pf_.gates++;
             pf_.gate_ns += g - now;
             prof::Scope pw(prof::Wait);
+            int64_t t0 = clock_now();
             if (seam_.sleep_until)
                 clock_sleep(g);
             while (clock_now() < g) {
             }
+            wait_ns_ += clock_now() - t0;
         }
         if (!sampled && clock_now() + band >= l - kTeLead) {
             int64_t sp = spin();

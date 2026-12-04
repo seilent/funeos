@@ -19,6 +19,7 @@ constexpr int kFbRed = 11, kFbGreen = 5, kFbBlue = 0;
 constexpr bool kFbRotated = false;
 constexpr bool kFbFlip = false;
 constexpr bool kFbTe = false;
+constexpr uint32_t kFrameBudgetUs = 15680;
 constexpr Display kDisplay = Display::Fbdev;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;

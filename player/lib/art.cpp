@@ -4035,6 +4035,10 @@ bool ArtService::render_cut(void* p)
         c.why = CutWhy::Hold;
         return true;
     }
+    if (board::kUiRt && c.first && !s.bd_raised_ && !s.sync_ && c.key == c.want && s.ui_fifo()) {
+        s.bd_raised_ = true;
+        s.art_nice(0);
+    }
     if (s.sync_ || ++c.n % 8)
         return false;
     std::unique_lock<std::mutex> l(s.mu_, std::try_to_lock);

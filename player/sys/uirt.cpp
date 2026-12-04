@@ -419,9 +419,12 @@ void UiRt::raise()
             snprintf(b, sizeof b, ", floor %lld ms, low %u ms", (long long)floor_ms_, floor_low_ms_);
             ex += b;
         }
+        if (rebuilt_)
+            ex += ", rebuild";
         log_info("funeos: ui rt on%s, sum %lld\n", ex.c_str(), (long long)share_ms());
     }
     term_ms_ = floor_ms_ = -1;
+    rebuilt_ = false;
 }
 
 void UiRt::fold()
@@ -657,11 +660,14 @@ int UiRt::hold(const UiRtIn& in, char* b, size_t n) const
                     : restore_ == 1 ? "restore"
                     : term_         ? "start"
                     : in.restart    ? "restart"
-                    : in.heavy      ? "rebuild"
                                     : nullptr;
     if (w) {
         snprintf(b, n, "%s", w);
         return kHoldOther;
+    }
+    if (in.heavy) {
+        snprintf(b, n, "rebuild");
+        return kHoldRebuild;
     }
     if (in.floor) {
         snprintf(b, n, "floor");
@@ -696,6 +702,7 @@ void UiRt::decide(const UiRtIn& in)
 {
     if (!on_ || dead_)
         return;
+    framing_ = true;
     int64_t dt = prev_ ? in.now - prev_ : 0;
     if (fifo_)
         fifo_win_ += dt;
@@ -714,6 +721,12 @@ void UiRt::decide(const UiRtIn& in)
     account(in);
     char why[64];
     int h = hold(in, why, sizeof why);
+    if (h == kHoldNone && gave_) {
+        snprintf(why, sizeof why, "rebuild");
+        h = kHoldRebuild;
+    }
+    gave_ = false;
+    rebuilt_ = rebuilt_ || h == kHoldRebuild;
     if (fifo_) {
         int64_t chain = mirror_ + std::max<int64_t>(0, cpu(kUiWho) - mark_);
         if (h == kHoldNone && chain > kUiChainNs) {
@@ -724,6 +737,7 @@ void UiRt::decide(const UiRtIn& in)
         if (h != kHoldNone) {
             floors_ += h == kHoldFloor;
             shares_ += h == kHoldShare;
+            rebuilds_ += h == kHoldRebuild;
             drop(why);
         }
     } else if (h == kHoldNone && !need_sleep_ && pass_no_ >= skip_pass_ && in.now >= hold_until_) {
@@ -763,6 +777,7 @@ void UiRt::wait_out()
 {
     if (!on_ || dead_)
         return;
+    framing_ = false;
     pass_no_++;
     if (in_fifo_ || need_sleep_) {
         bool slept = seam_.switches(seam_.ctx) > sw_;
@@ -787,12 +802,25 @@ void UiRt::beat(int64_t now)
     if (now - line_at_ < kUiRtLineNs)
         return;
     log_info("funeos: ui rt %lld of the last 10 s at fifo, %u raises (%u failed), %u cpu trips, %u floor, %u share, %u "
-             "starts held, %lld at other by floor, rt sum max %lld\n",
-             (long long)(fifo_win_ / 1000000), raises_, failed_, trips_win_, floors_, shares_, starts_,
+             "rebuild, %u starts held, %lld at other by floor, rt sum max %lld\n",
+             (long long)(fifo_win_ / 1000000), raises_, failed_, trips_win_, floors_, shares_, rebuilds_, starts_,
              (long long)(floor_win_ / 1000000), (long long)(sum_max_ / 1000000));
     line_at_ = now;
     fifo_win_ = floor_win_ = sum_max_ = 0;
-    raises_ = failed_ = trips_win_ = floors_ = shares_ = starts_ = 0;
+    raises_ = failed_ = trips_win_ = floors_ = shares_ = rebuilds_ = starts_ = 0;
+}
+
+void UiRt::give()
+{
+    if (!on_ || dead_)
+        return;
+    take(now_);
+    gave_ = gave_ || !framing_;
+    if (!fifo_)
+        return;
+    rebuilds_++;
+    rebuilt_ = true;
+    drop("rebuild");
 }
 
 void UiRt::stop()

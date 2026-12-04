@@ -12745,7 +12745,7 @@ int main(int argc, char** argv)
         ro.phase = [&app] { return stats_label(app, now_ns() / 1000000); };
         rt.open(ro);
         art.set_ui_fifo(rt.ui_flag());
-        app.set_ui_fifo(rt.ui_flag());
+        app.set_rt_give([&rt] { rt.give(); });
     }
 #endif
     CfsCanary canary;
@@ -13221,6 +13221,7 @@ int main(int argc, char** argv)
                 }
                 jack_watch();
             } else if (fd == library.event_fd()) {
+                rt.give();
                 std::vector<uint32_t> newest;
                 std::shared_ptr<const Folders> folders;
                 AlbumMoves moves;
@@ -14107,7 +14108,7 @@ int main(int argc, char** argv)
         boost.stop();
     }
     art.set_ui_fifo(nullptr);
-    app.set_ui_fifo(nullptr);
+    app.set_rt_give(nullptr);
     rt.stop();
     canary.stop();
 #if FD_NET

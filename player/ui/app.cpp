@@ -645,6 +645,7 @@ const QpLists& App::qp_lists(bool link, bool full)
     bool& ok = full ? qp_full_ok_ : qp_lists_ok_;
     if (!a && ok && k == out.keys)
         return out;
+    rt_give();
     int64_t t0 = prof::mono_ns();
     std::shared_ptr<const Snapshot> s = hub_.library();
     std::shared_ptr<const AlbumArtistList> al = artist_list();
@@ -6140,7 +6141,13 @@ bool App::qp_rebuild_due() const
     return qp_stale() && over_ == Over::None && !pan_moving_ && !pan_drag_ && (phase_ != Phase::Home || !qp_.pressed());
 }
 
-bool App::rt_heavy() const { return lib_rt_ || (!po_ && qp_rebuild_due() && qp_res_stale(qp_keys())); }
+bool App::rt_heavy() const
+{
+    if (po_ || !qp_rebuild_due())
+        return false;
+    QpKeys k = qp_keys();
+    return qp_res_stale(k) || !qp_lists_ok_ || k != qp_lists_.keys;
+}
 
 uint32_t App::recent_row(uint64_t id, std::string& origin)
 {
@@ -24181,10 +24188,7 @@ void App::tick_at(int64_t now)
     books_tick(now);
     apps_tick(now);
     svc_tick(now);
-    bool lib = pending_ && library_due(now);
-    bool defer = lib && lib_rt_ != 1 && ui_fifo_ && ui_fifo_->load(std::memory_order_relaxed);
-    lib_rt_ = defer ? 1 : lib ? 2 : 0;
-    if (lib && !defer) {
+    if (pending_ && library_due(now)) {
         if (run_waits())
             close_card_overlays(now);
         apply_library(now);
@@ -39661,6 +39665,7 @@ std::vector<Pin> App::unpinned(const Snapshot* was)
 
 void App::apply_library(int64_t now)
 {
+    rt_give();
     std::shared_ptr<const Snapshot> was = hub_.library();
     if (!del_armed_.empty()) {
         std::unordered_set<uint64_t> held;
@@ -39811,6 +39816,7 @@ void App::apply_artists(int64_t now)
 
 void App::artists_changed(int64_t now)
 {
+    rt_give();
     hub_.set_artists(artists_, now);
     search_hub_.set_artists(artists_, now);
     artist_.set_artists(artists_, now, in_stack(PageId::Artist));
@@ -40250,8 +40256,11 @@ void App::frame_at(int64_t now, Presenter& p)
         eq_.sync(now);
     else if (EqPane* q = phase_ == Phase::Page ? eq_pane() : nullptr)
         q->sync(now);
-    if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_, recent_sig()) && history_.idle(now))
+    if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_, recent_sig()) &&
+        history_.idle(now)) {
+        rt_give();
         history_.refresh(marks_, newest_, now, recent());
+    }
     resume_keyboard();
     if (lift_ && over_ == Over::None) {
         lift_->drop(now, 0, Curve::EaseIn);

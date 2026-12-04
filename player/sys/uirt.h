@@ -100,6 +100,7 @@ public:
     void wait_in(int64_t now);
     void wait_out();
     void hup(bool spin) { spin_ = on() && spin; }
+    void give();
     void beat(int64_t now);
     void stop();
     static void on_xcpu(int sig, siginfo_t* si, void* uc);
@@ -108,7 +109,7 @@ public:
 private:
     static constexpr int kPts = 17;
     static constexpr int64_t kPtNs = 64000000;
-    static constexpr int kHoldNone = 0, kHoldOther = 1, kHoldFloor = 2, kHoldShare = 3;
+    static constexpr int kHoldNone = 0, kHoldOther = 1, kHoldFloor = 2, kHoldShare = 3, kHoldRebuild = 4;
     struct Pt {
         int64_t t, acc;
     };
@@ -157,7 +158,7 @@ private:
     long sw_ = 0;
     uint64_t pass_no_ = 0, skip_pass_ = 0;
     int64_t hold_until_ = 0, last_trip_ = 0, now_ = 0, prev_ = 0;
-    bool tripped_ = false;
+    bool tripped_ = false, framing_ = false, gave_ = false, rebuilt_ = false;
     int64_t acc_ = 0, eng_last_ = 0, ui_last_ = 0, p_last_ = 0, share_ns_ = 0;
     bool eng_seen_ = false, share_hold_ = false;
     int share_err_ = 0;
@@ -177,7 +178,7 @@ private:
     int64_t floor_from_ = 0, floor_ms_ = -1;
     uint32_t floor_low_ = 0, floor_low_ms_ = 0;
     int64_t line_at_ = 0, fifo_win_ = 0, floor_win_ = 0, sum_max_ = 0;
-    uint32_t raises_ = 0, failed_ = 0, trips_win_ = 0, floors_ = 0, shares_ = 0, starts_ = 0;
+    uint32_t raises_ = 0, failed_ = 0, trips_win_ = 0, floors_ = 0, shares_ = 0, rebuilds_ = 0, starts_ = 0;
 };
 
 struct NoUiRt {
@@ -190,6 +191,7 @@ struct NoUiRt {
     void wait_in(int64_t) {}
     void wait_out() {}
     void hup(bool) {}
+    void give() {}
     void beat(int64_t) {}
     void stop() {}
 };

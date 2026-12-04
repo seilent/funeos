@@ -15872,8 +15872,9 @@ std::vector<App::RowItem> App::row_group()
     if (sheet_.firmware) {
         FwLineCtx c;
         c.card = card_mounted() ? "" : "no card";
-        c.running = sys_ && !sys_->fw_version().empty() ? fw_shown(sys_->fw_version(), sys_->fw_build(), "")
-                                                        : settings_info().version;
+        c.package = pkg_;
+        c.running = sys_ && (pkg_ || !sys_->fw_version().empty()) ? fw_shown(sys_->fw_version(), sys_->fw_build(), "")
+                                                                  : settings_info().version;
         std::string l = fw_line(fw_list_, c);
         if (!l.empty())
             out.push_back({SettingsPage::Key::None, EqField::Type, l, "", "", true});

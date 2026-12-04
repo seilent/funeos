@@ -66,7 +66,7 @@ struct FwRefused {
 
 struct FwLineCtx {
     std::string card, image, paged, running;
-    bool k_damaged = false;
+    bool k_damaged = false, package = false;
 };
 
 using FwClock = int64_t (*)();

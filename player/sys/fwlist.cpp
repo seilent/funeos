@@ -540,7 +540,7 @@ std::string fw_line(const FwList& L, const FwLineCtx& c)
                             : "stopped at 4096 files, put images higher up";
     if (!c.paged.empty())
         return c.paged;
-    return c.running.empty() ? "" : "running " + c.running;
+    return c.running.empty() ? "" : (c.package ? "firmware " : "running ") + c.running;
 }
 
 std::string fw_handoff(const FwImage& m)

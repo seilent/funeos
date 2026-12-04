@@ -13,8 +13,10 @@ say() { echo "site-publish: $*"; }
 usage() {
     cat >&2 <<'EOF'
 usage: site-publish.sh stage VERSION MIRROR_A SOURCE_DIR NOTES
+       site-publish.sh stage-player VERSION MIRROR_A NOTES
        site-publish.sh stage-app ID VERSION DIR MIRROR_A
        site-publish.sh early VERSION
+       site-publish.sh player VERSION
        site-publish.sh app ID VERSION
        site-publish.sh promote VERSION
        site-publish.sh notes PATH FILE
@@ -512,7 +514,7 @@ above() {
     local kind=$1 me=$2 seq=$3 x n s
     for x in $(vpaths); do
         if [[ $kind == fw ]]; then
-            [[ $x == fw/* ]] || continue
+            [[ $x == fw/* || $x == player/* ]] || continue
         else
             [[ $x == "apps/$kind/"* ]] || continue
         fi
@@ -732,6 +734,7 @@ public() {
     [[ $got == "$2" ]] || die "the public tag $1 is $got, the kept rev is $2"
 }
 boards_of() { (cd "$1/rec" && for f in sums-*.txt; do [[ -f $f ]] && b=${f#sums-} && echo "${b%.txt} $(awk 'NR == 1 {print $2}' "$f")"; done); }
+players_of() { (cd "$1/rec" && for f in sums-*-player.txt; do [[ -f $f ]] && b=${f#sums-} && b=${b%-player.txt} && echo "$b $b-player.fnpl"; done); }
 
 feed_back() {
     remote feedread bdir <<'EOF'
@@ -989,6 +992,129 @@ stage() {
     say "stage $v: kept and backup copies equal"
 }
 
+stage_player() {
+    [[ $# == 3 ]] || usage
+    local v=$1 a notes seq rev k b f name r fs ss kid sb sv sseq pin pv esize esha nsize nsha rec line img base iname fid
+    local -a bs w
+    local -A fsum=() ssum=() rsum=()
+    seq=$(fwseq "$v")
+    [[ $seq != 0 ]] || die "$v gives no seq by fwseq.sh"
+    [[ $v =~ ^(v[0-9]+\.[0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]] || die "$v is not vX.Y.Z or vX.Y.Z.N"
+    img=${BASH_REMATCH[1]}.0 base=
+    [[ -n ${BASH_REMATCH[3]} || ${BASH_REMATCH[2]} != 0 ]] || die "$v is an image, stage takes it"
+    [[ -z ${BASH_REMATCH[3]} ]] || base=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}
+    a=$(cd "$2" && pwd) || die "no mirror $2"
+    notes=$(realpath -e "$3") && [[ -f $notes ]] || die "no notes $3"
+    mapfile -t bs < <(boards_for "$seq")
+    ((${#bs[@]})) || die "$sitetxt lists no board for $v"
+    pull
+    above fw "" "$seq"
+    [[ -f $kept/fw/$img/rec/placed ]] || die "$img, the image of $v's line, is not placed"
+    if [[ -n $base ]]; then
+        f=player/$base
+        [[ ${base##*.} != 0 ]] || f=fw/$base
+        [[ -f $kept/$f/rec/placed ]] || die "$base, the release $v is a hotfix of, is not placed"
+    fi
+    [[ $(field "$a" version) == "$v" ]] || die "$a/.funeos-release names $(field "$a" version), not $v"
+    rev=$(git -C "$gitco" rev-parse --verify -q "$v^{commit}") || die "no tag $v in $gitco"
+    [[ $(field "$a" rev) == "$rev" ]] || die "$a holds rev $(field "$a" rev), the tag $v in $gitco is $rev"
+    [[ -f $review/$v/notes.txt ]] || die "no signer notes $review/$v/notes.txt"
+    cp "$review/$v/notes.txt" "$run/notes.txt"
+    ssh -o BatchMode=yes "$lhost" "cat $(printf %q "$ldir/signed-player.txt")" < /dev/null > "$run/pledger.txt" 8>&- ||
+        die "cannot read the backup ledger $lhost:$ldir/signed-player.txt"
+    . "$a/player/dev/boards.sh"
+    for b in "${bs[@]}"; do
+        board_facts "$b" 2> /dev/null || die "board $b is not in $a/player/board/boards.txt"
+        name=$b-player.fnpl
+        [[ $("$a/build/lib/trait.sh" "$b" kPlayerPkg) == 1 && $("$a/build/lib/trait.sh" "$b" kPlayerFile) == "$name" ]] ||
+            die "$b has no player package $name by kPlayerPkg and kPlayerFile in $a"
+        r=$a/work/out/release
+        for f in "$name" "$name.sig" "$name.sha256"; do
+            [[ -f $r/$f && ! -L $r/$f ]] || die "no $r/$f"
+        done
+        fs=$(sha "$r/$name")
+        ss=$(sha "$r/$name.sig")
+        cmp -s "$r/$name.sha256" <(printf '%s  %s\n' "$fs" "$name") || die "$r/$name.sha256 is not the sum of $r/$name"
+        read -r kid sb sv sseq pin pv esize esha nsize nsha < <(python3 "$repo/build/sign/fwstate.py" plshow "$r/$name.sig") ||
+            die "$r/$name.sig does not read"
+        [[ $sb == "$b" && $sv == "$v" && $sseq == "$seq" ]] || die "S of $b names $sb $sv seq $sseq, want $b $v seq $seq"
+        (($(stat -c %s "$r/$name") == esize + nsize + $(stat -c %s "$r/$name.sig") + 12)) ||
+            die "$r/$name is not the $esize ELF and $nsize notes bytes its statement names, with the statement and trailer"
+        inkeys "$kid" || die "S of $b is key $kid, not a key line of $sitetxt"
+        rec=$review/$v/sums-$b-player.txt
+        [[ -f $rec ]] || die "no signer record $rec"
+        [[ $(awk -v n="$name" '$2 == n {print $1}' "$rec") == "$fs" && $(awk -v n="$name.sig" '$2 == n {print $1}' "$rec") == "$ss" &&
+            $(awk '$1 == "rev" {print $2}' "$rec") == "$rev" && $(awk '$1 == "seq" {print $2}' "$rec") == "$seq" &&
+            $(awk '$1 == "key" {print $2}' "$rec") == "$kid" && $(awk '$1 == "pin" {print $2, $3}' "$rec") == "$pv $pin" &&
+            $(awk '$1 == "elf" {print $2}' "$rec") == "$esha" ]] ||
+            die "$rec does not name $name and $name.sig by their sums with rev $rev, seq $seq, key $kid, pin $pv $pin and elf $esha"
+        line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$run/pledger.txt" | tail -n 1)
+        read -r -a w <<< "$line"
+        ((${#w[@]} == 11)) || die "$lhost:$ldir/signed-player.txt has no $v $b line"
+        [[ ${w[2]} == "$seq" && ${w[3]} == "$kid" && ${w[4]} == "$ss" && ${w[6]} == "$fs" && ${w[7]} == "$esha" && ${w[9]} == "$pv" &&
+            ${w[10]} == "$pin" ]] ||
+            die "the ledger line of $v $b names another SEQ, KEYID, SIGSHA, FILESHA, ELFSHA, PINTAG or PIN than $name and $name.sig"
+        "$a/$board_outdir/host/funeos-plslot" check "$r/$name" --board "$b" --pin "$pin" > "$run/check" &&
+            [[ $(head -n 1 "$run/check") == "ok "* ]] ||
+            die "$a/$board_outdir/host/funeos-plslot check refuses $name for $b on pin $pin: $(head -n 1 "$run/check")"
+        python3 "$repo/build/sign/fwstate.py" plstrip --file "$r/$name" --elf "$run/elf" --notes "$run/n" > /dev/null ||
+            die "plstrip of $name failed"
+        cmp -s <(awk -v v="$v" '$1 == v' "$run/n") "$run/notes.txt" || die "the $v lines of $name's notes are not $review/$v/notes.txt"
+        rm -f "${run:?}/elf" "${run:?}/n"
+        [[ -f $kept/fw/$pv/rec/placed ]] || die "$pv, the image $name is pinned to, is not placed"
+        iname=$(boards_of "$kept/fw/$pv" | awk -v b="$b" '$1 == b {print $2}')
+        [[ -n $iname ]] || die "$kept/fw/$pv holds no $b image"
+        fid=$(python3 "$repo/build/sign/fwstate.py" id --image "$kept/fw/$pv/pub/$iname") || die "no funeos.id in $kept/fw/$pv/pub/$iname"
+        [[ $(awk '$1 == "board" {print $2}' <<< "$fid") == "$b" && $(awk '$1 == "version" {print $2}' <<< "$fid") == "$pv" &&
+            $(awk '$1 == "build" {print $2}' <<< "$fid") == "$pin" ]] || die "$kept/fw/$pv/pub/$iname is not the $b $pv build $pin"
+        line=$(awk -v t="$pv" -v b="$b" '$1 == t && $2 == b' "$kept/fw/$pv/rec/ledger.txt" | tail -n 1)
+        [[ -n $line && $(awk '{print $7}' <<< "$line") == "$(sha "$kept/fw/$pv/pub/$iname")" ]] ||
+            die "$kept/fw/$pv/pub/$iname is not the FILESHA of its $pv $b ledger line"
+        fsum[$b]=$fs ssum[$b]=$ss rsum[$b]=$(sha "$rec")
+    done
+    held_notes "$notes"
+    k=$kept/player/$v
+    if [[ -d $k ]]; then
+        kept_verify "$k" || die "$k does not hold its MANIFEST"
+        for b in "${bs[@]}"; do
+            name=$b-player.fnpl
+            for f in "$name" "$name.sig" "$name.sha256"; do
+                cmp -s "$a/work/out/release/$f" "$k/pub/$f" || die "$k/pub/$f is not $a's"
+            done
+            cmp -s "$review/$v/sums-$b-player.txt" "$k/rec/sums-$b-player.txt" ||
+                die "$k/rec/sums-$b-player.txt is not $review/$v/sums-$b-player.txt"
+        done
+        cmp -s "$a/.funeos-release" "$k/rec/.funeos-release" || die "$k/rec/.funeos-release is not $a's"
+        cmp -s "$run/notes.txt" "$k/rec/notes.txt" || die "$k/rec/notes.txt is not $review/$v/notes.txt"
+        say "stage-player $v: $k is there and holds $a's files, on to the backup copy"
+    else
+        mkdir -p "$kept/player"
+        tmpk=$kept/player/.$v.$id
+        mkdir "$tmpk" "$tmpk/pub" "$tmpk/rec"
+        for b in "${bs[@]}"; do
+            name=$b-player.fnpl
+            cp "$a/work/out/release/$name" "$a/work/out/release/$name.sig" "$a/work/out/release/$name.sha256" "$tmpk/pub/"
+            cp "$review/$v/sums-$b-player.txt" "$tmpk/rec/"
+            [[ $(sha "$tmpk/pub/$name") == "${fsum[$b]}" && $(sha "$tmpk/pub/$name.sig") == "${ssum[$b]}" &&
+                $(sha "$tmpk/rec/sums-$b-player.txt") == "${rsum[$b]}" ]] || die "the copy of $b's package set and record is not what was checked"
+            cmp -s "$tmpk/pub/$name.sha256" <(printf '%s  %s\n' "${fsum[$b]}" "$name") || die "the copy of $name.sha256 is not what was checked"
+        done
+        cp "$notes" "$tmpk/pub/release-notes.md"
+        held_notes "$tmpk/pub/release-notes.md"
+        cp "$a/.funeos-release" "$tmpk/rec/.funeos-release"
+        cp "$run/notes.txt" "$tmpk/rec/notes.txt"
+        awk -v t="$v" '$1 == t' "$run/pledger.txt" > "$tmpk/rec/ledger.txt"
+        chmod -R u=rwX,go=rX "$tmpk"
+        manifest_write "$tmpk"
+        [[ ! -e $k ]] || die "$k appeared while staging"
+        mv -T "$tmpk" "$k"
+        tmpk=
+        say "stage-player $v: kept in $k"
+    fi
+    backup_sync "player/$v"
+    say "stage-player $v: kept and backup copies equal"
+}
+
 stage_app() {
     [[ $# == 4 ]] || usage
     local app=$1 v=$2 d a pkg p h k f pk=() rest src
@@ -1059,16 +1185,16 @@ stage_app() {
 
 place_move() {
     local p=$1 kind=$2 v=${1##*/} app= fwseq_src
-    [[ $kind == fw ]] || app=$(appargs "$p") app=${app%% *}
+    [[ $kind == fw || $kind == player ]] || app=$(appargs "$p") app=${app%% *}
     fwseq_src=$(cat "$repo/build/sign/fwseq.sh")
     remote place-move served sstage id p kind v app fwseq_src <<'EOF'
 src=$sstage/run-$id/$p
 dst=$served/$p
 [[ -d $src ]] || die "no staged $src"
 fwseq() { bash -c "$fwseq_src" fwseq "$1"; }
-if [[ $kind == fw ]]; then
+if [[ $kind == fw || $kind == player ]]; then
     seq=$(fwseq "$v")
-    for d in "$served"/fw/v*; do
+    for d in "$served"/fw/v* "$served"/player/v*; do
         [[ -d $d ]] || continue
         n=${d##*/}
         [[ $n != "$v" ]] || continue
@@ -1099,7 +1225,11 @@ EOF
 
 publish() {
     local p=$1 k=$kept/$1 v=${1##*/} seq step r kid b name what
-    if [[ $p == fw/* ]]; then what="early $v"; else what="app $(appargs "$p")"; fi
+    case $p in
+        fw/*) what="early $v" ;;
+        player/*) what="player $v" ;;
+        *) what="app $(appargs "$p")" ;;
+    esac
     [[ -d $k ]] || die "$p is not staged: no $k"
     backups
     pull
@@ -1128,6 +1258,19 @@ publish() {
         done < <(boards_of "$k")
         for b in $(boards_for "$seq"); do
             [[ -f $k/rec/sums-$b.txt ]] || die "$k holds no $b, listed in $sitetxt"
+        done
+        public "$v" "$(field "$k/rec" rev)"
+    elif [[ $p == player/* ]]; then
+        seq=$(fwseq "$v")
+        [[ $seq != 0 ]] || die "$v gives no seq by fwseq.sh"
+        above fw "$v" "$seq"
+        while read -r b name; do
+            [[ ${status[$b]:-} == listed ]] || die "$b is not listed in $sitetxt, $k holds it"
+            read -r kid r < <(python3 "$repo/build/sign/fwstate.py" plshow "$k/pub/$name.sig") || die "$k/pub/$name.sig does not read"
+            inkeys "$kid" || die "S of $b is key $kid, no longer a key line of $sitetxt"
+        done < <(players_of "$k")
+        for b in $(boards_for "$seq"); do
+            [[ -f $k/rec/sums-$b-player.txt ]] || die "$k holds no $b, listed in $sitetxt"
         done
         public "$v" "$(field "$k/rec" rev)"
     else
@@ -1163,12 +1306,18 @@ publish() {
         [[ $(channel "$run/list.json" "$v") == early ]] || die "$base/fw/index.json does not list $v under early"
         for r in $(vpaths); do
             [[ $r == fw/* && $r != "$p" && -f $kept/$r/rec/placed && ! -f $kept/$r/pub/promoted ]] || continue
-            fetch "$r/" "$run/got"
             readback "$r"
             [[ $(channel "$run/list.json" "${r#fw/}") == none ]] || die "$base/fw/index.json still lists ${r#fw/}, replaced by $v"
         done
-    else
-        fetch "${p%/*}/" "$run/got"
+    fi
+    if [[ $p != apps/* ]]; then
+        fetch player/index.json "$run/feed.json"
+        [[ $(channel "$run/feed.json" "$v") == early ]] || die "$base/player/index.json does not list $v under early"
+        for r in $(vpaths); do
+            [[ $r == player/* && $r != "$p" && -f $kept/$r/rec/placed && ! -f $kept/$r/pub/promoted ]] || continue
+            readback "$r"
+            [[ $(channel "$run/feed.json" "${r#player/}") == none ]] || die "$base/player/index.json still lists ${r#player/}, replaced by $v"
+        done
     fi
     rm -f "${run:?}/got"
     say "$what: published"
@@ -1176,9 +1325,12 @@ publish() {
 
 promote() {
     [[ $# == 1 ]] || usage
-    local v=$1 p=fw/$1 k=$kept/fw/$1 seq step x s
+    local v=$1 p=fw/$1 k seq step x s tops=fw
     seq=$(fwseq "$v")
     [[ $seq != 0 ]] || die "$v gives no seq by fwseq.sh"
+    [[ ! -d $kept/fw/$v || ! -d $kept/player/$v ]] || die "$v is kept under both fw/ and player/"
+    [[ ! -d $kept/player/$v ]] || p=player/$v tops="fw player"
+    k=$kept/$p
     [[ -f $k/rec/placed ]] || die "$v is not placed"
     backups
     pull
@@ -1195,9 +1347,9 @@ promote() {
     esac
     if ((step == 1)); then
         for x in $(vpaths); do
-            [[ $x == fw/* && $x != "$p" && -f $kept/$x/rec/placed ]] || continue
-            s=$(fwseq "${x#fw/}")
-            ((seq > s)) || die "$v is not the listed early release: ${x#fw/} (seq $s) is placed at or above it"
+            [[ " $tops " == *" ${x%%/*} "* && $x != "$p" && -f $kept/$x/rec/placed ]] || continue
+            s=$(fwseq "${x##*/}")
+            ((seq > s)) || die "$v is not the listed early release: ${x##*/} (seq $s) is placed at or above it"
         done
     fi
     kept_start "$p" pub/promoted
@@ -1206,20 +1358,23 @@ promote() {
         local fwseq_src now
         fwseq_src=$(cat "$repo/build/sign/fwseq.sh")
         now=$(utc)
-        remote promote-write served v now fwseq_src <<'EOF'
-d=$served/fw/$v
+        remote promote-write served p v tops now fwseq_src <<'EOF'
+d=$served/$p
 [[ -d $d ]] || die "no $d"
 [[ ! -e $d/promoted ]] || die "$v is promoted on the site"
 fwseq() { bash -c "$fwseq_src" fwseq "$1"; }
 seq=$(fwseq "$v")
-for x in "$served"/fw/v*; do
-    [[ -d $x && ${x##*/} != "$v" ]] || continue
-    s=$(fwseq "${x##*/}")
-    if [[ -e $x/promoted ]]; then
-        ((seq > s)) || die "${x##*/} is promoted at or above $v"
-    else
-        ((seq > s)) || die "${x##*/} is an unpromoted dir at or above $v, so $v is not the listed early release"
-    fi
+read -r -a top <<< "$tops"
+for t in "${top[@]/#/$served/}"; do
+    for x in "$t"/v*; do
+        [[ -d $x && $x != "$d" ]] || continue
+        s=$(fwseq "${x##*/}")
+        if [[ -e $x/promoted ]]; then
+            ((seq > s)) || die "${x##*/} is promoted at or above $v"
+        else
+            ((seq > s)) || die "${x##*/} is an unpromoted dir at or above $v, so $v is not the listed early release"
+        fi
+    done
 done
 printf '%s\n' "$now" > "$d/promoted.tmp"
 chmod 644 "$d/promoted.tmp"
@@ -1239,8 +1394,12 @@ EOF
         backup_sync "$p"
     fi
     rebuild
-    fetch fw/index.json "$run/list.json"
-    [[ $(channel "$run/list.json" "$v") == release ]] || die "$base/fw/index.json does not list $v under release"
+    if [[ $p == fw/* ]]; then
+        fetch fw/index.json "$run/list.json"
+        [[ $(channel "$run/list.json" "$v") == release ]] || die "$base/fw/index.json does not list $v under release"
+    fi
+    fetch player/index.json "$run/feed.json"
+    [[ $(channel "$run/feed.json" "$v") == release ]] || die "$base/player/index.json does not list $v under release"
     say "promote $v: promoted"
 }
 
@@ -1253,14 +1412,14 @@ notes_log() {
 notes() {
     [[ $# == 2 ]] || usage
     local p=$1 file=$2 k new have step v
-    if [[ $p =~ ^fw/([^/]+)$ ]]; then
-        v=${BASH_REMATCH[1]}
+    if [[ $p =~ ^(fw|player)/([^/]+)$ ]]; then
+        v=${BASH_REMATCH[2]}
         [[ $(fwseq "$v") != 0 ]] || die "$p: $v gives no seq by fwseq.sh"
     else
-        [[ $p =~ ^apps/[a-z0-9]{1,12}/[0-9]+$ ]] || die "$p, want fw/VERSION or apps/ID/VERSION"
+        [[ $p =~ ^apps/[a-z0-9]{1,12}/[0-9]+$ ]] || die "$p, want fw/VERSION, player/VERSION or apps/ID/VERSION"
     fi
     file=$(realpath -e "$file") && [[ -f $file ]] || die "no $2"
-    [[ $p != fw/* ]] || held_notes "$file"
+    [[ $p == apps/* ]] || held_notes "$file"
     k=$kept/$p
     [[ -d $k ]] || die "$p is not staged: no $k"
     new=$(sha "$file")
@@ -1340,6 +1499,16 @@ recheck() {
             line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$k/rec/ledger.txt" | tail -n 1)
             [[ $(awk '{print $5}' <<< "$line") == "$ss" && $(awk '{print $7}' <<< "$line") == "$fs" ]] || die "$k/pub/$name is not its ledger line"
         done < <(boards_of "$k")
+    elif [[ $p == player/* ]]; then
+        while read -r b name; do
+            fs=$(sha "$k/pub/$name")
+            ss=$(sha "$k/pub/$name.sig")
+            [[ $(awk -v n="$name" '$2 == n {print $1}' "$k/rec/sums-$b-player.txt") == "$fs" &&
+                $(awk -v n="$name.sig" '$2 == n {print $1}' "$k/rec/sums-$b-player.txt") == "$ss" ]] || die "$k/pub/$name is not its record"
+            cmp -s "$k/pub/$name.sha256" <(printf '%s  %s\n' "$fs" "$name") || die "$k/pub/$name.sha256 is not the sum of $name"
+            line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$k/rec/ledger.txt" | tail -n 1)
+            [[ $(awk '{print $5}' <<< "$line") == "$ss" && $(awk '{print $7}' <<< "$line") == "$fs" ]] || die "$k/pub/$name is not its ledger line"
+        done < <(players_of "$k")
     else
         for name in "$k"/pub/*.fnapp; do
             fs=$(sha "$name")
@@ -1420,6 +1589,7 @@ EOF
 behind_paths=()
 case ${1:-} in
     stage) shift; (($# == 4)) || usage; start; stage "$@" ;;
+    stage-player) shift; (($# == 3)) || usage; start; stage_player "$@" ;;
     stage-app) shift; (($# == 4)) || usage; start; stage_app "$@" ;;
     early)
         shift
@@ -1427,6 +1597,13 @@ case ${1:-} in
         [[ $(fwseq "$1") != 0 ]] || die "$1 gives no seq by fwseq.sh"
         start
         publish "fw/$1"
+        ;;
+    player)
+        shift
+        (($# == 1)) || usage
+        [[ $(fwseq "$1") != 0 ]] || die "$1 gives no seq by fwseq.sh"
+        start
+        publish "player/$1"
         ;;
     app)
         shift

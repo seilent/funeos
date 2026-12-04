@@ -697,6 +697,7 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
         return false;
     maps_of(sc, xf.scale, tx, ty, t.s.w, t.s.h);
     MapsForms fm = maps_forms(sc, l, ground);
+    fm.scrim = sc.scrim_for;
     blend_scaled_maps(l.s, l.mask, p, t.s, c, sc.map_x.data(), sc.map_y.data(), l.key, q.a, true, &fm);
     return true;
 }
@@ -940,7 +941,7 @@ bool scrim_fits(const Frame& f, const Op& q, const LayerRef& l, const Op& n, con
 }
 
 bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt& t, Rect oc, Rect nc, fx dx, fx dy,
-                const FrameSources& src, FrameScratch& sc, const Plan* pl)
+                const FrameSources& src, FrameScratch& sc, const Plan* pl, Rect cut)
 {
     Rect r;
     if (!scrim_fits(f, q, l, n, t, oc, nc, dx, dy, r))
@@ -963,6 +964,10 @@ bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt
             sc.scrim_held = sc.scrim_seen = FrameScratch::ScrimKey{};
         }
         uint8_t* st = sc.scrim_rows.data();
+        if (!cut.empty()) {
+            sc.scrim_owed.assign((size_t)t.s.h, 0);
+            sc.scrim_owe = ScrimUnder{l.s.px, sc.scrim_owed.data(), cut, n.rgb, l.s.stride, n.a};
+        }
         auto stale = [&](uint8_t bit, int y0, int y1) {
             for (int y = std::max(y0, 0); y < std::min(y1, t.s.h); y++)
                 st[y] &= (uint8_t)~bit;
@@ -1032,9 +1037,15 @@ bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt
             while (e < r.y1 && !(skip && skip[e]) && act(e) == a)
                 e++;
             if (a == 2) {
-                scrim(l.s, t.s, Rect{r.x0, y, r.x1, e}, n.rgb, n.a, false);
+                int c0 = std::clamp(cut.y0, y, e), c1 = std::clamp(cut.y1, c0, e);
+                for (Rect b : {Rect{r.x0, y, r.x1, c0}, Rect{r.x0, c0, cut.x0, c1}, Rect{cut.x1, c0, r.x1, c1},
+                               Rect{r.x0, c1, r.x1, e}})
+                    if (!b.empty())
+                        scrim(l.s, t.s, b, n.rgb, n.a, false);
                 for (int j = y; j < e; j++)
                     st[j] |= kSeen;
+                for (int j = c0; j < c1; j++)
+                    sc.scrim_owed[(size_t)j] = 1;
                 sc.scrim_rows_direct += (uint32_t)(e - y);
                 sc.scrim_runs++;
                 direct = true;
@@ -1074,6 +1085,79 @@ bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt
         y = e;
     }
     return true;
+}
+
+bool maps_part(const Op& q, const LayerRef& l, const Tgt& t)
+{
+    const Xform& xf = q.xf;
+    return !t.m && q.part && !xf.hom && !xf.swivel && xf.angle == 0 && xf.scale > 0 && q.sample == Sample::Nearest &&
+           !toned(q) && !q.copy && l.keyed && l.fmt == LayerFmt::Masked && l.mask;
+}
+
+int scrim_part(const Frame& f, int i, int i1, const Op& q, const LayerRef& l, const Tgt& t, Rect oc, Rect nc, fx dx,
+               fx dy, const FrameSources& src, const FrameScratch& sc, const Plan* pl, Rect& cut)
+{
+    Rect r;
+    cut = Rect{};
+    if (!sc.scrim_under || dx || dy ||
+        (pl && (pl->v0 >= 0 || pl->m0 >= 0 || pl->q0 >= 0 || pl->fuse || pl->under)) ||
+        !scrim_fits(f, q, l, f.ops[i + 1], t, oc, nc, dx, dy, r))
+        return -1;
+    int part = -1;
+    int64_t most = 0;
+    for (int k = i + 2; k < i1; k++) {
+        const Op& o = f.ops[k];
+        LayerRef ol;
+        if (o.kind == OpKind::End)
+            continue;
+        if (o.kind != OpKind::Fill && (o.kind != OpKind::Quad || o.xf.hom))
+            break;
+        Rect b = geom(o).intersect(r);
+        int64_t n = b.empty() ? 0 : (int64_t)(b.x1 - b.x0) * (b.y1 - b.y0);
+        if (n > most && o.kind == OpKind::Quad && src.layer(o.layer, ol) && maps_part(o, ol, t)) {
+            part = k;
+            most = n;
+            cut = b;
+        }
+    }
+    for (int k = i + 2; part >= 0 && k < part; k++) {
+        Rect b = f.ops[k].kind == OpKind::End ? Rect{} : geom(f.ops[k]).intersect(cut);
+        if (b.empty())
+            continue;
+        if (b.y0 <= cut.y0)
+            cut.y0 = b.y1;
+        else if (b.y1 >= cut.y1)
+            cut.y1 = b.y0;
+        else if (b.y0 - cut.y0 >= cut.y1 - b.y1)
+            cut.y1 = b.y0;
+        else
+            cut.y0 = b.y1;
+        if (cut.empty())
+            part = -1;
+    }
+    if (part < 0)
+        cut = Rect{};
+    return part;
+}
+
+void scrim_flush(FrameScratch& sc, const Tgt& t)
+{
+    ScrimUnder& u = sc.scrim_owe;
+    Surface page = t.s;
+    page.px = static_cast<Pix*>(const_cast<void*>(u.page));
+    page.stride = u.stride;
+    for (int y = u.r.y0; y < u.r.y1;) {
+        int e = y + 1;
+        if (u.rows[y]) {
+            while (e < u.r.y1 && u.rows[e])
+                e++;
+            scrim(page, t.s, Rect{u.r.x0, y, u.r.x1, e}, u.rgb, u.a, false);
+            std::fill(u.rows + y, u.rows + e, 0);
+        }
+        y = e;
+    }
+    sc.scrim_rows_under += u.fused;
+    u.fused = 0;
 }
 
 Op group_quad(const Op& o, fx dx, fx dy)
@@ -2197,6 +2281,7 @@ int held_page(const Frame& f, int i, int end, Tgt& t, Rect oc, const FrameSource
 void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip, const FrameSources& src,
                 FrameScratch& sc, size_t used, int level, int first, bool& ok, const Plan* pl)
 {
+    int owe = -1;
     for (int i = i0; i < i1; i++) {
         const Op& o = f.ops[i];
         if (o.kind == OpKind::End)
@@ -2382,15 +2467,26 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                     sc.owed.set((size_t)i);
                 continue;
             }
-            if (i == first && i + 1 < i1 &&
-                page_scrim(f, q, lr, f.ops[i + 1], t, oc, shift(f.ops[i + 1].clip, dx, dy).intersect(clip), dx, dy,
-                           src, sc, pl)) {
-                i++;
-                continue;
+            if (i == first && i + 1 < i1) {
+                Rect nc = shift(f.ops[i + 1].clip, dx, dy).intersect(clip), cut;
+                int part = scrim_part(f, i, i1, q, lr, t, oc, nc, dx, dy, src, sc, pl, cut);
+                if (page_scrim(f, q, lr, f.ops[i + 1], t, oc, nc, dx, dy, src, sc, pl, cut)) {
+                    owe = part;
+                    i++;
+                    continue;
+                }
             }
             prof::Scope pq(q.blend == Blend::Copy && q.a >= 256 ? prof::FrameCopy : prof::FrameBlend);
             const ColSpan* skip = pl && i == first ? cover_of(f, i, q, lr, t, src, sc) : nullptr;
-            if (run_quad(f, i == first, q, lr, t, oc, sc, nullptr, skip))
+            if (i == owe)
+                sc.scrim_for = &sc.scrim_owe;
+            bool drawn = run_quad(f, i == first, q, lr, t, oc, sc, nullptr, skip);
+            if (i == owe) {
+                sc.scrim_for = nullptr;
+                scrim_flush(sc, t);
+                owe = -1;
+            }
+            if (drawn)
                 continue;
             ok = false;
             if (lr.fmt != LayerFmt::Mip)
@@ -2553,7 +2649,8 @@ size_t FrameScratch::bytes() const
                leave_idx.capacity() + part_rows.r16.capacity() * sizeof(PartRow<uint16_t>) +
                part_rows.r32.capacity() * sizeof(PartRow<uint32_t>) +
                (map_x.capacity() + map_y.capacity() + over_x.capacity() + over_y.capacity()) * sizeof(int) +
-               scrim.capacity() * sizeof(Pix) + scrim_rows.capacity() + skip.capacity() * sizeof(ColSpan);
+               scrim.capacity() * sizeof(Pix) + scrim_rows.capacity() + scrim_owed.capacity() +
+               skip.capacity() * sizeof(ColSpan);
     for (const KeptRows& k : rows)
         n += k.rows.capacity() * sizeof(WarpRow);
     for (const KeptTurn& k : turns)

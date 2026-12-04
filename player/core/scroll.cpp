@@ -65,6 +65,37 @@ constexpr Tables kTab[] = {
 
 const Tables& tab(ScrollKind k) { return kTab[(int)k]; }
 
+constexpr double kListDecay = 1000.0 / kTick * -cln((double)tok::motion_listFlingRetention / kOne);
+constexpr double kCoastDecay = 1000.0 / kTick * -cln((double)tok::motion_listFlingHardRetention / kOne);
+constexpr double kRise = 3600 * -cln(1 - (double)tok::motion_listFlingOnsetStep / kOne);
+constexpr int kEaseMs = (int)((kListDecay - kCoastDecay) / kRise * 1000);
+static_assert(kCoastDecay > 0 && kCoastDecay < kListDecay && kRise > 0 && kEaseMs >= 1 && kEaseMs <= 255);
+
+struct Ms {
+    int64_t keep, travel;
+};
+
+constexpr Ms one_ms(double k)
+{
+    double f = cexp(-k / 1000);
+    return {(int64_t)(f * (1 << kQ) + 0.5), (int64_t)((1 - f) / k * (1 << kQ) + 0.5)};
+}
+
+struct Ease {
+    Ms row[kEaseMs + 1];
+};
+
+constexpr Ease make_ease()
+{
+    Ease e{};
+    for (int i = 0; i <= kEaseMs; i++)
+        e.row[i] = one_ms(kListDecay - kRise * i / 1000);
+    return e;
+}
+
+constexpr Ms kCoast = one_ms(kCoastDecay);
+constexpr Ease kEase = make_ease();
+
 int64_t abs64(int64_t v) { return v < 0 ? -v : v; }
 
 int64_t decay(const int64_t* keep, int64_t v, int64_t dt)
@@ -221,6 +252,7 @@ void Scroll::stop()
     fling_ = from_move_ = false;
     anim_ = false;
     v_ = 0;
+    coast_ms_ = ease_ms_ = 0;
 }
 
 bool Scroll::grab(int64_t at)
@@ -320,6 +352,13 @@ void Scroll::release(int64_t now, int64_t v_finger)
     v_ = v;
     last_ = now;
     fling_ = true;
+    if (kind_ != ScrollKind::List)
+        return;
+    int n = 0;
+    for (int64_t s = abs64(v_), knee = std_u(tok::motion_listFlingKnee); s > knee; n++)
+        s = (s * kCoast.keep) >> kQ;
+    coast_ms_ = std::max(0, n - kEaseMs);
+    ease_ms_ = std::min(n, kEaseMs);
 }
 
 void Scroll::release(int64_t now, const Velocity& v)
@@ -379,19 +418,37 @@ bool Scroll::step(int64_t now)
     int64_t span = std::clamp<int64_t>(now - last_, 0, from_move_ ? kWindow + kMaxStep : kMaxStep);
     last_ = now;
     from_move_ = false;
-    for (; span > 0; span -= kMaxStep) {
-        int dt = (int)std::min<int64_t>(span, kMaxStep);
-        pos64 p = pos_ + ((v_ * t.travel[dt]) >> kQ);
+    while (span > 0) {
+        int dt = 1;
+        pos64 d;
+        int64_t v;
+        if (coast_ms_ > 0 || ease_ms_ > 0) {
+            const Ms& m = coast_ms_ > 0 ? kCoast : kEase.row[ease_ms_];
+            if (coast_ms_ > 0)
+                coast_ms_--;
+            else
+                ease_ms_--;
+            int64_t s = abs64(v_), sign = v_ < 0 ? -1 : 1;
+            d = sign * ((s * m.travel) >> kQ);
+            v = sign * ((s * m.keep) >> kQ);
+        } else {
+            dt = (int)std::min<int64_t>(span, kMaxStep);
+            d = (v_ * t.travel[dt]) >> kQ;
+            v = (v_ * t.keep[dt]) >> kQ;
+        }
+        span -= dt;
+        pos64 p = pos_ + d;
         if ((p < 0 || p > limit_) && ends()) {
             pos64 lead = std::min<pos64>(abs64(v_) * kLead / 1000, std_u(tok::motion_overscrollCap));
             pos_ = p < 0 ? -lead : limit_ + lead;
             fling_ = false;
             v_ = 0;
+            coast_ms_ = ease_ms_ = 0;
             back_ = pos_ < 0 || pos_ > limit_;
             return true;
         }
         bool inside = write(p);
-        v_ = (v_ * t.keep[dt]) >> kQ;
+        v_ = v;
         if (!inside || abs64(v_) < stop_of(kind_)) {
             stop();
             return true;

@@ -82,6 +82,7 @@ private:
     fx start_finger_ = 0;
     bool fling_ = false, anim_ = false, from_move_ = false;
     int64_t v_ = 0, last_ = 0;
+    int coast_ms_ = 0, ease_ms_ = 0;
     pos64 from_ = 0, to_ = 0;
     int64_t anim_start_ = 0;
     int anim_ms_ = 0;

@@ -980,6 +980,9 @@ motion.qpFlingRetention 0.972 ratio
 motion.qpFlingStop 50 u_per_s
 motion.qpFlingScale 0.81 ratio
 motion.listFlingStop 106 u_per_s
+motion.listFlingKnee 982 u_per_s
+motion.listFlingHardRetention 0.986 ratio
+motion.listFlingOnsetStep 0.02 ratio
 motion.overscrollLead 7 ms
 motion.overscrollCap 7.1 u
 motion.overscrollBackQp 100 ms

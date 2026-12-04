@@ -6,6 +6,12 @@ die() {
     echo "release-build: $*" >&2
     exit 1
 }
+player=0
+if [[ ${1:-} == --player ]]; then
+    player=1
+    shift
+fi
+(($# == 0)) || { echo "usage: release-build.sh [--player]" >&2; exit 2; }
 f=$repo/.funeos-release
 [[ -f $f ]] || die "no $f, make the mirror with build/release/release-mirror.sh"
 rev=$(awk '$1 == "rev" {print $2}' "$f")
@@ -34,10 +40,10 @@ step() {
     echo "release-build: $*" | tee -a "$log"
     "$@" >> "$log" 2>&1 || die "$* failed, log $log"
 }
-step kernel/fetch.sh
+((player)) || step kernel/fetch.sh
 step player/bt/build.sh all
 step player/mtp/build.sh all
-step kernel/build.sh all
+((player)) || step kernel/build.sh all
 . "$repo/player/dev/boards.sh"
 boards=() upts=()
 for b in $(board_names); do
@@ -53,12 +59,22 @@ for b in "${boards[@]}"; do
     board_facts "$b"
     step env BOARD="$b" player/build.sh "$board_arch"
     step env BOARD="$b" player/build.sh host
-    step "$board_image/fw.sh" all
+    if ((!player)); then
+        step "$board_image/fw.sh" all
+    elif [[ $(awk '$1 == "base" {print $4}' "$board_image/image.conf") == scratch ]]; then
+        step "$board_image/fw.sh" unpack
+    fi
 done
+elfs=()
 for b in "${boards[@]}"; do
     board_facts "$b"
     step player/dev/mapkeep.sh --class image "$board_outdir/$board_arch"
+    elfs+=("$repo/$board_outdir/$board_arch/funeos")
 done
+if ((player)); then
+    echo "release-build: $version rev $rev, players ${elfs[*]}"
+    exit 0
+fi
 for u in "${upts[@]}"; do
     sha256sum "$repo/work/out/$u" | tee "$repo/$u.sha256"
 done

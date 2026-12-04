@@ -12736,6 +12736,7 @@ int main(int argc, char** argv)
         ro.phase = [&app] { return stats_label(app, now_ns() / 1000000); };
         rt.open(ro);
         art.set_ui_fifo(rt.ui_flag());
+        app.set_ui_fifo(rt.ui_flag());
     }
 #endif
     CfsCanary canary;
@@ -13807,6 +13808,7 @@ int main(int argc, char** argv)
                 ri.screen = app.screen_on();
                 ri.building = player.building();
                 ri.starting = player.starting();
+                ri.heavy = app.rt_heavy();
                 ri.frames = frames_drawn;
                 if (engine) {
                     fa::UiGate g = engine->ui_rt_ok();
@@ -14091,6 +14093,7 @@ int main(int argc, char** argv)
         boost.stop();
     }
     art.set_ui_fifo(nullptr);
+    app.set_ui_fifo(nullptr);
     rt.stop();
     canary.stop();
 #if FD_NET

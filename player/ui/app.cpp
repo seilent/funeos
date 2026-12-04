@@ -632,10 +632,15 @@ QpKeys App::qp_keys() const
     return k;
 }
 
+bool App::qp_res_stale(const QpKeys& k) const
+{
+    return !qp_res_ok_ || k.marks != qp_res_keys_.marks || k.rev != qp_res_keys_.rev || k.lib != qp_res_keys_.lib;
+}
+
 const QpLists& App::qp_lists(bool link, bool full)
 {
     QpKeys k = qp_keys();
-    bool a = !qp_res_ok_ || k.marks != qp_res_keys_.marks || k.rev != qp_res_keys_.rev || k.lib != qp_res_keys_.lib;
+    bool a = qp_res_stale(k);
     QpLists& out = full ? qp_full_ : qp_lists_;
     bool& ok = full ? qp_full_ok_ : qp_lists_ok_;
     if (!a && ok && k == out.keys)
@@ -6133,6 +6138,8 @@ bool App::qp_rebuild_due() const
 {
     return qp_stale() && over_ == Over::None && !pan_moving_ && !pan_drag_ && (phase_ != Phase::Home || !qp_.pressed());
 }
+
+bool App::rt_heavy() const { return lib_rt_ || (!po_ && qp_rebuild_due() && qp_res_stale(qp_keys())); }
 
 uint32_t App::recent_row(uint64_t id, std::string& origin)
 {
@@ -24119,7 +24126,10 @@ void App::tick_at(int64_t now)
     books_tick(now);
     apps_tick(now);
     svc_tick(now);
-    if (pending_ && library_due(now)) {
+    bool lib = pending_ && library_due(now);
+    bool defer = lib && lib_rt_ != 1 && ui_fifo_ && ui_fifo_->load(std::memory_order_relaxed);
+    lib_rt_ = defer ? 1 : lib ? 2 : 0;
+    if (lib && !defer) {
         if (run_waits())
             close_card_overlays(now);
         apply_library(now);

@@ -70,7 +70,7 @@ struct UiRtOpen {
 struct UiRtIn {
     int64_t now = 0;
     bool started = false, screen = false, output_rt = true, live = false, a2dp = false, floor = false;
-    bool restart = false, restore = false, starting = false;
+    bool restart = false, restore = false, starting = false, heavy = false;
     uint8_t start = 0;
     uint32_t building = 0, starts = 0, ring_ms = 0, frames = 0;
     int32_t full_ms = -1;

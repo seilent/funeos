@@ -1900,6 +1900,8 @@ public:
     void enter_power_off(bool update, int64_t now);
     bool power_shown() const { return po_; }
     bool power_update() const { return po_update_; }
+    bool rt_heavy() const;
+    void set_ui_fifo(const std::atomic<bool>* f) { ui_fifo_ = f; }
     void render_power(Canvas& c);
     bool rescue_wanted() const { return rescue_; }
     const std::string& rescue_line() const { return rescue_line_; }
@@ -2099,6 +2101,7 @@ private:
     QpNow qp_now() const;
     bool qp_stale() const;
     bool qp_rebuild_due() const;
+    bool qp_res_stale(const QpKeys& k) const;
     QpKeys qp_keys() const;
     const QpLists& qp_lists(bool link = false, bool full = false);
     uint32_t recent_row(uint64_t id, std::string& origin);
@@ -4071,6 +4074,8 @@ private:
     Rect layer_bounds_;
     std::shared_ptr<const Snapshot> pending_;
     std::shared_ptr<const Folders> pending_folders_;
+    const std::atomic<bool>* ui_fifo_ = nullptr;
+    uint8_t lib_rt_ = 0;
 
     Player* player_ = nullptr;
     GlyphCache glyphs_;

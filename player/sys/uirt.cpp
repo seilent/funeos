@@ -657,6 +657,7 @@ int UiRt::hold(const UiRtIn& in, char* b, size_t n) const
                     : restore_ == 1 ? "restore"
                     : term_         ? "start"
                     : in.restart    ? "restart"
+                    : in.heavy      ? "rebuild"
                                     : nullptr;
     if (w) {
         snprintf(b, n, "%s", w);

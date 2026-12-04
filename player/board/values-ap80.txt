@@ -12,7 +12,7 @@ trait kFbBlue 0
 trait kFbRotated 1
 trait kFbFlip 0
 trait kFbTe 1
-trait kFrameBudgetUs 16270
+trait kFrameBudgetUs 16240
 trait kDisplay Fbdev
 trait kOutputW 360
 trait kOutputH 480

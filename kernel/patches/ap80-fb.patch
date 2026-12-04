@@ -60,8 +60,8 @@ index 0000000..816e497
 +#include "fb_v10/lcd_regs.h"
 +
 +#define AP80FB_PAGES		2
-+#define AP80FB_SLEEP		_IOR('F', 0x20, int)
-+#define AP80FB_WAIT_DONE	_IOR('F', 0x30, int)
++#define AP80FB_SLEEP		0x80044620
++#define AP80FB_WAIT_DONE	0x80044630
 +#define AP80FB_INIT_DIV		256
 +#define AP80FB_GRAM_CMD		0x2c2c2c2c
 +#define AP80FB_WAIT_MS		300

@@ -656,11 +656,11 @@ void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect
         in[(size_t)b] = 2;
 }
 
-void GlBackend::ink_scan(int key, const MipView& v, std::initializer_list<const std::vector<Rect>*> owed,
-                         uint32_t layer, uint32_t version)
+int GlBackend::ink_scan(int key, const MipView& v, std::initializer_list<const std::vector<Rect>*> owed,
+                        uint32_t layer, uint32_t version)
 {
     if (key <= 0 || !open_ || !v.v)
-        return;
+        return 0;
     if ((int)ink_.size() <= key)
         ink_.resize((size_t)key + 1);
     std::vector<uint8_t>& in = ink_[(size_t)key];
@@ -668,9 +668,9 @@ void GlBackend::ink_scan(int key, const MipView& v, std::initializer_list<const 
     if (in.size() != bins)
         in.assign(bins, 2);
     if (!held(key, layer, version))
-        return;
+        return 0;
     prof::Scope pc(prof::Copy);
-    int top = v.r.y0 - 1, w = v.r.x1 - v.r.x0;
+    int top = v.r.y0 - 1, w = v.r.x1 - v.r.x0, done = 0;
     uint32_t k = v.k & 0xFFFFFF;
     for (size_t b = 0; b < bins; b++) {
         if (in[b] != 2)
@@ -689,7 +689,19 @@ void GlBackend::ink_scan(int key, const MipView& v, std::initializer_list<const 
                       : std::any_of(v.v + a, v.v + a + w, [&](uint32_t p) { return (p & 0xFFFFFF) != k; });
         }
         in[b] = ink;
+        done++;
     }
+    return done;
+}
+
+int GlBackend::ink_owed(int key, uint32_t layer, uint32_t version) const
+{
+    if (key <= 0 || !held(key, layer, version))
+        return 0;
+    size_t bins = (size_t)(shape(key).h + kGlInkRows - 1) / kGlInkRows;
+    if (key >= (int)ink_.size() || ink_[(size_t)key].size() != bins)
+        return (int)bins;
+    return (int)std::count(ink_[(size_t)key].begin(), ink_[(size_t)key].end(), (uint8_t)2);
 }
 
 const uint8_t* GlBackend::ink(int key, int& bins) const

@@ -191,6 +191,16 @@ int64_t GpuDevice::gpu_due(int64_t now) const
     return next + (int64_t)(gpu_queued() + (pend && pb < 2)) * period;
 }
 
+int64_t GpuDevice::gpu_vblank(int64_t now) const
+{
+    const Presenter& s = static_cast<const Presenter&>(*this);
+    auto lk = s.scan_lock();
+    int64_t vbl = s.scan_vbl_ns(), period = s.scan_period_ns();
+    if (vbl <= 0 || period <= 0)
+        return -1;
+    return vbl + std::max<int64_t>(1, (now - vbl + period - 1) / period) * period;
+}
+
 void GpuDevice::gpu_service()
 {
     Presenter& s = static_cast<Presenter&>(*this);

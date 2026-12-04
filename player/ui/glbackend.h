@@ -455,8 +455,9 @@ public:
     bool write(int key, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band = false,
                const SlotDamage* d = nullptr, bool cells = false);
     void wrote(int key, Rect dirty, bool whole, int64_t bytes = 0, const Rect* paid = nullptr);
-    void ink_scan(int key, const MipView& v, std::initializer_list<const std::vector<Rect>*> owed, uint32_t layer,
-                  uint32_t version);
+    int ink_scan(int key, const MipView& v, std::initializer_list<const std::vector<Rect>*> owed, uint32_t layer,
+                 uint32_t version);
+    int ink_owed(int key, uint32_t layer, uint32_t version) const;
     const uint8_t* ink(int key, int& bins) const;
     const uint32_t* now(int key, int* stride, bool other = false, Rect* owed = nullptr, uint32_t* version = nullptr,
                         uint32_t* layer = nullptr) const;

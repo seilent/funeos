@@ -78,6 +78,7 @@ public:
     void gpu_detach();
     void gpu_depth(int d);
     int64_t gpu_due(int64_t now) const;
+    int64_t gpu_vblank(int64_t now) const;
     bool gpu_up() const { return gpu_up_.load(); }
     bool gpu_off() const;
     bool gpu_after() const;

@@ -708,7 +708,6 @@ int home_glow_reach() { return px(tok::homeGlowDilate) + px(tok::homeGlow); }
 static_assert(tok::qpPeekScale >= kOne / 4 && tok::motion_quickplayScale >= kOne / 4,
               "pan scales under 0.25 need a second mip level");
 
-constexpr int kMipBands = 6;
 constexpr int kSpriteBands = 16;
 constexpr int kNpTicksRows = std::max(60, std_px(fx_div(fx_int(60), fx_int(3))) + 2);
 constexpr int kNpStrips = np_strip_parts(), kNpStripRows = np_strip_rows(), kNpRoleParts = 255;
@@ -723,7 +722,8 @@ constexpr size_t kLeaveOwes = 8;
 constexpr int kLeaveRetries = 3;
 constexpr int kWholeDecays = 3;
 #ifdef FD_GL
-constexpr int kGpuBandRows = 160;
+constexpr int kGpuBandRows = 160, kGpuPostBands = 48, kGpuPostRows = 20;
+constexpr int64_t kGpuPostSlackNs = 1000000;
 constexpr const char* kPanSlots[] = {"QpL0", "QpL1", "MenuL0", "MenuL1", "PanRing"};
 constexpr int64_t kGpuAheadMs = 16;
 constexpr int64_t kNpExitWaitMs = 1000;
@@ -2372,14 +2372,14 @@ void App::level_start(MipLevel& lv, Rect src, bool coverage, uint32_t key, int& 
 }
 
 bool App::level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* m, uint32_t key, MipBlocks* b0,
-                      bool all)
+                      bool all, int bands)
 {
     if constexpr (board::kMipPan) {
         int rows = lv.r.y1;
         if (done >= rows)
             return true;
         prof::Scope pb(prof::MipBuild);
-        int to = all ? rows : std::min(rows, done + (rows - lv.r.y0 + kMipBands - 1) / kMipBands);
+        int to = all ? rows : std::min(rows, done + (rows - lv.r.y0 + bands - 1) / bands);
         Rect band{lv.src.x0, std::max(lv.src.y0, 2 * done), lv.src.x1, std::min(lv.src.y1, 2 * to)};
         mip_update(s, m, band, lv);
         if (b0)
@@ -2395,6 +2395,10 @@ void App::pan_levels()
     Scope scope(Fit::Std, "home");
     if constexpr (board::kMipPan) {
         prof::Scope pb(prof::MipBuild);
+#ifdef FD_GL
+        pan_unit_.next();
+        pan_bin_.next();
+#endif
         Surface ms = layer_[1].surface(), qs = qp_layer().surface();
         uint8_t* mm = mask_of(layer_[1]);
         Rect panel = pan_qp();
@@ -2528,14 +2532,14 @@ int App::menu_focus_levels(int64_t render_at, Rect* out)
     return 0;
 }
 
-void App::menu_bands(bool all)
+void App::menu_bands(bool all, int bands)
 {
     if constexpr (board::kMipPan) {
         if (menu_band_ >= menu1_.r.y1)
             return;
         Surface ms = layer_[1].surface();
         uint8_t* mm = mask_of(layer_[1]);
-        bool done = level_bands(menu1_, menu_band_, ms, mm, menu_key(mm), kPanFront ? nullptr : &menu0_, all);
+        bool done = level_bands(menu1_, menu_band_, ms, mm, menu_key(mm), kPanFront ? nullptr : &menu0_, all, bands);
         lm_.l1 = mip_view(menu1_);
         if (done) {
             lm_.l0 = mip_view(ms, mm, kScreen, menu_key(mm), &menu0_);
@@ -2546,7 +2550,7 @@ void App::menu_bands(bool all)
     }
 }
 
-void App::qp_level(bool all)
+void App::qp_level(bool all, int bands)
 {
     if constexpr (board::kMipPan) {
         Rect panel = pan_qp();
@@ -2561,7 +2565,7 @@ void App::qp_level(bool all)
         if (qp_band_ >= qp1_.r.y1)
             return;
         if (level_bands(qp1_, qp_band_, qp_layer().surface(), mask_of(qp_layer()), qp_key(mask_of(qp_layer())),
-                        nullptr, all))
+                        nullptr, all, bands))
             lq_.l1 = mip_view(qp1_);
     }
 }
@@ -4647,32 +4651,54 @@ void App::gpu_pan_bands()
 {
     Scope scope(Fit::Std, "home");
     uint64_t u0 = backend_.stats().upload;
-    int64_t t0 = log_info_on() ? prof::mono_ns() : 0;
-    if (!pan_lq_)
-        qp_level(false);
-    if (!pan_lm_)
-        menu_bands(false);
-    int vq = pan_lq_ > 0, vm = pan_lm_ > 0;
+    int64_t t0 = prof::mono_ns(), vbl = gpu_p_ ? gpu_p_->gpu_vblank(t0) : -1,
+            end = vbl < 0 ? -1 : vbl - kGpuPostSlackNs;
+    int vq = pan_lq_ > 0, vm = pan_lm_ > 0, units = 0;
     const MipView* views[4] = {&lq_.l0, &lq_.l1, &lm_.l0, &lm_.l1};
-    for (int s = 0; s < 4; s++) {
-        if (s == vq || s == 2 + vm)
-            continue;
-        int64_t room = pan_left_ - (int64_t)(backend_.stats().upload - u0),
-                row = (int64_t)(views[s]->r.x1 - views[s]->r.x0 + 2) * (int64_t)sizeof(uint32_t);
-        if (row > 0 && room >= row)
-            gpu_fill(s, *views[s], gpu_avail(s), (int)std::min<int64_t>(kGpuBandRows, room / row));
+    auto fill = [&] {
+        for (int s = 0; s < 4; s++) {
+            if (s == vq || s == 2 + vm)
+                continue;
+            int64_t room = pan_left_ - (int64_t)(backend_.stats().upload - u0),
+                    row = (int64_t)(views[s]->r.x1 - views[s]->r.x0 + 2) * 2 * (int64_t)sizeof(uint32_t);
+            if (row > 0 && room >= row)
+                gpu_fill(s, *views[s], gpu_avail(s), (int)std::min<int64_t>(kGpuPostRows, room / row));
+        }
+    };
+    auto owed = [&] {
+        return (!vq && qp_band_ >= 0 && qp_band_ < qp1_.r.y1) || (!vm && menu_band_ < menu1_.r.y1);
+    };
+    for (int64_t a = t0; a + pan_unit_.ns <= end; a = prof::mono_ns()) {
+        bool build = owed();
+        uint64_t u = backend_.stats().upload;
+        if (!vq)
+            qp_level(false, kGpuPostBands);
+        if (!vm)
+            menu_bands(false, kGpuPostBands);
+        fill();
+        if (!build && backend_.stats().upload == u)
+            break;
+        pan_unit_.took(prof::mono_ns() - a);
+        units++;
     }
     pan_ups_.bands = (int64_t)(backend_.stats().upload - u0);
     for (std::vector<Rect>& o : pan_owed_)
         o.clear();
     for (const std::pair<int, Rect>& f : gpu_focus_)
         pan_owed_[f.first - 2].push_back(f.second);
-    for (int s = 0; s < 4; s++)
-        backend_.ink_scan(s + 1, *views[s], {s < 2 ? nullptr : &pan_owed_[s - 2]}, (uint32_t)s + 1,
-                          backend_.pan_version(s));
-    if (pan_ups_.bands && log_info_on())
-        log_info("funeos: gl pan bands after the post: %lld kB, %.1f ms\n", (long long)(pan_ups_.bands >> 10),
-                 (prof::mono_ns() - t0) / 1e6);
+    for (int s = 0; s < 4; s++) {
+        int bins = backend_.ink_owed(s + 1, (uint32_t)s + 1, backend_.pan_version(s));
+        int64_t a = prof::mono_ns();
+        if (!bins || a + bins * pan_bin_.ns > end)
+            continue;
+        if (int done = backend_.ink_scan(s + 1, *views[s], {s < 2 ? nullptr : &pan_owed_[s - 2]}, (uint32_t)s + 1,
+                                         backend_.pan_version(s)))
+            pan_bin_.took((prof::mono_ns() - a) / done);
+    }
+    if ((pan_ups_.bands || units) && log_info_on())
+        log_info("funeos: gl pan bands after the post: %lld kB, %.1f ms, %d units, %.1f ms to spare\n",
+                 (long long)(pan_ups_.bands >> 10), (prof::mono_ns() - t0) / 1e6, units,
+                 (end - prof::mono_ns()) / 1e6);
 }
 #endif
 

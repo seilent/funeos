@@ -3515,11 +3515,11 @@ private:
 #endif
     void pan_levels();
     int menu_focus_levels(int64_t render_at, Rect* out = nullptr);
-    void menu_bands(bool all);
+    void menu_bands(bool all, int bands = kMipBands);
     void level_start(MipLevel& lv, Rect src, bool coverage, uint32_t key, int& done);
     bool level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* m, uint32_t key, MipBlocks* b0,
-                     bool all);
-    void qp_level(bool all);
+                     bool all, int bands = kMipBands);
+    void qp_level(bool all, int bands = kMipBands);
     int64_t pan_now(int64_t now) const
     {
 #ifdef FD_GL
@@ -4812,6 +4812,15 @@ private:
     GlPanUps pan_ups_;
     int pan_lq_ = 0, pan_lm_ = 0;
     int64_t pan_left_ = 0;
+    struct PostCost {
+        int64_t ns = 0, lo = 0;
+        void took(int64_t v)
+        {
+            ns = v;
+            lo = lo ? std::min(lo, v) : v;
+        }
+        void next() { ns = std::exchange(lo, 0); }
+    } pan_unit_, pan_bin_;
     std::vector<Rect> pan_owed_[2];
     uint32_t content_ver_ = 0, leave_ver_ = 0;
     int content_rows_ = 0, leave_rows_ = 0, prep_row_ = -1, twin_focus_ = -1, gprep_holds_ = 0;
@@ -5048,6 +5057,7 @@ private:
         bool on = false, done = false;
     } bdwarm_;
     static constexpr int kMixHoldFrames = 4;
+    static constexpr int kMipBands = 6;
     static constexpr long kFoldKeepKb = (long)((size_t)kPortraitW * kPortraitH * sizeof(Pix) >> 10);
     int64_t mix_ns_ = 0;
     struct FrontBands {

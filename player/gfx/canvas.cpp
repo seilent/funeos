@@ -695,16 +695,13 @@ template <class F, class L> std::vector<Tap> bil_cols;
 template <class F, class L> std::vector<Tap> bil_rows;
 template <class F, class L> std::vector<uint32_t> bil_lines;
 
-template <class F, class L>
-void bilinear(const ImageT<F, L>& img, Rect64 r, Rect out, Rect part, std::vector<typename F::T>& rgb,
-              std::vector<uint8_t>& cov)
+template <class F, class L, class Put>
+void bilinear_each(const ImageT<F, L>& img, Rect64 r, Rect out, Rect part, Put&& put)
 {
     std::vector<Tap>& cols = bil_cols<F, L>;
     std::vector<Tap>& rows = bil_rows<F, L>;
     std::vector<uint32_t>& lines = bil_lines<F, L>;
     int ow = out.x1 - out.x0, oh = out.y1 - out.y0, pw = part.x1 - part.x0;
-    rgb.assign((size_t)pw * (part.y1 - part.y0), 0);
-    cov.assign((size_t)pw * (part.y1 - part.y0), 0);
     taps(ow, r.x0, r.x1, img.w, cols);
     taps(oh, r.y0, r.y1, img.h, rows);
     lines.resize((size_t)pw * 4);
@@ -739,11 +736,23 @@ void bilinear(const ImageT<F, L>& img, Rect64 r, Rect out, Rect part, std::vecto
             size_t n = (size_t)(i - part.x0) * 2;
             uint32_t rbt = t[n], rbb = b[n], gt = t[n + 1] >> 8, gb = b[n + 1] >> 8;
             uint32_t o = mix(rbt >> 16, rbb >> 16) << 16 | mix(gt, gb) << 8 | mix(rbt & 0xFFFF, rbb & 0xFFFF);
-            size_t k = (size_t)(j - part.y0) * pw + (i - part.x0);
-            rgb[k] = F::pack(o);
-            cov[k] = (uint8_t)std::min(255, tx.cov * ty.cov * 255 / 4096);
+            put(i, j, F::pack(o), std::min(255, tx.cov * ty.cov * 255 / 4096));
         }
     }
+}
+
+template <class F, class L>
+void bilinear(const ImageT<F, L>& img, Rect64 r, Rect out, Rect part, std::vector<typename F::T>& rgb,
+              std::vector<uint8_t>& cov)
+{
+    int pw = part.x1 - part.x0;
+    rgb.assign((size_t)pw * (part.y1 - part.y0), 0);
+    cov.assign((size_t)pw * (part.y1 - part.y0), 0);
+    bilinear_each(img, r, out, part, [&](int i, int j, typename F::T v, int c) {
+        size_t k = (size_t)(j - part.y0) * pw + (i - part.x0);
+        rgb[k] = v;
+        cov[k] = (uint8_t)c;
+    });
 }
 
 }
@@ -838,11 +847,24 @@ void CanvasT<F, L>::blit_bilinear(const ImageT<F, L>& img, Rect64 r, int a, ArtK
     int ox = out.x0, oy = out.y0;
     Rect64 local{r.x0 - ox * 64, r.y0 - oy * 64, r.x1 - ox * 64, r.y1 - oy * 64};
     Rect lo{0, 0, out.x1 - ox, out.y1 - oy};
+    if (!keep || !key) {
+        Rect in{part.x0 - ox, part.y0 - oy, part.x1 - ox, part.y1 - oy};
+        bilinear_each(img, local, lo, in, [&](int i, int j, T v, int c) {
+            if (!c)
+                return;
+            size_t si = s_.index(ox + i, oy + j);
+            T& o = s_.px[si];
+            int aa = (c + 1) * a >> 8;
+            o = aa >= 256 ? v : F::blend(o, v, aa);
+            cover(si, aa);
+        });
+        return;
+    }
     static ArtKeep<T> tmp;
     ArtKeep<T>* k = &tmp;
     Rect shown = out.intersect(s_.rect());
     bool whole = part.x0 == shown.x0 && part.y0 == shown.y0 && part.x1 == shown.x1 && part.y1 == shown.y1;
-    bool same = keep && keep->w == img.w && keep->h == img.h && keep->ox == local.x0 && keep->oy == local.y0 &&
+    bool same = keep->w == img.w && keep->h == img.h && keep->ox == local.x0 && keep->oy == local.y0 &&
                 keep->dw == local.x1 - local.x0 && keep->dh == local.y1 - local.y0;
     auto place = [&] {
         keep->w = img.w;
@@ -854,9 +876,9 @@ void CanvasT<F, L>::blit_bilinear(const ImageT<F, L>& img, Rect64 r, int a, ArtK
         keep->ow = lo.x1;
         keep->oh = lo.y1;
     };
-    if (keep && key && keep->key == key && same) {
+    if (keep->key == key && same) {
         k = keep;
-    } else if (keep && key && whole) {
+    } else if (whole) {
         place();
         keep->key = keep->pend = key;
         keep->writes = 0;
@@ -870,7 +892,7 @@ void CanvasT<F, L>::blit_bilinear(const ImageT<F, L>& img, Rect64 r, int a, ArtK
         k->ow = part.x1 - part.x0;
         k->oh = part.y1 - part.y0;
         bilinear(img, local, lo, Rect{k->x0, k->y0, k->x0 + k->ow, k->y0 + k->oh}, k->rgb, k->cov);
-        if (keep && key && part.x0 == out.x0 && part.x1 == out.x1) {
+        if (part.x0 == out.x0 && part.x1 == out.x1) {
             size_t n = (size_t)lo.x1 * lo.y1;
             if (keep->pend != key || !same || keep->rgb.size() != n || keep->cov.size() != n ||
                 keep->marks.size() != (size_t)lo.y1) {

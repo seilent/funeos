@@ -3833,7 +3833,7 @@ bk_wait() {
         [ $((bkw % 10)) = 0 ] && guard
     done
     say "WALK_BOOKS $1: ${bksl#*funeos: }"
-    [ "$bkn" -ge 2 ] || { say "WALK_STOP $1: the scan lists $bkn books, the route wants 2 or more; no tap at the audiobooks item"; exit 4; }
+    [ "$bkn" -ge 2 ] || { say "WALK_STOP $1: the scan lists $bkn books, the route wants 2 or more; no tap at the books item"; exit 4; }
     [ "$bkp" = 0 ] && bkok=1
     return 0
 }
@@ -3985,18 +3985,18 @@ bk_right() {
 }
 
 bk_item() {
-    { [ "$bkok" = 1 ] && [ "$bkn" -ge 2 ]; } || { say "WALK_STOP $1: no scan since the start listed the books with 0 to split [${bksl#*funeos: }], no tap at 400 466 (the Bluetooth item's place without the audiobooks item)"; exit 4; }
+    { [ "$bkok" = 1 ] && [ "$bkn" -ge 2 ]; } || { say "WALK_STOP $1: no scan since the start listed the books with 0 to split [${bksl#*funeos: }], no tap at 400 466 (the Bluetooth item's place without the books item)"; exit 4; }
     case " $(cat "$R/$(printf '%02d' $n)-$1.state" 2> /dev/null) " in
     *" page home phase home overlay none "*" qp rest "*) ;;
-    *) say "WALK_STOP $1: want Home at rest before the audiobooks tap, have [$(cat "$R/$(printf '%02d' $n)-$1.state" 2> /dev/null)]"; exit 4 ;;
+    *) say "WALK_STOP $1: want Home at rest before the books tap, have [$(cat "$R/$(printf '%02d' $n)-$1.state" 2> /dev/null)]"; exit 4 ;;
     esac
     bkf=$R/$(printf '%02d' $n)-$1.fb
     [ "$(wc -c < "$bkf" 2> /dev/null)" = 3686400 ] || { say "WALK_STOP $1: no 720x1280 frame dump at $bkf to read the Home items from, no tap at 400 466"; exit 4; }
     bkx0=$(bk_right "$bkf" 240 310)
     bkx1=$(bk_right "$bkf" 385 465)
     { [ "$bkx0" -ge 420 ] && [ "$bkx0" -le 460 ]; } || { say "WALK_STOP $1: Home's item 0 name band (rows 240 to 310) ends at x $bkx0, music at Home's top (scroll 0) ends at 420 to 460; no tap at 400 466"; exit 4; }
-    [ "$bkx1" -ge 700 ] || { say "WALK_STOP $1: Home's item 1 name band (rows 385 to 465) ends at x $bkx1, the audiobooks name runs to 700 or more (on a Home without it item 1 ends near 634, or near 655 with streaming on); no tap at 400 466"; exit 4; }
-    say "WALK_BOOKS $1: Home item 0 ends at x $bkx0 (music, scroll 0), item 1 at x $bkx1 (audiobooks), the tap at 400 466 goes to it"
+    { [ "$bkx1" -ge 433 ] && [ "$bkx1" -le 473 ]; } || { say "WALK_STOP $1: Home's item 1 name band (rows 385 to 465) ends at x $bkx1, books ends at 433 to 473 (on a Home without it item 1 ends near 634 with bluetooth, or near 643 with streaming on); no tap at 400 466"; exit 4; }
+    say "WALK_BOOKS $1: Home item 0 ends at x $bkx0 (music, scroll 0), item 1 at x $bkx1 (books), the tap at 400 466 goes to it"
 }
 
 bk_pair() {

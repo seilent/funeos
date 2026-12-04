@@ -1566,9 +1566,12 @@ struct Stats {
             s.gpu_us.push_back((int)(d.gpu_ns / 1000));
             s.ready_us.push_back((int)(d.ready_ns / 1000));
             if (run_n < 4 || (cont && d.end_ns - pan_end > kLateNs))
-                log_info("funeos: %s frame %d: interval %.1f ms, vblank to post %.1f, gpu %.1f, ready %.1f, flip %.1f\n",
+                log_info("funeos: %s frame %d: interval %.1f ms, vblank to post %.1f, gpu %.1f, ready %.1f, flip %.1f, "
+                         "seq %u, post at %lld us, sent %.1f, done %.1f\n",
                          k.c_str(), run_n, cont ? (d.end_ns - pan_end) / 1e6 : -1.0,
-                         cont ? (d.post_ns - pan_end) / 1e6 : -1.0, d.gpu_ns / 1e6, d.ready_ns / 1e6, d.pan_ns / 1e6);
+                         cont ? (d.post_ns - pan_end) / 1e6 : -1.0, d.gpu_ns / 1e6, d.ready_ns / 1e6, d.pan_ns / 1e6,
+                         d.seq, (long long)(d.post_ns / 1000), d.sent_ns >= 0 ? d.sent_ns / 1e6 : -1.0,
+                         d.done_ns >= 0 ? d.done_ns / 1e6 : -1.0);
         }
 #endif
         gap(s, k, d.end_ns, gen, input, pan_end, pan_last, pan_gen);

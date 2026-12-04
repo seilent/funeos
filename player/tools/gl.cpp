@@ -416,7 +416,7 @@ struct Gpu {
     EGLContext ctx = nullptr;
     Prog fill, tex, expo, strip, cover, ground, box, scrim, mix, mix2, mix3, mix1, list, mixn[3];
     bool strip_on = true, snap_on = true, mix_probe = false, own_tex = false, no_clear = false, slot_read = false;
-    int draw_time = 0, timed = 0;
+    int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0;
     std::vector<double> draw_us;
     int mix_form = 0;
     Buf mixh;
@@ -437,6 +437,7 @@ struct Pend {
     bool show = true;
     bool slot = false;
     fd::GlRect rect;
+    double recv = 0, issued = 0, end = 0;
 };
 
 struct Win {
@@ -957,6 +958,20 @@ void draw_times_say(Gpu& g, const fd::GlFrameCmd& c)
     g.timed = 0;
 }
 
+constexpr int kFrameLines = 256;
+
+void frame_say(Gpu& g, uint32_t seq, double recv, double issued, double end)
+{
+    if (!g.frame_time || g.frame_lines >= kFrameLines)
+        return;
+    double sent = mono_us();
+    if (sent - recv < g.frame_time * 1000.0)
+        return;
+    say("frametime seq %u recv %.0f issued %.0f end %.0f sent %.0f", seq, recv, issued - recv, end - recv, sent - recv);
+    if (++g.frame_lines == kFrameLines)
+        say("frametime: %d frames logged, no more", kFrameLines);
+}
+
 int gl_end(Gpu& g, const Buf&)
 {
     const EGLint attr[] = {EGL_SYNC_NATIVE_FENCE_FD_ANDROID, EGL_NO_NATIVE_FENCE_FD_ANDROID, EGL_NONE};
@@ -1223,6 +1238,11 @@ void up(Gpu& g)
         g.draw_time = std::clamp(atoi(dt), 1, 1000);
         say("FUNEOS_GL_DRAWTIME %d, each draw ends with a glFinish and its time is logged as the mean over %d frames",
             g.draw_time, g.draw_time);
+    }
+    if (const char* ft = getenv("FUNEOS_GL_FRAMETIME")) {
+        g.frame_time = std::clamp(atoi(ft), 1, 1000);
+        say("FUNEOS_GL_FRAMETIME %d, a frame from receive to DONE of %d ms or more logs its times in us, at most %d "
+            "frames", g.frame_time, g.frame_time, kFrameLines);
     }
     g.own_tex = getenv("FUNEOS_GL_OWNTEX") != nullptr;
     g.no_clear = getenv("FUNEOS_GL_NOCLEAR") != nullptr;
@@ -1493,6 +1513,7 @@ void show(Gpu& g, const Pend& p)
         d.err = gp::kErrEgl;
     if (!send_msg(&d, sizeof d))
         _exit(4);
+    frame_say(g, p.seq, p.recv, p.issued, p.end);
 }
 
 void finish(Gpu& g, size_t wait)
@@ -1524,7 +1545,7 @@ void settle(Gpu& g, uint32_t id)
         finish(g, last);
 }
 
-void queue(Gpu& g, uint32_t seq, const fd::GlFrameCmd& c)
+void queue(Gpu& g, uint32_t seq, const fd::GlFrameCmd& c, double recv, double issued)
 {
     gp::Done d;
     d.seq = seq;
@@ -1541,6 +1562,9 @@ void queue(Gpu& g, uint32_t seq, const fd::GlFrameCmd& c)
     p.seq = seq;
     p.target = c.target;
     p.sync = sync;
+    p.recv = recv;
+    p.issued = issued;
+    p.end = g.frame_time ? mono_us() : 0;
     p.back = c.flags & fd::kGlCmdReadback;
     p.slot = c.flags & fd::kGlCmdSlotRead;
     p.rect = c.damage;
@@ -1602,6 +1626,7 @@ template <class F> void frame_tail(const gp::Frame& f, size_t n, F info_of)
 
 void on_frame(Gpu& g, const gp::Frame& f, size_t n)
 {
+    double recv = g.frame_time ? mono_us() : 0;
     static uint64_t frames = 0;
     static const uint64_t sim = getenv("FUNEOS_GL_SIM") ? strtoull(getenv("FUNEOS_GL_SIM"), nullptr, 10) : 0;
     static const bool sim_fence = getenv("FUNEOS_GL_SIM_FENCE") != nullptr;
@@ -1698,11 +1723,13 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         draw_timed(g, i + 1, at);
     }
     draw_times_say(g, c);
+    double issued = g.frame_time ? mono_us() : 0;
     if constexpr (!kNative) {
-        queue(g, f.seq, c);
+        queue(g, f.seq, c, recv, issued);
         return;
     }
     int fence = gl_end(g, t);
+    double end = g.frame_time ? mono_us() : 0;
     gp::Done d;
     d.seq = f.seq;
     d.err = g.gl.GetError();
@@ -1714,6 +1741,7 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         close(fence);
     if (!sent)
         _exit(4);
+    frame_say(g, f.seq, recv, issued, end);
 }
 
 void gl_preflight()

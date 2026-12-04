@@ -11371,6 +11371,7 @@ void gl_env(const std::string& dev, std::vector<std::string>& env)
         n = read(fd, b, sizeof b - 1);
     if (fd >= 0)
         ::close(fd);
+    bool log_on = faccessat(dfd, "log", F_OK, 0) == 0;
     ::close(dfd);
     if (!here)
         return;
@@ -11379,9 +11380,9 @@ void gl_env(const std::string& dev, std::vector<std::string>& env)
                         "writable\n");
         return;
     }
-    const std::string dt = "FUNEOS_GL_DRAWTIME=", own = "FUNEOS_GL_OWNTEX=1";
+    const std::string dt = "FUNEOS_GL_DRAWTIME=", ft = "FUNEOS_GL_FRAMETIME=", own = "FUNEOS_GL_OWNTEX=1";
     std::string text(b, (size_t)n);
-    bool draw_on = false, own_on = false;
+    bool draw_on = false, frame_on = false, own_on = false;
     int ignored = 0;
     for (size_t at = 0; at < text.size();) {
         size_t end = text.find('\n', at);
@@ -11389,12 +11390,17 @@ void gl_env(const std::string& dev, std::vector<std::string>& env)
         at = end == std::string::npos ? text.size() : end + 1;
         if (line.empty())
             continue;
-        std::string v = line.compare(0, dt.size(), dt) == 0 ? line.substr(dt.size()) : std::string();
+        size_t eq = line.find('=');
+        std::string key = line.substr(0, eq == std::string::npos ? 0 : eq + 1);
+        std::string v = key.empty() ? std::string() : line.substr(key.size());
         int ms = !v.empty() && v.size() <= 4 && v.find_first_not_of("0123456789") == std::string::npos ? atoi(v.c_str())
                                                                                                          : 0;
-        if (!draw_on && ms >= 1 && ms <= 1000) {
+        if (!draw_on && key == dt && ms >= 1 && ms <= 1000) {
             env.push_back(dt + std::to_string(ms));
             draw_on = true;
+        } else if (!frame_on && log_on && key == ft && ms >= 1 && ms <= 1000) {
+            env.push_back(ft + std::to_string(ms));
+            frame_on = true;
         } else if (!own_on && line == own) {
             env.push_back(own);
             own_on = true;
@@ -11403,8 +11409,10 @@ void gl_env(const std::string& dev, std::vector<std::string>& env)
         }
     }
     if (ignored)
-        fprintf(stderr, "funeos: dev/glenv ignored %d lines, it takes FUNEOS_GL_DRAWTIME=1 to 1000 and %s\n", ignored,
-                own.c_str());
+        fprintf(stderr,
+                "funeos: dev/glenv ignored %d lines, it takes FUNEOS_GL_DRAWTIME=1 to 1000, FUNEOS_GL_FRAMETIME=1 to "
+                "1000 with dev/log and %s\n",
+                ignored, own.c_str());
 }
 #endif
 

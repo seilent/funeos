@@ -88,6 +88,7 @@ public:
     bool complete(uint32_t seq) const;
     int fence(uint32_t seq) const;
     int64_t done_at(uint32_t seq) const;
+    int64_t sent_at(uint32_t seq) const;
     void release(uint32_t seq);
 
     void poll_fds(std::vector<pollfd>& out) const;
@@ -123,7 +124,7 @@ private:
         uint32_t seq = 0;
         bool done = false, signaled = false, late = false;
         int fence = -1;
-        int64_t late_at = 0, hung_at = 0, done_at = -1;
+        int64_t late_at = 0, hung_at = 0, done_at = -1, sent_at = -1;
     };
 
     int64_t now() const;

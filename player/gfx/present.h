@@ -779,6 +779,7 @@ inline void GpuDevice::gpu_times(PanDone& d, bool target) const
     d.ready_ns = target ? flip_ready_ns_ : -1;
     d.post_ns = target ? flip_post_ns_ : -1;
     d.done_ns = target ? flip_done_ns_ : -1;
+    d.sent_ns = target ? flip_sent_ns_ : -1;
 }
 
 inline void GpuDevice::gpu_frame_begin() { gscope_ = false; }

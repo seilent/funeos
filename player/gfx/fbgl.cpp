@@ -597,6 +597,8 @@ void GpuDevice::gpu_win_done(GlClient& g)
                 i = k;
         if (i < 0 || !g.complete(gseq_[i]))
             return;
+        gdone_at_[i] = g.done_at(gseq_[i]);
+        gsent_at_[i] = g.sent_at(gseq_[i]);
         g.release(gseq_[i]);
         gst_[i] = GState::Free;
         int64_t now = now_ns();
@@ -606,6 +608,8 @@ void GpuDevice::gpu_win_done(GlClient& g)
         flip_gpu_ns_ = now - gpost_[i];
         flip_ready_ns_ = 0;
         flip_post_ns_ = gpost_[i];
+        flip_done_ns_ = gdone_at_[i] >= gpost_[i] ? gdone_at_[i] - gpost_[i] : -1;
+        flip_sent_ns_ = gsent_at_[i] >= gpost_[i] ? gsent_at_[i] - gpost_[i] : -1;
         gstats_.flips++;
         s.scan_ready(i, gseq_[i]);
     }

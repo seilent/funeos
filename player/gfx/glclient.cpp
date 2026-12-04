@@ -1074,6 +1074,7 @@ bool GlClient::frame(uint32_t seq, const GlFrameCmd& cmd)
     p.seq = seq;
     p.late_at = t + cfg_.late_ns;
     p.hung_at = t + cfg_.hung_ns;
+    p.sent_at = log_info_on() ? now() : -1;
     frames_.push_back(p);
     stats_.frames++;
     inflight_++;
@@ -1105,6 +1106,12 @@ int64_t GlClient::done_at(uint32_t seq) const
 {
     const Pend* p = find(seq);
     return p ? p->done_at : -1;
+}
+
+int64_t GlClient::sent_at(uint32_t seq) const
+{
+    const Pend* p = find(seq);
+    return p ? p->sent_at : -1;
 }
 
 void GlClient::release(uint32_t seq)

@@ -1186,7 +1186,6 @@ public:
     void shot_sprite_whole(bool front, int64_t now, Sprite& out);
     void shot_qp_whole(int64_t now, bool active);
     void shot_pan_frame(int64_t now, fx t, const Surface& dst) { pan_frame(now, t, dst); }
-#ifndef FD_ROT
     Rect shot_cpu_frame(const Frame& f, Presenter& p)
     {
         HomeHooks h(*this);
@@ -1228,7 +1227,6 @@ public:
     void shot_front_keep(bool on) { front_keep_on_ = on; }
     void shot_prebuild_menu(int64_t now) { prebuild_menu(now); }
     bool shot_app_layer(uint16_t id, LayerRef& r) const { return AppSrc(*this, home_src_).layer(id, r); }
-#endif
     uint16_t shot_pane_id(bool arrive) const { return pane_id(arrive); }
     int shot_block_need(PageId id, int k);
     uint32_t shot_block_writes() const { return blk_writes_; }
@@ -1425,9 +1423,7 @@ public:
     void set_rescan_paths(std::function<void(const std::vector<std::string>&)> f) { rescan_paths_ = std::move(f); }
     void set_root_access(std::function<int(const char*, int)> f) { root_access_ = std::move(f); }
     void set_rebuild(std::function<uint32_t()> f) { rebuild_ = std::move(f); }
-#ifndef FD_ROT
     void gpu_lost();
-#endif
 #ifdef FD_GL
     using GpuLayer = fd::GpuLayer;
     static std::vector<GpuSlotSize> gpu_classes(bool probe = false, const int* counts = kGpuClassCounts.data(),
@@ -3196,7 +3192,6 @@ private:
     void draw_pan(int64_t now, Presenter& p);
     void pan_frame(int64_t now, fx t, const Surface& dst);
     void pan_frame_project(int64_t now, fx t, const Surface& dst);
-#ifndef FD_ROT
     struct HomeSrc : FrameSources {
         App* app = nullptr;
         bool layer(uint16_t id, LayerRef& r) const override;
@@ -3267,7 +3262,6 @@ private:
     void pan_ops(Frame& f, int64_t now, fx t);
     void pan_compose(const Frame& f, const Surface& dst);
     MipForm pan_tap(Rect s, const Projection& pr, Rect busy, MipForm fm) const;
-#endif
     void gpu_cpu_tick();
     Rect pan_watermark(fx t);
     int mark_alpha(fx t) const;
@@ -3511,9 +3505,7 @@ private:
     static constexpr bool np_land_held(int64_t) { return false; }
     static constexpr void np_pose_take() {}
     static constexpr void np_first_step(int64_t) {}
-#ifndef FD_ROT
     using MoveHooks = HomeHooks;
-#endif
 #endif
     void pan_levels();
     int menu_focus_levels(int64_t render_at, Rect* out = nullptr);
@@ -5007,14 +4999,12 @@ private:
     int64_t knob_at_ = -1;
     int peek_drawn_ = -1, ring_drawn_ = -1;
     Sprite peek_sprite_, menu_sprite_, peek_side_;
-#ifndef FD_ROT
     HomeSrc home_src_;
     std::vector<Rec> paint_recs_;
     uint32_t peek_ver_ = 0, ring_ver_ = 0, mark_ver_ = 0;
     std::vector<uint32_t> item_ver_;
     int lit_drawn_ = -1;
     bool home_retry_ = false;
-#endif
     Rect menu_ink_;
     bool peek_stale_ = true, menu_stale_ = true;
     const char* stale_by_ = "start";

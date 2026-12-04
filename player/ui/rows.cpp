@@ -637,8 +637,7 @@ void PivotMotion::compose(Canvas& c, Rect area, const Rect* rows, int n, int64_t
 
 const Pix* PivotMotion::fill_ground(const Canvas& c, Rect clip, PaneGround ground, Pix* g) const
 {
-    if (plain_ || ground.kind == PaneGround::Kind::None || !std::is_same_v<LiveL, Rows> || clip.empty() ||
-        clip.y0 < 0 || clip.y1 > kMaxDim)
+    if (plain_ || ground.kind == PaneGround::Kind::None || clip.empty() || clip.y0 < 0 || clip.y1 > kMaxDim)
         return nullptr;
     for (int y = clip.y0; y < clip.y1; y++)
         g[y] = ground.kind == PaneGround::Kind::Flat ? LiveF::pack(c.keyed() ? c.key_ground() : ground.rgb)

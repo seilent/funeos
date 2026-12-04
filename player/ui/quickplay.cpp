@@ -627,14 +627,12 @@ uint64_t Quickplay::stamp(int64_t now, pos64 off, bool presses)
 
 void Quickplay::draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest, uint32_t gen, fx level)
 {
-    if constexpr (!std::is_same_v<LiveL, Rot>) {
-        if (nearest) {
-            double k = (double)(r.x1 - r.x0) / img.w;
-            const double fit[9] = {k, 0, (double)r.x0, 0, k, (double)r.y0, 0, 0, 1};
-            image_homography(img, Rect{0, 0, img.w, img.h}, c.surface(), c.clip().intersect(r), fit, true);
-            art_near_ = true;
-            return;
-        }
+    if (nearest) {
+        double k = (double)(r.x1 - r.x0) / img.w;
+        const double fit[9] = {k, 0, (double)r.x0, 0, k, (double)r.y0, 0, 0, 1};
+        image_homography(img, Rect{0, 0, img.w, img.h}, c.surface(), c.clip().intersect(r), fit, true);
+        art_near_ = true;
+        return;
     }
     uint32_t key = 0;
     bool press = level > 0;

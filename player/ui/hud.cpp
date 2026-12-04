@@ -41,7 +41,7 @@ Surface cov_view(int w, int h)
     s.px = nullptr;
     s.w = w;
     s.h = h;
-    s.stride = std::is_same_v<LiveL, Rot> ? h : w;
+    s.stride = w;
     return s;
 }
 
@@ -1472,10 +1472,7 @@ void VolumeHud::drawn(int64_t now)
     if (tilt_)
         log_info("funeos: vol tilt at %lld k %d down %lld up %lld from %lld\n", (long long)now, (int)(k >> 8),
                  (long long)tilt_down_, (long long)up_at_, (long long)up_from_);
-    bool tilted = false;
-    if constexpr (!std::is_same_v<LiveL, Rot>)
-        tilted = k != 0;
-    if (!tilted)
+    if (k == 0)
         return;
     double h[9];
     plate(k, h);
@@ -1489,11 +1486,8 @@ void VolumeHud::ops(Frame& fr, int64_t now, uint16_t first) const
     Scope scope(Fit::Kept, "vol");
     Look l = look(now);
     fx k = tilt_k(now), pk = press_k(now);
-    bool tilted = false;
-    if constexpr (!std::is_same_v<LiveL, Rot>)
-        tilted = k != 0;
     const Hom* hom = nullptr;
-    if (tilted) {
+    if (k != 0) {
         double h[9];
         plate(k, h);
         hom = fr.homography(h);

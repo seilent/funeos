@@ -6257,8 +6257,7 @@ void Saver::mv_begin()
     mv_card_key_.clear();
     if (mv_rule_cov_.empty()) {
         mv_rule_cov_.assign((size_t)kPortraitH, (uint8_t)fx_round(fx_clamp(tok::mvRuleA, 0, kOne) * 255));
-        if constexpr (std::is_same_v<LiveL, Rows>)
-            cover_runs_build(mv_rule_runs_, mv_rule_cov_.data(), 1, kPortraitH, 1);
+        cover_runs_build(mv_rule_runs_, mv_rule_cov_.data(), 1, kPortraitH, 1);
     }
     mv_fresh_ = !mv_plan_;
     mv_push_from_ = mv_seek_ = mv_last_pos_ = mv_last_raw_ = mv_last_now_ = mv_clk_at_ = mv_halt_at_ = -1;
@@ -8374,8 +8373,7 @@ void Saver::mv_build(MvAtlas& j)
         else
             j.hcell[(k - lead) % n] = at[k];
     }
-    if constexpr (std::is_same_v<LiveL, Rows>)
-        cover_runs_build(j.runs, j.cov.data(), j.w, j.h, j.w);
+    cover_runs_build(j.runs, j.cov.data(), j.w, j.h, j.w);
     std::vector<GlyphRaster>().swap(j.r);
 }
 
@@ -8553,10 +8551,7 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
         const std::vector<uint8_t>& m = id == kMvEdge ? j->edge : id == kMvLeak ? j->leak : j->grain;
         if (m.size() != (size_t)w * h || m.empty())
             return false;
-        if constexpr (std::is_same_v<LiveL, Rot>)
-            r.s = Surface{nullptr, h, w, h};
-        else
-            r.s = Surface{nullptr, w, w, h};
+        r.s = Surface{nullptr, w, w, h};
         r.mask = m.data();
         r.runs = id == kMvEdge ? &j->edge_runs : id == kMvLeak ? &j->leak_runs : &j->grain_runs;
         r.dither = id == kMvEdge || id == kMvLeak;
@@ -8568,10 +8563,7 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
     if (id == kMvRule) {
         if (mv_rule_cov_.empty())
             return false;
-        if constexpr (std::is_same_v<LiveL, Rot>)
-            r.s = Surface{nullptr, kPortraitH, 1, kPortraitH};
-        else
-            r.s = Surface{nullptr, 1, 1, kPortraitH};
+        r.s = Surface{nullptr, 1, 1, kPortraitH};
         r.mask = mv_rule_cov_.data();
         r.runs = &mv_rule_runs_;
         r.key = tok::key_layer;
@@ -8585,10 +8577,7 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
         const MvAtlas* j = a && a->done.load(std::memory_order_acquire) ? a.get() : nullptr;
         if (!j || j->cov.empty())
             return false;
-        if constexpr (std::is_same_v<LiveL, Rot>)
-            r.s = Surface{nullptr, j->h, j->w, j->h};
-        else
-            r.s = Surface{nullptr, j->w, j->w, j->h};
+        r.s = Surface{nullptr, j->w, j->w, j->h};
         r.mask = j->cov.data();
         r.runs = &j->runs;
         r.key = tok::key_layer;
@@ -8600,10 +8589,7 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
     if (!g || g->w <= 0 || g->h <= 0 || g->mem.size() != (size_t)g->w * g->h)
         return false;
     Pix* px = const_cast<Pix*>(g->mem.data());
-    if constexpr (std::is_same_v<LiveL, Rot>)
-        r.s = Surface{px, g->h, g->w, g->h};
-    else
-        r.s = Surface{px, g->w, g->w, g->h};
+    r.s = Surface{px, g->w, g->w, g->h};
     r.key = tok::key_layer;
     r.keyed = LiveF::pack(palette(dark_scheme()).bg) == LiveF::pack(tok::key_layer);
     r.fmt = LayerFmt::Opaque;
@@ -8924,11 +8910,9 @@ void Saver::mv_fx_build(MvFx& j)
         for (int x = 0; x < j.gw; x++)
             if (rng() % every == 0)
                 j.grain[LiveL::index(j.gw, j.gh, x, y)] = (uint8_t)(lo + rng() % (256 - lo));
-    if constexpr (std::is_same_v<LiveL, Rows>) {
-        cover_runs_build(j.edge_runs, j.edge.data(), j.ew, j.eh, j.ew);
-        cover_runs_build(j.leak_runs, j.leak.data(), j.lw, j.lh, j.lw);
-        cover_runs_build(j.grain_runs, j.grain.data(), j.gw, j.gh, j.gw);
-    }
+    cover_runs_build(j.edge_runs, j.edge.data(), j.ew, j.eh, j.ew);
+    cover_runs_build(j.leak_runs, j.leak.data(), j.lw, j.lh, j.lw);
+    cover_runs_build(j.grain_runs, j.grain.data(), j.gw, j.gh, j.gw);
 }
 
 void Saver::mv_fx_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end) const

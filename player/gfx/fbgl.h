@@ -25,7 +25,6 @@ public:
 
     bool open(const std::string& spec, bool screen);
     void record(std::vector<PresentCall>* v) { rec_ = v; }
-    void set_tefail(const std::string&) {}
     void set_touch_mark(const std::string&) {}
     void begin_frame(int64_t, int64_t)
     {

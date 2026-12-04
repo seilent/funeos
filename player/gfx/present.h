@@ -81,10 +81,8 @@ public:
     bool kick() const { return kick_; }
     Pace pace() const { return pace_; }
     bool paced() const { return te_on(); }
-    bool pace_tripped() const { return te_off_; }
     int64_t pace_period() const { return te_t_; }
     void set_pace_seam(const PaceSeam& s) { seam_ = s; }
-    void set_tefail(const std::string& path) { tefail_ = path; }
     void set_touch_mark(const std::string&) {}
     void begin_frame(int64_t now, int64_t target);
     int64_t next_tick(int64_t now, int64_t fallback) const;
@@ -133,7 +131,7 @@ private:
     void copy_rows(Rect mem);
     void post();
     void pan();
-    bool te_on() const { return pace_ == Pace::Te && !te_off_ && !te_kick_ && fd_ >= 0; }
+    bool te_on() const { return pace_ == Pace::Te && fd_ >= 0; }
     int64_t clock_now() const;
     int64_t clock_cpu() const;
     void clock_sleep(int64_t ns);
@@ -151,16 +149,12 @@ private:
     bool burst(Rect mem);
     void write(Rect mem);
     int64_t gate(int row_end, int64_t l) const;
-    void trip(int64_t ns);
     void te_reset();
 
     PresentMode mode_ = PresentMode::Copy;
     bool kick_ = true;
     Pace pace_ = Pace::Kick;
     PaceSeam seam_;
-    std::string tefail_;
-    bool te_off_ = false;
-    bool te_kick_ = false;
     bool te_logged_ = false;
     bool synced_ = false;
     int64_t te_l_ = -1;
@@ -219,7 +213,6 @@ public:
     bool kick() const { return kick_; }
     std::string describe() const;
     bool flips() const { return two_; }
-    void set_tefail(const std::string&) {}
     void set_touch_mark(const std::string&) {}
     void begin_frame(int64_t, int64_t) {}
     int64_t next_tick(int64_t, int64_t fallback) const { return fallback; }
@@ -389,7 +382,6 @@ public:
     bool open(const std::string& spec, bool screen);
     bool open_drm(const std::string& spec, int fd, DrmIoctl io, DrmMap map);
     void record(std::vector<PresentCall>* v) { rec_ = v; }
-    void set_tefail(const std::string&) {}
     void set_touch_mark(const std::string& path) { touch_mark_ = path; }
     void begin_frame(int64_t, int64_t)
     {

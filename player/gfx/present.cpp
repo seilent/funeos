@@ -85,6 +85,7 @@ constexpr int64_t kTeWake = 300000;
 constexpr int kTeBand = 16;
 constexpr int64_t kTeFresh = 8;
 constexpr int64_t kTeHeavyEdge = 1000000;
+constexpr int kLineCap = 16;
 
 int64_t cpu_ns()
 {
@@ -198,7 +199,7 @@ bool RotPresenter::attach(int fd, FbIoctl io, void* map)
 std::string RotPresenter::describe() const
 {
     const char* k = pace_ == Pace::Te ? "+te" : pace_ == Pace::Wait ? "+wait" : kick_ ? "+kick" : "";
-    return std::string("warp") + k + (te_off_ ? " (te off)" : "") + (fd_ < 0 ? " (memory)" : "");
+    return std::string("warp") + k + (fd_ < 0 ? " (memory)" : "");
 }
 
 void RotPresenter::copy_rows(Rect m)
@@ -213,7 +214,7 @@ void RotPresenter::pan()
 {
     if (!kick_ || fd_ < 0)
         return;
-    if (pace_ == Pace::Wait && !te_off_)
+    if (pace_ == Pace::Wait)
         spin();
     else if (te_on() && !synced_)
         sync();
@@ -230,16 +231,21 @@ void RotPresenter::pan()
     te_sync_l_ = -1;
     if (te_l_ >= 0 || acquire())
         return;
-    io_(fd_, FBIOPAN_DISPLAY, &var_);
-    pans_++;
-    te_pan_ = te_last_pan_ = clock_now();
-    if (acquire())
-        return;
-    te_kick_ = true;
-    te_pan_ = -1;
-    if (!te_logged_)
-        fprintf(stderr, "funeos: present: no transfer end after two pans, kick for this animation\n");
+    pf_.missed = true;
+    int64_t now = clock_now();
+    static int lines = 0;
+    if (!te_logged_ && lines < kLineCap) {
+        fprintf(stderr,
+                "funeos: present: no transfer end %lld ms after the pan, te period %lld us, last sample %lld ms ago, "
+                "pans %u\n",
+                (long long)((now - te_pan_) / 1000000), (long long)(te_t_ / 1000),
+                te_sample_at_ < 0 ? -1LL : (long long)((now - te_sample_at_) / 1000000), pans_);
+        if (++lines == kLineCap)
+            fprintf(stderr, "funeos: present: no transfer end lines stop at %d, the pace stats keep counting\n",
+                    kLineCap);
+    }
     te_logged_ = true;
+    te_pan_ = -1;
 }
 
 int64_t RotPresenter::clock_now() const { return seam_.now ? seam_.now(seam_.ctx) : mono_ns(); }
@@ -257,30 +263,6 @@ void RotPresenter::clock_sleep(int64_t ns)
     }
 }
 
-void RotPresenter::trip(int64_t ns)
-{
-    te_off_ = true;
-    fprintf(stderr, "funeos: present: transfer wait %lld ms, pacing off\n", (long long)(ns / 1000000));
-    if (tefail_.empty())
-        return;
-    int n = 0;
-    if (FILE* f = fopen(tefail_.c_str(), "r")) {
-        if (fscanf(f, "%d", &n) != 1)
-            n = 0;
-        fclose(f);
-    }
-    std::string tmp = tefail_ + ".tmp";
-    if (FILE* f = fopen(tmp.c_str(), "w")) {
-        fprintf(f, "%d\n", std::max(n, 0) + 1);
-        fflush(f);
-        fsync(fileno(f));
-        fclose(f);
-        rename(tmp.c_str(), tefail_.c_str());
-    }
-    if (FILE* f = fopen((tefail_ + ".session").c_str(), "w"))
-        fclose(f);
-}
-
 int64_t RotPresenter::spin()
 {
     prof::Scope pw(prof::Wait);
@@ -292,8 +274,14 @@ int64_t RotPresenter::spin()
     wait_ns_ += s;
     pf_.spin_ns = std::max<int64_t>(pf_.spin_ns, 0) + s;
     if (s > kSpinWall || c > kSpinBound) {
-        trip(std::max(s, c));
-        return 0;
+        pf_.late = true;
+        static int lines = 0;
+        if (lines < kLineCap) {
+            fprintf(stderr, "funeos: present: transfer wait %lld ms\n", (long long)(std::max(s, c) / 1000000));
+            if (++lines == kLineCap)
+                fprintf(stderr, "funeos: present: transfer wait lines stop at %d, the pace stats keep counting\n",
+                        kLineCap);
+        }
     }
     if (pace_ == Pace::Te && s >= kSampleNs)
         sample(b);
@@ -389,7 +377,7 @@ void RotPresenter::sync()
     bool past = d >= 0 && clock_now() >= d;
     for (;;) {
         int64_t s = spin();
-        if (te_off_ || s >= kSampleNs)
+        if (s >= kSampleNs)
             break;
         now = clock_now();
         if (d >= 0 && now >= d + kTeEdge) {
@@ -418,8 +406,6 @@ bool RotPresenter::acquire()
     int64_t idle = -1;
     for (;;) {
         int64_t s = spin();
-        if (te_off_)
-            return true;
         if (s >= kSampleNs && idle >= 0 && te_sync_l_ < idle + kTeDMin - kTeEdge) {
             pf_.dropped++;
             te_l_ = -1;
@@ -518,8 +504,6 @@ bool RotPresenter::burst(Rect m)
         }
         if (!sampled && clock_now() + band >= l - kTeLead) {
             int64_t sp = spin();
-            if (te_off_)
-                return true;
             sampled = true;
             if (sp >= kSampleNs)
                 l = te_sync_l_;
@@ -566,7 +550,7 @@ void RotPresenter::begin_frame(int64_t now, int64_t target)
     if (te_last_pan_ >= 0 && now - te_last_pan_ > 3 * te_t_)
         te_reset();
     if (te_last_pan_ >= 0 && now - te_last_pan_ > kTeAnim)
-        te_kick_ = false;
+        te_logged_ = false;
     if (target > 0 && now >= target)
         pf_.wake_ns = now - target;
     frame_at_ = now;

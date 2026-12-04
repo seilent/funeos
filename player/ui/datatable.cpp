@@ -194,7 +194,6 @@ const std::vector<DataPath>& data_paths()
         {"kstrike", T},
         {"kcrash/", T},
         {"dreboot", T},
-        {"tefail*", T},
         {"shutdown.id", T},
         {"cardfw.*", T},
         {"sd.writer", T},

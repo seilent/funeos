@@ -515,10 +515,6 @@ pmu_boot() {
     fi
 }
 
-tefail_add() {
-    put "$d/tefail" $(($(num "$d/tefail") + 1))
-}
-
 wdt_pid() {
     local p
     p=$(cat "$t/funeos-wdt.pid" 2> /dev/null)
@@ -609,7 +605,7 @@ dreboot_save() {
 }
 
 dreboot() {
-    local x p h tf tb why=${1:-in D}
+    local x p h why=${1:-in D}
     if reboot_held; then
         hold_say dreboot "child $child $why, reboot held by dev/holdreboot"
         return 1
@@ -622,13 +618,6 @@ dreboot() {
     read -r x 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
     put "$d/dreboot" "$hold_now${x:+ $x}" ||
         { say "child $child $why, stamp not written, no reboot"; return 1; }
-    if [ "$why" = "kill pending" ]; then
-        tf=$(num "$d/tefail")
-        tb=0
-        [ -e "$d/tefail.boot" ] || tb=1
-        tefail_add
-        true > "$d/tefail.boot"
-    fi
     say "child $child $why for 60 s, rebooting"
     h=$hung
     [ "$why" = "in D" ] && [ $fam != mt8590 ] &&
@@ -637,10 +626,6 @@ dreboot() {
     hung=$h
     if reboot_held; then
         put "$d/dreboot" "$hold_last${x:+ $x} held" || say "child $child $why, held stamp not written"
-        if [ "$why" = "kill pending" ]; then
-            put "$d/tefail" "$tf"
-            [ "$tb" = 0 ] || rm -f "$d/tefail.boot"
-        fi
         hold_say dreboot "child $child $why, reboot held by dev/holdreboot at the reboot"
         return 1
     fi
@@ -958,7 +943,6 @@ marks() {
     if [ $seen_h = 0 ] && [ -e "$t/funeos.healthy" ]; then
         seen_h=1
         put_n 0
-        [ -e "$d/tefail.session" ] || [ "$(num "$d/tefail")" = 0 ] || put "$d/tefail" 0
         rm -f "$net"
         [ "$board" = ap80 ] && grep -qw boot "$r/proc/jz/reset/reset" 2> /dev/null &&
             { echo boot 2> /dev/null > "$r/proc/jz/reset/reset" || say "boot not written to /proc/jz/reset/reset"; }
@@ -3211,11 +3195,10 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             safe1=0
         fi
         rm -f "$t/funeos.stop" "$t/funeos.healthy" "$t/funeos.n0" "$t/funeos.poweroff" \
-            "$t/funeos.recovery" "$t/funeos.hb" "$t/funeos.memgate.exit" "$t/funeos.home" "$d/tefail.session" \
-            "$t/funeos.reboot" "$t/funeos.rtkill" "$t/funeos.rtkill.tmp" "$t/funeos.rescue" "$t/funeos.player"
+            "$t/funeos.recovery" "$t/funeos.hb" "$t/funeos.memgate.exit" "$t/funeos.home" "$t/funeos.reboot" \
+            "$t/funeos.rtkill" "$t/funeos.rtkill.tmp" "$t/funeos.rescue" "$t/funeos.player"
         [ $webkeep = 1 ] || rm -f "$t/funeos.web"
         webkeep=0
-        [ -e "$d/tefail.boot" ] && mv -f "$d/tefail.boot" "$d/tefail.session"
         seen_h=0
         seen_s=0
         rm -f "$d/crash.seen"

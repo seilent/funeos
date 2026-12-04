@@ -11392,21 +11392,10 @@ int main(int argc, char** argv)
     setrlimit(RLIMIT_CORE, &no_core);
 #endif
 
-    std::string tefail = paths().data + "/tefail";
     bool pace = board::kFbTe && access((paths().dev + "/nopace").c_str(), F_OK) != 0;
-    if (pace) {
-        int n = 0;
-        if (FILE* f = fopen(tefail.c_str(), "r")) {
-            if (fscanf(f, "%d", &n) != 1)
-                n = 0;
-            fclose(f);
-        }
-        pace = n < 2;
-    }
     if (!early && !p.open(env("FD_PRESENT", pace ? "warp+te" : "warp+kick"), env("FD_FB", "") != "mem"))
         return 1;
     int64_t at_fb = early ? at_open : clock_ms(CLOCK_BOOTTIME);
-    p.set_tefail(tefail);
 #ifdef FD_GL
     bool gpu_depth2 = false, up_probe = false, gpu_mem = false;
     if constexpr (board::kGlLoss == board::GlLoss::End)

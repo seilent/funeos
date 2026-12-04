@@ -662,10 +662,9 @@ copy_full() {
         done
     fi
     for f in "$t/funeos-wifi.log" "$d/fatfix.log" "$d/fatfix.log.1" "$d/fatfix.out" "$t/funeos.fatck.out" \
-        "$t/funeos.fatfix.out" "$d/sleep.log" "$r/tmp/funeos-pstore-state" "$r/tmp/funeos-rescue.key" "$d/tefail" \
-        "$d/tefail.boot" "$d/tefail.session" "$d/dreboot" "$d/taintreboot" "$d/crash.seen" "$d/shutdown.id" \
-        "$d/kstrike" "$d/fatcheck.vol" "$d/sd.writer" "$t/funeos.crashes" "$d/gpufail" "$d/gpu.hang" \
-        "$t/funeos-gl.log" "$t/funeos-gl.log.1"; do
+        "$t/funeos.fatfix.out" "$d/sleep.log" "$r/tmp/funeos-pstore-state" "$r/tmp/funeos-rescue.key" "$d/dreboot" \
+        "$d/taintreboot" "$d/crash.seen" "$d/shutdown.id" "$d/kstrike" "$d/fatcheck.vol" "$d/sd.writer" \
+        "$t/funeos.crashes" "$d/gpufail" "$d/gpu.hang" "$t/funeos-gl.log" "$t/funeos-gl.log.1"; do
         one "$f" "$p/${f##*/}" "$c" || return 1
     done
     if real "$r/run/funeos-wifi"; then

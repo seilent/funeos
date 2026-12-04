@@ -184,7 +184,7 @@ export class Login {
       return;
     }
     if (p.busy) {
-      err.textContent = 'someone else is pairing: press CANCEL on the device';
+      err.textContent = 'someone else is pairing: decline it on the device';
       go.disabled = false;
       return;
     }
@@ -202,7 +202,7 @@ export class Login {
     const w = this.page(2);
     add(w, el('div', 'head f-caps30', reset ? 'reset the password' : 'set up this browser'),
       el('div', 'say f-z10', 'check the device shows'), el('div', 'digits f-light36', p.digits),
-      el('div', 'say f-z10', 'and press OK'));
+      el('div', 'say f-z10', 'and confirm on the device'));
     let r;
     try {
       r = await auth.pairEnd(p, this.app.name);
@@ -225,7 +225,7 @@ export class Login {
 
   confirm(reset, p) {
     const w = this.page(2);
-    const yes = button('the device showed ' + p.digits + ' and I pressed OK', () => this.account(reset, p));
+    const yes = button('the device showed ' + p.digits + ' and I confirmed', () => this.account(reset, p));
     const no = button('the device shows other digits or none', () => {
       auth.pairDrop(p);
       this.pairing = null;

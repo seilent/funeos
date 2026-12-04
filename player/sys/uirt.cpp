@@ -502,7 +502,21 @@ void UiRt::take(int64_t now)
 
 void UiRt::terms(const UiRtIn& in)
 {
-    bool holds = in.building || in.start || (term_ && in.restart);
+    bool after = false;
+    if (in.starting) {
+        start_on_ = true;
+        drain_at_ = -1;
+    } else if (start_on_) {
+        start_on_ = false;
+        drain_at_ = in.frames;
+    }
+    if (drain_at_ >= 0) {
+        if (in.frames == uint32_t(drain_at_))
+            after = true;
+        else
+            drain_at_ = -1;
+    }
+    bool holds = in.building || in.start || (term_ && in.restart) || in.starting || after;
     bool req = in.building && in.building != build_seen_;
     bool moved = in.starts != starts_seen_;
     bool push = moved && !(build_seen_ && !in.building);
@@ -545,7 +559,11 @@ void UiRt::terms(const UiRtIn& in)
             gate_ms_[2] = at;
     }
     int64_t age = in.now - term_from_;
-    const char* ph = in.building ? "request" : in.start == kUiStartQueued ? "cmd queued" : "cmd taken";
+    const char* ph = in.building                  ? "request"
+                     : in.start == kUiStartQueued ? "cmd queued"
+                     : in.start == kUiStartTaken  ? "cmd taken"
+                     : in.restart                 ? "restart"
+                                                  : "started";
     if (term_said_ < 1 && age >= kUiStartOpenNs) {
         term_said_ = 1;
         log_info("funeos: ui rt start open %lld ms, %s\n", (long long)(age / 1000000), ph);

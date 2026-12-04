@@ -70,9 +70,9 @@ struct UiRtOpen {
 struct UiRtIn {
     int64_t now = 0;
     bool started = false, screen = false, output_rt = true, live = false, a2dp = false, floor = false;
-    bool restart = false, restore = false;
+    bool restart = false, restore = false, starting = false;
     uint8_t start = 0;
-    uint32_t building = 0, starts = 0, ring_ms = 0;
+    uint32_t building = 0, starts = 0, ring_ms = 0, frames = 0;
     int32_t full_ms = -1;
     int64_t engine_cpu = 0;
 };
@@ -163,7 +163,8 @@ private:
     int share_err_ = 0;
     Pt pts_[kPts] = {};
     int npts_ = 0, at_ = 0;
-    bool term_ = false;
+    bool term_ = false, start_on_ = false;
+    int64_t drain_at_ = -1;
     int term_said_ = 0;
     int64_t term_from_ = 0, term_ms_ = -1;
     int64_t push_from_ = -1, gate_ms_[3] = {-1, -1, -1};

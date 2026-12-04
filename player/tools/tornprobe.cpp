@@ -958,14 +958,78 @@ int copying(int argc, char** argv)
     return stop_sig ? 128 + stop_sig : ok && back ? 0 : 1;
 }
 
+int screen(bool on, unsigned y)
+{
+    unsigned long req = fd::board::kernel().fb_sleep;
+    int v = on ? 1 : 0;
+    int64_t a = now_us();
+    int r = ioctl(fb, req, &v);
+    int e = errno;
+    int64_t b = now_us();
+    printf("RESULT tornprobe %s: ioctl 0x%lx with %d rc %d%s%s, %lld us\n", on ? "sleep" : "wake", req, v, r,
+           r ? " " : "", r ? strerror(e) : "", (long long)(b - a));
+    if (on)
+        return r ? 1 : 0;
+    var.yoffset = y;
+    int p = pan();
+    e = errno;
+    printf("RESULT tornprobe wake pan: page %u rc %d%s%s, %lld us\n", y / var.yres, p, p ? " " : "",
+           p ? strerror(e) : "", (long long)(now_us() - b));
+    return r || p ? 1 : 0;
+}
+
+int cycle(int argc, char** argv, unsigned y)
+{
+    int n = argc > 0 ? atoi(argv[0]) : 20;
+    if (n < 1) {
+        fprintf(stderr, "tornprobe: cycle N wants N of 1 or more\n");
+        return 2;
+    }
+    unsigned long req = fd::board::kernel().fb_sleep;
+    int failed = 0;
+    for (int i = 1; i <= n; i++) {
+        int v = 1;
+        int64_t a = now_us();
+        int rs = ioctl(fb, req, &v);
+        int es = errno;
+        int64_t ts = now_us() - a;
+        long l0 = -1, t0 = -1, l1 = -1, t1 = -1, l2 = -1, t2 = -1;
+        bool read = irqs(l0, t0);
+        sleep_until(now_us() + 1000000);
+        read = irqs(l1, t1) && read;
+        v = 0;
+        a = now_us();
+        int rw = ioctl(fb, req, &v);
+        int ew = errno;
+        int64_t tw = now_us() - a;
+        var.yoffset = y;
+        a = now_us();
+        int rp = pan();
+        int ep = errno;
+        int64_t tp = now_us() - a;
+        sleep_until(now_us() + 1000000);
+        read = irqs(l2, t2) && read;
+        bool ok = !rs && !rw && !rp && read && l1 == l0 && t1 == t0 && l2 - l1 >= 1 && t2 > t1;
+        failed += !ok;
+        printf("RESULT tornprobe cycle %d: sleep rc %d%s%s, %lld us; asleep 1 s: lcdc %+ld, te %+ld; wake rc %d%s%s, "
+               "%lld us; pan page %u rc %d%s%s, %lld us; awake 1 s: lcdc %+ld, te %+ld; %s\n",
+               i, rs, rs ? " " : "", rs ? strerror(es) : "", (long long)ts, l1 - l0, t1 - t0, rw, rw ? " " : "",
+               rw ? strerror(ew) : "", (long long)tw, y / var.yres, rp, rp ? " " : "", rp ? strerror(ep) : "",
+               (long long)tp, l2 - l1, t2 - t1, ok ? "ok" : read ? "FAIL" : "FAIL (no counts)");
+    }
+    printf("RESULT tornprobe cycle: %d cycles, %d failed\n", n, failed);
+    return failed ? 1 : 0;
+}
+
 }
 
 int main(int argc, char** argv)
 {
     if (argc < 2 || (strcmp(argv[1], "photo") && strcmp(argv[1], "time") && strcmp(argv[1], "regs") &&
-                     strcmp(argv[1], "idle") && strcmp(argv[1], "copy"))) {
+                     strcmp(argv[1], "idle") && strcmp(argv[1], "copy") && strcmp(argv[1], "sleep") &&
+                     strcmp(argv[1], "wake") && strcmp(argv[1], "cycle"))) {
         fprintf(stderr, "usage: funeos-tornprobe photo T_US[d]... | time [PERIODS] [RAW] | regs [ROUNDS] | idle [N] | "
-                        "copy [FRAMES]\n");
+                        "copy [FRAMES] | sleep | wake | cycle [N]\n");
         return 2;
     }
     setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -989,11 +1053,15 @@ int main(int argc, char** argv)
         return 1;
     }
     map = (uint32_t*)m;
+    unsigned shown = var.yoffset;
     var.yoffset = 0;
     int rc = !strcmp(argv[1], "photo") ? photo(argc - 2, argv + 2)
              : !strcmp(argv[1], "regs")  ? regs(argc - 2, argv + 2)
              : !strcmp(argv[1], "idle")  ? idle(argc - 2, argv + 2)
              : !strcmp(argv[1], "copy")  ? copying(argc - 2, argv + 2)
+             : !strcmp(argv[1], "sleep") ? screen(true, shown)
+             : !strcmp(argv[1], "wake")  ? screen(false, shown)
+             : !strcmp(argv[1], "cycle") ? cycle(argc - 2, argv + 2, shown)
                                          : timing(argc - 2, argv + 2);
     munmap(m, fix.smem_len);
     close(fb);

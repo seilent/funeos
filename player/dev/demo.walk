@@ -1,35 +1,31 @@
 hold 1000
-volume
+quickplay swipe
+hold 1000
+scroll down 4
+hold 1000
+back swipe
+hold 1000
+home settings
+hold 1000
+pivot effects
+hold 1000
+pivot library
+hold 1000
+pivot display
+hold 1000
+pivot screens
+hold 1000
+pivot power
+hold 1000
+pivot connect
+hold 1000
+pivot system
 hold 1000
 back
 hold 1000
-saver
-hold 30000
-wake
+home books
 hold 1000
-lyrics
-hold 30000
-back
-hold 1000
-back
-hold 1000
-quickplay
-hold 1000
-back
-hold 1000
-home music
-hold 1000
-scroll down 8
-hold 1000
-scroll up 8
-hold 1000
-pivot artists
-hold 1000
-pivot songs
-hold 1000
-pivot albums
-hold 1000
-open #4
+open #1
 hold 1000
 scroll down 12
 hold 1000
@@ -39,14 +35,71 @@ back
 hold 1000
 back
 hold 1000
-home books
+home music
+hold 1000
+pivot artists
+hold 1000
+pivot playlists
+hold 1000
+pivot songs
+hold 1000
+pivot genres
+hold 1000
+pivot folders
+hold 1000
+pivot albums
+hold 1000
+scroll down 8
+hold 1000
+scroll up letter
+hold 1000
+letter
+hold 1000
+jump h
+hold 1000
+open harmonics
+hold 1000
+scroll down 12
+hold 1000
+scroll up 12
 hold 1000
 back
 hold 1000
-home settings
-hold 1000
-scroll down 4
+back
 hold 1000
 back
-hold 0
-wait 1000
+hold 1000
+quickplay swipe
+hold 1000
+quickplay playing
+hold 1000
+volume
+hold 1000
+volume up
+hold 1000
+volume down
+hold 1000
+back
+hold 1000
+saver
+hold 30000
+wake
+hold 1000
+lyrics other
+hold 1000
+lyrics line
+hold 1000
+offset
+hold 1000
+back
+hold 1000
+back
+hold 1000
+lyrics
+hold 30000
+back
+hold 1000
+back
+hold 1000
+back
+hold 1000

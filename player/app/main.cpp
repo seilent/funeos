@@ -11358,14 +11358,16 @@ void gl_env(const std::string& dev, std::vector<std::string>& env)
     int dfd = ::open(dev.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (dfd < 0)
         return;
-    struct stat ds, st;
+    struct stat ds, ns, st;
     char b[1025];
     ssize_t n = -1;
     bool dir = fstat(dfd, &ds) == 0 && ds.st_uid == 0 && !(ds.st_mode & 022);
-    int fd = dir ? openat(dfd, "glenv", O_RDONLY | O_NOFOLLOW | O_CLOEXEC) : -1;
-    bool here = fd >= 0 || (!dir && fstatat(dfd, "glenv", &st, AT_SYMLINK_NOFOLLOW) == 0);
-    if (fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == 0 && !(st.st_mode & 022) &&
-        st.st_size < (off_t)sizeof b)
+    bool here = fstatat(dfd, "glenv", &ns, AT_SYMLINK_NOFOLLOW) == 0;
+    bool ok = dir && here && S_ISREG(ns.st_mode) && ns.st_uid == 0 && !(ns.st_mode & 022) &&
+              ns.st_size < (off_t)sizeof b;
+    int fd = ok ? openat(dfd, "glenv", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC) : -1;
+    if (fd >= 0 && fstat(fd, &st) == 0 && st.st_dev == ns.st_dev && st.st_ino == ns.st_ino &&
+        st.st_mode == ns.st_mode && st.st_uid == ns.st_uid && st.st_size < (off_t)sizeof b)
         n = read(fd, b, sizeof b - 1);
     if (fd >= 0)
         ::close(fd);
@@ -13103,13 +13105,15 @@ int main(int argc, char** argv)
                                 int front = 0;
                                 bool got = false;
                                 for (int k = 0; k < 3 && !(got && after == seq); k++) {
-                                    Presenter::S s = p.shown(&seq);
+                                    uint32_t sq = 0;
+                                    Presenter::S s = p.shown(&sq);
                                     if (!s.px)
                                         break;
                                     for (int y = 0; y < so.h; y++)
                                         copy_px(so.row(y), s.row(y), so.w);
                                     auto lk = p.scan_lock();
                                     front = p.scan_front(&after);
+                                    seq = sq;
                                     got = true;
                                 }
                                 if (got) {

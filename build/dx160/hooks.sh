@@ -174,12 +174,24 @@ hook_verify_extra() {
         die "etc/passwd and etc/group hold no gl at kGlId ${g:-unread}"
     grep -qF -- '-t ext4 -o ro,noload,nodev,nosuid "$r/dev/$v" "$r/vendor"' "$t/rn/etc/init.d/S10_dx160_early" ||
         die "etc/init.d/S10_dx160_early carries no read only vendor mount"
-    grep -qx '    for n in dri/card1 pvr_sync ion; do' "$t/rn/etc/init.d/S10_dx160_early" &&
+    o=$(awk -v grant='        if [ -c "$r/dev/$n" ] && chown root:gl "$r/dev/$n" && chmod 660 "$r/dev/$n"; then' '{
+        for (l = $0; match(l, "dev/[A-Za-z0-9_.+-][A-Za-z0-9_./+-]*"); l = substr(l, RSTART + RLENGTH))
+            if ((n = substr(l, RSTART, RLENGTH)) !~ "^dev/(dri/card1|pvr_sync|ion|null)$" && !seen[n]++)
+                printf "%s ", n
+        for (l = $0; match(l, "dev/[$][{]?[A-Za-z0-9_]+"); l = substr(l, RSTART + RLENGTH)) {
+            n = substr(l, RSTART, RLENGTH)
+            sub("[{]", "", n)
+            if (n !~ "^dev/[$](p|v|1)$" && !(n == "dev/$n" && $0 == grant) && !seen[n]++)
+                printf "%s ", n
+        }
+    }' "$t/rn/etc/init.d/S10_dx160_early") || die "etc/init.d/S10_dx160_early not read for its dev paths"
+    grep -qx '    for n in dri/card1 pvr_sync ion; do' "$t/rn/etc/init.d/S10_dx160_early" && [[ -z $o ]] &&
         ! grep -qE 'card0|renderD|sw_sync|ashmem' "$t/rn/etc/init.d/S10_dx160_early" ||
-        die "etc/init.d/S10_dx160_early gives gl other nodes than dri/card1, pvr_sync and ion"
+        die "etc/init.d/S10_dx160_early gives gl other nodes than dri/card1, pvr_sync and ion${o:+, it names ${o% }}"
     grep -qxF '        if [ -c "$r/dev/$n" ] && chown root:gl "$r/dev/$n" && chmod 660 "$r/dev/$n"; then' \
         "$t/rn/etc/init.d/S10_dx160_early" &&
-        [[ $(grep -c 'chown\|chmod' "$t/rn/etc/init.d/S10_dx160_early") == 1 ]] ||
+        [[ $(grep -cE '(^|[^[:alnum:]_])(chown|chmod|chgrp|mknod|install|setfacl|ln)([^[:alnum:]_]|$)|--mode=' \
+            "$t/rn/etc/init.d/S10_dx160_early") == 1 ]] ||
         die "etc/init.d/S10_dx160_early grants other than root:gl 660"
     grep -qx -- '-rwxr-xr-x 0/0 ./usr/bin/funeos-gl' "$t/list" || die "usr/bin/funeos-gl is not 0:0 755"
     v=$("$repo/build/lib/trait.sh" "$b" kGlVersion)

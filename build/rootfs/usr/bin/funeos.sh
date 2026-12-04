@@ -993,6 +993,7 @@ bt_stop() {
 
 quit() {
     say "$1"
+    gate_back
     wd_release
     [ $fam != ap80 ] && [ $fam != mt8590 ] && gadget_v1
     [ $fam = mt8590 ] && gadget_mt
@@ -1020,6 +1021,7 @@ on_term() {
     fi
     [ $rmode = 0 ] || lun_clear
     say term
+    gate_back
     exit 0
 }
 
@@ -1215,23 +1217,31 @@ EOF
 
 gate_back() {
     if [ -n "$gate_own" ]; then
-        umount "$gate_v" 2> /dev/null
+        umount "$gate_v" 2> /dev/null || say "crash net: $gate_v not unmounted"
     elif [ -n "$gate_v" ]; then
-        bounded "$r/bin/mount" -o remount,rw "$gate_v"
+        bounded "$r/bin/mount" -o remount,rw "$gate_v" || say "crash net: $gate_v not remounted rw"
     fi
+    gate_v=
+    gate_own=
 }
 
 recovery_gate() {
-    local v= m x dev n f rc seq=0 own=
+    local v= m x o= mo= dev n f rc seq=0
     mtp_strays
     read -r seq 2>/dev/null < "$r/etc/funeos/seq"
     case $seq in '' | *[!0-9]*) seq=0 ;; esac
-    while read -r x m x; do
-        [ "$m" = "$asd" ] && v=$asd
+    while read -r x m x o x; do
+        [ "$m" = "$asd" ] && v=$asd && mo=$o
     done < "$r/proc/mounts"
     if [ -n "$v" ]; then
-        bounded "$r/bin/mount" -o remount,ro "$v" ||
-            { gate_msg "card $v not remounted read only" "The card is busy."; return 1; }
+        case ,$mo, in
+            *,ro,*) ;;
+            *)
+                bounded "$r/bin/mount" -o remount,ro "$v" ||
+                    { gate_msg "card $v not remounted read only" "The card is busy."; return 1; }
+                gate_v=$v
+                ;;
+        esac
     else
         x=
         read -r x 2>/dev/null < "$g/f_mass_storage/lun/file"
@@ -1244,10 +1254,9 @@ recovery_gate() {
         mkdir -p "$v"
         bounded "$r/bin/mount" -o ro "$dev" "$v" ||
             { gate_msg "card $dev not mounted read only" "The card does not mount."; return 1; }
-        own=1
+        gate_v=$v
+        gate_own=1
     fi
-    gate_v=$v
-    gate_own=$own
     f=
     for n in $rnames; do
         { [ -e "$v/$n" ] || [ -L "$v/$n" ]; } && f=1
@@ -1262,7 +1271,7 @@ recovery_gate() {
         rc=0
         bounded_for 60 "$r/usr/bin/funeos-fwsig" "$f" "$f.sig" "$seq" || rc=$?
         [ $rc = 0 ] && continue
-        [ -n "$own" ] && umount "$v" 2> /dev/null
+        gate_back
         case $rc in
             4) gate_msg "$n for another board" "$n on the card is for another board." ;;
             6) gate_msg "$n older, seq under $seq" "$n on the card is older." ;;

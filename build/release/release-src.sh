@@ -59,12 +59,13 @@ awk -F'|' '
 sort -u "$tmp/list" > "$tmp/assets"
 [[ -s $tmp/assets ]] || die "no source assets in THIRD_PARTY.md"
 
-scripts=("$repo"/player/build.sh "$repo"/player/pins.sh "$repo"/player/*/build.sh "$repo"/build/*/*.sh "$repo"/build/pkg/*/build.sh)
+scripts=("$repo"/player/build.sh "$repo"/player/pins.sh "$repo"/player/*/build.sh "$repo"/build/*/*.sh "$repo"/build/pkg/*/build.sh
+    "$repo"/build/*/image.conf "$repo"/installer/deps.txt "$repo"/kernel/initramfs-*/build.sh)
 grep -ohE '\b[0-9a-f]{64}\b' "${scripts[@]}" | sort -u > "$tmp/pins"
 pincheck() {
     local f=$1 n=${2%%.tar.*} s own
     s=$(sha256sum < "$f" | cut -c1-64)
-    own=$({ grep -hF -- "$n" "${scripts[@]}" || true; } | { grep -oE '\b[0-9a-f]{64}\b' || true; } | sort -u)
+    own=$({ grep -hiF -- "$n" "${scripts[@]}" || true; } | { grep -oE '\b[0-9a-f]{64}\b' || true; } | sort -u)
     if [[ -n $own ]]; then
         grep -qxF "$s" <<< "$own" || die "$f is not the pin of $n"
         echo "release-src: $2 matches its own pin"
@@ -114,7 +115,8 @@ while read -r n; do
         continue
     else
         src=
-        for c in "$cache/src/qrcodegen-${qr_rev:0:8}/$n" "$cache/$n" "$cache/src/$n" "$cache/inc/$n"; do
+        for c in "$cache/src/qrcodegen-${qr_rev:0:8}/$n" "$cache/$n" "$cache/src/$n" "$cache/inc/$n" "$cache/adbd/$n" \
+            "$cache/adbd/mincrypt/$n"; do
             [[ -f $c ]] && src=$c && break
         done
         [[ $n == OFL.txt ]] && src=$cache/Selawik-LICENSE.txt

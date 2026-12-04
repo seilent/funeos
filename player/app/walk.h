@@ -71,7 +71,8 @@ template <class F> int list_find(const ListModel* m, F match)
 
 struct Walk {
     static constexpr int64_t kHoldMs = 2500, kTapMs = 90, kPressMs = 700, kQuietMs = 120, kReactMs = 5000,
-                             kSettleMs = 30000, kSaverPastMs = 10000, kReachMs = 300000, kStrokeGapMs = 200;
+                             kSettleMs = 30000, kSaverPastMs = 10000, kReachMs = 300000, kStrokeGapMs = 200,
+                             kLyricLineMs = 20000;
     static constexpr int kMaxMs = 600000, kMaxRows = 1000, kSwipeFrames = 18, kRowFrames = 12, kStillFrames = 6,
                          kTries = 24;
     static constexpr size_t kFileMax = 1u << 16, kFilmMax = 32;
@@ -80,7 +81,7 @@ struct Walk {
 
     enum class Verb : uint8_t {
         Wait, Hold, Home, Pivot, Open, Scroll, Play, Volume, Lyrics, Quickplay, Saver, Wake, Back, NowPlaying, Resume,
-        Repeat, QpSwipe, BackSwipe, QpPlaying, LetterUp, Letter, Jump, VolStep, Offset
+        Repeat, QpSwipe, BackSwipe, QpPlaying, LetterUp, Letter, Jump, VolStep, Offset, LyricsLine
     };
     struct Line {
         int no = 0;
@@ -235,11 +236,13 @@ struct Walk {
                     why = "jump takes one letter of the letter grid";
                     return false;
                 }
+            } else if (v == "lyrics" && w.size() == 2 && w[1] == "line") {
+                l.verb = Verb::LyricsLine;
             } else if (v == "lyrics") {
                 l.verb = Verb::Lyrics;
                 l.flag = w.size() == 2 && w[1] == "other";
                 if (w.size() > 2 || (w.size() == 2 && !l.flag)) {
-                    why = "lyrics takes nothing or other";
+                    why = "lyrics takes nothing, other or line";
                     return false;
                 }
             } else {
@@ -872,7 +875,17 @@ struct Walk {
             return stop(now, "not on home");
         if (!app.prefs().quickplay)
             return skip(now, "QUICKPLAY is off");
-        swipe(now, false);
+        int lit = app.focus();
+        fx x, y, w = canvas_w();
+        if (lit < 0 || lit >= app.home_items_count())
+            return stop(now, "no Home row is lit");
+        if (!strcmp(app.home_item_name(lit), "bluetooth"))
+            return stop(now, "the lit Home row is the bluetooth row");
+        if (!app.walk_point(T::Home, lit, x, y))
+            return stop(now, "the lit Home row is off screen");
+        if (!app.walk_clear(w / 2 - w / 6, y))
+            return stop(now, kBlocked);
+        line(w / 2 - w / 6, y, w / 2 + w / 6, y, kSwipeFrames, false);
         before = sig();
         acted = true;
         acted_at = now;
@@ -1025,6 +1038,26 @@ struct Walk {
         acted_at = now;
     }
 
+    void lyrics_line(int64_t now)
+    {
+        const NowPlaying& np = app.now_playing();
+        if (!acted) {
+            if (app.phase() != Phase::Np || app.overlay() != Over::None || app.mv_session() ||
+                np.lyric_shown() == NowPlaying::kNoLyrics || app.lyrics().lines.empty())
+                return stop(now, "no synced lyrics showing");
+            goal = np.lyric_shown();
+            until = now + kLyricLineMs;
+            acted = true;
+            return;
+        }
+        if (np.lyric_shown() != goal)
+            return done(now, kHoldMs);
+        if (now < until)
+            return;
+        log_info("funeos: walk line %d lyrics line cap %lld ms\n", lines[(size_t)at].no, (long long)kLyricLineMs);
+        done(now, kHoldMs);
+    }
+
     void offset(int64_t now)
     {
         if (acted) {
@@ -1103,6 +1136,8 @@ struct Walk {
             return vol_step(now, l);
         case Verb::Offset:
             return offset(now);
+        case Verb::LyricsLine:
+            return lyrics_line(now);
         }
     }
 

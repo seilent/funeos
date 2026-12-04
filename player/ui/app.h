@@ -3463,6 +3463,7 @@ private:
     bool gpu_tile_glow_rest();
     void pan_glow_ops(Frame& f);
     int gpu_pan_prep(int64_t now, fx t, Presenter& p);
+    int gpu_front_prep(Presenter& p);
     void gpu_pan_bands();
     void gpu_pan_half();
     bool gpu_fill(int s, const MipView& v, int avail, int budget);

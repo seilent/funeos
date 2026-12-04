@@ -4589,6 +4589,26 @@ int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
     return done(gpu_bad_ ? 0 : 1);
 }
 
+int App::gpu_front_prep(Presenter& p)
+{
+    Scope scope(Fit::Std, "home");
+    if (!board::kMipPan || gpu_bad_ || !p.gpu_up() || !mip_pick(kScreen, menu_projection(kOne), pan_form_.sw))
+        return 1;
+    const GlPanTex& t = backend_.pan_tex(3);
+    if (t.w > 0 && backend_.pan_rows(3) >= t.h) {
+        backend_.pan_want(3, gpu_hole(1));
+        return 1;
+    }
+    if (!gpu_rest_ready(2))
+        return 1;
+    uint8_t* mm = mask_of(layer_[1]);
+    MipView v = mip_view(layer_[1].surface(), mm, kScreen, menu_key(mm));
+    if (!gpu_fill(2, v, INT_MAX, INT_MAX))
+        return gpu_bad_ ? 0 : -1;
+    backend_.ink_scan(gl::MenuL0, v, {}, gl::MenuL0, backend_.pan_version(2));
+    return backend_.pan_want(3, gpu_hole(1)) ? 1 : -1;
+}
+
 void App::gpu_pan_half()
 {
     if (!board::kMipPan || gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up() || phase_ != Phase::Home || off_ ||
@@ -27755,6 +27775,9 @@ Rect App::draw_home(int64_t now, Presenter& p)
                 pr.begin_cover(front);
                 return true;
             }
+#ifdef FD_GL
+            int gpu(Presenter& pr) override { return a.gpu_front_prep(pr); }
+#endif
         } h(*this, now, !why);
         h.front_live = front_keep_on_;
         uint32_t owe = fonts_.owed_epoch(), misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();

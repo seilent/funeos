@@ -1,0 +1,264 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+key=${FUNEOS_SIGN_KEY:-$HOME/keystores/funeos-firmware/funeos-firmware.pem}
+review=${FUNEOS_SIGN_REVIEW:-$HOME/review/funeos/release}
+die() {
+    echo "pl-sign: $*" >&2
+    exit 1
+}
+usage() {
+    echo "usage: pl-sign.sh TAG BOARD PIN_TAG MIRROR_A MIRROR_B" >&2
+    echo "       pl-sign.sh --helpers BOARD PIN_TAG MIRROR" >&2
+    exit 2
+}
+. "$repo/build/sign/signer.sh"
+mode=sign
+if [[ ${1:-} == --helpers ]]; then
+    [[ $# == 4 ]] || usage
+    mode=helpers tag='' board=$2 pin=$3 a=$(cd "$4" && pwd)
+else
+    [[ $# == 5 ]] || usage
+    tag=$1 board=$2 pin=$3 a=$(cd "$4" && pwd) b=$(cd "$5" && pwd)
+fi
+case $board in
+    v1 | r1) excl=(usr/bin/funeos) ;;
+    a105) die "a105 packages wait for step 6g b: its row usr/bin/funeos usr/bin/funeos-gl and the GL helper rules" ;;
+    *) die "board $board has no exclusion row in pl-sign.sh" ;;
+esac
+. "$repo/player/dev/boards.sh"
+board_facts "$board" 2> /dev/null && "$repo/build/lib/facts.sh" "$board" >&2 &&
+    name=$("$repo/build/lib/trait.sh" "$board" kUpdateFile) && [[ -n $name ]] &&
+    [[ $("$repo/build/lib/trait.sh" "$board" kUpdateKind) == V1Ota ]] &&
+    [[ $("$repo/build/lib/trait.sh" "$board" kPlayerPkg) == 1 ]] &&
+    pname=$("$repo/build/lib/trait.sh" "$board" kPlayerFile) && [[ -n $pname ]] ||
+    die "board $board, want a V1Ota board of player/board/boards.txt with a player package file"
+[[ $pin =~ ^v[0-9]+\.[0-9]+\.(0|[0-9]+\.[0-9]+)$ ]] || die "$pin is not an exact image tag vX.Y.0 or vX.Y.Z.N"
+pseq=$("$repo/build/sign/fwseq.sh" "$pin")
+[[ $pseq != 0 ]] || die "$pin gives no seq"
+pinrev=$(git -C "$gitdir" rev-parse --verify -q "$pin^{commit}") || die "no tag $pin in $gitdir (FUNEOS_SIGN_GIT)"
+st=("$repo/build/sign/fwstate.py")
+sha() { sha256sum < "$1" | cut -c1-64; }
+pd='' w=''
+trap 'rm -rf ${pd:+"$pd"} ${w:+"$w"}' EXIT
+cenv=(PATH="$PATH" HOME="$HOME")
+for v in LANG LC_ALL CCACHE_DIR FUNEOS_CACHE; do
+    [[ -z ${!v:-} ]] || cenv+=("$v=${!v}")
+done
+imagesh() {
+    env -i "${cenv[@]}" b="$board" repo="$a" bash -c 'set -euo pipefail; . "$repo/build/lib/image.sh"; "$@"' imagesh "$@"
+}
+pin_tree() {
+    local outs bad
+    outs=$(grep -o '\${FUNEOS_[A-Z]*_OUT:-\$repo/player/[a-z0-9]*' "$a/build/lib/image.sh" | sed 's|.*/||' | LC_ALL=C sort -u) &&
+        outs=$(grep -vx out <<< "$outs") || die "no FUNEOS_*_OUT default under player/ but player/out in $a/build/lib/image.sh"
+    outs=${outs//$'\n'/ }
+    bad=$(git -C "$gitdir" diff --no-renames --name-only "$pinrev" "$1" | awk -v x="$outs" '
+        BEGIN {n = split(x, d, " ")}
+        {ok = $0 == "build/release/changes.txt" || index($0, "player/") == 1; for (i = 1; i <= n; i++) if (index($0, "player/" d[i] "/") == 1) ok = 0}
+        !ok') || die "git diff $pin $2 failed in $gitdir"
+    [[ -z $bad ]] ||
+        die "git diff $pin $2 names paths outside player/ and build/release/changes.txt or under player/{${outs// /,}}/: $(echo $bad)"
+}
+helpers() {
+    local hout=$a/player/out-helpers log=$a/pl-helpers-$board.log putc
+    putc=$(git -C "$gitdir" log -1 --format=%ct "$pinrev") && [[ $putc =~ ^[0-9]+$ ]] ||
+        die "no commit time for $pin in $gitdir"
+    [[ -n ${FUNEOS_CACHE:-} ]] || die "set FUNEOS_CACHE to the mirror's own cache"
+    rm -rf "${hout:?}/$board"
+    echo "pl-sign: BOARD=$board player/build.sh $board_arch in $a with the $pin version, seq and time $putc into $hout," \
+        "then its player_files, log $log" >&2
+    (cd "$a" && env -i "${cenv[@]}" BOARD="$board" FUNEOS_PLAYER_OUT="$hout" FUNEOS_VERSION="$pin" \
+        FUNEOS_BUILD_UTC="$putc" SOURCE_DATE_EPOCH="$putc" player/build.sh "$board_arch") > "$log" 2>&1 9>&- ||
+        die "the helpers build failed, log $log"
+    (
+        local p all=() keep=() miss=() differ=() skip=("${excl[@]}" etc/funeos/build)
+        ht=$(mktemp -d "$a/work/out/.pl-helpers.XXXXXX")
+        trap 'mountpoint -q "$ht/iso" && sudo -n umount "$ht/iso"; mountpoint -q "$ht/iso" || rm -rf "${ht:?}"' EXIT
+        mkdir "$ht/iso"
+        sudo -n mount -o loop,ro "$pinf" "$ht/iso" || die "$pinf does not mount"
+        (cd "$a" && env -i "${cenv[@]}" FUNEOS_WORK="$a/work" FUNEOS_PLAYER_OUT="$hout" FUNEOS_VERSION="$pin" \
+            FUNEOS_BUILD_UTC="$putc" SOURCE_DATE_EPOCH="$putc" bash -c 'set -euo pipefail
+                . "$0" imglist > /dev/null
+                dir=$1
+                player_files
+                walk "$2/ota_v0" rootfs.squashfs "$1/rootfs.squashfs"' "$a/build/$board/fw.sh" "$ht" "$ht/iso") \
+            >> "$log" 2>&1 9>&- || die "the player_files of $a or the walk of $pinf failed, log $log"
+        sudo -n umount "$ht/iso"
+        mapfile -t all < <(cd "$ht/gen" && find . ! -type d -printf '%y %P\n' | LC_ALL=C sort)
+        for p in "${all[@]}"; do
+            [[ ${p%% *} == f ]] || die "${p#* } of player_files is not a regular file"
+            p=${p#* }
+            [[ " ${skip[*]} " == *" $p "* ]] || keep+=("$p")
+        done
+        ((${#keep[@]})) || die "player_files wrote no file into $ht/gen"
+        unsquashfs -q -d "$ht/rn" "$ht/rootfs.squashfs" "${keep[@]}" > /dev/null 2>&1 || true
+        for p in "${keep[@]}"; do
+            if [[ ! -f $ht/rn/$p || -L $ht/rn/$p ]]; then
+                miss+=("$p")
+            elif ! cmp -s "$ht/gen/$p" "$ht/rn/$p"; then
+                differ+=("$p")
+            fi
+        done
+        ((${#miss[@]} == 0)) || die "no file in the rootfs of $pinf for ${miss[*]}"
+        ((${#differ[@]} == 0)) || die "not byte equal to the rootfs of $pinf: ${differ[*]}"
+        echo "pl-sign: helpers check: the ${#keep[@]} files of $a's player_files byte equal to the rootfs of $pin," \
+            "${skip[*]} excluded" >&2
+    ) || die "the helpers check refuses $board against $pin"
+}
+pin_file() {
+    local id src
+    [[ -n ${FUNEOS_SIGN_PIN_DIR:-} ]] || die "set FUNEOS_SIGN_PIN_DIR to the dir that holds the signed $pin $name"
+    src=$FUNEOS_SIGN_PIN_DIR/$name
+    [[ -f $src && ! -L $src ]] || die "no $src, want the signed $pin $name as a regular file"
+    mkdir -p "$a/work/out"
+    pd=$(mktemp -d "$a/work/out/.pl-pin.XXXXXX")
+    pinf=$pd/$name
+    cp --no-preserve=all "$src" "$pinf"
+    id=$(python3 "${st[@]}" id --image "$pinf") || die "no funeos.id in $src"
+    idf() { awk -v k="$1" '$1 == k {print $2}' <<< "$id"; }
+    [[ $(idf board) == "$board" && $(idf version) == "$pin" && $(idf seq) == "$pseq" && $(idf build) =~ ^[0-9a-f]{32}$ ]] ||
+        die "$src funeos.id names $(idf board) $(idf version) seq $(idf seq) build $(idf build), not $board $pin seq $pseq"
+    pinb=$(idf build)
+}
+if [[ $mode == helpers ]]; then
+    hrev=$(field "$a" rev)
+    [[ $hrev =~ ^[0-9a-f]{40}$ ]] && git -C "$gitdir" cat-file -e "$hrev^{commit}" 2> /dev/null ||
+        die "$a/.funeos-release names no rev of $gitdir (FUNEOS_SIGN_GIT)"
+    pin_tree "$hrev" "$hrev"
+    pin_file
+    helpers
+    echo "pl-sign: $board $a (rev $hrev, version $(field "$a" version)) builds the files of $pin"
+    exit 0
+fi
+signer_paths signed-player.txt
+if [[ -n ${FUNEOS_SIGN_REVIEW:-} ]]; then
+    inscratch "$review" || die "FUNEOS_SIGN_REVIEW $review is not under fw-sign-test.sh's scratch dir $scratch/fwsign.*"
+    review=$(realpath -m "$review")
+fi
+[[ $tag =~ ^v[0-9]+\.[0-9]+\.([1-9][0-9]*|[0-9]+\.[0-9]+)$ ]] ||
+    die "$tag is not an exact player update tag vX.Y.Z with Z above 0 or a hotfix vX.Y.Z.N"
+resign=${FUNEOS_SIGN_RESIGN:-}
+[[ -z $resign || $resign =~ ^[0-9a-f]{64}$ ]] || die "FUNEOS_SIGN_RESIGN $resign is not a .sig sha256"
+seq=$("$repo/build/sign/fwseq.sh" "$tag")
+[[ $seq != 0 ]] || die "$tag gives no seq"
+((pseq < seq)) || die "$pin seq $pseq is not below the $tag seq $seq"
+iline=$((seq / 1000000))
+((pseq / 1000000 == iline)) || die "$pin is not of the $tag image line $iline"
+mirrors
+pin_tree "$tagrev" "$tag"
+elf=$a/$board_outdir/$board_arch/funeos
+[[ -f $elf && -f $b/$board_outdir/$board_arch/funeos ]] ||
+    die "no $board_outdir/$board_arch/funeos in both mirrors, run build/release/release-build.sh --player"
+es=$(sha "$elf")
+[[ $es == "$(sha "$b/$board_outdir/$board_arch/funeos")" ]] ||
+    die "the mirrors' players differ: $es and $(sha "$b/$board_outdir/$board_arch/funeos")"
+cls=$(imagesh trust_class "$a/$board_outdir") || die "no trust class for $elf"
+[[ $cls == release ]] || die "$elf is a $cls build, want release"
+imagesh hooks_check "$elf" "$elf" || die "$elf fails hooks_check"
+ver=$(imagesh tag_of "$elf")
+[[ $ver == "$tag" ]] || die "$elf carries the FUNEOS_VERSION tags ${ver//$'\n'/ }, want $tag alone"
+plslot=$a/$board_outdir/host/funeos-plslot
+[[ -x $plslot ]] || die "no $plslot, run build/release/release-build.sh --player"
+pin_file
+sl=${ledger%/*}/signed.txt
+[[ -f $sl ]] || die "no $sl, the image ledger that holds $pin"
+ssum=$(backup_host "sha256sum < '${host#*:}/signed.txt'" < /dev/null) && [[ ${ssum:0:64} == "$(sha "$sl")" ]] ||
+    die "$sl is not its backup host copy $host/signed.txt; compare them and copy the one that holds every signing over the other"
+! awk -v t="$tag" '$1 == t {f = 1} END {exit !f}' "$sl" || die "$sl names $tag: it is an image tag"
+ntag=$(awk -v b="$board" -v l="$iline" '$2 == b && $3 ~ /^[0-9]+$/ && int($3 / 1000000) == l && $3 + 0 >= s {s = $3 + 0; t = $1}
+    END {print t}' "$sl")
+[[ $ntag == "$pin" ]] || die "$pin is not the newest $board image of line $iline in $sl, ${ntag:-none} is"
+pline=$(awk -v t="$pin" -v b="$board" '$1 == t && $2 == b' "$sl" | tail -n 1)
+[[ $(awk '{print NF, $3}' <<< "$pline") == "8 $pseq" && $(awk '{print $7}' <<< "$pline") == "$(sha "$pinf")" ]] ||
+    die "$pinf (sha256 $(sha "$pinf")) is not the release file of the newest $pin $board line in $sl"
+[[ -r $key ]] || die "no key $key"
+keytables
+keytables "$gitdir" "$pinrev" "$pin"
+read -r kid point < <(python3 "${st[@]}" pub --key "$key")
+[[ -f $a/build/sign/fw-keys/$kid.pub && $(cat "$a/build/sign/fw-keys/$kid.pub") == "$point" ]] ||
+    die "the key $kid is not in $a/build/sign/fw-keys"
+key_row firmware
+held=$a/work/out/.pl-sign-held/$tag-$board
+checks() {
+    local n
+    "$plslot" check "$1/$pname" --board "$board" --pin "$pinb" > "$1/check" && [[ $(head -n 1 "$1/check") == "ok "* ]] ||
+        die "$plslot check refuses $1/$pname: $(head -n 1 "$1/check")"
+    python3 "${st[@]}" plstrip --file "$1/$pname" --elf "$1/strip.elf" --notes "$1/strip.notes" > /dev/null
+    [[ $(sha "$1/strip.elf") == "$es" ]] && cmp -s "$1/strip.notes" "$1/notes" ||
+        die "plstrip of $1/$pname does not give back the ELF $es and $1/notes"
+    n=$(stat -c %s "$1/$pname.sig")
+    cmp -s -i "$(($(stat -c %s "$1/$pname") - 12 - n)):0" -n "$n" "$1/$pname" "$1/$pname.sig" ||
+        die "$1/$pname.sig is not the statement in $1/$pname"
+    cmp -s "$1/$pname.sha256" <(printf '%s  %s\n' "$(sha "$1/$pname")" "$pname") ||
+        die "$1/$pname.sha256 is not the sum of $1/$pname"
+    rm -f "$1/check" "$1/strip.elf" "$1/strip.notes"
+}
+sums() {
+    printf '%s  %s\n%s  %s.sig\nelf %s\npin %s %s\nkey %s\nrev %s\nseq %s\n' "$(sha "$1/$pname")" "$pname" \
+        "$(sha "$1/$pname.sig")" "$pname" "$es" "$pin" "$pinb" "$kid" "$(field "$a" rev)" "$seq"
+}
+publish() {
+    mkdir -p "$review/$tag" "$a/work/out/release" "$b/work/out/release"
+    cp "$held/notes.txt" "$review/$tag/notes.txt"
+    tee "$review/$tag/sums-$board-player.txt" < "$held/sums"
+    cp "$held/$pname" "$held/$pname.sig" "$held/$pname.sha256" "$b/work/out/release/"
+    mv "$held/$pname" "$held/$pname.sig" "$held/$pname.sha256" "$a/work/out/release/"
+    rm -rf "${held:?}"
+    echo "pl-sign: $a/work/out/release/$pname $a/work/out/release/$pname.sig"
+}
+ledger_open 11
+((!firstsig)) || ! compgen -G "$review/*/sums-*-player.txt" > /dev/null ||
+    die "no $ledger and no backup host copy, but $review holds sums-<board>-player.txt files: a package was signed; restore the ledger here and on the backup host from a backup"
+if [[ -f $ledger ]]; then
+    lt=$(awk -v t="$tag" -v b="$board" '$1 == t && $2 == b' "$ledger" | tail -n 1)
+    if [[ -n $lt && -z $resign ]]; then
+        [[ -f $held/$pname && -f $held/$pname.sig && -f $held/notes && -f $held/notes.txt && -f $held/sums &&
+            $(sha "$held/$pname.sig") == "$(awk '{print $5}' <<< "$lt")" &&
+            $(sha "$held/$pname") == "$(awk '{print $7}' <<< "$lt")" ]] ||
+            die "$tag is already signed for $board in $ledger"
+        checks "$held"
+        cmp -s "$held/sums" <(sums "$held") || die "the held $held/sums is not the record of $held/$pname.sig"
+        echo "pl-sign: $tag $board is in $ledger and its backup host copy, finishing from $held" >&2
+        publish
+        exit 0
+    fi
+    [[ -z $resign || -z $lt || ! -f $held/$pname.sig || $(sha "$held/$pname.sig") != "$(awk '{print $5}' <<< "$lt")" ]] ||
+        die "$held holds the $tag $board signing $ledger ends with: run again without FUNEOS_SIGN_RESIGN to finish it"
+    last=$(awk -v b="$board" '$2 == b' "$ledger" | tail -n 1)
+    [[ -z $resign || (-n $lt && $lt == "$last" && $(awk '{print $5}' <<< "$lt") == "$resign" &&
+        $(awk '{print $8, $9}' <<< "$lt") == "$es -") ]] ||
+        die "FUNEOS_SIGN_RESIGN $resign is not the .sig sha256 of the last $board signing in $ledger, a $tag one of this ELF"
+    if [[ -n $last ]]; then
+        ltag=$(awk '{print $1}' <<< "$last")
+        lseq=$(awk '{print $3}' <<< "$last")
+        [[ $lseq =~ ^[0-9]+$ && $("$repo/build/sign/fwseq.sh" "$ltag") == "$lseq" ]] || die "bad $board line in $ledger"
+        ((seq > lseq)) || [[ -n $resign && $seq == "$lseq" ]] ||
+            die "seq $seq is not above the last signed $board player seq $lseq"
+    fi
+    ledger_newest 4 6
+fi
+[[ -z $resign || -f $ledger ]] || die "FUNEOS_SIGN_RESIGN is set and there is no $ledger"
+[[ ! -e $held ]] || die "$held is left from a signing of $tag $board that $ledger does not hold; read it, then remove it"
+mkdir -p "${held%/*}"
+w=$(mktemp -d "$a/work/out/.pl-sign.XXXXXX")
+helpers
+python3 "${st[@]}" plnotes --changes "$a/build/release/changes.txt" --pin "$pin" --version "$tag" --out "$w/notes"
+awk -v t="$tag" '$1 == t' "$w/notes" > "$w/notes.txt"
+[[ ! -e $review/$tag/notes.txt ]] || cmp -s "$review/$tag/notes.txt" "$w/notes.txt" ||
+    die "$review/$tag/notes.txt is not the $tag lines of build/release/changes.txt; read it"
+python3 "${st[@]}" plsign --key "$key" --board "$board" --version "$tag" --seq "$seq" --pin "$pinb" --pinver "$pin" \
+    --elf "$elf" --notes "$w/notes" --out "$w/$pname.sig"
+python3 "${st[@]}" plembed --elf "$elf" --statement "$w/$pname.sig" --notes "$w/notes" --out "$w/$pname"
+printf '%s  %s\n' "$(sha "$w/$pname")" "$pname" > "$w/$pname.sha256"
+checks "$w"
+lt="$tag $board $seq $kid $(sha "$w/$pname.sig") $kt $(sha "$w/$pname") $es - $pin $pinb"
+sums "$w" > "$w/sums"
+rc=0
+ledger_add "$lt" || rc=$?
+((rc != 1 && rc != 3)) || die "$(ledger_why "$rc")"
+mv "$w" "$held"
+w=''
+((rc == 0)) || die "$(ledger_why "$rc"): $(ledger_again)${resign:+ without FUNEOS_SIGN_RESIGN}, it finishes from the package held in $held"
+publish

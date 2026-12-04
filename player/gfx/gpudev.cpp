@@ -250,6 +250,7 @@ void GpuDevice::gpu_service()
     bool wake = false;
     {
         auto lk = s.scan_lock();
+        flat_lost_.insert(flat_lost_.end(), flat_bad_.begin(), flat_bad_.end());
         if (!sent) {
             gstats_.import_errno = g.send_errno();
             g.abort(GlFault::Init, "imports not sent");
@@ -663,6 +664,13 @@ uint32_t GpuDevice::last_flat_seq() const
 {
     auto lk = static_cast<const Presenter&>(*this).scan_lock();
     return flat_seq_;
+}
+
+void GpuDevice::gpu_flats_lost(std::vector<uint32_t>& out)
+{
+    auto lk = static_cast<Presenter&>(*this).scan_lock();
+    out.clear();
+    out.swap(flat_lost_);
 }
 
 GpuWhy GpuDevice::gpu_why() const

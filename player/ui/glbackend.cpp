@@ -1060,6 +1060,17 @@ bool GlBackend::pan_fill(int s, const MipView& v, int avail, int budget, Rect ho
             pan_bad_ = true;
             return false;
         }
+        if (s == 0 || s == 2) {
+            GlPanTex t = gl_pan_half(pan_tex_[s]);
+            GpuSlotSize half = shape(s + 2);
+            if (t.w != half.w || t.h != half.h) {
+                fprintf(stderr, "funeos: gl pan level %d is %dx%d, its class %dx%d\n", s + 1, t.w, t.h, half.w,
+                        half.h);
+                pan_bad_ = true;
+                return false;
+            }
+            half_[s >> 1].whole[0] = half_[s >> 1].whole[1] = false;
+        }
     }
     int to = std::min({h, avail, budget >= h - done ? h : done + budget});
     if (to <= done)
@@ -1080,6 +1091,17 @@ bool GlBackend::pan_fill(int s, const MipView& v, int avail, int budget, Rect ho
 
 bool GlBackend::pan_put(int s, const MipView& v, const Rect* rs, int n, bool both, Rect hole)
 {
+    if (s == 0 || s == 2) {
+        const GlPanTex& t = pan_tex_[s + 1];
+        int ox = (int)t.x0 / 2, oy = (int)t.y0 / 2;
+        for (int k = 0; k < n; k++) {
+            Rect r = Rect{(rs[k].x0 >> 1) - ox, (rs[k].y0 >> 1) - oy, ((rs[k].x1 + 1) >> 1) - ox,
+                          ((rs[k].y1 + 1) >> 1) - oy}
+                         .intersect({0, 0, t.w, t.h});
+            for (Rect& o : half_[s >> 1].owe)
+                o = o.unite(r);
+        }
+    }
     GpuWrite w;
     if (!write(s + 1, (uint32_t)s + 1, pan_ver_[s], both, w))
         return false;
@@ -1147,6 +1169,119 @@ bool GlBackend::pan_flat(int s, const MipView& v)
     wrote(s + 1, {0, 0, t.w, t.h}, true, up + (int64_t)t.w * rows * 2 * (int64_t)sizeof(uint32_t));
     pan_rows_[s] = t.h;
     return true;
+}
+
+void GlBackend::pan_stale(int s)
+{
+    pan_rows_[s] = 0;
+    if (s != 1 && s != 3)
+        return;
+    half_[s >> 1] = PanHalf{};
+    pan_ver_[s]++;
+    pan_want_[s] = false;
+}
+
+void GlBackend::flats_lost()
+{
+    p_->gpu_flats_lost(flats_);
+    for (uint32_t id : flats_)
+        if (int key = buf_key(id); key == gl::QpL1 || key == gl::MenuL1)
+            pan_stale(key - 1);
+}
+
+bool GlBackend::half_ready(int s)
+{
+    const GlPanTex& t0 = pan_tex_[s - 1];
+    if (!up() || t0.w <= 0 || pan_rows_[s - 1] < t0.h || !held(s, (uint32_t)s, pan_ver_[s - 1]))
+        return false;
+    pan_tex_[s] = gl_pan_half(t0);
+    return bind(s + 1, 2);
+}
+
+int GlBackend::half_buf(int s, bool owed) const
+{
+    const PanHalf& h = half_[s >> 1];
+    int key = s + 1, cur = table_.cur(key);
+    uint32_t done = p_->gpu_done_seq();
+    for (int k : {std::max(cur, 0), cur < 0 ? 1 : cur ^ 1})
+        if (k < table_.bufs(key) && (!owed || !h.whole[k] || !h.owe[k].empty()) &&
+            !table_.buf_sampled(key, k, done))
+            return k;
+    return -1;
+}
+
+GpuPost GlBackend::half_post(int s, int j)
+{
+    PanHalf& h = half_[s >> 1];
+    const GlPanTex &t0 = pan_tex_[s - 1], &t = pan_tex_[s];
+    Rect all{0, 0, t.w, t.h}, d = h.whole[j] ? h.owe[j].intersect(all) : all;
+    if (d.empty())
+        return GpuPost::Posted;
+    GpuSlotSize slot = shape(s + 1);
+    float tw = (float)slot.w, th = (float)gpu_alloc_h(slot);
+    int dx = (int)(t.x0 - t0.x0), dy = (int)(t.y0 - t0.y0), hx = (int)t.x0 / 2, hy = (int)t.y0 / 2;
+    GlFrameCmd c;
+    c.damage = GlRect{d.x0, d.y0, d.x1, d.y1};
+    GlDraw& q = c.draws[c.count++];
+    q.op = GlOp::Box;
+    q.src[0] = (uint32_t)s;
+    q.sub[0] = GlRect{2 + dx, 2 + dy, 2 * (t.w - 1) + dx, 2 * (t.h - 1) + dy};
+    q.blend = GlBlend::Copy;
+    q.clip = GlRect{1, 1, t.w - 1, t.h - 1};
+    gl_rect(q.m, 1, 1, (float)(t.w - 2), (float)(t.h - 2), tw, th);
+    Rect hole = Rect{h.hole.x0 - hx, h.hole.y0 - hy, h.hole.x1 - hx, h.hole.y1 - hy}.intersect(d);
+    if (!hole.empty()) {
+        GlDraw& f = c.draws[c.count++];
+        f.op = GlOp::Fill;
+        f.blend = GlBlend::Copy;
+        f.clip = GlRect{hole.x0, hole.y0, hole.x1, hole.y1};
+        gl_rect(f.m, (float)hole.x0, (float)hole.y0, (float)(hole.x1 - hole.x0), (float)(hole.y1 - hole.y0), tw, th);
+    }
+    uint32_t seq = 0;
+    GpuPost r = p_->gpu_flatten(c, s + 1, j, seq);
+    if (r != GpuPost::Posted)
+        return r;
+    table_.flat(s + 1, j, seq, (uint32_t)s + 1, pan_ver_[s]);
+    h.whole[j] = true;
+    h.owe[j] = {};
+    pan_rows_[s] = t.h;
+    pan_bins(s);
+    return r;
+}
+
+bool GlBackend::pan_want(int s, Rect hole)
+{
+    if (!half_ready(s))
+        return false;
+    PanHalf& h = half_[s >> 1];
+    h.hole = hole;
+    int j = table_.cur(s + 1);
+    if (j >= 0 && h.whole[j] && h.owe[j].empty())
+        return true;
+    pan_want_[s] = true;
+    pan_bins(s);
+    return true;
+}
+
+bool GlBackend::pan_half(int s, Rect hole)
+{
+    if (!half_ready(s))
+        return false;
+    half_[s >> 1].hole = hole;
+    int j = half_buf(s, true);
+    return j >= 0 && half_post(s, j) == GpuPost::Posted;
+}
+
+void GlBackend::pan_bins(int s)
+{
+    if ((int)ink_.size() <= s + 1)
+        ink_.resize((size_t)s + 2);
+    std::vector<uint8_t>& out = ink_[(size_t)s + 1];
+    const std::vector<uint8_t>& in = ink_[(size_t)s];
+    out.assign((size_t)(shape(s + 1).h + kGlInkRows - 1) / kGlInkRows, in.empty() ? 2 : 0);
+    for (int b = 0; b < (int)out.size() && !in.empty(); b++)
+        for (int i = std::max(0, 2 * b - 1); i <= 2 * b + 1 && i < (int)in.size(); i++)
+            out[(size_t)b] = std::max(out[(size_t)b], in[(size_t)i]);
 }
 
 bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
@@ -2112,6 +2247,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         run.at = now;
     }
     run.seq = o.seq;
+    if (open_)
+        flats_lost();
     bool bad = twins_->bad(), up = !bad && this->up();
     GlStale stale;
     why_ = 0;
@@ -2129,6 +2266,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                   "an end board holds while not up, ends on a loss and draws a direct part on the cpu or its layer");
     static_assert(gl_route(board::GlKey::Part) != board::GlRoute::Layer || Presenter::kScanCopy,
                   "a part routed to the screen layer takes the window presenter, which draws its cpu frame there");
+    std::fill_n(pan_want_, 5, false);
     Try t = !up ? Try::Gone : o.cpu ? Try::Direct : attempt(f, src, p, h, o, stale);
     ahead_used_ = 0;
     std::fill_n(spent_, 3, 0);
@@ -2272,22 +2410,31 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     } else {
         post = t == Try::Ok && !run.lost && !run.moved;
     }
+    auto flat_fail = [&](GpuPost fr) {
+        GpuWhy fw = fr == GpuPost::Gone ? p.gpu_why() : GpuWhy::None;
+        GpuFail why = fw == GpuWhy::FlatCap ? kFailFlatCap : fw == GpuWhy::SelfSample ? kFailSelf : kFailFlat;
+        paths_.failed[why]++;
+        if constexpr (board::kGlLoss == board::GlLoss::End) {
+            if (fr == GpuPost::Gone && fw != GpuWhy::Down)
+                return end(kGpuFailName[why]);
+            return stall();
+        }
+        paths_.hold++;
+        due_ = true;
+        owed_ = owed_.unite(owe());
+        return Shown::Held;
+    };
+    for (int s : {1, 3}) {
+        if (!post || !pan_want_[s])
+            continue;
+        int j = half_buf(s, false);
+        if (GpuPost fr = j < 0 ? GpuPost::Skip : half_post(s, j); fr != GpuPost::Posted)
+            return flat_fail(fr);
+    }
     if (post && flat_.used) {
         uint32_t fseq = 0;
-        if (GpuPost fr = p.gpu_flatten(flat_.cmd, flat_.key, flat_.buf, fseq); fr != GpuPost::Posted) {
-            GpuWhy fw = fr == GpuPost::Gone ? p.gpu_why() : GpuWhy::None;
-            paths_.failed[fw == GpuWhy::FlatCap ? kFailFlatCap : fw == GpuWhy::SelfSample ? kFailSelf : kFailFlat]++;
-            if constexpr (board::kGlLoss == board::GlLoss::End) {
-                GpuFail why = fw == GpuWhy::FlatCap ? kFailFlatCap : fw == GpuWhy::SelfSample ? kFailSelf : kFailFlat;
-                if (fr == GpuPost::Gone && fw != GpuWhy::Down)
-                    return end(kGpuFailName[why]);
-                return stall();
-            }
-            paths_.hold++;
-            due_ = true;
-            owed_ = owed_.unite(owe());
-            return Shown::Held;
-        }
+        if (GpuPost fr = p.gpu_flatten(flat_.cmd, flat_.key, flat_.buf, fseq); fr != GpuPost::Posted)
+            return flat_fail(fr);
         group_posted(fseq);
     }
     if (post) {

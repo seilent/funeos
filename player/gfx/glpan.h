@@ -20,6 +20,7 @@ void gl_pan_inverse(const Projection& pr, double* m);
 void gl_pan_forward(const Projection& pr, const GlPanTex& t, double* h);
 bool gl_pan_map(const double* m, double x, double y, double* u, double* v);
 GlPanTex gl_pan_geom(const MipViewT<X888>& lv);
+GlPanTex gl_pan_half(const GlPanTex& l0);
 void gl_pan_texture(const MipViewT<X888>& lv, bool coverage, GlPanTex& out, uint32_t ground);
 void gl_pan_cover_texture(const MipViewT<X888>& lv, GlPanTex& out);
 uint32_t gl_pan_texel(const MipViewT<X888>& lv, bool coverage, int i, int j, uint32_t ground);

@@ -10,7 +10,7 @@
 
 namespace fd::glproto {
 
-constexpr uint32_t kProto = 10;
+constexpr uint32_t kProto = 11;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -146,7 +146,7 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
     for (uint32_t i = 0; i < c.count; i++) {
         const GlDraw& d = c.draws[i];
         if ((uint32_t)d.op < (uint32_t)GlOp::Fill ||
-            ((uint32_t)d.op > (uint32_t)GlOp::StripMix && d.op != GlOp::Mix) ||
+            ((uint32_t)d.op > (uint32_t)GlOp::StripMix && d.op != GlOp::Mix && d.op != GlOp::Box) ||
             d.alpha > kGlAlphaOne || (d.filter != GlFilter::Nearest && d.filter != GlFilter::Linear) ||
             (d.blend != GlBlend::Copy && d.blend != GlBlend::Over) || (uint32_t)d.fmt > (uint32_t)GlFmt::Ground ||
             !rect_in(d.clip, t.w, t.h, true))
@@ -158,6 +158,9 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
             return false;
         if (d.fmt == GlFmt::Ground &&
             (d.op != GlOp::Quad || d.filter != GlFilter::Nearest || d.blend != GlBlend::Copy || d.alpha != kGlAlphaOne))
+            return false;
+        if (d.op == GlOp::Box && (t.role != Role::Group || d.fmt != GlFmt::Premul || d.filter != GlFilter::Nearest ||
+                                  d.blend != GlBlend::Copy || d.alpha != kGlAlphaOne))
             return false;
         if (d.op == GlOp::Mix) {
             if ((d.fmt != GlFmt::Opaque && d.fmt != GlFmt::Premul) || d.scrim_k > kGlAlphaOne || (d.mode & ~kGlMixHalf))
@@ -240,10 +243,10 @@ template <class Out> void rebinds(const GlFrameCmd& c, Out out)
         out(first);
 }
 
-static_assert(kProto == 10 && kGlMaxDraws == 96 && sizeof(GlDraw) == 212 && offsetof(Hello, proto) == 4 &&
+static_assert(kProto == 11 && kGlMaxDraws == 96 && sizeof(GlDraw) == 212 && offsetof(Hello, proto) == 4 &&
                   sizeof(Hello) == 80 && sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 &&
                   sizeof(Done) == 16 && sizeof(Quit) == 4 && kFrameHead == 40 && sizeof(Frame) == 20392,
-              "the proto 10 wire layout: a layout change needs a kProto bump");
+              "the proto 11 wire layout: a layout change needs a kProto bump");
 static_assert(sizeof(Span) == 12 && offsetof(Span, y0) == 4 && offsetof(Span, y1) == 6 && offsetof(Span, x0) == 8 &&
                   offsetof(Span, x1) == 10 &&
                   kMsgMax == sizeof(Frame) + (board::kGlUpSpans > 0 ? spans_bytes((uint32_t)board::kGlUpSpans) : 0),

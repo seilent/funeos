@@ -1455,7 +1455,6 @@ public:
     uint32_t ahead_tskips() const { return ahead_tskips_; }
     GlHeld gpu_held() const { return backend_.held(); }
     GlPanUps gpu_pan_ups() const { return pan_ups_; }
-    int shot_gpu_textures(int& bad, std::string* why = nullptr) const;
     void shot_gpu_off(bool on) { shot_gpu_off_ = on; }
     bool shot_gpu_live() const { return gpu_live_ && gpu_p_ && gpu_p_->gpu_up(); }
     bool shot_gpu_lag() const { return gpu_lag(); }
@@ -1483,7 +1482,6 @@ public:
     int shot_op_key(const Op& o) const { return twins_.op_key(o); }
     const HudPut& shot_hud_put(int atlas) const { return hud_put_[atlas]; }
     fd::Shown shot_hud_show(Frame& f, Presenter& p, int64_t now, bool adjust);
-    bool shot_pan_lowered(GlFrameCmd& c, std::vector<GlPanTex>& tex);
     bool shot_pan_frame() const { return shot_pt_ >= 0; }
     void shot_gpu_force(int frames, int kind) { backend_.force(frames, kind); }
     void shot_gpu_wedge(int frames) { backend_.wedge(frames); }
@@ -3466,6 +3464,7 @@ private:
     void pan_glow_ops(Frame& f);
     int gpu_pan_prep(int64_t now, fx t, Presenter& p);
     void gpu_pan_bands();
+    void gpu_pan_half();
     bool gpu_fill(int s, const MipView& v, int avail, int budget);
     bool gpu_put(int s, const MipView& v, const Rect* rs, int n, bool both);
     bool gpu_flat(int s, const MipView& v);
@@ -4811,8 +4810,6 @@ private:
     int64_t gpu_first_tick_ = kGpuFirstTick, gpu_rest_tick_ = kGpuRestTick;
     uint32_t ahead_hud_ = 0, ahead_page_ = 0, ahead_np_ = 0;
     GlPanUps pan_ups_;
-    int pan_lq_ = 0, pan_lm_ = 0;
-    int64_t pan_left_ = 0;
     struct PostCost {
         int64_t ns = 0, lo = 0;
         void took(int64_t v)
@@ -4822,7 +4819,7 @@ private:
         }
         void next() { ns = std::exchange(lo, 0); }
     } pan_unit_, pan_bin_;
-    std::vector<Rect> pan_owed_[2];
+    std::vector<Rect> pan_owed_;
     uint32_t content_ver_ = 0, leave_ver_ = 0;
     int content_rows_ = 0, leave_rows_ = 0, prep_row_ = -1, twin_focus_ = -1, gprep_holds_ = 0;
     bool twin_on_ = false, twin_delta_ = false, twin_settle_ = false, twin_cpath_ = false, twin_rest_done_ = false,
@@ -4869,7 +4866,6 @@ private:
 #ifndef FD_ALSA
     int64_t shot_pt_ = -1;
     fx shot_t_ = 0;
-    Frame gpu_fr_;
     bool shot_mark_miss_ = false;
     std::vector<std::unique_ptr<std::string>> shot_subs_;
 #endif

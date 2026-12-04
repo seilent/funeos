@@ -92,6 +92,7 @@ public:
     void gpu_readback(bool on);
     uint32_t gpu_posted_seq() const;
     uint32_t last_flat_seq() const;
+    void gpu_flats_lost(std::vector<uint32_t>& out);
     GpuWhy gpu_why() const;
     GpuLand gpu_land(uint32_t seq) const;
     uint32_t gpu_lost_gen() const { return lost_gen_.load(std::memory_order_acquire); }
@@ -190,7 +191,7 @@ private:
     std::unique_ptr<GlClient> gl_;
     std::atomic<GlClient*> glp_{nullptr};
     std::vector<std::pair<uint32_t, GlFrameCmd>> mail_, mail_out_;
-    std::vector<uint32_t> flat_, flat_out_, flat_bad_;
+    std::vector<uint32_t> flat_, flat_out_, flat_bad_, flat_lost_;
 #ifndef FD_ALSA
     bool keep_posted_ = false, have_posted_ = false;
     std::unique_ptr<GlFrameCmd> posted_;

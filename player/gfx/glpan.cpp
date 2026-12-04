@@ -79,6 +79,15 @@ GlPanTex gl_pan_geom(const MipViewT<X888>& lv)
     return t;
 }
 
+GlPanTex gl_pan_half(const GlPanTex& l0)
+{
+    MipViewT<X888> v;
+    int x0 = (int)l0.x0 + 1, y0 = (int)l0.y0 + 1;
+    v.shift = 1;
+    v.r = {x0 >> 1, y0 >> 1, (x0 + l0.w - 1) >> 1, (y0 + l0.h - 1) >> 1};
+    return gl_pan_geom(v);
+}
+
 void gl_pan_cover_texture(const MipViewT<X888>& lv, GlPanTex& out) { gl_pan_texture(lv, true, out, 0); }
 
 void gl_pan_texture(const MipViewT<X888>& lv, bool coverage, GlPanTex& out, uint32_t ground)

@@ -375,7 +375,7 @@ struct GlUps {
 };
 
 struct GlPanUps {
-    int64_t ahead = 0, visible = 0, ring = 0, press = 0, press_owed = 0, focus = 0, focus_owed = 0, bands = 0;
+    int64_t ahead = 0, visible = 0, ring = 0, press = 0, press_owed = 0, focus = 0, focus_owed = 0;
 };
 
 struct GlHeld {
@@ -492,10 +492,14 @@ public:
     bool pan_fill(int s, const MipView& v, int avail, int budget, Rect hole);
     bool pan_put(int s, const MipView& v, const Rect* rs, int n, bool both, Rect hole);
     bool pan_flat(int s, const MipView& v);
+    bool pan_want(int s, Rect hole);
+    bool pan_half(int s, Rect hole);
+    void pan_bins(int s);
+    bool pan_wanted(int s) const { return pan_want_[s]; }
     int pan_rows(int s) const { return pan_rows_[s]; }
     uint32_t pan_version(int s) const { return pan_ver_[s]; }
     const GlPanTex& pan_tex(int s) const { return pan_tex_[s]; }
-    void pan_stale(int s) { pan_rows_[s] = 0; }
+    void pan_stale(int s);
     bool pan_bad() const { return pan_bad_; }
     int64_t pan_part_put() const { return part_put_; }
     void pan_part_put_reset() { part_put_ = 0; }
@@ -583,11 +587,6 @@ public:
     void wedge(int frames) { wedge_ = frames; }
     void set_cut(int cuts) { cut_ = cuts; }
     bool buf(uint32_t id, uint32_t& layer, uint32_t& version) const;
-    void pan_shot(int s, const GlPanTex& t)
-    {
-        pan_tex_[s] = t;
-        pan_rows_[s] = t.h;
-    }
     uint32_t key_serial(int key) const { return key > 0 && key < (int)recs_.size() ? recs_[(size_t)key].serial : 0; }
     uint32_t serial_misses() const { return serial_misses_; }
     uint32_t evictions() const { return evictions_; }
@@ -679,6 +678,10 @@ private:
         GpuBandList left, acc;
         DamageLog log;
     };
+    struct PanHalf {
+        bool whole[2] = {};
+        Rect owe[2], hole;
+    };
     Try attempt(Frame& f, const FrameSources& src, Presenter& p, FrameHooks& h, const ShowOpts& o, GlStale& stale);
     Shown run(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o);
     bool probe_none(const Frame& f, Presenter& p, uint32_t epoch);
@@ -711,6 +714,7 @@ private:
     void masters(const Frame& f, const FrameSources& src, int64_t& budget);
     bool group_source(const Frame& f, int i, int end, const FrameSources& fs, Rect area, GlGroup& g);
     void group_posted(uint32_t seq);
+    void flats_lost();
     template <class P, class S> void part_paint(P& q, const Frame& f, const FrameSources& src, S& p);
     template <class P> void part_none(P& q) { q.nprev = 0; }
     template <class P> void part_bind(P& q)
@@ -745,6 +749,9 @@ private:
         f.known = true;
         table_.flat(K, j, seq, gpu_key((uint16_t)K, f.l), f.l.ver);
     }
+    bool half_ready(int s);
+    int half_buf(int s, bool owed) const;
+    GpuPost half_post(int s, int j);
 
     CpuBackend cpu_;
     Presenter* p_ = nullptr;
@@ -775,7 +782,9 @@ private:
     GlPanTex pan_tex_[5];
     int pan_rows_[5] = {};
     uint32_t pan_ver_[5] = {};
-    bool pan_bad_ = false;
+    bool pan_bad_ = false, pan_want_[5] = {};
+    PanHalf half_[2];
+    std::vector<uint32_t> flats_;
     int64_t part_put_ = 0, put_owed_ = 0;
     int64_t scratch_paint_ns_ = 0, scratch_copy_ns_ = 0;
     Src src_;

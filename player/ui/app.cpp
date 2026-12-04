@@ -722,7 +722,7 @@ constexpr size_t kLeaveOwes = 8;
 constexpr int kLeaveRetries = 3;
 constexpr int kWholeDecays = 3;
 #ifdef FD_GL
-constexpr int kGpuBandRows = 160, kGpuPostBands = 48, kGpuPostRows = 20;
+constexpr int kGpuBandRows = 160, kGpuPostBands = 48;
 constexpr int64_t kGpuPostSlackNs = 1000000;
 constexpr const char* kPanSlots[] = {"QpL0", "QpL1", "MenuL0", "MenuL1", "PanRing"};
 constexpr int64_t kGpuAheadMs = 16;
@@ -1593,10 +1593,8 @@ void App::shot_qp_whole(int64_t now, bool active)
 #ifdef FD_GL
         backend_.pan_stale(0);
         backend_.pan_stale(1);
-        if (gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_) {
+        if (gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_)
             gpu_fill(0, mip_view(qs, qm, panel, qp_key(qm)), INT_MAX, INT_MAX);
-            gpu_fill(1, mip_view(qp1_), INT_MAX, INT_MAX);
-        }
 #endif
         log_info("funeos: qp prebuild %.2f ms\n", (prof::mono_ns() - a) / 1e6);
     }
@@ -1750,7 +1748,7 @@ bool App::pan_layers(bool front, int64_t now)
         miss = "art";
     bool l0 = false;
 #ifdef FD_GL
-    l0 = !miss && qpb_.l0;
+    l0 = !miss && (qpb_.l0 || level || !qp1_.built);
 #endif
     if (!miss && board::kMipPan && (level || !qp1_.built || l0))
         miss = "level";
@@ -2540,18 +2538,14 @@ int App::menu_focus_levels(int64_t render_at, Rect* out)
             mip_blocks(ms, mm, kScreen, menu_key(mm), rs[k], menu0_);
         }
 #ifdef FD_GL
-        auto half = [](Rect r) { return Rect{r.x0 >> 1, r.y0 >> 1, (r.x1 + 1) >> 1, (r.y1 + 1) >> 1}; };
         if (render_at >= 0 || !focus_ahead_) {
             gpu_focus_.clear();
-            for (int s = 2; s < 4 && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_; s++) {
-                if (!backend_.pan_rows(s))
-                    continue;
-                if (s == 2 && !menu_master_) {
-                    backend_.pan_stale(s);
-                    continue;
-                }
-                for (int k = 0; k < n; k++)
-                    gpu_focus_.push_back({s, s == 2 ? rs[k].grow(1) : half(rs[k]).grow(1)});
+            if (gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && backend_.pan_rows(2)) {
+                if (!menu_master_)
+                    backend_.pan_stale(2);
+                else
+                    for (int k = 0; k < n; k++)
+                        gpu_focus_.push_back({2, rs[k].grow(1)});
             }
         }
 #endif
@@ -3162,7 +3156,7 @@ bool App::qp_slices(int64_t now, bool active, int64_t room)
             } else if (r.stage == 2) {
                 if (level_bands(qp1_, r.done, qs, qm, qp_key(qm), &qp0_, false)) {
                     r.stage = 3;
-                    r.row = r.kept ? 1 : 0;
+                    r.row = r.kept ? 2 : 0;
 #ifdef FD_GL
                     qp_fill_ = SliceFill{};
                     backend_.pan_stale(1);
@@ -3174,21 +3168,20 @@ bool App::qp_slices(int64_t now, bool active, int64_t room)
                 }
             } else {
 #ifdef FD_GL
-                MipView mv = r.row == 0 ? mip_view(qs, qm, panel, qp_key(qm)) : mip_view(qp1_);
+                MipView mv = mip_view(qs, qm, panel, qp_key(qm));
                 int64_t row = (int64_t)(mv.r.x1 - mv.r.x0 + 2) * 2 * (int64_t)sizeof(uint32_t),
                         left = room - (int64_t)(backend_.stats().upload - sent);
                 if (left < row)
                     break;
-                int s = r.row, was = backend_.pan_rows(s);
+                int was = backend_.pan_rows(0);
                 uint64_t u0 = backend_.stats().upload;
                 int64_t t0 = log_info_on() ? prof::mono_ns() : 0;
-                if (gpu_fill(s, mv, INT_MAX, (int)std::min<int64_t>(kGpuBandRows, left / row)))
-                    r.row++;
-                else if (gpu_bad_ || backend_.pan_rows(s) == was)
+                if (gpu_fill(0, mv, INT_MAX, (int)std::min<int64_t>(kGpuBandRows, left / row)) || gpu_bad_ ||
+                    backend_.pan_rows(0) == was)
                     r.row = 2;
                 if (log_info_on())
                     slice_add(qp_fill_, u0, t0);
-                backend_.ink_scan(s + 1, mv, {}, (uint32_t)s + 1, backend_.pan_version(s));
+                backend_.ink_scan(gl::QpL0, mv, {}, gl::QpL0, backend_.pan_version(0));
 #endif
             }
             if (r.stage == 3 && r.row >= 2) {
@@ -3820,6 +3813,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsPanel] = size(panel, 0);
     s[kClsQph] = size(panel, 1);
     s[kClsHalf] = size(kScreen, 1);
+    s[kClsQph].group = s[kClsHalf].group = true;
     s[kClsMark] = {kPortraitW + 4 + kPortraitW / 2 + 4, 2 * role::watermark.style().px + 4};
     s[kClsItem] = {kPortraitW + 2, h0 + 2};
     s[kClsGlow] = {kPortraitW + 2, h0 + 2};
@@ -3869,82 +3863,6 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     for (int c = 0; c < kGpuClassesAll; c++)
         s[(size_t)c].bufs = counts[c] + (probe && c == kClsScreen ? kGpuProbeBufs : 0);
     return s;
-}
-
-int App::shot_gpu_textures(int& bad, std::string* why) const
-{
-    int told = 0;
-    const MipView* views[5] = {&lq_.l0, &lq_.l1, &lm_.l0, &lm_.l1, &lr_.l0};
-    auto half = [](Rect r) { return Rect{r.x0 >> 1, r.y0 >> 1, (r.x1 + 1) >> 1, (r.y1 + 1) >> 1}; };
-    Rect wm = watermark_rect(), wr[2] = {wm.grow(1), half(wm).grow(1)};
-    Rect pr[2] = {pan_press_.box.grow(1), half(pan_press_.box).grow(1)};
-    int n = 0;
-    bad = 0;
-    for (int s = 0; s < 5 && gpu_p_; s++) {
-        if (!views[s]->v || backend_.pan_rows(s) < views[s]->r.y1 - views[s]->r.y0 + 2)
-            continue;
-        GlPanTex ref;
-        gl_pan_cover_texture(*views[s], ref);
-        bool press = s < 4 && pan_press_.gpu > 0 && (pan_press_.layer == 2) == (s >= 2);
-        int fold = gpu_fold_rows(backend_.shape(s + 1));
-        for (int other = 0; other < 2; other++) {
-            int stride = 0;
-            Rect owed;
-            uint32_t bv = 0;
-            const uint32_t* px = backend_.now(s + 1, &stride, other != 0, &owed, &bv);
-            if (!px) {
-                bad++;
-                continue;
-            }
-            n++;
-            bad += !other && !owed.empty();
-            auto same = [&](int y, int i) {
-                uint32_t want = ref.px[(size_t)y * ref.w + i];
-                return fold ? gl_fold_at(px, stride, fold, i, y) == want >> 24 : px[(size_t)y * stride + i] == want;
-            };
-            int y0 = -1, y1 = -1, rows = 0, x0 = INT_MAX, x1 = -1;
-            for (int y = 0; y < ref.h; y++) {
-                int vy = views[s]->r.y0 - 1 + y;
-                auto in = [&](Rect r) { return vy >= r.y0 && vy < r.y1; };
-                bool focus = false;
-                for (const auto& [fs, fr] : gpu_focus_)
-                    focus = focus || (fs == s && in(fr));
-                if ((press && in(pr[s & 1])) || (s >= 2 && s < 4 && in(wr[s & 1])) ||
-                    (other && y >= owed.y0 && y < owed.y1) || focus)
-                    continue;
-                bool eq =
-                    fold || memcmp(px + (size_t)y * stride, ref.px.data() + (size_t)y * ref.w, (size_t)ref.w * 4) == 0;
-                for (int i = 0; fold && eq && i < ref.w; i++)
-                    eq = same(y, i);
-                if (eq)
-                    continue;
-                bad++;
-                rows++;
-                y0 = y0 < 0 ? vy : y0;
-                y1 = vy;
-                for (int i = 0; why && i < ref.w; i++)
-                    if (!same(y, i)) {
-                        x0 = std::min(x0, views[s]->r.x0 - 1 + i);
-                        x1 = std::max(x1, views[s]->r.x0 - 1 + i);
-                    }
-            }
-            if (why && rows && told < 8) {
-                told++;
-                auto meets = [&](int a, int b) { return y0 < b && y1 >= a; };
-                char line[260];
-                snprintf(line, sizeof line,
-                         "; slot %d buf %d ver %u buf ver %u owed %d to %d rows %d to %d (%d) cols %d to %d (press x0 "
-                         "%d), press %d pending %d layer %d, hole %d, filled %d",
-                         s + 1, other, s < 4 ? backend_.pan_version(s) : 0u, bv, owed.y0, owed.y1, y0, y1, rows, x0, x1,
-                         pr[s & 1].x0 + 1,
-                         meets(pr[s & 1].y0, pr[s & 1].y1),
-                         pan_press_.gpu, pan_press_.layer, s >= 2 && s < 4 && meets(wr[s & 1].y0, wr[s & 1].y1),
-                         backend_.pan_rows(s));
-                *why += line;
-            }
-        }
-    }
-    return n;
 }
 
 int App::gpu_rest_rows(int s) const
@@ -4015,7 +3933,7 @@ bool App::gpu_pan_lag(bool l0) const
     if (!board::kMipPan || gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up() || phase_ != Phase::Home ||
         over_ != Over::None || pan_moving_ || pan_drag_ || off_)
         return false;
-    for (int s = 0; s < 4; s++)
+    for (int s : {0, 2})
         if (gpu_rest_ready(s, l0) && !gpu_rest_held(s))
             return true;
     return gpu_mark_ver_ != mark_ver_ || !gpu_mark_set_;
@@ -4272,15 +4190,14 @@ void App::gpu_ahead(Presenter& p)
             log_info("funeos: gl rest pass %s: rows %d of %d, %lld kB, %.1f ms\n", kPanSlots[s], rows, h,
                      (long long)((backend_.stats().upload - u0) >> 10), (prof::mono_ns() - t0) / 1e6);
     };
-    for (int s = 0; s < 4; s++) {
+    for (int s : {0, 2}) {
         if (!gpu_rest_ready(s) || gpu_rest_held(s))
             continue;
         if (backend_.pan_rows(s) >= gpu_rest_rows(s))
             backend_.pan_stale(s);
         LayerBuf& l = s < 2 ? qpl_ : layer_[1];
-        MipView v = s == 0   ? mip_view(l.surface(), mask_of(l), qp_.panel(), qp_key(mask_of(l)))
-                    : s == 2 ? mip_view(l.surface(), mask_of(l), kScreen, menu_key(mask_of(l)))
-                             : mip_view(s == 1 ? qp1_ : menu1_);
+        MipView v = s == 0 ? mip_view(l.surface(), mask_of(l), qp_.panel(), qp_key(mask_of(l)))
+                           : mip_view(l.surface(), mask_of(l), kScreen, menu_key(mask_of(l)));
         int64_t row = (int64_t)(v.r.x1 - v.r.x0 + 2) * 2 * (int64_t)sizeof(uint32_t), room = ahead_left();
         const char* term = finger_ ? "finger_" : animating_term();
         bool drawing = finger_ || (term && undrawn_ < 2);
@@ -4302,7 +4219,7 @@ void App::gpu_ahead(Presenter& p)
             pass_line(s, backend_.pan_rows(s) - r0, gpu_rest_rows(s), u0, t0);
             if (say && s >= 2 && menu_fill_.on)
                 slice_add(menu_fill_, u0, t0);
-            if (menu_fill_.on && gpu_rest_held(2) && gpu_rest_held(3))
+            if (menu_fill_.on && gpu_rest_held(2))
                 slices_say("menu", menu_fill_);
             backend_.ink_scan(s + 1, v, {}, (uint32_t)s + 1, backend_.pan_version(s));
         }
@@ -4634,15 +4551,8 @@ int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
     int ar = lr_.l0.v ? alpha256(peek) : 0;
     Projection pq = qp_projection(t), pm = menu_projection(t);
     int lq = mip_pick(qp_.panel(), pq, pan_form_.sw), lm = mip_pick(kScreen, pm, pan_form_.sw);
-    pan_lq_ = lq;
-    pan_lm_ = lm;
-    if (lq)
-        qp_level(true);
-    if (lm)
-        menu_bands(true);
-    int vq = lq > 0, vm = lm > 0;
     const MipView* views[4] = {&lq_.l0, &lq_.l1, &lm_.l0, &lm_.l1};
-    for (int s : {vq, 2 + vm})
+    for (int s : {0, 2})
         if ((s < 2 ? aq : am) > 0 && !gpu_fill(s, *views[s], gpu_avail(s), INT_MAX))
             return done(gpu_bad_ ? 0 : -1);
     if (pan_cut_op_ && !gpu_fill(0, *views[0], gpu_avail(0), INT_MAX))
@@ -4651,15 +4561,14 @@ int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
     if (ar > 0 && !gpu_flat(4, lr_.l0))
         return done(gpu_bad_ ? 0 : -1);
     took(pan_ups_.ring);
-    auto half = [](Rect r) { return Rect{r.x0 >> 1, r.y0 >> 1, (r.x1 + 1) >> 1, (r.y1 + 1) >> 1}; };
     bool press = pan_press_.gpu > 0;
-    Rect pr[2] = {pan_press_.box.grow(1), half(pan_press_.box).grow(1)};
-    for (int s = 0; s < 4; s++) {
+    Rect pr = pan_press_.box.grow(1);
+    for (int s : {0, 2}) {
         bool at_press = press && (pan_press_.layer == 2) == (s >= 2);
         if (!at_press || !backend_.pan_rows(s))
             continue;
         prof::Scope pc(prof::Copy);
-        if (!gpu_put(s, *views[s], &pr[s & 1], 1, backend_.pan_rows(s) < views[s]->r.y1 - views[s]->r.y0 + 2))
+        if (!gpu_put(s, *views[s], &pr, 1, backend_.pan_rows(s) < views[s]->r.y1 - views[s]->r.y0 + 2))
             return done(-1);
     }
     took(pan_ups_.press);
@@ -4670,64 +4579,56 @@ int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
         gpu_focus_put(p, left());
     took(pan_ups_.focus);
     owed_took(pan_ups_.focus_owed);
-    pan_left_ = left();
+    for (int s : {1, 3}) {
+        bool on = s < 2 ? lq > 0 && aq > 0 : lm > 0 && am > 0;
+        if (on && !backend_.pan_want(s, s < 2 ? Rect{} : gpu_hole(1)))
+            return done(-1);
+    }
     if (!gpu_mark())
         return done(gpu_bad_ ? 0 : -1);
     return done(gpu_bad_ ? 0 : 1);
 }
 
+void App::gpu_pan_half()
+{
+    if (!board::kMipPan || gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up() || phase_ != Phase::Home || off_ ||
+        (animating() && !pan_moving_ && !pan_drag_))
+        return;
+    if (!backend_.pan_half(1, Rect{}))
+        backend_.pan_half(3, gpu_hole(1));
+}
+
 void App::gpu_pan_bands()
 {
     Scope scope(Fit::Std, "home");
-    uint64_t u0 = backend_.stats().upload;
     int64_t t0 = prof::mono_ns(), vbl = gpu_p_ ? gpu_p_->gpu_vblank(t0) : -1,
             end = vbl < 0 ? -1 : vbl - kGpuPostSlackNs;
-    int vq = pan_lq_ > 0, vm = pan_lm_ > 0, units = 0;
+    int units = 0;
     const MipView* views[4] = {&lq_.l0, &lq_.l1, &lm_.l0, &lm_.l1};
-    auto fill = [&] {
-        for (int s = 0; s < 4; s++) {
-            if (s == vq || s == 2 + vm)
-                continue;
-            int64_t room = pan_left_ - (int64_t)(backend_.stats().upload - u0),
-                    row = (int64_t)(views[s]->r.x1 - views[s]->r.x0 + 2) * 2 * (int64_t)sizeof(uint32_t);
-            if (row > 0 && room >= row)
-                gpu_fill(s, *views[s], gpu_avail(s), (int)std::min<int64_t>(kGpuPostRows, room / row));
-        }
-    };
-    auto owed = [&] {
-        return (!vq && qp_band_ >= 0 && qp_band_ < qp1_.r.y1) || (!vm && menu_band_ < menu1_.r.y1);
-    };
-    for (int64_t a = t0; a + pan_unit_.ns <= end; a = prof::mono_ns()) {
-        bool build = owed();
-        uint64_t u = backend_.stats().upload;
-        if (!vq)
-            qp_level(false, kGpuPostBands);
-        if (!vm)
-            menu_bands(false, kGpuPostBands);
-        fill();
-        if (!build && backend_.stats().upload == u)
-            break;
+    auto owed = [&] { return (qp_band_ >= 0 && qp_band_ < qp1_.r.y1) || menu_band_ < menu1_.r.y1; };
+    for (int64_t a = t0; owed() && a + pan_unit_.ns <= end; a = prof::mono_ns()) {
+        qp_level(false, kGpuPostBands);
+        menu_bands(false, kGpuPostBands);
         pan_unit_.took(prof::mono_ns() - a);
         units++;
     }
-    pan_ups_.bands = (int64_t)(backend_.stats().upload - u0);
-    for (std::vector<Rect>& o : pan_owed_)
-        o.clear();
+    pan_owed_.clear();
     for (const std::pair<int, Rect>& f : gpu_focus_)
-        pan_owed_[f.first - 2].push_back(f.second);
-    for (int s = 0; s < 4; s++) {
+        pan_owed_.push_back(f.second);
+    for (int s : {0, 2}) {
         int bins = backend_.ink_owed(s + 1, (uint32_t)s + 1, backend_.pan_version(s));
         int64_t a = prof::mono_ns();
         if (!bins || a + bins * pan_bin_.ns > end)
             continue;
-        if (int done = backend_.ink_scan(s + 1, *views[s], {s < 2 ? nullptr : &pan_owed_[s - 2]}, (uint32_t)s + 1,
+        if (int done = backend_.ink_scan(s + 1, *views[s], {s ? &pan_owed_ : nullptr}, (uint32_t)s + 1,
                                          backend_.pan_version(s)))
             pan_bin_.took((prof::mono_ns() - a) / done);
     }
-    if ((pan_ups_.bands || units) && log_info_on())
-        log_info("funeos: gl pan bands after the post: %lld kB, %.1f ms, %d units, %.1f ms to spare\n",
-                 (long long)(pan_ups_.bands >> 10), (prof::mono_ns() - t0) / 1e6, units,
-                 (end - prof::mono_ns()) / 1e6);
+    for (int s : {1, 3})
+        backend_.pan_bins(s);
+    if (units && log_info_on())
+        log_info("funeos: gl pan bands after the post: %.1f ms, %d units, %.1f ms to spare\n",
+                 (prof::mono_ns() - t0) / 1e6, units, (end - prof::mono_ns()) / 1e6);
 }
 #endif
 
@@ -24225,6 +24126,7 @@ void App::tick_at(int64_t now)
             twin_drawn_ = !stack_.empty() && hub_page(top()) ? now - hub_at(top()).drawn_at() : -1;
         }
     }
+    gpu_pan_half();
 #endif
     if (knob_at_ >= 0 && now - knob_at_ >= ms(tok::motion_idle))
         knob_focus(now, false);
@@ -28746,7 +28648,7 @@ bool App::home_source(const Op& o, uint16_t layer, GlSrc& s) const
     const GlPanTex& t = a.backend_.pan_tex(slot);
     s = GlSrc{(uint32_t)slot + 1, 0, 0, t.w, t.h, t.x0, t.y0, t.sw / t.w,
               layer == kLayerQpCut ? GlFmt::Cover : GlFmt::Premul};
-    s.hold = a.backend_.pan_rows(slot) < t.h;
+    s.hold = a.backend_.pan_rows(slot) < t.h && !a.backend_.pan_wanted(slot);
     if (!s.hold)
         s.ink = a.backend_.ink(slot + 1, s.bins);
     return true;
@@ -28823,44 +28725,6 @@ void App::shot_home_sub(size_t i, const std::string& s)
     items_[i].sub = shot_subs_.back()->c_str();
     item_measure(items_[i]);
     full_ = true;
-}
-
-bool App::shot_pan_lowered(GlFrameCmd& c, std::vector<GlPanTex>& tex)
-{
-    if (!pan_built_ || (!pan_moving_ && !pan_drag_) || shot_pt_ < 0)
-        return false;
-    int64_t pt = shot_pt_;
-    fx t = shot_t_;
-    const MipView* views[5] = {&lq_.l0, &lq_.l1, &lm_.l0, &lm_.l1, &lr_.l0};
-    tex.assign((size_t)gl::Mark, GlPanTex{});
-    for (int s = 0; s < 5; s++) {
-        backend_.pan_shot(s, GlPanTex{});
-        if (!views[s]->v)
-            continue;
-        GlPanTex tx;
-        gl_pan_cover_texture(*views[s], tx);
-        uint32_t* d = tx.px.data();
-        if (s == 2 || s == 3)
-            gl_pan_clear_rect(*views[s], gpu_hole(s - 2), &d, 1, tx.w);
-        backend_.pan_shot(s, tx);
-        tex[(size_t)s] = tx;
-    }
-    MarkTex mt;
-    mark_tex(mt);
-    if (mt.v0.r.empty())
-        return false;
-    GlPanTex& m = tex[(size_t)gl::Mark - 1];
-    m.w = mt.src[1].tx + mt.src[1].w;
-    m.h = std::max(mt.src[0].h, mt.src[1].h);
-    m.px.assign((size_t)m.w * m.h, 0);
-    uint32_t* d = m.px.data();
-    mark_write(mt, &d, 1, m.w);
-    gpu_mark_[0] = mt.src[0];
-    gpu_mark_[1] = mt.src[1];
-    gpu_mark_ver_ = mark_ver_;
-    gpu_mark_set_ = true;
-    pan_ops(gpu_fr_, pt, t);
-    return backend_.lower(gpu_fr_, AppSrc(*this, home_src_), c) == GlLowered::Ok;
 }
 #endif
 

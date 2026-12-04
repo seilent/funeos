@@ -67,6 +67,18 @@ const char* kVsMix = "attribute vec2 p;\n"
                      "void main() { gl_Position = m * vec4(p, 0.0, 1.0);\n"
                      "  v0 = st0.xy + p * st0.zw; v1 = st1.xy + p * st1.zw; v2 = st2.xy + p * st2.zw; }\n";
 
+const char* kVsBox = "attribute vec2 p;\n"
+                     "uniform mat4 m;\n"
+                     "uniform vec4 st0;\n"
+                     "uniform vec4 st1;\n"
+                     "varying highp vec2 v0;\n"
+                     "varying highp vec2 v1;\n"
+                     "varying highp vec2 v2;\n"
+                     "varying highp vec2 v3;\n"
+                     "void main() { gl_Position = m * vec4(p, 0.0, 1.0); vec2 c = st0.xy + p * st0.zw;\n"
+                     "  v0 = c - st1.xy; v1 = c + vec2(st1.x, -st1.y);\n"
+                     "  v2 = c + vec2(-st1.x, st1.y); v3 = c + st1.xy; }\n";
+
 const char* kFsMixHead = FRAG("uniform sampler2D s0;\n"
                               "uniform sampler2D s1;\n"
                               "uniform sampler2D s2;\n"
@@ -167,6 +179,21 @@ const char* kFsGround = FRAG("uniform sampler2D s0;\n"
                              "  d = mix(mix(d, vec3(255.0 - t.a), step(254.5, g)), g, step(t.a, 0.5));\n"
                              "  vec3 v = min(t.rgb + d, 255.0);\n"
                              "  gl_FragColor = vec4(v / 255.0, a * k); }\n");
+
+const char* kFsBox = FRAG("uniform sampler2D s0;\n"
+                          "uniform float k;\n"
+                          "varying highp vec2 v0;\n"
+                          "varying highp vec2 v1;\n"
+                          "varying highp vec2 v2;\n"
+                          "varying highp vec2 v3;\n"
+                          "vec4 q(vec4 t) { return floor(t * 255.0 + 0.5); }\n"
+                          "void main() { vec4 s = q(texture2D(s0, v0)) + q(texture2D(s0, v1));\n"
+                          "  s += q(texture2D(s0, v2)) + q(texture2D(s0, v3));\n"
+                          "  vec4 c = floor((s + 2.0) * 0.25) / 255.0;\n"
+                          "  gl_FragColor = vec4(c.rgb, c.a * k); }\n");
+
+static_assert(fd::board::kGlFragHigh || std::max(fd::board::kScreenW, fd::board::kScreenH) + 2 <= 1024,
+              "a box tap under mediump needs level 0 slots at most 1024 texels a side");
 
 const char* kFsScrim = FRAG("uniform sampler2D s0;\n"
                             "uniform vec4 col;\n"
@@ -403,7 +430,7 @@ struct Gpu {
     Gl gl{};
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
-    Prog fill, tex, expo, strip, cover, ground, scrim, mix, mix2, mix3, mix1, list, mixn[3];
+    Prog fill, tex, expo, strip, cover, ground, box, scrim, mix, mix2, mix3, mix1, list, mixn[3];
     bool strip_on = true, snap_on = true, mix_probe = false, own_tex = false, no_clear = false;
     int draw_time = 0, timed = 0;
     uint32_t fuse_ink = 0, fuse_art = 0;
@@ -712,8 +739,26 @@ void draw_list(Gpu& g, const GlDraw& d)
     g.prog = 0;
 }
 
+void draw_box(Gpu& g, const GlDraw& d)
+{
+    const Prog& p = g.box;
+    use(g, p);
+    Buf& b = g.bufs[d.src[0]];
+    bind_unit(g, 0, b, GL_NEAREST);
+    g.gl.UniformMatrix4fv(p.m, 1, 0, d.m);
+    g.gl.Uniform1f(p.k, g.group == 1 ? 1 : 0);
+    sub_rect(g, p.st0, b, d.sub[0]);
+    g.gl.Uniform4f(p.st1, 0.5f / (float)b.w, 0.5f / (float)b.h, 0, 0);
+    blend(g, false);
+    g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
 void draw(Gpu& g, const GlDraw& d)
 {
+    if (d.op == GlOp::Box) {
+        draw_box(g, d);
+        return;
+    }
     if (g.list_tile > 0 && d.op == GlOp::Quad && fd::gl_lane(d.fmt) >= 0 && aligned(d.m) && g.vw > 0 &&
         d.m[0] > 0 && d.m[5] > 0) {
         draw_list(g, d);
@@ -1073,6 +1118,9 @@ void warm(Gpu& g)
     d.blend = fd::GlBlend::Copy;
     d.alpha = fd::kGlAlphaOne;
     draw(g, d);
+    d.op = GlOp::Box;
+    d.fmt = fd::GlFmt::Premul;
+    draw(g, d);
     g.bufs.erase(0);
     if constexpr (kNative) {
         int f = gl_end(g, Buf{});
@@ -1189,6 +1237,7 @@ void up(Gpu& g)
     g.strip = make_prog(g.gl, fd::board::kGlFragHigh ? kFsStrip : kFsStripX);
     g.cover = make_prog(g.gl, kFsCover);
     g.ground = make_prog(g.gl, kFsGround);
+    g.box = make_prog(g.gl, kFsBox, kVsBox);
     g.scrim = make_prog(g.gl, fd::board::kGlFragHigh ? kFsScrim : kFsScrimX);
     g.mix = make_prog(g.gl, fd::board::kGlFragHigh ? kFsStripMix : kFsStripMixX);
     if constexpr (kWin) {

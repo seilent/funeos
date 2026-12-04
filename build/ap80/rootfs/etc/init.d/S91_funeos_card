@@ -1,0 +1,39 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+p=$r/sys/bus/platform/drivers/ingenic,mmc/13450000.msc/present
+sd=$r/mnt/sd_0
+
+say() {
+    echo "funeos-card: $*" 2> /dev/null > "$r/dev/kmsg"
+}
+
+card() {
+    local x= o= dev v e
+    read -r x 2> /dev/null < "$p"
+    [ "$x" = Y ] || return 0
+    dev=$r/dev/mmcblk0p1
+    [ -e "$dev" ] || dev=$r/dev/mmcblk0
+    if [ ! -e "$dev" ]; then
+        if [ -e "$r/sys/block/mmcblk0" ]; then
+            say "mmcblk0 detected with no $dev node, card not mounted"
+        else
+            say "no card, nothing mounted"
+        fi
+        return 0
+    fi
+    read -r o 2> /dev/null < "$r/etc/funeos/vfat.opts"
+    [ -n "$o" ] || { say "no vfat.opts, $dev not mounted"; return 0; }
+    mkdir -p "$sd"
+    v=$(mount -t vfat -o "$o" "$dev" "$sd" 2>&1) && return 0
+    e=$(mount -t exfat "$dev" "$sd" 2>&1) && return 0
+    say "$dev not mounted at $sd, vfat: $v, exfat: $e"
+}
+
+case "$1" in
+    start)
+        card
+        ;;
+esac
+
+exit 0

@@ -1016,6 +1016,10 @@ compile() {
         [[ ($s == ui/app.cpp || $s == app/main.cpp) &&
             ($dir == "$host" || $hooks == 1) ]] && extra+=(-DFD_WEB_HOOKS)
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
+        if [[ $s == ui/overlay.cpp ]]; then
+            o=$dir/obj/ui1_overlay.cpp.o
+            pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -DFD_PATH_WRAP -c "$here/$s"
+        fi
         [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == gfx/bgalsyms-a105.cpp || $s == gfx/bgalsyms-dx160.cpp || $s == con/exec.cpp || $s == con/helper.cpp || $s == web/srv/* ]] ||
             [[ " ${rescue_src[*]} " == *" $s "* ]] || objs+=("$o")
     done

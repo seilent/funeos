@@ -81,12 +81,14 @@ size_t wrap_at(Fonts& f, const TextStyle& s, const std::string& t, int width64)
     size_t k = first.empty() ? 0 : first[0].size();
     if (k > 0 && k < t.size() && t.compare(0, k, first[0]) == 0) {
         size_t r = t.find_first_not_of(' ', k);
+#ifdef FD_PATH_WRAP
         if (r != std::string::npos && t[r] == '>') {
             size_t w = t.rfind(' ', t.find_last_not_of(' ', k - 1));
             size_t e = w == std::string::npos ? w : t.find_last_not_of(' ', w);
             if (e != std::string::npos && f.width64(s, t.c_str() + w + 1) <= width64)
                 return e + 1;
         }
+#endif
         if (r == std::string::npos || f.width64(s, t.c_str() + r) <= width64)
             return k;
     }

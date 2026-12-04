@@ -401,7 +401,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     if (!host && board::kBootLogo)
         row(Key::BootLogo, "boot logo", info_.boot_busy ? "converting" : kBootLogoNames[prefs_.boot_logo], false);
     if (board::kScaleRow)
-        row(Key::Scale, "scale", "1.5", true);
+        row(Key::Scale, "scale", scale_text(), true);
     row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);
     row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
     row(Key::StatusVolume, "status volume", prefs_.status_volume ? "on" : "off", false);

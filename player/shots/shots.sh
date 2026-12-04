@@ -170,7 +170,8 @@ shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones set
     settings:500:package:prompt16 settings:500:package:prompt16:scrolled settings:500:package:promptwide
     settings:500:package:image settings:500:package:image:norescue settings:500:package:image:older
     settings:500:package:imagenone settings:500:package:quiet settings:500:about:news settings:500:about:package:news
-    settings:500:news settings:500:news:16 settings:500:news:16:end settings:500:news:wide settings:500:package:longrun)
+    settings:500:news settings:500:news:16 settings:500:news:16:end settings:500:news:wide settings:500:package:longrun
+    settings:500:package:notice settings:500:package:notice:turn)
 [[ $board == v1 ]] && shot_list+=(settings:500:package:prompt:navon settings:500:package:rows:bottom
     settings:500:package:longrun:bottom settings:500:package:longrun:root settings:500:about:sysnews:navon)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package:prompt:turn settings:500:package:prompt16:back)

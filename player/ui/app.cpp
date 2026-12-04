@@ -8857,6 +8857,30 @@ void App::pl_toast(const std::string& title, const std::string& sub, int64_t now
     pl_toast_at_ = now;
 }
 
+void App::auto_notice(int64_t now)
+{
+    if constexpr (!board::kPlayerPkg)
+        return;
+    if (!sys_ || prefs().auto_notice)
+        return;
+    if (!prefs().minor_updates && (pl_prompt_due_ || fw_pending_ || fw_asking_ || !pl_toasts_.empty() || off_ ||
+                                   over_ != Over::None || !page_settled() || kbd_.active() || rescue_))
+        return;
+    Prefs p = prefs();
+    p.auto_notice = true;
+    log_info("funeos: settings autoUpdateNotice on\n");
+    if (prefs_)
+        prefs_->set(p, now);
+    else
+        local_prefs_ = p;
+    settings_.set_prefs(p, now);
+    if (p.minor_updates)
+        return;
+    fw_dialog(DialogKind::AutoNotice, "auto update", {"", ""}, "turn on", "not now", nullptr, now);
+    menu_.notes({"player updates can install by themselves at idle", "settings > system > about > update firmware"},
+                {false, false});
+}
+
 bool App::quiet_waits() const
 {
     const std::string& w = arm_.wait;
@@ -10374,6 +10398,15 @@ void App::dialog_accept(int64_t now)
     if (dialog_ == DialogKind::Rebuild) {
         if (item == "rebuild")
             open_rebuild(now);
+        return;
+    }
+    if (dialog_ == DialogKind::AutoNotice) {
+        if (item == "turn on" && !prefs().minor_updates) {
+            Prefs p = prefs();
+            p.minor_updates = true;
+            apply_prefs(p, now);
+            settings_.set_prefs(prefs(), now);
+        }
         return;
     }
     if (dialog_ == DialogKind::Recovery) {
@@ -13907,6 +13940,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     if (p.usb_mode == UsbMode::Audio)
         p.usb_mode = prefs().usb_mode;
     p.bt_pick = prefs().bt_pick;
+    p.auto_notice = prefs().auto_notice;
     if (!jack_detect_ && p.output_priority == OutputPriority::Newest)
         p.output_priority = prefs().output_priority;
     bool was = prefs().companion, feedback = prefs().usb_feedback, charge = prefs().charge_limit;
@@ -40176,6 +40210,7 @@ void App::frame_at(int64_t now, Presenter& p)
     }
     if (pair_wait_ && over_ == Over::None && page_settled())
         open_pair_ask(now);
+    auto_notice(now);
     if (phase_ == Phase::Page && top() == PageId::Queue)
         queue_.sync(now);
     if (phase_ == Phase::Page && over_ == Over::None && !move_.live() && press_from_ == PressFrom::None &&

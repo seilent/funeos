@@ -3690,6 +3690,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
              fx_press || apps_press) &&
             how != "homeoff" && how != "settingsoff" && how != "setoff" && how != "streamoff" && how != "streamtoast")
             pr.streaming = true;
+        pr.auto_notice = true;
         if (pr != shot_prefs.get())
             shot_prefs.set(pr, 0);
     }
@@ -6355,6 +6356,17 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                     key(at + 120, Ev::KnobCcw);
                     key(at + 240, Ev::KnobCcw);
                     at += 240;
+                }
+            } else if (m == "notice") {
+                acts.push_back({at, [&shot_prefs](int t) {
+                                    Prefs p = shot_prefs.get();
+                                    p.auto_notice = false;
+                                    shot_prefs.set(p, t);
+                                }});
+                at += 300;
+                if (f.size() > 4 && f[4] == "turn") {
+                    key(at + 1000, Ev::KnobCcw);
+                    at += 1000;
                 }
             } else if (m == "quiet") {
                 acts.push_back({at, [&app](int t) {

@@ -468,6 +468,8 @@ std::string prefs_text(const Prefs& p)
         kv("streaming", p.streaming ? "on" : "off");
     if (board::kPlayerPkg)
         kv("minorUpdates", p.minor_updates ? "on" : "off");
+    if (board::kPlayerPkg)
+        kv("autoUpdateNotice", p.auto_notice ? "on" : "off");
     if (!p.bt_last_phone.empty())
         kv("btLastPhone", p.bt_last_phone);
     if (!p.bt_last_phone_name.empty())
@@ -640,6 +642,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "minorUpdates") {
             if (board::kPlayerPkg && (v == "on" || v == "off"))
                 p.minor_updates = v == "on";
+        } else if (k == "autoUpdateNotice") {
+            if (board::kPlayerPkg && (v == "on" || v == "off"))
+                p.auto_notice = v == "on";
         } else if (k == "scrobble") {
             p.scrobble = v == scrobble_word(Scrobble::Off) ? Scrobble::Off : Scrobble::On;
         } else if (k == "lockKnob" || k == "inlineRemote") {

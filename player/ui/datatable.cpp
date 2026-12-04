@@ -130,6 +130,7 @@ const std::vector<DataKey>& data_keys()
         {"scrobbleCard", U},
         {"streaming", U},
         {"minorUpdates", D},
+        {"autoUpdateNotice", D},
         {"btLastPhone", S},
         {"btLastPhoneName", S},
         {"btLastHeadset", S},

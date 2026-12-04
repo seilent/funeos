@@ -2016,7 +2016,7 @@ private:
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
         PairAsk, BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, WebPair, WebForgetAll,
-        WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn,
+        WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, AutoNotice,
 #ifdef FD_BOARD_A105
         Restore,
         BootAndroid,
@@ -2298,6 +2298,7 @@ private:
     void pl_end(FwQuiet q, const std::string& name, const std::string& pin, int64_t now);
     void pl_drop(const std::string& name, bool copy);
     void pl_toast(const std::string& title, const std::string& sub, int64_t now);
+    void auto_notice(int64_t now);
     bool quiet_idle(int64_t now) const;
     bool quiet_waits() const;
     void minor_changed(bool on);

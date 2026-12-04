@@ -521,15 +521,15 @@ PartsResult backup_parts(BackupIo& io, const std::vector<PartItem>& items, const
             std::string stopped =
                 "The partition backup to this computer stopped at " + it.item + ", byte " + std::to_string(at);
             if (!ran)
-                r.why = stopped + " (" + err + "). Run install again.";
+                r.why = stopped + " (" + err + ").";
             else if (!s.ok)
                 r.why = "cannot write " + img;
             else if (!parsed)
-                r.why = stopped + ": the player's checksum reads '" + journal_shown(sum) + "'. Run install again.";
+                r.why = stopped + ": the player's checksum reads '" + journal_shown(sum) + "'.";
             else if (unit_bytes != len || here != len || got_md5 != s.part.hex())
                 r.why = stopped + ": the player sent " + got_md5 + " for " + std::to_string(unit_bytes) +
                         " bytes, this computer got " + s.part.hex() + " for " + std::to_string(here) +
-                        " bytes. Run install again.";
+                        " bytes.";
             r.chunk = !r.why.empty() && (!ran || s.ok);
             if (!r.why.empty())
                 io.log.say("backup %s at %llu: unit '%s', %llu bytes here", it.item.c_str(), (unsigned long long)at,

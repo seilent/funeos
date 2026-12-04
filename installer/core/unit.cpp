@@ -561,8 +561,10 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
     auto other = [&](const UnitPick& u) {
         Board b = unit_board(u.kind);
         bool loose = run == Board::Any && a30 && (rock_loader(u.kind) || nothing_read(u.dev));
-        return (b == Board::A30 || b == Board::DX160) && b != run && (a105 || (b == Board::DX160 && loose));
+        return (b == Board::A30 || b == Board::DX160) && b != run &&
+               (a105 || run == Board::A105 || (b == Board::DX160 && loose));
     };
+    p.others = (int)std::count_if(units.begin(), units.end(), other);
     units.erase(std::remove_if(units.begin(), units.end(), other), units.end());
     sure.erase(std::remove_if(sure.begin(), sure.end(), other), sure.end());
     if (!sure.empty())

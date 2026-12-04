@@ -160,6 +160,8 @@ public:
         return g->cancel != 0;
     }
 
+    std::string rerun(bool) override { return "select Retry"; }
+
     void driver(const UsbDevice& d) override
     {
         DriverDev dev;

@@ -51,6 +51,7 @@ struct UnitPick {
     UsbDevice dev;
     UnitKind kind = UnitKind::None;
     std::string why;
+    int others = 0;
 };
 
 constexpr const char* kNoAdbNote = "On the player: set settings > CONNECT > USB DEBUGGING to ON";

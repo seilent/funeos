@@ -90,22 +90,22 @@ const char* const kHandOff =
     "The computer part is done. On the player: choose INSTALL FUNEOS, then INSTALL FUNEOS again. The player checks "
     "its card, restarts and asks for the internal storage size: choose it, set up storage, then erase and set up. The "
     "player restarts twice and starts funeOS. You can disconnect the cable now. To stop instead, choose BOOT ANDROID "
-    "on the player. If the player starts Android, run this installer again.";
+    "on the player. If the player starts Android, {0}.";
 const char* const kHandOffReinstall = "funeOS does not start until you choose INSTALL FUNEOS.";
 
-const char* const kStopOutsideUpdate = "Android was updated on this player since the installer last ran; start again.";
+const char* const kStopOutsideUpdate = "Android was updated on this player since the installer last ran; {0}.";
 const char* const kStopNotSupported = "This Android version is not supported yet.";
 const char* const kStopNeverUsed =
-    "The Android copy funeOS would go to was never used on this player, so it may hold no working loader; funeOS "
-    "cannot go there yet. Nothing was changed. This check is a precaution not yet tested on such a player.";
+    "The copy of Android that funeOS would replace was never used on this player, so it may hold no working loader. "
+    "funeOS cannot go there yet. Nothing was changed.";
 const char* const kStopWentBack =
     "funeOS did not start; the player went back to Android. Either funeOS stopped before its first minute, or the "
-    "player's loader for the copy funeOS was written to did not load. Run install again to try once more.";
+    "player's loader for the copy funeOS was written to did not load. {0} to try once more.";
 const char* const kStopWentBackAgain =
     "funeOS could not start from the copy it was written to. Android works as before on the other copy. The loader of "
     "the copy funeOS was written to may not work (not checked yet).";
 const char* const kStopNotInstalled = "funeOS was not installed: the player went back to Android.";
-const char* const kStopOldJournal = "This install was started by an older installer. Start again.";
+const char* const kStopOldJournal = "This install was started by an older installer. {0}.";
 const char* const kStopNotYet = "funeOS is not installed yet. Choose BOOT ANDROID on the player.";
 const char* const kStopStockParts = "Android's parts on this player are not Sony's for {0}, so funeOS cannot use them. "
                                     "Choose BOOT ANDROID on the player.";

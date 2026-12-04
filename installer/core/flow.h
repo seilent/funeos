@@ -43,6 +43,7 @@ public:
     virtual bool ask(Ask a, const std::string& text) = 0;
     virtual bool choose(Choices& c, const std::vector<std::string>& notes) = 0;
     virtual bool cancelled() = 0;
+    virtual std::string rerun(bool install) = 0;
     virtual void tick() {}
     virtual void driver(const UsbDevice&) {}
 };
@@ -77,6 +78,7 @@ struct Seen {
     std::string state, why;
     UsbDevice dev;
     UnitKind kind = UnitKind::None;
+    int others = 0;
 };
 
 class WatchedUsb : public Transport {
@@ -189,9 +191,10 @@ private:
     void wait_line(const std::string& text);
     void note(const std::string& text);
     void none_line(const std::string& text);
+    bool own_restart() const;
     void nap(uint64_t ms);
     std::string state_name() const;
-    std::string rerun_word() const;
+    std::string rerun_word(bool hand = false) const;
     std::string silent_what() const;
 
     bool adb_up(const Seen& s, Adb& a, Step& w, bool auth);
@@ -202,6 +205,8 @@ private:
     Step power_off();
     Step desync(Fastboot& fb, const std::string& what, bool flush);
     Step leave_fastboot(Fastboot& fb);
+    bool leave_loader(Fastboot& fb);
+    std::string loader_end(Fastboot& fb);
     Step leave_blocked(Fastboot& fb);
     bool gone(const std::string& id, uint64_t ms, UnitKind kind = UnitKind::Fastboot);
     bool fb_blocked() const;
@@ -291,7 +296,8 @@ private:
     std::string hb_, lock_owner_, lock_boot_, loader_boot_, unread_id_, boot_, pid_, net_;
     uint64_t hb_at_ = 0, progress_at_ = 0, alive_at_ = 0, beat_at_ = 0, polled_at_ = 0, read_at_ = 0;
     int unread_ = 0, unanswered_ = 0, left_blocked_ = 0, boots_ = 0;
-    uint64_t boot_wait_at_ = 0, loader_at_ = 0, restore_at_ = 0;
+    bool oem_trip_ = false;
+    uint64_t boot_wait_at_ = 0, loader_at_ = 0, restore_at_ = 0, restart_at_ = 0;
     std::string gl_pid_;
     uint64_t gl_at_ = 0, gl_seen_ = 0;
     bool model_checked_ = false;

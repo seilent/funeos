@@ -48,6 +48,12 @@ std::string lowered(std::string s)
     return s;
 }
 
+std::string upper_first(std::string s)
+{
+    if (!s.empty() && s[0] >= 'a' && s[0] <= 'z')
+        s[0] = (char)(s[0] - 'a' + 'A');
+    return s;
+}
 
 std::string first_line(const std::string& s) { return trimmed(s.substr(0, s.find('\n'))); }
 
@@ -373,7 +379,6 @@ Flow::Step Flow::mode_unread(Adb& a, const std::string& mode)
 Flow::Step Flow::mode_hold(Adb& a, const std::string& mode)
 {
     mode_seen(mode);
-    std::string run = want_ == "install" ? "install" : "the restore";
     if (mode == "setup") {
         wait_line(kSetupRestarts);
         return again(kSlowMs);
@@ -383,7 +388,7 @@ Flow::Step Flow::mode_hold(Adb& a, const std::string& mode)
                             "The player still formats its storage after 10 minutes.");
     if (mode == "choice")
         return stop("setup_choice", "funeOS on the player shows its storage choice (its data partition did not "
-                                    "check). Choose on the player, then run " + run + " again.");
+                                    "check). Choose on the player, then " + rerun_word() + ".");
     if (mode == "error")
         return stop("setup_error", "funeOS on the player found more than one funeos partition and cannot set up its "
                                    "storage.");
@@ -453,7 +458,10 @@ Flow::Step Flow::reconnect()
         return again(kSlowMs);
     }
     io_.log.line("the connection to the player was lost in this step");
-    present(Gate::Wait, kUnplugged);
+    std::string line = kUnplugged;
+    if (own_restart() && none_ != kUnplugged)
+        line = none_.empty() ? std::string(kScreenOff) : none_ + " " + kScreenOff;
+    present(Gate::Wait, line);
     return again(kSlowMs);
 }
 
@@ -508,16 +516,15 @@ Flow::Step Flow::fb_fault(Fastboot& fb, const std::string& part)
     std::string usb = std::string("USB error ") + usb_error_name(f.usb);
     if (f.size)
         return fail("The USB transfer to the player failed while writing " + at + " (" + usb + " after " +
-                    std::to_string(f.sent) + " of " + std::to_string(f.size) + " bytes). Check the cable, then run " +
-                    rerun_word() + " again.");
+                    std::to_string(f.sent) + " of " + std::to_string(f.size) + " bytes). Check the cable, then " +
+                    rerun_word() + ".");
     std::string still = f.cmd.rfind("flash:", 0) == 0 ? "writing"
                         : f.cmd == "oem unlock"       ? "unlocking"
                         : f.cmd == "flashing lock"    ? "locking"
                                                       : "";
-    std::string then = still.empty() ? std::string("Check the cable, then run ")
-                                     : "The player may still be " + still + "; leave it on and connected, then run ";
-    return fail("The USB transfer to the player failed at " + what + " (" + usb + "). " + then + rerun_word() +
-                " again.");
+    std::string then = still.empty() ? std::string("Check the cable, then ")
+                                     : "The player may still be " + still + "; leave it on and connected, then ";
+    return fail("The USB transfer to the player failed at " + what + " (" + usb + "). " + then + rerun_word() + ".");
 }
 
 Flow::Step Flow::done(const std::string& key, const std::string& text)
@@ -544,7 +551,7 @@ Flow::Step Flow::told(Outcome o, const std::string& code, const std::string& tex
 Flow::Step Flow::journal_failed()
 {
     std::string text = "The installer's journal did not write (" + j_.last_error() +
-                       "). Free space on that drive, then run this again.";
+                       "). Free space on that drive, then " + rerun_word() + ".";
     io_.log.line("error: " + text);
     Step s;
     s.kind = 2;
@@ -579,14 +586,24 @@ std::string Flow::state_name() const
         return "funeOS is on the player's other copy; Android stays on its own copy.";
     if (j_.has("flash_F"))
         return "The player is unlocked; Android starts from its own copy.";
-    if (j_.has("unlock_start"))
-        return "The player is unlocked or unlocking; Android starts as new.";
+    std::string done = head_word(j_.get("unlock_done"));
+    bool left = j_.later("loader_left", "run"), refused = done == "refused";
+    bool unlocked = j_.has("unlock_done") && !refused && done != "no" && done != "lost";
+    if (j_.has("unlock_start") && !refused)
+        return left && unlocked ? "The player is unlocked; Android starts as new."
+                                : "The player is unlocked or unlocking; Android starts as new.";
+    if (refused && left)
+        return "The player is still locked; Android is unchanged.";
     if (j_.has("to_fastboot"))
-        return "The player is in its loader; Android is unchanged.";
+        return left ? "Nothing on the player was changed; Android starts."
+                    : "The player is in its loader; Android is unchanged.";
     return "Nothing on the player was changed.";
 }
 
-std::string Flow::rerun_word() const { return want_ == "install" ? "install" : "the restore"; }
+std::string Flow::rerun_word(bool hand) const
+{
+    return hand ? std::string("run the installer again") : io_.ui.rerun(want_ == "install");
+}
 
 std::string Flow::silent_what() const
 {
@@ -619,7 +636,16 @@ void Flow::note(const std::string& text)
     io_.ui.say(text);
 }
 
-void Flow::none_line(const std::string& text) { none_ = text; }
+void Flow::none_line(const std::string& text)
+{
+    none_ = text;
+    restart_at_ = io_.clock.now_ms() + 1;
+}
+
+bool Flow::own_restart() const
+{
+    return restore_at_ || loader_at_ || (restart_at_ && io_.clock.now_ms() + 1 - restart_at_ < kToFastbootMs);
+}
 
 Board Flow::flow_board() const
 {
@@ -645,6 +671,7 @@ Seen Flow::look()
     if (!p.state.empty()) {
         s.state = p.state;
         s.why = p.why;
+        s.others = p.others;
         return s;
     }
     const UsbDevice& d = p.dev;
@@ -693,10 +720,13 @@ Flow::Step Flow::wait_state(const Seen& s)
     if (s.state == "units-unread")
         return fail(s.why);
     if (s.state == "none") {
+        bool own = own_restart();
         restore_at_ = 0;
         if (!none_since_)
             none_since_ = io_.clock.now_ms() + 1;
-        if (want_ == "r2" && io_.clock.now_ms() + 1 - none_since_ >= kToFastbootMs) {
+        if (s.others && !own) {
+            show(Gate::OtherBoard);
+        } else if (want_ == "r2" && io_.clock.now_ms() + 1 - none_since_ >= kToFastbootMs) {
             show(Gate::ToFastboot);
         } else if (!seen_) {
             show(Gate::Plug);
@@ -734,7 +764,15 @@ bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
     }
     if (s.dev.serial.empty() && s.dev.serial_named) {
         std::string text = usb_text(s.dev, "names a serial that did not read (" + s.dev.serial_error + ").");
-        w = leaving ? loader_wait(text) : flow_fail(text);
+        if (leaving) {
+            w = loader_wait(text);
+            return false;
+        }
+        io_.log.line("adb device " + s.dev.id + ": " + text);
+        if (kind_ == "r1" && j_.has("restore_asked"))
+            w = lost() ? reconnect() : restore_wait(s.dev);
+        else
+            w = gone(s.dev.id, unanswered_ ? 0 : kFaultGoneMs, s.kind) ? reconnect() : session_lost(s);
         return false;
     }
     UsbError e = a.open(s.dev);
@@ -898,7 +936,7 @@ bool Flow::fb_ours(Fastboot& fb, const Seen& s, Step& w)
     if (p == FbProbe::Ours && judge) {
         j_.add("fb_verdict", "lost");
         fb.close();
-        w = fail("The player's loader did not answer " + silent_what() + ". Run " + rerun_word() + " again.");
+        w = fail("The player's loader did not answer " + silent_what() + ". " + upper_first(rerun_word()) + ".");
         return false;
     }
     std::string known = s.dev.id + " " + lowered(s.dev.serial);
@@ -971,18 +1009,31 @@ Flow::Step Flow::leave_blocked(Fastboot& fb)
     return power_off();
 }
 
-Flow::Step Flow::leave_fastboot(Fastboot& fb)
+Flow::Step Flow::leave_fastboot(Fastboot& fb) { return leave_loader(fb) ? again() : power_off(); }
+
+bool Flow::leave_loader(Fastboot& fb)
 {
     none_line("");
     for (int i = 0; i < 2; i++) {
         fb.reboot();
         if (gone(fb.id(), kGoneMs)) {
             fb.close();
-            return again();
+            return true;
         }
     }
     fb.close();
-    return power_off();
+    return false;
+}
+
+std::string Flow::loader_end(Fastboot& fb)
+{
+    if (kind_ != "install" || j_.has("flash_F"))
+        return "";
+    if (!leave_loader(fb) || !gone(fb.id(), 0))
+        return std::string(" ") + kDarkScreen;
+    lost_at_ = usb_.lost;
+    j_.add("loader_left", unix_text());
+    return "";
 }
 
 bool Flow::gone(const std::string& id, uint64_t ms, UnitKind kind)
@@ -1030,8 +1081,8 @@ bool Flow::seen_outside(Step& w, Adb* a)
     bool armed = a && io_.release_a105 && sh_cat(*a, "/proc/cmdline", cmdline) &&
                  !cmdline_has(cmdline, "skip_initramfs") &&
                  rec_mine(rec_view(*a), Orientation::funeos_on(cmdline_value(cmdline, "androidboot.slot_suffix")));
-    w = fail(text + (armed ? std::string(" The player waits in its recovery; run install again.")
-                           : " Run " + rerun_word() + " again."));
+    w = fail(text + (armed ? " The player waits in its recovery; " + rerun_word() + "."
+                           : " " + upper_first(rerun_word()) + "."));
     return false;
 }
 
@@ -1338,7 +1389,7 @@ Flow::Step Flow::setup_told(Adb& a)
     wait_done("setup");
     if (st == "choice" || st.rfind("error", 0) == 0)
         return told(Outcome::Stopped, "setup",
-                    "The player's setup stopped (" + st + "). Restore Android or run install again.",
+                    "The player's setup stopped (" + st + "). Restore Android or " + rerun_word() + ".",
                     "funeOS sets up on the player.");
     return told(Outcome::Done, "setup", kSettingUp, "funeOS sets up on the player.");
 }
@@ -1414,7 +1465,7 @@ Flow::Step Flow::dispatch(const Seen& s)
     if (want_ == "install" && !io_.release_a105)
         return told(Outcome::Failed, "release", io_.a105_why, state_name());
     if (s.kind == UnitKind::FuneosNoAdb)
-        return stop("noadb", std::string(kNoAdbNote) + ", then run " + rerun_word() + " again.");
+        return stop("noadb", std::string(kNoAdbNote) + ", then " + rerun_word() + ".");
     if (!bound_ || kind_.empty()) {
         std::string serial = s.dev.serial, fmode;
         if (!serial.empty() && s.dev.id == noserial_id_)
@@ -1480,7 +1531,7 @@ Flow::Step Flow::dispatch(const Seen& s)
         if (!j_.add("run", run_id_ + " " + unix_text()))
             return journal_failed();
         if ((kind_ == "install" || kind_ == "reinstall") && !j_.has("order"))
-            return stop("old_journal", kStopOldJournal);
+            return stop("old_journal", fill(kStopOldJournal, {upper_first(rerun_word())}));
     }
     if (s.kind == UnitKind::StockMtp || s.kind == UnitKind::StockRecovery) {
         Step w;
@@ -1549,7 +1600,7 @@ Flow::Step Flow::stock_step(const Seen& s)
         return fail("Android reports no slot ('" + p.slot + "')");
     if (rec.valid() && run.s() != rec.s()) {
         if (m && p.version == m->version && !j_.has("unlock_start"))
-            return stop("outside_update", kStopOutsideUpdate);
+            return stop("outside_update", fill(kStopOutsideUpdate, {rerun_word()}));
         none_line(kToLoader);
         a.reboot_bootloader();
         return again();
@@ -1559,7 +1610,8 @@ Flow::Step Flow::stock_step(const Seen& s)
         if (j_.has("recovery_seen"))
             return stop("went_back", explained ? kStopWentBackAgain : kStopNotInstalled);
         if (j_.has("bounce"))
-            return stop("went_back", explained ? kStopWentBackAgain : kStopWentBack);
+            return stop("went_back", explained ? std::string(kStopWentBackAgain)
+                                               : fill(kStopWentBack, {upper_first(rerun_word())}));
         j_.add("bounce", unix_text());
         none_line(kToLoader);
         a.reboot_bootloader();
@@ -1630,7 +1682,7 @@ Flow::Step Flow::stock_step(const Seen& s)
         std::string why;
         if (!(io_.free ? io_.free(folder_, have, &why) : free_space(folder_, have, &why)))
             return fail("The free space on " + folder_ + " did not read (" + why +
-                        "). Run install again with another backup folder.");
+                        "). Use another backup folder, then " + rerun_word() + ".");
         if (have < need) {
             show(Gate::Space, {gb(need), folder_, gb(have)});
             return again(kSpaceMs);
@@ -1690,7 +1742,7 @@ Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
     if (j_.has("again")) {
         Orientation kept = Orientation::parse(j_.kept("orientation"));
         if (kept.valid() && kept != run)
-            return stop("outside_update", kStopOutsideUpdate);
+            return stop("outside_update", fill(kStopOutsideUpdate, {rerun_word()}));
         if (!j_.kept("model").empty() && j_.kept("model") != p.model)
             return stop("model_changed", "This player now reports another model (" + p.model + ").");
     }
@@ -1710,7 +1762,7 @@ Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
         }
         boot_wait_at_ = 0;
         return fail("Android on the player did not finish starting in 10 minutes (sys.boot_completed reads '" + done +
-                    "'). Restart the player and run install again.");
+                    "'). Restart the player and " + rerun_word() + ".");
     }
     boot_wait_at_ = 0;
     std::string out, level, first;
@@ -1830,8 +1882,9 @@ Flow::Step Flow::fastboot_step(const Seen& s)
             return desync(fb, "getvar:unlocked: " + fb_reply_text(u), false);
         if (u.status != FbStatus::Fail)
             return fb_fault(fb);
+        std::string stay = loader_end(fb);
         fb.close();
-        return fail("The player's loader did not report its lock state (" + journal_shown(u.text) + ").");
+        return fail("The player's loader did not report its lock state (" + journal_shown(u.text) + ")." + stay);
     }
     std::string unlocked = u.text;
     if (gate_ == Gate::PowerOff)
@@ -1898,10 +1951,11 @@ Flow::Step Flow::bounce_step(Fastboot& fb, const Orientation& o)
                cause;
     else if (f_active)
         text = "funeOS did not start, and the player's loader now reads the copy funeOS was written to as the active "
-               "one (" + vars + "; " + active + "). The player stays in its loader. Run install again.";
+               "one (" + vars + "; " + active + "). The player stays in its loader. " + upper_first(rerun_word()) +
+               ".";
     else
-        text = "funeOS did not start; the player went back to Android. " + cause +
-               " Run install again to try once more.";
+        text = "funeOS did not start; the player went back to Android. " + cause + " " + upper_first(rerun_word()) +
+               " to try once more.";
     if (s_active) {
         none_line("");
         fb.reboot();
@@ -1951,23 +2005,42 @@ Flow::Step Flow::unlock(Fastboot& fb, const Orientation& o)
         bool kept = f_state_before_unlock(j_, f);
         if (!kept) {
             f = read_f_state(fb, o);
-            if (!f.ok)
-                return fb.tainted() ? fb_fault(fb)
-                                    : fail("The player's loader did not report its slot state before the unlock (" +
-                                           journal_shown(f.why) + ").");
+            if (!f.ok && fb.tainted())
+                return fb_fault(fb);
+            if (!f.ok) {
+                std::string stay = loader_end(fb);
+                return fail("The player's loader did not report its slot state before the unlock (" +
+                            journal_shown(f.why) + ")." + stay);
+            }
         }
         j_.add("f_state", f_state_text(f));
         reads_.push_back(std::string(kept ? "f_state kept " : "f_state ") + f_state_text(f));
-        if (f_never_used(f, o) && !kept_record(j_))
-            return stop("never_used", kStopNeverUsed);
+        if (f_never_used(f, o) && !kept_record(j_)) {
+            std::string stay = loader_end(fb);
+            return stop("never_used", kStopNeverUsed + stay);
+        }
     }
-    int ability = fb_ability(fb.unlock_ability());
+    FbReply ar = fb.unlock_ability();
+    int ability = fb_ability(ar);
     if (lost())
         return reconnect();
     if (fb.tainted())
         return fb_fault(fb);
-    if (ability != 1) {
+    if (ability < 0) {
+        std::string got = journal_shown(ar.info.empty() ? fb_reply_text(ar) : ar.info.back());
+        std::string stay = loader_end(fb);
+        return stop("unlock_check", "The player's loader did not answer its unlock check (" + got +
+                                        "). Nothing on the player was changed." + stay);
+    }
+    if (ability == 0 && oem_trip_) {
+        std::string stay = loader_end(fb);
+        return stop("unlock_ability", "The player's loader does not allow the unlock although OEM unlocking is on. "
+                                      "Nothing on the player was changed." + stay);
+    }
+    if (ability == 0) {
+        oem_trip_ = true;
         oem_wait_ = true;
+        note("The player's loader does not allow the unlock yet. The player restarts into Android.");
         none_line("");
         fb.reboot();
         return again();
@@ -1976,8 +2049,11 @@ Flow::Step Flow::unlock(Fastboot& fb, const Orientation& o)
     if (!j_.add("unlock_start", unix_text()))
         return journal_failed();
     FbReply r = fb.oem_unlock();
-    if (r.status == FbStatus::Fail)
-        return stop("unlock", "The player refused the unlock: " + journal_shown(r.text));
+    if (r.status == FbStatus::Fail) {
+        j_.add("unlock_done", "refused " + unix_text());
+        std::string stay = loader_end(fb);
+        return stop("unlock", "The player refused the unlock: " + journal_shown(r.text) + stay);
+    }
     if (r.status == FbStatus::Timeout)
         return again();
     if (r.status == FbStatus::OutTimeout) {
@@ -1989,7 +2065,7 @@ Flow::Step Flow::unlock(Fastboot& fb, const Orientation& o)
     if (!r.ok())
         return fail("The player's loader gave an unexpected answer to the unlock (" +
                     journal_shown(r.status == FbStatus::Data ? "DATA" + r.text : r.text) +
-                    "). The player may still be unlocking; leave it on and connected, then run install again.");
+                    "). The player may still be unlocking; leave it on and connected, then " + rerun_word() + ".");
     bool ok = false;
     std::string v = fb_var(fb, "unlocked", ok);
     j_.add("unlock_done", (ok && v == "yes" ? std::string() : std::string("no ")) + unix_text());
@@ -2078,8 +2154,18 @@ Flow::Step Flow::flash_f(Fastboot& fb, const Orientation& o)
     std::string why = stock_fallback(slot_vars(fb, o.s()), stock_seen(o), j_.has("stock_verified"));
     if (fb.tainted())
         return fb_fault(fb);
-    if (!why.empty())
-        return stop("fallback", "Android's copy cannot be the fallback: " + why + ".");
+    if (!why.empty()) {
+        std::string cause = "Android's copy cannot be the fallback: " + why + ".";
+        if (kind_ != "install")
+            return stop("fallback", cause);
+        io_.log.line(cause);
+        std::string stay = loader_end(fb);
+        std::string then = "Android starts. Once it has started, ";
+        if (j_.has("unlock_start"))
+            then = "Android starts as new. " + std::string(kWipePrompt) + " Finish its first screens, then ";
+        return stop("fallback", "funeOS was not written: Android on this player is not ready to stay as the copy to go "
+                                "back to. " + then + rerun_word() + "." + stay);
+    }
     uint64_t vbs = 0, dts = 0, bos = 0, sys = 0, mis = 0, kept = 0;
     if (!part_bytes(fb, o.f_part("vbmeta"), vbs) || !part_bytes(fb, o.f_part("dtbo"), dts) ||
         !part_bytes(fb, o.f_part("boot"), bos) || !part_bytes(fb, o.f_part("system"), sys) ||
@@ -2142,8 +2228,8 @@ bool Flow::rearm(Fastboot& fb, const Orientation& o, Step& w)
         return true;
     w = fb.tainted() ? fb_fault(fb)
                      : fail("The funeOS copy is not active after the install record was written (the loader reads "
-                            "active slot " + journal_shown(f.current) + "; " + f_state_words(f, o) +
-                            "). Run install again.");
+                            "active slot " + journal_shown(f.current) + "; " + f_state_words(f, o) + "). " +
+                            upper_first(rerun_word()) + ".");
     return false;
 }
 
@@ -2170,12 +2256,14 @@ bool Flow::parts_present(Fastboot& fb, bool unlocked, Step& w)
         return true;
     const StockModel* m = rows();
     if (model().empty()) {
-        w = stop("rows", "This computer has no model recorded for the player; start it into funeOS and run install "
-                         "again.");
+        std::string stay = loader_end(fb);
+        w = stop("rows", "This computer has no model recorded for the player; start it into funeOS and " +
+                             rerun_word() + "." + stay);
         return false;
     }
     if (!m || m->parts.empty()) {
-        w = stop("rows", "This installer has no stock rows for " + model() + ".");
+        std::string stay = loader_end(fb);
+        w = stop("rows", "This installer has no stock rows for " + model() + "." + stay);
         return false;
     }
     std::vector<std::string> missing;
@@ -2199,8 +2287,10 @@ bool Flow::parts_present(Fastboot& fb, bool unlocked, Step& w)
     }
     if (!answered && !unlocked)
         return true;
+    std::string stay = loader_end(fb);
     w = stop("stock_layout", "The player's loader refused the partition size of " + names_list(missing) +
-                                 ", which the stock layout has; this installer writes only to the stock layout.");
+                                 ", which the stock layout has; this installer writes only to the stock layout." +
+                                 stay);
     return false;
 }
 
@@ -2218,14 +2308,13 @@ bool Flow::model_check(Adb& a, Step& w)
         w = bounded_wait("mode", kModeWaitMs, "funeOS is starting.",
                          std::string("funeOS on the player wrote no mode in 3 minutes (its early start did not "
                                      "finish).") +
-                             (restore ? " Start it into its recovery menu and run the restore again." : ""));
+                             (restore ? " Start it into its recovery menu and " + rerun_word() + "." : ""));
         return false;
     }
     wait_done("mode");
     if (m.model.empty()) {
-        std::string run = restore ? "the restore" : "install";
-        w = fail("The player's model did not read (" + m.cause + "). Restart the player and run " + run +
-                 " again; if it repeats, its vendor partition does not mount.");
+        w = fail("The player's model did not read (" + m.cause + "). Restart the player and " + rerun_word() +
+                 "; if it repeats, its vendor partition does not mount.");
         return false;
     }
     if (!model().empty() && model() != m.model) {
@@ -2241,8 +2330,8 @@ bool Flow::model_check(Adb& a, Step& w)
 bool Flow::battery_ok(int pct, const std::string& read, Step& w)
 {
     if (pct < 0) {
-        w = fail("The player's battery level did not read (" + read +
-                 "). Run install again once the player has started fully.");
+        w = fail("The player's battery level did not read (" + read + "). " + upper_first(rerun_word()) +
+                 " once the player has started fully.");
         return false;
     }
     if (pct < kBatteryMin) {
@@ -2596,9 +2685,8 @@ std::string Flow::misc_words(const RecView& v) const
 {
     if (!v.adb.empty())
         return "funeOS on the player did not answer funeos-abrefill show over adb (" + v.adb + ").";
-    std::string run = want_ == "install" ? "install" : "the restore";
-    return "funeOS on the player did not read its misc partition (" + show_reason(v.text) + "). Run " + run +
-           " again; if it repeats, the misc partition does not read.";
+    return "funeOS on the player did not read its misc partition (" + show_reason(v.text) + "). " +
+           upper_first(rerun_word()) + "; if it repeats, the misc partition does not read.";
 }
 
 Flow::RecView Flow::rec_view(Adb& a)
@@ -2724,15 +2812,15 @@ Flow::Step Flow::rec_dispatch(Adb& a, const Orientation& f)
         show(Gate::RecMenu);
         return again();
     }
+    std::string rerun = upper_first(rerun_word()) + ".";
     if (!v.record && v.result.empty())
-        return stop("record_gone", "The player's install record is gone and its recovery left no reason. Run install "
-                                   "again.");
+        return stop("record_gone", "The player's install record is gone and its recovery left no reason. " + rerun);
     if (!v.record)
         return stop("record_gone", "The player's install record was cleared by its recovery (" +
-                                       journal_shown(v.result) + "). Run install again.");
+                                       journal_shown(v.result) + "). " + rerun);
     return stop("record_other", "The player holds another install record (" + journal_shown(v.kind) + " " +
                                     journal_shown(v.state) + " for slot " + journal_shown(v.target) + ", release " +
-                                    journal_shown(v.sha.substr(0, 8)) + "). Run install again.");
+                                    journal_shown(v.sha.substr(0, 8)) + "). " + rerun);
 }
 
 Flow::Step Flow::recovery_step(Adb& a, const Orientation& f, const RecView& v)
@@ -2797,7 +2885,7 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
             }
             return stop("readback", "The player's " + b.part + " does not read back as written (the player reads " +
                                         b.got + ", the release holds " + b.want +
-                                        "). Choose BOOT ANDROID on the player, then run install again.");
+                                        "). Choose BOOT ANDROID on the player, then " + rerun_word() + ".");
         }
         j_.add("readback", "ok");
     }
@@ -2890,7 +2978,8 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
 
 std::string Flow::hand_page() const
 {
-    return kind_ == "reinstall" ? std::string(kHandOff) + " " + kHandOffReinstall : std::string(kHandOff);
+    std::string hand = fill(kHandOff, {rerun_word(true)});
+    return kind_ == "reinstall" ? hand + " " + kHandOffReinstall : hand;
 }
 
 std::string Flow::save_gpt(Adb& a, std::string& why)
@@ -3069,7 +3158,7 @@ Flow::Step Flow::parts_run(Adb& a, const Orientation& o, PartSet set)
         return skipped();
     if (r.end == PartsEnd::Failed)
         return !lost() && ended() ? skipped()
-               : r.chunk          ? fail(r.why)
+               : r.chunk          ? fail(r.why + " " + upper_first(rerun_word()) + ".")
                                   : fail("The partition backup to this computer stopped (" + r.why + ").");
     j_.add("parts", "done " + r.manifest_sha);
     put_backup(a, {"done"});
@@ -3203,7 +3292,7 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
         return fail("funeOS on the player has no slot roles: no own slot on its cmdline or no other slot role in "
                     "/etc/funeos/ab.conf. The install cannot go on with this funeOS image.");
     if (tries < kTriesMin)
-        return stop("tries", "funeOS has too few boot tries left. Restart funeOS, then run install again.");
+        return stop("tries", "funeOS has too few boot tries left. Restart funeOS, then " + rerun_word() + ".");
     std::string seq = sh_text(a, "cat /etc/funeos/seq");
     uint64_t unit_seq = 0;
     if (!fb_number(seq, unit_seq))

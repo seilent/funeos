@@ -161,6 +161,8 @@ public:
         return true;
     }
 
+    std::string rerun(bool install) override { return install ? "run install again" : "run the restore again"; }
+
     void tick() override
     {
         if (clock_.now_ms() - last_ < kStatusMs)

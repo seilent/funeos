@@ -58,6 +58,10 @@ struct Kernel {
     const char* gadget_inquiry;
     const char* card_present;
     const char* backlight;
+    unsigned long fb_sleep;
+    unsigned long fb_wait;
+    const char* flip_marker;
+    const char* panel_irq;
 };
 
 }

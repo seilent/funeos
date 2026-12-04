@@ -173,7 +173,7 @@ trait kChargeCurrent ""
 trait kChargeNormal 0
 trait kCardHost ""
 trait kKeyOffBoundMs 10000
-trait kKernels {{gadget=AndroidUsb,gadget_path="/sys/class/android_usb/android0",gadget_lun="",gadget_inquiry="",card_present="",backlight="/sys/class/leds/lcd-backlight"}}
+trait kKernels {{gadget=AndroidUsb,gadget_path="/sys/class/android_usb/android0",gadget_lun="",gadget_inquiry="",card_present="",backlight="/sys/class/leds/lcd-backlight",fb_sleep=0,fb_wait=0,flip_marker="",panel_irq=""}}
 trait kUacFeedback 0
 trait kSdManaged 0
 trait kUsbRole ""

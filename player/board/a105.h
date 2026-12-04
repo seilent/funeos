@@ -183,7 +183,7 @@ constexpr int kChargeNormal = 0;
 constexpr Kernel kKernels[] = {{Gadget::Configfs, "/sys/kernel/config/usb_gadget/funeos",
                                 "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/file",
                                 "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/inquiry_string",
-                                "", "/sys/class/backlight/backlight"}};
+                                "", "/sys/class/backlight/backlight", 0, 0, "", ""}};
 constexpr const char* kCardHost = "30b50000.mmc";
 constexpr bool kAdbToggle = true;
 constexpr const char* kAdbScript = "/etc/init.d/S05adb";

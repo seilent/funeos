@@ -34,9 +34,6 @@ namespace fd {
 
 enum class Pace { None, Kick, Wait, Te };
 
-constexpr unsigned long kFbSleep = 0x80044620;
-constexpr unsigned long kFbWaitDone = 0x80044630;
-constexpr const char* kFlipMarker = "/sys/module/soc_fb/parameters/funeos";
 constexpr uint16_t kPoison = 0xF81F;
 
 using FbIoctl = int (*)(int fd, unsigned long req, void* arg);
@@ -84,6 +81,7 @@ public:
     int64_t pace_period() const { return te_t_; }
     void set_pace_seam(const PaceSeam& s) { seam_ = s; }
     void set_touch_mark(const std::string&) {}
+    void set_one_page(bool on) { one_ = on; }
     void begin_frame(int64_t now, int64_t target);
     int64_t next_tick(int64_t now, int64_t fallback) const;
     bool take_pace(PaceFrame& f);
@@ -122,16 +120,20 @@ public:
     void flip();
     bool page_free() { return true; }
     void sleep(bool on);
-    void flush() {}
-    void stop() {}
+    void flush();
+    void stop();
 
 private:
     bool mode_from(const std::string& spec);
     bool attach(int fd, FbIoctl io, void* map);
+    bool start();
+    static void* entry(void* self);
+    void run();
     void copy_rows(Rect mem);
     void post();
     void pan();
-    bool te_on() const { return pace_ == Pace::Te && fd_ >= 0; }
+    void page_post(Rect mem);
+    bool te_on() const { return pace_ == Pace::Te && fd_ >= 0 && !two_; }
     int64_t clock_now() const;
     int64_t clock_cpu() const;
     void clock_sleep(int64_t ns);
@@ -181,6 +183,17 @@ private:
     fb_var_screeninfo var_{};
     void* map_ = nullptr;
     size_t len_ = 0;
+    bool one_ = false;
+    bool two_ = false;
+    int shown_ = 0;
+    int flying_ = -1;
+    uint32_t* page_[2] = {};
+    Rect owed_[2] = {};
+    std::mutex mu_;
+    std::condition_variable cv_;
+    pthread_t tid_{};
+    bool thread_ = false;
+    bool quit_ = false;
     uint32_t pans_ = 0;
     int64_t wait_ns_ = 0;
     std::vector<uint32_t> back_buf_;
@@ -201,6 +214,7 @@ template <> class PresenterT<R565, Rows> {
 public:
     using S = SurfaceT<R565, Rows>;
 
+    PresenterT();
     ~PresenterT();
 
     void record(std::vector<PresentCall>* v) { rec_ = v; }
@@ -295,7 +309,7 @@ private:
     PresentMode mode_ = PresentMode::Copy;
     bool kick_ = true;
     Pages want_pages_ = Pages::Auto;
-    std::string marker_ = kFlipMarker;
+    std::string marker_;
     int fd_ = -1;
     FbIoctl io_ = nullptr;
     bool own_ = false;

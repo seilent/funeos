@@ -171,7 +171,7 @@ trait kChargeCurrent ""
 trait kChargeNormal 0
 trait kCardHost ""
 trait kKeyOffBoundMs 10000
-trait kKernels {{gadget=AndroidUsb,gadget_path="/sys/class/android_usb/android0",gadget_lun="/sys/class/android_usb/android0/f_mass_storage/lun/file",gadget_inquiry="/sys/class/android_usb/android0/f_mass_storage/inquiry_string",card_present="/sys/bus/platform/drivers/jzmmc_v1.2/jzmmc_v1.2.0/present",backlight="/sys/class/backlight/pwm-backlight.0"},{gadget=AndroidUsb,gadget_path="/sys/class/android_usb/android0",gadget_lun="/sys/class/android_usb/android0/f_mass_storage/lun/file",gadget_inquiry="/sys/class/android_usb/android0/f_mass_storage/inquiry_string",card_present="/sys/bus/platform/drivers/ingenic,mmc/13450000.msc/present",backlight="/sys/class/backlight/pwm-backlight.0"}}
+trait kKernels {{gadget=AndroidUsb,gadget_path="/sys/class/android_usb/android0",gadget_lun="/sys/class/android_usb/android0/f_mass_storage/lun/file",gadget_inquiry="/sys/class/android_usb/android0/f_mass_storage/inquiry_string",card_present="/sys/bus/platform/drivers/jzmmc_v1.2/jzmmc_v1.2.0/present",backlight="/sys/class/backlight/pwm-backlight.0",fb_sleep=2147763744,fb_wait=2147763760,flip_marker="",panel_irq="lcdc-1"},{gadget=AndroidUsb,gadget_path="/sys/class/android_usb/android0",gadget_lun="/sys/class/android_usb/android0/f_mass_storage/lun/file",gadget_inquiry="/sys/class/android_usb/android0/f_mass_storage/inquiry_string",card_present="/sys/bus/platform/drivers/ingenic,mmc/13450000.msc/present",backlight="/sys/class/backlight/pwm-backlight.0",fb_sleep=2147763744,fb_wait=2147763760,flip_marker="/sys/module/ap80fb/parameters/funeos",panel_irq="lcdc-1"}}
 trait kUacFeedback 0
 trait kSdManaged 1
 trait kUsbRole ""

@@ -173,7 +173,8 @@ constexpr Kernel kKernels[] = {{Gadget::Configfs, "/sys/kernel/config/usb_gadget
                                 "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/file",
                                 "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/inquiry_string",
                                 "/sys/bus/platform/drivers/md_ingenic,mmc/md_ingenic,mmc.1/present",
-                                "/sys/class/backlight/backlight_pwm0"}};
+                                "/sys/class/backlight/backlight_pwm0", 0, 0, "/sys/module/soc_fb/parameters/funeos",
+                                ""}};
 constexpr const char* kCardHost = "";
 constexpr bool kAdbToggle = true;
 constexpr const char* kAdbScript = "/etc/init.d/adb/S440adb";

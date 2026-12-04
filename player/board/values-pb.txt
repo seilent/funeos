@@ -169,7 +169,7 @@ trait kChargeCurrent ""
 trait kChargeNormal 0
 trait kCardHost ""
 trait kKeyOffBoundMs 10000
-trait kKernels {{gadget=Configfs,gadget_path="",gadget_lun="",gadget_inquiry="",card_present="",backlight=""}}
+trait kKernels {{gadget=Configfs,gadget_path="",gadget_lun="",gadget_inquiry="",card_present="",backlight="",fb_sleep=0,fb_wait=0,flip_marker="",panel_irq=""}}
 trait kUacFeedback 0
 trait kSdManaged 0
 trait kUsbRole ""

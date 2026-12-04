@@ -182,6 +182,21 @@ UiRtPresent present_rt(P& p)
     return r;
 }
 
+template <class P> bool present_pages(P& p, const std::string& dev)
+{
+    if constexpr (std::is_same_v<P, RotPresenter>) {
+        if (!*board::kernel().flip_marker || access((dev + "/noflip").c_str(), F_OK) != 0)
+            return false;
+        p.set_one_page(true);
+        log_info("funeos: present one page (dev/noflip), kick\n");
+        return true;
+    } else {
+        (void)p;
+        (void)dev;
+        return false;
+    }
+}
+
 std::string env(const char* k, const char* def)
 {
     const char* v = getenv(k);
@@ -11339,6 +11354,7 @@ int main(int argc, char** argv)
 #endif
     Presenter p;
     p.set_touch_mark(paths().run + "/funeos.touchoff");
+    bool one_page = present_pages(p, paths().dev);
     if (early && !p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
         return 1;
     int64_t at_open = clock_ms(CLOCK_BOOTTIME);
@@ -11392,7 +11408,7 @@ int main(int argc, char** argv)
     setrlimit(RLIMIT_CORE, &no_core);
 #endif
 
-    bool pace = board::kFbTe && access((paths().dev + "/nopace").c_str(), F_OK) != 0;
+    bool pace = board::kFbTe && !one_page && access((paths().dev + "/nopace").c_str(), F_OK) != 0;
     if (!early && !p.open(env("FD_PRESENT", pace ? "warp+te" : "warp+kick"), env("FD_FB", "") != "mem"))
         return 1;
     int64_t at_fb = early ? at_open : clock_ms(CLOCK_BOOTTIME);

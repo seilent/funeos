@@ -175,7 +175,7 @@ constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";
 constexpr int kChargeNormal = 0;
 constexpr Kernel kKernels[] = {{Gadget::AndroidUsb, "/sys/class/android_usb/android0", "", "", "",
-                                "/sys/class/leds/lcd-backlight"}};
+                                "/sys/class/leds/lcd-backlight", 0, 0, "", ""}};
 constexpr const char* kCardHost = "";
 constexpr bool kAdbToggle = true;
 constexpr const char* kAdbScript = "/usr/libexec/funeos-adb";

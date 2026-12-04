@@ -311,7 +311,8 @@ std::string fmt(const board::Kernel& v)
 {
     return "{gadget=" + fmt(v.gadget) + ",gadget_path=" + fmt(v.gadget_path) + ",gadget_lun=" + fmt(v.gadget_lun) +
            ",gadget_inquiry=" + fmt(v.gadget_inquiry) + ",card_present=" + fmt(v.card_present) + ",backlight=" +
-           fmt(v.backlight) + "}";
+           fmt(v.backlight) + ",fb_sleep=" + fmt(v.fb_sleep) + ",fb_wait=" + fmt(v.fb_wait) + ",flip_marker=" +
+           fmt(v.flip_marker) + ",panel_irq=" + fmt(v.panel_irq) + "}";
 }
 
 template <class T, size_t N> std::string fmt(const std::array<T, N>& v);

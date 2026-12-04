@@ -171,7 +171,7 @@ trait kChargeCurrent "/sys/class/power_supply/usb/constant_charge_current_max"
 trait kChargeNormal 780
 trait kCardHost ""
 trait kKeyOffBoundMs 18000
-trait kKernels {{gadget=Configfs,gadget_path="/sys/kernel/config/usb_gadget/adb_demo",gadget_lun="/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/file",gadget_inquiry="/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/inquiry_string",card_present="/sys/bus/platform/drivers/md_ingenic,mmc/md_ingenic,mmc.1/present",backlight="/sys/class/backlight/backlight_pwm0"}}
+trait kKernels {{gadget=Configfs,gadget_path="/sys/kernel/config/usb_gadget/adb_demo",gadget_lun="/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/file",gadget_inquiry="/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/inquiry_string",card_present="/sys/bus/platform/drivers/md_ingenic,mmc/md_ingenic,mmc.1/present",backlight="/sys/class/backlight/backlight_pwm0",fb_sleep=0,fb_wait=0,flip_marker="/sys/module/soc_fb/parameters/funeos",panel_irq=""}}
 trait kUacFeedback 1
 trait kSdManaged 1
 trait kUsbRole "/sys/devices/platform/tcs1421/tcs1421_cfg"

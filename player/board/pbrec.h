@@ -165,7 +165,8 @@ constexpr const char* kAxpVoltage = "";
 constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";
 constexpr int kChargeNormal = 0;
-constexpr Kernel kKernels[] = {{Gadget::Configfs, "", "", "", "", "/sys/class/leds/lcd-backlight/brightness"}};
+constexpr Kernel kKernels[] = {
+    {Gadget::Configfs, "", "", "", "", "/sys/class/leds/lcd-backlight/brightness", 0, 0, "", ""}};
 constexpr const char* kCardHost = "";
 constexpr bool kAdbToggle = false;
 constexpr const char* kAdbScript = "";

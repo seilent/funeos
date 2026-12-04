@@ -781,7 +781,7 @@ struct Stats {
         if (r <= 0)
             return false;
         buf[r] = 0;
-        const char* p = strstr(buf, "lcdc-1");
+        const char* p = strstr(buf, board::kernel().panel_irq);
         if (!p)
             return false;
         while (p > buf && p[-1] != '\n')

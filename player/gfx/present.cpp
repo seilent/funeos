@@ -98,6 +98,7 @@ int64_t cpu_ns()
 
 RotPresenter::~RotPresenter()
 {
+    stop();
     if (!own_)
         return;
     if (map_)
@@ -191,15 +192,103 @@ bool RotPresenter::attach(int fd, FbIoctl io, void* map)
             return false;
         }
     }
+    size_t page = (size_t)var_.yres * fix.line_length;
+    const char* marker = board::kernel().flip_marker;
+    two_ = kick_ && !one_ && *marker && access(marker, F_OK) == 0 && var_.yres_virtual >= var_.yres * 2 &&
+           page >= frame * 4 && len_ >= page * 2;
+    if (two_) {
+        page_[0] = (uint32_t*)map_;
+        page_[1] = (uint32_t*)((char*)map_ + page);
+        shown_ = var_.yoffset >= var_.yres ? 1 : 0;
+        owed_[0] = owed_[1] = Rect{0, 0, kMemW, kMemH};
+    }
     var_.yoffset = 0;
     fb_ = {(uint32_t*)map_, kMemW};
+    return !two_ || start();
+}
+
+bool RotPresenter::start()
+{
+    pthread_attr_t a;
+    int e = pthread_attr_init(&a);
+    if (!e) {
+        e = pthread_attr_setstacksize(&a, 65536);
+        if (!e)
+            e = pthread_create(&tid_, &a, entry, this);
+        pthread_attr_destroy(&a);
+    }
+    if (e) {
+        fprintf(stderr, "funeos: pan thread: %s\n", strerror(e));
+        return false;
+    }
+    pthread_setname_np(tid_, "fd-pan");
+    thread_ = true;
     return true;
+}
+
+void* RotPresenter::entry(void* self)
+{
+    ((RotPresenter*)self)->run();
+    return nullptr;
+}
+
+void RotPresenter::run()
+{
+    sigset_t all;
+    sigfillset(&all);
+    crash::fault_mask(&all);
+    pthread_sigmask(SIG_BLOCK, &all, nullptr);
+    crash::ThreadStack ts;
+    std::unique_lock<std::mutex> lk(mu_);
+    fb_var_screeninfo v = var_;
+    static int lines = 0;
+    for (;;) {
+        cv_.wait(lk, [&] { return quit_ || flying_ >= 0; });
+        if (flying_ < 0)
+            return;
+        v.yoffset = (unsigned)flying_ * v.yres;
+        int page = flying_;
+        lk.unlock();
+        bool ok = io_(fd_, FBIOPAN_DISPLAY, &v) == 0;
+        if (!ok && lines < kLineCap) {
+            fprintf(stderr, "funeos: present: flip to page %d: %m\n", page);
+            if (++lines == kLineCap)
+                fprintf(stderr, "funeos: present: flip lines stop at %d, the panel stats keep counting\n", kLineCap);
+        }
+        lk.lock();
+        if (ok)
+            shown_ = flying_;
+        flying_ = -1;
+        cv_.notify_all();
+    }
+}
+
+void RotPresenter::flush()
+{
+    if (!thread_)
+        return;
+    std::unique_lock<std::mutex> lk(mu_);
+    cv_.wait(lk, [&] { return flying_ < 0; });
+}
+
+void RotPresenter::stop()
+{
+    if (!thread_)
+        return;
+    flush();
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        quit_ = true;
+        cv_.notify_all();
+    }
+    pthread_join(tid_, nullptr);
+    thread_ = false;
 }
 
 std::string RotPresenter::describe() const
 {
     const char* k = pace_ == Pace::Te ? "+te" : pace_ == Pace::Wait ? "+wait" : kick_ ? "+kick" : "";
-    return std::string("warp") + k + (fd_ < 0 ? " (memory)" : "");
+    return std::string("warp") + k + (two_ ? " (pages)" : "") + (fd_ < 0 ? " (memory)" : "");
 }
 
 void RotPresenter::copy_rows(Rect m)
@@ -219,7 +308,14 @@ void RotPresenter::pan()
     else if (te_on() && !synced_)
         sync();
     synced_ = false;
-    io_(fd_, FBIOPAN_DISPLAY, &var_);
+    if (*board::kernel().flip_marker) {
+        prof::Scope pw(prof::Wait);
+        int64_t t0 = clock_now();
+        io_(fd_, FBIOPAN_DISPLAY, &var_);
+        wait_ns_ += clock_now() - t0;
+    } else {
+        io_(fd_, FBIOPAN_DISPLAY, &var_);
+    }
     pans_++;
     if (pace_ == Pace::Te)
         te_last_pan_ = clock_now();
@@ -269,7 +365,7 @@ int64_t RotPresenter::spin()
     int64_t c0 = clock_cpu(), a = clock_now();
     spin_at_ = a;
     int v = 0;
-    io_(fd_, kFbWaitDone, &v);
+    io_(fd_, board::kernel().fb_wait, &v);
     int64_t b = clock_now(), c = clock_cpu() - c0, s = b - a;
     wait_ns_ += s;
     pf_.spin_ns = std::max<int64_t>(pf_.spin_ns, 0) + s;
@@ -545,7 +641,7 @@ void RotPresenter::begin_frame(int64_t now, int64_t target)
 {
     pf_ = {};
     scope_ = true;
-    if (pace_ != Pace::Te || fd_ < 0)
+    if (pace_ != Pace::Te || fd_ < 0 || two_)
         return;
     if (te_last_pan_ >= 0 && now - te_last_pan_ > 3 * te_t_)
         te_reset();
@@ -569,7 +665,7 @@ int64_t RotPresenter::next_tick(int64_t now, int64_t fallback) const
 
 bool RotPresenter::take_pace(PaceFrame& f)
 {
-    if (pace_ != Pace::Te)
+    if (pace_ != Pace::Te || two_)
         return false;
     f = pf_;
     pf_ = {};
@@ -601,6 +697,10 @@ void RotPresenter::post()
     Rect m = mem_rect(dirty_);
     dirty_ = {};
     held_ = false;
+    if (two_) {
+        page_post(m);
+        return;
+    }
     if (!te_on()) {
         copy_rows(m);
         pan();
@@ -622,14 +722,41 @@ void RotPresenter::post()
     pan();
 }
 
+void RotPresenter::page_post(Rect m)
+{
+    std::unique_lock<std::mutex> lk(mu_);
+    int b = (flying_ >= 0 ? flying_ : shown_) ^ 1;
+    lk.unlock();
+    owed_[0] = owed_[0].unite(m);
+    owed_[1] = owed_[1].unite(m);
+    fb_ = {page_[b], kMemW};
+    copy_rows(owed_[b]);
+    owed_[b] = {};
+    lk.lock();
+    if (flying_ >= 0) {
+        prof::Scope pw(prof::Wait);
+        int64_t t0 = clock_now();
+        cv_.wait(lk, [&] { return flying_ < 0; });
+        wait_ns_ += clock_now() - t0;
+    }
+    flying_ = b;
+    cv_.notify_all();
+    pans_++;
+}
+
 void RotPresenter::sleep(bool on)
 {
+    flush();
     int v = on ? 1 : 0;
-    if (fd_ >= 0 && io_(fd_, kFbSleep, &v))
+    if (fd_ >= 0 && io_(fd_, board::kernel().fb_sleep, &v))
         perror("funeos: fb sleep");
     te_reset();
     synced_ = false;
-    if (!on)
+    if (on)
+        return;
+    if (two_)
+        page_post({});
+    else
         pan();
 }
 
@@ -644,6 +771,8 @@ bool env_on(const char* name)
 }
 
 }
+
+PresenterT<R565, Rows>::PresenterT() : marker_(board::kernel().flip_marker) {}
 
 PresenterT<R565, Rows>::~PresenterT()
 {

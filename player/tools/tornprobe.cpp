@@ -20,7 +20,6 @@
 
 namespace {
 
-constexpr unsigned long kWaitDone = 0x80044630;
 constexpr int64_t kSampleUs = 20;
 constexpr int64_t kSeedTUs = 16580;
 constexpr int64_t kSeedDUs = 8450;
@@ -93,7 +92,7 @@ int64_t wait_done()
 {
     int v = 0;
     int64_t a = now_us();
-    ioctl(fb, kWaitDone, &v);
+    ioctl(fb, fd::board::kernel().fb_wait, &v);
     return now_us() - a;
 }
 

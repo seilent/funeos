@@ -173,12 +173,13 @@ constexpr Kernel kKernels[] = {{Gadget::AndroidUsb, "/sys/class/android_usb/andr
                                 "/sys/class/android_usb/android0/f_mass_storage/lun/file",
                                 "/sys/class/android_usb/android0/f_mass_storage/inquiry_string",
                                 "/sys/bus/platform/drivers/jzmmc_v1.2/jzmmc_v1.2.0/present",
-                                "/sys/class/backlight/pwm-backlight.0"},
+                                "/sys/class/backlight/pwm-backlight.0", 0x80044620, 0x80044630, "", "lcdc-1"},
                                {Gadget::AndroidUsb, "/sys/class/android_usb/android0",
                                 "/sys/class/android_usb/android0/f_mass_storage/lun/file",
                                 "/sys/class/android_usb/android0/f_mass_storage/inquiry_string",
                                 "/sys/bus/platform/drivers/ingenic,mmc/13450000.msc/present",
-                                "/sys/class/backlight/pwm-backlight.0"}};
+                                "/sys/class/backlight/pwm-backlight.0", 0x80044620, 0x80044630,
+                                "/sys/module/ap80fb/parameters/funeos", "lcdc-1"}};
 
 inline const Kernel& kernel()
 {

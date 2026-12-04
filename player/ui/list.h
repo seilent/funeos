@@ -143,7 +143,7 @@ private:
     }
 
     Coverage mask_;
-    int key_ = -1, x_ = 0, y_ = 0;
+    int key_ = -1, x_ = 0, y_ = 0, ox_ = 0, oy_ = 0;
     int64_t at_ = 0, fade_at_ = -1, until_ = -1;
     bool ended_ = false;
     fx level_ = -1;

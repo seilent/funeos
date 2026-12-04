@@ -714,8 +714,8 @@ bool PressGlow::build(Fonts& f, const std::vector<GlowText>& t, Rect clip, const
         }
     dilate_coverage(src, d, dil);
     glow_coverage(dil, g, mask_, 0, g);
-    x_ = box.x0 - g;
-    y_ = box.y0 - g;
+    ox_ = box.x0 - g - clip.x0;
+    oy_ = box.y0 - g - clip.y0;
     return ok;
 }
 
@@ -755,10 +755,11 @@ bool PressGlow::paint(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect 
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
     for (const GlowText& l : t)
-        for (uint64_t v : {hash64(l.s), (uint64_t)l.x64, (uint64_t)l.base, (uint64_t)l.st.px, (uint64_t)l.st.weight,
-                           (uint64_t)l.st.track64, (uint64_t)l.st.tcase})
+        for (uint64_t v : {hash64(l.s), (uint64_t)(l.x64 - clip.x0 * 64), (uint64_t)(l.base - clip.y0),
+                           (uint64_t)l.st.px, (uint64_t)l.st.weight, (uint64_t)l.st.track64, (uint64_t)l.st.tcase})
             mix(v);
-    for (int v : {clip.x0, clip.y0, clip.x1, clip.y1, z.s, z.x64, z.y64})
+    int zx = z.on() ? z.x64 - clip.x0 * 64 : 0, zy = z.on() ? z.y64 - clip.y0 * 64 : 0;
+    for (int v : {clip.x1 - clip.x0, clip.y1 - clip.y0, z.s, zx, zy})
         mix((uint64_t)(uint32_t)v);
     h |= 1;
     bool ok = true;
@@ -767,6 +768,8 @@ bool PressGlow::paint(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect 
         ok = build(f, t, clip, z);
         sig_ = ok && f.owed_epoch() == owed ? h : 0;
     }
+    x_ = clip.x0 + ox_;
+    y_ = clip.y0 + oy_;
     if (mask_.w <= 0)
         return ok;
     int pad = reach();

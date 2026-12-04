@@ -221,7 +221,7 @@ trait kMkfs "/sbin/mkdosfs"
 trait kMkfsLabel "FUNEA50"
 trait kMkfsExcl 0
 trait kUpdateKind None
-trait kUpdateFile ""
+trait kUpdateFile "a50.upg"
 trait kUpdateOther ""
 trait kRecoveryNames {""}
 trait kUpdateProduct ""

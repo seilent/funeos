@@ -235,7 +235,9 @@ constexpr const char* kMkfsLabel = "FUNEA30";
 #endif
 constexpr bool kMkfsExcl = false;
 constexpr UpdateKind kUpdateKind = UpdateKind::None;
-#if defined(FD_BOARD_A50) || defined(FD_BOARD_A40)
+#if defined(FD_BOARD_A50)
+constexpr const char* kUpdateFile = "a50.upg";
+#elif defined(FD_BOARD_A40)
 constexpr const char* kUpdateFile = "";
 #else
 constexpr const char* kUpdateFile = "a30.upg";

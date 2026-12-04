@@ -719,9 +719,27 @@ int sh_dlclose(void*) { return 0; }
 
 int sh_sync_wait(int fd, int timeout)
 {
+    if (fd < 0) {
+        errno = EINVAL;
+        return -1;
+    }
     struct pollfd pfd = {fd, POLLIN, 0};
-    int r = poll(&pfd, 1, timeout);
-    return r > 0 ? 0 : -1;
+    int r;
+    do {
+        r = poll(&pfd, 1, timeout);
+        if (r > 0) {
+            if (pfd.revents & (POLLERR | POLLNVAL)) {
+                errno = EINVAL;
+                return -1;
+            }
+            return 0;
+        }
+        if (r == 0) {
+            errno = ETIME;
+            return -1;
+        }
+    } while (errno == EINTR || errno == EAGAIN);
+    return r;
 }
 
 void* sh_memcpy_chk(void* d, const void* s, size_t n, size_t dn)

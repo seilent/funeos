@@ -174,7 +174,7 @@ private:
 struct JumpLay {
     int cols;
     fx pitch, gap, left, top, exit_x, exit_top;
-    bool exit_centred;
+    bool exit_centred, search_cell;
 };
 
 constexpr JumpLay jump_lay()
@@ -189,6 +189,7 @@ constexpr JumpLay jump_lay()
     l.exit_x = land ? l.left : tok::jumpExitCx;
     l.exit_top = tok::jumpExitTop - tok::jumpTop;
     l.exit_centred = !land;
+    l.search_cell = land;
     return l;
 }
 
@@ -199,6 +200,12 @@ public:
 
     void open(const bool avail[kSectionCount], int section, bool search = true);
     bool search() const { return search_; }
+    bool search_row() const { return search_ && !jump_lay().search_cell; }
+    bool search_lit(int64_t now) const;
+    fx clip() const;
+    int clip_px() const;
+    fx band_end() const;
+    Rect search_rect() const;
     void lift()
     {
         lifted_ = true;
@@ -210,11 +217,12 @@ public:
     bool pad(PadKey k, int64_t now);
     static constexpr int kDecos = 3;
     Rect render(Canvas& c, Fonts& f, int64_t now, bool boxed = false);
-    Thumb track_thumb(int64_t now);
+    Thumb track_thumb(int64_t now, bool held = false);
     Rect thumb_rect() const { return bar_.r.unite(thumb_.r); }
     int decos(int out[kDecos]) const;
     Rect deco_rect(int i) const;
     void render_deco(Canvas& c, Fonts& f, int i, int64_t now, int ox, int oy, bool opaque = true);
+    void render_search(Canvas& c, Fonts& f, int64_t now, int ox, int oy);
     int pos_px() const { return px((fx)scroll_.pos()); }
     int hit(fx x, fx y) const;
     bool has(int i) const { return i >= 0 && i < kSectionCount && avail_[i]; }
@@ -252,6 +260,7 @@ private:
     fx cell_y(int slot) const;
     Rect cell_rect(int i) const;
     void draw_cell(Canvas& c, Fonts& f, int i, int64_t now);
+    void draw_letter(Canvas& c, Fonts& f, Rect t, int i, const char* l, fx a, fx lit, int64_t now);
     void draw_search(Canvas& c, int64_t now);
     bool step_focus(int delta, int64_t now);
     void set_focus(int i, int64_t now);

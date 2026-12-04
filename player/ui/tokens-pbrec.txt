@@ -625,7 +625,6 @@ jumpCols 4 count
 jumpGap 4.24 u
 jumpLeft 10.01 u
 jumpPitch 56.03 u
-jumpExitCells 2 count
 jumpCells 38 count
 jumpTop 19.54 u
 jumpExitCx 23.3 u
@@ -633,6 +632,7 @@ jumpExitTop 21.1 u
 jumpLetterInsetX 2.78 u
 jumpLetterInsetBaseline 4.01 u
 jumpSearchGlyph 17 u
+jumpSearchH 27.43 u
 searchBoxH 29.8 u
 searchBoxGap 15.6 u
 searchBoxInset 5.7 u

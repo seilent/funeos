@@ -19,7 +19,7 @@ namespace {
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr JumpLay kJump = jump_lay();
 constexpr int kSlots = kJump.cols;
-constexpr int kExitCells = tok::jumpExitCells >> kFxBits;
+constexpr int kExitCells = kJump.search_cell ? 2 : 1;
 constexpr int kSlotCount = kSectionCount + kExitCells;
 constexpr int kRows = (kSlotCount + kSlots - 1) / kSlots;
 constexpr fx kPitch = kJump.pitch;
@@ -34,7 +34,7 @@ int slot_of(int i)
     if (i == JumpGrid::kExit)
         return 0;
     if (i == JumpGrid::kSearch)
-        return kSearchSlot;
+        return kJump.search_cell ? kSearchSlot : -1;
     return i < kLatinSections ? i + 1 : i + kExitCells;
 }
 
@@ -42,7 +42,7 @@ int item_of(int slot)
 {
     if (slot == 0)
         return JumpGrid::kExit;
-    if (slot == kSearchSlot)
+    if (kJump.search_cell && slot == kSearchSlot)
         return JumpGrid::kSearch;
     return slot < kSearchSlot ? slot - 1 : slot - kExitCells;
 }
@@ -731,7 +731,30 @@ void JumpGrid::open(const bool avail[kSectionCount], int section, bool search)
 
 pos64 JumpGrid::limit_of() const
 {
-    return std::max<pos64>(0, (pos64)kJump.top + (pos64)(kRows - 1) * kPitch + kTile + tok::edge - bottom_);
+    return std::max<pos64>(0, (pos64)kJump.top + (pos64)(kRows - 1) * kPitch + kTile - band_end());
+}
+
+fx JumpGrid::clip() const { return search_row() ? bottom_ - tok::edge - tok::jumpSearchH - kJump.gap : bottom_; }
+
+int JumpGrid::clip_px() const
+{
+    Scope scope(Fit::Kept, "jump");
+    return search_row() ? px(clip()) + 1 : px(bottom_);
+}
+
+fx JumpGrid::band_end() const { return search_row() ? clip() : bottom_ - tok::edge; }
+
+bool JumpGrid::search_lit(int64_t now) const
+{
+    return search_row() && ((focus_ == kSearch && !lifted_) || press_.lit(kSearch, now) > 0 ||
+                            press_.framed(kSearch, now) || press_.stale(kSearch, now));
+}
+
+Rect JumpGrid::search_rect() const
+{
+    Scope scope(Fit::Kept, "jump");
+    fx y1 = bottom_ - tok::edge;
+    return {px(kLeft), px(y1 - tok::jumpSearchH), px(cell_x(kSlots - 1)) + std_px(kTile), px(y1)};
 }
 
 void JumpGrid::set_bottom(fx b, fx at)
@@ -764,7 +787,13 @@ bool JumpGrid::pad(PadKey k, int64_t now)
 
 bool JumpGrid::step_focus(int delta, int64_t now)
 {
-    for (int s = slot_of(focus_) + delta; s >= 0 && s < kSlotCount; s += delta) {
+    bool row = search_row(), on_row = row && focus_ == kSearch;
+    int from = !on_row ? slot_of(focus_) : delta > 0 ? kSearchSlot - delta : kSearchSlot;
+    for (int s = from + delta; s >= 0 && s < kSlotCount; s += delta) {
+        if (row && !on_row && (s < kSearchSlot) != (s - delta < kSearchSlot)) {
+            set_focus(kSearch, now);
+            return true;
+        }
         int i = item_of(s);
         if (i == kExit || (i == kSearch ? search_ : avail_[i])) {
             set_focus(i, now);
@@ -782,22 +811,26 @@ void JumpGrid::set_focus(int i, int64_t now)
 
 pos64 JumpGrid::offset_for(int i, pos64 off) const
 {
+    if (i == kSearch && search_row())
+        return off;
     pos64 top = row_top(slot_of(i)), bottom = top + kTile;
     if (top - off < tok::edge)
         off = slot_of(i) < kSlots ? 0 : top - tok::edge;
-    else if (bottom - off > bottom_ - tok::edge)
-        off = bottom - (bottom_ - tok::edge);
+    else if (bottom - off > band_end())
+        off = bottom - band_end();
     return std::clamp<pos64>(off, 0, limit_of());
 }
 
 bool JumpGrid::in_band(int slot, pos64 off) const
 {
     pos64 top = row_top(slot) - off;
-    return top >= tok::edge && top + kTile <= bottom_ - tok::edge;
+    return top >= tok::edge && top + kTile <= band_end();
 }
 
 void JumpGrid::focus_after_scroll(int64_t now)
 {
+    if (focus_ == kSearch && search_row())
+        return;
     pos64 off = scroll_.pos();
     int fs = slot_of(focus_);
     if (in_band(fs, off))
@@ -818,6 +851,11 @@ void JumpGrid::focus_after_scroll(int64_t now)
 void JumpGrid::cell_center(int i, fx& x, fx& y) const
 {
     Scope scope(Fit::Kept, "jump");
+    if (i == kSearch && search_row()) {
+        x = kLeft + ((kSlots - 1) * kPitch + kTile) / 2;
+        y = bottom_ - tok::edge - tok::jumpSearchH / 2;
+        return;
+    }
     int slot = slot_of(i);
     x = cell_x(slot) + kTile / 2;
     y = cell_y(slot) + kTile / 2;
@@ -953,7 +991,7 @@ Rect JumpGrid::render(Canvas& c, Fonts& f, int64_t now, bool boxed)
     c.ground(kScreen, tok::key_layer);
     if (cell_rect(kExit).y1 > 0)
         draw_exit(c, f);
-    if (search_ && cell_rect(kSearch).y1 > 0)
+    if (search_ && kJump.search_cell && cell_rect(kSearch).y1 > 0)
         draw_search(c, now);
     for (int i = 0; i < kSectionCount; i++) {
         Rect t = cell_rect(i);
@@ -965,12 +1003,12 @@ Rect JumpGrid::render(Canvas& c, Fonts& f, int64_t now, bool boxed)
     return kScreen;
 }
 
-Thumb JumpGrid::track_thumb(int64_t now)
+Thumb JumpGrid::track_thumb(int64_t now, bool held)
 {
     Scope scope(Fit::Kept, "jump");
     pos64 base = scroll_.base();
-    bar_ = thumb_of(px(tok::edge), px(bottom_ - tok::edge), bottom_, base + bottom_, std::min(scroll_.pos(), base));
-    fade_.track(bar_.on(), scroll_.moving() || drag_, now);
+    bar_ = thumb_of(px(tok::edge), px(band_end()), clip(), base + clip(), std::min(scroll_.pos(), base));
+    fade_.track(bar_.on(), scroll_.moving() || drag_ || held, now);
     thumb_ = bar_.faded(fade_.at(now));
     return thumb_;
 }
@@ -989,7 +1027,7 @@ int JumpGrid::decos(int out[kDecos]) const
 {
     int n = 0;
     auto add = [&](int i, bool exit) {
-        if (i < (exit ? kExit : 0) || i > kSearch || (i == kSearch && !search_) ||
+        if (i < (exit ? kExit : 0) || i > kSearch || (i == kSearch && (!search_ || !kJump.search_cell)) ||
             (i >= 0 && i < kSectionCount && !avail_[i]))
             return;
         for (int k = 0; k < n; k++)
@@ -1008,7 +1046,7 @@ Rect JumpGrid::deco_rect(int i) const
 {
     Scope scope(Fit::Kept, "jump");
     Rect r = cell_rect(i);
-    return r.grow(1).intersect(Rect{0, 0, kPortraitW, px(bottom_)});
+    return r.grow(1).intersect(Rect{0, 0, kPortraitW, clip_px()});
 }
 
 void JumpGrid::render_deco(Canvas& c, Fonts& f, int i, int64_t now, int ox, int oy, bool opaque)
@@ -1029,6 +1067,17 @@ void JumpGrid::render_deco(Canvas& c, Fonts& f, int i, int64_t now, int ox, int 
         draw_cell(c, f, i, now);
     deco_ = false;
     dx_ = dy_ = 0;
+}
+
+void JumpGrid::render_search(Canvas& c, Fonts& f, int64_t now, int ox, int oy)
+{
+    Scope scope(Fit::Kept, "jump");
+    c.ground(c.clip(), tok::key_layer);
+    Rect t = search_rect();
+    deco_ = true;
+    draw_letter(c, f, {t.x0 - ox, t.y0 - oy, t.x1 - ox, t.y1 - oy}, kSearch, "search",
+                focus_ == kSearch && !lifted_ ? tok::alpha_full : role::jumpExit.alpha, press_.look(kSearch, now), now);
+    deco_ = false;
 }
 
 Rect JumpGrid::cell_rect(int i) const
@@ -1061,6 +1110,8 @@ void JumpGrid::draw_search(Canvas& c, int64_t now)
 void JumpGrid::icons(std::vector<Icon>& out)
 {
     Scope scope(Fit::Kept, "jump");
+    if (!kJump.search_cell)
+        return;
     int g = px(tok::jumpSearchGlyph);
     out.push_back({"searchRing", g});
     out.push_back({"searchHandle", g});
@@ -1073,6 +1124,8 @@ void JumpGrid::warm(std::vector<WarmText>& out)
     Scope scope(Fit::Kept, "jump");
     for (int i = 0; i < kSectionCount; i++)
         warm_add(out, letter_role().style(), section_letter(i));
+    if (!kJump.search_cell)
+        warm_add(out, letter_role().style(), "search");
 }
 
 void JumpGrid::draw_cell(Canvas& c, Fonts& f, int i, int64_t now)
@@ -1085,8 +1138,12 @@ void JumpGrid::draw_cell(Canvas& c, Fonts& f, int i, int64_t now)
     fx lit = deco_ ? press_.look(i, now) : 0;
     if (avail_[i])
         border(c, t, bw, kWhite, ba);
+    draw_letter(c, f, t, i, section_letter(i), avail_[i] ? letter_role().alpha : tok::jump_emptyAlpha, lit, now);
+}
+
+void JumpGrid::draw_letter(Canvas& c, Fonts& f, Rect t, int i, const char* l, fx a, fx lit, int64_t now)
+{
     TextStyle ls = letter_role().style();
-    const char* l = section_letter(i);
     int x64 = (t.x1 - px(tok::jumpLetterInsetX)) * 64 - f.width64(ls, l);
     int base = t.y1 - px(tok::jumpLetterInsetBaseline);
     Rect keep = c.clip();
@@ -1097,7 +1154,7 @@ void JumpGrid::draw_cell(Canvas& c, Fonts& f, int i, int64_t now)
                                            : nullptr;
     if (g)
         g->draw(c, f, {{ls, l, x64, base}}, t, {}, 0);
-    f.draw(c, ls, l, x64, base, kWhite, alpha256(avail_[i] ? letter_role().alpha : tok::jump_emptyAlpha));
+    f.draw(c, ls, l, x64, base, kWhite, alpha256(a));
     c.set_clip(keep);
 }
 
@@ -1105,6 +1162,8 @@ int JumpGrid::hit(fx x, fx y) const
 {
     Scope scope(Fit::Kept, "jump");
     pos64 cx = (pos64)x - (kLeft - kJump.gap / 2);
+    if (search_row() && y >= clip())
+        return y < bottom_ && cx >= 0 && cx < (pos64)kSlots * kPitch ? kSearch : -2;
     pos64 cy = (pos64)y + scroll_.pos() - (kJump.top - kJump.gap / 2);
     if (cx < 0 || cy < 0)
         return -2;

@@ -15,7 +15,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     fling:songs:900 thumbfade:2700 thumbfade:4800 t2:100 t2:300 t2:450 t2:600 t4:100 t4:200 t4:400 t12:150 t12:500 sheet:500:artist
     sheet:500:album sheet:500:albums sheet:500:qp sheet:500:qplong sheet:500:songs sheet:500:genres
     sheet:500:playlists hold:300 hold:600 t13:120 t13:400
-    t13x:80 t14:150:albums t14:500:albums t14:150:songs t14:500:songs t14x:120:albums t14x:120:songs np np:1000:4 np:7000:saveroff npartist:1000 nphour:1000 nptitle:1000 npswap:100
+    t13x:80 t14:50:albums t14:100:albums t14:150:albums t14:500:albums t14:50:songs t14:100:songs t14:150:songs t14:500:songs t14x:60:albums t14x:120:albums t14x:60:songs t14x:120:songs np np:1000:4 np:7000:saveroff npartist:1000 nphour:1000 nptitle:1000 npswap:100
     npswap:250 fav:500 fav:500:tap fav:500:off fav:500:card np:1000:1:low queue:150 queue:1500 queue:1500:@1 queue:2500:7 queuex:150 queuex:500 queuesheet:500:3
     queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 vol:300 vol:3000 vol:300:home vol:300:tilt:200:60 vol:300:tiltup:200:60:250 usbdialog:150
     usbdialog:500 storage:500 storage:500:leave storage:500:poweroff storage:500:working storage:500:working:card
@@ -207,11 +207,14 @@ done
     saver:4000:photo:dark lock:500:bare t8qp:300 t8qp:1500 home:bgdefault settings:1200:pivot:display:bgdefault
     settings:500:editkey:background:bgdefault settings:1200:pivot:display:accentdefault seek:500:200:accentdefault
     settings:500:accent:accentdefault)
-search_list=(search:500:tile search:500:kb search:500:kblong search:500:kana search:500:artists search:500:albums
+search_list=(jump:500:search search:500:kb search:500:kblong search:500:kana search:500:artists search:500:albums
     search:500:songs search:500:empty search:500:long search:500:longalbums search:500:longq search:500:sheet search:500:sheetend
     search:500:play search:500:playalbums)
 for p in albums artists songs genres playlists folders albcol; do
     search_list+=("search:500:from:$p" "search:500:fromdone:$p")
+done
+[[ $board != pb ]] && for p in artists albums songs albcol; do
+    search_list+=("search:500:jumptap:$p" "search:500:jumptapdone:$p")
 done
 search_list+=(search:500:nav:artists:navon:navsearch search:500:nav:songs:navon:navsearch
     search:500:nav:albums:navon:navsearch search:500:navdone:artists:navon:navsearch
@@ -315,7 +318,11 @@ row_list=(settings:500:row:btnp settings:500:row:eq settings:500:row:sleep999 se
 shot_list+=("${row_list[@]}")
 [[ $board == ap80 ]] && shot_list+=(settings:500:rate:352800:pcm)
 [[ $board == v1 ]] && shot_list+=("${rate_list[@]}" settings:150:rate:705600:dop:swap settings:450:rate:705600:dop:swap)
-[[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(jump:500:top jump:500:mid jump:500:end jump:500:exit folders:500::jump)
+[[ $board == v1 || $board == r1 || $board == a105 || $board == dx160 ]] && shot_list+=(jump:500:top jump:500:mid jump:500:end
+    jump:500:exit jump:500:books jump:500:toast jump:2100:top)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(jump:50:fling jump:120:fling)
+[[ $board == v1 || $board == a105 || $board == dx160 ]] && shot_list+=(jump:1500:strip)
+[[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(folders:500::jump)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(toast:500:press)
 lift_list=()
 for ms in $(seq 0 20 380); do
@@ -383,7 +390,7 @@ shot_list+=("${ringpress_list[@]}")
 rowpress_list=()
 rowpress_items=(hubsongs hubsongsend hubalbums hubletter hubletterfocus artistsongs artistart album queue playlists
     history favorites btphone bthead btarc btpulse home quickplay quickplayr qpplaying qpplayingbox albcol albcolletter
-    albcolring jump)
+    albcolring jump jumpsearch)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && rowpress_items+=(wifi apps svcgrid)
 for r in "${rowpress_items[@]}"; do
     for ph in down held tap up; do rowpress_list+=("rowpress:0:$r:$ph"); done
@@ -478,6 +485,7 @@ nav_list=(home=home:navon qp=qp:1000:navon hub=hub:navon hub-songs=hub:songs:9:n
     search-kb=search:500:kb:navon search=search:500:songs:navon press=navbar:150:press:navon right=hub:navon:navright
     playing=hub:songs:9:play:navon glyph-np=hub:songs:9:play:navon:navnp glyph-bt=hub:navon:navbt glyph-next=hub:navon:navnext
     glyph-shuffle=hub:navon:navshuffle glyph-search=hub:navon:navsearch glyph-settings=hub:navon:navsettings
+    jump=jump:500:top:navon
     np=np:navon np-longnext=lyind:1000:longnext:navon np-shown=navbar:1000:reveal:navon np-lyrics=navbar:1000:lyrics:navon
     np-playing=navbar:1000:playing:navon np-queue=navbar:1000:queue:navon saver=saver:500:navon
     home-settings=navbar:500:settings home-settings-on=navbar:500:settings:navon home-live-on=navbar:500:liveon

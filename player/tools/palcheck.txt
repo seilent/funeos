@@ -157,7 +157,7 @@ ui/overlay.cpp|f.draw(c, es, "exit", ex64, ebase, kWhite, alpha256(focused ? tok
 ui/overlay.cpp|border(c, t, bw, kWhite, ba);|2
 ui/overlay.cpp|draw_centered(c, glyphs_->glyph("searchRing", g), cx, cy, kWhite, a);|1
 ui/overlay.cpp|draw_centered(c, glyphs_->glyph("searchHandle", g), cx, cy, kWhite, a);|1
-ui/overlay.cpp|f.draw(c, ls, l, x64, base, kWhite, alpha256(avail_[i] ? letter_role().alpha : tok::jump_emptyAlpha));|1
+ui/overlay.cpp|f.draw(c, ls, l, x64, base, kWhite, alpha256(a));|1
 ui/pages.cpp|kWhite, alpha256(role::listCount.alpha)))|2
 ui/pairpage.cpp|bool ok = c.clip().empty() || fonts.draw(c, st, s.c_str(), x64, base, kWhite, a);|1
 ui/pairpage.cpp|draw_centered(c, hc, cx, cy, kWhite, alpha256(lit));|1

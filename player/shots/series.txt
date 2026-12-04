@@ -385,3 +385,5 @@ zpgcrit v1,r1,a105 crit-hubletterfocus-rest rowpress:0:hubletterfocus:rest:accen
 zpgcrit v1,r1,a105 crit-svcgrid-rest rowpress:0:svcgrid:rest:accentoff
 zpgcrit v1,r1,a105 crit-apps-rest rowpress:0:apps:rest:accentoff
 zpgcrit v1,r1,a105 crit-albcol-rest rowpress:0:albcol:rest:accentoff
+sjnav v1,r1,a105,dx160 09-jump-open-navon t14:{0+25}:songs:navon:accentoff
+sjnav v1,r1,a105,dx160 11-jump-close-navon t14x:{0+19}:navon:accentoff

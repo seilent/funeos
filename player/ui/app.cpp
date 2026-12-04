@@ -9659,7 +9659,7 @@ bool App::walk_point(WalkTarget t, int index, fx& x, fx& y)
         jump_.cell_center(index, x, y);
         fx half = (jump_lay().pitch - jump_lay().gap) / 2;
         return grid && jump_.has(index) && jump_.hit(x, y) == index && y - half >= tok::edge &&
-               y + half <= surface_bottom() - tok::edge;
+               y + half <= jump_.band_end();
     }
     case WalkTarget::Volume: {
         Scope kept(Fit::Kept, "walk.vol");
@@ -9678,7 +9678,7 @@ bool App::walk_point(WalkTarget t, int index, fx& x, fx& y)
         pos64 lo = 0, hi = bottom;
         if (grid) {
             lo = tok::edge;
-            hi = surface_bottom();
+            hi = jump_.clip();
         } else if (lv) {
             lo = (pos64)lv->top() - lv->lift();
             hi = lv->bottom();
@@ -9723,7 +9723,7 @@ bool App::walk_clear(fx x, fx y) const
     if (kbd_.active())
         return false;
     if (over_ == Over::Jump)
-        return !over_moving_ && y < surface_bottom();
+        return !over_moving_ && y < jump_.clip();
     if (over_ == Over::Sheet && sheet_.lyrics)
         return !over_moving_ && !lyr_field_.editing() &&
                y < fx_div(fx_int(menu_.bottom_px() - menu_.panel_h()), ppu());
@@ -38394,10 +38394,11 @@ Toast::Place App::toast_place(int64_t now) const
 
 namespace {
 
-constexpr uint16_t kOvPage = 64, kOvLayer = 65, kOvCover = 66, kOvGround = 67, kOvDeco = 68, kOvThumb = 72;
+constexpr uint16_t kOvPage = 64, kOvLayer = 65, kOvCover = 66, kOvGround = 67, kOvDeco = 68, kOvSearch = 71,
+                   kOvThumb = 72;
 
 static_assert(layer_in(LayerBlock::Overlay, kOvPage) && layer_in(LayerBlock::Overlay, kOvThumb) &&
-                  kOvDeco + JumpGrid::kDecos <= kOvThumb,
+                  kOvDeco + JumpGrid::kDecos <= kOvSearch && kOvSearch < kOvThumb,
               "the overlay layer ids sit in the Overlay block");
 
 }
@@ -38446,6 +38447,18 @@ bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
         r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
         r.ox = app->jdeco_at_[k].x0;
         r.oy = app->jdeco_at_[k].y0;
+        return true;
+    }
+    if (id == kOvSearch) {
+        if (!app->jump_.search_row() || !app->jsearch_ || app->jsearch_at_.empty())
+            return false;
+        LayerBuf& d = *app->jsearch_;
+        r.s = d.surface();
+        r.mask = mask_of(d);
+        r.key = tok::key_layer;
+        r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
+        r.ox = app->jsearch_at_.x0;
+        r.oy = app->jsearch_at_.y0;
         return true;
     }
     if (id != kOvLayer && id != kOvCover)
@@ -38593,14 +38606,14 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         }
         return o;
     };
-    auto around = [&](uint16_t id, uint16_t more, uint16_t layer, Rect src, Xform xf, int a, Rect hole) {
+    auto around = [&](uint16_t id, uint16_t more, uint16_t layer, Rect src, Xform xf, int a, Rect hole, Rect cut) {
         const Rect bands[4] = {{0, 0, kPortraitW, hole.y0},
                                {0, hole.y1, kPortraitW, kPortraitH},
                                {0, hole.y0, hole.x0, hole.y1},
                                {hole.x1, hole.y0, kPortraitW, hole.y1}};
         for (int k = 0; k < 4; k++)
             if (Op* o = quad(k ? (uint16_t)(more + k - 1) : id, layer, src, xf, a))
-                o->clip = bands[k];
+                o->clip = bands[k].intersect(cut);
     };
     auto lifted = [&] {
         int ldy = lift_page_dy(), y1 = std::min(lift_band_.y1, kPortraitH);
@@ -38633,7 +38646,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         over_need_ = vis.empty() ? 0 : vis.y1;
         if (sheet_thumb(now, pr)) {
             Rect hole{sthumb_at_.x0, sthumb_at_.y0 + dy, sthumb_at_.x1, sthumb_at_.y1 + dy};
-            around(kOverPanel, kOverPanelBand, kOvLayer, pr, sx, a, hole);
+            around(kOverPanel, kOverPanelBand, kOvLayer, pr, sx, a, hole, kScreen);
             quad(kOverThumb, kOvThumb, sthumb_at_, sx, a);
         } else {
             quad(kOverPanel, kOvLayer, pr, sx, a);
@@ -38673,21 +38686,30 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         JumpLook l = jump_look(e);
         int ga = alpha256(l.alpha), pa = alpha256(l.page);
         Xform gx = Xform::at(0, fx_int(l.dy));
+        bool row = jump_.search_row();
+        Rect cut = row ? Rect{0, 0, kPortraitW, jump_.clip_px() + l.dy} : kScreen;
+        auto grid = [&] {
+            if (Op* o = quad(kOverPanel, kOvLayer, kScreen, gx, ga))
+                o->clip = cut;
+        };
         if (pa > 0)
             quad(kOverPage, kOvPage, kScreen, Xform{}, pa);
         if (!over_moving_) {
-            quad(kOverPanel, kOvLayer, kScreen, gx, ga);
+            grid();
             for (int k = 0; k < jdeco_n_; k++)
                 if (!jdeco_at_[k].empty())
                     quad((uint16_t)(kOverDeco + k), (uint16_t)(kOvDeco + k), jdeco_at_[k], gx, ga);
         } else if (!over_closing_ && jfocus_ && jdeco_n_ > 0 && !jdeco_at_[0].empty()) {
             const Rect& r = jdeco_at_[0];
-            around(kOverPanel, kOverGridBand, kOvLayer, kScreen, gx, ga, Rect{r.x0, r.y0 + l.dy, r.x1, r.y1 + l.dy});
+            around(kOverPanel, kOverGridBand, kOvLayer, kScreen, gx, ga, Rect{r.x0, r.y0 + l.dy, r.x1, r.y1 + l.dy},
+                   cut);
             quad(kOverDeco, kOvDeco, r, gx, ga);
         } else {
-            quad(kOverPanel, kOvLayer, kScreen, gx, ga);
+            grid();
         }
-        Thumb th = jump_.track_thumb(now);
+        if (row && !jsearch_at_.empty())
+            quad(kOverSearch, kOvSearch, jsearch_at_, gx, ga);
+        Thumb th = jump_.track_thumb(now, row && over_moving_ && !over_closing_);
         if (th.on())
             fill(kOverThumb, Rect{th.r.x0, th.r.y0 + l.dy, th.r.x1, th.r.y1 + l.dy}, kWhite,
                  alpha256(fx_mul(th.a, l.alpha)));
@@ -39230,6 +39252,8 @@ Rect App::jump_damage() const
     Rect d = jump_.thumb_rect();
     for (int k = 0; k < jdeco_n_; k++)
         d = d.unite(jdeco_at_[k]);
+    if (jsearch_lit_ && jump_.search_row())
+        d = d.unite(jsearch_at_);
     return d;
 }
 
@@ -39279,6 +39303,18 @@ void App::jump_decos(int64_t now)
         Canvas c = layer_canvas(*l);
         c.set_clip(Rect{0, 0, w, h});
         jump_.render_deco(c, fonts_, items[k], now, r.x0, r.y0, !(open && jfocus_ && k == 0));
+    }
+    Rect sr = jump_.search_row() ? jump_.search_rect().grow(1).intersect(kScreen) : Rect{};
+    bool lit = jump_.search_lit(now);
+    if (!sr.empty() && (lit || jsearch_lit_ || !same_rect(sr, jsearch_at_))) {
+        int w = sr.x1 - sr.x0, h = sr.y1 - sr.y0;
+        if (!jsearch_ || jsearch_->surface().w < w || jsearch_->surface().h < h)
+            jsearch_ = std::make_unique<LayerBuf>(w, h);
+        Canvas c = layer_canvas(*jsearch_);
+        c.set_clip(Rect{0, 0, w, h});
+        jump_.render_search(c, fonts_, now, sr.x0, sr.y0);
+        jsearch_at_ = sr;
+        jsearch_lit_ = lit;
     }
     fonts_.begin_frame(kGlyphCap);
 }

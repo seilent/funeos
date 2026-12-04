@@ -3881,7 +3881,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
     bool keep_lib = (!nocard || target == "queue") && !empty_hub;
     bool boot = kind == "mount" && f.size() > 2 && f[2].compare(0, 4, "boot") == 0;
     bool many = kind == "bookpage" && f.size() > 2 && f[2] == "six";
-    if ((kind == "bookkeys" || kind == "bookpage" || kind == "bookhist" || kind == "bookhome") &&
+    bool jump_books = kind == "jump" && f.size() > 2 && f[2] == "books";
+    if ((kind == "bookkeys" || kind == "bookpage" || kind == "bookhist" || kind == "bookhome" || jump_books) &&
         !shot_books(dirs.root, dirs.data, many)) {
         fprintf(stderr, "funeos: shot %s: the books under %s not written or scanned\n", kind.c_str(),
                 dirs.root.c_str());
@@ -7904,9 +7905,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             end = 1600 + num(1, 0);
         }
     } else if (kind == "search") {
-        std::string how = f.size() > 2 ? f[2] : "tile";
-        bool from = how == "from" || how == "fromdone" || how == "nav" || how == "navdone";
-        bool done = how == "fromdone" || how == "navdone";
+        std::string how = f.size() > 2 ? f[2] : "kb";
+        bool tap_row = how == "jumptap" || how == "jumptapdone";
+        bool from = how == "from" || how == "fromdone" || how == "nav" || how == "navdone" || tap_row;
+        bool done = how == "fromdone" || how == "navdone" || how == "jumptapdone";
         bool col = from && f.size() > 3 && f[3] == "albcol";
         int src = from && f.size() > 3 ? pivot_of(f[3]) : -1;
         enter_hub(col ? kAlbumPivot : src < 0 ? kArtistPivot : src);
@@ -7928,6 +7930,20 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             if (how == "nav" || how == "navdone") {
                 fx x = app.nav_bar().center(NavBar::Custom), y = NavBar::top() + tok::navH / 2;
                 tap(at, x, y);
+            } else if (tap_row) {
+                acts.push_back({at, [&app](int t) { app.open_jump(t); }});
+                at += 800;
+                auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
+                acts.push_back({at, [&app, &broken, pt](int t) {
+                                    if (app.overlay() != Over::Jump || !app.jump().search_row()) {
+                                        fprintf(stderr, "funeos: search jumptap: no search row in the jump grid\n");
+                                        broken = true;
+                                    }
+                                    app.jump().cell_center(JumpGrid::kSearch, pt->first, pt->second);
+                                    app.event(std_event({Ev::TouchDown, t, pt->first, pt->second}), t);
+                                }});
+                acts.push_back(
+                    {at + 50, [&app, pt](int t) { app.event(std_event({Ev::TouchUp, t, pt->first, pt->second}), t); }});
             } else {
                 acts.push_back({at, [&app](int t) { app.open_search(t); }});
             }
@@ -7935,12 +7951,6 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             if (done)
                 at = flick(at, Keyboard::Done, KbDir::Tap, true) + 800;
             end = at + num(1, 500);
-        } else if (how == "tile") {
-            acts.push_back({at, [&](int t) { app.open_jump(t); }});
-            for (int i = 0; i < 60; i++)
-                key(at + 800, Ev::KnobCcw);
-            key(at + 900, Ev::KnobCw);
-            end = at + 900 + num(1, 500);
         } else {
             std::string q = how == "kblong" || how == "longq" ? "an artist name long enough to clip at the right edge"
                             : how == "kana"                   ? "よるかぜ"
@@ -8030,15 +8040,81 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         end = 3650 + num(1, 0);
     } else if (kind == "jump") {
         std::string how = f.size() > 2 ? f[2] : "top";
-        enter_hub(pivot_of("songs"));
-        acts.push_back({2500, [&app, how](int t) { app.hub().jump(how == "mid" ? 19 : 1, t); }});
-        acts.push_back({2500 + (tok::motion_jumpScroll >> kFxBits), [&](int t) { app.open_jump(t); }});
         int at = 3600;
+        if (jump_books) {
+            enter_hub(kAlbumPivot);
+            acts.push_back({2600, [&](int t) { app.open_jump(t); }});
+            acts.push_back({3400, [&](int t) { app.close_overlay(t); }});
+            acts.push_back({4200, [&app](int t) { app.back(t); }});
+            at = knob(5600, 1) + 120;
+            key(at, Ev::KnobSelect);
+            at += 1600;
+            acts.push_back({at, [&](int t) { app.open_jump(t); }});
+            at += 1000;
+        } else {
+            int open = 2500 + (tok::motion_jumpScroll >> kFxBits);
+            enter_hub(pivot_of("songs"));
+            acts.push_back({2500, [&app, how](int t) { app.hub().jump(how == "mid" ? 19 : 1, t); }});
+#ifndef FD_ALSA
+            if (how == "toast") {
+                acts.push_back({open - 100, [&app](int t) { app.shot_toast(t, "toast", "shown before the grid"); }});
+                acts.push_back({at + num(1, 0) - 50, [&app, &broken](int) {
+                                    if (!app.shot_toast_shown()) {
+                                        fprintf(stderr, "funeos: shot jump: the toast was not up at the shot\n");
+                                        broken = true;
+                                    }
+                                }});
+            }
+#endif
+            acts.push_back({open, [&](int t) { app.open_jump(t); }});
+        }
         if (how == "end") {
-            at = drag(at, 120, 300, line(120, 300, 120, 0, 10));
+            at = drag(at, 120, 250, line(120, 250, 120, 0, 10));
+        } else if (how == "fling") {
+            at = drag(at, 120, 200, line(120, 200, 120, 140, 3));
+        } else if (how == "strip") {
+            auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
+            acts.push_back({at, [&app, &broken, pt](int t) {
+                                const JumpGrid& g = app.jump();
+                                fx half = (jump_lay().pitch - jump_lay().gap) / 2, clip = g.clip();
+                                int cell = -1;
+                                for (int i = 0; i < kSectionCount && cell < 0; i++) {
+                                    fx x, y;
+                                    g.cell_center(i, x, y);
+                                    if (g.has(i) && y - half < clip && y + half > clip) {
+                                        cell = i;
+                                        *pt = {x, (y - half + clip) / 2};
+                                    }
+                                }
+                                if (cell < 0) {
+                                    fprintf(stderr, "funeos: shot jump: no letter in a row cut at the clip line\n");
+                                    broken = true;
+                                    return;
+                                }
+                                app.event(std_event({Ev::TouchDown, t, pt->first, pt->second}), t);
+                            }});
+            acts.push_back(
+                {at + 50, [&app, pt](int t) { app.event(std_event({Ev::TouchUp, t, pt->first, pt->second}), t); }});
+            at += 50;
+            acts.push_back({at + num(1, 0) - 50, [&app, &broken](int) {
+                                if (app.overlay() == Over::Jump) {
+                                    fprintf(stderr, "funeos: shot jump: the tap on the cut row picked nothing\n");
+                                    broken = true;
+                                }
+                            }});
         } else if (how == "exit") {
             for (int k = 0; k < 3; k++)
                 key(at + 200 * k, Ev::KnobCcw);
+            at += 400;
+        } else if (how == "search") {
+            acts.push_back({at, [&app, &broken](int t) {
+                                for (int i = 0; i <= kSectionCount && app.jump().focus() != JumpGrid::kSearch; i++)
+                                    app.event({Ev::KnobCw, t}, t);
+                                if (app.jump().focus() != JumpGrid::kSearch) {
+                                    fprintf(stderr, "funeos: shot jump: the knob focus did not reach search\n");
+                                    broken = true;
+                                }
+                            }});
             at += 400;
         }
         end = at + num(1, 0);
@@ -9543,11 +9619,14 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 }
                 q.tile_center(t, x, y);
             };
-        } else if (item == "jump") {
+        } else if (item == "jump" || item == "jumpsearch") {
             enter_hub(kSongPivot);
             acts.push_back({2600, [&app](int t) { app.open_jump(t); }});
             at = 3600;
-            where = [&app](fx& x, fx& y) { app.jump().cell_center(app.jump().focus(), x, y); };
+            bool row = item == "jumpsearch";
+            where = [&app, row](fx& x, fx& y) {
+                app.jump().cell_center(row ? JumpGrid::kSearch : app.jump().focus(), x, y);
+            };
         } else {
             fprintf(stderr, "funeos: rowpress item %s unknown\n", item.c_str());
             return 2;
@@ -9558,7 +9637,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         int up = phase == "tap" ? 50 : phase == "up" || phase == "cancel" ? 150 : phase == "capture" ? 120 : -1;
         auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
         bool kept = item == "quickplay" || item == "quickplayr" || item == "qpplaying" || item == "qpplayingbox" ||
-                    item == "jump";
+                    item == "jump" || item == "jumpsearch";
         bool by_key = item == "hubletterfocus";
         auto touch = [&app, pt, kept, by_key](Ev k, int t) {
             if (by_key) {
@@ -10835,15 +10914,15 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT[:FROM[:N|@ROW]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|edge|edger|np|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
-                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
+                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE]]]]]], t12:MS[:close|edge], "
-                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N[:ring1]]], fav:MS[:tap|off|card], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six][:rows|:last|:delsheet|:delfile][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N], t9:MS[:N], "
+                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast], np[:MS[:N[:ring1]]], fav:MS[:tap|off|card], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six][:rows|:last|:delsheet|:delfile][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob][:padright], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet[:late], qpnp:MS[:glyph|:glyphctl], t8qp:MS, "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
-                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], webui:MS[:row|erase|rise], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT], wifi:MS[:STATE], webui:MS[:row|erase|rise], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a trackartist field ARTISTS TRACK ARTIST, a trackfirst field a paused track before the shot, an onland field a leave copy unbuilt at a ringpress, rowpress or svcbrowse albumtap touch down, vol's plusat:D a + tap at D (plus taps at 900), MS after it; "

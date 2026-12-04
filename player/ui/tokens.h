@@ -653,7 +653,6 @@ inline constexpr Token kTokens[] = {
     {"jumpGap", "4.24", "u", 277873},
     {"jumpLeft", "10.01", "u", 656015},
     {"jumpPitch", "56.03", "u", 3671982},
-    {"jumpExitCells", "2", "count", 131072},
     {"jumpCells", "38", "count", 2490368},
     {"jumpTop", "19.54", "u", 1280573},
     {"jumpExitCx", "23.3", "u", 1526989},
@@ -661,6 +660,7 @@ inline constexpr Token kTokens[] = {
     {"jumpLetterInsetX", "2.78", "u", 182190},
     {"jumpLetterInsetBaseline", "4.01", "u", 262799},
     {"jumpSearchGlyph", "17", "u", 1114112},
+    {"jumpSearchH", "27.43", "u", 1797652},
     {"searchBoxH", "29.8", "u", 1952973},
     {"searchBoxGap", "15.6", "u", 1022362},
     {"searchBoxInset", "5.7", "u", 373555},
@@ -2615,14 +2615,14 @@ inline constexpr int32_t jumpCols = (int32_t)kTokens[623].num;
 inline constexpr int32_t jumpGap = (int32_t)kTokens[624].num;
 inline constexpr int32_t jumpLeft = (int32_t)kTokens[625].num;
 inline constexpr int32_t jumpPitch = (int32_t)kTokens[626].num;
-inline constexpr int32_t jumpExitCells = (int32_t)kTokens[627].num;
-inline constexpr int32_t jumpCells = (int32_t)kTokens[628].num;
-inline constexpr int32_t jumpTop = (int32_t)kTokens[629].num;
-inline constexpr int32_t jumpExitCx = (int32_t)kTokens[630].num;
-inline constexpr int32_t jumpExitTop = (int32_t)kTokens[631].num;
-inline constexpr int32_t jumpLetterInsetX = (int32_t)kTokens[632].num;
-inline constexpr int32_t jumpLetterInsetBaseline = (int32_t)kTokens[633].num;
-inline constexpr int32_t jumpSearchGlyph = (int32_t)kTokens[634].num;
+inline constexpr int32_t jumpCells = (int32_t)kTokens[627].num;
+inline constexpr int32_t jumpTop = (int32_t)kTokens[628].num;
+inline constexpr int32_t jumpExitCx = (int32_t)kTokens[629].num;
+inline constexpr int32_t jumpExitTop = (int32_t)kTokens[630].num;
+inline constexpr int32_t jumpLetterInsetX = (int32_t)kTokens[631].num;
+inline constexpr int32_t jumpLetterInsetBaseline = (int32_t)kTokens[632].num;
+inline constexpr int32_t jumpSearchGlyph = (int32_t)kTokens[633].num;
+inline constexpr int32_t jumpSearchH = (int32_t)kTokens[634].num;
 inline constexpr int32_t searchBoxH = (int32_t)kTokens[635].num;
 inline constexpr int32_t searchBoxGap = (int32_t)kTokens[636].num;
 inline constexpr int32_t searchBoxInset = (int32_t)kTokens[637].num;

@@ -852,8 +852,9 @@ public:
                               kOverPanel = kOverPage + 5, kOverNav = kOverPage + 6, kOverToast = kOverPage + 7,
                               kOverDeco = kOverPage + 8, kOverThumb = kOverPage + 8 + JumpGrid::kDecos,
                               kOverGridBand = kOverThumb + 1, kOverPanelBand = kOverGridBand + 3,
-                              kOverToastQuad = kOverPanelBand + 3, kOverToastGlow = kOverPanelBand + 4;
-    static_assert(op_ids(OpFamily::Overlay).has(kOverToastGlow), "the overlay toast ops fit the overlay op block");
+                              kOverToastQuad = kOverPanelBand + 3, kOverToastGlow = kOverPanelBand + 4,
+                              kOverSearch = kOverToastGlow + 1;
+    static_assert(op_ids(OpFamily::Overlay).has(kOverSearch), "the overlay ops fit the overlay op block");
     static_assert(op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::Np)) &&
                       op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::Move)) &&
                       op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::MoveBands)) &&
@@ -4060,7 +4061,9 @@ private:
     std::unique_ptr<LayerBuf> jdeco_[JumpGrid::kDecos];
     Rect jdeco_at_[JumpGrid::kDecos];
     int jdeco_n_ = 0;
-    bool jfocus_ = false, sthumb_on_ = false;
+    std::unique_ptr<LayerBuf> jsearch_;
+    Rect jsearch_at_;
+    bool jfocus_ = false, sthumb_on_ = false, jsearch_lit_ = false;
     std::unique_ptr<LayerBuf> sthumb_;
     Rect sthumb_at_;
     uint32_t jgrid_gen_ = 0, over_bands_ = 0;

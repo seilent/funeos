@@ -3906,6 +3906,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
     if (f.size() > 2 && std::find(f.begin() + 2, f.end(), "play") != f.end())
         app.shot_play_stays(true);
     std::vector<ShotAct> acts;
+    std::function<void(int)> frame_hook;
     if (board::kHasWifi && std::find(f.begin(), f.end(), "wifion") != f.end()) {
         app.set_wifi(&shot_wifi_send);
         acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
@@ -7683,20 +7684,28 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
     } else if (kind == "fling") {
         std::string on = f.size() > 1 ? f[1] : "";
         int speed = num(3, 2000), from = num(4, speed), gap = num(5, f.size() > 3 ? kStep : 10);
-        int lag = num(6, 0), moves = num(7, 0), phase = num(8, 0);
-        if (speed <= 0 || from <= 0 || gap <= 0 || lag < 0 || moves < 0 || moves == 1 || phase < 0) {
-            fprintf(stderr, "funeos: fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE]]]]]] takes a SPEED and a "
-                            "FROM above 0 u/s, a GAP above 0 ms, a LAG and a PHASE of 0 ms or more, MOVES 0 or at "
-                            "least 2\n");
+        int lag = num(6, 0), moves = num(7, 0), phase = num(8, 0), start = num(9, 0);
+        bool down = speed < 0;
+        if (!speed || !from || (from < 0) != down || gap <= 0 || lag < 0 || moves < 0 || moves == 1 || phase < 0 ||
+            start < 0) {
+            fprintf(stderr, "funeos: fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]] takes a SPEED "
+                            "and a FROM of one sign, not 0 (below 0 drags down), a GAP above 0 ms, a LAG, a PHASE and "
+                            "a START of 0 or more, MOVES 0 or at least 2\n");
             return 2;
         }
+        int sp = std::abs(speed), fr = std::abs(from);
         int t0 = 2800, y0 = 300;
-        std::function<pos64()> off;
+        std::function<const Scroll&()> sc;
+        bool hub = on != "quickplay" && on != "home" && on != "settings" && on != "lyrics";
+        if (start && !hub) {
+            fprintf(stderr, "funeos: fling:%s: START runs on a hub pivot\n", on.c_str());
+            return 2;
+        }
         if (on == "quickplay") {
             seed("full");
             std_tap(1000, peek_x, peek_y);
             t0 = 1650;
-            off = [&app] { return app.quickplay().offset(); };
+            sc = [&app]() -> const Scroll& { return app.quickplay().scroll(); };
         } else if (on == "home") {
             Prefs pr = shot_prefs.get();
             pr.streaming = true;
@@ -7704,12 +7713,12 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             app.set_prefs(&shot_prefs);
             acts.push_back({500, [&app](int t) { app.stream_model(shot_stream("", "tidal", "TIDAL"), t); }});
             t0 = 1600;
-            off = [&app] { return app.home_offset(); };
+            sc = [&app]() -> const Scroll& { return app.home_scroll(); };
         } else if (on == "settings") {
             int at = knob(1000, 5) + 120;
             key(at, Ev::KnobSelect);
             t0 = at + 1800 + 600;
-            off = [&app] { return app.settings_page().offset(); };
+            sc = [&app]() -> const Scroll& { return app.settings_page().scroll(); };
         } else if (on == "lyrics") {
 #ifdef FD_ALSA
             fprintf(stderr, "funeos: fling:lyrics runs on a host build\n");
@@ -7720,28 +7729,43 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             acts.push_back({at + 100, [&app](int) { app.shot_lyrics(shot_lyric("plain"), true); }});
             t0 = at + 700;
             y0 = fx_floor((np_lay().lyric_top + np_lay().lyric_bottom) / 2);
-            off = [&app] { return app.shot_now_playing().plain_scroll().pos(); };
+            sc = [&app]() -> const Scroll& { return app.shot_now_playing().plain_scroll(); };
 #endif
         } else {
             int pivot = f.size() > 1 ? pivot_of(f[1]) : kSongPivot;
             enter_hub(pivot < 0 ? kSongPivot : pivot);
+            sc = [&app]() -> const Scroll& { return app.hub().pane().scroll(); };
+            if (start)
+                acts.push_back({2400, [&app, &missed, on, start](int) {
+                                    Scroll& s = app.hub().pane().scroll();
+                                    if (pos_int(start) <= s.limit()) {
+                                        s.set(pos_int(start));
+                                        return;
+                                    }
+                                    fprintf(stderr, "funeos: fling:%s: START %d u is past the list's limit %d u\n",
+                                            on.c_str(), start, (int)(s.limit() >> kFxBits));
+                                    missed = true;
+                                }});
         }
+        if (down)
+            y0 = 130;
         t0 += phase;
-        int64_t sum = (int64_t)from + speed;
+        int64_t sum = (int64_t)fr + sp;
         int n = moves ? moves : f.size() > 3 ? std::max(2, (int)((320000 + sum * gap / 2) / (sum * gap))) : 8;
-        if ((double)gap * n * sum / 2000 > y0) {
-            fprintf(stderr, "funeos: fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE]]]]]] drags past the screen "
-                            "top from y %d\n", y0);
+        double drag = (double)gap * n * sum / 2000;
+        if (down ? y0 + drag > 300 : drag > y0) {
+            fprintf(stderr, "funeos: fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]] drags past %s "
+                            "from y %d\n", down ? "y 300" : "the screen top", y0);
             return 2;
         }
         fx x = fx_int(120), y = fx_int(y0);
         auto y_of = [&](int i) {
-            int64_t d = (int64_t)gap * ((int64_t)from * i * (n - 1) + (int64_t)(speed - from) * i * (i - 1) / 2);
-            return y - (fx)(d * kOne / (1000 * (int64_t)(n - 1)));
+            int64_t d = (int64_t)gap * ((int64_t)fr * i * (n - 1) + (int64_t)(sp - fr) * i * (i - 1) / 2);
+            fx dy = (fx)(d * kOne / (1000 * (int64_t)(n - 1)));
+            return down ? y + dy : y - dy;
         };
         auto at_down = std::make_shared<pos64>(0);
-        if (off)
-            acts.push_back({t0, [off, at_down](int) { *at_down = off(); }});
+        acts.push_back({t0, [sc, at_down](int) { *at_down = sc().pos(); }});
         acts.push_back({t0, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
         for (int i = 1; i <= n; i++) {
             fx yi = y_of(i);
@@ -7749,16 +7773,21 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         }
         fx yu = y_of(n);
         int up = t0 + n * gap + lag;
-        if (off)
-            acts.push_back({up, [off, at_down, &missed, on, y0](int) {
-                                if (off() != *at_down)
-                                    return;
-                                fprintf(stderr, "funeos: fling:%s: the drag from 120, %d moved no list\n", on.c_str(),
-                                        y0);
-                                missed = true;
-                            }});
-        acts.push_back({up, [&app, x, yu](int t) { app.event({Ev::TouchUp, t, x, yu}, t); }});
+        acts.push_back({up, [sc, at_down, &missed, on, y0](int) {
+                            if (sc().pos() != *at_down)
+                                return;
+                            fprintf(stderr, "funeos: fling:%s: the drag from 120, %d moved no list\n", on.c_str(), y0);
+                            missed = true;
+                        }});
+        acts.push_back({up, [&app, sc, x, yu](int t) {
+                            app.event({Ev::TouchUp, t, x, yu}, t);
+                            fprintf(stderr, "fling: read %lld\n", (long long)sc().velocity());
+                        }});
         end = up + num(2, 0);
+        frame_hook = [sc, t0, &end](int t) {
+            if (t >= t0 && t <= end)
+                fprintf(stderr, "fling: off %d %lld\n", t, (long long)sc().pos());
+        };
     } else if (kind == "gswipe") {
         std::string how = f.size() > 2 ? f[2] : "hub";
         int at = 2800;
@@ -10916,7 +10945,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "t5:MS[:PIVOT[:FROM[:N|@ROW]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|edge|edger|np|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
-                        "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE]]]]]], t12:MS[:close|edge], "
+                        "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast], np[:MS[:N[:ring1]]], fav:MS[:tap|off|card], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six][:rows|:last|:delsheet|:delfile][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob][:padright], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet[:late], qpnp:MS[:glyph|:glyphctl], t8qp:MS, "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "
@@ -11022,6 +11051,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             app.frame(t, p);
             p.flip();
             gone = kind == "mini" && app.take_mini_hide();
+            if (frame_hook)
+                frame_hook(t);
         }
         if (t >= warm)
             shot_run_settle(fonts);

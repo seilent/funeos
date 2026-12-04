@@ -4373,7 +4373,8 @@ private:
     const char* pass_term_ = nullptr;
     bool pass_capped_ = false;
     bool qp_l0_kept_ = false, qp_put_ = false;
-    int qp_part_ = -1;
+    int qp_part_ = -1, menu_part_ = -1;
+    std::vector<Rect> menu_rs_;
     bool pan_step_ = false, motion_step_ = false;
     int pan_step_n_ = 0;
 #endif

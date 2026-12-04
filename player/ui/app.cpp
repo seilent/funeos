@@ -958,6 +958,9 @@ bool App::menu_held(int64_t now, int watermark_a)
         else if (hg)
             hg->level(0);
     }
+#ifdef FD_GL
+    menu_rs_.assign(rs, rs + n);
+#endif
     if (n > 0) {
         prof::Scope pl(prof::Layer1);
         Owed o(fonts_, menu_owed_);
@@ -1727,8 +1730,21 @@ bool App::pan_layers(bool front, int64_t now)
         qp_.ensure_visible(now, 0);
     fonts_.begin_frame(-1);
     int wa = alpha256(front ? role::watermark.alpha : 0);
-    if (!menu_held(now, wa))
+#ifdef FD_GL
+    int menu_part = front && menu_run_.stage >= 2 && menu_run_.gen == layer1_gen_ &&
+                            menu_run_.sig == menu_sig(now, false)
+                        ? menu_band_
+                        : -1;
+#endif
+    bool held = menu_held(now, wa);
+    if (!held)
         render_menu_layer(now, wa, board::kMipPan ? -1 : now);
+#ifdef FD_GL
+    menu_part_ = held ? menu_part : -1;
+    if (menu_part_ >= 0)
+        for (Rect r : menu_rs_)
+            mip_update(layer_[1].surface(), mask_of(layer_[1]), r, menu1_);
+#endif
     const char* miss = qp_miss(front, true);
     if (!miss && qp_art_moved(now))
         miss = "art";
@@ -2455,7 +2471,20 @@ void App::pan_levels()
             lm_ = {mip_view(ms, mm, kScreen, menu_key(mm), &menu0_), mip_view(menu1_)};
         } else if (pan_front_) {
             menu_level_ok_ = false;
-            level_start(menu1_, kScreen, true, menu_key(mm), menu_band_);
+            int part = -1;
+#ifdef FD_GL
+            part = menu_part_;
+            if (part >= 0)
+                log_info("funeos: pan menu level kept rows %d of %d\n", part - menu1_.r.y0,
+                         menu1_.r.y1 - menu1_.r.y0);
+#endif
+            if (part < 0) {
+                level_start(menu1_, kScreen, true, menu_key(mm), menu_band_);
+            } else if (part >= menu1_.r.y1) {
+                menu_level_ok_ = !pan_stale_ && !pan_focus_;
+                if (menu_level_ok_)
+                    menu_moved_ = 0;
+            }
             if constexpr (kPanFront) {
                 mip_blocks(ms, mm, kScreen, menu_key(mm), kScreen, menu0_);
                 lm_ = {mip_view(ms, mm, kScreen, menu_key(mm), &menu0_), mip_view(menu1_)};

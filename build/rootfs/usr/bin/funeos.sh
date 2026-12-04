@@ -2098,10 +2098,12 @@ gadget_mt() {
     read -r l 2> /dev/null < "$lun"
     if [ -n "$l" ] && [ "$e" = 1 ]; then
         say "gadget kept, usb storage exported"
+        [ $fn != mass_storage ] || adbd_mt $fn
         return 0
     fi
     if ! echo 0 2> /dev/null > "$g/enable"; then
         say "gadget not restored, enable not written"
+        [ $fn != mass_storage ] || adbd_mt $fn
         return 1
     fi
     echo 18d1 2> /dev/null > "$g/idVendor" || w="$w idVendor"
@@ -2114,14 +2116,24 @@ gadget_mt() {
     echo fune 2> /dev/null > "$g/iManufacturer" || w="$w iManufacturer"
     echo "$dname" 2> /dev/null > "$g/iProduct" || w="$w iProduct"
     echo "$x" 2> /dev/null > "$g/iSerial" || w="$w iSerial"
-    sleep 1
-    echo 1 2> /dev/null > "$g/enable" || w="$w enable"
-    if [ -n "$w" ]; then
-        say "gadget not restored, not written:$w"
+    [ $fn != mass_storage ] || adbd_mt $fn
+    if [ -n "$w" ] && [ $fn = mass_storage ]; then
+        echo 0 2> /dev/null > "$g/enable"
+        say "gadget not restored, not written:$w, left disabled"
         return 1
     fi
-    say "gadget restored"
-    adbd_mt $fn
+    sleep 1
+    if ! echo 1 2> /dev/null > "$g/enable"; then
+        say "gadget not restored, enable not written"
+        return 1
+    fi
+    if [ -n "$w" ]; then
+        say "gadget not restored, not written:$w"
+    else
+        say "gadget restored"
+    fi
+    [ $fn = mass_storage ] || adbd_mt $fn
+    [ -z "$w" ]
 }
 
 gadget() {
@@ -2299,7 +2311,7 @@ data_on() {
 }
 
 data_mt() {
-    local s= w=
+    local s= w= h=$hung
     data_on && return 0
     read -r s w 2> /dev/null < "$r/tmp/funeos-data"
     [ "$s" = format ] || return 0
@@ -2307,7 +2319,13 @@ data_mt() {
     echo $blv 2> /dev/null > "$bl"
     "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "Preparing storage." \
         "Do not turn the player off." < /dev/null >> "$log" 2>&1
-    "$r/usr/libexec/funeos-data" format < /dev/null >> "$log" 2>&1
+    bounded_for 900 "$r/usr/libexec/funeos-data" format
+    hung=$h
+    if [ -n "$bleft" ]; then
+        wait "$bleft"
+        bleft=
+        say "funeos-data format ended"
+    fi
     data_on && return 0
     read -r s w 2> /dev/null < "$r/tmp/funeos-data"
     tell "internal storage ${w:-not read}, the format page"

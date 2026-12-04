@@ -4,10 +4,11 @@ r=${FUNEOS_ROOT:-}
 dev=$r/emmc@contents
 sony=$r/emmc@usrdata
 out=$r/tmp/funeos-data
-bta=$r/tmp/funeos-data.btaddr
-stage=$r/tmp/funeos-data.new
-old=$r/tmp/funeos-data.usrdata
-lock=$r/tmp/funeos-data.lock
+w=$r/tmp/funeos-data.d
+bta=$w/btaddr
+stage=$w/new
+old=$w/usrdata
+lock=$w/lock
 pend=52427100-0ea0-4df9-a1a4-525a8bc5faa4
 fin=887c4643-c898-4de1-ab5a-ab0eae216c78
 pendx=524271000ea04df9a1a4525a8bc5faa4
@@ -25,7 +26,11 @@ say() {
 
 result() {
     say "$*"
-    echo "$*" 2> /dev/null > "$out.tmp" && mv -f "$out.tmp" "$out"
+    if [ -L "$out" ] || [ -d "$out" ]; then
+        say "$out is a link or a dir, the result is not written"
+        return 1
+    fi
+    echo "$*" 2> /dev/null > "$w/result" && mv -f "$w/result" "$out"
 }
 
 hex() {
@@ -77,8 +82,56 @@ take() {
         mv "$lock" "$s" 2> /dev/null && rm -rf "$s" && say "stale lock of ${p:-none} taken over"
     done
     echo $$ > "$lock/pid"
-    trap 'rm -rf "$lock"' EXIT
     return 0
+}
+
+unmount_own() {
+    local d
+    for d in "$stage" "$old"; do
+        while mounted "$d"; do
+            umount "$d" || { say "$d stays mounted"; return 1; }
+        done
+        [ ! -d "$d" ] || rmdir "$d" 2> /dev/null
+    done
+    return 0
+}
+
+target() {
+    local n u z p
+    n=$(readlink -f "$dev")
+    n=${n##*/}
+    u=$(readlink -f "$sony")
+    u=${u##*/}
+    if [ -z "$n" ] || [ "$n" = "$u" ]; then
+        say "contents resolves to ${n:-nothing}, usrdata to ${u:-nothing}"
+        return 1
+    fi
+    p=$(sed -n 's/^PARTNAME=//p' "$r/sys/class/block/$n/uevent" 2> /dev/null)
+    if [ -n "$p" ] && [ "$p" != contents ]; then
+        say "$n is the partition $p"
+        return 1
+    fi
+    read -r z 2> /dev/null < "$r/sys/class/block/$n/size"
+    awk -v n="$n" -v z="$z" 'function h(x,  i, v) {
+            x = tolower(x)
+            sub(/^0x/, "", x)
+            v = 0
+            for (i = 1; i <= length(x); i++)
+                v = v * 16 + index("0123456789abcdef", substr(x, i, 1)) - 1
+            return v
+        }
+        $1 == "contents" {
+            c++
+            p = $5
+            sub(/.*\//, "", p)
+            d = h($2)
+            k = z * 512
+            if (p == n && z != "" && k > 0 && k <= d && d - k <= 1048576)
+                ok = 1
+        }
+        END { exit !(ok && c == 1) }' "$r/proc/dumchar_info" 2> /dev/null && return 0
+    say "$n of ${z:-unread} sectors is not the contents partition of /proc/dumchar_info"
+    return 1
 }
 
 failed() {
@@ -96,7 +149,7 @@ mounted() {
 }
 
 btaddr() {
-    local n a
+    local f=$old/BT_Addr n= a
     rm -f "$bta"
     mkdir -p "$old" || { say "bt address record not read: $old not made"; return 0; }
     if ! mount -t ext4 -o ro,noload,nodev,nosuid,noexec "$sony" "$old"; then
@@ -104,16 +157,22 @@ btaddr() {
         rmdir "$old"
         return 0
     fi
-    n=$(wc -c 2> /dev/null < "$old/BT_Addr")
-    a=$(hex "$old/BT_Addr" 0 6)
-    if [ -z "$n" ] || [ "$n" -lt 36 ] || [ "$n" -gt 64 ]; then
-        say "bt address record not carried: BT_Addr ${n:-absent}, want 36 to 64 bytes"
-    elif [ "$a" = 000000000000 ] || [ "$a" = ffffffffffff ]; then
-        say "bt address record not carried: its address is all 0x${a%??????????}"
-    elif cp "$old/BT_Addr" "$bta"; then
-        say "bt address record read, $n bytes"
+    if [ -L "$f" ] || { [ -e "$f" ] && [ ! -f "$f" ]; }; then
+        say "bt address record not carried: BT_Addr is not a regular file"
     else
-        say "bt address record not copied"
+        [ ! -f "$f" ] || n=$(wc -c 2> /dev/null < "$f")
+        if [ -z "$n" ] || [ "$n" -lt 36 ] || [ "$n" -gt 64 ]; then
+            say "bt address record not carried: BT_Addr ${n:-absent}, want 36 to 64 bytes"
+        else
+            a=$(hex "$f" 0 6)
+            if [ "$a" = 000000000000 ] || [ "$a" = ffffffffffff ]; then
+                say "bt address record not carried: its address is all 0x${a%??????????}"
+            elif cp "$f" "$bta"; then
+                say "bt address record read, $n bytes"
+            else
+                say "bt address record not copied"
+            fi
+        fi
     fi
     umount "$old" || say "usrdata not unmounted from $old"
     rmdir "$old"
@@ -137,10 +196,13 @@ carry() {
 format() {
     local rc
     if ! take; then
-        say "a format is already running"
-        result "choice format running"
+        say "a format is already running, this one refused"
         return 1
     fi
+    trap 'unmount_own; rm -rf "$lock"' EXIT
+    trap 'exit 1' TERM INT HUP
+    unmount_own || { failed "a mount of an earlier format is left"; return 1; }
+    target || { failed "contents is not the contents partition"; return 1; }
     btaddr
     say "format, contents reads $1"
     mke2fs -q -F -t ext4 -T default -U $pend -E nodiscard,lazy_itable_init=0 "$dev" < /dev/null > /dev/null 2>&1
@@ -199,6 +261,12 @@ check() {
     return 1
 }
 
+if ! mkdir -m 700 "$w" 2> /dev/null; then
+    if [ -L "$w" ] || [ ! -d "$w" ] || [ -z "$(find "$w" -maxdepth 0 -user 0 ! -perm /077 2> /dev/null)" ]; then
+        say "$w is not a private dir of root"
+        exit 0
+    fi
+fi
 if [ ! -b "$dev" ]; then
     say "no block device at $dev"
     result "choice no internal storage"

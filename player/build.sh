@@ -1030,6 +1030,7 @@ compile() {
         [[ $s == gfx/stb.cpp ]] && extra=(-w)
         [[ $s == gfx/bidi.cpp ]] && extra=(-I"$fb_dir/lib")
         [[ $s == gfx/shape.cpp ]] && extra=(-I"$hb_dir/src")
+        [[ $s == gfx/font.cpp ]] && extra=(-ffunction-sections -fdata-sections)
         [[ $s == bt/* ]] && extra=(-Os)
         [[ $s == bt/core.cpp || $s == bt/conctl.cpp ]] && ((con)) && extra+=(-DFD_CON)
         [[ $s == con/proto.cpp ]] && extra=("${sflags[@]}" -I"$out/sig")

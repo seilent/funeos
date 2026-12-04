@@ -515,6 +515,12 @@ def plstatement(b, what):
     return f
 
 
+def plshow(a):
+    f = plstatement(read(a.statement), a.statement)
+    print(f["key"], f["board"], f["version"], f["seq"], f["pin"], f["pinver"], f["size"], f["sha"].hex(),
+          f["notes_size"], f["notes_sha"].hex())
+
+
 def plembed(a):
     distinct(a.elf, a.statement, a.notes, a.out)
     size, sha = sha256_file(a.elf)
@@ -823,11 +829,109 @@ def plvectors(a):
         if got != want:
             fail(f"feed {name} reads {got}, want {want}")
         out.append(f"feed {got} {name} {feed.hex()} {(kid[seed] + sig).hex()}")
+    img = bytes(4096)
+    isig = signed(b"FNFWSIG1" + kid["funeos-fw-test-1"] + label(b"v1") + label(b"v0.5.0") +
+                  struct.pack("<IQ", fwseq("v0.5.0"), len(img)) + hashlib.sha256(img).digest(), tag=TAG)
+
+    def hexsha(b):
+        return hashlib.sha256(b).hexdigest()
+
+    day = "2026-12-01T00:00:00Z"
+    good = {"format": "player-1", "built": "2026-12-02T00:00:00Z",
+            "release": [{"version": "v0.5.0", "seq": fwseq("v0.5.0"), "kind": "image", "published": day,
+                         "promoted": day, "notes": ["Player updates without a full flash"],
+                         "boards": {"v1": {"size": len(img), "sha256": hexsha(img), "sigSize": len(isig),
+                                           "sigSha256": hexsha(isig)}}}],
+            "early": [{"version": "v0.5.1", "seq": seq, "kind": "player", "published": day, "notes": ["Player fixes"],
+                       "boards": {"v1": {"image": pinver, "pin": pin.hex(), "size": len(fnpl), "sha256": hexsha(fnpl),
+                                         "sigSize": len(plain), "sigSha256": hexsha(plain)}}}]}
+
+    def dump(o):
+        return (json.dumps(o, indent=2) + "\n").encode()
+
+    def edit(fn):
+        o = json.loads(dump(good))
+        fn(o, o["release"][0], o["early"][0], o["release"][0]["boards"]["v1"], o["early"][0]["boards"]["v1"])
+        return dump(o)
+
+    def twice(old, new):
+        b = dump(good)
+        if b.count(old.encode()) != 1:
+            fail(f"the vector list holds {old} other than once")
+        return b.replace(old.encode(), f"{old}, {new}".encode())
+
+    def kept(o, i, p, ib, pb):
+        line = {k: v for k, v in i.items() if k != "promoted"}
+        p.update(version="v0.6.1", seq=fwseq("v0.6.1"))
+        pb.update(image="v0.6.0")
+        o["early"].append(dict(line, version="v0.6.0", seq=fwseq("v0.6.0")))
+
+    form, rule, kinds, notes_rule = "is not format player-1", "is not a UTC stamp", "want image for", "notes are not"
+    lcases = [
+        ("ok", "entries", "", dump(good)),
+        ("ok", "kept-image", "", edit(kept)),
+        ("bad", "early-two", "early entries", edit(lambda o, i, p, ib, pb: o.update(
+            early=[dict(i, version="v0.6.0", seq=fwseq("v0.6.0")),
+                   dict(i, version="v0.5.1.1", seq=fwseq("v0.5.1.1"))]))),
+        ("bad", "format-1", form, edit(lambda o, i, p, ib, pb: o.update(format=1))),
+        ("bad", "format-name", form, edit(lambda o, i, p, ib, pb: o.update(format="player-2"))),
+        ("bad", "built-form", rule, edit(lambda o, i, p, ib, pb: o.update(built="2026-12-02 00:00:00"))),
+        ("bad", "built-date", rule, edit(lambda o, i, p, ib, pb: o.update(built="2026-02-30T00:00:00Z"))),
+        ("bad", "version", "outside fwseq.sh's rule", edit(lambda o, i, p, ib, pb: p.update(version="v0.5.01"))),
+        ("bad", "seq", f"want {seq}", edit(lambda o, i, p, ib, pb: p.update(seq=5001))),
+        ("bad", "seq-string", f"want {seq}", edit(lambda o, i, p, ib, pb: p.update(seq=str(seq)))),
+        ("bad", "twice", "twice", edit(lambda o, i, p, ib, pb: o["release"].append(i))),
+        ("bad", "channels", "twice", edit(lambda o, i, p, ib, pb: o.update(early=[i]))),
+        ("bad", "size-string", "not an integer", edit(lambda o, i, p, ib, pb: pb.update(size=str(len(fnpl))))),
+        ("bad", "sigsize-float", "not an integer", edit(lambda o, i, p, ib, pb: ib.update(sigSize=float(len(isig))))),
+        ("bad", "size-missing", "not an integer", edit(lambda o, i, p, ib, pb: pb.pop("size"))),
+        ("bad", "hash-upper", "not 64 hex", edit(lambda o, i, p, ib, pb: pb.update(sha256=hexsha(fnpl).upper()))),
+        ("bad", "sigsha-missing", "not 64 hex", edit(lambda o, i, p, ib, pb: ib.pop("sigSha256"))),
+        ("bad", "kind-image", kinds, edit(lambda o, i, p, ib, pb: p.update(kind="image"))),
+        ("bad", "kind-player", kinds, edit(lambda o, i, p, ib, pb: i.update(kind="player"))),
+        ("bad", "kind-other", kinds, edit(lambda o, i, p, ib, pb: p.update(kind="package"))),
+        ("bad", "kind-missing", kinds, edit(lambda o, i, p, ib, pb: i.pop("kind"))),
+        ("bad", "notes-41", notes_rule, edit(lambda o, i, p, ib, pb: p.update(notes=["a" * 41]))),
+        ("bad", "notes-space", notes_rule, edit(lambda o, i, p, ib, pb: p.update(notes=["Player fixes "]))),
+        ("bad", "notes-byte", notes_rule, edit(lambda o, i, p, ib, pb: p.update(notes=["Player fix" + chr(0xE9)]))),
+        ("bad", "notes-newline", notes_rule, edit(lambda o, i, p, ib, pb: p.update(notes=["Player\nfixes"]))),
+        ("bad", "notes-four", notes_rule, edit(lambda o, i, p, ib, pb: p.update(notes=["Player fixes"] * 4))),
+        ("bad", "notes-zero", notes_rule, edit(lambda o, i, p, ib, pb: p.update(notes=[]))),
+        ("bad", "notes-missing", notes_rule, edit(lambda o, i, p, ib, pb: i.pop("notes"))),
+        ("bad", "pin-upper", "pin is not", edit(lambda o, i, p, ib, pb: pb.update(pin=pin.hex().upper()))),
+        ("bad", "pin-missing", "pin is not", edit(lambda o, i, p, ib, pb: pb.pop("pin"))),
+        ("bad", "image-above", "is not a version below", edit(lambda o, i, p, ib, pb: pb.update(image="v0.5.2"))),
+        ("bad", "image-line", "is not a version below", edit(lambda o, i, p, ib, pb: pb.update(image="v0.4.5"))),
+        ("bad", "image-missing", "is not a version below", edit(lambda o, i, p, ib, pb: pb.pop("image"))),
+        ("bad", "board-empty", "printable bytes", edit(lambda o, i, p, ib, pb: p.update(boards={"": pb}))),
+        ("bad", "board17", "printable bytes", edit(lambda o, i, p, ib, pb: p.update(boards={"v" * 17: pb}))),
+        ("bad", "board-space", "printable bytes", edit(lambda o, i, p, ib, pb: p.update(boards={"v 1": pb}))),
+        ("bad", "dup-deep", "one of each key",
+         twice(f'"pin": "{pin.hex()}"', f'"pin": "{hashlib.md5(b"v0.5.1").hexdigest()}"')),
+        ("bad", "dup-top", "one of each key",
+         twice('"built": "2026-12-02T00:00:00Z"', '"built": "2026-12-03T00:00:00Z"')),
+        ("bad", "no-image", "no image entry of its line", edit(lambda o, i, p, ib, pb: o.update(release=[]))),
+    ]
+    feed_built(lcases[0][3], "the vector list with entries", "1970-01-01T00:00:00Z")
+    fwlist = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "release", "fwlist.py")
+    with tempfile.TemporaryDirectory() as d:
+        for want, name, why, b in lcases:
+            sig = fixed_sign(keys[fk], FEED_TAG + b"\0" + b, lambda r, s: low(r) and low(s))
+            if feed_file(points[fk], b, sig) is None:
+                fail(f"feed {name}: the signature does not verify")
+            path = os.path.join(d, name)
+            with open(path, "wb") as f:
+                f.write(b)
+            r = subprocess.run(["python3", fwlist, "player-check", path], capture_output=True, text=True)
+            got = "ok" if r.returncode == 0 else "bad"
+            if got != want or why not in r.stderr:
+                fail(f"feed {name} reads {got} ({r.stderr.strip()}), want {want} by {why!r}")
+            out.append(f"feed {got} {name} {b.hex()} {(kid[fk] + sig).hex()}")
     if fnpl_verdict(fnpl, table) != "ok":
         fail("the fnpl does not read ok")
     write(a.out, ("\n".join(out) + "\n").encode())
     print(f"fwstate.py: {a.out} {len(cases)} statements, {len(ncases)} notes blocks, {len(files)} files, "
-          f"{len(fcases)} feeds")
+          f"{len(fcases)} feeds, {len(lcases)} lists with entries")
 
 
 def fnpl_verdict(data, table):
@@ -919,6 +1023,8 @@ def main():
     fb = sub.add_parser("feedbuilt")
     fb.add_argument("--list", required=True)
     fb.add_argument("--published", required=True)
+    pw = sub.add_parser("plshow")
+    pw.add_argument("statement")
     px = sub.add_parser("plstrip")
     px.add_argument("--file", required=True)
     px.add_argument("--elf", required=True)
@@ -949,6 +1055,8 @@ def main():
         imgchanges(a)
     elif a.cmd == "plstrip":
         plstrip(a)
+    elif a.cmd == "plshow":
+        plshow(a)
     elif a.cmd == "plvectors":
         plvectors(a)
     elif a.cmd == "feedsign":

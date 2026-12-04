@@ -41,16 +41,44 @@ namespace {
 char g_err[256];
 
 bool g_dbg = false;
+void (*g_log)(const char* line, size_t n) = nullptr;
+
+int vemit(const char* pre, const char* fmt, va_list ap)
+{
+    char s[kLineMax];
+    size_t p = std::min(strlen(pre), sizeof s - 2);
+    memcpy(s, pre, p);
+    int n = vsnprintf(s + p, sizeof s - p - 1, fmt, ap);
+    if (n < 0)
+        return n;
+    size_t len = std::min(p + (size_t)n, sizeof s - 2);
+    if (len > p && s[len - 1] == '\n')
+        len--;
+    s[len] = '\n';
+    if (g_log)
+        g_log(s, len + 1);
+    else
+        fwrite(s, 1, len + 1, stderr);
+    return n;
+}
+
+int emit(const char* fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vemit("", fmt, ap);
+    va_end(ap);
+    return n;
+}
+
 void dbg(const char* fmt, ...)
 {
     if (!g_dbg)
         return;
     va_list ap;
     va_start(ap, fmt);
-    vfprintf(stderr, fmt, ap);
+    vemit("", fmt, ap);
     va_end(ap);
-    fputc('\n', stderr);
-    fflush(stderr);
 }
 
 void set_err(const char* fmt, ...)
@@ -500,6 +528,8 @@ void* sym(const char* name)
 
 const char* last_error() { return g_err; }
 
+void log_to(void (*put)(const char* line, size_t n)) { g_log = put; }
+
 namespace {
 
 __thread uint64_t g_tls_pad[16] __attribute__((section(".tdata")));
@@ -522,7 +552,7 @@ void trace_add(const char* fmt, ...)
     if (n < 0)
         return;
     size_t len = std::min((size_t)n, sizeof line - 1);
-    fprintf(stderr, "%s\n", line);
+    emit("%s", line);
     pthread_mutex_lock(&g_trace_mu);
     if (g_trace_len + len + 2 + kTraceLostRoom <= sizeof g_trace) {
         memcpy(g_trace + g_trace_len, line, len);
@@ -549,23 +579,19 @@ int sh_raise(int sig)
 {
     trace_add("raise %d", sig);
     if constexpr (fd::board::kGlLoss == fd::board::GlLoss::End) {
-        fprintf(stderr, "bgal: vendor raise %d\n", sig);
-        fflush(stderr);
+        emit("bgal: vendor raise %d", sig);
         return raise(sig);
     }
     uint32_t bit = 1u << (sig & 31);
-    if (sig > 0 && sig < 64 && !(g_raised[sig >> 5].fetch_or(bit) & bit)) {
-        fprintf(stderr, "bgal: vendor raise %d\n", sig);
-        fflush(stderr);
-    }
+    if (sig > 0 && sig < 64 && !(g_raised[sig >> 5].fetch_or(bit) & bit))
+        emit("bgal: vendor raise %d", sig);
     return 0;
 }
 
 void sh_exit(int code)
 {
     trace_add("exit %d", code);
-    fprintf(stderr, "bgal: vendor exit %d\n", code);
-    fflush(stderr);
+    emit("bgal: vendor exit %d", code);
     _exit(code);
 }
 
@@ -627,13 +653,43 @@ int sh_android_log_print(int prio, const char* tag, const char* fmt, ...)
 {
     if (!g_dbg)
         return 0;
+    char pre[128];
+    snprintf(pre, sizeof pre, "alog %d %s: ", prio, tag ? tag : "");
     va_list ap;
     va_start(ap, fmt);
-    fprintf(stderr, "alog %d %s: ", prio, tag ? tag : "");
-    vfprintf(stderr, fmt, ap);
+    vemit(pre, fmt, ap);
     va_end(ap);
-    fputc('\n', stderr);
     return 0;
+}
+bool logged(FILE* f) { return g_log && (f == stdout || f == stderr); }
+int sh_fprintf(FILE* f, const char* fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = logged(f) ? vemit("", fmt, ap) : vfprintf(f, fmt, ap);
+    va_end(ap);
+    return n;
+}
+int sh_fputs(const char* s, FILE* f)
+{
+    if (!logged(f))
+        return fputs(s, f);
+    return emit("%s", s) < 0 ? EOF : 1;
+}
+size_t sh_fwrite(const void* p, size_t size, size_t n, FILE* f)
+{
+    if (!logged(f))
+        return fwrite(p, size, n, f);
+    if (size && n > SIZE_MAX / size) {
+        errno = EOVERFLOW;
+        return 0;
+    }
+    size_t b = std::min(size * n, kLineMax);
+    if (!b)
+        return 0;
+    if (emit("%.*s", (int)b, (const char*)p) < 0)
+        return 0;
+    return n;
 }
 int sh_sigaction(int, const void*, void*) { return 0; }
 int sh_register_atfork(void (*)(), void (*)(), void (*)(), void*) { return 0; }
@@ -881,7 +937,7 @@ const Entry kShim[] = {
     {"stdin", (void*)&stdin},
     {"stdout", (void*)&stdout},
     {"stderr", (void*)&stderr},
-    {"fprintf", (void*)fprintf},
+    {"fprintf", (void*)sh_fprintf},
     {"fileno", (void*)fileno},
     {"flock", (void*)flock},
     {"fegetround", (void*)fegetround},
@@ -921,8 +977,8 @@ const Entry kShim[] = {
     {"fopen", (void*)sh_fopen},
     {"fclose", (void*)fclose},
     {"fread", (void*)fread},
-    {"fwrite", (void*)fwrite},
-    {"fputs", (void*)fputs},
+    {"fwrite", (void*)sh_fwrite},
+    {"fputs", (void*)sh_fputs},
     {"fflush", (void*)fflush},
     {"fseek", (void*)fseek},
     {"ftell", (void*)ftell},

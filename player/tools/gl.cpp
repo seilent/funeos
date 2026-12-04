@@ -14,10 +14,12 @@
 #include <fcntl.h>
 #include <map>
 #include <poll.h>
+#include <pthread.h>
 #include <set>
 #include <string>
 #include <sys/eventfd.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -302,15 +304,85 @@ const char* kFsList = FRAG("uniform sampler2D s0;\n"
 const float kQuad[] = {0, 0, 1, 0, 0, 1, 1, 1};
 const float kIdent[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
+constexpr size_t kOwnRoom = 28672;
+constexpr size_t kSayRoom = 4096;
+constexpr size_t kLogFullLen = sizeof "funeos-gl: log full, 4294967295 lines dropped\n" - 1;
+constexpr size_t kBulkFullLen = sizeof "funeos-gl: bgal and vendor lines stop, 4294967295 dropped\n" - 1;
+static_assert(sizeof "funeos-gl: drawtime us over 1000 frames:" + (sizeof " half 99999999" - 1) +
+                      fd::kGlMaxDraws * (sizeof " d95:255/4294967295 99999999" - 1) <
+                  bgal::kLineMax,
+              "a drawtime line fits a log line");
+
+struct LogTier {
+    bool full = false;
+    off_t at = -1;
+    uint32_t dropped = 0;
+};
+
+pthread_mutex_t g_log_mu = PTHREAD_MUTEX_INITIALIZER;
+uint64_t g_log_cap = 0;
+size_t g_bulk_keep = kOwnRoom;
+LogTier g_own, g_bulk;
+
+void log_line(LogTier& t, const char* s, size_t n, size_t keep)
+{
+    pthread_mutex_lock(&g_log_mu);
+    off_t at = g_log_cap ? lseek(2, 0, SEEK_CUR) : -1;
+    if (!t.full &&
+        (at < 0 || (uint64_t)at + n + kLogFullLen + kBulkFullLen + fd::crash::kHelperCopy + keep <= g_log_cap)) {
+        fd::crash::write_all(2, s, n);
+    } else {
+        t.full = true;
+        t.dropped++;
+        char m[kBulkFullLen + 1];
+        bool bulk = &t == &g_bulk;
+        size_t len = bulk ? kBulkFullLen : kLogFullLen;
+        if (bulk)
+            snprintf(m, sizeof m, "funeos-gl: bgal and vendor lines stop, %10u dropped\n", t.dropped);
+        else
+            snprintf(m, sizeof m, "funeos-gl: log full, %10u lines dropped\n", t.dropped);
+        if (t.at >= 0) {
+            ssize_t w = pwrite(2, m, len, t.at);
+            (void)w;
+        } else if (at >= 0 && (uint64_t)at + len <= g_log_cap) {
+            t.at = at;
+            fd::crash::write_all(2, m, len);
+        }
+    }
+    pthread_mutex_unlock(&g_log_mu);
+}
+
+void log_put(const char* s, size_t n) { log_line(g_own, s, n, 0); }
+
+void log_bulk(const char* s, size_t n) { log_line(g_bulk, s, n, g_bulk_keep); }
+
+void vsay(void (*put)(const char* s, size_t n), const char* fmt, va_list ap)
+{
+    char s[bgal::kLineMax];
+    const size_t p = sizeof "funeos-gl: " - 1;
+    memcpy(s, "funeos-gl: ", p);
+    int n = vsnprintf(s + p, sizeof s - p - 1, fmt, ap);
+    if (n < 0)
+        return;
+    size_t len = std::min(p + (size_t)n, sizeof s - 2);
+    s[len] = '\n';
+    put(s, len + 1);
+}
+
 void say(const char* fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
-    fputs("funeos-gl: ", stderr);
-    vfprintf(stderr, fmt, ap);
-    fputc('\n', stderr);
+    vsay(log_put, fmt, ap);
     va_end(ap);
-    fflush(stderr);
+}
+
+void say_bulk(const char* fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsay(log_bulk, fmt, ap);
+    va_end(ap);
 }
 
 bool send_msg(const void* m, size_t n, int fd = -1)
@@ -659,7 +731,7 @@ void own_copy(Gpu& g, Buf& b)
         g.gl.BindFramebuffer(GL_FRAMEBUFFER, b.own_fbo);
         g.gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, b.own, 0);
         if (g.gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-            say("own texture probe: fbo incomplete for a %ux%u layer", b.w, b.h);
+            say_bulk("own texture probe: fbo incomplete for a %ux%u layer", b.w, b.h);
     }
     g.gl.BindFramebuffer(GL_FRAMEBUFFER, b.own_fbo);
     g.gl.Viewport(0, 0, (GLsizei)b.w, (GLsizei)b.h);
@@ -953,7 +1025,7 @@ void draw_times_say(Gpu& g, const fd::GlFrameCmd& c)
                      g.draw_us[i] / g.timed);
         line += b;
     }
-    say("drawtime us over %d frames:%s", g.timed, line.c_str());
+    say_bulk("drawtime us over %d frames:%s", g.timed, line.c_str());
     g.draw_us.assign(g.draw_us.size(), 0.0);
     g.timed = 0;
 }
@@ -1763,6 +1835,13 @@ int main()
     sigfillset(&all);
     fd::crash::fault_mask(&all);
     sigprocmask(SIG_SETMASK, &all, nullptr);
+    signal(SIGXFSZ, SIG_IGN);
+    rlimit fl{};
+    if (getrlimit(RLIMIT_FSIZE, &fl) == 0 && fl.rlim_cur != RLIM_INFINITY)
+        g_log_cap = fl.rlim_cur;
+    g_bulk_keep = getenv("FUNEOS_GL_FRAMETIME") ? kOwnRoom : kSayRoom;
+    if constexpr (kBgal)
+        bgal::log_to(log_bulk);
     fd::crash::install("funeos-gl", 2, getenv("FUNEOS_GL_VERSION"));
     prctl(PR_SET_PDEATHSIG, SIGKILL);
     const char* pp = getenv("FUNEOS_GL_PPID");

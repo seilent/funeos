@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace bgal {
@@ -33,6 +34,10 @@ void* sym(const char* name);
 void thread_init();
 
 const char* last_error();
+
+constexpr size_t kLineMax = 4096;
+
+void log_to(void (*put)(const char* line, size_t n));
 
 const char* trace();
 

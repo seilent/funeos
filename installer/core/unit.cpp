@@ -593,7 +593,9 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
 std::string no_driver_text(const UsbDevice& d)
 {
     UnitKind k = unit_kind(d);
-    return k == UnitKind::Funeos ? kDriverFuneos : k == UnitKind::DX160Loader ? kDriverLoader : gate_text(Gate::Driver);
+    return k == UnitKind::Fastboot      ? kDriverLoader
+           : k == UnitKind::DX160Loader ? kNoLoaderDriver
+                                        : gate_text(Gate::Driver);
 }
 
 std::string udev_command()

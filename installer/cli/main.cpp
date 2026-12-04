@@ -38,7 +38,8 @@ constexpr uint64_t kStatusMs = 30000;
 
 std::atomic<int> g_stop{0};
 #ifdef _WIN32
-bool g_gui = false;
+bool g_gui = false, g_here = false;
+std::string g_token;
 #endif
 
 void show(const std::string& text)
@@ -96,7 +97,9 @@ public:
         text_ = text;
 #ifdef _WIN32
         if (g == Gate::Driver && dev_.vid)
-            text_ = kDriverCli;
+            text_ = dev_.compatible == kFastbootCompat ? (g_here ? kDriverCliLoaderHere : kDriverCliLoader)
+                    : g_here                           ? kDriverCliHere
+                                                       : kDriverCli;
 #endif
         printf("\n%s%s%s\n", name_.c_str(), name_.empty() ? "" : ": ", text_.c_str());
         fflush(stdout);
@@ -190,8 +193,10 @@ private:
         fflush(stdout);
         if (read_line() != "yes")
             return;
+        printf("%s\n", kDriverRuns);
+        fflush(stdout);
         std::string log, why;
-        bool ok = drivers_elevate(nullptr, dev_, log, why);
+        bool ok = drivers_elevate(nullptr, dev_, g_here, log, why);
         for (const std::string& l : lines_of(log))
             log_.line("driver: " + l);
         if (!ok)
@@ -334,6 +339,9 @@ int flow(const std::string& data, const Args& args)
     Clock& clock = system_clock();
     Log log(clock);
     log.open(log_path(data, clock.unix_s(), ""));
+#ifdef _WIN32
+    log.line(g_token);
+#endif
     log.line(tool_banner(FUNEOS_INSTALL_VERSION));
     bool install = args.words[0] == "install";
     RunEnv env;
@@ -420,9 +428,29 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return fail("fbcheck is for developer builds only");
     if (running_as_root())
         return fail("Do not run this as root. To let it open the player as your own user, run once: " + udev_command());
-    if (running_elevated())
-        return fail("Do not run this as administrator. Start it again as your own user, without Run as administrator; "
-                    "the driver step asks for an administrator itself.");
+    if (running_elevated()) {
+        show("Do not run this as administrator. Start it again as your own user, without Run as administrator; the "
+             "driver step asks for an administrator itself.");
+        return 1;
+    }
+#ifdef _WIN32
+    std::string type = token_type();
+    if (type == "unread") {
+        show("Windows did not tell the installer which rights it runs with. Start it again as your own user, without "
+             "Run as administrator.");
+        return 1;
+    }
+    bool shell = false;
+    if (other_user(shell)) {
+        show("This installer runs under another account than the one signed in to Windows, so its files would go to "
+             "that account. Close it and start it again as the account signed in to Windows. The driver step asks for "
+             "an administrator's password itself.");
+        return 1;
+    }
+    g_here = admin_token();
+    g_token = "token: type " + type + ", admins " + (g_here ? "enabled" : "no") + ", driver " +
+              (g_here ? "child" : "runas") + ", desktop user " + (shell ? "same" : "none");
+#endif
     if (arm64_windows())
         return fail("This computer has an ARM processor. Use an x64 PC or Linux.");
     std::string data = data_dir();
@@ -434,7 +462,8 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return fail(why);
 #ifdef _WIN32
     if (wizard)
-        return wizard_main({data, args.release_dir, args.feed, args.backup, args.gpt, FUNEOS_INSTALL_VERSION});
+        return wizard_main(
+            {data, args.release_dir, args.feed, args.backup, args.gpt, FUNEOS_INSTALL_VERSION, g_token, g_here});
 #endif
     if (args.words[0] == "status")
         return status(data, args);

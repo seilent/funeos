@@ -61,11 +61,10 @@ const char* const kKeepAwake = "Keep this computer awake and its lid open while 
 const char* const kPcBattery = "This computer runs on battery under {0} %; connect its charger.";
 const char* const kDriverCli = "Windows needs a driver for the player's debug connection. Type yes below, then select "
                                "Yes in the Windows prompt. A standard account needs an administrator's password here.";
-const char* const kDriverFuneos =
-    "Windows has no driver for the funeOS now on the player. Update funeOS from its card, then connect it again.";
 const char* const kDriverLoader =
     "Windows needs a driver for the player's loader mode connection. Select Install driver, then Yes in the Windows "
     "prompt. A standard account needs an administrator's password here.";
+const char* const kNoLoaderDriver = "Windows has no driver for this player's loader mode connection yet.";
 const char* const kUnlocking = "Unlocking, about 2 minutes. Keep the cable in. If the player asks to confirm, confirm it.";
 const char* const kBusyNoSerial =
     "The player is busy erasing its storage (its loader lists no serial). Leave it connected.";

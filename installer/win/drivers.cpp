@@ -35,6 +35,8 @@ const char* compat_for(uint16_t vid, uint16_t pid)
 {
     if (vid == kSonyVid)
         return stock_pid(pid) ? kAdbCompat : nullptr;
+    if (vid == kGoogleVid)
+        return pid == kFuneosPid ? kAdbCompat : nullptr;
     return vid == kUbootVid && pid == kUbootPid ? kFastbootCompat : nullptr;
 }
 
@@ -179,19 +181,22 @@ std::string driver_text(const DriverPkg& p)
 
 std::string driver_other(const std::string& log)
 {
-    const std::string key = "other driver ";
-    std::string name;
+    const std::string key = "other driver ", dkey = "other device ";
+    std::string name, desc;
     for (size_t at = 0; at < log.size();) {
         size_t end = log.find('\n', at);
         size_t stop = end == std::string::npos ? log.size() : end;
         if (log.compare(at, key.size(), key) == 0)
             name = log.substr(at + key.size(), stop - at - key.size());
+        else if (log.compare(at, dkey.size(), dkey) == 0)
+            desc = log.substr(at + dkey.size(), stop - at - dkey.size());
         at = stop + 1;
     }
     if (name.empty())
         return "";
-    return "Windows uses another driver (" + name + ") for the player's connection. In Device Manager, uninstall the "
-           "player's device with its driver, then connect the player again.";
+    return "Windows uses another driver (" + name + ") for the player's connection. In Device Manager, uninstall " +
+           (desc.empty() ? std::string("the player's device") : "\"" + desc + "\"") +
+           " with its driver, then connect the player again.";
 }
 
 #ifdef _WIN32
@@ -276,6 +281,23 @@ DWORD WINAPI pipe_read(void* arg)
     return 0;
 }
 
+std::wstring quoted(const std::wstring& a)
+{
+    std::wstring out = L"\"";
+    size_t slashes = 0;
+    for (wchar_t c : a) {
+        if (c == L'\\') {
+            slashes++;
+            continue;
+        }
+        out.append(c == L'"' ? slashes * 2 + 1 : slashes, L'\\');
+        slashes = 0;
+        out += c;
+    }
+    out.append(slashes * 2, L'\\');
+    return out + L"\"";
+}
+
 void pipe_stop(HANDLE th)
 {
     while (WaitForSingleObject(th, 100) == WAIT_TIMEOUT)
@@ -322,7 +344,7 @@ int install_all(std::string& log, const std::vector<DriverDev>& wanted)
     for (const DriverDev& d : wanted)
         log += "wanted " + driver_id(d) + "\n";
     std::vector<DriverPkg> plan = driver_plan(devs, wanted, DriverPolicy());
-    std::string other;
+    std::string other, other_desc;
     if (plan.empty() && !wanted.empty()) {
         wdi_device_info* all = nullptr;
         wdi_options_create_list la = {};
@@ -340,8 +362,10 @@ int install_all(std::string& log, const std::vector<DriverDev>& wanted)
                 d.composite = p->is_composite != FALSE;
                 std::string drv = p->driver ? p->driver : "";
                 for (const DriverDev& x : wanted)
-                    if (same_id(d, x) && !drv.empty() && !same_text(drv, "WinUSB"))
+                    if (same_id(d, x) && !drv.empty() && !same_text(drv, "WinUSB")) {
                         other = drv;
+                        other_desc = p->desc ? p->desc : "";
+                    }
             }
             wdi_destroy_list(all);
         }
@@ -394,6 +418,8 @@ int install_all(std::string& log, const std::vector<DriverDev>& wanted)
     g_log = nullptr;
     if (plan.empty() && !other.empty()) {
         log += "other driver " + other + "\n";
+        if (!other_desc.empty())
+            log += "other device " + other_desc + "\n";
         return 5;
     }
     if (plan.empty()) {
@@ -445,8 +471,10 @@ bool drivers_pipe_write(const std::string& pipe, const std::string& text)
     return ok;
 }
 
-bool drivers_elevate(void* owner, const DriverDev& dev, std::string& log, std::string& why)
+bool drivers_elevate(void* owner, const DriverDev& dev, bool here, std::string& log, std::string& why, bool* again)
 {
+    if (again)
+        *again = true;
     std::vector<wchar_t> exe(32768);
     DWORD n = GetModuleFileNameW(nullptr, exe.data(), (DWORD)exe.size());
     if (!n || n >= exe.size()) {
@@ -480,35 +508,51 @@ bool drivers_elevate(void* owner, const DriverDev& dev, std::string& log, std::s
         why = kDriverFailed;
         return false;
     }
-    std::wstring params = L"--drivers --out \"" + wide(pipe) + L"\"";
+    std::wstring params = quoted(wide(kDriversFlag)) + L" " + quoted(L"--out") + L" " + quoted(wide(pipe));
     if (dev.vid)
-        params += L" --dev " + wide(driver_id(dev));
-    HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    SHELLEXECUTEINFOW sei = {};
-    sei.cbSize = sizeof sei;
-    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
-    sei.hwnd = (HWND)owner;
-    sei.lpVerb = L"runas";
-    sei.lpFile = exe.data();
-    sei.lpParameters = params.c_str();
-    sei.nShow = SW_HIDE;
-    BOOL ran = ShellExecuteExW(&sei);
-    DWORD err = ran ? 0 : GetLastError();
-    if (SUCCEEDED(co))
-        CoUninitialize();
-    if (!ran || !sei.hProcess) {
+        params += L" " + quoted(L"--dev") + L" " + quoted(wide(driver_id(dev)));
+    HANDLE proc = nullptr;
+    DWORD err = 0;
+    if (here) {
+        std::wstring cmd = quoted(exe.data()) + L" " + params;
+        STARTUPINFOW si = {};
+        si.cb = sizeof si;
+        PROCESS_INFORMATION pi = {};
+        if (CreateProcessW(exe.data(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            proc = pi.hProcess;
+        } else {
+            err = GetLastError();
+        }
+    } else {
+        HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        SHELLEXECUTEINFOW sei = {};
+        sei.cbSize = sizeof sei;
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
+        sei.hwnd = (HWND)owner;
+        sei.lpVerb = L"runas";
+        sei.lpFile = exe.data();
+        sei.lpParameters = params.c_str();
+        sei.nShow = SW_HIDE;
+        BOOL ran = ShellExecuteExW(&sei);
+        err = ran ? 0 : GetLastError();
+        if (SUCCEEDED(co))
+            CoUninitialize();
+        proc = ran ? sei.hProcess : nullptr;
+    }
+    if (!proc) {
         pipe_stop(th);
         CloseHandle(pr.pipe);
-        log += "elevation: error " + std::to_string(err) + "\n";
-        why = kDriverDecline;
+        log += std::string(here ? "child: CreateProcessW error " : "elevation: error ") + std::to_string(err) + "\n";
+        why = here ? kDriverFailed : kDriverDecline;
         return false;
     }
     DWORD code = 1;
-    bool ended = WaitForSingleObject(sei.hProcess, kDriverWaitMs) == WAIT_OBJECT_0;
+    bool ended = WaitForSingleObject(proc, kDriverWaitMs) == WAIT_OBJECT_0;
     if (ended)
-        GetExitCodeProcess(sei.hProcess, &code);
-    DWORD child = GetProcessId(sei.hProcess);
-    CloseHandle(sei.hProcess);
+        GetExitCodeProcess(proc, &code);
+    DWORD child = GetProcessId(proc);
+    CloseHandle(proc);
     pipe_stop(th);
     CloseHandle(pr.pipe);
     bool reported = !pr.text.empty() && pr.client == child;
@@ -521,6 +565,8 @@ bool drivers_elevate(void* owner, const DriverDev& dev, std::string& log, std::s
     if (!ended) {
         log += "drivers: no exit in " + std::to_string(kDriverWaitMs / 60000) + " minutes\n";
         why = kDriverFailed;
+        if (again)
+            *again = false;
         return false;
     }
     log += "drivers exit " + std::to_string(code) + "\n";
@@ -528,6 +574,8 @@ bool drivers_elevate(void* owner, const DriverDev& dev, std::string& log, std::s
         return true;
     std::string other = code == 5 && reported ? driver_other(pr.text) : "";
     why = code == 2 ? kDriverDecline : !other.empty() ? other : kDriverFailed;
+    if (again)
+        *again = code != 4;
     return false;
 }
 

@@ -37,6 +37,7 @@ const char* const kIntro = "Installs funeOS on a Sony NW-A105, or puts Android b
 const char* const kStopsAfter = "Stops after this step.";
 const char* const kNoWorker = "The installer could not start.";
 const char* const kDriverWait = "Waiting for the driver install to end.";
+const char* const kDriverAgain = "Select Install driver to try again.";
 const char* const kFolderLine = "Backup folder: ";
 const char* const kSavedLine = "The log is on the Desktop: ";
 
@@ -130,7 +131,7 @@ public:
         Event* e = new Event;
         e->gate = gt == Gate::Driver && !driver_ok_ ? Gate::Wait : gt;
         e->page = gate_page(gt, journal(), want_);
-        e->text = text;
+        e->text = gt == Gate::Driver && driver_ok_ && g->args.here ? (loader_ ? kDriverLoaderHere : kDriverHere) : text;
         post(e);
     }
 
@@ -182,6 +183,7 @@ public:
     {
         DriverDev dev;
         driver_ok_ = driver_dev(d, dev);
+        loader_ = driver_ok_ && dev.compatible == kFastbootCompat;
         EnterCriticalSection(&g->lock);
         g->driver_dev = driver_ok_ ? dev : DriverDev();
         LeaveCriticalSection(&g->lock);
@@ -221,7 +223,7 @@ private:
     Log& log_;
     const Flow* flow_ = nullptr;
     Journal empty_;
-    bool driver_ok_ = true;
+    bool driver_ok_ = true, loader_ = false;
 };
 
 DWORD WINAPI work(void*)
@@ -229,6 +231,7 @@ DWORD WINAPI work(void*)
     Clock& clock = system_clock();
     Log log(clock);
     log.open(log_path(g->args.data, clock.unix_s(), ""));
+    log.line(g->args.token);
     log.line(tool_banner(g->args.version));
     bool install = g->mode == "install";
     WizardUi ui(want_of(g->mode), log);
@@ -309,14 +312,15 @@ DWORD WINAPI driver_work(void*)
     EnterCriticalSection(&g->lock);
     DriverDev dev = g->driver_dev;
     LeaveCriticalSection(&g->lock);
-    drivers_elevate(g->sheet, dev, log, why);
+    bool again = true;
+    drivers_elevate(g->sheet, dev, g->args.here, log, why, &again);
     EnterCriticalSection(&g->lock);
     for (const std::string& l : lines_of(log))
         g->driver_log.push_back(l);
     LeaveCriticalSection(&g->lock);
     Event* e = new Event;
     e->kind = Ev::Driver;
-    e->text = why;
+    e->text = why == kDriverFailed && again ? why + " " + kDriverAgain : why;
     post(e);
     return 0;
 }
@@ -465,7 +469,10 @@ void apply(Page p)
     }
     HWND status = GetDlgItem(h, IDC_STATUS);
     if (status) {
-        std::string t = g->worker && g->cancel ? kStopsAfter : g->quit && g->driver_busy ? kDriverWait : s.status;
+        std::string t = g->worker && g->cancel                     ? kStopsAfter
+                        : g->quit && g->driver_busy                ? kDriverWait
+                        : g->driver_busy && s.gate == Gate::Driver ? kDriverRuns
+                                                                   : s.status;
         bool fit = pic && SendMessageW(pic, STM_GETIMAGE, IMAGE_BITMAP, 0);
         SetWindowTextW(status, (fit ? fit_paths(status, t) : wide(t)).c_str());
     }

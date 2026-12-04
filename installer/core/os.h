@@ -43,6 +43,9 @@ struct HttpGot {
 
 using HttpSink = std::function<bool(const uint8_t*, size_t)>;
 
+std::string token_type();
+bool admin_token();
+bool other_user(bool& shell);
 FILE* open_new(const std::string& path);
 std::string desktop_dir();
 bool http_get(const std::string& url, const std::string& agent, uint64_t stall_ms, const HttpSink& sink,

@@ -653,23 +653,73 @@ bool running_as_root()
 #endif
 }
 
+#ifdef _WIN32
+namespace {
+
+bool token_info(HANDLE process, TOKEN_INFORMATION_CLASS c, void* out, DWORD size)
+{
+    HANDLE t = nullptr;
+    DWORD n = 0;
+    bool ok = OpenProcessToken(process, TOKEN_QUERY, &t) && GetTokenInformation(t, c, out, size, &n);
+    if (t)
+        CloseHandle(t);
+    return ok;
+}
+
+}
+#endif
+
 bool running_elevated()
 {
 #ifdef _WIN32
-    HANDLE t = nullptr;
     TOKEN_ELEVATION_TYPE e = TokenElevationTypeDefault;
-    DWORD n = 0;
-    bool full = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &t) &&
-                GetTokenInformation(t, TokenElevationType, &e, sizeof e, &n) && e == TokenElevationTypeFull;
-    if (t)
-        CloseHandle(t);
-    return full;
+    return token_info(GetCurrentProcess(), TokenElevationType, &e, sizeof e) && e == TokenElevationTypeFull;
 #else
     return false;
 #endif
 }
 
 #ifdef _WIN32
+std::string token_type()
+{
+    TOKEN_ELEVATION_TYPE e = TokenElevationTypeDefault;
+    if (!token_info(GetCurrentProcess(), TokenElevationType, &e, sizeof e))
+        return "unread";
+    return e == TokenElevationTypeFull ? "full" : e == TokenElevationTypeLimited ? "limited" : "default";
+}
+
+bool admin_token()
+{
+    SID_IDENTIFIER_AUTHORITY nt = {SECURITY_NT_AUTHORITY};
+    PSID admins = nullptr;
+    if (!AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0,
+                                  &admins))
+        return false;
+    BOOL member = FALSE;
+    bool in = CheckTokenMembership(nullptr, admins, &member) && member;
+    FreeSid(admins);
+    return in;
+}
+
+bool other_user(bool& shell)
+{
+    HWND w = GetShellWindow();
+    shell = w != nullptr;
+    if (!w)
+        return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    HANDLE p = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+    alignas(TOKEN_USER) uint8_t own[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    alignas(TOKEN_USER) uint8_t desk[sizeof own];
+    bool same = p && token_info(p, TokenUser, desk, sizeof desk) &&
+                token_info(GetCurrentProcess(), TokenUser, own, sizeof own) &&
+                EqualSid(((TOKEN_USER*)own)->User.Sid, ((TOKEN_USER*)desk)->User.Sid);
+    if (p)
+        CloseHandle(p);
+    return !same;
+}
+
 namespace {
 
 std::string http_error(DWORD e)

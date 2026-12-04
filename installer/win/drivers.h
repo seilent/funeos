@@ -11,6 +11,16 @@ constexpr const char* kDriverGuid = "{99976949-2152-4273-AEE4-9B6B29ACF769}";
 constexpr const char* kDriversFlag = "--drivers";
 constexpr const char* kDriverDecline = "Installing the driver needs an administrator's password.";
 constexpr const char* kDriverFailed = "Windows did not install the driver.";
+constexpr const char* kDriverRuns = "Installing the driver.";
+constexpr const char* kDriverCliLoader =
+    "Windows needs a driver for the player's loader mode connection. Type yes below, then select Yes in the Windows "
+    "prompt. A standard account needs an administrator's password here.";
+constexpr const char* kDriverHere = "Windows needs a driver for the player's debug connection. Select Install driver.";
+constexpr const char* kDriverLoaderHere =
+    "Windows needs a driver for the player's loader mode connection. Select Install driver.";
+constexpr const char* kDriverCliHere = "Windows needs a driver for the player's debug connection. Type yes below.";
+constexpr const char* kDriverCliLoaderHere =
+    "Windows needs a driver for the player's loader mode connection. Type yes below.";
 constexpr const char* kAdbCompat = "USB\\Class_ff&SubClass_42&Prot_01";
 constexpr const char* kFastbootCompat = "USB\\Class_ff&SubClass_42&Prot_03";
 constexpr unsigned kDriverWaitMs = 600000;
@@ -44,7 +54,8 @@ std::string driver_other(const std::string& log);
 #ifdef _WIN32
 int drivers_main(const std::vector<std::string>& args, bool dll_dirs);
 bool drivers_pipe_write(const std::string& pipe, const std::string& text);
-bool drivers_elevate(void* owner, const DriverDev& dev, std::string& log, std::string& why);
+bool drivers_elevate(void* owner, const DriverDev& dev, bool here, std::string& log, std::string& why,
+                     bool* again = nullptr);
 #endif
 
 }

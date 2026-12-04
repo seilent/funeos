@@ -366,7 +366,13 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
     bool cut = false;
     switch (j.kind) {
     case PlJob::Ready:
-        d.ok = pl_statement(path, m, st, d.sha) && pl_check(path, m, cancel) == UptCheck::Ok;
+        if (!pl_statement(path, m, st, d.sha))
+            break;
+        if (m.seq <= sig::running_seq()) {
+            m.word = "running";
+            break;
+        }
+        d.ok = pl_check(path, m, cancel) == UptCheck::Ok;
         break;
     case PlJob::Image: {
         struct stat fs;

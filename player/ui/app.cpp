@@ -8995,6 +8995,8 @@ void App::pl_done(const PlDone& d, int64_t now)
         if (d.ok) {
             pl_prompt_ = m;
             pl_prompt_due_ = true;
+        } else if (m.word == "running") {
+            log_info("funeos: %s runs already, no prompt\n", m.name.c_str());
         } else {
             std::string t = m.version.empty() ? std::string("player update") : "fune " + m.version;
             toast_.show(now, t + " not installed", fw_pl_why(m.word, "for fune " + m.pin_version));

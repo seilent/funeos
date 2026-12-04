@@ -49,3 +49,4 @@
 #define IDC_RETRY 1040
 #define IDC_LOAD 1041
 #define IDC_TO_RESTORE 1042
+#define IDC_SAVE 1043

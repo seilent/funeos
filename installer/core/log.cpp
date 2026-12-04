@@ -34,7 +34,7 @@ void Log::line(const std::string& text)
 {
     std::string l = utc_text(clock_.unix_s()) + " " + text;
     for (char& c : l)
-        if (c == '\n' || c == '\r')
+        if ((unsigned char)c < 0x20 || c == 0x7f)
             c = ' ';
     tail_.push_back(l);
     if (tail_.size() > kLogTail)

@@ -20,6 +20,8 @@ constexpr uint64_t kFindIdleMs = 900000;
 constexpr size_t kNameMax = 240;
 const char* const kReserved[] = {"CON", "PRN", "AUX", "NUL"};
 
+}
+
 size_t utf8_at(const std::string& s, size_t i, uint32_t& cp)
 {
     unsigned char c = (unsigned char)s[i];
@@ -41,6 +43,8 @@ size_t utf8_at(const std::string& s, size_t i, uint32_t& cp)
         return 0;
     return n;
 }
+
+namespace {
 
 void put_utf8(std::string& out, uint32_t cp)
 {

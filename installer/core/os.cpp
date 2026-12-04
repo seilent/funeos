@@ -6,10 +6,13 @@
 #include <vector>
 
 #ifdef _WIN32
+#include <direct.h>
 #include <fcntl.h>
 #include <io.h>
 #include <windows.h>
 #include <ntsecapi.h>
+#include <knownfolders.h>
+#include <shlobj.h>
 #include <winhttp.h>
 #else
 #include <dirent.h>
@@ -487,6 +490,29 @@ std::string home_dir()
     return h ? h : "";
 #endif
 }
+
+std::string current_dir()
+{
+#ifdef _WIN32
+    wchar_t* d = _wgetcwd(nullptr, 0);
+    std::string out = narrow(d);
+#else
+    char* d = getcwd(nullptr, 0);
+    std::string out = d ? d : "";
+#endif
+    free(d);
+    return out;
+}
+
+#ifdef _WIN32
+std::string desktop_dir()
+{
+    PWSTR p = nullptr;
+    std::string out = SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Desktop, 0, nullptr, &p)) ? narrow(p) : "";
+    CoTaskMemFree(p);
+    return out;
+}
+#endif
 
 bool list_dir(const std::string& dir, std::vector<std::string>& out, std::string* why)
 {

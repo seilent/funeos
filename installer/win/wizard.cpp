@@ -38,7 +38,7 @@ const char* const kStopsAfter = "Stops after this step.";
 const char* const kNoWorker = "The installer could not start.";
 const char* const kDriverWait = "Waiting for the driver install to end.";
 const char* const kFolderLine = "Backup folder: ";
-const char* const kReportLine = "Report: ";
+const char* const kSavedLine = "The log is on the Desktop: ";
 
 const int kTemplates[kPages] = {IDD_WELCOME, IDD_RELEASE,   IDD_CONNECT, IDD_PREPARE,  IDD_CHECKS,  IDD_CHOICES,
                                 IDD_ERASE,   IDD_FILES,     IDD_UNLOCK,  IDD_RECOVERY, IDD_HANDOFF, IDD_DONE,
@@ -71,8 +71,8 @@ struct App {
     PageState state[kPages];
     Page shown = Page::Welcome, target = Page::Welcome;
     std::vector<Page> trail;
-    bool back = false, waiting = false, answer = false, driver_busy = false, quit = false;
-    std::string mode = "install", folder;
+    bool back = false, waiting = false, answer = false, driver_busy = false, quit = false, show_load = false;
+    std::string mode = "install", folder, stop_state;
     HANDLE worker = nullptr, driver = nullptr, answered = nullptr, report_ev = nullptr;
     Choices choice;
     volatile LONG cancel = 0, report = 0;
@@ -105,6 +105,18 @@ std::string want_of(const std::string& mode)
 ReportIn report_in(const Flow& f, const Log& log, const std::string& outcome)
 {
     return run_report(f, log, g->args.data, g->args.version, outcome);
+}
+
+ReportIn start_in(const Log& log, const std::string& outcome)
+{
+    ReportIn in;
+    in.version = g->args.version;
+    in.folder = !g->folder.empty() ? g->folder : g->args.folder;
+    in.data = g->args.data;
+    in.outcome = outcome;
+    in.log = log.tail();
+    in.at = system_clock().unix_s();
+    return in;
 }
 
 class WizardUi : public Ui {
@@ -196,11 +208,12 @@ private:
         LeaveCriticalSection(&g->lock);
         for (const std::string& l : lines)
             log_.line("driver: " + l);
-        if (!flow_ || !InterlockedExchange(&g->report, 0))
+        if (!InterlockedExchange(&g->report, 0))
             return;
         Event* e = new Event;
         e->kind = Ev::Report;
-        e->text = write_report(report_in(*flow_, log_, "report"), e->extra);
+        e->text = write_log(flow_ ? report_in(*flow_, log_, "running") : start_in(log_, "running"), desktop_dir(),
+                            e->extra);
         post(e);
     }
 
@@ -229,7 +242,7 @@ DWORD WINAPI work(void*)
     rel.version = g->args.version;
     rel.rerun = ui.rerun(true);
     rel.retry = ui.retry(true);
-    rel.cancelled = [] { return g->cancel != 0; };
+    rel.cancelled = [&ui] { return ui.cancelled(); };
     rel.say = [](const std::string& line) {
         Event* e = new Event;
         e->page = Page::Release;
@@ -242,6 +255,13 @@ DWORD WINAPI work(void*)
         log.line((stopped ? "cancelled: " : "error: ") + why);
         end->result = {stopped ? Outcome::Cancelled : Outcome::Failed, stopped ? "cancel" : "start", why,
                        "Nothing on the player was changed."};
+        g->last = start_in(log, std::string(outcome_name(end->result.outcome)) + " " + end->result.code);
+        g->last.reads = env.a105.lines;
+        for (const auto& r : env.a105.refused)
+            g->last.reads.push_back("refused " + r.first + ": " + r.second);
+        for (const auto& r : env.a105.failed)
+            g->last.reads.push_back("failed " + r.first + ": " + r.second);
+        g->have_last = true;
         g->last_log = log.path();
         post(end);
         return 0;
@@ -274,8 +294,6 @@ DWORD WINAPI work(void*)
     ReportIn in = report_in(f, log, std::string(outcome_name(r.outcome)) + " " + r.code);
     end->result = r;
     end->extra = f.folder();
-    if (r.outcome != Outcome::Done)
-        end->text = write_report(in, why);
     g->last_journal = f.journal();
     g->last = in;
     g->last.journal = &g->last_journal;
@@ -389,11 +407,11 @@ void place_rows(HWND h, HWND pic)
     }
     y = put_row(h, status, y + kUnrelated, text_rows(status), true);
     struct Row {
-        int ids[2], gap, height;
+        int ids[3], gap, height;
     } rows[] = {{{IDC_PROGRESS, 0}, kRelated, 8},
                 {{IDC_DRIVER, 0}, kUnrelated, 14},
                 {{IDC_AWAKE, 0}, kUnrelated, 8},
-                {{IDC_RETRY, IDC_LOAD}, kUnrelated, 14},
+                {{IDC_RETRY, IDC_SAVE, IDC_LOAD}, kUnrelated, 14},
                 {{IDC_TO_RESTORE, 0}, kUnrelated, 14}};
     for (const Row& row : rows) {
         bool placed = false;
@@ -427,6 +445,9 @@ void apply(Page p)
         ShowWindow(d, s.gate == Gate::Driver ? SW_SHOW : SW_HIDE);
         EnableWindow(d, !g->driver_busy);
     }
+    HWND load = GetDlgItem(h, IDC_LOAD);
+    if (load)
+        ShowWindow(load, g->show_load ? SW_SHOW : SW_HIDE);
     HWND pic = GetDlgItem(h, IDC_PICTURE);
     if (pic) {
         int id = page_picture(p, s.gate, GetDpiForWindow(h));
@@ -526,44 +547,25 @@ void reported(const std::string& path, const std::string& why)
 {
     if (!path.empty())
         reveal(path);
-    st(g->shown).status = path.empty() ? why : kReportLine + path;
+    std::string line = path.empty() ? why : kSavedLine + path.substr(path.find_last_of("\\/") + 1) + ".";
+    st(g->shown).status = g->shown == Page::Stop ? g->stop_state + "\n" + line : line;
     apply(g->shown);
 }
 
-void save_report()
+void save_log()
 {
     if (g->worker) {
         InterlockedExchange(&g->report, 1);
         SetEvent(g->report_ev);
         return;
     }
-    ReportIn in;
     Journal j;
-    std::string why;
-    std::vector<std::string> damaged;
-    if (g->have_last) {
-        in = g->last;
-    } else {
-        std::string serial = newest_unit(g->args.data, &damaged);
-        in.reads = damaged;
-        if (!serial.empty())
-            j.open(path_join(unit_dir(g->args.data, serial), kJournalFile), why);
-        in.version = g->args.version;
-        in.serial = serial;
-        in.folder = !g->folder.empty() ? g->folder : !g->args.folder.empty() ? g->args.folder : j.folder();
-        in.data = g->args.data;
-        in.journal = serial.empty() ? nullptr : &j;
-        in.log = unit_log(g->args.data, serial, kRunReportLines);
-    }
-    in.outcome = "report";
+    ReportIn in = g->have_last ? g->last : newest_log(g->args.data, g->args.version, kRunReportLines, j);
+    if (!g->have_last)
+        in.folder = !g->folder.empty() ? g->folder : !g->args.folder.empty() ? g->args.folder : in.folder;
     in.at = system_clock().unix_s();
-    why.clear();
-    std::string path = write_report(in, why);
+    std::string why, path = write_log(in, desktop_dir(), why);
     reported(path, why);
-    for (const std::string& d : damaged)
-        st(g->shown).status += " " + d;
-    if (!damaged.empty())
-        apply(g->shown);
 }
 
 bool pick_folder(HWND owner, std::string& out)
@@ -689,13 +691,14 @@ void handle(const Event& e)
             apply(Page::Done);
             navigate(Page::Done);
         } else {
+            g->show_load = r.outcome == Outcome::Cancelled || r.code == "journal" || r.code == "folder";
             st(Page::Stop).text = r.text;
-            st(Page::Stop).status = r.state + (e.text.empty() ? "" : "\n" + std::string(kReportLine) + e.text);
+            st(Page::Stop).status = g->stop_state = r.state;
             apply(Page::Stop);
             navigate(Page::Stop);
         }
         if (InterlockedExchange(&g->report, 0))
-            save_report();
+            save_log();
         break;
     }
     case Ev::Report:
@@ -797,6 +800,9 @@ void command(HWND h, Page p, int id)
             st(p).status = kFolderLine + dir;
             apply(p);
         }
+        break;
+    case IDC_SAVE:
+        save_log();
         break;
     case IDC_RETRY:
         if (!g->worker) {
@@ -903,7 +909,7 @@ INT_PTR CALLBACK page_proc(HWND h, UINT m, WPARAM w, LPARAM l)
     if (!g->sheet && n->code >= PSN_LAST && n->code <= PSN_FIRST)
         g->sheet = n->hwndFrom;
     if (n->idFrom == IDC_REPORT && (n->code == NM_CLICK || n->code == NM_RETURN)) {
-        save_report();
+        save_log();
         return TRUE;
     }
     LRESULT r = 0;

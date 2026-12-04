@@ -1,8 +1,13 @@
 #include "report.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string_view>
 
+#include "backup.h"
 #include "clock.h"
 #include "ops.h"
 #include "os.h"
@@ -19,18 +24,268 @@ namespace fd::inst {
 
 namespace {
 
-int64_t last_flow_time(const Journal& j)
+constexpr size_t kLogCap = 19 * 1024 * 1024 / 10;
+constexpr const char* kFffd = "\xef\xbf\xbd";
+constexpr const char* kCutLine = " older lines are left out.";
+const char* const kKinds[] = {"internal", "gpt", "parts", "releases", "logs"};
+const char* const kShared[] = {"/sdcard/", "/storage/emulated/", "/data/media/"};
+#ifdef _WIN32
+const char* const kOwnWords[] = {"administrator", "default", "owner", "player", "public"};
+#endif
+
+struct Scrub {
+    std::vector<std::string> serials, users;
+    std::vector<std::pair<std::string, std::string>> folders;
+    size_t below = 0;
+};
+
+void put(std::string& s, std::initializer_list<std::string_view> parts)
 {
-    int64_t t = 0;
-    for (const auto& l : j.lines())
-        if (l.first == "flow") {
-            std::string v = l.second;
-            size_t sp = v.rfind(' ');
-            std::string n = sp == std::string::npos ? "" : v.substr(sp + 1);
-            if (!n.empty() && n.find_first_not_of("0123456789") == std::string::npos)
-                t = journal_time(n);
+    for (std::string_view p : parts)
+        s.append(p.data(), p.size());
+}
+
+bool word_char(char c) { return isalnum((unsigned char)c) != 0; }
+
+bool is_sep(char c) { return c == '\\' || c == '/'; }
+
+bool bounded(const std::string& l, size_t at, size_t n)
+{
+    return (!at || !word_char(l[at - 1])) && (at + n >= l.size() || !word_char(l[at + n]));
+}
+
+size_t find_ci(const std::string& l, std::string_view low, size_t from)
+{
+    for (size_t at = from; at + low.size() <= l.size(); at++) {
+        size_t i = 0;
+        while (i < low.size() && tolower((unsigned char)l[at + i]) == low[i])
+            i++;
+        if (i == low.size())
+            return at;
+    }
+    return std::string::npos;
+}
+
+size_t path_end(const std::string& l, size_t at, size_t from)
+{
+    char q = at ? l[at - 1] : 0;
+    size_t end = q == '"' || q == '\'' ? l.find(q, from) : std::string::npos;
+    return end == std::string::npos ? l.size() : end;
+}
+
+std::string cleaned(const std::string& s)
+{
+    std::string out;
+    for (size_t i = 0; i < s.size();) {
+        uint32_t c = 0;
+        size_t n = utf8_at(s, i, c);
+        bool bad = !n || (c < 0x20 && c != '\t') || (c >= 0x7f && c <= 0x9f) || c == 0x61c ||
+                   (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || c == 0x2028 || c == 0x2029 ||
+                   (c >= 0x2066 && c <= 0x2069) || c == 0xfeff;
+        if (bad)
+            out += kFffd;
+        else
+            out.append(s, i, n);
+        i += n ? n : 1;
+    }
+    return out;
+}
+
+void put_folder(std::string& l, const std::pair<std::string, std::string>& f, bool below)
+{
+    for (size_t at = find_ci(l, f.first, 0); at != std::string::npos; at = find_ci(l, f.first, at + 1)) {
+        size_t after = at + f.first.size();
+        if (at && word_char(l[at - 1]))
+            continue;
+        if (below && after + 1 < l.size() && is_sep(l[after]) && l[after + 1] != ' ' && l[after + 1] != '"' &&
+            l[after + 1] != '\'') {
+            size_t end = path_end(l, at, after);
+            std::string_view kind;
+            for (std::string_view k : kKinds)
+                for (size_t d = find_ci(l, k, after); kind.empty() && d < end; d = find_ci(l, k, d + 1))
+                    if (is_sep(l[d - 1]) && (d + k.size() == end || is_sep(l[d + k.size()])))
+                        kind = k;
+            std::string mark = "<";
+            put(mark, {kind, kind.empty() ? "" : " ", "file>"});
+            l.replace(at, end - at, mark);
+        } else if (after >= l.size() || !(word_char(l[after]) || l[after] == '_' || l[after] == '-')) {
+            l.replace(at, f.first.size(), f.second);
         }
-    return t;
+    }
+}
+
+std::string scrubbed(const std::string& line, const Scrub& s)
+{
+    std::string l = cleaned(line);
+    for (size_t i = 0; i < s.folders.size(); i++)
+        if (s.folders[i].first.size() >= 2)
+            put_folder(l, s.folders[i], i < s.below);
+    for (const char* p : kShared)
+        for (size_t at = l.find(p); at != std::string::npos; at = l.find(p, at + 1)) {
+            size_t after = at + strlen(p);
+            if (after < l.size() && l[after] != ' ' && l[after] != '"' && l[after] != '\'')
+                l.replace(at, path_end(l, at, after) - at, "<file>");
+        }
+    for (size_t at = l.find("/storage/"); at != std::string::npos; at = l.find("/storage/", at + 1)) {
+        size_t b = at + 9, e = b;
+        while (e < l.size() && (word_char(l[e]) || l[e] == '-'))
+            e++;
+        if (e > b && l.compare(b, e - b, "emulated") != 0 && l.compare(b, e - b, "self") != 0)
+            l.replace(b, e - b, "<card>");
+    }
+    for (const std::string& k : s.serials)
+        for (size_t at = find_ci(l, k, 0); at != std::string::npos; at = find_ci(l, k, at + 1))
+            if (k.size() >= 8 || bounded(l, at, k.size()))
+                l.replace(at, k.size(), std::string("player-").append(k, k.size() - 4, 4));
+#ifdef _WIN32
+    for (size_t at = find_ci(l, "\\users\\", 0); at != std::string::npos; at = find_ci(l, "\\users\\", at + 7)) {
+        size_t b = at + 7, e = l.find('\\', b);
+        if (e != std::string::npos && e > b && e - b <= 64)
+            l.replace(b, e - b, "<user>");
+    }
+    for (const std::string& n : s.users) {
+        size_t chars = 0;
+        bool own = false;
+        for (char c : n)
+            chars += ((unsigned char)c & 0xc0) != 0x80;
+        for (const char* w : kOwnWords)
+            own = own || n == w;
+        for (size_t at = find_ci(l, n, 0); at != std::string::npos; at = find_ci(l, n, at + 1)) {
+            size_t after = at + n.size(), b = at;
+            if (!bounded(l, at, n.size()) || (at && (l[at - 1] == '%' || l[at - 1] == '<')))
+                continue;
+            while (b && (l[b - 1] == ' ' || l[b - 1] == ':' || l[b - 1] == '='))
+                b--;
+            bool form = b >= 4 && find_ci(l, "user", b - 4) == b - 4 && (b == 4 || !word_char(l[b - 5]));
+            bool path = (at && is_sep(l[at - 1])) || (after < l.size() && is_sep(l[after]));
+            if (path || form || (chars >= 6 && !own))
+                l.replace(at, n.size(), "<user>");
+        }
+    }
+#endif
+    for (size_t at = 0; at + 47 <= l.size(); at++) {
+        bool fp = (!at || (!isxdigit((unsigned char)l[at - 1]) && l[at - 1] != ':')) &&
+                  (at + 47 == l.size() || (!isxdigit((unsigned char)l[at + 47]) && l[at + 47] != ':'));
+        for (size_t i = 0; fp && i < 47; i++)
+            fp = i % 3 == 2 ? l[at + i] == ':' : isxdigit((unsigned char)l[at + i]) != 0;
+        if (fp)
+            l.erase(at, 39);
+    }
+    for (size_t at = 0; at + 36 <= l.size(); at++) {
+        bool guid = bounded(l, at, 36);
+        for (size_t i = 0; guid && i < 36; i++)
+            guid = i == 8 || i == 13 || i == 18 || i == 23 ? l[at + i] == '-' : isxdigit((unsigned char)l[at + i]) != 0;
+        if (guid)
+            l.replace(at, 36, l.rfind("disk ", 0) == 0 ? "<disk>" : "<guid>");
+    }
+    return l;
+}
+
+void harvest(const std::string& l, const char* mark, bool any, std::vector<std::string>& keys)
+{
+    size_t n = strlen(mark);
+    for (size_t at = l.find(mark); at != std::string::npos; at = l.find(mark, at + n)) {
+        size_t e = at + n;
+        while (e < l.size() && (word_char(l[e]) || l[e] == '.' || l[e] == '_' || l[e] == '-'))
+            e++;
+        while (e > at + n && l[e - 1] == '.')
+            e--;
+        std::string w = l.substr(at + n, e - at - n);
+        if (any || (w.find_first_of("0123456789") != std::string::npos && w.rfind("0x", 0) != 0))
+            keys.push_back(w);
+    }
+}
+
+void serial_words(const std::string& l, std::vector<std::string>& keys)
+{
+    harvest(l, "serial ", l.find(" open ") != std::string::npos, keys);
+    harvest(l, "serialno OKAY ", true, keys);
+    harvest(l, "drained OKAY", false, keys);
+#ifdef _WIN32
+    for (size_t at = find_ci(l, "usb\\vid_", 0); at != std::string::npos; at = find_ci(l, "usb\\vid_", at + 8)) {
+        size_t b = l.find('\\', at + 4), e = b;
+        if (b == std::string::npos || l.find_first_of(" '\"", at + 4) < b)
+            continue;
+        while (e + 1 < l.size() && word_char(l[e + 1]))
+            e++;
+        if (e > b && (e + 1 >= l.size() || l[e + 1] != '&'))
+            keys.push_back(l.substr(b + 1, e - b));
+    }
+#endif
+}
+
+Scrub scrub_of(const ReportIn& in, const std::string& head)
+{
+    Scrub s;
+    std::vector<std::string> keys;
+    if (!in.data.empty())
+        unit_serials(in.data, keys, nullptr);
+    keys.push_back(in.serial);
+    s.folders.push_back({in.folder, "%BACKUP%"});
+    if (in.journal)
+        for (const auto& l : in.journal->lines()) {
+            if (l.first == "unit")
+                keys.push_back(l.second);
+            if (l.first == "folder")
+                s.folders.push_back({l.second, "%BACKUP%"});
+        }
+    serial_words(head, keys);
+    for (const std::string& l : in.log)
+        serial_words(l, keys);
+    for (const std::string& key : keys) {
+        std::string k = lower(key);
+        bool had = k.size() < 5 || !unit_key_ok(k);
+        for (const std::string& h : s.serials)
+            had = had || h == k;
+        if (!had)
+            s.serials.push_back(k);
+    }
+    s.folders.push_back({in.data, "%DATA%"});
+    s.below = s.folders.size();
+#ifdef _WIN32
+    std::string home = home_dir();
+    s.folders.push_back({narrow(_wgetenv(L"LOCALAPPDATA")), "%LOCALAPPDATA%"});
+    s.folders.push_back({home, "%USERPROFILE%"});
+    wchar_t user[257] = {};
+    DWORD n = 257;
+    std::string name = GetUserNameW(user, &n) ? lower(narrow(user)) : "";
+    size_t cut = home.find_last_of("\\/");
+    std::string base = cut == std::string::npos ? "" : lower(home.substr(cut + 1));
+    if (!name.empty())
+        s.users.push_back(name);
+    if (!base.empty() && base != name)
+        s.users.push_back(base);
+#else
+    s.folders.push_back({home_dir(), "~"});
+#endif
+    for (auto& f : s.folders) {
+        f.first = lower(cleaned(f.first));
+        while (!f.first.empty() && is_sep(f.first.back()))
+            f.first.pop_back();
+    }
+    return s;
+}
+
+std::string json_text(const std::string& s)
+{
+    std::string out = "\"";
+    for (unsigned char c : s) {
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += (char)c;
+        } else if (c == '\n') {
+            out += "\\n";
+        } else if (c == '\t') {
+            out += "\\t";
+        } else if (c < 0x20) {
+            char b[8];
+            snprintf(b, sizeof b, "\\u%04x", c);
+            out += b;
+        } else {
+            out += (char)c;
+        }
+    }
+    return out + "\"";
 }
 
 }
@@ -58,60 +313,105 @@ std::string os_text()
             }
     struct utsname u;
     if (uname(&u) == 0)
-        name += std::string(", kernel ") + u.release + " " + u.machine;
+        put(name, {", kernel ", u.release, " ", u.machine});
     return name;
 #endif
 }
 
 std::string tool_banner(const std::string& version)
 {
-    return "funeos-install " + version + " " + trust_class() + " on " + os_text();
+    std::string b = "funeos-install ";
+    put(b, {version, " ", trust_class(), " on ", os_text()});
+    return b;
 }
 
-std::string report_text(const ReportIn& in)
+std::string log_text(const ReportIn& in)
 {
-    std::string t = "funeOS installer report\n";
-    t += "tool " + in.version + "\nsystem " + os_text() + "\ntime " + utc_text(in.at) + "\nplayer " + in.serial +
-         "\noutcome " + in.outcome + "\nbackup folder " + in.folder + "\n";
-    t += "\n[journal]\n";
+    std::string head = "time ", parts;
+    put(head, {utc_text(in.at), "\nplayer ", in.serial, "\noutcome ", in.outcome, "\nbackup folder ",
+               in.folder, "\n\n[journal]\n"});
     if (in.journal)
         for (const auto& l : in.journal->lines())
-            t += l.first + (l.second.empty() ? "" : " " + l.second) + "\n";
-    t += "\n[reads]\n";
+            put(head, {l.first, l.second.empty() ? "" : " ", l.second, "\n"});
+    head += "\n[reads]\n";
     for (const std::string& r : in.reads)
-        t += r + "\n";
-    for (const char* m : {"internal.txt", "parts.txt"}) {
-        std::string text, path = path_join(in.folder, m);
-        t += std::string("\n[") + m + "]\n";
-        if (!read_file(path, text)) {
-            t += "none\n";
-            continue;
-        }
-        std::vector<std::string> lines = lines_of(text);
-        t += std::to_string(lines.size()) + " lines\n";
+        put(head, {r, "\n"});
+    head += "\n[parts.txt]\n";
+    if (in.folder.empty() || !read_file(path_join(in.folder, "parts.txt"), parts)) {
+        head += "none\n";
+    } else {
+        std::vector<std::string> lines = lines_of(parts);
+        put(head, {std::to_string(lines.size()), " lines\n"});
         for (size_t i = 0; i < lines.size() && i < 200; i++)
-            t += lines[i] + "\n";
+            put(head, {lines[i], "\n"});
     }
-    t += "\n[log]\n";
+    head += "\n[log]\n";
+    Scrub s = scrub_of(in, head);
+    std::string out = cleaned(tool_banner(in.version)) + "\n", tail;
+    for (const std::string& l : lines_of(head))
+        put(out, {scrubbed(l, s), "\n"});
     for (const std::string& l : in.log)
-        t += l + "\n";
-    return t;
+        put(tail, {scrubbed(l, s), "\n"});
+    size_t total = json_text(out).size() + json_text(tail).size(), at = 0, cut = 0;
+    if (total > kLogCap) {
+        total += json_text(std::to_string(in.log.size()) + kCutLine).size();
+        for (; at < tail.size() && total > kLogCap; cut++) {
+            size_t end = tail.find('\n', at) + 1;
+            total -= json_text(tail.substr(at, end - at)).size() - 2;
+            at = end;
+        }
+        if (cut)
+            put(out, {std::to_string(cut), kCutLine, "\n"});
+    }
+    return out.append(tail, at, std::string::npos);
 }
 
-std::string write_report(const ReportIn& in, std::string& why)
+std::string write_log(const ReportIn& in, const std::string& dir, std::string& why)
 {
-    std::string name =
-        "report-" + (in.serial.empty() ? std::string("none") : in.serial) + "-" + utc_stamp(in.at) + ".txt";
-    std::string text = report_text(in);
-    for (const std::string& dir : {in.folder, path_join(in.data, "reports")}) {
-        if (dir.empty() || !make_dirs(dir))
-            continue;
-        std::string path = path_join(dir, name);
-        if (write_file(path, text))
-            return path;
+    std::string name = "funeOS installer log ";
+    put(name, {utc_stamp(in.at), ".txt"});
+    std::string path = path_join(dir, name);
+    if (dir.empty() || !write_file(path, log_text(in))) {
+        why = "The log did not save (";
+        put(why, {dir.empty() ? "its folder did not read" : path, dir.empty() ? "" : " did not write", ")."});
+        return "";
     }
-    why = "no folder for the report could be written";
-    return "";
+    return path;
+}
+
+ReportIn newest_log(const std::string& data, const std::string& version, size_t max_lines, Journal& j)
+{
+    ReportIn in;
+    in.version = version;
+    in.data = data;
+    in.outcome = "an earlier launch";
+    in.at = system_clock().unix_s();
+    std::string dir = path_join(data, "logs"), why, at, text;
+    std::vector<std::string> names;
+    list_dir(dir, names);
+    for (const std::string& n : names) {
+        if (n.size() < 16 || n.compare(n.size() - 4, 4, ".log") != 0 || !read_file(path_join(dir, n), text) ||
+            text.size() < 2)
+            continue;
+        size_t last = text.rfind('\n', text.size() - 2) + 1;
+        if (text.compare(last, 20, at) > 0) {
+            at = text.substr(last, 20);
+            in.serial = n.substr(11, n.size() - 15);
+        }
+    }
+    in.log = unit_log(data, in.serial, max_lines);
+    if (in.serial == "none")
+        in.serial.clear();
+    std::string path = path_join(unit_dir(data, in.serial), kJournalFile);
+    if (!in.serial.empty() && unit_key_ok(in.serial) && file_exists(path)) {
+        if (j.open(path, why, false)) {
+            in.journal = &j;
+            in.folder = j.folder();
+        } else {
+            in.reads.push_back(why);
+        }
+    }
+    return in;
 }
 
 std::deque<std::string> unit_log(const std::string& data, const std::string& serial, size_t max_lines)
@@ -137,35 +437,6 @@ std::deque<std::string> unit_log(const std::string& data, const std::string& ser
         }
     }
     return out;
-}
-
-std::string newest_unit(const std::string& data, std::vector<std::string>* damaged)
-{
-    std::string best;
-    int64_t at = -1;
-    std::vector<std::string> units;
-    std::string unread;
-    if (!unit_serials(data, units, &unread) && damaged)
-        damaged->push_back(unread);
-    for (const std::string& s : units) {
-        if (!unit_key_ok(s))
-            continue;
-        Journal j;
-        std::string why, path = path_join(unit_dir(data, s), kJournalFile);
-        if (!file_exists(path))
-            continue;
-        if (!j.open(path, why)) {
-            if (damaged)
-                damaged->push_back(why);
-            continue;
-        }
-        int64_t t = last_flow_time(j);
-        if (t > at) {
-            at = t;
-            best = s;
-        }
-    }
-    return best;
 }
 
 }

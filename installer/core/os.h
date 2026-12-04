@@ -25,6 +25,7 @@ bool rename_file(const std::string& from, const std::string& to);
 bool flush_file(FILE* f);
 bool free_space(const std::string& dir, uint64_t& out, std::string* why = nullptr);
 std::string home_dir();
+std::string current_dir();
 bool list_dir(const std::string& dir, std::vector<std::string>& out, std::string* why = nullptr);
 FILE* open_file(const std::string& path, const char* mode);
 bool random_bytes(void* out, size_t n);
@@ -43,6 +44,7 @@ struct HttpGot {
 using HttpSink = std::function<bool(const uint8_t*, size_t)>;
 
 FILE* open_new(const std::string& path);
+std::string desktop_dir();
 bool http_get(const std::string& url, const std::string& agent, uint64_t stall_ms, const HttpSink& sink,
               const std::function<bool()>& cancelled, HttpGot& got);
 std::wstring wide(const std::string& s);

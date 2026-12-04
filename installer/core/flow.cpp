@@ -488,6 +488,14 @@ Flow::Step Flow::fail(const std::string& text)
     return s;
 }
 
+Flow::Step Flow::fail(const std::string& text, const char* code)
+{
+    Step s = fail(text);
+    if (s.res.code == "error")
+        s.res.code = code;
+    return s;
+}
+
 Flow::Step Flow::fb_fault(Fastboot& fb, const std::string& part)
 {
     if (lost() || fb.fault().status == FbStatus::Okay)
@@ -1140,7 +1148,7 @@ bool Flow::bind(const std::string& key, Step& w)
             if (j_.load_copy(from, key, lwhy, &damaged)) {
                 note("Loaded the journal from " + from + ".");
             } else if (damaged) {
-                w = fail(lwhy);
+                w = fail(lwhy, "journal");
                 return false;
             } else {
                 io_.log.line("journal copy not loaded: " + lwhy);
@@ -1719,7 +1727,7 @@ Flow::Step Flow::stock_step(const Seen& s)
         return now();
     }
     if (!choices_parse(ch, internal, parts))
-        return fail(choices_damaged(ch, j_));
+        return fail(choices_damaged(ch, j_), "journal");
     if (internal && !walked_ && !j_.has("internal")) {
         std::string why;
         if (!walk_tree(a, kSdcard, walk_, why))
@@ -1733,7 +1741,8 @@ Flow::Step Flow::stock_step(const Seen& s)
         std::string why;
         if (!(io_.free ? io_.free(folder_, have, &why) : free_space(folder_, have, &why)))
             return fail("The free space on " + folder_ + " did not read (" + why +
-                        "). Use another backup folder, then " + rerun_word() + ".");
+                            "). Use another backup folder, then " + rerun_word() + ".",
+                        "folder");
         if (have < need) {
             show(Gate::Space, {gb(need), folder_, gb(have)});
             return again(kSpaceMs);
@@ -1757,7 +1766,7 @@ Flow::Step Flow::stock_step(const Seen& s)
         if (r.stopped)
             return cancelled();
         if (!r.ok)
-            return fail("internal storage backup: " + r.why);
+            return fail("internal storage backup: " + r.why, r.why.rfind("cannot ", 0) == 0 ? "folder" : "error");
         std::string list;
         for (const std::string& u : r.unverified)
             list += u + "\n";
@@ -1837,7 +1846,7 @@ Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
         if (ch.empty())
             note(kNoChoice);
         else if (!choices_parse(ch, internal, ps))
-            return fail(choices_damaged(ch, j_));
+            return fail(choices_damaged(ch, j_), "journal");
         j_.add("choices", std::string("off ") + part_set_name(ps));
         j_.add("space", "ok");
         j_.add("internal", "skip");
@@ -3101,7 +3110,7 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
             note(kNoChoice);
             j_.add("choices", "off small");
         } else if (!choices_parse(ch, internal, set)) {
-            return fail(choices_damaged(ch, j_));
+            return fail(choices_damaged(ch, j_), "journal");
         }
         if (set == PartSet::None) {
             j_.add("parts", "skip");

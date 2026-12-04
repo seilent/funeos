@@ -185,6 +185,7 @@ private:
     Step now();
     Step stop(const std::string& code, const std::string& text);
     Step fail(const std::string& text);
+    Step fail(const std::string& text, const char* code);
     Step fb_fault(Fastboot& fb, const std::string& part = "");
     Step done(const std::string& key, const std::string& text = "");
     Step told(Outcome o, const std::string& code, const std::string& text, const std::string& state);

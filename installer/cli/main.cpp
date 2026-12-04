@@ -318,27 +318,14 @@ int fbcheck(const std::string& data, const Args& args)
 
 int report(const std::string& data, const Args& args)
 {
-    std::vector<std::string> damaged;
-    std::string serial = newest_unit(data, &damaged), why;
-    for (const std::string& d : damaged)
-        printf("%s\n", d.c_str());
     Journal j;
-    if (!serial.empty() && !j.open(path_join(unit_dir(data, serial), kJournalFile), why))
-        return fail(why);
-    ReportIn in;
-    in.reads = damaged;
-    in.version = FUNEOS_INSTALL_VERSION;
-    in.serial = serial;
-    in.folder = !args.backup.empty() ? args.backup : j.folder();
-    in.data = data;
-    in.outcome = "report";
-    in.journal = serial.empty() ? nullptr : &j;
-    in.at = system_clock().unix_s();
-    in.log = unit_log(data, serial, kRunReportLines);
-    std::string path = write_report(in, why);
+    ReportIn in = newest_log(data, FUNEOS_INSTALL_VERSION, kRunReportLines, j);
+    if (!args.backup.empty())
+        in.folder = args.backup;
+    std::string why, path = write_log(in, current_dir(), why);
     if (path.empty())
         return fail(why);
-    printf("report: %s\n", path.c_str());
+    printf("Log: %s\n", path.c_str());
     return 0;
 }
 
@@ -396,10 +383,6 @@ int flow(const std::string& data, const Args& args)
         printf("Backup folder: %s\n", f.folder().c_str());
         return 0;
     }
-    ReportIn in = run_report(f, log, data, FUNEOS_INSTALL_VERSION, std::string(outcome_name(r.outcome)) + " " + r.code);
-    std::string path = write_report(in, why);
-    if (!path.empty())
-        printf("Report: %s\n", path.c_str());
     return r.outcome == Outcome::Cancelled ? 3 : 1;
 }
 

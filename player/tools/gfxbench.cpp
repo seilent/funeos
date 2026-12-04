@@ -6992,6 +6992,284 @@ void np_art_lines()
     }
 }
 
+struct AlbTap {
+    int i0, i1, w, cov;
+};
+
+void alb_old_taps(int n, int r0, int r1, int src, std::vector<AlbTap>& out)
+{
+    out.resize((size_t)n);
+    int64_t d = r1 - r0;
+    for (int k = 0; k < n; k++) {
+        int p = k * 64;
+        int64_t v = std::clamp<int64_t>(((int64_t)(p + 32 - r0) * src * 256) / d - 128, 0, (int64_t)(src - 1) * 256);
+        AlbTap& t = out[(size_t)k];
+        t.i0 = (int)(v >> 8);
+        t.w = (int)(v & 255);
+        t.i1 = std::min(t.i0 + 1, src - 1);
+        t.cov = pd_span64(p, r0, r1);
+    }
+}
+
+template <class F>
+void alb_old_bilinear(const ImageT<F, Rows>& img, Rect64 r, Rect out, Rect part, std::vector<typename F::T>& rgb,
+                      std::vector<uint8_t>& cov)
+{
+    static std::vector<AlbTap> cols, rows;
+    int ow = out.x1 - out.x0, oh = out.y1 - out.y0, pw = part.x1 - part.x0;
+    rgb.assign((size_t)pw * (part.y1 - part.y0), 0);
+    cov.assign((size_t)pw * (part.y1 - part.y0), 0);
+    alb_old_taps(ow, r.x0, r.x1, img.w, cols);
+    alb_old_taps(oh, r.y0, r.y1, img.h, rows);
+    auto at = [&](int sx, int sy) { return F::unpack(img.at(sx, sy)); };
+    for (int j = part.y0; j < part.y1; j++) {
+        const AlbTap& ty = rows[(size_t)j];
+        if (!ty.cov)
+            continue;
+        for (int i = part.x0; i < part.x1; i++) {
+            const AlbTap& tx = cols[(size_t)i];
+            if (!tx.cov)
+                continue;
+            uint32_t p00 = at(tx.i0, ty.i0), p10 = at(tx.i1, ty.i0), p01 = at(tx.i0, ty.i1), p11 = at(tx.i1, ty.i1);
+            uint32_t o = 0;
+            for (int sh = 0; sh < 24; sh += 8) {
+                int c00 = p00 >> sh & 255, c10 = p10 >> sh & 255, c01 = p01 >> sh & 255, c11 = p11 >> sh & 255;
+                int top = c00 * (256 - tx.w) + c10 * tx.w, bot = c01 * (256 - tx.w) + c11 * tx.w;
+                o |= (uint32_t)((top * (256 - ty.w) + bot * ty.w + 32768) >> 16) << sh;
+            }
+            size_t k = (size_t)(j - part.y0) * pw + (i - part.x0);
+            rgb[k] = F::pack(o);
+            cov[k] = (uint8_t)std::min(255, tx.cov * ty.cov * 255 / 4096);
+        }
+    }
+}
+
+template <class F>
+void alb_old_blit(CanvasT<F, Rows>& c, const ImageT<F, Rows>& img, Rect64 r, int a, ArtKeep<typename F::T>* keep,
+                  uint32_t key)
+{
+    using T = typename F::T;
+    SurfaceT<F, Rows> s = c.surface();
+    uint8_t* m = c.mask();
+    Rect clip = c.clip();
+    if (a <= 0 || img.w <= 0 || img.h <= 0 || r.x1 <= r.x0 || r.y1 <= r.y0)
+        return;
+    Rect out = r.outer();
+    Rect part = out.intersect(clip);
+    if (part.empty())
+        return;
+    int ox = out.x0, oy = out.y0;
+    Rect64 local{r.x0 - ox * 64, r.y0 - oy * 64, r.x1 - ox * 64, r.y1 - oy * 64};
+    Rect lo{0, 0, out.x1 - ox, out.y1 - oy};
+    static ArtKeep<T> tmp;
+    ArtKeep<T>* k = &tmp;
+    Rect shown = out.intersect(s.rect());
+    bool whole = part.x0 == shown.x0 && part.y0 == shown.y0 && part.x1 == shown.x1 && part.y1 == shown.y1;
+    bool same = keep && keep->w == img.w && keep->h == img.h && keep->ox == local.x0 && keep->oy == local.y0 &&
+                keep->dw == local.x1 - local.x0 && keep->dh == local.y1 - local.y0;
+    auto place = [&] {
+        keep->w = img.w;
+        keep->h = img.h;
+        keep->ox = local.x0;
+        keep->oy = local.y0;
+        keep->dw = local.x1 - local.x0;
+        keep->dh = local.y1 - local.y0;
+        keep->ow = lo.x1;
+        keep->oh = lo.y1;
+    };
+    if (keep && key && keep->key == key && same) {
+        k = keep;
+    } else if (keep && key && whole) {
+        place();
+        keep->key = keep->pend = key;
+        keep->writes = 0;
+        alb_old_bilinear(img, local, lo, lo, keep->rgb, keep->cov);
+        keep->marks.assign((size_t)lo.y1, 1);
+        keep->marked = lo.y1;
+        k = keep;
+    } else {
+        k->x0 = part.x0 - ox;
+        k->y0 = part.y0 - oy;
+        k->ow = part.x1 - part.x0;
+        k->oh = part.y1 - part.y0;
+        alb_old_bilinear(img, local, lo, Rect{k->x0, k->y0, k->x0 + k->ow, k->y0 + k->oh}, k->rgb, k->cov);
+        if (keep && key && part.x0 == out.x0 && part.x1 == out.x1) {
+            size_t n = (size_t)lo.x1 * lo.y1;
+            if (keep->pend != key || !same || keep->rgb.size() != n || keep->cov.size() != n ||
+                keep->marks.size() != (size_t)lo.y1) {
+                place();
+                keep->key = 0;
+                keep->pend = key;
+                keep->rgb.assign(n, 0);
+                keep->cov.assign(n, 0);
+                keep->marks.assign((size_t)lo.y1, 0);
+                keep->marked = keep->writes = 0;
+            }
+            for (int j = 0; j < k->oh; j++) {
+                size_t from = (size_t)j * k->ow, to = (size_t)(k->y0 + j) * lo.x1;
+                std::copy(k->rgb.begin() + from, k->rgb.begin() + from + k->ow, keep->rgb.begin() + to);
+                std::copy(k->cov.begin() + from, k->cov.begin() + from + k->ow, keep->cov.begin() + to);
+                uint8_t& mk = keep->marks[(size_t)(k->y0 + j)];
+                keep->marked += !mk;
+                mk = 1;
+            }
+            keep->writes++;
+            if (keep->marked == lo.y1)
+                keep->key = key;
+        }
+    }
+    int kx = ox + k->x0, ky = oy + k->y0;
+    Rect d = Rect{kx, ky, kx + k->ow, ky + k->oh}.intersect(clip);
+    for (int y = d.y0; y < d.y1; y++)
+        for (int x = d.x0; x < d.x1; x++) {
+            size_t i = (size_t)(y - ky) * k->ow + (x - kx);
+            int cv = k->cov[i];
+            if (!cv)
+                continue;
+            size_t si = s.index(x, y);
+            T& o = s.px[si];
+            int aa = (cv + 1) * a >> 8;
+            o = aa >= 256 ? k->rgb[i] : F::blend(o, k->rgb[i], aa);
+            if (m)
+                m[si] = cover8(m[si], aa);
+        }
+}
+
+template <class F> void alb_lines(bool timed)
+{
+    using T = typename F::T;
+    const char* tag = std::is_same_v<F, R565> ? "565" : "8888 rows";
+    char name[96];
+    int large = std_px(tok::tileL), grid = std_px(kGridTile);
+    std::vector<uint32_t> art((size_t)large * large);
+    noise(art.data(), art.size());
+    ImageT<F, Rows> big = ImageT<F, Rows>::from_portrait(art.data(), large, large);
+    noise(art.data(), (size_t)grid * grid);
+    ImageT<F, Rows> small = ImageT<F, Rows>::from_portrait(art.data(), grid, grid);
+    std::vector<std::pair<const ImageT<F, Rows>*, int>> sides;
+    for (int n : {232, 216, 200, 184, 160, 140})
+        sides.push_back({&big, (large * n + 116) / 232});
+    for (int n : {130, 118, 106})
+        sides.push_back({&small, (grid * n + 65) / 130});
+    LayerT<F, Rows> one, two;
+    std::vector<T> ground(one.buf.pix.size());
+    std::vector<uint8_t> marks(one.mask.size());
+    for (size_t i = 0; i < ground.size(); i++) {
+        ground[i] = F::pack(rnd() & 0xFFFFFF);
+        marks[i] = (uint8_t)(i * 37 >> 3);
+    }
+    auto reset = [&] {
+        one.buf.pix = ground;
+        two.buf.pix = ground;
+        one.mask = marks;
+        two.mask = marks;
+    };
+    auto equal = [&] { return one.buf.pix == two.buf.pix && one.mask == two.mask; };
+    int x = std_px(tok::albumArtX), y = kPortraitH / 4;
+    printf("alb %s: board %s, the album art from the %d px tile at sides %d to %d and the %d px tile at %d to %d, "
+           "keyless and keyed against the old two stage bilinear\n",
+           tag, board::kName, large, sides[0].second, sides[5].second, grid, sides[6].second, sides[8].second);
+    for (const auto& sd : sides) {
+        const ImageT<F, Rows>* img = sd.first;
+        int side = sd.second;
+        Rect64 r{x * 64, y * 64, (x + side) * 64, (y + side) * 64};
+        reset();
+        if (timed) {
+            snprintf(name, sizeof name, "alb %s %d from %d old", tag, side, img->w);
+            bench(name, side * side, [&] {
+                CanvasT<F, Rows> c(two);
+                alb_old_blit(c, *img, r, 256, nullptr, 0);
+            });
+            snprintf(name, sizeof name, "alb %s %d from %d", tag, side, img->w);
+            bench(name, side * side, [&] {
+                CanvasT<F, Rows> c(one);
+                c.blit_bilinear(*img, r, 256);
+            });
+        }
+        reset();
+        {
+            CanvasT<F, Rows> c1(one), c2(two);
+            c1.blit_bilinear(*img, r, 256);
+            alb_old_blit(c2, *img, r, 256, nullptr, 0);
+        }
+        printf("alb %s %d from %d equal to the old %s\n", tag, side, img->w, equal() ? "yes" : "NO");
+    }
+    if (timed) {
+        const ImageT<F, Rows>* img = sides[0].first;
+        int side = sides[0].second;
+        Rect64 r{x * 64, y * 64, (x + side) * 64, (y + side) * 64};
+        ArtKeep<T> k1, k2;
+        uint32_t key1 = 0, key2 = 0;
+        snprintf(name, sizeof name, "alb %s %d keyed fill old", tag, side);
+        bench(name, side * side, [&] {
+            CanvasT<F, Rows> c(two);
+            alb_old_blit(c, *img, r, 256, &k2, ++key2);
+        });
+        snprintf(name, sizeof name, "alb %s %d keyed fill", tag, side);
+        bench(name, side * side, [&] {
+            CanvasT<F, Rows> c(one);
+            c.blit_bilinear(*img, r, 256, &k1, ++key1);
+        });
+    }
+    int cases = 0, bad = 0;
+    fx zoom = kOne * 95 / 100;
+    std::vector<std::pair<const ImageT<F, Rows>*, int>> sweep = sides;
+    sweep.push_back({&small, large});
+    sweep.push_back({&small, (large + grid) / 2});
+    sweep.push_back({&big, grid});
+    sweep.push_back({&big, sides[8].second});
+    for (const auto& sd : sweep)
+        for (int place = 0; place < 4; place++) {
+            const ImageT<F, Rows>* img = sd.first;
+            int side = sd.second;
+            int px0 = place == 3 ? -side / 3 : x, py0 = place == 3 ? kPortraitH - side * 2 / 3 : y;
+            Rect t{px0, py0, px0 + side, py0 + side};
+            Rect64 r{t.x0 * 64, t.y0 * 64, t.x1 * 64, t.y1 * 64};
+            if (place == 1)
+                r = Rect64{t.x0 * 64 + 23, t.y0 * 64 + 41, t.x1 * 64 + 37, t.y1 * 64 - 19};
+            else if (place == 2)
+                r = Rect64::of(t, Zoom{zoom, (t.x0 + t.x1) * 32, (t.y0 + t.y1) * 32});
+            Rect o = r.outer();
+            int sh = o.y1 - o.y0, sw = o.x1 - o.x0;
+            const Rect clips[] = {kScreen,
+                                  {o.x0, o.y0 + sh / 3, o.x1, o.y0 + sh / 3 + 9},
+                                  {o.x0, o.y0, o.x1, o.y0 + 1},
+                                  {o.x0, o.y1 - 7, o.x1, o.y1},
+                                  {o.x0 + sw / 4, o.y0, o.x0 + sw / 4 + 11, o.y1},
+                                  {o.x0 + 1, o.y0 + 1, o.x1 - 1, o.y1 - 1}};
+            for (int a : {256, 128})
+                for (const Rect& clip : clips) {
+                    reset();
+                    CanvasT<F, Rows> c1(one), c2(two);
+                    c1.set_clip(clip);
+                    c2.set_clip(clip);
+                    c1.blit_bilinear(*img, r, a);
+                    alb_old_blit(c2, *img, r, a, nullptr, 0);
+                    bad += !equal();
+                    cases++;
+                }
+            for (int a : {256, 128}) {
+                ArtKeep<T> k1, k2;
+                reset();
+                const Rect steps[] = {clips[1], clips[3], clips[4], kScreen, kScreen, clips[2], clips[5], kScreen};
+                for (int i = 0; i < 8; i++) {
+                    uint32_t key = i < 6 ? 1 : 2;
+                    CanvasT<F, Rows> c1(one), c2(two);
+                    c1.set_clip(steps[i]);
+                    c2.set_clip(steps[i]);
+                    c1.blit_bilinear(*img, r, a, &k1, key);
+                    alb_old_blit(c2, *img, r, a, &k2, key);
+                    bad += !equal() || k1.rgb != k2.rgb || k1.cov != k2.cov || k1.key != k2.key;
+                    cases++;
+                }
+            }
+        }
+    printf("alb %s sweep: %d cases (sides, the %d px tile up to %d and %d, the %d px tile down to %d and %d, "
+           "fractional and zoomed rects, off screen, a 256 and 128, clipped strips, keyless and keyed), %d differ, "
+           "equal to the old %s\n",
+           tag, cases, grid, large, (large + grid) / 2, large, grid, sides[8].second, bad, bad ? "NO" : "yes");
+}
+
 int main(int argc, char** argv)
 {
     bool fb = true, x32 = true, coh = true;
@@ -7065,6 +7343,13 @@ int main(int argc, char** argv)
             zm_forms();
             zm_scenes();
             zm_moves();
+            return 0;
+        }
+        if (!strcmp(argv[i], "alb")) {
+            printf("gfxbench alb %dx%d, %d px, median of %d runs\n", kPortraitW, kPortraitH, kPx, kRuns);
+            cpu_clock();
+            alb_lines<LiveF>(true);
+            alb_lines<std::conditional_t<std::is_same_v<LiveF, R565>, X888, R565>>(false);
             return 0;
         }
         if (!strcmp(argv[i], "saver")) {

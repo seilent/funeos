@@ -24,7 +24,7 @@ struct Probe {
     std::string sys = "/sys";
     std::string bootconfig = "/proc/bootconfig";
     std::string input = "/dev/input";
-    std::string backlight = board::kBacklight;
+    std::string backlight = board::kernel().backlight;
     std::string locks = "/proc/locks";
     std::string uptime = "/proc/uptime";
     std::string usb = board::kUsbOnline;

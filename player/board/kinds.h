@@ -51,4 +51,13 @@ struct MemBudget {
     long ram_kb;
 };
 
+struct Kernel {
+    Gadget gadget;
+    const char* gadget_path;
+    const char* gadget_lun;
+    const char* gadget_inquiry;
+    const char* card_present;
+    const char* backlight;
+};
+
 }

@@ -109,7 +109,7 @@ int loop(Fonts& fonts, const RescueEnv& re, const RescueArgs& a)
     int64_t now = mono();
     ignore_held(in, down, now);
     Backlight bl;
-    bl.open(re.root + board::kBacklight + "/brightness");
+    bl.open(re.root + board::kernel().backlight + "/brightness");
     bl.percent(tok::settings_brightnessDefault >> 16);
     if (a.quiet)
         bl.off();

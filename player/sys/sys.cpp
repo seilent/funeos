@@ -138,7 +138,7 @@ void Sys::start(int64_t now)
         }
         ::unlink(mark.c_str());
     }
-    if (board::kGadget == board::Gadget::Configfs && usb_start_set_)
+    if (board::kernel().gadget == board::Gadget::Configfs && usb_start_set_)
         usb_.preset(usb_start_);
     tick(now);
 }

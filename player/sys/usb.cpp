@@ -68,22 +68,30 @@ std::string inquiry_of()
     return v + p + "    ";
 }
 
+constexpr bool any_configfs()
+{
+    for (const board::Kernel& k : board::kKernels)
+        if (k.gadget == board::Gadget::Configfs)
+            return true;
+    return false;
 }
 
-static_assert(board::kGadget != board::Gadget::Configfs || board::kUsbOnline[0],
+}
+
+static_assert(!any_configfs() || board::kUsbOnline[0],
               "a configfs board needs kUsbOnline: an unbound UDC's state is no cable signal");
 
 UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const std::string& dev_dir)
 {
     UsbPaths p;
-    p.gadget = root + board::kGadgetPath;
+    p.gadget = root + board::kernel().gadget_path;
     p.udc = root + "/sys/class/udc";
     p.online = root + board::kUsbOnline;
     p.session = run_dir + "/funeos.usb";
     p.dock = dev_dir + "/dock";
     p.start_ok = root + "/tmp/start.ok";
     p.feedback = root + "/sys/class/uac_sa/uac_sa/dynamic_feedback";
-    p.inquiry = root + board::kGadgetInquiry;
+    p.inquiry = root + board::kernel().gadget_inquiry;
     p.ffs = root + "/dev/usb-ffs/adb";
     p.proc = root + "/proc";
     p.script = *board::kAdbScript ? root + board::kAdbScript : "";
@@ -102,7 +110,7 @@ std::string Usb::answer() const { return trim(read_small(p_.session)); }
 
 bool Usb::gadget_ready() const
 {
-    if (board::kGadget == board::Gadget::AndroidUsb)
+    if (board::kernel().gadget == board::Gadget::AndroidUsb)
         return exists(p_.start_ok);
     if (!board::kAdbToggle)
         return exists(p_.gadget + "/functions/ffs.adb") && bound();
@@ -115,7 +123,7 @@ bool Usb::bound() const { return !trim(read_small(p_.gadget + "/UDC")).empty(); 
 
 bool Usb::cable_waits() const
 {
-    return board::kGadget == board::Gadget::Configfs && switch_failed_ && trim(read_small(p_.online)) != "1";
+    return board::kernel().gadget == board::Gadget::Configfs && switch_failed_ && trim(read_small(p_.online)) != "1";
 }
 
 void Usb::sink(bool at_resume)
@@ -151,8 +159,8 @@ void Usb::watchdog()
 
 void Usb::unbound_check()
 {
-    bool lone = board::kGadget == board::Gadget::Configfs && debug_ && !watch_ && !adb_off_running() && !bound() &&
-                exists(p_.gadget + "/configs/c.1/ffs.adb");
+    bool lone = board::kernel().gadget == board::Gadget::Configfs && debug_ && !watch_ && !adb_off_running() &&
+                !bound() && exists(p_.gadget + "/configs/c.1/ffs.adb");
     lone_ = lone ? lone_ + 1 : 0;
     if (lone_ == 3) {
         fprintf(stderr, "funeos: usb udc unbound, adb linked, no adbd bind\n");
@@ -189,7 +197,7 @@ void Usb::set_debug(bool on, bool user)
         return;
     }
     debug_ = on;
-    constexpr bool droid = board::kGadget == board::Gadget::AndroidUsb;
+    bool droid = board::kernel().gadget == board::Gadget::AndroidUsb;
     bool fn = droid ? trim(read_small(p_.gadget + "/functions")).find("adb") != std::string::npos
                     : exists(p_.gadget + "/functions/ffs.adb"),
          ep0 = exists(p_.ffs + "/ep0");
@@ -331,7 +339,7 @@ std::string Usb::udc_name() const
 
 std::string Usb::read_state() const
 {
-    if (board::kGadget == board::Gadget::AndroidUsb)
+    if (board::kernel().gadget == board::Gadget::AndroidUsb)
         return trim(read_small(p_.gadget + "/state"));
     std::string s = trim(read_small(p_.udc + "/" + udc_name() + "/state"));
     return s == "configured" ? "CONFIGURED" : s == "not attached" ? "DISCONNECTED" : s;
@@ -339,7 +347,7 @@ std::string Usb::read_state() const
 
 UsbMode Usb::current() const
 {
-    if (board::kGadget == board::Gadget::Configfs) {
+    if (board::kernel().gadget == board::Gadget::Configfs) {
         std::string c = p_.gadget + "/configs/c.1/";
         return exists(c + "ffs.mtp")          ? UsbMode::Mtp
                : exists(c + "uac_sa.a")       ? UsbMode::Audio
@@ -373,7 +381,7 @@ void Usb::poll()
     watchdog();
     unbound_check();
     std::string online = trim(read_small(p_.online));
-    bool cfs = board::kGadget == board::Gadget::Configfs;
+    bool cfs = board::kernel().gadget == board::Gadget::Configfs;
     bool gone = online == "0" || (state_ == "DISCONNECTED" && (!cfs || was_bound_));
     int64_t now = ops_.now_ms();
     if (gone || online != "1" || state_ != "addressed" || !bound())
@@ -764,7 +772,7 @@ void Usb::inquiry(const std::string& path)
 
 bool Usb::names_done()
 {
-    if (board::kGadget != board::Gadget::AndroidUsb)
+    if (board::kernel().gadget != board::Gadget::AndroidUsb)
         return true;
     if (!names_ && gadget_ready())
         names_ = trim(read_small(p_.gadget + "/iProduct")) == board::kDeviceName;
@@ -897,7 +905,7 @@ int Usb::bind_set(UsbMode to, Owner own)
 void Usb::gadget(UsbMode to, bool cls)
 {
     tried_mode_ = to;
-    if (board::kGadget != board::Gadget::Configfs) {
+    if (board::kernel().gadget != board::Gadget::Configfs) {
         if (write_set(functions_of(to, !board::kAdbToggle || debug_), cls, to == UsbMode::Audio)) {
             fprintf(stderr, "funeos: usb switch to %s failed\n", functions_of(to, !board::kAdbToggle || debug_));
             failed_ = failed_ || to == UsbMode::Audio;
@@ -970,7 +978,7 @@ void Usb::apply()
         return;
     std::string c = trim(read_small(p_.gadget + "/bDeviceClass"));
     bool cls_ok = strtol(c.c_str(), nullptr, 0) == (want == UsbMode::Audio ? 239 : 0);
-    bool held = board::kGadget == board::Gadget::Configfs && !bound();
+    bool held = board::kernel().gadget == board::Gadget::Configfs && !bound();
     bool waits = cable_waits();
     bool match = !debug_ && want == UsbMode::Dock ? current_ == UsbMode::Storage : current_ == want;
     bool same = match && !held;
@@ -1005,8 +1013,9 @@ void Usb::names()
     if (names_done() || current_ == UsbMode::Audio || !sd_.lun_empty())
         return;
     log_info("funeos: usb names %s\n", board::kDeviceName);
-    write_set(functions_of(current_, board::kGadget != board::Gadget::AndroidUsb || !board::kAdbToggle || debug_), false,
-              false);
+    write_set(functions_of(current_,
+                           board::kernel().gadget != board::Gadget::AndroidUsb || !board::kAdbToggle || debug_),
+              false, false);
 }
 
 bool Usb::take(UsbEvent& e)

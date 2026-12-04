@@ -669,7 +669,7 @@ int run_held(const HeldEnv& e)
         if (rc != 0)
             kmsg(e.root, "funeos-rescue: " + msg + " failed, exit " + std::to_string(rc));
         Backlight b;
-        b.open(e.root + board::kBacklight + "/brightness");
+        b.open(e.root + board::kernel().backlight + "/brightness");
         b.percent(tok::settings_brightnessDefault >> 16);
         b.on();
     }

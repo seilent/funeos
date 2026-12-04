@@ -143,7 +143,6 @@ trait kStartPace 0
 trait kStartPostpone 0
 trait kStartCostPct 8
 trait kFilters {"fast","fast phase","slow","slow phase"}
-trait kBacklight "/sys/class/leds/lcd-backlight/brightness"
 trait kBacklightMax 255
 trait kBacklightTop 255
 trait kLed ""
@@ -165,13 +164,9 @@ trait kAxpVoltage ""
 trait kCellVoltage ""
 trait kChargeCurrent ""
 trait kChargeNormal 0
-trait kCardPresent ""
 trait kCardHost ""
 trait kKeyOffBoundMs 10000
-trait kGadget Configfs
-trait kGadgetPath ""
-trait kGadgetLun ""
-trait kGadgetInquiry ""
+trait kKernels {{gadget=Configfs,gadget_path="",gadget_lun="",gadget_inquiry="",card_present="",backlight="/sys/class/leds/lcd-backlight/brightness"}}
 trait kUacFeedback 0
 trait kSdManaged 0
 trait kUsbRole ""

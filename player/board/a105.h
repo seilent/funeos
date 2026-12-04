@@ -156,7 +156,6 @@ constexpr bool kStartPostpone = false;
 constexpr int kStartCostPct = 8;
 constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase"};
 
-constexpr const char* kBacklight = "/sys/class/backlight/backlight";
 constexpr int kBacklightMax = 255;
 constexpr int kBacklightTop = kBacklightMax;
 constexpr const char* kLed = "";
@@ -180,12 +179,11 @@ constexpr const char* kAxpVoltage = "";
 constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";
 constexpr int kChargeNormal = 0;
-constexpr const char* kCardPresent = "";
+constexpr Kernel kKernels[] = {{Gadget::Configfs, "/sys/kernel/config/usb_gadget/funeos",
+                                "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/file",
+                                "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/inquiry_string",
+                                "", "/sys/class/backlight/backlight"}};
 constexpr const char* kCardHost = "30b50000.mmc";
-constexpr Gadget kGadget = Gadget::Configfs;
-constexpr const char* kGadgetPath = "/sys/kernel/config/usb_gadget/funeos";
-constexpr const char* kGadgetLun = "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/file";
-constexpr const char* kGadgetInquiry = "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/inquiry_string";
 constexpr bool kAdbToggle = true;
 constexpr const char* kAdbScript = "/etc/init.d/S05adb";
 constexpr bool kUacFeedback = false;

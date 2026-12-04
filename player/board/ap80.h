@@ -2,7 +2,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <linux/input-event-codes.h>
+#include <string>
+#include <unistd.h>
 
 #include "kinds.h"
 
@@ -143,7 +146,6 @@ constexpr int kStartCostPct = 8;
 constexpr const char* kFilters[] = {"linear fast", "linear slow", "min fast",    "min slow",
                                     "apod fast",   "apod slow",   "hybrid fast", "brick wall"};
 
-constexpr const char* kBacklight = "/sys/class/backlight/pwm-backlight.0";
 constexpr int kBacklightMax = 255;
 constexpr int kBacklightTop = kBacklightMax;
 constexpr const char* kLed = "";
@@ -166,12 +168,27 @@ constexpr const char* kAxpVoltage = "";
 constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";
 constexpr int kChargeNormal = 0;
-constexpr const char* kCardPresent = "/sys/bus/platform/drivers/jzmmc_v1.2/jzmmc_v1.2.0/present";
+constexpr Kernel kKernels[] = {{Gadget::AndroidUsb, "/sys/class/android_usb/android0",
+                                "/sys/class/android_usb/android0/f_mass_storage/lun/file",
+                                "/sys/class/android_usb/android0/f_mass_storage/inquiry_string",
+                                "/sys/bus/platform/drivers/jzmmc_v1.2/jzmmc_v1.2.0/present",
+                                "/sys/class/backlight/pwm-backlight.0"},
+                               {Gadget::AndroidUsb, "/sys/class/android_usb/android0",
+                                "/sys/class/android_usb/android0/f_mass_storage/lun/file",
+                                "/sys/class/android_usb/android0/f_mass_storage/inquiry_string",
+                                "/sys/bus/platform/drivers/ingenic,mmc/13450000.msc/present",
+                                "/sys/class/backlight/pwm-backlight.0"}};
+
+inline const Kernel& kernel()
+{
+    static const bool k44 = [] {
+        const char* r = std::getenv("FUNEOS_SYS_ROOT");
+        return ::access((std::string(r ? r : "") + kKernels[1].card_present).c_str(), F_OK) == 0;
+    }();
+    return kKernels[k44 ? 1 : 0];
+}
+
 constexpr const char* kCardHost = "";
-constexpr Gadget kGadget = Gadget::AndroidUsb;
-constexpr const char* kGadgetPath = "/sys/class/android_usb/android0";
-constexpr const char* kGadgetLun = "/sys/class/android_usb/android0/f_mass_storage/lun/file";
-constexpr const char* kGadgetInquiry = "/sys/class/android_usb/android0/f_mass_storage/inquiry_string";
 constexpr bool kAdbToggle = false;
 constexpr const char* kAdbScript = "";
 constexpr bool kUacFeedback = false;

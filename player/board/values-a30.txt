@@ -149,7 +149,6 @@ trait kStartPace 0
 trait kStartPostpone 0
 trait kStartCostPct 8
 trait kFilters {"fast","fast phase","slow","slow phase","nos"}
-trait kBacklight "/sys/class/leds/lcd-backlight"
 trait kBacklightMax 255
 trait kBacklightTop 255
 trait kLed ""
@@ -171,13 +170,9 @@ trait kAxpVoltage ""
 trait kCellVoltage ""
 trait kChargeCurrent ""
 trait kChargeNormal 0
-trait kCardPresent ""
 trait kCardHost ""
 trait kKeyOffBoundMs 10000
-trait kGadget AndroidUsb
-trait kGadgetPath "/sys/class/android_usb/android0"
-trait kGadgetLun ""
-trait kGadgetInquiry ""
+trait kKernels {{gadget=AndroidUsb,gadget_path="/sys/class/android_usb/android0",gadget_lun="",gadget_inquiry="",card_present="",backlight="/sys/class/leds/lcd-backlight"}}
 trait kUacFeedback 0
 trait kSdManaged 0
 trait kUsbRole ""

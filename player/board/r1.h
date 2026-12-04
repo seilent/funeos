@@ -142,7 +142,6 @@ constexpr bool kStartPostpone = true;
 constexpr int kStartCostPct = 8;
 constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase", "nos"};
 
-constexpr const char* kBacklight = "/sys/class/backlight/backlight_pwm0";
 constexpr int kBacklightMax = 101;
 constexpr int kBacklightTop = 100;
 constexpr const char* kLed = "/sys/class/leds";
@@ -185,12 +184,12 @@ constexpr const char* kAxpVoltage = "/sys/module/axp2101/parameters/charge_volta
 constexpr const char* kCellVoltage = "/sys/class/power_supply/battery/voltage_now";
 constexpr const char* kChargeCurrent = "/sys/class/power_supply/usb/constant_charge_current_max";
 constexpr int kChargeNormal = 780;
-constexpr const char* kCardPresent = "/sys/bus/platform/drivers/md_ingenic,mmc/md_ingenic,mmc.1/present";
+constexpr Kernel kKernels[] = {{Gadget::Configfs, "/sys/kernel/config/usb_gadget/adb_demo",
+                                "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/file",
+                                "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/inquiry_string",
+                                "/sys/bus/platform/drivers/md_ingenic,mmc/md_ingenic,mmc.1/present",
+                                "/sys/class/backlight/backlight_pwm0"}};
 constexpr const char* kCardHost = "";
-constexpr Gadget kGadget = Gadget::Configfs;
-constexpr const char* kGadgetPath = "/sys/kernel/config/usb_gadget/adb_demo";
-constexpr const char* kGadgetLun = "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/file";
-constexpr const char* kGadgetInquiry = "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/inquiry_string";
 constexpr bool kAdbToggle = true;
 constexpr const char* kAdbScript = "/etc/init.d/adb/S440adb";
 constexpr bool kUacFeedback = true;

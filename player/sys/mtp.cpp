@@ -51,7 +51,7 @@ MtpPaths MtpPaths::at(const std::string& root, const std::string& run_dir)
 {
     MtpPaths p;
     p.root = root;
-    p.gadget = root + board::kGadgetPath;
+    p.gadget = root + board::kernel().gadget_path;
     p.ffs = p.gadget + "/functions/ffs.mtp";
     p.ffs_mount = root + "/dev/ffs-mtp";
     p.mounts = root + "/proc/mounts";

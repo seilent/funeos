@@ -11956,7 +11956,7 @@ int main(int argc, char** argv)
     uint32_t relay_frames = 0, null_frames = 0;
     Backlight light;
     if constexpr (!board::kHosted)
-        light.open(env("FUNEOS_BACKLIGHT", (std::string(board::kBacklight) + "/brightness").c_str()));
+        light.open(env("FUNEOS_BACKLIGHT", (std::string(board::kernel().backlight) + "/brightness").c_str()));
     Led led;
     auto led_open = [&] {
         if constexpr (board::kLedKind == board::LedKind::Pwm2)

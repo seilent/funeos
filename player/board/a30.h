@@ -151,7 +151,6 @@ constexpr bool kStartPostpone = false;
 constexpr int kStartCostPct = 8;
 constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase", "nos"};
 
-constexpr const char* kBacklight = "/sys/class/leds/lcd-backlight";
 constexpr int kBacklightMax = 255;
 constexpr int kBacklightTop = kBacklightMax;
 constexpr const char* kLed = "";
@@ -174,12 +173,9 @@ constexpr const char* kAxpVoltage = "";
 constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";
 constexpr int kChargeNormal = 0;
-constexpr const char* kCardPresent = "";
+constexpr Kernel kKernels[] = {{Gadget::AndroidUsb, "/sys/class/android_usb/android0", "", "", "",
+                                "/sys/class/leds/lcd-backlight"}};
 constexpr const char* kCardHost = "";
-constexpr Gadget kGadget = Gadget::AndroidUsb;
-constexpr const char* kGadgetPath = "/sys/class/android_usb/android0";
-constexpr const char* kGadgetLun = "";
-constexpr const char* kGadgetInquiry = "";
 constexpr bool kAdbToggle = true;
 constexpr const char* kAdbScript = "/usr/libexec/funeos-adb";
 constexpr bool kUacFeedback = false;

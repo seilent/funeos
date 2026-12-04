@@ -307,6 +307,13 @@ std::string fmt(const board::LedPick& v)
     return "{" + fmt(v.key) + "," + fmt(v.word) + "," + fmt(v.id) + "}";
 }
 
+std::string fmt(const board::Kernel& v)
+{
+    return "{gadget=" + fmt(v.gadget) + ",gadget_path=" + fmt(v.gadget_path) + ",gadget_lun=" + fmt(v.gadget_lun) +
+           ",gadget_inquiry=" + fmt(v.gadget_inquiry) + ",card_present=" + fmt(v.card_present) + ",backlight=" +
+           fmt(v.backlight) + "}";
+}
+
 template <class T, size_t N> std::string fmt(const std::array<T, N>& v);
 
 template <class T> std::string list(const T* v, size_t n)
@@ -414,15 +421,14 @@ int values()
     FD_TRAIT(kPcmNeedsJack) FD_TRAIT(kRunAheadMs) FD_TRAIT(kJackDetectMs) FD_TRAIT(kLpaSleep) FD_TRAIT(kBtRidesSleep)
     FD_TRAIT(kBtUart) FD_TRAIT(kWakeIrqRtc) FD_TRAIT(kWakeIrqBt) FD_TRAIT(kSleepWithRoute) FD_TRAIT(kLpaBufferMs)
     FD_TRAIT(kLpaPeriodMs) FD_TRAIT(kLpaWakeMarginMs) FD_TRAIT(kLpaNoStepMs) FD_TRAIT(kDop) FD_TRAIT(kDopMaxRate)
-    FD_TRAIT(kStartPace) FD_TRAIT(kStartPostpone) FD_TRAIT(kStartCostPct) FD_TRAIT(kFilters) FD_TRAIT(kBacklight)
+    FD_TRAIT(kStartPace) FD_TRAIT(kStartPostpone) FD_TRAIT(kStartCostPct) FD_TRAIT(kFilters)
     FD_TRAIT(kBacklightMax) FD_TRAIT(kBacklightTop) FD_TRAIT(kLed) FD_TRAIT(kLedKind) FD_TRAIT(kLedRed)
     FD_TRAIT(kLedBlue) FD_TRAIT(kLedLampLevels) FD_TRAIT(kLedPatterns) FD_TRAIT(kLedPwm) FD_TRAIT(kLedPicks)
     FD_TRAIT(kLedDefaults) FD_TRAIT(kLedLights) FD_TRAIT(kLedBlocks)
     FD_TRAIT(kBatterySupply) FD_TRAIT(kAcOnline) FD_TRAIT(kUsbOnline) FD_TRAIT(kAxpReg) FD_TRAIT(kAxpVoltage)
-    FD_TRAIT(kCellVoltage) FD_TRAIT(kChargeCurrent) FD_TRAIT(kChargeNormal) FD_TRAIT(kCardPresent) FD_TRAIT(kCardHost)
+    FD_TRAIT(kCellVoltage) FD_TRAIT(kChargeCurrent) FD_TRAIT(kChargeNormal) FD_TRAIT(kCardHost)
     FD_TRAIT(kKeyOffBoundMs)
-    FD_TRAIT(kGadget)
-    FD_TRAIT(kGadgetPath) FD_TRAIT(kGadgetLun) FD_TRAIT(kGadgetInquiry) FD_TRAIT(kUacFeedback) FD_TRAIT(kSdManaged)
+    FD_TRAIT(kKernels) FD_TRAIT(kUacFeedback) FD_TRAIT(kSdManaged)
     FD_TRAIT(kUsbRole)
     FD_TRAIT(kMem) FD_TRAIT(kArtAhead) FD_TRAIT(kAheadFloorKb) FD_TRAIT(kAheadSwitchKb) FD_TRAIT(kAheadMarginKb)
     FD_TRAIT(kArtAskedFirst) FD_TRAIT(kArtPreload) FD_TRAIT(kSaverGroundCut) FD_TRAIT(kBackdropRows) FD_TRAIT(kMixBands)
@@ -499,9 +505,9 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kVfatData", board::kVfatData);
     text("kCardGroup", board::kCardGroup);
     num("kPcmRateMin", board::kPcmRateMin);
-    text("kBacklight", board::kBacklight);
-    text("kGadget", name(board::kGadget));
-    text("kGadgetPath", board::kGadgetPath);
+    text("kBacklight", board::kKernels[0].backlight);
+    text("kGadget", name(board::kKernels[0].gadget));
+    text("kGadgetPath", board::kKernels[0].gadget_path);
     text("kCardHost", board::kCardHost);
     text("kUpdateKind", name(board::kUpdateKind));
     text("kUpdateFile", board::kUpdateFile);

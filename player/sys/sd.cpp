@@ -286,14 +286,14 @@ SdPaths SdPaths::at(const std::string& root, const std::string& run_dir, const s
 {
     SdPaths p;
     p.root = root;
-    p.present = *board::kCardPresent ? root + board::kCardPresent : "";
+    p.present = *board::kernel().card_present ? root + board::kernel().card_present : "";
     p.block = root + "/sys/block";
     p.mounts = root + "/proc/mounts";
     p.filesystems = root + "/proc/filesystems";
     p.proc = root + "/proc";
     p.mnt = root + board::kMount;
     p.dev = root + "/dev";
-    p.lun = root + board::kGadgetLun;
+    p.lun = root + board::kernel().gadget_lun;
     p.marker = run_dir + "/funeos.mkfs";
     p.check_marker = run_dir + "/funeos.fatck";
     p.check_out = run_dir + "/funeos.fatck.out";
@@ -1001,7 +1001,7 @@ std::string SdMachine::disk() const
 
 bool SdMachine::present(const std::string& d) const
 {
-    if constexpr (!*board::kCardPresent)
+    if (!*board::kernel().card_present)
         return !d.empty() && exists(p_.block + "/" + d) && exists(p_.dev + "/" + d) && on_card_host(p_.block, d);
     return !d.empty() && trim(read_small(p_.present)) == "Y" && exists(p_.block + "/" + d) && exists(p_.dev + "/" + d) &&
            on_card_host(p_.block, d);

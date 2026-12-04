@@ -36,7 +36,7 @@ else
 fi
 served= sstage= kept= work= bdir= lhost= ldir=
 mutable=(pub/published pub/promoted pub/release-notes.md rec/placed rec/notes.log)
-sitelogin= backlogin= genrepo= gencommit= gitco= run= tmpk=
+sitelogin= backlogin= gitco= run= tmpk=
 listed=() keyids=()
 declare -A lkd=() lsz=() lsh=() bman=() status=() since=()
 
@@ -46,13 +46,13 @@ fwseq() { "$repo/build/sign/fwseq.sh" "$1"; }
 field() { awk -v k="$2" '$1 == k {print $2}' "$1/.funeos-release" 2> /dev/null; }
 small() {
     case $1 in
-        *.sig | *.sha256 | */published | */promoted | *.md | *.txt | */SHA256SUMS | *.html | fw/index.json | fw/assets/*) return 0 ;;
+        *.sig | *.sha256 | */published | */promoted | *.md | *.txt | */SHA256SUMS | *.html | fw/index.json | player/index.json | fw/assets/*) return 0 ;;
     esac
     return 1
 }
 listing() {
     local top p s h
-    for top in fw apps; do
+    for top in fw apps player; do
         [[ ! -d $top ]] || find "$top" -mindepth 1 -print0
     done | LC_ALL=C sort -z | while IFS= read -r -d '' p; do
         [[ $p =~ ^[A-Za-z0-9._+/-]+$ ]] || { echo "site-publish: $what: the name $p is outside [A-Za-z0-9._+-]" >&2; return 1; }
@@ -111,7 +111,7 @@ tosite() { rsync -a --chmod=D755,F644 "$@" 8>&-; }
 conf_read() {
     local k a b x v
     local -A seen=()
-    [[ -f $conf ]] || die "no $conf (site, backup, gen, git, served, stage, kept, work, backupdir and ledger lines)"
+    [[ -f $conf ]] || die "no $conf (site, backup, git, served, stage, kept, work, backupdir and ledger lines)"
     [[ $(stat -c %a "$conf") == 600 ]] || die "$conf is not mode 600"
     while read -r k a b x || [[ -n $k ]]; do
         [[ -z $x ]] || die "$conf: the $k line has more fields"
@@ -141,11 +141,6 @@ conf_read() {
                 [[ -z $t || $(realpath -m "$b") == "$t"/* ]] || die "$conf: ledger $b is not under $t"
                 lhost=$a ldir=$b
                 ;;
-            gen)
-                [[ $a =~ ^/[A-Za-z0-9._/-]+$ && $a/ != */../* && $b =~ ^[0-9a-f]{40}$ ]] ||
-                    die "$conf: gen $a $b, want a funesite repo and a commit"
-                genrepo=$a gencommit=$b
-                ;;
             git)
                 [[ -z $b && $a =~ ^/[A-Za-z0-9._/-]+$ && $a/ != */../* ]] || die "$conf: git $a, want the funeOS checkout"
                 gitco=$a
@@ -154,7 +149,7 @@ conf_read() {
             *) die "$conf: unknown line $k" ;;
         esac
     done < "$conf"
-    for v in sitelogin:site backlogin:backup genrepo:gen gitco:git served:served sstage:stage kept:kept work:work bdir:backupdir \
+    for v in sitelogin:site backlogin:backup gitco:git served:served sstage:stage kept:kept work:work bdir:backupdir \
         ldir:ledger; do
         k=${v%%:*}
         [[ -n ${!k} ]] || die "$conf has no ${v#*:} line"
@@ -245,7 +240,7 @@ mkdir "$r/pull"
 cd "$served"
 listing > "$r/pull/list.txt"
 awk '$1 == "f" && $3 != "-" && $4 !~ /(^|\/)index\.html$/ && $4 !~ /^fw\/(assets|release|early)\// &&
-    ($4 ~ /^fw\/[^\/]+\/./ || $4 ~ /^apps\/[^\/]+\/[^\/]+\/./) {print $4}' "$r/pull/list.txt" | while read -r p; do
+    ($4 ~ /^fw\/[^\/]+\/./ || $4 ~ /^apps\/[^\/]+\/[^\/]+\/./ || $4 ~ /^player\/[^\/]+\/./) {print $4}' "$r/pull/list.txt" | while read -r p; do
     cp --parents "$p" "$r/pull/"
 done
 tar -C "$r/pull" -cf - .
@@ -261,7 +256,7 @@ EOF
     lkd=() lsz=() lsh=()
     local k s h p f
     while read -r k s h p; do
-        [[ $k =~ ^[fdl]$ && $s =~ ^([0-9]+|-)$ && $h =~ ^([0-9a-f]{64}|-)$ && $p =~ ^(fw|apps)(/[A-Za-z0-9._+-]+)+$ &&
+        [[ $k =~ ^[fdl]$ && $s =~ ^([0-9]+|-)$ && $h =~ ^([0-9a-f]{64}|-)$ && $p =~ ^(fw|apps|player)(/[A-Za-z0-9._+-]+)+$ &&
             /$p/ != */./* && /$p/ != */../* && -z ${lkd[$p]:-} ]] || die "the site list holds a bad line: $k $s $h $p"
         lkd[$p]=$k lsz[$p]=$s lsh[$p]=$h
     done < "$run/pull/list.txt"
@@ -270,12 +265,12 @@ EOF
         [[ ${lkd[$f]:-} == f && ${lsh[$f]} != - && $(sha "$run/pull/$f") == "${lsh[$f]}" &&
             $(stat -c %s "$run/pull/$f") == "${lsz[$f]}" ]] || die "the site read's $f is not its list line"
     done < <(cd "$run/pull" && find . -type f -printf '%P\0')
-    mkdir -p "$run/pull/fw" "$run/pull/apps"
+    mkdir -p "$run/pull/fw" "$run/pull/apps" "$run/pull/player"
 }
 backups() {
     remote manifests bdir <<'EOF'
 cd "$bdir"
-for d in fw/* apps/*/*; do
+for d in fw/* apps/*/* player/*; do
     [[ -d $d ]] || continue
     echo "== $d"
     if [[ -f $d/MANIFEST ]]; then
@@ -291,7 +286,7 @@ EOF
     while IFS= read -r line; do
         if [[ $line == "== "* ]]; then
             cur=${line#== }
-            [[ $cur =~ ^(fw/v[0-9.]+|apps/[a-z0-9]+/[0-9]+)$ ]] || die "the backup holds $cur"
+            [[ $cur =~ ^((fw|player)/v[0-9.]+|apps/[a-z0-9]+/[0-9]+)$ ]] || die "the backup holds $cur"
             bman[$cur]=
             continue
         fi
@@ -304,12 +299,13 @@ vpaths() {
     {
         for x in "${!lkd[@]}"; do
             [[ ${lkd[$x]} == d ]] || continue
-            if [[ $x =~ ^fw/[^/]+$ && ! $x =~ ^fw/(assets|release|early)$ ]] || [[ $x =~ ^apps/[^/]+/[^/]+$ ]]; then
+            if [[ $x =~ ^fw/[^/]+$ && ! $x =~ ^fw/(assets|release|early)$ ]] || [[ $x =~ ^(apps/[^/]+|player)/[^/]+$ ]]; then
                 echo "$x"
             fi
         done
         [[ ! -d $kept/fw ]] || (cd "$kept" && find fw -mindepth 1 -maxdepth 1 -type d ! -name '.*')
         [[ ! -d $kept/apps ]] || (cd "$kept" && find apps -mindepth 2 -maxdepth 2 -type d ! -name '.*' ! -path 'apps/.*')
+        [[ ! -d $kept/player ]] || (cd "$kept" && find player -mindepth 1 -maxdepth 1 -type d ! -name '.*')
     } | LC_ALL=C sort -u
 }
 kept_list() {
@@ -352,7 +348,13 @@ verb_for() {
         c=$n
     done
     case $c in
-        place) if [[ $p == fw/* ]]; then echo "early $v"; else echo "app $(appargs "$p")"; fi ;;
+        place)
+            case $p in
+                fw/*) echo "early $v" ;;
+                player/*) echo "player $v" ;;
+                *) echo "app $(appargs "$p")" ;;
+            esac
+            ;;
         promote) echo "promote $v" ;;
         notes) echo "notes $p FILE" ;;
         *) return 1 ;;
@@ -368,7 +370,11 @@ pathstate() {
     local -A kf=() ks=() sf=() ss=()
     local -a ahead=() behind=()
     ps= pv= pw=
-    if [[ $p == fw/* ]]; then vcmd="early ${p#fw/}"; else vcmd="app $(appargs "$p")"; fi
+    case $p in
+        fw/*) vcmd="early ${p#fw/}" ;;
+        player/*) vcmd="player ${p#player/}" ;;
+        *) vcmd="app $(appargs "$p")" ;;
+    esac
     if [[ ${lkd[$p]:-} != d ]]; then
         if [[ -f $k/rec/placed ]]; then
             ps=behind pv=restore pw="placed in the kept copy, the site lacks $p"
@@ -447,7 +453,7 @@ pathstate() {
     if ((${#ahead[@]})); then
         case ${ahead[0]} in
             place) ps=ahead pv=$vcmd pw="$p published on the site is not yet the kept one" ;;
-            promote) ps=ahead pv="promote ${p#fw/}" pw="$p is promoted on the site, not in the kept copy" ;;
+            promote) ps=ahead pv="promote ${p##*/}" pw="$p is promoted on the site, not in the kept copy" ;;
             notes) ps=ahead pv="notes $p FILE" pw="$p notes on the site are not the kept ones" ;;
         esac
         return 0
@@ -467,7 +473,7 @@ pathstate() {
             tr -d '\t' | sed 's/^[0-9a-f]\{64\}  //' | LC_ALL=C sort -u)
         own=$(verb_for "$p" "${off[@]}") || own=
         if [[ -z $own ]]; then
-            if [[ -f $k/pub/promoted ]]; then own="promote ${p#fw/}"; else own=$vcmd; fi
+            if [[ -f $k/pub/promoted ]]; then own="promote ${p##*/}"; else own=$vcmd; fi
         fi
         ps=ahead pv=$own pw="the backup copy of $p is not the kept one"
         return 0
@@ -658,6 +664,21 @@ expect() {
                 ecache="public, max-age=604800"
             fi
             ;;
+        player/*)
+            case $e in
+                html) etype=text/html ;;
+                json) etype=application/json ;;
+                md | sha256) etype=text/plain ;;
+                fnpl | sig) etype=application/octet-stream ;;
+                *) etype=text/plain ;;
+            esac
+            if [[ $p == player/index.json || $p == player/index.json.sig || $p == */ || $e == html || $b == release-notes.md ]]; then
+                ecache=no-cache
+                [[ $p != */ ]] || etype=text/html
+            elif [[ $p =~ ^player/v[0-9][^/]*/[^/]+\.(fnpl|sig|sha256)$ ]]; then
+                ecache="public, max-age=604800"
+            fi
+            ;;
         *) die "no header rule for $p" ;;
     esac
 }
@@ -712,70 +733,117 @@ public() {
 }
 boards_of() { (cd "$1/rec" && for f in sums-*.txt; do [[ -f $f ]] && b=${f#sums-} && echo "${b%.txt} $(awk 'NR == 1 {print $2}' "$f")"; done); }
 
+feed_back() {
+    remote feedread bdir <<'EOF'
+if [[ -f $bdir/player/feed.txt ]]; then
+    echo have
+    cat "$bdir/player/feed.txt"
+else
+    echo absent
+fi
+EOF
+    onbackup feedread > "$run/feedb" || die "the backup read of player/feed.txt failed"
+    sed 1d "$run/feedb" > "$run/feedb.txt"
+}
+feed_sync() {
+    local f=$kept/player/feed.txt
+    feed_back
+    if [[ $(head -n 1 "$run/feedb") == have ]]; then
+        [[ -f $f ]] || die "no $f, and the backup holds $backlogin:$bdir/player/feed.txt: run restore"
+        ! cmp -s "$run/feedb.txt" "$f" || return 0
+        cmp -s "$run/feedb.txt" <(head -c "$(stat -c %s "$run/feedb.txt")" "$f") ||
+            die "the backup copy $backlogin:$bdir/player/feed.txt is not $f or a start of it: read both"
+    elif [[ ! -f $f ]]; then
+        return 0
+    fi
+    remote bfeeddir bdir <<'EOF'
+mkdir -p "$bdir/player"
+EOF
+    onbackup bfeeddir || die "cannot make $bdir/player on the backup"
+    rsync -a "$f" "$backlogin:$bdir/player/feed.txt" 8>&- || die "the copy of $f to the backup failed"
+    feed_back
+    [[ $(head -n 1 "$run/feedb") == have ]] && cmp -s "$run/feedb.txt" "$f" ||
+        die "the backup copy $backlogin:$bdir/player/feed.txt does not read back as $f"
+    say "backup copy of player/feed.txt brought up"
+}
+feed_record() {
+    local built
+    built=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["built"])' "$1") || die "$1 has no built"
+    printf '%s %s %s\n' "$(sha "$1")" "$built" "$(sha "$2")" >> "$kept/player/feed.txt"
+    feed_sync
+}
+feed_published() {
+    local f=$kept/player/feed.txt k=$kept/player/index.json s=${lsh[player/index.json]:-} last=
+    [[ -z ${lkd[player/index.json]:-} || ${lkd[player/index.json]} == f && $s != - ]] ||
+        die "player/index.json on the site is not a regular file"
+    mkdir -p "$kept/player"
+    feed_sync
+    if [[ -f $f ]]; then
+        ! grep -qvE '^[0-9a-f]{64} [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z [0-9a-f]{64}$' "$f" ||
+            die "$f holds a line other than LISTSHA BUILT SIGSHA"
+        last=$(tail -n 1 "$f")
+    fi
+    if [[ -n $s && $s != "${last%% *}" ]]; then
+        [[ -f $k && -f $k.sig && $s == "$(sha "$k")" && ${lsh[player/index.json.sig]:-} == "$(sha "$k.sig")" ]] ||
+            die "the served player/index.json is not the last list of $f, nor the pair $k the last rebuild sent: read both"
+        feed_record "$k" "$k.sig"
+        last=$(tail -n 1 "$f")
+        say "rebuild: the pair the last rebuild sent is on the site, its line added to $f"
+    fi
+    pub=1970-01-01T00:00:00Z
+    [[ -z $last ]] || read -r _ pub _ <<< "$last"
+}
+
 rebuild() {
-    local f x n gl=$run/gen pages=0
+    local f x d built pub gl=$run/lists pem=$keys/funeos-feed-1/funeos-feed-1.pem
     backups
     pull
     allstates "" all || die "rebuild stops: a path above is ahead of or behind the kept copy, or a fault"
-    rm -rf "${gl:?}" "${run:?}/funesite"
-    mkdir -p "$gl/fw" "$run/funesite"
+    rm -rf "${gl:?}"
+    mkdir -p "$gl/fw"
     python3 "$here/fwlist.py" build --site "$sitetxt" --fw "$run/pull/fw" --list "$run/pull/list.txt" --out "$gl/fw/index.json" ||
         die "fwlist.py refuses the site's version dirs"
-    n=$(sha "$gl/fw/index.json")
-    git -C "$genrepo" archive "$gencommit" | tar -x -C "$run/funesite" || die "no funesite $gencommit in $genrepo"
-    python3 "$run/funesite/gen.py" fw "$gl/fw/index.json" "$run/pull/fw" "$gl" || die "gen.py fw failed"
-    python3 "$run/funesite/gen.py" apps "$run/pull/apps" "$gl" || die "gen.py apps failed"
-    [[ $(sha "$gl/fw/index.json") == "$n" ]] || die "gen.py changed fw/index.json"
-    [[ -z $(cd "$gl" && find . ! -type f ! -type d) ]] || die "gen.py wrote something other than files and dirs"
-    while IFS= read -r f; do
-        [[ $f =~ ^[A-Za-z0-9._/+-]+$ && $f != *..* ]] || die "gen.py wrote $f"
-        case $f in
-            fw/index.json | fw/index.html | fw/release/index.html | fw/early/index.html | apps/index.html | fw/assets/*) ;;
-            fw/*/source/index.html)
-                x=${f%/index.html}
-                [[ ${lkd[$x]:-} == d && ${lkd[${x%/source}]:-} == d && ${x%/source} != fw/*/* ]] || die "gen.py wrote $f for no version on the site"
-                ;;
-            fw/*/index.html | apps/*/index.html)
-                x=${f%/index.html}
-                [[ ${lkd[$x]:-} == d ]] || die "gen.py wrote $f for nothing on the site"
-                [[ $x != fw/*/* && $x != apps/*/*/* ]] || die "gen.py wrote $f"
-                ;;
-            *) die "gen.py wrote $f, outside the pages and fw/assets/" ;;
-        esac
-        pages=$((pages + 1))
-    done < <(cd "$gl" && find . -type f -printf '%P\n' | LC_ALL=C sort)
+    feed_published
+    for d in "$run"/pull/fw/* "$run"/pull/player/*; do
+        [[ -d $d ]] || continue
+        x=${d#"$run"/pull/}
+        [[ ! -e $d/notes.txt ]] || die "the site read holds $x/notes.txt"
+        [[ -f $kept/$x/rec/notes.txt ]] || die "no $kept/$x/rec/notes.txt for the feed entry of $x"
+        cp "$kept/$x/rec/notes.txt" "$d/notes.txt"
+    done
+    mkdir -p "$gl/player"
+    built=$(utc)
+    python3 "$here/fwlist.py" player --site "$sitetxt" --tree "$run/pull" --list "$run/pull/list.txt" --built "$built" \
+        --out "$gl/player/index.json" || die "fwlist.py refuses the site's version dirs for the feed"
+    [[ -f $pem && ! -L $pem ]] || die "no feed key $pem"
+    python3 "$repo/build/sign/fwstate.py" feedsign ${t:+--test} --key "$pem" --list "$gl/player/index.json" --published "$pub" \
+        --out "$gl/player/index.json.sig" || die "feedsign refuses the feed"
+    put "$gl/player/index.json" "$kept/player" index.json
+    put "$gl/player/index.json.sig" "$kept/player" index.json.sig
     remote rbstage sstage id <<'EOF'
-rm -rf "${sstage:?}/run-$id/gen"
-mkdir -p "$sstage/run-$id/gen"
+rm -rf "${sstage:?}/run-$id/lists"
+mkdir -p "$sstage/run-$id/lists"
 EOF
-    onstage rbstage || die "cannot make the site stage dir for the pages"
-    tosite "$gl/" "$sitelogin:$sstage/run-$id/gen/" || die "the copy of the pages to the site stage failed"
+    onstage rbstage || die "cannot make the site stage dir for the lists"
+    tosite "$gl/" "$sitelogin:$sstage/run-$id/lists/" || die "the copy of the lists to the site stage failed"
     remote rebuild-move served sstage id <<'EOF'
 r=$sstage/run-$id
 cd "$served"
 listing > "$r/now.txt"
 cmp -s "$r/now.txt" "$r/pull/list.txt" || die "the site changed since the read: $(diff "$r/pull/list.txt" "$r/now.txt" | grep '^[<>]' | head -n 3 | tr '\n' ' ')"
-cd "$r/gen"
-{
-    find . -type f ! -path ./fw/index.json -printf '%P\n' | LC_ALL=C sort
-    [[ ! -f fw/index.json ]] || echo fw/index.json
-} > "$r/moves"
-while read -r f; do
+for f in fw/index.json player/index.json.sig player/index.json; do
     mkdir -p "$served/$(dirname "$f")"
-    mv -T "$r/gen/$f" "$served/$f"
-done < "$r/moves"
+    mv -T "$r/lists/$f" "$served/$f"
+done
 EOF
-    onsite rebuild-move || die "rebuild stopped before or while it moved the pages"
-    while IFS= read -r f; do
-        x=$f
-        [[ $f != index.html && $f != */index.html ]] || x=${f%index.html}
-        fetch "$x" "$run/got"
-        [[ $(sha "$run/got") == "$(sha "$gl/$f")" ]] || die "$base/$x is not the page rebuild wrote"
-    done < <(cd "$gl" && find . -type f ! -path ./fw/index.json -printf '%P\n' | LC_ALL=C sort)
-    fetch fw/index.json "$run/got"
-    cmp -s "$run/got" "$gl/fw/index.json" || die "$base/fw/index.json is not the list rebuild wrote"
+    onsite rebuild-move || die "rebuild stopped before or while it moved the lists"
+    for f in fw/index.json player/index.json.sig player/index.json; do
+        fetch "$f" "$run/got"
+        cmp -s "$run/got" "$gl/$f" || die "$base/$f is not the one rebuild wrote"
+    done
     rm -f "${run:?}/got"
-    say "rebuild: $pages files read back, fw/index.json last, pages from funesite $gencommit"
+    feed_record "$gl/player/index.json" "$gl/player/index.json.sig"
+    say "rebuild: fw/index.json, player/index.json.sig and player/index.json read back, the feed built $built"
 }
 
 stage() {
@@ -797,7 +865,12 @@ stage() {
     [[ $(field "$a" rev) == "$rev" ]] || die "$a holds rev $(field "$a" rev), the tag $v in $gitco is $rev"
     tree=$run/tree-$v
     mkdir "$tree"
-    git -C "$gitco" archive "$v" build/sign | tar -x -C "$tree" || die "no build/sign in git archive $v"
+    git -C "$gitco" archive "$v" build/sign build/release/changes.txt | tar -x -C "$tree" ||
+        die "no build/sign and build/release/changes.txt in git archive $v"
+    python3 "$tree/build/sign/fwstate.py" imgchanges --changes "$tree/build/release/changes.txt" --seq "$seq" --out "$run/changes" ||
+        die "git archive $v's build/release/changes.txt does not pass fwstate.py's change line rules"
+    awk -v v="$v" '$1 == v' "$run/changes" > "$run/notes.txt"
+    [[ -s $run/notes.txt ]] || die "git archive $v's build/release/changes.txt has no $v line"
     ssh -o BatchMode=yes "$lhost" "cat $(printf %q "$ldir/signed.txt")" < /dev/null > "$run/ledger.txt" 8>&- ||
         die "cannot read the backup ledger $lhost:$ldir/signed.txt"
     . "$a/player/dev/boards.sh"
@@ -879,6 +952,7 @@ stage() {
             cmp -s "$review/$v/sums-$b.txt" "$k/rec/sums-$b.txt" || die "$k/rec/sums-$b.txt is not $review/$v/sums-$b.txt"
         done
         cmp -s "$a/.funeos-release" "$k/rec/.funeos-release" || die "$k/rec/.funeos-release is not $a's"
+        cmp -s "$run/notes.txt" "$k/rec/notes.txt" || die "$k/rec/notes.txt is not the $v lines of git archive $v's build/release/changes.txt"
         [[ $(cd "$s" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) == "$(cd "$k/pub/source" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)" ]] ||
             die "$k/pub/source is not $s"
         say "stage $v: $k is there and holds $a's files, on to the backup copy"
@@ -901,6 +975,7 @@ stage() {
         cp "$notes" "$tmpk/pub/release-notes.md"
         held_notes "$tmpk/pub/release-notes.md"
         cp "$a/.funeos-release" "$tmpk/rec/.funeos-release"
+        cp "$run/notes.txt" "$tmpk/rec/notes.txt"
         grep '^tree ' "$a-kernel-out/report.txt" > "$tmpk/rec/kernel.txt"
         awk -v t="$v" '$1 == t' "$run/ledger.txt" > "$tmpk/rec/ledger.txt"
         chmod -R u=rwX,go=rX "$tmpk"
@@ -1290,6 +1365,12 @@ restore() {
         tmpk=
         say "restore: $k back from the backup copy"
     done
+    feed_back
+    if [[ $(head -n 1 "$run/feedb") == have && ! -e $kept/player/feed.txt ]]; then
+        mkdir -p "$kept/player"
+        put "$run/feedb.txt" "$kept/player" feed.txt
+        say "restore: $kept/player/feed.txt back from the backup copy"
+    fi
     pull
     allstates "" restore || die "restore refused: a path above is ahead of the kept copy, or a fault; its verb first"
     for p in $(vpaths); do

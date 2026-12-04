@@ -619,7 +619,7 @@ Hub::~Hub() = default;
 void Hub::start()
 {
     const char** names = set_ == HubSet::Search ? kSearchNames : set_ == HubSet::Books ? kBookNames : kPivotNames;
-    chrome_.measure(fonts_, set_ == HubSet::Search ? "search" : set_ == HubSet::Books ? "audiobooks" : "music",
+    chrome_.measure(fonts_, set_ == HubSet::Search ? "search" : set_ == HubSet::Books ? "books" : "music",
                     std::vector<const char*>(names, names + pivots()));
     chrome_.set_active(pivot_);
     if (!snap_)

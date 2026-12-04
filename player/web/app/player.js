@@ -1130,7 +1130,7 @@ export class Player {
     if (s0.receiver || s0.service || s0.phoneFile !== undefined)
       throw { why: 'plays only on the device' };
     if (s0.book)
-      throw { why: 'audiobooks play on the device' };
+      throw { why: 'books play on the device' };
     if (!s0.track || !s0.slots)
       return false;
     const kept = { queue: this.queue, at: this.at, shuffle: this.shuffle, repeat: this.repeat, made: this.made,
@@ -1159,7 +1159,7 @@ export class Player {
           throw e;
         }
         if (items.some((it) => it.book))
-          throw { why: 'audiobooks play on the device' };
+          throw { why: 'books play on the device' };
         if (again && moved())
           continue;
         const rows = [];

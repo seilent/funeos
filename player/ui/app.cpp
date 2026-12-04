@@ -55,8 +55,8 @@ constexpr int64_t kSvcGuardMs = 1000;
 constexpr int64_t kSvcAskMs = 60000;
 constexpr int kVolUpPivot = -1;
 constexpr const char* kOsName = "fune";
-constexpr const char* kHomeOrder[] = {"music",     "audiobooks", "streaming", "bluetooth",
-                                     "playlists", "history",    "apps",      "settings"};
+constexpr const char* kHomeOrder[] = {"music",     "books",   "streaming", "bluetooth",
+                                     "playlists", "history", "apps",      "settings"};
 
 int home_rank(const char* name)
 {
@@ -6829,7 +6829,7 @@ void App::books_tick(int64_t now)
         Scope scope(Fit::Std, "home");
         books_sub_ = sub;
         for (Item& it : items_)
-            if (strcmp(it.name, "audiobooks") == 0) {
+            if (strcmp(it.name, "books") == 0) {
                 it.sub = books_sub_.c_str();
                 item_measure(it);
             }
@@ -6842,7 +6842,7 @@ void App::books_tick(int64_t now)
         return;
     books_item_ = n > 0;
     books_sub_ = sub;
-    home_item("audiobooks", books_sub_.c_str(), books_item_, now, "books_tick");
+    home_item("books", books_sub_.c_str(), books_item_, now, "books_tick");
 }
 
 void App::home_item(const char* name, const char* sub, bool on, int64_t now, const char* by)
@@ -34164,7 +34164,7 @@ bool App::item_page(int item, PageId& id) const
         PageId id;
     } kPages[] = {{"settings", PageId::Settings}, {"playlists", PageId::Playlists}, {"history", PageId::History},
                   {"bluetooth", PageId::Bt},      {"streaming", PageId::Stream},    {"apps", PageId::Apps},
-                  {"audiobooks", PageId::Books}};
+                  {"books", PageId::Books}};
     id = PageId::Hub;
     if (item < 0 || item >= (int)items_.size())
         return false;

@@ -128,8 +128,8 @@ struct Walk {
 
     bool parse(const std::string& text, int& bad, std::string& why)
     {
-        static const char* const homes[] = {"music",    "audiobooks", "playlists", "history",
-                                            "settings", "streaming",  "apps"};
+        static const char* const homes[] = {"music",    "books",     "playlists", "history",
+                                            "settings", "streaming", "apps"};
         static const std::pair<const char*, Verb> bare[] = {{"play", Verb::Play}, {"volume", Verb::Volume},
                                                             {"quickplay", Verb::Quickplay}, {"saver", Verb::Saver},
                                                             {"wake", Verb::Wake}, {"back", Verb::Back},
@@ -175,7 +175,7 @@ struct Walk {
                 }
                 if (w.size() != 2 || std::none_of(std::begin(homes), std::end(homes),
                                                   [&l](const char* h) { return l.name == h; })) {
-                    why = "home takes one of music audiobooks playlists history settings streaming apps";
+                    why = "home takes one of music books playlists history settings streaming apps";
                     return false;
                 }
             } else if (v == "open" && w.size() > 1 && w[1][0] == '#') {

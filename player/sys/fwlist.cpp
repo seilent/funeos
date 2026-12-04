@@ -26,15 +26,6 @@ bool ends(const std::string& s, const std::string& tail)
     return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
 }
 
-bool name_char(char c) { return isalnum((unsigned char)c) || c == '.' || c == '_' || c == '+' || c == '-'; }
-
-bool name_ok(const std::string& s)
-{
-    if (s.empty() || s[0] == '.' || s[0] == '-' || s.find("..") != std::string::npos)
-        return false;
-    return std::all_of(s.begin(), s.end(), name_char);
-}
-
 bool plain(const std::string& s)
 {
     return std::none_of(s.begin(), s.end(), [](char c) { return (unsigned char)c < 0x20 || c == 0x7f; });
@@ -52,7 +43,7 @@ bool twin_ok(const std::string& b, const std::string& n)
     if (n.size() <= head.size() + 4 || n.compare(0, head.size(), head) != 0 || !ends(n, ".bak"))
         return false;
     std::string m = n.substr(head.size(), n.size() - head.size() - 4);
-    return !m.empty() && std::all_of(m.begin(), m.end(), name_char);
+    return !m.empty() && std::all_of(m.begin(), m.end(), fw_name_char);
 }
 
 bool digits(const std::string& s, size_t max)
@@ -110,11 +101,9 @@ bool fw_hex32(const std::string& s)
     return s.size() == 32 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
 
-bool fw_name_ok(const std::string& s) { return name_ok(s); }
-
 std::string fw_name(const std::string& claim, const std::string& build, const std::string& md5)
 {
-    if (name_ok(claim))
+    if (fw_name_ok(claim))
         return claim;
     if (fw_hex32(build))
         return build.substr(0, 8);
@@ -133,9 +122,9 @@ std::string fw_shown(const std::string& claim, const std::string& build, const s
         b = b.substr(0, b.size() - 4);
     std::string kept;
     for (char c : b)
-        if (name_char(c))
+        if (fw_name_char(c))
             kept += c;
-    return name_ok(kept) ? kept : "unknown";
+    return fw_name_ok(kept) ? kept : "unknown";
 }
 
 bool fw_record(const std::string& text, const std::string& board, FwRecord& out)
@@ -576,8 +565,8 @@ bool fw_pl_read(const std::string& line, FwImage& m)
         m.word = line;
         return true;
     }
-    if ((f[0] != "ok" && f[0] != "older" && f[0] != "pin") || !name_ok(f[1]) || !digits(f[2], 10) ||
-        strtoull(f[2].c_str(), nullptr, 10) > 0xffffffffull || !name_ok(rest))
+    if ((f[0] != "ok" && f[0] != "older" && f[0] != "pin") || !fw_name_ok(f[1]) || !digits(f[2], 10) ||
+        strtoull(f[2].c_str(), nullptr, 10) > 0xffffffffull || !fw_name_ok(rest))
         return false;
     m.word = f[0];
     m.version = f[1];
@@ -700,7 +689,7 @@ bool fw_quiet_line(const std::string& line, FwQuiet& q)
         w = "cut";
     else if (tail.compare(0, no.size(), no) == 0)
         w = tail.substr(no.size());
-    if (!name_ok(v) || w.empty() || !std::all_of(w.begin(), w.end(), [](char c) { return c >= 'a' && c <= 'z'; }))
+    if (!fw_name_ok(v) || w.empty() || !std::all_of(w.begin(), w.end(), [](char c) { return c >= 'a' && c <= 'z'; }))
         return false;
     q = FwQuiet{w, v, 0, false};
     return true;
@@ -711,7 +700,7 @@ bool fw_quiet_mark(const std::string& text, FwQuiet& q)
     std::string rest;
     std::vector<std::string> f = fields(text.substr(0, text.find('\n')), 2, rest);
     if (f.empty() || (f[0] != "busy" && f[0] != "battery" && f[0] != "card" && f[0] != "handoff" && f[0] != "rescue") ||
-        !name_ok(f[1]) || !digits(rest, 10) || strtoull(rest.c_str(), nullptr, 10) > 0xffffffffull)
+        !fw_name_ok(f[1]) || !digits(rest, 10) || strtoull(rest.c_str(), nullptr, 10) > 0xffffffffull)
         return false;
     q = FwQuiet{f[0], f[1], (uint32_t)strtoull(rest.c_str(), nullptr, 10), true};
     return true;

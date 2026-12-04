@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -72,7 +74,16 @@ struct FwLineCtx {
 using FwClock = int64_t (*)();
 
 bool fw_hex32(const std::string& s);
-bool fw_name_ok(const std::string& s);
+
+inline bool fw_name_char(char c) { return isalnum((unsigned char)c) || c == '.' || c == '_' || c == '+' || c == '-'; }
+
+inline bool fw_name_ok(const std::string& s)
+{
+    if (s.empty() || s[0] == '.' || s[0] == '-' || s.find("..") != std::string::npos)
+        return false;
+    return std::all_of(s.begin(), s.end(), fw_name_char);
+}
+
 std::string fw_name(const std::string& claim, const std::string& build, const std::string& md5);
 std::string fw_shown(const std::string& claim, const std::string& build, const std::string& file);
 bool fw_record(const std::string& text, const std::string& board, FwRecord& out);

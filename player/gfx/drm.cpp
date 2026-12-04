@@ -704,7 +704,7 @@ void DrmPresenter::drm_scope(std::unique_lock<std::mutex>& lk)
         waits_++;
         wait_ns_ += mono_ns() - t0;
     }
-    cpu_seq_ = ++seq_;
+    cpu_seq_ = screen_seq_ = ++seq_;
 #ifdef FD_GL
     gpu_stale();
 #endif

@@ -727,14 +727,15 @@ struct PhaseStats {
 
 struct Stats {
     static constexpr int64_t kGapNs = 100000000, kLateNs = 20833000;
+    static constexpr uint32_t kSeqLabels = 32;
 
     bool on = false;
     std::vector<std::pair<std::string, PhaseStats>> ph;
     int64_t last_end = -1, log_from = -1, pan_end = -1;
     std::string last, pan_last;
-    std::pair<uint32_t, std::string> labels[8];
-    uint32_t label_gens[8] = {}, last_gen = 0, pan_gen = 0;
-    int64_t label_inputs[8] = {};
+    std::pair<uint32_t, std::string> labels[kSeqLabels];
+    uint32_t label_gens[kSeqLabels] = {}, last_gen = 0, pan_gen = 0;
+    int64_t label_inputs[kSeqLabels] = {};
     size_t label_at = 0;
     bool idled = false;
     int irq_fd = -1;
@@ -1523,10 +1524,12 @@ struct Stats {
     {
         if (!active())
             return;
+        if (to - from > kSeqLabels)
+            from = to - kSeqLabels;
         for (uint32_t q = from + 1; q - 1 != to; q++) {
-            label_gens[label_at % 8] = ring.idle_gen;
-            label_inputs[label_at % 8] = input;
-            labels[label_at++ % 8] = {q, k};
+            label_gens[label_at % kSeqLabels] = ring.idle_gen;
+            label_inputs[label_at % kSeqLabels] = input;
+            labels[label_at++ % kSeqLabels] = {q, k};
         }
     }
 
@@ -1539,7 +1542,7 @@ struct Stats {
         bool found = false;
         uint32_t gen = 0;
         int64_t input = -1;
-        for (size_t i = 0; i < 8; i++)
+        for (size_t i = 0; i < kSeqLabels; i++)
             if (labels[i].first == d.seq && !labels[i].second.empty()) {
                 k = labels[i].second;
                 gen = label_gens[i];

@@ -54,7 +54,7 @@ public:
     int64_t wait_ns() const { return wait_ns_; }
     uint32_t waits() const { return waits_; }
     uint32_t pans() const { return pans_; }
-    uint32_t posted_seq() const { return seq_; }
+    uint32_t posted_seq() const { return screen_seq_; }
     uint32_t missed() const { return 0; }
     uint32_t busy() const { return 0; }
     uint32_t stale() const { return 0; }
@@ -86,6 +86,7 @@ public:
     static constexpr int kParts = 4;
     std::unique_lock<std::mutex> scan_lock() const { return std::unique_lock<std::mutex>(mu_); }
     uint32_t scan_next_seq() { return ++seq_; }
+    uint32_t scan_screen_seq() { return screen_seq_ = ++seq_; }
     uint32_t scan_seq() const { return seq_; }
     uint32_t scan_cpu_seq() const { return cpu_seq_; }
     int scan_front(uint32_t* seq) const
@@ -192,7 +193,7 @@ private:
     mutable std::mutex mu_;
     std::condition_variable cv_;
     bool waiting_ = false;
-    uint32_t seq_ = 0, cpu_seq_ = 0, front_seq_ = 0;
+    uint32_t seq_ = 0, cpu_seq_ = 0, front_seq_ = 0, screen_seq_ = 0;
     int front_ = 0;
     bool scope_ = false, held_ = false, dark_ = false, cpu_full_ = false;
     int lay_b_ = 0, lay_last_ = 1;

@@ -267,6 +267,7 @@ void FbGlPresenter::win_post()
     if (gpu_win_post(lay_b_, rows_, own_, cpu_seq_, t) == GpuPost::Posted) {
         if (t >= 0) {
             lay_seq_[lay_b_] = cpu_seq_;
+            screen_seq_ = cpu_seq_;
             lay_t_[t] = true;
             conv_t_[t] = conv_ns_;
         }

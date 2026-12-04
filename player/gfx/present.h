@@ -419,7 +419,7 @@ public:
     int64_t wait_ns() const { return wait_ns_; }
     uint32_t waits() const { return waits_; }
     uint32_t pans() const { return pans_; }
-    uint32_t posted_seq() const { return seq_; }
+    uint32_t posted_seq() const { return screen_seq_; }
     uint32_t missed() const { return missed_; }
     uint32_t busy() const { return busy_; }
     uint32_t stale() const { return stale_; }
@@ -454,6 +454,7 @@ public:
     static constexpr int kScanTargets = 3;
     std::unique_lock<std::mutex> scan_lock() const { return std::unique_lock<std::mutex>(mu_); }
     uint32_t scan_next_seq() { return ++seq_; }
+    uint32_t scan_screen_seq() { return screen_seq_ = ++seq_; }
     uint32_t scan_seq() const { return seq_; }
     uint32_t scan_cpu_seq() const { return cpu_seq_; }
     int scan_front(uint32_t* seq) const
@@ -588,7 +589,7 @@ private:
     bool pending_ = false;
     int pend_buf_ = 0;
     uint32_t pend_seq_ = 0, front_seq_ = 0;
-    uint32_t seq_ = 0;
+    uint32_t seq_ = 0, screen_seq_ = 0;
     int64_t flip_ns_ = 0;
     int64_t conv_ns_ = 0;
     int64_t convert_ns_ = 0;
@@ -650,6 +651,7 @@ template <class P>
 constexpr bool kScanSet =
     std::is_same_v<decltype(std::declval<const P&>().scan_lock()), std::unique_lock<std::mutex>> &&
     std::is_same_v<decltype(std::declval<P&>().scan_next_seq()), uint32_t> &&
+    std::is_same_v<decltype(std::declval<P&>().scan_screen_seq()), uint32_t> &&
     std::is_same_v<decltype(std::declval<const P&>().scan_seq()), uint32_t> &&
     std::is_same_v<decltype(std::declval<const P&>().scan_cpu_seq()), uint32_t> &&
     std::is_same_v<decltype(std::declval<const P&>().scan_front(nullptr)), int> &&

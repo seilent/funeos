@@ -562,7 +562,7 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, uint32_t& seq)
     c.damage = GlRect{sc.x0, sc.y0, sc.x1, sc.y1};
     thist_[idx % 8] = own;
     gidx_[i] = idx;
-    seq = s.scan_next_seq();
+    seq = s.scan_screen_seq();
     gpu_seq_ = seq;
     table_->commit(seq, c);
     if constexpr (Presenter::kScanCopy) {

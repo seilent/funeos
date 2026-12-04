@@ -46,14 +46,19 @@ void (*g_log)(const char* line, size_t n) = nullptr;
 int vemit(const char* pre, const char* fmt, va_list ap)
 {
     char s[kLineMax];
-    size_t p = std::min(strlen(pre), sizeof s - 2);
-    memcpy(s, pre, p);
+    size_t p = g_log ? sizeof "v: " - 1 : 0;
+    memcpy(s, "v: ", p);
+    size_t q = std::min(strlen(pre), sizeof s - 2 - p);
+    memcpy(s + p, pre, q);
+    p += q;
     int n = vsnprintf(s + p, sizeof s - p - 1, fmt, ap);
     if (n < 0)
         return n;
     size_t len = std::min(p + (size_t)n, sizeof s - 2);
     if (len > p && s[len - 1] == '\n')
         len--;
+    if (g_log)
+        std::replace(s, s + len, '\n', ' ');
     s[len] = '\n';
     if (g_log)
         g_log(s, len + 1);

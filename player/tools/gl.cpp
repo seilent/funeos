@@ -365,6 +365,7 @@ void vsay(void (*put)(const char* s, size_t n), const char* fmt, va_list ap)
     if (n < 0)
         return;
     size_t len = std::min(p + (size_t)n, sizeof s - 2);
+    std::replace(s + p, s + len, '\n', ' ');
     s[len] = '\n';
     put(s, len + 1);
 }

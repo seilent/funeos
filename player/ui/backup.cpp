@@ -256,7 +256,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         const std::string& k = kv.first;
         if (k == "volumeLaw" || k == "output" || k == "dre" || k == "lyricsMode" || k == "saverDelay" ||
             k == "saverLyrics" || k == "saverLyricsDefault" || k == "saverDrift" || k == "saverLyricsForm" ||
-            k == "usbDebug" || k == "backgroundDefault" ||
+            k == "usbDebug" || k == "backgroundDefault" || k == "autoUpdateNotice" ||
             (k == "saverLyricsScene" && head["saverLyricsForm"] != "words") ||
             data_key_is(k, DataTag::Secret) || listed(kRetiredKeys, std::size(kRetiredKeys), k) ||
             (k == "swapTrackKeys" && board::kFourthKey))

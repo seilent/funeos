@@ -468,8 +468,8 @@ std::string prefs_text(const Prefs& p)
         kv("streaming", p.streaming ? "on" : "off");
     if (board::kPlayerPkg)
         kv("minorUpdates", p.minor_updates ? "on" : "off");
-    if (board::kPlayerPkg)
-        kv("autoUpdateNotice", p.auto_notice ? "on" : "off");
+    if (board::kPlayerPkg && p.auto_notice)
+        kv("autoUpdateNotice", "on");
     if (!p.bt_last_phone.empty())
         kv("btLastPhone", p.bt_last_phone);
     if (!p.bt_last_phone_name.empty())
@@ -567,7 +567,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
     Prefs p;
     PrefsRead r;
     bool steps = false, has_max = false, has_power = false, has_scale = false, scale_last = false;
-    bool prompt_default = false, has_seconds = false, has_off = false, has_hue = false;
+    bool prompt_default = false, has_seconds = false, has_off = false, has_hue = false, has_minor = false;
     int max_in = 0, power_in = 0, scale_in = 0, seconds_in = 0;
     size_t at = 0;
     while (at < text.size()) {
@@ -640,8 +640,10 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             if (board::kHasWifi && (v == "on" || v == "off"))
                 p.streaming = v == "on";
         } else if (k == "minorUpdates") {
-            if (board::kPlayerPkg && (v == "on" || v == "off"))
+            if (board::kPlayerPkg && (v == "on" || v == "off")) {
                 p.minor_updates = v == "on";
+                has_minor = true;
+            }
         } else if (k == "autoUpdateNotice") {
             if (board::kPlayerPkg && (v == "on" || v == "off"))
                 p.auto_notice = v == "on";
@@ -867,6 +869,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
                                 ? power_on_at(percent_volume(std::min(s, p.max_volume)), p.max_volume)
                                 : s;
     }
+    if (!has_minor)
+        p.auto_notice = false;
     if (read)
         *read = r;
     return p;

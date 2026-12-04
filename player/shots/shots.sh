@@ -177,7 +177,8 @@ shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones set
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package:prompt:turn settings:500:package:prompt16:back)
 [[ $board == a105 ]] && shot_list+=(settings:500:package settings:500:package:rows settings:500:package:rows:bottom
     settings:500:package:minor settings:500:package:empty settings:500:package:nocard settings:500:package:confirm
-    settings:500:package:uptconfirm settings:500:package:uptpush)
+    settings:500:package:uptconfirm settings:500:package:uptpush settings:500:package:notice
+    settings:500:package:notice:turn)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bt:500:headphones:none)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookkeys:500 bookkeys:500:slow)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookpage:2500 bookpage:2500:long bookhist:1000 bookhist:500:sheet

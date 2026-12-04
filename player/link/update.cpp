@@ -4,6 +4,7 @@
 #include "../core/log.h"
 #include "../lib/art.h"
 #include "../sys/fwlist.h"
+#include "../sys/update.h"
 #include "../ui/app.h"
 #include "server.h"
 
@@ -89,6 +90,11 @@ std::string text_of(UpdCode c, uint8_t code)
     if (c == UpdCode::WriteError && code == proto::err::readOnly)
         return kLinkWriteError;
     return link_err_text(code);
+}
+
+std::string battery_why()
+{
+    return "battery under " + std::to_string(update_battery_min()) + "%, charge or plug in first";
 }
 
 }
@@ -183,8 +189,10 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
             code = proto::err::badValue;
         else if (!(why = sig_reason(j.sig, hello_.board, c.body.u("size"))).empty())
             code = proto::err::badSignature;
-        else if (!app_.link_battery_ok())
+        else if (!app_.link_battery_ok()) {
             code = proto::err::refused;
+            why = battery_why();
+        }
         j.kind = UpdJob::Begin;
         j.size = (uint32_t)c.body.u("size");
         j.md5 = c.body.str("md5");
@@ -298,10 +306,12 @@ void LinkServer::pkg_cmd(Peer& p, LinkCommand& c, int64_t now)
         else if (!sf || sf->s.size() > sig::kPlStatementMax) {
             code = proto::err::badSignature;
             why = fw_pl_why("signature", "");
-        } else if (!app_.link_battery_ok())
+        } else if (!app_.link_battery_ok()) {
             code = proto::err::refused;
-        else
+            why = battery_why();
+        } else {
             j.sig.assign(sf->s.begin(), sf->s.end());
+        }
     } else if (!code && !p.pkg) {
         code = proto::err::badValue;
     }

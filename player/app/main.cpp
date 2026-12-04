@@ -213,7 +213,7 @@ std::vector<FwChange> shot_news(const std::string& m)
     if (m == "wide")
         return {{"v0.5.0", {std::string(sig::kChangeText, 'W')}}};
     std::vector<FwChange> out = {{"v0.5.0",
-                                  {"Player updates without a full flash", "MINOR UPDATES installs them quietly",
+                                  {"Player updates without a full flash", "AUTO UPDATE installs them quietly",
                                    "WHAT'S NEW in Settings > system > ABOUT"}}};
     if (m == "16") {
         out.clear();

@@ -793,7 +793,7 @@ const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web, bool rich
     if (defs && pkg) {
         RowDesc d = minor_updates_row();
         LinkWriter w;
-        w.str(r::key, d.id).str(r::label, "MINOR UPDATES").str(r::pivot, "firmware").u8(r::kind, d.kind);
+        w.str(r::key, d.id).str(r::label, "AUTO UPDATE").str(r::pivot, "firmware").u8(r::kind, d.kind);
         for (const std::string& v : d.values)
             w.str(r::value, v);
         for (const std::string& v : d.words)

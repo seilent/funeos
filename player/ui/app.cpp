@@ -14300,7 +14300,7 @@ void App::open_led_form(SettingsPage::Key k, int64_t now)
     if (!settings_.begin_key_pick(k, now))
         return;
     sheet_.led = true;
-    sheet_.title = k == SettingsPage::Key::MinorUpdates ? "minor updates"
+    sheet_.title = k == SettingsPage::Key::MinorUpdates ? "auto update"
                    : SettingsPage::led_level_key(k)    ? "brightness"
                                                        : "color";
     value_menu(-1, now);
@@ -15879,7 +15879,7 @@ std::vector<App::RowItem> App::row_group()
         if (!l.empty())
             out.push_back({SettingsPage::Key::None, EqField::Type, l, "", "", true});
         if constexpr (board::kPlayerPkg)
-            out.push_back({SettingsPage::Key::MinorUpdates, EqField::Type, "minor updates",
+            out.push_back({SettingsPage::Key::MinorUpdates, EqField::Type, "auto update",
                            prefs().minor_updates ? "on" : "off", "\nminor"});
         for (const FwImage& m : fw_list_.rows)
             out.push_back({SettingsPage::Key::None, EqField::Type, m.title,

@@ -75,4 +75,4 @@ system|update|-|action|UPDATE FIRMWARE||CHECKING||||readOnly,boardOnly
 bluetooth|btAudio|btAudio|toggle|BLUETOOTH|off,on|OFF,ON||||
 bluetooth|btCodec|btCodec|draft|CODEC|auto,aptx,aac,sbc|AUTO,APTX,AAC,SBC||||restart
 bluetooth|btCodecHeadphones|btCodecHeadphones|draft|CODEC|auto,ldac,aptx,aac,sbc|AUTO,LDAC,APTX,AAC,SBC||||restart
-firmware|minorUpdates|minorUpdates|toggle|MINOR UPDATES|off,on|OFF,ON||||boardOnly
+firmware|minorUpdates|minorUpdates|toggle|AUTO UPDATE|off,on|OFF,ON||||boardOnly

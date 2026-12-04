@@ -1757,7 +1757,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
     wrote(key, sr.dirty(r.t.w), sr.done, up, &sr.paid);
     if (sr.done)
         r.both = false;
-    if (layer == kNpText0 || layer == kNpText0 + 1)
+    if (layer == kNpText0 || layer == kNpText0 + 1 || layer == kNpRest || layer == kTailNpRest1)
         ink_scan(key, r.v, {}, id, r.ram);
     budget -= std::max(up, urow);
     if (sr.done && writing && !r.left.empty())

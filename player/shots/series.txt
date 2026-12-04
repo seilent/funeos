@@ -70,8 +70,11 @@ h0 v1,r1,a105 53-t11 queue:{0+55}:accentoff
 h1 v1,r1,a105 53-t11 queue:{0+55}:accentoff
 h1 v1,r1,a105,pb 08-hub-pivot t5:{0+22}:accentoff
 h1 v1,r1,a105,pb 08-artist-pivot t5artist:{-80+46}:accentoff
-h1 v1,r1,a105,pb 27-t5-drag gswipe:{0+46}:hub:accentoff
-h1 v1,r1,a105,pb 27-t5-cancel gswipe:{0+31}:cancel:accentoff
+h1 v1,r1,a105,dx160,a30 08-artist-swipe gswipe:{-17+47}:artist:accentoff
+h1 v1,r1,a105,pb,dx160,a30 27-t5-drag gswipe:{-17+47}:hub:accentoff
+h1 v1,r1,a105,pb,dx160,a30 27-t5-cancel gswipe:{-17+32}:cancel:accentoff
+h1 v1,r1,a105,dx160,a30 27-t5-clip gswipe:{-17+41}:clip:accentoff
+h1 v1,r1,a105,dx160,a30 27-t5-clipright gswipe:{-17+41}:clip:right:accentoff
 h1 v1,r1,a105 47-t6-open qp:{0+34}:full:0:play:accentoff
 h1 v1,r1,a105 47-t6-close qpx:{0+34}:full:0:play:accentoff
 h1 v1,r1,a105 47-t6-drag gswipe:{0+46}:follow:play:accentoff

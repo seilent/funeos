@@ -174,7 +174,8 @@ shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones set
     settings:500:package:notice settings:500:package:notice:turn)
 [[ $board == v1 ]] && shot_list+=(settings:500:package:prompt:navon settings:500:package:rows:bottom
     settings:500:package:longrun:bottom settings:500:package:longrun:root settings:500:about:sysnews:navon)
-[[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package:prompt:turn settings:500:package:prompt16:back)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package:prompt:turn settings:500:package:prompt16:back
+    settings:500:package:record)
 [[ $board == a105 ]] && shot_list+=(settings:500:package settings:500:package:rows settings:500:package:rows:bottom
     settings:500:package:minor settings:500:package:empty settings:500:package:nocard settings:500:package:confirm
     settings:500:package:uptconfirm settings:500:package:uptpush settings:500:package:notice

@@ -6269,7 +6269,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             fw_packages(fl, pk);
             bool notread = m == "notread" || m == "notreadtimed" || m == "notreadpkg" || m == "notreadboth" ||
                            m == "pkgtimed" || m == "cuttimed";
-            if (notread || m == "notlisted" || m == "capped" || m == "cappedtimed" || m == "empty") {
+            if (notread || m == "notlisted" || m == "capped" || m == "cappedtimed" || m == "empty" || m == "record") {
                 fl.record = true;
                 fl.not_listed = m == "notlisted" ? 4096 : 0;
                 fl.not_read = notread ? 4096 : 0;
@@ -6278,14 +6278,16 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 fl.timed = m == "notreadtimed" || m == "pkgtimed" || m == "cuttimed";
                 fl.capped = m == "capped" || m == "cappedtimed";
                 fl.walk_timed = m == "cappedtimed";
-                if (m == "empty") {
+                if (m == "empty" || m == "record") {
                     FwImage k;
                     k.known = true;
                     k.version = "v0.4.5";
                     k.name = std::string(board::kName) + ".upt.v0.4.5-0123abcd.bak";
                     k.path = k.name;
                     k.title = fw_shown(k.version, k.build, k.name);
-                    fl.rows = {k};
+                    if (m == "empty")
+                        fl.rows.clear();
+                    fl.rows.push_back(k);
                 }
             }
             if (m == "busy" || m == "nocard") {

@@ -16,6 +16,13 @@ std::string trimmed(std::string s)
     return s.substr(at);
 }
 
+std::string upper_first(std::string s)
+{
+    if (!s.empty() && s[0] >= 'a' && s[0] <= 'z')
+        s[0] = (char)(s[0] - 'a' + 'A');
+    return s;
+}
+
 std::vector<std::string> lines_of(const std::string& text)
 {
     std::vector<std::string> out;

@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -31,9 +32,19 @@ std::string random_hex(size_t bytes);
 std::string host_name();
 bool running_as_root();
 bool running_elevated();
-std::string exe_dir(std::string* why = nullptr);
 
 #ifdef _WIN32
+struct HttpGot {
+    int status = 0;
+    uint64_t bytes = 0;
+    std::string why, detail;
+};
+
+using HttpSink = std::function<bool(const uint8_t*, size_t)>;
+
+FILE* open_new(const std::string& path);
+bool http_get(const std::string& url, const std::string& agent, uint64_t stall_ms, const HttpSink& sink,
+              const std::function<bool()>& cancelled, HttpGot& got);
 std::wstring wide(const std::string& s);
 std::wstring wpath(const std::string& path);
 std::string narrow(const wchar_t* s);

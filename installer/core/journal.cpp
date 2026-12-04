@@ -95,6 +95,15 @@ bool journal_broken(const Journal& j)
     return false;
 }
 
+bool journal_wrote_funeos(const Journal& j) { return j.has("flash_F") || j.has("fb_write") || j.has("gpt_written"); }
+
+bool journal_keeps_release(const Journal& j)
+{
+    std::string f = j.flow_open() ? j.flow() : "";
+    bool card = j.has("card") && !j.later("card_drop", "card");
+    return (f == "install" || f == "reinstall") && (card || journal_wrote_funeos(j));
+}
+
 int64_t journal_time(const std::string& v)
 {
     int64_t t = 0;
@@ -148,7 +157,7 @@ std::string Journal::text() const
     return t;
 }
 
-bool Journal::open(const std::string& path, std::string& why)
+bool Journal::open(const std::string& path, std::string& why, bool write)
 {
     path_ = path;
     folder_.clear();
@@ -161,7 +170,7 @@ bool Journal::open(const std::string& path, std::string& why)
             why = "cannot read " + path;
             return false;
         }
-        if (!make_dirs(dir_of(path))) {
+        if (write && !make_dirs(dir_of(path))) {
             why = "cannot make " + dir_of(path);
             return false;
         }
@@ -176,7 +185,7 @@ bool Journal::open(const std::string& path, std::string& why)
         parse("", bad);
         return false;
     }
-    if (keep.size() != text.size() && !write_file(path, keep)) {
+    if (write && keep.size() != text.size() && !write_file(path, keep)) {
         why = "cannot repair " + path;
         return false;
     }

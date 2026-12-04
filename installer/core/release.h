@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../../player/sig/sig.h"
@@ -78,6 +79,17 @@ struct A30Release : Release {
 };
 
 struct DX160Release : Release {};
+
+struct A105Set {
+    A105Release latest;
+    bool has_latest = false, cancelled = false;
+    std::vector<A105Release> kept;
+    std::vector<std::pair<std::string, std::string>> refused, failed;
+    std::vector<std::string> lines;
+    std::string none, folder;
+    bool any() const { return has_latest || !kept.empty(); }
+    const A105Release* find(const std::string& sha) const;
+};
 
 std::string upt_parse(const uint8_t* raw, uint64_t file_size, const UptBoard& b, UptHeader& out);
 bool release_build();

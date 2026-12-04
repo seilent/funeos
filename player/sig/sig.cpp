@@ -52,6 +52,8 @@ Table release_table(Purpose p)
         return {kFwKeys.data(), kFwKeys.size()};
     case Purpose::Svc:
         return {kSvcKeys.data(), kSvcKeys.size()};
+    case Purpose::Feed:
+        break;
     }
     return {nullptr, 0};
 }
@@ -65,6 +67,8 @@ Table test_table(Purpose p)
         return {kFwKeysTest.data(), kFwKeysTest.size()};
     case Purpose::Svc:
         return {kSvcKeysTest.data(), kSvcKeysTest.size()};
+    case Purpose::Feed:
+        break;
     }
 #elif defined(FD_SIG_FWTEST)
     if (p == Purpose::Firmware || p == Purpose::Player)
@@ -145,6 +149,8 @@ const char* tag(Purpose p)
         return "funeos-svc-v1";
     case Purpose::Player:
         return "funeos-player-v1";
+    case Purpose::Feed:
+        return "funeos-feed-v1";
     }
     return "";
 }
@@ -164,8 +170,11 @@ std::string trust_mark()
 Verdict verify(Purpose p, const uint8_t* id, const uint8_t* body, size_t n, const uint8_t* sig)
 {
     const Key* k = find(p, id);
-    if (!k)
-        return Verdict::UnknownKey;
+    return k ? verify_point(p, k->point, body, n, sig) : Verdict::UnknownKey;
+}
+
+Verdict verify_point(Purpose p, const uint8_t* point, const uint8_t* body, size_t n, const uint8_t* sig)
+{
     uint8_t hash[kShaLen];
     Sha256 h;
     const char* t = tag(p);
@@ -180,7 +189,7 @@ Verdict verify(Purpose p, const uint8_t* id, const uint8_t* body, size_t n, cons
     mbedtls_mpi_init(&r);
     mbedtls_mpi_init(&s);
     bool ok = mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
-              mbedtls_ecp_point_read_binary(&grp, &q, k->point, kPointLen) == 0 && mbedtls_ecp_check_pubkey(&grp, &q) == 0 &&
+              mbedtls_ecp_point_read_binary(&grp, &q, point, kPointLen) == 0 && mbedtls_ecp_check_pubkey(&grp, &q) == 0 &&
               mbedtls_mpi_read_binary(&r, sig, kSigLen / 2) == 0 &&
               mbedtls_mpi_read_binary(&s, sig + kSigLen / 2, kSigLen / 2) == 0 &&
               mbedtls_ecdsa_verify(&grp, hash, sizeof hash, &q, &r, &s) == 0;

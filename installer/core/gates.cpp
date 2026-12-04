@@ -25,9 +25,7 @@ const Row kRows[] = {
     {Gate::OemUnlock, "G_OEMUNLOCK", "Developer options: turn on OEM unlocking and confirm."},
     {Gate::Battery, "G_BATTERY", "Charge the player to 50 % (now {0} %). Leave it connected."},
     {Gate::Space, "G_SPACE", "This needs {0} GB free on {1} (now {2} GB). Free space or choose another folder."},
-    {Gate::CardFile, "G_CARD_FILE",
-     "Copy a105.upt and a105.upt.sig from the installer folder to the top folder of the player's microSD card "
-     "(connect the player to this computer as a media device, or use a card reader)."},
+    {Gate::CardFile, "G_CARD_FILE", "Put a microSD card with {0} MB free in the player."},
     {Gate::Wipe, "G_WIPE",
      "The player shows Android recovery. Pick Wipe data/factory reset with the volume keys, press the power key, "
      "confirm."},
@@ -61,7 +59,6 @@ const Row kRows[] = {
 
 const char* const kKeepAwake = "Keep this computer awake and its lid open while it works.";
 const char* const kPcBattery = "This computer runs on battery under {0} %; connect its charger.";
-const char* const kExtractFirst = "Extract the zip first.";
 const char* const kDriverCli = "Windows needs a driver for the player's debug connection. Type yes below, then select "
                                "Yes in the Windows prompt. A standard account needs an administrator's password here.";
 const char* const kDriverFuneos =
@@ -82,6 +79,21 @@ const char* const kScreenOff = "If the screen is off, press the power key.";
 const char* const kLocking = "Locking the player, about 1 minute. Keep the cable in.";
 const char* const kUnplugged = "The player was disconnected. Connect it again; the installer goes on where it was.";
 const char* const kPutCard = "Put a microSD card in the player.";
+const char* const kCardBack =
+    "The microSD card changed after funeOS was copied to it. Put that card back in the player.";
+const char* const kCardSpace =
+    "The microSD card in the player needs {0} MB free (now {1} MB). Free space on it, then {2}.";
+const char* const kCardCopying = "Copying funeOS to the player's microSD card: {0} of {1} MB.";
+const char* const kCardNotCopied = "The funeOS files did not copy to the microSD card ({0}). {1}";
+const char* const kCardNoWrite = "The player cannot write to its microSD card. {0}";
+const char* const kPinKept = "This install goes on with funeOS {0}, the version it started with.";
+const char* const kPinRefused =
+    "This install started with funeOS {0}, which this installer does not install. {1}, then install again.";
+const char* const kPinMissing = "funeOS {0}, the version this install started with, is not on this computer yet. {1} "
+                                "to get it.";
+const char* const kPinNotInFolder = "funeOS {0}, the version this install started with, is not in {1}. Run the "
+                                    "installer again with --release naming a folder that holds it.";
+const char* const kNotDownloaded = "funeOS did not download ({0}). {1}";
 const char* const kCardCheck = "The player checks its card.";
 const char* const kInstalling = "The player is installing funeOS.";
 const char* const kCharging = "The player is charging. Leave the cable in.";

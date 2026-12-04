@@ -23,7 +23,8 @@ namespace {
 constexpr uint64_t kAllowMs = 1000, kBatteryMs = 30000, kSpaceMs = 5000, kSlowMs = 2000, kConnectMs = 5000;
 constexpr uint64_t kHbStillMs = 10000, kHbGapMs = 3000, kProgressMs = 2000, kSayMs = 30000, kRestoreWaitMs = 30000;
 constexpr uint64_t kStartMs = 40000, kHealthyMs = 900000, kOffBusMs = 60000, kGlUpMs = 3000;
-constexpr uint64_t kSpaceSpare = 1ull << 30;
+constexpr uint64_t kSpaceSpare = 1ull << 30, kMb = 1000000;
+constexpr size_t kPushChunk = 4 * kSyncDataMax;
 constexpr int kBatteryMin = 50, kTriesMin = 3;
 constexpr int64_t kUnlockWaitS = (int64_t)(kFbUnlockMs / 1000) + 300;
 constexpr uint64_t kToFastbootMs = 60000, kGoneMs = 15000, kGoneStepMs = 500, kFaultGoneMs = 10000, kFbGoneMs = 2000;
@@ -45,13 +46,6 @@ std::string lowered(std::string s)
     for (char& c : s)
         if (c >= 'A' && c <= 'Z')
             c = (char)(c - 'A' + 'a');
-    return s;
-}
-
-std::string upper_first(std::string s)
-{
-    if (!s.empty() && s[0] >= 'a' && s[0] <= 'z')
-        s[0] = (char)(s[0] - 'a' + 'A');
     return s;
 }
 
@@ -289,7 +283,8 @@ std::string default_folder(const std::string& serial)
 FlowResult Flow::install()
 {
     want_ = "install";
-    if (!io_.release_a105 && !io_.release_a30 && !io_.release_a50 && !io_.release_dx160)
+    rel_ = io_.a105 && io_.a105->has_latest ? &io_.a105->latest : nullptr;
+    if (!(io_.a105 && io_.a105->any()) && !io_.release_a30 && !io_.release_a50 && !io_.release_dx160)
         return {Outcome::Failed, "release", "No release to install.", "Nothing on the player was changed."};
     return run();
 }
@@ -1078,7 +1073,7 @@ bool Flow::seen_outside(Step& w, Adb* a)
         return true;
     j_.add("fb_verdict", "outside");
     std::string text = "The player restarted after its loader did not answer " + silent_what() + ".", cmdline;
-    bool armed = a && io_.release_a105 && sh_cat(*a, "/proc/cmdline", cmdline) &&
+    bool armed = a && rel_ && sh_cat(*a, "/proc/cmdline", cmdline) &&
                  !cmdline_has(cmdline, "skip_initramfs") &&
                  rec_mine(rec_view(*a), Orientation::funeos_on(cmdline_value(cmdline, "androidboot.slot_suffix")));
     w = fail(text + (armed ? " The player waits in its recovery; " + rerun_word() + "."
@@ -1124,17 +1119,20 @@ void Flow::no_driver(const UsbDevice& d)
         present(Gate::Driver, no_driver_text(d));
 }
 
-bool Flow::bind(const std::string& key, std::string& why)
+bool Flow::bind(const std::string& key, Step& w)
 {
+    std::string why;
     if (!unit_key_ok(key)) {
-        why = "The player reports a serial the installer cannot use (" + journal_shown(key) + ").";
+        w = fail("The player reports a serial the installer cannot use (" + journal_shown(key) + ").");
         return false;
     }
     key_ = key;
     if (flow_board() == Board::A30)
         pending_ = j_;
-    if (!j_.open(path_join(unit_dir(io_.data, key), kJournalFile), why))
+    if (!j_.open(path_join(unit_dir(io_.data, key), kJournalFile), why)) {
+        w = fail(why);
         return false;
+    }
     if (j_.lines().empty()) {
         std::string from = !io_.folder.empty() ? io_.folder : default_folder(key), lwhy;
         if (file_exists(path_join(from, kJournalFile))) {
@@ -1142,18 +1140,69 @@ bool Flow::bind(const std::string& key, std::string& why)
             if (j_.load_copy(from, key, lwhy, &damaged)) {
                 note("Loaded the journal from " + from + ".");
             } else if (damaged) {
-                why = lwhy;
+                w = fail(lwhy);
                 return false;
             } else {
                 io_.log.line("journal copy not loaded: " + lwhy);
             }
         }
     }
-    if (!j_.bind_unit(key, why))
+    if (!j_.bind_unit(key, why)) {
+        w = fail(why);
         return false;
+    }
     io_.log.open(log_path(io_.data, io_.clock.unix_s(), key));
     bound_ = true;
-    return true;
+    return want_ != "install" || !io_.a105 || pin(w);
+}
+
+bool Flow::pin(Step& w)
+{
+    const A105Set& set = *io_.a105;
+    std::istringstream line(j_.get("release"));
+    std::string sha, version;
+    line >> sha >> version;
+    auto noted = [&](const std::vector<std::pair<std::string, std::string>>& in) -> const std::string* {
+        for (const auto& p : in)
+            if (p.first == sha)
+                return &p.second;
+        return nullptr;
+    };
+    if (journal_keeps_release(j_) && !sha.empty() && (!rel_ || sha != rel_->sha_hex)) {
+        if (const A105Release* k = set.find(sha)) {
+            if (rel_)
+                note(fill(kPinKept, {k->version}));
+            rel_ = k;
+            return true;
+        }
+        const std::string *refused = noted(set.refused), *failed = noted(set.failed);
+        std::string v = journal_shown(version);
+        if (refused && journal_wrote_funeos(j_)) {
+            io_.log.line("the kept release " + sha + ": " + *refused);
+            w = told(Outcome::Stopped, "pin_refused", fill(kPinRefused, {v, io_.ui.restore_android()}), state_name());
+            return false;
+        }
+        if (refused) {
+            io_.log.line("the kept release " + sha + ": " + *refused + "; the card is pushed again");
+            if (!j_.add("card_drop", sha)) {
+                w = journal_failed();
+                return false;
+            }
+        } else if (failed || (!rel_ && set.folder.empty())) {
+            w = told(Outcome::Failed, "release",
+                     failed ? fill(kNotDownloaded, {*failed, io_.ui.retry(true)}) : set.none, state_name());
+            return false;
+        } else {
+            w = told(Outcome::Stopped, "pin_missing",
+                     set.folder.empty() ? fill(kPinMissing, {v, upper_first(rerun_word())})
+                                        : fill(kPinNotInFolder, {v, set.folder}),
+                     state_name());
+            return false;
+        }
+    }
+    if (!rel_)
+        w = told(Outcome::Failed, "release", set.none, state_name());
+    return rel_ != nullptr;
 }
 
 bool Flow::pending_start(std::string& why)
@@ -1241,7 +1290,7 @@ void Flow::start_flow(const std::string& kind)
     j_.add("order", "recovery");
     if (offer) {
         j_.add("again", "1");
-        j_.add("install_again", io_.release_a105->sha_hex + " " + std::to_string(t));
+        j_.add("install_again", rel_->sha_hex + " " + std::to_string(t));
     }
 }
 
@@ -1252,8 +1301,8 @@ void Flow::settle()
         j_.set_folder(base);
     std::string sub = j_.get("backup_sub");
     folder_ = sub.empty() ? base : path_join(base, sub);
-    if (io_.release_a105 && want_ == "install" && flow_board() == Board::A105) {
-        const A105Release& r = *io_.release_a105;
+    if (rel_ && want_ == "install" && flow_board() == Board::A105) {
+        const A105Release& r = *rel_;
         std::string line = r.sha_hex + " " + r.version + " " + std::to_string(r.seq);
         if (j_.get("release") != line)
             j_.add("release", line);
@@ -1263,7 +1312,7 @@ void Flow::settle()
 
 bool Flow::again_used() const
 {
-    return io_.release_a105 && head_word(j_.kept("install_again")) == io_.release_a105->sha_hex;
+    return rel_ && head_word(j_.kept("install_again")) == rel_->sha_hex;
 }
 
 Flow::Step Flow::unstarted(const Seen& s, const std::string& mode)
@@ -1323,10 +1372,12 @@ Flow::Step Flow::rec_later(Adb& a)
         wait_line(kInstalling);
         return again();
     }
+    if (v.record && v.kind == "install" && v.state == "armed" && v.sha != rel_->sha_hex && last_close(j_) == "handed")
+        return done("handed", hand_page());
     std::string cmdline;
     sh_cat(a, "/proc/cmdline", cmdline);
     Orientation f = Orientation::funeos_on(cmdline_value(cmdline, "androidboot.slot_suffix"));
-    bool mine = rec_mine(v, f) && v.seq_ok && v.seq == io_.release_a105->seq;
+    bool mine = rec_mine(v, f) && v.seq_ok && v.seq == rel_->seq;
     if (!mine) {
         bool split = false;
         std::string why;
@@ -1337,7 +1388,7 @@ Flow::Step Flow::rec_later(Adb& a)
             show(Gate::RecMenu);
             return again();
         }
-        std::string older = v.seq_ok ? release_seq_check(*io_.release_a105, (uint32_t)v.seq) : "";
+        std::string older = v.seq_ok ? release_seq_check(*rel_, (uint32_t)v.seq) : "";
         if (!older.empty())
             return told(Outcome::Stopped, "older", older, state_name());
     }
@@ -1409,7 +1460,7 @@ const StockModel* Flow::rows() const { return io_.stock.find(model()); }
 bool Flow::flash_done() const
 {
     std::string f = j_.get("flash_F");
-    return f.rfind("done ", 0) == 0 && io_.release_a105 && f.substr(5) == io_.release_a105->sha_hex;
+    return f.rfind("done ", 0) == 0 && rel_ && f.substr(5) == rel_->sha_hex;
 }
 
 bool Flow::stock_seen(const Orientation& o) const
@@ -1462,7 +1513,7 @@ Flow::Step Flow::dispatch(const Seen& s)
     Board board = unit_board(s.kind);
     if (board == Board::DX160 || board == Board::A30)
         return told(Outcome::Stopped, "other_board", gate_text(Gate::OtherBoard), state_name());
-    if (want_ == "install" && !io_.release_a105)
+    if (want_ == "install" && !(io_.a105 && io_.a105->any()))
         return told(Outcome::Failed, "release", io_.a105_why, state_name());
     if (s.kind == UnitKind::FuneosNoAdb)
         return stop("noadb", std::string(kNoAdbNote) + ", then " + rerun_word() + ".");
@@ -1520,11 +1571,11 @@ Flow::Step Flow::dispatch(const Seen& s)
         }
         if (serial.empty())
             return fail(no_serial_text(s.dev));
-        std::string why;
         if (!bound_) {
             serial_ = serial;
-            if (!bind(serial, why))
-                return fail(why);
+            Step w;
+            if (!bind(serial, w))
+                return w;
         }
         if (!begin(s, fmode))
             return unstarted(s, fmode);
@@ -1630,13 +1681,13 @@ Flow::Step Flow::stock_step(const Seen& s)
     }
     if (!j_.has("preflight"))
         return preflight(a, p, run);
+    if (!j_.has("card") || j_.later("card_drop", "card"))
+        return card_step(a, false);
     if (kind_ == "reinstall") {
         none_line(kToLoader);
         a.reboot_bootloader();
         return again();
     }
-    if (!j_.has("card"))
-        return card_step(a);
     std::string ch = j_.get("choices");
     bool internal = false;
     PartSet parts = PartSet::Small;
@@ -1800,42 +1851,166 @@ Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
     return now();
 }
 
-Flow::Step Flow::card_step(Adb& a)
+Flow::Step Flow::card_step(Adb& a, bool funeos)
 {
-    std::string vol, why = card_files(a, vol);
+    bool ready = true, stuck = false;
+    std::string dir = card_dir(a, funeos, ready, stuck);
     if (lost())
         return reconnect();
-    if (!why.empty()) {
-        io_.log.line("the card: " + why);
-        present(Gate::CardFile, vol.empty() ? std::string(kPutCard) : gate_text(Gate::CardFile));
+    if (stuck)
+        return bounded_wait("card_write", kStartMs, kCardCheck, fill(kCardNoWrite, {io_.ui.retry(true)}));
+    wait_done("card_write");
+    if (dir.empty()) {
+        uint64_t sig = 0;
+        file_size(rel_->sig, sig);
+        present(Gate::CardFile, gate_text(Gate::CardFile, {std::to_string((rel_->size + sig + kMb - 1) / kMb)}));
         return again(kSlowMs);
     }
-    if (gate_ == Gate::CardFile)
-        gate_ = Gate::None;
-    j_.add("card", "ok " + vol);
-    return now();
+    if (!ready)
+        return bounded_wait("card", kBootWaitMs, kCardCheck, "The player still checks its card after 10 minutes.");
+    wait_done("card");
+    std::string why = card_files(a, dir);
+    if (lost())
+        return reconnect();
+    if (why.empty()) {
+        if (gate_ == Gate::CardFile)
+            gate_ = Gate::None;
+        return j_.add("card", "ok " + dir) ? now() : journal_failed();
+    }
+    io_.log.line("the card: " + why);
+    if (j_.get("card_pushed") == rel_->sha_hex)
+        return stop("card_copy", fill(kCardNotCopied, {why, io_.ui.retry(true)}));
+    return card_push(a, dir);
 }
 
-std::string Flow::card_files(Adb& a, std::string& vol)
+std::string Flow::card_dir(Adb& a, bool funeos, bool& ready, bool& stuck)
 {
-    vol.clear();
-    std::vector<SyncEnt> ents;
-    if (!a.sync_start())
-        return a.error();
-    if (!a.list(kStorage, ents)) {
-        a.sync_end();
-        return std::string(kStorage) + ": " + a.error();
+    ready = true;
+    stuck = false;
+    if (funeos) {
+        std::string out, files;
+        for (const char* f : {"funeos.fatck", "funeos.fatfix", "funeos.mkfs", "funeos.sdrel"})
+            files += " " + run_file(f);
+        int rc = -1;
+        std::string cmd = "for b in /sys/block/mmcblk*; do case $(readlink $b) in */" + std::string(kCardHost) +
+                          "/*) echo dev ;; esac; done; grep -q ' " + kFuneosCard + " [^ ]* rw,' /proc/mounts" +
+                          " && echo rw; ls" + files + " 2> /dev/null | grep -q . && echo job; true";
+        bool ran = sh(a, cmd, out, rc);
+        if (!ran || rc != 0) {
+            io_.log.line("the card: " + (ran ? "exit " + std::to_string(rc) : a.error()));
+            return "";
+        }
+        bool dev = false, rw = false, job = false;
+        for (const std::string& l : lines_of(out)) {
+            dev = dev || trimmed(l) == "dev";
+            rw = rw || trimmed(l) == "rw";
+            job = job || trimmed(l) == "job";
+        }
+        ready = rw && !job;
+        stuck = dev && !rw && !job;
+        return dev ? kFuneosCard : "";
     }
+    std::vector<SyncEnt> ents;
+    if (!a.sync_start()) {
+        io_.log.line("the card: " + a.error());
+        return "";
+    }
+    bool listed = a.list(kStorage, ents);
+    a.sync_end();
+    if (!listed)
+        io_.log.line(std::string("the card: ") + kStorage + ": " + a.error());
     for (const SyncEnt& e : ents)
-        if ((e.mode & 0170000) == 0040000 && e.name != "emulated" && e.name != "self") {
-            vol = e.name;
+        if (listed && (e.mode & 0170000) == 0040000 && e.name != "emulated" && e.name != "self")
+            return std::string(kStorage) + "/" + e.name;
+    return "";
+}
+
+Flow::Step Flow::card_push(Adb& a, const std::string& dir)
+{
+    const std::string retry = io_.ui.retry(true);
+    const std::string names[2] = {kA105Board.file, kA105Board.sig}, files[2] = {rel_->upt, rel_->sig};
+    uint64_t sizes[2] = {rel_->size, 0}, kb = 0, freed = 0, done = 0, said = 0;
+    if (!file_size(rel_->sig, sizes[1]))
+        return fail(rel_->sig + " did not read");
+    std::string out, fs, blocks, used, avail, why;
+    int rc = -1;
+    bool ran = sh(a, "df -k " + quoted(dir), out, rc);
+    std::vector<std::string> rows = lines_of(out);
+    std::istringstream last(rows.empty() ? "" : rows.back());
+    if (!ran || rc != 0 || !(last >> fs >> blocks >> used >> avail) || !fb_number(avail, kb))
+        return lost() ? reconnect()
+                      : fail("The free space on the player's microSD card did not read (" +
+                             (!ran ? a.error() : "df -k " + dir + ": exit " + std::to_string(rc)) + ").");
+    if (!a.sync_start())
+        return lost() ? reconnect() : stop("card_copy", fill(kCardNotCopied, {a.error(), retry}));
+    for (int i = 0; i < 2; i++) {
+        SyncStat st;
+        if (a.stat(dir + "/" + names[i], st) && (st.mode & 0170000) == 0100000)
+            freed += st.size;
+    }
+    a.sync_end();
+    uint64_t total = sizes[0] + sizes[1], want = total > freed ? total - freed : 0;
+    if (kb * 1024 < want)
+        return stop("card_space", fill(kCardSpace, {std::to_string((want + kMb - 1) / kMb),
+                                                    std::to_string(kb * 1024 / kMb), rerun_word()}));
+    std::string rm = "rm -f";
+    for (const std::string& n : names)
+        rm += " " + quoted(dir + "/" + n) + " " + quoted(dir + "/" + n + ".part");
+    ran = sh(a, rm, out, rc);
+    if (!ran || rc != 0)
+        why = !ran ? a.error() : "rm -f: exit " + std::to_string(rc);
+    else if (!a.sync_start())
+        why = a.error();
+    for (int i = 0; i < 2 && why.empty(); i++) {
+        FILE* f = open_file(files[i], "rb");
+        if (!f) {
+            why = files[i] + " did not open";
             break;
         }
-    std::string why = vol.empty() ? "no card volume" : "";
-    uint64_t sizes[2] = {io_.release_a105->size, 0};
-    file_size(io_.release_a105->sig, sizes[1]);
+        bool sent = a.send(dir + "/" + names[i] + ".part", 0644, (uint32_t)io_.clock.unix_s(), [&](std::string& chunk) {
+            if (io_.ui.cancelled())
+                return false;
+            chunk.resize(kPushChunk);
+            chunk.resize(fread(&chunk[0], 1, chunk.size(), f));
+            done += chunk.size();
+            uint64_t t = io_.clock.now_ms() + 1;
+            if (!said || t - said >= kProgressMs || done == total) {
+                said = t;
+                wait_line(fill(kCardCopying, {std::to_string((done + kMb / 2) / kMb),
+                                              std::to_string((total + kMb / 2) / kMb)}));
+            }
+            return !ferror(f);
+        });
+        fclose(f);
+        if (!sent)
+            why = a.error();
+    }
+    a.sync_end();
+    if (lost())
+        return reconnect();
+    if (!why.empty() && io_.ui.cancelled())
+        return cancelled();
+    std::string mv = "mv " + quoted(dir + "/" + names[0] + ".part") + " " + quoted(dir + "/" + names[0]) + " && mv " +
+                     quoted(dir + "/" + names[1] + ".part") + " " + quoted(dir + "/" + names[1]) + " && sync";
+    ran = why.empty() && sh(a, mv, out, rc);
+    if (why.empty() && (!ran || rc != 0))
+        why = !ran ? a.error() : "mv: exit " + std::to_string(rc);
+    if (lost())
+        return reconnect();
+    if (!why.empty())
+        return stop("card_copy", fill(kCardNotCopied, {why, retry}));
+    return j_.add("card_pushed", rel_->sha_hex) ? now() : journal_failed();
+}
+
+std::string Flow::card_files(Adb& a, const std::string& dir)
+{
+    if (!a.sync_start())
+        return a.error();
+    std::string why;
+    uint64_t sizes[2] = {rel_->size, 0};
+    file_size(rel_->sig, sizes[1]);
     for (int i = 0; i < 2 && why.empty(); i++) {
-        std::string name = i ? kA105Board.sig : kA105Board.file, path = std::string(kStorage) + "/" + vol + "/" + name;
+        std::string name = i ? kA105Board.sig : kA105Board.file, path = dir + "/" + name;
         SyncStat st;
         if (!a.stat(path, st)) {
             why = path + ": " + a.error();
@@ -1855,7 +2030,7 @@ std::string Flow::card_files(Adb& a, std::string& vol)
         }
         uint8_t got[32];
         h.end(got);
-        if (hex(got, sizeof got) != (i ? sha256_file(io_.release_a105->sig) : io_.release_a105->sha_hex))
+        if (hex(got, sizeof got) != (i ? sha256_file(rel_->sig) : rel_->sha_hex))
             why = path + " is not this release's";
     }
     a.sync_end();
@@ -1889,7 +2064,8 @@ Flow::Step Flow::fastboot_step(const Seen& s)
     std::string unlocked = u.text;
     if (gate_ == Gate::PowerOff)
         gate_ = Gate::None;
-    if (kind_ == "install" && !j_.has("to_fastboot")) {
+    if ((kind_ == "install" && !j_.has("to_fastboot")) ||
+        (j_.later("card_drop", "card") && !journal_wrote_funeos(j_))) {
         none_line("");
         fb.reboot();
         return again();
@@ -2136,7 +2312,7 @@ bool Flow::write(Fastboot& fb, const std::string& part, const std::string& data,
 
 Flow::Step Flow::flash_f(Fastboot& fb, const Orientation& o)
 {
-    const A105Release& rel = *io_.release_a105;
+    const A105Release& rel = *rel_;
     const UptEntry* dt = rel.dtbo_for(model());
     const UptEntry* vb = rel.entry("vbmeta");
     const UptEntry* bo = rel.entry("boot");
@@ -2247,7 +2423,7 @@ std::string Flow::misc_sector() const
     uint64_t floor = 0;
     if (kind_ == "reinstall" && !fb_number(j_.get("floor"), floor))
         return "";
-    return install_sector(*io_.release_a105, model(), recorded().f(), floor);
+    return install_sector(*rel_, model(), recorded().f(), floor);
 }
 
 bool Flow::parts_present(Fastboot& fb, bool unlocked, Step& w)
@@ -2739,7 +2915,7 @@ bool Flow::rec_busy(const RecView& v) const
 bool Flow::rec_mine(const RecView& v, const Orientation& f) const
 {
     return v.record && v.kind == "install" && v.state == "armed" && f.valid() && slot_index(v.target) == f.f() &&
-           v.sha == io_.release_a105->sha_hex;
+           v.sha == rel_->sha_hex;
 }
 
 bool Flow::live_split(Adb& a, bool& split, std::string& why)
@@ -2787,15 +2963,15 @@ Flow::Step Flow::rec_dispatch(Adb& a, const Orientation& f)
     }
     bool mine = rec_mine(v, f);
     if (!flash_done()) {
-        if (mine && v.seq_ok && v.seq == io_.release_a105->seq && j_.get("flash_F") != "redo") {
-            j_.add("flash_F", "done " + io_.release_a105->sha_hex);
+        if (mine && v.seq_ok && v.seq == rel_->seq && j_.get("flash_F") != "redo") {
+            j_.add("flash_F", "done " + rel_->sha_hex);
             return now();
         }
         if (!j_.has("to_fastboot")) {
             show(Gate::RecMenu);
             return again();
         }
-        std::string older = !mine && v.seq_ok ? release_seq_check(*io_.release_a105, (uint32_t)v.seq) : "";
+        std::string older = !mine && v.seq_ok ? release_seq_check(*rel_, (uint32_t)v.seq) : "";
         if (!older.empty())
             return stop("older", older);
         return to_fastboot(a);
@@ -2829,9 +3005,9 @@ Flow::Step Flow::recovery_step(Adb& a, const Orientation& f, const RecView& v)
         Orientation o = recorded();
         if (o.valid() && o != f)
             return fail("funeOS runs from the copy recorded as Android's");
-        if (!v.seq_ok || v.seq != io_.release_a105->seq)
+        if (!v.seq_ok || v.seq != rel_->seq)
             return fail("the funeOS recovery reads seq " + std::to_string(v.seq) + ", the release's " +
-                        std::to_string(io_.release_a105->seq));
+                        std::to_string(rel_->seq));
     }
     if (v.bcb == "bootonce-bootloader") {
         none_line(kToLoader);
@@ -2967,7 +3143,7 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
                             "The player still checks its card after 10 minutes.");
     if (line.rfind("card ", 0) == 0 && line != "card ok") {
         io_.log.line("the player's card: " + line.substr(5));
-        present(Gate::CardFile, line == "card no card" ? std::string(kPutCard) : gate_text(Gate::CardFile));
+        present(Gate::CardFile, !j_.has("card") && line == "card no card" ? kPutCard : kCardBack);
         return again(kSlowMs);
     }
     if (gate_ == Gate::CardFile)
@@ -2979,7 +3155,7 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
 std::string Flow::hand_page() const
 {
     std::string hand = fill(kHandOff, {rerun_word(true)});
-    return kind_ == "reinstall" ? hand + " " + kHandOffReinstall : hand;
+    return j_.flow() == "reinstall" ? hand + " " + kHandOffReinstall : hand;
 }
 
 std::string Flow::save_gpt(Adb& a, std::string& why)
@@ -3196,7 +3372,7 @@ bool Flow::pull_gpt(Adb& a, std::string& why)
 Flow::Readback Flow::readback(Adb& a, const Orientation& o)
 {
     Readback b;
-    const A105Release& rel = *io_.release_a105;
+    const A105Release& rel = *rel_;
     struct Want {
         std::string part;
         const UptEntry* e;
@@ -3297,7 +3473,7 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
     uint64_t unit_seq = 0;
     if (!fb_number(seq, unit_seq))
         return fail("funeOS seq reads '" + seq + "'");
-    std::string older = release_seq_check(*io_.release_a105, (uint32_t)unit_seq);
+    std::string older = release_seq_check(*rel_, (uint32_t)unit_seq);
     if (!older.empty())
         return stop("older", older);
     if (!j_.has("battery")) {
@@ -3326,6 +3502,14 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
     }
     if (!j_.has("parts"))
         j_.add("parts", "kept");
+    if (!j_.has("card") || j_.later("card_drop", "card")) {
+        Step w;
+        if (!unit_lock(a, w))
+            return w;
+        w = card_step(a, true);
+        unit_unlock(a);
+        return w;
+    }
     if (!j_.add("to_fastboot"))
         return journal_failed();
     return to_fastboot(a);

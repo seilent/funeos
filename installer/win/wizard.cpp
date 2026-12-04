@@ -162,6 +162,10 @@ public:
 
     std::string rerun(bool) override { return "select Retry"; }
 
+    std::string retry(bool) override { return "Select Retry to try again."; }
+
+    std::string restore_android() override { return "Restore Android on the Restore page"; }
+
     void driver(const UsbDevice& d) override
     {
         DriverDev dev;
@@ -218,24 +222,43 @@ DWORD WINAPI work(void*)
     Event* end = new Event;
     end->kind = Ev::End;
     RunEnv env;
-    std::string why = run_start(g->args.data, g->args.release_dir, install, env, log);
+    ReleaseIn rel;
+    rel.dir = g->args.release_dir;
+    if (!g->args.feed.empty())
+        rel.feed = g->args.feed;
+    rel.version = g->args.version;
+    rel.rerun = ui.rerun(true);
+    rel.retry = ui.retry(true);
+    rel.cancelled = [] { return g->cancel != 0; };
+    rel.say = [](const std::string& line) {
+        Event* e = new Event;
+        e->page = Page::Release;
+        e->text = line;
+        post(e);
+    };
+    std::string why = run_start(g->args.data, rel, install, env, log);
     if (!why.empty()) {
-        log.line("error: " + why);
-        end->result = {Outcome::Failed, "start", why, "Nothing on the player was changed."};
+        bool stopped = env.a105.cancelled;
+        log.line((stopped ? "cancelled: " : "error: ") + why);
+        end->result = {stopped ? Outcome::Cancelled : Outcome::Failed, stopped ? "cancel" : "start", why,
+                       "Nothing on the player was changed."};
         g->last_log = log.path();
         post(end);
         return 0;
     }
-    if (install && env.a105) {
+    if (!env.a105.lines.empty()) {
+        rel.say(env.a105.lines[0]);
         Event* e = new Event;
+        e->kind = Ev::Note;
         e->page = Page::Release;
-        e->text = release_line(env.release_a105);
+        for (size_t i = 1; i < env.a105.lines.size(); i++)
+            e->text += (i > 1 ? "\n" : "") + env.a105.lines[i];
         post(e);
     }
     for (const std::string& w : env.warnings)
         ui.say(w);
     FlowIo io{*env.usb, clock, log, env.key, *env.stock, ui};
-    io.release_a105 = install && env.a105 ? &env.release_a105 : nullptr;
+    io.a105 = install && env.a105.any() ? &env.a105 : nullptr;
     io.release_a30 = install && env.a30 ? &env.release_a30 : nullptr;
     io.release_a50 = install && env.a50 ? &env.release_a50 : nullptr;
     io.release_dx160 = install && env.dx160 ? &env.release_dx160 : nullptr;

@@ -10,10 +10,10 @@
 #include <io.h>
 #include <windows.h>
 #include <ntsecapi.h>
+#include <winhttp.h>
 #else
 #include <dirent.h>
 #include <fcntl.h>
-#include <limits.h>
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -229,6 +229,27 @@ FILE* open_file(const std::string& path, const char* mode)
     return fopen(path.c_str(), mode);
 #endif
 }
+
+#ifdef _WIN32
+FILE* open_new(const std::string& path)
+{
+    std::wstring w = wpath(path);
+    HANDLE h = w.empty() ? INVALID_HANDLE_VALUE
+                         : CreateFileW(w.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return nullptr;
+    int fd = _open_osfhandle((intptr_t)h, _O_WRONLY | _O_BINARY);
+    if (fd < 0) {
+        CloseHandle(h);
+        return nullptr;
+    }
+    FILE* f = _fdopen(fd, "wb");
+    if (!f)
+        _close(fd);
+    return f;
+}
+#endif
 
 bool read_file(const std::string& path, std::string& out)
 {
@@ -622,30 +643,134 @@ bool running_elevated()
 #endif
 }
 
-std::string exe_dir(std::string* why)
-{
 #ifdef _WIN32
-    std::vector<wchar_t> b(32768);
-    DWORD n = GetModuleFileNameW(nullptr, b.data(), (DWORD)b.size());
-    if (n == 0 || n >= b.size()) {
-        if (why)
-            *why = "GetModuleFileNameW error " + std::to_string(GetLastError());
-        return "";
+namespace {
+
+std::string http_error(DWORD e)
+{
+    switch (e) {
+    case ERROR_WINHTTP_TIMEOUT:
+        return "the download stalled";
+    case ERROR_WINHTTP_NAME_NOT_RESOLVED:
+        return "the server name did not resolve";
+    case ERROR_WINHTTP_CANNOT_CONNECT:
+        return "the server did not answer";
+    case ERROR_WINHTTP_CONNECTION_ERROR:
+        return "the connection broke";
+    case ERROR_WINHTTP_SECURE_FAILURE:
+    case ERROR_WINHTTP_SECURE_CERT_DATE_INVALID:
+    case ERROR_WINHTTP_SECURE_CERT_CN_INVALID:
+    case ERROR_WINHTTP_SECURE_INVALID_CA:
+    case ERROR_WINHTTP_SECURE_CERT_REV_FAILED:
+    case ERROR_WINHTTP_SECURE_CERT_REVOKED:
+    case ERROR_WINHTTP_SECURE_CHANNEL_ERROR:
+    case ERROR_WINHTTP_SECURE_INVALID_CERT:
+        return "the secure connection failed";
+    default:
+        break;
     }
-    return dir_of(narrow(b.data()));
-#else
-    char b[PATH_MAX];
-    ssize_t n = readlink("/proc/self/exe", b, sizeof b - 1);
-    if (n <= 0 || n >= (ssize_t)sizeof b - 1) {
-        int err = errno;
-        if (why)
-            *why = n <= 0 ? std::string("readlink /proc/self/exe: ") + strerror(err)
-                          : "readlink /proc/self/exe: the path fills " + std::to_string(sizeof b - 1) + " bytes";
-        return "";
-    }
-    b[n] = 0;
-    return dir_of(b);
-#endif
+    return "WinHTTP error " + std::to_string(e);
 }
 
+bool winhttp_get(HMODULE m, const std::string& url, const std::string& agent, uint64_t stall_ms,
+                 const HttpSink& sink, const std::function<bool()>& cancelled, HttpGot& got)
+{
+    auto open = (decltype(&WinHttpOpen))(void*)GetProcAddress(m, "WinHttpOpen");
+    auto crack = (decltype(&WinHttpCrackUrl))(void*)GetProcAddress(m, "WinHttpCrackUrl");
+    auto connect = (decltype(&WinHttpConnect))(void*)GetProcAddress(m, "WinHttpConnect");
+    auto request = (decltype(&WinHttpOpenRequest))(void*)GetProcAddress(m, "WinHttpOpenRequest");
+    auto option = (decltype(&WinHttpSetOption))(void*)GetProcAddress(m, "WinHttpSetOption");
+    auto timeouts = (decltype(&WinHttpSetTimeouts))(void*)GetProcAddress(m, "WinHttpSetTimeouts");
+    auto send = (decltype(&WinHttpSendRequest))(void*)GetProcAddress(m, "WinHttpSendRequest");
+    auto receive = (decltype(&WinHttpReceiveResponse))(void*)GetProcAddress(m, "WinHttpReceiveResponse");
+    auto headers = (decltype(&WinHttpQueryHeaders))(void*)GetProcAddress(m, "WinHttpQueryHeaders");
+    auto read = (decltype(&WinHttpReadData))(void*)GetProcAddress(m, "WinHttpReadData");
+    auto close = (decltype(&WinHttpCloseHandle))(void*)GetProcAddress(m, "WinHttpCloseHandle");
+    if (!open || !crack || !connect || !request || !option || !timeouts || !send || !receive || !headers || !read ||
+        !close) {
+        got.why = "WinHTTP did not load";
+        got.detail = "winhttp.dll lacks a WinHTTP call";
+        return false;
+    }
+    std::wstring w = wide(url), a = wide(agent);
+    URL_COMPONENTS u = {};
+    u.dwStructSize = sizeof u;
+    u.dwSchemeLength = u.dwHostNameLength = u.dwUrlPathLength = u.dwExtraInfoLength = (DWORD)-1;
+    HINTERNET s = nullptr, c = nullptr, r = nullptr;
+    DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER, code = 0, len = sizeof code;
+    int t = (int)stall_ms;
+    const char* step = nullptr;
+    if (!crack(w.c_str(), 0, 0, &u))
+        step = "WinHttpCrackUrl";
+    else if (!(s = open(a.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS,
+                        0)))
+        step = "WinHttpOpen";
+    else if (!timeouts(s, t, t, t, t) || !option(s, WINHTTP_OPTION_REDIRECT_POLICY, &never, sizeof never))
+        step = "WinHttpSetOption";
+    else if (!(c = connect(s, std::wstring(u.lpszHostName, u.dwHostNameLength).c_str(), u.nPort, 0)))
+        step = "WinHttpConnect";
+    else if (!(r = request(c, L"GET", std::wstring(u.lpszUrlPath, u.dwUrlPathLength + u.dwExtraInfoLength).c_str(),
+                           nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                           u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)))
+        step = "WinHttpOpenRequest";
+    else if (!send(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0))
+        step = "WinHttpSendRequest";
+    else if (!receive(r, nullptr))
+        step = "WinHttpReceiveResponse";
+    else if (!headers(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code,
+                      &len, WINHTTP_NO_HEADER_INDEX))
+        step = "WinHttpQueryHeaders";
+    DWORD e = step ? GetLastError() : 0;
+    got.status = (int)code;
+    bool ok = !step && code == 200;
+    std::vector<uint8_t> buf(1u << 16);
+    while (ok) {
+        DWORD n = 0;
+        if (cancelled && cancelled()) {
+            ok = false;
+            break;
+        }
+        if (!read(r, buf.data(), (DWORD)buf.size(), &n)) {
+            e = GetLastError();
+            step = "WinHttpReadData";
+            ok = false;
+            break;
+        }
+        if (n == 0)
+            break;
+        got.bytes += n;
+        ok = sink(buf.data(), n);
+    }
+    for (HINTERNET h : {r, c, s})
+        if (h)
+            close(h);
+    if (step) {
+        got.why = http_error(e);
+        got.detail = std::string(step) + " " + url + ": error " + std::to_string(e);
+    } else if (code != 200) {
+        got.why = code == 407                ? std::string("the proxy asks for a sign in")
+                  : code >= 300 && code < 400 ? std::string("the network sent a redirect, as a sign in page does")
+                                              : "the server answered " + std::to_string(code);
+        got.detail = "HTTP " + std::to_string(code) + " for " + url;
+    }
+    return ok;
+}
+
+}
+
+bool http_get(const std::string& url, const std::string& agent, uint64_t stall_ms, const HttpSink& sink,
+              const std::function<bool()>& cancelled, HttpGot& got)
+{
+    got = HttpGot();
+    HMODULE m = LoadLibraryExW(L"winhttp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!m) {
+        got.why = "WinHTTP did not load";
+        got.detail = "LoadLibraryExW winhttp.dll: error " + std::to_string(GetLastError());
+        return false;
+    }
+    bool ok = winhttp_get(m, url, agent, stall_ms, sink, cancelled, got);
+    FreeLibrary(m);
+    return ok;
+}
+#endif
 }

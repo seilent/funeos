@@ -7,7 +7,7 @@
 
 namespace fd::sig {
 
-enum class Purpose { Firmware, Svc, Player = 3 };
+enum class Purpose { Firmware, Svc, Player = 3, Feed };
 enum class Verdict { Ok, UnknownKey, Bad };
 
 constexpr size_t kIdLen = 8;
@@ -38,6 +38,7 @@ const char* tag(Purpose p);
 bool known(Purpose p, const uint8_t* id);
 bool test_key(Purpose p, const uint8_t* id);
 Verdict verify(Purpose p, const uint8_t* id, const uint8_t* body, size_t n, const uint8_t* sig);
+Verdict verify_point(Purpose p, const uint8_t* point, const uint8_t* body, size_t n, const uint8_t* sig);
 void key_id(const uint8_t* point, uint8_t* id);
 uint32_t running_seq();
 bool test_image();

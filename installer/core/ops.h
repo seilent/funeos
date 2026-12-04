@@ -12,10 +12,13 @@ constexpr const char* kRunDir = "/tmp/funeos";
 constexpr const char* kDumpMd5 = "/tmp/funeos/funeos.dump.md5";
 constexpr const char* kSetupDir = "/data/funeos/setup";
 constexpr const char* kStorage = "/storage";
+constexpr const char* kFuneosCard = "/mnt/sd_0";
+constexpr const char* kCardHost = "30b50000.mmc";
 constexpr uint64_t kVbmetaZero = 1048576, kUserdataHead = 4194304;
 
 std::string run_file(const std::string& name);
 std::string trimmed(std::string s);
+std::string upper_first(std::string s);
 std::vector<std::string> lines_of(const std::string& text);
 std::string quoted(const std::string& s);
 

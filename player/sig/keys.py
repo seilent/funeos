@@ -164,11 +164,23 @@ def points(root, b):
         print(point_class(root, b, f.read()))
 
 
+def feed_test(root, b):
+    keys = load(os.path.join(root, "feed-keys", "test"))
+    if not keys:
+        fail("no feed test keys to look for")
+    with open(b, "rb") as f:
+        data = f.read()
+    got = [point in data for _, point in keys]
+    if any(got) and not all(got):
+        fail(f"{b} carries {sum(got)} of the {len(got)} feed test keys")
+    print("present" if all(got) else "absent")
+
+
 def main():
-    if sys.argv[1:2] in (["--trust"], ["--points"]):
+    if sys.argv[1:2] in (["--trust"], ["--points"], ["--feed-test"]):
         if len(sys.argv) != 4:
-            fail("usage: keys.py --trust|--points BUILD_DIR BIN")
-        (trust if sys.argv[1] == "--trust" else points)(sys.argv[2], sys.argv[3])
+            fail("usage: keys.py --trust|--points|--feed-test BUILD_DIR BIN")
+        {"--trust": trust, "--points": points, "--feed-test": feed_test}[sys.argv[1]](sys.argv[2], sys.argv[3])
         return
     if len(sys.argv) >= 3 and sys.argv[1] == "--absent":
         absent(sys.argv[2], sys.argv[3:])
@@ -176,12 +188,14 @@ def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "--present-fw":
         present_fw(sys.argv[2], sys.argv[3:])
         return
-    if len(sys.argv) != 3:
-        fail("usage: keys.py BUILD_DIR OUT | keys.py --absent|--present-fw BUILD_DIR BIN... | keys.py --trust|--points BUILD_DIR BIN")
-    root, dst = sys.argv[1], sys.argv[2]
+    feed = sys.argv[1:2] == ["--feed"]
+    if len(sys.argv) != 3 + feed:
+        fail("usage: keys.py [--feed] BUILD_DIR OUT | keys.py --absent|--present-fw BUILD_DIR BIN... | "
+             "keys.py --trust|--points|--feed-test BUILD_DIR BIN")
+    root, dst = sys.argv[1 + feed], sys.argv[2 + feed]
     seen, release = {}, {}
     lines = ["#pragma once", ""]
-    for var, sub in tables + [(None, "feed-keys")]:
+    for var, sub in tables + [("kFeedKeys", "feed-keys")]:
         for test in (False, True):
             path = os.path.join(root, sub, "test") if test else os.path.join(root, sub)
             keys = load(path)
@@ -193,11 +207,12 @@ def main():
                 if kid in seen:
                     fail(f"key id {kid} in {seen[kid]} and {path}")
                 seen[kid] = path
-            if var is None:
+            if feed != (sub == "feed-keys"):
                 continue
             name = var + ("Test" if test else "")
             if test:
-                lines.append("#if defined(FD_SIG_TESTKEY) || defined(FD_SIG_FWTEST)" if sub == "fw-keys" else "#ifdef FD_SIG_TESTKEY")
+                lines.append("#if defined(FD_SIG_TESTKEY) || defined(FD_SIG_FWTEST)" if sub == "fw-keys"
+                             else "#ifdef FD_SIG_FWTEST" if feed else "#ifdef FD_SIG_TESTKEY")
             lines.append(f"constexpr std::array<Key, {len(keys)}> {name}{{{{")
             lines += entries(keys)
             lines.append("}};")

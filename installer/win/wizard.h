@@ -4,7 +4,7 @@
 namespace fd::inst {
 
 struct WizardArgs {
-    std::string data, release_dir, folder, gpt, version;
+    std::string data, release_dir, feed, folder, gpt, version;
 };
 
 int wizard_main(const WizardArgs& args);

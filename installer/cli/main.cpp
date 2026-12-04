@@ -163,6 +163,10 @@ public:
 
     std::string rerun(bool install) override { return install ? "run install again" : "run the restore again"; }
 
+    std::string retry(bool install) override { return install ? "Run install again." : "Run the restore again."; }
+
+    std::string restore_android() override { return "Run restore android"; }
+
     void tick() override
     {
         if (clock_.now_ms() - last_ < kStatusMs)
@@ -245,7 +249,7 @@ bool known(const std::vector<std::string>& w)
 }
 
 struct Args {
-    std::string release_dir, backup, gpt, dev_boot, serial, own;
+    std::string release_dir, feed, backup, gpt, dev_boot, serial;
     std::vector<std::string> words;
 };
 
@@ -260,13 +264,11 @@ int status(const std::string& data, const Args& args)
         return fail(why);
     A105Release r;
     why = args.release_dir.empty() ? "" : release_check(args.release_dir, release_policy(), r);
-    if (args.release_dir.empty())
-        printf("release: the installer's own folder did not read (%s). Pass --release FOLDER.\n", args.own.c_str());
-    else if (why.empty())
+    if (!args.release_dir.empty() && why.empty())
         printf("release: %s seq %u%s, %s\n", r.version.c_str(), r.seq, r.test_signed ? " test signed" : "",
                r.sha_hex.c_str());
-    else
-        printf("release: %s%s\n", why.c_str(), file_exists(r.upt) ? "" : (std::string(". ") + kExtractFirst).c_str());
+    else if (!args.release_dir.empty())
+        printf("release: %s\n", why.c_str());
     AdbKey key;
     if (!key.load_or_make(path_join(data, "adbkey"), why))
         return fail(why);
@@ -348,18 +350,35 @@ int flow(const std::string& data, const Args& args)
     log.line(tool_banner(FUNEOS_INSTALL_VERSION));
     bool install = args.words[0] == "install";
     RunEnv env;
-    std::string why = run_start(data, args.release_dir, install, env, log);
+    ConsoleUi ui(clock, log);
+    ReleaseIn rel;
+    rel.dir = args.release_dir;
+    if (!args.feed.empty())
+        rel.feed = args.feed;
+    rel.version = FUNEOS_INSTALL_VERSION;
+    rel.rerun = ui.rerun(true);
+    rel.retry = ui.retry(true);
+    rel.cancelled = [] { return g_stop.load() != 0; };
+    rel.say = [](const std::string& line) {
+        printf("%s\n", line.c_str());
+        fflush(stdout);
+    };
+    catch_stop();
+    std::string why = run_start(data, rel, install, env, log);
+    if (env.a105.cancelled) {
+        log.line("cancelled: " + why);
+        printf("\n%s: %s\nNothing on the player was changed.\n", outcome_name(Outcome::Cancelled), why.c_str());
+        return 3;
+    }
     if (!why.empty())
         return fail(why);
-    if (install && env.a105)
-        printf("%s\n", release_line(env.release_a105).c_str());
+    for (const std::string& l : env.a105.lines)
+        printf("%s\n", l.c_str());
     printf("%s\n", kKeepAwake);
     for (const std::string& w : env.warnings)
         printf("warning: %s\n", w.c_str());
-    catch_stop();
-    ConsoleUi ui(clock, log);
     FlowIo io{*env.usb, clock, log, env.key, *env.stock, ui};
-    io.release_a105 = install && env.a105 ? &env.release_a105 : nullptr;
+    io.a105 = install && env.a105.any() ? &env.a105 : nullptr;
     io.release_a30 = install && env.a30 ? &env.release_a30 : nullptr;
     io.release_a50 = install && env.a50 ? &env.release_a50 : nullptr;
     io.release_dx160 = install && env.dx160 ? &env.release_dx160 : nullptr;
@@ -387,10 +406,10 @@ int flow(const std::string& data, const Args& args)
 int run(const std::vector<std::string>& argv, bool wizard)
 {
     Args args;
-    args.release_dir = exe_dir(&args.own);
     for (size_t i = 0; i < argv.size(); i++) {
         const std::string& a = argv[i];
         std::string* to = a == "--release"          ? &args.release_dir
+                          : a == "--feed"           ? &args.feed
                           : a == "--backup"         ? &args.backup
                           : a == "--gpt"            ? &args.gpt
                           : a == "--dev-boot-stock" ? &args.dev_boot
@@ -400,6 +419,8 @@ int run(const std::vector<std::string>& argv, bool wizard)
             *to = argv[++i];
             if (to == &args.release_dir && to->empty())
                 return fail("--release names no folder.");
+            if (to == &args.feed && to->empty())
+                return fail("--feed names no address.");
             continue;
         }
         if (a.rfind("--", 0) == 0)
@@ -408,8 +429,8 @@ int run(const std::vector<std::string>& argv, bool wizard)
     }
     if (wizard ? !args.words.empty() : !known(args.words))
         return usage();
-    if (args.release_dir.empty() && (wizard || args.words[0] == "install"))
-        return fail("The installer's own folder did not read (" + args.own + "). Pass --release FOLDER.");
+    if (!args.feed.empty() && release_build())
+        return fail("--feed is for developer builds only");
     if (!args.dev_boot.empty() && release_build())
         return fail("--dev-boot-stock is for developer builds only");
     if (!args.words.empty() && args.words[0] == "fbcheck" && release_build())
@@ -430,7 +451,7 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return fail(why);
 #ifdef _WIN32
     if (wizard)
-        return wizard_main({data, args.release_dir, args.backup, args.gpt, FUNEOS_INSTALL_VERSION});
+        return wizard_main({data, args.release_dir, args.feed, args.backup, args.gpt, FUNEOS_INSTALL_VERSION});
 #endif
     if (args.words[0] == "status")
         return status(data, args);

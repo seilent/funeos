@@ -55,7 +55,7 @@ read -r wdi_ver wdi_url wdi_sha < <(awk '$1 == "libwdi" {print $2, $3, $4}' "$he
 wdi_dir=$cache/src/libwdi-$wdi_ver
 known_dlls=(advapi32 combase comdlg32 gdi32 imm32 kernel32 msvcrt ole32 oleaut32 psapi rpcrt4 sechost setupapi shell32
     shlwapi user32 ws2_32)
-winsrc=()
+winsrc=() winplay=()
 tool_ver=${FUNEOS_INSTALL_VERSION:-}
 desc_err=
 desc_failed=0
@@ -150,6 +150,7 @@ gen() {
     local dir=$1
     mkdir -p "$dir/gen"
     python3 "$repo/player/sig/keys.py" "$repo/build/sign" "$dir/gen/keys.inc"
+    [[ ${dir##*/} != win64* ]] || python3 "$repo/player/sig/keys.py" --feed "$repo/build/sign" "$dir/gen/feedkeys.inc"
     { printf 'R"stock('; cat "$repo/build/a105/stock.txt"; printf ')stock"\n'; } > "$dir/gen/stock.inc.$$"
     if cmp -s "$dir/gen/stock.inc.$$" "$dir/gen/stock.inc"; then
         rm -f "$dir/gen/stock.inc.$$"
@@ -219,7 +220,7 @@ imports_check() {
 }
 
 core=(clock os log fastboot adb adbkey release record stock slots journal lock awake unit gpt gates ops evidence backup
-    flow restore report)
+    fetch flow restore report)
 
 trust=(-DFD_SIG_FWTEST)
 kind=
@@ -248,6 +249,10 @@ objects() {
     done
     pool object "$dir/obj/sig.o" "$cxx" "${flags[@]}" -c "$repo/player/sig/sig.cpp"
     objs+=("$dir/obj/sig.o")
+    for c in "${winplay[@]}"; do
+        pool object "$dir/obj/${c##*/}.o" "$cxx" "${flags[@]}" -c "$repo/player/$c.cpp"
+        objs+=("$dir/obj/${c##*/}.o")
+    done
     pool object "$dir/obj/core_usbdev.o" "$cxx" "${flags[@]}" -I"$dir/libusb/include/libusb-1.0" -c "$here/core/usbdev.cpp"
     pool object "$dir/obj/cli_main.o" "$cxx" "${flags[@]}" "-DFUNEOS_INSTALL_VERSION=\"$tool_ver\"" \
         -c "$here/cli/main.cpp"
@@ -301,11 +306,15 @@ linux_build() {
 }
 
 trust_check() {
-    local want=fwtest got
-    [[ $kind != -release ]] || want=release
+    local want=fwtest feed=present got
+    [[ $kind != -release ]] || want=release feed=absent
+    [[ $1 == *.exe ]] || feed=absent
     got=$(python3 "$repo/player/sig/keys.py" --trust "$repo/build/sign" "$1") || return 1
     [[ $got == "$want" ]] || { echo "installer: $1 is a $got build, want $want" >&2; return 1; }
     echo "installer: $1 funeos-trust $want"
+    got=$(python3 "$repo/player/sig/keys.py" --feed-test "$repo/build/sign" "$1") || return 1
+    [[ $got == "$feed" ]] || { echo "installer: $1 feed test key $got, want $feed" >&2; return 1; }
+    echo "installer: $1 feed test key $feed"
 }
 
 win_flags() {
@@ -323,7 +332,7 @@ gen_all() {
 win_libs=(-lcomctl32 -lsetupapi -lole32 -luuid -lshell32 -lntdll)
 
 win64_build() {
-    local dir=$out/win64$kind winflags winsrc=(route drivers wizard)
+    local dir=$out/win64$kind winflags winsrc=(route drivers wizard) winplay=(core/json)
     if ((lsmode == 0)); then
         sources
         gen "$dir"

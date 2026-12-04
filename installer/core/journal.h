@@ -21,7 +21,7 @@ std::string unit_dir(const std::string& data, const std::string& serial);
 
 class Journal {
 public:
-    bool open(const std::string& path, std::string& why);
+    bool open(const std::string& path, std::string& why, bool write = true);
     const std::string& path() const { return path_; }
     bool add(const std::string& key, const std::string& value = "");
     bool start(const std::string& kind, const std::string& run, int64_t at);
@@ -55,6 +55,8 @@ private:
 bool journal_unlock_running(const Journal& j);
 bool journal_lock_running(const Journal& j);
 bool journal_broken(const Journal& j);
+bool journal_wrote_funeos(const Journal& j);
+bool journal_keeps_release(const Journal& j);
 int64_t journal_time(const std::string& v);
 
 }

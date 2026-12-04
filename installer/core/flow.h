@@ -44,6 +44,8 @@ public:
     virtual bool choose(Choices& c, const std::vector<std::string>& notes) = 0;
     virtual bool cancelled() = 0;
     virtual std::string rerun(bool install) = 0;
+    virtual std::string retry(bool install) = 0;
+    virtual std::string restore_android() = 0;
     virtual void tick() {}
     virtual void driver(const UsbDevice&) {}
 };
@@ -64,7 +66,7 @@ struct FlowIo {
     const AdbKey& key;
     const StockTable& stock;
     Ui& ui;
-    const A105Release* release_a105 = nullptr;
+    const A105Set* a105 = nullptr;
     const A30Release* release_a30 = nullptr;
     const A30Release* release_a50 = nullptr;
     const DX160Release* release_dx160 = nullptr;
@@ -151,7 +153,8 @@ private:
     Seen look();
     Step dispatch(const Seen& s);
     Step wait_state(const Seen& s);
-    bool bind(const std::string& key, std::string& why);
+    bool bind(const std::string& key, Step& w);
+    bool pin(Step& w);
     bool pending_start(std::string& why);
     bool begin(const Seen& s, const std::string& mode);
     void start_flow(const std::string& kind);
@@ -225,8 +228,10 @@ private:
 
     Step stock_step(const Seen& s);
     Step preflight(Adb& a, const StockProps& p, const Orientation& run);
-    Step card_step(Adb& a);
-    std::string card_files(Adb& a, std::string& vol);
+    Step card_step(Adb& a, bool funeos);
+    std::string card_dir(Adb& a, bool funeos, bool& ready, bool& stuck);
+    Step card_push(Adb& a, const std::string& dir);
+    std::string card_files(Adb& a, const std::string& dir);
     Step fastboot_step(const Seen& s);
     Step busy_unlock(Fastboot& fb, const Seen& s);
     Step unlock(Fastboot& fb, const Orientation& o);
@@ -280,6 +285,7 @@ private:
 
     FlowIo& io_;
     WatchedUsb usb_;
+    const A105Release* rel_ = nullptr;
     int lost_at_ = 0;
     uint64_t none_since_ = 0;
     Journal j_, pending_;

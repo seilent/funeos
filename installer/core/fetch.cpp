@@ -1,0 +1,840 @@
+#include "fetch.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <cstring>
+#include <sstream>
+#include <vector>
+
+#include "../../player/core/json.h"
+#include "backup.h"
+#include "clock.h"
+#include "gates.h"
+#include "journal.h"
+#include "ops.h"
+#include "os.h"
+#include "unit.h"
+
+namespace fd::inst {
+
+namespace {
+
+constexpr const char* kSource = "/source/funeos-a105-kernel.tar.gz";
+constexpr const char* kFolderOnly = "This build installs funeOS from a folder. Run it again with --release FOLDER.";
+
+std::string origin_of(const std::string& url, bool dev)
+{
+    size_t start = url.rfind("https://", 0) == 0 ? 8 : dev && url.rfind("http://", 0) == 0 ? 7 : 0;
+    size_t at = start ? url.find('/', start) : std::string::npos;
+    return at == std::string::npos || at == start ? "" : url.substr(0, at);
+}
+
+void source_lines(const std::string& origin, const std::vector<std::string>& versions, A105Set& out)
+{
+    std::vector<std::string> seen;
+    for (const std::string& v : versions)
+        if (!origin.empty() && std::find(seen.begin(), seen.end(), v) == seen.end()) {
+            seen.push_back(v);
+            out.lines.push_back("The source code of the funeOS kernel is at " + origin + "/fw/" + v + kSource + ".");
+        }
+}
+
+#ifdef _WIN32
+using sig::Key;
+
+#include "feedkeys.inc"
+
+constexpr const char* kRecordFile = "feed.txt";
+constexpr const char* kNoRelease = "No funeOS release for the NW-A105 is out yet.";
+constexpr const char* kCancelled = "The download was cancelled.";
+constexpr const char* kNames = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-";
+constexpr size_t kListSig = sig::kIdLen + sig::kSigLen, kChannelMax = 32;
+constexpr uint64_t kListMax = 64 * 1024, kStallMs = 60000, kSayMs = 2000, kMb = 1000000;
+constexpr int64_t kAheadS = 86400;
+
+struct Entry {
+    std::string version, published, sha, sig_sha;
+    uint32_t seq = 0;
+    uint64_t size = 0, sig_size = 0;
+    bool image = false, a105 = false;
+};
+
+struct Feed {
+    std::string origin, key, built;
+    std::vector<Entry> release, all;
+};
+
+struct Pin {
+    std::string sha, version;
+    uint64_t seq = 0;
+};
+
+struct Units {
+    std::vector<Pin> pins;
+    std::vector<std::string> open;
+    bool read = true;
+};
+
+struct Get {
+    std::string sha, version, base, sig_sha;
+    uint64_t size = 0, sig_size = 0, seq = 0;
+    bool latest = false;
+};
+
+enum class Held { Missing, Ok, Refused, Mislabeled };
+
+struct Node {
+    JsonTok t = JsonTok::Null;
+    std::string text;
+    std::vector<std::string> keys;
+    std::vector<Node> kids;
+
+    const Node* at(const char* key) const
+    {
+        for (size_t i = 0; i < keys.size(); i++)
+            if (keys[i] == key)
+                return &kids[i];
+        return nullptr;
+    }
+};
+
+struct Progress {
+    const ReleaseIn& in;
+    std::string version;
+    uint64_t done = 0, total = 0, said = 0;
+
+    void add(uint64_t n)
+    {
+        done += n;
+        uint64_t t = system_clock().now_ms() + 1;
+        if ((said && t - said < kSayMs && done < total) || !in.say)
+            return;
+        said = t;
+        in.say("Downloading funeOS " + version + ": " + std::to_string((done + kMb / 2) / kMb) + " of " +
+               std::to_string((total + kMb / 2) / kMb) + " MB.");
+    }
+};
+
+const Key* feed_key(const uint8_t* id)
+{
+    for (const Key& k : kFeedKeys)
+        if (memcmp(k.id, id, sig::kIdLen) == 0)
+            return &k;
+#ifdef FD_SIG_FWTEST
+    for (const Key& k : kFeedKeysTest)
+        if (memcmp(k.id, id, sig::kIdLen) == 0)
+            return &k;
+#endif
+    return nullptr;
+}
+
+bool cancelled(const ReleaseIn& in) { return in.cancelled && in.cancelled(); }
+
+bool hex_form(const std::string& s, size_t n)
+{
+    return s.size() == n && s.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+bool build_name(const std::string& v)
+{
+    return !v.empty() && v.size() <= sig::kVersionMax && v.find_first_not_of(kNames) == std::string::npos &&
+           v.find_first_not_of('.') != std::string::npos;
+}
+
+uint32_t fwseq(const std::string& v, size_t* parts = nullptr, uint64_t* z = nullptr)
+{
+    std::vector<std::string> p;
+    if (v.empty() || v[0] != 'v')
+        return 0;
+    for (size_t at = 1;;) {
+        size_t e = std::min(v.find('.', at), v.size());
+        p.push_back(v.substr(at, e - at));
+        if (e == v.size())
+            break;
+        at = e + 1;
+    }
+    if (p.size() < 3 || p.size() > 4)
+        return 0;
+    uint64_t n[4] = {};
+    for (size_t i = 0; i < p.size(); i++) {
+        const std::string& d = p[i];
+        if (d.empty() || d.size() > (i ? 3u : 4u) || d.find_first_not_of("0123456789") != std::string::npos ||
+            (d.size() > 1 && d[0] == '0') || (i == 3 && d == "0"))
+            return 0;
+        n[i] = std::stoull(d);
+    }
+    uint64_t b = n[0] * 1000000 + n[1] * 1000 + n[2];
+    uint64_t seq = p.size() == 3                                ? (b <= 4005 ? b : 1000 * b)
+                   : b >= 4006 || (b == 4005 && n[3] == 1) ? 1000 * b + n[3]
+                                                                : 0;
+    if (parts)
+        *parts = p.size();
+    if (z)
+        *z = n[2];
+    return seq <= 0xffffffffull ? (uint32_t)seq : 0;
+}
+
+int64_t stamp_s(const std::string& v)
+{
+    static const char form[] = "dddd-dd-ddTdd:dd:ddZ";
+    if (v.size() != sizeof form - 1)
+        return -1;
+    for (size_t i = 0; i < v.size(); i++)
+        if (form[i] == 'd' ? v[i] < '0' || v[i] > '9' : v[i] != form[i])
+            return -1;
+    auto num = [&](size_t at, size_t n) { return (int64_t)std::stoll(v.substr(at, n)); };
+    int64_t y = num(0, 4), m = num(5, 2), d = num(8, 2);
+    y -= m <= 2;
+    int64_t era = y / 400, yoe = y - era * 400, doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int64_t days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+    int64_t t = days * 86400 + num(11, 2) * 3600 + num(14, 2) * 60 + num(17, 2);
+    return t >= 0 && utc_text(t) == v ? t : -1;
+}
+
+bool whole(const Node* n, uint64_t max, uint64_t& v)
+{
+    if (!n || n->t != JsonTok::Number || n->text.empty() || n->text.size() > 19 ||
+        n->text.find_first_not_of("0123456789") != std::string::npos)
+        return false;
+    v = std::stoull(n->text);
+    return v <= max;
+}
+
+bool text_of(const Node* n, std::string& v)
+{
+    if (!n || n->t != JsonTok::String)
+        return false;
+    v = n->text;
+    return true;
+}
+
+bool notes_ok(const Node* n)
+{
+    if (!n || n->t != JsonTok::ArrBegin || n->kids.empty() || n->kids.size() > sig::kChangeLines)
+        return false;
+    for (const Node& l : n->kids) {
+        if (l.t != JsonTok::String || l.text.empty() || l.text.size() > sig::kChangeText || l.text.front() == ' ' ||
+            l.text.back() == ' ')
+            return false;
+        for (char c : l.text)
+            if ((unsigned char)c < 0x20 || (unsigned char)c > 0x7e)
+                return false;
+    }
+    return true;
+}
+
+bool board_key(const std::string& k)
+{
+    if (k.empty() || k.size() > sig::kPlBoardMax)
+        return false;
+    for (char c : k)
+        if ((unsigned char)c < 0x21 || (unsigned char)c > 0x7e)
+            return false;
+    return true;
+}
+
+const char* tree(JsonReader& r, JsonTok t, Node& n)
+{
+    n.t = t;
+    if (t == JsonTok::String || t == JsonTok::Number) {
+        n.text = r.text();
+        return nullptr;
+    }
+    if (t == JsonTok::True || t == JsonTok::False || t == JsonTok::Null)
+        return nullptr;
+    if (t != JsonTok::ObjBegin && t != JsonTok::ArrBegin)
+        return *r.error() ? r.error() : "a value is missing";
+    for (;;) {
+        JsonTok k = r.next();
+        if (k == JsonTok::ObjEnd || k == JsonTok::ArrEnd)
+            return nullptr;
+        if (t == JsonTok::ObjBegin) {
+            if (k != JsonTok::Key)
+                return *r.error() ? r.error() : "want a key";
+            if (std::find(n.keys.begin(), n.keys.end(), r.text()) != n.keys.end())
+                return "one key twice";
+            n.keys.push_back(r.text());
+            k = r.next();
+        }
+        n.kids.emplace_back();
+        if (const char* why = tree(r, k, n.kids.back()))
+            return why;
+    }
+}
+
+std::string entry_rules(const Node& n, bool dev, Entry& e, std::vector<uint64_t>& players,
+                        std::vector<uint64_t>& images)
+{
+    std::string kind;
+    uint64_t seq = 0, z = 0;
+    size_t parts = 0;
+    if (n.t != JsonTok::ObjBegin || !text_of(n.at("version"), e.version) || !whole(n.at("seq"), 0xffffffffull, seq) ||
+        !text_of(n.at("kind"), kind) || (kind != "image" && kind != "player"))
+        return "an entry without its version, seq or kind";
+    std::string v = journal_shown(e.version);
+    e.seq = (uint32_t)seq;
+    e.image = kind == "image";
+    if (!seq && !(dev && e.image && build_name(e.version)))
+        return "seq 0 for " + v;
+    if (seq && fwseq(e.version, &parts, &z) != seq)
+        return "seq " + std::to_string(seq) + " for " + v;
+    if (seq && parts == 3 && e.image == (z > 0))
+        return "kind " + kind + " for " + v;
+    text_of(n.at("published"), e.published);
+    if (!notes_ok(n.at("notes")))
+        return "the notes of " + v;
+    const Node* b = n.at("boards");
+    if (!b || b->t != JsonTok::ObjBegin)
+        return "the boards of " + v;
+    for (size_t i = 0; i < b->kids.size(); i++) {
+        const Node& f = b->kids[i];
+        uint64_t size = 0, sig_size = 0;
+        std::string sha, sig_sha, image, pin;
+        bool ok = board_key(b->keys[i]) && f.t == JsonTok::ObjBegin && whole(f.at("size"), INT64_MAX, size) &&
+                  text_of(f.at("sha256"), sha) && hex_form(sha, 64) && whole(f.at("sigSize"), INT64_MAX, sig_size) &&
+                  text_of(f.at("sigSha256"), sig_sha) && hex_form(sig_sha, 64);
+        if (ok && !e.image) {
+            uint32_t is = text_of(f.at("image"), image) ? fwseq(image) : 0;
+            ok = text_of(f.at("pin"), pin) && hex_form(pin, 32) && is && is < seq && is / 1000000 == seq / 1000000;
+        }
+        if (!ok)
+            return "the board " + journal_shown(b->keys[i]) + " of " + v;
+        if (b->keys[i] == kA105Board.board) {
+            e.a105 = true;
+            e.size = size;
+            e.sha = sha;
+            e.sig_size = sig_size;
+            e.sig_sha = sig_sha;
+        }
+    }
+    (e.image ? images : players).push_back(seq / 1000000);
+    return "";
+}
+
+std::string list_rules(const Node& top, bool dev, Feed& f)
+{
+    std::string format;
+    if (top.t != JsonTok::ObjBegin || !text_of(top.at("format"), format) || format != "player-1")
+        return "its format is not player-1";
+    if (!text_of(top.at("built"), f.built) || stamp_s(f.built) < 0)
+        return "its built time";
+    std::vector<uint64_t> players, images;
+    std::vector<std::string> seen;
+    size_t count[2] = {};
+    for (int early = 0; early < 2; early++) {
+        const Node* list = top.at(early ? "early" : "release");
+        if (!list)
+            continue;
+        if (list->t != JsonTok::ArrBegin)
+            return std::string(early ? "early" : "release") + " is not a list";
+        count[early] = list->kids.size();
+        for (const Node& item : list->kids) {
+            Entry e;
+            std::string why = entry_rules(item, dev, e, players, images);
+            if (!why.empty())
+                return why;
+            if (std::find(seen.begin(), seen.end(), e.version) != seen.end())
+                return journal_shown(e.version) + " twice";
+            seen.push_back(e.version);
+            f.all.push_back(e);
+            if (!early)
+                f.release.push_back(e);
+        }
+    }
+    std::sort(players.begin(), players.end());
+    players.erase(std::unique(players.begin(), players.end()), players.end());
+    if (count[0] > kChannelMax + players.size() || count[1] > 1 + players.size())
+        return "more entries than a list holds";
+    for (uint64_t line : players)
+        if (std::find(images.begin(), images.end(), line) == images.end())
+            return "a player update with no image of its line";
+    return "";
+}
+
+std::string agent(const ReleaseIn& in) { return "funeos-install/" + in.version; }
+
+bool fetch_text(const ReleaseIn& in, const std::string& url, uint64_t cap, const std::string& what, std::string& out,
+                Log& log, std::string& why)
+{
+    out.clear();
+    bool over = false;
+    HttpGot g;
+    bool ok = http_get(url, agent(in), kStallMs, [&](const uint8_t* p, size_t n) {
+        over = out.size() + n > cap;
+        if (!over)
+            out.append((const char*)p, n);
+        return !over;
+    }, in.cancelled, g);
+    why = cancelled(in) ? kCancelled : over ? what + " is over " + std::to_string(cap) + " bytes" : g.why;
+    if (!ok)
+        log.line("download " + url + ": " + why + (g.detail.empty() ? "" : " (" + g.detail + ")"));
+    return ok;
+}
+
+bool fetch_file(const ReleaseIn& in, const std::string& url, const std::string& path, const std::string& name,
+                uint64_t size, uint64_t cap, const std::string& sha, Progress& pr, Log& log, std::string& why)
+{
+    std::string part = path + ".part";
+    remove_file(part);
+    FILE* f = open_new(part);
+    if (!f) {
+        why = part + " did not open";
+        log.line("download " + url + ": " + why);
+        return false;
+    }
+    sig::Sha256 h;
+    uint64_t got = 0;
+    bool over = false, wrote = true;
+    HttpGot g;
+    bool ok = http_get(url, agent(in), kStallMs, [&](const uint8_t* p, size_t n) {
+        got += n;
+        over = got > cap;
+        wrote = !over && fwrite(p, 1, n, f) == n;
+        if (wrote) {
+            h.add(p, n);
+            pr.add(n);
+        }
+        return wrote;
+    }, in.cancelled, g);
+    bool flushed = flush_file(f);
+    fclose(f);
+    uint8_t d[32];
+    h.end(d);
+    if (cancelled(in))
+        why = kCancelled;
+    else if (over)
+        why = name + " is larger than expected";
+    else if (!wrote || (ok && !flushed))
+        why = part + " did not write";
+    else if (!ok)
+        why = g.why;
+    else if (size && got != size)
+        why = name + " is " + std::to_string(got) + " bytes, expected " + std::to_string(size);
+    else if (!sha.empty() && hex(d, sizeof d) != sha)
+        why = name + " does not match its expected SHA-256";
+    else if (!rename_file(part, path))
+        why = path + " did not write";
+    if (!why.empty())
+        remove_file(part);
+    log.line("download " + url + ": " + (why.empty() ? std::to_string(got) + " bytes to " + path : why) +
+             (g.detail.empty() ? "" : " (" + g.detail + ")"));
+    return why.empty();
+}
+
+std::string release_folder(const std::string& data, const std::string& sha)
+{
+    return path_join(path_join(data, "releases"), sha);
+}
+
+bool clear_pair(const std::string& dir)
+{
+    bool gone = true;
+    for (const std::string& f : {std::string(kA105Board.file), std::string(kA105Board.sig)})
+        gone = remove_file(path_join(dir, f)) && remove_file(path_join(dir, f + ".part")) && gone;
+    return gone;
+}
+
+void stale_pair(const std::string& dir, Log& log)
+{
+    log.line("releases: " + dir + " does not hold the bytes its name and the list give; " +
+             (clear_pair(dir) ? "removed, fetched again" : "not all removed"));
+}
+
+Held load(const std::string& data, const Get& g, A105Release& r, std::string& why, Log& log)
+{
+    std::string dir = release_folder(data, g.sha), upt = path_join(dir, kA105Board.file);
+    std::string sig = path_join(dir, kA105Board.sig);
+    why = "not on this computer";
+    if (!hex_form(g.sha, 64) || !file_exists(upt) || !file_exists(sig))
+        return Held::Missing;
+    if (sha256_file(upt) != g.sha || (!g.sig_sha.empty() && sha256_file(sig) != g.sig_sha)) {
+        stale_pair(dir, log);
+        return Held::Missing;
+    }
+    why = release_check(dir, release_policy(), r);
+    if (!why.empty())
+        return Held::Refused;
+    if (!g.version.empty() && (r.version != g.version || r.seq != g.seq)) {
+        why = "a105.upt is signed as funeOS " + journal_shown(r.version) + " seq " + std::to_string(r.seq) + ", not " +
+              journal_shown(g.version) + " seq " + std::to_string(g.seq);
+        return Held::Mislabeled;
+    }
+    return Held::Ok;
+}
+
+std::string bounds(const Entry& e)
+{
+    if (e.size < kUptHead || e.size > kA105Board.total)
+        return "the release list names an a105.upt of " + std::to_string(e.size) + " bytes";
+    if (!e.sig_size || e.sig_size > sig::kFwStatementMax)
+        return "the release list names an a105.upt.sig of " + std::to_string(e.sig_size) + " bytes";
+    return "";
+}
+
+bool listed(const std::vector<std::pair<std::string, std::string>>& in, const std::string& sha)
+{
+    for (const auto& p : in)
+        if (p.first == sha)
+            return true;
+    return false;
+}
+
+Units read_units(const std::string& data, Log& log)
+{
+    Units u;
+    std::vector<std::string> serials;
+    std::string why;
+    if (!unit_serials(data, serials, &why)) {
+        log.line("releases: " + why);
+        u.read = false;
+        return u;
+    }
+    for (const std::string& s : serials) {
+        std::string path = path_join(unit_dir(data, s), kJournalFile);
+        if (!unit_key_ok(s) || !file_exists(path))
+            continue;
+        Journal j;
+        if (!j.open(path, why, false)) {
+            log.line("releases: " + why);
+            u.read = false;
+            continue;
+        }
+        Pin p;
+        std::istringstream line(j.get("release"));
+        line >> p.sha >> p.version >> p.seq;
+        if (!j.flow_open() || p.sha.empty())
+            continue;
+        u.open.push_back(p.sha);
+        if (journal_keeps_release(j))
+            u.pins.push_back(p);
+    }
+    return u;
+}
+
+std::vector<Pin> load_pins(const std::string& data, const Units& units, A105Set& out, Log& log)
+{
+    std::vector<Pin> want;
+    for (const Pin& p : units.pins) {
+        auto same = [&](const Pin& w) { return w.sha == p.sha; };
+        if (out.find(p.sha) || listed(out.refused, p.sha) || listed(out.failed, p.sha) ||
+            std::any_of(want.begin(), want.end(), same))
+            continue;
+        A105Release r;
+        std::string why;
+        Get g;
+        g.sha = p.sha;
+        g.version = p.version;
+        g.seq = p.seq;
+        Held h = load(data, g, r, why, log);
+        if (h == Held::Ok)
+            out.kept.push_back(r);
+        else if (h == Held::Refused)
+            out.refused.push_back({p.sha, why});
+        else if (h == Held::Mislabeled)
+            out.failed.push_back({p.sha, why});
+        else
+            want.push_back(p);
+        log.line("pin " + journal_shown(p.sha) + " " + journal_shown(p.version) + ": " +
+                 (h == Held::Ok ? std::string("on this computer") : why));
+    }
+    return want;
+}
+
+void sig_recheck(const std::string& data, const Feed& f, const Units& units, std::vector<Pin>& want, A105Set& out,
+                 Log& log)
+{
+    for (const Pin& p : units.pins) {
+        auto at = std::find_if(out.refused.begin(), out.refused.end(),
+                               [&](const std::pair<std::string, std::string>& r) { return r.first == p.sha; });
+        const Entry* e = nullptr;
+        for (const Entry& x : f.all)
+            if (x.a105 && x.sha == p.sha)
+                e = &x;
+        std::string dir = release_folder(data, p.sha);
+        if (at == out.refused.end() || !e || sha256_file(path_join(dir, kA105Board.sig)) == e->sig_sha)
+            continue;
+        stale_pair(dir, log);
+        out.refused.erase(at);
+        want.push_back(p);
+    }
+}
+
+std::string built_check(const std::string& data, const Feed& f, Log& log)
+{
+    std::string path = path_join(data, kRecordFile), text, last, out;
+    if (file_exists(path) && !read_file(path, text))
+        return "the feed record " + path + " did not read";
+    for (const std::string& l : lines_of(text)) {
+        if (l.size() != 37 || l[16] != ' ' || !hex_form(l.substr(0, 16), 16) || stamp_s(l.substr(17)) < 0)
+            return "the feed record " + path + " is damaged; move it away";
+        if (l.compare(0, 16, f.key) == 0)
+            last = l.substr(17);
+        else
+            out += l + "\n";
+    }
+    int64_t built = stamp_s(f.built);
+    if (!last.empty() && built < stamp_s(last))
+        return "the release list is older than one this computer read before";
+    if (built - system_clock().unix_s() > kAheadS)
+        return "this computer's clock is off by more than a day";
+    if (last != f.built && !write_file(path, out + f.key + " " + f.built + "\n"))
+        log.line("the feed record " + path + " did not write");
+    return "";
+}
+
+std::string read_feed(const std::string& data, const ReleaseIn& in, bool dev, Feed& f, Log& log)
+{
+    f.origin = origin_of(in.feed, dev);
+    if (f.origin.empty())
+        return "the release list address " + journal_shown(in.feed) + " is not one this build reads";
+    std::string body, sig, why;
+    if (!fetch_text(in, in.feed, kListMax, "the release list", body, log, why) ||
+        !fetch_text(in, in.feed + ".sig", kListSig, "the release list's signature", sig, log, why))
+        return why;
+    if (sig.size() != kListSig)
+        return "the release list's signature is " + std::to_string(sig.size()) + " bytes";
+    const Key* k = feed_key((const uint8_t*)sig.data());
+    if (!k)
+        return "the release list is signed with an unknown key";
+    if (sig::verify_point(sig::Purpose::Feed, k->point, (const uint8_t*)body.data(), body.size(),
+                          (const uint8_t*)sig.data() + sig::kIdLen) != sig::Verdict::Ok)
+        return "the release list's signature does not verify";
+    f.key = hex(k->id, sig::kIdLen);
+    Node top;
+    JsonReader r(kListMax);
+    r.feed(body.data(), body.size());
+    r.finish();
+    const char* bad = tree(r, r.next(), top);
+    if (!bad && r.next() != JsonTok::End)
+        bad = r.error();
+    why = bad ? std::string(bad) : list_rules(top, dev, f);
+    if (!why.empty()) {
+        log.line("the release list does not read: " + why);
+        return "the release list does not read";
+    }
+    why = built_check(data, f, log);
+    if (why.empty())
+        log.line("release list " + in.feed + ": " + std::to_string(body.size()) + " bytes, key " + f.key + ", built " +
+                 f.built);
+    return why;
+}
+
+const Entry* pick(const Feed& f)
+{
+    const Entry* best = nullptr;
+    for (const Entry& e : f.release)
+        if (e.image && e.a105 &&
+            (!best || e.seq > best->seq || (e.seq == best->seq && stamp_s(e.published) > stamp_s(best->published))))
+            best = &e;
+    return best;
+}
+
+std::string fetch_pair(const std::string& data, const ReleaseIn& in, const Get& g, Log& log)
+{
+    std::string dir = release_folder(data, g.sha), why;
+    if (!make_dirs(dir))
+        return "the folder " + dir + " could not be made";
+    Progress pr{in, g.version};
+    uint64_t cap = g.size ? g.size : kA105Board.total, sig_cap = g.sig_size ? g.sig_size : sig::kFwStatementMax;
+    pr.total = cap + sig_cap;
+    if (fetch_file(in, g.base + kA105Board.file, path_join(dir, kA105Board.file), kA105Board.file, g.size, cap, g.sha,
+                   pr, log, why))
+        fetch_file(in, g.base + kA105Board.sig, path_join(dir, kA105Board.sig), kA105Board.sig, g.sig_size, sig_cap,
+                   g.sig_sha, pr, log, why);
+    return why;
+}
+
+void pins_wanted(const Feed& f, const Entry* latest, bool dev, const std::vector<Pin>& want, A105Set& out,
+                 std::vector<Get>& gets)
+{
+    for (const Pin& p : want) {
+        if (latest && p.sha == latest->sha)
+            continue;
+        const Entry* e = nullptr;
+        for (const Entry& x : f.all)
+            if (x.a105 && x.sha == p.sha)
+                e = &x;
+        bool form = dev && !p.seq ? build_name(p.version) : p.seq && fwseq(p.version) == p.seq;
+        if (!hex_form(p.sha, 64) || (!e && !form)) {
+            out.refused.push_back({p.sha, "funeOS " + journal_shown(p.version) + " is not a release this installer "
+                                          "fetches"});
+            continue;
+        }
+        if (e && !bounds(*e).empty()) {
+            out.failed.push_back({p.sha, bounds(*e)});
+            continue;
+        }
+        Get g;
+        g.sha = p.sha;
+        g.version = e ? e->version : p.version;
+        g.seq = e ? e->seq : p.seq;
+        g.base = f.origin + "/fw/" + g.version + "/";
+        if (e) {
+            g.size = e->size;
+            g.sig_size = e->sig_size;
+            g.sig_sha = e->sig_sha;
+        }
+        gets.push_back(g);
+    }
+}
+
+void prune(const std::string& data, const std::vector<std::string>& keep, Log& log)
+{
+    std::vector<std::string> names;
+    std::string root = path_join(data, "releases"), why;
+    if (!list_dir(root, names, &why))
+        log.line("releases: " + why);
+    for (const std::string& n : names) {
+        std::string dir = path_join(root, n);
+        if (!hex_form(n, 64) || std::find(keep.begin(), keep.end(), n) != keep.end() || is_link(dir))
+            continue;
+        log.line(clear_pair(dir) && remove_dir(dir) ? "releases: removed " + n : "releases: " + n + " stays");
+    }
+}
+#endif
+
+}
+
+std::string a105_folder(const std::string& data, const ReleaseIn& in, A105Set& out, Log& log)
+{
+    out.folder = in.dir;
+    std::string why = release_check(in.dir, release_policy(), out.latest);
+    out.has_latest = why.empty();
+    out.none = why;
+    if (!out.has_latest)
+        return why;
+#ifdef _WIN32
+    load_pins(data, read_units(data, log), out, log);
+#else
+    (void)data;
+#endif
+    out.lines.push_back("This installer puts funeOS " + out.latest.version + " on the player.");
+    source_lines(origin_of(in.feed, !release_build()), {out.latest.version}, out);
+    for (const std::string& l : out.lines)
+        log.line(l);
+    return "";
+}
+
+#ifdef _WIN32
+std::string a105_fetch(const std::string& data, const ReleaseIn& in, A105Set& out, Log& log)
+{
+    bool dev = !release_build();
+    Units units = read_units(data, log);
+    std::vector<Pin> want = load_pins(data, units, out, log);
+    Feed feed;
+    std::string why = read_feed(data, in, dev, feed, log), list = why, space;
+    const Entry* e = why.empty() ? pick(feed) : nullptr;
+    if (list.empty())
+        sig_recheck(data, feed, units, want, out, log);
+    if (e)
+        why = bounds(*e);
+    std::vector<Get> gets;
+    if (e && why.empty()) {
+        Get g{e->sha, e->version, feed.origin + "/fw/" + e->version + "/", e->sig_sha, e->size, e->sig_size, e->seq,
+              true};
+        Held h = load(data, g, out.latest, why, log);
+        out.has_latest = h == Held::Ok;
+        if (h == Held::Missing) {
+            why.clear();
+            gets.push_back(g);
+        }
+    }
+    if (list.empty())
+        pins_wanted(feed, e, dev, want, out, gets);
+    else
+        for (const Pin& p : want)
+            out.failed.push_back({p.sha, list});
+    if (cancelled(in)) {
+        out.cancelled = true;
+        return kCancelled;
+    }
+    uint64_t need = 0, have = 0;
+    for (const Get& g : gets)
+        need += (g.size ? g.size : kA105Board.total) + (g.sig_size ? g.sig_size : sig::kFwStatementMax);
+    std::string short_why;
+    if (need && !free_space(path_join(data, "releases"), have, &short_why)) {
+        short_why = "the free space on " + data + " did not read (" + short_why + ")";
+    } else if (need > have) {
+        short_why = data + " has " + std::to_string(have / kMb) + " MB free, " +
+                    std::to_string((need + kMb - 1) / kMb) + " MB needed";
+        if (std::any_of(gets.begin(), gets.end(), [](const Get& g) { return g.latest; }))
+            space = "This needs " + std::to_string((need + kMb - 1) / kMb) + " MB free on " + data + " (now " +
+                    std::to_string(have / kMb) + " MB). Free space on that drive, then " + in.rerun + ".";
+    }
+    if (!short_why.empty()) {
+        for (const Get& g : gets)
+            if (g.latest)
+                why = short_why;
+            else
+                out.failed.push_back({g.sha, short_why});
+        gets.clear();
+    }
+    for (const Get& g : gets) {
+        A105Release r;
+        std::string got = fetch_pair(data, in, g, log), held;
+        if (cancelled(in)) {
+            out.cancelled = true;
+            return kCancelled;
+        }
+        Held h = got.empty() ? load(data, g, r, held, log) : Held::Missing;
+        if (got.empty() && h != Held::Refused && h != Held::Ok)
+            got = held;
+        if (g.latest && h == Held::Ok) {
+            out.latest = r;
+            out.has_latest = true;
+        } else if (g.latest) {
+            why = got.empty() ? held : got;
+        } else if (!got.empty()) {
+            out.failed.push_back({g.sha, got});
+        } else if (h == Held::Refused) {
+            out.refused.push_back({g.sha, held});
+        } else {
+            out.kept.push_back(r);
+        }
+    }
+    for (const Pin& p : want)
+        if (e && p.sha == e->sha && !out.has_latest)
+            out.failed.push_back({p.sha, why});
+    if (list.empty() && units.read) {
+        std::vector<std::string> keep = units.open;
+        if (e)
+            keep.push_back(e->sha);
+        prune(data, keep, log);
+    }
+    bool interim = list.empty() && !e;
+    std::string lost = interim         ? std::string(kNoRelease)
+                       : !space.empty() ? space
+                                        : "funeOS did not download (" + why + ").";
+    if (out.has_latest) {
+        out.lines.push_back("This installer puts funeOS " + out.latest.version + " on the player.");
+        source_lines(feed.origin, {e->version}, out);
+    } else {
+        out.none = interim || !space.empty() ? lost : fill(kNotDownloaded, {why, in.retry});
+        if (out.kept.empty()) {
+            log.line(out.none);
+            return out.none;
+        }
+        std::vector<std::string> versions;
+        std::string shown;
+        for (const A105Release& k : out.kept) {
+            if (std::find(versions.begin(), versions.end(), k.version) == versions.end())
+                shown += (shown.empty() ? "" : ", ") + k.version;
+            versions.push_back(k.version);
+        }
+        out.lines.push_back(lost + " The install started earlier goes on with funeOS " + shown + ".");
+        source_lines(origin_of(in.feed, dev), versions, out);
+    }
+    for (const std::string& l : out.lines)
+        log.line(l);
+    return "";
+}
+#else
+std::string a105_fetch(const std::string&, const ReleaseIn&, A105Set& out, Log&)
+{
+    out.none = kFolderOnly;
+    return kFolderOnly;
+}
+#endif
+
+}

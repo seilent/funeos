@@ -3,6 +3,9 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace fd {
 
@@ -92,7 +95,11 @@ void JsonReader::wipe()
     for (std::string* s : {&buf_, &text_}) {
         s->resize(s->capacity());
         if (!s->empty())
+#ifdef _WIN32
+            SecureZeroMemory(&(*s)[0], s->size());
+#else
             explicit_bzero(&(*s)[0], s->size());
+#endif
         s->clear();
     }
     at_ = 0;

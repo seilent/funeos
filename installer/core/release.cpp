@@ -160,6 +160,16 @@ const UptEntry* Release::entry(const std::string& name) const
     return nullptr;
 }
 
+const A105Release* A105Set::find(const std::string& sha) const
+{
+    if (has_latest && latest.sha_hex == sha)
+        return &latest;
+    for (const A105Release& r : kept)
+        if (r.sha_hex == sha)
+            return &r;
+    return nullptr;
+}
+
 const UptEntry* A105Release::dtbo_for(const std::string& model) const
 {
     if (!model_known(model))

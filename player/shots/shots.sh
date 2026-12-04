@@ -204,24 +204,15 @@ done
 search_list=(search:500:tile search:500:kb search:500:kblong search:500:kana search:500:artists search:500:albums
     search:500:songs search:500:empty search:500:long search:500:longalbums search:500:longq search:500:sheet search:500:sheetend
     search:500:play search:500:playalbums)
-shot_list+=("${search_list[@]}")
-searchband_list=(searchband:500:artists searchband:500:songs searchband:500:genres searchband:500:playlists
-    searchband:500:playlistsnosongs searchband:500:folders searchband:500:folderin searchband:500:press
-    searchband:500:scrolled searchband:500:jumpfirst searchband:500:nocard searchband:500:empty searchband:500:scan
-    searchband:500:half searchband:200:thumb searchband:450:t3top searchband:400:t4top searchband:500:artists:navon
-    searchband:500:songs:navon)
-for p in artists songs genres playlists folders; do
-    searchband_list+=("searchband:500:open:$p" "searchband:500:done:$p")
-done
 for p in albums artists songs genres playlists folders albcol; do
-    searchband_list+=("search:500:from:$p" "search:500:fromdone:$p")
+    search_list+=("search:500:from:$p" "search:500:fromdone:$p")
 done
-searchband_list+=(search:500:nav:artists:navon:navsearch search:500:nav:songs:navon:navsearch
+search_list+=(search:500:nav:artists:navon:navsearch search:500:nav:songs:navon:navsearch
     search:500:nav:albums:navon:navsearch search:500:navdone:artists:navon:navsearch
-    search:500:navdone:songs:navon:navsearch search:500:navdone:albums:navon:navsearch searchband:500:donesong:artists
-    search:500:longcut search:500:riffsongs)
-[[ $board == v1 || $board == r1 ]] && searchband_list+=(search:500:rtl)
-shot_list+=("${searchband_list[@]}")
+    search:500:navdone:songs:navon:navsearch search:500:navdone:albums:navon:navsearch search:500:longcut
+    search:500:riffsongs)
+[[ $board == v1 || $board == r1 ]] && search_list+=(search:500:rtl)
+shot_list+=("${search_list[@]}")
 [[ $board != pb ]] && shot_list+=(settings:1200:pivot:connect settings:1200:pivot:connect:wifion:usbon)
 [[ $board == dx160 || $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(settings:1200:pivot:power:bottom settings:1200:pivot:power:bottom:menuoff)
 [[ $board == a105 ]] && shot_list+=(settings:500:reboot:menuoff settings:500:suspend:jackin:menuoff:sleepflag)

@@ -155,7 +155,6 @@ class ListView {
 public:
     void attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collapse = 0);
     void set_bottom(fx bottom);
-    void set_top(fx top, fx collapse, bool head);
     void reset_model(const ListModel* m, int64_t now) { reset_model(m, now, focus_key()); }
     void reset_model(const ListModel* m, int64_t now, uint64_t key);
     bool keep_motion(const ListModel* m, int was, uint64_t key);
@@ -192,19 +191,13 @@ public:
     int pressed_col() const { return down_col_; }
     void cancel()
     {
-        down_ = drag_ = head_down_ = false;
+        down_ = drag_ = false;
         down_row_ = -1;
         press_.drop();
         glow_.clear();
         back_glow_.clear();
-        head_glow_.clear();
         scroll_.end_drag();
     }
-    bool head() const { return head_; }
-    bool head_tapped() const { return head_tap_; }
-    Rect head_rect(int pad = 0) const;
-    PressGlow* head_glow(int64_t now);
-    fx head_lit() const { return press_.lit_shown(kHeadItem); }
 
     bool press_rows = false, first_docks = false, art_rows = false;
     fx box_l = 0, box_r = 0, box_h = 0;
@@ -238,7 +231,6 @@ public:
         press_.reset();
         glow_.clear();
         back_glow_.clear();
-        head_glow_.clear();
     }
     PressGlow* glow(int row, int64_t now);
     void set_glow_off(bool on) { glow_off_ = on; }
@@ -248,7 +240,7 @@ public:
 
     bool step(int64_t now);
     bool moving() const { return scroll_.moving() || drag_; }
-    bool glow_live(int64_t now) const { return glow_.live(now) || back_glow_.live(now) || head_glow_.live(now); }
+    bool glow_live(int64_t now) const { return glow_.live(now) || back_glow_.live(now); }
     bool animating(int64_t now) const;
     bool focus_moving(int64_t now) const;
     Rect row_rect(int row, int pad) const;
@@ -295,8 +287,6 @@ private:
     void focus_after_scroll(int64_t now);
     void scroll_into(pos64 top, pos64 extent, int64_t now);
     static int item(int row, int col) { return row * 4 + col; }
-    static constexpr int kHeadItem = INT32_MAX;
-    bool head_shown() const { return head_ && scroll_.pos() < collapse_ + above_; }
     bool pressable(int row, int col);
     void arm_glow(int row, int64_t now);
 
@@ -312,13 +302,12 @@ private:
     int down_row_ = -1, down_col_ = 0;
     int was_row_ = -1, was_col_ = 0;
     bool ring_down_ = false;
-    bool head_ = false, head_down_ = false, head_tap_ = false;
     Velocity vel_;
     std::vector<Row> slots_;
     uint32_t gen_ = 1;
     int fills_ = 0;
     PressSlots press_;
-    PressGlow glow_, back_glow_, head_glow_;
+    PressGlow glow_, back_glow_;
     bool glow_off_ = false;
 };
 

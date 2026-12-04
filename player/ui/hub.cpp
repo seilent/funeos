@@ -683,7 +683,6 @@ void Hub::set_artists(std::shared_ptr<const AlbumArtistList> l, int64_t now, boo
     std::unique_ptr<SectionModel> m = artist_model(std::move(h));
     panes_[p].reset_model(m.get(), now);
     models_[p] = std::move(m);
-    sync_head(p);
     dirty_ = true;
 }
 
@@ -738,7 +737,6 @@ void Hub::build(int64_t now, const uint64_t* keys)
             panes_[i].reset_model(next[i].get(), now);
         }
         models_[i] = std::move(next[i]);
-        sync_head(i);
     }
     grid_off_ = panes_[album_pivot()].offset();
     grid_up_ = false;
@@ -800,10 +798,8 @@ void Hub::show_folder(uint32_t d, uint32_t focus, int64_t now, const FolderLevel
     auto m = std::make_unique<FolderModel>(snap_, folders_, d, playing_, &lit_);
     ListView& pane = panes_[kFolderPivot];
     pane.reset_model(m.get(), now, 0);
-    sync_head(kFolderPivot);
     int row = m->row_of_folder(focus), back = -1, c = 0;
-    bool kept = at && m->find(at->key, back, c) &&
-                (pos64)back * pane.pitch() >= at->offset - std::min<pos64>(at->offset, pane.collapse()) &&
+    bool kept = at && m->find(at->key, back, c) && (pos64)back * pane.pitch() >= at->offset &&
                 (pos64)(back + 1) * pane.pitch() <= at->offset + (pane.bottom() - pane.top());
     if (kept)
         row = back;
@@ -876,7 +872,6 @@ void Hub::set_playlists(std::shared_ptr<const PlaylistSet> p, int64_t now)
     if (!m)
         return;
     m->rows.replace(panes_[kListPivot], m, lists_, now);
-    sync_head(kListPivot);
     if (pivot_ == kListPivot)
         dirty_ = true;
 }
@@ -897,7 +892,6 @@ void Hub::set_favorites(const Favorites* f, int64_t now)
     uint64_t key = panes_[kListPivot].focus_key();
     m->rows.favs = f;
     panes_[kListPivot].reset_model(m, now, key);
-    sync_head(kListPivot);
     if (pivot_ == kListPivot)
         dirty_ = true;
 }
@@ -1071,23 +1065,10 @@ std::string Hub::line(int p) const
 
 void Hub::set_scan(bool scanning, int found)
 {
-    bool flip = scanning != scanning_;
+    if (scanning != scanning_)
+        dirty_ = true;
     scanning_ = scanning;
     found_ = found;
-    if (!flip)
-        return;
-    dirty_ = true;
-    for (int i = 0; i < pivots(); i++)
-        sync_head(i);
-}
-
-void Hub::sync_head(int p)
-{
-    ListView& pane = panes_[p];
-    bool on = set_ == HubSet::Music && p != kAlbumPivot && (p != kFolderPivot || folder_ == 0) && pane.model() &&
-              pane.model()->count() > 0 && snap_ && snap_->music_tracks() > 0 && !hub_status_shown();
-    fx band = on ? tok::searchBoxH + tok::searchBoxGap : 0;
-    pane.set_top(tok::page_contentTop + band, band, on);
 }
 
 bool Hub::scan_stale(int64_t now) const
@@ -1209,10 +1190,6 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
         int thumb_rank = 0, band_rank = kBandRank;
         glows_.clear();
         glow_holes_.clear();
-        if (!pane.head_rect().empty() &&
-            !draw_search_box(c, fonts_, {}, px64((pos64)pane.top() - pane.collapse() - pane.offset()), pane.box_l,
-                             pane.box_r, tok::alpha_full, pane.head_glow(now), now))
-            retry_ = true;
         for (int r = drawn; r <= last; r++) {
             pos64 top = (pos64)pane.top() + (pos64)r * pane.pitch() - pane.offset();
             Row& row = pane.slot(r);
@@ -1318,8 +1295,6 @@ void Hub::warm_pivot(int p, std::vector<WarmText>& out)
         return;
     ListView& pane = panes_[p];
     int n = pane.model() && pane.pitch() > 0 ? pane.model()->count() : 0;
-    if (n > 0 && pane.head())
-        warm_search_box({}, out);
     for (int r = pane.first_drawn(); n > 0 && r <= pane.last_visible(); r++) {
         Row& row = pane.slot(r);
         if (query_row(r))
@@ -1480,16 +1455,11 @@ int Hub::pivot_rows(int64_t now, Rect* out, int cap) const
     Rect area = content_area();
     int shown = motion_.entering(now) ? pivot_ : from_pivot_;
     const ListView& pane = panes_[shown];
-    if (pane.model() && pane.model()->count()) {
-        if (pane.head())
-            motion_.rows(area, pane.top() - pane.collapse(), pane.collapse(), pane.offset(), 0, 0, [&](Rect r) {
-                if (!r.empty())
-                    put(r);
-            });
-        motion_.rows(area, pane.top(), pane.pitch(), pane.offset(), pane.first_drawn(), pane.last_visible(), put);
-    } else if (hub_status_shown() || !line(shown).empty()) {
-        motion_.rows(area, pane.top(), pane.pitch(), 0, 0, 0, put);
-    }
+    if (pane.model() && pane.model()->count())
+        motion_.rows(area, tok::page_contentTop, pane.pitch(), pane.offset(), pane.first_drawn(), pane.last_visible(),
+                     put);
+    else if (hub_status_shown() || !line(shown).empty())
+        motion_.rows(area, tok::page_contentTop, pane.pitch(), 0, 0, 0, put);
     return n;
 }
 
@@ -1508,8 +1478,7 @@ uint64_t Hub::pane_version() const
 {
     const ListView& pane = panes_[pivot_];
     uint64_t h = stamp_mix({pane_stamp(), (uint64_t)(int64_t)pane.focus_row(), (uint64_t)(int64_t)pane.focus_col(),
-                            (uint64_t)(uintptr_t)hits_.get(), (uint64_t)ready_, (uint64_t)scan_shown(),
-                            (uint64_t)(int64_t)pane.head_lit()});
+                            (uint64_t)(uintptr_t)hits_.get(), (uint64_t)ready_, (uint64_t)scan_shown()});
     return stamp_text(stamp_text(h, status_), line(pivot_));
 }
 
@@ -1717,8 +1686,7 @@ void Hub::jump(int section, int64_t now)
     int col = m->col_of(section);
     pane.set_focus(row, col, now, false);
     Scroll& s = pane.scroll();
-    pos64 rest = (pos64)row * pane.pitch() + pane.collapse() - tok::motion_jumpScrollRest;
-    pos64 to = row ? std::clamp<pos64>(rest, 0, s.limit()) : 0;
+    pos64 to = std::clamp<pos64>((pos64)row * pane.pitch() - tok::motion_jumpScrollRest, 0, s.limit());
     pos64 cut = tok::motion_jumpScrollCut, from = s.pos();
     if (to - from > cut)
         s.set(to - cut);
@@ -1806,7 +1774,7 @@ Hub::Act Hub::event(const Event& e, int64_t now)
                 return Act::None;
             }
             if (!pane.release(e.x, e.y, e.ms, now, r, c) || !m)
-                return pane.head_tapped() ? Act::Search : Act::None;
+                return Act::None;
             if (set_ == HubSet::Search && r == 0)
                 return Act::Query;
             if (m->is_letter(r, c))

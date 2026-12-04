@@ -867,7 +867,7 @@ bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle&
     if (!v.model() || row < 0 || row >= v.model()->count() || !v.cell_x.empty())
         return false;
     pos64 y = (pos64)v.top() + (pos64)row * v.pitch() - v.offset();
-    if (y < (pos64)v.top() - (v.head() ? v.lift() : 0) || y + v.pitch() > (pos64)v.bottom())
+    if (y < (pos64)v.top() || y + v.pitch() > (pos64)v.bottom())
         return false;
     const Row& r = v.slot(row);
     if (r.kind != Row::Item || r.accent || r.primary.empty())

@@ -93,7 +93,7 @@ class Player;
 
 class Hub {
 public:
-    enum class Act { None, Back, Jump, Select, Query, Ring, Search };
+    enum class Act { None, Back, Jump, Select, Query, Ring };
 
     Hub(Fonts& f, TileCache& t, GlyphCache& g, HubSet set = HubSet::Music);
     ~Hub();
@@ -190,12 +190,9 @@ public:
     void set_scan(bool scanning, int found);
     void set_status(const std::string& s)
     {
-        if (s == status_)
-            return;
-        dirty_ = true;
+        if (s != status_)
+            dirty_ = true;
         status_ = s;
-        for (int i = 0; i < pivots(); i++)
-            sync_head(i);
     }
     const std::string& status() const { return status_; }
     bool ready() const { return ready_; }
@@ -393,7 +390,6 @@ private:
     bool skip_label(int64_t now);
     bool on_label(int row) const;
     void build(int64_t now, const uint64_t* keys = nullptr);
-    void sync_head(int p);
 
     Chrome chrome_;
     PivotMotion motion_;

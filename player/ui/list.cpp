@@ -26,7 +26,6 @@ void ListView::attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collap
     top_ = top;
     bottom_ = bottom;
     collapse_ = collapse;
-    head_ = false;
     int n = (int)((bottom - top + collapse + pitch - 1) / pitch) + 2;
     slots_.assign((size_t)n, Row{});
     row_ = col_ = 0;
@@ -53,27 +52,6 @@ void ListView::set_bottom(fx bottom)
     int count = m_ ? m_->count() : 0;
     pos64 view = bottom_ - top_;
     scroll_.fit((pos64)count * pitch_ - view, row_ < count ? (pos64)(row_ + 1) * pitch_ - view : 0, INT64_MAX);
-    invalidate();
-}
-
-void ListView::set_top(fx top, fx collapse, bool head)
-{
-    if (top == top_ && collapse == collapse_ && head == head_)
-        return;
-    pos64 at = scroll_.pos_in();
-    pos64 off = at > 0 ? at + (pos64)top - top_ : 0;
-    top_ = top;
-    collapse_ = collapse;
-    head_ = head;
-    if (!head_)
-        head_down_ = head_tap_ = false;
-    if (!pitch_)
-        return;
-    size_t n = (size_t)((bottom_ - top_ + collapse_ + pitch_ - 1) / pitch_) + 2;
-    if (n > slots_.size())
-        slots_.resize(n);
-    sync_limit();
-    scroll_.set(off);
     invalidate();
 }
 
@@ -135,11 +113,9 @@ void ListView::reset_model(const ListModel* m, int64_t, uint64_t key)
     }
     prev_row_ = -1;
     down_row_ = was_row_ = -1;
-    head_down_ = false;
     press_.reset();
     glow_.clear();
     back_glow_.clear();
-    head_glow_.clear();
     invalidate();
 }
 
@@ -196,10 +172,7 @@ void ListView::set_focus(int row, int col, int64_t now, bool animate)
     }
     row_ = row;
     col_ = col;
-    if (head_down_) {
-        head_down_ = false;
-        press_.cancel(now);
-    } else if (press_rows && (press_.held() || press_.key)) {
+    if (press_rows && (press_.held() || press_.key)) {
         press_.focus(item(row, col), pressable(row, col), now);
         if (press_.key && pressable(row, col) && slot(row).kind == Row::Item)
             arm_glow(row, now);
@@ -263,7 +236,7 @@ bool ListView::move_col(int delta, int64_t now)
 
 bool ListView::page_by(int dir, int64_t now)
 {
-    return move_row(dir * (int)std::max<pos64>(1, (bottom_ - top_ + lift()) / pitch_), now);
+    return move_row(dir * (int)std::max<pos64>(1, (bottom_ - top_) / pitch_), now);
 }
 
 bool ListView::to_top(int64_t now)
@@ -324,21 +297,13 @@ void ListView::press(fx x, fx y, int64_t at, int64_t now)
 {
     bool caught = scroll_.grab(at);
     down_ = true;
-    drag_ = ring_down_ = false;
+    drag_ = false;
     down_x_ = x;
     down_y_ = y;
     vel_.clear();
     vel_.add(at, y);
     down_row_ = was_row_ = -1;
-    head_down_ = head_tap_ = false;
     int n = m_ ? m_->count() : 0;
-    pos64 band = (pos64)top_ - collapse_ - scroll_.pos();
-    if (!caught && head_ && press_rows && (pos64)y >= band && (pos64)y < band + box_h && x >= box_l && x < box_r) {
-        head_down_ = true;
-        press_.down(kHeadItem, now);
-        head_glow_.down(0, now);
-        return;
-    }
     if (caught || (pos64)y < (pos64)top_ - lift() || y >= bottom_ || n == 0)
         return;
     pos64 c = (pos64)(y - top_) + scroll_.pos_in();
@@ -394,7 +359,6 @@ void ListView::move_touch(fx x, fx y, int64_t at, int64_t now)
     int64_t slop = std_u(tok::touchSlop);
     if (dx * dx + dy * dy <= slop * slop)
         return;
-    head_down_ = false;
     press_.cancel(now);
     if (axis_of(dx, dy) == Axis::Horizontal) {
         down_ = false;
@@ -418,15 +382,7 @@ bool ListView::release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& t
     }
     int64_t dx = (int64_t)x - down_x_, dy = (int64_t)y - down_y_;
     int64_t slop = std_u(tok::touchSlop);
-    bool in = dx * dx + dy * dy <= slop * slop;
-    if (in && head_down_) {
-        head_down_ = false;
-        head_tap_ = true;
-        press_.tap(now);
-        return false;
-    }
-    head_down_ = false;
-    if (!in || down_row_ < 0) {
+    if (dx * dx + dy * dy > slop * slop || down_row_ < 0) {
         press_.cancel(now);
         return false;
     }
@@ -477,14 +433,6 @@ Rect ListView::row_rect(int row, int pad) const
     return Rect{0, y0 - pad, kPortraitW, y1 + pad}.intersect(kScreen);
 }
 
-Rect ListView::head_rect(int pad) const
-{
-    if (!head_shown())
-        return {};
-    int y0 = px64((pos64)top_ - collapse_ - scroll_.pos()), y1 = px64((pos64)top_ - scroll_.pos());
-    return Rect{0, y0 - pad, kPortraitW, y1 + pad}.intersect(kScreen);
-}
-
 void ListView::held_rows(HeldRows& out, int64_t now) const
 {
     auto add = [&](Rect r) {
@@ -497,8 +445,6 @@ void ListView::held_rows(HeldRows& out, int64_t now) const
     for (const PressGlow* g : {&glow_, &back_glow_})
         if (g->live(now))
             add(row_rect(g->key(), g->reach()));
-    if (head_glow_.live(now))
-        add(head_rect(head_glow_.reach()));
 }
 
 void held_add(HeldRows& v, Rect r)
@@ -521,8 +467,6 @@ void ListView::touch_rows(HeldRows& out, int64_t now) const
     int tile = art_rows || !cell_x.empty() ? std::max(pad, tile_glow_reach()) : pad;
     for (int r : {on, back})
         held_add(out, row_rect(r, tile));
-    if (head_down_ || press_.on.item == kHeadItem || press_.back.item == kHeadItem || head_glow_.key() >= 0)
-        held_add(out, head_rect(head_glow_.reach()));
 }
 
 void ListView::owe_rows(HeldRows& drawn, Rect body, HeldRows& out, int64_t now) const
@@ -557,7 +501,7 @@ bool ListView::press_stale(int64_t now) const
     for (const PressSlots::Slot* s : {&press_.on, &press_.back})
         if (s->item >= 0 && s->item / 4 >= lo && s->item / 4 <= hi && press_.stale(s->item, now))
             return true;
-    return head_shown() && press_.stale(kHeadItem, now);
+    return false;
 }
 
 void ListView::key_down(int64_t now)
@@ -633,31 +577,15 @@ int ListView::row_at(fx y) const
 int ListView::bands(int* y, int max) const
 {
     int n = 0, first = first_visible(), last = last_visible();
-    fx lead = head_ ? top_ - collapse_ : top_;
-    y[n++] = px(lead);
-    if (head_ && n < max && px64((pos64)top_ - scroll_.pos()) > y[0])
-        y[n++] = px64((pos64)top_ - scroll_.pos());
+    y[n++] = px(top_);
     for (int r = first + 1; r <= last && n < max; r++) {
         int t = px64((pos64)top_ + (pos64)r * pitch_ - scroll_.pos());
         if (t > y[n - 1])
             y[n++] = t;
     }
     y[n] = std::max(px(bottom_), y[n - 1] + 1);
-    y[0] = px(lead - above_);
+    y[0] = px(top_ - above_);
     return n;
-}
-
-PressGlow* ListView::head_glow(int64_t now)
-{
-    press_.look(kHeadItem, now);
-    if (glow_off_)
-        return nullptr;
-    if (head_glow_.key() >= 0 && !press_.framed(kHeadItem, now) && press_.lit(kHeadItem, now) == 0)
-        head_glow_.clear();
-    if (head_glow_.key() < 0)
-        return nullptr;
-    head_glow_.level(press_.lit(kHeadItem, now));
-    return &head_glow_;
 }
 
 PressGlow* ListView::glow(int row, int64_t now)

@@ -10973,7 +10973,7 @@ bool App::np_open_armed() const
            bt_.window == BtWindow::None && holds_ == 0 && !ramp_.on() && !finger_;
 }
 
-bool App::np_return_armed() const { return np_return_at_ <= last_input_ && np_open_armed(); }
+bool App::np_return_armed() const { return !np_held_ && np_return_at_ <= last_input_ && np_open_armed(); }
 
 bool App::flip_ready() const
 {
@@ -20488,6 +20488,8 @@ void App::slept(int64_t d)
     last_input_ -= d;
     if (np_return_at_ >= 0)
         np_return_at_ -= d;
+    if (np_free_at_ >= 0)
+        np_free_at_ -= d;
     battery_at_ = -1;
     status_minute_ = -1;
     if constexpr (board::kLpaSleep)
@@ -24502,7 +24504,8 @@ void App::tick_at(int64_t now)
     rx_leave(now);
     flip_lapse(now);
     bool flip = flip_ready();
-    if (np_open_armed() && (flip || (np_return_at_ <= last_input_ && now - last_input_ >= np_return_ms_))) {
+    if (np_open_armed() && (flip || (!np_held_ && np_return_at_ <= last_input_ &&
+                                     now - std::max(last_input_, np_free_at_) >= np_return_ms_))) {
         flip_owed_ = false;
         go_np(now);
         if (phase_ == Phase::NpEnter) {
@@ -24799,7 +24802,7 @@ int64_t App::wake_step() const
         take(saver_from() + saver_after_ms_);
     }
     if (np_return_armed())
-        take(last_input_ + np_return_ms_);
+        take(std::max(last_input_, np_free_at_) + np_return_ms_);
     if (web_send_ && in_stack(PageId::Web))
         take(std::max({last_input_, web_opened_at_, web_m_.used}) + kWebIdleMs);
     if (web_send_ && web_reopen_)

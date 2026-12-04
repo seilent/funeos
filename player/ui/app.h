@@ -1883,6 +1883,12 @@ public:
     bool walk_point(WalkTarget t, int index, fx& x, fx& y);
     bool walk_clear(fx x, fx y) const;
     bool lyrics_sheet_up() const { return over_ == Over::Sheet && sheet_.lyrics; }
+    void hold_np_return(bool on)
+    {
+        if (np_held_ && !on)
+            np_free_at_ = now_;
+        np_held_ = on;
+    }
     bool walk_calm() const;
     bool walk_settled(int64_t now) const;
 
@@ -4121,7 +4127,8 @@ private:
     int64_t t16_at_ = -1;
     int64_t saver_after_ms_ = (int64_t)(tok::settings_saverStart >> kFxBits) * 1000;
     int64_t saver_warm_ = -1;
-    int64_t np_return_ms_ = kNpReturnMs;
+    int64_t np_return_ms_ = kNpReturnMs, np_free_at_ = -1;
+    bool np_held_ = false;
     LockPage lock_;
     bool lock_armed_ = false, lock_shown_ = false, lock_sheet_ = false, lock_under_ = false;
     uint64_t frame_seq_ = 0, lock_seq_ = 0, full_gen_ = 0, lock_gen_ = 0, lock_sig_ = 0, qp_req_seq_ = 0,

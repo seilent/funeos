@@ -12823,6 +12823,7 @@ int main(int argc, char** argv)
             else if (in.release_all(nms, evs))
                 app.touch_cut(nms);
         }
+        app.hold_np_return(walk.live || film);
         size_t held = evs.size();
         bool hold_cut = in.set_hold(sys && sys->hold(), app.prefs().hold, nms, evs);
         if (film)
@@ -13555,6 +13556,7 @@ int main(int argc, char** argv)
             }
         }
         ps = prof::src_begin(prof::Timer);
+        app.hold_np_return(walk.live || walk.filming());
         app.tick(nms);
         if (!dev_play.empty() && app.play_file(dev_play))
             dev_play.clear();

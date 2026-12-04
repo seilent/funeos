@@ -24635,6 +24635,17 @@ void App::tick_at(int64_t now)
         fw_ask(fw_pick_, fw_keep_, now);
     }
     pl_tick(now);
+#ifdef FD_BOARD_A105
+    if (reboot_ask_ && !off_ && !po_ && over_ == Over::None && page_settled()) {
+        reboot_ask_ = false;
+        open_dialog(DialogKind::BootAndroid, kSwitchAndroid, {"boot android", "cancel"}, 1, now);
+    }
+#endif
+    if (!backup_ask_.empty() && !off_ && !po_ && over_ == Over::None && page_settled()) {
+        backup_pick_ = std::move(backup_ask_);
+        backup_ask_.clear();
+        open_dialog(DialogKind::ImportSettings, "import settings?", {"import settings", "keep settings"}, 1, now);
+    }
     if (builtin_ask_ && !off_ && !po_ && over_ == Over::None && page_settled()) {
         builtin_ask_ = false;
         fw_dialog(DialogKind::BuiltIn, "built in player?", {"fune " + version_ + " is removed", "the card copy stays"},
@@ -24653,6 +24664,8 @@ void App::tick_at(int64_t now)
             open_dialog(DialogKind::Update, fw_title(m).c_str(), {"update firmware", "keep firmware"}, 1, now);
         fw_notes(m);
     }
+    if (pair_wait_ && !off_ && !po_ && over_ == Over::None && page_settled())
+        open_pair_ask(now);
     row_tick(now);
     input_depth_++;
     if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
@@ -40044,19 +40057,6 @@ void App::frame_at(int64_t now, Presenter& p)
     }
     row_reopen(now);
     adjust_check(now);
-#ifdef FD_BOARD_A105
-    if (reboot_ask_ && over_ == Over::None && page_settled()) {
-        reboot_ask_ = false;
-        open_dialog(DialogKind::BootAndroid, kSwitchAndroid, {"boot android", "cancel"}, 1, now);
-    }
-#endif
-    if (!backup_ask_.empty() && over_ == Over::None && page_settled()) {
-        backup_pick_ = std::move(backup_ask_);
-        backup_ask_.clear();
-        open_dialog(DialogKind::ImportSettings, "import settings?", {"import settings", "keep settings"}, 1, now);
-    }
-    if (pair_wait_ && over_ == Over::None && page_settled())
-        open_pair_ask(now);
     auto_notice(now);
     if (phase_ == Phase::Page && top() == PageId::Queue)
         queue_.sync(now);

@@ -12198,8 +12198,21 @@ int main(int argc, char** argv)
     app.set_marks(&marks);
     if constexpr (board::kRescue)
         app.set_keepk(fw_own_player(exe_path(), safe), [&mk] { return mk.healthy(); });
-    if constexpr (board::kPlayerPkg)
-        app.set_package(exe_path() == dirs.data + "/player/funeos");
+    bool pkg = false;
+    if constexpr (board::kPlayerPkg) {
+        struct stat ps, es;
+        std::string slot = dirs.data + "/player/funeos";
+        if (lstat(slot.c_str(), &ps) == 0) {
+            if (stat("/proc/self/exe", &es) == 0)
+                pkg = es.st_dev == ps.st_dev && es.st_ino == ps.st_ino;
+            else
+                fprintf(stderr, "funeos: /proc/self/exe not read with %s in place: %s\n", slot.c_str(),
+                        strerror(errno));
+        } else if (errno != ENOENT) {
+            fprintf(stderr, "funeos: %s not read: %s\n", slot.c_str(), strerror(errno));
+        }
+        app.set_package(pkg);
+    }
     Favorites favs;
     favs.attach(&persist, dirs.root, dirs.data);
     if (sys)
@@ -12260,7 +12273,7 @@ int main(int argc, char** argv)
         app.set_net_hold([n = net.get()](bool on) { n->hold(kNetHoldPage, on); });
 #endif
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
-    app.set_news(news_read(env("FUNEOS_SYS_ROOT", ""), exe_path() == dirs.data + "/player/funeos" ? dirs.data : ""));
+    app.set_news(news_read(env("FUNEOS_SYS_ROOT", ""), pkg ? dirs.data : ""));
     if (dark)
         app.start_dark(start_ms);
     app.set_dev_keyboard(access((dev_dir + "/kbd").c_str(), F_OK) == 0);

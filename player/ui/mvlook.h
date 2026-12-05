@@ -187,6 +187,7 @@ struct MvPage {
     uint8_t n_keys = 0;
     bool from_reveal = false, zoom_box = false;
     int32_t late_ms = 0;
+    bool under_card = false;
 };
 
 struct MvDeckSet {
@@ -285,8 +286,12 @@ constexpr bool mv_valid(const MvLook& k)
     for (uint8_t i = 0; i < k.n_pages; i++) {
         const MvPage& g = k.pages[i];
         if (!g.n_rows || !g.rows || g.span == MvPageSpan::Both || !id(g.frame) || (g.keep && g.lead_ms) ||
-            g.late_ms < 0 || (g.n_keys && (g.n_keys < 2 || !g.keys || g.zoom_ms > 0)))
+            g.late_ms < 0 || (g.under_card && g.span != MvPageSpan::Intro) ||
+            (g.n_keys && (g.n_keys < 2 || !g.keys || g.zoom_ms > 0)))
             return false;
+        for (uint8_t j = 0; g.under_card && j < i; j++)
+            if (k.pages[j].span == g.span)
+                return false;
         for (uint8_t j = 0; j < g.n_keys; j++)
             if ((j && g.keys[j].ms < g.keys[j - 1].ms) || !angle(g.keys[j].turn))
                 return false;

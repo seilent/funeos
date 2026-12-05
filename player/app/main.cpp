@@ -2360,7 +2360,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     }
     if (const Saver::MvPlan* pl = app.saver().mv_planned()) {
         const Saver::MvWalk& wk = app.saver().mv_walked();
-        std::vector<Saver::MvTake> shots = Saver::mv_shots(*pl, wk);
+        std::vector<Saver::MvTake> shots = Saver::mv_shots(*pl, wk, app.saver().mv_card_open(pl));
         const char* const kinds[] = {"intro", "white", "entry", "half", "gap", "outro", "floor", "face"};
         printf("funeos: mvclip plan %zu lines, %zu sections, end %lld ms, landed %lld ms, %zu subjects\n",
                pl->lines.size(), pl->sections.size(), (long long)pl->end, (long long)wk.landed, wk.subjects.size());

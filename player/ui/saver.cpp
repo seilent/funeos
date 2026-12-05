@@ -5739,6 +5739,7 @@ Saver::MvPlan Saver::mv_plan(const Words& w, const std::vector<int32_t>& wide64,
 {
     MvPlan p;
     p.look = &look;
+    p.page_open = ms(tok::motion_mvOpen);
     for (uint16_t e = 0; e < look.n_events; e++)
         if (look.events[e].kind == MvEvKind::Spot)
             p.spot = std::max(p.spot, look.events[e].reach);
@@ -6043,6 +6044,12 @@ Saver::MvPlan Saver::mv_plan(const Words& w, const std::vector<int32_t>& wide64,
     for (int i = p.last; i >= 0 && (p.lines[(size_t)i].blank || p.lines[(size_t)i].role == MvRole::Outro); i--)
         if (!p.lines[(size_t)i].blank)
             p.titles_at = p.lines[(size_t)i].ms;
+    int64_t lead = mv_card_lift(p, p.page_open, -1);
+    for (uint8_t i = 0; lead >= 0 && i < look.n_pages; i++)
+        if (look.pages[i].under_card) {
+            p.page_open = std::min(p.page_open, lead - look.pages[i].min.hold_ms - ms(tok::motion_mvFlashDown));
+            break;
+        }
     mv_cues(p);
     return p;
 }
@@ -6347,7 +6354,7 @@ static_assert(board::kMvGroundMax >= kPortraitH &&
                   board::kMvGroundMax <= (int)((int64_t)kPortraitH * tok::mvZoom * tok::mvReframe >> 32),
               "the mv ground side lies between the screen height and the face zoom's");
 
-std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
+std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int64_t card_open)
 {
     const double g = mv_h(), sw = kPortraitW, sh = kPortraitH, step = tok::mvZoom / 65536.0,
                  tight = step * tok::mvReframe / 65536.0, least = std::max(sw, sh) / g,
@@ -6372,7 +6379,7 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
     const MvLine* lead = p.first >= 0 ? &p.lines[(size_t)p.first] : nullptr;
     bool card = lead && lead->ms >= up + hold;
     int64_t go = !card ? 0 : lead->entry ? lead->ms - hold : lead->ms > open ? lead->ms - swap : lead->ms;
-    int64_t fall = card ? std::min(std::max(open, w.landed < 0 ? go : w.landed), go) : 0;
+    int64_t fall = card ? std::min(std::max(card_open, w.landed < 0 ? go : w.landed), go) : 0;
     if (card && go > fall)
         shots.push_back({fall, go, MvScene::Intro, false, 2, 0, -1, g / 2, g / 2});
     for (size_t j = 0; j < p.sections.size(); j++) {
@@ -7412,9 +7419,16 @@ int Saver::mv_calm(int64_t now) const
     return mv_halt_at_ < 0 ? 256 : (int)(256 - 256 * std::clamp<int64_t>(now - mv_halt_at_, 0, down) / down);
 }
 
+int64_t Saver::mv_card_open(const MvPlan* p) const
+{
+    return p && mv_pages_ && mv_pages_->plan.get() == p && mv_pages_->open >= 0 ? mv_pages_->open
+                                                                                : ms(tok::motion_mvOpen);
+}
+
 int64_t Saver::mv_lift() const
 {
-    return mv_open_at_ < 0 || mv_land_at_ < 0 ? -1 : std::max(mv_open_at_ + ms(tok::motion_mvOpen), mv_land_at_);
+    int64_t open = mv_card_open(mv_plan_.get());
+    return mv_open_at_ < 0 || mv_land_at_ < 0 ? -1 : std::max(mv_open_at_ + open, mv_land_at_);
 }
 
 int Saver::mv_card_on(int64_t now) const
@@ -7578,15 +7592,17 @@ std::vector<Rect> Saver::mv_boxes(const MvSlot& s, int run)
 
 const std::vector<Saver::MvTake>& Saver::mv_takes(const std::shared_ptr<const MvPlan>& p) const
 {
+    int64_t open = mv_card_open(p.get());
     for (MvTakes& e : mv_takes_)
-        if (e.plan == p && e.landed == mv_walk_.landed && e.gen == mv_gen_)
+        if (e.plan == p && e.landed == mv_walk_.landed && e.open == open && e.gen == mv_gen_)
             return e.shots;
     size_t k = mv_takes_[0].plan == p ? 0 : mv_takes_[1].plan == p || mv_takes_[0].plan == mv_plan_ ? 1 : 0;
     MvTakes& e = mv_takes_[k];
     e.plan = p;
     e.landed = mv_walk_.landed;
+    e.open = open;
     e.gen = mv_gen_;
-    e.shots = p ? mv_shots(*p, mv_walk_) : std::vector<MvTake>();
+    e.shots = p ? mv_shots(*p, mv_walk_, open) : std::vector<MvTake>();
     return e.shots;
 }
 
@@ -7791,7 +7807,7 @@ void Saver::mv_step(int64_t now)
                             if (l.main >= 0 && (size_t)l.main < j->wide64.size())
                                 l.tall = mv_tall(l, *j->w, j->wide64[(size_t)l.main], j->rows[(size_t)l.main],
                                                  j->pitch, j->rpitch, j->sub_pitch, &l.low);
-                        j->shots = mv_shots(j->plan, j->walk);
+                        j->shots = mv_shots(j->plan, j->walk, ms(tok::motion_mvOpen));
                     }
                     j->done.store(true, std::memory_order_release);
                     return false;
@@ -7819,7 +7835,7 @@ void Saver::mv_step(int64_t now)
         }
         mv_plan_ = std::move(plan);
         if (mv_job_->gen == mv_gen_ && mv_job_->walk.landed == mv_walk_.landed)
-            e = MvTakes{mv_plan_, mv_walk_.landed, mv_gen_, std::move(mv_job_->shots)};
+            e = MvTakes{mv_plan_, mv_walk_.landed, ms(tok::motion_mvOpen), mv_gen_, std::move(mv_job_->shots)};
         mv_plan_gen_++;
         mv_word_ = MvSlot{};
         mv_word_cue_ = -1;
@@ -7828,6 +7844,7 @@ void Saver::mv_step(int64_t now)
         mv_job_.reset();
         mv_fresh_ = mv_restyle_ = false;
         full_ = true;
+        mv_page_set(now, std::max<int64_t>(0, pos));
         log_info("funeos: mv cues %s %zu at pos %lld\n", mv_style_word(mv_plan_->look->style), mv_plan_->cues.size(),
                  (long long)pos);
     }
@@ -10551,7 +10568,7 @@ bool Saver::mv_lay_page(MvSlot& s, const MvPageRec& r)
 }
 
 std::shared_ptr<const Saver::MvPages> Saver::mv_pages(const std::shared_ptr<const MvPlan>& plan,
-                                                      const std::string& key, int64_t pos)
+                                                      const std::string& key, int64_t pos, int64_t earliest)
 {
     auto set = std::make_shared<MvPages>();
     set->plan = plan;
@@ -10626,7 +10643,16 @@ std::shared_ptr<const Saver::MvPages> Saver::mv_pages(const std::shared_ptr<cons
             set->due = std::min(set->due, a - kLeadMs - kPageAheadMs);
             continue;
         }
-        int64_t lead = k.pages[on.back()].lead_ms, room = b - lead - a;
+        int64_t lead = k.pages[on.back()].lead_ms, room = 0, cover = 0;
+        auto rooms = [&] {
+            room = b - lead - a;
+            cover = 0;
+            for (uint8_t i : on)
+                cover = k.pages[i].under_card ? std::clamp<int64_t>(p.page_open - a, 0, std::max<int64_t>(0, room))
+                                              : cover;
+            room -= cover;
+        };
+        rooms();
         std::vector<int64_t> len, step, fix;
         auto sums = [&](const MvPage& g, int64_t& full, int64_t& held, int64_t& fast) {
             int64_t n = glyphs(g);
@@ -10671,10 +10697,12 @@ std::shared_ptr<const Saver::MvPages> Saver::mv_pages(const std::shared_ptr<cons
                 break;
             on.erase(on.begin() + drop);
             lead = !on.empty() ? k.pages[on.back()].lead_ms : lead;
-            room = b - lead - a;
+            rooms();
         }
         if (on.empty())
             continue;
+        for (uint8_t i : on)
+            set->open = k.pages[i].under_card ? a + cover : set->open;
         int64_t sum = 0;
         for (int64_t v : len)
             sum += v;
@@ -10688,11 +10716,15 @@ std::shared_ptr<const Saver::MvPages> Saver::mv_pages(const std::shared_ptr<cons
         int rest = -1;
         for (size_t x = 0; x < on.size(); x++)
             rest = k.pages[on[x]].rest && rest < 0 ? (int)x : rest;
+        for (size_t x = 0; x < on.size(); x++)
+            rest = k.pages[on[x]].under_card && rest < 0 ? (int)x : rest;
         int64_t t = a;
         if (rest >= 0)
             len[(size_t)rest] += room - sum;
         else
             t += room - sum;
+        for (size_t x = 0; x < on.size(); x++)
+            len[x] += k.pages[on[x]].under_card ? cover : 0;
         for (size_t x = 0; x < on.size(); x++) {
             const MvPage& g = k.pages[on[x]];
             MvPageRec r;
@@ -10723,6 +10755,7 @@ std::shared_ptr<const Saver::MvPages> Saver::mv_pages(const std::shared_ptr<cons
                 }
             } else if (r.from < pos && first < pos - r.show && r.to - pos < (g.late_ms ? g.late_ms : r.least)) {
                 set->recs.resize(x0);
+                set->open = g.under_card ? -1 : set->open;
             } else if (r.from < pos && first < pos - r.show) {
                 int64_t full = 0, held = 0, fast = 0, length = 0, rate = 0, fixed = 0;
                 sums(g, full, held, fast);
@@ -10759,6 +10792,8 @@ std::shared_ptr<const Saver::MvPages> Saver::mv_pages(const std::shared_ptr<cons
                 set->cues.push_back(c);
         }
     }
+    if (set->open >= 0 && set->open < earliest)
+        set->open = earliest;
     return set;
 }
 
@@ -10772,17 +10807,10 @@ bool Saver::mv_paging(int64_t pos) const
     return false;
 }
 
-void Saver::mv_want_pages(int64_t now, int64_t pos)
+bool Saver::mv_page_set(int64_t now, int64_t pos)
 {
-    for (MvSlot& s : mv_page_) {
-        if (s.page < 0)
-            continue;
-        const MvPageRec& r = s.pages->recs[(size_t)s.page];
-        if (s.leave >= 0 ? now - s.leave >= r.to - r.off : pos >= r.to || pos < r.from - kLeadMs)
-            s = MvSlot{};
-    }
     if (!mv_plan_ || !mv_words_ || mv_restyle_)
-        return;
+        return false;
     const MvLook* look = mv_plan_->look;
     if (!look->n_pages) {
         if (mv_pages_) {
@@ -10790,7 +10818,7 @@ void Saver::mv_want_pages(int64_t now, int64_t pos)
                 s = MvSlot{};
             mv_pages_.reset();
         }
-        return;
+        return false;
     }
     auto keyed = [&](std::string_view k) {
         size_t a = title_.size(), b = artist_.size();
@@ -10800,7 +10828,8 @@ void Saver::mv_want_pages(int64_t now, int64_t pos)
     if (!mv_pages_ || mv_pages_->plan != mv_plan_ || !keyed(mv_pages_->key) || pos >= mv_pages_->due) {
         std::string key = title_ + "\n" + artist_ + "\n" + album_;
         std::shared_ptr<const MvPages> was = std::move(mv_pages_);
-        mv_pages_ = mv_pages(mv_plan_, key, pos);
+        int64_t open = was && was->open >= 0 ? was->open : ms(tok::motion_mvOpen);
+        mv_pages_ = mv_pages(mv_plan_, key, pos, std::min(open, pos));
         for (MvSlot& s : mv_page_) {
             if (s.page < 0 || s.leave >= 0)
                 continue;
@@ -10822,6 +10851,20 @@ void Saver::mv_want_pages(int64_t now, int64_t pos)
             }
         }
     }
+    return true;
+}
+
+void Saver::mv_want_pages(int64_t now, int64_t pos)
+{
+    for (MvSlot& s : mv_page_) {
+        if (s.page < 0)
+            continue;
+        const MvPageRec& r = s.pages->recs[(size_t)s.page];
+        if (s.leave >= 0 ? now - s.leave >= r.to - r.off : pos >= r.to || pos < r.from - kLeadMs)
+            s = MvSlot{};
+    }
+    if (!mv_page_set(now, pos))
+        return;
     bool inl = !fonts_.worker();
     uint32_t fresh = 0;
     for (size_t x = 0; x < mv_pages_->recs.size(); x++) {
@@ -10882,6 +10925,14 @@ void Saver::mv_want_pages(int64_t now, int64_t pos)
         int64_t room = r.off - r.show - reveal - mv_pages_->look->pages[r.page].min.hold_ms;
         bool late = pos - r.show > first && pos < r.show + reveal && room > 0;
         mv_page_[i].lag = lag >= 0 ? lag : late ? std::min(pos - r.show - first, room) : 0;
+    }
+    for (MvSlot& s : mv_page_) {
+        const MvPageRec* r = s.page >= 0 && s.leave < 0 ? &s.pages->recs[(size_t)s.page] : nullptr;
+        int64_t lift = r && s.pages->look->pages[r->page].under_card
+                           ? mv_card_lift(*mv_plan_, mv_card_open(mv_plan_.get()), mv_walk_.landed)
+                           : -1;
+        if (lift >= 0 && pos < lift)
+            s.lag = std::max<int64_t>(0, lift - r->show - s.in0);
     }
     for (MvSlot& s : mv_page_) {
         if (s.page < 0)
@@ -13329,9 +13380,10 @@ void Saver::mv_spot_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e,
 
 bool Saver::mv_card_up(int64_t now, int64_t pos) const
 {
+    int64_t open = mv_card_open(mv_plan_.get());
     return mv_plan_ && pos >= 0 &&
-           mv_open(*mv_plan_, pos, mv_walk_.landed, mv_card_in(now), mv_card_on(now)) >= alpha256(tok::mvFlash) &&
-           pos < std::max<int64_t>(ms(tok::motion_mvOpen), mv_walk_.landed);
+           mv_open(*mv_plan_, open, pos, mv_walk_.landed, mv_card_in(now), mv_card_on(now)) >= alpha256(tok::mvFlash) &&
+           pos < std::max<int64_t>(open, mv_walk_.landed);
 }
 
 bool Saver::mv_hidden(int64_t pos, int a) const
@@ -13669,7 +13721,9 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
 
 uint16_t Saver::mv_open_ops(Frame& f, int64_t now, uint16_t op, uint16_t end) const
 {
-    int card = mv_plan_ ? mv_open(*mv_plan_, mv_pos(now), mv_walk_.landed, mv_card_in(now), mv_card_on(now)) : 0;
+    int card = mv_plan_ ? mv_open(*mv_plan_, mv_card_open(mv_plan_.get()), mv_pos(now), mv_walk_.landed,
+                                  mv_card_in(now), mv_card_on(now))
+                        : 0;
     if (card <= 0 || op >= end)
         return op;
     if (Op* o = f.add(OpKind::Fill, op++)) {
@@ -13892,16 +13946,26 @@ Saver::MvExpo Saver::mv_expo_at(int64_t now, int a) const
     return mv_expo(*mv_plan_, pos, k);
 }
 
-int Saver::mv_open(const MvPlan& p, int64_t pos, int64_t landed, int in, int on)
+int64_t Saver::mv_card_lift(const MvPlan& p, int64_t open, int64_t landed, int64_t* lead)
 {
-    int64_t up = std::max<int64_t>(1, ms(tok::motion_mvFlashUp)), hold = ms(tok::motion_mvFlashHold),
-            down = std::max<int64_t>(1, ms(tok::motion_mvFlashDown));
-    if (!mv_flashes(*p.look) || p.first < 0 || p.lines[(size_t)p.first].ms < up + hold || pos < 0)
-        return 0;
+    int64_t up = std::max<int64_t>(1, ms(tok::motion_mvFlashUp)), hold = ms(tok::motion_mvFlashHold);
+    if (!mv_flashes(*p.look) || p.first < 0 || p.lines[(size_t)p.first].ms < up + hold)
+        return -1;
     const MvLine& l = p.lines[(size_t)p.first];
-    int64_t peak = alpha256(tok::mvFlash), lead = l.cut ? l.ms - std::max<int64_t>(1, ms(tok::motion_mvCut) / 3) : l.ms,
-            lift = std::min<int64_t>(std::max<int64_t>(ms(tok::motion_mvOpen), landed < 0 ? lead : landed), lead);
-    bool drop = l.cut && lift == lead;
+    int64_t last = l.cut ? l.ms - std::max<int64_t>(1, ms(tok::motion_mvCut) / 3) : l.ms;
+    if (lead)
+        *lead = last;
+    return std::min<int64_t>(std::max<int64_t>(open, landed < 0 ? last : landed), last);
+}
+
+int Saver::mv_open(const MvPlan& p, int64_t open, int64_t pos, int64_t landed, int in, int on)
+{
+    int64_t lead = 0, down = std::max<int64_t>(1, ms(tok::motion_mvFlashDown)),
+            lift = mv_card_lift(p, open, landed, &lead);
+    if (lift < 0 || pos < 0)
+        return 0;
+    int64_t peak = alpha256(tok::mvFlash);
+    bool drop = p.lines[(size_t)p.first].cut && lift == lead;
     int64_t a = pos < lift ? peak : !drop && pos < lift + down ? peak - peak * (pos - lift) / down : 0;
     return (int)(std::min(a, peak * on / 256) * in / 256);
 }
@@ -13968,9 +14032,10 @@ void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) cons
         bool one = ev.kind == MvEvKind::Fill || ev.kind == MvEvKind::Spot;
         return !c ? 0 : one ? c : ev.kind == MvEvKind::Border ? 8 : 4;
     };
+    int64_t open = mv_card_open(mv_plan_.get());
     int on = mv_card_on(now),
-        flash = mv_plan_ ? mv_open(*mv_plan_, pos, mv_walk_.landed, mv_card_in(now), on) * a >> 8 : 0;
-    bool card = mv_plan_ && mv_open(*mv_plan_, pos, mv_walk_.landed, 256, on) > 0;
+        flash = mv_plan_ ? mv_open(*mv_plan_, open, pos, mv_walk_.landed, mv_card_in(now), on) * a >> 8 : 0;
+    bool card = mv_plan_ && mv_open(*mv_plan_, open, pos, mv_walk_.landed, 256, on) > 0;
     int room = std::min<int>(end - op, Frame::kOps - f.n - kMvTail), under = 0, over = flash > 0;
     for (uint16_t e = 0; scratch && e < look.n_events; e++)
         (look.events[e].group == MvEvGroup::Under ? under : over) += field(e);

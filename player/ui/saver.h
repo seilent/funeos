@@ -234,7 +234,7 @@ public:
         std::vector<int64_t> sections;
         std::vector<uint8_t> chorus;
         std::vector<MvBlock> blocks;
-        int64_t median = 0, end = 0, titles_end = 0, titles_at = -1;
+        int64_t median = 0, end = 0, titles_end = 0, titles_at = -1, page_open = 0;
         int first = -1, last = -1;
         bool dense = false, kana = false;
         fx spot = 0;
@@ -292,12 +292,14 @@ public:
     static MvExpo mv_expo(const MvPlan& p, int64_t pos, int calm = 256);
     static int mv_shot_mix(const MvPlan& p, int64_t pos, int64_t& pivot, int64_t* next = nullptr,
                            int64_t* end = nullptr);
-    static int mv_open(const MvPlan& p, int64_t pos, int64_t landed = -1, int in = 256, int on = 256);
+    static int mv_open(const MvPlan& p, int64_t open, int64_t pos, int64_t landed = -1, int in = 256, int on = 256);
+    static int64_t mv_card_lift(const MvPlan& p, int64_t open, int64_t landed, int64_t* lead = nullptr);
     int mv_card_in(int64_t now) const;
     int mv_card_on(int64_t now) const;
+    int64_t mv_card_open(const MvPlan* p) const;
     int mv_calm(int64_t now) const;
     static void mv_box(std::vector<uint8_t>& p, int w, int h, int r);
-    static std::vector<MvTake> mv_shots(const MvPlan& p, const MvWalk& w);
+    static std::vector<MvTake> mv_shots(const MvPlan& p, const MvWalk& w, int64_t card_open);
     static std::vector<std::pair<char, int64_t>> mv_events(const MvPlan& p);
     static MvPose mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, int64_t pos);
     static Xform mv_frame(const MvPose& ps, Frame* f, int side);
@@ -899,7 +901,7 @@ private:
         std::shared_ptr<const MvPlan> plan;
         const MvLook* look = nullptr;
         std::string key;
-        int64_t due = INT64_MAX;
+        int64_t due = INT64_MAX, open = -1;
         std::vector<MvPageRec> recs;
         std::vector<MvCue> cues;
     };
@@ -1077,7 +1079,8 @@ private:
     bool mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, uint8_t n, int apart = 0);
     bool mv_lay_page(MvSlot& s, const MvPageRec& r);
     std::shared_ptr<const MvPages> mv_pages(const std::shared_ptr<const MvPlan>& p, const std::string& key,
-                                            int64_t pos);
+                                            int64_t pos, int64_t earliest);
+    bool mv_page_set(int64_t now, int64_t pos);
     void mv_want_pages(int64_t now, int64_t pos);
     MvTime mv_time(const MvSlot& s) const;
     static int64_t mv_age(const MvSlot& s, const MvTime& tm, int64_t pos, int64_t now);
@@ -1204,7 +1207,7 @@ private:
     MvWalk mv_walk_;
     struct MvTakes {
         std::shared_ptr<const MvPlan> plan;
-        int64_t landed = -1;
+        int64_t landed = -1, open = -1;
         uint32_t gen = 0;
         std::vector<MvTake> shots;
     };

@@ -907,7 +907,7 @@ kept_ledger() {
 refcheck() {
     local h
     h=$(awk '$1 == "rev" {print $2}' "$3" 2> /dev/null || true)
-    [[ -z $h || $h == "$(board_rev "$gitco" "$1" "$2")" ]] || git -C "$gitco" rev-parse --verify -q "refs/board/$1/$2^{commit}" > /dev/null ||
+    [[ -z $h || $h == "$(kind_board_rev "$gitco" "$1" "$2")" ]] || git -C "$gitco" rev-parse --verify -q "refs/board/$1/$2^{commit}" > /dev/null ||
         die "$3 names rev $h for $1, and $gitco has no refs/board/$1/$2: fetch refs/board/$1/$2 into $gitco"
 }
 kasset() {
@@ -956,7 +956,7 @@ stage() {
     . "$a/player/dev/boards.sh"
     for b in $(boards_for "$seq"); do
         refcheck "$b" "$v" "$review/$v/sums-$b.txt"
-        [[ $(board_rev "$gitco" "$b" "$v") == "$rev" ]] || continue
+        [[ $(kind_board_rev "$gitco" "$b" "$v") == "$rev" ]] || continue
         if ! awk -v t="$v" -v b="$b" '$1 == t && $2 == b {f = 1} END {exit !f}' "$run/ledger.txt"; then
             names=$(board_names) || die "no board names in $a/player/board/boards.txt"
             grep -qxF "$b" <<< "$names" || continue
@@ -1166,7 +1166,7 @@ stage_player() {
         die "cannot read the backup ledger $lhost:$ldir/signed-player.txt"
     for b in $(boards_for "$seq"); do
         refcheck "$b" "$v" "$review/$v/sums-$b-player.txt"
-        [[ $(board_rev "$gitco" "$b" "$v") == "$rev" ]] || continue
+        [[ $(kind_board_rev "$gitco" "$b" "$v") == "$rev" ]] || continue
         if ! awk -v t="$v" -v b="$b" '$1 == t && $2 == b {f = 1} END {exit !f}' "$run/pledger.txt"; then
             [[ ! -e $a/work/out/release/$b-player.fnpl ]] ||
                 die "$b is built in $a for $rev and $lhost:$ldir/signed-player.txt signs no $v $b: sign it or remove the file $a/work/out/release/$b-player.fnpl"

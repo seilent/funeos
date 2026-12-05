@@ -68,7 +68,7 @@ mirrors() {
             die "fetch refs/board/$board/$tag into $gitdir"
     done
     [[ $(field "$a" rev) =~ ^[0-9a-f]{40}$ && $(field "$a" rev) == "$(field "$b" rev)" ]] || die "the mirrors hold other revs"
-    tagrev=$(board_rev "$gitdir" "${board:-}" "$tag") ||
+    tagrev=$(kind_board_rev "$gitdir" "${board:-}" "$tag") ||
         die "no refs/board/${board:-<board>}/$tag and no tag $tag in $gitdir (FUNEOS_SIGN_GIT)"
     [[ $(field "$a" rev) == "$tagrev" ]] ||
         die "the mirrors hold rev $(field "$a" rev), ${board:+refs/board/$board/$tag or }the tag $tag is $tagrev"

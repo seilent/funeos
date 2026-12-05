@@ -1,4 +1,4 @@
-board_rev() {
+kind_board_rev() {
     local g=$1 b=$2 v=$3
     if [[ -n $b ]] && git -C "$g" rev-parse --verify -q "refs/board/$b/$v^{commit}" 2> /dev/null; then
         return 0

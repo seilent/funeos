@@ -120,13 +120,14 @@ def site(path):
     boards, keys = {}, []
     for n, line in enumerate(read(path).decode().splitlines(), 1):
         w = line.split()
-        if (len(w) == 2 or len(w) == 3 and w[1] == "listed") and re.fullmatch(r"[a-z0-9]+", w[0]) and \
-                w[1] in ("listed", "held") and w[0] != "key":
+        if len(w) >= 2 and (w[1] == "listed" and len(w) <= 3 or w[1] == "held" and len(w) >= 3) and \
+                re.fullmatch(r"[a-z0-9]+", w[0]) and w[0] != "key":
             if w[0] in boards:
                 fail(f"{path}:{n} names {w[0]} twice")
-            if len(w) == 3 and fwseq(w[2]) == 0:
+            since = fwseq(w[2]) if w[1] == "listed" and len(w) == 3 else 0
+            if w[1] == "listed" and len(w) == 3 and since == 0:
                 fail(f"{path}:{n}: {w[0]} listed from {w[2]}, outside fwseq.sh's rule or seq 0")
-            boards[w[0]] = (w[1], fwseq(w[2]) if len(w) == 3 else 0)
+            boards[w[0]] = (w[1], since)
         elif len(w) == 2 and w[0] == "key" and re.fullmatch(r"[0-9a-f]{16}", w[1]):
             keys.append(w[1])
         else:
@@ -177,6 +178,8 @@ def version_dir(fw, v, boards, have):
         img = name[:-4]
         if boards.get(st["board"], ("",))[0] != "listed":
             fail(f"{d}/{name} is a statement for {st['board']}, not a listed board")
+        if boards[st["board"]][1] > seq:
+            fail(f"{d}/{name} is a statement for {st['board']}, listed only from seq {boards[st['board']][1]}")
         if st["board"] in got:
             fail(f"{d} holds two statements for {st['board']}")
         if st["version"] != v or st["seq"] != seq:
@@ -191,9 +194,8 @@ def version_dir(fw, v, boards, have):
             fail(f"{d}/{name} is {len(sig)} bytes, {p}.sig on the site is {have.get(p + '.sig')}")
         got[st["board"]] = {"size": st["size"], "sha256": st["sha"], "sigSize": len(sig),
                             "sigSha256": hashlib.sha256(sig).hexdigest()}
-    for b, (s, since) in boards.items():
-        if s == "listed" and since <= seq and b not in got:
-            fail(f"{d} has no statement for {b}")
+    if not got:
+        fail(f"{d} holds no statement")
     e["boards"] = {b: got[b] for b in sorted(got)}
     return e
 
@@ -239,6 +241,8 @@ def player_dir(pl, v, boards, have):
             fail(f"{d}/{name} is a statement for {st['board']}, want the name {fnpl}.sig")
         if boards.get(st["board"], ("",))[0] != "listed":
             fail(f"{d}/{name} is a statement for {st['board']}, not a listed board")
+        if boards[st["board"]][1] > seq:
+            fail(f"{d}/{name} is a statement for {st['board']}, listed only from seq {boards[st['board']][1]}")
         if st["version"] != v or st["seq"] != seq:
             fail(f"{d}/{name} names {st['version']} seq {st['seq']}, the dir is {v} seq {seq}")
         p = f"player/{v}/{fnpl}"
@@ -257,9 +261,8 @@ def player_dir(pl, v, boards, have):
             fail(f"{d}/{fnpl}.sha256 is not one sum line for {fnpl}")
         got[st["board"]] = {"image": st["pinver"], "pin": st["pin"], "size": have[p], "sha256": m[1],
                             "sigSize": len(sig), "sigSha256": hashlib.sha256(sig).hexdigest()}
-    for b, (s, since) in boards.items():
-        if s == "listed" and since <= seq and b not in got:
-            fail(f"{d} has no statement for {b}")
+    if not got:
+        fail(f"{d} holds no statement")
     e["boards"] = {b: got[b] for b in sorted(got)}
     return e
 

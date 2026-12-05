@@ -40,7 +40,7 @@ served= sstage= kept= work= bdir= lhost= ldir=
 mutable=(pub/published pub/promoted pub/release-notes.md rec/placed rec/notes.log)
 sitelogin= backlogin= gitco= run= tmpk=
 listed=() keyids=()
-declare -A lkd=() lsz=() lsh=() bman=() status=() since=()
+declare -A lkd=() lsz=() lsh=() bman=() status=() since=() heading=()
 
 sha() { sha256sum < "$1" | cut -c1-64; }
 utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -158,10 +158,10 @@ conf_read() {
     done
 }
 site_read() {
-    local a b c x
+    local a b c hre='^[A-Za-z0-9][A-Za-z0-9 ._-]*$'
     [[ -f $sitetxt ]] || die "no $sitetxt"
-    while read -r a b c x; do
-        [[ -n $a && -z $x && ( -z $c || $b == listed ) ]] || die "$sitetxt: bad line $a $b $c $x"
+    while read -r a b c; do
+        [[ -n $a && ( -z $c || $b == held || $b == listed && $c != *' '* ) ]] || die "$sitetxt: bad line $a $b $c"
         if [[ $a == key ]]; then
             [[ $b =~ ^[0-9a-f]{16}$ ]] || die "$sitetxt: key $b, want 16 hex digits"
             keyids+=("$b")
@@ -170,11 +170,14 @@ site_read() {
         [[ $a =~ ^[a-z0-9]+$ && -z ${status[$a]:-} ]] || die "$sitetxt: board $a"
         case $b in
             listed) listed+=("$a") ;;
-            held) ;;
+            held)
+                [[ $c =~ $hre ]] || die "$sitetxt: $a held '$c', want held and the heading of its release notes section"
+                heading[$a]=$c
+                ;;
             *) die "$sitetxt: $a $b, want listed or held" ;;
         esac
         status[$a]=$b since[$a]=0
-        if [[ -n $c ]]; then
+        if [[ $b == listed && -n $c ]]; then
             since[$a]=$(fwseq "$c")
             [[ ${since[$a]} != 0 ]] || die "$sitetxt: $a listed from $c, outside fwseq.sh's rule or seq 0"
         fi
@@ -195,8 +198,11 @@ inkeys() {
     return 1
 }
 held_notes() {
-    [[ ${status[a105]:-} != held ]] || ! grep -q '^## Sony NW-A105' "$1" ||
-        die "$1 has a ## Sony NW-A105 section while the A105 is held ($sitetxt)"
+    local b
+    for b in "${!heading[@]}"; do
+        ! awk -v h="## ${heading[$b]}" 'index($0, h) == 1 {f = 1} END {exit !f}' "$1" ||
+            die "$1 has a ## ${heading[$b]} section while the $b is held ($sitetxt)"
+    done
 }
 cleanup() {
     local rc=$? ids
@@ -1253,12 +1259,11 @@ publish() {
         above fw "$v" "$seq"
         while read -r b name; do
             [[ ${status[$b]:-} == listed ]] || die "$b is not listed in $sitetxt, $k holds it"
+            ((since[$b] <= seq)) || die "$b is listed in $sitetxt only from seq ${since[$b]}, $k holds it"
             read -r kid r < <(python3 "$here/fwlist.py" show "$k/pub/$name.sig") || die "$k/pub/$name.sig does not read"
             inkeys "$kid" || die "S2 of $b is key $kid, no longer a key line of $sitetxt"
         done < <(boards_of "$k")
-        for b in $(boards_for "$seq"); do
-            [[ -f $k/rec/sums-$b.txt ]] || die "$k holds no $b, listed in $sitetxt"
-        done
+        [[ -n $(boards_of "$k") ]] || die "$k holds no board"
         public "$v" "$(field "$k/rec" rev)"
     elif [[ $p == player/* ]]; then
         seq=$(fwseq "$v")
@@ -1266,12 +1271,11 @@ publish() {
         above fw "$v" "$seq"
         while read -r b name; do
             [[ ${status[$b]:-} == listed ]] || die "$b is not listed in $sitetxt, $k holds it"
+            ((since[$b] <= seq)) || die "$b is listed in $sitetxt only from seq ${since[$b]}, $k holds it"
             read -r kid r < <(python3 "$repo/build/sign/fwstate.py" plshow "$k/pub/$name.sig") || die "$k/pub/$name.sig does not read"
             inkeys "$kid" || die "S of $b is key $kid, no longer a key line of $sitetxt"
         done < <(players_of "$k")
-        for b in $(boards_for "$seq"); do
-            [[ -f $k/rec/sums-$b-player.txt ]] || die "$k holds no $b, listed in $sitetxt"
-        done
+        [[ -n $(players_of "$k") ]] || die "$k holds no board"
         public "$v" "$(field "$k/rec" rev)"
     else
         r=${p#apps/}

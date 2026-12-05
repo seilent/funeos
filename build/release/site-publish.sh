@@ -5,6 +5,7 @@ export LC_ALL=C
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 here=$repo/build/release
 base=https://funeos.com
+. "$repo/build/sign/kinds.sh"
 die() {
     echo "site-publish: $*" >&2
     exit 1
@@ -891,8 +892,23 @@ EOF
     say "rebuild: fw/index.json, player/index.json.sig and player/index.json read back, the feed built $built"
 }
 
-board_commit() {
-    git -C "$gitco" rev-parse --verify -q "refs/board/$1/$2^{commit}" || git -C "$gitco" rev-parse --verify -q "$2^{commit}"
+kept_ledger() {
+    klf= klk=
+    if [[ -f $1/rec/ledger-$2.txt ]]; then
+        klf=$1/rec/ledger-$2.txt
+        [[ $1 != "$kept"/fw/* ]] || klk=$(cat "$1/rec/kind-$2.txt") || die "no $1/rec/kind-$2.txt beside $klf"
+    elif [[ -f $1/rec/ledger.txt && ! -e $1/rec/kind-$2.txt ]]; then
+        klf=$1/rec/ledger.txt
+        [[ $1 != "$kept"/fw/* ]] || klk=V1Ota
+    else
+        die "$1 has no ledger record of $2"
+    fi
+}
+refcheck() {
+    local h
+    h=$(awk '$1 == "rev" {print $2}' "$3" 2> /dev/null || true)
+    [[ -z $h || $h == "$(board_rev "$gitco" "$1" "$2")" ]] || git -C "$gitco" rev-parse --verify -q "refs/board/$1/$2^{commit}" > /dev/null ||
+        die "$3 names rev $h for $1, and $gitco has no refs/board/$1/$2: fetch refs/board/$1/$2 into $gitco"
 }
 kasset() {
     awk -v n="\`$2\`" '/^## / {k = / Kernel \(/} index($0, n) {if (k) y = 1; else o = 1} END {exit !(y && !o)}' "$1"
@@ -913,10 +929,10 @@ kept_join() {
 }
 stage() {
     [[ $# == 4 ]] || usage
-    local v=$1 a s notes seq rev k b f name kind r sumf h nf fs ss kid sb sv sseq ssize ssha rec iso line tree tr n pin pins bt nsrc mtp
+    local v=$1 a s notes seq rev k b f name kind r sumf h fs ss kid sb sv sseq ssize ssha rec iso line tree tr n pin pins bt nsrc mtp
     local srcsum src join=0 kern=0
     local -a bs=() kb=()
-    local -A fname=() fdir=() fsum=() ssum=() rsum=()
+    local -A fname=() fdir=() fkind=() fsum=() ssum=() rsum=()
     seq=$(fwseq "$v")
     [[ $seq != 0 ]] || die "$v gives no seq by fwseq.sh"
     a=$(cd "$2" && pwd) || die "no mirror $2"
@@ -938,7 +954,8 @@ stage() {
     ssh -o BatchMode=yes "$lhost" "cat $(printf %q "$ldir/signed.txt")" < /dev/null > "$run/ledger.txt" 8>&- ||
         die "cannot read the backup ledger $lhost:$ldir/signed.txt"
     for b in $(boards_for "$seq"); do
-        [[ $(board_commit "$b" "$v") == "$rev" ]] || continue
+        refcheck "$b" "$v" "$review/$v/sums-$b.txt"
+        [[ $(board_rev "$gitco" "$b" "$v") == "$rev" ]] || continue
         awk -v t="$v" -v b="$b" '$1 == t && $2 == b {f = 1} END {exit !f}' "$run/ledger.txt" ||
             die "$b is listed at $v and builds from $rev, and $lhost:$ldir/signed.txt signs no $v $b: every board of $rev or none"
         bs+=("$b")
@@ -961,11 +978,9 @@ stage() {
         name=$("$a/build/lib/trait.sh" "$b" kUpdateFile) && kind=$("$a/build/lib/trait.sh" "$b" kUpdateKind) ||
             die "no kUpdateFile and kUpdateKind for $b in $a"
         [[ $name =~ ^[a-z0-9]+\.upt$ ]] || die "$b updates by $kind $name, the site takes .upt images"
-        case $kind in
-            V1Ota) r=$a/work/out/release sumf=$a/work/out/release/$name.sha256 nf=8 ;;
-            A105Ab) r=$a/work/out sumf=$a/$name.sha256 nf=6 ;;
-            *) die "$b updates by $kind, the site takes V1Ota and A105Ab images" ;;
-        esac
+        kind_form "$kind"
+        r=$a/$kf_dir sumf=$a/$name.sha256
+        [[ " ${kf_parts[*]} " != *" .sha256 "* ]] || sumf=$r/$name.sha256
         for f in "$r/$name" "$r/$name.sig" "$sumf"; do
             [[ -f $f && ! -L $f ]] || die "no $f"
         done
@@ -980,32 +995,29 @@ stage() {
             $(awk '$1 == "rev" {print $2}' "$rec") == "$rev" && $(awk '$1 == "seq" {print $2}' "$rec") == "$seq" ]] ||
             die "$rec does not name $name and $name.sig by their sums with rev $rev and seq $seq"
         line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$run/ledger.txt" | tail -n 1)
-        [[ $(awk '{print NF}' <<< "$line") == "$nf" ]] || die "$lhost:$ldir/signed.txt has no $v $b line of $nf fields"
-        [[ $(awk '{print $5}' <<< "$line") == "$ss" && ( $nf == 6 || $(awk '{print $7}' <<< "$line") == "$fs" ) ]] ||
+        [[ $(awk '{print NF}' <<< "$line") == "$kf_fields" ]] || die "$lhost:$ldir/signed.txt has no $v $b line of $kf_fields fields"
+        [[ $(awk '{print $5}' <<< "$line") == "$ss" && ( $kf_trailer == 0 || $(awk '{print $7}' <<< "$line") == "$fs" ) ]] ||
             die "the ledger line of $v $b names another SIGSHA or FILESHA than $name.sig and $name"
         python3 "$tree/build/sign/fwstate.py" check --image "$r/$name" --statement "$r/$name.sig" --board "$b" ||
             die "S2 of $b does not check against git archive $v's release tables"
         inkeys "$kid" || die "S2 of $b is key $kid, not a key line of $sitetxt"
         [[ $sb == "$b" && $sv == "$v" && $sseq == "$seq" && $ssize == $(stat -c %s "$r/$name") && $ssha == "$fs" ]] ||
             die "S2 of $b names $sb $sv seq $sseq, want $b $v seq $seq over $name"
-        case $kind in
-            V1Ota)
-                "$a/$board_outdir/host/funeos-fwsig" "$r/$name" /dev/null "$seq" ||
-                    die "$a/$board_outdir/host/funeos-fwsig refuses the trailer of $name"
-                python3 "$here/fwlist.py" s1 --image "$r/$name" --out "$run/s1" && python3 "$repo/build/sign/fwstate.py" same "$run/s1" "$r/$name.sig" ||
-                    die "S1 and S2 of $b name another key, board, version or seq"
-                python3 "$repo/build/sign/fwstate.py" strip --image "$r/$name" --out "$run/iso" > /dev/null || die "strip of $name failed"
-                iso=$(sha "$run/iso")
-                rm -f "${run:?}/iso" "${run:?}/s1"
-                [[ $(awk '$1 == "iso" {print $2}' "$rec") == "$iso" ]] || die "strip of $name gives ISO $iso, $rec names another"
-                ;;
-            A105Ab)
-                "$a/$board_outdir/host/funeos-fwsig" "$r/$name" "$r/$name.sig" "$seq" ||
-                    die "$a/$board_outdir/host/funeos-fwsig refuses $name.sig over $name"
-                ;;
-        esac
+        if ((kf_trailer)); then
+            "$a/$board_outdir/host/funeos-fwsig" "$r/$name" /dev/null "$seq" ||
+                die "$a/$board_outdir/host/funeos-fwsig refuses the trailer of $name"
+            python3 "$here/fwlist.py" s1 --image "$r/$name" --out "$run/s1" && python3 "$repo/build/sign/fwstate.py" same "$run/s1" "$r/$name.sig" ||
+                die "S1 and S2 of $b name another key, board, version or seq"
+            python3 "$repo/build/sign/fwstate.py" strip --image "$r/$name" --out "$run/iso" > /dev/null || die "strip of $name failed"
+            iso=$(sha "$run/iso")
+            rm -f "${run:?}/iso" "${run:?}/s1"
+            [[ $(awk '$1 == "iso" {print $2}' "$rec") == "$iso" ]] || die "strip of $name gives ISO $iso, $rec names another"
+        else
+            "$a/$board_outdir/host/funeos-fwsig" "$r/$name" "$r/$name.sig" "$seq" ||
+                die "$a/$board_outdir/host/funeos-fwsig refuses $name.sig over $name"
+        fi
         ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$a/$board_image/image.conf" || kern=1
-        fname[$b]=$name fdir[$b]=$r fsum[$b]=$fs ssum[$b]=$ss rsum[$b]=$(sha "$rec")
+        fname[$b]=$name fdir[$b]=$r fkind[$b]=$kind fsum[$b]=$fs ssum[$b]=$ss rsum[$b]=$(sha "$rec")
     done
     [[ -f $s/SHA256SUMS ]] || die "no $s/SHA256SUMS: release-src.sh did not finish"
     (cd "$s" && sha256sum -c --quiet --strict SHA256SUMS) || die "$s/SHA256SUMS does not check"
@@ -1076,13 +1088,14 @@ stage() {
     fi
     for b in "${bs[@]}"; do
         name=${fname[$b]}
-        for f in "pub/$name" "pub/$name.sig" "pub/$name.sha256" "rec/sums-$b.txt" "rec/ledger-$b.txt"; do
+        for f in "pub/$name" "pub/$name.sig" "pub/$name.sha256" "rec/sums-$b.txt" "rec/ledger-$b.txt" "rec/kind-$b.txt"; do
             [[ ! -e $tmpk/$f && ! -L $tmpk/$f ]] || die "$k holds $f, a file of $b"
         done
         cp "${fdir[$b]}/$name" "${fdir[$b]}/$name.sig" "$tmpk/pub/"
         printf '%s  %s\n' "${fsum[$b]}" "$name" > "$tmpk/pub/$name.sha256"
         cp "$review/$v/sums-$b.txt" "$tmpk/rec/"
         awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$run/ledger.txt" > "$tmpk/rec/ledger-$b.txt"
+        echo "${fkind[$b]}" > "$tmpk/rec/kind-$b.txt"
         [[ $(sha "$tmpk/pub/$name") == "${fsum[$b]}" && $(sha "$tmpk/pub/$name.sig") == "${ssum[$b]}" &&
             $(sha "$tmpk/rec/sums-$b.txt") == "${rsum[$b]}" ]] || die "the copy of $b's release set and record is not what was checked"
     done
@@ -1139,7 +1152,8 @@ stage_player() {
     ssh -o BatchMode=yes "$lhost" "cat $(printf %q "$ldir/signed-player.txt")" < /dev/null > "$run/pledger.txt" 8>&- ||
         die "cannot read the backup ledger $lhost:$ldir/signed-player.txt"
     for b in $(boards_for "$seq"); do
-        [[ $(board_commit "$b" "$v") == "$rev" ]] || continue
+        refcheck "$b" "$v" "$review/$v/sums-$b-player.txt"
+        [[ $(board_rev "$gitco" "$b" "$v") == "$rev" ]] || continue
         awk -v t="$v" -v b="$b" '$1 == t && $2 == b {f = 1} END {exit !f}' "$run/pledger.txt" ||
             die "$b is listed at $v and builds from $rev, and $lhost:$ldir/signed-player.txt signs no $v $b: every board of $rev or none"
         bs+=("$b")
@@ -1201,17 +1215,15 @@ stage_player() {
         [[ -f $kept/fw/$pv/rec/placed ]] || die "$pv, the image $name is pinned to, is not placed"
         iname=$(boards_of "$kept/fw/$pv" | awk -v b="$b" '$1 == b {print $2}')
         [[ -n $iname ]] || die "$kept/fw/$pv holds no $b image"
-        case $kind in
-            V1Ota)
-                fid=$(python3 "$repo/build/sign/fwstate.py" id --image "$kept/fw/$pv/pub/$iname") || die "no funeos.id in $kept/fw/$pv/pub/$iname"
-                [[ $(awk '$1 == "board" {print $2}' <<< "$fid") == "$b" && $(awk '$1 == "version" {print $2}' <<< "$fid") == "$pv" &&
-                    $(awk '$1 == "build" {print $2}' <<< "$fid") == "$pin" ]] || die "$kept/fw/$pv/pub/$iname is not the $b $pv build $pin"
-                line=$(awk -v t="$pv" -v b="$b" '$1 == t && $2 == b' "$kept/fw/$pv"/rec/ledger*.txt | tail -n 1)
-                [[ -n $line && $(awk '{print $7}' <<< "$line") == "$(sha "$kept/fw/$pv/pub/$iname")" ]] ||
-                    die "$kept/fw/$pv/pub/$iname is not the FILESHA of its $pv $b ledger line"
-                ;;
-            *) die "$b's image updates by $kind, and stage-player binds a package to V1Ota images only" ;;
-        esac
+        kind_form "$kind"
+        ((kf_id)) || die "$b's image updates by $kind, which carries no funeos.id to bind a package's pin to"
+        fid=$(python3 "$repo/build/sign/fwstate.py" id --image "$kept/fw/$pv/pub/$iname") || die "no funeos.id in $kept/fw/$pv/pub/$iname"
+        [[ $(awk '$1 == "board" {print $2}' <<< "$fid") == "$b" && $(awk '$1 == "version" {print $2}' <<< "$fid") == "$pv" &&
+            $(awk '$1 == "build" {print $2}' <<< "$fid") == "$pin" ]] || die "$kept/fw/$pv/pub/$iname is not the $b $pv build $pin"
+        kept_ledger "$kept/fw/$pv" "$b"
+        line=$(awk -v t="$pv" -v b="$b" '$1 == t && $2 == b' "$klf" | tail -n 1)
+        [[ -n $line && $(awk '{print $7}' <<< "$line") == "$(sha "$kept/fw/$pv/pub/$iname")" ]] ||
+            die "$kept/fw/$pv/pub/$iname is not the FILESHA of its $pv $b ledger line"
         fsum[$b]=$fs ssum[$b]=$ss rsum[$b]=$(sha "$rec")
     done
     held_notes "$notes"
@@ -1704,9 +1716,11 @@ recheck() {
             ss=$(sha "$k/pub/$name.sig")
             [[ $(awk -v n="$name" '$2 == n {print $1}' "$k/rec/sums-$b.txt") == "$fs" &&
                 $(awk -v n="$name.sig" '$2 == n {print $1}' "$k/rec/sums-$b.txt") == "$ss" ]] || die "$k/pub/$name is not its record"
-            line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$k"/rec/ledger*.txt | tail -n 1)
-            [[ $(awk '{print $5}' <<< "$line") == "$ss" && ( $(awk '{print NF}' <<< "$line") == 6 || $(awk '{print $7}' <<< "$line") == "$fs" ) ]] ||
-                die "$k/pub/$name is not its ledger line"
+            kept_ledger "$k" "$b"
+            kind_form "$klk"
+            line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$klf" | tail -n 1)
+            [[ $(awk '{print NF}' <<< "$line") == "$kf_fields" && $(awk '{print $5}' <<< "$line") == "$ss" &&
+                ( $kf_trailer == 0 || $(awk '{print $7}' <<< "$line") == "$fs" ) ]] || die "$k/pub/$name is not its ledger line"
         done < <(boards_of "$k")
     elif [[ $p == player/* ]]; then
         while read -r b name; do
@@ -1715,7 +1729,8 @@ recheck() {
             [[ $(awk -v n="$name" '$2 == n {print $1}' "$k/rec/sums-$b-player.txt") == "$fs" &&
                 $(awk -v n="$name.sig" '$2 == n {print $1}' "$k/rec/sums-$b-player.txt") == "$ss" ]] || die "$k/pub/$name is not its record"
             cmp -s "$k/pub/$name.sha256" <(printf '%s  %s\n' "$fs" "$name") || die "$k/pub/$name.sha256 is not the sum of $name"
-            line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$k"/rec/ledger*.txt | tail -n 1)
+            kept_ledger "$k" "$b"
+            line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$klf" | tail -n 1)
             [[ $(awk '{print $5}' <<< "$line") == "$ss" && $(awk '{print $7}' <<< "$line") == "$fs" ]] || die "$k/pub/$name is not its ledger line"
         done < <(players_of "$k")
     else

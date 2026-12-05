@@ -81,7 +81,7 @@ helpers() {
         FUNEOS_BUILD_UTC="$putc" SOURCE_DATE_EPOCH="$putc" player/build.sh "$board_arch") > "$log" 2>&1 8>&- 9>&- ||
         die "the helpers build failed, log $log"
     (
-        local p all=() keep=() miss=() differ=() skip=("${excl[@]}" etc/funeos/build)
+        local p r t all=() keep=() miss=() differ=() other=() tl=() img=() skip=("${excl[@]}" etc/funeos/build)
         ht=$(mktemp -d "$a/work/out/.pl-helpers.XXXXXX")
         trap 'mountpoint -q "$ht/iso" && sudo -n umount "$ht/iso"; mountpoint -q "$ht/iso" || rm -rf "${ht:?}"' EXIT
         mkdir "$ht/iso"
@@ -90,15 +90,22 @@ helpers() {
             FUNEOS_BUILD_UTC="$putc" SOURCE_DATE_EPOCH="$putc" bash -c 'set -euo pipefail
                 . "$0" imglist > /dev/null
                 dir=$1
+                : > "$1/tools"
+                ((${#tools[@]} == 0)) || printf "%s\n" "${tools[@]}" > "$1/tools"
                 player_files
                 walk "$2/ota_v0" rootfs.squashfs "$1/rootfs.squashfs"' "$a/build/$board/fw.sh" "$ht" "$ht/iso") \
             >> "$log" 2>&1 8>&- 9>&- || die "the player_files of $a or the walk of $pinf failed, log $log"
         sudo -n umount "$ht/iso"
+        mapfile -t tl < "$ht/tools"
+        ((${#tl[@]})) || die "no tools line in $a/build/$board/image.conf"
+        for p in "${tl[@]}"; do
+            [[ " ${skip[*]} " == *" usr/bin/$p "* ]] || img+=("usr/bin/$p")
+        done
         mapfile -t all < <(cd "$ht/gen" && find . ! -type d -printf '%y %P\n' | LC_ALL=C sort)
         for p in "${all[@]}"; do
             [[ ${p%% *} == f ]] || die "${p#* } of player_files is not a regular file"
             p=${p#* }
-            [[ " ${skip[*]} " == *" $p "* ]] || keep+=("$p")
+            [[ " ${skip[*]} ${img[*]} " == *" $p "* ]] || keep+=("$p")
         done
         ((${#keep[@]})) || die "player_files wrote no file into $ht/gen"
         unsquashfs -q -d "$ht/rn" "$ht/rootfs.squashfs" "${keep[@]}" > /dev/null 2>&1 || true
@@ -110,10 +117,23 @@ helpers() {
             fi
         done
         ((${#miss[@]} == 0)) || die "no file in the rootfs of $pinf for ${miss[*]}"
-        ((${#differ[@]} == 0)) || die "not byte equal to the rootfs of $pinf: ${differ[*]}"
+        for p in "${differ[@]}"; do
+            [[ $p == etc/funeos/formats ]] || { other+=("$p"); continue; }
+            r=$(awk 'FILENAME == ARGV[1] {if (!($1 in w)) o[++n] = $1; w[$1] = $2; next}
+                !($1 in w) && !($1 in g) {o[++n] = $1}
+                {g[$1] = $2}
+                END {for (i = 1; i <= n; i++) {k = o[i]; x = (k in w) ? k " " w[k] : "no " k; y = (k in g) ? g[k] : "no " k
+                    if (!(k in w) || !(k in g) || w[k] != g[k]) print x ", the build has " y}}' "$ht/rn/$p" "$ht/gen/$p")
+            while read -r t; do
+                echo "pl-sign: $p of $a is not $pin's: $t" >&2
+            done <<< "${r:-the same rows in other bytes}"
+        done
+        ((${#other[@]} == 0)) || die "not byte equal to the rootfs of $pinf: ${other[*]} (content)"
+        ((${#differ[@]} == 0)) || exit 1
         echo "pl-sign: helpers check: the ${#keep[@]} files of $a's player_files byte equal to the rootfs of $pin," \
-            "${skip[*]} excluded" >&2
-    ) || die "the helpers check refuses $board against $pin"
+            "the package's ${excl[*]}, etc/funeos/build and the image's tools ${img[*]} not compared" >&2
+    ) || die "the helpers check refuses $board: it wants every file of $a's player_files but the package's files and" \
+        "the image's tools byte equal to the rootfs of $pin"
 }
 pin_file() {
     local id src
@@ -138,7 +158,8 @@ if [[ $mode == helpers ]]; then
     pin_tree "$hrev" "$hrev"
     pin_file
     helpers
-    echo "pl-sign: $board $a (rev $hrev, version $(field "$a" version)) builds the files of $pin"
+    echo "pl-sign: $board $a (rev $hrev, version $(field "$a" version)) builds the files of $pin" \
+        "but the package's files and the image's tools"
     exit 0
 fi
 signer_paths signed-player.txt

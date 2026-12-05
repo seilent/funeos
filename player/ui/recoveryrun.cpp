@@ -494,10 +494,11 @@ void show_update(RecoveryPage& page, const UpdShow& s, const char* title)
     } else if (s.writes) {
         rows.push_back({"do not power off", ""});
     }
-    rows.push_back({"power key", s.key == UpdKey::Cancels     ? "cancels"
-                                 : s.key == UpdKey::PowersOff ? "powers off"
-                                 : s.key == UpdKey::Back      ? "back to the menu"
-                                                              : "does nothing"});
+    if (s.key != UpdKey::Nothing || !s.writes)
+        rows.push_back({"power key", s.key == UpdKey::Cancels     ? "cancels"
+                                     : s.key == UpdKey::PowersOff ? "powers off"
+                                     : s.key == UpdKey::Back      ? "back to the menu"
+                                                                  : "does nothing"});
     page.status_page(title, s.status, rows);
 }
 

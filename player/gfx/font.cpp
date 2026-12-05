@@ -45,6 +45,8 @@ constexpr int kTurnCw = 0xFD;
 constexpr int kTurnCcw = 0xFC;
 constexpr int kPhase = 0xC0;
 constexpr int kQuarter = 0xB0;
+constexpr int kQuarterCcw = 0xA0;
+constexpr int kTilt = 0x80, kTiltMax = 15;
 constexpr int kWarmNice = 10;
 constexpr unsigned long kSquashfsMagic = 0x73717368;
 constexpr uint64_t kCopyBlock = 131072;
@@ -156,6 +158,10 @@ int direct_bucket(int angle, int phase = 0)
     bool fine = phase > 0 && phase < Fonts::kPhaseSteps * Fonts::kPhaseSteps;
     if (angle == 90)
         return kQuarter + (fine ? phase : 0);
+    if (angle == -90)
+        return kQuarterCcw + (fine ? phase : 0);
+    if (angle && angle >= -kTiltMax && angle <= kTiltMax)
+        return kTilt + kTiltMax + angle;
     if (fine)
         return kPhase + (angle > 0 ? 16 : angle < 0 ? 32 : 0) + phase;
     return angle > 0 ? kTurnCw : angle < 0 ? kTurnCcw : kDirect;
@@ -169,6 +175,12 @@ void bucket_shift(int b, int& angle, float& sx, float& sy)
     if (b >= kQuarter && b < kQuarter + 16) {
         angle = 90;
         q = b - kQuarter;
+    } else if (b >= kQuarterCcw && b < kQuarterCcw + 16) {
+        angle = -90;
+        q = b - kQuarterCcw;
+    } else if (b >= kTilt && b <= kTilt + 2 * kTiltMax) {
+        angle = b - kTilt - kTiltMax;
+        return;
     } else if (b >= kPhase && b < kPhase + 48) {
         int kind = (b - kPhase) / 16;
         angle = kind == 1 ? 45 : kind == 2 ? -45 : 0;
@@ -1080,7 +1092,9 @@ bool Fonts::glyph_hbox(int fi, int px, int gid, int& x0, int& x1)
 bool Fonts::direct_key(uint64_t key)
 {
     int b = key_bucket(key);
-    return (b >= kTurnCcw && b <= kDirect) || (b >= kPhase && b < kPhase + 48) || (b >= kQuarter && b < kQuarter + 16);
+    return (b >= kTurnCcw && b <= kDirect) || (b >= kPhase && b < kPhase + 48) ||
+           (b >= kQuarter && b < kQuarter + 16) || (b >= kQuarterCcw && b < kQuarterCcw + 16) ||
+           (b >= kTilt && b <= kTilt + 2 * kTiltMax);
 }
 
 void Fonts::ahead_round()
@@ -1394,7 +1408,7 @@ Fonts::Glyph* Fonts::glyph(int fi, int px, int gid, int x, int y, bool& pending,
 int Fonts::press_buckets(int px)
 {
     int64_t span = (int64_t)px * (kOne - tok::motion_pressScale) * 4;
-    return std::max(1, (int)((span + kOne - 1) / kOne));
+    return (int)std::clamp<int64_t>((span + kOne - 1) / kOne, 1, kTilt - 1);
 }
 
 int Fonts::press_bucket(int px, fx s)

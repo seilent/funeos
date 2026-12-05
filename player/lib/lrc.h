@@ -60,6 +60,7 @@ struct Lyrics {
     int32_t offset_ms = 0;
     LrcSource source = LrcSource::None;
     uint8_t level = 0;
+    std::string isrc;
     bool pending = false;
     bool span = false;
     bool unread = false;
@@ -71,6 +72,7 @@ struct LyricsFound {
     std::vector<std::string> plain;
     LrcSource source = LrcSource::None;
     bool span = false;
+    std::string isrc;
 };
 
 std::string lrc_path(const std::string& audio);

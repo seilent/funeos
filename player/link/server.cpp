@@ -2915,6 +2915,8 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
         }
         if (lf != lyr_.end() && syl && lf->second.level >= 0)
             w.u8(q::lyricsSyl, (uint8_t)lf->second.level);
+        if (lf != lyr_.end() && syl && !lf->second.isrc.empty())
+            w.str(q::isrc, lf->second.isrc);
         if (it.book && books)
             w.flag(q::book, true);
         if (web)

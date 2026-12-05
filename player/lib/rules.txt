@@ -5,7 +5,6 @@ index.h
 kana.h
 library.cpp
 library.h
-lrc.h
 m3u.cpp
 m3u.h
 ogg.cpp

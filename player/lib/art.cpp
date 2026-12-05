@@ -3424,6 +3424,8 @@ void ArtService::get_job(GetJob& j)
         get_done_.push_back(std::move(d));
 }
 
+static_assert(kTagLyricCap == kLrcCap);
+
 void ArtService::lrc_cut_log(uint64_t id)
 {
     if (lrc_cut_ids_.insert(id).second)
@@ -3478,15 +3480,17 @@ LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::str
     int fd = ::open(audio.c_str(), O_RDONLY | O_CLOEXEC);
     struct stat st;
     std::vector<std::string> values;
+    std::string isrc;
     if (fd >= 0 && fstat(fd, &st) == 0)
-        values = read_lyrics(fd, (uint64_t)st.st_size, format_of(audio.c_str()));
+        values = read_lyrics(fd, (uint64_t)st.st_size, format_of(audio.c_str()), &isrc);
     if (fd >= 0)
         ::close(fd);
-    for (const std::string& v : values)
-        if (take((const uint8_t*)v.data(), v.size(), LrcSource::Tag))
-            return found;
-    if (read_file(lrc_store_path(card_dir_, pr.path), b, kLrcCap))
+    bool hit = false;
+    for (size_t i = 0; i < values.size() && !hit; i++)
+        hit = take((const uint8_t*)values[i].data(), values[i].size(), LrcSource::Tag);
+    if (!hit && read_file(lrc_store_path(card_dir_, pr.path), b, kLrcCap))
         take(b.data(), b.size(), LrcSource::Store);
+    found.isrc = std::move(isrc);
     return found;
 }
 
@@ -3572,7 +3576,8 @@ void ArtService::lrc_job(LrcJob& j)
             return f.span ? lyrics_span(l, tr.begin_ms, tr.end_ms) : l;
         };
         std::vector<LrcLine> base = cut(0);
-        d.flags.push_back({id, lrc_have(base, f.plain), f.source == LrcSource::Store ? (int)lrc_level(f.lines) : -1});
+        d.flags.push_back({id, lrc_have(base, f.plain), f.source == LrcSource::Store ? (int)lrc_level(f.lines) : -1,
+                           f.isrc});
         if (j.kind == LrcJob::Get) {
             d.lines = off ? cut(off) : std::move(base);
             d.plain = std::move(f.plain);
@@ -6674,6 +6679,7 @@ void ArtService::run()
             fr.lines = std::move(l.lines);
             fr.plain = std::move(l.plain);
             fr.source = l.source;
+            fr.isrc = std::move(l.isrc);
             fr.span = l.span;
             if (rd.track < rd.snap->tracks())
                 fr.track = rd.snap->track(rd.track).id;

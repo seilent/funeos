@@ -159,6 +159,7 @@ struct FileRead {
     std::vector<LrcLine> lines;
     std::vector<std::string> plain;
     LrcSource source = LrcSource::None;
+    std::string isrc;
     uint64_t track = 0;
     bool span = false, sink = false;
     uint8_t left = 0;
@@ -211,6 +212,7 @@ struct LrcFlag {
     uint64_t id = 0;
     LrcHave have = LrcHave::None;
     int level = -1;
+    std::string isrc;
 };
 
 struct LrcDone {

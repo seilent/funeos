@@ -90,7 +90,7 @@ using LinkClock = std::function<LinkTime()>;
 
 struct LinkSig {
     uint64_t track = 0;
-    std::string title, artist, album, phone_name;
+    std::string title, artist, album, phone_name, isrc;
     uint32_t duration = 0, art_crc = 0, track_no = 0, tracks = 0;
     int source = 0, output = 0, repeat = 0, volume = 0, max_volume = 0;
     bool playing = false, held = false, shuffle = false;
@@ -117,7 +117,7 @@ struct LinkSig {
 
     bool same(const LinkSig& o) const
     {
-        return track == o.track && title == o.title && artist == o.artist && album == o.album &&
+        return track == o.track && title == o.title && artist == o.artist && album == o.album && isrc == o.isrc &&
                duration == o.duration && phone_name == o.phone_name && art == o.art && art_crc == o.art_crc &&
                track_no == o.track_no && tracks == o.tracks && source == o.source && output == o.output &&
                repeat == o.repeat && volume == o.volume && max_volume == o.max_volume && playing == o.playing &&

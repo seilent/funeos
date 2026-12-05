@@ -9303,6 +9303,7 @@ bool App::file_read(FileRead& fr)
     lyrics_.src = std::move(fr.lines);
     lyrics_.plain = std::move(fr.plain);
     lyrics_.source = fr.source;
+    lyrics_.isrc = std::move(fr.isrc);
     lyrics_.span = fr.span;
     lyrics_.pending = false;
     lyrics_text();
@@ -44188,6 +44189,8 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
         }
         if (s.lyrics >= 0 && lyrics_.source == LrcSource::Store)
             s.lyrics_syl = lyrics_.level;
+        if (s.lyrics >= 0)
+            s.isrc = lyrics_.isrc;
         if (s.lyrics >= 0 && !lyrics_.src.empty())
             s.lyrics_offset = lyrics_.offset_ms;
         if (favs_ && favs_->ready() && link_card_mounted())
@@ -44340,6 +44343,8 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
         w.u32(t::lyricsCrcFull, s.lyrics_crc_full);
     if (!chapter && syl && s.lyrics_syl >= 0)
         w.u8(t::lyricsSyl, (uint8_t)s.lyrics_syl);
+    if (!chapter && syl && !s.isrc.empty())
+        w.str(t::isrc, s.isrc);
     if (!chapter && s.lyrics_offset)
         w.i32(t::lyricsOffsetMs, s.lyrics_offset);
     if (s.favorite >= 0)

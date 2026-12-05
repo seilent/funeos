@@ -12,7 +12,6 @@
 #include <unordered_map>
 
 #include "index.h"
-#include "lrc.h"
 #include "ogg.h"
 #include "util.h"
 
@@ -171,6 +170,7 @@ struct Fields {
     std::vector<std::string> artist, artists, mbids;
     std::string gain[4], r128[2], cuesheet;
     std::vector<std::string> lyrics[2];
+    std::string isrc;
     bool opus = false;
     std::vector<IdChap> chaps;
     std::vector<IdToc> tocs;
@@ -281,8 +281,8 @@ void chapter_list(Fields& f, Tags& t)
     t.chapters = std::move(out);
 }
 
-constexpr size_t kLyricRaw = kLrcCap + 512;
-constexpr size_t kLyricBytes = 4 * kLrcCap;
+constexpr size_t kLyricRaw = kTagLyricCap + 512;
+constexpr size_t kLyricBytes = 4 * kTagLyricCap;
 
 size_t lyric_raw(int enc) { return enc == 1 || enc == 2 ? 2 * kLyricRaw : kLyricRaw; }
 
@@ -292,13 +292,13 @@ void lyric(Fields& f, int k, std::string v)
     for (const std::vector<std::string>& l : f.lyrics)
         for (const std::string& x : l)
             kept += x.size();
-    if (f.lyrics_on && !v.empty() && v.size() <= kLrcCap && kept + v.size() <= kLyricBytes)
+    if (f.lyrics_on && !v.empty() && v.size() <= kTagLyricCap && kept + v.size() <= kLyricBytes)
         f.lyrics[k].push_back(std::move(v));
 }
 
 size_t lyrics_key(const char* k, size_t n)
 {
-    for (const char* name : {"LYRICS=", "UNSYNCEDLYRICS="}) {
+    for (const char* name : {"LYRICS=", "UNSYNCEDLYRICS=", "ISRC="}) {
         size_t len = strlen(name);
         if (n >= len && strncasecmp(k, name, len) == 0)
             return len;
@@ -437,6 +437,8 @@ void comment(Fields& f, const std::string& kv)
         lyric(f, 0, v);
     else if (k == "UNSYNCEDLYRICS")
         lyric(f, 1, v);
+    else if (k == "ISRC")
+        set_if_empty(f.isrc, v);
 }
 
 template <class Get>
@@ -471,6 +473,22 @@ void vorbis_block(Get& get, uint64_t n, Fields& f)
     }
 }
 
+std::string isrc_of(const std::string& v)
+{
+    std::string s;
+    for (char c : v)
+        if (c != '-' && c != ' ')
+            s += c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
+    if (s.size() != 12)
+        return "";
+    for (size_t i = 0; i < s.size(); i++) {
+        bool alpha = s[i] >= 'A' && s[i] <= 'Z', digit = s[i] >= '0' && s[i] <= '9';
+        if (i < 2 ? !alpha : i < 5 ? !alpha && !digit : !digit)
+            return "";
+    }
+    return s;
+}
+
 void finish(Fields& f, Tags& t)
 {
     t.title = f.title;
@@ -496,6 +514,7 @@ void finish(Fields& f, Tags& t)
     t.cue_text = f.cuesheet;
     t.lyrics = std::move(f.lyrics[0]);
     t.lyrics.insert(t.lyrics.end(), f.lyrics[1].begin(), f.lyrics[1].end());
+    t.isrc = isrc_of(f.isrc);
     chapter_list(f, t);
 }
 
@@ -704,6 +723,8 @@ void id3_frame(Fields& f, const std::string& id, std::vector<uint8_t>& b, int ve
         set_if_empty(f.compilation, v[0]);
     else if (id == "TYER" || id == "TYE" || id == "TDRC" || id == "TDOR")
         set_if_empty(f.date, v[0]);
+    else if (id == "TSRC" || id == "TRC")
+        set_if_empty(f.isrc, v[0]);
 }
 
 struct Unsync {
@@ -782,14 +803,15 @@ void id3_unsync_frames(const Reader& r, uint64_t pos, uint64_t end, int ver, boo
             return;
         size_t extra = id3_extra(ver, flags);
         bool chap = !r.lyrics && id == "CHAP";
-        bool want = r.lyrics ? id == "USLT" || id == "ULT"
+        bool isrc = (id == "TSRC" || id == "TRC") && len <= kTextCap;
+        bool want = r.lyrics ? id == "USLT" || id == "ULT" || isrc
                              : chap || ((id[0] == 'T' || id == "CTOC") && len <= kTextCap);
         if (!want || (flags & 0xC0) || len <= extra) {
             if (!u.skip(len))
                 return;
             continue;
         }
-        if (!r.lyrics) {
+        if (!r.lyrics || isrc) {
             size_t n = chap ? std::min<size_t>(len, kChapHead) : len;
             buf.resize(n);
             if (!u.read(buf.data(), n) || !u.skip(len - n))
@@ -859,6 +881,11 @@ uint64_t parse_id3v2(const Reader& r, uint64_t base, Fields& f, Tags& t, int& be
             if (len > extra && r.get(data + extra, &enc, 1) && len <= lyric_raw(enc) * (fu ? 2 : 1) + extra &&
                 r.block(data, len, buf))
                 id3_lyrics(f, buf, ver, flags, h[5] & 0x80);
+            continue;
+        }
+        if (r.lyrics && (id == "TSRC" || id == "TRC")) {
+            if (len <= kTextCap && r.block(data, len, buf))
+                id3_frame(f, id, buf, ver, flags, h[5] & 0x80);
             continue;
         }
         if (r.lyrics)
@@ -1447,6 +1474,8 @@ struct Mp4 {
         if (mean == "com.apple.iTunes" && name == "MUSICBRAINZ ARTIST ID")
             for (const std::string& v : values)
                 mbid_tag(f, v);
+        else if (mean == "com.apple.iTunes" && name == "ISRC")
+            set_if_empty(f.isrc, trim(value));
         else if (mean == "com.apple.iTunes")
             gain_tag(f, name, trim(value));
     }
@@ -2134,7 +2163,8 @@ void parse_apev2(const Reader& r, uint64_t end, Fields& f, Tags& t, int& best)
             if (at < vpos + vlen)
                 picture(t, sniff(r, at), at, vpos + vlen - at, 3, best);
         } else if (((flags >> 1) & 3) == 0 && vlen <= kTextCap &&
-                   (!f.lyrics_on || ((up == "LYRICS" || up == "UNSYNCEDLYRICS") && vlen <= kLyricRaw))) {
+                   (!f.lyrics_on || ((up == "LYRICS" || up == "UNSYNCEDLYRICS") && vlen <= kLyricRaw) ||
+                    up == "ISRC")) {
             std::vector<uint8_t> v;
             if (r.block(vpos, vlen, v)) {
                 if (up == "TRACK")
@@ -2427,11 +2457,13 @@ void set_mp3_walk_cap(uint32_t bytes)
     g_walk_cap.store(bytes, std::memory_order_relaxed);
 }
 
-std::vector<std::string> read_lyrics(int fd, uint64_t size, Format fmt)
+std::vector<std::string> read_lyrics(int fd, uint64_t size, Format fmt, std::string* isrc)
 {
     Reader r{fd, size, true};
     Tags t;
     parse(r, fmt, t);
+    if (isrc)
+        *isrc = std::move(t.isrc);
     return std::move(t.lyrics);
 }
 

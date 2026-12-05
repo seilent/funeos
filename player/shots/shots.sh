@@ -227,6 +227,9 @@ search_list+=(search:500:nav:artists:navon:navsearch search:500:nav:songs:navon:
 shot_list+=("${search_list[@]}")
 [[ $board != pb ]] && shot_list+=(settings:1200:pivot:connect settings:1200:pivot:connect:wifion:usbon)
 [[ $board == dx160 || $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(settings:1200:pivot:power:bottom settings:1200:pivot:power:bottom:menuoff)
+[[ $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(settings:500:wb:0:row settings:500:wb:3:row
+    settings:500:wb:3:row:accentoff settings:500:wb:0 settings:500:wb:5 settings:500:wb:10
+    settings:500:wb:5:navon)
 [[ $board == a105 ]] && shot_list+=(settings:500:reboot:menuoff settings:500:suspend:jackin:menuoff:sleepflag)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(settings:1200:pivot:power:bottom
     settings:1200:pivot:power:bottom:menuoff settings:500:editkey:powermenu settings:500:editkey:powermenu:hold

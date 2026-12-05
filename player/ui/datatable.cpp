@@ -40,6 +40,7 @@ const std::vector<DataKey>& data_keys()
         {"accentOff", U},
         {"accentHue", U},
         {"brightness", D},
+        {"wb", D, true},
         {"saverMode", U},
         {"saverSeconds", U},
         {"screenLock", U},

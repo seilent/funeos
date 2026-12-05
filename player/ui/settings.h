@@ -90,7 +90,7 @@ public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         KeyboardTest, Wifi, Led, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
-        BootPicture, Service, ThroughPick, Jack, UsbDebug, WebUi, PowerSuspend, PowerRecovery,
+        BootPicture, Service, ThroughPick, Jack, UsbDebug, WebUi, PowerSuspend, PowerRecovery, Wb,
 #ifdef FD_BOARD_A105
         RestoreAndroid, PowerReboot,
 #endif
@@ -232,6 +232,7 @@ public:
         BuiltIn,
         WhatsNew,
         MinorUpdates,
+        Wb,
         Count
     };
     enum class Pivot : uint8_t { Output, Effects, Library, Display, Screens, Power, Connect, System, Count };

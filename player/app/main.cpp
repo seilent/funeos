@@ -6588,6 +6588,18 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 key(at + 500, Ev::KnobCw);
             at += 1000;
             key(at, pick ? Ev::KnobSelect : Ev::KnobDouble);
+        } else if (how == "wb") {
+            Prefs pr = shot_prefs.get();
+            pr.wb = std::clamp(num(3, 0), 0, kWbSteps);
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+            if (f.size() > 4 && f[4] == "row") {
+                acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::Wb, t); }});
+                at += 600;
+            } else {
+                open(at, K::Wb);
+                at += 1300;
+            }
         } else if (how == "led") {
             int row = std::clamp(num(3, 0), 0, kLedSlots);
             open(at, K::Led);
@@ -12989,10 +13001,15 @@ int main(int argc, char** argv)
     gpu_floor.open(board::kGpuFloorNode, board::kGpuFloorHz, board::kGpuFloorRestHz);
 #endif
     Gamma panel_gamma;
+    auto wb_gains = [](int step) {
+        int g = 1000 - (1000 - kWbFloor) * std::clamp(step, 0, kWbSteps) / kWbSteps;
+        return PanelGains{g, g, 1000};
+    };
 #ifdef FD_ALSA
     panel_gamma.open(board::kPanelGamma, dirs.run + "/funeos.gamma");
 #endif
     panel_gamma.dev(dev_dir + "/panelgain");
+    panel_gamma.user(wb_gains(prefs.get().wb));
     UiSched rt;
     bool radios_up = false, restore_up = false;
 #ifdef FD_ALSA
@@ -13078,6 +13095,7 @@ int main(int argc, char** argv)
         in.set_power_immediate(!app.screen_on());
         in.set_power_short(app.lyrics_key());
         in.set_power_wake(!app.prefs().power_menu);
+        panel_gamma.user(wb_gains(app.prefs().wb));
         in.set_swap(app.prefs().swap_keys);
         in.set_fourth(app.prefs().fourth_key == FourthKey::Previous);
         in.set_touch_quiet(app.password_up());

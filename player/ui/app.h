@@ -83,7 +83,7 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin, AlbumCol, Apps, Led, Web, Books };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin, AlbumCol, Apps, Led, Web, Books, Wb };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard, Adjust };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
 
@@ -2245,6 +2245,13 @@ private:
     Rect update_rescan(Canvas& c, int64_t now);
     bool rescan_due(int64_t now, bool pan = true) const { return band_due(rescan_band_, now, -1, rescan_step(), pan); }
     void rescan_event(const Event& e, int64_t now);
+    void open_wb(int64_t now);
+    Rect wb_band();
+    bool draw_wb_band(Canvas& c, Rect band);
+    void render_wb(Canvas& c);
+    Rect update_wb(Canvas& c);
+    void wb_event(const Event& e, int64_t now);
+    void wb_set(int step, int64_t now);
     void card_run_tick();
     bool run_waits() const { return sys_ && sys_->card_run(); }
     bool library_due(int64_t now) const;
@@ -5162,6 +5169,8 @@ private:
     fx rescan_x_ = 0, rescan_y_ = 0;
     BusyBand rescan_band_;
     Chrome rescan_chrome_;
+    bool wb_touch_ = false, wb_field_ = false, wb_dirty_ = false;
+    fx wb_x_ = 0, wb_y_ = 0;
 #ifdef FD_BOARD_A105
     std::function<bool()> restore_;
     std::function<std::string(BootTarget)> boot_target_;

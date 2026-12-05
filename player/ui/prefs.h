@@ -44,6 +44,9 @@ constexpr bool nav_button_listed(NavButton b) { return board::kBtCleared || b !=
 enum class OutputPriority : uint8_t { Newest, Headphones, Bluetooth };
 enum class Scrobble : uint8_t { Off, On };
 constexpr int kWidths[] = {100, 50, 75, 125, 150, 200};
+constexpr int kWbSteps = 10;
+constexpr int kWbFloor = 600;
+inline std::string wb_word(int step) { return step <= 0 ? "neutral" : std::to_string(step); }
 bool usb_debug_default();
 void set_usb_debug_marker(const std::string& path);
 bool settings_trusted(const std::string& dir);
@@ -56,6 +59,7 @@ struct Prefs {
     bool accent_off = kAccentOffDefault;
     Background background = board::kBackgroundRow ? Background::Black : Background::Gray;
     int brightness = (int)(tok::settings_brightnessDefault >> kFxBits);
+    int wb = 0;
     SaverMode saver_mode = SaverMode::On;
     int screen_off_s = (int)(tok::settings_screenOffDefault >> kFxBits);
     int idle_min = (int)(tok::settings_idleDefault >> kFxBits);
@@ -126,7 +130,7 @@ struct Prefs {
 
     bool operator==(const Prefs& o) const
     {
-        return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && accent_off == o.accent_off && background == o.background && brightness == o.brightness &&
+        return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && accent_off == o.accent_off && background == o.background && brightness == o.brightness && wb == o.wb &&
                saver_mode == o.saver_mode && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&
                lock_knob == o.lock_knob && power_menu == o.power_menu && off_keys == o.off_keys && hold == o.hold && swap_keys == o.swap_keys && fourth_key == o.fourth_key && boot_logo == o.boot_logo && remote == o.remote && artists == o.artists && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && screen_lock == o.screen_lock && saver_lyrics_scene == o.saver_lyrics_scene && saver_blur == o.saver_blur && quickplay == o.quickplay &&

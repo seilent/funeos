@@ -82,6 +82,34 @@ constexpr RowCase kRowCases[] = {{PageId::Artist, role::pivotActive.tcase, role:
                                  {PageId::Service, role::listPrimary.tcase, role::listPrimary.weight},
                                  {PageId::SvcLogin, role::listPrimary.tcase, role::listPrimary.weight}};
 
+constexpr fx dev_u(int tenths) { return (fx)((int64_t)tenths * kOne * 15 / 170); }
+constexpr fx kWbX0 = dev_u(93), kWbX1 = dev_u(2599);
+constexpr fx kWbLineW = dev_u(20);
+constexpr fx kWbDot = dev_u(166);
+constexpr double kWbFadeL[] = {9.3, 50.4, 1.65}, kWbFadeR[] = {259.9, 49.3, 1.62};
+
+int wb_alpha(fx x)
+{
+    double d = (double)x / kOne * 17 / 15;
+    double l = (d - kWbFadeL[0]) / kWbFadeL[1], r = (kWbFadeR[0] - d) / kWbFadeR[1];
+    if (l <= 0 || r <= 0)
+        return 0;
+    double al = l >= 1 ? 1.0 : 1 - std::pow(1 - l, kWbFadeL[2]);
+    double ar = r >= 1 ? 1.0 : 1 - std::pow(1 - r, kWbFadeR[2]);
+    return (int)std::lround(std::min(al, ar) * 256);
+}
+
+fx wb_x(int step)
+{
+    return tok::edge + (fx)((int64_t)(canvas_w() - 2 * tok::edge) * std::clamp(step, 0, kWbSteps) / kWbSteps);
+}
+
+int wb_step_at(fx x)
+{
+    int64_t span = canvas_w() - 2 * tok::edge, s = ((int64_t)(x - tok::edge) * kWbSteps * 2 + span) / (2 * span);
+    return (int)std::clamp<int64_t>(s, 0, kWbSteps);
+}
+
 bool one_folder(const std::vector<std::string>& rel, const std::vector<uint8_t>& ok, size_t from, size_t to)
 {
     if (from >= to || std::find(ok.begin() + (long)from, ok.begin() + (long)to, 0) != ok.begin() + (long)to)
@@ -7017,6 +7045,8 @@ const char* App::page_name() const
         return "apps";
     case PageId::Rescan:
         return "rescan";
+    case PageId::Wb:
+        return "wb";
     case PageId::Service:
         return "service";
     case PageId::SvcArtist:
@@ -7095,6 +7125,9 @@ void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_fo
         break;
     case PageId::Rescan:
         render_rescan(c, now, bare);
+        break;
+    case PageId::Wb:
+        render_wb(c);
         break;
     case PageId::Service:
         svc_page_.render(c, now, bare, hide_focus);
@@ -7175,6 +7208,8 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
         return apps_page_.update(c, now);
     case PageId::Rescan:
         return update_rescan(c, now);
+    case PageId::Wb:
+        return update_wb(c);
     case PageId::Service:
         svc_page_.step(now);
         return svc_page_.update(c, now);
@@ -7255,6 +7290,7 @@ const ThumbFade* App::page_fade(PageId id) const
         return &svc_login_.thumb_fade();
     case PageId::CompanionPair:
     case PageId::Rescan:
+    case PageId::Wb:
         return nullptr;
     }
     return nullptr;
@@ -7307,6 +7343,8 @@ bool App::page_animating(PageId id, int64_t now, bool pan) const
         return apps_page_.animating(now);
     case PageId::Rescan:
         return rescan_due(now, pan);
+    case PageId::Wb:
+        return wb_dirty_;
     case PageId::Service:
         return svc_page_.animating(now);
     case PageId::SvcArtist:
@@ -7366,6 +7404,8 @@ bool App::page_in_motion(PageId id, int64_t now) const
         return apps_page_.in_motion(now);
     case PageId::Rescan:
         return band_moving(rescan_band_, -1);
+    case PageId::Wb:
+        return false;
     case PageId::Service:
         return svc_page_.in_motion(now);
     case PageId::SvcArtist:
@@ -7429,6 +7469,8 @@ bool App::page_idle(PageId id, int64_t now) const
         return apps_page_.idle(now);
     case PageId::Rescan:
         return !rescan_touch_;
+    case PageId::Wb:
+        return !wb_touch_ && !wb_field_;
     case PageId::Service:
         return svc_page_.idle(now);
     case PageId::SvcArtist:
@@ -11116,7 +11158,8 @@ bool App::np_open_armed() const
 {
     bool home = phase_ == Phase::Home && !pan_moving_ && !pan_drag_ && !home_moving(now_);
     bool page = phase_ == Phase::Page && page_idle(top(), now_) && top() != PageId::Rescan &&
-                top() != PageId::CompanionPair && !(top() == PageId::Settings && settings_.editing()) &&
+                top() != PageId::CompanionPair && top() != PageId::Wb &&
+                !(top() == PageId::Settings && settings_.editing()) &&
                 !(top() == PageId::Eq && eq_.editing()) &&
                 !(top() == PageId::Bt && (bt_page_.bond_pending() || bt_page_.eq_pane().editing()));
     return (home || page) && np_target() && !in_stack(PageId::UsbDac) && !off_ && !po_ && over_ == Over::None &&
@@ -15813,6 +15856,9 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
     case SettingsPage::Act::Jack:
         pick_to(false, now);
         return;
+    case SettingsPage::Act::Wb:
+        open_wb(now);
+        return;
     }
 }
 
@@ -17211,6 +17257,111 @@ void App::rescan_event(const Event& e, int64_t now)
     }
 }
 
+void App::open_wb(int64_t now)
+{
+    if (phase_ != Phase::Page || over_ != Over::None)
+        return;
+    wb_touch_ = wb_field_ = false;
+    wb_dirty_ = true;
+    push_page(PageId::Wb, now);
+}
+
+Rect App::wb_band()
+{
+    TextStyle ts = role::dialogTitle.std_style();
+    int edge = px(tok::edge), title_h = fonts_.ascent(ts.px) + fonts_.descent(ts.px), bottom = px(surface_bottom());
+    return {0, bottom - edge - title_h - px(sz().settingsPitch) - edge, kPortraitW, bottom};
+}
+
+bool App::draw_wb_band(Canvas& c, Rect band)
+{
+    TextStyle ts = role::dialogTitle.std_style();
+    int edge = px(tok::edge), asc = fonts_.ascent(ts.px), title_h = asc + fonts_.descent(ts.px);
+    int a = alpha256(role::dialogTitle.alpha), base = band.y0 + edge + asc;
+    std::string v = wb_word(prefs().wb);
+    c.fill(band, tok::color_bgElevated);
+    TextStyle ms = ts;
+    ms.tcase = Case::Mixed;
+    bool ok = fonts_.draw(c, ms, "WB", to64(tok::edge), base, kWhite, a);
+    int vx = to64(canvas_w() - tok::edge) - fonts_.width64(ts, v.c_str());
+    ok = fonts_.draw(c, ts, v.c_str(), vx, base, kWhite, a) && ok;
+    int cy64 = (band.y0 + edge + title_h) * 64 + px(sz().settingsPitch) * 32;
+    int th = to64(kWbLineW);
+    for (int x = px(kWbX0); x < px(kWbX1); x++) {
+        int la = wb_alpha(fx_div(fx_int(x) + kHalf, ppu()));
+        c.fill_aa({x * 64, cy64 - th / 2, x * 64 + 64, cy64 + th / 2}, kWhite, la);
+    }
+    int d = (px(kWbDot) + 1) & ~1;
+    draw_centered(c, glyphs_.ring(d, d / 2), px(wb_x(prefs().wb)), cy64 >> 6, kWhite, 256);
+    return ok;
+}
+
+void App::render_wb(Canvas& c)
+{
+    Rect band = wb_band();
+    c.set_clip(kScreen);
+    c.fill({0, 0, kPortraitW, band.y0}, kWhite);
+    if (band.y1 < kPortraitH)
+        page_ground(c, {0, band.y1, kPortraitW, kPortraitH}, ui_scheme());
+    wb_dirty_ = !draw_wb_band(c, band);
+}
+
+Rect App::update_wb(Canvas& c)
+{
+    if (!wb_dirty_)
+        return {};
+    Rect band = wb_band(), keep = c.clip();
+    c.set_clip(band);
+    wb_dirty_ = !draw_wb_band(c, band);
+    c.set_clip(keep);
+    return band;
+}
+
+void App::wb_set(int step, int64_t now)
+{
+    step = std::clamp(step, 0, kWbSteps);
+    if (step == prefs().wb)
+        return;
+    Prefs p = prefs();
+    p.wb = step;
+    apply_prefs(p, now);
+    settings_.set_prefs(prefs(), now);
+    wb_dirty_ = true;
+}
+
+void App::wb_event(const Event& e, int64_t now)
+{
+    Rect band = wb_band();
+    int row = band.y1 - px(tok::edge) - px(sz().settingsPitch);
+    switch (e.kind) {
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+        wb_set(prefs().wb + (e.kind == Ev::KnobCw ? 1 : -1), now);
+        break;
+    case Ev::TouchDown:
+        wb_touch_ = px(e.y) >= row && px(e.y) < band.y1;
+        wb_field_ = px(e.y) < band.y0;
+        wb_x_ = e.x;
+        wb_y_ = e.y;
+        if (wb_touch_)
+            wb_set(wb_step_at(e.x), now);
+        break;
+    case Ev::TouchMove:
+        if (wb_touch_)
+            wb_set(wb_step_at(e.x), now);
+        if (wb_field_ && !touch_tap(wb_x_, wb_y_, e.x, e.y))
+            wb_field_ = false;
+        break;
+    case Ev::TouchUp:
+        wb_touch_ = false;
+        if (std::exchange(wb_field_, false) && touch_tap(wb_x_, wb_y_, e.x, e.y))
+            user_back(now);
+        break;
+    default:
+        break;
+    }
+}
+
 bool App::card_queue_ok() const
 {
     return player_ && player_->card_ready() && (!card_gen_ || lib_gen_ >= card_gen_()) &&
@@ -17978,6 +18129,7 @@ bool App::pressed_item() const
     case PageId::Np:
     case PageId::CompanionPair:
     case PageId::Rescan:
+    case PageId::Wb:
         return false;
     }
     return false;
@@ -18038,6 +18190,7 @@ void App::take_touch(bool np)
     stream_page_.cancel_touch();
     apps_page_.cancel_touch();
     rescan_touch_ = false;
+    wb_touch_ = wb_field_ = false;
     svc_page_.cancel_touch();
     svc_artist_.cancel_touch();
     svc_album_.cancel_touch();
@@ -22671,7 +22824,7 @@ void App::handle(Event e, int64_t now)
         if (over_ == Over::None && !storage_) {
             if (phase_ == Phase::Np)
                 np_back(now);
-            else if (phase_ == Phase::Page && top() == PageId::Queue)
+            else if (phase_ == Phase::Page && (top() == PageId::Queue || top() == PageId::Wb))
                 pop_page(now);
             else if (!dac)
                 open_now_playing(now);
@@ -22900,6 +23053,10 @@ void App::handle(Event e, int64_t now)
     }
     if (phase_ == Phase::Page && top() == PageId::Rescan) {
         rescan_event(e, now);
+        return;
+    }
+    if (phase_ == Phase::Page && top() == PageId::Wb) {
+        wb_event(e, now);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Service) {
@@ -27148,6 +27305,7 @@ bool App::back_box(fx x, fx y) const
     case PageId::UsbDac:
         return !exit_gated(PageId::UsbDac) && !(usb_dac_page_.pivot() == UsbDacPage::Eq && usb_dac_page_.eq_pane().editing());
     case PageId::Rescan:
+    case PageId::Wb:
         return false;
     default:
         return true;
@@ -42941,7 +43099,8 @@ bool App::swipe_ok()
 
 bool App::edge_ok()
 {
-    if (!gestures_on() || phase_ != Phase::Page || (top() == PageId::Settings && settings_.editing()))
+    if (!gestures_on() || phase_ != Phase::Page || (top() == PageId::Settings && settings_.editing()) ||
+        (top() == PageId::Wb && wb_touch_))
         return false;
     EqPane* q = eq_pane();
     return !q || !q->editing();

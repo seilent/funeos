@@ -374,6 +374,8 @@ std::string prefs_text(const Prefs& p)
     kv("accentOff", p.accent_off ? "on" : "off");
     kv("accentHue", std::to_string(p.accent_hue));
     kv("brightness", std::to_string(p.brightness));
+    if (*board::kPanelGamma)
+        kv("wb", std::to_string(p.wb));
     int saver_on = 0;
     for (int s : token_steps(tok::settings_saverSteps))
         if (s > 0 && saver_on == 0)
@@ -820,6 +822,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             has_hue = true;
         } else if (k == "brightness") {
             p.brightness = step_nearest(token_steps(tok::settings_brightnessSteps), n);
+        } else if (k == "wb") {
+            if (*board::kPanelGamma)
+                p.wb = std::clamp(n, 0, kWbSteps);
         } else if (k == "saverSeconds") {
             has_seconds = true;
             seconds_in = step_nearest(token_steps(tok::settings_saverSteps), n);

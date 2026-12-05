@@ -393,6 +393,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     pv = Pivot::Display;
     if (!host)
         row(Key::Brightness, "brightness", std::to_string(prefs_.brightness) + "%", false);
+    if (!host && *board::kPanelGamma)
+        row(Key::Wb, "wb", wb_word(prefs_.wb), false);
     if (!host && *board::kLed && info_.led)
         row(Key::Led, "led", led_word(prefs_.led), false);
     if (board::kBackgroundRow)
@@ -1871,6 +1873,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return Act::Wifi;
     if (r.key == Key::Led)
         return Act::Led;
+    if (r.key == Key::Wb)
+        return Act::Wb;
     if (r.key == Key::WebUi)
         return Act::WebUi;
     if (r.key == Key::Service) {

@@ -267,3 +267,9 @@ ui/app.cpp|c.fill(Rect{0, top, kPortraitW, kPortraitH}, tok::color_black);|1
 ui/app.cpp|l.v = mip_view(ovpage_.surface(), nullptr, kScreen, tok::key_layer);|1
 ui/app.cpp|f.reset(saver_.laid_ground() ? palette(dark_scheme()).bg : tok::color_black, black ? "saver-black" : "saver-np",|1
 ui/app.cpp|np_.render(c, now, false, false, q.ground ? palette(dark_scheme()).bg : tok::color_black, q);|1
+ui/app.cpp|c.fill(band, tok::color_bgElevated);|1
+ui/app.cpp|bool ok = fonts_.draw(c, ms, "WB", to64(tok::edge), base, kWhite, a);|1
+ui/app.cpp|ok = fonts_.draw(c, ts, v.c_str(), vx, base, kWhite, a) && ok;|1
+ui/app.cpp|c.fill_aa({x * 64, cy64 - th / 2, x * 64 + 64, cy64 + th / 2}, kWhite, la);|1
+ui/app.cpp|draw_centered(c, glyphs_.ring(d, d / 2), px(wb_x(prefs().wb)), cy64 >> 6, kWhite, 256);|1
+ui/app.cpp|c.fill({0, 0, kPortraitW, band.y0}, kWhite);|1

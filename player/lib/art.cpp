@@ -1041,25 +1041,41 @@ constexpr int accum_side(size_t bytes)
 }
 
 constexpr size_t kMvAdam7Room = 8 * (size_t)kArtMaxWidth + 51 * (size_t)kPortraitH + (256u << 10);
-constexpr int kMvAdam7 = std::min(kPortraitH, accum_side(kArtArena - kMvAdam7Room));
+constexpr int kMvAdam7 = std::min(board::kMvGroundMax, accum_side(kArtArena - kMvAdam7Room));
 
 struct MvSink {
     Image* img = nullptr;
     std::vector<uint32_t>* map = nullptr;
     std::vector<int> luma;
-    int vx = 0, vy = 0, vw = 1, vh = 1, rows = 0;
+    int side = 0, ask_vw = 0, ask_vh = 0, src_w = 0, src_h = 0, vx = 0, vy = 0, vw = 1, vh = 1, rows = 0;
     Arena* arena = nullptr;
     RowScale up;
     bool scaled = false;
     void (*poll)(void* ctx) = nullptr;
     void* ctx = nullptr;
 
+    static void source(void* p, int w, int h)
+    {
+        MvSink& s = *(MvSink*)p;
+        s.src_w = w;
+        s.src_h = h;
+    }
+
     static bool start(void* p, int w, int h)
     {
         MvSink& s = *(MvSink*)p;
+        Image& m = *s.img;
+        int g = std::clamp(w, std::min(kPortraitH, s.side), s.side);
+        m.w = m.h = g;
+        m.mem.resize((size_t)g * g);
+        s.luma.resize((size_t)g);
+        s.vw = std::clamp((int)((int64_t)s.ask_vw * g / s.side), 1, g);
+        s.vh = std::clamp((int)((int64_t)s.ask_vh * g / s.side), 1, g);
+        s.vx = (g - s.vw) / 2;
+        s.vy = (g - s.vh) / 2;
         s.rows = h;
-        s.scaled = w != s.img->w || h != s.img->h;
-        return !s.scaled || s.up.init(*s.arena, w, h, s.img->w, s.img->h, out, p);
+        s.scaled = w != g || h != g;
+        return !s.scaled || s.up.init(*s.arena, w, h, g, g, out, p);
     }
 
     static void out(void* p, int y, const JSAMPLE* rgb)
@@ -1186,6 +1202,8 @@ Try jpeg_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& 
     }
     int W, H;
     if (to) {
+        if (to->sink->source)
+            to->sink->source(to->sink->ctx, (int)c.image_width, (int)c.image_height);
         if (!sink_size((int)c.image_width, (int)c.image_height, *to, W, H)) {
             if (why)
                 *why = "picture too small";
@@ -1313,6 +1331,8 @@ Try png_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& s
         return fail(Try::NoArt, spng_strerror(r));
     int w = (int)ih.width, h = (int)ih.height, W, H;
     if (to) {
+        if (to->sink->source)
+            to->sink->source(to->sink->ctx, w, h);
         if (!sink_size(w, h, *to, W, H))
             return fail(Try::NoArt, "picture too small");
         if (ih.interlace_method && to->w != to->h) {
@@ -4837,6 +4857,7 @@ void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
     bool tried = false;
     MvLift lift{this, k, a.urgent, false};
     mv_lift(&lift);
+    MvSink sink;
     if (!cover_room("mv", a.id, a.need, &seen)) {
         d.room = true;
         d.why = "no memory room for the ground";
@@ -4844,18 +4865,12 @@ void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
         d.held = true;
     } else {
         auto img = std::make_shared<Image>();
-        img->w = a.w;
-        img->h = a.h;
-        img->mem.resize((size_t)a.w * a.h);
         std::vector<uint32_t> map((size_t)kMvGrid * kMvGrid);
-        MvSink sink;
         sink.img = img.get();
         sink.map = &map;
-        sink.luma.resize((size_t)a.w);
-        sink.vw = std::clamp(a.vw, 1, a.w);
-        sink.vh = std::clamp(a.vh, 1, a.h);
-        sink.vx = (a.w - sink.vw) / 2;
-        sink.vy = (a.h - sink.vh) / 2;
+        sink.side = a.w;
+        sink.ask_vw = a.vw;
+        sink.ask_vh = a.vh;
         sink.arena = &arena_;
         sink.poll = mv_lift;
         sink.ctx = &lift;
@@ -4880,8 +4895,8 @@ void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
             std::string why;
             mv_lift(&lift);
             int64_t p0 = t0 ? mono_ns() : 0;
-            d.status = decode_rows(fd, s.off, len, s.kind, a.w, a.h, arena_, PixSink{MvSink::put, &sink, MvSink::start},
-                                   &decode_stop_[k], &why, kMvAdam7);
+            PixSink to{MvSink::put, &sink, MvSink::start, MvSink::source};
+            d.status = decode_rows(fd, s.off, len, s.kind, a.w, a.h, arena_, to, &decode_stop_[k], &why, kMvAdam7);
             ::close(fd);
             d.arena_peak = std::max(d.arena_peak, arena_.peak());
             arena_.reset();
@@ -4905,17 +4920,18 @@ void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
         art_nice(10);
     d.none = !d.ok && !d.held && !tried && d.why.empty();
     if (t0 && d.ok)
-        log_info("funeos: mv ground %016llx %dx%d built in %.1f ms\n", (unsigned long long)a.id, a.w, a.h,
+        log_info("funeos: mv ground %016llx %dx%d built in %.1f ms\n", (unsigned long long)a.id, d.img->w, d.img->h,
                  ms(mono_ns() - t0));
     if (t0) {
         task(1);
         room(2);
         log_info("funeos: mv ground %016llx %dx%d phases wait %.1f decode %.1f total %.1f ms ok %d nice %ld %ld utime "
                  "%lld %lld stime %lld %lld swapfree %ld %ld %ld memavail %ld %ld %ld kB arena peak %zu kB need %ld "
-                 "avail %ld kB\n",
+                 "avail %ld kB source %dx%d ground %d\n",
                  (unsigned long long)a.id, a.w, a.h, a.at ? ms(t0 - a.at) : -1.0, dec, ms(mono_ns() - t0), (int)d.ok,
                  nice[0], nice[1], cpu[0][0], cpu[1][0], cpu[0][1], cpu[1][1], mem[0][0], mem[1][0], mem[2][0],
-                 mem[0][1], mem[1][1], mem[2][1], d.arena_peak >> 10, a.need, seen);
+                 mem[0][1], mem[1][1], mem[2][1], d.arena_peak >> 10, a.need, seen, sink.src_w, sink.src_h,
+                 d.ok ? d.img->w : 0);
     }
 }
 

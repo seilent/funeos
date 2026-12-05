@@ -109,6 +109,7 @@ struct PixSink {
     void (*put)(void* ctx, int y, const unsigned char* rgb) = nullptr;
     void* ctx = nullptr;
     bool (*start)(void* ctx, int w, int h) = nullptr;
+    void (*source)(void* ctx, int w, int h) = nullptr;
 };
 
 ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& arena, Thumbs& out, std::string* why,

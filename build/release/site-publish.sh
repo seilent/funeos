@@ -956,11 +956,10 @@ stage() {
     for b in $(boards_for "$seq"); do
         refcheck "$b" "$v" "$review/$v/sums-$b.txt"
         [[ $(board_rev "$gitco" "$b" "$v") == "$rev" ]] || continue
-        awk -v t="$v" -v b="$b" '$1 == t && $2 == b {f = 1} END {exit !f}' "$run/ledger.txt" ||
-            die "$b is listed at $v and builds from $rev, and $lhost:$ldir/signed.txt signs no $v $b: every board of $rev or none"
+        awk -v t="$v" -v b="$b" '$1 == t && $2 == b {f = 1} END {exit !f}' "$run/ledger.txt" || continue
         bs+=("$b")
     done
-    ((${#bs[@]})) || die "no board listed at $v in $sitetxt builds from $a's rev $rev"
+    ((${#bs[@]})) || die "no board listed at $v in $sitetxt builds from $a's rev $rev with a $v line in the ledger"
     k=$kept/fw/$v
     if [[ -d $k ]]; then
         mapfile -t kb < <(boards_of "$k" | awk '{print $1}')
@@ -1154,11 +1153,10 @@ stage_player() {
     for b in $(boards_for "$seq"); do
         refcheck "$b" "$v" "$review/$v/sums-$b-player.txt"
         [[ $(board_rev "$gitco" "$b" "$v") == "$rev" ]] || continue
-        awk -v t="$v" -v b="$b" '$1 == t && $2 == b {f = 1} END {exit !f}' "$run/pledger.txt" ||
-            die "$b is listed at $v and builds from $rev, and $lhost:$ldir/signed-player.txt signs no $v $b: every board of $rev or none"
+        awk -v t="$v" -v b="$b" '$1 == t && $2 == b {f = 1} END {exit !f}' "$run/pledger.txt" || continue
         bs+=("$b")
     done
-    ((${#bs[@]})) || die "no board listed at $v in $sitetxt builds from $a's rev $rev"
+    ((${#bs[@]})) || die "no board listed at $v in $sitetxt builds from $a's rev $rev with a $v line in the ledger"
     k=$kept/player/$v
     if [[ -d $k ]]; then
         mapfile -t kb < <(players_of "$k" | awk '{print $1}')

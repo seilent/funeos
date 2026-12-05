@@ -1,8 +1,6 @@
 # funeOS
 
-Music player firmware for the TempoTec V1 and the HiBy R1. It replaces the stock player.
-
-It also builds for the Sony NW-A105. There is no released installer for it yet.
+Music player firmware for the TempoTec V1, the HiBy R1 and the Sony NW-A105. It replaces the stock player.
 
 ## Recovery
 
@@ -14,11 +12,14 @@ card, settings and factory reset, USB storage, a log copy, and firmware flashing
 
 It started on the AP80. Then I bought a TempoTec V1, which is simply the better device. AP80 work is halted. Other
 devices come once I have them.  
-Support for NW-A30 ~ 50, NW-A105, DX160 will be added.  
+Support for NW-A30 ~ 50 and DX160 will be added.  
 
 ## Install
 
 Firmware images are on [funeos.com](https://funeos.com).
+
+The NW-A105 installs from Windows with funeos-install.exe, on the same page. It fetches the image itself and walks
+through the A105's settings, a backup and the install.
 
 ## Audiobooks
 

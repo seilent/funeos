@@ -1016,8 +1016,8 @@ bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt
         sc.scrim_seen_ver = q.version;
         sc.scrim_seen_gen = l.gen;
     }
-    bool mine = sc.scrim_held == k, build = false;
-    for (int y = r.y0; y < r.y1 && !build; y++)
+    bool mine = sc.scrim_held == k, build = false, worth = n.a > 0 && n.a < 256;
+    for (int y = r.y0; worth && y < r.y1 && !build; y++)
         build = (!skip || !skip[y]) && (st[y] & kSeen) && !(mine && (st[y] & kBuilt));
     if (build && !mine) {
         stale(kBuilt, 0, t.s.h);
@@ -1034,7 +1034,7 @@ bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt
     }
     Surface cs = surface_of(static_cast<Pix*>(const_cast<void*>(store)), t.s.w, t.s.h);
     const FlatRows* fr = n.a < 256 ? flat_of(sc, l) : nullptr;
-    auto act = [&](int y) { return mine && (st[y] & kBuilt) ? 0 : (st[y] & kSeen) ? 1 : 2; };
+    auto act = [&](int y) { return mine && (st[y] & kBuilt) ? 0 : worth && (st[y] & kSeen) ? 1 : 2; };
     bool direct = false, built = false, copied = false;
     for (int y = r.y0; y < r.y1;) {
         if (skip && skip[y]) {

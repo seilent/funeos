@@ -77,7 +77,7 @@ helpers() {
         ht=$(mktemp -d "$a/work/out/.pl-helpers.XXXXXX")
         trap 'mountpoint -q "$ht/iso" && sudo -n umount "$ht/iso"; mountpoint -q "$ht/iso" || rm -rf "${ht:?}"' EXIT
         mkdir "$ht/iso"
-        sudo -n mount -o loop,ro "$pinf" "$ht/iso" || die "$pinf does not mount"
+        sudo -n mount -t iso9660 -o loop,ro,nodev,nosuid,noexec "$pinf" "$ht/iso" || die "$pinf does not mount"
         (cd "$a" && env -i "${cenv[@]}" FUNEOS_WORK="$a/work" FUNEOS_PLAYER_OUT="$hout" FUNEOS_VERSION="$pin" \
             FUNEOS_BUILD_UTC="$putc" SOURCE_DATE_EPOCH="$putc" bash -c 'set -euo pipefail
                 . "$0" imglist > /dev/null

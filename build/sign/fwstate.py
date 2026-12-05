@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 TAG = b"funeos-fw-v1"
 SVC_TAG = b"funeos-svc-v1"
@@ -624,6 +625,72 @@ def iso_id(a):
     fail(f"{a.image} has no funeos.id")
 
 
+def upt_id(a):
+    distinct(a.image, *([a.system] if a.system else []))
+    if not os.path.isdir(a.work):
+        fail(f"no dir {a.work}")
+    with open(a.image, "rb") as f:
+        h = f.read(4096)
+        total = os.fstat(f.fileno()).st_size
+        if len(h) != 4096 or h[:8] != b"FNA105U1" or struct.unpack_from("<II", h, 8) != (2, 5):
+            fail(f"{a.image} is no container v2 (FNA105U1, 5 entries)")
+        if struct.unpack_from("<I", h, 4092)[0] != zlib.crc32(h[:4092]):
+            fail(f"{a.image} header CRC differs")
+        ents = [struct.unpack_from("<16sQQ32s", h, 24 + 64 * i) for i in range(5)]
+        name, off, size, sha = ents[0]
+        if name.rstrip(b"\0") != b"system" or off != 4096 or not 0 < size <= total - off:
+            fail(f"{a.image} has no system entry 0")
+        end = 4096
+        for _, o, n, _ in sorted(ents, key=lambda e: e[1]):
+            if o < end or o + n > total:
+                fail(f"{a.image} has an entry outside the file or over another")
+            end = o + n
+        with tempfile.TemporaryDirectory(dir=a.work) as d:
+            img = a.system or os.path.join(d, "system.img")
+            hs, left = hashlib.sha256(), size
+            try:
+                fd = os.open(img, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+            except FileExistsError:
+                fail(f"{img} exists: read it, then remove it")
+            with os.fdopen(fd, "wb") as o:
+                while left:
+                    b = f.read(min(left, 1 << 20))
+                    if not b:
+                        break
+                    hs.update(b)
+                    o.write(b)
+                    left -= len(b)
+            if left or hs.digest() != sha:
+                os.unlink(img)
+                fail(f"{a.image}: the system entry is not its sha256")
+            r = os.path.join(d, "r")
+            keys = ("board", "version", "seq", "build")
+            try:
+                u = subprocess.run(["unsquashfs", "-q", "-d", r, img, *(f"etc/funeos/{k}" for k in keys)],
+                                   stdin=subprocess.DEVNULL, capture_output=True)
+            except OSError as e:
+                fail(f"unsquashfs does not run: {e.strerror}")
+            if u.returncode != 0:
+                fail(f"unsquashfs refuses the system.img of {a.image}: " + u.stderr.decode(errors="replace").strip())
+            for q in (r, os.path.join(r, "etc"), os.path.join(r, "etc", "funeos")):
+                if os.path.islink(q) or not os.path.isdir(q):
+                    fail(f"the system.img of {a.image} has no etc/funeos dir")
+            v = {}
+            for k in keys:
+                q = os.path.join(r, "etc", "funeos", k)
+                if not os.path.lexists(q):
+                    fail(f"the system.img of {a.image} has no etc/funeos/{k}")
+                ok = os.path.isfile(q) and not os.path.islink(q) and os.path.getsize(q) <= 64
+                t = read(q).rstrip(b"\n") if ok else b""
+                if not re.fullmatch(rb"[\x21-\x7e]+", t):
+                    fail(f"the system.img of {a.image} has an etc/funeos/{k} that is no file of one printable value")
+                v[k] = t.decode()
+    s = struct.unpack_from("<Q", h, 16)[0]
+    if v["seq"] != str(s):
+        fail(f"{a.image} head seq {s}, its etc/funeos/seq {v['seq']}")
+    print(f"board {v['board']}\nversion {v['version']}\nseq {v['seq']}\nbuild {v['build']}\nsystem {sha.hex()}")
+
+
 def raw(a):
     distinct(a.key, a.body, a.out)
     with open(a.body, "rb") as f:
@@ -1109,6 +1176,10 @@ def main():
     pv.add_argument("--out", required=True)
     i = sub.add_parser("id")
     i.add_argument("--image", required=True)
+    u = sub.add_parser("upt-id")
+    u.add_argument("--image", required=True)
+    u.add_argument("--work", required=True)
+    u.add_argument("--system")
     c = sub.add_parser("check")
     c.add_argument("--image", required=True)
     c.add_argument("--statement", required=True)
@@ -1143,6 +1214,8 @@ def main():
         same(a)
     elif a.cmd == "id":
         iso_id(a)
+    elif a.cmd == "upt-id":
+        upt_id(a)
     elif a.cmd == "check":
         check(a)
     elif a.cmd == "raw":

@@ -36,7 +36,6 @@
 #include "rowdesc.h"
 #include "size.h"
 #include "steps.h"
-#include "switchwords.h"
 
 namespace fd {
 
@@ -10596,8 +10595,6 @@ void App::dialog_accept(int64_t now)
 #ifdef FD_BOARD_A105
     } else if (item == "reboot" && dialog_ == DialogKind::Power) {
         open_reboot_sheet(now);
-    } else if (item == "boot android" && dialog_ == DialogKind::BootAndroid) {
-        boot_pick(BootTarget::Android, "boot android", now);
 #endif
     } else if (item == "discard") {
         kbd_.close();
@@ -13636,9 +13633,6 @@ bool App::lock_keeps() const
     case DialogKind::ImportSettings:
     case DialogKind::SvcKeys:
     case DialogKind::AppAsk:
-#ifdef FD_BOARD_A105
-    case DialogKind::BootAndroid:
-#endif
         return true;
     default:
         return false;
@@ -16047,7 +16041,7 @@ std::vector<App::RowItem> App::row_group()
     }
 #ifdef FD_BOARD_A105
     if (reboot_sheet_) {
-        for (const char* t : {"reboot", "android", "recovery", "fastboot"})
+        for (const char* t : {"reboot", "recovery", "fastboot"})
             out.push_back({SettingsPage::Key::None, EqField::Type, t, "", t, false, false});
         return out;
     }
@@ -16491,9 +16485,7 @@ void App::row_accept(int64_t now)
 #ifdef FD_BOARD_A105
     if (reboot_sheet_) {
         close_row_sheet(false, now);
-        if (it.title == "android")
-            reboot_ask_ = true;
-        else if (it.title == "recovery")
+        if (it.title == "recovery")
             boot_pick(BootTarget::Recovery, it.title, now);
         else if (it.title == "fastboot")
             boot_pick(BootTarget::Fastboot, it.title, now);
@@ -24765,12 +24757,6 @@ void App::tick_at(int64_t now)
         fw_ask(fw_pick_, fw_keep_, now);
     }
     pl_tick(now);
-#ifdef FD_BOARD_A105
-    if (reboot_ask_ && !off_ && !po_ && over_ == Over::None && page_settled()) {
-        reboot_ask_ = false;
-        open_dialog(DialogKind::BootAndroid, kSwitchAndroid, {"boot android", "cancel"}, 1, now);
-    }
-#endif
     if (!backup_ask_.empty() && !off_ && !po_ && over_ == Over::None && page_settled()) {
         backup_pick_ = std::move(backup_ask_);
         backup_ask_.clear();

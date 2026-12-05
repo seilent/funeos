@@ -176,7 +176,7 @@ void InstallRun::install_form()
         words.push_back(upd_card_word(c));
     page_.menu(io_.slot ? io_.slot() : "",
                {{"", "install funeos", A::Install, asks(), card_, words},
-                {"", "boot android", A::Android, {kSwitchAndroid}},
+                {"", "boot android", A::Android, {kSwitchAndroid}, {}, {}, {}, {}, kSwitchAndroidA105Body},
                 {"", "reboot to fastboot", A::Fastboot, {}},
                 {"", "power off", A::PowerOff, {}}},
                0);

@@ -24,7 +24,7 @@ const std::vector<RescueRow> kTable = {
     {"a105builtin", "built in player", kRescueA105, P::Top, S::Player, K::Boot, 0, P::None, nullptr, {}, 0,
      {"use the built in player?"}, A::BuiltIn, "the player update is removed", "use built in", "cancel"},
     {"bootandroid", "boot android", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0,
-     {kSwitchAndroid}, A::Android},
+     {kSwitchAndroid}, A::Android, kSwitchAndroidA105Body},
     {"fastboot", "reboot to fastboot", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0, {},
      A::Fastboot},
     {"a105off", "power off", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0, {}, A::PowerOff},

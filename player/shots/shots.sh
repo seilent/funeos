@@ -308,7 +308,7 @@ for e in {0..18}; do setup_list+=("setup:500:error:$e"); done
     recovery:500:install:card:3 recovery:500:install:card:4 recovery:500:install:card:5 recovery:500:installing
     recovery:500:install:failed recovery:500:install:lowbattery recovery:500:chargewait:unread
     recovery:500:failed recovery:500:crash recovery:500:slotreset vendorfail:500 nav:500:power nav:500:reboot
-    nav:500:bootandroid recovery:500:builtin recovery:500:builtinconfirm recovery:500:builtinwork
+    recovery:500:builtin recovery:500:builtinconfirm recovery:500:builtinwork
     recovery:500:builtindone recovery:500:builtinfail recovery:500:package)
 [[ $board == a105 ]] && for e in {4..17}; do shot_list+=("settings:500:updatefail:$e"); done
 

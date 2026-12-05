@@ -194,7 +194,7 @@ public:
     enum class MvKind : uint8_t { Vert, Lead, Big, Small };
     struct MvLine {
         int64_t ms = 0, show = 0, hold = 0, sung = 0, reveal = 0;
-        int main = -1, sub = -1, pair = -1, tall = 0, low = 0;
+        int main = -1, sub = -1, tr = -1, ruby = -1, pair = -1, tall = 0, low = 0;
         MvKind kind = MvKind::Small;
         bool chorus = false, entry = false, gap = false, blank = true, cut = false, half = false, shot = false;
         MvRole role = MvRole::Count;
@@ -265,6 +265,14 @@ public:
         bool to = false;
     };
     static MvPlan mv_plan(const Words& w, const std::vector<int32_t>& wide64, const MvLook& look);
+    struct MvText {
+        std::string_view text;
+        const LrcWord* words = nullptr;
+        size_t n = 0;
+    };
+    static MvText mv_text(const Words& w, int line);
+    static MvText mv_role_text(const Words& w, int role);
+    static MvText mv_sub(const Words& w, const MvLine& l);
     static void mv_group(const Words& w, MvPlan& p, int& extra);
     static bool mv_kana(const Words& w, const std::vector<MvLine>& lines);
     static void mv_runs(const Words& w, MvPlan& p);
@@ -298,7 +306,7 @@ public:
     static std::vector<uint32_t> mv_score(const std::vector<uint32_t>& map);
     static MvWalk mv_walk(const std::vector<uint32_t>& map);
     static std::vector<uint32_t> mv_view(const std::vector<uint32_t>& map, const MvPose& ps);
-    static void mv_stagger(const Words& w, const MvLine& l, const std::vector<uint32_t>& bytes, bool dense,
+    static void mv_stagger(const MvText& t, const MvLine& l, const std::vector<uint32_t>& bytes, bool dense,
                            std::vector<int64_t>& at, int64_t median = 0);
     void set_mv(bool on, bool known, int64_t now);
     void set_mv_style(MvStyle s) { mv_style_ = s; }

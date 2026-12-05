@@ -5494,7 +5494,7 @@ int Saver::mv_w() { return kPortraitH; }
 
 int Saver::mv_h() { return kPortraitH; }
 
-void Saver::mv_stagger(const Words& w, const MvLine& l, const std::vector<uint32_t>& bytes, bool dense,
+void Saver::mv_stagger(const MvText& t, const MvLine& l, const std::vector<uint32_t>& bytes, bool dense,
                        std::vector<int64_t>& at, int64_t median)
 {
     at.assign(bytes.size(), 0);
@@ -5505,26 +5505,22 @@ void Saver::mv_stagger(const Words& w, const MvLine& l, const std::vector<uint32
         order[k] = k;
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return bytes[a] < bytes[b]; });
     int64_t step = ms(l.kind == MvKind::Lead ? tok::motion_mvLeadType : tok::motion_mvStagger);
-    size_t w0 = 0, w1 = 0;
-    if (l.main >= 0 && (size_t)l.main + 1 < w.wat.size()) {
-        w0 = std::min<size_t>(w.wat[(size_t)l.main], w.words.size());
-        w1 = std::min<size_t>(w.wat[(size_t)l.main + 1], w.words.size());
-    }
-    if (w1 > w0) {
+    size_t n = t.n;
+    if (n > 0) {
         std::vector<size_t> of(order.size());
-        std::vector<int64_t> count(w1 - w0, 0), seen(w1 - w0, 0);
+        std::vector<int64_t> count(n, 0), seen(n, 0);
         for (size_t k : order) {
-            size_t c = w0;
-            while (c + 1 < w1 && w.words[c + 1].byte <= bytes[k])
+            size_t c = 0;
+            while (c + 1 < n && t.words[c + 1].byte <= bytes[k])
                 c++;
             of[k] = c;
-            count[c - w0]++;
+            count[c]++;
         }
         int64_t tail = l.gap ? l.sung : l.hold;
         for (size_t k : order) {
             size_t c = of[k];
-            int64_t span = std::max<int64_t>(0, (c + 1 < w1 ? w.words[c + 1].ms : tail) - w.words[c].ms);
-            at[k] = w.words[c].ms + seen[c - w0]++ * std::min(step, span / count[c - w0]);
+            int64_t span = std::max<int64_t>(0, (c + 1 < n ? t.words[c + 1].ms : tail) - t.words[c].ms);
+            at[k] = t.words[c].ms + seen[c]++ * std::min(step, span / count[c]);
         }
         return;
     }
@@ -5535,9 +5531,43 @@ void Saver::mv_stagger(const Words& w, const MvLine& l, const std::vector<uint32
         at[order[k]] = (int64_t)k * gap;
 }
 
+Saver::MvText Saver::mv_text(const Words& w, int line)
+{
+    MvText t;
+    if (line < 0)
+        return t;
+    t.text = w.line(line);
+    if ((size_t)line + 1 < w.wat.size()) {
+        size_t a = std::min<size_t>(w.wat[(size_t)line], w.words.size()),
+               b = std::min<size_t>(w.wat[(size_t)line + 1], w.words.size());
+        t.words = w.words.data() + a;
+        t.n = b > a ? b - a : 0;
+    }
+    return t;
+}
+
+Saver::MvText Saver::mv_role_text(const Words& w, int role)
+{
+    MvText t;
+    if (role < 0)
+        return t;
+    const Words::Role& r = w.roles[(size_t)role];
+    size_t a = std::min<size_t>(r.w0, w.rwords.size()), b = std::min<size_t>(r.w1, w.rwords.size());
+    t.text = w.role(role);
+    t.words = w.rwords.data() + a;
+    t.n = b > a ? b - a : 0;
+    return t;
+}
+
+Saver::MvText Saver::mv_sub(const Words& w, const MvLine& l)
+{
+    return l.tr >= 0 ? mv_role_text(w, l.tr) : mv_text(w, l.sub);
+}
+
 void Saver::mv_group(const Words& w, MvPlan& p, int& extra)
 {
     int n = w.lines();
+    bool roles = w.rat.size() == (size_t)n + 1;
     p.of.assign((size_t)n, -1);
     for (int i = 0; i < n;) {
         MvLine l;
@@ -5550,7 +5580,7 @@ void Saver::mv_group(const Words& w, MvPlan& p, int& extra)
                 continue;
             if (l.main < 0)
                 l.main = k;
-            else if (l.sub < 0)
+            else if (l.sub < 0 && !roles)
                 l.sub = k;
             else
                 extra++;
@@ -5558,6 +5588,17 @@ void Saver::mv_group(const Words& w, MvPlan& p, int& extra)
         l.blank = l.main < 0;
         if (l.blank)
             l.main = i;
+        if (!l.blank && roles) {
+            int tl = -1, ro = -1;
+            for (uint32_t r = w.rat[(size_t)l.main]; r < w.rat[(size_t)l.main + 1]; r++)
+                if (w.roles[r].kind == LrcRoleKind::Translation)
+                    tl = (int)r;
+                else if (w.roles[r].kind == LrcRoleKind::Translit)
+                    ro = (int)r;
+            bool timed = ro >= 0 && w.roles[(size_t)ro].w1 > w.roles[(size_t)ro].w0;
+            l.ruby = timed || tl >= 0 ? ro : -1;
+            l.tr = tl >= 0 ? tl : l.ruby < 0 ? ro : -1;
+        }
         for (int k = i; k < j; k++)
             p.of[(size_t)k] = (int)p.lines.size();
         p.lines.push_back(l);
@@ -5568,9 +5609,8 @@ void Saver::mv_group(const Words& w, MvPlan& p, int& extra)
 bool Saver::mv_kana(const Words& w, const std::vector<MvLine>& lines)
 {
     for (const MvLine& l : lines)
-        for (int k : {l.main, l.sub})
-            if (!l.blank && k >= 0 && kana(w.line(k)))
-                return true;
+        if (!l.blank && (kana(w.line(l.main)) || kana(mv_sub(w, l).text)))
+            return true;
     return false;
 }
 
@@ -5610,7 +5650,7 @@ Saver::MvPlan Saver::mv_plan(const Words& w, const std::vector<int32_t>& wide64,
     int extra = 0;
     mv_group(w, p, extra);
     if (extra)
-        log_info("funeos: mv: %d lines past a main and a sub line at one time are not shown\n", extra);
+        log_info("funeos: mv: %d extra lines at one time are not shown\n", extra);
     int64_t gap = mv_gap_ms(look);
     int m = (int)p.lines.size();
     p.twin.assign((size_t)m, -1);
@@ -5819,7 +5859,8 @@ Saver::MvPlan Saver::mv_plan(const Words& w, const std::vector<int32_t>& wide64,
         if (x.blank || y.blank || x.pair >= 0 || x.gap || y.entry || x.kind != y.kind ||
             (x.kind != MvKind::Vert && x.kind != MvKind::Lead) || until(i + 1) - x.ms > most)
             continue;
-        if (x.kind == MvKind::Vert && (x.sub >= 0 || y.sub >= 0 || glyphs(x.main) > cap || glyphs(y.main) > cap))
+        if (x.kind == MvKind::Vert && (!mv_sub(w, x).text.empty() || !mv_sub(w, y).text.empty() ||
+                                       glyphs(x.main) > cap || glyphs(y.main) > cap))
             continue;
         x.pair = i + 1;
         y.pair = i;
@@ -5890,7 +5931,7 @@ Saver::MvPlan Saver::mv_plan(const Words& w, const std::vector<int32_t>& wide64,
             if (!blank_cp(utf8_next(c, e)))
                 bytes.push_back(b);
         }
-        mv_stagger(w, l, bytes, p.dense, at, p.median);
+        mv_stagger(mv_text(w, l.main), l, bytes, p.dense, at, p.median);
         const MvLayout& ly = mv_layout(look, l.layout);
         l.reveal = (at.empty() ? 0 : *std::max_element(at.begin(), at.end())) +
                    ms(l.kind == MvKind::Small && !ly.offset_em && !ly.fade && !ly.n_keys ? ly.in_ms : ly.move_ms);
@@ -7810,7 +7851,7 @@ int Saver::mv_tall(const MvLine& l, const Words& w, int32_t wide64, int shaped, 
     bool big = l.kind == MvKind::Big;
     size_t nbig = 0, cols = 0;
     std::vector<fx> sizes = mv_sizes(true, nbig, cols);
-    int sub = l.sub >= 0 ? sub_pitch : 0, room = span - sub,
+    int sub = mv_sub(w, l).text.empty() ? 0 : sub_pitch, room = span - sub,
         band = fx_round(fx_mul(tok::mvBigBand, fx_int(kPortraitH))) - sub, lyric = text_px(tok::mvLyric);
     auto lay = [&](int wide, int& rows) {
         int tall = 0;
@@ -7863,7 +7904,8 @@ bool Saver::mv_lay(MvSlot& s, int phrase, size_t from, int64_t lag)
         t.track64 = fx_round(fx_mul(lay->pitch ? lay->pitch - kOne : tok::mvVertTrack, fx_int(t.px * 64)));
         return t;
     };
-    std::string_view main = w.line(l.main), sub = l.sub >= 0 ? w.line(l.sub) : std::string_view();
+    MvText subt = mv_sub(w, l);
+    std::string_view main = w.line(l.main), sub = subt.text;
     bool latin = true;
     for (const char *c = main.data(), *e = c + main.size(); c < e && latin;)
         latin = !cjk_cp(utf8_next(c, e));
@@ -8284,8 +8326,8 @@ bool Saver::mv_lay(MvSlot& s, int phrase, size_t from, int64_t lag)
                         c.ok = ov.fits && !ov.cols.empty();
                         if (c.ok)
                             box(ov, 0, 0, c.a0, c.a1, c.ol);
-                        if (c.ok && o.sub >= 0 && c.a0 < c.a1) {
-                            VerticalLine ou = fonts_.vertical(turn(ss), w.line(o.sub), span * 64, sp * 64);
+                        if (std::string_view os = mv_sub(w, o).text; c.ok && !os.empty() && c.a0 < c.a1) {
+                            VerticalLine ou = fonts_.vertical(turn(ss), os, span * 64, sp * 64);
                             box(ou, c.a0 - ((ou.width64 + 63) / 64) - (pitch - st.px), 0, c.a0, c.a1, c.ol);
                         }
                         if (c.ok && o.pair > (int)k) {
@@ -8488,11 +8530,10 @@ bool Saver::mv_lay(MvSlot& s, int phrase, size_t from, int64_t lag)
         else
             bytes[g[k].sub].push_back(g[k].byte);
     std::vector<int64_t> at[2];
-    MvLine ml = l, sl = l;
+    MvLine ml = l;
     ml.kind = kind;
-    sl.main = l.sub;
-    mv_stagger(w, ml, bytes[0], mv_plan_->dense, at[0], mv_plan_->median);
-    mv_stagger(w, sl, bytes[1], mv_plan_->dense, at[1], mv_plan_->median);
+    mv_stagger(mv_text(w, l.main), ml, bytes[0], mv_plan_->dense, at[0], mv_plan_->median);
+    mv_stagger(subt, l, bytes[1], mv_plan_->dense, at[1], mv_plan_->median);
     std::vector<int64_t> starts;
     size_t k[2] = {0, 0};
     if (look.engine) {

@@ -10745,6 +10745,15 @@ std::shared_ptr<const Saver::MvPages> Saver::mv_pages(const std::shared_ptr<cons
             int64_t first = INT64_MAX;
             for (size_t q = x0; r.from < pos && !was && q < set->recs.size(); q++)
                 first = std::min(first, mv_page_at(k, g, set->recs[q].row, lead_of(g, set->recs[q]), r.fixed));
+            if (!was && g.late_ms > 0 && x + 1 == on.size() && r.from < pos && first < pos - r.show &&
+                r.to - pos < g.late_ms) {
+                r.to = std::min(r.to + lead, b);
+                r.off = std::max(r.show, r.to - (g.out == MvPass::Cut && !g.slide ? 0 : g.out_ms));
+                for (size_t q = x0; q < set->recs.size(); q++) {
+                    set->recs[q].to = r.to;
+                    set->recs[q].off = r.off;
+                }
+            }
             if (was) {
                 for (size_t q = x0; q < set->recs.size(); q++) {
                     MvPageRec& w = set->recs[q];

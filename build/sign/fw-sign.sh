@@ -78,12 +78,12 @@ publish() {
     if ((kf_trailer)); then
         mkdir -p "$a/$kf_dir" "$b/$kf_dir"
         cp "$held/$name" "$held/$name.sig" "$held/$name.sha256" "$b/$kf_dir/"
-        mv "$held/$name" "$held/$name.sig" "$held/$name.sha256" "$a/$kf_dir/"
+        cp "$held/$name" "$held/$name.sig" "$held/$name.sha256" "$a/$kf_dir/"
         rm -rf "${held:?}"
         echo "fw-sign: $a/$kf_dir/$name $a/$kf_dir/$name.sig"
     else
         cp "$held/$name.sig" "$b/$kf_dir/$name.sig"
-        mv "$held/$name.sig" "$a/$kf_dir/$name.sig"
+        cp "$held/$name.sig" "$a/$kf_dir/$name.sig"
         rm -rf "${held:?}"
         echo "fw-sign: $a/$kf_dir/$name.sig"
     fi

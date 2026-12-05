@@ -218,7 +218,7 @@ publish() {
     cp "$held/notes.txt" "$review/$tag/notes.txt"
     tee "$review/$tag/sums-$board-player.txt" < "$held/sums"
     cp "$held/$pname" "$held/$pname.sig" "$held/$pname.sha256" "$b/work/out/release/"
-    mv "$held/$pname" "$held/$pname.sig" "$held/$pname.sha256" "$a/work/out/release/"
+    cp "$held/$pname" "$held/$pname.sig" "$held/$pname.sha256" "$a/work/out/release/"
     rm -rf "${held:?}"
     echo "pl-sign: $a/work/out/release/$pname $a/work/out/release/$pname.sig"
 }

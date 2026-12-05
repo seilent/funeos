@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 export LC_ALL=C
+unset FUNEOS_PLAYER_OUT
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 here=$repo/build/release
@@ -961,10 +962,9 @@ stage() {
             names=$(board_names) || die "no board names in $a/player/board/boards.txt"
             grep -qxF "$b" <<< "$names" || continue
             board_facts "$b" || die "board $b is not in $a/player/board/boards.txt"
-            bf=$(FUNEOS_PLAYER_OUT= board_factspath)
+            bf=$(board_factspath)
             [[ -f $bf ]] || continue
-            name=$(FUNEOS_PLAYER_OUT= "$a/build/lib/trait.sh" "$b" kUpdateFile) &&
-                kind=$(FUNEOS_PLAYER_OUT= "$a/build/lib/trait.sh" "$b" kUpdateKind) ||
+            name=$("$a/build/lib/trait.sh" "$b" kUpdateFile) && kind=$("$a/build/lib/trait.sh" "$b" kUpdateKind) ||
                 die "$b has $bf with no kUpdateFile or kUpdateKind"
             [[ -n $name ]] || continue
             kind_form "$kind"

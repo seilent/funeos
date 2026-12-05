@@ -170,6 +170,9 @@ private:
     int64_t te_sync_l_ = -1;
     int64_t te_sample_at_ = -1;
     int64_t spin_at_ = -1;
+    int acq_polls_ = 0;
+    int64_t acq_first_ = 0;
+    int64_t acq_gap_ = 0;
     int64_t frame_at_ = -1;
     int64_t work_[8] = {};
     int work_n_ = 0;

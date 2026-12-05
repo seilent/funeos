@@ -325,17 +325,26 @@ void RotPresenter::pan()
     if (te_sync_l_ >= 0 && te_l_ >= 0 && due(te_pan_) > te_sync_l_ + te_t_ + kTeEdge)
         pf_.late = true;
     te_sync_l_ = -1;
-    if (te_l_ >= 0 || acquire())
+    if (te_l_ >= 0)
+        return;
+    static int lines = 0;
+    bool line = !te_logged_ && lines < kLineCap;
+    prof::Use u0;
+    if (line)
+        u0 = prof::use_now();
+    if (acquire())
         return;
     pf_.missed = true;
     int64_t now = clock_now();
-    static int lines = 0;
-    if (!te_logged_ && lines < kLineCap) {
+    if (line) {
+        prof::Use u1 = prof::use_now();
         fprintf(stderr,
                 "funeos: present: no transfer end %lld ms after the pan, te period %lld us, last sample %lld ms ago, "
-                "pans %u\n",
+                "pans %u, first poll %lld us after the pan, polls %d, longest poll gap %lld us, nivcsw %ld\n",
                 (long long)((now - te_pan_) / 1000000), (long long)(te_t_ / 1000),
-                te_sample_at_ < 0 ? -1LL : (long long)((now - te_sample_at_) / 1000000), pans_);
+                te_sample_at_ < 0 ? -1LL : (long long)((now - te_sample_at_) / 1000000), pans_,
+                (long long)(acq_first_ / 1000), acq_polls_, (long long)(acq_gap_ / 1000),
+                u0.ok && u1.ok ? u1.nivcsw - u0.nivcsw : -1L);
         if (++lines == kLineCap)
             fprintf(stderr, "funeos: present: no transfer end lines stop at %d, the pace stats keep counting\n",
                     kLineCap);
@@ -500,8 +509,15 @@ bool RotPresenter::acquire()
     pf_.unlocked = true;
     int64_t bound = te_pan_ + 2 * te_t_ + kTeDMax + kTeEdge;
     int64_t idle = -1;
+    acq_polls_ = 0;
+    acq_first_ = 0;
+    acq_gap_ = 0;
     for (;;) {
         int64_t s = spin();
+        if (acq_polls_++ == 0)
+            acq_first_ = spin_at_ - te_pan_;
+        if (idle >= 0)
+            acq_gap_ = std::max(acq_gap_, spin_at_ - idle);
         if (s >= kSampleNs && idle >= 0 && te_sync_l_ < idle + kTeDMin - kTeEdge) {
             pf_.dropped++;
             te_l_ = -1;

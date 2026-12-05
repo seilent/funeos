@@ -1,9 +1,10 @@
 . "$repo/build/sign/signhost.sh"
+. "$repo/build/sign/kinds.sh"
 scratch=$(realpath -m "$repo/bench/out")
 gitdir=${FUNEOS_SIGN_GIT:-$repo}
 first=${FUNEOS_SIGN_FIRST:-}
 rot=${FUNEOS_SIGN_ROTATION:-}
-firstsig=0 have= new= now=
+firstsig=0 have= new= now= board=
 inscratch() {
     local p
     p=$(realpath -m "$1")
@@ -60,10 +61,17 @@ mirrors() {
     [[ $a != "$b" ]] || die "the two mirrors are one dir"
     for m in "$a" "$b"; do
         [[ $(field "$m" version) == "$tag" ]] || die "$m was not built from git archive $tag (.funeos-release)"
+        [[ -z $(field "$m" board) || $(field "$m" board) == "${board:-}" ]] ||
+            die "$m was built for board $(field "$m" board) (.funeos-release), this signing is for ${board:-no board}"
+        [[ -z $(field "$m" board) ]] ||
+            git -C "$gitdir" rev-parse -q --verify "refs/board/$board/$tag^{commit}" > /dev/null ||
+            die "fetch refs/board/$board/$tag into $gitdir"
     done
     [[ $(field "$a" rev) =~ ^[0-9a-f]{40}$ && $(field "$a" rev) == "$(field "$b" rev)" ]] || die "the mirrors hold other revs"
-    tagrev=$(git -C "$gitdir" rev-parse --verify -q "$tag^{commit}") || die "no tag $tag in $gitdir (FUNEOS_SIGN_GIT)"
-    [[ $(field "$a" rev) == "$tagrev" ]] || die "the mirrors hold rev $(field "$a" rev), the tag $tag is $tagrev"
+    tagrev=$(board_rev "$gitdir" "${board:-}" "$tag") ||
+        die "no refs/board/${board:-<board>}/$tag and no tag $tag in $gitdir (FUNEOS_SIGN_GIT)"
+    [[ $(field "$a" rev) == "$tagrev" ]] ||
+        die "the mirrors hold rev $(field "$a" rev), ${board:+refs/board/$board/$tag or }the tag $tag is $tagrev"
 }
 pubs() {
     [[ -d $1/build/sign/$2 ]] || return 0

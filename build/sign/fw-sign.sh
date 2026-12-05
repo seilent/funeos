@@ -24,6 +24,7 @@ board_facts "$board" 2> /dev/null && "$repo/build/lib/facts.sh" "$board" >&2 &&
     name=$("$repo/build/lib/trait.sh" "$board" kUpdateFile) && [[ -n $name ]] &&
     kind=$("$repo/build/lib/trait.sh" "$board" kUpdateKind) ||
     die "board $board, want a board of player/board/boards.txt with an update file"
+kind_form "$kind"
 seq=$("$repo/build/sign/fwseq.sh" "$tag")
 [[ $seq != 0 ]] || die "$tag gives no seq"
 mirrors
@@ -33,7 +34,7 @@ sa=$(sha256sum < "$img" | cut -c1-64)
 sb=$(sha256sum < "$b/work/out/$name" | cut -c1-64)
 [[ $sa == "$sb" ]] || die "the mirrors' images differ: $sa and $sb"
 st=("$repo/build/sign/fwstate.py")
-if [[ $kind == V1Ota ]]; then
+if ((kf_id)); then
     id=$(python3 "${st[@]}" id --image "$img") || die "no funeos.id in $img"
     idf() { awk -v k="$1" '$1 == k {print $2}' <<< "$id"; }
     [[ $(idf board) == "$board" && $(idf version) == "$tag" && $(idf seq) == "$seq" ]] ||
@@ -50,7 +51,7 @@ held=$a/work/out/.fw-sign-held/$tag-$board
 sign() { python3 "${st[@]}" sign --key "$key" --board "$board" --version "$tag" --seq "$seq" --image "$1" --out "$2"; }
 sha() { sha256sum < "$1" | cut -c1-64; }
 sums() {
-    if [[ $kind == V1Ota ]]; then
+    if ((kf_trailer)); then
         printf '%s  %s\n%s  %s.sig\niso %s\nkey %s\nrev %s\nseq %s\n' "$(sha "$1/$name")" "$name" "$(sha "$1/$name.sig")" \
             "$name" "$sa" "$kid" "$(field "$a" rev)" "$seq"
     else
@@ -59,7 +60,7 @@ sums() {
     fi
 }
 checks() {
-    if [[ $kind != V1Ota ]]; then
+    if ((!kf_trailer)); then
         "$fwsig" "$img" "$1/$name.sig" "$seq" || die "$fwsig refuses the statement over $img"
         return 0
     fi
@@ -74,17 +75,17 @@ checks() {
 publish() {
     mkdir -p "$review/$tag"
     tee "$review/$tag/sums-$board.txt" < "$held/sums"
-    if [[ $kind == V1Ota ]]; then
-        mkdir -p "$a/work/out/release" "$b/work/out/release"
-        cp "$held/$name" "$held/$name.sig" "$held/$name.sha256" "$b/work/out/release/"
-        mv "$held/$name" "$held/$name.sig" "$held/$name.sha256" "$a/work/out/release/"
+    if ((kf_trailer)); then
+        mkdir -p "$a/$kf_dir" "$b/$kf_dir"
+        cp "$held/$name" "$held/$name.sig" "$held/$name.sha256" "$b/$kf_dir/"
+        mv "$held/$name" "$held/$name.sig" "$held/$name.sha256" "$a/$kf_dir/"
         rm -rf "${held:?}"
-        echo "fw-sign: $a/work/out/release/$name $a/work/out/release/$name.sig"
+        echo "fw-sign: $a/$kf_dir/$name $a/$kf_dir/$name.sig"
     else
-        cp "$held/$name.sig" "$b/work/out/$name.sig"
-        mv "$held/$name.sig" "$img.sig"
+        cp "$held/$name.sig" "$b/$kf_dir/$name.sig"
+        mv "$held/$name.sig" "$a/$kf_dir/$name.sig"
         rm -rf "${held:?}"
-        echo "fw-sign: $img.sig"
+        echo "fw-sign: $a/$kf_dir/$name.sig"
     fi
 }
 ledger_open "6 8"
@@ -94,8 +95,8 @@ if [[ -f $ledger ]]; then
     line=$(awk -v t="$tag" -v b="$board" '$1 == t && $2 == b' "$ledger" | tail -n 1)
     if [[ -n $line && -z $resign ]]; then
         [[ -f $held/$name.sig && -f $held/sums && $(sha "$held/$name.sig") == "$(awk '{print $5}' <<< "$line")" &&
-            ($kind != V1Ota || ($(awk '{print NF}' <<< "$line") == 8 && -f $held/$name &&
-                $(sha "$held/$name") == "$(awk '{print $7}' <<< "$line")")) ]] ||
+            $(awk '{print NF}' <<< "$line") == "$kf_fields" &&
+            ($kf_trailer == 0 || (-f $held/$name && $(sha "$held/$name") == "$(awk '{print $7}' <<< "$line")")) ]] ||
             die "$tag is already signed for $board in $ledger"
         checks "$held"
         cmp -s "$held/sums" <(sums "$held") || die "the held $held/sums is not the record of $held/$name.sig"
@@ -121,18 +122,27 @@ if [[ -f $ledger ]]; then
     ledger_newest 4 6
 fi
 pl=${ledger%/*}/signed-player.txt
+hp=${host#*:}/signed-player.txt
+psum=$(backup_host "if [ -e '$hp' ]; then sha256sum < '$hp'; else echo none; fi" < /dev/null) &&
+    [[ $psum == none || $psum =~ ^[0-9a-f]{64}[[:space:]]+-$ ]] ||
+    die "the backup host copy $host/signed-player.txt could not be read"
 if [[ -f $pl ]]; then
+    [[ $psum != none ]] || die "$pl has no backup host copy $host/signed-player.txt: push it there, then sign again"
+    [[ ${psum:0:64} == "$(sha "$pl")" ]] || die "$pl is not its backup host copy $host/signed-player.txt;" \
+        "compare them and copy the one that holds every signing over the other"
     ! awk -v t="$tag" '$1 == t {f = 1} END {exit !f}' "$pl" || die "$pl names $tag: it is a player package tag"
     pseq=$(awk -v b="$board" '$2 == b {s = $3} END {print s}' "$pl")
     [[ -z $pseq || $pseq =~ ^(0|[1-9][0-9]{0,9})$ ]] || die "bad $board line in $pl"
     [[ -z $pseq ]] || ((seq > pseq)) || die "seq $seq is not above the last signed $board player seq $pseq"
 fi
+[[ -f $pl || $psum == none ]] ||
+    die "no $pl, the backup host holds a copy $host/signed-player.txt: restore it, check its sha256, then sign again"
 [[ -z $resign || -f $ledger ]] || die "FUNEOS_SIGN_RESIGN is set and there is no $ledger"
 [[ ! -e $held ]] || die "$held is left from a signing of $tag $board that $ledger does not hold; read it, then remove it"
 mkdir -p "${held%/*}"
 w=$(mktemp -d "$a/work/out/.fw-sign.XXXXXX")
 trap 'rm -rf "${w:?}"' EXIT
-if [[ $kind == V1Ota ]]; then
+if ((kf_trailer)); then
     sign "$img" "$w/$name.s1"
     "$fwsig" "$img" "$w/$name.s1" "$seq" || die "$fwsig refuses S1 over $img"
     python3 "${st[@]}" embed --image "$img" --statement "$w/$name.s1" --out "$w/$name"

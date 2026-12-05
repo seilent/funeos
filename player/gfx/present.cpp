@@ -621,11 +621,15 @@ bool RotPresenter::burst(Rect m)
                 l = te_sync_l_;
             te_pan_ = -1;
         }
-        stamp[nb++] = clock_now();
+        if (sampled)
+            b1 = m.y1;
+        int64_t t = clock_now();
+        for (int e = b0; e < b1; e = std::min(b1, (e / kTeBand + 1) * kTeBand))
+            stamp[nb++] = t;
         Rect r{m.x0, b0, m.x1, b1};
         copy_rows(r);
         wrote(b0, b1, r);
-        spent += clock_now() - stamp[nb - 1];
+        spent += clock_now() - t;
         b0 = b1;
     }
     int64_t px = (int64_t)(m.y1 - m.y0) * (m.x1 - m.x0);

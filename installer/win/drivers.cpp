@@ -247,7 +247,12 @@ std::string scratch(std::string& why)
     SECURITY_ATTRIBUTES sa = {sizeof sa, sd, FALSE};
     std::string dir;
     for (int i = 0; i < 4 && dir.empty(); i++) {
-        std::string d = path_join(path_join(narrow(w), "Temp"), "funeos-drivers-" + random_hex(8));
+        std::string name = random_hex(8);
+        if (name.empty()) {
+            why = "no random name (RtlGenRandom failed)";
+            break;
+        }
+        std::string d = path_join(path_join(narrow(w), "Temp"), "funeos-drivers-" + name);
         if (CreateDirectoryW(wpath(d).c_str(), &sa)) {
             dir = d;
             continue;
@@ -482,7 +487,13 @@ bool drivers_elevate(void* owner, const DriverDev& dev, bool here, std::string& 
         why = kDriverFailed;
         return false;
     }
-    std::string pipe = "\\\\.\\pipe\\funeos-drivers-" + random_hex(8);
+    std::string name = random_hex(8);
+    if (name.empty()) {
+        log += "pipe: no random name (RtlGenRandom failed)\n";
+        why = kDriverFailed;
+        return false;
+    }
+    std::string pipe = "\\\\.\\pipe\\funeos-drivers-" + name;
     PSECURITY_DESCRIPTOR sd = nullptr;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;GA;;;BA)",
                                                               SDDL_REVISION_1, &sd, nullptr)) {
@@ -564,7 +575,7 @@ bool drivers_elevate(void* owner, const DriverDev& dev, bool here, std::string& 
         log += "pipe: no report from the driver run\n";
     if (!ended) {
         log += "drivers: no exit in " + std::to_string(kDriverWaitMs / 60000) + " minutes\n";
-        why = kDriverFailed;
+        why = kDriverStillRuns;
         if (again)
             *again = false;
         return false;

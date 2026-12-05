@@ -11,6 +11,9 @@ constexpr const char* kDriverGuid = "{99976949-2152-4273-AEE4-9B6B29ACF769}";
 constexpr const char* kDriversFlag = "--drivers";
 constexpr const char* kDriverDecline = "Installing the driver needs an administrator's password.";
 constexpr const char* kDriverFailed = "Windows did not install the driver.";
+constexpr const char* kDriverStillRuns =
+    "The driver install has not ended after 10 minutes and may still be finishing. Wait a few minutes, then connect "
+    "the player again.";
 constexpr const char* kDriverRuns = "Installing the driver.";
 constexpr const char* kDriverCliLoader =
     "Windows needs a driver for the player's loader mode connection. Type yes below, then select Yes in the Windows "

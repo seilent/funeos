@@ -260,7 +260,7 @@ enum class LayerBlock : uint8_t {
 inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},  {32, 32},  {64, 16},
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
                                                             {80, 16},  {96, 16},  {112, 16}, {298, 15},
-                                                            {313, 32}};
+                                                            {313, 34}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 

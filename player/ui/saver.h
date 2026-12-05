@@ -187,8 +187,9 @@ public:
                               kMvRule = kMvGrain + 1, kMvShot = kMvRule + 1, kMvLine = kMvShot + 1,
                               kMvSlots = kMvSlotMax, kMvBlur = kMvLine + kMvSlots, kMvMask = kMvBlur + 2,
                               kMvWord = kMvMask + 1, kMvGrey = kMvWord + 1, kMvPage = kMvGrey + 1,
-                              kMvPages = kMvPageMax, kMvSpot = kMvPage + kMvPages, kMvEnd = 345;
-    static_assert(kMvSpot < kMvEnd, "the mv layer ids end at 344");
+                              kMvPages = kMvPageMax, kMvSpot = kMvPage + kMvPages, kMvGreyBlur = kMvSpot + 1,
+                              kMvEnd = 347;
+    static_assert(kMvGreyBlur + 1 < kMvEnd, "the mv layer ids end at 346");
     static constexpr int kMvLevels = (tok::mvBlurLevels >> kFxBits) > 2 ? tok::mvBlurLevels >> kFxBits : 2;
     static constexpr double kMvArcSag = 0.0635, kMvRuby = 0.23, kMvRubyAxis = 0.63;
     enum class MvKind : uint8_t { Vert, Lead, Big, Small };
@@ -979,7 +980,7 @@ private:
         uint32_t gen = 0;
         int w = 0, h = 0, stride = 0, r[2] = {}, gw = 0, gh = 0;
         bool mono = false, levels = false;
-        std::vector<Pix> lv[2], grey;
+        std::vector<Pix> lv[2], grey, glv[2];
         std::atomic<bool> done{false}, stop{false};
     };
     std::shared_ptr<MvBlur> mv_blur_;

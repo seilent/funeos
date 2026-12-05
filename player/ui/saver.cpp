@@ -5274,8 +5274,10 @@ void Saver::mem_regions(std::vector<MemRegion>& out) const
     if (mv_g_)
         mem_region(out, "saver.mv", mv_g_->mem);
     if (mv_blur_ && mv_blur_->done.load(std::memory_order_acquire)) {
-        for (const std::vector<Pix>& v : mv_blur_->lv)
-            mem_region(out, "saver.mvblur", v);
+        for (int lv = 0; lv < 2; lv++) {
+            mem_region(out, "saver.mvblur", mv_blur_->lv[lv]);
+            mem_region(out, "saver.mvblur", mv_blur_->glv[lv]);
+        }
         mem_region(out, "saver.mvgrey", mv_blur_->grey);
     }
     if (mv_sprites_ && mv_sprites_->done.load(std::memory_order_acquire)) {
@@ -7325,6 +7327,12 @@ void Saver::mv_blur_build(MvBlur& j)
         j.lv[lv].resize((size_t)w * h);
         for (size_t i = 0; i < j.lv[lv].size(); i++)
             j.lv[lv][i] = LiveF::pack((uint32_t)o[0][i] << 16 | (uint32_t)o[1][i] << 8 | o[2][i]);
+        if (j.mono)
+            j.glv[lv].resize((size_t)w * h);
+        for (size_t i = 0; i < j.glv[lv].size(); i++) {
+            uint32_t l = ((uint32_t)o[0][i] * 2 + (uint32_t)o[1][i] * 5 + o[2][i]) >> 3;
+            j.glv[lv][i] = LiveF::pack(l << 16 | l << 8 | l);
+        }
     }
     j.stride = w;
     j.w = w;
@@ -7503,7 +7511,7 @@ long Saver::mv_style_kb(int w, int h, MvStyle s) const
     long q = (long)((mv_w() + 1) / 2) * ((mv_h() + 1) / 2),
          b = k.blur_levels ? k.blur_levels * q * (long)sizeof(Pix) + 6 * q : 0;
     if (mv_mono(k))
-        b += (long)w * h * (long)sizeof(Pix);
+        b += (long)w * h * (long)sizeof(Pix) + k.blur_levels * q * (long)sizeof(Pix);
     MvSprites j;
     mv_sprite_cells(k, j);
     b += 2L * j.w * j.h + 2L * j.sw * j.sw;
@@ -7610,7 +7618,9 @@ size_t Saver::mv_bytes() const
 {
     size_t n = (mv_g_ ? mv_g_->mem.size() * sizeof(Pix) : 0) + mv_text_bytes();
     if (mv_blur_ && mv_blur_->done.load(std::memory_order_acquire))
-        n += (mv_blur_->lv[0].capacity() + mv_blur_->lv[1].capacity() + mv_blur_->grey.capacity()) * sizeof(Pix);
+        n += (mv_blur_->lv[0].capacity() + mv_blur_->lv[1].capacity() + mv_blur_->grey.capacity() +
+              mv_blur_->glv[0].capacity() + mv_blur_->glv[1].capacity()) *
+             sizeof(Pix);
     if (mv_sprites_ && mv_sprites_->done.load(std::memory_order_acquire))
         n += mv_sprites_->cov.capacity() + mv_sprites_->runs.bytes() + mv_sprites_->spot.capacity() +
              mv_sprites_->spot_runs.bytes();
@@ -11821,9 +11831,9 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
         r.gen = j->gen;
         return true;
     }
-    if (id == kMvBlur || id == kMvBlur + 1) {
+    if (id == kMvBlur || id == kMvBlur + 1 || id == kMvGreyBlur || id == kMvGreyBlur + 1) {
         const MvBlur* j = mv_blur_ && mv_blur_->done.load(std::memory_order_acquire) ? mv_blur_.get() : nullptr;
-        const std::vector<Pix>* v = j ? &j->lv[id - kMvBlur] : nullptr;
+        const std::vector<Pix>* v = !j ? nullptr : id >= kMvGreyBlur ? &j->glv[id - kMvGreyBlur] : &j->lv[id - kMvBlur];
         if (!v || v->empty() || v->size() != (size_t)j->w * j->h)
             return false;
         r.s = Surface{const_cast<Pix*>(v->data()), j->stride, j->w, j->h};
@@ -13549,7 +13559,8 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
         o->area = false;
     }
     int mono = 0;
-    for (uint16_t m = 0; base < 0 && pp && bl && !bl->grey.empty() && m < pp->look->n_events; m++)
+    bool greys = bl && !bl->glv[1].empty();
+    for (uint16_t m = 0; (base < 0 || greys) && pp && bl && !bl->grey.empty() && m < pp->look->n_events; m++)
         for (uint32_t x = pp->live_at(m, pos);
              pp->look->events[m].kind == MvEvKind::Mono && x < pp->cue_at(m + 1) && pp->cues[pp->ev_cue[x]].from <= pos;
              x++) {
@@ -13562,7 +13573,29 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
             mono = std::max(mono, edge < fade ? (int)(ma * edge / fade) : ma);
         }
     auto grey = [&](const Xform& xf, const MvPose& p) { return bl->gw == mv_g_->w ? xf : mv_frame(p, &f, bl->gw); };
-    if (mono >= 256 && mix < 0 && o->a >= 256) {
+    auto grey_blur = [&](Op* v, int lv) {
+        if (!greys || mono <= 0)
+            return;
+        if (mono >= 256) {
+            v->layer = (uint16_t)(kMvGreyBlur + lv);
+            return;
+        }
+        if (op >= end)
+            return;
+        if (Op* g = f.add(OpKind::Quad, op++)) {
+            g->layer = (uint16_t)(kMvGreyBlur + lv);
+            g->src = v->src;
+            g->xf = v->xf;
+            g->rgb = v->rgb;
+            g->a = mono * v->a >> 8;
+            g->sample = Sample::Linear;
+            g->gain = v->gain;
+            g->lift = v->lift;
+        }
+    };
+    if (base >= 0) {
+        grey_blur(o, base);
+    } else if (mono >= 256 && mix < 0 && o->a >= 256) {
         o->layer = kMvGrey;
         o->src = {0, 0, bl->gw, bl->gh};
         o->xf = grey(o->xf, ps);
@@ -13606,6 +13639,7 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
                 v->sample = Sample::Linear;
                 v->gain = e.gain;
                 v->lift = e.lift;
+                grey_blur(v, lv);
             }
         }
     if (fold >= 0 && fa < 256 && b <= 0 && mix < 0 && mono <= 0 && o->a >= 256 && o->layer == kMvGround) {
@@ -14028,7 +14062,8 @@ void Saver::mv_lift_ops(Frame& f, int n, int w, int grey) const
     for (int i = 0; i < n && i < f.n; i++) {
         Op& o = f.ops[i];
         if (o.kind == OpKind::Quad && (o.layer == kMvGround || o.layer == kMvShot || o.layer == kMvBlur ||
-                                       o.layer == kMvBlur + 1 || o.layer == kMvGrey)) {
+                                       o.layer == kMvBlur + 1 || o.layer == kMvGrey || o.layer == kMvGreyBlur ||
+                                       o.layer == kMvGreyBlur + 1)) {
             o.post_a = w;
             o.post_v = grey;
         }

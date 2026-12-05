@@ -240,6 +240,21 @@ if [[ -f $ledger ]]; then
     fi
     ledger_newest 4 6
 fi
+if [[ $tag =~ ^((v[0-9]+\.[0-9]+)\.([0-9]+))\.[0-9]+$ ]]; then
+    hb=${BASH_REMATCH[1]} hl=${BASH_REMATCH[2]} hz=${BASH_REMATCH[3]} lp=
+    [[ ! -f $ledger ]] || lp=$(awk -v b="$board" '$2 == b {t = $1} END {print t}' "$ledger")
+    lb=$lp
+    [[ ! $lp =~ ^(v[0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$ ]] || lb=${BASH_REMATCH[1]}
+    if ((hz > 0)); then
+        [[ $lb == "$hb" ]] ||
+            die "$tag is a hotfix of $hb, and the last $board package of $ledger is ${lp:-none}, not $hb or a hotfix of it"
+    else
+        [[ $lp != "$hl".* || $lb == "$hb" ]] ||
+            die "$tag is a hotfix of the image $hb, and $ledger holds the $board player update $lp of its line"
+        [[ $pin == "$hb" || $pin == "$hb".* ]] ||
+            die "$tag is a hotfix of the image $hb, and its pin $pin is neither $hb nor a hotfix of it"
+    fi
+fi
 [[ -z $resign || -f $ledger ]] || die "FUNEOS_SIGN_RESIGN is set and there is no $ledger"
 [[ ! -e $held ]] || die "$held is left from a signing of $tag $board that $ledger does not hold; read it, then remove it"
 mkdir -p "${held%/*}"

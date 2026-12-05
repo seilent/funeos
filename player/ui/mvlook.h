@@ -305,8 +305,9 @@ constexpr bool mv_valid(const MvLook& k)
                 (w.field == MvField::Count && (!k.layouts[w.layout].count || w.label || w.joiner)) ||
                 k.layouts[w.layout].box.kind == MvBoxKind::Hair)
                 return false;
+            int t = k.layouts[w.layout].turn;
             for (uint8_t j = 0; j < g.n_keys; j++)
-                if (!angle(k.layouts[w.layout].turn + g.keys[j].turn))
+                if (!angle(t + g.keys[j].turn) || ((t == 90 || t == -90) && !angle(90 + g.keys[j].turn)))
                     return false;
         }
     }

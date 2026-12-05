@@ -10169,10 +10169,28 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
         TextStyle st, lst;
         const MvTitleRow* row = nullptr;
         int lw = 0, nw = 0;
-        bool stack = false;
+        bool stack = false, upright = false;
+        VerticalLine column;
     };
     std::vector<Laid> laid;
     const MvLayout* lay = nullptr;
+    auto column = [&](const TextStyle& vs, const std::string& t, int high) {
+        VerticalLine v = fonts_.vertical(vs, t, 0, vs.px * 64);
+        if (v.height64 <= (int64_t)high * 64)
+            return v;
+        std::vector<uint32_t> at;
+        for (const char *p = t.data(), *e = p + t.size(); p < e;) {
+            uint32_t b = (uint32_t)(p - t.data()), c = utf8_next(p, e);
+            if (b > 0 && !blank_cp(c) && !mark_cp(c))
+                at.push_back(b);
+        }
+        auto dots = [&](uint32_t b) {
+            return fonts_.vertical(vs, std::string(stripped(std::string_view(t).substr(0, b))) + "…", 0, vs.px * 64);
+        };
+        auto in = std::partition_point(at.begin(), at.end(),
+                                       [&](uint32_t b) { return dots(b).height64 <= (int64_t)high * 64; });
+        return dots(in == at.begin() ? 0 : *(in - 1));
+    };
     for (uint8_t i = 0; i < n; i++) {
         const MvTitleRow& r = rows[i];
         const MvLayout& ly = mv_layout(look, r.layout);
@@ -10213,7 +10231,11 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
                   : ly.box.kind == MvBoxKind::Hair ? std::max(1, hair)
                                                    : kPortraitH - 2 * m,
             room = ly.wrap ? std::min(far, fx_round(fx_mul(ly.wrap, fx_int(text_px(ly.size))))) : far;
-        if (span(gap) > room && l.st.px > lo) {
+        bool cjk = false;
+        for (const char *p = text.data(), *e = p + text.size(); p < e && !cjk && (ly.turn == 90 || ly.turn == -90);)
+            cjk = cjk_cp(utf8_next(p, e));
+        l.upright = cjk && !l.lw;
+        if (!l.upright && span(gap) > room && l.st.px > lo) {
             int was = l.st.px;
             l.st.px = std::max(lo, (int)((int64_t)l.st.px * room / std::max(1, span(gap))));
             l.lst.px = ll ? std::max(1, (int)((int64_t)l.lst.px * l.st.px / was)) : l.st.px;
@@ -10222,6 +10244,12 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
         gap = l.lw && !stack ? fx_round(fx_mul(r.gap, fx_int(l.st.px))) : 0;
         int cut = stack ? 0 : l.lw + gap;
         lay = lay ? lay : &ly;
+        if (l.upright) {
+            l.column = column(l.st, text, room);
+            l.nw = (l.column.width64 + 63) >> 6;
+            laid.push_back(std::move(l));
+            continue;
+        }
         if (span(gap) > room && !text.empty() && ly.lines > 1 && r.field != MvField::Label) {
             std::vector<MvRow> wr;
             mv_rows(l.st, text, std::max(1, room - cut), wr, true, false, {}, from);
@@ -10280,7 +10308,29 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
             return align == kMvRight ? col - w : align == kMvMid ? (col - w) / 2 : 0;
         };
         int col = lw ? lw + gap : 0, nx = col + place(l.row->name_align, l.nw, nw);
-        for (int k = 0; k < 3; k++) {
+        for (size_t k = 0; l.upright && k < l.column.g.size(); k++) {
+            const VerticalLine::G& q = l.column.g[k];
+            if (q.box.empty())
+                continue;
+            int dy = base - fonts_.ascent(l.st.px);
+            MvGlyph g;
+            g.face = q.face;
+            g.angle = (int16_t)q.angle;
+            g.gid = q.gid;
+            g.byte = q.byte;
+            g.px = l.st.px;
+            g.ox = nx + ((q.x64 + 32) >> 6);
+            g.oy = dy + ((q.y64 + 32) >> 6);
+            g.box = {q.box.x0 + nx, q.box.y0 + dy, q.box.x1 + nx, q.box.y1 + dy};
+            g.run = (int)(2 * r) + 1;
+            g.along = g.ox;
+            g.step = (int16_t)k;
+            g.steps = (int16_t)l.column.g.size();
+            s.g.push_back(g);
+        }
+        if (l.upright)
+            base += (int)((l.column.height64 + 63) >> 6) - fonts_.ascent(l.st.px) - fonts_.descent(l.st.px);
+        for (int k = 0; k < 3 && !l.upright; k++) {
             const GlyphRun& run = k == 2 ? l.tail : k ? l.name : l.label;
             int x0 = k == 2  ? nx + (int)((l.name.width64 + 63) >> 6)
                      : k     ? nx
@@ -10360,7 +10410,7 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
     for (size_t r0 = 0, r1 = 1; r0 < laid.size(); r0 = r1++) {
         while (r1 < laid.size() && laid[r1].row == laid[r0].row)
             r1++;
-        spin(r0, r1, mv_layout(look, laid[r0].row->layout).turn);
+        spin(r0, r1, laid[r0].upright ? 0 : mv_layout(look, laid[r0].row->layout).turn);
     }
     spin(0, laid.size(), s.turn);
     if (s.cursor >= 0) {

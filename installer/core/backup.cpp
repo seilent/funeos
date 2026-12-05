@@ -352,7 +352,7 @@ InternalResult backup_internal(BackupIo& io, const std::vector<DeviceFile>& file
                 r.why = io.adb.error();
                 return r;
             }
-            r.unverified.push_back((ok ? "size changed: " : "not readable: ") + f.path);
+            r.unverified.push_back("not copied: " + f.path);
             continue;
         }
         if (!rename_file(full + ".part", full)) {
@@ -387,9 +387,9 @@ InternalResult backup_internal(BackupIo& io, const std::vector<DeviceFile>& file
             continue;
         auto u = unit.find(f.path);
         if (u == unit.end())
-            r.unverified.push_back("no md5 on the player: " + f.path);
+            r.unverified.push_back("copied, not checked: " + f.path);
         else if (u->second != d->second[0])
-            r.unverified.push_back("md5 differs: " + f.path);
+            r.unverified.push_back("copied, does not match the player: " + f.path);
         manifest += tab_join(d->second) + "\n";
         uint64_t n = 0;
         fb_number(d->second[1], n);

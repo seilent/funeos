@@ -68,6 +68,7 @@ extern const char* const kCharging;
 extern const char* const kSettingUp;
 extern const char* const kHandOff;
 extern const char* const kHandOffReinstall;
+extern const char* const kStateHanded;
 
 extern const char* const kStopOutsideUpdate;
 extern const char* const kStopNotSupported;
@@ -82,6 +83,7 @@ extern const char* const kStopStockPartsAgain;
 extern const char* const kStopCrashNet;
 extern const char* const kStopUpdateFirst;
 extern const char* const kOneCopyReplaced;
+extern const char* const kEraseAsk;
 extern const char* const kNoLockedRestore;
 extern const char* const kStopRelockPart;
 extern const char* const kUncheckedCopy;

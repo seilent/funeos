@@ -24,16 +24,24 @@
 #ifndef PSH_AEROWIZARD
 #define PSH_AEROWIZARD 0x00004000
 #endif
+#ifndef PW_RENDERFULLCONTENT
+#define PW_RENDERFULLCONTENT 0x00000002
+#endif
 
 namespace fd::inst {
 
 namespace {
 
-constexpr UINT kEventMsg = WM_APP + 1, kApplyMsg = WM_APP + 2;
+constexpr UINT kEventMsg = WM_APP + 1, kApplyMsg = WM_APP + 2, kShotMs = 1500;
+constexpr UINT_PTR kShotTimer = 1;
 constexpr int kPages = (int)Page::Count;
 constexpr int kRelated = 4, kUnrelated = 7;
 const wchar_t* const kCaption = L"funeOS installer";
 const char* const kIntro = "Installs funeOS on a Sony NW-A105, or puts Android back on it.";
+const char* const kRerun = "select Retry";
+const char* const kStartOver = "select Cancel, then Retry";
+const char* const kOtherFolder = "select Cancel, then Use another backup folder, then Retry";
+const char* const kShotFolder = "C:\\Users\\username\\funeOS backup\\0123456789abcdef";
 const char* const kStopsAfter = "Stops after this step.";
 const char* const kNoWorker = "The installer could not start.";
 const char* const kDriverWait = "Waiting for the driver install to end.";
@@ -72,6 +80,8 @@ struct App {
     PageState state[kPages];
     Page shown = Page::Welcome, target = Page::Welcome;
     std::vector<Page> trail;
+    Page shot = Page::Count;
+    int shot_rc = 0;
     bool back = false, waiting = false, answer = false, driver_busy = false, quit = false, show_load = false;
     std::string mode = "install", folder, stop_state;
     HANDLE worker = nullptr, driver = nullptr, answered = nullptr, report_ev = nullptr;
@@ -173,11 +183,15 @@ public:
         return g->cancel != 0;
     }
 
-    std::string rerun(bool) override { return "select Retry"; }
+    std::string rerun(bool) override { return kRerun; }
 
     std::string retry(bool) override { return "Select Retry to try again."; }
 
     std::string restore_android() override { return "Restore Android on the Restore page"; }
+
+    std::string start_over(bool) override { return kStartOver; }
+
+    std::string other_folder() override { return kOtherFolder; }
 
     void driver(const UsbDevice& d) override
     {
@@ -499,6 +513,8 @@ void buttons(Page p)
         f = PSWIZB_BACK | PSWIZB_NEXT;
     else
         f = (g->target != p ? PSWIZB_NEXT : 0) | (back_to(p) != Page::Count ? PSWIZB_BACK : 0);
+    if (p == Page::Erase && !g->waiting)
+        f = 0;
     PropSheet_SetWizButtons(g->sheet, f);
 }
 
@@ -648,20 +664,24 @@ void handle(const Event& e)
         apply(e.page);
         navigate(e.page);
         break;
-    case Ev::Ask:
+    case Ev::Ask: {
         g->waiting = true;
         if (g->cancel) {
             answer(false);
             break;
         }
+        std::string text = e.text;
+        if (*ask_words(e.ask))
+            text += std::string(" ") + ask_words(e.ask);
         if (!ask_on_page(e.ask)) {
-            answer(MessageBoxW(g->sheet, wide(e.text).c_str(), kCaption, MB_OKCANCEL | MB_ICONWARNING) == IDOK);
+            answer(MessageBoxW(g->sheet, wide(text).c_str(), kCaption, MB_OKCANCEL | MB_ICONWARNING) == IDOK);
             break;
         }
-        st(e.page).text = e.text;
+        st(e.page).text = text;
         apply(e.page);
         navigate(e.page);
         break;
+    }
     case Ev::Choose: {
         g->waiting = true;
         if (g->cancel) {
@@ -732,8 +752,55 @@ void handle(const Event& e)
     }
 }
 
+void shoot()
+{
+    RECT r = {};
+    GetWindowRect(g->sheet, &r);
+    int w = r.right - r.left, h = r.bottom - r.top;
+    BITMAPINFOHEADER bi = {};
+    bi.biSize = sizeof bi;
+    bi.biWidth = w;
+    bi.biHeight = h;
+    bi.biPlanes = 1;
+    bi.biBitCount = 24;
+    bi.biCompression = BI_RGB;
+    size_t stride = ((size_t)w * 3 + 3) & ~(size_t)3, size = stride * (size_t)h;
+    bi.biSizeImage = (DWORD)size;
+    HDC screen = GetDC(nullptr);
+    HDC mem = CreateCompatibleDC(screen);
+    void* bits = nullptr;
+    HBITMAP b = w > 0 && h > 0 ? CreateDIBSection(screen, (BITMAPINFO*)&bi, DIB_RGB_COLORS, &bits, nullptr, 0)
+                               : nullptr;
+    HGDIOBJ old = b ? SelectObject(mem, b) : nullptr;
+    bool ok = b && PrintWindow(g->sheet, mem, PW_RENDERFULLCONTENT);
+    GdiFlush();
+    if (ok) {
+        BITMAPFILEHEADER fh = {};
+        fh.bfType = 0x4d42;
+        fh.bfOffBits = sizeof fh + sizeof bi;
+        fh.bfSize = (DWORD)(fh.bfOffBits + size);
+        std::string file((const char*)&fh, sizeof fh);
+        file.append((const char*)&bi, sizeof bi);
+        file.append((const char*)bits, size);
+        ok = write_file(g->args.shot, file);
+    }
+    if (old)
+        SelectObject(mem, old);
+    if (b)
+        DeleteObject(b);
+    DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+    g->shot_rc = ok ? 0 : 1;
+    PropSheet_PressButton(g->sheet, PSBTN_CANCEL);
+}
+
 LRESULT CALLBACK sink_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
+    if (m == WM_TIMER && w == kShotTimer) {
+        KillTimer(h, kShotTimer);
+        shoot();
+        return 0;
+    }
     if (m != kEventMsg)
         return DefWindowProcW(h, m, w, l);
     std::unique_ptr<Event> e((Event*)l);
@@ -759,7 +826,7 @@ Page next_from(HWND h, Page p)
     case Page::Choices:
         read_choices(h);
         answer(true);
-        return Page::Files;
+        return g->choice.internal && g->choice.parts != PartSet::None ? Page::Files : Page::Count;
     case Page::Erase:
         answer(true);
         return Page::Unlock;
@@ -841,6 +908,8 @@ bool notify(HWND h, Page p, UINT code, LRESULT& r)
             fill_choices(h);
         apply(p);
         buttons(p);
+        if (p == g->shot)
+            SetTimer(g->sink, kShotTimer, kShotMs, nullptr);
         r = 0;
         return true;
     case PSN_WIZNEXT: {
@@ -926,6 +995,42 @@ INT_PTR CALLBACK page_proc(HWND h, UINT m, WPARAM w, LPARAM l)
     return TRUE;
 }
 
+bool shot_state(const std::string& name)
+{
+    std::string hand = fill(kHandOff, {"run the installer again"});
+    std::string folder = std::string(kFolderLine) + kShotFolder, handed = std::string(kStateHanded) + "\n" + folder;
+    struct Shot {
+        const char* name;
+        Page page;
+        Gate gate;
+        std::string text, status;
+    } shots[] = {
+        {"welcome", Page::Welcome, Gate::None, "", ""},
+        {"prepare", Page::Prepare, Gate::Prepare, gate_text(Gate::Prepare), ""},
+        {"allow", Page::Prepare, Gate::Allow, gate_text(Gate::Allow, {"1F:2E:3D"}), ""},
+        {"android-setup", Page::Prepare, Gate::AndroidSetup, gate_text(Gate::AndroidSetup), ""},
+        {"checks", Page::Checks, Gate::Space, gate_text(Gate::Space, {"6.0", kShotFolder, "2.1", kOtherFolder}), ""},
+        {"choices", Page::Choices, Gate::None, model_note("icx1293_001") + "\n" + kOneCopyReplaced, ""},
+        {"erase", Page::Erase, Gate::None, fill(kEraseAsk, {"The unlock"}) + " " + ask_words(Ask::Erase), ""},
+        {"handoff", Page::Handoff, Gate::None, hand, handed},
+        {"handoff-reinstall", Page::Handoff, Gate::None, hand + " " + kHandOffReinstall, handed},
+        {"stop", Page::Stop, Gate::None, fill(kStopUpdateFirst, {"4.06.00"}) + " Then " + kRerun + ".",
+         "Nothing on the player was changed."},
+    };
+    for (const Shot& s : shots) {
+        if (name != s.name)
+            continue;
+        g->shot = g->target = s.page;
+        g->waiting = true;
+        st(s.page).text = s.text;
+        st(s.page).gate = s.gate;
+        st(s.page).status = g->stop_state = s.status;
+        g->choice.folder = kShotFolder;
+        return true;
+    }
+    return false;
+}
+
 }
 
 int wizard_main(const WizardArgs& args)
@@ -934,6 +1039,10 @@ int wizard_main(const WizardArgs& args)
     app.args = args;
     app.inst = GetModuleHandleW(nullptr);
     g = &app;
+    if (!args.page.empty() && !shot_state(args.page)) {
+        g = nullptr;
+        return 2;
+    }
     InitializeCriticalSection(&app.lock);
     app.answered = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     app.report_ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -964,6 +1073,7 @@ int wizard_main(const WizardArgs& args)
     h.hInstance = app.inst;
     h.pszCaption = kCaption;
     h.nPages = kPages;
+    h.nStartPage = app.shot == Page::Count ? 0 : (UINT)app.shot;
     h.ppsp = psp;
     h.pfnCallback = sheet_proc;
     INT_PTR rc = app.sink ? PropertySheetW(&h) : -1;
@@ -980,7 +1090,7 @@ int wizard_main(const WizardArgs& args)
     if (SUCCEEDED(co))
         CoUninitialize();
     g = nullptr;
-    return rc < 0 ? 1 : 0;
+    return rc < 0 ? 1 : app.shot_rc;
 }
 
 }

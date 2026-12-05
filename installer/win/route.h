@@ -32,6 +32,7 @@ Page phase_page(const Journal& j, const std::string& want);
 Page gate_page(Gate g, const Journal& j, const std::string& want);
 Page ask_page(Ask a);
 bool ask_on_page(Ask a);
+const char* ask_words(Ask a);
 bool page_works(Page p);
 bool same_phase(Page a, Page b);
 int page_picture(Page p, Gate g, unsigned dpi);

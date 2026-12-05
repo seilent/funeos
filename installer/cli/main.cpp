@@ -135,12 +135,12 @@ public:
     {
         for (const std::string& n : notes)
             printf("%s\n", n.c_str());
-        printf("\nBack up the player's internal storage first? [Y/n]: ");
+        printf("\nCopy the player's internal storage to this computer first? [Y/n]: ");
         fflush(stdout);
         std::string a = read_line();
         c.internal = a.empty() || a == "y" || a == "Y" || a == "yes";
-        printf("Partition backup: 1 the partition table, the player's own small partitions and Android's boot images "
-               "(about 0.23 GB, default), 2 everything but the funeOS copy (about 4.6 GB), 3 none: ");
+        printf("Partition backup: 1 small: partition table, small partitions and Android's boot (about 0.23 GB, "
+               "default), 2 everything but the copy funeOS replaces (about 4.6 GB), 3 none: ");
         fflush(stdout);
         a = read_line();
         c.parts = a == "2" ? PartSet::All : a == "3" ? PartSet::None : PartSet::Small;
@@ -169,6 +169,13 @@ public:
     std::string retry(bool install) override { return install ? "Run install again." : "Run the restore again."; }
 
     std::string restore_android() override { return "Run restore android"; }
+
+    std::string start_over(bool install) override
+    {
+        return install ? "press Ctrl+C, then run install again" : "press Ctrl+C, then run the restore again";
+    }
+
+    std::string other_folder() override { return "press Ctrl+C, then run install again with --backup FOLDER"; }
 
     void tick() override
     {
@@ -227,6 +234,12 @@ int usage()
 
 int fail(const std::string& why)
 {
+#ifdef _WIN32
+    if (g_gui) {
+        show(upper_first(why));
+        return 1;
+    }
+#endif
     show("funeos-install: " + why);
     return 1;
 }
@@ -482,15 +495,28 @@ int wmain(int argc, wchar_t** argv)
     bool dll_dirs = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) != FALSE;
     std::vector<std::string> a;
     bool cli = false;
+    WizardArgs shot;
+    bool drivers = argc > 1 && narrow(argv[1]) == kDriversFlag;
     for (int i = 1; i < argc; i++) {
         std::string s = narrow(argv[i]);
         if (s == "--cli")
             cli = true;
+        else if (!drivers && (s == "--page" || s == "--shot") && i + 1 < argc)
+            (s == "--page" ? shot.page : shot.shot) = narrow(argv[++i]);
         else
             a.push_back(s);
     }
     if (!a.empty() && a[0] == kDriversFlag)
         return drivers_main(a, dll_dirs);
+    if (!shot.page.empty() || !shot.shot.empty()) {
+        g_gui = true;
+        if (release_build())
+            return fail("--page is for developer builds only");
+        if (shot.page.empty() || shot.shot.empty() || cli || !a.empty())
+            return usage();
+        shot.version = FUNEOS_INSTALL_VERSION;
+        return wizard_main(shot);
+    }
     if (!cli) {
         g_gui = true;
         return run(a, true);

@@ -187,7 +187,7 @@ void stock_orientation(StatusIo& io, UnitStatus& st, const std::string& slot)
         return;
     }
     if (c > 0) {
-        st.notes.push_back(kStopNotSupported);
+        st.notes.push_back(fill(kStopNotSupported, {m->version, st.version}));
         return;
     }
     Orientation o = Orientation::stock_on(slot);

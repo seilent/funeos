@@ -46,6 +46,8 @@ public:
     virtual std::string rerun(bool install) = 0;
     virtual std::string retry(bool install) = 0;
     virtual std::string restore_android() = 0;
+    virtual std::string start_over(bool install) = 0;
+    virtual std::string other_folder() = 0;
     virtual void tick() {}
     virtual void driver(const UsbDevice&) {}
 };

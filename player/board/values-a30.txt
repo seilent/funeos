@@ -20,7 +20,7 @@ trait kHosted 0
 trait kInputTouch "himax-hx8526-icx"
 trait kFbPeriodNs 16442000
 trait kFbLatchNs 13420000
-trait kInputKeys "mtk-kpd"
+trait kInputKeys "icx_key"
 trait kInputKeyDevs {"mtk-kpd","icx_key"}
 trait kInputAdcKeys ""
 trait kInputRing ""
@@ -43,14 +43,14 @@ trait kTouchBlankFb ""
 trait kKeyRingCw -1
 trait kKeyRingCcw -1
 trait kRingPairMs 0
-trait kKeyPrev 165
-trait kKeyPlay 164
-trait kKeyNext 163
+trait kKeyPrev 105
+trait kKeyPlay 28
+trait kKeyNext 106
 trait kKeyPower 116
 trait kKeyVolUp 115
 trait kKeyVolDown 114
 trait kKeyMap Icons
-trait kNextKeyAbove 0
+trait kNextKeyAbove 1
 trait kPrevNextVol 0
 trait kCwLouder 0
 trait kAdcHoldMs 500

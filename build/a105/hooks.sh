@@ -98,7 +98,7 @@ open(out, "wb").write(bytes(d))
 EOF
             {
                 echo "source $bootb_src $have"
-                echo "gate a105-install --boot-b with the proof line: slot b ramdisk $(md5sum < "$outb/boot_b.img" | cut -c1-32) proven on <serial> (a105-install 601cdb9b)"
+                echo "gate a105-install --boot-b with the proof line: slot b ramdisk $(md5sum < "$outb/boot_b.img" | cut -c1-32) proven on <serial>"
             } > "$outb/build.txt"
             (cd "$outb" && md5sum boot_b.img > md5.txt)
             echo "fw-a105: slot-b/boot_b.img from ${bootb_src##*/} ($have) with the slot b recovery ramdisk"

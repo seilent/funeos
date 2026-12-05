@@ -3932,6 +3932,11 @@ bool App::qp_front_ready() const
     return (qp_ready(true) || rest) && gpu_rest_held(0);
 }
 
+App::QpForm App::qp_form() const
+{
+    return gpu_p_ && !qp_.scrolling() && qp_front_ready() ? QpForm::Rest : QpForm::None;
+}
+
 bool App::ring_rest_owed() const
 {
     return pan_ring_on_ &&
@@ -28281,7 +28286,7 @@ bool App::HomeSrc::retained(const Op& o, RetainedOps& out) const
     if (o.id == kOpPeek)
         return quad(kLayerPeek, a.gpu_peek_, Xform::at(0, 0), o.a, o.clip);
     if (o.id == kOpQp && o.layer == 0) {
-        if (!a.gpu_p_ || a.qp_.others_moving() || !a.qp_front_ready())
+        if (a.qp_form_ != QpForm::Rest)
             return false;
         Rect panel = a.qp_.panel(), menu = projected_bounds(kScreen, menu_projection(kOne)).intersect(kScreen);
         int split = std::clamp(menu.empty() ? panel.x1 : menu.x0, panel.x0, panel.x1);
@@ -28400,7 +28405,7 @@ int App::Twins::refused(const Op& o) const
     if (s != &a.home_src_ || o.kind != OpKind::Quad || o.layer != 0)
         return 0;
     if (o.id == kOpQp)
-        return a.gpu_p_ && !a.qp_.animating(a.now_) && !a.qp_.pressed() ? 1 : 0;
+        return a.qp_form_ == QpForm::None && !a.qp_.pressed_tile() && !a.qp_.tile_moving(a.now_) ? 1 : 0;
     return o.id == kOpPeek || o.id == kOpRing || o.id == kOpMark ||
                    (o.id >= kOpItem && o.id < kOpItem + 2 * gl::kItems)
                ? 1
@@ -28413,7 +28418,7 @@ bool App::Twins::unready(const Op& o) const
     if (a.gpu_show_src_ != &a.home_src_ || o.kind != OpKind::Quad)
         return false;
     if (o.layer == 0)
-        return o.id == kOpQp && !a.qp_front_ready();
+        return o.id == kOpQp && a.qp_form_ == QpForm::None;
     int s = home_pan_slot(o.layer, o.level);
     return s >= 0 && a.backend_.pan_tex(s).w <= 0;
 }
@@ -29681,6 +29686,9 @@ void App::front_ops(Frame& f, Rect damage)
             o->rgb = palette(ui_scheme()).bg;
             o->src = rb;
         }
+#ifdef FD_GL
+    qp_form_ = qp_form();
+#endif
     if (Op* o = f.add(OpKind::Quad, kOpQp))
         o->bounds = kScreen;
 }
@@ -30101,6 +30109,12 @@ bool App::HomeHooks::draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn
 }
 
 #ifdef FD_GL
+int App::HomeHooks::part_from(const Frame& f)
+{
+    const Op* q = f.phase == (int)Phase::Home && (f.flags & kFrameFront) ? op_of(f, kOpQp) : nullptr;
+    return q ? (int)(q - f.ops) : Frame::kOps;
+}
+
 bool App::HomeHooks::part(const Frame& f, Canvas& c, int64_t now, Rect r, int end)
 {
     if (f.phase != (int)Phase::Home || !(f.flags & kFrameFront))

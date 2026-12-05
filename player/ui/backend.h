@@ -33,6 +33,7 @@ struct FrameHooks {
     virtual int gpu(Presenter&) { return 1; }
     virtual bool begin(const Frame&, Presenter&) { return false; }
     virtual bool draw(const Frame&, Presenter&, int64_t, Rect&) { return false; }
+    virtual int part_from(const Frame&) { return Frame::kOps; }
     virtual bool part(const Frame&, Canvas&, int64_t, Rect, int) { return false; }
     virtual void bind(const Frame&, Presenter&) {}
     virtual int warm(uint16_t*, int) { return 0; }

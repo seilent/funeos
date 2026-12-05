@@ -2265,6 +2265,7 @@ void GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& p, 
     Rect painted[kGlParts];
     Canvas c(p.draw_target());
     int64_t px = 0;
+    bool hook = q.part_at >= h.part_from(f);
     for (int k = 0; k < q.nparts; k++) {
         const Rect& r = q.parts[k];
         bool kept = false;
@@ -2274,9 +2275,11 @@ void GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& p, 
         if (a.empty())
             continue;
         c.set_clip(a);
-        c.fill(a, f.ground & 0xFFFFFF);
-        if (!frame_draw_ops(f, 0, q.part_at + 1, c, src, cpu_.scratch()))
-            h.part(f, c, now, a, q.part_at + 1);
+        if (!hook || !h.part(f, c, now, a, q.part_at + 1)) {
+            c.fill(a, f.ground & 0xFFFFFF);
+            if (!frame_draw_ops(f, 0, q.part_at + 1, c, src, cpu_.scratch()))
+                h.part(f, c, now, a, q.part_at + 1);
+        }
         painted[k] = a;
         px += (int64_t)(a.x1 - a.x0) * (a.y1 - a.y0);
     }

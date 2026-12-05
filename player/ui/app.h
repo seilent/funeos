@@ -3244,6 +3244,7 @@ private:
         bool begin(const Frame& f, Presenter& p) override;
         bool draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn) override;
 #ifdef FD_GL
+        int part_from(const Frame& f) override;
         bool part(const Frame& f, Canvas& c, int64_t now, Rect r, int end) override;
 #endif
         int split(const Frame& f, const Presenter& p, const Rect*& r) const;
@@ -3505,6 +3506,8 @@ private:
     bool gpu_rest_ready(int s, bool l0 = true) const;
     bool gpu_rest_held(int s) const;
     bool qp_front_ready() const;
+    enum class QpForm : uint8_t { None, Rest, Moving };
+    QpForm qp_form() const;
     bool ring_rest_owed() const;
     bool menu_l0_now() const;
     bool pan_ring_rest();
@@ -4775,6 +4778,7 @@ private:
     bool gpu_bad_ = false, gpu_live_ = false, menu_master_ = true, shot_gpu_off_ = false, up_probe_on_ = false;
     bool fold_on_ = true;
     const FrameSources* gpu_show_src_ = nullptr;
+    QpForm qp_form_ = QpForm::None;
     struct UpProbe {
         int64_t render_ns = 0, upload_ns = 0, bytes = 0;
     };

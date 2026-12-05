@@ -1287,15 +1287,22 @@ stage_player() {
 
 stage_app() {
     [[ $# == 4 ]] || usage
-    local app=$1 v=$2 d a pkg p h k f pk=() rest src
+    local app=$1 v=$2 d a pkg p h k f b pk=() rest src
     local -A psum=()
     [[ $app =~ ^[a-z0-9]{1,12}$ && $v =~ ^[0-9]+$ ]] || die "app $app $v, want an id of 1 to 12 [a-z0-9] and a version of digits"
     d=$(cd "$3" && pwd) || die "no dir $3"
     a=$(cd "$4" && pwd) || die "no mirror $4"
     pull
     above "$app" "" "$((10#$v))"
-    pkg=$a/player/out/v1/host/funeos-svcpkg
-    [[ -x $pkg && $(field "$a" rev) =~ ^[0-9a-f]{40}$ ]] || die "$a is no funeOS mirror with player/out/v1/host/funeos-svcpkg"
+    pkg=
+    . "$a/player/dev/boards.sh"
+    for b in $(board_names); do
+        board_facts "$b" && [[ $("$a/build/lib/trait.sh" "$b" kUpdateKind 2> /dev/null) == V1Ota ]] || continue
+        pkg=$a/$board_outdir/host/funeos-svcpkg
+        break
+    done
+    [[ -n $pkg && -x $pkg && $(field "$a" rev) =~ ^[0-9a-f]{40}$ ]] ||
+        die "$a is no funeOS mirror with the funeos-svcpkg host tool of its first V1Ota row"
     mapfile -t pk < <(cd "$d" && find . -maxdepth 1 -type f -name '*.fnapp' -printf '%P\n' | LC_ALL=C sort)
     ((${#pk[@]} == 2)) || die "$d holds ${#pk[@]} packages, want both architectures' two"
     ssh -o BatchMode=yes "$lhost" "cat $(printf %q "$ldir/signed-svc.txt")" < /dev/null > "$run/svc-ledger.txt" 8>&- ||

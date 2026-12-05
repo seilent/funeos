@@ -11058,7 +11058,8 @@ void App::mv_tick(int64_t now)
     if (MvStyle s = prefs().mv_style; s != saver_.mv_style()) {
         if (!saver_.mv_ground_image() ||
             room_wait(now, mv_style_room_, "mv style", (uint64_t)s + 1,
-                      saver_.mv_style_kb(Saver::mv_w(), Saver::mv_h(), s), true, saver_.shown() || room_still())) {
+                      saver_.mv_style_kb(board::kMvGroundMax, board::kMvGroundMax, s), true,
+                      saver_.shown() || room_still())) {
             saver_.set_mv_style(s);
             mv_style_room_ = RoomWait{};
         }
@@ -11121,7 +11122,7 @@ void App::mv_tick(int64_t now)
         keep(false);
         if (!saver_.mv_ground_image())
             backend_.scratch().drop_mv();
-        int w = Saver::mv_w(), h = Saver::mv_h();
+        int w = board::kMvGroundMax, h = board::kMvGroundMax;
         long need = mv_need_kb(w, h) + saver_.mv_style_kb(w, h, saver_.mv_style());
         if (!room_wait(now, mv_room_, "mv ground", want, need, true, saver_.shown() || room_still()))
             return;
@@ -11159,7 +11160,7 @@ void App::mv_tick(int64_t now)
             mv_held_until_ = now + mv_held_ms_;
             mv_room_ = RoomWait{};
         } else if (d.room) {
-            int w = Saver::mv_w(), h = Saver::mv_h();
+            int w = board::kMvGroundMax, h = board::kMvGroundMax;
             mv_room_ = RoomWait{d.id, mv_need_kb(w, h) + saver_.mv_style_kb(w, h, saver_.mv_style()), room_seq_, true,
                                 true};
         } else {

@@ -95,6 +95,7 @@ constexpr bool kMipPan = true;
 constexpr bool kWarpPrefetch = false;
 constexpr bool kWarpRowWalk = false;
 constexpr bool kMvSmooth = true;
+constexpr int kMvGroundMax = kScreenH;
 constexpr int kNpStartMs = 170;
 constexpr BackendKind kBackend = BackendKind::Gl;
 constexpr bool kRowsOut = false;

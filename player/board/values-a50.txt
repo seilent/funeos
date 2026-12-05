@@ -102,6 +102,7 @@ trait kGpuFloorHz 0
 trait kGpuFloorRestHz 0
 trait kRowsOut 0
 trait kMvSmooth 1
+trait kMvGroundMax 800
 trait kUiRt 0
 trait kOutPace 0
 trait kWordResident 0

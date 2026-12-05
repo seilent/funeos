@@ -6303,6 +6303,9 @@ constexpr double kMvRollRad = tok::mvRoll / 65536.0 * M_PI / 180;
 static_assert(!board::kMvSmooth ||
               1 - kMvRollRad * kMvRollRad / 2 >= kSmoothMin * (tok::mvZoom / 65536.0) * (tok::mvReframe / 65536.0));
 static_assert(!board::kMvSmooth || kMvRollRad / (1 - kMvRollRad * kMvRollRad / 2) <= kSmoothShear);
+static_assert(board::kMvGroundMax >= kPortraitH &&
+                  board::kMvGroundMax <= (int)((int64_t)kPortraitH * tok::mvZoom * tok::mvReframe >> 32),
+              "the mv ground side lies between the screen height and the face zoom's");
 
 std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w)
 {
@@ -7103,22 +7106,36 @@ void Saver::mv_blur_build(MvBlur& j)
     }
     if (!j.levels)
         return;
-    int sw = g->w, sh = g->h, w = (sw + 1) / 2, h = (sh + 1) / 2;
+    int sw = g->w, sh = g->h, w = (mv_w() + 1) / 2, h = (mv_h() + 1) / 2;
     std::vector<uint8_t> c[3];
     for (std::vector<uint8_t>& v : c)
         v.assign((size_t)w * h, 0);
-    for (int y = 0; y < h; y++)
+    auto taps = [](int s, int d, int o, std::vector<std::pair<int, int>>& t) {
+        t.clear();
+        for (int i = (int)((int64_t)o * s / d); i < s && (int64_t)i * d < (int64_t)(o + 1) * s; i++)
+            t.push_back({i, (int)(std::min<int64_t>((int64_t)(i + 1) * d, (int64_t)(o + 1) * s) -
+                                  std::max<int64_t>((int64_t)i * d, (int64_t)o * s))});
+    };
+    std::vector<std::vector<std::pair<int, int>>> tx((size_t)w);
+    for (int x = 0; x < w; x++)
+        taps(sw, w, x, tx[(size_t)x]);
+    std::vector<std::pair<int, int>> ty;
+    uint64_t total = (uint64_t)sw * sh;
+    for (int y = 0; y < h; y++) {
+        taps(sh, h, y, ty);
         for (int x = 0; x < w; x++) {
-            uint32_t sum[3] = {0, 0, 0};
-            for (int k = 0; k < 4; k++) {
-                int px = std::min(2 * x + (k & 1), sw - 1), py = std::min(2 * y + (k >> 1), sh - 1);
-                uint32_t rgb = LiveF::unpack(g->mem[(size_t)py * sw + px]);
-                for (int ch = 0; ch < 3; ch++)
-                    sum[ch] += rgb >> (16 - 8 * ch) & 255;
-            }
+            uint64_t sum[3] = {0, 0, 0};
+            for (const std::pair<int, int>& b : ty)
+                for (const std::pair<int, int>& a : tx[(size_t)x]) {
+                    uint32_t rgb = LiveF::unpack(g->mem[(size_t)b.first * sw + a.first]);
+                    uint64_t k = (uint64_t)a.second * b.second;
+                    for (int ch = 0; ch < 3; ch++)
+                        sum[ch] += (rgb >> (16 - 8 * ch) & 255) * k;
+                }
             for (int ch = 0; ch < 3; ch++)
-                c[ch][(size_t)y * w + x] = (uint8_t)((sum[ch] + 2) / 4);
+                c[ch][(size_t)y * w + x] = (uint8_t)((sum[ch] + total / 2) / total);
         }
+    }
     for (int lv = 0; lv < 2; lv++) {
         if (j.stop.load(std::memory_order_acquire))
             return;
@@ -7303,7 +7320,8 @@ long Saver::mv_style_kb(int w, int h, MvStyle s) const
     if (mv_kb_ >= 0 && mv_kb_style_ == s && mv_kb_w_ == w && mv_kb_h_ == h)
         return mv_kb_;
     const MvLook& k = mv_look(s);
-    long q = (long)((w + 1) / 2) * ((h + 1) / 2), b = k.blur_levels ? k.blur_levels * q * (long)sizeof(Pix) + 6 * q : 0;
+    long q = (long)((mv_w() + 1) / 2) * ((mv_h() + 1) / 2),
+         b = k.blur_levels ? k.blur_levels * q * (long)sizeof(Pix) + 6 * q : 0;
     if (mv_mono(k))
         b += (long)w * h * (long)sizeof(Pix);
     if (k.n_sprites) {
@@ -7627,7 +7645,9 @@ void Saver::mv_step(int64_t now)
     else if (mv_sprites_ && (!pl || !pl->n_sprites))
         mv_sprites_.reset();
     bool soft = pl && (pl->blur_levels || mv_mono(*pl));
-    if (soft && mv_g_ && (!mv_blur_ || mv_blur_->key != mv_key_ || mv_blur_->look != pl)) {
+    if (soft && mv_g_ &&
+        (!mv_blur_ || mv_blur_->key != mv_key_ || mv_blur_->look != pl || mv_blur_->g.owner_before(mv_g_) ||
+         mv_g_.owner_before(mv_blur_->g))) {
         mv_blur_start(*pl);
     } else if (!soft && mv_blur_) {
         mv_blur_->stop.store(true, std::memory_order_release);
@@ -9425,8 +9445,8 @@ void Saver::mv_lab_start()
         return;
     auto j = std::make_shared<MvLab>();
     j->cell = std::max(2, kPortraitW / 60);
-    j->w = mv_g_->w / j->cell;
-    j->h = mv_g_->h / j->cell;
+    j->w = mv_w() / j->cell;
+    j->h = mv_h() / j->cell;
     std::weak_ptr<const Image> w = mv_g_;
     mv_lab_ = j;
     fonts_.post_ahead(
@@ -9447,14 +9467,17 @@ void Saver::mv_lab_build(MvLab& j, const Image& g)
     double lin[256];
     for (int k = 0; k < 256; k++)
         lin[k] = mv_lin(k);
-    int vw = std::min(j.w * j.cell, g.w), vh = std::min(j.h * j.cell, g.h), vx = 0, vy = 0;
+    int vw = std::min((int)((int64_t)j.w * j.cell * g.w / mv_w()), g.w),
+        vh = std::min((int)((int64_t)j.h * j.cell * g.h / mv_h()), g.h), vx = 0, vy = 0;
     size_t n = (size_t)j.w * j.h;
     std::vector<double> sum(3 * n);
-    std::vector<int> count(n);
+    std::vector<int> count(n), cx((size_t)vw);
+    for (int x = 0; x < vw; x++)
+        cx[(size_t)x] = std::min(j.w - 1, (int)((int64_t)x * mv_w() / g.w) / j.cell);
     for (int y = 0; y < vh; y++) {
-        int cy = std::min(j.h - 1, y / j.cell);
+        int cy = std::min(j.h - 1, (int)((int64_t)y * mv_h() / g.h) / j.cell);
         for (int x = 0; x < vw; x++) {
-            size_t c = (size_t)cy * j.w + (size_t)std::min(j.w - 1, x / j.cell);
+            size_t c = (size_t)cy * j.w + (size_t)cx[(size_t)x];
             uint32_t p = LiveF::unpack(g.mem[g.index(vx + x, vy + y)]);
             sum[3 * c] += lin[p >> 16 & 255];
             sum[3 * c + 1] += lin[p >> 8 & 255];
@@ -11247,17 +11270,17 @@ Saver::MvPose Saver::mv_now(int64_t now) const
     return mv_plan_ && pos >= 0 ? mv_pose(*mv_plan_, mv_takes(mv_plan_), pos) : mv_pose(MvPlan{}, {}, 0);
 }
 
-Xform Saver::mv_frame(const MvPose& ps, Frame* f)
+Xform Saver::mv_frame(const MvPose& ps, Frame* f, int side)
 {
     double s = ps.scale / 65536.0, sx = ps.sx / 65536.0, sy = ps.sy / 65536.0, ax = ps.ax / 65536.0,
-           ay = ps.ay / 65536.0;
+           ay = ps.ay / 65536.0, k = (double)mv_h() / side;
     if (ps.roll != 0 && f) {
         double r = -ps.roll / 65536.0 * M_PI / 180, c = std::cos(r) * s, n = std::sin(r) * s;
-        const double m[9] = {c, -n, ax - c * sx + n * sy, n, c, ay - n * sx - c * sy, 0, 0, 1};
+        const double m[9] = {c * k, -n * k, ax - c * sx + n * sy, n * k, c * k, ay - n * sx - c * sy, 0, 0, 1};
         return Xform::homography(f->homography(m));
     }
     Xform xf = Xform::at((fx)std::lround((ax - s * sx) * kOne), (fx)std::lround((ay - s * sy) * kOne));
-    xf.scale = ps.scale;
+    xf.scale = (fx)std::lround(ps.scale * k);
     return xf;
 }
 
@@ -12965,7 +12988,7 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
     MvPose ps = mv_now(now);
     o->layer = kMvGround;
     o->src = {0, 0, mv_g_->w, mv_g_->h};
-    o->xf = mv_frame(ps, &f);
+    o->xf = mv_frame(ps, &f, mv_g_->w);
     o->a = mv_ground_a(now);
     o->blend = Blend::Copy;
     if constexpr (board::kMvSmooth)
@@ -13004,7 +13027,7 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
         int on = mix * o->a >> 8;
         q->layer = kMvShot;
         q->src = o->src;
-        q->xf = mv_froze_ ? mv_frame(mv_next_pose_, &f) : o->xf;
+        q->xf = mv_froze_ ? mv_frame(mv_next_pose_, &f, mv_g_->w) : o->xf;
         q->rgb = palette(dark_scheme()).bg;
         q->a = on;
         if constexpr (board::kMvSmooth)
@@ -13015,12 +13038,12 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
         q->lift = e.lift;
     }
     if (mix >= 0)
-        o->xf = mv_frame(mv_old_pose_, &f);
+        o->xf = mv_frame(mv_old_pose_, &f, mv_g_->w);
     Xform side[2];
     if (b > 0 && mix >= 0)
-        side[0] = mv_frame(mv_half(mv_old_pose_), &f);
+        side[0] = mv_frame(mv_half(mv_old_pose_), &f, mv_h());
     if (b > 0)
-        side[1] = mv_frame(mv_half(mv_froze_ && mix > 0 ? mv_next_pose_ : ps), &f);
+        side[1] = mv_frame(mv_half(mv_froze_ && mix > 0 ? mv_next_pose_ : ps), &f, mv_h());
     if (base >= 0) {
         o->layer = (uint16_t)(kMvBlur + base);
         o->src = {0, 0, bl->w, bl->h};
@@ -13040,11 +13063,14 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
             int ma = fx_mul(256, ev.a);
             mono = std::max(mono, edge < fade ? (int)(ma * edge / fade) : ma);
         }
+    auto grey = [&](const Xform& xf, const MvPose& p) { return bl->gw == mv_g_->w ? xf : mv_frame(p, &f, bl->gw); };
     if (mono >= 256 && mix < 0 && o->a >= 256) {
         o->layer = kMvGrey;
         o->src = {0, 0, bl->gw, bl->gh};
+        o->xf = grey(o->xf, ps);
     } else if (mono > 0) {
-        Xform gx[2] = {o->xf, q ? q->xf : o->xf};
+        Xform g0 = grey(o->xf, mix >= 0 ? mv_old_pose_ : ps);
+        Xform gx[2] = {g0, q ? grey(q->xf, mv_froze_ ? mv_next_pose_ : ps) : g0};
         int qa = std::min(mono, 256) * ga >> 8;
         for (int k = 0; k < 2; k++) {
             int on = qa * std::max(mix, 0) >> 8,
@@ -13521,7 +13547,7 @@ void Saver::mv_rest_ops(Frame& f, int64_t now, int64_t t0, uint16_t op) const
     at.ay = (fx)std::lround((y + (to.y / 65536.0 - y) * q) * kOne);
     o->layer = kMvGround;
     o->src = {0, 0, mv_g_->w, mv_g_->h};
-    o->xf = mv_frame(at, &f);
+    o->xf = mv_frame(at, &f, mv_g_->w);
     o->a = mv_ground_a(now);
     o->blend = Blend::Copy;
     if constexpr (board::kMvSmooth)

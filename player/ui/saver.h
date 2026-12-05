@@ -296,7 +296,7 @@ public:
     static std::vector<MvTake> mv_shots(const MvPlan& p, const MvWalk& w);
     static std::vector<std::pair<char, int64_t>> mv_events(const MvPlan& p);
     static MvPose mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, int64_t pos);
-    static Xform mv_frame(const MvPose& ps, Frame* f = nullptr);
+    static Xform mv_frame(const MvPose& ps, Frame* f, int side);
     static void mv_unview(const MvPose& ps, double qx, double qy, double& px, double& py);
     static void mv_toview(const MvPose& ps, double px, double py, double& qx, double& qy);
     static bool mv_reach(const std::vector<char>& busy, int h, int mid);

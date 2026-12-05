@@ -404,6 +404,16 @@ std::vector<RubySyl> ruby_syls(const Saver::MvText& m, const Saver::MvText& r)
 
 fx ratio(int64_t t, int64_t d) { return d > 0 ? (fx)(std::clamp<int64_t>(t, 0, d) * kOne / d) : kOne; }
 
+double mv_pull_level(const MvEvent& e, int64_t from, int64_t to, int64_t pos)
+{
+    if (!e.a && !e.b) {
+        double t = (double)(pos - from) / (double)std::max<int64_t>(1, to - from);
+        return 1 - (1 - std::exp(-3 * t)) / (1 - std::exp(-3.0));
+    }
+    fx w = curve((Curve)e.curve, ratio(pos - from, to - from));
+    return (e.a + fx_mul(e.b - e.a, w)) / 65536.0;
+}
+
 std::string mv_norm(std::string_view v, bool fold = false)
 {
     std::string o;
@@ -10584,7 +10594,11 @@ std::shared_ptr<const Saver::MvPages> Saver::mv_pages(const std::shared_ptr<cons
                 continue;
             MvCue c;
             c.ev = e;
-            c.from = (ev.shown ? r.to : r.show) + ev.offset_ms;
+            const MvPage& g = k.pages[r.page];
+            uint8_t lead = lead_of(g, r);
+            int64_t reveal = r.show + mv_page_at(k, g, r.row, lead, r.fixed) +
+                             std::max<int64_t>(0, glyphs(g) - 1) * r.step + ms(mv_layout(k, lead).move_ms);
+            c.from = (ev.shown ? r.to : ev.reveal ? reveal : r.show) + ev.offset_ms;
             c.to = ev.dur_ms > 0 ? c.from + ev.dur_ms : r.to;
             c.page = (int)x;
             if (c.to > c.from)
@@ -11822,9 +11836,8 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
     bool bare = false, field = false;
     const MvPlan& sp = *s.plan;
     int64_t edge = std::max<int64_t>(1, ms(tok::motion_mvOut));
-    auto pull_of = [&](const MvCue& c) {
-        double t = (double)(pos - c.from) / (double)std::max<int64_t>(1, c.to - c.from);
-        pull = std::max(pull, (fx)std::lround(kOne * (1 - (1 - std::exp(-3 * t)) / (1 - std::exp(-3.0)))));
+    auto pull_of = [&](const MvCue& c, const MvEvent& ce) {
+        pull = std::max(pull, (fx)std::lround(kOne * mv_pull_level(ce, c.from, c.to, pos)));
     };
     for (uint16_t ev = 0; ev < sp.look->n_events; ev++) {
         const MvEvent& ce = sp.look->events[ev];
@@ -11838,7 +11851,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
             bare = bare || ce.bare;
             field = field || (bars && (ce.cut || std::min(pos - c.from, c.to - pos) >= edge));
             if (blur && s.page < 0 && c.line == s.phrase)
-                pull_of(c);
+                pull_of(c, ce);
         }
     }
     for (size_t x = 0; s.page >= 0 && x < s.pages->cues.size(); x++) {
@@ -11852,7 +11865,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
                                          std::max(ce.a, ce.b) >= kOne) ||
                                         mv_field(ce, ce.layout)));
         if (ce.kind == MvEvKind::Blur && !ce.sharp)
-            pull_of(c);
+            pull_of(c, ce);
     }
     int la = (256 - fx_mul(256, curve(Curve::EaseIn, q))) * a >> 8;
     const MvPage* pg = P ? &s.pages->look->pages[s.pages->recs[(size_t)s.page].page] : nullptr;
@@ -12379,7 +12392,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         }
         return r;
     };
-    fx walk = std::max(fx_mul(fx_int(kMvLevels - 1), q), inb);
+    fx tb = P ? fx_mul(fx_int(kMvLevels - 1), pull) : 0, walk = std::max({fx_mul(fx_int(kMvLevels - 1), q), inb, tb});
     int w0 = fx_floor(walk), w1 = std::min(w0 + 1, kMvLevels - 1);
     fx wf = walk - fx_int(w0);
     auto part = [&](const Rect& u, int lv, int qa, uint32_t pi, int dx) {
@@ -12402,7 +12415,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
             if (const Rect& u = spans[x]; !pass)
                 qd.add(strip(grown(u, std::min(j->pad, 2 * j->shade), sdx), 1), tx + sdx, ty - j->lh, kOne, rgb,
                        shade(la, walk));
-            else if (!going && inb <= 0)
+            else if (!going && inb <= 0 && tb <= 0)
                 qd.add(strip(u, 0), tx + sdx, ty, kOne, P ? ink_of(mv_span_runs_[x]) : ink, la);
             else {
                 part(u, w0, la - fx_mul(la, wf), P ? ink_of(mv_span_runs_[x]) : ink, sdx);
@@ -13275,23 +13288,20 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
     o->lift = e.lift;
     const MvBlur* bl = mv_blur_ && mv_blur_->done.load(std::memory_order_acquire) ? mv_blur_.get() : nullptr;
     double b = 0;
-    auto pull = [&](const MvCue& c) {
-        double t = (double)(pos - c.from) / (double)std::max<int64_t>(1, c.to - c.from);
-        b = std::max(b, 2 * (1 - (1 - std::exp(-3 * t)) / (1 - std::exp(-3.0))));
-    };
+    auto pull = [&](const MvCue& c, const MvEvent& ce) { b = std::max(b, 2 * mv_pull_level(ce, c.from, c.to, pos)); };
     for (uint16_t ev = 0; pp && bl && !bl->lv[1].empty() && ev < pp->look->n_events; ev++)
         for (uint32_t x = pp->live_at(ev, pos);
              pp->look->events[ev].kind == MvEvKind::Blur && x < pp->cue_at(ev + 1) &&
              pp->cues[pp->ev_cue[x]].from <= pos;
              x++)
             if (const MvCue& c = pp->cues[pp->ev_cue[x]]; pos < c.to)
-                pull(c);
+                pull(c, pp->look->events[ev]);
     for (size_t x = 0; pp && bl && !bl->lv[1].empty() && mv_pages_ && mv_pages_->look == pp->look &&
                        x < mv_pages_->cues.size();
          x++)
         if (const MvCue& c = mv_pages_->cues[x];
             pp->look->events[c.ev].kind == MvEvKind::Blur && c.from <= pos && pos < c.to)
-            pull(c);
+            pull(c, pp->look->events[c.ev]);
     int ga = mv_ground_a(now), lq[2] = {0, 0};
     for (int lv = 0; lv < 2 && b > 0; lv++)
         lq[lv] = (int)std::lround(256 * std::clamp(lv ? b - 1 : b, 0.0, 1.0)) * ga >> 8;

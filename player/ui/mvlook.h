@@ -135,7 +135,7 @@ struct MvEvent {
     fx top = 0, bottom = 0, side = 0, line = 0;
     int32_t slide_ms = 0, tail_ms = 0;
     bool except = false, sharp = false, bare = false, rim = false, sung = false, each = false, shown = false,
-         cut = false;
+         cut = false, reveal = false;
     uint8_t word = kMvNone;
     uint16_t hides = 0;
     fx side_to = 0, top_to = 0, reach = 0;

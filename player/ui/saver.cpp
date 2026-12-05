@@ -7481,8 +7481,10 @@ bool Saver::mv_moving(int64_t now) const
     for (const MvSlot& s : mv_page_)
         if (s.page >= 0) {
             int64_t e = mv_last_pos_ - s.pages->recs[(size_t)s.page].show - s.lag;
+            const MvPage& g = s.pages->look->pages[s.pages->recs[(size_t)s.page].page];
             leaving = leaving || s.leave >= 0;
-            entering = entering || (e >= 0 && e < s.reveal);
+            entering = entering || (e >= 0 && e < s.reveal) ||
+                       (g.n_keys >= 2 && e >= 0 && e < (g.from_reveal ? s.reveal : 0) + g.keys[g.n_keys - 1].ms);
         }
     int64_t lift = mv_lift();
     return mv_dip_at_ >= 0 || mv_up_at_ >= 0 || leaving || entering || (mv_card_at_ >= 0 && mv_card_ready_at_ >= 0) ||
@@ -11952,6 +11954,29 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
             if (!lay.pop_ms) {
                 qd.zx = fx_round(fx_mul(pg->zoom_x, fx_int(kPortraitW)));
                 qd.zy = fx_round(fx_mul(pg->zoom_y, fx_int(kPortraitH)));
+            }
+        }
+        if (pg->n_keys >= 2) {
+            const MvPageKey* kk = pg->keys;
+            int64_t t = e - (pg->from_reveal ? s.reveal : 0);
+            int i = 0;
+            while (i + 1 < pg->n_keys && kk[i + 1].ms <= t)
+                i++;
+            const MvPageKey &k0 = kk[i], &k1 = kk[std::min(i + 1, pg->n_keys - 1)];
+            fx w = t < k0.ms ? 0 : curve((Curve)k1.curve, ratio(t - k0.ms, k1.ms - k0.ms));
+            int kx = fx_round(fx_mul(k0.dx + fx_mul(k1.dx - k0.dx, w), fx_int(kPortraitW))),
+                ky = fx_round(fx_mul(k0.dy + fx_mul(k1.dy - k0.dy, w), fx_int(kPortraitH)));
+            tx += kx;
+            ty += ky;
+            dft += kx;
+            dfy += ky;
+            qd.z = fx_mul(qd.z, k0.z + fx_mul(k1.z - k0.z, w));
+            qd.smooth = true;
+            if (!lay.pop_ms) {
+                qd.zx = kx + (pg->zoom_box ? s.ink.x0 + fx_round(fx_mul(pg->zoom_x, fx_int(s.ink.x1 - s.ink.x0)))
+                                           : fx_round(fx_mul(pg->zoom_x, fx_int(kPortraitW))));
+                qd.zy = ky + (pg->zoom_box ? s.ink.y0 + fx_round(fx_mul(pg->zoom_y, fx_int(s.ink.y1 - s.ink.y0)))
+                                           : fx_round(fx_mul(pg->zoom_y, fx_int(kPortraitH))));
             }
         }
     }

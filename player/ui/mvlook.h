@@ -162,6 +162,13 @@ struct MvPageLen {
     int32_t fixed_ms = 0, glyph_ms = 0, hold_ms = 0;
 };
 
+struct MvPageKey {
+    int32_t ms = 0;
+    fx z = kOne, dx = 0, dy = 0;
+    int8_t turn = 0;
+    uint8_t curve = 0;
+};
+
 struct MvPage {
     MvPageSpan span = MvPageSpan::Intro;
     const MvTitleRow* rows = nullptr;
@@ -173,6 +180,9 @@ struct MvPage {
     int32_t in_ms = 0, out_ms = 0, lead_ms = 0, zoom_ms = 0;
     fx zoom_to = kOne, zoom_x = kHalf, zoom_y = kHalf, slide = 0;
     uint8_t zoom_curve = 0, frame = kMvNone, slide_curve = 0;
+    const MvPageKey* keys = nullptr;
+    uint8_t n_keys = 0;
+    bool from_reveal = false, zoom_box = false;
 };
 
 struct MvDeckSet {
@@ -267,8 +277,12 @@ constexpr bool mv_valid(const MvLook& k)
         return false;
     for (uint8_t i = 0; i < k.n_pages; i++) {
         const MvPage& g = k.pages[i];
-        if (!g.n_rows || !g.rows || g.span == MvPageSpan::Both || !id(g.frame) || (g.keep && g.lead_ms))
+        if (!g.n_rows || !g.rows || g.span == MvPageSpan::Both || !id(g.frame) || (g.keep && g.lead_ms) ||
+            (g.n_keys && (g.n_keys < 2 || !g.keys || g.zoom_ms > 0)))
             return false;
+        for (uint8_t j = 1; j < g.n_keys; j++)
+            if (g.keys[j].ms < g.keys[j - 1].ms)
+                return false;
         for (uint8_t r = 0; r < g.n_rows; r++) {
             const MvTitleRow& w = g.rows[r];
             if (w.layout >= k.n_layouts || !id(w.label_layout) ||

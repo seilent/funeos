@@ -3509,11 +3509,36 @@ struct ShotGlyphGate {
     std::mutex m;
     std::condition_variable cv;
     bool shut = false;
+
+    void set(bool on)
+    {
+        {
+            std::lock_guard<std::mutex> lk(m);
+            shut = on;
+        }
+        cv.notify_all();
+    }
 };
 
-bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>& acts, int from, int to, bool hold)
+struct ShotGlyphFree {
+    std::shared_ptr<ShotGlyphGate> g;
+
+    ~ShotGlyphFree()
+    {
+        if (g)
+            g->set(false);
+    }
+};
+
+bool shot_glyph_hold(Fonts& fonts, App& app, Player& player, bool& broken, std::vector<ShotAct>& acts,
+                     ShotGlyphFree& freed, int from, int to, int end, bool hold, std::function<uint32_t()> shown,
+                     bool warm)
 {
+    bool whole = to <= end;
+    to = std::min(to, end);
+    bool last = to == end;
     auto g = std::make_shared<ShotGlyphGate>();
+    freed.g = g;
     auto owed = std::make_shared<bool>(false);
     fonts.set_gate([g](uint64_t) {
         std::unique_lock<std::mutex> lk(g->m);
@@ -3523,28 +3548,63 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         fprintf(stderr, "funeos: glyph: no font worker\n");
         return false;
     }
-    acts.push_back({from, [g, hold](int) {
-                        std::lock_guard<std::mutex> lk(g->m);
-                        g->shut = hold;
-                    }});
-    for (int t = from + 1; hold && t < to; t += kStep)
-        acts.push_back({t, [owed, &app](int) { *owed = *owed || app.np_glyph_owed(); }});
-    acts.push_back({to, [g, owed, &fonts, &app, &broken, from, to, hold](int) {
-                        *owed = *owed || app.np_glyph_owed();
-                        {
-                            std::lock_guard<std::mutex> lk(g->m);
-                            g->shut = false;
-                        }
-                        g->cv.notify_all();
-                        for (int i = 0; i < 2000 && fonts.queued() > 0; i++) {
-                            if (fonts.pump())
-                                app.fonts_ready();
+    auto cold = [&fonts, &app, &player, shown] {
+        TrackView v = player.info(shown());
+        std::vector<WarmText> l;
+        if (v.valid)
+            app.now_playing().warm(v.artist, v.album, v.title, {}, l);
+        bool any = false;
+        for (const WarmText& w : l)
+            any = any || !(w.run ? fonts.cached(w.st, std::string_view(w.s), w.dir, w.bucket)
+                                 : fonts.cached(w.st, w.s.c_str(), w.bucket));
+        return any;
+    };
+    auto settle = [&fonts, &app] {
+        for (int i = 0; i < 2000 && fonts.queued() > 0; i++) {
+            if (fonts.pump())
+                app.fonts_ready();
+            usleep(1000);
+        }
+        if (fonts.pump())
+            app.fonts_ready();
+    };
+    auto open = [g, settle] {
+        g->set(false);
+        settle();
+    };
+    acts.push_back({from - 600, [&fonts, &broken, from](int) {
+                        for (int i = 0; i < 2000 && !fonts.faces_ready(); i++)
                             usleep(1000);
+                        if (!fonts.faces_ready()) {
+                            fprintf(stderr, "funeos: glyph: fallback faces not ready at %d ms\n", from - 600);
+                            broken = true;
                         }
-                        if (fonts.pump())
-                            app.fonts_ready();
-                        if (hold && !*owed) {
-                            fprintf(stderr, "funeos: glyph: no band rows owed from %d to %d ms\n", from, to);
+                    }});
+    acts.push_back({from, [g, hold, warm, cold, settle, &fonts, &broken, from](int) {
+                        fonts.drop_warm();
+                        settle();
+                        g->set(hold);
+                        if (hold && warm && cold()) {
+                            fprintf(stderr, "funeos: glyph: the playing track's strings not cached at %d ms\n", from);
+                            broken = true;
+                        }
+                    }});
+    for (int t = from + 1; hold && !warm && t < to; t += kStep)
+        acts.push_back({t, [owed, &app, open](int) {
+                            if (!*owed && app.np_glyph_owed()) {
+                                *owed = true;
+                                open();
+                            }
+                        }});
+    acts.push_back({to, [owed, &app, &broken, from, to, whole, last, hold, warm, shown, cold, open](int) {
+                        *owed = *owed || app.np_glyph_owed();
+                        bool check = whole && hold && !warm && !*owed && shown() != kNone, left = check && cold();
+                        if (!last)
+                            open();
+                        if (check) {
+                            const char* why = left ? "a shown string still cold, no band row owed"
+                                                   : "every shown string cached, no band row owed";
+                            fprintf(stderr, "funeos: glyph: %s from %d to %d ms\n", why, from, to);
                             broken = true;
                         }
                     }});
@@ -3954,6 +4014,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         app.shot_play_stays(true);
     std::vector<ShotAct> acts;
     std::function<void(int)> frame_hook;
+    ShotGlyphFree glyph_free;
     if (board::kHasWifi && std::find(f.begin(), f.end(), "wifion") != f.end()) {
         app.set_wifi(&shot_wifi_send);
         acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
@@ -5235,8 +5296,6 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         std_tap(1000, peek_x, peek_y);
         bool glyph = std::find(f.begin() + std::min<size_t>(2, f.size()), f.end(), "glyph") != f.end();
         bool ctl = std::find(f.begin() + std::min<size_t>(2, f.size()), f.end(), "glyphctl") != f.end();
-        if ((glyph || ctl) && !shot_glyph_hold(fonts, app, broken, acts, 2599, 2650 + 3 * kStep, glyph))
-            return 1;
         auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
         acts.push_back({2600, [&app, &broken, pt](int t) {
                             if (!app.quickplay().playing_shown()) {
@@ -5252,6 +5311,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             std_tap(4650, tok::backRingX + tok::backRing / 2, (tok::backRingY + tok::backRing) / 2);
             end = 4700 + num(1, 0);
         }
+        if ((glyph || ctl) &&
+            !shot_glyph_hold(fonts, app, player, broken, acts, glyph_free, 2599, 2650 + 3 * kStep, end, glyph,
+                             [&player] { return player.track(); }, true))
+            return 1;
     } else if (kind == "qppin") {
         seed("full");
         std_tap(1000, peek_x, peek_y);
@@ -5297,8 +5360,17 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         std::string which = f.size() > 2 ? f[2] : "new";
         auto flag = [&](const char* n) { return f.size() > 3 && std::find(f.begin() + 3, f.end(), n) != f.end(); };
         bool late = flag("late"), at_end = flag("end"), part = flag("part");
+        struct Pick {
+            int tile = -1, y = 0, dy = 0;
+            fx x = 0, cx = 0, cy = 0;
+            uint32_t track = kNone;
+        };
+        auto pk = std::make_shared<Pick>();
+        int release = late ? 3100 : 2700;
+        end = 2650 + num(1, 0);
         if ((flag("glyph") || flag("glyphctl")) &&
-            !shot_glyph_hold(fonts, app, broken, acts, 2599, 2650 + 3 * kStep, flag("glyph")))
+            !shot_glyph_hold(fonts, app, player, broken, acts, glyph_free, 2599, release + (int)kHoldCapMs, end,
+                             flag("glyph"), [pk] { return pk->track; }, false))
             return 1;
         int section = which == "pin" ? 0 : which == "history" ? 1 : 2;
         if (snap && snap->music_albums())
@@ -5307,11 +5379,6 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                 player.play({snap->album_track(snap->album(a).first)}, 0);
                             }});
         std_tap(1000, peek_x, peek_y);
-        struct Pick {
-            int tile = -1, y = 0, dy = 0;
-            fx x = 0, cx = 0, cy = 0;
-        };
-        auto pk = std::make_shared<Pick>();
         auto shown = [part](const Rect& r) {
             return part ? r.y0 >= 0 && r.y0 < kPortraitH && r.y1 > kPortraitH && (r.y0 + r.y1) / 2 < kPortraitH
                         : r.y0 >= 0 && r.y1 <= kPortraitH;
@@ -5325,29 +5392,33 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                     (!part || qp.tile_rect(i, qp.offset()).y1 > kPortraitH))
                                     pk->tile = i;
                             }
-                            pk->x = fx_int(qp.panel().x1 / 2);
+                            int x0 = kPortraitW;
+                            for (int i = 0; i < qp.count(); i++)
+                                x0 = std::min(x0, qp.tile_rect(i, 0).x0);
+                            pk->x = fx_div(fx_int(x0 / 2), ppu());
                         }});
-        int lead = std::max(1, kPortraitW / 10);
+        int lead = 2 * std_px(tok::touchSlop);
         for (int d = 0; d < 4; d++) {
             int at = 1700 + kStep + d * 13 * kStep;
-            acts.push_back({at, [&app, pk, part, at_end, shown](int t) {
+            acts.push_back({at, [&app, pk, part, at_end, shown, lead](int t) {
                                 Quickplay& qp = app.quickplay();
                                 pk->dy = 0;
                                 if (pk->tile < 0)
                                     return;
                                 Rect r = qp.tile_rect(pk->tile, qp.offset());
-                                int side = r.y1 - r.y0, room = kPortraitH / 2;
+                                int side = r.y1 - r.y0;
                                 if (at_end)
                                     pk->dy = r.y0 - qp.tile_rect(pk->tile, qp.view().limit).y0;
                                 else if (!shown(r))
                                     pk->dy = part ? r.y0 - (kPortraitH - side * 2 / 3)
                                              : r.y1 > kPortraitH ? r.y1 - kPortraitH + side / 8
                                                                  : r.y0 - side / 8;
+                                pk->y = pk->dy > 0 ? kPortraitH * 15 / 16 : kPortraitH / 4;
+                                int room = (pk->dy > 0 ? pk->y : kPortraitH - 1 - pk->y) - lead - 1;
                                 pk->dy = std::clamp(pk->dy, -room, room);
                                 if (pk->dy == 0)
                                     return;
-                                pk->y = pk->dy > 0 ? kPortraitH * 3 / 4 : kPortraitH / 4;
-                                app.event({Ev::TouchDown, t, pk->x, fx_int(pk->y)}, t);
+                                app.event({Ev::TouchDown, t, pk->x, fx_div(fx_int(pk->y), ppu())}, t);
                             }});
             for (int k = 1; k <= 12; k++)
                 acts.push_back({at + k * kStep, [&app, pk, k, lead](int t) {
@@ -5356,7 +5427,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                     int sign = pk->dy > 0 ? -1 : 1, y = pk->y + sign * lead;
                                     if (k > 1)
                                         y -= pk->dy * std::min(k - 1, 3) / 3;
-                                    app.event({k < 12 ? Ev::TouchMove : Ev::TouchUp, t, pk->x, fx_int(y)}, t);
+                                    fx fy = fx_div(fx_int(y), ppu());
+                                    app.event({k < 12 ? Ev::TouchMove : Ev::TouchUp, t, pk->x, fy}, t);
                                 }});
         }
         acts.push_back({2600, [&app, &player, &broken, pk, shown](int t) {
@@ -5366,6 +5438,9 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                 broken = true;
                                 return;
                             }
+                            std::vector<uint32_t> tr;
+                            if (const QpTile* q = qp.tile(pk->tile); q && qp.tracks(*q, tr) && !tr.empty())
+                                pk->track = tr[0];
                             qp.tile_center(pk->tile, pk->cx, pk->cy);
                             player.hold_builds(true);
                             app.event(std_event({Ev::TouchDown, t, pk->cx, pk->cy}), t);
@@ -5374,7 +5449,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                             if (!broken)
                                 app.event(std_event({Ev::TouchUp, t, pk->cx, pk->cy}), t);
                         }});
-        acts.push_back({late ? 3100 : 2700, [&player, &broken](int) {
+        acts.push_back({release, [&player, &broken](int) {
                             player.hold_builds(false);
                             int64_t t0 = now_ns();
                             while (player.building() && !player.build_ready() && now_ns() - t0 < 1000000000)
@@ -5384,7 +5459,6 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                 broken = true;
                             }
                         }});
-        end = 2650 + num(1, 0);
     } else if (kind == "qpknob" || kind == "qpknob2") {
         bool right = kind == "qpknob2";
         seed("full");

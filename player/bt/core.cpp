@@ -157,6 +157,7 @@ BtCore::BtCore(BtPort& port, const BtSettings& s, std::function<int64_t(int64_t)
     m_.number = std::clamp(s.number, 0, 100);
     m_.live = s.live;
     m_.output_bt = s.output_bt;
+    m_.radio = s.radio;
     headsets_ = !s.last_headset.empty();
     m_.companion = s.companion;
     m_.companion_phone = s.companion_phone;
@@ -224,6 +225,15 @@ void BtCore::set_output(bool on, int64_t now)
         kept_path_.clear();
     }
     converge(now);
+}
+
+void BtCore::set_radio(bool on)
+{
+    if (on == m_.radio)
+        return;
+    m_.radio = on;
+    dirty_ = true;
+    log_info("funeos: bluetooth radio %s\n", on ? "on" : "off");
 }
 
 bool BtCore::source_busy() const
@@ -1536,7 +1546,7 @@ void BtCore::start(bool safe, int64_t now)
     if (!enabled()) {
         m_.stopped = true;
         port_.run({"stop"}, nullptr);
-        log_info("funeos: bluetooth stopped at start, receiver out of scope\n");
+        log_info("funeos: bluetooth stopped at start, %s\n", m_.radio ? "receiver out of scope" : "radio off");
         return;
     }
     if (!port_.marked() && port_.run({"init"}, nullptr) != 0) {
@@ -1745,6 +1755,8 @@ bool BtCore::wanted(int64_t now)
     int n = 0;
     if (port_.queued_scope(n))
         scope(n != 0);
+    if (port_.queued_radio(n))
+        set_radio(n != 0);
     if (!gated())
         return true;
     begin_exit(now);

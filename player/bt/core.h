@@ -111,7 +111,7 @@ struct BtPlayer {
 
 struct BtModel {
     bool safe = false, up = false, off = false, switching = false, role_switch = false;
-    bool live = false, stopped = false, output_bt = true;
+    bool live = false, stopped = false, output_bt = true, radio = true;
     BtRole role = BtRole::Receiver;
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
     std::string adapter, address, alias;
@@ -157,7 +157,7 @@ struct BtSettings {
     std::string last_phone, last_headset, last_phone_name;
     int volume = 0, volume_cap = 255, number = 0;
     bool live = false, companion = false, ldac_sink = false, fast = true, output_bt = true, report_ready = false;
-    bool rx_a2dp = false, hosted = false;
+    bool rx_a2dp = false, hosted = false, radio = true;
     std::string companion_phone;
     std::vector<std::string> phones_a2dp;
 };
@@ -188,6 +188,7 @@ public:
     virtual void player_state(const BtTrack& t) = 0;
     virtual uint32_t register_player(const std::string& adapter) = 0;
     virtual bool queued_scope(int& n) = 0;
+    virtual bool queued_radio(int& n) = 0;
     virtual void fast_connectable(bool on) = 0;
     virtual int con_probe(const std::string& addr, int channel) = 0;
 };
@@ -255,6 +256,7 @@ public:
     void scope(bool live);
     void want(int64_t now);
     void set_output(bool on, int64_t now);
+    void set_radio(bool on);
     void phone_select(const std::string& path, int64_t now);
     void phone_wake(int64_t now);
     void converge(int64_t now);
@@ -264,9 +266,9 @@ public:
     bool enabled() const
     {
         if (hosted_)
-            return !m_.safe && m_.live;
+            return !m_.safe && m_.radio && m_.live;
         bool source = m_.role == BtRole::Headphones && m_.output_bt && paired_headset();
-        return !m_.safe && (source || m_.live || m_.companion || con_arm_.armed());
+        return !m_.safe && m_.radio && (source || m_.live || m_.companion || con_arm_.armed());
     }
     bool paired_headset() const;
     bool candidate(const BtDevice& d) const;

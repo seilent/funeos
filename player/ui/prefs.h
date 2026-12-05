@@ -129,6 +129,8 @@ struct Prefs {
     Resume resume = Resume::Position;
     bool companion = false;
     bool bt_audio = true;
+    bool bt_radio = true;
+    bool wifi_radio = true;
     std::string companion_phone, dev_name;
     Scrobble scrobble = Scrobble::On;
     bool streaming = false;
@@ -154,7 +156,7 @@ struct Prefs {
                max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
                crossfeed == o.crossfeed && tube == o.tube && width == o.width && resume == o.resume &&
                companion == o.companion && companion_phone == o.companion_phone && dev_name == o.dev_name &&
-               bt_audio == o.bt_audio && scrobble == o.scrobble &&
+               bt_audio == o.bt_audio && bt_radio == o.bt_radio && wifi_radio == o.wifi_radio && scrobble == o.scrobble &&
                streaming == o.streaming && lyrics_mode == o.lyrics_mode && minor_updates == o.minor_updates &&
                auto_notice == o.auto_notice;
     }

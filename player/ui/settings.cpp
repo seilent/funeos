@@ -900,6 +900,8 @@ void SettingsPage::end_edit(bool revert, int64_t now)
         prefs_.bt_pick = keep.bt_pick;
         prefs_.companion = keep.companion;
         prefs_.bt_audio = keep.bt_audio;
+        prefs_.bt_radio = keep.bt_radio;
+        prefs_.wifi_radio = keep.wifi_radio;
         prefs_.companion_phone = keep.companion_phone;
         prefs_.dev_name = keep.dev_name;
         prefs_.lyrics_mode = keep.lyrics_mode;

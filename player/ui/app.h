@@ -1376,6 +1376,8 @@ public:
     }
     void set_sys(SysLink* s) { sys_ = s; }
     bool usb_debug_to(bool on, int64_t now);
+    void set_bt_radio(bool on, int64_t now);
+    void set_wifi_radio(bool on, int64_t now);
     void set_powered(bool p) { host_powered_ = p; }
     void set_prefs(PrefStore* p);
     static Scheme pref_scheme(const Prefs& p);
@@ -3911,6 +3913,7 @@ private:
     void bt_scope_edge(int64_t now);
     void bt_want(bool page);
     void post_output();
+    void post_wifi_block();
     bool jack_first(bool in, bool pick) const;
     void settle_jack();
     void headset_tap(const BtCommand& c);

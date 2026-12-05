@@ -6660,7 +6660,10 @@ void App::svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, u
         local_play([play](int64_t at) { play(at); }, now);
 }
 
-bool App::radio_possible() const { return wifi_send_ && !storage_ && wifi_page_.model().saved_count > 0; }
+bool App::radio_possible() const
+{
+    return wifi_send_ && !storage_ && prefs().wifi_radio && wifi_page_.model().saved_count > 0;
+}
 
 bool App::wall_known(int64_t wall) { return wall_year_ok(wall); }
 
@@ -14492,7 +14495,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     if (!jack_detect_ && p.output_priority == OutputPriority::Newest)
         p.output_priority = prefs().output_priority;
     bool was = prefs().companion, feedback = prefs().usb_feedback, charge = prefs().charge_limit;
-    bool debug = prefs().usb_debug, minor = prefs().minor_updates;
+    bool debug = prefs().usb_debug, minor = prefs().minor_updates, radio = prefs().bt_radio, wifi = prefs().wifi_radio;
     int speed = prefs().charge_speed;
     NavOrder nav_order = prefs().nav_order;
     NavButton nav_button = prefs().nav_button;
@@ -14523,6 +14526,14 @@ void App::apply_prefs(const Prefs& in, int64_t now)
             bt_send_->post(c);
         }
     }
+    if (p.bt_radio != radio && bt_send_) {
+        BtCommand c;
+        c.type = BtCommand::Radio;
+        c.n = p.bt_radio ? 1 : 0;
+        bt_send_->post(c);
+    }
+    if (p.wifi_radio != wifi)
+        post_wifi_block();
     if (p.usb_feedback != feedback && sys_)
         sys_->set_usb_feedback(p.usb_feedback);
     if (p.charge_limit != charge && sys_)
@@ -14639,6 +14650,34 @@ bool App::usb_debug_to(bool on, int64_t now)
     return true;
 }
 
+void App::set_bt_radio(bool on, int64_t now)
+{
+    Prefs p = prefs();
+    if (on == p.bt_radio)
+        return;
+    log_info("funeos: settings btRadio %s\n", on ? "on" : "off");
+    if (!on && pair_wait_) {
+        pair_wait_ = false;
+        pair_answer(false);
+    }
+    if (!on && player_ && (bt_sending_ || bt_holding_) && jack_detect_ && !route_in(jack_))
+        player_->pause();
+    p.bt_radio = on;
+    apply_prefs(p, now);
+    settings_.set_prefs(p, now);
+}
+
+void App::set_wifi_radio(bool on, int64_t now)
+{
+    Prefs p = prefs();
+    if (on == p.wifi_radio)
+        return;
+    log_info("funeos: settings wifiRadio %s\n", on ? "on" : "off");
+    p.wifi_radio = on;
+    apply_prefs(p, now);
+    settings_.set_prefs(p, now);
+}
+
 void App::usb_debug_changed(bool on)
 {
     uint64_t seq = prefs_ ? prefs_->flush() : 0;
@@ -14691,7 +14730,7 @@ bool App::usb_dac_on() const
     return usb_dac_scope();
 }
 
-bool App::audio_off() const { return bt_.role == BtRole::Headphones && !prefs().bt_audio; }
+bool App::audio_off() const { return !prefs().bt_radio || (bt_.role == BtRole::Headphones && !prefs().bt_audio); }
 
 bool App::route_in(JackState s) const { return !jack_detect_ || s == JackState::In; }
 
@@ -15108,7 +15147,7 @@ std::string App::web_card_value() const
 WebWant App::web_want() const
 {
     WebWant w;
-    w.hold = web_send_ && in_stack(PageId::Web) && !storage_;
+    w.hold = web_send_ && in_stack(PageId::Web) && !storage_ && prefs().wifi_radio;
     w.run = w.hold && !(sys_ && sys_->formatting());
     w.opening = web_opens_;
     const WifiModel& m = wifi_page_.model();
@@ -24747,8 +24786,10 @@ void App::set_wifi(WifiSend* s)
 {
     wifi_send_ = s;
     wifi_page_.set_send(s);
-    if (s)
+    if (s) {
+        wifi_blocked_ = !prefs().wifi_radio;
         return;
+    }
     wifi_held_ = false;
     if (!in_stack(PageId::Wifi))
         return;
@@ -24980,14 +25021,8 @@ void App::tick_at(int64_t now)
         printf("funeos: headphones eq not listed after %lld ms, playing at volume %d\n", (long long)kEqWaitMs,
                player_->volume());
     }
-    if (wifi_send_ && storage_ != wifi_blocked_) {
-        wifi_blocked_ = storage_;
-        WifiCommand b;
-        b.type = WifiCommand::Block;
-        b.n = storage_ ? 1 : 0;
-        wifi_send_->post(b);
-    }
-    bool held = wifi_send_ && in_stack(PageId::Wifi) && !storage_;
+    post_wifi_block();
+    bool held = wifi_send_ && in_stack(PageId::Wifi) && !storage_ && prefs().wifi_radio;
     if (held != wifi_held_) {
         wifi_held_ = held;
         WifiCommand c;
@@ -41519,6 +41554,18 @@ void App::post_output()
     bt_send_->post(c);
 }
 
+void App::post_wifi_block()
+{
+    bool blocked = storage_ || !prefs().wifi_radio;
+    if (!wifi_send_ || blocked == wifi_blocked_)
+        return;
+    wifi_blocked_ = blocked;
+    WifiCommand b;
+    b.type = WifiCommand::Block;
+    b.n = blocked ? 1 : 0;
+    wifi_send_->post(b);
+}
+
 void App::headset_tap(const BtCommand& c)
 {
     if (board::kHosted)
@@ -44911,7 +44958,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
     pair_cancel_ = false;
     bool busy = over_ == Over::Dialog && dialog_ != DialogKind::Power &&
                 !(dialog_ == DialogKind::PairCode && over_closing_);
-    if (storage_ || busy || (e.ask == BtAsk::Pin && kbd_.active())) {
+    if (storage_ || busy || !prefs().bt_radio || (e.ask == BtAsk::Pin && kbd_.active())) {
         BtCommand c;
         c.type = BtCommand::PairConfirm;
         c.n = 0;
@@ -44920,7 +44967,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
             c.path = e.path;
         if (bt_send_)
             bt_send_->post(c);
-        if (!off_)
+        if (!off_ && prefs().bt_radio)
             toast_.show(now, e.window == BtWindow::Companion ? "phone app" : "bluetooth", "pairing refused");
         return;
     }
@@ -45252,7 +45299,7 @@ void App::link_live(const std::string& device, bool quiet, int64_t now)
     }
     if (!device.empty())
         link_name_ = bt_name(device);
-    if (off_ || in_stack(PageId::CompanionPair) || quiet)
+    if (off_ || in_stack(PageId::CompanionPair) || quiet || (device.empty() && !prefs().bt_radio))
         return;
     toast_.show(now, device.empty() ? "phone app not linked" : "phone app linked", link_name_);
 }

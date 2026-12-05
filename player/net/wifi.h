@@ -62,6 +62,7 @@ struct WifiOptions {
     std::string txt;
     int request_ms = 2000, ping_ms = 5000, pong_ms = 2000, join_ms = 30000, address_ms = 15000, retry_ms = 2000;
     int helper_ms = board::kWifiHelperMs, lease_ms = 500;
+    bool blocked = false;
     std::function<void(const std::string&)> log;
     std::function<void(const std::string&, uint32_t)> link;
 };

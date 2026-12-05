@@ -12170,6 +12170,7 @@ int main(int argc, char** argv)
         bo.settings.last_headset = bt_path(pp.bt_last_headset);
         bo.settings.companion = pp.companion;
         bo.settings.companion_phone = bt_path(pp.companion_phone);
+        bo.settings.radio = pp.bt_radio;
         bo.settings.volume = pp.bt_role == BtRole::Headphones ? player.headset_start() : player.volume();
         bo.settings.volume_cap = player.volume_cap();
         bo.settings.number = player.percent();
@@ -12195,6 +12196,7 @@ int main(int argc, char** argv)
     std::unique_ptr<Wifi> wifi;
     WifiOptions wo;
     wo.txt = dirs.root + "/wifi.txt";
+    wo.blocked = !prefs.get().wifi_radio;
     char* real_dev = realpath(dev_dir.c_str(), nullptr);
     if (real_dev && exe_path().rfind(std::string(real_dev) + "/", 0) == 0) {
         wo.tool = env("FUNEOS_WIFI_TOOL", wo.tool.c_str());

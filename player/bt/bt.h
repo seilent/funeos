@@ -17,7 +17,7 @@ struct BtCommand {
     enum Type {
         Role, Connect, Disconnect, Forget, Pairing, Search, Pair, CloseWindow, Volume, Codec, Page, Player, PlayerSet,
         Suspend, Resume, Open, Release, Ready, ClientDelay, Track, Scope, Companion, CompanionPair, PairConfirm, Want,
-        Output, PhoneSelect, PhoneWake, Background, PairPin
+        Output, PhoneSelect, PhoneWake, Background, PairPin, Radio
     } type = Page;
     BtRole role = BtRole::Receiver;
     BtCodec codec = BtCodec::Auto;
@@ -76,6 +76,8 @@ private:
     void player_state(const BtTrack& t) override { dbus_.player_state(t); }
     uint32_t register_player(const std::string& adapter) override { return dbus_.register_player(adapter); }
     bool queued_scope(int& n) override;
+    bool queued_radio(int& n) override;
+    bool queued(BtCommand::Type t, int& n);
     void fast_connectable(bool on) override;
     int con_probe(const std::string& addr, int channel) override { return con_probe_bind(addr, channel); }
     void loop();

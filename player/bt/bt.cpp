@@ -133,18 +133,20 @@ void Bt::close()
     dbus_.close();
 }
 
-bool Bt::queued_scope(int& n)
+bool Bt::queued(BtCommand::Type t, int& n)
 {
-    if (o_.companion_only)
-        return false;
     std::lock_guard<std::mutex> l(mu_);
     for (auto it = cmds_.rbegin(); it != cmds_.rend(); ++it)
-        if (it->type == BtCommand::Scope) {
+        if (it->type == t) {
             n = it->n;
             return true;
         }
     return false;
 }
+
+bool Bt::queued_scope(int& n) { return !o_.companion_only && queued(BtCommand::Scope, n); }
+
+bool Bt::queued_radio(int& n) { return queued(BtCommand::Radio, n); }
 
 void Bt::fast_connectable(bool on)
 {
@@ -241,7 +243,7 @@ void Bt::command(const BtCommand& c, int64_t now)
 {
     if (o_.companion_only && c.type != BtCommand::Companion && c.type != BtCommand::CompanionPair &&
         c.type != BtCommand::PairConfirm && c.type != BtCommand::Page && c.type != BtCommand::Suspend &&
-        c.type != BtCommand::Resume)
+        c.type != BtCommand::Resume && c.type != BtCommand::Radio)
         return;
     core_.user_act(c.type == BtCommand::Connect || c.type == BtCommand::Disconnect || c.type == BtCommand::Forget ||
                    c.type == BtCommand::Pair);
@@ -311,6 +313,9 @@ void Bt::command(const BtCommand& c, int64_t now)
         break;
     case BtCommand::Output:
         core_.set_output(c.n != 0, now);
+        break;
+    case BtCommand::Radio:
+        core_.set_radio(c.n != 0);
         break;
     case BtCommand::PhoneSelect:
         core_.phone_select(c.path, now);

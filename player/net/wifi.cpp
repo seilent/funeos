@@ -108,6 +108,7 @@ bool Wifi::start()
         down_ = true;
         return false;
     }
+    blocked_ = o_.blocked;
     kick(wake_);
     th_ = std::thread([this] { loop(); });
     pthread_setname_np(th_.native_handle(), "fd-wifi");
@@ -445,7 +446,8 @@ void Wifi::fail_once()
         attached_ = false;
         m_.up = false;
         ping_fails_ = 0;
-        helper("up");
+        if (want_)
+            helper("up");
         return;
     }
     ping_at_ = wifi_now_ms() + o_.ping_ms;
@@ -854,7 +856,7 @@ void Wifi::command(const WifiCommand& c)
     case WifiCommand::Scan:
         if (m_.lost) {
             m_.lost = false;
-            if (raised_)
+            if (raised_ && want_)
                 helper("up");
         }
         scan_wanted_ = true;

@@ -262,14 +262,14 @@ const char* jack_output_shown(JackOutput o)
 
 bool output_bt(const Prefs& p, bool jack_in)
 {
-    if (!p.bt_audio)
+    if (!p.bt_audio || !p.bt_radio)
         return false;
     return !jack_in || p.output_priority != OutputPriority::Headphones;
 }
 
 bool pick_stands(const Prefs& p, bool detect)
 {
-    return !detect && p.bt_pick && p.bt_audio && p.output_priority == OutputPriority::Headphones;
+    return !detect && p.bt_pick && p.bt_audio && p.bt_radio && p.output_priority == OutputPriority::Headphones;
 }
 
 bool boot_output_bt(const Prefs& p, bool jack_in, bool detect) { return output_bt(p, jack_in) || pick_stands(p, detect); }
@@ -453,6 +453,8 @@ std::string prefs_text(const Prefs& p)
     kv("btCodec", kCodecs[(int)p.bt_codec]);
     kv("btCodecHeadphones", kCodecs[(int)p.bt_codec_headphones]);
     kv("btAudio", p.bt_audio ? "on" : "off");
+    if (board::kBtCleared)
+        kv("btRadio", p.bt_radio ? "on" : "off");
     kv("digitalFilter", std::to_string(p.filter));
     if (board::kHasFullScale)
         kv("outputGain", gain_word(p.output_gain));
@@ -483,6 +485,8 @@ std::string prefs_text(const Prefs& p)
     kv("scrobble", scrobble_word(p.scrobble));
     if (board::kHasWifi)
         kv("streaming", p.streaming ? "on" : "off");
+    if (board::kHasWifi)
+        kv("wifiRadio", p.wifi_radio ? "on" : "off");
     if (board::kPlayerPkg)
         kv("minorUpdates", p.minor_updates ? "on" : "off");
     if (board::kPlayerPkg && p.auto_notice)
@@ -525,9 +529,11 @@ std::string prefs_backup_text(const Prefs& p)
     size_t at = t.find(form);
     if (at != std::string::npos)
         t.erase(at, form.size());
-    at = t.find("\nusbDebug=");
-    if (at != std::string::npos)
-        t.erase(at + 1, t.find('\n', at + 1) - at);
+    for (const char* k : {"\nusbDebug=", "\nbtRadio=", "\nwifiRadio="}) {
+        at = t.find(k);
+        if (at != std::string::npos)
+            t.erase(at + 1, t.find('\n', at + 1) - at);
+    }
     return t;
 }
 
@@ -603,6 +609,12 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "btAudio") {
             r.bt_audio = true;
             p.bt_audio = v != "off";
+        } else if (k == "btRadio") {
+            if (board::kBtCleared)
+                p.bt_radio = v != "off";
+        } else if (k == "wifiRadio") {
+            if (board::kHasWifi)
+                p.wifi_radio = v != "off";
         } else if (k == "outputPriority") {
             r.priority = true;
             for (OutputPriority o : {OutputPriority::Newest, OutputPriority::Headphones, OutputPriority::Bluetooth})

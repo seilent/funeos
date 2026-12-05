@@ -37,7 +37,7 @@ board_facts "$board" 2> /dev/null && "$repo/build/lib/facts.sh" "$board" >&2 &&
 [[ $pin =~ ^v[0-9]+\.[0-9]+\.(0|[0-9]+\.[0-9]+)$ ]] || die "$pin is not an exact image tag vX.Y.0 or vX.Y.Z.N"
 pseq=$("$repo/build/sign/fwseq.sh" "$pin")
 [[ $pseq != 0 ]] || die "$pin gives no seq"
-pinrev=$(git -C "$gitdir" rev-parse --verify -q "$pin^{commit}") || die "no tag $pin in $gitdir (FUNEOS_SIGN_GIT)"
+pinrev=$(board_rev "$gitdir" "$board" "$pin") || die "no refs/board/$board/$pin and no tag $pin in $gitdir (FUNEOS_SIGN_GIT)"
 st=("$repo/build/sign/fwstate.py")
 sha() { sha256sum < "$1" | cut -c1-64; }
 pd='' w=''

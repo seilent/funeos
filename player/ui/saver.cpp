@@ -10635,7 +10635,7 @@ std::shared_ptr<const Saver::MvPages> Saver::mv_pages(const std::shared_ptr<cons
                 b = span == MvPageSpan::Intro ? p.lines[(size_t)p.first].show : p.end;
         std::vector<uint8_t> on;
         for (uint8_t i = 0; i < k.n_pages; i++)
-            if (k.pages[i].span == span && !empty(k.pages[i]))
+            if (k.pages[i].span == span && k.pages[i].instead == kMvNone && !empty(k.pages[i]))
                 on.push_back(i);
         if (on.empty())
             continue;
@@ -10698,7 +10698,13 @@ std::shared_ptr<const Saver::MvPages> Saver::mv_pages(const std::shared_ptr<cons
                     drop = (int)x;
             if (drop < 0)
                 break;
+            uint8_t gone = on[(size_t)drop];
             on.erase(on.begin() + drop);
+            for (uint8_t i = 0; i < k.n_pages; i++)
+                if (k.pages[i].instead == gone && !empty(k.pages[i])) {
+                    on.insert(on.begin() + drop, i);
+                    break;
+                }
             lead = !on.empty() ? k.pages[on.back()].lead_ms : lead;
             rooms();
         }

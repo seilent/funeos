@@ -1,18 +1,16 @@
 # funeOS
 
-Music player firmware for the TempoTec V1, the HiBy R1 and the Sony NW-A105. It replaces the stock player.
+Music player firmware for portable music players. It replaces the stock player.
 
-## Recovery
-
-The V1 and R1 have their own recovery: safe start, brightness, screen off and max volume, backup and restore to the
-card, settings and factory reset, USB storage, a log copy, and firmware flashing from the card. Power menu > recovery
-(Settings > Power with the power menu off), or hold Play while it boots.
+It works best with [funeCOMP](https://github.com/seilent/funecomp), the Android app for funeOS.
 
 ## Devices
 
-It started on the AP80. Then I bought a TempoTec V1, which is simply the better device. AP80 work is halted. Other
-devices come once I have them.  
-Support for NW-A30 ~ 50 and DX160 will be added.  
+- TempoTec V1
+- HiBy R1
+- Sony NW-A105
+
+In progress: the Sony NW-A30 and NW-A50 series, the iBasso DX160 and the Hidizs AP80.
 
 ## Install
 
@@ -20,6 +18,27 @@ Firmware images are on [funeos.com](https://funeos.com).
 
 The NW-A105 installs from Windows with funeos-install.exe, on the same page. It fetches the image itself and walks
 through the A105's settings, a backup and the install.
+
+## funeCOMP
+
+The Android app for funeOS, over Bluetooth:
+
+- Playback, volume, queue, library, settings and EQ from the phone
+- Lyrics fetched on the phone and sent to the player
+- Artist photos fetched on the phone, shown as the Now Playing backdrop
+
+Pair it from Settings > system > phone app, then pair phone app. The APK is on [funeos.com](https://funeos.com),
+the source at [seilent/funecomp](https://github.com/seilent/funecomp).
+
+## Recovery
+
+The V1 and R1 have their own recovery: safe start, brightness, screen off and max volume, backup and restore to the
+card, settings and factory reset, USB storage and USB debugging, a log copy, firmware flashing from the card, and the
+built in player back after a player update. Power menu > recovery (Settings > Power with the power menu off), or hold
+Play while it boots.
+
+The NW-A105's recovery installs an image from the card, boots Android or reboots to fastboot. Power menu > reboot >
+recovery.
 
 ## Audiobooks
 

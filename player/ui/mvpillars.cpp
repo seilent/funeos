@@ -9,9 +9,12 @@ namespace fd {
 
 namespace {
 
-constexpr uint32_t kPillarInk = 0x0b0b0b, kPillarLight = 0xffffff;
+constexpr uint32_t kPillarInk = 0x0b0b0b, kPillarLight = 0xffffff, kPillarTitleInk = 0x171717, kPillarEndInk = 0xececec,
+                   kPillarDusk = 0x1a1a1a;
 constexpr uint8_t kPillarStack = 0, kPillarLow = 1, kPillarMid = 2, kPillarSpaced = 3, kPillarEdge = 4,
-                  kPillarBand = 5, kPillarCol = 6, kPillarSideL = 7, kPillarSideR = 8, kPillarCredits = 9;
+                  kPillarBand = 5, kPillarCol = 6, kPillarSideL = 7, kPillarSideR = 8, kPillarTitle = 9,
+                  kPillarEndTitle = 10, kPillarRows = 11;
+constexpr uint8_t kPillarOutro = 1;
 
 constexpr MvLayout pillar_base(MvForm f, MvPart at, fx size, fx pitch)
 {
@@ -37,9 +40,24 @@ constexpr MvLayout pillar_fade(MvLayout k, int in_ms)
     return k;
 }
 
-constexpr std::array<MvLayout, 10> pillar_layouts()
+constexpr MvLayout pillar_title(fx y, uint32_t rgb, uint32_t light, fx spread, int spread_ms)
 {
-    std::array<MvLayout, 10> a{};
+    MvLayout k;
+    k.part[0] = {MvPlace::Home, kHalf, y, mv_anchor(kMvMid, kMvMid)};
+    k.size = fx_int(65);
+    k.min_size = fx_int(28);
+    k.lines = 2;
+    k.piece_pitch = mv_fr(1.2);
+    k.rgb = rgb;
+    k.rgb_light = light;
+    k.spread = spread;
+    k.spread_ms = fx_int(spread_ms);
+    return k;
+}
+
+constexpr std::array<MvLayout, 12> pillar_layouts()
+{
+    std::array<MvLayout, 12> a{};
     MvLayout& corner = a[kPillarStack] = pillar_fade(
         pillar_base(MvForm::Row, {MvPlace::Home, mv_fr(0.06), mv_fr(0.56), mv_anchor(kMvLeft, kMvTop)}, tok::mvSub,
                     mv_fr(1.45)),
@@ -105,19 +123,26 @@ constexpr std::array<MvLayout, 10> pillar_layouts()
     side.latin_track = mv_fr(0.03);
     MvLayout& right = a[kPillarSideR] = a[kPillarSideL];
     right.part[0] = {MvPlace::Home, mv_fr(0.906), mv_fr(0.66), mv_anchor(kMvRight, kMvMid)};
-    MvLayout& credits = a[kPillarCredits];
-    credits.form = MvForm::Block;
-    credits.part[0] = {MvPlace::Home, kHalf, mv_fr(0.6), mv_anchor(kMvMid, kMvMid)};
-    credits.size = tok::mvSub;
-    credits.line_pitch = mv_fr(2.9);
-    credits.step_x = fx_int(6);
-    credits.rgb = kPillarInk;
-    credits.rgb_light = kPillarLight;
-    credits.plain = true;
+    a[kPillarTitle] = pillar_title(kHalf, kPillarTitleInk, kPillarLight, mv_fr(0.069), 300);
+    MvLayout& end = a[kPillarEndTitle] = pillar_title(mv_fr(0.3), kPillarEndInk, kPillarEndInk, mv_fr(0.147), 500);
+    end.size = fx_int(62);
+    end.glow = kPillarEndInk;
+    end.glow_em = mv_fr(0.34);
+    end.halo = 133;
+    MvLayout& rows = a[kPillarRows];
+    rows.part[0] = {MvPlace::Home, kHalf, mv_fr(0.428), mv_anchor(kMvMid, kMvTop)};
+    rows.size = tok::mvSub;
+    rows.min_size = tok::mvSub;
+    rows.line_pitch = mv_fr(2.5);
+    rows.rgb = kPillarEndInk;
+    rows.rgb_light = kPillarEndInk;
+    rows.halo = 0;
+    rows.spread_gap = kOne;
+    rows.spread_ms = fx_int(500);
     return a;
 }
 
-constexpr std::array<MvLayout, 10> kPillarLayouts = pillar_layouts();
+constexpr std::array<MvLayout, 12> kPillarLayouts = pillar_layouts();
 
 constexpr uint8_t kPillarIntro[] = {kPillarStack}, kPillarSix[] = {6}, kPillarFlat[] = {kPillarBand},
                   kPillarKana[] = {kPillarEdge}, kPillarTwo[] = {2}, kPillarSides[] = {kPillarSideL, kPillarSideR};
@@ -128,15 +153,76 @@ constexpr MvDeckSet kPillarDecks[] = {
     {MvRole::LastVerse, {kPillarSides, kPillarSides}, nullptr, 2, MvStep::Line, kMvAny, kMvAny, false, true, 0},
 };
 
+constexpr MvEvent pillar_black()
+{
+    MvEvent e{MvEvKind::Fill, MvEvGroup::Over, MvMark::TrackEnd, 0, -500, 500, 0, 0, kOne, 0x000000};
+    e.hides = 1 << kPillarOutro;
+    return e;
+}
+
+constexpr MvEvent pillar_card(MvEvGroup group, int32_t offset_ms, int32_t dur_ms, fx a, fx b, uint32_t rgb, bool end)
+{
+    MvEvent e{MvEvKind::Fill, group, MvMark::Page, 0, offset_ms, dur_ms, 0, a, b, rgb};
+    e.layout = kPillarEndTitle;
+    e.shown = end;
+    return e;
+}
+
+constexpr MvEvent pillar_stars(MvRole role, uint8_t sprite)
+{
+    MvEvent e{MvEvKind::Sprite, MvEvGroup::Under, MvMark::LineStart, 0, 0, -1, 0, 0, 0, 0, role, 0, 0, kMvNone, sprite};
+    e.hides = 1 << kPillarOutro;
+    return e;
+}
+
 constexpr MvEvent kPillarEvents[] = {
     {MvEvKind::Flash, MvEvGroup::Over, MvMark::TrackStart},
     {MvEvKind::Blur, MvEvGroup::Ground, MvMark::Entry, 0, -350, 500},
-    {MvEvKind::Card, MvEvGroup::Over, MvMark::TrackStart},
-    {MvEvKind::Fill, MvEvGroup::Over, MvMark::TrackEnd, 0, -500, 500, 0, 0, kOne, 0x000000},
-    {MvEvKind::Sprite, MvEvGroup::Under, MvMark::LineStart, 0, 0, -1, 0, 0, 0, 0, MvRole::Chorus, 0, 0, kMvNone, 0},
-    {MvEvKind::Sprite, MvEvGroup::Under, MvMark::LineStart, 0, 0, -1, 0, 0, 0, 0, MvRole::Chorus, 0, 0, kMvNone, 1},
-    {MvEvKind::Sprite, MvEvGroup::Under, MvMark::LineStart, 0, 0, -1, 0, 0, 0, 0, MvRole::Bridge, 0, 0, kMvNone, 0},
+    pillar_black(),
+    pillar_card(MvEvGroup::Under, 0, -1, kOne, kOne, kPillarDusk, false),
+    pillar_card(MvEvGroup::Over, -2800, 1400, 0, kOne, 0x000000, true),
+    pillar_card(MvEvGroup::Over, -1400, 1400, kOne, kOne, 0x000000, true),
+    pillar_stars(MvRole::Chorus, 0),
+    pillar_stars(MvRole::Chorus, 1),
+    pillar_stars(MvRole::Bridge, 0),
 };
+
+constexpr MvTitleRow pillar_name(MvField field, const char* label, uint8_t layout)
+{
+    MvTitleRow r;
+    r.field = field;
+    r.label = label;
+    r.name_align = field == MvField::Title ? kMvMid : kMvRight;
+    r.face = r.label_face = MvFace::Serif;
+    r.weight = r.label_weight = Weight::Regular;
+    r.layout = layout;
+    if (label) {
+        r.gap = fx_int(2);
+        r.track = mv_fr(0.05);
+    }
+    return r;
+}
+
+constexpr MvTitleRow kPillarIntroRows[] = {pillar_name(MvField::Title, nullptr, kPillarTitle)};
+constexpr MvTitleRow kPillarEndRows[] = {pillar_name(MvField::Title, nullptr, kPillarEndTitle),
+                                         pillar_name(MvField::Artist, "Artist", kPillarRows),
+                                         pillar_name(MvField::Album, "Album", kPillarRows)};
+
+constexpr MvPage pillar_intro()
+{
+    MvPage g{MvPageSpan::Intro, kPillarIntroRows, (uint8_t)std::size(kPillarIntroRows), {0, 0, 1400}, {0, 0, 1000},
+             true, true};
+    g.under_card = true;
+    return g;
+}
+
+constexpr MvPage kPillarPages[] = {
+    pillar_intro(),
+    {MvPageSpan::Outro, kPillarEndRows, (uint8_t)std::size(kPillarEndRows), {2800, 0, 5650}, {2800, 0, 1500}, true,
+     true},
+};
+
+static_assert(kPillarPages[kPillarOutro].span == MvPageSpan::Outro, "the track end black hides the outro page");
 
 constexpr MvSprite kPillarSprites[] = {
     {MvShape::Star, 9, 4, fx_int(9), fx_int(4), 0, 0, 0xffffff, 230},
@@ -177,7 +263,8 @@ constexpr MvLook pillars_look()
     k.blur_levels = 2;
     k.blur[0] = mv_fr(0.012);
     k.blur[1] = mv_fr(0.035);
-    k.credits = kPillarCredits;
+    k.pages = kPillarPages;
+    k.n_pages = (uint8_t)std::size(kPillarPages);
     k.gap_ms = 8000;
     k.intro_gap_ms = 5000;
     k.intro_cap = 6;

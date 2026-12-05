@@ -1032,6 +1032,70 @@ struct SaverSink {
     }
 };
 
+constexpr int accum_side(size_t bytes)
+{
+    int s = 1;
+    while ((size_t)(s + 1) * (s + 1) * 12 + (size_t)(s + 1) * 2 <= bytes)
+        s++;
+    return s;
+}
+
+constexpr size_t kMvAdam7Room = 8 * (size_t)kArtMaxWidth + 51 * (size_t)kPortraitH + (256u << 10);
+constexpr int kMvAdam7 = std::min(kPortraitH, accum_side(kArtArena - kMvAdam7Room));
+
+struct MvSink {
+    Image* img = nullptr;
+    std::vector<uint32_t>* map = nullptr;
+    std::vector<int> luma;
+    int vx = 0, vy = 0, vw = 1, vh = 1, rows = 0;
+    Arena* arena = nullptr;
+    RowScale up;
+    bool scaled = false;
+    void (*poll)(void* ctx) = nullptr;
+    void* ctx = nullptr;
+
+    static bool start(void* p, int w, int h)
+    {
+        MvSink& s = *(MvSink*)p;
+        s.rows = h;
+        s.scaled = w != s.img->w || h != s.img->h;
+        return !s.scaled || s.up.init(*s.arena, w, h, s.img->w, s.img->h, out, p);
+    }
+
+    static void out(void* p, int y, const JSAMPLE* rgb)
+    {
+        MvSink& s = *(MvSink*)p;
+        Image& m = *s.img;
+        bool in_y = y >= s.vy && y < s.vy + s.vh;
+        size_t row = in_y ? (size_t)((y - s.vy) * kMvGrid / s.vh) * kMvGrid : 0;
+        for (int x = 0; x < m.w; x++) {
+            const JSAMPLE* c = rgb + x * 3;
+            m.mem[m.index(x, y)] = LiveF::pack((uint32_t)c[0] << 16 | (uint32_t)c[1] << 8 | c[2]);
+            int l = (c[0] * 2 + c[1] * 5 + c[2]) >> 3;
+            if (in_y && x >= s.vx && x < s.vx + s.vw) {
+                size_t i = row + (size_t)((x - s.vx) * kMvGrid / s.vw);
+                (*s.map)[i] += (uint32_t)((x > 0 ? std::abs(l - s.luma[(size_t)x - 1]) : 0) +
+                                          (y > 0 ? std::abs(l - s.luma[(size_t)x]) : 0));
+            }
+            s.luma[(size_t)x] = l;
+        }
+    }
+
+    static void put(void* p, int y, const JSAMPLE* rgb)
+    {
+        MvSink& s = *(MvSink*)p;
+        if (s.poll && (y & 15) == 0)
+            s.poll(s.ctx);
+        if (!s.scaled) {
+            out(p, y, rgb);
+            return;
+        }
+        s.up.push(y, rgb);
+        if (y == s.rows - 1)
+            s.up.finish();
+    }
+};
+
 struct FanSink {
     PixSink to[3];
     int n = 0;
@@ -4564,6 +4628,7 @@ void ArtService::cover_job(CoverAsk& a)
 void ArtService::decode(DecodeAsk a)
 {
     size_t k = (size_t)a.kind;
+    a.at = timing_ns();
     if (sync_) {
         {
             std::lock_guard<std::mutex> l(mu_);
@@ -4582,9 +4647,18 @@ void ArtService::decode(DecodeAsk a)
         if (d.fly && d.fly != a.id)
             decode_stop_[k] = true;
         d.want = a.id;
+        d.done.clear();
+        if (a.id && (quit_ || !th_.joinable())) {
+            DecodeDone s;
+            s.kind = a.kind;
+            s.id = a.id;
+            s.status = ArtStatus::Failed;
+            s.why = "the art service is stopped";
+            d.done.push_back(std::move(s));
+            a = DecodeAsk{};
+        }
         d.pending = a.id != 0;
         d.ask = a.id ? std::move(a) : DecodeAsk{};
-        d.done.clear();
     }
     cv_.notify_one();
 }
@@ -4593,7 +4667,10 @@ void ArtService::rush(DecodeFor kind, uint64_t id)
 {
     {
         std::lock_guard<std::mutex> l(mu_);
-        DecodeSlot& d = decodes_[(size_t)kind];
+        size_t k = (size_t)kind;
+        DecodeSlot& d = decodes_[k];
+        if (id && d.fly == id)
+            decode_rushed_[k] = true;
         if (!id || !d.pending || d.ask.id != id)
             return;
         d.ask.urgent = true;
@@ -4614,7 +4691,9 @@ bool ArtService::take_decode(DecodeDone& out)
 
 int ArtService::decode_pick(bool urgent) const
 {
-    for (DecodeFor k : {DecodeFor::Saver}) {
+    static constexpr DecodeFor kOrder[2][kDecodeKinds] = {{DecodeFor::Saver, DecodeFor::Mv},
+                                                          {DecodeFor::Mv, DecodeFor::Saver}};
+    for (DecodeFor k : kOrder[urgent ? 1 : 0]) {
         const DecodeSlot& d = decodes_[(size_t)k];
         if (d.pending && (!urgent || d.ask.urgent))
             return (int)k;
@@ -4625,12 +4704,36 @@ int ArtService::decode_pick(bool urgent) const
 void ArtService::decode_job(DecodeAsk& a)
 {
     size_t k = (size_t)a.kind;
-    int64_t t0 = timing_ns();
     DecodeDone d;
     d.kind = a.kind;
     d.id = a.id;
+    if (a.kind == DecodeFor::Mv)
+        mv_rows(a, d);
+    else
+        saver_rows(a, d);
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        DecodeSlot& s = decodes_[k];
+        s.fly = 0;
+        if (s.want != a.id)
+            return;
+        if (s.pending && s.ask.id == a.id) {
+            if (d.status == ArtStatus::Stopped)
+                return;
+            s.pending = false;
+            s.ask = DecodeAsk{};
+        }
+        s.done.push_back(std::move(d));
+    }
+    wake();
+}
+
+void ArtService::saver_rows(DecodeAsk& a, DecodeDone& d)
+{
+    size_t k = (size_t)a.kind;
+    int64_t t0 = timing_ns();
     long need = a.need;
-    if (a.kind == DecodeFor::Saver) {
+    {
         std::lock_guard<std::mutex> l(mu_);
         need += (ground_pending_ ? ground_ask_.need : 0) + (lay_pending_ ? lay_ask_.need : 0) +
                 (fold_pending_ ? fold_ask_.need : 0) + (cover_pending_ ? cover_need_kb(cover_ask_.w, cover_ask_.h) : 0);
@@ -4683,21 +4786,135 @@ void ArtService::decode_job(DecodeAsk& a)
     if (t0 && d.ok)
         log_info("funeos: saver art %016llx %dx%d built in %.1f ms, arena peak %zu KiB\n", (unsigned long long)a.id,
                  d.img->w, d.img->h, ms(mono_ns() - t0), d.arena_peak >> 10);
-    {
-        std::lock_guard<std::mutex> l(mu_);
-        DecodeSlot& s = decodes_[k];
-        s.fly = 0;
-        if (s.want != a.id)
-            return;
-        if (s.pending && s.ask.id == a.id) {
-            if (d.status == ArtStatus::Stopped)
-                return;
-            s.pending = false;
-            s.ask = DecodeAsk{};
-        }
-        s.done.push_back(std::move(d));
+}
+
+void ArtService::mv_lift(void* p)
+{
+    MvLift& m = *(MvLift*)p;
+    ArtService& s = *m.svc;
+    if (m.raised || s.sync_ || !board::kUiRt || !s.ui_fifo() || !(m.urgent || s.decode_rushed_[m.k].load()))
+        return;
+    s.art_nice(0);
+    m.raised = true;
+}
+
+void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
+{
+    size_t k = (size_t)a.kind;
+    int64_t t0 = timing_ns();
+    long mem[3][2] = {{-1, -1}, {-1, -1}, {-1, -1}}, nice[2] = {0, 0};
+    long long cpu[2][2] = {{0, 0}, {0, 0}};
+    double dec = 0;
+    long seen = -1;
+    auto task = [&](int i) {
+        char p[64];
+        snprintf(p, sizeof p, "/proc/self/task/%d/stat", (int)self_tid());
+        FILE* f = fopen(p, "re");
+        char buf[512] = {};
+        size_t n = f ? fread(buf, 1, sizeof buf - 1, f) : 0;
+        if (f)
+            fclose(f);
+        const char* e = n ? strrchr(buf, ')') : nullptr;
+        e = e ? strchr(e + 2, ' ') : nullptr;
+        long long v[16] = {};
+        for (int j = 0; e && j < 16; j++)
+            if (sscanf(e + 1, "%lld", &v[j]) != 1 || !(e = strchr(e + 1, ' ')))
+                e = nullptr;
+        cpu[i][0] = v[10];
+        cpu[i][1] = v[11];
+        nice[i] = (long)v[15];
+    };
+    auto room = [&](int i) {
+        mem[i][0] = mem::meminfo_kb("/proc/meminfo", "SwapFree:");
+        mem[i][1] = mem::available_kb("/proc/meminfo");
+    };
+    if (t0) {
+        task(0);
+        room(0);
     }
-    wake();
+    bool tried = false;
+    MvLift lift{this, k, a.urgent, false};
+    mv_lift(&lift);
+    if (!cover_room("mv", a.id, a.need, &seen)) {
+        d.room = true;
+        d.why = "no memory room for the ground";
+    } else if (!arena_ready()) {
+        d.held = true;
+    } else {
+        auto img = std::make_shared<Image>();
+        img->w = a.w;
+        img->h = a.h;
+        img->mem.resize((size_t)a.w * a.h);
+        std::vector<uint32_t> map((size_t)kMvGrid * kMvGrid);
+        MvSink sink;
+        sink.img = img.get();
+        sink.map = &map;
+        sink.luma.resize((size_t)a.w);
+        sink.vw = std::clamp(a.vw, 1, a.w);
+        sink.vh = std::clamp(a.vh, 1, a.h);
+        sink.vx = (a.w - sink.vw) / 2;
+        sink.vy = (a.h - sink.vh) / 2;
+        sink.arena = &arena_;
+        sink.poll = mv_lift;
+        sink.ctx = &lift;
+        for (const ArtSource& s : track_sources(a.snap.get(), a.track, nullptr)) {
+            int fd = ::open(s.path.c_str(), O_RDONLY | O_CLOEXEC);
+            if (fd < 0 && errno == ENOENT)
+                continue;
+            if (fd < 0) {
+                d.why = s.path + ": " + strerror(errno);
+                break;
+            }
+            if (stale(fd, s)) {
+                ::close(fd);
+                continue;
+            }
+            uint64_t len = s.len;
+            if (!len) {
+                struct stat st;
+                len = fstat(fd, &st) == 0 ? (uint64_t)st.st_size : 0;
+            }
+            std::fill(map.begin(), map.end(), 0);
+            std::string why;
+            mv_lift(&lift);
+            int64_t p0 = t0 ? mono_ns() : 0;
+            d.status = decode_rows(fd, s.off, len, s.kind, a.w, a.h, arena_, PixSink{MvSink::put, &sink, MvSink::start},
+                                   &decode_stop_[k], &why, kMvAdam7);
+            ::close(fd);
+            d.arena_peak = std::max(d.arena_peak, arena_.peak());
+            arena_.reset();
+            if (t0) {
+                dec += ms(mono_ns() - p0);
+                room(1);
+            }
+            d.ok = d.status == ArtStatus::Ok;
+            d.held = d.status == ArtStatus::Stopped;
+            if (d.ok) {
+                d.img = std::move(img);
+                d.map = std::move(map);
+            }
+            if (d.ok || d.held)
+                break;
+            tried = tried || !why.empty();
+            d.why = why.empty() ? d.why : why;
+        }
+    }
+    if (lift.raised)
+        art_nice(10);
+    d.none = !d.ok && !d.held && !tried && d.why.empty();
+    if (t0 && d.ok)
+        log_info("funeos: mv ground %016llx %dx%d built in %.1f ms\n", (unsigned long long)a.id, a.w, a.h,
+                 ms(mono_ns() - t0));
+    if (t0) {
+        task(1);
+        room(2);
+        log_info("funeos: mv ground %016llx %dx%d phases wait %.1f decode %.1f total %.1f ms ok %d nice %ld %ld utime "
+                 "%lld %lld stime %lld %lld swapfree %ld %ld %ld memavail %ld %ld %ld kB arena peak %zu kB need %ld "
+                 "avail %ld kB\n",
+                 (unsigned long long)a.id, a.w, a.h, a.at ? ms(t0 - a.at) : -1.0, dec, ms(mono_ns() - t0), (int)d.ok,
+                 nice[0], nice[1], cpu[0][0], cpu[1][0], cpu[0][1], cpu[1][1], mem[0][0], mem[1][0], mem[2][0],
+                 mem[0][1], mem[1][1], mem[2][1], d.arena_peak >> 10, a.need, seen);
+    }
 }
 
 void ArtService::ground(GroundAsk a)
@@ -6337,6 +6554,7 @@ void ArtService::run()
                 d.pending = false;
                 d.fly = da.id;
                 decode_stop_[k] = false;
+                decode_rushed_[k] = false;
                 task = 19;
             };
             if (dec && mv_pending_ && mv_rush_ == mv_ask_.id) {

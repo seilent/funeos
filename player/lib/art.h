@@ -383,26 +383,30 @@ struct MvDone {
     std::vector<uint32_t> map;
 };
 
-enum class DecodeFor : uint8_t { Saver };
-constexpr int kDecodeKinds = (int)DecodeFor::Saver + 1;
+enum class DecodeFor : uint8_t { Saver, Mv };
+constexpr int kDecodeKinds = (int)DecodeFor::Mv + 1;
 
 struct DecodeAsk {
     DecodeFor kind = DecodeFor::Saver;
     uint64_t id = 0;
     ArtSource src;
     std::vector<uint8_t> bytes;
-    int w = 0, h = 0;
+    std::shared_ptr<const Snapshot> snap;
+    uint32_t track = ~0u;
+    int w = 0, h = 0, vw = 0, vh = 0;
     long need = 0;
+    int64_t at = 0;
     bool urgent = false;
 };
 
 struct DecodeDone {
     DecodeFor kind = DecodeFor::Saver;
     uint64_t id = 0;
-    bool ok = false, held = false, room = false;
+    bool ok = false, held = false, room = false, none = false;
     ArtStatus status = ArtStatus::Ok;
     std::string why;
     std::shared_ptr<const Image> img;
+    std::vector<uint32_t> map;
     size_t arena_peak = 0;
 };
 
@@ -705,6 +709,14 @@ private:
     bool tile_cover(const Image& t, int w, int h, Backdrop* x888, Image* plain, Image* folded, size_t& peak);
     void cover_job(CoverAsk& a);
     void decode_job(DecodeAsk& a);
+    void saver_rows(DecodeAsk& a, DecodeDone& d);
+    struct MvLift {
+        ArtService* svc = nullptr;
+        size_t k = 0;
+        bool urgent = false, raised = false;
+    };
+    static void mv_lift(void* p);
+    void mv_rows(DecodeAsk& a, DecodeDone& d);
     int decode_pick(bool urgent) const;
     bool decode_any() const
     {
@@ -843,7 +855,7 @@ private:
         std::deque<DecodeDone> done;
     };
     DecodeSlot decodes_[kDecodeKinds];
-    std::atomic<bool> decode_stop_[kDecodeKinds] = {};
+    std::atomic<bool> decode_stop_[kDecodeKinds] = {}, decode_rushed_[kDecodeKinds] = {};
     GroundAsk ground_ask_;
     uint64_t ground_want_ = 0;
     bool ground_pending_ = false;

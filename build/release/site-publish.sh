@@ -805,10 +805,16 @@ EOF
         die "the backup copy $backlogin:$bdir/player/feed.txt does not read back as $f"
     say "backup copy of player/feed.txt brought up"
 }
+feedform() { ! grep -qvE '^[0-9a-f]{64} [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z [0-9a-f]{64}$' "$1"; }
 feed_record() {
-    local built
+    local built f=$kept/player/feed.txt
     built=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["built"])' "$1") || die "$1 has no built"
-    printf '%s %s %s\n' "$(sha "$1")" "$built" "$(sha "$2")" >> "$kept/player/feed.txt"
+    {
+        [[ ! -f $f ]] || cat "$f"
+        printf '%s %s %s\n' "$(sha "$1")" "$built" "$(sha "$2")"
+    } > "$f.tmp"
+    feedform "$f.tmp" || die "$f.tmp holds a line other than LISTSHA BUILT SIGSHA"
+    mv -f "$f.tmp" "$f"
     feed_sync
 }
 feed_published() {
@@ -818,8 +824,7 @@ feed_published() {
     mkdir -p "$kept/player"
     feed_sync
     if [[ -f $f ]]; then
-        ! grep -qvE '^[0-9a-f]{64} [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z [0-9a-f]{64}$' "$f" ||
-            die "$f holds a line other than LISTSHA BUILT SIGSHA"
+        feedform "$f" || die "$f holds a line other than LISTSHA BUILT SIGSHA"
         last=$(tail -n 1 "$f")
     fi
     if [[ -n $s && $s != "${last%% *}" ]]; then

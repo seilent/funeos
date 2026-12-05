@@ -10694,7 +10694,7 @@ std::shared_ptr<const Saver::MvPages> Saver::mv_pages(const std::shared_ptr<cons
                     w.step = was->step;
                     w.fixed = was->fixed;
                 }
-            } else if (r.from < pos && first < pos - r.show && r.to - pos < r.least) {
+            } else if (r.from < pos && first < pos - r.show && r.to - pos < (g.late_ms ? g.late_ms : r.least)) {
                 set->recs.resize(x0);
             } else if (r.from < pos && first < pos - r.show) {
                 int64_t full = 0, held = 0, fast = 0, length = 0, rate = 0, fixed = 0;

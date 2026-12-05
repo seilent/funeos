@@ -929,7 +929,7 @@ kept_join() {
 }
 stage() {
     [[ $# == 4 ]] || usage
-    local v=$1 a s notes seq rev k b f name kind r sumf h fs ss kid sb sv sseq ssize ssha rec iso line tree tr n pin pins bt nsrc mtp
+    local v=$1 a s notes seq rev k b f bf name names kind r sumf h fs ss kid sb sv sseq ssize ssha rec iso line tree tr n pin pins bt nsrc mtp
     local srcsum src join=0 kern=0
     local -a bs=() kb=()
     local -A fname=() fdir=() fkind=() fsum=() ssum=() rsum=()
@@ -953,10 +953,25 @@ stage() {
     [[ -s $run/notes.txt ]] || die "git archive $v's build/release/changes.txt has no $v line"
     ssh -o BatchMode=yes "$lhost" "cat $(printf %q "$ldir/signed.txt")" < /dev/null > "$run/ledger.txt" 8>&- ||
         die "cannot read the backup ledger $lhost:$ldir/signed.txt"
+    . "$a/player/dev/boards.sh"
     for b in $(boards_for "$seq"); do
         refcheck "$b" "$v" "$review/$v/sums-$b.txt"
         [[ $(board_rev "$gitco" "$b" "$v") == "$rev" ]] || continue
-        awk -v t="$v" -v b="$b" '$1 == t && $2 == b {f = 1} END {exit !f}' "$run/ledger.txt" || continue
+        if ! awk -v t="$v" -v b="$b" '$1 == t && $2 == b {f = 1} END {exit !f}' "$run/ledger.txt"; then
+            names=$(board_names) || die "no board names in $a/player/board/boards.txt"
+            grep -qxF "$b" <<< "$names" || continue
+            board_facts "$b" || die "board $b is not in $a/player/board/boards.txt"
+            bf=$(FUNEOS_PLAYER_OUT= board_factspath)
+            [[ -f $bf ]] || continue
+            name=$(FUNEOS_PLAYER_OUT= "$a/build/lib/trait.sh" "$b" kUpdateFile) &&
+                kind=$(FUNEOS_PLAYER_OUT= "$a/build/lib/trait.sh" "$b" kUpdateKind) ||
+                die "$b has $bf with no kUpdateFile or kUpdateKind"
+            [[ -n $name ]] || continue
+            kind_form "$kind"
+            [[ ! -e $a/$kf_dir/$name ]] ||
+                die "$b is built in $a for $rev and $lhost:$ldir/signed.txt signs no $v $b: sign it or remove the file $a/$kf_dir/$name"
+            continue
+        fi
         bs+=("$b")
     done
     ((${#bs[@]})) || die "no board listed at $v in $sitetxt builds from $a's rev $rev with a $v line in the ledger"
@@ -971,7 +986,6 @@ stage() {
         ((n)) || join=1
     fi
     ((join)) || above fw "" "$seq"
-    . "$a/player/dev/boards.sh"
     for b in "${bs[@]}"; do
         board_facts "$b" 2> /dev/null || die "board $b is not in $a/player/board/boards.txt"
         name=$("$a/build/lib/trait.sh" "$b" kUpdateFile) && kind=$("$a/build/lib/trait.sh" "$b" kUpdateKind) ||
@@ -1153,7 +1167,11 @@ stage_player() {
     for b in $(boards_for "$seq"); do
         refcheck "$b" "$v" "$review/$v/sums-$b-player.txt"
         [[ $(board_rev "$gitco" "$b" "$v") == "$rev" ]] || continue
-        awk -v t="$v" -v b="$b" '$1 == t && $2 == b {f = 1} END {exit !f}' "$run/pledger.txt" || continue
+        if ! awk -v t="$v" -v b="$b" '$1 == t && $2 == b {f = 1} END {exit !f}' "$run/pledger.txt"; then
+            [[ ! -e $a/work/out/release/$b-player.fnpl ]] ||
+                die "$b is built in $a for $rev and $lhost:$ldir/signed-player.txt signs no $v $b: sign it or remove the file $a/work/out/release/$b-player.fnpl"
+            continue
+        fi
         bs+=("$b")
     done
     ((${#bs[@]})) || die "no board listed at $v in $sitetxt builds from $a's rev $rev with a $v line in the ledger"

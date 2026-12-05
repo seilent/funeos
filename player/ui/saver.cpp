@@ -546,6 +546,12 @@ double mv_edge(double x, double y, double w, double h)
     return 1 - (1 - ex) * (1 - ey);
 }
 
+double mv_falloff(double x, double y, double w, double h)
+{
+    double dx = x / w * 2 - 1, dy = y / h * 2 - 1, r = std::sqrt(dx * dx + dy * dy);
+    return r < 1 ? (1 - r) * (1 - r) : 0;
+}
+
 fx mv_settle(int64_t t)
 {
     double tau = (double)std::max<int64_t>(1, tok::motion_mvReframe >> kFxBits),
@@ -5262,8 +5268,10 @@ void Saver::mem_regions(std::vector<MemRegion>& out) const
             mem_region(out, "saver.mvblur", v);
         mem_region(out, "saver.mvgrey", mv_blur_->grey);
     }
-    if (mv_sprites_ && mv_sprites_->done.load(std::memory_order_acquire))
+    if (mv_sprites_ && mv_sprites_->done.load(std::memory_order_acquire)) {
         mem_region(out, "saver.mvsprites", mv_sprites_->cov);
+        mem_region(out, "saver.mvspot", mv_sprites_->spot);
+    }
     auto text = [&](const MvSlot& s) {
         for (const std::shared_ptr<MvAtlas>& a : {s.job, s.wide})
             if (a && a->done.load(std::memory_order_acquire))
@@ -5716,6 +5724,9 @@ Saver::MvPlan Saver::mv_plan(const Words& w, const std::vector<int32_t>& wide64,
 {
     MvPlan p;
     p.look = &look;
+    for (uint16_t e = 0; e < look.n_events; e++)
+        if (look.events[e].kind == MvEvKind::Spot)
+            p.spot = std::max(p.spot, look.events[e].reach);
     int n = w.lines();
     if (n <= 0 || w.ms.size() != (size_t)n)
         return p;
@@ -7478,11 +7489,9 @@ long Saver::mv_style_kb(int w, int h, MvStyle s) const
          b = k.blur_levels ? k.blur_levels * q * (long)sizeof(Pix) + 6 * q : 0;
     if (mv_mono(k))
         b += (long)w * h * (long)sizeof(Pix);
-    if (k.n_sprites) {
-        MvSprites j;
-        mv_sprite_cells(k, j);
-        b += 2L * j.w * j.h;
-    }
+    MvSprites j;
+    mv_sprite_cells(k, j);
+    b += 2L * j.w * j.h + 2L * j.sw * j.sw;
     mv_kb_style_ = s;
     mv_kb_w_ = w;
     mv_kb_h_ = h;
@@ -7588,7 +7597,8 @@ size_t Saver::mv_bytes() const
     if (mv_blur_ && mv_blur_->done.load(std::memory_order_acquire))
         n += (mv_blur_->lv[0].capacity() + mv_blur_->lv[1].capacity() + mv_blur_->grey.capacity()) * sizeof(Pix);
     if (mv_sprites_ && mv_sprites_->done.load(std::memory_order_acquire))
-        n += mv_sprites_->cov.capacity() + mv_sprites_->runs.bytes();
+        n += mv_sprites_->cov.capacity() + mv_sprites_->runs.bytes() + mv_sprites_->spot.capacity() +
+             mv_sprites_->spot_runs.bytes();
     if (mv_fx_ && mv_fx_->done.load(std::memory_order_acquire))
         n += mv_fx_->edge.capacity() + mv_fx_->leak.capacity() + mv_fx_->grain.capacity() + mv_fx_->edge_runs.bytes() +
              mv_fx_->leak_runs.bytes() + mv_fx_->grain_runs.bytes();
@@ -7794,9 +7804,10 @@ void Saver::mv_step(int64_t now)
                  (long long)pos);
     }
     const MvLook* pl = mv_plan_ ? mv_plan_->look : nullptr;
-    if (pl && pl->n_sprites && (!mv_sprites_ || mv_sprites_->look != pl))
+    bool sprites = pl && (pl->n_sprites || mv_plan_->spot > 0);
+    if (sprites && (!mv_sprites_ || mv_sprites_->look != pl))
         mv_sprites_start(*pl);
-    else if (mv_sprites_ && (!pl || !pl->n_sprites))
+    else if (mv_sprites_ && !sprites)
         mv_sprites_.reset();
     bool soft = pl && (pl->blur_levels || mv_mono(*pl));
     if (soft && mv_g_ &&
@@ -11612,6 +11623,20 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
         r.gen = j->gen;
         return true;
     }
+    if (id == kMvSpot) {
+        const MvSprites* j =
+            mv_sprites_ && mv_sprites_->done.load(std::memory_order_acquire) ? mv_sprites_.get() : nullptr;
+        if (!j || j->spot.empty() || j->spot.size() != (size_t)j->sw * j->sw)
+            return false;
+        r.s = Surface{nullptr, j->sw, j->sw, j->sw};
+        r.mask = j->spot.data();
+        r.runs = &j->spot_runs;
+        r.dither = true;
+        r.key = tok::key_layer;
+        r.fmt = LayerFmt::Cover;
+        r.gen = j->gen;
+        return true;
+    }
     if (id == kMvBlur || id == kMvBlur + 1) {
         const MvBlur* j = mv_blur_ && mv_blur_->done.load(std::memory_order_acquire) ? mv_blur_.get() : nullptr;
         const std::vector<Pix>* v = j ? &j->lv[id - kMvBlur] : nullptr;
@@ -12642,10 +12667,9 @@ void Saver::mv_fx_build(MvFx& j)
             j.edge[LiveL::index(j.ew, j.eh, x, y)] = (uint8_t)std::lround(mv_edge(x + 0.5, y + 0.5, j.ew, j.eh) * 255);
     j.leak.assign((size_t)j.lw * j.lh, 0);
     for (int y = 0; y < j.lh; y++)
-        for (int x = 0; x < j.lw; x++) {
-            double dx = (x + 0.5) / j.lw * 2 - 1, dy = (y + 0.5) / j.lh * 2 - 1, r = std::sqrt(dx * dx + dy * dy);
-            j.leak[LiveL::index(j.lw, j.lh, x, y)] = (uint8_t)std::lround(r < 1 ? (1 - r) * (1 - r) * 255 : 0);
-        }
+        for (int x = 0; x < j.lw; x++)
+            j.leak[LiveL::index(j.lw, j.lh, x, y)] =
+                (uint8_t)std::lround(mv_falloff(x + 0.5, y + 0.5, j.lw, j.lh) * 255);
     std::mt19937 rng(0x6d76u);
     uint32_t every = (uint32_t)std::max(1, tok::mvGrainEvery >> kFxBits),
              lo = (uint32_t)std::min(255, alpha256(tok::mvGrainLo));
@@ -12734,6 +12758,11 @@ void Saver::mv_sprite_cells(const MvLook& k, MvSprites& j)
         row = std::max(row, c.y1 - c.y0);
     }
     j.h += row;
+    fx reach = 0;
+    for (uint16_t e = 0; e < k.n_events; e++)
+        if (k.events[e].kind == MvEvKind::Spot)
+            reach = std::max(reach, k.events[e].reach);
+    j.sw = reach > 0 ? (2 * px(reach) + kMvFxDiv - 1) / kMvFxDiv : 0;
 }
 
 void Saver::mv_sprites_build(MvSprites& j)
@@ -12812,7 +12841,13 @@ void Saver::mv_sprites_build(MvSprites& j)
                 }
         }
     }
+    j.spot.assign((size_t)j.sw * j.sw, 0);
+    for (int y = 0; y < j.sw; y++)
+        for (int x = 0; x < j.sw; x++)
+            j.spot[LiveL::index(j.sw, j.sw, x, y)] =
+                (uint8_t)std::lround(mv_falloff(x + 0.5, y + 0.5, j.sw, j.sw) * 255);
     cover_runs_build(j.runs, j.cov.data(), j.w, j.h, j.w);
+    cover_runs_build(j.spot_runs, j.spot.data(), j.sw, j.sw, j.sw);
 }
 
 void Saver::mv_sprite_ops(Frame& f, int64_t pos, const MvEvent& e, int a, uint16_t& op, uint16_t end) const
@@ -12910,6 +12945,8 @@ void Saver::mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, 
                     mv_pin_ops(f, pos, c, e, ea, op, end);
                 else if (e.kind == MvEvKind::Fill && (int)x != mv_folded_)
                     mv_fill_ops(f, pos, c, e, a, op, end);
+                else if (e.kind == MvEvKind::Spot)
+                    mv_spot_ops(f, pos, c, e, a, op, end);
             }
         return;
     }
@@ -12971,6 +13008,10 @@ void Saver::mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, 
         const MvCue& c = p.cues[p.ev_cue[x]];
         if (pos >= c.to)
             continue;
+        if (e.kind == MvEvKind::Spot) {
+            mv_spot_ops(f, pos, c, e, a, op, end);
+            continue;
+        }
         int qa = mv_fill_ops(f, pos, c, e, a, op, end);
         if (qa <= 0)
             continue;
@@ -13020,6 +13061,20 @@ int Saver::mv_fill_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, 
         o->a = std::min(qa, 256);
     }
     return qa;
+}
+
+void Saver::mv_spot_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op,
+                        uint16_t end) const
+{
+    const MvSprites* j = mv_sprites_ && mv_sprites_->done.load(std::memory_order_acquire) ? mv_sprites_.get() : nullptr;
+    if (!j || j->sw <= 0 || !mv_plan_ || j->look != mv_plan_->look || e.reach <= 0)
+        return;
+    fx t = ratio(pos - c.from, c.to - c.from), w = curve((Curve)e.curve, t);
+    int qa = fx_mul(256, e.a + fx_mul(e.b - e.a, w)) * a >> 8, r = px(e.reach);
+    int cx = fx_round(fx_mul(e.side + fx_mul(e.side_to - e.side, t), fx_int(kPortraitW))),
+        cy = fx_round(fx_mul(e.top + fx_mul(e.top_to - e.top, t), fx_int(kPortraitH)));
+    MvQuads qd{f, op, end, kMvSpot, mv_fx_drop_};
+    qd.add({0, 0, j->sw, j->sw}, cx - r, cy - r, (fx)((int64_t)2 * r * kOne / j->sw), e.rgb, qa);
 }
 
 bool Saver::mv_card_up(int64_t now, int64_t pos) const
@@ -13622,7 +13677,8 @@ void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) cons
             c += pos < plan->cues[plan->ev_cue[x]].to;
         const MvEvent& v = look.events[e];
         bool page = paged && v.at == MvMark::Page &&
-                    (v.kind == MvEvKind::Fill || v.kind == MvEvKind::Bars || v.kind == MvEvKind::Wash);
+                    (v.kind == MvEvKind::Fill || v.kind == MvEvKind::Bars || v.kind == MvEvKind::Wash ||
+                     v.kind == MvEvKind::Spot);
         for (size_t x = 0; page && x < mv_pages_->cues.size(); x++)
             c += mv_pages_->cues[x].ev == e && mv_pages_->cues[x].from <= pos && pos < mv_pages_->cues[x].to;
         return c;
@@ -13636,9 +13692,10 @@ void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) cons
         const MvEvent& ev = look.events[e];
         bool on = ev.group != MvEvGroup::Ground &&
                   (ev.kind == MvEvKind::Bars || ev.kind == MvEvKind::Fill || ev.kind == MvEvKind::Wash ||
-                   (ev.kind == MvEvKind::Border && e == border));
+                   ev.kind == MvEvKind::Spot || (ev.kind == MvEvKind::Border && e == border));
         int c = on ? live(e) : 0;
-        return !c ? 0 : ev.kind == MvEvKind::Fill ? c : ev.kind == MvEvKind::Border ? 8 : 4;
+        bool one = ev.kind == MvEvKind::Fill || ev.kind == MvEvKind::Spot;
+        return !c ? 0 : one ? c : ev.kind == MvEvKind::Border ? 8 : 4;
     };
     int on = mv_card_on(now),
         flash = mv_plan_ ? mv_open(*mv_plan_, pos, mv_walk_.landed, mv_card_in(now), on) * a >> 8 : 0;

@@ -14,7 +14,7 @@ enum class MvStyle : uint8_t { Classic, SoftFocus, Headline, Pillars, Letterbox,
 enum class MvRole : uint8_t { Intro, Verse, Pre, PreEnd, Post, Chorus, Tail, Bridge, LastVerse, GapEnd, Outro, Count };
 enum class MvForm : uint8_t { Column, Row, Lead, BigRow, Block, Card, Edge };
 enum class MvPlace : uint8_t { Band, Row, Home, Edge };
-enum class MvEvKind : uint8_t { Fill, Wash, Flash, Blur, Bars, Sprite, Card, Prism, Mono, Border };
+enum class MvEvKind : uint8_t { Fill, Wash, Flash, Blur, Bars, Sprite, Card, Prism, Mono, Border, Spot };
 enum class MvEvGroup : uint8_t { Ground, Under, Over };
 enum class MvMark : uint8_t { TrackStart, TrackEnd, Entry, LineStart, Change, GapStart, GapEnd, Page };
 enum class MvBoxKind : uint8_t { None, Bar, Under, Pill, Rules, Rule, Grid, Disc, Beads, Cell, Side };
@@ -138,6 +138,7 @@ struct MvEvent {
          cut = false;
     uint8_t word = kMvNone;
     uint16_t hides = 0;
+    fx side_to = 0, top_to = 0, reach = 0;
 };
 
 struct MvTitleRow {

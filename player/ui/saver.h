@@ -187,8 +187,8 @@ public:
                               kMvRule = kMvGrain + 1, kMvShot = kMvRule + 1, kMvLine = kMvShot + 1,
                               kMvSlots = kMvSlotMax, kMvBlur = kMvLine + kMvSlots, kMvMask = kMvBlur + 2,
                               kMvWord = kMvMask + 1, kMvGrey = kMvWord + 1, kMvPage = kMvGrey + 1,
-                              kMvPages = kMvPageMax, kMvEnd = 345;
-    static_assert(kMvPage + kMvPages - 1 < kMvEnd, "the mv layer ids end at 344");
+                              kMvPages = kMvPageMax, kMvSpot = kMvPage + kMvPages, kMvEnd = 345;
+    static_assert(kMvSpot < kMvEnd, "the mv layer ids end at 344");
     static constexpr int kMvLevels = (tok::mvBlurLevels >> kFxBits) > 2 ? tok::mvBlurLevels >> kFxBits : 2;
     static constexpr double kMvArcSag = 0.0635, kMvRuby = 0.23, kMvRubyAxis = 0.63;
     enum class MvKind : uint8_t { Vert, Lead, Big, Small };
@@ -236,6 +236,7 @@ public:
         int64_t median = 0, end = 0, titles_end = 0, titles_at = -1;
         int first = -1, last = -1;
         bool dense = false, kana = false;
+        fx spot = 0;
     };
     enum class MvShot : uint8_t {
         Intro, Pan, Tilt, Hold, Entry, Half, Gap, Outro, Floor, Face, Count
@@ -981,6 +982,9 @@ private:
         CoverRuns runs;
         std::vector<Rect> cell;
         std::vector<int> first;
+        int sw = 0;
+        std::vector<uint8_t> spot;
+        CoverRuns spot_runs;
         std::atomic<bool> done{false};
     };
     std::shared_ptr<MvSprites> mv_sprites_;
@@ -1068,6 +1072,7 @@ private:
     void mv_bars_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int ea, uint16_t& op,
                      uint16_t end) const;
     int mv_fill_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op, uint16_t end) const;
+    void mv_spot_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op, uint16_t end) const;
     bool mv_paging(int64_t pos) const;
     uint8_t mv_card_phase(int64_t pos) const;
     int64_t mv_card_ms() const;

@@ -519,9 +519,6 @@ int bit_next(const uint32_t* w, int g, int g1, bool set)
     return g1;
 }
 
-template <class F, class L>
-void scrim_rect(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, Rect p, uint32_t color, int a, bool motion);
-
 template <class F, class Px>
 void masked_rows(const SurfaceT<F, Rows>& layer, const uint8_t* mask, const SurfaceT<F, Rows>& dst, const int* sx,
                  const int* sy, int xa, int xb, int ya, int yb, Px px, const MapsForms* fm)
@@ -547,19 +544,6 @@ void masked_rows(const SurfaceT<F, Rows>& layer, const uint8_t* mask, const Surf
     uint32_t r_in = 0, r_solid = 0, r_skip = 0;
     MapsTally t;
     PairMemo c;
-    ScrimUnder* su = fm ? fm->scrim : nullptr;
-    SurfaceT<F, Rows> page = dst;
-    if (su) {
-        page.px = static_cast<T*>(const_cast<void*>(su->page));
-        page.stride = su->stride;
-    }
-    auto under = [&](int y) {
-        if (!su || !su->rows[y])
-            return;
-        su->rows[y] = 0;
-        su->fused++;
-        scrim_rect(page, dst, Rect{su->r.x0, y, su->r.x1, y + 1}, su->rgb, su->a, false);
-    };
     auto put = [&](int a, int b, int kind) {
         int x0 = lo[a - e0], x1 = lo[b - e0];
         if (x0 >= x1)
@@ -616,7 +600,6 @@ void masked_rows(const SurfaceT<F, Rows>& layer, const uint8_t* mask, const Surf
         const T* l = layer.row(j);
         const uint8_t* m = mask + layer.index(0, j);
         T* d = dst.row(y);
-        under(y);
         if (j != last) {
             last = j;
             ns = 0;
@@ -663,10 +646,7 @@ void masked_rows(const SurfaceT<F, Rows>& layer, const uint8_t* mask, const Surf
                 r_in = (uint32_t)(xb - xa);
             }
         }
-        bool next = rep && ns && y + 1 < yb && sy[y + 1] == j;
-        if (next)
-            under(y + 1);
-        bool twin = next && same(d, dst.row(y + 1));
+        bool twin = rep && ns && y + 1 < yb && sy[y + 1] == j && same(d, dst.row(y + 1));
         for (int k = 0; k < ns; k++) {
             if constexpr (std::is_same_v<F, R565>) {
                 if (seg[3 * k + 2]) {
@@ -2274,9 +2254,18 @@ void mix_scaled565(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows>&
     }
 }
 
+}
+
 template <class F, class L>
-void scrim_rect(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, Rect p, uint32_t color, int a, bool motion)
+void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, uint32_t color, int a, bool motion)
 {
+    scrim(page, dst, dst.rect(), color, a, motion);
+}
+
+template <class F, class L>
+void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, Rect p, uint32_t color, int a, bool motion)
+{
+    prof::Scope ps(prof::Scrim);
     using T = typename F::T;
     Rect q = p.intersect(dst.rect());
     if (q.empty())
@@ -2307,21 +2296,6 @@ void scrim_rect(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, Rect p, u
                 d[x] = F::blend(s[x], v, a);
         }
     }
-}
-
-}
-
-template <class F, class L>
-void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, uint32_t color, int a, bool motion)
-{
-    scrim(page, dst, dst.rect(), color, a, motion);
-}
-
-template <class F, class L>
-void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, Rect p, uint32_t color, int a, bool motion)
-{
-    prof::Scope ps(prof::Scrim);
-    scrim_rect(page, dst, p, color, a, motion);
 }
 
 template <class F, class L>

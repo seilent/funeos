@@ -4212,9 +4212,6 @@ void zm_forms(const std::vector<std::string>& raws, bool t16)
             uint16_t bl = (uint16_t)src.refs.size();
             src.refs.push_back(br);
             int d = tok::motion_saverFade >> kFxBits;
-            FrameScratch ref;
-            ref.scrim_under = false;
-            Buffer two;
             for (size_t g = 0; g < grounds.size(); g++) {
                 Canvas bc(bd);
                 bc.blit(grounds[g].second, 0, 0);
@@ -4270,13 +4267,6 @@ void zm_forms(const std::vector<std::string>& raws, bool t16)
                     build(true, true);
                     snprintf(name, sizeof name, "zm t16 blur %.3f a%d%s", s, a, tag);
                     zm_report(name + 3, zm_draw(name, f, out, src, sc, kScreen, moving), {14.80, 14.80, 14.80});
-                    moving();
-                    uint32_t was = sc.scrim_rows_under;
-                    Canvas fc(out.surface()), rc(two.surface());
-                    frame_draw(f, fc, src, sc);
-                    frame_draw(f, rc, src, ref);
-                    printf("%s fused equals the two pass form %s, %u rows scrimmed in the part\n", name,
-                           out.pix == two.pix && sc.scrim_rows_under > was ? "yes" : "NO", sc.scrim_rows_under - was);
                     build(true, false);
                     snprintf(name, sizeof name, "zm t16 blur %.3f a%d%s pair", s, a, tag);
                     zm_report(name + 3, zm_draw(name, f, out, src, sc, kScreen, moving), {0, 0, 0});

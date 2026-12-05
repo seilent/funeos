@@ -343,15 +343,13 @@ struct FrameScratch {
     std::vector<Pix> scrim;
     ScrimKey scrim_held, scrim_seen;
     const void* scrim_store = nullptr;
-    std::vector<uint8_t> scrim_rows, scrim_owed;
-    ScrimUnder scrim_owe;
-    ScrimUnder* scrim_for = nullptr;
+    std::vector<uint8_t> scrim_rows;
     uint32_t scrim_ver = 0, scrim_gen = 0, scrim_seen_ver = 0, scrim_seen_gen = 0;
-    bool scrim_used = false, scrim_under = true;
+    bool scrim_used = false;
     uint32_t row_builds = 0, turn_builds = 0, map_builds = 0, scrim_builds = 0, scrim_hits = 0;
     uint32_t copy_builds = 0, copy_refills = 0, copy_redraws = 0, copy_hits = 0, copy_direct = 0;
     uint32_t scrim_rows_direct = 0, scrim_rows_built = 0, scrim_rows_copied = 0, scrim_runs = 0, scrim_spans = 0,
-             scrim_gaps = 0, scrim_rows_under = 0;
+             scrim_gaps = 0;
     std::vector<Table> tables;
     std::unique_ptr<FrameInk> fresh;
     size_t table_cap = SIZE_MAX;

@@ -215,18 +215,9 @@ void ink_groups_row(InkGroups& g, int j);
 struct MapsTally {
     uint32_t rows = 0, inked = 0, solid = 0, mixed = 0, skipped = 0, repeat = 0, builds = 0;
 };
-struct ScrimUnder {
-    const void* page = nullptr;
-    uint8_t* rows = nullptr;
-    Rect r;
-    uint32_t rgb = 0;
-    int stride = 0, a = 0;
-    uint32_t fused = 0;
-};
 struct MapsForms {
     InkGroups* groups = nullptr;
     MapsTally* tally = nullptr;
-    ScrimUnder* scrim = nullptr;
     uint32_t base = 0;
     bool repeat = false, faint = false, based = false;
 };

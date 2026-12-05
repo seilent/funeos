@@ -35931,6 +35931,13 @@ void App::move_ops(Frame& f, int64_t at)
                alpha256(fx_mul(header_alpha(m.to), v.at(Part::Zoom, Prop::A, at))), m.zoom_path,
                fx_round(y + fx_mul(hext, s)));
     }
+    bool word = !m.word.empty() && m.item >= 0;
+    if (board::kMoveGroundCut && !landscape() && home_op >= 0 && m.from_home && v.at(Part::Home, Prop::A, at) == 0 &&
+        alpha256(v.at(Part::Peek, Prop::A, at)) == 0 && !(word && m.start_drawn)) {
+        std::copy(f.ops + home_op + 1, f.ops + f.n, f.ops + home_op);
+        f.n--;
+        home_op = -1;
+    }
     for (int i : {chrome_op, home_op})
         if (i >= 0)
             f.ops[i].src = f.ops[i].bounds = move_paint_bounds(f.ops[i]);

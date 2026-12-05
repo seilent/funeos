@@ -12907,9 +12907,13 @@ int main(int argc, char** argv)
     Boost boost;
 #ifdef FD_ALSA
     if constexpr (board::kCpuBoost) {
-        if (boost.open("/sys/devices/system/cpu/cpufreq/policy0") && board::kBoostMovesOnly)
+        bool up = false;
+        for (const char* policy : board::kBoostPolicies)
+            up = boost.open(policy) || up;
+        if (up && board::kBoostMovesOnly)
             app.set_boost_lead(boost.lead_ms());
-        player.set_start_hook([&] { boost.hold(now_ns() / 1000000, true); });
+        if constexpr (!board::kBoostMotionOnly)
+            player.set_start_hook([&] { boost.hold(now_ns() / 1000000, true); });
     }
 #endif
     Floor gpu_floor;
@@ -13723,6 +13727,7 @@ int main(int argc, char** argv)
         }
 #endif
         boost_keys(boost, evs, nms);
+        bool input_pass = board::kBoostMotionOnly && !evs.empty();
         if constexpr (board::kBoostMovesOnly) {
             int64_t ahead = app.lyric_boost_at();
             if (ahead >= 0 && nms >= ahead)
@@ -13758,6 +13763,8 @@ int main(int argc, char** argv)
             }
         }
         ps = prof::src_begin(prof::Timer);
+        if (input_pass && app.animating() && app.motion_term())
+            boost.tick(nms, true);
         app.hold_np_return(walk.live || walk.filming());
         app.tick(nms);
         if (!dev_play.empty() && app.play_file(dev_play))
@@ -14040,12 +14047,14 @@ int main(int argc, char** argv)
                 }
                 rt.decide(ri);
             }
-        bool still = !app.animating() || app.frame_held(nms) || app.frames_hidden();
+        bool anim = app.animating();
+        bool still = !anim || app.frame_held(nms) || app.frames_hidden();
+        bool drawn = !still && (frame || want_frame);
+        const char* term = (board::kBoostMotionOnly && anim) || (kGpuFloorOn && drawn) ? app.motion_term() : nullptr;
         if constexpr (board::kCpuBoost)
-            boost_frame(boost, now_ns() / 1000000, player.starting(), !still && (frame || want_frame),
-                        app.move_boost());
+            boost_frame(boost, now_ns() / 1000000, player.starting(), drawn, app.move_boost(), term != nullptr);
         if constexpr (kGpuFloorOn)
-            gpu_floor.tick(now_ns() / 1000000, (!still && (frame || want_frame)) ? app.motion_term() : nullptr);
+            gpu_floor.tick(now_ns() / 1000000, drawn ? term : nullptr);
         if (still) {
             want_frame = false;
             prof::idle();

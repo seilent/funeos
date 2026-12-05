@@ -773,11 +773,15 @@ wd_feed() {
 }
 
 cpu_floor() {
-    local p=$r/sys/devices/system/cpu/cpufreq/policy0 m=
-    [ -r "$p/cpuinfo_min_freq" ] || return 0
-    read -r m < "$p/cpuinfo_min_freq"
-    [ -n "$m" ] && echo "$m" 2> /dev/null > "$p/scaling_min_freq" && return 0
-    say "cpufreq floor reset failed"
+    local p m bad=
+    for p in "$r"/sys/devices/system/cpu/cpufreq/policy*; do
+        [ -r "$p/cpuinfo_min_freq" ] || continue
+        m=
+        read -r m < "$p/cpuinfo_min_freq"
+        [ -n "$m" ] && echo "$m" 2> /dev/null > "$p/scaling_min_freq" && continue
+        bad="$bad ${p##*/}"
+    done
+    [ -z "$bad" ] || say "cpufreq floor reset failed:$bad"
 }
 
 gpu_rest() {

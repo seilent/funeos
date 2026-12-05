@@ -90,8 +90,11 @@ trait kNpStartMs 120
 trait kBackend Gl
 trait kGlyphsAhead 0
 trait kFontCopyLock 0
-trait kCpuBoost 0
+trait kCpuBoost 1
 trait kBoostMovesOnly 0
+trait kBoostMotionOnly 1
+trait kBoostPolicies {"/sys/devices/system/cpu/cpufreq/policy0","/sys/devices/system/cpu/cpufreq/policy4"}
+trait kBoostKhz 1200000
 trait kGpuFloorNode "/sys/class/devfreq/ffa30000.rogue-g6110"
 trait kGpuFloorHz 576000000
 trait kGpuFloorRestHz 200000000
@@ -289,7 +292,7 @@ type Backend fd::GlBackend
 tok u 4.5
 pred ab 0
 pred bgal 1
-pred cpuboost 0
+pred cpuboost 1
 pred drm_presenter 1
 pred dx160 1
 pred gl 1

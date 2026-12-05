@@ -92,8 +92,12 @@ constexpr BackendKind kBackend = BackendKind::Gl;
 constexpr bool kRowsOut = false;
 constexpr bool kGlyphsAhead = false;
 constexpr bool kFontCopyLock = false;
-constexpr bool kCpuBoost = false;
+constexpr bool kCpuBoost = true;
 constexpr bool kBoostMovesOnly = false;
+constexpr bool kBoostMotionOnly = true;
+constexpr std::array<const char*, 2> kBoostPolicies{"/sys/devices/system/cpu/cpufreq/policy0",
+                                                    "/sys/devices/system/cpu/cpufreq/policy4"};
+constexpr uint32_t kBoostKhz = 1200000;
 constexpr const char* kGpuFloorNode = "/sys/class/devfreq/ffa30000.rogue-g6110";
 constexpr uint64_t kGpuFloorHz = 576000000;
 constexpr uint64_t kGpuFloorRestHz = 200000000;

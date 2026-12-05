@@ -23,9 +23,14 @@ public:
     int lead_ms() const { return lead_; }
 
 private:
-    bool put(const std::string& v);
+    struct Policy {
+        std::string dir, name, path, max, min;
+        bool on = false, refused = false;
+    };
+    bool put(Policy& p, const std::string& v);
+    void off();
 
-    std::string dir_, path_, max_, min_;
+    std::vector<Policy> pols_;
     bool on_ = false, held_ = false, start_hold_ = false;
     int errors_ = 0, lead_ = 0;
     int64_t last_ = 0;
@@ -96,10 +101,10 @@ template <class B> void boost_keys(B& boost, const std::vector<Event>& evs, int6
         boost_input(boost, evs, now_ms);
 }
 
-template <class B> void boost_frame(B& boost, int64_t now_ms, bool starting, bool drawn, bool move)
+template <class B> void boost_frame(B& boost, int64_t now_ms, bool starting, bool drawn, bool move, bool motion)
 {
-    boost.hold(now_ms, starting);
-    boost.tick(now_ms, drawn && (!board::kBoostMovesOnly || move));
+    boost.hold(now_ms, starting && !board::kBoostMotionOnly);
+    boost.tick(now_ms, board::kBoostMotionOnly ? motion : drawn && (!board::kBoostMovesOnly || move));
 }
 
 }

@@ -92,6 +92,9 @@ trait kGlyphsAhead 1
 trait kFontCopyLock 1
 trait kCpuBoost 0
 trait kBoostMovesOnly 0
+trait kBoostMotionOnly 0
+trait kBoostPolicies {}
+trait kBoostKhz 0
 trait kGpuFloorNode ""
 trait kGpuFloorHz 0
 trait kGpuFloorRestHz 0

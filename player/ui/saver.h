@@ -873,7 +873,8 @@ private:
         double path_w = 0, path_dash = 0, path_gap = 0;
         std::vector<Rect> curve_at, curve_box;
         int w = 0, h = 0, lw = 0, lh = 0, pad = 0, shade = 0, line = 0, cut = 0, ring = 0, dash = 0, gap = 0;
-        bool star = false;
+        bool star = false, hollow = false;
+        int stroke = 1;
         int grid = 0, grid_band = 0, grid_dot = 0, grid_skip = 0, grid_ox = 0, grid_oy = 0, grid_peak = 0;
         bool grid_cols = false;
         Rect grid_core;

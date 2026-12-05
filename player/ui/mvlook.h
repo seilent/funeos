@@ -58,6 +58,8 @@ struct MvBox {
     uint32_t rgb = 0;
     fx w = 0, lead = 0, tail = 0, top = 0, bottom = 0, min_w = 0, ring = 0, dash = 0, gap = 0, out = 0;
     const MvRamp* ramp = nullptr;
+    bool hollow = false;
+    fx line = 0;
 };
 
 struct MvKey {

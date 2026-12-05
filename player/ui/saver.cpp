@@ -9557,7 +9557,9 @@ bool Saver::mv_lay(MvSlot& s, int phrase, size_t from, int64_t lag)
         j->deco = {b.x0 - s.x, b.y0 - s.y, b.x1 - s.x, b.y1 - s.y};
         j->ring = bx.kind == MvBoxKind::Disc ? 0 : std::max(1, in_em(bx.ring));
         j->dash = std::max(1, in_em(bx.dash));
-        j->gap = std::max(1, in_em(bx.gap));
+        j->gap = bx.gap ? std::max(1, in_em(bx.gap)) : 0;
+        j->hollow = bx.hollow;
+        j->stroke = bx.line ? std::max(1, in_em(bx.line)) : 1;
     }
     if (lay->curve && lay->curve->n > 1 && !g.empty()) {
         const MvCurve& cv = *lay->curve;
@@ -10481,6 +10483,21 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
                                    r.x1 + fx_round(fx_mul(lay->box.tail, fx_int(em))),
                                    r.y0 + fx_round(fx_mul(lay->box.bottom, fx_int(r.y1 - r.y0)))});
         s.box_rgb = lay->box.rgb;
+    } else if (lay->box.kind == MvBoxKind::Pill && lay->box.ring) {
+        const MvBox& bx = lay->box;
+        auto in_em = [&](fx v) { return fx_round(fx_mul(v, fx_int(em))); };
+        int rise = base - fonts_.ascent(laid[0].stack ? laid[0].lst.px : laid[0].st.px),
+            least = fx_round(fx_mul(bx.min_w, fx_int(kPortraitW))),
+            w = std::min(std::max(s.ink.x1 - s.ink.x0 + 2 * in_em(bx.lead), least), wide), h = in_em(bx.w) + rise,
+            cx = (s.ink.x0 + s.ink.x1 - w) / 2, cy = (s.ink.y0 + s.ink.y1 - h) / 2;
+        s.boxes.push_back({cx, cy, cx + w, cy + h});
+        s.box_rgb = bx.rgb;
+        j->deco = {cx - s.x, cy - s.y, cx + w - s.x, cy + h - s.y};
+        j->ring = std::max(1, in_em(bx.ring));
+        j->dash = std::max(1, in_em(bx.dash));
+        j->gap = bx.gap ? std::max(1, in_em(bx.gap)) : 0;
+        j->hollow = bx.hollow;
+        j->stroke = bx.line ? std::max(1, in_em(bx.line)) : 1;
     }
     j->cut = 0;
     s.job = std::move(j);
@@ -11530,7 +11547,7 @@ void Saver::mv_build(MvAtlas& j)
             j.curve_box.push_back(box);
         }
     }
-    int dm = j.ring + 2, dw = j.deco.empty() ? 0 : j.deco.x1 - j.deco.x0 + 2 * dm,
+    int dm = j.ring + 2 + j.stroke / 2, dw = j.deco.empty() ? 0 : j.deco.x1 - j.deco.x0 + 2 * dm,
         dh = j.deco.empty() ? 0 : j.deco.y1 - j.deco.y0 + 2 * dm;
     j.deco_at = dw ? Rect{0, y + row, dw, y + row + dh} : Rect{};
     int cy0 = y + row + dh, cx = 0, ch = 0;
@@ -11613,9 +11630,9 @@ void Saver::mv_build(MvAtlas& j)
                            : sx > qb ? run + std::atan2(sx - qx, cy - sy) * r2
                            : sy < cy ? sx - qa
                                      : run + half + qb - sx;
-                double fill = std::clamp(rad + 0.5 - d, 0.0, 1.0);
+                double fill = j.hollow ? 0 : std::clamp(rad + 0.5 - d, 0.0, 1.0);
                 double edge = j.ring > 0 && std::fmod(p, j.dash + j.gap) < j.dash
-                                  ? std::clamp(1 - std::abs(d - r2), 0.0, 1.0)
+                                  ? std::clamp(j.stroke / 2.0 + 0.5 - std::abs(d - r2), 0.0, 1.0)
                                   : 0;
                 t[(size_t)yy * dw + xx] = (uint8_t)std::lround(std::max(fill, edge) * 255);
             }
@@ -12219,7 +12236,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         return;
     }
     if (!j->deco_at.empty() && la > 0 && (going || e >= 0)) {
-        int dm = j->ring + 2;
+        int dm = j->ring + 2 + j->stroke / 2;
         bool on = !j->star || (!s.g.empty() && (going || e >= s.g[0].at));
         int da = j->star && going && s.page < 0 && mv_glitch(*s.plan, s.phrase) ? a : la;
         if (j->grid && s.page < 0) {

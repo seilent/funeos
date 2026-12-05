@@ -36,6 +36,7 @@ trait kJackExtcon ""
 trait kJackWakeCount ""
 trait kHoldSwitch ""
 trait kTouchRawW 1080
+trait kHoldKey -1
 trait kTouchRawH 1920
 trait kTouchBlankFb "fb0"
 trait kKeyRingCw -1
@@ -274,6 +275,7 @@ trait kSwapKeys 1
 trait kFourthKey 0
 trait kAdbToggle 1
 trait kAdbScript "/etc/init.d/S05adb"
+trait kHasHold 0
 trait kGetrandom 1
 macro FD_DRM 1
 macro FD_FB_ROTATED -

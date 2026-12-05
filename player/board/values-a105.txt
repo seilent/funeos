@@ -36,6 +36,7 @@ trait kJackExtcon "/sys/class/extcon/2-004e"
 trait kJackWakeCount "/sys/bus/i2c/devices/2-004e/power/wakeup_count"
 trait kHoldSwitch "/sys/devices/platform/hold_switch/state"
 trait kTouchRawW 720
+trait kHoldKey -1
 trait kTouchRawH 1280
 trait kTouchBlankFb ""
 trait kKeyRingCw -1
@@ -274,6 +275,7 @@ trait kSwapKeys 1
 trait kFourthKey 0
 trait kAdbToggle 1
 trait kAdbScript "/etc/init.d/S05adb"
+trait kHasHold 1
 trait kGetrandom 1
 macro FD_DRM 1
 macro FD_FB_ROTATED -

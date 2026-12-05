@@ -38,6 +38,7 @@ trait kJackExtcon ""
 trait kJackWakeCount ""
 trait kHoldSwitch ""
 trait kTouchRawW 480
+trait kHoldKey 35
 trait kTouchRawH 800
 trait kTouchBlankFb ""
 trait kKeyRingCw -1
@@ -276,6 +277,7 @@ trait kSwapKeys 1
 trait kFourthKey 0
 trait kAdbToggle 1
 trait kAdbScript "/usr/libexec/funeos-adb"
+trait kHasHold 1
 trait kGetrandom 0
 macro FD_DRM -
 macro FD_FB_ROTATED -

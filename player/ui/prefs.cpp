@@ -397,7 +397,7 @@ std::string prefs_text(const Prefs& p)
     kv("screenOffKeys", kOffKeys[(int)p.off_keys]);
     if (board::kBootLogo)
         kv("bootLogo", kBootLogos[p.boot_logo]);
-    if (*board::kHoldSwitch)
+    if (board::kHasHold)
         kv("hold", kHolds[(int)p.hold]);
     if (board::kSwapKeys)
         kv("swapTrackKeys", p.swap_keys ? "on" : "off");
@@ -750,7 +750,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
                 if (v == kOffKeys[i])
                     p.off_keys = (OffKeys)i;
         } else if (k == "hold") {
-            for (int i = 0; i < 3 && *board::kHoldSwitch; i++)
+            for (int i = 0; i < 3 && board::kHasHold; i++)
                 if (v == kHolds[i])
                     p.hold = (HoldLock)i;
         } else if (k == "swapTrackKeys") {

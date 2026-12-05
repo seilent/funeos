@@ -20414,7 +20414,7 @@ int App::hold_bit(Ev k)
 
 bool App::off_key(Ev k) const
 {
-    if (*board::kHoldSwitch)
+    if (board::kHasHold)
         return true;
     switch (k) {
     case Ev::Play:

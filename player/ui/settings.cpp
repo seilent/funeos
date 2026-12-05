@@ -441,9 +441,9 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
             prefs_.charge_speed ? std::to_string(prefs_.charge_speed) + " ma" : std::string("normal"), false);
     if (!host)
         row(Key::LockKnob, "lock volume", prefs_.lock_knob ? "on" : "off", false);
-    if (!host && !*board::kHoldSwitch)
+    if (!host && !board::kHasHold)
         row(Key::OffKeys, "screen off keys", kOffKeyNames[(int)prefs_.off_keys], false);
-    if (*board::kHoldSwitch)
+    if (board::kHasHold)
         row(Key::Hold, "hold", kHoldNames[(int)prefs_.hold], false);
     if (board::kSwapKeys)
         row(Key::SwapKeys, "swap prev/next", prefs_.swap_keys ? "on" : "off", false);

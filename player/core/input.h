@@ -87,6 +87,7 @@ private:
         bool mono, adc, avrcp;
         std::string name, path;
         bool dropping = false;
+        bool hold = false, held = false;
     };
     void touch_open(int slot, int slots);
     int touch_state(int fd, int* ids);
@@ -110,6 +111,8 @@ private:
     void power_key(int value, int64_t ms, std::vector<Event>& out);
     void forget(int fd, int64_t ms, std::vector<Event>* out);
     bool wake_done(int64_t ms);
+    bool hold_key() const;
+    bool lock_hold(int64_t ms, std::vector<Event>& out);
     void wake_track(int code, int value);
 
     std::vector<Dev> devs_;
@@ -145,7 +148,8 @@ private:
     bool remote_on_ = true, rew_down_ = false, ff_down_ = false, rew_end_ = false, ff_end_ = false;
     int64_t rew_at_ = -1, ff_at_ = -1;
     bool waking_ = false;
-    bool lock_touch_ = false, lock_keys_ = false;
+    bool lock_touch_ = false, lock_keys_ = false, hold_on_ = false, hold_cut_ = false;
+    HoldLock hold_lock_ = HoldLock::Screen;
     bool host_touch_on_ = false;
     int host_id_ = -1;
     std::string input_dir_ = "/dev/input", pad_link_ = board::kPadLink;

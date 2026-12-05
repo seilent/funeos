@@ -103,6 +103,18 @@ bool board_key(int code)
     return false;
 }
 
+static_assert(board::kHoldKey <= KEY_MAX, "the hold key fits the key bitmap");
+
+int hold_bit(int fd, bool state)
+{
+    uint8_t bits[KEY_MAX / 8 + 1] = {};
+    int k = board::kHoldKey;
+    unsigned long req = state ? EVIOCGKEY(sizeof bits) : EVIOCGBIT(EV_KEY, sizeof bits);
+    if (k < 0 || ioctl(fd, req, bits) < 0)
+        return -1;
+    return (bits[k / 8] >> (k % 8)) & 1;
+}
+
 static_assert(sizeof(input_event) == 2 * sizeof(long) + 8, "input_event must match the kernel layout");
 
 }
@@ -257,9 +269,11 @@ void Input::open_all(bool log_touch)
             log_info("funeos: touch seed slot %d x %d y %d\n", slot_, raw_x_, raw_y_);
         }
         bool adc = *board::kInputAdcKeys && !strcmp(name, board::kInputAdcKeys);
+        bool hold = kind == DevKeys && hold_bit(fd, false) == 1;
+        bool held = hold && hold_bit(fd, true) == 1;
         if (kind == DevPad)
             pad_fd_ = fd;
-        devs_.push_back({fd, kind, mono, adc, false, name, p});
+        devs_.push_back({fd, kind, mono, adc, false, name, p, false, hold, held});
         fds_.push_back(fd);
     }
     closedir(dir);
@@ -410,7 +424,25 @@ const char* Input::touch_resync(int fd, const char*& what)
 
 bool Input::set_hold(bool on, HoldLock lock, int64_t ms, std::vector<Event>& out)
 {
-    bool keys = on && lock != HoldLock::Screen, touch = on && lock != HoldLock::Keys;
+    hold_on_ = on;
+    hold_lock_ = lock;
+    bool cut = lock_hold(ms, out) || hold_cut_;
+    hold_cut_ = false;
+    return cut;
+}
+
+bool Input::hold_key() const
+{
+    for (const Dev& d : devs_)
+        if (d.hold && d.held)
+            return true;
+    return false;
+}
+
+bool Input::lock_hold(int64_t ms, std::vector<Event>& out)
+{
+    bool on = hold_on_ || hold_key();
+    bool keys = on && hold_lock_ != HoldLock::Screen, touch = on && hold_lock_ != HoldLock::Keys;
     if (keys && !lock_keys_)
         for (const Dev& d : devs_)
             if ((d.kind == DevKeys && !d.avrcp) || d.kind == DevRing)
@@ -1429,6 +1461,14 @@ bool Input::read(int fd, std::vector<Event>& out)
             if (dev->kind != DevTouch) {
                 if (dev->dropping) {
                     dev->dropping = !(e.type == EV_SYN && e.code == SYN_REPORT);
+                    if (!dev->dropping && dev->hold) {
+                        if (int h = hold_bit(fd, true); h >= 0)
+                            dev->held = h;
+                        hold_cut_ = lock_hold(ms, out) || hold_cut_;
+                    }
+                } else if (dev->hold && e.type == EV_KEY && e.code == board::kHoldKey) {
+                    dev->held = e.value != 0;
+                    hold_cut_ = lock_hold(ms, out) || hold_cut_;
                 } else if (e.type == EV_KEY && !(lock_keys_ && !dev->avrcp)) {
                     read_fd_ = fd;
                     key(e.code, e.value, ms, out, dev->adc, dev->avrcp);

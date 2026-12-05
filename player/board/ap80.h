@@ -44,6 +44,7 @@ constexpr JackKind kJackKind = JackKind::Switch;
 constexpr const char* kJackExtcon = "";
 constexpr const char* kJackWakeCount = "";
 constexpr const char* kHoldSwitch = "";
+constexpr int kHoldKey = -1;
 constexpr int kTouchRawW = 360, kTouchRawH = 480;
 constexpr const char* kTouchBlankFb = "";
 constexpr int kKeyRingCw = KEY_LEFT, kKeyRingCcw = KEY_RIGHT;

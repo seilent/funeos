@@ -86,6 +86,8 @@ lib/cards.cpp
 lib/cards.h
 lib/cue.cpp
 lib/cue.h
+lib/fetchtab.cpp
+lib/fetchtab.h
 lib/folders.cpp
 lib/folders.h
 lib/hold.h

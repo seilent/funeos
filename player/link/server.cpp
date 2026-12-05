@@ -641,7 +641,7 @@ bool LinkServer::state_push(Peer& p, int64_t now)
                    (uint32_t)slots(p) << 4 | (uint32_t)p.card_log << 5 | (uint32_t)scrob_bit(p) << 6 |
                    (uint32_t)qp << 7 | (uint32_t)img << 8 | (uint32_t)books_bit(p) << 9 | (uint32_t)eq_slots(p) << 10 |
                    (uint32_t)now_scan << 13 | (uint32_t)pages_bit(p) << 14 | (uint32_t)about_bit(p) << 15 |
-                   (uint32_t)syl_bit(p) << 16 | (uint32_t)made_bit(p) << 19;
+                   (uint32_t)syl_bit(p) << 16 | (uint32_t)fetch_bit(p) << 17 | (uint32_t)made_bit(p) << 19;
     StateBody one;
     StateBody* b = nullptr;
     for (StateBody& x : bodies_)
@@ -661,7 +661,7 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         LinkWriter& w = b->w;
         LinkSig& s = b->s;
         s = app_.link_state(w, rev, at, card_cause(), svc_open(p), kinds_bit(p), books_bit(p), now_scan,
-                            pages_bit(p), syl_bit(p));
+                            pages_bit(p), syl_bit(p), fetch_bit(p));
         if (slots(p) && (size_t)s.eq_out < hello_.eq_slots.size())
             w.str(proto::tag::STATE::eqSlot, hello_.eq_slots[(size_t)s.eq_out].key);
         if (eq_slots(p) > 2 && (size_t)s.eq_out + 2 < hello_.eq_slots.size())
@@ -1134,6 +1134,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
     }
     if (c.type == m::LRC_PUT || c.type == m::LRC_DEL || c.type == m::LRC_DOC)
         return lyrics(*p, c, now);
+    if (c.type == m::FETCH_SKIP)
+        return fetch_skip(*p, c, now);
     if (c.type == m::ART_GET)
         return art_get(*p, c, now);
     if (c.type == m::LYR_GET)
@@ -3176,7 +3178,8 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
     head.u32(t::rev, sig.queue_rev);
     const uint8_t tags[4] = {t::offset, t::total, t::more, t::item};
     LinkQueueItem it;
-    bool fresh = lyr_rev_ == snap_rev(), books = books_bit(p), web = p.cls == LinkClass::web, syl = syl_bit(p);
+    bool fresh = lyr_rev_ == snap_rev(), books = books_bit(p), web = p.cls == LinkClass::web, syl = syl_bit(p),
+         fetch = fetch_bit(p);
     uint32_t at = (uint32_t)offset;
     bool ok = pages(p, proto::msg::QUEUE, head, tags, at, end, sig.slots, [&](uint32_t i, LinkWriter& w) {
         app_.link_queue_item(i, it);
@@ -3202,6 +3205,8 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
             w.u8(q::lyricsSyl, (uint8_t)lf->second.level);
         if (lf != lyr_.end() && syl && !lf->second.isrc.empty())
             w.str(q::isrc, lf->second.isrc);
+        if (lf != lyr_.end() && fetch && lf->second.from != FetchSrc::None)
+            w.u8(q::lyricsFrom, (uint8_t)lf->second.from).flag(q::lyricsWant, lf->second.want);
         if (it.book && books)
             w.flag(q::book, true);
         if (web)
@@ -3464,6 +3469,8 @@ uint64_t link_features(bool art)
                  1ull << f::about | 1ull << f::playWhole;
     if (FD_NET)
         m |= 1ull << f::scrobWifi;
+    if (FD_NET && art)
+        m |= 1ull << f::fetchShare;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin | 1ull << f::updSig |

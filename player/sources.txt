@@ -61,6 +61,7 @@ lib lib/library.cpp
 lib lib/inflate.cpp
 lib lib/lrc.cpp
 lib lib/lrcstore.cpp
+lib lib/fetchtab.cpp
 lib lib/bootlogo.cpp
 lib lib/m3u.cpp
 lib lib/memres.cpp

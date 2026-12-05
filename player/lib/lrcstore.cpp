@@ -4,28 +4,57 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
-#include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <vector>
 
 #include "lrc.h"
 #include "util.h"
 
 namespace fd {
 
+namespace {
+
+constexpr const char kProv[] = "[funeos:";
+constexpr size_t kProvLen = sizeof kProv - 1;
+
+bool hex_key(const char* s, uint64_t& out)
+{
+    uint64_t v = 0;
+    for (int i = 0; i < 16; i++) {
+        char c = s[i];
+        int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (d < 0)
+            return false;
+        v = v << 4 | (uint64_t)d;
+    }
+    out = v;
+    return true;
+}
+
+uint64_t file_size(const std::string& path)
+{
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 ? (uint64_t)st.st_size : 0;
+}
+
+}
+
 std::string lrc_store_dir(const std::string& dir) { return dir + "/lyrics"; }
+
+uint64_t lrc_store_key(const std::string& rel) { return hash64(rel); }
 
 std::string lrc_store_path(const std::string& dir, const std::string& rel)
 {
-    uint64_t key = hash64(rel);
+    uint64_t key = lrc_store_key(rel);
     char b[40];
     snprintf(b, sizeof b, "/%02x/%016llx.lrc", (unsigned)(key & 0xFF), (unsigned long long)key);
     return lrc_store_dir(dir) + b;
 }
 
-LrcCode lrc_store_put(const std::string& dir, const std::string& rel, const std::string& text, uint64_t cap,
-                      int64_t now_s)
+uint64_t lrc_store_cap(uint32_t card_mib) { return std::max<uint64_t>(kLrcStoreCap, (uint64_t)card_mib << 10); }
+
+LrcCode lrc_store_write(const std::string& dir, const std::string& rel, const std::string& text, uint64_t* was,
+                        uint64_t* now)
 {
     std::vector<std::string> plain;
     bool cut = false;
@@ -36,26 +65,40 @@ LrcCode lrc_store_put(const std::string& dir, const std::string& rel, const std:
         return LrcCode::BadValue;
     std::string path = lrc_store_path(dir, rel);
     std::vector<uint8_t> old;
-    std::vector<LrcLine> was;
+    std::vector<LrcLine> had;
     if (read_file(path, old, kLrcCap))
-        was = lrc_parse(old.data(), old.size());
-    if (lines.empty() && !was.empty())
+        had = lrc_parse(old.data(), old.size());
+    if (lines.empty() && !had.empty())
         return LrcCode::Synced;
-    if (!lines.empty() && lrc_level(lines) < lrc_level(was))
+    if (!lines.empty() && lrc_level(lines) < lrc_level(had))
         return LrcCode::Syllable;
+    if (was)
+        *was = file_size(path);
     errno = 0;
     if (!mkdirs(dir_of(path)) || !write_atomic(path, text.data(), text.size(), path + ".part")) {
         int err = errno;
         unlink((path + ".part").c_str());
         return err == EROFS ? LrcCode::ReadOnly : err == ENOSPC ? LrcCode::NoSpace : LrcCode::WriteError;
     }
-    lrc_store_evict(dir, cap, path, now_s);
+    if (now)
+        *now = text.size();
     return LrcCode::Ok;
 }
 
-LrcCode lrc_store_del(const std::string& dir, const std::string& rel)
+LrcCode lrc_store_put(const std::string& dir, const std::string& rel, const std::string& text, uint64_t cap,
+                      int64_t now_s)
+{
+    LrcCode c = lrc_store_write(dir, rel, text, nullptr, nullptr);
+    if (c == LrcCode::Ok)
+        lrc_store_evict(dir, cap, lrc_store_path(dir, rel), now_s);
+    return c;
+}
+
+LrcCode lrc_store_del(const std::string& dir, const std::string& rel, uint64_t* was)
 {
     std::string path = lrc_store_path(dir, rel);
+    if (was)
+        *was = file_size(path);
     if (unlink(path.c_str()) != 0)
         return errno == ENOENT ? LrcCode::Ok : errno == EROFS ? LrcCode::ReadOnly : LrcCode::WriteError;
     fsync_dir(dir_of(path));
@@ -103,6 +146,204 @@ void lrc_store_evict(const std::string& dir, uint64_t cap, const std::string& ke
         if (unlink(e.path.c_str()) == 0)
             total -= e.bytes;
     }
+}
+
+std::string lrc_prov_line(FetchSrc src, bool ro)
+{
+    return std::string(kProv) + fetch_src_name(src) + (ro ? " ro" : "") + "]\n";
+}
+
+bool lrc_prov(const uint8_t* p, size_t n, FetchSrc& src, bool& ro)
+{
+    src = FetchSrc::None;
+    ro = false;
+    if (n < kProvLen || memcmp(p, kProv, kProvLen) != 0)
+        return false;
+    size_t e = kProvLen;
+    while (e < n && p[e] != ']' && p[e] != '\n')
+        e++;
+    if (e >= n || p[e] != ']')
+        return false;
+    std::string_view body((const char*)p + kProvLen, e - kProvLen);
+    if (body.size() >= 3 && body.compare(body.size() - 3, 3, " ro") == 0) {
+        ro = true;
+        body.remove_suffix(3);
+    }
+    src = fetch_src_of(body);
+    return true;
+}
+
+bool lrc_prov_strip(std::string& text)
+{
+    if (text.find(kProv) == std::string::npos)
+        return false;
+    std::string out;
+    out.reserve(text.size());
+    bool cut = false;
+    for (size_t a = 0; a < text.size();) {
+        size_t b = text.find('\n', a);
+        size_t e = b == std::string::npos ? text.size() : b + 1;
+        size_t i = a;
+        while (i < e && (text[i] == ' ' || text[i] == '\t'))
+            i++;
+        if (text.compare(i, kProvLen, kProv) == 0)
+            cut = true;
+        else
+            out.append(text, a, e - a);
+        a = e;
+    }
+    text = std::move(out);
+    return cut;
+}
+
+void StoreIndex::start(const std::string& top, const char* suffix)
+{
+    reset();
+    root_ = top;
+    suffix_ = suffix;
+    top_ = opendir(top.c_str());
+    if (!top_)
+        ready_ = true;
+}
+
+void StoreIndex::reset()
+{
+    stop();
+    root_.clear();
+    keys_.clear();
+    late_.clear();
+    tracks_.clear();
+    bytes_ = 0;
+    ready_ = false;
+}
+
+void StoreIndex::stop()
+{
+    if (dir_)
+        closedir(dir_);
+    if (top_)
+        closedir(top_);
+    dir_ = top_ = nullptr;
+}
+
+bool StoreIndex::step(size_t n)
+{
+    while (top_ && n) {
+        n--;
+        if (!dir_) {
+            dirent* s = readdir(top_);
+            if (!s) {
+                closedir(top_);
+                top_ = nullptr;
+            } else if (strlen(s->d_name) == 2) {
+                sub_ = root_ + "/" + s->d_name;
+                dir_ = opendir(sub_.c_str());
+            }
+            continue;
+        }
+        dirent* f = readdir(dir_);
+        if (!f) {
+            closedir(dir_);
+            dir_ = nullptr;
+            continue;
+        }
+        std::string fn = f->d_name;
+        uint64_t key = 0;
+        if (fn.size() != 16 + suffix_.size() || fn.compare(16, suffix_.size(), suffix_) != 0 ||
+            !hex_key(fn.data(), key) || std::find(late_.begin(), late_.end(), key) != late_.end())
+            continue;
+        struct stat st;
+        if (stat((sub_ + "/" + fn).c_str(), &st) != 0)
+            continue;
+        keys_.push_back(key);
+        bytes_ += (uint64_t)st.st_size;
+    }
+    if (!top_ && !ready_) {
+        keys_.insert(keys_.end(), late_.begin(), late_.end());
+        late_.clear();
+        std::sort(keys_.begin(), keys_.end());
+        keys_.erase(std::unique(keys_.begin(), keys_.end()), keys_.end());
+        tracks_.assign(keys_.size(), kStoreNoTrack);
+        ready_ = true;
+    }
+    return top_ != nullptr;
+}
+
+size_t StoreIndex::at(uint64_t key) const
+{
+    if (!ready_) {
+        auto it = std::find(keys_.begin(), keys_.end(), key);
+        return it == keys_.end() ? SIZE_MAX : (size_t)(it - keys_.begin());
+    }
+    auto it = std::lower_bound(keys_.begin(), keys_.end(), key);
+    return it == keys_.end() || *it != key ? SIZE_MAX : (size_t)(it - keys_.begin());
+}
+
+bool StoreIndex::has(uint64_t key) const
+{
+    return at(key) != SIZE_MAX || std::find(late_.begin(), late_.end(), key) != late_.end();
+}
+
+void StoreIndex::add(uint64_t key, uint64_t was, uint64_t now, uint32_t track)
+{
+    bool late = !ready_ && std::find(late_.begin(), late_.end(), key) != late_.end();
+    size_t i = late ? SIZE_MAX : at(key);
+    if (late || i != SIZE_MAX) {
+        bytes_ = bytes_ + now - std::min(bytes_ + now, was);
+        if (ready_)
+            tracks_[i] = track;
+        return;
+    }
+    bytes_ += now;
+    if (!ready_) {
+        late_.push_back(key);
+        return;
+    }
+    auto it = std::lower_bound(keys_.begin(), keys_.end(), key);
+    tracks_.insert(tracks_.begin() + (it - keys_.begin()), track);
+    keys_.insert(it, key);
+}
+
+void StoreIndex::remove(uint64_t key, uint64_t bytes)
+{
+    size_t i = at(key);
+    if (i != SIZE_MAX) {
+        keys_.erase(keys_.begin() + (std::ptrdiff_t)i);
+        if (ready_)
+            tracks_.erase(tracks_.begin() + (std::ptrdiff_t)i);
+    } else {
+        auto it = std::find(late_.begin(), late_.end(), key);
+        if (it == late_.end())
+            return;
+        late_.erase(it);
+    }
+    bytes_ -= std::min(bytes_, bytes);
+}
+
+void StoreIndex::unname() { tracks_.assign(ready_ ? keys_.size() : 0, kStoreNoTrack); }
+
+void StoreIndex::name(uint64_t key, uint32_t track)
+{
+    size_t i = ready_ ? at(key) : SIZE_MAX;
+    if (i != SIZE_MAX)
+        tracks_[i] = track;
+}
+
+bool StoreIndex::orphan(size_t& from, uint64_t& key) const
+{
+    for (; ready_ && from < keys_.size(); from++)
+        if (tracks_[from] == kStoreNoTrack) {
+            key = keys_[from];
+            return true;
+        }
+    return false;
+}
+
+std::string StoreIndex::path(uint64_t key) const
+{
+    char b[40];
+    snprintf(b, sizeof b, "/%02x/%016llx", (unsigned)(key & 0xFF), (unsigned long long)key);
+    return root_ + b + suffix_;
 }
 
 }

@@ -25,6 +25,7 @@ core/log.cpp
 core/log.h
 core/rand.h
 jobs.sh
+lib/fetchtab.h
 lib/lrc.cpp
 lib/lrc.h
 lib/remote.h

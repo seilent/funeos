@@ -15,6 +15,7 @@
 #include "../core/json.h"
 #include "../core/log.h"
 #include "../core/rand.h"
+#include "../lib/fetchtab.h"
 #include "../lib/lrc.h"
 #include "../lib/remote.h"
 #include "../lib/seal.h"

@@ -5436,6 +5436,21 @@ void App::record_play()
     marks_->played(id);
 }
 
+void App::plays_tick()
+{
+    if (!lyrics_src_ || !marks_ || !player_)
+        return;
+    std::shared_ptr<const Snapshot> lib = player_->library();
+    uint32_t t = player_->track();
+    uint64_t id = lib && t < lib->tracks() ? lib->track(t).id : 0;
+    if (marks_->rev() == plays_rev_ && lib == plays_lib_ && id == plays_id_)
+        return;
+    plays_rev_ = marks_->rev();
+    plays_lib_ = lib;
+    plays_id_ = id;
+    lyrics_src_->set_plays(marks_->history(), id, std::move(lib));
+}
+
 int64_t App::boot_now() const { return boot_ ? boot_() : clock_ms(CLOCK_BOOTTIME); }
 
 bool App::svc_play_row(uint32_t key, SvcPlayRow& row) const
@@ -9915,6 +9930,8 @@ bool App::file_read(FileRead& fr)
     lyrics_.plain = std::move(fr.plain);
     lyrics_.source = fr.source;
     lyrics_.isrc = std::move(fr.isrc);
+    lyrics_.from = fr.from;
+    lyrics_.want = fr.want;
     lyrics_.span = fr.span;
     lyrics_.pending = false;
     lyrics_text();
@@ -25578,6 +25595,7 @@ void App::tick_at(int64_t now)
     if (!np_frozen())
         record_play();
     track_play();
+    plays_tick();
     if (playlog_)
         playlog_->tick(now);
     card_log_tick(now);
@@ -46353,6 +46371,10 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
         }
         if (s.lyrics >= 0 && lyrics_.source == LrcSource::Store)
             s.lyrics_syl = lyrics_.level;
+        if (s.lyrics >= 0 && lyrics_.source == LrcSource::Store && lyrics_.from != FetchSrc::None) {
+            s.lyrics_from = (int)lyrics_.from;
+            s.lyrics_want = lyrics_.want;
+        }
         if (s.lyrics >= 0)
             s.isrc = lyrics_.isrc;
         if (s.lyrics >= 0 && !lyrics_.src.empty())
@@ -46412,7 +46434,7 @@ std::string App::link_folder(const std::shared_ptr<const Snapshot>& lib, uint32_
 }
 
 LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc, bool kinds,
-                        bool books, bool now_bit, bool keyed, bool syl) const
+                        bool books, bool now_bit, bool keyed, bool syl, bool fetch) const
 {
     namespace t = proto::tag::STATE;
     namespace o = proto::val::OUTPUT;
@@ -46509,6 +46531,8 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
         w.u8(t::lyricsSyl, (uint8_t)s.lyrics_syl);
     if (!chapter && syl && !s.isrc.empty())
         w.str(t::isrc, s.isrc);
+    if (!chapter && fetch && s.lyrics > (int)LrcHave::None && s.lyrics_from >= 0)
+        w.u8(t::lyricsFrom, (uint8_t)s.lyrics_from).flag(t::lyricsWant, s.lyrics_want);
     if (!chapter && s.lyrics_offset)
         w.i32(t::lyricsOffsetMs, s.lyrics_offset);
     if (s.favorite >= 0)

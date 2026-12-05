@@ -114,7 +114,8 @@ struct LinkSig {
     int battery = -1, lyrics = -1, favorite = -1, volume_pct = 0, step_pct = 0, max_pct = 0, eq_out = 0, card = -1;
     uint32_t lyrics_crc = 0, lyrics_crc_full = 0, play_log = 0, card_log = 0, scrob_rev = 0, art_rev = 0;
     uint8_t scrob_refused = 0;
-    int lyrics_syl = -1;
+    int lyrics_syl = -1, lyrics_from = -1;
+    bool lyrics_want = false;
     int32_t lyrics_offset = 0;
     bool charging = false, receiver = false, art = false, card_queue = false;
     int64_t card_free = -1, card_total = -1;
@@ -141,6 +142,7 @@ struct LinkSig {
                card_free == o.card_free && card_total == o.card_total && lyrics == o.lyrics && favorite == o.favorite &&
                volume_pct == o.volume_pct && step_pct == o.step_pct && max_pct == o.max_pct && lyrics_crc == o.lyrics_crc &&
                lyrics_crc_full == o.lyrics_crc_full && lyrics_syl == o.lyrics_syl && lyrics_offset == o.lyrics_offset &&
+               lyrics_from == o.lyrics_from && lyrics_want == o.lyrics_want &&
                eq_out == o.eq_out &&
                card == o.card && play_log == o.play_log && card_log == o.card_log && receiver == o.receiver &&
                scrob_rev == o.scrob_rev && scrob_refused == o.scrob_refused && img_hold == o.img_hold &&
@@ -523,6 +525,8 @@ private:
     void image_done(PushDone& d, int64_t now);
     void lyrics(Peer& p, LinkCommand& c, int64_t now);
     void lyrics_done(LrcDone& d, int64_t now);
+    void fetch_skip(Peer& p, LinkCommand& c, int64_t now);
+    void skip_done(LrcDone& d, int64_t now);
     void probe_lyrics(int64_t now);
     void lyr_get(Peer& p, LinkCommand& c, int64_t now);
     void lyr_get_done(LrcDone& d, int64_t now);
@@ -660,6 +664,10 @@ private:
     {
         return p.s->offered(proto::feature::lyricsExact) && p.s->app_bit(proto::feature::lyricsExact);
     }
+    bool fetch_bit(const Peer& p) const
+    {
+        return feature(proto::feature::fetchShare) && p.s->app_bit(proto::feature::fetchShare);
+    }
     uint32_t qp_rev();
     uint8_t qp_get(Peer& p, const LinkCommand& c, int64_t now);
     LinkResult qp_pin(Peer& p, const LinkCommand& c, int64_t now);
@@ -758,6 +766,11 @@ private:
         LinkCommand c;
     };
     LinkResult pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now);
+    struct SkipAsk {
+        uint8_t kind = 0;
+        uint64_t track = 0;
+        std::string text;
+    };
     struct Pending {
         uint32_t id = 0, gen = 0, offset = 0, count = 0, have = 0, have_full = 0, rev = 0;
         bool has_have = false, has_full = false, svc = false;
@@ -765,6 +778,7 @@ private:
         uint64_t key = 0;
         int64_t size = 0, mtime = 0;
         LinkCommand c;
+        std::vector<SkipAsk> asks;
     };
     struct ArtCache {
         bool ok = false, svc = false;

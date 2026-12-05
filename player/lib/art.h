@@ -34,6 +34,7 @@ namespace fd {
 
 class Persist;
 class Snapshot;
+struct PathRec;
 
 constexpr int kArtMaxWidth = 8192;
 constexpr uint64_t kCardPutMargin = 1 << 20;
@@ -161,6 +162,8 @@ struct FileRead {
     std::vector<std::string> plain;
     LrcSource source = LrcSource::None;
     std::string isrc;
+    FetchSrc from = FetchSrc::None;
+    bool want = false;
     uint64_t track = 0;
     bool span = false, sink = false;
     uint8_t left = 0;
@@ -197,16 +200,19 @@ struct PushDone {
 };
 
 struct LrcJob {
-    enum Kind : uint8_t { Put, Del, Probe, Get };
+    enum Kind : uint8_t { Put, Del, Probe, Get, PutIfAbsent, Skip };
     Kind kind = Put;
     uint32_t id = 0;
     std::shared_ptr<const Snapshot> snap;
     std::vector<uint32_t> tracks;
     std::vector<int32_t> offsets;
-    std::string text, data;
+    std::string text, data, card;
     uint32_t raw = 0, crc = 0;
-    bool doc = false, check = false;
-    int64_t at = 0;
+    bool doc = false, check = false, fetch = false, ro = false;
+    FetchSrc src = FetchSrc::None;
+    uint64_t req = 0;
+    int64_t at = 0, wall = 0;
+    std::vector<FetchRec> asks, gives;
 };
 
 struct LrcFlag {
@@ -214,6 +220,8 @@ struct LrcFlag {
     LrcHave have = LrcHave::None;
     int level = -1;
     std::string isrc;
+    FetchSrc from = FetchSrc::None;
+    bool want = false;
 };
 
 struct LrcDone {
@@ -225,8 +233,13 @@ struct LrcDone {
     std::vector<int32_t> offsets;
     std::vector<LrcLine> lines;
     std::vector<std::string> plain;
-    bool same = false;
+    bool same = false, fetch = false;
+    std::vector<FetchRec> recs;
+    std::vector<uint32_t> of;
+    uint32_t taken = 0;
 };
+
+enum class FetchRoom : uint8_t { Unknown, Full, Room };
 
 struct CardPut {
     std::string path;
@@ -462,6 +475,12 @@ public:
     bool lyrics_idle() const { return lyric_done_.load() == lyric_jobs_.load(); }
     LyricsFound lyrics_for(const Snapshot& s, uint32_t t, const std::string& beside);
     LyricsFound lyrics_for(const TrackView& v, bool* sink = nullptr);
+    void set_plays(std::vector<uint64_t> history, uint64_t playing, std::shared_ptr<const Snapshot> snap);
+    FetchRoom fetch_room();
+    bool fetch_stopped();
+    uint64_t lrc_cap();
+    bool lrc_filled() const { return lrc_filled_.load(); }
+    bool lrc_ready() const { return lrc_ready_.load(); }
     bool holding()
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -730,6 +749,20 @@ private:
     void stat_card();
     void lrc_job(LrcJob& j);
     void lrc_cut_log(uint64_t id);
+    LrcCode unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, const PathRec& pr);
+    void phone_put(uint64_t key, uint64_t was, uint64_t now, uint32_t t, const Snapshot& s);
+    void phone_del(uint64_t key, uint64_t was);
+    void skip_job(const LrcJob& j, LrcDone& d);
+    bool lrc_room(uint64_t keep, uint64_t add, const Snapshot& s);
+    bool evict_one(uint64_t keep, const Snapshot& s);
+    bool evict_key(uint64_t key);
+    uint64_t track_store_key(const Snapshot& s, uint32_t t);
+    bool card_is(const std::string& key);
+    void take_plays();
+    void ix_step();
+    bool ix_work() const { return ix_due_ || lrc_ix_.walking() || naming_; }
+    void fetch_close(bool flush);
+    void note_fill();
     void get_job(GetJob& j);
     void upd_job(UpdJob& j);
     void upd_busy(const UpdJob& j);
@@ -865,6 +898,20 @@ private:
     std::atomic<uint32_t> lays_{0};
     std::deque<LrcJob> lrcs_;
     std::deque<LrcDone> lrc_done_;
+    FetchTabs tabs_;
+    int64_t tabs_at_ = -1;
+    StoreIndex lrc_ix_;
+    int today_ = -1;
+    std::string fetch_card_;
+    std::atomic<bool> fetch_ro_{false}, lrc_filled_{false}, lrc_ready_{false};
+    bool ix_due_ = true, naming_ = false, named_ok_ = false, hist_ok_ = false, plays_new_ = false;
+    uint32_t name_at_ = 0;
+    size_t ev_at_ = 0;
+    int64_t ev_t_ = 0, ev_h_ = 0;
+    std::vector<uint64_t> plays_in_, plays_;
+    uint64_t playing_in_ = 0, playing_ = 0;
+    std::shared_ptr<const Snapshot> plays_snap_in_, plays_snap_;
+    std::vector<std::pair<uint32_t, uint32_t>> hist_sorted_;
     std::unordered_set<uint64_t> lrc_cut_ids_;
     std::atomic<uint32_t> lyric_jobs_{0}, lyric_done_{0};
     std::deque<UpdJob> upds_;

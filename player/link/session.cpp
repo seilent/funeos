@@ -74,6 +74,8 @@ int group_of(uint8_t type)
         return proto::feature::lyrics;
     case m::LRC_DOC:
         return proto::feature::lyricsSyl;
+    case m::FETCH_SKIP:
+        return proto::feature::fetchShare;
     case m::UPD_BEGIN:
     case m::UPD_DATA:
     case m::UPD_END:

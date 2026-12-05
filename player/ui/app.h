@@ -499,7 +499,8 @@ public:
     void set_link(LinkServer* s) { link_ = s; }
     LinkResult link_command(const LinkCommand& c, int64_t now);
     LinkSig link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc, bool kinds,
-                       bool books, bool now_bit = false, bool keyed = false, bool syl = false) const;
+                       bool books, bool now_bit = false, bool keyed = false, bool syl = false,
+                       bool fetch = false) const;
     LinkResult link_book(const LinkCommand& c, int64_t now);
     LinkSig link_sig(int64_t now, bool card_cause) const;
     std::vector<LinkAboutLine> link_about(bool live) const;
@@ -3753,6 +3754,7 @@ private:
     void ink_log(int64_t now, bool posted);
     bool qp_same(const QpTile& t) const;
     void record_play();
+    void plays_tick();
     void track_play();
     void write_play(PlayEntry& e, int64_t boot, bool rx);
     bool svc_play_row(uint32_t key, SvcPlayRow& row) const;
@@ -4436,6 +4438,9 @@ private:
     std::function<int64_t()> boot_;
     Favorites* favs_ = nullptr;
     ArtService* lyrics_src_ = nullptr;
+    std::shared_ptr<const Snapshot> plays_lib_;
+    uint32_t plays_rev_ = 0;
+    uint64_t plays_id_ = 0;
     ArtService* upd_art_ = nullptr;
     bool upd_hold_ = false, upd_confirmed_ = false, upd_wait_ = false, upd_art_on_ = false;
     uint32_t upd_mark_ = 0;

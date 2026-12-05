@@ -45,6 +45,7 @@
 #include "../lib/artstore.h"
 #include "../lib/cards.h"
 #include "../lib/cue.h"
+#include "../lib/fetchtab.h"
 #include "../lib/folders.h"
 #include "../lib/hold.h"
 #include "../lib/index.h"

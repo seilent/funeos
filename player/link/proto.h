@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "39"},
+    {"minor", "40"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -121,8 +121,11 @@ inline constexpr Const kConsts[] = {
     {"lyrRecMax", "12000"},
     {"lrcDocMaxBytes", "65536"},
     {"lrcDocMaxZ", "16320"},
+    {"fetchSkipS", "604800"},
+    {"fetchAskMax", "32"},
+    {"fetchGiveMax", "64"},
 };
-inline constexpr int kConstCount = 81;
+inline constexpr int kConstCount = 84;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -201,12 +204,13 @@ inline constexpr Code kFeatures[] = {
     {"about", 54},
     {"playerPkg", 56},
     {"lyricsSyl", 57},
+    {"fetchShare", 58},
     {"pkgGo", 59},
     {"srcMade", 60},
     {"playWhole", 61},
     {"lyricsExact", 62},
 };
-inline constexpr int kFeatureCount = 59;
+inline constexpr int kFeatureCount = 60;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -401,8 +405,25 @@ inline constexpr EnumValue kEnums[] = {
     {"PKG_WHY", 20, "rescue"},
     {"PKG_WHY", 21, "kept"},
     {"PKG_WHY", 22, "other"},
+    {"FETCH_KIND", 0, "lyrics"},
+    {"FETCH_KIND", 1, "artist"},
+    {"FETCH_KIND", 2, "cover"},
+    {"FETCH_SRC", 0, "lrclib"},
+    {"FETCH_SRC", 1, "netease"},
+    {"FETCH_SRC", 2, "lrcred"},
+    {"FETCH_SRC", 3, "musicbrainz"},
+    {"FETCH_SRC", 4, "wikimedia"},
+    {"FETCH_SRC", 5, "theaudiodb"},
+    {"FETCH_SRC", 6, "discogs"},
+    {"FETCH_SRC", 7, "deezer"},
+    {"FETCH_SRC", 8, "hand"},
+    {"PROV_BY", 0, "unknown"},
+    {"PROV_BY", 1, "phone"},
+    {"PROV_BY", 2, "unit"},
+    {"PROV_BY", 3, "service"},
+    {"PROV_BY", 4, "dev"},
 };
-inline constexpr int kEnumCount = 192;
+inline constexpr int kEnumCount = 209;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -497,8 +518,9 @@ inline constexpr Msg kMsgs[] = {
     {"PKG_END", 0x7d, "app", "req"},
     {"PKG_ABORT", 0x7e, "dev", "push"},
     {"LRC_DOC", 0x7f, "app", "req"},
+    {"FETCH_SKIP", 0x80, "app", "req"},
 };
-inline constexpr int kMsgCount = 92;
+inline constexpr int kMsgCount = 93;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -616,6 +638,8 @@ inline constexpr Tag kTags[] = {
     {"STATE", 71, "lyricsSyl", "u8", Kind::U8, false},
     {"STATE", 72, "lyricsCrcFull", "u32", Kind::U32, false},
     {"STATE", 73, "isrc", "str", Kind::Str, false},
+    {"STATE", 74, "lyricsFrom", "FETCH_SRC", Kind::Enum, false},
+    {"STATE", 75, "lyricsWant", "bool", Kind::Bool, false},
     {"STATE", 76, "artRev", "u32", Kind::U32, false},
     {"STATE", 77, "cardQueue", "bool", Kind::Bool, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
@@ -1125,6 +1149,15 @@ inline constexpr Tag kTags[] = {
     {"LRC_DOC.reply", 1, "lyrics", "bool", Kind::Bool, false},
     {"LRC_DOC.reply", 2, "lyricsPlain", "bool", Kind::Bool, false},
     {"LRC_DOC.reply", 3, "lyricsSyl", "u8", Kind::U8, false},
+    {"FETCH_SKIP", 1, "libRev", "u32", Kind::U32, false},
+    {"FETCH_SKIP", 2, "snapRev", "u32", Kind::U32, false},
+    {"FETCH_SKIP", 3, "give", "SkipRec", Kind::Rec, true},
+    {"FETCH_SKIP", 4, "track", "u64", Kind::U64, true},
+    {"FETCH_SKIP", 5, "name", "str", Kind::Str, true},
+    {"FETCH_SKIP", 6, "album", "str", Kind::Str, true},
+    {"FETCH_SKIP.reply", 1, "taken", "u32", Kind::U32, false},
+    {"FETCH_SKIP.reply", 2, "skip", "SkipRec", Kind::Rec, true},
+    {"FETCH_SKIP.reply", 3, "more", "bool", Kind::Bool, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -1172,6 +1205,8 @@ inline constexpr Tag kTags[] = {
     {"QueueItem", 14, "origin", "str", Kind::Str, false},
     {"QueueItem", 15, "lyricsSyl", "u8", Kind::U8, false},
     {"QueueItem", 16, "isrc", "str", Kind::Str, false},
+    {"QueueItem", 17, "lyricsFrom", "FETCH_SRC", Kind::Enum, false},
+    {"QueueItem", 18, "lyricsWant", "bool", Kind::Bool, false},
     {"LibRow", 1, "name", "str", Kind::Str, false},
     {"LibRow", 2, "count", "u32", Kind::U32, false},
     {"LibRow", 3, "first", "u64", Kind::U64, false},
@@ -1198,6 +1233,7 @@ inline constexpr Tag kTags[] = {
     {"ImgEntry", 5, "shownS", "u32", Kind::U32, false},
     {"ImgEntry", 6, "crc", "u32", Kind::U32, false},
     {"ImgEntry", 7, "srcCrc", "u32", Kind::U32, false},
+    {"ImgEntry", 8, "prov", "Prov", Kind::Rec, false},
     {"ImgEntry", 9, "srcMadeS", "u32", Kind::U32, false},
     {"LyrLine", 1, "ms", "u32", Kind::U32, false},
     {"LyrLine", 2, "text", "str", Kind::Str, false},
@@ -1296,13 +1332,28 @@ inline constexpr Tag kTags[] = {
     {"PkgWent", 1, "version", "str", Kind::Str, false},
     {"PkgWent", 2, "seq", "u32", Kind::U32, false},
     {"PkgWent", 3, "why", "PKG_WHY", Kind::Enum, false},
+    {"Prov", 1, "by", "PROV_BY", Kind::Enum, false},
+    {"Prov", 2, "id", "u64", Kind::U64, false},
+    {"Prov", 3, "at", "i64", Kind::I64, false},
+    {"Prov", 4, "unit", "u64", Kind::U64, false},
+    {"Prov", 5, "clock", "u8", Kind::U8, false},
+    {"Prov", 6, "source", "str", Kind::Str, false},
+    {"Prov", 7, "credit", "str", Kind::Str, false},
+    {"Prov", 8, "sha256", "bytes", Kind::Bytes, false},
+    {"SkipRec", 1, "kind", "FETCH_KIND", Kind::Enum, false},
+    {"SkipRec", 2, "track", "u64", Kind::U64, false},
+    {"SkipRec", 3, "name", "str", Kind::Str, false},
+    {"SkipRec", 4, "album", "str", Kind::Str, false},
+    {"SkipRec", 5, "src", "FETCH_SRC", Kind::Enum, false},
+    {"SkipRec", 6, "req", "u64", Kind::U64, false},
+    {"SkipRec", 7, "ageS", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 795;
+inline constexpr int kTagCount = 824;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 39;
+inline constexpr int64_t minor = 40;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1380,6 +1431,9 @@ inline constexpr int64_t pkgChunk = 16320;
 inline constexpr int64_t lyrRecMax = 12000;
 inline constexpr int64_t lrcDocMaxBytes = 65536;
 inline constexpr int64_t lrcDocMaxZ = 16320;
+inline constexpr int64_t fetchSkipS = 604800;
+inline constexpr int64_t fetchAskMax = 32;
+inline constexpr int64_t fetchGiveMax = 64;
 
 namespace err {
 inline constexpr uint8_t unknown = 1;
@@ -1457,6 +1511,7 @@ inline constexpr int rowPages = 53;
 inline constexpr int about = 54;
 inline constexpr int playerPkg = 56;
 inline constexpr int lyricsSyl = 57;
+inline constexpr int fetchShare = 58;
 inline constexpr int pkgGo = 59;
 inline constexpr int srcMade = 60;
 inline constexpr int playWhole = 61;
@@ -1556,6 +1611,7 @@ inline constexpr uint8_t PKG_DATA = 0x7c;
 inline constexpr uint8_t PKG_END = 0x7d;
 inline constexpr uint8_t PKG_ABORT = 0x7e;
 inline constexpr uint8_t LRC_DOC = 0x7f;
+inline constexpr uint8_t FETCH_SKIP = 0x80;
 }
 
 namespace val {
@@ -1821,6 +1877,29 @@ inline constexpr uint8_t rescue = 20;
 inline constexpr uint8_t kept = 21;
 inline constexpr uint8_t other = 22;
 }
+namespace FETCH_KIND {
+inline constexpr uint8_t lyrics = 0;
+inline constexpr uint8_t artist = 1;
+inline constexpr uint8_t cover = 2;
+}
+namespace FETCH_SRC {
+inline constexpr uint8_t lrclib = 0;
+inline constexpr uint8_t netease = 1;
+inline constexpr uint8_t lrcred = 2;
+inline constexpr uint8_t musicbrainz = 3;
+inline constexpr uint8_t wikimedia = 4;
+inline constexpr uint8_t theaudiodb = 5;
+inline constexpr uint8_t discogs = 6;
+inline constexpr uint8_t deezer = 7;
+inline constexpr uint8_t hand = 8;
+}
+namespace PROV_BY {
+inline constexpr uint8_t unknown = 0;
+inline constexpr uint8_t phone = 1;
+inline constexpr uint8_t unit = 2;
+inline constexpr uint8_t service = 3;
+inline constexpr uint8_t dev = 4;
+}
 }
 
 namespace tag {
@@ -1946,6 +2025,8 @@ inline constexpr uint8_t scrobWord = 69;
 inline constexpr uint8_t lyricsSyl = 71;
 inline constexpr uint8_t lyricsCrcFull = 72;
 inline constexpr uint8_t isrc = 73;
+inline constexpr uint8_t lyricsFrom = 74;
+inline constexpr uint8_t lyricsWant = 75;
 inline constexpr uint8_t artRev = 76;
 inline constexpr uint8_t cardQueue = 77;
 }
@@ -2720,6 +2801,19 @@ inline constexpr uint8_t lyrics = 1;
 inline constexpr uint8_t lyricsPlain = 2;
 inline constexpr uint8_t lyricsSyl = 3;
 }
+namespace FETCH_SKIP {
+inline constexpr uint8_t libRev = 1;
+inline constexpr uint8_t snapRev = 2;
+inline constexpr uint8_t give = 3;
+inline constexpr uint8_t track = 4;
+inline constexpr uint8_t name = 5;
+inline constexpr uint8_t album = 6;
+}
+namespace FETCH_SKIP_reply {
+inline constexpr uint8_t taken = 1;
+inline constexpr uint8_t skip = 2;
+inline constexpr uint8_t more = 3;
+}
 namespace error {
 inline constexpr uint8_t code = 1;
 inline constexpr uint8_t text = 2;
@@ -2778,6 +2872,8 @@ inline constexpr uint8_t row = 13;
 inline constexpr uint8_t origin = 14;
 inline constexpr uint8_t lyricsSyl = 15;
 inline constexpr uint8_t isrc = 16;
+inline constexpr uint8_t lyricsFrom = 17;
+inline constexpr uint8_t lyricsWant = 18;
 }
 namespace LibRow {
 inline constexpr uint8_t name = 1;
@@ -2808,6 +2904,7 @@ inline constexpr uint8_t full = 4;
 inline constexpr uint8_t shownS = 5;
 inline constexpr uint8_t crc = 6;
 inline constexpr uint8_t srcCrc = 7;
+inline constexpr uint8_t prov = 8;
 inline constexpr uint8_t srcMadeS = 9;
 }
 namespace LyrLine {
@@ -2942,6 +3039,25 @@ namespace PkgWent {
 inline constexpr uint8_t version = 1;
 inline constexpr uint8_t seq = 2;
 inline constexpr uint8_t why = 3;
+}
+namespace Prov {
+inline constexpr uint8_t by = 1;
+inline constexpr uint8_t id = 2;
+inline constexpr uint8_t at = 3;
+inline constexpr uint8_t unit = 4;
+inline constexpr uint8_t clock = 5;
+inline constexpr uint8_t source = 6;
+inline constexpr uint8_t credit = 7;
+inline constexpr uint8_t sha256 = 8;
+}
+namespace SkipRec {
+inline constexpr uint8_t kind = 1;
+inline constexpr uint8_t track = 2;
+inline constexpr uint8_t name = 3;
+inline constexpr uint8_t album = 4;
+inline constexpr uint8_t src = 5;
+inline constexpr uint8_t req = 6;
+inline constexpr uint8_t ageS = 7;
 }
 }
 

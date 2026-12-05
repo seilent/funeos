@@ -46,7 +46,7 @@ constexpr int kTurnCcw = 0xFC;
 constexpr int kPhase = 0xC0;
 constexpr int kQuarter = 0xB0;
 constexpr int kQuarterCcw = 0xA0;
-constexpr int kTilt = 0x80, kTiltMax = 15;
+constexpr int kTilt = 0x80;
 constexpr int kWarmNice = 10;
 constexpr unsigned long kSquashfsMagic = 0x73717368;
 constexpr uint64_t kCopyBlock = 131072;
@@ -160,8 +160,8 @@ int direct_bucket(int angle, int phase = 0)
         return kQuarter + (fine ? phase : 0);
     if (angle == -90)
         return kQuarterCcw + (fine ? phase : 0);
-    if (angle && angle >= -kTiltMax && angle <= kTiltMax)
-        return kTilt + kTiltMax + angle;
+    if (angle && angle >= -kGlyphTiltMax && angle <= kGlyphTiltMax)
+        return kTilt + kGlyphTiltMax + angle;
     if (fine)
         return kPhase + (angle > 0 ? 16 : angle < 0 ? 32 : 0) + phase;
     return angle > 0 ? kTurnCw : angle < 0 ? kTurnCcw : kDirect;
@@ -178,8 +178,8 @@ void bucket_shift(int b, int& angle, float& sx, float& sy)
     } else if (b >= kQuarterCcw && b < kQuarterCcw + 16) {
         angle = -90;
         q = b - kQuarterCcw;
-    } else if (b >= kTilt && b <= kTilt + 2 * kTiltMax) {
-        angle = b - kTilt - kTiltMax;
+    } else if (b >= kTilt && b <= kTilt + 2 * kGlyphTiltMax) {
+        angle = b - kTilt - kGlyphTiltMax;
         return;
     } else if (b >= kPhase && b < kPhase + 48) {
         int kind = (b - kPhase) / 16;
@@ -1094,7 +1094,7 @@ bool Fonts::direct_key(uint64_t key)
     int b = key_bucket(key);
     return (b >= kTurnCcw && b <= kDirect) || (b >= kPhase && b < kPhase + 48) ||
            (b >= kQuarter && b < kQuarter + 16) || (b >= kQuarterCcw && b < kQuarterCcw + 16) ||
-           (b >= kTilt && b <= kTilt + 2 * kTiltMax);
+           (b >= kTilt && b <= kTilt + 2 * kGlyphTiltMax);
 }
 
 void Fonts::ahead_round()

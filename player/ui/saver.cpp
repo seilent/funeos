@@ -10165,7 +10165,8 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
         auto span = [&](int g) { return stack ? std::max(l.lw, l.nw) : l.lw + g + l.nw; };
         int gap = l.lw && !stack ? fx_round(fx_mul(r.gap, fx_int(l.st.px))) : 0,
             lo = text_px(ly.min_size ? ly.min_size : ly.size),
-            room = ly.wrap ? std::min(wide, fx_round(fx_mul(ly.wrap, fx_int(text_px(ly.size))))) : wide;
+            far = ly.turn == 90 || ly.turn == -90 ? kPortraitH - 2 * m : wide,
+            room = ly.wrap ? std::min(far, fx_round(fx_mul(ly.wrap, fx_int(text_px(ly.size))))) : far;
         if (span(gap) > room && l.st.px > lo) {
             int was = l.st.px;
             l.st.px = std::max(lo, (int)((int64_t)l.st.px * room / std::max(1, span(gap))));
@@ -10277,6 +10278,42 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
     }
     if (s.g.empty())
         return false;
+    for (size_t r0 = 0, r1 = 1; r0 < laid.size(); r0 = r1++) {
+        while (r1 < laid.size() && laid[r1].row == laid[r0].row)
+            r1++;
+        int turn = mv_layout(look, laid[r0].row->layout).turn;
+        auto ours = [&](const MvGlyph& g) { return (size_t)(g.run / 2) >= r0 && (size_t)(g.run / 2) < r1; };
+        Rect u;
+        for (const MvGlyph& g : s.g)
+            if (turn && ours(g))
+                u = u.empty() ? g.box : u.unite(g.box);
+        if (u.empty())
+            continue;
+        bool quarter = turn == 90 || turn == -90;
+        double th = turn * M_PI / 180, c = quarter ? 0 : std::cos(th), sn = quarter ? turn / 90 : std::sin(th),
+               cx = (u.x0 + u.x1) / 2.0, cy = (u.y0 + u.y1) / 2.0;
+        for (MvGlyph& g : s.g) {
+            if (!ours(g))
+                continue;
+            double bx[2] = {(double)(g.box.x0 - g.ox), (double)(g.box.x1 - g.ox)},
+                   by[2] = {(double)(g.box.y0 - g.oy), (double)(g.box.y1 - g.oy)}, x0 = 1e9, y0 = 1e9, x1 = -1e9,
+                   y1 = -1e9;
+            for (double x : bx)
+                for (double y : by) {
+                    x0 = std::min(x0, x * c - y * sn);
+                    x1 = std::max(x1, x * c - y * sn);
+                    y0 = std::min(y0, x * sn + y * c);
+                    y1 = std::max(y1, x * sn + y * c);
+                }
+            double dx = g.ox - cx, dy = g.oy - cy;
+            g.ox = (int)std::lround(cx + dx * c - dy * sn);
+            g.oy = (int)std::lround(cy + dx * sn + dy * c);
+            g.along = g.ox;
+            g.angle = (int16_t)turn;
+            g.box = {g.ox + (int)std::floor(x0), g.oy + (int)std::floor(y0), g.ox + (int)std::ceil(x1),
+                     g.oy + (int)std::ceil(y1)};
+        }
+    }
     if (s.cursor >= 0) {
         const MvGlyph& c = s.g[(size_t)s.cursor];
         for (const std::pair<int, int>& p : pens) {

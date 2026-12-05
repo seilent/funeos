@@ -29,6 +29,7 @@ namespace fd {
 constexpr int kGlyphCap = 24;
 constexpr int kPressGlyphCap = 48;
 constexpr int kQuietMs = 500;
+constexpr int kGlyphTiltMax = 15;
 constexpr int kFaceTopMille = 1809, kFaceBottomMille = 1049;
 
 constexpr int face_rows(int px) { return (kFaceTopMille * px + 999) / 1000 + (kFaceBottomMille * px + 999) / 1000 + 1; }

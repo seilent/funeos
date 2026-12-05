@@ -118,6 +118,7 @@ struct MvLayout {
     fx cursor_ms = 0, flicker_ms = 0;
     bool typed = false, shuffle = false, join = false, sweep = false;
     fx spread = 0, spread_gap = 0, spread_ms = 0;
+    int8_t turn = 0;
 };
 
 struct MvEvent {
@@ -238,6 +239,9 @@ constexpr bool mv_valid(const MvLook& k)
 {
     auto id = [&k](uint8_t i) { return i == kMvNone || i < k.n_layouts; };
     auto sprite = [&k](uint8_t i) { return i == kMvNone || i < k.n_sprites; };
+    auto angle = [](int t) {
+        return t == 45 || t == -45 || t == 90 || t == -90 || (t >= -kGlyphTiltMax && t <= kGlyphTiltMax);
+    };
     if (!k.layouts || !k.n_layouts || k.slots < 1 || k.slots > kMvSlotMax || !id(k.credits) || !id(k.header) ||
         !sprite(k.lamp))
         return false;
@@ -248,7 +252,7 @@ constexpr bool mv_valid(const MvLook& k)
         const MvLayout& l = k.layouts[i];
         if (l.parts < 1 || l.parts > 3 || !id(l.fallback) || !sprite(l.stars) || (l.curve && l.curve->n < 2) ||
             ((l.widen || l.widen_long) && (l.box.kind != MvBoxKind::None || l.curve)) ||
-            (l.count && l.count->tick_ms <= 0))
+            (l.count && l.count->tick_ms <= 0) || !angle(l.turn))
             return false;
         for (uint8_t j = 1; j < l.n_keys; j++)
             if (l.keys[j].ms < l.keys[j - 1].ms)

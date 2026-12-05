@@ -27,21 +27,29 @@ case $board in
     a105) die "a105 packages wait for step 6g b: its row usr/bin/funeos usr/bin/funeos-gl and the GL helper rules" ;;
     *) die "board $board has no exclusion row in pl-sign.sh" ;;
 esac
-. "$repo/player/dev/boards.sh"
-board_facts "$board" 2> /dev/null && "$repo/build/lib/facts.sh" "$board" >&2 &&
-    name=$("$repo/build/lib/trait.sh" "$board" kUpdateFile) && [[ -n $name ]] &&
-    [[ $("$repo/build/lib/trait.sh" "$board" kUpdateKind) == V1Ota ]] &&
-    [[ $("$repo/build/lib/trait.sh" "$board" kPlayerPkg) == 1 ]] &&
-    pname=$("$repo/build/lib/trait.sh" "$board" kPlayerFile) && [[ -n $pname ]] ||
-    die "board $board, want a V1Ota board of player/board/boards.txt with a player package file"
+traits() {
+    mkdir -p "$a/work/out"
+    td=$(mktemp -d "$a/work/out/.pl-traits.XXXXXX")
+    local -x FUNEOS_PLAYER_OUT=$td/player/out
+    git -C "$gitdir" archive "$1" player build/lib | tar -x -C "$td" || die "no player/ and build/lib/ in git archive $1 of $gitdir"
+    . "$td/player/dev/boards.sh"
+    board_facts "$board" 2> /dev/null && "$td/build/lib/facts.sh" "$board" >&2 &&
+        name=$("$td/build/lib/trait.sh" "$board" kUpdateFile) && [[ -n $name ]] &&
+        [[ $("$td/build/lib/trait.sh" "$board" kUpdateKind) == V1Ota ]] &&
+        [[ $("$td/build/lib/trait.sh" "$board" kPlayerPkg) == 1 ]] &&
+        pname=$("$td/build/lib/trait.sh" "$board" kPlayerFile) && [[ -n $pname ]] ||
+        die "board $board, want a V1Ota board of player/board/boards.txt at $1 with a player package file"
+    rm -rf "${td:?}"
+    td=''
+}
 [[ $pin =~ ^v[0-9]+\.[0-9]+\.(0|[0-9]+\.[0-9]+)$ ]] || die "$pin is not an exact image tag vX.Y.0 or vX.Y.Z.N"
 pseq=$("$repo/build/sign/fwseq.sh" "$pin")
 [[ $pseq != 0 ]] || die "$pin gives no seq"
 pinrev=$(board_rev "$gitdir" "$board" "$pin") || die "no refs/board/$board/$pin and no tag $pin in $gitdir (FUNEOS_SIGN_GIT)"
 st=("$repo/build/sign/fwstate.py")
 sha() { sha256sum < "$1" | cut -c1-64; }
-pd='' w=''
-trap 'rm -rf ${pd:+"$pd"} ${w:+"$w"}' EXIT
+pd='' w='' td=''
+trap 'rm -rf ${pd:+"$pd"} ${w:+"$w"} ${td:+"$td"}' EXIT
 cenv=(PATH="$PATH" HOME="$HOME")
 for v in LANG LC_ALL CCACHE_DIR FUNEOS_CACHE; do
     [[ -z ${!v:-} ]] || cenv+=("$v=${!v}")
@@ -126,6 +134,7 @@ if [[ $mode == helpers ]]; then
     hrev=$(field "$a" rev)
     [[ $hrev =~ ^[0-9a-f]{40}$ ]] && git -C "$gitdir" cat-file -e "$hrev^{commit}" 2> /dev/null ||
         die "$a/.funeos-release names no rev of $gitdir (FUNEOS_SIGN_GIT)"
+    traits "$hrev"
     pin_tree "$hrev" "$hrev"
     pin_file
     helpers
@@ -147,6 +156,7 @@ seq=$("$repo/build/sign/fwseq.sh" "$tag")
 iline=$((seq / 1000000))
 ((pseq / 1000000 == iline)) || die "$pin is not of the $tag image line $iline"
 mirrors
+traits "$tagrev"
 pin_tree "$tagrev" "$tag"
 elf=$a/$board_outdir/$board_arch/funeos
 [[ -f $elf && -f $b/$board_outdir/$board_arch/funeos ]] ||

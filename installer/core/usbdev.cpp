@@ -254,6 +254,13 @@ public:
         return err(r);
     }
 
+    UsbError reset() override
+    {
+        if (!h_)
+            return UsbError::NoDevice;
+        return err(libusb_reset_device(h_));
+    }
+
     void close() override
     {
         if (!h_)

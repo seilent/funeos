@@ -28,7 +28,8 @@ mingw=x86_64-w64-mingw32
 usage() {
     cat >&2 <<EOF
 usage: installer/build.sh TARGET...
-  deps     fetch libusb, libwdi and Mbed TLS into \$FUNEOS_CACHE (default ~/.cache/funeos), build the Alpine image
+  deps     fetch libusb, libwdi, Mbed TLS and the MediaTek DA into \$FUNEOS_CACHE (default ~/.cache/funeos), build
+           the Alpine image
   linux    static x86_64 funeos-install in the Alpine container (podman)
   win64    funeos-install.exe with $mingw-g++ (wizard, CLI and drivers)
   linux-release, win64-release  the same as linux and win64 as release builds (no FD_SIG_FWTEST), out/<target>
@@ -53,6 +54,8 @@ read -r usb_ver usb_url usb_sha < <(awk '$1 == "libusb" {print $2, $3, $4}' "$he
 usb_dir=$cache/src/libusb-$usb_ver
 read -r wdi_ver wdi_url wdi_sha < <(awk '$1 == "libwdi" {print $2, $3, $4}' "$here/deps.txt")
 wdi_dir=$cache/src/libwdi-$wdi_ver
+read -r mtk_da_ver mtk_da_url mtk_da_sha < <(awk '$1 == "mtk-da" {print $2, $3, $4}' "$here/deps.txt")
+mtk_da_file=$cache/mtk-da-$mtk_da_ver.bin
 known_dlls=(advapi32 combase comdlg32 gdi32 imm32 kernel32 msvcrt ole32 oleaut32 psapi rpcrt4 sechost setupapi shell32
     shlwapi user32 ws2_32)
 winsrc=() winplay=()
@@ -132,6 +135,8 @@ sources() {
         { echo "installer: no libusb row in installer/deps.txt" >&2; return 1; }
     [[ $wdi_ver =~ ^[0-9]+(\.[0-9]+)+$ && $wdi_sha =~ ^[0-9a-f]{64}$ && $wdi_url == https://* ]] ||
         { echo "installer: no libwdi row in installer/deps.txt" >&2; return 1; }
+    [[ $mtk_da_ver =~ ^[0-9a-f]{40}$ && $mtk_da_sha =~ ^[0-9a-f]{64}$ && $mtk_da_url == https://* ]] ||
+        { echo "installer: no mtk-da row in installer/deps.txt" >&2; return 1; }
     mkdir -p "$cache/src"
     fetch "$mbt_url" "$cache/mbedtls-$mbt_ver.tar.bz2" "$mbt_sha"
     unpack "$cache/mbedtls-$mbt_ver.tar.bz2" "$mbt_dir"
@@ -139,11 +144,56 @@ sources() {
     unpack "$cache/libusb-$usb_ver.tar.bz2" "$usb_dir"
     fetch "$wdi_url" "$cache/libwdi-$wdi_ver.tar.gz" "$wdi_sha"
     unpack "$cache/libwdi-$wdi_ver.tar.gz" "$wdi_dir"
+    fetch "$mtk_da_url" "$mtk_da_file" "$mtk_da_sha"
 }
 
 container() {
     "${pm[@]}" image exists "$image" ||
         "${pm[@]}" build -q -t "$image" -f "$here/container/Containerfile" "$here/container" > /dev/null
+}
+
+da_inc() {
+    local out=$1
+    python3 - "$mtk_da_file" "$out.$$" <<'PY' || { rm -f "$out.$$"; return 1; }
+import struct, sys, hashlib
+src, out = sys.argv[1], sys.argv[2]
+want = {1: (61260, "aa97f0c332e6dbd3afe93ad2deb226dc2693579746008b8cc600e1ce26236117", 0x200000, 0x100),
+        2: (201900, "ecb1c4a155f874b0f919761cce024ce12eb32894581311289aa502cce6ca7099", 0x80000000, 0x100)}
+b = open(src, "rb").read()
+base, esz, entry = 0x6c, 0xdc, None
+for i in range(50):
+    o = base + i * esz
+    magic, hw, _, hwver, swver = struct.unpack_from("<5H", b, o)
+    if magic == 0xdada and hw == 0x8590:
+        entry = o
+        break
+if entry is None:
+    sys.exit("installer: no MT8590 entry in " + src)
+if i != 47 or hwver != 0xca00 or swver != 0:
+    sys.exit("installer: the MT8590 entry in %s is entry %d, hw version 0x%x, sw version 0x%x, want 47, 0xca00, 0"
+             % (src, i, hwver, swver))
+def emit(name, data):
+    rows = ["    " + ",".join("0x%02x" % c for c in data[i:i + 16]) + "," for i in range(0, len(data), 16)]
+    return "const unsigned char %s[] = {\n%s\n};\n" % (name, "\n".join(rows))
+text, meta = "", []
+for idx in (1, 2):
+    buf, ln, addr, soff, sig = struct.unpack_from("<5I", b, entry + 20 + idx * 20)
+    data = b[buf:buf + ln]
+    wln, wsha, waddr, wsig = want[idx]
+    if ln != wln or hashlib.sha256(data).hexdigest() != wsha or addr != waddr or sig != wsig:
+        sys.exit("installer: DA stage %d does not match the pinned record" % idx)
+    text += emit("kDaStage%d" % idx, data)
+    meta.append((idx, addr, sig))
+for idx, addr, sig in meta:
+    text += "const unsigned int kDaStage%dAddr = 0x%xu;\n" % (idx, addr)
+text += "const unsigned int kDaStage1Sig = 0x%xu;\n" % meta[0][2]
+open(out, "w").write(text)
+PY
+    if cmp -s "$out.$$" "$out" 2> /dev/null; then
+        rm -f "$out.$$"
+    else
+        mv "$out.$$" "$out"
+    fi
 }
 
 gen() {
@@ -157,6 +207,7 @@ gen() {
     else
         mv "$dir/gen/stock.inc.$$" "$dir/gen/stock.inc"
     fi
+    da_inc "$dir/gen/da.inc"
 }
 
 libusb() {
@@ -219,8 +270,8 @@ imports_check() {
         { echo "installer: $bin imports ${bad[*]}: not a KnownDLL, a UCRT set or one of: $*" >&2; return 1; }
 }
 
-core=(clock os log fastboot adb adbkey release record stock slots journal lock awake unit gpt gates ops evidence backup
-    fetch flow restore report)
+core=(clock os log fastboot mtk adb adbkey release record stock slots journal lock awake unit gpt gates ops evidence
+    backup fetch flow restore report)
 
 trust=(-DFD_SIG_FWTEST)
 kind=
@@ -301,7 +352,8 @@ linux_build() {
     needed=$(readelf -d "$bin" 2> /dev/null | grep -c NEEDED || true)
     echo "installer: linux $bin $size bytes, $needed NEEDED, $(file -b "$bin")"
     ((needed == 0)) || { echo "installer: $bin has NEEDED entries" >&2; return 1; }
-    ((size < 2 * 1024 * 1024)) || { echo "installer: $bin is $size bytes, want under 2 MiB" >&2; return 1; }
+    ((size < 2816 * 1024)) ||
+        { echo "installer: $bin is $size bytes, want under 2816 KiB with the MediaTek DA inside" >&2; return 1; }
     trust_check "$bin"
 }
 

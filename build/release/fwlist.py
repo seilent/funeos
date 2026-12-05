@@ -27,6 +27,7 @@ FEED = "player-1"
 NOTE_LINES, NOTE_TEXT = 3, 40
 NOTE = re.compile(r"[\x20-\x7e]{1,%d}" % NOTE_TEXT)
 PLSHOW = ("key", "board", "version", "seq", "pin", "pinver", "size", "sha", "notes_size", "notes_sha")
+PLSHOW_GL = PLSHOW + ("helper_size", "helper_sha")
 TOP = ("index.json", "index.json.sig", "index.json.tmp", "index.html")
 BOARD = re.compile(r"[\x21-\x7e]{1,16}")
 seqs = {}
@@ -200,10 +201,10 @@ def version_dir(fw, v, boards, have):
 def plstatement(path):
     r = subprocess.run(["python3", FWSTATE, "plshow", path], capture_output=True, text=True)
     w = r.stdout.split()
-    if r.returncode != 0 or len(w) != len(PLSHOW):
+    if r.returncode != 0 or len(w) not in (len(PLSHOW), len(PLSHOW_GL)):
         fail(f"{path} does not read: {r.stderr.strip()}")
-    f = dict(zip(PLSHOW, w))
-    for k in ("seq", "size", "notes_size"):
+    f = {"helper_size": "0", **dict(zip(PLSHOW_GL, w))}
+    for k in ("seq", "size", "notes_size", "helper_size"):
         f[k] = int(f[k])
     return f
 
@@ -246,8 +247,9 @@ def player_dir(pl, v, boards, have):
         sig = read(os.path.join(d, name))
         if have.get(p + ".sig") != len(sig):
             fail(f"{d}/{name} is {len(sig)} bytes, {p}.sig on the site is {have.get(p + '.sig')}")
-        if have[p] != st["size"] + st["notes_size"] + len(sig) + 12:
-            fail(f"{d}/{name} says {st['size']} ELF and {st['notes_size']} notes bytes, {p} is {have[p]}")
+        if have[p] != st["size"] + st["notes_size"] + st["helper_size"] + len(sig) + 12:
+            fail(f"{d}/{name} says {st['size']} ELF, {st['notes_size']} notes and {st['helper_size']} helper bytes, "
+                 f"{p} is {have[p]}")
         s = os.path.join(d, fnpl + ".sha256")
         m = os.path.isfile(s) and re.fullmatch(r"([0-9a-f]{64})  " + re.escape(fnpl) + "\n",
                                                read(s).decode(errors="replace"))

@@ -4369,6 +4369,7 @@ fi
 [ -z "$B" ] || [ ! -e "$V/funeos" ] || { say "WALK_STOP WALK_BIN given and $V/funeos is already there"; exit 5; }
 [ -z "$GL" ] || [ -f "$GL" ] || { say "WALK_STOP WALK_GL $GL is not a file"; exit 5; }
 [ -z "$GL" ] || [ ! -e "$V/funeos-gl" ] || { say "WALK_STOP WALK_GL given and $V/funeos-gl is already there"; exit 5; }
+[ -z "$GL" ] || { [ ! -e "$D/player" ] && [ ! -L "$D/player" ]; } || { say "WALK_STOP WALK_GL given and a player update is in $D/player"; exit 5; }
 if [ -n "$GL" ] && [ "$(sed -n 's/^gl:x:\([0-9][0-9]*\):.*/\1/p' "$GR")" != "$GID" ]; then
     say "WALK_STOP WALK_GL needs group gl $GID in /etc/group, the helper runs as $GID"
     exit 5

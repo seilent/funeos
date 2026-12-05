@@ -11458,7 +11458,7 @@ size_t frame_dump(Presenter& p, App& app, const std::string& fb, const std::stri
 
 }
 
-static_assert(kLauncherIface == 2);
+static_assert(kLauncherIface == 3);
 
 int main(int argc, char** argv)
 {
@@ -11582,6 +11582,22 @@ int main(int argc, char** argv)
         bool third = gpu_depth2 || gl::depth2_any();
         GlConfig gc;
         gc.exe = access((dev + "/funeos-gl").c_str(), F_OK) == 0 ? dev + "/funeos-gl" : "/usr/bin/funeos-gl";
+        if constexpr (board::kPlayerPkg) {
+            struct stat ps, es;
+            if (lstat("/data/funeos/player/funeos", &ps) == 0) {
+                if (stat("/proc/self/exe", &es) != 0) {
+                    gc.package = true;
+                    gc.no_helper = std::string("/proc/self/exe not read with a player update in place: ") +
+                                   strerror(errno);
+                } else if (es.st_dev == ps.st_dev && es.st_ino == ps.st_ino) {
+                    gc.package = true;
+                    gc.exe = "/data/funeos/player/funeos-gl";
+                }
+            } else if (errno != ENOENT) {
+                gc.package = true;
+                gc.no_helper = std::string("/data/funeos/player/funeos not read: ") + strerror(errno);
+            }
+        }
         gc.data_dir = paths().data;
         gc.run_dir = paths().run;
         gc.debug = access((dev + "/log").c_str(), F_OK) == 0;
@@ -11598,7 +11614,7 @@ int main(int argc, char** argv)
         }
         gl_env(dev, gc.env);
         p.gpu_open(gc, App::gpu_classes(up_probe), access((dev + "/nogpu").c_str(), F_OK) == 0, third);
-        if constexpr (board::kGlLoss == board::GlLoss::End)
+        if constexpr (board::kGlLoss == board::GlLoss::End || board::kPlayerPkg)
             if (crash::ended())
                 return 1;
     }
@@ -13972,7 +13988,7 @@ int main(int argc, char** argv)
         }
         prof::ev_close();
 #ifdef FD_GL
-        if constexpr (board::kGlLoss == board::GlLoss::End)
+        if constexpr (board::kGlLoss == board::GlLoss::End || board::kPlayerPkg)
             if (crash::ended()) {
                 present_lost = true;
                 running = false;

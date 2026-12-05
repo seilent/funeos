@@ -156,7 +156,7 @@ UptCheck upt_sign(int fd, const std::string& path, uint64_t size, uint32_t floor
     return UptCheck::Ok;
 }
 
-static_assert(kPlslotIface == 2);
+static_assert(kPlslotIface == 3);
 
 constexpr char kPlslot[] = "/usr/bin/funeos-plslot";
 constexpr int64_t kPlCheckMs = 120000;
@@ -283,7 +283,8 @@ bool pl_statement(const std::string& path, FwImage& m, sig::PlStatement& st, std
     m.size = (int64_t)fs.st_size;
     m.mtime = (int64_t)fs.st_mtime;
     uint64_t elf = 0;
-    sig::PlCheck c = sig::pl_read(fd, (uint64_t)fs.st_size, board::kName, st, elf);
+    sig::PlCheck c =
+        sig::pl_read(fd, (uint64_t)fs.st_size, board::kName, board::kBackend == board::BackendKind::Gl, st, elf);
     close(fd);
     if (c != sig::PlCheck::Ok) {
         m.word = sig::pl_reason(c);
@@ -399,7 +400,7 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
         }
         if (pl_check(path, m, cancel) != UptCheck::Ok)
             break;
-        if (int rc = pl_fit(st.size, j.need, cancel); rc != 0) {
+        if (int rc = pl_fit(st.size + st.helper_size, j.need, cancel); rc != 0) {
             m.word = rc == 12 ? "space" : "file";
             break;
         }

@@ -2784,7 +2784,9 @@ void ArtService::upd_recover()
         log_info("funeos: update part at full length checked and stored\n");
 }
 
-static_assert(kPlslotIface == 2);
+static_assert(kPlslotIface == 3);
+
+constexpr bool kPkgGl = board::kBackend == board::BackendKind::Gl;
 
 UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
 {
@@ -2801,8 +2803,9 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
     uint64_t tail = j.sig.size() + sig::kFwTrailerTail;
     sig::PlCheck c = sig::PlCheck::Signature;
     if (sig::parse_pl((const uint8_t*)j.sig.data(), j.sig.size(), st))
-        c = j.size < tail + st.notes_size ? sig::PlCheck::Size
-                                          : sig::check_pl(st, board::kName, j.size - tail - st.notes_size);
+        c = j.size < tail + st.notes_size + st.helper_size
+                ? sig::PlCheck::Size
+                : sig::check_pl(st, board::kName, kPkgGl, j.size - tail - st.notes_size - st.helper_size);
     std::string hash = statement_hash(j.sig);
     if (c == sig::PlCheck::Ok && hash != pkg_verified_) {
         upd_verifies_++;
@@ -2835,7 +2838,7 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
         return UpdCode::Older;
     }
     if (j.minor) {
-        int fit = pl_fit(st.size, cards_need(data_), &holding_);
+        int fit = pl_fit(st.size + st.helper_size, cards_need(data_), &holding_);
         if (holding_.load())
             return UpdCode::Busy;
         if (fit == 12) {
@@ -2850,7 +2853,7 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
     uint64_t have_elf = 0;
     int sfd = hash != pkg_.bad ? ::open(dst.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC) : -1;
     bool stored = sfd >= 0 && fstat(sfd, &fs) == 0 && S_ISREG(fs.st_mode) && (uint64_t)fs.st_size == j.size &&
-                  sig::pl_read(sfd, j.size, board::kName, have_st, have_elf) == sig::PlCheck::Ok &&
+                  sig::pl_read(sfd, j.size, board::kName, kPkgGl, have_st, have_elf) == sig::PlCheck::Ok &&
                   have_st.body == st.body && memcmp(have_st.sig, st.sig, sizeof st.sig) == 0;
     if (sfd >= 0)
         ::close(sfd);
@@ -2912,10 +2915,10 @@ UpdCode ArtService::pkg_sums(const std::string& path, uint8_t* sha, uint8_t* elf
     int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0)
         return UpdCode::WriteError;
-    sig::Sha256 h, e;
+    sig::Sha256 h, e, g;
     std::vector<uint8_t> buf(64u << 10);
     std::string notes;
-    uint64_t lo = pkg_.pl.size, hi = lo + pkg_.pl.notes_size;
+    uint64_t lo = pkg_.pl.size, hi = lo + pkg_.pl.notes_size, top = hi + pkg_.pl.helper_size;
     UpdCode code = UpdCode::Ok;
     for (off_t at = 0;;) {
         if (holding_.load()) {
@@ -2935,16 +2938,22 @@ UpdCode ArtService::pkg_sums(const std::string& path, uint8_t* sha, uint8_t* elf
         uint64_t a = std::max<uint64_t>((uint64_t)at, lo), b = std::min<uint64_t>((uint64_t)at + (uint64_t)r, hi);
         if (a < b)
             notes.append((const char*)buf.data() + (a - (uint64_t)at), (size_t)(b - a));
+        a = std::max<uint64_t>((uint64_t)at, hi);
+        b = std::min<uint64_t>((uint64_t)at + (uint64_t)r, top);
+        if (a < b)
+            g.add(buf.data() + (a - (uint64_t)at), (size_t)(b - a));
         at += r;
     }
     sig::PlStatement st;
     uint64_t n = 0;
-    uint8_t ns[sig::kShaLen];
+    uint8_t ns[sig::kShaLen], hs[sig::kShaLen];
     sig::sha256(notes.data(), notes.size(), ns);
-    tail = code == UpdCode::Ok && sig::pl_read(fd, pkg_.size, board::kName, st, n) == sig::PlCheck::Ok &&
+    g.end(hs);
+    tail = code == UpdCode::Ok && sig::pl_read(fd, pkg_.size, board::kName, kPkgGl, st, n) == sig::PlCheck::Ok &&
            st.body == pkg_.pl.body && memcmp(st.sig, pkg_.pl.sig, sizeof st.sig) == 0 &&
            notes.size() == pkg_.pl.notes_size && memcmp(ns, pkg_.pl.notes_sha, sizeof ns) == 0 &&
-           sig::changes_problem(notes.data(), notes.size(), pkg_.pl.version).empty();
+           sig::changes_problem(notes.data(), notes.size(), pkg_.pl.version).empty() &&
+           (pkg_.pl.helper_size == 0 || memcmp(hs, pkg_.pl.helper_sha, sizeof hs) == 0);
     ::close(fd);
     if (code == UpdCode::Ok) {
         h.end(sha);

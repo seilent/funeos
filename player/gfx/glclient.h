@@ -29,10 +29,10 @@ enum class GlFault { None, Refused, Init, Exit, Hung, Bad };
 
 struct GlConfig {
     std::string exe, libs = board::kGlLibDir, data_dir, run_dir, boot_id = "/proc/sys/kernel/random/boot_id", version;
-    std::string nogpu;
+    std::string nogpu, no_helper;
     uid_t uid = board::kGlId;
     gid_t gid = board::kGlId;
-    bool drop = true, root_owned = true, debug = false, writer = false, slot_read = false;
+    bool drop = true, root_owned = true, debug = false, writer = false, slot_read = false, package = false;
     uint64_t as_bytes = kGlAsBytes, nofile = board::kGlNofile;
     int sock_buf = (int)kGlSockNeed;
     int64_t init_ns = 2000000000, ack_ns = 500000000, late_ns = board::kGlLateNs, hung_ns = board::kGlHungNs;
@@ -101,6 +101,8 @@ public:
     bool reaped() const { return reaped_; }
     bool hung() const { return hung_written_; }
     bool terminal() const { return terminal_; }
+    bool was_up() const { return was_up_; }
+    const char* mark() const { return mark_; }
     const GlConfig& config() const { return cfg_; }
     uint32_t caps() const { return caps_; }
     const GlStats& stats() const { return stats_; }
@@ -128,7 +130,7 @@ private:
     };
 
     int64_t now() const;
-    bool refuse(const std::string& why);
+    bool refuse(const std::string& why, const char* mark = "helper");
     void fail(GlFault f, const std::string& why);
     void count_fail();
     bool write_pend();
@@ -152,7 +154,8 @@ private:
     int sock_ = -1, send_errno_ = 0;
     pid_t pid_ = -1;
     bool reaped_ = true, hung_written_ = false, pend_on_ = false, pend_flush_ = false, decayed_ = false,
-         fence_named_ = false, terminal_ = false;
+         fence_named_ = false, terminal_ = false, was_up_ = false;
+    const char* mark_ = nullptr;
     uint32_t caps_ = 0;
     int64_t init_at_ = 0, started_at_ = 0, reap_until_ = 0, reap_win_ = 0;
     bool prepped_ = false;

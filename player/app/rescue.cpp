@@ -24,7 +24,7 @@ namespace fd {
 
 namespace {
 
-static_assert(kLauncherIface == 2);
+static_assert(kLauncherIface == 3);
 
 void quiet_mark(const std::string& run, const RescueArgs& a, const char* word)
 {
@@ -253,7 +253,7 @@ int rescue_sheet(const SetSpec& s, int cur, std::vector<std::string>& items, std
     return mark;
 }
 
-static_assert(kPlslotIface == 2 && kDatafwIface == 1);
+static_assert(kPlslotIface == 3 && kDatafwIface == 1);
 
 bool rescue_toast(const std::string& id, const std::string& title, const VerbDone& d, std::string& line,
                   std::string& sub)

@@ -553,7 +553,7 @@ std::string fw_keep_handoff(const FwImage& m)
            std::to_string(m.mtime) + " " + m.build + " " + m.name;
 }
 
-static_assert(kPlslotIface == 2);
+static_assert(kPlslotIface == 3);
 
 bool fw_pl_read(const std::string& line, FwImage& m)
 {

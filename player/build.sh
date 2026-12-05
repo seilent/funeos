@@ -490,7 +490,15 @@ formats_out() {
     g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers "${board_flags[@]}" -o "$out/gen/funeos-formats" \
         "$here/tools/formats.cpp" &&
         "$out/gen/funeos-formats" > "$out/formats.tmp" || { echo "build.sh: $out/formats not written" >&2; exit 1; }
-    local n names
+    local n v bk names
+    bk=$("$repo/build/lib/trait.sh" "$board" kBackend) || { echo "build.sh: no kBackend for $out/formats" >&2; exit 1; }
+    if [[ $bk == Gl ]]; then
+        for n in kGlId kGlVersion kGlLibDir kGlLoader; do
+            v=$("$repo/build/lib/trait.sh" "$board" "$n") && [[ -n $v ]] ||
+                { echo "build.sh: no $n for the GL rows of $out/formats" >&2; exit 1; }
+            printf '%s %s\n' "$n" "$v" >> "$out/formats.tmp"
+        done
+    fi
     mapfile -t names < <(sed -nE 's/^constexpr [^ ]+ (k[A-Za-z0-9]+).*/\1/p' "$here/core/ifaces.h")
     for n in "${names[@]}"; do
         [[ $n == kIfaces ]] || grep -q "^$n " "$out/formats.tmp" ||

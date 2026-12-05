@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
+#include <cstring>
 #include <drm/drm_fourcc.h>
 
 #include "../core/crash.h"
 #include "../core/log.h"
+#include "../lib/util.h"
 
 namespace fd {
 
@@ -112,6 +114,8 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
         gpu_off_ = g ? g->why() : "no gpu buffers";
         if constexpr (board::kGlLoss == board::GlLoss::End)
             crash::end("gl end: " + gpu_off_);
+        if (g)
+            gpu_mark(*g, g->mark());
         if (!ok)
             fprintf(stderr, "funeos: gl off: no gpu buffers\n");
         for (GpuBuf& b : gbuf_)
@@ -407,15 +411,27 @@ void GpuDevice::gpu_done_store()
     gdone_.store(done, std::memory_order_release);
 }
 
+bool GpuDevice::gpu_mark(const GlClient& g, const char* word)
+{
+    if (!board::kPlayerPkg || !g.config().package || g.was_up() || !word)
+        return false;
+    std::string line = std::string(word) + "\n", path = g.config().run_dir + "/funeos.plgl";
+    if (!write_atomic(path, line.data(), line.size(), "", 0600))
+        fprintf(stderr, "funeos: gl %s not written: %s\n", path.c_str(), strerror(errno));
+    crash::end(std::string("gl end: player update helper ") + word + ": " + g.why());
+    return true;
+}
+
 void GpuDevice::gpu_lost(const GlClient& g)
 {
     if constexpr (board::kGlLoss == board::GlLoss::End)
         crash::end(std::string("gl end: ") + gl_fault_name(g.fault()) + ": " + g.why());
+    bool marked = gpu_mark(g, g.fault() == GlFault::Init ? "init" : "exit");
     gpu_keep_ = gpu_keep_ || gpu_kept(g);
     gpu_retire();
     gpu_bump();
     if constexpr (board::kGlLoss != board::GlLoss::End) {
-        if (g.fault() != GlFault::Init)
+        if (marked || g.fault() != GlFault::Init)
             return;
         if (g.terminal())
             fprintf(stderr, "funeos: gl helper proto mismatch, CPU for the session\n");

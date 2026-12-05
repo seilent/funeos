@@ -48,6 +48,13 @@ constexpr uint64_t kHoldSpan = 2u << 20;
 constexpr int64_t kHoldCapS = 30 * 60;
 constexpr int kRmDepth = 64;
 constexpr const char* kTrusts[] = {"release", "fwtest", "testkey"};
+constexpr bool kGlForm = fd::board::kBackend == fd::board::BackendKind::Gl;
+#ifdef FD_GL
+constexpr gid_t kGlGid = (gid_t)fd::board::kGlId;
+#else
+constexpr gid_t kGlGid = 0;
+static_assert(!kGlForm, "a GL board names its gl account");
+#endif
 
 std::string root, data, slot, etc, run;
 bool dev_log = false, held = false;
@@ -496,7 +503,7 @@ int open_regular(const std::string& path, struct stat& st, int dir = AT_FDCWD)
 int statement(int fd, uint64_t size, const Unit& u, PlStatement& st)
 {
     uint64_t elf = 0;
-    int rc = exit_for(pl_read(fd, size, u.board.c_str(), st, elf));
+    int rc = exit_for(pl_read(fd, size, u.board.c_str(), kGlForm, st, elf));
     if (rc == kOk && (!version_ok(st.version) || !version_ok(st.pin_version)))
         rc = kSignature;
     if (rc == kOk && (!u.has_pin || memcmp(st.pin, u.pin, kPinLen) != 0))
@@ -561,6 +568,29 @@ int elf_check(int fd, const PlStatement& st, const std::string& trust)
     if (memcmp(s.sha, st.sha, kShaLen) != 0)
         return kSignature;
     return s.marks == 1 && s.cls == trust ? kOk : kTrust;
+}
+
+bool sha_at(int fd, uint64_t from, uint64_t size, uint8_t* out)
+{
+    Sha256 h;
+    std::vector<uint8_t> buf(kBlock);
+    for (uint64_t at = 0; at < size;) {
+        size_t k = (size_t)std::min<uint64_t>(kBlock, size - at);
+        if (!read_at(fd, buf.data(), k, from + at))
+            return false;
+        h.add(buf.data(), k);
+        at += k;
+    }
+    h.end(out);
+    return true;
+}
+
+int helper_check(int fd, const PlStatement& st, uint64_t from)
+{
+    uint8_t sha[kShaLen];
+    if (!sha_at(fd, from, st.helper_size, sha))
+        return kFile;
+    return memcmp(sha, st.helper_sha, kShaLen) == 0 ? kOk : kSignature;
 }
 
 int notes_check(int fd, const PlStatement& st, std::string& out)
@@ -632,6 +662,8 @@ int check(int argc, char** argv)
         rc = u.trust.empty() ? kTrust : elf_check(fd, st, u.trust);
     if (rc == kOk)
         rc = notes_check(fd, st, notes);
+    if (rc == kOk && kGlForm)
+        rc = helper_check(fd, st, st.size + st.notes_size);
     close(fd);
     if (rc == kOk)
         rc = seq_rc(u, st.seq);
@@ -827,7 +859,7 @@ int pick(int argc)
     std::string b;
     PlStatement st;
     if (read_reg(slot + "/statement", kPlStatementMax, b) <= 0 || !parse_pl((const uint8_t*)b.data(), b.size(), st) ||
-        !version_ok(st.version) || !version_ok(st.pin_version))
+        !version_ok(st.version) || !version_ok(st.pin_version) || (!kGlForm && st.helper_size > 0))
         return damaged("statement");
     if ((uint64_t)fs.st_size != st.size)
         return damaged("size");
@@ -856,6 +888,16 @@ int pick(int argc)
         if (rc != kOk)
             return unread("remove");
         return done(kOffPin, "off pin " + st.pin_version);
+    }
+    if constexpr (kGlForm) {
+        struct stat hs;
+        if (st.helper_size == 0)
+            return damaged("statement");
+        if (lstat((slot + "/funeos-gl").c_str(), &hs) != 0 || !S_ISREG(hs.st_mode) || hs.st_uid != geteuid() ||
+            hs.st_gid != kGlGid || (hs.st_mode & 07777) != 0750 || hs.st_dev != ds.st_dev)
+            return damaged("file");
+        if ((uint64_t)hs.st_size != st.helper_size)
+            return damaged("size");
     }
     if (!u.has_seq)
         return unread("seq");
@@ -948,12 +990,12 @@ int drop_fonts()
     return ok ? n : -1;
 }
 
-int copy_elf(int in, int out, const PlStatement& st, uint64_t floor, uint64_t& f1)
+int copy_part(int in, int out, uint64_t from, uint64_t size, uint64_t floor, uint64_t& f1, bool& dropped, bool elf)
 {
     std::vector<uint8_t> buf(kBlock);
-    bool dropped = false, halfway = false;
-    for (uint64_t at = 0; at < st.size;) {
-        size_t n = (size_t)std::min<uint64_t>(kBlock, st.size - at);
+    bool halfway = !elf;
+    for (uint64_t at = 0; at < size;) {
+        size_t n = (size_t)std::min<uint64_t>(kBlock, size - at);
         uint64_t before = 0, after = 0;
         if (!free_bytes(before))
             return kFile;
@@ -972,12 +1014,12 @@ int copy_elf(int in, int out, const PlStatement& st, uint64_t floor, uint64_t& f
             if (after < n + floor)
                 return kSpace;
         }
-        if (!halfway && at >= st.size / 2) {
+        if (!halfway && at >= size / 2) {
             halfway = true;
-            if (hold == "copy" && !copy_hold(in, out, at, st.size, buf))
+            if (hold == "copy" && !copy_hold(in, out, at, size, buf))
                 return kFile;
         }
-        if (!read_at(in, buf.data(), n, at) || !write_at(out, buf.data(), n, at))
+        if (!read_at(in, buf.data(), n, from + at) || !write_at(out, buf.data(), n, at))
             return kFile;
         at += n;
     }
@@ -986,17 +1028,19 @@ int copy_elf(int in, int out, const PlStatement& st, uint64_t floor, uint64_t& f
 
 int fit(uint64_t size, uint64_t need)
 {
-    struct stat ss, os;
+    struct stat ss, os, hs;
     if (lstat(slot.c_str(), &ss) != 0 || !S_ISDIR(ss.st_mode) || lstat((slot + "/funeos").c_str(), &os) != 0 ||
         !S_ISREG(os.st_mode))
         return kOk;
-    uint64_t used = 0, f0 = 0, grow = size, have = 0, want = 0;
+    uint64_t used = 0, f0 = 0, grow = size, have = 0, want = 0, old = (uint64_t)os.st_size;
+    if (kGlForm && lstat((slot + "/funeos-gl").c_str(), &hs) == 0 && S_ISREG(hs.st_mode))
+        old += (uint64_t)hs.st_size;
     if (!free_bytes(f0))
         return kFile;
-    if (digits(line_of(slot + "/used"), 12, used) && used > 0 && os.st_size > 0 && used <= 2 * (uint64_t)os.st_size) {
+    if (digits(line_of(slot + "/used"), 12, used) && used > 0 && old > 0 && used <= 2 * old) {
         if (__builtin_mul_overflow(used, size, &grow))
             return kSpace;
-        grow /= (uint64_t)os.st_size;
+        grow /= old;
     } else {
         used = 0;
     }
@@ -1015,7 +1059,7 @@ int install_locked(const Job& j)
     if (rc != kOk)
         return quit(rc, j, "0");
     info("install 0");
-    if (!none(data + "/dev/funeos"))
+    if (!none(data + "/dev/funeos") || (kGlForm && !none(data + "/dev/funeos-gl")))
         return quit(kDev, j, "0");
     Unit u = unit();
     if (u.trust.empty())
@@ -1045,7 +1089,7 @@ int install_locked(const Job& j)
         rc = kChanged;
     uint64_t need = std::max<uint64_t>(j.need, fd::kCardFloor + fd::kLauncherMargin);
     if (rc == kOk)
-        rc = fit(st.size, need);
+        rc = fit(st.size + st.helper_size, need);
     if (rc != kOk) {
         close(in);
         return quit(rc, j, "0");
@@ -1076,12 +1120,22 @@ int install_locked(const Job& j)
     }
     int out = open((fresh + "/funeos.part").c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0755);
     uint64_t keep = need + fd::kPlayerGrowth + fd::kStageReserve;
-    rc = out < 0 || fchmod(out, 0755) != 0 ? kFile : copy_elf(in, out, st, keep, f1);
+    bool dropped = false;
+    rc = out < 0 || fchmod(out, 0755) != 0 ? kFile : copy_part(in, out, 0, st.size, keep, f1, dropped, true);
+    int gl = -1;
+    if (rc == kOk && kGlForm) {
+        gl = open((fresh + "/funeos-gl.part").c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0700);
+        rc = gl < 0 || fchown(gl, geteuid(), kGlGid) != 0 || fchmod(gl, 0750) != 0
+                 ? kFile
+                 : copy_part(in, gl, st.size + st.notes_size, st.helper_size, keep, f1, dropped, false);
+    }
     close(in);
     info("install 3");
-    if (rc == kOk && fsync(out) != 0)
+    if (rc == kOk && (fsync(out) != 0 || (gl >= 0 && fsync(gl) != 0)))
         rc = kFile;
     if (out >= 0 && close(out) != 0 && rc == kOk)
+        rc = kFile;
+    if (gl >= 0 && close(gl) != 0 && rc == kOk)
         rc = kFile;
     if (rc != kOk)
         return failed(rc, j, "3");
@@ -1098,15 +1152,29 @@ int install_locked(const Job& j)
             rc = elf_check(back, st, u.trust);
         close(back);
     }
+    if (rc == kOk && kGlForm) {
+        int hb = open_regular(fresh + "/funeos-gl.part", ps);
+        rc = kFile;
+        if (hb >= 0) {
+            if (ps.st_uid != geteuid() || ps.st_gid != kGlGid || (ps.st_mode & 07777) != 0750)
+                rc = kFile;
+            else if ((uint64_t)ps.st_size != st.helper_size)
+                rc = kSize;
+            else
+                rc = helper_check(hb, st, 0);
+            close(hb);
+        }
+    }
     if (rc != kOk)
         return failed(rc, j, "5");
     info("install 5");
     uint64_t now = 0;
     if (!free_bytes(now))
         return failed(kFile, j, "6");
-    std::string used = std::to_string(f1 > now ? f1 - now : st.size) + "\n";
+    std::string used = std::to_string(f1 > now ? f1 - now : st.size + st.helper_size) + "\n";
     std::string raw = st.body + std::string((const char*)st.sig, kSigLen);
     if (rename((fresh + "/funeos.part").c_str(), (fresh + "/funeos").c_str()) != 0 ||
+        (kGlForm && rename((fresh + "/funeos-gl.part").c_str(), (fresh + "/funeos-gl").c_str()) != 0) ||
         !fd::write_atomic(fresh + "/statement", raw.data(), raw.size(), fresh + "/statement.tmp", 0600) ||
         !fd::write_atomic(fresh + "/notes", notes.data(), notes.size(), fresh + "/notes.tmp", 0600) ||
         !fd::write_atomic(fresh + "/used", used.data(), used.size(), fresh + "/used.tmp", 0600) ||

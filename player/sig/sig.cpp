@@ -36,6 +36,7 @@ __attribute__((used)) const volatile char kTrustMark[] = "\nfuneos-trust " FD_SI
 constexpr char kFwMagic[] = "FNFWSIG1";
 constexpr char kFwEnd[] = "FNFWEND1";
 constexpr char kPlMagic[] = "FNPLSIG1";
+constexpr char kPlGlMagic[] = "FNPLSIG2";
 constexpr char kPlEnd[] = "FNPLEND1";
 constexpr size_t kMagicLen = 8;
 
@@ -375,11 +376,17 @@ bool parse_pl(const uint8_t* p, size_t n, PlStatement& st)
         return false;
     Reader r{p, n};
     char magic[kMagicLen];
-    if (!r.take(magic, kMagicLen) || memcmp(magic, kPlMagic, kMagicLen) != 0)
+    if (!r.take(magic, kMagicLen))
+        return false;
+    bool gl = memcmp(magic, kPlGlMagic, kMagicLen) == 0;
+    if (!gl && memcmp(magic, kPlMagic, kMagicLen) != 0)
         return false;
     if (!r.take(st.id, kIdLen) || !r.text(st.board) || !r.text(st.version) || !r.le(st.seq) ||
         !r.take(st.pin, kPinLen) || !r.text(st.pin_version) || !r.le(st.size) || !r.take(st.sha, kShaLen) ||
         !r.le(st.notes_size) || !r.take(st.notes_sha, kShaLen))
+        return false;
+    if (gl && (!r.le(st.helper_size) || !r.take(st.helper_sha, kShaLen) || st.helper_size == 0 ||
+               st.helper_size > kPlHelperMax))
         return false;
     size_t body = r.at;
     if (!r.take(st.sig, kSigLen) || r.at != n)
@@ -393,11 +400,11 @@ bool parse_pl(const uint8_t* p, size_t n, PlStatement& st)
     return true;
 }
 
-PlCheck check_pl(const PlStatement& st, const char* board, uint64_t size)
+PlCheck check_pl(const PlStatement& st, const char* board, bool gl, uint64_t size)
 {
     if (!known(Purpose::Player, st.id))
         return PlCheck::Key;
-    if (st.board != board)
+    if (st.board != board || (st.helper_size > 0) != gl)
         return PlCheck::Board;
     if (st.size != size)
         return PlCheck::Size;
@@ -625,7 +632,7 @@ FwCheck fw_read(int fd, uint64_t size, const char* sidecar, const char* board, F
     return checked(st, board, size);
 }
 
-PlCheck pl_read(int fd, uint64_t size, const char* board, PlStatement& st, uint64_t& elf_size)
+PlCheck pl_read(int fd, uint64_t size, const char* board, bool gl, PlStatement& st, uint64_t& elf_size)
 {
     st = PlStatement();
     elf_size = 0;
@@ -645,10 +652,10 @@ PlCheck pl_read(int fd, uint64_t size, const char* board, PlStatement& st, uint6
     if (!r.le(len) || len > kPlStatementMax || len > n - kFwTrailerTail ||
         !parse_pl(tail + n - kFwTrailerTail - len, len, st))
         return PlCheck::Layout;
-    if (size - kFwTrailerTail - len < st.notes_size)
+    if (size - kFwTrailerTail - len < st.notes_size + st.helper_size)
         return PlCheck::Size;
-    elf_size = size - kFwTrailerTail - len - st.notes_size;
-    PlCheck c = check_pl(st, board, elf_size);
+    elf_size = size - kFwTrailerTail - len - st.notes_size - st.helper_size;
+    PlCheck c = check_pl(st, board, gl, elf_size);
     return c == PlCheck::Ok ? verify_pl(st) : c;
 }
 

@@ -58,7 +58,7 @@ constexpr char kWebTokensMagic[] = "fwt2";
 constexpr char kWebLoginMagic[] = "fwl1";
 constexpr char kWebSlotMagic[] = "FWTRASH1";
 constexpr char kWebInfMagic[] = "FWPART01";
-constexpr uint32_t kPlslotIface = 2;
+constexpr uint32_t kPlslotIface = 3;
 constexpr char kPlslotWords[] = "ok unsigned signature key board size older file firmware pin trust dev space changed "
                                 "busy";
 constexpr char kRemoveWhys[] = "user rescue flash";
@@ -67,7 +67,7 @@ constexpr uint32_t kCardfwIface = 1;
 constexpr uint32_t kDatafwIface = 1;
 constexpr uint32_t kFwsigIface = 1;
 constexpr uint32_t kFatckIface = 1;
-constexpr uint32_t kLauncherIface = 2;
+constexpr uint32_t kLauncherIface = 3;
 constexpr uint32_t kHandoffIface = 2;
 constexpr uint64_t kPlayerGrowth = 2u << 20;
 constexpr uint64_t kStageReserve = 2u << 20;

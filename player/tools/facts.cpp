@@ -88,6 +88,28 @@ const char* name(board::JackKind v)
     return nullptr;
 }
 
+const char* name(board::BackendKind v)
+{
+    switch (v) {
+    case board::BackendKind::Cpu:
+        return "Cpu";
+    case board::BackendKind::Gl:
+        return "Gl";
+    }
+    return nullptr;
+}
+
+[[maybe_unused]] const char* name(board::GlLoader v)
+{
+    switch (v) {
+    case board::GlLoader::Bgal:
+        return "Bgal";
+    case board::GlLoader::Dl:
+        return "Dl";
+    }
+    return nullptr;
+}
+
 const char* name(board::LedKind v)
 {
     switch (v) {
@@ -179,17 +201,6 @@ const char* name(board::Display v)
     return nullptr;
 }
 
-const char* name(board::BackendKind v)
-{
-    switch (v) {
-    case board::BackendKind::Cpu:
-        return "Cpu";
-    case board::BackendKind::Gl:
-        return "Gl";
-    }
-    return nullptr;
-}
-
 const char* name(board::SetupForm v)
 {
     switch (v) {
@@ -220,17 +231,6 @@ const char* name(board::SetupForm v)
         return "End";
     case board::GlRoute::Layer:
         return "Layer";
-    }
-    return nullptr;
-}
-
-[[maybe_unused]] const char* name(board::GlLoader v)
-{
-    switch (v) {
-    case board::GlLoader::Bgal:
-        return "Bgal";
-    case board::GlLoader::Dl:
-        return "Dl";
     }
     return nullptr;
 }
@@ -544,10 +544,13 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kCtlNos", board::kCtlNos);
     text("kCtlMute", board::kCtlMute);
     text("kRemoteSw", board::kRemoteSw);
+    text("kBackend", name(board::kBackend));
     num("kGlId", board::kGlId);
 #ifdef FD_GL
     text("kGlLoss", name(board::kGlLoss));
     text("kGlVersion", board::kGlVersion);
+    text("kGlLibDir", board::kGlLibDir);
+    text("kGlLoader", name(board::kGlLoader));
 #endif
 #ifndef FD_FACTS_VALUES
     if (board::kGlBufDir) {

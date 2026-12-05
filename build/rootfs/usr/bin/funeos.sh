@@ -3231,7 +3231,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         fi
         rm -f "$t/funeos.stop" "$t/funeos.healthy" "$t/funeos.n0" "$t/funeos.poweroff" \
             "$t/funeos.recovery" "$t/funeos.hb" "$t/funeos.memgate.exit" "$t/funeos.home" "$t/funeos.reboot" \
-            "$t/funeos.rtkill" "$t/funeos.rtkill.tmp" "$t/funeos.rescue" "$t/funeos.player"
+            "$t/funeos.rtkill" "$t/funeos.rtkill.tmp" "$t/funeos.rescue" "$t/funeos.player" "$t/funeos.plgl"
         [ $webkeep = 1 ] || rm -f "$t/funeos.web"
         webkeep=0
         seen_h=0
@@ -3341,6 +3341,24 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
                 say "exit $status, rescue mark with no rescue, funeos starts again"
             fi
             continue
+        fi
+        if [ $fam = a105 ] && [ -e "$t/funeos.plgl" ]; then
+            gw=
+            [ "$(find "$t/funeos.plgl" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$t/funeos.plgl" ] &&
+                gw=$(head -c 1024 "$t/funeos.plgl" 2> /dev/null | head -n 1)
+            rm -f "$t/funeos.plgl"
+            case $gw in
+                helper | init | exit | gpufail) ;;
+                *)
+                    say "player mark refused"
+                    gw=helper
+                    ;;
+            esac
+            if slot player; then
+                plfail "player update graphics failed: $gw" "The player update graphics failed."
+                continue
+            fi
+            say "player mark with no slot"
         fi
         if { [ $fam = x1600 ] || [ $fam = a105 ]; } && [ -e "$t/funeos.player" ]; then
             hand=

@@ -156,6 +156,7 @@ private:
     void gpu_flip();
     void gpu_retire();
     void gpu_lost(const GlClient& g);
+    bool gpu_mark(const GlClient& g, const char* word);
     void gpu_spans_open();
     void gpu_spans_post();
     void gpu_spans_back();

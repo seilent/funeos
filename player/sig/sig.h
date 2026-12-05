@@ -23,6 +23,7 @@ constexpr size_t kPlStatementMax = 512;
 constexpr size_t kPlBoardMax = 16;
 constexpr size_t kPinLen = 16;
 constexpr size_t kPlNotesMax = 8192;
+constexpr uint64_t kPlHelperMax = 4194304;
 constexpr size_t kChangeVersions = 16;
 constexpr size_t kChangeLines = 3;
 constexpr size_t kChangeText = 40;
@@ -116,6 +117,8 @@ struct PlStatement {
     uint8_t sha[kShaLen] = {};
     uint16_t notes_size = 0;
     uint8_t notes_sha[kShaLen] = {};
+    uint64_t helper_size = 0;
+    uint8_t helper_sha[kShaLen] = {};
     uint8_t sig[kSigLen] = {};
     std::string body;
 };
@@ -128,10 +131,10 @@ struct FloorLine {
 enum class PlCheck { Ok, Unsigned, File, Layout, Firmware, Key, Board, Size, Signature };
 
 bool parse_pl(const uint8_t* p, size_t n, PlStatement& st);
-PlCheck check_pl(const PlStatement& st, const char* board, uint64_t size);
+PlCheck check_pl(const PlStatement& st, const char* board, bool gl, uint64_t size);
 PlCheck verify_pl(const PlStatement& st);
 const char* pl_reason(PlCheck c);
-PlCheck pl_read(int fd, uint64_t size, const char* board, PlStatement& st, uint64_t& elf_size);
+PlCheck pl_read(int fd, uint64_t size, const char* board, bool gl, PlStatement& st, uint64_t& elf_size);
 bool pl_tail(int fd, uint64_t size);
 bool version_ok(std::string_view v);
 std::string changes_problem(const char* p, size_t n, std::string_view own);

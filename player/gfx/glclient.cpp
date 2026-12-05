@@ -241,11 +241,12 @@ GlClient::~GlClient()
 
 int64_t GlClient::now() const { return cfg_.clock(); }
 
-bool GlClient::refuse(const std::string& why)
+bool GlClient::refuse(const std::string& why, const char* mark)
 {
     state_ = GlState::Gone;
     fault_ = GlFault::Refused;
     why_ = why;
+    mark_ = mark;
     fprintf(stderr, "funeos: gl off: %s\n", why.c_str());
     return false;
 }
@@ -403,9 +404,11 @@ bool GlClient::start(bool pend_written)
     if (state_ != GlState::Off)
         return false;
     if (exists(hung_path()))
-        return refuse(hung_path() + " is set");
+        return refuse(hung_path() + " is set", nullptr);
     if (!cfg_.nogpu.empty() && exists(cfg_.nogpu))
-        return refuse(cfg_.nogpu + " is set");
+        return refuse(cfg_.nogpu + " is set", nullptr);
+    if (!cfg_.no_helper.empty())
+        return refuse(cfg_.no_helper);
     if (syscall(SYS_gettid) != getpid())
         return refuse("start off the main thread");
     if constexpr (board::kGlLoss != board::GlLoss::End) {
@@ -459,17 +462,17 @@ bool GlClient::start(bool pend_written)
             fsync_dir(cfg_.data_dir);
         fail_n_ = fails;
         if (fails >= 2)
-            return refuse("gpufail " + std::to_string(fails) + ", echo 0 > " + fail_path() + " turns it on");
+            return refuse("gpufail " + std::to_string(fails) + ", echo 0 > " + fail_path() + " turns it on", "gpufail");
     }
     if (const char* n = node_open())
-        return refuse(std::string(n) + " is open in the player");
-    int exe = ::open(cfg_.exe.c_str(), O_RDONLY | O_CLOEXEC);
+        return refuse(std::string(n) + " is open in the player", nullptr);
+    int exe = ::open(cfg_.exe.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     struct stat st;
-    if (exe < 0 || fstat(exe, &st) != 0 || !S_ISREG(st.st_mode) ||
+    if (exe < 0 || fstat(exe, &st) != 0 || !S_ISREG(st.st_mode) || (st.st_mode & (S_ISUID | S_ISGID)) ||
         (cfg_.root_owned && (st.st_uid != 0 || (st.st_mode & 022)))) {
         if (exe >= 0)
             ::close(exe);
-        return refuse(cfg_.exe + " missing or not a root owned file closed to others");
+        return refuse(cfg_.exe + " missing, a link, setuid or not a root owned file closed to others");
     }
     if (cfg_.drop && !gl_execs(st.st_mode, st.st_uid, st.st_gid, cfg_.uid, cfg_.gid)) {
         ::close(exe);
@@ -736,6 +739,7 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
             return fail(GlFault::Init, "caps " + std::to_string(h.caps));
         caps_ = h.caps;
         state_ = GlState::Up;
+        was_up_ = true;
         live_ = true;
         log_info("funeos: gl up pid %d caps %u in %.1f ms\n", (int)pid_, caps_, (now() - started_at_) / 1e6);
         return;

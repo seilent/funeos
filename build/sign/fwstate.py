@@ -16,6 +16,7 @@ PL_TAG = b"funeos-player-v1"
 FEED_TAG = b"funeos-feed-v1"
 LIST_MAX = 64 * 1024
 NOTES_MAX = 8192
+HELPER_MAX = 4194304
 CHANGE_VERSIONS, CHANGE_LINES, CHANGE_TEXT = 16, 3, 40
 NOTES_CUT = True
 P256_DER = bytes.fromhex("06082a8648ce3d030107")
@@ -376,7 +377,9 @@ def plnotes(a):
 
 
 def plsign(a):
-    distinct(a.key, a.elf, a.notes, a.out)
+    distinct(a.key, a.elf, a.notes, a.out, *([a.helper] if a.helper else []))
+    if a.gl != (a.helper is not None):
+        fail("--helper goes with --gl, and --gl with --helper")
     form = r"v([0-9]+)\.([0-9]+)\.([0-9]+)(\.[0-9]+)?"
     v, p = re.fullmatch(form, a.version), re.fullmatch(form, a.pinver)
     if not v or not v[4] and v[3] == "0":
@@ -400,13 +403,19 @@ def plsign(a):
     pin = pin_bytes(a.pin) + text("pin version", a.pinver, 64)
     notes = notes_of(a.notes, a.version, q, n)
     size, sha = sha256_file(a.elf)
+    hsize, hsha = sha256_file(a.helper) if a.gl else (0, b"")
+    if a.gl and not 1 <= hsize <= HELPER_MAX:
+        fail(f"helper {a.helper} is {hsize} bytes, want 1 to {HELPER_MAX}")
     point = public_point(a.key)
     kid = hashlib.sha256(point).digest()[:8]
-    body = (b"FNPLSIG1" + kid + head + pin + struct.pack("<Q", size) + sha + struct.pack("<H", len(notes)) +
-            hashlib.sha256(notes).digest())
+    body = ((b"FNPLSIG2" if a.gl else b"FNPLSIG1") + kid + head + pin + struct.pack("<Q", size) + sha +
+            struct.pack("<H", len(notes)) + hashlib.sha256(notes).digest())
+    if a.gl:
+        body += struct.pack("<Q", hsize) + hsha
     write(a.out, body + signed_by(a.key, PL_TAG, body))
     print(f"fwstate.py: {a.out} key {kid.hex()} board {a.board} version {a.version} seq {a.seq} pin {a.pin} "
-          f"pin version {a.pinver} size {size} sha256 {sha.hex()} notes {len(notes)}")
+          f"pin version {a.pinver} size {size} sha256 {sha.hex()} notes {len(notes)}" +
+          (f" helper {hsize} sha256 {hsha.hex()}" if a.gl else ""))
 
 
 def unique(pairs):
@@ -480,8 +489,9 @@ def feedsign(a):
 
 
 def plparse(b):
-    if len(b) > STATEMENT_MAX or b[:8] != b"FNPLSIG1":
+    if len(b) > STATEMENT_MAX or b[:8] not in (b"FNPLSIG1", b"FNPLSIG2"):
         return None
+    gl = b[:8] == b"FNPLSIG2"
     f = {"key": b[8:16].hex()}
     at = 16
 
@@ -499,58 +509,80 @@ def plparse(b):
         return None
     f["seq"], f["pin"] = struct.unpack_from("<I", b, at)[0], b[at + 4 : at + 20].hex()
     at += 20
-    if not label("pinver", 64) or len(b) != at + 8 + 32 + 2 + 32 + 64:
+    if not label("pinver", 64) or len(b) != at + 8 + 32 + 2 + 32 + (40 if gl else 0) + 64:
         return None
     f["size"] = struct.unpack_from("<Q", b, at)[0]
     f["sha"] = b[at + 8 : at + 40]
     f["notes_size"] = struct.unpack_from("<H", b, at + 40)[0]
     f["notes_sha"] = b[at + 42 : at + 74]
+    f["helper_size"] = struct.unpack_from("<Q", b, at + 74)[0] if gl else 0
+    f["helper_sha"] = b[at + 82 : at + 114] if gl else b""
+    if gl and not 1 <= f["helper_size"] <= HELPER_MAX:
+        return None
     return f if 1 <= f["notes_size"] <= NOTES_MAX else None
 
 
 def plstatement(b, what):
     f = plparse(b)
     if f is None:
-        fail(f"{what} is not an FNPLSIG1 statement")
+        fail(f"{what} is not an FNPLSIG1 or FNPLSIG2 statement")
     return f
 
 
 def plshow(a):
     f = plstatement(read(a.statement), a.statement)
+    gl = [f["helper_size"], f["helper_sha"].hex()] if f["helper_size"] else []
     print(f["key"], f["board"], f["version"], f["seq"], f["pin"], f["pinver"], f["size"], f["sha"].hex(),
-          f["notes_size"], f["notes_sha"].hex())
+          f["notes_size"], f["notes_sha"].hex(), *gl)
 
 
 def plembed(a):
-    distinct(a.elf, a.statement, a.notes, a.out)
+    distinct(a.elf, a.statement, a.notes, a.out, *([a.helper] if a.helper is not None else []))
     size, sha = sha256_file(a.elf)
     s = read(a.statement)
     f = plstatement(s, a.statement)
     notes = read(a.notes)
+    helper = read(a.helper) if a.helper is not None else b""
     if f["size"] != size or f["sha"] != sha:
         fail(f"{a.statement} is not a statement over the {size} bytes of {a.elf}")
     if f["notes_size"] != len(notes) or f["notes_sha"] != hashlib.sha256(notes).digest():
         fail(f"{a.statement} is not a statement over the notes {a.notes}")
-    write(a.out, read(a.elf) + notes + s + struct.pack("<I", len(s)) + PL_END)
-    print(f"fwstate.py: {a.out} {a.elf} with its notes and statement, {size + len(notes) + len(s) + 12} bytes")
+    if (a.helper is not None) != (f["helper_size"] > 0):
+        fail(f"{a.statement} is {'an FNPLSIG2' if f['helper_size'] else 'an FNPLSIG1'} statement: "
+             f"--helper goes with FNPLSIG2 only")
+    if f["helper_size"] and (f["helper_size"] != len(helper) or f["helper_sha"] != hashlib.sha256(helper).digest()):
+        fail(f"{a.statement} is not a statement over the helper {a.helper}")
+    write(a.out, read(a.elf) + notes + helper + s + struct.pack("<I", len(s)) + PL_END)
+    print(f"fwstate.py: {a.out} {a.elf} with its notes{', helper' if helper else ''} and statement, "
+          f"{size + len(notes) + len(helper) + len(s) + 12} bytes")
 
 
 def plstrip(a):
-    distinct(a.file, a.elf, a.notes)
+    distinct(a.file, a.elf, a.notes, *([a.helper] if a.helper is not None else []))
     data = read(a.file)
     n = struct.unpack_from("<I", data, len(data) - 12)[0] if len(data) >= 12 and data[-8:] == PL_END else -1
     if not 0 <= n <= min(STATEMENT_MAX, len(data) - 12):
         fail(f"{a.file} has no FNPLEND1 trailer")
     f = plstatement(data[-12 - n : -12], a.file)
-    cut = len(data) - 12 - n - f["notes_size"]
-    elf, notes = data[: max(cut, 0)], data[max(cut, 0) : len(data) - 12 - n]
+    if (a.helper is not None) != (f["helper_size"] > 0):
+        fail(f"{a.file} holds {'an FNPLSIG2' if f['helper_size'] else 'an FNPLSIG1'} statement: "
+             f"--helper goes with FNPLSIG2 only")
+    cut = len(data) - 12 - n - f["notes_size"] - f["helper_size"]
+    at = max(cut, 0)
+    elf, notes = data[:at], data[at : at + f["notes_size"]]
+    helper = data[at + f["notes_size"] : len(data) - 12 - n]
     if cut < 0 or len(elf) != f["size"] or hashlib.sha256(elf).digest() != f["sha"]:
         fail(f"{a.file}: the ELF is not its statement's")
     if hashlib.sha256(notes).digest() != f["notes_sha"]:
         fail(f"{a.file}: the notes are not its statement's")
+    if f["helper_size"] and hashlib.sha256(helper).digest() != f["helper_sha"]:
+        fail(f"{a.file}: the helper is not its statement's")
     write(a.elf, elf)
     write(a.notes, notes)
-    print(f"fwstate.py: {a.file} gives {a.elf} ({len(elf)} bytes) and {a.notes} ({len(notes)} bytes)")
+    if a.helper is not None:
+        write(a.helper, helper)
+    print(f"fwstate.py: {a.file} gives {a.elf} ({len(elf)} bytes) and {a.notes} ({len(notes)} bytes)" +
+          (f" and {a.helper} ({len(helper)} bytes)" if a.helper is not None else ""))
 
 
 def iso_id(a):
@@ -797,14 +829,17 @@ def plvectors(a):
     out += [f"key {kid[k].hex()} {points[k].hex()} {k}" for k in ("funeos-fw-test-1", "funeos-fw-test-2")]
     out.append(f"feedkey {kid[fk].hex()} {points[fk].hex()} {fk}")
     out.append(f"fnpl {len(fnpl)} {hashlib.sha256(fnpl).hexdigest()}")
-    for want, name, b in cases:
+
+    def verdict(b):
         f = plparse(b)
         if f is None:
-            got = "layout"
-        elif f["key"] not in table:
-            got = "key"
-        else:
-            got = "ok" if verifies(table[f["key"]], PL_TAG, b[:-64], b[-64:]) else "signature"
+            return "layout"
+        if f["key"] not in table:
+            return "key"
+        return "ok" if verifies(table[f["key"]], PL_TAG, b[:-64], b[-64:]) else "signature"
+
+    for want, name, b in cases:
+        got = verdict(b)
         if got != want:
             fail(f"{name} reads {got}, want {want}")
         out.append(f"{got} {name} {b.hex()}")
@@ -929,9 +964,43 @@ def plvectors(a):
             out.append(f"feed {got} {name} {b.hex()} {(kid[fk] + sig).hex()}")
     if fnpl_verdict(fnpl, table) != "ok":
         fail("the fnpl does not read ok")
+    helper = b"\x7e" * 4096
+    hsha = hashlib.sha256(helper).digest()
+
+    def gbody(hs=len(helper), magic=b"FNPLSIG2", **kw):
+        return magic + body(board=b"a105", **kw)[8:] + struct.pack("<Q", hs) + hsha
+
+    gplain = signed(gbody())
+    gcases = [
+        ("ok", "gl-plain", gplain),
+        ("layout", "gl-helper0", signed(gbody(hs=0))),
+        ("layout", "gl-helper-cap", signed(gbody(hs=HELPER_MAX + 1))),
+        ("layout", "gl-sig1-body", signed(b"FNPLSIG2" + body(board=b"a105")[8:])),
+        ("layout", "gl-sig2-body", signed(b"FNPLSIG1" + gbody()[8:])),
+    ]
+    bad_h = bytearray(helper)
+    bad_h[-1] ^= 1
+    gtail = gplain + struct.pack("<I", len(gplain)) + PL_END
+    gfiles = [("size", "gl-helper-sha", len(elf), notes + bytes(bad_h) + gtail),
+              ("size", "gl-short", len(elf), notes + gtail)]
+    gfnpl = elf + notes + helper + gtail
+    out.append(f"helper {len(helper)} 7e {hsha.hex()}")
+    out.append(f"glfnpl {len(gfnpl)} {hashlib.sha256(gfnpl).hexdigest()}")
+    for want, name, b in gcases:
+        got = verdict(b)
+        if got != want:
+            fail(f"{name} reads {got}, want {want}")
+        out.append(f"{got} {name} {b.hex()}")
+    for want, name, at, rest in gfiles:
+        got = fnpl_verdict(elf[:at] + rest, table)
+        if got != want:
+            fail(f"file {name} reads {got}, want {want}")
+        out.append(f"file {got} {name} {at} {rest.hex()}")
+    if fnpl_verdict(gfnpl, table) != "ok":
+        fail("the gl fnpl does not read ok")
     write(a.out, ("\n".join(out) + "\n").encode())
     print(f"fwstate.py: {a.out} {len(cases)} statements, {len(ncases)} notes blocks, {len(files)} files, "
-          f"{len(fcases)} feeds, {len(lcases)} lists with entries")
+          f"{len(fcases)} feeds, {len(lcases)} lists with entries, {len(gcases)} gl statements, {len(gfiles)} gl files")
 
 
 def fnpl_verdict(data, table):
@@ -939,7 +1008,7 @@ def fnpl_verdict(data, table):
     f = plparse(data[-12 - n : -12]) if 0 <= n <= min(STATEMENT_MAX, len(data) - 12) else None
     if f is None:
         return "layout"
-    cut = len(data) - 12 - n - f["notes_size"]
+    cut = len(data) - 12 - n - f["notes_size"] - f["helper_size"]
     if cut < 0:
         return "size"
     if f["key"] not in table:
@@ -950,7 +1019,10 @@ def fnpl_verdict(data, table):
         return "signature"
     if hashlib.sha256(data[:cut]).digest() != f["sha"]:
         return "size"
-    if hashlib.sha256(data[cut : len(data) - 12 - n]).digest() != f["notes_sha"]:
+    if hashlib.sha256(data[cut : cut + f["notes_size"]]).digest() != f["notes_sha"]:
+        return "size"
+    helper = data[cut + f["notes_size"] : len(data) - 12 - n]
+    if f["helper_size"] and hashlib.sha256(helper).digest() != f["helper_sha"]:
         return "size"
     return "ok"
 
@@ -999,6 +1071,8 @@ def main():
     ps.add_argument("--pinver", required=True)
     ps.add_argument("--elf", required=True)
     ps.add_argument("--notes", required=True)
+    ps.add_argument("--helper")
+    ps.add_argument("--gl", action="store_true")
     ps.add_argument("--out", required=True)
     ic = sub.add_parser("imgchanges")
     ic.add_argument("--changes", required=True)
@@ -1013,6 +1087,7 @@ def main():
     pe.add_argument("--elf", required=True)
     pe.add_argument("--statement", required=True)
     pe.add_argument("--notes", required=True)
+    pe.add_argument("--helper")
     pe.add_argument("--out", required=True)
     fs = sub.add_parser("feedsign")
     fs.add_argument("--key", required=True)
@@ -1029,6 +1104,7 @@ def main():
     px.add_argument("--file", required=True)
     px.add_argument("--elf", required=True)
     px.add_argument("--notes", required=True)
+    px.add_argument("--helper")
     pv = sub.add_parser("plvectors")
     pv.add_argument("--out", required=True)
     i = sub.add_parser("id")

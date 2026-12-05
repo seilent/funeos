@@ -64,4 +64,8 @@ static_assert(!fd::board::kJackDetectMs || (fd::board::kPcmNeedsJack && fd::boar
               "a codec jack detect wait needs the jack gate and a route off value");
 static_assert(!fd::board::kPcmRateMax || fd::board::kPcmRateMax >= 192000, "a PCM ceiling keeps 192 kHz");
 static_assert(fd::board::kPlayerPkg == (*fd::board::kPlayerFile != '\0'), "a package board names its package file");
+#ifdef FD_GL
+static_assert(!fd::board::kPlayerPkg || fd::board::kGlLoss == fd::board::GlLoss::Cpu,
+              "a GL board takes player packages only with the CPU GL loss");
+#endif
 #endif

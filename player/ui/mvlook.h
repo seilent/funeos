@@ -117,6 +117,7 @@ struct MvLayout {
     const char* cursor = nullptr;
     fx cursor_ms = 0, flicker_ms = 0;
     bool typed = false, shuffle = false, join = false, sweep = false;
+    fx spread = 0, spread_gap = 0, spread_ms = 0;
 };
 
 struct MvEvent {

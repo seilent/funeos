@@ -10216,8 +10216,12 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
                      : k     ? nx
                      : l.stack ? col + place(l.row->label_align, l.lw, nw)
                                : place(l.row->label_align, l.lw, lw);
-            int at = k ? base : lbase, gpx = k ? l.st.px : l.lst.px;
+            int at = k ? base : lbase, gpx = k ? l.st.px : l.lst.px, step = -1, steps = 0;
+            auto moves = [&](size_t i) { return !i || run.g[i].byte != run.g[i - 1].byte; };
+            for (size_t i = 0; i < run.g.size(); i++)
+                steps += moves(i);
             for (const GlyphRun::G& q : run.g) {
+                step += moves((size_t)(&q - run.g.data()));
                 if (ly.typed && (k < 2 || pens.size() == (size_t)seq))
                     pens.push_back({x0 + ((q.x64 + 32) >> 6), at});
                 Rect b;
@@ -10238,6 +10242,8 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
                 g.box = {ox + b.x0, oy + b.y0, ox + b.x1, oy + b.y1};
                 g.run = (int)(2 * r) + std::min(k, 1);
                 g.along = ox;
+                g.step = (int16_t)step;
+                g.steps = (int16_t)steps;
                 if (k == 2)
                     s.cursor = (int)s.g.size();
                 g.at = ly.typed ? seq : 0;
@@ -12141,8 +12147,37 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         }
         return;
     }
+    bool spreading = false;
+    uint64_t flat = 0;
+    if (P && lay.spread_ms > 0 && (lay.spread || lay.spread_gap) && !s.g.empty()) {
+        int64_t first = s.g[0].at;
+        uint64_t has = 0;
+        for (const MvGlyph& g : s.g) {
+            first = std::min(first, g.at);
+            has |= g.run >= 0 && g.run < 64 ? 1ull << g.run : 0;
+        }
+        double r = std::exp(-(double)std::max<int64_t>(0, e - first) / (double)ms(lay.spread_ms));
+        std::vector<int>& d = mv_spread_;
+        d.assign(s.g.size(), 0);
+        int first_dx[64] = {};
+        uint64_t seen = 0, mixed = 0;
+        for (size_t k = 0; k < s.g.size(); k++) {
+            const MvGlyph& g = s.g[k];
+            bool col = g.run >= 0 && g.run < 64 && (has >> (g.run ^ 1) & 1);
+            double gap = col ? (g.run % 2 ? -1 : 1) * lay.spread_gap / 65536.0 * s.px * r : 0,
+                   w = lay.spread / 65536.0 * g.px * r;
+            d[k] = (int)std::lround(gap - (g.step - (g.steps - 1) / 2.0) * w);
+            spreading = spreading || d[k] != 0;
+            uint64_t bit = g.run >= 0 && g.run < 64 ? 1ull << g.run : 0;
+            if (bit && !(seen & bit))
+                first_dx[g.run] = d[k];
+            mixed |= bit && (seen & bit) && first_dx[g.run] != d[k] ? bit : 0;
+            seen |= bit;
+        }
+        flat = seen & ~mixed;
+    }
     bool whole = !P || (s.cursor < 0 && s.inks.empty());
-    if (!going && !pull && inb <= 0 && whole && ((!small && e >= s.reveal) || (still && e >= 0))) {
+    if (!going && !pull && inb <= 0 && whole && !spreading && ((!small && e >= s.reveal) || (still && e >= 0))) {
         split(2, hit ? 7 : 0);
         qd.add({0, j->lh, j->lw, 2 * j->lh}, tx, ty - j->lh, kOne, halo, la * sa >> 8);
         qd.add({0, 0, j->lw, j->lh}, tx, ty, kOne, ink, la);
@@ -12193,7 +12228,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         }
         return;
     }
-    bool settled = going && whole && (!small || still);
+    bool settled = going && whole && (!small || still) && !spreading;
     for (const MvGlyph& g : s.g)
         settled = settled && (still || left - g.at >= move);
     if (settled) {
@@ -12223,7 +12258,9 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         grow = (fx)std::lround(s.grow * (1 - std::exp(-t)));
     }
     int cx = (j->ink.x0 + j->ink.x1) / 2;
-    auto shift = [&](const MvGlyph& g) { return (small ? fx_round(fx_mul(fx_int(g.mid - cx), grow)) : 0) + dft; };
+    auto shift = [&](size_t k) {
+        return (small ? fx_round(fx_mul(fx_int(s.g[k].mid - cx), grow)) : 0) + dft + (spreading ? mv_spread_[k] : 0);
+    };
     int64_t tick = std::max(1, ms(lay.flicker_ms));
     auto flick = [&](size_t k) {
         if (!P || lay.flicker_ms <= 0 || going || e >= s.g[k].at)
@@ -12231,13 +12268,15 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         uint32_t h = ((uint32_t)k * 0x9E3779B1u ^ (uint32_t)(e / tick) * 0x85EBCA6Bu ^ (uint32_t)s.page) * 0x2C1B3C6Du;
         return ((h ^ h >> 15) & 1) != 0;
     };
+    auto flat_run = [&](size_t k) { return s.g[k].run >= 0 && s.g[k].run < 64 && (flat >> s.g[k].run & 1); };
     auto done = [&](size_t k) {
-        return (!P || (int)k != s.cursor) && !small && ((going ? left : e) - s.g[k].at >= move || flick(k));
+        return (!P || (int)k != s.cursor) && !small && (!spreading || flat_run(k)) &&
+               ((going ? left : e) - s.g[k].at >= move || flick(k));
     };
     auto head = [&](size_t k) { return s.g[k].part != 2 && (k == 0 || j->unit[k] != j->unit[k - 1]); };
     auto live = [&](size_t k) {
         return head(k) && (!P || (int)k != s.cursor) && !done(k) &&
-               (going || small || (e >= s.g[k].at && e - s.g[k].at < move));
+               (going || small || (e >= s.g[k].at && ((spreading && !flat_run(k)) || e - s.g[k].at < move)));
     };
     auto pop = [&](const MvGlyph& g, int64_t t) {
         return t < 0 ? 0 : lead && s.lead > 0 && g.run == 0 && !g.part && t < step ? kHalf : kOne;
@@ -12248,7 +12287,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         rubied += live(k) && k < j->unit.size() && !ruby_of((size_t)j->unit[k]).empty();
         runs += done(k) && (k == 0 || !done(k - 1) || s.g[k - 1].run != s.g[k].run);
     }
-    int cost = !going && (scatter || small || lead) ? 2 : 3, room = qd.room() - rubied;
+    int cost = !going && (scatter || small || lead || spreading) ? 2 : 3, room = qd.room() - rubied;
     int per = going ? 3 : 2, mode = room >= cost * moving + per * runs ? 3 : room >= 2 * moving + per * runs ? 2 : 1;
     qd.split = room >= cost * moving + per * runs + (going ? 11 : 7) * hit;
     mv_drop_ += mode < 3 && moving > 0;
@@ -12270,8 +12309,10 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
     }
     std::vector<Rect>& spans = mv_spans_;
     spans.clear();
-    if constexpr (P)
+    if constexpr (P) {
         mv_span_runs_.clear();
+        mv_span_dx_.clear();
+    }
     for (size_t k = 0; k < s.g.size();) {
         if (!done(k)) {
             k++;
@@ -12282,16 +12323,19 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         for (; b < s.g.size() && s.g[b].run == s.g[k].run && done(b); b++)
             u = u.unite(s.g[b].box);
         spans.push_back(u);
-        if constexpr (P)
+        if constexpr (P) {
             mv_span_runs_.push_back(s.g[k].run);
+            mv_span_dx_.push_back(spreading ? mv_spread_[k] : 0);
+        }
         k = b;
     }
     size_t ns = spans.size();
     if (P && s.cursor >= 0)
         spans.push_back(s.g[(size_t)s.cursor].box);
-    auto grown = [&](const Rect& u, int reach) {
+    auto moved = [&](size_t x) { return !spreading ? 0 : x < ns ? mv_span_dx_[x] : mv_spread_[(size_t)s.cursor]; };
+    auto grown = [&](const Rect& u, int reach, int du) {
         Rect r{u.x0 - reach, u.y0 - reach, u.x1 + reach, u.y1 + reach};
-        for (const Rect& o : spans) {
+        auto clip = [&](const Rect& o) {
             if (o.x1 <= u.x0)
                 r.x0 = std::max(r.x0, (o.x1 + u.x0) / 2);
             if (o.x0 >= u.x1)
@@ -12300,37 +12344,47 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
                 r.y0 = std::max(r.y0, (o.y1 + u.y0) / 2);
             if (o.y0 >= u.y1 && o.x1 > u.x0 && o.x0 < u.x1)
                 r.y1 = std::min(r.y1, (u.y1 + o.y0) / 2);
+        };
+        for (size_t y = 0; y < spans.size(); y++) {
+            const Rect& o = spans[y];
+            int d = moved(y) - du;
+            clip(o);
+            if (d)
+                clip({o.x0 + d, o.y0, o.x1 + d, o.y1});
         }
         return r;
     };
     fx walk = std::max(fx_mul(fx_int(kMvLevels - 1), q), inb);
     int w0 = fx_floor(walk), w1 = std::min(w0 + 1, kMvLevels - 1);
     fx wf = walk - fx_int(w0);
-    auto part = [&](const Rect& u, int lv, int qa, uint32_t pi) {
+    auto part = [&](const Rect& u, int lv, int qa, uint32_t pi, int dx) {
         if (lv <= 0 || j->whole[lv].empty()) {
-            qd.add(strip(u, 0), tx, ty, kOne, pi, qa);
+            qd.add(strip(u, 0), tx + dx, ty, kOne, pi, qa);
             return;
         }
         const Rect& c = j->whole[lv];
-        Rect g = grown(u, j->pad);
+        Rect g = grown(u, j->pad, dx);
         int x0 = (g.x0 - j->ink.x0 + j->pad) / kMvCellDiv, y0 = (g.y0 - j->ink.y0 + j->pad) / kMvCellDiv,
             x1 = (g.x1 - j->ink.x0 + j->pad + kMvCellDiv - 1) / kMvCellDiv,
             y1 = (g.y1 - j->ink.y0 + j->pad + kMvCellDiv - 1) / kMvCellDiv;
-        qd.add({c.x0 + x0, c.y0 + y0, std::min(c.x1, c.x0 + x1), std::min(c.y1, c.y0 + y1)}, tx - kMvCellDiv * c.x0,
-               ty - kMvCellDiv * c.y0, fx_int(kMvCellDiv), pi, qa);
+        qd.add({c.x0 + x0, c.y0 + y0, std::min(c.x1, c.x0 + x1), std::min(c.y1, c.y0 + y1)},
+               tx + dx - kMvCellDiv * c.x0, ty - kMvCellDiv * c.y0, fx_int(kMvCellDiv), pi, qa);
     };
     for (int pass = 0; pass < 2; pass++) {
         uint32_t rgb = pass ? ink : halo;
-        for (size_t x = 0; x < ns; x++)
+        for (size_t x = 0; x < ns; x++) {
+            int sdx = P ? mv_span_dx_[x] : 0;
             if (const Rect& u = spans[x]; !pass)
-                qd.add(strip(grown(u, std::min(j->pad, 2 * j->shade)), 1), tx, ty - j->lh, kOne, rgb, shade(la, walk));
+                qd.add(strip(grown(u, std::min(j->pad, 2 * j->shade), sdx), 1), tx + sdx, ty - j->lh, kOne, rgb,
+                       shade(la, walk));
             else if (!going && inb <= 0)
-                qd.add(strip(u, 0), tx, ty, kOne, P ? ink_of(mv_span_runs_[x]) : ink, la);
+                qd.add(strip(u, 0), tx + sdx, ty, kOne, P ? ink_of(mv_span_runs_[x]) : ink, la);
             else {
-                part(u, w0, la - fx_mul(la, wf), P ? ink_of(mv_span_runs_[x]) : ink);
+                part(u, w0, la - fx_mul(la, wf), P ? ink_of(mv_span_runs_[x]) : ink, sdx);
                 if (wf > 0)
-                    part(u, w1, fx_mul(la, wf), P ? ink_of(mv_span_runs_[x]) : ink);
+                    part(u, w1, fx_mul(la, wf), P ? ink_of(mv_span_runs_[x]) : ink, sdx);
             }
+        }
         if (!pass && mode < 3)
             continue;
         for (size_t k = 0; k < s.g.size(); k++) {
@@ -12339,10 +12393,10 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
                 continue;
             uint32_t gr = P && pass ? ink_of(g.run) : rgb;
             int64_t t = e - g.at, t0 = (going ? left : e) - g.at;
-            int dx = shift(g), u = (size_t)k < j->unit.size() ? j->unit[k] : (int)k;
+            int dx = shift(k), u = (size_t)k < j->unit.size() ? j->unit[k] : (int)k;
             const Rect& box = (size_t)u < j->ubox.size() ? j->ubox[(size_t)u] : g.box;
             Rect rb = (size_t)u < j->ubox.size() ? ruby_of((size_t)u) : Rect{}, cb = rb.empty() ? box : box.unite(rb);
-            if (!going && !pull && inb <= 0 && (scatter || small || lead)) {
+            if (!going && !pull && inb <= 0 && (scatter || small || lead || spreading)) {
                 int span = scatter ? fx_round(fx_mul(lay.offset_em, fx_int(g.px))) : 0;
                 fx rest = scatter ? kOne - curve(Curve::EaseOut, ratio(t, move)) : 0;
                 int ga = scatter && !(P && lay.sweep) ? (int)(la * std::clamp<int64_t>(t, 0, in) / in)

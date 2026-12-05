@@ -850,6 +850,7 @@ private:
         uint32_t gid = 0, byte = 0;
         int px = 0, ox = 0, oy = 0, run = 0, along = 0, mid = 0;
         int8_t sx = 0, sy = 0;
+        int16_t step = 0, steps = 0;
         Rect box;
         uint8_t part = 0;
         int32_t anchor = -1;
@@ -1169,6 +1170,7 @@ private:
     mutable bool mv_whole_said_ = false;
     mutable std::vector<Rect> mv_spans_;
     mutable std::vector<int> mv_span_runs_;
+    mutable std::vector<int> mv_spread_, mv_span_dx_;
     mutable int mv_folded_ = -1;
     int64_t mv_dip_at_ = -1, mv_up_at_ = -1, mv_drawn_ = INT64_MIN;
     int mv_drawn_calm_ = 256, mv_drawn_on_ = 256;

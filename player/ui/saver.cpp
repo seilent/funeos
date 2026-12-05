@@ -11336,7 +11336,10 @@ void Saver::mv_want(int64_t now)
         mv_card_style_ = mv_style_;
         mv_card_phase_ = mv_card_phase(pos);
         mv_card_ = MvSlot{};
-        mv_lay_card(mv_card_);
+        if (std::any_of(lk.events, lk.events + lk.n_events, [](const MvEvent& e) { return e.kind == MvEvKind::Card; }))
+            mv_lay_card(mv_card_);
+        else
+            mv_card_old_ = MvSlot{};
     }
     mv_card_gen_ = mv_gen_;
     bool inl = !fonts_.worker();

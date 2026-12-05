@@ -11,9 +11,12 @@ namespace fd {
 namespace {
 
 constexpr uint32_t kTapeInk = 0xfafefd, kTapeBox = 0x1c2122, kTapeLit = 0x2a3330, kTapeCard = 0x0e0f11,
-                   kTapeRed = 0xe86c5a;
+                   kTapeRed = 0xe86c5a, kTapeTitleInk = 0xf4fdfd, kTapeTitleBox = 0x1a2423;
 constexpr uint8_t kTapeCol = 0, kTapeMid = 1, kTapeStep = 2, kTapeLeft = 3, kTapeRight = 4, kTapeIndent = 5,
-                  kTapeBig = 6, kTapeZig = 7, kTapeSide = 8, kTapeWide = 9, kTapeLow = 10, kTapeCredits = 11;
+                  kTapeBig = 6, kTapeZig = 7, kTapeSide = 8, kTapeWide = 9, kTapeLow = 10, kTapeTitle = 11,
+                  kTapeArtist = 12, kTapeAlbum = 13;
+constexpr uint8_t kTapeIntro = 0, kTapeEnd = 1;
+constexpr int32_t kTapeBlack = 2500;
 
 constexpr MvLayout tape_base(MvForm f, MvPart at)
 {
@@ -55,9 +58,24 @@ constexpr MvLayout tape_cut(MvLayout k)
     return k;
 }
 
-constexpr std::array<MvLayout, 12> tape_layouts()
+constexpr MvLayout tape_block(fx size, fx pitch)
 {
-    std::array<MvLayout, 12> a{};
+    MvLayout k;
+    k.form = MvForm::Block;
+    k.part[0] = {MvPlace::Home, mv_fr(0.1), mv_fr(0.418), mv_anchor(kMvLeft, kMvTop)};
+    k.size = size;
+    k.min_size = tok::mvSub;
+    k.line_pitch = pitch;
+    k.piece_pitch = mv_fr(1.45);
+    k.rgb = kTapeTitleInk;
+    k.rgb_light = kTapeTitleInk;
+    k.halo = 0;
+    return k;
+}
+
+constexpr std::array<MvLayout, 14> tape_layouts()
+{
+    std::array<MvLayout, 14> a{};
     MvLayout& col = a[kTapeCol] =
         tape_cut(tape_base(MvForm::Column, {MvPlace::Home, kHalf, kHalf, mv_anchor(kMvMid, kMvMid)}));
     col.pitch = mv_fr(1.5);
@@ -118,19 +136,18 @@ constexpr std::array<MvLayout, 12> tape_layouts()
     wide.latin_track = tok::mvCardNameTracking;
     wide.box.rgb = kTapeLit;
     a[kTapeLow] = tape_stack({MvPlace::Home, mv_fr(0.1), mv_fr(0.36), mv_anchor(kMvLeft, kMvTop)}, 0, mv_fr(2.05), 4);
-    MvLayout& credits = a[kTapeCredits];
-    credits.form = MvForm::Block;
-    credits.part[0] = {MvPlace::Home, mv_fr(0.1), kHalf, mv_anchor(kMvLeft, kMvMid)};
-    credits.size = tok::mvSub;
-    credits.line_pitch = mv_fr(1.9);
-    credits.step_x = mv_fr(6.4);
-    credits.rgb = kTapeInk;
-    credits.rgb_light = kTapeInk;
-    credits.box = {MvBoxKind::Under, kTapeBox, 0, mv_fr(0.25), mv_fr(0.25), mv_fr(-0.1), mv_fr(1.1)};
+    MvLayout& title = a[kTapeTitle] = tape_block(fx_mul(tok::mvSub, mv_fr(2.93)), 0);
+    title.lines = 2;
+    title.box = {MvBoxKind::Under, kTapeTitleBox, 0, mv_fr(0.09), 0, mv_fr(-0.05), mv_fr(1.03)};
+    MvLayout& artist = a[kTapeArtist] = tape_block(tok::mvSub, mv_fr(2.2));
+    artist.join = true;
+    artist.lines = 2;
+    MvLayout& album = a[kTapeAlbum] = artist;
+    album.line_pitch = mv_fr(1.45);
     return a;
 }
 
-constexpr std::array<MvLayout, 12> kTapeLayouts = tape_layouts();
+constexpr std::array<MvLayout, 14> kTapeLayouts = tape_layouts();
 
 constexpr uint8_t kTapeVerseFlat[] = {kTapeStep, kTapeLeft, kTapeMid, kTapeMid, kTapeMid, kTapeMid, kTapeRight,
                                       kTapeIndent},
@@ -166,8 +183,42 @@ constexpr MvEvent tape_bars(MvMark at)
     e.role = MvRole::Chorus;
     e.top = mv_fr(0.122);
     e.bottom = mv_fr(0.122);
+    e.hides = (1 << kTapeIntro) | (1 << kTapeEnd);
     return e;
 }
+
+constexpr MvEvent tape_wash(int32_t offset_ms, int32_t dur_ms, fx a, fx b)
+{
+    MvEvent e{MvEvKind::Fill, MvEvGroup::Over, MvMark::Page};
+    e.offset_ms = offset_ms;
+    e.dur_ms = dur_ms;
+    e.a = a;
+    e.b = b;
+    e.rgb = 0xffffff;
+    e.layout = kTapeTitle;
+    return e;
+}
+
+constexpr MvEvent tape_spot(int32_t offset_ms, int32_t dur_ms, fx a, fx b, MvPart from, MvPart to)
+{
+    MvEvent e{MvEvKind::Spot, MvEvGroup::Under, MvMark::Page};
+    e.offset_ms = offset_ms;
+    e.dur_ms = dur_ms;
+    e.a = a;
+    e.b = b;
+    e.rgb = 0xffffff;
+    e.side = from.ax;
+    e.top = from.ay;
+    e.side_to = to.ax;
+    e.top_to = to.ay;
+    e.reach = fx_int(240);
+    e.layout = kTapeTitle;
+    return e;
+}
+
+constexpr MvPart kTapeSpotIn = {MvPlace::Home, mv_fr(0.45), mv_fr(0.35)},
+                 kTapeSpotMid = {MvPlace::Home, mv_fr(0.475), mv_fr(0.4)},
+                 kTapeSpotOn = {MvPlace::Home, kHalf, mv_fr(0.45)};
 
 constexpr MvEvent kTapeEvents[] = {
     tape_card(MvMark::LineStart, MvRole::Intro, 420),
@@ -179,9 +230,58 @@ constexpr MvEvent kTapeEvents[] = {
     tape_bars(MvMark::Change),
     {MvEvKind::Fill, MvEvGroup::Over, MvMark::Entry, 0, 0, 1250, (uint8_t)Curve::EaseIn, mv_fr(0.8), 0, kTapeRed},
     {MvEvKind::Fill, MvEvGroup::Over, MvMark::Entry, 0, 0, 420, 0, kOne, 0, 0xffffff},
-    {MvEvKind::Card, MvEvGroup::Over, MvMark::TrackStart},
-    {MvEvKind::Fill, MvEvGroup::Over, MvMark::TrackEnd, 0, -2500, 2500, 0, 0, kOne, 0x000000},
+    tape_wash(0, 300, kOne, mv_fr(0.82)),
+    tape_wash(300, 100, mv_fr(0.82), mv_fr(0.48)),
+    tape_wash(400, 300, mv_fr(0.48), mv_fr(0.2)),
+    tape_wash(700, 300, mv_fr(0.2), mv_fr(0.11)),
+    tape_wash(1000, 100, mv_fr(0.11), mv_fr(0.03)),
+    tape_wash(1100, 200, mv_fr(0.03), 0),
+    tape_spot(0, 300, kOne, kOne, kTapeSpotIn, kTapeSpotIn),
+    tape_spot(300, 100, kOne, mv_fr(0.71), kTapeSpotIn, kTapeSpotIn),
+    tape_spot(400, 100, mv_fr(0.71), mv_fr(0.56), kTapeSpotIn, kTapeSpotMid),
+    tape_spot(500, 100, mv_fr(0.56), mv_fr(0.505), kTapeSpotMid, kTapeSpotOn),
+    tape_spot(600, 300, mv_fr(0.505), mv_fr(0.34), kTapeSpotOn, kTapeSpotOn),
+    tape_spot(900, 100, mv_fr(0.34), mv_fr(0.27), kTapeSpotOn, kTapeSpotOn),
+    tape_spot(1000, 100, mv_fr(0.27), mv_fr(0.13), kTapeSpotOn, kTapeSpotOn),
+    tape_spot(1100, 200, mv_fr(0.13), 0, kTapeSpotOn, kTapeSpotOn),
+    {MvEvKind::Fill, MvEvGroup::Over, MvMark::TrackEnd, 0, -kTapeBlack, kTapeBlack, 0, 0, kOne, 0x000000},
 };
+
+constexpr MvTitleRow tape_row(MvField field, const char* label, uint8_t layout)
+{
+    MvTitleRow r;
+    r.field = field;
+    r.label = label;
+    r.joiner = label ? " - " : nullptr;
+    r.track = tok::mvCardNameTracking;
+    r.face = MvFace::Serif;
+    r.weight = Weight::Regular;
+    r.layout = layout;
+    return r;
+}
+
+constexpr MvTitleRow kTapeRows[] = {tape_row(MvField::Title, nullptr, kTapeTitle),
+                                    tape_row(MvField::Artist, "Artist", kTapeArtist),
+                                    tape_row(MvField::Album, "Album", kTapeAlbum)};
+
+constexpr MvPage tape_span(MvPageSpan span, int32_t lead_ms)
+{
+    MvPage g;
+    g.span = span;
+    g.rows = kTapeRows;
+    g.n_rows = (uint8_t)std::size(kTapeRows);
+    g.len = {0, 0, 19400};
+    g.min = {0, 0, 1000};
+    g.rest = true;
+    g.keep = true;
+    g.lead_ms = lead_ms;
+    return g;
+}
+
+constexpr MvPage kTapePages[] = {tape_span(MvPageSpan::Intro, 0), tape_span(MvPageSpan::Outro, kTapeBlack)};
+
+static_assert(kTapePages[kTapeIntro].span == MvPageSpan::Intro && kTapePages[kTapeEnd].span == MvPageSpan::Outro,
+              "the bars hide under the intro and outro pages");
 
 constexpr MvLook tape_look()
 {
@@ -213,7 +313,8 @@ constexpr MvLook tape_look()
     k.engine = true;
     k.slots = 5;
     k.layers = 5;
-    k.credits = kTapeCredits;
+    k.pages = kTapePages;
+    k.n_pages = (uint8_t)std::size(kTapePages);
     k.gap_ms = 10000;
     k.pre_span_ms = 10000;
     k.entry_at_marking = true;

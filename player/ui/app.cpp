@@ -8380,7 +8380,7 @@ void App::card_back()
     ground_for_ = ground_asked_ = ground_fail_ = 0;
     ground_room_ = RoomWait{};
     if (mv_asked_ && bd_src_)
-        bd_src_->mv(MvAsk{});
+        bd_src_->decode(DecodeAsk{DecodeFor::Mv});
     mv_asked_ = mv_fail_ = mv_held_ = 0;
     mv_img_.reset();
     mv_map_.clear();
@@ -11072,7 +11072,7 @@ void App::mv_tick(int64_t now)
         return;
     if (!due) {
         if (mv_asked_ && bd_src_)
-            bd_src_->mv(MvAsk{});
+            bd_src_->decode(DecodeAsk{DecodeFor::Mv});
         mv_asked_ = 0;
         if (mv_img_)
             room_freed();
@@ -11101,7 +11101,7 @@ void App::mv_tick(int64_t now)
         keep(false);
     }
     if (mv_asked_ && mv_asked_ != want) {
-        bd_src_->mv(MvAsk{});
+        bd_src_->decode(DecodeAsk{DecodeFor::Mv});
         mv_asked_ = 0;
     }
     if (!mv_img_set_ && !want) {
@@ -11125,7 +11125,8 @@ void App::mv_tick(int64_t now)
         long need = mv_need_kb(w, h) + saver_.mv_style_kb(w, h, saver_.mv_style());
         if (!room_wait(now, mv_room_, "mv ground", want, need, true, saver_.shown() || room_still()))
             return;
-        MvAsk a;
+        DecodeAsk a;
+        a.kind = DecodeFor::Mv;
         a.id = want;
         a.snap = player_->library();
         a.track = player_->track();
@@ -11138,10 +11139,11 @@ void App::mv_tick(int64_t now)
         mv_rushed_ = 0;
         mv_ask_ns_ = log_info_on() ? prof::mono_ns() : 0;
         mv_ask_key_ = want;
-        bd_src_->mv(std::move(a));
+        bd_src_->decode(std::move(a));
     }
-    MvDone d;
-    if (mv_asked_ && bd_src_->take_mv(d) && d.id == mv_asked_) {
+    DecodeDone d;
+    d.kind = DecodeFor::Mv;
+    if (mv_asked_ && bd_src_->take_decode(d) && d.id == mv_asked_) {
         mv_asked_ = 0;
         if (d.ok || d.none) {
             mv_held_ = 0;
@@ -11165,7 +11167,7 @@ void App::mv_tick(int64_t now)
         }
     }
     if (mv_asked_ == want && mv_rushed_ != want && saver_.mv() && saver_.visible(now)) {
-        bd_src_->mv_rush(want);
+        bd_src_->rush(DecodeFor::Mv, want);
         mv_rushed_ = want;
     }
     if (mv_img_set_ && saver_.mv() && saver_.visible(now)) {

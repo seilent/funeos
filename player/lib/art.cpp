@@ -1937,7 +1937,7 @@ bool ArtService::cancel(uint64_t id, int px)
 bool ArtService::visible_queued_locked() const
 {
     return !jobs_.empty() || first_on_ || !thumb_writes_.empty() || !reads_.empty() || bd_pending_ || cover_pending_ ||
-           ground_pending_ || lay_pending_ || fold_pending_ || mv_pending_ || decode_any() || !lrcs_.empty() ||
+           ground_pending_ || lay_pending_ || fold_pending_ || decode_any() || !lrcs_.empty() ||
            !gets_.empty() || !upds_.empty() || !pushes_.empty() || !boots_.empty();
 }
 
@@ -4148,7 +4148,7 @@ bool ArtService::render_cut(void* p)
     }
     if (!s.jobs_.empty() || s.first_on_ || !s.reads_.empty() || !s.gets_.empty() ||
         (!c.first && (s.bd_pending_ || s.cover_pending_ || s.ground_pending_ || s.lay_pending_ || s.fold_pending_ ||
-                      s.mv_pending_ || s.decode_any()))) {
+                      s.decode_any()))) {
         c.why = CutWhy::Arena;
         return true;
     }
@@ -4424,9 +4424,10 @@ void ArtService::done_parts(std::vector<std::pair<const void*, size_t>>& out)
             out.push_back({d.frame->mem.data(), d.frame->mem.size() * sizeof(Pix)});
     for (const FoldDone& d : fold_done_)
         frame(d.frame);
-    for (const MvDone& d : mv_done_)
-        if (d.img)
-            out.push_back({d.img->mem.data(), d.img->mem.size() * sizeof(Pix)});
+    for (const DecodeSlot& s : decodes_)
+        for (const DecodeDone& d : s.done)
+            if (d.img)
+                out.push_back({d.img->mem.data(), d.img->mem.size() * sizeof(Pix)});
 }
 
 size_t ArtService::done_bytes(const void* skip)
@@ -4444,8 +4445,9 @@ size_t ArtService::done_bytes(const void* skip)
         n += d.frame ? d.frame->mem.size() * sizeof(Pix) : 0;
     for (const FoldDone& d : fold_done_)
         n += frame(d.frame);
-    for (const MvDone& d : mv_done_)
-        n += d.img ? d.img->mem.size() * sizeof(Pix) : 0;
+    for (const DecodeSlot& s : decodes_)
+        for (const DecodeDone& d : s.done)
+            n += d.img ? d.img->mem.size() * sizeof(Pix) : 0;
     return n;
 }
 
@@ -5385,256 +5387,6 @@ bool ArtService::lay_busy(const Image* dst)
     return (lay_pending_ && lay_ask_.dst.get() == dst) || lay_fly_ == dst || sync_lay_.dst.get() == dst;
 }
 
-void ArtService::mv(MvAsk a)
-{
-    a.at = timing_ns();
-    if (sync_) {
-        {
-            std::lock_guard<std::mutex> l(mu_);
-            mv_want_ = a.id;
-            mv_done_.clear();
-        }
-        if (a.id)
-            mv_job(a);
-        return;
-    }
-    {
-        std::lock_guard<std::mutex> l(mu_);
-        mv_want_ = a.id;
-        mv_rush_ = 0;
-        mv_done_.clear();
-        if (a.id && (quit_ || !th_.joinable())) {
-            MvDone d;
-            d.id = a.id;
-            d.why = "the art service is stopped";
-            mv_done_.push_back(std::move(d));
-            a = MvAsk{};
-        }
-        if (a.id)
-            visible_locked();
-        mv_pending_ = a.id != 0;
-        mv_ask_ = a.id ? std::move(a) : MvAsk{};
-    }
-    cv_.notify_one();
-}
-
-void ArtService::mv_rush(uint64_t id)
-{
-    {
-        std::lock_guard<std::mutex> l(mu_);
-        if (!id || id != mv_want_)
-            return;
-        mv_rush_ = id;
-    }
-    cv_.notify_one();
-}
-
-bool ArtService::take_mv(MvDone& out)
-{
-    std::lock_guard<std::mutex> l(mu_);
-    if (mv_done_.empty())
-        return false;
-    out = std::move(mv_done_.back());
-    mv_done_.clear();
-    return true;
-}
-
-bool ArtService::mv_cut(void* p)
-{
-    RenderCtx& c = *(RenderCtx*)p;
-    ArtService& s = *c.svc;
-    if (s.opts_.on_render)
-        s.opts_.on_render();
-    if (s.sync_ || ++c.n % 8)
-        return false;
-    std::unique_lock<std::mutex> l(s.mu_, std::try_to_lock);
-    return l.owns_lock() && s.mv_want_ != c.key;
-}
-
-void ArtService::mv_job(MvAsk& a)
-{
-    int64_t t0 = timing_ns();
-    long mem[4][2] = {{-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}}, nice[2] = {0, 0};
-    long long cpu[2][2] = {{0, 0}, {0, 0}};
-    double enc = 0, ren = 0, rows = 0;
-    size_t src = 0, bd = 0, apk = 0;
-    long seen = -1;
-    auto task = [&](int k) {
-        char p[64];
-        snprintf(p, sizeof p, "/proc/self/task/%d/stat", (int)self_tid());
-        FILE* f = fopen(p, "re");
-        char buf[512] = {};
-        size_t n = f ? fread(buf, 1, sizeof buf - 1, f) : 0;
-        if (f)
-            fclose(f);
-        const char* e = n ? strrchr(buf, ')') : nullptr;
-        e = e ? strchr(e + 2, ' ') : nullptr;
-        long long v[16] = {};
-        for (int i = 0; e && i < 16; i++)
-            if (sscanf(e + 1, "%lld", &v[i]) != 1 || !(e = strchr(e + 1, ' ')))
-                e = nullptr;
-        cpu[k][0] = v[10];
-        cpu[k][1] = v[11];
-        nice[k] = (long)v[15];
-    };
-    auto room = [&](int k) {
-        mem[k][0] = mem::meminfo_kb("/proc/meminfo", "SwapFree:");
-        mem[k][1] = mem::available_kb("/proc/meminfo");
-    };
-    if (t0) {
-        task(0);
-        room(0);
-    }
-    MvDone d;
-    d.id = a.id;
-    bool tried = false, raised = false, cut = false;
-    RenderCtx ctx{this, a.id, a.id, 0, 0, 0, false, 0, CutWhy::None};
-    auto lift = [&] {
-        bool due;
-        {
-            std::lock_guard<std::mutex> l(mu_);
-            due = !raised && !sync_ && board::kUiRt && ui_fifo() && mv_rush_ == a.id;
-        }
-        if (due)
-            art_nice(0);
-        raised = raised || due;
-    };
-    lift();
-    if (!cover_room("mv", a.id, a.need, &seen)) {
-        d.room = true;
-        d.why = "no memory room for the ground";
-    } else if (!arena_ready()) {
-        d.held = true;
-    } else {
-        for (const ArtSource& s : track_sources(a.snap.get(), a.track, nullptr)) {
-            int fd = ::open(s.path.c_str(), O_RDONLY | O_CLOEXEC);
-            if (fd < 0 && errno == ENOENT)
-                continue;
-            if (fd < 0) {
-                d.why = s.path + ": " + strerror(errno);
-                break;
-            }
-            if (stale(fd, s)) {
-                ::close(fd);
-                continue;
-            }
-            uint64_t len = s.len;
-            if (!len) {
-                struct stat st;
-                len = fstat(fd, &st) == 0 ? (uint64_t)st.st_size : 0;
-            }
-            ArtJpeg jpg;
-            std::string why;
-            lift();
-            int64_t p0 = t0 ? mono_ns() : 0;
-            GetCode g = encode_art(fd, s.off, len, s.kind, std::max(a.w, a.h), arena_, jpg, &holding_, &why);
-            ::close(fd);
-            if (t0) {
-                enc += ms(mono_ns() - p0);
-                src = jpg.bytes.size();
-                apk = std::max(apk, arena_.peak());
-                room(1);
-            }
-            if (g == GetCode::NotFound) {
-                tried = tried || !why.empty();
-                d.why = why.empty() ? d.why : why;
-                continue;
-            }
-            if (g == GetCode::Busy) {
-                d.held = true;
-                break;
-            }
-            std::vector<uint8_t> out;
-            lift();
-            int64_t p1 = t0 ? mono_ns() : 0;
-            Render r = render_backdrop_mem(jpg.bytes.data(), jpg.bytes.size(), a.w, a.h, 0, arena_,
-                                           RenderPoll{mv_cut, &ctx}, out, nullptr, &why);
-            if (t0) {
-                ren += ms(mono_ns() - p1);
-                bd = out.size();
-                apk = std::max(apk, arena_.peak());
-                room(2);
-            }
-            cut = r == Render::Cut;
-            if (cut)
-                break;
-            if (r != Render::Ok) {
-                d.why = why.empty() ? "not rendered" : why;
-                break;
-            }
-            auto img = std::make_shared<Image>();
-            img->w = a.w;
-            img->h = a.h;
-            img->mem.resize((size_t)a.w * a.h);
-            int vw = std::clamp(a.vw, 1, a.w), vh = std::clamp(a.vh, 1, a.h), vx = (a.w - vw) / 2, vy = (a.h - vh) / 2;
-            std::vector<int> luma((size_t)a.w);
-            std::vector<uint32_t> map((size_t)kMvGrid * kMvGrid);
-            Stream in{-1, 0, out.size(), 0, out.data()};
-            lift();
-            arena_.bind();
-            int64_t p2 = t0 ? mono_ns() : 0;
-            JRows jr = jpeg_rows(
-                in, a.w, a.h,
-                [&](int y, const uint32_t* px) {
-                    bool in_y = y >= vy && y < vy + vh;
-                    size_t row = in_y ? (size_t)((y - vy) * kMvGrid / vh) * kMvGrid : 0;
-                    for (int x = 0; x < a.w; x++) {
-                        img->mem[img->index(x, y)] = LiveF::pack(px[x]);
-                        int l = (int)((px[x] >> 16 & 255) * 2 + (px[x] >> 8 & 255) * 5 + (px[x] & 255)) >> 3;
-                        if (in_y && x >= vx && x < vx + vw) {
-                            size_t c = row + (size_t)((x - vx) * kMvGrid / vw);
-                            map[c] += (uint32_t)((x > 0 ? std::abs(l - luma[(size_t)x - 1]) : 0) +
-                                                 (y > 0 ? std::abs(l - luma[(size_t)x]) : 0));
-                        }
-                        luma[(size_t)x] = l;
-                    }
-                    return !mv_cut(&ctx);
-                },
-                &why);
-            Arena::unbind();
-            apk = std::max(apk, arena_.peak());
-            arena_.reset();
-            if (t0)
-                rows += ms(mono_ns() - p2);
-            cut = jr == JRows::Cut;
-            d.ok = jr == JRows::Ok;
-            if (d.ok) {
-                d.img = std::move(img);
-                d.map = std::move(map);
-            } else if (!cut) {
-                d.why = why.empty() ? "not decoded" : why;
-            }
-            break;
-        }
-    }
-    if (raised)
-        art_nice(10);
-    d.none = !d.ok && !d.held && !tried && d.why.empty();
-    if (t0 && d.ok)
-        log_info("funeos: mv ground %016llx %dx%d built in %.1f ms\n", (unsigned long long)a.id, a.w, a.h,
-                 ms(mono_ns() - t0));
-    if (t0) {
-        task(1);
-        room(3);
-        log_info("funeos: mv ground %016llx %dx%d phases wait %.1f encode %.1f render %.1f rows %.1f total %.1f ms "
-                 "ok %d nice %ld %ld utime %lld %lld stime %lld %lld swapfree %ld %ld %ld %ld memavail %ld %ld %ld %ld "
-                 "kB jpeg %zu %zu B arena peak %zu kB need %ld avail %ld kB\n",
-                 (unsigned long long)a.id, a.w, a.h, a.at ? ms(t0 - a.at) : -1.0, enc, ren, rows, ms(mono_ns() - t0),
-                 (int)d.ok, nice[0], nice[1], cpu[0][0], cpu[1][0], cpu[0][1], cpu[1][1], mem[0][0], mem[1][0],
-                 mem[2][0], mem[3][0], mem[0][1], mem[1][1], mem[2][1], mem[3][1], src, bd, apk >> 10, a.need, seen);
-    }
-    std::lock_guard<std::mutex> l(mu_);
-    if (mv_rush_ == a.id)
-        mv_rush_ = 0;
-    if (cut || mv_want_ != a.id)
-        return;
-    mv_done_.push_back(std::move(d));
-    if (mv_pending_ && mv_ask_.id == a.id) {
-        mv_pending_ = false;
-        mv_ask_ = MvAsk{};
-    }
-}
-
 void ArtService::card_stat()
 {
     if (sync_) {
@@ -6427,7 +6179,6 @@ void ArtService::run()
         GroundAsk ga;
         LayAsk la;
         FoldAsk fa;
-        MvAsk ma;
         DecodeAsk da;
         bool sweep = false;
         uint64_t bk = 0, rk = 0;
@@ -6455,7 +6206,7 @@ void ArtService::run()
                 return !decode_hold_.load() &&
                        (!jobs_.empty() || first_on_ || (!ahead_.empty() && !ahead_off_) || fills_due() ||
                         bd_pending_ || cover_pending_ || ground_pending_ || lay_pending_ || fold_pending_ ||
-                        mv_pending_ || decode_any() || !boots_.empty() ||
+                        decode_any() || !boots_.empty() ||
                         !gets_.empty() ||
                         (writable_ && !renders_.empty()) ||
                         (preload_ok_ && !preloads_.empty() && mono_ns() >= pre_next_));
@@ -6538,7 +6289,7 @@ void ArtService::run()
                 walk_rush_ = true;
             bool dec = !decode_hold_.load();
             bool others = (dec && (!jobs_.empty() || first_on_ || !gets_.empty() || bd_pending_ || cover_pending_ ||
-                                   ground_pending_ || lay_pending_ || fold_pending_ || mv_pending_ || decode_any())) ||
+                                   ground_pending_ || lay_pending_ || fold_pending_ || decode_any())) ||
                           !thumb_writes_.empty() || !reads_.empty() || !lrcs_.empty() || !upds_.empty() || !puts_.empty() ||
                           bd_keep_ ||
                           (pushes() && !blocked());
@@ -6557,12 +6308,7 @@ void ArtService::run()
                 decode_rushed_[k] = false;
                 task = 19;
             };
-            if (dec && mv_pending_ && mv_rush_ == mv_ask_.id) {
-                ma = std::move(mv_ask_);
-                mv_ask_ = MvAsk{};
-                mv_pending_ = false;
-                task = 18;
-            } else if (urgent >= 0) {
+            if (urgent >= 0) {
                 take_decode_ask(urgent);
             } else if (dec && !boots_.empty() && (!held_ || boot_file())) {
                 bj = std::move(boots_.front());
@@ -6642,18 +6388,13 @@ void ArtService::run()
                 task = 16;
             } else if (normal >= 0 && !tiles && reads_.empty()) {
                 take_decode_ask(normal);
-            } else if (dec && mv_pending_ && !tiles && reads_.empty()) {
-                ma = std::move(mv_ask_);
-                mv_ask_ = MvAsk{};
-                mv_pending_ = false;
-                task = 18;
             } else if (bd_keep_ && !tiles) {
                 bk = bd_keep_;
                 bd_keep_ = 0;
                 task = 8;
             } else if (!thumb_writes_.empty() &&
                        (!(bd_pending_ || cover_pending_ || ground_pending_ || lay_pending_ || fold_pending_ ||
-                          mv_pending_ || decode_any()) ||
+                          decode_any()) ||
                         !dec)) {
                 tw = std::move(thumb_writes_.front());
                 thumb_writes_.pop_front();
@@ -6810,8 +6551,6 @@ void ArtService::run()
             decode_job(da);
         } else if (task == 15) {
             lay_job(la);
-        } else if (task == 18) {
-            mv_job(ma);
         } else if (task == 8) {
             publish_entry(bk);
         } else if (task == 9) {

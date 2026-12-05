@@ -27981,6 +27981,14 @@ const Op* op_of(const Frame& f, uint16_t id)
     return nullptr;
 }
 
+int tails_at(const Frame& f)
+{
+    int i = 0;
+    while (i < f.n && (f.ops[i].id < kOpToast || f.ops[i].id > kOpToast + 2 || f.ops[i].kind == OpKind::End))
+        i++;
+    return i;
+}
+
 MipForm mip_form(const Op& o) { return o.sample == Sample::Nearest ? MipForm::Nearest : MipForm::Bilinear; }
 
 Sample op_sample(MipForm f) { return f == MipForm::Nearest ? Sample::Nearest : Sample::Linear; }
@@ -29815,9 +29823,7 @@ void App::tail_ops(Frame& f, int64_t now)
 
 void App::home_tails(const Frame& f, Presenter& p, Rect clip, int64_t)
 {
-    int i0 = 0;
-    while (i0 < f.n && (f.ops[i0].id < kOpToast || f.ops[i0].id > kOpToast + 2 || f.ops[i0].kind == OpKind::End))
-        i0++;
+    int i0 = tails_at(f);
     if (i0 >= f.n)
         return;
     Canvas c(p.draw_target());
@@ -29918,6 +29924,20 @@ bool App::HomeHooks::draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn
     drawn = f.damage;
     return true;
 }
+
+#ifdef FD_GL
+bool App::HomeHooks::part(const Frame& f, Canvas& c, int64_t now, Rect r, int end)
+{
+    if (f.phase != (int)Phase::Home || !(f.flags & kFrameFront))
+        return false;
+    const Op* m = op_of(f, kOpMenu);
+    c.set_clip(r);
+    a.render_front(c, now, false, m ? m->a : 0);
+    if (int i0 = tails_at(f); i0 < end)
+        frame_draw_ops(f, i0, end, c, AppSrc(a, a.home_src_), a.backend_.scratch());
+    return true;
+}
+#endif
 
 namespace {
 

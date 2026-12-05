@@ -722,7 +722,8 @@ private:
     bool group_source(const Frame& f, int i, int end, const FrameSources& fs, Rect area, GlGroup& g);
     void group_posted(uint32_t seq);
     void flats_lost();
-    template <class P, class S> void part_paint(P& q, const Frame& f, const FrameSources& src, S& p);
+    template <class P, class S>
+    void part_paint(P& q, const Frame& f, const FrameSources& src, S& p, int64_t now, FrameHooks& h);
     template <class P> void part_none(P& q) { q.nprev = 0; }
     template <class P> void part_bind(P& q)
     {

@@ -3230,6 +3230,9 @@ private:
         explicit HomeHooks(App& app) : a(app) {}
         bool begin(const Frame& f, Presenter& p) override;
         bool draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn) override;
+#ifdef FD_GL
+        bool part(const Frame& f, Canvas& c, int64_t now, Rect r, int end) override;
+#endif
         int split(const Frame& f, const Presenter& p, const Rect*& r) const;
     };
     struct HudHooks : FrameHooks {

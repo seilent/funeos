@@ -2252,7 +2252,8 @@ template <class P> bool GlBackend::part_of(const void* ctx, const Op& o, uint8_t
     return why == 5 && l && !l->over;
 }
 
-template <class P, class S> void GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& p)
+template <class P, class S>
+void GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& p, int64_t now, FrameHooks& h)
 {
     static_assert(S::kParts >= kGlParts, "the presenter stages a row set for every part rect");
     if (q.nparts == 0) {
@@ -2274,7 +2275,8 @@ template <class P, class S> void GlBackend::part_paint(P& q, const Frame& f, con
             continue;
         c.set_clip(a);
         c.fill(a, f.ground & 0xFFFFFF);
-        frame_draw_ops(f, 0, q.part_at + 1, c, src, cpu_.scratch());
+        if (!frame_draw_ops(f, 0, q.part_at + 1, c, src, cpu_.scratch()))
+            h.part(f, c, now, a, q.part_at + 1);
         painted[k] = a;
         px += (int64_t)(a.x1 - a.x0) * (a.y1 - a.y0);
     }
@@ -2493,7 +2495,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     }
     if (post) {
         if constexpr (kGlPartLayer)
-            part_paint(flat_, f, src, p);
+            part_paint(flat_, f, src, p, now, h);
         uint32_t seq = 0;
         GpuPost r = p.gpu_present(cmd_, seq);
         if constexpr (kGlPartLayer)

@@ -225,7 +225,7 @@ struct Lower {
     {
         if (o.kind == OpKind::Strip)
             return mapped(gm, shifted(o.src, dx, dy));
-        if (o.kind != OpKind::Quad)
+        if (o.kind != OpKind::Quad || o.src.empty())
             return kNoClip;
         Xform q = o.xf;
         q.x += dx;

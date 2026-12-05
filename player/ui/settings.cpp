@@ -290,6 +290,8 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Companion:
     case Key::Streaming:
     case Key::Scrobble:
+    case Key::OnlineLyrics:
+    case Key::OnlinePhotos:
         return true;
     default:
         return false;
@@ -498,6 +500,11 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     for (size_t i = 0; prefs_.streaming && i < info_.services.size(); i++) {
         out.push_back({pv, Key::Service, info_.services[i].name, info_.services[i].value, true});
         out.back().svc = info_.services[i].id;
+    }
+    auto online = [this](bool on) { return !on ? "off" : info_.fetch_full ? "card full" : "on"; };
+    if (board::kHasWifi && prefs_.wifi_radio) {
+        row(Key::OnlineLyrics, "online lyrics", online(prefs_.fetch_lyrics), false);
+        row(Key::OnlinePhotos, "online photos", online(prefs_.fetch_art), false);
     }
     pv = Pivot::System;
     if (!host && info_.card)
@@ -1003,6 +1010,8 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::LedPhoneLevel:
     case Key::LedUsbLevel:
     case Key::LedChargingLevel:
+    case Key::OnlineLyrics:
+    case Key::OnlinePhotos:
         return RowKind::Live;
     case Key::MaxVolume:
     case Key::Replaygain:
@@ -1100,6 +1109,8 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::StatusVolume:
     case Key::BtAudio:
     case Key::ScreenLock:
+    case Key::OnlineLyrics:
+    case Key::OnlinePhotos:
     case Key::SaverLyricsScene:
     case Key::SaverBlur:
     case Key::LyricsStyle:
@@ -1236,6 +1247,10 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.companion;
     case Key::Streaming:
         return p.streaming;
+    case Key::OnlineLyrics:
+        return p.fetch_lyrics;
+    case Key::OnlinePhotos:
+        return p.fetch_art;
     case Key::UsbFeedback:
         return p.usb_feedback;
     case Key::UsbOutput:
@@ -1378,6 +1393,12 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::Streaming:
         p.streaming = v != 0;
+        break;
+    case Key::OnlineLyrics:
+        p.fetch_lyrics = v != 0;
+        break;
+    case Key::OnlinePhotos:
+        p.fetch_art = v != 0;
         break;
     case Key::BtAudio:
         p.bt_audio = v != 0;

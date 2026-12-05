@@ -40,6 +40,7 @@ struct SettingsInfo {
     bool sleep_end = false, end_track = false;
     int64_t card_free = -1, card_total = -1;
     bool sleep = false, card = false, backups = false, charge = false, speed = false, boot_busy = false, streaming = false;
+    bool fetch_full = false;
     bool suspend = false, rescue = false, reboot = false, sleep_lost = false;
     bool usb_debug_held = false, web = false, adb_off = false, scrob_parked = false, package = false, unit_low = false;
     bool news = false, logs = false;
@@ -239,6 +240,8 @@ public:
         SleepLost,
         CopyLogs,
         CopyFullLogs,
+        OnlineLyrics,
+        OnlinePhotos,
         Count
     };
     enum class Pivot : uint8_t { Output, Effects, Library, Display, Screens, Power, Connect, System, Count };

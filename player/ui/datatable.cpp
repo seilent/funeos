@@ -133,6 +133,8 @@ const std::vector<DataKey>& data_keys()
         {"scrobble", U},
         {"scrobbleCard", U},
         {"streaming", U},
+        {"onlineLyrics", U},
+        {"onlinePhotos", U},
         {"wifiRadio", D, false, true},
         {"minorUpdates", D},
         {"btLastPhone", S},

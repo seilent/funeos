@@ -16475,6 +16475,7 @@ SettingsInfo App::settings_info() const
     i.wall = wall_ ? wall_() : (int64_t)time(nullptr);
     i.kbd_test = dev_kbd_;
     i.streaming = !stream_m_.rows.empty();
+    i.fetch_full = lyrics_src_ && lyrics_src_->fetch_room() == FetchRoom::Full;
     i.wifi_saved = wifi_send_ ? wifi_page_.model().saved_count : -1;
     i.web = web_send_ != nullptr;
     i.backups = !eqs_.backups().empty();

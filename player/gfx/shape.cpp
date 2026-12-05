@@ -491,8 +491,7 @@ GlyphRun Fonts::run(const TextStyle& st, const TextLayout& l, size_t b, size_t e
             o.dx64 = rpx64(g.dx, st.px, u);
             o.dy64 = -rpx64(g.dy, st.px, u);
             r.ranged = true;
-            if ((size_t)g.gid * 4 + 3 < f.box.size()) {
-                const int16_t* bx = &f.box[(size_t)g.gid * 4];
+            if (int bx[4]; table_box(f, (int)g.gid, bx)) {
                 r.ink_top64 = std::max(r.ink_top64, scale64(bx[3], st.px, u) - o.dy64);
                 r.ink_bottom64 = std::max(r.ink_bottom64, o.dy64 - scale64(bx[1], st.px, u));
                 r.ink_right64 = std::max(r.ink_right64, o.x64 + o.dx64 + scale64(bx[2], st.px, u) - r.width64);
@@ -556,7 +555,7 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
         Face& f = face(fi);
         int u = upem_at(f, px), adv = 0, lsb = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
         stbtt_GetGlyphHMetrics(f.info, (int)gid, &adv, &lsb);
-        bool ink = stbtt_GetGlyphBox(f.info, (int)gid, &x0, &y0, &x1, &y1);
+        bool ink = bounds(f, (int)gid, x0, y0, x1, y1);
         int cx = ink ? scale64(x0 + x1, px, u) / 2 : scale64(adv, px, u) / 2;
         int cy = ink ? scale64(y0 + y1, px, u) / 2 : 0;
         v.g.push_back({(uint16_t)fi, 0, 0, gid, byte, -cx, y + step / 2 + cy + rise_at(f, px), {}});
@@ -565,7 +564,7 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
         Face& f = face(fi);
         int u = upem_at(f, px), adv = 0, lsb = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
         stbtt_GetGlyphHMetrics(f.info, (int)gid, &adv, &lsb);
-        int mid = stbtt_GetGlyphBox(f.info, (int)gid, &x0, &y0, &x1, &y1) ? scale64(y0 + y1, px, u) / 2 : 0;
+        int mid = bounds(f, (int)gid, x0, y0, x1, y1) ? scale64(y0 + y1, px, u) / 2 : 0;
         v.g.push_back({(uint16_t)fi, 90, 0, gid, byte, -mid - rise_at(f, px), 0, {}});
         return scale64(adv, px, u);
     };
@@ -938,9 +937,9 @@ bool Fonts::draw_run(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32
         int sx = ((z ? z->x(at64) : at64) + 32) >> 6;
         Face& f = face(g.face);
         int lo = -px, hi = 2 * px;
-        if ((size_t)g.gid * 4 + 3 < f.box.size()) {
-            lo = floor_px(scale64(f.box[(size_t)g.gid * 4], px, upem_at(f, px))) - 1;
-            hi = ceil_px(scale64(f.box[(size_t)g.gid * 4 + 2], px, upem_at(f, px))) + 1;
+        if (int bx[4]; table_box(f, (int)g.gid, bx)) {
+            lo = floor_px(scale64(bx[0], px, upem_at(f, px))) - 1;
+            hi = ceil_px(scale64(bx[2], px, upem_at(f, px))) + 1;
         }
         if (sx + hi <= clip.x0 || sx + lo >= clip.x1)
             continue;

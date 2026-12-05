@@ -258,11 +258,15 @@ Fonts::~Fonts()
         if (f.map)
             munmap(f.map, f.len);
     };
-    for (Face& f : prim_)
+    for (Face& f : prim_) {
+        delete[] f.cbox.load(std::memory_order_acquire);
         drop(f);
-    for (Face& f : fall_)
+    }
+    for (Face& f : fall_) {
+        delete[] f.cbox.load(std::memory_order_acquire);
         if (!f.limited)
             drop(f);
+    }
 }
 
 bool Fonts::load(Face& f, bool mapped)
@@ -363,10 +367,12 @@ bool Fonts::load_face(Face& f, bool worker)
         fprintf(stderr, "funeos: fallback font %s unavailable\n", f.path.c_str());
     if (ok && f.ranged) {
         f.box.assign((size_t)f.info->numGlyphs * 4, 0);
+        f.comp.assign((size_t)f.info->numGlyphs, 0);
         for (int g = 0; g < f.info->numGlyphs; g++) {
             int x0, y0, x1, y1;
             if (!stbtt_GetGlyphBox(f.info, g, &x0, &y0, &x1, &y1))
                 continue;
+            f.comp[(size_t)g] = glyph_contours(f.info, g) < 0;
             int16_t* b = &f.box[(size_t)g * 4];
             b[0] = (int16_t)x0;
             b[1] = (int16_t)y0;
@@ -690,6 +696,82 @@ bool Fonts::cpu_clock(clockid_t& id) { return th_.joinable() && pthread_getcpucl
 
 Fonts::Face& Fonts::face(int i) { return i < kPrimFaces ? prim_[i] : fall_[(size_t)(i - kPrimFaces)]; }
 
+bool Fonts::bounds(Face& f, int gid, int& x0, int& y0, int& x1, int& y1)
+{
+    if (!stbtt_GetGlyphBox(f.info, gid, &x0, &y0, &x1, &y1))
+        return false;
+    if (glyph_contours(f.info, gid) < 0)
+        composite_box(f, gid, x0, y0, x1, y1);
+    return true;
+}
+
+void Fonts::composite_box(Face& f, int gid, int& x0, int& y0, int& x1, int& y1)
+{
+    if (gid < 0 || gid >= f.info->numGlyphs)
+        return;
+    int p[4] = {x0, y0, x1, y1};
+    if (glyph_parts_box(f.info, gid, p[0], p[1], p[2], p[3]) && p[0] == x0 && p[1] == y0 && p[2] == x1 && p[3] == y1)
+        return;
+    Face& o = f.limited ? fall_[(size_t)f.owner] : f;
+    CBox* t = o.cbox.load(std::memory_order_acquire);
+    if (!t) {
+        CBox* made = new CBox[(size_t)f.info->numGlyphs]();
+        if (o.cbox.compare_exchange_strong(t, made, std::memory_order_acq_rel, std::memory_order_acquire))
+            t = made;
+        else
+            delete[] made;
+    }
+    CBox& e = t[gid];
+    if (!e.ready.load(std::memory_order_acquire)) {
+        if (glyph_outline_box(f.info, gid, x0, y0, x1, y1) <= 0)
+            return;
+        e.lo.store((uint32_t)(uint16_t)x0 | (uint32_t)(uint16_t)y0 << 16, std::memory_order_relaxed);
+        e.hi.store((uint32_t)(uint16_t)x1 | (uint32_t)(uint16_t)y1 << 16, std::memory_order_relaxed);
+        e.ready.store(1, std::memory_order_release);
+        return;
+    }
+    uint32_t lo = e.lo.load(std::memory_order_relaxed), hi = e.hi.load(std::memory_order_relaxed);
+    x0 = (int16_t)(lo & 0xFFFF);
+    y0 = (int16_t)(lo >> 16);
+    x1 = (int16_t)(hi & 0xFFFF);
+    y1 = (int16_t)(hi >> 16);
+}
+
+bool Fonts::bitmap_box(Face& f, int gid, float sx, float sy, float dx, float dy, int& ix0, int& iy0, int& ix1,
+                       int& iy1)
+{
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0, h[4] = {0, 0, 0, 0};
+    bool composite = stbtt_GetGlyphBox(f.info, gid, &h[0], &h[1], &h[2], &h[3]) && glyph_contours(f.info, gid) < 0;
+    if (composite) {
+        x0 = h[0];
+        y0 = h[1];
+        x1 = h[2];
+        y1 = h[3];
+        composite_box(f, gid, x0, y0, x1, y1);
+    }
+    if (!composite || (x0 == h[0] && y0 == h[1] && x1 == h[2] && y1 == h[3])) {
+        stbtt_GetGlyphBitmapBoxSubpixel(f.info, gid, sx, sy, dx, dy, &ix0, &iy0, &ix1, &iy1);
+        return false;
+    }
+    ix0 = (int)std::floor(x0 * sx + dx);
+    iy0 = (int)std::floor(-y1 * sy + dy);
+    ix1 = (int)std::ceil(x1 * sx + dx);
+    iy1 = (int)std::ceil(-y0 * sy + dy);
+    return true;
+}
+
+bool Fonts::table_box(Face& f, int gid, int* b)
+{
+    if ((size_t)gid * 4 + 3 >= f.box.size())
+        return false;
+    const int16_t* s = &f.box[(size_t)gid * 4];
+    for (int k = 0; k < 4; k++)
+        b[k] = s[k];
+    if ((size_t)gid < f.comp.size() && f.comp[(size_t)gid])
+        composite_box(f, gid, b[0], b[1], b[2], b[3]);
+    return true;
+}
+
 bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged, bool saver, bool serif)
 {
     if (band_)
@@ -830,7 +912,7 @@ Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor, float sx, float 
     float sc = em_scale(f, px) * factor, ry = sy - (float)rise_at(f, px) * factor / 64, wy = std::floor(ry);
     ry -= wy;
     int x0, y0, x1, y1;
-    stbtt_GetGlyphBitmapBoxSubpixel(f.info, gid, sc, sc, sx, ry, &x0, &y0, &x1, &y1);
+    bool own = bitmap_box(f, gid, sc, sc, sx, ry, x0, y0, x1, y1);
     Glyph g;
     g.w = x1 - x0;
     g.h = y1 - y0;
@@ -838,7 +920,10 @@ Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor, float sx, float 
     g.yoff = y0 + (int)wy;
     if (g.w > 0 && g.h > 0) {
         std::vector<uint8_t> tmp((size_t)g.w * g.h);
-        stbtt_MakeGlyphBitmapSubpixel(f.info, tmp.data(), g.w, g.h, g.w, sc, sc, sx, ry, gid);
+        if (own)
+            glyph_bitmap(f.info, tmp.data(), g.w, g.h, g.w, sc, sc, sx, ry, x0, y0, gid);
+        else
+            stbtt_MakeGlyphBitmapSubpixel(f.info, tmp.data(), g.w, g.h, g.w, sc, sc, sx, ry, gid);
         g.rot.resize(tmp.size());
         const uint8_t* cv = cover_curve();
         for (int y = 0; y < g.h; y++)
@@ -935,7 +1020,7 @@ bool Fonts::glyph_box(int fi, int px, int gid, Rect& box)
     if (f.state.load(std::memory_order_acquire) != 1)
         return false;
     float sc = em_scale(f, px), ry = -(float)rise_at(f, px) / 64, wy = std::floor(ry);
-    stbtt_GetGlyphBitmapBoxSubpixel(f.info, gid, sc, sc, 0, ry - wy, &box.x0, &box.y0, &box.x1, &box.y1);
+    bitmap_box(f, gid, sc, sc, 0, ry - wy, box.x0, box.y0, box.x1, box.y1);
     if (box.x1 <= box.x0 || box.y1 <= box.y0) {
         box = {};
     } else {
@@ -950,7 +1035,7 @@ bool Fonts::glyph_vbox(int fi, int px, int gid, int& y0, int& y1)
     Face& f = face(fi);
     int a = 0, b = 0, c = 0, d = 0;
     if (f.state.load(std::memory_order_acquire) != 1 || f.upem_raw <= 0 ||
-        !stbtt_GetGlyphBox(f.info, gid, &a, &b, &c, &d) || d <= b)
+        !bounds(f, gid, a, b, c, d) || d <= b)
         return false;
     int u = upem_at(f, px), r = rise_at(f, px);
     y0 = -scale64(d, px, u) - r - 1;
@@ -963,7 +1048,7 @@ bool Fonts::glyph_hbox(int fi, int px, int gid, int& x0, int& x1)
     Face& f = face(fi);
     int a = 0, b = 0, c = 0, d = 0;
     if (f.state.load(std::memory_order_acquire) != 1 || f.upem_raw <= 0 ||
-        !stbtt_GetGlyphBox(f.info, gid, &a, &b, &c, &d) || c <= a)
+        !bounds(f, gid, a, b, c, d) || c <= a)
         return false;
     x0 = scale64(a, px, upem_at(f, px));
     x1 = scale64(c, px, upem_at(f, px));
@@ -1400,7 +1485,7 @@ void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
         if (u != f.upem_raw)
             pen = round64(pen);
         int x0, y0, x1, y1;
-        if (stbtt_GetGlyphBox(f.info, gid, &x0, &y0, &x1, &y1)) {
+        if (bounds(f, gid, x0, y0, x1, y1)) {
             int l = pen + scale64(x0, st.px, u), r = pen + scale64(x1, st.px, u);
             left64 = any ? std::min(left64, l) : l;
             right64 = any ? std::max(right64, r) : r;

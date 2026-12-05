@@ -307,6 +307,9 @@ private:
     std::vector<DrawRec>* draws_ = nullptr;
     std::vector<PutRec>* puts_ = nullptr;
 #endif
+    struct CBox {
+        std::atomic<uint32_t> lo{0}, hi{0}, ready{0};
+    };
     struct Face {
         std::string path;
         std::vector<uint8_t> data;
@@ -322,6 +325,8 @@ private:
         uint32_t script = 0;
         bool ranged = false, joined = false, limited = false, saver = false, serif = false;
         std::vector<int16_t> box;
+        std::vector<uint8_t> comp;
+        std::atomic<CBox*> cbox{nullptr};
         hb_blob_t* blob = nullptr;
         hb_face_t* hface = nullptr;
         hb_font_t* hfont = nullptr;
@@ -400,6 +405,10 @@ private:
     int place(const TextStyle& st, const TextLayout& l, const std::vector<int>& order,
               std::vector<std::pair<int, int>>& at, std::vector<std::pair<int, int>>* starts = nullptr);
     Face& face(int i);
+    bool bounds(Face& f, int gid, int& x0, int& y0, int& x1, int& y1);
+    void composite_box(Face& f, int gid, int& x0, int& y0, int& x1, int& y1);
+    bool bitmap_box(Face& f, int gid, float sx, float sy, float dx, float dy, int& ix0, int& iy0, int& ix1, int& iy1);
+    bool table_box(Face& f, int gid, int* b);
     Glyph* glyph(int face, int px, int gid, int x, int y, bool& pending, bool& miss);
     Glyph* find(Cache& c, uint64_t key);
     Glyph make(int face, int px, int gid, float factor, float sx = 0, float sy = 0);

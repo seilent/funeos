@@ -116,4 +116,90 @@ bool turn_glyph(const stbtt_fontinfo* info, float scale, int gid, int angle, int
     return ok;
 }
 
+int glyph_contours(const stbtt_fontinfo* info, int gid)
+{
+    int g = info->cff.size ? -1 : stbtt__GetGlyfOffset(info, gid);
+    return g < 0 ? 0 : ttSHORT(info->data + g);
+}
+
+bool glyph_parts_box(const stbtt_fontinfo* info, int gid, int& x0, int& y0, int& x1, int& y1)
+{
+    int g = info->cff.size ? -1 : stbtt__GetGlyfOffset(info, gid);
+    if (g < 0 || ttSHORT(info->data + g) >= 0)
+        return false;
+    stbtt_uint8* p = info->data + g + 10;
+    for (int more = 1; more;) {
+        int flags = ttUSHORT(p), part = ttUSHORT(p + 2), dx = 0, dy = 0, sx = 16384, sy = 16384;
+        p += 4;
+        if (!(flags & 2))
+            return false;
+        if (flags & 1) {
+            dx = ttSHORT(p);
+            dy = ttSHORT(p + 2);
+            p += 4;
+        } else {
+            dx = ttCHAR(p);
+            dy = ttCHAR(p + 1);
+            p += 2;
+        }
+        if (flags & (1 << 3)) {
+            sx = sy = ttSHORT(p);
+            p += 2;
+        } else if (flags & (1 << 6)) {
+            sx = ttSHORT(p);
+            sy = ttSHORT(p + 2);
+            p += 4;
+        } else if (flags & (1 << 7)) {
+            if (ttSHORT(p + 2) || ttSHORT(p + 4))
+                return false;
+            sx = ttSHORT(p);
+            sy = ttSHORT(p + 6);
+            p += 8;
+        }
+        if (std::abs(sx) != 16384 || std::abs(sy) != 16384 || glyph_contours(info, part) < 0)
+            return false;
+        int a = 0, b = 0, c = 0, d = 0;
+        if (stbtt_GetGlyphBox(info, part, &a, &b, &c, &d)) {
+            x0 = std::min(x0, (sx > 0 ? a : -c) + dx);
+            y0 = std::min(y0, (sy > 0 ? b : -d) + dy);
+            x1 = std::max(x1, (sx > 0 ? c : -a) + dx);
+            y1 = std::max(y1, (sy > 0 ? d : -b) + dy);
+        }
+        more = flags & (1 << 5);
+    }
+    return true;
+}
+
+int glyph_outline_box(const stbtt_fontinfo* info, int gid, int& x0, int& y0, int& x1, int& y1)
+{
+    stbtt_vertex* v = nullptr;
+    int n = stbtt_GetGlyphShape(info, gid, &v);
+    auto take = [&](int x, int y) {
+        x0 = std::min(x0, x);
+        y0 = std::min(y0, y);
+        x1 = std::max(x1, x);
+        y1 = std::max(y1, y);
+    };
+    for (int i = 0; i < n; i++) {
+        take(v[i].x, v[i].y);
+        if (v[i].type == STBTT_vcurve || v[i].type == STBTT_vcubic)
+            take(v[i].cx, v[i].cy);
+        if (v[i].type == STBTT_vcubic)
+            take(v[i].cx1, v[i].cy1);
+    }
+    stbtt_FreeShape(info, v);
+    return n;
+}
+
+void glyph_bitmap(const stbtt_fontinfo* info, uint8_t* out, int w, int h, int stride, float sx, float sy, float dx,
+                  float dy, int ix0, int iy0, int gid)
+{
+    stbtt_vertex* v = nullptr;
+    int n = stbtt_GetGlyphShape(info, gid, &v);
+    stbtt__bitmap bm{w, h, stride, out};
+    if (w && h)
+        stbtt_Rasterize(&bm, 0.35f, v, n, sx, sy, dx, dy, ix0, iy0, 1, info->userdata);
+    stbtt_FreeShape(info, v);
+}
+
 }

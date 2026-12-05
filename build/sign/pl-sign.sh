@@ -241,9 +241,8 @@ if [[ -f $ledger ]]; then
     [[ -z $resign || -z $lt || ! -f $held/$pname.sig || $(sha "$held/$pname.sig") != "$(awk '{print $5}' <<< "$lt")" ]] ||
         die "$held holds the $tag $board signing $ledger ends with: run again without FUNEOS_SIGN_RESIGN to finish it"
     last=$(awk -v b="$board" '$2 == b' "$ledger" | tail -n 1)
-    [[ -z $resign || (-n $lt && $lt == "$last" && $(awk '{print $5}' <<< "$lt") == "$resign" &&
-        $(awk '{print $8, $9}' <<< "$lt") == "$es -") ]] ||
-        die "FUNEOS_SIGN_RESIGN $resign is not the .sig sha256 of the last $board signing in $ledger, a $tag one of this ELF"
+    [[ -z $resign || (-n $lt && $lt == "$last" && $(awk '{print $5}' <<< "$lt") == "$resign") ]] ||
+        die "FUNEOS_SIGN_RESIGN $resign is not the .sig sha256 of the last $board signing in $ledger, a $tag one"
     if [[ -n $last ]]; then
         ltag=$(awk '{print $1}' <<< "$last")
         lseq=$(awk '{print $3}' <<< "$last")

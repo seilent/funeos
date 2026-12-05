@@ -24,7 +24,7 @@ else
 fi
 case $board in
     v1 | r1) excl=(usr/bin/funeos) ;;
-    a105) die "a105 packages wait for step 6g b: its row usr/bin/funeos usr/bin/funeos-gl and the GL helper rules" ;;
+    a105) die "board a105 needs its exclusion row (usr/bin/funeos usr/bin/funeos-gl) and the GL helper rules in pl-sign.sh" ;;
     *) die "board $board has no exclusion row in pl-sign.sh" ;;
 esac
 traits() {

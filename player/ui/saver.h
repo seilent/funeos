@@ -139,17 +139,29 @@ public:
     const std::string& album() const { return album_; }
     void set_position(std::function<int64_t()> f) { pos_ = std::move(f); }
     struct Words {
+        struct Role {
+            LrcRoleKind kind = LrcRoleKind::Translit;
+            uint32_t at = 0, len = 0, w0 = 0, w1 = 0;
+        };
         std::string text;
         std::vector<uint32_t> at;
         std::vector<int64_t> ms;
         std::vector<int32_t> end;
         std::vector<uint32_t> wat;
         std::vector<LrcWord> words;
+        std::vector<uint32_t> rat;
+        std::vector<Role> roles;
+        std::string rtext;
+        std::vector<LrcWord> rwords;
         int64_t dur = 0;
         int lines() const { return at.empty() ? 0 : (int)at.size() - 1; }
         std::string_view line(int i) const
         {
             return std::string_view(text).substr(at[(size_t)i], at[(size_t)i + 1] - at[(size_t)i]);
+        }
+        std::string_view role(int r) const
+        {
+            return std::string_view(rtext).substr(roles[(size_t)r].at, roles[(size_t)r].len);
         }
     };
     void set_words(std::shared_ptr<const Words> w) { want_words_ = std::move(w); }

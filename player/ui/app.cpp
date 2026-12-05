@@ -11271,10 +11271,18 @@ void App::saver_text()
     if (!(key == saver_lyr_key_)) {
         std::shared_ptr<const Saver::Words> w = on ? saver_words(dur) : nullptr;
         const Saver::Words* had = saver_.wanted_words();
+        auto word = [](const LrcWord& a, const LrcWord& b) {
+            return a.byte == b.byte && a.joins == b.joins && a.ms == b.ms && a.end == b.end;
+        };
+        auto role = [](const Saver::Words::Role& a, const Saver::Words::Role& b) {
+            return a.kind == b.kind && a.at == b.at && a.len == b.len && a.w0 == b.w0 && a.w1 == b.w1;
+        };
         bool same = key.track == saver_lyr_key_.track && w && had && w->text == had->text && w->at == had->at &&
                     w->ms == had->ms && w->end == had->end && w->wat == had->wat && w->dur == had->dur &&
-                    std::equal(w->words.begin(), w->words.end(), had->words.begin(), had->words.end(),
-                               [](const LrcWord& a, const LrcWord& b) { return a.byte == b.byte && a.ms == b.ms; });
+                    std::equal(w->words.begin(), w->words.end(), had->words.begin(), had->words.end(), word) &&
+                    w->rat == had->rat && w->rtext == had->rtext &&
+                    std::equal(w->roles.begin(), w->roles.end(), had->roles.begin(), had->roles.end(), role) &&
+                    std::equal(w->rwords.begin(), w->rwords.end(), had->rwords.begin(), had->rwords.end(), word);
         saver_lyr_key_ = key;
         if (!same)
             saver_.set_words(std::move(w));
@@ -11330,9 +11338,22 @@ std::shared_ptr<const Saver::Words> App::saver_words(int64_t dur) const
         w->end.push_back(l.end_ms);
         w->wat.push_back((uint32_t)w->words.size());
         w->words.insert(w->words.end(), l.words.begin(), l.words.end());
+        w->rat.push_back((uint32_t)w->roles.size());
+        for (const LrcRole& r : l.roles)
+            if (r.kind != LrcRoleKind::Background) {
+                uint32_t w0 = (uint32_t)w->rwords.size();
+                w->roles.push_back({r.kind, (uint32_t)w->rtext.size(), (uint32_t)r.text.size(), w0,
+                                    w0 + (uint32_t)r.words.size()});
+                w->rtext += r.text;
+                w->rwords.insert(w->rwords.end(), r.words.begin(), r.words.end());
+            }
     }
     if (!lyrics_.lines.empty())
         w->wat.push_back((uint32_t)w->words.size());
+    if (w->roles.empty())
+        w->rat.clear();
+    else
+        w->rat.push_back((uint32_t)w->roles.size());
     if (lyrics_.lines.empty())
         for (const std::string& s : lyrics_.plain)
             add(s);
@@ -11343,6 +11364,10 @@ std::shared_ptr<const Saver::Words> App::saver_words(int64_t dur) const
     w->at.shrink_to_fit();
     w->ms.shrink_to_fit();
     w->words.shrink_to_fit();
+    w->rat.shrink_to_fit();
+    w->roles.shrink_to_fit();
+    w->rtext.shrink_to_fit();
+    w->rwords.shrink_to_fit();
     w->dur = dur;
     return w;
 }

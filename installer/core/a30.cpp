@@ -48,6 +48,7 @@ using Window = A30Source::Window;
 constexpr uint64_t kChainBytes = 0x500000, kNvpTable = 0x2000, kNvpCluster = 0x2000, kListLine = 256, kWindowLine = 128;
 constexpr uint64_t kProgressMs = 2000, kMb = 1000000, kBlank = 4ull << 20, kEntryMs = 20, kAccessMs = 2000;
 constexpr uint64_t kFormatS2Ms = 600000, kBootS2Ms = 180000, kDriverW1Ms = 5000, kStoreMs = 2000;
+constexpr uint64_t kIdleD0Ms = 300000;
 constexpr size_t kEbrMax = 64;
 constexpr int kTries = 2;
 const char* const kHeadParts[] = {"bootimg", "tee1", "tee2", "android"};
@@ -1068,6 +1069,153 @@ A30Source fat_source(const std::vector<uint8_t>& img)
     return src;
 }
 
+struct Ext4 {
+    Mtk& m;
+    uint64_t base, span, blocks = 0, nodes = 0;
+    uint32_t bs = 0, ipg = 0, inodes = 0, isz = 0, dsz = 32, first = 0, incompat = 0;
+    MtkError err;
+    const char* why = nullptr;
+};
+
+constexpr uint32_t kExtKnown = 0x2 | 0x4 | 0x40 | 0x80 | 0x100 | 0x200 | 0x2000 | 0x4000;
+constexpr uint32_t kExtExtents = 0x80000, kExtInline = 0x10000000, kExtCrypt = 0x800;
+constexpr uint64_t kLogMax = 1 << 20, kDirMax = 4 << 20;
+
+bool ext_fail(Ext4& x, const char* why)
+{
+    if (!x.why)
+        x.why = why;
+    return false;
+}
+
+bool ext_read(Ext4& x, uint64_t off, uint64_t n, std::vector<uint8_t>& out)
+{
+    if (off + n > x.span)
+        return ext_fail(x, "a read past the partition");
+    out.clear();
+    x.err = x.m.read(x.base + off, n, [&](const uint8_t* p, size_t k) {
+        out.insert(out.end(), p, p + k);
+        return true;
+    });
+    return x.err.ok();
+}
+
+bool ext_block(Ext4& x, uint64_t b, std::vector<uint8_t>& out)
+{
+    return b < x.blocks ? ext_read(x, b * x.bs, x.bs, out) : ext_fail(x, "a block past the filesystem");
+}
+
+bool ext_open(Ext4& x)
+{
+    std::vector<uint8_t> s;
+    if (!ext_read(x, 1024, 1024, s))
+        return false;
+    auto u16 = [&](size_t at) { return (uint32_t)s[at] | (uint32_t)s[at + 1] << 8; };
+    if (u16(0x38) != 0xef53)
+        return ext_fail(x, "no ext4 superblock");
+    uint32_t log = le32(&s[0x18]);
+    x.incompat = le32(&s[0x60]);
+    bool wide = x.incompat & 0x80;
+    x.bs = 1024u << (log & 7);
+    x.inodes = le32(&s[0]);
+    x.ipg = le32(&s[0x28]);
+    x.first = le32(&s[0x14]);
+    x.isz = le32(&s[0x4c]) ? u16(0x58) : 128;
+    x.dsz = wide ? u16(0xfe) : 32;
+    x.blocks = le32(&s[4]) | (wide ? (uint64_t)le32(&s[0x150]) << 32 : 0);
+    if (log > 6 || (x.incompat & ~kExtKnown) || !x.ipg || x.isz < 128 || x.isz > x.bs || x.dsz < 32 ||
+        x.dsz > x.bs || x.blocks > x.span / x.bs)
+        return ext_fail(x, "a superblock it does not read");
+    return true;
+}
+
+bool ext_inode(Ext4& x, uint32_t ino, std::vector<uint8_t>& out)
+{
+    uint64_t g = (ino - 1ull) / x.ipg, at = g * x.dsz, off = (uint64_t)((ino - 1ull) % x.ipg) * x.isz;
+    std::vector<uint8_t> b;
+    if (!ino || ino > x.inodes || at % x.bs + x.dsz > x.bs || off % x.bs + x.isz > x.bs)
+        return ext_fail(x, "an inode it does not read");
+    if (!ext_block(x, (uint64_t)x.first + 1 + at / x.bs, b))
+        return false;
+    const uint8_t* d = &b[at % x.bs];
+    uint64_t table = le32(d + 8) | (x.dsz >= 64 ? (uint64_t)le32(d + 0x28) << 32 : 0);
+    if (!ext_block(x, table + off / x.bs, b))
+        return false;
+    out.assign(b.begin() + (off % x.bs), b.begin() + (off % x.bs) + x.isz);
+    return true;
+}
+
+bool ext_map(Ext4& x, const uint8_t* node, size_t room, int depth, std::string& out)
+{
+    auto u16 = [&](size_t at) { return (uint32_t)node[at] | (uint32_t)node[at + 1] << 8; };
+    uint32_t n = u16(2);
+    if (u16(0) != 0xf30a || (int)u16(6) != depth || depth > 5 || 12 + (uint64_t)n * 12 > room)
+        return ext_fail(x, "an extent node it does not read");
+    std::vector<uint8_t> b;
+    for (uint32_t i = 0; i < n; i++) {
+        size_t e = 12 + i * 12;
+        uint64_t lb = le32(node + e);
+        uint64_t start = (uint64_t)u16(e + (depth ? 8 : 6)) << 32 | le32(node + e + (depth ? 4 : 8));
+        if (depth) {
+            if (lb * x.bs >= out.size())
+                continue;
+            if (!x.nodes)
+                return ext_fail(x, "an extent tree it does not read");
+            x.nodes--;
+            if (!ext_block(x, start, b) || !ext_map(x, b.data(), b.size(), depth - 1, out))
+                return false;
+            continue;
+        }
+        uint32_t len = u16(e + 4), blank = len > 32768;
+        for (uint32_t k = 0; k < len - blank * 32768 && (lb + k) * x.bs < out.size(); k++) {
+            if (!blank && !ext_block(x, start + k, b))
+                return false;
+            if (!blank)
+                memcpy(&out[(lb + k) * x.bs], b.data(), std::min<uint64_t>(x.bs, out.size() - (lb + k) * x.bs));
+        }
+    }
+    return true;
+}
+
+bool ext_file(Ext4& x, const std::vector<uint8_t>& ino, uint64_t max, std::string& out)
+{
+    uint32_t flags = le32(&ino[0x20]);
+    uint64_t size = le32(&ino[4]) | (uint64_t)le32(&ino[0x6c]) << 32;
+    if (!(flags & kExtExtents) || (flags & (kExtInline | kExtCrypt)) || size > max)
+        return ext_fail(x, "a file stored in a form or at a size it does not read");
+    int depth = (int)((uint32_t)ino[0x28 + 6] | (uint32_t)ino[0x28 + 7] << 8);
+    out.assign((size_t)size, '\0');
+    x.nodes = (size + x.bs - 1) / x.bs + depth;
+    return ext_map(x, &ino[0x28], 60, depth, out);
+}
+
+bool ext_kind(Ext4& x, const std::vector<uint8_t>& ino, uint32_t kind, const char* why)
+{
+    return (((uint32_t)ino[0] | (uint32_t)ino[1] << 8) & 0xf000) == kind || ext_fail(x, why);
+}
+
+bool ext_find(Ext4& x, uint32_t dir, const std::string& name, uint32_t& found)
+{
+    std::vector<uint8_t> ino;
+    std::string d;
+    found = 0;
+    if (!ext_inode(x, dir, ino) || !ext_kind(x, ino, 0x4000, "a path part that is no directory"))
+        return false;
+    if (!ext_file(x, ino, kDirMax, d))
+        return false;
+    bool typed = x.incompat & 0x2;
+    for (size_t at = 0; at + 8 <= d.size();) {
+        const uint8_t* e = (const uint8_t*)d.data() + at;
+        uint32_t rec = (uint32_t)e[4] | (uint32_t)e[5] << 8, len = typed ? e[6] : (uint32_t)e[6] | (uint32_t)e[7] << 8;
+        if (rec < 8 || rec % 4 || at + rec > d.size() || 8 + len > rec || at / x.bs != (at + rec - 1) / x.bs)
+            return ext_fail(x, "a directory entry it does not read");
+        if (le32(e) && name == std::string((const char*)e + 8, len))
+            found = le32(e);
+        at += rec;
+    }
+    return true;
+}
+
 std::string a30_label(const A30Known& k)
 {
     std::string series = k.series == kA50Board.board   ? "NW-A50 series"
@@ -1436,22 +1584,13 @@ Flow::Step Flow::a30_boot(const Seen& s)
     return again();
 }
 
-Flow::Step Flow::a30_step(const Seen& s)
+bool Flow::a30_enter(const Seen& s, Mtk& m, Step& w)
 {
-    if (a30_boot_at_)
-        return a30_boot(s);
-    bool entry = s.kind == UnitKind::A30Download;
-    Step w;
-    if (kind_.empty() && !a30_open(s, w))
-        return w;
-    if (!a30_ready_ && !a30_pre(w))
-        return w;
-    if (!a30_driver(w))
-        return w;
     std::vector<UsbDevice> bus = io_.usb.list();
     bool listed = std::any_of(bus.begin(), bus.end(),
                               [](const UsbDevice& d) { return unit_kind(d) == UnitKind::A30Download; });
-    if (!entry || !a30_armed_) {
+    w = again(kEntryMs);
+    if (s.kind != UnitKind::A30Download || !a30_armed_) {
         a30_armed_ = !listed;
         a30_mtk_ = a30_mtk_ && listed;
         a30_access_at_ = a30_driver_at_ = 0;
@@ -1459,36 +1598,52 @@ Flow::Step Flow::a30_step(const Seen& s)
             present(Gate::A30Entry, kA30OtherDevice);
         else
             show(Gate::A30Entry);
-        return again(kEntryMs);
+        return false;
     }
-    Mtk m(usb_, io_.clock, io_.log);
     MtkError e = m.open(s.dev);
     if (e.ok())
         e = m.load_da();
-    if (!e.ok()) {
-        bool opened = !m.id().empty();
-        uint64_t t = io_.clock.now_ms() + 1;
-        m.close();
-        if (!opened && e.usb == UsbError::Access && (!a30_access_at_ || t - a30_access_at_ < kAccessMs)) {
-            a30_access_at_ = a30_access_at_ ? a30_access_at_ : t;
-            show(Gate::A30Entry);
-            return again(kEntryMs);
-        }
-        if (!opened && e.usb == UsbError::NoDriver && (!a30_driver_at_ || t - a30_driver_at_ < kDriverW1Ms)) {
-            a30_driver_at_ = a30_driver_at_ ? a30_driver_at_ : t;
-            show(Gate::A30Entry);
-            return again(kEntryMs);
-        }
-        if (!opened)
-            return open_failed(e.usb, s.dev, e.step);
-        a30_armed_ = false;
-        if (e.status == MtkStatus::Chip) {
-            a30_mtk_ = true;
-            present(Gate::A30Entry, kA30OtherDevice);
-            return again(kEntryMs);
-        }
-        return told(Outcome::Stopped, "no_session", fill(kA30NoSession, {mtk_error_text(e)}), state_name());
+    if (e.ok())
+        return true;
+    bool opened = !m.id().empty();
+    uint64_t t = io_.clock.now_ms() + 1;
+    m.close();
+    if (!opened && e.usb == UsbError::Access && (!a30_access_at_ || t - a30_access_at_ < kAccessMs)) {
+        a30_access_at_ = a30_access_at_ ? a30_access_at_ : t;
+        show(Gate::A30Entry);
+        return false;
     }
+    if (!opened && e.usb == UsbError::NoDriver && (!a30_driver_at_ || t - a30_driver_at_ < kDriverW1Ms)) {
+        a30_driver_at_ = a30_driver_at_ ? a30_driver_at_ : t;
+        show(Gate::A30Entry);
+        return false;
+    }
+    if (!opened) {
+        w = open_failed(e.usb, s.dev, e.step);
+        return false;
+    }
+    a30_armed_ = false;
+    if (e.status == MtkStatus::Chip) {
+        a30_mtk_ = true;
+        present(Gate::A30Entry, kA30OtherDevice);
+        return false;
+    }
+    w = told(Outcome::Stopped, "no_session", fill(kA30NoSession, {mtk_error_text(e)}), state_name());
+    return false;
+}
+
+Flow::Step Flow::a30_step(const Seen& s)
+{
+    if (a30_boot_at_)
+        return a30_boot(s);
+    Step w;
+    if (kind_.empty() && !a30_open(s, w))
+        return w;
+    if (!a30_ready_ && !a30_pre(w))
+        return w;
+    Mtk m(usb_, io_.clock, io_.log);
+    if (!a30_driver(w) || !a30_enter(s, m, w))
+        return w;
     std::string why, key = a30_key(m.emmc().cid, why);
     if (key.empty())
         io_.log.line("a30 emmc cid " + hex(m.emmc().cid, kCidLen));
@@ -1670,7 +1825,7 @@ Flow::Step Flow::a30_session(Mtk& m)
     return a30_forward(m, st, std::vector<std::string>(std::begin(kWriteOrder), std::end(kWriteOrder)), true);
 }
 
-bool Flow::a30_guard(Mtk& m, Step& w)
+bool Flow::a30_guard(Mtk& m, Step& w, bool check)
 {
     std::string why;
     const ModelTable& t = model_table(why);
@@ -1687,7 +1842,10 @@ bool Flow::a30_guard(Mtk& m, Step& w)
         for (const auto& n : nodes)
             io_.log.line(std::string("a30 nvp ") + n.first->name + " " + hex(n.second.data(), n.second.size()));
         for (const std::string& v : values)
-            j_.add(key, v);
+            if (check)
+                io_.log.line("a30check " + key + " " + v);
+            else
+                j_.add(key, v);
         w = told(Outcome::Stopped, "model", text, state_name());
         return false;
     };
@@ -1753,6 +1911,13 @@ bool Flow::a30_guard(Mtk& m, Step& w)
         return refuse("model", {"differ nvp"}, kA30NotModel);
     if (std::find(own->classes.begin(), own->classes.end(), band->name) == own->classes.end())
         return refuse("model", {"differ class"}, kA30NotModel);
+    if (check) {
+        a30_set_ = own->name;
+        a30_class_ = band->name;
+        a30_head_ = std::move(head);
+        io_.log.line("a30check layout ok " + a30_set_ + ", model ok " + a30_set_ + " " + a30_class_);
+        return true;
+    }
     std::string want = j_.get("series");
     std::istringstream line(j_.get("release"));
     std::string sha, version;
@@ -2575,6 +2740,153 @@ std::string Flow::a30_state() const
     if (journal_broken(j_) || j_.has("write") || j_.has("rollback"))
         return kA30StateCut;
     return "Nothing on the player was changed.";
+}
+
+FlowResult Flow::a30_check(const std::string& what)
+{
+    want_ = "a30-check";
+    run_id_ = random_hex(8);
+    for (;;) {
+        lost_at_ = usb_.lost;
+        if (io_.ui.cancelled())
+            return a30_end(cancelled().res);
+        Seen s;
+        int listed = 0;
+        for (const UsbDevice& d : io_.usb.list())
+            if (unit_kind(d) == UnitKind::A30Download) {
+                s.kind = UnitKind::A30Download;
+                s.dev = d;
+                listed++;
+            }
+        if (listed > 1) {
+            a30_armed_ = false;
+            show(Gate::One);
+            nap(kEntryMs);
+            continue;
+        }
+        Step w;
+        Mtk m(usb_, io_.clock, io_.log);
+        if (!a30_driver(w) || !a30_enter(s, m, w)) {
+            if (w.kind == 2)
+                return a30_end(w.res);
+            nap(w.ms);
+            continue;
+        }
+        std::string done;
+        bool ok = a30_guard(m, w, true);
+        if (ok && what == "hashes") {
+            std::vector<uint8_t> one;
+            io_.log.line("a30check one 1 MiB read at 0");
+            ok = a30_read(m, 0, kMtkReadPacket, "first 1 MiB", one, w);
+            if (ok)
+                wait_line("Idle in download mode for 5 minutes before the next read.");
+            for (uint64_t t = 0; ok && t < kIdleD0Ms / 1000; t++) {
+                if (io_.ui.cancelled()) {
+                    w = cancelled();
+                    ok = false;
+                    break;
+                }
+                nap(1000);
+            }
+            ok = ok && a30_hashes(m, done, w);
+        } else if (ok) {
+            ok = a30_logs(m, done, w);
+        }
+        bool cut = w.res.code == "lost", ended = !cut && m.finish().ok();
+        m.close();
+        FlowResult r = w.res;
+        if (ok)
+            r = {Outcome::Done, "a30check", done, "Nothing was written to the player."};
+        if (!ended && !cut)
+            r.text += std::string(" ") + kA30NoEnd;
+        return a30_end(r);
+    }
+}
+
+bool Flow::a30_hashes(Mtk& m, std::string& done, Step& w)
+{
+    std::string why;
+    const ModelSet& set = *model_table(why).set(a30_set_);
+    std::vector<std::string> parts = save_parts(set, false);
+    for (const std::string& p : parts) {
+        if (io_.ui.cancelled()) {
+            w = cancelled();
+            return false;
+        }
+        const LayoutRow& row = *set.row(p);
+        sig::Sha256 h;
+        wait_line("Reading " + p + ".");
+        MtkError e = m.read(row.start, row.size, [&](const uint8_t* b, size_t n) {
+            h.add(b, n);
+            return true;
+        });
+        if (!e.ok()) {
+            w = a30_read_failed(e, p);
+            return false;
+        }
+        uint8_t d[32];
+        h.end(d);
+        std::string line = p + " " + std::to_string(row.size) + " " + hex(d, sizeof d);
+        io_.log.line("read " + line);
+        io_.ui.say(line);
+    }
+    done = "Read " + std::to_string(parts.size()) + " partitions; each line above is its name, size and sha256.";
+    return true;
+}
+
+bool Flow::a30_logs(Mtk& m, std::string& done, Step& w)
+{
+    std::string why;
+    const ModelTable& t = model_table(why);
+    const ModelSet& set = *t.set(a30_set_);
+    const LayoutRow& contents =
+        *std::find_if(set.layout.begin(), set.layout.end(), [](const LayoutRow& x) { return !x.sized; });
+    Ext4 x{m, contents.start, t.size_class(a30_class_)->sectors * kSector};
+    wait_line("Reading the player's crash.log and hang.log.");
+    std::vector<std::pair<std::string, std::string>> files;
+    uint32_t dir = 0;
+    bool ok = ext_open(x) && ext_find(x, 2, "funeos", dir);
+    for (const char* name : {"crash.log", "hang.log"}) {
+        uint32_t ino = 0;
+        std::vector<uint8_t> node;
+        std::string text;
+        ok = ok && (!dir || ext_find(x, dir, name, ino)) &&
+             (!ino || (ext_inode(x, ino, node) && ext_kind(x, node, 0x8000, "a log that is no regular file") &&
+                       ext_file(x, node, kLogMax, text)));
+        if (ok && ino)
+            files.push_back({name, text});
+    }
+    if (!ok && !x.err.ok()) {
+        w = a30_read_failed(x.err, "internal storage");
+        return false;
+    }
+    if (!ok) {
+        w = told(Outcome::Stopped, "walk",
+                 std::string("The player's internal storage did not read as its funeOS filesystem (") + x.why +
+                     "). Nothing was saved.",
+                 state_name());
+        return false;
+    }
+    std::string out = path_join(!io_.folder.empty() ? io_.folder : current_dir(),
+                                "a30check-" + utc_stamp(io_.clock.unix_s()));
+    if (!files.empty() && !make_dirs(out, true)) {
+        w = told(Outcome::Failed, "folder", out + " could not be made.", state_name());
+        return false;
+    }
+    for (const auto& f : files)
+        if (!write_file(path_join(out, f.first), f.second, true)) {
+            w = told(Outcome::Failed, "folder", path_join(out, f.first) + " did not write.", state_name());
+            return false;
+        }
+    folder_ = files.empty() ? "" : out;
+    done = files.empty() ? std::string("No log file is on the player.")
+                         : "Saved " + (files.size() == 2 ? "crash.log and hang.log" : files[0].first) + " in " + out +
+                               ".";
+    if (x.incompat & 0x4) {
+        io_.log.line("a30check the ext4 journal needs recovery");
+        done += " The internal storage's journal was not replayed; what was read can be older than the last write.";
+    }
+    return true;
 }
 
 }

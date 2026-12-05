@@ -188,6 +188,7 @@ MtkError Mtk::recv(void* data, size_t n, unsigned timeout_ms, const char* step)
         size_t got = 0, whole = (n - have) / sizeof buf_ * sizeof buf_;
         unsigned left = (unsigned)std::min<uint64_t>(end - now, 0x7fffffff);
         UsbError e = t_.bulk_in(in_, whole ? p + have : buf_, whole ? whole : sizeof buf_, got, left);
+        ins_++;
         if (e == UsbError::Timeout)
             return fail(MtkStatus::Timeout, step);
         if (e != UsbError::Ok)
@@ -836,7 +837,9 @@ MtkError Mtk::read(uint64_t addr, uint64_t length, const MtkSink& sink)
     uint64_t left = length;
     while (left > 0) {
         size_t take = (size_t)std::min<uint64_t>(left, kMtkReadPacket);
+        uint32_t ins = ins_;
         e = recv(buf.data(), take, kMtkReadMs, step);
+        ins = ins_ - ins;
         if (!e.ok())
             return keep(e, length - left, length);
         uint16_t checksum = 0;
@@ -844,8 +847,8 @@ MtkError Mtk::read(uint64_t addr, uint64_t length, const MtkSink& sink)
         if (!e.ok())
             return keep(e, length - left, length);
         if (left == length)
-            log_.say("mtk %s: first packet checksum %04x, byte sum %04x, xor16 %04x", step, checksum,
-                     byte_sum(buf.data(), take), da_xor16(buf.data(), take));
+            log_.say("mtk %s: first packet checksum %04x, byte sum %04x, xor16 %04x, %u bulk ins", step, checksum,
+                     byte_sum(buf.data(), take), da_xor16(buf.data(), take), ins);
         if (!sink(buf.data(), take))
             return keep(fail(MtkStatus::Transfer, step), length - left, length);
         uint8_t ack = kRspAck;

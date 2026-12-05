@@ -150,6 +150,7 @@ public:
     FlowResult install();
     FlowResult restore(const std::string& how);
     FlowResult backup();
+    FlowResult a30_check(const std::string& what);
     const std::string& key() const { return key_; }
     const Journal& journal() const { return j_; }
     const std::vector<std::string>& reads() const { return reads_; }
@@ -307,6 +308,7 @@ private:
     Readback readback(Adb& a, const Orientation& o);
 
     Step a30_step(const Seen& s);
+    bool a30_enter(const Seen& s, Mtk& m, Step& w);
     void a30_scan();
     A30Known a30_pick(const std::string& serial, const std::string& mode, std::vector<A30Known>& several) const;
     bool a30_offer();
@@ -320,7 +322,9 @@ private:
     bool a30_labels(Step& w);
     bool a30_folder(Step& w);
     Step a30_session(Mtk& m);
-    bool a30_guard(Mtk& m, Step& w);
+    bool a30_guard(Mtk& m, Step& w, bool check = false);
+    bool a30_hashes(Mtk& m, std::string& done, Step& w);
+    bool a30_logs(Mtk& m, std::string& done, Step& w);
     bool a30_read(Mtk& m, uint64_t at, uint64_t n, const std::string& what, std::vector<uint8_t>& out, Step& w);
     Step a30_read_failed(const MtkError& e, const std::string& what, const std::string& dir = "");
     bool a30_save(Mtk& m, const std::string& dir, const std::vector<std::string>& parts, const std::string& list,

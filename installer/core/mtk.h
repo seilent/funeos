@@ -114,6 +114,7 @@ private:
     uint8_t in_ = 0, out_ = 0;
     uint8_t buf_[kMtkInPacket] = {};
     size_t buf_at_ = 0, buf_len_ = 0;
+    uint32_t ins_ = 0;
     std::string id_;
     MtkChip chip_;
     MtkEmmc emmc_;

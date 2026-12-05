@@ -282,6 +282,8 @@ bool known(const std::vector<std::string>& w)
         return false;
     if (w[0] == "restore")
         return w.size() == 2 && (w[1] == "android" || w[1] == "fastboot" || w[1] == "locked" || w[1] == "sony");
+    if (w[0] == "a30check")
+        return w.size() == 2 && (w[1] == "hashes" || w[1] == "logs");
     return w.size() == 1 && (w[0] == "install" || w[0] == "backup" || w[0] == "status" || w[0] == "report" ||
                              w[0] == "fbcheck");
 }
@@ -441,11 +443,16 @@ int flow(const std::string& data, const Args& args)
     io.mtk_inf = [] { return driver_store_inf(kMtkInf); };
 #endif
     Flow f(io);
-    FlowResult r = install ? f.install() : args.words[0] == "backup" ? f.backup() : f.restore(args.words[1]);
+    const std::string& word = args.words[0];
+    FlowResult r = install              ? f.install()
+                   : word == "backup"   ? f.backup()
+                   : word == "a30check" ? f.a30_check(args.words[1])
+                                        : f.restore(args.words[1]);
     env.awake.stop();
     printf("\n%s%s%s\n%s\n", outcome_name(r.outcome), r.text.empty() ? "" : ": ", r.text.c_str(), r.state.c_str());
     if (r.outcome == Outcome::Done) {
-        printf("Backup folder: %s\n", f.folder().c_str());
+        if (word != "a30check")
+            printf("Backup folder: %s\n", f.folder().c_str());
         return 0;
     }
     return r.outcome == Outcome::Cancelled ? 3 : 1;
@@ -483,6 +490,8 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return fail("--dev-boot-stock is for developer builds only");
     if (!args.words.empty() && args.words[0] == "fbcheck" && release_build())
         return fail("fbcheck is for developer builds only");
+    if (!args.words.empty() && args.words[0] == "a30check" && release_build())
+        return fail("a30check is for developer builds only");
     if (running_as_root())
         return fail("Do not run this as root. To let it open the player as your own user, run once: " + udev_command());
     if (running_elevated()) {

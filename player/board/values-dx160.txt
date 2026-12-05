@@ -119,7 +119,7 @@ trait kWifi24Only 0
 trait kWifiHelperMs 20000
 trait kAicWifiHelperMs 20000
 trait kWebPeers 0
-trait kSleep 0
+trait kSleep 1
 trait kLateStage 0
 trait kLdacSink 0
 trait kNumidMute 0
@@ -146,7 +146,7 @@ trait kJackDetectMs 0
 trait kLpaSleep 0
 trait kBtRidesSleep 0
 trait kBtUart ""
-trait kWakeIrqRtc {}
+trait kWakeIrqRtc {"RTC alarm"}
 trait kWakeIrqBt {}
 trait kSleepWithRoute 0
 trait kLpaBufferMs 20000

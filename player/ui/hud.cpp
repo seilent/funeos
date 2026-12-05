@@ -136,16 +136,21 @@ void exit_place(Fonts& f, const TextStyle& es, int& x64, int& base)
     base = px(tok::vol_exitY) + cap_mid(es.px);
 }
 
-bool line_ink(Fonts& f, const TextStyle& st, const std::string& s, int w, std::vector<uint8_t>& m, int& up, int& h)
+bool line_ink(Fonts& f, const TextStyle& st, const std::string& s, Buffer& buf, std::vector<uint8_t>& m, int& up,
+              int& h)
 {
-    up = f.ascent(st.px) + f.descent(st.px);
+    up = std::max(f.ascent(st.px) + f.descent(st.px), (kHudInkTopMille * st.px + 999) / 1000);
     h = up + 3 * f.descent(st.px) + 3;
-    m.assign((size_t)w * h, 0);
+    m.assign((size_t)buf.w * h, 0);
     if (s.empty())
         return true;
-    Buffer buf(w, h);
-    Canvas c(buf.surface(), m.data());
-    return f.draw(c, st, s.c_str(), to64(tok::vol_textX), up, kWhite, 256);
+    if (buf.h < h)
+        buf = Buffer(buf.w, h);
+    Surface v = buf.surface();
+    v.h = h;
+    Canvas c(v, m.data());
+    uint32_t asked = f.owed_epoch();
+    return f.draw(c, st, s.c_str(), to64(tok::vol_textX), up, kWhite, 256) && f.owed_epoch() == asked;
 }
 
 void ink_rows_in(const std::vector<uint8_t>& m, const Surface& v, int x0, int x1, int& top, int& bottom)
@@ -1052,8 +1057,9 @@ void VolumeHud::build_text(int i, Fonts& f, const TextStyle& st, const std::stri
 {
     Rect r = s.empty() ? Rect{} : ink_box(f, st, s, x64, base).intersect(keep);
     bool owed = false;
+    uint32_t asked = f.owed_epoch();
     build_part(i, r, [&](Canvas& c) { owed = !f.draw(c, st, s.c_str(), x64 - r.x0 * 64, base - r.y0, kWhite, 256); });
-    part_[i].owed = owed;
+    part_[i].owed = owed || f.owed_epoch() != asked;
 }
 
 void VolumeHud::build_exit_glow(Fonts& f)
@@ -1078,64 +1084,155 @@ void VolumeHud::line_bases(Fonts& f, int& artist, int& title)
     title = artist + px(tok::vol_textPitch);
 }
 
-void VolumeHud::place_lines(Fonts& f, int& artist, int& title, bool& owed) const
+void VolumeHud::place_lines(Fonts& f, int& artist, int& title, int& tpx, Shrink& s, bool& owed) const
 {
-    line_bases(f, artist, title);
     TextStyle as = hud_artist().style(), ts = hud_title().style();
     int w = px(tok::canvasW - tok::edge + tok::motion_volumeTextOutShift), x0 = px(tok::vol_textX), x1 = text_right();
+    Buffer buf(w, 0);
     std::vector<uint8_t> am, tm;
-    int au, ah, tu, th;
-    owed = !line_ink(f, as, artist_, w, am, au, ah);
-    owed = !line_ink(f, ts, title_, w, tm, tu, th) || owed;
-    Surface av = cov_view(w, ah), tv = cov_view(w, th);
-    int a0, a1, t0, t1, low = -1;
+    std::vector<int> abot(w), ttop(w);
+    int au, ah, a0, a1, it, ib, g = px(tok::vol_textClear) - s.down;
+    bool late = false;
+    owed = !line_ink(f, as, artist_, buf, am, au, ah);
+    Surface av = cov_view(w, ah);
     ink_rows_in(am, av, x0, x1, a0, a1);
-    ink_rows_in(tm, tv, x0, x1, t0, t1);
-    for (int y = th - 1; low < 0 && y >= 0; y--)
-        for (int x = 0; x < w; x++)
-            if (tm[tv.index(x, y)]) {
-                low = y;
-                break;
-            }
-    auto shared = [&](int d) {
-        if (a0 < 0 || t0 < 0)
-            return false;
-        for (int y = a0; y <= a1; y++) {
-            int ty = y - au + tu - d;
-            if (ty >= t0 && ty <= t1)
-                for (int x = x0; x < x1; x++)
-                    if (am[av.index(x, y)] && tm[tv.index(x, ty)])
-                        return true;
+    f.ink_rows(as, artist_.c_str(), it, ib);
+    auto place = [&](const TextStyle& st) {
+        int tu, th;
+        late = !line_ink(f, st, title_, buf, tm, tu, th);
+        Surface tv = cov_view(w, th);
+        int t0, t1, low = -1;
+        ink_rows_in(tm, tv, x0, x1, t0, t1);
+        for (int y = th - 1; low < 0 && y >= 0; y--)
+            for (int x = 0; x < w; x++)
+                if (tm[tv.index(x, y)]) {
+                    low = y;
+                    break;
+                }
+        std::fill(abot.begin(), abot.end(), -1);
+        std::fill(ttop.begin(), ttop.end(), -1);
+        for (int x = x0; x < x1; x++) {
+            for (int y = ah - 1; y >= 0; y--)
+                if (am[av.index(x, y)]) {
+                    for (int u = std::max(x0, x - g); u <= std::min(x1 - 1, x + g); u++)
+                        abot[u] = std::max(abot[u], y);
+                    break;
+                }
+            for (int y = 0; y < th; y++)
+                if (tm[tv.index(x, y)]) {
+                    ttop[x] = y;
+                    break;
+                }
         }
+        auto shared = [&](int d) {
+            if (a0 < 0 || t0 < 0)
+                return false;
+            for (int y = a0; y <= a1; y++) {
+                int ty = y - au + tu - d;
+                if (ty >= t0 && ty <= t1)
+                    for (int x = x0; x < x1; x++)
+                        if (am[av.index(x, y)] && tm[tv.index(x, ty)])
+                            return true;
+            }
+            return false;
+        };
+        auto clear = [&](int d) {
+            if (!g)
+                return !shared(d);
+            for (int x = x0; x < x1; x++)
+                if (ttop[x] >= 0 && abot[x] >= 0 && ttop[x] - tu + d <= abot[x] - au + g)
+                    return false;
+            return true;
+        };
+        line_bases(f, artist, title);
+        int d = title - artist;
+        if (st.px != ts.px || shared(d))
+            while (!clear(d))
+                d++;
+        int drop = low < 0 ? 0 : low - tu + 1, need = low < 0 ? 0 : std::max(0, artist + d + drop - kPortraitH);
+        int room = std::max(0, artist + it - part_[PLabel].r.y1 - g);
+        if (need <= room) {
+            artist -= need;
+            title = artist + d;
+            return true;
+        }
+        artist -= room;
+        for (int e = 1; e < d && artist + e + drop <= kPortraitH; e++)
+            if ((a0 < 0 || (e + t0 - tu > a0 - au && e + t1 - tu > a1 - au)) && clear(e)) {
+                title = artist + e;
+                return true;
+            }
+        title = artist + d;
         return false;
     };
-    int d = title - artist;
-    while (shared(d))
-        d++;
-    int drop = low < 0 ? 0 : low - tu + 1, need = low < 0 ? 0 : std::max(0, artist + d + drop - kPortraitH);
-    int it, ib;
-    f.ink_rows(as, artist_.c_str(), it, ib);
-    int room = std::max(0, artist + it - part_[PLabel].r.y1);
-    if (need <= room) {
-        artist -= need;
-        title = artist + d;
+    tpx = ts.px;
+    if (place(ts) || owed || late) {
+        owed = owed || late;
         return;
     }
-    artist -= room;
-    for (int e = 1; e < d && artist + e + drop <= kPortraitH; e++)
-        if ((a0 < 0 || (e + t0 - tu > a0 - au && e + t1 - tu > a1 - au)) && !shared(e)) {
-            title = artist + e;
-            return;
+    TextStyle ss = ts;
+    int good, bad, wa = artist, wt = title;
+    bool proven = false;
+    for (int top = ts.px;; top = ts.px + 1) {
+        int lo = std::min(ts.px, fx_round(tok::minTextPx)), hi = ts.px, lift, under;
+        line_bases(f, lift, under);
+        lift -= std::max(0, lift + it - part_[PLabel].r.y1 - g);
+        while (hi - lo > 1) {
+            int tt, tb;
+            ss.px = (lo + hi) / 2;
+            f.ink_rows(ss, title_.c_str(), tt, tb);
+            if (lift + std::max(px(tok::vol_textPitch), ib - tt + g) + tb <= kPortraitH)
+                lo = ss.px;
+            else
+                hi = ss.px;
         }
-    title = artist + d;
+        good = std::max(lo, s.ok), bad = s.cut > good && s.cut < top ? s.cut : top;
+        ss.px = good;
+        bool whole = place(ss);
+        if (late)
+            break;
+        if (!whole) {
+            if (!g)
+                break;
+            g--;
+            s.down++;
+            s.cut = 0;
+            continue;
+        }
+        proven = true;
+        wa = artist, wt = title;
+        while (bad - good > 1) {
+            ss.px = (good + bad) / 2;
+            whole = place(ss);
+            if (late)
+                break;
+            if (whole) {
+                good = ss.px;
+                wa = artist, wt = title;
+            } else {
+                bad = ss.px;
+            }
+        }
+        break;
+    }
+    if (proven) {
+        artist = wa;
+        title = wt;
+        s.ok = good;
+    }
+    owed = owed || late;
+    tpx = good;
+    s.cut = bad;
 }
 
 void VolumeHud::build_line(int i, Fonts& f, const std::string& s)
 {
     bool artist = i == PArtist;
     Rect keep{0, 0, text_right() + px(tok::motion_volumeTextOutShift), kPortraitH};
-    build_text(i, f, (artist ? hud_artist() : hud_title()).style(), s, to64(tok::vol_textX),
-               artist ? artist_base_ : title_base_, keep);
+    TextStyle st = (artist ? hud_artist() : hud_title()).style();
+    if (!artist)
+        st.px = title_px_;
+    build_text(i, f, st, s, to64(tok::vol_textX), artist ? artist_base_ : title_base_, keep);
     (artist ? part_artist_ : part_title_) = s;
 }
 
@@ -1260,16 +1357,28 @@ void VolumeHud::build(Fonts& f, GlyphCache& g, bool spare)
     bool moved = false, ready = f.faces_ready();
     if (title_ != lift_for_ || artist_ != lift_artist_ || ready != lift_ready_ ||
         (!lift_set_ && !part_[PArtist].owed && !part_[PTitle].owed)) {
-        int ab, tb;
+        int ab, tb, tp;
         bool owed = false;
-        place_lines(f, ab, tb, owed);
-        moved = ab != artist_base_ || tb != title_base_;
-        artist_base_ = ab;
-        title_base_ = tb;
+        if (title_ != lift_for_ || artist_ != lift_artist_ || ready != lift_ready_)
+            shrink_ = {};
+        place_lines(f, ab, tb, tp, shrink_, owed);
         lift_for_ = title_;
         lift_artist_ = artist_;
         lift_set_ = !owed;
         lift_ready_ = ready;
+        if (owed) {
+            if (part_artist_ != artist_ || part_title_ != title_) {
+                part_[PArtist] = PartBuf{};
+                part_[PTitle] = PartBuf{};
+                part_artist_.clear();
+                part_title_.clear();
+            }
+            return;
+        }
+        moved = ab != artist_base_ || tb != title_base_ || tp != title_px_;
+        artist_base_ = ab;
+        title_base_ = tb;
+        title_px_ = tp;
     }
     if (moved || part_artist_ != artist_ || part_[PArtist].owed || (artist_.empty() && !part_[PArtist].r.empty()))
         build_line(PArtist, f, artist_);

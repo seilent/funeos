@@ -3625,8 +3625,6 @@ int hud_digits_h(const Role& r)
     return fx_round(fx_mul(fx_int(p), tok::capHeight)) + p / 8 + 2;
 }
 
-constexpr int kHudInkTopMille = 1322, kHudInkBottomMille = 549;
-
 int hud_line_h(const Role& r)
 {
     int p = r.style().px;
@@ -26784,6 +26782,12 @@ void App::track_text(std::string& artist, std::string& title) const
         artist = v.artist;
         title = v.title;
     }
+#ifndef FD_ALSA
+    if (!shot_vol_artist_.empty())
+        artist = shot_vol_artist_;
+    if (!shot_vol_title_.empty())
+        title = shot_vol_title_;
+#endif
 }
 
 void App::open_volume(int64_t now)

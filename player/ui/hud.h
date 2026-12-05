@@ -15,6 +15,8 @@
 
 namespace fd {
 
+constexpr int kHudInkTopMille = 1322, kHudInkBottomMille = 549;
+
 struct VolLay {
     fx ring_y, minus_y, text_bottom;
 };
@@ -203,6 +205,9 @@ public:
 private:
     enum class Drag : uint8_t { Tap, Volume, Seek, Off };
     enum class Up : uint8_t { Held, Acted, Idle, Cancelled };
+    struct Shrink {
+        int ok = 0, cut = 0, down = 0;
+    };
     struct PartBuf {
         std::vector<uint8_t> cov;
         int w = 0, h = 0, value = -1;
@@ -273,7 +278,7 @@ private:
     void look_key(const Look& l, int* out) const;
     void build_text(int i, Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, Rect keep);
     static void line_bases(Fonts& f, int& artist, int& title);
-    void place_lines(Fonts& f, int& artist, int& title, bool& owed) const;
+    void place_lines(Fonts& f, int& artist, int& title, int& tpx, Shrink& s, bool& owed) const;
     void build_line(int i, Fonts& f, const std::string& s);
     void build_readout(Fonts& f);
     void build(Fonts& f, GlyphCache& g, bool spare);
@@ -315,7 +320,8 @@ private:
     int corner_[kBoxes * 8] = {};
     uint32_t ver_seq_ = 0, builds_ = 0;
     int near_[4] = {-1, -1, -1, -1};
-    int artist_base_ = 0, title_base_ = 0;
+    int artist_base_ = 0, title_base_ = 0, title_px_ = 0;
+    Shrink shrink_;
     bool lift_set_ = false, lift_ready_ = false;
     std::string lift_for_, lift_artist_;
     std::string part_readout_, part_artist_, part_title_;

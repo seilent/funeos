@@ -267,6 +267,8 @@ faces_check() {
     fetch "$ft_url" "$whl" "$ft_sha"
     env LC_ALL=C PYTHONPATH="$whl" python3 -s "$here/tools/facebox.py" "$here/gfx/font.h" "$here/gfx/font.cpp" \
         "$tokens" "$out/fonts" "$fall" > "$out/facebox.txt"
+    [[ ${font_sha:0:16}${cjk_sha:0:16}${hangul_sha:0:16} == 3f62c51e05e3b5a1f3e035dbcb69d8289a83877e343381d0 ]] ||
+        { echo "build.sh: a font pin moved, measure kHudInkTopMille and kHudInkBottomMille again" >&2; exit 1; }
 }
 
 korean_cut() {

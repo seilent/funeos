@@ -158,6 +158,9 @@ shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones set
     settings:500:bootlogo:pictures settings:500:bootlogo:nopictures settings:500:bootlogo:land
     settings:500:bootlogo:port settings:500:bootlogo:confirm settings:500:bootlogo:reset)
 [[ $board == v1 ]] && shot_list+=(vol:300:seek vol:300:full settings:500:about:full:drag)
+shot_list+=(vol:300:lines:marks vol:300:lines:markplain vol:300:lines:marklatin vol:300:lines:markstack
+    vol:300:lines:stack vol:300:lines:caron vol:300:lines:plain vol:300:lines:cjk vol:300:lines:tallartist
+    vol:300:lines:longmark)
 [[ $board == v1 ]] && shot_list+=(settings:500:about:adboff)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package settings:500:package:pin
     settings:500:package:confirm settings:500:package:result settings:500:package:low settings:500:about:package

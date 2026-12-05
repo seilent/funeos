@@ -1286,6 +1286,11 @@ public:
         vol_.shot_seek(to, dur);
         over_dirty_ = true;
     }
+    void shot_vol_text(std::string artist, std::string title)
+    {
+        shot_vol_artist_ = std::move(artist);
+        shot_vol_title_ = std::move(title);
+    }
     void shot_bt_glyph()
     {
         bt_glyph_ = true;
@@ -4229,7 +4234,7 @@ private:
     SaverLyrKey saver_lyr_key_{0, UINT32_MAX - 1, 0, 0, false, false, 0};
     int64_t phone_start_at_ = -1000000;
 #ifndef FD_ALSA
-    std::string shot_saver_title_, shot_saver_artist_, shot_saver_album_;
+    std::string shot_saver_title_, shot_saver_artist_, shot_saver_album_, shot_vol_artist_, shot_vol_title_;
 #endif
     std::shared_ptr<const PlaylistSet> lists_, pending_lists_;
     std::string lists_sub_ = kListsNone;

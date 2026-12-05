@@ -706,6 +706,7 @@ vol.textY 391.4 u
 vol.textGap 18 u
 vol.textPitch 18.6 u
 vol.textClip 0.8 u
+vol.textClear 3.5 u
 vol.seekX 8.9 u
 vol.seekRight 9.9 u
 vol.seekDrop 3.1 u

@@ -104,7 +104,7 @@ ui/hub.cpp|kWhite);|2
 ui/hub.cpp|{}, kWhite);|1
 ui/hub.cpp|alpha256(role::quickplayHint.alpha), area, {}, kWhite);|1
 ui/hud.cpp|bool ok = c.clip().empty() || f.draw(c, r.style(), s.c_str(), x64, base, kWhite, a, z);|1
-ui/hud.cpp|return f.draw(c, st, s.c_str(), to64(tok::vol_textX), up, kWhite, 256);|1
+ui/hud.cpp|return f.draw(c, st, s.c_str(), to64(tok::vol_textX), up, kWhite, 256) && f.owed_epoch() == asked;|1
 ui/hud.cpp|build_part(i, r, [&](Canvas& c) { draw_centered(c, cv, cx - r.x0, cy - r.y0, kWhite, 256); });|1
 ui/hud.cpp|build_part(i, r, [&](Canvas& c) { owed = !f.draw(c, st, s.c_str(), x64 - r.x0 * 64, base - r.y0, kWhite, 256); });|1
 ui/hud.cpp|o->rgb = tok::color_black;|1

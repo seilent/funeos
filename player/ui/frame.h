@@ -40,6 +40,7 @@ struct Op {
     bool rest = false;
     bool join = false;
     bool copy = false;
+    bool area = false;
     int level = 0;
 
     bool same(const Op& o) const;

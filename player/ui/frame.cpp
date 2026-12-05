@@ -483,7 +483,7 @@ bool affine_ground(const Op& q, const LayerRef& l)
 
 bool ground_h(const Op& q, const LayerRef& l, double* h)
 {
-    return affine_h(q, l, h) && (q.sample == Sample::Nearest || affine_smooth(h));
+    return affine_h(q, l, h) && (q.sample == Sample::Nearest || affine_smooth(h, q.area));
 }
 
 CoverRows& off_rows(FrameScratch& sc, bool keep)
@@ -519,7 +519,7 @@ bool affine_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& s
     prof::Scope ps(prof::BlendScaled);
     CoverRows& rows = off_rows(sc, sc.mv_keep && q.part);
     cover_rows_begin(rows, t.s, c);
-    cover_rows_affine(rows, l.s, p, c, h, q.rgb, q.a, tone_of(q, sc), true, l.gen);
+    cover_rows_affine(rows, l.s, p, c, h, q.rgb, q.a, tone_of(q, sc), true, l.gen, q.area);
     cover_rows_run(rows);
     return true;
 }
@@ -532,7 +532,7 @@ bool hom_mix(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc)
     Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
     if (!s.empty() && !c.empty())
         mix_homography(off_rows(sc, false), l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, h,
-                       q.a, q.sample == Sample::Nearest, tone_of(q, sc));
+                       q.a, q.sample == Sample::Nearest, tone_of(q, sc), q.area);
     return true;
 }
 
@@ -578,7 +578,7 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
             cover_rows_begin(rows, t.s, c);
             cover_rows_copy(rows, l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, c, xf.scale,
                             xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, q.rgb, q.a, tone_of(q, sc), true,
-                            l.gen);
+                            l.gen, q.area);
             cover_rows_run(rows);
             return true;
         }
@@ -744,7 +744,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
         mix_scaled_rect(off_rows(sc, false), l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c,
                         xf.scale, xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, q.a, q.sample == Sample::Linear,
-                        tone_of(q, sc));
+                        tone_of(q, sc), q.area);
         return true;
     }
     if (l.fmt == LayerFmt::Mip) {
@@ -2227,15 +2227,16 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                 double h[9];
                 if (q.xf.hom && affine_h(q, lr, h)) {
                     if (k == pl->v0)
-                        cover_rows_affine(cr, lr.s, p, gk, h, q.rgb, q.a, tone_of(q, sc), smooth, lr.gen);
-                    else if (!smooth || affine_smooth(h))
-                        cover_rows_over(cr, lr.s, p, gk, h, q.a, tone_of(q, sc), smooth);
+                        cover_rows_affine(cr, lr.s, p, gk, h, q.rgb, q.a, tone_of(q, sc), smooth, lr.gen, q.area);
+                    else if (!smooth || affine_smooth(h, q.area))
+                        cover_rows_over(cr, lr.s, p, gk, h, q.a, tone_of(q, sc), smooth, q.area);
                     else
                         cover_rows_hom(cr, lr.s, p, gk, h, q.a, !smooth, tone_of(q, sc));
                 } else if (k == pl->v0)
-                    cover_rows_copy(cr, lr.s, p, gk, q.xf.scale, tx, ty, q.rgb, q.a, tone_of(q, sc), smooth, lr.gen);
+                    cover_rows_copy(cr, lr.s, p, gk, q.xf.scale, tx, ty, q.rgb, q.a, tone_of(q, sc), smooth, lr.gen,
+                                    q.area);
                 else if (mix_quad(q, lr))
-                    cover_rows_mix(cr, lr.s, p, gk, q.xf.scale, tx, ty, q.a, smooth, tone_of(q, sc));
+                    cover_rows_mix(cr, lr.s, p, gk, q.xf.scale, tx, ty, q.a, smooth, tone_of(q, sc), q.area);
                 else
                     cover_rows_add(cr, lr.s, lr.mask, p, gk, q.xf.scale, tx, ty, q.rgb, q.a, !q.rest, lr.runs,
                                    lr.dither, smooth);
@@ -2532,7 +2533,7 @@ bool Op::same(const Op& o) const
            xf == o.xf && a == o.a && same_rect(clip, o.clip) && sample == o.sample && blend == o.blend &&
            rgb == o.rgb && gain == o.gain && lift == o.lift && post_a == o.post_a && post_v == o.post_v &&
            frozen == o.frozen && part == o.part && rest == o.rest && join == o.join && copy == o.copy &&
-           level == o.level;
+           level == o.level && area == o.area;
 }
 
 Rect op_bounds(const Op& o) { return o.bounds.empty() ? geom(o) : o.bounds; }
@@ -3577,6 +3578,8 @@ void hash_op(Fnv& h, const Op& o, bool member, int depth)
     h.put(o.part);
     h.put(o.rest);
     h.put(o.level);
+    if (o.area)
+        h.put(o.area);
     h.put(member ? o.version : 0u);
     h.put(depth);
 }

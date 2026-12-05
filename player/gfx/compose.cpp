@@ -11,6 +11,7 @@
 #endif
 
 #include "../core/prof.h"
+#include "../ui/tokens.h"
 #include "kernels.h"
 #include "pairs.h"
 #include "xform.h"
@@ -3568,6 +3569,7 @@ template <class F, class L> void cover_rows_begin(CoverRowsT<F, L>& c, const Sur
     c.spans.clear();
     c.held.clear();
     c.fine.clear();
+    c.area.clear();
     c.lines.clear();
     c.us.clear();
     c.tags.clear();
@@ -3687,24 +3689,48 @@ constexpr int kFormLines = 1, kFormRows = 2, kRowsMargin = 8;
 template <class F> struct Filt;
 
 template <> struct Filt<R565> {
-    static constexpr int kShift = 11, kTop = 31;
+    static constexpr int kShift = 11, kTop = 31, kArea = 32;
     static uint32_t word(uint16_t p) { return spread565(p); }
     static uint32_t lerp(uint32_t a, uint32_t b, int w)
     {
         return lerp_w(a, b, w, Lanes<uint16_t>::kMask, Lanes<uint16_t>::kRound);
     }
     static uint16_t out(uint32_t a, uint32_t b, int w) { return fold565(lerp(a, b, w)); }
+    static uint16_t fold(uint32_t a) { return fold565(a); }
+    struct Acc {
+        uint32_t a = 0;
+        void add(uint32_t p, int w) { a += p * (uint32_t)w; }
+        uint32_t done() const { return (a + Lanes<uint16_t>::kRound) >> 5 & Lanes<uint16_t>::kMask; }
+    };
 };
 
 template <> struct Filt<X888> {
-    static constexpr int kShift = 8, kTop = 255;
+    static constexpr int kShift = 8, kTop = 255, kArea = 256;
     static uint32_t word(uint32_t p) { return p; }
     static uint32_t lerp(uint32_t a, uint32_t b, int w) { return lerp888(a, b, w); }
     static uint32_t out(uint32_t a, uint32_t b, int w) { return lerp888(a, b, w); }
+    static uint32_t fold(uint32_t a) { return a; }
+    struct Acc {
+        uint32_t rb = 0, g = 0;
+        void add(uint32_t p, int w)
+        {
+            rb += (p & 0xFF00FF) * (uint32_t)w;
+            g += (p & 0xFF00) * (uint32_t)w;
+        }
+        uint32_t done() const { return ((rb + 0x800080) >> 8 & 0xFF00FF) | ((g + 0x8000) >> 8 & 0xFF00); }
+    };
 };
 
-inline bool smooth_inv(const double* inv)
+constexpr double kAreaRoll = tok::mvRoll / 65536.0 * M_PI / 180;
+constexpr double kAreaMax = (double)board::kMvGroundMax / kPortraitH + 1.0 / 1024;
+constexpr double kAreaShear = kAreaRoll / (1 - kAreaRoll * kAreaRoll / 2) * board::kMvGroundMax / kPortraitH;
+static_assert(kAreaMax + kAreaShear * kAreaShear / kSmoothMin <= kAreaTaps - 1, "an area tap spans at most 4 px");
+
+inline bool smooth_inv(const double* inv, bool area)
 {
+    if (area)
+        return inv[0] >= kSmoothMin && inv[0] <= kAreaMax && inv[4] >= kSmoothMin && inv[4] <= kAreaMax &&
+               std::abs(inv[1]) <= kAreaShear && std::abs(inv[3]) <= kAreaShear;
     return inv[0] >= kSmoothMin && inv[0] <= kSmoothMax && inv[4] >= kSmoothMin && inv[4] <= kSmoothMax &&
            std::abs(inv[1]) <= kSmoothShear && std::abs(inv[3]) <= kSmoothShear;
 }
@@ -3728,7 +3754,7 @@ template <class F> struct TapPair {
 template <class P> bool pose_layer(const P& a, const P& b)
 {
     return a.px && a.gen && a.px == b.px && a.w == b.w && a.h == b.h && a.stride == b.stride && a.gen == b.gen &&
-           a.affine == b.affine && same_rect(a.src, b.src);
+           a.affine == b.affine && a.area == b.area && same_rect(a.src, b.src);
 }
 
 template <class P> bool pose_lines(const P& a, const P& b)
@@ -3767,6 +3793,7 @@ typename CoverRowsT<F, L>::Pose pose_of(const CoverRowsT<F, L>& c, const typenam
     p.ty = ty;
     std::copy(o.back, o.back + 6, p.back);
     p.affine = o.affine;
+    p.area = o.mx || o.my;
     p.src = o.at;
     p.r = c.r;
     return p;
@@ -3791,8 +3818,51 @@ inline int* fine_taps(std::vector<int>& fine, size_t& at, int xa, int n, int ya,
     return f;
 }
 
+inline void area_w(int64_t lo, int64_t fp, int m, int S, int* w)
+{
+    int64_t first = floor_div(lo, kOne), prev = 0;
+    for (int i = 0; i < m; i++) {
+        int64_t e = i + 1 == m ? fp : std::clamp((first + i + 1) * kOne - lo, (int64_t)0, fp);
+        int64_t r = (e * S + fp / 2) / fp;
+        w[i] = (int)(r - prev);
+        prev = r;
+    }
+}
+
+inline int area_taps(double f) { return f > kAreaFrom && f <= kAreaTaps - 1 ? (int)std::ceil(f) + 1 : 0; }
+
+inline int64_t area_fp(double f) { return std::max<int64_t>(kOne, std::llround(f * kOne)); }
+
+inline size_t area_axis(std::vector<int>& t, int a, int n, fx t0, int s0, int s1, fx scale, int m, int S)
+{
+    size_t at = t.size();
+    t.resize(at + (size_t)n * (1 + m), 0);
+    int64_t fp = area_fp((double)kOne / scale);
+    for (int k = 0; k < n; k++) {
+        int64_t q = (int64_t)(a + k) * kOne + kHalf - t0, lo = floor_div(q * kOne, scale) - fp / 2,
+                first = floor_div(lo, kOne);
+        int w[kAreaTaps];
+        area_w(lo, fp, m, S, w);
+        int* e = t.data() + at + (size_t)k * (1 + m);
+        e[0] = (int)std::clamp<int64_t>(first, s0, s1 - m);
+        for (int i = 0; i < m; i++)
+            e[1 + std::clamp<int64_t>(first + i, s0, s1 - 1) - e[0]] += w[i];
+    }
+    return at;
+}
+
+inline size_t area_phases(std::vector<int>& t, double f, int m, int S)
+{
+    size_t at = t.size();
+    t.resize(at + 256 * (size_t)m);
+    int64_t fp = area_fp(f);
+    for (int p = 0; p < 256; p++)
+        area_w((int64_t)p << 8, fp, m, S, t.data() + at + (size_t)p * m);
+    return at;
+}
+
 template <class F, class L>
-void smooth_level(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, Rect s, fx scale, fx tx, fx ty)
+void smooth_level(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, Rect s, fx scale, fx tx, fx ty, bool area)
 {
     int n = o.xb - o.xa;
     o.smooth = true;
@@ -3811,10 +3881,17 @@ void smooth_level(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, Rect s,
             o.quads = std::min(q0, tap_quads(f + n, n, o.s.w, c.lanes));
         }
 #endif
+    double inv = scale > 0 ? (double)kOne / scale : 0;
+    int m = area && inv <= kAreaMax ? area_taps(inv) : 0;
+    if (m && s.x1 - s.x0 >= m && s.y1 - s.y0 >= m) {
+        o.mx = o.my = o.ring = m;
+        o.xw = area_axis(c.area, o.xa, n, tx, s.x0, s.x1, scale, m, Filt<F>::kArea);
+        o.yw = area_axis(c.area, o.ya, o.yb - o.ya, ty, s.y0, s.y1, scale, m, Filt<F>::kArea);
+    }
 }
 
 template <class F, class L>
-void smooth_affine(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, const double* inv)
+void smooth_affine(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, const double* inv, bool area)
 {
     uint64_t ad = (uint64_t)(o.dv < 0 ? -o.dv : o.dv);
     o.smooth = true;
@@ -3826,6 +3903,20 @@ void smooth_affine(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, const 
     o.ring = 3 + (int)std::ceil(std::abs(inv[3]) * (o.xb - o.xa));
     o.ut = c.us.size();
     c.us.resize(o.ut + (size_t)(o.at.y1 - o.at.y0), INT64_MIN);
+    if (!area)
+        return;
+    double ux = std::abs(o.ka), uy = std::abs(inv[4]);
+    o.mx = area_taps(ux);
+    o.my = area_taps(uy);
+    if (o.mx) {
+        o.xw = area_phases(c.area, ux, o.mx, Filt<F>::kArea);
+        o.hx = (int32_t)(kHalf - area_fp(ux) / 2);
+    }
+    if (o.my) {
+        o.yw = area_phases(c.area, uy, o.my, Filt<F>::kArea);
+        o.hy = (int32_t)(-(area_fp(uy) / 2));
+        o.ring = std::max(o.ring, o.my + 1 + (int)std::ceil(std::abs(inv[3]) * (o.xb - o.xa)));
+    }
 }
 
 template <class F, class L> void smooth_ring(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o)
@@ -3839,6 +3930,10 @@ template <class F, class L> void smooth_ring(CoverRowsT<F, L>& c, typename Cover
 
 template <class F, class L> int line_reach(const CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o)
 {
+    if (!o.affine && o.my) {
+        const int* f = c.area.data() + o.yw;
+        return f[(size_t)(o.yb - o.ya - 1) * (1 + o.my)] + o.my - f[0];
+    }
     if (!o.affine) {
         const int* f = c.fine.data() + o.fine + 3 * (size_t)(o.xb - o.xa);
         return f[3 * (o.yb - o.ya - 1) + 1] - f[0] + 1;
@@ -3850,7 +3945,7 @@ template <class F, class L> int line_reach(const CoverRowsT<F, L>& c, const type
             lo = std::min(lo, v);
             hi = std::max(hi, v);
         }
-    return (int)(std::floor(hi) - std::floor(lo)) + 2;
+    return (int)(std::floor(hi) - std::floor(lo)) + 2 + 2 * o.my;
 }
 
 template <class F, class L>
@@ -3862,7 +3957,7 @@ void smooth_kept(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, const ty
     if (!c.out_only) {
         const int* f = c.fine.data() + o.fine;
         int need = p.affine ? 0 : f[2 * n - 1] + 1 - f[0];
-        bool pan = pose_rows(k.last, p) && !pose_lines(k.last, p);
+        bool pan = !p.area && pose_rows(k.last, p) && !pose_lines(k.last, p);
         if (k.kind == kFormLines && pose_lines(k.made, p)) {
             o.form = kFormLines;
         } else if (k.kind == kFormRows && pose_rows(k.made, p) && need <= k.wr) {
@@ -3899,15 +3994,15 @@ template <class F, class L> void shot_tmp(CoverRowsT<F, L>& c)
         c.tmp.resize((size_t)c.dst.w);
 }
 
-bool affine_smooth(const double* h)
+bool affine_smooth(const double* h, bool area)
 {
     double inv[9];
-    return h[6] == 0 && h[7] == 0 && h[8] == 1 && mat3_invert(h, inv) && smooth_inv(inv);
+    return h[6] == 0 && h[7] == 0 && h[8] == 1 && mat3_invert(h, inv) && smooth_inv(inv, area);
 }
 
 template <class F, class L>
 void cover_rows_copy(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, fx scale, fx tx, fx ty,
-                     uint32_t toward, int a, const ToneT<F>* tone, bool smooth, uint32_t gen)
+                     uint32_t toward, int a, const ToneT<F>* tone, bool smooth, uint32_t gen, bool area)
 {
     typename CoverRowsT<F, L>::Op o;
     if (!rows_op(c, o, layer, src, clip, scale, tx, ty))
@@ -3917,7 +4012,7 @@ void cover_rows_copy(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src,
     o.a = std::clamp(a, 0, 256);
     o.tone = tone;
     if (smooth) {
-        smooth_level(c, o, src.intersect(layer.rect()), scale, tx, ty);
+        smooth_level(c, o, src.intersect(layer.rect()), scale, tx, ty, area);
         if (c.keep && c.ops.empty())
             smooth_kept(c, o, pose_of(c, o, gen, scale, tx, ty));
         if (!o.form)
@@ -3982,7 +4077,7 @@ void cover_rows_add(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, const uint
 
 template <class F, class L>
 void cover_rows_mix(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, fx scale, fx tx, fx ty,
-                    int a, bool smooth, const ToneT<F>* tone)
+                    int a, bool smooth, const ToneT<F>* tone, bool area)
 {
     typename CoverRowsT<F, L>::Op o;
     if (a <= 0 || !rows_op(c, o, layer, src, clip, scale, tx, ty))
@@ -3991,7 +4086,7 @@ void cover_rows_mix(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, 
     o.tone = tone;
     o.a = std::min(a, 256);
     if (smooth) {
-        smooth_level(c, o, src.intersect(layer.rect()), scale, tx, ty);
+        smooth_level(c, o, src.intersect(layer.rect()), scale, tx, ty, area);
         smooth_ring(c, o);
         shot_tmp(c);
         c.ops.push_back(o);
@@ -4201,6 +4296,49 @@ void level_line(const CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& 
 }
 
 template <class F, class L>
+void area_line(const CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, uint32_t* h,
+               const typename F::T* sr, int k, int k1)
+{
+    const int* t = c.area.data() + o.xw + (size_t)k * (1 + o.mx);
+    for (; k < k1; k++, t += 1 + o.mx) {
+        typename Filt<F>::Acc s;
+        for (int i = 0; i < o.mx; i++)
+            s.add(Filt<F>::word(sr[t[0] + i]), t[1 + i]);
+        h[k] = s.done();
+    }
+}
+
+template <class F>
+void roll_area(uint32_t* h, const typename F::T* sr, int64_t u, int64_t du, int s0, int s1, int k, int k1,
+               const int* tab, int m)
+{
+    u += (int64_t)k * du;
+    int32_t w = (int32_t)u, dw = (int32_t)du;
+    for (; k < k1; k++, w += dw) {
+        int i = w >> 16;
+        const int* wt = tab + (size_t)((w >> 8) & 255) * m;
+        typename Filt<F>::Acc s;
+        if (i >= s0 && i + m <= s1)
+            for (int t = 0; t < m; t++)
+                s.add(Filt<F>::word(sr[i + t]), wt[t]);
+        else
+            for (int t = 0; t < m; t++)
+                s.add(Filt<F>::word(sr[std::clamp(i + t, s0, s1 - 1)]), wt[t]);
+        h[k] = s.done();
+    }
+}
+
+template <class F> void out_area(typename F::T* d, const uint32_t* const* ln, const int* w, int m, int n)
+{
+    for (int x = 0; x < n; x++) {
+        typename Filt<F>::Acc s;
+        for (int i = 0; i < m; i++)
+            s.add(ln[i][x], w[i]);
+        d[x] = Filt<F>::fold(s.done());
+    }
+}
+
+template <class F, class L>
 const uint32_t* smooth_line(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, int j, int slot, int k0,
                             int k1)
 {
@@ -4215,13 +4353,19 @@ const uint32_t* smooth_line(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>
     auto fill = [&](int a, int b) {
         const typename F::T* sr = o.s.row(j);
         if (!o.affine) {
-            level_line(c, o, h, sr, a, b);
+            if (o.mx)
+                area_line(c, o, h, sr, a, b);
+            else
+                level_line(c, o, h, sr, a, b);
             return;
         }
         int64_t& u = c.us[o.ut + (size_t)(j - o.at.y0)];
         if (u == INT64_MIN)
             u = std::llround((o.ka * (o.xa + 0.5) + o.kb * (j + 0.5) + o.kc - 0.5) * 65536);
-        roll_line<F>(h, sr, u, o.dk, o.at.x0, o.at.x1, a, b);
+        if (o.mx)
+            roll_area<F>(h, sr, u + o.hx, o.dk, o.at.x0, o.at.x1, a, b, c.area.data() + o.xw, o.mx);
+        else
+            roll_line<F>(h, sr, u, o.dk, o.at.x0, o.at.x1, a, b);
     };
     if (t[0] == t[1]) {
         fill(k0, k1);
@@ -4285,6 +4429,71 @@ void rows_lerp(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, int 
 }
 
 template <class F, class L>
+void area_span(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, typename F::T* d, int k0, int m, int64_t v)
+{
+    int n = o.xb - o.xa, my = o.my;
+    int32_t dv = (int32_t)o.dv;
+    uint32_t ad = (uint32_t)(dv < 0 ? -dv : dv);
+    auto line = [&](int j) { return std::clamp(j, o.at.y0, o.at.y1 - 1); };
+    auto walk = [&](auto&& at) {
+        int32_t vv = (int32_t)(v + o.hy);
+        for (int x = k0, e; x < k0 + m; x = e) {
+            int run = k0 + m - x;
+            if (dv) {
+                uint32_t f = (uint32_t)vv & 0xFFFF, r = dv > 0 ? 0xFFFF - f : f;
+                uint32_t q = (uint32_t)((uint64_t)r * o.rd >> 32);
+                if ((uint64_t)(q + 1) * ad <= r)
+                    q++;
+                run = (int)std::min<uint32_t>((uint32_t)run, q + 1);
+            }
+            e = x + run;
+            at(x, e, vv >> 16, vv);
+            vv += run * dv;
+        }
+    };
+    struct Need {
+        int j, a, b;
+    };
+    Need need[2 * kAreaTaps];
+    int nn = 0;
+    walk([&](int x, int e, int j, int32_t) {
+        int lo = line(j), hi = line(j + my - 1);
+        for (int i = 0; i < nn;)
+            if (need[i].j < lo || need[i].j > hi) {
+                smooth_line(c, o, need[i].j, need[i].j % o.ring, need[i].a, need[i].b);
+                need[i] = need[--nn];
+            } else {
+                i++;
+            }
+        for (int jl = lo; jl <= hi; jl++) {
+            int i = 0;
+            while (i < nn && need[i].j != jl)
+                i++;
+            if (i < nn)
+                need[i].b = e;
+            else
+                need[nn++] = {jl, x, e};
+        }
+    });
+    for (int i = 0; i < nn; i++)
+        smooth_line(c, o, need[i].j, need[i].j % o.ring, need[i].a, need[i].b);
+    const uint32_t* lb = o.form == kFormLines ? c.kept.px.data() : c.lines.data() + o.line;
+    const int* tab = c.area.data() + o.yw;
+    walk([&](int x, int e, int j, int32_t vv) {
+        const uint32_t* ln[kAreaTaps];
+        for (int t = 0; t < my; t++)
+            ln[t] = lb + (size_t)(line(j + t) % o.ring) * n;
+        for (int k = x; k < e; k++, vv += dv) {
+            const int* wt = tab + (size_t)((vv >> 8) & 255) * my;
+            typename Filt<F>::Acc s;
+            for (int t = 0; t < my; t++)
+                s.add(ln[t][k], wt[t]);
+            d[k - k0] = Filt<F>::fold(s.done());
+        }
+    });
+}
+
+template <class F, class L>
 void smooth_span(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, int y, typename F::T* d, int xa, int xb,
                  int64_t v)
 {
@@ -4298,7 +4507,13 @@ void smooth_span(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, in
     }
     if (!o.affine) {
         const int* fy = c.fine.data() + o.fine + 3 * (size_t)n + 3 * (size_t)ky;
-        if (o.form == kFormRows) {
+        if (o.my) {
+            const int* ay = c.area.data() + o.yw + (size_t)ky * (1 + o.my);
+            const uint32_t* ln[kAreaTaps];
+            for (int t = 0; t < o.my; t++)
+                ln[t] = smooth_line(c, o, ay[0] + t, (ay[0] + t) % o.ring, 0, n);
+            out_area<F>(d, ln, ay + 1, o.my, n);
+        } else if (o.form == kFormRows) {
             rows_lerp(c, o, ky, fy, d);
         } else {
             int s0 = fy[0] % o.ring, s1 = fy[1] == fy[0] ? s0 : ring_next(s0, o.ring);
@@ -4306,6 +4521,8 @@ void smooth_span(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, in
             const uint32_t* b = smooth_line(c, o, fy[1], s1, 0, n);
             out_row<F>(d, a, b, fy[2], n);
         }
+    } else if (o.my) {
+        area_span(c, o, d, k0, m, v);
     } else {
         int32_t dv = (int32_t)o.dv;
         uint32_t ad = (uint32_t)(dv < 0 ? -dv : dv);
@@ -4411,7 +4628,7 @@ template <class F, class L> void cover_rows_fill(CoverRowsT<F, L>& c, Rect r, ui
 
 template <class F, class L>
 void cover_rows_affine(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, const double* h,
-                       uint32_t toward, int a, const ToneT<F>* tone, bool smooth, uint32_t gen)
+                       uint32_t toward, int a, const ToneT<F>* tone, bool smooth, uint32_t gen, bool area)
 {
     typename CoverRowsT<F, L>::Op o;
     double inv[9];
@@ -4435,7 +4652,7 @@ void cover_rows_affine(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect sr
     o.du = std::llround(inv[0] * 65536);
     o.dv = std::llround(inv[3] * 65536);
     if (smooth) {
-        smooth_affine(c, o, inv);
+        smooth_affine(c, o, inv, area);
         if (c.keep && c.ops.empty())
             smooth_kept(c, o, pose_of(c, o, gen, 0, 0, 0));
         if (!o.form)
@@ -4477,7 +4694,7 @@ void cover_rows_hom(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, 
 
 template <class F, class L>
 void cover_rows_over(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, const double* h, int a,
-                     const ToneT<F>* tone, bool smooth)
+                     const ToneT<F>* tone, bool smooth, bool area)
 {
     if constexpr (!std::is_same_v<F, X888>)
         if (!smooth) {
@@ -4506,7 +4723,7 @@ void cover_rows_over(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src,
     o.du = std::llround(inv[0] * 65536);
     o.dv = std::llround(inv[3] * 65536);
     if (smooth) {
-        smooth_affine(c, o, inv);
+        smooth_affine(c, o, inv, area);
         smooth_ring(c, o);
     }
     shot_tmp(c);
@@ -4515,12 +4732,12 @@ void cover_rows_over(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src,
 
 template <class F, class L>
 void mix_homography(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip,
-                    const double* h, int a, bool nearest, const ToneT<F>* tone)
+                    const double* h, int a, bool nearest, const ToneT<F>* tone, bool area)
 {
     prof::Scope ps(prof::BlendScaled);
     cover_rows_begin(c, dst, clip);
-    if (nearest ? h[6] == 0 && h[7] == 0 && h[8] == 1 : affine_smooth(h))
-        cover_rows_over(c, layer, src, clip, h, a, tone, !nearest);
+    if (nearest ? h[6] == 0 && h[7] == 0 && h[8] == 1 : affine_smooth(h, area))
+        cover_rows_over(c, layer, src, clip, h, a, tone, !nearest, area);
     else
         cover_rows_hom(c, layer, src, clip, h, a, nearest, tone);
     cover_rows_run(c);
@@ -4528,11 +4745,11 @@ void mix_homography(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, 
 
 template <class F, class L>
 void mix_scaled_rect(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip,
-                     fx scale, fx tx, fx ty, int a, bool smooth, const ToneT<F>* tone)
+                     fx scale, fx tx, fx ty, int a, bool smooth, const ToneT<F>* tone, bool area)
 {
     prof::Scope ps(prof::BlendScaled);
     cover_rows_begin(c, dst, clip);
-    cover_rows_mix(c, layer, src, clip, scale, tx, ty, a, smooth, tone);
+    cover_rows_mix(c, layer, src, clip, scale, tx, ty, a, smooth, tone, area);
     cover_rows_run(c);
 }
 
@@ -5155,22 +5372,22 @@ FD_COMPOSE_KEYED(R565, Rows)
                                            uint32_t, int, const ToneT<F>*);                                           \
     template void cover_rows_begin<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect);                             \
     template void cover_rows_copy<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, Rect, fx, fx, fx, uint32_t,  \
-                                        int, const ToneT<F>*, bool, uint32_t);                                        \
+                                        int, const ToneT<F>*, bool, uint32_t, bool);                                  \
     template void cover_rows_add<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, const uint8_t*, Rect, Rect, fx, fx,  \
                                        fx, uint32_t, int, bool, const CoverRuns*, bool, bool);                        \
     template void cover_rows_mix<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, Rect, fx, fx, fx, int, bool,  \
-                                       const ToneT<F>*);                                                              \
+                                       const ToneT<F>*, bool);                                                        \
     template void cover_rows_fill<F, L>(CoverRowsT<F, L>&, Rect, uint32_t, int);                                     \
     template void cover_rows_affine<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, Rect, const double*,        \
-                                          uint32_t, int, const ToneT<F>*, bool, uint32_t);                            \
+                                          uint32_t, int, const ToneT<F>*, bool, uint32_t, bool);                      \
     template void cover_rows_hom<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, Rect, const double*, int,      \
                                        bool, const ToneT<F>*);                                                        \
     template void cover_rows_over<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, Rect, const double*, int,     \
-                                        const ToneT<F>*, bool);                                                       \
+                                        const ToneT<F>*, bool, bool);                                                 \
     template void mix_homography<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, const SurfaceT<F, L>&, Rect,   \
-                                       const double*, int, bool, const ToneT<F>*);                                    \
+                                       const double*, int, bool, const ToneT<F>*, bool);                              \
     template void mix_scaled_rect<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, Rect, const SurfaceT<F, L>&, Rect,  \
-                                        fx, fx, fx, int, bool, const ToneT<F>*);                                      \
+                                        fx, fx, fx, int, bool, const ToneT<F>*, bool);                                \
     template void coverage_smooth_rect<F, L>(CoverRowsT<F, L>&, const SurfaceT<F, L>&, const uint8_t*, Rect,         \
                                              const SurfaceT<F, L>&, Rect, fx, fx, fx, uint32_t, int, bool, bool);     \
     template F::T* cover_rows_draw<F, L>(CoverRowsT<F, L>&, int);                                                     \

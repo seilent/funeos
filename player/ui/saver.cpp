@@ -12994,6 +12994,7 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
     if constexpr (board::kMvSmooth)
         o->sample = Sample::Linear;
     o->part = true;
+    o->area = o->sample == Sample::Linear && mv_g_->w > mv_h();
     MvExpo e = mv_expo_at(now, a);
     o->gain = e.gain;
     o->lift = e.lift;
@@ -13032,6 +13033,7 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
         q->a = on;
         if constexpr (board::kMvSmooth)
             q->sample = Sample::Linear;
+        q->area = o->area;
         if (o->a < 256)
             o->a = o->a * (256 - mix) / std::max(1, 256 - on);
         q->gain = e.gain;
@@ -13049,6 +13051,7 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
         o->src = {0, 0, bl->w, bl->h};
         o->xf = side[mix >= 0 ? 0 : 1];
         o->sample = Sample::Linear;
+        o->area = false;
     }
     int mono = 0;
     for (uint16_t m = 0; base < 0 && pp && bl && !bl->grey.empty() && m < pp->look->n_events; m++)
@@ -13068,6 +13071,7 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
         o->layer = kMvGrey;
         o->src = {0, 0, bl->gw, bl->gh};
         o->xf = grey(o->xf, ps);
+        o->area = o->sample == Sample::Linear && bl->gw > mv_h();
     } else if (mono > 0) {
         Xform g0 = grey(o->xf, mix >= 0 ? mv_old_pose_ : ps);
         Xform gx[2] = {g0, q ? grey(q->xf, mv_froze_ ? mv_next_pose_ : ps) : g0};
@@ -13085,6 +13089,10 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
                 v->a = std::min(pa, 256);
                 v->gain = e.gain;
                 v->lift = e.lift;
+                if (board::kMvSmooth && bl->gw > mv_h()) {
+                    v->sample = Sample::Linear;
+                    v->area = true;
+                }
             }
         }
     }
@@ -13553,6 +13561,7 @@ void Saver::mv_rest_ops(Frame& f, int64_t now, int64_t t0, uint16_t op) const
     if constexpr (board::kMvSmooth)
         o->sample = Sample::Linear;
     o->part = true;
+    o->area = o->sample == Sample::Linear && mv_g_->w > mv_h();
 }
 
 }

@@ -14,6 +14,7 @@ constexpr bool kWarpRowWalk = false;
 constexpr bool kFlatRuns = false;
 constexpr bool kMoveGroundCut = false;
 constexpr int kNpStartMs = 120;
+constexpr int kMvGroundMax = kScreenH;
 constexpr bool kGlyphsAhead = false;
 constexpr bool kFontCopyLock = false;
 constexpr bool kHasWifi = false;

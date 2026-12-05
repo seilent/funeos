@@ -160,6 +160,7 @@ constexpr const char* kFilters[] = {"linear fast", "linear slow", "min fast",   
 
 constexpr int kBacklightMax = 255;
 constexpr int kBacklightTop = kBacklightMax;
+constexpr const char* kPanelGamma = "";
 constexpr const char* kLed = "";
 constexpr LedKind kLedKind = LedKind::Pattern;
 constexpr const char* kLedRed = "";

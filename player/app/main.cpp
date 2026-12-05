@@ -85,6 +85,7 @@
 #include "../sys/jackwatch.h"
 #include "../sys/led.h"
 #include "../sys/memgate.h"
+#include "../sys/panelgamma.h"
 #include "../sys/remotesw.h"
 #include "../sys/rtc.h"
 #include "../sys/sleep.h"
@@ -12987,6 +12988,11 @@ int main(int argc, char** argv)
 #ifdef FD_ALSA
     gpu_floor.open(board::kGpuFloorNode, board::kGpuFloorHz, board::kGpuFloorRestHz);
 #endif
+    Gamma panel_gamma;
+#ifdef FD_ALSA
+    panel_gamma.open(board::kPanelGamma, dirs.run + "/funeos.gamma");
+#endif
+    panel_gamma.dev(dev_dir + "/panelgain");
     UiSched rt;
     bool radios_up = false, restore_up = false;
 #ifdef FD_ALSA
@@ -13248,6 +13254,7 @@ int main(int argc, char** argv)
                         rate_drop();
                         full_gen();
                         prep_cut();
+                        panel_gamma.dev(dev_dir + "/panelgain");
                         bool step = access((dev_dir + "/stepclock").c_str(), F_OK) == 0;
                         if (step != app.step_flag()) {
                             app.set_step_flag(step);
@@ -14377,6 +14384,7 @@ int main(int argc, char** argv)
         boost.stop();
     }
     gpu_floor.stop(now_ns() / 1000000);
+    panel_gamma.stop();
     art.set_ui_fifo(nullptr);
     app.set_rt_give(nullptr);
     rt.stop();

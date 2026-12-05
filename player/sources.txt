@@ -182,6 +182,7 @@ lib gfx/glscene.cpp gl
 lib gfx/kernels.cpp gl
 lib sys/cpuboost.cpp cpuboost
 lib sys/gpufloor.cpp gpufloor
+lib sys/panelgamma.cpp panelgamma
 lib sys/partro.cpp
 lib sys/abdata.cpp ab
 lib sys/boottarget.cpp ab

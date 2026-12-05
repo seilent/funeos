@@ -172,6 +172,7 @@ trait kLedPicks {}
 trait kLedDefaults {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1}
 trait kLedLights {{0,1,2},{1,2,3},{2,3,4}}
 trait kLedBlocks {{0,31},{10,31},{20,31},{31,31},{41,31}}
+trait kPanelGamma ""
 trait kBatterySupply "/sys/class/power_supply/battery"
 trait kAcOnline "/sys/class/power_supply/ac/online"
 trait kUsbOnline "/sys/class/power_supply/usb/online"
@@ -265,6 +266,7 @@ pred gl 0
 pred gpufloor 0
 pred hosted 0
 pred net 0
+pred panelgamma 0
 pred pkg 0
 pred rescue 0
 pred setup 0

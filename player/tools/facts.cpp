@@ -430,6 +430,7 @@ int values()
     FD_TRAIT(kBacklightMax) FD_TRAIT(kBacklightTop) FD_TRAIT(kLed) FD_TRAIT(kLedKind) FD_TRAIT(kLedRed)
     FD_TRAIT(kLedBlue) FD_TRAIT(kLedLampLevels) FD_TRAIT(kLedPatterns) FD_TRAIT(kLedPwm) FD_TRAIT(kLedPicks)
     FD_TRAIT(kLedDefaults) FD_TRAIT(kLedLights) FD_TRAIT(kLedBlocks)
+    FD_TRAIT(kPanelGamma)
     FD_TRAIT(kBatterySupply) FD_TRAIT(kAcOnline) FD_TRAIT(kUsbOnline) FD_TRAIT(kAxpReg) FD_TRAIT(kAxpVoltage)
     FD_TRAIT(kCellVoltage) FD_TRAIT(kChargeCurrent) FD_TRAIT(kChargeNormal) FD_TRAIT(kCardHost)
     FD_TRAIT(kBlockDir)
@@ -484,6 +485,7 @@ int values()
     pred("gpufloor", *board::kGpuFloorNode);
     pred("hosted", board::kHosted);
     pred("net", !strcmp(FD_STR(FD_NET), "1"));
+    pred("panelgamma", *board::kPanelGamma);
     pred("pkg", board::kPlayerPkg);
     pred("rescue", board::kRescue);
     pred("setup", board::kSetupForm != board::SetupForm::None);

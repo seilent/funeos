@@ -165,6 +165,7 @@ constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase", 
 
 constexpr int kBacklightMax = 255;
 constexpr int kBacklightTop = kBacklightMax;
+constexpr const char* kPanelGamma = "/dev/mtk_disp";
 constexpr const char* kLed = "";
 constexpr LedKind kLedKind = LedKind::Pattern;
 constexpr const char* kLedRed = "";

@@ -162,6 +162,7 @@ constexpr const char* kFilters[] = {"fast", "fast phase", "slow phase", "slow", 
 
 constexpr int kBacklightMax = 256;
 constexpr int kBacklightTop = kBacklightMax;
+constexpr const char* kPanelGamma = "";
 constexpr const char* kLed = "";
 constexpr LedKind kLedKind = LedKind::Pattern;
 constexpr const char* kLedRed = "";

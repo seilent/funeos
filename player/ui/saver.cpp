@@ -5289,8 +5289,11 @@ void Saver::mem_regions(std::vector<MemRegion>& out) const
     };
     for (const MvSlot& s : mv_slot_)
         text(s);
-    for (const MvSlot& s : mv_page_)
+    for (const MvSlot& s : mv_page_) {
         text(s);
+        for (const MvSlot& v : s.turned)
+            text(v);
+    }
     for (const MvSlot* s : {&mv_card_, &mv_card_old_, &mv_ahead_, &mv_word_})
         text(*s);
     if (mv_fx_ && mv_fx_->done.load(std::memory_order_acquire))
@@ -7627,8 +7630,11 @@ size_t Saver::mv_text_bytes() const
     };
     for (const MvSlot& s : mv_slot_)
         add(s);
-    for (const MvSlot& s : mv_page_)
+    for (const MvSlot& s : mv_page_) {
         add(s);
+        for (const MvSlot& v : s.turned)
+            add(v);
+    }
     for (const MvSlot* s : {&mv_card_, &mv_card_old_, &mv_ahead_, &mv_word_})
         add(*s);
     return n + mv_rule_cov_.capacity() + mv_rule_runs_.bytes();
@@ -7884,6 +7890,14 @@ Saver::MvTime Saver::mv_time(const MvSlot& s) const
     t.out = s.leave >= 0 ? mv_out(*s.plan, s.phrase) : mv_out_in(s.plan, s.phrase, s.lag);
     t.from = (l.pair >= 0 && l.pair < s.phrase ? s.plan->lines[(size_t)l.pair].ms : l.show) + s.lag;
     return t;
+}
+
+int64_t Saver::mv_age(const MvSlot& s, const MvTime& tm, int64_t pos, int64_t now)
+{
+    if (s.leave >= 0)
+        pos = tm.show + s.lag + s.cut_e + (now - s.leave);
+    int64_t e = pos - tm.show - s.lag - s.wait;
+    return s.in_at < 0 ? e : s.in_pos >= 0 ? std::max(e, now - s.in_at) : e + s.lift;
 }
 
 int64_t Saver::mv_off_in(const std::shared_ptr<const MvPlan>& p, int i, int64_t lag) const
@@ -10281,17 +10295,14 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
     }
     if (s.g.empty())
         return false;
-    for (size_t r0 = 0, r1 = 1; r0 < laid.size(); r0 = r1++) {
-        while (r1 < laid.size() && laid[r1].row == laid[r0].row)
-            r1++;
-        int turn = mv_layout(look, laid[r0].row->layout).turn;
+    auto spin = [&](size_t r0, size_t r1, int turn) {
         auto ours = [&](const MvGlyph& g) { return (size_t)(g.run / 2) >= r0 && (size_t)(g.run / 2) < r1; };
         Rect u;
         for (const MvGlyph& g : s.g)
             if (turn && ours(g))
                 u = u.empty() ? g.box : u.unite(g.box);
         if (u.empty())
-            continue;
+            return;
         bool quarter = turn == 90 || turn == -90;
         double th = turn * M_PI / 180, c = quarter ? 0 : std::cos(th), sn = quarter ? turn / 90 : std::sin(th),
                cx = (u.x0 + u.x1) / 2.0, cy = (u.y0 + u.y1) / 2.0;
@@ -10312,11 +10323,17 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
             g.ox = (int)std::lround(cx + dx * c - dy * sn);
             g.oy = (int)std::lround(cy + dx * sn + dy * c);
             g.along = g.ox;
-            g.angle = (int16_t)turn;
+            g.angle = (int16_t)(g.angle + turn);
             g.box = {g.ox + (int)std::floor(x0), g.oy + (int)std::floor(y0), g.ox + (int)std::ceil(x1),
                      g.oy + (int)std::ceil(y1)};
         }
+    };
+    for (size_t r0 = 0, r1 = 1; r0 < laid.size(); r0 = r1++) {
+        while (r1 < laid.size() && laid[r1].row == laid[r0].row)
+            r1++;
+        spin(r0, r1, mv_layout(look, laid[r0].row->layout).turn);
     }
+    spin(0, laid.size(), s.turn);
     if (s.cursor >= 0) {
         const MvGlyph& c = s.g[(size_t)s.cursor];
         for (const std::pair<int, int>& p : pens) {
@@ -10802,6 +10819,23 @@ void Saver::mv_want_pages(int64_t now, int64_t pos)
             s = MvSlot{};
             continue;
         }
+        const MvPage& kg = mv_pages_->look->pages[r.page];
+        for (uint8_t k = 0; k < kg.n_keys; k++) {
+            bool have = !kg.keys[k].turn;
+            for (const MvSlot& v : s.turned)
+                have = have || v.turn == kg.keys[k].turn;
+            if (have)
+                continue;
+            MvSlot v;
+            v.plan = mv_plan_;
+            v.pages = mv_pages_;
+            v.page = (int)x;
+            v.ground = mv_gen_;
+            v.turn = kg.keys[k].turn;
+            v.base = (int8_t)(free - mv_page_);
+            if (mv_lay_page(v, r))
+                s.turned.push_back(std::move(v));
+        }
         fresh |= 1u << (free - mv_page_);
     }
     for (int i = 0; fresh && i < kMvPages; i++) {
@@ -10829,6 +10863,24 @@ void Saver::mv_want_pages(int64_t now, int64_t pos)
         if (s.posted && !s.ready && s.job->done.load(std::memory_order_acquire)) {
             s.ready = true;
             full_ = true;
+        }
+        for (MvSlot& v : s.turned) {
+            v.plan = s.plan;
+            v.pages = s.pages;
+            v.page = s.page;
+            v.lag = s.lag;
+            v.wait = s.wait;
+            v.leave = s.leave;
+            v.cut_e = s.cut_e;
+            v.in_at = s.in_at;
+            v.in_pos = s.in_pos;
+            v.lift = s.lift;
+            v.pick = s.pick;
+            v.lower = s.lower;
+            v.picked = s.picked;
+            v.legible = s.legible;
+            mv_hold(v, false);
+            v.ready = v.ready || (v.posted && v.job->done.load(std::memory_order_acquire));
         }
     }
 }
@@ -11826,7 +11878,9 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
     }
     if ((id >= kMvLine && id < kMvLine + kMvSlots) || (id >= kMvPage && id < kMvPage + kMvPages) || id == kMvCard ||
         id == kMvCardOld || id == kMvWord) {
-        const MvSlot& s = id >= kMvPage && id < kMvPage + kMvPages ? mv_page_[id - kMvPage]
+        const MvSlot& b = id >= kMvPage && id < kMvPage + kMvPages ? mv_page_[id - kMvPage] : mv_word_;
+        const MvSlot& s = id >= kMvPage && id < kMvPage + kMvPages
+                              ? (b.live >= 0 && (size_t)b.live < b.turned.size() ? b.turned[(size_t)b.live] : b)
                           : id == kMvWord                         ? mv_word_
                           : id == kMvCard                         ? mv_card_
                           : id == kMvCardOld                      ? mv_card_old_
@@ -11931,17 +11985,14 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         (s.page < 0 && (s.phrase < 0 || (size_t)s.phrase >= s.plan->lines.size())) || (s.page >= 0 && !s.pages))
         return;
     MvTime tm = mv_time(s);
-    int64_t off = tm.off, e = pos - tm.show - s.lag - s.wait, out = tm.out, from = tm.from;
+    int64_t off = tm.off, e = mv_age(s, tm, pos, now), out = tm.out, from = tm.from;
     if (s.wait > 0 && tm.show + s.lag + s.wait >= off)
         return;
     if (s.leave >= 0) {
         int64_t at = tm.show + s.lag + s.cut_e;
         off = std::min(off, at);
         pos = at + (now - s.leave);
-        e = pos - tm.show - s.lag - s.wait;
     }
-    if (s.in_at >= 0)
-        e = s.in_pos >= 0 ? std::max(e, now - s.in_at) : e + s.lift;
     if (pos < from || pos >= off + out)
         return;
     const MvLayout& lay = mv_layout(*s.plan->look, s.layout);
@@ -12005,7 +12056,8 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         sa = field ? 0 : std::min(s.pick.halo_a, kMvLegibleA);
     uint32_t halo = glow ? lay.glow : s.pick.halo;
     int tx = s.x + j->ink.x0 - j->pad, ty = s.y + j->ink.y0 - j->pad;
-    MvQuads qd{f, op, end, (uint16_t)(s.page >= 0 ? kMvPage + (&s - mv_page_) : kMvLine + (&s - mv_slot_)), mv_drop_};
+    int slot = s.base >= 0 ? s.base : (int)(&s - (s.page >= 0 ? mv_page_ : mv_slot_));
+    MvQuads qd{f, op, end, (uint16_t)(s.page >= 0 ? kMvPage + slot : kMvLine + slot), mv_drop_};
     auto strip = [&](const Rect& b, int band) {
         return Rect{b.x0 - j->ink.x0 + j->pad, b.y0 - j->ink.y0 + j->pad + band * j->lh,
                     b.x1 - j->ink.x0 + j->pad, b.y1 - j->ink.y0 + j->pad + band * j->lh};
@@ -13883,7 +13935,18 @@ void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) cons
             const MvPage& g = s.pages->look->pages[s.pages->recs[(size_t)s.page].page];
             int64_t in = pos - s.pages->recs[(size_t)s.page].show - s.lag - s.in0;
             bool fade = g.in == MvPass::Fade || g.in == MvPass::BlurFade;
-            mv_line_ops(t, s, pos, now, fade ? a * alpha256(ratio(in, g.in_ms)) >> 8 : a, lop, cap);
+            s.live = -1;
+            if (!s.turned.empty() && g.n_keys >= 2) {
+                int64_t kt = mv_age(s, mv_time(s), pos, now) - (g.from_reveal ? s.reveal : 0);
+                int i = 0;
+                while (i + 1 < g.n_keys && g.keys[i + 1].ms <= kt)
+                    i++;
+                for (size_t v = 0; v < s.turned.size(); v++)
+                    if (s.turned[v].turn == g.keys[i].turn && s.turned[v].ready)
+                        s.live = (int8_t)v;
+            }
+            const MvSlot& d = s.live >= 0 ? s.turned[(size_t)s.live] : s;
+            mv_line_ops(t, d, pos, now, fade ? a * alpha256(ratio(in, g.in_ms)) >> 8 : a, lop, cap);
         }
     mv_rule_ops(t, pos, a, lop, cap);
     cap = scratch ? (uint16_t)(op + std::max(0, room - under)) : end;

@@ -284,8 +284,8 @@ constexpr bool mv_valid(const MvLook& k)
         if (!g.n_rows || !g.rows || g.span == MvPageSpan::Both || !id(g.frame) || (g.keep && g.lead_ms) ||
             (g.n_keys && (g.n_keys < 2 || !g.keys || g.zoom_ms > 0)))
             return false;
-        for (uint8_t j = 1; j < g.n_keys; j++)
-            if (g.keys[j].ms < g.keys[j - 1].ms)
+        for (uint8_t j = 0; j < g.n_keys; j++)
+            if ((j && g.keys[j].ms < g.keys[j - 1].ms) || !angle(g.keys[j].turn))
                 return false;
         for (uint8_t r = 0; r < g.n_rows; r++) {
             const MvTitleRow& w = g.rows[r];
@@ -293,6 +293,9 @@ constexpr bool mv_valid(const MvLook& k)
                 (w.field == MvField::Count && (!k.layouts[w.layout].count || w.label || w.joiner)) ||
                 k.layouts[w.layout].box.kind == MvBoxKind::Hair)
                 return false;
+            for (uint8_t j = 0; j < g.n_keys; j++)
+                if (!angle(k.layouts[w.layout].turn + g.keys[j].turn))
+                    return false;
         }
     }
     for (uint8_t r = 0; r < k.n_frame; r++)

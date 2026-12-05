@@ -937,6 +937,9 @@ private:
         std::vector<Rect> stops;
         int64_t type_ms = 0, in0 = 0;
         std::vector<uint8_t> inks;
+        std::vector<MvSlot> turned;
+        int8_t turn = 0, base = -1;
+        mutable int8_t live = -1;
     };
     struct MvRules {
         std::shared_ptr<const MvPlan> plan;
@@ -1075,6 +1078,7 @@ private:
                                             int64_t pos);
     void mv_want_pages(int64_t now, int64_t pos);
     MvTime mv_time(const MvSlot& s) const;
+    static int64_t mv_age(const MvSlot& s, const MvTime& tm, int64_t pos, int64_t now);
     void mv_bars_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int ea, uint16_t& op,
                      uint16_t end) const;
     int mv_fill_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op, uint16_t end) const;

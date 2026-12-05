@@ -64,6 +64,7 @@ pseq=$("$repo/build/sign/fwseq.sh" "$pin")
 [[ $pseq != 0 ]] || die "$pin gives no seq"
 pinrev=$(kind_board_rev "$gitdir" "$board" "$pin") || die "no refs/board/$board/$pin and no tag $pin in $gitdir (FUNEOS_SIGN_GIT)"
 st=("$repo/build/sign/fwstate.py")
+allowf=$repo/build/sign/helpers-allow.txt
 sha() { sha256sum < "$1" | cut -c1-64; }
 pd='' w='' td='' ssys='' rec='' pr=''
 wr=() wl=()
@@ -90,11 +91,25 @@ pin_tree() {
 helpers() {
     local hout=$a/player/out-helpers log=$a/pl-helpers-$board.log putc gen=gen what=player_files types="a regular file" ok=f
     local inlog=$a/pl-helpers-$board.inputs.log rfs= pimg new l c r sl conf sw= nonet=() ns=() nohome=() sd=() lk=() wrote=()
-    local -A sk=()
+    local hver hr hpick=1
+    local -A sk=() alw=()
     [[ $kind == V1Ota ]] || gen=stage what=stage_rootfs types="a file or a link" ok="f l"
     putc=$(git -C "$gitdir" log -1 --format=%ct "$pinrev") && [[ $putc =~ ^[0-9]+$ ]] ||
         die "no commit time for $pin in $gitdir"
     [[ -n ${FUNEOS_CACHE:-} ]] || die "set FUNEOS_CACHE to the mirror's own cache"
+    hver=$(field "$a" version) || die "$a/.funeos-release names no version"
+    if [[ $mode == helpers ]]; then
+        [[ $hver =~ ^[A-Za-z0-9._+-]+$ ]] || die "$a/.funeos-release names no version token"
+        if hr=$(kind_board_rev "$gitdir" "$board" "$hver"); then
+            [[ $hr == "$hrev" ]] || die "$a/.funeos-release names $hver, which is $hr in $gitdir, not the mirror's rev $hrev"
+        else
+            hpick=0
+            echo "pl-sign: helpers check: $hver names no ref in $gitdir, so no row of $allowf applies" >&2
+        fi
+    else
+        [[ $hver =~ ^v[0-9]+\.[0-9]+\.([1-9][0-9]*|[0-9]+\.[0-9]+)$ ]] || die "$a/.funeos-release names no tag version"
+    fi
+    allow_read
     if [[ $kind == A105Ab ]]; then
         [[ $mode == helpers || -n ${es:-} && -n ${gs:-} ]] ||
             die "the a105 helpers check runs only after both mirrors' players and GL helpers compare equal"
@@ -192,7 +207,7 @@ helpers() {
             die "$a/$board_outdir/$board_arch/funeos-gl is not the funeos-gl the helpers build of $a's tree writes"
     fi
     (
-        local p r t all=() keep=() miss=() differ=() other=() tl=() img=() skip=("${excl[@]}" etc/funeos/build)
+        local p r t ps bs n rh gh all=() keep=() miss=() differ=() other=() alwd=() tl=() img=() skip=("${excl[@]}" etc/funeos/build)
         ht=$(mktemp -d "$a/work/out/.pl-helpers.XXXXXX")
         trap '[[ -z $rec ]] || { writes && : > "$pd/rec-done"; } || echo "pl-sign: the writes record $rec is not whole" >&2
             mountpoint -q "$ht/iso" && sudo -n umount "$ht/iso"; mountpoint -q "$ht/iso" || rm -rf "${ht:?}"' EXIT
@@ -260,7 +275,19 @@ helpers() {
         done
         ((${#miss[@]} == 0)) || die "no file in the rootfs of $pinf for ${miss[*]}"
         for p in "${differ[@]}"; do
-            [[ $p == etc/funeos/formats ]] || { other+=("$p"); continue; }
+            if [[ $p != etc/funeos/formats ]]; then
+                [[ -n ${alw[$p]:-} ]] || { other+=("$p"); continue; }
+                read -r ps bs n <<< "${alw[$p]}"
+                [[ -f $ht/rn/$p && ! -L $ht/rn/$p && -f $ht/$gen/$p && ! -L $ht/$gen/$p ]] &&
+                    [[ $kind != A105Ab || $(stat -c %a "$ht/rn/$p") == "$(stat -c %a "$ht/$gen/$p")" ]] ||
+                    die "$p of $a's $what differs from the rootfs of $pin in type or mode, $allowf:$n allows its content only"
+                rh=$(sha "$ht/rn/$p") gh=$(sha "$ht/$gen/$p")
+                [[ $rh == "$ps" && $gh == "$bs" ]] ||
+                    die "$p is sha256 $gh in $a's $what and $rh in the rootfs of $pin, $allowf:$n allows $bs and $ps"
+                echo "pl-sign: helpers check: $p of $a's $what is sha256 $gh and the rootfs of $pin $rh, as $allowf:$n lists" >&2
+                alwd+=("$p")
+                continue
+            fi
             r=$(awk 'FILENAME == ARGV[1] {if (!($1 in w)) o[++n] = $1; w[$1] = $2; next}
                 !($1 in w) && !($1 in g) {o[++n] = $1}
                 {g[$1] = $2}
@@ -271,9 +298,14 @@ helpers() {
             done <<< "${r:-the same rows in other bytes}"
         done
         ((${#other[@]} == 0)) || die "not byte equal to the rootfs of $pinf: ${other[*]} (content)"
-        ((${#differ[@]} == 0)) || exit 1
-        echo "pl-sign: helpers check: the ${#keep[@]} files of $a's $what byte equal to the rootfs of $pin," \
-            "the package's ${excl[*]}, etc/funeos/build and the image's tools ${img[*]} not compared${rec:+, its writes in $rec}" >&2
+        for p in "${!alw[@]}"; do
+            [[ " ${alwd[*]} " == *" $p "* ]] ||
+                die "$allowf:${alw[$p]##* } allows $p for $board $pin $hver, and the compare finds no such difference"
+        done
+        ((${#differ[@]} == ${#alwd[@]})) || exit 1
+        echo "pl-sign: helpers check: the $((${#keep[@]} - ${#alwd[@]})) files of $a's $what byte equal to the rootfs of $pin," \
+            "${alwd[*]:+${alwd[*]} at the sha256 pairs $allowf lists, }the package's ${excl[*]}, etc/funeos/build and the image's" \
+            "tools ${img[*]} not compared${rec:+, its writes in $rec}" >&2
     ) || die "the helpers check refuses $board: it wants every file of $a's $what but the package's files and" \
         "the image's tools byte equal to the rootfs of $pin"
     if [[ -n $rec ]]; then
@@ -298,6 +330,25 @@ rset() {
 }
 pset() {
     find "$@" -printf '%p\0' | LC_ALL=C sort -z
+}
+allow_read() {
+    local l n=0 bd pv tv p ps bs x
+    local -A seen=()
+    [[ -f $allowf && ! -L $allowf ]] || die "no $allowf"
+    while IFS= read -r l || [[ -n $l ]]; do
+        n=$((n + 1))
+        bd= pv= tv= p= ps= bs= x=
+        read -r bd pv tv p ps bs x <<< "$l"
+        [[ -z $x && $l == "$bd $pv $tv $p $ps $bs" && $bd =~ ^[a-z0-9]+$ && $pv =~ ^v[0-9]+\.[0-9]+\.(0|[0-9]+\.[0-9]+)$ &&
+            $tv =~ ^v[0-9]+\.[0-9]+\.([1-9][0-9]*|[0-9]+\.[0-9]+)$ &&
+            $p =~ ^[A-Za-z0-9_][A-Za-z0-9._+-]*(/[A-Za-z0-9_][A-Za-z0-9._+-]*)*$ && $ps =~ ^[0-9a-f]{64}$ && $bs =~ ^[0-9a-f]{64}$ ]] ||
+            die "$allowf:$n is not a row of board, pin tag, tag, path, pin sha256 and build sha256"
+        [[ $p != etc/funeos/formats ]] || die "$allowf:$n names etc/funeos/formats, which only its rows decide"
+        [[ $ps != "$bs" ]] || die "$allowf:$n gives $p one sha256 on both sides"
+        [[ -z ${seen[$bd $pv $tv $p]:-} ]] || die "$allowf:$n names $bd $pv $tv $p again, first at line ${seen[$bd $pv $tv $p]}"
+        seen[$bd $pv $tv $p]=$n
+        ((hpick == 0)) || [[ $bd != "$board" || $pv != "$pin" || $tv != "$hver" ]] || alw[$p]="$ps $bs $n"
+    done < "$allowf"
 }
 clog() {
     { printf '%s' "$1"; shift; printf ' %q' "$@"; echo; } >> "$pd/calls"

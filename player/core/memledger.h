@@ -51,6 +51,17 @@ inline void set(const void* owner, Class c, size_t cap, size_t bytes)
     s->cls.store((int)c, std::memory_order_release);
 }
 
+inline void shift(const void* owner, size_t was, size_t now)
+{
+    Slot* s = find(owner);
+    if (!s)
+        return;
+    if (now > was)
+        s->bytes.fetch_add(now - was, std::memory_order_relaxed);
+    else
+        s->bytes.fetch_sub(was - now, std::memory_order_relaxed);
+}
+
 inline void drop(const void* owner)
 {
     Slot* s = find(owner);

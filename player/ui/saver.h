@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/memledger.h"
 #include "../core/tween.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
@@ -578,6 +579,9 @@ private:
                 c->fetch_add(m - n, std::memory_order_relaxed);
             else if (m < n)
                 c->fetch_sub(n - m, std::memory_order_relaxed);
+            if constexpr (board::kMem.ledger)
+                if (m != n)
+                    mem::shift(c.get(), n, m);
             n = m;
         }
     };

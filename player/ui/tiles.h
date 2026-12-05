@@ -52,6 +52,20 @@ inline bool tile_maps(const Image& img)
     return n >= (board::kMem.ledger ? kOwnMapBytes : kMallocMapBytes);
 }
 
+inline std::shared_ptr<std::atomic<uint32_t>> tile_charge()
+{
+    if constexpr (board::kMem.ledger) {
+        auto* c = new std::atomic<uint32_t>(0);
+        mem::set(c, mem::Class::Tiles, board::kMem.tiles, 0);
+        return std::shared_ptr<std::atomic<uint32_t>>(c, [](std::atomic<uint32_t>* p) {
+            mem::drop(p);
+            delete p;
+        });
+    } else {
+        return std::make_shared<std::atomic<uint32_t>>(0);
+    }
+}
+
 template <bool Ledger> struct TileSlot {};
 
 template <> struct TileSlot<true> {
@@ -271,7 +285,7 @@ private:
     std::list<uint64_t> lru_;
     std::vector<uint64_t> pins_, set_;
     size_t bytes_ = 0, room_charge_ = 0;
-    std::shared_ptr<std::atomic<uint32_t>> charge_ = std::make_shared<std::atomic<uint32_t>>(0);
+    std::shared_ptr<std::atomic<uint32_t>> charge_ = tile_charge();
     Slot slot_;
     uint64_t frame_ = 1, mark_ = 0, rev_ = 0, gen_ = 0, stops_ = 0, dry_mark_ = ~0ull, dry_rev_ = ~0ull;
     uint64_t room_mark_ = ~0ull, room_rev_ = ~0ull;

@@ -926,7 +926,7 @@ private:
         uint8_t layout = 0;
         bool mirror = false;
         fx grow = 0;
-        std::vector<Rect> boxes, stars;
+        std::vector<Rect> boxes, stars, hairs;
         uint32_t box_rgb = 0;
         uint8_t star = kMvNone;
         int page = -1;

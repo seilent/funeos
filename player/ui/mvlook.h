@@ -17,7 +17,7 @@ enum class MvPlace : uint8_t { Band, Row, Home, Edge };
 enum class MvEvKind : uint8_t { Fill, Wash, Flash, Blur, Bars, Sprite, Card, Prism, Mono, Border, Spot };
 enum class MvEvGroup : uint8_t { Ground, Under, Over };
 enum class MvMark : uint8_t { TrackStart, TrackEnd, Entry, LineStart, Change, GapStart, GapEnd, Page };
-enum class MvBoxKind : uint8_t { None, Bar, Under, Pill, Rules, Rule, Grid, Disc, Beads, Cell, Side };
+enum class MvBoxKind : uint8_t { None, Bar, Under, Pill, Rules, Rule, Grid, Disc, Beads, Cell, Side, Hair };
 enum class MvShape : uint8_t { Leaf, Petal, Star, Lamp, Glow, Arc, Dot, Disc };
 enum class MvStep : uint8_t { Line, Block };
 enum class MvField : uint8_t { Title, Artist, Album, Header, Label, Count, Song };
@@ -290,7 +290,8 @@ constexpr bool mv_valid(const MvLook& k)
         for (uint8_t r = 0; r < g.n_rows; r++) {
             const MvTitleRow& w = g.rows[r];
             if (w.layout >= k.n_layouts || !id(w.label_layout) ||
-                (w.field == MvField::Count && (!k.layouts[w.layout].count || w.label || w.joiner)))
+                (w.field == MvField::Count && (!k.layouts[w.layout].count || w.label || w.joiner)) ||
+                k.layouts[w.layout].box.kind == MvBoxKind::Hair)
                 return false;
         }
     }

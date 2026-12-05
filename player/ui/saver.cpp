@@ -10164,8 +10164,11 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
         runs(l);
         auto span = [&](int g) { return stack ? std::max(l.lw, l.nw) : l.lw + g + l.nw; };
         int gap = l.lw && !stack ? fx_round(fx_mul(r.gap, fx_int(l.st.px))) : 0,
-            lo = text_px(ly.min_size ? ly.min_size : ly.size),
-            far = ly.turn == 90 || ly.turn == -90 ? kPortraitH - 2 * m : wide,
+            lo = text_px(ly.min_size ? ly.min_size : ly.size), edge = fx_round(fx_mul(ly.box.lead, fx_int(l.st.px))),
+            hair = fx_round(fx_mul(ly.box.bottom - ly.box.top, fx_int(kPortraitH))) - 2 * edge,
+            far = ly.turn != 90 && ly.turn != -90 ? wide
+                  : ly.box.kind == MvBoxKind::Hair ? std::max(1, hair)
+                                                   : kPortraitH - 2 * m,
             room = ly.wrap ? std::min(far, fx_round(fx_mul(ly.wrap, fx_int(text_px(ly.size))))) : far;
         if (span(gap) > room && l.st.px > lo) {
             int was = l.st.px;
@@ -10393,6 +10396,22 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
         s.y = gy;
     } else {
         mv_place(*lay, pin, s.x, s.y);
+    }
+    s.hairs.clear();
+    for (size_t r = 0; r < laid.size(); r++) {
+        const MvBox& hb = mv_layout(look, laid[r].row->layout).box;
+        Rect u;
+        for (const MvGlyph& g : s.g)
+            if (hb.kind == MvBoxKind::Hair && (size_t)(g.run / 2) == r)
+                u = u.empty() ? g.box : u.unite(g.box);
+        if (u.empty())
+            continue;
+        int w = std::max(1, fx_round(tok::mvRule)), x0 = s.x + (u.x0 + u.x1 - w) / 2,
+            gap = fx_round(fx_mul(hb.lead, fx_int(laid[r].st.px))), y0 = fx_round(fx_mul(hb.top, fx_int(kPortraitH))),
+            y1 = fx_round(fx_mul(hb.bottom, fx_int(kPortraitH)));
+        for (Rect h : {Rect{x0, y0, x0 + w, s.y + u.y0 - gap}, Rect{x0, s.y + u.y1 + gap, x0 + w, y1}})
+            if (!h.empty())
+                s.hairs.push_back(h);
     }
     if (cn) {
         int sz = std::max(1, fx_round(fx_mul(cn->size, fx_int(em)))), pitch = fx_round(fx_mul(cn->pitch, fx_int(em)));
@@ -12749,6 +12768,13 @@ void Saver::mv_card_ops(Frame& f, int64_t pos, int64_t now, int a, uint16_t& op,
                         o->a = std::min(ca, 256);
                     }
             }
+            for (const Rect& h : c.hairs)
+                if (op < end && f.n < Frame::kOps - kMvTail)
+                    if (Op* o = f.add(OpKind::Fill, op++)) {
+                        o->src = {h.x0 + dx, h.y0 + dy, h.x1 + dx, h.y1 + dy};
+                        o->rgb = mv_ink(hl, up);
+                        o->a = std::min(ca * alpha256(tok::mvRuleA) >> 8, 256);
+                    }
             return;
         }
         uint32_t ink = look.credits == kMvNone ? up.ink : up.dark ? cl.rgb : cl.rgb_light;

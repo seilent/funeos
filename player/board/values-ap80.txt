@@ -197,6 +197,7 @@ trait kArtPreload 0
 trait kSaverGroundCut 0
 trait kBackdropRows 1
 trait kMixBands 1
+trait kFlatRuns 1
 trait kSaverPhases 4
 trait kBtCleared 1
 trait kReceiverPeriod 512

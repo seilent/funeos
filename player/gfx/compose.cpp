@@ -2285,6 +2285,24 @@ void mix_scaled565(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows>&
     }
 }
 
+template <class L, class Span, class One>
+void flat_row(uint32_t* d, const uint32_t* s, int x0, int x1, const FlatRowsT<X888, L>& t, int y, Span span, One one)
+{
+    int x = x0;
+    for (uint32_t i = t.at[(size_t)y]; i < t.at[(size_t)y + 1]; i++) {
+        const auto& r = t.runs[i];
+        int r0 = std::max((int)r.x0, x0), r1 = std::min((int)r.x1, x1);
+        if (r1 - r0 < kFlatRun)
+            continue;
+        if (x < r0)
+            span(d + x, s + x, r0 - x);
+        kern::fill_lines(d + r0, one(r.v), r1 - r0);
+        x = r1;
+    }
+    if (x < x1)
+        span(d + x, s + x, x1 - x);
+}
+
 }
 
 template <class F, class L>
@@ -2294,7 +2312,8 @@ void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, uint32_t color
 }
 
 template <class F, class L>
-void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, Rect p, uint32_t color, int a, bool motion)
+void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, Rect p, uint32_t color, int a, bool motion,
+           const FlatRowsT<F, L>* flat)
 {
     prof::Scope ps(prof::Scrim);
     using T = typename F::T;
@@ -2309,6 +2328,21 @@ void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, Rect p, uint32
                 scrim_motion(page, dst, q, v, alpha5(a));
             else
                 scrim_lanes(page, dst, q, v, a);
+            return;
+        }
+    }
+    if constexpr (std::is_same_v<F, X888>) {
+        if (flat && a < 256 && flat->matches(page)) {
+            auto blend = [&](T* d, const T* s, int k) { kern::scrim_span(d, s, v, a, k); };
+            auto copy = [](T* d, const T* s, int k) { kern::copy_lines(d, s, k); };
+            for (int y = q.y0; y < q.y1; y++) {
+                const T* s = page.row(y);
+                T* d = dst.row(y);
+                if (a > 0)
+                    flat_row(d, s, q.x0, q.x1, *flat, y, blend, kern::Weigh(v, a, 256 - a));
+                else if (s != d)
+                    flat_row(d, s, q.x0, q.x1, *flat, y, copy, [](T c) { return c; });
+            }
             return;
         }
     }
@@ -3108,6 +3142,36 @@ void ink_rows_build(InkRowsT<F, L>& t, const SurfaceT<F, L>& layer, const uint8_
     }
 }
 
+template <class F, class L> void flat_rows_build(FlatRowsT<F, L>& t, const SurfaceT<F, L>& s, uint32_t gen)
+{
+    using T = typename F::T;
+    using Run = typename FlatRowsT<F, L>::Run;
+    t.px = nullptr;
+    t.at.clear();
+    t.runs.clear();
+    if (!s.px || s.w <= 0 || s.h <= 0 || s.w > UINT16_MAX)
+        return;
+    t.px = s.px;
+    t.w = s.w;
+    t.h = s.h;
+    t.stride = s.stride;
+    t.gen = gen;
+    t.at.reserve((size_t)s.h + 1);
+    t.at.push_back(0);
+    for (int y = 0; y < s.h; y++) {
+        const T* p = s.row(y);
+        for (int x = 0; x < s.w;) {
+            int e = x + 1;
+            while (e < s.w && p[e] == p[x])
+                e++;
+            if (e - x >= kFlatRun)
+                t.runs.push_back(Run{(uint16_t)x, (uint16_t)e, p[x]});
+            x = e;
+        }
+        t.at.push_back((uint32_t)t.runs.size());
+    }
+}
+
 template <class F, class L>
 bool fuse_rows(const RowSet<F, L>& under, const RowSet<F, L>& over, const SurfaceT<F, L>& dst, Rect clip,
                const typename F::T* ground, LinearScratch& sc)
@@ -3324,10 +3388,17 @@ GroundRunCount run888(const SurfaceT<X888, Rows>& dst, Rect c, const GroundRunT<
     GroundRunCount out;
     int a1 = std::clamp(g.a[0], 0, 256), a2 = std::clamp(g.a[1], 0, 256), n = c.x1 - c.x0;
     kern::Weigh w(g.ground, 256 - a1, a1);
+    const FlatRowsT<X888, Rows>* fr = g.n == 1 && g.flat && g.flat->matches(g.s[0]) ? g.flat : nullptr;
+    auto weigh = [&](uint32_t* d, const uint32_t* s, int k) { kern::weigh_span(d, s, w, k); };
+    auto copy = [](uint32_t* d, const uint32_t* s, int k) { kern::copy_lines(d, s, k); };
     for (int y = c.y0; y < c.y1; y++) {
         uint32_t* d = dst.row(y) + c.x0;
         const uint32_t* p = g.s[0].row(y) + c.x0;
-        if (g.n == 1 && a1 >= 256) {
+        if (fr && a1 >= 256) {
+            flat_row(dst.row(y), g.s[0].row(y), c.x0, c.x1, *fr, y, copy, [](uint32_t v) { return v; });
+        } else if (fr) {
+            flat_row(dst.row(y), g.s[0].row(y), c.x0, c.x1, *fr, y, weigh, w);
+        } else if (g.n == 1 && a1 >= 256) {
             kern::copy_lines(d, p, n);
         } else if (g.n == 1) {
             kern::weigh_span(d, p, w, n);
@@ -4906,7 +4977,9 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
 
 #define FD_COMPOSE(F, L)                                                                                              \
     template void scrim<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, uint32_t, int, bool);                     \
-    template void scrim<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, Rect, uint32_t, int, bool);               \
+    template void scrim<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, Rect, uint32_t, int, bool,                \
+                              const FlatRowsT<F, L>*);                                                                \
+    template void flat_rows_build<F, L>(FlatRowsT<F, L>&, const SurfaceT<F, L>&, uint32_t);                           \
     template void blend_shifted<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, Rect, int, int, bool);            \
     template void scrim_shifted<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, const SurfaceT<F, L>&, uint32_t,  \
                                       int, Rect, int, int, bool, const PageShift<F, L>&);                             \

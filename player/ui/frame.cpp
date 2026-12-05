@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <type_traits>
 
 #include "../core/curves.h"
@@ -911,6 +912,46 @@ bool scrim_fits(const Frame& f, const Op& q, const LayerRef& l, const Op& n, con
     return same_rect(shift(n.src, dx, dy).intersect(r), r);
 }
 
+bool flat_same(const FlatRows& a, const FlatRows& b, int y)
+{
+    uint32_t i = a.at[(size_t)y], j = b.at[(size_t)y], n = a.at[(size_t)y + 1] - i;
+    if (b.at[(size_t)y + 1] - j != n)
+        return false;
+    for (uint32_t k = 0; k < n; k++) {
+        const FlatRows::Run &p = a.runs[i + k], &q = b.runs[j + k];
+        if (p.x0 != q.x0 || p.x1 != q.x1 || p.v != q.v)
+            return false;
+    }
+    return true;
+}
+
+const FlatRows* flat_of(FrameScratch& sc, const LayerRef& l)
+{
+    if (!board::kFlatRuns || !std::is_same_v<LiveF, X888> || !l.flat || !l.gen || !l.s.px ||
+        l.fmt != LayerFmt::Opaque || l.mask || l.ox || l.oy)
+        return nullptr;
+    if (!sc.flat)
+        sc.flat = std::make_unique<FlatRows>();
+    FlatRows& t = *sc.flat;
+    if (!t.matches(l.s) || t.gen != l.gen) {
+        prof::Scope ps(prof::FlatBuild);
+        flat_rows_build(t, l.s, l.gen);
+        sc.flat_builds++;
+    } else if (sc.check) {
+        FlatRows fresh;
+        flat_rows_build(fresh, l.s, l.gen);
+        uint32_t bad = 0;
+        for (int y = 0; y < l.s.h; y++)
+            bad += !flat_same(t, fresh, y);
+        if (bad) {
+            fprintf(stderr, "funeos: flat rows stale %u\n", bad);
+            t.clear();
+            return nullptr;
+        }
+    }
+    return t.matches(l.s) ? &t : nullptr;
+}
+
 bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt& t, Rect oc, Rect nc, fx dx, fx dy,
                 const FrameSources& src, FrameScratch& sc, const Plan* pl)
 {
@@ -992,6 +1033,7 @@ bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt
         sc.scrim_store = store;
     }
     Surface cs = surface_of(static_cast<Pix*>(const_cast<void*>(store)), t.s.w, t.s.h);
+    const FlatRows* fr = n.a < 256 ? flat_of(sc, l) : nullptr;
     auto act = [&](int y) { return mine && (st[y] & kBuilt) ? 0 : (st[y] & kSeen) ? 1 : 2; };
     bool direct = false, built = false, copied = false;
     for (int y = r.y0; y < r.y1;) {
@@ -1003,7 +1045,7 @@ bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt
         while (e < r.y1 && !(skip && skip[e]) && act(e) == a)
             e++;
         if (a == 2) {
-            scrim(l.s, t.s, Rect{r.x0, y, r.x1, e}, n.rgb, n.a, false);
+            scrim(l.s, t.s, Rect{r.x0, y, r.x1, e}, n.rgb, n.a, false, fr);
             for (int j = y; j < e; j++)
                 st[j] |= kSeen;
             sc.scrim_rows_direct += (uint32_t)(e - y);
@@ -1011,7 +1053,7 @@ bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt
             direct = true;
         } else {
             if (a == 1) {
-                scrim(l.s, cs, Rect{0, y, t.s.w, e}, n.rgb, n.a, false);
+                scrim(l.s, cs, Rect{0, y, t.s.w, e}, n.rgb, n.a, false, fr);
                 for (int j = y; j < e; j++)
                     st[j] |= kBuilt;
                 if (sc.held)
@@ -1827,6 +1869,8 @@ void run_draw(const Plan& pl, const Frame& f, Tgt& t, FrameScratch& sc)
         g.s[k] = pl.ql[k].s;
         g.a[k] = f.ops[pl.q0 + k].a;
     }
+    if (g.n == 1)
+        g.flat = flat_of(sc, pl.ql[0]);
     g.bound = pl.bound;
     GroundBandT<LiveF, LiveL> b;
     if (pl.w >= 0) {
@@ -2515,6 +2559,8 @@ size_t FrameScratch::bytes() const
         n += mv_off->bytes();
     if (fresh)
         n += fresh->bytes();
+    if (flat)
+        n += flat->bytes();
     n += table_bytes(*this) + stale.capacity() * sizeof(stale[0]) +
          (row_cover.capacity() + row_fuse.capacity() + row_under.capacity() + row_fill.capacity() + row_k.capacity()) +
          row_g.capacity() * sizeof(Pix) +
@@ -2550,6 +2596,7 @@ void FrameScratch::release()
     std::vector<int>().swap(over_x);
     std::vector<int>().swap(over_y);
     drop_scrim();
+    drop_flat();
     map_scale = 0;
     mip.reset();
     lin.reset();
@@ -3165,6 +3212,8 @@ void FrameScratch::drop_scrim()
     if (held)
         held->comp_valid = false;
 }
+
+void FrameScratch::drop_flat() { flat.reset(); }
 
 void FrameScratch::drop_mv()
 {

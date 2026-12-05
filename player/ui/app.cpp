@@ -38404,10 +38404,12 @@ bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
         r.fmt = LayerFmt::Opaque;
         r.keyed = false;
         r.gen = app->layer0_gen_;
+        r.flat = true;
 #ifdef FD_GL
         if (app->over_landing_) {
             r.s = app->ovpage_.surface();
             r.gen = app->ovpage_ver_ + 1;
+            r.flat = false;
         }
 #endif
         return true;
@@ -40051,8 +40053,10 @@ void App::frame_at(int64_t now, Presenter& p)
     if (over_ != Over::None || (phase_ != Phase::Home && phase_ != Phase::Page) || move_.live() || pan_moving_ ||
         pan_drag_)
         lat_at_ = -1;
-    if (over_ == Over::None)
+    if (over_ == Over::None) {
         backend_.scratch().drop_scrim();
+        backend_.scratch().drop_flat();
+    }
 #ifdef FD_GL
     if (!np_under_.buf.pix.empty() && !np_moving() && !in_stack(PageId::Np))
         np_under_ = Layer(0, 0);

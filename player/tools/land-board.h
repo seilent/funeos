@@ -11,6 +11,7 @@ constexpr bool kFbRotated = false;
 constexpr bool kMipPan = false;
 constexpr bool kWarpPrefetch = false;
 constexpr bool kWarpRowWalk = false;
+constexpr bool kFlatRuns = false;
 constexpr int kNpStartMs = 120;
 constexpr bool kGlyphsAhead = false;
 constexpr bool kFontCopyLock = false;

@@ -40,6 +40,7 @@ template <> struct ToneT<X888> {
 };
 using Tone = ToneT<LiveF>;
 
+template <class F, class L> struct FlatRowsT;
 template <class F = LiveF, class L = LiveL> struct PageShift {
     const SurfaceT<F, L>* ground = nullptr;
     int y0 = 0, y1 = 0, dy = 0;
@@ -48,7 +49,7 @@ template <class F = LiveF, class L = LiveL>
 void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, uint32_t color, int a256, bool motion = false);
 template <class F = LiveF, class L = LiveL>
 void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, Rect portrait, uint32_t color, int a256,
-           bool motion = false);
+           bool motion = false, const FlatRowsT<F, L>* flat = nullptr);
 template <class F = LiveF, class L = LiveL>
 void blend_shifted(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect portrait, int dy, int a256,
                    bool motion = false);
@@ -140,6 +141,29 @@ using InkRows = InkRowsT<>;
 template <class F = LiveF, class L = LiveL>
 void ink_rows_build(InkRowsT<F, L>& t, const SurfaceT<F, L>& layer, const uint8_t* mask, uint32_t key, uint32_t gen,
                     int y0, int y1);
+template <class F = LiveF, class L = LiveL> struct FlatRowsT {
+    using T = typename F::T;
+    struct Run {
+        uint16_t x0 = 0, x1 = 0;
+        T v = 0;
+    };
+    const T* px = nullptr;
+    int w = 0, h = 0, stride = 0;
+    uint32_t gen = 0;
+    std::vector<uint32_t> at;
+    std::vector<Run> runs;
+
+    bool matches(const SurfaceT<F, L>& s) const { return px == s.px && w == s.w && h == s.h && stride == s.stride; }
+    size_t bytes() const { return at.capacity() * sizeof(uint32_t) + runs.capacity() * sizeof(Run); }
+    void clear()
+    {
+        px = nullptr;
+        std::vector<uint32_t>().swap(at);
+        std::vector<Run>().swap(runs);
+    }
+};
+template <class F = LiveF, class L = LiveL>
+void flat_rows_build(FlatRowsT<F, L>& t, const SurfaceT<F, L>& s, uint32_t gen);
 struct LinearScratch {
     std::vector<int> cols, rows;
     std::vector<uint64_t> h[2];
@@ -177,6 +201,7 @@ template <class F = LiveF, class L = LiveL> struct GroundRunT {
     int n = 0;
     uint32_t key, ground;
     bool bound = false, keyed;
+    const FlatRowsT<F, L>* flat = nullptr;
 
     GroundRunT(uint32_t k, uint32_t g, bool kd) : key(k), ground(g), keyed(kd) {}
 };

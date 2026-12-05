@@ -287,7 +287,7 @@ std::vector<PartState> Journal::part_states() const
 {
     std::vector<PartState> out;
     for (const auto& l : lines_) {
-        if (l.first == "done")
+        if (l.first == "done" || (l.first == "stop" && first_word(l.second) == "rolled_back"))
             for (PartState& p : out)
                 p.open = false;
         if (l.first != "write" && l.first != "rollback")

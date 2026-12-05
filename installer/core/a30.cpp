@@ -13,21 +13,51 @@
 
 namespace fd::inst {
 
+struct A30Source {
+    struct Window {
+        uint64_t off = 0, len = 0;
+        std::string sha;
+    };
+    std::string sha;
+    uint64_t size = 0, room = 0;
+    std::vector<Window> windows;
+    std::function<bool(size_t, std::vector<uint8_t>&)> load;
+};
+
+struct A30Stage {
+    std::string dir;
+    std::vector<std::pair<std::string, std::string>> saved;
+    std::vector<A30Source::Window> saved_windows, windows;
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> entries;
+    const A30Release* r = nullptr;
+    const char* words = nullptr;
+    uint64_t total = 0, done = 0, said = 0;
+};
+
+enum class A30Put { Ok, Cut, Failed, Tries, Journal };
+
 namespace {
 
 const char kTableText[] =
 #include "a30.inc"
     ;
 
+using Window = A30Source::Window;
+
 constexpr uint64_t kChainBytes = 0x500000, kNvpTable = 0x2000, kNvpCluster = 0x2000, kListLine = 256, kWindowLine = 128;
-constexpr uint64_t kProgressMs = 2000, kMb = 1000000;
+constexpr uint64_t kProgressMs = 2000, kMb = 1000000, kBlank = 4ull << 20;
 constexpr size_t kEbrMax = 64;
+constexpr int kTries = 2;
 const char* const kHeadParts[] = {"bootimg", "tee1", "tee2", "android"};
+const char* const kWriteOrder[] = {"android", "tee1", "tee2", "bootimg"};
 const char* const kTwice[] = {"bootimg", "tee1", "tee2"};
 const char* const kSetFiles[] = {"android.windows", "backup.sha256", "before.sha256"};
 constexpr const char* kWindowed = "android";
 constexpr const char* kWindows = "android.windows";
+constexpr const char* kWindowsEntry = "windows";
+constexpr const char* kContents = "contents";
 constexpr const char* kRowChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-";
+const uint8_t kFatHead[] = {0xf0, 0xff, 0xff, 0x0f, 0xff, 0xff, 0xff, 0x0f, 0xff, 0xff, 0xff, 0x0f};
 
 struct NvpNode {
     const char* name;
@@ -55,6 +85,7 @@ struct ModelSet {
     bool ranged = false;
     std::vector<LayoutRow> layout;
     std::vector<std::string> stock, classes;
+    std::vector<std::pair<std::string, std::string>> targets;
     std::vector<HeadRow> heads;
     const LayoutRow* row(const std::string& n) const
     {
@@ -73,8 +104,8 @@ struct ModelSet {
 };
 
 struct SizeClass {
-    std::string name;
-    uint64_t mid = 0, lo = 0, hi = 0, sectors = 0;
+    std::string name, label;
+    uint64_t mid = 0, lo = 0, hi = 0, sectors = 0, reserved = 0, fat = 0, cluster = 0, length = 0;
 };
 
 struct ModelTable {
@@ -85,6 +116,13 @@ struct ModelTable {
         for (const ModelSet& s : sets)
             if (s.name == n)
                 return &s;
+        return nullptr;
+    }
+    const SizeClass* size_class(const std::string& n) const
+    {
+        for (const SizeClass& c : classes)
+            if (c.name == n)
+                return &c;
         return nullptr;
     }
 };
@@ -237,23 +275,23 @@ std::string table_row(const std::vector<std::string>& w, ModelTable& t)
     }
     if (k == "class") {
         SizeClass c;
-        uint64_t v = 0;
         bool ok = w.size() == 12 && table_num(w[2], c.mid, 16) && c.mid <= 0xff && table_num(w[3], c.lo) &&
-                  table_num(w[4], c.hi) && c.lo < c.hi && table_num(w[5], c.sectors);
-        for (size_t i = 6; ok && i < 11; i++)
-            ok = i == 9 || table_num(w[i], v);
+                  table_num(w[4], c.hi) && c.lo < c.hi && table_num(w[5], c.sectors) && table_num(w[6], c.reserved) &&
+                  table_num(w[7], c.fat) && table_num(w[8], c.cluster) && w[9].size() <= 11 &&
+                  table_num(w[10], c.length);
         if (!ok)
             return "want class <gb> <mid byte> <low> <high> <sectors> <reserved> <fat> <cluster> <label> <length> "
                    "<source>";
         c.name = w[1];
+        c.label = w[9];
         t.classes.push_back(c);
         return "";
     }
     if (!s)
         return "no set row before this " + k + " row";
-    if (k == "target")
-        return w.size() == 5 ? "" : "want target <set> <entry> <part> <source>";
-    if (k == "member" && w.size() == 4) {
+    if (k == "target" && w.size() == 5) {
+        s->targets.push_back({w[3], w[2]});
+    } else if (k == "member" && w.size() == 4) {
         s->classes.push_back(w[2]);
     } else if (k == "range" && w.size() == 5 && table_num(w[2], s->lo) && table_num(w[3], s->hi) && s->lo < s->hi) {
         s->ranged = true;
@@ -299,19 +337,35 @@ std::string table_check(const ModelTable& t)
                 return "set " + s.name + " row " + r.name + " does not start where the row before it ends";
             at = r.start + r.size;
         }
-        if (!s.ranged || !end || end->start != s.hi || at != s.hi)
-            return "set " + s.name + " rows do not tile its range up to an unsized row";
+        if (!s.ranged || !end || end->start != s.hi || at != s.hi || end->name != kContents)
+            return "set " + s.name + " rows do not tile its range up to its contents row";
         if (!s.row("nvp") || s.row("nvp")->size < kNvpTable * 2 || s.stock.size() != 4)
             return "set " + s.name + " has no nvp row or not four stock parts";
         for (const std::string& p : s.stock)
             if (!listed(kHeadParts, p) || !s.row(p))
                 return "set " + s.name + " stock part " + p + " is not one of the four";
+        for (const char* p : kHeadParts) {
+            auto n = std::count_if(s.targets.begin(), s.targets.end(), [&](const auto& x) { return x.first == p; });
+            auto e = std::find_if(s.targets.begin(), s.targets.end(), [&](const auto& x) { return x.first == p; });
+            if (n != 1 || !listed(kA30Names, e->second) || e->second == "heads" || e->second == kWindowsEntry ||
+                (e->second == kWindowed) != (std::string(p) == kWindowed))
+                return "set " + s.name + " has no one target row for " + p;
+        }
+        if (s.targets.size() != std::size(kHeadParts))
+            return "set " + s.name + " has a target row for another part";
         for (const std::string& c : s.classes)
             if (std::none_of(t.classes.begin(), t.classes.end(), [&](const SizeClass& x) { return x.name == c; }))
                 return "set " + s.name + " names no class " + c;
         std::string why = heads_check(s.heads, s);
         if (!why.empty())
             return "set " + s.name + " heads: " + why;
+    }
+    for (const SizeClass& c : t.classes) {
+        uint64_t data = c.reserved + 2 * c.fat;
+        if (c.reserved < 4 || !c.cluster || c.cluster > 0xff || c.length != (data + c.cluster) * kSector ||
+            c.length > kMtkContentsMax || kBlank > c.sectors * kSector || c.sectors < data + c.cluster ||
+            ((c.sectors - data) / c.cluster + 2) * 4 > c.fat * kSector)
+            return "class " + c.name + " is not a FAT32 that fits its sectors";
     }
     return t.sets.empty() ? "no set rows" : "";
 }
@@ -531,6 +585,16 @@ const HeadRow* heads_row(const std::vector<HeadRow>& rows, const std::string& ki
     return nullptr;
 }
 
+std::vector<std::string> spaced(const std::string& line)
+{
+    std::vector<std::string> w;
+    size_t at = 0;
+    for (size_t sp; (sp = line.find(' ', at)) != std::string::npos; at = sp + 1)
+        w.push_back(line.substr(at, sp - at));
+    w.push_back(line.substr(at));
+    return w;
+}
+
 std::string release_heads(const A30Release& r, const ModelSet& s, std::vector<HeadRow>& out)
 {
     const UptEntry* e = r.entry("heads");
@@ -550,11 +614,7 @@ std::string release_heads(const A30Release& r, const ModelSet& s, std::vector<He
     std::istringstream in(text);
     std::string line;
     while (std::getline(in, line)) {
-        std::vector<std::string> w;
-        size_t at = 0;
-        for (size_t sp; (sp = line.find(' ', at)) != std::string::npos; at = sp + 1)
-            w.push_back(line.substr(at, sp - at));
-        w.push_back(line.substr(at));
+        std::vector<std::string> w = spaced(line);
         HeadRow h;
         bool seq_form = w.size() == 6 && (w[2] == "0" || (w[2].size() <= 10 && w[2][0] >= '1' && w[2][0] <= '9'));
         bool len_form = w.size() == 6 && !w[4].empty() && w[4][0] >= '1' && w[4][0] <= '9';
@@ -624,6 +684,358 @@ bool mtk_cut(const MtkError& e)
            e.status == MtkStatus::Transfer || e.status == MtkStatus::Cut;
 }
 
+void le_put(uint8_t* p, uint64_t v, int n)
+{
+    for (int i = 0; i < n; i++)
+        p[i] = (uint8_t)(v >> (8 * i));
+}
+
+std::string windows_parse(const std::string& text, uint64_t size, std::vector<Window>& out)
+{
+    out.clear();
+    if (text.empty() || text.back() != '\n')
+        return "the window list does not end in a newline";
+    std::istringstream in(text);
+    std::string line;
+    uint64_t at = 0;
+    while (std::getline(in, line)) {
+        std::vector<std::string> w = spaced(line);
+        Window x;
+        uint64_t i = 0;
+        if (w.size() != 4 || !table_num(w[0], i, 10) || !table_num(w[1], x.off, 10) || !table_num(w[2], x.len, 10) ||
+            !sha_form(w[3]) || i != out.size() || x.off != at || at >= size ||
+            x.len != std::min<uint64_t>(kPartChunk, size - at))
+            return "window row " + std::to_string(out.size()) + " is not <index> <offset> <length> <sha256> in order";
+        x.sha = w[3];
+        out.push_back(x);
+        at += x.len;
+    }
+    return at == size ? "" : "the windows do not cover " + std::to_string(size) + " bytes";
+}
+
+bool list_row(const std::string& list, const std::string& name, std::string& sha, uint64_t& bytes)
+{
+    sha.clear();
+    bytes = 0;
+    for (const std::string& l : lines_of(list)) {
+        std::vector<std::string> w = spaced(l);
+        if (w.size() == 2 && w[1] == name && sha_form(w[0]))
+            sha = w[0];
+        if (w.size() == 3 && w[0] == "bytes" && w[1] == name && !table_num(w[2], bytes, 10))
+            bytes = 0;
+    }
+    return !sha.empty() && bytes;
+}
+
+bool file_part(const std::string& path, uint64_t at, uint64_t n, const std::string& sha, std::vector<uint8_t>& out)
+{
+    out.assign((size_t)n, 0);
+    FILE* f = open_file(path, "rb");
+    bool ok = f && seek_file(f, at) && fread(out.data(), 1, out.size(), f) == out.size();
+    if (f)
+        fclose(f);
+    uint8_t h[32];
+    sig::sha256(out.data(), out.size(), h);
+    return ok && hex(h, sizeof h) == sha;
+}
+
+std::string set_check(const std::string& dir, const std::string& list, const ModelSet& s, A30Stage& st)
+{
+    std::string text, sha, rows;
+    uint64_t n = 0;
+    st.saved.clear();
+    if (is_link(dir) || !read_file(path_join(dir, list), text))
+        return list + " did not read";
+    for (const std::string& p : s.stock) {
+        if (!list_row(text, p + ".img", sha, n) || n != s.row(p)->size)
+            return list + " has no whole row for " + p + ".img";
+        if (sha256_file(path_join(dir, p + ".img")) != sha)
+            return p + ".img does not read as " + list + " says";
+        st.saved.push_back({p, sha});
+    }
+    if (!list_row(text, kWindows, sha, n) || !read_file(path_join(dir, kWindows), rows) || rows.size() != n)
+        return list + " has no whole row for " + kWindows;
+    uint8_t h[32];
+    sig::sha256(rows.data(), rows.size(), h);
+    if (hex(h, sizeof h) != sha)
+        return std::string(kWindows) + " does not read as " + list + " says";
+    std::string why = windows_parse(rows, s.row(kWindowed)->size, st.saved_windows);
+    return why.empty() ? "" : std::string(kWindows) + ": " + why;
+}
+
+std::string entry_of(const ModelSet& s, const std::string& part)
+{
+    for (const auto& t : s.targets)
+        if (t.first == part)
+            return t.second;
+    return "";
+}
+
+std::string release_parts(const A30Release& r, const ModelSet& s, A30Stage& st)
+{
+    const UptEntry* we = r.entry(kWindowsEntry);
+    const UptEntry* ae = r.entry(kWindowed);
+    std::vector<uint8_t> b;
+    if (!we || !ae || !file_part(r.upt, we->off, we->size, hex(we->sha, sizeof we->sha), b))
+        return "the windows entry";
+    std::string why = windows_parse(std::string(b.begin(), b.end()), ae->size, st.windows);
+    if (!why.empty())
+        return "windows: " + why;
+    for (const auto& t : s.targets) {
+        const UptEntry* e = r.entry(t.second);
+        if (!e || !e->size || e->size > s.row(t.first)->size)
+            return "the " + t.second + " entry does not fit the player's " + t.first;
+        if (t.second == kWindowed || std::any_of(st.entries.begin(), st.entries.end(),
+                                                 [&](const auto& x) { return x.first == t.second; }))
+            continue;
+        if (!file_part(r.upt, e->off, e->size, hex(e->sha, sizeof e->sha), b))
+            return "the " + t.second + " entry";
+        st.entries.push_back({t.second, b});
+    }
+    return "";
+}
+
+const HeadRow* read_row(const std::vector<HeadRow>& rows, const std::string& kind, const Sums& reads)
+{
+    for (size_t i = 0; i + 4 <= rows.size(); i += 4) {
+        bool all = rows[i].kind == kind;
+        for (size_t k = i; all && k < i + 4; k++)
+            all = sum_of(reads, rows[k].part + " " + std::to_string(rows[k].length)) == rows[k].sha;
+        if (all)
+            return &rows[i];
+    }
+    return nullptr;
+}
+
+std::vector<std::string> begun(const Journal& j)
+{
+    std::vector<std::string> out;
+    for (const auto& l : j.lines()) {
+        std::istringstream in(l.second);
+        std::string part, word;
+        in >> part >> word;
+        if (l.first == "flow")
+            out.clear();
+        if (l.first == "write" && word == "begin" && std::find(out.begin(), out.end(), part) == out.end())
+            out.push_back(part);
+    }
+    return out;
+}
+
+bool rolling(const Journal& j)
+{
+    bool back = false;
+    for (const auto& l : j.lines()) {
+        std::istringstream in(l.second);
+        std::string part, word;
+        in >> part >> word;
+        back = l.first != "flow" && (back || (l.first == "rollback" && word == "begin"));
+    }
+    return back;
+}
+
+bool asked(const Journal& j, const std::string& what)
+{
+    for (const auto& l : j.lines())
+        if (l.first == "asked" && l.second == what)
+            return true;
+    return false;
+}
+
+std::string restore_sub(const Journal& j, const std::string& folder)
+{
+    std::string sub, unit;
+    for (const auto& l : j.lines()) {
+        std::istringstream in(l.second);
+        std::string word, s;
+        in >> word >> s;
+        if (l.first == "stock" && (word == "saved" || word == "kept") && stamp_form(s))
+            sub = s;
+    }
+    if (sub.empty() && read_file(path_join(folder, "unit.txt"), unit))
+        for (const std::string& l : lines_of(unit))
+            if (head_word(l) == "set" && l.size() > 4 && stamp_form(l.substr(4)))
+                sub = l.substr(4);
+    return sub;
+}
+
+std::string restore_check(const Journal& j, const ModelSet& set, A30Stage& st, const HeadRow*& row)
+{
+    uint64_t floor = 0;
+    for (const auto& l : j.lines())
+        for (size_t i = 0; l.first == "heads" && i + 4 <= set.heads.size(); i += 4)
+            if (set.heads[i].kind == "sony" && set.heads[i].row == l.second)
+                floor = std::max(floor, set.heads[i].seq);
+    row = nullptr;
+    std::string bad = set_check(st.dir, "backup.sha256", set, st);
+    if (!bad.empty())
+        return bad;
+    Sums seen;
+    const HeadRow* h = heads_row(set.heads, "sony", set, st.dir, st.saved, seen);
+    if (!h)
+        return "its parts are in no Sony row";
+    if (h->seq < floor)
+        return "it is older than the player's Sony firmware";
+    row = h;
+    return "";
+}
+
+std::string target_of(const ModelSet& s, const SizeClass& c, const std::vector<uint8_t>& head, uint64_t ua,
+                      const std::string& part, const A30Source& src, const Window& x, MtkAllowlist& out)
+{
+    const LayoutRow* r = s.row(part);
+    Chain ch = chain_read(head);
+    if (!r || r->pn < 2 || !ch.bad.empty())
+        return "no checked row for " + part;
+    auto e = std::find_if(ch.entries.begin(), ch.entries.end(), [&](const Entry& y) { return y.pn == r->pn; });
+    if (e == ch.entries.end() || e->start != r->start || (r->sized && e->size != r->size))
+        return "the player's " + part + " is not where the table puts it";
+    uint64_t room = r->sized ? r->size : src.room, n = (x.len + kSector - 1) / kSector * kSector;
+    if (!r->sized && (room > c.sectors * kSector || r->start > ua || room > ua - r->start))
+        return "the player's " + part + " write runs past its span";
+    if (r->start < kMtkPartBase || x.off % kSector || !n || x.off > room || n > room - x.off)
+        return "a window of the player's " + part + " runs past its row";
+    out.targets = {{part, r->start + x.off, n}};
+    return "";
+}
+
+std::string fat32_image(const SizeClass& c, int64_t now, std::vector<uint8_t>& out)
+{
+    std::string id = random_hex(4), t = utc_stamp(now);
+    uint64_t v = 0, y = 0, mo = 0, d = 0, h = 0, mi = 0, se = 0;
+    if (id.size() != 8 || !table_num(id, v, 16) || t.size() != 15 || !table_num(t.substr(0, 4), y, 10) ||
+        !table_num(t.substr(4, 2), mo, 10) || !table_num(t.substr(6, 2), d, 10) || !table_num(t.substr(9, 2), h, 10) ||
+        !table_num(t.substr(11, 2), mi, 10) || !table_num(t.substr(13, 2), se, 10))
+        return "no volume id or clock for the FAT32";
+    out.assign((size_t)c.length, 0);
+    uint8_t* b = out.data();
+    const uint8_t jump[] = {0xeb, 0x58, 0x90};
+    memcpy(b, jump, sizeof jump);
+    memcpy(b + 3, "SONY    ", 8);
+    le_put(b + 11, kSector, 2);
+    b[13] = (uint8_t)c.cluster;
+    le_put(b + 14, c.reserved, 2);
+    b[16] = 2;
+    b[21] = 0xf0;
+    le_put(b + 24, 16, 2);
+    le_put(b + 26, 4, 2);
+    le_put(b + 32, c.sectors, 4);
+    le_put(b + 36, c.fat, 4);
+    le_put(b + 44, 2, 4);
+    le_put(b + 48, 1, 2);
+    le_put(b + 50, 2, 2);
+    b[66] = 0x29;
+    le_put(b + 67, v, 4);
+    memset(b + 71, ' ', 11);
+    memcpy(b + 71, c.label.data(), c.label.size());
+    memcpy(b + 82, "FAT32   ", 8);
+    b[510] = 0x55;
+    b[511] = 0xaa;
+    memcpy(b + 2 * kSector, b, kSector);
+    for (uint64_t s : {1, 3}) {
+        uint8_t* f = b + s * kSector;
+        le_put(f, 0x41615252, 4);
+        le_put(f + 484, 0x61417272, 4);
+        le_put(f + 488, 0xffffffff, 4);
+        le_put(f + 492, 2, 4);
+        f[510] = 0x55;
+        f[511] = 0xaa;
+    }
+    for (uint64_t k = 0; k < 2; k++)
+        memcpy(b + (c.reserved + k * c.fat) * kSector, kFatHead, sizeof kFatHead);
+    uint8_t* e = b + (c.reserved + 2 * c.fat) * kSector;
+    memset(e, ' ', 11);
+    memcpy(e, c.label.data(), c.label.size());
+    e[11] = 0x28;
+    le_put(e + 22, h << 11 | mi << 5 | se / 2, 2);
+    le_put(e + 24, y >= 1980 ? (y - 1980) << 9 | mo << 5 | d : 0, 2);
+    return "";
+}
+
+bool fat32_kept(const std::vector<uint8_t>& b, uint64_t sectors)
+{
+    return b.size() >= kSector && b[0] == 0xeb && b[2] == 0x90 && b[510] == 0x55 && b[511] == 0xaa &&
+           memcmp(b.data() + 82, "FAT32   ", 8) == 0 && (b[11] | b[12] << 8) == (int)kSector &&
+           le32(b.data() + 32) == sectors;
+}
+
+std::string mem_sha(const std::vector<uint8_t>& b)
+{
+    uint8_t h[32];
+    sig::sha256(b.data(), b.size(), h);
+    return hex(h, sizeof h);
+}
+
+A30Source release_source(const ModelSet& s, const A30Stage& st, const std::string& part)
+{
+    A30Source src;
+    std::string entry = entry_of(s, part);
+    const UptEntry* e = st.r->entry(entry);
+    src.sha = hex(e->sha, sizeof e->sha);
+    src.size = e->size;
+    if (entry == kWindowed) {
+        src.windows = st.windows;
+        std::string path = st.r->upt;
+        uint64_t off = e->off;
+        std::vector<Window> wins = st.windows;
+        src.load = [path, off, wins](size_t k, std::vector<uint8_t>& out) {
+            return file_part(path, off + wins[k].off, wins[k].len, wins[k].sha, out);
+        };
+        return src;
+    }
+    auto held = std::find_if(st.entries.begin(), st.entries.end(), [&](const auto& x) { return x.first == entry; });
+    const std::vector<uint8_t>* bytes = &held->second;
+    src.windows = {{0, e->size, src.sha}};
+    src.load = [bytes](size_t, std::vector<uint8_t>& out) {
+        out = *bytes;
+        return true;
+    };
+    return src;
+}
+
+A30Source saved_source(const ModelSet& s, const A30Stage& st, const std::string& part)
+{
+    A30Source src;
+    src.sha = sum_of(st.saved, part);
+    src.size = s.row(part)->size;
+    src.windows = part == kWindowed ? st.saved_windows : std::vector<Window>{{0, src.size, src.sha}};
+    std::string path = path_join(st.dir, part + ".img");
+    std::vector<Window> wins = src.windows;
+    src.load = [path, wins](size_t k, std::vector<uint8_t>& out) {
+        return file_part(path, wins[k].off, wins[k].len, wins[k].sha, out);
+    };
+    return src;
+}
+
+A30Source blank_source()
+{
+    A30Source src;
+    src.size = src.room = kBlank;
+    src.sha = mem_sha(std::vector<uint8_t>(kBlank, 0));
+    src.windows = {{0, kBlank, src.sha}};
+    src.load = [](size_t, std::vector<uint8_t>& out) {
+        out.assign(kBlank, 0);
+        return true;
+    };
+    return src;
+}
+
+A30Source fat_source(const std::vector<uint8_t>& img)
+{
+    A30Source src;
+    std::vector<uint8_t> first = img, head(img.begin(), img.begin() + 3 * kSector);
+    memset(first.data(), 0, kSector);
+    memset(first.data() + 2 * kSector, 0, kSector);
+    src.size = src.room = img.size();
+    src.sha = mem_sha(img);
+    src.windows = {{0, img.size(), mem_sha(first)}, {0, head.size(), mem_sha(head)}};
+    src.load = [first, head](size_t k, std::vector<uint8_t>& out) {
+        out = k ? head : first;
+        return true;
+    };
+    return src;
+}
+
 }
 
 Flow::Step Flow::a30_step(const Seen& s)
@@ -643,8 +1055,10 @@ Flow::Step Flow::a30_step(const Seen& s)
                 return told(Outcome::Failed, "release", refused, state_name());
         }
         start_flow(want_ != "install" ? want_ : funeos ? "a30-update" : "a30-install", series);
-        if (!entry && !s.dev.serial.empty())
-            j_.add("serial", s.dev.serial);
+        if (!entry && !s.dev.serial.empty()) {
+            serial_ = s.dev.serial;
+            j_.add("serial", serial_);
+        }
         if (!io_.folder.empty())
             j_.add("folder", io_.folder);
         if (j_.broken())
@@ -674,15 +1088,17 @@ Flow::Step Flow::a30_step(const Seen& s)
     bool ran = begun && j_.add("run", run_id_ + " " + unix_text());
     if (ran)
         w = a30_session(m);
-    bool ended = m.finish().ok();
+    bool cut = w.res.code == "lost", ended = !cut && m.finish().ok();
     if (ended)
         lost_at_ = usb_.lost;
+    if (ended && bound_ && j_.has("done"))
+        j_.add("reboot");
     m.close();
     if (key.empty())
         w = told(Outcome::Stopped, "cid", why, state_name());
     else if (begun && !ran)
         w = journal_failed();
-    if (!ended && !lost() && w.kind == 2)
+    if (!ended && !cut && !lost() && w.kind == 2)
         w.res.text += std::string(" ") + kA30NoEnd;
     return w;
 }
@@ -732,6 +1148,7 @@ Flow::Step Flow::a30_session(Mtk& m)
     a30_chip_ = chip;
     a30_set_.clear();
     a30_class_.clear();
+    a30_head_.clear();
     if (!j_.add("chip", a30_chip_))
         return journal_failed();
     a30_cleanup();
@@ -743,9 +1160,11 @@ Flow::Step Flow::a30_session(Mtk& m)
         return w;
     if (!a30_unit())
         return told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {unit}), state_name());
+    if (kind_ == "a30-resume")
+        return a30_resume(m);
+    if (kind_ == "a30-restore")
+        return a30_restore(m);
     bool install = kind_ == "a30-install", update = kind_ == "a30-update";
-    if (!install && !update && kind_ != "a30-backup")
-        return told(Outcome::Stopped, "not_built", kA30NotBuilt, state_name());
     std::string why;
     const ModelSet& set = *model_table(why).set(a30_set_);
     const A30Release* r = a30_release(a30_set_);
@@ -776,7 +1195,7 @@ Flow::Step Flow::a30_session(Mtk& m)
             return cancelled();
         nap(kSpaceMs);
     }
-    if (install && a30_ask_) {
+    if (install && (a30_ask_ || !asked(pending_, "erase"))) {
         std::string ser = j_.get("nvp_serial"), tail = key_.substr(key_.size() - 4);
         if (!io_.ui.ask(Ask::Erase, fill(kA30EraseAgain, {tail, ser == "unread" ? "not read" : ser})))
             return cancelled();
@@ -815,7 +1234,10 @@ Flow::Step Flow::a30_session(Mtk& m)
             return stop("unknown_head", kA30FuneosUnlisted);
         if (fune->seq >= r->seq)
             return stop("newer", kA30FuneosNewer);
-        return told(Outcome::Stopped, "not_built", kA30NotBuilt, state_name());
+        A30Stage st;
+        if (!a30_stage(st, sub, "before.sha256", w))
+            return w;
+        return a30_forward(m, st, std::vector<std::string>(std::begin(kWriteOrder), std::end(kWriteOrder)), false);
     }
     std::string kept = sony ? a30_kept(sums) : "";
     if (!kept.empty() && !drop_set(dir))
@@ -834,7 +1256,10 @@ Flow::Step Flow::a30_session(Mtk& m)
         return stop("other_kind", fill(kind, {"funeOS"}));
     if (!sony)
         return stop("unknown_head", fill(kA30UnknownSony, {held, sony_version(set)}));
-    return told(Outcome::Stopped, "not_built", kA30NotBuilt, state_name());
+    A30Stage st;
+    if (!a30_stage(st, kept.empty() ? sub : kept, "backup.sha256", w))
+        return w;
+    return a30_forward(m, st, std::vector<std::string>(std::begin(kWriteOrder), std::end(kWriteOrder)), true);
 }
 
 bool Flow::a30_guard(Mtk& m, Step& w)
@@ -953,6 +1378,7 @@ bool Flow::a30_guard(Mtk& m, Step& w)
     a30_ask_ = !a30_tied_ && !fresh;
     a30_set_ = own->name;
     a30_class_ = band->name;
+    a30_head_ = std::move(head);
     bool ok = j_.add("layout", "ok " + a30_set_) && j_.add("model", "ok " + a30_set_ + " " + a30_class_) &&
               (j_.has("series") || j_.add("series", a30_set_)) &&
               j_.add("nvp_serial", digits.empty() ? "unread" : digits) &&
@@ -982,7 +1408,8 @@ Flow::Step Flow::a30_read_failed(const MtkError& e, const std::string& what, con
         return reconnect();
     if (!dir.empty() && !drop_set(dir))
         io_.log.line("the unsaved set " + dir + " stays for the next run");
-    return told(Outcome::Stopped, "read", fill(kA30ReadFailed, {what, mtk_error_text(e)}), state_name());
+    const char* words = kind_ == "a30-restore" ? kA30RestoreRead : flow_wrote() ? kA30ReadCut : kA30ReadFailed;
+    return told(Outcome::Stopped, "read", fill(words, {what, mtk_error_text(e)}), state_name());
 }
 
 bool Flow::a30_save(Mtk& m, const std::string& dir, const std::vector<std::string>& parts, const std::string& list,
@@ -1235,6 +1662,428 @@ bool Flow::a30_mode(bool wrote, Step& w)
     if (resume)
         kind_ = "a30-resume";
     return true;
+}
+
+bool Flow::a30_confirmed(Step& w)
+{
+    std::vector<std::string> want = {"battery"};
+    if (kind_ == "a30-restore")
+        want.push_back("restore");
+    for (const std::string& a : want) {
+        if (asked(pending_, a))
+            continue;
+        io_.log.line("this run's journal holds no asked " + a + " line");
+        w = told(Outcome::Stopped, "unconfirmed",
+                 fill(kA30Unconfirmed, {a == "battery" ? "the battery level" : "the restore"}), state_name());
+        return false;
+    }
+    return true;
+}
+
+bool Flow::a30_stage(A30Stage& st, const std::string& sub, const std::string& list, Step& w)
+{
+    std::string why;
+    const ModelSet& set = *model_table(why).set(a30_set_);
+    if (!a30_confirmed(w))
+        return false;
+    st.dir = path_join(folder_, sub);
+    wait_line(fill(kA30Checking, {st.dir}));
+    why = stamp_form(sub) ? set_check(st.dir, list, set, st) : "the journal names no saved copy";
+    if (!why.empty()) {
+        io_.log.line("a30 the saved copy " + st.dir + ": " + why);
+        w = told(Outcome::Stopped, "rehash", fill(flow_wrote() ? kA30SetBadCut : kA30SetBad, {st.dir, why}),
+                 state_name());
+        return false;
+    }
+    if (!j_.add("rehash", "ok")) {
+        w = journal_failed();
+        return false;
+    }
+    st.r = a30_release(a30_set_);
+    if (!st.r) {
+        w = told(Outcome::Stopped, "release",
+                 fill(kA30NoRelease, {a30_set_ == kA50Board.board ? kA50Board.file : kA30Board.file}), state_name());
+        return false;
+    }
+    why = release_parts(*st.r, set, st);
+    if (why.empty())
+        return true;
+    io_.log.line("a30 release: " + why);
+    w = told(Outcome::Failed, "release",
+             fill(flow_wrote() ? kA30ReleaseCut : kA30ReleaseChanged, {st.r->upt, why, rerun_word()}), state_name());
+    return false;
+}
+
+void Flow::a30_tick(A30Stage& st, uint64_t n)
+{
+    st.done += n;
+    uint64_t t = io_.clock.now_ms() + 1;
+    if (st.said && t - st.said < kProgressMs)
+        return;
+    st.said = t;
+    wait_line(fill(st.words, {std::to_string(st.done / kMb), std::to_string(st.total / kMb)}));
+}
+
+A30Put Flow::a30_put(Mtk& m, A30Stage& st, const std::string& step, const std::string& part, const A30Source& src,
+                     std::string& why)
+{
+    std::string err;
+    const ModelTable& t = model_table(err);
+    const ModelSet& set = *t.set(a30_set_);
+    const SizeClass& cls = *t.size_class(a30_class_);
+    int tries = 0;
+    for (const auto& l : j_.lines()) {
+        std::istringstream in(l.second);
+        std::string p, n, kind;
+        in >> p >> n >> kind;
+        if (l.first == "flow")
+            tries = 0;
+        if (l.first == "try" && p == part && kind == step)
+            tries++;
+    }
+    if (tries >= kTries) {
+        why = "the player's " + part + " took its " + std::to_string(kTries) + " tries";
+        return A30Put::Tries;
+    }
+    if (!j_.add("try", part + " " + std::to_string(tries + 1) + " " + step))
+        return A30Put::Journal;
+    std::vector<MtkAllowlist> allow(src.windows.size());
+    for (size_t k = 0; k < src.windows.size(); k++) {
+        why = target_of(set, cls, a30_head_, m.emmc().ua_size, part, src, src.windows[k], allow[k]);
+        if (!why.empty())
+            return A30Put::Failed;
+    }
+    std::vector<uint8_t> buf;
+    for (size_t k = 0; k < src.windows.size(); k++) {
+        if (!src.load(k, buf) || buf.size() != src.windows[k].len) {
+            why = "the copy of the player's " + part + " changed since it was checked";
+            return A30Put::Failed;
+        }
+        if (!k && !j_.add(step, part + " begin " + src.sha))
+            return A30Put::Journal;
+        const MtkTarget& to = allow[k].targets[0];
+        MtkError e = m.write(allow[k], part, buf.data(), buf.size());
+        if (e.ok()) {
+            a30_tick(st, buf.size());
+            uint64_t at = 0;
+            bool same = true;
+            e = m.read(to.start, to.size, [&](const uint8_t* p, size_t n) {
+                size_t take = at < buf.size() ? (size_t)std::min<uint64_t>(n, buf.size() - at) : 0;
+                same = same && (!take || memcmp(p, buf.data() + at, take) == 0) &&
+                       std::all_of(p + take, p + n, [](uint8_t c) { return c == 0; });
+                at += n;
+                a30_tick(st, n);
+                return true;
+            });
+            if (e.ok() && !same) {
+                why = "the player's " + part + " read back differently";
+                if (step == "rollback" && !j_.add("rollback", part + " differ"))
+                    return A30Put::Journal;
+                return A30Put::Failed;
+            }
+        }
+        if (!e.ok()) {
+            why = mtk_error_text(e);
+            return mtk_cut(e) || lost() ? A30Put::Cut : A30Put::Failed;
+        }
+    }
+    io_.log.line("a30 " + step + " " + part + " written and read back");
+    return j_.add(step, part + " ok") ? A30Put::Ok : A30Put::Journal;
+}
+
+bool Flow::a30_layout_same(Mtk& m, Step& w)
+{
+    std::vector<uint8_t> b;
+    const char* words = kind_ == "a30-restore" ? kA30RestoreStopped : kA30WriteStopped;
+    MtkError e = m.read(0, kSector, [&](const uint8_t* p, size_t n) {
+        b.insert(b.end(), p, p + n);
+        return true;
+    });
+    if (!e.ok() && (mtk_cut(e) || lost())) {
+        w = reconnect();
+        return false;
+    }
+    std::string why = !e.ok() ? mtk_error_text(e) : "the partition table reads differently";
+    if (e.ok() && a30_head_.size() >= kSector && std::equal(b.begin(), b.end(), a30_head_.begin()))
+        return true;
+    io_.log.line("a30 the partition table after a write error: " + why);
+    w = told(Outcome::Failed, "layout", fill(words, {why}), state_name());
+    return false;
+}
+
+Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string>& todo, bool blank)
+{
+    std::string why;
+    const ModelSet& set = *model_table(why).set(a30_set_);
+    if (io_.ui.cancelled())
+        return cancelled();
+    st.words = kA30Writing;
+    st.done = st.said = 0;
+    st.total = blank ? 2 * kBlank : 0;
+    for (const std::string& p : todo)
+        st.total += 2 * st.r->entry(entry_of(set, p))->size;
+    for (const std::string& p : todo) {
+        A30Put r = a30_put(m, st, "write", p, release_source(set, st, p), why);
+        if (r == A30Put::Ok)
+            continue;
+        if (r == A30Put::Cut)
+            return reconnect();
+        if (r == A30Put::Journal)
+            return journal_failed();
+        io_.log.line("a30 write " + p + ": " + why);
+        std::vector<std::string> back = begun(j_);
+        bool blanked = std::find(back.begin(), back.end(), kContents) != back.end();
+        back.erase(std::remove(back.begin(), back.end(), std::string(kContents)), back.end());
+        if (r == A30Put::Tries && !blanked)
+            return told(Outcome::Stopped, "tries", fill(kA30TriesOut, {p}), state_name());
+        if (back.empty())
+            return told(Outcome::Failed, "write", fill(kA30WriteNone, {why}), state_name());
+        Step w;
+        if (r == A30Put::Failed && !a30_layout_same(m, w))
+            return w;
+        std::reverse(back.begin(), back.end());
+        return a30_back(m, st, back, why);
+    }
+    for (std::string last; blank;) {
+        A30Put r = a30_put(m, st, "write", kContents, blank_source(), why);
+        if (r == A30Put::Ok)
+            break;
+        if (r == A30Put::Cut)
+            return reconnect();
+        if (r == A30Put::Journal)
+            return journal_failed();
+        io_.log.line("a30 write contents: " + why);
+        if (r == A30Put::Tries) {
+            std::vector<std::string> back = begun(j_);
+            back.erase(std::remove(back.begin(), back.end(), std::string(kContents)), back.end());
+            std::reverse(back.begin(), back.end());
+            return a30_back(m, st, back, last.empty() ? why : last);
+        }
+        last = why;
+        Step w;
+        if (!a30_layout_same(m, w))
+            return w;
+    }
+    if (!j_.add("done", unix_text()))
+        return journal_failed();
+    return done("done", j_.flow() == "a30-update" ? kA30Updated : kA30Installed);
+}
+
+Flow::Step Flow::a30_back(Mtk& m, A30Stage& st, const std::vector<std::string>& todo, const std::string& cause)
+{
+    std::string why;
+    const ModelSet& set = *model_table(why).set(a30_set_);
+    st.words = kA30WritingBack;
+    st.done = st.said = st.total = 0;
+    for (const std::string& p : todo)
+        st.total += 2 * set.row(p)->size;
+    for (const std::string& p : todo)
+        for (std::string last;;) {
+            A30Put r = a30_put(m, st, "rollback", p, saved_source(set, st, p), why);
+            if (r == A30Put::Ok)
+                break;
+            if (r == A30Put::Cut)
+                return reconnect();
+            if (r == A30Put::Journal)
+                return journal_failed();
+            io_.log.line("a30 rollback " + p + ": " + why);
+            if (r == A30Put::Tries)
+                return told(Outcome::Failed, "rollback",
+                            cause.empty() ? fill(kA30BackCut, {last.empty() ? why : last})
+                                          : fill(kA30BackFailed, {cause}),
+                            state_name());
+            last = why;
+            Step w;
+            if (!a30_layout_same(m, w))
+                return w;
+        }
+    std::vector<std::string> began = begun(j_);
+    std::string text = cause.empty() ? std::string(kA30BackFinished) : fill(kA30RolledBack, {cause});
+    if (std::find(began.begin(), began.end(), kContents) != began.end())
+        text += std::string(" ") + kA30Erased;
+    return stop("rolled_back", text);
+}
+
+bool Flow::a30_sums(Mtk& m, A30Stage& st, const std::string& part, std::vector<uint64_t> at,
+                    std::vector<std::pair<std::string, std::string>>& out, Step& w)
+{
+    std::string why;
+    const LayoutRow& r = *model_table(why).set(a30_set_)->row(part);
+    std::sort(at.begin(), at.end());
+    at.erase(std::unique(at.begin(), at.end()), at.end());
+    std::vector<std::unique_ptr<sig::Sha256>> h;
+    for (size_t i = 0; i < at.size(); i++)
+        h.push_back(std::make_unique<sig::Sha256>());
+    uint64_t n = 0;
+    MtkError e = m.read(r.start, r.size, [&](const uint8_t* p, size_t k) {
+        for (size_t i = 0; i < at.size(); i++)
+            if (n < at[i])
+                h[i]->add(p, (size_t)std::min<uint64_t>(k, at[i] - n));
+        n += k;
+        a30_tick(st, k);
+        return true;
+    });
+    if (!e.ok()) {
+        w = a30_read_failed(e, part);
+        return false;
+    }
+    for (size_t i = 0; i < at.size(); i++) {
+        uint8_t d[32];
+        h[i]->end(d);
+        out.push_back({part + " " + std::to_string(at[i]), hex(d, sizeof d)});
+    }
+    return true;
+}
+
+Flow::Step Flow::a30_resume(Mtk& m)
+{
+    std::string why;
+    const ModelSet& set = *model_table(why).set(a30_set_);
+    bool update = j_.flow() == "a30-update";
+    std::istringstream line(j_.get(update ? "before" : "stock"));
+    std::string word, sub;
+    line >> word >> sub;
+    A30Stage st;
+    Step w;
+    if (!a30_stage(st, sub, update ? "before.sha256" : "backup.sha256", w))
+        return w;
+    Sums reads;
+    st.words = kA30Reading;
+    for (const char* p : kWriteOrder)
+        st.total += set.row(p)->size;
+    for (const char* p : kWriteOrder) {
+        if (io_.ui.cancelled())
+            return cancelled();
+        std::vector<uint64_t> at = {set.row(p)->size, st.r->entry(entry_of(set, p))->size};
+        for (const HeadRow& h : set.heads)
+            if (h.kind == "sony" && h.part == p)
+                at.push_back(h.length);
+        if (!a30_sums(m, st, p, at, reads, w))
+            return w;
+    }
+    if (const HeadRow* sony = read_row(set.heads, "sony", reads)) {
+        io_.log.line("a30 the player reads as Sony's " + sony->row);
+        return stop("rolled_back", kA30ResumeSony);
+    }
+    std::vector<std::string> fore, behind;
+    std::vector<PartState> states = j_.part_states();
+    for (const char* p : kWriteOrder) {
+        const UptEntry* e = st.r->entry(entry_of(set, p));
+        bool rel = sum_of(reads, std::string(p) + " " + std::to_string(e->size)) == hex(e->sha, sizeof e->sha);
+        bool sav = sum_of(reads, std::string(p) + " " + std::to_string(set.row(p)->size)) == sum_of(st.saved, p);
+        auto s = std::find_if(states.begin(), states.end(), [&](const PartState& x) { return x.part == p; });
+        bool wrote = s != states.end() && s->step == "write" && s->word == "ok";
+        bool open = s != states.end() && s->open;
+        if (!open && (wrote ? !rel : !sav))
+            io_.log.line(std::string("a30 ") + p + " reads " +
+                         (rel   ? "as the release"
+                          : sav ? "as the saved copy"
+                                : "as neither") +
+                         ", its journal says " + (wrote ? "the release" : "the saved copy"));
+        if (!rel)
+            fore.push_back(p);
+        if (!sav)
+            behind.insert(behind.begin(), p);
+    }
+    if (rolling(j_))
+        return a30_back(m, st, behind, "");
+    return a30_forward(m, st, fore, !update);
+}
+
+Flow::Step Flow::a30_restore(Mtk& m)
+{
+    std::string why;
+    const ModelTable& t = model_table(why);
+    const ModelSet& set = *t.set(a30_set_);
+    const SizeClass& cls = *t.size_class(a30_class_);
+    const LayoutRow& contents = *set.row(kContents);
+    Step w;
+    if (!a30_confirmed(w))
+        return w;
+    A30Stage st;
+    std::string sub = restore_sub(j_, folder_);
+    if (sub.empty())
+        return told(Outcome::Stopped, "no_set", kA30NoRestoreSet, state_name());
+    st.dir = path_join(folder_, sub);
+    wait_line(fill(kA30Checking, {st.dir}));
+    const HeadRow* row = nullptr;
+    why = restore_check(j_, set, st, row);
+    if (!row) {
+        io_.log.line("a30 " + st.dir + " is no restore set: " + why);
+        return told(Outcome::Stopped, "no_set", fill(kA30RestoreSetBad, {st.dir, why}), state_name());
+    }
+    io_.log.line("a30 restore from " + st.dir + ", Sony row " + row->row);
+    if (!j_.add("rehash", "ok"))
+        return journal_failed();
+    std::vector<uint8_t> img;
+    why = fat32_image(cls, io_.clock.unix_s(), img);
+    if (!why.empty())
+        return told(Outcome::Failed, "contents", fill(kA30NoFat, {why}), state_name());
+    Sums reads;
+    st.words = kA30Reading;
+    for (const char* p : kWriteOrder)
+        st.total += set.row(p)->size;
+    for (const char* p : kWriteOrder) {
+        if (io_.ui.cancelled())
+            return cancelled();
+        std::vector<uint64_t> at = {set.row(p)->size};
+        for (const HeadRow& h : set.heads)
+            if (h.kind == "sony" && h.part == p)
+                at.push_back(h.length);
+        if (!a30_sums(m, st, p, at, reads, w))
+            return w;
+    }
+    const HeadRow* now = read_row(set.heads, "sony", reads);
+    if (now && now->seq > row->seq)
+        return told(Outcome::Stopped, "newer", kA30RestoreNewer, state_name());
+    std::vector<std::string> todo;
+    for (const char* p : kWriteOrder)
+        if (sum_of(reads, std::string(p) + " " + std::to_string(set.row(p)->size)) != sum_of(st.saved, p))
+            todo.push_back(p);
+    if (io_.ui.cancelled())
+        return cancelled();
+    st.words = kA30Restoring;
+    st.done = st.said = 0;
+    st.total = 2 * img.size();
+    for (const std::string& p : todo)
+        st.total += 2 * set.row(p)->size;
+    std::vector<uint8_t> first;
+    for (size_t i = 0; i <= todo.size(); i++) {
+        std::string part = i < todo.size() ? todo[i] : kContents;
+        if (part == kContents) {
+            MtkError e = m.read(contents.start, kSector, [&](const uint8_t* p, size_t n) {
+                first.insert(first.end(), p, p + n);
+                return true;
+            });
+            if (!e.ok() && (mtk_cut(e) || lost()))
+                return reconnect();
+            if (!e.ok())
+                return told(Outcome::Failed, "read", fill(kA30RestoreStopped, {mtk_error_text(e)}), state_name());
+            if (fat32_kept(first, cls.sectors)) {
+                io_.log.line("a30 contents holds a FAT32 of the class's " + std::to_string(cls.sectors) +
+                             " sectors and stays");
+                break;
+            }
+        }
+        for (;;) {
+            A30Put r = a30_put(m, st, "write", part, part == kContents ? fat_source(img) : saved_source(set, st, part),
+                               why);
+            if (r == A30Put::Ok)
+                break;
+            if (r == A30Put::Cut)
+                return reconnect();
+            if (r == A30Put::Journal)
+                return journal_failed();
+            io_.log.line("a30 restore " + part + ": " + why);
+            if (r == A30Put::Tries)
+                return told(Outcome::Failed, "tries", fill(kA30RestoreTries, {part}), state_name());
+            if (!a30_layout_same(m, w))
+                return w;
+        }
+    }
+    if (!j_.add("done", unix_text()))
+        return journal_failed();
+    return done("done", fill(kA30Restored, {st.dir}));
 }
 
 std::string Flow::a30_state() const

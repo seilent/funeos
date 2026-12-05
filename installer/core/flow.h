@@ -25,6 +25,9 @@ class Fastboot;
 struct FState;
 class Mtk;
 struct MtkError;
+struct A30Source;
+struct A30Stage;
+enum class A30Put;
 
 constexpr uint64_t kSpaceMs = 5000, kSpaceSpare = 1ull << 30;
 
@@ -300,6 +303,18 @@ private:
     std::string a30_whole(const std::string& series);
     const A30Release* a30_release(const std::string& series) const;
     bool a30_mode(bool wrote, Step& w);
+    bool a30_confirmed(Step& w);
+    bool a30_stage(A30Stage& st, const std::string& sub, const std::string& list, Step& w);
+    void a30_tick(A30Stage& st, uint64_t n);
+    A30Put a30_put(Mtk& m, A30Stage& st, const std::string& step, const std::string& part, const A30Source& src,
+                   std::string& why);
+    bool a30_layout_same(Mtk& m, Step& w);
+    Step a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string>& todo, bool blank);
+    Step a30_back(Mtk& m, A30Stage& st, const std::vector<std::string>& todo, const std::string& cause);
+    bool a30_sums(Mtk& m, A30Stage& st, const std::string& part, std::vector<uint64_t> at,
+                  std::vector<std::pair<std::string, std::string>>& out, Step& w);
+    Step a30_resume(Mtk& m);
+    Step a30_restore(Mtk& m);
     std::string a30_state() const;
 
     Step restore_dispatch(const Seen& s);
@@ -317,6 +332,7 @@ private:
     const A105Release* rel_ = nullptr;
     A30Release a30_rel_, a50_rel_;
     std::string a30_set_, a30_class_, a30_chip_;
+    std::vector<uint8_t> a30_head_;
     bool a30_tied_ = false, a30_ask_ = false;
     int lost_at_ = 0;
     uint64_t none_since_ = 0;

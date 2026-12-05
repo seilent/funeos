@@ -5349,6 +5349,14 @@ dec bye_streaming 0.flags 0x00
 dec bye_streaming 0.seq 3
 dec bye_streaming 0.body.reason streaming
 act bye_streaming accept
+vec bye_bluetoothOff dev
+hex bye_bluetoothOff 04000300040001010006
+dec bye_bluetoothOff 0.len 4
+dec bye_bluetoothOff 0.type BYE
+dec bye_bluetoothOff 0.flags 0x00
+dec bye_bluetoothOff 0.seq 4
+dec bye_bluetoothOff 0.body.reason bluetoothOff
+act bye_bluetoothOff accept
 vec play_view_no_card dev
 hex play_view_no_card 190025030a000101000e02120063617264206e6f7420617661696c61626c65
 re play_view_no_card play_view

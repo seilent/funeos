@@ -189,7 +189,9 @@ void LinkServer::end(const std::string& device, const std::string& why)
 void LinkServer::bye(uint8_t reason, int64_t now)
 {
     for (auto& p : peers_)
-        if (!p->s->closed() && (reason != proto::val::BYE_REASON::companionOff || comp(*p))) {
+        if (!p->s->closed() && (reason != proto::val::BYE_REASON::companionOff || comp(*p)) &&
+            (reason != proto::val::BYE_REASON::bluetoothOff ||
+             (p->cls == LinkClass::bt && p->s->app_minor() >= kLinkBtOffMinor))) {
             if (p->gen == phone_gen_)
                 phone_quiet_ = true;
             p->s->bye(reason, now);

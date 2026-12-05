@@ -225,6 +225,7 @@ inline constexpr EnumValue kEnums[] = {
     {"BYE_REASON", 3, "companionOff"},
     {"BYE_REASON", 4, "shutdown"},
     {"BYE_REASON", 5, "streaming"},
+    {"BYE_REASON", 6, "bluetoothOff"},
     {"ROW_KIND", 0, "choice"},
     {"ROW_KIND", 1, "steps"},
     {"ROW_KIND", 2, "range"},
@@ -369,7 +370,7 @@ inline constexpr EnumValue kEnums[] = {
     {"LYR_ROLE", 1, "translation"},
     {"LYR_ROLE", 2, "background"},
 };
-inline constexpr int kEnumCount = 164;
+inline constexpr int kEnumCount = 165;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -1526,6 +1527,7 @@ inline constexpr uint8_t refused = 2;
 inline constexpr uint8_t companionOff = 3;
 inline constexpr uint8_t shutdown = 4;
 inline constexpr uint8_t streaming = 5;
+inline constexpr uint8_t bluetoothOff = 6;
 }
 namespace ROW_KIND {
 inline constexpr uint8_t choice = 0;

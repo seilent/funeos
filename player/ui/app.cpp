@@ -14694,8 +14694,7 @@ bool App::usb_debug_to(bool on, int64_t now)
 
 void App::set_bt_radio(bool on, int64_t now)
 {
-    Prefs p = prefs();
-    if (on == p.bt_radio)
+    if (on == prefs().bt_radio)
         return;
     log_info("funeos: settings btRadio %s\n", on ? "on" : "off");
     if (!on && pair_wait_) {
@@ -14704,6 +14703,9 @@ void App::set_bt_radio(bool on, int64_t now)
     }
     if (!on && player_ && (bt_sending_ || bt_holding_) && jack_detect_ && !route_in(jack_))
         player_->pause();
+    if (!on && link_)
+        link_->bye(proto::val::BYE_REASON::bluetoothOff, now);
+    Prefs p = prefs();
     p.bt_radio = on;
     apply_prefs(p, now);
     settings_.set_prefs(p, now);

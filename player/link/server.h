@@ -37,6 +37,7 @@ constexpr const char* kLinkQueueCleared = "queue cleared";
 constexpr const char* kLinkQueueJump = "a queue jump";
 constexpr uint32_t kPlayAtCarry = UINT32_MAX;
 constexpr uint16_t kLinkNoCardMinor = 15;
+constexpr uint16_t kLinkBtOffMinor = 28;
 constexpr uint16_t kLinkErrMinor = 22;
 constexpr uint16_t kLinkFailedMinor = 22;
 constexpr int64_t kLinkSvcMarginMs = 2000;

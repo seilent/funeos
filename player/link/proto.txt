@@ -171,6 +171,7 @@ enum BYE_REASON 2 refused
 enum BYE_REASON 3 companionOff
 enum BYE_REASON 4 shutdown
 enum BYE_REASON 5 streaming
+enum BYE_REASON 6 bluetoothOff
 enum ROW_KIND 0 choice
 enum ROW_KIND 1 steps
 enum ROW_KIND 2 range

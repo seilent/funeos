@@ -5448,20 +5448,30 @@ Saver::MvPlan Saver::mv_plan(const Words& w, const std::vector<int32_t>& wide64)
         if (!p.lines[(size_t)i].blank)
             key[(size_t)i] = mv_norm(w.line(p.lines[(size_t)i].main));
     int run = std::max(2, tok::mvChorusRun >> kFxBits);
+    std::vector<int> id((size_t)m, -1), by, other((size_t)m, m), mark((size_t)m + 1, 0);
     for (int i = 0; i < m; i++)
-        for (int j = i + 1; j < m && !key[(size_t)i].empty(); j++) {
-            int len = 0;
-            while (j + len < m && i + len < j && !key[(size_t)(i + len)].empty() &&
-                   key[(size_t)(i + len)] == key[(size_t)(j + len)])
-                len++;
-            int keys = 1;
-            for (int k = 1; k < len; k++)
-                keys += key[(size_t)(i + k)] != key[(size_t)i];
-            if (len < run || keys < 2)
+        if (!key[(size_t)i].empty())
+            by.push_back(i);
+    std::sort(by.begin(), by.end(), [&](int x, int y) { return key[(size_t)x] < key[(size_t)y]; });
+    for (size_t x = 0; x < by.size(); x++)
+        id[(size_t)by[x]] = x && key[(size_t)by[x]] == key[(size_t)by[x - 1]] ? id[(size_t)by[x - 1]] : (int)x;
+    for (int i = m - 2; i >= 0; i--)
+        other[(size_t)i] = id[(size_t)i + 1] != id[(size_t)i] ? i + 1 : other[(size_t)i + 1];
+    for (int d = 1; d < m; d++)
+        for (int i = m - 1 - d, same = 0; i >= 0; i--) {
+            same = id[(size_t)i] >= 0 && id[(size_t)i] == id[(size_t)(i + d)] ? same + 1 : 0;
+            int len = std::min(same, d);
+            if (len < run || other[(size_t)i] >= i + len)
                 continue;
-            for (int k = 0; k < len; k++)
-                p.lines[(size_t)(i + k)].chorus = p.lines[(size_t)(j + k)].chorus = true;
+            mark[(size_t)i]++;
+            mark[(size_t)(i + len)]--;
+            mark[(size_t)(i + d)]++;
+            mark[(size_t)(i + d + len)]--;
         }
+    for (int i = 0, on = 0; i < m; i++) {
+        on += mark[(size_t)i];
+        p.lines[(size_t)i].chorus = p.lines[(size_t)i].chorus || on > 0;
+    }
     std::vector<int64_t> deltas;
     bool was = false, after = true;
     int prev = -1;

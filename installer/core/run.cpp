@@ -67,6 +67,7 @@ ReportIn run_report(const Flow& f, const Log& log, const std::string& data, cons
     in.version = version;
     in.serial = f.key();
     in.folder = f.folder();
+    in.chosen = f.chosen();
     in.data = data;
     in.outcome = outcome;
     in.journal = &f.journal();

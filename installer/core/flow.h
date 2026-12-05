@@ -85,6 +85,14 @@ struct FlowIo {
 
 std::string default_folder(const std::string& serial);
 
+struct A30Known {
+    std::string key, flow, series, folder, release, bad;
+    std::vector<std::string> serials;
+    bool cut = false;
+};
+
+std::vector<A30Known> a30_known(const std::string& data);
+
 struct Seen {
     std::string state, why;
     UsbDevice dev;
@@ -136,6 +144,7 @@ public:
     const Journal& journal() const { return j_; }
     const std::vector<std::string>& reads() const { return reads_; }
     const std::string& folder() const { return folder_; }
+    const std::string& chosen() const { return io_.folder; }
 
 private:
     struct Step {
@@ -288,6 +297,12 @@ private:
     Readback readback(Adb& a, const Orientation& o);
 
     Step a30_step(const Seen& s);
+    void a30_scan();
+    A30Known a30_pick(const std::string& serial, const std::string& mode) const;
+    bool a30_open(const Seen& s, Step& w);
+    bool a30_pre(Step& w);
+    bool a30_first_set(Step& w);
+    Step a30_boot(const Seen& s);
     bool a30_expect(const std::string& key, Step& w);
     bool a30_labels(Step& w);
     bool a30_folder(Step& w);
@@ -334,6 +349,13 @@ private:
     std::string a30_set_, a30_class_, a30_chip_;
     std::vector<uint8_t> a30_head_;
     bool a30_tied_ = false, a30_ask_ = false;
+    std::vector<A30Known> a30_known_;
+    A30Known a30_tie_;
+    FlowResult a30_done_;
+    std::string a30_dir_;
+    bool a30_cuts_ = false, a30_dark_ = false, a30_ready_ = false, a30_armed_ = false, a30_mtk_ = false;
+    bool a30_other_ = false;
+    uint64_t a30_boot_at_ = 0, a30_access_at_ = 0;
     int lost_at_ = 0;
     uint64_t none_since_ = 0;
     Journal j_, pending_;

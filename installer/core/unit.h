@@ -62,7 +62,7 @@ Board unit_board(UnitKind k);
 bool stock_pid(uint16_t pid);
 bool serial_form(const std::string& s);
 UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, const std::string& bound,
-                   bool loader_busy, Board run);
+                   bool loader_busy, Board run, bool download = false);
 bool unit_serials(const std::string& data, std::vector<std::string>& out, std::string* why);
 std::string unit_tail(const UsbDevice& d);
 std::string a30_key(const uint8_t* cid, std::string& why);

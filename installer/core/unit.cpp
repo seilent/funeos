@@ -532,7 +532,7 @@ bool unit_serials(const std::string& data, std::vector<std::string>& out, std::s
 }
 
 UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, const std::string& bound,
-                   bool loader_busy, Board run)
+                   bool loader_busy, Board run, bool download)
 {
     UnitPick p;
     std::vector<UnitPick> units, sure;
@@ -549,7 +549,8 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
             p.why = why;
             return p;
         }
-        if (k == UnitKind::None || (k == UnitKind::A30Download && run != Board::A30) || (rock_loader(k) && !rock))
+        if (k == UnitKind::None || (k == UnitKind::A30Download && run != Board::A30 && !download) ||
+            (rock_loader(k) && !rock))
             continue;
         a105 = a105 || unit_board(k) == Board::A105;
         a30 = a30 || unit_board(k) == Board::A30;

@@ -8,7 +8,7 @@
 namespace fd::inst {
 
 struct ReportIn {
-    std::string version, serial, folder, data, outcome;
+    std::string version, serial, folder, chosen, data, outcome;
     const Journal* journal = nullptr;
     std::deque<std::string> log;
     std::vector<std::string> reads;

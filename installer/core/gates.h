@@ -29,6 +29,7 @@ enum class Gate {
     Same,
     NotA105,
     OtherBoard,
+    A30Entry,
     Wait,
 };
 
@@ -96,6 +97,23 @@ extern const char* const kA30NoRelease;
 extern const char* const kA30ReleaseBad;
 extern const char* const kA30NoSession;
 extern const char* const kA30OtherDevice;
+extern const char* const kA30BackupDark;
+extern const char* const kA30Finish;
+extern const char* const kA30BatteryAsk;
+extern const char* const kA30BatteryDark;
+extern const char* const kA30Charge;
+extern const char* const kA30EraseAsk;
+extern const char* const kA30RestoreAsk;
+extern const char* const kA30RestoreOther;
+extern const char* const kA30SpaceFirst;
+extern const char* const kA30RoomFirst;
+extern const char* const kA30NoSetFirst;
+extern const char* const kA30SetBadFirst;
+extern const char* const kA30BootDownload;
+extern const char* const kA30NotStarted;
+extern const char* const kA30NotStartedSony;
+extern const char* const kA30StartedFuneos;
+extern const char* const kA30StartedSony;
 extern const char* const kA30NoEnd;
 extern const char* const kA30BackupCut;
 extern const char* const kA30RestoreCut;

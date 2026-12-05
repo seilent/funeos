@@ -56,6 +56,9 @@ const Row kRows[] = {
      "This is another player (serial {0}). Connect the player you started with. To use this one instead, {1}."},
     {Gate::NotA105, "G_NOT_A105", "This is not an NW-A105."},
     {Gate::OtherBoard, "G_OTHER_BOARD", "This is not the player this run is for. Disconnect it."},
+    {Gate::A30Entry, "G_A30_ENTRY",
+     "Unplug the player. Hold Power about 10 s until it turns off. Then hold Play and Volume Down, connect the cable "
+     "and keep holding until this page moves on."},
     {Gate::Wait, "", "{0}"},
 };
 
@@ -157,8 +160,39 @@ const char* const kA30NoRelease = "This run has no funeOS release for this playe
 const char* const kA30ReleaseBad = "{0} did not check ({1}). Put a whole copy there, then {2}.";
 const char* const kA30NoSession = "The player's download mode did not start a session ({0}). Nothing was written. "
                                   "Unplug it, hold Power about 10 s, then run the installer again.";
-const char* const kA30OtherDevice =
-    "Another MediaTek device is in download mode. Disconnect it, then run the installer again.";
+const char* const kA30OtherDevice = "Another MediaTek device is in download mode. Disconnect it.";
+const char* const kA30BackupDark = "The player shows only download mode, and a backup starts only from Sony's firmware "
+                                   "or funeOS. Run install to finish a cut write of funeOS, or restore sony to put "
+                                   "Sony's firmware back.";
+const char* const kA30Finish = "The player shows only download mode, and a cut write of funeOS is on record. This run "
+                               "finishes it.";
+const char* const kA30BatteryAsk = "Is the player's battery at 40 % or more?";
+const char* const kA30BatteryDark =
+    "Charge the player on a USB charger first: the installer needs its battery at 40 % or more. Is it charged?";
+const char* const kA30Charge = "Charge the player, then run the installer again.";
+const char* const kA30EraseAsk = "Installing funeOS erases the player's internal storage, music included. Copy your "
+                                 "own files off it first: the installer copies none of them.";
+const char* const kA30RestoreAsk =
+    "Sony's firmware comes back. If the internal storage holds funeOS's data, it is erased, music included.";
+const char* const kA30RestoreOther = "The saved copy in {0} is another player's. Its Sony firmware goes on this "
+                                     "player, and the rest of this player stays as it is.";
+const char* const kA30SpaceFirst = "The backup needs {0} GB free on {1} (now {2} GB). Free space on that drive, or "
+                                   "cancel and run the installer again with another backup folder.";
+const char* const kA30RoomFirst = "The free space on {0} did not read ({1}). Nothing was written. Use another backup "
+                                  "folder, then run the installer again.";
+const char* const kA30NoSetFirst = "No whole saved copy of this player's Sony firmware was found. Nothing was written. "
+                                   "Run restore sony again and choose the folder that holds its backup.";
+const char* const kA30SetBadFirst = "The saved copy in {0} is no whole copy of this player's Sony firmware ({1}). "
+                                    "Nothing was written. Run restore sony again and choose the folder that holds its "
+                                    "backup.";
+const char* const kA30BootDownload = "The player is in download mode. Unplug it and hold Power about 10 s.";
+const char* const kA30NotStarted = "The player did not start funeOS. If it shows FORMAT, choose it; if it stays dark, "
+                                   "run restore sony, then install.";
+const char* const kA30NotStartedSony = "The player did not start Sony's firmware. If it stays dark, hold Power about "
+                                       "10 s, then run restore sony again.";
+const char* const kA30StartedFuneos = "funeOS started on the player.";
+const char* const kA30StartedSony = "Sony's firmware started on the player. The backup it came from is in {0}; keep a "
+                                    "second copy of that folder.";
 const char* const kA30NoEnd = "The player's download mode did not end. Unplug it and hold Power about 10 s first.";
 const char* const kA30BackupCut = "A write of funeOS to this player was cut. Run install to finish it, or restore sony "
                                   "to put Sony's firmware back, then back it up.";

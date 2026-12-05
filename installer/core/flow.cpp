@@ -317,6 +317,8 @@ FlowResult Flow::backup()
 FlowResult Flow::run()
 {
     run_id_ = random_hex(8);
+    if (kind_board(want_) == Board::A30 || (want_ == "install" && (io_.release_a30 || io_.release_a50)))
+        a30_scan();
     for (;;) {
         lost_at_ = usb_.lost;
         if (io_.ui.cancelled()) {
@@ -689,7 +691,7 @@ Seen Flow::look()
     Seen s;
     bool loader = bound_ && (journal_unlock_running(j_) || journal_lock_running(j_));
     Board run = run_board();
-    UnitPick p = unit_pick(io_.usb.list(), io_.data, serial_, loader, run);
+    UnitPick p = unit_pick(io_.usb.list(), io_.data, serial_, loader, run, run == Board::Any && a30_cuts_);
     if (!p.state.empty()) {
         s.state = p.state;
         s.why = p.why;
@@ -710,7 +712,7 @@ Seen Flow::look()
     UnitKind k = p.kind;
     bool full = k != UnitKind::Funeos && k != UnitKind::FuneosNoAdb && k != UnitKind::A30Funeos &&
                 k != UnitKind::A50Funeos && k != UnitKind::DX160Funeos && k != UnitKind::DX160Loader &&
-                d.serial.size() > 4;
+                d.serial.size() > 4 && !(board == Board::A30 && lowered(serial_).rfind("fune_", 0) == 0);
     bool other = full ? lowered(d.serial) != lowered(serial_) : !unit_tail(d).empty() && unit_tail(d) != mine;
     if (!mine.empty() && other) {
         s.state = "other-serial";
@@ -748,6 +750,8 @@ Flow::Step Flow::wait_state(const Seen& s)
             none_since_ = io_.clock.now_ms() + 1;
         if (s.others && !own) {
             show(Gate::OtherBoard);
+        } else if (flow_board() == Board::A30 && (!kind_.empty() || want_ == "a30-restore")) {
+            return a30_step(s);
         } else if (want_ == "r2" && io_.clock.now_ms() + 1 - none_since_ >= kToFastbootMs) {
             show(Gate::ToFastboot);
         } else if (!seen_) {
@@ -1160,7 +1164,7 @@ bool Flow::bind(const std::string& key, Step& w)
         return false;
     }
     if (j_.lines().empty()) {
-        std::string from = !io_.folder.empty() ? io_.folder : default_folder(key), lwhy;
+        std::string from = !io_.folder.empty() && !a30_other_ ? io_.folder : default_folder(key), lwhy;
         if (file_exists(path_join(from, kJournalFile))) {
             bool damaged = false;
             if (j_.load_copy(from, key, lwhy, &damaged)) {
@@ -1322,7 +1326,7 @@ void Flow::start_flow(const std::string& kind, const std::string& series)
 
 std::string Flow::base_folder() const
 {
-    return !io_.folder.empty() ? io_.folder : !j_.folder().empty() ? j_.folder() : default_folder(key_);
+    return !io_.folder.empty() && !a30_other_ ? io_.folder : !j_.folder().empty() ? j_.folder() : default_folder(key_);
 }
 
 void Flow::settle()
@@ -2560,7 +2564,7 @@ bool Flow::space_gate(uint64_t need, bool& read, std::string& why)
     if (flow_board() != Board::A30)
         show(Gate::Space, {gb(need), folder_, gb(have), io_.ui.other_folder()});
     else if (!lost())
-        present(Gate::Space, fill(kA30Space, {gb(need), folder_, gb(have)}));
+        present(Gate::Space, fill(bound_ ? kA30Space : kA30SpaceFirst, {gb(need), folder_, gb(have)}));
     return false;
 }
 

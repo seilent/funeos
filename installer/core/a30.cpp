@@ -45,7 +45,8 @@ const char kTableText[] =
 using Window = A30Source::Window;
 
 constexpr uint64_t kChainBytes = 0x500000, kNvpTable = 0x2000, kNvpCluster = 0x2000, kListLine = 256, kWindowLine = 128;
-constexpr uint64_t kProgressMs = 2000, kMb = 1000000, kBlank = 4ull << 20;
+constexpr uint64_t kProgressMs = 2000, kMb = 1000000, kBlank = 4ull << 20, kEntryMs = 20, kAccessMs = 2000;
+constexpr uint64_t kFormatS2Ms = 600000, kBootS2Ms = 180000;
 constexpr size_t kEbrMax = 64;
 constexpr int kTries = 2;
 const char* const kHeadParts[] = {"bootimg", "tee1", "tee2", "android"};
@@ -842,14 +843,14 @@ bool asked(const Journal& j, const std::string& what)
     return false;
 }
 
-std::string restore_sub(const Journal& j, const std::string& folder)
+std::string restore_sub(const Journal& j, const std::string& folder, bool other)
 {
     std::string sub, unit;
     for (const auto& l : j.lines()) {
         std::istringstream in(l.second);
         std::string word, s;
         in >> word >> s;
-        if (l.first == "stock" && (word == "saved" || word == "kept") && stamp_form(s))
+        if (!other && l.first == "stock" && (word == "saved" || word == "kept") && stamp_form(s))
             sub = s;
     }
     if (sub.empty() && read_file(path_join(folder, "unit.txt"), unit))
@@ -857,6 +858,36 @@ std::string restore_sub(const Journal& j, const std::string& folder)
             if (head_word(l) == "set" && l.size() > 4 && stamp_form(l.substr(4)))
                 sub = l.substr(4);
     return sub;
+}
+
+std::string unit_value(const std::string& folder, const std::string& key)
+{
+    std::string text, v;
+    if (read_file(path_join(folder, "unit.txt"), text))
+        for (const std::string& l : lines_of(text))
+            if (head_word(l) == key && l.size() > key.size() + 1)
+                v = l.substr(key.size() + 1);
+    return v;
+}
+
+std::vector<std::string> save_parts(const ModelSet& set, bool update)
+{
+    std::vector<std::string> out;
+    for (const LayoutRow& x : set.layout)
+        if (x.sized && x.start < set.hi &&
+            (!update || std::find(set.stock.begin(), set.stock.end(), x.name) != set.stock.end()))
+            out.push_back(x.name);
+    return out;
+}
+
+uint64_t save_need(const ModelSet& set, const std::vector<std::string>& parts)
+{
+    uint64_t need = kSpaceSpare;
+    for (const std::string& p : parts) {
+        uint64_t n = set.row(p)->size;
+        need += n + kListLine + (p == kWindowed ? (n / kPartChunk + 1) * kWindowLine + kListLine : 0);
+    }
+    return need;
 }
 
 std::string restore_check(const Journal& j, const ModelSet& set, A30Stage& st, const HeadRow*& row)
@@ -1038,53 +1069,339 @@ A30Source fat_source(const std::vector<uint8_t>& img)
 
 }
 
+std::vector<A30Known> a30_known(const std::string& data)
+{
+    std::vector<A30Known> out;
+    std::vector<std::string> names;
+    if (!unit_serials(data, names, nullptr))
+        return out;
+    std::sort(names.begin(), names.end());
+    for (const std::string& n : names) {
+        std::string path = path_join(unit_dir(data, n), kJournalFile);
+        if (n.rfind(kA30Prefix, 0) != 0 || !unit_key_ok(n) || !file_exists(path))
+            continue;
+        A30Known k;
+        Journal j;
+        k.key = n;
+        if (is_link(path) || is_link(dir_of(path)))
+            k.bad = "a link";
+        if (!k.bad.empty() || !j.open(path, k.bad, false)) {
+            out.push_back(k);
+            continue;
+        }
+        for (const auto& l : j.lines()) {
+            std::istringstream in(l.second);
+            std::string word, set;
+            in >> word >> set;
+            if (l.first == "serial" && !l.second.empty())
+                k.serials.push_back(l.second);
+            if (l.first == "model" && word == "ok")
+                k.series = set;
+        }
+        k.folder = !j.folder().empty() ? j.folder() : default_folder(n);
+        if (k.series.empty())
+            k.series = unit_value(k.folder, "series");
+        k.flow = j.flow();
+        k.release = j.get("release");
+        k.cut = journal_broken(j) || (j.flow_open() && j.has("write"));
+        out.push_back(k);
+    }
+    return out;
+}
+
+void Flow::a30_scan()
+{
+    a30_known_ = a30_known(io_.data);
+    for (const A30Known& k : a30_known_) {
+        if (!k.bad.empty())
+            io_.log.line("a30 the journal of " + k.key + " did not read (" + k.bad + ")");
+        a30_cuts_ = a30_cuts_ || (k.bad.empty() && k.cut && (k.flow == "a30-install" || k.flow == "a30-update"));
+    }
+}
+
+A30Known Flow::a30_pick(const std::string& serial, const std::string& mode) const
+{
+    bool restore = mode == "a30-restore";
+    std::string key = restore && !io_.folder.empty() ? kA30Prefix + lower(unit_value(io_.folder, "cid")) : "";
+    std::vector<const A30Known*> hit;
+    for (const A30Known& k : a30_known_) {
+        bool tie = !serial.empty() && std::any_of(k.serials.begin(), k.serials.end(),
+                                                  [&](const std::string& x) { return label_tie(x, serial); });
+        bool cut = k.cut && (k.flow == "a30-install" || k.flow == "a30-update");
+        bool dark = serial.empty() && (restore || (mode == "a30-install" && cut));
+        if (k.bad.empty() && (tie || dark))
+            hit.push_back(&k);
+    }
+    A30Known k;
+    if (restore && (serial.empty() || hit.size() != 1) && unit_key_ok(key)) {
+        for (const A30Known& x : a30_known_)
+            if (x.key == key && x.bad.empty())
+                return x;
+        k.key = key;
+        k.folder = io_.folder;
+        k.series = unit_value(io_.folder, "series");
+        return k;
+    }
+    return hit.size() == 1 ? *hit[0] : k;
+}
+
+bool Flow::a30_open(const Seen& s, Step& w)
+{
+    bool funeos = s.kind == UnitKind::A30Funeos || s.kind == UnitKind::A50Funeos;
+    a30_dark_ = s.kind == UnitKind::A30Download || s.kind == UnitKind::None;
+    if (want_ == "a30-backup" && a30_dark_) {
+        w = told(Outcome::Stopped, "download_only", kA30BackupDark, state_name());
+        return false;
+    }
+    if (want_ == "a30-backup" && funeos) {
+        w = told(Outcome::Stopped, "funeos_backup", kA30BackupFuneos, state_name());
+        return false;
+    }
+    std::string why;
+    if (!pending_start(why)) {
+        w = told(Outcome::Failed, "journal", why, state_name());
+        return false;
+    }
+    std::string mode = want_ != "install" ? want_ : funeos ? "a30-update" : "a30-install";
+    std::string serial = a30_dark_ ? "" : s.dev.serial, series = a30_dark_ ? "" : a30_series(s.dev);
+    A30Known k = a30_pick(serial, mode);
+    bool restored = k.flow == "a30-restore";
+    bool expect = !k.key.empty() && (k.cut || mode == "a30-update" || mode == "a30-restore");
+    if (mode == "a30-backup" && k.cut) {
+        w = told(Outcome::Stopped, restored ? "restore_cut" : "install_cut",
+                 restored ? fill(kA30RestoreCut, {"back it up"}) : kA30BackupCut, state_name());
+        return false;
+    }
+    if (want_ == "install" && k.cut && restored) {
+        w = told(Outcome::Stopped, "restore_cut", fill(kA30RestoreCut, {"install funeOS"}), state_name());
+        return false;
+    }
+    if (expect && series.empty())
+        series = k.series;
+    if (want_ == "install") {
+        std::string refused = a30_whole(series);
+        if (!refused.empty()) {
+            w = told(Outcome::Failed, "release", refused, state_name());
+            return false;
+        }
+    }
+    std::istringstream line(k.release);
+    std::string sha, version;
+    line >> sha >> version;
+    const A30Release* r = a30_release(series);
+    if (want_ == "install" && k.cut && r && sha_form(sha) && sha != r->sha_hex) {
+        w = told(Outcome::Stopped, "other_release",
+                 fill(kA30CutRelease, {journal_shown(version), series == kA50Board.board ? kA50Board.file
+                                                                                         : kA30Board.file}),
+                 state_name());
+        return false;
+    }
+    start_flow(mode, series);
+    if (!serial.empty()) {
+        serial_ = serial;
+        j_.add("serial", serial_);
+    }
+    if (!io_.folder.empty())
+        j_.add("folder", io_.folder);
+    if (expect) {
+        a30_tie_ = k;
+        j_.add("expect", k.key.substr(strlen(kA30Prefix)));
+    }
+    if (a30_dark_ && mode == "a30-install" && expect)
+        note(kA30Finish);
+    if (j_.broken()) {
+        w = journal_failed();
+        return false;
+    }
+    return true;
+}
+
+bool Flow::a30_first_set(Step& w)
+{
+    std::string why;
+    const ModelSet* set = model_table(why).set(a30_tie_.series);
+    std::string path = path_join(unit_dir(io_.data, a30_tie_.key), kJournalFile), bad;
+    if (!file_exists(path))
+        path = path_join(a30_tie_.folder, kJournalFile);
+    Journal j;
+    if (!why.empty() || !set || (file_exists(path) && !j.open(path, bad, false)))
+        return true;
+    std::string from = !io_.folder.empty() ? io_.folder : a30_tie_.folder;
+    std::string sub = restore_sub(j, from, a30_other_);
+    if (sub.empty()) {
+        w = told(Outcome::Stopped, "no_set", kA30NoSetFirst, state_name());
+        return false;
+    }
+    A30Stage st;
+    const HeadRow* row = nullptr;
+    st.dir = path_join(from, sub);
+    wait_line(fill(kA30Checking, {st.dir}));
+    why = restore_check(j, *set, st, row);
+    if (row)
+        return true;
+    io_.log.line("a30 " + st.dir + " is no restore set: " + why);
+    w = told(Outcome::Stopped, "no_set", fill(kA30SetBadFirst, {st.dir, why}), state_name());
+    return false;
+}
+
+bool Flow::a30_pre(Step& w)
+{
+    bool restore = kind_ == "a30-restore", install = kind_ == "a30-install";
+    bool finish = install && (a30_dark_ || a30_tie_.cut);
+    std::string key = io_.folder.empty() ? "" : kA30Prefix + lower(unit_value(io_.folder, "cid")), why;
+    if (restore && !a30_tie_.key.empty() && !asked(j_, "restore")) {
+        a30_other_ = unit_key_ok(key) && key != a30_tie_.key;
+        if (!a30_first_set(w))
+            return false;
+        if (a30_other_ && !asked(j_, "other_set")) {
+            if (!io_.ui.ask(Ask::Restore, fill(kA30RestoreOther, {io_.folder}))) {
+                w = cancelled();
+                return false;
+            }
+            if (!j_.add("asked", "other_set")) {
+                w = journal_failed();
+                return false;
+            }
+        }
+    }
+    if (restore && !asked(j_, "restore")) {
+        if (!io_.ui.ask(Ask::Restore, kA30RestoreAsk)) {
+            w = cancelled();
+            return false;
+        }
+        if (!j_.add("asked", "restore")) {
+            w = journal_failed();
+            return false;
+        }
+    }
+    if (!restore && !finish && !j_.has("space")) {
+        const ModelTable& t = model_table(why);
+        if (!why.empty()) {
+            w = fail(fill(kA30Table, {why}));
+            return false;
+        }
+        std::string series = j_.get("series");
+        uint64_t need = 0;
+        for (const ModelSet& x : t.sets)
+            if (series.empty() || x.name == series)
+                need = std::max(need, save_need(x, save_parts(x, kind_ == "a30-update")));
+        folder_ = !io_.folder.empty() ? io_.folder : dir_of(default_folder(kA30Pending));
+        bool read = false;
+        if (!space_gate(need, read, why)) {
+            w = read ? again(kSpaceMs) : told(Outcome::Stopped, "folder", fill(kA30RoomFirst, {folder_, why}),
+                                              state_name());
+            return false;
+        }
+        if (!j_.add("space", "ok")) {
+            w = journal_failed();
+            return false;
+        }
+    }
+    if (!asked(j_, "battery")) {
+        if (!io_.ui.ask(Ask::Battery, a30_dark_ ? kA30BatteryDark : kA30BatteryAsk)) {
+            w = told(Outcome::Stopped, "battery", kA30Charge, state_name());
+            return false;
+        }
+        if (!j_.add("asked", "battery")) {
+            w = journal_failed();
+            return false;
+        }
+    }
+    if (install && !finish && !asked(j_, "erase")) {
+        if (!io_.ui.ask(Ask::Erase, kA30EraseAsk)) {
+            w = cancelled();
+            return false;
+        }
+        if (!j_.add("asked", "erase")) {
+            w = journal_failed();
+            return false;
+        }
+    }
+    a30_ready_ = true;
+    return true;
+}
+
+Flow::Step Flow::a30_boot(const Seen& s)
+{
+    std::string why;
+    const ModelTable& t = model_table(why);
+    const SizeClass* c = t.size_class(a30_class_);
+    uint64_t low = c ? c->sectors : 1, bound = kBootS2Ms;
+    for (const SizeClass& x : t.classes)
+        low = std::min(low, x.sectors);
+    if (c)
+        bound += kFormatS2Ms * c->sectors / low;
+    bool sony = j_.flow() == "a30-restore", a50 = a30_set_ == kA50Board.board;
+    bool mine = sony ? (s.kind == UnitKind::A30Sony && (!a50 || s.dev.pid != kA30SonyPid)) ||
+                           (a50 && s.kind == UnitKind::A50Sony)
+                     : s.kind == (a50 ? UnitKind::A50Funeos : UnitKind::A30Funeos);
+    if (mine) {
+        a30_boot_at_ = 0;
+        if (!j_.add("seen", sony ? "sony" : "funeos"))
+            return journal_failed();
+        return done("done", sony ? fill(kA30StartedSony, {a30_dir_}) : kA30StartedFuneos);
+    }
+    if (io_.clock.now_ms() + 1 - a30_boot_at_ >= bound) {
+        a30_boot_at_ = 0;
+        return told(Outcome::Failed, "not_started", sony ? kA30NotStartedSony : kA30NotStarted, state_name());
+    }
+    wait_line(s.kind == UnitKind::A30Download ? kA30BootDownload : a30_done_.text);
+    return again();
+}
+
 Flow::Step Flow::a30_step(const Seen& s)
 {
+    if (a30_boot_at_)
+        return a30_boot(s);
     bool entry = s.kind == UnitKind::A30Download;
-    if (kind_.empty()) {
-        bool funeos = s.kind == UnitKind::A30Funeos || s.kind == UnitKind::A50Funeos;
-        if (want_ == "a30-backup" && funeos)
-            return told(Outcome::Stopped, "funeos_backup", kA30BackupFuneos, state_name());
-        std::string why;
-        if (!pending_start(why))
-            return told(Outcome::Failed, "journal", why, state_name());
-        std::string series = entry ? "" : a30_series(s.dev);
-        if (want_ == "install") {
-            std::string refused = a30_whole(series);
-            if (!refused.empty())
-                return told(Outcome::Failed, "release", refused, state_name());
-        }
-        start_flow(want_ != "install" ? want_ : funeos ? "a30-update" : "a30-install", series);
-        if (!entry && !s.dev.serial.empty()) {
-            serial_ = s.dev.serial;
-            j_.add("serial", serial_);
-        }
-        if (!io_.folder.empty())
-            j_.add("folder", io_.folder);
-        if (j_.broken())
-            return journal_failed();
+    Step w;
+    if (kind_.empty() && !a30_open(s, w))
+        return w;
+    if (!a30_ready_ && !a30_pre(w))
+        return w;
+    std::vector<UsbDevice> bus = io_.usb.list();
+    bool listed = std::any_of(bus.begin(), bus.end(),
+                              [](const UsbDevice& d) { return unit_kind(d) == UnitKind::A30Download; });
+    if (!entry || !a30_armed_) {
+        a30_armed_ = !listed;
+        a30_mtk_ = a30_mtk_ && listed;
+        a30_access_at_ = 0;
+        if (a30_mtk_)
+            present(Gate::A30Entry, kA30OtherDevice);
+        else
+            show(Gate::A30Entry);
+        return again(kEntryMs);
     }
-    if (!entry)
-        return again();
     Mtk m(usb_, io_.clock, io_.log);
     MtkError e = m.open(s.dev);
     if (e.ok())
         e = m.load_da();
     if (!e.ok()) {
         bool opened = !m.id().empty();
+        uint64_t t = io_.clock.now_ms() + 1;
         m.close();
+        if (!opened && e.usb == UsbError::Access && (!a30_access_at_ || t - a30_access_at_ < kAccessMs)) {
+            a30_access_at_ = a30_access_at_ ? a30_access_at_ : t;
+            show(Gate::A30Entry);
+            return again(kEntryMs);
+        }
         if (!opened)
             return open_failed(e.usb, s.dev, e.step);
-        if (e.status == MtkStatus::Chip)
-            return told(Outcome::Stopped, "other_device", kA30OtherDevice, state_name());
+        a30_armed_ = false;
+        if (e.status == MtkStatus::Chip) {
+            a30_mtk_ = true;
+            present(Gate::A30Entry, kA30OtherDevice);
+            return again(kEntryMs);
+        }
         return told(Outcome::Stopped, "no_session", fill(kA30NoSession, {mtk_error_text(e)}), state_name());
     }
     std::string why, key = a30_key(m.emmc().cid, why);
     if (key.empty())
         io_.log.line("a30 emmc cid " + hex(m.emmc().cid, kCidLen));
-    Step w;
     bool begun =
         !key.empty() && a30_expect(key, w) && bind(key, w) && a30_labels(w) && a30_folder(w) && begin(s, "", w);
+    if (begun && serial_.empty())
+        serial_ = j_.kept("serial");
     bool ran = begun && j_.add("run", run_id_ + " " + unix_text());
     if (ran)
         w = a30_session(m);
@@ -1100,7 +1417,12 @@ Flow::Step Flow::a30_step(const Seen& s)
         w = journal_failed();
     if (!ended && !cut && !lost() && w.kind == 2)
         w.res.text += std::string(" ") + kA30NoEnd;
-    return w;
+    if (!ended || w.kind != 2 || w.res.outcome != Outcome::Done || !j_.has("done"))
+        return w;
+    a30_done_ = w.res;
+    a30_boot_at_ = io_.clock.now_ms() + 1;
+    wait_line(w.res.text);
+    return again();
 }
 
 bool Flow::a30_expect(const std::string& key, Step& w)
@@ -1175,17 +1497,8 @@ Flow::Step Flow::a30_session(Mtk& m)
             return told(Outcome::Failed, "release", fill(kA30ReleaseBad, {r->upt, "heads: " + why, rerun_word()}),
                         state_name());
     }
-    std::vector<std::string> parts;
-    uint64_t need = kSpaceSpare;
-    for (const LayoutRow& x : set.layout) {
-        bool stock = std::find(set.stock.begin(), set.stock.end(), x.name) != set.stock.end();
-        if (x.sized && x.start < set.hi && (stock || !update)) {
-            parts.push_back(x.name);
-            need += x.size + kListLine;
-            if (x.name == kWindowed)
-                need += (x.size / kPartChunk + 1) * kWindowLine + kListLine;
-        }
-    }
+    std::vector<std::string> parts = save_parts(set, update);
+    uint64_t need = save_need(set, parts);
     for (bool read = false; !space_gate(need, read, why);) {
         if (!read)
             return told(Outcome::Stopped, "folder", fill(kA30RoomUnread, {folder_, why}), state_name());
@@ -1669,12 +1982,17 @@ bool Flow::a30_confirmed(Step& w)
     std::vector<std::string> want = {"battery"};
     if (kind_ == "a30-restore")
         want.push_back("restore");
+    if (kind_ == "a30-restore" && a30_other_)
+        want.push_back("other_set");
     for (const std::string& a : want) {
         if (asked(pending_, a))
             continue;
         io_.log.line("this run's journal holds no asked " + a + " line");
         w = told(Outcome::Stopped, "unconfirmed",
-                 fill(kA30Unconfirmed, {a == "battery" ? "the battery level" : "the restore"}), state_name());
+                 fill(kA30Unconfirmed, {a == "battery"   ? "the battery level"
+                                        : a == "restore" ? "the restore"
+                                                         : "the other player's saved copy"}),
+                 state_name());
         return false;
     }
     return true;
@@ -2001,10 +2319,10 @@ Flow::Step Flow::a30_restore(Mtk& m)
     if (!a30_confirmed(w))
         return w;
     A30Stage st;
-    std::string sub = restore_sub(j_, folder_);
+    std::string from = a30_other_ ? io_.folder : folder_, sub = restore_sub(j_, from, a30_other_);
     if (sub.empty())
         return told(Outcome::Stopped, "no_set", kA30NoRestoreSet, state_name());
-    st.dir = path_join(folder_, sub);
+    st.dir = path_join(from, sub);
     wait_line(fill(kA30Checking, {st.dir}));
     const HeadRow* row = nullptr;
     why = restore_check(j_, set, st, row);
@@ -2083,6 +2401,7 @@ Flow::Step Flow::a30_restore(Mtk& m)
     }
     if (!j_.add("done", unix_text()))
         return journal_failed();
+    a30_dir_ = st.dir;
     return done("done", fill(kA30Restored, {st.dir}));
 }
 

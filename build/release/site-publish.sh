@@ -1137,7 +1137,8 @@ stage() {
 
 stage_player() {
     [[ $# == 3 ]] || usage
-    local v=$1 a notes seq rev k b f name kind r fs ss kid sb sv sseq pin pv esize esha nsize hsize rec line img hot iname fid
+    local v=$1 a notes seq rev k b f name kind r fs ss kid sb sv sseq pin pv esize esha nsize hsize hsha rec line img hot iname fid
+    local ik isb isv isq isz ish tree
     local join=0 n
     local -a bs=() kb=() w st
     local -A fsum=() ssum=() rsum=()
@@ -1203,7 +1204,7 @@ stage_player() {
         read -r -a st < <(python3 "$repo/build/sign/fwstate.py" plshow "$r/$name.sig") && ((${#st[@]} == 10 || ${#st[@]} == 12)) ||
             die "$r/$name.sig does not read"
         kid=${st[0]} sb=${st[1]} sv=${st[2]} sseq=${st[3]} pin=${st[4]} pv=${st[5]} esize=${st[6]} esha=${st[7]} nsize=${st[8]}
-        hsize=${st[10]:-0}
+        hsize=${st[10]:-0} hsha=${st[11]:--}
         [[ $sb == "$b" && $sv == "$v" && $sseq == "$seq" ]] || die "S of $b names $sb $sv seq $sseq, want $b $v seq $seq"
         (($(stat -c %s "$r/$name") == esize + nsize + hsize + $(stat -c %s "$r/$name.sig") + 12)) ||
             die "$r/$name is not the $esize ELF, $nsize notes and $hsize helper bytes its statement names, with the statement and trailer"
@@ -1213,33 +1214,59 @@ stage_player() {
         [[ $(awk -v n="$name" '$2 == n {print $1}' "$rec") == "$fs" && $(awk -v n="$name.sig" '$2 == n {print $1}' "$rec") == "$ss" &&
             $(awk '$1 == "rev" {print $2}' "$rec") == "$rev" && $(awk '$1 == "seq" {print $2}' "$rec") == "$seq" &&
             $(awk '$1 == "key" {print $2}' "$rec") == "$kid" && $(awk '$1 == "pin" {print $2, $3}' "$rec") == "$pv $pin" &&
-            $(awk '$1 == "elf" {print $2}' "$rec") == "$esha" ]] ||
-            die "$rec does not name $name and $name.sig by their sums with rev $rev, seq $seq, key $kid, pin $pv $pin and elf $esha"
+            $(awk '$1 == "elf" {print $2}' "$rec") == "$esha" && $(awk '$1 == "helper" {print $2}' "$rec") == "${st[11]:-}" ]] ||
+            die "$rec does not name $name and $name.sig by their sums with rev $rev, seq $seq, key $kid, pin $pv $pin and elf $esha${st[11]:+ and helper ${st[11]}}"
         line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$run/pledger.txt" | tail -n 1)
         read -r -a w <<< "$line"
         ((${#w[@]} == 11)) || die "$lhost:$ldir/signed-player.txt has no $v $b line"
-        [[ ${w[2]} == "$seq" && ${w[3]} == "$kid" && ${w[4]} == "$ss" && ${w[6]} == "$fs" && ${w[7]} == "$esha" && ${w[9]} == "$pv" &&
-            ${w[10]} == "$pin" ]] ||
-            die "the ledger line of $v $b names another SEQ, KEYID, SIGSHA, FILESHA, ELFSHA, PINTAG or PIN than $name and $name.sig"
+        [[ ${w[2]} == "$seq" && ${w[3]} == "$kid" && ${w[4]} == "$ss" && ${w[6]} == "$fs" && ${w[7]} == "$esha" && ${w[8]} == "$hsha" &&
+            ${w[9]} == "$pv" && ${w[10]} == "$pin" ]] ||
+            die "the ledger line of $v $b names another SEQ, KEYID, SIGSHA, FILESHA, ELFSHA, GLSHA, PINTAG or PIN than $name and $name.sig"
         "$a/$board_outdir/host/funeos-plslot" check "$r/$name" --board "$b" --pin "$pin" > "$run/check" &&
             [[ $(head -n 1 "$run/check") == "ok "* ]] ||
             die "$a/$board_outdir/host/funeos-plslot check refuses $name for $b on pin $pin: $(head -n 1 "$run/check")"
-        python3 "$repo/build/sign/fwstate.py" plstrip --file "$r/$name" --elf "$run/elf" --notes "$run/n" > /dev/null ||
-            die "plstrip of $name failed"
+        python3 "$repo/build/sign/fwstate.py" plstrip --file "$r/$name" --elf "$run/elf" --notes "$run/n" \
+            ${st[11]:+--helper "$run/h"} > /dev/null || die "plstrip of $name failed"
         cmp -s <(awk -v v="$v" '$1 == v' "$run/n") "$run/notes.txt" || die "the $v lines of $name's notes are not $review/$v/notes.txt"
-        rm -f "${run:?}/elf" "${run:?}/n"
+        rm -f "${run:?}/elf" "${run:?}/n" "${run:?}/h"
         [[ -f $kept/fw/$pv/rec/placed ]] || die "$pv, the image $name is pinned to, is not placed"
         iname=$(boards_of "$kept/fw/$pv" | awk -v b="$b" '$1 == b {print $2}')
         [[ -n $iname ]] || die "$kept/fw/$pv holds no $b image"
-        kind_form "$kind"
-        ((kf_id)) || die "$b's image updates by $kind, which carries no funeos.id to bind a package's pin to"
-        fid=$(python3 "$repo/build/sign/fwstate.py" id --image "$kept/fw/$pv/pub/$iname") || die "no funeos.id in $kept/fw/$pv/pub/$iname"
+        kept_ledger "$kept/fw/$pv" "$b"
+        [[ $klk == "$kind" ]] || die "$kept/fw/$pv records $b as $klk, $a's kUpdateKind is $kind"
+        kind_form "$klk"
+        line=$(awk -v t="$pv" -v b="$b" '$1 == t && $2 == b' "$klf" | tail -n 1)
+        case $klk in
+            V1Ota)
+                fid=$(python3 "$repo/build/sign/fwstate.py" id --image "$kept/fw/$pv/pub/$iname") ||
+                    die "no funeos.id in $kept/fw/$pv/pub/$iname"
+                [[ -n $line && $(awk '{print $7}' <<< "$line") == "$(sha "$kept/fw/$pv/pub/$iname")" ]] ||
+                    die "$kept/fw/$pv/pub/$iname is not the FILESHA of its $pv $b ledger line"
+                ;;
+            A105Ab)
+                tree=$run/tree-$b-$pv
+                [[ -d $tree ]] || { mkdir "$tree" && git -C "$gitco" archive "$(kind_board_rev "$gitco" "$b" "$pv")" build/sign |
+                    tar -x -C "$tree"; } || die "no build/sign in the git archive of $b $pv in $gitco"
+                python3 "$tree/build/sign/fwstate.py" check --image "$kept/fw/$pv/pub/$iname" \
+                    --statement "$kept/fw/$pv/pub/$iname.sig" --board "$b" > /dev/null ||
+                    die "$kept/fw/$pv/pub/$iname.sig does not check against $b $pv's own tables"
+                read -r ik isb isv isq isz ish < <(python3 "$here/fwlist.py" show "$kept/fw/$pv/pub/$iname.sig") ||
+                    die "$kept/fw/$pv/pub/$iname.sig does not read"
+                [[ $isb == "$b" && $isv == "$pv" && $isq == "$(fwseq "$pv")" && $isz == "$(stat -c %s "$kept/fw/$pv/pub/$iname")" &&
+                    $ish == "$(sha "$kept/fw/$pv/pub/$iname")" ]] ||
+                    die "$kept/fw/$pv/pub/$iname.sig names $isb $isv seq $isq, not a $b $pv statement over $iname"
+                inkeys "$ik" || die "the $pv $b image statement is key $ik, not a key line of $sitetxt"
+                [[ -n $line && $(awk '{print NF, $5}' <<< "$line") == "$kf_fields $(sha "$kept/fw/$pv/pub/$iname.sig")" ]] ||
+                    die "$kept/fw/$pv/pub/$iname.sig is not the SIGSHA of its $pv $b ledger line"
+                fid=$(python3 "$repo/build/sign/fwstate.py" upt-id --image "$kept/fw/$pv/pub/$iname" --work "$run") ||
+                    die "no system.img id in $kept/fw/$pv/pub/$iname"
+                [[ $(awk '$1 == "seq" {print $2}' <<< "$fid") == "$(fwseq "$pv")" ]] ||
+                    die "$kept/fw/$pv/pub/$iname system.img names seq $(awk '$1 == "seq" {print $2}' <<< "$fid"), not $pv's"
+                ;;
+            *) die "$b's image updates by $klk, which has no pin reader in site-publish.sh" ;;
+        esac
         [[ $(awk '$1 == "board" {print $2}' <<< "$fid") == "$b" && $(awk '$1 == "version" {print $2}' <<< "$fid") == "$pv" &&
             $(awk '$1 == "build" {print $2}' <<< "$fid") == "$pin" ]] || die "$kept/fw/$pv/pub/$iname is not the $b $pv build $pin"
-        kept_ledger "$kept/fw/$pv" "$b"
-        line=$(awk -v t="$pv" -v b="$b" '$1 == t && $2 == b' "$klf" | tail -n 1)
-        [[ -n $line && $(awk '{print $7}' <<< "$line") == "$(sha "$kept/fw/$pv/pub/$iname")" ]] ||
-            die "$kept/fw/$pv/pub/$iname is not the FILESHA of its $pv $b ledger line"
         fsum[$b]=$fs ssum[$b]=$ss rsum[$b]=$(sha "$rec")
     done
     held_notes "$notes"

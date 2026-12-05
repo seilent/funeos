@@ -766,9 +766,9 @@ void shoot()
     bi.biWidth = w;
     bi.biHeight = h;
     bi.biPlanes = 1;
-    bi.biBitCount = 24;
+    bi.biBitCount = 32;
     bi.biCompression = BI_RGB;
-    size_t stride = ((size_t)w * 3 + 3) & ~(size_t)3, size = stride * (size_t)h;
+    size_t stride = (size_t)w * 4, size = stride * (size_t)h;
     bi.biSizeImage = (DWORD)size;
     HDC screen = GetDC(nullptr);
     HDC mem = CreateCompatibleDC(screen);

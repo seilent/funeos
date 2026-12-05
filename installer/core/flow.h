@@ -72,7 +72,7 @@ struct FlowIo {
     const A30Release* release_a30 = nullptr;
     const A30Release* release_a50 = nullptr;
     const DX160Release* release_dx160 = nullptr;
-    std::string data, folder, gpt_file, dev_boot_stock, a105_why, version = "dev";
+    std::string data, folder, gpt_file, dev_boot_stock, a105_why, a30_why, a50_why, version = "dev";
     std::function<bool(const std::string&, uint64_t&, std::string*)> free;
 };
 
@@ -105,6 +105,7 @@ public:
     {
         return seen(t_.control_out(type, request, value, index, data, n, timeout_ms));
     }
+    UsbError reset() override { return seen(t_.reset()); }
     void close() override { t_.close(); }
 
 private:
@@ -123,6 +124,7 @@ public:
     explicit Flow(FlowIo& io) : io_(io), usb_(io.usb) {}
     FlowResult install();
     FlowResult restore(const std::string& how);
+    FlowResult backup();
     const std::string& key() const { return key_; }
     const Journal& journal() const { return j_; }
     const std::vector<std::string>& reads() const { return reads_; }
@@ -158,8 +160,8 @@ private:
     bool bind(const std::string& key, Step& w);
     bool pin(Step& w);
     bool pending_start(std::string& why);
-    bool begin(const Seen& s, const std::string& mode);
-    void start_flow(const std::string& kind);
+    bool begin(const Seen& s, const std::string& mode, Step& w);
+    void start_flow(const std::string& kind, const std::string& series = "");
     void settle();
     bool again_used() const;
     Step unstarted(const Seen& s, const std::string& mode);
@@ -276,6 +278,12 @@ private:
     bool pull_gpt(Adb& a, std::string& why);
     Readback readback(Adb& a, const Orientation& o);
 
+    Step a30_step(const Seen& s);
+    std::string a30_whole(const std::string& series);
+    const A30Release* a30_release(const std::string& series) const;
+    bool a30_mode(bool wrote, Step& w);
+    std::string a30_state() const;
+
     Step restore_dispatch(const Seen& s);
     Step r1_step(const Seen& s);
     Step r2_step(const Seen& s);
@@ -289,6 +297,7 @@ private:
     FlowIo& io_;
     WatchedUsb usb_;
     const A105Release* rel_ = nullptr;
+    A30Release a30_rel_, a50_rel_;
     int lost_at_ = 0;
     uint64_t none_since_ = 0;
     Journal j_, pending_;

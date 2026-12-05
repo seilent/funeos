@@ -306,7 +306,9 @@ std::string release_check(const std::string& dir, const ReleasePolicy& p, const 
 {
     out = A30Release();
     out.board = &b;
-    return board_check(dir, p, b, out);
+    std::string why = board_check(dir, p, b, out);
+    out.whole = why.empty();
+    return why;
 }
 
 std::string release_check(const std::string& dir, const ReleasePolicy& p, DX160Release& out)

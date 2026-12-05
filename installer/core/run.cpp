@@ -31,6 +31,8 @@ std::string run_start(const std::string& data, const ReleaseIn& in, bool install
         if (!in.dir.empty()) {
             std::string a30 = sony_head(in.dir, kA30Board, env.release_a30, env.a30, log);
             std::string a50 = sony_head(in.dir, kA50Board, env.release_a50, env.a50, log);
+            env.a30_why = a30;
+            env.a50_why = a50;
             bool upt = file_exists(path_join(in.dir, kDX160Board.file));
             std::string dx160 = upt ? release_head(in.dir, env.release_dx160) : "";
             env.dx160 = upt && dx160.empty();

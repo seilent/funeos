@@ -300,6 +300,8 @@ DWORD WINAPI work(void*)
     io.release_a50 = install && env.a50 ? &env.release_a50 : nullptr;
     io.release_dx160 = install && env.dx160 ? &env.release_dx160 : nullptr;
     io.a105_why = env.a105_why;
+    io.a30_why = env.a30_why;
+    io.a50_why = env.a50_why;
     io.data = g->args.data;
     io.folder = !g->folder.empty() ? g->folder : g->args.folder;
     io.gpt_file = g->args.gpt;

@@ -19,6 +19,7 @@ constexpr uint64_t kVbmetaZero = 1048576, kUserdataHead = 4194304;
 std::string run_file(const std::string& name);
 std::string trimmed(std::string s);
 std::string upper_first(std::string s);
+std::string head_word(const std::string& s);
 std::vector<std::string> lines_of(const std::string& text);
 std::string quoted(const std::string& s);
 

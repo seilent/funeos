@@ -23,6 +23,8 @@ std::string upper_first(std::string s)
     return s;
 }
 
+std::string head_word(const std::string& s) { return s.substr(0, s.find(' ')); }
+
 std::vector<std::string> lines_of(const std::string& text)
 {
     std::vector<std::string> out;

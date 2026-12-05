@@ -661,7 +661,7 @@ std::string a30_key(const uint8_t* cid, std::string& why)
     if (zero || ones)
         why = std::string("The player's eMMC CID reads all ") + (zero ? "zero." : "ones.");
     else if (!(cid[kCidLen - 1] & 1) || (cid[kCidLen - 1] >> 1) != crc7(cid, kCidLen - 1))
-        why = "The player's eMMC CID has a bad CRC7 or stop bit (" + hex(cid, kCidLen) + ").";
+        why = "The player's eMMC CID has a bad CRC7 or stop bit.";
     return why.empty() ? kA30Prefix + hex(cid, kCidLen) : "";
 }
 

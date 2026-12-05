@@ -152,6 +152,28 @@ const char* const kA30Lost = "The connection to the player was lost. Nothing was
                              "10 s, then run the installer again.";
 const char* const kA30LostWriting = "The connection to the player was lost while writing. Unplug it, hold Power about "
                                     "10 s, then run the installer again to finish or to restore Sony's firmware.";
+const char* const kA30NoRelease = "This run has no funeOS release for this player ({0}). Run the installer again with "
+                                  "--release naming a folder that holds it.";
+const char* const kA30ReleaseBad = "{0} did not check ({1}). Put a whole copy there, then {2}.";
+const char* const kA30NoSession = "The player's download mode did not start a session ({0}). Nothing was written. "
+                                  "Unplug it, hold Power about 10 s, then run the installer again.";
+const char* const kA30OtherDevice =
+    "Another MediaTek device is in download mode. Disconnect it, then run the installer again.";
+const char* const kA30NoEnd = "The player's download mode did not end. Unplug it and hold Power about 10 s first.";
+const char* const kA30BackupCut = "A write of funeOS to this player was cut. Run install to finish it, or restore sony "
+                                  "to put Sony's firmware back, then back it up.";
+const char* const kA30RestoreCut =
+    "This player's restore of Sony's firmware was cut. Run restore sony to finish it, then {0}.";
+const char* const kA30CutUnread = "A write of funeOS to this player was cut, and its journal does not name the release "
+                                  "it used. Run restore sony to put Sony's firmware back, then install again.";
+const char* const kA30CutRelease = "A write of funeOS {0} to this player was cut. Install again with that {1} to "
+                                   "finish it, or run restore sony to put Sony's firmware back.";
+const char* const kA30NotBuilt = "This build stops after it reads the player's identity; its model check, backup and "
+                                 "writes are not built yet. Nothing was written.";
+const char* const kA30StateFuneos = "funeOS is on the player.";
+const char* const kA30StateSony = "Sony's firmware is on the player.";
+const char* const kA30StateBack = "The player holds its earlier firmware again.";
+const char* const kA30StateCut = "The player's firmware was partly written; it may not start.";
 const char* const kDX160Lost = "The connection to the player was lost. Nothing was written. Connect it again, then run "
                                "the installer again.";
 const char* const kDX160LostWriting = "The connection to the player was lost while writing. Connect it again, then run "

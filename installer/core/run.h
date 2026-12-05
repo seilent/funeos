@@ -25,7 +25,7 @@ struct RunEnv {
     std::unique_ptr<Transport> usb;
     Awake awake;
     std::vector<std::string> warnings;
-    std::string a105_why;
+    std::string a105_why, a30_why, a50_why;
     bool a30 = false, a50 = false, dx160 = false;
 };
 

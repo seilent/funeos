@@ -71,8 +71,6 @@ std::string show_reason(const std::string& out)
     return t.empty() ? std::string("funeos-abrefill show printed nothing") : t;
 }
 
-std::string head_word(const std::string& s) { return s.substr(0, s.find(' ')); }
-
 int battery_level(const std::string& v)
 {
     std::string s = trimmed(v);
@@ -300,9 +298,19 @@ FlowResult Flow::install()
 
 FlowResult Flow::restore(const std::string& how)
 {
-    want_ = how == "android" ? "r1" : how == "fastboot" ? "r2" : how == "locked" ? "r3" : "";
+    want_ = how == "android"    ? "r1"
+            : how == "fastboot" ? "r2"
+            : how == "locked"   ? "r3"
+            : how == "sony"     ? "a30-restore"
+                                : "";
     if (want_.empty())
         return {Outcome::Failed, "usage", "restore android, fastboot or locked", ""};
+    return run();
+}
+
+FlowResult Flow::backup()
+{
+    want_ = "a30-backup";
     return run();
 }
 
@@ -584,6 +592,8 @@ std::string Flow::state_name() const
 {
     if (!bound_)
         return "This run changed nothing on the player.";
+    if (flow_board() == Board::A30)
+        return a30_state();
     bool back = j_.has("gpt_written") || (kind_ == "r3" && (r3_back_ || j_.has("vbmeta_zero")));
     if (kind_ == "r1" || kind_ == "r2" || kind_ == "r3")
         return j_.has("done") || j_.has("full_stock_restored") ? "Android runs on the player."
@@ -670,7 +680,7 @@ Board Flow::run_board() const
     Board b = flow_board();
     if (b == Board::A30 || b == Board::DX160)
         return b;
-    bool any = io_.release_a30 || io_.release_a50 || io_.release_dx160;
+    bool any = io_.release_a30 || io_.release_a50 || io_.release_dx160 || !io_.a30_why.empty() || !io_.a50_why.empty();
     return want_ != "install" || !any || (bound_ && serial_form(key_)) ? Board::A105 : Board::Any;
 }
 
@@ -1169,7 +1179,7 @@ bool Flow::bind(const std::string& key, Step& w)
     }
     io_.log.open(log_path(io_.data, io_.clock.unix_s(), key));
     bound_ = true;
-    return want_ != "install" || !io_.a105 || pin(w);
+    return want_ != "install" || flow_board() == Board::A30 || !io_.a105 || pin(w);
 }
 
 bool Flow::pin(Step& w)
@@ -1249,17 +1259,14 @@ bool Flow::pending_start(std::string& why)
     return j_.open(path, why);
 }
 
-bool Flow::begin(const Seen& s, const std::string& mode)
+bool Flow::begin(const Seen& s, const std::string& mode, Step& w)
 {
     std::string open = j_.flow_open() ? j_.flow() : "";
     if (flow_board() == Board::A30) {
         bool wrote = journal_broken(j_) || (!open.empty() && j_.has("write"));
-        if (kind_ != "a30-restore" && (wrote || kind_ == "a30-resume")) {
-            if (!wrote || (open != "a30-install" && open != "a30-update") ||
-                head_word(pending_.get("release")) != head_word(j_.get("release")))
-                return false;
-            kind_ = "a30-resume";
-        } else {
+        if (!a30_mode(wrote, w))
+            return false;
+        if (kind_ != "a30-resume") {
             if (!open.empty() && !wrote)
                 j_.add("stop", "stale");
             j_.start(kind_, run_id_, io_.clock.unix_s());
@@ -1290,14 +1297,17 @@ bool Flow::begin(const Seen& s, const std::string& mode)
     return true;
 }
 
-void Flow::start_flow(const std::string& kind)
+void Flow::start_flow(const std::string& kind, const std::string& series)
 {
     int64_t t = io_.clock.unix_s();
     if (kind_board(kind) == Board::A30) {
         kind_ = kind;
         j_.start(kind, run_id_, t);
-        if (io_.release_a30 && kind != "a30-restore")
-            j_.add("release", io_.release_a30->sha_hex + " " + io_.release_a30->version);
+        if (!series.empty())
+            j_.add("series", series);
+        const A30Release* r = kind == "a30-install" || kind == "a30-update" ? a30_release(series) : nullptr;
+        if (r)
+            j_.add("release", r->sha_hex + " " + r->version);
         return;
     }
     bool offer = !again_used() && last_close(j_) == (kind == "install" ? "went_back" : "crash_net");
@@ -1527,7 +1537,9 @@ Flow::Step Flow::dispatch(const Seen& s)
     if (s.kind != UnitKind::Funeos)
         loader_at_ = 0;
     Board board = unit_board(s.kind);
-    if (board == Board::DX160 || board == Board::A30)
+    if (board == Board::A30)
+        return a30_step(s);
+    if (board == Board::DX160)
         return told(Outcome::Stopped, "other_board", gate_text(Gate::OtherBoard), state_name());
     if (want_ == "install" && !(io_.a105 && io_.a105->any()))
         return told(Outcome::Failed, "release", io_.a105_why, state_name());
@@ -1593,7 +1605,8 @@ Flow::Step Flow::dispatch(const Seen& s)
             if (!bind(serial, w))
                 return w;
         }
-        if (!begin(s, fmode))
+        Step w;
+        if (!begin(s, fmode, w))
             return unstarted(s, fmode);
         if (!j_.add("run", run_id_ + " " + unix_text()))
             return journal_failed();

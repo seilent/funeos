@@ -35,8 +35,10 @@ inline constexpr const char* kA30Names[] = {"heads", "windows", "bootimg", "tee"
 inline constexpr uint64_t kA30Caps[] = {65536, 4096, 0x1000000, 0x500000, 0x32000000};
 inline constexpr UptBoard kA30Board = {"a30", "NW-A30", "a30.upg", "a30.upg.sig", "FNA030U1", nullptr,
                            std::size(kA30Names), kA30Names, kA30Caps, UINT64_MAX, kMinSeqA30};
+inline constexpr const char* kA50Names[] = {"heads", "windows", "bootimg", "tee", "android"};
+inline constexpr uint64_t kA50Caps[] = {65536, 4096, 0x1000000, 0x500000, 0x32000000};
 inline constexpr UptBoard kA50Board = {"a50", "NW-A50", "a50.upg", "a50.upg.sig", "FNA050U1", nullptr,
-                           std::size(kA30Names), kA30Names, kA30Caps, UINT64_MAX, kMinSeqA50};
+                           std::size(kA50Names), kA50Names, kA50Caps, UINT64_MAX, kMinSeqA50};
 inline constexpr const char* kDX160Names[] = {"heads", "boots", "system"};
 inline constexpr uint64_t kDX160Caps[] = {65536, 134217728, 117440512};
 inline constexpr UptBoard kDX160Board = {"dx160", "iBasso DX160", "dx160.upt", "dx160.upt.sig", "FND160U1", "FND160C1",
@@ -76,6 +78,7 @@ struct A105Release : Release {
 
 struct A30Release : Release {
     const UptBoard* board = nullptr;
+    bool whole = false;
 };
 
 struct DX160Release : Release {};

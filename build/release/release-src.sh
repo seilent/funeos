@@ -77,10 +77,33 @@ pincheck() {
 
 "$repo/player/bt/build.sh" source "$dst"
 
-want=$("$repo/kernel/build.sh" hash)
-have=$(awk '$1 == "tree" {print $2}' "$FUNEOS_KERNEL_OUT/report.txt" 2> /dev/null || true)
-[[ $have == "$want" ]] || die "$FUNEOS_KERNEL_OUT is built from tree ${have:-none}, kernel/ is $want, run kernel/build.sh all"
-"$repo/kernel/build.sh" source "$dst"
+named=
+[[ ! -f $repo/.funeos-release ]] || named=$(awk '$1 == "board" {$1 = ""; print substr($0, 2)}' "$repo/.funeos-release")
+[[ $named =~ ^([a-z0-9]+)?$ ]] || die "$repo/.funeos-release has a board line other than one board name"
+. "$repo/player/dev/boards.sh"
+kern=0 seen=
+for b in $(board_names); do
+    board_facts "$b" || die "player/board/boards.txt row $b"
+    if [[ -n $named ]]; then
+        [[ $b == "$named" ]] || continue
+        [[ $board_image != - && $board_legs != halted ]] || die "$repo/.funeos-release names $b, a board with no image or halted"
+        seen=1
+    elif [[ $board_image == - || $board_legs == halted ]]; then
+        continue
+    fi
+    ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$repo/$board_image/image.conf" || kern=1
+done
+[[ -z $named || -n $seen ]] || die "$repo/.funeos-release names $named, no row of player/board/boards.txt"
+kasset() {
+    ((!kern)) && awk -v n="\`$1\`" '/^## / {k = / Kernel \(/} index($0, n) {if (k) y = 1; else o = 1} END {exit !(y && !o)}' \
+        "$repo/THIRD_PARTY.md"
+}
+if ((kern)); then
+    want=$("$repo/kernel/build.sh" hash)
+    have=$(awk '$1 == "tree" {print $2}' "$FUNEOS_KERNEL_OUT/report.txt" 2> /dev/null || true)
+    [[ $have == "$want" ]] || die "$FUNEOS_KERNEL_OUT is built from tree ${have:-none}, kernel/ is $want, run kernel/build.sh all"
+    "$repo/kernel/build.sh" source "$dst"
+fi
 
 "$repo/player/build.sh" source
 
@@ -103,6 +126,10 @@ qr_rev=$(sed -n 's/^qr_rev=//p' "$repo/player/build.sh")
 missing=0
 : > "$tmp/keep"
 while read -r n; do
+    if kasset "$n"; then
+        echo "release-src: $n left out, a Kernel section asset and no recipe here has a kernel line"
+        continue
+    fi
     if [[ $n == *'<'* ]]; then
         p=${n/<*>/*}
         m=("$dst"/$p)
@@ -132,6 +159,7 @@ while read -r n; do
 done < "$tmp/assets"
 
 while read -r n sha; do
+    ! kasset "$n" || continue
     [[ -f $dst/$n && $(sha256sum < "$dst/$n" | cut -c1-64) == "$sha" ]] && continue
     echo "release-src: $n is not sha256 $sha (THIRD_PARTY.md)" >&2
     missing=$((missing + 1))

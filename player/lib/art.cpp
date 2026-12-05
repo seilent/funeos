@@ -29,6 +29,7 @@
 #include "bootlogo.h"
 #include "cards.h"
 #include "index.h"
+#include "inflate.h"
 #include "jpegio.h"
 #include "md5.h"
 #include "persist.h"
@@ -3522,6 +3523,16 @@ void ArtService::lrc_job(LrcJob& j)
     LrcDone d;
     d.kind = j.kind;
     d.id = j.id;
+    LrcCode doc = LrcCode::Ok;
+    if (j.doc) {
+        std::string raw(j.raw, '\0');
+        if (!inflate_exact((const uint8_t*)j.data.data(), j.data.size(), (uint8_t*)raw.data(), raw.size()))
+            doc = LrcCode::BadValue;
+        else if (crc32(raw.data(), raw.size()) != j.crc)
+            doc = LrcCode::Crc;
+        else
+            j.text = std::move(raw);
+    }
     const Snapshot* s = j.snap.get();
     for (size_t i = 0; i < j.tracks.size(); i++) {
         uint32_t t = j.tracks[i];
@@ -3536,6 +3547,10 @@ void ArtService::lrc_job(LrcJob& j)
         bool write = j.kind == LrcJob::Put || j.kind == LrcJob::Del;
         if (!s->path(t, pr)) {
             d.code = LrcCode::BadValue;
+            continue;
+        }
+        if (j.kind == LrcJob::Put && doc != LrcCode::Ok) {
+            d.code = doc;
             continue;
         }
         if (j.kind == LrcJob::Put) {
@@ -3557,7 +3572,7 @@ void ArtService::lrc_job(LrcJob& j)
             return f.span ? lyrics_span(l, tr.begin_ms, tr.end_ms) : l;
         };
         std::vector<LrcLine> base = cut(0);
-        d.flags.push_back({id, lrc_have(base, f.plain)});
+        d.flags.push_back({id, lrc_have(base, f.plain), f.source == LrcSource::Store ? (int)lrc_level(f.lines) : -1});
         if (j.kind == LrcJob::Get) {
             d.lines = off ? cut(off) : std::move(base);
             d.plain = std::move(f.plain);

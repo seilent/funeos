@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "26"},
+    {"minor", "27"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -118,8 +118,11 @@ inline constexpr Const kConsts[] = {
     {"webSampleMs", "5000"},
     {"playOriginsMax", "16"},
     {"pkgChunk", "16320"},
+    {"lyrRecMax", "12000"},
+    {"lrcDocMaxBytes", "65536"},
+    {"lrcDocMaxZ", "16320"},
 };
-inline constexpr int kConstCount = 78;
+inline constexpr int kConstCount = 81;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -195,8 +198,9 @@ inline constexpr Code kFeatures[] = {
     {"rowPages", 53},
     {"about", 54},
     {"playerPkg", 56},
+    {"lyricsSyl", 57},
 };
-inline constexpr int kFeatureCount = 53;
+inline constexpr int kFeatureCount = 54;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -360,8 +364,11 @@ inline constexpr EnumValue kEnums[] = {
     {"CARD_OP_FAIL", 9, "cueSub"},
     {"CARD_OP_FAIL", 10, "recovered"},
     {"CARD_OP_FAIL", 11, "notMade"},
+    {"LYR_ROLE", 0, "translit"},
+    {"LYR_ROLE", 1, "translation"},
+    {"LYR_ROLE", 2, "background"},
 };
-inline constexpr int kEnumCount = 161;
+inline constexpr int kEnumCount = 164;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -454,8 +461,9 @@ inline constexpr Msg kMsgs[] = {
     {"PKG_DATA", 0x7c, "app", "push"},
     {"PKG_END", 0x7d, "app", "req"},
     {"PKG_ABORT", 0x7e, "dev", "push"},
+    {"LRC_DOC", 0x7f, "app", "req"},
 };
-inline constexpr int kMsgCount = 90;
+inline constexpr int kMsgCount = 91;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -567,6 +575,9 @@ inline constexpr Tag kTags[] = {
     {"STATE", 67, "appsWord", "str", Kind::Str, false},
     {"STATE", 68, "scrobParked", "u8", Kind::U8, false},
     {"STATE", 69, "scrobWord", "str", Kind::Str, false},
+    {"STATE", 71, "lyricsSyl", "u8", Kind::U8, false},
+    {"STATE", 72, "lyricsCrcFull", "u32", Kind::U32, false},
+    {"STATE", 73, "isrc", "str", Kind::Str, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -708,6 +719,7 @@ inline constexpr Tag kTags[] = {
     {"LRC_PUT", 6, "phoneFile", "u64", Kind::U64, false},
     {"LRC_PUT.reply", 1, "lyrics", "bool", Kind::Bool, false},
     {"LRC_PUT.reply", 2, "lyricsPlain", "bool", Kind::Bool, false},
+    {"LRC_PUT.reply", 3, "lyricsSyl", "u8", Kind::U8, false},
     {"LRC_DEL", 1, "track", "u64", Kind::U64, false},
     {"LRC_DEL", 2, "phoneFile", "u64", Kind::U64, false},
     {"LRC_DEL.reply", 1, "lyrics", "bool", Kind::Bool, false},
@@ -773,6 +785,7 @@ inline constexpr Tag kTags[] = {
     {"LYR_GET", 2, "offset", "u32", Kind::U32, false},
     {"LYR_GET", 3, "have", "u32", Kind::U32, false},
     {"LYR_GET", 4, "phoneFile", "u64", Kind::U64, false},
+    {"LYR_GET", 5, "haveFull", "u32", Kind::U32, false},
     {"LYR_GET.reply", 1, "crc", "u32", Kind::U32, false},
     {"LYR_GET.reply", 2, "kind", "LYRICS_KIND", Kind::Enum, false},
     {"LYR_GET.reply", 3, "total", "u32", Kind::U32, false},
@@ -780,6 +793,7 @@ inline constexpr Tag kTags[] = {
     {"LYR_GET.reply", 5, "more", "bool", Kind::Bool, false},
     {"LYR_GET.reply", 6, "line", "LyrLine", Kind::Rec, true},
     {"LYR_GET.reply", 7, "offsetMs", "i32", Kind::I32, false},
+    {"LYR_GET.reply", 8, "crcFull", "u32", Kind::U32, false},
     {"ART_PICK", 1, "name", "str", Kind::Str, false},
     {"ART_PICK", 2, "mbid", "str", Kind::Str, false},
     {"ART_PICK.reply", 1, "shown", "bool", Kind::Bool, false},
@@ -1050,6 +1064,15 @@ inline constexpr Tag kTags[] = {
     {"PKG_END", 1, "sha", "bytes", Kind::Bytes, false},
     {"PKG_ABORT", 1, "offset", "u32", Kind::U32, false},
     {"PKG_ABORT", 2, "code", "ABORT_CODE", Kind::Enum, false},
+    {"LRC_DOC", 1, "track", "u64", Kind::U64, false},
+    {"LRC_DOC", 2, "libRev", "u32", Kind::U32, false},
+    {"LRC_DOC", 3, "snapRev", "u32", Kind::U32, false},
+    {"LRC_DOC", 4, "rawBytes", "u32", Kind::U32, false},
+    {"LRC_DOC", 5, "data", "bytes", Kind::Bytes, false},
+    {"LRC_DOC", 6, "crc", "u32", Kind::U32, false},
+    {"LRC_DOC.reply", 1, "lyrics", "bool", Kind::Bool, false},
+    {"LRC_DOC.reply", 2, "lyricsPlain", "bool", Kind::Bool, false},
+    {"LRC_DOC.reply", 3, "lyricsSyl", "u8", Kind::U8, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -1090,6 +1113,8 @@ inline constexpr Tag kTags[] = {
     {"QueueItem", 12, "book", "bool", Kind::Bool, false},
     {"QueueItem", 13, "row", "u32", Kind::U32, false},
     {"QueueItem", 14, "origin", "str", Kind::Str, false},
+    {"QueueItem", 15, "lyricsSyl", "u8", Kind::U8, false},
+    {"QueueItem", 16, "isrc", "str", Kind::Str, false},
     {"LibRow", 1, "name", "str", Kind::Str, false},
     {"LibRow", 2, "count", "u32", Kind::U32, false},
     {"LibRow", 3, "first", "u64", Kind::U64, false},
@@ -1118,6 +1143,12 @@ inline constexpr Tag kTags[] = {
     {"ImgEntry", 7, "srcCrc", "u32", Kind::U32, false},
     {"LyrLine", 1, "ms", "u32", Kind::U32, false},
     {"LyrLine", 2, "text", "str", Kind::Str, false},
+    {"LyrLine", 3, "endMs", "i32", Kind::I32, false},
+    {"LyrLine", 4, "words", "bytes", Kind::Bytes, false},
+    {"LyrLine", 5, "role", "LyrRole", Kind::Rec, true},
+    {"LyrRole", 1, "kind", "LYR_ROLE", Kind::Enum, false},
+    {"LyrRole", 2, "text", "str", Kind::Str, false},
+    {"LyrRole", 3, "words", "bytes", Kind::Bytes, false},
     {"EqSlot", 1, "key", "str", Kind::Str, false},
     {"EqSlot", 2, "label", "str", Kind::Str, false},
     {"Graphic", 1, "preamp10", "i32", Kind::I32, false},
@@ -1205,12 +1236,12 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 746;
+inline constexpr int kTagCount = 769;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 26;
+inline constexpr int64_t minor = 27;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1285,6 +1316,9 @@ inline constexpr int64_t webAccountMs = 300000;
 inline constexpr int64_t webSampleMs = 5000;
 inline constexpr int64_t playOriginsMax = 16;
 inline constexpr int64_t pkgChunk = 16320;
+inline constexpr int64_t lyrRecMax = 12000;
+inline constexpr int64_t lrcDocMaxBytes = 65536;
+inline constexpr int64_t lrcDocMaxZ = 16320;
 
 namespace err {
 inline constexpr uint8_t unknown = 1;
@@ -1359,6 +1393,7 @@ inline constexpr int nowState = 52;
 inline constexpr int rowPages = 53;
 inline constexpr int about = 54;
 inline constexpr int playerPkg = 56;
+inline constexpr int lyricsSyl = 57;
 }
 
 namespace msg {
@@ -1452,6 +1487,7 @@ inline constexpr uint8_t PKG_BEGIN = 0x7b;
 inline constexpr uint8_t PKG_DATA = 0x7c;
 inline constexpr uint8_t PKG_END = 0x7d;
 inline constexpr uint8_t PKG_ABORT = 0x7e;
+inline constexpr uint8_t LRC_DOC = 0x7f;
 }
 
 namespace val {
@@ -1682,6 +1718,11 @@ inline constexpr uint8_t cueSub = 9;
 inline constexpr uint8_t recovered = 10;
 inline constexpr uint8_t notMade = 11;
 }
+namespace LYR_ROLE {
+inline constexpr uint8_t translit = 0;
+inline constexpr uint8_t translation = 1;
+inline constexpr uint8_t background = 2;
+}
 }
 
 namespace tag {
@@ -1801,6 +1842,9 @@ inline constexpr uint8_t aboutLine = 66;
 inline constexpr uint8_t appsWord = 67;
 inline constexpr uint8_t scrobParked = 68;
 inline constexpr uint8_t scrobWord = 69;
+inline constexpr uint8_t lyricsSyl = 71;
+inline constexpr uint8_t lyricsCrcFull = 72;
+inline constexpr uint8_t isrc = 73;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -1988,6 +2032,7 @@ inline constexpr uint8_t phoneFile = 6;
 namespace LRC_PUT_reply {
 inline constexpr uint8_t lyrics = 1;
 inline constexpr uint8_t lyricsPlain = 2;
+inline constexpr uint8_t lyricsSyl = 3;
 }
 namespace LRC_DEL {
 inline constexpr uint8_t track = 1;
@@ -2091,6 +2136,7 @@ inline constexpr uint8_t track = 1;
 inline constexpr uint8_t offset = 2;
 inline constexpr uint8_t have = 3;
 inline constexpr uint8_t phoneFile = 4;
+inline constexpr uint8_t haveFull = 5;
 }
 namespace LYR_GET_reply {
 inline constexpr uint8_t crc = 1;
@@ -2100,6 +2146,7 @@ inline constexpr uint8_t offset = 4;
 inline constexpr uint8_t more = 5;
 inline constexpr uint8_t line = 6;
 inline constexpr uint8_t offsetMs = 7;
+inline constexpr uint8_t crcFull = 8;
 }
 namespace ART_PICK {
 inline constexpr uint8_t name = 1;
@@ -2543,6 +2590,19 @@ namespace PKG_ABORT {
 inline constexpr uint8_t offset = 1;
 inline constexpr uint8_t code = 2;
 }
+namespace LRC_DOC {
+inline constexpr uint8_t track = 1;
+inline constexpr uint8_t libRev = 2;
+inline constexpr uint8_t snapRev = 3;
+inline constexpr uint8_t rawBytes = 4;
+inline constexpr uint8_t data = 5;
+inline constexpr uint8_t crc = 6;
+}
+namespace LRC_DOC_reply {
+inline constexpr uint8_t lyrics = 1;
+inline constexpr uint8_t lyricsPlain = 2;
+inline constexpr uint8_t lyricsSyl = 3;
+}
 namespace error {
 inline constexpr uint8_t code = 1;
 inline constexpr uint8_t text = 2;
@@ -2594,6 +2654,8 @@ inline constexpr uint8_t serviceKey = 11;
 inline constexpr uint8_t book = 12;
 inline constexpr uint8_t row = 13;
 inline constexpr uint8_t origin = 14;
+inline constexpr uint8_t lyricsSyl = 15;
+inline constexpr uint8_t isrc = 16;
 }
 namespace LibRow {
 inline constexpr uint8_t name = 1;
@@ -2628,6 +2690,14 @@ inline constexpr uint8_t srcCrc = 7;
 namespace LyrLine {
 inline constexpr uint8_t ms = 1;
 inline constexpr uint8_t text = 2;
+inline constexpr uint8_t endMs = 3;
+inline constexpr uint8_t words = 4;
+inline constexpr uint8_t role = 5;
+}
+namespace LyrRole {
+inline constexpr uint8_t kind = 1;
+inline constexpr uint8_t text = 2;
+inline constexpr uint8_t words = 3;
 }
 namespace EqSlot {
 inline constexpr uint8_t key = 1;

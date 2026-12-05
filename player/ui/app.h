@@ -474,7 +474,7 @@ public:
     void set_link(LinkServer* s) { link_ = s; }
     LinkResult link_command(const LinkCommand& c, int64_t now);
     LinkSig link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc, bool kinds,
-                       bool books, bool now_bit = false, bool keyed = false) const;
+                       bool books, bool now_bit = false, bool keyed = false, bool syl = false) const;
     LinkResult link_book(const LinkCommand& c, int64_t now);
     LinkSig link_sig(int64_t now, bool card_cause) const;
     std::vector<LinkAboutLine> link_about(bool live) const;
@@ -4211,14 +4211,14 @@ private:
     int input_kind_ = -1, input_src_ = -1;
     int64_t saver_from_seen_ = -1000;
     struct SaverLyrKey {
-        uint32_t crc = 0, track = 0;
+        uint32_t crc_full = 0, track = 0;
         int32_t offset = 0;
         uint32_t texts = 0;
         bool on = false, hidden = false;
         int64_t dur = 0;
         bool operator==(const SaverLyrKey& o) const
         {
-            return crc == o.crc && track == o.track && offset == o.offset && texts == o.texts && on == o.on &&
+            return crc_full == o.crc_full && track == o.track && offset == o.offset && texts == o.texts && on == o.on &&
                    hidden == o.hidden && dur == o.dur;
         }
     };

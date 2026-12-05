@@ -97,8 +97,9 @@ struct LinkSig {
     uint32_t queue_rev = 0, slot = 0, slots = 0;
     int64_t position = 0, sleep_at = -1;
     int battery = -1, lyrics = -1, favorite = -1, volume_pct = 0, step_pct = 0, max_pct = 0, eq_out = 0, card = -1;
-    uint32_t lyrics_crc = 0, play_log = 0, card_log = 0, scrob_rev = 0;
+    uint32_t lyrics_crc = 0, lyrics_crc_full = 0, play_log = 0, card_log = 0, scrob_rev = 0;
     uint8_t scrob_refused = 0;
+    int lyrics_syl = -1;
     int32_t lyrics_offset = 0;
     bool charging = false, receiver = false, art = false;
     int64_t card_free = -1, card_total = -1;
@@ -124,7 +125,8 @@ struct LinkSig {
                sleep_at == o.sleep_at && battery == o.battery && charging == o.charging &&
                card_free == o.card_free && card_total == o.card_total && lyrics == o.lyrics && favorite == o.favorite &&
                volume_pct == o.volume_pct && step_pct == o.step_pct && max_pct == o.max_pct && lyrics_crc == o.lyrics_crc &&
-               lyrics_offset == o.lyrics_offset && eq_out == o.eq_out &&
+               lyrics_crc_full == o.lyrics_crc_full && lyrics_syl == o.lyrics_syl && lyrics_offset == o.lyrics_offset &&
+               eq_out == o.eq_out &&
                card == o.card && play_log == o.play_log && card_log == o.card_log && receiver == o.receiver &&
                scrob_rev == o.scrob_rev && scrob_refused == o.scrob_refused && img_hold == o.img_hold &&
                upd_hold == o.upd_hold && buffering == o.buffering && book == o.book && stretch == o.stretch &&
@@ -501,8 +503,8 @@ private:
     void lyr_get(Peer& p, LinkCommand& c, int64_t now);
     void lyr_get_done(LrcDone& d, int64_t now);
     void lyr_reply(Peer& p, const LinkCommand& c, const std::vector<LrcLine>& lines,
-                   const std::vector<std::string>& plain, uint32_t crc, int32_t shift, uint32_t offset, bool has_have,
-                   uint32_t have, int64_t now);
+                   const std::vector<std::string>& plain, uint32_t crc, uint32_t crc_full, int32_t shift,
+                   uint32_t offset, bool has_have, uint32_t have, bool has_full, uint32_t have_full, int64_t now);
     void lyr_offset(Peer& p, LinkCommand& c, int64_t now);
     bool offset_fresh(const LrcDone& d, uint64_t id) const;
     void fill_offsets(LrcJob& j) const;
@@ -617,6 +619,10 @@ private:
     {
         return comp(p) && feature(proto::feature::about) && p.s->app_bit(proto::feature::about);
     }
+    bool syl_bit(const Peer& p) const
+    {
+        return feature(proto::feature::lyricsSyl) && p.s->app_bit(proto::feature::lyricsSyl);
+    }
     uint32_t qp_rev();
     uint8_t qp_get(Peer& p, const LinkCommand& c, int64_t now);
     LinkResult qp_pin(Peer& p, const LinkCommand& c, int64_t now);
@@ -711,8 +717,8 @@ private:
     };
     LinkResult pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now);
     struct Pending {
-        uint32_t id = 0, gen = 0, offset = 0, count = 0, have = 0, rev = 0;
-        bool has_have = false, svc = false;
+        uint32_t id = 0, gen = 0, offset = 0, count = 0, have = 0, have_full = 0, rev = 0;
+        bool has_have = false, has_full = false, svc = false;
         std::string service;
         uint64_t key = 0;
         int64_t size = 0, mtime = 0;
@@ -765,7 +771,7 @@ private:
     struct LyrCache {
         bool ok = false;
         uint64_t track = 0;
-        uint32_t rev = 0, crc = 0;
+        uint32_t rev = 0, crc = 0, crc_full = 0;
         int32_t shift = 0;
         std::vector<LrcLine> lines;
         std::vector<std::string> plain;
@@ -803,7 +809,7 @@ private:
     uint32_t eq_seen_ = 0;
     bool eq_fresh_ = false, draft_wait_ = false, ran_ = false;
     int64_t schema_at_ = -1, schema_min_ = -1;
-    std::map<uint64_t, LrcHave> lyr_;
+    std::map<uint64_t, LrcFlag> lyr_;
     std::set<uint64_t> lyr_asked_;
     uint32_t lyr_rev_ = 0;
     bool lyr_held_ = false;

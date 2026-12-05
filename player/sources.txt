@@ -53,6 +53,7 @@ lib lib/cards.cpp
 lib lib/cue.cpp
 lib lib/index.cpp
 lib lib/library.cpp
+lib lib/inflate.cpp
 lib lib/lrc.cpp
 lib lib/lrcstore.cpp
 lib lib/bootlogo.cpp

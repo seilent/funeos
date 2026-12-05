@@ -11208,7 +11208,7 @@ void App::saver_text()
     bool on = mv || (prefs().saver_lyrics_scene && !phone_track_ && player_ && lyrics_.track == t &&
                      !lyrics_.pending && !lyr_hidden_);
     int64_t dur = player_ ? player_->duration_ms() : 0;
-    SaverLyrKey key{lyrics_.crc, t, lyrics_.offset_ms, lyr_texts_, on, lyr_hidden_, dur};
+    SaverLyrKey key{lyrics_.crc_full, t, lyrics_.offset_ms, lyr_texts_, on, lyr_hidden_, dur};
     if (!(key == saver_lyr_key_)) {
         std::shared_ptr<const Saver::Words> w = on ? saver_words(dur) : nullptr;
         const Saver::Words* had = saver_.wanted_words();
@@ -44182,8 +44182,12 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
         LrcHave have = lyrics_.timed ? LrcHave::Synced : lrc_have({}, lyrics_.plain);
         if (lyrics_.track == i && !lyrics_.pending && !lyrics_.unread)
             s.lyrics = (int)have;
-        if (s.lyrics > (int)LrcHave::None)
+        if (s.lyrics > (int)LrcHave::None) {
             s.lyrics_crc = lyrics_.crc;
+            s.lyrics_crc_full = lyrics_.crc_full;
+        }
+        if (s.lyrics >= 0 && lyrics_.source == LrcSource::Store)
+            s.lyrics_syl = lyrics_.level;
         if (s.lyrics >= 0 && !lyrics_.src.empty())
             s.lyrics_offset = lyrics_.offset_ms;
         if (favs_ && favs_->ready() && link_card_mounted())
@@ -44241,7 +44245,7 @@ std::string App::link_folder(const std::shared_ptr<const Snapshot>& lib, uint32_
 }
 
 LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc, bool kinds,
-                        bool books, bool now_bit, bool keyed) const
+                        bool books, bool now_bit, bool keyed, bool syl) const
 {
     namespace t = proto::tag::STATE;
     namespace o = proto::val::OUTPUT;
@@ -44332,6 +44336,10 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
         w.flag(t::lyrics, s.lyrics == (int)LrcHave::Synced).flag(t::lyricsPlain, s.lyrics == (int)LrcHave::Plain);
     if (!chapter && s.lyrics > (int)LrcHave::None)
         w.u32(t::lyricsCrc, s.lyrics_crc);
+    if (!chapter && syl && s.lyrics > (int)LrcHave::None)
+        w.u32(t::lyricsCrcFull, s.lyrics_crc_full);
+    if (!chapter && syl && s.lyrics_syl >= 0)
+        w.u8(t::lyricsSyl, (uint8_t)s.lyrics_syl);
     if (!chapter && s.lyrics_offset)
         w.i32(t::lyricsOffsetMs, s.lyrics_offset);
     if (s.favorite >= 0)

@@ -201,15 +201,23 @@ struct LrcJob {
     std::shared_ptr<const Snapshot> snap;
     std::vector<uint32_t> tracks;
     std::vector<int32_t> offsets;
-    std::string text;
+    std::string text, data;
+    uint32_t raw = 0, crc = 0;
+    bool doc = false;
     int64_t at = 0;
+};
+
+struct LrcFlag {
+    uint64_t id = 0;
+    LrcHave have = LrcHave::None;
+    int level = -1;
 };
 
 struct LrcDone {
     LrcJob::Kind kind = LrcJob::Put;
     uint32_t id = 0;
     LrcCode code = LrcCode::Ok;
-    std::vector<std::pair<uint64_t, LrcHave>> flags;
+    std::vector<LrcFlag> flags;
     std::vector<uint64_t> asked;
     std::vector<int32_t> offsets;
     std::vector<LrcLine> lines;

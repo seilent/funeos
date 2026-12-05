@@ -7,6 +7,7 @@
 #include <cstring>
 #include <zlib.h>
 
+#include "../lib/inflate.h"
 #include "glproto.h"
 
 namespace fd {
@@ -56,21 +57,6 @@ bool get_text(const uint8_t*& p, const uint8_t* end, std::string& s)
 }
 
 const char* const kClass[kGlsClasses] = {"exact", "fill", "blend", "linear", "edge"};
-
-bool unpack(const uint8_t* in, size_t n, uint8_t* out, size_t m)
-{
-    uint8_t none = 0;
-    z_stream z{};
-    if (inflateInit(&z) != Z_OK)
-        return false;
-    z.next_in = const_cast<Bytef*>(in);
-    z.avail_in = (uInt)n;
-    z.next_out = m ? out : &none;
-    z.avail_out = m ? (uInt)m : 1;
-    bool ok = inflate(&z, Z_FINISH) == Z_STREAM_END && z.total_out == m && z.avail_in == 0;
-    inflateEnd(&z);
-    return ok;
-}
 
 }
 
@@ -347,7 +333,7 @@ bool GlsReader::read(uint32_t& type, uint32_t& raw)
         why_ = "truncated record";
         return false;
     }
-    if (!unpack(packed_.data(), packed, raw_.data(), raw)) {
+    if (!inflate_exact(packed_.data(), packed, raw_.data(), raw)) {
         why_ = "record does not inflate to its size";
         return false;
     }

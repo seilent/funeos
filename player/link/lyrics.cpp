@@ -11,6 +11,14 @@ namespace fd {
 
 static_assert(proto::lyrLineMax == kLrcLineMax);
 static_assert(proto::lyrOffsetMaxMs == kLyrOffsetMax);
+static_assert(proto::lyrRecMax == kLrcRecMax);
+static_assert(proto::tlvHeaderBytes == kLrcTlvBytes);
+static_assert(proto::lrcDocMaxBytes == kLrcCap);
+static_assert(kLrcSylBytes == 2 + 4 + 4);
+static_assert(6 * proto::tlvHeaderBytes + 8 + 4 + 4 + 4 + proto::lrcDocMaxZ + 4 <= proto::maxPayload);
+static_assert(proto::val::LYR_ROLE::translit == (uint8_t)LrcRoleKind::Translit);
+static_assert(proto::val::LYR_ROLE::translation == (uint8_t)LrcRoleKind::Translation);
+static_assert(proto::val::LYR_ROLE::background == (uint8_t)LrcRoleKind::Background);
 
 namespace {
 
@@ -34,6 +42,8 @@ uint8_t err_of(LrcCode c, bool named)
         return proto::err::refused;
     case LrcCode::TooBig:
         return proto::err::tooBig;
+    case LrcCode::Crc:
+        return proto::err::crc;
     }
     return proto::err::unknown;
 }
@@ -43,37 +53,46 @@ const char* text_of(LrcCode c, uint8_t code)
     return c == LrcCode::WriteError && code == proto::err::readOnly ? kLinkWriteError : link_err_text(code);
 }
 
+const char* put_name(uint8_t type)
+{
+    namespace m = proto::msg;
+    return type == m::LRC_DOC ? "LRC_DOC" : type == m::LRC_PUT ? "LRC_PUT" : "LRC_DEL";
+}
+
 }
 
 void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
 {
     namespace m = proto::msg;
-    bool put = c.type == m::LRC_PUT;
+    bool doc = c.type == m::LRC_DOC;
+    bool put = c.type == m::LRC_PUT || doc;
     std::shared_ptr<const Snapshot> snap = app_.link_snapshot();
-    const LinkField* text = c.body.get("text");
+    const LinkField* text = c.body.get(doc ? "data" : "text");
     uint8_t code = 0;
     uint32_t t = kNone;
     bool card = false;
-    if (p.refused)
+    if (p.refused || (doc && !syl_bit(p)))
         code = proto::err::refused;
     else if (!art_)
         code = proto::err::busy;
     else if ((card = card_cause()))
         code = card_err(p);
     else if (!c.body.has("track") ||
-             (put && (!text || (!c.body.has("libRev") && !c.body.has("snapRev")) || !c.body.has("crc"))))
+             (put && (!text || (!c.body.has("libRev") && !c.body.has("snapRev")) || !c.body.has("crc"))) ||
+             (doc && !c.body.has("rawBytes")))
         code = proto::err::badValue;
-    else if (put && text->s.size() > (size_t)proto::lrcMaxBytes)
+    else if (doc ? c.body.u("rawBytes") > (uint64_t)proto::lrcDocMaxBytes || text->s.size() > (size_t)proto::lrcDocMaxZ
+                 : put && text->s.size() > (size_t)proto::lrcMaxBytes)
         code = proto::err::tooBig;
     else if (uint8_t e = put ? rev_code(c.body, false, true, p.cls == LinkClass::web) : 0)
         code = e;
-    else if (put && crc32((const uint8_t*)text->s.data(), text->s.size()) != (uint32_t)c.body.u("crc"))
+    else if (put && !doc && crc32((const uint8_t*)text->s.data(), text->s.size()) != (uint32_t)c.body.u("crc"))
         code = proto::err::crc;
     else if (!snap)
         code = proto::err::noLibrary;
     else if ((t = link_tracks(*snap, {c.body.u("track")})[0]) == kNone)
         code = proto::err::staleRev;
-    log_info("funeos: companion %s seq %u track %016llx, %s\n", put ? "LRC_PUT" : "LRC_DEL", c.seq,
+    log_info("funeos: companion %s seq %u track %016llx, %s\n", put_name(c.type), c.seq,
              (unsigned long long)c.body.u("track"), code ? link_err_text(code) : "queued");
     if (card) {
         fail_card(p, c, now);
@@ -88,8 +107,14 @@ void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
     j.id = ++req_;
     j.snap = snap;
     j.tracks.push_back(t);
-    if (put)
+    if (doc) {
+        j.doc = true;
+        j.data = text->s;
+        j.raw = (uint32_t)c.body.u("rawBytes");
+        j.crc = (uint32_t)c.body.u("crc");
+    } else if (put) {
         j.text = text->s;
+    }
     Pending q;
     q.id = j.id;
     q.gen = p.gen;
@@ -134,8 +159,8 @@ void LinkServer::lyrics_done(LrcDone& d, int64_t now)
         if (d.code == LrcCode::Ok)
             for (uint64_t id : d.asked)
                 lyr_.erase(id);
-        for (const auto& f : d.flags)
-            lyr_[f.first] = f.second;
+        for (const LrcFlag& f : d.flags)
+            lyr_[f.id] = f;
     }
     if (d.kind == LrcJob::Get) {
         lyr_get_done(d, now);
@@ -159,15 +184,18 @@ void LinkServer::lyrics_done(LrcDone& d, int64_t now)
     if (!p)
         return;
     uint8_t code = d.code == LrcCode::Ok ? 0 : err_of(d.code, p->s->app_minor() >= kLinkErrMinor);
-    log_info("funeos: companion %s seq %u, %s\n", d.kind == LrcJob::Put ? "LRC_PUT" : "LRC_DEL", q.c.seq,
-             code ? link_err_text(code) : "ok");
+    log_info("funeos: companion %s seq %u, %s\n", put_name(q.c.type), q.c.seq, code ? link_err_text(code) : "ok");
     LinkWriter w;
     if (!code && !d.flags.empty()) {
-        bool put = d.kind == LrcJob::Put;
-        LrcHave have = d.flags[0].second;
-        w.flag(put ? proto::tag::LRC_PUT_reply::lyrics : proto::tag::LRC_DEL_reply::lyrics, have == LrcHave::Synced)
-            .flag(put ? proto::tag::LRC_PUT_reply::lyricsPlain : proto::tag::LRC_DEL_reply::lyricsPlain,
-                  have == LrcHave::Plain);
+        namespace pr = proto::tag::LRC_PUT_reply;
+        namespace dr = proto::tag::LRC_DEL_reply;
+        namespace cr = proto::tag::LRC_DOC_reply;
+        bool doc = q.c.type == proto::msg::LRC_DOC, put = d.kind == LrcJob::Put;
+        LrcHave have = d.flags[0].have;
+        w.flag(doc ? cr::lyrics : put ? pr::lyrics : dr::lyrics, have == LrcHave::Synced)
+            .flag(doc ? cr::lyricsPlain : put ? pr::lyricsPlain : dr::lyricsPlain, have == LrcHave::Plain);
+        if (put && d.flags[0].level >= 0 && syl_bit(*p))
+            w.u8(doc ? cr::lyricsSyl : pr::lyricsSyl, (uint8_t)d.flags[0].level);
     }
     if (code && d.code == LrcCode::Busy && card_cause())
         fail_card(*p, q.c, now);
@@ -218,40 +246,67 @@ void LinkServer::probe_lyrics(int64_t now)
 }
 
 void LinkServer::lyr_reply(Peer& p, const LinkCommand& c, const std::vector<LrcLine>& lines,
-                           const std::vector<std::string>& plain, uint32_t crc, int32_t shift, uint32_t offset,
-                           bool has_have, uint32_t have, int64_t now)
+                           const std::vector<std::string>& plain, uint32_t crc, uint32_t crc_full, int32_t shift,
+                           uint32_t offset, bool has_have, uint32_t have, bool has_full, uint32_t have_full,
+                           int64_t now)
 {
     namespace t = proto::tag::LYR_GET_reply;
     namespace l = proto::tag::LyrLine;
-    bool synced = !lines.empty();
+    namespace o = proto::tag::LyrRole;
+    bool synced = !lines.empty(), syl = syl_bit(p), full = syl && has_full;
     uint32_t total = (uint32_t)(synced ? lines.size() : plain.size());
     if (!total) {
         p.s->fail(c, proto::err::notFound, "not found", now);
         return;
     }
-    if (offset > 0 && has_have && have != crc)
+    if (offset > 0 && (full ? have_full != crc_full : has_have && have != crc))
         offset = 0;
     if (offset > total) {
         p.s->fail(c, proto::err::badValue, "bad value", now);
         return;
     }
-    bool head = offset == 0 && has_have && have == crc;
+    bool head = offset == 0 && (full ? have_full == crc_full : has_have && have == crc);
     LinkWriter w;
     if (offset == 0)
         w.u32(t::crc, crc)
             .u8(t::kind, synced ? proto::val::LYRICS_KIND::synced : proto::val::LYRICS_KIND::plain)
             .u32(t::total, total);
+    if (offset == 0 && syl)
+        w.u32(t::crcFull, crc_full);
     if (offset == 0 && shift)
         w.i32(t::offsetMs, shift);
     const size_t fill = (size_t)proto::maxPayload * proto::pageFillPct / 100;
     size_t used = w.size() + 2 * proto::tlvHeaderBytes + 5;
     std::vector<LinkWriter> recs;
+    std::string packed;
     while (!head && offset + recs.size() < total) {
         size_t i = offset + recs.size();
         LinkWriter r;
-        if (synced)
-            r.u32(l::ms, (uint32_t)lines[i].ms);
-        r.str(l::text, lrc_cut(synced ? lines[i].text : plain[i]));
+        if (synced && syl) {
+            const LrcLine& x = lines[i];
+            LrcKeep k = lrc_keep(x, kLrcRecMax);
+            r.u32(l::ms, (uint32_t)x.ms).str(l::text, k.text).i32(l::endMs, x.end_ms);
+            packed.clear();
+            lrc_pack(x.words, k.text.size(), packed);
+            if (!packed.empty())
+                r.bytes(l::words, packed.data(), packed.size());
+            for (size_t j = 0; j < x.roles.size() && j < 8; j++) {
+                if (!(k.roles >> j & 1))
+                    continue;
+                std::string_view rt = lrc_cut(x.roles[j].text);
+                LinkWriter y;
+                y.u8(o::kind, (uint8_t)x.roles[j].kind).str(o::text, rt);
+                packed.clear();
+                lrc_pack(x.roles[j].words, rt.size(), packed);
+                if (!packed.empty())
+                    y.bytes(o::words, packed.data(), packed.size());
+                r.rec(l::role, y);
+            }
+        } else {
+            if (synced)
+                r.u32(l::ms, (uint32_t)lines[i].ms);
+            r.str(l::text, lrc_cut(synced ? lines[i].text : plain[i]));
+        }
         size_t n = proto::tlvHeaderBytes + r.size();
         if (!recs.empty() && used + n > fill)
             break;
@@ -284,8 +339,8 @@ void LinkServer::lyr_get(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::staleRev;
     uint64_t id = c.body.u("track");
     uint32_t offset = (uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX);
-    bool has_have = c.body.has("have");
-    uint32_t have = (uint32_t)c.body.u("have");
+    bool has_have = c.body.has("have"), has_full = c.body.has("haveFull");
+    uint32_t have = (uint32_t)c.body.u("have"), have_full = (uint32_t)c.body.u("haveFull");
     const Lyrics* mem = code ? nullptr : app_.link_lyrics(id);
     if (card && !mem) {
         lyr_cache_ = LyrCache();
@@ -295,12 +350,13 @@ void LinkServer::lyr_get(Peer& p, LinkCommand& c, int64_t now)
     }
     if (mem) {
         log_info("funeos: companion LYR_GET %016llx offset %u, playing\n", (unsigned long long)id, offset);
-        lyr_reply(p, c, mem->lines, mem->plain, mem->crc, mem->offset_ms, offset, has_have, have, now);
+        lyr_reply(p, c, mem->lines, mem->plain, mem->crc, mem->crc_full, mem->offset_ms, offset, has_have, have,
+                  has_full, have_full, now);
         return;
     }
     if (!code && offset > 0 && lyr_cache_.ok && lyr_cache_.track == id && lyr_cache_.rev == snap_rev()) {
-        lyr_reply(p, c, lyr_cache_.lines, lyr_cache_.plain, lyr_cache_.crc, lyr_cache_.shift, offset, has_have, have,
-                  now);
+        lyr_reply(p, c, lyr_cache_.lines, lyr_cache_.plain, lyr_cache_.crc, lyr_cache_.crc_full, lyr_cache_.shift,
+                  offset, has_have, have, has_full, have_full, now);
         return;
     }
     if (!code && lyr_get_)
@@ -322,6 +378,8 @@ void LinkServer::lyr_get(Peer& p, LinkCommand& c, int64_t now)
     q.offset = offset;
     q.have = have;
     q.has_have = has_have;
+    q.have_full = have_full;
+    q.has_full = has_full;
     q.rev = snap_rev();
     q.c.type = c.type;
     q.c.flags = c.flags;
@@ -343,13 +401,14 @@ void LinkServer::lyr_get_done(LrcDone& d, int64_t now)
     Pending q = std::move(*it);
     pending_.erase(it);
     bool ok = d.code == LrcCode::Ok && d.asked.size() == 1;
-    uint32_t crc = ok ? lyrics_crc(d.lines, d.plain) : 0;
+    uint32_t crc = ok ? lyrics_crc(d.lines, d.plain) : 0, crc_full = ok ? lyrics_crc_full(d.lines, d.plain) : 0;
     int32_t shift = ok && !d.offsets.empty() ? d.offsets[0] : 0;
     if (ok && q.rev == snap_rev() && offset_fresh(d, d.asked[0])) {
         lyr_cache_.ok = true;
         lyr_cache_.track = d.asked[0];
         lyr_cache_.rev = q.rev;
         lyr_cache_.crc = crc;
+        lyr_cache_.crc_full = crc_full;
         lyr_cache_.shift = shift;
         lyr_cache_.lines = d.lines;
         lyr_cache_.plain = d.plain;
@@ -366,7 +425,8 @@ void LinkServer::lyr_get_done(LrcDone& d, int64_t now)
             d.code == LrcCode::Ok ? (uint8_t)proto::err::busy : err_of(d.code, p->s->app_minor() >= kLinkErrMinor);
         p->s->fail(q.c, code, text_of(d.code, code), now);
     } else {
-        lyr_reply(*p, q.c, d.lines, d.plain, crc, shift, q.offset, q.has_have, q.have, now);
+        lyr_reply(*p, q.c, d.lines, d.plain, crc, crc_full, shift, q.offset, q.has_have, q.have, q.has_full,
+                  q.have_full, now);
     }
     tick(*p, now);
 }

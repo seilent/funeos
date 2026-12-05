@@ -1121,8 +1121,8 @@ compile() {
         -lpthread -lm
     [[ $board == dx160 ]] && pool binary "$dir/funeos-early" "$cxx" "$@" "$ob/tools_early.cpp.o" "$ob/sys_partro.cpp.o"
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gltest" "$cxx" "$@" \
-        "$ob/tools_gltest.cpp.o" "$ob"/{gfx_glclient,gfx_glscene,svc_spawn,lib_util,core_log}.cpp.o "$ob"/zlib_*.o \
-        "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
+        "$ob/tools_gltest.cpp.o" "$ob"/{gfx_glclient,gfx_glscene,lib_inflate,svc_spawn,lib_util,core_log}.cpp.o \
+        "$ob"/zlib_*.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-glerr" "$cxx" "$@" \
         "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_glload,tools_glerr,tools_glcommon}.cpp.o \
         "$ob"/gfx_{glpan,mip,warp,xform,canvas,compose,kernels,png}.cpp.o "$ob/core_curves.cpp.o" -lpthread -lm

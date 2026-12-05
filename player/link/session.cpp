@@ -72,6 +72,8 @@ int group_of(uint8_t type)
     case m::LRC_PUT:
     case m::LRC_DEL:
         return proto::feature::lyrics;
+    case m::LRC_DOC:
+        return proto::feature::lyricsSyl;
     case m::UPD_BEGIN:
     case m::UPD_DATA:
     case m::UPD_END:

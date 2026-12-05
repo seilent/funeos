@@ -363,7 +363,6 @@ UsbMode Usb::current() const
 void Usb::poll()
 {
     state_ = read_state();
-    host_cfg_ = state_ == "CONFIGURED" || (state_ == "suspended" && host_cfg_);
     was_bound_ = bound();
     if (!was_bound_)
         adb_stash_ = false;
@@ -393,9 +392,10 @@ void Usb::poll()
         fprintf(stderr, "funeos: usb stuck addressed %lld s\n", (long long)((now - stuck_ms_) / 1000));
     }
     gone_ = gone ? gone_ + 1 : 0;
+    host_cfg_ = configured() || (!gone_ && state_ == "suspended" && host_cfg_);
     if (!gone_)
         unplug_error_ = false;
-    if (!gone_ && configured() && !plugged_) {
+    if (configured() && !plugged_) {
         plugged_ = true;
         tries_ = 0;
         switch_noted_ = false;
@@ -804,7 +804,7 @@ int Usb::write_set(const char* functions, bool cls, bool audio)
 bool Usb::kick_now() const
 {
     std::string s = read_state();
-    return debug_ && bound() && exists(p_.gadget + "/configs/c.1/ffs.adb") && !adb_stash_ &&
+    return debug_ && !gone_ && bound() && exists(p_.gadget + "/configs/c.1/ffs.adb") && !adb_stash_ &&
            (s == "CONFIGURED" || (s == "suspended" && host_cfg_));
 }
 

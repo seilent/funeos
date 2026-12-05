@@ -49,7 +49,7 @@ public:
     bool mtp_waiting() const { return mtp_wait_; }
     bool mtp_busy() const { return mtp_wait_ || (mtp_ && mtp_->running()) || mtp_up(); }
     void set_mtp_hook(std::function<bool()> f) { mtp_hook_ = std::move(f); }
-    bool configured() const { return state_ == "CONFIGURED"; }
+    bool configured() const { return state_ == "CONFIGURED" && !gone_; }
     UsbMode mode() const { return dock_file_ ? UsbMode::Dock : row_; }
     UsbMode row() const { return row_; }
     UsbMode pick() const { return row_ == UsbMode::Storage && ask_ ? UsbMode::Prompt : row_; }
@@ -68,7 +68,7 @@ public:
     bool failed() const { return failed_; }
     bool switch_failed() const { return switch_failed_; }
     void set_feedback(bool on);
-    bool unplugged() const { return read_state() == "DISCONNECTED"; }
+    bool unplugged() const { return gone_ >= 3 || read_state() == "DISCONNECTED"; }
     void set_debug(bool on, bool user);
     void hold_debug() { held_ = true; }
     bool debug() const { return debug_; }

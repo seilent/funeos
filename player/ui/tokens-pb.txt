@@ -1129,6 +1129,8 @@ motion.mvOpen 1790 ms
 mvHoldPan 0.0065 ratio
 mvPanRamp 7.7 ratio
 motion.mvPanRamp 600 ms
+motion.mvFacePan 6400 ms
+mvFaceCap 0.18 ratio
 mvReframe 1.61 ratio
 motion.mvReframe 1950 ms
 motion.mvReframeEnd 7000 ms

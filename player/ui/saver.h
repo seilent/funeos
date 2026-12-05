@@ -245,6 +245,7 @@ public:
     };
     struct MvWalk {
         std::vector<std::pair<int, int>> subjects, thirds;
+        std::vector<double> reach;
         int64_t landed = -1;
         std::vector<int64_t> card;
         int64_t centre = 0, fill = 0, ends[2] = {0, 0};
@@ -262,7 +263,8 @@ public:
         double ax = 0, ay = 0;
         bool anchored = false;
         double z = 0, tx = 0, ty = 0;
-        bool to = false;
+        bool to = false, drift = false;
+        double span = 0, sr = 0, tr = 0;
     };
     static MvPlan mv_plan(const Words& w, const std::vector<int32_t>& wide64, const MvLook& look);
     struct MvText {

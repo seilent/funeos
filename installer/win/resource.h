@@ -1,5 +1,7 @@
 #pragma once
 
+#define IDI_FUNEOS 1
+
 #define IDD_WELCOME 101
 #define IDD_RELEASE 102
 #define IDD_CONNECT 103

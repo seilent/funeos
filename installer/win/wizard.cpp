@@ -1081,8 +1081,9 @@ int wizard_main(const WizardArgs& args)
     }
     PROPSHEETHEADERW h = {};
     h.dwSize = sizeof h;
-    h.dwFlags = PSH_WIZARD | PSH_AEROWIZARD | PSH_PROPSHEETPAGE | PSH_USECALLBACK;
+    h.dwFlags = PSH_WIZARD | PSH_AEROWIZARD | PSH_PROPSHEETPAGE | PSH_USECALLBACK | PSH_USEICONID;
     h.hInstance = app.inst;
+    h.pszIcon = MAKEINTRESOURCEW(IDI_FUNEOS);
     h.pszCaption = kCaption;
     h.nPages = kPages;
     h.nStartPage = app.shot == Page::Count ? 0 : (UINT)app.shot;

@@ -4,6 +4,8 @@
 
 1 24 "app.manifest"
 
+IDI_FUNEOS ICON "res/funeos.ico"
+
 IDB_G_RECMENU BITMAP "res/g_recmenu_96.bmp"
 IDB_G_RECMENU_192 BITMAP "res/g_recmenu_192.bmp"
 IDB_G_TO_FASTBOOT BITMAP "res/g_to_fastboot_96.bmp"

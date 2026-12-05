@@ -94,6 +94,8 @@ int64_t cpu_ns()
     return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 
+int64_t others_ns() { return prof::clock_ns(CLOCK_PROCESS_CPUTIME_ID) - cpu_ns(); }
+
 }
 
 RotPresenter::~RotPresenter()
@@ -332,7 +334,7 @@ void RotPresenter::pan()
     prof::Use u0;
     if (line)
         u0 = prof::use_now();
-    if (acquire())
+    if (acquire(line))
         return;
     pf_.missed = true;
     int64_t now = clock_now();
@@ -340,11 +342,13 @@ void RotPresenter::pan()
         prof::Use u1 = prof::use_now();
         fprintf(stderr,
                 "funeos: present: no transfer end %lld ms after the pan, te period %lld us, last sample %lld ms ago, "
-                "pans %u, first poll %lld us after the pan, polls %d, longest poll gap %lld us, nivcsw %ld\n",
+                "pans %u, first poll %lld us after the pan, polls %d, longest poll gap %lld us, nivcsw %ld, "
+                "longest gap oversleep %lld us, other threads %lld us over that sleep\n",
                 (long long)((now - te_pan_) / 1000000), (long long)(te_t_ / 1000),
                 te_sample_at_ < 0 ? -1LL : (long long)((now - te_sample_at_) / 1000000), pans_,
                 (long long)(acq_first_ / 1000), acq_polls_, (long long)(acq_gap_ / 1000),
-                u0.ok && u1.ok ? u1.nivcsw - u0.nivcsw : -1L);
+                u0.ok && u1.ok ? u1.nivcsw - u0.nivcsw : -1L, (long long)(acq_over_ / 1000),
+                acq_cpu_ < 0 ? -1LL : (long long)(acq_cpu_ / 1000));
         if (++lines == kLineCap)
             fprintf(stderr, "funeos: present: no transfer end lines stop at %d, the pace stats keep counting\n",
                     kLineCap);
@@ -504,20 +508,25 @@ void RotPresenter::sync()
     te_pan_ = -1;
 }
 
-bool RotPresenter::acquire()
+bool RotPresenter::acquire(bool cpu)
 {
     pf_.unlocked = true;
     int64_t bound = te_pan_ + 2 * te_t_ + kTeDMax + kTeEdge;
-    int64_t idle = -1;
+    int64_t idle = -1, over = 0, other = -1;
     acq_polls_ = 0;
     acq_first_ = 0;
     acq_gap_ = 0;
+    acq_over_ = 0;
+    acq_cpu_ = -1;
     for (;;) {
         int64_t s = spin();
         if (acq_polls_++ == 0)
             acq_first_ = spin_at_ - te_pan_;
-        if (idle >= 0)
-            acq_gap_ = std::max(acq_gap_, spin_at_ - idle);
+        if (idle >= 0 && spin_at_ - idle > acq_gap_) {
+            acq_gap_ = spin_at_ - idle;
+            acq_over_ = over;
+            acq_cpu_ = other;
+        }
         if (s >= kSampleNs && idle >= 0 && te_sync_l_ < idle + kTeDMin - kTeEdge) {
             pf_.dropped++;
             te_l_ = -1;
@@ -533,9 +542,13 @@ bool RotPresenter::acquire()
         if (now >= bound)
             return false;
         prof::Scope pw(prof::Wait);
-        int64_t t0 = clock_now();
-        clock_sleep(std::min(now + kTePoll, bound));
-        wait_ns_ += clock_now() - t0;
+        int64_t c0 = cpu ? others_ns() : -1;
+        int64_t t0 = clock_now(), to = std::min(now + kTePoll, bound);
+        clock_sleep(to);
+        int64_t t1 = clock_now();
+        wait_ns_ += t1 - t0;
+        over = t1 - to;
+        other = cpu ? std::max<int64_t>(0, others_ns() - c0) : -1;
     }
 }
 

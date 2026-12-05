@@ -145,7 +145,7 @@ private:
     void note_work();
     int64_t work_pred() const;
     void sync();
-    bool acquire();
+    bool acquire(bool cpu);
     void wrote(int r0, int r1, Rect mem);
     bool heavy(Rect mem) const;
     bool burst(Rect mem);
@@ -173,6 +173,8 @@ private:
     int acq_polls_ = 0;
     int64_t acq_first_ = 0;
     int64_t acq_gap_ = 0;
+    int64_t acq_over_ = 0;
+    int64_t acq_cpu_ = -1;
     int64_t frame_at_ = -1;
     int64_t work_[8] = {};
     int work_n_ = 0;

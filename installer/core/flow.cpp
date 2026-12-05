@@ -21,7 +21,7 @@ namespace fd::inst {
 namespace {
 
 constexpr uint64_t kAllowMs = 1000, kBatteryMs = 30000, kSpaceMs = 5000, kSlowMs = 2000, kConnectMs = 5000;
-constexpr uint64_t kHbStillMs = 10000, kHbGapMs = 3000, kProgressMs = 2000, kSayMs = 30000, kRestoreWaitMs = 30000;
+constexpr uint64_t kHbStillMs = 10000, kHbGapMs = 3000, kProgressMs = 2000, kRestoreWaitMs = 30000;
 constexpr uint64_t kStartMs = 40000, kHealthyMs = 900000, kOffBusMs = 60000, kGlUpMs = 3000;
 constexpr uint64_t kSpaceSpare = 1ull << 30, kMb = 1000000;
 constexpr size_t kPushChunk = 4 * kSyncDataMax;
@@ -123,6 +123,13 @@ std::string gb(uint64_t n)
     char b[32];
     snprintf(b, sizeof b, "%.1f", (double)n / (1ull << 30));
     return b;
+}
+
+std::string screen_off_line(const std::string& line)
+{
+    if (line.empty())
+        return kScreenOff;
+    return line.find(kDarkScreen) == std::string::npos ? line + " " + kScreenOff : line;
 }
 
 bool entry_bytes(const A105Release& r, const UptEntry& e, std::string& out)
@@ -445,7 +452,7 @@ Flow::Step Flow::reconnect()
         return again();
     if (kind_ == "r1" && j_.has("restore_asked")) {
         none_line(std::string(kWipePrompt) + " " + kDarkScreen);
-        present(Gate::Wait, none_ + " " + kScreenOff);
+        present(Gate::Wait, screen_off_line(none_));
         return again(kSlowMs);
     }
     if (flash_done() && none_ != kUnplugged) {
@@ -457,7 +464,7 @@ Flow::Step Flow::reconnect()
     io_.log.line("the connection to the player was lost in this step");
     std::string line = std::string(kUnplugged) + " " + kScreenOff;
     if (own_restart() && none_ != kUnplugged)
-        line = none_.empty() ? std::string(kScreenOff) : none_ + " " + kScreenOff;
+        line = screen_off_line(none_);
     present(Gate::Wait, line);
     return again(kSlowMs);
 }
@@ -739,8 +746,7 @@ Flow::Step Flow::wait_state(const Seen& s)
                    (none_ == kAfterWrites && flash_done() && io_.clock.now_ms() + 1 - none_since_ >= kOffBusMs)) {
             wait_line(std::string(kUnplugged) + " " + kScreenOff);
         } else {
-            std::string t = none_.empty() ? std::string(kScreenOff) : none_ + " " + kScreenOff;
-            wait_line(t);
+            wait_line(screen_off_line(none_));
         }
         return again();
     }
@@ -1760,19 +1766,27 @@ Flow::Step Flow::stock_step(const Seen& s)
         if (!walked_ && !walk_tree(a, kSdcard, walk_, why))
             return fail("internal storage list: " + why);
         walked_ = true;
-        uint64_t said = io_.clock.now_ms();
+        uint64_t total = total_bytes(walk_), said = io_.clock.now_ms() + 1;
+        auto copied_line = [&](uint64_t n) {
+            uint64_t all = std::max(total, n);
+            wait_line(fill(kFilesCopying, {std::to_string((n + kMb / 2) / kMb),
+                                           std::to_string(all ? std::max<uint64_t>(1, (all + kMb / 2) / kMb) : 0)}));
+        };
+        copied_line(0);
         BackupIo b{a, io_.clock, io_.log, folder_, [&] { return io_.ui.cancelled(); },
-                   [&](uint64_t n, uint64_t total) {
-                       if (io_.clock.now_ms() - said < kSayMs)
+                   [&](uint64_t n, uint64_t) {
+                       uint64_t t = io_.clock.now_ms() + 1;
+                       if (t - said < kProgressMs)
                            return;
-                       said = io_.clock.now_ms();
-                       note("Backing up files: " + gb(n) + " of " + gb(total) + " GB");
+                       said = t;
+                       copied_line(n);
                    }};
         InternalResult r = backup_internal(b, walk_);
         if (r.stopped)
             return cancelled();
         if (!r.ok)
             return fail("internal storage backup: " + r.why, r.why.rfind("cannot ", 0) == 0 ? "folder" : "error");
+        copied_line(r.bytes);
         std::string list = "These files on the player did not copy or did not check:\n";
         for (size_t i = 0; i < r.unverified.size() && i < kListShown; i++)
             list += r.unverified[i] + "\n";
@@ -3171,8 +3185,7 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
 
 std::string Flow::hand_page() const
 {
-    std::string hand = fill(kHandOff, {rerun_word(true)});
-    return j_.flow() == "reinstall" ? hand + " " + kHandOffReinstall : hand;
+    return fill(kHandOff, {rerun_word(true), j_.flow() == "reinstall" ? std::string(" ") + kHandOffReinstall : ""});
 }
 
 std::string Flow::save_gpt(Adb& a, std::string& why)
@@ -3330,17 +3343,15 @@ Flow::Step Flow::parts_run(Adb& a, const Orientation& o, PartSet set)
     info.tool = io_.version;
     info.date = utc_text(io_.clock.unix_s());
     progress_at_ = 0;
-    uint64_t said = io_.clock.now_ms();
     BackupIo b{a, io_.clock, io_.log, folder_, [&] { return io_.ui.cancelled(); },
                [&](uint64_t done_bytes, uint64_t total) {
-                   if (io_.clock.now_ms() - said >= kSayMs) {
-                       said = io_.clock.now_ms();
-                       note("Backing up partitions: " + gb(done_bytes) + " of " + gb(total) + " GB");
-                   }
-                   if (progress_at_ && io_.clock.now_ms() - progress_at_ < kProgressMs)
+                   int pct = total ? (int)(done_bytes * 100 / total) : 100;
+                   bool held = progress_at_ && io_.clock.now_ms() - progress_at_ < kProgressMs;
+                   if (!held || done_bytes == total)
+                       wait_line(fill(kPartsCopying, {std::to_string(pct)}));
+                   if (held)
                        return;
                    progress_at_ = io_.clock.now_ms();
-                   int pct = total ? (int)(done_bytes * 100 / total) : 100;
                    put_backup(a, {"copying", std::to_string(pct) + "%"});
                }};
     wait_line("Backing up the player's partitions. Leave the player on its waiting screen.");

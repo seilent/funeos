@@ -55,6 +55,8 @@ extern const char* const kPutCard;
 extern const char* const kCardBack;
 extern const char* const kCardSpace;
 extern const char* const kCardCopying;
+extern const char* const kFilesCopying;
+extern const char* const kPartsCopying;
 extern const char* const kCardNotCopied;
 extern const char* const kCardNoWrite;
 extern const char* const kPinKept;

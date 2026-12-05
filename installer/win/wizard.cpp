@@ -548,6 +548,8 @@ void start()
     EnterCriticalSection(&g->lock);
     g->driver_dev = DriverDev();
     LeaveCriticalSection(&g->lock);
+    if (g->shot != Page::Count)
+        return;
     g->worker = CreateThread(nullptr, 0, work, nullptr, 0, nullptr);
     if (g->worker)
         return;
@@ -582,6 +584,8 @@ void save_log()
         SetEvent(g->report_ev);
         return;
     }
+    if (g->shot != Page::Count)
+        return;
     Journal j;
     ReportIn in = g->have_last ? g->last : newest_log(g->args.data, g->args.version, kRunReportLines, j);
     if (!g->have_last)
@@ -810,6 +814,8 @@ LRESULT CALLBACK sink_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 
 Page next_from(HWND h, Page p)
 {
+    if (g->shot != Page::Count)
+        return Page::Count;
     switch (p) {
     case Page::Welcome:
         if (IsDlgButtonChecked(h, IDC_RESTORE) == BST_CHECKED)
@@ -852,6 +858,8 @@ bool cancel(Page p)
 
 void command(HWND h, Page p, int id)
 {
+    if (g->shot != Page::Count)
+        return;
     std::string dir;
     switch (id) {
     case IDC_DRIVER:
@@ -997,7 +1005,7 @@ INT_PTR CALLBACK page_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 
 bool shot_state(const std::string& name)
 {
-    std::string hand = fill(kHandOff, {"run the installer again"});
+    std::string hand = fill(kHandOff, {"run the installer again", ""});
     std::string folder = std::string(kFolderLine) + kShotFolder, handed = std::string(kStateHanded) + "\n" + folder;
     struct Shot {
         const char* name;
@@ -1012,8 +1020,12 @@ bool shot_state(const std::string& name)
         {"checks", Page::Checks, Gate::Space, gate_text(Gate::Space, {"6.0", kShotFolder, "2.1", kOtherFolder}), ""},
         {"choices", Page::Choices, Gate::None, model_note("icx1293_001") + "\n" + kOneCopyReplaced, ""},
         {"erase", Page::Erase, Gate::None, fill(kEraseAsk, {"The unlock"}) + " " + ask_words(Ask::Erase), ""},
+        {"files", Page::Files, Gate::Wait, fill(kFilesCopying, {"800", "2400"}), ""},
+        {"unlock", Page::Unlock, Gate::Wait, kUnlocking, ""},
+        {"recovery", Page::Recovery, Gate::Wait, fill(kPartsCopying, {"28"}), ""},
         {"handoff", Page::Handoff, Gate::None, hand, handed},
-        {"handoff-reinstall", Page::Handoff, Gate::None, hand + " " + kHandOffReinstall, handed},
+        {"handoff-reinstall", Page::Handoff, Gate::None,
+         fill(kHandOff, {"run the installer again", std::string(" ") + kHandOffReinstall}), handed},
         {"stop", Page::Stop, Gate::None, fill(kStopUpdateFirst, {"4.06.00"}) + " Then " + kRerun + ".",
          "Nothing on the player was changed."},
     };

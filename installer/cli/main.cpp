@@ -93,6 +93,7 @@ public:
 
     void gate(Gate g, const std::string& text) override
     {
+        bool follows = g == Gate::Wait && name_.empty() && !text_.empty();
         name_ = g == Gate::Wait ? "" : gate_name(g);
         text_ = text;
 #ifdef _WIN32
@@ -101,7 +102,7 @@ public:
                     : g_here                           ? kDriverCliHere
                                                        : kDriverCli;
 #endif
-        printf("\n%s%s%s\n", name_.c_str(), name_.empty() ? "" : ": ", text_.c_str());
+        printf("%s%s%s%s\n", follows ? "" : "\n", name_.c_str(), name_.empty() ? "" : ": ", text_.c_str());
         fflush(stdout);
         last_ = clock_.now_ms();
 #ifdef _WIN32

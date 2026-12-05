@@ -69,7 +69,8 @@ const char* const kDriverLoader =
     "Windows needs a driver for the player's loader mode connection. Select Install driver, then Yes in the Windows "
     "prompt. A standard account needs an administrator's password here.";
 const char* const kNoLoaderDriver = "Windows has no driver for this player's loader mode connection yet.";
-const char* const kUnlocking = "Unlocking, about 2 minutes. Keep the cable in. If the player asks to confirm, confirm it.";
+const char* const kUnlocking = "Unlocking, about 2 minutes. Keep the cable in. If the screen is off, press the power "
+                               "key. If the player asks to confirm, confirm it.";
 const char* const kBusyNoSerial =
     "The player is busy erasing its storage (its loader lists no serial). Leave it connected.";
 const char* const kToLoader = "The player restarts into its loader; the screen may stay dark.";
@@ -87,6 +88,8 @@ const char* const kCardBack =
 const char* const kCardSpace =
     "The microSD card in the player needs {0} MB free (now {1} MB). Free space on it, then {2}.";
 const char* const kCardCopying = "Copying funeOS to the player's microSD card: {0} of {1} MB.";
+const char* const kFilesCopying = "Backing up the player's internal storage: {0} of {1} MB.";
+const char* const kPartsCopying = "Backing up the player's partitions: {0} %. Leave the player on its waiting screen.";
 const char* const kCardNotCopied = "The funeOS files did not copy to the microSD card ({0}). {1}";
 const char* const kCardNoWrite = "The player cannot write to its microSD card. {0}";
 const char* const kPinKept = "This install goes on with funeOS {0}, the version it started with.";
@@ -103,11 +106,11 @@ const char* const kCharging = "The player is charging. Leave the cable in.";
 const char* const kSettingUp = "The player is setting up funeOS. Finish on the player.";
 const char* const kHandOff =
     "The computer part is done. You can disconnect the cable now.\nOn the player (volume keys move, the power key "
-    "chooses): INSTALL FUNEOS, then on the next screen move to INSTALL FUNEOS and choose it.\nAfter the restart, tap, "
-    "or move with the volume keys and press the play key: INTERNAL STORAGE and the size funeOS gets, SET UP STORAGE, "
-    "then ERASE AND SET UP. The player restarts twice into funeOS.\nTo stop, choose BOOT ANDROID. If the player "
-    "starts Android, {0}.";
-const char* const kHandOffReinstall = "funeOS does not start until you choose INSTALL FUNEOS.";
+    "chooses): INSTALL FUNEOS, then on the next screen move to INSTALL FUNEOS and choose it.{1}\nAfter the restart, "
+    "tap, or move with the volume keys and press the play key: INTERNAL STORAGE and the size funeOS gets, SET UP "
+    "STORAGE, then ERASE AND SET UP. The player restarts twice into funeOS and can stay on the SONY logo for a few "
+    "minutes.\nTo stop, choose BOOT ANDROID. If the player starts Android, {0}.";
+const char* const kHandOffReinstall = "funeOS starts only then.";
 const char* const kStateHanded =
     "funeOS waits on the player's other copy for INSTALL FUNEOS; Android stays on its own copy.";
 

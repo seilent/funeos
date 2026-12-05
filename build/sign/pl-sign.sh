@@ -24,10 +24,11 @@ else
 fi
 case $board in
     v1 | r1) excl=(usr/bin/funeos) ;;
-    a105) die "board a105 needs its exclusion row (usr/bin/funeos usr/bin/funeos-gl) and the GL helper rules in pl-sign.sh" ;;
+    a105) excl=(usr/bin/funeos usr/bin/funeos-gl) ;;
     *) die "board $board has no exclusion row in pl-sign.sh" ;;
 esac
 traits() {
+    local bk bf n v h=0
     mkdir -p "$a/work/out"
     td=$(mktemp -d "$a/work/out/.pl-traits.XXXXXX")
     local -x FUNEOS_PLAYER_OUT=$td/player/out
@@ -35,10 +36,26 @@ traits() {
     . "$td/player/dev/boards.sh"
     board_facts "$board" 2> /dev/null && "$td/build/lib/facts.sh" "$board" >&2 &&
         name=$("$td/build/lib/trait.sh" "$board" kUpdateFile) && [[ -n $name ]] &&
-        [[ $("$td/build/lib/trait.sh" "$board" kUpdateKind) == V1Ota ]] &&
+        kind=$("$td/build/lib/trait.sh" "$board" kUpdateKind) && [[ $kind == V1Ota || $kind == A105Ab ]] &&
         [[ $("$td/build/lib/trait.sh" "$board" kPlayerPkg) == 1 ]] &&
         pname=$("$td/build/lib/trait.sh" "$board" kPlayerFile) && [[ -n $pname ]] ||
-        die "board $board, want a V1Ota board of player/board/boards.txt at $1 with a player package file"
+        die "board $board, want a V1Ota or A105Ab board of player/board/boards.txt at $1 with a player package file"
+    bf=$(board_factspath) && [[ -f $bf ]] || die "board $board at $1 has no board.facts"
+    if grep -q '^kBackend=' "$bf"; then
+        bk=$("$td/build/lib/trait.sh" "$board" kBackend) || die "trait.sh reads no kBackend from $bf at $1"
+    else
+        bk=-
+    fi
+    gl=0 glrows=
+    [[ $bk != Gl ]] || gl=1
+    [[ " ${excl[*]} " != *" usr/bin/funeos-gl "* ]] || h=1
+    ((h == gl)) || die "board $board's exclusion row (${excl[*]}) and its kBackend $bk at $1 disagree on usr/bin/funeos-gl"
+    if ((gl)); then
+        for n in kGlId kGlVersion kGlLibDir kGlLoader; do
+            v=$("$td/build/lib/trait.sh" "$board" "$n") || die "board $board at $1 has no $n"
+            glrows+="$n $v"$'\n'
+        done
+    fi
     rm -rf "${td:?}"
     td=''
 }
@@ -48,10 +65,11 @@ pseq=$("$repo/build/sign/fwseq.sh" "$pin")
 pinrev=$(kind_board_rev "$gitdir" "$board" "$pin") || die "no refs/board/$board/$pin and no tag $pin in $gitdir (FUNEOS_SIGN_GIT)"
 st=("$repo/build/sign/fwstate.py")
 sha() { sha256sum < "$1" | cut -c1-64; }
-pd='' w='' td=''
+pd='' w='' td='' ssys='' rec='' pr=''
+wr=() wl=()
 trap 'rm -rf ${pd:+"$pd"} ${w:+"$w"} ${td:+"$td"}' EXIT
 cenv=(PATH="$PATH" HOME="$HOME")
-for v in LANG LC_ALL CCACHE_DIR FUNEOS_CACHE; do
+for v in LANG LC_ALL CCACHE_DIR FUNEOS_CACHE FUNEOS_PODMAN_ROOT; do
     [[ -z ${!v:-} ]] || cenv+=("$v=${!v}")
 done
 imagesh() {
@@ -70,49 +88,173 @@ pin_tree() {
         die "git diff $pin $2 names paths outside player/ and build/release/changes.txt or under player/{${outs// /,}}/: $(echo $bad)"
 }
 helpers() {
-    local hout=$a/player/out-helpers log=$a/pl-helpers-$board.log putc
+    local hout=$a/player/out-helpers log=$a/pl-helpers-$board.log putc gen=gen what=player_files types="a regular file" ok=f
+    local inlog=$a/pl-helpers-$board.inputs.log rfs= pimg new l c r sl conf sw= nonet=() ns=() nohome=() sd=() lk=() wrote=()
+    local -A sk=()
+    [[ $kind == V1Ota ]] || gen=stage what=stage_rootfs types="a file or a link" ok="f l"
     putc=$(git -C "$gitdir" log -1 --format=%ct "$pinrev") && [[ $putc =~ ^[0-9]+$ ]] ||
         die "no commit time for $pin in $gitdir"
     [[ -n ${FUNEOS_CACHE:-} ]] || die "set FUNEOS_CACHE to the mirror's own cache"
+    if [[ $kind == A105Ab ]]; then
+        [[ $mode == helpers || -n ${es:-} && -n ${gs:-} ]] ||
+            die "the a105 helpers check runs only after both mirrors' players and GL helpers compare equal"
+        [[ -n ${FUNEOS_PODMAN_ROOT:-} ]] || die "set FUNEOS_PODMAN_ROOT to mirror A's podman root"
+        pr=$(realpath -e "$FUNEOS_PODMAN_ROOT") && [[ -d $pr ]] || die "FUNEOS_PODMAN_ROOT $FUNEOS_PODMAN_ROOT is no dir"
+        [[ $pr == "$FUNEOS_PODMAN_ROOT" ]] || die "FUNEOS_PODMAN_ROOT $FUNEOS_PODMAN_ROOT is not its realpath $pr"
+        rec=$a/pl-helpers-$board.writes
+        nonet=(http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9
+            HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9)
+        ns=(unshare --user --map-current-user --net)
+        "${ns[@]}" true || die "unshare --user --map-current-user --net refuses on this host"
+        conf=$repo/build/$board/image.conf
+        sl=$(awk '$1 == "stock" {$1 = ""; print substr($0, 2)}' "$conf") && [[ -n $sl && $sl != *$'\n'* ]] ||
+            die "$conf has no one stock line"
+        read -r -a sd <<< "$sl"
+        for c in "${sd[@]}"; do
+            [[ ${c%%/*} =~ ^[a-z0-9][a-z0-9._-]*$ ]] || die "the stock path $c of $conf starts with no plain dir name"
+            sk[${c%%/*}]=1
+        done
+        sl=$(git -C "$gitdir" cat-file blob "$1:build/$board/image.conf" |
+            awk '$1 == "stock" {$1 = ""; print substr($0, 2)}') && [[ $sl != *$'\n'* ]] ||
+            die "no build/$board/image.conf with at most one stock line at $1 in $gitdir"
+        read -r -a sd <<< "$sl"
+        for c in "${sd[@]}"; do
+            [[ -n ${c%%/*} && -n ${sk[${c%%/*}]:-} ]] ||
+                die "build/$board/image.conf at $1 names the stock dir ${c%%/*}, the stock line of $conf does not"
+        done
+        wr=("$a" "$FUNEOS_CACHE")
+        mapfile -d '' -t lk < <(find "$a/work" -maxdepth 1 -type l -print0)
+        wait $! || die "find over $a/work fails"
+        if ((${#lk[@]})); then
+            [[ -n ${FUNEOS_STOCK_WORK:-} ]] || die "set FUNEOS_STOCK_WORK to the stock dir the work links of $a point into"
+            sw=$(realpath -e "$FUNEOS_STOCK_WORK") && [[ -d $sw ]] || die "FUNEOS_STOCK_WORK $FUNEOS_STOCK_WORK is no dir"
+        fi
+        for l in "${lk[@]}"; do
+            [[ -n ${sk[${l##*/}]:-} ]] || die "the work link $l is not named by a stock dir of $conf"
+            r=$(realpath -e "$l") || die "the work link $l points nowhere"
+            [[ $r != / && -d $r && $r == "$sw/${l##*/}" ]] || die "the work link $l points to $r, not the dir $sw/${l##*/}"
+            wl+=("$r")
+        done
+        if ((${#wl[@]})); then
+            l=0
+            clog start sudo -n true || die "no line goes into the call log $pd/calls"
+            sudo -n true || l=$?
+            clog rc "$l" sudo -n true || die "no line goes into the call log $pd/calls"
+            ((l == 0)) || die "sudo -n refuses, the work link roots ${wl[*]} are scanned as root"
+        fi
+        : > "$inlog"
+        : > "$pd/mark-run"
+        pset "${wr[@]}" > "$pd/pset-run" || die "find over ${wr[*]} fails"
+        pmset > "$pd/pmset-run" || die "podman unshare find over the podman root $pr fails"
+        lset > "$pd/lset-run" || die "sudo -n find over the work link roots ${wl[*]} fails"
+        trap '[[ -e $pd/rec-done ]] || writes || echo "pl-sign: the writes record $rec is not whole" >&2
+            rm -rf ${pd:+"$pd"} ${w:+"$w"} ${td:+"$td"}' EXIT
+        mkdir -m 700 "$pd/home"
+        nohome=(HOME="$pd/home" XDG_RUNTIME_DIR="$pd/home" CCACHE_DISABLE=1)
+        rset > "$pd/rset" || die "cannot hash what the release reads from $a"
+        pimg=$(cd "$a" && env -i "${cenv[@]}" FUNEOS_WORK="$a/work" bash -c 'set -euo pipefail
+            . "$0" imglist > /dev/null
+            echo "$image"
+            "${pm[@]}" image exists "$image"' "$a/build/$board/fw.sh" 2>> "$inlog" 8>&- 9>&-) ||
+            die "no podman image ${pimg:-of $a/build/$board/fw.sh} in $FUNEOS_PODMAN_ROOT"
+        : > "$pd/mark-inputs"
+        pset "${wr[@]}" > "$pd/pset-inputs" || die "find over ${wr[*]} fails"
+        lset > "$pd/lset-inputs" || die "sudo -n find over the work link roots ${wl[*]} fails"
+        (cd "$a" && "${ns[@]}" env -i "${cenv[@]}" "${nohome[@]}" "${nonet[@]}" FUNEOS_WORK="$a/work" bash -c 'set -euo pipefail
+            . "$0" imglist > /dev/null
+            stage_inputs' "$a/build/$board/fw.sh") >> "$inlog" 2>&1 8>&- 9>&- ||
+            die "the stage inputs of $a do not all hold with no network, log $inlog"
+        pset "${wr[@]}" > "$pd/pset-inputs-after" || die "find over ${wr[*]} fails"
+        lset > "$pd/lset-inputs-after" || die "sudo -n find over the work link roots ${wl[*]} fails"
+        find "${wr[@]}" -cnewer "$pd/mark-inputs" ! -type d -printf '%p\0' > "$pd/new-inputs" || die "find over ${wr[*]} fails"
+        ((${#wl[@]} == 0)) || sfind -cnewer "$pd/mark-inputs" ! -type d -printf '%p\0' >> "$pd/new-inputs" ||
+            die "sudo -n find over the work link roots ${wl[*]} fails"
+        for c in pset lset; do
+            LC_ALL=C comm -z -13 "$pd/$c-inputs" "$pd/$c-inputs-after" >> "$pd/new-inputs" &&
+                LC_ALL=C comm -z -23 "$pd/$c-inputs" "$pd/$c-inputs-after" >> "$pd/new-inputs" ||
+                die "comm of $pd/$c-inputs and $pd/$c-inputs-after fails"
+        done
+        while IFS= read -r -d '' l; do
+            [[ $l == "$pd"/* || $l == "$inlog" ]] || wrote+=("$l")
+        done < "$pd/new-inputs"
+        ((${#wrote[@]} == 0)) ||
+            die "the stage inputs of $a are not all built, stage_inputs wrote $(printf '%s\n' "${wrote[@]}" | LC_ALL=C sort -u)"
+    fi
     rm -rf "${hout:?}/$board"
     echo "pl-sign: BOARD=$board player/build.sh $board_arch in $a with the $pin version, seq and time $putc into $hout," \
         "then its player_files, log $log" >&2
-    (cd "$a" && env -i "${cenv[@]}" BOARD="$board" FUNEOS_PLAYER_OUT="$hout" FUNEOS_VERSION="$pin" \
+    (cd "$a" && "${ns[@]}" env -i "${cenv[@]}" "${nohome[@]}" "${nonet[@]}" BOARD="$board" FUNEOS_PLAYER_OUT="$hout" \
+        FUNEOS_VERSION="$pin" \
         FUNEOS_BUILD_UTC="$putc" SOURCE_DATE_EPOCH="$putc" player/build.sh "$board_arch") > "$log" 2>&1 8>&- 9>&- ||
         die "the helpers build failed, log $log"
+    if ((gl)); then
+        cmp -s "$hout/${board_outdir#player/out/}/$board_arch/funeos-gl" "$a/$board_outdir/$board_arch/funeos-gl" ||
+            die "$a/$board_outdir/$board_arch/funeos-gl is not the funeos-gl the helpers build of $a's tree writes"
+    fi
     (
         local p r t all=() keep=() miss=() differ=() other=() tl=() img=() skip=("${excl[@]}" etc/funeos/build)
         ht=$(mktemp -d "$a/work/out/.pl-helpers.XXXXXX")
-        trap 'mountpoint -q "$ht/iso" && sudo -n umount "$ht/iso"; mountpoint -q "$ht/iso" || rm -rf "${ht:?}"' EXIT
-        mkdir "$ht/iso"
-        sudo -n mount -t iso9660 -o loop,ro,nodev,nosuid,noexec "$pinf" "$ht/iso" || die "$pinf does not mount"
-        (cd "$a" && env -i "${cenv[@]}" FUNEOS_WORK="$a/work" FUNEOS_PLAYER_OUT="$hout" FUNEOS_VERSION="$pin" \
-            FUNEOS_BUILD_UTC="$putc" SOURCE_DATE_EPOCH="$putc" bash -c 'set -euo pipefail
-                . "$0" imglist > /dev/null
-                dir=$1
-                : > "$1/tools"
-                ((${#tools[@]} == 0)) || printf "%s\n" "${tools[@]}" > "$1/tools"
-                player_files
-                walk "$2/ota_v0" rootfs.squashfs "$1/rootfs.squashfs"' "$a/build/$board/fw.sh" "$ht" "$ht/iso") \
-            >> "$log" 2>&1 8>&- 9>&- || die "the player_files of $a or the walk of $pinf failed, log $log"
-        sudo -n umount "$ht/iso"
+        trap '[[ -z $rec ]] || { writes && : > "$pd/rec-done"; } || echo "pl-sign: the writes record $rec is not whole" >&2
+            mountpoint -q "$ht/iso" && sudo -n umount "$ht/iso"; mountpoint -q "$ht/iso" || rm -rf "${ht:?}"' EXIT
+        case $kind in
+            V1Ota)
+                rfs=$ht/rootfs.squashfs
+                mkdir "$ht/iso"
+                sudo -n mount -t iso9660 -o loop,ro,nodev,nosuid,noexec "$pinf" "$ht/iso" || die "$pinf does not mount"
+                (cd "$a" && env -i "${cenv[@]}" FUNEOS_WORK="$a/work" FUNEOS_PLAYER_OUT="$hout" FUNEOS_VERSION="$pin" \
+                    FUNEOS_BUILD_UTC="$putc" SOURCE_DATE_EPOCH="$putc" bash -c 'set -euo pipefail
+                        . "$0" imglist > /dev/null
+                        dir=$1
+                        : > "$1/tools"
+                        ((${#tools[@]} == 0)) || printf "%s\n" "${tools[@]}" > "$1/tools"
+                        player_files
+                        walk "$2/ota_v0" rootfs.squashfs "$1/rootfs.squashfs"' "$a/build/$board/fw.sh" "$ht" "$ht/iso") \
+                    >> "$log" 2>&1 8>&- 9>&- || die "the player_files of $a or the walk of $pinf failed, log $log"
+                sudo -n umount "$ht/iso"
+                ;;
+            A105Ab)
+                rfs=$pd/system.img
+                (cd "$a" && env -i "${cenv[@]}" "${nonet[@]}" FUNEOS_WORK="$a/work" FUNEOS_PLAYER_OUT="$hout" FUNEOS_VERSION="$pin" \
+                    FUNEOS_BUILD_UTC="$putc" SOURCE_DATE_EPOCH="$putc" bash -c 'set -euo pipefail
+                        . "$0" imglist > /dev/null
+                        dir=$1 out=$1/out
+                        : > "$1/tools"
+                        ((${#tools[@]} == 0)) || printf "%s\n" "${tools[@]}" > "$1/tools"
+                        stage_rootfs' "$a/build/$board/fw.sh" "$ht") \
+                    >> "$log" 2>&1 8>&- 9>&- || die "the stage_rootfs of $a failed, log $log"
+                rset > "$pd/rset-after" || die "cannot hash what the release reads from $a"
+                new=$({ diff "$pd/rset" "$pd/rset-after" || true; } | sed -n 's/^[<>] [^ ]*  //p' | LC_ALL=C sort -u)
+                [[ -z $new ]] || die "the helpers run changed what the release reads from $a: $(echo $new)"
+                [[ $(sha "$rfs") == "$ssys" ]] || die "$rfs is not the system entry of $pinf"
+                ;;
+            *) die "update kind $kind has no helpers check in pl-sign.sh" ;;
+        esac
         mapfile -t tl < "$ht/tools"
         ((${#tl[@]})) || die "no tools line in $a/build/$board/image.conf"
         for p in "${tl[@]}"; do
             [[ " ${skip[*]} " == *" usr/bin/$p "* ]] || img+=("usr/bin/$p")
         done
-        mapfile -t all < <(cd "$ht/gen" && find . ! -type d -printf '%y %P\n' | LC_ALL=C sort)
+        mapfile -t all < <(cd "$ht/$gen" && find . ! -type d -printf '%y %P\n' | LC_ALL=C sort)
         for p in "${all[@]}"; do
-            [[ ${p%% *} == f ]] || die "${p#* } of player_files is not a regular file"
+            [[ " $ok " == *" ${p%% *} "* ]] || die "${p#* } of $what is not $types"
             p=${p#* }
             [[ " ${skip[*]} ${img[*]} " == *" $p "* ]] || keep+=("$p")
         done
-        ((${#keep[@]})) || die "player_files wrote no file into $ht/gen"
-        unsquashfs -q -d "$ht/rn" "$ht/rootfs.squashfs" "${keep[@]}" > /dev/null 2>&1 || true
+        ((${#keep[@]})) || die "$what wrote no file into $ht/$gen"
+        unsquashfs -q -d "$ht/rn" "$rfs" "${keep[@]}" > /dev/null 2>&1 || true
         for p in "${keep[@]}"; do
-            if [[ ! -f $ht/rn/$p || -L $ht/rn/$p ]]; then
+            if [[ -L $ht/$gen/$p ]]; then
+                if [[ ! -L $ht/rn/$p && ! -e $ht/rn/$p ]]; then
+                    miss+=("$p")
+                elif [[ ! -L $ht/rn/$p || $(readlink "$ht/rn/$p") != "$(readlink "$ht/$gen/$p")" ||
+                    $(stat -c %a "$ht/rn/$p") != "$(stat -c %a "$ht/$gen/$p")" ]]; then
+                    differ+=("$p")
+                fi
+            elif [[ ! -f $ht/rn/$p || -L $ht/rn/$p ]]; then
                 miss+=("$p")
-            elif ! cmp -s "$ht/gen/$p" "$ht/rn/$p"; then
+            elif ! cmp -s "$ht/$gen/$p" "$ht/rn/$p"; then
+                differ+=("$p")
+            elif [[ $kind == A105Ab && $(stat -c %a "$ht/rn/$p") != "$(stat -c %a "$ht/$gen/$p")" ]]; then
                 differ+=("$p")
             fi
         done
@@ -123,20 +265,111 @@ helpers() {
                 !($1 in w) && !($1 in g) {o[++n] = $1}
                 {g[$1] = $2}
                 END {for (i = 1; i <= n; i++) {k = o[i]; x = (k in w) ? k " " w[k] : "no " k; y = (k in g) ? g[k] : "no " k
-                    if (!(k in w) || !(k in g) || w[k] != g[k]) print x ", the build has " y}}' "$ht/rn/$p" "$ht/gen/$p")
+                    if (!(k in w) || !(k in g) || w[k] != g[k]) print x ", the build has " y}}' "$ht/rn/$p" "$ht/$gen/$p")
             while read -r t; do
                 echo "pl-sign: $p of $a is not $pin's: $t" >&2
             done <<< "${r:-the same rows in other bytes}"
         done
         ((${#other[@]} == 0)) || die "not byte equal to the rootfs of $pinf: ${other[*]} (content)"
         ((${#differ[@]} == 0)) || exit 1
-        echo "pl-sign: helpers check: the ${#keep[@]} files of $a's player_files byte equal to the rootfs of $pin," \
-            "the package's ${excl[*]}, etc/funeos/build and the image's tools ${img[*]} not compared" >&2
-    ) || die "the helpers check refuses $board: it wants every file of $a's player_files but the package's files and" \
+        echo "pl-sign: helpers check: the ${#keep[@]} files of $a's $what byte equal to the rootfs of $pin," \
+            "the package's ${excl[*]}, etc/funeos/build and the image's tools ${img[*]} not compared${rec:+, its writes in $rec}" >&2
+    ) || die "the helpers check refuses $board: it wants every file of $a's $what but the package's files and" \
         "the image's tools byte equal to the rootfs of $pin"
+    if [[ -n $rec ]]; then
+        [[ -e $pd/rec-done ]] || writes || echo "pl-sign: the writes record $rec is not whole" >&2
+        trap 'rm -rf ${pd:+"$pd"} ${w:+"$w"} ${td:+"$td"}' EXIT
+    fi
+}
+rset() {
+    local f
+    if [[ -d $a/work/out/$board ]]; then
+        find "$a/work/out/$board" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum || return 1
+    fi
+    for f in "$a/$board_outdir/$board_arch/funeos" "$a/$board_outdir/$board_arch/funeos-gl" "$a/$board_outdir/host/funeos-plslot" \
+        "$a/$board_outdir/trust" "$a/$board_outdir/formats" "$a/build/release/changes.txt" "$a/.funeos-release" "$pinf" \
+        "$pinf.sig"; do
+        if [[ -f $f ]]; then
+            sha256sum "$f" || return 1
+        else
+            echo "absent  $f"
+        fi
+    done
+}
+pset() {
+    find "$@" -printf '%p\0' | LC_ALL=C sort -z
+}
+clog() {
+    { printf '%s' "$1"; shift; printf ' %q' "$@"; echo; } >> "$pd/calls"
+}
+fguard() {
+    local x who=$1
+    shift
+    for x in "$@"; do
+        case $x in
+            -exec | -execdir | -ok | -okdir | -delete | -fprint | -fprint0 | -fprintf | -fls)
+                die "$who refuses the argument $x"
+                ;;
+        esac
+    done
+}
+pmfind() {
+    local rc=0 c=(env -i "${cenv[@]}" /usr/bin/podman --root "$pr/user" --runroot "$pr/user-run" unshare /usr/bin/find
+        "$pr" -xdev "$@")
+    fguard "podman unshare find" "$@"
+    clog start "${c[@]}" || return 1
+    "${c[@]}" || rc=$?
+    clog rc "$rc" "${c[@]}" || return 1
+    return "$rc"
+}
+pmset() {
+    pmfind -printf '%p\0' | LC_ALL=C sort -z
+}
+sfind() {
+    local rc=0 c=(sudo -n /usr/bin/find "${wl[@]}" -xdev "$@")
+    fguard "sudo -n find" "$@"
+    clog start "${c[@]}" || return 1
+    "${c[@]}" || rc=$?
+    clog rc "$rc" "${c[@]}" || return 1
+    return "$rc"
+}
+lset() {
+    ((${#wl[@]})) || return 0
+    sfind -printf '%p\0' | LC_ALL=C sort -z
+}
+writes() {
+    local s
+    {
+        find "${wr[@]}" -cnewer "$pd/mark-run" -printf '%y %p\0' | LC_ALL=C sort -z | tr '\0' '\n' &&
+            pset "${wr[@]}" > "$pd/pset-end" || { echo "pl-sign: find over ${wr[*]} fails" >&2; return 1; }
+        pmfind -cnewer "$pd/mark-run" -printf '%y %p\0' | LC_ALL=C sort -z | tr '\0' '\n' && pmset > "$pd/pmset-end" ||
+            { echo "pl-sign: podman unshare find over the podman root $pr fails" >&2; return 1; }
+        { ((${#wl[@]} == 0)) || sfind -cnewer "$pd/mark-run" -printf '%y %p\0' | LC_ALL=C sort -z | tr '\0' '\n'; } &&
+            lset > "$pd/lset-end" || { echo "pl-sign: sudo -n find over the work link roots ${wl[*]} fails" >&2; return 1; }
+        for s in pset pmset lset; do
+            LC_ALL=C comm -z -23 "$pd/$s-run" "$pd/$s-end" | sed -z 's/^/removed /' | tr '\0' '\n' || return 1
+        done
+        [[ ! -f $pd/calls ]] || cat "$pd/calls" || return 1
+    } > "$rec"
+}
+tree_check() {
+    local f m t o p i ents=() shas=() paths=() sums=()
+    mapfile -d '' -t ents < <(git -C "$gitdir" -c core.quotePath=false ls-tree -r -z "$1")
+    wait $! && ((${#ents[@]})) || die "no git ls-tree $1 in $gitdir"
+    for f in "${ents[@]}"; do
+        read -r m t o <<< "${f%%$'\t'*}"
+        p=${f#*$'\t'}
+        [[ ($m == 100644 || $m == 100755) && $t == blob && $p != *$'\n'* ]] || die "$p of $1 is not a file"
+        shas+=("$o") paths+=("$p")
+    done
+    mapfile -t sums < <(printf '%s\n' "${paths[@]/#/$a/}" | git -C "$gitdir" hash-object --no-filters --stdin-paths)
+    wait $! && ((${#sums[@]} == ${#paths[@]})) || die "a file of $1 is not in $a"
+    for i in "${!paths[@]}"; do
+        [[ ${sums[i]} == "${shas[i]}" ]] || die "$a/${paths[i]} is not ${paths[i]} of $1"
+    done
 }
 pin_file() {
-    local id src
+    local id src what=funeos.id sb sv sq
     [[ -n ${FUNEOS_SIGN_PIN_DIR:-} ]] || die "set FUNEOS_SIGN_PIN_DIR to the dir that holds the signed $pin $name"
     src=$FUNEOS_SIGN_PIN_DIR/$name
     [[ -f $src && ! -L $src ]] || die "no $src, want the signed $pin $name as a regular file"
@@ -144,10 +377,29 @@ pin_file() {
     pd=$(mktemp -d "$a/work/out/.pl-pin.XXXXXX")
     pinf=$pd/$name
     cp --no-preserve=all "$src" "$pinf"
-    id=$(python3 "${st[@]}" id --image "$pinf") || die "no funeos.id in $src"
+    case $kind in
+        V1Ota)
+            id=$(python3 "${st[@]}" id --image "$pinf") || die "no funeos.id in $src"
+            ;;
+        A105Ab)
+            [[ -f $src.sig && ! -L $src.sig ]] || die "no $src.sig, want the signed $pin $name.sig as a regular file"
+            cp --no-preserve=all "$src.sig" "$pinf.sig"
+            python3 "${st[@]}" check --image "$pinf" --statement "$pinf.sig" --board "$board" > /dev/null ||
+                die "$src.sig is no $board statement over $src by a key of build/sign/fw-keys"
+            read -r _ sb sv sq _ < <(python3 "$repo/build/release/fwlist.py" show "$pinf.sig") ||
+                die "$src.sig does not read"
+            [[ $sb == "$board" && $sv == "$pin" && $sq == "$pseq" ]] || die "$src.sig names $sb $sv seq $sq, not $board $pin seq $pseq"
+            id=$(python3 "${st[@]}" upt-id --image "$pinf" --work "$pd" --system "$pd/system.img") ||
+                die "no system.img id in $src"
+            ssys=$(awk '$1 == "system" {print $2}' <<< "$id")
+            [[ $ssys =~ ^[0-9a-f]{64}$ ]] || die "$src system.img names no system entry sha256"
+            what=system.img
+            ;;
+        *) die "update kind $kind has no pin reader in pl-sign.sh" ;;
+    esac
     idf() { awk -v k="$1" '$1 == k {print $2}' <<< "$id"; }
     [[ $(idf board) == "$board" && $(idf version) == "$pin" && $(idf seq) == "$pseq" && $(idf build) =~ ^[0-9a-f]{32}$ ]] ||
-        die "$src funeos.id names $(idf board) $(idf version) seq $(idf seq) build $(idf build), not $board $pin seq $pseq"
+        die "$src $what names $(idf board) $(idf version) seq $(idf seq) build $(idf build), not $board $pin seq $pseq"
     pinb=$(idf build)
 }
 if [[ $mode == helpers ]]; then
@@ -156,8 +408,9 @@ if [[ $mode == helpers ]]; then
         die "$a/.funeos-release names no rev of $gitdir (FUNEOS_SIGN_GIT)"
     traits "$hrev"
     pin_tree "$hrev" "$hrev"
+    [[ $kind != A105Ab ]] || tree_check "$hrev"
     pin_file
-    helpers
+    helpers "$hrev"
     echo "pl-sign: $board $a (rev $hrev, version $(field "$a" version)) builds the files of $pin" \
         "but the package's files and the image's tools"
     exit 0
@@ -177,8 +430,12 @@ seq=$("$repo/build/sign/fwseq.sh" "$tag")
 iline=$((seq / 1000000))
 ((pseq / 1000000 == iline)) || die "$pin is not of the $tag image line $iline"
 mirrors
+traits "$pinrev"
+pgl=$glrows pkind=$kind
 traits "$tagrev"
+[[ $pkind == "$kind" ]] || die "board $board updates by $pkind at $pin and by $kind at $tag"
 pin_tree "$tagrev" "$tag"
+[[ $kind != A105Ab ]] || tree_check "$tagrev"
 elf=$a/$board_outdir/$board_arch/funeos
 [[ -f $elf && -f $b/$board_outdir/$board_arch/funeos ]] ||
     die "no $board_outdir/$board_arch/funeos in both mirrors, run build/release/release-build.sh --player"
@@ -192,6 +449,37 @@ cls=$(python3 "$repo/player/sig/keys.py" --trust "$a/build/sign" "$elf") || die 
 imagesh hooks_check "$elf" "$elf" || die "$elf fails hooks_check"
 ver=$(imagesh tag_of "$elf")
 [[ $ver == "$tag" ]] || die "$elf carries the FUNEOS_VERSION tags ${ver//$'\n'/ }, want $tag alone"
+gs=
+if ((gl)); then
+    hf=$a/$board_outdir/$board_arch/funeos-gl
+    [[ -f $hf && ! -L $hf && -f $b/$board_outdir/$board_arch/funeos-gl && ! -L $b/$board_outdir/$board_arch/funeos-gl ]] ||
+        die "no $board_outdir/$board_arch/funeos-gl in both mirrors"
+    gs=$(sha "$hf")
+    [[ $gs == "$(sha "$b/$board_outdir/$board_arch/funeos-gl")" ]] ||
+        die "the mirrors' GL helpers differ: $gs and $(sha "$b/$board_outdir/$board_arch/funeos-gl")"
+    hn=$(stat -c %s "$hf")
+    ((hn >= 1 && hn <= 4194304)) || die "$hf is $hn bytes, a package helper holds 1 to 4194304"
+    [[ -n ${FUNEOS_CACHE:-} ]] || die "set FUNEOS_CACHE to the mirror's own cache"
+    env -i "${cenv[@]}" bash -c 'set -eo pipefail
+        . "$1/player/objects.sh"
+        repro_check "$1" "$2" "$1/player/out" -- "$3"
+        tc_vars "$4"
+        r=$2/$tc_name/bin/$tc_host-readelf
+        h=$("$r" -h "$3") && grep -qE "Machine: +AArch64" <<< "$h" || { echo "pl-sign: $3 is not an AArch64 ELF" >&2; exit 1; }
+        h=$("$r" -d "$3") && grep -q "There is no dynamic section" <<< "$h" || { echo "pl-sign: $3 has a dynamic section" >&2; exit 1; }
+        h=$("$r" -l "$3") && ! grep -q INTERP <<< "$h" || { echo "pl-sign: $3 has an INTERP header" >&2; exit 1; }' helper \
+        "$a" "$FUNEOS_CACHE" "$hf" "$board_arch" || die "$hf fails the helper checks"
+    for n in kGlId kGlVersion kGlLibDir kGlLoader; do
+        pv=$(awk -v n="$n" '$1 == n {sub(/^[^ ]* /, ""); print}' <<< "$pgl")
+        tv=$(awk -v n="$n" '$1 == n {sub(/^[^ ]* /, ""); print}' <<< "$glrows")
+        [[ $pv == "$tv" ]] || die "the GL row $n is $pv at $pin and $tv at $tag"
+        for m in "$a" "$b"; do
+            [[ -f $m/$board_outdir/formats ]] || die "no $m/$board_outdir/formats"
+            fv=$(awk -v n="$n" '$1 == n {print; exit}' "$m/$board_outdir/formats")
+            [[ $fv == "$n $tv" ]] || die "$m/$board_outdir/formats has ${fv:-no $n}, trait.sh at $tag gives $n $tv"
+        done
+    done
+fi
 plslot=$a/$board_outdir/host/funeos-plslot
 [[ -x $plslot ]] || die "no $plslot, run build/release/release-build.sh --player"
 pin_file
@@ -205,8 +493,14 @@ ntag=$(awk -v b="$board" -v l="$iline" '$2 == b && $3 ~ /^[0-9]+$/ && int($3 / 1
     END {print t}' "$sl")
 [[ $ntag == "$pin" ]] || die "$pin is not the newest $board image of line $iline in $sl, ${ntag:-none} is"
 pline=$(awk -v t="$pin" -v b="$board" '$1 == t && $2 == b' "$sl" | tail -n 1)
-[[ $(awk '{print NF, $3}' <<< "$pline") == "8 $pseq" && $(awk '{print $7}' <<< "$pline") == "$(sha "$pinf")" ]] ||
-    die "$pinf (sha256 $(sha "$pinf")) is not the release file of the newest $pin $board line in $sl"
+kind_form "$kind"
+if ((kf_trailer)); then
+    [[ $(awk '{print NF, $3}' <<< "$pline") == "8 $pseq" && $(awk '{print $7}' <<< "$pline") == "$(sha "$pinf")" ]] ||
+        die "$pinf (sha256 $(sha "$pinf")) is not the release file of the newest $pin $board line in $sl"
+else
+    [[ $(awk '{print NF, $3}' <<< "$pline") == "$kf_fields $pseq" && $(awk '{print $5}' <<< "$pline") == "$(sha "$pinf.sig")" ]] ||
+        die "$pinf.sig (sha256 $(sha "$pinf.sig")) is not the statement of the newest $pin $board line in $sl"
+fi
 [[ -r $key ]] || die "no key $key"
 keytables
 keytables "$gitdir" "$pinrev" "$pin"
@@ -220,19 +514,21 @@ checks() {
     env -i "${cenv[@]}" "$plslot" check "$1/$pname" --board "$board" --pin "$pinb" > "$1/check" &&
         [[ $(head -n 1 "$1/check") == "ok "* ]] ||
         die "$plslot check refuses $1/$pname: $(head -n 1 "$1/check")"
-    python3 "${st[@]}" plstrip --file "$1/$pname" --elf "$1/strip.elf" --notes "$1/strip.notes" > /dev/null
-    [[ $(sha "$1/strip.elf") == "$es" ]] && cmp -s "$1/strip.notes" "$1/notes" ||
-        die "plstrip of $1/$pname does not give back the ELF $es and $1/notes"
+    python3 "${st[@]}" plstrip --file "$1/$pname" --elf "$1/strip.elf" --notes "$1/strip.notes" \
+        ${gs:+--helper "$1/strip.gl"} > /dev/null
+    [[ $(sha "$1/strip.elf") == "$es" ]] && cmp -s "$1/strip.notes" "$1/notes" && [[ -z $gs || $(sha "$1/strip.gl") == "$gs" ]] ||
+        die "plstrip of $1/$pname does not give back the ELF $es${gs:+, the helper $gs} and $1/notes"
     n=$(stat -c %s "$1/$pname.sig")
     cmp -s -i "$(($(stat -c %s "$1/$pname") - 12 - n)):0" -n "$n" "$1/$pname" "$1/$pname.sig" ||
         die "$1/$pname.sig is not the statement in $1/$pname"
     cmp -s "$1/$pname.sha256" <(printf '%s  %s\n' "$(sha "$1/$pname")" "$pname") ||
         die "$1/$pname.sha256 is not the sum of $1/$pname"
-    rm -f "$1/check" "$1/strip.elf" "$1/strip.notes"
+    rm -f "$1/check" "$1/strip.elf" "$1/strip.notes" "$1/strip.gl"
 }
 sums() {
-    printf '%s  %s\n%s  %s.sig\nelf %s\npin %s %s\nkey %s\nrev %s\nseq %s\n' "$(sha "$1/$pname")" "$pname" \
-        "$(sha "$1/$pname.sig")" "$pname" "$es" "$pin" "$pinb" "$kid" "$(field "$a" rev)" "$seq"
+    printf '%s  %s\n%s  %s.sig\nelf %s\n' "$(sha "$1/$pname")" "$pname" "$(sha "$1/$pname.sig")" "$pname" "$es"
+    [[ -z $gs ]] || printf 'helper %s\n' "$gs"
+    printf 'pin %s %s\nkey %s\nrev %s\nseq %s\n' "$pin" "$pinb" "$kid" "$(field "$a" rev)" "$seq"
 }
 publish() {
     mkdir -p "$review/$tag" "$a/work/out/release" "$b/work/out/release"
@@ -292,17 +588,19 @@ fi
 [[ ! -e $held ]] || die "$held is left from a signing of $tag $board that $ledger does not hold; read it, then remove it"
 mkdir -p "${held%/*}"
 w=$(mktemp -d "$a/work/out/.pl-sign.XXXXXX")
-helpers
+helpers "$tagrev"
 python3 "${st[@]}" plnotes --changes "$a/build/release/changes.txt" --pin "$pin" --version "$tag" --out "$w/notes"
 awk -v t="$tag" '$1 == t' "$w/notes" > "$w/notes.txt"
 [[ ! -e $review/$tag/notes.txt ]] || cmp -s "$review/$tag/notes.txt" "$w/notes.txt" ||
     die "$review/$tag/notes.txt is not the $tag lines of build/release/changes.txt; read it"
+hx=()
+[[ -z $gs ]] || hx=(--helper "$hf")
 python3 "${st[@]}" plsign --key "$key" --board "$board" --version "$tag" --seq "$seq" --pin "$pinb" --pinver "$pin" \
-    --elf "$elf" --notes "$w/notes" --out "$w/$pname.sig"
-python3 "${st[@]}" plembed --elf "$elf" --statement "$w/$pname.sig" --notes "$w/notes" --out "$w/$pname"
+    --elf "$elf" --notes "$w/notes" "${hx[@]}" ${gs:+--gl} --out "$w/$pname.sig"
+python3 "${st[@]}" plembed --elf "$elf" --statement "$w/$pname.sig" --notes "$w/notes" "${hx[@]}" --out "$w/$pname"
 printf '%s  %s\n' "$(sha "$w/$pname")" "$pname" > "$w/$pname.sha256"
 checks "$w"
-lt="$tag $board $seq $kid $(sha "$w/$pname.sig") $kt $(sha "$w/$pname") $es - $pin $pinb"
+lt="$tag $board $seq $kid $(sha "$w/$pname.sig") $kt $(sha "$w/$pname") $es ${gs:--} $pin $pinb"
 sums "$w" > "$w/sums"
 rc=0
 ledger_add "$lt" || rc=$?

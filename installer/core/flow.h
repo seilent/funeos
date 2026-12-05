@@ -31,7 +31,7 @@ enum class A30Put;
 
 constexpr uint64_t kSpaceMs = 5000, kSpaceSpare = 1ull << 30;
 
-enum class Ask { Erase, NoInternal, NoParts, Unreadable, Restore, Relock, Battery };
+enum class Ask { Erase, NoInternal, NoParts, Unreadable, Restore, Relock, Battery, Finish, Unit, LastUnit };
 
 const char* part_set_name(PartSet p);
 bool part_set_parse(const std::string& s, PartSet& p);
@@ -54,7 +54,11 @@ public:
     virtual std::string retry(bool install) = 0;
     virtual std::string restore_android() = 0;
     virtual std::string start_over(bool install) = 0;
-    virtual std::string other_folder() = 0;
+    virtual std::string other_folder(bool stopped) = 0;
+    virtual std::string release_folder() = 0;
+    virtual std::string install_funeos() = 0;
+    virtual std::string restore_sony(bool again) = 0;
+    virtual std::string set_folder() = 0;
     virtual void tick() {}
     virtual void driver(const UsbDevice&) {}
 };
@@ -68,6 +72,8 @@ struct FlowResult {
     std::string code, text, state;
 };
 
+using A30Fetch = std::function<std::string(const UptBoard&, const std::string&, A30Release&)>;
+
 struct FlowIo {
     Transport& usb;
     Clock& clock;
@@ -79,8 +85,11 @@ struct FlowIo {
     const A30Release* release_a30 = nullptr;
     const A30Release* release_a50 = nullptr;
     const DX160Release* release_dx160 = nullptr;
-    std::string data, folder, gpt_file, dev_boot_stock, a105_why, a30_why, a50_why, version = "dev";
+    std::string data, folder, gpt_file, dev_boot_stock, a105_why, a30_why, a50_why, awake_why, version = "dev";
     std::function<bool(const std::string&, uint64_t&, std::string*)> free;
+    A30Fetch fetch_a30, fetch_a50;
+    std::function<std::string()> mtk_inf;
+    std::function<void(const std::string&)> release_say;
 };
 
 std::string default_folder(const std::string& serial);
@@ -88,10 +97,11 @@ std::string default_folder(const std::string& serial);
 struct A30Known {
     std::string key, flow, series, folder, release, bad;
     std::vector<std::string> serials;
-    bool cut = false;
+    bool cut = false, open = false;
 };
 
 std::vector<A30Known> a30_known(const std::string& data);
+void a30_status(const std::string& data, UnitStatus& st);
 
 struct Seen {
     std::string state, why;
@@ -298,7 +308,10 @@ private:
 
     Step a30_step(const Seen& s);
     void a30_scan();
-    A30Known a30_pick(const std::string& serial, const std::string& mode) const;
+    A30Known a30_pick(const std::string& serial, const std::string& mode, std::vector<A30Known>& several) const;
+    bool a30_offer();
+    bool a30_driver(Step& w);
+    FlowResult a30_end(FlowResult r);
     bool a30_open(const Seen& s, Step& w);
     bool a30_pre(Step& w);
     bool a30_first_set(Step& w);
@@ -315,8 +328,10 @@ private:
     std::string a30_kept(const std::vector<std::pair<std::string, std::string>>& sums) const;
     bool a30_unit();
     void a30_cleanup();
-    std::string a30_whole(const std::string& series);
+    std::string a30_whole(const std::string& series, const std::string& cut);
+    bool a30_kept(const std::string& series, const std::string& sha);
     const A30Release* a30_release(const std::string& series) const;
+    std::string a30_cut_words(const std::string& version, const std::string& file) const;
     bool a30_mode(bool wrote, Step& w);
     bool a30_confirmed(Step& w);
     bool a30_stage(A30Stage& st, const std::string& sub, const std::string& list, Step& w);
@@ -352,10 +367,10 @@ private:
     std::vector<A30Known> a30_known_;
     A30Known a30_tie_;
     FlowResult a30_done_;
-    std::string a30_dir_;
+    std::string a30_dir_, a30_inf_;
     bool a30_cuts_ = false, a30_dark_ = false, a30_ready_ = false, a30_armed_ = false, a30_mtk_ = false;
-    bool a30_other_ = false;
-    uint64_t a30_boot_at_ = 0, a30_access_at_ = 0;
+    bool a30_other_ = false, a30_offered_ = false, a30_staged_ = false;
+    uint64_t a30_boot_at_ = 0, a30_access_at_ = 0, a30_driver_at_ = 0;
     int lost_at_ = 0;
     uint64_t none_since_ = 0;
     Journal j_, pending_;

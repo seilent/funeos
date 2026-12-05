@@ -291,7 +291,8 @@ FlowResult Flow::install()
 {
     want_ = "install";
     rel_ = io_.a105 && io_.a105->has_latest ? &io_.a105->latest : nullptr;
-    if (!(io_.a105 && io_.a105->any()) && !io_.release_a30 && !io_.release_a50 && !io_.release_dx160)
+    if (!(io_.a105 && io_.a105->any()) && !io_.release_a30 && !io_.release_a50 && !io_.release_dx160 &&
+        !io_.fetch_a30 && !io_.fetch_a50)
         return {Outcome::Failed, "release", "No release to install.", "Nothing on the player was changed."};
     return run();
 }
@@ -317,22 +318,23 @@ FlowResult Flow::backup()
 FlowResult Flow::run()
 {
     run_id_ = random_hex(8);
-    if (kind_board(want_) == Board::A30 || (want_ == "install" && (io_.release_a30 || io_.release_a50)))
+    if (kind_board(want_) == Board::A30 ||
+        (want_ == "install" && (io_.release_a30 || io_.release_a50 || io_.fetch_a30 || io_.fetch_a50)))
         a30_scan();
     for (;;) {
         lost_at_ = usb_.lost;
         if (io_.ui.cancelled()) {
             end_cleanup();
-            return cancelled().res;
+            return a30_end(cancelled().res);
         }
         Seen s = look();
         if (s.kind == UnitKind::None)
             wait_done("leave");
         Step st = s.kind == UnitKind::None ? wait_state(s) : dispatch(s);
         if (bound_ && j_.broken())
-            return journal_failed().res;
+            return a30_end(journal_failed().res);
         if (st.kind == 2)
-            return st.res;
+            return a30_end(st.res);
         if (st.kind == 0)
             nap(st.ms);
     }
@@ -682,7 +684,8 @@ Board Flow::run_board() const
     Board b = flow_board();
     if (b == Board::A30 || b == Board::DX160)
         return b;
-    bool any = io_.release_a30 || io_.release_a50 || io_.release_dx160 || !io_.a30_why.empty() || !io_.a50_why.empty();
+    bool any = io_.release_a30 || io_.release_a50 || io_.release_dx160 || !io_.a30_why.empty() ||
+               !io_.a50_why.empty() || io_.fetch_a30 || io_.fetch_a50;
     return want_ != "install" || !any || (bound_ && serial_form(key_)) ? Board::A105 : Board::Any;
 }
 
@@ -700,6 +703,11 @@ Seen Flow::look()
     }
     const UsbDevice& d = p.dev;
     Board board = unit_board(p.kind);
+    if (run == Board::Any && board == Board::DX160 && !io_.release_dx160) {
+        s.state = "none";
+        s.others = p.others + 1;
+        return s;
+    }
     if (run != Board::Any && board != run) {
         s.state = "other-board";
         s.dev = d;
@@ -751,6 +759,8 @@ Flow::Step Flow::wait_state(const Seen& s)
         if (s.others && !own) {
             show(Gate::OtherBoard);
         } else if (flow_board() == Board::A30 && (!kind_.empty() || want_ == "a30-restore")) {
+            return a30_step(s);
+        } else if (a30_offer()) {
             return a30_step(s);
         } else if (want_ == "r2" && io_.clock.now_ms() + 1 - none_since_ >= kToFastbootMs) {
             show(Gate::ToFastboot);
@@ -2562,9 +2572,10 @@ bool Flow::space_gate(uint64_t need, bool& read, std::string& why)
     if (have >= need)
         return true;
     if (flow_board() != Board::A30)
-        show(Gate::Space, {gb(need), folder_, gb(have), io_.ui.other_folder()});
+        show(Gate::Space, {gb(need), folder_, gb(have), io_.ui.other_folder(false)});
     else if (!lost())
-        present(Gate::Space, fill(bound_ ? kA30Space : kA30SpaceFirst, {gb(need), folder_, gb(have)}));
+        present(Gate::Space,
+                fill(bound_ ? kA30Space : kA30SpaceFirst, {gb(need), folder_, gb(have), io_.ui.other_folder(false)}));
     return false;
 }
 

@@ -181,15 +181,18 @@ public:
         libusb_device** devs = nullptr;
         ssize_t n = libusb_get_device_list(ctx_, &devs);
         int r = LIBUSB_ERROR_NO_DEVICE;
-        bool rock = false;
+        bool bare = false;
         for (ssize_t i = 0; i < n; i++)
             if (path_of(devs[i]) == id) {
                 r = libusb_open(devs[i], &h_);
 #ifdef _WIN32
                 UsbDevice u;
+                libusb_device_descriptor dd;
                 if (r == LIBUSB_ERROR_NOT_FOUND)
                     read_ifaces(devs[i], u);
-                rock = u.ifaces.size() == 1 && u.iface(0xff, 0x06, 0x05);
+                bool mtk = r == LIBUSB_ERROR_NOT_FOUND && libusb_get_device_descriptor(devs[i], &dd) == 0 &&
+                           dd.idVendor == kMtkVid && dd.idProduct == kMtkPid;
+                bare = (u.ifaces.size() == 1 && u.iface(0xff, 0x06, 0x05)) || mtk;
 #endif
                 break;
             }
@@ -197,7 +200,7 @@ public:
             libusb_free_device_list(devs, 1);
         if (r != 0) {
             h_ = nullptr;
-            return rock ? UsbError::NoDriver : err(r);
+            return bare ? UsbError::NoDriver : err(r);
         }
         libusb_set_auto_detach_kernel_driver(h_, 1);
         return UsbError::Ok;

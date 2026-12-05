@@ -24,6 +24,8 @@ enum class Page {
     Restoring,
     Confirm,
     Stop,
+    Download,
+    Writing,
     Count,
 };
 
@@ -31,6 +33,7 @@ const char* page_title(Page p);
 Page phase_page(const Journal& j, const std::string& want);
 Page gate_page(Gate g, const Journal& j, const std::string& want);
 Page ask_page(Ask a);
+Page answer_page(Ask a, const Journal& j, const std::string& want);
 bool ask_on_page(Ask a);
 const char* ask_words(Ask a);
 bool page_works(Page p);

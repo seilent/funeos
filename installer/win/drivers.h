@@ -24,8 +24,22 @@ constexpr const char* kDriverLoaderHere =
 constexpr const char* kDriverCliHere = "Windows needs a driver for the player's debug connection. Type yes below.";
 constexpr const char* kDriverCliLoaderHere =
     "Windows needs a driver for the player's loader mode connection. Type yes below.";
+constexpr const char* kDriverDownloadHere =
+    "Windows needs a driver for the player's download mode connection. It serves every MediaTek device in download "
+    "mode on this computer, and its certificate stays in the computer's Root and TrustedPublisher stores. Select "
+    "Install driver.";
+constexpr const char* kDriverCliDownload =
+    "Windows needs a driver for the player's download mode connection. It serves every MediaTek device in download "
+    "mode on this computer, and its certificate stays in the computer's Root and TrustedPublisher stores. Type yes "
+    "below, then select Yes in the Windows prompt. A standard account needs an administrator's password here.";
+constexpr const char* kDriverCliDownloadHere =
+    "Windows needs a driver for the player's download mode connection. It serves every MediaTek device in download "
+    "mode on this computer, and its certificate stays in the computer's Root and TrustedPublisher stores. Type yes "
+    "below.";
 constexpr const char* kAdbCompat = "USB\\Class_ff&SubClass_42&Prot_01";
 constexpr const char* kFastbootCompat = "USB\\Class_ff&SubClass_42&Prot_03";
+constexpr const char* kMtkCompat = "USB\\VID_0E8D&PID_2000";
+constexpr const char* kMtkInf = "funeos-0e8d-2000.inf";
 constexpr unsigned kDriverWaitMs = 600000;
 
 struct DriverDev {
@@ -42,7 +56,7 @@ struct DriverPkg {
 };
 
 struct DriverPolicy {
-    bool stage_fastboot = false;
+    bool stage_fastboot = false, stage_mtk = false;
 };
 
 bool driver_dev(const UsbDevice& d, DriverDev& out);
@@ -55,6 +69,8 @@ std::string driver_refused(const std::string& arg);
 std::string driver_other(const std::string& log);
 
 #ifdef _WIN32
+std::string driver_store_inf(const char* name);
+std::string driver_service(uint16_t vid, uint16_t pid);
 int drivers_main(const std::vector<std::string>& args, bool dll_dirs);
 bool drivers_pipe_write(const std::string& pipe, const std::string& text);
 bool drivers_elevate(void* owner, const DriverDev& dev, bool here, std::string& log, std::string& why,

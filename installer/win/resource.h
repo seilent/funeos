@@ -18,6 +18,8 @@
 #define IDD_RESTORING 115
 #define IDD_CONFIRM 116
 #define IDD_STOP 117
+#define IDD_DOWNLOAD 118
+#define IDD_WRITING 119
 
 #define IDB_G_RECMENU 203
 #define IDB_G_TO_FASTBOOT 204
@@ -48,7 +50,9 @@
 #define IDC_R1 1030
 #define IDC_R2 1031
 #define IDC_R3 1032
+#define IDC_R4 1033
 #define IDC_RETRY 1040
 #define IDC_LOAD 1041
 #define IDC_TO_RESTORE 1042
 #define IDC_SAVE 1043
+#define IDC_RELEASE 1044

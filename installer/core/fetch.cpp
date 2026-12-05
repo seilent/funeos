@@ -58,6 +58,7 @@ struct Entry {
     uint32_t seq = 0;
     uint64_t size = 0, sig_size = 0;
     bool image = false, a105 = false;
+    FeedImage a30, a50;
 };
 
 struct Feed {
@@ -307,6 +308,9 @@ std::string entry_rules(const Node& n, bool dev, Entry& e, std::vector<uint64_t>
             e.sig_size = sig_size;
             e.sig_sha = sig_sha;
         }
+        FeedImage* sony = b->keys[i] == kA30Board.board ? &e.a30 : b->keys[i] == kA50Board.board ? &e.a50 : nullptr;
+        if (sony)
+            *sony = {b->keys[i], e.version, sha, sig_sha, "", size, sig_size, e.seq};
     }
     (e.image ? images : players).push_back(seq / 1000000);
     return "";
@@ -430,8 +434,9 @@ std::string release_folder(const std::string& data, const std::string& sha)
 bool clear_pair(const std::string& dir)
 {
     bool gone = true;
-    for (const std::string& f : {std::string(kA105Board.file), std::string(kA105Board.sig)})
-        gone = remove_file(path_join(dir, f)) && remove_file(path_join(dir, f + ".part")) && gone;
+    for (const UptBoard* b : {&kA105Board, &kA30Board, &kA50Board})
+        for (const std::string& f : {std::string(b->file), std::string(b->sig)})
+            gone = remove_file(path_join(dir, f)) && remove_file(path_join(dir, f + ".part")) && gone;
     return gone;
 }
 
@@ -620,28 +625,26 @@ std::string read_feed(const std::string& data, const ReleaseIn& in, bool dev, Fe
     return why;
 }
 
-const Entry* pick(const Feed& f)
+template <class Has> const Entry* pick(const Feed& f, Has has)
 {
     const Entry* best = nullptr;
     for (const Entry& e : f.release)
-        if (e.image && e.a105 &&
+        if (e.image && has(e) &&
             (!best || e.seq > best->seq || (e.seq == best->seq && stamp_s(e.published) > stamp_s(best->published))))
             best = &e;
     return best;
 }
 
-std::string fetch_pair(const std::string& data, const ReleaseIn& in, const Get& g, Log& log)
+std::string fetch_pair(const std::string& data, const ReleaseIn& in, const Get& g, const UptBoard& b, Log& log)
 {
     std::string dir = release_folder(data, g.sha), why;
     if (!make_dirs(dir))
         return "the folder " + dir + " could not be made";
     Progress pr{in, g.version};
-    uint64_t cap = g.size ? g.size : kA105Board.total, sig_cap = g.sig_size ? g.sig_size : sig::kFwStatementMax;
+    uint64_t cap = g.size ? g.size : b.total, sig_cap = g.sig_size ? g.sig_size : sig::kFwStatementMax;
     pr.total = cap + sig_cap;
-    if (fetch_file(in, g.base + kA105Board.file, path_join(dir, kA105Board.file), kA105Board.file, g.size, cap, g.sha,
-                   pr, log, why))
-        fetch_file(in, g.base + kA105Board.sig, path_join(dir, kA105Board.sig), kA105Board.sig, g.sig_size, sig_cap,
-                   g.sig_sha, pr, log, why);
+    if (fetch_file(in, g.base + b.file, path_join(dir, b.file), b.file, g.size, cap, g.sha, pr, log, why))
+        fetch_file(in, g.base + b.sig, path_join(dir, b.sig), b.sig, g.sig_size, sig_cap, g.sig_sha, pr, log, why);
     return why;
 }
 
@@ -717,14 +720,29 @@ std::string a105_folder(const std::string& data, const ReleaseIn& in, A105Set& o
 }
 
 #ifdef _WIN32
-std::string a105_fetch(const std::string& data, const ReleaseIn& in, A105Set& out, Log& log)
+std::string a105_fetch(const std::string& data, const ReleaseIn& in, A105Set& out, SonyFeed& sony, Log& log)
 {
     bool dev = !release_build();
     Units units = read_units(data, log);
     std::vector<Pin> want = load_pins(data, units, out, log);
     Feed feed;
     std::string why = read_feed(data, in, dev, feed, log), list = why, space;
-    const Entry* e = why.empty() ? pick(feed) : nullptr;
+    const Entry* e = why.empty() ? pick(feed, [](const Entry& x) { return x.a105; }) : nullptr;
+    const Entry* a30 = why.empty() ? pick(feed, [](const Entry& x) { return !x.a30.sha.empty(); }) : nullptr;
+    const Entry* a50 = why.empty() ? pick(feed, [](const Entry& x) { return !x.a50.sha.empty(); }) : nullptr;
+    if (a30)
+        sony.a30 = a30->a30;
+    if (a50)
+        sony.a50 = a50->a50;
+    for (const Entry& x : feed.all)
+        for (const FeedImage* s : {&x.a30, &x.a50})
+            if (x.image && !s->sha.empty())
+                sony.all.push_back(*s);
+    for (FeedImage* s : {&sony.a30, &sony.a50})
+        if (!s->sha.empty())
+            s->base = feed.origin + "/fw/" + s->version + "/";
+    for (FeedImage& s : sony.all)
+        s.base = feed.origin + "/fw/" + s.version + "/";
     if (list.empty())
         sig_recheck(data, feed, units, want, out, log);
     if (e)
@@ -772,7 +790,7 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, A105Set& ou
     }
     for (const Get& g : gets) {
         A105Release r;
-        std::string got = fetch_pair(data, in, g, log), held;
+        std::string got = fetch_pair(data, in, g, kA105Board, log), held;
         if (cancelled(in)) {
             out.cancelled = true;
             return kCancelled;
@@ -800,6 +818,9 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, A105Set& ou
         std::vector<std::string> keep = units.open;
         if (e)
             keep.push_back(e->sha);
+        for (const FeedImage* s : {&sony.a30, &sony.a50})
+            if (!s->sha.empty())
+                keep.push_back(s->sha);
         prune(data, keep, log);
     }
     bool interim = list.empty() && !e;
@@ -829,8 +850,78 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, A105Set& ou
         log.line(l);
     return "";
 }
+
+std::string sony_check(const std::string& data, const std::string& sha, const UptBoard& b, A30Release& out)
+{
+    std::string dir = release_folder(data, sha), why = release_check(dir, release_policy(), b, out);
+    if (why.empty() && out.sha_hex != sha)
+        why = std::string(b.file) + " in " + dir + " is not the file its folder names";
+    return why;
+}
+
+std::string sony_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, const UptBoard& b,
+                       const std::string& sha, A30Release& out, Log& log)
+{
+    const FeedImage* e = nullptr;
+    const FeedImage& latest = b.board == std::string(kA50Board.board) ? feed.a50 : feed.a30;
+    if (sha.empty() && !latest.sha.empty())
+        e = &latest;
+    for (const FeedImage& x : feed.all)
+        if (!sha.empty() && x.board == b.board && x.sha == sha)
+            e = &x;
+    std::string want = e ? e->sha : sha;
+    if (want.empty())
+        return kNotListed;
+    uint64_t cap = kUptHead;
+    for (size_t i = 0; i < b.entries; i++)
+        cap += (b.caps[i] + kUptHead - 1) / kUptHead * kUptHead;
+    if (e && (e->size < kUptHead || e->size > cap))
+        return "the release list names an " + std::string(b.file) + " of " + std::to_string(e->size) + " bytes";
+    if (e && (!e->sig_size || e->sig_size > sig::kFwStatementMax))
+        return "the release list names an " + std::string(b.sig) + " of " + std::to_string(e->sig_size) + " bytes";
+    std::string dir = release_folder(data, want), why;
+    auto named = [&] {
+        why = sony_check(data, want, b, out);
+        if (why.empty() && e && (out.version != e->version || out.seq != e->seq))
+            why = std::string(b.file) + " is signed as funeOS " + journal_shown(out.version) + " seq " +
+                  std::to_string(out.seq) + ", not " + journal_shown(e->version) + " seq " + std::to_string(e->seq);
+        return why.empty();
+    };
+    std::string sig = path_join(dir, b.sig);
+    if (sony_kept(data, want, b)) {
+        if (named() || !e || (out.sha_hex == e->sha && sha256_file(sig) == e->sig_sha))
+            return why;
+        stale_pair(dir, log);
+    }
+    if (!e)
+        return kNotListed;
+    uint64_t have = 0, need = e->size + e->sig_size;
+    if (!free_space(path_join(data, "releases"), have, &why))
+        return "the free space on " + data + " did not read (" + why + ")";
+    if (need > have)
+        return data + " has " + std::to_string(have / kMb) + " MB free, " + std::to_string((need + kMb - 1) / kMb) +
+               " MB needed";
+    Get g;
+    g.sha = e->sha;
+    g.version = e->version;
+    g.base = e->base;
+    g.sig_sha = e->sig_sha;
+    g.size = e->size;
+    g.sig_size = e->sig_size;
+    g.seq = e->seq;
+    why = fetch_pair(data, in, g, b, log);
+    if (why.empty())
+        named();
+    return why;
+}
+
+bool sony_kept(const std::string& data, const std::string& sha, const UptBoard& b)
+{
+    std::string dir = release_folder(data, sha);
+    return hex_form(sha, 64) && file_exists(path_join(dir, b.file)) && file_exists(path_join(dir, b.sig));
+}
 #else
-std::string a105_fetch(const std::string&, const ReleaseIn&, A105Set& out, Log&)
+std::string a105_fetch(const std::string&, const ReleaseIn&, A105Set& out, SonyFeed&, Log&)
 {
     out.none = kFolderOnly;
     return kFolderOnly;

@@ -18,6 +18,25 @@ std::string sony_head(const std::string& dir, const UptBoard& b, A30Release& out
     return head;
 }
 
+#ifdef _WIN32
+bool sony_on(const std::string& data, const SonyFeed& feed, const UptBoard& b)
+{
+    if (!(&b == &kA50Board ? feed.a50 : feed.a30).sha.empty())
+        return true;
+    for (const A30Known& k : a30_known(data)) {
+        std::string sha = k.release.substr(0, k.release.find(' '));
+        if (!k.cut || !k.bad.empty())
+            continue;
+        if (sony_kept(data, sha, b))
+            return true;
+        for (const FeedImage& x : feed.all)
+            if (x.board == b.board && x.sha == sha)
+                return true;
+    }
+    return false;
+}
+#endif
+
 }
 
 std::string run_start(const std::string& data, const ReleaseIn& in, bool install, RunEnv& env, Log& log)
@@ -41,11 +60,19 @@ std::string run_start(const std::string& data, const ReleaseIn& in, bool install
             heads = a30.empty() || a50.empty() ? a30 + a50 : a30 + "; " + a50;
             heads = heads.empty() || dx160.empty() ? heads + dx160 : heads + "; " + dx160;
         }
-        env.a105_why = in.dir.empty() ? a105_fetch(data, in, env.a105, log) : a105_folder(data, in, env.a105, log);
+        env.a105_why =
+            in.dir.empty() ? a105_fetch(data, in, env.a105, env.feed, log) : a105_folder(data, in, env.a105, log);
         if (env.a105.cancelled)
             return env.a105_why;
-        if (!env.a105.any() && !env.a30 && !env.a50 && !env.dx160)
+        bool listed = false;
+#ifdef _WIN32
+        listed = in.dir.empty() && (sony_on(data, env.feed, kA30Board) || sony_on(data, env.feed, kA50Board));
+#endif
+        bool none = !env.a105.any() && !env.a30 && !env.a50 && !env.dx160;
+        if (none && !listed)
             return env.a105_why + (heads.empty() ? "" : "; " + heads);
+        if (none && !env.a105_why.empty())
+            env.warnings.push_back(env.a105_why);
     }
     if (!env.key.load_or_make(path_join(data, "adbkey"), why))
         return why;
@@ -53,11 +80,36 @@ std::string run_start(const std::string& data, const ReleaseIn& in, bool install
     if (!env.usb)
         return why;
     std::string awake;
-    if (!env.awake.start(awake))
+    if (!env.awake.start(awake)) {
         env.warnings.push_back(awake);
+        env.awake_why = awake;
+    }
     if (pc_battery_low(pc_power()))
         env.warnings.push_back(fill(kPcBattery, {std::to_string(kPcBatteryLow)}));
     return "";
+}
+
+void sony_sources(const std::string& data, const ReleaseIn& in, RunEnv& env, Log& log, FlowIo& io)
+{
+#ifdef _WIN32
+    if (!in.dir.empty())
+        return;
+    auto source = [&](const UptBoard& b) -> A30Fetch {
+        if (!sony_on(data, env.feed, b))
+            return nullptr;
+        return [&data, &in, &env, &log](const UptBoard& board, const std::string& sha, A30Release& out) {
+            return sony_fetch(data, in, env.feed, board, sha, out, log);
+        };
+    };
+    io.fetch_a30 = source(kA30Board);
+    io.fetch_a50 = source(kA50Board);
+#else
+    (void)data;
+    (void)in;
+    (void)env;
+    (void)log;
+    (void)io;
+#endif
 }
 
 ReportIn run_report(const Flow& f, const Log& log, const std::string& data, const std::string& version,

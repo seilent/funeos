@@ -12,6 +12,20 @@ bool flashed(const Journal& j) { return j.get("flash_F").rfind("done ", 0) == 0;
 
 bool copying(const Journal& j) { return j.get("choices").rfind("on ", 0) == 0 && !j.has("internal"); }
 
+bool a30_run(const Journal& j, const std::string& want)
+{
+    return want == "a30-restore" || j.flow().rfind(kA30Prefix, 0) == 0;
+}
+
+bool a30_bound(const Journal& j) { return !j.kept("unit").empty(); }
+
+Page a30_page(const Journal& j, const std::string& want)
+{
+    if (want == "a30-restore" || j.flow() == "a30-restore")
+        return Page::Restoring;
+    return a30_bound(j) ? Page::Writing : Page::Checks;
+}
+
 }
 
 const char* page_title(Page p)
@@ -45,6 +59,10 @@ const char* page_title(Page p)
     case Page::Restoring:
     case Page::Confirm:
         return "Restore";
+    case Page::Download:
+        return "Download mode";
+    case Page::Writing:
+        return "Saving and writing";
     case Page::Stop:
     case Page::Count:
         break;
@@ -56,6 +74,8 @@ Page phase_page(const Journal& j, const std::string& want)
 {
     if (restoring(want))
         return Page::Restoring;
+    if (a30_run(j, want))
+        return a30_page(j, want);
     if (j.has("handed"))
         return Page::Handoff;
     if (j.flow_open() && j.flow() == "reinstall")
@@ -73,6 +93,10 @@ Page gate_page(Gate g, const Journal& j, const std::string& want)
 {
     if (restoring(want))
         return Page::Restoring;
+    if (a30_run(j, want)) {
+        bool entry = g == Gate::A30Entry || g == Gate::Driver || g == Gate::Udev || g == Gate::Busy;
+        return entry && !a30_bound(j) ? Page::Download : a30_page(j, want);
+    }
     switch (g) {
     case Gate::Prepare:
     case Gate::Allow:
@@ -99,6 +123,9 @@ Page ask_page(Ask a)
     case Ask::Relock:
         return Page::Confirm;
     case Ask::Battery:
+    case Ask::Finish:
+    case Ask::Unit:
+    case Ask::LastUnit:
         return Page::Checks;
     case Ask::NoInternal:
     case Ask::NoParts:
@@ -106,6 +133,13 @@ Page ask_page(Ask a)
         break;
     }
     return Page::Choices;
+}
+
+Page answer_page(Ask a, const Journal& j, const std::string& want)
+{
+    if (a == Ask::Erase)
+        return !a30_run(j, want) ? Page::Unlock : a30_bound(j) ? Page::Writing : Page::Download;
+    return a == Ask::Restore || a == Ask::Relock ? Page::Restoring : Page::Count;
 }
 
 bool ask_on_page(Ask a) { return a == Ask::Erase || a == Ask::Restore || a == Ask::Relock; }
@@ -121,9 +155,16 @@ const char* ask_words(Ask a)
         return "Select OK to go on without it, or Cancel to choose again.";
     case Ask::Unreadable:
         return "Select OK to go on, or Cancel to stop.";
+    case Ask::Battery:
+        return "Select OK if it is, or Cancel to stop.";
+    case Ask::Finish:
+        return "Select OK to finish it, or Cancel to connect another player.";
+    case Ask::Unit:
+        return "Select OK if it is, or Cancel for the next one.";
+    case Ask::LastUnit:
+        return "Select OK if it is, or Cancel if it is none of them.";
     case Ask::Restore:
     case Ask::Relock:
-    case Ask::Battery:
         break;
     }
     return "";
@@ -140,6 +181,8 @@ bool page_works(Page p)
     case Page::Unlock:
     case Page::Recovery:
     case Page::Restoring:
+    case Page::Download:
+    case Page::Writing:
         return true;
     default:
         break;

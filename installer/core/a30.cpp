@@ -6,6 +6,7 @@
 #include <system_error>
 
 #include "../../player/sig/sig.h"
+#include "fetch.h"
 #include "flow.h"
 #include "mtk.h"
 #include "ops.h"
@@ -46,7 +47,7 @@ using Window = A30Source::Window;
 
 constexpr uint64_t kChainBytes = 0x500000, kNvpTable = 0x2000, kNvpCluster = 0x2000, kListLine = 256, kWindowLine = 128;
 constexpr uint64_t kProgressMs = 2000, kMb = 1000000, kBlank = 4ull << 20, kEntryMs = 20, kAccessMs = 2000;
-constexpr uint64_t kFormatS2Ms = 600000, kBootS2Ms = 180000;
+constexpr uint64_t kFormatS2Ms = 600000, kBootS2Ms = 180000, kDriverW1Ms = 5000, kStoreMs = 2000;
 constexpr size_t kEbrMax = 64;
 constexpr int kTries = 2;
 const char* const kHeadParts[] = {"bootimg", "tee1", "tee2", "android"};
@@ -1067,6 +1068,20 @@ A30Source fat_source(const std::vector<uint8_t>& img)
     return src;
 }
 
+std::string a30_label(const A30Known& k)
+{
+    std::string series = k.series == kA50Board.board   ? "NW-A50 series"
+                         : k.series == kA30Board.board ? "NW-A30 series"
+                                                       : "series not read";
+    std::string run = k.flow == "a30-install"   ? "an install"
+                      : k.flow == "a30-update"  ? "an update"
+                      : k.flow == "a30-restore" ? "a restore of Sony's firmware"
+                      : k.flow == "a30-backup"  ? "a backup"
+                                                : "";
+    return series + ", " + (k.serials.empty() ? "no serial on record" : "serial " + k.serials.back()) +
+           (run.empty() ? ", no run on record" : ", last run " + run) + (k.cut ? ", cut" : k.open ? ", open" : "");
+}
+
 }
 
 std::vector<A30Known> a30_known(const std::string& data)
@@ -1103,10 +1118,23 @@ std::vector<A30Known> a30_known(const std::string& data)
             k.series = unit_value(k.folder, "series");
         k.flow = j.flow();
         k.release = j.get("release");
-        k.cut = journal_broken(j) || (j.flow_open() && j.has("write"));
+        k.open = j.flow_open();
+        k.cut = journal_broken(j) || (k.open && j.has("write"));
         out.push_back(k);
     }
     return out;
+}
+
+void a30_status(const std::string& data, UnitStatus& st)
+{
+    bool a30 = st.state.rfind(kA30Prefix, 0) == 0 || st.state.rfind("a50-", 0) == 0;
+    auto same = [&](const std::string& x) { return label_tie(x, st.usb_serial); };
+    for (const A30Known& k : a30_known(data)) {
+        bool tie = !st.usb_serial.empty() && std::any_of(k.serials.begin(), k.serials.end(), same);
+        if (a30 && k.cut && (tie || st.state == "a30-download"))
+            st.state = "a30-broken";
+        st.notes.push_back(k.key + ": " + (k.bad.empty() ? a30_label(k) : "the journal did not read (" + k.bad + ")"));
+    }
 }
 
 void Flow::a30_scan()
@@ -1119,7 +1147,7 @@ void Flow::a30_scan()
     }
 }
 
-A30Known Flow::a30_pick(const std::string& serial, const std::string& mode) const
+A30Known Flow::a30_pick(const std::string& serial, const std::string& mode, std::vector<A30Known>& several) const
 {
     bool restore = mode == "a30-restore";
     std::string key = restore && !io_.folder.empty() ? kA30Prefix + lower(unit_value(io_.folder, "cid")) : "";
@@ -1142,7 +1170,46 @@ A30Known Flow::a30_pick(const std::string& serial, const std::string& mode) cons
         k.series = unit_value(io_.folder, "series");
         return k;
     }
+    if (hit.size() > 1)
+        for (const A30Known* x : hit)
+            several.push_back(*x);
     return hit.size() == 1 ? *hit[0] : k;
+}
+
+bool Flow::a30_driver(Step& w)
+{
+    if (!io_.mtk_inf || !a30_inf_.empty())
+        return true;
+    a30_inf_ = io_.mtk_inf();
+    if (!a30_inf_.empty())
+        return true;
+    a30_staged_ = true;
+    UsbDevice d;
+    d.vid = kMtkVid;
+    d.pid = kMtkPid;
+    no_driver(d);
+    w = again(kStoreMs);
+    return false;
+}
+
+FlowResult Flow::a30_end(FlowResult r)
+{
+    if (!a30_inf_.empty())
+        io_.log.line("driver: the download mode package is " + a30_inf_ + "; it serves every MediaTek device in "
+                     "download mode on this computer, its certificate stays in the Root and TrustedPublisher stores, "
+                     "and it goes by Device Manager, or by pnputil /delete-driver " + a30_inf_ +
+                     " /uninstall from an administrator's prompt");
+    if (a30_staged_ && !a30_inf_.empty())
+        r.state += "\n" + fill(kA30Package, {a30_inf_});
+    return r;
+}
+
+bool Flow::a30_offer()
+{
+    if (want_ != "install" || !a30_cuts_ || !kind_.empty() || a30_offered_)
+        return false;
+    a30_offered_ = true;
+    return io_.ui.ask(Ask::Finish, kA30FinishOffer);
 }
 
 bool Flow::a30_open(const Seen& s, Step& w)
@@ -1164,24 +1231,36 @@ bool Flow::a30_open(const Seen& s, Step& w)
     }
     std::string mode = want_ != "install" ? want_ : funeos ? "a30-update" : "a30-install";
     std::string serial = a30_dark_ ? "" : s.dev.serial, series = a30_dark_ ? "" : a30_series(s.dev);
-    A30Known k = a30_pick(serial, mode);
+    std::vector<A30Known> several;
+    A30Known k = a30_pick(serial, mode, several);
+    for (const A30Known& x : several)
+        if (io_.ui.ask(&x == &several.back() ? Ask::LastUnit : Ask::Unit, fill(kA30PickUnit, {a30_label(x)}))) {
+            k = x;
+            break;
+        }
+    if (!several.empty() && io_.ui.cancelled()) {
+        w = cancelled();
+        return false;
+    }
     bool restored = k.flow == "a30-restore";
     bool expect = !k.key.empty() && (k.cut || mode == "a30-update" || mode == "a30-restore");
     if (mode == "a30-backup" && k.cut) {
         w = told(Outcome::Stopped, restored ? "restore_cut" : "install_cut",
-                 restored ? fill(kA30RestoreCut, {"back it up"}) : kA30BackupCut, state_name());
+                 restored ? fill(kA30RestoreCut, {"back it up", io_.ui.restore_sony(false)}) : kA30BackupCut,
+                 state_name());
         return false;
     }
     if (want_ == "install" && k.cut && restored) {
-        w = told(Outcome::Stopped, "restore_cut", fill(kA30RestoreCut, {"install funeOS"}), state_name());
+        w = told(Outcome::Stopped, "restore_cut",
+                 fill(kA30RestoreCut, {io_.ui.install_funeos(), io_.ui.restore_sony(false)}), state_name());
         return false;
     }
     if (expect && series.empty())
         series = k.series;
     if (want_ == "install") {
-        std::string refused = a30_whole(series);
+        std::string refused = a30_whole(series, k.cut ? k.release : "");
         if (!refused.empty()) {
-            w = told(Outcome::Failed, "release", refused, state_name());
+            w = io_.ui.cancelled() ? cancelled() : told(Outcome::Failed, "release", refused, state_name());
             return false;
         }
     }
@@ -1191,9 +1270,7 @@ bool Flow::a30_open(const Seen& s, Step& w)
     const A30Release* r = a30_release(series);
     if (want_ == "install" && k.cut && r && sha_form(sha) && sha != r->sha_hex) {
         w = told(Outcome::Stopped, "other_release",
-                 fill(kA30CutRelease, {journal_shown(version), series == kA50Board.board ? kA50Board.file
-                                                                                         : kA30Board.file}),
-                 state_name());
+                 a30_cut_words(version, series == kA50Board.board ? kA50Board.file : kA30Board.file), state_name());
         return false;
     }
     start_flow(mode, series);
@@ -1207,7 +1284,7 @@ bool Flow::a30_open(const Seen& s, Step& w)
         a30_tie_ = k;
         j_.add("expect", k.key.substr(strlen(kA30Prefix)));
     }
-    if (a30_dark_ && mode == "a30-install" && expect)
+    if (s.kind == UnitKind::A30Download && mode == "a30-install" && expect)
         note(kA30Finish);
     if (j_.broken()) {
         w = journal_failed();
@@ -1229,7 +1306,8 @@ bool Flow::a30_first_set(Step& w)
     std::string from = !io_.folder.empty() ? io_.folder : a30_tie_.folder;
     std::string sub = restore_sub(j, from, a30_other_);
     if (sub.empty()) {
-        w = told(Outcome::Stopped, "no_set", kA30NoSetFirst, state_name());
+        w = told(Outcome::Stopped, "no_set", fill(kA30NoSetFirst, {upper_first(io_.ui.set_folder())}),
+                 state_name());
         return false;
     }
     A30Stage st;
@@ -1240,12 +1318,17 @@ bool Flow::a30_first_set(Step& w)
     if (row)
         return true;
     io_.log.line("a30 " + st.dir + " is no restore set: " + why);
-    w = told(Outcome::Stopped, "no_set", fill(kA30SetBadFirst, {st.dir, why}), state_name());
+    w = told(Outcome::Stopped, "no_set", fill(kA30SetBadFirst, {st.dir, why, upper_first(io_.ui.set_folder())}),
+             state_name());
     return false;
 }
 
 bool Flow::a30_pre(Step& w)
 {
+    if (!io_.awake_why.empty()) {
+        w = told(Outcome::Stopped, "awake", fill(kA30Awake, {io_.awake_why}), state_name());
+        return false;
+    }
     bool restore = kind_ == "a30-restore", install = kind_ == "a30-install";
     bool finish = install && (a30_dark_ || a30_tie_.cut);
     std::string key = io_.folder.empty() ? "" : kA30Prefix + lower(unit_value(io_.folder, "cid")), why;
@@ -1288,8 +1371,9 @@ bool Flow::a30_pre(Step& w)
         folder_ = !io_.folder.empty() ? io_.folder : dir_of(default_folder(kA30Pending));
         bool read = false;
         if (!space_gate(need, read, why)) {
-            w = read ? again(kSpaceMs) : told(Outcome::Stopped, "folder", fill(kA30RoomFirst, {folder_, why}),
-                                              state_name());
+            w = read ? again(kSpaceMs)
+                     : told(Outcome::Stopped, "folder",
+                            fill(kA30RoomFirst, {folder_, why, upper_first(io_.ui.other_folder(true))}), state_name());
             return false;
         }
         if (!j_.add("space", "ok")) {
@@ -1343,7 +1427,10 @@ Flow::Step Flow::a30_boot(const Seen& s)
     }
     if (io_.clock.now_ms() + 1 - a30_boot_at_ >= bound) {
         a30_boot_at_ = 0;
-        return told(Outcome::Failed, "not_started", sony ? kA30NotStartedSony : kA30NotStarted, state_name());
+        return told(Outcome::Failed, "not_started",
+                    sony ? fill(kA30NotStartedSony, {io_.ui.restore_sony(true)})
+                         : fill(kA30NotStarted, {io_.ui.restore_sony(false), io_.ui.install_funeos()}),
+                    state_name());
     }
     wait_line(s.kind == UnitKind::A30Download ? kA30BootDownload : a30_done_.text);
     return again();
@@ -1359,13 +1446,15 @@ Flow::Step Flow::a30_step(const Seen& s)
         return w;
     if (!a30_ready_ && !a30_pre(w))
         return w;
+    if (!a30_driver(w))
+        return w;
     std::vector<UsbDevice> bus = io_.usb.list();
     bool listed = std::any_of(bus.begin(), bus.end(),
                               [](const UsbDevice& d) { return unit_kind(d) == UnitKind::A30Download; });
     if (!entry || !a30_armed_) {
         a30_armed_ = !listed;
         a30_mtk_ = a30_mtk_ && listed;
-        a30_access_at_ = 0;
+        a30_access_at_ = a30_driver_at_ = 0;
         if (a30_mtk_)
             present(Gate::A30Entry, kA30OtherDevice);
         else
@@ -1382,6 +1471,11 @@ Flow::Step Flow::a30_step(const Seen& s)
         m.close();
         if (!opened && e.usb == UsbError::Access && (!a30_access_at_ || t - a30_access_at_ < kAccessMs)) {
             a30_access_at_ = a30_access_at_ ? a30_access_at_ : t;
+            show(Gate::A30Entry);
+            return again(kEntryMs);
+        }
+        if (!opened && e.usb == UsbError::NoDriver && (!a30_driver_at_ || t - a30_driver_at_ < kDriverW1Ms)) {
+            a30_driver_at_ = a30_driver_at_ ? a30_driver_at_ : t;
             show(Gate::A30Entry);
             return again(kEntryMs);
         }
@@ -1459,7 +1553,7 @@ bool Flow::a30_folder(Step& w)
         !names_other(path_join(base, "unit.txt"), "cid", key_.substr(strlen(kA30Prefix))))
         return true;
     io_.log.line(base + " holds the backup of another player");
-    w = told(Outcome::Stopped, "folder", fill(kA30OtherFolder, {base}), state_name());
+    w = told(Outcome::Stopped, "folder", fill(kA30OtherFolder, {base, io_.ui.other_folder(true)}), state_name());
     return false;
 }
 
@@ -1476,12 +1570,12 @@ Flow::Step Flow::a30_session(Mtk& m)
     a30_cleanup();
     std::string unit = path_join(folder_, "unit.txt");
     if (!a30_unit())
-        return told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {unit}), state_name());
+        return told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {unit, io_.ui.other_folder(true)}), state_name());
     Step w;
     if (!a30_guard(m, w))
         return w;
     if (!a30_unit())
-        return told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {unit}), state_name());
+        return told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {unit, io_.ui.other_folder(true)}), state_name());
     if (kind_ == "a30-resume")
         return a30_resume(m);
     if (kind_ == "a30-restore")
@@ -1501,7 +1595,8 @@ Flow::Step Flow::a30_session(Mtk& m)
     uint64_t need = save_need(set, parts);
     for (bool read = false; !space_gate(need, read, why);) {
         if (!read)
-            return told(Outcome::Stopped, "folder", fill(kA30RoomUnread, {folder_, why}), state_name());
+            return told(Outcome::Stopped, "folder", fill(kA30RoomUnread, {folder_, why, io_.ui.other_folder(true)}),
+                        state_name());
         if (lost())
             return reconnect();
         if (io_.ui.cancelled())
@@ -1517,7 +1612,7 @@ Flow::Step Flow::a30_session(Mtk& m)
     }
     std::string sub = utc_stamp(io_.clock.unix_s()), dir = path_join(folder_, sub);
     if (file_exists(dir))
-        return told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {dir}), state_name());
+        return told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {dir, io_.ui.other_folder(true)}), state_name());
     if (!j_.add("sub", dir))
         return journal_failed();
     Sums sums;
@@ -1666,17 +1761,17 @@ bool Flow::a30_guard(Mtk& m, Step& w)
         return refuse("model", {"differ series " + own->name},
                       kind_ != "a30-resume"
                           ? kA30OtherModel
-                          : fill(kA30CutRelease, {journal_shown(version),
-                                                  want == kA50Board.board ? kA50Board.file : kA30Board.file}));
+                          : a30_cut_words(version, want == kA50Board.board ? kA50Board.file : kA30Board.file));
     const A30Release* r = a30_release(own->name);
     const char* file = own->name == kA50Board.board ? kA50Board.file : kA30Board.file;
     bool needs = kind_ == "a30-install" || kind_ == "a30-update" || kind_ == "a30-resume";
-    if (kind_ == "a30-resume" && (!r || r->sha_hex != sha)) {
-        w = told(Outcome::Stopped, "other_release", fill(kA30CutRelease, {journal_shown(version), file}), state_name());
+    if (kind_ == "a30-resume" && (!r || r->sha_hex != sha) && !a30_kept(own->name, sha)) {
+        w = told(Outcome::Stopped, "other_release", a30_cut_words(version, file), state_name());
         return false;
     }
+    r = a30_release(own->name);
     if (needs && !r) {
-        w = told(Outcome::Stopped, "release", fill(kA30NoRelease, {file}), state_name());
+        w = told(Outcome::Stopped, "release", fill(kA30NoRelease, {file, io_.ui.release_folder()}), state_name());
         return false;
     }
     std::string digits = ser_digits(nodes[1].second), serial = pending_.get("serial");
@@ -1722,7 +1817,8 @@ Flow::Step Flow::a30_read_failed(const MtkError& e, const std::string& what, con
     if (!dir.empty() && !drop_set(dir))
         io_.log.line("the unsaved set " + dir + " stays for the next run");
     const char* words = kind_ == "a30-restore" ? kA30RestoreRead : flow_wrote() ? kA30ReadCut : kA30ReadFailed;
-    return told(Outcome::Stopped, "read", fill(words, {what, mtk_error_text(e)}), state_name());
+    return told(Outcome::Stopped, "read", fill(words, {what, mtk_error_text(e), io_.ui.restore_sony(true)}),
+                state_name());
 }
 
 bool Flow::a30_save(Mtk& m, const std::string& dir, const std::vector<std::string>& parts, const std::string& list,
@@ -1742,7 +1838,7 @@ bool Flow::a30_save(Mtk& m, const std::string& dir, const std::vector<std::strin
         wait_line(fill(kA30Copying, {std::to_string(done / kMb), std::to_string(total / kMb)}));
     };
     if (!make_dirs(dir, true)) {
-        w = told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {dir}), state_name());
+        w = told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {dir, io_.ui.other_folder(true)}), state_name());
         return false;
     }
     progress(0);
@@ -1757,7 +1853,7 @@ bool Flow::a30_save(Mtk& m, const std::string& dir, const std::vector<std::strin
         s.windowed = p == kWindowed;
         s.f = open_owner(part);
         if (!s.f) {
-            w = told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {img}), state_name());
+            w = told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {img, io_.ui.other_folder(true)}), state_name());
             return false;
         }
         MtkError e = m.read(r.start, r.size, [&](const uint8_t* d, size_t n) {
@@ -1769,8 +1865,10 @@ bool Flow::a30_save(Mtk& m, const std::string& dir, const std::vector<std::strin
         uint64_t have = 0;
         if (!e.ok() || !flushed || !file_size(part, have) || have != r.size || !rename_file(part, img)) {
             remove_file(part);
-            w = !e.ok() && s.ok ? a30_read_failed(e, p, dir)
-                                : told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {img}), state_name());
+            w = !e.ok() && s.ok
+                    ? a30_read_failed(e, p, dir)
+                    : told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {img, io_.ui.other_folder(true)}),
+                           state_name());
             return false;
         }
         std::string sha = s.end();
@@ -1804,7 +1902,7 @@ bool Flow::a30_save(Mtk& m, const std::string& dir, const std::vector<std::strin
         uint8_t h[32];
         sig::sha256(s.rows.data(), s.rows.size(), h);
         if (!write_file(path, s.rows, true)) {
-            w = told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {path}), state_name());
+            w = told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {path, io_.ui.other_folder(true)}), state_name());
             return false;
         }
         windows = hex(h, sizeof h) + " " + kWindows + "\nbytes " + kWindows + " " + std::to_string(s.rows.size());
@@ -1812,7 +1910,7 @@ bool Flow::a30_save(Mtk& m, const std::string& dir, const std::vector<std::strin
     }
     std::string path = path_join(dir, list);
     if (!write_file(path, text + windows, true)) {
-        w = told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {path}), state_name());
+        w = told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {path, io_.ui.other_folder(true)}), state_name());
         return false;
     }
     return true;
@@ -1902,28 +2000,52 @@ void Flow::a30_cleanup()
     }
 }
 
-std::string Flow::a30_whole(const std::string& series)
+std::string Flow::a30_whole(const std::string& series, const std::string& cut)
 {
+    std::istringstream line(cut);
+    std::string sha, version;
+    line >> sha >> version;
     struct File {
         const A30Release* head;
         const std::string& why;
         const UptBoard& board;
         A30Release& whole;
+        const A30Fetch& fetch;
     };
-    File files[] = {{io_.release_a30, io_.a30_why, kA30Board, a30_rel_},
-                    {io_.release_a50, io_.a50_why, kA50Board, a50_rel_}};
+    File files[] = {{io_.release_a30, io_.a30_why, kA30Board, a30_rel_, io_.fetch_a30},
+                    {io_.release_a50, io_.a50_why, kA50Board, a50_rel_, io_.fetch_a50}};
+    auto checking = [&](const char* file) {
+        std::string text = std::string("Checking ") + file + ".";
+        if (io_.release_say)
+            io_.release_say(text);
+        else
+            wait_line(text);
+    };
     std::string names, refused;
     bool any = false;
     for (File& f : files) {
         if (!series.empty() && series != f.board.board)
             continue;
         names += (names.empty() ? "" : " or ") + std::string(f.board.file);
+        if (!f.head && f.fetch) {
+            checking(f.board.file);
+            std::string why = f.fetch(f.board, sha_form(sha) ? sha : "", f.whole);
+            if (why.empty()) {
+                any = true;
+                continue;
+            }
+            io_.log.line(why + "; the " + f.board.label + " series is off for this run");
+            if (refused.empty() && (why != kNotListed || sha_form(sha)))
+                refused = why == kNotListed ? a30_cut_words(version, f.board.file)
+                                            : fill(kNotDownloaded, {why, io_.ui.retry(true)});
+            continue;
+        }
         if (!f.head) {
             if (!f.why.empty() && refused.empty())
                 refused = fill(kA30ReleaseBad, {f.board.file, f.why, rerun_word()});
             continue;
         }
-        wait_line(std::string("Checking ") + f.board.file + ".");
+        checking(f.board.file);
         std::string why = release_check(f.head->dir, release_policy(), f.board, f.whole);
         if (why.empty()) {
             any = true;
@@ -1933,7 +2055,37 @@ std::string Flow::a30_whole(const std::string& series)
         if (refused.empty())
             refused = fill(kA30ReleaseBad, {f.whole.upt, why, rerun_word()});
     }
-    return any ? "" : !refused.empty() ? refused : fill(kA30NoRelease, {names});
+    return any ? "" : !refused.empty() ? refused : fill(kA30NoRelease, {names, io_.ui.release_folder()});
+}
+
+bool Flow::a30_kept(const std::string& series, const std::string& sha)
+{
+#ifdef _WIN32
+    bool a50 = series == kA50Board.board;
+    const UptBoard& b = a50 ? kA50Board : kA30Board;
+    if ((!a50 && series != kA30Board.board) || !sony_kept(io_.data, sha, b))
+        return false;
+    wait_line(std::string("Checking ") + b.file + ".");
+    A30Release got;
+    std::string why = sony_check(io_.data, sha, b, got);
+    if (!why.empty()) {
+        io_.log.line(why + "; the cut flow's kept " + b.file + " is off");
+        return false;
+    }
+    io_.log.line("the cut flow's kept " + std::string(b.file) + " " + sha + " checks");
+    (a50 ? a50_rel_ : a30_rel_) = got;
+    return true;
+#else
+    (void)series;
+    (void)sha;
+    return false;
+#endif
+}
+
+std::string Flow::a30_cut_words(const std::string& version, const std::string& file) const
+{
+    return fill(kA30CutRelease,
+                {journal_shown(version), file, io_.ui.release_folder(), io_.ui.restore_sony(false)});
 }
 
 const A30Release* Flow::a30_release(const std::string& series) const
@@ -1953,20 +2105,21 @@ bool Flow::a30_mode(bool wrote, Step& w)
     if (kind_ == "a30-backup" && wrote) {
         bool restore = last == "a30-restore";
         code = restore ? "restore_cut" : "install_cut";
-        why = restore ? fill(kA30RestoreCut, {"back it up"}) : kA30BackupCut;
+        why = restore ? fill(kA30RestoreCut, {"back it up", io_.ui.restore_sony(false)}) : kA30BackupCut;
     } else if (resume && last != "a30-install" && last != "a30-update") {
         code = "restore_cut";
-        why = fill(kA30RestoreCut, {"install funeOS"});
+        why = fill(kA30RestoreCut, {io_.ui.install_funeos(), io_.ui.restore_sony(false)});
     } else if (resume && !sha_form(sha)) {
         code = "release_unread";
-        why = kA30CutUnread;
+        why = fill(kA30CutUnread, {io_.ui.restore_sony(false), io_.ui.install_funeos()});
         io_.log.line("the cut flow's release line reads '" + journal_shown(j_.get("release")) + "'");
-    } else if (resume && pending_.has("series") && head_word(pending_.get("release")) != sha) {
+    } else if (resume && pending_.has("series") && head_word(pending_.get("release")) != sha &&
+               !a30_kept(series, sha)) {
         code = "other_release";
         std::string file = series == kA50Board.board   ? kA50Board.file
                            : series == kA30Board.board ? kA30Board.file
                                                        : "a30.upg or a50.upg";
-        why = fill(kA30CutRelease, {journal_shown(version), file});
+        why = a30_cut_words(version, file);
     }
     if (!why.empty()) {
         w = told(Outcome::Stopped, code, why, state_name());
@@ -2020,7 +2173,9 @@ bool Flow::a30_stage(A30Stage& st, const std::string& sub, const std::string& li
     st.r = a30_release(a30_set_);
     if (!st.r) {
         w = told(Outcome::Stopped, "release",
-                 fill(kA30NoRelease, {a30_set_ == kA50Board.board ? kA50Board.file : kA30Board.file}), state_name());
+                 fill(kA30NoRelease, {a30_set_ == kA50Board.board ? kA50Board.file : kA30Board.file,
+                                      io_.ui.release_folder()}),
+                 state_name());
         return false;
     }
     why = release_parts(*st.r, set, st);
@@ -2028,7 +2183,9 @@ bool Flow::a30_stage(A30Stage& st, const std::string& sub, const std::string& li
         return true;
     io_.log.line("a30 release: " + why);
     w = told(Outcome::Failed, "release",
-             fill(flow_wrote() ? kA30ReleaseCut : kA30ReleaseChanged, {st.r->upt, why, rerun_word()}), state_name());
+             fill(flow_wrote() ? kA30ReleaseCut : kA30ReleaseChanged,
+                  {st.r->upt, why, rerun_word(), io_.ui.restore_sony(false)}),
+             state_name());
     return false;
 }
 
@@ -2125,7 +2282,7 @@ bool Flow::a30_layout_same(Mtk& m, Step& w)
     if (e.ok() && a30_head_.size() >= kSector && std::equal(b.begin(), b.end(), a30_head_.begin()))
         return true;
     io_.log.line("a30 the partition table after a write error: " + why);
-    w = told(Outcome::Failed, "layout", fill(words, {why}), state_name());
+    w = told(Outcome::Failed, "layout", fill(words, {why, io_.ui.restore_sony(true)}), state_name());
     return false;
 }
 
@@ -2153,7 +2310,7 @@ Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string
         bool blanked = std::find(back.begin(), back.end(), kContents) != back.end();
         back.erase(std::remove(back.begin(), back.end(), std::string(kContents)), back.end());
         if (r == A30Put::Tries && !blanked)
-            return told(Outcome::Stopped, "tries", fill(kA30TriesOut, {p}), state_name());
+            return told(Outcome::Stopped, "tries", fill(kA30TriesOut, {p, io_.ui.restore_sony(false)}), state_name());
         if (back.empty())
             return told(Outcome::Failed, "write", fill(kA30WriteNone, {why}), state_name());
         Step w;
@@ -2207,8 +2364,9 @@ Flow::Step Flow::a30_back(Mtk& m, A30Stage& st, const std::vector<std::string>& 
             io_.log.line("a30 rollback " + p + ": " + why);
             if (r == A30Put::Tries)
                 return told(Outcome::Failed, "rollback",
-                            cause.empty() ? fill(kA30BackCut, {last.empty() ? why : last})
-                                          : fill(kA30BackFailed, {cause}),
+                            cause.empty()
+                                ? fill(kA30BackCut, {last.empty() ? why : last, io_.ui.restore_sony(false)})
+                                : fill(kA30BackFailed, {cause, io_.ui.restore_sony(false)}),
                             state_name());
             last = why;
             Step w;
@@ -2218,7 +2376,7 @@ Flow::Step Flow::a30_back(Mtk& m, A30Stage& st, const std::vector<std::string>& 
     std::vector<std::string> began = begun(j_);
     std::string text = cause.empty() ? std::string(kA30BackFinished) : fill(kA30RolledBack, {cause});
     if (std::find(began.begin(), began.end(), kContents) != began.end())
-        text += std::string(" ") + kA30Erased;
+        text += " " + fill(kA30Erased, {io_.ui.restore_sony(false)});
     return stop("rolled_back", text);
 }
 
@@ -2281,7 +2439,7 @@ Flow::Step Flow::a30_resume(Mtk& m)
     }
     if (const HeadRow* sony = read_row(set.heads, "sony", reads)) {
         io_.log.line("a30 the player reads as Sony's " + sony->row);
-        return stop("rolled_back", kA30ResumeSony);
+        return stop("rolled_back", fill(kA30ResumeSony, {io_.ui.retry(true)}));
     }
     std::vector<std::string> fore, behind;
     std::vector<PartState> states = j_.part_states();
@@ -2321,14 +2479,15 @@ Flow::Step Flow::a30_restore(Mtk& m)
     A30Stage st;
     std::string from = a30_other_ ? io_.folder : folder_, sub = restore_sub(j_, from, a30_other_);
     if (sub.empty())
-        return told(Outcome::Stopped, "no_set", kA30NoRestoreSet, state_name());
+        return told(Outcome::Stopped, "no_set", fill(kA30NoRestoreSet, {io_.ui.set_folder()}), state_name());
     st.dir = path_join(from, sub);
     wait_line(fill(kA30Checking, {st.dir}));
     const HeadRow* row = nullptr;
     why = restore_check(j_, set, st, row);
     if (!row) {
         io_.log.line("a30 " + st.dir + " is no restore set: " + why);
-        return told(Outcome::Stopped, "no_set", fill(kA30RestoreSetBad, {st.dir, why}), state_name());
+        return told(Outcome::Stopped, "no_set", fill(kA30RestoreSetBad, {st.dir, why, io_.ui.set_folder()}),
+                    state_name());
     }
     io_.log.line("a30 restore from " + st.dir + ", Sony row " + row->row);
     if (!j_.add("rehash", "ok"))
@@ -2376,7 +2535,8 @@ Flow::Step Flow::a30_restore(Mtk& m)
             if (!e.ok() && (mtk_cut(e) || lost()))
                 return reconnect();
             if (!e.ok())
-                return told(Outcome::Failed, "read", fill(kA30RestoreStopped, {mtk_error_text(e)}), state_name());
+                return told(Outcome::Failed, "read",
+                            fill(kA30RestoreStopped, {mtk_error_text(e), io_.ui.restore_sony(true)}), state_name());
             if (fat32_kept(first, cls.sectors)) {
                 io_.log.line("a30 contents holds a FAT32 of the class's " + std::to_string(cls.sectors) +
                              " sectors and stays");
@@ -2394,7 +2554,8 @@ Flow::Step Flow::a30_restore(Mtk& m)
                 return journal_failed();
             io_.log.line("a30 restore " + part + ": " + why);
             if (r == A30Put::Tries)
-                return told(Outcome::Failed, "tries", fill(kA30RestoreTries, {part}), state_name());
+                return told(Outcome::Failed, "tries", fill(kA30RestoreTries, {part, io_.ui.restore_sony(true)}),
+                            state_name());
             if (!a30_layout_same(m, w))
                 return w;
         }

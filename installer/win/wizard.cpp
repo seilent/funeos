@@ -37,29 +37,33 @@ constexpr UINT_PTR kShotTimer = 1;
 constexpr int kPages = (int)Page::Count;
 constexpr int kRelated = 4, kUnrelated = 7;
 const wchar_t* const kCaption = L"funeOS installer";
-const char* const kIntro = "Installs funeOS on a Sony NW-A105, or puts Android back on it.";
+const char* const kIntro = "Installs funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player, or puts the "
+                           "player's own firmware back.";
 const char* const kRerun = "select Retry";
 const char* const kStartOver = "select Cancel, then Retry";
 const char* const kOtherFolder = "select Cancel, then Use another backup folder, then Retry";
+const char* const kFromFolder = "Select Use funeOS from a folder, then Retry.";
 const char* const kShotFolder = "C:\\Users\\username\\funeOS backup\\0123456789abcdef";
 const char* const kStopsAfter = "Stops after this step.";
 const char* const kNoWorker = "The installer could not start.";
 const char* const kDriverWait = "Waiting for the driver install to end.";
 const char* const kDriverAgain = "Select Install driver to try again.";
 const char* const kFolderLine = "Backup folder: ";
+const char* const kReleaseLine = "funeOS folder: ";
 const char* const kSavedLine = "The log is on the Desktop: ";
 
-const int kTemplates[kPages] = {IDD_WELCOME, IDD_RELEASE,   IDD_CONNECT, IDD_PREPARE,  IDD_CHECKS,  IDD_CHOICES,
-                                IDD_ERASE,   IDD_FILES,     IDD_UNLOCK,  IDD_RECOVERY, IDD_HANDOFF, IDD_DONE,
-                                IDD_RESTORE, IDD_RESTORING, IDD_CONFIRM, IDD_STOP};
+const int kTemplates[kPages] = {IDD_WELCOME, IDD_RELEASE,   IDD_CONNECT, IDD_PREPARE,  IDD_CHECKS,   IDD_CHOICES,
+                                IDD_ERASE,   IDD_FILES,     IDD_UNLOCK,  IDD_RECOVERY, IDD_HANDOFF,  IDD_DONE,
+                                IDD_RESTORE, IDD_RESTORING, IDD_CONFIRM, IDD_STOP,     IDD_DOWNLOAD, IDD_WRITING};
 
 enum class Ev { Show, Note, Ask, Choose, End, Report, Driver };
 
 struct Event {
     Ev kind = Ev::Show;
-    Page page = Page::Connect;
+    Page page = Page::Connect, next = Page::Count;
     Gate gate = Gate::None;
     Ask ask = Ask::Erase;
+    bool a30 = false;
     std::string text, extra;
     std::vector<std::string> notes;
     Choices choices;
@@ -78,12 +82,13 @@ struct App {
     HWND pages[kPages] = {};
     int pictures[kPages] = {};
     PageState state[kPages];
-    Page shown = Page::Welcome, target = Page::Welcome;
+    Page shown = Page::Welcome, target = Page::Welcome, after = Page::Count;
     std::vector<Page> trail;
     Page shot = Page::Count;
     int shot_rc = 0;
     bool back = false, waiting = false, answer = false, driver_busy = false, quit = false, show_load = false;
-    std::string mode = "install", folder, stop_state;
+    bool show_release = false, a30_end = false;
+    std::string mode = "install", folder, release_dir, stop_state;
     HANDLE worker = nullptr, driver = nullptr, answered = nullptr, report_ev = nullptr;
     Choices choice;
     volatile LONG cancel = 0, report = 0;
@@ -110,7 +115,11 @@ bool post(Event* e)
 
 std::string want_of(const std::string& mode)
 {
-    return mode == "android" ? "r1" : mode == "fastboot" ? "r2" : mode == "locked" ? "r3" : "install";
+    return mode == "android"    ? "r1"
+           : mode == "fastboot" ? "r2"
+           : mode == "locked"   ? "r3"
+           : mode == "sony"     ? "a30-restore"
+                                : "install";
 }
 
 ReportIn report_in(const Flow& f, const Log& log, const std::string& outcome)
@@ -141,7 +150,9 @@ public:
         Event* e = new Event;
         e->gate = gt == Gate::Driver && !driver_ok_ ? Gate::Wait : gt;
         e->page = gate_page(gt, journal(), want_);
-        e->text = gt == Gate::Driver && driver_ok_ && g->args.here ? (loader_ ? kDriverLoaderHere : kDriverHere) : text;
+        e->text = gt == Gate::Driver && driver_ok_ && g->args.here
+                      ? (download_ ? kDriverDownloadHere : loader_ ? kDriverLoaderHere : kDriverHere)
+                      : text;
         post(e);
     }
 
@@ -160,6 +171,7 @@ public:
         e->kind = Ev::Ask;
         e->ask = a;
         e->page = ask_page(a);
+        e->next = answer_page(a, journal(), want_);
         e->text = text;
         return post(e) && wait();
     }
@@ -191,13 +203,31 @@ public:
 
     std::string start_over(bool) override { return kStartOver; }
 
-    std::string other_folder() override { return kOtherFolder; }
+    std::string other_folder(bool stopped) override
+    {
+        return stopped ? "select Use another backup folder, then Retry" : kOtherFolder;
+    }
+
+    std::string release_folder() override { return kFromFolder; }
+
+    std::string install_funeos() override { return "choose Install funeOS"; }
+
+    std::string restore_sony(bool again) override
+    {
+        return again ? kRerun : "choose Restore the player's own firmware, then Sony's firmware";
+    }
+
+    std::string set_folder() override
+    {
+        return "select Use another backup folder, choose the folder that holds its backup, then Retry";
+    }
 
     void driver(const UsbDevice& d) override
     {
         DriverDev dev;
         driver_ok_ = driver_dev(d, dev);
         loader_ = driver_ok_ && dev.compatible == kFastbootCompat;
+        download_ = driver_ok_ && dev.vid == kMtkVid;
         EnterCriticalSection(&g->lock);
         g->driver_dev = driver_ok_ ? dev : DriverDev();
         LeaveCriticalSection(&g->lock);
@@ -237,7 +267,7 @@ private:
     Log& log_;
     const Flow* flow_ = nullptr;
     Journal empty_;
-    bool driver_ok_ = true, loader_ = false;
+    bool driver_ok_ = true, loader_ = false, download_ = false;
 };
 
 DWORD WINAPI work(void*)
@@ -253,7 +283,7 @@ DWORD WINAPI work(void*)
     end->kind = Ev::End;
     RunEnv env;
     ReleaseIn rel;
-    rel.dir = g->args.release_dir;
+    rel.dir = !g->release_dir.empty() ? g->release_dir : g->args.release_dir;
     if (!g->args.feed.empty())
         rel.feed = g->args.feed;
     rel.version = g->args.version;
@@ -268,10 +298,13 @@ DWORD WINAPI work(void*)
     };
     std::string why = run_start(g->args.data, rel, install, env, log);
     if (!why.empty()) {
-        bool stopped = env.a105.cancelled;
+        bool stopped = env.a105.cancelled, release = !env.a105_why.empty() && why.rfind(env.a105_why, 0) == 0;
         log.line((stopped ? "cancelled: " : "error: ") + why);
-        end->result = {stopped ? Outcome::Cancelled : Outcome::Failed, stopped ? "cancel" : "start", why,
-                       "Nothing on the player was changed."};
+        end->result = {stopped ? Outcome::Cancelled : Outcome::Failed,
+                       stopped   ? "cancel"
+                       : release ? "start_release"
+                                 : "start",
+                       why, "Nothing on the player was changed."};
         g->last = start_in(log, std::string(outcome_name(end->result.outcome)) + " " + end->result.code);
         g->last.reads = env.a105.lines;
         for (const auto& r : env.a105.refused)
@@ -302,10 +335,14 @@ DWORD WINAPI work(void*)
     io.a105_why = env.a105_why;
     io.a30_why = env.a30_why;
     io.a50_why = env.a50_why;
+    io.awake_why = env.awake_why;
     io.data = g->args.data;
     io.folder = !g->folder.empty() ? g->folder : g->args.folder;
     io.gpt_file = g->args.gpt;
     io.version = g->args.version;
+    io.release_say = rel.say;
+    sony_sources(g->args.data, rel, env, log, io);
+    io.mtk_inf = [] { return driver_store_inf(kMtkInf); };
     Flow f(io);
     ui.attach(&f);
     FlowResult r = install ? f.install() : f.restore(g->mode);
@@ -313,6 +350,7 @@ DWORD WINAPI work(void*)
     ReportIn in = report_in(f, log, std::string(outcome_name(r.outcome)) + " " + r.code);
     end->result = r;
     end->extra = f.folder();
+    end->a30 = f.journal().flow().rfind(kA30Prefix, 0) == 0;
     g->last_journal = f.journal();
     g->last = in;
     g->last.journal = &g->last_journal;
@@ -427,11 +465,11 @@ void place_rows(HWND h, HWND pic)
     }
     y = put_row(h, status, y + kUnrelated, text_rows(status), true);
     struct Row {
-        int ids[3], gap, height;
+        int ids[4], gap, height;
     } rows[] = {{{IDC_PROGRESS, 0}, kRelated, 8},
                 {{IDC_DRIVER, 0}, kUnrelated, 14},
                 {{IDC_AWAKE, 0}, kUnrelated, 8},
-                {{IDC_RETRY, IDC_SAVE, IDC_LOAD}, kUnrelated, 14},
+                {{IDC_RETRY, IDC_SAVE, IDC_LOAD, IDC_RELEASE}, kUnrelated, 14},
                 {{IDC_TO_RESTORE, 0}, kUnrelated, 14}};
     for (const Row& row : rows) {
         bool placed = false;
@@ -453,6 +491,12 @@ bool event_page(Page p)
            p == Page::Stop;
 }
 
+const char* awake_line(Page p)
+{
+    bool on = p == Page::Download || p == Page::Writing || (p == Page::Restoring && g->mode == "sony");
+    return on ? kKeepOn : kKeepAwake;
+}
+
 void apply(Page p)
 {
     HWND h = g->pages[(int)p];
@@ -460,6 +504,7 @@ void apply(Page p)
         return;
     const PageState& s = st(p);
     set_text(h, IDC_TEXT, s.text);
+    set_text(h, IDC_AWAKE, awake_line(p));
     HWND d = GetDlgItem(h, IDC_DRIVER);
     if (d) {
         ShowWindow(d, s.gate == Gate::Driver ? SW_SHOW : SW_HIDE);
@@ -468,6 +513,12 @@ void apply(Page p)
     HWND load = GetDlgItem(h, IDC_LOAD);
     if (load)
         ShowWindow(load, g->show_load ? SW_SHOW : SW_HIDE);
+    HWND from = GetDlgItem(h, IDC_RELEASE);
+    if (from)
+        ShowWindow(from, g->show_release ? SW_SHOW : SW_HIDE);
+    HWND again = GetDlgItem(h, IDC_TO_RESTORE);
+    if (again)
+        ShowWindow(again, g->a30_end ? SW_HIDE : SW_SHOW);
     HWND pic = GetDlgItem(h, IDC_PICTURE);
     if (pic) {
         int id = page_picture(p, s.gate, GetDpiForWindow(h));
@@ -683,6 +734,7 @@ void handle(const Event& e)
             answer(MessageBoxW(g->sheet, wide(text).c_str(), kCaption, MB_OKCANCEL | MB_ICONWARNING) == IDOK);
             break;
         }
+        g->after = e.next;
         st(e.page).text = text;
         apply(e.page);
         navigate(e.page);
@@ -712,19 +764,23 @@ void handle(const Event& e)
         g->worker = nullptr;
         g->waiting = false;
         const FlowResult& r = e.result;
-        if (r.outcome == Outcome::Done && g->mode == "install" && !r.text.empty()) {
+        g->a30_end = e.a30;
+        if (r.outcome == Outcome::Done && g->mode == "install" && !r.text.empty() && !e.a30) {
             st(Page::Handoff).text = r.text;
             st(Page::Handoff).gate = end_gate(r);
             st(Page::Handoff).status = r.state + "\n" + kFolderLine + e.extra;
             apply(Page::Handoff);
             navigate(Page::Handoff);
         } else if (r.outcome == Outcome::Done) {
-            st(Page::Done).text = r.state;
-            st(Page::Done).status = kFolderLine + e.extra;
+            st(Page::Done).text = e.a30 && !r.text.empty() ? r.text : r.state;
+            st(Page::Done).status = (e.a30 ? r.state + "\n" : "") + kFolderLine + e.extra;
             apply(Page::Done);
             navigate(Page::Done);
         } else {
-            g->show_load = r.outcome == Outcome::Cancelled || r.code == "journal" || r.code == "folder";
+            g->show_load =
+                r.outcome == Outcome::Cancelled || r.code == "journal" || r.code == "folder" || r.code == "no_set";
+            g->show_release =
+                !g->show_load && (r.code == "start_release" || r.code == "release" || r.code == "other_release");
             st(Page::Stop).text = r.text;
             st(Page::Stop).status = g->stop_state = r.state;
             apply(Page::Stop);
@@ -820,13 +876,15 @@ Page next_from(HWND h, Page p)
         return Page::Count;
     switch (p) {
     case Page::Welcome:
+        g->release_dir.clear();
         if (IsDlgButtonChecked(h, IDC_RESTORE) == BST_CHECKED)
             return Page::Restore;
         g->mode = "install";
         start();
         return Page::Release;
     case Page::Restore:
-        g->mode = IsDlgButtonChecked(h, IDC_R3) == BST_CHECKED   ? "locked"
+        g->mode = IsDlgButtonChecked(h, IDC_R4) == BST_CHECKED   ? "sony"
+                  : IsDlgButtonChecked(h, IDC_R3) == BST_CHECKED ? "locked"
                   : IsDlgButtonChecked(h, IDC_R2) == BST_CHECKED ? "fastboot"
                                                                   : "android";
         start();
@@ -836,11 +894,9 @@ Page next_from(HWND h, Page p)
         answer(true);
         return g->choice.internal && g->choice.parts != PartSet::None ? Page::Files : Page::Count;
     case Page::Erase:
-        answer(true);
-        return Page::Unlock;
     case Page::Confirm:
         answer(true);
-        return Page::Restoring;
+        return g->after;
     default:
         break;
     }
@@ -881,7 +937,14 @@ void command(HWND h, Page p, int id)
     case IDC_LOAD:
         if (pick_folder(g->sheet, dir)) {
             g->folder = dir;
-            st(p).status = kFolderLine + dir;
+            st(p).status = g->stop_state + "\n" + kFolderLine + dir;
+            apply(p);
+        }
+        break;
+    case IDC_RELEASE:
+        if (pick_folder(g->sheet, dir)) {
+            g->release_dir = dir;
+            st(p).status = g->stop_state + "\n" + kReleaseLine + dir;
             apply(p);
         }
         break;
@@ -949,13 +1012,13 @@ bool notify(HWND h, Page p, UINT code, LRESULT& r)
 
 void init_page(HWND h, Page p)
 {
-    set_text(h, IDC_AWAKE, kKeepAwake);
+    set_text(h, IDC_AWAKE, awake_line(p));
     SendDlgItemMessageW(h, IDC_PROGRESS, PBM_SETMARQUEE, TRUE, 0);
     if (p == Page::Welcome) {
         set_text(h, IDC_TEXT, kIntro);
         CheckRadioButton(h, IDC_INSTALL, IDC_RESTORE, IDC_INSTALL);
     } else if (p == Page::Restore) {
-        CheckRadioButton(h, IDC_R1, IDC_R3, IDC_R1);
+        CheckRadioButton(h, IDC_R1, IDC_R4, IDC_R1);
     }
     apply(p);
 }
@@ -1014,6 +1077,7 @@ bool shot_state(const std::string& name)
         Page page;
         Gate gate;
         std::string text, status;
+        bool a30 = false;
     } shots[] = {
         {"welcome", Page::Welcome, Gate::None, "", ""},
         {"prepare", Page::Prepare, Gate::Prepare, gate_text(Gate::Prepare), ""},
@@ -1030,6 +1094,16 @@ bool shot_state(const std::string& name)
          fill(kHandOff, {"run the installer again", std::string(" ") + kHandOffReinstall}), handed},
         {"stop", Page::Stop, Gate::None, fill(kStopUpdateFirst, {"4.06.00"}) + " Then " + kRerun + ".",
          "Nothing on the player was changed."},
+        {"restore", Page::Restore, Gate::None, "", ""},
+        {"download", Page::Download, Gate::A30Entry, gate_text(Gate::A30Entry), ""},
+        {"download-driver", Page::Download, Gate::Driver, kDriverDownload, ""},
+        {"writing", Page::Writing, Gate::Wait, fill(kA30Writing, {"420", "861"}), ""},
+        {"a30-erase", Page::Erase, Gate::None, std::string(kA30EraseAsk) + " " + ask_words(Ask::Erase), ""},
+        {"a30-restore", Page::Confirm, Gate::None, fill(kA30RestoreOther, {kShotFolder}), ""},
+        {"a30-done", Page::Done, Gate::None, fill(kA30StartedSony, {kShotFolder}),
+         std::string(kA30StateSony) + "\n" + folder, true},
+        {"a30-stop", Page::Stop, Gate::None, fill(kA30NoRelease, {kA30Board.file, kFromFolder}),
+         "Nothing on the player was changed.", true},
     };
     for (const Shot& s : shots) {
         if (name != s.name)
@@ -1039,6 +1113,8 @@ bool shot_state(const std::string& name)
         st(s.page).text = s.text;
         st(s.page).gate = s.gate;
         st(s.page).status = g->stop_state = s.status;
+        g->a30_end = s.a30;
+        g->show_release = s.a30 && s.page == Page::Stop;
         g->choice.folder = kShotFolder;
         return true;
     }

@@ -596,6 +596,7 @@ std::string no_driver_text(const UsbDevice& d)
     UnitKind k = unit_kind(d);
     return k == UnitKind::Fastboot      ? kDriverLoader
            : k == UnitKind::DX160Loader ? kNoLoaderDriver
+           : k == UnitKind::A30Download ? kDriverDownload
                                         : gate_text(Gate::Driver);
 }
 
@@ -629,6 +630,8 @@ std::string udev_command()
     adb_ids("2207", kDX160AdbPids);
     ids.push_back("ATTR{idVendor}==\"2207\", ATTR{idProduct}==\"330a\"");
     matches.push_back("idVendor=2207 --attr-match=idProduct=330a");
+    ids.push_back("ATTR{idVendor}==\"0e8d\", ATTR{idProduct}==\"2000\", ENV{ID_MM_DEVICE_IGNORE}=\"1\"");
+    matches.push_back("idVendor=0e8d --attr-match=idProduct=2000");
     std::string c = "printf '%s\\n'";
     for (const std::string& i : ids)
         c += " 'SUBSYSTEM==\"usb\", " + i + ", TAG+=\"uaccess\"'";
@@ -742,7 +745,7 @@ UnitStatus unit_status(StatusIo& io)
     UnitStatus st;
     std::string why;
     bool busy = !busy_loader_serial(io.data, true, why).empty();
-    UnitPick p = unit_pick(io.usb.list(), io.data, "", busy, Board::Any);
+    UnitPick p = unit_pick(io.usb.list(), io.data, "", busy, Board::Any, true);
     if (!why.empty() || !p.why.empty()) {
         st.state = "error";
         st.notes.push_back((why.empty() ? p.why : why) + " The player is not probed.");

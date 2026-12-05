@@ -89,7 +89,7 @@ std::string read_line()
 
 class ConsoleUi : public Ui {
 public:
-    ConsoleUi(Clock& c, Log& l) : clock_(c), log_(l) {}
+    ConsoleUi(Clock& c, Log& l, const std::string& cmd) : clock_(c), log_(l), cmd_(cmd) {}
 
     void gate(Gate g, const std::string& text) override
     {
@@ -98,9 +98,10 @@ public:
         text_ = text;
 #ifdef _WIN32
         if (g == Gate::Driver && dev_.vid)
-            text_ = dev_.compatible == kFastbootCompat ? (g_here ? kDriverCliLoaderHere : kDriverCliLoader)
-                    : g_here                           ? kDriverCliHere
-                                                       : kDriverCli;
+            text_ = dev_.vid == kMtkVid                  ? (g_here ? kDriverCliDownloadHere : kDriverCliDownload)
+                    : dev_.compatible == kFastbootCompat ? (g_here ? kDriverCliLoaderHere : kDriverCliLoader)
+                    : g_here                             ? kDriverCliHere
+                                                         : kDriverCli;
 #endif
         printf("%s%s%s%s\n", follows ? "" : "\n", name_.c_str(), name_.empty() ? "" : ": ", text_.c_str());
         fflush(stdout);
@@ -176,7 +177,24 @@ public:
         return install ? "press Ctrl+C, then run install again" : "press Ctrl+C, then run the restore again";
     }
 
-    std::string other_folder() override { return "press Ctrl+C, then run install again with --backup FOLDER"; }
+    std::string other_folder(bool stopped) override
+    {
+        return (stopped ? "run " : "press Ctrl+C, then run ") + cmd_ + " again with --backup FOLDER";
+    }
+
+    std::string release_folder() override
+    {
+        return "Run the installer again with --release naming a folder that holds it.";
+    }
+
+    std::string install_funeos() override { return "run install"; }
+
+    std::string restore_sony(bool again) override { return again ? "run restore sony again" : "run restore sony"; }
+
+    std::string set_folder() override
+    {
+        return "run restore sony again with --backup naming the folder that holds its backup";
+    }
 
     void tick() override
     {
@@ -218,17 +236,17 @@ private:
     Log& log_;
     uint64_t last_ = 0;
     bool told_ = false;
-    std::string name_, text_;
+    std::string name_, text_, cmd_;
 };
 
 int usage()
 {
 #ifdef _WIN32
-    show("usage: funeos-install [--cli] [--release DIR] [--backup DIR] [--gpt FILE] install | restore "
-         "android|fastboot|locked | status | report");
+    show("usage: funeos-install [--cli] [--release DIR] [--backup DIR] [--gpt FILE] install | backup | restore "
+         "android|fastboot|locked|sony | status | report");
 #else
-    show("usage: funeos-install [--release DIR] [--backup DIR] [--gpt FILE] install | restore "
-         "android|fastboot|locked | status | report");
+    show("usage: funeos-install [--release DIR] [--backup DIR] [--gpt FILE] install | backup | restore "
+         "android|fastboot|locked|sony | status | report");
 #endif
     return 2;
 }
@@ -263,8 +281,9 @@ bool known(const std::vector<std::string>& w)
     if (w.empty())
         return false;
     if (w[0] == "restore")
-        return w.size() == 2 && (w[1] == "android" || w[1] == "fastboot" || w[1] == "locked");
-    return w.size() == 1 && (w[0] == "install" || w[0] == "status" || w[0] == "report" || w[0] == "fbcheck");
+        return w.size() == 2 && (w[1] == "android" || w[1] == "fastboot" || w[1] == "locked" || w[1] == "sony");
+    return w.size() == 1 && (w[0] == "install" || w[0] == "backup" || w[0] == "status" || w[0] == "report" ||
+                             w[0] == "fbcheck");
 }
 
 struct Args {
@@ -295,7 +314,23 @@ int status(const std::string& data, const Args& args)
     if (!usb)
         return fail(why);
     StatusIo io{*usb, clock, log, &key, stock, data};
-    printf("%s", status_text(unit_status(io)).c_str());
+    UnitStatus st = unit_status(io);
+#ifdef _WIN32
+    std::string service = st.state == "a30-download" ? driver_service(kMtkVid, kMtkPid) : "";
+#endif
+    a30_status(data, st);
+#ifdef _WIN32
+    if (!service.empty() && lower(service) != "winusb") {
+        UsbDevice d;
+        d.vid = kMtkVid;
+        d.pid = kMtkPid;
+        if (st.state == "a30-download")
+            st.state = "a30-nodriver";
+        st.notes.push_back(service == "none" ? no_driver_text(d)
+                                             : "Windows binds " + service + " to it, not WinUSB.");
+    }
+#endif
+    printf("%s", status_text(st).c_str());
     return 0;
 }
 
@@ -359,7 +394,7 @@ int flow(const std::string& data, const Args& args)
     log.line(tool_banner(FUNEOS_INSTALL_VERSION));
     bool install = args.words[0] == "install";
     RunEnv env;
-    ConsoleUi ui(clock, log);
+    ConsoleUi ui(clock, log, args.words[0] + (args.words.size() > 1 ? " " + args.words[1] : ""));
     ReleaseIn rel;
     rel.dir = args.release_dir;
     if (!args.feed.empty())
@@ -383,7 +418,8 @@ int flow(const std::string& data, const Args& args)
         return fail(why);
     for (const std::string& l : env.a105.lines)
         printf("%s\n", l.c_str());
-    printf("%s\n", kKeepAwake);
+    bool a30 = args.words[0] == "backup" || args.words[0] == "a30check" || (!install && args.words[1] == "sony");
+    printf("%s\n", a30 ? kKeepOn : kKeepAwake);
     for (const std::string& w : env.warnings)
         printf("warning: %s\n", w.c_str());
     FlowIo io{*env.usb, clock, log, env.key, *env.stock, ui};
@@ -394,13 +430,18 @@ int flow(const std::string& data, const Args& args)
     io.a105_why = env.a105_why;
     io.a30_why = env.a30_why;
     io.a50_why = env.a50_why;
+    io.awake_why = env.awake_why;
     io.data = data;
     io.folder = args.backup;
     io.gpt_file = args.gpt;
     io.dev_boot_stock = args.dev_boot;
     io.version = FUNEOS_INSTALL_VERSION;
+    sony_sources(data, rel, env, log, io);
+#ifdef _WIN32
+    io.mtk_inf = [] { return driver_store_inf(kMtkInf); };
+#endif
     Flow f(io);
-    FlowResult r = install ? f.install() : f.restore(args.words[1]);
+    FlowResult r = install ? f.install() : args.words[0] == "backup" ? f.backup() : f.restore(args.words[1]);
     env.awake.stop();
     printf("\n%s%s%s\n%s\n", outcome_name(r.outcome), r.text.empty() ? "" : ": ", r.text.c_str(), r.state.c_str());
     if (r.outcome == Outcome::Done) {

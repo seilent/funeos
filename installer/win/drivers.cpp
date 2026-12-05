@@ -1,5 +1,6 @@
 #include "drivers.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -8,6 +9,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <sddl.h>
+#include <setupapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
 
@@ -37,6 +39,8 @@ const char* compat_for(uint16_t vid, uint16_t pid)
         return stock_pid(pid) ? kAdbCompat : nullptr;
     if (vid == kGoogleVid)
         return pid == kFuneosPid ? kAdbCompat : nullptr;
+    if (vid == kMtkVid)
+        return pid == kMtkPid ? kMtkCompat : nullptr;
     return vid == kUbootVid && pid == kUbootPid ? kFastbootCompat : nullptr;
 }
 
@@ -80,13 +84,14 @@ void add(std::vector<DriverPkg>& out, const DriverDev& d, int from)
 bool driver_dev(const UsbDevice& d, DriverDev& out)
 {
     const char* c = compat_for(d.vid, d.pid);
-    const UsbIface* f = !c ? nullptr : c == kAdbCompat ? d.iface(0xff, 0x42, 0x01) : d.iface(0xff, 0x42, 0x03);
-    if (!f)
+    bool whole = c == kMtkCompat;
+    const UsbIface* f = !c || whole ? nullptr : c == kAdbCompat ? d.iface(0xff, 0x42, 0x01) : d.iface(0xff, 0x42, 0x03);
+    if (!f && !whole)
         return false;
     out = DriverDev();
     out.vid = d.vid;
     out.pid = d.pid;
-    out.composite = d.ifaces.size() > 1;
+    out.composite = !whole && d.ifaces.size() > 1;
     out.mi = out.composite ? f->number : 0;
     out.compatible = c;
     return true;
@@ -110,7 +115,7 @@ bool driver_id_parse(const std::string& s, DriverDev& out)
         !hex_at(s, 5, 4, p) || (composite && !hex_at(s, 10, 2, m)))
         return false;
     const char* c = compat_for((uint16_t)v, (uint16_t)p);
-    if (!c)
+    if (!c || (c == kMtkCompat && composite))
         return false;
     out = DriverDev();
     out.vid = (uint16_t)v;
@@ -131,7 +136,7 @@ std::vector<DriverPkg> driver_plan(const std::vector<DriverDev>& driverless, con
         const char* c = compat_for(w.vid, w.pid);
         for (size_t i = 0; c && i < driverless.size(); i++) {
             const DriverDev& d = driverless[i];
-            if (!same_id(d, w) || !same_text(d.compatible, c))
+            if (!same_id(d, w) || (c != kMtkCompat && !same_text(d.compatible, c)))
                 continue;
             add(out, d, (int)i);
             if (d.vid == kSonyVid && sony < 0)
@@ -151,6 +156,14 @@ std::vector<DriverPkg> driver_plan(const std::vector<DriverDev>& driverless, con
         d.pid = kUbootPid;
         d.compatible = kFastbootCompat;
         d.desc = "NW-A105 fastboot";
+        add(out, d, -1);
+    }
+    if (policy.stage_mtk) {
+        DriverDev d;
+        d.vid = kMtkVid;
+        d.pid = kMtkPid;
+        d.compatible = kMtkCompat;
+        d.desc = "NW-A30 and NW-A50 download mode";
         add(out, d, -1);
     }
     return out;
@@ -349,8 +362,11 @@ int install_all(std::string& log, const std::vector<DriverDev>& wanted)
     for (const DriverDev& d : wanted)
         log += "wanted " + driver_id(d) + "\n";
     std::vector<DriverPkg> plan = driver_plan(devs, wanted, DriverPolicy());
+    auto mtk = [](const auto& d) { return d.vid == kMtkVid; };
+    bool stage = std::any_of(wanted.begin(), wanted.end(), mtk) &&
+                 std::none_of(plan.begin(), plan.end(), [&](const DriverPkg& p) { return mtk(p.dev); });
     std::string other, other_desc;
-    if (plan.empty() && !wanted.empty()) {
+    if ((plan.empty() && !wanted.empty()) || stage) {
         wdi_device_info* all = nullptr;
         wdi_options_create_list la = {};
         la.list_all = TRUE;
@@ -375,6 +391,11 @@ int install_all(std::string& log, const std::vector<DriverDev>& wanted)
             wdi_destroy_list(all);
         }
         drain(w);
+    }
+    if (stage && other.empty()) {
+        DriverPolicy policy;
+        policy.stage_mtk = true;
+        plan = driver_plan(devs, wanted, policy);
     }
     std::string why, dir = plan.empty() ? "" : scratch(why);
     if (!plan.empty() && dir.empty())
@@ -434,6 +455,67 @@ int install_all(std::string& log, const std::vector<DriverDev>& wanted)
     return failed ? 1 : 0;
 }
 
+}
+
+std::string driver_store_inf(const char* name)
+{
+    wchar_t w[MAX_PATH + 1];
+    UINT n = GetSystemWindowsDirectoryW(w, MAX_PATH + 1);
+    if (!n || n > MAX_PATH)
+        return "";
+    std::wstring dir = std::wstring(w) + L"\\INF\\";
+    WIN32_FIND_DATAW f;
+    HANDLE h = FindFirstFileW((dir + L"oem*.inf").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE)
+        return "";
+    std::string found;
+    do {
+        std::wstring path = dir + f.cFileName;
+        DWORD need = 0;
+        if (!SetupGetInfInformationW(path.c_str(), INFINFO_INF_NAME_IS_ABSOLUTE, nullptr, 0, &need) || !need)
+            continue;
+        std::vector<BYTE> buf(need);
+        PSP_INF_INFORMATION info = (PSP_INF_INFORMATION)buf.data();
+        SP_ORIGINAL_FILE_INFO_W orig = {};
+        orig.cbSize = sizeof orig;
+        if (SetupGetInfInformationW(path.c_str(), INFINFO_INF_NAME_IS_ABSOLUTE, info, need, nullptr) &&
+            SetupQueryInfOriginalFileInformationW(info, 0, nullptr, &orig) &&
+            same_text(narrow(orig.OriginalInfName), name))
+            found = narrow(f.cFileName);
+    } while (found.empty() && FindNextFileW(h, &f));
+    FindClose(h);
+    return found;
+}
+
+std::string driver_service(uint16_t vid, uint16_t pid)
+{
+    char want[32];
+    snprintf(want, sizeof want, "USB\\VID_%04X&PID_%04X", vid, pid);
+    HDEVINFO set = SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_PRESENT | DIGCF_ALLCLASSES);
+    if (set == INVALID_HANDLE_VALUE)
+        return "";
+    std::string out;
+    SP_DEVINFO_DATA d = {};
+    d.cbSize = sizeof d;
+    for (DWORD i = 0; out.empty() && SetupDiEnumDeviceInfo(set, i, &d); i++) {
+        wchar_t ids[1024] = {};
+        if (!SetupDiGetDeviceRegistryPropertyW(set, &d, SPDRP_HARDWAREID, nullptr, (BYTE*)ids,
+                                               sizeof ids - 2 * sizeof(wchar_t), nullptr))
+            continue;
+        bool hit = false;
+        for (const wchar_t* p = ids; *p && !hit; p += wcslen(p) + 1) {
+            std::string id = narrow(p);
+            hit = same_text(id.substr(0, strlen(want)), want);
+        }
+        wchar_t svc[256] = {};
+        if (hit)
+            out = SetupDiGetDeviceRegistryPropertyW(set, &d, SPDRP_SERVICE, nullptr, (BYTE*)svc,
+                                                    sizeof svc - sizeof(wchar_t), nullptr)
+                      ? narrow(svc)
+                      : "none";
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    return out;
 }
 
 int drivers_main(const std::vector<std::string>& args, bool dll_dirs)

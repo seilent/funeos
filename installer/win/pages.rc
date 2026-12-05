@@ -42,7 +42,7 @@ PAGE(IDD_WELCOME)
 BEGIN
     LTEXT "", IDC_TEXT, 7, 7, 303, 24, SS_NOPREFIX
     AUTORADIOBUTTON "Install funeOS", IDC_INSTALL, 7, 38, 303, 10, WS_GROUP | WS_TABSTOP
-    AUTORADIOBUTTON "Restore Android", IDC_RESTORE, 7, 52, 303, 10
+    AUTORADIOBUTTON "Restore the player's own firmware", IDC_RESTORE, 7, 52, 303, 10
     LTEXT "", IDC_AWAKE, 7, 110, 303, 8
     REPORT_LINK
 END
@@ -91,11 +91,14 @@ BEGIN
     AUTORADIOBUTTON "Android, unlocked (funeOS starts on the player)", IDC_R1, 7, 7, 303, 10, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "Android, from the loader (funeOS does not start)", IDC_R2, 7, 21, 303, 10
     AUTORADIOBUTTON "Android, locked again", IDC_R3, 7, 35, 303, 10
+    AUTORADIOBUTTON "Sony's firmware (NW-A30 and NW-A50 series)", IDC_R4, 7, 49, 303, 10
     REPORT_LINK
 END
 
 WORK_PAGE(IDD_RESTORING)
 CONFIRM_PAGE(IDD_CONFIRM)
+WORK_PAGE(IDD_DOWNLOAD)
+WORK_PAGE(IDD_WRITING)
 
 PAGE(IDD_STOP)
 BEGIN
@@ -104,5 +107,6 @@ BEGIN
     PUSHBUTTON "Retry", IDC_RETRY, 7, 85, 50, 14
     PUSHBUTTON "Save log", IDC_SAVE, 61, 85, 50, 14
     PUSHBUTTON "Use another backup folder", IDC_LOAD, 115, 85, 193, 14, NOT WS_VISIBLE
+    PUSHBUTTON "Use funeOS from a folder", IDC_RELEASE, 115, 85, 193, 14, NOT WS_VISIBLE
     REPORT_LINK
 END

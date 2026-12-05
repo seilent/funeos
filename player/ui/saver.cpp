@@ -10799,6 +10799,8 @@ std::shared_ptr<const Saver::MvPages> Saver::mv_pages(const std::shared_ptr<cons
                              std::max<int64_t>(0, glyphs(g) - 1) * r.step + ms(mv_layout(k, lead).move_ms);
             c.from = (ev.shown ? r.to : ev.reveal ? reveal : r.show) + ev.offset_ms;
             c.to = ev.dur_ms > 0 ? c.from + ev.dur_ms : r.to;
+            if (ev.shown)
+                c.from = std::max(c.from, r.from);
             c.page = (int)x;
             if (c.to > c.from)
                 set->cues.push_back(c);

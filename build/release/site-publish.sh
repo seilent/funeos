@@ -374,10 +374,10 @@ appargs() {
     echo "${x%/*} ${x#*/}"
 }
 pathstate() {
-    local p=$1 k=$kept/$1 x r s h lacks= differs= extra= place off vcmd own
+    local p=$1 k=$kept/$1 x r s h lacks= differs= extra= place off vcmd own b name jb= jf=
     local -A kf=() ks=() sf=() ss=()
-    local -a ahead=() behind=()
-    ps= pv= pw=
+    local -a ahead=() behind=() la ja
+    ps= pv= pw= pj=
     case $p in
         fw/*) vcmd="early ${p#fw/}" ;;
         player/*) vcmd="player ${p#player/}" ;;
@@ -430,7 +430,20 @@ pathstate() {
         ps=ahead pv=$vcmd pw="$p is on the site, the kept copy not placed"
         return 0
     fi
-    [[ -z $lacks ]] || behind+=("the site lacks$lacks")
+    if [[ -n $lacks ]]; then
+        while read -r b name; do
+            [[ -z ${sf[$name]+x} && -z ${sf[$name.sig]+x} && -z ${sf[$name.sha256]+x} ]] || continue
+            jb+=" $b" jf+=" $name $name.sig $name.sha256"
+        done < <(case $p in fw/*) boards_of "$k" ;; player/*) players_of "$k" ;; esac)
+        read -r -a la <<< "$lacks"
+        read -r -a ja <<< "$jf"
+        if [[ -n $jb && $(printf '%s\n' "${la[@]}" | LC_ALL=C sort) == "$(printf '%s\n' "${ja[@]}" | LC_ALL=C sort)" ]]; then
+            ahead+=(join)
+            pj=${jb# }
+        else
+            behind+=("the site lacks$lacks")
+        fi
+    fi
     for place in published promoted release-notes.md; do
         if [[ -n ${sf[$place]+x} && -n ${kf[$place]+x} ]]; then
             [[ ${ss[$place]} == "${ks[$place]}" ]] && continue
@@ -463,6 +476,7 @@ pathstate() {
             place) ps=ahead pv=$vcmd pw="$p published on the site is not yet the kept one" ;;
             promote) ps=ahead pv="promote ${p##*/}" pw="$p is promoted on the site, not in the kept copy" ;;
             notes) ps=ahead pv="notes $p FILE" pw="$p notes on the site are not the kept ones" ;;
+            join) ps=ahead pv=$vcmd pw="$p in the kept copy holds $pj, joined and not on the site" ;;
         esac
         return 0
     fi
@@ -725,7 +739,11 @@ EOF
     onstage mkstage || die "cannot make the site stage dir of $p"
 }
 public() {
-    local out got e=$run/public
+    local v=$1 k=$2 out tag want r b rec e=$run/public
+    local -a refs=()
+    while read -r b _; do
+        refs+=("refs/board/$b/$v")
+    done < <(if [[ $k == "$kept"/player/* ]]; then players_of "$k"; else boards_of "$k"; fi)
     rm -rf "${e:?}"
     mkdir "$e"
     out=$(cd "$e" && env -u GIT_ASKPASS -u SSH_ASKPASS -u NETRC -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_DIR \
@@ -733,11 +751,23 @@ public() {
         XDG_CONFIG_HOME="$e" GIT_CEILING_DIRECTORIES="$run" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
         GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c credential.https://github.com.helper= -c core.askPass= \
         -c protocol.allow=never -c protocol.https.allow=always ls-remote https://github.com/seilent/funeos \
-        "refs/tags/$1^{}" 2> "$run/lsremote.err") ||
+        "refs/tags/$v^{}" "${refs[@]}" 2> "$run/lsremote.err") ||
         die "ls-remote of github.com/seilent/funeos with no credential helper and no prompt failed (private or offline): $(tail -n 1 "$run/lsremote.err")"
-    [[ -n $out ]] || die "github.com/seilent/funeos has no public tag $1"
-    got=$(awk 'NR == 1 {print $1}' <<< "$out")
-    [[ $got == "$2" ]] || die "the public tag $1 is $got, the kept rev is $2"
+    tag=$(awk -v n="refs/tags/$v^{}" '$2 == n {print $1}' <<< "$out")
+    [[ -n $tag ]] || die "github.com/seilent/funeos has no public tag $v"
+    while read -r b _; do
+        rec=$k/rec/sums-$b.txt
+        [[ $k != "$kept"/player/* ]] || rec=$k/rec/sums-$b-player.txt
+        r=$(awk '$1 == "rev" {print $2}' "$rec")
+        want=$(awk -v n="refs/board/$b/$v" '$2 == n {print $1}' <<< "$out")
+        [[ -n $want ]] || want=$tag
+        [[ $r == "$want" ]] || die "$rec names rev ${r:-none}, the public commit of $b $v is $want"
+    done < <(if [[ $k == "$kept"/player/* ]]; then players_of "$k"; else boards_of "$k"; fi)
+}
+entry_boards() {
+    python3 -c 'import json, sys
+o = json.load(open(sys.argv[1]))
+print(" ".join(sorted(next((e["boards"] for c in ("release", "early") for e in o[c] if e["version"] == sys.argv[2]), {}))))' "$1" "$2"
 }
 boards_of() { (cd "$1/rec" && for f in sums-*.txt; do [[ -f $f ]] && b=${f#sums-} && echo "${b%.txt} $(awk 'NR == 1 {print $2}' "$f")"; done); }
 players_of() { (cd "$1/rec" && for f in sums-*-player.txt; do [[ -f $f ]] && b=${f#sums-} && b=${b%-player.txt} && echo "$b $b-player.fnpl"; done); }
@@ -855,23 +885,42 @@ EOF
     say "rebuild: fw/index.json, player/index.json.sig and player/index.json read back, the feed built $built"
 }
 
+board_commit() {
+    git -C "$gitco" rev-parse --verify -q "refs/board/$1/$2^{commit}" || git -C "$gitco" rev-parse --verify -q "$2^{commit}"
+}
+kasset() {
+    awk -v n="\`$2\`" '/^## / {k = / Kernel \(/} index($0, n) {if (k) y = 1; else o = 1} END {exit !(y && !o)}' "$1"
+}
+kept_join() {
+    local k=$1 old=${1%/*}/.${1##*/}.$id.old
+    chmod -R u=rwX,go=rX "$tmpk"
+    manifest_write "$tmpk"
+    kept_verify "$tmpk" || die "the joined copy $tmpk does not hold its MANIFEST"
+    [[ -z $(grep -vxFf "$tmpk/MANIFEST" "$k/MANIFEST") ]] || die "the joined copy $tmpk changes a file of $k"
+    mv -T "$k" "$old"
+    if ! mv -T "$tmpk" "$k"; then
+        mv -T "$old" "$k"
+        die "the joined copy $tmpk did not move into $k, which is back as it was"
+    fi
+    tmpk=
+    rm -rf "${old:?}"
+}
 stage() {
     [[ $# == 4 ]] || usage
-    local v=$1 a s notes seq rev k b f name kind r fs ss kid sb sv sseq ssize ssha rec iso line tree tr n pin pins bt nsrc mtp srcsum
-    local -a bs
-    local -A fname=() fsum=() ssum=() rsum=()
+    local v=$1 a s notes seq rev k b f name kind r sumf h nf fs ss kid sb sv sseq ssize ssha rec iso line tree tr n pin pins bt nsrc mtp
+    local srcsum src join=0 kern=0
+    local -a bs=() kb=()
+    local -A fname=() fdir=() fsum=() ssum=() rsum=()
     seq=$(fwseq "$v")
     [[ $seq != 0 ]] || die "$v gives no seq by fwseq.sh"
     a=$(cd "$2" && pwd) || die "no mirror $2"
     s=$(cd "$3" && pwd) || die "no source dir $3"
     notes=$(realpath -e "$4") && [[ -f $notes ]] || die "no notes $4"
-    mapfile -t bs < <(boards_for "$seq")
-    ((${#bs[@]})) || die "$sitetxt lists no board for $v"
     pull
-    above fw "" "$seq"
     [[ $(field "$a" version) == "$v" ]] || die "$a/.funeos-release names $(field "$a" version), not $v"
-    rev=$(git -C "$gitco" rev-parse --verify -q "$v^{commit}") || die "no tag $v in $gitco"
-    [[ $(field "$a" rev) == "$rev" ]] || die "$a holds rev $(field "$a" rev), the tag $v in $gitco is $rev"
+    git -C "$gitco" rev-parse --verify -q "$v^{commit}" > /dev/null || die "no tag $v in $gitco"
+    rev=$(field "$a" rev)
+    [[ $rev =~ ^[0-9a-f]{40}$ ]] || die "$a/.funeos-release names no rev"
     tree=$run/tree-$v
     mkdir "$tree"
     git -C "$gitco" archive "$v" build/sign build/release/changes.txt | tar -x -C "$tree" ||
@@ -882,19 +931,42 @@ stage() {
     [[ -s $run/notes.txt ]] || die "git archive $v's build/release/changes.txt has no $v line"
     ssh -o BatchMode=yes "$lhost" "cat $(printf %q "$ldir/signed.txt")" < /dev/null > "$run/ledger.txt" 8>&- ||
         die "cannot read the backup ledger $lhost:$ldir/signed.txt"
+    for b in $(boards_for "$seq"); do
+        [[ $(board_commit "$b" "$v") == "$rev" ]] || continue
+        awk -v t="$v" -v b="$b" '$1 == t && $2 == b {f = 1} END {exit !f}' "$run/ledger.txt" ||
+            die "$b is listed at $v and builds from $rev, and $lhost:$ldir/signed.txt signs no $v $b: every board of $rev or none"
+        bs+=("$b")
+    done
+    ((${#bs[@]})) || die "no board listed at $v in $sitetxt builds from $a's rev $rev"
+    k=$kept/fw/$v
+    if [[ -d $k ]]; then
+        mapfile -t kb < <(boards_of "$k" | awk '{print $1}')
+        n=0
+        for b in "${bs[@]}"; do
+            [[ " ${kb[*]} " != *" $b "* ]] || n=$((n + 1))
+        done
+        ((n == 0 || n == ${#bs[@]})) || die "$k holds some of the boards of $rev (${bs[*]}), not all"
+        ((n)) || join=1
+    fi
+    ((join)) || above fw "" "$seq"
     . "$a/player/dev/boards.sh"
     for b in "${bs[@]}"; do
         board_facts "$b" 2> /dev/null || die "board $b is not in $a/player/board/boards.txt"
         name=$("$a/build/lib/trait.sh" "$b" kUpdateFile) && kind=$("$a/build/lib/trait.sh" "$b" kUpdateKind) ||
             die "no kUpdateFile and kUpdateKind for $b in $a"
-        [[ $kind == V1Ota && $name =~ ^[a-z0-9]+\.upt$ ]] || die "$b updates by $kind $name, the site takes V1Ota release files"
-        r=$a/work/out/release
-        for f in "$name" "$name.sig" "$name.sha256"; do
-            [[ -f $r/$f && ! -L $r/$f ]] || die "no $r/$f"
+        [[ $name =~ ^[a-z0-9]+\.upt$ ]] || die "$b updates by $kind $name, the site takes .upt images"
+        case $kind in
+            V1Ota) r=$a/work/out/release sumf=$a/work/out/release/$name.sha256 nf=8 ;;
+            A105Ab) r=$a/work/out sumf=$a/$name.sha256 nf=6 ;;
+            *) die "$b updates by $kind, the site takes V1Ota and A105Ab images" ;;
+        esac
+        for f in "$r/$name" "$r/$name.sig" "$sumf"; do
+            [[ -f $f && ! -L $f ]] || die "no $f"
         done
         fs=$(sha "$r/$name")
         ss=$(sha "$r/$name.sig")
-        cmp -s "$r/$name.sha256" <(printf '%s  %s\n' "$fs" "$name") || die "$r/$name.sha256 is not the sum of $r/$name"
+        read -r h f < "$sumf" && [[ $(wc -l < "$sumf") == 1 && $h == "$fs" && ${f##*/} == "$name" ]] ||
+            die "$sumf is not the sum of $r/$name"
         read -r kid sb sv sseq ssize ssha < <(python3 "$here/fwlist.py" show "$r/$name.sig") || die "$r/$name.sig does not read"
         rec=$review/$v/sums-$b.txt
         [[ -f $rec ]] || die "no signer record $rec"
@@ -902,37 +974,56 @@ stage() {
             $(awk '$1 == "rev" {print $2}' "$rec") == "$rev" && $(awk '$1 == "seq" {print $2}' "$rec") == "$seq" ]] ||
             die "$rec does not name $name and $name.sig by their sums with rev $rev and seq $seq"
         line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$run/ledger.txt" | tail -n 1)
-        [[ -n $line && $(awk '{print NF}' <<< "$line") == 8 ]] || die "$lhost:$ldir/signed.txt has no $v $b line"
-        [[ $(awk '{print $5}' <<< "$line") == "$ss" && $(awk '{print $7}' <<< "$line") == "$fs" ]] ||
+        [[ $(awk '{print NF}' <<< "$line") == "$nf" ]] || die "$lhost:$ldir/signed.txt has no $v $b line of $nf fields"
+        [[ $(awk '{print $5}' <<< "$line") == "$ss" && ( $nf == 6 || $(awk '{print $7}' <<< "$line") == "$fs" ) ]] ||
             die "the ledger line of $v $b names another SIGSHA or FILESHA than $name.sig and $name"
         python3 "$tree/build/sign/fwstate.py" check --image "$r/$name" --statement "$r/$name.sig" --board "$b" ||
             die "S2 of $b does not check against git archive $v's release tables"
         inkeys "$kid" || die "S2 of $b is key $kid, not a key line of $sitetxt"
         [[ $sb == "$b" && $sv == "$v" && $sseq == "$seq" && $ssize == $(stat -c %s "$r/$name") && $ssha == "$fs" ]] ||
             die "S2 of $b names $sb $sv seq $sseq, want $b $v seq $seq over $name"
-        "$a/$board_outdir/host/funeos-fwsig" "$r/$name" /dev/null "$seq" || die "$a/$board_outdir/host/funeos-fwsig refuses the trailer of $name"
-        python3 "$here/fwlist.py" s1 --image "$r/$name" --out "$run/s1" && python3 "$repo/build/sign/fwstate.py" same "$run/s1" "$r/$name.sig" ||
-            die "S1 and S2 of $b name another key, board, version or seq"
-        python3 "$repo/build/sign/fwstate.py" strip --image "$r/$name" --out "$run/iso" > /dev/null || die "strip of $name failed"
-        iso=$(sha "$run/iso")
-        rm -f "${run:?}/iso" "${run:?}/s1"
-        [[ $(awk '$1 == "iso" {print $2}' "$rec") == "$iso" ]] || die "strip of $name gives ISO $iso, $rec names another"
-        fname[$b]=$name fsum[$b]=$fs ssum[$b]=$ss rsum[$b]=$(sha "$rec")
+        case $kind in
+            V1Ota)
+                "$a/$board_outdir/host/funeos-fwsig" "$r/$name" /dev/null "$seq" ||
+                    die "$a/$board_outdir/host/funeos-fwsig refuses the trailer of $name"
+                python3 "$here/fwlist.py" s1 --image "$r/$name" --out "$run/s1" && python3 "$repo/build/sign/fwstate.py" same "$run/s1" "$r/$name.sig" ||
+                    die "S1 and S2 of $b name another key, board, version or seq"
+                python3 "$repo/build/sign/fwstate.py" strip --image "$r/$name" --out "$run/iso" > /dev/null || die "strip of $name failed"
+                iso=$(sha "$run/iso")
+                rm -f "${run:?}/iso" "${run:?}/s1"
+                [[ $(awk '$1 == "iso" {print $2}' "$rec") == "$iso" ]] || die "strip of $name gives ISO $iso, $rec names another"
+                ;;
+            A105Ab)
+                "$a/$board_outdir/host/funeos-fwsig" "$r/$name" "$r/$name.sig" "$seq" ||
+                    die "$a/$board_outdir/host/funeos-fwsig refuses $name.sig over $name"
+                ;;
+        esac
+        ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$a/$board_image/image.conf" || kern=1
+        fname[$b]=$name fdir[$b]=$r fsum[$b]=$fs ssum[$b]=$ss rsum[$b]=$(sha "$rec")
     done
     [[ -f $s/SHA256SUMS ]] || die "no $s/SHA256SUMS: release-src.sh did not finish"
     (cd "$s" && sha256sum -c --quiet --strict SHA256SUMS) || die "$s/SHA256SUMS does not check"
     srcsum=$(sha "$s/SHA256SUMS")
     [[ $(sed 's/^[0-9a-f]\{64\}  //' "$s/SHA256SUMS" | LC_ALL=C sort) == "$(cd "$s" && find . -mindepth 1 ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort)" ]] ||
         die "$s/SHA256SUMS does not list exactly the other files of $s"
-    tr=$(awk '$1 == "tree" {print $2}' "$a-kernel-out/report.txt" 2> /dev/null || true)
-    [[ $tr =~ ^[0-9a-f]{64}$ ]] || die "no kernel tree line in $a-kernel-out/report.txt"
-    [[ $(cd "$s" && find . -maxdepth 1 -name 'funeos-kernel-*.tar.gz' -printf '%P\n') == "funeos-kernel-${tr:0:12}.tar.gz" ]] ||
-        die "$s holds no one funeos-kernel-${tr:0:12}.tar.gz, the kernel built from tree $tr"
+    src=$s
+    if ((join)); then
+        kept_verify "$k" || die "$k does not hold its MANIFEST"
+        src=$k/pub/source
+        [[ -z $(grep -vxFf "$src/SHA256SUMS" "$s/SHA256SUMS") ]] || die "$s holds a source asset that $src, the kept source of $v, lacks"
+    fi
+    if ((kern)); then
+        tr=$(awk '$1 == "tree" {print $2}' "$a-kernel-out/report.txt" 2> /dev/null || true)
+        [[ $tr =~ ^[0-9a-f]{64}$ ]] || die "no kernel tree line in $a-kernel-out/report.txt"
+        [[ $(cd "$src" && find . -maxdepth 1 -name 'funeos-kernel-*.tar.gz' -printf '%P\n') == "funeos-kernel-${tr:0:12}.tar.gz" ]] ||
+            die "$src holds no one funeos-kernel-${tr:0:12}.tar.gz, the kernel built from tree $tr"
+    fi
     pins=$({ grep -oE '`[^`]+` \([^)]*sha256 `[0-9a-f]{64}`' "$a/THIRD_PARTY.md" || true; } |
         sed -E 's/^`([^`]+)`.*sha256 `([0-9a-f]{64})`$/\1 \2/')
     [[ -n $pins ]] || die "$a/THIRD_PARTY.md names no asset by its sha256"
     while read -r n pin; do
-        [[ -f $s/$n && $(sha "$s/$n") == "$pin" ]] || die "$s/$n is not sha256 $pin ($a/THIRD_PARTY.md)"
+        ((kern)) || ! kasset "$a/THIRD_PARTY.md" "$n" || continue
+        [[ -f $src/$n && $(sha "$src/$n") == "$pin" ]] || die "$src/$n is not sha256 $pin ($a/THIRD_PARTY.md)"
     done <<< "$pins"
     bt=$(awk -F= '/^(ldac_rev|libldac_rev|vela_rev)=[0-9a-f]{40}$/ {r[$1] = substr($2, 1, 8)}
         /^sources=\($/ {s = 1; next} s && /^\)$/ {s = 0} s {split($1, w, " "); m = split(w[1], p, "/"); sub(/^"/, "", p[m]); print p[m]}
@@ -946,18 +1037,17 @@ stage() {
     mtp=$(sed -n 's/^umtp=\(umtprd-[0-9.]*\)$/\1-funeos-src.tar.gz/p' "$a/player/mtp/build.sh")
     [[ -n $mtp ]] || die "cannot read the MTP source name from $a/player/mtp/build.sh"
     for n in $bt $mtp; do
-        [[ -f $s/$n ]] || die "$s has no $n, which $a's build scripts write"
+        [[ -f $src/$n ]] || die "$src has no $n, which $a's build scripts write"
     done
     held_notes "$notes"
-    k=$kept/fw/$v
-    if [[ -d $k ]]; then
+    if [[ -d $k ]] && ((!join)); then
         kept_verify "$k" || die "$k does not hold its MANIFEST"
         for b in "${bs[@]}"; do
-            name=$(awk 'NR == 1 {print $2}' "$k/rec/sums-$b.txt" 2> /dev/null || true)
-            [[ -n $name ]] || die "$k has no record of $b"
-            for f in "$name" "$name.sig" "$name.sha256"; do
-                cmp -s "$a/work/out/release/$f" "$k/pub/$f" || die "$k/pub/$f is not $a's"
+            name=${fname[$b]}
+            for f in "$name" "$name.sig"; do
+                cmp -s "${fdir[$b]}/$f" "$k/pub/$f" || die "$k/pub/$f is not $a's"
             done
+            cmp -s "$k/pub/$name.sha256" <(printf '%s  %s\n' "${fsum[$b]}" "$name") || die "$k/pub/$name.sha256 is not the sum of $a's $name"
             cmp -s "$review/$v/sums-$b.txt" "$k/rec/sums-$b.txt" || die "$k/rec/sums-$b.txt is not $review/$v/sums-$b.txt"
         done
         cmp -s "$a/.funeos-release" "$k/rec/.funeos-release" || die "$k/rec/.funeos-release is not $a's"
@@ -965,19 +1055,35 @@ stage() {
         [[ $(cd "$s" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) == "$(cd "$k/pub/source" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)" ]] ||
             die "$k/pub/source is not $s"
         say "stage $v: $k is there and holds $a's files, on to the backup copy"
+        backup_sync "fw/$v"
+        say "stage $v: kept and backup copies equal"
+        return 0
+    fi
+    mkdir -p "$kept/fw"
+    tmpk=$kept/fw/.$v.$id
+    if ((join)); then
+        cmp -s "$run/notes.txt" "$k/rec/notes.txt" || die "$k/rec/notes.txt is not the $v lines of git archive $v's build/release/changes.txt"
+        cmp -s "$notes" "$k/pub/release-notes.md" || die "$notes is not $k/pub/release-notes.md: a board joins with the version's notes, the notes verb changes them"
+        cp -a "$k" "$tmpk"
     else
-        mkdir -p "$kept/fw"
-        tmpk=$kept/fw/.$v.$id
-        mkdir "$tmpk"
-        mkdir "$tmpk/pub" "$tmpk/pub/source" "$tmpk/rec"
-        for b in "${bs[@]}"; do
-            name=${fname[$b]}
-            cp "$a/work/out/release/$name" "$a/work/out/release/$name.sig" "$a/work/out/release/$name.sha256" "$tmpk/pub/"
-            cp "$review/$v/sums-$b.txt" "$tmpk/rec/"
-            [[ $(sha "$tmpk/pub/$name") == "${fsum[$b]}" && $(sha "$tmpk/pub/$name.sig") == "${ssum[$b]}" &&
-                $(sha "$tmpk/rec/sums-$b.txt") == "${rsum[$b]}" ]] || die "the copy of $b's release set and record is not what was checked"
-            cmp -s "$tmpk/pub/$name.sha256" <(printf '%s  %s\n' "${fsum[$b]}" "$name") || die "the copy of $name.sha256 is not what was checked"
+        mkdir "$tmpk" "$tmpk/pub" "$tmpk/pub/source" "$tmpk/rec"
+    fi
+    for b in "${bs[@]}"; do
+        name=${fname[$b]}
+        for f in "pub/$name" "pub/$name.sig" "pub/$name.sha256" "rec/sums-$b.txt" "rec/ledger-$b.txt"; do
+            [[ ! -e $tmpk/$f && ! -L $tmpk/$f ]] || die "$k holds $f, a file of $b"
         done
+        cp "${fdir[$b]}/$name" "${fdir[$b]}/$name.sig" "$tmpk/pub/"
+        printf '%s  %s\n' "${fsum[$b]}" "$name" > "$tmpk/pub/$name.sha256"
+        cp "$review/$v/sums-$b.txt" "$tmpk/rec/"
+        awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$run/ledger.txt" > "$tmpk/rec/ledger-$b.txt"
+        [[ $(sha "$tmpk/pub/$name") == "${fsum[$b]}" && $(sha "$tmpk/pub/$name.sig") == "${ssum[$b]}" &&
+            $(sha "$tmpk/rec/sums-$b.txt") == "${rsum[$b]}" ]] || die "the copy of $b's release set and record is not what was checked"
+    done
+    if ((join)); then
+        kept_join "$k"
+        say "stage $v: ${bs[*]} joined $k"
+    else
         cp -R "$s/." "$tmpk/pub/source/"
         [[ $(sha "$tmpk/pub/source/SHA256SUMS") == "$srcsum" ]] && (cd "$tmpk/pub/source" && sha256sum -c --quiet --strict SHA256SUMS) ||
             die "the copy of $s is not what was checked"
@@ -985,8 +1091,7 @@ stage() {
         held_notes "$tmpk/pub/release-notes.md"
         cp "$a/.funeos-release" "$tmpk/rec/.funeos-release"
         cp "$run/notes.txt" "$tmpk/rec/notes.txt"
-        grep '^tree ' "$a-kernel-out/report.txt" > "$tmpk/rec/kernel.txt"
-        awk -v t="$v" '$1 == t' "$run/ledger.txt" > "$tmpk/rec/ledger.txt"
+        ((!kern)) || grep '^tree ' "$a-kernel-out/report.txt" > "$tmpk/rec/kernel.txt"
         chmod -R u=rwX,go=rX "$tmpk"
         manifest_write "$tmpk"
         [[ ! -e $k ]] || die "$k appeared while staging"
@@ -1000,8 +1105,9 @@ stage() {
 
 stage_player() {
     [[ $# == 3 ]] || usage
-    local v=$1 a notes seq rev k b f name r fs ss kid sb sv sseq pin pv esize esha nsize nsha rec line img base iname fid
-    local -a bs w
+    local v=$1 a notes seq rev k b f name kind r fs ss kid sb sv sseq pin pv esize esha nsize hsize rec line img base iname fid
+    local join=0 n
+    local -a bs=() kb=() w st
     local -A fsum=() ssum=() rsum=()
     seq=$(fwseq "$v")
     [[ $seq != 0 ]] || die "$v gives no seq by fwseq.sh"
@@ -1011,10 +1117,7 @@ stage_player() {
     [[ -z ${BASH_REMATCH[3]} ]] || base=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}
     a=$(cd "$2" && pwd) || die "no mirror $2"
     notes=$(realpath -e "$3") && [[ -f $notes ]] || die "no notes $3"
-    mapfile -t bs < <(boards_for "$seq")
-    ((${#bs[@]})) || die "$sitetxt lists no board for $v"
     pull
-    above fw "" "$seq"
     [[ -f $kept/fw/$img/rec/placed ]] || die "$img, the image of $v's line, is not placed"
     if [[ -n $base ]]; then
         f=player/$base
@@ -1022,18 +1125,38 @@ stage_player() {
         [[ -f $kept/$f/rec/placed ]] || die "$base, the release $v is a hotfix of, is not placed"
     fi
     [[ $(field "$a" version) == "$v" ]] || die "$a/.funeos-release names $(field "$a" version), not $v"
-    rev=$(git -C "$gitco" rev-parse --verify -q "$v^{commit}") || die "no tag $v in $gitco"
-    [[ $(field "$a" rev) == "$rev" ]] || die "$a holds rev $(field "$a" rev), the tag $v in $gitco is $rev"
+    git -C "$gitco" rev-parse --verify -q "$v^{commit}" > /dev/null || die "no tag $v in $gitco"
+    rev=$(field "$a" rev)
+    [[ $rev =~ ^[0-9a-f]{40}$ ]] || die "$a/.funeos-release names no rev"
     [[ -f $review/$v/notes.txt ]] || die "no signer notes $review/$v/notes.txt"
     cp "$review/$v/notes.txt" "$run/notes.txt"
     ssh -o BatchMode=yes "$lhost" "cat $(printf %q "$ldir/signed-player.txt")" < /dev/null > "$run/pledger.txt" 8>&- ||
         die "cannot read the backup ledger $lhost:$ldir/signed-player.txt"
+    for b in $(boards_for "$seq"); do
+        [[ $(board_commit "$b" "$v") == "$rev" ]] || continue
+        awk -v t="$v" -v b="$b" '$1 == t && $2 == b {f = 1} END {exit !f}' "$run/pledger.txt" ||
+            die "$b is listed at $v and builds from $rev, and $lhost:$ldir/signed-player.txt signs no $v $b: every board of $rev or none"
+        bs+=("$b")
+    done
+    ((${#bs[@]})) || die "no board listed at $v in $sitetxt builds from $a's rev $rev"
+    k=$kept/player/$v
+    if [[ -d $k ]]; then
+        mapfile -t kb < <(players_of "$k" | awk '{print $1}')
+        n=0
+        for b in "${bs[@]}"; do
+            [[ " ${kb[*]} " != *" $b "* ]] || n=$((n + 1))
+        done
+        ((n == 0 || n == ${#bs[@]})) || die "$k holds some of the boards of $rev (${bs[*]}), not all"
+        ((n)) || join=1
+    fi
+    ((join)) || above fw "" "$seq"
     . "$a/player/dev/boards.sh"
     for b in "${bs[@]}"; do
         board_facts "$b" 2> /dev/null || die "board $b is not in $a/player/board/boards.txt"
         name=$b-player.fnpl
         [[ $("$a/build/lib/trait.sh" "$b" kPlayerPkg) == 1 && $("$a/build/lib/trait.sh" "$b" kPlayerFile) == "$name" ]] ||
             die "$b has no player package $name by kPlayerPkg and kPlayerFile in $a"
+        kind=$("$a/build/lib/trait.sh" "$b" kUpdateKind) || die "no kUpdateKind for $b in $a"
         r=$a/work/out/release
         for f in "$name" "$name.sig" "$name.sha256"; do
             [[ -f $r/$f && ! -L $r/$f ]] || die "no $r/$f"
@@ -1041,11 +1164,13 @@ stage_player() {
         fs=$(sha "$r/$name")
         ss=$(sha "$r/$name.sig")
         cmp -s "$r/$name.sha256" <(printf '%s  %s\n' "$fs" "$name") || die "$r/$name.sha256 is not the sum of $r/$name"
-        read -r kid sb sv sseq pin pv esize esha nsize nsha < <(python3 "$repo/build/sign/fwstate.py" plshow "$r/$name.sig") ||
+        read -r -a st < <(python3 "$repo/build/sign/fwstate.py" plshow "$r/$name.sig") && ((${#st[@]} == 10 || ${#st[@]} == 12)) ||
             die "$r/$name.sig does not read"
+        kid=${st[0]} sb=${st[1]} sv=${st[2]} sseq=${st[3]} pin=${st[4]} pv=${st[5]} esize=${st[6]} esha=${st[7]} nsize=${st[8]}
+        hsize=${st[10]:-0}
         [[ $sb == "$b" && $sv == "$v" && $sseq == "$seq" ]] || die "S of $b names $sb $sv seq $sseq, want $b $v seq $seq"
-        (($(stat -c %s "$r/$name") == esize + nsize + $(stat -c %s "$r/$name.sig") + 12)) ||
-            die "$r/$name is not the $esize ELF and $nsize notes bytes its statement names, with the statement and trailer"
+        (($(stat -c %s "$r/$name") == esize + nsize + hsize + $(stat -c %s "$r/$name.sig") + 12)) ||
+            die "$r/$name is not the $esize ELF, $nsize notes and $hsize helper bytes its statement names, with the statement and trailer"
         inkeys "$kid" || die "S of $b is key $kid, not a key line of $sitetxt"
         rec=$review/$v/sums-$b-player.txt
         [[ -f $rec ]] || die "no signer record $rec"
@@ -1070,17 +1195,21 @@ stage_player() {
         [[ -f $kept/fw/$pv/rec/placed ]] || die "$pv, the image $name is pinned to, is not placed"
         iname=$(boards_of "$kept/fw/$pv" | awk -v b="$b" '$1 == b {print $2}')
         [[ -n $iname ]] || die "$kept/fw/$pv holds no $b image"
-        fid=$(python3 "$repo/build/sign/fwstate.py" id --image "$kept/fw/$pv/pub/$iname") || die "no funeos.id in $kept/fw/$pv/pub/$iname"
-        [[ $(awk '$1 == "board" {print $2}' <<< "$fid") == "$b" && $(awk '$1 == "version" {print $2}' <<< "$fid") == "$pv" &&
-            $(awk '$1 == "build" {print $2}' <<< "$fid") == "$pin" ]] || die "$kept/fw/$pv/pub/$iname is not the $b $pv build $pin"
-        line=$(awk -v t="$pv" -v b="$b" '$1 == t && $2 == b' "$kept/fw/$pv/rec/ledger.txt" | tail -n 1)
-        [[ -n $line && $(awk '{print $7}' <<< "$line") == "$(sha "$kept/fw/$pv/pub/$iname")" ]] ||
-            die "$kept/fw/$pv/pub/$iname is not the FILESHA of its $pv $b ledger line"
+        case $kind in
+            V1Ota)
+                fid=$(python3 "$repo/build/sign/fwstate.py" id --image "$kept/fw/$pv/pub/$iname") || die "no funeos.id in $kept/fw/$pv/pub/$iname"
+                [[ $(awk '$1 == "board" {print $2}' <<< "$fid") == "$b" && $(awk '$1 == "version" {print $2}' <<< "$fid") == "$pv" &&
+                    $(awk '$1 == "build" {print $2}' <<< "$fid") == "$pin" ]] || die "$kept/fw/$pv/pub/$iname is not the $b $pv build $pin"
+                line=$(awk -v t="$pv" -v b="$b" '$1 == t && $2 == b' "$kept/fw/$pv"/rec/ledger*.txt | tail -n 1)
+                [[ -n $line && $(awk '{print $7}' <<< "$line") == "$(sha "$kept/fw/$pv/pub/$iname")" ]] ||
+                    die "$kept/fw/$pv/pub/$iname is not the FILESHA of its $pv $b ledger line"
+                ;;
+            *) die "$b's image updates by $kind, and stage-player binds a package to V1Ota images only" ;;
+        esac
         fsum[$b]=$fs ssum[$b]=$ss rsum[$b]=$(sha "$rec")
     done
     held_notes "$notes"
-    k=$kept/player/$v
-    if [[ -d $k ]]; then
+    if [[ -d $k ]] && ((!join)); then
         kept_verify "$k" || die "$k does not hold its MANIFEST"
         for b in "${bs[@]}"; do
             name=$b-player.fnpl
@@ -1093,23 +1222,40 @@ stage_player() {
         cmp -s "$a/.funeos-release" "$k/rec/.funeos-release" || die "$k/rec/.funeos-release is not $a's"
         cmp -s "$run/notes.txt" "$k/rec/notes.txt" || die "$k/rec/notes.txt is not $review/$v/notes.txt"
         say "stage-player $v: $k is there and holds $a's files, on to the backup copy"
+        backup_sync "player/$v"
+        say "stage-player $v: kept and backup copies equal"
+        return 0
+    fi
+    mkdir -p "$kept/player"
+    tmpk=$kept/player/.$v.$id
+    if ((join)); then
+        kept_verify "$k" || die "$k does not hold its MANIFEST"
+        cmp -s "$run/notes.txt" "$k/rec/notes.txt" || die "$k/rec/notes.txt is not $review/$v/notes.txt"
+        cmp -s "$notes" "$k/pub/release-notes.md" || die "$notes is not $k/pub/release-notes.md: a board joins with the version's notes, the notes verb changes them"
+        cp -a "$k" "$tmpk"
     else
-        mkdir -p "$kept/player"
-        tmpk=$kept/player/.$v.$id
         mkdir "$tmpk" "$tmpk/pub" "$tmpk/rec"
-        for b in "${bs[@]}"; do
-            name=$b-player.fnpl
-            cp "$a/work/out/release/$name" "$a/work/out/release/$name.sig" "$a/work/out/release/$name.sha256" "$tmpk/pub/"
-            cp "$review/$v/sums-$b-player.txt" "$tmpk/rec/"
-            [[ $(sha "$tmpk/pub/$name") == "${fsum[$b]}" && $(sha "$tmpk/pub/$name.sig") == "${ssum[$b]}" &&
-                $(sha "$tmpk/rec/sums-$b-player.txt") == "${rsum[$b]}" ]] || die "the copy of $b's package set and record is not what was checked"
-            cmp -s "$tmpk/pub/$name.sha256" <(printf '%s  %s\n' "${fsum[$b]}" "$name") || die "the copy of $name.sha256 is not what was checked"
+    fi
+    for b in "${bs[@]}"; do
+        name=$b-player.fnpl
+        for f in "pub/$name" "pub/$name.sig" "pub/$name.sha256" "rec/sums-$b-player.txt" "rec/ledger-$b.txt"; do
+            [[ ! -e $tmpk/$f && ! -L $tmpk/$f ]] || die "$k holds $f, a file of $b"
         done
+        cp "$a/work/out/release/$name" "$a/work/out/release/$name.sig" "$a/work/out/release/$name.sha256" "$tmpk/pub/"
+        cp "$review/$v/sums-$b-player.txt" "$tmpk/rec/"
+        awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$run/pledger.txt" > "$tmpk/rec/ledger-$b.txt"
+        [[ $(sha "$tmpk/pub/$name") == "${fsum[$b]}" && $(sha "$tmpk/pub/$name.sig") == "${ssum[$b]}" &&
+            $(sha "$tmpk/rec/sums-$b-player.txt") == "${rsum[$b]}" ]] || die "the copy of $b's package set and record is not what was checked"
+        cmp -s "$tmpk/pub/$name.sha256" <(printf '%s  %s\n' "${fsum[$b]}" "$name") || die "the copy of $name.sha256 is not what was checked"
+    done
+    if ((join)); then
+        kept_join "$k"
+        say "stage-player $v: ${bs[*]} joined $k"
+    else
         cp "$notes" "$tmpk/pub/release-notes.md"
         held_notes "$tmpk/pub/release-notes.md"
         cp "$a/.funeos-release" "$tmpk/rec/.funeos-release"
         cp "$run/notes.txt" "$tmpk/rec/notes.txt"
-        awk -v t="$v" '$1 == t' "$run/pledger.txt" > "$tmpk/rec/ledger.txt"
         chmod -R u=rwX,go=rX "$tmpk"
         manifest_write "$tmpk"
         [[ ! -e $k ]] || die "$k appeared while staging"
@@ -1229,8 +1375,39 @@ EOF
     onsite place-move || die "the move of $p into place stopped"
 }
 
+join_place() {
+    local p=$1 k=$kept/$1 x b name
+    local -a files=()
+    shift
+    for b in "$@"; do
+        name=$b-player.fnpl
+        [[ $p == player/* ]] || name=$(awk 'NR == 1 {print $2}' "$k/rec/sums-$b.txt")
+        files+=("$k/pub/$name" "$k/pub/$name.sig" "$k/pub/$name.sha256")
+    done
+    x=$(cd "$k/pub" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
+    stage_dir "$p"
+    tosite "${files[@]}" "$sitelogin:$sstage/run-$id/$p/" || die "the copy of the joined files of $p to the site stage failed"
+    remote join-place served sstage id p x <<'EOF'
+src=$sstage/run-$id/$p
+dst=$served/$p
+[[ -d $src && -d $dst && ! -L $dst ]] || die "no staged $src or no dir $dst on the site"
+while IFS= read -r -d '' f; do
+    r=${f#"$src"/}
+    [[ ! -e $dst/$r && ! -L $dst/$r ]] || die "$p/$r is on the site already"
+done < <(find "$src" -type f -print0)
+while IFS= read -r -d '' f; do
+    r=${f#"$src"/}
+    mv -T "$f" "$dst/$r"
+    echo "joined $p/$r"
+done < <(find "$src" -type f -print0 | LC_ALL=C sort -z)
+[[ $(cd "$dst" && find . -type f ! -name index.html -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) == "$x" ]] ||
+    die "$p on the site is not the kept copy after the join"
+EOF
+    onsite join-place || die "the join of $p stopped"
+}
+
 publish() {
-    local p=$1 k=$kept/$1 v=${1##*/} seq step r kid b name what
+    local p=$1 k=$kept/$1 v=${1##*/} seq step r kid b name what join=0
     case $p in
         fw/*) what="early $v" ;;
         player/*) what="player $v" ;;
@@ -1246,17 +1423,22 @@ publish() {
         ahead)
             [[ $pv == "$what" ]] || die "$pw: run $pv first"
             step=2
+            [[ -z $pj ]] || join=1
             ;;
         same) step=4 ;;
         behind) die "$pw: run restore" ;;
         *) die "$pw" ;;
     esac
-    [[ ! -f $k/pub/promoted ]] || die "$p is promoted"
-    kept_start "$p" pub/published rec/placed
+    if ((join)); then
+        kept_start "$p"
+    else
+        [[ ! -f $k/pub/promoted ]] || die "$p is promoted"
+        kept_start "$p" pub/published rec/placed
+    fi
     if [[ $p == fw/* ]]; then
         seq=$(fwseq "$v")
         [[ $seq != 0 ]] || die "$v gives no seq by fwseq.sh"
-        above fw "$v" "$seq"
+        ((join)) || above fw "$v" "$seq"
         while read -r b name; do
             [[ ${status[$b]:-} == listed ]] || die "$b is not listed in $sitetxt, $k holds it"
             ((since[$b] <= seq)) || die "$b is listed in $sitetxt only from seq ${since[$b]}, $k holds it"
@@ -1264,11 +1446,11 @@ publish() {
             inkeys "$kid" || die "S2 of $b is key $kid, no longer a key line of $sitetxt"
         done < <(boards_of "$k")
         [[ -n $(boards_of "$k") ]] || die "$k holds no board"
-        public "$v" "$(field "$k/rec" rev)"
+        public "$v" "$k"
     elif [[ $p == player/* ]]; then
         seq=$(fwseq "$v")
         [[ $seq != 0 ]] || die "$v gives no seq by fwseq.sh"
-        above fw "$v" "$seq"
+        ((join)) || above fw "$v" "$seq"
         while read -r b name; do
             [[ ${status[$b]:-} == listed ]] || die "$b is not listed in $sitetxt, $k holds it"
             ((since[$b] <= seq)) || die "$b is listed in $sitetxt only from seq ${since[$b]}, $k holds it"
@@ -1276,10 +1458,26 @@ publish() {
             inkeys "$kid" || die "S of $b is key $kid, no longer a key line of $sitetxt"
         done < <(players_of "$k")
         [[ -n $(players_of "$k") ]] || die "$k holds no board"
-        public "$v" "$(field "$k/rec" rev)"
+        public "$v" "$k"
     else
         r=${p#apps/}
         above "${r%/*}" "$v" "$((10#$v))"
+    fi
+    if ((join)); then
+        say "$what: $pj joins $p"
+        join_place "$p" $pj
+        readback "$p"
+        rebuild
+        for r in fw/index.json player/index.json; do
+            [[ $p == fw/* || $r == player/index.json ]] || continue
+            fetch "$r" "$run/list.json"
+            for b in $pj; do
+                [[ " $(entry_boards "$run/list.json" "$v") " == *" $b "* ]] || die "$base/$r lists no $b under $v"
+            done
+        done
+        rm -f "${run:?}/got"
+        say "$what: $pj joined"
+        return 0
     fi
     say "$what: on from step $step"
     if ((step == 1)); then
@@ -1500,8 +1698,9 @@ recheck() {
             ss=$(sha "$k/pub/$name.sig")
             [[ $(awk -v n="$name" '$2 == n {print $1}' "$k/rec/sums-$b.txt") == "$fs" &&
                 $(awk -v n="$name.sig" '$2 == n {print $1}' "$k/rec/sums-$b.txt") == "$ss" ]] || die "$k/pub/$name is not its record"
-            line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$k/rec/ledger.txt" | tail -n 1)
-            [[ $(awk '{print $5}' <<< "$line") == "$ss" && $(awk '{print $7}' <<< "$line") == "$fs" ]] || die "$k/pub/$name is not its ledger line"
+            line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$k"/rec/ledger*.txt | tail -n 1)
+            [[ $(awk '{print $5}' <<< "$line") == "$ss" && ( $(awk '{print NF}' <<< "$line") == 6 || $(awk '{print $7}' <<< "$line") == "$fs" ) ]] ||
+                die "$k/pub/$name is not its ledger line"
         done < <(boards_of "$k")
     elif [[ $p == player/* ]]; then
         while read -r b name; do
@@ -1510,7 +1709,7 @@ recheck() {
             [[ $(awk -v n="$name" '$2 == n {print $1}' "$k/rec/sums-$b-player.txt") == "$fs" &&
                 $(awk -v n="$name.sig" '$2 == n {print $1}' "$k/rec/sums-$b-player.txt") == "$ss" ]] || die "$k/pub/$name is not its record"
             cmp -s "$k/pub/$name.sha256" <(printf '%s  %s\n' "$fs" "$name") || die "$k/pub/$name.sha256 is not the sum of $name"
-            line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$k/rec/ledger.txt" | tail -n 1)
+            line=$(awk -v t="$v" -v b="$b" '$1 == t && $2 == b' "$k"/rec/ledger*.txt | tail -n 1)
             [[ $(awk '{print $5}' <<< "$line") == "$ss" && $(awk '{print $7}' <<< "$line") == "$fs" ]] || die "$k/pub/$name is not its ledger line"
         done < <(players_of "$k")
     else

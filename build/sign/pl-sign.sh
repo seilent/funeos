@@ -164,8 +164,10 @@ elf=$a/$board_outdir/$board_arch/funeos
 es=$(sha "$elf")
 [[ $es == "$(sha "$b/$board_outdir/$board_arch/funeos")" ]] ||
     die "the mirrors' players differ: $es and $(sha "$b/$board_outdir/$board_arch/funeos")"
-cls=$(imagesh trust_class "$a/$board_outdir") || die "no trust class for $elf"
+cls=$(python3 "$repo/player/sig/keys.py" --trust "$a/build/sign" "$elf") || die "keys.py --trust refuses $elf"
 [[ $cls == release ]] || die "$elf is a $cls build, want release"
+[[ -f $a/$board_outdir/trust && $(< "$a/$board_outdir/trust") == "$cls" ]] ||
+    die "$elf is a $cls build, $a/$board_outdir/trust says $(cat "$a/$board_outdir/trust" 2> /dev/null || echo nothing)"
 imagesh hooks_check "$elf" "$elf" || die "$elf fails hooks_check"
 ver=$(imagesh tag_of "$elf")
 [[ $ver == "$tag" ]] || die "$elf carries the FUNEOS_VERSION tags ${ver//$'\n'/ }, want $tag alone"
@@ -194,7 +196,8 @@ key_row firmware
 held=$a/work/out/.pl-sign-held/$tag-$board
 checks() {
     local n
-    "$plslot" check "$1/$pname" --board "$board" --pin "$pinb" > "$1/check" && [[ $(head -n 1 "$1/check") == "ok "* ]] ||
+    env -i "${cenv[@]}" "$plslot" check "$1/$pname" --board "$board" --pin "$pinb" > "$1/check" &&
+        [[ $(head -n 1 "$1/check") == "ok "* ]] ||
         die "$plslot check refuses $1/$pname: $(head -n 1 "$1/check")"
     python3 "${st[@]}" plstrip --file "$1/$pname" --elf "$1/strip.elf" --notes "$1/strip.notes" > /dev/null
     [[ $(sha "$1/strip.elf") == "$es" ]] && cmp -s "$1/strip.notes" "$1/notes" ||

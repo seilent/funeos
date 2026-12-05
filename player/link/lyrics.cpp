@@ -30,7 +30,10 @@ uint8_t err_of(LrcCode c, bool named)
     case LrcCode::Busy:
         return proto::err::busy;
     case LrcCode::Synced:
+    case LrcCode::Syllable:
         return proto::err::refused;
+    case LrcCode::TooBig:
+        return proto::err::tooBig;
     }
     return proto::err::unknown;
 }

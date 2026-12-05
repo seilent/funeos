@@ -28,13 +28,21 @@ LrcCode lrc_store_put(const std::string& dir, const std::string& rel, const std:
                       int64_t now_s)
 {
     std::vector<std::string> plain;
-    bool synced = !lrc_parse((const uint8_t*)text.data(), text.size(), &plain).empty();
-    if (!synced && plain.empty())
+    bool cut = false;
+    std::vector<LrcLine> lines = lrc_parse((const uint8_t*)text.data(), text.size(), &plain, &cut);
+    if (cut)
+        return LrcCode::TooBig;
+    if (lines.empty() && plain.empty())
         return LrcCode::BadValue;
     std::string path = lrc_store_path(dir, rel);
     std::vector<uint8_t> old;
-    if (!synced && read_file(path, old, kLrcCap) && !lrc_parse(old.data(), old.size()).empty())
+    std::vector<LrcLine> was;
+    if (read_file(path, old, kLrcCap))
+        was = lrc_parse(old.data(), old.size());
+    if (lines.empty() && !was.empty())
         return LrcCode::Synced;
+    if (!lines.empty() && lrc_level(lines) < lrc_level(was))
+        return LrcCode::Syllable;
     errno = 0;
     if (!mkdirs(dir_of(path)) || !write_atomic(path, text.data(), text.size(), path + ".part")) {
         int err = errno;

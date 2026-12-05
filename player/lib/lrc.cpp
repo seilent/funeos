@@ -9,6 +9,12 @@
 
 namespace fd {
 
+static_assert(kLrcSylCost >= sizeof(LrcWord));
+static_assert(kLrcLineCost >= sizeof(LrcLine));
+static_assert(kLrcRoleCost >= sizeof(LrcRole));
+static_assert(kLrcLineMax < (1u << 15));
+static_assert(4 * kLrcTlvBytes + 8 + kLrcLineMax + kLrcSylMax * kLrcSylBytes <= kLrcRecMax);
+
 namespace {
 
 constexpr int64_t kMaxStampMs = 100LL * 3600 * 1000;
@@ -93,12 +99,18 @@ bool word_stamp(std::string_view s, size_t k, size_t& e, int64_t& ms)
     return true;
 }
 
-int32_t strip(std::string_view s, const std::vector<int64_t>& stamps, std::string& text, std::vector<LrcWord>& words)
+struct Syl {
+    uint32_t byte = 0;
+    int64_t ms = 0, end = -1;
+    bool joins = false;
+};
+
+int64_t strip(std::string_view s, std::string& text, std::vector<Syl>& syls, int64_t& first)
 {
-    std::vector<std::pair<uint32_t, int64_t>> at;
     std::string gap;
-    int64_t first = -1, last = -1;
+    int64_t open = -1, last = -1;
     bool pend = false;
+    first = -1;
     size_t k = 0;
     while (k < s.size() && (unsigned char)s[k] <= ' ')
         k++;
@@ -109,6 +121,8 @@ int32_t strip(std::string_view s, const std::vector<int64_t>& stamps, std::strin
         if ((c == '<' || c == '[') && word_stamp(s, k, e, v)) {
             if (first < 0)
                 first = v;
+            if (!pend)
+                open = v;
             last = v;
             pend = true;
             k = e;
@@ -119,43 +133,110 @@ int32_t strip(std::string_view s, const std::vector<int64_t>& stamps, std::strin
             k++;
             continue;
         }
+        if (pend && !syls.empty()) {
+            syls.back().end = open;
+            syls.back().joins = gap.empty();
+        }
         if (!pend)
             text += gap;
         else if (!text.empty() && !gap.empty())
             text += ' ';
         gap.clear();
-        if (pend)
-            at.push_back({(uint32_t)text.size(), last});
+        if (pend && syls.size() < kLrcSylMax)
+            syls.push_back({(uint32_t)text.size(), last, -1, false});
+        else if (pend)
+            syls.back().end = -1;
         pend = false;
         text += (char)c;
         k++;
     }
-    if (first < 0)
-        return -1;
+    if (pend && !syls.empty())
+        syls.back().end = open;
+    return pend ? last : -1;
+}
+
+int64_t base_of(const std::vector<int64_t>& stamps, int64_t first)
+{
     int64_t base = -1;
     for (int64_t v : stamps)
         if (v <= first && v > base)
             base = v;
-    if (base < 0)
-        base = stamps[0];
-    auto rel = [base](int64_t v) { return (int32_t)std::clamp<int64_t>(v - base, 0, INT32_MAX); };
+    return base < 0 ? stamps[0] : base;
+}
+
+int32_t rel(int64_t v, int64_t base) { return (int32_t)std::clamp<int64_t>(v - base, 0, INT32_MAX); }
+
+std::vector<LrcWord> place(const std::vector<Syl>& syls, int64_t base)
+{
+    std::vector<LrcWord> out;
+    out.reserve(syls.size());
     int32_t prev = 0;
-    for (const auto& w : at) {
-        prev = std::max(prev, rel(w.second));
-        words.push_back({w.first, prev});
+    for (const Syl& y : syls) {
+        prev = std::max(prev, rel(y.ms, base));
+        out.push_back({y.byte, y.joins, prev, y.end < 0 ? -1 : std::max(prev, rel(y.end, base))});
     }
-    return pend ? std::max(prev, rel(last)) : -1;
+    return out;
+}
+
+void move_words(std::vector<LrcWord>& words, int64_t by)
+{
+    for (LrcWord& w : words) {
+        w.ms = (int32_t)std::clamp<int64_t>(w.ms + by, 0, INT32_MAX);
+        w.end = (int32_t)std::clamp<int64_t>(w.end + by, 0, INT32_MAX);
+    }
 }
 
 void rebase(LrcLine& l, int64_t by)
 {
-    std::vector<LrcWord> kept;
-    for (const LrcWord& w : l.words)
-        if (w.ms + by >= 0)
-            kept.push_back({w.byte, (int32_t)(w.ms + by)});
-    l.words = std::move(kept);
+    move_words(l.words, by);
+    for (LrcRole& r : l.roles)
+        move_words(r.words, by);
     if (l.end_ms >= 0)
         l.end_ms = l.end_ms + by >= 0 ? (int32_t)(l.end_ms + by) : -1;
+}
+
+void ends(std::vector<LrcWord>& words, int32_t line_end, int64_t next)
+{
+    for (size_t k = 0; k < words.size(); k++) {
+        LrcWord& w = words[k];
+        int64_t e = w.end;
+        if (e < 0)
+            e = k + 1 < words.size() ? words[k + 1].ms : line_end >= 0 ? line_end : next >= 0 ? next : w.ms;
+        int64_t cap = k + 1 < words.size() ? std::max(w.ms, words[k + 1].ms) : INT32_MAX;
+        w.end = (int32_t)std::clamp<int64_t>(e, w.ms, cap);
+    }
+}
+
+size_t role_bytes(const LrcRole& r)
+{
+    std::string_view t = lrc_cut(r.text);
+    size_t n = lrc_kept(r.words, t.size());
+    return 2 * kLrcTlvBytes + 1 + t.size() + (n ? kLrcTlvBytes + n * kLrcSylBytes : 0);
+}
+
+void put16(std::string& b, size_t v)
+{
+    b += (char)(v & 0xFF);
+    b += (char)(v >> 8 & 0xFF);
+}
+
+void put32(std::string& b, uint32_t v)
+{
+    for (int k = 0; k < 4; k++)
+        b += (char)(v >> (8 * k) & 0xFF);
+}
+
+bool role_kind(std::string_view line, size_t i, LrcRoleKind& kind, size_t& body)
+{
+    static const char* const kRoleTags[] = {"[ro:]", "[tr:]", "[bg:]"};
+    static const LrcRoleKind kRoleKinds[] = {LrcRoleKind::Translit, LrcRoleKind::Translation, LrcRoleKind::Background};
+    for (int k = 0; k < 3; k++)
+        if (line.substr(i, 5) == kRoleTags[k]) {
+            kind = kRoleKinds[k];
+            body = i + 5;
+            return true;
+        }
+    return false;
 }
 
 bool id_tag(std::string_view t)
@@ -179,11 +260,23 @@ std::string lrc_path(const std::string& audio)
     return audio.substr(0, dot) + ".lrc";
 }
 
-std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n, std::vector<std::string>* plain)
+std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n, std::vector<std::string>* plain, bool* cut)
 {
+    struct Main {
+        size_t at = 0, copies = 0;
+        std::vector<int64_t> stamps;
+        int64_t base = -1;
+    };
+    struct RoleLine {
+        size_t main = 0;
+        LrcRoleKind kind = LrcRoleKind::Translit;
+        std::string_view body;
+    };
     std::vector<LrcLine> out;
     if (plain)
         plain->clear();
+    if (cut)
+        *cut = false;
     if (!p || n > kLrcCap)
         return out;
     size_t skip = n >= 3 && p[0] == 0xEF && p[1] == 0xBB && p[2] == 0xBF ? 3 : 0;
@@ -192,7 +285,10 @@ std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n, std::vector<std::stri
     std::string text = utf8_valid(s, len) ? std::string(s, len) : latin1_to_utf8(s, len);
     int64_t shift = 0;
     std::vector<int64_t> stamps;
-    size_t a = 0, kept = 0;
+    std::vector<Main> mains;
+    std::vector<RoleLine> roles;
+    size_t a = 0, kept = 0, parent = SIZE_MAX;
+    bool stamped = false, over = false;
     while (a < text.size()) {
         size_t b = text.find_first_of("\r\n", a);
         std::string_view line = std::string_view(text).substr(a, b == std::string::npos ? std::string::npos : b - a);
@@ -201,6 +297,13 @@ std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n, std::vector<std::stri
         size_t i = 0;
         while (i < line.size() && (line[i] == ' ' || line[i] == '\t'))
             i++;
+        LrcRoleKind kind = LrcRoleKind::Translit;
+        size_t body = 0;
+        if (stamped && role_kind(line, i, kind, body)) {
+            if (parent != SIZE_MAX)
+                roles.push_back({parent, kind, line.substr(body)});
+            continue;
+        }
         size_t tags = 0, ids = 0;
         while (i < line.size() && line[i] == '[') {
             size_t e = line.find(']', i);
@@ -225,16 +328,90 @@ std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n, std::vector<std::stri
                 plain->push_back(tags ? trim(line) : rest);
             continue;
         }
+        stamped = true;
+        parent = SIZE_MAX;
+        if (over)
+            continue;
         std::string line_text;
-        std::vector<LrcWord> words;
-        int32_t end_ms = strip(line.substr(i), stamps, line_text, words);
-        size_t cost = line_text.size() + words.size() * sizeof(LrcWord);
-        for (int64_t v : stamps) {
-            if (out.size() >= kMaxLines || kept + cost > kLrcCap)
-                break;
-            kept += cost;
-            out.push_back({v, line_text, words, end_ms});
+        std::vector<Syl> syls;
+        int64_t first = -1;
+        int64_t trail = strip(line.substr(i), line_text, syls, first);
+        int64_t base = first < 0 ? -1 : base_of(stamps, first);
+        std::vector<LrcWord> words = place(syls, base);
+        int32_t end_ms = trail < 0 ? -1 : std::max(words.empty() ? 0 : words.back().ms, rel(trail, base));
+        size_t cost = (line_text.size() + words.size() * kLrcSylCost + kLrcLineCost) * stamps.size();
+        if (out.size() + stamps.size() > kMaxLines || kept + cost > kLrcParseCap) {
+            over = true;
+            continue;
         }
+        kept += cost;
+        parent = mains.size();
+        size_t at = out.size();
+        for (int64_t v : stamps)
+            out.push_back({v, line_text, words, end_ms});
+        mains.push_back({at, out.size() - at, std::move(stamps), base});
+    }
+    for (LrcRoleKind k : {LrcRoleKind::Background, LrcRoleKind::Translit, LrcRoleKind::Translation}) {
+        std::vector<LrcRole> made(mains.size());
+        std::vector<uint8_t> have(mains.size());
+        for (const RoleLine& r : roles) {
+            if (r.kind != k)
+                continue;
+            const Main& m = mains[r.main];
+            LrcRole x;
+            x.kind = k;
+            std::vector<Syl> syls;
+            int64_t first = -1;
+            strip(r.body, x.text, syls, first);
+            if (x.text.empty())
+                continue;
+            x.words = place(syls, m.base >= 0 || first < 0 ? m.base : base_of(m.stamps, first));
+            if (!have[r.main]) {
+                made[r.main] = std::move(x);
+                have[r.main] = 1;
+                continue;
+            }
+            if (k != LrcRoleKind::Background)
+                continue;
+            LrcRole& g = made[r.main];
+            if (!g.words.empty()) {
+                auto last = std::max_element(g.words.begin(), g.words.end(),
+                                             [](const LrcWord& u, const LrcWord& v) { return u.byte < v.byte; });
+                last->joins = 0;
+            }
+            uint32_t at = (uint32_t)g.text.size() + 1;
+            g.text += ' ';
+            g.text += x.text;
+            for (LrcWord w : x.words) {
+                w.byte += at;
+                g.words.push_back(w);
+            }
+            std::stable_sort(g.words.begin(), g.words.end(),
+                             [](const LrcWord& u, const LrcWord& v) { return u.ms < v.ms; });
+            if (g.words.size() > kLrcSylMax) {
+                int32_t e = -1;
+                for (size_t q = kLrcSylMax - 1; q < g.words.size(); q++)
+                    e = std::max(e, g.words[q].end);
+                g.words.resize(kLrcSylMax);
+                g.words.back().end = e;
+            }
+        }
+        size_t total = 0;
+        for (size_t q = 0; q < mains.size(); q++)
+            if (have[q])
+                total += (made[q].text.size() + made[q].words.size() * kLrcSylCost + kLrcRoleCost) * mains[q].copies;
+        if (!total)
+            continue;
+        if (kept + total > kLrcParseCap) {
+            over = true;
+            continue;
+        }
+        kept += total;
+        for (size_t q = 0; q < mains.size(); q++)
+            for (size_t c = 0; have[q] && c < mains[q].copies; c++) {
+                std::vector<LrcRole>& to = out[mains[q].at + c].roles;
+                to.insert(std::find_if(to.begin(), to.end(), [k](const LrcRole& r) { return r.kind > k; }), made[q]);
+            }
     }
     if (plain && !out.empty())
         plain->clear();
@@ -245,7 +422,33 @@ std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n, std::vector<std::stri
     for (LrcLine& l : out)
         l.ms = std::min<int64_t>(l.ms - shift, kMaxStampMs);
     std::stable_sort(out.begin(), out.end(), [](const LrcLine& x, const LrcLine& y) { return x.ms < y.ms; });
+    for (size_t q = 0; q < out.size(); q++) {
+        LrcLine& l = out[q];
+        int64_t next = q + 1 < out.size() ? out[q + 1].ms - l.ms : -1;
+        ends(l.words, l.end_ms, next);
+        l.text.shrink_to_fit();
+        l.words.shrink_to_fit();
+        l.roles.shrink_to_fit();
+        for (LrcRole& r : l.roles) {
+            ends(r.words, l.end_ms, next);
+            r.text.shrink_to_fit();
+            r.words.shrink_to_fit();
+        }
+    }
+    out.shrink_to_fit();
+    if (cut)
+        *cut = over;
     return out;
+}
+
+uint8_t lrc_level(const std::vector<LrcLine>& lines)
+{
+    bool words = false, roles = false;
+    for (const LrcLine& l : lines) {
+        words = words || !l.words.empty();
+        roles = roles || !l.roles.empty();
+    }
+    return words ? (roles ? 2 : 1) : 0;
 }
 
 int lrc_at(const std::vector<LrcLine>& lines, int64_t ms)
@@ -280,6 +483,41 @@ std::string_view lrc_cut(std::string_view text)
     return text.substr(0, n ? n : kLrcLineMax);
 }
 
+size_t lrc_kept(const std::vector<LrcWord>& words, size_t cut)
+{
+    return (size_t)std::count_if(words.begin(), words.end(), [cut](const LrcWord& w) { return (size_t)w.byte < cut; });
+}
+
+void lrc_pack(const std::vector<LrcWord>& words, size_t cut, std::string& out)
+{
+    for (const LrcWord& w : words)
+        if ((size_t)w.byte < cut) {
+            put16(out, (size_t)w.byte | (size_t)w.joins << 15);
+            put32(out, (uint32_t)w.ms);
+            put32(out, (uint32_t)w.end);
+        }
+}
+
+LrcKeep lrc_keep(const LrcLine& l, size_t bound)
+{
+    LrcKeep k;
+    k.text = lrc_cut(l.text);
+    k.words = lrc_kept(l.words, k.text.size());
+    k.bytes = 3 * kLrcTlvBytes + 8 + k.text.size() + (k.words ? kLrcTlvBytes + k.words * kLrcSylBytes : 0);
+    size_t n = std::min<size_t>(l.roles.size(), 8);
+    for (size_t i = 0; i < n; i++) {
+        k.roles |= (uint8_t)(1u << i);
+        k.bytes += kLrcTlvBytes + role_bytes(l.roles[i]);
+    }
+    for (LrcRoleKind kind : {LrcRoleKind::Translation, LrcRoleKind::Translit, LrcRoleKind::Background})
+        for (size_t i = 0; i < n && k.bytes > bound; i++)
+            if (l.roles[i].kind == kind && (k.roles >> i & 1)) {
+                k.roles &= (uint8_t)~(1u << i);
+                k.bytes -= kLrcTlvBytes + role_bytes(l.roles[i]);
+            }
+    return k;
+}
+
 std::vector<LrcLine> lyrics_shift(const std::vector<LrcLine>& lines, int64_t ms)
 {
     std::vector<LrcLine> out = lines;
@@ -307,6 +545,7 @@ std::vector<LrcLine> lyrics_span(const std::vector<LrcLine>& lines, int64_t begi
         c.ms = 0;
         out.insert(out.begin(), std::move(c));
     }
+    out.shrink_to_fit();
     return out;
 }
 
@@ -330,6 +569,42 @@ uint32_t lyrics_crc(const std::vector<LrcLine>& lines, const std::vector<std::st
     else
         for (const std::string& t : plain)
             line(t);
+    return crc;
+}
+
+uint32_t lyrics_crc_full(const std::vector<LrcLine>& lines, const std::vector<std::string>& plain)
+{
+    if (lrc_have(lines, plain) != LrcHave::Synced)
+        return lyrics_crc(lines, plain);
+    uint8_t kind = 0;
+    uint32_t crc = crc32(&kind, 1);
+    std::string b;
+    for (const LrcLine& l : lines) {
+        LrcKeep k = lrc_keep(l, kLrcRecMax);
+        b.clear();
+        put32(b, (uint32_t)l.ms);
+        put32(b, (uint32_t)l.end_ms);
+        put16(b, k.text.size());
+        b += k.text;
+        put16(b, k.words);
+        lrc_pack(l.words, k.text.size(), b);
+        uint8_t roles = 0;
+        for (size_t i = 0; i < 8; i++)
+            roles += k.roles >> i & 1;
+        b += (char)roles;
+        for (size_t i = 0; i < l.roles.size() && i < 8; i++) {
+            if (!(k.roles >> i & 1))
+                continue;
+            const LrcRole& r = l.roles[i];
+            std::string_view t = lrc_cut(r.text);
+            b += (char)r.kind;
+            put16(b, t.size());
+            b += t;
+            put16(b, lrc_kept(r.words, t.size()));
+            lrc_pack(r.words, t.size(), b);
+        }
+        crc = crc32(b.data(), b.size(), crc);
+    }
     return crc;
 }
 

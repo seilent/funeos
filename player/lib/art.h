@@ -12,6 +12,7 @@
 #include <sys/types.h>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "../board/board.h"
@@ -157,6 +158,7 @@ struct FileRead {
     std::vector<uint8_t> bytes;
     std::vector<LrcLine> lines;
     std::vector<std::string> plain;
+    LrcSource source = LrcSource::None;
     uint64_t track = 0;
     bool span = false, sink = false;
     uint8_t left = 0;
@@ -715,6 +717,7 @@ private:
     int64_t art_free();
     void stat_card();
     void lrc_job(LrcJob& j);
+    void lrc_cut_log(uint64_t id);
     void get_job(GetJob& j);
     void upd_job(UpdJob& j);
     void upd_busy(const UpdJob& j);
@@ -851,6 +854,7 @@ private:
     std::deque<MvDone> mv_done_;
     std::deque<LrcJob> lrcs_;
     std::deque<LrcDone> lrc_done_;
+    std::unordered_set<uint64_t> lrc_cut_ids_;
     std::atomic<uint32_t> lyric_jobs_{0}, lyric_done_{0};
     std::deque<UpdJob> upds_;
     std::deque<UpdDone> upd_done_;

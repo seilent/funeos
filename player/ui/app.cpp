@@ -8241,6 +8241,8 @@ void App::want_lyrics()
     lyrics_.unread = storage_ || (sys_ && !sys_->mounted());
     if (!lyrics_.unread && read_file(lyrics_.path, raw, kLrcCap))
         lyrics_.src = lrc_parse(raw.data(), raw.size(), &lyrics_.plain);
+    if (!lyrics_.src.empty() || !lyrics_.plain.empty())
+        lyrics_.source = LrcSource::Beside;
     lyrics_text();
     lyrics_loaded();
     np_.lyrics_changed();
@@ -8338,6 +8340,8 @@ void App::lyrics_loaded()
         lyrics_.timed = !lyrics_.lines.empty();
     }
     lyrics_.crc = lyrics_crc(lyrics_.lines, lyrics_.plain);
+    lyrics_.crc_full = lyrics_crc_full(lyrics_.lines, lyrics_.plain);
+    lyrics_.level = lrc_level(lyrics_.src);
     if (lyr_hand_track_ == lyrics_.track && !lyrics_any())
         lyr_hand_track_ = kNone;
 }
@@ -9298,6 +9302,7 @@ bool App::file_read(FileRead& fr)
     }
     lyrics_.src = std::move(fr.lines);
     lyrics_.plain = std::move(fr.plain);
+    lyrics_.source = fr.source;
     lyrics_.span = fr.span;
     lyrics_.pending = false;
     lyrics_text();

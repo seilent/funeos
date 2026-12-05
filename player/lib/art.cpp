@@ -3423,12 +3423,23 @@ void ArtService::get_job(GetJob& j)
         get_done_.push_back(std::move(d));
 }
 
+void ArtService::lrc_cut_log(uint64_t id)
+{
+    if (lrc_cut_ids_.insert(id).second)
+        fprintf(stderr, "funeos: lyrics %016llx pass the parse cap, the lines past it are dropped\n",
+                (unsigned long long)id);
+}
+
 LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::string& beside)
 {
     LyricsFound found;
-    auto take = [&found](const uint8_t* p, size_t n, LrcSource src) {
+    uint64_t id = t < s.tracks() ? s.track(t).id : 0;
+    auto take = [this, &found, id](const uint8_t* p, size_t n, LrcSource src) {
         std::vector<std::string> plain;
-        std::vector<LrcLine> lines = lrc_parse(p, n, &plain);
+        bool cut = false;
+        std::vector<LrcLine> lines = lrc_parse(p, n, &plain, &cut);
+        if (cut)
+            lrc_cut_log(id);
         if (!lines.empty()) {
             found = {std::move(lines), {}, src};
             return true;
@@ -3443,8 +3454,11 @@ LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::str
         const LibTrack& tr = s.track(t);
         std::vector<std::string> plain;
         std::vector<LrcLine> lines;
+        bool cut = false;
         if (read_file(beside, b, kLrcCap))
-            lines = lrc_parse(b.data(), b.size(), &plain);
+            lines = lrc_parse(b.data(), b.size(), &plain, &cut);
+        if (cut)
+            lrc_cut_log(id);
         if (std::any_of(lines.begin(), lines.end(), [&tr](const LrcLine& l) {
                 return l.ms >= tr.begin_ms && (tr.end_ms == 0 || l.ms < tr.end_ms);
             }))
@@ -6638,11 +6652,13 @@ void ArtService::run()
             LyricsFound l = lyrics_for(*rd.view, &fr.sink);
             fr.lines = std::move(l.lines);
             fr.plain = std::move(l.plain);
+            fr.source = l.source;
             fr.status = fr.lines.empty() && fr.plain.empty() ? 0 : 1;
         } else if (rd.lrc && rd.snap) {
             LyricsFound l = lyrics_for(*rd.snap, rd.track, fr.path);
             fr.lines = std::move(l.lines);
             fr.plain = std::move(l.plain);
+            fr.source = l.source;
             fr.span = l.span;
             if (rd.track < rd.snap->tracks())
                 fr.track = rd.snap->track(rd.track).id;
@@ -6650,6 +6666,7 @@ void ArtService::run()
         } else if (rd.lrc) {
             fr.status = read_file(fr.path, fr.bytes, kLrcCap) ? 1 : 0;
             fr.lines = lrc_parse(fr.bytes.data(), fr.bytes.size(), &fr.plain);
+            fr.source = fr.lines.empty() && fr.plain.empty() ? LrcSource::None : LrcSource::Beside;
             fr.bytes.clear();
         } else {
             fr.status = read_or_tmp(fr.path, fr.bytes, 1u << 20);

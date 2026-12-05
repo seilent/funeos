@@ -221,6 +221,7 @@ constexpr bool kSaverGroundCut = true;
 constexpr bool kBackdropRows = true;
 constexpr bool kMixBands = true;
 constexpr bool kFlatRuns = false;
+constexpr bool kMoveGroundCut = false;
 constexpr int kSaverPhases = 4;
 constexpr bool kBtCleared = true;
 constexpr uint32_t kReceiverPeriod = 512;

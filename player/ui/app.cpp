@@ -35600,7 +35600,7 @@ void App::move_ops(Frame& f, int64_t at)
             o->src = kScreen;
             o->a = lg;
         }
-    if (ag > 0)
+    if (ag > 0 && !(board::kMoveGroundCut && m.from_home && accent_off()))
         if (Op* o = f.add(OpKind::Strip, kMoveGround)) {
             o->layer = kMvStrip;
             o->src = kScreen;

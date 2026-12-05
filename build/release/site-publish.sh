@@ -848,6 +848,7 @@ rebuild() {
         x=${d#"$run"/pull/}
         [[ ! -e $d/notes.txt ]] || die "the site read holds $x/notes.txt"
         [[ -f $kept/$x/rec/notes.txt ]] || die "no $kept/$x/rec/notes.txt for the feed entry of $x"
+        inman "$kept/$x" rec/notes.txt || die "$kept/$x/rec/notes.txt is not its MANIFEST line"
         cp "$kept/$x/rec/notes.txt" "$d/notes.txt"
     done
     mkdir -p "$gl/player"

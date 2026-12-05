@@ -226,6 +226,8 @@ search_list+=(search:500:nav:artists:navon:navsearch search:500:nav:songs:navon:
 [[ $board == v1 || $board == r1 ]] && search_list+=(search:500:rtl)
 shot_list+=("${search_list[@]}")
 [[ $board != pb ]] && shot_list+=(settings:1200:pivot:connect settings:1200:pivot:connect:wifion:usbon)
+shot_list+=(home:btoff settings:1200:pivot:system:btoff)
+[[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(settings:1200:pivot:connect:wifion:usbon:wifioff)
 [[ $board == dx160 || $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(settings:1200:pivot:power:bottom settings:1200:pivot:power:bottom:menuoff)
 [[ $board == dx160 ]] && shot_list+=(settings:1200:pivot:power:sleeplost settings:1200:pivot:power:sleepflag:sleeplost)
 [[ $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(settings:500:wb:0:row settings:500:wb:3:row
@@ -426,7 +428,7 @@ usbdac_list=(usbdac:500:host:none usbdac:500:host:connected usbdac:500:host:acti
     usbdac:500:host:dop usbdac:500:host:failed usbdac:500:host:guard usbdac:500:host:toast usbdac:500:pull:guard usbdac:500:eq
     usbdac:500:eq:edit)
 [[ $board == v1 || $board == r1 ]] && usbdac_list+=(usbdac:500:settings usbdac:500:settings:gain
-    usbdac:500:settings:feedback)
+    usbdac:500:settings:feedback usbdac:500:settings:btoff)
 [[ $board == v1 ]] && usbdac_list+=(usbdac:500:settings:output usbdac:500:settings:output:bt
     usbdac:500:settings:output:np usbdac:500:settings:output:sheet usbdac:500:settings:output:sheet2)
 [[ $board == v1 || $board == r1 ]] && usbdac_list+=(usbdac:500:settings:output:nooutput)
@@ -547,7 +549,7 @@ bt_shot() {
         $1 == ringpress:*:npbt* || $1 == ringpress:*:pairbt* || $1 == rowpress:*:bt* || $1 == pulldown:*:bt ||
         $1 == pulldown:*:press:bt || $1 == pulldown:*:cancel:bt || $1 == *:navbt || $1 == *:navbt:* ||
         $1 == settings:*:autobt || $1 == saver:*:phone* || $1 == lyind:*:bt ||
-        $1 == abl:*:bt || $1 == apk:*:bt ]]
+        $1 == abl:*:bt || $1 == apk:*:bt || $1 == *:btoff || $1 == *:btoff:* ]]
 }
 apps_shot() {
     [[ $1 == apps:* || $1 == rowpress:*:apps:* ]]

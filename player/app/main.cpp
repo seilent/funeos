@@ -3724,6 +3724,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 pr.nav_bar = true;
             if (w == "navright")
                 pr.nav_order = NavOrder::BackRight;
+            if (w == "btoff")
+                pr.bt_radio = false;
+            if (w == "wifioff")
+                pr.wifi_radio = false;
             for (const auto& b : buttons)
                 if (w == b.first)
                     pr.nav_button = b.second;
@@ -3802,6 +3806,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                return std::find(std::begin(nav_flags), std::end(nav_flags), w) != std::end(nav_flags);
                            }),
             f.end());
+    for (const char* w : {"btoff", "wifioff"})
+        f.erase(std::remove(f.begin() + 1, f.end(), std::string(w)), f.end());
     auto max30_at = std::find(f.begin() + 1, f.end(), "max30");
     bool max30 = max30_at != f.end();
     if (max30) {
@@ -11044,6 +11050,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT], wifi:MS[:STATE], webui:MS[:row|erase|rise], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
+                        "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "
                         "a trackartist field ARTISTS TRACK ARTIST, a trackfirst field a paused track before the shot, an onland field a leave copy unbuilt at a ringpress, rowpress or svcbrowse albumtap touch down, vol's plusat:D a + tap at D (plus taps at 900), MS after it; vol's lines:CASE the overlay's artist and title, CASE marks, markplain, marklatin, markstack, stack, caron, plain, cjk, tallartist or longmark; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");
         return 2;

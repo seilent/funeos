@@ -2110,6 +2110,8 @@ private:
     void home_focus_after_scroll(int64_t now);
     void stream_tick(int64_t now);
     void books_tick(int64_t now);
+    void radio_tick(int64_t now);
+    void radio_leave(PageId id, bool on_top, int64_t now);
     void home_item(const char* name, const char* sub, bool on, int64_t now, const char* by);
     void apps_tick(int64_t now);
     bool apps_waiting() const;
@@ -4060,7 +4062,7 @@ private:
     PressSlots home_items_;
     Scroll home_scroll_{ScrollKind::List, ScrollEdge::Lead};
     Velocity home_vel_;
-    bool home_drag_ = false, stream_ = false, books_item_ = false, started_ = false;
+    bool home_drag_ = false, stream_ = false, books_item_ = false, started_ = false, bt_item_ = board::kBtCleared;
     pos64 home_drawn_off_ = 0;
     fx touch_x_ = 0, touch_y_ = 0;
     int64_t touch_at_ = -1;

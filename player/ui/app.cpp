@@ -644,6 +644,7 @@ void App::start(int64_t now)
     svc_login_.start();
     pair_page_.set_model(bt_, bt_send_ != nullptr, bt_lost_, now);
     refresh_bt_sub(now);
+    radio_tick(now);
     rebuild_quickplay();
     for (size_t i = 0; i < items_.size(); i++)
         items_[i].alpha.set(i == (size_t)focus_ ? tok::type_homeItem_alpha : tok::type_homeItem_alphaDim);
@@ -7123,6 +7124,25 @@ void App::books_tick(int64_t now)
     home_item("books", books_sub_.c_str(), books_item_, now, "books_tick");
 }
 
+void App::radio_tick(int64_t now)
+{
+    bool bt = board::kBtCleared && prefs().bt_radio;
+    if (bt != bt_item_ && !(started_ && (phase_ == Phase::HomeEnter || phase_ == Phase::HomeExit))) {
+        bt_item_ = bt;
+        home_item("bluetooth", bt_sub_.c_str(), bt, now, "radio_tick");
+    }
+    for (bool on_top : {false, true}) {
+        if (!prefs().bt_radio) {
+            radio_leave(PageId::Bt, on_top, now);
+            radio_leave(PageId::CompanionPair, on_top, now);
+        }
+        if (!prefs().wifi_radio) {
+            radio_leave(PageId::Wifi, on_top, now);
+            radio_leave(PageId::Web, on_top, now);
+        }
+    }
+}
+
 void App::home_item(const char* name, const char* sub, bool on, int64_t now, const char* by)
 {
     Scope scope(Fit::Std, "home");
@@ -8105,6 +8125,27 @@ void App::stack_remove(PageId id)
             stack_[i] = unlinked(stack_[i]);
     stack_.erase(std::remove_if(stack_.begin(), stack_.end(), [id](const StackEntry& s) { return s.id == id; }),
                  stack_.end());
+}
+
+void App::radio_leave(PageId id, bool on_top, int64_t now)
+{
+    if (!in_stack(id) || !page_settled() || (top() == id) != on_top ||
+        (on_top && (phase_ != Phase::Page || over_ != Over::None)))
+        return;
+    if (id == PageId::Web) {
+        web_pop_ = false;
+        web_reopen_ = 0;
+    }
+    if (on_top) {
+        stack_.back() = unlinked(stack_.back());
+        pop_page(now);
+        return;
+    }
+    page_leave(id, now);
+    if (id == PageId::Bt)
+        leave_mode_page(id);
+    else
+        stack_remove(id);
 }
 
 void App::exit_stack()
@@ -14576,7 +14617,8 @@ void App::apply_prefs(const Prefs& in, int64_t now)
 #else
     nav_apply(p.nav_bar);
 #endif
-    if (p.nav_order != nav_order || p.nav_button != nav_button)
+    if (p.nav_order != nav_order || p.nav_button != nav_button ||
+        (p.bt_radio != radio && p.nav_bar && p.nav_button == NavButton::Bluetooth))
         full_redraw("apply_prefs_2");
 }
 
@@ -14871,8 +14913,9 @@ void App::usb_dac_rows()
     const BtDevice* d = bt_connected(bt_);
     bool headset = d && bt_.role == BtRole::Headphones;
     bool nout = player_ && player_->no_output();
-    int key = ((((gain ? 1 + (int)prefs().output_gain : 0) * 2 + (prefs().usb_feedback ? 1 : 0)) * 2 +
-                (int)prefs().usb_output) * 2 + (headset ? 1 : 0)) * 2 + (nout ? 1 : 0);
+    int key = (((((gain ? 1 + (int)prefs().output_gain : 0) * 2 + (prefs().usb_feedback ? 1 : 0)) * 2 +
+                 (int)prefs().usb_output) * 2 + (headset ? 1 : 0)) * 2 + (nout ? 1 : 0)) * 2 +
+              (prefs().bt_radio ? 1 : 0);
     if (key == usb_dac_rows_key_)
         return;
     usb_dac_rows_key_ = key;
@@ -14883,7 +14926,7 @@ void App::usb_dac_rows()
     if (board::kUacFeedback)
         r.push_back({UsbDacPage::Act::Feedback, "usb dac feedback", prefs().usb_feedback ? "on" : "off",
                      row_desc(K::UsbFeedback, bt_.role).words});
-    if (kUsbBtOutput) {
+    if (kUsbBtOutput && prefs().bt_radio) {
         bool jack = prefs().usb_output != UsbOutput::Bluetooth || !headset;
         const char* v = nout && jack ? "no audio output" : usb_output_word(prefs(), headset);
         r.push_back({UsbDacPage::Act::Output, "output", v, row_desc(K::UsbOutput, bt_.role).words});
@@ -15361,7 +15404,8 @@ void App::web_act(LedPage::Act a, int64_t now)
         return;
     switch (web_page_.focus_key()) {
     case K::WebAddress:
-        if (wifi_page_.model().saved_count != 0 || !wifi_send_ || phase_ != Phase::Page || over_ != Over::None)
+        if (wifi_page_.model().saved_count != 0 || !wifi_send_ || !prefs().wifi_radio || phase_ != Phase::Page ||
+            over_ != Over::None)
             return;
         wifi_page_.open(now);
         push_page(PageId::Wifi, now);
@@ -15719,7 +15763,7 @@ void App::web_press_pair(int64_t now)
 
 void App::web_open_page(int64_t now)
 {
-    if (!web_send_ || in_stack(PageId::Web) || !page_settled() || over_ != Over::None)
+    if (!web_send_ || !prefs().wifi_radio || in_stack(PageId::Web) || !page_settled() || over_ != Over::None)
         return;
     web_rows();
     web_pop_ = false;
@@ -15774,7 +15818,8 @@ void App::web_tick(int64_t now)
 {
     play_edge();
     bool low = battery_ >= 0 && battery_ <= kWebLowBattery && !(sys_ && sys_->charging());
-    if (web_back_ && (!web_send_ || in_stack(PageId::Web) || last_input_ != web_back_in_ || storage_ || low))
+    if (web_back_ && (!web_send_ || !prefs().wifi_radio || in_stack(PageId::Web) || last_input_ != web_back_in_ ||
+                      storage_ || low))
         web_back_ = false;
     if (web_back_ && phase_ == Phase::Home)
         web_open_page(now);
@@ -16250,7 +16295,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         return;
 #endif
     case SettingsPage::Act::Wifi:
-        if (phase_ != Phase::Page || over_ != Over::None || !wifi_send_)
+        if (phase_ != Phase::Page || over_ != Over::None || !wifi_send_ || !prefs().wifi_radio)
             return;
         if (press_take(PageId::Wifi, (int)SettingsPage::Key::Wifi))
             wifi_page_.scan();
@@ -16269,7 +16314,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         push_page(PageId::Led, now);
         return;
     case SettingsPage::Act::WebUi:
-        if (phase_ != Phase::Page || over_ != Over::None || !web_send_)
+        if (phase_ != Phase::Page || over_ != Over::None || !web_send_ || !prefs().wifi_radio)
             return;
         web_rows();
         web_pop_ = false;
@@ -24951,6 +24996,7 @@ void App::tick_at(int64_t now)
     }
     stream_tick(now);
     books_tick(now);
+    radio_tick(now);
     apps_tick(now);
     svc_tick(now);
     if (pending_ && library_due(now)) {
@@ -45093,6 +45139,8 @@ bool App::bt_streams() const
 
 void App::pair_window(bool ring, int64_t now)
 {
+    if (!prefs().bt_radio)
+        return;
     if (!headset_streams()) {
         pair_start(ring, now);
         return;
@@ -45827,6 +45875,8 @@ bool App::jump_blocked(PageId to) const
 
 void App::open_bt_page(int64_t now)
 {
+    if (!prefs().bt_radio)
+        return;
     PageId mode = jump_mode();
     if (jump_blocked(PageId::Bt)) {
         guard_leave(mode, GuardGo::Bluetooth, now);
@@ -45872,7 +45922,7 @@ void App::open_search_page(int64_t now)
 
 void App::open_wifi_page(int64_t now)
 {
-    if (!wifi_send_)
+    if (!wifi_send_ || !prefs().wifi_radio)
         return;
     PageId mode = jump_mode();
     if (press_take(PageId::Wifi, (int)PageId::Wifi))
@@ -45959,7 +46009,7 @@ unsigned App::nav_set_of(bool home, PageId id) const
         live = id != PageId::Np && np_target();
         break;
     case NavButton::Bluetooth:
-        live = id != PageId::Bt;
+        live = id != PageId::Bt && prefs().bt_radio;
         break;
     case NavButton::Search:
         live = id != PageId::Search;

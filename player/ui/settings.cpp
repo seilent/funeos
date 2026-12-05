@@ -489,9 +489,9 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     bool debug = editing_ && edit_key_ == Key::UsbDebug ? debug_draft_ : info_.usb_debug_held || prefs_.usb_debug;
     if (!host && board::kAdbToggle)
         row(Key::UsbDebug, "usb debugging", debug ? "on" : "off", false);
-    if (board::kHasWifi && info_.wifi_saved >= 0)
+    if (board::kHasWifi && info_.wifi_saved >= 0 && prefs_.wifi_radio)
         row(Key::Wifi, "wi-fi", info_.wifi_saved > 0 ? std::to_string(info_.wifi_saved) + " saved" : "", true);
-    if (kWebUi && info_.web)
+    if (kWebUi && info_.web && prefs_.wifi_radio)
         row(Key::WebUi, "web ui", "", true);
     if (board::kHasWifi && info_.streaming)
         row(Key::Streaming, "streaming", prefs_.streaming ? "on" : "off", false);
@@ -509,9 +509,9 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     snprintf(dt, sizeof dt, "%04d-%02d-%02d %02d:%02d", w.tm_year + 1900, w.tm_mon + 1, w.tm_mday, w.tm_hour, w.tm_min);
     if (!host)
         row(Key::DateTime, "date/time", dt, true);
-    if (board::kCompanionCleared)
+    if (board::kCompanionCleared && prefs_.bt_radio)
         row(Key::Companion, "phone app", prefs_.companion ? "on" : "off", false);
-    if (board::kCompanionCleared && prefs_.companion)
+    if (board::kCompanionCleared && prefs_.companion && prefs_.bt_radio)
         row(Key::CompanionPair, "pair phone app", "", true);
     row(Key::Scrobble, "scrobble",
         scrobble_shown(prefs_.scrobble, info_.scrob_parked && !(editing_ && edit_key_ == Key::Scrobble)), false);

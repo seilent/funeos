@@ -45,4 +45,17 @@ Render render_backdrop_mem(const uint8_t* p, size_t n, int w, int h, int progres
                            const RenderPoll& poll, std::vector<uint8_t>& out, RenderStats* stats = nullptr,
                            std::string* why = nullptr);
 
+struct Scaler;
+
+class RowScale {
+public:
+    bool init(Arena& a, int w, int h, int ow, int oh, void (*put)(void* ctx, int y, const unsigned char* rgb),
+              void* ctx);
+    void push(int y, const unsigned char* rgb);
+    void finish();
+
+private:
+    Scaler* s_ = nullptr;
+};
+
 }

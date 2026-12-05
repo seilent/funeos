@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstring>
+#include <new>
 #include <time.h>
 #include <unistd.h>
 
@@ -191,6 +192,8 @@ void j_poll(j_common_ptr c)
     }
 }
 
+}
+
 struct Scaler {
     int W = 0, H = 0, width = 0;
     bool hdown = false, vdown = false;
@@ -209,6 +212,8 @@ struct Scaler {
     uint32_t sy = 0;
     jpeg_compress_struct* enc = nullptr;
     int64_t enc_ns = 0;
+    void (*put)(void* ctx, int y, const JSAMPLE* rgb) = nullptr;
+    void* ctx = nullptr;
 
     bool init(Arena& a, int w, int h, int cols, double x, double xw, double y, double yh, int rfirst, int rend,
               jpeg_compress_struct* e)
@@ -317,6 +322,10 @@ struct Scaler {
                 outl[x * 3 + c] = (JSAMPLE)std::min<uint32_t>(o, 255);
             }
         }
+        if (put) {
+            put(ctx, j++, outl);
+            return;
+        }
         int64_t t = now_ns();
         JSAMPROW r[1] = {outl};
         jpeg_write_scanlines(enc, r, 1);
@@ -410,7 +419,21 @@ struct Scaler {
     }
 };
 
+bool RowScale::init(Arena& a, int w, int h, int ow, int oh, void (*put)(void* ctx, int y, const unsigned char* rgb),
+                    void* ctx)
+{
+    void* m = a.alloc(sizeof(Scaler));
+    if (!m)
+        return false;
+    s_ = new (m) Scaler();
+    s_->put = put;
+    s_->ctx = ctx;
+    return s_->init(a, ow, oh, w, 0, w, 0, h, 0, h, nullptr);
 }
+
+void RowScale::push(int y, const unsigned char* rgb) { s_->push(y, rgb); }
+
+void RowScale::finish() { s_->finish(); }
 
 const char* render_rules() { return FUNEOS_RENDER_RULES; }
 

@@ -55,6 +55,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::SaverBlur: return "blurs the photo behind the saver";
     case K::LyricsStyle: return "the look of lyrics mode";
     case K::NoSynced: return "lyrics mode with no synced lyrics";
+    case K::MvStyle: return "the look of static mv";
     case K::Quickplay: return "the tile panel left of home";
     case K::ArtistPhoto: return "drawn behind now playing";
     case K::NavButton: return "assignable button on the nav bar";
@@ -272,6 +273,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::SaverBlur:
     case Key::LyricsStyle:
     case Key::NoSynced:
+    case Key::MvStyle:
     case Key::Quickplay:
     case Key::ArtistPhoto:
     case Key::NavBar:
@@ -420,8 +422,10 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     }
     row(Key::Gestures, "gestures", prefs_.gestures ? "on" : "off", false);
     row(Key::LyricsStyle, "lyrics style", lyrics_style_shown(prefs_.lyrics_style), false);
-    if ((editing_ && edit_key_ == Key::LyricsStyle ? original_.lyrics_style : prefs_.lyrics_style) == LyricsStyle::MV)
+    if ((editing_ && edit_key_ == Key::LyricsStyle ? original_.lyrics_style : prefs_.lyrics_style) == LyricsStyle::MV) {
         row(Key::NoSynced, "no synced lyrics", no_synced_shown(prefs_.no_synced), false);
+        row(Key::MvStyle, "mv style", mv_style_shown(prefs_.mv_style), false);
+    }
     pv = Pivot::Power;
     if (!host)
         row(Key::ScreenOff, "screen off after", row_minutes(prefs_.screen_off_s), false);
@@ -948,6 +952,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::SaverBlur:
     case Key::LyricsStyle:
     case Key::NoSynced:
+    case Key::MvStyle:
     case Key::BatteryPercent:
     case Key::Quickplay:
     case Key::ArtistPhoto:
@@ -1061,6 +1066,9 @@ std::vector<int> SettingsPage::codes(Key k) const
         for (UsbMode m : usb_picks())
             c.push_back((int)m);
         return c;
+    case Key::MvStyle:
+        n = (int)MvStyle::Count;
+        break;
     case Key::UsbDebug:
         if (info_.usb_debug_held)
             return {1};
@@ -1223,6 +1231,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.lyrics_style;
     case Key::NoSynced:
         return (int)p.no_synced;
+    case Key::MvStyle:
+        return (int)p.mv_style;
     case Key::BatteryPercent:
         return p.battery_percent;
     case Key::StatusVolume:
@@ -1376,6 +1386,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::NoSynced:
         p.no_synced = (NoSynced)v;
+        break;
+    case Key::MvStyle:
+        p.mv_style = (MvStyle)v;
         break;
     case Key::BatteryPercent:
         p.battery_percent = v != 0;

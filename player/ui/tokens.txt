@@ -1102,6 +1102,7 @@ mvCardY 0.93 ratio
 mvPillPadX 1.0 em
 mvPillPadY 0.35 em
 motion.mvCardFade 250 ms
+motion.mvPageFloor 1500 ms
 motion.mvStagger 125 ms
 motion.mvLeadStep 83 ms
 motion.mvLeadType 167 ms
@@ -1150,6 +1151,8 @@ mvContrast 4.5 ratio
 mvHalo 0.75 u
 mvHaloFade 1.6 u
 mvHaloDark 20 luma
+mvLegible 24 u
+mvLegibleA 0.625 alpha
 mvGrid 16 count
 mvBands 8 count
 mvFlash 0.97 alpha

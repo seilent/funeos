@@ -71,7 +71,7 @@ bool joins(const Op& n, const Op& o)
 {
     if (n.kind != OpKind::Quad || n.layer != o.layer || n.level != o.level || n.xf != o.xf || n.a != o.a ||
         n.sample != o.sample || n.blend != o.blend || n.frozen != o.frozen || n.gain != o.gain || n.lift != o.lift ||
-        !same(n.clip, o.clip))
+        n.post_a != o.post_a || n.post_v != o.post_v || !same(n.clip, o.clip))
         return false;
     Rect a = o.src, b = n.src;
     return (a.y0 == b.y0 && a.y1 == b.y1 && (a.x1 == b.x0 || b.x1 == a.x0)) ||
@@ -496,7 +496,7 @@ struct Lower {
             return 0;
         Rect rr = shifted(b.src, dx, dy);
         bool copy = b.kind == OpKind::Quad && b.blend == Blend::Copy && b.a >= 256 && b.xf.plain() && b.gain == 256 &&
-                    !b.lift;
+                    !b.lift && !b.post_a;
         if ((!copy && !(b.kind == OpKind::Fill && b.a >= 256 && !b.layer)) || rr.empty())
             return 0;
         auto alike = [&](const Op& o) { return same(o.src, b.src) && same(o.clip, b.clip); };
@@ -510,7 +510,7 @@ struct Lower {
                 continue;
             }
             if (o.kind != OpKind::Quad || o.blend != Blend::Over || !o.xf.plain() || o.a <= 0 || o.gain != 256 ||
-                o.lift || !alike(o))
+                o.lift || o.post_a || !alike(o))
                 break;
             ids[n++] = at++;
         }
@@ -775,7 +775,8 @@ struct Lower {
                 kernel_picks(fw, q.swivel);
         }
         int folds = src.fold > 0 ? 4 : 1;
-        if ((o.gain != 256 || o.lift) && (o.kind != OpKind::Quad || src.fmt != GlFmt::Opaque || folds > 1)) {
+        if ((o.gain != 256 || o.lift || o.post_a) &&
+            (o.kind != OpKind::Quad || src.fmt != GlFmt::Opaque || folds > 1)) {
             fail(GlLowered::Missing, from, o, 7);
             return;
         }
@@ -815,6 +816,25 @@ struct Lower {
                 continue;
             }
             gl_quad(fw, src, cut, g->m, tw, th);
+            if (o.post_a) {
+                int lo = o.lift, hi = ((255 * o.gain + 128) >> 8) + o.lift;
+                if ((lo < 0 && o.post_v > 0) || (hi > 255 && o.post_v < 255)) {
+                    int a = (int)g->alpha, t = (a * (256 - o.post_a) + 128) >> 8;
+                    GlDraw tone = *g;
+                    g->gain = 0;
+                    g->lift = o.post_v;
+                    g->alpha = (uint32_t)std::min((int)kGlAlphaOne, (a * o.post_a + (256 - t) / 2) / (256 - t));
+                    GlDraw* h = add();
+                    if (!h)
+                        return;
+                    *h = tone;
+                    h->alpha = (uint32_t)t;
+                    h->blend = GlBlend::Over;
+                } else {
+                    g->gain = (uint32_t)((o.gain * (256 - o.post_a) + 128) >> 8);
+                    g->lift = (o.lift * (256 - o.post_a) + o.post_v * o.post_a + 128) >> 8;
+                }
+            }
             if (folds == 1) {
                 pane(src, sub);
                 continue;

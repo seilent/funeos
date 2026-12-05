@@ -2146,6 +2146,9 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     size_t n = 2;
     bool latin = f.size() > n && f[n] == "latin";
     n += latin;
+    MvStyle style = MvStyle::Classic;
+    if (f.size() > n && mv_style_of(f[n], style))
+        n++;
     std::string form, look;
     if (f.size() > n + 1 && f[n] == "song") {
         form = f[n + 1];
@@ -2177,9 +2180,14 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     if (!bad && key >= 0)
         end = key + (tok::motion_saverFade >> kFxBits);
     if (bad || (touch >= 0 && key >= 0) || end > to) {
-        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN mvclip[:SECONDS[:latin][:song:FORM[:flat|:peak]][:touch=MS|"
-                        ":key=MS]], FORM plain, sub, long, blank, dense, burst or sparse, MS with its wake or fade "
-                        "inside SECONDS, FUNEOS_SHOT the frames dir\n");
+        std::string styles;
+        for (int i = 0; i < (int)MvStyle::Count; i++)
+            styles += std::string(!i ? "" : i + 1 < (int)MvStyle::Count ? ", " : " or ") + mv_style_word((MvStyle)i);
+        fprintf(stderr,
+                "funeos: FUNEOS_SHOT_SCREEN mvclip[:SECONDS[:latin][:STYLE][:song:FORM[:flat|:peak]]"
+                "[:touch=MS|:key=MS]], STYLE %s, FORM plain, sub, long, blank, dense, burst or sparse, MS with its "
+                "wake or fade inside SECONDS, FUNEOS_SHOT the frames dir\n",
+                styles.c_str());
         return 2;
     }
     if ((touch >= 0 && touch < kShowMs) || (key >= 0 && key < kShowMs)) {
@@ -2243,6 +2251,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     pr.background = Background::Gray;
     pr.accent_off = false;
     pr.lyrics_style = LyricsStyle::MV;
+    pr.mv_style = style;
     pr.lyrics_mode = true;
     prefs.set(pr, 0);
     ArtService art;
@@ -2350,6 +2359,8 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
         printf("funeos: mvclip %zu shots in %lld ms, %.1f a minute\n", shots.size(), (long long)pl->end,
                (double)shots.size() * 60000 / (double)std::max<int64_t>(1, pl->end));
     }
+    printf("funeos: mvclip ops %s peak %d least room %d drops %u fx drops %u\n", mv_style_word(style),
+           app.saver().mv_ops_peak(), app.saver().mv_ops_least(), app.saver().mv_drops(), app.saver().mv_fx_drops());
     printf("funeos: mvclip %d s: %d frames -> %s\n", secs, idx, out.c_str());
     return 0;
 }
@@ -5804,7 +5815,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 {"navbutton", K::NavButton},     {"bootlogo", K::BootLogo},   {"hold", K::Hold},
                 {"background", K::Background},
                 {"swapkeys", K::SwapKeys},       {"fourthkey", K::FourthKey},
-                {"lyricsstyle", K::LyricsStyle}, {"nosynced", K::NoSynced},
+                {"lyricsstyle", K::LyricsStyle}, {"nosynced", K::NoSynced},   {"mvstyle", K::MvStyle},
                 {"artists", K::Artists},
             };
             K k = K::None;
@@ -5815,7 +5826,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 fprintf(stderr, "shot: unknown settings key %s\n", which.c_str());
                 return 2;
             }
-            if (which == "usbmodemtp" || which == "nosynced") {
+            if (which == "usbmodemtp" || which == "nosynced" || which == "mvstyle") {
                 Prefs pr = shot_prefs.get();
                 if (which == "usbmodemtp")
                     pr.usb_mode = UsbMode::Mtp;

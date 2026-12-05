@@ -1,0 +1,130 @@
+#include "mvlook.h"
+
+#include <iterator>
+
+#include "../core/curves.h"
+
+namespace fd {
+
+namespace {
+
+constexpr uint32_t kLetterWhite = 0xffffff;
+constexpr uint8_t kLetterVerse = 0, kLetterChorus = 1;
+
+constexpr MvLayout letter_verse()
+{
+    MvLayout k;
+    k.form = MvForm::BigRow;
+    k.parts = 2;
+    k.part[0] = {MvPlace::Home, mv_fr(0.1), mv_fr(0.19), mv_anchor(kMvLeft, kMvTop)};
+    k.part[1] = {MvPlace::Home, mv_fr(0.9), mv_fr(0.86), mv_anchor(kMvRight, kMvBottom)};
+    k.size = fx_int(46);
+    k.min_size = fx_int(24);
+    k.lines = 2;
+    k.rows_h = mv_fr(0.3);
+    k.split = true;
+    k.kana = mv_fr(0.72);
+    k.kana_drop = mv_fr(0.36);
+    k.pitch = mv_fr(0.95);
+    k.line_pitch = mv_fr(1.38);
+    k.indent = mv_fr(0.4);
+    k.fade = true;
+    k.in_ms = fx_int(1800);
+    k.move_ms = fx_int(1800);
+    k.rgb = kLetterWhite;
+    k.rgb_light = kLetterWhite;
+    k.halo = 0;
+    return k;
+}
+
+constexpr MvLayout letter_chorus()
+{
+    MvLayout k = letter_verse();
+    k.part[0] = {MvPlace::Home, mv_fr(0.1), mv_fr(0.085), mv_anchor(kMvLeft, kMvTop)};
+    k.part[1] = {MvPlace::Home, mv_fr(0.9), mv_fr(0.915), mv_anchor(kMvRight, kMvBottom)};
+    k.size = fx_int(72);
+    k.min_size = fx_int(30);
+    k.rows_h = mv_fr(0.42);
+    k.kana = mv_fr(0.62);
+    k.kana_drop = mv_fr(0.25);
+    k.pitch = mv_fr(0.86);
+    k.line_pitch = mv_fr(1.25);
+    k.in_ms = fx_int(450);
+    k.move_ms = fx_int(450);
+    return k;
+}
+
+constexpr MvLayout kLetterLayouts[] = {letter_verse(), letter_chorus()};
+
+constexpr uint8_t kLetterVerseDeck[] = {kLetterVerse}, kLetterChorusDeck[] = {kLetterChorus}, kLetterPage[] = {2};
+
+constexpr MvDeckSet letter_page(MvRole r, const uint8_t* deck)
+{
+    return {r, {deck, deck}, kLetterPage, 1, MvStep::Block, kMvAny, kMvAny, false, true, 0};
+}
+
+constexpr MvDeckSet kLetterDecks[] = {
+    letter_page(MvRole::Intro, kLetterVerseDeck),  letter_page(MvRole::Verse, kLetterVerseDeck),
+    letter_page(MvRole::Bridge, kLetterVerseDeck), letter_page(MvRole::LastVerse, kLetterVerseDeck),
+    letter_page(MvRole::Outro, kLetterVerseDeck),  letter_page(MvRole::Chorus, kLetterChorusDeck),
+};
+
+constexpr MvEvent letter_bars()
+{
+    MvEvent e{MvEvKind::Bars, MvEvGroup::Under, MvMark::LineStart};
+    e.offset_ms = 250;
+    e.dur_ms = -1;
+    e.role = MvRole::Chorus;
+    e.except = true;
+    e.sung = true;
+    e.top = mv_fr(0.129);
+    e.bottom = mv_fr(0.129);
+    return e;
+}
+
+constexpr MvEvent kLetterEvents[] = {
+    {MvEvKind::Fill, MvEvGroup::Under, MvMark::Entry, 0, -1150, 1000, (uint8_t)Curve::EaseIn, 0, mv_fr(0.55),
+     kLetterWhite},
+    letter_bars(),
+    {MvEvKind::Blur, MvEvGroup::Ground, MvMark::TrackStart, 0, 0, 600},
+    {MvEvKind::Blur, MvEvGroup::Ground, MvMark::Change, 0, 0, 1000, 0, 0, 0, 0, MvRole::Chorus},
+    {MvEvKind::Fill, MvEvGroup::Over, MvMark::Entry, 0, -150, 500, (uint8_t)Curve::EaseIn, mv_fr(0.95), 0,
+     kLetterWhite},
+    {MvEvKind::Card, MvEvGroup::Over, MvMark::TrackStart},
+    {MvEvKind::Fill, MvEvGroup::Over, MvMark::TrackEnd, 0, -2000, 2000, 0, 0, kOne, 0x000000},
+};
+
+constexpr MvLook letterbox_look()
+{
+    MvLook k;
+    k.style = MvStyle::Letterbox;
+    k.word = "letterbox";
+    k.shown = "letterbox";
+    k.layouts = kLetterLayouts;
+    k.n_layouts = (uint8_t)std::size(kLetterLayouts);
+    for (auto& r : k.role)
+        r[0] = r[1] = kLetterVerse;
+    k.role[(int)MvRole::Chorus][0] = k.role[(int)MvRole::Chorus][1] = kLetterChorus;
+    k.role[(int)MvRole::Tail][0] = k.role[(int)MvRole::Tail][1] = kLetterChorus;
+    k.decks = kLetterDecks;
+    k.n_decks = (uint8_t)std::size(kLetterDecks);
+    k.events = kLetterEvents;
+    k.n_events = (uint16_t)std::size(kLetterEvents);
+    k.engine = true;
+    k.slots = 3;
+    k.blur_levels = 2;
+    k.blur[0] = mv_fr(0.012);
+    k.blur[1] = mv_fr(0.035);
+    k.entry_at_marking = true;
+    k.end_at_marking = true;
+    k.join_sections = 2;
+    k.no_last_verse = true;
+    return k;
+}
+
+}
+
+constexpr MvLook kMvLetterbox = letterbox_look();
+static_assert(mv_valid(kMvLetterbox), "every id in the look is in range and no keep page has a lead_ms");
+
+}

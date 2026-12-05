@@ -135,6 +135,17 @@ lib ui/prefs.cpp
 lib ui/quickplay.cpp
 lib ui/rows.cpp
 lib ui/saver.cpp
+lib ui/mvlook.cpp
+lib ui/mvsoftfocus.cpp
+lib ui/mvheadline.cpp
+lib ui/mvpillars.cpp
+lib ui/mvletterbox.cpp
+lib ui/mvmanuscript.cpp
+lib ui/mvgrayscale.cpp
+lib ui/mvstage.cpp
+lib ui/mvtape.cpp
+lib ui/mvposter.cpp
+lib ui/mvhud.cpp
 lib ui/scrollbar.cpp
 lib ui/settings.cpp
 lib ui/size.cpp

@@ -148,20 +148,23 @@ Pix tint_blend(Pix d, Pix c, int a)
 
 constexpr double kEdge = 1e-9;
 
-bool toned(const Op& o) { return o.gain != 256 || o.lift != 0; }
+bool toned(const Op& o) { return o.gain != 256 || o.lift != 0 || o.post_a != 0; }
 
 const Tone* tone_of(const Op& o, FrameScratch& sc)
 {
     if (!toned(o))
         return nullptr;
     for (int k = 0; k < 2; k++)
-        if (sc.tone_key[k][0] == o.gain && sc.tone_key[k][1] == o.lift)
+        if (sc.tone_key[k][0] == o.gain && sc.tone_key[k][1] == o.lift && sc.tone_key[k][2] == o.post_a &&
+            sc.tone_key[k][3] == o.post_v)
             return &sc.tone[k];
     int k = sc.tone_next;
     sc.tone_next ^= 1;
-    sc.tone[k].build(o.gain, o.lift);
+    sc.tone[k].build(o.gain, o.lift, o.post_a, o.post_v);
     sc.tone_key[k][0] = o.gain;
     sc.tone_key[k][1] = o.lift;
+    sc.tone_key[k][2] = o.post_a;
+    sc.tone_key[k][3] = o.post_v;
     return &sc.tone[k];
 }
 
@@ -726,10 +729,15 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
         return true;
     if (toned(q) && !mix_quad(q, l))
         return false;
-    if (l.fmt == LayerFmt::Cover && xf.angle == 0 && !xf.swivel && xf.scale > 0 && q.sample == Sample::Nearest) {
+    if (l.fmt == LayerFmt::Cover && xf.angle == 0 && !xf.swivel && xf.scale > 0) {
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
-        coverage_rect(l.s, l.mask, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, xf.scale,
-                      xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, q.rgb, q.a, !q.rest, l.dither);
+        Rect p{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy};
+        fx tx = xf.x + xf.scale * l.ox, ty = xf.y + xf.scale * l.oy;
+        if (q.sample == Sample::Nearest)
+            coverage_rect(l.s, l.mask, p, t.s, c, xf.scale, tx, ty, q.rgb, q.a, !q.rest, l.dither);
+        else
+            coverage_smooth_rect(off_rows(sc, false), l.s, l.mask, p, t.s, c.intersect(geom(q)), xf.scale, tx, ty,
+                                 q.rgb, q.a, !q.rest, l.dither);
         return true;
     }
     if (mix_quad(q, l)) {
@@ -1640,7 +1648,7 @@ void plan_run(const Frame& f, const FrameSources& src, const FrameScratch& sc, c
 bool cover_quad(const Op& q, const LayerRef& l)
 {
     return q.kind == OpKind::Quad && l.fmt == LayerFmt::Cover && !q.xf.hom && q.xf.angle == 0 && !q.xf.swivel &&
-           q.xf.scale > 0 && q.sample == Sample::Nearest && !(q.part && l.keyed);
+           q.xf.scale > 0 && !(q.part && l.keyed);
 }
 
 void plan_mv(const Frame& f, const FrameSources& src, const bool* top, int first, Rect clip, Plan& pl)
@@ -2230,7 +2238,7 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                     cover_rows_mix(cr, lr.s, p, gk, q.xf.scale, tx, ty, q.a, smooth, tone_of(q, sc));
                 else
                     cover_rows_add(cr, lr.s, lr.mask, p, gk, q.xf.scale, tx, ty, q.rgb, q.a, !q.rest, lr.runs,
-                                   lr.dither);
+                                   lr.dither, smooth);
             }
             const Op* fl = pl->vf >= 0 ? &f.ops[pl->vf] : nullptr;
             Rect fr = fl ? fl->src.intersect(fl->clip).intersect(r) : Rect{};
@@ -2522,8 +2530,9 @@ bool Op::same(const Op& o) const
 {
     return kind == o.kind && id == o.id && layer == o.layer && same_rect(src, o.src) && same_rect(bounds, o.bounds) &&
            xf == o.xf && a == o.a && same_rect(clip, o.clip) && sample == o.sample && blend == o.blend &&
-           rgb == o.rgb && gain == o.gain && lift == o.lift && frozen == o.frozen && part == o.part &&
-           rest == o.rest && join == o.join && copy == o.copy && level == o.level;
+           rgb == o.rgb && gain == o.gain && lift == o.lift && post_a == o.post_a && post_v == o.post_v &&
+           frozen == o.frozen && part == o.part && rest == o.rest && join == o.join && copy == o.copy &&
+           level == o.level;
 }
 
 Rect op_bounds(const Op& o) { return o.bounds.empty() ? geom(o) : o.bounds; }
@@ -3559,6 +3568,10 @@ void hash_op(Fnv& h, const Op& o, bool member, int depth)
     if (o.gain != 256 || o.lift) {
         h.put(o.gain);
         h.put(o.lift);
+    }
+    if (o.post_a) {
+        h.put(o.post_a);
+        h.put(o.post_v);
     }
     h.put(o.frozen);
     h.put(o.part);

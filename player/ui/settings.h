@@ -145,6 +145,7 @@ public:
         SaverBlur,
         LyricsStyle,
         NoSynced,
+        MvStyle,
         ClockFormat,
         BatteryPercent,
         StatusVolume,

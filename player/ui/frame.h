@@ -34,7 +34,7 @@ struct Op {
     Sample sample = Sample::Nearest;
     Blend blend = Blend::Over;
     uint32_t rgb = 0;
-    int gain = 256, lift = 0;
+    int gain = 256, lift = 0, post_a = 0, post_v = 0;
     bool frozen = false;
     bool part = false;
     bool rest = false;
@@ -367,7 +367,7 @@ struct FrameScratch {
     Surface rows_out{};
     Rect rows_done;
     Tone tone[2];
-    int tone_key[2][2] = {{-1, 0}, {-1, 0}}, tone_next = 0;
+    int tone_key[2][4] = {{-1, 0, 0, 0}, {-1, 0, 0, 0}}, tone_next = 0;
     std::vector<std::pair<const void*, int>> stale;
     std::vector<uint8_t> row_cover, row_fuse, row_under, row_fill, row_k;
     std::vector<Pix> row_g;

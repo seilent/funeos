@@ -84,34 +84,6 @@ bool blank(uint32_t c)
     return c == ' ' || c == 0xA0 || (c >= 0x2000 && c <= 0x200A) || c == 0x202F || c == 0x205F || c == 0x3000;
 }
 
-bool opens(uint32_t c)
-{
-    switch (c) {
-    case '(':
-    case '[':
-    case '{':
-    case 0x2018:
-    case 0x201C:
-    case 0x3008:
-    case 0x300A:
-    case 0x300C:
-    case 0x300E:
-    case 0x3010:
-    case 0x3014:
-    case 0x3016:
-    case 0x3018:
-    case 0x301A:
-    case 0x301D:
-    case 0xFF08:
-    case 0xFF3B:
-    case 0xFF5B:
-    case 0xFF5F:
-        return true;
-    default:
-        return false;
-    }
-}
-
 bool closes(uint32_t c)
 {
     switch (c) {
@@ -151,6 +123,9 @@ bool closes(uint32_t c)
     case 0xFF3D:
     case 0xFF5D:
     case 0xFF60:
+    case 0xFF61:
+    case 0xFF63:
+    case 0xFF64:
         return true;
     default:
         return false;
@@ -162,14 +137,48 @@ bool small_kana(uint32_t c)
     static constexpr uint32_t k[] = {0x3041, 0x3043, 0x3045, 0x3047, 0x3049, 0x3063, 0x3083, 0x3085,
                                      0x3087, 0x308E, 0x3095, 0x3096, 0x30A1, 0x30A3, 0x30A5, 0x30A7,
                                      0x30A9, 0x30C3, 0x30E3, 0x30E5, 0x30E7, 0x30EE, 0x30F5, 0x30F6};
-    return (c >= 0x31F0 && c <= 0x31FF) || std::binary_search(std::begin(k), std::end(k), c);
+    return (c >= 0x31F0 && c <= 0x31FF) || (c >= 0xFF67 && c <= 0xFF6F) ||
+           std::binary_search(std::begin(k), std::end(k), c);
+}
+
+}
+
+bool opens(uint32_t c)
+{
+    switch (c) {
+    case '(':
+    case '[':
+    case '{':
+    case 0x2018:
+    case 0x201C:
+    case 0x3008:
+    case 0x300A:
+    case 0x300C:
+    case 0x300E:
+    case 0x3010:
+    case 0x3014:
+    case 0x3016:
+    case 0x3018:
+    case 0x301A:
+    case 0x301D:
+    case 0xFF08:
+    case 0xFF3B:
+    case 0xFF5B:
+    case 0xFF5F:
+    case 0xFF62:
+        return true;
+    default:
+        return false;
+    }
 }
 
 bool sticks(uint32_t c)
 {
-    return closes(c) || small_kana(c) || c == 0x30FB || c == 0x30FC || c == 0x3005 || c == 0x309D || c == 0x309E ||
-           c == 0x30FD || c == 0x30FE || (c >= 0x3099 && c <= 0x309C);
+    return closes(c) || small_kana(c) || c == 0x30FB || c == 0x30FC || c == 0x3005 || c == 0x303B || c == 0x309D ||
+           c == 0x309E || c == 0x30FD || c == 0x30FE || (c >= 0x3099 && c <= 0x309C) || c == 0xFF65 || c == 0xFF70;
 }
+
+namespace {
 
 enum Script : uint8_t { kOther, kHan, kHira, kKata, kLatin };
 

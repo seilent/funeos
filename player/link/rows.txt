@@ -43,6 +43,7 @@ screens|navButton|navButton|choice|NAV BUTTON|play,np,bt,next,shuffle,search,set
 screens|gestures|gestures|toggle|GESTURES|off,on|OFF,ON||||
 screens|lyricsStyle|lyricsStyle|choice|LYRICS STYLE|text,mv|TEXT,STATIC MV||||
 screens|noSyncedLyrics|noSyncedLyrics|choice|NO SYNCED LYRICS|saver,text|SAVER,TEXT||||
+screens|mvStyle|mvStyle|choice|MV STYLE|classic,softfocus,headline,pillars,letterbox,manuscript,grayscale,stage,tape,poster,hud|CLASSIC,SOFT FOCUS,HEADLINE,PILLARS,LETTERBOX,MANUSCRIPT,GRAYSCALE,STAGE,TAPE,POSTER,HUD||||
 power|screenOffSeconds|screenOffSeconds|steps|SCREEN OFF AFTER|0,10,30,60,120,300,600,1800|OFF,10 S,30 S,1 MIN,2 MIN,5 MIN,10 MIN,30 MIN||||
 power|sleep|-|draft|SLEEP TIMER|0,15,30,45,60,90,120|OFF,15 MIN,30 MIN,45 MIN,60 MIN,90 MIN,120 MIN,120 MIN LEFT|0|999||
 power|idleShutdownMinutes|idleShutdownMinutes|steps|IDLE SHUTDOWN|0,5,10,30,60|OFF,5 MIN,10 MIN,30 MIN,60 MIN||||

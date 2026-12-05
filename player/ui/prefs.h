@@ -12,6 +12,7 @@
 #include "../lib/folders.h"
 #include "../sys/ledstate.h"
 #include "../sys/usb.h"
+#include "mvlook.h"
 #include "navkind.h"
 #include "palette.h"
 #include "steps.h"
@@ -79,6 +80,7 @@ struct Prefs {
     bool artist_photo = true;
     LyricsStyle lyrics_style = LyricsStyle::Text;
     NoSynced no_synced = NoSynced::Saver;
+    MvStyle mv_style = MvStyle::Classic;
     bool nav_bar = false;
     NavOrder nav_order = NavOrder::BackLeft;
     NavButton nav_button = NavButton::Play;
@@ -128,7 +130,7 @@ struct Prefs {
                saver_mode == o.saver_mode && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&
                lock_knob == o.lock_knob && power_menu == o.power_menu && off_keys == o.off_keys && hold == o.hold && swap_keys == o.swap_keys && fourth_key == o.fourth_key && boot_logo == o.boot_logo && remote == o.remote && artists == o.artists && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && screen_lock == o.screen_lock && saver_lyrics_scene == o.saver_lyrics_scene && saver_blur == o.saver_blur && quickplay == o.quickplay &&
-               artist_photo == o.artist_photo && lyrics_style == o.lyrics_style && no_synced == o.no_synced && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && gestures == o.gestures && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_debug == o.usb_debug && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
+               artist_photo == o.artist_photo && lyrics_style == o.lyrics_style && no_synced == o.no_synced && mv_style == o.mv_style && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && gestures == o.gestures && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_debug == o.usb_debug && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
                eq_graphic[1] == o.eq_graphic[1] && eq_preset[0] == o.eq_preset[0] && eq_preset[1] == o.eq_preset[1] &&
                eq_on[0] == o.eq_on[0] && eq_on[1] == o.eq_on[1] &&
                bt_role == o.bt_role && bt_codec == o.bt_codec &&

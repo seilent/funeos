@@ -212,7 +212,7 @@ struct OpIds {
 
 inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},   {16, 64}, {1, 15},   {16, 12},
                                                        {28, 12},  {40, 40}, {80, 48},  {128, 32},
-                                                       {160, 4},  {164, 16}, {180, 72}, {252, Frame::kOps}};
+                                                       {160, 4},  {164, 16}, {180, 92}, {252, Frame::kOps}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
                                         OpFamily::Adjust};
 inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands, OpFamily::MoveLeaveBands,
@@ -250,12 +250,14 @@ enum class LayerBlock : uint8_t {
     Pivot,
     Np,
     NpStrip,
+    Mv,
     Count
 };
 
 inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},  {32, 32},  {64, 16},
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
-                                                            {80, 16},  {96, 16},  {112, 16}, {298, 15}};
+                                                            {80, 16},  {96, 16},  {112, 16}, {298, 15},
+                                                            {313, 32}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -2557,10 +2559,9 @@ private:
     static_assert(layer_in(LayerBlock::Saver, kSvNp) && layer_in(LayerBlock::Saver, kSvBackdrop) &&
                       layer_in(LayerBlock::Saver, kSvTile) && layer_in(LayerBlock::Saver, kSvTile + kSvTiles - 1),
                   "the saver layer ids sit in the Saver block");
-    static_assert(Saver::kMvGround > kSvBackdrop && Saver::kMvEnd <= kSvTile &&
-                      Saver::kMvRule == kSvTile + kSvTiles && layer_in(LayerBlock::Saver, Saver::kMvRule) &&
-                      layer_in(LayerBlock::Saver, Saver::kMvShot),
-                  "the mv layer ids sit between the saver's, the rule strip and the second pose after its tiles");
+    static_assert(Saver::kMvGround == layer_ids(LayerBlock::Mv).first && layer_in(LayerBlock::Mv, Saver::kMvEnd - 1) &&
+                      !layer_in(LayerBlock::Mv, Saver::kMvEnd),
+                  "the mv layer ids fill the Mv block");
     void np_mask(bool on);
     void np_pre_tick(int64_t now);
     void np_pre_drop();
@@ -5353,7 +5354,7 @@ private:
     std::shared_ptr<BdImage> cover_img_;
     int64_t cover_read_at_ = -1000000;
     uint32_t room_seq_ = 0;
-    RoomWait mv_room_, cover_room_;
+    RoomWait mv_room_, mv_style_room_, cover_room_;
     uint64_t fold_want_ = 0, fold_asked_ = 0, fold_held_ = 0, fold_fail_ = 0;
     int64_t fold_at_ = -1, fold_ms_ = kAheadReadMs;
     long cover_anon_ = -1, cover_avail_ = -1;

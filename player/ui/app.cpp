@@ -10946,6 +10946,14 @@ uint64_t App::mv_key() const
 
 void App::mv_tick(int64_t now)
 {
+    if (MvStyle s = prefs().mv_style; s != saver_.mv_style()) {
+        if (!saver_.mv_ground_image() ||
+            room_wait(now, mv_style_room_, "mv style", (uint64_t)s + 1,
+                      saver_.mv_style_kb(Saver::mv_w(), Saver::mv_h(), s), true, saver_.shown() || room_still())) {
+            saver_.set_mv_style(s);
+            mv_style_room_ = RoomWait{};
+        }
+    }
     bool ahead = mv_ahead();
     if (!ahead && !saver_.visible(now))
         mv_fail_ = 0;
@@ -11005,7 +11013,7 @@ void App::mv_tick(int64_t now)
         if (!saver_.mv_ground_image())
             backend_.scratch().drop_mv();
         int w = Saver::mv_w(), h = Saver::mv_h();
-        long need = mv_need_kb(w, h);
+        long need = mv_need_kb(w, h) + saver_.mv_style_kb(w, h, saver_.mv_style());
         if (!room_wait(now, mv_room_, "mv ground", want, need, true, saver_.shown() || room_still()))
             return;
         MvAsk a;
@@ -11040,7 +11048,9 @@ void App::mv_tick(int64_t now)
             mv_held_until_ = now + mv_held_ms_;
             mv_room_ = RoomWait{};
         } else if (d.room) {
-            mv_room_ = RoomWait{d.id, mv_need_kb(Saver::mv_w(), Saver::mv_h()), room_seq_, true, true};
+            int w = Saver::mv_w(), h = Saver::mv_h();
+            mv_room_ = RoomWait{d.id, mv_need_kb(w, h) + saver_.mv_style_kb(w, h, saver_.mv_style()), room_seq_, true,
+                                true};
         } else {
             bare(d.id, d.why);
         }
@@ -11203,6 +11213,8 @@ void App::saver_text()
         album = shot_saver_album_;
 #endif
     saver_.set_track(title, artist, album, phone_track_);
+    if (!saver_.mv_ground_image())
+        saver_.set_mv_style(prefs().mv_style);
     if (lyrics_.pending && lyrics_.track == t && saver_lyr_key_.track == t && saver_lyr_key_.on)
         return;
     bool mv = saver_mv_due();
@@ -12314,7 +12326,7 @@ bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
     default:
         break;
     }
-    if ((id >= Saver::kMvGround && id < Saver::kMvEnd) || id == Saver::kMvRule || id == Saver::kMvShot)
+    if (id >= Saver::kMvGround && id < Saver::kMvEnd)
         return app->saver_.mv_layer(id, r);
     if (id >= kSvTile && id < kSvTile + kSvTiles) {
         const uint8_t* cov = nullptr;
@@ -12445,6 +12457,7 @@ void App::show_saver(int64_t now, uint32_t seed)
     t16_photo_ = ground_photo() != 0;
     saver_.show(now);
     mv_room_ = RoomWait{};
+    mv_style_room_ = RoomWait{};
     mv_held_ = 0;
     if constexpr (board::kSaverGroundCut) {
         lay_room_ = RoomWait{};
@@ -28012,7 +28025,7 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
         return &app.pivot_src_;
     if (layer_in(LayerBlock::Hud, id) || layer_in(LayerBlock::Adjust, id))
         return &ops;
-    return layer_in(LayerBlock::Saver, id) ? &app.saver_src_ : nullptr;
+    return layer_in(LayerBlock::Saver, id) || layer_in(LayerBlock::Mv, id) ? &app.saver_src_ : nullptr;
 }
 
 bool App::AppSrc::layer(uint16_t id, LayerRef& r) const

@@ -258,6 +258,14 @@ RowDesc desc(K k, BtRole role)
         return words("lyricsStyle", kind::choice, true, {"text", "mv"}, {"TEXT", "STATIC MV"});
     case K::NoSynced:
         return words("noSyncedLyrics", kind::choice, true, {"saver", "text"}, {"SAVER", "TEXT"});
+    case K::MvStyle: {
+        std::vector<std::string> v, w;
+        for (int i = 0; i < (int)MvStyle::Count; i++) {
+            v.push_back(mv_style_word((MvStyle)i));
+            w.push_back(row_upper(mv_style_shown((MvStyle)i)));
+        }
+        return words("mvStyle", kind::choice, true, std::move(v), std::move(w));
+    }
     case K::NavBar:
         return words("navBar", kind::toggle, true, toggle, toggle_words);
     case K::NavOrder:
@@ -387,6 +395,7 @@ bool web_row(K k)
     case K::ArtistPhoto:
     case K::LyricsStyle:
     case K::NoSynced:
+    case K::MvStyle:
     case K::NavBar:
     case K::NavOrder:
     case K::NavButton:

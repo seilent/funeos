@@ -66,6 +66,7 @@ const std::vector<DataKey>& data_keys()
         {"artistPhoto", U},
         {"lyricsStyle", U},
         {"noSyncedLyrics", U},
+        {"mvStyle", U},
         {"navBar", U},
         {"navOrder", U},
         {"navButton", U},

@@ -27,9 +27,56 @@ const uint8_t* cover_curve()
     return t.data();
 }
 
+static int glyph_walk(const stbtt_fontinfo* info, int gid, int depth, int& budget, int* box)
+{
+    int g = info->cff.size ? -1 : stbtt__GetGlyfOffset(info, gid);
+    if (g < 0 || ttSHORT(info->data + g) >= 0)
+        return 0;
+    if (depth > 16)
+        return -1;
+    stbtt_uint8* l = info->data + info->loca;
+    int whole = 1, end = info->indexToLocFormat ? info->glyf + (int)ttULONG(l + gid * 4 + 4)
+                                                : info->glyf + ttUSHORT(l + gid * 2 + 2) * 2;
+    for (int at = g + 10, more = 1; more;) {
+        if (--budget < 0 || at + 4 > end)
+            return -1;
+        stbtt_uint8* p = info->data + at;
+        int flags = ttUSHORT(p), part = ttUSHORT(p + 2), args = flags & 1 ? 4 : 2,
+            len = 4 + args + (flags & (1 << 3) ? 2 : flags & (1 << 6) ? 4 : flags & (1 << 7) ? 8 : 0);
+        if (!(flags & 2) || at + len > end || glyph_walk(info, part, depth + 1, budget, nullptr) < 0)
+            return -1;
+        stbtt_uint8* q = p + 4 + args;
+        int dx = flags & 1 ? ttSHORT(p + 4) : ttCHAR(p + 4), dy = flags & 1 ? ttSHORT(p + 6) : ttCHAR(p + 5),
+            sx = flags & (1 << 3) || flags & (1 << 6) || flags & (1 << 7) ? ttSHORT(q) : 16384,
+            sy = flags & (1 << 3) ? sx : flags & (1 << 6) ? ttSHORT(q + 2) : flags & (1 << 7) ? ttSHORT(q + 6) : 16384;
+        bool two = !(flags & (1 << 3)) && !(flags & (1 << 6)) && flags & (1 << 7);
+        if ((two && (ttSHORT(q + 2) || ttSHORT(q + 4))) || std::abs(sx) != 16384 || std::abs(sy) != 16384 ||
+            glyph_contours(info, part) < 0)
+            whole = 0;
+        int a = 0, b = 0, c = 0, d = 0;
+        if (box && whole && stbtt_GetGlyphBox(info, part, &a, &b, &c, &d)) {
+            box[0] = std::min(box[0], (sx > 0 ? a : -c) + dx);
+            box[1] = std::min(box[1], (sy > 0 ? b : -d) + dy);
+            box[2] = std::max(box[2], (sx > 0 ? c : -a) + dx);
+            box[3] = std::max(box[3], (sy > 0 ? d : -b) + dy);
+        }
+        at += len;
+        more = flags & (1 << 5);
+    }
+    return whole;
+}
+
+bool glyph_matched(const stbtt_fontinfo* info, int gid)
+{
+    int budget = 256;
+    return glyph_walk(info, gid, 0, budget, nullptr) < 0;
+}
+
 bool turn_glyph(const stbtt_fontinfo* info, float scale, int gid, int angle, int& w, int& h, int& xoff, int& yoff,
                 std::vector<uint8_t>& rows, float sx, float sy, float lift)
 {
+    if (glyph_matched(info, gid))
+        return false;
     stbtt_vertex* v = nullptr;
     int n = stbtt_GetGlyphShape(info, gid, &v);
     if (n <= 0)
@@ -124,54 +171,20 @@ int glyph_contours(const stbtt_fontinfo* info, int gid)
 
 bool glyph_parts_box(const stbtt_fontinfo* info, int gid, int& x0, int& y0, int& x1, int& y1)
 {
-    int g = info->cff.size ? -1 : stbtt__GetGlyfOffset(info, gid);
-    if (g < 0 || ttSHORT(info->data + g) >= 0)
+    int budget = 256, b[4] = {x0, y0, x1, y1};
+    if (glyph_walk(info, gid, 0, budget, b) != 1)
         return false;
-    stbtt_uint8* p = info->data + g + 10;
-    for (int more = 1; more;) {
-        int flags = ttUSHORT(p), part = ttUSHORT(p + 2), dx = 0, dy = 0, sx = 16384, sy = 16384;
-        p += 4;
-        if (!(flags & 2))
-            return false;
-        if (flags & 1) {
-            dx = ttSHORT(p);
-            dy = ttSHORT(p + 2);
-            p += 4;
-        } else {
-            dx = ttCHAR(p);
-            dy = ttCHAR(p + 1);
-            p += 2;
-        }
-        if (flags & (1 << 3)) {
-            sx = sy = ttSHORT(p);
-            p += 2;
-        } else if (flags & (1 << 6)) {
-            sx = ttSHORT(p);
-            sy = ttSHORT(p + 2);
-            p += 4;
-        } else if (flags & (1 << 7)) {
-            if (ttSHORT(p + 2) || ttSHORT(p + 4))
-                return false;
-            sx = ttSHORT(p);
-            sy = ttSHORT(p + 6);
-            p += 8;
-        }
-        if (std::abs(sx) != 16384 || std::abs(sy) != 16384 || glyph_contours(info, part) < 0)
-            return false;
-        int a = 0, b = 0, c = 0, d = 0;
-        if (stbtt_GetGlyphBox(info, part, &a, &b, &c, &d)) {
-            x0 = std::min(x0, (sx > 0 ? a : -c) + dx);
-            y0 = std::min(y0, (sy > 0 ? b : -d) + dy);
-            x1 = std::max(x1, (sx > 0 ? c : -a) + dx);
-            y1 = std::max(y1, (sy > 0 ? d : -b) + dy);
-        }
-        more = flags & (1 << 5);
-    }
+    x0 = b[0];
+    y0 = b[1];
+    x1 = b[2];
+    y1 = b[3];
     return true;
 }
 
 int glyph_outline_box(const stbtt_fontinfo* info, int gid, int& x0, int& y0, int& x1, int& y1)
 {
+    if (glyph_matched(info, gid))
+        return 0;
     stbtt_vertex* v = nullptr;
     int n = stbtt_GetGlyphShape(info, gid, &v);
     auto take = [&](int x, int y) {

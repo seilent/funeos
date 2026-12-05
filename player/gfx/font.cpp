@@ -922,7 +922,7 @@ Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor, float sx, float 
         std::vector<uint8_t> tmp((size_t)g.w * g.h);
         if (own)
             glyph_bitmap(f.info, tmp.data(), g.w, g.h, g.w, sc, sc, sx, ry, x0, y0, gid);
-        else
+        else if (!glyph_matched(f.info, gid))
             stbtt_MakeGlyphBitmapSubpixel(f.info, tmp.data(), g.w, g.h, g.w, sc, sc, sx, ry, gid);
         g.rot.resize(tmp.size());
         const uint8_t* cv = cover_curve();

@@ -17,6 +17,7 @@ inline int han_rise(int raw, fx rise) { return (int)(((int64_t)raw * rise * 2 + 
 bool turn_glyph(const stbtt_fontinfo* info, float scale, int gid, int angle, int& w, int& h, int& xoff, int& yoff,
                 std::vector<uint8_t>& rows, float sx = 0, float sy = 0, float lift = 0);
 int glyph_contours(const stbtt_fontinfo* info, int gid);
+bool glyph_matched(const stbtt_fontinfo* info, int gid);
 bool glyph_parts_box(const stbtt_fontinfo* info, int gid, int& x0, int& y0, int& x1, int& y1);
 int glyph_outline_box(const stbtt_fontinfo* info, int gid, int& x0, int& y0, int& x1, int& y1);
 void glyph_bitmap(const stbtt_fontinfo* info, uint8_t* out, int w, int h, int stride, float sx, float sy, float dx,

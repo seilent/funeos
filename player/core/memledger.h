@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <unistd.h>
 
 #include "../board/board.h"
 #include "log.h"
@@ -141,6 +142,38 @@ inline long meminfo_kb(const char* path, const char* key)
     long v = -1;
     meminfo_kbs(path, &key, &v, 1);
     return v;
+}
+
+inline long available_kb(const char* meminfo, bool* estimate = nullptr)
+{
+    const char* const keys[5] = {"MemAvailable:", "MemFree:", "Active(file):", "Inactive(file):", "SReclaimable:"};
+    long kb[5];
+    meminfo_kbs(meminfo, keys, kb, 5);
+    if (kb[0] >= 0 || kb[1] < 0 || kb[2] < 0 || kb[3] < 0 || kb[4] < 0)
+        return kb[0];
+    const char* s = strrchr(meminfo, '/');
+    char zone[256];
+    snprintf(zone, sizeof zone, "%.*szoneinfo", s ? (int)(s - meminfo + 1) : 0, meminfo);
+    FILE* f = fopen(zone, "r");
+    if (!f)
+        return -1;
+    char line[256];
+    long low = 0, pages = 0;
+    bool any = false;
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, " low %ld", &pages) == 1) {
+            low += pages;
+            any = true;
+        }
+    fclose(f);
+    if (!any)
+        return -1;
+    low *= sysconf(_SC_PAGESIZE) / 1024;
+    if (estimate)
+        *estimate = true;
+    auto keep = [low](long v) { return v - (v / 2 < low ? v / 2 : low); };
+    long avail = kb[1] - low + keep(kb[2] + kb[3]) + keep(kb[4]);
+    return avail > 0 ? avail : 0;
 }
 
 inline void start_line(long mem_total_kb)

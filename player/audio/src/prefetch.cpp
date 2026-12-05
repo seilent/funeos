@@ -109,7 +109,7 @@ void run()
                     continue;
                 }
                 if (avail < 0) {
-                    long kb = fd::mem::meminfo_kb(s.o.meminfo.c_str(), "MemAvailable:");
+                    long kb = fd::mem::available_kb(s.o.meminfo.c_str());
                     avail = kb > 0 ? (int64_t)kb * 1024 : 0;
                 }
                 plan(s, f, avail);

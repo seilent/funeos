@@ -2623,9 +2623,8 @@ UpdHooks recovery_hooks(const UpdEnv& e, const std::string& run, int& dog, int64
     h.now_ms = [] { return now_ns() / 1000000; };
     h.sleep_ms = [](int ms) { usleep((useconds_t)ms * 1000); };
     h.mem_available = [] {
-        std::string t = read_text("/proc/meminfo");
-        size_t at = t.find("MemAvailable:");
-        return at == std::string::npos ? (uint64_t)0 : (uint64_t)strtoull(t.c_str() + at + 13, nullptr, 10) * 1024;
+        long kb = mem::available_kb("/proc/meminfo");
+        return kb < 0 ? (uint64_t)0 : (uint64_t)kb * 1024;
     };
     std::function<void()> feed = h.feed;
     std::function<void(int)> pause = h.sleep_ms;
@@ -11637,6 +11636,11 @@ int main(int argc, char** argv)
         mem::start_line(mem::meminfo_kb("/proc/meminfo", "MemTotal:"));
         mem::g_fill = env("FUNEOS_FILLCAPS", "0") == "1";
     }
+    bool mem_estimate = false;
+    mem::available_kb("/proc/meminfo", &mem_estimate);
+    if (mem_estimate)
+        log_info("funeos: mem MemAvailable not in /proc/meminfo, the 3.14 estimate from MemFree, the file pages, "
+                 "SReclaimable and the zone low marks is used\n");
     bool gate_exit = false, present_lost = false;
 
     int cycles = atoi(env("FUNEOS_AUTO", "0").c_str());
@@ -12227,7 +12231,7 @@ int main(int argc, char** argv)
         if (!anon_swap_kb("/proc/self", &anon, &swap))
             return false;
         anon += swap - st.all.held_kb();
-        avail = mem_available_kb("/proc/meminfo");
+        avail = mem::available_kb("/proc/meminfo");
         return avail >= 0;
     };
     app.set_ahead_mem(mem);

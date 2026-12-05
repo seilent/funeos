@@ -5203,7 +5203,6 @@ bool ArtService::mv_cut(void* p)
 void ArtService::mv_job(MvAsk& a)
 {
     int64_t t0 = timing_ns();
-    const char* const keys[2] = {"SwapFree:", "MemAvailable:"};
     long mem[4][2] = {{-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}}, nice[2] = {0, 0};
     long long cpu[2][2] = {{0, 0}, {0, 0}};
     double enc = 0, ren = 0, rows = 0;
@@ -5227,7 +5226,10 @@ void ArtService::mv_job(MvAsk& a)
         cpu[k][1] = v[11];
         nice[k] = (long)v[15];
     };
-    auto room = [&](int k) { mem::meminfo_kbs("/proc/meminfo", keys, mem[k], 2); };
+    auto room = [&](int k) {
+        mem[k][0] = mem::meminfo_kb("/proc/meminfo", "SwapFree:");
+        mem[k][1] = mem::available_kb("/proc/meminfo");
+    };
     if (t0) {
         task(0);
         room(0);

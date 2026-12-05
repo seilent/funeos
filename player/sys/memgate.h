@@ -21,7 +21,6 @@ struct PageIn {
 };
 
 bool anon_swap_kb(const std::string& proc, long* anon, long* swap);
-long mem_available_kb(const std::string& meminfo);
 
 template <bool Ledger> struct GateModeSlot {
     static constexpr board::GateMode mode = board::kMem.gate;

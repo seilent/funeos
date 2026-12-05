@@ -30,8 +30,8 @@
 #include "../core/clock.h"
 #include "../core/jpeg.h"
 #include "../core/log.h"
+#include "../core/memledger.h"
 #include "../lib/util.h"
-#include "../sys/memgate.h"
 #include "admit.h"
 #include "keystxt.h"
 #include "proto.h"
@@ -881,7 +881,7 @@ const SvcManager::Run* SvcManager::blocker() const
 
 long SvcManager::mem_avail(const std::string& id, Slot& s)
 {
-    long avail = mem_available_kb(ops_->proc + "/meminfo");
+    long avail = mem::available_kb((ops_->proc + "/meminfo").c_str());
     if (avail >= 0)
         return avail;
     s.refused = true;
@@ -1062,7 +1062,7 @@ void SvcManager::mem_poll(int64_t now)
     if (now < mem_at_)
         return;
     mem_at_ = now + o_.sample_ms;
-    long avail = mem_available_kb(ops_->proc + "/meminfo");
+    long avail = mem::available_kb((ops_->proc + "/meminfo").c_str());
     if (avail < 0) {
         for (auto& p : runs_) {
             Run& r = *p;

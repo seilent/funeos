@@ -17,8 +17,8 @@
 #include "../board/board.h"
 #include "../core/clock.h"
 #include "../core/log.h"
+#include "../core/memledger.h"
 #include "../lib/util.h"
-#include "memgate.h"
 
 namespace fd {
 
@@ -142,7 +142,7 @@ int Mtp::start(int64_t now, const std::string& serial, const std::string& card_d
 {
     if (pid_ > 0)
         return 0;
-    long avail = mem_available_kb(p_.meminfo);
+    long avail = mem::available_kb(p_.meminfo.c_str());
     if (avail >= 0 && avail < kFloorKb) {
         fprintf(stderr, "funeos: mtp not started, MemAvailable %ld kB under %ld kB\n", avail, kFloorKb);
         return ENOMEM;

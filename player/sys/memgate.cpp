@@ -105,13 +105,6 @@ bool anon_swap_kb(const std::string& proc, long* anon, long* swap)
     return true;
 }
 
-long mem_available_kb(const std::string& meminfo)
-{
-    std::string t = read_small(meminfo);
-    size_t at = t.find("MemAvailable:");
-    return at == std::string::npos ? -1 : strtol(t.c_str() + at + 13, nullptr, 10);
-}
-
 bool MemGate::tick(int64_t ms, bool healthy)
 {
     if (off_ || !healthy || ++beats_ % kEvery != 0)

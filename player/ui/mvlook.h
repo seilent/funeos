@@ -112,7 +112,7 @@ struct MvLayout {
     const MvKey* keys = nullptr;
     uint8_t n_keys = 0, blink = 0;
     bool kept = false;
-    fx part_dx = 0, wrap = 0;
+    fx part_dx = 0, wrap = 0, piece_pitch = 0;
     const MvCount* count = nullptr;
     const char* cursor = nullptr;
     fx cursor_ms = 0, flicker_ms = 0;

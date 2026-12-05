@@ -10240,8 +10240,8 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
         const MvLayout& fl = l.stack && l.row->label_layout != kMvNone ? mv_layout(look, l.row->label_layout) : ly;
         int gap = lw ? fx_round(fx_mul(l.row->gap, fx_int(l.st.px))) : 0, fpx = l.stack ? l.lst.px : l.st.px;
         bool piece = r && laid[r - 1].row == l.row;
-        int pitch = fl.line_pitch && !piece ? fx_round(fx_mul(fl.line_pitch, fx_int(fpx)))
-                                            : fonts_.ascent(fpx) + fonts_.descent(fpx);
+        fx lp = piece ? ly.piece_pitch : fl.line_pitch;
+        int pitch = lp ? fx_round(fx_mul(lp, fx_int(fpx))) : fonts_.ascent(fpx) + fonts_.descent(fpx);
         base += r ? pitch : fonts_.ascent(fpx);
         int lbase = base;
         if (l.stack)

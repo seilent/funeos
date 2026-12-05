@@ -875,7 +875,8 @@ public:
     {
         int64_t ahead = lyric_boost_at();
         return move_.live() || phase_ == Phase::NpEnter || phase_ == Phase::NpExit || wake_.t0 >= 0 || finger_ ||
-               (np_.sliding() && now_ - np_.slide_at() < np_.slide_ms()) || (ahead >= 0 && now_ >= ahead);
+               glide_running(now_) || (np_.sliding() && now_ - np_.slide_at() < np_.slide_ms()) ||
+               (ahead >= 0 && now_ >= ahead);
     }
     void set_boost_lead(int ms) { boost_lead_ = ms; }
     int64_t lyric_boost_at() const;

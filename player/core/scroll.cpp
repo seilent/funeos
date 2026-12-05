@@ -37,6 +37,7 @@ constexpr int kLead = (int)(tok::motion_overscrollLead >> kFxBits);
 constexpr int kReleaseQp = (int)(tok::motion_overscrollReleaseQp >> kFxBits);
 constexpr pos64 kLand = tok::motion_overscrollLand;
 constexpr int64_t kNoTime = INT64_MIN;
+thread_local int64_t tl_glide_at = kNoTime;
 
 struct Tables {
     int64_t keep[kMaxStep + 1];
@@ -352,6 +353,7 @@ void Scroll::release(int64_t now, int64_t v_finger)
     v_ = v;
     last_ = now;
     fling_ = true;
+    tl_glide_at = now;
     if (kind_ != ScrollKind::List)
         return;
     int n = 0;
@@ -445,16 +447,21 @@ bool Scroll::step(int64_t now)
             v_ = 0;
             coast_ms_ = ease_ms_ = 0;
             back_ = pos_ < 0 || pos_ > limit_;
+            tl_glide_at = kNoTime;
             return true;
         }
         bool inside = write(p);
         v_ = v;
         if (!inside || abs64(v_) < stop_of(kind_)) {
             stop();
+            tl_glide_at = kNoTime;
             return true;
         }
     }
+    tl_glide_at = now;
     return true;
 }
+
+bool glide_running(int64_t now) { return tl_glide_at != kNoTime && now - tl_glide_at <= kWindow + kMaxStep; }
 
 }

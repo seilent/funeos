@@ -90,5 +90,6 @@ private:
 };
 
 int64_t fling_velocity(int64_t v_finger);
+bool glide_running(int64_t now);
 
 }

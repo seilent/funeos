@@ -4060,6 +4060,13 @@ Xform zm_zoom(double s)
     return xf;
 }
 
+Xform zm_zoom_at(fx scale, fx cx, fx cy)
+{
+    Xform xf = Xform::at(cx - fx_mul(scale, cx), cy - fx_mul(scale, cy));
+    xf.scale = scale;
+    return xf;
+}
+
 struct ZmNp {
     Layer layer;
     Image art_img;
@@ -4120,6 +4127,131 @@ struct ZmNp {
     }
 };
 
+struct ZmBand {
+    Rect r;
+    char kind;
+    bool art;
+};
+
+struct ZmBands {
+    Layer layer;
+    std::vector<ZmBand> parts;
+    std::string font;
+    int words = 0;
+
+    explicit ZmBands(const ZmNp& np)
+    {
+        constexpr NpLay l = np_lay();
+        const char* env = getenv("FUNEOS_FONTS");
+        font = std::string(env ? env : "/usr/share/funeos/fonts") + "/selawk.ttf";
+        Canvas c(layer);
+        c.ground(c.clip(), tok::color_bg);
+        c.blit(np.art_img, np.art.x0, np.art.y0);
+        int bx = px(tok::npArtX), by = px(tok::npArtTop) + std_px(tok::npArt) + px(tok::npBarGap);
+        Rect bar{bx, by, bx + std_px(tok::npArt), by + px(tok::npBarHeight)};
+        int cut = bar.x0 + (bar.x1 - bar.x0) * 2 / 5;
+        c.fill(Rect{bar.x0, bar.y0, cut, bar.y1}, 0xFFFFFF);
+        c.fill(Rect{cut, bar.y0, bar.x1, bar.y1}, 0x606060);
+        for (const Rect& r : np.rings)
+            c.coverage(np.ring.rot.data(), np.ring.w, np.ring.h, r.x0, r.y0, 0xFFFFFF, 256);
+        int tb = px(l.progress_y + l.time_y);
+        Rect artist = word(c, "Generated Artist", tok::type_npArtist_size, px(l.text_x), px(l.artist_y), false);
+        Rect album = word(c, "A Generated Album Title", tok::type_npAlbum_size, px(l.text_x), px(l.album_y), false);
+        word(c, "1:23", tok::type_npCount_size, px(l.text_x), tb, false);
+        word(c, "-2:47", tok::type_npCount_size, px(l.text_right), tb, true);
+        if (words != 4)
+            return;
+        fx title_top = l.title_y - fx_mul(tok::capHeight, tok::type_npViewTitle_size);
+        int e[] = {std::max(artist.y0, 0),
+                   (artist.y1 + album.y0 + 1) / 2,
+                   np.art.y0,
+                   bar.y0,
+                   bar.y1,
+                   px((l.progress_y + l.time_y + title_top) / 2),
+                   px(l.ring_y - tok::npRing / 2 - tok::npRingStroke),
+                   kPortraitH};
+        for (size_t i = 1; i < std::size(e); i++)
+            e[i] = std::min(std::max(e[i], e[i - 1]), kPortraitH);
+        int tx = px(tok::npArtX) + std_px(tok::npArt) / 2, rx = px((l.ring_x[0] + l.ring_x[1]) / 2);
+        parts = {{Rect{0, e[0], kPortraitW, e[1]}, 't', false}, {Rect{0, e[1], kPortraitW, e[2]}, 't', false},
+                 {Rect{0, e[2], kPortraitW, e[3]}, 'a', true},  {Rect{0, e[3], kPortraitW, e[4]}, 'a', true},
+                 {Rect{0, e[4], tx, e[5]}, 't', false},         {Rect{tx, e[4], kPortraitW, e[5]}, 't', false},
+                 {Rect{0, e[6], rx, e[7]}, 'r', false},         {Rect{rx, e[6], kPortraitW, e[7]}, 'r', false}};
+        parts.erase(std::remove_if(parts.begin(), parts.end(), [](const ZmBand& b) { return b.r.empty(); }),
+                    parts.end());
+    }
+    Rect word(Canvas& c, const char* text, fx size, int x, int base, bool right)
+    {
+        ZkWord w;
+        if (!zk_raster(font, text, text_px(size), w))
+            return Rect{};
+        int x0 = right ? x - w.w : x + w.x0;
+        c.coverage(w.cov.data(), w.w, w.h, x0, base + w.y0, 0xFFFFFF, 256);
+        words++;
+        return Rect{x0, base + w.y0, x0 + w.w, base + w.y0 + w.h};
+    }
+};
+
+struct ZmFlat5 {
+    long edge = 0, calls = 0, table = 0;
+};
+
+ZmFlat5 zm_flat5(const Frame& f, int i0, const FrameSources& src, Buffer& under)
+{
+    using T = LiveF::T;
+    ZmFlat5 n;
+    std::vector<int> mx(kPortraitW), my(kPortraitH);
+    Surface us = under.surface();
+    for (int i = i0; i < f.n; i++) {
+        const Op& o = f.ops[i];
+        LayerRef l;
+        if (o.kind != OpKind::Quad || !o.part || !src.layer(o.layer, l) || !l.mask || alpha5(o.a) == 0)
+            continue;
+        scale_taps(mx.data(), kPortraitW, o.xf.x, o.xf.scale);
+        scale_taps(my.data(), kPortraitH, o.xf.y, o.xf.scale);
+        T key = LiveF::pack(l.key), cv = 0, tv[256];
+        uint32_t ok[8] = {};
+        int cm = -1;
+        for (int y = 0; y < kPortraitH; y++) {
+            int j = my[y];
+            if (j < o.src.y0 || j >= o.src.y1)
+                continue;
+            const T* lr = l.s.row(j);
+            const uint8_t* m = l.mask + l.s.index(0, j);
+            const T* d = us.row(y);
+            for (int x = 0; x < kPortraitW; x++) {
+                int s = mx[x];
+                if (s < o.src.x0 || s >= o.src.x1 || m[s] == 0 || m[s] == 255 || d[x] == key)
+                    continue;
+                T v = lr[s];
+                int k = m[s];
+                n.edge++;
+                if (v != cv || k != cm) {
+                    n.calls++;
+                    cv = v;
+                    cm = k;
+                }
+                if (!(ok[k >> 5] >> (k & 31) & 1) || tv[k] != v) {
+                    n.table++;
+                    ok[k >> 5] |= 1u << (k & 31);
+                    tv[k] = v;
+                }
+            }
+        }
+    }
+    return n;
+}
+
+uint64_t zm_fnv(const Buffer& b)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (Pix p : b.pix) {
+        h ^= (uint64_t)p;
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
 void zm_np_ops(Frame& f, const ZmNp& np, const Xform& xf, int a, uint16_t id0, uint16_t masked, uint16_t opaque,
                Blend blend = Blend::Over)
 {
@@ -4158,6 +4290,7 @@ void zm_forms(const std::vector<std::string>& raws, bool t16)
     ZmNp np;
     ZmSrc src;
     Layer qp, home, list, arrive, page, menu, dialog, grid, bd;
+    ZmBands bands(np);
     zk_page(qp, 1);
     zk_page(home, 2);
     zk_page(list, 1);
@@ -4211,7 +4344,18 @@ void zm_forms(const std::vector<std::string>& raws, bool t16)
             br.keyed = false;
             uint16_t bl = (uint16_t)src.refs.size();
             src.refs.push_back(br);
-            int d = tok::motion_saverFade >> kFxBits;
+            int d = tok::motion_saverFade >> kFxBits, dr = tok::motion_saverFadeRings >> kFxBits,
+                lead = tok::motion_npT16PageLead >> kFxBits;
+            uint16_t nb = (uint16_t)src.refs.size();
+            src.refs.push_back(zm_ref(bands.layer, LayerFmt::Masked));
+            src.refs[nb].gen = 1;
+            if (bands.words == 4)
+                printf("zm t16 bands: %zu parts on the now playing cuts, 4 words from %s\n", bands.parts.size(),
+                       bands.font.c_str());
+            else
+                printf("zm t16 bands: %d of 4 words from %s, bands rows skipped\n", bands.words, bands.font.c_str());
+            fx ax = fx_int(np.art.x0 + np.art.x1) / 2, ay = fx_int(np.art.y0 + np.art.y1) / 2;
+            Buffer under;
             for (size_t g = 0; g < grounds.size(); g++) {
                 Canvas bc(bd);
                 bc.blit(grounds[g].second, 0, 0);
@@ -4273,6 +4417,73 @@ void zm_forms(const std::vector<std::string>& raws, bool t16)
                     build(false, true);
                     snprintf(name, sizeof name, "zm t16 blur %.3f a%d%s parts", s, a, tag);
                     zm_report(name + 3, zm_draw(name, f, out, src, sc), {0, 0, 0});
+                }
+                for (int e : {33, 100, 167, 233, 267}) {
+                    if (bands.words != 4)
+                        break;
+                    int a = 256 - e * 256 / d, ga = 256 - a, ra = 256 - std::clamp(e * 256 / dr, 0, 256), step = 0;
+                    fx k = (fx)((int64_t)e * kOne / d), kp = (fx)(std::clamp(e + lead, 0, d) * (int64_t)kOne / d);
+                    Xform art = zm_zoom_at(kOne + fx_mul(tok::motion_saverZoom - kOne, k), fx_int(kPortraitW / 2), ay);
+                    Xform page = zm_zoom_at(kOne + fx_mul(tok::motion_npT16PageZoom - kOne, kp), ax,
+                                            ay + to_px(tok::npT16PageDrop));
+                    auto build = [&](char kind) {
+                        f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+                        if (Op* o = f.add(OpKind::Quad, 50)) {
+                            o->layer = bl;
+                            o->src = o->bounds = kScreen;
+                        }
+                        if (Op* o = f.add(OpKind::Fill, 51)) {
+                            o->src = o->bounds = kScreen;
+                            o->rgb = tok::color_bg;
+                            o->a = ga;
+                        }
+                        for (size_t i = 0; i < bands.parts.size(); i++) {
+                            const ZmBand& b = bands.parts[i];
+                            int pa = b.kind == 'r' ? ra : a;
+                            if ((kind && b.kind != kind) || pa <= 0)
+                                continue;
+                            if (Op* o = f.add(OpKind::Quad, (uint16_t)(60 + i))) {
+                                o->layer = nb;
+                                o->src = b.r;
+                                o->xf = b.art ? art : page;
+                                o->a = pa;
+                                o->part = true;
+                                o->join = b.art && b.r.y0 == np.art.y0;
+                            }
+                        }
+                    };
+                    auto moving = [&] { f.ops[1].a = ga + (step++ & 1); };
+                    build('p');
+                    {
+                        Canvas uc(under.surface());
+                        uc.set_clip(kScreen);
+                        frame_draw(f, uc, src, sc);
+                    }
+                    for (char kind : {'\0', 'a', 't', 'r'}) {
+                        if (kind == 'r' && ra <= 0)
+                            continue;
+                        build(kind);
+                        snprintf(name, sizeof name, "zm t16 bands e%d a%d%s%s", e, a, tag,
+                                 kind == 'a' ? " art" : kind == 't' ? " text" : kind == 'r' ? " rings" : "");
+                        double want = kind ? 0 : 14.80;
+                        zm_report(name + 3, zm_draw(name, f, out, src, sc, kScreen, moving), {want, want, want});
+                        f.ops[1].a = ga;
+                        sc.maps = MapsTally{};
+                        uint32_t mb = sc.map_builds;
+                        Canvas c(out.surface());
+                        c.set_clip(kScreen);
+                        frame_draw(f, c, src, sc);
+                        const MapsTally& t = sc.maps;
+                        printf("%s tally: inked %u solid %u mixed %u skipped %u repeat %u group builds %u, "
+                               "map builds %u, frame fnv %016llx\n",
+                               name, t.inked, t.solid, t.mixed, t.skipped, t.repeat, t.builds, sc.map_builds - mb,
+                               (unsigned long long)zm_fnv(out));
+                        if constexpr (std::is_same_v<LiveF, R565>) {
+                            ZmFlat5 n = zm_flat5(f, 2, src, under);
+                            printf("%s flat5: edge px %ld, calls %ld, calls with a table by m %ld\n", name, n.edge,
+                                   n.calls, n.table);
+                        }
+                    }
                 }
             }
         }

@@ -857,10 +857,16 @@ private:
         int32_t anchor = -1;
         int64_t at = 0;
     };
+    struct MvPack {
+        size_t r0 = 0, r1 = 0;
+        int dx = 0, dy = 0;
+        Rect at;
+    };
     struct MvAtlas {
         std::vector<MvGlyph> g;
         std::vector<GlyphRaster> r;
         std::vector<Rect> rules;
+        std::vector<MvPack> packs;
         Rect ink, pill, deco, deco_at;
         std::vector<double> path;
         double path_w = 0, path_dash = 0, path_gap = 0;
@@ -1063,7 +1069,7 @@ private:
     bool mv_lay_word(MvSlot& s, const MvCue& c);
     bool mv_lay_header(MvSlot& s, const MvLayout& lay);
     std::string mv_row_text(const MvTitleRow& r) const;
-    bool mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, uint8_t n);
+    bool mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, uint8_t n, int apart = 0);
     bool mv_lay_page(MvSlot& s, const MvPageRec& r);
     std::shared_ptr<const MvPages> mv_pages(const std::shared_ptr<const MvPlan>& p, const std::string& key,
                                             int64_t pos);

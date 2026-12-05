@@ -11,6 +11,7 @@
 #include <io.h>
 #include <windows.h>
 #include <ntsecapi.h>
+#include <sddl.h>
 #include <knownfolders.h>
 #include <shlobj.h>
 #include <winhttp.h>
@@ -97,6 +98,31 @@ std::string full_path(const std::string& path)
     full.resize(m);
     return narrow(full.c_str());
 }
+
+bool token_info(HANDLE process, TOKEN_INFORMATION_CLASS c, void* out, DWORD size)
+{
+    HANDLE t = nullptr;
+    DWORD n = 0;
+    bool ok = OpenProcessToken(process, TOKEN_QUERY, &t) && GetTokenInformation(t, c, out, size, &n);
+    if (t)
+        CloseHandle(t);
+    return ok;
+}
+
+PSECURITY_DESCRIPTOR owner_sd(bool dir)
+{
+    alignas(TOKEN_USER) uint8_t own[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    wchar_t* sid = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (token_info(GetCurrentProcess(), TokenUser, own, sizeof own) &&
+        ConvertSidToStringSidW(((TOKEN_USER*)own)->User.Sid, &sid)) {
+        std::wstring sddl = std::wstring(dir ? L"D:P(A;OICI;FA;;;" : L"D:P(A;;FA;;;") + sid + L")";
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &sd, nullptr))
+            sd = nullptr;
+    }
+    LocalFree(sid);
+    return sd;
+}
 #endif
 
 }
@@ -169,31 +195,39 @@ std::string dir_of(const std::string& path)
 #endif
 }
 
-bool make_dirs(const std::string& path)
+bool make_dirs(const std::string& path, bool owner_only)
 {
     if (path.empty())
         return false;
     size_t start = 1;
+    bool ok = true;
 #ifdef _WIN32
     size_t root = root_len(path);
     if (root)
         start = root;
+    PSECURITY_DESCRIPTOR sd = owner_only ? owner_sd(true) : nullptr;
+    SECURITY_ATTRIBUTES sa = {sizeof sa, sd, FALSE};
+    ok = !owner_only || sd;
 #endif
-    for (size_t at = start; at <= path.size(); at++) {
+    for (size_t at = start; ok && at <= path.size(); at++) {
         if (at < path.size() && !is_sep(path[at]))
             continue;
         std::string part = path.substr(0, at);
 #ifdef _WIN32
         if (part.back() == ':' || part.size() <= root)
             continue;
-        if (!CreateDirectoryW(wpath(part).c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
-            return false;
+        ok = CreateDirectoryW(wpath(part).c_str(), sd ? &sa : nullptr) || GetLastError() == ERROR_ALREADY_EXISTS;
 #else
-        if (mkdir(part.c_str(), 0755) != 0 && errno != EEXIST)
-            return false;
+        if (mkdir(part.c_str(), owner_only ? 0700 : 0755) == 0)
+            ok = !owner_only || sync_dir(part);
+        else
+            ok = errno == EEXIST && (!owner_only || at + 1 < path.size() || chmod(part.c_str(), 0700) == 0);
 #endif
     }
-    return true;
+#ifdef _WIN32
+    LocalFree(sd);
+#endif
+    return ok;
 }
 
 bool file_exists(const std::string& path)
@@ -233,13 +267,37 @@ FILE* open_file(const std::string& path, const char* mode)
 #endif
 }
 
+FILE* open_owner(const std::string& path)
+{
 #ifdef _WIN32
-FILE* open_new(const std::string& path)
+    std::wstring w = wpath(path);
+    if (w.empty())
+        return nullptr;
+    DeleteFileW(w.c_str());
+    return open_new(path, true);
+#else
+    unlink(path.c_str());
+    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return nullptr;
+    FILE* f = fdopen(fd, "wb");
+    if (!f)
+        close(fd);
+    return f;
+#endif
+}
+
+#ifdef _WIN32
+FILE* open_new(const std::string& path, bool owner_only)
 {
     std::wstring w = wpath(path);
-    HANDLE h = w.empty() ? INVALID_HANDLE_VALUE
-                         : CreateFileW(w.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-                                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    PSECURITY_DESCRIPTOR sd = owner_only ? owner_sd(false) : nullptr;
+    SECURITY_ATTRIBUTES sa = {sizeof sa, sd, FALSE};
+    HANDLE h = w.empty() || (owner_only && !sd)
+                   ? INVALID_HANDLE_VALUE
+                   : CreateFileW(w.c_str(), GENERIC_WRITE, 0, sd ? &sa : nullptr, CREATE_NEW,
+                                 FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    LocalFree(sd);
     if (h == INVALID_HANDLE_VALUE)
         return nullptr;
     int fd = _open_osfhandle((intptr_t)h, _O_WRONLY | _O_BINARY);
@@ -273,11 +331,14 @@ bool write_file(const std::string& path, const std::string& data, bool owner_onl
 {
     std::string tmp = path + ".part";
 #ifdef _WIN32
-    (void)owner_only;
     std::wstring wt = wpath(tmp);
     DeleteFileW(wt.c_str());
-    HANDLE h = CreateFileW(wt.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    PSECURITY_DESCRIPTOR sd = owner_only ? owner_sd(false) : nullptr;
+    SECURITY_ATTRIBUTES sa = {sizeof sa, sd, FALSE};
+    HANDLE h = owner_only && !sd ? INVALID_HANDLE_VALUE
+                                 : CreateFileW(wt.c_str(), GENERIC_WRITE, 0, sd ? &sa : nullptr, CREATE_NEW,
+                                               FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    LocalFree(sd);
     if (h == INVALID_HANDLE_VALUE)
         return false;
     DWORD w = 0;
@@ -419,6 +480,15 @@ bool rename_file(const std::string& from, const std::string& to)
     return MoveFileExW(wpath(from).c_str(), wpath(to).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 #else
     return rename(from.c_str(), to.c_str()) == 0 && sync_dir(to);
+#endif
+}
+
+bool seek_file(FILE* f, uint64_t at)
+{
+#ifdef _WIN32
+    return _fseeki64(f, (int64_t)at, SEEK_SET) == 0;
+#else
+    return fseeko(f, (off_t)at, SEEK_SET) == 0;
 #endif
 }
 
@@ -652,22 +722,6 @@ bool running_as_root()
     return geteuid() == 0;
 #endif
 }
-
-#ifdef _WIN32
-namespace {
-
-bool token_info(HANDLE process, TOKEN_INFORMATION_CLASS c, void* out, DWORD size)
-{
-    HANDLE t = nullptr;
-    DWORD n = 0;
-    bool ok = OpenProcessToken(process, TOKEN_QUERY, &t) && GetTokenInformation(t, c, out, size, &n);
-    if (t)
-        CloseHandle(t);
-    return ok;
-}
-
-}
-#endif
 
 bool running_elevated()
 {

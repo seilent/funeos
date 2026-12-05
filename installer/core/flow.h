@@ -23,6 +23,10 @@ class Adb;
 enum class UnitLock;
 class Fastboot;
 struct FState;
+class Mtk;
+struct MtkError;
+
+constexpr uint64_t kSpaceMs = 5000, kSpaceSpare = 1ull << 30;
 
 enum class Ask { Erase, NoInternal, NoParts, Unreadable, Restore, Relock, Battery };
 
@@ -162,6 +166,7 @@ private:
     bool pending_start(std::string& why);
     bool begin(const Seen& s, const std::string& mode, Step& w);
     void start_flow(const std::string& kind, const std::string& series = "");
+    std::string base_folder() const;
     void settle();
     bool again_used() const;
     Step unstarted(const Seen& s, const std::string& mode);
@@ -271,6 +276,7 @@ private:
     UnitLock lock_take(Adb& a, std::string& why);
     bool unit_lock(Adb& a, Step& w);
     bool battery_ok(int pct, const std::string& read, Step& w);
+    bool space_gate(uint64_t need, bool& read, std::string& why);
     bool model_check(Adb& a, Step& w);
     bool parts_present(Fastboot& fb, bool unlocked, Step& w);
     void unit_unlock(Adb& a);
@@ -279,6 +285,18 @@ private:
     Readback readback(Adb& a, const Orientation& o);
 
     Step a30_step(const Seen& s);
+    bool a30_expect(const std::string& key, Step& w);
+    bool a30_labels(Step& w);
+    bool a30_folder(Step& w);
+    Step a30_session(Mtk& m);
+    bool a30_guard(Mtk& m, Step& w);
+    bool a30_read(Mtk& m, uint64_t at, uint64_t n, const std::string& what, std::vector<uint8_t>& out, Step& w);
+    Step a30_read_failed(const MtkError& e, const std::string& what, const std::string& dir = "");
+    bool a30_save(Mtk& m, const std::string& dir, const std::vector<std::string>& parts, const std::string& list,
+                  std::vector<std::pair<std::string, std::string>>& sums, Step& w);
+    std::string a30_kept(const std::vector<std::pair<std::string, std::string>>& sums) const;
+    bool a30_unit();
+    void a30_cleanup();
     std::string a30_whole(const std::string& series);
     const A30Release* a30_release(const std::string& series) const;
     bool a30_mode(bool wrote, Step& w);
@@ -298,6 +316,8 @@ private:
     WatchedUsb usb_;
     const A105Release* rel_ = nullptr;
     A30Release a30_rel_, a50_rel_;
+    std::string a30_set_, a30_class_, a30_chip_;
+    bool a30_tied_ = false, a30_ask_ = false;
     int lost_at_ = 0;
     uint64_t none_since_ = 0;
     Journal j_, pending_;

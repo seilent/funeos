@@ -29,6 +29,8 @@ constexpr const char* kFffd = "\xef\xbf\xbd";
 constexpr const char* kCutLine = " older lines are left out.";
 const char* const kKinds[] = {"internal", "gpt", "parts", "releases", "logs"};
 const char* const kShared[] = {"/sdcard/", "/storage/emulated/", "/data/media/"};
+const char* const kNvpMarks[] = {"nvp mid ", "nvp ser ", "nvp fpi "};
+const char* const kStockReads[] = {"read android ", "read bootimg ", "read tee1 ", "read tee2 "};
 #ifdef _WIN32
 const char* const kOwnWords[] = {"administrator", "default", "owner", "player", "public"};
 #endif
@@ -137,6 +139,22 @@ std::string scrubbed(const std::string& line, const Scrub& s)
         for (size_t at = find_ci(l, k, 0); at != std::string::npos; at = find_ci(l, k, at + 1))
             if (k.size() >= 8 || bounded(l, at, k.size()))
                 l.replace(at, k.size(), std::string("player-").append(k, k.size() - 4, 4));
+    for (const char* m : kNvpMarks)
+        for (size_t at = l.find(m); at != std::string::npos; at = l.find(m, at + 1)) {
+            size_t b = at + strlen(m), e = b;
+            while (e < l.size() && isxdigit((unsigned char)l[e]))
+                e++;
+            if (e > b)
+                l.replace(b, e - b, "<nvp>");
+        }
+    if (l.rfind("read ", 0) == 0) {
+        bool stock = false;
+        for (const char* p : kStockReads)
+            stock = stock || l.rfind(p, 0) == 0;
+        size_t at = l.rfind(' ') + 1;
+        if (!stock && l.size() - at == 64 && l.find_first_not_of("0123456789abcdef", at) == std::string::npos)
+            l.replace(at, 64, "<sha256>");
+    }
 #ifdef _WIN32
     for (size_t at = find_ci(l, "\\users\\", 0); at != std::string::npos; at = find_ci(l, "\\users\\", at + 7)) {
         size_t b = at + 7, e = l.find('\\', b);
@@ -199,6 +217,7 @@ void harvest(const std::string& l, const char* mark, bool any, std::vector<std::
 void serial_words(const std::string& l, std::vector<std::string>& keys)
 {
     harvest(l, "serial ", l.find(" open ") != std::string::npos, keys);
+    harvest(l, "emmc cid ", true, keys);
     harvest(l, "serialno OKAY ", true, keys);
     harvest(l, "drained OKAY", false, keys);
 #ifdef _WIN32
@@ -232,13 +251,15 @@ Scrub scrub_of(const ReportIn& in, const std::string& head)
     serial_words(head, keys);
     for (const std::string& l : in.log)
         serial_words(l, keys);
-    for (const std::string& key : keys) {
-        std::string k = lower(key);
+    for (size_t i = 0; i < keys.size(); i++) {
+        std::string k = lower(keys[i]);
         bool had = k.size() < 5 || !unit_key_ok(k);
         for (const std::string& h : s.serials)
             had = had || h == k;
         if (!had)
             s.serials.push_back(k);
+        if (!had && k.rfind(kA30Prefix, 0) == 0)
+            keys.push_back(k.substr(strlen(kA30Prefix)));
     }
     s.folders.push_back({in.data, "%DATA%"});
     s.below = s.folders.size();

@@ -14,6 +14,7 @@ struct PartState {
     bool open = false;
 };
 
+bool stamp_form(const std::string& v);
 bool journal_key_ok(const std::string& key);
 std::string journal_shown(const std::string& text);
 bool journal_closes(const std::string& key);

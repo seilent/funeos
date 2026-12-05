@@ -21,16 +21,6 @@ constexpr const char* kPendingKeys[] = {"release", "series", "serial", "expect",
 
 std::string first_word(const std::string& s) { return s.substr(0, s.find(' ')); }
 
-bool stamp_form(const std::string& v)
-{
-    if (v.size() != 15 || v[8] != '-')
-        return false;
-    for (size_t i = 0; i < v.size(); i++)
-        if (i != 8 && (v[i] < '0' || v[i] > '9'))
-            return false;
-    return true;
-}
-
 bool value_ok(const std::string& key, const std::string& value) { return key != "backup_sub" || stamp_form(value); }
 
 bool copy_key(const std::string& unit, const std::string& key)
@@ -57,6 +47,16 @@ std::string whole_lines(const std::string& text)
     return cut == std::string::npos ? "" : text.substr(0, cut + 1);
 }
 
+}
+
+bool stamp_form(const std::string& v)
+{
+    if (v.size() != 15 || v[8] != '-')
+        return false;
+    for (size_t i = 0; i < v.size(); i++)
+        if (i != 8 && (v[i] < '0' || v[i] > '9'))
+            return false;
+    return true;
 }
 
 std::string journal_shown(const std::string& text)
@@ -356,9 +356,10 @@ bool Journal::set_folder(const std::string& folder)
 
 bool Journal::copy() const
 {
-    if (folder_.empty() || !make_dirs(folder_))
+    bool own = unit_.rfind(kA30Prefix, 0) == 0;
+    if (folder_.empty() || !make_dirs(folder_, own))
         return false;
-    return write_file(path_join(folder_, kJournalFile), text());
+    return write_file(path_join(folder_, kJournalFile), text(), own);
 }
 
 bool Journal::load_copy(const std::string& folder, const std::string& key, std::string& why, bool* damaged)

@@ -207,6 +207,14 @@ gen() {
     else
         mv "$dir/gen/stock.inc.$$" "$dir/gen/stock.inc"
     fi
+    python3 -I "$repo/build/a30/table.py" "$repo/build/a30" a30 a50 > /dev/null ||
+        { echo "installer: build/a30/installer.txt does not check (build/a30/table.py)" >&2; exit 1; }
+    { printf 'R"a30('; cat "$repo/build/a30/installer.txt"; printf ')a30"\n'; } > "$dir/gen/a30.inc.$$"
+    if cmp -s "$dir/gen/a30.inc.$$" "$dir/gen/a30.inc"; then
+        rm -f "$dir/gen/a30.inc.$$"
+    else
+        mv "$dir/gen/a30.inc.$$" "$dir/gen/a30.inc"
+    fi
     da_inc "$dir/gen/da.inc"
 }
 

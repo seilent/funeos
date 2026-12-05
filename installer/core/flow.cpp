@@ -20,10 +20,10 @@ namespace fd::inst {
 
 namespace {
 
-constexpr uint64_t kAllowMs = 1000, kBatteryMs = 30000, kSpaceMs = 5000, kSlowMs = 2000, kConnectMs = 5000;
+constexpr uint64_t kAllowMs = 1000, kBatteryMs = 30000, kSlowMs = 2000, kConnectMs = 5000;
 constexpr uint64_t kHbStillMs = 10000, kHbGapMs = 3000, kProgressMs = 2000, kRestoreWaitMs = 30000;
 constexpr uint64_t kStartMs = 40000, kHealthyMs = 900000, kOffBusMs = 60000, kGlUpMs = 3000;
-constexpr uint64_t kSpaceSpare = 1ull << 30, kMb = 1000000;
+constexpr uint64_t kMb = 1000000;
 constexpr size_t kPushChunk = 4 * kSyncDataMax;
 constexpr int kBatteryMin = 50, kTriesMin = 3;
 constexpr size_t kListShown = 20;
@@ -137,7 +137,7 @@ bool entry_bytes(const A105Release& r, const UptEntry& e, std::string& out)
     if (!f)
         return false;
     out.resize(e.size);
-    bool ok = fseek(f, (long)e.off, SEEK_SET) == 0 && fread(&out[0], 1, e.size, f) == e.size;
+    bool ok = seek_file(f, e.off) && fread(&out[0], 1, e.size, f) == e.size;
     fclose(f);
     uint8_t sha[32];
     sig::sha256(out.data(), out.size(), sha);
@@ -1320,9 +1320,14 @@ void Flow::start_flow(const std::string& kind, const std::string& series)
     }
 }
 
+std::string Flow::base_folder() const
+{
+    return !io_.folder.empty() ? io_.folder : !j_.folder().empty() ? j_.folder() : default_folder(key_);
+}
+
 void Flow::settle()
 {
-    std::string base = !io_.folder.empty() ? io_.folder : !j_.folder().empty() ? j_.folder() : default_folder(key_);
+    std::string base = base_folder();
     if (j_.folder() != base)
         j_.set_folder(base);
     std::string sub = j_.get("backup_sub");
@@ -1762,16 +1767,14 @@ Flow::Step Flow::stock_step(const Seen& s)
     if (!j_.has("space")) {
         const StockModel* r = rows();
         uint64_t need = (internal ? total_bytes(walk_) : 0) + kSpaceSpare + (r ? part_estimate(*r, parts) : 0);
-        uint64_t have = 0;
         std::string why;
-        if (!(io_.free ? io_.free(folder_, have, &why) : free_space(folder_, have, &why)))
+        bool read = false;
+        if (!space_gate(need, read, why) && read)
+            return again(kSpaceMs);
+        if (!read)
             return fail("The free space on " + folder_ + " did not read (" + why +
                             "). Use another backup folder, then " + rerun_word() + ".",
                         "folder");
-        if (have < need) {
-            show(Gate::Space, {gb(need), folder_, gb(have), io_.ui.other_folder()});
-            return again(kSpaceMs);
-        }
         j_.add("space", "ok");
     }
     if (internal && !j_.has("internal")) {
@@ -2544,6 +2547,21 @@ bool Flow::model_check(Adb& a, Step& w)
         j_.add("model", m.model);
     model_checked_ = true;
     return true;
+}
+
+bool Flow::space_gate(uint64_t need, bool& read, std::string& why)
+{
+    uint64_t have = 0;
+    read = io_.free ? io_.free(folder_, have, &why) : free_space(folder_, have, &why);
+    if (!read)
+        return false;
+    if (have >= need)
+        return true;
+    if (flow_board() != Board::A30)
+        show(Gate::Space, {gb(need), folder_, gb(have), io_.ui.other_folder()});
+    else if (!lost())
+        present(Gate::Space, fill(kA30Space, {gb(need), folder_, gb(have)}));
+    return false;
 }
 
 bool Flow::battery_ok(int pct, const std::string& read, Step& w)

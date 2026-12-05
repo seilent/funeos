@@ -306,33 +306,7 @@ cmd_verify() {
         die "$out/build.txt has no line for these $file bytes"
     python3 -I "$here/upg.py" check "$magic" "$seq" "$out" "$upg" "$here/heads-$b.txt" "$version" "${prev:--}" \
         "$sony=$u/$sony/part" || die "$file check failed"
-    diff <(awk -v s="$b" '$1 == "heads" && $2 == s {print $3, $4, $5, $6, $7, $8}' "$here/installer.txt") \
-        <(awk '$2 == "sony"' "$here/heads-$b.txt") > /dev/null ||
-        die "build/a30/installer.txt's $b heads rows are not the sony rows of build/a30/heads-$b.txt"
-    python3 -I - "$here/installer.txt" <<'EOF' || die "build/a30/installer.txt's layout rows do not tile their range"
-import re, sys
-rows = [l.split(" ") for l in open(sys.argv[1]).read().splitlines()]
-def num(x, what):
-    if not re.fullmatch(r"0x[0-9a-f]+", x):
-        sys.exit("installer.txt: %s is %r, not a hex number" % (what, x))
-    return int(x, 16)
-for s in [r[1] for r in rows if r[0] == "set"]:
-    rng = [r for r in rows if r[0] == "range" and r[1] == s]
-    lay = [r for r in rows if r[0] == "layout" and r[1] == s]
-    names = [r[2] for r in lay]
-    if len(rng) != 1 or names.count("contents") != 1:
-        sys.exit("installer.txt: set %s has %d range rows and %d contents rows" % (s, len(rng), names.count("contents")))
-    lo, hi = num(rng[0][2], s + " range start"), num(rng[0][3], s + " range end")
-    at = lo
-    for r in lay[:names.index("contents")]:
-        if num(r[4], s + " " + r[2] + " start") != at:
-            sys.exit("installer.txt: set %s row %s starts at %s, not at %#x where the row before ends" % (s, r[2], r[4], at))
-        at += num(r[5], s + " " + r[2] + " size")
-    c = num(lay[names.index("contents")][4], s + " contents start")
-    if at != hi or c != hi:
-        sys.exit("installer.txt: set %s rows end at %#x, contents starts at %#x, the range ends at %#x" % (s, at, c, hi))
-    print("installer.txt: set %s, %d rows before contents tile %#x to %#x" % (s, names.index("contents"), lo, hi))
-EOF
+    python3 -I "$here/table.py" "$here" "$b" || die "build/a30/installer.txt does not check against build/a30/heads-$b.txt"
     [[ $(sha256sum < "$out/tz.img" | cut -c1-64) == $(awk -v i="$tee" '$1 == i && $2 == "5.bin" {print $4}' "$here/stock.txt") ]] ||
         die "tz.img is not $tee 5.bin"
     clear "$v"

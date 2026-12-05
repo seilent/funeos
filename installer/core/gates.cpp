@@ -168,8 +168,46 @@ const char* const kA30CutUnread = "A write of funeOS to this player was cut, and
                                   "it used. Run restore sony to put Sony's firmware back, then install again.";
 const char* const kA30CutRelease = "A write of funeOS {0} to this player was cut. Install again with that {1} to "
                                    "finish it, or run restore sony to put Sony's firmware back.";
-const char* const kA30NotBuilt = "This build stops after it reads the player's identity; its model check, backup and "
-                                 "writes are not built yet. Nothing was written.";
+const char* const kA30NotBuilt = "This build stops before the writes, which are not built yet. Nothing was written.";
+const char* const kA30BackupFuneos =
+    "This player runs funeOS, and a backup copies Sony's firmware only. Its Sony backup is the one install took.";
+const char* const kA30OtherUnit = "The player in download mode is not the one this run started with. Nothing was "
+                                  "written. Unplug it, hold Power about 10 s, then run the installer again.";
+const char* const kA30NotModel = "This player is not an NW-A30 or an NW-A50 series player, the models this installer "
+                                 "supports. Nothing was written.";
+const char* const kA30OtherModel = "The player is not the model it showed before download mode. Nothing was written. "
+                                   "Run the installer again.";
+const char* const kA30KindDiffers = "The player holds {0}, not what it showed before download mode. Nothing was "
+                                    "written. Run the installer again.";
+const char* const kA30KindHolds = "The player holds {0}. Nothing was written. Run the installer again.";
+const char* const kA30UnknownSony = "This player's Sony firmware is not one the installer knows. A backup of it is in "
+                                    "{0}. Update it with Sony's own updater to {1} first. Nothing was written.";
+const char* const kA30FuneosUnlisted =
+    "This player runs a funeOS this file does not list. Nothing was written. Use the latest release.";
+const char* const kA30FuneosNewer = "This player already runs this funeOS or a newer one. Nothing was written.";
+const char* const kA30ReadFailed = "The player's {0} did not read ({1}). Nothing was written. Unplug it, hold Power "
+                                   "about 10 s, then run the installer again.";
+const char* const kA30ReadTwice = "The player's {0} read differently twice. Nothing was written. Unplug it, hold "
+                                  "Power about 10 s, then run the installer again.";
+const char* const kA30SaveFailed = "{0} did not write. Nothing was written to the player. Free space on that drive or "
+                                   "use another backup folder, then unplug the player, hold Power about 10 s and run "
+                                   "the installer again.";
+const char* const kA30RoomUnread = "The free space on {0} did not read ({1}). Nothing was written. Use another backup "
+                                   "folder, then unplug the player, hold Power about 10 s and run the installer again.";
+const char* const kA30OtherFolder = "{0} holds the backup of another player. Nothing was written. Use another "
+                                    "backup folder, then unplug the player, hold Power about 10 s and run the "
+                                    "installer again.";
+const char* const kA30Space = "The backup needs {0} GB free on {1} (now {2} GB). Free space on that drive and the copy "
+                              "starts, or cancel the run, then unplug the player, hold Power about 10 s and run the "
+                              "installer again with another backup folder.";
+const char* const kA30Copying = "Copying the player's firmware to this computer: {0} of {1} MB. Keep the cable in.";
+const char* const kA30EraseAgain = "Check that this is the player to install on: storage ID ending {0}, Sony serial "
+                                   "{1}. Installing funeOS erases its internal storage, music included. The installer "
+                                   "copies none of your files.";
+const char* const kA30BackupDone = "The backup is in {0}. Nothing was written to the player.";
+const char* const kA30BackupKept =
+    "The player reads the same as the backup in {0}, which stays as it is. Nothing was written to the player.";
+const char* const kA30Table = "The installer's NW-A30 and NW-A50 table did not read ({0}).";
 const char* const kA30StateFuneos = "funeOS is on the player.";
 const char* const kA30StateSony = "Sony's firmware is on the player.";
 const char* const kA30StateBack = "The player holds its earlier firmware again.";

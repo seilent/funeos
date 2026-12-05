@@ -85,6 +85,12 @@ const BaseTab* base_tab(BaseTab& own, uint32_t b, uint32_t k)
     return &own;
 }
 
+struct Flat5Memo {
+    uint32_t ok[8] = {}, xc[256];
+    uint16_t v[256];
+    uint8_t ib[256];
+};
+
 template <class F> struct MaskedPx;
 
 template <> struct MaskedPx<R565> {
@@ -95,6 +101,7 @@ template <> struct MaskedPx<R565> {
     uint16_t b;
     uint32_t b8;
     const BaseTab* bt;
+    Flat5Memo* fl = nullptr;
 
     MaskedPx(uint32_t ground, int a256, bool motion) : MaskedPx(ground, a256, motion, ground, nullptr) {}
     MaskedPx(uint32_t ground, int a256, bool motion, uint32_t base, BaseTab* own)
@@ -112,7 +119,24 @@ template <> struct MaskedPx<R565> {
     }
     [[gnu::noinline]] uint16_t edge(uint16_t d, uint16_t v, int m)
     {
-        return q ? o5(d, v, m) : over_ground(d, v, m, g, a);
+        if (!q)
+            return over_ground(d, v, m, g, a);
+        if (!fl || m >= 255 || d == o5.k)
+            return o5(d, v, m);
+        uint32_t bit = 1u << (m & 31);
+        if (!(fl->ok[m >> 5] & bit) || fl->v[m] != v) {
+            Flat5 f = flat5(v, m, o5.k, o5.a5);
+            fl->ok[m >> 5] |= bit;
+            fl->v[m] = v;
+            fl->xc[m] = f.xc;
+            fl->ib[m] = f.taken ? (uint8_t)f.ib : 255;
+        }
+        if (fl->ib[m] == 255)
+            return over_ground5q(d, v, m, o5.k, o5.a5);
+        Flat5 f;
+        f.xc = fl->xc[m];
+        f.ib = fl->ib[m];
+        return over_flat5(d, f);
     }
     [[gnu::always_inline]] uint16_t on_base(uint16_t v, int m) const
     {
@@ -694,7 +718,14 @@ void rect_run(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F
         if (mask && fm && fm->faint && motion && alpha5(a) == 0)
             return;
     if (mask) {
-        masked_rows(layer, mask, dst, sx, sy, xa, xb, ya, yb, MaskedPx<F>(ground, a, motion, base, &tab), fm);
+        MaskedPx<F> px(ground, a, motion, base, &tab);
+        if constexpr (std::is_same_v<F, R565>) {
+            Flat5Memo fl;
+            px.fl = &fl;
+            masked_rows(layer, mask, dst, sx, sy, xa, xb, ya, yb, px, fm);
+        } else {
+            masked_rows(layer, mask, dst, sx, sy, xa, xb, ya, yb, px, fm);
+        }
         return;
     }
     auto run = [&](auto px) {

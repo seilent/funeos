@@ -190,7 +190,7 @@ public:
                               kMvPages = kMvPageMax, kMvEnd = 345;
     static_assert(kMvPage + kMvPages - 1 < kMvEnd, "the mv layer ids end at 344");
     static constexpr int kMvLevels = (tok::mvBlurLevels >> kFxBits) > 2 ? tok::mvBlurLevels >> kFxBits : 2;
-    static constexpr double kMvArcSag = 0.0635;
+    static constexpr double kMvArcSag = 0.0635, kMvRuby = 0.23, kMvRubyAxis = 0.63;
     enum class MvKind : uint8_t { Vert, Lead, Big, Small };
     struct MvLine {
         int64_t ms = 0, show = 0, hold = 0, sung = 0, reveal = 0;
@@ -302,7 +302,7 @@ public:
     static bool mv_reach(const std::vector<char>& busy, int h, int mid);
     static std::vector<fx> mv_sizes(bool big, size_t& nbig, size_t& cols);
     static int mv_tall(const MvLine& l, const Words& w, int32_t wide64, int shaped, const std::vector<int>& pitch,
-                       int sub_pitch, int* low);
+                       const std::vector<int>& rpitch, int sub_pitch, int* low);
     static std::vector<uint32_t> mv_score(const std::vector<uint32_t>& map);
     static MvWalk mv_walk(const std::vector<uint32_t>& map);
     static std::vector<uint32_t> mv_view(const std::vector<uint32_t>& map, const MvPose& ps);
@@ -849,7 +849,8 @@ private:
         int px = 0, ox = 0, oy = 0, run = 0, along = 0, mid = 0;
         int8_t sx = 0, sy = 0;
         Rect box;
-        bool sub = false;
+        uint8_t part = 0;
+        int32_t anchor = -1;
         int64_t at = 0;
     };
     struct MvAtlas {
@@ -872,7 +873,7 @@ private:
         CoverRuns runs;
         std::vector<Rect> cell[kMvLevels];
         std::vector<int> unit;
-        std::vector<Rect> ubox, hcell, blocks;
+        std::vector<Rect> ubox, rbox, hcell, blocks;
         std::vector<std::vector<uint8_t>> fades;
         Rect whole[kMvLevels];
         std::atomic<bool> done{false};
@@ -910,6 +911,7 @@ private:
         bool posted = false, ready = false;
         std::shared_ptr<MvAtlas> job, wide;
         mutable bool use_wide = false;
+        mutable int ops_peak = 0, ops_room = 0;
         int ink0 = 0, ink1 = 0;
         uint8_t layout = 0;
         bool mirror = false;
@@ -948,7 +950,7 @@ private:
         std::shared_ptr<const Words> w;
         const MvLook* look = nullptr;
         std::vector<int32_t> wide64;
-        std::vector<int> rows, pitch;
+        std::vector<int> rows, pitch, rpitch;
         int sub_pitch = 0;
         bool kana = false;
         MvPlan plan;

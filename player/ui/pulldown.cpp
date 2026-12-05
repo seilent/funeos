@@ -147,9 +147,9 @@ bool PullDown::value_changed(int item) const
 {
     switch (item) {
     case Bluetooth:
-        return drawn_.bt != info_.bt;
+        return drawn_.bt_on != info_.bt_on;
     case Wifi:
-        return drawn_.wifi != info_.wifi;
+        return drawn_.wifi != info_.wifi || drawn_.wifi_on != info_.wifi_on;
     case Gain:
         return drawn_.gain != info_.gain;
     case Sleep:
@@ -299,12 +299,13 @@ void PullDown::draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int64_t n
     case Bluetooth:
         draw_glyph_press(c, g, "bluetooth", gpx, cx, cy, lit, 256);
         draw_centered(c, g.glyph("bluetooth", gpx), cx, cy, kWhite,
-                      alpha256(info_.bt ? tok::alpha_full : tok::alpha_mid));
+                      alpha256(info_.bt_on ? tok::alpha_full : tok::alpha_low));
         break;
     case Wifi:
         for (const char* n : {"wifiDot", "wifiArc1", "wifiArc2"})
             draw_glyph_press(c, g, n, gpx, cx, cy, lit, 256);
-        draw_wifi(c, g, gpx, cx, cy, info_.wifi, alpha256(info_.wifi >= 0 ? tok::alpha_full : tok::alpha_mid));
+        draw_wifi(c, g, gpx, cx, cy, info_.wifi_on ? info_.wifi : -1,
+                  alpha256(info_.wifi_on ? tok::alpha_full : tok::alpha_low));
         break;
     case Gain:
         centered(c, f, info_.gain.c_str(), t, alpha256(role::listPrimary.alpha), glow);

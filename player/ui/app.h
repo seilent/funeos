@@ -2427,7 +2427,7 @@ private:
     std::string web_card_value() const;
     void play_edge();
     enum class GuardGo : uint8_t {
-        Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Sleep, Brightness, Search, Wifi, UsbDac, UsbAnswer
+        Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Sleep, Brightness, Search, Wifi, UsbDac, UsbAnswer, BtOff
     };
     void guard_toast(PageId id, int64_t now);
     void open_guard(PageId mode, GuardGo go, int64_t now);
@@ -3138,6 +3138,7 @@ private:
     void pulldown_event(const Event& e, int64_t now);
     void drop_pulldown();
     void pulldown_act(int item, int64_t now);
+    void pull_hold(int item, int64_t now);
     void pd_page(PageId id, int64_t now);
     PageId jump_mode() const;
     bool jump_blocked(PageId to) const;
@@ -4301,6 +4302,9 @@ private:
     bool lp_armed_ = false;
     VolumeHud vol_;
     PullDown pull_;
+    int64_t pull_lp_at_ = -1;
+    int pull_lp_item_ = -1;
+    bool pull_drop_ = false;
     bool pd_arm_ = false, pd_replay_ = false;
     SettingsPage::Key pd_value_ = SettingsPage::Key::None;
     fx pd_x_ = 0, pd_y_ = 0;

@@ -7056,9 +7056,9 @@ bool App::keys_guard(const Event& e, int64_t now)
         touch_live_ = true;
     else if (e.kind == Ev::TouchUp)
         touch_live_ = false;
-    if (keys_drop_ && touch) {
+    if ((keys_drop_ || pull_drop_) && touch) {
         if (e.kind == Ev::TouchUp)
-            keys_drop_ = false;
+            keys_drop_ = pull_drop_ = false;
         return true;
     }
     if (e.kind == Ev::TouchUp && keys_touch_) {
@@ -22174,7 +22174,12 @@ void App::leave_held(int64_t now)
         go_np(now);
         break;
     case GuardGo::Bluetooth:
+        set_bt_radio(true, now);
         open_bt_page(now);
+        break;
+    case GuardGo::BtOff:
+        set_bt_radio(false, now);
+        radio_tick(now);
         break;
     case GuardGo::Settings:
         open_settings_page(now);
@@ -22191,6 +22196,7 @@ void App::leave_held(int64_t now)
         open_search_page(now);
         break;
     case GuardGo::Wifi:
+        set_wifi_radio(true, now);
         open_wifi_page(now);
         break;
     case GuardGo::UsbDac:
@@ -25523,6 +25529,10 @@ void App::tick_at(int64_t now)
     input_depth_++;
     if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
         long_press(lp_at_ + ms(tok::input_keyHoldMs));
+    if (pull_lp_at_ >= 0 && (over_ != Over::PullDown || pull_.closing() || !touch_down_))
+        pull_lp_at_ = -1;
+    if (pull_lp_at_ >= 0 && now - pull_lp_at_ >= ms(tok::input_keyHoldMs))
+        pull_hold(pull_lp_item_, pull_lp_at_ + ms(tok::input_keyHoldMs));
     if (hdr_hold_at_ >= 0 && now - hdr_hold_at_ >= ms(tok::input_modeExitHoldMs)) {
         hdr_hold_at_ = -1;
         if (exit_ready() && over_ == Over::None) {
@@ -25852,6 +25862,8 @@ int64_t App::wake_step() const
         take(svc_login_.wake_at(now_));
     if (lp_armed_)
         take(lp_at_ + ms(tok::input_keyHoldMs));
+    if (pull_lp_at_ >= 0)
+        take(pull_lp_at_ + ms(tok::input_keyHoldMs));
     if (hdr_hold_at_ >= 0)
         take(hdr_hold_at_ + ms(tok::input_modeExitHoldMs));
     if (guard_down_at_ >= 0)
@@ -27547,7 +27559,8 @@ void App::open_volume(int64_t now)
 PullDown::Info App::pulldown_info(int64_t now) const
 {
     PullDown::Info i;
-    i.bt = bt_glyph_;
+    i.bt_on = prefs().bt_radio;
+    i.wifi_on = prefs().wifi_radio;
     i.wifi = wifi_glyph_;
     if (board::kHasFullScale && player_ && player_->has_full_scale())
         i.gain = gain_word(prefs().output_gain);
@@ -27956,15 +27969,13 @@ void App::go_np(int64_t now)
 void App::pulldown_act(int item, int64_t now)
 {
     PageId to = PageId::Hub;
-    bool jump = pull_jump(item, to);
+    bool jump = pull_jump(item, to) && item != PullDown::Bluetooth && item != PullDown::Wifi;
     PageId mode = jump_mode();
     bool dac = phase_ == Phase::Page && top() == PageId::UsbDac;
-    if (jump && ((dac && item == PullDown::Gain) || jump_blocked(to)) && (item != PullDown::Wifi || wifi_send_)) {
+    if (jump && ((dac && item == PullDown::Gain) || jump_blocked(to))) {
         drop_pulldown();
         if (item != PullDown::Gain || !dac) {
-            GuardGo go = item == PullDown::Bluetooth  ? GuardGo::Bluetooth
-                         : item == PullDown::Wifi       ? GuardGo::Wifi
-                         : item == PullDown::Gain       ? GuardGo::Gain
+            GuardGo go = item == PullDown::Gain         ? GuardGo::Gain
                          : item == PullDown::Brightness ? GuardGo::Brightness
                                                         : GuardGo::Sleep;
             guard_leave(mode, go, now);
@@ -27982,18 +27993,24 @@ void App::pulldown_act(int item, int64_t now)
         return;
     switch (item) {
     case PullDown::Bluetooth:
-    case PullDown::Wifi:
-        pull_.close(now);
-        if (item == PullDown::Wifi && !wifi_send_) {
-            toast_.show(now, "wi-fi", "unavailable");
+    case PullDown::Wifi: {
+        bool bt = item == PullDown::Bluetooth;
+        if (bt ? !bt_send_ : !wifi_send_) {
+            pull_.close(now);
+            toast_.show(now, bt ? "bluetooth" : "wi-fi", "unavailable");
             return;
         }
-        drop_pulldown();
-        if (item == PullDown::Bluetooth)
-            open_bt_page(now);
+        if (bt && prefs().bt_radio && mode == PageId::Bt && gate_shut(PageId::Bt)) {
+            drop_pulldown();
+            guard_leave(mode, GuardGo::BtOff, now);
+            return;
+        }
+        if (bt)
+            set_bt_radio(!prefs().bt_radio, now);
         else
-            open_wifi_page(now);
+            set_wifi_radio(!prefs().wifi_radio, now);
         return;
+    }
     case PullDown::Gain:
     case PullDown::Sleep:
     case PullDown::Brightness:
@@ -28030,6 +28047,36 @@ void App::pulldown_act(int item, int64_t now)
     }
 }
 
+void App::pull_hold(int item, int64_t now)
+{
+    pull_lp_at_ = -1;
+    if (item != PullDown::Bluetooth && item != PullDown::Wifi)
+        return;
+    pull_.reset_presses();
+    pull_drop_ = touch_live_;
+    cancel_touch();
+    bool bt = item == PullDown::Bluetooth;
+    if (bt ? !bt_send_ : !wifi_send_) {
+        pull_.close(now);
+        toast_.show(now, bt ? "bluetooth" : "wi-fi", "unavailable");
+        return;
+    }
+    PageId to = PageId::Hub, mode = jump_mode();
+    pull_jump(item, to);
+    drop_pulldown();
+    if (jump_blocked(to)) {
+        guard_leave(mode, bt ? GuardGo::Bluetooth : GuardGo::Wifi, now);
+        return;
+    }
+    if (bt) {
+        set_bt_radio(true, now);
+        open_bt_page(now);
+    } else {
+        set_wifi_radio(true, now);
+        open_wifi_page(now);
+    }
+}
+
 void App::pulldown_event(const Event& e, int64_t now)
 {
     if (pull_.closing()) {
@@ -28045,6 +28092,8 @@ void App::pulldown_event(const Event& e, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         touch_item_ = pull_.hit(e.x, e.y);
+        pull_lp_item_ = touch_item_;
+        pull_lp_at_ = pull_lp_item_ == PullDown::Bluetooth || pull_lp_item_ == PullDown::Wifi ? e.ms : -1;
         if (touch_item_ >= 0) {
             pull_.touch_down(touch_item_, now);
             pull_prepare(touch_item_, now);
@@ -28054,15 +28103,22 @@ void App::pulldown_event(const Event& e, int64_t now)
     case Ev::TouchMove:
         if (!touch_down_ || touch_tap(touch_x_, touch_y_, e.x, e.y))
             return;
+        pull_lp_at_ = -1;
         pull_.cancel(now);
         touch_down_ = false;
         if (touch_y_ - e.y > std_u(tok::touchSlop))
             pull_.close(now);
         return;
-    case Ev::TouchUp:
+    case Ev::TouchUp: {
         if (!touch_down_)
             return;
         touch_down_ = false;
+        bool held = pull_lp_at_ >= 0 && e.ms - pull_lp_at_ >= ms(tok::input_keyHoldMs);
+        pull_lp_at_ = -1;
+        if (held) {
+            pull_hold(pull_lp_item_, now);
+            return;
+        }
         if (touch_item_ < 0) {
             pull_.close(now);
             return;
@@ -28070,6 +28126,7 @@ void App::pulldown_event(const Event& e, int64_t now)
         pull_.tap(now);
         pulldown_act(touch_item_, now);
         return;
+    }
     default:
         return;
     }

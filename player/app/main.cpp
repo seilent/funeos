@@ -7643,14 +7643,17 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         key(at, Ev::KnobSelect);
         end = at + num(1, 0);
     } else if (kind == "t2n") {
+        app.set_bt(&shot_bt_send);
         acts.push_back({800, [&](int t) { app.open_pulldown(t); }});
-        acts.push_back({1600, [&app](int t) {
-                            fx x = 0, y = 0;
-                            if (!app.pulldown().center(PullDown::Bluetooth, x, y))
-                                return;
-                            app.event({Ev::TouchDown, t, x, y}, t);
-                            app.event({Ev::TouchUp, t, x, y}, t);
-                        }});
+        auto bt_touch = [&app](Ev k) {
+            return [&app, k](int t) {
+                fx x = 0, y = 0;
+                if (app.pulldown().center(PullDown::Bluetooth, x, y))
+                    app.event({k, t, x, y}, t);
+            };
+        };
+        acts.push_back({1600 - (int)(tok::input_keyHoldMs >> kFxBits), bt_touch(Ev::TouchDown)});
+        acts.push_back({1650, bt_touch(Ev::TouchUp)});
         end = 1600 + num(1, 0);
     } else if (kind == "t4h" || kind == "t4n") {
         int at = 1000;
@@ -10840,11 +10843,20 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
 #ifndef FD_ALSA
     } else if (kind == "pulldown") {
         std::string how = f.size() > 2 ? f[2] : "rest", item = f.size() > 3 ? f[3] : "";
-        int at = how == "home" ? 1000 : how == "page" ? 3400 : now_playing(kAlbumPivot, 1) + 1000;
+        int at = how == "home" || how == "hometap" ? 1000
+                 : how == "page" || how == "guard" ? 3400
+                                                   : now_playing(kAlbumPivot, 1) + 1000;
         if (how == "page")
             enter_hub(kArtistPivot);
-        if (how == "bt")
-            acts.push_back({at - 100, [&app](int) { app.shot_bt_glyph(); }});
+        bool acted = how == "tap" || how == "hometap" || how == "hold" || how == "guard";
+        if (acted && item == "bt")
+            app.set_bt(&shot_bt_send);
+        if (acted && item == "wifi" && board::kHasWifi)
+            app.set_wifi(&shot_wifi_send);
+        if (how == "guard") {
+            acts.push_back({0, [&app](int t) { shot_model(app, {"active"}, t); }});
+            bt_row();
+        }
         if (how == "wifi" && board::kHasWifi) {
             app.set_wifi(&shot_wifi_send);
             acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
@@ -10865,7 +10877,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         acts.push_back({at + 60, [&app, x, y = ys[2]](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
         bool series = how == "close" && item == "series";
         at += 60 + (series ? 500 : num(1, 500));
-        if (how == "press" || how == "cancel" || how == "tap" || how == "wifidown") {
+        if (how == "press" || how == "cancel" || acted || how == "wifidown") {
             static const char* const names[] = {"bt",         "wifi", "gain", "sleep", "dim", "bright",
                                                 "brightness", "prev", "play", "next",  "track"};
             static_assert(sizeof names / sizeof *names == PullDown::kItems, "a name per pull down item");
@@ -10892,9 +10904,16 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             if (how == "cancel") {
                 acts.push_back({at + 50, touch(Ev::TouchMove, 2 * tok::touchSlop)});
                 at += 50 + (int)(tok::motion_press >> kFxBits) / 2;
-            } else if (how == "tap") {
+            } else if (how == "tap" || how == "hometap") {
                 acts.push_back({at + 50, touch(Ev::TouchUp, 0)});
                 at += 50 + (int)(tok::motion_touchReturnDelay >> kFxBits) + (int)(tok::motion_press >> kFxBits) / 2;
+            } else if (how == "hold") {
+                int hold = (int)(tok::input_keyHoldMs >> kFxBits);
+                acts.push_back({at + hold + 50, touch(Ev::TouchUp, 0)});
+                at += hold + 50 + 1500;
+            } else if (how == "guard") {
+                acts.push_back({at + 50, touch(Ev::TouchUp, 0)});
+                at += 50 + 500;
             } else if (how == "wifidown") {
                 acts.push_back({at + 50, touch(Ev::TouchUp, 0)});
                 at += 50 + panel_close_ms();
@@ -10982,6 +11001,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             key(at + 50, Ev::KnobDouble);
             at += 50;
         } else if (how == "pull") {
+            if (board::kBtCleared)
+                app.set_bt(&shot_bt_send);
             fx x = canvas_w() / 2;
             const fx ys[] = {fx_int(8), fx_int(40), fx_int(90)};
             for (int i = 0; i < 3; i++)
@@ -10995,12 +11016,13 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                 if (app.pulldown().center(PullDown::Bluetooth, cx, cy))
                                     app.event({Ev::TouchDown, t, cx, cy}, t);
                             }});
-            acts.push_back({at + 50, [&app](int t) {
+            int hold = (int)(tok::input_keyHoldMs >> kFxBits);
+            acts.push_back({at + hold + 50, [&app](int t) {
                                 fx cx = 0, cy = 0;
                                 if (app.pulldown().center(PullDown::Bluetooth, cx, cy))
                                     app.event({Ev::TouchUp, t, cx, cy}, t);
                             }});
-            at += 50;
+            at += hold + 50;
         } else if (how == "eq") {
             acts.push_back({at, [&app](int t) { app.usb_dac_page().switch_pivot(UsbDacPage::Eq, t); }});
             at += 1000;
@@ -11047,7 +11069,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
-                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT], wifi:MS[:STATE], webui:MS[:row|erase|rise], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM|hometap:ITEM|hold:bt|hold:wifi|guard:bt], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT], wifi:MS[:STATE], webui:MS[:row|erase|rise], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "

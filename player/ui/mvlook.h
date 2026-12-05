@@ -285,8 +285,8 @@ constexpr bool mv_valid(const MvLook& k)
         return false;
     for (uint8_t i = 0; i < k.n_pages; i++) {
         const MvPage& g = k.pages[i];
-        if (!g.n_rows || !g.rows || g.span == MvPageSpan::Both || !id(g.frame) || (g.keep && g.lead_ms) ||
-            g.late_ms < 0 || (g.under_card && g.span != MvPageSpan::Intro) ||
+        if (!g.n_rows || !g.rows || g.span == MvPageSpan::Both || !id(g.frame) || g.late_ms < 0 ||
+            (g.under_card && g.span != MvPageSpan::Intro) ||
             (g.n_keys && (g.n_keys < 2 || !g.keys || g.zoom_ms > 0)))
             return false;
         for (uint8_t j = 0; g.under_card && j < i; j++)

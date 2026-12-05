@@ -383,6 +383,6 @@ constexpr MvLook soft_focus_look()
 }
 
 constexpr MvLook kMvSoftFocus = soft_focus_look();
-static_assert(mv_valid(kMvSoftFocus), "every id in the look is in range and no keep page has a lead_ms");
+static_assert(mv_valid(kMvSoftFocus), "every id in the look is in range");
 
 }

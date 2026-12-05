@@ -481,6 +481,6 @@ constexpr MvLook manuscript_look()
 }
 
 constexpr MvLook kMvManuscript = manuscript_look();
-static_assert(mv_valid(kMvManuscript), "every id in the look is in range and no keep page has a lead_ms");
+static_assert(mv_valid(kMvManuscript), "every id in the look is in range");
 
 }

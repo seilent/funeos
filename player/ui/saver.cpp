@@ -10637,7 +10637,10 @@ std::shared_ptr<const Saver::MvPages> Saver::mv_pages(const std::shared_ptr<cons
         for (uint8_t i = 0; i < k.n_pages; i++)
             if (k.pages[i].span == span && !empty(k.pages[i]))
                 on.push_back(i);
-        if (on.empty() || b - a < floor)
+        if (on.empty())
+            continue;
+        const MvPage& tail = k.pages[on.back()];
+        if (b - a - (tail.keep ? tail.lead_ms : 0) < floor)
             continue;
         if (a - pos > kLeadMs + kPageAheadMs) {
             set->due = std::min(set->due, a - kLeadMs - kPageAheadMs);

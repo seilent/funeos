@@ -142,6 +142,6 @@ constexpr MvLook poster_look()
 }
 
 constexpr MvLook kMvPoster = poster_look();
-static_assert(mv_valid(kMvPoster), "every id in the look is in range and no keep page has a lead_ms");
+static_assert(mv_valid(kMvPoster), "every id in the look is in range");
 
 }

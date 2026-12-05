@@ -227,6 +227,6 @@ constexpr MvLook tape_look()
 }
 
 constexpr MvLook kMvTape = tape_look();
-static_assert(mv_valid(kMvTape), "every id in the look is in range and no keep page has a lead_ms");
+static_assert(mv_valid(kMvTape), "every id in the look is in range");
 
 }

@@ -318,6 +318,6 @@ constexpr MvLook headline_look()
 }
 
 constexpr MvLook kMvHeadline = headline_look();
-static_assert(mv_valid(kMvHeadline), "every id in the look is in range and no keep page has a lead_ms");
+static_assert(mv_valid(kMvHeadline), "every id in the look is in range");
 
 }

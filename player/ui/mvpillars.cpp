@@ -194,6 +194,6 @@ constexpr MvLook pillars_look()
 }
 
 constexpr MvLook kMvPillars = pillars_look();
-static_assert(mv_valid(kMvPillars), "every id in the look is in range and no keep page has a lead_ms");
+static_assert(mv_valid(kMvPillars), "every id in the look is in range");
 
 }

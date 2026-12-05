@@ -256,6 +256,6 @@ constexpr MvLook stage_look()
 }
 
 constexpr MvLook kMvStage = stage_look();
-static_assert(mv_valid(kMvStage), "every id in the look is in range and no keep page has a lead_ms");
+static_assert(mv_valid(kMvStage), "every id in the look is in range");
 
 }

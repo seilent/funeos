@@ -125,6 +125,6 @@ constexpr MvLook letterbox_look()
 }
 
 constexpr MvLook kMvLetterbox = letterbox_look();
-static_assert(mv_valid(kMvLetterbox), "every id in the look is in range and no keep page has a lead_ms");
+static_assert(mv_valid(kMvLetterbox), "every id in the look is in range");
 
 }

@@ -100,7 +100,7 @@ constexpr MvLook classic_look()
 }
 
 constexpr MvLook kClassic = classic_look();
-static_assert(mv_valid(kClassic), "every id in the look is in range and no keep page has a lead_ms");
+static_assert(mv_valid(kClassic), "every id in the look is in range");
 
 constexpr const MvLook* kLooks[] = {&kClassic, &kMvSoftFocus, &kMvHeadline, &kMvPillars, &kMvLetterbox, &kMvManuscript,
                                     &kMvGrayscale, &kMvStage, &kMvTape, &kMvPoster, &kMvHud};

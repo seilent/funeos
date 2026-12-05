@@ -121,6 +121,7 @@ if [[ -f $ledger ]]; then
     fi
     ledger_newest 4 6
 fi
+ledger_hold signed-player.txt
 pl=${ledger%/*}/signed-player.txt
 hp=${host#*:}/signed-player.txt
 psum=$(backup_host "if [ -e '$hp' ]; then sha256sum < '$hp'; else echo none; fi" < /dev/null) &&

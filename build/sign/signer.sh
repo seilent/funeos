@@ -40,9 +40,9 @@ signer_paths() {
 }
 backup_host() {
     if [[ $host == local:* ]]; then
-        bash -c "$1" 9>&-
+        bash -c "$1" 8>&- 9>&-
     else
-        ssh "${host%%:*}" "$1" 9>&-
+        ssh "${host%%:*}" "$1" 8>&- 9>&-
     fi
 }
 copy_sum() {
@@ -157,6 +157,10 @@ ledger_open() {
     [[ $first == "$tag" && -n $rot ]] ||
         die "no $ledger and no backup host copy $host/$lname: a first signing sets FUNEOS_SIGN_FIRST=$tag and FUNEOS_SIGN_ROTATION to the reviewed table hash"
     firstsig=1
+}
+ledger_hold() {
+    exec 8>> "${ledger%/*}/$1.lock"
+    flock -n 8 || die "another signing holds ${ledger%/*}/$1.lock"
 }
 ledger_newest() {
     local newest lkid lkt

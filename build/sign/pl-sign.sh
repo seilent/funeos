@@ -70,7 +70,7 @@ helpers() {
     echo "pl-sign: BOARD=$board player/build.sh $board_arch in $a with the $pin version, seq and time $putc into $hout," \
         "then its player_files, log $log" >&2
     (cd "$a" && env -i "${cenv[@]}" BOARD="$board" FUNEOS_PLAYER_OUT="$hout" FUNEOS_VERSION="$pin" \
-        FUNEOS_BUILD_UTC="$putc" SOURCE_DATE_EPOCH="$putc" player/build.sh "$board_arch") > "$log" 2>&1 9>&- ||
+        FUNEOS_BUILD_UTC="$putc" SOURCE_DATE_EPOCH="$putc" player/build.sh "$board_arch") > "$log" 2>&1 8>&- 9>&- ||
         die "the helpers build failed, log $log"
     (
         local p all=() keep=() miss=() differ=() skip=("${excl[@]}" etc/funeos/build)
@@ -84,7 +84,7 @@ helpers() {
                 dir=$1
                 player_files
                 walk "$2/ota_v0" rootfs.squashfs "$1/rootfs.squashfs"' "$a/build/$board/fw.sh" "$ht" "$ht/iso") \
-            >> "$log" 2>&1 9>&- || die "the player_files of $a or the walk of $pinf failed, log $log"
+            >> "$log" 2>&1 8>&- 9>&- || die "the player_files of $a or the walk of $pinf failed, log $log"
         sudo -n umount "$ht/iso"
         mapfile -t all < <(cd "$ht/gen" && find . ! -type d -printf '%y %P\n' | LC_ALL=C sort)
         for p in "${all[@]}"; do
@@ -164,6 +164,7 @@ plslot=$a/$board_outdir/host/funeos-plslot
 pin_file
 sl=${ledger%/*}/signed.txt
 [[ -f $sl ]] || die "no $sl, the image ledger that holds $pin"
+ledger_hold signed.txt
 ssum=$(backup_host "sha256sum < '${host#*:}/signed.txt'" < /dev/null) && [[ ${ssum:0:64} == "$(sha "$sl")" ]] ||
     die "$sl is not its backup host copy $host/signed.txt; compare them and copy the one that holds every signing over the other"
 ! awk -v t="$tag" '$1 == t {f = 1} END {exit !f}' "$sl" || die "$sl names $tag: it is an image tag"

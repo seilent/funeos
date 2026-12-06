@@ -206,7 +206,7 @@ public:
         int64_t n = in_->read(dst, frames);
         if (n > 0)
             pos_ += uint64_t(n);
-        else if (n != kReadAgain)
+        if ((n <= 0 && n != kReadAgain) || src_->aborted())
             broken_ = true;
         return n;
     }

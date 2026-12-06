@@ -92,7 +92,11 @@ public:
                                      : drflac_read_pcm_frames_s32(f_, frames, static_cast<drflac_int32*>(dst));
         return n == 0 && io_.failed ? -1 : int64_t(n);
     }
-    bool seek(uint64_t frame) override { return drflac_seek_to_pcm_frame(f_, frame); }
+    bool seek(uint64_t frame) override
+    {
+        io_.failed = false;
+        return drflac_seek_to_pcm_frame(f_, frame);
+    }
 
 private:
     DrIo io_;
@@ -138,7 +142,11 @@ public:
                                      : drwav_read_pcm_frames_s32(&w_, frames, static_cast<drwav_int32*>(dst));
         return n == 0 && io_.failed ? -1 : int64_t(n);
     }
-    bool seek(uint64_t frame) override { return drwav_seek_to_pcm_frame(&w_, frame); }
+    bool seek(uint64_t frame) override
+    {
+        io_.failed = false;
+        return drwav_seek_to_pcm_frame(&w_, frame);
+    }
 
 private:
     DrIo io_;

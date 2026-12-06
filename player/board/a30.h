@@ -195,6 +195,7 @@ constexpr bool kAdbToggle = true;
 constexpr const char* kAdbScript = "/usr/libexec/funeos-adb";
 constexpr bool kUacFeedback = false;
 constexpr const char* kUsbRole = "";
+constexpr const char* kUsbComposite = "";
 constexpr bool kSdManaged = true;
 constexpr SetupForm kSetupForm = SetupForm::Format;
 constexpr MemBudget kMem{GateMode::Total, 49152, 0, false, 2796202, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3937428,

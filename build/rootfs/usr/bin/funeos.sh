@@ -31,6 +31,7 @@ chost=
 bcd=
 blk=/dev
 kick=1
+comp=
 as=$r/etc/init.d/adb/S440adb
 inq=$k/functions/mass_storage.0/inquiry_string
 case $board in
@@ -42,7 +43,7 @@ case $board in
         bl=$r/sys/class/backlight/backlight/brightness blv=89
         ;;
     dx160)
-        fam=dx160 k=$r/sys/kernel/config/usb_gadget/funeos chost=ff0c0000.dwmmc
+        fam=dx160 k=$r/sys/kernel/config/usb_gadget/funeos chost=ff0c0000.dwmmc comp=$g/state
         as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
         bl=$r/sys/class/backlight/backlight/brightness blv=50
         ;;
@@ -2092,7 +2093,13 @@ bound() {
 hostcfg() {
     local s=
     read -r s 2> /dev/null < "$r/sys/class/udc/$1/state"
-    [ "$s" = configured ] || [ "$s" = suspended ]
+    if [ -n "$comp" ] && { [ "$s" = configured ] || [ "$s" = suspended ]; }; then
+        s=
+        read -r s 2> /dev/null < "$comp"
+        [ "$s" = CONFIGURED ]
+    else
+        [ "$s" = configured ] || [ "$s" = suspended ]
+    fi
 }
 
 udc_up() {

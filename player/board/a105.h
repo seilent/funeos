@@ -202,6 +202,7 @@ constexpr bool kAdbToggle = true;
 constexpr const char* kAdbScript = "/etc/init.d/S05adb";
 constexpr bool kUacFeedback = false;
 constexpr const char* kUsbRole = "";
+constexpr const char* kUsbComposite = "";
 constexpr SetupForm kSetupForm = SetupForm::Split;
 constexpr bool kSdManaged = true;
 constexpr MemBudget kMem{GateMode::Total, 268288, 96256, true, 134217728, 9437184, 2359296, 32, 4194304, 1048576, 262144,

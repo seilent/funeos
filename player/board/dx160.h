@@ -194,6 +194,7 @@ constexpr bool kAdbToggle = true;
 constexpr const char* kAdbScript = "/etc/init.d/S05adb";
 constexpr bool kUacFeedback = false;
 constexpr const char* kUsbRole = "";
+constexpr const char* kUsbComposite = "/sys/class/android_usb/android0/state";
 constexpr bool kSdManaged = true;
 constexpr MemBudget kMem{GateMode::Total, 344064, 169336, true, 134217728, 21233664, 5308416, 32, 4194304, 1048576,
                          262144, 0, 3937428, 791700, 2006468};

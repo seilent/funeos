@@ -97,6 +97,7 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
     p.script = *board::kAdbScript ? root + board::kAdbScript : "";
     p.fail = run_dir + "/funeos.fail";
     p.role = *board::kUsbRole ? root + board::kUsbRole : "";
+    p.composite = *board::kUsbComposite ? root + board::kUsbComposite : "";
     return p;
 }
 
@@ -342,6 +343,8 @@ std::string Usb::read_state() const
     if (board::kernel().gadget == board::Gadget::AndroidUsb)
         return trim(read_small(p_.gadget + "/state"));
     std::string s = trim(read_small(p_.udc + "/" + udc_name() + "/state"));
+    if (s == "configured" && !p_.composite.empty())
+        return trim(read_small(p_.composite));
     return s == "configured" ? "CONFIGURED" : s == "not attached" ? "DISCONNECTED" : s;
 }
 

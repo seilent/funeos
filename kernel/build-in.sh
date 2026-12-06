@@ -188,12 +188,14 @@ if [[ $level == all ]]; then
     done
     for f in "$r1mods/codec_cs43131.ko" "$r1mods/dev/codec_cs43131.ko"; do
         syms=$(mips-linux-gnu-objdump -t "$f" |
-            awk '$NF ~ /^__param_(warm_trim|reset_pulse|trim_age|poke|fail_next)$/ {print $NF}' | sort | tr '\n' ' ')
+            awk '$NF ~ /^__param_(warm_trim|reset_pulse|trim_age|poke|fail_next|pulse_after)$/ {print $NF}' | sort |
+            tr '\n' ' ')
         ctl=$(strings -a "$f" | awk '$0 == "PATHS_SETTLED" {n++} END {print n + 0}')
         tr_n=$(strings -a "$f" | awk '/xfers, wall/ {n++} END {print n + 0}')
         want= tw=0
         if [[ $f == */dev/* ]]; then
-            want='__param_fail_next __param_poke __param_reset_pulse __param_trim_age __param_warm_trim ' tw=1
+            want='__param_fail_next __param_poke __param_pulse_after __param_reset_pulse __param_trim_age '
+            want+='__param_warm_trim ' tw=1
         fi
         [[ $ctl -ge 1 && $syms == "$want" && $((tr_n > 0)) == "$tw" ]] ||
             { echo "kernel: ${f#"$r1mods"/}: PATHS_SETTLED $ctl, dev params '$syms', trace $tr_n" >&2; exit 1; }
@@ -321,7 +323,8 @@ for t in touch_test:-UCST_R1 touch_r1_test:-DCST_R1; do
     "$o/$n" > "$o/$n.txt" || { grep FAIL "$o/$n.txt"; echo "kernel: $n failed" >&2; exit 1; }
     echo "kernel: $(tail -n 1 "$o/$n.txt")"
 done
-gcc -O2 -Wall -Wextra -Werror -I"$k/boards/r1/modules/codec_cs43131" "$k/boards/r1/modules/codec_cs43131/prep_test.c" -o "$o/prep_test"
+gcc -O2 -Wall -Wextra -Werror -I"$k/boards/r1/modules/codec_cs43131" -I"$k/modules/codec_rules" \
+    "$k/boards/r1/modules/codec_cs43131/prep_test.c" -o "$o/prep_test"
 "$o/prep_test" > "$o/prep_test.txt" || { grep FAIL "$o/prep_test.txt"; echo "kernel: prep_test failed" >&2; exit 1; }
 echo "kernel: $(tail -n 1 "$o/prep_test.txt")"
 if [[ $level == all ]]; then

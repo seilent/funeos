@@ -588,6 +588,16 @@ static void cs43131_pin(int gpio, int level, int on)
 
 #ifdef CS43131_DEV
 static int reset_pulse;
+static int pulse_after;
+module_param(pulse_after, int, 0644);
+
+static void __cs43131_pulse(struct cs43131_priv *c)
+{
+	cs43131_pin(c->pdata->reset_gpio, cs43131_rst_en_level, 0);
+	usleep_range(2000, 2500);
+	cs43131_pin(c->pdata->reset_gpio, cs43131_rst_en_level, 1);
+	usleep_range(1500, 2000);
+}
 
 static int cs43131_pulse_set(const char *val, const struct kernel_param *kp)
 {
@@ -597,14 +607,20 @@ static int cs43131_pulse_set(const char *val, const struct kernel_param *kp)
 	if (ret || !c || !reset_pulse)
 		return ret;
 	mutex_lock(&c->reg_mutex);
-	cs43131_pin(c->pdata->reset_gpio, cs43131_rst_en_level, 0);
-	usleep_range(2000, 2500);
-	cs43131_pin(c->pdata->reset_gpio, cs43131_rst_en_level, 1);
-	usleep_range(1500, 2000);
+	__cs43131_pulse(c);
 	reset_pulse = 0;
 	mutex_unlock(&c->reg_mutex);
 	pr_info("cs43131: reset pulse\n");
 	return 0;
+}
+
+static void __cs43131_pulse_after(struct cs43131_priv *c)
+{
+	if (!pulse_after)
+		return;
+	pulse_after = 0;
+	__cs43131_pulse(c);
+	pr_info("cs43131: reset pulse after the set\n");
 }
 
 static const struct kernel_param_ops cs43131_pulse_ops = {
@@ -689,6 +705,7 @@ static void cs43131_asp_late(struct cs43131_priv *c)
 #define cs43131_asp_late(c)	do { } while (0)
 #define cs43131_rate_kind(l)	do { } while (0)
 #define cs43131_status_due()	(READ_ONCE(asp_check) || cs43131_tr_on())
+#define __cs43131_pulse_after(c)	do { } while (0)
 #endif
 
 static void __cs43131_rate_set(struct cs43131_priv *c, int ret)
@@ -858,28 +875,55 @@ static int __cs43131_hp_down(struct cs43131_priv *c)
 	return done;
 }
 
-static int __cs43131_format_regs(struct cs43131_priv *c, unsigned int rate)
+static u8 cs43131_size_val(struct cs43131_priv *c)
+{
+	return c->dsd_en ? CS43131_DOP_BITSIZE : 0x00;
+}
+
+static u8 cs43131_path2_val(struct cs43131_priv *c, unsigned int rate)
+{
+	return c->dsd_en ? CS43131_DOP_TAIL | (rate == 352800 ? 1 : 0) << 2 : 0x02;
+}
+
+static int __cs43131_step(struct cs43131_priv *c, int id, unsigned int rate)
 {
 	int ret;
 
-	if (c->dsd_en) {
-		ret = cs43131_i2c_write(CS43131_DSD_PATH_2, CS43131_DOP_TAIL | (rate == 352800 ? 1 : 0) << 2);
-		ret = ret ?: cs43131_i2c_write(CS43131_ASP_RATE, cs43131_pcm_speed(rate));
-		__cs43131_rate_set(c, ret);
-		ret = ret ?: cs43131_i2c_write(CS43131_ASP_SIZE, CS43131_DOP_BITSIZE);
-	} else {
+	switch (id) {
+	case CS43131_STEP_RATE:
 		ret = cs43131_i2c_write(CS43131_ASP_RATE, cs43131_pcm_speed(rate));
 		__cs43131_rate_set(c, ret);
-		ret = ret ?: cs43131_i2c_write(CS43131_ASP_SIZE, 0x00);
-		ret = ret ?: cs43131_i2c_write(CS43131_DSD_PATH_2, 0x02);
+		return ret;
+	case CS43131_STEP_SIZE:
+		return cs43131_i2c_write(CS43131_ASP_SIZE, cs43131_size_val(c));
+	case CS43131_STEP_PATH:
+		return cs43131_i2c_write(CS43131_DSD_PATH_2, cs43131_path2_val(c, rate));
+	case CS43131_STEP_DRE:
+		return __cs43131_dre(c, dre_want);
+	case CS43131_STEP_VOL_A:
+		return __cs43131_write_vol(1, user_volume_left);
+	case CS43131_STEP_VOL_B:
+		return __cs43131_write_vol(0, user_volume_right);
 	}
-	ret = ret ?: __cs43131_dre(c, dre_want);
-	if (!ret)
-		ret = __cs43131_write_vol(1, user_volume_left);
-	vol_dirty_left = !!ret;
-	if (!ret)
-		ret = __cs43131_write_vol(0, user_volume_right);
-	vol_dirty_right = !!ret;
+	return 0;
+}
+
+static int __cs43131_format_regs(struct cs43131_priv *c, unsigned int rate, unsigned int set)
+{
+	const unsigned char *order = cs43131_order(c->dsd_en);
+	unsigned int i;
+	int id, ret = 0;
+
+	for (i = 0; i < CS43131_STEPS; i++) {
+		id = order[i];
+		if (id == CS43131_STEP_MUTE || !(set & (1u << id)))
+			continue;
+		ret = ret ?: __cs43131_step(c, id, rate);
+		if (id == CS43131_STEP_VOL_A)
+			vol_dirty_left = !!ret;
+		else if (id == CS43131_STEP_VOL_B)
+			vol_dirty_right = !!ret;
+	}
 	c->dsd_live = c->dsd_en;
 	return ret;
 }
@@ -912,7 +956,7 @@ static int __cs43131_fresh(struct cs43131_priv *c, unsigned int rate)
 	__cs43131_set_reg(CS43131_PCM_PATH_1, cs43131_pcm_path(1));
 	ret = __cs43131_set_clk(c, 1);
 	ret = ret ?: __cs43131_write_array(cs43131_default_regs);
-	ret = ret ?: __cs43131_format_regs(c, rate);
+	ret = ret ?: __cs43131_format_regs(c, rate, CS43131_SET_FORMAT);
 	ret = ret ?: __cs43131_take_hold(c);
 	ret = ret ?: __cs43131_set_clk(c, 0);
 	if (ret) {
@@ -936,16 +980,73 @@ static int __cs43131_fresh(struct cs43131_priv *c, unsigned int rate)
 	return ret;
 }
 
-static int __cs43131_narrow(struct cs43131_priv *c, unsigned int rate)
+#ifdef CS43131_DEV
+static void __cs43131_skip_set(struct cs43131_priv *c, unsigned int rate, unsigned int skip)
 {
-	int ret = __cs43131_mute_paths(1);
-
-	ret = ret ?: __cs43131_format_regs(c, rate);
-	if (!ret) {
-		cs43131_tr("table live %u to %u", c->set_rate, rate);
-		__cs43131_set_record(c, rate);
+	if (!(READ_ONCE(codec_trace) & 4))
+		return;
+	if (skip & (1u << CS43131_STEP_MUTE)) {
+		cs43131_skip_back(CS43131_PCM_PATH_1, cs43131_pcm_path(1));
+		cs43131_skip_back(CS43131_DSD_PATH_1, CS43131_DSD_PATH | CS43131_PATH_MUTE);
 	}
-	return ret;
+	if (skip & (1u << CS43131_STEP_SIZE))
+		cs43131_skip_back(CS43131_ASP_SIZE, cs43131_size_val(c));
+	if (skip & (1u << CS43131_STEP_PATH))
+		cs43131_skip_back(CS43131_DSD_PATH_2, cs43131_path2_val(c, rate));
+	if (skip & (1u << CS43131_STEP_DRE))
+		cs43131_skip_dre(dre_want);
+	if (skip & (1u << CS43131_STEP_VOL_A)) {
+		cs43131_skip_back(CS43131_PCM_VOL_A, user_volume_left);
+		cs43131_skip_back(CS43131_DSD_VOL_A, user_volume_left);
+	}
+	if (skip & (1u << CS43131_STEP_VOL_B)) {
+		cs43131_skip_back(CS43131_PCM_VOL_B, user_volume_right);
+		cs43131_skip_back(CS43131_DSD_VOL_B, user_volume_right);
+	}
+}
+#else
+#define __cs43131_skip_set(c, rate, skip) do { } while (0)
+#endif
+
+static void __cs43131_set_trace(struct cs43131_priv *c, unsigned int rate, unsigned int set)
+{
+	const unsigned char *order = cs43131_order(c->dsd_en);
+	char s[48] = "";
+	unsigned int i;
+	int n = 0;
+
+	if (!cs43131_tr_on())
+		return;
+	for (i = 0; i < CS43131_STEPS; i++)
+		if (set & (1u << order[i]))
+			n += scnprintf(s + n, sizeof(s) - n, " %s", cs43131_step_names[order[i]]);
+	pr_info("cs43131: table live %u to %u:%s\n", c->set_rate, rate, s);
+}
+
+static int __cs43131_narrow(struct cs43131_priv *c, unsigned int rate, unsigned int set)
+{
+	int ret = set & (1u << CS43131_STEP_MUTE) ? __cs43131_mute_paths(1) : 0;
+
+	ret = ret ?: __cs43131_format_regs(c, rate, set);
+	if (ret)
+		return ret;
+	if (c->rate_wrote)
+		c->slots += cs43131_set_slots(c->dsd_en, set);
+	__cs43131_skip_set(c, rate, CS43131_SET_ALL & ~set);
+	__cs43131_set_trace(c, rate, set);
+	__cs43131_set_record(c, rate);
+	return 0;
+}
+
+static unsigned int __cs43131_pick(struct cs43131_priv *c, unsigned int rate)
+{
+	unsigned int changed = codec_changed(cs43131_pcm_speed(c->set_rate), c->set_fam44, c->set_dsd,
+					     cs43131_pcm_speed(rate), cs43131_fam44(rate), c->dsd_en);
+	int muted = cs43131_path_skip(c->pcm_path.core.valid, c->pcm_path.val, cs43131_pcm_path(1)) &&
+		    cs43131_path_skip(c->dsd_path.core.valid, c->dsd_path.val, CS43131_DSD_PATH | CS43131_PATH_MUTE);
+
+	return cs43131_set_pick(c->set_valid, changed, muted, codec_rec_young(&c->dre, cs43131_now(), cs43131_cap()),
+				vol_dirty_left, vol_dirty_right);
 }
 
 static int __cs43131_devid(void)
@@ -1652,7 +1753,7 @@ static int __cs43131_gain(struct cs43131_priv *c, unsigned int rate)
 	ret = cs43131_i2c_write(CS43131_CLASS_H, cs43131_class_h(fs_latched));
 	ret = ret ?: cs43131_i2c_write(CS43131_HP_CTL, cs43131_fs_byte(fs_latched));
 	if (!ret && (!c->set_valid || c->set_rate != rate || c->set_dsd != c->dsd_en)) {
-		ret = __cs43131_narrow(c, rate);
+		ret = __cs43131_narrow(c, rate, CS43131_SET_ALL);
 	} else if (!ret) {
 		ret = __cs43131_dre(c, dre_want);
 		c->dsd_live = c->dsd_en;
@@ -1739,9 +1840,11 @@ static int cs43131_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 		cs43131_tr("table trimmed");
 		goto clear;
 	}
-	ret = __cs43131_devid();
-	if (ret)
-		goto fail;
+	if (cs43131_prep_devid(load)) {
+		ret = __cs43131_devid();
+		if (ret)
+			goto fail;
+	}
 	if (load == CS43131_LOAD_GAIN) {
 		why = "gain";
 		ret = __cs43131_gain(c, rate);
@@ -1764,7 +1867,9 @@ static int cs43131_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 		ret = __cs43131_fresh(c, rate);
 		reload = 1;
 	} else if (load == CS43131_LOAD_NARROW) {
-		ret = __cs43131_narrow(c, rate);
+		ret = __cs43131_narrow(c, rate, __cs43131_pick(c, rate));
+		if (!ret)
+			__cs43131_pulse_after(c);
 		reload = 1;
 	} else {
 		ret = __cs43131_mute_paths(1);
@@ -1964,6 +2069,12 @@ static ssize_t sys_set_reg_val(struct device *dev, struct device_attribute *attr
 			r->core.valid = 0;
 		if (reg == CS43131_DRE_EN || reg == CS43131_DRE_CFG)
 			c->dre.valid = 0;
+		if (reg == CS43131_ASP_RATE || reg == CS43131_ASP_SIZE || reg == CS43131_DSD_PATH_2)
+			c->set_valid = 0;
+		if (reg == CS43131_PCM_VOL_A || reg == CS43131_DSD_VOL_A)
+			vol_dirty_left = 1;
+		if (reg == CS43131_PCM_VOL_B || reg == CS43131_DSD_VOL_B)
+			vol_dirty_right = 1;
 	}
 	mutex_unlock(&c->reg_mutex);
 	return ret ?: count;

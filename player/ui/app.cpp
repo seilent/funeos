@@ -28258,7 +28258,10 @@ void App::screen_off(int64_t now)
         player_->save_now();
         player_->set_screen_off(true);
     }
+    size_t held = backend_.scratch().bytes();
+    scratch_caps_ = backend_.scratch().shed();
     log_info("funeos: screen off at %lld\n", (long long)now);
+    log_info("funeos: frame scratch %zu KiB released\n", held >> 10);
 }
 
 void App::wake(int64_t now)
@@ -28283,6 +28286,15 @@ void App::wake(int64_t now)
     for (BusyBand* b : {&mount_band_, &rescan_band_})
         if (b->t0 >= 0)
             b->t0 += now - off_at_;
+    int64_t t0 = prof::mono_ns();
+#ifndef FD_GL
+    if (phase_ == Phase::Home)
+        scratch_caps_.clear();
+#endif
+    backend_.scratch().take_back(scratch_caps_);
+    scratch_caps_.clear();
+    log_info("funeos: frame scratch %zu KiB taken back in %lld us\n", backend_.scratch().bytes() >> 10,
+             (long long)((prof::mono_ns() - t0) / 1000));
     full_redraw("wake");
     if (lock_armed_ && lock_on() && !storage_)
         lock_show(now);

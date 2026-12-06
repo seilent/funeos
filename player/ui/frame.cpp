@@ -2643,6 +2643,56 @@ void FrameScratch::release()
     std::vector<int16_t>().swap(col_y1);
 }
 
+template <class F> void FrameScratch::each_vec(F&& f)
+{
+    for (Level& l : lv) {
+        f(l.px);
+        f(l.m);
+    }
+    f(twin.px);
+    f(twin.m);
+    f(copy_px);
+    f(copy_under);
+    for (KeptRows& k : rows)
+        f(k.rows);
+    for (KeptTurn& k : turns)
+        f(k.cols);
+    for (auto* v : {&work, &rest, &solid, &part_base})
+        f(*v);
+    f(part_rows.r16);
+    f(part_rows.r32);
+    f(skip);
+    for (auto* v : {&map_x, &map_y, &over_x, &over_y})
+        f(*v);
+    for (auto* v : {&inked.x0, &inked.x1, &col_q, &col_y0, &col_y1})
+        f(*v);
+    f(stale);
+    for (auto* v : {&row_cover, &row_fuse, &row_under, &row_fill, &row_k})
+        f(*v);
+    f(row_g);
+}
+
+std::vector<size_t> FrameScratch::shed()
+{
+    std::vector<size_t> caps;
+    each_vec([&caps](auto& v) { caps.push_back(v.capacity()); });
+    release();
+    return caps;
+}
+
+void FrameScratch::take_back(const std::vector<size_t>& caps)
+{
+    size_t i = 0, screen = (size_t)kPortraitW * kPortraitH * sizeof(Pix);
+    each_vec([&](auto& v) {
+        size_t n = i < caps.size() ? std::min(caps[i], screen / sizeof(v[0])) : 0;
+        i++;
+        if (n > v.capacity()) {
+            v.resize(n);
+            v.clear();
+        }
+    });
+}
+
 namespace {
 
 size_t ink_size(const FrameInk& t)

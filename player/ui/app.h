@@ -4341,6 +4341,7 @@ private:
     SleepFacts sleep_facts_;
     PreloadFacts pre_facts_;
     int64_t off_at_ = 0, sleep_from_ = 0;
+    std::vector<size_t> scratch_caps_;
     bool sleep_logged_ = false, menu_sleep_ = false;
     bool toast_drawn_ = false, hold_drawn_ = false;
     Rect toast_drawn_rect_, toast_owed_;

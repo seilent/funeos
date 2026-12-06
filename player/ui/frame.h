@@ -423,6 +423,9 @@ struct FrameScratch {
     ~FrameScratch();
     size_t bytes() const;
     void release();
+    std::vector<size_t> shed();
+    void take_back(const std::vector<size_t>& caps);
+    template <class F> void each_vec(F&& f);
     void drop_scrim();
     void drop_flat();
     void drop_mv();

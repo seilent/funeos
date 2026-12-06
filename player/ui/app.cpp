@@ -34010,6 +34010,8 @@ void App::home_press_words(int item, PageId to, int64_t now)
     row_warm_up_ = false;
     word_want(items_[(size_t)item].name, header_style(to), row_warm_seq_, false);
     words_tick();
+    if constexpr (board::kMoveHeadRow)
+        chrome_warm(to);
     press_zoom_ = item;
     press_zoom_at_ = now;
 }

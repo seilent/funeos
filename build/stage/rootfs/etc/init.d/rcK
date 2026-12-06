@@ -93,7 +93,8 @@ down_mark() {
     [ -n "$q" ] && read -r a b s x 2> /dev/null < "$r/proc/$q/stat" && [ "$s" != Z ] && return 0
     [ -d "$d" ] || return 0
     read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id" || return 0
-    echo "$b" > "$d/shutdown.id.tmp" && mv -f "$d/shutdown.id.tmp" "$d/shutdown.id"
+    rm -f "$d/shutdown.id.tmp" && (umask 077 && echo "$b" > "$d/shutdown.id.tmp") &&
+        mv -f "$d/shutdown.id.tmp" "$d/shutdown.id"
 }
 
 touch_off() {

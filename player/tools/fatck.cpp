@@ -11,6 +11,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../board/board.h"
 #include "../lib/util.h"
 #include "../sys/fat.h"
 
@@ -63,7 +64,7 @@ int size_of(int fd, uint64_t* size, bool need_blk)
     if (out.empty())
         fputs(text.c_str(), stdout);
     else
-        fd::write_atomic(out, text.data(), text.size());
+        fd::write_atomic(out, text.data(), text.size(), "", fd::board::kDataMode);
     fflush(stdout);
     _exit(c.exit);
 }

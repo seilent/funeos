@@ -157,8 +157,15 @@ rec() {
     echo "$up $*" >> "$boot"
 }
 
+new600() {
+    rm -f "$1" && (umask 077 && echo "$2" > "$1")
+}
+
 put() {
-    echo "$2" > "$1.$$.tmp" && mv -f "$1.$$.tmp" "$1"
+    case $1 in
+        "$d"/*) new600 "$1.$$.tmp" "$2" ;;
+        *) echo "$2" > "$1.$$.tmp" ;;
+    esac && mv -f "$1.$$.tmp" "$1"
 }
 
 nolog() {
@@ -171,12 +178,12 @@ down_mark() {
     local b
     [ $fam = a105 ] || return 0
     read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id" || return 0
-    echo "$b" > "$d/shutdown.id.$$.tmp" && sync && mv -f "$d/shutdown.id.$$.tmp" "$d/shutdown.id" && sync
+    new600 "$d/shutdown.id.$$.tmp" "$b" && sync && mv -f "$d/shutdown.id.$$.tmp" "$d/shutdown.id" && sync
 }
 
 put_n() {
     [ "$(num "$runs")" = "$1" ] && [ -e "$runs" ] && return 0
-    echo "$1${build:+ $build}" > "$runs.$$.tmp" && sync && mv -f "$runs.$$.tmp" "$runs" && sync
+    new600 "$runs.$$.tmp" "$1${build:+ $build}" && sync && mv -f "$runs.$$.tmp" "$runs" && sync
 }
 
 gl_fam() {
@@ -208,7 +215,7 @@ gl_stuck() {
     done
     gl_there "$p" "$s" "$u" || return 1
     k=$(($(num "$gls") + 1))
-    if ! { echo "$k${build:+ $build}" > "$gls.$$.tmp" && bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data" &&
+    if ! { new600 "$gls.$$.tmp" "$k${build:+ $build}" && bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data" &&
         mv -f "$gls.$$.tmp" "$gls" && bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data"; }; then
         hung=$h
         tell "gl helper $p still there $ms ms after the player, stuck count $k not written to $gls"
@@ -228,7 +235,7 @@ gl_restart() {
                 rm -f "$glb"
                 b=
                 read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
-                if [ -z "$b" ] || ! { echo "$b" > "$glb.$$.tmp" && sync && mv -f "$glb.$$.tmp" "$glb" && sync; }; then
+                if [ -z "$b" ] || ! { new600 "$glb.$$.tmp" "$b" && sync && mv -f "$glb.$$.tmp" "$glb" && sync; }; then
                     tell "gl helper stuck $k times, boot mark not written to $glb"
                     crash_dead "gl stuck boot mark not written" "The crash record is not written."
                 fi
@@ -314,7 +321,8 @@ hput() {
         cat > /dev/null
         return 0
     fi
-    cut -b 1-1024 | head -c $((hmax - m)) >> "$d/hang.log"
+    (umask 077 && cut -b 1-1024 | head -c $((hmax - m)) >> "$d/hang.log")
+    chmod 600 "$d/hang.log" 2> /dev/null
 }
 
 task_dump() {
@@ -1674,7 +1682,7 @@ writer_bump() {
     local x=
     read -r x 2>/dev/null < "$d/sd.writer"
     case $x in ''|*[!0-9]*) x=0 ;; esac
-    echo $((x + 1)) > "$d/sd.writer.tmp" && mv -f "$d/sd.writer.tmp" "$d/sd.writer" && sync
+    new600 "$d/sd.writer.tmp" $((x + 1)) && mv -f "$d/sd.writer.tmp" "$d/sd.writer" && sync
 }
 
 sd_strays() {

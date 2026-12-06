@@ -5094,8 +5094,9 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                     }
                                 }});
         } else {
-            std_tap(1800, fx_int(228), fx_int(160));
-            end = 1850 + num(1, 1000);
+            int close = knob(1600, num(3, 0)) + 200;
+            std_tap(close, fx_int(228), fx_int(160));
+            end = close + 50 + num(1, 1000);
         }
     } else if (kind == "qpswipe") {
         seed("full");
@@ -6783,6 +6784,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
     } else if (kind == "saverwake") {
         bool photo = std::find(f.begin() + (long)std::min<size_t>(f.size(), 2), f.end(), "photo") != f.end();
         bool tap2 = std::find(f.begin() + (long)std::min<size_t>(f.size(), 2), f.end(), "tap2") != f.end();
+        bool home = std::find(f.begin() + (long)std::min<size_t>(f.size(), 2), f.end(), "home") != f.end();
         if (std::find(f.begin() + (long)std::min<size_t>(f.size(), 2), f.end(), "blur") != f.end()) {
             Prefs pr = shot_prefs.get();
             pr.saver_blur = true;
@@ -6790,8 +6792,17 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         }
         if (photo && snap)
             shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
-        int up = now_playing(kAlbumPivot, 1) + (int)(tok::settings_saverStart >> kFxBits) * 1000 +
-                 (int)(tok::motion_saverFade >> kFxBits);
+        int np = 1000;
+        if (home) {
+            if (snap && snap->albums())
+                acts.push_back({900, [&player, snap](int) {
+                                    player.play({snap->album_track(snap->album(0).first)}, 0);
+                                }});
+            acts.push_back({np, [&app](int t) { app.open_now_playing(t); }});
+        } else {
+            np = now_playing(kAlbumPivot, 1);
+        }
+        int up = np + (int)(tok::settings_saverStart >> kFxBits) * 1000 + (int)(tok::motion_saverFade >> kFxBits);
         int at = up + 5000;
         acts.push_back({at, [&app, &broken](int t) {
                             if (!app.saver_shown()) {
@@ -6806,6 +6817,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             std_tap(at + 33, tok::npRingCx1, tok::npRingY);
         } else {
             tap(at, canvas_w() / 2, canvas_h() / 2);
+        }
+        if (home) {
+            at += 1000;
+            acts.push_back({at, [&app](int t) { app.close_now_playing(t); }});
         }
         end = at + num(1, 0);
 #ifndef FD_ALSA
@@ -11023,7 +11038,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast], np[:MS[:N[:ring1]]], fav:MS[:tap|off|card], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six][:rows|:last|:delsheet|:delfile][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob][:padright], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet[:late], qpnp:MS[:glyph|:glyphctl], t8qp:MS, "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "
-                        "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur], "
+                        "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
                         "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT], wifi:MS[:STATE], webui:MS[:row|erase|rise], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "

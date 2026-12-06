@@ -467,6 +467,7 @@ public:
     void wifi_model(const WifiModel& m, int64_t now);
     void set_net_hold(std::function<void(bool)> f) { net_hold_ = std::move(f); }
     bool radio_possible() const;
+    bool bt_streams() const;
     bool wifi_busy() const { return wifi_page_.model().up || wifi_page_.model().starting; }
     bool wifi_held() const { return wifi_held_; }
     bool scrob_idle(int64_t now, int64_t quiet_ms) const;

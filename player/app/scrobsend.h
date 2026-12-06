@@ -61,7 +61,7 @@ struct ScrobFacts {
     std::string key, phone;
     bool defer = false, reader = false, card_peer = false;
     bool up = false, radio_busy = false, netoff = false, radio_ok = false, storage = false;
-    bool idle = false, idle_long = false, mtp = false, sleep = false, ring = true;
+    bool idle = false, idle_long = false, mtp = false, sleep = false, ring = true, bt_audio = false;
     int battery = -1;
 };
 

@@ -44330,6 +44330,14 @@ bool App::headset_streams() const
     return false;
 }
 
+bool App::bt_streams() const
+{
+    for (const BtPcm& c : bt_.pcms)
+        if (c.running && !c.stray)
+            return true;
+    return false;
+}
+
 void App::pair_window(bool ring, int64_t now)
 {
     if (!headset_streams()) {

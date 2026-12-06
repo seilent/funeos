@@ -132,6 +132,7 @@ ScrobFacts scrob_facts(const App& app, const LinkServer& link, const NetService*
               (!app.screen_on() && app.sleep_ready(now, false) == SleepBlock::None);
     f.battery = sys && sys->battery_ok() ? sys->battery_capacity() : -1;
     f.ring = ring;
+    f.bt_audio = app.bt_streams();
     return f;
 }
 
@@ -1037,6 +1038,8 @@ bool ScrobSend::bringup_due(int64_t now, const ScrobFacts& f) const
     (void)now;
     if (bring_.on || req_.id || quiet_ || f.up || f.radio_busy || f.defer || f.card_peer || !f.idle_long || f.sleep)
         return false;
+    if (f.bt_audio)
+        return false;
     if (f.battery < kScrobBattery || !f.radio_ok || f.netoff || f.storage || !f.timed)
         return false;
     if (!o_.net || !o_.net->up() || o_.net->down())
@@ -1592,7 +1595,7 @@ void ScrobSend::tick(int64_t now, const ScrobFacts& f)
         dirty_ = true;
     }
     if (bring_.on) {
-        bool cut = f.storage || f.defer || quiet_;
+        bool cut = f.storage || f.defer || quiet_ || f.bt_audio;
         if (!bring_.linked && now - bring_.at >= kScrobJoinMs) {
             bringup_end(now, false);
         } else if (now - bring_.at >= kScrobBringupMs) {

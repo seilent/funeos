@@ -623,13 +623,27 @@ void Engine::reroute()
 void Engine::push_out(const OutputCmd& c)
 {
     if (deferred_ && !started_) {
-        if (!down_)
+        if (!down_) {
             pre_out_.push_back(c);
+            pre_out_.back().volume = vol_want_.exchange(-1);
+        }
         return;
     }
-    while (!ui_out_.push(c))
+    OutputCmd q = c;
+    q.volume = vol_want_.exchange(-1);
+    while (!ui_out_.push(q))
         sleep_us(1000);
     out_w_.wake(WakeCmd);
+}
+
+void Engine::post_volume(int v)
+{
+    int at = int((ui_out_.pushed() + uint32_t(pre_out_.size())) & kVolAt) << kVolAtShift;
+    int was = vol_want_.load();
+    while (!vol_want_.compare_exchange_weak(was, at | v | (was >= 0 ? was & kVolNow : 0))) {
+    }
+    if (was < 0)
+        out_w_.wake(WakeCmd);
 }
 
 void Engine::pause()
@@ -665,12 +679,12 @@ void Engine::set_volume(int value, bool known)
     int v = std::max(0, std::min(kMaxVolume, value));
     if (!known)
         v = std::min(v, kSafeVolume);
-    push_out(OutputCmd{OutputCmd::Volume, 0, 0, false, v});
+    post_volume(v);
 }
 
 void Engine::lower_volume_now(int value)
 {
-    push_out(OutputCmd{OutputCmd::Volume, 0, 0, true, std::max(0, std::min(kMaxVolume, value))});
+    post_volume(std::max(0, std::min(kMaxVolume, value)) | kVolNow);
 }
 
 void Engine::set_dac_cap(int value) { dac_cap_ = std::max(0, std::min(kMaxVolume, value)); }
@@ -682,8 +696,8 @@ void Engine::set_filter(int value)
         filter_want_ = value;
         mix_w_.wake(WakePrefs);
     }
-    if (fd::board::kNosFilter >= 0)
-        push_out(OutputCmd{OutputCmd::Nos, 0, 0, false, nos ? 1 : 0});
+    if (fd::board::kNosFilter >= 0 && nos_want_.exchange(nos ? 1 : 0) < 0)
+        out_w_.wake(WakeCmd);
 }
 
 void Engine::set_full_scale(int value)

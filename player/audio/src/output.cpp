@@ -1020,7 +1020,8 @@ void Engine::output_loop()
     auto cmd_ready = [&]() {
         bool eq_due = !retire_pending && (eq_next_[0].load() || eq_next_[1].load());
         bool jack_out = jack_gone();
-        return !ui_out_.empty() || !dec_out_.empty() || eq_due || (retire_pending && !retired_.full()) || quit_.load() ||
+        return !ui_out_.empty() || vol_want_.load() >= 0 || nos_want_.load() >= 0 || !dec_out_.empty() || eq_due ||
+               (retire_pending && !retired_.full()) || quit_.load() ||
                (!kept && port_on && !(open && sink_->dac()) && jack_out && !jack_waiting()) || route_due();
     };
 
@@ -2982,8 +2983,27 @@ void Engine::output_loop()
             if (paused && !stalled && !out_hold_.load() && !paused_.load())
                 do_resume();
         }
-        OutputCmd oc;
-        while (ui_out_.pop(oc)) {
+        auto vol_cmd = [](int w) { return OutputCmd{OutputCmd::Volume, 0, 0, (w & kVolNow) != 0, w & (kVolNow - 1)}; };
+        OutputCmd oc, next;
+        bool owed = false;
+        for (;;) {
+            if (vol_held_ < 0 && vol_want_.load() >= 0)
+                vol_held_ = vol_want_.exchange(-1);
+            if (owed) {
+                oc = next;
+                owed = false;
+            } else if (vol_held_ >= 0 && uint32_t(vol_held_ >> kVolAtShift) == (ui_out_.popped() & kVolAt)) {
+                oc = vol_cmd(vol_held_);
+                vol_held_ = -1;
+            } else if (nos_want_.load() >= 0) {
+                oc = OutputCmd{OutputCmd::Nos, 0, 0, false, nos_want_.exchange(-1)};
+            } else if (!ui_out_.pop(oc)) {
+                break;
+            } else if (oc.volume >= 0) {
+                next = oc;
+                owed = true;
+                oc = vol_cmd(next.volume);
+            }
             out_w_.worked();
             if (oc.type == OutputCmd::Reroute) {
                 perm_fails = 0;

@@ -32,6 +32,8 @@ public:
     }
     bool empty() const { return head_.load(std::memory_order_acquire) == tail_.load(std::memory_order_relaxed); }
     bool full() const { return head_.load(std::memory_order_relaxed) - tail_.load(std::memory_order_acquire) == N; }
+    uint32_t pushed() const { return head_.load(std::memory_order_relaxed); }
+    uint32_t popped() const { return tail_.load(std::memory_order_relaxed); }
 
 private:
     T items_[N];

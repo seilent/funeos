@@ -354,6 +354,7 @@ struct OutputCmd {
     uint32_t order = 0;
     LiveParams live{};
     bool unquiet = false;
+    int volume = -1;
 };
 
 enum DropValue : int { DropTrack = 1, DropKeep = 2 };
@@ -634,6 +635,7 @@ private:
     bool mix_sync(MixOp op, int arg, uint32_t* queued = nullptr);
     bool mix_wait(uint32_t seq);
     void want_volume(int v);
+    void post_volume(int v);
     void push_out(const OutputCmd& c);
     void push_cmd(DecodeCmd c, bool req = false, bool begin = false);
     uint32_t next_start();
@@ -797,6 +799,14 @@ private:
     bool mix_held_ = false;
     std::vector<DecodeCmd> pre_dec_;
     std::vector<OutputCmd> pre_out_;
+    static constexpr int kVolNow = 1 << 8, kVolAtShift = 9;
+    static constexpr uint32_t kVolAt = 0x3fffff;
+    static_assert(kMaxVolume < kVolNow && kVolNow < (1 << kVolAtShift), "volume and at once bit below the stamp");
+    static_assert((int64_t(kVolAt) << kVolAtShift | ((int64_t(1) << kVolAtShift) - 1)) <= INT32_MAX,
+                  "a stamped volume fits a positive int");
+    std::atomic<int> vol_want_{-1};
+    std::atomic<int> nos_want_{-1};
+    int vol_held_ = -1;
     bool rt_ = false;
     bool silent_ = false;
     std::atomic<uint32_t> req_period_{0};

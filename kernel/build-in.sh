@@ -174,21 +174,27 @@ if [[ $level == all ]]; then
         m=$(basename "$d")
         cp -r "$d" "$o/ext/r1-$m"
         echo "ccflags-y += -I$k/boards/r1/include" >> "$o/ext/r1-$m/Makefile"
+        [[ $m != codec_cs43131 ]] || echo "ccflags-y += -I$k/modules/codec_rules" >> "$o/ext/r1-$m/Makefile"
         "${MK[@]}" M="$o/ext/r1-$m" modules
         cp "$o/ext/r1-$m"/*.ko "$r1mods/"
         if [[ $m == codec_cs43131 ]]; then
             cp -r "$d" "$o/ext/r1-$m-dev"
-            printf 'ccflags-y += -I%s/boards/r1/include -DCS43131_DEV\n' "$k" >> "$o/ext/r1-$m-dev/Makefile"
+            printf 'ccflags-y += -I%s/boards/r1/include -I%s/modules/codec_rules -DCS43131_DEV\n' "$k" "$k" \
+                >> "$o/ext/r1-$m-dev/Makefile"
             "${MK[@]}" M="$o/ext/r1-$m-dev" modules
             mkdir -p "$r1mods/dev"
             cp "$o/ext/r1-$m-dev/$m.ko" "$r1mods/dev/"
         fi
     done
     for f in "$r1mods/codec_cs43131.ko" "$r1mods/dev/codec_cs43131.ko"; do
-        syms=$(mips-linux-gnu-objdump -t "$f" | awk '$NF ~ /^__param_(warm_trim|reset_pulse)$/ {print $NF}' | sort | tr '\n' ' ')
+        syms=$(mips-linux-gnu-objdump -t "$f" |
+            awk '$NF ~ /^__param_(warm_trim|reset_pulse|trim_age|poke|fail_next)$/ {print $NF}' | sort | tr '\n' ' ')
         ctl=$(strings -a "$f" | awk '$0 == "PATHS_SETTLED" {n++} END {print n + 0}')
         tr_n=$(strings -a "$f" | awk '/xfers, wall/ {n++} END {print n + 0}')
-        if [[ $f == */dev/* ]]; then want='__param_reset_pulse __param_warm_trim ' tw=1; else want= tw=0; fi
+        want= tw=0
+        if [[ $f == */dev/* ]]; then
+            want='__param_fail_next __param_poke __param_reset_pulse __param_trim_age __param_warm_trim ' tw=1
+        fi
         [[ $ctl -ge 1 && $syms == "$want" && $((tr_n > 0)) == "$tw" ]] ||
             { echo "kernel: ${f#"$r1mods"/}: PATHS_SETTLED $ctl, dev params '$syms', trace $tr_n" >&2; exit 1; }
         echo "check: r1: ${f#"$r1mods"/}: PATHS_SETTLED, dev params ${syms:-none}, prepare trace $tr_n"

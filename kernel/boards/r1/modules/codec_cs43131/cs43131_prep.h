@@ -72,4 +72,9 @@ static inline int cs43131_prep_ret(const struct cs43131_prep *p)
 	return p->err;
 }
 
+static inline int cs43131_path_skip(int valid, unsigned int have, unsigned int want)
+{
+	return valid && have == want;
+}
+
 #endif

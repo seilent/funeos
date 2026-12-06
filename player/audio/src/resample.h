@@ -16,7 +16,7 @@ constexpr uint32_t kRsChunk = 8192;
 
 class Resampler {
 public:
-    explicit Resampler(uint32_t coef_cap = kRsCoefCap, bool half = false);
+    explicit Resampler(uint32_t coef_cap = kRsCoefCap, bool half = false, bool sig = false);
     ~Resampler();
     Resampler(const Resampler&) = delete;
     Resampler& operator=(const Resampler&) = delete;
@@ -29,6 +29,7 @@ public:
     size_t lock();
     uint32_t run(const int32_t* in, uint32_t frames, int32_t* out, uint32_t cap, uint32_t* used = nullptr);
     uint32_t flush(int32_t* out, uint32_t cap);
+    void cut(uint32_t frames);
 
     bool active() const { return active_; }
     bool servo() const { return servo_; }
@@ -38,6 +39,7 @@ public:
     uint32_t out_rate() const { return out_rate_; }
     uint32_t taps() const { return taps_; }
     uint32_t buffered() const { return have_ > pos_ ? have_ - pos_ : 0; }
+    int32_t held() const { return int32_t(have_ - pos_); }
     int32_t drift() const { return drift_; }
 
 private:
@@ -54,7 +56,7 @@ private:
     uint32_t frac_ = 0, pos_ = 0, have_ = 0;
     int32_t drift_ = 0;
     uint32_t cap_ = 0;
-    bool half_rows_ = false;
+    bool half_rows_ = false, sig_ = false;
     bool active_ = false, servo_ = false, fold_ = false, half_ = false;
 };
 

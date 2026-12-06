@@ -120,6 +120,7 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
     hist_in_ = new int32_t[kHistFrames * 2];
     stats_ = new StreamStat[kMaxStreams];
     live_in_ = new int32_t[kMaxBlock * 2];
+    stage_in_ = new int32_t[kStageChunk * 2];
     live_buf_ = new uint8_t[kChunkBytes + 64];
     x_buf_ = new (std::nothrow) uint8_t[kChunkBytes];
     for (int p = 0; p < kXfeedPresets; p++)
@@ -169,6 +170,7 @@ Engine::~Engine()
     delete[] hist_in_;
     delete[] stats_;
     delete[] live_in_;
+    delete[] stage_in_;
     delete[] live_buf_;
     delete[] x_buf_;
 }
@@ -190,6 +192,8 @@ void Engine::lock_image()
     locked_bytes_ += lock_range(stats_, stats_ + kMaxStreams);
     locked_bytes_ += lock_range(live_in_, live_in_ + kMaxBlock * 2);
     locked_bytes_ += live_rs_.lock();
+    locked_bytes_ += lock_range(stage_in_, stage_in_ + kStageChunk * 2);
+    locked_bytes_ += stage_rs_.lock();
 }
 
 bool Engine::start(int rt_priority)

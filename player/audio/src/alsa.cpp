@@ -13,6 +13,12 @@ extern "C" int pcm_state(struct pcm* pcm);
 
 namespace fa {
 
+namespace {
+
+constexpr uint32_t kEngineDownAbove = 384000;
+
+}
+
 void AlsaSink::set_error(const char* e)
 {
     snprintf(error_, sizeof error_, "%s", e ? e : "");
@@ -41,13 +47,13 @@ bool AlsaSink::internal_card()
     return internal_ != 0;
 }
 
-uint32_t AlsaSink::down_rate(const PcmFormat& in, uint32_t channels) const
+uint32_t AlsaSink::down_rate(const PcmFormat& in, uint32_t channels, uint32_t top) const
 {
-    if (!ceil_ || in.rate <= ceil_ || (in.pad & kDopFlag) || channels != 2)
+    if (!top || in.rate <= top || (in.pad & kDopFlag) || channels != 2)
         return 0;
     for (uint32_t s = 1; s <= 2; s++) {
         uint32_t t = in.rate >> s;
-        if (t << s != in.rate || t > ceil_)
+        if (t << s != in.rate || t > top)
             continue;
         bool std_rate = false;
         for (uint32_t c : kStdRates)
@@ -55,6 +61,14 @@ uint32_t AlsaSink::down_rate(const PcmFormat& in, uint32_t channels) const
         return std_rate && RateStage::fits(in.rate, t) ? t : 0;
     }
     return 0;
+}
+
+uint32_t AlsaSink::down_ratio(const PcmFormat& in)
+{
+    if (in.rate <= kEngineDownAbove || in.channels > 2 || (in.pad & kLiveFlag) || !internal_card())
+        return 1;
+    uint32_t t = down_rate(in, 2, fd::board::kPcmRateMax);
+    return t ? in.rate / t : 1;
 }
 
 uint32_t AlsaSink::up_rates(const PcmFormat& in, uint32_t channels, uint32_t* out) const
@@ -84,7 +98,7 @@ bool AlsaSink::gap_rate(uint32_t rate)
 uint32_t AlsaSink::target(const PcmFormat& in, uint32_t channels) const
 {
     if (ceil_ && in.rate > ceil_)
-        return down_rate(in, channels);
+        return down_rate(in, channels, ceil_);
     if (in.rate >= lo_ && !(gaps_ && gap_rate(in.rate)))
         return in.rate;
     uint32_t up[kStdRateCount];
@@ -199,7 +213,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     lo_ = std::max(rmin, floor);
     hi_ = ceil_ && (!rmax || rmax > ceil_) ? ceil_ : rmax;
     nrefused_ = 0;
-    uint32_t down = down_rate(in, channels);
+    uint32_t down = down_rate(in, channels, ceil_);
     if (ceil_ && in.rate > ceil_ && !down && !(in.pad & kDopFlag)) {
         if (pp)
             pcm_params_free(pp);

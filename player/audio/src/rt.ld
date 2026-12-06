@@ -55,6 +55,7 @@ SECTIONS
         *(.text._ZNK2fa5Mixer10route_keptEv)
         *(.text._ZNK2fa9AlsaMixer10route_keptEv)
         */fa/xfeed.o(.text._ZN2fa9xfeed_run* .text._ZN2fa11xfeed_reset* .text._ZN2fa10xfeed_step*)
+        *(.text*._ZN2fa4Sink10down_ratioERKNS_9PcmFormatE)
         */fa/width.o(.text._ZN2fa9width_run* .text._ZN2fa10width_coef* .text._ZN2fa13width_between* .text._ZN2fa10width_step*)
         */fa/tube.o(.text .text.* .rodata .rodata.*)
         *libc.a:calloc.lo(.text .text.* .rodata .rodata.*)

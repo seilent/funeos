@@ -15,6 +15,7 @@
 #include "jack.h"
 #include "live.h"
 #include "prefetch.h"
+#include "ratestage.h"
 #include "resample.h"
 #include "ring.h"
 #include "sink.h"
@@ -860,6 +861,8 @@ private:
     std::atomic<uint32_t> eq_cap_{0};
     uint32_t cmd_seq_ = 0;
     Resampler live_rs_{(kRsServoPhases + 1) * kRsServoTaps};
+    Resampler stage_rs_{kStageCoefCap, true, true};
+    int32_t* stage_in_ = nullptr;
     LiveServo servo_;
     int32_t* live_in_ = nullptr;
     uint8_t* live_buf_ = nullptr;

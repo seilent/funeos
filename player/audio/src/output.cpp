@@ -520,6 +520,7 @@ void Engine::output_loop()
     auto flush_sink = [&]() {
         arm_cost();
         prep_flush++;
+        stage_rs_.reset();
         bool ok = sink_->flush();
         start_two = one_start;
         dl_arm();
@@ -1649,6 +1650,17 @@ void Engine::output_loop()
         return frames;
     };
 
+    auto stage_end = [&]() {
+        if (!stage_rs_.active())
+            return;
+        int32_t held = stage_rs_.held();
+        uint32_t left = held > 0 ? (uint32_t(held) + ratio - 1) / ratio : 0;
+        if (block - fill < left && write_block(fill, blk_bypass))
+            fill = 0;
+        if (block - fill >= left)
+            fill += stage_rs_.flush(work_ + size_t(fill) * info.channels, block - fill);
+    };
+
     auto rewrite = [&](uint32_t n) {
         uint32_t fbytes = info.channels * out_bytes(info.format);
         uint32_t at = (hist_head + kHistFrames - n) % kHistFrames;
@@ -1785,7 +1797,10 @@ void Engine::output_loop()
         }
         if (ph)
             cost.add(StartCost::PhMix, pc, pw);
-        if (!sink_->open(f, si, req)) {
+        ratio = sink_->down_ratio(f);
+        PcmFormat o = f;
+        o.rate = f.rate / ratio;
+        if (!sink_->open(o, si, req)) {
             refused = sink_->open_refused();
             return false;
         }
@@ -1953,6 +1968,7 @@ void Engine::output_loop()
     auto drain_close = [&](bool drop = false) {
         if (!open)
             return true;
+        stage_end();
         if (fill && write_block(fill, blk_bypass))
             fill = 0;
         if (stuck || sink_->stalled())
@@ -2180,6 +2196,10 @@ void Engine::output_loop()
         info = si;
         fmt = r->fmt;
         orate = fmt.rate / ratio;
+        stage_rs_.setup(fmt.rate, orate);
+        if (ratio > 1 && debug_.load(std::memory_order_relaxed))
+            fprintf(stderr, "funeos: sink rate %u to %u, fold %s\n", fmt.rate, orate,
+                    stage_rs_.halved() ? "half" : stage_rs_.folded() ? "on" : "off");
         sink_period_ns_.store(uint32_t(lp_period_ns()), std::memory_order_relaxed);
         block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
         fill = 0;
@@ -2243,6 +2263,7 @@ void Engine::output_loop()
         have_resume = false;
         hist_head = hist_count = 0;
         fade_at = 0;
+        stage_rs_.reset();
         eq_reset(eqst);
         pre_cur = -1;
         xf_restart();
@@ -2428,6 +2449,10 @@ void Engine::output_loop()
             return;
         }
         have_resume = false;
+        if (sink_->down_ratio(fmt) != ratio) {
+            rebuffer(LpaPause);
+            return;
+        }
         SinkInfo si;
         bool lv = live && !live_paced;
         bool lw = !lv && lp_allowed(fmt);
@@ -2595,10 +2620,17 @@ void Engine::output_loop()
                 continue;
             uint64_t ahead = written + replay;
             uint64_t pos = bounds[i].pos;
-            if (pos >= ahead) {
+            if (pos >= ahead + fill) {
+                int64_t cut = int64_t(stage_rs_.held()) - int64_t(bounds[i].ratio) * int64_t(pos - ahead - fill) +
+                              bounds[i].lead;
+                if (stage_rs_.active() && cut > 0)
+                    stage_rs_.cut(uint32_t(cut));
+            } else if (pos >= ahead) {
                 fill = uint32_t(pos - ahead);
+                stage_rs_.reset();
             } else {
                 fill = 0;
+                stage_rs_.reset();
                 if (have_resume) {
                     uint32_t keep = pos > written ? uint32_t(pos - written) : 0;
                     cut_history(replay - keep);
@@ -3096,6 +3128,7 @@ void Engine::output_loop()
         if (quiet && (!r || !quiet_left) && (!r || !dead(r->gen))) {
             quiet_left = 0;
             fill = 0;
+            stage_rs_.reset();
             uint32_t b = lng ? std::min(block, lp_room()) : block;
             if (!b) {
                 lp_wait(true, false);
@@ -3180,16 +3213,24 @@ void Engine::output_loop()
         if (open && lng && !joinable(fmt, r->fmt) && lp_drain())
             continue;
         if (open && want_live == live && !live && !joinable(fmt, r->fmt)) {
-            SinkInfo si;
+            SinkInfo si = info;
+            stage_end();
             if (fill && !write_block(fill, blk_bypass))
                 continue;
             fill = 0;
             if (stuck)
                 continue;
             int64_t t0 = debug_.load(std::memory_order_relaxed) ? mono_ns() : 0;
-            if (!dop && !(r->fmt.pad & kDopFlag) && sink_->retune(r->fmt, si)) {
+            uint32_t next = sink_->down_ratio(r->fmt);
+            PcmFormat o = r->fmt;
+            o.rate = r->fmt.rate / next;
+            bool kept_rate = !lng && (ratio > 1 || next > 1) && o.rate == orate &&
+                             std::max<uint32_t>(2, r->fmt.channels) == info.channels;
+            if (!dop && !(r->fmt.pad & kDopFlag) && (kept_rate || sink_->retune(o, si))) {
                 fmt = r->fmt;
-                orate = fmt.rate / ratio;
+                ratio = next;
+                orate = o.rate;
+                stage_rs_.setup(fmt.rate, orate);
                 if (t0)
                     timed(EngineEvent::Retuned, t0, mono_ns());
                 info = si;
@@ -3278,8 +3319,11 @@ void Engine::output_loop()
                 memmove(&bounds[0], &bounds[1], sizeof(Bound) * (kMaxBounds - 1));
                 nb--;
             }
-            bounds[nb++] = Bound{written + fill, r->start_frame + uint64_t(consumed) * r->speed / kStretchUnity, r->gen,
-                                 r->track, r->fmt, r->stream, r->speed, r->fresh != 0, ratio, 0};
+            int32_t held = stage_rs_.held();
+            uint32_t made = held > 0 ? (uint32_t(held) + ratio - 1) / ratio : 0;
+            bounds[nb++] = Bound{written + fill + made, r->start_frame + uint64_t(consumed) * r->speed / kStretchUnity,
+                                 r->gen, r->track, r->fmt, r->stream, r->speed, r->fresh != 0, ratio,
+                                 uint32_t(int64_t(made) * ratio - held)};
             last_gen = r->gen;
             written_gen_ = r->gen;
         }
@@ -3390,7 +3434,8 @@ void Engine::output_loop()
             continue;
         }
         out_w_.worked();
-        bool want_bypass = dop || (row == nullptr && pre_cur < 0 && r->gain_q == kUnityGain && !xf_needed() && !wd_needed() && !tb_needed());
+        bool want_bypass = dop || (ratio == 1 && row == nullptr && pre_cur < 0 && r->gain_q == kUnityGain &&
+                                   !xf_needed() && !wd_needed() && !tb_needed());
         int tb_drive = tube_want_.load(std::memory_order_relaxed);
         bool tb_split = !want_bypass && !blk_bypass && tb_slot() >= 0 &&
                         tube_rung(tb_drive, r->tube) != tube_rung(tb_drive, blk_tube);
@@ -3404,14 +3449,32 @@ void Engine::output_loop()
             blk_bypass = want_bypass;
             blk_tube = r->tube;
         }
-        if (blk_bypass) {
+        if (ratio > 1) {
+            uint32_t h = stage_rs_.taps() / 2;
+            n = 0;
+            while (fill < block && consumed + n < r->frames) {
+                int64_t need = int64_t(ratio) * (block - fill - 1) + h + 1 - stage_rs_.held();
+                uint32_t m = uint32_t(std::min<int64_t>(std::min<int64_t>(std::max<int64_t>(need, 0), kStageChunk),
+                                                        r->frames - consumed - n));
+                copy_work(src + size_t(n) * frame_bytes(r->fmt), r->fmt, m, stage_in_, ch);
+                if (r->gain_q != kUnityGain)
+                    gain_run(r->gain_q, stage_in_, m * ch);
+                uint32_t used = 0;
+                uint32_t made = stage_rs_.run(stage_in_, m, work_ + size_t(fill) * ch, block - fill, &used);
+                fill += made;
+                n += used;
+                if (!used && !made)
+                    break;
+            }
+        } else if (blk_bypass) {
             copy_out(src, r->fmt, n, outbuf_ + size_t(fill) * ch * out_bytes(info.format), info.format, ch);
+            fill += n;
         } else {
             copy_work(src, r->fmt, n, work_ + size_t(fill) * ch, ch);
             if (r->gain_q != kUnityGain)
                 gain_run(r->gain_q, work_ + size_t(fill) * ch, n * ch);
+            fill += n;
         }
-        fill += n;
         consumed += n;
         took(r, n);
         if (consumed >= r->frames) {

@@ -49,6 +49,7 @@ public:
         return f.rate >= fd::board::kPcmRateMin && (!fd::board::kPcmRateMax || f.rate <= fd::board::kPcmRateMax) &&
                !gap_rate(f.rate);
     }
+    uint32_t down_ratio(const PcmFormat& f) override;
     int poll_fd() const override;
     bool broken() const override;
     const char* error() const { return error_; }
@@ -65,7 +66,7 @@ public:
 
 private:
     bool internal_card();
-    uint32_t down_rate(const PcmFormat& in, uint32_t channels) const;
+    uint32_t down_rate(const PcmFormat& in, uint32_t channels, uint32_t top) const;
     uint32_t up_rates(const PcmFormat& in, uint32_t channels, uint32_t* out) const;
     bool refused(uint32_t rate) const;
     static bool gap_rate(uint32_t rate);

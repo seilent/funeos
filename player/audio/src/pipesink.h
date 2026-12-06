@@ -141,6 +141,7 @@ public:
     bool own_dac() const override { return (want_alt_.load() ? b_ : a_)->own_dac(); }
     bool lpa() const override { return (want_alt_.load() ? b_ : a_)->lpa(); }
     bool native_rate(const PcmFormat& f) const override { return (want_alt_.load() ? b_ : a_)->native_rate(f); }
+    uint32_t down_ratio(const PcmFormat& f) override { return (want_alt_.load() ? b_ : a_)->down_ratio(f); }
     int poll_fd() const override { return cur_->poll_fd(); }
     bool broken() const override { return cur_->broken(); }
     void time_start(StartCost* c) override

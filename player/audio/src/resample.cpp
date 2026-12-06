@@ -1,4 +1,5 @@
 #include "resample.h"
+#include "eq.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -86,7 +87,7 @@ void plan(uint32_t in_rate, uint32_t out_rate, uint32_t& l, uint32_t& m, uint32_
 
 }
 
-Resampler::Resampler(uint32_t coef_cap, bool half) : cap_(coef_cap), half_rows_(half)
+Resampler::Resampler(uint32_t coef_cap, bool half, bool sig) : cap_(coef_cap), half_rows_(half), sig_(sig)
 {
     coef_ = static_cast<int32_t*>(calloc(cap_, sizeof(int32_t)));
     buf_ = static_cast<int32_t*>(calloc(size_t(kBufFrames) * 2, sizeof(int32_t)));
@@ -262,6 +263,11 @@ uint32_t Resampler::flush(int32_t* out, uint32_t cap)
     return made;
 }
 
+void Resampler::cut(uint32_t frames)
+{
+    have_ -= std::min(frames, have_);
+}
+
 uint32_t Resampler::produce(int32_t* out, uint32_t cap, uint32_t end)
 {
     uint32_t made = 0;
@@ -278,8 +284,10 @@ uint32_t Resampler::produce(int32_t* out, uint32_t cap, uint32_t end)
             for (uint32_t k = 0; k < t; k++)
                 mix_[k] = c0[k] + int32_t((int64_t(c1[k] - c0[k]) * mu) >> kRsServoShift);
         }
-        out[2 * made] = fold_ ? (half_ ? fold<2>(c, x, back) : fold<1>(c, x, back)) : dot(c, x, t);
-        out[2 * made + 1] = fold_ ? (half_ ? fold<2>(c, x + 1, back) : fold<1>(c, x + 1, back)) : dot(c, x + 1, t);
+        int32_t l = fold_ ? (half_ ? fold<2>(c, x, back) : fold<1>(c, x, back)) : dot(c, x, t);
+        int32_t r = fold_ ? (half_ ? fold<2>(c, x + 1, back) : fold<1>(c, x + 1, back)) : dot(c, x + 1, t);
+        out[2 * made] = sig_ ? clamp_sig(l) : l;
+        out[2 * made + 1] = sig_ ? clamp_sig(r) : r;
         made++;
         frac_ += step_r_;
         pos_ += step_q_;

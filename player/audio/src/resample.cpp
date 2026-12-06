@@ -268,6 +268,20 @@ void Resampler::cut(uint32_t frames)
     have_ -= std::min(frames, have_);
 }
 
+int32_t* Resampler::window(uint32_t& room)
+{
+    room = kBufFrames - have_;
+    return buf_ + size_t(have_) * 2;
+}
+
+uint32_t Resampler::commit(uint32_t frames, int32_t* out, uint32_t cap)
+{
+    have_ += frames;
+    uint32_t made = produce(out, cap, UINT32_MAX);
+    compact();
+    return made;
+}
+
 uint32_t Resampler::produce(int32_t* out, uint32_t cap, uint32_t end)
 {
     uint32_t made = 0;

@@ -30,6 +30,8 @@ public:
     uint32_t run(const int32_t* in, uint32_t frames, int32_t* out, uint32_t cap, uint32_t* used = nullptr);
     uint32_t flush(int32_t* out, uint32_t cap);
     void cut(uint32_t frames);
+    int32_t* window(uint32_t& room);
+    uint32_t commit(uint32_t frames, int32_t* out, uint32_t cap);
 
     bool active() const { return active_; }
     bool servo() const { return servo_; }

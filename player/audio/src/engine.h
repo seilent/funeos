@@ -862,7 +862,6 @@ private:
     uint32_t cmd_seq_ = 0;
     Resampler live_rs_{(kRsServoPhases + 1) * kRsServoTaps};
     Resampler stage_rs_{kStageCoefCap, true, true};
-    int32_t* stage_in_ = nullptr;
     LiveServo servo_;
     int32_t* live_in_ = nullptr;
     uint8_t* live_buf_ = nullptr;

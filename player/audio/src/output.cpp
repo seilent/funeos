@@ -3454,16 +3454,17 @@ void Engine::output_loop()
             n = 0;
             while (fill < block && consumed + n < r->frames) {
                 int64_t need = int64_t(ratio) * (block - fill - 1) + h + 1 - stage_rs_.held();
-                uint32_t m = uint32_t(std::min<int64_t>(std::min<int64_t>(std::max<int64_t>(need, 0), kStageChunk),
-                                                        r->frames - consumed - n));
-                copy_work(src + size_t(n) * frame_bytes(r->fmt), r->fmt, m, stage_in_, ch);
+                uint32_t room = 0;
+                int32_t* w = stage_rs_.window(room);
+                uint32_t left = std::min(std::min(room, kStageChunk), r->frames - consumed - n);
+                uint32_t m = uint32_t(std::min<int64_t>(std::max<int64_t>(need, 0), left));
+                copy_work(src + size_t(n) * frame_bytes(r->fmt), r->fmt, m, w, ch);
                 if (r->gain_q != kUnityGain)
-                    gain_run(r->gain_q, stage_in_, m * ch);
-                uint32_t used = 0;
-                uint32_t made = stage_rs_.run(stage_in_, m, work_ + size_t(fill) * ch, block - fill, &used);
+                    gain_run(r->gain_q, w, m * ch);
+                uint32_t made = stage_rs_.commit(m, work_ + size_t(fill) * ch, block - fill);
                 fill += made;
-                n += used;
-                if (!used && !made)
+                n += m;
+                if (!m && !made)
                     break;
             }
         } else if (blk_bypass) {

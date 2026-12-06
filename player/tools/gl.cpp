@@ -491,6 +491,7 @@ struct Gpu {
     Prog fill, tex, expo, strip, cover, ground, box, scrim, mix, mix2, mix3, mix1, list, mixn[3];
     bool strip_on = true, snap_on = true, mix_probe = false, own_tex = false, no_clear = false, slot_read = false;
     int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0;
+    GLint max_tex = 0;
     std::vector<double> draw_us;
     int mix_form = 0;
     Buf mixh;
@@ -1236,6 +1237,7 @@ void up(Gpu& g)
         if (!has((const char*)g.gl.GetString(GL_EXTENSIONS), "GL_EXT_texture_format_BGRA8888"))
             init_fail(gp::kErrEgl, "no GL_EXT_texture_format_BGRA8888");
     }
+    g.gl.GetIntegerv(GL_MAX_TEXTURE_SIZE, &g.max_tex);
     g.fill = make_prog(g.gl, kFsFill);
     g.tex = make_prog(g.gl, fd::board::kGlFragHigh ? kFsTex : kFsTexX);
     g.expo = make_prog(g.gl, kFsExpo);
@@ -1876,6 +1878,7 @@ int main()
     up(g);
     gp::Hello h;
     h.caps = gp::kCapNeed;
+    h.max_tex = g.max_tex > 0 ? (uint32_t)g.max_tex : 0;
     if (!send_msg(&h, sizeof h))
         _exit(4);
     alignas(8) static unsigned char buf[gp::kMsgMax];

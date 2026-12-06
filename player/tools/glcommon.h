@@ -61,6 +61,7 @@ enum : GLenum {
     GL_ONE_MINUS_SRC_ALPHA = 0x0303,
     GL_BLEND = 0x0BE2,
     GL_SCISSOR_TEST = 0x0C11,
+    GL_MAX_TEXTURE_SIZE = 0x0D33,
     GL_TEXTURE_2D = 0x0DE1,
     GL_VENDOR = 0x1F00,
     GL_RENDERER = 0x1F01,
@@ -141,6 +142,7 @@ struct Gl {
     void (*GenTextures)(GLsizei, GLuint*);
     GLint (*GetAttribLocation)(GLuint, const char*);
     GLenum (*GetError)();
+    void (*GetIntegerv)(GLenum, GLint*);
     void (*GetProgramInfoLog)(GLuint, GLsizei, GLsizei*, char*);
     void (*GetProgramiv)(GLuint, GLenum, GLint*);
     void (*GetShaderInfoLog)(GLuint, GLsizei, GLsizei*, char*);

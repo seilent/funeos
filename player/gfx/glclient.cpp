@@ -787,7 +787,8 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
         state_ = GlState::Up;
         was_up_ = true;
         live_ = true;
-        log_info("funeos: gl up pid %d caps %u in %.1f ms\n", (int)pid_, caps_, (now() - started_at_) / 1e6);
+        log_info("funeos: gl up pid %d caps %u textures up to %u in %.1f ms\n", (int)pid_, caps_, h.max_tex,
+                 (now() - started_at_) / 1e6);
         return;
     }
     if ((type == gp::kImported || type == gp::kForgotten) && n == (ssize_t)sizeof(gp::Ack) && fd < 0) {

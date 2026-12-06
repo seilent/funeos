@@ -77,6 +77,7 @@ bool bind_api(Egl& egl, Gl& gl)
     B(gl, "gl", GenTextures);
     B(gl, "gl", GetAttribLocation);
     B(gl, "gl", GetError);
+    B(gl, "gl", GetIntegerv);
     B(gl, "gl", GetProgramInfoLog);
     B(gl, "gl", GetProgramiv);
     B(gl, "gl", GetShaderInfoLog);

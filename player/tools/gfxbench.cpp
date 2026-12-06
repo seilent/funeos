@@ -4261,6 +4261,38 @@ uint64_t zm_fnv(const Buffer& b)
     return h;
 }
 
+void zm_five(const char* name, Frame& f, Buffer& out, const FrameSources& src, FrameScratch& sc)
+{
+    constexpr bool p16 = std::is_same_v<LiveF, R565>;
+    const int sh[3] = {p16 ? 11 : 16, p16 ? 5 : 8, 0}, top[3] = {p16 ? 31 : 255, p16 ? 63 : 255, p16 ? 31 : 255};
+    uint32_t flags = f.flags;
+    auto draw = [&] {
+        Canvas c(out.surface());
+        c.set_clip(kScreen);
+        frame_draw(f, c, src, sc);
+    };
+    draw();
+    std::vector<Pix> five = out.pix;
+    f.flags &= ~kFrameFive;
+    draw();
+    f.flags = flags;
+    int most[3] = {0, 0, 0};
+    long over1 = 0, over2 = 0;
+    for (size_t i = 0; i < five.size(); i++) {
+        int e = 0;
+        for (int l = 0; l < 3; l++) {
+            int d = std::abs((int)(five[i] >> sh[l] & top[l]) - (int)(out.pix[i] >> sh[l] & top[l]));
+            most[l] = std::max(most[l], d);
+            e = std::max(e, d);
+        }
+        over1 += e > 1;
+        over2 += e > 2;
+    }
+    printf("%s five: flag %s, max r %d g %d b %d, px over 1 %ld, over 2 %ld\n", name,
+           (flags & kFrameFive) ? "set" : "clear", most[0], most[1], most[2], over1, over2);
+    fflush(stdout);
+}
+
 void zm_np_ops(Frame& f, const ZmNp& np, const Xform& xf, int a, uint16_t id0, uint16_t masked, uint16_t opaque,
                Blend blend = Blend::Over)
 {
@@ -4427,6 +4459,8 @@ void zm_forms(const std::vector<std::string>& raws, bool t16)
                     build(true, true);
                     snprintf(name, sizeof name, "zm t16 blur %.3f a%d%s", s, a, tag);
                     zm_report(name + 3, zm_draw(name, f, out, src, sc, kScreen, moving, true), {14.80, 14.80, 14.80});
+                    f.ops[1].a = ga;
+                    zm_five(name, f, out, src, sc);
                     build(true, false);
                     snprintf(name, sizeof name, "zm t16 blur %.3f a%d%s pair", s, a, tag);
                     zm_report(name + 3, zm_draw(name, f, out, src, sc, kScreen, moving), {0, 0, 0});
@@ -5197,6 +5231,94 @@ void zm_frame_glow_lines()
     }
 }
 
+void zm_t16_first(Frame& f, Buffer& out, const FrameSources& src, Rect ring)
+{
+    constexpr int ns = 5;
+    constexpr prof::Sec secs[ns] = {prof::Coverage, prof::FrameBlend, prof::BlendScaledMaps, prof::Ground, prof::Rest};
+    constexpr const char* fmts[] = {"opaque", "masked", "mip", "cover", "edges", "solid"};
+    constexpr const char* kinds[] = {"quad", "fill", "strip", "group", "end", "paint"};
+    FrameScratch sc;
+    zm_t16_ops(f, 33, true, true, ring);
+    auto draw = [&] {
+        Canvas c(out.surface());
+        c.set_clip(kScreen);
+        frame_draw(f, c, src, sc);
+    };
+    auto split = [&](const prof::Frame& p, int64_t* v) {
+        int64_t in = 0;
+        for (int i = 0; i < ns; i++) {
+            v[i] = p.work.ns[secs[i]];
+            in += v[i];
+        }
+        v[ns] = p.work_ns - in;
+    };
+    auto med = [](std::vector<int64_t> x) {
+        std::sort(x.begin(), x.end());
+        return x[x.size() / 2];
+    };
+    bool faults = prof::g_faults;
+    prof::set_main();
+    prof::set(true);
+    prof::g_faults = true;
+    prof::Frame p;
+    int64_t v[ns + 1];
+    prof::frame_begin_at(prof::mono_ns());
+    int64_t t0 = now_ns();
+    draw();
+    int64_t first = now_ns() - t0;
+    prof::frame_end_at(prof::mono_ns(), p);
+    prof::g_faults = faults;
+    uint32_t runs = sc.run_rows;
+    split(p, v);
+    std::string s;
+    char b[160];
+    long maj = p.majflt, mn = p.minflt;
+    for (int i = 0; i < ns; i++) {
+        const prof::Faults& x = p.work.flt[secs[i]];
+        snprintf(b, sizeof b, ", %s %.2f ms maj %u min %u", prof::kSecName[secs[i]], v[i] / 1e6, x.maj, x.min);
+        s += b;
+        maj -= x.maj;
+        mn -= x.min;
+    }
+    snprintf(b, sizeof b, ", other %.2f ms maj %ld min %ld", v[ns] / 1e6, maj, mn);
+    s += b;
+    printf("zm t16 33 first: %.2f ms%s; the draw maj %ld min %ld vcsw %ld ivcsw %ld\n", first / 1e6, s.c_str(),
+           p.majflt, p.minflt, p.nvcsw, p.nivcsw);
+    std::vector<int64_t> tot, sec[ns + 1];
+    for (int r = 0; r < kRuns; r++) {
+        prof::frame_begin_at(prof::mono_ns());
+        int64_t a = now_ns();
+        draw();
+        tot.push_back(now_ns() - a);
+        prof::frame_end_at(prof::mono_ns(), p);
+        split(p, v);
+        for (int i = 0; i <= ns; i++)
+            sec[i].push_back(v[i]);
+    }
+    prof::set(false);
+    s.clear();
+    for (int i = 0; i <= ns; i++) {
+        snprintf(b, sizeof b, ", %s %.2f ms", i < ns ? prof::kSecName[secs[i]] : "other", med(sec[i]) / 1e6);
+        s += b;
+    }
+    printf("zm t16 33 steady: p50 of %d runs %.2f ms%s\n", kRuns, med(tot) / 1e6, s.c_str());
+    for (int i = 0; i < f.n; i++) {
+        const Op& o = f.ops[i];
+        LayerRef l;
+        bool has = o.kind == OpKind::Quad && src.layer(o.layer, l);
+        const char* path = o.kind == OpKind::Fill     ? "fill"
+                           : !has                     ? "painted"
+                           : l.fmt == LayerFmt::Cover ? "Coverage"
+                           : o.part && l.mask         ? "maps"
+                           : i < 2 && runs            ? "ground run"
+                                                      : "FrameBlend";
+        printf("zm t16 33 op %d: %s layer %d fmt %s scale %.3f px %ld a %d, %s\n", i, kinds[(int)o.kind], o.layer,
+               has ? fmts[(int)l.fmt] : "none", o.xf.scale / 65536.0,
+               (long)(o.src.x1 - o.src.x0) * (o.src.y1 - o.src.y0), o.a, path);
+    }
+    fflush(stdout);
+}
+
 void zm_wake_lines()
 {
     char name[96];
@@ -5235,6 +5357,7 @@ void zm_wake_lines()
     FrameScratch sc;
     auto fr = std::make_unique<Frame>();
     Frame& f = *fr;
+    zm_t16_first(f, out, src, ring);
     const struct {
         ZmWakeForm form;
         const char* tail;
@@ -5265,6 +5388,11 @@ void zm_wake_lines()
             if (k == 0)
                 zm_print_ops(name, f);
         }
+    for (int ms : {60, 150, 240, 295, 300}) {
+        zm_t16_ops(f, ms, true, true, ring);
+        snprintf(name, sizeof name, "zm t16 %d", ms);
+        zm_five(name, f, out, src, sc);
+    }
 }
 
 uint32_t zm_scan_walk(const Frame& f, const FrameSources& src, FrameScratch& sc, Buffer& out)

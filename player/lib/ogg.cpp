@@ -5,6 +5,8 @@
 #include <cstring>
 #include <unistd.h>
 
+#include "../audio/src/source.h"
+
 namespace fd {
 
 namespace {
@@ -72,7 +74,11 @@ uint32_t ogg_crc(const uint8_t* p, size_t n, uint32_t crc)
 
 bool OggPackets::get(uint64_t off, void* dst, size_t n) const
 {
-    return off <= size_ && n <= size_ - off && pread_all(fd_, off, dst, n, err_);
+    if (off > size_ || n > size_ - off)
+        return false;
+    if (src_)
+        return n == 0 || src_->pread(dst, (int64_t)n, (int64_t)off) == (int64_t)n;
+    return pread_all(fd_, off, dst, n, err_);
 }
 
 bool OggPackets::fail()

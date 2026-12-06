@@ -261,6 +261,7 @@ Player::Player(fa::Engine* eng, uint32_t seed) : eng_(eng), q_(seed), session_(e
         if (start_hook_)
             start_hook_();
     });
+    session_.set_hold([this](uint32_t row) { return hold_row(row); });
     remote_.set_held([this](RemoteHeld& h) { remote_held(h); });
     if (eng_)
         build_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -2636,8 +2637,11 @@ void Player::clear()
     else
         shown_ = fa::Session::Status::Stopped;
     std::string qd = cards_ ? card_ : dir_;
-    if (persist_ && eng_ && !qd.empty())
+    if (persist_ && eng_ && !qd.empty()) {
         persist_->remove(qd + "/queue.bin", qd);
+        if (queue_hook_)
+            queue_hook_(queue_card(), {});
+    }
     queue_gone_ = false;
     save_state();
     run_held(std::move(keep));
@@ -3269,6 +3273,15 @@ void Player::drain()
         bool took = session_.handle(ev);
         if (ev.type == fa::EngineEvent::Ended && going && session_.status() == fa::Session::Status::Stopped)
             edge(PlayEdge::Ended, current_key(), duration_ms());
+        int dec = -1;
+        if (ev.type == fa::EngineEvent::Decoding && tag_ask_ && !eng_->stale(ev.token))
+            dec = q_.row_of_key(ev.track);
+        std::vector<uint32_t> nx = dec >= 0 ? q_.follow(q_.slot_of((uint32_t)dec), 1) : std::vector<uint32_t>();
+        if (!nx.empty() && !owed(q_.row_at(nx[0]))) {
+            const TrackView* v = remote_.get(track_of_row(q_.row_at(nx[0])));
+            if (v && v->kind == RemoteKind::Phone && !v->tagged)
+                tag_ask_(v->path, false);
+        }
         if (ev.type == fa::EngineEvent::Started) {
             if (current_key() == ev.track && (ev.fresh || took) && !session_.stale_started()) {
                 int64_t start = ev.fmt.rate ? int64_t(ev.frame * 1000 / ev.fmt.rate) : position_ms();
@@ -3428,6 +3441,19 @@ bool Player::tick(int64_t now)
                 eq_applied_++;
             }
         drain();
+        if (session_.holding()) {
+            int row = q_.row_of_key(session_.current_key());
+            const TrackView* v = row < 0 ? nullptr : remote_.get(track_of_row((uint32_t)row));
+            if (!v || v->kind != RemoteKind::Phone || v->tagged) {
+                session_.unhold();
+            } else if (now - hold_at_ >= kPhoneTagWaitMs) {
+                hold_gone_ = hold_key_;
+                log_info("funeos: phone %s fed without tags, no stream gain\n", bt_masked(v->path).c_str());
+                session_.unhold();
+            } else if (tag_ask_) {
+                tag_ask_(v->path, true);
+            }
+        }
         if (session_.stop_hit())
             cancel_append();
         take_indexes();
@@ -3560,6 +3586,8 @@ int64_t Player::due() const
         at = at < 0 ? post_cap_ : std::min(at, post_cap_);
     if (paths_ && !paths_posted_)
         at = at < 0 ? paths_bind_ + kTailWaitMs : std::min(at, paths_bind_ + kTailWaitMs);
+    if (eng_ && session_.holding())
+        at = at < 0 ? hold_at_ + kPhoneTagWaitMs : std::min(at, hold_at_ + kPhoneTagWaitMs);
     return at;
 }
 
@@ -3809,8 +3837,11 @@ uint64_t Player::save_queue(std::vector<uint8_t>* built)
     if (batch_ || paths_ || !persist_ || !eng_ || qd.empty())
         return 0;
     if (q_.empty()) {
-        if (queue_gone_)
+        if (queue_gone_) {
             persist_->remove(qd + "/queue.bin", qd);
+            if (queue_hook_)
+                queue_hook_(queue_card(), {});
+        }
         queue_gone_ = false;
         return 0;
     }
@@ -3823,6 +3854,8 @@ uint64_t Player::save_queue(std::vector<uint8_t>* built)
     saved_rev_ = q_.rev();
     queue_saved_ = true;
     queue_gone_ = false;
+    if (queue_hook_)
+        queue_hook_(queue_card(), phone_paths());
     return seq;
 }
 
@@ -3869,6 +3902,8 @@ void Player::save_state()
 {
     if (batch_)
         return;
+    if (save_hook_)
+        save_hook_();
     last_save_ = now_;
     vol_changed_ = -1;
     if (!persist_ || !eng_ || paths_)
@@ -3931,9 +3966,11 @@ uint32_t Player::resolve(uint32_t row) const
     if (!in_root(p)) {
         uint32_t r = remote_.find(hash64(p));
         TrackView v;
-        if (r == kNone && lookup_ && lookup_(p, v)) {
+        bool phone = p.compare(0, 6, "phone:") == 0;
+        const std::function<bool(const std::string&, TrackView&)>& look = phone ? phone_lookup_ : lookup_;
+        if (r == kNone && look && look(p, v)) {
             v.path = p;
-            r = remote_.add(RemoteKind::Service, std::move(v));
+            r = remote_.add(phone ? RemoteKind::Phone : RemoteKind::Service, std::move(v));
         }
         if (r == kNone)
             missing_.insert(hash64(p));
@@ -3980,6 +4017,53 @@ uint32_t Player::resolve(uint32_t row) const
     if (whole && hit != kNone && track_sub(snap_->track(hit)))
         respan_.push_back({q_.key(row), fa::Span{snap_->track(hit).begin_ms, snap_->track(hit).end_ms}});
     return hit;
+}
+
+bool Player::hold_row(uint32_t row)
+{
+    const TrackView* v = remote_.get(track_of_row(row));
+    if (!v || v->kind != RemoteKind::Phone || v->tagged || q_.key(row) == hold_gone_)
+        return false;
+    if (hold_key_ != q_.key(row)) {
+        hold_key_ = q_.key(row);
+        hold_at_ = now_;
+    }
+    if (tag_ask_)
+        tag_ask_(v->path, true);
+    return true;
+}
+
+std::string Player::queue_card() const { return cards_ ? base_of(card_) : std::string(); }
+
+std::vector<std::string> Player::phone_paths() const
+{
+    std::vector<std::string> out;
+    for (uint32_t r = 0; r < q_.count(); r++)
+        if (!owed(r) && q_.path(r).compare(0, 6, "phone:") == 0)
+            out.push_back(q_.path(r));
+    return out;
+}
+
+std::vector<std::string> Player::phone_window() const
+{
+    std::vector<std::string> out;
+    if (q_.empty())
+        return out;
+    uint32_t cur = q_.current_slot();
+    std::vector<uint32_t> slots = q_.follow(cur, fa::kFeedAhead);
+    slots.insert(slots.begin(), cur);
+    for (uint32_t k : session_.fed_keys()) {
+        int row = q_.row_of_key(k);
+        if (row >= 0)
+            slots.push_back(q_.slot_of((uint32_t)row));
+    }
+    for (uint32_t s : slots) {
+        uint32_t r = q_.row_at(s);
+        if (!owed(r) && q_.path(r).compare(0, 6, "phone:") == 0 &&
+            std::find(out.begin(), out.end(), q_.path(r)) == out.end())
+            out.push_back(q_.path(r));
+    }
+    return out;
 }
 
 void Player::remote_changed()

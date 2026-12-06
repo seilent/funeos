@@ -270,6 +270,7 @@ trait kStreamPoolChunks 80
 trait kStreamMoovKb 16384
 trait kPhoneNextChunks 16
 trait kPhoneWav 0
+trait kPhoneAdvert 0
 trait kExfatReadOnly 0
 trait kExfatTreePass 0
 trait kExfatUtf8Charset 0

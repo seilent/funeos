@@ -47,6 +47,9 @@ public:
     void set_index(std::function<std::shared_ptr<const Mp3Index>(uint32_t)> f) { index_ = std::move(f); }
     void set_exact(std::function<bool(uint32_t)> f) { exact_ = std::move(f); }
     void set_start_hook(std::function<void()> f) { start_hook_ = std::move(f); }
+    void set_hold(std::function<bool(uint32_t)> f) { hold_ = std::move(f); }
+    bool holding() const { return held_; }
+    bool unhold();
     void yield();
     void park(uint32_t key);
     bool yielded() const { return yielded_; }
@@ -116,6 +119,7 @@ private:
     std::function<std::shared_ptr<const Mp3Index>(uint32_t)> index_;
     std::function<bool(uint32_t)> exact_;
     std::function<void()> start_hook_;
+    std::function<bool(uint32_t)> hold_;
     void mark_fed(const std::vector<QueueEntry>& entries, const std::vector<uint32_t>& keys, size_t from);
 
     struct Fed {
@@ -147,7 +151,7 @@ private:
     bool stale_started_ = false, stop_hit_ = false;
     uint32_t took_live_ = 0, guards_ = 0, held_cur_ = 0, held_dec_ = 0;
     uint32_t lost_seen_ = 0;
-    bool held_old_ = false;
+    bool held_old_ = false, held_ = false;
     struct Postpone {
         bool on = false, due = false, paused = false;
         uint64_t frame = 0;

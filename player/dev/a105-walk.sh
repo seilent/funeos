@@ -226,7 +226,8 @@ gpu_back() {
 }
 
 files() {
-    for f in settings.ini state.json playlog.bin cardlog.bin playlog.bin.svc cardlog.bin.svc; do
+    for f in settings.ini state.json playlog.bin cardlog.bin playlog.bin.svc cardlog.bin.svc playlog.bin.phone \
+        phonetracks.bin; do
         echo "$f"
     done
     for cd in "$D"/cards/*/; do
@@ -624,7 +625,7 @@ memline() {
     say "WALK_MEM $1: $(grep CmaFree /proc/meminfo | tr -s ' ') helper [$hm] ${hv}gc [$gm]"
 }
 
-LOGS="playlog.bin cardlog.bin playlog.bin.svc cardlog.bin.svc"
+LOGS="playlog.bin cardlog.bin playlog.bin.svc cardlog.bin.svc playlog.bin.phone phonetracks.bin"
 
 logs_aside() {
     true > "$S/logmd5" || return 1
@@ -1383,7 +1384,28 @@ restore() {
         say "WALK_RESTORE an earlier incomplete restore applied this save: no copies, only the flags, the binary and the volume"
     else
         files > "$S/set"
+        qkept=0
+        if [ -e "$S/trip.done" ]; then
+            while read -r f; do
+                case $f in */queue.bin) changed "$f" && qkept=1 ;; esac
+            done < "$S/set"
+        fi
         while read -r f; do
+            case $f in
+            phonetracks.bin | playlog.bin.phone)
+                if [ $qkept = 1 ]; then
+                    if [ -e "$S/f/$f" ]; then
+                        stash "$S/f/$f" "$KP/save/$f" mv || ok=0
+                    fi
+                    if [ -e "$S/logs.aside" ]; then
+                        sed -i "/ $f\$/d" "$S/logmd5" || ok=0
+                        sed -i "/^$f\$/d" "$S/logabsent" || ok=0
+                    fi
+                    say "WALK_KEPT $f kept as it is beside a kept queue"
+                    continue
+                fi
+                ;;
+            esac
             if [ -e "$S/trip.done" ] && changed "$f"; then
                 if person "$f"; then
                     [ "$f" = settings.ini ] && rk=kept

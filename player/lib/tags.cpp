@@ -12,6 +12,7 @@
 #include <unordered_map>
 
 #include "../audio/src/dsdrate.h"
+#include "../audio/src/source.h"
 #include "flacseek.h"
 #include "index.h"
 #include "ogg.h"
@@ -46,11 +47,14 @@ struct Reader {
     mutable int err = 0;
     mutable bool stopped = false;
     const std::atomic<bool>* stop = nullptr;
+    fa::Source* src = nullptr;
 
     bool get(uint64_t off, void* buf, size_t n) const
     {
         if (off > size || n > size - off)
             return false;
+        if (src)
+            return n == 0 || src->pread(buf, (int64_t)n, (int64_t)off) == (int64_t)n;
         uint8_t* p = (uint8_t*)buf;
         while (n > 0) {
             ssize_t r = pread(fd, p, n, (off_t)off);
@@ -334,7 +338,7 @@ bool gain_tag(Fields& f, const std::string& k, const std::string& v)
 void mbid_tag(Fields& f, const std::string& v)
 {
     size_t a = 0;
-    for (size_t b = 0; b <= v.size(); b++)
+    for (size_t b = 0; b <= v.size() && f.mbids.size() < kMbidCap; b++)
         if (b == v.size() || v[b] == '/' || v[b] == ';' || v[b] == ',') {
             std::string id = trim(std::string_view(v).substr(a, b - a));
             if (uuid_ok(id) && std::find(f.mbids.begin(), f.mbids.end(), id) == f.mbids.end())
@@ -1198,7 +1202,7 @@ std::string ogg_codec(const uint8_t* h, size_t n)
 
 bool ogg(const Reader& r, Tags& t, uint64_t target, std::vector<uint8_t>* image)
 {
-    OggPackets p(r.fd, r.size, &r.err, r.stop, &r.stopped);
+    OggPackets p(r.fd, r.size, &r.err, r.stop, &r.stopped, r.src);
     uint8_t h[19];
     if (!p.open())
         return false;
@@ -1255,7 +1259,7 @@ bool ogg(const Reader& r, Tags& t, uint64_t target, std::vector<uint8_t>* image)
     t.channels = channels;
     t.codec = opus ? Codec::Opus : Codec::Vorbis;
     uint64_t g;
-    if (rate && !r.lyrics && ogg_last_granule(r.fd, r.size, p.serial(), g, &r.err) && g < (1ull << 48)) {
+    if (rate && !r.lyrics && !r.src && ogg_last_granule(r.fd, r.size, p.serial(), g, &r.err) && g < (1ull << 48)) {
         g = opus ? (g > preskip ? g - preskip : 0) : g;
         t.dur_ms = (uint32_t)std::min<uint64_t>(g * 1000 / rate, 0xFFFFFFFFu);
     }
@@ -1467,7 +1471,7 @@ bool mp3(const Reader& r, Tags& t)
         end -= 128;
     if (r.lyrics)
         parse_apev2(r, end, f, t, best);
-    else
+    else if (!r.src)
         mpeg_duration(r, start, end, t);
     t.codec = Codec::Mp3;
     finish(f, t);
@@ -2563,6 +2567,14 @@ bool read_tags(int fd, uint64_t size, Format fmt, Tags& t, int* err, const std::
     if (stopped)
         *stopped = r.stopped;
     return ok;
+}
+
+bool read_tags(fa::Source& src, uint64_t size, Format fmt, Tags& t, const std::atomic<bool>* stop)
+{
+    Reader r{-1, size};
+    r.stop = stop;
+    r.src = &src;
+    return parse(r, fmt, t);
 }
 
 void set_mp3_walk_cap(uint32_t bytes)

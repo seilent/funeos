@@ -83,6 +83,7 @@ public:
     void tidy();
     uint64_t drop_seq() const { return drop_seq_; }
     std::function<uint64_t()> drop_cache;
+    std::function<void(const std::string&)> removed;
     uint64_t floor = kCardFloor, margin = kCardMargin;
     std::string dev_bin;
 

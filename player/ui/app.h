@@ -658,8 +658,8 @@ public:
     void set_link(LinkServer* s) { link_ = s; }
     LinkResult link_command(const LinkCommand& c, int64_t now);
     LinkSig link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc, bool kinds,
-                       bool books, bool now_bit = false, bool keyed = false, bool syl = false,
-                       bool fetch = false) const;
+                       bool books, bool now_bit = false, bool keyed = false, bool syl = false, bool fetch = false,
+                       bool phone_bit = false, bool owner = false) const;
     LinkResult link_book(const LinkCommand& c, int64_t now);
     LinkSig link_sig(int64_t now, bool card_cause) const;
     std::vector<LinkAboutLine> link_about(bool live) const;
@@ -729,7 +729,21 @@ public:
     bool link_renamed(const std::string& to, bool& ok);
     uint8_t link_track_info(uint64_t id, std::vector<std::string>& lines, std::vector<std::string>& keys,
                             uint32_t& path_row, uint32_t& genre_row) const;
-    bool link_hello(const std::string& device, int64_t now);
+    bool link_hello_ok(const std::string& device) const;
+    void link_hello_bind(const std::string& device, int64_t now);
+    uint8_t link_phone_rows(const std::string& address, const std::vector<PhoneItem>& items, bool replace,
+                            std::vector<uint32_t>& rows);
+    void link_phone_keep(const std::string& address, const std::vector<PhoneItem>& items, bool replace);
+    std::map<std::string, PhoneItem> link_phone_items(const std::vector<std::string>& paths) const;
+    std::vector<uint64_t> link_phone_revs(const std::vector<std::string>& paths) const;
+    std::vector<std::string> link_phone_paths() const;
+    std::vector<std::string> link_phone_window() const;
+    uint32_t link_phone_rev() const;
+    void set_phone_tracks(PhoneTracks* t) { phone_tracks_ = t; }
+    void phone_tagged(const std::string& path, const Tags* t);
+    const TrackView* phone_row(uint32_t t) const;
+    bool phone_guard() const;
+    std::string phone_owner() const;
     void link_live(const std::string& device, bool quiet, int64_t now);
     void link_cancel(int64_t now);
     uint8_t link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
@@ -5044,6 +5058,7 @@ private:
     QpLists qp_lists_, qp_full_;
     bool qp_res_ok_ = false, qp_lists_ok_ = false, qp_full_ok_ = false;
     PlayLog* playlog_ = nullptr;
+    PhoneTracks* phone_tracks_ = nullptr;
     CardLog* cardlog_ = nullptr;
     PlayTracker tracker_;
     uint32_t carry_gen_ = 0, carry_peer_ = 0, carry_play_ = 0;

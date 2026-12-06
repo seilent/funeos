@@ -147,7 +147,9 @@ void LinkServer::open_peer(int fd, const std::string& device, const std::string&
             hello_.eq_slots = app_.link_eq_slots();
     }
     uint64_t bit = 1ull << proto::feature::phoneFiles;
-    p->phone = board::kPhoneRingKb > 0 && !pull_flag_.empty() && access(pull_flag_.c_str(), F_OK) == 0;
+    auto flag = [](const std::string& f) { return !f.empty() && access(f.c_str(), F_OK) == 0; };
+    p->pull = board::kPhoneRingKb > 0 && flag(pull_flag_);
+    p->phone = p->pull || (board::kPhoneRingKb > 0 && (board::kPhoneAdvert || flag(phone_flag_)));
     hello_.features = p->phone ? hello_.features | bit : hello_.features & ~bit;
     hello_.phone_mime = phone_mime();
     hello_.phone_max_rate = kPhoneMaxRate;
@@ -262,9 +264,42 @@ void LinkServer::ready(int fd)
             p->ready = true;
 }
 
+void LinkServer::set_phone(PhoneHub* h)
+{
+    phone_ = h;
+    if (h && !tag_job_)
+        tag_job_ = std::make_unique<PhoneTagJob>();
+}
+
+void LinkServer::phone_tags(const std::string& path, bool current)
+{
+    if (!phone_ || !tag_job_ || tag_job_->asked(path))
+        return;
+    std::shared_ptr<fa::StreamSource> r = phone_->reader(path);
+    const LinkSource* src = dynamic_cast<const LinkSource*>(r.get());
+    if (src)
+        tag_job_->ask(r, path, phone_format(src->seg()->item.mime), current);
+}
+
+void LinkServer::phone_queue(std::vector<std::string> paths)
+{
+    std::sort(paths.begin(), paths.end());
+    paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
+    if (!phone_)
+        return;
+    std::vector<uint64_t> revs = app_.link_phone_revs(paths);
+    if (paths == phone_paths_ && revs == phone_revs_)
+        return;
+    phone_->queued(app_.link_phone_items(paths));
+    phone_paths_ = std::move(paths);
+    phone_revs_ = std::move(revs);
+}
+
 bool LinkServer::owns(int fd) const
 {
     if (phone_ && fd == phone_->fd())
+        return true;
+    if (tag_job_ && fd == tag_job_->fd())
         return true;
     for (auto& p : peers_)
         if (p->fd == fd && !p->s->closed())
@@ -671,12 +706,14 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         due = true;
     if (!due)
         return false;
-    bool img = sig.img_hold && p.phone && p.s->app_bit(proto::feature::phoneFiles);
+    bool phone = phone_bit(p), img = sig.img_hold && phone;
+    bool owner = phone && !sig.phone_address.empty() && phone_address(p.device) == sig.phone_address;
     uint32_t key = (uint32_t)p.cls | (uint32_t)svc_open(p) << 2 | (uint32_t)kinds_bit(p) << 3 |
                    (uint32_t)slots(p) << 4 | (uint32_t)p.card_log << 5 | (uint32_t)scrob_bit(p) << 6 |
                    (uint32_t)qp << 7 | (uint32_t)img << 8 | (uint32_t)books_bit(p) << 9 | (uint32_t)eq_slots(p) << 10 |
                    (uint32_t)now_scan << 13 | (uint32_t)pages_bit(p) << 14 | (uint32_t)about_bit(p) << 15 |
-                   (uint32_t)syl_bit(p) << 16 | (uint32_t)fetch_bit(p) << 17 | (uint32_t)made_bit(p) << 19;
+                   (uint32_t)syl_bit(p) << 16 | (uint32_t)fetch_bit(p) << 17 | (uint32_t)phone << 18 |
+                   (uint32_t)made_bit(p) << 19 | (uint32_t)owner << 20;
     StateBody one;
     StateBody* b = nullptr;
     for (StateBody& x : bodies_)
@@ -696,7 +733,7 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         LinkWriter& w = b->w;
         LinkSig& s = b->s;
         s = app_.link_state(w, rev, at, card_cause(), svc_open(p), kinds_bit(p), books_bit(p), now_scan,
-                            pages_bit(p), syl_bit(p), fetch_bit(p));
+                            pages_bit(p), syl_bit(p), fetch_bit(p), phone, owner);
         if (slots(p) && (size_t)s.eq_out < hello_.eq_slots.size())
             w.str(proto::tag::STATE::eqSlot, hello_.eq_slots[(size_t)s.eq_out].key);
         if (eq_slots(p) > 2 && (size_t)s.eq_out + 2 < hello_.eq_slots.size())
@@ -708,6 +745,9 @@ bool LinkServer::state_push(Peer& p, int64_t now)
             w.u32(proto::tag::STATE::playLogSeq, s.play_log);
         if (s.card_log && p.card_log)
             w.u32(proto::tag::STATE::cardLogSeq, s.card_log);
+        if (owner && s.phone_file)
+            w.u32(proto::tag::STATE::aheadMs,
+                  (uint32_t)std::min<uint64_t>((uint64_t)s.ahead_ms + (phone_ ? phone_->ahead_ms() : 0), UINT32_MAX));
         if (scrob_bit(p))
             w.u32(proto::tag::STATE::scrobAuthRev, sig.scrob_rev)
                 .u8(proto::tag::STATE::scrobRefused, sig.scrob_refused);
@@ -715,6 +755,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
             w.u32(proto::tag::STATE::qpRev, qrev);
         if (img)
             w.flag(proto::tag::STATE::imgHold, true);
+        if (sig.upd_hold && phone)
+            w.flag(proto::tag::STATE::updHold, true);
         if (scan >= 0)
             w.u32(proto::tag::STATE::scanFound, (uint32_t)scan);
         if (made_bit(p))
@@ -1252,7 +1294,7 @@ void LinkServer::hello_peer(Peer& p, const LinkCommand& c, int64_t now)
     p.sent_at = -1;
     log_info("funeos: companion session %u hello, app %s\n", p.gen, c.body.str("appVersion").c_str());
     bool dev = p.cls == LinkClass::dev;
-    if (!p.refused && comp(p) && (dev ? app_.prefs().companion : !app_.link_hello(p.device, now))) {
+    if (!p.refused && comp(p) && (dev ? app_.prefs().companion : !app_.link_hello_ok(p.device))) {
         p.refused = true;
         p.s->bye(br::refused, now);
     }
@@ -1269,6 +1311,8 @@ void LinkServer::hello_peer(Peer& p, const LinkCommand& c, int64_t now)
         p.s->bye(p.s->app_bit(proto::feature::phoneFiles) ? br::streaming : br::refused, now);
         return;
     }
+    if (comp(p) && !dev)
+        app_.link_hello_bind(p.device, now);
     size_t kept = 0;
     for (auto it = peers_.rbegin(); it != peers_.rend(); ++it) {
         Peer& o = **it;
@@ -1299,7 +1343,7 @@ void LinkServer::phone_list(Peer& p, LinkCommand& c, int64_t now)
     std::string address = phone_address(p.device);
     if (p.stage.complete() && phone_ && p.phone && p.s->app_bit(proto::feature::phoneFiles) && !address.empty())
         phone_->offer(address, p.stage.items());
-    if (p.stage.complete() && !pull_flag_.empty()) {
+    if (p.stage.complete() && p.pull) {
         pull_list_ = p.stage.items();
         pull_list_gen_ = p.gen;
         pull_list_id_ = p.stage.list();
@@ -1367,7 +1411,7 @@ void LinkServer::pull_poll(int64_t now)
 {
     bool watch = false;
     for (const auto& p : peers_)
-        watch |= p->phone && p->hello && !p->refused && p->s->open();
+        watch |= p->pull && p->hello && !p->refused && p->s->open();
     for (auto& p : peers_)
         phone_take(*p, now);
     if (pull_list_gen_ && !peer(pull_list_gen_)) {
@@ -1540,6 +1584,20 @@ void LinkServer::phone_poll(int64_t now)
 {
     if (!phone_)
         return;
+    PhoneTagDone d;
+    while (tag_job_ && tag_job_->take(d))
+        app_.phone_tagged(d.path, d.read ? &d.tags : nullptr);
+    uint32_t qrev = app_.link_phone_rev();
+    if (qrev != phone_qrev_) {
+        phone_qrev_ = qrev;
+        phone_queue(app_.link_phone_paths());
+        std::vector<std::string> kept = app_.link_phone_window();
+        if (kept != phone_kept_) {
+            phone_->keep(kept);
+            tag_job_->keep(kept);
+            phone_kept_ = std::move(kept);
+        }
+    }
     for (auto& p : peers_) {
         std::string address = phone_address(p->device);
         bool live = p->phone && p->hello && !p->refused && p->s->open() &&
@@ -2270,9 +2328,78 @@ uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, 
     return 0;
 }
 
+LinkResult LinkServer::phone_rows(const Peer& p, const LinkCommand& c, bool replace, std::vector<uint32_t>& rows)
+{
+    if (!phone_bit(p) || c.body.has("view") || c.body.has("track"))
+        return LinkResult(proto::err::badValue);
+    if (!p.stage.complete() || p.stage.list() != c.body.u("phoneList"))
+        return LinkResult(proto::err::staleRev);
+    std::vector<std::string> mime = phone_mime();
+    for (const PhoneItem& it : p.stage.items()) {
+        bool depth = it.mime == "audio/flac" || it.mime == "audio/wav" || it.mime == "audio/mp4";
+        if (std::find(mime.begin(), mime.end(), it.mime) == mime.end() || it.rate > kPhoneMaxRate ||
+            (depth && it.bits > kPhoneMaxBits))
+            return LinkResult(proto::err::refused, kLinkPhoneFormat);
+    }
+    std::string address = phone_address(p.device);
+    if (address.empty())
+        return LinkResult(proto::err::badValue);
+    return LinkResult(app_.link_phone_rows(address, p.stage.items(), replace, rows));
+}
+
+LinkResult LinkServer::phone_play(const Peer& p, LinkCommand& c, int64_t now)
+{
+    if (p.stage.complete() && c.body.u("start") >= p.stage.items().size())
+        return LinkResult(proto::err::badValue);
+    if (app_.link_play_busy())
+        return LinkResult(proto::err::busy, kCardUnavailable);
+    PlayReq r;
+    LinkResult res = phone_rows(p, c, true, r.tracks);
+    if (res.code)
+        return res;
+    r.start = (uint32_t)c.body.u("start");
+    r.shuffle = c.body.u("shuffle") != 0;
+    uint32_t gen = 0;
+    res = app_.link_play(std::move(r), now, &gen);
+    if (!res.code) {
+        app_.link_phone_keep(phone_address(p.device), p.stage.items(), true);
+        phone_paths_.clear();
+        phone_queue(app_.link_phone_paths());
+    }
+    return play_hold(p, c, gen, 0, res);
+}
+
+LinkResult LinkServer::phone_add(Peer& p, const LinkCommand& c, int64_t now)
+{
+    namespace t = proto::tag::QUEUE_OP_reply;
+    namespace q = proto::val::QUEUE_CMD;
+    if (app_.link_card_busy())
+        return LinkResult(proto::err::busy, kCardUnavailable);
+    if (c.body.u("cmd", 255) != q::add &&
+        (!c.body.has("rev") || c.body.u("rev") != app_.link_sig(now, card_cause()).queue_rev))
+        return LinkResult(proto::err::staleRev);
+    std::vector<uint32_t> rows;
+    LinkResult res = phone_rows(p, c, false, rows);
+    if (res.code)
+        return res;
+    uint32_t added = 0;
+    res = app_.link_queue(c, &rows, added, now);
+    if (res.code)
+        return res;
+    app_.link_phone_keep(phone_address(p.device), p.stage.items(), false);
+    phone_paths_.clear();
+    phone_queue(app_.link_phone_paths());
+    LinkWriter w;
+    w.u32(t::added, added).u32(t::rev, app_.link_sig(now, card_cause()).queue_rev);
+    p.s->reply(c, w, now);
+    return LinkResult(kReplied);
+}
+
 LinkResult LinkServer::queue_add(Peer& p, const LinkCommand& c, int64_t now)
 {
     namespace t = proto::tag::QUEUE_OP_reply;
+    if (c.body.has("phoneList"))
+        return phone_add(p, c, now);
     std::vector<uint32_t> tracks;
     std::string origin;
     bool from = c.body.has("track") || c.body.has("view");
@@ -3021,6 +3148,8 @@ LinkResult LinkServer::play(const Peer& p, LinkCommand& c, int64_t now)
                   !whole_view((uint8_t)c.body.u("view"), c.body.str("parent")) || c.body.has("start") ||
                   c.body.has("order") || c.body.has("startMs") || c.body.has("fromPlay") || c.body.has("entryOrigin")))
         return LinkResult(proto::err::badValue);
+    if (c.body.has("phoneList"))
+        return phone_play(p, c, now);
     if (qp_bit(p) && (c.body.has("service") || c.body.has("serviceKey"))) {
         if (!c.body.has("service") || !c.body.has("serviceKey") || c.body.has("track") || c.body.has("view"))
             return LinkResult(proto::err::badValue);
@@ -3259,10 +3388,11 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
     LinkQueueItem it;
     bool fresh = lyr_rev_ == snap_rev(), books = books_bit(p), web = p.cls == LinkClass::web, syl = syl_bit(p),
          fetch = fetch_bit(p);
+    std::string self = phone_bit(p) ? phone_address(p.device) : std::string();
     uint32_t at = (uint32_t)offset;
     bool ok = pages(p, proto::msg::QUEUE, head, tags, at, end, sig.slots, [&](uint32_t i, LinkWriter& w) {
         app_.link_queue_item(i, it);
-        if (it.service.empty())
+        if (it.service.empty() && !it.phone_file)
             w.u64(q::track, it.id);
         w.str(q::title, it.title);
         for (const std::string& a : it.artists)
@@ -3275,7 +3405,9 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
             w.u32(q::durationMs, it.dur_ms);
         if (!it.service.empty())
             w.str(q::service, it.service).u64(q::serviceKey, it.service_key);
-        auto lf = fresh && it.service.empty() && !(it.book && books) ? lyr_.find(it.id) : lyr_.end();
+        if (it.phone_file && !self.empty() && it.phone_address == self)
+            w.u64(q::phoneFile, it.phone_file);
+        auto lf = fresh && it.service.empty() && !it.phone_file && !(it.book && books) ? lyr_.find(it.id) : lyr_.end();
         if (lf != lyr_.end()) {
             LrcHave have = lf->second.have;
             w.flag(q::lyrics, have == LrcHave::Synced).flag(q::lyricsPlain, have == LrcHave::Plain);
@@ -3298,14 +3430,14 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
     return ok ? 0 : proto::err::busy;
 }
 
-void link_play_entry_rec(const PlayEntry& e, LinkWriter& w)
+void link_play_entry_rec(const PlayEntry& e, LinkWriter& w, const std::string& peer)
 {
     namespace t = proto::tag::PlayEntry;
     w.u32(t::seq, e.seq);
     if (e.timed)
         w.i64(t::startLocalS, e.start_local_s);
     w.u32(t::playedMs, e.played_ms).u32(t::durationMs, e.dur_ms);
-    if (e.service.empty())
+    if (e.service.empty() && e.phone_address.empty())
         w.u64(t::track, e.track);
     w.str(t::title, e.title).str(t::artist, e.artist);
     for (const std::string& a : e.artists)
@@ -3325,6 +3457,8 @@ void link_play_entry_rec(const PlayEntry& e, LinkWriter& w)
         w.flag(t::liveSeen, true);
     if (!e.service.empty())
         w.str(t::service, e.service).u64(t::serviceKey, e.service_key);
+    if (!e.phone_address.empty() && e.phone_address == peer)
+        w.u64(t::phoneFile, e.phone_file);
 }
 
 bool LinkServer::play_log(Peer& p, LinkCommand& c, int64_t now)
@@ -3378,6 +3512,7 @@ bool LinkServer::play_log(Peer& p, LinkCommand& c, int64_t now)
     size_t used = w.size() + proto::tlvHeaderBytes + 1;
     uint32_t sent = 0, last = (uint32_t)after;
     bool more = false;
+    std::string self = phone_bit(p) ? phone_address(p.device) : std::string();
     for (const PlayEntry& e : log->entries()) {
         if (!newest || e.seq > newest)
             break;
@@ -3388,7 +3523,7 @@ bool LinkServer::play_log(Peer& p, LinkCommand& c, int64_t now)
             break;
         }
         LinkWriter r;
-        link_play_entry_rec(e, r);
+        link_play_entry_rec(e, r, self);
         size_t n = proto::tlvHeaderBytes + r.size();
         if (sent && used + n > fill) {
             more = true;

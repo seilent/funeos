@@ -16,6 +16,7 @@ class Persist;
 
 constexpr const char* kPlayLogFile = "playlog.bin";
 constexpr const char* kPlayLogSide = ".svc";
+constexpr const char* kPlayLogPhone = ".phone";
 constexpr size_t kPlayLogEntries = 1000;
 constexpr size_t kPlayLogBytes = 256 * 1024;
 constexpr size_t kPlayTextMax = 1024;
@@ -38,8 +39,8 @@ struct PlayEntry {
     uint32_t place_len = 0;
     uint64_t place_off = 0, place_hash = 0;
     uint32_t stamp = 0;
-    std::string service;
-    uint64_t service_key = 0;
+    std::string service, phone_address;
+    uint64_t service_key = 0, phone_file = 0;
 };
 
 std::string play_text(const std::string& s);
@@ -106,7 +107,9 @@ private:
     std::vector<uint8_t> header() const;
     std::vector<uint8_t> image(uint32_t& newest) const;
     std::vector<uint8_t> side() const;
+    std::vector<uint8_t> phone_side() const;
     void load_side();
+    void load_phone();
     void want_rewrite() { want_ = true; }
     void cap();
     bool new_log();
@@ -130,7 +133,7 @@ private:
     int64_t retry_at_ = -1, retry_ms_ = kPlayLogRetryMs;
     std::shared_ptr<Disk> disk_;
     std::shared_ptr<std::atomic<uint32_t>> durable_, landed_;
-    std::shared_ptr<std::atomic<bool>> dirty_, ok_, side_bad_;
+    std::shared_ptr<std::atomic<bool>> dirty_, ok_, side_bad_, phone_bad_;
 };
 
 struct PlayEdge {

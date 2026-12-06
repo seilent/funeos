@@ -77,12 +77,12 @@ bool write_side(const PlayLogIo& io, const std::string& path, const std::vector<
     return io.rewrite ? io.rewrite(path, b) : write_atomic(path, b.data(), b.size(), "", board::kDataMode);
 }
 
-void side_done(bool ok, const std::string& name, std::atomic<bool>& bad)
+void side_done(bool ok, const std::string& name, std::atomic<bool>& bad, const char* what = "service")
 {
     if (ok)
         bad = false;
     else if (!bad.exchange(true))
-        fprintf(stderr, "funeos: %s service table not saved\n", name.c_str());
+        fprintf(stderr, "funeos: %s %s table not saved\n", name.c_str(), what);
 }
 
 uint32_t side_crc(PlayEntry e)
@@ -174,7 +174,8 @@ bool play_parse(const uint8_t* p, size_t n, PlayEntry& e)
 PlayLog::PlayLog()
     : disk_(std::make_shared<Disk>()), durable_(std::make_shared<std::atomic<uint32_t>>(0)),
       landed_(std::make_shared<std::atomic<uint32_t>>(0)), dirty_(std::make_shared<std::atomic<bool>>(false)),
-      ok_(std::make_shared<std::atomic<bool>>(false)), side_bad_(std::make_shared<std::atomic<bool>>(false))
+      ok_(std::make_shared<std::atomic<bool>>(false)), side_bad_(std::make_shared<std::atomic<bool>>(false)),
+      phone_bad_(std::make_shared<std::atomic<bool>>(false))
 {
 }
 
@@ -265,6 +266,7 @@ void PlayLog::load()
     }
     edits_++;
     load_side();
+    load_phone();
     next_ = std::max(next, low) + (uint32_t)((in.size() - at) / play_record(PlayEntry()).size());
     durable_->store(next_ - 1);
     if (at != in.size()) {
@@ -320,6 +322,45 @@ void PlayLog::load_side()
         fprintf(stderr, "funeos: %s service table bad, ignored\n", name_.c_str());
 }
 
+void PlayLog::load_phone()
+{
+    std::vector<uint8_t> in;
+    std::string path = path_ + kPlayLogPhone;
+    if (!read_file(path, in, kSideReadCap)) {
+        if (access(path.c_str(), F_OK) == 0)
+            fprintf(stderr, "funeos: %s phone table bad, ignored\n", name_.c_str());
+        return;
+    }
+    uint32_t crc = 0;
+    uint64_t id = 0;
+    bool ok = in.size() >= 20 && memcmp(in.data(), kPlayLogPhoneMagic, 8) == 0;
+    if (ok) {
+        memcpy(&id, in.data() + 8, 8);
+        memcpy(&crc, in.data() + in.size() - 4, 4);
+        ok = crc == crc32(in.data(), in.size() - 4);
+    }
+    if (ok && id != id_) {
+        fprintf(stderr, "funeos: %s phone table of another log, ignored\n", name_.c_str());
+        return;
+    }
+    Cursor c{in.data(), ok ? in.size() - 4 : 0};
+    c.at = 16;
+    while (ok && c.ok && c.at < c.n) {
+        uint32_t seq = c.get<uint32_t>(), rc = c.get<uint32_t>();
+        std::string address = c.str();
+        uint64_t file = c.get<uint64_t>();
+        auto it = std::lower_bound(entries_.begin(), entries_.end(), seq,
+                                   [](const PlayEntry& e, uint32_t s) { return e.seq < s; });
+        if (c.ok && !address.empty() && address.size() <= kSideIdMax && it != entries_.end() && it->seq == seq &&
+            side_crc(*it) == rc) {
+            it->phone_address = std::move(address);
+            it->phone_file = file;
+        }
+    }
+    if (!ok || !c.ok)
+        fprintf(stderr, "funeos: %s phone table bad, ignored\n", name_.c_str());
+}
+
 std::vector<uint8_t> PlayLog::header() const
 {
     std::vector<uint8_t> h(kPlayLogMagic, kPlayLogMagic + 8);
@@ -365,6 +406,26 @@ std::vector<uint8_t> PlayLog::side() const
     return out;
 }
 
+std::vector<uint8_t> PlayLog::phone_side() const
+{
+    std::vector<uint8_t> out;
+    for (const PlayEntry& e : entries_) {
+        if (e.phone_address.empty())
+            continue;
+        if (out.empty()) {
+            out.assign(kPlayLogPhoneMagic, kPlayLogPhoneMagic + 8);
+            put(out, id_);
+        }
+        put(out, e.seq);
+        put(out, side_crc(e));
+        put_str(out, e.phone_address);
+        put(out, e.phone_file);
+    }
+    if (!out.empty())
+        put(out, crc32(out.data(), out.size()));
+    return out;
+}
+
 void PlayLog::cap()
 {
     if (entries_.size() <= cap_entries_ && bytes_ <= cap_bytes_)
@@ -393,12 +454,17 @@ uint32_t PlayLog::append(PlayEntry e)
     edits_++;
     uint32_t seq = entries_.back().seq;
     std::vector<uint8_t> svc = entries_.back().service.empty() || path_.empty() ? std::vector<uint8_t>() : side();
-    auto job = [rec = std::move(rec), svc = std::move(svc), seq, path = path_, name = name_, io = io_, disk = disk_,
-                durable = durable_, dirty = dirty_, side_bad = side_bad_]() {
+    std::vector<uint8_t> phone =
+        entries_.back().phone_address.empty() || path_.empty() ? std::vector<uint8_t>() : phone_side();
+    auto job = [rec = std::move(rec), svc = std::move(svc), phone = std::move(phone), seq, path = path_, name = name_,
+                io = io_, disk = disk_, durable = durable_, dirty = dirty_, side_bad = side_bad_,
+                phone_bad = phone_bad_]() {
         if (dirty->load())
             return;
         if (!svc.empty())
             side_done(write_side(io, path + kPlayLogSide, svc), name, *side_bad);
+        if (!phone.empty())
+            side_done(write_side(io, path + kPlayLogPhone, phone), name, *phone_bad, "phone");
         int fd = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
         bool ok = fd >= 0 && disk->size >= 0 && lseek(fd, 0, SEEK_END) == (off_t)disk->size;
         if (ok) {
@@ -453,20 +519,23 @@ void PlayLog::tick(int64_t now)
         return;
     want_ = false;
     uint32_t newest;
-    std::vector<uint8_t> img = image(newest), svc = side();
+    std::vector<uint8_t> img = image(newest), svc = side(), phone = phone_side();
     bytes_ = img.size();
     ok_->store(false);
-    auto job = [img = std::move(img), svc = std::move(svc), newest, gen = gen_, path = path_, name = name_, io = io_,
-                disk = disk_, durable = durable_, landed = landed_, dirty = dirty_, ok = ok_, side_bad = side_bad_]() {
+    auto job = [img = std::move(img), svc = std::move(svc), phone = std::move(phone), newest, gen = gen_, path = path_,
+                name = name_, io = io_, disk = disk_, durable = durable_, landed = landed_, dirty = dirty_, ok = ok_,
+                side_bad = side_bad_, phone_bad = phone_bad_]() {
         bool done;
         if (io.rewrite) {
             side_done(write_side(io, path + kPlayLogSide, svc), name, *side_bad);
+            side_done(write_side(io, path + kPlayLogPhone, phone), name, *phone_bad, "phone");
             done = io.rewrite(path, img);
         } else {
             errno = 0;
             done = mkdirs(dir_of(path), dir_mode(board::kDataMode));
             if (done) {
                 side_done(write_side(io, path + kPlayLogSide, svc), name, *side_bad);
+                side_done(write_side(io, path + kPlayLogPhone, phone), name, *phone_bad, "phone");
                 done = write_atomic(path, img.data(), img.size(), "", board::kDataMode);
             }
         }

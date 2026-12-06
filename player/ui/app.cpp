@@ -5260,6 +5260,8 @@ void App::record_play()
     uint64_t id = 0, key = 0;
     if (v && v->kind == RemoteKind::Service && svc_path_key(v->service, v->path, key))
         id = svc_history_id(svc_track_path(v->service, key));
+    else if (v && v->kind == RemoteKind::Phone)
+        id = svc_history_id(v->path);
     else if (lib && t < lib->tracks())
         id = lib->track(t).id;
     else
@@ -5268,6 +5270,8 @@ void App::record_play()
         return;
     last_played_ = id;
     marks_->played(id);
+    if (v && v->kind == RemoteKind::Phone && phone_tracks_)
+        phone_tracks_->played(v->path);
 }
 
 void App::plays_tick()
@@ -5341,14 +5345,16 @@ void App::track_play()
     std::shared_ptr<const Snapshot> lib = player_->library();
     uint32_t t = player_->track();
     const TrackView* v = player_->remote().get(t);
+    const TrackView* pv = phone_row(t);
     uint64_t key = 0;
     if (v && (v->kind != RemoteKind::Service || !svc_path_key(v->service, v->path, key)))
         v = nullptr;
     PlaySample s;
     s.boot_ms = boot_now();
     s.key = player_->key();
-    s.track = v ? svc_history_id(svc_track_path(v->service, key))
-                : lib && t < lib->tracks() && !(books_on() && lib->track(t).kind) ? lib->track(t).id : 0;
+    s.track = v    ? svc_history_id(svc_track_path(v->service, key))
+              : pv ? svc_history_id(pv->path)
+                   : lib && t < lib->tracks() && !(books_on() && lib->track(t).kind) ? lib->track(t).id : 0;
     s.pos_ms = player_->position_ms();
     s.dur_ms = player_->duration_ms();
     s.playing = player_->playing();
@@ -5373,6 +5379,9 @@ void App::track_play()
             e.track = s.track;
             e.service = v->service;
             e.service_key = key;
+        } else if (pv) {
+            e.track = s.track;
+            phone_parse(pv->path, e.phone_address, e.phone_file);
         } else if (!s.track || !link_play_entry(*lib, t, e)) {
             e.track = 0;
         }
@@ -5398,15 +5407,20 @@ void App::track_play()
         rx_plays_.sample(r);
     }
     for (PlayEntry& e : tracker_.take()) {
-        if (!e.service.empty()) {
+        if (!e.service.empty() || !e.phone_address.empty()) {
             const RemoteRows& rr = player_->remote();
-            const TrackView* at = rr.get(rr.find(hash64(svc_track_path(e.service, e.service_key))));
+            bool svc = !e.service.empty();
+            std::string row =
+                svc ? svc_track_path(e.service, e.service_key) : phone_path(e.phone_address, e.phone_file);
+            const TrackView* at = rr.get(rr.find(hash64(row)));
             if (!at) {
-                log_info("funeos: play past the rule with its service row gone, not logged\n");
+                log_info("funeos: play past the rule with its %s row gone, not logged\n", svc ? "service" : "phone");
                 continue;
             }
             if (!link_play_text(*at, e))
                 e.track = 0;
+            else if (!svc)
+                e.mbids.assign(at->mbids.begin(), at->mbids.begin() + (ptrdiff_t)std::min(at->mbids.size(), kMbidCap));
         }
         if (!e.track) {
             log_info("funeos: play past the rule with no artist tag, not logged\n");
@@ -5461,8 +5475,11 @@ void App::write_play(PlayEntry& e, int64_t boot, bool rx)
             e.start_local_s += e.zone_s;
         }
     }
-    if (card)
+    if (card) {
         e.card = base_of(card_dir_);
+        e.phone_address.clear();
+        e.phone_file = 0;
+    }
     uint32_t seq = log->append(e);
     if (!seq) {
         log_info("funeos: %splay past the rule, %s off, not logged\n", from, card ? "card log" : "play log");
@@ -29288,8 +29305,8 @@ void App::tick_at(int64_t now)
         !update_open() && !fw_pending_ && !fw_asking_ && !fw_open() && !go_checking_ && !go_ask_ && !go_open() &&
         !rescue_)
         upd_hold_ = false;
-    if (upd_art_ && update_hold() != upd_art_on_) {
-        upd_art_on_ = update_hold();
+    if (upd_art_ && (update_hold() || phone_guard()) != upd_art_on_) {
+        upd_art_on_ = update_hold() || phone_guard();
         upd_art_->set_update_hold(upd_art_on_);
     }
     if ((update_pending_ || fw_pending_ || fw_asking_ || go_ask_) && over_ == Over::Sheet && sheet_.row &&
@@ -53812,13 +53829,18 @@ LinkQpSig App::link_qp_sig() const
     return q;
 }
 
-bool App::link_hello(const std::string& device, int64_t now)
+bool App::link_hello_ok(const std::string& device) const
 {
-    int64_t at = now;
-    now = step_time(now);
     const BtDevice* d = bt_device(bt_, device);
     if (prefs().companion && bt_.companion_phone.empty() && bt_send_ && d && !d->bonded)
         return false;
+    return !prefs().companion || !bt_.companion_phone.empty() || !bt_send_ || bind_.empty() || bind_ == device;
+}
+
+void App::link_hello_bind(const std::string& device, int64_t now)
+{
+    int64_t at = now;
+    now = step_time(now);
     bool bound = !pair_page_.bound_phone().empty() && device == pair_page_.bound_phone();
     if (held(PageId::CompanionPair) && prefs().companion &&
         (bound || device == bt_.companion_phone || (bt_.companion_phone.empty() && (bind_.empty() || bind_ == device)))) {
@@ -53829,10 +53851,8 @@ bool App::link_hello(const std::string& device, int64_t now)
         pair_due_ = true;
         pair_page_.hello(now);
     }
-    if (!prefs().companion || !bt_.companion_phone.empty() || !bt_send_)
-        return true;
-    if (!bind_.empty())
-        return bind_ == device;
+    if (!prefs().companion || !bt_.companion_phone.empty() || !bt_send_ || !bind_.empty())
+        return;
     bind_ = device;
     bind_at_ = at;
     printf("funeos: companion phone %s bound\n", bt_masked(bt_address(device)).c_str());
@@ -53841,7 +53861,94 @@ bool App::link_hello(const std::string& device, int64_t now)
     c.n = 1;
     c.path = device;
     bt_send_->post(c);
-    return true;
+}
+
+const TrackView* App::phone_row(uint32_t t) const
+{
+    const TrackView* v = player_ && remote_track(t) ? player_->remote().get(t) : nullptr;
+    return v && v->kind == RemoteKind::Phone ? v : nullptr;
+}
+
+bool App::phone_guard() const
+{
+    return player_ && !player_->empty() && (phone_row(player_->track()) || phone_row(player_->next_track()));
+}
+
+std::string App::phone_owner() const
+{
+    const TrackView* v = player_ && !player_->empty() ? phone_row(player_->track()) : nullptr;
+    if (!v && player_ && !player_->empty())
+        v = phone_row(player_->next_track());
+    std::string address;
+    uint64_t file = 0;
+    if (!v || !phone_parse(v->path, address, file))
+        return std::string();
+    for (const BtDevice& d : bt_.devices)
+        if (phone_address(d.path) == address)
+            return d.path;
+    return std::string();
+}
+
+uint8_t App::link_phone_rows(const std::string& address, const std::vector<PhoneItem>& items, bool replace,
+                             std::vector<uint32_t>& rows)
+{
+    if (!phone_tracks_ || !player_)
+        return proto::err::busy;
+    if (!phone_tracks_->fits(address, items, player_->queue_card(), replace))
+        return proto::err::noSpace;
+    rows = player_->remote().add_batch(RemoteKind::Phone, phone_tracks_->views(address, items));
+    player_->remote_changed();
+    bool lost = rows.size() != items.size() || std::find(rows.begin(), rows.end(), kNone) != rows.end();
+    return rows.empty() || lost ? (uint8_t)proto::err::badValue : (uint8_t)0;
+}
+
+void App::link_phone_keep(const std::string& address, const std::vector<PhoneItem>& items, bool replace)
+{
+    if (!phone_tracks_ || !player_)
+        return;
+    phone_tracks_->put(address, items, player_->queue_card(), replace);
+    phone_tracks_->save();
+}
+
+std::map<std::string, PhoneItem> App::link_phone_items(const std::vector<std::string>& paths) const
+{
+    return phone_tracks_ ? phone_tracks_->items(paths) : std::map<std::string, PhoneItem>();
+}
+
+std::vector<uint64_t> App::link_phone_revs(const std::vector<std::string>& paths) const
+{
+    return phone_tracks_ ? phone_tracks_->revs(paths) : std::vector<uint64_t>(paths.size() * 2);
+}
+
+std::vector<std::string> App::link_phone_paths() const
+{
+    return player_ ? player_->phone_paths() : std::vector<std::string>();
+}
+
+std::vector<std::string> App::link_phone_window() const
+{
+    return player_ ? player_->phone_window() : std::vector<std::string>();
+}
+
+uint32_t App::link_phone_rev() const
+{
+    if (!player_)
+        return 0;
+    uint32_t r = player_->queue_rev() * 31 + player_->remote_rev();
+    r = r * 31 + player_->slot();
+    return r * 31 + (uint32_t)player_->fed_size();
+}
+
+void App::phone_tagged(const std::string& path, const Tags* t)
+{
+    if (!phone_tracks_ || !player_)
+        return;
+    phone_tracks_->tagged(path, t);
+    TrackView v;
+    if (player_->remote().find(hash64(path)) == kNone || !phone_tracks_->view(path, v))
+        return;
+    player_->remote().add(RemoteKind::Phone, std::move(v));
+    player_->remote_changed();
 }
 
 std::string App::bt_name(const std::string& path) const
@@ -53979,6 +54086,11 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     s.speed = player_->applied_speed();
     s.sleep_end = player_->end_armed();
     s.buffering = s.playing && player_->buffering();
+    s.upd_hold = phone_guard();
+    if (const TrackView* pv = phone_row(i)) {
+        phone_parse(pv->path, s.phone_address, s.phone_file);
+        s.ahead_ms = player_->ring_ms();
+    }
     s.scan_failed = scan_failed_;
     std::shared_ptr<const Folders> f = hub_.folders();
     s.folders = lib && f && f->stamp() == lib->head().paths_stamp;
@@ -54023,13 +54135,14 @@ std::string App::link_folder(const std::shared_ptr<const Snapshot>& lib, uint32_
 }
 
 LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc, bool kinds,
-                        bool books, bool now_bit, bool keyed, bool syl, bool fetch) const
+                        bool books, bool now_bit, bool keyed, bool syl, bool fetch, bool phone_bit, bool owner) const
 {
     namespace t = proto::tag::STATE;
     namespace o = proto::val::OUTPUT;
     int64_t now = at.mono;
     LinkSig s = link_sig(now, card_cause);
-    w.u8(t::source, (uint8_t)s.source).u8(t::output, (uint8_t)(s.output == o::usbDac && !kinds ? o::wired : s.output));
+    int source = !s.phone_file ? s.source : phone_bit ? proto::val::SOURCE::phoneFile : proto::val::SOURCE::local;
+    w.u8(t::source, (uint8_t)source).u8(t::output, (uint8_t)(s.output == o::usbDac && !kinds ? o::wired : s.output));
     bool phone = s.source == proto::val::SOURCE::phone;
     if (phone) {
         w.u64(t::track, 0).str(t::title, play_text(s.title)).str(t::artist, play_text(s.artist));
@@ -54064,6 +54177,8 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
             uint64_t key = 0;
             if (svc && svc_path_key(v.service, v.path, key))
                 w.str(t::service, v.service).u64(t::serviceKey, key);
+            if (owner && s.phone_file)
+                w.u64(t::phoneFile, s.phone_file);
         }
         w.u32(t::durationMs, (uint32_t)std::max<int64_t>(0, player_->duration_ms()))
             .u32(t::positionMs, (uint32_t)std::max<int64_t>(0, s.position));
@@ -54133,10 +54248,10 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
     w.flag(t::cardQueue, s.card_queue);
     if (s.receiver)
         w.flag(t::receiver, true);
+    if (s.buffering && (now_bit || phone_bit))
+        w.flag(t::buffering, true);
     if (!now_bit)
         return s;
-    if (s.buffering)
-        w.flag(t::buffering, true);
     if (s.scan_failed)
         w.flag(t::scanFailed, true);
     if (phone || !player_)

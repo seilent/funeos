@@ -505,6 +505,8 @@ bool App::link_queue_item(uint32_t slot, LinkQueueItem& out) const
         link_item_names(v.artists, v.mbids, out.artists, out.mbids);
         if (svc_path_key(v.service, v.path, out.service_key))
             out.service = v.service;
+        if (v.kind == RemoteKind::Phone)
+            phone_parse(v.path, out.phone_address, out.phone_file);
         return true;
     }
     if (!lib || t >= lib->tracks())

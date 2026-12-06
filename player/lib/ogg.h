@@ -4,6 +4,10 @@
 #include <cstdint>
 #include <vector>
 
+namespace fa {
+class Source;
+}
+
 namespace fd {
 
 constexpr uint64_t kOggPacketCap = 64u << 20;
@@ -13,8 +17,8 @@ uint32_t ogg_crc(const uint8_t* p, size_t n, uint32_t crc = 0);
 class OggPackets {
 public:
     OggPackets(int fd, uint64_t size, int* err = nullptr, const std::atomic<bool>* stop = nullptr,
-               bool* stopped = nullptr)
-        : fd_(fd), size_(size), err_(err), stop_(stop), stopped_(stopped)
+               bool* stopped = nullptr, fa::Source* src = nullptr)
+        : fd_(fd), size_(size), err_(err), stop_(stop), stopped_(stopped), src_(src)
     {
     }
     bool open();
@@ -37,6 +41,7 @@ private:
     int* err_;
     const std::atomic<bool>* stop_;
     bool* stopped_;
+    fa::Source* src_;
     uint32_t serial_ = 0;
     uint64_t body_off_ = 0, next_ = 0, taken_ = 0;
     uint8_t head_[27 + 255] = {};

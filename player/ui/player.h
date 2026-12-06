@@ -432,6 +432,20 @@ public:
     RemoteRows& remote() { return remote_; }
     const RemoteRows& remote() const { return remote_; }
     void set_remote_lookup(std::function<bool(const std::string& path, TrackView& out)> fn) { lookup_ = std::move(fn); }
+    void set_phone_lookup(std::function<bool(const std::string& path, TrackView& out)> fn)
+    {
+        phone_lookup_ = std::move(fn);
+    }
+    void set_tag_ask(std::function<void(const std::string& path, bool current)> fn) { tag_ask_ = std::move(fn); }
+    void set_queue_hook(std::function<void(const std::string& card, const std::vector<std::string>& phone)> fn)
+    {
+        queue_hook_ = std::move(fn);
+    }
+    void set_save_hook(std::function<void()> fn) { save_hook_ = std::move(fn); }
+    std::vector<std::string> phone_paths() const;
+    std::string queue_card() const;
+    std::vector<std::string> phone_window() const;
+    uint32_t ring_ms() const { return eng_ ? eng_->ring_ms() : 0; }
     void set_remote_holder(std::function<void(RemoteHeld&)> fn) { holder_ = std::move(fn); }
     uint64_t remote_key_at(uint32_t slot) const;
     void remote_changed();
@@ -439,7 +453,7 @@ public:
     uint32_t rows_rev() const { return rows_rev_; }
     bool restore_only() const { return restore_only_; }
     std::vector<std::string> remote_paths() const;
-    bool buffering() const { return buffering_; }
+    bool buffering() const { return buffering_ || (eng_ && session_.holding()); }
     bool no_output() const { return no_output_ || (eng_ && eng_->down()); }
     bool output_waits() const { return wait_out_; }
     bool dsd_source() const;
@@ -580,6 +594,7 @@ private:
                   std::vector<uint32_t>& rows) const;
     bool move_one(uint32_t slot, int dir);
     uint32_t resolve(uint32_t row) const;
+    bool hold_row(uint32_t row);
     void remote_held(RemoteHeld& h) const;
     void link_rev_up();
     uint32_t current_key() const;
@@ -642,7 +657,12 @@ private:
     std::vector<std::string> not_read_;
     std::shared_ptr<const Folders> folders_;
     mutable RemoteRows remote_;
-    std::function<bool(const std::string&, TrackView&)> lookup_;
+    std::function<bool(const std::string&, TrackView&)> lookup_, phone_lookup_;
+    std::function<void(const std::string&, bool)> tag_ask_;
+    std::function<void(const std::string&, const std::vector<std::string>&)> queue_hook_;
+    std::function<void()> save_hook_;
+    uint32_t hold_key_ = 0, hold_gone_ = 0;
+    int64_t hold_at_ = 0;
     std::function<void(RemoteHeld&)> holder_;
     uint32_t remote_rev_ = 0, restores_ = 0, restores_seen_ = 0;
     bool restore_only_ = false;

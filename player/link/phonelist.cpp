@@ -4,8 +4,18 @@
 #include <cstdio>
 
 #include "../core/log.h"
+#include "../lib/util.h"
 
 namespace fd {
+
+namespace {
+
+bool text_ok(const std::string& s)
+{
+    return s.find('\0') == std::string::npos && utf8_valid(s.data(), s.size());
+}
+
+}
 
 uint8_t PhoneStage::page(const LinkBody& b, int64_t now)
 {
@@ -40,6 +50,8 @@ uint8_t PhoneStage::page(const LinkBody& b, int64_t now)
         it.file = r.u("file");
         it.rev = r.u("rev");
         it.size = r.u("size");
+        if (!it.size || it.size > kPhoneFileMax)
+            return e::badValue;
         it.mime = r.str("mime");
         it.duration_ms = (uint32_t)r.u("durationMs");
         it.title = r.str("title");
@@ -52,6 +64,9 @@ uint8_t PhoneStage::page(const LinkBody& b, int64_t now)
         it.art = r.str("art");
         it.rate = (uint32_t)r.u("rate");
         it.bits = (uint8_t)r.u("bits");
+        if (!text_ok(it.mime) || !text_ok(it.title) || !text_ok(it.album) || !text_ok(it.album_artist) ||
+            !text_ok(it.art) || !std::all_of(it.artists.begin(), it.artists.end(), text_ok))
+            return e::badValue;
         add.push_back(std::move(it));
     }
     total_ = (uint32_t)total;

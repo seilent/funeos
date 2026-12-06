@@ -6,6 +6,10 @@
 #include <strings.h>
 #include <vector>
 
+namespace fa {
+class Source;
+}
+
 namespace fd {
 
 enum class Format { None, Flac, Mp3, Mp4, Wav, Ape, Dsf, Dff, Ogg, Aiff, Caf, WavPack };
@@ -23,6 +27,7 @@ struct ArtRef {
 
 constexpr size_t kChapterCap = 1024;
 constexpr size_t kChapterTitleCap = 256;
+constexpr size_t kMbidCap = 16;
 
 struct Chapter {
     uint32_t start_ms = 0;
@@ -85,6 +90,7 @@ Format format_of(const char* name);
 ArtKind art_kind_of(const uint8_t* head, size_t n);
 bool read_tags(int fd, uint64_t size, Format f, Tags& out, int* err = nullptr, const std::atomic<bool>* stop = nullptr,
                bool* stopped = nullptr);
+bool read_tags(fa::Source& src, uint64_t size, Format f, Tags& out, const std::atomic<bool>* stop = nullptr);
 constexpr uint32_t kMp3WalkCap = 64u << 20;
 void set_mp3_walk_cap(uint32_t bytes);
 constexpr size_t kTagLyricCap = 64u << 10;

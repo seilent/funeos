@@ -7,7 +7,7 @@ namespace fa {
 
 void Session::feed(bool fresh, uint64_t frame, uint32_t rate, bool start)
 {
-    if (q_->empty())
+    if (q_->empty() || held_)
         return;
     std::vector<QueueEntry> entries;
     std::vector<uint32_t> keys;
@@ -84,7 +84,7 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate, bool start)
 
 void Session::top_up()
 {
-    if (status_ == Status::Stopped || q_->empty() || live_held() || post_.on ||
+    if (status_ == Status::Stopped || q_->empty() || live_held() || post_.on || held_ ||
         (stop_key_ && last_slot_ < q_->count() && q_->key(q_->row_at(last_slot_)) == stop_key_))
         return;
     uint32_t ahead = eng_->queued_ahead();
@@ -121,7 +121,7 @@ void Session::mark_fed(const std::vector<QueueEntry>& entries, const std::vector
 
 bool Session::fed_changed() const
 {
-    if (status_ == Status::Stopped || q_->empty() || fed_.empty() || post_.on)
+    if (status_ == Status::Stopped || q_->empty() || fed_.empty() || post_.on || held_)
         return false;
     uint32_t slot = q_->current_slot();
     int64_t prev = int64_t(q_->row_at(slot));
@@ -167,6 +167,21 @@ void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rat
         yielded_ = true;
         return;
     }
+    if (hold_ && hold_(q_->row_at(slot))) {
+        if (!held_ && !live_held())
+            eng_->play({}, 0);
+        held_ = true;
+        yielded_ = false;
+        status_ = paused ? Status::Paused : Status::Playing;
+        cur_key_ = decoding_key_ = q_->key(q_->row_at(slot));
+        fed_.clear();
+        expecting_ = false;
+        pos_valid_ = false;
+        start_pos_ = frame;
+        start_pos_rate_ = rate;
+        return;
+    }
+    held_ = false;
     if (postpone && !eng_->sole_owner() &&
         (status_ != Status::Playing || yielded_ || (decoding_key_ == cur_key_ && !eng_->fading()))) {
         bool loud = status_ == Status::Playing && !yielded_ && !eng_->paused();
@@ -200,6 +215,15 @@ void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rat
     feed(true, frame, rate);
     if (!paused && eng_->paused() && eng_->loss_word() == lost_seen_)
         eng_->resume();
+}
+
+bool Session::unhold()
+{
+    if (!held_)
+        return false;
+    held_ = false;
+    play_slot(q_->current_slot(), start_pos_, status_ == Status::Paused, start_pos_rate_);
+    return true;
 }
 
 void Session::lost(uint32_t word) { lost_seen_ = word; }
@@ -357,7 +381,7 @@ void Session::seek(uint64_t frame, uint32_t rate)
         post_.rate = rate;
         return;
     }
-    if (live_held())
+    if (live_held() || held_)
         return;
     floor_gen_ = eng_->written_gen();
     eng_->seek_key(frame, cur_key_, rate);
@@ -375,6 +399,11 @@ void Session::requeue()
     }
     if (post_.on)
         return;
+    if (held_) {
+        if (q_->row_of_key(cur_key_) < 0 || q_->key(q_->row_at(q_->current_slot())) != cur_key_)
+            play_slot(q_->current_slot(), 0, status_ == Status::Paused, 1000);
+        return;
+    }
     if (q_->row_of_key(cur_key_) < 0)
         play_slot(q_->current_slot(), 0, status_ == Status::Paused, 1000);
     else if (q_->key(q_->row_at(q_->current_slot())) != cur_key_)
@@ -431,6 +460,7 @@ void Session::stop_after(uint32_t key)
 void Session::stop_all()
 {
     held_old_ = false;
+    held_ = false;
     stop_key_ = 0;
     refused_.clear();
     if (!live_held())
@@ -471,7 +501,7 @@ bool Session::handle(const EngineEvent& ev)
             post_.due = true;
         return false;
     }
-    if (status_ == Status::Stopped || yielded_)
+    if (status_ == Status::Stopped || yielded_ || held_)
         return false;
     if (ev.type == EngineEvent::Started) {
         stale_started_ = eng_->stale(ev.gen);

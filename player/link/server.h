@@ -17,6 +17,7 @@
 #include "library.h"
 #include "phonelist.h"
 #include "phonesrc.h"
+#include "phonetracks.h"
 #include "session.h"
 #include "svclink.h"
 #include "webauth.h"
@@ -40,6 +41,7 @@ constexpr const char* kLinkLibChanged = "library changed";
 constexpr const char* kLinkNewerPlay = "a newer play";
 constexpr const char* kLinkQueueCleared = "queue cleared";
 constexpr const char* kLinkQueueJump = "a queue jump";
+constexpr const char* kLinkPhoneFormat = "phone format not supported";
 constexpr uint32_t kPlayAtCarry = UINT32_MAX;
 constexpr uint16_t kLinkNoCardMinor = 15;
 constexpr uint16_t kLinkBtOffMinor = 28;
@@ -127,7 +129,7 @@ using LinkClock = std::function<LinkTime()>;
 
 struct LinkSig {
     uint64_t track = 0;
-    std::string title, artist, album, phone_name, isrc;
+    std::string title, artist, album, phone_name, isrc, phone_address;
     uint32_t duration = 0, art_crc = 0, track_no = 0, tracks = 0;
     int source = 0, output = 0, repeat = 0, volume = 0, max_volume = 0;
     bool playing = false, held = false, shuffle = false;
@@ -168,7 +170,8 @@ struct LinkSig {
                eq_out == o.eq_out &&
                card == o.card && play_log == o.play_log && card_log == o.card_log && receiver == o.receiver &&
                scrob_rev == o.scrob_rev && scrob_refused == o.scrob_refused && img_hold == o.img_hold &&
-               upd_hold == o.upd_hold && buffering == o.buffering && book == o.book && stretch == o.stretch &&
+               upd_hold == o.upd_hold && buffering == o.buffering && phone_file == o.phone_file &&
+               phone_address == o.phone_address && book == o.book && stretch == o.stretch &&
                sleep_end == o.sleep_end && speed == o.speed && scan_failed == o.scan_failed &&
                folders == o.folders && svc_fav == o.svc_fav && pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
                pcm_dop == o.pcm_dop && adb_off == o.adb_off && gpu_off == o.gpu_off && unit_low == o.unit_low &&
@@ -217,10 +220,10 @@ struct LinkListEdit {
 
 struct LinkQueueItem {
     uint64_t id = 0;
-    std::string title, album, service;
+    std::string title, album, service, phone_address;
     std::vector<std::string> artists, mbids;
     uint32_t dur_ms = 0;
-    uint64_t service_key = 0;
+    uint64_t service_key = 0, phone_file = 0;
     bool book = false;
     uint32_t row = 0;
     std::string origin;
@@ -280,6 +283,7 @@ public:
     void flush(int64_t now);
     void set_art(ArtService* a) { art_ = a; }
     void set_pull(const std::string& flag) { pull_flag_ = flag; }
+    void set_phone_flag(const std::string& flag) { phone_flag_ = flag; }
     void set_svc(LinkSvc* s);
     void set_scrob(LinkScrob* s);
     bool svc_phone() const;
@@ -289,7 +293,10 @@ public:
     uint32_t pull_session() const { return pull_gen_; }
     size_t pull_items() const { return pull_list_.size(); }
     void set_stream_owner(std::function<std::string()> f) { stream_owner_ = std::move(f); }
-    void set_phone(PhoneHub* h) { phone_ = h; }
+    void set_phone(PhoneHub* h);
+    int phone_tag_fd() const { return tag_job_ ? tag_job_->fd() : -1; }
+    void phone_tags(const std::string& path, bool current);
+    void phone_queue(std::vector<std::string> paths);
     void set_nophonecard(const std::string& flag) { nophonecard_ = flag; }
     void set_phone_card(std::function<std::string()> f) { phone_card_ = std::move(f); }
     void set_phone_put(std::function<void(const std::string&, std::vector<uint8_t>)> f) { phone_put_ = std::move(f); }
@@ -437,7 +444,7 @@ private:
         std::string device;
         LinkClass cls = LinkClass::bt;
         uint32_t gen = 0, push = 0;
-        bool refused = false, hello = false, upd = false, upd_go = false, pkg = false, phone = false,
+        bool refused = false, hello = false, upd = false, upd_go = false, pkg = false, phone = false, pull = false,
              token_said_del = false, token_said_scrob = false, token_said_pl = false;
         int64_t hello_at = -1, frame_at = -1;
         int fd = -1, events = -1;
@@ -533,6 +540,10 @@ private:
     void up_keep(uint32_t gen, uint32_t id, const std::string& name, uint64_t key);
     bool up_held(const Peer& p) const;
     void phone_list(Peer& p, LinkCommand& c, int64_t now);
+    LinkResult phone_rows(const Peer& p, const LinkCommand& c, bool replace, std::vector<uint32_t>& rows);
+    LinkResult phone_play(const Peer& p, LinkCommand& c, int64_t now);
+    LinkResult phone_add(Peer& p, const LinkCommand& c, int64_t now);
+    bool phone_bit(const Peer& p) const { return p.phone && p.s->app_bit(proto::feature::phoneFiles); }
     void pull_poll(int64_t now);
     void pull_check(int64_t now);
     void pull_stop(int64_t now);
@@ -945,7 +956,11 @@ private:
     std::string pull_flag_, pull_spec_, pull_key_;
     LinkPull pull_;
     PhoneHub* phone_ = nullptr;
-    std::string nophonecard_, pa_addr_, pa_key_;
+    std::unique_ptr<PhoneTagJob> tag_job_;
+    uint32_t phone_qrev_ = 0;
+    std::vector<std::string> phone_kept_, phone_paths_;
+    std::vector<uint64_t> phone_revs_;
+    std::string nophonecard_, pa_addr_, pa_key_, phone_flag_;
     std::vector<uint8_t> pa_buf_;
     uint32_t pa_gen_ = 0, pa_total_ = 0, pa_crc_ = 0, pa_flips_ = 0;
     bool pa_open_ = false, pa_wait_ = false;
@@ -1115,7 +1130,7 @@ private:
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);
 uint64_t link_features(bool art, bool writer);
 uint64_t link_web_features();
-void link_play_entry_rec(const PlayEntry& e, LinkWriter& w);
+void link_play_entry_rec(const PlayEntry& e, LinkWriter& w, const std::string& peer = std::string());
 LinkTime link_time();
 int link_listen(const std::string& path);
 uint64_t link_boot_id(const std::string& counter, const std::string& kernel = "/proc/sys/kernel/random/boot_id");

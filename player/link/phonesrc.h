@@ -140,6 +140,7 @@ public:
     std::shared_ptr<fa::StreamSource> open(const std::string& path, fa::StreamSource* replaces = nullptr);
     std::shared_ptr<fa::StreamSource> reader(const std::string& path);
     void offer(const std::string& address, const std::vector<PhoneItem>& items);
+    void queued(std::map<std::string, PhoneItem> items);
     void keep(const std::vector<std::string>& paths);
     void attach(const std::string& address, PhonePort* port, int64_t now);
     void detach(PhonePort* port, int64_t now);
@@ -161,6 +162,7 @@ public:
     uint32_t current_cap() const { return current_cap_; }
     const PhoneMarks& want_marks() const { return want_; }
     bool img_hold() const { return img_hold_; }
+    uint32_t ahead_ms() const { return cur_ahead_ms_; }
     uint32_t img_flips() const { return img_flips_; }
     bool art_ready(std::string& address, std::string& art) const;
 
@@ -187,6 +189,7 @@ private:
     std::vector<std::shared_ptr<PhoneSeg>> snapshot() const;
     std::shared_ptr<PhoneSeg> find(uint32_t id) const;
     std::shared_ptr<PhoneSeg> make_locked(const std::string& path, const PhoneItem& item, const std::string& address);
+    const PhoneItem* item_locked(const std::string& path) const;
     uint32_t cap_of(const PhoneSeg& s, uint32_t tail) const;
     PhoneMarks want_of(const PhoneSeg& s, bool lng) const;
     bool lead(fa::StreamRole r) const;
@@ -217,7 +220,7 @@ private:
     int efd_ = -1;
     mutable std::mutex mu_;
     std::vector<std::shared_ptr<PhoneSeg>> segs_;
-    std::map<std::string, PhoneItem> items_;
+    std::map<std::string, PhoneItem> items_, queued_;
     uint32_t next_id_ = 0;
     std::map<std::string, PhonePort*> ports_;
     std::vector<Issued> issued_;
@@ -226,7 +229,7 @@ private:
     uint32_t side_owner_ = 0, side_epoch_ = 0;
     bool side_held_ = false;
     bool paused_ = false, img_hold_ = false, cur_done_ = false, screen_off_ = false;
-    uint32_t locked_told_ = 0, img_flips_ = 0, cur_id_ = 0;
+    uint32_t locked_told_ = 0, img_flips_ = 0, cur_id_ = 0, cur_ahead_ms_ = 0;
     std::string cur_address_, cur_art_;
     std::function<void(const char*)> toast_;
     std::function<bool()> long_;

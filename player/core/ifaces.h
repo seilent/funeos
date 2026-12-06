@@ -15,6 +15,8 @@ constexpr char kEqFilesMagic[8] = {'F', 'D', 'E', 'Q', 'F', '1', 0, 0};
 constexpr uint32_t kEqFilesVersion = 1;
 constexpr char kPlayLogMagic[8] = {'F', 'D', 'P', 'L', 'O', 'G', '1', 0};
 constexpr char kPlayLogSideMagic[8] = {'F', 'D', 'P', 'S', 'V', 'C', '1', 0};
+constexpr char kPlayLogPhoneMagic[8] = {'F', 'D', 'P', 'P', 'H', 'N', '1', 0};
+constexpr char kPhoneTracksMagic[8] = {'F', 'D', 'P', 'H', 'T', 'R', '1', 0};
 constexpr char kCardLogSection[4] = {'C', 'L', 'S', '1'};
 constexpr char kCardLogDoneSection[4] = {'C', 'D', 'N', '1'};
 constexpr char kQueueMagic[4] = {'F', 'D', 'Q', '3'};
@@ -103,6 +105,8 @@ constexpr IfaceRow kIfaces[] = {
     FD_IFACE(kEqFilesVersion),
     FD_IFACE(kPlayLogMagic),
     FD_IFACE(kPlayLogSideMagic),
+    FD_IFACE(kPlayLogPhoneMagic),
+    FD_IFACE(kPhoneTracksMagic),
     FD_IFACE(kCardLogSection),
     FD_IFACE(kCardLogDoneSection),
     FD_IFACE(kQueueMagic),

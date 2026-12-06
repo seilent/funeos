@@ -791,6 +791,8 @@ void CardStore::remove(const std::string& dir)
         drop_seq_ = persist_->call([dir] { rm_flat(dir); });
     else
         rm_flat(dir);
+    if (removed)
+        removed(base_of(dir));
 }
 
 void CardStore::prune(const std::string& keep)

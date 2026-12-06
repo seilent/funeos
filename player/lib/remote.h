@@ -16,6 +16,7 @@ constexpr int32_t kNoViewGain = INT32_MIN;
 constexpr uint32_t kViewPeakOne = 1000000;
 constexpr size_t kRemotePhoneBytes = 1u << 20;
 constexpr size_t kRemoteServiceBytes = 128u << 10;
+constexpr int64_t kPhoneTagWaitMs = 5000;
 
 inline bool remote_track(uint32_t t) { return t >= kRemoteBase && t <= kRemoteLast; }
 
@@ -29,7 +30,7 @@ struct TrackView {
     std::string path, title, artist, album, album_artist, art, lyrics, service, artist_art;
     std::vector<std::string> artists, mbids;
     uint32_t track_no = 0, disc_no = 0, dur_ms = 0, rate = 0;
-    bool dsd = false;
+    bool dsd = false, tagged = false;
     int32_t track_gain = kNoViewGain, album_gain = kNoViewGain;
     uint32_t track_peak = 0, album_peak = 0;
 };

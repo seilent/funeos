@@ -12,6 +12,7 @@ namespace fd {
 constexpr int kStreamWindow = 8;
 constexpr uint32_t kPhoneMaxRate = 48000;
 constexpr uint8_t kPhoneMaxBits = 16;
+constexpr uint64_t kPhoneFileMax = 1ull << 40;
 constexpr const char* kPhoneMime[] = {"audio/flac", "audio/mpeg", "audio/mp4", "audio/ogg", "audio/opus", "audio/wav"};
 
 struct PhoneItem {

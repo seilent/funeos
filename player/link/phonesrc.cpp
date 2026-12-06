@@ -268,10 +268,10 @@ std::shared_ptr<fa::StreamSource> PhoneHub::open(const std::string& path, fa::St
                 out = std::make_shared<LinkSource>(self, s, true);
         }
         if (!out) {
-            auto it = items_.find(path);
-            if (it == items_.end())
+            const PhoneItem* it = item_locked(path);
+            if (!it)
                 return nullptr;
-            std::shared_ptr<PhoneSeg> s = make_locked(path, it->second, address);
+            std::shared_ptr<PhoneSeg> s = make_locked(path, *it, address);
             std::lock_guard<std::mutex> sg(s->mu);
             out = std::make_shared<LinkSource>(self, s, true);
         }
@@ -299,10 +299,10 @@ std::shared_ptr<fa::StreamSource> PhoneHub::reader(const std::string& path)
                 out = std::make_shared<LinkSource>(self, s, false);
         }
         if (!out) {
-            auto it = items_.find(path);
-            if (it == items_.end())
+            const PhoneItem* it = item_locked(path);
+            if (!it)
                 return nullptr;
-            std::shared_ptr<PhoneSeg> s = make_locked(path, it->second, address);
+            std::shared_ptr<PhoneSeg> s = make_locked(path, *it, address);
             std::lock_guard<std::mutex> sg(s->mu);
             out = std::make_shared<LinkSource>(self, s, false);
         }
@@ -320,6 +320,21 @@ void PhoneHub::offer(const std::string& address, const std::vector<PhoneItem>& i
         it = it->first.compare(0, prefix.size(), prefix) ? std::next(it) : items_.erase(it);
     for (const PhoneItem& it : items)
         items_[phone_path(address, it.file)] = it;
+}
+
+const PhoneItem* PhoneHub::item_locked(const std::string& path) const
+{
+    auto it = items_.find(path);
+    if (it != items_.end())
+        return &it->second;
+    auto q = queued_.find(path);
+    return q == queued_.end() ? nullptr : &q->second;
+}
+
+void PhoneHub::queued(std::map<std::string, PhoneItem> items)
+{
+    std::lock_guard<std::mutex> g(mu_);
+    queued_ = std::move(items);
 }
 
 void PhoneHub::keep(const std::vector<std::string>& paths)
@@ -1217,6 +1232,7 @@ void PhoneHub::holds()
     }
     bool on = img_hold_;
     cur_id_ = 0;
+    cur_ahead_ms_ = 0;
     cur_done_ = false;
     cur_address_.clear();
     cur_art_.clear();
@@ -1230,6 +1246,7 @@ void PhoneHub::holds()
         else if (img_hold_ && (end || ahead >= m.hold_off))
             on = false;
         cur_id_ = cur->id;
+        cur_ahead_ms_ = (uint32_t)std::clamp<int64_t>(ahead, 0, UINT32_MAX);
         cur_done_ = end || cur->topped || ahead >= m.hold_off;
         cur_address_ = cur->address;
         cur_art_ = cur->item.art;

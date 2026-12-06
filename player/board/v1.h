@@ -270,6 +270,7 @@ constexpr uint32_t kStreamPoolChunks = 80;
 constexpr uint32_t kStreamMoovKb = 2048;
 constexpr uint32_t kPhoneNextChunks = 16;
 constexpr bool kPhoneWav = true;
+constexpr bool kPhoneAdvert = true;
 constexpr bool kExfatReadOnly = false;
 constexpr bool kExfatTreePass = true;
 constexpr bool kExfatUtf8Charset = false;

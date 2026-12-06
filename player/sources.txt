@@ -24,6 +24,7 @@ lib link/update.cpp
 lib link/session.cpp
 lib link/phonelist.cpp
 lib link/phonesrc.cpp
+lib link/phonetracks.cpp
 lib link/svclink.cpp
 lib link/webop.cpp
 lib core/clock.cpp

@@ -15014,6 +15014,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 lib_watch.wrote(f);
         });
     persist.start();
+    PhoneTracks phone_tracks;
     Library library;
     ArtService art;
     TileCache tiles;
@@ -15324,6 +15325,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     CardLog cardlog;
     cardlog.attach(&persist, dirs.data + "/" + kCardLogFile);
     cardlog.load();
+    phone_tracks.attach(&persist, dirs.data);
+    phone_tracks.load();
+    library.store().removed = [&phone_tracks](const std::string& name) { phone_tracks.card_gone(name); };
+    player.set_phone_lookup(
+        [&phone_tracks](const std::string& path, TrackView& v) { return phone_tracks.view(path, v); });
+    player.set_save_hook([&phone_tracks] { phone_tracks.save(); });
     SwitchStore swstore;
     swstore.attach(dirs.data);
     swstore.load();
@@ -15857,6 +15864,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     app.set_home_record(dirs.data + "/home.bin");
     app.set_log(&ident.log());
     app.set_play_log(&playlog);
+    app.set_phone_tracks(&phone_tracks);
     app.set_card_log(&cardlog);
     app.set_clock([] { return (int64_t)time(nullptr); },
                   [](int64_t s) { return !board::kHosted && set_wall(s, "/dev/rtc0", clock_settime, rtc_ioctl); });
@@ -15892,17 +15900,26 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                        fa::kLpaWakeJumpNs;
         });
     companion.set_pull(dev_dir + "/pull");
+    companion.set_phone_flag(dev_dir + "/phone");
     companion.set_nophonecard(dev_dir + "/nophonecard");
+    companion.set_stream_owner([&app] { return app.phone_owner(); });
     std::shared_ptr<PhoneHub> phone_hub = phone_hub_start(stream_pool);
     if (phone_hub) {
         phone_hub->set_toast([&app](const char* t) { app.host_toast(t, now_ns() / 1000000); });
         watch(phone_hub->fd());
         companion.set_phone(phone_hub.get());
+        watch(companion.phone_tag_fd());
+        player.set_tag_ask(
+            [&companion](const std::string& path, bool current) { companion.phone_tags(path, current); });
         if constexpr (board::kLpaSleep) {
             phone_hub->set_engine(engine.get());
             phone_hub->set_base_flag(dev_dir + "/phonebase");
         }
     }
+    player.set_queue_hook([&phone_tracks, &companion](const std::string& card, const std::vector<std::string>& paths) {
+        phone_tracks.name(card, paths);
+        companion.phone_queue(paths);
+    });
 #if FD_NET
     if (svc)
         companion.set_svc(&link_svc);

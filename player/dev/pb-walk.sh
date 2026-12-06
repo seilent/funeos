@@ -323,7 +323,8 @@ queues() {
 }
 
 files() {
-    for f in settings.ini state.json playlog.bin cardlog.bin playlog.bin.svc cardlog.bin.svc; do
+    for f in settings.ini state.json playlog.bin cardlog.bin playlog.bin.svc cardlog.bin.svc playlog.bin.phone \
+        phonetracks.bin; do
         echo "$f"
     done
     for cd in "$D"/cards/*/; do
@@ -417,7 +418,8 @@ save() {
     rm -rf "${S:?}"
     mkdir -p "$S/f"
     : > "$S/absent"
-    for f in settings.ini state.json playlog.bin cardlog.bin playlog.bin.svc cardlog.bin.svc; do
+    for f in settings.ini state.json playlog.bin cardlog.bin playlog.bin.svc cardlog.bin.svc playlog.bin.phone \
+        phonetracks.bin; do
         if [ -e "$D/$f" ]; then
             cp -p "$D/$f" "$S/f/$f" || return 1
         else
@@ -727,7 +729,24 @@ restore() {
         say "WALK_RESTORE an earlier incomplete restore applied this save: no copies, only the walk library, the start and the volume"
     else
         files > "$S/set"
+        qkept=0
+        if [ -e "$S/trip.done" ]; then
+            while read -r f; do
+                case $f in */queue.bin) changed "$f" && qkept=1 ;; esac
+            done < "$S/set"
+        fi
         while read -r f; do
+            case $f in
+            phonetracks.bin | playlog.bin.phone)
+                if [ $qkept = 1 ]; then
+                    if [ -e "$S/f/$f" ]; then
+                        stash "$S/f/$f" "$KP/save/$f" mv || ok=0
+                    fi
+                    say "WALK_KEPT $f kept as it is beside a kept queue"
+                    continue
+                fi
+                ;;
+            esac
             if [ -e "$S/trip.done" ] && changed "$f"; then
                 if person "$f"; then
                     if [ -e "$S/f/$f" ]; then
@@ -783,7 +802,7 @@ restore() {
 
 changes() {
     [ -e "$S/done" ] || return 0
-    for f in playlog.bin cardlog.bin playlog.bin.svc cardlog.bin.svc; do
+    for f in playlog.bin cardlog.bin playlog.bin.svc cardlog.bin.svc playlog.bin.phone phonetracks.bin; do
         if [ -e "$S/f/$f" ] && [ -e "$D/$f" ] && same "$D/$f" "$S/f/$f"; then
             say "WALK_LOG $f unchanged"
         elif [ ! -e "$S/f/$f" ] && [ ! -e "$D/$f" ]; then

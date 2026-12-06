@@ -81,7 +81,11 @@ inline int scale_n(int p, int top)
         int m = std::max(1, volume_percent(top));
         int at = 99 + (p - 1) * (m - 1), s = at / 99, r = at % 99;
         int n = kVolumeSteps[(size_t)s];
-        return r ? n + r * (kVolumeSteps[(size_t)s + 1] - n) / 99 : n;
+        if (r)
+            n += r * (kVolumeSteps[(size_t)s + 1] - n) / 99;
+        if constexpr (board::kVolumeLaw == board::VolumeLaw::Index && std::size(board::kVolumeIndexDb2) > 1)
+            n = fa::kMaxVolume + board::kVolumeIndexDb2[fa::volume_index(n)];
+        return n;
     }
     return percent_volume(p);
 }

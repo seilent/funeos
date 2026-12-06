@@ -1443,8 +1443,6 @@ void LinkServer::pull_poll(int64_t now)
     phone_poll(now);
 }
 
-namespace {
-
 std::string phone_art_path(const std::string& card_dir, const std::string& address, const std::string& key)
 {
 #if FD_NET
@@ -1458,8 +1456,6 @@ std::string phone_art_path(const std::string& card_dir, const std::string& addre
     (void)key;
     return "";
 #endif
-}
-
 }
 
 void LinkServer::phone_art(int64_t now)

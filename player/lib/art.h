@@ -230,7 +230,7 @@ struct LrcJob {
     std::shared_ptr<const Snapshot> snap;
     std::vector<uint32_t> tracks;
     std::vector<int32_t> offsets;
-    std::string text, data, card;
+    std::string text, data, card, rel;
     uint32_t raw = 0, crc = 0;
     bool doc = false, check = false, fetch = false, ro = false, again = false, searched = false;
     FetchSrc src = FetchSrc::None;
@@ -541,7 +541,8 @@ public:
     bool lyrics_idle() const { return lyric_done_.load() == lyric_jobs_.load(); }
     LyricsFound lyrics_for(const Snapshot& s, uint32_t t, const std::string& beside);
     LyricsFound lyrics_for(const TrackView& v, bool* sink = nullptr);
-    void set_plays(std::vector<uint64_t> history, uint64_t playing, std::shared_ptr<const Snapshot> snap);
+    void set_plays(std::vector<uint64_t> history, uint64_t playing, std::shared_ptr<const Snapshot> snap,
+                   uint64_t lyric = 0);
     FetchRoom fetch_room();
     bool fetch_stopped();
     uint64_t lrc_cap();
@@ -857,18 +858,18 @@ private:
     void lrc_job(LrcJob& j);
     void lrc_cut_log(uint64_t id);
     LrcCode unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, const PathRec& pr);
-    void phone_put(uint64_t key, uint64_t was, uint64_t now, uint32_t t, const Snapshot& s);
+    void phone_put(uint64_t key, uint64_t was, uint64_t now, uint32_t t, const Snapshot* s);
     void phone_del(uint64_t key, uint64_t was);
     void skip_job(const LrcJob& j, LrcDone& d);
     bool fetch_job(LrcJob& j, LrcDone& d);
     void fetch_recs(uint8_t kind, uint64_t key, uint32_t at, LrcDone& d);
     void ask_state(const FetchRec& a, uint32_t at, LrcDone& d);
-    bool store_room(StoreIndex& ix, StoreCut& c, uint64_t cap, uint64_t keep, uint64_t add, const Snapshot& s);
+    bool store_room(StoreIndex& ix, StoreCut& c, uint64_t cap, uint64_t keep, uint64_t add, const Snapshot* s);
     bool stores_ready() const { return lrc_ix_.ready() && cover_ix_.ready() && !naming_; }
     LrcCode cover_put(LrcJob& j);
     void cover_note(uint64_t key, uint32_t size, uint32_t mtime);
     void post_covers();
-    bool evict_one(StoreIndex& ix, StoreCut& c, uint64_t keep, const Snapshot& s);
+    bool evict_one(StoreIndex& ix, StoreCut& c, uint64_t keep, const Snapshot* s);
     bool evict_key(StoreIndex& ix, FetchKind kind, uint64_t key, bool evicted = true);
     uint64_t track_store_key(const Snapshot& s, uint32_t t);
     bool card_is(const std::string& key);
@@ -1073,7 +1074,7 @@ private:
     std::vector<CoverNote> cover_news_;
     bool cover_reset_ = false;
     std::vector<uint64_t> plays_in_, plays_;
-    uint64_t playing_in_ = 0, playing_ = 0;
+    uint64_t playing_in_ = 0, playing_ = 0, playing_lrc_in_ = 0, playing_lrc_ = 0;
     std::shared_ptr<const Snapshot> plays_snap_in_, plays_snap_;
     std::unordered_set<uint64_t> lrc_cut_ids_;
     std::atomic<uint32_t> lyric_jobs_{0}, lyric_done_{0};

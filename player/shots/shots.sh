@@ -581,6 +581,8 @@ for h in hub albums album albumlong artists artist artistsongs playlists node se
     browse_list+=("svcbrowse:500:$h")
 done
 [[ $board == v1 || $board == r1 ]] && shot_list+=("${browse_list[@]}")
+[[ $board == v1 || $board == r1 ]] && shot_list+=(phonenp:1000 phonenp:1000:buffering phonenp:1000:toast
+    phonenp:1000:cover phonenp:1000:long)
 [[ $board == a105 ]] && for h in dlsheettrack dlsheetalbum dlsheetfailed dlsheetbelow dlsheetold dlremovesheet \
     dlremoveall dltoast dltoastsignedout dloffline dlopenhold login loginstarting loginexpired logindone loginfailed \
     logincancelled loginlong rowsheet phonesheet phonelogin phonestarting phoneexpired phonecancelled signoutcard \

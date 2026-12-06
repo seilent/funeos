@@ -574,6 +574,7 @@ private:
     void image(Peer& p, LinkCommand& c, int64_t now);
     void image_done(PushDone& d, int64_t now);
     void lyrics(Peer& p, LinkCommand& c, int64_t now);
+    uint8_t phone_lrc(const Peer& p, const LinkCommand& c, bool put, std::string& rel);
     void lyrics_done(LrcDone& d, int64_t now);
     void lyrics_gone(const LrcDone& d, int64_t now);
     void fetch_skip(Peer& p, LinkCommand& c, int64_t now);
@@ -831,7 +832,7 @@ private:
     struct Pending {
         uint32_t id = 0, gen = 0, offset = 0, count = 0, have = 0, have_full = 0, rev = 0;
         bool has_have = false, has_full = false, svc = false;
-        std::string service, device;
+        std::string service, device, phone;
         uint64_t key = 0;
         int64_t size = 0, mtime = 0;
         LinkCommand c;
@@ -1129,6 +1130,7 @@ private:
 };
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);
+std::string phone_art_path(const std::string& card_dir, const std::string& address, const std::string& key);
 uint64_t link_features(bool art, bool writer);
 uint64_t link_web_features();
 void link_play_entry_rec(const PlayEntry& e, LinkWriter& w, const std::string& peer = std::string());

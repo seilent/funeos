@@ -19,6 +19,7 @@
 namespace fd {
 
 using RemoteArt = std::function<bool(uint32_t track, std::string& id, std::string& ref)>;
+using PhoneCover = std::function<bool(uint32_t track, ArtSource& out)>;
 enum class CoverTile { None, Wait, Ready };
 constexpr int kAheadRows = 2;
 constexpr size_t kPendingSlots =
@@ -149,6 +150,7 @@ public:
     }
     void set_svc_art(SvcArt* a) { svc_art_ = a; }
     void set_remote(RemoteArt f) { remote_ = std::move(f); }
+    void set_phone(PhoneCover f) { phone_ = std::move(f); }
     const Image* service(const std::string& id, const std::string& ref, int px, SvcArtPrio prio,
                          CoverTile* cover = nullptr);
     void set_library(std::shared_ptr<const Snapshot> s);
@@ -405,6 +407,7 @@ private:
     void slot_drop(Slot& s, DecodeFor kind);
     void slot_reset();
     const ArtSource* source(uint32_t album);
+    bool phone_ready(uint32_t track, int px, ArtSource& out);
     bool svc_ready(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, ArtSource& out,
                    SvcArtState* state = nullptr);
     const TrackArt* track_art(uint32_t track);
@@ -427,6 +430,7 @@ private:
     ArtService* svc_ = nullptr;
     SvcArt* svc_art_ = nullptr;
     RemoteArt remote_;
+    PhoneCover phone_;
     std::unordered_map<uint64_t, std::pair<std::string, std::string>> svc_refs_;
     size_t svc_sweep_at_ = 0;
     uint32_t pin_track_ = kNone;

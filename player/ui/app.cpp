@@ -679,6 +679,7 @@ void App::start(int64_t now)
     np_.set_phone(&phone_view_, bt_present_ ? &tap_ : nullptr);
     np_.set_browser(&np_browser_);
     np_.set_web(&web_np_, web_send_);
+    np_.set_phone_from(&np_phone_from_);
     np_.set_art(&art_);
     np_.set_lyrics(&lyrics_);
     lock_.set_phone_art(&art_, &phone_);
@@ -909,6 +910,7 @@ constexpr int kLeaveRetries = 3;
 constexpr int kMenuRects = 33;
 constexpr int kWholeDecays = 3;
 constexpr int64_t kNpVarWaitMs = 1000;
+constexpr int64_t kNpPhonePollMs = 1000;
 #ifdef FD_GL
 constexpr int kGpuBandRows = 160, kGpuPostBands = 48;
 constexpr const char* kPanSlots[] = {"QpL0"};
@@ -5181,6 +5183,8 @@ bool App::qp_same(const QpTile& t) const
         return t.kind == Kind::Song && t.index == cur;
     const TrackView* v = player_->remote().get(cur);
     uint64_t key = 0;
+    if (v && v->kind == RemoteKind::Phone)
+        return svc_history_id(v->path) == t.svc;
     return v && v->kind == RemoteKind::Service && svc_path_key(v->service, v->path, key) &&
            svc_history_id(svc_track_path(v->service, key)) == t.svc;
 }
@@ -5281,12 +5285,15 @@ void App::plays_tick()
     std::shared_ptr<const Snapshot> lib = player_->library();
     uint32_t t = player_->track();
     uint64_t id = lib && t < lib->tracks() ? lib->track(t).id : 0;
-    if (marks_->rev() == plays_rev_ && lib == plays_lib_ && id == plays_id_)
+    const TrackView* pv = phone_row(t);
+    uint64_t lrc = pv ? lrc_store_key(pv->path) : 0;
+    if (marks_->rev() == plays_rev_ && lib == plays_lib_ && id == plays_id_ && lrc == plays_lrc_)
         return;
     plays_rev_ = marks_->rev();
     plays_lib_ = lib;
     plays_id_ = id;
-    lyrics_src_->set_plays(marks_->history(), id, std::move(lib));
+    plays_lrc_ = lrc;
+    lyrics_src_->set_plays(marks_->history(), id, std::move(lib), lrc);
 }
 
 int64_t App::boot_now() const { return boot_ ? boot_() : clock_ms(CLOCK_BOOTTIME); }
@@ -6002,6 +6009,40 @@ bool App::svc_cover_of(uint32_t track, std::string& id, std::string& ref) const
     return true;
 }
 
+bool App::phone_cover(uint32_t track, ArtSource& out) const
+{
+    const TrackView* v = phone_row(track);
+    std::string address;
+    uint64_t file = 0;
+    if (!v || v->art.empty() || !phone_parse(v->path, address, file))
+        return false;
+    std::string path = phone_art_path(card_dir_, address, v->art);
+    if (path.empty())
+        return false;
+    auto it = phone_arts_.find(path);
+    if (it == phone_arts_.end()) {
+        ArtSource s;
+        struct stat st;
+        if (stat(path.c_str(), &st) == 0) {
+            s.id = hash64("phone\n" + path);
+            s.path = path;
+            s.kind = ArtKind::Jpeg;
+            s.mtime = st.st_mtime;
+            s.size = st.st_size;
+        }
+        it = phone_arts_.emplace(path, std::move(s)).first;
+    }
+    if (it->second.kind == ArtKind::None)
+        return false;
+    out = it->second;
+    return true;
+}
+
+bool App::link_phone_known(const std::string& path) const
+{
+    return player_ && (player_->remote().find(hash64(path)) != kNone || (phone_tracks_ && phone_tracks_->find(path)));
+}
+
 void App::svc_art_ready(const std::string& id, const std::string& ref)
 {
     if (np_.shown_service() == id && np_.shown_art() == ref)
@@ -6281,15 +6322,27 @@ SvcRecent App::recent() const
 {
     SvcRecent r;
     r.rev = recent_sig();
-    if (svc_hist_)
-        r.view = [this](uint64_t id) -> const TrackView* {
-            const TrackView* v = svc_hist_->view(id);
-            return v && svc_recent(v->service) ? v : nullptr;
-        };
+    phone_hist_.clear();
+    r.view = [this](uint64_t id) -> const TrackView* {
+        const TrackView* v = svc_hist_ ? svc_hist_->view(id) : nullptr;
+        return v && svc_recent(v->service) ? v : phone_recent(id);
+    };
     return r;
 }
 
-uint64_t App::recent_sig() const
+const TrackView* App::phone_recent(uint64_t id) const
+{
+    TrackView v;
+    if (!phone_tracks_ || !phone_tracks_->view(phone_tracks_->path_of(id), v))
+        return nullptr;
+    v.valid = true;
+    v.remote = true;
+    v.kind = RemoteKind::Phone;
+    v.art.clear();
+    return &(phone_hist_[id] = std::move(v));
+}
+
+uint64_t App::svc_sig() const
 {
     if (!svc_hist_)
         return 0;
@@ -6298,6 +6351,12 @@ uint64_t App::recent_sig() const
         if (svc_recent(v.id))
             h = hash64(v.id, h);
     return h;
+}
+
+uint64_t App::recent_sig() const
+{
+    uint64_t h = svc_sig();
+    return phone_tracks_ ? (h ^ phone_tracks_->rev()) * 0x100000001b3ull : h;
 }
 
 uint64_t App::qp_now_key() const
@@ -6349,6 +6408,20 @@ bool App::rt_heavy() const
 uint32_t App::recent_row(uint64_t id, std::string& origin)
 {
     const TrackView* v = svc_hist_ ? svc_hist_->view(id) : nullptr;
+    TrackView pv;
+    if (player_ && (!v || !svc_recent(v->service)) && phone_tracks_ &&
+        phone_tracks_->view(phone_tracks_->path_of(id), pv)) {
+        origin.clear();
+        if (phone_push_) {
+            std::vector<std::string> paths = player_->phone_paths();
+            paths.push_back(pv.path);
+            phone_push_(std::move(paths));
+        }
+        uint32_t row = player_->remote().add(RemoteKind::Phone, std::move(pv));
+        if (row != kNone)
+            player_->remote_changed();
+        return row;
+    }
     if (!player_ || !v || !svc_recent(v->service))
         return kNone;
     origin = v->service + ":history";
@@ -8827,7 +8900,8 @@ void App::want_lyrics()
         return;
     if (remote_track(t)) {
         TrackView v = player_->info(t);
-        if (!v.valid || v.kind != RemoteKind::Service || !lyrics_src_ || !lyrics_src_->running())
+        bool kind = v.kind == RemoteKind::Service || v.kind == RemoteKind::Phone;
+        if (!v.valid || !kind || !lyrics_src_ || !lyrics_src_->running())
             return;
         lyrics_.path = v.path;
         lyrics_.pending = true;
@@ -16363,6 +16437,38 @@ void App::phone_out_tick(int64_t now)
         jack_hits_ = player_->jack_hits();
         toast_.show(now, "phone tracks", "headphone jack only");
     }
+    if (player_->key() != np_phone_key_) {
+        np_phone_key_ = player_->key();
+        np_phone_cover_ = false;
+        np_phone_at_ = -1;
+        phone_arts_.clear();
+    }
+    if (lyrics_src_ && lyrics_src_->card_puts() != np_phone_puts_) {
+        np_phone_puts_ = lyrics_src_->card_puts();
+        phone_arts_.clear();
+        np_phone_at_ = -1;
+    }
+    if (np_phone_at_ >= 0 && now - np_phone_at_ < kNpPhonePollMs)
+        return;
+    np_phone_at_ = now;
+    std::string from, address;
+    uint64_t file = 0;
+    ArtSource art;
+    if (cur && phone_parse(phone_row(player_->track())->path, address, file))
+        for (const BtDevice& d : bt_.devices)
+            if (phone_address(d.path) == address)
+                from = "from " + bt_name(d.path);
+    bool cover = cur && phone_cover(player_->track(), art);
+    if (from == np_phone_from_ && cover == np_phone_cover_)
+        return;
+    np_phone_from_ = from;
+    np_phone_cover_ = cover;
+    if (np_frozen()) {
+        np_owed_ = true;
+        return;
+    }
+    np_.rows_changed();
+    np_.invalidate("phone_now");
 }
 
 bool App::phone_refuse(const BtCommand& c)
@@ -27535,6 +27641,10 @@ void App::set_player(Player* p)
         std::shared_ptr<const App*> a = w.lock();
         return a && (*a)->svc_cover_of(t, id, ref);
     });
+    tiles_.set_phone([w = std::weak_ptr<const App*>(self_)](uint32_t t, ArtSource& out) {
+        std::shared_ptr<const App*> a = w.lock();
+        return a && (*a)->phone_cover(t, out);
+    });
     if (prefs_)
         player_prefs(prefs());
 }
@@ -29620,6 +29730,8 @@ int64_t App::wake_step() const
         take(now_ + ms(tok::motion_progress));
     if (player_)
         take(player_->due());
+    if (player_ && !off_ && np_phone_at_ >= 0 && phone_row(player_->track()))
+        take(np_phone_at_ + kNpPhonePollMs);
     if (player_ && player_->postponed() && (!postpone_ || !move_.live() || phase_ != Phase::NpEnter))
         take(post_end_ >= 0 && postpone_ && !post_shown() ? std::max(now_ + 1, post_end_ + 2 * period_ms()) : now_ + 1);
     if (!style_on() && prebuild_due(now_))
@@ -53891,7 +54003,7 @@ LinkQpSig App::link_qp_sig() const
     q.marks = marks_gen_;
     q.rev = marks_ ? marks_->rev() : 0;
     q.lib = lib_seq_;
-    q.svc = recent_sig();
+    q.svc = svc_sig();
     q.wait = idx_wait_;
     q.history = prefs().history;
     return q;

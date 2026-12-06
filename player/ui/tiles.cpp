@@ -571,6 +571,19 @@ bool TileCache::resolve(uint32_t track, ArtSource& src, ArtSource& alt)
     return true;
 }
 
+bool TileCache::phone_ready(uint32_t track, int px, ArtSource& out)
+{
+    if (!phone_ || !phone_(track, out))
+        return false;
+    probe_svc_ = probe_svc_ || probe_;
+    out.want = 0;
+    for (int i = 0; i < kThumbCount; i++)
+        if (kThumbSizes[i] == px)
+            out.want |= 1u << i;
+    out.thumbs = false;
+    return true;
+}
+
 bool TileCache::svc_ready(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, ArtSource& out,
                           SvcArtState* state)
 {
@@ -634,7 +647,8 @@ const Image* TileCache::track(uint32_t track, int px, SvcArtPrio prio, SvcArtSta
     if (remote_track(track)) {
         std::string id, ref;
         ArtSource s;
-        if (!remote_ || !remote_(track, id, ref) || !svc_ready(id, ref, px, prio, s, svc))
+        if (!phone_ready(track, px, s) &&
+            (!remote_ || !remote_(track, id, ref) || !svc_ready(id, ref, px, prio, s, svc)))
             return nullptr;
         uint64_t k = key(s, px);
         if (track == pin_track_ && (px == fd::std_px(kNpArt) || px == fd::std_px(tok::saverArt)) &&
@@ -714,7 +728,8 @@ CoverTile TileCache::cover(uint32_t track, int px, bool ask, const Image*& tile,
     ArtSource src, album;
     if (remote_track(track)) {
         std::string id, ref;
-        if (!remote_ || !remote_(track, id, ref) || !svc_ready(id, ref, px, SvcArtPrio::Queue, src))
+        if (!phone_ready(track, px, src) &&
+            (!remote_ || !remote_(track, id, ref) || !svc_ready(id, ref, px, SvcArtPrio::Queue, src)))
             return CoverTile::None;
     } else if (!track_sources(track, src, album)) {
         return CoverTile::None;
@@ -1152,7 +1167,8 @@ bool TileCache::saver_source(uint32_t track, ArtSource& out)
 {
     if (remote_track(track)) {
         std::string id, ref;
-        return remote_ && remote_(track, id, ref) && svc_ready(id, ref, kSaverSlot, SvcArtPrio::Queue, out);
+        return phone_ready(track, kSaverSlot, out) ||
+               (remote_ && remote_(track, id, ref) && svc_ready(id, ref, kSaverSlot, SvcArtPrio::Queue, out));
     }
     ArtSource alt;
     return resolve(track, out, alt) && out.kind != ArtKind::None;
@@ -1388,6 +1404,12 @@ void TileCache::pin(uint32_t track)
     pin_track_ = track;
     ArtSource s, alt;
     std::string id, ref;
+    if (remote_track(track) && phone_ && phone_(track, s)) {
+        for (int p : {std_px(kNpArt), std_px(tok::saverArt)})
+            if (phone_ready(track, p, s))
+                pins_.push_back(key(s, p));
+        return;
+    }
     if (remote_track(track) && remote_ && remote_(track, id, ref)) {
         for (int p : {std_px(kNpArt), std_px(tok::saverArt)})
             if (svc_ready(id, ref, p, SvcArtPrio::Queue, s))

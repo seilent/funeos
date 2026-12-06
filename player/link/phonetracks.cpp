@@ -266,6 +266,7 @@ void PhoneTracks::set(const std::string& path, Entry e)
     tracks_[path] = std::move(e);
     ids_[svc_history_id(path)] = path;
     dirty_ = true;
+    rev_++;
 }
 
 void PhoneTracks::erase(std::map<std::string, Entry>::iterator it)
@@ -279,6 +280,7 @@ void PhoneTracks::erase(std::map<std::string, Entry>::iterator it)
     ids_.erase(svc_history_id(it->first));
     tracks_.erase(it);
     dirty_ = true;
+    rev_++;
 }
 
 void PhoneTracks::load()

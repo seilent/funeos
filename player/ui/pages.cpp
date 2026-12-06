@@ -414,8 +414,9 @@ void HistoryRows::fill(int row, Row& out) const
         uint64_t key = 0;
         out.primary = v.title;
         out.secondary = v.artist;
-        out.accent = now && now->kind == RemoteKind::Service && svc_path_key(now->service, now->path, key) &&
-                     svc_history_id(svc_track_path(now->service, key)) == v.id;
+        out.accent = now && ((now->kind == RemoteKind::Service && svc_path_key(now->service, now->path, key) &&
+                              svc_history_id(svc_track_path(now->service, key)) == v.id) ||
+                             (now->kind == RemoteKind::Phone && svc_history_id(now->path) == v.id));
         return;
     }
     if (!s)

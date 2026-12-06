@@ -305,6 +305,12 @@ LinkResult App::link_play_service(const std::string& service, uint64_t key, int6
     return LinkResult();
 }
 
+namespace {
+
+bool qp_phone(const QpEntry& e) { return e.svc && e.service.empty(); }
+
+}
+
 uint8_t App::link_qp_page(bool svc, LinkQpHead& h, bool full)
 {
     h = LinkQpHead();
@@ -318,7 +324,12 @@ uint8_t App::link_qp_page(bool svc, LinkQpHead& h, bool full)
     }
     const QpLists& l = qp_lists(true, full);
     h.counts[0] = (uint32_t)l.pins.size();
-    h.counts[1] = (uint32_t)(svc ? l.history : l.local).size();
+    const std::vector<QpEntry>& hist = svc ? l.history : l.local;
+    link_qp_hist_.clear();
+    for (uint32_t k = 0; k < hist.size(); k++)
+        if (!qp_phone(hist[k]))
+            link_qp_hist_.push_back(k);
+    h.counts[1] = (uint32_t)link_qp_hist_.size();
     h.counts[2] = (uint32_t)l.fresh.size();
     h.total = h.counts[0] + h.counts[1] + h.counts[2];
     return 0;
@@ -335,11 +346,12 @@ void App::link_qp_item(bool svc, uint32_t i, LinkWriter& w, const KeyTable* keys
     uint8_t section = sec::pins;
     if (i < l.pins.size()) {
         e = &l.pins[i];
-    } else if (i - l.pins.size() < hist.size()) {
-        e = &hist[i - l.pins.size()];
+    } else if (i - l.pins.size() < link_qp_hist_.size()) {
+        uint32_t at = link_qp_hist_[i - l.pins.size()];
+        e = at < hist.size() ? &hist[at] : nullptr;
         section = sec::history;
-    } else if (i - l.pins.size() - hist.size() < l.fresh.size()) {
-        e = &l.fresh[i - l.pins.size() - hist.size()];
+    } else if (i - l.pins.size() - link_qp_hist_.size() < l.fresh.size()) {
+        e = &l.fresh[i - l.pins.size() - link_qp_hist_.size()];
         section = sec::newAlbums;
     }
     if (!e || (!e->svc && !l.snap))

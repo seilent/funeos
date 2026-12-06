@@ -264,6 +264,8 @@ NowPlaying::Shown NowPlaying::current() const
 {
     Shown s;
     now_source(s, web_shown() ? web_ : nullptr, phone_shown() ? phone_ : nullptr, browser_, player_);
+    if (s.path.compare(0, 6, "phone:") == 0 && phone_from_ && !phone_from_->empty())
+        s.from = *phone_from_;
     return s;
 }
 
@@ -365,7 +367,8 @@ void NowPlaying::from_changed()
     Scope scope(Fit::Kept, "np");
     if (variant_)
         return;
-    shown_.from = browser_ ? *browser_ : std::string();
+    bool phone = shown_.path.compare(0, 6, "phone:") == 0 && phone_from_ && !phone_from_->empty();
+    shown_.from = phone ? *phone_from_ : browser_ ? *browser_ : std::string();
     mark(kSiteRowsChanged);
 }
 

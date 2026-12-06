@@ -57,6 +57,7 @@ public:
     void save();
     size_t bytes() const { return bytes_; }
     size_t count() const { return tracks_.size(); }
+    uint64_t rev() const { return rev_; }
 
 private:
     struct Entry {
@@ -77,7 +78,7 @@ private:
     std::map<std::string, Entry> tracks_;
     std::map<uint64_t, std::string> ids_;
     size_t bytes_ = 0, ram_ = 0, hist_bytes_ = 0, hist_ram_ = 0;
-    uint64_t stamp_ = 0;
+    uint64_t stamp_ = 0, rev_ = 0;
     bool dirty_ = false, trim_owed_ = false;
     std::mutex gone_mu_;
     std::vector<std::string> gone_;

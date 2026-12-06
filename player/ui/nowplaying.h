@@ -849,6 +849,7 @@ public:
     void set_phone_track(bool on) { phone_track_ = on; }
     void set_switching(bool on) { switching_ = on; }
     void set_browser(const std::string* line) { browser_ = line; }
+    void set_phone_from(const std::string* line) { phone_from_ = line; }
     void set_web(const WebNow* w, WebSend* send)
     {
         web_ = w;
@@ -1207,6 +1208,7 @@ private:
     const std::string* browser_ = nullptr;
     const WebNow* web_ = nullptr;
     WebSend* web_send_ = nullptr;
+    const std::string* phone_from_ = nullptr;
     const PhoneArt* art_ = nullptr;
     uint32_t art_gen_ = 0;
     const Favorites* favs_ = nullptr;

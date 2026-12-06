@@ -561,7 +561,9 @@ CoverTile Quickplay::art_of(const QpTile& t, int side, const Image*& img, uint64
             cover = CoverTile::None;
         return cover;
     }
-    if (t.svc)
+    if (t.svc && t.service.empty())
+        cover = CoverTile::None;
+    else if (t.svc)
         img = tiles_.service(t.service, t.art, side, SvcArtPrio::Tile, &cover);
     else if (t.kind == Kind::Song)
         cover = tiles_.cover(t.index, side, true, img, key);

@@ -12448,6 +12448,43 @@ std::string fonts_dir();
             acts.push_back({at + 100, [&app, path](int t) { app.link_live(path, false, t); }});
         acts.push_back({at + 500, [&app, path, up](int t) { app.link_live(up ? path : std::string(), false, t); }});
         end = at + 500 + num(1, 500);
+    } else if (kind == "phonenp") {
+        app.set_bt(&shot_bt_send);
+        std::vector<std::string> fl(f.size() > 2 ? f.begin() + 2 : f.end(), f.end());
+        auto has = [&fl](const char* w) { return std::find(fl.begin(), fl.end(), w) != fl.end(); };
+        std::vector<std::string> bt = {"headphones"};
+        if (has("long"))
+            bt.push_back("long");
+        bool cover = has("cover");
+        int at = now_playing(kAlbumPivot, 1) + 500;
+        acts.push_back({at, [&app, &player, &broken, bt, cover](int t) {
+                            app.bt_model(shot_bt(bt, t), t);
+                            TrackView v;
+                            v.path = "phone:AABBCC000001/1";
+                            v.title = "Glass Weather";
+                            v.artist = "Morrow Lane";
+                            v.artists = {v.artist};
+                            v.album = "Small Hours";
+                            v.dur_ms = 214000;
+                            v.tagged = true;
+                            std::string art = cover ? phone_art_path(app.card_dir(), "AABBCC000001", "shotcover") : "";
+                            std::vector<uint8_t> b;
+                            if (cover && (art.empty() || !read_file(env("FUNEOS_SHOT_PHONE_ART", ""), b, 1 << 20) ||
+                                          !mkdirs(dir_of(art)) || !write_atomic(art, b.data(), b.size()))) {
+                                fprintf(stderr, "funeos: shot phone cover %s not written\n", art.c_str());
+                                broken = true;
+                            } else if (cover) {
+                                v.art = "shotcover";
+                            }
+                            player.play({player.remote().add(RemoteKind::Phone, v)}, 0);
+                        }});
+        if (has("buffering"))
+            acts.push_back({at + 300, [&player](int) { player.shot_buffering(true); }});
+#ifndef FD_ALSA
+        if (has("toast"))
+            acts.push_back({at + 1500, [&app](int t) { app.shot_toast(t, "phone tracks", "headphone jack only"); }});
+#endif
+        end = at + 1500 + num(1, 500);
     } else if (kind == "kb") {
         std::vector<std::string> fl(f.size() > 2 ? f.begin() + 2 : f.end(), f.end());
         auto flag = [&fl](const char* w) { return std::find(fl.begin(), fl.end(), w) != fl.end(); };
@@ -15903,6 +15940,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     companion.set_phone_flag(dev_dir + "/phone");
     companion.set_nophonecard(dev_dir + "/nophonecard");
     companion.set_stream_owner([&app] { return app.phone_owner(); });
+    app.set_phone_push([&companion](std::vector<std::string> paths) { companion.phone_queue(std::move(paths)); });
     std::shared_ptr<PhoneHub> phone_hub = phone_hub_start(stream_pool);
     if (phone_hub) {
         phone_hub->set_toast([&app](const char* t) { app.host_toast(t, now_ns() / 1000000); });

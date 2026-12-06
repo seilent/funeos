@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <unistd.h>
 
 #include "../core/log.h"
 #include "../lib/art.h"
@@ -98,12 +99,16 @@ void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
     uint8_t code = 0;
     uint32_t t = kNone;
     bool card = false;
+    std::string rel;
     if (p.refused || (doc && !syl_bit(p)))
         code = proto::err::refused;
     else if (!art_)
         code = proto::err::busy;
     else if ((card = card_cause()))
         code = card_err(p);
+    else if (c.body.has("phoneFile"))
+        code = doc || off < -proto::lyrOffsetMaxMs || off > proto::lyrOffsetMaxMs ? (uint8_t)proto::err::badValue
+                                                                                   : phone_lrc(p, c, put, rel);
     else if (!c.body.has("track") ||
              (put && (!text || (!c.body.has("libRev") && !c.body.has("snapRev")) || !c.body.has("crc"))) ||
              (doc && !c.body.has("rawBytes")) || off < -proto::lyrOffsetMaxMs || off > proto::lyrOffsetMaxMs)
@@ -134,7 +139,9 @@ void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
     j.id = ++req_;
     j.by = link_by(p.cls);
     j.snap = snap;
-    j.tracks.push_back(t);
+    if (rel.empty())
+        j.tracks.push_back(t);
+    j.rel = rel;
     if (doc) {
         j.doc = true;
         j.data = text->s;
@@ -152,6 +159,7 @@ void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
     Pending q;
     q.id = j.id;
     q.gen = p.gen;
+    q.phone = rel;
     q.c.type = c.type;
     q.c.flags = c.flags;
     q.c.seq = c.seq;
@@ -322,6 +330,25 @@ void LinkServer::skip_done(LrcDone& d, int64_t now)
     tick(*p, now);
 }
 
+uint8_t LinkServer::phone_lrc(const Peer& p, const LinkCommand& c, bool put, std::string& rel)
+{
+    namespace e = proto::err;
+    const LinkField* text = c.body.get("text");
+    if (c.body.has("track") || !phone_bit(p) || (put && (!text || !c.body.has("crc"))))
+        return e::badValue;
+    if (put && text->s.size() > (size_t)proto::lrcMaxBytes)
+        return e::tooBig;
+    if (put && crc32((const uint8_t*)text->s.data(), text->s.size()) != (uint32_t)c.body.u("crc"))
+        return e::crc;
+    std::string path = phone_path(phone_address(p.device), c.body.u("phoneFile"));
+    if (!app_.link_phone_known(path))
+        return e::notFound;
+    if (c.type != proto::msg::LYR_GET && !nophonecard_.empty() && access(nophonecard_.c_str(), F_OK) == 0)
+        return e::refused;
+    rel = std::move(path);
+    return 0;
+}
+
 void LinkServer::fill_offsets(LrcJob& j) const
 {
     j.offsets.clear();
@@ -382,6 +409,8 @@ void LinkServer::lyrics_done(LrcDone& d, int64_t now)
         return;
     Pending q = std::move(*it);
     pending_.erase(it);
+    if (!q.phone.empty() && d.code == LrcCode::Ok)
+        app_.svc_lyrics_ready(q.phone);
     Peer* p = peer(q.gen);
     if (!p)
         return;
@@ -547,20 +576,23 @@ void LinkServer::lyr_get(Peer& p, LinkCommand& c, int64_t now)
     std::shared_ptr<const Snapshot> snap = app_.link_snapshot();
     uint8_t code = 0;
     uint32_t t = kNone;
-    bool card = false;
+    bool card = false, phone = c.body.has("phoneFile");
+    std::string rel;
     if (p.refused)
         code = proto::err::refused;
     else if (!art_)
         code = proto::err::busy;
+    else if (phone)
+        code = phone_lrc(p, c, false, rel);
     else if (!c.body.has("track"))
         code = proto::err::badValue;
-    else
+    if (!code)
         card = card_cause();
-    if (!code && !card && !snap)
+    if (!code && !card && !phone && !snap)
         code = proto::err::noLibrary;
-    else if (!code && !card && (t = link_tracks(*snap, {c.body.u("track")})[0]) == kNone)
+    else if (!code && !card && !phone && (t = link_tracks(*snap, {c.body.u("track")})[0]) == kNone)
         code = proto::err::staleRev;
-    uint64_t id = c.body.u("track");
+    uint64_t id = phone ? hash64(rel) : c.body.u("track");
     uint32_t offset = (uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX);
     bool has_have = c.body.has("have"), has_full = c.body.has("haveFull");
     uint32_t have = (uint32_t)c.body.u("have"), have_full = (uint32_t)c.body.u("haveFull");
@@ -593,7 +625,9 @@ void LinkServer::lyr_get(Peer& p, LinkCommand& c, int64_t now)
     j.kind = LrcJob::Get;
     j.id = ++req_;
     j.snap = std::move(snap);
-    j.tracks.push_back(t);
+    if (!phone)
+        j.tracks.push_back(t);
+    j.rel = rel;
     fill_offsets(j);
     Pending q;
     q.id = j.id;

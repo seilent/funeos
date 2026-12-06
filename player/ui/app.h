@@ -742,6 +742,7 @@ public:
     std::vector<std::string> link_phone_window() const;
     uint32_t link_phone_rev() const;
     void set_phone_tracks(PhoneTracks* t) { phone_tracks_ = t; }
+    void set_phone_push(std::function<void(std::vector<std::string>)> fn) { phone_push_ = std::move(fn); }
     void phone_tagged(const std::string& path, const Tags* t);
     const TrackView* phone_row(uint32_t t) const;
     bool phone_guard() const;
@@ -1427,6 +1428,8 @@ public:
     void svc_report(const std::string& id, uint32_t stream, const std::string& report);
     void svc_quit();
     bool svc_cover_of(uint32_t track, std::string& id, std::string& ref) const;
+    bool phone_cover(uint32_t track, ArtSource& out) const;
+    bool link_phone_known(const std::string& path) const;
     void link_lyrics_changed(uint64_t id);
     const Lyrics* link_lyrics(uint64_t id) const;
     std::shared_ptr<const Snapshot> link_snapshot() const { return player_ ? player_->library() : nullptr; }
@@ -2410,6 +2413,8 @@ private:
     bool svc_gone(const std::string& id) const;
     bool svc_recent(const std::string& id) const;
     SvcRecent recent() const;
+    const TrackView* phone_recent(uint64_t id) const;
+    uint64_t svc_sig() const;
     uint64_t recent_sig() const;
     uint64_t qp_now_key() const;
     QpNow qp_now() const;
@@ -5076,7 +5081,7 @@ private:
     ArtService* lyrics_src_ = nullptr;
     std::shared_ptr<const Snapshot> plays_lib_;
     uint32_t plays_rev_ = 0;
-    uint64_t plays_id_ = 0;
+    uint64_t plays_id_ = 0, plays_lrc_ = 0;
     ArtService* upd_art_ = nullptr;
     bool upd_hold_ = false, upd_confirmed_ = false, upd_wait_ = false, upd_art_on_ = false;
     uint32_t upd_mark_ = 0;
@@ -6468,7 +6473,13 @@ private:
     WebModel web_m_;
     WebNow web_now_, web_np_;
     int web_vol_want_ = -1, web_vol_from_ = 0;
-    std::string np_browser_;
+    std::string np_browser_, np_phone_from_;
+    uint32_t np_phone_key_ = 0, np_phone_puts_ = 0;
+    int64_t np_phone_at_ = -1;
+    bool np_phone_cover_ = false;
+    mutable std::map<std::string, ArtSource> phone_arts_;
+    std::vector<uint32_t> link_qp_hist_;
+    std::function<void(std::vector<std::string>)> phone_push_;
     std::vector<uint32_t> web_forget_;
     std::vector<std::string> web_values_;
     uint32_t web_opens_ = 0, web_asked_ = 0, web_target_ = 0, web_acts_ = 0;
@@ -6520,6 +6531,7 @@ private:
     SvcSend* svc_send_ = nullptr;
     SvcArt* svc_art_ = nullptr;
     const SvcHistory* svc_hist_ = nullptr;
+    mutable std::map<uint64_t, TrackView> phone_hist_;
     std::set<std::string> svc_asked_;
     std::vector<std::string> svc_ahead_;
     std::vector<SvcView> svc_views_;

@@ -24,7 +24,8 @@ default.
 ## funeCOMP
 
 funeOS works best with [funeCOMP](https://github.com/seilent/funecomp), the Android app. Over Bluetooth, the phone
-controls playback, the queue, the library, settings and EQ, and sends the player lyrics and artist photos.
+controls playback, the queue, the library, settings and EQ, and sends the player lyrics and artist photos. Music on
+the phone plays on the V1 through its headphone jack.
 
 To pair: Settings > system > PHONE APP, then PAIR PHONE APP. The APK is on [funeos.com](https://funeos.com).
 

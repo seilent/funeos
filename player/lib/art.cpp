@@ -2255,6 +2255,12 @@ void ArtService::reindex()
     cv_.notify_all();
 }
 
+void ArtService::unsettle()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    unsettled_ = true;
+}
+
 void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
 {
     {
@@ -3825,6 +3831,7 @@ void ArtService::prune_job(ArtistKeys k)
     log_info("funeos: art prune %u of %zu images, %llu kB, %zu left\n", n, m, (unsigned long long)(bytes / 1024), left);
     if (!n)
         return;
+    art_rev_++;
     publish_keys();
     stat_card();
 }
@@ -4005,6 +4012,11 @@ void ArtService::push_job(PushJob& j)
     PushGate gate = [this] { return full_gate(); };
     switch (j.kind) {
     case PushJob::Begin: {
+        d.code = j.head.full ? walk_gate() : PushCode::Ok;
+        if (d.code != PushCode::Ok) {
+            active_push_ = 0;
+            break;
+        }
         uint64_t key = artist_key(j.head.name);
         ArtistEntry was = store_.drawn(key);
         d.code = store_.begin(j.head, d.offset, d.crc, &gate);
@@ -4049,6 +4061,9 @@ void ArtService::push_job(PushJob& j)
         keys = d.code == PushCode::Ok;
         break;
     case PushJob::List:
+        d.code = walk_gate();
+        if (d.code != PushCode::Ok)
+            break;
         d.entries = store_.listed();
         d.entries.erase(std::remove_if(d.entries.begin(), d.entries.end(),
                                        [](const ArtistEntry& e) { return svc_source(e.source); }),
@@ -4059,15 +4074,26 @@ void ArtService::push_job(PushJob& j)
         d.cap = d.bytes + (d.free > 0 ? (uint64_t)d.free : 0);
         break;
     case PushJob::Del: {
+        d.code = walk_gate();
+        if (d.code != PushCode::Ok)
+            break;
         keys = store_.remove(j.name);
         uint64_t key = artist_key(j.name);
         std::lock_guard<std::mutex> l(mu_);
         renders_.erase(std::remove(renders_.begin(), renders_.end(), key), renders_.end());
         break;
     }
-    case PushJob::Tag:
+    case PushJob::Tag: {
+        d.code = walk_gate();
+        if (d.code != PushCode::Ok)
+            break;
+        uint64_t key = artist_key(j.name);
+        uint8_t had = store_.origin(key);
         d.code = store_.tag(j.name, j.head.origin) ? PushCode::Ok : PushCode::NotFound;
+        if (store_.origin(key) != had)
+            art_rev_++;
         break;
+    }
     case PushJob::Import: {
         post = false;
         ImportDone done{j.head.source.substr(4), j.ref, import_job(j)};
@@ -4103,12 +4129,13 @@ void ArtService::push_job(PushJob& j)
         break;
     }
     }
-    if (sync_ && artists_)
+    if (sync_ && artists_ && store_.origins_due())
         store_.flush_origins();
     uint64_t sk = store_.take_stored();
     if (sk && store_.shows_source(sk))
         queue_render(sk);
     if (keys) {
+        art_rev_++;
         publish_keys();
         stat_card();
     }
@@ -4117,6 +4144,16 @@ void ArtService::push_job(PushJob& j)
         push_done_.push_back(std::move(d));
     if (j.kind == PushJob::Ban)
         ban_done_.push_back(std::move(ban));
+}
+
+PushCode ArtService::walk_gate()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (store_.walk_failed()) {
+        int e = store_.fail_err();
+        return e == ENOSPC ? PushCode::NoSpace : e == EROFS ? PushCode::ReadOnly : PushCode::Failed;
+    }
+    return !unsettled_ && store_.settled() ? PushCode::Ok : PushCode::Busy;
 }
 
 int64_t ArtService::art_free()
@@ -4202,7 +4239,7 @@ bool ArtService::render_cut(void* p)
     if (s.pushes_.empty())
         return false;
     PushJob::Kind k = s.pushes_.front().kind;
-    if (s.store_.walking() && !((k == PushJob::List || k == PushJob::Tag) && s.store_.trusted()))
+    if (s.store_.walking() && !(k == PushJob::List || k == PushJob::Tag))
         return false;
     if (k == PushJob::Import) {
         c.why = CutWhy::Arena;
@@ -4236,6 +4273,7 @@ bool ArtService::source_failed(const char* kind, uint64_t key, const ArtistEntry
             drop ? ", source dropped" : mine ? ", card going" : "");
     if (drop) {
         store_.drop_full(key);
+        art_rev_++;
         publish_keys();
     }
     return drop;
@@ -4273,8 +4311,10 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
                     continue;
                 return Draw::None;
             }
-            if (store_.drop(key))
+            if (store_.drop(key)) {
+                art_rev_++;
                 publish_keys();
+            }
             return Draw::None;
         }
         struct stat st {};
@@ -6313,8 +6353,12 @@ void ArtService::run()
                 l.unlock();
                 flush_same();
                 if (artists_) {
-                    store_.flush_origins();
-                    store_.flush_index();
+                    if (store_.origins_due())
+                        store_.flush_origins();
+                    if (store_.index_failed())
+                        store_.flush_sum();
+                    else
+                        store_.flush_index();
                 }
                 continue;
             }
@@ -6322,7 +6366,7 @@ void ArtService::run()
                 if (pushes_.empty())
                     return false;
                 PushJob::Kind k = pushes_.front().kind;
-                return !((k == PushJob::List || k == PushJob::Tag) && store_.trusted());
+                return !(k == PushJob::List || k == PushJob::Tag);
             };
             if (walking && (prune_due_ || blocked()))
                 walk_rush_ = true;
@@ -6357,6 +6401,7 @@ void ArtService::run()
                 reindex_ = false;
                 clear = clear_;
                 clear_ = false;
+                unsettled_ = false;
                 task = 1;
             } else if (walking && (!tiles || rush) && (walk_rush_ || !others || work_ns_ >= kWalkEveryNs)) {
                 task = 10;
@@ -6560,6 +6605,8 @@ void ArtService::run()
                     walk_rush_ = false;
                 }
                 if (r == Rebuild::Complete) {
+                    if (store_.walk_moved())
+                        art_rev_++;
                     publish_keys();
                     if (opts_.on_walk)
                         opts_.on_walk();

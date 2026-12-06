@@ -10,7 +10,7 @@ dec hello 0.body.minor 0
 dec hello 0.body.appVersion 0.1.0
 act hello accept
 vec hello_reply dev
-hex hello_reply bc00010101000104004644435002020001000302001c000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
+hex hello_reply bc00010101000104004644435002020001000302001d000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
 hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ffff0000000000000e0400070000000f04000300000010040004000000111a00010a00
 hex hello_reply 6865616470686f6e6573020a004845414450484f4e4553111800010900626c7565746f6f7468020900424c5545544f4f54481201000012010001120100021201
 hex hello_reply 0003
@@ -21,7 +21,7 @@ dec hello_reply 0.flags 0x01
 dec hello_reply 0.seq 1
 dec hello_reply 0.body.magic 1346585670
 dec hello_reply 0.body.major 1
-dec hello_reply 0.body.minor 28
+dec hello_reply 0.body.minor 29
 dec hello_reply 0.body.board ap80
 dec hello_reply 0.body.version 20261016.9d125d2
 dec hello_reply 0.body.screenW 360
@@ -8797,3 +8797,107 @@ dec lib_get_through 0.body.count 100
 dec lib_get_through 0.body.libRev 7
 dec lib_get_through 0.body.snapRev 4
 act lib_get_through accept
+vec hello_bit60 app
+hex hello_bit60 2400010401000104004644435002020001000302001c00040500302e312e300508000000000000000010
+dec hello_bit60 0.len 36
+dec hello_bit60 0.type HELLO
+dec hello_bit60 0.flags 0x04
+dec hello_bit60 0.seq 1
+dec hello_bit60 0.body.magic 1346585670
+dec hello_bit60 0.body.major 1
+dec hello_bit60 0.body.minor 28
+dec hello_bit60 0.body.appVersion 0.1.0
+dec hello_bit60 0.body.features 1152921504606846976
+act hello_bit60 accept
+vec img_list_busy dev
+hex img_list_busy 0b00340312000101000302040062757379
+re img_list_busy img_list
+dec img_list_busy 0.len 11
+dec img_list_busy 0.type IMG_LIST
+dec img_list_busy 0.flags 0x03
+dec img_list_busy 0.seq 18
+dec img_list_busy 0.body.code 3
+dec img_list_busy 0.body.text busy
+act img_list_busy accept
+vec img_tag_busy dev
+hex img_tag_busy 0b003b0345000101000302040062757379
+re img_tag_busy img_tag
+dec img_tag_busy 0.len 11
+dec img_tag_busy 0.type IMG_TAG
+dec img_tag_busy 0.flags 0x03
+dec img_tag_busy 0.seq 69
+dec img_tag_busy 0.body.code 3
+dec img_tag_busy 0.body.text busy
+act img_tag_busy accept
+vec img_list_failed dev
+hex img_list_failed 11003403120001010001020a0063617264206572726f72
+re img_list_failed img_list
+dec img_list_failed 0.len 17
+dec img_list_failed 0.type IMG_LIST
+dec img_list_failed 0.flags 0x03
+dec img_list_failed 0.seq 18
+dec img_list_failed 0.body.code 1
+dec img_list_failed 0.body.text card error
+act img_list_failed accept
+vec img_tag_failed dev
+hex img_tag_failed 11003b03450001010001020a0063617264206572726f72
+re img_tag_failed img_tag
+dec img_tag_failed 0.len 17
+dec img_tag_failed 0.type IMG_TAG
+dec img_tag_failed 0.flags 0x03
+dec img_tag_failed 0.seq 69
+dec img_tag_failed 0.body.code 1
+dec img_tag_failed 0.body.text card error
+act img_tag_failed accept
+vec img_list_nospace dev
+hex img_list_nospace 10003403120001010009020900636172642066756c6c
+re img_list_nospace img_list
+dec img_list_nospace 0.len 16
+dec img_list_nospace 0.type IMG_LIST
+dec img_list_nospace 0.flags 0x03
+dec img_list_nospace 0.seq 18
+dec img_list_nospace 0.body.code 9
+dec img_list_nospace 0.body.text card full
+act img_list_nospace accept
+vec img_tag_nospace dev
+hex img_tag_nospace 10003b03450001010009020900636172642066756c6c
+re img_tag_nospace img_tag
+dec img_tag_nospace 0.len 16
+dec img_tag_nospace 0.type IMG_TAG
+dec img_tag_nospace 0.flags 0x03
+dec img_tag_nospace 0.seq 69
+dec img_tag_nospace 0.body.code 9
+dec img_tag_nospace 0.body.text card full
+act img_tag_nospace accept
+vec img_list_readonly dev
+hex img_list_readonly 1500340312000101000b020e00636172642072656164206f6e6c79
+re img_list_readonly img_list
+dec img_list_readonly 0.len 21
+dec img_list_readonly 0.type IMG_LIST
+dec img_list_readonly 0.flags 0x03
+dec img_list_readonly 0.seq 18
+dec img_list_readonly 0.body.code 11
+dec img_list_readonly 0.body.text card read only
+act img_list_readonly accept
+vec img_tag_readonly dev
+hex img_tag_readonly 15003b0345000101000b020e00636172642072656164206f6e6c79
+re img_tag_readonly img_tag
+dec img_tag_readonly 0.len 21
+dec img_tag_readonly 0.type IMG_TAG
+dec img_tag_readonly 0.flags 0x03
+dec img_tag_readonly 0.seq 69
+dec img_tag_readonly 0.body.code 11
+dec img_tag_readonly 0.body.text card read only
+act img_tag_readonly accept
+vec state_art_rev dev
+hex state_art_rev 1a001000100001010000020100000c010000150400010000004c040004000000
+dec state_art_rev 0.len 26
+dec state_art_rev 0.type STATE
+dec state_art_rev 0.flags 0x00
+dec state_art_rev 0.seq 16
+dec state_art_rev 0.body.source local
+dec state_art_rev 0.body.output wired
+dec state_art_rev 0.body.playing false
+dec state_art_rev 0.body.libRev 1
+dec state_art_rev 0.body.artRev 4
+act state_art_rev accept

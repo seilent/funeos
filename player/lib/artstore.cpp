@@ -391,6 +391,7 @@ bool ArtistStore::start_walk(const std::atomic<bool>* stop)
 {
     close();
     walk_stop();
+    settled_ = false;
     parts_.clear();
     std::string dir = art_ + "/push";
     bool cut = false;
@@ -421,7 +422,7 @@ void ArtistStore::clear()
     entries_.clear();
     sources_.clear();
     origins_.clear();
-    origins_dirty_ = origins_failed_ = index_dirty_ = index_failed_ = trusted_ = src_dirty_ = false;
+    origins_dirty_ = origins_failed_ = index_dirty_ = index_failed_ = trusted_ = src_dirty_ = walk_failed_ = false;
     src_trusted_ = true;
     blocks_loaded_ = bans_loaded_ = false;
     have_a_ = mtimes_stale_ = sum_ok_ = sum_due_ = false;
@@ -806,13 +807,13 @@ bool ArtistStore::walk_step(const std::atomic<bool>* stop, const ArtOptions* o)
         walk_cut_ = true;
         return false;
     }
-    bool again = false;
-    for (int tier = 0; tier < 2 && !walk_cut_ && !again; tier++) {
+    bool again = false, full = false;
+    for (int tier = 0; tier < 2 && !walk_cut_ && !again && !full; tier++) {
         bool src = tier == 1;
         std::string sub = art_ + (src ? "/source/" : "/artist/") + name;
         int fe = !src && o && o->fail_dir ? o->fail_dir(name) : 0;
         if (fe) {
-            if (fe != ENOENT)
+            if (fe != ENOENT && fe != ENOTDIR)
                 fail(fe, sub);
             continue;
         }
@@ -890,6 +891,12 @@ bool ArtistStore::walk_step(const std::atomic<bool>* stop, const ArtOptions* o)
                 return true;
             }
             (src ? found_src_ : found_).push_back(e);
+            if ((src ? found_src_ : found_).size() > kIndexEntries) {
+                fail(EFBIG, art_ + "/" + kTiers[tier]);
+                walk_at_ = walk_names_.size();
+                full = true;
+                return false;
+            }
             return true;
         };
         int m = 0;
@@ -902,7 +909,7 @@ bool ArtistStore::walk_step(const std::atomic<bool>* stop, const ArtOptions* o)
             }
             return true;
         });
-        if (!ok && (m || errno != ENOENT))
+        if (!ok && (m || (errno != ENOENT && errno != ENOTDIR)))
             fail(errno, sub);
     }
     if (again) {
@@ -932,8 +939,11 @@ Rebuild ArtistStore::walk_end(const std::atomic<bool>* stop)
     walk_stop();
     if (cut)
         return Rebuild::Cut;
-    if (!error_.empty())
+    if (!error_.empty()) {
+        walk_failed_ = true;
+        fail_err_ = 0;
         return ours_ ? Rebuild::Failed : Rebuild::Incomplete;
+    }
     if (part) {
         auto out = [&](const ArtistEntry& e) {
             return !std::binary_search(walked.begin(), walked.end(), bucket(e.key));
@@ -973,19 +983,25 @@ Rebuild ArtistStore::walk_end(const std::atomic<bool>* stop)
     trusted_ = src_trusted_ = true;
     mtimes_stale_ = part;
     fresh_.swap(walked);
+    walk_failed_ = index_failed_ = origins_failed_ = false;
     if (!origins_dirty_)
         load_origins();
-    else if (!origins_failed_ && flush_origins())
+    else if (flush_origins())
         load_origins();
-    heal_origins();
+    walk_moved_ = heal_origins() || !walk_kept_;
+    settled_ = true;
     return Rebuild::Complete;
 }
 
-void ArtistStore::heal_origins()
+bool ArtistStore::heal_origins()
 {
+    bool healed = false;
     for (const ArtistEntry& s : sources_)
-        if (s.origin && !origin(s.key))
+        if (s.origin && !origin(s.key)) {
             add_origin(s.key, s.origin);
+            healed = true;
+        }
+    return healed;
 }
 
 void ArtistStore::walk_stop()
@@ -1086,8 +1102,10 @@ bool ArtistStore::flush_sources()
         return true;
     }
     std::vector<uint8_t> b = index_bytes(sources_, true);
-    if (sources_.size() > kIndexEntries || b.size() > kIndexCap)
+    if (sources_.size() > kIndexEntries || b.size() > kIndexCap) {
+        errno = EFBIG;
         return false;
+    }
     if (!fs_->mkdirs(art_ + "/source") || !fs_->write_atomic(path, b.data(), b.size()))
         return false;
     src_dirty_ = false;
@@ -1107,10 +1125,13 @@ bool ArtistStore::write_index()
 {
     if (!index_dirty_ && !src_dirty_)
         return true;
+    errno = 0;
     if (!flush_sources()) {
+        int e = errno ? errno : EIO;
         if (!index_failed_)
-            fprintf(stderr, "funeos: art source index write failed: %s\n", strerror(errno ? errno : EIO));
-        index_failed_ = true;
+            fprintf(stderr, "funeos: art source index write failed: %s\n", strerror(e));
+        index_failed_ = walk_failed_ = true;
+        fail_err_ = e;
         return false;
     }
     if (!index_dirty_)
@@ -1126,14 +1147,17 @@ bool ArtistStore::write_index()
         if (!index_failed_)
             fprintf(stderr, "funeos: art index not written: %zu entries, %zu bytes over the cap\n", entries_.size(),
                     b.size());
-        index_failed_ = true;
+        index_failed_ = walk_failed_ = true;
+        fail_err_ = EFBIG;
         return false;
     }
     errno = 0;
     if (!fs_->mkdirs(art_ + "/artist") || !fs_->write_atomic(path, b.data(), b.size())) {
+        int e = errno ? errno : EIO;
         if (!index_failed_)
-            fprintf(stderr, "funeos: art index write failed: %s\n", strerror(errno ? errno : EIO));
-        index_failed_ = true;
+            fprintf(stderr, "funeos: art index write failed: %s\n", strerror(e));
+        index_failed_ = walk_failed_ = true;
+        fail_err_ = e;
         return false;
     }
     index_dirty_ = index_failed_ = false;
@@ -1186,7 +1210,6 @@ void ArtistStore::add_origin(uint64_t key, uint8_t bits)
         origins_.insert(it, {key, bits});
     }
     origins_dirty_ = true;
-    origins_failed_ = false;
 }
 
 void ArtistStore::drop_origin(uint64_t key)
@@ -1196,7 +1219,6 @@ void ArtistStore::drop_origin(uint64_t key)
         return;
     origins_.erase(it);
     origins_dirty_ = true;
-    origins_failed_ = false;
 }
 
 uint8_t ArtistStore::origin(uint64_t key) const
@@ -1249,9 +1271,11 @@ bool ArtistStore::flush_origins()
     std::string path = art_ + "/origin.bin";
     errno = 0;
     if (!fs_->mkdirs(art_) || !fs_->write_atomic(path, b.data(), b.size())) {
+        int e = errno ? errno : EIO;
         if (!origins_failed_)
-            fprintf(stderr, "funeos: art origin write failed: %s\n", strerror(errno ? errno : EIO));
-        origins_failed_ = true;
+            fprintf(stderr, "funeos: art origin write failed: %s\n", strerror(e));
+        origins_failed_ = walk_failed_ = true;
+        fail_err_ = e;
         return false;
     }
     origins_dirty_ = origins_failed_ = false;
@@ -2094,12 +2118,13 @@ void ArtistStore::confirm()
     walk_stop();
     have_a_ = false;
     pass_a_ = TreePass{};
-    trusted_ = src_trusted_ = true;
+    trusted_ = src_trusted_ = settled_ = true;
+    walk_failed_ = index_failed_ = origins_failed_ = false;
     mtimes_stale_ = true;
     fresh_.clear();
     if (!origins_dirty_)
         load_origins();
-    else if (!origins_failed_ && flush_origins())
+    else if (flush_origins())
         load_origins();
 }
 

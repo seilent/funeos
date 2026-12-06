@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "28"},
+    {"minor", "29"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -200,8 +200,9 @@ inline constexpr Code kFeatures[] = {
     {"playerPkg", 56},
     {"lyricsSyl", 57},
     {"pkgGo", 59},
+    {"srcMade", 60},
 };
-inline constexpr int kFeatureCount = 55;
+inline constexpr int kFeatureCount = 56;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -581,6 +582,7 @@ inline constexpr Tag kTags[] = {
     {"STATE", 71, "lyricsSyl", "u8", Kind::U8, false},
     {"STATE", 72, "lyricsCrcFull", "u32", Kind::U32, false},
     {"STATE", 73, "isrc", "str", Kind::Str, false},
+    {"STATE", 76, "artRev", "u32", Kind::U32, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -1146,6 +1148,7 @@ inline constexpr Tag kTags[] = {
     {"ImgEntry", 5, "shownS", "u32", Kind::U32, false},
     {"ImgEntry", 6, "crc", "u32", Kind::U32, false},
     {"ImgEntry", 7, "srcCrc", "u32", Kind::U32, false},
+    {"ImgEntry", 9, "srcMadeS", "u32", Kind::U32, false},
     {"LyrLine", 1, "ms", "u32", Kind::U32, false},
     {"LyrLine", 2, "text", "str", Kind::Str, false},
     {"LyrLine", 3, "endMs", "i32", Kind::I32, false},
@@ -1241,12 +1244,12 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 772;
+inline constexpr int kTagCount = 774;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 28;
+inline constexpr int64_t minor = 29;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1400,6 +1403,7 @@ inline constexpr int about = 54;
 inline constexpr int playerPkg = 56;
 inline constexpr int lyricsSyl = 57;
 inline constexpr int pkgGo = 59;
+inline constexpr int srcMade = 60;
 }
 
 namespace msg {
@@ -1853,6 +1857,7 @@ inline constexpr uint8_t scrobWord = 69;
 inline constexpr uint8_t lyricsSyl = 71;
 inline constexpr uint8_t lyricsCrcFull = 72;
 inline constexpr uint8_t isrc = 73;
+inline constexpr uint8_t artRev = 76;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -2696,6 +2701,7 @@ inline constexpr uint8_t full = 4;
 inline constexpr uint8_t shownS = 5;
 inline constexpr uint8_t crc = 6;
 inline constexpr uint8_t srcCrc = 7;
+inline constexpr uint8_t srcMadeS = 9;
 }
 namespace LyrLine {
 inline constexpr uint8_t ms = 1;

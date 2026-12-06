@@ -56,6 +56,7 @@ public:
         (void)e;
         (void)mounted;
     }
+    virtual void mtp_art() {}
 };
 
 enum class UpdateNote { Missing, Bad, Battery, Other, Result };

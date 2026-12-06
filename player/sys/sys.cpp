@@ -200,6 +200,8 @@ void Sys::mtp_events(int64_t now)
         mtp_seen_++;
         r_.mtp_paths(paths, all);
     }
+    if (mtp_.take_art())
+        r_.mtp_art();
     if (mtp_.holding() || card_changing())
         return;
     MtpEnd e;

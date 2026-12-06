@@ -440,6 +440,7 @@ public:
     }
     void hold(bool on, HoldKind kind = HoldKind::Release, bool left = true, bool same = false);
     void reindex();
+    void unsettle();
     bool held() const { return holding_.load() && ack_.load() == gen_.load(); }
     pid_t tid() const { return tid_.load(); }
     void set_options(const ArtOptions& o) { opts_ = o; }
@@ -521,6 +522,7 @@ public:
     uint32_t renders_done() const { return renders_done_.load(); }
     size_t push_backlog() const { return backlog_.load(); }
     uint32_t link_jobs_done() const { return link_done_.load(); }
+    uint32_t art_rev() const { return art_rev_.load(); }
     void backdrop(uint64_t key, uint32_t crc, uint64_t keep = 0);
     bool take_backdrop(BackdropDone& out);
     void cover(CoverAsk a);
@@ -712,6 +714,7 @@ private:
     void lay_job(LayAsk& a);
     void lay_post(LayDone d);
     std::vector<ArtSource> track_sources(const Snapshot* s, uint32_t track, uint64_t* id);
+    PushCode walk_gate();
     void queue_render(uint64_t key);
     PushCode full_gate();
     int64_t art_free();
@@ -892,10 +895,11 @@ private:
     uint32_t active_push_ = 0, failed_push_ = 0;
     PushCode failed_code_ = PushCode::Ok;
     std::atomic<size_t> backlog_{0};
-    std::atomic<uint32_t> link_done_{0};
+    std::atomic<uint32_t> link_done_{0}, art_rev_{0};
     bool artists_ = false, reindex_ = false, keys_new_ = false, bd_pending_ = false, prune_due_ = false;
     bool gone_ = false, clear_ = false, rerun_ = false, incomplete_logged_ = false;
     bool walk_rush_ = false, writable_ = true, screen_ = true;
+    bool unsettled_ = false;
     int64_t work_ns_ = 0, walk_t0_ = 0, raw_ms_ = 0, sync_ms_ = 0;
     TreePassFn pass_;
     std::string writer_, dev_, sum_path_, pass_why_;

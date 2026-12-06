@@ -105,7 +105,7 @@ struct LinkSig {
     uint32_t queue_rev = 0, slot = 0, slots = 0;
     int64_t position = 0, sleep_at = -1;
     int battery = -1, lyrics = -1, favorite = -1, volume_pct = 0, step_pct = 0, max_pct = 0, eq_out = 0, card = -1;
-    uint32_t lyrics_crc = 0, lyrics_crc_full = 0, play_log = 0, card_log = 0, scrob_rev = 0;
+    uint32_t lyrics_crc = 0, lyrics_crc_full = 0, play_log = 0, card_log = 0, scrob_rev = 0, art_rev = 0;
     uint8_t scrob_refused = 0;
     int lyrics_syl = -1;
     int32_t lyrics_offset = 0;
@@ -634,6 +634,10 @@ private:
     bool syl_bit(const Peer& p) const
     {
         return feature(proto::feature::lyricsSyl) && p.s->app_bit(proto::feature::lyricsSyl);
+    }
+    bool made_bit(const Peer& p) const
+    {
+        return comp(p) && feature(proto::feature::srcMade) && p.s->app_bit(proto::feature::srcMade);
     }
     uint32_t qp_rev();
     uint8_t qp_get(Peer& p, const LinkCommand& c, int64_t now);

@@ -233,7 +233,7 @@ int Mtp::start(int64_t now, const std::string& serial, const std::string& card_d
     busy_after_ = -1;
     start_at_ = now;
     kill_at_ = hold_close_at_ = hold_kill_at_ = -1;
-    touched_eq_ = touched_art_ = false;
+    touched_eq_ = touched_art_ = art_new_ = false;
     gate_.live(true);
     log_info("funeos: mtp umtprd started, pid %d\n", (int)pid);
     return 0;
@@ -320,9 +320,14 @@ void Mtp::change(const std::string& path)
     if (under(rel, "/EQ") || strcasecmp(rel.c_str(), "/EQ") == 0 || under(rel, "/Backup") ||
         strcasecmp(rel.c_str(), "/Backup") == 0)
         touched_eq_ = true;
-    if (!card_dir_.empty() && (under(rel, "/" + card_dir_ + "/art/artist") ||
-                               strcasecmp(rel.c_str(), ("/" + card_dir_ + "/art/artist").c_str()) == 0))
-        touched_art_ = true;
+    if (!card_dir_.empty())
+        for (const char* tier : {"/art/artist", "/art/source"}) {
+            std::string dir = "/" + card_dir_ + tier;
+            if (under(rel, dir) || strcasecmp(rel.c_str(), dir.c_str()) == 0) {
+                art_new_ = art_new_ || !touched_art_;
+                touched_art_ = true;
+            }
+        }
     if (batch_all_)
         return;
     if (batch_.size() >= kBatchMax) {
@@ -633,6 +638,13 @@ bool Mtp::take_batch(int64_t now, std::vector<std::string>& paths, bool& all)
     batch_all_ = false;
     batch_first_ = batch_last_ = -1;
     return true;
+}
+
+bool Mtp::take_art()
+{
+    bool b = art_new_;
+    art_new_ = false;
+    return b;
 }
 
 bool Mtp::take_end(MtpEnd& e)

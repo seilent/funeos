@@ -442,6 +442,8 @@ LinkSig LinkServer::sig(int64_t now)
         s.card_free = free_mib;
         s.card_total = total_mib;
     }
+    if (art_)
+        s.art_rev = art_->art_rev();
     return s;
 }
 
@@ -546,7 +548,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         (next_at_ < 0 || p.sent_scan_at + proto::pushGateMs < next_at_))
         next_at_ = p.sent_scan_at + proto::pushGateMs;
     bool owed = p.state_owed && !app_.web_card_playing();
-    bool due = p.sent_at < 0 || !sig.same(p.sent) || rev != p.sent_rev || (qp && qrev != p.sent_qp) || scan_due || owed;
+    bool due = p.sent_at < 0 || !sig.same(p.sent) || rev != p.sent_rev || (qp && qrev != p.sent_qp) || scan_due ||
+               owed || (made_bit(p) && sig.art_rev != p.sent.art_rev);
     if (!due && sig.playing)
         due = (!quiet() && now - p.sent_at >= proto::stateIntervalMs) || (moved && drifted(p, sig.position, now));
     if (!due && !sig.playing && p.sent.position != sig.position)
@@ -558,12 +561,12 @@ bool LinkServer::state_push(Peer& p, int64_t now)
                    (uint32_t)slots(p) << 4 | (uint32_t)p.card_log << 5 | (uint32_t)scrob_bit(p) << 6 |
                    (uint32_t)qp << 7 | (uint32_t)img << 8 | (uint32_t)books_bit(p) << 9 | (uint32_t)eq_slots(p) << 10 |
                    (uint32_t)now_scan << 13 | (uint32_t)pages_bit(p) << 14 | (uint32_t)about_bit(p) << 15 |
-                   (uint32_t)syl_bit(p) << 16;
+                   (uint32_t)syl_bit(p) << 16 | (uint32_t)made_bit(p) << 19;
     StateBody one;
     StateBody* b = nullptr;
     for (StateBody& x : bodies_)
         if (x.key == key && x.rev == rev && x.qrev == qrev && x.scan == scan && x.sig.same(sig) &&
-            x.sig.position == sig.position)
+            x.sig.position == sig.position && (!made_bit(p) || x.sig.art_rev == sig.art_rev))
             b = &x;
     if (!b) {
         b = polling_ ? &bodies_.emplace_back() : &one;
@@ -599,6 +602,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
             w.flag(proto::tag::STATE::imgHold, true);
         if (scan >= 0)
             w.u32(proto::tag::STATE::scanFound, (uint32_t)scan);
+        if (made_bit(p))
+            w.u32(proto::tag::STATE::artRev, sig.art_rev);
         if (sig.card_free >= 0)
             w.u32(proto::tag::STATE::cardFreeMiB, (uint32_t)sig.card_free)
                 .u32(proto::tag::STATE::cardTotalMiB, (uint32_t)sig.card_total);
@@ -3275,7 +3280,8 @@ uint64_t link_features(bool art)
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin | 1ull << f::updSig |
-             1ull << f::lyricsOffset | 1ull << f::imgSource | 1ull << f::imgFocusX | 1ull << f::lyricsSyl;
+             1ull << f::lyricsOffset | 1ull << f::imgSource | 1ull << f::imgFocusX | 1ull << f::lyricsSyl |
+             1ull << f::srcMade;
     if (board::kUpdateKind == board::UpdateKind::None)
         m &= ~(1ull << f::update | 1ull << f::updSig);
     if (books_on())

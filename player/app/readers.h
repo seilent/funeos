@@ -66,6 +66,7 @@ struct Readers : SysReaders {
     void mtp_paths(const std::vector<std::string>& paths, bool all) override;
     void web_paths(const std::vector<std::string>& paths, bool all);
     void mtp_end(const MtpEnd& e, bool mounted) override;
+    void mtp_art() override;
 
 private:
     bool acked(int r) const;

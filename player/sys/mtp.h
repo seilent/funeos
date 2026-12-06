@@ -68,6 +68,7 @@ public:
     void sweep(const std::string& card_dir) const;
     bool take_batch(int64_t now, std::vector<std::string>& paths, bool& all);
     bool take_end(MtpEnd& e);
+    bool take_art();
     int64_t next_at(int64_t now) const;
     void off(int64_t bound_ms);
     void unmount();
@@ -103,7 +104,7 @@ private:
     MtpExit exit_;
     std::vector<std::string> batch_;
     int64_t batch_first_ = -1, batch_last_ = -1;
-    bool touched_eq_ = false, touched_art_ = false;
+    bool touched_eq_ = false, touched_art_ = false, art_new_ = false;
     std::deque<MtpEnd> ends_;
 };
 

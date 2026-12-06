@@ -32,6 +32,10 @@ uint8_t err_of(PushCode c, bool named)
         return proto::err::refused;
     case PushCode::NotFound:
         return proto::err::notFound;
+    case PushCode::Failed:
+        return proto::err::unknown;
+    case PushCode::ReadOnly:
+        return named ? proto::err::readOnly : proto::err::unknown;
     }
     return proto::err::unknown;
 }
@@ -159,6 +163,13 @@ void LinkServer::image(Peer& p, LinkCommand& c, int64_t now)
         p.push = 0;
         break;
     case m::IMG_LIST:
+        if (!c.want())
+            return;
+        if (in_flight(p, m::IMG_LIST)) {
+            log_info("funeos: companion IMG_LIST seq %u, busy, one in flight\n", c.seq);
+            p.s->fail(c, proto::err::busy, "busy", now);
+            return;
+        }
         j.kind = PushJob::List;
         break;
     case m::IMG_DEL:
@@ -176,6 +187,11 @@ void LinkServer::image(Peer& p, LinkCommand& c, int64_t now)
         }
         if (origin_bit(c.body) == kOriginPhone && app_.link_library_artist(c.body.str("name"))) {
             p.s->fail(c, proto::err::refused, "refused", now);
+            return;
+        }
+        if (c.want() && in_flight(p, m::IMG_TAG)) {
+            log_info("funeos: companion IMG_TAG seq %u, busy, one in flight\n", c.seq);
+            p.s->fail(c, proto::err::busy, "busy", now);
             return;
         }
         j.kind = PushJob::Tag;
@@ -232,8 +248,11 @@ void LinkServer::image_done(PushDone& d, int64_t now)
     }
     if (d.code != PushCode::Ok) {
         uint8_t code = err_of(d.code, p->s->app_minor() >= kLinkErrMinor);
-        const char* text =
-            d.code == PushCode::WriteError && code == proto::err::readOnly ? kLinkWriteError : link_err_text(code);
+        const char* text = d.code == PushCode::ReadOnly   ? "card read only"
+                           : d.code == PushCode::NoSpace  ? "card full"
+                           : code == proto::err::unknown  ? "card error"
+                           : code == proto::err::readOnly ? kLinkWriteError
+                                                          : link_err_text(code);
         log_info("funeos: companion image request seq %u failed: %s\n", q.c.seq, text);
         p->s->fail(q.c, code, text, now);
         tick(*p, now);

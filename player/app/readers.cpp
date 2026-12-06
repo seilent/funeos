@@ -320,6 +320,12 @@ void Readers::mtp_end(const MtpEnd& e, bool mounted)
         art->reindex();
 }
 
+void Readers::mtp_art()
+{
+    if (!stopped)
+        art->unsettle();
+}
+
 void Readers::pause_at(SdStep s)
 {
     if (trim(read_small(pause_file)) != sd_step_name(s))

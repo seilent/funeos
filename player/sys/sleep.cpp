@@ -95,9 +95,14 @@ SleepLatch Sleeper::check_last(int battery)
         if (kind == "enter") {
             Enter n;
             std::string k, v;
-            while (ls >> k >> v)
+            while (ls >> k) {
+                if (k == "play")
+                    continue;
+                if (!(ls >> v))
+                    break;
                 if (k == "battery")
                     n.battery = atoi(v.c_str());
+            }
             enters.push_back(n);
         } else if (enters.empty()) {
             continue;

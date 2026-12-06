@@ -144,7 +144,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | funeOS kernel patches and module `v1_cpufreq` | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
 | Linux commit, backported | `9564a8cf422d` | GPL-2.0-only | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=9564a8cf422d | `funeos-kernel-<tree hash>.tar.gz` |
 | CellWise and Rockchip CW2015 driver, the base of `cw2015` | 4.4.94 | GPL-2.0-only | Ingenic SDK | `funeos-kernel-<tree hash>.tar.gz` |
-| `hbc3000.fw`, HBC3000 FPGA configuration (`kernel/hbc3000/`) | this repo | GPL-3.0-or-later | this repo | `funeos-kernel-<tree hash>.tar.gz` |
+| `hbc3000.fw`, the stock HBC3000 FPGA configuration, cut at build from the stock V1 `sa_sound_hbc3000.ko` (`kernel/hbc3000fw.py`) | md5 `39b2664980a1cf0459ed3cce8c825db7` | no terms on record (binary only) | TempoTec V1 stock firmware | not attached |
 
 ## HiBy R1 Kernel (`r1.upt`)
 
@@ -226,6 +226,7 @@ These parts of the images are not built here.
 
 - V1 and R1: the stock binary kernel modules in `/module_driver`, glibc and the rest of the stock userland, the Wi-Fi
   and Bluetooth firmware, the stock fonts
+- V1: the stock HBC3000 FPGA configuration (`hbc3000.fw`), cut at build from the stock `sa_sound_hbc3000.ko`
 - R1: the AIC8800D80 firmware from the AICSemi archive, with no license text
 - AP80: HiBy's stock 3.10 kernel and rootfs
 - DX160: iBasso's 4.4.103 kernel and dtb (the dtb with one pin group added), and from the 1.09 OTA vendor tree

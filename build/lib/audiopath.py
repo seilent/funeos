@@ -12,6 +12,7 @@ BOARDS = ("v1", "r1")
 WINDOW = 64
 DISTINCT = 8
 DROPPED = {".modinfo", "__ksymtab_strings", ".strtab", ".dynstr", ".symtab"}
+STOCK_OK = {("v1", "lib/firmware/hbc3000.fw", "39b2664980a1cf0459ed3cce8c825db7")}
 SHF_EXECINSTR = 4
 SHT_NOBITS = 8
 bad = []
@@ -103,7 +104,7 @@ def table(name):
     return rows
 
 
-paths, trees, sources, devs, pins = [], [], [], {}, []
+paths, trees, sources, devs, stocks, pins = [], [], [], {}, {}, []
 for n, line in table("audio-path.txt"):
     c = line.split()
     if c[0] == "pin" and len(c) == 4:
@@ -111,15 +112,17 @@ for n, line in table("audio-path.txt"):
     elif c[0] == "source" and len(c) == 3 and c[1] in BOARDS:
         if c[1] == board:
             sources.append(c[2])
-    elif c[0] in BOARDS and (len(c) == 2 or len(c) == 4 and c[2] == "dev"):
+    elif c[0] in BOARDS and (len(c) == 2 or len(c) == 4 and c[2] == "dev" or
+                             len(c) == 4 and c[2] == "stock" and (c[0], c[1], c[3]) in STOCK_OK):
         if c[0] != board:
             continue
         (trees if c[1].endswith("/") else paths).append(c[1])
         if len(c) == 4:
-            devs[c[1]] = c[3]
+            (devs if c[2] == "dev" else stocks)[c[1]] = c[3]
     else:
-        sys.exit(f"audiopath: build/lib/audio-path.txt:{n}: want BOARD PATH, BOARD PATH dev MD5, source BOARD PATH"
-                 f" or pin PREFIX TARBALL MEMBER")
+        stock_rows = ", ".join(f"{b} {p} stock {m}" for b, p, m in sorted(STOCK_OK))
+        sys.exit(f"audiopath: build/lib/audio-path.txt:{n}: want BOARD PATH, BOARD PATH dev MD5, {stock_rows},"
+                 f" source BOARD PATH or pin PREFIX TARBALL MEMBER")
 if not paths:
     sys.exit(f"audiopath: build/lib/audio-path.txt lists no audio path for {board}")
 
@@ -287,7 +290,7 @@ try:
 except (OSError, ValueError):
     sys.exit("audiopath: no etc/funeos/seq in the image")
 
-count = {"files": 0, "modules": 0, "static": 0}
+count = {"files": 0, "modules": 0, "static": 0, "stock": 0}
 for p in listed():
     q = os.path.join(root, p)
     if not os.path.lexists(q):
@@ -302,6 +305,10 @@ for p in listed():
         continue
     with open(q, "rb") as f:
         b = f.read()
+    if p in stocks and md5(b) == stocks[p]:
+        count["stock"] += 1
+        notes.append(f"{p}: md5 {stocks[p]}, the stock configuration cut from the stock module at kernel build")
+        continue
     h = sha256(b)
     if h in stock_sha:
         pin = upstream(p, h)
@@ -380,7 +387,8 @@ kinds = {}
 for row in allow:
     if row["used"]:
         kinds[row["kind"]] = kinds.get(row["kind"], 0) + row["used"]
-print(f"audiopath: {board}: {count['files']} audio path files ours ({count['modules']} modules in the kernel report,"
+print(f"audiopath: {board}: {count['files'] - count['stock']} audio path files ours, {count['stock']} stock by its row"
+      f" ({count['modules']} modules in the kernel report,"
       f" {count['static']} static ELF), {scanned} bytes scanned against {len(full_idx)} windows of {len(sources)} stock"
       f" modules, {windows_hit} windows allowed ({', '.join(f'{k} {v}' for k, v in sorted(kinds.items())) or 'none'}),"
       f" no module_driver/vendor, no libasound or libatopology, none of {elves} ELF files NEEDS libasound")

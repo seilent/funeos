@@ -2,7 +2,7 @@ v1 module_driver/soc_aic.ko
 v1 module_driver/soc_aic.sh
 v1 module_driver/sa_sound_hbc3000.ko
 v1 module_driver/sa_sound_hbc3000.sh
-v1 lib/firmware/hbc3000.fw
+v1 lib/firmware/hbc3000.fw stock 39b2664980a1cf0459ed3cce8c825db7
 v1 module_driver/codec_cs43198_dual.ko
 v1 module_driver/codec_cs43198_dual.sh
 v1 module_driver/x1600_tempotec_v1_sound_card.ko

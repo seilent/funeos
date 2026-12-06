@@ -12166,8 +12166,8 @@ int main(int argc, char** argv)
             return;
         bool on = access((dev_dir + "/ratedrop").c_str(), F_OK) == 0;
         if (on)
-            log_info("funeos: rate change drop on (dev/ratedrop), mute wait %d ms, %d ms at pcm_szc 2 or unread, DoP "
-                     "keeps the drain (DSD mute %d ms)\n",
+            log_info("funeos: rate change drop on (dev/ratedrop), mute wait %d ms, %d ms at pcm_szc 2, an unread one "
+                     "drains, DoP keeps the drain (DSD mute %d ms)\n",
                      board::kCodecPcmMuteMs, board::kCodecRampMuteMs, board::kCodecDsdMuteMs);
         engine->set_rate_drop(on);
     };

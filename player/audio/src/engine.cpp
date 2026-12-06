@@ -1381,8 +1381,11 @@ void Engine::mixer_loop()
                 szc_fd_ = open(szc_param_, O_RDONLY | O_CLOEXEC);
             char b[8] = {};
             ssize_t n = szc_fd_ >= 0 ? pread(szc_fd_, b, sizeof b - 1, 0) : -1;
-            bool ramp = n <= 0 || (b[0] == '2' && (b[1] == '\n' || b[1] == 0));
-            drop_wait_ms_.store(ramp ? ramp_mute_ms_ : pcm_mute_ms_, std::memory_order_relaxed);
+            bool ramp = b[0] == '2' && (b[1] == '\n' || b[1] == 0);
+            if (n <= 0)
+                fprintf(stderr, "funeos: rate drop: %s unread: %s, the close drains\n", szc_param_,
+                        n < 0 ? strerror(errno) : "empty");
+            drop_wait_ms_.store(n <= 0 ? -1 : ramp ? ramp_mute_ms_ : pcm_mute_ms_, std::memory_order_relaxed);
         } else if (op == MixFade) {
             if (!gated && last > 0 && arg == FadeOut) {
                 fade(last, false);

@@ -1991,6 +1991,9 @@ void Engine::output_loop()
             fill = 0;
         if (stuck || sink_->stalled())
             return false;
+        int wait = drop ? drop_wait_ms_.load(std::memory_order_relaxed) : 0;
+        drop = drop && wait >= 0;
+        bool asked = drop;
         bool dbg = drop && debug_.load(std::memory_order_relaxed);
         int64_t t0 = drop ? mono_ns() : 0, faded = 0;
         bool ph = drop && ph_pre();
@@ -2004,7 +2007,6 @@ void Engine::output_loop()
         }
         if (drop) {
             int64_t acked = mono_ns();
-            int wait = drop_wait_ms_.load(std::memory_order_relaxed);
             sleep_us(long(wait) * 1000);
             int64_t ramped = mono_ns();
             if (ph)
@@ -2018,7 +2020,7 @@ void Engine::output_loop()
                         (long long)((faded - t0) / 1000), (long long)((acked - t0) / 1000),
                         (long long)((ramped - t0) / 1000), wait, (long long)((drain_end - t0) / 1000));
         } else {
-            if (dbg)
+            if (asked)
                 fprintf(stderr, "funeos: output: rate drop, mute ack refused at %lld us, drain\n",
                         (long long)((mono_ns() - t0) / 1000));
             if (ph)

@@ -1439,6 +1439,11 @@ struct OpRun {
         job.count++;
         wrote = true;
     }
+    bool dry()
+    {
+        job.writes = true;
+        return q.dry;
+    }
     uint8_t mkdir();
     uint8_t rename();
     uint8_t move();
@@ -1465,6 +1470,8 @@ uint8_t OpRun::mkdir()
         return refuse(walk_code(err), strerror(err));
     if (w.taken(parent, name) || !absent(o, parent, name))
         return refuse(proto::err::exists, "exists");
+    if (dry())
+        return 0;
     if (o.mkdirat(parent, name.c_str(), 0755) != 0) {
         int e = errno;
         return refuse(io_code(e), io_text(e));
@@ -1520,6 +1527,8 @@ uint8_t OpRun::rename()
             return refuse(proto::err::refused, "locked");
         if (w.taken(parent, tmp) || !absent(o, parent, tmp))
             return refuse(proto::err::exists, "exists");
+        if (dry())
+            return 0;
         int r = sync_rename(o, parent, name, parent, tmp, &landed);
         if (!landed)
             return refuse(io_code(r), io_text(r));
@@ -1541,6 +1550,8 @@ uint8_t OpRun::rename()
     } else {
         if (w.taken(parent, q.to) || !absent(o, parent, q.to))
             return refuse(proto::err::exists, "exists");
+        if (dry())
+            return 0;
         int r = sync_rename(o, parent, name, parent, q.to, &landed);
         if (!landed)
             return refuse(io_code(r), io_text(r));
@@ -1595,6 +1606,8 @@ uint8_t OpRun::move()
             miss(path, (uint8_t)why);
             continue;
         }
+        if (dry())
+            return 0;
         bool dir = e->dir, landed = false;
         int r = sync_rename(o, parent, name, to, name, &landed);
         if (!landed) {
@@ -1784,6 +1797,11 @@ uint8_t OpRun::trash(Trash& t)
         st.trash.resize(first);
         return refuse(proto::err::noSpace, "trash full");
     }
+    if (dry()) {
+        st.trash.resize(first);
+        st.counter -= (uint32_t)plans.size();
+        return 0;
+    }
     if (int e = write_index(st, o, t.web, t.gone)) {
         st.trash.resize(first);
         return refuse(io_code(e), io_text(e));
@@ -1967,6 +1985,11 @@ uint8_t OpRun::restore(Trash& t)
             miss(e.paths[0], why);
             continue;
         }
+        if (dry()) {
+            if (sd >= 0 && sd != t.dir)
+                o.close(sd);
+            return 0;
+        }
         std::vector<size_t> out;
         for (size_t k : want) {
             std::vector<std::string> parts;
@@ -2081,6 +2104,20 @@ void OpRun::lists(int root)
 
 void OpRun::drops()
 {
+    if (q.origin == WebOrigin::List)
+        return;
+    auto drop = [&](uint32_t t, const std::string& rel) {
+        if (t != kNone && std::find(job.drop_tracks.begin(), job.drop_tracks.end(), t) != job.drop_tracks.end())
+            return;
+        if (t != kNone)
+            job.drop_tracks.push_back(t);
+        job.drop_paths.push_back(abs_of(c, rel));
+    };
+    if (!job.trashed.empty()) {
+        std::shared_ptr<const WebPathMap> map = st.map_for(q.snap.get());
+        for (const std::string& r : job.trashed)
+            drop(lib_track(map.get(), q.snap.get(), r), r);
+    }
     if ((job.moved.empty() && job.trashed.empty()) || !q.snap || q.queue.empty())
         return;
     std::vector<std::string> rel;
@@ -2092,11 +2129,8 @@ void OpRun::drops()
                std::any_of(job.trashed.begin(), job.trashed.end(), [&](const std::string& t) { return under(r, t); });
     };
     for (size_t i = 0; i < rel.size(); i++)
-        if (ok[i] && hit(rel[i]) &&
-            std::find(job.drop_tracks.begin(), job.drop_tracks.end(), q.queue[i]) == job.drop_tracks.end()) {
-            job.drop_tracks.push_back(q.queue[i]);
-            job.drop_paths.push_back(abs_of(c, rel[i]));
-        }
+        if (ok[i] && hit(rel[i]))
+            drop(q.queue[i], rel[i]);
 }
 
 uint64_t data_short(const WebCard& c, const WebPlanReq& q)
@@ -2512,28 +2546,6 @@ WebTrashSum WebCards::trash_head() const
     std::lock_guard<std::mutex> l(st_->mu);
     const WebTrashSum& s = st_->sum;
     return {s.entries, s.files, s.gone, s.bytes, s.gone_bytes, s.card, {}, s.read, s.gen};
-}
-
-std::vector<std::pair<uint32_t, std::string>> WebCards::tracks(const Snapshot* s, const std::vector<std::string>& rels,
-                                                               const std::vector<std::string>& busy) const
-{
-    std::shared_ptr<const WebPathMap> map;
-    {
-        std::lock_guard<std::mutex> l(st_->mu);
-        map = st_->map;
-    }
-    std::vector<std::pair<uint32_t, std::string>> out;
-    if (!map || !s || map->gen != s->gen())
-        return out;
-    std::vector<bool> inner = nested(rels);
-    std::vector<std::string> held = busy, open = streamed();
-    held.insert(held.end(), open.begin(), open.end());
-    for (size_t i = 0; i < rels.size(); i++) {
-        uint32_t t = inner[i] || in_use(held, rels[i]) ? kNone : lib_track(map.get(), s, rels[i]);
-        if (t != kNone)
-            out.push_back({t, rels[i]});
-    }
-    return out;
 }
 
 void WebCards::set_hold(bool on) { st_->hold = on; }

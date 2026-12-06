@@ -605,7 +605,7 @@ public:
     bool web_card_playing() const;
     int link_usb() const { return sys_ ? (int)sys_->usb_row() : -1; }
     LinkResult web_play_gate(bool& paused);
-    void web_play_resume();
+    void web_play_resume(const char* why);
     void web_play_log(PlayEntry& e, int64_t boot) { write_play(e, boot, false); }
     std::vector<std::string> web_busy() const;
     std::vector<uint32_t> web_queue() const;

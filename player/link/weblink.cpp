@@ -331,7 +331,7 @@ void LinkServer::web_waits(int64_t now)
         if (!web_waits_.empty())
             web_waits_.back().paused = true;
         else if (plays_.empty() && !up_ && !run_.open)
-            app_.web_play_resume();
+            app_.web_play_resume("web play failed");
     };
     for (size_t i = 0; i < web_swept_.size();) {
         WebSwept& x = web_swept_[i];
@@ -583,7 +583,12 @@ size_t LinkServer::card_queued(uint32_t gen) const
     return n;
 }
 
-LinkResult LinkServer::card_write(Peer& p, int64_t now)
+bool LinkServer::dry_held() const
+{
+    return std::any_of(card_waits_.begin(), card_waits_.end(), [](const CardWait& w) { return w.dry != nullptr; });
+}
+
+LinkResult LinkServer::card_write(Peer& p, int64_t now, bool work)
 {
     const char* text = nullptr;
     if (uint8_t e = card_gate(text))
@@ -594,6 +599,8 @@ LinkResult LinkServer::card_write(Peer& p, int64_t now)
         return LinkResult(proto::err::busy, "cardfw");
     if (app_.link_card_ro())
         return LinkResult(proto::err::readOnly, "card is read only");
+    if (!work)
+        return LinkResult();
     LinkResult r = app_.web_card_work(run_.open);
     if (r.code) {
         p.state_owed = p.state_owed || !p.sent.playing;
@@ -657,7 +664,8 @@ bool LinkServer::card_command(Peer& p, LinkCommand& c, int64_t now)
             up_ops(p, c, op == k::cancel, now);
             return true;
         }
-        LinkResult g = card_write(p, now);
+        bool dry = dry_held() || (!run_.open && app_.web_card_playing());
+        LinkResult g = card_write(p, now, !dry);
         if (g.code) {
             p.s->fail(c, g.code, g.text ? g.text : link_err_text(g.code), now);
             return true;
@@ -675,23 +683,18 @@ bool LinkServer::card_command(Peer& p, LinkCommand& c, int64_t now)
         q.mtp = cards_->mtp();
         q.busy = app_.web_busy();
         q.snap = app_.link_library();
-        if (q.op == k::trash) {
-            std::vector<uint32_t> tracks;
-            std::vector<std::string> paths;
-            for (const auto& [t, rel] : cards_->tracks(q.snap.get(), q.paths, q.busy)) {
-                tracks.push_back(t);
-                paths.push_back(app_.link_card_root() + "/" + rel);
-            }
-            w.dropped = tracks.empty() ? 0 : app_.web_drop(tracks, paths);
-        }
         q.queue = app_.web_queue();
         q.cached = app_.web_lists_held();
+        q.dry = dry;
         w.op = q.op;
-        w.run = run_.id;
+        w.run = dry ? 0 : run_.id;
         if (q.op == k::mkdir)
             w.made = q.paths[0];
+        if (dry)
+            w.dry = std::make_shared<WebOpReq>(q);
+        w.seen = op_writes_;
         w.job = cards_->op(std::move(q));
-        run_.jobs++;
+        run_.jobs += !dry;
     } else if (uint8_t e = card_gate(text)) {
         p.s->fail(c, e, text, now);
         return true;
@@ -746,10 +749,13 @@ void LinkServer::card_done(CardWait& cw, int64_t now)
         run_.last = now;
     drain_due_ = drain_due_ || job.more;
     uint32_t lists = job.lists + (job.moved.empty() ? 0 : app_.web_relink(job.moved, job.fold));
-    uint32_t dropped = job.drop_tracks.empty() ? 0 : app_.web_drop(job.drop_tracks, job.drop_paths);
+    std::vector<uint32_t> tracks = job.drop_tracks;
+    if (c.type == m::LIB_DELETE && job.count)
+        tracks.insert(tracks.end(), cw.tracks.begin(), cw.tracks.end());
+    uint32_t dropped = job.drop_paths.empty() ? 0 : app_.web_drop(tracks, job.drop_paths);
     if (c.type == m::PL_EDIT && job.count)
         app_.web_list_gone(cw.source);
-    if (((op == k::trash || op == k::restore) && job.lists) || (c.type == m::PL_EDIT && !job.count))
+    if (((op == k::trash || op == k::restore) && job.lists) || (c.type == m::PL_EDIT && !job.count && cw.unlisted))
         app_.web_lists_changed();
     run_changed(job.changed);
     for (RunSess& r : run_.sess) {
@@ -762,6 +768,12 @@ void LinkServer::card_done(CardWait& cw, int64_t now)
             r.moved += (uint32_t)job.moved.size();
         else if (op == k::trash)
             r.trashed += job.files;
+    }
+    if (run_.open && run_.paused && !run_.jobs && !up_ && up_jobs_.empty() && run_.paths.empty() && !run_.all &&
+        plays_.empty() && web_waits_.empty() && !dry_held() && run_.audible == app_.audible_gen() &&
+        run_.play == play_ids_) {
+        run_end();
+        app_.web_play_resume("web card op wrote nothing");
     }
     if (op == k::trash && !job.code && job.count)
         trashed_ = true;
@@ -787,7 +799,7 @@ void LinkServer::card_done(CardWait& cw, int64_t now)
         p->s->reply(c, w, now);
         return;
     }
-    p->s->reply(c, op_body(job.count, job.failed, job.failed_paths, job.failed_why, cw.dropped + dropped, lists), now);
+    p->s->reply(c, op_body(job.count, job.failed, job.failed_paths, job.failed_why, dropped, lists), now);
 }
 
 bool LinkServer::web_trash(Peer& p, LinkCommand& c, int64_t now)
@@ -846,44 +858,96 @@ bool LinkServer::web_trash(Peer& p, LinkCommand& c, int64_t now)
         for (const std::string& b : busy)
             if (b == r || (b.size() > r.size() && b.compare(0, r.size(), r) == 0 && b[r.size()] == '/'))
                 return fail(LinkResult(proto::err::busy, "in use"));
-    if (LinkResult g = card_write(p, now); g.code)
+    bool dry = dry_held() || (!run_.open && app_.web_card_playing());
+    if (LinkResult g = card_write(p, now, !dry); g.code)
         return fail(g);
-    CardWait w;
-    if (c.type == m::LIB_DELETE) {
-        std::vector<std::string> paths;
-        for (const std::string& r : q.paths)
-            paths.push_back(app_.link_card_root() + "/" + r);
-        w.dropped = app_.web_drop(tracks, paths);
-    } else if (LinkResult r = app_.web_list_drop(source, now); r.code) {
+    if (LinkResult r = (dry || c.type == m::LIB_DELETE) ? LinkResult() : app_.web_list_drop(source, now); r.code)
         return fail(r);
-    }
+    CardWait w;
     q.op = proto::val::CARD_OP_KIND::trash;
     q.peer = p.gen;
     q.mtp = cards_->mtp();
     q.busy = std::move(busy);
     q.queue = app_.web_queue();
     q.snap = app_.link_library();
+    q.dry = dry;
     w.gen = p.gen;
-    w.run = run_.id;
+    w.run = dry ? 0 : run_.id;
     w.op = q.op;
     w.source = source;
+    w.unlisted = !dry && c.type == m::PL_EDIT;
+    w.tracks = std::move(tracks);
     w.c = c;
     w.c.body = LinkBody();
+    if (dry)
+        w.dry = std::make_shared<WebOpReq>(q);
+    w.seen = op_writes_;
     w.job = cards_->op(std::move(q));
     card_waits_.push_back(std::move(w));
-    run_.jobs++;
+    run_.jobs += !dry;
     c.deferred = true;
+    return true;
+}
+
+bool LinkServer::card_dry(CardWait& w, int64_t now)
+{
+    namespace m = proto::msg;
+    WebCardJob& job = *w.job;
+    Peer* p = peer(w.gen);
+    if (!p || !p->s->open() || (!job.writes && w.seen == op_writes_))
+        return false;
+    WebOpReq q = *w.dry;
+    if (job.writes) {
+        LinkResult g = (w.c.type != m::CARD_OP && card_cause()) ? LinkResult(proto::err::busy, kCardUnavailable)
+                                                                : card_write(*p, now, false);
+        if (!g.code && w.c.type == m::PL_EDIT) {
+            g = app_.web_list_drop(w.source, now);
+            w.unlisted = !g.code;
+        }
+        bool playing = app_.web_card_playing();
+        if (!g.code)
+            g = card_write(*p, now);
+        if (g.code) {
+            if (g.text == kCardUnavailable) {
+                card_state(*p, now);
+                g.code = card_err(*p);
+            }
+            job.code = g.code;
+            job.text = g.text ? g.text : link_err_text(g.code);
+            return false;
+        }
+        if (playing && !app_.web_card_playing()) {
+            run_.paused = true;
+            run_.audible = app_.audible_gen();
+            run_.play = play_ids_;
+        }
+        q.dry = false;
+        w.dry.reset();
+        w.run = run_.id;
+        run_.jobs++;
+        op_writes_++;
+    }
+    q.mtp = cards_->mtp();
+    q.busy = app_.web_busy();
+    q.queue = app_.web_queue();
+    q.snap = app_.link_library();
+    q.cached = app_.web_lists_held();
+    w.seen = op_writes_;
+    w.job = cards_->op(std::move(q));
     return true;
 }
 
 void LinkServer::card_poll(int64_t now)
 {
+    bool held = false;
     for (size_t i = 0; i < card_waits_.size();) {
         CardWait& w = card_waits_[i];
-        if (!w.job->ready()) {
+        if (!w.job->ready() || (w.dry && (held || card_dry(w, now)))) {
+            held = held || w.dry != nullptr;
             i++;
             continue;
         }
+        w.dry.reset();
         card_done(w, now);
         card_waits_.erase(card_waits_.begin() + (long)i);
     }
@@ -2326,7 +2390,7 @@ void LinkServer::up_poll(int64_t now)
 {
     namespace a = proto::val::ABORT_CODE;
     for (size_t i = 0; i < put_checks_.size();) {
-        if (!put_checks_[i].job->ready()) {
+        if (!put_checks_[i].job->ready() || dry_held()) {
             i++;
             continue;
         }
@@ -2486,7 +2550,7 @@ void LinkServer::up_poll(int64_t now)
                     r.uploaded += !job.code;
                     r.trashed += job.trashed.empty() ? 0 : job.files;
                 }
-            if (!job.drop_tracks.empty())
+            if (!job.drop_paths.empty())
                 app_.web_drop(job.drop_tracks, job.drop_paths);
             run_changed(job.changed);
             if (!job.trashed.empty())

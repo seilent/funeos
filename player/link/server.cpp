@@ -2592,7 +2592,7 @@ LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
     if (card_cause())
         return LinkResult(proto::err::busy, kCardUnavailable);
 #if FD_NET
-    if (run_.jobs)
+    if (run_.jobs || dry_held())
         return LinkResult(proto::err::busy, "card work");
 #endif
     app_.link_lists_current(now);

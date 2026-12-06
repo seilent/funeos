@@ -15175,11 +15175,11 @@ LinkResult App::web_play_gate(bool& paused)
     return LinkResult();
 }
 
-void App::web_play_resume()
+void App::web_play_resume(const char* why)
 {
-    if (!player_ || player_->will_play() || link_play_busy())
+    if (!player_ || player_->will_play() || link_play_busy() || phone_.active || dac_held())
         return;
-    log_info("funeos: web play failed, the card player resumes\n");
+    log_info("funeos: %s, the card player resumes\n", why);
     player_->resume();
 }
 

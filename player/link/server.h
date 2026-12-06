@@ -88,6 +88,7 @@ struct WebChange;
 struct WebTrashSum;
 struct WebPart;
 struct WebPutReq;
+struct WebOpReq;
 
 struct LinkTime {
     int64_t mono = 0, boot = 0;
@@ -453,7 +454,8 @@ private:
     bool card_command(Peer& p, LinkCommand& c, int64_t now);
     uint8_t card_gate(const char*& text) const;
     size_t card_queued(uint32_t gen) const;
-    LinkResult card_write(Peer& p, int64_t now);
+    bool dry_held() const;
+    LinkResult card_write(Peer& p, int64_t now, bool work = true);
     void card_poll(int64_t now);
     void drain_tick(int64_t now);
     void card_prep(int64_t now);
@@ -907,13 +909,17 @@ private:
     std::deque<int64_t> web_all_;
     bool web_all_said_ = false;
     struct CardWait {
-        uint32_t gen = 0, run = 0, dropped = 0;
+        uint32_t gen = 0, run = 0, seen = 0;
         uint8_t op = 0;
+        bool unlisted = false;
         LinkCommand c;
         std::shared_ptr<WebCardJob> job;
+        std::shared_ptr<WebOpReq> dry;
+        std::vector<uint32_t> tracks;
         std::string source, made;
     };
     void card_done(CardWait& w, int64_t now);
+    bool card_dry(CardWait& w, int64_t now);
     struct RunSess {
         uint32_t gen = 0;
         std::string label, ip, uploading;
@@ -949,9 +955,9 @@ private:
         uint64_t key = 0;
     };
     struct WebRun {
-        bool open = false, all = false;
+        bool open = false, all = false, paused = false;
         int64_t last = -1;
-        uint32_t jobs = 0, id = 0;
+        uint32_t jobs = 0, id = 0, audible = 0, play = 0;
         std::vector<RunSess> sess;
         std::vector<std::string> paths;
     };
@@ -963,7 +969,7 @@ private:
     WebCards* cards_ = nullptr;
     std::vector<CardWait> card_waits_;
     WebRun run_;
-    uint32_t run_seq_ = 0;
+    uint32_t run_seq_ = 0, op_writes_ = 0;
     std::set<uint32_t> told_;
     bool page_ = false, prep_due_ = false, mtp_was_ = false, data_low_ = false;
     std::shared_ptr<WebCardJob> prep_, drain_, empty_, restore_, sum_, map_;

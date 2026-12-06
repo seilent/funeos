@@ -145,7 +145,7 @@ struct WebOpReq {
     std::vector<std::string> busy, cached;
     std::vector<uint32_t> queue;
     std::shared_ptr<const Snapshot> snap;
-    bool album = false, keyed = false;
+    bool album = false, keyed = false, dry = false;
     uint64_t key = 0;
 };
 
@@ -181,7 +181,7 @@ struct WebCardJob {
     std::vector<std::string> failed_paths, changed, drop_paths, trashed;
     std::vector<uint8_t> failed_why;
     std::vector<WebMove> moved;
-    bool fold = false;
+    bool fold = false, writes = false;
     std::vector<uint32_t> drop_tracks, uploads;
     bool data_low = false, more = false;
     uint64_t offset = 0, durable = 0;
@@ -285,8 +285,6 @@ public:
     void set_streams(WebStreams* s) { streams_ = s; }
     uint32_t holds() const { return holds_; }
     WebTrashSum trash_sum() const;
-    std::vector<std::pair<uint32_t, std::string>> tracks(const Snapshot* s, const std::vector<std::string>& rels,
-                                                         const std::vector<std::string>& busy) const;
     void set_hold(bool on);
     void page_close();
     void mtp_start();

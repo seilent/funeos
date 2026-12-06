@@ -1789,10 +1789,7 @@ void Engine::output_loop()
         auto ready = [&]() { return cmd_ready() || (on_change && want_long() != deep); };
         if (out_w_.wait(WakeCmd, until, ready, use_fd ? sink_->poll_fd() : -1, POLLOUT) == WaitEnd::FdError) {
             poll_trace(0);
-            if (sink_->broken())
-                lp_err = true;
-            else
-                out_w_.wait(WakeCmd, until, ready);
+            lp_err = true;
         }
 #else
         auto ready = [&]() {
@@ -1990,6 +1987,7 @@ void Engine::output_loop()
                 if (out_w_.wait(0, backstop(sink_->deep_wait_ns(lp_period_ns())), [&]() { return quit_.load(); },
                                 sink_->poll_fd(), POLLOUT) == WaitEnd::FdError) {
                     poll_trace(1);
+                    lp_err = true;
                     break;
                 }
 #else

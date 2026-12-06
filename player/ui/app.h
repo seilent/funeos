@@ -572,7 +572,7 @@ public:
     uint8_t link_draft(const LinkBody& b, bool& pending, int64_t now, bool web = false);
     uint8_t link_eq_set(const LinkBody& b, int out, int64_t now, bool stages = false);
     uint32_t link_eq_target(int out) const { return eqs_.target(out); }
-    uint8_t link_eq_preset(const LinkBody& b, int out, std::string& key, int64_t now);
+    LinkResult link_eq_preset(const LinkBody& b, int out, std::string& key, int64_t now);
     uint32_t link_gen(int64_t now) const { return link_gen(prefs(), settings_info(), now); }
     uint32_t link_gen(const Prefs& p, const SettingsInfo& info, int64_t now) const;
     void link_closed();

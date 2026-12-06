@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "31"},
+    {"minor", "32"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -1089,6 +1089,7 @@ inline constexpr Tag kTags[] = {
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
+    {"error", 4, "detail", "str", Kind::Str, false},
     {"Row", 1, "key", "str", Kind::Str, false},
     {"Row", 2, "label", "str", Kind::Str, false},
     {"Row", 3, "pivot", "str", Kind::Str, false},
@@ -1252,12 +1253,12 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 779;
+inline constexpr int kTagCount = 780;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 31;
+inline constexpr int64_t minor = 32;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -2636,6 +2637,7 @@ namespace error {
 inline constexpr uint8_t code = 1;
 inline constexpr uint8_t text = 2;
 inline constexpr uint8_t refused = 3;
+inline constexpr uint8_t detail = 4;
 }
 namespace Row {
 inline constexpr uint8_t key = 1;

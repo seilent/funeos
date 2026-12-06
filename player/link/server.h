@@ -164,9 +164,12 @@ struct LinkQpHead {
 
 struct LinkResult {
     uint8_t code = 0;
-    const char* text = nullptr;
+    const char *text = nullptr, *detail = nullptr;
 
-    explicit LinkResult(uint8_t c = 0, const char* t = nullptr) : code(c), text(t) {}
+    explicit LinkResult(uint8_t c = 0, const char* t = nullptr, const char* d = nullptr)
+        : code(c), text(t), detail(d)
+    {
+    }
 };
 
 struct LinkListEdit {

@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 31
+const minor 32
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -1027,6 +1027,7 @@ tag LRC_DOC.reply 3 lyricsSyl u8 one
 tag error 1 code u8 one
 tag error 2 text str one
 tag error 3 refused str list
+tag error 4 detail str one
 tag Row 1 key str one
 tag Row 2 label str one
 tag Row 3 pivot str one

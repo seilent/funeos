@@ -640,7 +640,7 @@ LinkResult list_result(ListEdit w)
     case ListEdit::Card:
         return LinkResult(proto::err::busy, kCardUnavailable);
     case ListEdit::ReadOnly:
-        return LinkResult(proto::err::readOnly, "card read only");
+        return LinkResult(proto::err::readOnly, "card read only", "check it on a computer");
     case ListEdit::FavsUnreadable:
         return LinkResult(proto::err::busy, kFavsUnreadable);
     case ListEdit::Unreadable:
@@ -717,7 +717,7 @@ LinkResult App::link_list_rename(const std::string& source, const std::string& n
     case ListEdit::Card:
         return LinkResult(proto::err::busy, kCardUnavailable);
     case ListEdit::ReadOnly:
-        return LinkResult(proto::err::readOnly, "card read only");
+        return LinkResult(proto::err::readOnly, "card read only", "check it on a computer");
     default:
         return LinkResult(proto::err::busy, "playlist not readable");
     }

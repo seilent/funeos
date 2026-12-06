@@ -1791,6 +1791,7 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
     bool pending = false;
     bool sleep_end = c.body.has("sleepEnd") && c.body.u("kind", 255) == proto::val::DRAFT_KIND::sleep;
     uint8_t code = proto::err::refused;
+    LinkResult res;
     bool web = p.cls == LinkClass::web;
     if (!p.refused && c.type == m::SET)
         code = c.body.has("text") ? app_.link_set(c.body.str("text"), kept, refused, now, web, rich(p))
@@ -1802,8 +1803,10 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::staleRev;
     else if (!p.refused && c.type == m::EQ_SET)
         code = app_.link_eq_set(c.body, eq_out(p, c.body), now, eq_slots(p) > 2);
-    else if (!p.refused)
-        code = app_.link_eq_preset(c.body, eq_out(p, c.body), key, now);
+    else if (!p.refused) {
+        res = app_.link_eq_preset(c.body, eq_out(p, c.body), key, now);
+        code = res.code;
+    }
     refresh(now, false, c.type == m::DRAFT);
     if (!code && c.type == m::EQ_SET)
         push_eq(p, eq_out(p, c.body), now);
@@ -1812,7 +1815,7 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
         draft_wait_ = true;
     log_info("funeos: companion %s seq %u, %s\n", name, c.seq, code ? "refused" : pending ? "pending" : "ok");
     if (code) {
-        p.s->fail(c, code, link_err_text(code), now, refused);
+        p.s->fail(c, code, res.text ? res.text : link_err_text(code), now, refused, res.detail);
         return;
     }
     LinkWriter w;
@@ -1979,7 +1982,7 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     else if (r.text == kCardUnavailable)
         fail_card(p, c, now);
     else
-        p.s->fail(c, r.code, text, now);
+        p.s->fail(c, r.code, text, now, {}, r.detail);
     return true;
 }
 
@@ -2587,7 +2590,7 @@ void LinkServer::pl_poll(int64_t now)
     else if (r.text == kCardUnavailable)
         fail_card(*p, q.c, now);
     else
-        p->s->fail(q.c, r.code, text, now);
+        p->s->fail(q.c, r.code, text, now, {}, r.detail);
     tick(*p, now);
 }
 

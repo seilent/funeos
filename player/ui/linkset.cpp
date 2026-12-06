@@ -589,7 +589,7 @@ uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now, bool stages)
     return 0;
 }
 
-uint8_t App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64_t now)
+LinkResult App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64_t now)
 {
     now = step_time(now);
     namespace op = proto::val::EQ_PRESET_OP;
@@ -599,11 +599,11 @@ uint8_t App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64_t 
     bool graphic = b.u("mode") == proto::val::EQ_MODE::graphic;
     std::string name = b.str("name"), path = b.str("key");
     if (what > op::rename || b.u("mode") > proto::val::EQ_MODE::graphic || o == -1)
-        return proto::err::badValue;
+        return LinkResult(proto::err::badValue);
     if (save ? o < 0 : !b.has("key") || (what == op::rename && !b.has("name")))
-        return proto::err::badValue;
+        return LinkResult(proto::err::badValue);
     if ((save && b.has("name") && name.empty()) || b.has(graphic ? "ints" : "gains"))
-        return proto::err::badValue;
+        return LinkResult(proto::err::badValue);
     int out = save ? o : 0;
     EqProfileI p = eqs_.custom(out);
     EqSnap cur = eqs_.snapshot(out);
@@ -612,13 +612,13 @@ uint8_t App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64_t 
     const LinkField* ints = save && !graphic ? b.get("ints") : nullptr;
     const LinkField* gains = save && graphic ? b.get("gains") : nullptr;
     if (ints && !profile_of(*ints, p))
-        return proto::err::badValue;
+        return LinkResult(proto::err::badValue);
     if (gains && !gains_of(*gains, g))
-        return proto::err::badValue;
+        return LinkResult(proto::err::badValue);
     if (!save && (path == "off" || path == "custom" || (graphic && path == "flat")))
-        return proto::err::readOnly;
+        return LinkResult(proto::err::readOnly);
     if (!eqs_.listed_once())
-        return proto::err::busy;
+        return LinkResult(proto::err::busy);
     bool listed = save;
     if (graphic)
         for (const EqGraphicSource& s : eqs_.graphics())
@@ -627,7 +627,7 @@ uint8_t App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64_t 
         for (const EqSource& s : eqs_.sources())
             listed = listed || s.path == path;
     if (!listed)
-        return proto::err::notFound;
+        return LinkResult(proto::err::notFound);
     EqRefusal why = EqRefusal::None;
     bool ok = save && graphic   ? eqs_.save_graphic(out, g, name, replace, now, &why)
               : save               ? eqs_.save_preset(out, p, name, replace, now, &why)
@@ -636,20 +636,20 @@ uint8_t App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64_t 
     if (!ok) {
         switch (why) {
         case EqRefusal::Busy:
-            return proto::err::busy;
+            return LinkResult(proto::err::busy);
         case EqRefusal::Name:
         case EqRefusal::Profile:
-            return proto::err::badValue;
+            return LinkResult(proto::err::badValue);
         case EqRefusal::Exists:
-            return proto::err::exists;
+            return LinkResult(proto::err::exists);
         case EqRefusal::Full:
-            return proto::err::noSpace;
+            return LinkResult(proto::err::noSpace);
         case EqRefusal::NotFound:
-            return proto::err::notFound;
+            return LinkResult(proto::err::notFound);
         case EqRefusal::ReadOnly:
-            return proto::err::readOnly;
+            return LinkResult(proto::err::readOnly);
         default:
-            return proto::err::refused;
+            return LinkResult(proto::err::refused);
         }
     }
     if (save) {
@@ -660,7 +660,7 @@ uint8_t App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64_t 
     }
     eq_changed(now);
     log_info("funeos: companion EQ_PRESET op %u, %s\n", (unsigned)what, save ? key.c_str() : path.c_str());
-    return 0;
+    return LinkResult();
 }
 
 uint32_t App::link_gen(const Prefs& p, const SettingsInfo& info, int64_t) const

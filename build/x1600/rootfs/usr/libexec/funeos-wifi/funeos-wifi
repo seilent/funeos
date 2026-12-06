@@ -24,7 +24,7 @@ own=0
 board=$(cat "$r/etc/funeos/board" 2>/dev/null)
 case $board in
     v1 | r1) hname=fune-$board bss_wpa=200 ;;
-    a105 | dx160) hname=fune-$board bss_wpa=1000 ;;
+    a105 | dx160 | a30) hname=fune-$board bss_wpa=1000 ;;
     *) hname= ;;
 esac
 aic=
@@ -33,8 +33,11 @@ wl=30b40000.mmc
 wlhost=$r/sys/devices/platform/$wl
 wldrv=$r/sys/bus/platform/drivers/sdhci-esdhc-imx
 wlargs="model_index=1 channel_index=0"
+wmt=$r/dev/wmtWifi
+mtmods="compat cfg80211 mtk_wmt_wifi_soc wlan_mt"
 bind_secs=3
 load_secs=10
+node_secs=3
 bcm=$r/lib/firmware/bcmdhd
 
 rotate() {
@@ -271,6 +274,39 @@ bcm_down() {
     return 0
 }
 
+mt_loaded() {
+    grep -q "^$1 " "$r/proc/modules" 2> /dev/null
+}
+
+wmt_up() {
+    [ -c "$wmt" ]
+}
+
+wl_gone() {
+    ! wl_netdev
+}
+
+mt_up() {
+    local m e
+    for m in $mtmods; do
+        mt_loaded $m && continue
+        e=$("$r/sbin/insmod" "$here/$m.ko" 2>&1) || { say "power: insmod $m failed: $e"; return 1; }
+        say "power: $m loaded"
+    done
+    wait_for $node_secs wmt_up || { say "power: $wmt not made after mtk_wmt_wifi_soc"; return 1; }
+    wl_netdev || echo 1 > "$wmt" || { say "power: $wmt 1 failed"; return 1; }
+    wait_for $load_secs wl_netdev || { say "power: no wlan0"; return 1; }
+    return 0
+}
+
+mt_down() {
+    mt_loaded mtk_wmt_wifi_soc && wmt_up || return 0
+    echo 0 > "$wmt" || { say "power: $wmt 0 failed"; return 1; }
+    wait_for 3 wl_gone || { say "power: wlan0 still there after $wmt 0"; return 1; }
+    say "power: wlan0 off"
+    return 0
+}
+
 cmd_mod() {
     exec 9> "$run/mod.lock"
     flock 9
@@ -279,6 +315,8 @@ cmd_mod() {
         a105:down) mod_down ;;
         dx160:up) bcm_up ;;
         dx160:down) bcm_down ;;
+        a30:up) mt_up ;;
+        a30:down) mt_down ;;
         *) return 1 ;;
     esac
 }
@@ -316,7 +354,7 @@ power() {
         aic_power "$1"
         return
     fi
-    [ $board = a105 ] || [ $board = dx160 ] || return 0
+    [ $board = a105 ] || [ $board = dx160 ] || [ $board = a30 ] || return 0
     setsid sh "$here/funeos-wifi" mod "$1" 3>&- < /dev/null >> "$log" 2>&1 &
     p=$!
     wait $p
@@ -440,7 +478,7 @@ cmd_dhcp() {
 }
 
 cmd_status() {
-    local n p k
+    local n p k m
     take 3 || exit 0
     for n in wpa_supplicant udhcpc; do
         p=$(pid_of $n) && echo "$n $p" || echo "$n none"
@@ -459,6 +497,12 @@ cmd_status() {
     fi
     if [ $board = dx160 ]; then
         bcm_loaded && echo "bcmdhd loaded" || echo "bcmdhd unloaded"
+    fi
+    if [ $board = a30 ]; then
+        for m in $mtmods; do
+            mt_loaded $m && echo "$m loaded" || echo "$m unloaded"
+        done
+        wl_netdev && echo "wlan0 present" || echo "wlan0 absent"
     fi
     [ -f "$run/lease" ] && cat "$run/lease"
     exit 0

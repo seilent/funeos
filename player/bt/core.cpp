@@ -5164,8 +5164,8 @@ void BtCore::tick(int64_t now)
                 continue;
             }
         }
-        if (d.connected && d.paired && !d.resolved && !d.checked && !d.uuids.empty() && d.connected_at >= 0 &&
-            now - d.connected_at >= kBtResolveMs)
+        if (d.connected && d.paired && !d.resolved && !d.checked && !d.window_paired && !d.uuids.empty() &&
+            d.connected_at >= 0 && now - d.connected_at >= kBtResolveMs)
             check_device(d, now);
     }
     write_volume(now);
@@ -5251,7 +5251,8 @@ int64_t BtCore::next_at() const
         min(rx_due(d));
         if (d.window_paired && d.uuids.empty() && d.paired_at >= 0)
             min(d.paired_at + kBtResolveMs);
-        if (d.connected && d.paired && !d.resolved && !d.checked && !d.uuids.empty() && d.connected_at >= 0)
+        if (d.connected && d.paired && !d.resolved && !d.checked && !d.window_paired && !d.uuids.empty() &&
+            d.connected_at >= 0)
             min(d.connected_at + kBtResolveMs);
     }
     for (auto& c : m_.pcms) {

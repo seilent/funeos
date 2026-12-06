@@ -16,7 +16,7 @@ case $board in
     r1) board_flags=(-DFD_BOARD_R1 -DFD_NET=1) out=${2:-$here/out}/r1 arch=mips ;;
     a105) board_flags=(-DFD_BOARD_A105 -DFD_NET=1) out=${2:-$here/out}/a105 arch=a64 ;;
     pb) board_flags=(-DFD_BOARD_PB -DFD_NET=0) out=${2:-$here/out}/pb arch=a64g ;;
-    dx160) board_flags=(-DFD_BOARD_DX160 -DFD_NET=0) out=${2:-$here/out}/dx160 arch=a64 ;;
+    dx160) board_flags=(-DFD_BOARD_DX160 -DFD_NET=1) out=${2:-$here/out}/dx160 arch=a64 ;;
     a30) board_flags=(-DFD_BOARD_A30 -DFD_NET=0) out=${2:-$here/out}/a30 arch=a32 ;;
     a40) board_flags=(-DFD_BOARD_A40 -DFD_NET=0) out=${2:-$here/out}/a40 arch=a32 ;;
     a50) board_flags=(-DFD_BOARD_A50 -DFD_NET=0) out=${2:-$here/out}/a50 arch=a32 ;;

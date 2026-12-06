@@ -563,7 +563,7 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         if (about_bit(p)) {
             for (const LinkAboutLine& a : app_.link_about(true))
                 w.rec(proto::tag::STATE::aboutLine, link_about_rec(a));
-            if constexpr (board::kHasWifi)
+            if constexpr (board::kHasWifi && board::kSvcBoard != 0)
                 w.str(proto::tag::STATE::appsWord, app_.link_apps_word());
             if (sig.scrob_parked) {
                 Scrobble mode = (Scrobble)sig.scrob_mode;

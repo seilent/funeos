@@ -155,7 +155,7 @@ static_assert(board::kHasWifi == bool(FD_NET));
 static_assert(std::string_view(board::kName) != "v1" || board::kSvcBoard == svcproto::val::BOARD::v1);
 static_assert(std::string_view(board::kName) != "r1" || board::kSvcBoard == svcproto::val::BOARD::r1);
 static_assert(std::string_view(board::kName) != "a105" || board::kSvcBoard == svcproto::val::BOARD::a105);
-static_assert(svc_floors(board::kSvcBoard)->board == board::kSvcBoard);
+static_assert(board::kSvcBoard == 0 || svc_floors(board::kSvcBoard)->board == board::kSvcBoard);
 #endif
 
 int64_t now_ns()
@@ -12188,7 +12188,7 @@ int main(int argc, char** argv)
     uint32_t svc_qrev = 0, svc_mrev = 0;
     if (sys_on && !seq_ok)
         fprintf(stderr, "funeos: svc: image seq unread, services not started\n");
-    if (sys_on && seq_ok) {
+    if (sys_on && seq_ok && svc_floors(board::kSvcBoard)) {
         SvcOptions svo;
         svo.paths.dir = dirs.data + "/svc";
         svo.paths.run = dirs.run;

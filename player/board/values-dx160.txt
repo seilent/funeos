@@ -115,7 +115,7 @@ trait kBackgroundRow 1
 trait kBootLogo 0
 trait kRescue 0
 trait kRescueKey -1
-trait kHasWifi 0
+trait kHasWifi 1
 trait kWifi24Only 0
 trait kWifiHelperMs 20000
 trait kAicWifiHelperMs 20000
@@ -292,7 +292,7 @@ trait kGetrandom 1
 macro FD_DRM 1
 macro FD_FB_ROTATED -
 macro FD_GL 1
-macro FD_NET 0
+macro FD_NET 1
 macro FD_PIX16 -
 macro FD_PREFETCH -
 type Pix 4
@@ -307,7 +307,7 @@ pred dx160 1
 pred gl 1
 pred gpufloor 1
 pred hosted 0
-pred net 0
+pred net 1
 pred panelgamma 0
 pred pkg 0
 pred rescue 0

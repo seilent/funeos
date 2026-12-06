@@ -506,7 +506,7 @@ App::App(Fonts& fonts, TileCache& tiles)
         items_.push_back({"bluetooth", "not connected"});
     items_.push_back({"playlists", kListsNone});
     items_.push_back({"history", "recent new"});
-    if (board::kHasWifi)
+    if (board::kHasWifi && board::kSvcBoard != 0)
         items_.push_back({"apps", apps_sub_.c_str()});
     items_.push_back({"settings", "output library display power"});
 }

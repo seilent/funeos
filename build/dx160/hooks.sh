@@ -92,7 +92,7 @@ open(out, "wb").write(d)
 EOF
             ;;
         files)
-            local f n v
+            local f n v p s m
             f=$("$repo/build/lib/trait.sh" "$b" kTouchBlankFb) || die "no kTouchBlankFb in the $b board facts"
             [[ $f =~ ^fb[0-9]+$ ]] || die "kTouchBlankFb '$f', want one fb name"
             echo "$f" | text 644 etc/funeos/touchfb
@@ -101,6 +101,12 @@ EOF
             [[ $n =~ ^/sys/class/devfreq/[A-Za-z0-9_-][A-Za-z0-9._-]*$ && $v =~ ^[1-9][0-9]*$ ]] ||
                 die "kGpuFloorNode '$n' and kGpuFloorRestHz '$v', want a devfreq node and its release frequency"
             echo "$n $v" | text 644 etc/funeos/gpufloor
+            while read -r p s m; do
+                [[ -f $vendor/$s ]] || die "no $vendor/$s, set FUNEOS_DX160_VENDOR to the OTA's vendor tree"
+                v=$(md5sum < "$vendor/$s" | cut -c1-32)
+                [[ $v == "$m" ]] || die "$vendor/$s md5 $v, build/dx160/vendor.txt has $m"
+                add 644 "$vendor/$s" "$p" vendor
+            done < "$repo/build/dx160/vendor.txt"
             ;;
         ramdisk_rows)
             local f
@@ -217,7 +223,7 @@ hook_pack() {
 }
 
 hook_verify_extra() {
-    local w o n=0 h nls g v gf
+    local w o n=0 h nls g v gf p s m rel
     [[ $(cat "$t/rn/etc/funeos/board") == dx160 && $(cat "$t/rn/etc/funeos/trust") == release &&
         $(cat "$t/rn/etc/funeos/testkey") == 0 ]] || die "etc/funeos board, trust and testkey are not dx160, release and 0"
     [[ ! -e $t/rn/usr/bin/funeos-wdt ]] || die "usr/bin/funeos-wdt in the image, nothing arms a watchdog on the dx160"
@@ -275,6 +281,14 @@ hook_verify_extra() {
         "$n codepage and iocharset words in the kernel's NLS tables, system/vendor a link to /vendor, system and vendor 755," \
         "gl at $g in etc/passwd and etc/group, S10 mounts vendor read only and gives gl dri/card1, pvr_sync and ion," \
         "root:gl 660 on its one grant line, usr/bin/funeos-gl 0:0 755 for driver $v"
+    while read -r p s m; do
+        [[ $(md5sum < "$t/rn/$p" | cut -c1-32) == "$m" ]] || die "$p in the image is not md5 $m, its build/dx160/vendor.txt row"
+    done < "$repo/build/dx160/vendor.txt"
+    rel=$(hook_kernel kv release)
+    grep -qaF -- "vermagic=$rel " "$t/rn/lib/modules/$rel/bcmdhd.ko" ||
+        die "lib/modules/$rel/bcmdhd.ko is missing or not built for the $rel kernel"
+    echo "fw-dx160: $(wc -l < "$repo/build/dx160/vendor.txt") vendor files at their build/dx160/vendor.txt md5," \
+        "lib/modules/$rel/bcmdhd.ko with vermagic $rel"
 }
 
 cmd_data() {

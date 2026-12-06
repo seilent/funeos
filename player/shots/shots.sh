@@ -549,8 +549,9 @@ apps_shot() {
 }
 bt_cleared=$("$repo/build/lib/trait.sh" "$board" kBtCleared) || { echo "build.sh: no kBtCleared for $board" >&2; exit 2; }
 has_wifi=$("$repo/build/lib/trait.sh" "$board" kHasWifi) || { echo "build.sh: no kHasWifi for $board" >&2; exit 2; }
+svc_board=$("$repo/build/lib/trait.sh" "$board" kSvcBoard) || { echo "build.sh: no kSvcBoard for $board" >&2; exit 2; }
 listed_shot() {
-    { [[ $bt_cleared == 1 ]] || ! bt_shot "$1"; } && { [[ $has_wifi == 1 ]] || ! apps_shot "$1"; }
+    { [[ $bt_cleared == 1 ]] || ! bt_shot "$1"; } && { [[ $has_wifi == 1 && $svc_board != 0 ]] || ! apps_shot "$1"; }
 }
 listed=()
 for sh in "${shot_list[@]}"; do

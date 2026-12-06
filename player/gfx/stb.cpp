@@ -1,5 +1,8 @@
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
+#ifndef FD_STB_SPAN
+#error "stb_truetype.h without player/gfx/patches/stb_truetype.patch"
+#endif
 
 #include <algorithm>
 #include <array>

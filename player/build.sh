@@ -117,6 +117,9 @@ elif [[ $tsan == 1 ]]; then
 fi
 stb_url=https://raw.githubusercontent.com/nothings/stb/6e9f34d5429cf16790ec43c9bac3f1ee4ad1f760/stb_truetype.h
 stb_sha=ecd30b05e0dd4fea3a13c26810dd9e1992dc379049482c393d5a19e6b5090aab
+stb_patch_sha=88ed12559f30ae8b12c3bbea623c5e24f12f0a83b6e15bd50a8b020f6ad6daf7
+stb_fix_sha=3dec8f4cad3558b97d8f60bf35b53469f70753cd6ea0e7f001824b464e66515a
+stb_dir=$cache/stb-${stb_fix_sha:0:12}
 font_url=https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_Release.zip
 font_sha=3f62c51e05e3b5a1e6241cf92a371f0be2ea1183aa87b30718bbd40832a8d423
 ofl_url=https://raw.githubusercontent.com/microsoft/Selawik/89362e84731d1f5777fa078fd4d5ebbd339e4378/LICENSE.txt
@@ -233,6 +236,22 @@ fetch() {
     local part=$dst.part.$$
     curl -sSfL --http1.1 --retry 4 --retry-all-errors -o "$part" "$url" || { echo "build.sh: download failed for $url" >&2; exit 1; }
     echo "$sha  $part" | sha256sum -c --status || { rm -f "$part"; echo "build.sh: sha256 mismatch for $url" >&2; exit 1; }
+    mv "$part" "$dst"
+}
+
+stb_fix() {
+    local dst=$stb_dir/stb_truetype.h
+    echo "$stb_patch_sha  $here/gfx/patches/stb_truetype.patch" | sha256sum -c --status ||
+        { echo "build.sh: player/gfx/patches/stb_truetype.patch is not sha256 stb_patch_sha, pin it and stb_fix_sha" >&2; exit 1; }
+    if [[ -f $dst ]] && echo "$stb_fix_sha  $dst" | sha256sum -c --status; then
+        return
+    fi
+    local part=$dst.part.$$
+    mkdir -p "$stb_dir"
+    patch --fuzz=0 --batch --forward --no-backup-if-mismatch -s -r - -o "$part" "$cache/inc/stb_truetype.h" \
+        < "$here/gfx/patches/stb_truetype.patch" || { rm -f "$part"; echo "build.sh: stb_truetype.patch does not apply" >&2; exit 1; }
+    echo "$stb_fix_sha  $part" | sha256sum -c --status ||
+        { rm -f "$part"; echo "build.sh: sha256 mismatch for the patched stb_truetype.h" >&2; exit 1; }
     mv "$part" "$dst"
 }
 
@@ -512,6 +531,7 @@ formats_out() {
 deps() {
     mkdir -p "$cache/inc" "$cache/src"
     fetch "$stb_url" "$cache/inc/stb_truetype.h" "$stb_sha"
+    stb_fix
     unpack "$jpeg_url" "$jpeg_sha" "$jpeg_dir"
     unpack "$spng_url" "$spng_sha" "$spng_dir"
     unpack "$zlib_url" "$zlib_sha" "$zlib_dir"
@@ -772,8 +792,8 @@ jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhu
     jcprepct jcsample jfdctflt jfdctfst jfdctint)
 zlib_c=(adler32 compress crc32 deflate inffast inflate inftrees trees zutil)
 img_inc=(-I"$jpeg_dir" -I"$spng_dir/spng" -I"$zlib_dir" -I"$qr_dir" -I"$here/lib")
-flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" -I"$here/audio/src" -I"$aout/gen" "${img_inc[@]}"
-    -DSPNG_STATIC "${board_flags[@]}")
+flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$stb_dir" -I"$cache/inc" -I"$here/audio/src"
+    -I"$aout/gen" "${img_inc[@]}" -DSPNG_STATIC "${board_flags[@]}")
 [[ $board == a105 ]] && flags+=(-I"$out/gen")
 [[ $board == pb ]] && flags+=(-I"$wl_dir")
 cflags=(-std=gnu23 -O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
@@ -1215,8 +1235,8 @@ build_host() {
 generic_out() {
     local g=$out/generic h=$host/obj ver s o p line deps prof dir entry bin t0
     local wl=() objs=() extra=() bad=() flags=() libs=()
-    local cflags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" -I"$wl_dir" "${img_inc[@]}"
-        -DSPNG_STATIC)
+    local cflags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$stb_dir" -I"$cache/inc" -I"$wl_dir"
+        "${img_inc[@]}" -DSPNG_STATIC)
     declare -A ok=([board/board.h]=1 [ui/tokens.h]=1 [ui/tokens-a105.h]=1 [gfx/present.h]=1 [tools/generic.cpp]=1
         [tools/generic-board.h]=1 [tools/land-board.h]=1 [tools/kbland.cpp]=1 [${g#"$here"/}/land/ui/tokens-land.h]=1)
     lconf=$board-generic
@@ -1671,6 +1691,7 @@ rec_gz_max=1523754
 rec_deps() {
     mkdir -p "$cache/inc" "$cache/src"
     fetch "$stb_url" "$cache/inc/stb_truetype.h" "$stb_sha"
+    stb_fix
     mkdir -p "$qr_dir"
     fetch "$qr_url/qrcodegen.h" "$qr_dir/qrcodegen.h" "$qr_h_sha"
     fetch "$font_url" "$cache/Selawik_Release.zip" "$font_sha"
@@ -1686,13 +1707,13 @@ rec_compile() {
     shift 4
     local cc=${cxx%g++}gcc ver ob=$dir/obj s o c m srcs=() objs=() xobj=() extra=()
     local rflags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -ffunction-sections -fdata-sections
-        -I"$cache/inc" "${board_flags[@]}")
+        -I"$stb_dir" -I"$cache/inc" "${board_flags[@]}")
     lconf=$board-${dir##*/}
     out_dir=$dir
     guard
     if ((lsmode == 0)); then
         ver=$("$cxx" --version | head -n 1)
-        "$here/tools/generic.sh" "$here" "$out" -I"$cache/inc" -I"$qr_dir"
+        "$here/tools/generic.sh" "$here" "$out" -I"$stb_dir" -I"$cache/inc" -I"$qr_dir"
         "$here/tools/nocursor.sh" "$here" "$repo/installer" "$repo/build"
         "$here/tools/npsites.sh" "$here"
         "$here/tools/palcheck.sh" "$here"

@@ -1,0 +1,43 @@
+--- a/stb_truetype.h
++++ b/stb_truetype.h
+@@ -498,6 +498,7 @@
+ 
+ #ifndef __STB_INCLUDE_STB_TRUETYPE_H__
+ #define __STB_INCLUDE_STB_TRUETYPE_H__
++#define FD_STB_SPAN 1
+ 
+ #ifdef STBTT_STATIC
+ #define STBTT_DEF static
+@@ -3180,10 +3181,10 @@
+                //
+                // goal is to measure the area covered by '.' in each pixel
+ 
+-               // if x2 is right at the right edge of x1, y_crossing can blow up, github #1057
+-               // @TODO: maybe test against sy1 rather than y_bottom?
+-               if (y_crossing > y_bottom)
+-                  y_crossing = y_bottom;
++               if (y_crossing > sy1)
++                  y_crossing = sy1;
++               if (y_crossing < sy0)
++                  y_crossing = sy0;
+ 
+                sign = e->direction;
+ 
+@@ -3193,11 +3194,13 @@
+                // area of the triangle (x_top,sy0), (x1+1,sy0), (x1+1,y_crossing)
+                scanline[x1] += stbtt__sized_triangle_area(area, x1+1 - x_top);
+ 
+-               // check if final y_crossing is blown up; no test case for this
+-               if (y_final > y_bottom) {
+-                  y_final = y_bottom;
+-                  dy = (y_final - y_crossing ) / (x2 - (x1+1)); // if denom=0, y_final = y_crossing, so y_final <= y_bottom
++               if (y_final > sy1) {
++                  y_final = sy1;
++                  if (x2 > x1+1)
++                     dy = (y_final - y_crossing ) / (x2 - (x1+1));
+                }
++               if (y_final < y_crossing)
++                  y_final = y_crossing;
+ 
+                // in second pixel, area covered by line segment found in first pixel
+                // is always a rectangle 1 wide * the height of that line segment; this

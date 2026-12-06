@@ -9024,6 +9024,11 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             at += 300;
         }
         end = at + num(1, 1000);
+    } else if (kind == "delro") {
+        enter_hub(pivot_of("albums"));
+        int at = knob(2600, 2) + 200;
+        acts.push_back({at, [&app](int t) { app.shot_delete_ro(t); }});
+        end = at + num(1, 600);
     } else if (kind == "lypad") {
         std::string how = f.size() > 2 ? f[2] : "0";
         int at = now_playing(kAlbumPivot, 3) + 1000;

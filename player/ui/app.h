@@ -1328,6 +1328,7 @@ public:
     void shot_toggle_lyrics(int64_t now) { lyrics_toggle_key(now, false); }
     void shot_toast(int64_t now, const std::string& title, const std::string& body) { toast_.show(now, title, body); }
     void shot_typed(int64_t now, const std::string& text) { toast_.show(now, text, "", false, true); }
+    void shot_delete_ro(int64_t now) { delete_refused("album not deleted", "", DelWhy::ReadOnly, now); }
     NowPlaying& shot_now_playing() { return np_; }
     void shot_saver_scene(int scene, int64_t now)
     {

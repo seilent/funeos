@@ -598,7 +598,7 @@ LinkResult LinkServer::card_write(Peer& p, int64_t now, bool work)
     if (cards_->cardfw_held())
         return LinkResult(proto::err::busy, "cardfw");
     if (app_.link_card_ro())
-        return LinkResult(proto::err::readOnly, "card is read only");
+        return LinkResult(proto::err::readOnly, "card read only");
     if (!work)
         return LinkResult();
     LinkResult r = app_.web_card_work(run_.open);
@@ -700,7 +700,7 @@ bool LinkServer::card_command(Peer& p, LinkCommand& c, int64_t now)
         return true;
     } else if (c.type == m::CARD_PLAN) {
         if (app_.link_card_ro()) {
-            p.s->fail(c, proto::err::readOnly, "card is read only", now);
+            p.s->fail(c, proto::err::readOnly, "card read only", now);
             return true;
         }
         WebPlanReq q;
@@ -2108,7 +2108,7 @@ void LinkServer::put_cmd(Peer& p, LinkCommand& c, int64_t now)
     if (app_.link_mtp() || cards_->cardfw_held() || app_.link_card_ro()) {
         bool ro = !app_.link_mtp() && !cards_->cardfw_held();
         p.s->fail(c, ro ? proto::err::readOnly : proto::err::busy,
-                  ro ? "card is read only" : app_.link_mtp() ? "mtp" : "cardfw", now);
+                  ro ? "card read only" : app_.link_mtp() ? "mtp" : "cardfw", now);
         return;
     }
     if (up_) {

@@ -132,7 +132,7 @@ uint8_t io_code(int e)
 std::string io_text(int e)
 {
     if (e == EROFS)
-        return "card is read only";
+        return "card read only";
     if (e == ENOSPC)
         return "card full";
     return strerror(e);

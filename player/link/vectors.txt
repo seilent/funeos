@@ -6386,14 +6386,14 @@ dec lib_delete_count 0.body.code 7
 dec lib_delete_count 0.body.text count changed
 act lib_delete_count accept
 vec lib_delete_readonly dev
-hex lib_delete_readonly 1800500346000101000b021100636172642069732072656164206f6e6c79
+hex lib_delete_readonly 1500500346000101000b020e00636172642072656164206f6e6c79
 re lib_delete_readonly lib_delete_album
-dec lib_delete_readonly 0.len 24
+dec lib_delete_readonly 0.len 21
 dec lib_delete_readonly 0.type LIB_DELETE
 dec lib_delete_readonly 0.flags 0x03
 dec lib_delete_readonly 0.seq 70
 dec lib_delete_readonly 0.body.code 11
-dec lib_delete_readonly 0.body.text card is read only
+dec lib_delete_readonly 0.body.text card read only
 act lib_delete_readonly accept
 vec lib_delete_cue dev
 hex lib_delete_cue 1a00500346000101000402130070617274206f6620612063756520696d616765

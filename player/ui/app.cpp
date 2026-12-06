@@ -10889,7 +10889,7 @@ static const char* web_cause(uint8_t code, const std::string& text)
     if (code == proto::err::noCard)
         return "no card";
     if (code == proto::err::readOnly)
-        return "card is read only";
+        return "card read only";
     if (code == proto::err::noSpace)
         return "card full";
     if (code == proto::err::exists)
@@ -20486,7 +20486,7 @@ bool App::delete_refused(const char* what, const std::string& title, DelWhy w, i
     if (w == DelWhy::Card && !card_ok())
         toast_.show(now, kCardUnavailable, "");
     else if (w == DelWhy::ReadOnly)
-        toast_.show(now, what, "card is read only");
+        toast_.show(now, what, "card read only");
     else if (w == DelWhy::Cue)
         toast_.show(now, what, "part of a cue image");
     else

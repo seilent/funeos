@@ -2416,7 +2416,7 @@ LinkResult LinkServer::del_why(DelWhy w)
     case DelWhy::Card:
         return LinkResult(proto::err::busy, kCardUnavailable);
     case DelWhy::ReadOnly:
-        return LinkResult(proto::err::readOnly, "card is read only");
+        return LinkResult(proto::err::readOnly, "card read only");
     case DelWhy::Missing:
         return LinkResult(proto::err::notFound);
     case DelWhy::Count:

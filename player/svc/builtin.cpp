@@ -389,7 +389,40 @@ int SvcBuiltin::root(const std::string& path, mode_t deny) const
     return fd;
 }
 
-bool SvcBuiltin::check(const std::string& id, int* out_fd, SvcListed& out) const
+void SvcBuiltin::said(const std::string& path, int err) const
+{
+    std::lock_guard<std::mutex> g(said_mu_);
+    auto it = said_.find(path);
+    if (err == (it == said_.end() ? 0 : it->second))
+        return;
+    gen_++;
+    if (!err) {
+        said_.erase(it);
+        return;
+    }
+    said_[path] = err;
+    fprintf(stderr, "funeos: svc: %s not usable: %s\n", path.c_str(), strerror(err));
+}
+
+std::string SvcBuiltin::dev_why() const
+{
+    if (!d_.test_image || d_.dev.empty())
+        return "";
+    int r = root(d_.dev, 077);
+    int err = r < 0 ? errno : 0;
+    if (r >= 0)
+        ::close(r);
+    said(d_.dev, err == ENOENT ? 0 : err);
+    return err && err != ENOENT ? "file" : "";
+}
+
+uint32_t SvcBuiltin::image_version(const std::string& id) const
+{
+    SvcListed l;
+    return check(id, nullptr, l, true) ? l.manifest.version : 0;
+}
+
+bool SvcBuiltin::check(const std::string& id, int* out_fd, SvcListed& out, bool image_only) const
 {
     out = SvcListed();
     out.id = id;
@@ -401,14 +434,23 @@ bool SvcBuiltin::check(const std::string& id, int* out_fd, SvcListed& out) const
         return fail("missing");
     mode_t deny = 022;
     int dfd = -1;
-    if (d_.test_image && !d_.dev.empty()) {
+    if (d_.test_image && !d_.dev.empty() && !image_only) {
         int r = root(d_.dev, 077);
+        int err = r < 0 ? errno : 0;
+        said(d_.dev, err == ENOENT ? 0 : err);
+        if (r < 0 && err != ENOENT) {
+            out.dev = true;
+            return fail("file");
+        }
         if (r >= 0) {
             dfd = openat(r, id.c_str(), kDirFlags);
-            int err = errno;
+            err = dfd < 0 ? errno : 0;
             ::close(r);
-            if (dfd < 0 && err != ENOENT)
+            said(d_.dev + "/" + id, err == ENOENT ? 0 : err);
+            if (dfd < 0 && err != ENOENT) {
+                out.dev = true;
                 return fail("file");
+            }
             out.dev = dfd >= 0;
             deny = 077;
         }

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -59,9 +60,11 @@ int svc_read_owned(const std::string& path, uid_t owner, size_t cap, std::vector
 bool SvcFloor::load(const std::string& path, uid_t owner)
 {
     path_ = path;
+    owner_ = owner;
     entries_.clear();
     std::vector<uint8_t> b;
     int r = svc_read_owned(path, owner, kFloorMagicLen + 2 + kSvcFloorMax * 30, b);
+    missing_ = r == 0;
     ok_ = r == 0 || (r > 0 && parse(b.data(), b.size()));
     if (!ok_)
         entries_.clear();
@@ -164,10 +167,15 @@ bool SvcFloor::raise(const sig::SvcStatement& st)
     e->version = st.version;
     memcpy(e->key, st.id, sig::kIdLen);
     std::string b = bytes();
-    if (!write_atomic(path_, b.data(), b.size(), "", 0600)) {
+    if (write_atomic(path_, b.data(), b.size(), "", 0600))
+        return true;
+    std::vector<uint8_t> got;
+    if (svc_read_owned(path_, owner_, b.size(), got) <= 0 || std::string(got.begin(), got.end()) != b) {
         entries_ = std::move(old);
         return false;
     }
+    if (!fsync_dir(dir_of(path_)))
+        fprintf(stderr, "funeos: svc: %s written, its dir not synced\n", path_.c_str());
     return true;
 }
 

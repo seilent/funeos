@@ -4076,6 +4076,13 @@ void SvcManager::take_done(int64_t now)
                 art_free_ = d.free;
                 art_free_err_ = d.err;
             }
+            for (const std::string& n : d.paths) {
+                auto f = s.art_dir == d.text ? s.art_files.find(n) : s.art_files.end();
+                if (f == s.art_files.end())
+                    continue;
+                s.art_bytes -= std::min(s.art_bytes, f->second.size);
+                s.art_files.erase(f);
+            }
             if (d.ok && s.art_dir == d.text && !s.clearing) {
                 ArtFile& f = s.art_files[d.name];
                 s.art_bytes -= std::min(s.art_bytes, f.size);
@@ -4289,13 +4296,9 @@ void SvcManager::take_done(int64_t now)
                                lstat((base + ".format.old").c_str(), &st) == 0;
                     if (window)
                         windows_.insert(id);
-                    uint32_t have = 0;
-                    SvcHeader h;
-                    bool newer = prev && !window && read_format(base + ".format", have) &&
-                                 o_.installs->header(id, h) == SvcSig::Ok && have > h.manifest.store_format;
                     Job x;
                     x.id = id;
-                    if (old || (prev && !window && newer)) {
+                    if (old) {
                         x.kind = Job::StoreRestore;
                         x.all = true;
                         x.update = !window;
@@ -4615,12 +4618,27 @@ void SvcManager::io_loop()
             d.name = j.paths.empty() ? std::string() : j.paths[0];
             d.card = io_card_.load() && !quit_.load();
             d.err = d.card ? ops_->free_bytes(j.card_dir, d.free) : 0;
-            if (d.err) {
+            uint64_t need = j.blob.size() + j.floor, room = d.free;
+            for (const auto& o : j.art_old)
+                room += o.second;
+            bool trim = d.card && !d.name.empty() && room >= need;
+            for (size_t i = 0; trim && !d.err && d.free < need && i < j.art_old.size() && io_card_.load(); i++) {
+                const std::string& n = j.art_old[i].first;
+                if (unlink(svc_art_path(j.card_dir, j.id, n).c_str()) != 0 && errno != ENOENT) {
+                    int e = errno;
+                    d.why = "write";
+                    fprintf(stderr, "funeos: svc: %s art %s not removed: %s\n", j.id.c_str(), n.c_str(), strerror(e));
+                    break;
+                }
+                d.paths.push_back(n);
+                d.err = ops_->free_bytes(j.card_dir, d.free);
+            }
+            if (d.why.empty() && d.err) {
                 d.why = "statvfs";
                 fprintf(stderr, "funeos: svc: %s art %s not written, statvfs %s: %s\n", j.id.c_str(), d.name.c_str(),
                         j.card_dir.c_str(), strerror(d.err));
-            } else if (d.card && !d.name.empty() && io_card_.load() && !quit_.load()) {
-                if (d.free < j.blob.size() + j.floor) {
+            } else if (d.why.empty() && d.card && !d.name.empty() && io_card_.load() && !quit_.load()) {
+                if (d.free < need) {
                     d.why = "floor";
                     fprintf(stderr, "funeos: svc: %s art %s not written, %llu MiB free under the %llu MiB floor\n",
                             j.id.c_str(), d.name.c_str(), (unsigned long long)(d.free >> 20),
@@ -6344,7 +6362,7 @@ void SvcManager::art_ask(Run& r, int64_t now)
     if (s.art_waiting || s.clearing)
         return;
     bool covers = s.art_loaded && card_ok() && card_writable_ && o_.cover_px > 0;
-    bool room = art_free_err_ == 0 && art_free_ >= ((uint64_t)r.m.card_floor_mb << 20) + kSvcArtMaxBytes;
+    uint64_t room = ((uint64_t)r.m.card_floor_mb << 20) + kSvcArtMaxBytes;
     bool held = false;
     auto best = s.art_wants.end();
     for (auto it = s.art_wants.begin(); it != s.art_wants.end(); ++it) {
@@ -6352,9 +6370,13 @@ void SvcManager::art_ask(Run& r, int64_t now)
             continue;
         if (offline && (it->picture || art_parked(s, it->ref)))
             continue;
-        if (!it->picture && !room) {
-            held = true;
-            continue;
+        if (!it->picture) {
+            auto f = s.art_files.find(svc_art_name(it->ref, o_.cover_px));
+            uint64_t own = f != s.art_files.end() ? std::min(s.art_bytes, f->second.size) : 0;
+            if (art_free_err_ != 0 || art_free_ + s.art_bytes - own < room) {
+                held = true;
+                continue;
+            }
         }
         bool better = best == s.art_wants.end() || it->prio < best->prio ||
                       (it->prio == best->prio && it->misses < best->misses);
@@ -6510,6 +6532,13 @@ void SvcManager::art_complete(Run& r, int64_t now)
     j.paths = {svc_art_name(w.ref, o_.cover_px)};
     j.blob = std::move(b);
     j.floor = (uint64_t)r.m.card_floor_mb << 20;
+    std::vector<std::pair<uint64_t, std::string>> by_use;
+    for (const auto& f : s.art_files)
+        if (f.first != j.paths[0])
+            by_use.push_back({f.second.use, f.first});
+    std::sort(by_use.begin(), by_use.end());
+    for (const auto& u : by_use)
+        j.art_old.push_back({u.second, s.art_files[u.second].size});
     s.art_wait = w;
     s.art_waiting = post(std::move(j));
     s.art_wait_by = now + o_.art_first_ms;
@@ -7151,7 +7180,6 @@ void SvcManager::apps_io(Job& j, Done& d)
             fprintf(stderr, "funeos: svc: %s previous pair not promoted, the store put back\n", j.id.c_str());
             return;
         }
-        d.update = promote;
         drop_path(old);
         drop_path(fold);
         d.ok = true;
@@ -7433,15 +7461,8 @@ void SvcManager::apps_done(Done& d, int64_t now)
     }
     case Job::StoreRestore:
     case Job::StoreDrop: {
-        if (d.kind == Job::StoreRestore && restoring_.erase(d.id)) {
-            Slot& s = slot(d.id);
-            s.retry_at = now;
-            if (d.ok && d.update) {
-                s.stopped = false;
-                hub_failed(d.id, false);
-                s.why.clear();
-            }
-        }
+        if (d.kind == Job::StoreRestore && restoring_.erase(d.id))
+            slot(d.id).retry_at = now;
         post_list();
         rev_++;
         break;
@@ -7475,6 +7496,11 @@ void SvcManager::apps_poll(int64_t now)
 {
     for (const auto& e : slots_)
         gone_mark(e.first, e.second);
+    uint32_t vg = o_.verifier ? o_.verifier->gen() : 0;
+    if (listed_ && vg != verifier_gen_) {
+        verifier_gen_ = vg;
+        post_list();
+    }
     if (!o_.installs)
         return;
     bool want = listed_ && cleaned_ && card_ok() && started_;
@@ -7555,21 +7581,7 @@ void SvcManager::apps_poll(int64_t now)
 void SvcManager::apps_exit(const std::string& id, bool counted, bool stopped, int64_t now)
 {
     (void)now;
-    if (!windows_.count(id))
-        return;
-    if (stopped) {
-        windows_.erase(id);
-        Job j;
-        j.kind = Job::StoreRestore;
-        j.id = id;
-        j.all = copies_.count(id) != 0;
-        copies_.erase(id);
-        restoring_.insert(id);
-        post(std::move(j));
-        fprintf(stderr, "funeos: svc: %s stopped after an update, the previous version back\n", id.c_str());
-        return;
-    }
-    if (counted)
+    if (!windows_.count(id) || counted || stopped)
         return;
     windows_.erase(id);
     copies_.erase(id);

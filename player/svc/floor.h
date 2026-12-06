@@ -38,11 +38,7 @@ public:
     const SvcFloorEntry* find(const std::string& id, uint8_t major) const;
     const std::vector<SvcFloorEntry>& all() const { return entries_; }
     bool ok() const { return ok_; }
-    void reset()
-    {
-        entries_.clear();
-        ok_ = true;
-    }
+    bool missing() const { return missing_; }
 
 private:
     friend class SvcInstalls;
@@ -50,8 +46,9 @@ private:
 
     std::vector<SvcMinimum> minimum_ = svc_compiled_minimum();
     std::string path_;
+    uid_t owner_ = 0;
     std::vector<SvcFloorEntry> entries_;
-    bool ok_ = false;
+    bool ok_ = false, missing_ = false;
 };
 
 }

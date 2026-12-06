@@ -126,10 +126,10 @@ bool read_small(int dfd, const char* name, uid_t owner, mode_t mode, size_t cap,
     return ok;
 }
 
-std::string read_current(int dfd, uid_t owner)
+std::string read_current(int dfd, uid_t owner, bool* missing = nullptr)
 {
     std::string s;
-    if (!read_small(dfd, kCurrent, owner, 0600, kNameMax, s) || s.empty() || s.back() != '\n')
+    if (!read_small(dfd, kCurrent, owner, 0600, kNameMax, s, missing) || s.empty() || s.back() != '\n')
         return "";
     s.pop_back();
     return name_ok(s) ? s : "";
@@ -303,62 +303,44 @@ bool SvcInstalls::purge(int at, const std::string& name)
     return sync_dir(at) && ok;
 }
 
-bool SvcInstalls::floors(SvcFloor& a, SvcFloor& b, const std::string& id) const
+bool SvcInstalls::floor_load(SvcFloor& f) const
 {
-    a.minimum_ = minimum_;
-    b.minimum_ = minimum_;
-    bool ok = a.load(dir_ + "/apps/floor.bin", img_.owner);
-    return b.load(dir_ + "/" + id + ".floor", img_.owner) && ok;
+    f.minimum_ = minimum_;
+    return f.load(dir_ + "/apps/floor.bin", img_.owner);
 }
 
 std::map<std::pair<std::string, uint8_t>, uint32_t>
 SvcInstalls::floor_versions(const std::vector<std::pair<std::string, uint8_t>>& keys) const
 {
     std::map<std::pair<std::string, uint8_t>, uint32_t> out;
-    SvcFloor a;
-    a.minimum_ = minimum_;
-    bool shared = a.load(dir_ + "/apps/floor.bin", img_.owner);
-    std::map<std::string, std::pair<bool, SvcFloor>> own;
+    SvcFloor f;
+    bool ok = floor_load(f);
     for (const auto& k : keys) {
-        if (out.count(k))
-            continue;
-        auto it = own.find(k.first);
-        if (it == own.end()) {
-            SvcFloor b;
-            b.minimum_ = minimum_;
-            bool ok = b.load(dir_ + "/" + k.first + ".floor", img_.owner);
-            it = own.emplace(k.first, std::make_pair(ok, std::move(b))).first;
-        }
         uint32_t v = 0;
-        if (shared && it->second.first) {
+        if (ok) {
             for (const SvcMinimum& m : minimum_)
                 if (m.id == k.first)
                     v = std::max(v, m.version);
-            for (const SvcFloor* f : {&a, &it->second.second})
-                if (const SvcFloorEntry* e = f->find(k.first, k.second))
-                    v = std::max(v, e->version);
+            if (const SvcFloorEntry* e = f.find(k.first, k.second))
+                v = std::max(v, e->version);
         }
         out[k] = v;
     }
     return out;
 }
 
-SvcSig SvcInstalls::floor_check(const std::string& id, uint8_t major, uint32_t version) const
+SvcSig SvcInstalls::floor_check(const std::string& id, uint8_t major, uint32_t version, bool present) const
 {
-    SvcFloor a, b;
-    if (!floors(a, b, id))
+    SvcFloor f;
+    if (!floor_load(f) || (present && cleaned_.load() && f.missing()))
         return SvcSig::Io;
-    SvcSig c = a.check(id, major, version);
-    return c != SvcSig::Ok ? c : b.check(id, major, version);
+    return f.check(id, major, version);
 }
 
 bool SvcInstalls::raise(const sig::SvcStatement& st)
 {
-    SvcFloor a, b;
-    if (!floors(a, b, st.app))
-        return false;
-    bool ok = a.raise(st);
-    ok = b.raise(st) && ok;
+    SvcFloor f;
+    bool ok = floor_load(f) && f.raise(st);
     epoch_++;
     return ok;
 }
@@ -408,13 +390,24 @@ uint32_t SvcInstalls::order(const std::string& id) const
     return n;
 }
 
-std::string SvcInstalls::current(const std::string& id) const
+bool SvcInstalls::unset(const std::string& id) const
 {
+    std::lock_guard<std::mutex> g(unset_mu_);
+    return unset_.count(id) != 0;
+}
+
+std::string SvcInstalls::current(const std::string& id, bool* bad) const
+{
+    if (bad)
+        *bad = false;
     int dfd = id_dir(id, false);
     if (dfd < 0)
         return "";
-    std::string name = read_current(dfd, img_.owner);
+    bool none = false;
+    std::string name = read_current(dfd, img_.owner, &none);
     close(dfd);
+    if (bad)
+        *bad = name.empty() && (!none || unset(id));
     return name;
 }
 
@@ -456,7 +449,7 @@ SvcSig SvcInstalls::check_pair(int dfd, const std::string& name, int* out_fd, Sv
         return SvcSig::File;
     if ((c = svc_fits(h, img_.board, img_.seq, img_.dev)) != SvcSig::Ok)
         return c;
-    if (floor && (c = floor_check(h.st.app, h.st.major, h.st.version)) != SvcSig::Ok)
+    if (floor && (c = floor_check(h.st.app, h.st.major, h.st.version, true)) != SvcSig::Ok)
         return c;
     bool canvas = h.st.kind == svcproto::val::KIND::canvas;
     int fd = openat(dfd, (name + svc_pair_ext(h)).c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
@@ -517,7 +510,7 @@ SvcSig SvcInstalls::peek(int src, SvcHeader& out, SvcManifestError* why)
     out = h;
     if ((c = svc_fits(h, img_.board, img_.seq, img_.dev, why)) != SvcSig::Ok)
         return c;
-    if ((c = floor_check(h.st.app, h.st.major, h.st.version)) != SvcSig::Ok)
+    if ((c = floor_check(h.st.app, h.st.major, h.st.version, false)) != SvcSig::Ok)
         return c;
     if (image_version_ && h.st.version < image_version_(h.st.app))
         return SvcSig::Floor;
@@ -527,16 +520,18 @@ SvcSig SvcInstalls::peek(int src, SvcHeader& out, SvcManifestError* why)
 SvcSig SvcInstalls::header(const std::string& id, SvcHeader& out, SvcManifestError* why)
 {
     out = SvcHeader();
+    if (unset(id))
+        return SvcSig::Io;
     int dfd = id_dir(id, false);
     if (dfd < 0)
         return SvcSig::Missing;
-    std::string name = read_current(dfd, img_.owner), head;
-    bool missing = false;
+    bool none = false, missing = false;
+    std::string name = read_current(dfd, img_.owner, &none), head;
     bool ok = !name.empty() &&
               read_small(dfd, (name + ".sig").c_str(), img_.owner, 0600, kSvcHeaderMax, head, &missing);
     close(dfd);
     if (!ok)
-        return name.empty() || missing ? SvcSig::Missing : SvcSig::File;
+        return (name.empty() ? none : missing) ? SvcSig::Missing : SvcSig::File;
     SvcSig c = svc_header_check((const uint8_t*)head.data(), head.size(), out);
     if (c != SvcSig::Ok)
         return c;
@@ -544,18 +539,21 @@ SvcSig SvcInstalls::header(const std::string& id, SvcHeader& out, SvcManifestErr
         return SvcSig::Statement;
     if ((c = svc_fits(out, img_.board, img_.seq, img_.dev, why)) != SvcSig::Ok)
         return c;
-    return floor_check(out.st.app, out.st.major, out.st.version);
+    return floor_check(out.st.app, out.st.major, out.st.version, true);
 }
 
 SvcSig SvcInstalls::open(const std::string& id, int& fd, SvcHeader& out)
 {
     fd = -1;
     out = SvcHeader();
+    if (unset(id))
+        return SvcSig::Io;
     int dfd = id_dir(id, false);
     if (dfd < 0)
         return SvcSig::Missing;
-    std::string name = read_current(dfd, img_.owner);
-    SvcSig c = name.empty() ? SvcSig::Missing : check_pair(dfd, name, &fd, out);
+    bool none = false;
+    std::string name = read_current(dfd, img_.owner, &none);
+    SvcSig c = name.empty() ? (none ? SvcSig::Missing : SvcSig::File) : check_pair(dfd, name, &fd, out);
     close(dfd);
     if (c == SvcSig::Ok && out.st.app != id) {
         ::close(fd);
@@ -614,7 +612,7 @@ SvcSig SvcInstalls::check(int src, const SvcClaim& claim, SvcHeader& out, SvcRoo
         return SvcSig::Transport;
     if ((c = svc_fits(h, img_.board, img_.seq, img_.dev, why)) != SvcSig::Ok)
         return c;
-    if ((c = floor_check(h.st.app, h.st.major, h.st.version)) != SvcSig::Ok)
+    if ((c = floor_check(h.st.app, h.st.major, h.st.version, false)) != SvcSig::Ok)
         return c;
     if (image_version_ && h.st.version < image_version_(h.st.app))
         return SvcSig::Floor;
@@ -653,7 +651,8 @@ SvcSig SvcInstalls::apply(int src, const SvcClaim& claim, SvcHeader& out, SvcRoo
     int dfd = id_dir(h.st.app, true);
     if (dfd < 0)
         return SvcSig::Io;
-    std::string name = svc_pair_name(h), old = read_current(dfd, img_.owner);
+    bool none = false;
+    std::string name = svc_pair_name(h), old = read_current(dfd, img_.owner, &none);
     std::string pay = name + svc_pair_ext(h), part = pay + ".part";
     unlinkat(dfd, part.c_str(), 0);
     int wfd = openat(dfd, part.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
@@ -751,16 +750,28 @@ SvcSig SvcInstalls::apply(int src, const SvcClaim& claim, SvcHeader& out, SvcRoo
         if (cut(SvcStep::Prev))
             return SvcSig::Io;
     }
-    if (!set_current(dfd, name)) {
-        close(dfd);
-        return SvcSig::Io;
+    std::string was = keep ? std::string() : read_name(dfd, kPrev, img_.owner);
+    if (!set_current(dfd, name))
+        return fail(SvcSig::Io);
+    {
+        std::lock_guard<std::mutex> g(unset_mu_);
+        unset_.erase(h.st.app);
     }
     if (!keep)
         unlinkat(dfd, kPrev, 0);
     if (cut(SvcStep::Current))
         return SvcSig::Io;
-    if (!keep && !raise(h.st))
-        fprintf(stderr, "funeos: svc: %s floor not raised, the start clean raises it\n", h.st.app.c_str());
+    if (!keep && !raise(h.st)) {
+        std::string line = was + "\n";
+        bool back = !old.empty() ? set_current(dfd, old) : none && unlinkat(dfd, kCurrent, 0) == 0 && sync_dir(dfd);
+        bool held = !back || was.empty() || (put_file(dfd, kPrev, line.data(), line.size()) && sync_dir(dfd));
+        fprintf(stderr, "funeos: svc: %s floor not raised, the install %s\n", h.st.app.c_str(),
+                !back ? "kept, current not put back" : held ? "undone" : "undone, prev not put back");
+        if (back)
+            return fail(SvcSig::Io);
+        close(dfd);
+        return SvcSig::Io;
+    }
     if (cut(SvcStep::Floor))
         return SvcSig::Io;
     if (!keep && !old.empty() && old != name) {
@@ -787,18 +798,17 @@ bool SvcInstalls::release(const std::string& id)
         close(dfd);
         return false;
     }
-    if (!prev.empty() && (unlinkat(dfd, kPrev, 0) != 0 || !sync_dir(dfd))) {
+    if (!raise(h.st) || (!prev.empty() && (unlinkat(dfd, kPrev, 0) != 0 || !sync_dir(dfd)))) {
         close(dfd);
         return false;
     }
-    bool ok = raise(h.st);
     if (!prev.empty() && prev != cur) {
         for (const char* e : {".bin", ".lua", ".sig", ".icon"})
             unlinkat(dfd, (prev + e).c_str(), 0);
         sync_dir(dfd);
     }
     close(dfd);
-    return ok;
+    return true;
 }
 
 bool SvcInstalls::previous_ok(const std::string& id)
@@ -851,6 +861,10 @@ SvcSig SvcInstalls::remove(const std::string& id)
     epoch_++;
     if (!svc_id_ok(id))
         return SvcSig::Transport;
+    {
+        std::lock_guard<std::mutex> g(unset_mu_);
+        unset_.erase(id);
+    }
     int a = apps(false);
     if (a < 0)
         return errno == ENOENT ? SvcSig::Missing : SvcSig::Io;
@@ -881,9 +895,11 @@ std::vector<std::string> SvcInstalls::installed() const
     int a = apps(false);
     if (a < 0)
         return v;
-    for (const std::string& n : entries(a))
-        if (svc_id_ok(n) && !current(n).empty())
+    for (const std::string& n : entries(a)) {
+        bool bad = false;
+        if (svc_id_ok(n) && (!current(n, &bad).empty() || bad))
             v.push_back(n);
+    }
     close(a);
     std::sort(v.begin(), v.end());
     return v;
@@ -894,8 +910,10 @@ void SvcInstalls::clean(const std::function<bool()>& cancel)
     std::lock_guard<std::recursive_mutex> lock(mu_);
     auto cut = [&] { return cancel && cancel(); };
     int a = apps(false);
-    if (a < 0)
+    if (a < 0) {
+        cleaned_ = true;
         return;
+    }
     std::vector<std::string> ids;
     size_t tl = strlen(kTomb);
     for (const std::string& n : entries(a)) {
@@ -906,100 +924,84 @@ void SvcInstalls::clean(const std::function<bool()>& cancel)
         else if (n != kSeq && n != "floor.bin")
             unlinkat(a, n.c_str(), 0);
     }
-    auto rebuild = [&](const std::string& path, SvcFloor& f, const char* what) {
-        std::string b = f.bytes();
-        bool w = write_atomic(path, b.data(), b.size(), "", 0600);
-        fprintf(stderr, "funeos: svc: %s did not parse, %s\n", what,
-                !w ? "not rebuilt" : f.all().empty() ? "the compiled minimum applies" : "rebuilt from the other copy");
-    };
-    SvcFloor all;
-    std::string fb = dir_ + "/apps/floor.bin";
-    if (!all.load(fb, img_.owner)) {
-        all.reset();
-        for (const std::string& id : ids) {
-            SvcFloor one;
-            if (one.load(dir_ + "/" + id + ".floor", img_.owner))
-                for (const SvcFloorEntry& e : one.all())
-                    if (e.id == id && all.entries_.size() < kSvcFloorMax)
-                        all.entries_.push_back(e);
-        }
-        rebuild(fb, all, "apps/floor.bin");
-    }
-    for (const std::string& id : ids) {
-        SvcFloor one;
-        std::string path = dir_ + "/" + id + ".floor";
-        if (one.load(path, img_.owner))
-            continue;
-        one.reset();
-        for (const SvcFloorEntry& e : all.all())
-            if (e.id == id)
-                one.entries_.push_back(e);
-        rebuild(path, one, (id + ".floor").c_str());
+    SvcFloor f;
+    if (!floor_load(f)) {
+        fprintf(stderr, "funeos: svc: %s/apps/floor.bin not read, %s refused\n", dir_.c_str(),
+                ids.empty() ? "installs" : "installs and the installed apps");
+        ids.clear();
     }
     for (const std::string& id : ids) {
         if (cut())
             break;
-        SvcFloor fa, fb;
-        if (floors(fa, fb, id)) {
-            for (const SvcFloor* from : {&fa, &fb})
-                for (const SvcFloorEntry& e : from->all()) {
-                    if (e.id != id)
-                        continue;
-                    sig::SvcStatement st;
-                    st.app = e.id;
-                    st.major = e.major;
-                    st.version = e.version;
-                    memcpy(st.id, e.key, sig::kIdLen);
-                    SvcFloor& to = from == &fa ? fb : fa;
-                    const SvcFloorEntry* t = to.find(id, e.major);
-                    if (sig::known(sig::Purpose::Svc, e.key) && (!t || t->version < e.version))
-                        to.raise(st);
-                }
-        }
         int dfd = id_dir(id, false);
         if (dfd < 0)
             continue;
         std::vector<std::string> names = entries(dfd);
-        std::string cur = read_current(dfd, img_.owner), prev = read_name(dfd, kPrev, img_.owner);
+        bool none = false;
+        std::string cur = read_current(dfd, img_.owner, &none), prev = read_name(dfd, kPrev, img_.owner);
+        if (cur.empty() && !none) {
+            fprintf(stderr, "funeos: svc: %s current not read, the app refused\n", id.c_str());
+            close(dfd);
+            continue;
+        }
         if (!prev.empty() && prev == cur) {
             unlinkat(dfd, kPrev, 0);
             sync_dir(dfd);
             prev.clear();
         }
         SvcHeader h;
-        SvcSig c = cur.empty() ? SvcSig::Missing : check_pair(dfd, cur, nullptr, h, &cancel);
+        auto fits = [&](const std::string& pair, SvcHeader& ph) {
+            SvcSig c = check_pair(dfd, pair, nullptr, ph, &cancel, false);
+            return c != SvcSig::Ok ? c : floor_check(ph.st.app, ph.st.major, ph.st.version, false);
+        };
+        SvcSig c = cur.empty() ? SvcSig::Missing : fits(cur, h);
         if (cut()) {
             close(dfd);
             break;
         }
-        if (c == SvcSig::Ok && prev.empty())
-            raise(h.st);
+        SvcHeader held;
+        bool bare = c == SvcSig::Ok && !prev.empty() && f.missing();
+        if (bare && fits(prev, held) != SvcSig::Ok) {
+            fprintf(stderr, "funeos: svc: %s previous pair does not check, its window dropped\n", id.c_str());
+            unlinkat(dfd, kPrev, 0);
+            sync_dir(dfd);
+            prev.clear();
+        }
+        if (c == SvcSig::Ok && prev.empty() && !raise(h.st))
+            fprintf(stderr, "funeos: svc: %s floor not raised\n", id.c_str());
+        else if (bare && !prev.empty() && !raise(held.st))
+            fprintf(stderr, "funeos: svc: %s floor not raised for its previous pair\n", id.c_str());
         std::string retry, best;
-        if (c != SvcSig::Ok && c != SvcSig::Io) {
+        if (cur.empty()) {
             uint32_t version = 0;
             for (const std::string& n : names) {
                 if (n.size() < 5 || n.compare(n.size() - 4, 4, ".sig") != 0)
                     continue;
                 std::string pair = n.substr(0, n.size() - 4);
                 SvcHeader ph;
-                if (name_ok(pair) && pair != cur && check_pair(dfd, pair, nullptr, ph, &cancel) == SvcSig::Ok &&
-                    ph.st.app == id && ph.st.version >= version) {
+                if (name_ok(pair) && fits(pair, ph) == SvcSig::Ok && ph.st.app == id && ph.st.version >= version) {
                     best = pair;
                     version = ph.st.version;
+                    h = std::move(ph);
                 }
             }
             if (cut()) {
                 close(dfd);
                 break;
             }
-            if (!best.empty() && set_current(dfd, best))
+            if (!best.empty() && set_current(dfd, best)) {
                 cur = best;
-            else if (!best.empty())
-                retry = best;
-            if (cur == best)
                 prev.clear();
+                if (!raise(h.st))
+                    fprintf(stderr, "funeos: svc: %s floor not raised\n", id.c_str());
+            } else if (!best.empty()) {
+                retry = best;
+                fprintf(stderr, "funeos: svc: %s current not set, the app refused until the next start\n", id.c_str());
+                std::lock_guard<std::mutex> g(unset_mu_);
+                unset_.insert(id);
+            }
         }
-        bool cur_ok = !cur.empty() && (c == SvcSig::Ok || c == SvcSig::Io || cur == best);
+        bool cur_ok = !cur.empty();
         size_t kept = 0;
         auto of = [](const std::string& n, const std::string& pair) {
             if (pair.empty())
@@ -1028,6 +1030,7 @@ void SvcInstalls::clean(const std::function<bool()>& cancel)
             sync_dir(a);
     }
     close(a);
+    cleaned_ = true;
 }
 
 const char* svc_stage_error_name(SvcStageErr e)
@@ -1205,6 +1208,7 @@ void SvcAppVerifier::clean()
 std::vector<SvcListed> SvcAppVerifier::list()
 {
     std::vector<SvcListed> out = b_.list();
+    std::string dw = b_.dev_why();
     for (const std::string& id : i_.installed()) {
         SvcHeader h;
         SvcManifestError e = SvcManifestError::None;
@@ -1213,13 +1217,15 @@ std::vector<SvcListed> SvcAppVerifier::list()
         if (it != out.end() && (it->dev || (it->why.empty() && c == SvcSig::Ok &&
                                             it->manifest.version > h.manifest.version)))
             continue;
-        if (it != out.end() && it->why.empty() && c != SvcSig::Ok)
-            continue;
         SvcListed l;
         l.id = id;
         l.fit = e;
         if (c != SvcSig::Ok)
             l.why = listed_why(c, e);
+        if (!dw.empty()) {
+            l.why = dw;
+            l.dev = true;
+        }
         l.manifest = std::move(h.manifest);
         if (it != out.end())
             *it = std::move(l);
@@ -1233,20 +1239,27 @@ std::vector<SvcListed> SvcAppVerifier::list()
 bool SvcAppVerifier::open(const std::string& id, SvcVerified& out, std::string& why)
 {
     out = SvcVerified();
+    why = b_.dev_why();
+    if (!why.empty())
+        return false;
     SvcVerified img;
     std::string iwhy;
     bool image = b_.open(id, img, iwhy);
     std::vector<SvcListed> listed = b_.list();
     auto it = std::find_if(listed.begin(), listed.end(), [&](const SvcListed& l) { return l.id == id; });
-    bool dev = it != listed.end() && it->dev;
-    std::string cur = i_.current(id);
+    bool dev = it != listed.end() && it->dev, bad = false;
+    std::string cur = i_.current(id, &bad);
+    if (dev && !image) {
+        why = iwhy;
+        return false;
+    }
     if (image && dev) {
         if (!cur.empty())
             fprintf(stderr, "funeos: svc: %s dev dir shadows the installed %s\n", id.c_str(), cur.c_str());
         out = std::move(img);
         return true;
     }
-    if (!cur.empty()) {
+    if (!cur.empty() || bad) {
         SvcHeader h;
         int fd = -1;
         SvcSig c = i_.open(id, fd, h);
@@ -1260,7 +1273,9 @@ bool SvcAppVerifier::open(const std::string& id, SvcVerified& out, std::string& 
         }
         if (fd >= 0)
             ::close(fd);
-        if (!image) {
+        if (c != SvcSig::Ok) {
+            if (image)
+                ::close(img.fd);
             why = svc_sig_name(c);
             return false;
         }

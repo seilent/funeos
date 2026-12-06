@@ -4,6 +4,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -90,7 +91,7 @@ public:
     SvcSig remove(const std::string& id);
     std::vector<std::string> installed() const;
     void clean(const std::function<bool()>& cancel = nullptr);
-    std::string current(const std::string& id) const;
+    std::string current(const std::string& id, bool* bad = nullptr) const;
     std::string previous(const std::string& id) const;
     uint32_t order(const std::string& id) const;
     bool icon(const std::string& id, std::string& png) const;
@@ -111,8 +112,9 @@ private:
                       const std::function<bool()>* cancel = nullptr, bool floor = true);
     SvcSig head(int src, uint64_t size, SvcHeader& h, std::vector<uint8_t>& raw) const;
     bool stop(SvcStep s) const { return cut_ && cut_(s); }
-    bool floors(SvcFloor& a, SvcFloor& b, const std::string& id) const;
-    SvcSig floor_check(const std::string& id, uint8_t major, uint32_t version) const;
+    bool floor_load(SvcFloor& f) const;
+    bool unset(const std::string& id) const;
+    SvcSig floor_check(const std::string& id, uint8_t major, uint32_t version, bool present) const;
     bool raise(const sig::SvcStatement& st);
     bool set_current(int dfd, const std::string& name);
     uint32_t next_order();
@@ -123,7 +125,10 @@ private:
     std::function<uint32_t(const std::string&)> image_version_;
     std::vector<SvcMinimum> minimum_ = svc_compiled_minimum();
     std::atomic<uint32_t> epoch_{0};
+    std::atomic<bool> cleaned_{false};
     std::recursive_mutex mu_;
+    mutable std::mutex unset_mu_;
+    std::set<std::string> unset_;
 };
 
 class SvcAppVerifier : public SvcVerifier {
@@ -133,6 +138,7 @@ public:
     bool open(const std::string& id, SvcVerified& out, std::string& why) override;
     void clean() override;
     std::vector<SvcListed> list() override;
+    uint32_t gen() const override { return b_.gen(); }
     SvcInstalls& installs() { return i_; }
 
 private:

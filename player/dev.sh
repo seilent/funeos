@@ -64,7 +64,7 @@ if [[ -n $svc ]]; then
     src=$out/svc/$svc d=$dev/svc/$svc
     [[ -f $src/funeos-$svc && -f $src/manifest ]] ||
         { echo "dev.sh: no $src/funeos-$svc and manifest, $svc is not in build/lib/svc.txt" >&2; exit 1; }
-    a shell "umask 077; mkdir -p $dev/svc && chmod 700 $dev/svc && rm -rf $d.tmp && mkdir -m 700 $d.tmp"
+    a shell "umask 077; mkdir -p $dev/svc && chown 0:0 $dev/svc && chmod 700 $dev/svc && rm -rf $d.tmp && mkdir -m 700 $d.tmp"
     for f in "funeos-$svc" manifest; do
         a push "$src/$f" "$d.tmp/$f"
         have=$(a shell "md5sum $d.tmp/$f" | cut -c1-32)
@@ -73,6 +73,9 @@ if [[ -n $svc ]]; then
     res=$(a shell "umask 077; chmod 755 $d.tmp/funeos-$svc && chmod 644 $d.tmp/manifest && chown -R 0:0 $d.tmp && rm -rf $d && mv $d.tmp $d 2>&1")
     res=${res//$'\r'/}
     [[ -z $res ]] || { echo "dev.sh: $res" >&2; exit 1; }
+    modes=$(a shell "ls -ldn $dev/svc $d" | tr -d '\r' | tr -s ' ' | cut -d' ' -f1,3,4)
+    [[ $modes == $'drwx------ 0 0\ndrwx------ 0 0' ]] ||
+        { echo "dev.sh: $dev/svc and $d read ${modes//$'\n'/, }, want drwx------ 0 0" >&2; exit 1; }
     echo "dev.sh: $d pushed, read by a test key funeos at the helper's next start (a new id at the next funeOS start)"
     exit 0
 fi

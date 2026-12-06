@@ -589,6 +589,7 @@ private:
         std::vector<uint64_t> ids, want;
         std::vector<std::pair<uint64_t, uint64_t>> seed;
         std::vector<std::pair<std::string, uint8_t>> floor_keys;
+        std::vector<std::pair<std::string, uint64_t>> art_old;
         std::string ref;
         SvcClaim claim;
         bool hold = false, update = false, all = false;
@@ -821,7 +822,7 @@ private:
     int64_t progress_at_ = -1;
     uint64_t progress_shown_ = 0, apps_key_ = 0;
     bool apps_edge_ = false;
-    uint32_t act_seq_ = 0;
+    uint32_t act_seq_ = 0, verifier_gen_ = 0;
     int net_holds_ = 0, low_reads_ = 0, hard_reads_ = 0;
     int64_t mem_at_ = 0;
 

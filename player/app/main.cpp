@@ -12211,9 +12211,9 @@ int main(int argc, char** argv)
     SvcInstalls svc_installs(dirs.data + "/svc", svi);
     svc_installs.set_image_version([&svc_builtin](const std::string& id) {
         for (const SvcListed& l : svc_builtin.list())
-            if (l.id == id && !l.dev && l.why.empty())
-                return l.manifest.version;
-        return (uint32_t)0;
+            if (l.id == id && l.dev && l.why.empty())
+                return (uint32_t)0;
+        return svc_builtin.image_version(id);
     });
     SvcAppVerifier svc_verifier(svc_builtin, svc_installs);
     std::unique_ptr<SvcManager> svc;

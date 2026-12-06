@@ -1,6 +1,9 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <mutex>
 #include <string>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -30,6 +33,7 @@ public:
     virtual bool open(const std::string& id, SvcVerified& out, std::string& why) = 0;
     virtual void clean() {}
     virtual std::vector<SvcListed> list() { return {}; }
+    virtual uint32_t gen() const { return 0; }
 };
 
 struct SvcImageDirs {
@@ -80,12 +84,19 @@ public:
     bool open(const std::string& id, SvcVerified& out, std::string& why) override;
     void clean() override;
     std::vector<SvcListed> list() override;
+    std::string dev_why() const;
+    uint32_t image_version(const std::string& id) const;
+    uint32_t gen() const override { return gen_.load(); }
 
 private:
     int root(const std::string& path, mode_t deny) const;
-    bool check(const std::string& id, int* fd, SvcListed& out) const;
+    bool check(const std::string& id, int* fd, SvcListed& out, bool image_only = false) const;
+    void said(const std::string& path, int err) const;
 
     SvcImageDirs d_;
+    mutable std::mutex said_mu_;
+    mutable std::map<std::string, int> said_;
+    mutable std::atomic<uint32_t> gen_{0};
 };
 
 }

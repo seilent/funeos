@@ -69,6 +69,22 @@ for f in "${rcs[@]}"; do
 done
 echo "verify: ${rcs[*]}: none of the ${#banned[@]} banned lines, ${roots[*]} and any adbd or sshd binary disabled" \
     "where defined, no USB storage property on an internal partition, no sbin/funeos-adb.sh"
+n=0
+for f in "${rcs[@]}"; do
+    h=$(norm "$rd/$f" | awk '
+        $1 == "service" || $1 == "on" || $1 == "import" { s = $1 == "service" && $2 == "funeos"; if (s) print "service" }
+        $1 == "setrlimit" && ($2 == 8 || $2 == 14) { print "bad " $0; next }
+        s && ($1 == "cgroup" || $1 == "capabilities" || $1 == "seclabel" || $1 == "writepid" ||
+            ($1 == "user" && $2 != "root")) { print "bad " $0 }')
+    n=$((n + $(grep -c '^service$' <<< "$h" || true)))
+    h=$(sed -n 's/^bad //p' <<< "$h" | paste -sd'|')
+    [[ -z $h ]] || die "$f limits funeos's start: $h"
+done
+((n == 1)) || die "the rc files define the funeos service $n times, want 1"
+h=$(find "$rd" "$sys" -name sepolicy | head -n 1)
+[[ -z $h ]] || die "$h is in the image"
+echo "verify: the funeos service once, as root, with no cgroup, capabilities, seclabel or writepid line, no" \
+    "setrlimit 8 or 14 in any rc file, no sepolicy"
 h=$(find "$sys" "$rd" -type f -perm /6000 | head -n 1)
 [[ -z $h ]] || die "$h is setuid or setgid"
 echo "verify: no setuid or setgid file"

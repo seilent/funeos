@@ -638,7 +638,7 @@ cmd_dlm() {
     { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
-    "$r/usr/bin/funeos-fbmsg" --chord 2000 "Keep holding" "$f" "$@" "$a" ${b:+"$b"} ${c:+"$c"} &
+    "$r/usr/bin/funeos-fbmsg" --chord 2000 "Keep holding." "$f" "$@" "$a" ${b:+"$b"} ${c:+"$c"} &
     p=$!
     if put "$dlmp" "$p"; then
         wait "$p" || rc=$?
@@ -1359,7 +1359,7 @@ plinstall() {
 
 fix_words() {
     if [ $fam = mt8590 ] && [ -n "$dlm" ]; then
-        echo "To reinstall, plug into a computer"
+        echo "To reinstall, plug it into a computer"
         echo "and hold Play and Volume Down."
         return 0
     fi
@@ -1485,7 +1485,7 @@ to_rec() {
     local i=0 rc=0 l2="$2" e="$4"
     if ! put_n 0; then
         say "$1, runs not reset"
-        a105_msg "$l2" "Its start count cannot be reset." "Hold Volume Down at power on."
+        a105_msg "$l2" "Hold Volume Down while you turn it on," "then pick BOOT ANDROID."
         quit "$3"
     fi
     if [ -n "$e" ]; then
@@ -1518,10 +1518,10 @@ to_rec() {
     fi
     if [ $rc = 3 ]; then
         say "$1, crash net, no boot try left"
-        a105_msg "$l2" "Android starts at the next restart."
+        a105_msg "$l2" "Android starts the next time" "you turn it on."
     else
         say "$1, crash net, recovery not written"
-        a105_msg "$l2" "Hold Volume Down at power on."
+        a105_msg "$l2" "Hold Volume Down while you turn it on," "then pick BOOT ANDROID."
     fi
     quit "$3"
 }

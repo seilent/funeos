@@ -2843,12 +2843,12 @@ rexport() {
         say "rescue usb storage not set, restart asked"
         return 1
     fi
-    writer_bump
     mtp_stop
     if [ -e "$lock/restart" ] || [ -e "$t/funeos.restart" ]; then
         say "rescue usb storage not set, restart asked during the mtp stop"
         return 1
     fi
+    writer_bump
     if adb_want; then
         base_gadget adb "$r/dev/mmcblk0p1"
     else

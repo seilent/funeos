@@ -209,6 +209,11 @@ int chord_wait(int ms)
             for (int dev : devs)
                 close(dev);
             devs = key_devs();
+            if (devs.empty() && ino < 0) {
+                fprintf(stderr, "fbmsg: no key device in /dev/input\n");
+                rc = 1;
+                break;
+            }
         }
     }
     for (int dev : devs)

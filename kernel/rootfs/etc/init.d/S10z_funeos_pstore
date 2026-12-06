@@ -11,6 +11,7 @@ wdt=$r/usr/bin/funeos-wdt
 rsr_a=0x10000008
 cpspr_a=0x10000034
 cpsppr_a=0x10000038
+rsr_por=1
 rsr_wdt=2
 window=60
 
@@ -74,7 +75,8 @@ classify() {
         case "$cpspr" in
             0x00003535) kind=reboot ;;
             0x00001a1a) kind=recovery ;;
-            *) kind=wdt ;;
+            0x00000000 | none) kind=wdt ;;
+            *) bit $rsr_por && kind=poweron || kind=wdt ;;
         esac
         [ $kind = reboot ] && has 'pmsg-ramoops-*' ' funeos\.sh\[[0-9]*]: dreboot$' && kind=dreboot
     elif [ "$cpspr" = 0x00001a1a ]; then

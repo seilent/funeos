@@ -335,6 +335,14 @@ struct FrameScratch {
         Xform xf;
         int w = 0, h = 0, x0 = 0, x1 = 0;
     };
+    struct Inked {
+        std::vector<int16_t> x0, x1;
+        const void* px = nullptr;
+        int w = 0, h = 0, stride = 0;
+        Pix ground = 0;
+        uint32_t takes = 0;
+        bool ok = false;
+    };
     static constexpr size_t kTables = 4, kStale = 64, kKeptRows = 4, kKeptTurns = 16;
     Level lv[kFrameDepth];
     KeptRows rows[kKeptRows];
@@ -356,6 +364,10 @@ struct FrameScratch {
     std::vector<Table> tables;
     std::unique_ptr<FrameInk> fresh;
     std::unique_ptr<FlatRows> flat;
+    Inked inked;
+    bool ink_on = false;
+    uint32_t ink_was = 0, ink_now = 0;
+    uint64_t ground_inked = 0, ground_of = 0;
     size_t table_cap = SIZE_MAX;
     bool occlude = true, fuse = true, own = true, fold = true, use_tables = true, check = false, cover_cut = true;
     bool copies = true;

@@ -2442,7 +2442,8 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
     }
 }
 
-void ground_rows(const Frame& f, Canvas& c, const FrameSources& src, const Plan& pl, FrameScratch& sc, int first)
+void ground_rows(const Frame& f, Canvas& c, const FrameSources& src, const Plan& pl, FrameScratch& sc, int first,
+                 bool inked)
 {
     if (!pl.ground)
         return;
@@ -2498,6 +2499,15 @@ void ground_rows(const Frame& f, Canvas& c, const FrameSources& src, const Plan&
                 Surface d = c.surface();
                 for (int r = y; r < e; r++)
                     kern::fill_lines(d.px + d.index(x, r), strip_row(f, src, first, pl.lead, clip, r), k - x);
+            } else if (inked) {
+                prof::Scope ps(prof::Ground);
+                Surface d = c.surface();
+                Pix g = LiveF::pack(f.ground);
+                for (int r = y; r < e; r++) {
+                    int a = std::max(x, (int)sc.inked.x0[(size_t)r]), b = std::min(k, (int)sc.inked.x1[(size_t)r]);
+                    if (a < b)
+                        kern::fill_lines(d.px + d.index(a, r), g, b - a);
+                }
             } else {
                 c.ground(Rect{x, y, k, e}, f.ground);
             }
@@ -2571,6 +2581,7 @@ size_t FrameScratch::bytes() const
         n += fresh->bytes();
     if (flat)
         n += flat->bytes();
+    n += (inked.x0.capacity() + inked.x1.capacity()) * sizeof(int16_t);
     n += table_bytes(*this) + stale.capacity() * sizeof(stale[0]) +
          (row_cover.capacity() + row_fuse.capacity() + row_under.capacity() + row_fill.capacity() + row_k.capacity()) +
          row_g.capacity() * sizeof(Pix) +
@@ -2607,6 +2618,7 @@ void FrameScratch::release()
     std::vector<int>().swap(over_y);
     drop_scrim();
     drop_flat();
+    inked = Inked{};
     map_scale = 0;
     mip.reset();
     lin.reset();
@@ -3495,8 +3507,64 @@ void frame_mark_owed(Frame& f, const std::bitset<Frame::kOps>& owed)
             f.ops[i].version ^= 0x80000000u;
 }
 
+namespace {
+
+bool ground_used(const Frame& f, const Tgt& t, const Plan& pl)
+{
+    if (!(f.flags & kFrameFull) || t.m || !same_rect(t.clip.intersect(t.s.rect()), t.s.rect()) || !pl.on ||
+        !pl.ground || pl.strips || pl.cols || pl.fuse || pl.under || pl.own)
+        return false;
+    for (int i = 0; i < f.n; i++)
+        if (f.ops[i].kind == OpKind::Group)
+            return false;
+    return true;
+}
+
+bool ink_held(const Frame& f, const Tgt& t, const FrameScratch& sc)
+{
+    const FrameScratch::Inked& k = sc.inked;
+    return k.ok && k.px == t.s.px && k.w == t.s.w && k.h == t.s.h && k.stride == t.s.stride &&
+           k.ground == LiveF::pack(f.ground) && k.takes == sc.ink_was;
+}
+
+void ink_write(const Frame& f, const Tgt& t, FrameScratch& sc, bool held)
+{
+    prof::Scope ps(prof::GroundInk);
+    FrameScratch::Inked& k = sc.inked;
+    size_t h = (size_t)t.s.h;
+    uint64_t n = held ? 0 : (uint64_t)t.s.w * h;
+    for (size_t y = 0; held && y < h; y++)
+        n += k.x1[y] > k.x0[y] ? (uint64_t)(k.x1[y] - k.x0[y]) : 0;
+    sc.ground_inked += n;
+    sc.ground_of += (uint64_t)t.s.w * h;
+    k.x0.assign(h, (int16_t)t.s.w);
+    k.x1.assign(h, 0);
+    Rect clip = t.clip.intersect(t.s.rect());
+    for (int i = 0; i < f.n; i++) {
+        const Op& o = f.ops[i];
+        if (o.kind == OpKind::End)
+            continue;
+        Rect b = (o.kind == OpKind::Quad ? op_bounds(o) : o.src).intersect(o.clip).intersect(kScreen).intersect(clip);
+        for (int y = b.y0; y < b.y1; y++) {
+            k.x0[(size_t)y] = (int16_t)std::min((int)k.x0[(size_t)y], b.x0);
+            k.x1[(size_t)y] = (int16_t)std::max((int)k.x1[(size_t)y], b.x1);
+        }
+    }
+    k.px = t.s.px;
+    k.w = t.s.w;
+    k.h = t.s.h;
+    k.stride = t.s.stride;
+    k.ground = LiveF::pack(f.ground);
+    k.takes = sc.ink_now;
+    k.ok = true;
+}
+
+}
+
 bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc)
 {
+    bool ink_on = sc.ink_on;
+    sc.ink_on = false;
     sc.frames++;
     sc.owed.reset();
     lend_check(f, src, sc);
@@ -3505,16 +3573,23 @@ bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch
     while (first < f.n && f.ops[first].kind == OpKind::End)
         first++;
     Plan pl;
+    bool ink = false, held = false;
     {
         prof::Scope pp(prof::FramePlan);
         plan_frame(f, t, src, sc, first, pl);
-        ground_rows(f, c, src, pl, sc, first);
+        ink = ink_on && ground_used(f, t, pl);
+        held = ink && ink_held(f, t, sc);
+        ground_rows(f, c, src, pl, sc, first, held);
         owned_ground(f, t, pl, sc);
     }
     bool ok = true;
     sc.scrim_used = false;
     sc.mv_used = false;
     draw_range(f, 0, f.n, t, 0, 0, kScreen, src, sc, 0, 0, first, ok, pl.on ? &pl : nullptr);
+    if (ink)
+        ink_write(f, t, sc, held);
+    else if (ink_on)
+        sc.inked.ok = false;
     if (!sc.scrim_used)
         sc.drop_scrim();
     if (!sc.mv_used)

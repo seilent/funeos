@@ -93,11 +93,24 @@ public:
     int64_t period_us() const { return te_t_ / 1000; }
     void set_show_lead(int ms) { show_lead_ms_ = ms; }
 
-    S draw_target() const { return back_; }
-    S warp_target() const { return back_; }
-    S turn_target() const { return back_; }
+    S draw_target() const
+    {
+        takes_++;
+        return back_;
+    }
+    S warp_target() const
+    {
+        takes_++;
+        return back_;
+    }
+    S turn_target() const
+    {
+        takes_++;
+        return back_;
+    }
     S screen() const { return back_; }
     S last() const { return {}; }
+    uint32_t takes() const { return takes_; }
 
     bool pan_records() const { return false; }
     int64_t wait_ns() const { return wait_ns_; }
@@ -211,6 +224,7 @@ private:
     uint32_t presents_ = 0;
     uint32_t frame_presents_ = 0;
     uint32_t fulls_ = 0;
+    mutable uint32_t takes_ = 0;
     int show_lead_ms_ = 0;
     bool scope_ = false;
     bool held_ = false;

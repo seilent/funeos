@@ -206,6 +206,7 @@ trait kBackdropRows 0
 trait kMixBands 0
 trait kFlatRuns 0
 trait kMoveGroundCut 0
+trait kGroundInked 0
 trait kSaverPhases 4
 trait kBtCleared 1
 trait kReceiverPeriod 512

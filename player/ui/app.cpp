@@ -35798,7 +35798,7 @@ void App::move_ops(Frame& f, int64_t at)
             place(o, kOne, fx_int(fx_round(v.at(Part::LeavePivots, Prop::X, at))) + m.leave_ox,
                   fx_int(fx_round(v.at(Part::LeavePivots, Prop::Y, at))) + m.leave_oy);
         }
-    int chrome_op = -1, home_op = -1;
+    int chrome_op = -1, home_op = -1, arrive_op = -1;
     if (!m.from_home && !m.turn && !m.leave_held && f.add(OpKind::Paint, kMoveLeaveChrome))
         chrome_op = f.n - 1;
     Xform hx;
@@ -35903,8 +35903,11 @@ void App::move_ops(Frame& f, int64_t at)
             place(o, s, ox - fx_mul(ox, s) + v.at(Part::Pivots, Prop::X, at), oy - fx_mul(oy, s));
         }
     if (!m.to_home)
-        if (Op* o = f.add(OpKind::Paint, kMoveChrome))
+        if (Op* o = f.add(OpKind::Paint, kMoveChrome)) {
             o->src = kScreen;
+            if (board::kGroundInked)
+                arrive_op = f.n - 1;
+        }
     mv_.word_drawn = mv_.start_drawn = mv_.leave_sprite = mv_.arrive_sprite = false;
     fx hext = fx_int(std_px(tok::pivotTop) - std_px(tok::page_headerBaseline));
     Sample word_sample = mode_on(tok::motion_wordSample, "linear") ? Sample::Linear : Sample::Nearest;
@@ -36011,9 +36014,11 @@ void App::move_ops(Frame& f, int64_t at)
         alpha256(v.at(Part::Peek, Prop::A, at)) == 0 && !(word && m.start_drawn)) {
         std::copy(f.ops + home_op + 1, f.ops + f.n, f.ops + home_op);
         f.n--;
+        if (arrive_op > home_op)
+            arrive_op--;
         home_op = -1;
     }
-    for (int i : {chrome_op, home_op})
+    for (int i : {chrome_op, arrive_op, home_op})
         if (i >= 0)
             f.ops[i].src = f.ops[i].bounds = move_paint_bounds(f.ops[i]);
 }

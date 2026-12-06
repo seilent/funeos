@@ -11174,6 +11174,9 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
     }
     printf("funeos: %s phase %s overlay %d focus %d tracks %u -> %s\n", screen.c_str(), phase_name(app.phase()),
            (int)app.overlay(), app.focus(), snap ? snap->tracks() : 0, path.c_str());
+    if (const FrameScratch& fs = app.frame_scratch(); fs.ground_of)
+        printf("funeos: %s ground inked %llu of %llu px\n", screen.c_str(), (unsigned long long)fs.ground_inked,
+               (unsigned long long)fs.ground_of);
     if (shot_sys.kept)
         printf("funeos: %s usb keep %d\n", screen.c_str(), shot_sys.kept);
     if (kind == "album" && f.size() > 3 && std::find(f.begin() + 3, f.end(), "rowdrag") != f.end())
@@ -14256,6 +14259,7 @@ int main(int argc, char** argv)
                 }
             }
             st.scrim(app.frame_scratch().scrim_spans, app.frame_scratch().scrim_gaps);
+            st.ground(app.frame_scratch().ground_inked, app.frame_scratch().ground_of);
             st.frame(ph, work, b, q, p.posted_seq(), p.pan_records(), log_info_on() ? (uint32_t)p.period_us() : 0,
                      app.np_shifts(), app.arrive_misses(), FrameRing::us_of(app.take_leave_band()), np_move,
                      app.none_ticks() != none0, input);

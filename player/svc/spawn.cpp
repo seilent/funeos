@@ -4,6 +4,7 @@
 #include <csignal>
 #include <cstdio>
 #include <fcntl.h>
+#include <linux/capability.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -58,7 +59,25 @@ void put_num(char* b, size_t& n, size_t cap, int v)
 
 pid_t svc_spawn(const SvcSpawn& s)
 {
-    std::vector<char*> argv{const_cast<char*>(s.name.c_str()), nullptr};
+    std::vector<char*> argv;
+    for (const std::string& a : s.argv)
+        argv.push_back(const_cast<char*>(a.c_str()));
+    if (argv.empty())
+        argv.push_back(const_cast<char*>(s.name.c_str()));
+    argv.push_back(nullptr);
+    __user_cap_header_struct cap_h{_LINUX_CAPABILITY_VERSION_3, 0};
+    __user_cap_data_struct cap_d[2] = {};
+    for (int c : s.ambient) {
+        if (c < 0 || c > CAP_LAST_CAP) {
+            errno = EINVAL;
+            return -1;
+        }
+        uint32_t b = 1u << (c % 32);
+        cap_d[c / 32].effective |= b;
+        cap_d[c / 32].permitted |= b;
+        cap_d[c / 32].inheritable |= b;
+    }
+    bool caps = !s.ambient.empty();
     std::vector<char*> envp;
     for (const std::string& e : s.env)
         envp.push_back(const_cast<char*>(e.c_str()));
@@ -87,15 +106,18 @@ pid_t svc_spawn(const SvcSpawn& s)
         if (sig != SIGKILL && sig != SIGSTOP)
             sigaction(sig, &dfl, nullptr);
     setsid();
-    int exe = fcntl(s.exe, F_DUPFD_CLOEXEC, 10), ctl = fcntl(s.ctl, F_DUPFD, 10);
-    int data = s.data < 0 ? -1 : fcntl(s.data, F_DUPFD, 10), log = fcntl(s.log, F_DUPFD, 10);
+    int exe = fcntl(s.exe, F_DUPFD_CLOEXEC, 10), ctl = s.ctl < 0 ? -1 : fcntl(s.ctl, F_DUPFD, 10);
+    int data = s.data < 0 ? -1 : fcntl(s.data, F_DUPFD, 10), log = s.log < 0 ? -1 : fcntl(s.log, F_DUPFD, 10);
     int payload = s.payload < 0 ? -1 : fcntl(s.payload, F_DUPFD, 10);
-    if (exe < 0 || ctl < 0 || (s.data >= 0 && data < 0) || log < 0 || (s.payload >= 0 && payload < 0))
+    if (exe < 0 || (s.ctl >= 0 && ctl < 0) || (s.data >= 0 && data < 0) || (s.log >= 0 && log < 0) ||
+        (s.payload >= 0 && payload < 0))
         _exit(110);
-    int null = ::open("/dev/null", O_RDWR | O_CLOEXEC);
-    if (null < 0 || dup2(null, 0) != 0 || dup2(log, 1) != 1 || dup2(log, 2) != 2 || dup2(ctl, 3) != 3 ||
+    int null = ::open("/dev/null", O_RDWR | O_CLOEXEC), out = log >= 0 ? log : null;
+    if (null < 0 || dup2(null, 0) != 0 || dup2(out, 1) != 1 || dup2(out, 2) != 2 || (ctl >= 0 && dup2(ctl, 3) != 3) ||
         (data >= 0 && dup2(data, 4) != 4) || (payload >= 0 && dup2(payload, 5) != 5))
         _exit(111);
+    if (ctl < 0)
+        ::close(3);
     if (data < 0 && payload >= 0)
         ::close(4);
     if (!close_from(payload >= 0 ? 6 : data >= 0 ? 5 : 4, exe))
@@ -115,6 +137,8 @@ pid_t svc_spawn(const SvcSpawn& s)
         child_exit(118, "chroot");
     if (!s.root.empty() && chdir("/") != 0)
         child_exit(118, "chdir root");
+    if (caps && prctl(PR_SET_KEEPCAPS, 1, 0, 0, 0) != 0)
+        child_exit(124, "keepcaps");
     if (s.drop) {
         if (syscall(SYS_setgroups, 0, nullptr) != 0)
             child_exit(115, "setgroups");
@@ -129,6 +153,11 @@ pid_t svc_spawn(const SvcSpawn& s)
             syscall(SYS_getresgid, &gr, &ge, &gs) != 0 || gr != gid || ge != gid || gs != gid)
             child_exit(116, "id check");
     }
+    if (caps && syscall(SYS_capset, &cap_h, cap_d) != 0)
+        child_exit(125, "capset");
+    for (int k : s.ambient)
+        if (prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, (unsigned long)k, 0, 0) != 0)
+            child_exit(126, "ambient");
     errno = 0;
     if (s.pdeath && (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent))
         child_exit(119, "pdeath");

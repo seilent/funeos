@@ -1,4 +1,5 @@
 /bin/sh all player/net/wifi.h
+/bin/busybox kUsbWeb=1 player/sys/usbnet.cpp
 /usr/bin/funeos all player/sys/fwlist.cpp
 /usr/bin/funeos-fatck all player/sys/sd.cpp
 /usr/bin/funeos-fbmsg all player/app/rescue.cpp

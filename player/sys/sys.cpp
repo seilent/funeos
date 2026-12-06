@@ -70,7 +70,7 @@ static_assert(!board::kChargeCurrent[0] || board::kChargeNormal == 780,
 Sys::Sys(const std::string& root, const std::string& run_dir, const std::string& dev_dir, const std::string& data_dir,
          SysOps& ops, SysReaders& r, ChargeOps* charge, SpeedOps* speed)
     : r_(r), ops_(ops), sd_(SdPaths::at(root, run_dir, data_dir), ops, *this), mtp_(MtpPaths::at(root, run_dir), ops),
-      usb_(UsbPaths::at(root, run_dir, dev_dir), sd_, ops, &mtp_),
+      usb_(UsbPaths::at(root, run_dir, dev_dir), sd_, ops, &mtp_), usbnet_(root, run_dir, ops),
       batt_(BatteryPaths::at(root, dev_dir)),
       axp_(root + board::kAxpReg, root + board::kAxpVoltage, data_dir + "/charge.mark", root + board::kCellVoltage),
       charge_(charge ? *charge : axp_), speed_ops_(root + board::kChargeCurrent),
@@ -91,6 +91,7 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
     run_ = run_dir;
     root_ = root;
     kdir_ = data_dir + "/" + kSeedDir;
+    usb_.set_unit_id(usbnet_.unit_id());
 }
 
 bool Sys::open() { return sock_.open(); }
@@ -942,6 +943,7 @@ void Sys::tick(int64_t now)
         read_hold();
         mtp_card();
         usb_.poll();
+        usbnet_.poll(usb_.web_up() && !netoff_);
         bool changed = (charge_.active() || charge_.marked()) && charge_cable();
         if (polls_++ % 5 == 0) {
             batt_.poll(now);
@@ -975,6 +977,7 @@ bool Sys::usb_mtp(bool from_dialog)
 bool Sys::usb_web(bool from_dialog)
 {
     next_ = 0;
+    usbnet_.clear();
     bool ok = usb_.web(from_dialog);
     collect();
     return ok;
@@ -983,6 +986,8 @@ bool Sys::usb_web(bool from_dialog)
 bool Sys::set_usb_mode(UsbMode m, bool user)
 {
     next_ = 0;
+    if (user)
+        usbnet_.clear();
     bool ok = m == UsbMode::Prompt ? usb_.set_row(UsbMode::Storage, user, true) : usb_.set_row(m, user);
     collect();
     return ok;
@@ -991,6 +996,7 @@ bool Sys::set_usb_mode(UsbMode m, bool user)
 bool Sys::leave_storage(UsbLeave why)
 {
     next_ = 0;
+    usbnet_.clear();
     bool ok = usb_.leave(why);
     collect();
     return ok;

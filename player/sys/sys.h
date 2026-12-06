@@ -12,6 +12,7 @@
 #include "uevent.h"
 #include "update.h"
 #include "usb.h"
+#include "usbnet.h"
 #ifdef FD_BOARD_A105
 #include "a105upt.h"
 #endif
@@ -118,7 +119,10 @@ public:
     UsbMode usb_row() const { return usb_.pick(); }
     bool usb_audio() const { return usb_.audio_up(); }
     bool usb_failed() const { return usb_.failed(); }
-    bool usb_switch_failed() const { return usb_.switch_failed(); }
+    bool usb_switch_failed() const
+    {
+        return usb_.switch_failed() || (usbnet_.failed() && usb_.effective() == UsbMode::Web);
+    }
     void set_usb_feedback(bool on) { usb_.set_feedback(on); }
     void usb_resumed() { usb_.resumed(); }
     bool usb_charge_file() const { return usb_.charge_file(); }
@@ -144,7 +148,18 @@ public:
     CardGate& mtp_gate() { return mtp_.gate(); }
     void mtp_off(int64_t bound_ms) { mtp_.off(bound_ms); }
     void mtp_quit(int64_t bound_ms) { usb_.mtp_quit(bound_ms); }
-    void web_quit() { usb_.web_quit(); }
+    void web_quit()
+    {
+        usbnet_.stop();
+        usb_.web_quit();
+    }
+    void set_netoff(bool on) { netoff_ = on; }
+    bool usb_net_off() const { return netoff_; }
+    bool usb_net_up() const { return usbnet_.up(); }
+    bool usb_net_failed() const { return usbnet_.failed(); }
+    const std::string& usb_net_ip() const { return usbnet_.ip(); }
+    const std::string& usb_net_dev() const { return usbnet_.dev(); }
+    void usb_net_clear() { usbnet_.clear(); }
     bool set_usb_mode(UsbMode m, bool user = true);
     void set_usb_start(UsbMode m)
     {
@@ -326,6 +341,7 @@ private:
     SdMachine sd_;
     Mtp mtp_;
     Usb usb_;
+    UsbNet usbnet_;
     Battery batt_;
     AxpOps axp_;
     Charge charge_;
@@ -338,6 +354,7 @@ private:
     int polls_ = 0;
     uint32_t mtp_seen_ = 0;
     bool poweroff_ = false, recovery_ = false, power_wait_ = false, battery_off_ = false, cable_ = false;
+    bool netoff_ = true;
     UsbMode usb_start_ = UsbMode::Storage;
     bool usb_start_set_ = false;
     std::string upt_root_, upt_path_, upt_want_, hold_path_;

@@ -72,16 +72,6 @@ const char* fn_of(UsbMode m, bool adb)
     return m == UsbMode::Charge && adb ? nullptr : "mass_storage.0";
 }
 
-std::string mac_of(const std::string& id, const char* attr)
-{
-    uint64_t h = hash64(id, hash64(attr));
-    char s[18];
-    snprintf(s, sizeof s, "%02x:%02x:%02x:%02x:%02x:%02x", ((unsigned)(h >> 40) & 0xfc) | 0x02,
-             (unsigned)(h >> 32) & 0xff, (unsigned)(h >> 24) & 0xff, (unsigned)(h >> 16) & 0xff,
-             (unsigned)(h >> 8) & 0xff, (unsigned)h & 0xff);
-    return s;
-}
-
 std::atomic<bool> g_ntb_bounds{false};
 
 std::string inquiry_of()
@@ -106,6 +96,16 @@ static_assert(!any_configfs() || board::kUsbOnline[0],
               "a configfs board needs kUsbOnline: an unbound UDC's state is no cable signal");
 
 bool usb_web_listed() { return board::kUsbWeb && g_ntb_bounds.load(); }
+
+std::string usb_mac(const std::string& id, const char* attr)
+{
+    uint64_t h = hash64(id, hash64(attr));
+    char s[18];
+    snprintf(s, sizeof s, "%02x:%02x:%02x:%02x:%02x:%02x", ((unsigned)(h >> 40) & 0xfc) | 0x02,
+             (unsigned)(h >> 32) & 0xff, (unsigned)(h >> 24) & 0xff, (unsigned)(h >> 16) & 0xff,
+             (unsigned)(h >> 8) & 0xff, (unsigned)h & 0xff);
+    return s;
+}
 
 UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const std::string& dev_dir)
 {
@@ -964,7 +964,7 @@ int Usb::bind_set(UsbMode to, Owner own)
         e = ops_.mkdir(g + "/functions/" + fn);
     if (fn && !exists(c + fn) && ncm) {
         for (const char* a : {"dev_addr", "host_addr"})
-            e = e ? e : ops_.put(g + "/functions/" + fn + "/" + a, mac_of(unit_id_, a));
+            e = e ? e : ops_.put(g + "/functions/" + fn + "/" + a, usb_mac(unit_id_, a));
     } else if (fn && !exists(c + fn)) {
         for (const auto& a : audio ? kUacAttrs : kStorageAttrs)
             e = e ? e : ops_.put(g + "/functions/" + fn + "/" + a.first, a.second);

@@ -603,6 +603,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     num("kCmaKb", board::kCmaKb);
     flag("kHosted", board::kHosted);
     flag("kHasWifi", board::kHasWifi);
+    flag("kUsbWeb", board::kUsbWeb);
     num("kWebPeers", board::kWebPeers);
     text("kWebRoot", board::kWebRoot);
     flag("kExecveat", board::kExecveat);

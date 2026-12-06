@@ -21,6 +21,7 @@ static_assert(!board::kUsbWeb || (board::kUsbCleared && board::kHasWifi && board
               "kUsbWeb needs a cleared configfs gadget, the web helper and a DHCP account");
 
 bool usb_web_listed();
+std::string usb_mac(const std::string& id, const char* attr);
 
 inline std::vector<UsbMode> usb_picks()
 {

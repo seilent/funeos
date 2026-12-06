@@ -15749,6 +15749,7 @@ int main(int argc, char** argv)
         if (sys) {
             sys->tick(nms);
 #if FD_NET
+            sys->set_netoff(!net || !net->up() || net->netoff());
             if (svc) {
                 svc->card_ready(sys->sd_state() == SdState::Mounted, sys->card_unfinished());
                 bool up = net && net->link_up() && !net->netoff();

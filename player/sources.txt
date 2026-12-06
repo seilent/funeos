@@ -110,6 +110,7 @@ lib sys/fwlist.cpp
 lib sys/fwid.cpp
 lib sys/kseed.cpp
 lib sys/usb.cpp
+lib sys/usbnet.cpp
 lib ui/accent.cpp
 lib ui/palette.cpp
 lib ui/albcol.cpp

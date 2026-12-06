@@ -20890,6 +20890,8 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::LinkHold;
     if (con_active_)
         return SleepBlock::Bluetooth;
+    if (board::kBtRidesSleep && link_ && link_->latched())
+        return SleepBlock::Link;
     if (f.ride) {
         if (link_ && link_->working(now))
             return SleepBlock::Link;

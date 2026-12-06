@@ -78,6 +78,7 @@ cp .config "$o/config-parity.new"
 (( ${#frags[@]} == 3 )) || merge "${frags[@]:3}"
 
 lost=0
+declare -A last lastv
 for f in "${frags[@]}"; do
     while IFS= read -r line; do
         case $line in
@@ -85,6 +86,21 @@ for f in "${frags[@]}"; do
             "# CONFIG_"*" is not set") opt=${line#\# } opt=${opt%% *} want= ;;
             *) continue ;;
         esac
+        last[$opt]=$f lastv[$opt]=$want
+    done < "$k/configs/v1-$f.config"
+done
+for f in "${frags[@]}"; do
+    while IFS= read -r line; do
+        case $line in
+            CONFIG_*=*) opt=${line%%=*} want=$line ;;
+            "# CONFIG_"*" is not set") opt=${line#\# } opt=${opt%% *} want= ;;
+            *) continue ;;
+        esac
+        if [[ $f == required && ${lastv[$opt]} != "$want" ]]; then
+            echo "kernel: v1-${last[$opt]}.config overrides v1-required.config's '${want:-$opt off}'"
+            lost=1
+        fi
+        [[ ${last[$opt]} == "$f" ]] || continue
         have=$(grep -E "^$opt=" .config || true)
         if [[ $have != "$want" ]]; then
             echo "kernel: v1-$f.config asked '${want:-$opt off}', got '${have:-off}'"

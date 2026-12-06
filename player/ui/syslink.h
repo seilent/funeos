@@ -35,6 +35,14 @@ public:
     }
     virtual bool usb_mtp_up() const { return false; }
     virtual bool usb_web_up() const { return false; }
+    virtual bool usb_web_failed() const { return false; }
+    virtual bool usb_net_up() const { return false; }
+    virtual bool usb_net_failed() const { return false; }
+    virtual bool usb_net_off() const { return false; }
+    virtual std::string usb_net_ip() const { return ""; }
+    virtual std::string usb_net_dev() const { return ""; }
+    virtual void usb_net_clear() {}
+    virtual uint32_t usb_net_clears() const { return 0; }
     virtual bool usb_mtp_busy() const { return false; }
     virtual bool usb_switch_failed() const { return false; }
     virtual void keep_playing() = 0;
@@ -193,6 +201,14 @@ public:
     bool usb_web(bool from_dialog) override { return s_.usb_web(from_dialog); }
     bool usb_mtp_up() const override { return s_.usb_mtp_up(); }
     bool usb_web_up() const override { return s_.usb_web_up(); }
+    bool usb_web_failed() const override { return s_.usb_web_failed(); }
+    bool usb_net_up() const override { return s_.usb_net_up(); }
+    bool usb_net_failed() const override { return s_.usb_net_failed(); }
+    bool usb_net_off() const override { return s_.usb_net_off(); }
+    std::string usb_net_ip() const override { return s_.usb_net_ip(); }
+    std::string usb_net_dev() const override { return s_.usb_net_dev(); }
+    void usb_net_clear() override { s_.usb_net_clear(); }
+    uint32_t usb_net_clears() const override { return s_.usb_net_clears(); }
     bool usb_mtp_busy() const override { return s_.usb_mtp_busy(); }
     bool usb_switch_failed() const override { return s_.usb_switch_failed(); }
     void keep_playing() override { s_.keep_playing(); }

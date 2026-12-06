@@ -21,6 +21,9 @@ static_assert(!board::kUsbWeb || (board::kUsbCleared && board::kHasWifi && board
               "kUsbWeb needs a cleared configfs gadget, the web helper and a DHCP account");
 
 bool usb_web_listed();
+#ifndef FD_ALSA
+void usb_web_shot();
+#endif
 std::string usb_mac(const std::string& id, const char* attr);
 
 inline std::vector<UsbMode> usb_picks()
@@ -61,6 +64,7 @@ public:
     void set_mtp_hook(std::function<bool()> f) { mtp_hook_ = std::move(f); }
     bool web(bool from_dialog);
     bool web_up() const { return current_ == UsbMode::Web && plugged_; }
+    bool web_failed() const { return plugged_ && switch_failed_ && tried_mode_ == UsbMode::Web; }
     void web_quit();
     void set_unit_id(std::string id) { unit_id_ = std::move(id); }
     bool configured() const { return state_ == "CONFIGURED" && !gone_; }

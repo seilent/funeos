@@ -97,6 +97,10 @@ static_assert(!any_configfs() || board::kUsbOnline[0],
 
 bool usb_web_listed() { return board::kUsbWeb && g_ntb_bounds.load(); }
 
+#ifndef FD_ALSA
+void usb_web_shot() { g_ntb_bounds = true; }
+#endif
+
 std::string usb_mac(const std::string& id, const char* attr)
 {
     uint64_t h = hash64(id, hash64(attr));

@@ -35,9 +35,9 @@ constexpr bool web_in_root(const char* path, const char* root)
 void web_dev_spawn(const std::string& dev, std::string& exe, std::string& root);
 
 struct WebWant {
-    bool hold = false, run = false;
+    bool hold = false, run = false, radio = false;
     uint32_t opening = 0;
-    std::string ip;
+    std::string ip, dev;
 };
 
 struct WebBrowser {
@@ -118,7 +118,8 @@ struct WebAnswer {
 
 struct WebModel {
     std::string address, user, browser;
-    bool ready = false, running = false, armed = false, slowed = false, unsaved = false, browsing = false;
+    bool ready = false, running = false, latched = false, armed = false, slowed = false, unsaved = false,
+         browsing = false;
     int sessions = 0, tries = 0;
     int64_t wait = 0;
     std::vector<std::string> ips;
@@ -132,8 +133,9 @@ struct WebModel {
     bool operator==(const WebModel& o) const
     {
         return address == o.address && user == o.user && browser == o.browser && browsing == o.browsing &&
-               ready == o.ready && running == o.running && armed == o.armed && slowed == o.slowed &&
-               unsaved == o.unsaved && sessions == o.sessions && tries == o.tries && wait == o.wait && ips == o.ips &&
+               ready == o.ready && running == o.running && latched == o.latched && armed == o.armed &&
+               slowed == o.slowed && unsaved == o.unsaved && sessions == o.sessions && tries == o.tries &&
+               wait == o.wait && ips == o.ips &&
                browsers == o.browsers && ask == o.ask && used == o.used && changes == o.changes &&
                trash == o.trash && data_low == o.data_low && trashed == o.trashed && now == o.now;
     }
@@ -144,6 +146,7 @@ class WebSend {
 public:
     virtual ~WebSend() {}
     virtual void arm() = 0;
+    virtual void page(bool open) = 0;
     virtual void answer(uint32_t gen, bool ok, int64_t now) = 0;
     virtual void forget(uint32_t id, int64_t now) = 0;
     virtual void forget_all(int64_t now) = 0;

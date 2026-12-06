@@ -187,7 +187,6 @@ public:
     bool ready() const { return ready_; }
     bool loaded() const { return loaded_; }
     bool remake();
-    const std::string& why() const { return why_; }
     const std::array<uint8_t, proto::webIdBytes>& id() const { return id_; }
     const WebAccount* account() const { return account_.user.empty() ? nullptr : &account_; }
     void set_account(const WebAccount& a);
@@ -236,7 +235,7 @@ private:
     void fake_done();
     std::shared_ptr<WebOp> track(std::shared_ptr<WebOp> op, uint8_t files);
 
-    std::string dir_, why_;
+    std::string dir_;
     Persist* persist_;
     WebRandom rng_;
     std::array<uint8_t, proto::webIdBytes> id_{};

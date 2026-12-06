@@ -1110,16 +1110,18 @@ std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const 
         return {value};
     std::vector<std::string> best{value};
     int narrow = 0;
-    for (size_t sp = value.find(' '); sp != std::string::npos; sp = value.find(' ', sp + 1)) {
-        std::string l0 = value.substr(0, sp), l1 = value.substr(sp + 1);
-        if (l0.empty() || l1.empty() || l0.back() == ' ' || l1[0] == ' ')
-            continue;
-        int w = std::max(f.width64(vs, l0.c_str()), f.width64(vs, l1.c_str()));
-        if (fits(w) && (best.size() < 2 || w < narrow)) {
-            narrow = w;
-            best = {l0, l1};
+    for (int pass = 0; pass < 2 && best.size() < 2; pass++)
+        for (size_t sp = value.find(' '); sp != std::string::npos; sp = value.find(' ', sp + 1)) {
+            std::string l0 = value.substr(0, sp), l1 = value.substr(sp + 1);
+            if (l0.empty() || l1.empty() || l0.back() == ' ' || l1[0] == ' ' ||
+                (pass == 0 && l0.back() != ',' && (l0.size() < 3 || l0.compare(l0.size() - 3, 3, "...") != 0)))
+                continue;
+            int w = std::max(f.width64(vs, l0.c_str()), f.width64(vs, l1.c_str()));
+            if (fits(w) && (best.size() < 2 || w < narrow)) {
+                narrow = w;
+                best = {l0, l1};
+            }
         }
-    }
     return best;
 }
 

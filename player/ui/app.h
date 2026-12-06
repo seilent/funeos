@@ -516,7 +516,7 @@ public:
     void set_web_model(const WebModel& m, int64_t now);
     const WebModel& web_model() const { return web_m_; }
     WebWant web_want() const;
-    void web_open_page(int64_t now);
+    void web_open_page(int64_t now, bool asked = true);
     void web_back();
     bool web_mark() const { return web_back_ || in_stack(PageId::Web); }
     void web_close_page(int64_t now);
@@ -539,6 +539,7 @@ public:
     PairPage& pair_page() { return pair_page_; }
     WifiPage& wifi_page() { return wifi_page_; }
     void set_wifi(WifiSend* s);
+    void set_wifi_dev(const std::string& d) { wifi_dev_ = d; }
     void wifi_model(const WifiModel& m, int64_t now);
     void set_net_hold(std::function<void(bool)> f) { net_hold_ = std::move(f); }
     void set_net_page(std::function<void(bool)> f) { net_page_ = std::move(f); }
@@ -2336,7 +2337,7 @@ private:
     void open_queue(int64_t now);
     void open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now,
                      int lead = 0, std::vector<std::string> wraps = {}, std::vector<std::string> subs = {},
-                     bool mixed_title = false);
+                     bool mixed_title = false, bool mixed_subs = false);
     enum class DelOrigin : uint8_t { Sheet, Link };
     struct DelAsk {
         std::shared_ptr<const Snapshot> snap;
@@ -2483,7 +2484,8 @@ private:
     void open_fw_sheet(int64_t now);
     void fw_ask(const FwImage& m, bool keep, int64_t now);
     void fw_dialog(DialogKind kind, const std::string& title, std::pair<std::string, std::string> body, const char* yes,
-                   const char* no, const std::function<std::pair<std::string, std::string>()>& shorter, int64_t now);
+                   const char* no, const std::function<std::pair<std::string, std::string>()>& shorter, int64_t now,
+                   bool mixed_sub = false);
     void fw_go(bool keep, int64_t now);
     void open_news(int64_t now);
     void pl_tick(int64_t now);
@@ -2579,6 +2581,10 @@ private:
                         const std::string& tail = "", bool mixed = false);
     void web_toast(int64_t now);
     void web_act(LedPage::Act a, int64_t now);
+    void web_opening(int64_t now, bool asked);
+    bool web_usb_on() const;
+    bool web_usb_up() const;
+    void web_usb_tick(int64_t now);
     void web_tick(int64_t now);
     bool web_leave(int64_t now);
     bool web_sheet(SheetTarget& t);
@@ -2592,7 +2598,7 @@ private:
     bool web_card() const;
     void web_trash_tick(int64_t now);
     void open_web_pair(int64_t now);
-    std::string web_card_value() const;
+    std::string web_card_value(std::string& head, bool erasing) const;
     void play_edge();
     enum class GuardGo : uint8_t {
         Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Sleep, Brightness, Search, Wifi, UsbDac, UsbAnswer, BtOff
@@ -6132,8 +6138,8 @@ private:
     std::string np_browser_;
     std::vector<uint32_t> web_forget_;
     std::vector<std::string> web_values_;
-    uint32_t web_opens_ = 0, web_asked_ = 0, web_target_ = 0;
-    bool web_ask_wait_ = false, audible_ = false;
+    uint32_t web_opens_ = 0, web_asked_ = 0, web_target_ = 0, web_acts_ = 0;
+    bool web_ask_wait_ = false, audible_ = false, web_usb_ = false, web_served_ = false, web_paged_ = false;
     std::vector<uint32_t> web_empty_ids_;
     uint64_t web_empty_key_ = 0;
     uint32_t web_empty_gen_ = 0, web_sheet_gone_ = 0;
@@ -6209,6 +6215,7 @@ private:
     bool keys_drop_ = false, keys_touch_ = false, touch_live_ = false;
     std::map<uint32_t, int64_t> keys_sessions_;
     WifiSend* wifi_send_ = nullptr;
+    std::string wifi_dev_;
     bool wifi_held_ = false, wifi_blocked_ = false;
     std::function<void(bool)> net_hold_, net_page_;
     bool page_held_ = false;

@@ -168,6 +168,7 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     note_splits_.clear();
     wraps_.clear();
     subs_.clear();
+    mixed_subs_ = false;
     notes_.clear();
     notes_first_ = notes_max_ = notes_h_ = fixed_h_ = 0;
     swatches_.clear();
@@ -216,6 +217,8 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
     ms.tcase = Case::Mixed;
     if (mixed_title_)
         ts.tcase = Case::Mixed;
+    if (mixed_subs_)
+        cs.tcase = Case::Mixed;
     int pitch = px(sz().settingsPitch), edge = px(tok::edge);
     int n = model_.count();
     auto value_style = [&](int i) {

@@ -374,14 +374,13 @@ WebAuth::~WebAuth()
 
 void WebAuth::load()
 {
+    auto pool = [](const char* what) { fprintf(stderr, "funeos: web random pool %s\n", what); };
     ready_ = rng_.ok();
     if (!ready_)
-        why_ = "random pool";
+        pool("not seeded");
     std::string why;
     auto bad = [&](const char* file, const std::string& what) {
         fprintf(stderr, "funeos: web store %s unreadable: %s\n", file, what.c_str());
-        if (ready_)
-            why_ = std::string(file) + " " + what;
         ready_ = false;
     };
     std::vector<uint8_t> v;
@@ -393,7 +392,7 @@ void WebAuth::load()
     else if (random(id_.data(), id_.size()))
         dirty_ids_ = true;
     else if (std::exchange(ready_, false))
-        why_ = "random pool";
+        pool("gave no id");
     g = read_store(dir_ + "/secret", v, 64, why);
     if (g == Read::ok && v.size() == secret_.size())
         memcpy(secret_.data(), v.data(), secret_.size());
@@ -402,7 +401,7 @@ void WebAuth::load()
     else if (random(secret_.data(), secret_.size()))
         dirty_ids_ = true;
     else if (std::exchange(ready_, false))
-        why_ = "random pool";
+        pool("gave no secret");
     wipe(v);
     g = read_store(dir_ + "/login", v, 1024, why);
     if (g == Read::ok) {
@@ -498,8 +497,7 @@ void WebAuth::fake_done()
     }
     link_wipe(fake_key_.data(), fake_key_.size());
     fprintf(stderr, "funeos: web fake login values not made\n");
-    if (std::exchange(ready_, false))
-        why_ = "fake login values";
+    ready_ = false;
 }
 
 bool WebAuth::remake()
@@ -507,7 +505,6 @@ bool WebAuth::remake()
     if (!loaded_ || ready_)
         return ready_;
     ready_ = true;
-    why_.clear();
     refake();
     return ready_;
 }

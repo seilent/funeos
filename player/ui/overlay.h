@@ -65,10 +65,11 @@ public:
     int notes_first() const { return notes_first_; }
     bool notes_to(int first);
     bool notes_hit(fx y) const;
-    void lead_parts(std::vector<std::string> wraps, std::vector<std::string> subs = {})
+    void lead_parts(std::vector<std::string> wraps, std::vector<std::string> subs = {}, bool mixed_subs = false)
     {
         wraps_ = std::move(wraps);
         subs_ = std::move(subs);
+        mixed_subs_ = mixed_subs;
     }
     const std::vector<std::string>& wraps() const { return wraps_; }
     const std::vector<std::string>& subs() const { return subs_; }
@@ -150,7 +151,7 @@ private:
     int row_at(fx y) const;
     int dialog_top() const;
     Form form_ = Dialog;
-    bool read_only_ = false, mixed_title_ = false, value_ = false, wrap_ = false;
+    bool read_only_ = false, mixed_title_ = false, value_ = false, wrap_ = false, mixed_subs_ = false;
     int mixed_row_ = -1, lead_ = 0, mark_ = -1, edit_ = -1;
     bool cells_ = false;
     std::vector<std::string> values_;

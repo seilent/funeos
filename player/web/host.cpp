@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/epoll.h>
@@ -17,6 +18,7 @@
 #include <unistd.h>
 
 #include "../core/log.h"
+#include "../lib/util.h"
 #include "../link/server.h"
 #include "../link/webauth.h"
 #include "cardfs.h"
@@ -79,19 +81,20 @@ bool WebOps::reap(pid_t pid, int* st)
 
 void WebOps::signal(pid_t pid, int sig) { ::kill(pid, sig); }
 
-int WebOps::listen(const std::string& ip, int port)
+int WebOps::listen(const std::string& ip, const std::string& dev, int port)
 {
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_port = htons((uint16_t)port);
-    if (inet_pton(AF_INET, ip.c_str(), &a.sin_addr) != 1)
+    if (inet_pton(AF_INET, ip.c_str(), &a.sin_addr) != 1 || dev.empty() || dev.size() >= IFNAMSIZ)
         return -EINVAL;
     int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (s < 0)
         return -errno;
     int on = 1;
-    if (setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on) != 0 || bind(s, (sockaddr*)&a, sizeof a) != 0 ||
-        ::listen(s, 16) != 0) {
+    if (setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on) != 0 ||
+        setsockopt(s, SOL_SOCKET, SO_BINDTODEVICE, dev.c_str(), (socklen_t)(dev.size() + 1)) != 0 ||
+        bind(s, (sockaddr*)&a, sizeof a) != 0 || ::listen(s, 16) != 0) {
         int e = errno;
         ::close(s);
         return -e;
@@ -130,7 +133,7 @@ bool WebHost::ready() const
 
 void WebHost::opened()
 {
-    sticky_ = false;
+    sticky_ = latched_ = false;
     busy_ip_.clear();
     bind_from_ = bind_at_ = -1;
     address_.clear();
@@ -145,7 +148,6 @@ void WebHost::opened()
         auth_->remake();
     }
     if (!auth_->ready()) {
-        fprintf(stderr, "funeos: web not ready: %s\n", auth_->why().c_str());
         address_ = "not ready";
         sticky_ = true;
         return;
@@ -154,7 +156,6 @@ void WebHost::opened()
         link_.set_web(auth_.get());
         saved_ = auth_->save();
     }
-    auth_->pair_cool.clear();
 }
 
 void WebHost::tick(const WebWant& w, int64_t now)
@@ -166,13 +167,19 @@ void WebHost::tick(const WebWant& w, int64_t now)
     if (dropping_ && running_ && now >= drop_at_)
         fault("drop: no answer in " + std::to_string(kWebDropMs / 1000) + " s", now);
     if (stopping_ && pid_ > 0 && !killed_ && now >= kill_at_) {
+        fprintf(stderr, "funeos: web helper %d stopped, no exit in %lld ms, killed\n", (int)pid_,
+                (long long)kWebStopMs);
         ops_->signal(pid_, SIGKILL);
         killed_ = true;
+        latch("no exit in " + std::to_string(kWebStopMs) + " ms, killed");
+    }
+    if (w.radio != radio_) {
+        radio_ = w.radio;
+        if (o_.hold)
+            o_.hold(radio_);
     }
     if (w.hold != held_) {
         held_ = w.hold;
-        if (o_.hold)
-            o_.hold(held_);
         if (!held_)
             link_.web_page(false);
     }
@@ -189,32 +196,32 @@ void WebHost::tick(const WebWant& w, int64_t now)
         link_.web_page(true);
     }
     if (saved_ && !ready() && saved_->ready() && !sticky_) {
-        fprintf(stderr, "funeos: web not ready: %s\n", auth_->ready() ? "id not written" : auth_->why().c_str());
         address_ = "not ready";
         sticky_ = true;
     }
-    bool want = w.hold && w.run && !w.ip.empty() && ready() && !sticky_;
-    if (running_ && (!want || w.ip != ip_))
+    bool want = w.hold && w.run && !w.ip.empty() && ready() && !sticky_ && (w.radio || !latched_);
+    if (running_ && (!want || w.ip != ip_ || w.dev != dev_))
         stop(now);
     if (!running_ && !sticky_ && auth_ && auth_->ready())
         address_.clear();
     if (!running_ && want && !auth_->faking() && pid_ <= 0 && (bind_at_ < 0 || now >= bind_at_))
-        start(w.ip, now);
+        start(w.ip, w.dev, now);
 }
 
-void WebHost::start(const std::string& ip, int64_t now)
+void WebHost::start(const std::string& ip, const std::string& dev, int64_t now)
 {
-    int lfd = ops_->listen(ip, o_.port);
+    int lfd = ops_->listen(ip, dev, o_.port);
     if (lfd < 0) {
         if (bind_from_ < 0)
             bind_from_ = now;
         bind_at_ = now + kWebBindStepMs;
         if (now - bind_from_ < kWebBindMs)
             return;
-        fprintf(stderr, "funeos: web port %d on %s not bound in %lld ms: %s\n", o_.port, ip.c_str(),
-                (long long)kWebBindMs, strerror(-lfd));
+        fprintf(stderr, "funeos: web port %d on %s %s not bound in %lld ms: %s\n", o_.port, ip.c_str(),
+                dev.c_str(), (long long)kWebBindMs, strerror(-lfd));
         address_ = lfd == -EADDRINUSE ? "port " + std::to_string(o_.port) + " busy" : "stopped";
         sticky_ = true;
+        latch("port " + std::to_string(o_.port) + " " + strerror(-lfd));
         busy_ip_ = ip;
         bind_from_ = bind_at_ = -1;
         return;
@@ -241,6 +248,7 @@ void WebHost::start(const std::string& ip, int64_t now)
         ::close(lfd);
         address_ = "stopped";
         sticky_ = true;
+        latch(why);
         return;
     }
     SvcSpawn s;
@@ -269,12 +277,14 @@ void WebHost::start(const std::string& ip, int64_t now)
         ::close(lfd);
         address_ = "stopped";
         sticky_ = true;
+        latch(std::string("fork ") + strerror(e));
         return;
     }
     pid_ = pid;
     lfd_ = lfd;
     ctl_ = sv[0];
     ip_ = ip;
+    dev_ = dev;
     running_ = true;
     stopping_ = killed_ = false;
     address_ = "http://" + ip;
@@ -288,7 +298,7 @@ void WebHost::start(const std::string& ip, int64_t now)
         fault("epoll: " + e, now);
         return;
     }
-    log_info("funeos: web helper %d on %s:%d\n", (int)pid_, ip.c_str(), o_.port);
+    log_info("funeos: web helper %d on %s:%d %s\n", (int)pid_, ip.c_str(), o_.port, dev.c_str());
 }
 
 void WebHost::close_ctl()
@@ -326,11 +336,11 @@ void WebHost::shutdown(int64_t now)
 {
     if (running_)
         stop(now);
-    if (held_ && o_.hold)
+    if (radio_ && o_.hold)
         o_.hold(false);
     if (held_)
         link_.web_page(false);
-    held_ = false;
+    held_ = radio_ = false;
 }
 
 void WebHost::on_child(int64_t now) { reap(now); }
@@ -362,6 +372,7 @@ void WebHost::exited(int st, int64_t now)
     running_ = false;
     address_ = "stopped";
     sticky_ = true;
+    latch(why);
 }
 
 void WebHost::fault(const std::string& why, int64_t now, const char* detail)
@@ -371,6 +382,13 @@ void WebHost::fault(const std::string& why, int64_t now, const char* detail)
     stop(now);
     address_ = "stopped";
     sticky_ = true;
+    latch(why);
+}
+
+void WebHost::latch(const std::string& why)
+{
+    latched_ = true;
+    fail_record(o_.fail, "web", "helper " + why);
 }
 
 bool WebHost::reply(const char* msg, int fd)
@@ -521,6 +539,7 @@ WebModel WebHost::model()
     WebModel m;
     m.address = address_;
     m.running = running_;
+    m.latched = latched_;
     if (!held_ || !auth_ || !auth_->ready())
         return m;
     m.ready = true;
@@ -550,6 +569,14 @@ void WebHost::arm()
 {
     if (running_)
         link_.web_arm();
+}
+
+void WebHost::page(bool open)
+{
+    if (!open)
+        link_.web_disarm();
+    else if (auth_)
+        auth_->pair_cool.clear();
 }
 
 void WebHost::answer(uint32_t gen, bool ok, int64_t now)

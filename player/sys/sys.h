@@ -142,6 +142,7 @@ public:
     bool usb_web(bool from_dialog);
     bool usb_mtp_up() const { return usb_.mtp_up(); }
     bool usb_web_up() const { return usb_.web_up(); }
+    bool usb_web_failed() const { return usb_.web_failed(); }
     bool usb_mtp_busy() const { return usb_.mtp_busy(); }
     uint32_t mtp_seen() const { return mtp_seen_; }
     void set_mtp_hook(std::function<bool()> f) { usb_.set_mtp_hook(std::move(f)); }
@@ -160,6 +161,7 @@ public:
     const std::string& usb_net_ip() const { return usbnet_.ip(); }
     const std::string& usb_net_dev() const { return usbnet_.dev(); }
     void usb_net_clear() { usbnet_.clear(); }
+    uint32_t usb_net_clears() const { return usbnet_.clears(); }
     bool set_usb_mode(UsbMode m, bool user = true);
     void set_usb_start(UsbMode m)
     {

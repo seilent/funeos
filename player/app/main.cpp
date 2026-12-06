@@ -556,6 +556,13 @@ struct ShotSys : SysLink {
     bool logs_copy(bool) override { return logs = true; }
     bool logs_copying() const override { return logs; }
     std::string fw_build() const override { return fw_bld; }
+    bool usb_web_up() const override { return web_up; }
+    bool usb_web_failed() const override { return web_failed; }
+    bool usb_switch_failed() const override { return web_failed; }
+    bool usb_net_up() const override { return net_up; }
+    std::string usb_net_ip() const override { return net_ip; }
+    bool web_up = false, web_failed = false, net_up = false;
+    std::string net_ip;
     std::string fw_version() const override { return fw_ver; }
     bool fw_check(const FwImage&) override { return fw_checks; }
     bool checking = false, fmt = false, keep = false, large = false, card_check = false, rel = false, adb_down = false;
@@ -664,6 +671,7 @@ struct ShotWifi : WifiSend {
 
 struct ShotWeb : WebSend {
     void arm() override {}
+    void page(bool) override {}
     void answer(uint32_t, bool, int64_t) override {}
     void forget(uint32_t, int64_t) override {}
     void forget_all(int64_t) override {}
@@ -684,7 +692,7 @@ struct ShotWeb : WebSend {
 WebModel shot_web(bool row, uint32_t gone, bool named = true)
 {
     WebModel m;
-    m.address = "192.0.2.20";
+    m.address = "http://192.0.2.20";
     m.ready = m.running = true;
     m.sessions = 1;
     WebChange c;
@@ -694,6 +702,57 @@ WebModel shot_web(bool row, uint32_t gone, bool named = true)
     m.changes = {c};
     m.trash = {1, 2, gone, 200000, 1, 1, true};
     return m;
+}
+
+bool shot_web_word(const std::string& w, WebModel& m)
+{
+    static const char* const words[] = {"starting", "failed",  "stopped", "notready", "port80busy",
+                                        "usb",      "toast",   "waiting", "slowed",   "playing",
+                                        "unitlow",  "unitlowtoast", "pair", "nochanges", "usblong", "cardlong",
+                                        "nonetwork", "labellong"};
+    if (std::find(std::begin(words), std::end(words), w) == std::end(words))
+        return false;
+    m = w == "notready" ? WebModel() : shot_web(false, 0);
+    if (w == "failed" || w == "stopped")
+        m.address = w;
+    else if (w == "port80busy")
+        m.address = "port 80 busy";
+    else if (w == "notready")
+        m.address = "not ready";
+    else if (w == "usb" || w == "toast")
+        m.address = "http://10.64.12.5";
+    else if (w == "usblong")
+        m.address = "http://10.255.255.249";
+    else if (w == "starting")
+        m.address.clear();
+    m.running = m.running && w != "failed" && w != "stopped" && w != "port80busy" && w != "starting" &&
+                w != "nonetwork";
+    if (!m.running)
+        m.sessions = 0;
+    m.armed = w == "waiting";
+    m.slowed = w == "slowed";
+    m.data_low = w == "unitlow" || w == "cardlong" || w == "labellong";
+    if (w == "cardlong") {
+        WebChange c = m.changes[0];
+        m.changes.assign(4, c);
+        for (size_t i = 0; i < m.changes.size(); i++)
+            m.changes[i].ip = "192.0.2." + std::to_string(30 + i);
+        m.sessions = 4;
+        m.trash.gone = 4096;
+    }
+    if (w == "labellong") {
+        m.changes[0].label = "Living Room Tablet Browser Tab 2";
+        m.trash.gone = 4096;
+    }
+    if (w == "playing") {
+        m.browsing = true;
+        m.browser = "Tab 2";
+    }
+    if (w == "nochanges")
+        m.changes[0].trashed = 0;
+    if (w == "pair")
+        m.ask = {1, "Tab 2", "192.0.2.30", "482913", false};
+    return true;
 }
 
 WifiModel shot_wifi(const std::string& how)
@@ -729,6 +788,13 @@ WifiModel shot_wifi(const std::string& how)
         m.join_ssid = "NORTHWIND_5";
         m.join_sec = WifiSec::Psk;
     }
+    return m;
+}
+
+WifiModel shot_web_wifi()
+{
+    WifiModel m = shot_wifi("list");
+    m.ip = "192.0.2.20";
     return m;
 }
 
@@ -4258,6 +4324,15 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
     bool on_land = land_at != f.end();
     if (on_land)
         f.erase(land_at);
+#ifndef FD_ALSA
+    auto usb_web_at = std::find(f.begin() + 1, f.end(), "usbweb");
+    bool usb_web_on = usb_web_at != f.end();
+    bool usb_web = usb_web_on || std::find(f.begin() + 1, f.end(), "usbmodeweb") != f.end();
+    if (usb_web_on)
+        f.erase(usb_web_at);
+    if (usb_web)
+        usb_web_shot();
+#endif
     std::string kind = f[0];
     if (std::find(f.begin(), f.end(), "chargeon") != f.end()) {
         Prefs pr = shot_prefs.get();
@@ -6257,12 +6332,23 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 end = 1800 + ms;
             }
         } else if (kind == "usbdialog") {
-            acts.push_back({1000, [&](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
-            end = 1000 + ms;
-            if (f.size() > 2 && f[2] == "cancel") {
-                int at = knob(1600, 1 + board::kMtp + board::kUsbDac);
+            auto has = [&](const char* w) { return f.size() > 2 && std::find(f.begin() + 2, f.end(), w) != f.end(); };
+            int open = has("hub") ? 2600 : 1000;
+            if (has("hub"))
+                enter_hub(kAlbumPivot);
+            if (has("play") && snap && snap->albums())
+                acts.push_back(
+                    {500, [&player, snap](int) { player.play({snap->album_track(snap->album(0).first)}, 0); }});
+            acts.push_back({open, [&](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
+            end = open + ms;
+            if (has("cancel")) {
+                int at = knob(open + 600, 1 + board::kMtp + board::kUsbDac + usb_web_listed());
                 key(at, Ev::KnobSelect);
                 end = at + ms;
+            }
+            if (has("unplug")) {
+                acts.push_back({open + 600, [&](int t) { app.sys_event({SysEvent::UsbDialogClose}, t); }});
+                end = open + 600 + ms;
             }
         } else if (kind == "storage") {
             bool work = f.size() > 2 && f[2] == "working";
@@ -6399,7 +6485,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         } else if (how == "editkey") {
             std::string which = f.size() > 3 ? f[3] : "";
             static const std::pair<const char*, K> keys[] = {
-                {"usbmode", K::UsbMode},         {"usbmodemtp", K::UsbMode},  {"saver", K::Saver},
+                {"usbmode", K::UsbMode},         {"usbmodemtp", K::UsbMode},  {"usbmodeweb", K::UsbMode},
+                {"saver", K::Saver},
                 {"screenoff", K::ScreenOff},     {"idle", K::Idle},           {"sleep", K::Sleep},
                 {"sleep45", K::Sleep},           {"sleep999", K::Sleep},      {"lockknob", K::LockKnob},
                 {"offkeys", K::OffKeys},         {"powermenu", K::PowerMenu},
@@ -6425,14 +6512,16 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             for (const auto& e : keys)
                 if (which == e.first)
                     k = e.second;
-            if (k == K::None) {
+            if (k == K::None || (which == "usbmodeweb" && !usb_web_listed())) {
                 fprintf(stderr, "shot: unknown settings key %s\n", which.c_str());
                 return 2;
             }
-            if (which == "usbmodemtp" || which == "nosynced" || which == "mvstyle") {
+            if (which == "usbmodemtp" || which == "usbmodeweb" || which == "nosynced" || which == "mvstyle") {
                 Prefs pr = shot_prefs.get();
                 if (which == "usbmodemtp")
                     pr.usb_mode = UsbMode::Mtp;
+                else if (which == "usbmodeweb")
+                    pr.usb_mode = UsbMode::Web;
                 else
                     pr.lyrics_style = LyricsStyle::MV;
                 shot_prefs.set(pr, 0);
@@ -7336,6 +7425,24 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             }
             if (std::find(f.begin(), f.end(), "sys") != f.end())
                 app.set_sys(&shot_sys);
+            if (std::find(f.begin(), f.end(), "usbmodeweb") != f.end()) {
+                Prefs pr = shot_prefs.get();
+                pr.usb_mode = UsbMode::Web;
+                shot_prefs.set(pr, 0);
+                app.set_prefs(&shot_prefs);
+            }
+            if (std::find(f.begin(), f.end(), "webfailed") != f.end()) {
+                shot_sys.web_failed = true;
+                app.set_sys(&shot_sys);
+                app.set_web(&shot_web_send);
+            }
+#ifndef FD_ALSA
+            if (usb_web_on && !shot_sys.web_failed) {
+                shot_sys.web_up = true;
+                app.set_sys(&shot_sys);
+                app.set_web(&shot_web_send);
+            }
+#endif
             acts.push_back({at, [&app, n](int t) { app.settings_page().switch_pivot(n, t); }});
             std::string steps = f.size() > 4 ? f[4] : "";
             if (steps == "bottom")
@@ -11744,10 +11851,56 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                             app.svc_note(k, t);
                         }});
         end = 1000 + num(1, 500);
+    } else if (kind == "webui" && f.size() > 2 && f[2] == "address") {
+        std::string w = f.size() > 3 ? f[3] : "";
+        WebModel wm;
+        if (!shot_web_word(w, wm)) {
+            fprintf(stderr, "shot: unknown web ui word %s\n", w.c_str());
+            return 2;
+        }
+        bool usb = w == "usb" || w == "usblong";
+        bool page = w != "toast" && w != "unitlowtoast";
+        if (usb || (board::kUsbWeb && w == "starting") || w == "toast") {
+            shot_sys.web_up = true;
+            shot_sys.net_up = w != "starting";
+            shot_sys.net_ip = w == "usblong" ? "10.255.255.249" : "10.64.12.5";
+            app.set_sys(&shot_sys);
+        } else if (w == "starting" || w == "nonetwork") {
+            WifiModel nw = shot_wifi(w == "starting" ? "starting" : "none");
+            if (w == "nonetwork")
+                nw.saved_count = 0;
+            app.set_wifi(&shot_wifi_send);
+            acts.push_back({100, [&app, nw](int t) { app.wifi_model(nw, t); }});
+        } else if (page && wm.address == shot_web(false, 0).address) {
+            app.set_wifi(&shot_wifi_send);
+            acts.push_back({100, [&app](int t) { app.wifi_model(shot_web_wifi(), t); }});
+        }
+        app.set_web(&shot_web_send);
+        acts.push_back({100, [&app, wm](int t) { app.set_web_model(wm, t); }});
+        int at = 100;
+        if (w == "unitlowtoast")
+            acts.push_back({100, [&app](int t) { app.web_data_low(t); }});
+        if (page) {
+            acts.push_back({600, [&app](int t) { app.web_open_page(t); }});
+            at = usb ? 6000 : w == "pair" ? 3000 : 2400;
+        }
+        if (w == "nochanges") {
+            acts.push_back({at, [&app](int t) {
+                                app.web_page().focus_on(SettingsPage::Key::WebChanges, t);
+                                app.event({Ev::KnobSelect, t}, t);
+                            }});
+            at += 1200;
+        }
+        if (w == "cardlong" || w == "labellong") {
+            acts.push_back({at, [&app](int t) { app.web_page().focus_on(SettingsPage::Key::WebChanges, t); }});
+            at += 1200;
+        }
+        end = at + num(1, 0);
     } else if (kind == "webui") {
         std::string how = f.size() > 2 ? f[2] : "erase";
         bool named = how != "rownolabel" && how != "erasenolabel" && how != "toastnolabel";
-        bool row = how == "row" || how == "rownolabel", rise = how == "rise";
+        bool row = how == "row" || how == "rownolabel", rise = how == "rise", trash = how == "trash";
+        bool held = trash || how == "erasing";
         bool ask = how == "forgetall" || how == "dropaccount" || how == "emptytrash" || how == "trashchanged" ||
                    how == "leave" || how == "pair" || how == "pairreset";
         uint32_t gone = row || ask ? 0 : rise ? 1 : 12;
@@ -11760,6 +11913,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         shot_web_send.trash = wm.trash;
         shot_web_send.ids = {1};
         app.set_web(&shot_web_send);
+        app.set_wifi(&shot_wifi_send);
+        acts.push_back({500, [&app](int t) { app.wifi_model(shot_web_wifi(), t); }});
         acts.push_back({500, [&app, wm](int t) { app.set_web_model(wm, t); }});
         acts.push_back({600, [&app](int t) { app.web_open_page(t); }});
         int at = 2400;
@@ -11809,12 +11964,14 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         } else if (row) {
             acts.push_back({at, [&app](int t) { app.web_page().focus_on(SettingsPage::Key::WebChanges, t); }});
         } else {
-            acts.push_back({at, [&app](int t) {
-                                app.web_page().focus_on(SettingsPage::Key::WebChanges, t);
+            acts.push_back({at, [&app, trash](int t) {
+                                app.web_page().focus_on(trash ? SettingsPage::Key::WebTrash
+                                                              : SettingsPage::Key::WebChanges,
+                                                        t);
                                 app.event({Ev::KnobSelect, t}, t);
                             }});
             at += rise ? 100 : 1200;
-            for (int g = (int)gone - 1; g >= 0; g--, at += 100)
+            for (int g = held ? -1 : (int)gone - 1; g >= 0; g--, at += 100)
                 acts.push_back({at, [&app, g, named](int t) {
                                     app.set_web_model(shot_web(false, (uint32_t)g, named), t);
                                 }});
@@ -12417,8 +12574,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         end = at + num(1, 500);
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
-                        "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:cancel], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS, "
-                        "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold]|bgpick|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|format[:confirm|unread|screen|done|fail]|recovery|powermenu|suspend[:jackin]|reboot], "
+                        "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:hub][:play][:cancel][:unplug], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS, "
+                        "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold]|bgpick|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|format[:confirm|unread|screen|done|fail]|recovery|powermenu|suspend[:jackin]|reboot], "
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty|@TITLE (no play)], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
@@ -12432,7 +12589,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
-                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM[:REST]|hometap:ITEM[:REST]|hold:bt|hold:wifi|guard:bt], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|wrap|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT|blank|hits:SUB|toheader[:SUB]|clear|cleared[:cancel]|switch[:none]|switchlate], wifi:MS[:STATE], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset|rownolabel|erasenolabel|toastnolabel], webnp:MS[:paused|rings|long|volume|fav|gone|noart|vol0|vol100|wide|saver|savergone|lock|lockgone|locknolabel|nav|volpaused|volgone|volnone|seek|statusvol|nolabel|volnolabel|line|linenolabel|sheet|pull|pullnolabel], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM[:REST]|hometap:ITEM[:REST]|hold:bt|hold:wifi|guard:bt], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|wrap|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT|blank|hits:SUB|toheader[:SUB]|clear|cleared[:cancel]|switch[:none]|switchlate], wifi:MS[:STATE], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset|rownolabel|erasenolabel|toastnolabel|erasing|trash], webui:MS:address:starting|failed|stopped|notready|port80busy|usb|usblong|toast|waiting|slowed|playing|unitlow|unitlowtoast|pair|nochanges|cardlong|nonetwork|labellong, webnp:MS[:paused|rings|long|volume|fav|gone|noart|vol0|vol100|wide|saver|savergone|lock|lockgone|locknolabel|nav|volpaused|volgone|volnone|seek|statusvol|nolabel|volnolabel|line|linenolabel|sheet|pull|pullnolabel], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "
@@ -13905,6 +14062,7 @@ int main(int argc, char** argv)
     app.set_bt(bt.get(), board::kBtCleared);
     app.set_bt_held([&bt_link](const std::string& p) { return bt_link.held(p); });
     app.set_wifi(wifi.get());
+    app.set_wifi_dev(wo.iface);
 #if FD_NET
     if (net) {
         app.set_net_hold([n = net.get()](bool on) { n->hold(kNetHoldPage, on); });
@@ -14190,6 +14348,7 @@ int main(int argc, char** argv)
         cards->set_build(hash64(FUNEOS_VERSION));
         WebHostOptions wo;
         wo.dir = dirs.data + "/web";
+        wo.fail = dirs.run + "/funeos.fail";
         wo.persist = &persist;
         wo.uid = (uid_t)board::kWebId;
         wo.gid = (gid_t)board::kWebId;

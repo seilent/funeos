@@ -13,7 +13,12 @@ public:
     const std::string& unit_id() const { return id_; }
     void poll(bool want);
     void stop();
-    void clear() { failed_ = false; }
+    void clear()
+    {
+        failed_ = false;
+        clears_++;
+    }
+    uint32_t clears() const { return clears_; }
     bool up() const { return up_; }
     bool failed() const { return failed_; }
     const std::string& ip() const { return dap_; }
@@ -33,6 +38,7 @@ private:
     std::string root_, dir_, chroot_, fail_, id_, dap_, host_, if_;
     SysOps& ops_;
     pid_t pid_ = 0;
+    uint32_t clears_ = 0;
     uint64_t start_ = 0;
     bool up_ = false, addr_ = false, ran_ = false, failed_ = false, term_ = false, hung_ = false;
 };

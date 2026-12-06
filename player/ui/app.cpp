@@ -7068,7 +7068,8 @@ void App::radio_tick(int64_t now)
         }
         if (!prefs().wifi_radio) {
             radio_leave(PageId::Wifi, on_top, now);
-            radio_leave(PageId::Web, on_top, now);
+            if (!web_usb_on())
+                radio_leave(PageId::Web, on_top, now);
         }
     }
 }
@@ -10803,14 +10804,14 @@ void App::lift_opener(int64_t now)
 }
 
 void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now, int lead,
-                      std::vector<std::string> wraps, std::vector<std::string> subs, bool mixed_title)
+                      std::vector<std::string> wraps, std::vector<std::string> subs, bool mixed_title, bool mixed_subs)
 {
     land_saver();
     saver_touch_ = false;
     dialog_ = k;
     dialog_items_ = std::move(items);
     menu_.open(Menu::Dialog, title, dialog_items_, now, false, lead ? 0 : -1, mixed_title, lead);
-    menu_.lead_parts(std::move(wraps), std::move(subs));
+    menu_.lead_parts(std::move(wraps), std::move(subs), mixed_subs);
     menu_.list().set_focus(focus, 0, now, false);
     begin_overlay(Over::Dialog, now);
 }
@@ -16252,30 +16253,45 @@ std::string App::web_trash_value() const
     return joined(parts);
 }
 
-std::string App::web_card_value() const
+std::string App::web_card_value(std::string& head, bool erasing) const
 {
     const std::vector<WebChange>& c = web_m_.changes;
-    std::vector<std::string> parts;
-    if (c.size() > 1)
-        parts.push_back(count_label((uint32_t)c.size(), "browser", "browsers"));
-    else if (c.size() == 1)
-        parts.push_back(c[0].label.empty() ? "in browser" : c[0].label);
-    if (web_m_.trash.gone && web_card())
+    head = c.size() > 1    ? count_label((uint32_t)c.size(), "browser", "browsers")
+           : c.size() == 1 ? (c[0].label.empty() ? "in browser" : c[0].label)
+                           : std::string();
+    std::vector<std::string> parts = {head};
+    if (erasing && web_m_.trash.gone && web_card())
         parts.push_back(erasing_count(web_m_.trash.gone));
     if (web_m_.data_low)
         parts.push_back("internal storage low");
     return joined(parts);
 }
 
+bool App::web_usb_on() const
+{
+    return board::kUsbWeb && web_send_ && sys_ && (sys_->usb_web_up() || sys_->usb_web_failed());
+}
+
+bool App::web_usb_up() const { return web_usb_on() && sys_->usb_web_up() && sys_->usb_net_up(); }
+
 WebWant App::web_want() const
 {
     WebWant w;
-    w.hold = web_send_ && in_stack(PageId::Web) && !storage_ && prefs().wifi_radio;
+    bool usb = web_usb_on(), up = web_usb_up();
+    w.hold = ((web_send_ && in_stack(PageId::Web) && (usb || prefs().wifi_radio)) || up) && !storage_;
     w.run = w.hold && !(sys_ && sys_->formatting());
+    w.radio = w.hold && !usb;
     w.opening = web_opens_;
+    if (up) {
+        w.ip = sys_->usb_net_ip();
+        w.dev = sys_->usb_net_dev();
+        return w;
+    }
     const WifiModel& m = wifi_page_.model();
-    if (m.connected)
+    if (m.connected && !usb) {
         w.ip = m.ip;
+        w.dev = wifi_dev_;
+    }
     return w;
 }
 
@@ -16405,11 +16421,22 @@ std::string App::web_address() const
     const std::string& a = web_m_.address;
     if (!a.empty() && a.compare(0, 7, "http://") != 0)
         return a;
+    if (web_usb_on()) {
+        if (sys_->usb_net_off())
+            return "unavailable";
+        if (web_m_.latched)
+            return "stopped";
+        if (!sys_->usb_web_up() || sys_->usb_net_failed())
+            return "failed";
+        if (sys_->usb_net_up() && a == "http://" + sys_->usb_net_ip())
+            return a;
+        return "starting";
+    }
     const WifiModel& m = wifi_page_.model();
     if (sys_ && sys_->formatting())
         return "formatting";
     if (m.saved_count == 0)
-        return "join a network";
+        return "no network";
     if (m.lost)
         return "unavailable";
     if (!m.up)
@@ -16427,14 +16454,14 @@ template <class F> std::string web_cut(const std::string& value, const std::stri
 {
     if (fits(value + tail))
         return value + tail;
-    std::string v = value;
-    while (!v.empty() && !fits(v + "..." + tail)) {
+    std::string v = value, rest = !tail.empty() && tail[0] == ',' ? tail.substr(1) : tail;
+    while (!v.empty() && !fits(v + "..." + rest)) {
         while (!v.empty() && ((uint8_t)v.back() & 0xc0) == 0x80)
             v.pop_back();
         if (!v.empty())
             v.pop_back();
     }
-    return v + "..." + tail;
+    return v + "..." + rest;
 }
 
 }
@@ -16512,23 +16539,26 @@ void App::web_rows()
     std::vector<LedPage::LRow> r;
     size_t n = web_m_.browsers.size();
     int c = web_m_.sessions;
-    const std::vector<std::string> address = {"starting",      "no ip address", "not connected", "unavailable",
-                                              "join a network", "formatting",    "port 80 busy"};
-    const std::vector<std::string> pair = {"waiting for browser", "unavailable"};
+    const std::vector<std::string> address = {"starting",   "no ip address", "not connected", "unavailable",
+                                              "no network", "formatting",    "port 80 busy",  "not ready",
+                                              "stopped",    "failed"};
+    const std::vector<std::string> pair = {"waiting", "unavailable", "starting", "no network"};
     const std::vector<std::string> account = {"no account", "not ready", "no account, too many tries",
                                               "no account, not saved"};
     const std::vector<std::string> browsers = {"none", "not ready", "8 remembered"};
     std::string user = !web_m_.ready ? "not ready" : web_m_.user.empty() ? "no account" : web_m_.user;
     std::string suffix = std::string(web_m_.ready && web_m_.slowed ? ", too many tries" : "") +
                          (web_m_.ready && web_m_.unsaved ? ", not saved" : "");
+    std::string where = web_address(), head;
+    bool shared = where == "starting" || where == "no network";
     std::vector<std::string> values = {
-        web_address(),
-        web_m_.armed ? "waiting for browser" : !web_m_.running ? "unavailable" : "",
+        where,
+        web_m_.armed ? "waiting" : web_m_.running ? "" : shared ? where : "unavailable",
         user + suffix,
         !web_m_.ready ? "not ready" : n ? std::to_string(n) + " remembered" : "none",
         (c ? std::to_string(c) + (c == 1 ? " browser" : " browsers") : "none") +
-            (web_m_.browsing ? ", playing in browser" : ""),
-        web_card_value(),
+            (web_m_.browsing ? ", playing" : ""),
+        web_card_value(head, true),
         web_trash_value()};
     if (values == web_values_)
         return;
@@ -16540,22 +16570,29 @@ void App::web_rows()
                 w = row_upper(w);
         r.push_back({k, title, web_fit(title, value, words, tail, mixed), words, mixed});
     };
-    row(K::WebAddress, "address", values[0], address);
+    row(K::WebAddress, "address", values[0], address, "", values[0].compare(0, 7, "http://") == 0);
     row(K::WebPair, "pair browser", values[1], pair);
     bool named = web_m_.ready && !web_m_.user.empty();
     row(K::WebAccount, "account", user, account, named ? row_upper(suffix) : suffix, named);
     row(K::WebBrowsers, "browsers", values[3], browsers);
-    row(K::WebConnected, "connected", values[4], {"4 browsers, playing in browser"});
+    row(K::WebConnected, "connected", values[4], {"4 browsers, playing"});
     std::string count = erasing_count(kWebFitCount);
     std::vector<std::string> changes = {"none", "4 browsers, internal storage low",
                                         "in browser, " + count + ", internal storage low",
                                         std::string((size_t)proto::webLabelMaxBytes, 'w') + ", " + count +
                                             ", internal storage low"};
     std::string label = web_m_.changes.size() == 1 ? web_m_.changes[0].label : "";
-    if (label.empty())
-        row(K::WebChanges, "card changes", values[5], changes);
-    else
-        row(K::WebChanges, "card changes", label + row_upper(values[5].substr(label.size())), changes, "", true);
+    auto card_row = [&](const std::string& v) {
+        std::string tail = v.substr(head.size());
+        if (!label.empty())
+            tail = row_upper(tail);
+        row(K::WebChanges, "card changes", head, changes, tail, !label.empty());
+        return r.back().value == head + tail;
+    };
+    if (!card_row(values[5])) {
+        r.pop_back();
+        card_row(web_card_value(head, false));
+    }
     WebTrash folders, files;
     folders.entries = kWebFitCount;
     files.files = kWebFitCount;
@@ -16581,7 +16618,7 @@ void App::web_act(LedPage::Act a, int64_t now)
     switch (web_page_.focus_key()) {
     case K::WebAddress:
         if (wifi_page_.model().saved_count != 0 || !wifi_send_ || !prefs().wifi_radio || phase_ != Phase::Page ||
-            over_ != Over::None)
+            over_ != Over::None || web_usb_on())
             return;
         wifi_page_.open(now);
         push_page(PageId::Wifi, now);
@@ -16877,7 +16914,7 @@ void App::open_web_changes(int64_t now)
         if (c.trashed)
             add("", std::to_string(c.trashed) + " moved to trash", false);
         if (c.uploading.empty() && !c.uploaded && !c.moved && !c.made && !c.trashed)
-            add("", "no changes yet", false);
+            add("", "no changes", false);
     }
     if (web_m_.trash.gone && web_card()) {
         TextStyle st = sz().dialogItem.style();
@@ -16912,6 +16949,7 @@ void App::open_web_pair(int64_t now)
     const WebPairAsk& k = web_m_.ask;
     std::string sas = k.sas.size() == 6 ? k.sas.substr(0, 3) + " " + k.sas.substr(3) : k.sas;
     TextStyle cs = sz().listCount.style();
+    cs.tcase = Case::Mixed;
     int room64 = to64(canvas_w() - tok::edge) - to64(tok::edge) - fonts_.width64(cs, (k.ip + " ").c_str());
     std::vector<std::string> cut =
         stream_split_clip(k.label, room64, [&](const std::string& x) { return fonts_.width64(cs, x.c_str()); });
@@ -16924,7 +16962,7 @@ void App::open_web_pair(int64_t now)
     }
     std::string who = label.empty() ? k.ip : k.ip + " " + label;
     fw_dialog(DialogKind::WebPair, (k.reset ? "reset login " : "set up login ") + sas + "?",
-              {"press YES only if the browser shows these digits", who}, kYes, kNo, nullptr, now);
+              {"press YES only if the browser shows these digits", who}, kYes, kNo, nullptr, now, true);
     web_pair_at_ = now;
     keys_drop_ = false;
     keys_touch_ = touch_live_;
@@ -16940,17 +16978,27 @@ void App::web_press_pair(int64_t now)
         web_toast(now);
 }
 
-void App::web_open_page(int64_t now)
+void App::web_open_page(int64_t now, bool asked)
 {
-    if (!web_send_ || !prefs().wifi_radio || in_stack(PageId::Web) || !page_settled() || over_ != Over::None)
+    if (!web_send_ || !(prefs().wifi_radio || web_usb_on()) || in_stack(PageId::Web) || !page_settled() ||
+        over_ != Over::None)
         return;
     web_rows();
     web_pop_ = false;
     web_reopen_ = 0;
     web_page_.open(now);
-    web_opens_++;
-    web_opened_at_ = now;
+    web_opening(now, asked);
     pd_page(PageId::Web, now);
+}
+
+void App::web_opening(int64_t now, bool asked)
+{
+    if (!web_usb_ || !web_m_.running)
+        web_opens_++;
+    web_opened_at_ = now;
+    web_send_->page(true);
+    if (asked && board::kUsbWeb && sys_)
+        sys_->usb_net_clear();
 }
 
 void App::web_back()
@@ -16993,15 +17041,41 @@ bool App::web_leave(int64_t now)
     return true;
 }
 
+void App::web_usb_tick(int64_t now)
+{
+    if (!board::kUsbWeb || !web_send_ || !sys_)
+        return;
+    bool usb = web_usb_up(), paged = in_stack(PageId::Web), latched = web_m_.latched;
+    bool open = usb && !web_usb_ && !latched;
+    uint32_t acts = sys_->usb_net_clears();
+    if (acts != web_acts_ && (!latched || web_usb_on())) {
+        open = open || latched;
+        web_acts_ = acts;
+    }
+    if (open)
+        web_opens_++;
+    web_usb_ = usb;
+    if (usb && web_paged_ && !paged)
+        web_send_->page(false);
+    web_paged_ = paged;
+    if (usb && !paged && web_m_.ask.gen)
+        web_send_->answer(web_m_.ask.gen, false, now);
+    bool served = usb && web_m_.running && web_m_.address == "http://" + sys_->usb_net_ip();
+    if (served && !web_served_ && !off_)
+        web_toast(now);
+    web_served_ = served && (web_served_ || !off_);
+}
+
 void App::web_tick(int64_t now)
 {
     play_edge();
+    web_usb_tick(now);
     bool low = battery_ >= 0 && battery_ <= kWebLowBattery && !(sys_ && sys_->charging());
-    if (web_back_ && (!web_send_ || !prefs().wifi_radio || in_stack(PageId::Web) || last_input_ != web_back_in_ ||
-                      storage_ || low))
+    if (web_back_ && (!web_send_ || !(prefs().wifi_radio || web_usb_on()) || in_stack(PageId::Web) ||
+                      last_input_ != web_back_in_ || storage_ || low))
         web_back_ = false;
     if (web_back_ && phase_ == Phase::Home)
-        web_open_page(now);
+        web_open_page(now, false);
     if (!web_send_ || !in_stack(PageId::Web)) {
         web_ask_wait_ = false;
         return;
@@ -17010,7 +17084,7 @@ void App::web_tick(int64_t now)
     if (low || now - std::max({last_input_, web_opened_at_, web_m_.used}) >= kWebIdleMs) {
         if (web_leave(now)) {
             log_info("funeos: web ui page closed, %s\n", low ? "battery low" : "idle");
-            if (low && !off_)
+            if (low && !off_ && !web_usb_)
                 toast_.show(now, "web ui off", "");
         }
         return;
@@ -17308,7 +17382,8 @@ SettingsInfo App::settings_info() const
     i.logs = board::kLogCopy != board::LogCopy::None && i.sys && i.card;
     i.logs_busy = sys_ && sys_->logs_copying() ? logs_full_ ? 2 : 1 : 0;
     i.usb_dac = usb_dac_on();
-    i.usb_failed = sys_ && sys_->usb_switch_failed();
+    i.usb_failed = sys_ && (sys_->usb_switch_failed() || (web_usb_on() && web_m_.latched));
+    i.usb_web = web_usb_on();
     i.jack_detect = jack_detect_;
     i.sleep = sleep_facts_.flag;
     i.sleep_lost = sleep_facts_.lost;
@@ -17607,7 +17682,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         push_page(PageId::Led, now);
         return;
     case SettingsPage::Act::WebUi:
-        if (phase_ != Phase::Page || over_ != Over::None || !web_send_ || !prefs().wifi_radio)
+        if (phase_ != Phase::Page || over_ != Over::None || !web_send_ || !(prefs().wifi_radio || web_usb_on()))
             return;
         web_rows();
         web_pop_ = false;
@@ -17615,8 +17690,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         if (!press_take(PageId::Web, (int)SettingsPage::Key::WebUi))
             web_page_.open(now);
         push_row_ = settings_.focus_row();
-        web_opens_++;
-        web_opened_at_ = now;
+        web_opening(now, true);
         push_page(PageId::Web, now);
         return;
     case SettingsPage::Act::KeyboardTest:
@@ -18026,11 +18100,14 @@ void App::open_fw_sheet(int64_t now)
 }
 
 void App::fw_dialog(DialogKind kind, const std::string& title, std::pair<std::string, std::string> body, const char* yes,
-                    const char* no, const std::function<std::pair<std::string, std::string>()>& shorter, int64_t now)
+                    const char* no, const std::function<std::pair<std::string, std::string>()>& shorter, int64_t now,
+                    bool mixed_sub)
 {
     std::vector<std::string> lines, wraps, subs;
-    TextStyle ms = sz().dialogItem.style();
+    TextStyle ms = sz().dialogItem.style(), cs = sz().listCount.style();
     ms.tcase = Case::Mixed;
+    if (mixed_sub)
+        cs.tcase = Case::Mixed;
     int max64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
     lines = wrap_lines(fonts_, ms, body.first, max64, 3);
     if (lines.size() > 2 && shorter) {
@@ -18039,11 +18116,10 @@ void App::fw_dialog(DialogKind kind, const std::string& title, std::pair<std::st
     }
     if (lines.size() > 2)
         lines.resize(2);
-    std::vector<std::string> sl = wrap_lines(fonts_, sz().listCount.style(), body.second, max64, 2);
+    std::vector<std::string> sl = wrap_lines(fonts_, cs, body.second, max64, 2);
     if (sl.size() > 1) {
         std::vector<std::string> two = settings_title_split(fonts_, sz().listCount, body.second, max64);
-        if (two.size() > 1 &&
-            fonts_.width64(sz().listCount.style(), settings_wide_line(fonts_, sz().listCount, two).c_str()) <= max64)
+        if (two.size() > 1 && fonts_.width64(cs, settings_wide_line(fonts_, sz().listCount, two).c_str()) <= max64)
             sl = two;
     }
     std::string sub;
@@ -18055,7 +18131,7 @@ void App::fw_dialog(DialogKind kind, const std::string& title, std::pair<std::st
         open_dialog(kind, title.c_str(), {yes, no}, 1, now);
         return;
     }
-    open_dialog(kind, title.c_str(), {lines[0], yes, no}, 2, now, 1, wraps, subs);
+    open_dialog(kind, title.c_str(), {lines[0], yes, no}, 2, now, 1, wraps, subs, false, mixed_sub);
 }
 
 void App::fw_ask(const FwImage& m, bool keep, int64_t now)

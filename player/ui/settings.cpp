@@ -487,13 +487,16 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
 #endif
     }
     pv = Pivot::Connect;
-    UsbMode um = editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : info_.usb_dac ? UsbMode::Audio : prefs_.usb_mode;
+    bool usb_edit = editing_ && edit_key_ == Key::UsbMode;
+    UsbMode um = usb_edit ? usb_draft_ : info_.usb_dac ? UsbMode::Audio : prefs_.usb_mode;
+    if (um == UsbMode::Prompt && info_.usb_web && info_.usb_failed && !usb_edit)
+        um = UsbMode::Web;
     bool charge_only = !board::kUsbCleared || info_.charge_file;
     if (!host)
         row(Key::UsbMode, "usb mode",
             charge_only ? "charge"
                         : std::string(kUsbNames[(int)um]) +
-                              (info_.usb_failed && !(editing_ && edit_key_ == Key::UsbMode) ? " (failed)" : ""),
+                              (info_.usb_failed && !usb_edit ? " (failed)" : ""),
             charge_only);
     if (!host && info_.usb_offered)
         row(Key::UsbStorage, "usb storage", "", true);
@@ -502,7 +505,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::UsbDebug, "usb debugging", debug ? "on" : "off", false);
     if (board::kHasWifi && info_.wifi_saved >= 0 && prefs_.wifi_radio)
         row(Key::Wifi, "wi-fi", info_.wifi_saved > 0 ? std::to_string(info_.wifi_saved) + " saved" : "", true);
-    if (kWebUi && info_.web && prefs_.wifi_radio)
+    if (kWebUi && info_.web && (prefs_.wifi_radio || info_.usb_web))
         row(Key::WebUi, "web ui", "", true);
     if (board::kHasWifi && info_.streaming)
         row(Key::Streaming, "streaming", prefs_.streaming ? "on" : "off", false);

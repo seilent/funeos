@@ -17,7 +17,7 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate, bool start)
     for (uint32_t n = 1; !fresh && n < q_->count(); n++) {
         uint32_t k = q_->key(q_->row_at(slot));
         std::vector<uint32_t> nx = q_->follow(slot, 1);
-        if (k == stop_key_ || !refused_.count(k) || nx.empty() || nx[0] == slot)
+        if (k == stop_key_ || !refused_.count(k) || nx.empty() || nx[0] == slot || (cut_ && cut_(q_->row_at(nx[0]))))
             break;
         slot = nx[0];
     }
@@ -46,6 +46,11 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate, bool start)
     if (stop_key_ == keys[0])
         ahead.clear();
     skipped_ = 0;
+    for (size_t i = 0; cut_ && i < ahead.size(); i++)
+        if (cut_(q_->row_at(ahead[i]))) {
+            ahead.resize(i);
+            break;
+        }
     for (uint32_t s : ahead) {
         uint32_t r = q_->row_at(s);
         uint32_t k = q_->key(r);
@@ -95,6 +100,8 @@ void Session::top_up()
     int64_t prev = last_slot_ < q_->count() ? int64_t(q_->row_at(last_slot_)) : -1;
     for (uint32_t s : q_->follow(last_slot_, kFeedAhead - ahead)) {
         uint32_t r = q_->row_at(s);
+        if (cut_ && cut_(r))
+            break;
         entries.push_back(entry(r, prev));
         keys.push_back(q_->key(r));
         last_slot_ = s;
@@ -157,6 +164,8 @@ void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rat
     if (slot != was)
         follow_stop(slot);
     ended_ = false;
+    if (jack_ && jack_(q_->row_at(slot), paused))
+        paused = true;
     if ((paused && live_held()) || eng_->down()) {
         status_ = Status::Paused;
         cur_key_ = q_->key(q_->row_at(slot));

@@ -2334,6 +2334,8 @@ LinkResult LinkServer::phone_rows(const Peer& p, const LinkCommand& c, bool repl
         return LinkResult(proto::err::badValue);
     if (!p.stage.complete() || p.stage.list() != c.body.u("phoneList"))
         return LinkResult(proto::err::staleRev);
+    if (app_.headset_out() && !app_.phone_jack())
+        return LinkResult(proto::err::refused, kLinkHeadset);
     std::vector<std::string> mime = phone_mime();
     for (const PhoneItem& it : p.stage.items()) {
         bool depth = it.mime == "audio/flac" || it.mime == "audio/wav" || it.mime == "audio/mp4";

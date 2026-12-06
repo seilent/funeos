@@ -48,6 +48,8 @@ public:
     void set_exact(std::function<bool(uint32_t)> f) { exact_ = std::move(f); }
     void set_start_hook(std::function<void()> f) { start_hook_ = std::move(f); }
     void set_hold(std::function<bool(uint32_t)> f) { hold_ = std::move(f); }
+    void set_cut(std::function<bool(uint32_t)> f) { cut_ = std::move(f); }
+    void set_jack(std::function<bool(uint32_t, bool)> f) { jack_ = std::move(f); }
     bool holding() const { return held_; }
     bool unhold();
     void yield();
@@ -68,6 +70,7 @@ public:
     uint32_t speed() const;
     bool pos_valid() const { return pos_valid_; }
     uint32_t current_key() const { return cur_key_; }
+    uint32_t last_slot() const { return last_slot_; }
     bool fed_changed() const;
     uint32_t feeds() const { return feeds_; }
     size_t fed_size() const { return fed_.size(); }
@@ -119,7 +122,8 @@ private:
     std::function<std::shared_ptr<const Mp3Index>(uint32_t)> index_;
     std::function<bool(uint32_t)> exact_;
     std::function<void()> start_hook_;
-    std::function<bool(uint32_t)> hold_;
+    std::function<bool(uint32_t)> hold_, cut_;
+    std::function<bool(uint32_t, bool)> jack_;
     void mark_fed(const std::vector<QueueEntry>& entries, const std::vector<uint32_t>& keys, size_t from);
 
     struct Fed {

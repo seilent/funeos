@@ -16311,7 +16311,9 @@ bool App::audio_off() const { return !prefs().bt_radio || (bt_.role == BtRole::H
 
 bool App::route_in(JackState s) const { return !jack_detect_ || s == JackState::In; }
 
-bool App::bt_wired() const
+bool App::bt_wired() const { return phone_jack() || route_wired(); }
+
+bool App::route_wired() const
 {
     if (audio_off())
         return true;
@@ -16331,8 +16333,69 @@ bool App::jack_first(bool in, bool pick) const
     return !((usb_dac_on() || usb_dac_.feeding) && prefs().usb_output == UsbOutput::Bluetooth);
 }
 
+bool App::phone_jack() const
+{
+    if (!player_ || player_->empty())
+        return false;
+    return phone_row(player_->track()) || (jack_next_ == 1 && phone_row(player_->next_track()));
+}
+
+bool App::headset_out() const
+{
+    return bt_.role == BtRole::Headphones && bt_connected(bt_) && !route_wired();
+}
+
+void App::phone_out_tick(int64_t now)
+{
+    if (!player_)
+        return;
+    bool cur = phone_row(player_->track()), next = phone_row(player_->next_track()), headset = headset_out();
+    if (!cur && !next)
+        jack_next_ = -1;
+    else if (!cur && jack_next_ < 0)
+        jack_next_ = headset ? 0 : 1;
+    player_->set_jack(headset, bt_sending_);
+    if (phone_jack() != jack_on_) {
+        jack_on_ = !jack_on_;
+        post_output();
+    }
+    if (player_->jack_hits() != jack_hits_) {
+        jack_hits_ = player_->jack_hits();
+        toast_.show(now, "phone tracks", "headphone jack only");
+    }
+}
+
+bool App::phone_refuse(const BtCommand& c)
+{
+    if (!phone_guard())
+        return false;
+    const BtDevice* d = bt_device(bt_, c.path);
+    bool headset = d && bt_sink(*d), role = bt_.role == BtRole::Headphones;
+    bool link = c.type == BtCommand::Pair || c.type == BtCommand::Connect;
+    if (!(c.type == BtCommand::Search && role) && !(link && headset))
+        return false;
+    toast_.show(now_, "phone tracks", "headphone jack only");
+    return true;
+}
+
+bool App::phone_prefs(Prefs& p, int64_t now)
+{
+    bool jack = prefs().output_priority == OutputPriority::Headphones;
+    bool away = jack && p.output_priority != OutputPriority::Headphones, on = p.bt_audio && !prefs().bt_audio;
+    if (!phone_guard() || (!away && !on))
+        return false;
+    if (away)
+        p.output_priority = prefs().output_priority;
+    if (on)
+        p.bt_audio = false;
+    toast_.show(now, "phone tracks", "headphone jack only");
+    return true;
+}
+
 bool App::output_effective() const
 {
+    if (phone_jack())
+        return true;
     if (audio_off())
         return true;
     bool pick = pick_stands(prefs(), jack_detect_) || (!pick_path_.empty() && !pick_gone_);
@@ -18182,6 +18245,8 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
 void App::settings_apply(int64_t now)
 {
     Prefs p = settings_.merge(prefs());
+    if (phone_prefs(p, now))
+        settings_.set_prefs(p, now);
     if (p != prefs())
         apply_prefs(p, now);
     if (ov_.any())
@@ -29305,6 +29370,7 @@ void App::tick_at(int64_t now)
         !update_open() && !fw_pending_ && !fw_asking_ && !fw_open() && !go_checking_ && !go_ask_ && !go_open() &&
         !rescue_)
         upd_hold_ = false;
+    phone_out_tick(now);
     if (upd_art_ && (update_hold() || phone_guard()) != upd_art_on_) {
         upd_art_on_ = update_hold() || phone_guard();
         upd_art_->set_update_hold(upd_art_on_);
@@ -47708,7 +47774,7 @@ void App::post_output()
     if (board::kHosted || on == output_sent_ || !bt_send_)
         return;
     output_sent_ = on;
-    if (!on && !audio_off() && jack_detect_ && bt_.role == BtRole::Headphones)
+    if (!on && !audio_off() && !phone_jack() && jack_detect_ && bt_.role == BtRole::Headphones)
         for (const BtDevice& d : bt_.devices)
             if (d.connected && bt_sink(d)) {
                 toast_.show(now_, d.alias.empty() ? d.address : d.alias, "jack in use");
@@ -47829,6 +47895,8 @@ void App::eq_peaks()
 
 void App::BtTap::post(const BtCommand& c)
 {
+    if (app->phone_refuse(c))
+        return;
     const BtDevice* d = bt_device(app->bt_, c.path);
     if (c.type == BtCommand::Search || c.type == BtCommand::Pair || (c.type == BtCommand::Connect && d && bt_sink(*d)))
         app->rx_held_ = false;

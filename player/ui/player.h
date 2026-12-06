@@ -446,6 +446,8 @@ public:
     std::string queue_card() const;
     std::vector<std::string> phone_window() const;
     uint32_t ring_ms() const { return eng_ ? eng_->ring_ms() : 0; }
+    void set_jack(bool head, bool sending);
+    uint32_t jack_hits() const { return jack_hits_; }
     void set_remote_holder(std::function<void(RemoteHeld&)> fn) { holder_ = std::move(fn); }
     uint64_t remote_key_at(uint32_t slot) const;
     void remote_changed();
@@ -595,6 +597,8 @@ private:
     bool move_one(uint32_t slot, int dir);
     uint32_t resolve(uint32_t row) const;
     bool hold_row(uint32_t row);
+    bool is_phone(uint32_t row) const;
+    bool jack_row(uint32_t row, bool paused);
     void remote_held(RemoteHeld& h) const;
     void link_rev_up();
     uint32_t current_key() const;
@@ -661,8 +665,9 @@ private:
     std::function<void(const std::string&, bool)> tag_ask_;
     std::function<void(const std::string&, const std::vector<std::string>&)> queue_hook_;
     std::function<void()> save_hook_;
-    uint32_t hold_key_ = 0, hold_gone_ = 0;
-    int64_t hold_at_ = 0;
+    uint32_t hold_key_ = 0, hold_gone_ = 0, jack_key_ = 0, jack_hits_ = 0;
+    int64_t hold_at_ = 0, jack_at_ = 0;
+    bool headset_ = false, sending_ = false, cut_ = false, jack_play_ = false;
     std::function<void(RemoteHeld&)> holder_;
     uint32_t remote_rev_ = 0, restores_ = 0, restores_seen_ = 0;
     bool restore_only_ = false;

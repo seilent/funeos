@@ -633,6 +633,8 @@ public:
     bool bt_wired() const;
     bool audio_off() const;
     bool output_effective() const;
+    bool phone_jack() const;
+    bool headset_out() const;
     bool route_in(JackState s) const;
     bool dac_held() const;
     void media_key(const Event& e, int64_t now);
@@ -4548,6 +4550,10 @@ private:
     bool bt_entering() const;
     void post_output();
     void post_wifi_block();
+    bool route_wired() const;
+    void phone_out_tick(int64_t now);
+    bool phone_refuse(const BtCommand& c);
+    bool phone_prefs(Prefs& p, int64_t now);
     bool jack_first(bool in, bool pick) const;
     void settle_jack();
     void headset_tap(const BtCommand& c);
@@ -6691,6 +6697,9 @@ private:
     BtModel bt_;
     bool bt_present_ = false, bt_sending_ = false, bt_holding_ = false, bt_glyph_ = false, bt_lost_ = false;
     std::string bt_headset_;
+    int8_t jack_next_ = -1;
+    bool jack_on_ = false;
+    uint32_t jack_hits_ = 0;
     bool link_glyph_ = false;
     std::string link_name_;
     bool force_scope_ = false, scope_sent_ = false, rx_hold_seen_ = false, was_playing_ = false, output_sent_ = true;

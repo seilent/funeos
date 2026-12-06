@@ -308,6 +308,10 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
                 ok = false;
             if (k == "playThrough" && v == "playlist" && !import && !(marks_ && !marks_->through().empty()))
                 ok = false;
+            bool jack = cur.output_priority == OutputPriority::Headphones;
+            if (phone_guard() && ((k == "outputPriority" && jack && v != priority_word(OutputPriority::Headphones)) ||
+                                  (k == "btAudio" && v == "on" && !cur.bt_audio)))
+                ok = false;
         } else if (ok && k == "saverMode") {
             std::string v = trim(std::string_view(line).substr(eq + 1));
             ok = v == "off" || v == "on" || v == "charge";

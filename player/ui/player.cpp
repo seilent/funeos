@@ -48,6 +48,7 @@ constexpr size_t kIdxKept = 17;
 constexpr int64_t kStepBackMs = 5000;
 constexpr int64_t kStepAfterMs = 600000;
 constexpr int kGainCap = 1200;
+constexpr int64_t kJackWaitMs = 2000;
 std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
 
 bool book_state(const fa::PlayState& st)
@@ -262,6 +263,8 @@ Player::Player(fa::Engine* eng, uint32_t seed) : eng_(eng), q_(seed), session_(e
             start_hook_();
     });
     session_.set_hold([this](uint32_t row) { return hold_row(row); });
+    session_.set_cut([this](uint32_t row) { return cut_ && is_phone(row); });
+    session_.set_jack([this](uint32_t row, bool paused) { return jack_row(row, paused); });
     remote_.set_held([this](RemoteHeld& h) { remote_held(h); });
     if (eng_)
         build_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -2177,6 +2180,10 @@ void Player::toggle()
     }
     if (q_.empty() || (!playing() && !card_ready()))
         return;
+    if (eng_ && !playing() && headset_ && sending_ && now_ - jack_at_ < kJackWaitMs && is_phone(q_.current_row())) {
+        jack_play_ = !jack_play_;
+        return;
+    }
     if (eng_ && !playing()) {
         if (line_hold())
             return;
@@ -3273,6 +3280,19 @@ void Player::drain()
         bool took = session_.handle(ev);
         if (ev.type == fa::EngineEvent::Ended && going && session_.status() == fa::Session::Status::Stopped)
             edge(PlayEdge::Ended, current_key(), duration_ms());
+        std::vector<uint32_t> cut;
+        if (ev.type == fa::EngineEvent::Ended && cut_ && session_.status() == fa::Session::Status::Playing &&
+            eng_->final_end(ev.gen) && !session_.holding() && !session_.postponed() &&
+            session_.last_slot() < q_.count())
+            cut = q_.follow(session_.last_slot(), 1);
+        if (!cut.empty() && is_phone(q_.row_at(cut[0]))) {
+            edge(PlayEdge::Ended, current_key(), duration_ms());
+            cut_ = false;
+            jack_key_ = q_.key(q_.row_at(cut[0]));
+            jack_hits_++;
+            session_.play_slot(cut[0], 0, true, 1000);
+            save_state();
+        }
         int dec = -1;
         if (ev.type == fa::EngineEvent::Decoding && tag_ask_ && !eng_->stale(ev.token))
             dec = q_.row_of_key(ev.track);
@@ -4031,6 +4051,47 @@ bool Player::hold_row(uint32_t row)
     if (tag_ask_)
         tag_ask_(v->path, true);
     return true;
+}
+
+bool Player::is_phone(uint32_t row) const
+{
+    const TrackView* v = row < q_.count() ? remote_.get(track_of_row(row)) : nullptr;
+    return v && v->kind == RemoteKind::Phone;
+}
+
+bool Player::jack_row(uint32_t row, bool paused)
+{
+    if (!headset_ || !sending_ || !is_phone(row))
+        return false;
+    if (q_.key(row) != jack_key_) {
+        jack_key_ = q_.key(row);
+        jack_hits_++;
+    }
+    if (!paused) {
+        jack_play_ = true;
+        jack_at_ = now_;
+    }
+    return true;
+}
+
+void Player::set_jack(bool head, bool sending)
+{
+    headset_ = head;
+    sending_ = sending;
+    bool cut = head && !q_.empty() && !is_phone(q_.current_row());
+    if (cut != cut_) {
+        cut_ = cut;
+        bool phone = false;
+        for (uint32_t s : q_.empty() ? std::vector<uint32_t>() : q_.follow(q_.current_slot(), fa::kFeedAhead))
+            phone = phone || is_phone(q_.row_at(s));
+        if (eng_ && phone)
+            requeue();
+    }
+    if (jack_play_ && (!sending || now_ - jack_at_ >= kJackWaitMs)) {
+        jack_play_ = false;
+        if (!sending && eng_ && !playing())
+            resume();
+    }
 }
 
 std::string Player::queue_card() const { return cards_ ? base_of(card_) : std::string(); }

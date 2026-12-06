@@ -42,6 +42,7 @@ constexpr const char* kLinkNewerPlay = "a newer play";
 constexpr const char* kLinkQueueCleared = "queue cleared";
 constexpr const char* kLinkQueueJump = "a queue jump";
 constexpr const char* kLinkPhoneFormat = "phone format not supported";
+constexpr const char* kLinkHeadset = "bluetooth headphones";
 constexpr uint32_t kPlayAtCarry = UINT32_MAX;
 constexpr uint16_t kLinkNoCardMinor = 15;
 constexpr uint16_t kLinkBtOffMinor = 28;

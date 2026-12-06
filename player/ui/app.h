@@ -4599,6 +4599,8 @@ private:
         uint32_t headrow_ground = 0;
         uint64_t headrow_stamp = 0;
         bool headrow_on = false, headrow_drawn = false;
+        int arrive_top = 0;
+        uint32_t arrive_top_gen = 0;
         Rect leave_line, arrive_line;
         Layer tail{0, 0};
         uint32_t tail_ground = tok::key_layer;

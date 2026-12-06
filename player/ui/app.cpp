@@ -384,6 +384,20 @@ template <class B> size_t mask_size(const B& l)
         return 0;
 }
 
+template <class B> int ink_top(B& l, int n)
+{
+    Surface s = l.surface();
+    n = std::min(n, s.h);
+    if (n <= 0 || !mask_size(l))
+        return 0;
+    for (int y = 0; y < n; y++) {
+        const uint8_t* r = mask_of(l) + s.index(0, y);
+        if (std::any_of(r, r + s.w, [](uint8_t v) { return v != 0; }))
+            return y;
+    }
+    return n;
+}
+
 template <class B> void mask_alloc(B& l)
 {
     if constexpr (board::kMipPan)
@@ -34522,12 +34536,18 @@ bool App::headrow_due(const Frame& f, int n)
     if (!ch || ch->moving(at) || ch->lit(Chrome::kHeader, at) || ch->header_stamp() != m.headrow_stamp)
         return false;
     Rect band{0, 0, kPortraitW, mv_.headrow.surface().h};
+    int top = m.arrive_top_gen == buf_gen(move_buf(m.arrive)) ? m.arrive_top : 0;
     for (int i = 0; i < n; i++) {
         const Op& o = f.ops[i];
         if (o.kind == OpKind::End)
             continue;
-        Rect b = (o.kind == OpKind::Quad ? op_bounds(o) : o.src).intersect(o.clip).intersect(kScreen);
-        if (!b.intersect(band).empty())
+        Rect b = o.kind == OpKind::Quad ? op_bounds(o) : o.src;
+        if (o.kind == OpKind::Quad && o.id == kMoveArrive && o.layer == pane_id(true) && top > o.src.y0) {
+            Op t = o;
+            t.src.y0 = top;
+            b = op_bounds(t);
+        }
+        if (!b.intersect(o.clip).intersect(kScreen).intersect(band).empty())
             return false;
     }
     return true;
@@ -35321,7 +35341,7 @@ void App::move_start(MoveKind k, int64_t now)
         pivrow_render(to, fx_floor(reach) + 2);
     }
     if constexpr (board::kMoveHeadRow)
-        if (!to_home && !np_move(k) && (m.rows || !m.arrive_line.empty()))
+        if (!to_home && !np_move(k) && (m.rows || !m.arrive_line.empty() || (from_home && grid_page(to))))
             headrow_render(to);
     kstep("reach");
     m.morph_end = now + move_.word_end();
@@ -35721,6 +35741,10 @@ void App::band_rows()
 {
     MoveCtx& m = mv_;
     m.bands = 0;
+    LayerBuf& b = move_buf(m.arrive);
+    bool grid = board::kMoveHeadRow && m.headrow_on && !m.arrive_opaque && grid_page(m.to);
+    m.arrive_top = grid ? ink_top(b, m.headrow.surface().h + 2) : 0;
+    m.arrive_top_gen = buf_gen(b);
     if (!m.rows)
         return;
     Scope scope(page_fit(m.to), "move");

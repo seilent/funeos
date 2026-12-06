@@ -875,7 +875,7 @@ LinkEq App::link_eq(int o) const
     const EqProfileI* parametric = &eqs_.custom(o);
     for (const EqSource& s : eqs_.sources()) {
         e.names.push_back({s.path, s.name, eqs_.device(s.path)});
-        if (s.path == e.key)
+        if (s.path == eqs_.key(o))
             parametric = &s.profile;
     }
     const EqProfileI& p = *parametric;
@@ -888,7 +888,7 @@ LinkEq App::link_eq(int o) const
     for (const EqGraphicSource& g : eqs_.graphics())
         e.graphic_names.push_back({g.path, g.name, true});
     e.graphic_names.push_back({"custom", "CUSTOM"});
-    if (e.graphic_key != "off" && !eqs_.preset_missing(o)) {
+    if (eqs_.preset(o) != "off" && !eqs_.preset_missing(o)) {
         int g[fa::kEqStageBands];
         for (int i = 0; i < fa::kEqStageBands; i++)
             g[i] = eqs_.gain(o, i);

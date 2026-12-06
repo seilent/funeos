@@ -221,7 +221,7 @@ gl_stuck() {
         mv -f "$gls.$$.tmp" "$gls" && bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data"; }; then
         hung=$h
         tell "gl helper $p still there $ms ms after the player, stuck count $k not written to $gls"
-        crash_dead "gl stuck count not written" "The crash record is not written."
+        crash_dead "gl stuck count not written" "crash record not saved"
     fi
     hung=$h
     say "gl helper $p still there $ms ms after the player, stuck count $k"
@@ -229,7 +229,7 @@ gl_stuck() {
 }
 
 gl_restart() {
-    local k b w="The graphics driver stopped." s= h=$hung
+    local k b w="graphics stopped" s= h=$hung
     case $fam in
         mt8590)
             k=$(num "$gls")
@@ -239,9 +239,9 @@ gl_restart() {
                 read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
                 if [ -z "$b" ] || ! { new600 "$glb.$$.tmp" "$b" && sync && mv -f "$glb.$$.tmp" "$glb" && sync; }; then
                     tell "gl helper stuck $k times, boot mark not written to $glb"
-                    crash_dead "gl stuck boot mark not written" "The crash record is not written."
+                    crash_dead "gl stuck boot mark not written" "crash record not saved"
                 fi
-                w="The graphics driver stopped twice." s=" $k times"
+                w="graphics stopped twice" s=" $k times"
             fi
             [ -e "$lock/stop" ] && quit "exit $status, gl helper stuck$s, stopped"
             say "exit $status, gl helper stuck$s, power off"
@@ -607,7 +607,7 @@ hold_say() {
 }
 
 mt_off() {
-    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "$@" "Hold Power for 10 s to start."
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "$@" "hold power for 10 s to turn on"
     mt_down
 }
 
@@ -638,7 +638,7 @@ cmd_dlm() {
     { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
-    "$r/usr/bin/funeos-fbmsg" --chord 2000 "Keep holding." "$f" "$@" "$a" ${b:+"$b"} ${c:+"$c"} &
+    "$r/usr/bin/funeos-fbmsg" --chord 2000 "keep holding" "$f" "$@" "$a" ${b:+"$b"} ${c:+"$c"} &
     p=$!
     if put "$dlmp" "$p"; then
         wait "$p" || rc=$?
@@ -723,7 +723,7 @@ dreboot() {
     fi
     say dreboot
     if [ $fam = mt8590 ]; then
-        mt_off "funeos does not respond."
+        mt_off "not responding"
         return 0
     fi
     if [ -e "$t/funeos.poweroff" ]; then
@@ -794,7 +794,7 @@ taint_notice() {
     read -r cur 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
     [ -n "$cur" ] && [ "$bid" != "$cur" ] || return 0
     true > "$t/funeos.taintnotice"
-    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "restarted after a kernel fault"
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "restarted after a system crash"
     hung=$h
     put "$d/taintreboot" "$last"
 }
@@ -1140,7 +1140,7 @@ recovery() {
     local a b c
     if [ $fam = mt8590 ]; then
         rm -rf "$lock"
-        mt_off "No recovery on this unit."
+        mt_off "no recovery menu"
         exit 0
     fi
     if reboot_held; then
@@ -1148,7 +1148,7 @@ recovery() {
         return 2
     fi
     if slot player player.new player.gone && ! plslot 30 remove flash; then
-        plfail "player update not removed${pline:+: $pline}" "The player update was not removed."
+        plfail "player update not removed${pline:+: $pline}" "player update not removed"
         return 1
     fi
     if [ $fam = x1600 ] && ! "$r/usr/bin/bootmode.sh" Recovery >> "$log" 2>&1; then
@@ -1158,7 +1158,7 @@ recovery() {
             return 1
         fi
         say "bootmode.sh could not set recovery"
-        crash_dead "recovery does not start" "Recovery does not start." "funeos stopped."
+        crash_dead "recovery does not start" "recovery does not start" "stopped"
     fi
     if reboot_held; then
         hold_say recovery "recovery held by dev/holdreboot at the reboot, boot mode set to recovery"
@@ -1170,8 +1170,8 @@ recovery() {
         { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
-        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos stopped." \
-            "Recovery does not start." "$a" ${b:+"$b"} ${c:+"$c"}
+        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "stopped" \
+            "recovery does not start" "$a" ${b:+"$b"} ${c:+"$c"}
         quit "recovery does not start"
     fi
     rm -rf "$lock"
@@ -1279,10 +1279,10 @@ plpick() {
             say "player package $pver"
             ;;
         "1:none" | "3:off pin "*) say "player package $pline" ;;
-        "5:damaged "*) plfail "player update damaged: $w" "The player update is damaged." ;;
+        "5:damaged "*) plfail "player update damaged: $w" "player update damaged" ;;
         *)
             say "funeos-plslot pick exit $rc${pline:+, $pline}"
-            plfail "player update check failed" "The player update check failed."
+            plfail "player update check failed" "player update check failed"
             ;;
     esac
     [ -z "$resc" ]
@@ -1359,29 +1359,31 @@ plinstall() {
 
 fix_words() {
     if [ $fam = mt8590 ] && [ -n "$dlm" ]; then
-        echo "To reinstall, plug it into a computer"
-        echo "and hold Play and Volume Down."
+        echo "to reinstall, plug it into a computer"
+        echo "and hold play and volume down"
         return 0
     fi
     if [ $fam = mt8590 ]; then
-        echo "Hold Power for 12 s to restart."
+        echo "hold power for 12 s to restart"
         return 0
     fi
     if [ $fam = dx160 ]; then
-        echo "Install it again over USB."
+        echo "reinstall from a computer"
+    elif [ $fam = a105 ]; then
+        echo "hold volume down at power on"
+        echo "then pick BOOT ANDROID"
     elif [ -n "$kept" ]; then
-        echo "To reinstall, hold Volume Up"
-        echo "while you turn it on."
+        echo "to reinstall, hold volume up at power on"
     elif [ $fam = ap80 ]; then
-        echo "To reinstall, copy the original update.upt"
-        echo "to the card as ap80.upt, then hold Previous"
-        echo "while you turn it on."
+        echo "to reinstall, copy the original update.upt"
+        echo "to the card as ap80.upt"
+        echo "then hold previous at power on"
     elif slot player; then
-        echo "To reinstall, copy another $board.upt to the card,"
-        echo "then hold Volume Up while you turn it on."
+        echo "to reinstall, copy another $board.upt to the card"
+        echo "then hold volume up at power on"
     else
-        echo "To reinstall, copy the original $board.upt to the card,"
-        echo "then hold Volume Up while you turn it on."
+        echo "to reinstall, copy the original $board.upt to the card"
+        echo "then hold volume up at power on"
     fi
 }
 
@@ -1392,7 +1394,7 @@ gate_msg() {
     { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
-    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$2" "$a" \
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "start failed" "$2" "$a" \
         ${b:+"$b"} ${c:+"$c"}
     return 1
 }
@@ -1420,22 +1422,22 @@ recovery_gate() {
             *,ro,*) ;;
             *)
                 bounded "$r/bin/mount" -o remount,ro "$v" ||
-                    { gate_msg "card $v not remounted read only" "The card is busy."; return 1; }
+                    { gate_msg "card $v not remounted read only" "card busy"; return 1; }
                 gate_v=$v
                 ;;
         esac
     else
         x=
         read -r x 2>/dev/null < "$g/f_mass_storage/lun/file"
-        [ -z "$x" ] || { gate_msg "card exported" "The card is in use by USB."; return 1; }
-        [ $hung = 0 ] || { gate_msg "card device hung" "The card does not answer."; return 1; }
+        [ -z "$x" ] || { gate_msg "card exported" "usb storage on"; return 1; }
+        [ $hung = 0 ] || { gate_msg "card device hung" "card not responding"; return 1; }
         dev=$r/dev/mmcblk0p1
         [ -e "$dev" ] || dev=$r/dev/mmcblk0
-        [ -e "$dev" ] || { gate_msg "no card" "There is no card."; return 1; }
+        [ -e "$dev" ] || { gate_msg "no card" "no card"; return 1; }
         v=$t/funeos.recmnt
         mkdir -p "$v"
         bounded "$r/bin/mount" -o ro "$dev" "$v" ||
-            { gate_msg "card $dev not mounted read only" "The card does not mount."; return 1; }
+            { gate_msg "card $dev not mounted read only" "card error"; return 1; }
         gate_v=$v
         gate_own=1
     fi
@@ -1445,7 +1447,7 @@ recovery_gate() {
     done
     if [ -z "$f" ]; then
         gate_back
-        crash_dead "crash net: no card image" "It crashed 3 times in a row."
+        crash_dead "crash net: no card image" "crashed 3 times in a row"
     fi
     for n in $rnames; do
         f=$v/$n
@@ -1455,9 +1457,9 @@ recovery_gate() {
         [ $rc = 0 ] && continue
         gate_back
         case $rc in
-            4) gate_msg "$n for another board" "$n on the card is for another board." ;;
-            6) gate_msg "$n older, seq under $seq" "$n on the card is older." ;;
-            *) gate_msg "$n not signed, funeos-fwsig $rc" "$n on the card is not signed." ;;
+            4) gate_msg "$n for another board" "$n is for another player" ;;
+            6) gate_msg "$n older, seq under $seq" "$n is too old" ;;
+            *) gate_msg "$n not signed, funeos-fwsig $rc" "$n is not signed" ;;
         esac
         return 1
     done
@@ -1478,20 +1480,20 @@ arm() {
 
 a105_msg() {
     echo $blv 2> /dev/null > "$bl"
-    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$@"
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "start failed" "$@"
 }
 
 to_rec() {
     local i=0 rc=0 l2="$2" e="$4"
     if ! put_n 0; then
         say "$1, runs not reset"
-        a105_msg "$l2" "Hold Volume Down while you turn it on," "then pick BOOT ANDROID."
+        a105_msg "$l2" "hold volume down at power on" "then pick BOOT ANDROID"
         quit "$3"
     fi
     if [ -n "$e" ]; then
-        a105_msg "$l2" "Pick BUILT IN PLAYER." "Recovery starts in 10 s."
+        a105_msg "$l2" "recovery starts in 10 s" "pick BUILT IN PLAYER"
     else
-        a105_msg "$l2" "Pick BOOT ANDROID," "or install funeos again from a computer." "Recovery starts in 10 s."
+        a105_msg "$l2" "recovery starts in 10 s" "pick BOOT ANDROID" "or reinstall from a computer"
     fi
     while [ $i -lt 5 ]; do
         [ -e "$lock/stop" ] && quit "$1, recovery held by a stop"
@@ -1518,19 +1520,19 @@ to_rec() {
     fi
     if [ $rc = 3 ]; then
         say "$1, crash net, no boot try left"
-        a105_msg "$l2" "Android starts the next time" "you turn it on."
+        a105_msg "$l2" "android starts at the next power on"
     else
         say "$1, crash net, recovery not written"
-        a105_msg "$l2" "Hold Volume Down while you turn it on," "then pick BOOT ANDROID."
+        a105_msg "$l2" "hold volume down at power on" "then pick BOOT ANDROID"
     fi
     quit "$3"
 }
 
 crashnet() {
-    local e=crash w="n $1" q="crash net" l="It crashed 3 times in a row." rw="no crash record"
+    local e=crash w="n $1" q="crash net" l="crashed 3 times in a row" rw="no crash record"
     if [ "$2" = memory ]; then
         e=memory w="m $1, memory over the gate" q="memory over the gate" rw="no record"
-        l="It went over its memory limit 3 times."
+        l="memory limit 3 times"
     elif [ $fam = a105 ] || [ $fam = mt8590 ]; then
         w="$w, c $c"
     fi
@@ -1551,7 +1553,7 @@ crashnet() {
             say "$w, crash net mark not written"
             if ! rescue_ok; then
                 [ $e = crash ] || crash_dead "$q, crash net mark not written" "$l"
-                crash_dead "crash net mark not written" "The crash record is not written."
+                crash_dead "crash net mark not written" "crash record not saved"
             fi
             rwhy=$rw
         fi
@@ -1561,8 +1563,7 @@ crashnet() {
             return
         fi
         say "$w, crash net, no rescue"
-        [ $e = crash ] || crash_dead "$q" "$l"
-        crash_dead
+        crash_dead "$q" "$l"
     fi
     if [ $fam = ap80 ]; then
         say "$w, crash net, no recovery"
@@ -1575,16 +1576,16 @@ crash_dead() {
     if [ $fam = x1600 ]; then
         card force
         kept_k "$sd"
-        dead_logs && lm="Logs are in funeos-logs on the card."
+        dead_logs && lm="logs in funeos-logs on the card"
     fi
     { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
     echo $blv 2> /dev/null > "$bl"
     if [ $fam = mt8590 ] && [ -n "$dlm" ]; then
-        dlm_watch "${3:-funeos does not start.}" ${2:+"$2"}
+        dlm_watch "${3:-start failed}" ${2:+"$2"}
     else
-        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "${3:-funeos does not start.}" \
+        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "${3:-start failed}" \
             ${2:+"$2"} "$a" ${b:+"$b"} ${c:+"$c"} ${lm:+"$lm"}
     fi
     quit "${1:-crash net}"
@@ -2479,7 +2480,7 @@ data_stop() {
         resc=data rwhy="data partition $dwhy"
         return 1
     fi
-    crash_dead "data partition $dwhy" "The data partition is $dwhy."
+    crash_dead "data partition $dwhy" "unit storage $dwhy"
 }
 
 data_mark() {
@@ -2512,8 +2513,8 @@ data_mt() {
     [ "$s" = format ] || return 0
     tell "internal storage $w, format"
     echo $blv 2> /dev/null > "$bl"
-    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "Preparing storage." \
-        "Do not turn the player off."
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "preparing storage" \
+        "do not turn it off"
     bounded_for 900 "$r/usr/libexec/funeos-data" format
     hung=$h
     if [ -n "$bleft" ]; then
@@ -2540,8 +2541,8 @@ settle() {
         return 0
     fi
     echo $blv 2> /dev/null > "$bl"
-    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." \
-        "data dir not settled"
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "start failed" \
+        "data repair failed"
     quit "data dir not settled"
 }
 
@@ -2640,7 +2641,7 @@ rkey() {
     elif [ "$1" = 1 ] && [ $fam = x1600 ] && [ "$(find "$f" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$f" ]; then
         rm -f "$f"
         say "rescue key held with no usable rescue"
-        crash_dead "no rescue" "The recovery menu is missing."
+        crash_dead "no rescue" "no recovery menu"
     else
         say "rescue key file not taken"
     fi
@@ -2924,7 +2925,7 @@ rleave() {
 
 slot_reset() {
     if [ -n "$pst" ] && [ "$(slot_id)" != "$pst" ]; then
-        put_n 0 || crash_dead "runs not written" "The run count is not written."
+        put_n 0 || crash_dead "runs not written" "start count not saved"
         put "$crashes" 0
         put "$memx" 0
     fi
@@ -2956,7 +2957,7 @@ rexit() {
                 [ $rc = 0 ] || say "data dir: two copies kept, funeos starts on funeos"
                 case $e in
                     crash)
-                        put_n 0 || crash_dead "runs not written" "The run count is not written."
+                        put_n 0 || crash_dead "runs not written" "start count not saved"
                         put "$crashes" 0
                         ;;
                     memory)
@@ -3049,7 +3050,7 @@ rexit() {
     fi
     say "rescue exit $status, rescue crash $rcrash, dead end: the recovery menu crashed 3 times"
     vwait
-    crash_dead "rescue crashed" "The recovery menu crashed 3 times." "funeos stopped."
+    crash_dead "rescue crashed" "recovery menu crashed 3 times" "stopped"
 }
 
 data_dir() {
@@ -3126,7 +3127,7 @@ cmd_rcard() {
 }
 
 launch() {
-    local n c mx mode bin arg p u dm first=0 why b1=0 hand
+    local n c mx mode bin arg p u dm first=0 why scr b1=0 hand
     cd /
     umask 022
     echo 1 2> /dev/null > "$r/proc/sys/fs/protected_symlinks"
@@ -3170,12 +3171,12 @@ launch() {
     run_dir || { mtp_strays; run_dir; } || { say "run dir $t not usable, not started"; exit 1; }
     if true >> "$log"; then chmod 600 "$log" 2> /dev/null; else nolog; fi
     if [ $fam = none ]; then
-        why="board file says '$board'"
-        [ -e "$r/etc/funeos/board" ] || why="no board file"
+        why="board file says '$board'" scr="unknown player model"
+        [ -e "$r/etc/funeos/board" ] || why="no board file" scr="player model not set"
         tell "$why, not started"
         [ $b1 = 1 ] && [ -x "$rbin" ] && [ -f "$r/etc/init.d/S12z_funeos_rescue" ] && rdone
         echo $blv 2> /dev/null > "$bl"
-        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$why"
+        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "start failed" "$scr"
         exit 1
     fi
     lock_take || exit 0
@@ -3314,17 +3315,17 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             if devbin && devtrust; then
                 say "n $n, dev binary, no recovery"
             elif [ -n "$build" ] && [ "$(cat "$d/crashnet.build" 2> /dev/null)" = "$build" ]; then
-                crash_dead "crash net: mark names this build" "It crashed 3 times in a row."
+                crash_dead "crash net: mark names this build" "crashed 3 times in a row"
             elif ! recovery_gate; then
                 quit "crash net"
             elif [ -z "$build" ] || ! { put "$d/crashnet.build" "$build" && sync; }; then
                 gate_back
-                crash_dead "crash net mark not written" "The crash record is not written."
+                crash_dead "crash net mark not written" "crash record not saved"
             elif put_n 0; then
                 say "n $n, recovery"
                 recovery
             else
-                gate_msg "runs not written" "The run count is not written."
+                gate_msg "runs not written" "start count not saved"
                 quit "crash net"
             fi
         elif [ $mx -ge 3 ]; then
@@ -3336,7 +3337,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
                 rm -f "$gls" "$glb"
             else
                 say "gl helper stuck $(num "$gls") times in this build"
-                crash_dead "gl helper stuck twice" "The graphics driver stopped twice."
+                crash_dead "gl helper stuck twice" "graphics stopped twice"
             fi
         fi
         if [ -n "$resc" ]; then
@@ -3363,7 +3364,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         if ! put_n $((n + 1)); then
             data_stop || continue
             if slot player; then
-                plfail "unit storage full" "The unit storage is full."
+                plfail "unit storage full" "unit storage full"
                 continue
             fi
         fi
@@ -3459,7 +3460,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
                 fi
             elif [ $fam = x1600 ]; then
                 say "exit $status, rescue mark with no usable rescue"
-                crash_dead "no rescue" "The recovery menu is missing." "funeos stopped."
+                crash_dead "no rescue" "no recovery menu" "stopped"
             else
                 say "exit $status, rescue mark with no rescue, funeos starts again"
             fi
@@ -3478,7 +3479,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
                     ;;
             esac
             if slot player; then
-                plfail "player update graphics failed: $gw" "The player update graphics failed."
+                plfail "player update graphics failed: $gw" "player update graphics failed"
                 continue
             fi
             say "player mark with no slot"
@@ -3495,7 +3496,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
                     put "$memx" 0
                     say "exit $status, player package removed"
                 else
-                    plfail "player update not removed${pline:+: $pline}" "The player update was not removed."
+                    plfail "player update not removed${pline:+: $pline}" "player update not removed"
                 fi
                 continue
             fi

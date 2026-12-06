@@ -80,8 +80,8 @@ done
 say "3 exits, held"
 echo V 2> /dev/null > "$r/dev/watchdog"
 echo 89 2> /dev/null > "$r/sys/class/backlight/backlight/brightness"
-( "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos recovery does not start." \
-    "It stopped 3 times." "Install funeos again from a computer." || say "3 exits, message not shown" ) \
+( "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "stopped" \
+    "recovery menu crashed 3 times" "reinstall from a computer" || say "3 exits, message not shown" ) \
     < /dev/null >> "$t/funeos.log" 2>&1 &
 hold=${FUNEOS_HOLD_S:-600}
 i=0

@@ -15,12 +15,12 @@ case $target in
     a64)
         dst=$cache/e2fsprogs-a105-a64-$ver
         src=$cache/src/e2fsprogs-a105-a64-$ver
-        bins=(e2fsck/e2fsck misc/mke2fs) mk=(mke2fs)
+        bins=(e2fsck/e2fsck misc/mke2fs) mk=(mke2fs) cv=(ac_cv_func_pwrite=no ac_cv_func_pwrite64=no)
         ;;
     a32)
         dst=$cache/e2fsprogs-a30-a32-$ver
         src=$cache/src/e2fsprogs-a30-a32-$ver
-        bins=(e2fsck/e2fsck misc/mke2fs misc/tune2fs) mk=(mke2fs tune2fs)
+        bins=(e2fsck/e2fsck misc/mke2fs misc/tune2fs) mk=(mke2fs tune2fs) cv=()
         ;;
     host)
         dst=$cache/e2fsprogs-host-$ver
@@ -62,7 +62,7 @@ cd "$src"
 if [[ $target != host ]]; then
     ./configure --host="$tc_host" CC="$bin/$tc_host-gcc" AR="$bin/$tc_host-ar" RANLIB="$bin/$tc_host-ranlib" \
         STRIP="$bin/$tc_host-strip" CFLAGS="-O2 ${tc_cpu[*]} -ffile-prefix-map=$src=." LDFLAGS=-static \
-        CPPFLAGS=-D_LARGEFILE64_SOURCE ac_cv_func_lseek64=yes \
+        CPPFLAGS=-D_LARGEFILE64_SOURCE ac_cv_func_lseek64=yes "${cv[@]}" \
         --disable-nls --disable-elf-shlibs --disable-bsd-shlibs --disable-fuse2fs --disable-uuidd --disable-fsck \
         --disable-e2initrd-helper --disable-tdb --disable-debugfs --disable-imager --disable-resizer \
         --disable-defrag --without-libarchive --without-pthread > build.log 2>&1 ||

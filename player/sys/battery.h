@@ -6,7 +6,7 @@
 namespace fd {
 
 struct BatteryPaths {
-    std::string capacity, status, ac, usb, dev_capacity, dev_onbatt, dev_lowbatt;
+    std::string capacity, voltage, status, ac, usb, dev_capacity, dev_onbatt, dev_lowbatt;
     static BatteryPaths at(const std::string& root, const std::string& dev_dir);
 };
 

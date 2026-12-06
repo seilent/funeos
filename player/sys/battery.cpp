@@ -27,6 +27,8 @@ BatteryPaths BatteryPaths::at(const std::string& root, const std::string& dev_di
 {
     BatteryPaths p;
     p.capacity = root + board::kBatterySupply + "/capacity";
+    if (board::kLpaSleep)
+        p.voltage = root + board::kBatterySupply + "/voltage_now";
     p.status = root + board::kBatterySupply + "/status";
     if (*board::kAcOnline)
         p.ac = root + board::kAcOnline;
@@ -39,6 +41,8 @@ BatteryPaths BatteryPaths::at(const std::string& root, const std::string& dev_di
 
 void Battery::read()
 {
+    if (!p_.voltage.empty())
+        read_small(p_.voltage);
     int c = number(access(p_.dev_capacity.c_str(), F_OK) == 0 ? p_.dev_capacity : p_.capacity, -1);
     cap_ = c <= 100 ? c : -1;
     status_ = trim(read_small(p_.status));

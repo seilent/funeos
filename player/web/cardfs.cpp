@@ -209,7 +209,7 @@ std::string abs_of(const WebCard& c, const std::string& rel) { return rel.empty(
 
 int WebCardOps::renameat(int from, const char* a, int to, const char* b) { return ::renameat(from, a, to, b); }
 
-ssize_t WebCardOps::pwrite(int fd, const void* p, size_t n, off_t at) { return ::pwrite(fd, p, n, at); }
+ssize_t WebCardOps::pwrite(int fd, const void* p, size_t n, off_t at) { return pwrite_at(fd, p, n, at); }
 
 ssize_t WebCardOps::write(int fd, const void* p, size_t n) { return ::write(fd, p, n); }
 

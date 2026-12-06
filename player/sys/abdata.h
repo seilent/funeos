@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "../lib/util.h"
 #include "partro.h"
 
 namespace fd {
@@ -69,7 +70,7 @@ int misc_open(const char* path, int flags);
 
 struct MiscIo {
     ssize_t (*read)(int fd, void* buf, size_t n, off_t at) = ::pread;
-    ssize_t (*write)(int fd, const void* buf, size_t n, off_t at) = ::pwrite;
+    ssize_t (*write)(int fd, const void* buf, size_t n, off_t at) = pwrite_at;
     int (*sync)(int fd) = ::fsync;
     int (*open)(const char* path, int flags) = misc_open;
     int (*ro)(int fd, int on) = part_ro;

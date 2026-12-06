@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "../board/board.h"
+#include "../lib/util.h"
 
 namespace fd {
 
@@ -257,7 +258,7 @@ void Led::run(std::shared_ptr<Shared> s)
             if (opened) {
                 char b[16];
                 int n = snprintf(b, sizeof b, "%d\n", id);
-                ok = pwrite(fd, b, (size_t)n, 0) == n;
+                ok = pwrite_at(fd, b, (size_t)n, 0) == n;
                 err = errno;
                 if (!ok) {
                     ::close(fd);
@@ -319,7 +320,7 @@ bool Led::write_pwm(Shared& s, int id, int& err, std::string& bad, bool& opened)
         t = s.table[(size_t)id];
     auto put = [&](int i, const char* v) {
         size_t n = strlen(v);
-        if (pwrite(s.fds[i], v, n, 0) == (ssize_t)n)
+        if (pwrite_at(s.fds[i], v, n, 0) == (ssize_t)n)
             return true;
         err = errno;
         bad = s.paths[i];

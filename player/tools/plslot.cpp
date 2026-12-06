@@ -226,7 +226,7 @@ bool write_at(int fd, const void* p, size_t n, uint64_t off)
 {
     const uint8_t* s = (const uint8_t*)p;
     while (n > 0) {
-        ssize_t w = pwrite(fd, s, n, (off_t)off);
+        ssize_t w = fd::pwrite_at(fd, s, n, (off_t)off);
         if (w < 0 && errno == EINTR)
             continue;
         if (w <= 0)

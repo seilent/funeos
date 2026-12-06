@@ -1,6 +1,7 @@
 #include "../board/board.h"
 #include "../core/crash.h"
 #include "../gfx/glproto.h"
+#include "../lib/util.h"
 #include "glcommon.h"
 
 #include <algorithm>
@@ -342,7 +343,7 @@ void log_line(LogTier& t, const char* s, size_t n, size_t keep)
         else
             snprintf(m, sizeof m, "funeos-gl: log full, %10u lines dropped\n", t.dropped);
         if (t.at >= 0) {
-            ssize_t w = pwrite(2, m, len, t.at);
+            ssize_t w = fd::pwrite_at(2, m, len, t.at);
             (void)w;
         } else if (at >= 0 && (uint64_t)at + len <= g_log_cap) {
             t.at = at;

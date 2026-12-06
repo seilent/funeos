@@ -236,7 +236,7 @@ bool EmmcDev::write(uint64_t lba, const void* buf, uint32_t n)
     memcpy(b, buf, len);
     size_t done = 0;
     while (done < len) {
-        ssize_t w = pwrite(fd_, b + done, len - done, (off_t)(lba * kSector + done));
+        ssize_t w = pwrite_at(fd_, b + done, len - done, (off_t)(lba * kSector + done));
         if (w < 0 && errno == EINTR)
             continue;
         if (w <= 0)

@@ -2,7 +2,9 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <sys/syscall.h>
 #include <sys/types.h>
+#include <unistd.h>
 #include <vector>
 
 namespace fd {
@@ -30,6 +32,16 @@ bool write_atomic(const std::string& path, const std::vector<Segment>& segs, con
                   mode_t mode = 0644);
 bool fail_record(const std::string& path, const char* area, const std::string& what);
 bool fsync_dir(const std::string& path);
+
+inline ssize_t pwrite_at(int fd, const void* p, size_t n, off_t at)
+{
+#if defined(__aarch64__)
+    return syscall(SYS_pwrite64, (long)fd, p, n, (long)at);
+#else
+    return ::pwrite(fd, p, n, at);
+#endif
+}
+
 bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap, int flags = 0);
 std::string read_small(const std::string& path);
 std::string read_mark(const std::string& path);

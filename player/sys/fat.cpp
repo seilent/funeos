@@ -3011,7 +3011,7 @@ int fd_io(FatFdWriter& w, bool put, uint64_t off, void* buf, size_t n)
         memcpy(p, buf, n);
     int e = 0;
     for (size_t got = 0; got < n && !e;) {
-        ssize_t r = put ? pwrite(w.fd, p + got, n - got, (off_t)(off + got))
+        ssize_t r = put ? pwrite_at(w.fd, p + got, n - got, (off_t)(off + got))
                         : pread(w.fd, p + got, n - got, (off_t)(off + got));
         if (r < 0 && errno == EINTR)
             continue;

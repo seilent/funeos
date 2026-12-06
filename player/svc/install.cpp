@@ -1140,7 +1140,7 @@ SvcStageErr SvcStager::write(uint64_t off, const uint8_t* p, size_t n)
         return SvcStageErr::Offset;
     size_t done = 0;
     while (done < n) {
-        ssize_t w = pwrite(fd_, p + done, n - done, (off_t)(off + done));
+        ssize_t w = pwrite_at(fd_, p + done, n - done, (off_t)(off + done));
         if (w < 0 && errno == EINTR)
             continue;
         if (w <= 0)

@@ -2404,7 +2404,7 @@ void Fonts::copy_item()
         bool same = got != n || c.off > 0 || (table_hash(buf.data(), n, h) && h == c.hash);
         while (same && got == n && put < n) {
             ssize_t w = copy_write_ ? copy_write_(fd, buf.data() + put, n - put, (off_t)(c.off + put))
-                                    : pwrite(fd, buf.data() + put, n - put, (off_t)(c.off + put));
+                                    : pwrite_at(fd, buf.data() + put, n - put, (off_t)(c.off + put));
             if (w < 0 && errno == EINTR)
                 continue;
             if (w <= 0) {

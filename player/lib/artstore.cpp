@@ -255,7 +255,7 @@ bool same_meta(const ArtistEntry& e, const ImgHead& h)
 bool pwrite_all(int fd, const uint8_t* p, size_t n, off_t off)
 {
     while (n > 0) {
-        ssize_t r = pwrite(fd, p, n, off);
+        ssize_t r = pwrite_at(fd, p, n, off);
         if (r < 0 && errno == EINTR)
             continue;
         if (r <= 0) {

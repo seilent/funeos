@@ -3120,7 +3120,8 @@ void ArtService::upd_job(UpdJob& j)
         } else {
             errno = 0;
             int fd = ::open(part.c_str(), O_WRONLY | O_CLOEXEC);
-            bool ok = fd >= 0 && pwrite(fd, j.bytes.data(), j.bytes.size(), (off_t)j.offset) == (ssize_t)j.bytes.size();
+            bool ok = fd >= 0 &&
+                      pwrite_at(fd, j.bytes.data(), j.bytes.size(), (off_t)j.offset) == (ssize_t)j.bytes.size();
             int err = errno;
             if (fd >= 0)
                 ::close(fd);

@@ -22,6 +22,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../../lib/util.h"
 #include "../ipc.h"
 #include "../proto.h"
 #include "demo.h"
@@ -173,7 +174,7 @@ void* spin_main(void*)
     while (spinning.load()) {
         int f = grow_fd.load();
         if (f >= 0) {
-            ssize_t r = in_place.load() ? pwrite(f, buf.data(), buf.size(), 0) : write(f, buf.data(), buf.size());
+            ssize_t r = in_place.load() ? pwrite_at(f, buf.data(), buf.size(), 0) : write(f, buf.data(), buf.size());
             (void)r;
             struct timespec t0, t;
             clock_gettime(CLOCK_MONOTONIC, &t0);
@@ -474,8 +475,8 @@ void opened(int f)
         notice("fork", std::to_string(c));
     } else if (hog == "rewrite" || hog == "grow") {
         std::vector<char> buf(hog == "grow" ? kMiB : 128 * 1024, 'r');
-        ssize_t n = hog == "grow" ? pwrite(f, buf.data(), buf.size(), lseek(f, 0, SEEK_END))
-                                  : pwrite(f, buf.data(), buf.size(), 0);
+        ssize_t n = hog == "grow" ? pwrite_at(f, buf.data(), buf.size(), lseek(f, 0, SEEK_END))
+                                  : pwrite_at(f, buf.data(), buf.size(), 0);
         close(f);
         notice(hog, std::to_string(n));
     } else if (hog == "fallocate") {

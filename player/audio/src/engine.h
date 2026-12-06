@@ -62,8 +62,8 @@ inline const char* live_end_name(uint32_t why)
 struct EngineEvent {
     enum Type : uint8_t {
         Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost,
-        LiveDelay, Buffering, BufferingEnd, StallTimeout, Parked, Drained, Reopened, Retuned, LpaFallback, LpaWake,
-        LpaGuard, LpaDeep, LpaTrace, LaneEnded
+        LiveDelay, Buffering, BufferingEnd, StallTimeout, Parked, Drained, Reopened, Retuned, LpaWake, LpaGuard,
+        LpaTrace, LaneEnded
     } type;
     uint32_t gen = 0;
     uint32_t track = 0;
@@ -87,13 +87,9 @@ enum TraceKind : uint32_t {
     TracePollError, TraceWritePrepare, TraceNoRoom, TraceXrunFirst, kTraceKinds
 };
 
-#ifdef FD_LPA_FALLS
-constexpr uint32_t kTraceErrors = 1u << TraceRefused | 1u << TraceOpenPrepare;
-#else
 constexpr uint32_t kTraceErrors = 1u << TraceRefused | 1u << TraceOpenPrepare | 1u << TraceNoStep |
                                   1u << TraceXrunDeep | 1u << TraceAhead | 1u << TracePollError |
                                   1u << TraceWritePrepare;
-#endif
 
 inline bool lpa_trace_error(const EngineEvent& ev)
 {
@@ -102,14 +98,6 @@ inline bool lpa_trace_error(const EngineEvent& ev)
 }
 
 bool lpa_trace_line(const EngineEvent& ev, char* out, size_t n);
-
-enum LpaWhy : uint32_t { LpaPause, LpaEdit, LpaDsp, LpaNoStep, LpaXrun, LpaAhead, LpaScope };
-
-inline const char* lpa_why_name(uint32_t why)
-{
-    static const char* const names[] = {"pause", "edit", "dsp", "no step", "xrun", "ahead", "scope"};
-    return why <= LpaScope ? names[why] : "?";
-}
 
 enum LostWhy : uint32_t { LostPipe, LostJackOut, LostJackUnknown, LostAhead, LostStuck, LostOpen, LostWait };
 
@@ -147,7 +135,6 @@ inline int64_t lpa_bound_ms(const LpaSample& s, int64_t boot_ns)
 }
 
 constexpr int64_t kLpaWakeJumpNs = 10000000, kLpaPollNs = 1000000;
-constexpr uint32_t kLpaCoolMs = 60000, kLpaRearms = 3;
 constexpr uint32_t kLpaBlock = 1024, kLpaFrameBytes = 8;
 constexpr uint32_t kLpaPeriodTop = fd::board::kLpaPeriodBytes / kLpaFrameBytes / kLpaBlock * kLpaBlock;
 
@@ -542,8 +529,6 @@ public:
     }
     static constexpr uint32_t kRefuseMs = 10000;
     static void set_refuse_ms(uint32_t ms) { refuse_ms_ = ms; }
-    static void set_lpa_cool_ms(uint32_t ms) { lpa_cool_ms_ = ms; }
-    static uint32_t lpa_cool_ms() { return lpa_cool_ms_.load(std::memory_order_relaxed); }
     static void set_debug(bool on) { debug_ = on; }
     static bool debug() { return debug_.load(std::memory_order_relaxed); }
     static constexpr uint32_t kStreamStepMs = 100;
@@ -763,24 +748,18 @@ private:
     inline static std::atomic<uint32_t> stuck_start_ms_{kStuckStartMs};
     inline static std::atomic<uint32_t> stuck_move_ms_{kStuckMoveMs};
     inline static std::atomic<uint32_t> refuse_ms_{kRefuseMs};
-    inline static std::atomic<uint32_t> lpa_cool_ms_{kLpaCoolMs};
     inline static std::atomic<bool> debug_{false};
     inline static std::atomic<uint32_t> stream_step_ms_{kStreamStepMs};
     static int64_t stream_step_ns() { return int64_t(stream_step_ms_.load(std::memory_order_relaxed)) * 1000000; }
     inline static std::atomic<int64_t (*)(clockid_t)> clock_fn_{nullptr};
     std::atomic<bool> long_want_{false};
-    std::atomic<uint32_t> long_epoch_{0};
     std::atomic<bool> lpa_on_{false};
     SeqWords<16> lpa_words_;
 #ifndef FD_LPA_FALLS
     bool lpa_idle_ = false;
     void lpa_idle_set(bool on);
 #endif
-#ifdef FD_LPA_FALLS
-    SeqWords<7> rb_words_;
-#else
     SeqWords<5> rb_words_;
-#endif
     SeqWords<4> fade_words_;
     uint32_t rb_done_ = 0;
     std::atomic<uint32_t> pos_t_lo_{0}, pos_t_hi_{0}, pos_cap_{0}, pos_rate_{0};

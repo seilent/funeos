@@ -596,18 +596,12 @@ void Engine::output_loop()
     uint32_t prep_resume = 0, prep_open = 0, prep_flush = 0;
     bool late_prep = false;
     bool cost_due = false;
-#ifdef FD_LPA_FALLS
-    enum : uint32_t { StuckNone, StuckStart, StuckMove, StuckShort, StuckError, StuckPrepare };
-    static const char* const kStuckWhy[] = {"", "the start window", "the move window", "a short take", "an error",
-                                           "a failed prepare"};
-#else
     enum : uint32_t {
         StuckNone, StuckStart, StuckMove, StuckShort, StuckError, StuckPrepare, StuckNoStep, StuckXrun, StuckPoll
     };
     static const char* const kStuckWhy[] = {"", "the start window", "the move window", "a short take", "an error",
                                            "a failed prepare", "no step on the long buffer",
                                            "an xrun on the long buffer", "a poll error"};
-#endif
     bool stuck = false, dl_own = false, dl_moved = false, dl_base = false, dl_pend = false;
     uint32_t stuck_why = StuckNone, owed = 0, dl_fill = 0, dl_skip = 0, dl_drop0 = 0, loss_seq = 0;
     bool first_due = false, first_based = false, open_parked = false;
@@ -824,15 +818,14 @@ void Engine::output_loop()
 
     bool lng = false, rb_hold = false, lp_woke = false, lp_end = false, dsp_moved = false, lp_started = false;
 #ifdef FD_LPA_FALLS
-    bool lp_ramp = false, lp_err = false, lp_wlog = false, lp_cool = false;
+    bool lp_ramp = false, lp_err = false, lp_wlog = false, lp_deep = false;
     int64_t vol_t = 0;
-    uint32_t lp_steps = 0, lp_wake_steps = 0, lp_xr = 0, fail_epoch = UINT32_MAX, short_epoch = UINT32_MAX;
-    uint32_t lp_shallow = 0, lp_cool_ep = UINT32_MAX, lp_rearms = 0, lp_rearm_ep = UINT32_MAX;
+    uint32_t lp_steps = 0, lp_wake_steps = 0, lp_xr = 0, lp_shallow = 0;
     int64_t lp_step_boot = 0, lp_ref_mono = 0, lp_wake_mono = 0, lp_off = 0, lp_wlog_off = 0, lp_wlog_mono = 0;
-    uint64_t lp_step_hw = 0, lp_last_hw = 0, lp_wlog_hw = 0, lp_cool_us = 0;
+    uint64_t lp_step_hw = 0, lp_last_hw = 0, lp_wlog_hw = 0;
     int xf_seen = 0, wd_seen = kWidthOff, tb_seen = 0;
     uint32_t tr_n[kTraceKinds] = {}, tr_trip = 0, tr_seen = 0, tr_opens = 0, tr_fam = 0, lp_step_q = 0, tr_xq = 0;
-    uint64_t tr_xhw = 0;
+    uint64_t tr_xhw = 0, tr_cut = UINT64_MAX;
 #else
     bool lp_ramp = false, lp_err = false, lp_wlog = false, lp_deep = false, lp_deep_pub = false, lp_gap_long = false,
          lp_first = false, lp_xf = false;
@@ -1430,27 +1423,11 @@ void Engine::output_loop()
         trace(TracePollError, te, fmt);
     };
 
-#ifdef FD_LPA_FALLS
-    auto want_long = [&]() {
-        return fd::board::kLpaLong && long_want_.load(std::memory_order_relaxed) &&
-               long_epoch_.load(std::memory_order_relaxed) != fail_epoch;
-    };
-#else
     auto want_long = [&]() { return fd::board::kLpaLong && long_want_.load(std::memory_order_relaxed); };
-#endif
     auto can_long = [&](const PcmFormat& f) {
         return fd::board::kLpaLong && !(f.pad & (kLiveFlag | kDopFlag)) && !mix_scope() && sink_->lpa() &&
                sink_->native_rate(f);
     };
-#ifdef FD_LPA_FALLS
-    auto lp_allowed = [&](const PcmFormat& f) {
-        return can_long(f) && short_epoch != long_epoch_.load(std::memory_order_relaxed);
-    };
-    auto lp_cooling = [&]() {
-        return lp_cool && lp_cool_ep == long_epoch_.load(std::memory_order_relaxed) &&
-               long_want_.load(std::memory_order_relaxed);
-    };
-#endif
     auto lp_period_ns = [&]() { return int64_t(info.period) * 1000000000 / std::max(1u, orate); };
     const int64_t lp_nostep_ns = int64_t(fd::board::kLpaNoStepMs) * 1000000;
 
@@ -1460,9 +1437,9 @@ void Engine::output_loop()
             tr_next();
         lp_steps = lp_wake_steps = lp_step_q = tr_xq = 0;
         tr_start = 0;
-#ifndef FD_LPA_FALLS
         tr_cut = UINT64_MAX;
         lp_deep = want_long();
+#ifndef FD_LPA_FALLS
         lp_first = true;
         lp_xf = false;
         lpa_idle_set(false);
@@ -1536,10 +1513,7 @@ void Engine::output_loop()
                 te.fresh = tr_cold;
                 trace(TraceFirstStep, te, fmt);
             }
-#ifdef FD_LPA_FALLS
-            if (lp_cooling())
-                lp_cool_us += (hw - lp_last_hw) * 1000000 / std::max(1u, orate);
-#else
+#ifndef FD_LPA_FALLS
             lp_step_gap = lp_steps && hw - lp_step_hw <= lp_shallow / 3
                               ? int64_t((hw - lp_step_hw) * 1000000000 / std::max(1u, orate))
                               : 0;
@@ -1564,7 +1538,6 @@ void Engine::output_loop()
         return std::max(lp_last_hw, std::min(e, written));
     };
 
-#ifndef FD_LPA_FALLS
     auto lp_from = [&]() -> uint64_t {
         if (tr_cut == UINT64_MAX)
             return lp_est();
@@ -1572,7 +1545,6 @@ void Engine::output_loop()
         return have_playing ? std::max(at, playing.pos) : at;
     };
 
-#endif
     auto lp_rebase = [&](bool opened = false) {
         lp_reset(opened);
         lp_step_hw = lp_last_hw = tr_base = written;
@@ -1638,7 +1610,6 @@ void Engine::output_loop()
         char to[24] = "";
         if (orate != fmt.rate)
             snprintf(to, sizeof to, " to %u Hz", orate);
-#ifndef FD_LPA_FALLS
         if (lng) {
             unsigned bits = info.format == OutFormat::S16 ? 16u : info.format == OutFormat::S24 ? 24u : 32u;
             uint32_t kind = stuck_why == StuckNoStep    ? TraceNoStep
@@ -1657,7 +1628,6 @@ void Engine::output_loop()
             stuck_lines_.fetch_add(1, std::memory_order_relaxed);
             return;
         }
-#endif
         fprintf(stderr,
                 "funeos: output stuck at %s: %u Hz%s%s %u bit, %lld ms since the open, %lld ms since the last move, "
                 "first move %lld ms, written %llu, owed %u, queued %d, xruns %u, broken %d, "
@@ -1764,11 +1734,7 @@ void Engine::output_loop()
 
     auto lp_replay = [&]() {
         update_position();
-#ifdef FD_LPA_FALLS
-        return !want_long() && written - lp_est() <= hist_count;
-#else
         return !want_long() && written - lp_from() <= hist_count;
-#endif
     };
 
 #ifndef FD_LPA_FALLS
@@ -2054,9 +2020,7 @@ void Engine::output_loop()
                 te.ms = uint32_t(sink_->last_errno());
                 te.speed = uint16_t(sink_->stream_state());
                 trace(TraceWritePrepare, te, fmt);
-#ifndef FD_LPA_FALLS
                 stuck_mark(StuckPrepare);
-#endif
             }
             if (r <= 0)
                 break;
@@ -2783,11 +2747,7 @@ void Engine::output_loop()
     auto open_stream = [&](const RecHeader* r) {
         SinkInfo si;
         bool lv = (r->fmt.pad & kLiveFlag) != 0;
-#ifdef FD_LPA_FALLS
-        bool lw = !lv && lp_allowed(r->fmt);
-#else
         bool lw = !lv && can_long(r->fmt);
-#endif
         bool ok = lv ? live_open(r->fmt, si, r->gen, 0) : lp_open(r->fmt, si, lw);
         if (!ok) {
             if (rs_wait)
@@ -2993,18 +2953,6 @@ void Engine::output_loop()
         return true;
     };
 
-#ifdef FD_LPA_FALLS
-    auto rebuffer = [&](uint32_t why, bool keep_open = false) {
-        fade_out();
-        if (lng)
-            update_position();
-        uint64_t est = lng ? lp_est() : hw_frames();
-        advance_to(est, false);
-        bool have = have_playing && est >= playing.pos && playing.track != kLiveTrack;
-        uint64_t frame = have ? source_at(playing, est) : 0;
-        uint32_t w[7] = {uint32_t(frame), uint32_t(frame >> 32), playing.track, playing.fmt.rate, why, playing.gen,
-                         sink_->xruns() - lp_xr};
-#else
     auto rebuffer = [&](bool keep_open = false) {
         fade_out();
         if (lng)
@@ -3014,7 +2962,6 @@ void Engine::output_loop()
         bool have = have_playing && est >= playing.pos && playing.track != kLiveTrack;
         uint64_t frame = have ? source_at(playing, est) : 0;
         uint32_t w[5] = {uint32_t(frame), uint32_t(frame >> 32), playing.track, playing.fmt.rate, playing.gen};
-#endif
         if (have)
             publish_pos(frame);
         fill = 0;
@@ -3039,32 +2986,8 @@ void Engine::output_loop()
             return;
         rb_words_.store(w);
         rb_hold = true;
-#ifdef FD_LPA_FALLS
-        if (why >= LpaNoStep && why != LpaScope) {
-            EngineEvent fe;
-            fe.type = EngineEvent::LpaFallback;
-            fe.token = why;
-            fe.delay = w[6];
-            fe.frame = frame;
-            fe.track = w[2];
-            post(fe);
-        }
-#endif
         note_event();
     };
-
-#ifdef FD_LPA_FALLS
-    auto recover = [&](uint32_t why) {
-        uint32_t ep = long_epoch_.load();
-        if (fail_epoch == ep)
-            short_epoch = ep;
-        fail_epoch = ep;
-        rebuffer(why);
-        lp_cool = short_epoch != ep && (lp_rearm_ep != ep || lp_rearms < kLpaRearms);
-        lp_cool_ep = ep;
-        lp_cool_us = 0;
-    };
-#endif
 
     auto do_pause = [&](bool post_lost = true) {
         if (cost_due)
@@ -3078,11 +3001,7 @@ void Engine::output_loop()
         bool lost = post_lost && sink_->stalled();
         uint32_t why = sink_->dac() ? LostStuck : LostPipe, tok = live ? live_tok : 0;
         if (lng && !lp_replay()) {
-#ifdef FD_LPA_FALLS
-            rebuffer(LpaPause);
-#else
             rebuffer();
-#endif
             if (lost)
                 loss_post(why, true, tok);
             return;
@@ -3091,11 +3010,7 @@ void Engine::output_loop()
         timespec ts{};
         if (!lng && (owed || (!live && hist_count == kHistFrames)) && sink_->position(delay, ts) &&
             uint64_t(delay) + owed > hist_count) {
-#ifdef FD_LPA_FALLS
-            rebuffer(LpaPause);
-#else
             rebuffer();
-#endif
             if (lost)
                 loss_post(why, true, tok);
             return;
@@ -3103,12 +3018,8 @@ void Engine::output_loop()
         fade_out();
         if (lng) {
             update_position();
-#ifdef FD_LPA_FALLS
-            delay = uint32_t(written - lp_est());
-#else
             delay = uint32_t(written - lp_from());
             tr_cut = UINT64_MAX;
-#endif
         } else if (!sink_->position(delay, ts)) {
             delay = 0;
         }
@@ -3162,23 +3073,6 @@ void Engine::output_loop()
             return true;
         }
         if (ran_ahead()) {
-#ifdef FD_LPA_FALLS
-            if (lng) {
-                int64_t boot = Engine::clock_ns(CLOCK_BOOTTIME);
-                uint32_t rate = std::max(1u, orate);
-                EngineEvent te;
-                te.gen = ra_shut ? uint32_t((boot - ra_shut) / 1000000) : UINT32_MAX;
-                te.delay = run_ahead_ms_.load(std::memory_order_relaxed) +
-                           uint32_t(uint64_t(std::max(info.period, lp_shallow)) * 1000 / rate);
-                te.ms = uint32_t(ra_over * 1000 / rate);
-                te.at_us = tr_wake(Engine::clock_ns(CLOCK_MONOTONIC));
-                te.fresh = ra_by_hw;
-                trace(TraceAhead, te, fmt);
-                recover(LpaAhead);
-            } else {
-                sink_lost(LostAhead);
-            }
-#else
             if (lng) {
                 int64_t boot = Engine::clock_ns(CLOCK_BOOTTIME);
                 uint32_t rate = std::max(1u, orate);
@@ -3195,7 +3089,6 @@ void Engine::output_loop()
                 trace(TraceAhead, te, fmt);
             }
             sink_lost(LostAhead);
-#endif
             return true;
         }
         if (!(jack_gone() && sink_->dac()))
@@ -3250,20 +3143,12 @@ void Engine::output_loop()
         uint32_t step = t_step;
         end_keep();
         if (stage_for(fmt) != ratio) {
-#ifdef FD_LPA_FALLS
-            rebuffer(LpaPause);
-#else
             rebuffer();
-#endif
             return;
         }
         SinkInfo si;
         bool lv = live && !live_paced;
-#ifdef FD_LPA_FALLS
-        bool lw = !lv && lp_allowed(fmt);
-#else
         bool lw = !lv && can_long(fmt);
-#endif
         bool ok = lv ? live_open(fmt, si, live_gen, written) : lp_open(fmt, si, lw);
         if (ok)
             prep_resume++;
@@ -3380,7 +3265,7 @@ void Engine::output_loop()
             reopen_from = 0;
             rb_hold = false;
 #ifdef FD_LPA_FALLS
-            if (open && (lng != lp_allowed(fmt) || (lng && long_want_.load(std::memory_order_relaxed)))) {
+            if (open && (lng != can_long(fmt) || (lng && long_want_.load(std::memory_order_relaxed)))) {
 #else
             if (open && lng != can_long(fmt)) {
 #endif
@@ -3447,7 +3332,7 @@ void Engine::output_loop()
             end_keep();
             reopen_from = 0;
 #ifdef FD_LPA_FALLS
-            if (lng != lp_allowed(fmt) || (lng && long_want_.load(std::memory_order_relaxed))) {
+            if (lng != can_long(fmt) || (lng && long_want_.load(std::memory_order_relaxed))) {
 #else
             if (lng != can_long(fmt)) {
 #endif
@@ -3513,7 +3398,7 @@ void Engine::output_loop()
                     if (deep) {
                         if (pos > lp_est()) {
 #ifdef FD_LPA_FALLS
-                            rebuffer(LpaEdit, !long_want_.load(std::memory_order_relaxed));
+                            rebuffer(!long_want_.load(std::memory_order_relaxed));
 #else
                             rebuffer(true);
 #endif
@@ -3718,49 +3603,43 @@ void Engine::output_loop()
 
 #ifdef FD_LPA_FALLS
     auto lp_gate = [&]() {
+        if (stuck)
+            return true;
         update_position();
         lp_ramp = lp_volume();
         int64_t mono = Engine::clock_ns(CLOCK_MONOTONIC);
-        if (sink_->xruns() != lp_xr && !want_long()) {
+        bool xr = sink_->xruns() != lp_xr;
+        if (xr && !lp_deep) {
             xrun_trace(TraceXrunShallow, mono);
             lp_xr = sink_->xruns();
             lp_started = false;
-            lp_cool_us = 0;
-        } else if (sink_->xruns() != lp_xr || (lp_err && lp_last_hw < written)) {
-            if (sink_->xruns() != lp_xr)
+        } else if (xr || (lp_err && lp_last_hw < written)) {
+            if (xr)
                 xrun_trace(TraceXrunDeep, mono);
-            recover(LpaXrun);
+            stuck_mark(xr ? StuckXrun : StuckPoll);
             return true;
         }
         lp_err = false;
+        lp_deep = want_long() && (lp_deep || written - lp_last_hw > lp_shallow);
         if (!lp_started && written >= info.period) {
             lp_started = true;
             lp_ref_mono = tr_start = mono;
         }
         if (lp_started && lp_last_hw < written && mono - lp_ref_mono > lp_nostep_ns) {
+            tr_cut = 0;
+            uint64_t est = lp_est(), from = lp_from();
+            uint64_t back = (est > from ? est - from : 0) * 1000 / std::max(1u, orate);
             EngineEvent te;
             te.gen = lp_steps;
             te.track = lp_steps - (lp_woke ? lp_wake_steps : 0);
             te.delay = uint32_t((Engine::clock_ns(CLOCK_BOOTTIME) - lp_step_boot) / 1000000);
             te.ms = uint32_t((mono - lp_ref_mono) / 1000000);
-            te.frame = uint32_t(written - lp_last_hw);
+            te.frame = uint32_t(written - lp_last_hw) | back << 32;
             te.at_us = tr_wake(mono);
             te.speed = uint16_t(sink_->stream_state());
             trace(TraceNoStep, te, fmt);
-            recover(LpaNoStep);
+            stuck_mark(StuckNoStep);
             return true;
-        }
-        if (lp_cooling() && lp_cool_us >= uint64_t(lpa_cool_ms()) * 1000) {
-            fail_epoch = UINT32_MAX;
-            lp_cool = false;
-            lp_rearms = lp_rearm_ep == lp_cool_ep ? lp_rearms + 1 : 1;
-            lp_rearm_ep = lp_cool_ep;
-            EngineEvent de;
-            de.type = EngineEvent::LpaDeep;
-            de.token = lp_rearms;
-            de.ms = uint32_t(lp_cool_us / 1000);
-            post(de);
-            lp_cool_us = 0;
         }
         bool stale = lp_woke && lp_steps == lp_wake_steps && mono - lp_wake_mono < lp_nostep_ns;
         int xf = xfeed_want_.load(std::memory_order_relaxed), wd = width_want_.load(std::memory_order_relaxed),
@@ -3771,7 +3650,7 @@ void Engine::output_loop()
             wd_seen = wd;
             tb_seen = tb;
             if (written > lp_est() + lp_shallow + block) {
-                rebuffer(LpaDsp, !long_want_.load(std::memory_order_relaxed));
+                rebuffer(!long_want_.load(std::memory_order_relaxed));
                 return true;
             }
         }
@@ -4945,11 +4824,7 @@ void Engine::output_loop()
             continue;
         }
         if (open && lng && mix_scope()) {
-#ifdef FD_LPA_FALLS
-            rebuffer(LpaScope);
-#else
             rebuffer();
-#endif
             continue;
         }
         if (open && lng && lp_gate())

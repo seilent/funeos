@@ -406,9 +406,6 @@ int main(int argc, char** argv)
             case EngineEvent::ReadFailed:
                 printf("read failed: %s\n", path_of(ev.track).c_str());
                 break;
-            case EngineEvent::LpaFallback:
-                printf("lpa %s, %u xruns at %llu\n", lpa_why_name(ev.token), ev.delay, (unsigned long long)ev.frame);
-                break;
             case EngineEvent::LpaWake:
 #ifndef FD_LPA_FALLS
                 if (ev.fresh) {
@@ -422,9 +419,6 @@ int main(int argc, char** argv)
             case EngineEvent::LpaGuard:
                 printf("lpa guard window, %u rebases, closed by %s after %u ms, lead %lld ms, main %u ms\n", ev.token,
                        ev.fresh ? "hw" : "time", ev.ms, (long long)int64_t(ev.frame), ev.delay);
-                break;
-            case EngineEvent::LpaDeep:
-                printf("lpa deep after %u ms, %u of %u\n", ev.ms, ev.token, kLpaRearms);
                 break;
             case EngineEvent::LpaTrace: {
                 char line[320];

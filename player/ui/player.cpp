@@ -3446,9 +3446,6 @@ void Player::drain()
                 fprintf(stderr, "%s\n", trace);
             else
                 log_info("%s\n", trace);
-        } else if (ev.type == fa::EngineEvent::LpaFallback) {
-            fprintf(stderr, "funeos: lpa %s, %u xruns at %llu\n", fa::lpa_why_name(ev.token), ev.delay,
-                    (unsigned long long)ev.frame);
 #ifndef FD_LPA_FALLS
         } else if (ev.type == fa::EngineEvent::LpaWake && ev.fresh) {
             log_info("funeos: lpa idle wait overslept %u ms, %u queued\n", ev.token, ev.track);

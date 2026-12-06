@@ -38,6 +38,13 @@ enum class WhenIdle : uint8_t { PowerOff, Sleep };
 enum class SaverMode : uint8_t { Off, On, Charge };
 enum class OutputGain : uint8_t { Low = 0, Mid = 1, High = 3 };
 enum class DsdOutput : uint8_t { Dop, Pcm };
+enum class JackOutput : uint8_t { Headphones, Line, Coax };
+constexpr bool kJackOutputRow = board::kOutputPortLine >= 0 || board::kOutputPortCoax >= 0;
+constexpr bool jack_output_listed(JackOutput o)
+{
+    return o == JackOutput::Headphones || (o == JackOutput::Line && board::kOutputPortLine >= 0) ||
+           (o == JackOutput::Coax && board::kOutputPortCoax >= 0);
+}
 enum class UsbOutput : uint8_t { Headphones, Bluetooth };
 constexpr bool kUsbBtOutput = board::kUacFeedback && board::kBtCleared;
 constexpr bool nav_button_listed(NavButton b) { return board::kBtCleared || b != NavButton::Bluetooth; }
@@ -110,6 +117,7 @@ struct Prefs {
     LedMap led_map = kLedDefaultMap;
     LedLevels led_levels = kLedFullLevels;
     DsdOutput dsd_output = DsdOutput::Dop;
+    JackOutput jack_output = JackOutput::Headphones;
     int balance = 0;
     int max_volume = (int)(tok::settings_maxVolumeDefault >> kFxBits);
     int power_on_volume = 0;
@@ -142,7 +150,7 @@ struct Prefs {
                bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name &&
                bt_phones_a2dp == o.bt_phones_a2dp && bt_pick == o.bt_pick && filter == o.filter &&
                output_gain == o.output_gain && led == o.led && led_map == o.led_map && led_levels == o.led_levels &&
-               dsd_output == o.dsd_output && balance == o.balance &&
+               dsd_output == o.dsd_output && jack_output == o.jack_output && balance == o.balance &&
                max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
                crossfeed == o.crossfeed && tube == o.tube && width == o.width && resume == o.resume &&
                companion == o.companion && companion_phone == o.companion_phone && dev_name == o.dev_name &&
@@ -161,6 +169,8 @@ const char* codec_word(BtCodec c);
 const char* play_through_word(PlayThrough m);
 const char* resume_word(Resume m);
 const char* gain_word(OutputGain g);
+const char* jack_output_word(JackOutput o);
+const char* jack_output_shown(JackOutput o);
 const char* usb_output_word(const Prefs& p, bool headset);
 const char* priority_word(OutputPriority v);
 const char* priority_shown(OutputPriority v);

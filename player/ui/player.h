@@ -269,6 +269,7 @@ public:
 #endif
     bool set_dop(bool on);
     bool set_dsd_output(DsdOutput o);
+    void set_jack_output(JackOutput o);
     bool dop_wanted() const;
     bool dop() const { return dop_; }
     bool continues(uint32_t prev, uint32_t row) const;
@@ -671,6 +672,7 @@ private:
     bool out_dop_ = false;
     bool dop_ = false, dop_route_ = false;
     DsdOutput dsd_output_ = DsdOutput::Dop;
+    int port_sent_ = -1;
     uint32_t rng_ = 1;
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false;

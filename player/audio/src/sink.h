@@ -228,6 +228,7 @@ public:
     virtual bool hard_mute() const { return false; }
     virtual bool has_power() const { return false; }
     virtual bool power_on() { return true; }
+    virtual int port_found() const { return -1; }
     virtual bool route_kept() const { return false; }
     virtual bool paths_settled(uint32_t&) { return false; }
 };

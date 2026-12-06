@@ -176,6 +176,7 @@ public:
     bool hard_mute() const override { return fd_[AttrHardMute] >= 0; }
     bool has_power() const override { return fd_[AttrPower] >= 0; }
     bool power_on() override;
+    int port_found() const override { return port_found_; }
 
 private:
     enum Attr : int {
@@ -200,6 +201,7 @@ private:
     int err_[AttrCount] = {};
     int volume_ = 0;
     int filter_ = -1;
+    int port_found_ = -1;
     bool nos_ = false;
     bool ok_ = false;
 };

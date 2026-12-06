@@ -221,6 +221,7 @@ bool Engine::start(int rt_priority)
     out_dre_ = mixer_dre();
     out_fs_ = mixer_full_scale();
     out_power_ = mixer_ && mixer_->has_power();
+    port_found_ = mixer_ ? mixer_->port_found() : -1;
     if (mixer_) {
         if (fd::board::kDop)
             mixer_->set_dop(false);
@@ -679,6 +680,11 @@ void Engine::set_filter(int value)
 void Engine::set_full_scale(int value)
 {
     push_out(OutputCmd{OutputCmd::FullScale, 0, 0, false, value});
+}
+
+void Engine::set_port(int value)
+{
+    push_out(OutputCmd{OutputCmd::Port, 0, 0, false, value});
 }
 
 void Engine::set_balance(int half_db)

@@ -11905,6 +11905,8 @@ int main(int argc, char** argv)
 
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
     std::unique_ptr<fa::AlsaSink> sink;
+    std::unique_ptr<fa::AlsaSink> coax;
+    std::unique_ptr<fa::RouteSink> wired;
     std::unique_ptr<fa::BoardMixer> mixer;
 #endif
     fa::PipeSink bt_pipe;
@@ -11918,10 +11920,17 @@ int main(int argc, char** argv)
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
     if (env("FUNEOS_NO_AUDIO", "0") == "0" && access((paths().dev + "/noaudio").c_str(), F_OK) != 0) {
         sink = std::make_unique<fa::AlsaSink>(board::kPcmCard, board::kPcmDevice);
-        route = std::make_unique<fa::RouteSink>(sink.get(), &bt_pipe);
+        fa::Sink* dac = sink.get();
+        if constexpr (board::kOutputPortCoax >= 0) {
+            coax = std::make_unique<fa::AlsaSink>(board::kCoaxCard, board::kCoaxDevice);
+            wired = std::make_unique<fa::RouteSink>(sink.get(), coax.get());
+            dac = wired.get();
+        }
+        route = std::make_unique<fa::RouteSink>(dac, &bt_pipe);
         mixer = std::make_unique<fa::BoardMixer>(board::kPcmCard);
         engine = fa::board_engine(route.get(), mixer.get());
         if (engine) {
+            engine->set_coax_route(wired.get());
             engine->set_codec_ramp(board::kCodecSzcParam, board::kCodecPcmMuteMs, board::kCodecRampMuteMs);
             engine->defer_start();
         } else {
@@ -12070,6 +12079,7 @@ int main(int argc, char** argv)
     player.start_volume(jack.keeps_volume(), prefs.get().power_on_volume, prefs.get().max_volume,
                         (int)prefs.get().output_gain);
     player.set_dsd_output(prefs.get().dsd_output);
+    player.set_jack_output(prefs.get().jack_output);
     if (!null_sink)
         player.set_dop(true);
     std::string dev_play = engine ? env("FUNEOS_PLAY", "") : std::string();

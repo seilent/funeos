@@ -20,6 +20,7 @@ constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 1572864, 1048576, 262
 constexpr bool kMixerReadback = false;
 constexpr bool kMixerStrict = false;
 constexpr int kNosFilter = -1;
+constexpr int kOutputPortCoax = -1;
 constexpr int kOutputPortDop = 0;
 constexpr int kOutputPortOff = -1;
 constexpr int kOutputPortPcm = 0;

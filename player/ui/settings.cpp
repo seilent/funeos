@@ -41,6 +41,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::OutputPriority: return "jack or headset when both connect";
     case K::Gain: return "jack level: high 2 V, mid 1 V, low 0.5 V";
     case K::DsdOutput: return "DoP skips EQ, crossfeed, tube, width";
+    case K::JackOutput: return "line out for an amp, coax for a digital input";
     case K::EarEq: return "headphone correction before EQ";
     case K::Crossfeed: return "blends left and right on the jack";
     case K::Tube: return "adds tube harmonics on the jack";
@@ -241,6 +242,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Filter:
     case Key::Gain:
     case Key::DsdOutput:
+    case Key::JackOutput:
     case Key::Replaygain:
     case Key::Crossfade:
     case Key::Crossfeed:
@@ -360,6 +362,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::Filter, "digital filter", board::kFilters[prefs_.filter], false);
     if (board::kDop)
         row(Key::DsdOutput, "dsd output", prefs_.dsd_output == DsdOutput::Pcm ? "pcm" : "dop", false);
+    if (kJackOutputRow)
+        row(Key::JackOutput, "jack output", jack_output_shown(prefs_.jack_output), false);
     row(Key::SampleRate, "sample rate",
         info_.no_output ? "no audio output"
         : info_.pcm_rate
@@ -999,6 +1003,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::BtAudio:
     case Key::Gain:
     case Key::DsdOutput:
+    case Key::JackOutput:
     case Key::LedLevel:
     case Key::Sleep:
     case Key::Companion:
@@ -1111,6 +1116,11 @@ std::vector<int> SettingsPage::codes(Key k) const
             if (nav_button_listed((NavButton)b))
                 c.push_back(b);
         return c;
+    case Key::JackOutput:
+        for (JackOutput o : {JackOutput::Headphones, JackOutput::Line, JackOutput::Coax})
+            if (jack_output_listed(o))
+                c.push_back((int)o);
+        return c;
     case Key::WhenIdle:
         return {1, 0};
     case Key::Accent:
@@ -1207,6 +1217,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.led;
     case Key::DsdOutput:
         return (int)p.dsd_output;
+    case Key::JackOutput:
+        return (int)p.jack_output;
     case Key::Sleep:
         return info_.sleep_end ? kSleepEnd : info_.sleep_left;
     case Key::Companion:
@@ -1374,6 +1386,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
     case Key::DsdOutput:
         p.dsd_output = (DsdOutput)v;
         break;
+    case Key::JackOutput:
+        p.jack_output = (JackOutput)v;
+        break;
     case Key::ScreenLock:
         p.screen_lock = v != 0;
         break;
@@ -1482,7 +1497,7 @@ SettingsPage::Values SettingsPage::values(Key k) const
             w.push_back(row_upper(led_word((LedLevel)i)));
     if (c.empty() || w.size() < c.size())
         return out;
-    if (k == Key::OutputPriority || k == Key::UsbDebug || k == Key::NavButton) {
+    if (k == Key::OutputPriority || k == Key::UsbDebug || k == Key::NavButton || k == Key::JackOutput) {
         std::vector<std::string> by;
         for (int x : c)
             by.push_back(w[(size_t)x]);

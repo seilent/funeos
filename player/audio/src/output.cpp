@@ -8,6 +8,7 @@
 #include "dither.h"
 #include "dsdrate.h"
 #include "engine.h"
+#include "pipesink.h"
 #include "thread.h"
 
 namespace fa {
@@ -19,6 +20,7 @@ constexpr uint32_t kMaxBounds = 32;
 constexpr int kRampMs = 300;
 constexpr int kMixWaitUs = 200000;
 constexpr int kPowerWaitMs = 3000;
+constexpr int kPortHoldMs = 1000;
 constexpr uint32_t kKeepStepMs = 100, kKeepStepMaxMs = 1000;
 constexpr uint32_t kNosMaxRate = 352800;
 constexpr int kVolTickMs = 20;
@@ -566,6 +568,7 @@ void Engine::output_loop()
     };
     bool dop = false;
     int fs_cur = kFullScaleHigh;
+    int port_cur = kOutputPort, port_held = port_found_ >= 0 ? port_found_ : kOutputPort;
     int nos_cur = 0, nos_set = -1;
     bool nos_moved = false;
     uint64_t sent = 0;
@@ -1744,7 +1747,14 @@ void Engine::output_loop()
         }
         refused = mix_refused = false;
         rs_begin(true);
-        if (out_power_ && sink_->next_dac() && !codec_power()) {
+        if (port_cur != port_held && mixer_ && sink_->next_dac()) {
+            mix_sync(MixMute, 1);
+            mix_sync(MixPort, port_cur);
+            port_held = port_cur;
+            sleep_us(long(kPortHoldMs) * 1000);
+        }
+        bool coax = fd::board::kOutputPortCoax >= 0 && port_cur == fd::board::kOutputPortCoax;
+        if (out_power_ && sink_->next_dac() && !coax && !codec_power()) {
             mix_refused = true;
             return false;
         }
@@ -1789,7 +1799,7 @@ void Engine::output_loop()
             return false;
         }
         if (on_dac || !fd::board::kPcmNeedsJack)
-            mix_sync(MixPort, dop ? fd::board::kOutputPortDop : kOutputPort);
+            mix_sync(MixPort, dop && port_cur == kOutputPort ? fd::board::kOutputPortDop : port_cur);
         store_trim(f);
         if (on_dac) {
             port_on = fd::board::kOutputPortOff >= 0;
@@ -2378,7 +2388,7 @@ void Engine::output_loop()
             jack_wait_until = now + int64_t(fd::board::kJackDetectMs) * 1000000;
             mix_sync(MixMute, 1);
             if (!kept) {
-                mix_sync(MixPort, kOutputPort);
+                mix_sync(MixPort, port_cur);
                 port_on = fd::board::kOutputPortOff >= 0;
                 port_up_.store(port_on, std::memory_order_relaxed);
             }
@@ -2869,7 +2879,7 @@ void Engine::output_loop()
     if (kept) {
         mix_sync(MixMute, 1);
         mix_sync(MixFade, FadeHold);
-        mix_sync(MixPort, kOutputPort);
+        mix_sync(MixPort, port_cur);
         port_on = fd::board::kOutputPortOff >= 0;
         port_up_.store(port_on, std::memory_order_relaxed);
     }
@@ -2921,6 +2931,16 @@ void Engine::output_loop()
             if (oc.type == OutputCmd::FullScale) {
                 if (oc.value != fs_cur) {
                     fs_cur = oc.value;
+                    if (open && sink_->dac())
+                        reroute();
+                }
+                continue;
+            }
+            if (oc.type == OutputCmd::Port) {
+                if (oc.value != port_cur) {
+                    port_cur = oc.value;
+                    if (coax_route_)
+                        coax_route_->use_alt(fd::board::kOutputPortCoax >= 0 && port_cur == fd::board::kOutputPortCoax);
                     if (open && sink_->dac())
                         reroute();
                 }
@@ -3036,7 +3056,7 @@ void Engine::output_loop()
                 port_up_.store(port_on, std::memory_order_relaxed);
             }
         } else if (route_due()) {
-            mix_sync(MixPort, kOutputPort);
+            mix_sync(MixPort, port_cur);
             port_on = fd::board::kOutputPortOff >= 0;
             port_up_.store(port_on, std::memory_order_relaxed);
         }

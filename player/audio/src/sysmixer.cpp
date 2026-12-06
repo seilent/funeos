@@ -61,6 +61,7 @@ bool SysMixer::open()
         }
         return false;
     }
+    port_found_ = read_attr(fd_[AttrPort]);
     ok_ = true;
     return true;
 }

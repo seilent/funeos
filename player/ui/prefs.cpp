@@ -182,6 +182,12 @@ const char* saver_mode_word(SaverMode m) { return kSaverModes[(int)m]; }
 
 const char* gain_word(OutputGain g) { return g == OutputGain::High ? "high" : g == OutputGain::Mid ? "mid" : "low"; }
 
+const char* jack_output_word(JackOutput o)
+{
+    static const char* const w[] = {"headphones", "line", "coax"};
+    return w[(int)o];
+}
+
 const char* usb_output_word(const Prefs& p, bool headset)
 {
     if (p.usb_output != UsbOutput::Bluetooth)
@@ -246,6 +252,12 @@ const char* priority_shown(OutputPriority v)
 {
     static const char* const w[] = {"newest", "jack", "bluetooth"};
     return w[(int)v];
+}
+
+const char* jack_output_shown(JackOutput o)
+{
+    static const char* const w[] = {"headphones", "line out", "coax"};
+    return w[(int)o];
 }
 
 bool output_bt(const Prefs& p, bool jack_in)
@@ -453,6 +465,8 @@ std::string prefs_text(const Prefs& p)
     }
     if (board::kDop)
         kv("dsdOutput", p.dsd_output == DsdOutput::Pcm ? "pcm" : "dop");
+    if (kJackOutputRow)
+        kv("jackOutput", jack_output_word(p.jack_output));
     kv("balance", std::to_string(p.balance));
     if (board::kVolumeCurve)
         kv("volumeLaw", "steps");
@@ -735,6 +749,10 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "dsdOutput") {
             if (board::kDop && (v == "dop" || v == "pcm"))
                 p.dsd_output = v == "pcm" ? DsdOutput::Pcm : DsdOutput::Dop;
+        } else if (k == "jackOutput") {
+            for (JackOutput o : {JackOutput::Headphones, JackOutput::Line, JackOutput::Coax})
+                if (kJackOutputRow && jack_output_listed(o) && v == jack_output_word(o))
+                    p.jack_output = o;
         } else if (k == "whenIdle") {
             if (board::kSleep && (v == "sleep" || v == "powerOff"))
                 p.when_idle = v == "sleep" ? WhenIdle::Sleep : WhenIdle::PowerOff;

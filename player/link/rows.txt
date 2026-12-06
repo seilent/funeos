@@ -6,6 +6,7 @@ output|balance|balance|range|BALANCE|||-20|20|1|
 output|outputGain|outputGain|choice|GAIN|high,mid,low|HIGH,MID,LOW||||boardOnly
 output|digitalFilter|digitalFilter|choice|DIGITAL FILTER|0,1,2,3,4,5,6,7|LINEAR FAST,LINEAR SLOW,MIN FAST,MIN SLOW,APOD FAST,APOD SLOW,HYBRID FAST,BRICK WALL||||
 output|dsdOutput|dsdOutput|choice|DSD OUTPUT|dop,pcm|DOP,PCM||||boardOnly
+output|jackOutput|jackOutput|choice|JACK OUTPUT|headphones,line,coax|HEADPHONES,LINE OUT,COAX||||boardOnly
 output|sampleRate|-|info|SAMPLE RATE||AUTO 705600 DOP||||readOnly
 effects|eqEar|-|info|CORRECTION EQ||OFF||||readOnly
 effects|eq|-|info|EQ||AUTOEQ/SENNHEISER HD 800 S PARAMETRIC EQ OPTIMIZED FOR HARMAN 2018 OVER EAR||||readOnly

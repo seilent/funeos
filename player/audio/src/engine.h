@@ -334,7 +334,7 @@ enum class EngineThread : uint8_t { Output, Decode, Mixer };
 enum class UiGate : uint8_t { Ok, Floor, Queued, Opening, Restart };
 
 struct OutputCmd {
-    enum Type : uint8_t { Drop, Volume, Pause, Resume, Reroute, FullScale, Nos, Stall, Unstall, Quiet } type;
+    enum Type : uint8_t { Drop, Volume, Pause, Resume, Reroute, FullScale, Nos, Stall, Unstall, Quiet, Port } type;
     uint32_t lo;
     uint32_t hi;
     bool flush;
@@ -347,6 +347,7 @@ struct OutputCmd {
 enum DropValue : int { DropTrack = 1, DropKeep = 2 };
 
 class Decoder;
+class RouteSink;
 
 class Engine {
 public:
@@ -402,6 +403,8 @@ public:
     void set_dac_cap(int value);
     void set_filter(int value);
     void set_full_scale(int value);
+    void set_port(int value);
+    void set_coax_route(RouteSink* r) { coax_route_ = r; }
     bool has_full_scale() const { return waits() ? fd::board::kHasFullScale : mixer_full_scale(); }
     bool has_dre() const { return waits() ? fd::board::kHasDre : mixer_dre(); }
     bool has_nos() const { return fd::board::kNosFilter >= 0 && (waits() || (mixer_ && mixer_->has_nos())); }
@@ -776,6 +779,8 @@ private:
     int orig_volume_ = -1;
     bool started_ = false, deferred_ = false, down_ = false;
     bool out_dre_ = false, out_fs_ = false, out_power_ = false;
+    int port_found_ = -1;
+    RouteSink* coax_route_ = nullptr;
     bool mix_held_ = false;
     std::vector<DecodeCmd> pre_dec_;
     std::vector<OutputCmd> pre_out_;

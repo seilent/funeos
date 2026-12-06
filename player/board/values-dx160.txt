@@ -141,6 +141,10 @@ trait kUsbDac 0
 trait kOutputPortPcm 1
 trait kOutputPortDop 1
 trait kOutputPortOff -1
+trait kOutputPortLine 2
+trait kOutputPortCoax 3
+trait kCoaxCard 1
+trait kCoaxDevice 0
 trait kPcmNeedsJack 0
 trait kRunAheadMs 0
 trait kJackDetectMs 0

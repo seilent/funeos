@@ -706,6 +706,19 @@ bool Player::set_dsd_output(DsdOutput o)
     return apply_dop();
 }
 
+void Player::set_jack_output(JackOutput o)
+{
+    if (board::kOutputPortLine < 0 && board::kOutputPortCoax < 0)
+        return;
+    bool coax = o == JackOutput::Coax && board::kOutputPortCoax >= 0;
+    bool line = o == JackOutput::Line && board::kOutputPortLine >= 0;
+    int port = coax ? board::kOutputPortCoax : line ? board::kOutputPortLine : board::kOutputPortPcm;
+    if (!eng_ || port == port_sent_)
+        return;
+    port_sent_ = port;
+    eng_->set_port(port);
+}
+
 bool Player::apply_dop()
 {
     bool on = dop_wanted();

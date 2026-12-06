@@ -233,6 +233,7 @@ public:
         WhatsNew,
         MinorUpdates,
         Wb,
+        JackOutput,
         Count
     };
     enum class Pivot : uint8_t { Output, Effects, Library, Display, Screens, Power, Connect, System, Count };

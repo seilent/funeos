@@ -150,6 +150,12 @@ RowDesc desc(K k, BtRole role)
         d.flags = {flag::boardOnly};
         return d;
     }
+    case K::JackOutput: {
+        RowDesc d = words("jackOutput", kind::choice, true, {"headphones", "line", "coax"},
+                          {"HEADPHONES", "LINE OUT", "COAX"});
+        d.flags = {flag::boardOnly};
+        return d;
+    }
     case K::Crossfade:
         return steps("crossfade", k, [](int v) { return off_or(v, "S"); });
     case K::Eq:
@@ -368,6 +374,7 @@ bool web_row(K k)
     case K::Gain:
     case K::Filter:
     case K::DsdOutput:
+    case K::JackOutput:
     case K::SampleRate:
     case K::EarEq:
     case K::Eq:

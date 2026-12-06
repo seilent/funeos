@@ -630,14 +630,14 @@ dlm_watch() {
 }
 
 cmd_dlm() {
-    local o=$1 p rc=0 q= l= a= b= f=$r/usr/share/funeos/fonts/selawk.ttf
+    local o=$1 p rc=0 q= l= a= b= c= f=$r/usr/share/funeos/fonts/selawk.ttf
     [ $fam = mt8590 ] || { echo "funeos.sh: dlm runs on the a30 series" >&2; exit 2; }
     shift
     dlm=1
-    { read -r a; read -r b; } << EOF
+    { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
-    "$r/usr/bin/funeos-fbmsg" --chord 2000 "Keep holding" "$f" "$@" "$a" ${b:+"$b"} &
+    "$r/usr/bin/funeos-fbmsg" --chord 2000 "Keep holding" "$f" "$@" "$a" ${b:+"$b"} ${c:+"$c"} &
     p=$!
     if put "$dlmp" "$p"; then
         wait "$p" || rc=$?
@@ -660,10 +660,10 @@ EOF
         wait "$p"
     fi
     dlm=
-    { read -r a; read -r b; } << EOF
+    { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
-    "$r/usr/bin/funeos-fbmsg" "$f" "$@" "$a" ${b:+"$b"}
+    "$r/usr/bin/funeos-fbmsg" "$f" "$@" "$a" ${b:+"$b"} ${c:+"$c"}
     exit 0
 }
 
@@ -1133,7 +1133,7 @@ on_term() {
 }
 
 recovery() {
-    local a b
+    local a b c
     if [ $fam = mt8590 ]; then
         rm -rf "$lock"
         mt_off "No recovery on this unit."
@@ -1163,11 +1163,11 @@ recovery() {
     if [ $fam != x1600 ] && ! echo recovery 2> /dev/null > "$r/proc/jz/reset/reset"; then
         say "recovery reset not written"
         echo $blv 2> /dev/null > "$bl"
-        { read -r a; read -r b; } << EOF
+        { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
         "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos stopped." \
-            "Recovery does not start." "$a" ${b:+"$b"} < /dev/null >> "$log" 2>&1
+            "Recovery does not start." "$a" ${b:+"$b"} ${c:+"$c"} < /dev/null >> "$log" 2>&1
         quit "recovery does not start"
     fi
     rm -rf "$lock"
@@ -1366,29 +1366,30 @@ fix_words() {
     if [ $fam = dx160 ]; then
         echo "Install it again over USB."
     elif [ -n "$kept" ]; then
-        echo "Flash it with the button recovery."
-        echo "Hold Volume Up at power on."
+        echo "To reinstall, hold Volume Up"
+        echo "while you turn it on."
     elif [ $fam = ap80 ]; then
-        echo "Put the stock update.upt on the card as ap80.upt"
-        echo "and hold Previous at power on."
+        echo "To reinstall, copy the original update.upt"
+        echo "to the card as ap80.upt, then hold Previous"
+        echo "while you turn it on."
     elif slot player; then
-        echo "Put another $board.upt on the card"
-        echo "and flash it with the button recovery."
+        echo "To reinstall, copy another $board.upt to the card,"
+        echo "then hold Volume Up while you turn it on."
     else
-        echo "Put the stock $board.upt on the card"
-        echo "and flash it with the button recovery."
+        echo "To reinstall, copy the original $board.upt to the card,"
+        echo "then hold Volume Up while you turn it on."
     fi
 }
 
 gate_msg() {
-    local a b
+    local a b c
     say "crash net: $1, no recovery"
     echo $blv 2> /dev/null > "$bl"
-    { read -r a; read -r b; } << EOF
+    { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
     "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$2" "$a" ${b:+"$b"} \
-        < /dev/null >> "$log" 2>&1
+        ${c:+"$c"} < /dev/null >> "$log" 2>&1
     return 1
 }
 
@@ -1567,13 +1568,13 @@ crashnet() {
 }
 
 crash_dead() {
-    local lm= a= b=
+    local lm= a= b= c=
     if [ $fam = x1600 ]; then
         card force
         kept_k "$sd"
         dead_logs && lm="Logs are in funeos-logs on the card."
     fi
-    { read -r a; read -r b; } << EOF
+    { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
     echo $blv 2> /dev/null > "$bl"
@@ -1581,7 +1582,7 @@ EOF
         dlm_watch "${3:-funeos does not start.}" ${2:+"$2"}
     else
         "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "${3:-funeos does not start.}" ${2:+"$2"} \
-            "$a" ${b:+"$b"} ${lm:+"$lm"} < /dev/null >> "$log" 2>&1
+            "$a" ${b:+"$b"} ${c:+"$c"} ${lm:+"$lm"} < /dev/null >> "$log" 2>&1
     fi
     quit "${1:-crash net}"
 }

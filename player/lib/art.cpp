@@ -3680,18 +3680,26 @@ void ArtService::lrc_job(LrcJob& j)
                      was.size() == j.text.size() && std::equal(was.begin(), was.end(), j.text.begin(),
                                                                 [](uint8_t a, char b) { return a == (uint8_t)b; });
         }
-        if (j.kind == LrcJob::Put)
-            d.code = lrc_store_put(card_dir_, track_key(pr.path, track_sub(tr)), j.text, kLrcStoreCap,
-                                   (int64_t)time(nullptr));
-        else if (j.kind == LrcJob::Del)
-            d.code = lrc_store_del(card_dir_, track_key(pr.path, track_sub(tr)));
-        if (write && d.code != LrcCode::Ok)
-            continue;
-        LyricsFound f = lyrics_for(*s, t, lrc_path(card_root_ + "/" + pr.path));
+        LyricsFound f;
         auto cut = [&f, &tr](int64_t ms) {
             std::vector<LrcLine> l = lyrics_shift(f.lines, ms);
             return f.span ? lyrics_span(l, tr.begin_ms, tr.end_ms) : l;
         };
+        if (j.kind == LrcJob::Del && j.check) {
+            f = lyrics_for(*s, t, lrc_path(card_root_ + "/" + pr.path));
+            if (f.source == LrcSource::Beside || f.source == LrcSource::Tag)
+                d.code = LrcCode::Own;
+            else if (f.source == LrcSource::Store && lyrics_crc(cut(off), f.plain) != j.crc)
+                d.code = LrcCode::Crc;
+        }
+        if (j.kind == LrcJob::Put)
+            d.code = lrc_store_put(card_dir_, track_key(pr.path, track_sub(tr)), j.text, kLrcStoreCap,
+                                   (int64_t)time(nullptr));
+        else if (j.kind == LrcJob::Del && d.code == LrcCode::Ok)
+            d.code = lrc_store_del(card_dir_, track_key(pr.path, track_sub(tr)));
+        if (write && d.code != LrcCode::Ok)
+            continue;
+        f = lyrics_for(*s, t, lrc_path(card_root_ + "/" + pr.path));
         std::vector<LrcLine> base = cut(0);
         d.flags.push_back({id, lrc_have(base, f.plain), f.source == LrcSource::Store ? (int)lrc_level(f.lines) : -1,
                            f.isrc});

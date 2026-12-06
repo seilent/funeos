@@ -128,6 +128,7 @@ public:
     void drop_ask() { ask_ = {0, 0, 0}; }
     bool app_has(uint8_t type) const;
     bool app_bit(int bit) const;
+    bool offered(int bit) const;
     uint16_t app_minor() const { return app_minor_; }
     bool can_ask(uint8_t type) const;
     bool take_answer(LinkAnswer& out);

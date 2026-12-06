@@ -513,7 +513,7 @@ private:
     void lyr_get(Peer& p, LinkCommand& c, int64_t now);
     void lyr_get_done(LrcDone& d, int64_t now);
     void lyr_reply(Peer& p, const LinkCommand& c, const std::vector<LrcLine>& lines,
-                   const std::vector<std::string>& plain, uint32_t crc, uint32_t crc_full, int32_t shift,
+                   const std::vector<std::string>& plain, uint32_t crc, uint32_t crc_full, int32_t shift, bool timed,
                    uint32_t offset, bool has_have, uint32_t have, bool has_full, uint32_t have_full, int64_t now);
     void lyr_offset(Peer& p, LinkCommand& c, int64_t now);
     bool offset_fresh(const LrcDone& d, uint64_t id) const;
@@ -638,6 +638,10 @@ private:
     bool made_bit(const Peer& p) const
     {
         return comp(p) && feature(proto::feature::srcMade) && p.s->app_bit(proto::feature::srcMade);
+    }
+    bool exact_bit(const Peer& p) const
+    {
+        return p.s->offered(proto::feature::lyricsExact) && p.s->app_bit(proto::feature::lyricsExact);
     }
     uint32_t qp_rev();
     uint8_t qp_get(Peer& p, const LinkCommand& c, int64_t now);
@@ -789,6 +793,7 @@ private:
         uint64_t track = 0;
         uint32_t rev = 0, crc = 0, crc_full = 0;
         int32_t shift = 0;
+        bool timed = false;
         std::vector<LrcLine> lines;
         std::vector<std::string> plain;
     };

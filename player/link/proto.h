@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "29"},
+    {"minor", "30"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -141,8 +141,9 @@ inline constexpr Code kErrs[] = {
     {"noCard", 14},
     {"badSignature", 15},
     {"off", 16},
+    {"ownLyrics", 17},
 };
-inline constexpr int kErrCount = 16;
+inline constexpr int kErrCount = 17;
 
 inline constexpr Code kFeatures[] = {
     {"settings", 0},
@@ -201,8 +202,10 @@ inline constexpr Code kFeatures[] = {
     {"lyricsSyl", 57},
     {"pkgGo", 59},
     {"srcMade", 60},
+    {"playWhole", 61},
+    {"lyricsExact", 62},
 };
-inline constexpr int kFeatureCount = 56;
+inline constexpr int kFeatureCount = 58;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -676,6 +679,7 @@ inline constexpr Tag kTags[] = {
     {"PLAY", 15, "origins", "str", Kind::Str, true},
     {"PLAY", 16, "entryOrigin", "u16", Kind::U16, true},
     {"PLAY", 17, "dropMissing", "bool", Kind::Bool, false},
+    {"PLAY", 18, "whole", "bool", Kind::Bool, false},
     {"QUEUE_OP", 1, "cmd", "QUEUE_CMD", Kind::Enum, false},
     {"QUEUE_OP", 2, "rev", "u32", Kind::U32, false},
     {"QUEUE_OP", 3, "offset", "u32", Kind::U32, false},
@@ -727,6 +731,8 @@ inline constexpr Tag kTags[] = {
     {"LRC_PUT.reply", 3, "lyricsSyl", "u8", Kind::U8, false},
     {"LRC_DEL", 1, "track", "u64", Kind::U64, false},
     {"LRC_DEL", 2, "phoneFile", "u64", Kind::U64, false},
+    {"LRC_DEL", 3, "crc", "u32", Kind::U32, false},
+    {"LRC_DEL", 4, "offsetMs", "i32", Kind::I32, false},
     {"LRC_DEL.reply", 1, "lyrics", "bool", Kind::Bool, false},
     {"LRC_DEL.reply", 2, "lyricsPlain", "bool", Kind::Bool, false},
     {"UPD_BEGIN", 1, "board", "str", Kind::Str, false},
@@ -1244,12 +1250,12 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 774;
+inline constexpr int kTagCount = 777;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 29;
+inline constexpr int64_t minor = 30;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1345,6 +1351,7 @@ inline constexpr uint8_t cancelled = 13;
 inline constexpr uint8_t noCard = 14;
 inline constexpr uint8_t badSignature = 15;
 inline constexpr uint8_t off = 16;
+inline constexpr uint8_t ownLyrics = 17;
 }
 
 namespace feature {
@@ -1404,6 +1411,8 @@ inline constexpr int playerPkg = 56;
 inline constexpr int lyricsSyl = 57;
 inline constexpr int pkgGo = 59;
 inline constexpr int srcMade = 60;
+inline constexpr int playWhole = 61;
+inline constexpr int lyricsExact = 62;
 }
 
 namespace msg {
@@ -1979,6 +1988,7 @@ inline constexpr uint8_t fromPlay = 14;
 inline constexpr uint8_t origins = 15;
 inline constexpr uint8_t entryOrigin = 16;
 inline constexpr uint8_t dropMissing = 17;
+inline constexpr uint8_t whole = 18;
 }
 namespace QUEUE_OP {
 inline constexpr uint8_t cmd = 1;
@@ -2050,6 +2060,8 @@ inline constexpr uint8_t lyricsSyl = 3;
 namespace LRC_DEL {
 inline constexpr uint8_t track = 1;
 inline constexpr uint8_t phoneFile = 2;
+inline constexpr uint8_t crc = 3;
+inline constexpr uint8_t offsetMs = 4;
 }
 namespace LRC_DEL_reply {
 inline constexpr uint8_t lyrics = 1;

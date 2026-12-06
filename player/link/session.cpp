@@ -306,6 +306,8 @@ bool LinkSession::app_has(uint8_t type) const
 
 bool LinkSession::app_bit(int bit) const { return (app_features_ >> bit) & 1; }
 
+bool LinkSession::offered(int bit) const { return (hello_.features >> bit) & 1; }
+
 void LinkSession::end_ask(LinkAnswer::Kind k, uint8_t code, LinkBody body)
 {
     if (!ask_.type)

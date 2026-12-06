@@ -205,7 +205,7 @@ struct LrcJob {
     std::vector<int32_t> offsets;
     std::string text, data;
     uint32_t raw = 0, crc = 0;
-    bool doc = false;
+    bool doc = false, check = false;
     int64_t at = 0;
 };
 

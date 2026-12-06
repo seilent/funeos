@@ -1850,6 +1850,13 @@ bool web_view(bool web, uint8_t view)
     return web && (view == v::genreAlbums || view == v::folderTracks);
 }
 
+bool whole_view(uint8_t view, const std::string& parent)
+{
+    namespace v = proto::val::VIEW;
+    return view == v::artistAlbums || view == v::artistSongs || view == v::albumTracks || view == v::favorites ||
+           (view == v::playlists && !parent.empty());
+}
+
 }
 
 bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
@@ -2754,6 +2761,11 @@ LinkResult LinkServer::play(const Peer& p, LinkCommand& c, int64_t now)
         return LinkResult(proto::err::refused, kLinkReceiver);
     if (app_.dac_held())
         return LinkResult(proto::err::refused, kLinkUsbDac);
+    bool whole = c.body.u("whole") != 0;
+    if (whole && (!p.s->offered(proto::feature::playWhole) || !c.body.has("view") ||
+                  !whole_view((uint8_t)c.body.u("view"), c.body.str("parent")) || c.body.has("start") ||
+                  c.body.has("order") || c.body.has("startMs") || c.body.has("fromPlay") || c.body.has("entryOrigin")))
+        return LinkResult(proto::err::badValue);
     if (qp_bit(p) && (c.body.has("service") || c.body.has("serviceKey"))) {
         if (!c.body.has("service") || !c.body.has("serviceKey") || c.body.has("track") || c.body.has("view"))
             return LinkResult(proto::err::badValue);
@@ -2773,9 +2785,10 @@ LinkResult LinkServer::play(const Peer& p, LinkCommand& c, int64_t now)
     uint64_t start = c.body.u("start");
     if (r.tracks.empty() || start >= r.tracks.size())
         return LinkResult(proto::err::badValue);
-    if (drop && !kept[start])
+    if (drop && !whole && !kept[start])
         return LinkResult(proto::err::staleRev);
     r.start = (uint32_t)start;
+    r.whole = whole;
     LinkLib lib = app_.link_lib();
     bool book = is_book_origin(r.origin);
     if (!book)
@@ -3274,14 +3287,14 @@ uint64_t link_features(bool art)
                  1ull << f::libNext | 1ull << f::libDelete | 1ull << f::cardLog | 1ull << f::quickplay |
                  1ull << f::outputKinds | 1ull << f::libSections | 1ull << f::playlistEdit | 1ull << f::trackInfo |
                  1ull << f::artistSongs | 1ull << f::libPages | 1ull << f::nowState | 1ull << f::rowPages |
-                 1ull << f::about;
+                 1ull << f::about | 1ull << f::playWhole;
     if (FD_NET)
         m |= 1ull << f::scrobWifi;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin | 1ull << f::updSig |
              1ull << f::lyricsOffset | 1ull << f::imgSource | 1ull << f::imgFocusX | 1ull << f::lyricsSyl |
-             1ull << f::srcMade;
+             1ull << f::srcMade | 1ull << f::lyricsExact;
     if (board::kUpdateKind == board::UpdateKind::None)
         m &= ~(1ull << f::update | 1ull << f::updSig);
     if (books_on())

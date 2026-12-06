@@ -248,6 +248,8 @@ const char* link_err_text(uint8_t code)
         return "signature";
     case e::off:
         return "off";
+    case e::ownLyrics:
+        return "song's own lyrics";
     default:
         return "error";
     }

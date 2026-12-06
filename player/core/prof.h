@@ -215,7 +215,8 @@ struct State {
         int64_t start, end;
         Acc a;
         Use use;
-    } slices[kSlices];
+    };
+    Slice* slices = nullptr;
     int nslices = 0;
     bool ev_open = false;
     int64_t pan_end = -1, res_ns = 0;
@@ -316,6 +317,8 @@ inline void set_pan_t(int t)
 
 inline void set(bool on)
 {
+    if (on && !g.slices)
+        g.slices = new State::Slice[kSlices];
     if (on && !g_on && !g.ev_open && !g.acc) {
         g.depth = g.skip = g.src_depth = 0;
         g.nslices = 0;

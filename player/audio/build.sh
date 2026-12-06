@@ -29,14 +29,11 @@ fa_srcs=(eq eqfit source chunks decoder dec_dr dec_mp3 dec_mp4 dec_adts aac_fdk 
 [[ $board == pb ]] && fa_srcs+=(namedsink hostvolume)
 [[ $board == dx160 ]] && fa_srcs+=(sysmixer)
 
-dr_rev=dfe8377631000664666519fdb83da193fd8037f4
 headers=(
-    "dr_flac.h https://raw.githubusercontent.com/mackron/dr_libs/$dr_rev/dr_flac.h 111144e778f55738db6851cb226015c419e00d04b916a09506d4856d9cff945c"
-    "dr_wav.h https://raw.githubusercontent.com/mackron/dr_libs/$dr_rev/dr_wav.h 03e70c1a2d9787cd7ed3e966c075bea7bac6373f759db9cd7ca9ccdfc4ec4493"
+    "dr_flac.h 111144e778f55738db6851cb226015c419e00d04b916a09506d4856d9cff945c"
+    "dr_wav.h 03e70c1a2d9787cd7ed3e966c075bea7bac6373f759db9cd7ca9ccdfc4ec4493"
 )
 demac_rev=a6b7321d9f8b2ec4d4b810391d5eb377b25d850d
-demac_url=https://raw.githubusercontent.com/Rockbox/rockbox/$demac_rev/lib/rbcodec/codecs/demac/libdemac
-demac_copying_url=https://raw.githubusercontent.com/Rockbox/rockbox/$demac_rev/docs/COPYING
 demac_copying_sha=a45932c79317d15116eadbf1c9c6fc59117ec3c4621db3a876066defa723963b
 demac_files=(
     "crc.c b99e43635d495aba13484df7b7cff59186d0167d873ffa0db9506488036ce413"
@@ -61,19 +58,29 @@ demac_files=(
     "vector_math16_mmx.h e084a1b81bcbaca2bc48b948dd4e7b1f86b59395f9e6f6d1626eac162f604504"
 )
 mad_deb=libmad_0.15.1b-11.debian.tar.xz
-mad_deb_url=https://deb.debian.org/debian/pool/main/libm/libmad/$mad_deb
 mad_deb_sha=be94f0bcce7efddef02c876d9a49d47004f1f78c5428fb020c8ab491ddc881f3
 mad_patches=(md_size.diff length-check.patch)
 tarballs=(
-    "tinyalsa-2.0.0 https://github.com/tinyalsa/tinyalsa/archive/refs/tags/v2.0.0.tar.gz 573ae0b2d3480851c1d2a12503ead2beea27f92d44ed47b74b553ba947994ef1"
-    "libmad-0.15.1b https://deb.debian.org/debian/pool/main/libm/libmad/libmad_0.15.1b.orig.tar.gz bbfac3ed6bfbc2823d3775ebb931087371e142bb0e9bb1bee51a76a6e0078690"
-    "fdk-aac-2.0.3 https://github.com/mstorsjo/fdk-aac/archive/refs/tags/v2.0.3.tar.gz e25671cd96b10bad896aa42ab91a695a9e573395262baed4e4a2ff178d6a3a78"
-    "alac-c38887c5c5e64a4b31108733bd79ca9b2496d987 https://github.com/macosforge/alac/archive/c38887c5c5e64a4b31108733bd79ca9b2496d987.tar.gz 98635ece42fb1c3fceb75eaa4b5164d866e09f0195b3e7ec4085f1123c5e272f"
-    "libogg-1.3.5 https://downloads.xiph.org/releases/ogg/libogg-1.3.5.tar.gz 0eb4b4b9420a0f51db142ba3f9c64b333f826532dc0f48c6410ae51f4799b664"
-    "tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad https://gitlab.xiph.org/xiph/tremor/-/archive/820fb3237ea81af44c9cc468c8b4e20128e3e5ad/tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad.tar.gz 3974455fe776a41615f60e05c85733c1bb78bff310794cbb0236f8af4b44f583"
-    "opus-1.5.2 https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz 65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1"
-    "opusfile-0.12 https://downloads.xiph.org/releases/opus/opusfile-0.12.tar.gz 118d8601c12dd6a44f52423e68ca9083cc9f2bfe72da7a8c1acb22a80ae3550b"
+    "tinyalsa-2.0.0 573ae0b2d3480851c1d2a12503ead2beea27f92d44ed47b74b553ba947994ef1"
+    "libmad-0.15.1b bbfac3ed6bfbc2823d3775ebb931087371e142bb0e9bb1bee51a76a6e0078690"
+    "fdk-aac-2.0.3 e25671cd96b10bad896aa42ab91a695a9e573395262baed4e4a2ff178d6a3a78"
+    "alac-c38887c5c5e64a4b31108733bd79ca9b2496d987 98635ece42fb1c3fceb75eaa4b5164d866e09f0195b3e7ec4085f1123c5e272f"
+    "libogg-1.3.5 0eb4b4b9420a0f51db142ba3f9c64b333f826532dc0f48c6410ae51f4799b664"
+    "tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad 3974455fe776a41615f60e05c85733c1bb78bff310794cbb0236f8af4b44f583"
+    "opus-1.5.2 65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1"
+    "opusfile-0.12 118d8601c12dd6a44f52423e68ca9083cc9f2bfe72da7a8c1acb22a80ae3550b"
 )
+
+lib_url() {
+    local c=$HOME/.config/funeos/audio-libs.conf v
+    [[ -f $c && ! -L $c && -O $c ]] ||
+        { echo "build.sh: no $c of this user: its '$1 <url>' line names where $1 is fetched from" >&2; exit 1; }
+    (((8#$(stat -c %a "$c") & 8#022) == 0)) || { echo "build.sh: $c is group or world writable" >&2; exit 1; }
+    v=$(awk -v k="$1" '$1 == k && NF == 2 {print $2; n++} END {exit n != 1}' "$c") ||
+        { echo "build.sh: $c holds no single '$1 <url>' line" >&2; exit 1; }
+    [[ $v =~ ^https://[!-~]+$ ]] || { echo "build.sh: $c: $1 $v is not an https URL" >&2; exit 1; }
+    echo "$v"
+}
 
 fetch() {
     local url=$1 dst=$2 sha=$3
@@ -83,6 +90,15 @@ fetch() {
     curl -sSfL --http1.1 --retry 4 --retry-all-errors -o "$dst.part" "$url"
     echo "$sha  $dst.part" | sha256sum -c --status || { echo "build.sh: sha256 mismatch for $url" >&2; exit 1; }
     mv "$dst.part" "$dst"
+}
+
+lib_fetch() {
+    local url
+    if [[ -f $2 ]] && echo "$3  $2" | sha256sum -c --status; then
+        return
+    fi
+    url=$(lib_url "$1") || exit 1
+    fetch "$url${4:+/$4}" "$2" "$3"
 }
 
 unpack() {
@@ -109,23 +125,23 @@ lic=$out/licenses
 if ((lsmode == 0)); then
     mkdir -p "$cache/inc" "$cache/src" "$out"
     for d in "${headers[@]}"; do
-        read -r name url sha <<<"$d"
-        fetch "$url" "$cache/inc/$name" "$sha"
+        read -r name sha <<<"$d"
+        lib_fetch "$name" "$cache/inc/$name" "$sha"
     done
     mkdir -p "$demac"
     for d in "${demac_files[@]}"; do
         read -r name sha <<<"$d"
-        fetch "$demac_url/$name" "$demac/$name" "$sha"
+        lib_fetch demac "$demac/$name" "$sha" "$name"
     done
-    fetch "$demac_copying_url" "$demac/COPYING" "$demac_copying_sha"
+    lib_fetch demac-copying "$demac/COPYING" "$demac_copying_sha"
     for d in "${tarballs[@]}"; do
-        read -r name url sha <<<"$d"
+        read -r name sha <<<"$d"
         [[ $board == pb && $name == tinyalsa-* ]] && continue
-        fetch "$url" "$cache/src/$name.tar.gz" "$sha"
+        lib_fetch "$name" "$cache/src/$name.tar.gz" "$sha"
         unpack "$name" "$cache/src/$name.tar.gz"
     done
 
-    fetch "$mad_deb_url" "$cache/src/$mad_deb" "$mad_deb_sha"
+    lib_fetch libmad-debian "$cache/src/$mad_deb" "$mad_deb_sha"
     if [[ ! -d $mad ]]; then
         rm -rf "$mad.part"
         cp -a "$cache/src/libmad-0.15.1b" "$mad.part"

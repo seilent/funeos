@@ -117,8 +117,8 @@ elif [[ $tsan == 1 ]]; then
 fi
 stb_url=https://raw.githubusercontent.com/nothings/stb/6e9f34d5429cf16790ec43c9bac3f1ee4ad1f760/stb_truetype.h
 stb_sha=ecd30b05e0dd4fea3a13c26810dd9e1992dc379049482c393d5a19e6b5090aab
-stb_patch_sha=88ed12559f30ae8b12c3bbea623c5e24f12f0a83b6e15bd50a8b020f6ad6daf7
-stb_fix_sha=3dec8f4cad3558b97d8f60bf35b53469f70753cd6ea0e7f001824b464e66515a
+stb_patch_sha=55f2b293eb453bb6703049f70c5376026d44adae8d4c2b47de57eade95e6a0e4
+stb_fix_sha=aac5646b2ff0d2ae834d0ab54d51dfdf4d0131f14a09cd94ae6548131d65f9fd
 stb_dir=$cache/stb-${stb_fix_sha:0:12}
 font_url=https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_Release.zip
 font_sha=3f62c51e05e3b5a1e6241cf92a371f0be2ea1183aa87b30718bbd40832a8d423
@@ -1099,7 +1099,7 @@ compile() {
         "${ld[@]}"
     pool binary "$dir/funeos-fbprobe" "$cxx" "$@" "$ob/tools_fbprobe.cpp.o"
     pool binary "$dir/funeos-fbband" "$cxx" "$@" "$ob/tools_fbband.cpp.o"
-    pool binary "$dir/funeos-fbmsg" "$cxx" "$@" "$ob/tools_fbmsg.cpp.o" "$ob/gfx_stb.cpp.o"
+    pool binary "$dir/funeos-fbmsg" "$cxx" "$@" "$ob/tools_fbmsg.cpp.o" "$ob/gfx_stb.cpp.o" "$ob/gfx_rscratch.cpp.o"
     pool binary "$dir/funeos-fblogo" "$cxx" "$@" "$ob/tools_fblogo.cpp.o" "$ob/gfx_fblogo.cpp.o" "$ob/lib_arena.cpp.o" \
         "$ob"/jpeg_*.o "$ob/jmemarena.o" -Wl,--gc-sections
     pool binary "$dir/funeos-fatck" "$cxx" "$@" "$ob/tools_fatck.cpp.o" "$ob"/sys_fat.cpp.o "$ob"/lib_util.cpp.o
@@ -1108,7 +1108,7 @@ compile() {
     pool binary "$dir/funeos-socid" "$cxx" "$@" "$ob/tools_socid.cpp.o"
     local kern=()
     [[ $board == a105 ]] && kern=("$ob/gfx_kernels.cpp.o")
-    pool binary "$dir/funeos-gfxbench" "$cxx" "$@" "$ob/tools_gfxbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,glyph,mip,present,stb,warp,xform}.cpp.o \
+    pool binary "$dir/funeos-gfxbench" "$cxx" "$@" "$ob/tools_gfxbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,glyph,mip,present,rscratch,stb,warp,xform}.cpp.o \
         "${kern[@]}" "$ob/core_curves.cpp.o" "$ob/ui_frame.cpp.o" -lpthread
     pool binary "$dir/funeos-flipprobe" "$cxx" "$@" "$ob/tools_flipprobe.cpp.o"
     pool binary "$dir/funeos-tornprobe" "$cxx" "$@" "$ob/tools_tornprobe.cpp.o"

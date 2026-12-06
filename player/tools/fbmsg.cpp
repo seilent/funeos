@@ -18,6 +18,7 @@
 
 #include "../board/board.h"
 #include "../gfx/fblayout.h"
+#include "../gfx/rscratch.h"
 #include "stb_truetype.h"
 
 namespace {
@@ -88,6 +89,7 @@ int show(int fb, int lines, char** text)
             int base = top + l * step + (int)(asc * scale);
             for (const char* c = s; *c; c++) {
                 int cp = (unsigned char)*c, gw, gh, ox, oy;
+                fd::RasterScope scope;
                 unsigned char* g = stbtt_GetCodepointBitmap(&font, scale, scale, cp, &gw, &gh, &ox, &oy);
                 for (int y = 0; g && y < gh; y++)
                     for (int i = 0; i < gw; i++)

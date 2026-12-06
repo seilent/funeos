@@ -88,6 +88,8 @@ trait kNpStartMs 120
 trait kBackend Cpu
 trait kGlyphsAhead 0
 trait kFontCopyLock 0
+trait kRasterRange 749568
+trait kRasterTouch 204800
 trait kCpuBoost 0
 trait kBoostMovesOnly 0
 trait kBoostMotionOnly 0

@@ -20,7 +20,8 @@ int glyph_contours(const stbtt_fontinfo* info, int gid);
 bool glyph_matched(const stbtt_fontinfo* info, int gid);
 bool glyph_parts_box(const stbtt_fontinfo* info, int gid, int& x0, int& y0, int& x1, int& y1);
 int glyph_outline_box(const stbtt_fontinfo* info, int gid, int& x0, int& y0, int& x1, int& y1);
-void glyph_bitmap(const stbtt_fontinfo* info, uint8_t* out, int w, int h, int stride, float sx, float sy, float dx,
-                  float dy, int ix0, int iy0, int gid);
+using RowSink = void (*)(void* user, int y, int n);
+void glyph_rows(const stbtt_fontinfo* info, uint8_t* block, int w, int h, int rows, float sx, float sy, float dx,
+                float dy, int ix0, int iy0, int gid, RowSink sink, void* user);
 
 }

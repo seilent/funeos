@@ -45,6 +45,7 @@
 #include "../gfx/font.h"
 #include "../gfx/png.h"
 #include "../gfx/present.h"
+#include "../gfx/rscratch.h"
 #include "../gfx/shape.h"
 #include "../lib/art.h"
 #include "../lib/library.h"
@@ -1922,7 +1923,10 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
             if (us > 0)
                 usleep((useconds_t)us);
         });
-        fonts.start_worker();
+        if (!fonts.start_worker()) {
+            fprintf(stderr, "funeos: ffrev: no font worker\n");
+            return 1;
+        }
     }
     app.start(0);
     app.set_library(snap);
@@ -6664,8 +6668,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         end = at + num(1, 500);
     } else if (kind == "saver") {
         run = shot_run(f);
-        if (run && !fonts.worker())
-            fonts.start_worker();
+        if (run && !fonts.worker() && !fonts.start_worker()) {
+            fprintf(stderr, "funeos: saver: no font worker\n");
+            return 1;
+        }
         std::string form = f.size() > 1 ? f[1] : "";
         int scene = -1;
         for (int s = 0; s < Saver::kTemplates; s++) {
@@ -11617,6 +11623,10 @@ int main(int argc, char** argv)
     if (!getenv("FUNEOS_FONTS") && !is_dir(font_dir))
         font_dir = exe_dir() + "/fonts";
     std::string fall = paths().fall;
+    RasterScratch scratch;
+    if (!scratch.ok())
+        return 1;
+    scratch.bind();
     Fonts fonts;
     if (!fonts.open(font_dir, {fall + "/default.otf", fall + "/Korean.ttf"}, rtl_faces(font_dir)))
         return 1;
@@ -11800,8 +11810,11 @@ int main(int argc, char** argv)
     ArtService art;
     TileCache tiles;
     std::string dev_dir = paths().dev;
-    if (access((dev_dir + "/nofontwork").c_str(), F_OK) != 0 && fonts.start_worker())
+    if (access((dev_dir + "/nofontwork").c_str(), F_OK) != 0) {
+        if (!fonts.start_worker())
+            return 1;
         watch(fonts.event_fd());
+    }
     fonts.set_ahead_budget(Fonts::kAheadBudgetUs);
     fonts.set_copy_need([data = dirs.data](const std::string& d) {
         return card_floor(data, d, kCardFloor, kCardMargin, board::kPlayerPkg);
@@ -14317,6 +14330,10 @@ int main(int argc, char** argv)
                              ph.c_str(), p.posted_seq(), fr.n, fr.us, fr.evicted, fr.never, fr.unknown, fr.dropped,
                              fr.top_px, fr.top_face, fr.top_gid, fr.top_us, fonts.churn(), fonts.plain_bytes(),
                              fr.bytes);
+                RasterUse ru = raster_take();
+                if (ru.peak || ru.tails)
+                    log_info("funeos: raster peak %s %u: %u B, touch %zu B, range %zu B, tails %u\n", ph.c_str(),
+                             p.posted_seq(), ru.peak, board::kRasterTouch, board::kRasterRange, ru.tails);
                 uint32_t bd[App::kBandKinds] = {};
                 app.take_band_defers(bd);
                 bool slow = f.work_ns + f.ev_ns > kPanelNs;

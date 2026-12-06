@@ -1,7 +1,14 @@
+#include "rscratch.h"
+
+#define STBTT_malloc(x, u) ((void)(u), fd::raster_alloc(x))
+#define STBTT_free(x, u) ((void)(u), fd::raster_free(x))
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
 #ifndef FD_STB_SPAN
 #error "stb_truetype.h without player/gfx/patches/stb_truetype.patch"
+#endif
+#if STBTT_RASTERIZER_VERSION != 2
+#error "stb_truetype.h with STBTT_RASTERIZER_VERSION other than 2"
 #endif
 
 #include <algorithm>
@@ -80,6 +87,7 @@ bool turn_glyph(const stbtt_fontinfo* info, float scale, int gid, int angle, int
 {
     if (glyph_matched(info, gid))
         return false;
+    RasterScope whole;
     stbtt_vertex* v = nullptr;
     int n = stbtt_GetGlyphShape(info, gid, &v);
     if (n <= 0)
@@ -123,36 +131,42 @@ bool turn_glyph(const stbtt_fontinfo* info, float scale, int gid, int angle, int
         xoff = ix0;
         yoff = iy0;
         constexpr int kStrip = 64;
-        std::vector<uint8_t> strip((size_t)w * std::min(h, kStrip + 1));
-        std::vector<std::pair<int, int>> runs((size_t)std::min(h, kStrip + 1));
+        size_t lines = (size_t)std::min(h, kStrip + 1);
+        auto* strip = (uint8_t*)raster_alloc((size_t)w * lines);
+        auto* runs = (int*)raster_alloc(sizeof(int) * 2 * lines);
+        ok = strip && runs;
         rows.clear();
         rows.shrink_to_fit();
         rows.reserve((size_t)h * 4);
         rows.assign((size_t)h * 4, 0);
-        for (int y0 = 0, sh = 0; y0 < h; y0 += sh) {
+        for (int y0 = 0, sh = 0; ok && y0 < h; y0 += sh) {
             sh = std::min(kStrip, h - y0);
             if (y0 + sh < h && iy0 + y0 + sh == 0)
                 sh++;
-            std::fill(strip.begin(), strip.end(), 0);
-            stbtt__bitmap bm{w, sh, w, strip.data()};
-            stbtt_Rasterize(&bm, 0.35f, v, n, sc, sc, sx, sy, ix0, iy0 + y0, 1, info->userdata);
+            std::fill(strip, strip + (size_t)w * lines, 0);
+            stbtt__bitmap bm{w, sh, w, strip};
+            {
+                RasterScope one;
+                stbtt_Rasterize(&bm, 0.35f, v, n, sc, sc, sx, sy, ix0, iy0 + y0, 1, info->userdata);
+            }
             for (size_t i = 0; i < (size_t)w * sh; i++)
                 strip[i] = cv[strip[i]];
             size_t total = 0;
             for (int y = 0; y < sh; y++) {
-                const uint8_t* row = strip.data() + (size_t)y * w;
+                const uint8_t* row = strip + (size_t)y * w;
                 int a = 0, b = w;
                 while (a < b && !row[a])
                     a++;
                 while (b > a && !row[b - 1])
                     b--;
-                runs[(size_t)y] = {a, b};
+                runs[2 * y] = a;
+                runs[2 * y + 1] = b;
                 total += (size_t)(b - a);
             }
             rows.reserve(rows.size() + total);
             for (int y = 0; y < sh; y++) {
-                const uint8_t* row = strip.data() + (size_t)y * w;
-                int a = runs[(size_t)y].first, b = runs[(size_t)y].second;
+                const uint8_t* row = strip + (size_t)y * w;
+                int a = runs[2 * y], b = runs[2 * y + 1];
                 size_t hd = (size_t)(y0 + y) * 4;
                 rows[hd] = (uint8_t)a;
                 rows[hd + 1] = (uint8_t)(a >> 8);
@@ -161,9 +175,11 @@ bool turn_glyph(const stbtt_fontinfo* info, float scale, int gid, int angle, int
                 rows.insert(rows.end(), row + a, row + b);
             }
         }
+        raster_free(runs);
+        raster_free(strip);
     }
     stbtt_FreeShape(info, v);
-    return ok;
+    return ok && !raster_failed();
 }
 
 int glyph_contours(const stbtt_fontinfo* info, int gid)
@@ -188,6 +204,7 @@ int glyph_outline_box(const stbtt_fontinfo* info, int gid, int& x0, int& y0, int
 {
     if (glyph_matched(info, gid))
         return 0;
+    RasterScope whole;
     stbtt_vertex* v = nullptr;
     int n = stbtt_GetGlyphShape(info, gid, &v);
     auto take = [&](int x, int y) {
@@ -207,14 +224,15 @@ int glyph_outline_box(const stbtt_fontinfo* info, int gid, int& x0, int& y0, int
     return n;
 }
 
-void glyph_bitmap(const stbtt_fontinfo* info, uint8_t* out, int w, int h, int stride, float sx, float sy, float dx,
-                  float dy, int ix0, int iy0, int gid)
+void glyph_rows(const stbtt_fontinfo* info, uint8_t* block, int w, int h, int rows, float sx, float sy, float dx,
+                float dy, int ix0, int iy0, int gid, RowSink sink, void* user)
 {
+    RasterScope whole;
     stbtt_vertex* v = nullptr;
     int n = stbtt_GetGlyphShape(info, gid, &v);
-    stbtt__bitmap bm{w, h, stride, out};
-    if (w && h)
-        stbtt_Rasterize(&bm, 0.35f, v, n, sx, sy, dx, dy, ix0, iy0, 1, info->userdata);
+    stbtt__bitmap bm{w, rows, w, block};
+    if (w && h && rows)
+        stbtt_RasterizeRows(&bm, h, sink, user, 0.35f, v, n, sx, sy, dx, dy, ix0, iy0, 1, info->userdata);
     stbtt_FreeShape(info, v);
 }
 

@@ -39,6 +39,7 @@ lib gfx/font.cpp
 lib gfx/glyph.cpp
 lib gfx/png.cpp
 lib gfx/present.cpp
+lib gfx/rscratch.cpp
 lib gfx/shape.cpp
 lib gfx/mip.cpp
 lib gfx/warp.cpp
@@ -313,6 +314,7 @@ rec_lib gfx/drm.cpp
 rec_lib gfx/font.cpp
 rec_lib gfx/glyph.cpp
 rec_lib gfx/present.cpp
+rec_lib gfx/rscratch.cpp
 rec_lib gfx/shape.cpp
 rec_lib gfx/stb.cpp
 rec_lib gfx/warp.cpp
@@ -359,6 +361,7 @@ rescue_lib gfx/compose.cpp
 rescue_lib gfx/font.cpp
 rescue_lib gfx/glyph.cpp
 rescue_lib gfx/present.cpp
+rescue_lib gfx/rscratch.cpp
 rescue_lib gfx/shape.cpp
 rescue_lib gfx/stb.cpp
 rescue_lib gfx/warp.cpp

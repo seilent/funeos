@@ -21,6 +21,8 @@ constexpr int kNpStartMs = 120;
 constexpr int kMvGroundMax = kScreenH;
 constexpr bool kGlyphsAhead = false;
 constexpr bool kFontCopyLock = false;
+constexpr size_t kRasterRange = 749568;
+constexpr size_t kRasterTouch = 204800;
 constexpr bool kHasWifi = false;
 constexpr MemBudget kMem{GateMode::Total, 268288, 96256, true, 100663296, 9437184, 2359296, 32, 4194304, 1048576, 262144,
                          268435456, 3937428, 791700, 3979560};

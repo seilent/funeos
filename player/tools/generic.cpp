@@ -30,6 +30,7 @@
 #include "../gfx/png.h"
 #include "../gfx/present.h"
 #include "../gfx/presentmode.h"
+#include "../gfx/rscratch.h"
 #include "../gfx/shape.h"
 #include "../gfx/turn.h"
 #include "../gfx/warp.h"

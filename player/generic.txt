@@ -37,6 +37,8 @@ gfx/pixel.h
 gfx/png.cpp
 gfx/png.h
 gfx/presentmode.h
+gfx/rscratch.cpp
+gfx/rscratch.h
 gfx/shape.cpp
 gfx/shape.h
 gfx/stb.cpp

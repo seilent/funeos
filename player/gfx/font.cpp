@@ -28,6 +28,7 @@
 #include "../core/prof.h"
 #include "../lib/util.h"
 #include "fontkey.h"
+#include "rscratch.h"
 #include "shape.h"
 #include "turn.h"
 
@@ -681,11 +682,17 @@ bool Fonts::start_worker()
 {
     if (th_.joinable())
         return true;
-    efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (efd_ < 0)
+    auto scratch = std::make_unique<RasterScratch>();
+    if (!scratch->ok())
         return false;
-    th_ = std::thread([this] {
+    efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (efd_ < 0) {
+        fprintf(stderr, "funeos: font worker eventfd: %s\n", strerror(errno));
+        return false;
+    }
+    th_ = std::thread([this, scratch = std::move(scratch)] {
         t_worker = true;
+        scratch->bind();
         run();
     });
     pthread_setname_np(th_.native_handle(), "fd-font");
@@ -919,16 +926,31 @@ Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor, float sx, float 
     g.xoff = x0;
     g.yoff = y0 + (int)wy;
     if (g.w > 0 && g.h > 0) {
-        std::vector<uint8_t> tmp((size_t)g.w * g.h);
-        if (own)
-            glyph_bitmap(f.info, tmp.data(), g.w, g.h, g.w, sc, sc, sx, ry, x0, y0, gid);
-        else if (!glyph_matched(f.info, gid))
-            stbtt_MakeGlyphBitmapSubpixel(f.info, tmp.data(), g.w, g.h, g.w, sc, sc, sx, ry, gid);
-        g.rot.resize(tmp.size());
-        const uint8_t* cv = cover_curve();
-        for (int y = 0; y < g.h; y++)
-            for (int x = 0; x < g.w; x++)
-                g.rot[LiveL::index(g.w, g.h, x, y)] = cv[tmp[(size_t)y * g.w + x]];
+        g.rot.resize((size_t)g.w * g.h);
+        constexpr int kRows = 64;
+        RasterScope whole;
+        int rows = std::min(g.h, kRows);
+        auto* block = own || !glyph_matched(f.info, gid) ? (uint8_t*)raster_alloc((size_t)g.w * rows) : nullptr;
+        if (block) {
+            struct Put {
+                Glyph& g;
+                const uint8_t* block;
+                const uint8_t* cv;
+            } put{g, block, cover_curve()};
+            glyph_rows(f.info, block, g.w, g.h, rows, sc, sc, sx, ry, x0, y0, gid,
+                       [](void* user, int y, int n) {
+                           Put& p = *(Put*)user;
+                           for (int r = 0; r < n; r++)
+                               for (int x = 0; x < p.g.w; x++)
+                                   p.g.rot[LiveL::index(p.g.w, p.g.h, x, y + r)] = p.cv[p.block[(size_t)r * p.g.w + x]];
+                       },
+                       &put);
+        }
+        raster_free(block);
+        if (raster_failed()) {
+            g.w = g.h = 0;
+            g.rot = {};
+        }
     } else {
         g.w = g.h = 0;
     }

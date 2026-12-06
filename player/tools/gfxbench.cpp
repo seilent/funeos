@@ -27,6 +27,7 @@
 #include "../gfx/mip.h"
 #include "../gfx/pairs.h"
 #include "../gfx/present.h"
+#include "../gfx/rscratch.h"
 #include "../gfx/turn.h"
 #include "../gfx/warp.h"
 #include "../gfx/xform.h"
@@ -3707,6 +3708,7 @@ bool zk_raster(const std::string& file, const char* text, int size, ZkWord& out)
     for (const Glyph& q : gs) {
         int gw = q.x1 - q.x0, gh = q.y1 - q.y0;
         tmp.assign((size_t)gw * gh, 0);
+        RasterScope scope;
         stbtt_MakeGlyphBitmap(&font, tmp.data(), gw, gh, gw, sc, sc, q.g);
         for (int y = 0; y < gh; y++)
             for (int x = 0; x < gw; x++) {
@@ -7027,6 +7029,7 @@ void saver_lane(const stbtt_fontinfo& f, const char* text, fx size, fx across, i
             cp = cp << 6 | (*t++ & 0x3F);
         int g = stbtt_FindGlyphIndex(&f, cp), adv, lsb;
         SaverGlyph q;
+        RasterScope scope;
         if (turn_glyph(&f, sc, g, angle, q.w, q.h, q.x, q.y, q.rows, 0, 0, hs.lift)) {
             float ox = cx + c * nx + pen * dx, oy = cy + c * ny + pen * dy;
             q.x += (int)lroundf(ox);
@@ -7083,6 +7086,7 @@ void saver_forms()
                 if (!angle)
                     stbtt_GetGlyphBitmapBoxSubpixel(&f, g, sc, sc, 0, ry, &x0, &y0, &x1, &y1);
                 bench(name, 0, [&] {
+                    RasterScope scope;
                     if (angle) {
                         turn_glyph(&f, sc, g, angle, w, h, x0, y0, out, 0, 0, hs.lift);
                     } else {
@@ -7212,6 +7216,7 @@ void saver_forms()
             if (x1 > x0 && y1 > y0) {
                 Up u{(int)pen + x0, base + y0, x1 - x0, y1 - y0, {}};
                 std::vector<uint8_t> tmp((size_t)u.w * u.h);
+                RasterScope scope;
                 stbtt_MakeGlyphBitmap(&fs, tmp.data(), u.w, u.h, u.w, sc, sc, g);
                 u.cov.resize(tmp.size());
                 for (int y = 0; y < u.h; y++)

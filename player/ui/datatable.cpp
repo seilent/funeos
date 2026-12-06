@@ -141,6 +141,8 @@ const std::vector<DataKey>& data_keys()
         {"companionPhone", S},
         {"lyricsMode", U},
         {"usbDebug", K},
+        {"devName", S},
+        {"autoUpdateNotice", K},
     };
     return keys;
 }

@@ -23757,7 +23757,10 @@ void App::handle(Event e, int64_t now)
             open_now_playing(now, by_key);
             break;
         case BtPage::Act::NoPhone:
-            bt_post(BtCommand::PhoneSelect, bt_.last_phone);
+            if (bt_.last_phone.empty())
+                toast_.show(now, "bluetooth", "connect from your device");
+            else
+                bt_post(BtCommand::PhoneSelect, bt_.last_phone);
             break;
         case BtPage::Act::Played:
             flip_mark();

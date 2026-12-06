@@ -173,6 +173,8 @@ void BtPage::build(int64_t now)
     bool link = rx && bd && bt_audio_peer(m_) == bd && bd->path != m_.handoff_hold;
     if (down_)
         state_ = "unavailable";
+    else if (starting() && !m_.stopped && !name_.empty())
+        state_ = "starting";
     else if (rx && no_output_ && (phone_.active || link))
         state_ = "no audio output";
     else if (phone_.active)
@@ -559,8 +561,10 @@ bool BtPage::retry()
 
 BtPage::Act BtPage::block_action()
 {
-    if (retry() || !block_focusable())
+    if (retry())
         return Act::None;
+    if (!block_focusable())
+        return m_.role == BtRole::Receiver && m_.last_phone.empty() && phones_.count() == 0 ? Act::NoPhone : Act::None;
     if (phone_.connected) {
         bool play = !phone_.playing();
         post(BtCommand::Player, phone_.path, play ? "Play" : "Pause");

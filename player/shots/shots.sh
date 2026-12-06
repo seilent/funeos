@@ -106,7 +106,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     bt:500:settings:bluetooth:off bt:500:settings:bluetooth:edit
     bt:500:settings:headphones:ldac seek:500 seek:500:200
     btpair:500:idle btpair:500:open btpair:500:code btpair:500:paired btpair:500:connected btpair:500:off
-    btpair:500:refused btpair:500:ask btpair:500:yes
+    btpair:500:refused btpair:500:ask btpair:500:yes bt:500:phone:none:tap
     bt:500:phone:last:tap bt:500:phone:two bt:500:phone:two:active bt:500:phone:two:other bt:500:phone:two:row
     bt:500:phone:phones:active bt:500:phone:two:waits bt:500:phone:two:pickagain bt:500:phone:two:rowsheet bt:500:pairing:two:open:code
     bt:500:pairing:two:open:nocode bt:500:pairing:two:open:refused bt:500:pairing:two:open:code:yes

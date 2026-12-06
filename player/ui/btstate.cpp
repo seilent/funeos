@@ -146,6 +146,8 @@ std::string bt_home_sub(const BtModel& m, bool present, bool lost, int64_t now, 
         return "not connected";
     if (bt_down(m, present, lost))
         return "unavailable";
+    if (!m.up && !m.switching && !m.stopped)
+        return "starting";
     if (const BtDevice* d = bt_connected(m))
         return d->alias.empty() ? d->address : d->alias;
     if (m.window == BtWindow::Receiver)

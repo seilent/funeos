@@ -119,10 +119,10 @@ public:
 
     void render(Canvas& c, int64_t now, bool active, bool hide_focus)
     {
-        render_at(c, now, active, hide_focus, scroll_.pos(), true);
+        render_at(c, now, active, hide_focus, scroll_.pos(), true, kPortraitH);
     }
-    void render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses);
-    uint64_t stamp(int64_t now, pos64 off, bool presses = true);
+    void render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses, int rows);
+    uint64_t stamp(int64_t now, pos64 off, bool presses, int rows);
     Rect panel() const;
     int border_reach() const;
     bool step(int64_t now);
@@ -257,8 +257,8 @@ private:
     std::vector<Rect> glow_holes_;
     void free_art(const char* why);
     CoverTile art_of(const QpTile& t, int side, const Image*& img, uint64_t& key);
-    bool holds(int64_t now, bool active, bool hide_focus, pos64 off) const;
-    void look_up(int64_t now, bool active, bool hide_focus, pos64 off, bool presses);
+    bool holds(int64_t now, bool active, bool hide_focus, pos64 off, int rows) const;
+    void look_up(int64_t now, bool active, bool hide_focus, pos64 off, bool presses, int rows);
     void layout();
     void clamp_focus_to_view();
     void wrap_hint();
@@ -297,6 +297,7 @@ private:
         pos64 off = 0;
         uint64_t rev = 0, gen = 0;
         bool active = false, hide = false, on = false;
+        int rows = 0;
     } held_;
 };
 

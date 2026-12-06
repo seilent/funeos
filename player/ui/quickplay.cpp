@@ -425,21 +425,21 @@ int Quickplay::border_reach() const
     return key_focus_ ? px(tok::focus_border) : 0;
 }
 
-bool Quickplay::holds(int64_t now, bool active, bool hide_focus, pos64 off) const
+bool Quickplay::holds(int64_t now, bool active, bool hide_focus, pos64 off, int rows) const
 {
     const Held& h = held_;
-    return h.on && h.now == now && h.off == off && h.active == active && h.hide == hide_focus &&
+    return h.on && h.now == now && h.off == off && h.rows == rows && h.active == active && h.hide == hide_focus &&
            h.rev == tiles_.rev() && h.gen == tiles_.gen() && recs_.size() == (size_t)count();
 }
 
-void Quickplay::look_up(int64_t now, bool active, bool hide_focus, pos64 off, bool presses)
+void Quickplay::look_up(int64_t now, bool active, bool hide_focus, pos64 off, bool presses, int rows)
 {
     Scope scope(Fit::Kept, "qp");
     recs_.assign((size_t)count(), QpRec{});
     int b = px(tok::focus_border), view = px64(-off);
     for (int i = 0; !waiting_ && i < count(); i++) {
         int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i)) + view;
-        if (y >= kPortraitH || y + side + b <= 0)
+        if (y >= rows || y + side + b <= 0)
             continue;
         const QpTile& t = tiles_v_[i];
         QpRec& q = recs_[(size_t)i];
@@ -465,19 +465,19 @@ void Quickplay::look_up(int64_t now, bool active, bool hide_focus, pos64 off, bo
 const std::vector<QpRec>& Quickplay::look_ahead(int64_t now, bool active, bool hide_focus)
 {
     pos64 off = scroll_.pos();
-    if (!holds(now, active, hide_focus, off))
-        look_up(now, active, hide_focus, off, true);
-    held_ = {now, off, tiles_.rev(), tiles_.gen(), active, hide_focus, true};
+    if (!holds(now, active, hide_focus, off, kPortraitH))
+        look_up(now, active, hide_focus, off, true, kPortraitH);
+    held_ = {now, off, tiles_.rev(), tiles_.gen(), active, hide_focus, true, kPortraitH};
     return recs_;
 }
 
-void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses)
+void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses, int rows)
 {
     Scope scope(Fit::Kept, "qp");
-    bool held = presses && holds(now, active, hide_focus, off);
+    bool held = presses && holds(now, active, hide_focus, off, rows);
     held_.on = false;
     Rect keep = c.clip();
-    c.set_clip(Rect{0, 0, kPortraitW, kPortraitH}.intersect(keep));
+    c.set_clip(Rect{0, 0, kPortraitW, rows}.intersect(keep));
     {
         prof::Scope pt(prof::QpText);
         TextStyle hs = role::quickplayHeader.style();
@@ -497,7 +497,7 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
     }
     if (!held) {
         prof::Scope pl(prof::QpLook);
-        look_up(now, active, hide_focus, off, presses);
+        look_up(now, active, hide_focus, off, presses, rows);
     }
     bool ok = true;
     art_near_ = false;
@@ -573,7 +573,7 @@ CoverTile Quickplay::art_of(const QpTile& t, int side, const Image*& img, uint64
     return cover;
 }
 
-uint64_t Quickplay::stamp(int64_t now, pos64 off, bool presses)
+uint64_t Quickplay::stamp(int64_t now, pos64 off, bool presses, int rows)
 {
     Scope scope(Fit::Kept, "qp");
     uint64_t h = 1469598103934665603ull;
@@ -597,7 +597,7 @@ uint64_t Quickplay::stamp(int64_t now, pos64 off, bool presses)
     int b = px(tok::focus_border), view = px64(-off);
     for (int i = 0; !waiting_ && i < count(); i++) {
         int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i)) + view;
-        if (y >= kPortraitH || y + side + b <= 0)
+        if (y >= rows || y + side + b <= 0)
             continue;
         if (presses && (press_.look(i, now) != 0 || press_.ring(i, now) != 0))
             return 0;

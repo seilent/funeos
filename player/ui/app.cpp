@@ -1042,7 +1042,7 @@ uint64_t App::qp_terms(uint64_t h) const
 
 uint64_t App::peek_stamp(int64_t now)
 {
-    uint64_t h = stamp_off_ ? 0 : qp_.stamp(now, qp_.offset());
+    uint64_t h = stamp_off_ ? 0 : qp_.stamp(now, qp_.offset(), true, qp_rows());
     if (!h)
         return 0;
     h = qp_terms(h);
@@ -1051,7 +1051,7 @@ uint64_t App::peek_stamp(int64_t now)
 
 uint64_t App::front_sig_rest(int64_t now)
 {
-    uint64_t h = qp_.stamp(now, qp_.offset(), false);
+    uint64_t h = qp_.stamp(now, qp_.offset(), false, kPortraitH);
     if (!h)
         return 0;
     Rect rr = home_ring_rect(home_view_px(), false);
@@ -1107,6 +1107,16 @@ bool App::menu_holds(int64_t now)
     return menu_sig_ && !menu_run_.rows && !menu_sprite_.px.empty() && menu_sig(now) == menu_sig_;
 }
 
+void App::qp_layer_render(int64_t now, bool active, pos64 off, bool presses, Rect band)
+{
+    Canvas c = layer_canvas(qp_layer());
+    Rect b = band.intersect(c.clip());
+    c.set_clip(b);
+    qp_ground_ = flat_ground(c, ui_scheme());
+    c.ground(b, qp_ground_);
+    qp_.render_at(c, now, active, false, off, presses, qp_rows());
+}
+
 void App::build_peek(int64_t now, LayerBuf& l, const char* site)
 {
     int64_t a = prof::mono_ns();
@@ -1115,13 +1125,16 @@ void App::build_peek(int64_t now, LayerBuf& l, const char* site)
     qp_run_.stage = 0;
     {
         prof::Scope pl(prof::Layer1);
-        if (&l == &layer_[1])
+        if (&l == &qp_layer()) {
+            qp_layer_render(now, false, qp_.offset(), true, kScreen);
+        } else {
             menu_scratch();
-        Canvas c = layer_canvas(l);
-        c.set_clip(kScreen);
-        qp_ground_ = flat_ground(c, ui_scheme());
-        c.ground(kScreen, qp_ground_);
-        qp_.render(c, now, false, false);
+            Canvas c = layer_canvas(l);
+            c.set_clip(kScreen);
+            qp_ground_ = flat_ground(c, ui_scheme());
+            c.ground(kScreen, qp_ground_);
+            qp_.render(c, now, false, false);
+        }
     }
     sprite_peek(l.surface(), peek_mask(l), pan_form_, peek_sprite_);
 #ifdef FD_GL
@@ -1389,11 +1402,7 @@ void App::peek_slices(int64_t now, bool all)
                 Rect b{0, r.row, kPortraitW, all ? kPortraitH : std::min(kPortraitH, r.row + band)};
                 {
                     prof::Scope pl(prof::Layer1);
-                    Canvas c = layer_canvas(qpl_);
-                    c.set_clip(b);
-                    qp_ground_ = flat_ground(c, ui_scheme());
-                    c.ground(b, qp_ground_);
-                    qp_.render(c, now, false, false);
+                    qp_layer_render(now, false, qp_.offset(), true, b);
                 }
                 r.retry = r.retry || qp_.retrying();
                 r.near = r.near || qp_.art_near();
@@ -1617,11 +1626,7 @@ void App::shot_qp_whole(int64_t now, bool active)
         {
             prof::Scope pl(prof::Layer0);
             Owed o(fonts_, owed);
-            Canvas c = layer_canvas(qpl_);
-            c.set_clip(kScreen);
-            qp_ground_ = flat_ground(c, ui_scheme());
-            c.ground(kScreen, qp_ground_);
-            qp_.render_at(c, now, active, false, active ? qp_.visible_pos() : qp_.offset(), false);
+            qp_layer_render(now, active, active ? qp_.visible_pos() : qp_.offset(), false, kScreen);
         }
         qpb_recs_ = qp_.recs();
         qpb_layout_ = qp_.layout_gen();
@@ -1636,7 +1641,7 @@ void App::shot_qp_whole(int64_t now, bool active)
             mip_blocks(qs, qm, panel, qp_key(qm), panel, qp0_);
         }
         QpView v = active ? qp_.pan_view() : qp_.view();
-        qpb_ = {true, active, qp_gen_, v, qp_.stamp(now, v.pos, false), tiles_.rev()};
+        qpb_ = {true, active, qp_gen_, v, qp_.stamp(now, v.pos, false, qp_rows()), tiles_.rev()};
 #ifdef FD_GL
         backend_.pan_stale(0);
         backend_.pan_stale(1);
@@ -1696,7 +1701,7 @@ void App::render_front(Canvas& c, int64_t now, bool hide_focus, int menu_a, bool
         front_cut(c, now);
     }
     c.set_clip(clip);
-    qp_.render_at(c, now, true, hide_focus, qp_.offset(), presses);
+    qp_.render_at(c, now, true, hide_focus, qp_.offset(), presses, kPortraitH);
     c.set_clip(clip);
 }
 
@@ -1816,17 +1821,13 @@ bool App::pan_layers(bool front, int64_t now)
         {
             prof::Scope pl(prof::Layer0);
             Owed o(fonts_, owed);
-            Canvas c = layer_canvas(qp_layer());
-            c.set_clip(kScreen);
-            qp_ground_ = flat_ground(c, ui_scheme());
-            c.ground(kScreen, qp_ground_);
-            qp_.render_at(c, now, front, false, qp_.offset(), !board::kMipPan);
+            qp_layer_render(now, front, qp_.offset(), !board::kMipPan, kScreen);
         }
 #ifdef FD_GL
         QpView v = qp_.view();
         if (front && qp_.pan_view().focus < 0 && !owed && fonts_.fallback_misses() == misses &&
             fonts_.deferrals() == deferred)
-            qp_land_ = {true, false, qp_gen_, v, qp_.stamp(now, v.pos, false), tiles_.rev()};
+            qp_land_ = {true, false, qp_gen_, v, qp_.stamp(now, v.pos, false, qp_rows()), tiles_.rev()};
 #else
         (void)owed;
         (void)misses;
@@ -1994,15 +1995,14 @@ void App::pan_press(int64_t now)
     layer1_gen_ += pp.layer == 2;
     bool owed = false;
     {
-        Canvas c = layer_canvas(l);
-        c.set_keyed((pp.layer == 2 ? menu_ground_ : qp_ground_) == tok::key_layer);
-        c.set_clip(box);
         if (pp.layer == 2) {
+            Canvas c = layer_canvas(l);
+            c.set_keyed(menu_ground_ == tok::key_layer);
+            c.set_clip(box);
             Owed o(fonts_, owed);
             render_home(c, pp.at, recs_, false, wa, now, -1, true, -1, pp.r);
         } else {
-            c.ground(pp.r, qp_ground_);
-            qp_.render_at(c, now, pan_front_, false, pp.off, true);
+            qp_layer_render(now, pan_front_, pp.off, true, pp.r);
         }
     }
     fonts_.begin_frame(kGlyphCap);
@@ -2068,13 +2068,7 @@ void App::shot_pan_qp_at(int64_t at, bool presses)
         if (!qp_back())
             return;
         fonts_.begin_frame(-1);
-        {
-            Canvas c = layer_canvas(qp_layer());
-            c.set_clip(kScreen);
-            qp_ground_ = flat_ground(c, ui_scheme());
-            c.ground(kScreen, qp_ground_);
-            qp_.render_at(c, at, pan_front_, false, pan_front_ ? qp_.visible_pos() : qp_.offset(), presses);
-        }
+        qp_layer_render(at, pan_front_, pan_front_ ? qp_.visible_pos() : qp_.offset(), presses, kScreen);
         fonts_.begin_frame(kGlyphCap);
         Rect panel = pan_qp();
         Surface qs = qp_layer().surface();
@@ -3106,7 +3100,7 @@ bool App::qp_art_moved(int64_t now)
 {
     if (!qpb_.ok || qpb_.rev == tiles_.rev())
         return false;
-    if (qpb_.art != qp_.stamp(now, qpb_.view.pos, false))
+    if (qpb_.art != qp_.stamp(now, qpb_.view.pos, false, qp_rows()))
         return true;
     qpb_.rev = tiles_.rev();
     return false;
@@ -3129,7 +3123,7 @@ void App::qp_land_form(int64_t now)
     QpView v = qp_.view();
     if (!f.ok || qpb_.ok || qp_kept_ || f.gen != qp_gen_ || f.view.pos != v.pos || f.view.limit != v.limit ||
         qp_.scrolling() || qp_.pan_view().focus >= 0 || qp_.visible_pos() != qp_.offset() || f.rev != tiles_.rev() ||
-        f.art != qp_.stamp(now, v.pos, false))
+        f.art != qp_.stamp(now, v.pos, false, qp_rows()))
         return;
     qpb_ = f;
     qpb_recs_ = qp_.recs();
@@ -3160,7 +3154,7 @@ bool App::qp_slices(int64_t now, bool active, int64_t room)
             return false;
         }
         QpView v = active ? qp_.pan_view() : qp_.view();
-        uint64_t art = qp_.stamp(now, v.pos, false), key = qp_run_key(active, v, art);
+        uint64_t art = qp_.stamp(now, v.pos, false, qp_rows()), key = qp_run_key(active, v, art);
         if (!r.stage || r.sig != key) {
             r.stage = 1;
             r.row = 0;
@@ -3187,11 +3181,7 @@ bool App::qp_slices(int64_t now, bool active, int64_t room)
                 {
                     prof::Scope pl(prof::Layer0);
                     Owed o(fonts_, owed);
-                    Canvas c = layer_canvas(qpl_);
-                    c.set_clip(b);
-                    qp_ground_ = flat_ground(c, ui_scheme());
-                    c.ground(b, qp_ground_);
-                    qp_.render_at(c, now, active, false, active ? qp_.visible_pos() : qp_.offset(), false);
+                    qp_layer_render(now, active, active ? qp_.visible_pos() : qp_.offset(), false, b);
                 }
                 r.owed = r.owed || owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
                 r.row = b.y1;
@@ -30110,6 +30100,8 @@ const char* App::front_layer(Canvas& c, int64_t now, int menu_a)
             focus = focus.unite(q.r.grow(1 + std::max(qp_.frame_reach(), q.border)));
             q.border = 0;
         }
+        if (qpb_recs_[i].r.y0 >= kPortraitH)
+            continue;
         if (!q.same(qpb_recs_[i]) || !qpb_recs_[i].ok)
             return "recs";
     }

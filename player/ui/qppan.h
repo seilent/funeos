@@ -71,6 +71,8 @@ inline fx peek_tap_y()
     return l.peek_y + fx_mul(tok::canvasH, l.peek_scale) / 2;
 }
 
+constexpr int qp_rows() { return kPortraitH; }
+
 inline Projection menu_projection(fx p)
 {
     constexpr HomeLay l = home_lay();

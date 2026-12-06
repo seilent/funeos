@@ -515,7 +515,7 @@ private:
     void lyr_offset(Peer& p, LinkCommand& c, int64_t now);
     bool offset_fresh(const LrcDone& d, uint64_t id) const;
     void fill_offsets(LrcJob& j) const;
-    bool pushing(bool pkg) const;
+    bool pushing(bool pkg, const std::string& except = std::string()) const;
     void upd_abort(Peer& p, bool pkg, uint32_t offset, uint8_t code, int64_t now);
     void upd_data(Peer& p, LinkCommand& c, bool pkg, int64_t now);
     void upd_abort_all(const UpdDone& d, int64_t now);

@@ -21,7 +21,7 @@ using K = SettingsPage::Key;
 
 constexpr int kBluetoothPivot = (int)SettingsPage::Pivot::Count;
 const char* link_pivot(int p) { return p == kBluetoothPivot ? "bluetooth" : SettingsPage::pivot_name(p); }
-const char* kUsbWords[] = {"storage", "dock", "audio", "mtp", "prompt"};
+const char* kUsbWords[] = {"storage", "charge", "audio", "mtp", "prompt"};
 const uint8_t kBandTypes[] = {proto::val::BAND_TYPE::off, proto::val::BAND_TYPE::peak, proto::val::BAND_TYPE::lowShelf,
                               proto::val::BAND_TYPE::highShelf};
 
@@ -36,8 +36,8 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
         if (s.key == K::UsbMode && s.read_only && !d.has(flag::readOnly))
             d.flags.insert(d.flags.begin(), flag::readOnly);
         if (s.key == K::UsbMode && !board::kUsbCleared) {
-            d.values = {"dock"};
-            d.words = {"DOCK"};
+            d.values = {"charge"};
+            d.words = {"CHARGE"};
         }
         if (s.key == K::OutputPriority && !info.jack_detect) {
             d.values.erase(d.values.begin());
@@ -403,7 +403,7 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now, bool web)
                 m = (int)u;
         if (m < 0)
             return proto::err::badValue;
-        if (sys_ && sys_->dock_file())
+        if (sys_ && sys_->charge_file())
             return proto::err::refused;
         if ((UsbMode)m == UsbMode::Audio && usb_audio_refused())
             return proto::err::refused;
@@ -841,7 +841,7 @@ std::string App::link_settings(int64_t now, bool web, bool rich) const
     if (usb_dac_on())
         shown.usb_mode = UsbMode::Audio;
     if (!board::kUsbCleared)
-        shown.usb_mode = UsbMode::Dock;
+        shown.usb_mode = UsbMode::Charge;
     std::shared_ptr<const Snapshot> s = link_library();
     if (!web && shown.artists == ArtistsBy::Album && s && s->tracks() && !link_artist_list())
         shown.artists = ArtistsBy::Track;

@@ -488,7 +488,7 @@ struct ShotSys : SysLink {
     void keep_playing() override { kept++; }
     bool leave_storage(UsbLeave) override { return true; }
     UsbMode usb_row() const override { return UsbMode::Prompt; }
-    bool dock_file() const override { return false; }
+    bool charge_file() const override { return false; }
     bool set_usb_mode(UsbMode) override { return true; }
     void set_usb_feedback(bool) override {}
     PowerOff power_off(bool confirmed) override

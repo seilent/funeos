@@ -119,7 +119,7 @@ public:
     bool usb_switch_failed() const { return usb_.switch_failed(); }
     void set_usb_feedback(bool on) { usb_.set_feedback(on); }
     void usb_resumed() { usb_.resumed(); }
-    bool usb_dock_file() const { return usb_.dock_file(); }
+    bool usb_charge_file() const { return usb_.charge_file(); }
     bool usb_debug_ok() const { return sd_.state() != SdState::Exported; }
     void set_usb_debug(bool on, bool user = true)
     {

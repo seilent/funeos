@@ -29,7 +29,7 @@ lite='systemd-run --user --scope -q -p MemoryMax=2G -p CPUWeight=50'
 card=/usr/data/mnt/sd_0
 lock=/tmp/funeos-devlock
 rd=/data/funeos-flash
-board= ser= where= H= T= tabled= locked=0 docked=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= x_trailer= k_line= x_left= parked=
+board= ser= where= H= T= tabled= locked=0 flagged=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= x_trailer= k_line= x_left= parked=
 x_fwsig= xj= judged= held= tlpid= tlw= tlr= pinned= pinrc= quiet= pf= rdm=
 
 usage() {
@@ -532,42 +532,42 @@ distance() {
 mode_check() {
     local m
     m=$(fact usb)
-    [[ $m == dock ]] && return 0
+    [[ $m == charge ]] && return 0
     say "usb mode $m"
     return 1
 }
 
-stale_dock() {
-    [[ $(fact dock) == mine ]] || return 0
-    say "a dock flag from an earlier run, removed"
-    D "sh $H dock off" > /dev/null
+stale_flag() {
+    [[ $(fact charge) == mine ]] || return 0
+    say "a charge flag from an earlier run, removed"
+    D "sh $H charge off" > /dev/null
 }
 
-dock_on() {
+flag_on() {
     local t0
     mode_check && return 0
-    D "sh $H dock on $owner" | sed 's/^/  /'
-    docked=1
+    D "sh $H charge on $owner" | sed 's/^/  /'
+    flagged=1
     t0=$SECONDS
     while ((SECONDS - t0 < 60)); do
         sleep "$poll"
         up && unit light || continue
-        mode_check > /dev/null && { say "usb mode dock"; return 0; }
+        mode_check > /dev/null && { say "usb mode charge"; return 0; }
     done
-    die "usb mode $(fact usb) 60 s after the dock flag"
+    die "usb mode $(fact usb) 60 s after the charge flag"
 }
 
-dock_off() {
+flag_off() {
     local t0=$SECONDS
-    ((docked)) || return 0
+    ((flagged)) || return 0
     if ((!locked)); then
-        docked=0
-        say "the dock flag stays on the unit, written only under the device lock: flash.sh plan $board removes it" >&2
+        flagged=0
+        say "the charge flag stays on the unit, written only under the device lock: flash.sh plan $board removes it" >&2
         return 0
     fi
     while ((SECONDS - t0 < 60)); do
-        if up && [[ $(D "sh $H dock off >/dev/null && echo ok; true") == ok ]]; then
-            docked=0
+        if up && [[ $(D "sh $H charge off >/dev/null && echo ok; true") == ok ]]; then
+            flagged=0
             sleep "$poll"
             t0=$SECONDS
             until up || ((SECONDS - t0 >= 60)); do
@@ -577,7 +577,8 @@ dock_off() {
         fi
         sleep "$poll"
     done
-    say "dock flag not removed: adb -s $ser shell 'rm /data/funeos/dev/dock /data/funeos/cardfw.dock'" >&2
+    # TODO(usb-charge): dev/dock goes once no dev unit runs a pre-rename player
+    say "charge flag not removed: adb -s $ser shell 'rm /data/funeos/dev/charge /data/funeos/dev/dock /data/funeos/cardfw.charge'" >&2
 }
 
 upt_now() {
@@ -600,8 +601,8 @@ finish() {
     [[ -z $pinned ]] || ! pin_kept ||
         say "the usbDebug pin stays on the unit: settings.ini keeps usbDebug=on, settings.ini.pin and cardfw.pin kept: flash.sh place-k $board settles it" >&2
     sig_back
-    [[ -z $pf ]] || { say "the pause may still run on the unit: the device lock, the dock flag and $rd stay with $owner" >&2; locked=0 docked=0; }
-    dock_off
+    [[ -z $pf ]] || { say "the pause may still run on the unit: the device lock, the charge flag and $rd stay with $owner" >&2; locked=0 flagged=0; }
+    flag_off
     judge_drop
     helper_drop
     lock_free
@@ -633,7 +634,7 @@ plan_checks() {
     elif [[ $(fact volume) != 0 || $(fact status) == playing ]]; then
         say "state.json volume $(fact volume), status $(fact status): flash.sh flash pauses the player and puts volume 0 under its claim"
     fi
-    say "card $(fact card), free $(fact cardfree) KB, busy $(fact busy), usb $(fact usb), dock flag $(fact dock)"
+    say "card $(fact card), free $(fact cardfree) KB, busy $(fact busy), usb $(fact usb), charge flag $(fact charge)"
     x=0
     rundir || die "the unit's $rd not made fresh"
     out=$(job check $(others)) || x=1
@@ -654,7 +655,7 @@ plan_checks() {
 
 cmd_plan() {
     pre
-    stale_dock
+    stale_flag
     D "sh $H unmark stale" | sed 's/^/  /'
     pin_left || true
     unit
@@ -851,11 +852,11 @@ pause_player() {
     local v=$1 s=$2 l a w want rc=0 hold=
     [[ $v != 0 || $s == playing ]] || return 0
     l=$(fact launcher)
-    if ((!docked)) && [[ $(fact dock) == none ]]; then
-        a=$(D "sh $H dock on $owner") || a=
+    if ((!flagged)) && [[ $(fact charge) == none ]]; then
+        a=$(D "sh $H charge on $owner") || a=
         [[ -z $a ]] || sed 's/^/  /' <<< "$a"
-        docked=1
-        [[ $a == *"cardfw: dock flag set"* ]] || die "the dock flag not set before the pause, not flashed"
+        flagged=1
+        [[ $a == *"cardfw: charge flag set"* ]] || die "the charge flag not set before the pause, not flashed"
     fi
     want=$(md5sum < "$here/flash-pause.sh" | cut -c1-32)
     rundir || die "the unit's $rd not made fresh"
@@ -890,7 +891,7 @@ cmd_flash() {
     xj=$(S "mktemp $stmp/flashjudge.XXXXXX") && [[ -n $xj ]] || die "no tmp file in $stmp on the build host"
     info "$img" "$desc"
     pre copy
-    stale_dock
+    stale_flag
     D "sh $H unmark stale" | sed 's/^/  /'
     unit || die "no complete unit read, not flashed"
     plan_checks || die "plan checks failed, not flashed"
@@ -900,7 +901,7 @@ cmd_flash() {
     [[ $x_twin != "$(awk '{print $3}' <<< "$k_line")" ]] || die "$desc is K"
     (($(fact cardfree) * 1024 >= 2 * x_size + 67108864)) || die "card free $(fact cardfree) KB, want two images and 64 MB"
     utk=$(fact testkey) pv=$(fact volume) ps=$(fact status)
-    dock_on
+    flag_on
     pause_player "$pv" "$ps"
     judge_sigs "$desc" "$utk"
     judge_drop
@@ -952,7 +953,7 @@ cmd_flash() {
     done
     if [[ -n $rb ]]; then
         say "still in the recovery boot $back_s s after adb came back: nothing written, $board.upt is X and the restore marker stays: run flash.sh plan $board once funeOS boots" >&2
-        docked=0 x_left= quiet=1
+        flagged=0 x_left= quiet=1
         exit 1
     fi
     [[ -n $ok ]] || { say "no complete unit read from funeOS $back_s s after adb came back: K is not back, run flash.sh place-k $board" >&2; x_left=; exit 1; }

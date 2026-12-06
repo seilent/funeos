@@ -21,7 +21,7 @@ namespace fd {
 namespace {
 
 const char* kOutputs[] = {"auto", "headphones", "bluetooth"};
-const char* kUsbModes[] = {"storage", "dock", "audio", "mtp", "prompt"};
+const char* kUsbModes[] = {"storage", "charge", "audio", "mtp", "prompt"};
 const char* kCodecs[] = {"auto", "ldac", "aptx", "aac", "sbc"};
 const char* kOffKeys[] = {"all", "play", "none"};
 const char* kBootLogos[] = {"fune", "picture"};
@@ -795,7 +795,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
                 if (v == kResumes[i])
                     p.resume = (Resume)i;
         } else if (k == "usbMode") {
-            for (UsbMode m : {UsbMode::Prompt, UsbMode::Storage, UsbMode::Dock, UsbMode::Mtp})
+            if (v == "dock")
+                p.usb_mode = UsbMode::Charge;
+            for (UsbMode m : {UsbMode::Prompt, UsbMode::Storage, UsbMode::Charge, UsbMode::Mtp})
                 if (v == kUsbModes[(int)m] && (m != UsbMode::Mtp || board::kMtp))
                     p.usb_mode = m;
         } else if (k == "usbDebug") {
@@ -866,7 +868,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         p.saver_mode = seconds_in > 0 ? SaverMode::On : SaverMode::Off;
     if (has_hue && !has_off)
         p.accent_off = false;
-    if (!prompt_default && (p.usb_mode == UsbMode::Storage || p.usb_mode == UsbMode::Dock))
+    if (!prompt_default && (p.usb_mode == UsbMode::Storage || p.usb_mode == UsbMode::Charge))
         p.usb_mode = UsbMode::Prompt;
     if (has_max)
         p.max_volume = volume_in(tok::settings_maxVolumeSteps, max_in);

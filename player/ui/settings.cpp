@@ -32,7 +32,7 @@ constexpr int kDropped = board::kHosted ? (int)SettingsPage::Pivot::Connect : -1
 int shown_of(int p) { return kDropped >= 0 && p > kDropped ? p - 1 : p; }
 
 int pivot_at(int shown) { return kDropped >= 0 && shown >= kDropped ? shown + 1 : shown; }
-const char* kUsbNames[] = {"storage", "dock", "audio", "mtp", "prompt"};
+const char* kUsbNames[] = {"storage", "charge", "audio", "mtp", "prompt"};
 
 const char* key_sub(SettingsPage::Key k)
 {
@@ -471,13 +471,13 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     }
     pv = Pivot::Connect;
     UsbMode um = editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : info_.usb_dac ? UsbMode::Audio : prefs_.usb_mode;
-    bool dock = !board::kUsbCleared || info_.dock_file;
+    bool charge_only = !board::kUsbCleared || info_.charge_file;
     if (!host)
         row(Key::UsbMode, "usb mode",
-            dock ? "dock"
-                 : std::string(kUsbNames[(int)um]) +
-                       (info_.usb_failed && !(editing_ && edit_key_ == Key::UsbMode) ? " (failed)" : ""),
-            dock);
+            charge_only ? "charge"
+                        : std::string(kUsbNames[(int)um]) +
+                              (info_.usb_failed && !(editing_ && edit_key_ == Key::UsbMode) ? " (failed)" : ""),
+            charge_only);
     if (!host && info_.usb_offered)
         row(Key::UsbStorage, "usb storage", "", true);
     bool debug = editing_ && edit_key_ == Key::UsbDebug ? debug_draft_ : info_.usb_debug_held || prefs_.usb_debug;

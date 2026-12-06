@@ -2042,7 +2042,7 @@ ids_v1() {
     [ "$s" = "$dname" ] || echo "$dname" > "$k/strings/0x409/product"
 }
 
-dock_off() {
+base_gadget() {
     local u x a=${1:-} f=${2:-} w=${3:-} up=0 how=ep1 m=$k/functions/mass_storage.0 c=$k/configs/c.1
     read -r u x 2>/dev/null < "$k/UDC"
     [ -n "$u" ] && up=1
@@ -2086,7 +2086,7 @@ gadget_off() {
         [ $e = 0 ] || say "adb off failed, exit $e, adb parts left"
     fi
     if lun_set; then
-        dock_off - "" ", adb off"
+        base_gadget - "" ", adb off"
         return 0
     fi
     read -r u x 2>/dev/null < "$k/UDC"
@@ -2096,7 +2096,7 @@ gadget_off() {
     fi
     [ -e "$k/configs/c.1/ffs.mtp" ] || [ -d "$k/functions/ffs.mtp" ] || [ -e "$t/funeos-mtp/umtprd.pid" ] && mtp=1
     [ $mtp = 1 ] && mtp_down
-    dock_off - "" ", adb off"
+    base_gadget - "" ", adb off"
     [ $mtp = 1 ] && mtp_fn
 }
 
@@ -2755,9 +2755,9 @@ rexport() {
         return 1
     fi
     if adb_want; then
-        dock_off adb "$r/dev/mmcblk0p1"
+        base_gadget adb "$r/dev/mmcblk0p1"
     else
-        dock_off - "$r/dev/mmcblk0p1"
+        base_gadget - "$r/dev/mmcblk0p1"
     fi
     if lun_set && bound; then
         rrec exported
@@ -3066,7 +3066,7 @@ launch() {
             if [ $b1 = 1 ] && [ -x "$as" ]; then
                 "$as" gadget < /dev/null > /dev/null 2>&1 3<&-
                 "$as" off < /dev/null > /dev/null 2>&1 3<&-
-                dock_off
+                base_gadget
             fi
         fi
     fi

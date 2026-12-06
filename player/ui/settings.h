@@ -24,7 +24,7 @@ struct SettingsService {
 constexpr int kSleepEnd = -1;
 
 struct SettingsInfo {
-    bool usb_offered = false, dock_file = false, card_out = false, updating = false, sys = false;
+    bool usb_offered = false, charge_file = false, card_out = false, updating = false, sys = false;
     bool jack_detect = board::kJackKind != board::JackKind::None;
     bool formattable = false, kbd_test = false, card_checkable = false, card_checking = false, usb_dac = false;
     bool scan_failed = false;
@@ -54,7 +54,7 @@ struct SettingsInfo {
 
     bool operator==(const SettingsInfo& o) const
     {
-        return usb_offered == o.usb_offered && dock_file == o.dock_file && card_out == o.card_out &&
+        return usb_offered == o.usb_offered && charge_file == o.charge_file && card_out == o.card_out &&
                jack_detect == o.jack_detect && updating == o.updating && sys == o.sys &&
                formattable == o.formattable &&
                card_checkable == o.card_checkable && card_checking == o.card_checking && usb_dac == o.usb_dac &&

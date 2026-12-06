@@ -10743,9 +10743,9 @@ void App::dialog_accept(int64_t now)
                 if (leave_why_ == UsbLeave::Audio) {
                     pending_usb_dac_ = true;
                     usb_dac_leave_ = false;
-                } else if (leave_why_ == UsbLeave::Dock) {
+                } else if (leave_why_ == UsbLeave::Charge) {
                     Prefs p = prefs();
-                    p.usb_mode = UsbMode::Dock;
+                    p.usb_mode = UsbMode::Charge;
                     apply_prefs(p, now);
                     settings_.set_prefs(p, now);
                 }
@@ -14213,7 +14213,7 @@ bool App::usb_mode_to(UsbMode m, int64_t now)
         return true;
     }
     if (sys_ && m != UsbMode::Storage && m != UsbMode::Prompt && sys_->exported())
-        return open_leave(UsbLeave::Dock, now);
+        return open_leave(UsbLeave::Charge, now);
     if (sys_ && !sys_->set_usb_mode(m))
         return true;
     p.usb_mode = m;
@@ -14273,7 +14273,7 @@ bool App::usb_audio_refused() const { return !usb_dac_on() && in_stack(PageId::B
 
 bool App::usb_dac_scope() const
 {
-    if (sys_ && sys_->dock_file())
+    if (sys_ && sys_->charge_file())
         return false;
     if (in_stack(PageId::UsbDac))
         return true;
@@ -14357,7 +14357,7 @@ bool App::enter_usb_dac(int64_t now)
 {
     if (usb_dac_on() || (phase_ == Phase::PageExit && popping_ && top() == PageId::UsbDac))
         return true;
-    if (sys_ && sys_->dock_file())
+    if (sys_ && sys_->charge_file())
         return false;
     if (in_stack(PageId::Bt) && gate_shut(PageId::Bt)) {
         refuse_usb_dac(now);
@@ -14412,7 +14412,7 @@ void App::usb_dac_edge(int64_t now)
 {
     if (over_ == Over::Guard && !exit_gated(guard_page_))
         close_guard(now, false);
-    if (input_depth_ == 0 && sys_ && sys_->dock_file() && in_stack(PageId::UsbDac) && !usb_dac_leave_ &&
+    if (input_depth_ == 0 && sys_ && sys_->charge_file() && in_stack(PageId::UsbDac) && !usb_dac_leave_ &&
         !(phase_ == Phase::PageExit && popping_ && top() == PageId::UsbDac))
         leave_usb_dac(now);
     bool s = usb_dac_scope();
@@ -15553,7 +15553,7 @@ SettingsInfo App::settings_info() const
     if (sys_) {
         i.sys = true;
         i.usb_offered = sys_->usb_offered();
-        i.dock_file = sys_->dock_file();
+        i.charge_file = sys_->charge_file();
         i.card_out = sys_->card_out();
         i.updating = sys_->update_checking() || upd_wait_;
         i.formattable = sys_->formattable();

@@ -35,7 +35,7 @@ public:
     virtual void usb_audio_answer() {}
     virtual bool leave_storage(UsbLeave why) = 0;
     virtual UsbMode usb_row() const = 0;
-    virtual bool dock_file() const = 0;
+    virtual bool charge_file() const = 0;
     virtual bool set_usb_mode(UsbMode m) = 0;
     virtual void set_usb_feedback(bool on) = 0;
     virtual void set_charge_limit(bool on) { (void)on; }
@@ -138,7 +138,7 @@ public:
     void usb_audio_answer() override { s_.usb_audio_answer(); }
     bool leave_storage(UsbLeave why) override { return s_.leave_storage(why); }
     UsbMode usb_row() const override { return s_.usb_row(); }
-    bool dock_file() const override { return s_.usb_dock_file(); }
+    bool charge_file() const override { return s_.usb_charge_file(); }
     bool set_usb_mode(UsbMode m) override { return s_.set_usb_mode(m); }
     void set_usb_feedback(bool on) override { s_.set_usb_feedback(on); }
     void set_charge_limit(bool on) override { s_.set_charge_limit(on); }

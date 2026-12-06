@@ -10,7 +10,7 @@ t=$r/tmp/funeos
 lk=$r/tmp/funeos-cardfw.lock
 mk=$d/cardfw.restore
 said=$d/cardfw.said
-note=$d/cardfw.dock
+note=$d/cardfw.charge
 gd=$r/sys/kernel/config/usb_gadget/adb_demo
 wait_s=30
 locked=0
@@ -46,7 +46,7 @@ usage: funeos-cardfw [-c CARD] check [--drop] BOARD...
        funeos-cardfw [-c CARD] [-w SECS] backup | logs [full]
        funeos-cardfw [-c CARD] [-w SECS] resolve BOARD | keeproot BOARD [PICK] | keepk BOARD PATH
        funeos-cardfw [-c CARD] [-w SECS] flash BOARD PATH [--unsigned] [--nok] | moveupdate BOARD
-       funeos-cardfw unit [light] | tar [TABLE] | boot Recovery|Normal | dock on NAME | dock off
+       funeos-cardfw unit [light] | tar [TABLE] | boot Recovery|Normal | charge on NAME | charge off
        funeos-cardfw usbdebug pin [XBUILD] | undo [settle] | drop
 EOF
     exit 2
@@ -1256,21 +1256,24 @@ cmd_boot() {
     [ $rc = 0 ] && [ "$m" = "$w" ]
 }
 
-cmd_dock() {
+# TODO(usb-charge): dev/dock goes once no dev unit runs a pre-rename player
+cmd_charge() {
     case ${1:-} in
         on)
             [ $# = 2 ] || usage
-            if [ -e "$d/dev/dock" ] && [ ! -e "$note" ]; then
-                say "dock flag already set, not ours"
+            if { [ -e "$d/dev/charge" ] || [ -e "$d/dev/dock" ]; } && [ ! -e "$note" ]; then
+                say "charge flag already set, not ours"
                 return 0
             fi
-            mkdir -p "$d/dev" && echo "$2" > "$note" && true > "$d/dev/dock" && sync || { say "dock flag not set"; return 1; }
-            say "dock flag set"
+            mkdir -p "$d/dev" && echo "$2" > "$note" && true > "$d/dev/charge" && true > "$d/dev/dock" && sync ||
+                { say "charge flag not set"; return 1; }
+            say "charge flag set"
             ;;
         off)
             [ -e "$note" ] || return 0
-            rm -f "${d:?}/dev/dock" && rm -f "${note:?}" && sync || { say "dock flag not removed"; return 1; }
-            say "dock flag removed"
+            rm -f "${d:?}/dev/charge" "${d:?}/dev/dock" && rm -f "${note:?}" && sync ||
+                { say "charge flag not removed"; return 1; }
+            say "charge flag removed"
             ;;
         *) usage ;;
     esac
@@ -1699,13 +1702,14 @@ unit_light() {
     [ -e "$gd/configs/c.1/mass_storage.0" ] && l="$l storage"
     [ -e "$gd/configs/c.1/uac_sa.a" ] && l="$l audio"
     umtprd_on && l="$l umtprd"
-    echo "usb${l:- dock}"
+    echo "usb${l:- charge}"
+    # TODO(usb-charge): dev/dock goes once no dev unit runs a pre-rename player
     if [ -e "$note" ]; then
-        echo "dock mine"
-    elif [ -e "$d/dev/dock" ]; then
-        echo "dock other"
+        echo "charge mine"
+    elif [ -e "$d/dev/charge" ] || [ -e "$d/dev/dock" ]; then
+        echo "charge other"
     else
-        echo "dock none"
+        echo "charge none"
     fi
     if [ -e "$mk" ] || [ -L "$mk" ]; then
         echo "marker $(head -c 255 "$mk" 2> /dev/null | head -n 1)"
@@ -1823,7 +1827,7 @@ case $v in
     kept) cmd_kept "$@"; exit $? ;;
     unit) cmd_unit "$@"; exit 0 ;;
     tar) cmd_tar "$@"; exit $? ;;
-    check | twin | place | mark | unmark | flashed | stopped | boot | dock | usbdebug | resolve | keeproot | keepk | \
+    check | twin | place | mark | unmark | flashed | stopped | boot | charge | usbdebug | resolve | keeproot | keepk | \
         flash | moveupdate | dropsig) ;;
     backup | logs)
         trap on_exit EXIT
@@ -1848,7 +1852,7 @@ case $v in
     flashed) cmd_flashed "$@" || rc=$? ;;
     stopped) cmd_stopped "$@" || rc=$? ;;
     boot) cmd_boot "$@" || rc=$? ;;
-    dock) cmd_dock "$@" || rc=$? ;;
+    charge) cmd_charge "$@" || rc=$? ;;
     usbdebug) cmd_usbdebug "$@" || rc=$? ;;
     resolve) cmd_resolve "$@" || rc=$? ;;
     keeproot) cmd_keeproot "$@" || rc=$? ;;

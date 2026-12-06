@@ -25,15 +25,15 @@ const char* functions_of(UsbMode m, bool adb = true)
     if (!adb)
         return m == UsbMode::Audio ? "uac_sa" : m == UsbMode::Mtp ? "ffs.mtp" : "mass_storage";
     return m == UsbMode::Audio ? "uac_sa,adb"
-           : m == UsbMode::Dock ? "adb"
-           : m == UsbMode::Mtp  ? "ffs.mtp,adb"
-                                : "mass_storage,adb";
+           : m == UsbMode::Charge ? "adb"
+           : m == UsbMode::Mtp    ? "ffs.mtp,adb"
+                                  : "mass_storage,adb";
 }
 
 const std::vector<std::pair<const char*, const char*>> kStorageAttrs = {{"lun.0/removable", "1"}, {"lun.0/ro", "0"}};
 const std::vector<std::pair<const char*, const char*>> kUacAttrs = {
     {"c_chmask", "0x03"}, {"c_ssize", "2"}, {"c_srate", "48000"}};
-const std::vector<std::pair<const char*, const char*>> kDockIds = {
+const std::vector<std::pair<const char*, const char*>> kBaseIds = {
     {"idVendor", "0x18d1"}, {"idProduct", "0xd002"}, {"bDeviceClass", "0"}, {"bDeviceSubClass", "0"},
     {"bDeviceProtocol", "0"}, {"strings/0x409/manufacturer", board::kUsbMaker},
     {"strings/0x409/product", board::kDeviceName}};
@@ -48,7 +48,7 @@ const std::vector<std::pair<const char*, const char*>> kMtpIds = {
 
 const std::vector<std::pair<const char*, const char*>>& ids_of(UsbMode m)
 {
-    return m == UsbMode::Audio ? kAudioIds : m == UsbMode::Mtp ? kMtpIds : kDockIds;
+    return m == UsbMode::Audio ? kAudioIds : m == UsbMode::Mtp ? kMtpIds : kBaseIds;
 }
 
 const char* fn_of(UsbMode m, bool adb)
@@ -57,7 +57,7 @@ const char* fn_of(UsbMode m, bool adb)
         return "ffs.mtp";
     if (m == UsbMode::Audio)
         return "uac_sa.a";
-    return m == UsbMode::Dock && adb ? nullptr : "mass_storage.0";
+    return m == UsbMode::Charge && adb ? nullptr : "mass_storage.0";
 }
 
 std::string inquiry_of()
@@ -88,7 +88,7 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
     p.udc = root + "/sys/class/udc";
     p.online = root + board::kUsbOnline;
     p.session = run_dir + "/funeos.usb";
-    p.dock = dev_dir + "/dock";
+    p.charge = dev_dir + "/charge";
     p.start_ok = root + "/tmp/start.ok";
     p.feedback = root + "/sys/class/uac_sa/uac_sa/dynamic_feedback";
     p.inquiry = root + board::kernel().gadget_inquiry;
@@ -102,7 +102,7 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
 
 Usb::Usb(const UsbPaths& p, SdMachine& sd, SysOps& ops, Mtp* mtp)
     : p_(p), sd_(sd), ops_(ops), mtp_(board::kMtp && board::kUsbCleared ? mtp : nullptr),
-      row_(board::kUsbCleared ? UsbMode::Storage : UsbMode::Dock)
+      row_(board::kUsbCleared ? UsbMode::Storage : UsbMode::Charge)
 {
 }
 
@@ -352,12 +352,12 @@ UsbMode Usb::current() const
         return exists(c + "ffs.mtp")          ? UsbMode::Mtp
                : exists(c + "uac_sa.a")       ? UsbMode::Audio
                : exists(c + "mass_storage.0") ? UsbMode::Storage
-                                              : UsbMode::Dock;
+                                              : UsbMode::Charge;
     }
     std::string f = trim(read_small(p_.gadget + "/functions"));
     return f.find("uac_sa") != std::string::npos         ? UsbMode::Audio
            : f.find("mass_storage") != std::string::npos ? UsbMode::Storage
-                                                         : UsbMode::Dock;
+                                                         : UsbMode::Charge;
 }
 
 void Usb::poll()
@@ -366,7 +366,7 @@ void Usb::poll()
     was_bound_ = bound();
     if (!was_bound_)
         adb_stash_ = false;
-    dock_file_ = exists(p_.dock);
+    charge_file_ = exists(p_.charge);
     debug_step();
     if (board::kAdbToggle && debug_ && adb_pid_ == 0 && ++adb_polls_ % 5 == 0) {
         std::string c = adb_seen_ > 0 ? trim(read_small(p_.proc + "/" + std::to_string(adb_seen_) + "/comm")) : "";
@@ -457,14 +457,14 @@ void Usb::poll()
 
 UsbMode Usb::effective() const
 {
-    if (dock_file_)
-        return UsbMode::Dock;
+    if (charge_file_)
+        return UsbMode::Charge;
     if (mtp_ && plugged_ && (row_ == UsbMode::Mtp || answer() == "mtp"))
         return UsbMode::Mtp;
-    return row_ == UsbMode::Mtp ? UsbMode::Dock : row_;
+    return row_ == UsbMode::Mtp ? UsbMode::Charge : row_;
 }
 
-UsbMode Usb::fallback() const { return mode() == UsbMode::Mtp ? UsbMode::Dock : mode(); }
+UsbMode Usb::fallback() const { return mode() == UsbMode::Mtp ? UsbMode::Charge : mode(); }
 
 UsbMode Usb::target() const
 {
@@ -526,7 +526,7 @@ void Usb::mtp_poll()
     switch_recorded_ = false;
     if (!x.expected) {
         fprintf(stderr, "funeos: usb mtp %s, %s until the next plug or pick\n",
-                x.ready ? "server exited" : "server did not start", debug_ ? "adb alone" : "dock");
+                x.ready ? "server exited" : "server did not start", debug_ ? "adb alone" : "charge");
         mtp_failed(x.why);
     }
 }
@@ -725,7 +725,7 @@ bool Usb::set_row(UsbMode m, bool user, bool ask)
         answer_owed_ = false;
     }
     failed_ = switch_failed_ = false;
-    row_ = board::kUsbCleared ? m : UsbMode::Dock;
+    row_ = board::kUsbCleared ? m : UsbMode::Charge;
     ask_ = ask;
     row_set_ = true;
     if (row_ != UsbMode::Storage) {
@@ -741,7 +741,7 @@ void Usb::preset(UsbMode m)
     UsbMode r = m == UsbMode::Prompt ? UsbMode::Storage : m;
     if (r != UsbMode::Storage && sd_.state() == SdState::Exported)
         return;
-    row_ = board::kUsbCleared ? r : UsbMode::Dock;
+    row_ = board::kUsbCleared ? r : UsbMode::Charge;
     ask_ = m == UsbMode::Prompt;
     row_set_ = true;
 }
@@ -754,8 +754,8 @@ bool Usb::leave(UsbLeave why)
     answer_owed_ = false;
     if (answer() == "storage")
         keep_playing();
-    if (why == UsbLeave::Dock) {
-        row_ = UsbMode::Dock;
+    if (why == UsbLeave::Charge) {
+        row_ = UsbMode::Charge;
         apply();
     }
     return true;
@@ -980,7 +980,7 @@ void Usb::apply()
     bool cls_ok = strtol(c.c_str(), nullptr, 0) == (want == UsbMode::Audio ? 239 : 0);
     bool held = board::kernel().gadget == board::Gadget::Configfs && !bound();
     bool waits = cable_waits();
-    bool match = !debug_ && want == UsbMode::Dock ? current_ == UsbMode::Storage : current_ == want;
+    bool match = !debug_ && want == UsbMode::Charge ? current_ == UsbMode::Storage : current_ == want;
     bool same = match && !held;
     if (match && held && !watch_ && tries_ == 0 && !waits) {
         fprintf(stderr, "funeos: usb udc found unbound, %s\n", functions_of(want, debug_));

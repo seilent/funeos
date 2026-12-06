@@ -11,24 +11,24 @@
 
 namespace fd {
 
-enum class UsbMode { Storage, Dock, Audio, Mtp, Prompt };
+enum class UsbMode { Storage, Charge, Audio, Mtp, Prompt };
 constexpr int64_t kMtpHookMs = 300;
 constexpr int64_t kUsbHostMs = 5000;
 constexpr int64_t kAdbScriptMs = 10000;
 
 inline std::vector<UsbMode> usb_picks()
 {
-    std::vector<UsbMode> v = {UsbMode::Prompt, UsbMode::Storage, UsbMode::Dock};
+    std::vector<UsbMode> v = {UsbMode::Prompt, UsbMode::Storage, UsbMode::Charge};
     if (board::kUsbDac)
         v.push_back(UsbMode::Audio);
     if (board::kMtp)
         v.push_back(UsbMode::Mtp);
     return v;
 }
-enum class UsbLeave { Manual, Dock, PowerOff, Other, Audio };
+enum class UsbLeave { Manual, Charge, PowerOff, Other, Audio };
 
 struct UsbPaths {
-    std::string gadget, udc, online, session, dock, start_ok, feedback, inquiry, ffs, proc, script, fail, role;
+    std::string gadget, udc, online, session, charge, start_ok, feedback, inquiry, ffs, proc, script, fail, role;
     static UsbPaths at(const std::string& root, const std::string& run_dir, const std::string& dev_dir);
 };
 
@@ -50,10 +50,10 @@ public:
     bool mtp_busy() const { return mtp_wait_ || (mtp_ && mtp_->running()) || mtp_up(); }
     void set_mtp_hook(std::function<bool()> f) { mtp_hook_ = std::move(f); }
     bool configured() const { return state_ == "CONFIGURED" && !gone_; }
-    UsbMode mode() const { return dock_file_ ? UsbMode::Dock : row_; }
+    UsbMode mode() const { return charge_file_ ? UsbMode::Charge : row_; }
     UsbMode row() const { return row_; }
     UsbMode pick() const { return row_ == UsbMode::Storage && ask_ ? UsbMode::Prompt : row_; }
-    bool dock_file() const { return dock_file_; }
+    bool charge_file() const { return charge_file_; }
     bool set_row(UsbMode m, bool user = true, bool ask = false);
     void preset(UsbMode m);
     bool offered() const;
@@ -129,7 +129,7 @@ private:
     bool ask_ = true;
     std::string state_;
     int gone_ = 0;
-    bool dialog_ = false, dock_file_ = false, unplug_error_ = false, failed_ = false, row_set_ = false;
+    bool dialog_ = false, charge_file_ = false, unplug_error_ = false, failed_ = false, row_set_ = false;
     bool fb_want_ = true, fb_failed_ = false;
     bool plugged_ = false, mtp_blocked_ = false, mtp_noted_ = false, switch_noted_ = false, switch_failed_ = false;
     bool switch_recorded_ = false;

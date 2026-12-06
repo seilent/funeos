@@ -8592,10 +8592,10 @@ dec action_favorite_service_reply 0.flags 0x01
 dec action_favorite_service_reply 0.seq 308
 act action_favorite_service_reply accept
 vec schema_page_rich dev
-hex schema_page_rich b30011003c0001060073797374656d0204000000000003040002000000040100000554000107007573624d6f6465020800555342204d4f444503060073797374
-hex schema_page_rich 656d0401000005070073746f72616765050400646f636b0b1e006d6f6465207768656e206120555342206361626c6520706c75677320696e052f000103006c65
-hex schema_page_rich 640203004c454403060073797374656d040100000503006f66660503006c6f770a0100020c03006c6564060400030000000701000408010007
-dec schema_page_rich 0.len 179
+hex schema_page_rich b50011003c0001060073797374656d0204000000000003040002000000040100000556000107007573624d6f6465020800555342204d4f444503060073797374
+hex schema_page_rich 656d0401000005070073746f726167650506006368617267650b1e006d6f6465207768656e206120555342206361626c6520706c75677320696e052f00010300
+hex schema_page_rich 6c65640203004c454403060073797374656d040100000503006f66660503006c6f770a0100020c03006c6564060400030000000701000408010007
+dec schema_page_rich 0.len 181
 dec schema_page_rich 0.type SCHEMA
 dec schema_page_rich 0.flags 0x00
 dec schema_page_rich 0.seq 60
@@ -8608,7 +8608,7 @@ dec schema_page_rich 0.body.row[0].label USB MODE
 dec schema_page_rich 0.body.row[0].pivot system
 dec schema_page_rich 0.body.row[0].kind choice
 dec schema_page_rich 0.body.row[0].value[0] storage
-dec schema_page_rich 0.body.row[0].value[1] dock
+dec schema_page_rich 0.body.row[0].value[1] charge
 dec schema_page_rich 0.body.row[0].sub mode when a USB cable plugs in
 dec schema_page_rich 0.body.row[1].key led
 dec schema_page_rich 0.body.row[1].label LED

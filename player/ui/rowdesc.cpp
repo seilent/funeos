@@ -304,7 +304,8 @@ RowDesc desc(K k, BtRole role)
     case K::Remote:
         return words("inlineRemote", kind::toggle, true, toggle, toggle_words);
     case K::UsbMode: {
-        RowDesc d = words("usbMode", kind::draft, true, {"prompt", "storage", "dock"}, {"PROMPT", "STORAGE", "DOCK"});
+        RowDesc d = words("usbMode", kind::draft, true, {"prompt", "storage", "charge"},
+                          {"PROMPT", "STORAGE", "CHARGE"});
         if (board::kUsbDac) {
             d.values.push_back("audio");
             d.words.push_back("AUDIO");

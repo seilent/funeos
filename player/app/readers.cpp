@@ -8,6 +8,7 @@
 #include "../core/log.h"
 #include "../core/markers.h"
 #include "../lib/art.h"
+#include "../lib/chglog.h"
 #include "../lib/library.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
@@ -21,9 +22,9 @@ namespace fd {
 
 namespace {
 
-enum { kEngine, kPersist, kEq, kArt, kLibrary, kWifi, kSvc, kWeb, kReaders };
+enum { kEngine, kPersist, kLog, kEq, kArt, kLibrary, kWifi, kSvc, kWeb, kReaders };
 
-const char* const kNames[kReaders] = {"engine", "persist", "eq", "art", "library", "wifi", "svc", "web"};
+const char* const kNames[kReaders] = {"engine", "persist", "log", "eq", "art", "library", "wifi", "svc", "web"};
 
 }
 
@@ -46,6 +47,8 @@ void Readers::hold(HoldKind k)
     if (eq)
         eq->hold(true);
     persist->hold(prefix, k);
+    if (chglog)
+        chglog->hold(k == HoldKind::Gone);
     if (engine)
         engine->hold();
     log_info("funeos: sd readers hold%s\n", k == HoldKind::Gone ? ", card gone" : "");
@@ -64,6 +67,8 @@ bool Readers::acked(int r) const
         return !engine || engine->held();
     case kPersist:
         return persist->held();
+    case kLog:
+        return !chglog || chglog->held();
     case kEq:
         return !eq || eq->held();
     case kArt:
@@ -99,6 +104,7 @@ std::vector<SdTask> Readers::unheld()
         if (acked(r))
             continue;
         pid_t tid = r == kPersist ? persist->tid()
+                    : r == kLog   ? chglog->tid()
                     : r == kEq    ? eq->tid()
                     : r == kArt   ? art->tid()
                     : r == kLibrary ? library->tid()
@@ -123,6 +129,10 @@ void Readers::release(int r)
         return;
     case kPersist:
         persist->hold("");
+        return;
+    case kLog:
+        if (chglog)
+            chglog->resume();
         return;
     case kEq:
         if (eq)
@@ -250,6 +260,8 @@ void Readers::card_ident(const FatVolume* v, const std::string& cid)
     } else if (svc) {
         svc->card_unkeyed();
     }
+    if (chglog && (!v || !same_))
+        chglog->drop_card();
     library->card(r);
 }
 

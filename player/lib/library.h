@@ -13,6 +13,7 @@
 #include "artkeys.h"
 #include "cards.h"
 #include "index.h"
+#include "logseam.h"
 #include "persist.h"
 #include "playlists.h"
 #include "scan.h"
@@ -156,6 +157,7 @@ public:
     int found() const { return found_.load(); }
     ScanStats last() const;
     std::function<CardPin(const std::string&, const CardId&, std::function<void(const CardPin&)>)> card_pin;
+    LogSeam log_seam;
 
 private:
     void run();

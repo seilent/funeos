@@ -96,6 +96,7 @@ lib/jpegio.h
 lib/kana.h
 lib/library.cpp
 lib/library.h
+lib/logseam.h
 lib/lrc.cpp
 lib/lrc.h
 lib/lrcstore.cpp

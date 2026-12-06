@@ -51,6 +51,7 @@
 #include "../lib/jpegio.h"
 #include "../lib/kana.h"
 #include "../lib/library.h"
+#include "../lib/logseam.h"
 #include "../lib/lrc.h"
 #include "../lib/lrcstore.h"
 #include "../lib/m3u.h"

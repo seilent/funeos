@@ -11955,8 +11955,8 @@ int main(int argc, char** argv)
     remove_tmp(dirs.data);
     LibWatch lib_watch;
     NetClock net_clock;
-    Ident ident;
     Persist persist;
+    Ident ident;
     persist.set_card_root(dirs.root);
     if constexpr (board::kHosted)
         persist.set_wrote([&lib_watch, root = dirs.root + "/"](const std::string& f) {
@@ -11987,6 +11987,7 @@ int main(int argc, char** argv)
     rd.library = &library;
     rd.art = &art;
     rd.persist = &persist;
+    rd.chglog = &ident.log();
     rd.mk = &mk;
     rd.prefix = dirs.root + "/";
     rd.pause_file = dev_dir + "/sd_pause";
@@ -13076,6 +13077,7 @@ int main(int argc, char** argv)
         sys->mtp_off(1000);
         sys->logs_stop();
         persist.stop();
+        ident.log().hold(true);
         rd.pause_at(SdStep::Poweroff);
         mk.stop();
         sync();
@@ -13322,6 +13324,8 @@ int main(int argc, char** argv)
     while (running) {
         if constexpr (board::kHosted)
             playing_mark.set(player.playing());
+        if constexpr (std::string_view(board::kName) == "v1" || std::string_view(board::kName) == "r1")
+            ident.log().audible(player.playing());
         fonts.set_copy_hold(app.copy_hold());
         in.set_power_immediate(!app.screen_on());
         in.set_power_short(app.lyrics_key());

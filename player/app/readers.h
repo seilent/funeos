@@ -15,6 +15,7 @@ class Engine;
 namespace fd {
 
 class ArtService;
+class ChgLog;
 class EqStore;
 class Favorites;
 class Library;
@@ -30,6 +31,7 @@ struct Readers : SysReaders {
     Library* library = nullptr;
     ArtService* art = nullptr;
     Persist* persist = nullptr;
+    ChgLog* chglog = nullptr;
     EqStore* eq = nullptr;
     Favorites* favs = nullptr;
     PlaylistEdits* edits = nullptr;

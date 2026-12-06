@@ -1,0 +1,2607 @@
+#include "chglog.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <map>
+#include <string_view>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <unistd.h>
+#include <unordered_map>
+
+#include "../board/board.h"
+#include "../core/clock.h"
+#include "../core/log.h"
+#include "../link/library.h"
+#include "../net/clock.h"
+#include "ident.h"
+#include "persist.h"
+#include "section.h"
+#include "util.h"
+
+namespace fd {
+
+namespace {
+
+constexpr char kHeadMagic[6] = {'F', 'D', 'C', 'L', 'H', '1'};
+constexpr char kBaseMagic[6] = {'F', 'D', 'C', 'L', 'B', '1'};
+constexpr char kTailMagic[6] = {'F', 'D', 'C', 'L', 'T', '1'};
+constexpr char kPendMagic[6] = {'F', 'D', 'C', 'L', 'P', '1'};
+constexpr char kSeenMagic[6] = {'F', 'D', 'C', 'L', 'S', '1'};
+constexpr size_t kFixed = 113, kRecHead = 13, kHeadBytes = 84, kBaseHead = 30, kFileHead = 22, kIdxHead = 20;
+constexpr size_t kIdxRow = 12, kTomb = 37, kSeenBytes = 42, kWindow = 64 * 1024;
+constexpr size_t kLogTailMax = 512u << 10, kLogTailHard = 1u << 20, kLogUnknownMax = 1u << 20;
+constexpr size_t kTailRead = kFileHead + kLogTailHard + kRecHead + kLogEntryMax + 4;
+constexpr size_t kLogPendMax = 4096, kPendBytes = 1u << 20, kLogRemovalsMax = 65536, kLogTombsMax = 131072;
+constexpr size_t kLogDropsMax = 64, kAheadMax = 64, kPendRead = kFileHead + kPendBytes;
+constexpr uint32_t kSlice = 2048, kRecMax = 131072;
+constexpr uint64_t kLogCapMin = 16u << 20, kCompactRoom = 1u << 20, kBaseMax = 256u << 20;
+constexpr uint64_t kPosMax = kHlcMax + (1ull << 32);
+constexpr int64_t kPullMs = 3000;
+constexpr int kHeadTries = 3, kTries = 4;
+
+constexpr uint16_t bit(LogKind k) { return (uint16_t)(1u << (uint8_t)k); }
+
+constexpr uint16_t kUnitKinds = bit(LogKind::Preset) | bit(LogKind::EqFile) | bit(LogKind::Setting) |
+                                bit(LogKind::History);
+constexpr uint16_t kCardKinds = (uint16_t)(((1u << kLogKinds) - 1) & ~(unsigned)kUnitKinds);
+constexpr uint16_t kStoreKinds = bit(LogKind::Lyric) | bit(LogKind::Artist) | bit(LogKind::Source) |
+                                 bit(LogKind::ArtBlock);
+
+const std::atomic<bool> kNever{false};
+
+enum class Got : uint8_t { None, Ok, Bad, Newer, Unread, Stop };
+enum class Done : uint8_t { Ok, Room, Cap, Stop, Fail };
+
+using KindKey = std::pair<uint8_t, uint64_t>;
+using Rows = std::vector<std::pair<uint64_t, uint32_t>>;
+
+template <class T> void put_le(std::vector<uint8_t>& out, const T& v)
+{
+    const uint8_t* p = (const uint8_t*)&v;
+    out.insert(out.end(), p, p + sizeof v);
+}
+
+template <class T> T take(const uint8_t* p)
+{
+    T v;
+    memcpy(&v, p, sizeof v);
+    return v;
+}
+
+void put_str(std::vector<uint8_t>& out, const std::string& s)
+{
+    put_le(out, (uint16_t)s.size());
+    out.insert(out.end(), s.begin(), s.end());
+}
+
+bool has_kind(uint16_t set, uint8_t kind) { return kind < kLogKinds && (set >> kind & 1); }
+
+bool above(uint64_t hlc, uint64_t origin, uint64_t hlc2, uint64_t origin2)
+{
+    return hlc != hlc2 ? hlc > hlc2 : origin > origin2;
+}
+
+bool stamp_ok(uint64_t hlc) { return (hlc >> 16) <= kHlcMaxMs; }
+
+bool pread_all(int fd, void* p, size_t n, uint64_t off)
+{
+    size_t got = 0;
+    while (got < n) {
+        ssize_t r = pread(fd, (uint8_t*)p + got, n - got, (off_t)(off + got));
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0) {
+            if (r == 0)
+                errno = EIO;
+            return false;
+        }
+        got += (size_t)r;
+    }
+    return true;
+}
+
+bool write_all(int fd, const uint8_t* p, size_t n)
+{
+    while (n) {
+        ssize_t w = ::write(fd, p, n);
+        if (w < 0 && errno == EINTR)
+            continue;
+        if (w <= 0) {
+            if (w == 0)
+                errno = EIO;
+            return false;
+        }
+        p += w;
+        n -= (size_t)w;
+    }
+    return true;
+}
+
+struct Fd {
+    int fd;
+
+    explicit Fd(int f) : fd(f) {}
+    Fd(const Fd&) = delete;
+    Fd& operator=(const Fd&) = delete;
+    ~Fd() { ::close(fd); }
+};
+
+using FdRef = std::shared_ptr<Fd>;
+
+FdRef fd_open(const std::string& path, int flags)
+{
+    int f = ::open(path.c_str(), flags | O_CLOEXEC);
+    return f < 0 ? nullptr : std::make_shared<Fd>(f);
+}
+
+struct Rec {
+    uint64_t pos = 0, key = 0, hlc = 0, origin = 0;
+    uint32_t len = 0;
+    uint8_t here = 0, kind = 0, flags = 0;
+    size_t size() const { return kRecHead + len + 4; }
+};
+
+bool rec_parse(const uint8_t* p, size_t n, Rec& r)
+{
+    if (n < kRecHead)
+        return false;
+    r.pos = take<uint64_t>(p);
+    r.here = p[8];
+    r.len = take<uint32_t>(p + 9);
+    if (r.here > 1 || r.len < kFixed || r.len > kLogEntryMax || n < r.size() || !p[13] ||
+        take<uint32_t>(p + kRecHead + r.len) != crc32(p, kRecHead + r.len))
+        return false;
+    r.kind = p[14];
+    r.flags = p[15];
+    r.hlc = take<uint64_t>(p + 17);
+    r.origin = take<uint64_t>(p + 25);
+    r.key = take<uint64_t>(p + 33);
+    return stamp_ok(r.hlc) && r.pos <= kPosMax;
+}
+
+std::vector<uint8_t> rec_bytes(uint64_t pos, uint8_t here, const uint8_t* e, size_t n)
+{
+    std::vector<uint8_t> b;
+    b.reserve(n + kRecHead);
+    put_le(b, pos);
+    b.push_back(here);
+    b.insert(b.end(), e, e + n);
+    put_le(b, crc32(b.data(), b.size()));
+    return b;
+}
+
+KindKey key_of(const std::vector<uint8_t>& r) { return {r[14], take<uint64_t>(r.data() + 33)}; }
+
+void rec_out(const uint8_t* p, size_t n, LogRec& out)
+{
+    out = LogRec{};
+    out.pos = take<uint64_t>(p);
+    out.here = p[8] != 0;
+    out.kind = (LogKind)p[14];
+    out.hlc = take<uint64_t>(p + 17);
+    out.origin = take<uint64_t>(p + 25);
+    out.key = take<uint64_t>(p + 33);
+    out.entry.assign(p + 9, p + n - 4);
+}
+
+struct Tomb {
+    uint64_t pos = 0, key = 0, hlc = 0, origin = 0;
+    uint8_t kind = 0;
+};
+
+std::vector<uint8_t> tomb_bytes(const Tomb& t)
+{
+    std::vector<uint8_t> b;
+    put_le(b, t.pos);
+    b.push_back(t.kind);
+    put_le(b, t.key);
+    put_le(b, t.hlc);
+    put_le(b, t.origin);
+    put_le(b, crc32(b.data(), b.size()));
+    return b;
+}
+
+bool tomb_parse(const uint8_t* p, Tomb& t)
+{
+    if (take<uint32_t>(p + 33) != crc32(p, 33))
+        return false;
+    t.pos = take<uint64_t>(p);
+    t.kind = p[8];
+    t.key = take<uint64_t>(p + 9);
+    t.hlc = take<uint64_t>(p + 17);
+    t.origin = take<uint64_t>(p + 25);
+    return stamp_ok(t.hlc) && t.pos <= kPosMax;
+}
+
+void tomb_out(const Tomb& t, LogRec& out)
+{
+    out = LogRec{};
+    out.pos = t.pos;
+    out.kind = (LogKind)t.kind;
+    out.key = t.key;
+    out.hlc = t.hlc;
+    out.origin = t.origin;
+    out.here = true;
+    out.tomb = true;
+}
+
+class Window {
+public:
+    Window(int fd, uint64_t end) : fd_(fd), end_(end) {}
+
+    const uint8_t* at(uint64_t off, size_t n)
+    {
+        if (off >= base_ && off + n <= base_ + buf_.size())
+            return buf_.data() + (off - base_);
+        if (off + n > end_)
+            return nullptr;
+        size_t want = (size_t)std::min<uint64_t>(std::max(n, kWindow), end_ - off);
+        buf_.resize(want);
+        if (!pread_all(fd_, buf_.data(), want, off)) {
+            buf_.clear();
+            return nullptr;
+        }
+        base_ = off;
+        return buf_.data();
+    }
+
+private:
+    int fd_;
+    uint64_t end_, base_ = 0;
+    std::vector<uint8_t> buf_;
+};
+
+class Out {
+public:
+    Out() = default;
+    Out(const Out&) = delete;
+    Out& operator=(const Out&) = delete;
+
+    ~Out()
+    {
+        if (fd_ >= 0) {
+            ::close(fd_);
+            ::unlink(tmp_.c_str());
+        }
+    }
+
+    bool open(const std::string& path, mode_t mode)
+    {
+        path_ = path;
+        tmp_ = path + ".tmp";
+        ::unlink(tmp_.c_str());
+        fd_ = ::open(tmp_.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, mode);
+        ok_ = fd_ >= 0;
+        return ok_;
+    }
+
+    void put(const void* p, size_t n)
+    {
+        const uint8_t* b = (const uint8_t*)p;
+        buf_.insert(buf_.end(), b, b + n);
+        if (buf_.size() >= kWindow)
+            drain();
+    }
+
+    bool patch(uint64_t off, const void* p, size_t n)
+    {
+        drain();
+        const uint8_t* b = (const uint8_t*)p;
+        size_t at = 0;
+        while (ok_ && at < n) {
+            ssize_t w = pwrite(fd_, b + at, n - at, (off_t)(off + at));
+            if (w < 0 && errno == EINTR)
+                continue;
+            if (w <= 0)
+                ok_ = false;
+            else
+                at += (size_t)w;
+        }
+        return ok_;
+    }
+
+    bool done()
+    {
+        drain();
+        if (fd_ < 0)
+            return false;
+        bool ok = ok_ && fsync(fd_) == 0;
+        ok = ::close(fd_) == 0 && ok;
+        fd_ = -1;
+        if (!ok || ::rename(tmp_.c_str(), path_.c_str()) != 0) {
+            ::unlink(tmp_.c_str());
+            return false;
+        }
+        return fsync_dir(dir_of(path_));
+    }
+
+private:
+    void drain()
+    {
+        if (ok_ && !buf_.empty())
+            ok_ = write_all(fd_, buf_.data(), buf_.size());
+        buf_.clear();
+    }
+
+    std::string path_, tmp_;
+    std::vector<uint8_t> buf_;
+    int fd_ = -1;
+    bool ok_ = false;
+};
+
+struct Base {
+    uint64_t epoch = 0, pos = 0, tombs_at = kBaseHead, size = kBaseHead;
+    uint32_t ntomb = 0;
+    std::vector<uint32_t> offs;
+    Rows rows;
+
+    size_t count() const { return offs.size() + ntomb; }
+};
+
+struct Head {
+    uint64_t card = 0, epoch = 0, pos = 0, floor = 0, hwm = 0, inherit_pos = 0, rfrom = 0, rto = 0, rlow = 0;
+    uint16_t seeds = 0, inherit = 0;
+    std::vector<std::pair<uint64_t, uint64_t>> drops;
+};
+
+struct Log {
+    Head h;
+    std::shared_ptr<Base> base;
+    FdRef bfd, ifd, tfd;
+    std::vector<std::vector<uint8_t>> tail;
+    std::map<KindKey, size_t> at;
+    size_t written = 0, bytes = 0;
+    uint64_t dpos = 0, dhwm = 0, tsize = 0;
+    size_t capped_n = 0;
+    bool capped = false;
+};
+
+struct Pend {
+    uint64_t card = 0, epoch = 0, pos = 0, hwm = 0;
+    std::vector<std::vector<uint8_t>> recs;
+    std::vector<uint8_t> here_only;
+    size_t bytes = 0;
+    bool dirty = false;
+};
+
+struct Seen {
+    uint64_t card = 0, epoch = 0, pos = 0, hwm = 0;
+};
+
+struct Item {
+    const uint8_t* p = nullptr;
+    size_t n = 0;
+    uint64_t pos = 0, key = 0, hlc = 0, origin = 0;
+    uint8_t kind = 0, flags = 0, here = 0;
+    bool tomb = false;
+};
+
+Item item_of(const uint8_t* p, const Rec& r)
+{
+    Item i;
+    i.p = p;
+    i.n = r.size();
+    i.pos = r.pos;
+    i.key = r.key;
+    i.hlc = r.hlc;
+    i.origin = r.origin;
+    i.kind = r.kind;
+    i.flags = r.flags;
+    i.here = r.here;
+    return i;
+}
+
+void retail(Log& lg)
+{
+    lg.at.clear();
+    lg.bytes = 0;
+    for (size_t i = 0; i < lg.tail.size(); i++) {
+        lg.at[key_of(lg.tail[i])] = i;
+        lg.bytes += lg.tail[i].size();
+    }
+}
+
+void log_append(Log& lg, uint64_t hi, const uint8_t* e, size_t n, uint8_t on)
+{
+    uint64_t pos = std::max(hi + 1, lg.h.pos + 1);
+    lg.tail.push_back(rec_bytes(pos, on, e, n));
+    lg.at[{e[5], take<uint64_t>(e + 24)}] = lg.tail.size() - 1;
+    lg.bytes += lg.tail.back().size();
+    lg.h.pos = pos;
+    lg.h.hwm = std::max(lg.h.hwm, take<uint64_t>(e + 8));
+}
+
+int base_find(const Base& b, int fd, uint8_t kind, uint64_t key, LogRec& out)
+{
+    KindKey want{kind, key};
+    size_t lo = 0, hi = b.offs.size();
+    uint8_t h[41];
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (!pread_all(fd, h, sizeof h, b.offs[mid]))
+            return -1;
+        KindKey k{h[14], take<uint64_t>(h + 33)};
+        if (k == want) {
+            uint32_t len = take<uint32_t>(h + 9);
+            if (len < kFixed || len > kLogEntryMax)
+                return -1;
+            std::vector<uint8_t> r(kRecHead + len + 4);
+            Rec x;
+            if (!pread_all(fd, r.data(), r.size(), b.offs[mid]) || !rec_parse(r.data(), r.size(), x))
+                return -1;
+            rec_out(r.data(), r.size(), out);
+            return 1;
+        }
+        if (k < want)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    lo = 0;
+    hi = b.ntomb;
+    uint8_t t[kTomb];
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        Tomb x;
+        if (!pread_all(fd, t, kTomb, b.tombs_at + (uint64_t)mid * kTomb) || !tomb_parse(t, x))
+            return -1;
+        KindKey k{x.kind, x.key};
+        if (k == want) {
+            tomb_out(x, out);
+            return 1;
+        }
+        if (k < want)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return 0;
+}
+
+template <class F>
+bool each(const Base& b, int fd, const std::vector<std::vector<uint8_t>>& tail, const std::map<KindKey, size_t>& last,
+          const std::atomic<bool>& stop, F&& fn)
+{
+    Window rw(fd, b.tombs_at), tw(fd, b.size);
+    size_t ri = 0, ti = 0, steps = 0;
+    auto it = last.begin();
+    Item r, t;
+    bool hr = false, ht = false;
+    for (;;) {
+        if (!(++steps & 255) && stop.load())
+            return false;
+        if (!hr && ri < b.offs.size()) {
+            const uint8_t* p = rw.at(b.offs[ri], kRecHead);
+            if (!p)
+                return false;
+            size_t n = kRecHead + take<uint32_t>(p + 9) + 4;
+            Rec x;
+            if (n > kRecHead + kLogEntryMax + 4 || !(p = rw.at(b.offs[ri], n)) || !rec_parse(p, n, x))
+                return false;
+            r = item_of(p, x);
+            hr = true;
+        }
+        if (!ht && ti < b.ntomb) {
+            const uint8_t* p = tw.at(b.tombs_at + (uint64_t)ti * kTomb, kTomb);
+            Tomb x;
+            if (!p || !tomb_parse(p, x))
+                return false;
+            t = Item{};
+            t.p = p;
+            t.n = kTomb;
+            t.pos = x.pos;
+            t.key = x.key;
+            t.hlc = x.hlc;
+            t.origin = x.origin;
+            t.kind = x.kind;
+            t.here = 1;
+            t.tomb = true;
+            ht = true;
+        }
+        bool hl = it != last.end();
+        if (!hr && !ht && !hl)
+            return true;
+        KindKey best{};
+        bool any = false;
+        auto pick = [&](bool has, const KindKey& k) {
+            if (has && (!any || k < best)) {
+                best = k;
+                any = true;
+            }
+        };
+        pick(hr, {r.kind, r.key});
+        pick(ht, {t.kind, t.key});
+        pick(hl, hl ? it->first : KindKey{});
+        bool ok;
+        if (hl && it->first == best) {
+            const std::vector<uint8_t>& rec = tail[it->second];
+            Rec x;
+            ok = rec_parse(rec.data(), rec.size(), x) && fn(item_of(rec.data(), x));
+            ++it;
+        } else if (hr && KindKey{r.kind, r.key} == best) {
+            ok = fn(r);
+        } else {
+            ok = fn(t);
+        }
+        if (!ok)
+            return false;
+        if (hr && KindKey{r.kind, r.key} == best) {
+            hr = false;
+            ri++;
+        }
+        if (ht && KindKey{t.kind, t.key} == best) {
+            ht = false;
+            ti++;
+        }
+    }
+}
+
+std::vector<uint8_t> head_bytes(const Head& h)
+{
+    std::vector<uint8_t> b(kHeadMagic, kHeadMagic + 6);
+    b.push_back(1);
+    put_le(b, h.card);
+    put_le(b, h.epoch);
+    put_le(b, h.pos);
+    put_le(b, h.floor);
+    put_le(b, h.hwm);
+    put_le(b, h.seeds);
+    put_le(b, h.inherit);
+    put_le(b, h.inherit_pos);
+    put_le(b, h.rfrom);
+    put_le(b, h.rto);
+    put_le(b, h.rlow);
+    b.push_back((uint8_t)h.drops.size());
+    for (const auto& d : h.drops) {
+        put_le(b, d.first);
+        put_le(b, d.second);
+    }
+    put_le(b, crc32(b.data(), b.size()));
+    return b;
+}
+
+Got head_read(const std::string& path, Head& h, int& err)
+{
+    std::vector<uint8_t> b;
+    errno = 0;
+    if (!read_file(path, b, 4096)) {
+        err = errno;
+        if (err == ENOENT || err == ENOTDIR)
+            return Got::None;
+        return err ? Got::Unread : Got::Bad;
+    }
+    const uint8_t* p = b.data();
+    if (b.size() < 7 || memcmp(p, kHeadMagic, 6) != 0)
+        return Got::Bad;
+    if (p[6] > 1)
+        return Got::Newer;
+    if (p[6] != 1 || b.size() < kHeadBytes + 4 || b.size() != kHeadBytes + 16 * (size_t)p[83] + 4 ||
+        take<uint32_t>(p + b.size() - 4) != crc32(p, b.size() - 4))
+        return Got::Bad;
+    h.card = take<uint64_t>(p + 7);
+    h.epoch = take<uint64_t>(p + 15);
+    h.pos = take<uint64_t>(p + 23);
+    h.floor = take<uint64_t>(p + 31);
+    h.hwm = take<uint64_t>(p + 39);
+    h.seeds = take<uint16_t>(p + 47);
+    h.inherit = take<uint16_t>(p + 49);
+    h.inherit_pos = take<uint64_t>(p + 51);
+    h.rfrom = take<uint64_t>(p + 59);
+    h.rto = take<uint64_t>(p + 67);
+    h.rlow = take<uint64_t>(p + 75);
+    h.drops.clear();
+    for (size_t i = 0, nd = p[83]; i < nd; i++)
+        h.drops.emplace_back(take<uint64_t>(p + kHeadBytes + 16 * i), take<uint64_t>(p + kHeadBytes + 16 * i + 8));
+    return stamp_ok(h.hwm) && h.pos <= kPosMax && h.floor <= kPosMax && h.inherit_pos <= kPosMax ? Got::Ok : Got::Bad;
+}
+
+Got base_read(const std::string& path, Log& lg, uint64_t me, uint64_t& own, int& err, const std::atomic<bool>& stop)
+{
+    FdRef fd = fd_open(path, O_RDONLY);
+    if (!fd) {
+        err = errno;
+        return err == ENOENT || err == ENOTDIR ? Got::None : Got::Unread;
+    }
+    struct stat st;
+    if (fstat(fd->fd, &st) != 0) {
+        err = errno;
+        return Got::Unread;
+    }
+    if (st.st_size < 0 || (uint64_t)st.st_size > kBaseMax)
+        return Got::Bad;
+    auto b = std::make_shared<Base>();
+    b->size = (uint64_t)st.st_size;
+    Window w(fd->fd, b->size);
+    auto at = [&](uint64_t off, size_t n, const uint8_t*& p) {
+        if (off + n > b->size)
+            return Got::Bad;
+        p = w.at(off, n);
+        err = errno;
+        return p ? Got::Ok : Got::Unread;
+    };
+    const uint8_t* p = nullptr;
+    Got g = at(0, kBaseHead, p);
+    if (g != Got::Ok)
+        return g;
+    if (memcmp(p, kBaseMagic, 6) != 0)
+        return Got::Bad;
+    b->epoch = take<uint64_t>(p + 6);
+    b->pos = take<uint64_t>(p + 14);
+    uint32_t nrec = take<uint32_t>(p + 22);
+    b->ntomb = take<uint32_t>(p + 26);
+    if (b->pos > kPosMax || nrec > kRecMax || b->ntomb > kLogTombsMax ||
+        kBaseHead + (uint64_t)nrec * (kRecHead + kFixed + 4) + (uint64_t)b->ntomb * kTomb > b->size)
+        return Got::Bad;
+    uint64_t off = kBaseHead;
+    KindKey prev{};
+    for (uint32_t i = 0; i < nrec; i++) {
+        if (!(i & 255) && stop.load())
+            return Got::Stop;
+        if ((g = at(off, kRecHead, p)) != Got::Ok)
+            return g;
+        size_t n = kRecHead + take<uint32_t>(p + 9) + 4;
+        Rec r;
+        if (n > kRecHead + kLogEntryMax + 4)
+            return Got::Bad;
+        if ((g = at(off, n, p)) != Got::Ok)
+            return g;
+        if (!rec_parse(p, n, r) || r.pos > b->pos || (i && !(prev < KindKey{r.kind, r.key})))
+            return Got::Bad;
+        prev = {r.kind, r.key};
+        b->offs.push_back((uint32_t)off);
+        lg.h.hwm = std::max(lg.h.hwm, r.hlc);
+        if (me && r.origin == me)
+            own = std::max(own, r.hlc);
+        off += n;
+    }
+    b->tombs_at = off;
+    if (off + (uint64_t)b->ntomb * kTomb != b->size)
+        return Got::Bad;
+    for (uint32_t i = 0; i < b->ntomb; i++) {
+        Tomb x;
+        if (!(i & 255) && stop.load())
+            return Got::Stop;
+        if ((g = at(off, kTomb, p)) != Got::Ok)
+            return g;
+        if (!tomb_parse(p, x) || x.pos > b->pos || (i && !(prev < KindKey{x.kind, x.key})))
+            return Got::Bad;
+        prev = {x.kind, x.key};
+        lg.h.hwm = std::max(lg.h.hwm, x.hlc);
+        if (me && x.origin == me)
+            own = std::max(own, x.hlc);
+        off += kTomb;
+    }
+    lg.h.pos = std::max(lg.h.pos, b->pos);
+    lg.base = b;
+    lg.bfd = fd;
+    return Got::Ok;
+}
+
+bool row_ok(const Base& b, uint64_t off)
+{
+    if (off >= b.tombs_at)
+        return (off - b.tombs_at) % kTomb == 0 && (off - b.tombs_at) / kTomb < b.ntomb;
+    return std::binary_search(b.offs.begin(), b.offs.end(), (uint32_t)off);
+}
+
+bool idx_put(const std::string& path, Rows& rows, uint64_t epoch, uint64_t pos, mode_t mode)
+{
+    std::sort(rows.begin(), rows.end());
+    std::vector<uint8_t> b;
+    b.reserve(kIdxHead + rows.size() * kIdxRow + 4);
+    put_le(b, epoch);
+    put_le(b, pos);
+    put_le(b, (uint32_t)rows.size());
+    for (const auto& r : rows) {
+        put_le(b, r.first);
+        put_le(b, r.second);
+    }
+    put_le(b, crc32(b.data(), b.size()));
+    return write_atomic(path, b.data(), b.size(), "", mode);
+}
+
+bool idx_ok(const std::string& path, const Base& b, int bfd, FdRef& out)
+{
+    FdRef fd = fd_open(path, O_RDONLY);
+    if (!fd)
+        return false;
+    uint64_t rows = b.count(), size = kIdxHead + rows * kIdxRow + 4;
+    struct stat st;
+    uint8_t h[kIdxHead];
+    if (fstat(fd->fd, &st) != 0 || (uint64_t)st.st_size != size || !pread_all(fd->fd, h, kIdxHead, 0) ||
+        take<uint64_t>(h) != b.epoch || take<uint64_t>(h + 8) != b.pos || take<uint32_t>(h + 16) != rows)
+        return false;
+    uint32_t crc = crc32(h, kIdxHead);
+    uint64_t prev = 0;
+    std::vector<std::pair<uint32_t, uint64_t>> by_off;
+    if (bfd >= 0)
+        by_off.reserve(b.count());
+    Window w(fd->fd, size);
+    for (uint64_t i = 0; i < rows; i++) {
+        const uint8_t* p = w.at(kIdxHead + i * kIdxRow, kIdxRow);
+        if (!p)
+            return false;
+        uint64_t pos = take<uint64_t>(p);
+        uint32_t off = take<uint32_t>(p + 8);
+        if ((i && pos <= prev) || pos > b.pos || !row_ok(b, off))
+            return false;
+        prev = pos;
+        if (bfd >= 0)
+            by_off.emplace_back(off, pos);
+        crc = crc32(p, kIdxRow, crc);
+    }
+    uint8_t tail[4];
+    if (!pread_all(fd->fd, tail, 4, size - 4) || take<uint32_t>(tail) != crc)
+        return false;
+    std::sort(by_off.begin(), by_off.end());
+    Window bw(bfd, b.size);
+    for (size_t i = 0; i < by_off.size(); i++) {
+        const uint8_t* p = bw.at(by_off[i].first, 8);
+        if ((i && by_off[i].first == by_off[i - 1].first) || !p || take<uint64_t>(p) != by_off[i].second)
+            return false;
+    }
+    out = fd;
+    return true;
+}
+
+bool idx_rows(const Base& b, int fd, Rows& rows)
+{
+    rows.clear();
+    Window w(fd, b.size);
+    for (uint32_t o : b.offs) {
+        const uint8_t* p = w.at(o, 8);
+        if (!p)
+            return false;
+        rows.emplace_back(take<uint64_t>(p), o);
+    }
+    for (uint32_t i = 0; i < b.ntomb; i++) {
+        uint64_t o = b.tombs_at + (uint64_t)i * kTomb;
+        const uint8_t* p = w.at(o, 8);
+        if (!p)
+            return false;
+        rows.emplace_back(take<uint64_t>(p), (uint32_t)o);
+    }
+    std::sort(rows.begin(), rows.end());
+    return true;
+}
+
+bool idx_make(const std::string& path, const Base& b, int bfd, mode_t mode, FdRef& out)
+{
+    Rows rows;
+    if (!idx_rows(b, bfd, rows) || !idx_put(path, rows, b.epoch, b.pos, mode))
+        return false;
+    log_info("funeos: chglog: %s written again from its base\n", path.c_str());
+    return idx_ok(path, b, bfd, out);
+}
+
+bool base_same(const std::string& path, const Base& b, FdRef& out)
+{
+    FdRef fd = fd_open(path, O_RDONLY);
+    struct stat st;
+    uint8_t h[kBaseHead];
+    if (!fd || fstat(fd->fd, &st) != 0 || (uint64_t)st.st_size != b.size || !pread_all(fd->fd, h, kBaseHead, 0) ||
+        memcmp(h, kBaseMagic, 6) != 0 || take<uint64_t>(h + 6) != b.epoch || take<uint64_t>(h + 14) != b.pos ||
+        take<uint32_t>(h + 22) != b.offs.size() || take<uint32_t>(h + 26) != b.ntomb)
+        return false;
+    out = fd;
+    return true;
+}
+
+bool tail_same(const std::string& path, const Head& h, uint64_t size, FdRef* out)
+{
+    FdRef fd = fd_open(path, O_RDONLY);
+    struct stat st;
+    uint8_t b[kFileHead];
+    if (!fd || fstat(fd->fd, &st) != 0 || (uint64_t)st.st_size != size || !pread_all(fd->fd, b, kFileHead, 0) ||
+        memcmp(b, kTailMagic, 6) != 0 || take<uint64_t>(b + 6) != h.card || take<uint64_t>(b + 14) != h.epoch)
+        return false;
+    return !out || (*out = fd_open(path, O_WRONLY | O_APPEND)) != nullptr;
+}
+
+bool tail_open(const std::string& path, Log& lg)
+{
+    lg.tfd = fd_open(path, O_WRONLY | O_APPEND);
+    return lg.tfd != nullptr;
+}
+
+bool tail_put(const std::string& path, Log& lg, mode_t mode)
+{
+    std::vector<uint8_t> b(kTailMagic, kTailMagic + 6);
+    put_le(b, lg.h.card);
+    put_le(b, lg.h.epoch);
+    for (const auto& r : lg.tail)
+        b.insert(b.end(), r.begin(), r.end());
+    if (!write_atomic(path, b.data(), b.size(), "", mode))
+        return false;
+    lg.written = lg.tail.size();
+    lg.tsize = b.size();
+    return tail_open(path, lg);
+}
+
+Got tail_read(const std::string& path, Log& lg, bool rw, uint64_t me, uint64_t& own, bool& rewrite, int& err)
+{
+    std::vector<uint8_t> b;
+    rewrite = true;
+    errno = 0;
+    if (!read_file(path, b, kTailRead)) {
+        err = errno;
+        if (err == ENOENT || err == ENOTDIR)
+            return Got::None;
+        return err ? Got::Unread : Got::Bad;
+    }
+    if (b.size() < kFileHead || memcmp(b.data(), kTailMagic, 6) != 0)
+        return Got::Bad;
+    rewrite = take<uint64_t>(b.data() + 6) != lg.h.card || take<uint64_t>(b.data() + 14) != lg.h.epoch;
+    uint64_t last = 0, below = lg.base ? lg.base->pos : 0;
+    size_t off = kFileHead;
+    while (off < b.size()) {
+        Rec r;
+        if (!rec_parse(b.data() + off, b.size() - off, r) || r.pos <= last)
+            break;
+        last = r.pos;
+        if (r.pos > below) {
+            lg.tail.emplace_back(b.begin() + (ptrdiff_t)off, b.begin() + (ptrdiff_t)(off + r.size()));
+            lg.h.pos = std::max(lg.h.pos, r.pos);
+            lg.h.hwm = std::max(lg.h.hwm, r.hlc);
+            if (me && r.origin == me)
+                own = std::max(own, r.hlc);
+        }
+        off += r.size();
+    }
+    lg.tsize = b.size();
+    if (off < b.size()) {
+        fprintf(stderr, "funeos: chglog: %s torn at %zu of %zu bytes, cut there\n", path.c_str(), off, b.size());
+        if (rw && !rewrite) {
+            FdRef fd = fd_open(path, O_WRONLY);
+            bool cut = fd && ftruncate(fd->fd, (off_t)off) == 0 && fsync(fd->fd) == 0;
+            err = errno;
+            if (!cut)
+                return Got::Unread;
+            lg.tsize = off;
+        }
+    }
+    retail(lg);
+    lg.written = lg.tail.size();
+    return Got::Ok;
+}
+
+bool pend_read(const std::string& path, Pend& pd)
+{
+    std::vector<uint8_t> b;
+    if (!read_file(path, b, kPendRead) || b.size() < kFileHead || memcmp(b.data(), kPendMagic, 6) != 0)
+        return false;
+    pd.card = take<uint64_t>(b.data() + 6);
+    pd.epoch = take<uint64_t>(b.data() + 14);
+    size_t off = kFileHead;
+    while (off < b.size() && pd.recs.size() < kLogPendMax) {
+        Rec r;
+        if (b[off] > 1 || !rec_parse(b.data() + off + 1, b.size() - off - 1, r) || r.pos <= pd.pos)
+            break;
+        pd.here_only.push_back(b[off]);
+        pd.recs.emplace_back(b.begin() + (ptrdiff_t)(off + 1), b.begin() + (ptrdiff_t)(off + 1 + r.size()));
+        pd.pos = r.pos;
+        pd.hwm = std::max(pd.hwm, r.hlc);
+        pd.bytes += 1 + r.size();
+        off += 1 + r.size();
+    }
+    return pd.epoch != 0;
+}
+
+std::vector<uint8_t> pend_bytes(const Pend& pd)
+{
+    std::vector<uint8_t> b(kPendMagic, kPendMagic + 6);
+    put_le(b, pd.card);
+    put_le(b, pd.epoch);
+    for (size_t i = 0; i < pd.recs.size(); i++) {
+        b.push_back(pd.here_only[i]);
+        b.insert(b.end(), pd.recs[i].begin(), pd.recs[i].end());
+    }
+    return b;
+}
+
+bool seen_read(const std::string& path, Seen& sn)
+{
+    std::vector<uint8_t> b;
+    if (!read_file(path, b, 4096) || b.size() != kSeenBytes || memcmp(b.data(), kSeenMagic, 6) != 0 ||
+        take<uint32_t>(b.data() + 38) != crc32(b.data(), 38))
+        return false;
+    sn.card = take<uint64_t>(b.data() + 6);
+    sn.epoch = take<uint64_t>(b.data() + 14);
+    sn.pos = take<uint64_t>(b.data() + 22);
+    sn.hwm = take<uint64_t>(b.data() + 30);
+    return true;
+}
+
+std::vector<uint8_t> seen_bytes(const Seen& sn)
+{
+    std::vector<uint8_t> b(kSeenMagic, kSeenMagic + 6);
+    put_le(b, sn.card);
+    put_le(b, sn.epoch);
+    put_le(b, sn.pos);
+    put_le(b, sn.hwm);
+    put_le(b, crc32(b.data(), b.size()));
+    return b;
+}
+
+std::string aside(const std::string& files, const char* name, uint64_t epoch)
+{
+    std::string from = files + name, dir = dir_of(from), leaf = base_of(from) + ".bad-";
+    std::vector<std::string> old;
+    if (DIR* d = opendir(dir.c_str())) {
+        while (dirent* e = readdir(d))
+            if (strncmp(e->d_name, leaf.c_str(), leaf.size()) == 0)
+                old.push_back(dir + "/" + e->d_name);
+        closedir(d);
+    }
+    for (const std::string& o : old)
+        ::unlink(o.c_str());
+    char tag[24];
+    snprintf(tag, sizeof tag, "%016llx", (unsigned long long)epoch);
+    std::string to = from + ".bad-" + tag;
+    if (::rename(from.c_str(), to.c_str()) == 0)
+        return to;
+    if (errno != ENOENT)
+        fprintf(stderr, "funeos: chglog: %s not kept aside: %s\n", from.c_str(), strerror(errno));
+    return "";
+}
+
+bool base_page(const Base& b, int ifd, int bfd, uint64_t after, size_t count, std::vector<LogRec>& out,
+               uint64_t& last, bool& more)
+{
+    size_t rows = b.count(), lo = 0, hi = rows;
+    auto pos_at = [&](size_t i, uint64_t& pos) {
+        if (ifd < 0) {
+            pos = b.rows[i].first;
+            return true;
+        }
+        uint8_t r[8];
+        if (!pread_all(ifd, r, 8, kIdxHead + (uint64_t)i * kIdxRow))
+            return false;
+        pos = take<uint64_t>(r);
+        return true;
+    };
+    if (ifd < 0 && b.rows.size() != rows)
+        return false;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        uint64_t pos;
+        if (!pos_at(mid, pos))
+            return false;
+        if (pos <= after)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    size_t end = std::min(rows, lo + count);
+    std::vector<uint8_t> w(ifd < 0 ? 0 : (end - lo) * kIdxRow);
+    if (!w.empty() && !pread_all(ifd, w.data(), w.size(), kIdxHead + (uint64_t)lo * kIdxRow))
+        return false;
+    for (size_t i = 0; i < end - lo; i++) {
+        uint64_t pos = ifd < 0 ? b.rows[lo + i].first : take<uint64_t>(w.data() + i * kIdxRow);
+        uint64_t off = ifd < 0 ? b.rows[lo + i].second : take<uint32_t>(w.data() + i * kIdxRow + 8);
+        LogRec r;
+        if (off >= b.tombs_at) {
+            uint8_t t[kTomb];
+            Tomb x;
+            if (!pread_all(bfd, t, kTomb, off) || !tomb_parse(t, x))
+                return false;
+            tomb_out(x, r);
+        } else {
+            uint8_t h[kRecHead];
+            if (!pread_all(bfd, h, kRecHead, off))
+                return false;
+            uint32_t len = take<uint32_t>(h + 9);
+            if (len < kFixed || len > kLogEntryMax)
+                return false;
+            std::vector<uint8_t> rec(kRecHead + len + 4);
+            Rec x;
+            if (!pread_all(bfd, rec.data(), rec.size(), off) || !rec_parse(rec.data(), rec.size(), x))
+                return false;
+            rec_out(rec.data(), rec.size(), r);
+        }
+        last = pos;
+        out.push_back(std::move(r));
+    }
+    more = end < rows;
+    return true;
+}
+
+}
+
+struct ChgScope {
+    std::string root, dir, files;
+    uint64_t id = 0, parent = 0, seed_epoch = 0;
+    int64_t refused_at = 0;
+    bool unit = false, usable = false, ro = false, gone = false, said = false, closed = false;
+    bool compact_due = false;
+    std::atomic<bool> want{false}, queued{false}, reopen{false}, head_due{false};
+    LogState state = LogState::NotReady;
+    std::unique_ptr<Log> log;
+    Pend pend;
+
+    mode_t mode() const { return unit ? 0600 : 0644; }
+    std::string pend_path() const { return dir + "/" + kLogPend; }
+};
+
+namespace {
+
+struct Built {
+    std::shared_ptr<Base> base;
+    FdRef bfd, ifd, tfd;
+    Head h;
+};
+
+bool log_create(const ChgScope& s, Log& lg, uint64_t epoch)
+{
+    mode_t m = s.mode();
+    lg.h.card = s.id;
+    lg.h.epoch = epoch;
+    lg.h.floor = 0;
+    lg.h.seeds = s.unit ? kUnitKinds : kCardKinds;
+    lg.h.inherit = 0;
+    lg.h.inherit_pos = 0;
+    lg.h.rfrom = lg.h.rto = lg.h.rlow = 0;
+    lg.h.drops.clear();
+    lg.tail.clear();
+    lg.base.reset();
+    lg.bfd.reset();
+    lg.ifd.reset();
+    retail(lg);
+    std::vector<uint8_t> b(kBaseMagic, kBaseMagic + 6);
+    put_le(b, epoch);
+    put_le(b, (uint64_t)0);
+    put_le(b, (uint32_t)0);
+    put_le(b, (uint32_t)0);
+    Rows rows;
+    std::vector<uint8_t> h = head_bytes(lg.h);
+    errno = 0;
+    if (!mkdirs(dir_of(s.files + "head"), s.unit ? 0700 : 0755) ||
+        !write_atomic(s.files + "base", b.data(), b.size(), "", m) || !idx_put(s.files + "idx", rows, epoch, 0, m) ||
+        !tail_put(s.files + "tail", lg, m) || !write_atomic(s.files + "head", h.data(), h.size(), "", m))
+        return false;
+    auto nb = std::make_shared<Base>();
+    nb->epoch = epoch;
+    lg.base = nb;
+    lg.bfd = fd_open(s.files + "base", O_RDONLY);
+    lg.ifd = fd_open(s.files + "idx", O_RDONLY);
+    return lg.bfd && lg.ifd;
+}
+
+Done compact_io(const ChgScope& s, const Base& old, int bfd, const std::vector<std::vector<uint8_t>>& tl,
+                const Head& hd, const std::atomic<bool>& stop, Built& out, int& err)
+{
+    uint64_t tail_bytes = 0;
+    for (const auto& r : tl)
+        tail_bytes += r.size();
+    struct statvfs v;
+    if (statvfs(dir_of(s.files + "base").c_str(), &v) != 0 ||
+        (uint64_t)v.f_bavail * v.f_frsize < old.size + tail_bytes + kCompactRoom)
+        return Done::Room;
+    std::map<KindKey, size_t> last;
+    for (size_t i = 0; i < tl.size(); i++)
+        last[key_of(tl[i])] = i;
+    enum class Cat : uint8_t { Live, Store0, Unknown };
+    auto cat = [](const Item& x) {
+        if (x.kind >= kLogKinds)
+            return Cat::Unknown;
+        return !x.here && has_kind(kStoreKinds, x.kind) ? Cat::Store0 : Cat::Live;
+    };
+    struct Cand {
+        uint64_t pos;
+        size_t n;
+    };
+    auto by_pos = [](const Cand& a, const Cand& b) { return a.pos < b.pos; };
+    std::vector<Cand> gone, store0, unknown;
+    std::vector<uint64_t> tombs;
+    uint64_t total = 0, live = 0, unknown_bytes = 0;
+    size_t nrec = 0;
+    bool ok = each(old, bfd, tl, last, stop, [&](const Item& x) {
+        if (x.tomb) {
+            tombs.push_back(x.pos);
+            total += kTomb;
+            return true;
+        }
+        total += x.n;
+        nrec++;
+        Cat c = cat(x);
+        if (c == Cat::Unknown) {
+            unknown.push_back({x.pos, x.n});
+            unknown_bytes += x.n;
+        } else if (c == Cat::Store0) {
+            store0.push_back({x.pos, x.n});
+        } else {
+            live += x.n;
+            if (x.flags & kLogGone)
+                gone.push_back({x.pos, x.n});
+        }
+        return true;
+    });
+    if (!ok) {
+        err = errno;
+        return stop.load() ? Done::Stop : Done::Fail;
+    }
+    uint64_t gone_cut = 0, tomb_cut = 0, store_cut = 0, unknown_cut = 0;
+    if (gone.size() > kLogRemovalsMax) {
+        std::sort(gone.begin(), gone.end(), by_pos);
+        for (size_t i = 0; i < gone.size() - kLogRemovalsMax; i++) {
+            gone_cut = gone[i].pos;
+            total -= gone[i].n - kTomb;
+            live -= gone[i].n;
+            tombs.push_back(gone[i].pos);
+            nrec--;
+        }
+    }
+    if (tombs.size() > kLogTombsMax) {
+        size_t k = tombs.size() - kLogTombsMax - 1;
+        std::nth_element(tombs.begin(), tombs.begin() + (ptrdiff_t)k, tombs.end());
+        tomb_cut = tombs[k];
+        total -= (uint64_t)(k + 1) * kTomb;
+    }
+    uint64_t cap = std::max(kLogCapMin, 2 * live);
+    if (total * 4 >= cap * 3) {
+        std::sort(store0.begin(), store0.end(), by_pos);
+        for (const Cand& c : store0) {
+            if (total * 4 < cap * 3)
+                break;
+            store_cut = c.pos;
+            total -= c.n;
+            nrec--;
+        }
+    }
+    if (unknown_bytes > kLogUnknownMax) {
+        std::sort(unknown.begin(), unknown.end(), by_pos);
+        for (const Cand& c : unknown) {
+            if (unknown_bytes <= kLogUnknownMax)
+                break;
+            unknown_cut = c.pos;
+            unknown_bytes -= c.n;
+            total -= c.n;
+            nrec--;
+        }
+    }
+    if (nrec > kRecMax || kBaseHead + total > kBaseMax)
+        return Done::Cap;
+    size_t ntomb = std::min(tombs.size(), kLogTombsMax);
+    std::vector<Cand>().swap(gone);
+    std::vector<Cand>().swap(store0);
+    std::vector<Cand>().swap(unknown);
+    std::vector<uint64_t>().swap(tombs);
+    Head nh = hd;
+    auto drop = [&nh](uint64_t pos, uint64_t origin, uint64_t hlc) {
+        nh.floor = std::max(nh.floor, pos);
+        if (!origin)
+            return;
+        for (auto& d : nh.drops)
+            if (d.first == origin) {
+                d.second = std::max(d.second, hlc);
+                return;
+            }
+        nh.drops.emplace_back(origin, hlc);
+    };
+    auto moved = [&hd](uint64_t origin, uint64_t hlc) { return hd.rfrom && origin == hd.rfrom && hlc > hd.rlow; };
+    auto collapse = [&](const Item& x) { return cat(x) == Cat::Live && (x.flags & kLogGone) && x.pos <= gone_cut; };
+    mode_t m = s.mode();
+    std::string base = s.files + "base";
+    Rows rows;
+    rows.reserve(nrec + ntomb);
+    auto nb = std::make_shared<Base>();
+    nb->offs.reserve(nrec);
+    uint64_t off = kBaseHead, top = old.pos;
+    if (!tl.empty())
+        top = std::max(top, take<uint64_t>(tl.back().data()));
+    Out out_file;
+    std::vector<uint8_t> zero(kBaseHead, 0), copy;
+    errno = 0;
+    ok = out_file.open(base, m);
+    out_file.put(zero.data(), zero.size());
+    ok = ok && each(old, bfd, tl, last, stop, [&](const Item& x) {
+        if (x.tomb || collapse(x))
+            return true;
+        Cat c = cat(x);
+        if ((c == Cat::Unknown && x.pos <= unknown_cut) || (c == Cat::Store0 && x.pos <= store_cut)) {
+            drop(x.pos, x.origin, x.hlc);
+            return true;
+        }
+        nb->offs.push_back((uint32_t)off);
+        rows.emplace_back(x.pos, (uint32_t)off);
+        if (moved(x.origin, x.hlc)) {
+            copy.assign(x.p, x.p + x.n);
+            memcpy(copy.data() + 25, &hd.rto, sizeof hd.rto);
+            uint32_t crc = crc32(copy.data(), copy.size() - 4);
+            memcpy(copy.data() + copy.size() - 4, &crc, sizeof crc);
+            out_file.put(copy.data(), copy.size());
+        } else {
+            out_file.put(x.p, x.n);
+        }
+        off += x.n;
+        return true;
+    });
+    nb->tombs_at = off;
+    ok = ok && each(old, bfd, tl, last, stop, [&](const Item& x) {
+        if (!x.tomb && !collapse(x))
+            return true;
+        Tomb tb;
+        tb.pos = x.pos;
+        tb.kind = x.kind;
+        tb.key = x.key;
+        tb.hlc = x.hlc;
+        tb.origin = moved(x.origin, x.hlc) ? hd.rto : x.origin;
+        if (tb.pos <= tomb_cut) {
+            drop(tb.pos, tb.origin, tb.hlc);
+            return true;
+        }
+        std::vector<uint8_t> bt = tomb_bytes(tb);
+        rows.emplace_back(tb.pos, (uint32_t)off);
+        out_file.put(bt.data(), bt.size());
+        off += kTomb;
+        nb->ntomb++;
+        return true;
+    });
+    while (nh.drops.size() > kLogDropsMax)
+        nh.drops.erase(std::min_element(nh.drops.begin(), nh.drops.end(),
+                                        [](const std::pair<uint64_t, uint64_t>& a,
+                                           const std::pair<uint64_t, uint64_t>& b) { return a.second < b.second; }));
+    nh.pos = std::max(nh.pos, top);
+    std::vector<uint8_t> hb(kBaseMagic, kBaseMagic + 6), head = head_bytes(nh), th(kTailMagic, kTailMagic + 6);
+    put_le(hb, nh.epoch);
+    put_le(hb, top);
+    put_le(hb, (uint32_t)nb->offs.size());
+    put_le(hb, nb->ntomb);
+    put_le(th, nh.card);
+    put_le(th, nh.epoch);
+    ok = ok && !stop.load() && out_file.patch(0, hb.data(), hb.size()) &&
+         write_atomic(s.files + "head", head.data(), head.size(), "", m) && out_file.done() &&
+         idx_put(s.files + "idx", rows, nh.epoch, top, m) &&
+         write_atomic(s.files + "tail", th.data(), th.size(), "", m);
+    if (ok && nh.rfrom) {
+        nh.rfrom = nh.rto = nh.rlow = 0;
+        head = head_bytes(nh);
+        ok = write_atomic(s.files + "head", head.data(), head.size(), "", m);
+    }
+    if (ok) {
+        out.tfd = fd_open(s.files + "tail", O_WRONLY | O_APPEND);
+        out.bfd = fd_open(base, O_RDONLY);
+        out.ifd = fd_open(s.files + "idx", O_RDONLY);
+        ok = out.tfd && out.bfd && out.ifd;
+    }
+    if (!ok) {
+        err = errno;
+        return stop.load() ? Done::Stop : Done::Fail;
+    }
+    nb->epoch = nh.epoch;
+    nb->pos = top;
+    nb->size = off;
+    out.base = nb;
+    out.h = nh;
+    return Done::Ok;
+}
+
+}
+
+std::vector<uint8_t> log_bytes(const LogEntry& e)
+{
+    std::vector<uint8_t> b(4, 0);
+    b.push_back(e.version);
+    b.push_back((uint8_t)e.kind);
+    b.push_back(e.item.flags);
+    b.push_back(e.clock);
+    put_le(b, e.hlc);
+    put_le(b, e.origin);
+    put_le(b, e.key);
+    put_le(b, e.item.size);
+    put_le(b, e.item.mtime);
+    put_le(b, e.item.crc);
+    b.insert(b.end(), e.item.sha256.begin(), e.item.sha256.end());
+    put_le(b, e.item.moved);
+    b.push_back((uint8_t)e.prov.by_kind);
+    put_le(b, e.prov.by);
+    put_le(b, e.prov.at);
+    put_str(b, e.item.name);
+    put_str(b, e.prov.source);
+    put_str(b, e.prov.credit);
+    put_str(b, e.item.value);
+    uint32_t len = (uint32_t)(b.size() - 4);
+    memcpy(b.data(), &len, sizeof len);
+    return b;
+}
+
+bool log_parse(const std::vector<uint8_t>& b, LogEntry& e)
+{
+    const uint8_t* p = b.data();
+    size_t n = b.size();
+    if (n < 4 + kFixed || n - 4 > kLogEntryMax || take<uint32_t>(p) != n - 4 || !p[4])
+        return false;
+    e.version = p[4];
+    e.kind = (LogKind)p[5];
+    e.item.flags = p[6];
+    e.clock = p[7];
+    e.hlc = take<uint64_t>(p + 8);
+    e.origin = take<uint64_t>(p + 16);
+    e.key = take<uint64_t>(p + 24);
+    e.item.size = take<uint64_t>(p + 32);
+    e.item.mtime = take<int64_t>(p + 40);
+    e.item.crc = take<uint32_t>(p + 48);
+    memcpy(e.item.sha256.data(), p + 52, e.item.sha256.size());
+    e.item.moved = take<uint64_t>(p + 84);
+    e.prov.by_kind = (LogBy)p[92];
+    e.prov.by = take<uint64_t>(p + 93);
+    e.prov.at = take<int64_t>(p + 101);
+    size_t at = 109;
+    auto str = [&](std::string& s, size_t cap) {
+        if (at + 2 > n)
+            return false;
+        size_t k = take<uint16_t>(p + at);
+        at += 2;
+        if (k > cap || at + k > n)
+            return false;
+        s.assign((const char*)p + at, k);
+        at += k;
+        return true;
+    };
+    return str(e.item.name, kLogNameMax) && str(e.prov.source, kLogMetaMax) && str(e.prov.credit, kLogMetaMax) &&
+           str(e.item.value, kLogValueMax);
+}
+
+bool log_key(LogKind kind, const std::string& name, const std::string& value, uint64_t& key)
+{
+    const uint8_t* v = (const uint8_t*)value.data();
+    switch (kind) {
+    case LogKind::File:
+    case LogKind::Playlist:
+    case LogKind::Lyric:
+    case LogKind::Offset:
+    case LogKind::Preset:
+    case LogKind::EqFile:
+    case LogKind::Setting:
+    case LogKind::Pin:
+    case LogKind::Book:
+        key = hash64(name);
+        return true;
+    case LogKind::Artist:
+    case LogKind::Source:
+        key = artist_key(name);
+        return true;
+    case LogKind::History:
+        if (value.size() < 8)
+            return false;
+        key = hash64(name, take<uint64_t>(v));
+        return true;
+    case LogKind::ArtBlock: {
+        if (value.size() < 9)
+            return false;
+        std::vector<uint8_t> b;
+        put_le(b, artist_key(name));
+        b.insert(b.end(), v, v + 8);
+        key = hash64(std::string_view((const char*)b.data(), b.size()));
+        return true;
+    }
+    case LogKind::PlRow: {
+        if (value.size() < 2)
+            return false;
+        size_t n = take<uint16_t>(v);
+        if (value.size() < 2 + n + 4 + 8)
+            return false;
+        key = hash64(name + "\n" + value.substr(2, n) + "\n" + std::to_string(take<uint32_t>(v + 2 + n)));
+        return true;
+    }
+    }
+    return false;
+}
+
+std::vector<std::string> path_of(const Snapshot& s, const std::vector<uint64_t>& ids)
+{
+    std::vector<uint32_t> tracks = link_tracks(s, ids);
+    std::vector<std::string> paths, out(ids.size());
+    std::vector<uint8_t> ok;
+    if (!s.paths(tracks, paths, ok))
+        return out;
+    for (size_t i = 0; i < ids.size(); i++)
+        if (ok[i])
+            out[i] = track_key(paths[i], track_sub(s.track(tracks[i])));
+    return out;
+}
+
+std::vector<uint64_t> track_of(const Snapshot& s, const std::vector<std::string>& keys)
+{
+    std::vector<uint64_t> out(keys.size(), 0);
+    std::unordered_map<std::string, std::vector<size_t>> want;
+    for (size_t i = 0; i < keys.size(); i++)
+        want[keys[i]].push_back(i);
+    std::vector<uint32_t> slice;
+    std::vector<std::string> paths;
+    std::vector<uint8_t> ok;
+    for (uint32_t first = 0; first < s.tracks() && !want.empty(); first += kSlice) {
+        slice.clear();
+        for (uint32_t t = first; t < s.tracks() && t - first < kSlice; t++)
+            slice.push_back(t);
+        if (!s.paths(slice, paths, ok))
+            break;
+        for (size_t j = 0; j < slice.size(); j++) {
+            if (!ok[j])
+                continue;
+            auto it = want.find(track_key(paths[j], track_sub(s.track(slice[j]))));
+            if (it == want.end())
+                continue;
+            for (size_t i : it->second)
+                out[i] = s.track(slice[j]).id;
+            want.erase(it);
+        }
+    }
+    return out;
+}
+
+bool ChgLog::hooks_before_wire(LogHooks h)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (wired_)
+        return false;
+    hooks_ = std::move(h);
+    return true;
+}
+
+ChgLog::ScopeRef ChgLog::scope(uint64_t card, uint8_t kind) const
+{
+    bool unit = kind < kLogKinds ? has_kind(kUnitKinds, kind) : !card;
+    if (unit)
+        return card ? ScopeRef() : unit_;
+    return card && card_ && card_->id == card ? card_ : ScopeRef();
+}
+
+void ChgLog::enter(const ChgScope& s)
+{
+    if (s.unit)
+        return;
+    in_.push_back(self_tid());
+    tid_ = in_.front();
+}
+
+void ChgLog::leave(const ChgScope& s)
+{
+    if (s.unit)
+        return;
+    auto it = std::find(in_.begin(), in_.end(), self_tid());
+    if (it != in_.end())
+        in_.erase(it);
+    tid_ = in_.empty() ? 0 : in_.front();
+}
+
+uint64_t ChgLog::top(const ChgScope& s) const { return std::max(s.log ? s.log->h.hwm : 0, s.pend.hwm); }
+
+void ChgLog::wire(Persist& p, const std::string& unit_files)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    wired_ = true;
+    persist_ = &p;
+    unit_ = std::make_shared<ChgScope>();
+    unit_->unit = true;
+    unit_->usable = true;
+    unit_->files = unit_files;
+    unit_->want = true;
+    open(unit_);
+}
+
+void ChgLog::mount(const std::string& root, const std::string& dir, const CardPin& pin)
+{
+    auto s = std::make_shared<ChgScope>();
+    s->root = root;
+    s->dir = dir;
+    s->id = pin.id;
+    s->parent = pin.parent;
+    s->files = root + "/" + kCardDir + "/" + kLogDir + "/";
+    s->usable = pin.id && pin.state != CardIdState::IoError && !dir.empty();
+    std::lock_guard<std::mutex> l(mu_);
+    if (card_)
+        card_->gone = true;
+    card_ = s;
+    s->want = s->usable;
+    open(s);
+}
+
+void ChgLog::hold(bool gone)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    hold_ = true;
+    if (!card_)
+        return;
+    if (gone) {
+        if (card_->refused_at && clock_ms(CLOCK_MONOTONIC) - card_->refused_at <= kPullMs &&
+            refused_card_ == card_->id && refused_ > 0)
+            refused_--;
+        card_->gone = true;
+        card_->refused_at = 0;
+    }
+    if (card_->log && (card_->log->bfd || card_->log->ifd || card_->log->tfd)) {
+        card_->log->bfd.reset();
+        card_->log->ifd.reset();
+        card_->log->tfd.reset();
+        card_->closed = true;
+    }
+}
+
+bool ChgLog::held()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return !hold_ || in_.empty();
+}
+
+void ChgLog::drop_card()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (!card_ || card_->gone)
+        return;
+    card_->gone = true;
+    if (card_->log) {
+        card_->log->bfd.reset();
+        card_->log->ifd.reset();
+        card_->log->tfd.reset();
+    }
+}
+
+void ChgLog::resume()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    hold_ = false;
+    if (!card_ || card_->gone)
+        return;
+    if (card_->closed)
+        card_->reopen = true;
+    open(card_);
+}
+
+void ChgLog::audible(bool on)
+{
+    if (audible_.exchange(on) == on || on)
+        return;
+    std::lock_guard<std::mutex> l(mu_);
+    if (card_ && !card_->gone && !card_->ro && card_->log &&
+        (card_->log->bytes >= kLogTailMax || card_->state == LogState::Full || card_->compact_due))
+        schedule(card_);
+}
+
+void ChgLog::ready()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (card_)
+        open(card_);
+    if (unit_)
+        open(unit_);
+}
+
+void ChgLog::open(const ScopeRef& s)
+{
+    if (s->gone || !persist_ || (!s->unit && hold_))
+        return;
+    if (s->reopen.exchange(false)) {
+        persist_->call(s->files + "head", [this, s] { reopen_job(s); }, [s] { s->reopen = true; });
+        return;
+    }
+    if (!ident_.unit() || !s->want.exchange(false))
+        return;
+    persist_->call(s->files + "head", [this, s] { open_job(s); }, [s] { s->want = true; });
+}
+
+void ChgLog::retry(const ScopeRef& s)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    s->want = !s->gone;
+}
+
+void ChgLog::refuse(const ScopeRef& s, const std::string& what, int err, bool head)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    s->state = LogState::NotReady;
+    if (head && !s->unit && !s->gone) {
+        refused_ = refused_card_ == s->id ? refused_ + 1 : 1;
+        refused_card_ = s->id;
+        s->refused_at = clock_ms(CLOCK_MONOTONIC);
+    }
+    if (!s->gone)
+        fprintf(stderr, "funeos: chglog: %s not read or written: %s, no log this mount\n", what.c_str(),
+                strerror(err ? err : EIO));
+}
+
+void ChgLog::open_job(const ScopeRef& s)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (s->gone)
+            return;
+        if (!s->unit && hold_) {
+            s->want = true;
+            return;
+        }
+        enter(*s);
+    }
+    open_io(s);
+    std::lock_guard<std::mutex> l(mu_);
+    leave(*s);
+}
+
+void ChgLog::open_io(const ScopeRef& s)
+{
+    const std::atomic<bool>& stop = s->unit ? kNever : hold_;
+    struct statvfs v;
+    bool ro = !s->unit && statvfs(s->root.c_str(), &v) == 0 && (v.f_flag & ST_RDONLY);
+    auto lg = std::make_unique<Log>();
+    uint64_t me = ident_.unit(), ceiling = ident_.ceiling(), own = 0, ep = 0;
+    int err = 0;
+    bool rewrite = true, forced;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        forced = !s->unit && refused_card_ == s->id && refused_ >= kHeadTries;
+    }
+    Got h = forced ? Got::Bad : head_read(s->files + "head", lg->h, err), b = Got::None, t = Got::None;
+    if (h == Got::Ok && (b = base_read(s->files + "base", *lg, me, own, err, stop)) == Got::Ok)
+        t = tail_read(s->files + "tail", *lg, !ro, me, own, rewrite, err);
+    if (b == Got::Stop) {
+        retry(s);
+        return;
+    }
+    if (h == Got::Unread || b == Got::Unread || t == Got::Unread) {
+        refuse(s, s->files, err, h == Got::Unread);
+        return;
+    }
+    if (!ident_.plausible(lg->h.hwm)) {
+        fprintf(stderr, "funeos: chglog: %s is stamped past this unit's clock\n", s->files.c_str());
+        lg = std::make_unique<Log>();
+        h = Got::Bad;
+        own = 0;
+    }
+    bool had = h == Got::Ok && b == Got::Ok;
+    Pend pd;
+    if (!s->unit && pend_read(s->pend_path(), pd) && pd.card != s->id) {
+        if (s->parent && pd.card == s->parent) {
+            pd.card = s->id;
+        } else {
+            fprintf(stderr, "funeos: chglog: %s names card %016llx, left out\n", s->pend_path().c_str(),
+                    (unsigned long long)pd.card);
+            pd = Pend{};
+        }
+    }
+    if (!ident_.plausible(pd.hwm)) {
+        Pend kept;
+        kept.card = pd.card;
+        kept.epoch = pd.epoch;
+        kept.pos = pd.pos;
+        kept.dirty = true;
+        for (size_t i = 0; i < pd.recs.size(); i++) {
+            uint64_t hlc = take<uint64_t>(pd.recs[i].data() + 17);
+            if (!ident_.plausible(hlc))
+                continue;
+            kept.hwm = std::max(kept.hwm, hlc);
+            kept.bytes += 1 + pd.recs[i].size();
+            kept.here_only.push_back(pd.here_only[i]);
+            kept.recs.push_back(std::move(pd.recs[i]));
+        }
+        fprintf(stderr, "funeos: chglog: %s has %zu entries stamped past this unit's clock, left out\n",
+                s->pend_path().c_str(), pd.recs.size() - kept.recs.size());
+        pd = std::move(kept);
+    }
+    for (const auto& r : pd.recs)
+        if (me && take<uint64_t>(r.data() + 25) == me)
+            own = std::max(own, take<uint64_t>(r.data() + 17));
+    bool clashed = s->unit && me && own > ceiling;
+    if (!s->unit && me && own > ceiling && ident_.see(Stamp{own, 0}))
+        ceiling = ident_.ceiling();
+    if (!s->unit && me && own > ceiling) {
+        refuse(s, s->files, EINVAL, false);
+        return;
+    }
+    if (ro || h == Got::Newer) {
+        if (!had || t != Got::Ok)
+            lg.reset();
+        if ((!lg && !ident_.epoch(ep)) || (!pd.epoch && !ident_.epoch(pd.epoch))) {
+            retry(s);
+            return;
+        }
+        pd.card = s->id;
+        if (lg && !idx_ok(s->files + "idx", *lg->base, lg->bfd->fd, lg->ifd))
+            idx_rows(*lg->base, lg->bfd->fd, lg->base->rows);
+        if (!ident_.see(Stamp{std::max(lg ? lg->h.hwm : 0, pd.hwm), 0})) {
+            int e = errno;
+            if (ident_.unit())
+                refuse(s, s->files, e, false);
+            else
+                retry(s);
+            return;
+        }
+        if (lg) {
+            lg->dpos = lg->h.pos;
+            lg->dhwm = lg->h.hwm;
+        }
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            if (s->gone)
+                return;
+            if (lg && hold_) {
+                lg->bfd.reset();
+                lg->ifd.reset();
+                s->closed = true;
+            }
+            s->ro = true;
+            s->log = std::move(lg);
+            s->pend = std::move(pd);
+            s->seed_epoch = ep;
+            s->state = LogState::Pending;
+            if (refused_card_ == s->id)
+                refused_ = 0;
+        }
+        if (clashed)
+            ident_.clash();
+        log_info("funeos: chglog: %s read only, its entries kept in %s\n", s->root.c_str(), s->pend_path().c_str());
+        seen(s);
+        return;
+    }
+    Seen sn;
+    bool roll = had && !s->unit && seen_read(s->dir + "/" + kLogSeen, sn) && sn.card == lg->h.card &&
+                sn.epoch == lg->h.epoch && (lg->h.pos < sn.pos || lg->h.hwm < sn.hwm);
+    bool rehead = had && !s->unit && lg->h.card != s->id;
+    bool renew = had && t != Got::Ok;
+    if ((!had || roll || rehead || renew) && !ident_.epoch(ep)) {
+        retry(s);
+        return;
+    }
+    mode_t m = s->mode();
+    errno = 0;
+    bool wrote = true;
+    if (!had) {
+        if (h != Got::None) {
+            std::string kept = aside(s->files, "base", ep), kept_tail = aside(s->files, "tail", ep);
+            ::unlink((s->files + "idx").c_str());
+            fprintf(stderr, "funeos: chglog: %s does not check%s%s%s%s, a new log\n", s->files.c_str(),
+                    kept.empty() ? "" : ", kept as ", kept.c_str(),
+                    kept_tail.empty() ? "" : kept.empty() ? ", kept as " : " and ", kept_tail.c_str());
+        }
+        wrote = log_create(*s, *lg, ep);
+        if (wrote)
+            log_info("funeos: chglog: a new log in %s\n", s->files.c_str());
+    } else {
+        if (rehead) {
+            log_info("funeos: chglog: %s named card %016llx, now %016llx, a new epoch\n", s->files.c_str(),
+                     (unsigned long long)lg->h.card, (unsigned long long)s->id);
+            lg->h.card = s->id;
+            lg->h.inherit = kCardKinds;
+            lg->h.inherit_pos = lg->h.pos;
+        } else if (roll) {
+            log_info("funeos: chglog: %s is behind this unit's last read, a new epoch\n", s->files.c_str());
+        }
+        if (renew) {
+            std::string kept = t == Got::Bad ? aside(s->files, "tail", ep) : "";
+            fprintf(stderr, "funeos: chglog: %stail is missing or does not check%s%s, a new epoch\n",
+                    s->files.c_str(), kept.empty() ? "" : ", kept as ", kept.c_str());
+        }
+        if (rehead || roll || renew) {
+            lg->h.epoch = ep;
+            rewrite = true;
+            std::vector<uint8_t> hb = head_bytes(lg->h);
+            if (!write_atomic(s->files + "head", hb.data(), hb.size(), "", m)) {
+                int e = errno;
+                if (e == EROFS)
+                    retry(s);
+                else
+                    refuse(s, s->files + "head", e, true);
+                return;
+            }
+        }
+        wrote = (idx_ok(s->files + "idx", *lg->base, lg->bfd->fd, lg->ifd) ||
+                 idx_make(s->files + "idx", *lg->base, lg->bfd->fd, m, lg->ifd)) &&
+                (rewrite ? tail_put(s->files + "tail", *lg, m) : tail_open(s->files + "tail", *lg));
+    }
+    if (!wrote) {
+        int e = errno;
+        if (e == EROFS)
+            retry(s);
+        else
+            refuse(s, s->files, e, false);
+        return;
+    }
+    if (!ident_.see(Stamp{std::max(lg->h.hwm, pd.hwm), 0})) {
+        retry(s);
+        return;
+    }
+    lg->dpos = lg->h.pos;
+    lg->dhwm = lg->h.hwm;
+    size_t merged = 0;
+    Pend left;
+    left.card = s->id;
+    left.epoch = pd.epoch;
+    uint64_t hi = ident_.hlc();
+    for (size_t i = 0; i < pd.recs.size(); i++) {
+        const auto& r = pd.recs[i];
+        Rec x;
+        LogRec cur;
+        if (!rec_parse(r.data(), r.size(), x))
+            continue;
+        int got = -1;
+        if (lg->bytes < kLogTailHard) {
+            got = base_find(*lg->base, lg->bfd->fd, x.kind, x.key, cur);
+            auto it = lg->at.find({x.kind, x.key});
+            if (it != lg->at.end()) {
+                rec_out(lg->tail[it->second].data(), lg->tail[it->second].size(), cur);
+                got = 1;
+            }
+        }
+        if (got < 0) {
+            left.recs.push_back(r);
+            left.here_only.push_back(pd.here_only[i]);
+            left.bytes += 1 + r.size();
+            continue;
+        }
+        bool flip = got && !cur.tomb && cur.hlc == x.hlc && cur.origin == x.origin && cur.here != (x.here != 0);
+        if (!got || above(x.hlc, x.origin, cur.hlc, cur.origin) || flip) {
+            log_append(*lg, hi, r.data() + 9, r.size() - kRecHead, x.here);
+            merged++;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (s->gone)
+            return;
+        if (hold_) {
+            lg->bfd.reset();
+            lg->ifd.reset();
+            lg->tfd.reset();
+            s->closed = true;
+        }
+        s->ro = false;
+        s->log = std::move(lg);
+        s->state = LogState::Ok;
+        s->compact_due = pd.epoch != 0;
+        if (refused_card_ == s->id)
+            refused_ = 0;
+    }
+    if (clashed)
+        ident_.clash();
+    if (!pd.epoch) {
+        seen(s);
+        return;
+    }
+    if (!flush(s))
+        return;
+    compact(s);
+    if (left.recs.empty()) {
+        if (::unlink(s->pend_path().c_str()) == 0)
+            fsync_dir(s->dir);
+    } else {
+        std::vector<uint8_t> pb = pend_bytes(left);
+        errno = 0;
+        if (!write_atomic(s->pend_path(), pb.data(), pb.size(), "", board::kDataMode))
+            fprintf(stderr, "funeos: chglog: %s not written: %s\n", s->pend_path().c_str(),
+                    strerror(errno ? errno : EIO));
+    }
+    log_info("funeos: chglog: %zu of %zu pending entries went into %s, %zu stay pending\n", merged, pd.recs.size(),
+             s->files.c_str(), left.recs.size());
+}
+
+void ChgLog::reopen_job(const ScopeRef& s)
+{
+    std::shared_ptr<Base> b;
+    Head h;
+    uint64_t size = 0;
+    bool ro = false;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (s->gone || !s->log || !s->log->base || !s->closed || hold_)
+            return;
+        b = s->log->base;
+        h = s->log->h;
+        size = s->log->tsize;
+        ro = s->ro;
+        enter(*s);
+    }
+    FdRef bfd, ifd, tfd;
+    bool ok = base_same(s->files + "base", *b, bfd) &&
+              (b->rows.size() == b->count() || idx_ok(s->files + "idx", *b, -1, ifd)) &&
+              tail_same(s->files + "tail", h, size, ro ? nullptr : &tfd);
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (!s->gone && s->log && s->log->base == b && !hold_) {
+            if (ok) {
+                s->log->bfd = std::move(bfd);
+                s->log->ifd = std::move(ifd);
+                s->log->tfd = std::move(tfd);
+                s->closed = false;
+                if (s->log->written < s->log->tail.size() || s->compact_due)
+                    schedule(s);
+            } else {
+                s->state = LogState::NotReady;
+                fprintf(stderr, "funeos: chglog: %s changed while the card was held, no log until the next mount\n",
+                        s->files.c_str());
+            }
+        } else if (!s->gone && hold_) {
+            s->reopen = true;
+        }
+    }
+    bfd.reset();
+    ifd.reset();
+    tfd.reset();
+    bool head = ok && s->head_due.load();
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        leave(*s);
+    }
+    if (head)
+        head_job(s);
+}
+
+void ChgLog::schedule(const ScopeRef& s)
+{
+    if (!persist_ || s->queued.exchange(true))
+        return;
+    persist_->call(s->ro ? s->pend_path() : s->files + "tail", [this, s] { flush(s); }, [s] { s->queued = false; });
+}
+
+bool ChgLog::flush(const ScopeRef& s)
+{
+    std::vector<std::vector<uint8_t>> batch;
+    std::vector<uint8_t> pb;
+    FdRef fd;
+    size_t from = 0;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        s->queued = false;
+        if (s->gone)
+            return false;
+        if (s->ro) {
+            if (!s->pend.dirty)
+                return true;
+            pb = pend_bytes(s->pend);
+            s->pend.dirty = false;
+        } else {
+            if (!s->log || s->state == LogState::NotReady || !s->log->tfd || (!s->unit && hold_))
+                return false;
+            from = s->log->written;
+            batch.assign(s->log->tail.begin() + (ptrdiff_t)from, s->log->tail.end());
+            fd = s->log->tfd;
+            enter(*s);
+        }
+    }
+    if (!pb.empty()) {
+        errno = 0;
+        if (mkdirs(s->dir, dir_mode(board::kDataMode)) &&
+            write_atomic(s->pend_path(), pb.data(), pb.size(), "", board::kDataMode))
+            return true;
+        int e = errno;
+        std::lock_guard<std::mutex> l(mu_);
+        s->pend.dirty = true;
+        if (!s->said)
+            fprintf(stderr, "funeos: chglog: %s not written: %s\n", s->pend_path().c_str(), strerror(e ? e : EIO));
+        s->said = true;
+        return false;
+    }
+    int err = 0;
+    uint64_t n = 0;
+    for (const auto& r : batch) {
+        if (!write_all(fd->fd, r.data(), r.size())) {
+            err = errno ? errno : EIO;
+            break;
+        }
+        n += r.size();
+    }
+    if (!err && !batch.empty() && fsync(fd->fd) != 0)
+        err = errno ? errno : EIO;
+    fd.reset();
+    bool big;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        leave(*s);
+        if (s->gone || !s->log)
+            return false;
+        if (err) {
+            failed(s, err);
+            return false;
+        }
+        Log& lg = *s->log;
+        lg.written = from + batch.size();
+        lg.tsize += n;
+        for (const auto& r : batch) {
+            lg.dpos = std::max(lg.dpos, take<uint64_t>(r.data()));
+            lg.dhwm = std::max(lg.dhwm, take<uint64_t>(r.data() + 17));
+        }
+        big = lg.bytes >= kLogTailMax || s->state == LogState::Full || s->compact_due;
+    }
+    if (big)
+        compact(s);
+    seen(s);
+    return true;
+}
+
+bool ChgLog::to_pend(const ScopeRef& s)
+{
+    if (s->unit || !s->log || (!s->pend.epoch && !ident_.epoch(s->pend.epoch)))
+        return false;
+    Log& lg = *s->log;
+    std::vector<std::vector<uint8_t>> left(lg.tail.begin() + (ptrdiff_t)lg.written, lg.tail.end());
+    lg.tail.resize(lg.written);
+    retail(lg);
+    lg.tfd.reset();
+    s->ro = true;
+    s->state = LogState::Pending;
+    s->pend.card = s->id;
+    for (const auto& r : left)
+        pend_put(s, r.data() + 9, r.size() - kRecHead, r[8], false);
+    fprintf(stderr, "funeos: chglog: %s went read only, %zu entries kept in %s\n", s->root.c_str(), left.size(),
+            s->pend_path().c_str());
+    return true;
+}
+
+void ChgLog::failed(const ScopeRef& s, int err)
+{
+    if (err == EROFS && to_pend(s))
+        return;
+    Log& lg = *s->log;
+    size_t left = lg.tail.size() - lg.written;
+    lg.tail.resize(lg.written);
+    retail(lg);
+    s->state = err == ENOSPC ? LogState::Full : LogState::NotReady;
+    fprintf(stderr, "funeos: chglog: %stail not written: %s, %zu entries left to the next find\n", s->files.c_str(),
+            strerror(err), left);
+}
+
+void ChgLog::seen(const ScopeRef& s)
+{
+    Seen sn;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (s->unit || s->gone || !s->log)
+            return;
+        sn = Seen{s->log->h.card, s->log->h.epoch, s->log->dpos, s->log->dhwm};
+    }
+    std::vector<uint8_t> b = seen_bytes(sn);
+    std::string path = s->dir + "/" + kLogSeen;
+    errno = 0;
+    if (!mkdirs(s->dir, dir_mode(board::kDataMode)) ||
+        !write_atomic(path, b.data(), b.size(), "", board::kDataMode))
+        fprintf(stderr, "funeos: chglog: %s not written: %s\n", path.c_str(), strerror(errno ? errno : EIO));
+}
+
+bool ChgLog::compact(const ScopeRef& s)
+{
+    std::shared_ptr<Base> old;
+    FdRef bfd;
+    std::vector<std::vector<uint8_t>> tl;
+    Head hd;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (s->gone || s->ro || !s->log || !s->log->base || !s->log->bfd || (!s->unit && hold_) ||
+            (s->log->capped && s->log->written <= s->log->capped_n))
+            return false;
+        if (!s->log->written && s->state != LogState::Full && !s->compact_due)
+            return true;
+        if (!s->unit && audible_)
+            return false;
+        old = s->log->base;
+        bfd = s->log->bfd;
+        tl.assign(s->log->tail.begin(), s->log->tail.begin() + (ptrdiff_t)s->log->written);
+        hd = s->log->h;
+        enter(*s);
+    }
+    Built nb;
+    int e = 0;
+    Done r = compact_io(*s, *old, bfd->fd, tl, hd, s->unit ? kNever : hold_, nb, e);
+    bfd.reset();
+    std::lock_guard<std::mutex> l(mu_);
+    bool ok = r == Done::Ok && !s->gone && s->log;
+    if (ok) {
+        Log& lg = *s->log;
+        lg.base = nb.base;
+        if (hold_) {
+            lg.bfd.reset();
+            lg.ifd.reset();
+            lg.tfd.reset();
+            s->closed = true;
+        } else {
+            lg.bfd = std::move(nb.bfd);
+            lg.ifd = std::move(nb.ifd);
+            lg.tfd = std::move(nb.tfd);
+        }
+        lg.tail.erase(lg.tail.begin(), lg.tail.begin() + (ptrdiff_t)tl.size());
+        lg.written -= tl.size();
+        retail(lg);
+        lg.h.floor = nb.h.floor;
+        lg.h.drops = nb.h.drops;
+        if (hd.rfrom && lg.h.rfrom == hd.rfrom)
+            lg.h.rfrom = lg.h.rto = lg.h.rlow = 0;
+        lg.dpos = std::max(lg.dpos, nb.base->pos);
+        lg.tsize = kFileHead;
+        s->compact_due = false;
+        s->head_due = false;
+        if (s->state == LogState::Full)
+            s->state = LogState::Ok;
+        s->said = false;
+        lg.capped = false;
+    } else if (r == Done::Room && !s->gone) {
+        if (s->state == LogState::Ok)
+            s->state = LogState::Full;
+        if (!s->said)
+            fprintf(stderr, "funeos: chglog: %s has no room to compact, card log full\n", s->files.c_str());
+        s->said = true;
+    } else if (r == Done::Cap && !s->gone && s->log) {
+        if (s->state == LogState::Ok)
+            s->state = LogState::Full;
+        if (!s->log->capped)
+            fprintf(stderr, "funeos: chglog: %s would pass %u entries or %llu MiB compacted, full but for removals\n",
+                    s->files.c_str(), (unsigned)kRecMax, (unsigned long long)(kBaseMax >> 20));
+        s->log->capped = true;
+        s->log->capped_n = tl.size();
+    } else if (r == Done::Fail && !s->gone && s->log && !(e == EROFS && to_pend(s))) {
+        s->state = e == ENOSPC ? LogState::Full : LogState::NotReady;
+        fprintf(stderr, "funeos: chglog: %s not compacted: %s\n", s->files.c_str(), strerror(e ? e : EIO));
+    }
+    nb.bfd.reset();
+    nb.ifd.reset();
+    nb.tfd.reset();
+    leave(*s);
+    return ok;
+}
+
+void ChgLog::head_job(const ScopeRef& s)
+{
+    std::vector<uint8_t> hb;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (s->gone || s->ro || !s->log)
+            return;
+        if (!s->unit && (hold_ || s->closed)) {
+            s->head_due = true;
+            return;
+        }
+        hb = head_bytes(s->log->h);
+        s->head_due = false;
+        enter(*s);
+    }
+    bool ok = write_atomic(s->files + "head", hb.data(), hb.size(), "", s->mode());
+    int e = errno;
+    std::lock_guard<std::mutex> l(mu_);
+    leave(*s);
+    if (!ok) {
+        s->head_due = true;
+        fprintf(stderr, "funeos: chglog: %shead not written: %s\n", s->files.c_str(), strerror(e));
+    }
+}
+
+int ChgLog::fetch(std::unique_lock<std::mutex>& l, const ScopeRef& s, uint8_t kind, uint64_t key, LogRec& out)
+{
+    for (int tries = 0; tries < kTries; tries++) {
+        if (s->gone || s->state == LogState::NotReady)
+            return -1;
+        if (s->ro)
+            for (const auto& r : s->pend.recs)
+                if (key_of(r) == KindKey{kind, key}) {
+                    rec_out(r.data(), r.size(), out);
+                    return 1;
+                }
+        if (!s->log)
+            return 0;
+        Log* lg = s->log.get();
+        auto it = lg->at.find({kind, key});
+        if (it != lg->at.end()) {
+            rec_out(lg->tail[it->second].data(), lg->tail[it->second].size(), out);
+            return 1;
+        }
+        std::shared_ptr<Base> b = lg->base;
+        if (!b || (b->offs.empty() && !b->ntomb))
+            return 0;
+        FdRef fd = lg->bfd;
+        if (!fd)
+            return -1;
+        enter(*s);
+        l.unlock();
+        LogRec r;
+        int got = base_find(*b, fd->fd, kind, key, r);
+        fd.reset();
+        l.lock();
+        leave(*s);
+        if (s->gone || s->log.get() != lg || lg->base != b || lg->at.count({kind, key}))
+            continue;
+        if (got > 0)
+            out = std::move(r);
+        return got;
+    }
+    return -1;
+}
+
+LogPut ChgLog::pend_put(const ScopeRef& s, const uint8_t* e, size_t n, uint8_t on, bool here_only)
+{
+    Pend& pd = s->pend;
+    if (!pd.epoch)
+        return LogPut::NotReady;
+    KindKey k{e[5], take<uint64_t>(e + 24)};
+    size_t i = 0, need = n + kRecHead + 1;
+    while (i < pd.recs.size() && key_of(pd.recs[i]) != k)
+        i++;
+    if (i < pd.recs.size()) {
+        here_only = here_only && pd.here_only[i];
+        pd.bytes -= 1 + pd.recs[i].size();
+        pd.recs.erase(pd.recs.begin() + (ptrdiff_t)i);
+        pd.here_only.erase(pd.here_only.begin() + (ptrdiff_t)i);
+    }
+    while (pd.recs.size() >= kLogPendMax || pd.bytes + need > kPendBytes) {
+        size_t j = 0;
+        while (j < pd.recs.size() && !pd.here_only[j])
+            j++;
+        if (j == pd.recs.size()) {
+            s->state = LogState::Full;
+            return LogPut::Full;
+        }
+        pd.bytes -= 1 + pd.recs[j].size();
+        pd.recs.erase(pd.recs.begin() + (ptrdiff_t)j);
+        pd.here_only.erase(pd.here_only.begin() + (ptrdiff_t)j);
+    }
+    uint64_t pos = std::max({ident_.hlc() + 1, pd.pos + 1, s->log ? s->log->h.pos + 1 : 0});
+    pd.recs.push_back(rec_bytes(pos, on, e, n));
+    pd.here_only.push_back(here_only ? 1 : 0);
+    pd.pos = pos;
+    pd.hwm = std::max(pd.hwm, take<uint64_t>(e + 8));
+    pd.bytes += need;
+    pd.dirty = true;
+    s->state = LogState::Pending;
+    schedule(s);
+    return LogPut::Stored;
+}
+
+LogPut ChgLog::store(const ScopeRef& s, const uint8_t* e, size_t n, uint8_t on, bool here_only, bool held)
+{
+    if (s->ro)
+        return pend_put(s, e, n, on, here_only);
+    Log& lg = *s->log;
+    bool cut = lg.capped && held && (!on || (e[6] & kLogGone));
+    if ((s->state == LogState::Full && !cut) || lg.bytes >= kLogTailHard) {
+        s->state = LogState::Full;
+        schedule(s);
+        return LogPut::Full;
+    }
+    log_append(lg, ident_.hlc(), e, n, on);
+    schedule(s);
+    return LogPut::Stored;
+}
+
+LogPut ChgLog::change(uint64_t card, LogKind kind, uint64_t key, const LogItem& item, const LogProv& prov)
+{
+    uint8_t k = (uint8_t)kind;
+    uint64_t want = 0;
+    if (k >= kLogKinds || item.name.size() > kLogNameMax || item.value.size() > kLogValueMax ||
+        prov.source.size() > kLogMetaMax || prov.credit.size() > kLogMetaMax ||
+        !log_key(kind, item.name, item.value, want) || want != key || has_kind(kUnitKinds, k) == (card != 0))
+        return LogPut::Bad;
+    if ((item.flags & kLogFound) && hooks_.held && hooks_.held(kind, key, item))
+        return LogPut::Held;
+    bool seed = item.flags & kLogSeed, gone = item.flags & kLogGone, found = item.flags & kLogFound;
+    for (int tries = 0; tries < kTries; tries++) {
+        LogEntry e;
+        e.kind = kind;
+        e.key = key;
+        e.item = item;
+        e.prov = prov;
+        e.clock = kClockStep;
+        Stamp st;
+        if (!seed && !ident_.stamp(st, &e.clock))
+            return LogPut::NotReady;
+        if (!seed && !found && !e.prov.at)
+            e.prov.at = ident_.now_ms();
+        std::unique_lock<std::mutex> l(mu_);
+        ScopeRef s = scope(card, k);
+        if (!s || s->gone || s->state == LogState::NotReady) {
+            if (s)
+                open(s);
+            return LogPut::NotReady;
+        }
+        LogRec cur;
+        int got = seed || gone ? fetch(l, s, k, key, cur) : 0;
+        if (got < 0 || s->gone)
+            return LogPut::NotReady;
+        if (seed) {
+            if (s->ro)
+                return LogPut::NotReady;
+            if (got)
+                return LogPut::Older;
+            std::vector<uint8_t> b = log_bytes(e);
+            return store(s, b.data(), b.size(), 1, false, false);
+        }
+        if (gone && found && got && !cur.tomb && s->log && has_kind(s->log->h.inherit, k) &&
+            cur.pos <= s->log->h.inherit_pos)
+            return cur.here ? store(s, cur.entry.data(), cur.entry.size(), 0, true, true) : LogPut::Stored;
+        uint64_t hi = top(*s);
+        if (st.hlc <= hi) {
+            l.unlock();
+            if (!ident_.see(Stamp{hi, 0}))
+                return LogPut::NotReady;
+            continue;
+        }
+        e.hlc = st.hlc;
+        e.origin = st.origin;
+        std::vector<uint8_t> b = log_bytes(e);
+        return store(s, b.data(), b.size(), 1, false, gone && got > 0 && !cur.tomb);
+    }
+    return LogPut::NotReady;
+}
+
+LogPut ChgLog::apply(uint64_t card, const std::vector<uint8_t>& entry)
+{
+    LogEntry e;
+    if (!log_parse(entry, e) || !ident_.plausible(e.hlc))
+        return LogPut::Bad;
+    uint8_t k = (uint8_t)e.kind;
+    bool seed = e.item.flags & kLogSeed;
+    if (seed ? (e.hlc || e.origin) : (!e.hlc || !e.origin))
+        return LogPut::Bad;
+    if (k < kLogKinds) {
+        uint64_t want = 0;
+        if (!log_key(e.kind, e.item.name, e.item.value, want) || want != e.key ||
+            has_kind(kUnitKinds, k) != !card)
+            return LogPut::Bad;
+    }
+    uint64_t me = ident_.unit();
+    if (!seed && me && e.origin == me && e.hlc > ident_.ceiling()) {
+        ident_.see(Stamp{e.hlc, 0});
+        return LogPut::Bad;
+    }
+    if (!seed && !ident_.see(Stamp{e.hlc, e.origin}))
+        return LogPut::NotReady;
+    StampIn in = ident_.reading();
+    bool reads = !seed && !(e.item.flags & kLogFound) && in.ms >= 0 &&
+                 (in.clock == (uint8_t)ClockSource::Anchor || in.clock == (uint8_t)ClockSource::Sntp);
+    LogPut r = LogPut::NotReady;
+    {
+        std::unique_lock<std::mutex> l(mu_);
+        ScopeRef s = scope(card, k);
+        if (!s || s->gone || s->state == LogState::NotReady) {
+            if (s)
+                open(s);
+        } else if (!(seed && s->ro)) {
+            LogRec cur;
+            int got = fetch(l, s, k, e.key, cur);
+            if (got == 0 || (got > 0 && !seed && above(e.hlc, e.origin, cur.hlc, cur.origin)))
+                r = store(s, entry.data(), entry.size(), 1, false, got > 0 && !cur.tomb);
+            else if (got > 0)
+                r = LogPut::Older;
+        }
+        if (r == LogPut::Stored && reads) {
+            bool far = e.prov.at > in.ms + NetClock::kClockAheadMs;
+            auto it = std::find(ahead_.begin(), ahead_.end(), e.origin);
+            if (far && it == ahead_.end()) {
+                if (ahead_.size() >= kAheadMax)
+                    ahead_.erase(ahead_.begin());
+                ahead_.push_back(e.origin);
+            } else if (!far && it != ahead_.end()) {
+                ahead_.erase(it);
+            }
+        }
+    }
+    return r;
+}
+
+void ChgLog::here(uint64_t card, LogKind kind, uint64_t key, bool on)
+{
+    uint8_t k = (uint8_t)kind;
+    std::unique_lock<std::mutex> l(mu_);
+    ScopeRef s = scope(card, k);
+    LogRec cur;
+    if (!s || s->gone || s->state == LogState::NotReady || fetch(l, s, k, key, cur) <= 0 || cur.tomb ||
+        cur.here == on)
+        return;
+    store(s, cur.entry.data(), cur.entry.size(), on ? 1 : 0, true, true);
+}
+
+bool ChgLog::find(uint64_t card, LogKind kind, uint64_t key, LogRec& out)
+{
+    std::unique_lock<std::mutex> l(mu_);
+    ScopeRef s = scope(card, (uint8_t)kind);
+    return s && fetch(l, s, (uint8_t)kind, key, out) > 0;
+}
+
+bool ChgLog::seeding(LogKind kind)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    ScopeRef s = has_kind(kUnitKinds, (uint8_t)kind) ? unit_ : card_;
+    return s && !s->gone && !s->ro && s->log && has_kind(s->log->h.seeds, (uint8_t)kind);
+}
+
+void ChgLog::walked(LogKind kind)
+{
+    uint8_t k = (uint8_t)kind;
+    std::lock_guard<std::mutex> l(mu_);
+    ScopeRef s = k < kLogKinds ? (has_kind(kUnitKinds, k) ? unit_ : card_) : ScopeRef();
+    if (!s || s->gone || s->ro || !s->log || s->state == LogState::NotReady || !persist_)
+        return;
+    Head& h = s->log->h;
+    uint16_t b = (uint16_t)(1u << k);
+    if (!((h.seeds | h.inherit) & b))
+        return;
+    h.seeds = (uint16_t)(h.seeds & ~b);
+    h.inherit = (uint16_t)(h.inherit & ~b);
+    if (!h.inherit)
+        h.inherit_pos = 0;
+    persist_->call(s->files + "head", [this, s] { head_job(s); }, [s] { s->head_due = true; });
+}
+
+bool ChgLog::info(uint64_t card, LogInfo& out)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    const ScopeRef& s = card ? card_ : unit_;
+    if (!s || s->gone || s->id != card)
+        return false;
+    out = LogInfo{};
+    out.card = s->id;
+    out.parent = s->parent;
+    out.state = s->state;
+    out.pend_epoch = s->pend.epoch;
+    out.pend_pos = s->pend.pos;
+    if (s->log) {
+        out.epoch = s->log->h.epoch;
+        out.pos = s->log->dpos;
+        out.floor = s->log->h.floor;
+        out.drops = s->log->h.drops;
+    } else {
+        out.epoch = s->seed_epoch;
+        out.read_seeds = s->ro && s->seed_epoch;
+    }
+    return true;
+}
+
+bool ChgLog::page(uint64_t card, uint64_t epoch, uint64_t after, size_t count, std::vector<LogRec>& out,
+                  uint64_t& last, bool& more)
+{
+    out.clear();
+    more = false;
+    last = after;
+    std::unique_lock<std::mutex> l(mu_);
+    for (int tries = 0; tries < kTries; tries++) {
+        const ScopeRef& s = card ? card_ : unit_;
+        if (!s || s->gone || s->id != card || !s->log || s->log->h.epoch != epoch || !s->log->base)
+            return false;
+        Log* lg = s->log.get();
+        std::shared_ptr<Base> b = lg->base;
+        FdRef bfd = lg->bfd, ifd = lg->ifd;
+        if (!bfd || (!ifd && b->rows.size() != b->count()))
+            return false;
+        ScopeRef held_scope = s;
+        enter(*held_scope);
+        l.unlock();
+        std::vector<LogRec> got;
+        uint64_t seen_pos = after;
+        bool more_base = false;
+        bool ok = base_page(*b, ifd ? ifd->fd : -1, bfd->fd, after, count, got, seen_pos, more_base);
+        bfd.reset();
+        ifd.reset();
+        l.lock();
+        leave(*held_scope);
+        if (held_scope->gone || held_scope->log.get() != lg || lg->base != b)
+            continue;
+        if (!ok)
+            return false;
+        last = seen_pos;
+        for (auto& r : got)
+            if (!lg->at.count({(uint8_t)r.kind, r.key}))
+                out.push_back(std::move(r));
+        if (more_base) {
+            more = true;
+            return true;
+        }
+        for (size_t i = 0; i < lg->written; i++) {
+            const std::vector<uint8_t>& rec = lg->tail[i];
+            uint64_t pos = take<uint64_t>(rec.data());
+            if (pos <= after)
+                continue;
+            if (out.size() >= count) {
+                more = true;
+                break;
+            }
+            last = pos;
+            auto it = lg->at.find(key_of(rec));
+            if (it != lg->at.end() && it->second == i) {
+                LogRec r;
+                rec_out(rec.data(), rec.size(), r);
+                out.push_back(std::move(r));
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+bool ChgLog::page_pend(uint64_t card, uint64_t epoch, uint64_t after, size_t count, std::vector<LogRec>& out,
+                       bool& more)
+{
+    out.clear();
+    more = false;
+    std::lock_guard<std::mutex> l(mu_);
+    if (!card_ || card_->gone || card_->id != card || !card_->pend.epoch)
+        return false;
+    if (epoch != card_->pend.epoch)
+        after = 0;
+    for (const auto& r : card_->pend.recs) {
+        if (take<uint64_t>(r.data()) <= after)
+            continue;
+        if (out.size() >= count) {
+            more = true;
+            break;
+        }
+        LogRec x;
+        rec_out(r.data(), r.size(), x);
+        out.push_back(std::move(x));
+    }
+    return true;
+}
+
+bool ChgLog::ahead(uint64_t origin)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return std::find(ahead_.begin(), ahead_.end(), origin) != ahead_.end();
+}
+
+void ChgLog::renewed(uint64_t old_id, uint64_t new_id)
+{
+    uint64_t low = 0;
+    if (!hooks_.cursor || !hooks_.cursor(old_id, low))
+        return;
+    std::lock_guard<std::mutex> l(mu_);
+    for (const ScopeRef& s : {card_, unit_})
+        if (s && !s->gone && persist_)
+            persist_->call(
+                s->ro ? s->pend_path() : s->files + "tail",
+                [this, s, old_id, new_id, low] { reorigin(s, old_id, new_id, low); }, {});
+}
+
+void ChgLog::reorigin(const ScopeRef& s, uint64_t old_id, uint64_t new_id, uint64_t low)
+{
+    std::vector<KindKey> keys;
+    std::shared_ptr<Base> b;
+    FdRef fd;
+    auto pick = [&](const uint8_t* p) {
+        if (take<uint64_t>(p + 25) == old_id && take<uint64_t>(p + 17) > low)
+            keys.emplace_back(p[14], take<uint64_t>(p + 33));
+    };
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (s->gone || (!s->unit && hold_))
+            return;
+        for (const auto& r : s->pend.recs)
+            pick(r.data());
+        if (s->log) {
+            for (const auto& r : s->log->tail)
+                pick(r.data());
+            b = s->log->base;
+            fd = s->log->bfd;
+            if (!s->ro && b && b->ntomb) {
+                s->log->h.rfrom = old_id;
+                s->log->h.rto = new_id;
+                s->log->h.rlow = low;
+                s->compact_due = true;
+            }
+        }
+        enter(*s);
+    }
+    if (b && fd) {
+        Window w(fd->fd, b->tombs_at);
+        for (uint32_t o : b->offs)
+            if (const uint8_t* p = w.at(o, 41))
+                pick(p);
+    }
+    fd.reset();
+    std::unique_lock<std::mutex> l(mu_);
+    leave(*s);
+    size_t n = 0;
+    for (const KindKey& k : keys) {
+        LogRec cur;
+        if (fetch(l, s, k.first, k.second, cur) <= 0 || cur.tomb || cur.origin != old_id || cur.hlc <= low)
+            continue;
+        memcpy(cur.entry.data() + 16, &new_id, sizeof new_id);
+        if (store(s, cur.entry.data(), cur.entry.size(), cur.here ? 1 : 0, false, false) == LogPut::Stored)
+            n++;
+    }
+    if (s->compact_due && !s->gone && persist_) {
+        persist_->call(s->files + "head", [this, s] { head_job(s); }, [s] { s->head_due = true; });
+        schedule(s);
+    }
+    if (n)
+        log_info("funeos: chglog: %zu entries of %016llx now carry %016llx\n", n, (unsigned long long)old_id,
+                 (unsigned long long)new_id);
+}
+
+}

@@ -155,7 +155,11 @@ bool Ident::put(const std::string& path, const std::vector<uint8_t>& b, mode_t m
 
 Ident::~Ident()
 {
-    stopping_ = true;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        stopping_ = true;
+    }
+    cv_.notify_all();
     if (stop_ >= 0) {
         uint64_t one = 1;
         ssize_t r = ::write(stop_, &one, sizeof one);
@@ -165,13 +169,17 @@ Ident::~Ident()
         th_.join();
     if (stop_ >= 0)
         close(stop_);
+    if (persist_)
+        persist_->stop();
 }
 
 void Ident::wire(Library& lib, Persist& p, const std::string& data_dir, const NetClock* clock)
 {
-    lib.card_pin = [this, &p](const std::string& root, const CardId& c, std::function<void(const CardPin&)> publish) {
+    lib.card_pin = [this, &p, &lib](const std::string& root, const CardId& c,
+                                    std::function<void(const CardPin&)> publish) {
         CardPlan pl = plan(root, c);
         publish(pl.pin);
+        log_.mount(root, lib.card_data_dir(), pl.pin);
         if (pl.write)
             pin(p, root, pl, [publish, at = pl.pin](CardIdState s) mutable {
                 at.state = s;
@@ -179,6 +187,11 @@ void Ident::wire(Library& lib, Persist& p, const std::string& data_dir, const Ne
             });
         return pl.pin;
     };
+    lib.log_seam.change = [this](uint64_t card, LogKind k, uint64_t key, const LogItem& item, const LogProv& prov) {
+        return log_.change(card, k, key, item, prov);
+    };
+    lib.log_seam.here = [this](uint64_t card, LogKind k, uint64_t key, bool on) { log_.here(card, k, key, on); };
+    lib.log_seam.apply = [this](uint64_t card, const std::vector<uint8_t>& e) { return log_.apply(card, e); };
     std::function<StampIn()> in;
     if (clock)
         in = [clock] {
@@ -190,11 +203,80 @@ void Ident::wire(Library& lib, Persist& p, const std::string& data_dir, const Ne
         std::lock_guard<std::mutex> l(mu_);
         input = std::move(in);
     }
-    if (load(data_dir + "/" + kIdentDir + "/" + kUnitFile))
-        return;
+    std::string dir = data_dir + "/" + kIdentDir + "/";
+    bool had = load(dir + kUnitFile);
+    persist_ = &p;
+    log_.wire(p, dir + kUnitLog);
     stop_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    th_ = std::thread([this] { make(); });
+    th_ = std::thread([this, had] { run(had); });
     pthread_setname_np(th_.native_handle(), "fd-ident");
+}
+
+void Ident::run(bool had)
+{
+    if (!had && !make())
+        return;
+    for (;;) {
+        bool renew;
+        {
+            std::unique_lock<std::mutex> l(mu_);
+            cv_.wait(l, [this] { return stopping_ || renew_ || epochs_.size() < kEpochs; });
+            if (stopping_)
+                return;
+            renew = renew_;
+        }
+        uint64_t v = 0;
+        if (!(random ? random(v) : rand64_wait(v, stop_))) {
+            if (!stopping_)
+                fprintf(stderr, "funeos: ident: no random bytes, no log epochs\n");
+            return;
+        }
+        if (!v)
+            continue;
+        int64_t made = renew ? now_ms() : 0;
+        uint64_t old = 0;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            if (renew) {
+                old = old_;
+                id_ = v;
+                made_ = made;
+                ceiling_ = 0;
+                said_ = false;
+                renew_ = false;
+                raise(hi_);
+                log_info("funeos: ident: a new unit id in %s\n", path_.c_str());
+            } else {
+                epochs_.push_back(v);
+            }
+        }
+        if (renew)
+            log_.renewed(old, v);
+        log_.ready();
+    }
+}
+
+bool Ident::epoch(uint64_t& v)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (epochs_.empty())
+        return false;
+    v = epochs_.back();
+    epochs_.pop_back();
+    cv_.notify_all();
+    return true;
+}
+
+void Ident::clash()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (!id_ || renew_)
+        return;
+    fprintf(stderr, "funeos: ident: an entry of this unit's id is above its clock, a new unit id\n");
+    old_ = id_;
+    id_ = 0;
+    renew_ = true;
+    cv_.notify_all();
 }
 
 bool Ident::load(const std::string& path)
@@ -243,6 +325,18 @@ uint64_t Ident::unit() const
 {
     std::lock_guard<std::mutex> l(mu_);
     return ceiling_ ? id_ : 0;
+}
+
+uint64_t Ident::ceiling() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return ceiling_;
+}
+
+uint64_t Ident::hlc() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return hi_;
 }
 
 bool Ident::raise(uint64_t hlc)

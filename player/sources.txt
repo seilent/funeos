@@ -54,6 +54,7 @@ lib lib/artfs.cpp
 lib lib/render.cpp
 lib lib/cards.cpp
 lib lib/ident.cpp
+lib lib/chglog.cpp
 lib lib/cue.cpp
 lib lib/index.cpp
 lib lib/library.cpp

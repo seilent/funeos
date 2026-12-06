@@ -405,10 +405,6 @@ settled() {
         say "a card repair is pending for the inserted card"
         return 1
     fi
-    if real "$dt/flatdap"; then
-        say "/data/flatdap is a directory beside /data/funeos"
-        return 1
-    fi
     if ! none "$n" || ! none "$o"; then
         say "funeos.new or funeos.old left after the journal"
         return 1

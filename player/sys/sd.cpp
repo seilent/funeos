@@ -26,7 +26,6 @@
 #include "../core/log.h"
 #include "../lib/cards.h"
 #include "../lib/util.h"
-#include "carddir.h"
 
 namespace fd {
 
@@ -37,12 +36,6 @@ constexpr char kFatck[] = "/usr/bin/funeos-fatck";
 constexpr int64_t kCheckMs = 120000, kRepairMs = 120000, kRunStallMs = 60000, kProgMs = 250;
 
 bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
-
-bool is_dir(const std::string& p)
-{
-    struct stat st;
-    return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-}
 
 std::string link_of(const std::string& p)
 {
@@ -108,17 +101,6 @@ bool exfat_ro(const std::string& type) { return board::kExfatReadOnly && type ==
 
 constexpr int64_t kReleaseMs = 10000, kMountWaitMs = 30000, kIoLateMs = 10000;
 
-void probe_dirs(const std::string& mnt, bool rw, SdJob& j)
-{
-    std::string n = mnt + "/" + kCardDir, o = mnt + "/" + kOldCardDir;
-    j.dir_new = is_dir(n);
-    j.dir_old = is_dir(o);
-    if (j.dir_new && j.dir_old && rw) {
-        j.shared = card_dirs_shared(n, o);
-        j.shared_err = j.shared < 0 ? errno : 0;
-    }
-}
-
 bool board_label_of(const std::string& part)
 {
     char buf[11] = {};
@@ -130,11 +112,6 @@ bool board_label_of(const std::string& part)
     bool ok = pread(fd, buf, sizeof buf, 71) == (ssize_t)sizeof buf && memcmp(buf, want.data(), sizeof buf) == 0;
     ::close(fd);
     return ok;
-}
-
-std::string key_of(const MountLine& m)
-{
-    return m.src + (mount_opts(m.opts).flags & MS_RDONLY ? " ro" : " rw");
 }
 
 bool numeric(const char* s)
@@ -242,8 +219,6 @@ const char* sd_then_name(SdThen t)
         return "format";
     case SdThen::Check:
         return "check";
-    case SdThen::Rename:
-        return "rename";
     }
     return "?";
 }
@@ -590,11 +565,6 @@ int RealOps::symlink(const std::string& target, const std::string& path)
 
 int RealOps::unlink(const std::string& path) { return ::unlink(path.c_str()) == 0 ? 0 : errno; }
 
-int RealOps::rename(const std::string& from, const std::string& to)
-{
-    return ::rename(from.c_str(), to.c_str()) == 0 ? 0 : errno;
-}
-
 void RealOps::sync() { ::sync(); }
 
 void RealOps::syncfs(const std::string& path)
@@ -813,7 +783,7 @@ std::shared_ptr<SdJob> SdIo::take()
 
 SdMachine::SdMachine(const SdPaths& p, SysOps& ops, SdHooks& hooks, SdIo::Spawn spawn)
     : p_(p), ops_(ops), hooks_(hooks), io_(ops, p_.fail, std::move(spawn)),
-      clock_([] { return clock_ms(CLOCK_MONOTONIC); }), dir_(kCardDir)
+      clock_([] { return clock_ms(CLOCK_MONOTONIC); })
 {
 }
 
@@ -1226,13 +1196,12 @@ void SdMachine::mount_prepare()
             if (adopt_ == Adopt::None)
                 adopt_ = Adopt::Check;
             bool rw = !(mount_opts(m.opts).flags & MS_RDONLY), wp = hw_ro(), mode = exfat_ro(m.type) || wp;
-            std::string part = p_.dev + "/" + d + "p1", mnt = p_.mnt, cid = p_.block + "/" + d + "/device/cid";
+            std::string part = p_.dev + "/" + d + "p1", cid = p_.block + "/" + d + "/device/cid";
             mstep_ = Mstep::Tail;
             io("adopt",
-               [part, mnt, rw, cid](SysOps& ops, SdJob& j) {
+               [part, cid](SysOps& ops, SdJob& j) {
                    j.rc = {ops.volume(part, &j.vol)};
                    j.cid = trim(read_small(cid));
-                   probe_dirs(mnt, rw, j);
                },
                [this, rw, mode, wp](SdJob& j) { adopt_done(j, rw, mode, wp); });
             return;
@@ -1408,10 +1377,8 @@ void SdMachine::mount_now(bool need, bool ro_only)
            for (const auto& t : tries) {
                int e = ops.mount(part, mnt, t.first, t.second.flags | flags, t.second.data);
                j.rc.push_back(e);
-               if (!e) {
-                   probe_dirs(mnt, !((t.second.flags | flags) & MS_RDONLY), j);
+               if (!e)
                    break;
-               }
            }
        },
        [this, tries, need, ro_only, wp](SdJob& j) { mount_done(j, tries, need, ro_only, wp); });
@@ -1473,20 +1440,18 @@ void SdMachine::mount_done(SdJob& j, const std::vector<std::pair<std::string, Mo
     }
     detached_present_ = held_logged_ = false;
     ro_noted_ = ro_by_check_ = false;
-    bool rw = !need && !ro_only && !(tries[j.rc.size() - 1].second.flags & MS_RDONLY);
     if (ro_only) {
         ro_noted_ = ro_by_check_ = true;
         hooks_.append_ok(false);
     } else if (need) {
         ro_noted_ = ro_by_check_ = true;
         if (!start_check(part_)) {
-            bool n = j.dir_new, o = j.dir_old;
             if (have_vol_ && pend_has(vol_))
-                dirs(false, n, o, 0, 0, false);
+                finish_mount();
             else
-                remount_rw([this, n, o](bool ok) {
+                remount_rw([this](bool) {
                     if (state_ == SdState::Mounting)
-                        dirs(ok, n, o, 0, 0, false);
+                        finish_mount();
                 });
             return;
         }
@@ -1500,7 +1465,7 @@ void SdMachine::mount_done(SdJob& j, const std::vector<std::pair<std::string, Mo
             mode_ro();
         }
     }
-    dirs(rw, j.dir_new, j.dir_old, j.shared, j.shared_err, false);
+    finish_mount();
 }
 
 void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
@@ -1535,14 +1500,13 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
         if (again && start_check(p_.dev + "/" + disk_ + "p1")) {
             ro_noted_ = ro_by_check_ = true;
         } else if (again && !rw) {
-            bool n = j.dir_new, o = j.dir_old;
             if (have_vol_ && pend_has(vol_)) {
                 ro_noted_ = ro_by_check_ = true;
-                dirs(false, n, o, 0, 0, false);
+                finish_mount();
             } else {
-                remount_rw([this, n, o](bool ok) {
+                remount_rw([this](bool) {
                     if (state_ == SdState::Mounting)
-                        dirs(ok, n, o, 0, 0, false);
+                        finish_mount();
                 });
             }
             return;
@@ -1555,65 +1519,7 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
         }
         mode_ro();
     }
-    dirs(rw, j.dir_new, j.dir_old, j.shared, j.shared_err, false);
-}
-
-void SdMachine::dirs(bool rw, bool n_dir, bool o_dir, int shared, int err, bool live)
-{
-    bool only = o_dir && !n_dir;
-    const char* name = only && !rw ? kOldCardDir : kCardDir;
-    if (only && rw) {
-        if (live) {
-            begin_release(SdThen::Rename);
-            return;
-        }
-        mstep_ = Mstep::Tail;
-        std::string mnt = p_.mnt, n = mnt + "/" + kCardDir, o = mnt + "/" + kOldCardDir;
-        io("rename",
-           [o, n, mnt](SysOps& ops, SdJob& r) {
-               int e = ops.rename(o, n);
-               if (!e)
-                   ops.syncfs(mnt);
-               r.rc = {e};
-           },
-           [this](SdJob& r) {
-               if (state_ != SdState::Mounting)
-                   return;
-               rename_done(r.rc[0]);
-               finish_mount();
-           });
-        return;
-    }
-    if (strcmp(name, dir_) != 0) {
-        dir_ = name;
-        hooks_.card_dir(name);
-    }
-    if (o_dir && !only && rw) {
-        std::string n = p_.mnt + "/" + kCardDir;
-        if (shared < 0)
-            fprintf(stderr, "funeos: sd probe in %s: %s\n", n.c_str(), strerror(err));
-        else if (shared)
-            fprintf(stderr, "funeos: sd card %s and %s share clusters, run a card check\n", kOldCardDir, kCardDir);
-        else
-            log_info("funeos: sd card %s and %s both present, %s used\n", kOldCardDir, kCardDir, kCardDir);
-    }
-    if (!live)
-        finish_mount();
-}
-
-void SdMachine::rename_done(int e)
-{
-    const char* name = kCardDir;
-    if (e == 0) {
-        log_info("funeos: sd card %s renamed to %s\n", kOldCardDir, kCardDir);
-    } else {
-        name = kOldCardDir;
-        fprintf(stderr, "funeos: sd card %s rename: %s, %s used on this mount\n", kOldCardDir, strerror(e), kOldCardDir);
-    }
-    if (strcmp(name, dir_) != 0) {
-        dir_ = name;
-        hooks_.card_dir(name);
-    }
+    finish_mount();
 }
 
 bool SdMachine::ident_same(const SdJob& j) const
@@ -1659,8 +1565,6 @@ void SdMachine::finish_mount()
     }
     MountLine m;
     bool mt = mounted(&m);
-    if (mt)
-        dir_key_ = key_of(m);
     if (!check_)
         forced_ = false;
     bool left = left_;
@@ -1720,7 +1624,6 @@ void SdMachine::format_note(bool ok)
 bool SdMachine::begin_release(SdThen t)
 {
     hooks_.hold(HoldKind::Release);
-    saved_key_ = dir_key_;
     then_ = t;
     phase_ = Phase::Hold;
     deadline_ = now() + kReleaseMs;
@@ -1733,11 +1636,7 @@ bool SdMachine::begin_release(SdThen t)
     return true;
 }
 
-void SdMachine::back_mounted()
-{
-    set(SdState::Mounted);
-    dir_key_ = saved_key_;
-}
+void SdMachine::back_mounted() { set(SdState::Mounted); }
 
 void SdMachine::then_note()
 {
@@ -1754,8 +1653,6 @@ void SdMachine::then_note()
         return;
     case SdThen::Check:
         hooks_.note(SdNote::NotChecked);
-        return;
-    case SdThen::Rename:
         return;
     }
 }
@@ -1776,7 +1673,7 @@ void SdMachine::advance_release()
             release_timeout();
         return;
     }
-    if (then_ != SdThen::Rename && busy()) {
+    if (busy()) {
         back_mounted();
         hooks_.resume(false);
         if (!rerun_)
@@ -1785,25 +1682,6 @@ void SdMachine::advance_release()
         return;
     }
     std::string mnt = p_.mnt;
-    if (then_ == SdThen::Rename) {
-        phase_ = Phase::Rename;
-        std::string n = mnt + "/" + kCardDir, o = mnt + "/" + kOldCardDir;
-        io("rename",
-           [o, n, mnt](SysOps& ops, SdJob& j) {
-               int e = ops.rename(o, n);
-               if (!e)
-                   ops.syncfs(mnt);
-               j.rc = {e};
-           },
-           [this](SdJob& j) {
-               if (state_ != SdState::Releasing)
-                   return;
-               back_mounted();
-               rename_done(j.rc[0]);
-               hooks_.resume(false);
-           });
-        return;
-    }
     restart_check_ = checking();
     stop_check();
     MountLine m;
@@ -1828,11 +1706,6 @@ void SdMachine::release_timeout()
         names += (names.empty() ? "" : ", ") + t.name;
     fprintf(stderr, "funeos: sd release timed out, readers %s\n", names.empty() ? "none" : names.c_str());
     back_mounted();
-    if (then_ == SdThen::Rename && strcmp(dir_, kOldCardDir) != 0) {
-        dir_ = kOldCardDir;
-        hooks_.card_dir(dir_);
-        fprintf(stderr, "funeos: sd card %s rename: timed out, %s used on this mount\n", kOldCardDir, kOldCardDir);
-    }
     hooks_.resume(false);
     then_note();
 }
@@ -2000,7 +1873,7 @@ void SdMachine::cancel()
 void SdMachine::abort()
 {
     run_end("power off");
-    if (state_ == SdState::Releasing && (phase_ == Phase::Hold || phase_ == Phase::Rename))
+    if (state_ == SdState::Releasing && phase_ == Phase::Hold)
         back_mounted();
     abandon();
     adopt_ = Adopt::None;
@@ -2424,21 +2297,6 @@ bool SdMachine::made_held() const
     return false;
 }
 
-void SdMachine::resolve_live(const MountLine& m)
-{
-    bool rw = !(mount_opts(m.opts).flags & MS_RDONLY);
-    std::string key = key_of(m);
-    if (key == dir_key_ || io_.busy())
-        return;
-    dir_key_ = key;
-    std::string mnt = p_.mnt;
-    io("dirs", [mnt, rw](SysOps&, SdJob& j) { probe_dirs(mnt, rw, j); },
-       [this, rw](SdJob& j) {
-           if (state_ == SdState::Mounted)
-               dirs(rw, j.dir_new, j.dir_old, j.shared, j.shared_err, true);
-       });
-}
-
 void SdMachine::check()
 {
     if (observe())
@@ -2489,8 +2347,6 @@ void SdMachine::check()
                     record("deep");
             }
         }
-        if (state_ == SdState::Mounted && mt)
-            resolve_live(m);
         return;
     case SdState::Releasing:
         if (!pres || moved)

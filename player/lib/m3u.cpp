@@ -59,17 +59,14 @@ std::string m3u_fold(std::string s)
 
 int m3u_cue(const std::string& line)
 {
-    for (const char* d : {kCueDirective, kLegacyCueDirective}) {
-        size_t n = strlen(d);
-        if (line.size() <= n || m3u_fold(line.substr(0, n)) != m3u_fold(d))
-            continue;
-        std::string v = trim(std::string_view(line).substr(n));
-        if (v.empty() || v.size() > 4 || !std::all_of(v.begin(), v.end(), [](char c) { return c >= '0' && c <= '9'; }))
-            return 0;
-        int c = std::stoi(v);
-        return c <= (int)kChapterCap ? c : 0;
-    }
-    return 0;
+    size_t n = strlen(kCueDirective);
+    if (line.size() <= n || m3u_fold(line.substr(0, n)) != m3u_fold(kCueDirective))
+        return 0;
+    std::string v = trim(std::string_view(line).substr(n));
+    if (v.empty() || v.size() > 4 || !std::all_of(v.begin(), v.end(), [](char c) { return c >= '0' && c <= '9'; }))
+        return 0;
+    int c = std::stoi(v);
+    return c <= (int)kChapterCap ? c : 0;
 }
 
 std::string clean_rel(const std::string& path)

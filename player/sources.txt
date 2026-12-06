@@ -74,7 +74,6 @@ lib lib/util.cpp
 lib lib/watch.cpp
 lib sys/backlight.cpp
 lib sys/battery.cpp
-lib sys/carddir.cpp
 lib sys/fat.cpp
 lib sys/fatdir.cpp
 lib sys/led.cpp

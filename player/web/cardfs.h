@@ -299,7 +299,7 @@ public:
     bool card_held() override;
     pid_t card_holder() override;
     void card_resume() override { resumed_ = true; }
-    void card_dir(const std::string& path) override { dir_ = path; }
+    void card_dir(const std::string& path) override { (void)path; }
     void card_writable(bool on) override { writable_ = on; }
     void card_masked(bool on) override { (void)on; }
     void card_key(uint64_t key) override { key_ = key; }
@@ -316,7 +316,7 @@ private:
     uint32_t holds_ = 0;
     std::function<WebCard()> card_;
     std::shared_ptr<State> st_;
-    std::string dir_, jail_;
+    std::string jail_;
     uint64_t key_ = 0;
     bool writable_ = true, resumed_ = false;
 };

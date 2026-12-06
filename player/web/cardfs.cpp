@@ -1132,8 +1132,6 @@ std::shared_ptr<WebCardJob> WebCards::storage(std::shared_ptr<const Snapshot> sn
 WebCard WebCards::card() const
 {
     WebCard c = card_ ? card_() : WebCard();
-    if (!c.root.empty() && !dir_.empty())
-        c.dir = dir_;
     c.jail = jail_;
     c.key = key_;
     return c;

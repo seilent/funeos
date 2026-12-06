@@ -7,21 +7,8 @@ say() {
     echo "funeos-data: $*" 2> /dev/null >> "$r/dev/kmsg"
 }
 
-none() {
-    [ ! -e "$1" ] && [ ! -L "$1" ]
-}
-
 real() {
     [ -d "$1" ] && [ ! -L "$1" ]
-}
-
-aside() {
-    i=1
-    while ! none "$n.stray.$i"; do
-        i=$((i + 1))
-    done
-    none "$n.stray.$i" && mv "$n" "$n.stray.$i" || return 1
-    say "/data/funeos has no marker, moved to /data/funeos.stray.$i"
 }
 
 start() {
@@ -37,22 +24,7 @@ start() {
             say "$l"
         done
     fi
-    o=$d/flatdap
     n=$d/funeos
-    if real "$o"; then
-        if real "$n" && [ -e "$n/$m" ]; then
-            say "/data/flatdap and /data/funeos both present, /data/funeos kept"
-            return
-        fi
-        if real "$n"; then
-            aside || return
-        fi
-        if ! none "$n"; then
-            say "/data/funeos is not a directory, /data/flatdap not moved"
-            return
-        fi
-        mv "$o" "$n" || return
-    fi
     real "$n" || return
     if [ ! -e "$n/$m" ]; then
         if ! true > "$n/$m"; then
@@ -60,9 +32,6 @@ start() {
             return
         fi
         sync
-    fi
-    if [ -L "$o" ] && [ "$(readlink "$o")" = funeos ]; then
-        rm -f "$o" && sync
     fi
 }
 

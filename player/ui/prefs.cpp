@@ -975,10 +975,6 @@ void PrefStore::load()
         p_.saver_lyrics_scene = false;
     if (board::kAdbToggle && !settings_trusted(dir_))
         p_.usb_debug = usb_debug_default();
-    const std::string old = "/data/flatdap/";
-    for (std::string* v : {&p_.eq[0], &p_.eq[1], &p_.eq_preset[0], &p_.eq_preset[1]})
-        if (v->compare(0, old.size(), old) == 0)
-            *v = dir_ + "/" + v->substr(old.size());
     dirty_ = false;
 }
 

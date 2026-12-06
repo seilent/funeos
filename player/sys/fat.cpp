@@ -586,7 +586,7 @@ int named(Level& l, const uint8_t* e, const char* const* want, int n)
 
 bool Checker::scan(Level& l, uint32_t n)
 {
-    static const char* const kCards[] = {kCardDir, kOldCardDir};
+    static const char* const kCards[] = {kCardDir};
     static const char* const kSvc[] = {"svc"};
     bool look = top_ == 0 || l.place == kAtCard;
     memset(l.subs, 0, sizeof l.subs);
@@ -594,7 +594,7 @@ bool Checker::scan(Level& l, uint32_t n)
         memset(hit_[top_], 0, sizeof hit_[0]);
     for (uint32_t i = 0; i < n && !stop_; i++) {
         const uint8_t* e = unit_.p + (size_t)i * 32;
-        int k = look ? named(l, e, top_ == 0 ? &kCards[0] : &kSvc[0], top_ == 0 ? 2 : 1) : 0;
+        int k = look ? named(l, e, top_ == 0 ? &kCards[0] : &kSvc[0], 1) : 0;
         bool hit = k && !(l.seen >> (k - 1) & 1);
         if (k)
             l.seen |= (uint8_t)(1 << (k - 1));

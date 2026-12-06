@@ -27,7 +27,6 @@ public:
     virtual void poll() = 0;
     virtual void rescan() = 0;
     virtual void pause_at(SdStep s) = 0;
-    virtual void card_dir(const std::string& name) = 0;
     virtual void append_ok(bool ok) = 0;
     virtual void card_writable(bool on) { (void)on; }
     virtual void raw_ok(bool ok) { (void)ok; }
@@ -248,7 +247,6 @@ private:
     void raw_ok(bool ok) override { r_.raw_ok(ok); }
     bool power_ok() override { return battery_ok(); }
     void note(SdNote n) override;
-    void card_dir(const std::string& name) override { r_.card_dir(name); }
     void card_ident(const FatVolume* v, const std::string& cid) override { r_.card_ident(v, cid); }
     void card_mounted(const std::string& names) override { r_.card_mounted(names); }
     void card_masked(bool on) override { r_.card_masked(on); }

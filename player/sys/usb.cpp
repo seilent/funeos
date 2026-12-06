@@ -12,6 +12,7 @@
 
 #include "../board/board.h"
 #include "../core/log.h"
+#include "../lib/cards.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -563,7 +564,7 @@ void Usb::mtp_step()
             return;
         }
         log_info("funeos: usb mtp start\n");
-        if (int e = mtp_->start(now, serial(), sd_.card_dir())) {
+        if (int e = mtp_->start(now, serial(), kCardDir)) {
             fprintf(stderr, "funeos: usb mtp unavailable\n");
             mtp_failed(std::string("start ") + strerror(e));
         }

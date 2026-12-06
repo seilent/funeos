@@ -20,7 +20,7 @@
 namespace fd {
 
 enum class SdState { Mounted, Unmounted, CardOut, Exported, Formatting, Releasing, Mounting };
-enum class SdThen { Export, Format, Check, Rename };
+enum class SdThen { Export, Format, Check };
 enum class SdStep { Rmdir, LunWrite, LunClear, Mkdir, Poweroff };
 enum class SdNote {
     Busy,
@@ -104,7 +104,6 @@ public:
     virtual int rmdir(const std::string& path) = 0;
     virtual int symlink(const std::string& target, const std::string& path) = 0;
     virtual int unlink(const std::string& path) = 0;
-    virtual int rename(const std::string& from, const std::string& to) = 0;
     virtual void sync() = 0;
     virtual void syncfs(const std::string& path) = 0;
     virtual pid_t spawn(const std::vector<std::string>& argv, int keep, bool oom = false) = 0;
@@ -138,7 +137,6 @@ public:
     int rmdir(const std::string& path) override;
     int symlink(const std::string& target, const std::string& path) override;
     int unlink(const std::string& path) override;
-    int rename(const std::string& from, const std::string& to) override;
     void sync() override;
     void syncfs(const std::string& path) override;
     pid_t spawn(const std::vector<std::string>& argv, int keep, bool oom) override;
@@ -160,8 +158,6 @@ struct SdJob {
     std::vector<bool> ok;
     FatVolume vol, vol2;
     std::string text, cid;
-    bool dir_new = false, dir_old = false;
-    int shared = 0, shared_err = 0;
     int fd = -1;
     int part_err = 0;
     uint8_t part_was = 0, part_to = 0, part_got = 0;
@@ -230,7 +226,6 @@ public:
     virtual void drain() = 0;
     virtual void step(SdStep s) = 0;
     virtual void note(SdNote n) = 0;
-    virtual void card_dir(const std::string& name) = 0;
     virtual void append_ok(bool ok) = 0;
     virtual void card_writable(bool on) { (void)on; }
     virtual void raw_ok(bool ok) { (void)ok; }
@@ -298,7 +293,6 @@ public:
     bool busy() const;
     bool releasing() const;
     SdThen releasing_then() const { return then_; }
-    const char* card_dir() const { return dir_; }
     uint32_t mounts() const { return mounts_; }
     const SdRun& run() const { return run_; }
     bool card_run() const { return run_.live; }
@@ -306,7 +300,7 @@ public:
     void card_live(uint32_t id);
 
 private:
-    enum class Phase { Hold, Flush, Tail, Lun, Rename };
+    enum class Phase { Hold, Flush, Tail, Lun };
     enum class Mstep { Wait, Probe, Node, Volume, Repair, Mount, Tail, Drop };
     enum class Adopt { None, Boot, Check, Kept };
 
@@ -361,15 +355,12 @@ private:
     bool pend_has(const FatVolume& v) const;
     bool fix_child(pid_t pid) const;
     void adopt_done(SdJob& j, bool rw, bool mode, bool wp);
-    void dirs(bool rw, bool n_dir, bool o_dir, int shared, int err, bool live);
-    void rename_done(int e);
     void format_note(bool ok);
     void finish_mount();
     bool ident_same(const SdJob& j) const;
     void landed(SdJob& j);
     void mount_exit(SdState s);
     bool reader_in_d();
-    void resolve_live(const MountLine& m);
     void dead_retry(bool present);
     bool ours(const MountLine& m) const;
     void refuse(const MountLine& m);
@@ -417,8 +408,7 @@ private:
     int64_t io_at_ = 0;
     bool io_late_ = false, io_failed_ = false;
     SdState state_ = SdState::CardOut;
-    std::string disk_, last_disk_, dir_key_, saved_key_, rename_key_;
-    const char* dir_;
+    std::string disk_, last_disk_, dir_key_;
     MountLine cap_;
     bool have_cap_ = false, parked_ = false, kick_ = false, last_present_ = false, mount_failed_ = false;
     bool busy_logged_ = false, ro_noted_ = false, ro_by_check_ = false, forced_ = false, check_own_ = false;

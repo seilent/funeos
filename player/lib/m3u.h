@@ -23,7 +23,6 @@ struct M3uMove {
 };
 
 constexpr const char* kCueDirective = "#FUNEOS-CUE:";
-constexpr const char* kLegacyCueDirective = "#FLATDAP-CUE:";
 
 std::string m3u_fold(std::string s);
 int m3u_cue(const std::string& line);

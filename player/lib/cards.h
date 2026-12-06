@@ -11,7 +11,6 @@ class Persist;
 
 constexpr const char* kCardsDir = "cards";
 constexpr const char* kCardDir = ".funeos";
-constexpr const char* kOldCardDir = ".flatdap";
 constexpr const char* kCardIdFile = "card.id";
 constexpr const char* kSpotFile = "spot.json";
 constexpr const char* kBooksFile = "books.bin";

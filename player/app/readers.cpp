@@ -211,18 +211,6 @@ void Readers::rescan()
         library->rescan(true);
 }
 
-void Readers::card_dir(const std::string& name)
-{
-    if (stopped)
-        return;
-    dir_ = name;
-    art->set_card_dir(prefix + name);
-    if (svc)
-        svc->card_dir(prefix + name);
-    if (web)
-        web->card_dir(prefix + name);
-}
-
 namespace {
 
 CardId card_of(const FatVolume& v, const std::string& cid)
@@ -264,7 +252,7 @@ void Readers::card_masked(bool on)
     if (!svc)
         return;
     if (!stopped)
-        svc->card_dir(prefix + dir_);
+        svc->card_dir(prefix + kCardDir);
     svc->card_masked(on);
 }
 

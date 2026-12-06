@@ -52,7 +52,6 @@ struct Readers : SysReaders {
     void card_writable(bool on) override;
     void rescan() override;
     void raw_ok(bool ok) override { raw_ok_ = ok; }
-    void card_dir(const std::string& name) override;
     void pause_at(SdStep s) override;
     void card_ident(const FatVolume* v, const std::string& cid) override;
     void card_mounted(const std::string& names) override;
@@ -71,7 +70,7 @@ private:
 
     unsigned late_ = 0;
     bool left_ = false, same_ = false;
-    std::string card_, dir_ = kCardDir;
+    std::string card_;
 };
 
 }

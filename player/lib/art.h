@@ -577,7 +577,6 @@ public:
     std::string sizes();
     void set_card(const std::string& root);
     void set_card(const std::string& root, const std::string& dir);
-    void set_card_dir(const std::string& dir);
     std::string card_dir();
     void card_stat();
     void set_card_id(const std::string& id, const std::string& sum = "");
@@ -655,7 +654,6 @@ private:
     bool fills_due() const { return writable_ && !fills_.empty() && (!board::kArtAskedFirst || screen_); }
     void recover();
     bool settle();
-    void apply_dir();
     void post(ArtResult r);
     void wake();
     void push_job(PushJob& j);
@@ -894,13 +892,12 @@ private:
     std::atomic<size_t> backlog_{0};
     std::atomic<uint32_t> link_done_{0};
     bool artists_ = false, reindex_ = false, keys_new_ = false, bd_pending_ = false, prune_due_ = false;
-    bool gone_ = false, clear_ = false, rerun_ = false, dir_pending_ = false, incomplete_logged_ = false;
+    bool gone_ = false, clear_ = false, rerun_ = false, incomplete_logged_ = false;
     bool walk_rush_ = false, writable_ = true, screen_ = true;
     int64_t work_ns_ = 0, walk_t0_ = 0, raw_ms_ = 0, sync_ms_ = 0;
     TreePassFn pass_;
     std::string writer_, dev_, sum_path_, pass_why_;
     bool pass_due_ = false;
-    std::string want_dir_;
     std::atomic<uint32_t> gen_{0}, ack_{0};
     std::atomic<pid_t> tid_{0};
     bool bd_raised_ = false;

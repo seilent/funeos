@@ -1836,8 +1836,7 @@ bool ArtService::queue(const ArtSource& s, int px, const ArtSource* alt, bool fi
         }
     if (sync_)
         return true;
-    if (ahead_run_ && !run_posted_ && !held_ && !(dir_pending_ && want_dir_ != card_dir_) && run_id_ == s.id &&
-        run_px_ == px) {
+    if (ahead_run_ && !run_posted_ && !held_ && run_id_ == s.id && run_px_ == px) {
         run_promoted_ = true;
         run_first_ = run_first_ || first;
         ahead_stop_ = false;
@@ -2236,52 +2235,13 @@ void ArtService::set_card(const std::string& root, const std::string& dir)
     card_root_ = root;
     while (card_root_.size() > 1 && card_root_.back() == '/')
         card_root_.pop_back();
-    card_dir_ = want_dir_ = dir;
-}
-
-void ArtService::set_card_dir(const std::string& dir)
-{
-    {
-        std::lock_guard<std::mutex> l(mu_);
-        want_dir_ = dir;
-        if (!th_.joinable() || sync_) {
-            apply_dir();
-            return;
-        }
-        dir_pending_ = true;
-        if (want_dir_ != card_dir_)
-            stop_ahead_locked();
-    }
-    cv_.notify_all();
-}
-
-void ArtService::apply_dir()
-{
-    dir_pending_ = false;
-    if (want_dir_ == card_dir_)
-        return;
-    kept_.clear();
-    fills_.clear();
-    thumb_writes_.clear();
-    drop_ahead_locked();
-    prune_due_ = false;
-    prune_ = ArtistKeys{};
-    if (!root_.empty() && root_ == card_dir_ + "/art") {
-        root_ = want_dir_ + "/art";
-        if (artists_) {
-            store_.walk_stop();
-            store_.close();
-            store_.open(root_, bd_w_, bd_h_, chunk_, max_bytes_);
-            reindex_ = clear_ = true;
-        }
-    }
-    card_dir_ = want_dir_;
+    card_dir_ = dir;
 }
 
 std::string ArtService::card_dir()
 {
     std::lock_guard<std::mutex> l(mu_);
-    return want_dir_;
+    return card_dir_;
 }
 
 void ArtService::reindex()
@@ -6147,8 +6107,6 @@ void ArtService::run()
     {
         std::unique_lock<std::mutex> l(mu_);
         for (;;) {
-            if (dir_pending_)
-                apply_dir();
             if (held_)
                 ack_ = gen_.load();
             if (quit_)
@@ -6164,7 +6122,7 @@ void ArtService::run()
                 l.lock();
                 continue;
             }
-            cv_.wait(l, [this] { return quit_ || !held_ || ack_.load() != gen_.load() || dir_pending_ || boot_file(); });
+            cv_.wait(l, [this] { return quit_ || !held_ || ack_.load() != gen_.load() || boot_file(); });
         }
         busy_ = true;
     }
@@ -6229,7 +6187,7 @@ void ArtService::run()
                         (preload_ok_ && !preloads_.empty() && mono_ns() >= pre_next_));
             };
             auto ready = [this, &decodes, &pushes] {
-                return quit_ || dir_pending_ || (held_ && ack_.load() != gen_.load()) ||
+                return quit_ || (held_ && ack_.load() != gen_.load()) ||
                        (boot_file() && !decode_hold_.load()) ||
                        ((decodes() || !thumb_writes_.empty() || !reads_.empty() || pushes() || bd_keep_ ||
                          reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() || !upds_.empty() || !puts_.empty() ||
@@ -6254,8 +6212,6 @@ void ArtService::run()
             waiting_ = false;
             if (quit_)
                 break;
-            if (dir_pending_)
-                apply_dir();
             if (held_ && ack_.load() != gen_.load()) {
                 uint32_t g = gen_.load();
                 bool release = !gone_;

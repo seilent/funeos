@@ -172,7 +172,7 @@ std::vector<SdTask> Sys::unheld()
 void Sys::resume(bool left)
 {
     if (sd_.state() == SdState::Mounted)
-        mtp_.sweep(sd_.card_dir());
+        mtp_.sweep(kCardDir);
     mtp_.resume();
     r_.resume(left);
 }
@@ -184,7 +184,7 @@ void Sys::mtp_card()
     MountLine m;
     bool mounted = sd_.state() == SdState::Mounted && !sd_.card_run() && sd_.mounted(&m);
     bool ro = mounted && (m.opts.compare(0, 2, "ro") == 0 && (m.opts.size() == 2 || m.opts[2] == ','));
-    mtp_.card(mounted, ro, mounted ? sd_.card_dir() : "");
+    mtp_.card(mounted, ro, mounted ? kCardDir : "");
 }
 
 void Sys::mtp_events(int64_t now)

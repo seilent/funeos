@@ -6,8 +6,8 @@
 namespace fd {
 
 struct SleepPaths {
-    std::string state, count, epoch, alarm, log, hung, tty_wake, tty_count, wake_irq, irqs, jack;
-    static SleepPaths at(const std::string& root, const std::string& data_dir, const std::string& dev_dir);
+    std::string state, count, epoch, alarm, log, tty_wake, tty_count, wake_irq, irqs, jack;
+    static SleepPaths at(const std::string& root, const std::string& data_dir);
 };
 
 class SleepIo {
@@ -32,7 +32,7 @@ public:
 };
 
 enum class WakeIrq : uint8_t { None, Rtc, Bt, Other };
-enum class SleepLatch : uint8_t { None, Once, Hung, Battery };
+enum class SleepLast : uint8_t { None, Lost, Battery };
 
 constexpr size_t kSleepLogCap = 64 * 1024;
 constexpr int kSleepBatteryDead = 5;
@@ -42,9 +42,8 @@ public:
     Sleeper(const SleepPaths& p, SleepIo& io) : p_(p), io_(io) {}
     const SleepPaths& paths() const { return p_; }
     SleepIo& io() { return io_; }
-    SleepLatch check_last(int battery);
-    bool latched() const;
-    void clear_latch();
+    SleepLast check_last(int battery);
+    bool lost() const { return lost_; }
     void returned();
     int disarm();
     int arm(int64_t at);
@@ -64,7 +63,7 @@ private:
 
     SleepPaths p_;
     SleepIo& io_;
-    bool boot_off_ = false, irqs_ = false;
+    bool lost_ = false, irqs_ = false;
     std::vector<int> irq_rtc_, irq_bt_, irq_nest_;
     int64_t rtc_n_ = -1, rtc0_ = -1;
     int rtc_cols_ = 0, cols0_ = 0;

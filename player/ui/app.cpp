@@ -15674,6 +15674,7 @@ SettingsInfo App::settings_info() const
     i.usb_failed = sys_ && sys_->usb_switch_failed();
     i.jack_detect = jack_detect_;
     i.sleep = sleep_facts_.flag;
+    i.sleep_lost = sleep_facts_.lost;
     i.suspend = suspend_offered();
     i.rescue = rescue_offered();
 #ifdef FD_BOARD_A105
@@ -20815,11 +20816,11 @@ void App::power_tick(int64_t now)
 
 const char* sleep_block_name(SleepBlock b)
 {
-    static const char* const names[] = {"none",     "board",    "flag",    "poweroff",  "latch",   "disabled",
-                                        "healthy",  "screen",   "wait",    "playing",   "phone",   "btscope",
-                                        "linkhold", "bluetooth", "link",   "storage",   "format",  "usbaudio",
-                                        "update",   "cable",    "wifi",    "scan",      "fade",    "keyboard",
-                                        "alarm",    "check",    "refill",  "route",     "input"};
+    static const char* const names[] = {"none",      "board",  "flag",    "poweroff", "disabled", "healthy",
+                                        "screen",    "wait",   "playing", "phone",    "btscope",  "linkhold",
+                                        "bluetooth", "link",   "storage", "format",   "usbaudio", "update",
+                                        "cable",     "wifi",   "scan",    "fade",     "keyboard", "alarm",
+                                        "check",     "refill", "route",   "input"};
     static_assert(sizeof names / sizeof *names == int(SleepBlock::Input) + 1, "sleep block names");
     return names[(int)b];
 }
@@ -20869,8 +20870,6 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
     bool lpa = board::kLpaSleep && playing && f.lpa_on;
     if (!menu && !lpa && prefs().when_idle != WhenIdle::Sleep)
         return SleepBlock::PowerOff;
-    if (!menu && f.latched)
-        return SleepBlock::Latch;
     if (f.disabled)
         return SleepBlock::Disabled;
     if (!f.healthy)

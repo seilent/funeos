@@ -37,7 +37,7 @@ bool number(const std::string& s, int64_t& out)
 
 }
 
-SleepPaths SleepPaths::at(const std::string& root, const std::string& data_dir, const std::string& dev_dir)
+SleepPaths SleepPaths::at(const std::string& root, const std::string& data_dir)
 {
     SleepPaths p;
     p.state = root + "/sys/power/state";
@@ -45,7 +45,6 @@ SleepPaths SleepPaths::at(const std::string& root, const std::string& data_dir, 
     p.epoch = root + "/sys/class/rtc/rtc0/since_epoch";
     p.alarm = root + "/sys/class/rtc/rtc0/wakealarm";
     p.log = data_dir + "/sleep.log";
-    p.hung = dev_dir + "/sleep.hung";
     p.wake_irq = root + "/sys/power/pm_wakeup_irq";
     p.irqs = root + "/proc/interrupts";
     if (*board::kBtUart) {
@@ -79,13 +78,14 @@ int64_t RealSleepIo::wall() { return (int64_t)time(nullptr); }
 
 void RealSleepIo::sync() { ::sync(); }
 
-SleepLatch Sleeper::check_last(int battery)
+SleepLast Sleeper::check_last(int battery)
 {
     struct Enter {
         int battery = -1;
-        bool returned = false, reported = false, dead = false;
+        bool returned = false, reported = false, lost = false;
     };
-    std::vector<Enter> enters;
+    Enter last;
+    bool seen = false;
     std::istringstream in(slurp(p_.log));
     std::string line;
     while (std::getline(in, line)) {
@@ -103,46 +103,34 @@ SleepLatch Sleeper::check_last(int battery)
                 if (k == "battery")
                     n.battery = atoi(v.c_str());
             }
-            enters.push_back(n);
-        } else if (enters.empty()) {
+            last = n;
+            seen = true;
+        } else if (!seen) {
             continue;
-        } else if (kind == "wake" || kind == "abort") {
-            enters.back().returned = true;
-        } else if (kind == "latch") {
+        } else if (kind == "wake" || (kind == "abort" && !last.reported)) {
+            last.returned = true;
+        } else if (kind == "latch" || kind == "last") {
             ls >> a;
-            enters.back().reported = true;
-            enters.back().dead = a == "battery";
+            last.reported = true;
+            last.lost = a != "battery";
         }
     }
-    if (enters.empty() || enters.back().returned || enters.back().reported)
-        return SleepLatch::None;
-    Enter& last = enters.back();
+    if (!seen || last.returned)
+        return SleepLast::None;
+    if (last.reported) {
+        lost_ = last.lost;
+        return SleepLast::None;
+    }
     if ((last.battery >= 0 && last.battery <= kSleepBatteryDead) || (battery >= 0 && battery <= kSleepBatteryDead)) {
-        log("latch battery");
-        return SleepLatch::Battery;
+        log("last battery");
+        return SleepLast::Battery;
     }
-    int streak = 0;
-    for (size_t i = enters.size(); i-- > 0 && !enters[i].returned && !enters[i].dead;)
-        streak++;
-    boot_off_ = true;
-    if (streak >= 2) {
-        write_atomic(p_.hung, "", 0, "", board::kDataMode);
-        log("latch hung");
-        return SleepLatch::Hung;
-    }
-    log("latch once");
-    return SleepLatch::Once;
+    lost_ = true;
+    log("last lost");
+    return SleepLast::Lost;
 }
 
-bool Sleeper::latched() const { return boot_off_ || access(p_.hung.c_str(), F_OK) == 0; }
-
-void Sleeper::clear_latch()
-{
-    boot_off_ = false;
-    unlink(p_.hung.c_str());
-}
-
-void Sleeper::returned() { clear_latch(); }
+void Sleeper::returned() { lost_ = false; }
 
 int Sleeper::disarm() { return io_.put(p_.alarm, "0"); }
 

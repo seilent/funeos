@@ -74,8 +74,7 @@ void SleepLoop::menu_entry(int64_t now, bool playing)
     SleepBlock b = app_.sleep_ready(now, true);
     if (b == SleepBlock::None) {
         linked_ = false;
-        if (start(now, true, playing))
-            sleeper_.clear_latch();
+        start(now, true, playing);
     } else if (pending_ && b == SleepBlock::Link) {
         if (!linked_)
             sleeper_.log("gate link");

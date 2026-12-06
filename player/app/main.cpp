@@ -3903,9 +3903,13 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         shot_prefs.set(pr, 0);
         app.set_prefs(&shot_prefs);
     }
-    if (std::find(f.begin(), f.end(), "sleepflag") != f.end() || std::find(f.begin(), f.end(), "whenidle") != f.end()) {
+    bool shot_flag =
+        std::find(f.begin(), f.end(), "sleepflag") != f.end() || std::find(f.begin(), f.end(), "whenidle") != f.end();
+    bool shot_lost = std::find(f.begin(), f.end(), "sleeplost") != f.end();
+    if (shot_flag || shot_lost) {
         SleepFacts sf;
-        sf.flag = true;
+        sf.flag = shot_flag;
+        sf.lost = shot_lost;
         app.set_sleep_facts(sf);
     }
     if (std::find(f.begin(), f.end(), "usbon") != f.end()) {
@@ -11022,7 +11026,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
                         "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT], wifi:MS[:STATE], webui:MS[:row|erase|rise], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
-                        "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
+                        "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a trackartist field ARTISTS TRACK ARTIST, a trackfirst field a paused track before the shot, an onland field a leave copy unbuilt at a ringpress, rowpress or svcbrowse albumtap touch down, vol's plusat:D a + tap at D (plus taps at 900), MS after it; vol's lines:CASE the overlay's artist and title, CASE marks, markplain, marklatin, markstack, stack, caron, plain, cjk, tallartist or longmark; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");
@@ -12697,7 +12701,7 @@ int main(int argc, char** argv)
             jack_watch();
             return changed;
         };
-        sleeper = std::make_unique<Sleeper>(SleepPaths::at(env("FUNEOS_SYS_ROOT", ""), dirs.data, dev_dir), sleep_io);
+        sleeper = std::make_unique<Sleeper>(SleepPaths::at(env("FUNEOS_SYS_ROOT", ""), dirs.data), sleep_io);
         sleep_run = std::make_unique<SleepRun>(*sleeper, ports);
         sleep_loop = std::make_unique<SleepLoop>(
             app, *sleep_run, *sleeper, in, &companion, [] { return (int64_t)(now_ns() / 1000000); },
@@ -12792,11 +12796,8 @@ int main(int argc, char** argv)
         if (scrob)
             scrob->start(now);
 #endif
-        if (sleeper) {
-            SleepLatch l = sleeper->check_last(sys->battery_capacity());
-            if (l == SleepLatch::Once || l == SleepLatch::Hung)
-                printf("funeos: sleep: last sleep did not return%s\n", l == SleepLatch::Hung ? ", sleep.hung set" : "");
-        }
+        if (sleeper && sleeper->check_last(sys->battery_capacity()) == SleepLast::Lost)
+            printf("funeos: sleep: last sleep did not return\n");
     };
     bool home_done = false;
 
@@ -14087,7 +14088,7 @@ int main(int argc, char** argv)
                 sleep_flag_at = nms + 5000;
             }
             sf.healthy = mk.healthy();
-            sf.latched = sleeper->latched();
+            sf.lost = sleeper->lost();
             sf.disabled = sleep_run->disabled();
             sf.link_hold = bt_link.holding();
             sf.usb_audio = uac.live() || sys->usb_audio();

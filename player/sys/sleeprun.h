@@ -42,7 +42,6 @@ enum class SleepBlock : uint8_t {
     Board,
     Flag,
     PowerOff,
-    Latch,
     Disabled,
     Healthy,
     ScreenOn,

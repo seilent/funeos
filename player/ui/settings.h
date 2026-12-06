@@ -40,7 +40,7 @@ struct SettingsInfo {
     bool sleep_end = false, end_track = false;
     int64_t card_free = -1, card_total = -1;
     bool sleep = false, card = false, backups = false, charge = false, speed = false, boot_busy = false, streaming = false;
-    bool suspend = false, rescue = false, reboot = false;
+    bool suspend = false, rescue = false, reboot = false, sleep_lost = false;
     bool usb_debug_held = false, web = false, adb_off = false, scrob_parked = false, package = false, unit_low = false;
     bool news = false;
     std::string firmware;
@@ -66,7 +66,7 @@ struct SettingsInfo {
                nos == o.nos &&
                full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep_end == o.sleep_end &&
                no_output == o.no_output && end_track == o.end_track && sleep == o.sleep && suspend == o.suspend &&
-               rescue == o.rescue && reboot == o.reboot &&
+               rescue == o.rescue && reboot == o.reboot && sleep_lost == o.sleep_lost &&
                card == o.card && backups == o.backups && charge == o.charge && speed == o.speed &&
                boot_busy == o.boot_busy && card_free == o.card_free && card_total == o.card_total &&
                streaming == o.streaming && usb_debug_held == o.usb_debug_held && web == o.web && adb_off == o.adb_off &&
@@ -234,6 +234,7 @@ public:
         MinorUpdates,
         Wb,
         JackOutput,
+        SleepLost,
         Count
     };
     enum class Pivot : uint8_t { Output, Effects, Library, Display, Screens, Power, Connect, System, Count };

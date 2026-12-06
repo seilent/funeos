@@ -227,6 +227,7 @@ search_list+=(search:500:nav:artists:navon:navsearch search:500:nav:songs:navon:
 shot_list+=("${search_list[@]}")
 [[ $board != pb ]] && shot_list+=(settings:1200:pivot:connect settings:1200:pivot:connect:wifion:usbon)
 [[ $board == dx160 || $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(settings:1200:pivot:power:bottom settings:1200:pivot:power:bottom:menuoff)
+[[ $board == dx160 ]] && shot_list+=(settings:1200:pivot:power:sleeplost settings:1200:pivot:power:sleepflag:sleeplost)
 [[ $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(settings:500:wb:0:row settings:500:wb:3:row
     settings:500:wb:3:row:accentoff settings:500:wb:0 settings:500:wb:5 settings:500:wb:10
     settings:500:wb:5:navon)
@@ -278,7 +279,9 @@ keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
     settings:500:editkey:dsdoutput settings:500:editkey:gain
     settings:500:editkey:gain:1 nav:500:home nav:500:hub nav:500:grid nav:500:quickplay nav:500:letter nav:500:jump
     nav:500:settings nav:500:settingsedit nav:500:sheet nav:500:dialog nav:500:eqedit nav:500:power nav:500:storage
-    nav:500:volhold hub:songs:1100 settings:1200:pivot:power:sleepflag settings:500:editkey:whenidle
+    nav:500:volhold hub:songs:1100 settings:1200:pivot:power:sleepflag settings:1200:pivot:power:sleeplost
+    settings:1200:pivot:power:sleepflag:sleeplost
+    settings:500:editkey:whenidle
     settings:500:editkey:whenidle:2 settings:1200:pivot:power:chargeon settings:500:editkey:chargelimit settings:1200:pivot:power:speed300 settings:500:editkey:chargespeed
     nav:500:power:sleepflag settings:500:editkey:usbmode:1 settings:500:editkey:usbmodemtp
     settings:500:focus:chargespeed settings:500:focus:whenidle:sleepflag
@@ -304,6 +307,7 @@ setup_list=(setup:500:offer setup:500:offer:0 setup:500:sheet setup:500:confirm 
     setup:500:writing setup:500:formatting setup:500:restoring
     setup:500:restarting setup:500:choice setup:500:android settings:500:restore settings:500:focus:restore
     settings:500:restore:confirm settings:500:restore:cancel settings:1200:pivot:power:sleepflag
+    settings:1200:pivot:power:sleeplost settings:1200:pivot:power:sleepflag:sleeplost
     settings:500:focus:whenidle:sleepflag)
 for e in {0..18}; do setup_list+=("setup:500:error:$e"); done
 [[ $board == a105 ]] && shot_list+=("${setup_list[@]}")

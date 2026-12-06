@@ -433,6 +433,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::MvStyle, "mv style", mv_style_shown(prefs_.mv_style), false);
     }
     pv = Pivot::Power;
+    if (!host && board::kSleep && info_.sleep_lost)
+        row(Key::SleepLost, "sleep", "did not wake", true);
     if (!host)
         row(Key::ScreenOff, "screen off after", row_minutes(prefs_.screen_off_s), false);
     std::string sv = info_.sleep_end         ? "end of track"

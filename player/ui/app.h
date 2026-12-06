@@ -136,7 +136,7 @@ struct PanForm {
 };
 
 struct SleepFacts {
-    bool flag = false, healthy = false, latched = false, disabled = false, cable = true, usb_audio = false;
+    bool flag = false, healthy = false, lost = false, disabled = false, cable = true, usb_audio = false;
     bool link_hold = false, ride = false;
     bool lpa_on = false, lpa_ready = false;
     bool route_up = false, jack_in = false, route_kept = false;

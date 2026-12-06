@@ -49,6 +49,8 @@ void SleepRun::stop()
     }
     job_.reset();
     if (stage_ != SleepStage::Idle) {
+        if (stage_ == SleepStage::Counting && mode_ == SleepMode::Play)
+            s_.log("abort stop 0");
         s_.disarm();
         p_.woke();
         finish();

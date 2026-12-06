@@ -70,6 +70,7 @@ trait kCodecSzcParam "/sys/module/codec_cs43131/parameters/pcm_szc"
 trait kCodecPcmMuteMs 20
 trait kCodecRampMuteMs 130
 trait kCodecDsdMuteMs 150
+trait kPrepareAtWrite 1
 trait kCtlPort "Output Port Switch"
 trait kCodecTables {{"","",0}}
 trait kCtlFilter "Digital Filter"

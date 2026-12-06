@@ -361,7 +361,7 @@ bool AlsaSink::broken() const
     if (!pcm_)
         return false;
     int st = pcm_state(pcm_);
-    return st != PCM_STATE_RUNNING && st != PCM_STATE_PREPARED;
+    return st != PCM_STATE_RUNNING && st != PCM_STATE_PREPARED && !(stopped_ && st == PCM_STATE_SETUP);
 }
 
 int AlsaSink::stream_state() const
@@ -380,6 +380,7 @@ bool AlsaSink::prepare()
         return false;
     pcm_written_ = 0;
     bound_ = false;
+    stopped_ = false;
     if (pcm_prepare(pcm_) == 0)
         return true;
     int e = errno;
@@ -413,6 +414,7 @@ int AlsaSink::write_pcm(const void* data, uint32_t frames)
             cost_write_ = false;
         }
         if (r >= 0) {
+            stopped_ = false;
             pcm_written_ += uint32_t(r);
             done += uint32_t(r);
             if (done < frames && pcm_state(pcm_) == PCM_STATE_XRUN)
@@ -469,7 +471,7 @@ int AlsaSink::write(const void* data, uint32_t frames)
 
 bool AlsaSink::position(uint32_t& delay, timespec& ts)
 {
-    if (!pcm_)
+    if (!pcm_ || stopped_)
         return false;
     unsigned int avail = 0;
     if (pcm_get_htimestamp(pcm_, &avail, &ts) != 0)
@@ -494,6 +496,7 @@ bool AlsaSink::flush()
         return true;
     stage_.reset();
     bound_ = false;
+    stopped_ = false;
     int64_t c0 = 0, w0 = 0, c1 = 0, w1 = 0;
     if (cost_)
         StartCost::now(c0, w0);
@@ -512,10 +515,31 @@ bool AlsaSink::flush()
     return r == 0;
 }
 
+void AlsaSink::stop()
+{
+    if (!pcm_)
+        return;
+    stage_.reset();
+    bound_ = false;
+    int64_t c0 = 0, w0 = 0;
+    if (cost_)
+        StartCost::now(c0, w0);
+    pcm_stop(pcm_);
+    if (cost_)
+        cost_->set(StartCost::Stop, c0, w0);
+    pcm_written_ = 0;
+    stopped_ = true;
+}
+
 void AlsaSink::drain()
 {
     if (!pcm_)
         return;
+    if (stopped_) {
+        stage_.reset();
+        pcm_stop(pcm_);
+        return;
+    }
     if (stage_.active())
         stage_.flush(pcm_info_.format, put, this);
     uint32_t delay = 0;
@@ -566,6 +590,7 @@ void AlsaSink::close()
 {
     stage_.reset();
     bound_ = false;
+    stopped_ = false;
     if (pcm_) {
         pcm_close(pcm_);
         pcm_ = nullptr;

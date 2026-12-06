@@ -70,6 +70,7 @@ constexpr const char* kCodecHardMute = "analog_mute";
 constexpr const char* kCodecLoader = "";
 constexpr const char* kCodecSzcParam = "";
 constexpr int kCodecPcmMuteMs = 0, kCodecRampMuteMs = 0, kCodecDsdMuteMs = 0;
+constexpr bool kPrepareAtWrite = false;
 constexpr const char* kCtlPort = "headset_state";
 constexpr CodecTable kCodecTables[] = {{"", "", 0}};
 constexpr const char* kCtlFilter = "codec_filt";

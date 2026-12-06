@@ -72,6 +72,7 @@ trait kCodecSzcParam ""
 trait kCodecPcmMuteMs 0
 trait kCodecRampMuteMs 0
 trait kCodecDsdMuteMs 0
+trait kPrepareAtWrite 0
 trait kCtlPort "output device"
 trait kCodecTables {{"/system/usr/share/audio_dac/ov_1291.tbl","/proc/icx_audio_cxd3778gf_data/ovt",84950},{"/system/usr/share/audio_dac/tc_1291.tbl","/proc/icx_audio_cxd3778gf_data/tct",2888}}
 trait kCtlFilter ""

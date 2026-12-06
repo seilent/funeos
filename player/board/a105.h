@@ -70,6 +70,7 @@ constexpr const char* kCodecHardMute = "";
 constexpr const char* kCodecLoader = "";
 constexpr const char* kCodecSzcParam = "";
 constexpr int kCodecPcmMuteMs = 0, kCodecRampMuteMs = 0, kCodecDsdMuteMs = 0;
+constexpr bool kPrepareAtWrite = false;
 constexpr const char* kCtlPort = "output device";
 constexpr CodecTable kCodecTables[] = {
     {"/vendor/usr/share/audio_dac/ov_1293.tbl", "/proc/icx_audio_cxd3778gf_data/ovt", 5 * 121 * 13 * 2 + 8},

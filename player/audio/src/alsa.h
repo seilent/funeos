@@ -38,6 +38,7 @@ public:
     int write(const void* data, uint32_t frames) override;
     bool position(uint32_t& delay, timespec& ts) override;
     bool flush() override;
+    void stop() override;
     void time_start(StartCost* c) override
     {
         cost_ = c;
@@ -115,6 +116,7 @@ private:
     bool bound_ = false, exact_ = false, open_refused_ = false, open_waits_ = false, gaps_ = false;
     StartCost* cost_ = nullptr;
     bool cost_write_ = false;
+    bool stopped_ = false;
     uint32_t refused_[kStdRateCount] = {};
     uint32_t nrefused_ = 0;
     bool loader_ = codec_loader_found();

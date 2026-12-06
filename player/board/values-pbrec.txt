@@ -67,6 +67,7 @@ trait kCodecSzcParam ""
 trait kCodecPcmMuteMs 0
 trait kCodecRampMuteMs 0
 trait kCodecDsdMuteMs 0
+trait kPrepareAtWrite 0
 trait kCtlPort ""
 trait kCodecTables {{"","",0}}
 trait kCtlFilter ""

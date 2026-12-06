@@ -34,6 +34,7 @@ constexpr bool kPcmCleared = true;
 constexpr const char* kPcmName = "";
 constexpr bool kPcmNeedsJack = false;
 constexpr uint32_t kPcmRateMax = 0;
+constexpr bool kPrepareAtWrite = false;
 constexpr int kStartCostPct = 0;
 constexpr bool kStartPace = false;
 constexpr bool kOutPace = false;

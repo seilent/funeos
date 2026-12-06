@@ -465,6 +465,7 @@ void Engine::output_loop()
     int64_t cost_cpu0 = 0, cost_wall0 = 0;
     uint32_t cost_paces0 = 0, cost_arms0 = 0, cost_waits0 = 0;
     uint32_t prep_resume = 0, prep_open = 0, prep_flush = 0;
+    bool late_prep = false;
     bool cost_due = false;
     enum : uint32_t { StuckNone, StuckStart, StuckMove, StuckShort, StuckError, StuckPrepare };
     static const char* const kStuckWhy[] = {"", "the start window", "the move window", "a short take", "an error",
@@ -557,6 +558,7 @@ void Engine::output_loop()
         bool ok = sink_->flush();
         start_two = one_start;
         dl_arm();
+        late_prep = false;
         if (ph_on) {
             cost.ph_cpu[StartCost::PhStop] = cost.cpu[StartCost::Stop];
             cost.ph_wall[StartCost::PhStop] = cost.wall[StartCost::Stop];
@@ -565,6 +567,19 @@ void Engine::output_loop()
             StartCost::now(prep_end_cpu, prep_end_wall);
         }
         return ok || !sink_->own_dac();
+    };
+    auto stop_sink = [&]() {
+        arm_cost();
+        stage_rs_.reset();
+        sink_->stop();
+        start_two = one_start;
+        dl_arm();
+        late_prep = true;
+        if (ph_on) {
+            cost.ph_cpu[StartCost::PhStop] = cost.cpu[StartCost::Stop];
+            cost.ph_wall[StartCost::PhStop] = cost.wall[StartCost::Stop];
+            StartCost::now(prep_end_cpu, prep_end_wall);
+        }
     };
     bool blk_bypass = true;
     int32_t blk_tube = kTubeUntagged;
@@ -1592,6 +1607,30 @@ void Engine::output_loop()
             started_ns = mono_ns();
     };
 
+    auto pay_prep = [&]() {
+        late_prep = false;
+        prep_flush++;
+        bool cost_prep = cost_on && cost.wall[StartCost::Prepare] < 0;
+        if (ph_on)
+            cost.add(StartCost::PhFill, prep_end_cpu, prep_end_wall);
+        int64_t c0 = 0, w0 = 0, p0 = pace_t0 ? mono_ns() : 0;
+        if (cost_prep || ph_on)
+            StartCost::now(c0, w0);
+        bool ok = sink_->prepare();
+        if (p0)
+            pace_t0 += mono_ns() - p0;
+        if (cost_prep)
+            cost.set(StartCost::Prepare, c0, w0);
+        if (ph_on) {
+            cost.add(StartCost::PhPrep, c0, w0);
+            prep_end_cpu = c0;
+            prep_end_wall = w0;
+        }
+        if (ok)
+            rs_mark();
+        return ok;
+    };
+
     auto send = [&](uint8_t* p, uint32_t frames) -> uint32_t {
         if (stuck)
             return 0;
@@ -1603,7 +1642,7 @@ void Engine::output_loop()
         if (tapping)
             tap.add(p, size_t(frames) * info.channels * out_bytes(info.format));
         if (!lng || !open) {
-            int r = sink_->write(p, frames);
+            int r = open && late_prep && !pay_prep() ? kWritePrepareFailed : sink_->write(p, frames);
             uint32_t took = frames;
             if (open && live && sink_->dac())
                 dl_skip += frames - (r > 0 ? std::min(uint32_t(r), frames) : 0);
@@ -2020,6 +2059,7 @@ void Engine::output_loop()
         stuck = false;
         stuck_why = StuckNone;
         owed = 0;
+        late_prep = false;
         dl_own = on_dac && sink_->own_dac();
         dl_open = dl_now();
         dl_first = -1;
@@ -2831,6 +2871,9 @@ void Engine::output_loop()
                 return;
             }
             if (open) {
+                bool late = fd::board::kPrepareAtWrite && c.value == DropTrack && sink_->codec_paths() && !lng && !dop;
+                if (late)
+                    rs_psv = false;
                 if (c.value == DropTrack)
                     rs_begin(true);
                 else
@@ -2842,13 +2885,17 @@ void Engine::output_loop()
                 fade_out();
                 if (ph)
                     StartCost::now(c1, w1);
-                lost = !flush_sink();
+                if (late)
+                    stop_sink();
+                else
+                    lost = !flush_sink();
                 if (ph && ph_on) {
                     cost.ph_cpu[StartCost::PhFadeout] = c1 - c0;
                     cost.ph_wall[StartCost::PhFadeout] = w1 - w0;
                     ph_from = w0;
                 }
-                rs_mark();
+                if (!late)
+                    rs_mark();
             } else if (c.value == DropTrack) {
                 arm_cost();
             }

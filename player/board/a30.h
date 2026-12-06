@@ -82,6 +82,7 @@ constexpr const char* kCodecLoader = "/etc/funeos/ownroot";
 #endif
 constexpr const char* kCodecSzcParam = "";
 constexpr int kCodecPcmMuteMs = 0, kCodecRampMuteMs = 0, kCodecDsdMuteMs = 0;
+constexpr bool kPrepareAtWrite = false;
 constexpr const char* kCtlPort = "output device";
 #if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 constexpr CodecTable kCodecTables[] = {{"", "", 0}};

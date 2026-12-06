@@ -509,6 +509,7 @@ private:
     void start_stack(int64_t now);
     void begin_exit(int64_t now);
     void close_sinks(const char* why);
+    void close_pcms(const char* transport, const char* why);
     void transport_state(const std::string& path, const BtProps& p, int64_t now);
     void teardown();
     void ready();

@@ -134,7 +134,7 @@ void BtLink::attach_route(int64_t now, const char* why)
     if (held_) {
         held_ = false;
         engine_->hold_output(false, fa::Hold::Link);
-        if (player_ && player_->playing())
+        if ((player_ && player_->playing()) || engine_->live_owner())
             engine_->resume();
     }
 }
@@ -146,7 +146,7 @@ void BtLink::drop_wait()
         held_ = false;
         if (engine_)
             engine_->hold_output(false, fa::Hold::Link);
-        if (engine_ && player_ && player_->playing())
+        if (engine_ && ((player_ && player_->playing()) || engine_->live_owner()))
             engine_->resume();
         else if (player_)
             player_->pause();
@@ -173,12 +173,16 @@ void BtLink::route_back(int64_t now, const char* why, bool quiet)
         back_n_ = bt_level();
     src_path_.clear();
     full_range();
+    bool live = engine_ && engine_->live_owner() && !(player_ && player_->playing());
     if (player_ && !quiet)
         player_->pause();
     route(false, now, why);
     held_ = false;
-    if (engine_)
+    if (engine_) {
         engine_->hold_output(false, fa::Hold::Link);
+        if (live)
+            engine_->resume();
+    }
     if (pipe_)
         pipe_->detach();
     if (!quiet)
@@ -474,6 +478,9 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             if (engine_)
                 engine_->live_end(live_token_);
             end_live(false, e.value.empty() ? "closed" : e.value.c_str(), now);
+        } else if (!m_.up && !m_.switching && (e.path == src_path_ || e.path == reattach_path_)) {
+            src_path_ = e.path;
+            route_back(now, e.value.empty() ? "pcm closed" : e.value.c_str());
         } else if (e.path == src_path_) {
             hold_output(now, e.value.empty() ? "pcm closed" : e.value.c_str());
         }
@@ -662,7 +669,7 @@ void BtLink::poll(int64_t now)
                     reopens_.emplace_back(c.path, now);
                     bt_->post(c);
                 }
-            } else if (player_ && player_->playing())
+            } else if ((player_ && player_->playing()) || engine_->live_owner())
                 engine_->resume();
             stale_loss_ = false;
         } else if (((w & 0xff) == fa::LostStuck || (w & 0xff) == fa::LostOpen) && !live_path_.empty() &&

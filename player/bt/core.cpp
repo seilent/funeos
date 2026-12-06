@@ -1619,6 +1619,7 @@ void BtCore::drop_stack(bool lost, const char* end)
     m_.devices.clear();
     removing_.clear();
     removes_.clear();
+    close_pcms("A2DP-source", end);
     m_.pcms.clear();
     m_.players.clear();
     if (had && lost)
@@ -1642,6 +1643,7 @@ void BtCore::fail(BtRow row, int64_t now)
         bals_window_ = bals_restore_ = false;
         ready_ = m_.up = false;
         rx_clear();
+        close_pcms("A2DP-source", kBtStackLost);
         m_.pcms.clear();
         writes_.clear();
         run_clear();
@@ -1848,14 +1850,19 @@ void BtCore::begin_exit(int64_t now)
 void BtCore::close_sinks(const char* why)
 {
     rx_clear();
+    close_pcms("A2DP-sink", why);
+}
+
+void BtCore::close_pcms(const char* transport, const char* why)
+{
     for (auto& c : m_.pcms)
-        if (c.opened && c.transport == "A2DP-sink") {
+        if (c.opened && c.transport == transport) {
             c.opened = false;
             BtEvent e;
             e.type = BtEvent::Closed;
             e.path = c.path;
             e.value = why;
-            e.sink = true;
+            e.sink = c.transport == "A2DP-sink";
             ev_.push_back(e);
         }
 }

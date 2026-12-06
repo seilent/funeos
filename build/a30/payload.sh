@@ -55,7 +55,7 @@ while read -r a; do
     [[ $a == busybox || -e $out/usr/libexec/funeos-bin/$a ]] || ln -s busybox "$out/usr/libexec/funeos-bin/$a"
 done < "${bb%/bin}/busybox.links"
 for a in sh dd od tr md5sum mount umount mv cp wc readlink mkdir rmdir ls grep head chmod sync rm pidof sleep sed find \
-    tail cat awk chown cut dirname mkdosfs; do
+    tail cat awk chown cut dirname mkdosfs setsid; do
     [[ -L $out/usr/libexec/funeos-bin/$a ]] || die "busybox has no $a applet, which our scripts run"
 done
 install -m 644 "$o"/fonts/* "$out/usr/share/funeos/fonts/"

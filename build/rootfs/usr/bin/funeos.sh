@@ -15,6 +15,7 @@ gls=$d/glstuck
 glb=$d/glstuck.boot
 holdf=$d/dev/holdreboot
 glp=$t/funeos-gl.pid
+dlmp=$t/funeos-dlm.pid
 net=$d/crashnet
 crashes=$t/funeos.crashes
 hmax=226304
@@ -606,11 +607,85 @@ hold_say() {
 
 mt_off() {
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "$@" "Hold Power for 10 s to start."
+    mt_down
+}
+
+mt_down() {
     echo $blv 2> /dev/null > "$bl"
     say "power off"
     bounded_for 5 sync
     "$r/system/bin/reboot" -p < /dev/null >> "$log" 2>&1
     say "power off failed, exit $?"
+}
+
+dlm_watch() {
+    local i=0
+    rm -f "$dlmp"
+    setsid sh "$0" dlm $$ "$@" 3>&- < /dev/null >> "$log" 2>&1 &
+    while [ ! -s "$dlmp" ] && [ $i -lt 50 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    [ -s "$dlmp" ] || say "download mode watch not recorded after 5 s"
+}
+
+cmd_dlm() {
+    local o=$1 p rc=0 q= l= a= b= f=$r/usr/share/funeos/fonts/selawk.ttf
+    [ $fam = mt8590 ] || { echo "funeos.sh: dlm runs on the a30 series" >&2; exit 2; }
+    shift
+    dlm=1
+    { read -r a; read -r b; } << EOF
+$(fix_words)
+EOF
+    "$r/usr/bin/funeos-fbmsg" --chord 2000 "Keep holding" "$f" "$@" "$a" ${b:+"$b"} &
+    p=$!
+    if put "$dlmp" "$p"; then
+        wait "$p" || rc=$?
+        read -r q 2> /dev/null < "$dlmp"
+        read -r l 2> /dev/null < "$lock/pid"
+        if [ "$q" != "$p" ] || { [ -n "$l" ] && [ "$l" != "$o" ]; }; then
+            [ $rc != 0 ] || say "download mode keys held, watch $p stopped, no power off"
+            exit 0
+        fi
+        rm -f "$dlmp"
+        if [ $rc = 0 ]; then
+            say "download mode keys held"
+            mt_down
+        else
+            say "download mode watch $p exit $rc"
+        fi
+    else
+        say "download mode watch $p not recorded in $dlmp, stopped"
+        kill -TERM "$p" 2> /dev/null
+        wait "$p"
+    fi
+    dlm=
+    { read -r a; read -r b; } << EOF
+$(fix_words)
+EOF
+    "$r/usr/bin/funeos-fbmsg" "$f" "$@" "$a" ${b:+"$b"}
+    exit 0
+}
+
+dlm_stop() {
+    local p= c= a b s x i=0
+    [ $fam = mt8590 ] && [ -e "$dlmp" ] || return 0
+    read -r p 2> /dev/null < "$dlmp"
+    rm -f "$dlmp"
+    case $p in ''|*[!0-9]*) return 0 ;; esac
+    read -r c 2> /dev/null < "/proc/$p/comm"
+    [ "$c" = funeos-fbmsg ] || return 0
+    kill -TERM "$p" 2> /dev/null
+    while [ $i -lt 20 ] && read -r a b s x 2> /dev/null < "/proc/$p/stat" && [ "$s" != Z ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    if read -r a b s x 2> /dev/null < "/proc/$p/stat" && [ "$s" != Z ]; then
+        say "download mode watch $p still running after 2 s"
+    else
+        say "download mode watch $p stopped"
+    fi
+    return 0
 }
 
 dreboot_save() {
@@ -1280,12 +1355,12 @@ plinstall() {
 
 fix_words() {
     if [ $fam = mt8590 ] && [ -n "$dlm" ]; then
-        echo "Download mode: unplug, hold Power 10 s,"
-        echo "plug in holding Play and Volume Down."
+        echo "To reinstall, plug into a computer"
+        echo "and hold Play and Volume Down."
         return 0
     fi
     if [ $fam = mt8590 ]; then
-        echo "Hold Power for 10 s, then again to start."
+        echo "Hold Power for 12 s to restart."
         return 0
     fi
     if [ $fam = dx160 ]; then
@@ -1502,8 +1577,12 @@ crash_dead() {
 $(fix_words)
 EOF
     echo $blv 2> /dev/null > "$bl"
-    "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "${3:-funeos does not start.}" ${2:+"$2"} \
-        "$a" ${b:+"$b"} ${lm:+"$lm"} < /dev/null >> "$log" 2>&1
+    if [ $fam = mt8590 ] && [ -n "$dlm" ]; then
+        dlm_watch "${3:-funeos does not start.}" ${2:+"$2"}
+    else
+        "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "${3:-funeos does not start.}" ${2:+"$2"} \
+            "$a" ${b:+"$b"} ${lm:+"$lm"} < /dev/null >> "$log" 2>&1
+    fi
     quit "${1:-crash net}"
 }
 
@@ -3091,6 +3170,7 @@ launch() {
         exit 1
     fi
     lock_take || exit 0
+    dlm_stop
     [ $fam = mt8590 ] && [ -z "$r" ] && data_mt
     { [ -e "$t/funeos.touchoff" ] || [ $orphan = 1 ]; } && touch_pair
     wd_open
@@ -3526,11 +3606,12 @@ cmd_restart() {
 }
 
 cmd_stop() {
-    live_launcher || exit 0
-    ask stop || exit 1
-    launcher_gone 15 && exit 0
-    echo "funeos.sh: launcher still stopping" >&2
-    exit 1
+    if live_launcher; then
+        ask stop || exit 1
+        launcher_gone 15 || { echo "funeos.sh: launcher still stopping" >&2; exit 1; }
+    fi
+    dlm_stop
+    exit 0
 }
 
 cmd_shutdown() {
@@ -3561,5 +3642,6 @@ case ${1:-} in
     stop) cmd_stop ;;
     shutdown) cmd_shutdown ;;
     rcard) cmd_rcard ;;
+    dlm) shift; cmd_dlm "$@" ;;
     *) echo "usage: funeos.sh [restart|stop|shutdown|rcard]" >&2; exit 2 ;;
 esac

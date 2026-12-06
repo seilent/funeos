@@ -1,14 +1,22 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <dirent.h>
 #include <fcntl.h>
 #include <linux/fb.h>
+#include <linux/input.h>
+#include <poll.h>
+#include <string>
+#include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <vector>
 
+#include "../board/board.h"
 #include "../gfx/fblayout.h"
 #include "stb_truetype.h"
 
@@ -17,6 +25,11 @@ namespace {
 fb_var_screeninfo var;
 fb_fix_screeninfo fix;
 uint8_t* mem = nullptr;
+stbtt_fontinfo font;
+int pages = 0;
+
+constexpr int kChordKeys[] = {fd::board::kKeyPlay, fd::board::kKeyVolDown};
+static_assert(fd::board::kKeyPlay <= KEY_MAX && fd::board::kKeyVolDown <= KEY_MAX, "the chord keys fit the key bitmap");
 
 unsigned channel(int v, const fb_bitfield& f)
 {
@@ -40,55 +53,15 @@ void put(int page, int x, int y, int v)
         *(uint32_t*)p = c;
 }
 
-}
-
-int main(int argc, char** argv)
+int show(int fb, int lines, char** text)
 {
-    if (argc < 3) {
-        fprintf(stderr, "usage: funeos-fbmsg FONT LINE...\n");
-        return 2;
-    }
-    FILE* f = fopen(argv[1], "rb");
-    if (!f) {
-        fprintf(stderr, "fbmsg: %s: %s\n", argv[1], strerror(errno));
-        return 1;
-    }
-    std::vector<uint8_t> ttf;
-    uint8_t buf[65536];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0)
-        ttf.insert(ttf.end(), buf, buf + n);
-    fclose(f);
-    stbtt_fontinfo font;
-    int off = ttf.empty() ? -1 : stbtt_GetFontOffsetForIndex(ttf.data(), 0);
-    if (off < 0 || !stbtt_InitFont(&font, ttf.data(), off)) {
-        fprintf(stderr, "fbmsg: %s: not a font\n", argv[1]);
-        return 1;
-    }
-    int fb = open("/dev/fb0", O_RDWR);
-    if (fb < 0 || ioctl(fb, FBIOGET_VSCREENINFO, &var) || ioctl(fb, FBIOGET_FSCREENINFO, &fix)) {
-        fprintf(stderr, "fbmsg: /dev/fb0: %s\n", strerror(errno));
-        return 1;
-    }
-    int pages = fd::fb_pages(var, fix);
-    if (!pages) {
-        fprintf(stderr, "fbmsg: fb layout refused\n");
-        return 1;
-    }
-    void* m = mmap(nullptr, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fb, 0);
-    if (m == MAP_FAILED) {
-        fprintf(stderr, "fbmsg: mmap: %s\n", strerror(errno));
-        return 1;
-    }
-    mem = (uint8_t*)m;
-    fd::fb_blank(fb, FB_BLANK_UNBLANK);
-    int lines = argc - 2, margin = (int)var.xres / 16, px = (int)var.yres / 18, step = px * 3 / 2;
+    int margin = (int)var.xres / 16, px = (int)var.yres / 18, step = px * 3 / 2;
     int top = ((int)var.yres - lines * step) / 2;
     float room = (float)var.xres - 2 * margin, full = stbtt_ScaleForPixelHeight(&font, (float)px), body = full;
     std::vector<int> width(lines, 0);
     for (int l = 0; l < lines; l++) {
         int adv, lsb;
-        for (const char* c = argv[l + 2]; *c; c++) {
+        for (const char* c = text[l]; *c; c++) {
             stbtt_GetCodepointHMetrics(&font, (unsigned char)*c, &adv, &lsb);
             width[l] += adv;
         }
@@ -104,7 +77,7 @@ int main(int argc, char** argv)
                     put(page, x, y, 0);
 #endif
         for (int l = 0; l < lines; l++) {
-            const char* s = argv[l + 2];
+            const char* s = text[l];
             int w = width[l], adv, lsb;
             float scale = l == 0 ? full : body;
             if (w * scale > room)
@@ -127,7 +100,183 @@ int main(int argc, char** argv)
         }
     }
     var.yoffset = 0;
-    int r = ioctl(fb, FBIOPAN_DISPLAY, &var);
+    return ioctl(fb, FBIOPAN_DISPLAY, &var);
+}
+
+std::vector<int> key_devs()
+{
+    std::vector<int> devs;
+    DIR* dir = opendir("/dev/input");
+    if (!dir)
+        return devs;
+    while (dirent* e = readdir(dir)) {
+        if (strncmp(e->d_name, "event", 5))
+            continue;
+        std::string p = std::string("/dev/input/") + e->d_name;
+        int k = open(p.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (k < 0)
+            continue;
+        char name[128] = "";
+        ioctl(k, EVIOCGNAME(sizeof name - 1), name);
+        bool keys = false;
+        for (const char* n : fd::board::kInputKeyDevs)
+            keys = keys || !strcmp(name, n);
+        if (keys)
+            devs.push_back(k);
+        else
+            close(k);
+    }
+    closedir(dir);
+    return devs;
+}
+
+bool chord_down(const std::vector<int>& devs)
+{
+    uint8_t all[KEY_MAX / 8 + 1] = {};
+    for (int dev : devs) {
+        uint8_t bits[sizeof all] = {};
+        if (ioctl(dev, EVIOCGKEY(sizeof bits), bits) < 0)
+            continue;
+        for (size_t i = 0; i < sizeof all; i++)
+            all[i] |= bits[i];
+    }
+    for (int k : kChordKeys)
+        if (k < 0 || !((all[k / 8] >> (k % 8)) & 1))
+            return false;
+    return true;
+}
+
+void drain(int k)
+{
+    char b[4096];
+    while (read(k, b, sizeof b) > 0) {
+    }
+}
+
+int64_t now_ms()
+{
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+int chord_wait(int ms)
+{
+    int ino = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (ino >= 0 && inotify_add_watch(ino, "/dev/input", IN_CREATE | IN_ATTRIB) < 0) {
+        close(ino);
+        ino = -1;
+    }
+    std::vector<int> devs = key_devs();
+    if (devs.empty() && ino < 0) {
+        fprintf(stderr, "fbmsg: no key device in /dev/input\n");
+        return 1;
+    }
+    if (devs.empty())
+        fprintf(stderr, "fbmsg: no key device in /dev/input yet\n");
+    int rc = 0;
+    int64_t since = -1;
+    for (;;) {
+        int64_t now = now_ms();
+        if (!chord_down(devs))
+            since = -1;
+        else if (since < 0)
+            since = now;
+        if (since >= 0 && now - since >= ms)
+            break;
+        std::vector<pollfd> pfd;
+        if (ino >= 0)
+            pfd.push_back({ino, POLLIN, 0});
+        for (int dev : devs)
+            pfd.push_back({dev, POLLIN, 0});
+        if (poll(pfd.data(), pfd.size(), since < 0 ? -1 : (int)(ms - (now - since))) < 0 && errno != EINTR) {
+            fprintf(stderr, "fbmsg: poll: %s\n", strerror(errno));
+            rc = 1;
+            break;
+        }
+        bool rescan = false;
+        for (const pollfd& q : pfd) {
+            if (q.fd == ino && q.revents)
+                rescan = true;
+            else if (q.revents & (POLLERR | POLLHUP | POLLNVAL))
+                rescan = true;
+            if (q.revents & POLLIN)
+                drain(q.fd);
+        }
+        if (rescan) {
+            for (int dev : devs)
+                close(dev);
+            devs = key_devs();
+        }
+    }
+    for (int dev : devs)
+        close(dev);
+    if (ino >= 0)
+        close(ino);
+    return rc;
+}
+
+}
+
+int main(int argc, char** argv)
+{
+    int at = 1, chord = 0;
+    if (argc > 2 && !strcmp(argv[1], "--chord")) {
+        char* e = nullptr;
+        long v = strtol(argv[2], &e, 10);
+        chord = *e || v < 1 || v > 60000 ? -1 : (int)v;
+        at = 4;
+    }
+    if (argc < at + 2 || chord < 0) {
+        fputs(at == 1 ? "usage: funeos-fbmsg FONT LINE...\n" : "usage: funeos-fbmsg --chord MS DONE FONT LINE...\n",
+              stderr);
+        return 2;
+    }
+    if (chord && (fd::board::kKeyPlay < 0 || fd::board::kKeyVolDown < 0)) {
+        fprintf(stderr, "fbmsg: no Play and Volume Down keys on this board\n");
+        return 2;
+    }
+    FILE* f = fopen(argv[at], "rb");
+    if (!f) {
+        fprintf(stderr, "fbmsg: %s: %s\n", argv[at], strerror(errno));
+        return 1;
+    }
+    std::vector<uint8_t> ttf;
+    uint8_t buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0)
+        ttf.insert(ttf.end(), buf, buf + n);
+    fclose(f);
+    int off = ttf.empty() ? -1 : stbtt_GetFontOffsetForIndex(ttf.data(), 0);
+    if (off < 0 || !stbtt_InitFont(&font, ttf.data(), off)) {
+        fprintf(stderr, "fbmsg: %s: not a font\n", argv[at]);
+        return 1;
+    }
+    int fb = open("/dev/fb0", O_RDWR);
+    if (fb < 0 || ioctl(fb, FBIOGET_VSCREENINFO, &var) || ioctl(fb, FBIOGET_FSCREENINFO, &fix)) {
+        fprintf(stderr, "fbmsg: /dev/fb0: %s\n", strerror(errno));
+        return 1;
+    }
+    pages = fd::fb_pages(var, fix);
+    if (!pages) {
+        fprintf(stderr, "fbmsg: fb layout refused\n");
+        return 1;
+    }
+    void* m = mmap(nullptr, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fb, 0);
+    if (m == MAP_FAILED) {
+        fprintf(stderr, "fbmsg: mmap: %s\n", strerror(errno));
+        return 1;
+    }
+    mem = (uint8_t*)m;
+    fd::fb_blank(fb, FB_BLANK_UNBLANK);
+    int r = show(fb, argc - at - 1, argv + at + 1);
+    if (chord) {
+        if (r)
+            fprintf(stderr, "fbmsg: pan: %s\n", strerror(errno));
+        r = chord_wait(chord);
+        if (!r && show(fb, 1, argv + 3))
+            fprintf(stderr, "fbmsg: pan: %s\n", strerror(errno));
+    }
     munmap(m, fix.smem_len);
     close(fb);
     return r ? 1 : 0;

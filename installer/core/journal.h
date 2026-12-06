@@ -16,6 +16,7 @@ struct PartState {
 
 bool stamp_form(const std::string& v);
 bool journal_key_ok(const std::string& key);
+std::string shown_text(const std::string& text, bool lines);
 std::string journal_shown(const std::string& text);
 bool journal_closes(const std::string& key);
 std::string unit_dir(const std::string& data, const std::string& serial);

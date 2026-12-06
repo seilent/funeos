@@ -59,14 +59,20 @@ bool stamp_form(const std::string& v)
     return true;
 }
 
-std::string journal_shown(const std::string& text)
+std::string shown_text(const std::string& text, bool lines)
 {
     std::string s;
-    for (char c : text)
-        if ((unsigned char)c >= 0x20 && c != 0x7f && s.size() < 80)
-            s += c;
+    for (size_t i = 0; i < text.size(); i++) {
+        unsigned char c = (unsigned char)text[i], d = i + 1 < text.size() ? (unsigned char)text[i + 1] : 0;
+        if (c == 0xc2 && d >= 0x80 && d <= 0x9f)
+            i++;
+        else if ((lines && c == '\n') || (c >= 0x20 && c != 0x7f))
+            s += (char)c;
+    }
     return s;
 }
+
+std::string journal_shown(const std::string& text) { return shown_text(text, false).substr(0, 80); }
 
 bool journal_key_ok(const std::string& key)
 {

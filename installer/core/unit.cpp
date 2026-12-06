@@ -361,7 +361,7 @@ void funeos_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
     if (!install.empty()) {
         st.state = "funeos-recovery-install";
         st.mode = "funeOS recovery, install";
-        st.notes.push_back("funeos.install: " + install);
+        st.notes.push_back("funeos.install: " + install.substr(0, install.find('\n')));
     } else if (!cmdline_has(cmdline, "skip_initramfs")) {
         st.state = "funeos-recovery";
         st.mode = "funeOS recovery menu";
@@ -833,7 +833,7 @@ std::string status_text(const UnitStatus& s)
     std::string t = "state: " + s.state + "\n";
     auto add = [&](const char* k, const std::string& v) {
         if (!v.empty())
-            t += std::string(k) + ": " + v + "\n";
+            t += std::string(k) + ": " + shown_text(v, false) + "\n";
     };
     add("serial", s.serial);
     if (s.usb_serial != s.serial)
@@ -846,7 +846,7 @@ std::string status_text(const UnitStatus& s)
     add("unit lock", s.devlock);
     add("adb key", s.fingerprint);
     for (const std::string& n : s.notes)
-        t += "  " + n + "\n";
+        t += "  " + shown_text(n, true) + "\n";
     return t;
 }
 

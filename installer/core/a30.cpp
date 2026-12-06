@@ -1244,8 +1244,9 @@ std::string a30_label(const A30Known& k)
                       : k.flow == "a30-restore" ? "a restore of Sony's firmware"
                       : k.flow == "a30-backup"  ? "a backup"
                                                 : "";
-    return series + ", " + (k.serials.empty() ? "no serial number recorded" : "serial number " + k.serials.back()) +
-           (run.empty() ? ", nothing done yet" : ", last used for " + run) +
+    std::string serial = k.serials.empty() ? "no serial number recorded"
+                                           : "serial number " + journal_shown(k.serials.back());
+    return series + ", " + serial + (run.empty() ? ", nothing done yet" : ", last used for " + run) +
            (k.cut ? ", interrupted" : k.open ? ", unfinished" : "");
 }
 
@@ -1398,7 +1399,8 @@ bool Flow::a30_open(const Seen& s, Step& w)
         return false;
     }
     std::string mode = want_ != "install" ? want_ : funeos ? "a30-update" : "a30-install";
-    std::string serial = a30_dark_ ? "" : s.dev.serial, series = a30_dark_ ? "" : a30_series(s.dev);
+    std::string serial = a30_dark_ || s.dev.serial != journal_shown(s.dev.serial) ? "" : s.dev.serial;
+    std::string series = a30_dark_ ? "" : a30_series(s.dev);
     std::vector<A30Known> several;
     A30Known k = a30_pick(serial, mode, several);
     for (const A30Known& x : several)

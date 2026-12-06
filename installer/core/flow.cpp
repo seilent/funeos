@@ -782,7 +782,7 @@ Flow::Step Flow::wait_state(const Seen& s)
     if (s.state == "two-units")
         show(Gate::One);
     else if (s.state == "other-serial")
-        show(Gate::Same, {s.dev.serial, io_.ui.start_over(want_ == "install")});
+        show(Gate::Same, {journal_shown(s.dev.serial), io_.ui.start_over(want_ == "install")});
     else if (s.state == "other-board")
         show(Gate::OtherBoard);
     else if (s.state == "noperm")
@@ -911,7 +911,7 @@ bool Flow::adb_ours(Adb& a, const Seen& s, Step& w, std::string* got)
     if (!bound_ || lowered(serial) == lowered(serial_))
         return true;
     io_.log.line("adb device " + s.dev.id + " reads serial " + serial + ", not this run's player");
-    show(Gate::Same, {serial, io_.ui.start_over(want_ == "install")});
+    show(Gate::Same, {journal_shown(serial), io_.ui.start_over(want_ == "install")});
     return false;
 }
 
@@ -1004,7 +1004,7 @@ bool Flow::fb_ours(Fastboot& fb, const Seen& s, Step& w)
         w = power_off();
         return false;
     }
-    show(Gate::Same, {other, io_.ui.start_over(want_ == "install")});
+    show(Gate::Same, {journal_shown(other), io_.ui.start_over(want_ == "install")});
     w = again();
     return false;
 }
@@ -1021,10 +1021,7 @@ Flow::Step Flow::power_off()
 
 Flow::Step Flow::desync(Fastboot& fb, const std::string& what, bool flush)
 {
-    std::string line;
-    for (char c : what)
-        if ((unsigned char)c >= 0x20 && c != 0x7f)
-            line += c;
+    std::string line = shown_text(what, false);
     bool twice = j_.later("desync", "run");
     io_.log.line("fastboot out of step: " + line);
     if (!j_.add("desync", line)) {

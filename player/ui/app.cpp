@@ -36125,6 +36125,7 @@ void App::move_ops(Frame& f, int64_t at)
     Op* o = f.add(OpKind::Quad, kMoveHeader);
     o->layer = kMvHeadRow;
     o->src = Rect{0, 0, mv_.headrow.surface().w, mv_.headrow.surface().h};
+    o->covers = true;
     std::rotate(f.ops + head_op, f.ops + f.n - 1, f.ops + f.n);
     mv_.headrow_drawn = true;
     Op& p = f.ops[head_op + 1];

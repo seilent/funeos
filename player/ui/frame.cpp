@@ -1691,7 +1691,8 @@ void plan_mv(const Frame& f, const FrameSources& src, const bool* top, int first
 
 void solid_rows(const Op& o, const LayerRef& l, Rect clip, int h, FrameScratch& sc, Plan& pl)
 {
-    if (l.fmt != LayerFmt::Masked || !l.mask)
+    bool whole = o.covers && pane_op(o, l) && l.mix >= 256;
+    if (!whole && (l.fmt != LayerFmt::Masked || !l.mask))
         return;
     int x = fx_floor(o.xf.x), y = fx_floor(o.xf.y);
     Rect s = o.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
@@ -1699,9 +1700,11 @@ void solid_rows(const Op& o, const LayerRef& l, Rect clip, int h, FrameScratch& 
     if (r.empty() || r.x0 > clip.x0 || r.x1 < clip.x1)
         return;
     for (int j = r.y0; j < r.y1; j++) {
-        const uint8_t* m = l.mask + l.s.index(r.x0 - x - l.ox, j - y - l.oy);
-        if (!std::all_of(m, m + (r.x1 - r.x0), [](uint8_t v) { return v == 255; }))
-            continue;
+        if (!whole) {
+            const uint8_t* m = l.mask + l.s.index(r.x0 - x - l.ox, j - y - l.oy);
+            if (!std::all_of(m, m + (r.x1 - r.x0), [](uint8_t v) { return v == 255; }))
+                continue;
+        }
         if (!pl.cover)
             sc.row_cover.assign((size_t)h, 0);
         pl.cover = true;
@@ -2543,7 +2546,7 @@ bool Op::same(const Op& o) const
            xf == o.xf && a == o.a && same_rect(clip, o.clip) && sample == o.sample && blend == o.blend &&
            rgb == o.rgb && gain == o.gain && lift == o.lift && post_a == o.post_a && post_v == o.post_v &&
            frozen == o.frozen && part == o.part && rest == o.rest && join == o.join && copy == o.copy &&
-           level == o.level && area == o.area;
+           covers == o.covers && level == o.level && area == o.area;
 }
 
 Rect op_bounds(const Op& o) { return o.bounds.empty() ? geom(o) : o.bounds; }

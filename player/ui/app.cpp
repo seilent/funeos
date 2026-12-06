@@ -432,25 +432,28 @@ template <class B> bool mask_take(B& to, B& from, bool copy)
 {
     if constexpr (board::kMipPan) {
         size_t n = (size_t)kPortraitW * kPortraitH;
-        if (from.mask.size() != n || (copy && to.mask.size() != n))
+        if (from.mask.size() != (size_t)from.buf.w * from.buf.h || (copy && to.mask.size() != n))
             return false;
-        if (copy)
-            std::copy(to.mask.begin(), to.mask.end(), from.mask.begin());
-        else
-            std::fill(from.mask.begin(), from.mask.end(), (uint8_t)0);
-        to.mask.swap(from.mask);
         std::vector<uint8_t>().swap(from.mask);
+        if (!copy)
+            to.mask.assign(n, 0);
         return true;
     } else {
         return false;
     }
 }
 
+template <class B> void mask_own(B& l)
+{
+    if constexpr (board::kMipPan)
+        l.mask.assign((size_t)l.buf.w * l.buf.h, 0);
+}
+
 template <class B> void mask_back(B& from, B& to)
 {
     if constexpr (board::kMipPan) {
-        to.mask.swap(from.mask);
         std::vector<uint8_t>().swap(from.mask);
+        mask_own(to);
     }
 }
 
@@ -12221,6 +12224,8 @@ void App::mask_home()
     if (mask_of(content_) == lent_mask_) {
         mask_back(content_, qpl_);
         content_gen_++;
+    } else {
+        mask_own(qpl_);
     }
     lent_mask_ = nullptr;
     np_src_ = 0;
@@ -13098,10 +13103,12 @@ std::shared_ptr<Image> App::loan_new()
     auto img = std::make_shared<Image>();
     img->w = kPortraitW;
     img->h = kPortraitH;
-    if (qp_loan_)
+    if (qp_loan_) {
         pix_move(qp_loan_->mem, img->mem);
-    else
-        pix_move(pix_of(qpl_), img->mem);
+    } else {
+        std::vector<Pix>().swap(pix_of(qpl_));
+        img->mem.resize((size_t)kPortraitW * kPortraitH);
+    }
     qp_loan_ = img;
     qpb_.ok = false;
     qp_run_.stage = 0;
@@ -13147,7 +13154,9 @@ bool App::qp_back()
             if (copy_src_ == qp_loan_ || copy_dst_ == qp_loan_ || qp_loan_.use_count() > 1 ||
                 (bd_src_ && bd_src_->lay_busy(l)))
                 return false;
-            pix_move(qp_loan_->mem, pix_of(qpl_));
+            Surface qs = qpl_.surface();
+            decltype(qp_loan_->mem)().swap(qp_loan_->mem);
+            pix_of(qpl_).resize((size_t)qs.w * qs.h);
             qp_loan_.reset();
             room_freed();
             lay_key_ = loan_cover_ = 0;
@@ -13311,8 +13320,9 @@ void App::lay_ask(int64_t now)
     if (lay_dst_ || !want || !consumer || bd_hold_ || phone_track() || lay_none_ == want || wait_wake_ ||
         photo_held(want) || copy_dst_ || copy_own_ || (np_.backdrop_ref() && ground_current()))
         return;
+    Surface qs = qpl_.surface();
     bool free = qp_loan_ ? qp_loan_.use_count() == 1 && !bd_src_->lay_busy(qp_loan_.get())
-                         : pix_of(qpl_).size() == (size_t)kPortraitW * kPortraitH;
+                         : pix_of(qpl_).size() == (size_t)qs.w * qs.h;
     std::shared_ptr<Image> dst;
     if (free) {
         if (!room_wait(now, photo_room_, "lay", want, lay_need_kb(), true, saver_.shown() || room_still()))
@@ -13369,7 +13379,9 @@ void App::cover_lay(int64_t now, uint64_t id)
         return;
     const Image* t = cover_tile_;
     size_t n = (size_t)t->w * t->h, px = (size_t)kPortraitW * kPortraitH;
-    bool free = qp_loan_ ? qp_loan_.use_count() == 1 && !bd_src_->lay_busy(qp_loan_.get()) : pix_of(qpl_).size() == px;
+    Surface qs = qpl_.surface();
+    bool free = qp_loan_ ? qp_loan_.use_count() == 1 && !bd_src_->lay_busy(qp_loan_.get())
+                         : pix_of(qpl_).size() == (size_t)qs.w * qs.h;
     if (!free || t->w <= 0 || t->h <= 0 || t->mem.size() != n || n > px)
         return;
     if (!room_wait(now, photo_room_, "lay", id, lay_cover_kb(), true, saver_.shown() || room_still()))

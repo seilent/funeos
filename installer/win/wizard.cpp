@@ -258,8 +258,9 @@ private:
             return;
         Event* e = new Event;
         e->kind = Ev::Report;
-        e->text = write_log(flow_ ? report_in(*flow_, log_, "running") : start_in(log_, "running"), desktop_dir(),
-                            e->extra);
+        ReportIn in = flow_ ? report_in(*flow_, log_, "running") : start_in(log_, "running");
+        e->text = write_log(in, desktop_dir(), e->extra);
+        log_.line(saved_line(in, e->text, e->extra));
         post(e);
     }
 
@@ -645,6 +646,13 @@ void save_log()
         in.folder = !g->folder.empty() ? g->folder : !g->args.folder.empty() ? g->args.folder : in.folder;
     in.at = system_clock().unix_s();
     std::string why, path = write_log(in, desktop_dir(), why);
+    Log log(system_clock());
+    std::string file = g->have_last ? g->last_log : log_path(g->args.data, in.at, in.serial);
+    if (!file.empty())
+        log.open(file);
+    log.line(saved_line(in, path, why));
+    if (g->have_last)
+        g->last.log.push_back(log.tail().back());
     reported(path, why);
 }
 

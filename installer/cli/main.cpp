@@ -383,6 +383,9 @@ int report(const std::string& data, const Args& args)
     if (!args.backup.empty())
         in.folder = args.backup;
     std::string why, path = write_log(in, current_dir(), why);
+    Log log(system_clock());
+    if (log.open(log_path(data, in.at, in.serial)))
+        log.line(saved_line(in, path, why));
     if (path.empty())
         return fail(why);
     printf("Log: %s\n", path.c_str());

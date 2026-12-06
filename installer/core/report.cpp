@@ -17,7 +17,9 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <pwd.h>
 #include <sys/utsname.h>
+#include <unistd.h>
 #endif
 
 namespace fd::inst {
@@ -33,6 +35,8 @@ const char* const kNvpMarks[] = {"nvp mid ", "nvp ser ", "nvp fpi "};
 const char* const kStockReads[] = {"read android ", "read bootimg ", "read tee1 ", "read tee2 "};
 #ifdef _WIN32
 const char* const kOwnWords[] = {"administrator", "default", "owner", "player", "public"};
+#else
+const char* const kUserDirs[] = {"/media/", "/run/media/", "/home/", "/var/home/"};
 #endif
 
 struct Scrub {
@@ -161,13 +165,25 @@ std::string scrubbed(const std::string& line, const Scrub& s)
         if (e != std::string::npos && e > b && e - b <= 64)
             l.replace(b, e - b, "<user>");
     }
+#else
+    for (const char* p : kUserDirs)
+        for (size_t at = l.find(p); at != std::string::npos; at = l.find(p, at + 1)) {
+            size_t b = at + strlen(p), e = l.find('/', b);
+            bool start = !at || !(word_char(l[at - 1]) || l[at - 1] == '/' || l[at - 1] == '.');
+            if (start && e != std::string::npos && e > b && e - b <= 64)
+                l.replace(b, e - b, "<user>");
+        }
+#endif
     for (const std::string& n : s.users) {
+        bool word = false;
+#ifdef _WIN32
         size_t chars = 0;
-        bool own = false;
         for (char c : n)
             chars += ((unsigned char)c & 0xc0) != 0x80;
+        word = chars >= 6;
         for (const char* w : kOwnWords)
-            own = own || n == w;
+            word = word && n != w;
+#endif
         for (size_t at = find_ci(l, n, 0); at != std::string::npos; at = find_ci(l, n, at + 1)) {
             size_t after = at + n.size(), b = at;
             if (!bounded(l, at, n.size()) || (at && (l[at - 1] == '%' || l[at - 1] == '<')))
@@ -176,11 +192,10 @@ std::string scrubbed(const std::string& line, const Scrub& s)
                 b--;
             bool form = b >= 4 && find_ci(l, "user", b - 4) == b - 4 && (b == 4 || !word_char(l[b - 5]));
             bool path = (at && is_sep(l[at - 1])) || (after < l.size() && is_sep(l[after]));
-            if (path || form || (chars >= 6 && !own))
+            if (path || form || word)
                 l.replace(at, n.size(), "<user>");
         }
     }
-#endif
     for (size_t at = 0; at + 47 <= l.size(); at++) {
         bool fp = (!at || (!isxdigit((unsigned char)l[at - 1]) && l[at - 1] != ':')) &&
                   (at + 47 == l.size() || (!isxdigit((unsigned char)l[at + 47]) && l[at + 47] != ':'));
@@ -265,22 +280,30 @@ Scrub scrub_of(const ReportIn& in, const std::string& head)
     }
     s.folders.push_back({in.data, "%DATA%"});
     s.below = s.folders.size();
+    std::string home = home_dir(), name;
+    while (!home.empty() && is_sep(home.back()))
+        home.pop_back();
 #ifdef _WIN32
-    std::string home = home_dir();
     s.folders.push_back({narrow(_wgetenv(L"LOCALAPPDATA")), "%LOCALAPPDATA%"});
     s.folders.push_back({home, "%USERPROFILE%"});
     wchar_t user[257] = {};
     DWORD n = 257;
-    std::string name = GetUserNameW(user, &n) ? lower(narrow(user)) : "";
+    if (GetUserNameW(user, &n))
+        name = lower(narrow(user));
+#else
+    s.folders.push_back({home, "~"});
+    const struct passwd* pw = getpwuid(getuid());
+    if (pw && pw->pw_name)
+        name = lower(pw->pw_name);
+#endif
     size_t cut = home.find_last_of("\\/");
     std::string base = cut == std::string::npos ? "" : lower(home.substr(cut + 1));
     if (!name.empty())
         s.users.push_back(name);
     if (!base.empty() && base != name)
         s.users.push_back(base);
-#else
-    s.folders.push_back({home_dir(), "~"});
-#endif
+    std::sort(s.users.begin(), s.users.end(),
+              [](const std::string& a, const std::string& b) { return a.size() > b.size(); });
     for (auto& f : s.folders) {
         f.first = lower(cleaned(f.first));
         while (!f.first.empty() && is_sep(f.first.back()))
@@ -400,6 +423,11 @@ std::string write_log(const ReportIn& in, const std::string& dir, std::string& w
         return "";
     }
     return path;
+}
+
+std::string saved_line(const ReportIn& in, const std::string& path, const std::string& why)
+{
+    return "saved log: " + scrubbed(path.empty() ? why : path, scrub_of(in, ""));
 }
 
 ReportIn newest_log(const std::string& data, const std::string& version, size_t max_lines, Journal& j)

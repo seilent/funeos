@@ -1099,7 +1099,10 @@ compile() {
         "${ld[@]}"
     pool binary "$dir/funeos-fbprobe" "$cxx" "$@" "$ob/tools_fbprobe.cpp.o"
     pool binary "$dir/funeos-fbband" "$cxx" "$@" "$ob/tools_fbband.cpp.o"
-    pool binary "$dir/funeos-fbmsg" "$cxx" "$@" "$ob/tools_fbmsg.cpp.o" "$ob/gfx_stb.cpp.o" "$ob/gfx_rscratch.cpp.o"
+    local fhost=()
+    [[ $dir == "$host" ]] && fhost=("$ob/gfx_png.cpp.o")
+    pool binary "$dir/funeos-fbmsg" "$cxx" "$@" "$ob/tools_fbmsg.cpp.o" "$ob/gfx_stb.cpp.o" "$ob/gfx_rscratch.cpp.o" \
+        "${fhost[@]}"
     pool binary "$dir/funeos-fblogo" "$cxx" "$@" "$ob/tools_fblogo.cpp.o" "$ob/gfx_fblogo.cpp.o" "$ob/lib_arena.cpp.o" \
         "$ob"/jpeg_*.o "$ob/jmemarena.o" -Wl,--gc-sections
     pool binary "$dir/funeos-fatck" "$cxx" "$@" "$ob/tools_fatck.cpp.o" "$ob"/sys_fat.cpp.o "$ob"/lib_util.cpp.o

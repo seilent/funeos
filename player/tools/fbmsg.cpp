@@ -19,6 +19,9 @@
 #include "../board/board.h"
 #include "../gfx/fblayout.h"
 #include "../gfx/rscratch.h"
+#ifndef FD_ALSA
+#include "../gfx/png.h"
+#endif
 #include "stb_truetype.h"
 
 namespace {
@@ -102,8 +105,34 @@ int show(int fb, int lines, char** text)
         }
     }
     var.yoffset = 0;
-    return ioctl(fb, FBIOPAN_DISPLAY, &var);
+    return fb < 0 ? 0 : ioctl(fb, FBIOPAN_DISPLAY, &var);
 }
+
+#ifndef FD_ALSA
+int shoot(const char* path, int lines, char** text)
+{
+    namespace b = fd::board;
+    fd::Buffer buf;
+    unsigned rb = b::kFbBpp == 16 ? 5 : 8, gb = b::kFbBpp == 16 ? 6 : 8;
+    var = {};
+    fix = {};
+    var.xres = var.xres_virtual = b::kScreenW;
+    var.yres = var.yres_virtual = b::kScreenH;
+    var.bits_per_pixel = b::kFbBpp;
+    var.red = {(unsigned)b::kFbRed, rb, 0};
+    var.green = {(unsigned)b::kFbGreen, gb, 0};
+    var.blue = {(unsigned)b::kFbBlue, rb, 0};
+    fix.line_length = b::kScreenW * sizeof(fd::Pix);
+    mem = (uint8_t*)buf.pix.data();
+    pages = 1;
+    show(-1, lines, text);
+    if (!fd::write_png(path, buf.surface())) {
+        fprintf(stderr, "fbmsg: %s: %s\n", path, strerror(errno));
+        return 1;
+    }
+    return 0;
+}
+#endif
 
 std::vector<int> key_devs()
 {
@@ -227,6 +256,15 @@ int chord_wait(int ms)
 
 int main(int argc, char** argv)
 {
+#ifndef FD_ALSA
+    const char* shot = nullptr;
+    if (argc > 2 && !strcmp(argv[1], "--shot")) {
+        shot = argv[2];
+        argv[2] = argv[0];
+        argv += 2;
+        argc -= 2;
+    }
+#endif
     int at = 1, chord = 0;
     if (argc > 2 && !strcmp(argv[1], "--chord")) {
         char* e = nullptr;
@@ -259,6 +297,10 @@ int main(int argc, char** argv)
         fprintf(stderr, "fbmsg: %s: not a font\n", argv[at]);
         return 1;
     }
+#ifndef FD_ALSA
+    if (shot)
+        return shoot(shot, argc - at - 1, argv + at + 1);
+#endif
     int fb = open("/dev/fb0", O_RDWR);
     if (fb < 0 || ioctl(fb, FBIOGET_VSCREENINFO, &var) || ioctl(fb, FBIOGET_FSCREENINFO, &fix)) {
         fprintf(stderr, "fbmsg: /dev/fb0: %s\n", strerror(errno));

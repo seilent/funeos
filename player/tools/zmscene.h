@@ -255,6 +255,7 @@ struct ZmSlot {
     const MipLayer* mip = nullptr;
     int ox = 0, oy = 0;
     uint32_t key = tok::key_layer, gen = 0;
+    bool keyed = true;
     bool on = false;
 };
 
@@ -310,6 +311,7 @@ struct ZmSceneSrc : FrameSources {
         r.oy = z.oy;
         r.mip = z.mip;
         r.gen = z.gen;
+        r.keyed = z.keyed;
         return true;
     }
     bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override
@@ -736,9 +738,11 @@ inline int zm_t16_fade(int64_t e, int32_t dur)
     return d > 0 ? 256 - (int)std::clamp<int64_t>(e * 256 / d, 0, 256) : e > 0 ? 0 : 256;
 }
 
-inline void zm_t16_ops(Frame& f, int64_t e, bool ground, bool parts, Rect ring, bool blur = true)
+inline void zm_t16_ops(Frame& f, int64_t e, bool ground, bool parts, Rect ring, bool blur = true,
+                       bool art_only = false)
 {
-    f.reset(tok::color_bg, "zm t16", 0, 0, kFrameFull);
+    f.reset(tok::color_bg, "zm t16", 0, 0,
+            kFrameFull | (board::kGround5 && e < zm_ms(tok::motion_saverFade) ? kFrameFive : 0));
     f.damage = kScreen;
     int content = zm_t16_fade(e, tok::motion_saverFade), rings = zm_t16_fade(e, tok::motion_saverFadeRings);
     if (ground && !blur)
@@ -765,7 +769,7 @@ inline void zm_t16_ops(Frame& f, int64_t e, bool ground, bool parts, Rect ring, 
     fx ax = fx_int(px(tok::npArtX) + px(tok::npArtX) + side) / 2, ay = fx_int(ay0 + ay0 + side) / 2;
     Xform art = zm_zoom_about(zm_t16_scale(e), fx_int(kPortraitW / 2), ay);
     Xform page = zm_zoom_about(lead, ax, ay + to_px(tok::npT16PageDrop));
-    if (content > 0 && !ring.empty())
+    if (content > 0 && !ring.empty() && !art_only)
         if (Op* o = f.add(OpKind::Quad, 3)) {
             o->layer = kZsRing;
             o->src = ring;
@@ -778,7 +782,7 @@ inline void zm_t16_ops(Frame& f, int64_t e, bool ground, bool parts, Rect ring, 
     zm_t16_parts(rs);
     for (int i = 0; i < 8; i++) {
         int a = i >= 6 ? rings : content;
-        if (a <= 0 || rs[i].empty())
+        if (a <= 0 || rs[i].empty() || (art_only && i != 2))
             continue;
         if (Op* o = f.add(OpKind::Quad, (uint16_t)(10 + i))) {
             o->layer = kZsNp;
@@ -786,6 +790,7 @@ inline void zm_t16_ops(Frame& f, int64_t e, bool ground, bool parts, Rect ring, 
             o->xf = i == 2 || i == 3 ? art : page;
             o->a = a;
             o->part = true;
+            o->join = i == 2;
         }
     }
 }

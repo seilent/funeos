@@ -208,6 +208,7 @@ trait kArtPreload 0
 trait kSaverGroundCut 1
 trait kBackdropRows 1
 trait kMixBands 1
+trait kGround5 1
 trait kFlatRuns 0
 trait kMoveGroundCut 0
 trait kGroundInked 0

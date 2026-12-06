@@ -228,6 +228,7 @@ constexpr bool kArtPreload = false;
 constexpr bool kSaverGroundCut = true;
 constexpr bool kBackdropRows = true;
 constexpr bool kMixBands = true;
+constexpr bool kGround5 = true;
 constexpr bool kFlatRuns = false;
 constexpr bool kMoveGroundCut = false;
 constexpr bool kGroundInked = false;

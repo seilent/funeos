@@ -13054,7 +13054,8 @@ void App::draw_t16(int64_t now, Presenter& p)
     if (t16_bd_ && !t16_bd_live())
         t16_backdrop(now);
     Frame& f = saver_fr_;
-    f.reset(palette(dark_scheme()).bg, "t16", (int)phase_, (int)over_, kFrameFull);
+    f.reset(palette(dark_scheme()).bg, "t16", (int)phase_, (int)over_,
+            kFrameFull | (board::kGround5 && e < ms(tok::motion_saverFade) ? kFrameFive : 0));
     f.damage = kScreen;
     if (blur) {
         if (Op* o = f.add(t16_bd_ ? OpKind::Quad : OpKind::Fill, kSaverOpBackdrop)) {

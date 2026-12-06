@@ -208,7 +208,7 @@ template <class F = LiveF, class L = LiveL> struct GroundRunT {
     int a[2] = {0, 0};
     int n = 0;
     uint32_t key, ground;
-    bool bound = false, keyed;
+    bool bound = false, keyed, five = false;
     const FlatRowsT<F, L>* flat = nullptr;
 
     GroundRunT(uint32_t k, uint32_t g, bool kd) : key(k), ground(g), keyed(kd) {}

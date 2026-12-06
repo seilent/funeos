@@ -1883,6 +1883,7 @@ void run_draw(const Plan& pl, const Frame& f, Tgt& t, FrameScratch& sc)
     if (g.n == 1)
         g.flat = flat_of(sc, pl.ql[0]);
     g.bound = pl.bound;
+    g.five = f.flags & kFrameFive;
     GroundBandT<LiveF, LiveL> b;
     if (pl.w >= 0) {
         const Op& o = f.ops[pl.w];

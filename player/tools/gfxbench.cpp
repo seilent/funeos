@@ -111,7 +111,7 @@ void noise(uint32_t* p, size_t n)
 }
 
 int64_t bench(const char* name, int px, const std::function<void()>& f, int runs = kRuns,
-              const std::function<void()>& before = {})
+              const std::function<void()>& before = {}, bool order = false)
 {
     std::vector<int64_t> t;
     f();
@@ -122,10 +122,17 @@ int64_t bench(const char* name, int px, const std::function<void()>& f, int runs
         f();
         t.push_back(now_ns() - a);
     }
+    std::vector<int64_t> run = order ? t : std::vector<int64_t>{};
     std::sort(t.begin(), t.end());
     int64_t med = t[t.size() / 2];
     printf("%-26s p50 %7.2f ms  min %7.2f ms  max %7.2f ms  %6.1f ns/px\n", name, med / 1e6, t.front() / 1e6,
            t.back() / 1e6, px > 0 ? (double)med / px : 0.0);
+    if (order) {
+        printf("%s runs in order:", name);
+        for (int64_t v : run)
+            printf(" %.2f", v / 1e6);
+        printf("\n");
+    }
     fflush(stdout);
     return med;
 }
@@ -4269,15 +4276,18 @@ void zm_np_ops(Frame& f, const ZmNp& np, const Xform& xf, int a, uint16_t id0, u
 }
 
 int64_t zm_draw(const char* name, Frame& f, Buffer& out, const FrameSources& src, FrameScratch& sc,
-                Rect clip = kScreen, const std::function<void()>& before = {})
+                Rect clip = kScreen, const std::function<void()>& before = {}, bool order = false)
 {
-    int64_t t = bench(name, kPx, [&] {
-        if (before)
-            before();
-        Canvas c(out.surface());
-        c.set_clip(clip);
-        frame_draw(f, c, src, sc);
-    });
+    int64_t t = bench(
+        name, kPx,
+        [&] {
+            if (before)
+                before();
+            Canvas c(out.surface());
+            c.set_clip(clip);
+            frame_draw(f, c, src, sc);
+        },
+        kRuns, {}, order);
     strip_pass(name, out, before, [&](Rect r) {
         Canvas c(out.surface());
         c.set_clip(clip.intersect(r));
@@ -4351,6 +4361,9 @@ void zm_forms(const std::vector<std::string>& raws, bool t16)
             uint16_t nb = (uint16_t)src.refs.size();
             src.refs.push_back(zm_ref(bands.layer, LayerFmt::Masked));
             src.refs[nb].gen = 1;
+            uint16_t np5 = (uint16_t)src.refs.size();
+            src.refs.push_back(zm_ref(np.layer, LayerFmt::Masked));
+            src.refs[np5].gen = 1;
             if (bands.words == 4)
                 printf("zm t16 bands: %zu parts on the now playing cuts, 4 words from %s\n", bands.parts.size(),
                        bands.font.c_str());
@@ -4390,11 +4403,12 @@ void zm_forms(const std::vector<std::string>& raws, bool t16)
                         }
                 }
                 printf("zm t16 blur%s blend565 span equals the per pixel form %s\n", tag, equal ? "yes" : "NO");
-                for (int e : {33, 100, 167, 233, 267}) {
+                for (int e : {33, 100, 167, 233, 267, 283, 295}) {
                     int a = 256 - e * 256 / d, ga = 256 - a, step = 0;
+                    uint32_t five = board::kGround5 && e < d ? kFrameFive : 0;
                     double s = (kOne + fx_mul(tok::motion_saverZoom - kOne, (fx)((int64_t)e * kOne / d))) / 65536.0;
                     auto build = [&](bool ground, bool parts) {
-                        f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+                        f.reset(tok::color_bg, "zm", 0, 0, kFrameFull | five);
                         if (ground) {
                             if (Op* o = f.add(OpKind::Quad, 50)) {
                                 o->layer = bl;
@@ -4407,12 +4421,12 @@ void zm_forms(const std::vector<std::string>& raws, bool t16)
                             }
                         }
                         if (parts)
-                            zm_np_ops(f, np, zm_zoom(s), a, 1, 0, 0);
+                            zm_np_ops(f, np, zm_zoom(s), a, 1, np5, np5);
                     };
                     auto moving = [&] { f.ops[1].a = ga + (step++ & 1); };
                     build(true, true);
                     snprintf(name, sizeof name, "zm t16 blur %.3f a%d%s", s, a, tag);
-                    zm_report(name + 3, zm_draw(name, f, out, src, sc, kScreen, moving), {14.80, 14.80, 14.80});
+                    zm_report(name + 3, zm_draw(name, f, out, src, sc, kScreen, moving, true), {14.80, 14.80, 14.80});
                     build(true, false);
                     snprintf(name, sizeof name, "zm t16 blur %.3f a%d%s pair", s, a, tag);
                     zm_report(name + 3, zm_draw(name, f, out, src, sc, kScreen, moving), {0, 0, 0});
@@ -4420,16 +4434,17 @@ void zm_forms(const std::vector<std::string>& raws, bool t16)
                     snprintf(name, sizeof name, "zm t16 blur %.3f a%d%s parts", s, a, tag);
                     zm_report(name + 3, zm_draw(name, f, out, src, sc), {0, 0, 0});
                 }
-                for (int e : {33, 100, 167, 233, 267}) {
+                for (int e : {33, 100, 167, 233, 267, 283, 295}) {
                     if (bands.words != 4)
                         break;
                     int a = 256 - e * 256 / d, ga = 256 - a, ra = 256 - std::clamp(e * 256 / dr, 0, 256), step = 0;
+                    uint32_t five = board::kGround5 && e < d ? kFrameFive : 0;
                     fx k = (fx)((int64_t)e * kOne / d), kp = (fx)(std::clamp(e + lead, 0, d) * (int64_t)kOne / d);
                     Xform art = zm_zoom_at(kOne + fx_mul(tok::motion_saverZoom - kOne, k), fx_int(kPortraitW / 2), ay);
                     Xform page = zm_zoom_at(kOne + fx_mul(tok::motion_npT16PageZoom - kOne, kp), ax,
                                             ay + to_px(tok::npT16PageDrop));
                     auto build = [&](char kind) {
-                        f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+                        f.reset(tok::color_bg, "zm", 0, 0, kFrameFull | five);
                         if (Op* o = f.add(OpKind::Quad, 50)) {
                             o->layer = bl;
                             o->src = o->bounds = kScreen;
@@ -4468,7 +4483,8 @@ void zm_forms(const std::vector<std::string>& raws, bool t16)
                         snprintf(name, sizeof name, "zm t16 bands e%d a%d%s%s", e, a, tag,
                                  kind == 'a' ? " art" : kind == 't' ? " text" : kind == 'r' ? " rings" : "");
                         double want = kind ? 0 : 14.80;
-                        zm_report(name + 3, zm_draw(name, f, out, src, sc, kScreen, moving), {want, want, want});
+                        zm_report(name + 3, zm_draw(name, f, out, src, sc, kScreen, moving, !kind),
+                                  {want, want, want});
                         f.ops[1].a = ga;
                         sc.maps = MapsTally{};
                         uint32_t mb = sc.map_builds;
@@ -5189,6 +5205,7 @@ void zm_wake_lines()
     std::vector<Rect> rings;
     zm_np_layer(np, &rings);
     src.put(kZsNp, np, LayerFmt::Masked);
+    src.slots[kZsNp].gen = 1;
     ImageT<X888, LiveL> xa, xb;
     zm_np_photo(xa, 3);
     zm_np_photo(xb, 4);
@@ -5199,6 +5216,7 @@ void zm_wake_lines()
     zm_np_frame(xb, gb, shade);
     src.put(kZsGround, ga);
     src.put(kZsFrame, gb);
+    src.slots[kZsGround].keyed = src.slots[kZsFrame].keyed = false;
     Coverage back;
     ring_coverage(px(tok::npBackRing), std::max(1, px(tok::npBackRingStroke)), back);
     Rect ring = rings.empty() ? Rect{} : rings[0];
@@ -5233,12 +5251,17 @@ void zm_wake_lines()
             if (fm.form == ZmWakeForm::Device)
                 zm_print_ops(name, f);
         }
-    for (int ms : {60, 150, 240})
-        for (int k = 0; k < 4; k++) {
-            zm_t16_ops(f, ms, k != 2, k != 1, ring, k != 3);
+    for (int ms : {60, 150, 240, 295})
+        for (int k = 0; k < 5; k++) {
+            zm_t16_ops(f, ms, k != 2, k != 1, ring, k != 3, k == 4);
             snprintf(name, sizeof name, "zm t16 %d%s", ms,
-                     k == 1 ? " ground only" : k == 2 ? " parts only" : k == 3 ? " blur off" : "");
-            zm_report(name + 3, zm_draw(name, f, out, src, sc), kZmFrame);
+                     k == 1   ? " ground only"
+                     : k == 2 ? " parts only"
+                     : k == 3 ? " blur off"
+                     : k == 4 ? " art"
+                              : "");
+            zm_report(name + 3, zm_draw(name, f, out, src, sc, kScreen, {}, k < 2),
+                      k == 4 ? ZmTarget{0, 0, 0} : kZmFrame);
             if (k == 0)
                 zm_print_ops(name, f);
         }

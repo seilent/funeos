@@ -444,6 +444,7 @@ public:
     pid_t tid() const { return tid_.load(); }
     void set_options(const ArtOptions& o) { opts_ = o; }
     void set_append(bool ok) { append_ok_ = ok; }
+    void set_exfat(bool on) { exfat_ = on; }
     void set_writable(bool on);
     void set_screen(bool on);
     void set_ui_fifo(const std::atomic<bool>* f) { ui_fifo_.store(f, std::memory_order_release); }
@@ -855,7 +856,7 @@ private:
     std::deque<UpdDone> upd_done_;
     struct Upd {
         bool active = false;
-        uint32_t size = 0, len = 0;
+        uint32_t size = 0, len = 0, mount = 0;
         std::string md5, sha, sig, stored, bad;
         sig::FwStatement st;
         sig::PlStatement pl;
@@ -880,7 +881,7 @@ private:
     std::deque<BootDone> boot_done_;
     std::atomic<bool> boot_stop_{false};
     bool boot_file() const { return !boots_.empty() && !boots_.front().card(); }
-    std::atomic<bool> holding_{false}, append_ok_{true};
+    std::atomic<bool> holding_{false}, append_ok_{true}, exfat_{false};
     std::atomic<uint32_t> encoded_{0};
     std::vector<std::pair<uint64_t, uint32_t>> keys_;
     ArtistEntry bd_entry_;
@@ -898,7 +899,7 @@ private:
     TreePassFn pass_;
     std::string writer_, dev_, sum_path_, pass_why_;
     bool pass_due_ = false;
-    std::atomic<uint32_t> gen_{0}, ack_{0};
+    std::atomic<uint32_t> gen_{0}, ack_{0}, mount_{0};
     std::atomic<pid_t> tid_{0};
     bool bd_raised_ = false;
     std::atomic<const std::atomic<bool>*> ui_fifo_{nullptr};

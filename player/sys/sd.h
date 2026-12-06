@@ -227,6 +227,7 @@ public:
     virtual void step(SdStep s) = 0;
     virtual void note(SdNote n) = 0;
     virtual void append_ok(bool ok) = 0;
+    virtual void card_exfat(bool on) { (void)on; }
     virtual void card_writable(bool on) { (void)on; }
     virtual void raw_ok(bool ok) { (void)ok; }
     virtual bool power_ok() { return true; }

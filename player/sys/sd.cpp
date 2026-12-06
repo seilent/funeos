@@ -1574,6 +1574,7 @@ void SdMachine::finish_mount()
         mounts_++;
     }
     hooks_.card_masked(mt && mount_masked(m.opts));
+    hooks_.card_exfat(mt && m.type == "exfat");
     hooks_.resume(left);
     if (!quiet && mt)
         hooks_.card_mounted(names_key(m));

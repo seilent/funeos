@@ -2189,6 +2189,7 @@ void ArtService::set_writable(bool on)
 {
     {
         std::lock_guard<std::mutex> l(mu_);
+        mount_++;
         if (on == writable_)
             return;
         writable_ = on;
@@ -2236,6 +2237,7 @@ void ArtService::set_card(const std::string& root, const std::string& dir)
     while (card_root_.size() > 1 && card_root_.back() == '/')
         card_root_.pop_back();
     card_dir_ = dir;
+    mount_++;
 }
 
 std::string ArtService::card_dir()
@@ -2280,6 +2282,7 @@ void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
             stat_due_ = upd_sweep_ = true;
         } else {
             gen_++;
+            mount_++;
             kept_.clear();
             fills_.clear();
             thumb_writes_.clear();
@@ -2649,6 +2652,8 @@ void ArtService::upd_drop(const Upd& u)
 
 UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
 {
+    uint32_t mount = mount_.load();
+    bool same = upd_.mount == mount && upd_.stored.empty();
     upd_.active = false;
     upd_.stored.clear();
     if (upd_hold_.load())
@@ -2691,8 +2696,16 @@ UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
         return UpdCode::Ok;
     }
     held.clear();
-    bool resume = append_ok_.load() && read_file(inf, have, 256) && std::string(have.begin(), have.end()) == want &&
-                  stat(part.c_str(), &st_part) == 0 && (uint64_t)st_part.st_size <= j.size;
+    bool here = same && mount_.load() == mount && upd_.size == j.size && upd_.md5 == j.md5 &&
+                statement_hash(upd_.sig) == hash && stat(part.c_str(), &st_part) == 0 &&
+                (uint64_t)st_part.st_size == upd_.len;
+    bool resume = here || (append_ok_.load() && read_file(inf, have, 256) &&
+                           std::string(have.begin(), have.end()) == want && stat(part.c_str(), &st_part) == 0 &&
+                           (uint64_t)st_part.st_size <= j.size);
+    if (resume && !here && exfat_.load()) {
+        resume = false;
+        fprintf(stderr, "funeos: %s not resumed, exfat card\n", part.c_str());
+    }
     uint32_t len = resume ? (uint32_t)st_part.st_size : 0;
     errno = 0;
     if (!resume) {
@@ -2705,6 +2718,8 @@ UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
                !write_atomic(sigp, j.sig.data(), j.sig.size())) {
         return errno == EROFS ? UpdCode::ReadOnly : errno == ENOSPC ? UpdCode::NoSpace : UpdCode::WriteError;
     }
+    if (here && !write_atomic(inf, want.data(), want.size()))
+        log_info("funeos: %s not written\n", inf.c_str());
     struct statvfs v {};
     uint64_t free_b = statvfs(card_root_.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
     uint64_t reserve;
@@ -2722,6 +2737,7 @@ UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
     upd_.active = true;
     upd_.size = j.size;
     upd_.len = len;
+    upd_.mount = mount;
     upd_.md5 = j.md5;
     upd_.sig = j.sig;
     upd_.st = st;
@@ -2835,6 +2851,7 @@ constexpr bool kPkgGl = board::kBackend == board::BackendKind::Gl;
 
 UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
 {
+    uint32_t mount = mount_.load();
     if (upd_hold_.load())
         return UpdCode::Busy;
     if (card_root_.empty())
@@ -2891,6 +2908,7 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
             return UpdCode::NoSpace;
         }
     }
+    bool same = pkg_.mount == mount && mount_.load() == mount && pkg_.stored.empty();
     pkg_.active = false;
     pkg_.stored.clear();
     std::string dst = card_root_ + "/funeos-player/" + board::kName + "-player-" + st.version + ".fnpl";
@@ -2917,8 +2935,15 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
     std::string want =
         std::to_string(j.size) + " " + hex_of((const uint8_t*)j.sha.data(), j.sha.size()) + " " + hash + "\n";
     std::vector<uint8_t> have, held;
-    bool resume = append_ok_.load() && read_file(inf, have, 256) && std::string(have.begin(), have.end()) == want &&
-                  stat(part.c_str(), &fs) == 0 && (uint64_t)fs.st_size <= j.size;
+    bool here = same && pkg_.size == j.size && pkg_.sha == j.sha && statement_hash(pkg_.sig) == hash &&
+                stat(part.c_str(), &fs) == 0 && (uint64_t)fs.st_size == pkg_.len;
+    bool resume = here || (append_ok_.load() && read_file(inf, have, 256) &&
+                           std::string(have.begin(), have.end()) == want && stat(part.c_str(), &fs) == 0 &&
+                           (uint64_t)fs.st_size <= j.size);
+    if (resume && !here && exfat_.load()) {
+        resume = false;
+        fprintf(stderr, "funeos: %s not resumed, exfat card\n", part.c_str());
+    }
     uint32_t len = resume ? (uint32_t)fs.st_size : 0;
     errno = 0;
     if (!resume) {
@@ -2931,6 +2956,8 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
                !write_atomic(sigp, j.sig.data(), j.sig.size())) {
         return errno == EROFS ? UpdCode::ReadOnly : errno == ENOSPC ? UpdCode::NoSpace : UpdCode::WriteError;
     }
+    if (here && !write_atomic(inf, want.data(), want.size()))
+        log_info("funeos: %s not written\n", inf.c_str());
     struct statvfs v {};
     uint64_t free_b = statvfs(card_root_.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
     uint64_t reserve;
@@ -2948,6 +2975,7 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
     pkg_.active = true;
     pkg_.size = j.size;
     pkg_.len = len;
+    pkg_.mount = mount;
     pkg_.sha = j.sha;
     pkg_.sig = j.sig;
     pkg_.pl = st;

@@ -28,6 +28,7 @@ public:
     virtual void rescan() = 0;
     virtual void pause_at(SdStep s) = 0;
     virtual void append_ok(bool ok) = 0;
+    virtual void card_exfat(bool on) { (void)on; }
     virtual void card_writable(bool on) { (void)on; }
     virtual void raw_ok(bool ok) { (void)ok; }
     virtual void card_ident(const FatVolume* v, const std::string& cid)
@@ -243,6 +244,7 @@ private:
     void drain() override;
     void step(SdStep s) override { r_.pause_at(s); }
     void append_ok(bool ok) override { r_.append_ok(ok); }
+    void card_exfat(bool on) override { r_.card_exfat(on); }
     void card_writable(bool on) override { r_.card_writable(on); }
     void raw_ok(bool ok) override { r_.raw_ok(ok); }
     bool power_ok() override { return battery_ok(); }

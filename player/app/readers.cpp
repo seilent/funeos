@@ -195,6 +195,12 @@ void Readers::append_ok(bool ok)
         art->set_append(ok);
 }
 
+void Readers::card_exfat(bool on)
+{
+    if (art)
+        art->set_exfat(on);
+}
+
 void Readers::card_writable(bool on)
 {
     if (art)

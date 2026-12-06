@@ -3511,6 +3511,8 @@ private:
     bool ring_rest_owed() const;
     bool menu_l0_now() const;
     bool pan_ring_rest();
+    int gpu_held_slot() const;
+    bool gpu_held_put();
     struct SliceFill {
         bool on = false;
         int64_t t0 = -1, t1 = -1, bytes = 0;
@@ -3558,7 +3560,7 @@ private:
         return pt + (1000 + 30) / 60;
     }
 #endif
-    bool prebuild_rest(int64_t now) const;
+    bool prebuild_rest(int64_t now, bool held = false) const;
     bool prebuild_due(int64_t now) const;
     bool prebuild_runs() const;
     bool menu_due() const;

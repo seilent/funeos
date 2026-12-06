@@ -385,6 +385,7 @@ struct GlHeld {
     uint16_t stale_layer = 0;
     GlUps up;
     uint32_t n = 0;
+    int key = 0;
 };
 
 class GlBackend {
@@ -519,6 +520,7 @@ public:
     void joint(bool on) { joint_ = on; }
     void rest_paint(bool on) { rest_paint_ = on; }
     bool holding() const { return run_.in_hold; }
+    int held_key() const { return run_.in_hold && due_ ? held_.key : 0; }
     int64_t painted() const { return painted_; }
     void spend(int64_t bytes, Spend kind = Spend::Other)
     {
@@ -706,12 +708,12 @@ private:
     int claim(int cls, int tiers, int key);
     bool make_room(int cls, int need, int tiers, int key);
     int pack_of(int key) const;
-    void evict(int key);
+    void evict(int key, int by = 0);
     bool keep(int key) const;
     void collect(const Frame& f, const FrameSources& src);
     void paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
                int64_t allowance = -1);
-    void paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
+    void paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left, bool lead);
     void paint_twin(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
     bool painted_source(int key, const Op& o, GlSrc& s) const;
     bool master_source(int key, const Op& o, GlSrc& s) const;

@@ -481,7 +481,7 @@ bool GlBackend::make_room(int cls, int need, int tiers, int key)
     if (have < need)
         return false;
     for (int v : victims)
-        evict(v);
+        evict(v, key);
     return true;
 }
 
@@ -495,7 +495,7 @@ int GlBackend::claim(int cls, int tiers, int key)
     return -1;
 }
 
-void GlBackend::evict(int key)
+void GlBackend::evict(int key, int by)
 {
     KeyRec& r = recs_[(size_t)key];
     if (int p = pack_of(key); p >= 0) {
@@ -517,6 +517,8 @@ void GlBackend::evict(int key)
     r.serial++;
     evictions_++;
     table_.release(key);
+    if (key == gl::PanRing && log_info_on())
+        log_info("funeos: gl evict PanRing: rows %d, for key %d\n", pan_rows_[4], by);
     if (key >= gl::QpL0 && key <= gl::PanRing)
         pan_stale(key - gl::QpL0);
     if (key < (int)ink_.size())
@@ -1591,7 +1593,8 @@ bool GlBackend::master_whole(const FrameSources& src, uint16_t layer, uint32_t v
            (m.l.over || (m.l.painted && m.l.rows >= m.l.t.h && held(key, gpu_key((uint16_t)key, m.l), m.l.ver)));
 }
 
-void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left)
+void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left,
+                              bool lead)
 {
     const PaintedExt& e = r.e;
     uint32_t id = gpu_painted_id(key, e.gen);
@@ -1607,8 +1610,8 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
             fprintf(stderr, "funeos: gl hold refused key %d\n", key);
         return;
     }
-    int64_t room = rest_paint_ && !joint_ && left > 0 ? std::max(left, bytes) : left;
-    if (room < bytes || budget < up_bytes + (joint_ ? bytes : 0))
+    int64_t room = (rest_paint_ || lead) && !joint_ && left > 0 ? std::max(left, bytes) : left;
+    if (room < bytes || (!lead && budget < up_bytes + (joint_ ? bytes : 0)))
         return;
     int cls = gpu_key_def(key).cls;
     Layer& sc = scratch_[(size_t)cls];
@@ -1627,7 +1630,7 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
     r.calls++;
     left = std::max<int64_t>(left - bytes, 0);
     painted_ += bytes;
-    if (a == Painted::Gone)
+    if (a == Painted::Gone || (lead && a == Painted::Owed && whole(key, id)))
         return;
     MipView v = painted_view(sc, e.r);
     GlPanTex t = gl_pan_geom(v);
@@ -1785,14 +1788,16 @@ void GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t* w
                 return;
         picks[n++] = Pick{k, 0, w};
     };
-    for (int i = 0; i < f.n && !none; i++)
-        if (f.ops[i].kind == OpKind::Quad && (!cpu_only || gpu_key_def(painted_key(f.ops[i].layer)).nostale))
+    int lead = held_key();
+    if (lead && gpu_key_def(lead).kind != GpuKind::Scratch && gpu_key_def(lead).kind != GpuKind::Painted)
+        lead = 0;
+    for (int i = 0; i < f.n && !none; i++) {
+        int k = f.ops[i].kind == OpKind::Quad ? painted_key(f.ops[i].layer) : 0;
+        if (f.ops[i].kind == OpKind::Quad && (!cpu_only || gpu_key_def(k).nostale || (lead && k == lead)))
             add(f.ops[i].layer, false);
+    }
     for (int k = 0; k < nw && !paint_.empty() && open_; k++)
         add(warm[k], true);
-    int lead = rest_paint_ && run_.in_hold && miss_.why == 4 ? painted_key(miss_.layer) : 0;
-    if (lead && gpu_key_def(lead).kind != GpuKind::Scratch)
-        lead = 0;
     for (int j = 0; j < n; j++) {
         PaintRec& r = paint_[(size_t)picks[j].key];
         PaintedExt e;
@@ -1822,7 +1827,7 @@ void GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t* w
             continue;
         PaintRec& r = paint_[(size_t)picks[j].key];
         if (gpu_key_def(picks[j].key).kind == GpuKind::Scratch)
-            paint_scratch(picks[j].key, r, src, budget, joint_ ? budget : left);
+            paint_scratch(picks[j].key, r, src, budget, joint_ ? budget : left, picks[j].key == lead);
         else
             paint_twin(picks[j].key, r, src, budget, joint_ ? budget : left);
     }
@@ -2345,6 +2350,13 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                 held_.stale_op = i;
                 held_.stale_layer = f.ops[i].layer;
             }
+        int at = t == Try::Hold && why_ == 4 ? miss_.op : t == Try::Stale ? held_.stale_op : -1;
+        if (at >= 0 && at < f.n) {
+            Op q = f.ops[at];
+            if (at == miss_.op)
+                q.layer = miss_.layer;
+            held_.key = chain_key(q);
+        }
         paths_.hold++;
         due_ = true;
         owed_ = owed_.unite(owe());

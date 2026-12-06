@@ -1843,13 +1843,18 @@ void App::pan_ring()
         bool lit = np_track();
         if (ring_current(rr, lit))
             return;
+#ifdef FD_GL
+        if (log_info_on())
+            log_info("funeos: gl pan ring rebuild: rows %d, ring %d,%d,%d,%d to %d,%d,%d,%d, view %d, lit %d, "
+                     "track %d\n",
+                     backend_.pan_rows(4), ring_at_.x0, ring_at_.y0, ring_at_.x1, ring_at_.y1, rr.x0, rr.y0, rr.x1,
+                     rr.y1, home_view_px(), (int)ring_lit_, (int)lit);
+        backend_.pan_stale(4);
+#endif
         ring_built_ = true;
         ring_lit_ = lit;
         ring_at_ = rr;
         lr_ = {};
-#ifdef FD_GL
-        backend_.pan_stale(4);
-#endif
         if (rr.intersect(kScreen).empty())
             return;
         if (ring_.buf.w != rr.x1 - rr.x0 || ring_.buf.h != rr.y1 - rr.y0)
@@ -2625,10 +2630,10 @@ void App::qp_level(bool all, int bands)
     }
 }
 
-bool App::prebuild_rest(int64_t now) const
+bool App::prebuild_rest(int64_t now, bool held) const
 {
     return board::kMipPan && !landscape() && prebuild_on_ && phase_ == Phase::Home && over_ == Over::None &&
-           !pan_moving_ && !touch_held() && !off_ && !saver_.shown() && !lock_shown_ && prefs().quickplay &&
+           !pan_moving_ && (held || !touch_held()) && !off_ && !saver_.shown() && !lock_shown_ && prefs().quickplay &&
            !home_moving(now);
 }
 
@@ -3952,6 +3957,61 @@ bool App::pan_ring_rest()
     return lr_.l0.v && !backend_.pan_rows(4);
 }
 
+int App::gpu_held_slot() const
+{
+    int s = backend_.held_key() - gl::QpL0;
+    if (!board::kMipPan || s < 0 || s > 4 || (phase_ != Phase::Home && phase_ != Phase::HomeEnter) || gpu_bad_ ||
+        !gpu_p_ || !gpu_p_->gpu_up())
+        return -1;
+    const GlPanTex& t = backend_.pan_tex(s);
+    return t.w > 0 && backend_.pan_rows(s) < t.h ? s : -1;
+}
+
+bool App::gpu_held_put()
+{
+    int s = gpu_held_slot();
+    if (s < 0)
+        return false;
+    int w = s == 4 || ((s == 1 || s == 3) && gpu_rest_held(s - 1)) ? s : s & ~1, r0 = backend_.pan_rows(w);
+    uint64_t u0 = backend_.stats().upload;
+    int64_t t0 = log_info_on() ? prof::mono_ns() : 0;
+    if (w == 2 && qp_front_ && !gpu_rest_ready(w) && prebuild_rest(now_, true)) {
+        PressGlow glow = home_glow_, back = home_back_glow_;
+        prebuild_menu(now_);
+        home_glow_ = glow;
+        home_back_glow_ = back;
+    }
+    if (w == 4) {
+        pan_ring();
+        GpuSlotSize z = gpu_size(5);
+        if (lr_.l0.v && ahead_left() >= (int64_t)z.w * z.h * 2 * (int64_t)sizeof(uint32_t))
+            gpu_flat(4, lr_.l0);
+    } else if (w & 1) {
+        backend_.pan_half(w, w < 2 ? Rect{} : gpu_hole(1));
+    } else if (gpu_rest_ready(w)) {
+        if (backend_.pan_rows(w) >= gpu_rest_rows(w))
+            backend_.pan_stale(w);
+        LayerBuf& l = w < 2 ? qpl_ : layer_[1];
+        MipView v = w == 0 ? mip_view(l.surface(), mask_of(l), qp_.panel(), qp_key(mask_of(l)))
+                           : mip_view(l.surface(), mask_of(l), kScreen, menu_key(mask_of(l)));
+        int64_t row = (int64_t)(v.r.x1 - v.r.x0 + 2) * 2 * (int64_t)sizeof(uint32_t), room = ahead_left();
+        if (row > 0 && room >= row) {
+            int64_t f0 = log_info_on() ? prof::mono_ns() : 0;
+            gpu_fill(w, v, INT_MAX, (int)std::min<int64_t>(INT_MAX, room / row));
+            if (log_info_on() && w == 2 && menu_fill_.on)
+                slice_add(menu_fill_, u0, f0);
+            if (w == 2 && menu_fill_.on && gpu_rest_held(2))
+                slices_say("menu", menu_fill_);
+            backend_.ink_scan(w + 1, v, {}, (uint32_t)w + 1, backend_.pan_version(w));
+        }
+    }
+    if (log_info_on() && (backend_.stats().upload != u0 || backend_.pan_rows(w) != r0))
+        log_info("funeos: gl held pass %s for %s: rows %d of %d, %lld kB, %.1f ms\n", kPanSlots[w], kPanSlots[s],
+                 backend_.pan_rows(w), backend_.pan_tex(w).h, (long long)((backend_.stats().upload - u0) >> 10),
+                 (prof::mono_ns() - t0) / 1e6);
+    return true;
+}
+
 void App::slice_add(SliceFill& f, uint64_t u0, int64_t t0)
 {
     int64_t up = (int64_t)(backend_.stats().upload - u0);
@@ -4150,6 +4210,8 @@ int64_t App::ahead_left(uint64_t sent) const
 
 void App::gpu_ahead(Presenter& p)
 {
+    if (gpu_held_put())
+        return;
     if (nav_held_ && phase_ == Phase::Np && nav_ready()) {
         nav_land();
         return;
@@ -4635,11 +4697,13 @@ int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
 int App::gpu_front_prep(Presenter& p)
 {
     Scope scope(Fit::Std, "home");
-    if (!board::kMipPan || gpu_bad_ || !p.gpu_up() || !mip_pick(kScreen, menu_projection(kOne), pan_form_.sw))
+    if (!board::kMipPan || gpu_bad_ || !p.gpu_up())
         return 1;
-    const GlPanTex& t = backend_.pan_tex(3);
-    if (t.w > 0 && backend_.pan_rows(3) >= t.h) {
-        backend_.pan_want(3, gpu_hole(1));
+    int s = mip_pick(kScreen, menu_projection(kOne), pan_form_.sw) ? 3 : 2;
+    const GlPanTex& t = backend_.pan_tex(s);
+    if (t.w > 0 && backend_.pan_rows(s) >= t.h) {
+        if (s == 3)
+            backend_.pan_want(3, gpu_hole(1));
         return 1;
     }
     if (!gpu_rest_ready(2))
@@ -4649,7 +4713,7 @@ int App::gpu_front_prep(Presenter& p)
     if (!gpu_fill(2, v, INT_MAX, INT_MAX))
         return gpu_bad_ ? 0 : -1;
     backend_.ink_scan(gl::MenuL0, v, {}, gl::MenuL0, backend_.pan_version(2));
-    return backend_.pan_want(3, gpu_hole(1)) ? 1 : -1;
+    return s == 2 || backend_.pan_want(3, gpu_hole(1)) ? 1 : -1;
 }
 
 void App::gpu_pan_half()
@@ -24388,15 +24452,15 @@ void App::tick_at(int64_t now)
         }
         bool lag = up && gpu_lag(),
              run = backend_.path() == GpuPath::Gpu && backend_.run_seq() != 0 && !backend_.directed(),
-             press = moving && !presses_rest(now);
+             press = moving && !presses_rest(now), held = gpu_held_slot() >= 0;
         tick_lag_ = lag;
         tick_stale_ = log_info_on() && home_layers_stale();
         tick_ahead_ = false;
         if (log_info_on())
             np_rest_note(lag, run, now);
-        if (lag && (run || press)) {
+        if (lag && (run || press) && !held) {
             gpu_ahead_at_ = std::max(gpu_ahead_at_, now + kGpuAheadMs);
-        } else if (lag && now >= gpu_ahead_at_ && !down_tick_) {
+        } else if (held || (lag && now >= gpu_ahead_at_ && !down_tick_)) {
             tick_ahead_ = true;
             uint64_t sent = backend_.stats().upload;
             uint32_t skips = backend_.table_skips();
@@ -29691,15 +29755,17 @@ void App::front_ops(Frame& f, Rect damage)
         o->level = mip_pick(kScreen, menu_projection(kOne), pan_form_.sw);
         o->bounds = menu_sprite_.r;
     }
-    if (Op* o = f.add(OpKind::Quad, kOpRing)) {
-        o->layer = kLayerPanRing;
-        o->rgb = kWhite;
-        o->src = home_ring_rect(home_view_px(), false);
-        o->xf = Xform::of(menu_projection(kOne));
-        o->a = alpha256(peek_enter_.at(now_));
-        o->sample = Sample::Linear;
-    }
-    Rect rb = projected_bounds(home_ring_rect(home_view_px(), false), menu_projection(kOne)).intersect(kScreen);
+    Rect rr = home_ring_rect(home_view_px(), false);
+    if (!rr.intersect(kScreen).empty())
+        if (Op* o = f.add(OpKind::Quad, kOpRing)) {
+            o->layer = kLayerPanRing;
+            o->rgb = kWhite;
+            o->src = rr;
+            o->xf = Xform::of(menu_projection(kOne));
+            o->a = alpha256(peek_enter_.at(now_));
+            o->sample = Sample::Linear;
+        }
+    Rect rb = projected_bounds(rr, menu_projection(kOne)).intersect(kScreen);
     cut_rects_.clear();
     if (pan_cut_on_ && !rb.empty())
         for (const QpRec& q : qp_.look_ahead(now_, true, false))
@@ -29911,13 +29977,14 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
         o->sample = sm;
         o->level = lm;
     }
+    Rect rr = home_ring_rect(home_view_px(), false);
     auto ring = [&] {
-        if (!pan_ring_on_)
+        if (!pan_ring_on_ || rr.intersect(kScreen).empty())
             return;
         if (Op* o = f.add(OpKind::Quad, kOpRing)) {
             o->layer = kLayerPanRing;
             o->rgb = kWhite;
-            o->src = home_ring_rect(home_view_px(), false);
+            o->src = rr;
             o->xf = Xform::of(pm);
             o->a = alpha256(peek);
             o->sample = Sample::Linear;
@@ -29929,7 +29996,7 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
 #endif
     if (!over) {
         ring();
-        Rect rb = projected_bounds(home_ring_rect(home_view_px(), false), pm).intersect(kScreen);
+        Rect rb = projected_bounds(rr, pm).intersect(kScreen);
         cut_rects_.clear();
         if (pan_ring_on_ && pan_cut_on_ && !rb.empty()) {
             if (Op* o = f.add(OpKind::Quad, kOpCut)) {

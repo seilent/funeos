@@ -205,11 +205,11 @@ trait kSaverPhases 4
 trait kBtCleared 1
 trait kReceiverPeriod 512
 trait kReceiverPeriods 4
-trait kPcmRateMin 0
+trait kPcmRateMin 11025
 trait kPcmRateMax 192000
 trait kInternalCardId "imxaudiocxd3778"
 trait kCompanionCleared 1
-trait kPcmRateGaps {0}
+trait kPcmRateGaps {12000,16000,24000,32000,64000}
 trait kPhoneRingKb 32768
 trait kStreamPoolChunks 512
 trait kStreamMoovKb 16384

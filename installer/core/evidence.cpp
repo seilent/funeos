@@ -117,9 +117,10 @@ StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, b
         c.why = o.s_part("m4_os") + ": " + mwhy;
     bool vendor_ok = v == m.vendor.md5;
     if (c.read_ok && !vendor_ok && !with_system) {
-        std::string out;
-        int rc = -1;
-        bool ran = sh(a, "funeos-abrefill avbcheck 2>&1", out, rc, kMd5BigMs), said = false;
+        std::string out, want = "avb model " + m.id + " slot " + o.s_slot();
+        int rc = -1, models = 0;
+        bool ran = sh(a, "funeos-abrefill avbcheck 2>&1", out, rc, kMd5BigMs), said = false, named = false,
+             passed = false;
         if (!ran) {
             c.read_ok = false;
             c.why = "funeos-abrefill avbcheck: " + a.error();
@@ -129,10 +130,17 @@ StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, b
                 continue;
             c.reads.push_back(l);
             said = true;
-            vendor_ok = vendor_ok || (rc == 0 && l == "avb vendor ok");
+            if (l.rfind("avb model ", 0) == 0)
+                models++;
+            named = named || l == want;
+            passed = passed || l == "avb vendor ok";
         }
-        if (!said || !ran)
+        named = named && models == 1;
+        if (!said || !ran || rc != 0)
             c.reads.push_back("avbcheck " + (ran ? "exit " + std::to_string(rc) : a.error()));
+        else if (passed && !named)
+            c.reads.push_back("avbcheck names no " + want);
+        vendor_ok = ran && rc == 0 && named && passed;
     }
     c.source_ok = c.read_ok && vendor_ok && m4 == m.m4_os.md5;
     for (const StockRelock& r : m.relock) {

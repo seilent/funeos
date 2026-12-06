@@ -584,10 +584,11 @@ LinkIndex::Step LinkIndex::walk(uint32_t& budget)
     case v::searchSongs:
         return scan((uint32_t)hits_->songs.size(), [&](uint32_t i) { return hits_->songs[i] == target_; });
     case v::genres: {
-        uint32_t name = genres_->rows[item_].name;
+        const std::unordered_map<uint32_t, size_t>& at = genres_->of;
         return count(s.music_tracks(), [&](uint32_t i) {
             uint32_t t = s.song_order(i);
-            return s.track(t).genre != name ? -1 : t == target_;
+            auto it = at.find(s.track(t).genre);
+            return it == at.end() || it->second != item_ ? -1 : t == target_;
         });
     }
     case v::genreAlbums: {

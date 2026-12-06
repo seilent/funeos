@@ -5350,7 +5350,7 @@ void App::track_play()
     s.held = player_->position_held();
     s.local = !phone_.active;
     s.live = link_ && link_->live_peer(bt_.companion_phone);
-    s.audible = player_->volume() > 0;
+    s.audible = player_->volume_fixed() ? !player_->line_muted() : player_->volume() > 0;
     for (const PlayEdge& e : edges) {
         SvcPlayRow row;
         svc_plays_.edge(e, e.kind == PlayEdge::Started && svc_play_row(e.key, row) ? &row : nullptr);
@@ -14112,7 +14112,7 @@ void App::cap_jack(int64_t now)
             eq_capped_key_.clear();
         return;
     }
-    if (!player_->dac_playing())
+    if (!player_->dac_playing() || player_->volume_fixed())
         return;
     const std::string& pick = eqs_.graphic(slot) ? eqs_.preset(slot) : eqs_.key(slot);
     if (eq_capped_key_ == pick)
@@ -24492,6 +24492,7 @@ void App::tick_at(int64_t now)
         wake(now);
         input_by_ = "line out";
     }
+    line_seen_ = kJackOutputRow && line_seen_ && player_ && player_->line_asked();
 #ifdef FD_GL
     bool landed = !gpu_p_ || !gpu_p_->gpu_up() || backend_.lands();
 #else
@@ -27788,6 +27789,8 @@ const char* App::animating_term(bool pan) const
                    : nullptr;
     if (po_)
         return page_full_ ? "po_: page_full_" : nullptr;
+    if (kJackOutputRow && !line_seen_ && player_ && player_->line_asked())
+        return "kJackOutputRow && !line_seen_ && player_ && player_->line_asked()";
     if (vol_ready())
         return "vol_ready()";
     if (boot_logo_shown() && over_ == Over::None && !storage_ && storage_wanted() == storage_)
@@ -40781,7 +40784,8 @@ void App::frame_at(int64_t now, Presenter& p)
         open_dialog(DialogKind::Usb, "usb", items, player_ && player_->playing() ? (int)items.size() - 1 : 0, now);
     }
     if (kJackOutputRow && player_ && player_->line_asked()) {
-        if (over_ == Over::Dialog && dialog_ == DialogKind::LineOut) {
+        line_seen_ = true;
+        if (over_ == Over::Dialog && dialog_ == DialogKind::LineOut && !over_closing_) {
             player_->take_line_ask();
         } else {
             bool shut = over_ == Over::Volume     ? vol_.closing(now)

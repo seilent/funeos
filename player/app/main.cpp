@@ -8448,11 +8448,11 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 at += 550;
             }
             if (line_out) {
-                acts.push_back({at + 300, [&player](int) {
+                acts.push_back({at + 1000, [&player](int) {
                                     player.pause();
                                     player.shot_line_ask();
                                 }});
-                at += 300;
+                at += 1000;
             }
             end = at + num(1, 1000);
         } else {

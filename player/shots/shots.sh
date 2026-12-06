@@ -243,7 +243,7 @@ shot_list+=("${search_list[@]}")
     settings:500:editkey:powermenu:menuoff:sleepflag)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:recovery:menuoff)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(usbdialog:500:cancel)
-[[ $board == dx160 ]] && shot_list+=(np:500:1:lineout vol:300:lineout)
+[[ $board == dx160 ]] && shot_list+=(np:500:1:lineout vol:300:lineout clock:1000:vol:lineout)
 sub_list=(settings:500:focus:priority settings:500:focus:gain settings:500:focus:dsdoutput settings:500:focus:crossfeed
     settings:500:focus:tube settings:500:focus:width settings:500:focus:replaygain settings:500:focus:resume
     settings:500:focus:quickplay settings:500:focus:artistphoto settings:500:focus:samplerate:nooutput

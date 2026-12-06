@@ -5186,7 +5186,7 @@ private:
     RowReturn row_return_;
     int row_lp_ = -1;
     bool usb_pending_ = false, update_pending_ = false, storage_ = false, storage_down_ = false, format_mounted_ = false;
-    bool check_play_ = false, upt_push_ = false, upt_pushed_ = false, upt_ready_ = false;
+    bool check_play_ = false, upt_push_ = false, upt_pushed_ = false, upt_ready_ = false, line_seen_ = false;
     StoreForm storage_form_ = StoreForm::Usb;
     bool po_ = false, po_update_ = false;
     std::vector<SysEvent> po_held_, po_queue_;

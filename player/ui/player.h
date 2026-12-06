@@ -278,6 +278,7 @@ public:
     int shown_percent() const { return volume_fixed() ? 100 : percent(); }
     bool line_asked() const { return line_ask_ && line_jack() && !playing() && (line_play_ || line_muted_); }
     bool take_line_ask() { return std::exchange(line_ask_, false); }
+    bool line_muted() const { return line_muted_ || line_plug_; }
     bool take_line_live()
     {
         line_play_ = false;

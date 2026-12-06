@@ -40,21 +40,6 @@ std::string field_text(const EqBandI& b, EqField f)
     return "";
 }
 
-std::string rate_text(uint32_t rate)
-{
-    std::string s = std::to_string(rate / 1000);
-    if (rate % 1000)
-        s += "." + std::to_string(rate % 1000 / 100);
-    return s + " khz";
-}
-
-std::string eq_cap_text(uint32_t cap)
-{
-    if (int d = fa::eq_cap_dsd(cap))
-        return "dsd" + std::to_string(32 << d);
-    return rate_text(fa::eq_cap_rate(cap));
-}
-
 }
 
 uint64_t EqPane::Rows::key(int row, int) const { return row_key(v[(size_t)row]); }
@@ -127,28 +112,14 @@ void EqPane::build(int64_t now, uint64_t focus)
     peak_line_.clear();
     bool headed = false, peaked = false;
     if (store_) {
-        uint32_t cap = store_->cap(base), level = cap & 3;
-        bool off = level == 2 || (level == 1 && p < kEqOutputs);
-        EqLevels lv = store_->levels(base), one = store_->levels(base, true);
-        bool dop = store_->dop(base);
-        headed = off || level == 1 || (store_->on(c) && store_->active(c)) ||
-                 (dop && store_->on(p) && store_->active(p));
-        if (off)
-            head.value = "eq off at " + eq_cap_text(cap);
-        else if (dop && headed)
-            head.value = "eq off for dop";
-        else if (level == 1)
-            head.value = eq_gain_text(store_->shown(c).preamp10, false);
-        else if (headed && lv.has_preamp)
-            head.value = eq_gain_text(lv.preamp10, false);
-        peaked = !graphic && store_->on(p) && store_->listed(p);
-        bool known = level == 1 ? one.has_peak : dop || lv.has_peak;
-        if (level == 2)
-            peak.value = eq_gain_text(0, true);
-        else if (known)
-            peak.value = eq_gain_text(level == 1 ? one.peak10 : dop ? -5 * store_->dop_trim(base) : lv.peak10, true);
+        EqPaneRows r = eq_pane_rows(*store_, p);
+        headed = r.total;
+        head.value = r.has_total ? eq_gain_text(r.total10, false) : r.total_off;
+        peaked = r.peak;
+        if (r.has_peak)
+            peak.value = eq_gain_text(r.peak10, true);
         if (peaked)
-            peak_line_ = off ? head.value : peak.value.empty() ? "" : peak.title + " " + peak.value;
+            peak_line_ = r.capped ? head.value : peak.value.empty() ? "" : peak.title + " " + peak.value;
     }
     if (!graphic)
         out.push_back({ERow::Profile, -1, EqField::Type, "profile", store_ ? store_->profile_text(p) : "off"});

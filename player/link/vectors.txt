@@ -10,7 +10,7 @@ dec hello 0.body.minor 0
 dec hello 0.body.appVersion 0.1.0
 act hello accept
 vec hello_reply dev
-hex hello_reply bc000101010001040046444350020200010003020020000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
+hex hello_reply bc000101010001040046444350020200010003020021000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
 hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ffff0000000000600e0400070000000f04000300000010040004000000111a00010a00
 hex hello_reply 6865616470686f6e6573020a004845414450484f4e4553111800010900626c7565746f6f7468020900424c5545544f4f54481201000012010001120100021201
 hex hello_reply 0003
@@ -21,7 +21,7 @@ dec hello_reply 0.flags 0x01
 dec hello_reply 0.seq 1
 dec hello_reply 0.body.magic 1346585670
 dec hello_reply 0.body.major 1
-dec hello_reply 0.body.minor 32
+dec hello_reply 0.body.minor 33
 dec hello_reply 0.body.board ap80
 dec hello_reply 0.body.version 20261016.9d125d2
 dec hello_reply 0.body.screenW 360
@@ -9100,3 +9100,86 @@ dec pl_edit_read_only_error 0.body.code 11
 dec pl_edit_read_only_error 0.body.text card read only
 dec pl_edit_read_only_error 0.body.detail check it on a computer
 act pl_edit_read_only_error accept
+vec eq_peak dev
+hex eq_peak 7f0013005300080a006865616470686f6e6573020600637573746f6d0f0100011004000000000017040014000000042a00010400e2ffffff0220000101000102
+hex eq_peak 04002200000003040040420f00040400ecffffff0504008d000000050400030000000604000300000007010000090100000a03006f66660d0400030000000e04
+hex eq_peak 0003000000
+dec eq_peak 0.len 127
+dec eq_peak 0.type EQ
+dec eq_peak 0.flags 0x00
+dec eq_peak 0.seq 83
+dec eq_peak 0.body.slot headphones
+dec eq_peak 0.body.key custom
+dec eq_peak 0.body.on true
+dec eq_peak 0.body.target 0
+dec eq_peak 0.body.peak10 20
+dec eq_peak 0.body.ints.preamp10 -30
+dec eq_peak 0.body.ints.band[0].type peak
+dec eq_peak 0.body.ints.band[0].grid 34
+dec eq_peak 0.body.ints.band[0].milliHz 1000000
+dec eq_peak 0.body.ints.band[0].gain10 -20
+dec eq_peak 0.body.ints.band[0].q100 141
+dec eq_peak 0.body.offset 3
+dec eq_peak 0.body.total 3
+dec eq_peak 0.body.more false
+dec eq_peak 0.body.mode parametric
+dec eq_peak 0.body.graphicKey off
+dec eq_peak 0.body.graphicOffset 3
+dec eq_peak 0.body.graphicTotal 3
+act eq_peak accept
+vec eq_total dev
+hex eq_total 860013005400080a006865616470686f6e6573020600637573746f6d0f01000110040000000000150400d3ffffff17040014000000042a00010400e2ffffff02
+hex eq_total 2000010100010204002200000003040040420f00040400ecffffff0504008d000000050400030000000604000300000007010000090100000a03006f66660d04
+hex eq_total 00030000000e040003000000
+dec eq_total 0.len 134
+dec eq_total 0.type EQ
+dec eq_total 0.flags 0x00
+dec eq_total 0.seq 84
+dec eq_total 0.body.slot headphones
+dec eq_total 0.body.key custom
+dec eq_total 0.body.on true
+dec eq_total 0.body.target 0
+dec eq_total 0.body.total10 -45
+dec eq_total 0.body.peak10 20
+dec eq_total 0.body.ints.preamp10 -30
+dec eq_total 0.body.ints.band[0].type peak
+dec eq_total 0.body.ints.band[0].grid 34
+dec eq_total 0.body.ints.band[0].milliHz 1000000
+dec eq_total 0.body.ints.band[0].gain10 -20
+dec eq_total 0.body.ints.band[0].q100 141
+dec eq_total 0.body.offset 3
+dec eq_total 0.body.total 3
+dec eq_total 0.body.more false
+dec eq_total 0.body.mode parametric
+dec eq_total 0.body.graphicKey off
+dec eq_total 0.body.graphicOffset 3
+dec eq_total 0.body.graphicTotal 3
+act eq_total accept
+vec eq_total_off dev
+hex eq_total_off 930013005500080a006865616470686f6e6573020600637573746f6d0f010001100400000000001611004551204f464620415420373638204b485a1704000000
+hex eq_total_off 0000042a00010400e2ffffff022000010100010204002200000003040040420f00040400ecffffff0504008d0000000504000300000006040003000000070100
+hex eq_total_off 00090100000a03006f66660d0400030000000e040003000000
+dec eq_total_off 0.len 147
+dec eq_total_off 0.type EQ
+dec eq_total_off 0.flags 0x00
+dec eq_total_off 0.seq 85
+dec eq_total_off 0.body.slot headphones
+dec eq_total_off 0.body.key custom
+dec eq_total_off 0.body.on true
+dec eq_total_off 0.body.target 0
+dec eq_total_off 0.body.totalOff EQ OFF AT 768 KHZ
+dec eq_total_off 0.body.peak10 0
+dec eq_total_off 0.body.ints.preamp10 -30
+dec eq_total_off 0.body.ints.band[0].type peak
+dec eq_total_off 0.body.ints.band[0].grid 34
+dec eq_total_off 0.body.ints.band[0].milliHz 1000000
+dec eq_total_off 0.body.ints.band[0].gain10 -20
+dec eq_total_off 0.body.ints.band[0].q100 141
+dec eq_total_off 0.body.offset 3
+dec eq_total_off 0.body.total 3
+dec eq_total_off 0.body.more false
+dec eq_total_off 0.body.mode parametric
+dec eq_total_off 0.body.graphicKey off
+dec eq_total_off 0.body.graphicOffset 3
+dec eq_total_off 0.body.graphicTotal 3
+act eq_total_off accept

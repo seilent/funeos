@@ -457,4 +457,12 @@ private:
     fa::EqFitOptions fit_opts_;
 };
 
+struct EqPaneRows {
+    bool total = false, peak = false, capped = false, has_total = false, has_peak = false;
+    int total10 = 0, peak10 = 0;
+    std::string total_off;
+};
+
+EqPaneRows eq_pane_rows(const EqStore& s, int out);
+
 }

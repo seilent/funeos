@@ -587,6 +587,7 @@ public:
     uint32_t link_prefs_rev() const { return prefs_rev_; }
     int64_t link_wall() const { return wall_ ? wall_() : (int64_t)time(nullptr); }
     uint32_t link_eq_rev() const { return eqs_.rev(); }
+    uint32_t link_eq_levels_rev() const { return eqs_.levels_rev(); }
     bool link_draft_open() const { return confirm_open() && !over_closing_; }
     bool link_card_off() const
     {

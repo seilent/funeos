@@ -214,9 +214,10 @@ struct LinkEq {
     std::string key, graphic_key;
     std::vector<LinkEqName> names, graphic_names;
     LinkWriter ints, gains;
-    bool graphic = false, on = true;
+    bool graphic = false, on = true, has_total = false, has_peak = false;
     uint32_t target = 0;
-    std::string headset;
+    int32_t total10 = 0, peak10 = 0;
+    std::string headset, total_off;
 };
 
 struct WebPlay {
@@ -838,7 +839,7 @@ private:
     std::string eq_sig_[4];
     size_t eq_names_[4] = {0, 0, 0, 0};
     LinkEq eq_[4];
-    uint32_t eq_seen_ = 0;
+    uint32_t eq_seen_ = 0, eq_levels_ = 0;
     bool eq_fresh_ = false, draft_wait_ = false, ran_ = false;
     int64_t schema_at_ = -1, schema_min_ = -1;
     std::map<uint64_t, LrcFlag> lyr_;

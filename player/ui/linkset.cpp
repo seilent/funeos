@@ -897,6 +897,12 @@ void App::link_eq_values(int o, LinkEq& e) const
     e.headset.clear();
     if (o == kEqSlots - 1 && !eqs_.headset().empty())
         e.headset = eqs_.headset_name();
+    EqPaneRows r = eq_pane_rows(eqs_, o);
+    e.has_total = r.has_total;
+    e.total10 = r.total10;
+    e.total_off = row_upper(r.total_off);
+    e.has_peak = r.peak && r.has_peak;
+    e.peak10 = r.peak10;
     const EqProfileI* parametric = &eqs_.custom(o);
     for (const EqSource& s : eqs_.sources())
         if (s.path == eqs_.key(o))

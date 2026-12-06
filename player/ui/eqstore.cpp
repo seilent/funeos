@@ -177,6 +177,21 @@ int grid_near(int32_t milli_hz, int delta)
     return 0;
 }
 
+std::string rate_text(uint32_t rate)
+{
+    std::string s = std::to_string(rate / 1000);
+    if (rate % 1000)
+        s += "." + std::to_string(rate % 1000 / 100);
+    return s + " khz";
+}
+
+std::string eq_cap_text(uint32_t cap)
+{
+    if (int d = fa::eq_cap_dsd(cap))
+        return "dsd" + std::to_string(32 << d);
+    return rate_text(fa::eq_cap_rate(cap));
+}
+
 }
 
 int32_t eq_grid_milli_hz(int index)
@@ -3066,6 +3081,30 @@ void EqStore::flush()
     flushing_ = true;
     tick(0);
     flushing_ = false;
+}
+
+EqPaneRows eq_pane_rows(const EqStore& s, int out)
+{
+    EqPaneRows r;
+    int base = out % kEqOutputs, c = eq_correction_slot(base);
+    uint32_t cap = s.cap(base), level = cap & 3;
+    EqLevels lv = s.levels(base), one = s.levels(base, true);
+    bool dop = s.dop(base);
+    r.capped = level == 2 || (level == 1 && out < kEqOutputs);
+    r.total = r.capped || level == 1 || (s.on(c) && s.active(c)) || (dop && s.on(out) && s.active(out));
+    if (r.capped) {
+        r.total_off = "eq off at " + eq_cap_text(cap);
+    } else if (dop && r.total) {
+        r.total_off = "eq off for dop";
+    } else if (level == 1 || (r.total && lv.has_preamp)) {
+        r.has_total = true;
+        r.total10 = level == 1 ? s.shown(c).preamp10 : lv.preamp10;
+    }
+    r.peak = !s.graphic(out) && s.on(out) && s.listed(out);
+    r.has_peak = level == 2 || (level == 1 ? one.has_peak : dop || lv.has_peak);
+    if (r.has_peak && level != 2)
+        r.peak10 = level == 1 ? one.peak10 : dop ? -5 * s.dop_trim(base) : lv.peak10;
+    return r;
 }
 
 }

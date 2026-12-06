@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "32"},
+    {"minor", "33"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -615,6 +615,9 @@ inline constexpr Tag kTags[] = {
     {"EQ", 17, "headset", "str", Kind::Str, false},
     {"EQ", 18, "gainMin10", "i32", Kind::I32, false},
     {"EQ", 19, "gainMax10", "i32", Kind::I32, false},
+    {"EQ", 21, "total10", "i32", Kind::I32, false},
+    {"EQ", 22, "totalOff", "str", Kind::Str, false},
+    {"EQ", 23, "peak10", "i32", Kind::I32, false},
     {"QUEUE", 1, "rev", "u32", Kind::U32, false},
     {"QUEUE", 2, "offset", "u32", Kind::U32, false},
     {"QUEUE", 3, "total", "u32", Kind::U32, false},
@@ -1253,12 +1256,12 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 780;
+inline constexpr int kTagCount = 783;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 32;
+inline constexpr int64_t minor = 33;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1905,6 +1908,9 @@ inline constexpr uint8_t target = 16;
 inline constexpr uint8_t headset = 17;
 inline constexpr uint8_t gainMin10 = 18;
 inline constexpr uint8_t gainMax10 = 19;
+inline constexpr uint8_t total10 = 21;
+inline constexpr uint8_t totalOff = 22;
+inline constexpr uint8_t peak10 = 23;
 }
 namespace QUEUE {
 inline constexpr uint8_t rev = 1;

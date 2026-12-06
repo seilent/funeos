@@ -1504,24 +1504,30 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due, bool w
         }
     }
     if (feature(proto::feature::eq)) {
-        uint32_t er = app_.link_eq_rev();
-        if (eq_fresh_ && er == eq_seen_)
+        uint32_t er = app_.link_eq_rev(), lr = app_.link_eq_levels_rev();
+        if (eq_fresh_ && er == eq_seen_ && lr == eq_levels_)
             return;
+        bool names = !eq_fresh_ || er != eq_seen_;
         eq_fresh_ = true;
         eq_seen_ = er;
+        eq_levels_ = lr;
+        bool graphic = feature(proto::feature::eqGraphic);
         for (int o = 0; o < 4; o++) {
-            app_.link_eq_names(o, eq_[o]);
-            app_.link_eq_values(o, eq_[o]);
-            bool graphic = feature(proto::feature::eqGraphic);
-            std::string sig;
-            for (const LinkEqName& n : eq_[o].names)
-                sig += '\n' + n.key + '\t' + n.name + (n.preset ? "\t1" : "");
-            if (graphic) {
-                sig += "\ng";
-                for (const LinkEqName& n : eq_[o].graphic_names)
-                    sig += '\n' + n.key + '\t' + n.name;
+            std::string& sig = eq_sig_[o];
+            if (names) {
+                app_.link_eq_names(o, eq_[o]);
+                sig.clear();
+                for (const LinkEqName& n : eq_[o].names)
+                    sig += '\n' + n.key + '\t' + n.name + (n.preset ? "\t1" : "");
+                if (graphic) {
+                    sig += "\ng";
+                    for (const LinkEqName& n : eq_[o].graphic_names)
+                        sig += '\n' + n.key + '\t' + n.name;
+                }
+                eq_names_[o] = sig.size();
             }
-            eq_names_[o] = sig.size();
+            sig.resize(eq_names_[o]);
+            app_.link_eq_values(o, eq_[o]);
             sig += "\nk" + eq_[o].key + (eq_[o].on ? "\n1\n" : "\n0\n") + std::to_string(eq_[o].target) + '\t' +
                    eq_[o].headset + '\n';
             sig.append((const char*)eq_[o].ints.data().data(), eq_[o].ints.size());
@@ -1529,7 +1535,8 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due, bool w
                 sig += std::string("\n") + (eq_[o].graphic ? "g" : "p") + eq_[o].graphic_key + '\n';
                 sig.append((const char*)eq_[o].gains.data().data(), eq_[o].gains.size());
             }
-            eq_sig_[o] = std::move(sig);
+            sig += "\nt" + (eq_[o].has_total ? std::to_string(eq_[o].total10) : "") + '\t' + eq_[o].total_off +
+                   "\np" + (eq_[o].has_peak ? std::to_string(eq_[o].peak10) : "");
         }
     }
 }
@@ -1571,7 +1578,8 @@ void LinkServer::push_eq(Peer& p, int o, int64_t now)
     bool graphic = feature(proto::feature::eqGraphic);
     size_t cap = (size_t)proto::maxPayload * proto::pageFillPct / 100;
     size_t fixed = q.key.size() + q.ints.size() + 48 + (slots(p) ? hello_.eq_slots[(size_t)o].key.size() : 0) +
-                   (graphic ? q.graphic_key.size() + q.gains.size() + 32 : 0);
+                   (graphic ? q.graphic_key.size() + q.gains.size() + 32 : 0) + q.total_off.size() +
+                   3 * proto::tlvHeaderBytes + 8;
     auto name = [&](LinkWriter& w, uint8_t tag, const LinkEqName& x) {
         LinkWriter n;
         n.str(e::key, x.key).str(e::name, x.name);
@@ -1593,6 +1601,12 @@ void LinkServer::push_eq(Peer& p, int o, int64_t now)
         }
         if (p.cls == LinkClass::web)
             w.i32(t::gainMin10, kEqGainMin10).i32(t::gainMax10, kEqGainMax10);
+        if (q.has_total)
+            w.i32(t::total10, q.total10);
+        if (!q.total_off.empty())
+            w.str(t::totalOff, q.total_off);
+        if (q.has_peak)
+            w.i32(t::peak10, q.peak10);
     };
     auto tail = [&](LinkWriter& w, uint32_t offset, bool more) {
         w.rec(t::ints, q.ints).u32(t::offset, offset).u32(t::total, (uint32_t)q.names.size()).flag(t::more, more);

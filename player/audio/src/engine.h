@@ -88,7 +88,7 @@ enum TraceKind : uint32_t {
 };
 
 #ifdef FD_LPA_FALLS
-constexpr uint32_t kTraceErrors = 0;
+constexpr uint32_t kTraceErrors = 1u << TraceRefused | 1u << TraceOpenPrepare;
 #else
 constexpr uint32_t kTraceErrors = 1u << TraceRefused | 1u << TraceOpenPrepare | 1u << TraceNoStep |
                                   1u << TraceXrunDeep | 1u << TraceAhead | 1u << TracePollError |
@@ -103,11 +103,11 @@ inline bool lpa_trace_error(const EngineEvent& ev)
 
 bool lpa_trace_line(const EngineEvent& ev, char* out, size_t n);
 
-enum LpaWhy : uint32_t { LpaPause, LpaEdit, LpaDsp, LpaNoStep, LpaXrun, LpaRefused, LpaAhead, LpaScope };
+enum LpaWhy : uint32_t { LpaPause, LpaEdit, LpaDsp, LpaNoStep, LpaXrun, LpaAhead, LpaScope };
 
 inline const char* lpa_why_name(uint32_t why)
 {
-    static const char* const names[] = {"pause", "edit", "dsp", "no step", "xrun", "open refused", "ahead", "scope"};
+    static const char* const names[] = {"pause", "edit", "dsp", "no step", "xrun", "ahead", "scope"};
     return why <= LpaScope ? names[why] : "?";
 }
 

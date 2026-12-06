@@ -407,10 +407,7 @@ int main(int argc, char** argv)
                 printf("read failed: %s\n", path_of(ev.track).c_str());
                 break;
             case EngineEvent::LpaFallback:
-                if (ev.token == LpaRefused)
-                    printf("lpa open refused at %u Hz\n", ev.fmt.rate);
-                else
-                    printf("lpa %s, %u xruns at %llu\n", lpa_why_name(ev.token), ev.delay, (unsigned long long)ev.frame);
+                printf("lpa %s, %u xruns at %llu\n", lpa_why_name(ev.token), ev.delay, (unsigned long long)ev.frame);
                 break;
             case EngineEvent::LpaWake:
 #ifndef FD_LPA_FALLS

@@ -2363,12 +2363,7 @@ void Engine::output_loop()
         return acked && mix_power_ok_.load(std::memory_order_relaxed);
     };
 
-#ifdef FD_LPA_FALLS
-    auto dac_open = [&](const PcmFormat& f, SinkInfo& si, const SinkRequest& req = SinkRequest{},
-                        bool geometry = false) {
-#else
     auto dac_open = [&](const PcmFormat& f, SinkInfo& si, const SinkRequest& req = SinkRequest{}) {
-#endif
         bool ph = ph_pre();
         int64_t pc = 0, pw = 0;
         if (ph) {
@@ -2486,11 +2481,7 @@ void Engine::output_loop()
             te.speed = uint16_t(sink_->stream_state());
             trace(TraceOpenPrepare, te, f);
         }
-#ifdef FD_LPA_FALLS
-        if (!prepped && !geometry) {
-#else
         if (!prepped) {
-#endif
             mix_sync(MixMute, 1);
             sink_->close();
             return false;
@@ -2511,35 +2502,6 @@ void Engine::output_loop()
         return true;
     };
 
-#ifdef FD_LPA_FALLS
-    auto lp_open = [&](const PcmFormat& f, SinkInfo& si, bool& lw) {
-        SinkRequest plain{req_period_, req_count_};
-        plain.start_one = out_pace_.load(std::memory_order_relaxed) && !(f.pad & kDopFlag);
-        SinkRequest deep = lpa_geometry(f.rate);
-        if (lw)
-            tr_next();
-        bool ok = lw && dac_open(f, si, deep, true);
-        if (!ok && lw && node_held)
-            return false;
-        if (!ok && lw) {
-            EngineEvent te;
-            te.gen = deep.period;
-            te.track = deep.count;
-            te.delay = mix_refused ? 0 : pcm_refused ? 1 : 2;
-            te.ms = mix_refused ? 0 : uint32_t(sink_->last_errno());
-            trace(TraceRefused, te, f);
-            fail_epoch = short_epoch = long_epoch_.load();
-            lp_cool = false;
-            EngineEvent fe;
-            fe.type = EngineEvent::LpaFallback;
-            fe.token = LpaRefused;
-            fe.fmt = f;
-            post(fe);
-            lw = false;
-        }
-        if (!ok)
-            ok = dac_open(f, si, plain);
-#else
     auto lp_open = [&](const PcmFormat& f, SinkInfo& si, bool lw) {
         SinkRequest plain{req_period_, req_count_};
         plain.start_one = out_pace_.load(std::memory_order_relaxed) && !(f.pad & kDopFlag);
@@ -2558,7 +2520,6 @@ void Engine::output_loop()
             trace(TraceRefused, te, f);
             refused = false;
         }
-#endif
         if (ok && lw) {
             uint32_t fam = f.rate % 11025 ? 1 : 2;
             tr_opens++;

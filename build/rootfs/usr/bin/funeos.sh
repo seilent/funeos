@@ -1117,6 +1117,9 @@ quit() {
             say "funeos-wifi down failed, exit $?"
     fi
     bt_stop
+    if [ -e "$lock/restart" ] || [ -e "$t/funeos.restart" ]; then
+        tell "a restart asked during the quit is not taken"
+    fi
     rm -f "$t/funeos.restart"
     rm -rf "$lock"
     exit 0

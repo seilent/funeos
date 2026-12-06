@@ -180,6 +180,7 @@ bool AlsaSink::open_at(const PcmFormat& in, uint32_t channels, uint32_t rate, co
             int fl = fcntl(fd, F_GETFL);
             if (fl < 0 || fcntl(fd, F_SETFL, fl & ~O_NONBLOCK) != 0) {
                 open_err_ = errno ? errno : EIO;
+                last_err_ = open_err_;
                 set_error(strerror(open_err_));
                 fprintf(stderr, "funeos: pcm open at %u Hz failed: %s, errno %d\n", rate, error_, open_err_);
                 pcm_close(p);
@@ -206,6 +207,7 @@ bool AlsaSink::open_at(const PcmFormat& in, uint32_t channels, uint32_t rate, co
             if (e != EINVAL && !held())
                 open_err_ = e ? e : EIO;
             int shown = open_err_ ? open_err_ : e;
+            last_err_ = shown;
             set_error(strerror(shown));
             if (open_err_ || (Engine::debug() && !open_waits_))
                 fprintf(stderr, "funeos: pcm open at %u Hz failed: %s, errno %d\n", rate, error_, shown);
@@ -232,6 +234,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     open_refused_ = false;
     open_waits_ = false;
     open_err_ = 0;
+    last_err_ = 0;
     if (!fd::board::kPcmCleared && !test_cleared_.load()) {
         set_error("no pcm on this board before its silent checks");
         open_refused_ = true;
@@ -240,6 +243,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     if (slot_ && *fd::board::kInternalCardId && !internal_card()) {
         set_error("no internal card");
         open_err_ = ENODEV;
+        last_err_ = open_err_;
         fprintf(stderr, "funeos: pcm open failed: no card %s\n", fd::board::kInternalCardId);
         return false;
     }
@@ -309,6 +313,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
             if (!stage_.lock_err())
                 continue;
             open_err_ = stage_.lock_err();
+            last_err_ = open_err_;
             fprintf(stderr, "funeos: output: rate stage lock %zu KiB: %s, the open fails\n", stage_.lock_size() >> 10,
                     strerror(open_err_));
             break;
@@ -352,6 +357,16 @@ bool AlsaSink::broken() const
     return st != PCM_STATE_RUNNING && st != PCM_STATE_PREPARED;
 }
 
+int AlsaSink::stream_state() const
+{
+    return pcm_ ? pcm_state(pcm_) : -1;
+}
+
+int AlsaSink::last_errno() const
+{
+    return last_err_;
+}
+
 bool AlsaSink::prepare()
 {
     if (!pcm_)
@@ -361,6 +376,7 @@ bool AlsaSink::prepare()
     if (pcm_prepare(pcm_) == 0)
         return true;
     int e = errno;
+    last_err_ = e;
     fprintf(stderr, "funeos: pcm prepare failed: %s, errno %d\n", strerror(e), e);
     return false;
 }
@@ -400,6 +416,7 @@ int AlsaSink::write_pcm(const void* data, uint32_t frames)
             xruns_++;
             uint32_t lost = queue();
             if (pcm_prepare(pcm_) != 0) {
+                last_err_ = errno;
                 set_error(pcm_get_error(pcm_));
                 return kWritePrepareFailed;
             }
@@ -410,6 +427,7 @@ int AlsaSink::write_pcm(const void* data, uint32_t frames)
             attempt++;
             continue;
         }
+        last_err_ = errno;
         set_error(pcm_get_error(pcm_));
         return done ? int(done) : -1;
     }

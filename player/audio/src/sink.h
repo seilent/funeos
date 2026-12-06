@@ -197,6 +197,8 @@ public:
     virtual uint32_t down_ratio(const PcmFormat&) { return 1; }
     virtual int poll_fd() const { return -1; }
     virtual bool broken() const { return false; }
+    virtual int stream_state() const { return -1; }
+    virtual int last_errno() const { return 0; }
     virtual void bind_quit(const std::atomic<bool>*) {}
     virtual void time_start(StartCost*) {}
     virtual void bind_recover(void (*)(void*, uint32_t), void*) {}

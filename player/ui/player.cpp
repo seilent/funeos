@@ -3288,6 +3288,11 @@ void Player::drain()
             log_info("funeos: engine sink lost, %s\n", fa::lost_why_name(ev.token));
         } else if (char line[64]; fa::output_line(ev, line, sizeof line)) {
             log_info("%s\n", line);
+        } else if (char trace[320]; fa::lpa_trace_line(ev, trace, sizeof trace)) {
+            if (fa::lpa_trace_error(ev))
+                fprintf(stderr, "%s\n", trace);
+            else
+                log_info("%s\n", trace);
         } else if (ev.type == fa::EngineEvent::LpaFallback && ev.token == fa::LpaRefused) {
             fprintf(stderr, "funeos: lpa open refused at %u Hz\n", ev.fmt.rate);
         } else if (ev.type == fa::EngineEvent::LpaFallback) {

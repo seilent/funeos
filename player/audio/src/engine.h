@@ -63,7 +63,7 @@ struct EngineEvent {
     enum Type : uint8_t {
         Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost,
         LiveDelay, Buffering, BufferingEnd, StallTimeout, Parked, Drained, Reopened, Retuned, LpaFallback, LpaWake,
-        LpaGuard, LpaDeep
+        LpaGuard, LpaDeep, LpaTrace
     } type;
     uint32_t gen = 0;
     uint32_t track = 0;
@@ -81,6 +81,21 @@ struct EngineEvent {
 };
 
 bool output_line(const EngineEvent& ev, char* out, size_t n);
+
+enum TraceKind : uint32_t {
+    TraceFirstStep, TraceRefused, TraceOpenPrepare, TraceNoStep, TraceXrunDeep, TraceXrunShallow, TraceAhead,
+    TracePollError, TraceWritePrepare, TraceNoRoom, kTraceKinds
+};
+
+constexpr uint32_t kTraceErrors = 0;
+
+inline bool lpa_trace_error(const EngineEvent& ev)
+{
+    uint32_t kind = ev.token >> 24;
+    return kind < kTraceKinds && ((kTraceErrors >> kind) & 1);
+}
+
+bool lpa_trace_line(const EngineEvent& ev, char* out, size_t n);
 
 enum LpaWhy : uint32_t { LpaPause, LpaEdit, LpaDsp, LpaNoStep, LpaXrun, LpaRefused, LpaAhead };
 

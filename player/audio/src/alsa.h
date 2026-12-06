@@ -67,6 +67,8 @@ public:
     uint32_t down_ratio(const PcmFormat& f) override;
     int poll_fd() const override;
     bool broken() const override;
+    int stream_state() const override;
+    int last_errno() const override;
     const char* error() const { return error_; }
     static void set_test_cleared(bool on) { test_cleared_ = on; }
     std::string params() const;
@@ -116,7 +118,7 @@ private:
     uint32_t nrefused_ = 0;
     uint32_t xruns_ = 0;
     uint32_t put_left_ = 0;
-    int put_err_ = 0, open_err_ = 0;
+    int put_err_ = 0, open_err_ = 0, last_err_ = 0;
     char error_[160] = {};
     inline static std::atomic<bool> test_cleared_{false};
     void set_error(const char* e);

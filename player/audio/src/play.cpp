@@ -407,6 +407,12 @@ int main(int argc, char** argv)
             case EngineEvent::LpaDeep:
                 printf("lpa deep after %u ms, %u of %u\n", ev.ms, ev.token, kLpaRearms);
                 break;
+            case EngineEvent::LpaTrace: {
+                char line[320];
+                if (lpa_trace_line(ev, line, sizeof line))
+                    printf("%s\n", line);
+                break;
+            }
             }
         }
         if (g_toggle) {

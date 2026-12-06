@@ -950,6 +950,78 @@ bool output_line(const EngineEvent& ev, char* out, size_t n)
     return true;
 }
 
+bool lpa_trace_line(const EngineEvent& ev, char* out, size_t n)
+{
+    if (ev.type != EngineEvent::LpaTrace)
+        return false;
+    static const char* const kinds[kTraceKinds] = {"first step", "refused",      "open prepare", "no step",
+                                                   "xrun deep",  "xrun shallow", "run ahead",    "poll error",
+                                                   "write prepare", "no room"};
+    static const char* const states[] = {"open",     "setup",  "prepared",  "running",     "xrun",
+                                         "draining", "paused", "suspended", "disconnected"};
+    static const char* const steps[] = {"codec or mixer", "open", "other"};
+    uint32_t kind = ev.token >> 24;
+    int st = int16_t(ev.speed);
+    const char* state = st >= 0 && st < int(sizeof states / sizeof states[0]) ? states[st] : "none";
+    char wake[40] = "no wake";
+    if (ev.at_us >= 0)
+        snprintf(wake, sizeof wake, "%lld ms since the wake", (long long)ev.at_us);
+    char since[40] = "none";
+    if (ev.gen != UINT32_MAX)
+        snprintf(since, sizeof since, "%u ms ago", ev.gen);
+    int at = snprintf(out, n, "funeos: lpa trace %s %u trip %u: %u Hz %u bit", kind < kTraceKinds ? kinds[kind] : "?",
+                      ev.token & 0xffffff, ev.stream, ev.fmt.rate, unsigned(ev.fmt.bits));
+    if (at < 0 || size_t(at) >= n)
+        return true;
+    char* p = out + at;
+    size_t left = n - size_t(at);
+    uint32_t lo = uint32_t(ev.frame), hi = uint32_t(ev.frame >> 32);
+    switch (kind) {
+    case TraceFirstStep:
+        snprintf(p, left, ", open %u, first step %u ms after the start, %s", ev.gen, ev.ms, ev.fresh ? "cold" : "warm");
+        break;
+    case TraceRefused:
+        snprintf(p, left, ", period %u, %u periods, at %s, errno %u", ev.gen, ev.track,
+                 ev.delay < 3 ? steps[ev.delay] : "?", ev.ms);
+        break;
+    case TraceOpenPrepare:
+    case TraceWritePrepare:
+        snprintf(p, left, ", errno %u, state %s", ev.ms, state);
+        break;
+    case TraceNoStep:
+        snprintf(p, left,
+                 ", %u steps since the open, %u since the wake, last step %u ms ago, %u ms mono, %u queued, "
+                 "repeat %u ms, %s, state %s",
+                 ev.gen, ev.track, ev.delay, ev.ms, lo, hi, wake, state);
+        break;
+    case TraceXrunDeep:
+    case TraceXrunShallow:
+        snprintf(p, left,
+                 ", last record %s, %u queued at the last step, %u frames since the open, %u ms since it, "
+                 "stalled %u, %s, state %s%s%s",
+                 since, ev.track, ev.delay, ev.ms, lo, wake, state, ev.fresh ? ", after a write prepare" : "",
+                 ev.parks ? ", ring empty" : "");
+        break;
+    case TraceAhead: {
+        char closed[56] = "no window closed";
+        if (ev.gen != UINT32_MAX)
+            snprintf(closed, sizeof closed, "window closed %u ms ago by %s", ev.gen, ev.fresh ? "hw" : "time");
+        snprintf(p, left, ", trip at %u ms, over %u ms, seek %u ms back, %s, %s", ev.delay, ev.ms, lo, closed, wake);
+        break;
+    }
+    case TracePollError:
+        snprintf(p, left, ", in the %s, revents 0x%x, state %s, broken %d", ev.delay ? "write" : "wait", ev.ms, state,
+                 ev.fresh ? 1 : 0);
+        break;
+    case TraceNoRoom:
+        snprintf(p, left, ", %u ms waited, %u queued, state %s", ev.ms, lo, state);
+        break;
+    default:
+        break;
+    }
+    return true;
+}
+
 uint32_t Engine::full_gen_probe(FullGenProbe& p) const
 {
     for (;;) {

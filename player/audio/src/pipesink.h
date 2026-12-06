@@ -164,6 +164,8 @@ public:
     uint32_t down_ratio(const PcmFormat& f) override { return (want_alt_.load() ? b_ : a_)->down_ratio(f); }
     int poll_fd() const override { return cur_->poll_fd(); }
     bool broken() const override { return cur_->broken(); }
+    int stream_state() const override { return cur_->stream_state(); }
+    int last_errno() const override { return cur_->last_errno(); }
     void time_start(StartCost* c) override
     {
         a_->time_start(c);

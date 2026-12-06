@@ -1,14 +1,25 @@
 #pragma once
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <new>
 #include <sys/mman.h>
+#include <unistd.h>
 
 namespace fd {
 
 constexpr size_t kOwnMapBytes = 65536;
 
 constexpr size_t page_round(size_t n) { return (n + 4095) & ~(size_t)4095; }
+
+inline size_t page_drop(void* p, size_t n)
+{
+    uintptr_t page = uintptr_t(sysconf(_SC_PAGESIZE)), lo = uintptr_t(p);
+    uintptr_t a = (lo + page - 1) & ~(page - 1), b = (lo + n) & ~(page - 1);
+    if (!p || b <= a || madvise(reinterpret_cast<void*>(a), b - a, MADV_DONTNEED) != 0)
+        return 0;
+    return b - a;
+}
 
 template <class T> struct PageAlloc {
     using value_type = T;

@@ -10310,6 +10310,7 @@ bool App::walk_settled(int64_t now) const
 void App::snapshot_page(int64_t now, bool hide_focus, bool covered, bool chrome)
 {
     snapshots_++;
+    layer0_back("the snapshot");
     snap_hide_ = hide_focus;
     snap_covered_ = covered;
     snap_chrome_ = chrome;
@@ -12960,12 +12961,19 @@ void App::show_saver(int64_t now, uint32_t seed)
     cancel_touch();
     reset_presses();
     strip_.drop();
-    snapshot_page(now, false, false, false);
+    bool staged = t16_staged(now), drop = board::kSaverDropBehind && staged;
+    if (drop) {
+        snapshot_state(now);
+        layer0_drop();
+    } else {
+        snapshot_page(now, false, false, false);
+    }
+    layer0_show_gen_ = layer0_gen_;
     fonts_.begin_frame(kGlyphCap);
     saver_text();
     saver_ground_feed(true);
     saver_.set_seed(seed);
-    t16_at_ = t16_staged(now) ? now : -1;
+    t16_at_ = staged ? now : -1;
     t16_photo_ = ground_photo() != 0;
     saver_.show(now);
     mv_room_ = RoomWait{};
@@ -12993,6 +13001,26 @@ bool App::t16_staged(int64_t now) const
 {
     return phase_ == Phase::Np && var_at_ < 0 && !np_.backdrop_fading(now) && !np_.backdrop_dimmed(now) &&
            std::strcmp(tok::motion_saverFadeForm, "staged") == 0 && !saver_mv_due();
+}
+
+void App::layer0_drop()
+{
+    if (layer0_out_)
+        return;
+    size_t n = page_drop(layer_[0].buf.pix.data(), layer_[0].buf.pix.size() * sizeof(layer_[0].buf.pix[0])) +
+               page_drop(layer_[0].mask.data(), layer_[0].mask.size());
+    layer0_gen_++;
+    layer0_out_ = true;
+    layer0_out_gen_ = layer0_gen_;
+    log_info("funeos: layer0 released %zu B behind the saver, frame %llu\n", n, (unsigned long long)frame_seq_);
+}
+
+void App::layer0_back(const char* who)
+{
+    if (!layer0_out_)
+        return;
+    layer0_out_ = false;
+    log_info("funeos: layer0 written again by %s, frame %llu\n", who, (unsigned long long)frame_seq_);
 }
 
 void App::draw_t16(int64_t now, Presenter& p)
@@ -13940,6 +13968,8 @@ void App::saver_frame(Canvas& c, int64_t now, Rect r)
 void App::draw_saver(int64_t now, Presenter& p)
 {
     gpu_cpu_tick();
+    if (board::kSaverDropBehind && saver_.shown() && !saver_.moving(now) && layer0_gen_ == layer0_show_gen_)
+        layer0_drop();
     if (saver_.mv()) {
         draw_mv(now, p);
         return;
@@ -27722,6 +27752,7 @@ void App::copy_page(const Surface& shown, int64_t now)
     }
     {
         prof::Scope pl(prof::Layer0);
+        layer0_back("the pull down copy");
         layer0_gen_++;
         copy_surface(shown, layer_[0].surface());
     }
@@ -38495,6 +38526,8 @@ void App::np_band(int y0, int y1)
 {
     MoveCtx& m = mv_;
     Rect band{0, y0, kPortraitW, y1};
+    if (&move_buf(m.arrive) == &layer_[0])
+        layer0_back("the T8 band");
     if (&move_buf(m.arrive) == &content_) {
         content_gen_++;
 #ifdef FD_GL
@@ -41123,6 +41156,8 @@ void App::frame_at(int64_t now, Presenter& p)
     FrameMark mark(fonts_, tiles_, p, framing_);
     System sys(*this);
     now_ = now;
+    if (layer0_out_ && layer0_gen_ != layer0_out_gen_)
+        layer0_back("a page render");
     frame_seq_++;
 #ifdef FD_GL
     struct LandEnd {

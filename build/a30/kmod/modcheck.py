@@ -1,10 +1,12 @@
 import argparse
+import bisect
 import os
 import re
 import struct
 import sys
 
 SHN_UNDEF = 0
+STT_FUNC = 2
 STT_SECTION = 3
 STB_WEAK = 2
 SHT_SYMTAB = 2
@@ -39,9 +41,11 @@ class Ko:
         _, _, off, size, link, _ = self.secs[sym]
         stroff = self.secs[link][2]
         self.syms = []
+        self.sizes = []
         for i in range(0, size, 16):
-            n, value, _, info, _, shndx = struct.unpack_from("<IIIBBH", d, off + i)
+            n, value, ssize, info, _, shndx = struct.unpack_from("<IIIBBH", d, off + i)
             self.syms.append((self.cstr(stroff + n), value, info, shndx))
+            self.sizes.append(ssize)
         self.modinfo = {}
         if ".modinfo" in self.index:
             for f in self.section(".modinfo").decode(errors="replace").split("\0"):
@@ -150,6 +154,71 @@ def kallsyms(path):
     return out
 
 
+def function(o, name, raw, base, addr, starts):
+    at = [i for i, s in enumerate(o.syms) if s[0] == name and s[2] & 0xF == STT_FUNC and s[3] != SHN_UNDEF]
+    if len(at) != 1:
+        return f"{len(at)} functions named {name} in {o.name}"
+    if len(addr.get(name, [])) != 1:
+        return f"{len(addr.get(name, []))} symbols named {name} in the Image"
+    _, value, _, shndx = o.syms[at[0]]
+    size = o.sizes[at[0]]
+    sec, _, off, _, _, _ = o.secs[shndx]
+    if o.index[sec] != shndx:
+        return f"{o.name} holds more than one {sec}"
+    start = addr[name][0]
+    i = bisect.bisect_right(starts, start)
+    gap = starts[i] - start if i < len(starts) else None
+    if gap != size:
+        return f"the Image's next symbol is {gap} bytes on, {o.name} has {size} bytes"
+    x = bytearray(o.data[off + value:off + value + size])
+    y = bytearray(raw[start - base:start - base + size])
+    if len(y) != size:
+        return "the Image ends inside it"
+    rel = [r for r in o.relocs(sec) if value <= r[0] and r[0] + 4 <= value + size]
+    odd = sorted({r[1] for r in rel if r[1] not in FIELDS})
+    if odd:
+        return f"relocation types {odd} not handled here"
+    for r in rel:
+        keep = ~FIELDS[r[1]] & 0xFFFFFFFF
+        for z in (x, y):
+            w, = struct.unpack_from("<I", z, r[0] - value)
+            struct.pack_into("<I", z, r[0] - value, w & keep)
+    diff = [j for j in range(size) if x[j] != y[j]]
+    if diff:
+        return f"{len(diff)} bytes differ outside the relocated fields, first at +{diff[0]:#x}"
+    print(f"layout: {o.name} {name} {size} bytes at {start:08x} equal, {len(rel)} relocated fields masked")
+    return None
+
+
+def layout(image, symbols, specs, bad):
+    raw = open(image, "rb").read()
+    addr = {}
+    for line in open(symbols):
+        f = line.split()
+        if len(f) == 3:
+            addr.setdefault(f[2], []).append(int(f[0], 16))
+    starts = sorted({v for vs in addr.values() for v in vs})
+    base, banner = addr.get("_text", []), addr.get("linux_banner", [])
+    if len(base) != 1 or len(banner) != 1:
+        sys.exit(f"modcheck: {symbols} holds {len(base)} _text and {len(banner)} linux_banner symbols")
+    base, banner = base[0], banner[0]
+    lands = raw[banner - base:banner - base + 14] == b"Linux version "
+    print(f"layout: linux_banner at {banner:08x}, Image offset {banner - base:#x}, "
+          + ("reads 'Linux version '" if lands else "does not read 'Linux version '"))
+    if not lands:
+        bad.append("layout: linux_banner's address does not land on the banner bytes of the Image")
+    names = []
+    for spec in specs:
+        path, funcs = spec.split(":", 1)
+        o = Ko(path)
+        for name in funcs.split(","):
+            e = function(o, name, raw, base, addr, starts)
+            if e:
+                bad.append(f"layout {o.name} {name}: {e}")
+            names.append(name)
+    return names
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--stock", required=True)
@@ -158,8 +227,15 @@ def main():
     p.add_argument("--free", default="")
     p.add_argument("--load", default="")
     p.add_argument("--exports", action="append", required=True)
+    p.add_argument("--order")
+    p.add_argument("--uses")
+    p.add_argument("--image")
+    p.add_argument("--symbols")
+    p.add_argument("--layout", action="append", default=[])
     p.add_argument("ours", nargs="+")
     a = p.parse_args()
+    if a.layout and not (a.image and a.symbols):
+        p.error("--layout needs --image and --symbols")
     bad = []
     stock = {n: Ko(os.path.join(a.stock, n)) for n in sorted(os.listdir(a.stock)) if n.endswith(".ko")}
     ours = [Ko(f) for f in a.ours]
@@ -242,17 +318,34 @@ def main():
             bad.append(f"stock {k.name} imports {len(miss)} names outside the exports: {' '.join(miss[:10])}")
         left = f"{len(miss)} unresolved" if miss else "all resolved"
         print(f"stock imports: {k.name} {len(k.undefined())} names, {left}")
-    mine = set()
-    for k in ours:
-        mine |= k.exports()
-    for k in ours:
+    order = [n for n in (a.order or "").split(",") if n]
+    avail = kernel.copy()
+    for n in filter(None, (a.uses or "").split(",")):
+        if n not in stock:
+            sys.exit(f"modcheck: --uses names {n}, no stock module")
+        avail |= stock[n].exports()
+    seq = ours
+    if order:
+        got = sorted(k.name for k in ours)
+        if got != sorted(order):
+            bad.append(f"set {' '.join(got)}, the order names {' '.join(order)}")
+        seq = [k for n in order for k in ours if k.name == n]
+    else:
+        for k in ours:
+            avail |= k.exports()
+    for k in seq:
         und = k.undefined()
-        miss = sorted(n for n, weak in und if not weak and n not in kernel and n not in mine)
-        weak = sorted(n for n, w in und if w and n not in kernel and n not in mine)
+        miss = sorted(n for n, weak in und if not weak and n not in avail)
+        weak = sorted(n for n, w in und if w and n not in avail)
         if miss:
-            bad.append(f"{k.name} imports {len(miss)} names the kernel does not export: {' '.join(miss)}")
+            src = f"the kernel, {a.uses} and the modules before it do" if order else "the kernel does"
+            bad.append(f"{k.name} imports {len(miss)} names {src} not export: {' '.join(miss)}")
         print(f"imports: {k.name} {len(und)} names, {len(und) - len(miss) - len(weak)} resolved"
               + (f", weak unresolved {' '.join(weak)}" if weak else ""))
+        if order:
+            avail |= k.exports()
+
+    laid = layout(a.image, a.symbols, a.layout, bad) if a.layout else []
 
     load = [n for n in a.load.split(",") if n]
     shipped = {k.name: k for k in ours}
@@ -277,9 +370,15 @@ def main():
     print(f"check: vermagic {'ok' if not any('vermagic' in b for b in bad) else 'FAIL'}")
     print(f"check: struct module {size} {'ok' if not any('struct module' in b for b in bad) else 'FAIL'}")
     print(f"check: rebuilt equal {len(equal)} of {len(rebuilt)}: {' '.join(equal) or 'none'}")
-    print(f"check: imports {'ok' if not any('imports' in b for b in bad) else 'FAIL'} against {' '.join(a.exports)}")
-    lo = "ok" if not any(b.startswith("load ") for b in bad) else "FAIL"
-    print(f"check: load order {lo} over {len(load)} modules")
+    print(f"check: imports {'ok' if not any('imports' in b for b in bad) else 'FAIL'} against {' '.join(a.exports)}"
+          + (f" with {a.uses}" if a.uses else ""))
+    if load:
+        lo = "ok" if not any(b.startswith("load ") for b in bad) else "FAIL"
+        print(f"check: load order {lo} over {len(load)} modules")
+    if order:
+        print(f"check: set {'ok' if not any(b.startswith('set ') for b in bad) else 'FAIL'}: {' '.join(order)}")
+    if a.layout:
+        print(f"check: layout {'ok' if not any(b.startswith('layout') for b in bad) else 'FAIL'}: {' '.join(laid)}")
     sys.exit(1 if bad else 0)
 
 

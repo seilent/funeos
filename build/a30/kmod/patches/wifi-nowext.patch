@@ -1,0 +1,52 @@
+--- a/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_p2p.c
++++ b/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_p2p.c
+@@ -930,11 +930,15 @@
+ 
+ const struct iw_handler_def mtk_p2p_wext_handler_def = {
+     .num_standard       = (__u16)sizeof(rP2PIwStandardHandler)/sizeof(iw_handler),
++#ifdef CONFIG_WEXT_PRIV
+     .num_private        = (__u16)sizeof(rP2PIwPrivHandler)/sizeof(iw_handler),
+     .num_private_args   = (__u16)sizeof(rP2PIwPrivTable)/sizeof(struct iw_priv_args),
++#endif
+     .standard           = rP2PIwStandardHandler,
++#ifdef CONFIG_WEXT_PRIV
+     .private            = rP2PIwPrivHandler,
+     .private_args       = rP2PIwPrivTable,
++#endif
+ #if CFG_SUPPORT_P2P_RSSI_QUERY
+     .get_wireless_stats = mtk_p2p_wext_get_wireless_stats,
+ #else
+--- a/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_wext.c
++++ b/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_wext.c
+@@ -623,11 +623,15 @@
+ 
+ const struct iw_handler_def wext_handler_def = {
+     .num_standard   = 0,
++#ifdef CONFIG_WEXT_PRIV
+     .num_private = (__u16)sizeof(rIwPrivHandler)/sizeof(iw_handler),
+     .num_private_args = (__u16)sizeof(rIwPrivTable)/sizeof(struct iw_priv_args),
++#endif
+     .standard   = (iw_handler *) NULL,
++#ifdef CONFIG_WEXT_PRIV
+     .private = rIwPrivHandler,
+     .private_args = rIwPrivTable,
++#endif
+     .get_wireless_stats = wext_get_wireless_stats,
+ };
+ 
+@@ -4656,6 +4660,15 @@
+     return ret;
+ } /* wext_support_ioctl */
+ 
++void
++wireless_send_event (
++    struct net_device *dev,
++    unsigned int cmd,
++    union iwreq_data *wrqu,
++    const char *extra
++    )
++{
++}
+ 
+ 
+ /*----------------------------------------------------------------------------*/

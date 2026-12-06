@@ -29,6 +29,10 @@ pin() {
     awk -v k="$1" '$1 == k {print $3}' "$pins"
 }
 
+wifi() {
+    awk -v k="$1" '$1 == k {sub(/^[^ ]+ /, ""); print}' "$here/wifi.txt"
+}
+
 content_sum() {
     (
         cd "$1"
@@ -88,7 +92,9 @@ if [[ ${1:-} == source ]]; then
     exit 0
 fi
 
-(( $# == 1 )) || { echo "usage: build/a30/kmod/build.sh PARTS (the dir of Sony's ZX300 2.02 update parts 2.bin and 6.bin)" >&2; exit 2; }
+(( $# == 1 )) || [[ $# == 2 && $2 == wifi ]] ||
+    { echo "usage: build/a30/kmod/build.sh PARTS [wifi] (PARTS: the dir of Sony's ZX300 2.02 update parts 2.bin and 6.bin)" >&2; exit 2; }
+stage=${2:-}
 boot=$1/2.bin
 sys=$1/6.bin
 command -v debugfs > /dev/null || die "no debugfs to read the ZX300 system image with"
@@ -234,14 +240,17 @@ fi
 
 hash=$(cd "$here" && find . -type f ! -name '*.pyc' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-64)
 log=$out/build.log
+wo=$out/wifi
 start=$(date +%s)
 if ! "${pm[@]}" run --rm -v "$here:/a30:ro" -v "$out:/out" -v "$gpl:/gpl.tar.gz:ro" -v "$icx:/icx:ro" \
-    -v "$tcd:/tc:ro" "$image" bash /a30/build-in.sh "$(nproc)" "$gpl_sha" > "$log" 2>&1; then
-    grep -E '^kernel:' "$log" || true
+    -v "$tcd:/tc:ro" "$image" \
+    bash -c 'bash /a30/build-in.sh "$1" "$2" && { [[ $3 != wifi ]] || bash /a30/wifi-in.sh "$1" "$2"; }' bash \
+    "$(nproc)" "$gpl_sha" "$stage" > "$log" 2>&1; then
+    grep -E '^(kernel|wifi):' "$log" || true
     tail -n 30 "$log"
     die "build failed, log $log"
 fi
-grep -E '^kernel:' "$log" || true
+grep -E '^(kernel|wifi):' "$log" || true
 want=$(awk '$1 == "rebuilt" {print $2}' "$pins" | paste -sd,)
 free=$(awk '$1 == "rebuilt" && NF == 4 {print $2}' "$pins" | paste -sd,)
 load=$(awk '$1 == "load" {print $2}' "$pins" | paste -sd,)
@@ -250,6 +259,21 @@ python3 "$here/modcheck.py" --stock "$st/modules" --rebuilt "$out/rebuilt" --exp
     --free "$free" --load "$load" "$out"/modules/*.ko "${oot[@]}" > "$out/check.txt" ||
     { cat "$out/check.txt"; die "module checks failed, $out/check.txt"; }
 cat "$out/check.txt"
+if [[ $stage == wifi ]]; then
+    lay=()
+    while read -r obj fns; do
+        lay+=(--layout "$out/wsrc/$obj:${fns// /,}")
+    done < <(wifi layout)
+    intree=$(awk '$1 == "rebuilt" && NF == 2 {print $2}' "$pins" | paste -sd,)
+    python3 "$here/modcheck.py" --stock "$st/modules" --rebuilt "$wo/rebuilt" --exports "$st/kallsyms" --want "$intree" \
+        --order "$(wifi order | tr ' ' ,)" --uses "$(wifi uses | tr ' ' ,)" --image "$st/Image" --symbols "$st/kallsyms" \
+        "${lay[@]}" "$wo"/modules/*.ko > "$wo/check.txt" ||
+        { cat "$wo/check.txt"; die "Wi-Fi module checks failed, $wo/check.txt"; }
+    grep -q -a -F /etc/firmware/WIFI_RAM_CODE_ "$wo/modules/wlan_mt.ko" ||
+        die "wlan_mt.ko holds no /etc/firmware/WIFI_RAM_CODE_ firmware path"
+    { cat "$wo/config.txt"; echo "check: firmware path /etc/firmware/WIFI_RAM_CODE_ in wlan_mt.ko ok"; } >> "$wo/check.txt"
+    cat "$wo/check.txt"
+fi
 {
     echo "tree $hash"
     echo "toolchain arm-eabi-4.8 $tc_rev content $tc_sum"
@@ -265,6 +289,13 @@ cat "$out/check.txt"
             "$(cmp -s "$f" "$st/modules/${f##*/}" && echo "equal to Sony's" || echo "differs from Sony's")"
     done
     sed -n 's/^check: //p' "$out/check.txt"
+    if [[ $stage == wifi ]]; then
+        echo "wifi bp.config $(md5sum < "$wo/bp.config" | cut -c1-32)"
+        for f in "$wo"/modules/*.ko; do
+            echo "wifi module ${f##*/} $(stat -c %s "$f") $(md5sum < "$f" | cut -c1-32)"
+        done
+        sed -n 's/^check: /wifi /p' "$wo/check.txt"
+    fi
     echo "time $(( $(date +%s) - start )) s"
 } > "$out/report.txt"
 cat "$out/report.txt"

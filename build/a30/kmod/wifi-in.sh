@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+jobs=$1 gpl_sha=$2
+a=/a30
+o=/out
+src=$o/wsrc
+wo=$o/wifi
+bp=$wo/bp
+cmod=drivers/misc/mediatek/conn_soc/common/mtk_wmt_wifi_soc.ko
+bpmods=(compat/compat.ko net/wireless/cfg80211.ko drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/wlan_mt.ko)
+
+wifi() {
+    awk -v k="$1" '$1 == k {sub(/^[^ ]+ /, ""); print}' "$a/wifi.txt"
+}
+
+export PATH=/tc/bin:$PATH
+pin=$(awk '$1 == "config" {print $3}' "$a/stock.txt")
+if [[ $(cat "$src/.funeos-gpl" 2> /dev/null) != "$gpl_sha" ]]; then
+    echo "wifi: extracting the GPL tree"
+    rm -rf "${src:?}"
+    mkdir -p "$src"
+    tar --no-same-owner -xzf /gpl.tar.gz -C "$src"
+    echo "$gpl_sha" > "$src/.funeos-gpl"
+fi
+cd "$src"
+MK=(make ARCH=arm CROSS_COMPILE=arm-eabi- "HOSTCC=gcc -fcommon" LOCALVERSION=)
+
+cmp -s "$o/stock/config" .config || cp "$o/stock/config" .config
+[[ $(md5sum < .config | cut -c1-32) == "$pin" ]] || { echo "wifi: .config is not md5 $pin before modules_prepare" >&2; exit 1; }
+"${MK[@]}" modules_prepare < /dev/null
+echo "wifi: make -j$jobs modules"
+"${MK[@]}" -j"$jobs" modules < /dev/null
+read -ra objs <<< "$(wifi layout | awk '{print $1}' | paste -sd' ')"
+echo "wifi: make ${objs[*]}"
+"${MK[@]}" "${objs[@]}" < /dev/null
+read -ra cmk <<< "$(wifi c)"
+echo "wifi: make M=${cmod%/*} ${cmk[*]} modules"
+"${MK[@]}" -j"$jobs" M="${cmod%/*}" "${cmk[@]}" modules < /dev/null
+
+rm -rf "${wo:?}/modules" "${wo:?}/rebuilt"
+mkdir -p "$wo/modules" "$wo/rebuilt"
+[[ -f $cmod ]] || { echo "wifi: no $cmod" >&2; exit 1; }
+arm-eabi-strip --strip-debug -o "$wo/modules/${cmod##*/}" "$cmod"
+n=0
+while read -r m; do
+    m=${m#kernel/}
+    [[ -f $o/stock/modules/${m##*/} ]] || continue
+    arm-eabi-strip --strip-debug -o "$wo/rebuilt/${m##*/}" "$m"
+    n=$((n + 1))
+done < modules.order
+
+rm -rf "${bp:?}"
+cp -a backports-3.17.1-1 "$bp"
+for p in "$a"/patches/*.patch; do
+    patch -d "$bp" -p1 -F0 -N -t --no-backup-if-mismatch < "$p" ||
+        { echo "wifi: ${p##*/} does not apply clean to the backports tree" >&2; exit 1; }
+done
+read -ra bmk <<< "$(wifi bp)"
+BK=("${MK[@]}" -C "$bp" KLIB="$src" KLIB_BUILD="$src" "${bmk[@]}")
+cp "$a/bp.config" "$bp/.config"
+"${BK[@]}" olddefconfig > /dev/null < /dev/null
+[[ $(cat "$bp/.kernel_config_md5") == "$pin" ]] ||
+    { echo "wifi: backports read a kernel config of md5 $(cat "$bp/.kernel_config_md5"), want $pin" >&2; exit 1; }
+cp "$bp/.config" "$wo/bp.config"
+while IFS= read -r l; do
+    if [[ $l == "# "*" is not set" ]]; then
+        k=${l#\# }
+        k=${k% is not set}
+        if grep -q "^$k=" "$wo/bp.config"; then
+            echo "lost $l, got $(grep "^$k=" "$wo/bp.config")"
+        fi
+    elif ! grep -qxF "$l" "$wo/bp.config"; then
+        echo "lost $l, got $(grep "^${l%%=*}=" "$wo/bp.config" || echo absent)"
+    fi
+done < "$a/bp.config" > "$wo/bp-delta.txt"
+[[ ! -s $wo/bp-delta.txt ]] || { cat "$wo/bp-delta.txt"; echo "wifi: the backports config lost bp.config lines" >&2; exit 1; }
+echo "wifi: backports config: bp.config held, $(grep -c '^CPTCFG_[A-Za-z0-9_]*=[ym]$' "$wo/bp.config") options set"
+echo "wifi: make -j$jobs -C ${bp#"$o"/} ${bmk[*]} modules"
+"${BK[@]}" -j"$jobs" modules < /dev/null
+for m in "${bpmods[@]}"; do
+    [[ -f $bp/$m ]] || { echo "wifi: no $m in the backports tree" >&2; exit 1; }
+    arm-eabi-strip --strip-debug -o "$wo/modules/${m##*/}" "$bp/$m"
+done
+
+[[ $(md5sum < .config | cut -c1-32) == "$pin" ]] || { echo "wifi: .config moved during the build" >&2; exit 1; }
+awk '/^#define (CONFIG_WIRELESS_EXT|CONFIG_WEXT_|CONFIG_CFG80211|CONFIG_MTK_COMBO_WIFI|CONFIG_MTK_CONNSYS_WIFI)/ {print; bad = 1}
+    END {exit bad}' include/generated/autoconf.h ||
+    { echo "wifi: include/generated/autoconf.h defines a Wi-Fi option" >&2; exit 1; }
+{
+    echo "check: config $pin before modules_prepare and after the last make ok"
+    echo "check: autoconf none of CONFIG_WIRELESS_EXT CONFIG_WEXT_* CONFIG_CFG80211* CONFIG_MTK_COMBO_WIFI" \
+        "CONFIG_MTK_CONNSYS_WIFI ok"
+    echo "check: backports kernel config $pin ok"
+    echo "check: backports config holds bp.config ok"
+} > "$wo/config.txt"
+echo "wifi: $(ls "$wo/modules" | paste -sd' '), $n shipped modules rebuilt: $(ls "$wo/rebuilt" | paste -sd' ')"
+echo "wifi: ok"

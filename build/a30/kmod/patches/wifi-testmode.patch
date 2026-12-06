@@ -1,0 +1,106 @@
+--- a/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_cfg80211.c
++++ b/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_cfg80211.c
+@@ -2164,7 +2164,7 @@
+ }
+ 
+ 
+-#if CONFIG_NL80211_TESTMODE
++#if CPTCFG_NL80211_TESTMODE
+ 
+ #if CFG_SUPPORT_WAPI
+ int
+--- a/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_init.c
++++ b/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_init.c
+@@ -891,7 +891,7 @@
+     .mgmt_tx                    = mtk_cfg80211_mgmt_tx,
+ //    .mgmt_tx_cancel_wait        = mtk_cfg80211_mgmt_tx_cancel_wait,
+     .mgmt_frame_register    = mtk_cfg80211_mgmt_frame_register,
+-    #ifdef CONFIG_NL80211_TESTMODE
++    #ifdef CPTCFG_NL80211_TESTMODE
+     .testmode_cmd               = mtk_cfg80211_testmode_cmd,
+     #endif
+ #if (CFG_SUPPORT_TDLS == 1)
+--- a/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_p2p.c
++++ b/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_p2p.c
+@@ -773,7 +773,7 @@
+     .set_tx_power           = mtk_p2p_cfg80211_set_txpower,
+     .get_tx_power           = mtk_p2p_cfg80211_get_txpower,
+     .set_power_mgmt         = mtk_p2p_cfg80211_set_power_mgmt,
+-    #ifdef CONFIG_NL80211_TESTMODE
++    #ifdef CPTCFG_NL80211_TESTMODE
+     .testmode_cmd           = mtk_p2p_cfg80211_testmode_cmd,
+     #endif
+ #endif
+--- a/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_p2p_cfg80211.c
++++ b/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_p2p_cfg80211.c
+@@ -2229,7 +2229,7 @@
+ }
+ /* mtk_p2p_cfg80211func_channel_format_switch */
+ 
+-#if CONFIG_NL80211_TESTMODE
++#if CPTCFG_NL80211_TESTMODE
+ #if CONFIG_MTK_BENTEN_SUPPORT
+ int mtk_p2p_cfg80211_testmode_cmd(
+     IN struct wiphy *wiphy,
+--- a/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/include/gl_cfg80211.h
++++ b/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/include/gl_cfg80211.h
+@@ -61,7 +61,7 @@
+ *                              C O N S T A N T S
+ ********************************************************************************
+ */
+-#if CONFIG_NL80211_TESTMODE
++#if CPTCFG_NL80211_TESTMODE
+ #define NL80211_DRIVER_TESTMODE_VERSION 2
+ #endif
+ 
+@@ -70,7 +70,7 @@
+ ********************************************************************************
+ */
+ 
+-#if CONFIG_NL80211_TESTMODE
++#if CPTCFG_NL80211_TESTMODE
+ 
+ typedef struct _NL80211_DRIVER_GET_STA_STATISTICS_PARAMS {
+     NL80211_DRIVER_TEST_MODE_PARAMS hdr;
+@@ -400,7 +400,7 @@
+     struct cfg80211_assoc_request *req
+     );
+ 
+-#if CONFIG_NL80211_TESTMODE
++#if CPTCFG_NL80211_TESTMODE
+ #if CFG_AUTO_CHANNEL_SEL_SUPPORT
+ 
+ int
+--- a/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/include/gl_os.h
++++ b/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/include/gl_os.h
+@@ -1015,7 +1015,7 @@
+ 
+ #endif
+ 
+-#if CONFIG_NL80211_TESTMODE
++#if CPTCFG_NL80211_TESTMODE
+ 
+ #if CFG_SUPPORT_HOTSPOT_2_0
+ 
+--- a/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/include/gl_p2p_ioctl.h
++++ b/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/include/gl_p2p_ioctl.h
+@@ -840,7 +840,7 @@
+ 
+ 
+ 
+-#if CONFIG_NL80211_TESTMODE
++#if CPTCFG_NL80211_TESTMODE
+ #if CONFIG_MTK_BENTEN_SUPPORT
+ int 
+ mtk_p2p_cfg80211_testmode_cmd(
+--- a/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/include/gl_p2p_os.h
++++ b/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/include/gl_p2p_os.h
+@@ -152,7 +152,7 @@
+ };
+ 
+ 
+-#if CONFIG_NL80211_TESTMODE
++#if CPTCFG_NL80211_TESTMODE
+ typedef struct _NL80211_DRIVER_TEST_PRE_PARAMS {
+ 	UINT_16 idx_mode;
+ 	UINT_16 idx;

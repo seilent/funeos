@@ -1400,6 +1400,7 @@ void Engine::decode_loop()
         uint32_t gen, track, key;
         uint64_t at;
         uint32_t rate, speed;
+        bool dead;
     } hist[32] = {};
     uint32_t hn = 0;
     bool held = false;
@@ -1594,7 +1595,7 @@ void Engine::decode_loop()
         if (dec) {
             gen = next_gen++;
             hist[hn++ % 32] = Hist{gen, cur, key_of(cur), frame, dec->format().rate,
-                                   cur < queue.size() ? queue[cur].speed : kStretchUnity};
+                                   cur < queue.size() ? queue[cur].speed : kStretchUnity, false};
         }
         return true;
     };
@@ -1768,7 +1769,7 @@ void Engine::decode_loop()
         while (!dec_out_.push(go) && !quit_)
             sleep_us(1000);
         out_w_.wake(WakeCmd);
-        hist[hn++ % 32] = Hist{gen, kLiveTrack, kLiveTrack, 0, 0, kStretchUnity};
+        hist[hn++ % 32] = Hist{gen, kLiveTrack, kLiveTrack, 0, 0, kStretchUnity, false};
         frame = 0;
         live_eof_ = false;
         live_cur_ = c.key;
@@ -1902,7 +1903,7 @@ void Engine::decode_loop()
         gen_fresh = announced;
         gain_q = queue[i].gain ? db_to_q(queue[i].gain / 100.0) : kUnityGain;
         tube_k = queue[i].tube;
-        hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec ? dec->format().rate : 0, queue[i].speed};
+        hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec ? dec->format().rate : 0, queue[i].speed, false};
         frame = at;
         stall_key = key_of(i);
         stage_open(i, at);
@@ -2387,7 +2388,9 @@ void Engine::decode_loop()
                 pending.i = c.index;
                 cur = c.index;
             } else if (c.type == DecodeCmd::Edit) {
-                uint32_t w = written();
+                uint32_t played = play_pos().gen, w = written();
+                std::vector<QueueEntry> was = std::move(queue);
+                std::vector<uint32_t> was_keys = std::move(keys);
                 take(c);
                 uint32_t keep = w;
                 if (w && !keys.empty() && c.index < keys.size())
@@ -2422,20 +2425,41 @@ void Engine::decode_loop()
                         open_track(c.index + 1, 0, 0, true);
                 } else {
                     skipped = true;
-                    drop(keep + 1, next_gen, false, DropKeep);
+                    uint32_t last = keep, at = c.index;
+                    for (uint32_t j = 0; j < 32 && c.index + 1 < queue.size(); j++) {
+                        Hist& h = hist[(hn + j) % 32];
+                        const QueueEntry& e = queue[c.index + 1];
+                        if (h.gen <= last || h.dead)
+                            continue;
+                        if (h.key != key_of(c.index + 1) || h.speed != e.speed)
+                            break;
+                        if (last == keep) {
+                            uint32_t wk = h.track < was_keys.size() ? was_keys[h.track] : h.track;
+                            const QueueEntry* o = h.track < was.size() && wk == h.key ? &was[h.track] : nullptr;
+                            bool same = o && o->gain == e.gain && o->tube == e.tube && o->gapless == e.gapless;
+                            if (h.gen > w || !(same || played >= h.gen))
+                                break;
+                        }
+                        h.track = c.index + 1;
+                        last = h.gen;
+                        at = c.index + 1;
+                    }
+                    drop(last + 1, next_gen, false, DropKeep);
+                    for (Hist& h : hist)
+                        h.dead |= h.gen > last;
                     if (kh)
                         kh->track = c.index;
-                    if (tail_gen && keep == tail_gen) {
+                    if (tail_gen && last == tail_gen) {
                         tail_gen = 0;
-                        open_track(c.index, tail_frame, 0, false);
+                        open_track(at, tail_frame, 0, false);
                     } else {
-                        if (keep != gen)
+                        if (last != gen)
                             drop_tail();
-                        if (dec && gen == keep && c.index < queue.size()) {
-                            cur = c.index;
+                        if (dec && gen == last && at < queue.size()) {
+                            cur = at;
                             preload_next();
                         } else {
-                            open_track(c.index + 1, 0, 0, true);
+                            open_track(at + 1, 0, 0, true);
                         }
                     }
                 }
@@ -2480,7 +2504,7 @@ void Engine::decode_loop()
                     gen = next_gen++;
                     gen_fresh = false;
                     post_index(dec_sd, cur);
-                    hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec->format().rate, queue[cur].speed};
+                    hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec->format().rate, queue[cur].speed, false};
                     frame = at;
                     reach = at;
                     stage_open(cur, at);

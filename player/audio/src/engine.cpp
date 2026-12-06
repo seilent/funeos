@@ -23,6 +23,8 @@
 extern "C" {
 extern char __rt_start[] __attribute__((weak));
 extern char __rt_end[] __attribute__((weak));
+extern char __nolock_start[] __attribute__((weak));
+extern char __nolock_end[] __attribute__((weak));
 }
 
 namespace fa {
@@ -74,7 +76,13 @@ int lock_writable(dl_phdr_info* info, size_t, void* data)
         if (p.p_type != PT_LOAD || !(p.p_flags & PF_W))
             continue;
         const char* lo = reinterpret_cast<const char*>(info->dlpi_addr + p.p_vaddr);
-        *total += lock_range(lo, lo + p.p_memsz);
+        const char* hi = lo + p.p_memsz;
+        uintptr_t cut = uintptr_t(__nolock_start), cut_end = uintptr_t(__nolock_end);
+        if (cut && cut_end > cut && cut >= uintptr_t(lo) && cut_end <= uintptr_t(hi)) {
+            *total += lock_range(lo, __nolock_start) + lock_range(__nolock_end, hi);
+            continue;
+        }
+        *total += lock_range(lo, hi);
     }
     return 1;
 }

@@ -136,3 +136,14 @@ SECTIONS
     }
 }
 INSERT BEFORE .text;
+SECTIONS
+{
+    .nolock : ALIGN(4096)
+    {
+        __nolock_start = .;
+        */demac/decoder.o(.bss.filterbuf*)
+        . = ALIGN(4096);
+        __nolock_end = .;
+    }
+}
+INSERT AFTER .bss;

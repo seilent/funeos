@@ -53,6 +53,7 @@ public:
     int64_t jack_wakes();
     int write_count(const std::string& count);
     int enter();
+    void mark_rtc();
     WakeIrq wake_irq();
     bool tty_wake();
     std::string tty_count();
@@ -64,7 +65,9 @@ private:
     SleepPaths p_;
     SleepIo& io_;
     bool boot_off_ = false, irqs_ = false;
-    std::vector<int> irq_rtc_, irq_bt_;
+    std::vector<int> irq_rtc_, irq_bt_, irq_nest_;
+    int64_t rtc_n_ = -1, rtc0_ = -1;
+    int rtc_cols_ = 0, cols0_ = 0;
 };
 
 }

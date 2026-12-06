@@ -12,6 +12,7 @@
 
 #include "../board/board.h"
 #include "../core/clock.h"
+#include "../core/log.h"
 #include "../lib/util.h"
 #include "sd.h"
 
@@ -171,37 +172,78 @@ int Sleeper::write_count(const std::string& count) { return io_.put(p_.count, tr
 
 int Sleeper::enter() { return io_.put(p_.state, "mem"); }
 
+void Sleeper::mark_rtc()
+{
+    rtc0_ = -1;
+    if (board::kWakeIrqRtc.empty())
+        return;
+    read_irqs();
+    rtc0_ = rtc_n_;
+    cols0_ = rtc_cols_;
+}
+
 void Sleeper::read_irqs()
 {
     irq_rtc_.clear();
     irq_bt_.clear();
-    std::istringstream in(io_.get(p_.irqs));
-    std::string line;
-    auto names = [&](const auto& set) {
+    irq_nest_.clear();
+    rtc_n_ = -1;
+    rtc_cols_ = 0;
+    std::string all = io_.get(p_.irqs), line;
+    std::istringstream in(all);
+    std::vector<std::string> chips;
+    auto ends = [&](const std::string& tail) {
         std::string t = trim(line);
+        return t.size() >= tail.size() && t.compare(t.size() - tail.size(), tail.size(), tail) == 0;
+    };
+    auto names = [&](const auto& set) {
         for (const char* name : set) {
             std::string tail = std::string(" ") + name;
-            if ((t.size() >= tail.size() && t.compare(t.size() - tail.size(), tail.size(), tail) == 0) ||
-                t.find(tail + ",") != std::string::npos)
+            if (ends(tail) || trim(line).find(tail + ",") != std::string::npos)
                 return true;
         }
         return false;
     };
+    auto irq_of = [&] {
+        int irq = atoi(line.c_str());
+        size_t k = line.find(':');
+        return k != std::string::npos && trim(line.substr(0, k)) == std::to_string(irq) ? irq : -1;
+    };
     while (std::getline(in, line)) {
         irqs_ = true;
-        int irq = atoi(line.c_str());
-        if (line.find(':') == std::string::npos || trim(line.substr(0, line.find(':'))) != std::to_string(irq))
+        int irq = irq_of();
+        if (irq < 0)
             continue;
-        if (names(board::kWakeIrqRtc))
+        if (names(board::kWakeIrqRtc)) {
             irq_rtc_.push_back(irq);
+            std::istringstream cols(line.substr(line.find(':') + 1));
+            std::string c;
+            int64_t v = 0;
+            rtc_n_ = std::max<int64_t>(rtc_n_, 0);
+            while (cols >> c && number(c, v)) {
+                rtc_n_ += v;
+                rtc_cols_++;
+            }
+            if (cols && std::find(chips.begin(), chips.end(), c) == chips.end())
+                chips.push_back(c);
+        }
         if (names(board::kWakeIrqBt))
             irq_bt_.push_back(irq);
+    }
+    std::istringstream again(all);
+    while (!chips.empty() && std::getline(again, line)) {
+        int irq = irq_of();
+        for (const std::string& chip : chips)
+            if (irq >= 0 && ends(" " + chip))
+                irq_nest_.push_back(irq);
     }
 }
 
 WakeIrq Sleeper::wake_irq()
 {
-    int64_t n = 0;
+    int64_t n = 0, before = rtc0_;
+    int cols = cols0_;
+    rtc0_ = -1;
     if ((board::kWakeIrqRtc.empty() && board::kWakeIrqBt.empty()) || !number(io_.get(p_.wake_irq), n))
         return WakeIrq::None;
     auto in = [&](const std::vector<int>& v) { return std::find(v.begin(), v.end(), (int)n) != v.end(); };
@@ -210,7 +252,11 @@ WakeIrq Sleeper::wake_irq()
         read_irqs();
     if (!fresh && !in(irq_rtc_) && !in(irq_bt_))
         read_irqs();
-    return in(irq_rtc_) ? WakeIrq::Rtc : in(irq_bt_) ? WakeIrq::Bt : WakeIrq::Other;
+    if (in(irq_rtc_) || in(irq_bt_) || !in(irq_nest_) || before < 0 || rtc_n_ <= before || rtc_cols_ != cols)
+        return in(irq_rtc_) ? WakeIrq::Rtc : in(irq_bt_) ? WakeIrq::Bt : WakeIrq::Other;
+    log_info("funeos: sleep wake irq %lld, rtc by count %lld to %lld\n", (long long)n, (long long)before,
+             (long long)rtc_n_);
+    return WakeIrq::Rtc;
 }
 
 bool Sleeper::tty_wake() { return !p_.tty_wake.empty() && trim(io_.get(p_.tty_wake)) == "enabled"; }

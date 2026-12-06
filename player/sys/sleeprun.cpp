@@ -222,6 +222,7 @@ SleepWake SleepRun::enter(int64_t now, const std::string& count)
     if (e)
         return abort(moved("count"), e, false);
     int64_t b0 = io.boot_ms(), m0 = io.mono_ms(), j0 = s_.jack_wakes();
+    s_.mark_rtc();
     e = s_.enter();
     int64_t b1 = io.boot_ms(), m1 = io.mono_ms();
     p_.heartbeat();
@@ -294,6 +295,7 @@ SleepWake SleepRun::enter_play(const std::string& count)
         return abort("alarm", 0, false);
     int64_t b0 = io.boot_ms(), m0 = io.mono_ms(), j0 = s_.jack_wakes();
     int64_t window = m0 - window_;
+    s_.mark_rtc();
     e = s_.enter();
     int64_t b1 = io.boot_ms(), m1 = io.mono_ms();
     p_.heartbeat();

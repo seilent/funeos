@@ -688,6 +688,13 @@ void Engine::set_port(int value)
     push_out(OutputCmd{OutputCmd::Port, 0, 0, false, value});
 }
 
+void Engine::mute_line(bool on)
+{
+    if (on)
+        line_mute_.store(true);
+    push_out(OutputCmd{OutputCmd::LineMute, 0, 0, false, on ? 1 : 0});
+}
+
 void Engine::set_balance(int half_db)
 {
     balance_want_ = half_db;

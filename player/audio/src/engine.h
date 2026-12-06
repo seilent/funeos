@@ -335,7 +335,9 @@ enum class EngineThread : uint8_t { Output, Decode, Mixer };
 enum class UiGate : uint8_t { Ok, Floor, Queued, Opening, Restart };
 
 struct OutputCmd {
-    enum Type : uint8_t { Drop, Volume, Pause, Resume, Reroute, FullScale, Nos, Stall, Unstall, Quiet, Port } type;
+    enum Type : uint8_t {
+        Drop, Volume, Pause, Resume, Reroute, FullScale, Nos, Stall, Unstall, Quiet, Port, LineMute
+    } type;
     uint32_t lo;
     uint32_t hi;
     bool flush;
@@ -405,6 +407,7 @@ public:
     void set_filter(int value);
     void set_full_scale(int value);
     void set_port(int value);
+    void mute_line(bool on);
     void set_coax_route(RouteSink* r) { coax_route_ = r; }
     bool has_full_scale() const { return waits() ? fd::board::kHasFullScale : mixer_full_scale(); }
     bool has_dre() const { return waits() ? fd::board::kHasDre : mixer_dre(); }
@@ -822,6 +825,7 @@ private:
     std::atomic<uint32_t> primes_{0};
     std::atomic<uint32_t> primed_{0};
     std::atomic<bool> out_hold_{false};
+    std::atomic<bool> line_mute_{false};
     std::atomic<bool> sink_open_{false};
     std::atomic<uint32_t> out_ack_{0};
     uint32_t out_req_ = 0;

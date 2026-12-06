@@ -574,11 +574,15 @@ void Engine::output_loop()
     bool dop = false;
     int fs_cur = kFullScaleHigh;
     int port_cur = kOutputPort, port_held = port_found_ >= 0 ? port_found_ : kOutputPort;
+    auto line_level = [&]() {
+        return (fd::board::kOutputPortLine >= 0 && port_cur == fd::board::kOutputPortLine) ||
+               (fd::board::kOutputPortCoax >= 0 && port_cur == fd::board::kOutputPortCoax);
+    };
     int nos_cur = 0, nos_set = -1;
     bool nos_moved = false;
     uint64_t sent = 0;
 
-    int vol_target = -1;
+    int vol_target = -1, vol_set = -1;
     int vol_cur = -1;
     int vol_step = 1;
     uint64_t fade_at = 0, fade_sent = 0;
@@ -1829,13 +1833,17 @@ void Engine::output_loop()
             port_up_.store(port_on, std::memory_order_relaxed);
         }
         mix_sync(MixFade, FadeHold);
-        if (!silent_)
+        if (!silent_ && !line_mute_.load())
             mix_sync(MixMute, 0);
         if (on_dac) {
-            vol_target = std::min(vol_target, dac_cap_.load());
+            vol_set = std::min(vol_set, dac_cap_.load());
             vol_cur = std::min(vol_cur, dac_cap_.load());
         }
-        if (vol_target >= 0)
+        bool fixed = on_dac && vol_set >= 0 && line_level();
+        vol_target = fixed ? kMaxVolume : vol_set;
+        if (fixed)
+            vol_cur = kMaxVolume;
+        else if (vol_target >= 0)
             vol_cur = std::min(vol_cur, vol_target);
         if (vol_cur < 0 && vol_target >= 0)
             vol_cur = 0;
@@ -2987,10 +2995,22 @@ void Engine::output_loop()
                 }
                 continue;
             }
+            if (oc.type == OutputCmd::LineMute) {
+                line_mute_.store(oc.value != 0);
+                if (open && sink_->dac() && oc.value) {
+                    mix_sync(MixMute, 1);
+                } else if (open && sink_->dac() && !silent_ && !line_mute_.load()) {
+                    mix_sync(MixFade, FadeHold);
+                    mix_sync(MixMute, 0);
+                    arm_fade();
+                }
+                continue;
+            }
             if (oc.type == OutputCmd::Volume) {
-                vol_target = oc.value;
+                vol_set = oc.value;
                 if (open && sink_->dac())
-                    vol_target = std::min(vol_target, dac_cap_.load());
+                    vol_set = std::min(vol_set, dac_cap_.load());
+                vol_target = open && sink_->dac() && line_level() ? kMaxVolume : vol_set;
                 if (vol_cur >= 0 && (fade_at || !open) && !(live && open)) {
                     vol_cur = vol_target;
                     if (fade_at)

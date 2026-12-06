@@ -712,11 +712,91 @@ void Player::set_jack_output(JackOutput o)
         return;
     bool coax = o == JackOutput::Coax && board::kOutputPortCoax >= 0;
     bool line = o == JackOutput::Line && board::kOutputPortLine >= 0;
+    bool to_line = line && !line_;
+    fixed_ = coax || line;
+    line_ = line;
     int port = coax ? board::kOutputPortCoax : line ? board::kOutputPortLine : board::kOutputPortPcm;
     if (!eng_ || port == port_sent_)
         return;
+    if (to_line)
+        line_pause();
     port_sent_ = port;
     eng_->set_port(port);
+    if (line)
+        return;
+    bool muted = line_muted_ || line_plug_;
+    line_ask_ = line_live_ask_ = line_play_ = line_pass_ = line_muted_ = line_plug_ = false;
+    if (muted)
+        eng_->mute_line(false);
+}
+
+bool Player::line_hold()
+{
+    bool hold = line_jack() && !playing() && !std::exchange(line_pass_, false);
+    line_play_ = hold;
+    line_ask_ = hold || (line_ask_ && line_live_ask_);
+    return hold;
+}
+
+void Player::line_pause()
+{
+    if (!line_jack() || !eng_)
+        return;
+    if (playing() || will_play()) {
+        pause();
+        line_ask_ = line_play_ = true;
+    } else if (eng_->live_owner()) {
+        line_live();
+    }
+}
+
+void Player::line_plug()
+{
+    if (line_jack() && eng_ && (playing() || will_play())) {
+        line_plug_ = true;
+        eng_->mute_line(true);
+    }
+    line_pause();
+}
+
+void Player::line_live()
+{
+    if (!line_jack() || !eng_)
+        return;
+    if (!line_muted_)
+        eng_->mute_line(true);
+    line_muted_ = true;
+    if (!line_live_ask_)
+        line_ask_ = line_live_ask_ = true;
+}
+
+bool Player::line_stopped(bool next)
+{
+    if (!line_jack() || !stopped() || session_.yielded())
+        return false;
+    int s = next ? q_.next_slot() : q_.prev_slot();
+    if (s < 0 || !line_hold())
+        return false;
+    push_start((uint32_t)s, true, -1, false);
+    return true;
+}
+
+void Player::line_keep()
+{
+    bool live = std::exchange(line_live_ask_, false) && std::exchange(line_muted_, false);
+    if ((std::exchange(line_plug_, false) || live) && !line_muted_)
+        eng_->mute_line(false);
+    if (!std::exchange(line_play_, false))
+        return;
+    if (build_) {
+        Held h{Held::Resume};
+        h.on = true;
+        hold(std::move(h));
+        return;
+    }
+    line_pass_ = true;
+    resume();
+    line_pass_ = false;
 }
 
 bool Player::apply_dop()
@@ -1194,7 +1274,7 @@ void Player::through_add(Append& a)
     } else if (eng_ && session_.ended() && session_.current_key() == a.tail) {
         if (!session_.yielded() && !eng_->live_owner() && !eng_->output_held() && !(start_hold_ && start_hold_())) {
             start_drop("new");
-            session_.play_slot(first, 0, false);
+            session_.play_slot(first, 0, line_hold());
         } else {
             q_.select_slot(first);
         }
@@ -1854,7 +1934,12 @@ Commit Player::finish()
         bool post = start_up_us_ >= 0 && start_post_;
         start_key_ = current_key();
         start_allow_ = std::max(board::kNpStartMs, start_max());
+        bool pass = false;
+        for (const Held& h : b->held)
+            pass = kJackOutputRow && (h.kind == Held::Resume ? h.on : !h.transport() && pass);
+        line_pass_ = run && pass;
         push_start(q_.current_slot(), !run, std::exchange(start_up_us_, -1), post, b.get(), b->start_ms);
+        line_pass_ = false;
         if (hit && b->arm_gen != arm_gen_)
             session_.stop_after(current_key());
     } else {
@@ -2075,6 +2160,8 @@ void Player::toggle()
     if (q_.empty() || (!playing() && !card_ready()))
         return;
     if (eng_ && !playing()) {
+        if (line_hold())
+            return;
         fail_reset();
         step_back();
     }
@@ -2133,6 +2220,8 @@ Skip Player::next()
         fail_reset();
         if (q_.next_slot() >= 0)
             start_drop("new");
+        if (line_stopped(true))
+            return Skip::Moved;
         return session_.next() ? Skip::Moved : Skip::Refused;
     }
     int s = q_.next_slot();
@@ -2202,7 +2291,8 @@ void Player::prev()
         }
         if (q_.prev_slot() >= 0)
             start_drop("new");
-        session_.prev();
+        if (!line_stopped(false))
+            session_.prev();
         return;
     }
     int s = q_.prev_slot();
@@ -2268,6 +2358,8 @@ void Player::host_volume(int n)
 
 void Player::step_volume(int detents, int64_t now)
 {
+    if (volume_fixed())
+        return;
     if (host_) {
         if (detents)
             host_step(num_ + detents * step_pct_, detents > 0, now);
@@ -2319,8 +2411,8 @@ int Player::curve_target(int num, int vol, int detents) const
 
 int Player::percent_after(int detents) const
 {
-    if (!detents)
-        return percent();
+    if (!detents || volume_fixed())
+        return shown_percent();
     int dir = detents > 0 ? 1 : -1, num = num_, vol = vol_;
     bool curve = board::kVolumeCurve && !headset();
     for (int i = 0; i < std::abs(detents); i++) {
@@ -2366,6 +2458,8 @@ void Player::set_volume(int v, int64_t now, bool dac)
 
 void Player::set_number(int p, int64_t now)
 {
+    if (volume_fixed())
+        return;
     if (host_) {
         host_step(p, p > num_, now);
         return;
@@ -3279,6 +3373,11 @@ bool Player::tick(int64_t now)
         }
     }
     if (eng_) {
+        if (kJackOutputRow && line_muted_ && !eng_->live_owner()) {
+            line_muted_ = false;
+            if (!line_plug_)
+                eng_->mute_line(false);
+        }
         fa::EqSet* sets[fa::kEqOuts] = {};
         {
             std::lock_guard<std::mutex> l(eq_mu_);
@@ -3441,6 +3540,7 @@ void Player::push_start(uint32_t slot, bool paused, int64_t up, bool post, const
     asking_ = true;
     held_fails_.clear();
     fail_reset();
+    paused = paused || line_hold();
     BindStamp st;
     st.at = fa::Engine::clock_ns(CLOCK_BOOTTIME) / 1000;
     if (b && b->ready_us >= 0) {

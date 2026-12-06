@@ -22,6 +22,7 @@ constexpr bool kMixerStrict = false;
 constexpr int kNosFilter = -1;
 constexpr int kOutputPortCoax = -1;
 constexpr int kOutputPortDop = 0;
+constexpr int kOutputPortLine = -1;
 constexpr int kOutputPortOff = -1;
 constexpr int kOutputPortPcm = 0;
 constexpr bool kPcmCleared = true;

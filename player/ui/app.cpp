@@ -10518,6 +10518,14 @@ void App::dialog_cancel(int64_t now)
         web_empty_ids_.clear();
     if (dialog_ == DialogKind::SvcKeys)
         keys_answer(false);
+    if (dialog_ == DialogKind::LineOut)
+        line_refuse();
+}
+
+void App::line_refuse()
+{
+    if (player_ && player_->take_line_live() && phone_.active && !dac_held())
+        bt_post(BtCommand::Player, phone_.path, "Pause");
 }
 
 void App::dialog_dismiss(int64_t now)
@@ -10565,6 +10573,13 @@ void App::dialog_accept(int64_t now)
     if (dialog_ == DialogKind::PairAsk) {
         if (item == "pair phone app")
             pair_start(pair_ask_ring_, now);
+        return;
+    }
+    if (dialog_ == DialogKind::LineOut) {
+        if (item == "keep playing" && player_)
+            player_->line_keep();
+        else
+            line_refuse();
         return;
     }
     if (dialog_ == DialogKind::WebPair) {
@@ -11721,7 +11736,7 @@ void App::vol_prep(int64_t now)
         adj_hud_.step(fonts_, glyphs_);
     if (!player_)
         return;
-    const int64_t key[] = {player_->percent(),
+    const int64_t key[] = {player_->shown_percent(),
                            player_->volume(),
                            player_->volume_step_pct(),
                            (int64_t)player_->track() | (int64_t)player_->remote_rev() << 32,
@@ -11749,7 +11764,7 @@ void App::vol_prep(int64_t now)
     near();
     std::string artist, title;
     track_text(artist, title);
-    int pct = player_->percent();
+    int pct = player_->shown_percent();
     bool faces = fonts_.faces_ready();
     vol_.set_step(player_->volume_step_pct());
     vol_retry_ = !vol_.prepared(pct, artist, title, faces);
@@ -13798,6 +13813,7 @@ bool App::lock_keeps() const
     case DialogKind::ImportSettings:
     case DialogKind::SvcKeys:
     case DialogKind::AppAsk:
+    case DialogKind::LineOut:
         return true;
     default:
         return false;
@@ -13916,7 +13932,7 @@ bool App::lock_event(const Event& e, int64_t now)
     case Ev::VolDown:
         if (player_) {
             player_->step_volume(vol_dir(e.kind), now);
-            vol_.anchor(player_->percent());
+            vol_.anchor(player_->shown_percent());
         }
         open_volume(now);
         return true;
@@ -18258,7 +18274,7 @@ void App::cancel_touch()
 void App::volume_sync()
 {
     if (over_ == Over::Volume && player_)
-        vol_.anchor(player_->percent());
+        vol_.anchor(player_->shown_percent());
 }
 
 void App::touch_cut(int64_t now)
@@ -20378,7 +20394,7 @@ void App::overlay_event(const Event& e, int64_t now)
             if (phase_ == Phase::Np)
                 np_.touched(now);
             player_->step_volume(vol_dir(e.kind), now);
-            vol_.anchor(player_->percent());
+            vol_.anchor(player_->shown_percent());
             open_volume(now);
         } else if (e.kind == Ev::KnobSelect) {
             vol_close(now);
@@ -20572,7 +20588,7 @@ void App::vol_touch(const Event& e, int64_t now)
         np_.touched(now);
     vol_.set_step(player_->volume_step_pct());
     vol_.set_bottom_band(nav_on() || gestures_on());
-    switch (saver ? VolumeHud::Act::Pass : vol_.event(e, now, player_->percent(), at)) {
+    switch (saver ? VolumeHud::Act::Pass : vol_.event(e, now, player_->shown_percent(), at)) {
     case VolumeHud::Act::Pass:
         if (mini_) {
             mini_hide_ = true;
@@ -20604,10 +20620,10 @@ void App::vol_touch(const Event& e, int64_t now)
         over_dirty_ = true;
         break;
     case VolumeHud::Act::Volume: {
-        int was = player_->percent();
+        int was = player_->shown_percent();
         player_->set_number(vol_.number(), now);
-        vol_.took(player_->percent());
-        if (player_->percent() != was)
+        vol_.took(player_->shown_percent());
+        if (player_->shown_percent() != was)
             open_volume(now);
         else if (vol_.plate_moved())
             over_dirty_ = true;
@@ -22977,7 +22993,7 @@ void App::handle(Event e, int64_t now)
             np_.clear_title_focus();
         }
         player_->step_volume(e.kind == Ev::VolUp ? 1 : -1, now);
-        vol_.anchor(player_->percent());
+        vol_.anchor(player_->shown_percent());
         open_volume(now);
         return;
     case Ev::KnobDouble:
@@ -24458,6 +24474,10 @@ void App::tick_at(int64_t now)
     if (undrawn_ && !animating())
         undrawn_ = 0;
     pane_seen(now);
+    if (kJackOutputRow && off_ && player_ && player_->line_asked()) {
+        wake(now);
+        input_by_ = "line out";
+    }
 #ifdef FD_GL
     bool landed = !gpu_p_ || !gpu_p_->gpu_up() || backend_.lands();
 #else
@@ -25183,7 +25203,7 @@ void App::status_refresh(int64_t now)
         status_clock_ = clock_text();
         turn_bump(TurnSite::Clock);
     }
-    int vol = prefs().status_volume && player_ && over_ != Over::Volume ? player_->percent() : -1;
+    int vol = prefs().status_volume && player_ && over_ != Over::Volume ? player_->shown_percent() : -1;
     if (prefs().battery_percent != status_percent_ || vol != status_volume_)
         turn_bump(TurnSite::Percent);
     status_percent_ = prefs().battery_percent;
@@ -27099,7 +27119,7 @@ void App::open_volume(int64_t now)
         behind_again_ = false;
         behind_sec_ = np_sec();
     }
-    vol_.show(now, player_->percent(), phone_track_ ? phone_view_.playing() : player_->playing(), artist, title);
+    vol_.show(now, player_->shown_percent(), phone_track_ ? phone_view_.playing() : player_->playing(), artist, title);
     over_dirty_ = true;
 }
 
@@ -40736,6 +40756,25 @@ void App::frame_at(int64_t now, Presenter& p)
         items.push_back("cancel");
         open_dialog(DialogKind::Usb, "usb", items, player_ && player_->playing() ? (int)items.size() - 1 : 0, now);
     }
+    if (kJackOutputRow && player_ && player_->line_asked()) {
+        if (over_ == Over::Dialog && dialog_ == DialogKind::LineOut) {
+            player_->take_line_ask();
+        } else {
+            bool shut = over_ == Over::Volume     ? vol_.closing(now)
+                        : over_ == Over::PullDown ? pull_.closing()
+                                                  : over_closing_;
+            bool edit = over_ == Over::Sheet && (sheet_.led || sheet_.type || sheet_.choice || row_field());
+            if (over_ == Over::Adjust && adj_ != Adj::Field)
+                adjust_close(false, now);
+            else if (over_ == Over::Sheet && sheet_.value)
+                close_value_sheet(false, true, now);
+            else if (!shut && !edit && (over_ == Over::Volume || over_ == Over::PullDown || over_ == Over::Jump ||
+                                        over_ == Over::Sheet))
+                overlay_back(now);
+            if (slot_free() && page_settled() && player_->take_line_ask())
+                open_dialog(DialogKind::LineOut, "line out at full level", {"keep playing", "pause"}, 1, now);
+        }
+    }
     row_reopen(now);
     adjust_check(now);
     auto_notice(now);
@@ -41227,6 +41266,8 @@ void App::jack_edge(JackState s, int64_t now)
     }
     if (s == JackState::In)
         newest_jack_ = true;
+    if (kJackOutputRow && was == JackState::Out && s == JackState::In && player_)
+        player_->line_plug();
     if (was != JackState::In || s != JackState::Out)
         return;
     if (phone_.active)
@@ -44103,6 +44144,8 @@ void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
     }
     if (rx_leave_)
         phone_view_ = rx_view_;
+    if (kJackOutputRow && player_ && !was.playing() && phone_.playing())
+        player_->line_phone();
     vol_owed_ = vol_owed_ || phone_view_.title != was_view.title || phone_view_.name != was_view.name;
     if (was_track && phone_track_ && now - phone_start_at_ >= kHoldCapMs &&
         (phone_view_.title != was_view.title || phone_view_.artist != was_view.artist ||
@@ -44875,7 +44918,7 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     if (player_) {
         s.volume = player_->volume();
         s.max_volume = player_->volume_cap();
-        s.volume_pct = player_->percent();
+        s.volume_pct = player_->shown_percent();
         s.step_pct = player_->volume_step_pct();
         s.max_pct = scale_p(s.max_volume, s.max_volume);
         s.queue_rev = player_->link_queue_rev();
@@ -45132,7 +45175,8 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
     if (c.type == m::VOLUME) {
         if (c.body.has("set")) {
             int n = std::clamp((int)c.body.u("set"), 0, player_->volume_cap());
-            player_->set_volume(n, now);
+            if (!player_->volume_fixed())
+                player_->set_volume(n, now);
         } else if (c.body.has("percent")) {
             player_->set_number((int)std::min<uint64_t>(c.body.u("percent"), 100), now);
         } else if (c.body.has("step")) {

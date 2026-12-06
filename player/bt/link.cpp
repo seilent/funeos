@@ -118,6 +118,8 @@ void BtLink::route(bool alt, int64_t now, const char* why)
              (long long)now, why, was, player_ ? player_->volume() : -1, jack_n_, player_ ? player_->volume_cap() : -1,
              player_ && player_->playing() ? "playing" : "paused");
     route_->use_alt(alt);
+    if (!alt && player_)
+        player_->line_pause();
     if (!player_ || !player_->set_dop(!alt))
         engine_->reroute();
     if (bt >= 0) {
@@ -407,6 +409,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             fa::LiveParams lp = kReceiverLive;
             if (live_rate_)
                 send_delay(fa::live_plan(live_rate_, fa::live_at(lp, live_rate_, lp.period), fa::live_sink_frames(lp)));
+            if (player_)
+                player_->line_live();
             live_token_ = engine_->live(e.pcm_fd, pcm_format(e.format, e.rate, e.channels), lp);
             last_volume_ = last_sent_ = -1;
             log_info("funeos: bluetooth receive %s, format 0x%04x, %u Hz at %lld ms\n", e.path.c_str(), e.format, e.rate,
@@ -503,7 +507,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             else
                 player_->set_volume(e.volume, now);
             last_volume_ = last_sent_ = player_->volume();
-            last_num_ = player_->percent();
+            last_num_ = player_->shown_percent();
             if (!clamped_.empty())
                 bt_n_ = last_volume_;
         }
@@ -580,7 +584,7 @@ int BtLink::peer_volume() const
 int BtLink::peer_number() const
 {
     int v = peer_volume();
-    return v == player_->volume() ? player_->percent() : scale_p(v, player_->volume_cap());
+    return v == player_->volume() ? player_->shown_percent() : scale_p(v, player_->volume_cap());
 }
 
 void BtLink::send_volume()

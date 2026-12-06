@@ -66,8 +66,10 @@ void UacLink::on_event(int64_t now)
             clamp(now);
             clamp_ = false;
         }
-        if (player_)
+        if (player_) {
             player_->yield_to_live();
+            player_->line_live();
+        }
         token_ = eng_->live(u.fd, fa::PcmFormat{u.rate, 2, 4, 32, 0}, fa::LiveParams{100, 30, true, 60});
         live_ = true;
         rate_ = u.rate;

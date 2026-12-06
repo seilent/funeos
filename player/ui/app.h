@@ -2032,7 +2032,7 @@ private:
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
         PairAsk, BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, WebPair, WebForgetAll,
-        WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, AutoNotice,
+        WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, AutoNotice, LineOut,
 #ifdef FD_BOARD_A105
         Restore,
 #endif
@@ -2217,6 +2217,7 @@ private:
     void dialog_accept(int64_t now);
     void dialog_cancel(int64_t now);
     void dialog_dismiss(int64_t now);
+    void line_refuse();
     void open_eq_delete(int64_t now);
     void open_eq_update(int64_t now);
     void open_eq_reset(int64_t now);

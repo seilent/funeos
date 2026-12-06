@@ -274,6 +274,25 @@ public:
     bool set_dop(bool on);
     bool set_dsd_output(DsdOutput o);
     void set_jack_output(JackOutput o);
+    bool volume_fixed() const { return kJackOutputRow && fixed_ && (!eng_ || eng_->next_dac()); }
+    int shown_percent() const { return volume_fixed() ? 100 : percent(); }
+    bool line_asked() const { return line_ask_ && line_jack() && !playing() && (line_play_ || line_muted_); }
+    bool take_line_ask() { return std::exchange(line_ask_, false); }
+    bool take_line_live()
+    {
+        line_play_ = false;
+        return std::exchange(line_live_ask_, false);
+    }
+    void line_keep();
+    void line_live();
+    void line_pause();
+    void line_plug();
+    void line_phone()
+    {
+        if (line_muted_ || (eng_ && eng_->live_owner()))
+            line_live();
+    }
+    void shot_line_ask() { line_ask_ = line_play_ = true; }
     bool dop_wanted() const;
     bool dop() const { return dop_; }
     bool continues(uint32_t prev, uint32_t row) const;
@@ -542,6 +561,9 @@ private:
     Commit finish();
     void insert(const Held& a);
     bool apply_dop();
+    bool line_jack() const { return kJackOutputRow && line_ && (!eng_ || eng_->next_dac()); }
+    bool line_hold();
+    bool line_stopped(bool next);
     bool headset() const { return full_ || keep_; }
     int snap(int n, bool dac = false) const;
     int number_of(int n, int num) const;
@@ -677,6 +699,8 @@ private:
     bool dop_ = false, dop_route_ = false;
     DsdOutput dsd_output_ = DsdOutput::Dop;
     int port_sent_ = -1;
+    bool fixed_ = false, line_ = false, line_ask_ = false, line_pass_ = false, line_muted_ = false,
+         line_live_ask_ = false, line_play_ = false, line_plug_ = false;
     uint32_t rng_ = 1;
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false;

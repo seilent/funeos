@@ -237,9 +237,18 @@ uint32_t PlayQueue::enqueue(const std::vector<std::string>& paths, const std::ve
         slot_ = 0;
         shuffle_after(0);
     } else {
-        for (uint32_t r = first; r < entries_.size(); r++) {
-            uint32_t at = slot_ + 1 + random(uint32_t(order_.size()) - slot_);
-            order_.insert(order_.begin() + at, r);
+        uint32_t base = uint32_t(order_.size());
+        for (uint32_t r = first; r < entries_.size(); r++)
+            order_.push_back(r);
+        shuffle_after(base);
+        uint32_t old = base - slot_ - 1, add = uint32_t(order_.size()) - base;
+        for (uint32_t w = uint32_t(order_.size()); old && add; w--) {
+            if (random(old + add) < add) {
+                add--;
+            } else {
+                std::swap(order_[w - 1], order_[slot_ + old]);
+                old--;
+            }
         }
     }
     rev_++;

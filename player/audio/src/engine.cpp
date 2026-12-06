@@ -730,7 +730,7 @@ void Engine::set_jack(bool in)
 
 void Engine::set_jack(JackRead r)
 {
-    if (r == JackRead::Unknown && !fd::board::kJackDetectMs)
+    if (r == JackRead::Unknown && fd::board::kJackKind == fd::board::JackKind::None)
         r = JackRead::In;
     if (r != JackRead::Unknown) {
         jack_grace_.store(0, std::memory_order_release);

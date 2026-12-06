@@ -13,6 +13,7 @@ constexpr bool kHasDre = false;
 constexpr bool kHasFullScale = false;
 constexpr bool kHosted = true;
 constexpr int kJackDetectMs = 0;
+constexpr JackKind kJackKind = JackKind::None;
 constexpr uint32_t kLpaBufferMs = 0, kLpaPeriodMs = 0, kLpaNoStepMs = 0;
 constexpr bool kLpaSleep = false;
 constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 1572864, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3937428,

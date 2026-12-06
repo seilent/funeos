@@ -204,6 +204,11 @@ if [[ $level == all ]]; then
         { echo "kernel: r1 soc_aic.ko: drain params '$syms', ingenic_dma_read_dtc imports $dtc" >&2; exit 1; }
     aicdrain="drain params ${syms% }, imports ingenic_dma_read_dtc"
     echo "check: r1: soc_aic.ko: $aicdrain"
+    for f in "$mods/soc_aic.ko" "$r1mods/soc_aic.ko"; do
+        syms=$(mips-linux-gnu-objdump -t "$f" | awk '$NF ~ /^__param_pos_/ {print $NF}' | LC_ALL=C sort | tr '\n' ' ')
+        [[ $syms == '__param_pos_errs ' ]] || { echo "kernel: ${f#"$o"/}: position params '$syms'" >&2; exit 1; }
+    done
+    echo "check: soc_aic.ko, r1: soc_aic.ko: position params __param_pos_errs"
     cp -r "$k/modules/cst8xx_touch" "$o/ext/r1-cst8xx_touch"
     echo 'ccflags-y += -DCST_R1' >> "$o/ext/r1-cst8xx_touch/Makefile"
     "${MK[@]}" M="$o/ext/r1-cst8xx_touch" modules

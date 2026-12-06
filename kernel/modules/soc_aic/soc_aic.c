@@ -49,6 +49,7 @@
 #include <soc/gpio.h>
 #include "aic_chan.h"
 #include "aic_period.h"
+#include "aic_pos.h"
 #include "aic_drain.h"
 #ifdef AIC_CODEC_OPS
 #include "aic_codec_ops.h"
@@ -276,6 +277,19 @@ static const struct kernel_param_ops aic_started_ops = {
 	.get = aic_started_get,
 };
 module_param_cb(started, &aic_started_ops, NULL, 0444);
+
+static atomic_t aic_pos_errs = ATOMIC_INIT(0);
+
+static int aic_count_get(char *buf, const struct kernel_param *kp)
+{
+	return scnprintf(buf, PAGE_SIZE, "%u", (u32)atomic_read((atomic_t *)kp->arg));
+}
+
+static const struct kernel_param_ops aic_count_ops = {
+	.set = aic_ro_set,
+	.get = aic_count_get,
+};
+module_param_cb(pos_errs, &aic_count_ops, &aic_pos_errs, 0444);
 
 #ifdef AIC_CODEC_OPS
 #define AIC_SILENCE_BYTES	4096
@@ -765,22 +779,18 @@ static void aic_dma_terminate(struct aic_stream *s)
 	dmaengine_terminate_all(s->dma.chan);
 }
 
-// The address the DMA is at, through the Ingenic legacy hook; read twice
-// before giving up on one outside [start, start + size).
-static dma_addr_t get_dma_addr(struct dma_chan *chan, dma_addr_t start, size_t size,
-			       enum dma_transfer_direction dir)
+static int aic_dma_at(struct aic_stream *s, enum dma_transfer_direction dir, u32 *off)
 {
-	dma_addr_t addr = 0;
-	int tries;
+	struct dma_chan *chan = s->dma.chan;
+	dma_addr_t start = virt_to_phys(s->dma_area);
+	dma_addr_t addr = chan->device->get_current_trans_addr(chan, NULL, NULL, dir);
+	int cls = aic_pos_at(addr, start, s->buf_bytes, off);
 
-	for (tries = 0; tries < 2; tries++) {
-		addr = chan->device->get_current_trans_addr(chan, NULL, NULL, dir);
-		if (addr >= start && addr < start + size)
-			return addr;
+	if (cls == AIC_POS_OUT) {
+		atomic_inc(&aic_pos_errs);
+		pr_err_ratelimited("AIC: dma address %#x outside %#x to %#x\n", addr, start, start + s->buf_bytes);
 	}
-	printk(KERN_WARNING "AIC: dma address %#x outside %#x to %#x\n",
-	       addr, start, start + size);
-	return start;
+	return cls;
 }
 
 static void *m_dma_alloc_coherent(size_t size)
@@ -839,36 +849,23 @@ static void aic_period_report(struct aic_stream *s)
 static enum hrtimer_restart aic_hrtimer_callback(struct hrtimer *timer)
 {
 	struct aic_stream *s = &aic_dev.playback;
-	dma_addr_t phys = virt_to_phys(s->dma_area);
-	u32 old = s->dma_pos, pos, delta;
-	bool crossed;
+	struct aic_tick t;
+	u32 off = 0, i;
+	int cls;
 
 	hrtimer_forward(timer, hrtimer_get_expires(timer), ns_to_ktime(s->period_ns));
-	pos = get_dma_addr(s->dma.chan, phys, s->dma_range, DMA_MEM_TO_DEV) - phys;
-	if (pos == old)
+	cls = aic_dma_at(s, DMA_MEM_TO_DEV, &off);
+	aic_tick_step(cls, off, s->dma_pos, s->part, s->buf_bytes, s->period_bytes, &t);
+	if (t.pos == s->dma_pos)
 		return HRTIMER_RESTART;
-	s->dma_pos = pos;
-	delta = (pos + s->buf_bytes - old) % s->buf_bytes;
-	s->moved += delta;
-	s->part += delta;
-	crossed = s->part >= s->period_bytes;
-	if (crossed)
-		s->part %= s->period_bytes;
-	if (!pos) {
-		if (crossed)
-			aic_period_report(s);
-		return HRTIMER_RESTART;
+	s->dma_pos = t.pos;
+	s->moved += t.delta;
+	s->part = t.part;
+	for (i = 0; i < t.n; i++) {
+		memset(s->dma_area + t.sp[i].at, 0, t.sp[i].len);
+		dma_cache_sync(NULL, s->dma_area + t.sp[i].at, t.sp[i].len, DMA_TO_DEVICE);
 	}
-	if ((int)old < (int)pos) {
-		memset(s->dma_area + old, 0, pos - old);
-		dma_cache_sync(NULL, s->dma_area + old, pos - old, DMA_TO_DEVICE);
-	} else {
-		memset(s->dma_area + old, 0, s->buf_bytes - old);
-		dma_cache_sync(NULL, s->dma_area + old, s->buf_bytes - old, DMA_TO_DEVICE);
-		memset(s->dma_area, 0, pos);
-		dma_cache_sync(NULL, s->dma_area, pos, DMA_TO_DEVICE);
-	}
-	if (crossed)
+	if (t.report)
 		aic_period_report(s);
 	return HRTIMER_RESTART;
 }
@@ -879,17 +876,12 @@ static void do_memcpy(void *dst, void *src, size_t n)
 	memcpy(dst, src, n);
 }
 
-// Moves at most AIC_CAPTURE_CHUNK bytes per round from the DMA buffer to
-// the runtime buffer, keeping one burst back; sleeps a timer period when a
-// round comes up short. A DMA that catches up with the read position
-// moves it to the burst after the DMA's.
 static int capture_dma_copy_thread(void *data)
 {
 	struct aic_stream *s = data;
 	u32 buf_bytes = s->dma_range;
 	u32 sleep_us = s->period_ns / 1000;
 	u32 chunk, left, copied, hw, delta, n, end, size;
-	dma_addr_t phys;
 	void *dst;
 
 	s->copy_pos = 0;
@@ -901,9 +893,9 @@ static int capture_dma_copy_thread(void *data)
 		left = chunk;
 		copied = 0;
 		while (left) {
-			phys = virt_to_phys(s->dma_area);
+			if (aic_dma_at(s, DMA_DEV_TO_MEM, &hw) == AIC_POS_OUT)
+				break;
 			size = s->buf_bytes;
-			hw = get_dma_addr(s->dma.chan, phys, size, DMA_DEV_TO_MEM) - phys;
 			delta = (size - s->dma_pos + hw) % size;
 			s->dma_pos = hw;
 			s->avail += delta;
@@ -1005,6 +997,13 @@ static void aic_cb_timer_stop(void)
 	hrtimer_cancel(&aic_dev.playback.timer);
 }
 
+static void aic_cb_timer_start(void)
+{
+	struct aic_stream *s = &aic_dev.playback;
+
+	hrtimer_start(&s->timer, ns_to_ktime(s->period_ns), HRTIMER_MODE_REL);
+}
+
 #ifdef AIC_CODEC_OPS
 static u32 aic_tx_drain(bool flush)
 {
@@ -1036,8 +1035,6 @@ static int aic_cb_submit(void)
 	s->part = 0;
 	s->dma_pos = 0;
 	s->readout = !!(debug & 8);
-	hrtimer_forward_now(&s->timer, ns_to_ktime(s->period_ns));
-	hrtimer_start_expires(&s->timer, HRTIMER_MODE_ABS);
 	return 0;
 }
 
@@ -1120,6 +1117,7 @@ static const struct aic_dr_cb aic_dr_kcb = {
 	.lock = aic_cb_lock,
 	.unlock = aic_cb_unlock,
 	.timer_stop = aic_cb_timer_stop,
+	.timer_start = aic_cb_timer_start,
 	.submit = aic_cb_submit,
 	.resumed = aic_cb_resumed,
 	.stopped = aic_cb_stopped,
@@ -1147,8 +1145,6 @@ static int __playback_start(struct aic_stream *s)
 	s->moved = 0;
 	s->part = 0;
 	s->readout = !!(debug & 8);
-	hrtimer_forward_now(&aic_dev.playback.timer, ns_to_ktime(aic_dev.playback.period_ns));
-	hrtimer_start_expires(&aic_dev.playback.timer, HRTIMER_MODE_ABS);
 	mutex_lock(&aic_dev.mutex);
 	t = local_clock_us();
 	sr = aic_tx_drain(true);
@@ -1159,6 +1155,7 @@ static int __playback_start(struct aic_stream *s)
 	aic_update(AICCR, AICCR_TDMS, AICCR_TDMS);
 	aic_update(AICCR, AICCR_ERPL, AICCR_ERPL);
 	aic_enable();
+	aic_cb_timer_start();
 	s->t_enable = ktime_get();
 	s->started = 1;
 	mutex_unlock(&aic_dev.mutex);
@@ -1186,17 +1183,7 @@ static void aic_invariant(const char *where)
 
 static int aic_live_pos(u32 *at_out, struct aic_stream *s)
 {
-	dma_addr_t base = virt_to_phys(s->dma_area), at;
-	int n;
-
-	for (n = 0; n < 2; n++) {
-		at = s->dma.chan->device->get_current_trans_addr(s->dma.chan, NULL, NULL, DMA_MEM_TO_DEV);
-		if (at >= base && at < base + s->dma_range) {
-			*at_out = at - base;
-			return 0;
-		}
-	}
-	return -EIO;
+	return aic_dma_at(s, DMA_MEM_TO_DEV, at_out) == AIC_POS_OUT ? -EIO : 0;
 }
 
 static u32 aic_ahead(struct aic_stream *s, u32 from, u32 to)
@@ -1597,14 +1584,13 @@ static int playback_start(struct aic_stream *s)
 	s->moved = 0;
 	s->part = 0;
 	s->readout = !!(debug & 8);
-	hrtimer_forward_now(&aic_dev.playback.timer, ns_to_ktime(aic_dev.playback.period_ns));
-	hrtimer_start_expires(&aic_dev.playback.timer, HRTIMER_MODE_ABS);
 	mutex_lock(&aic_dev.mutex);
 	aic_hal_start_playback();
 	s->t_enable = ktime_get();
 	s->started = 1;
 	mutex_unlock(&aic_dev.mutex);
 	aic_slave_start();
+	aic_cb_timer_start();
 	mutex_unlock(&s->mutex);
 	return 0;
 }

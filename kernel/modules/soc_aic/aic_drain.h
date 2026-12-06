@@ -240,6 +240,7 @@ struct aic_dr_cb {
 	void (*lock)(void);
 	void (*unlock)(void);
 	void (*timer_stop)(void);
+	void (*timer_start)(void);
 	int (*submit)(void);
 	void (*resumed)(void);
 	void (*stopped)(bool report);
@@ -376,6 +377,7 @@ static inline bool aic_dr_resume(const struct aic_dr_cb *cb, struct aic_dr_run *
 		aic_dr_point(cb, r, AIC_TP_STALE);
 	cb->tdms(true);
 	cb->erpl(true);
+	cb->timer_start();
 	cb->resumed();
 	cb->unlock();
 	return true;

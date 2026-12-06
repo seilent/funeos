@@ -203,6 +203,11 @@ static void cb_timer_stop(void)
 	m_log("timer");
 }
 
+static void cb_timer_start(void)
+{
+	m_log("tstart");
+}
+
 static int cb_submit(void)
 {
 	m_log("submit");
@@ -259,6 +264,7 @@ static const struct aic_dr_cb cb = {
 	.lock = cb_lock,
 	.unlock = cb_unlock,
 	.timer_stop = cb_timer_stop,
+	.timer_start = cb_timer_start,
 	.submit = cb_submit,
 	.resumed = cb_resumed,
 	.stopped = cb_stopped,
@@ -356,6 +362,7 @@ static u32 today_resume(void)
 	cb_lock();
 	cb_tdms(true);
 	cb_erpl(true);
+	cb_timer_start();
 	cb_resumed();
 	cb_unlock();
 	return sr;
@@ -767,10 +774,10 @@ static void drain_cases(void)
 	expect("today's order 0 worst record fits", worst_fits(0), true);
 	expect("order 0 forced fallback reports a period", forced(0), true);
 	expect("resume order 1",
-	       log_is(&aic_dr_order[1], 0, "term lock tdms0 erpl0 flush flush unlock submit lock tdms1 erpl1 resumed unlock"),
+	       log_is(&aic_dr_order[1], 0, "term lock tdms0 erpl0 flush flush unlock submit lock tdms1 erpl1 tstart resumed unlock"),
 	       true);
 	expect("resume order 2",
-	       log_is(&aic_dr_order[2], 0, "term lock tdms0 erpl0 flush flush unlock submit lock tdms1 erpl1 resumed unlock"),
+	       log_is(&aic_dr_order[2], 0, "term lock tdms0 erpl0 flush flush unlock submit lock tdms1 erpl1 tstart resumed unlock"),
 	       true);
 	expect("stop order 1",
 	       log_is(&aic_dr_order[1], 1, "timer ud1000 term lock tdms0 flush flush slave enb0 erpl0 report unlock"), true);
@@ -793,7 +800,7 @@ static void drain_cases(void)
 	       aic_dr_pick(aic_dr_order, 1, 1) == &aic_dr_order[1] && aic_dr_pick(aic_dr_order, 1, 2) == &aic_dr_order[2],
 	       true);
 	expect("today's resume is order 0", today_is_order0(0) &&
-	       log_is(&aic_dr_order[0], 0, "term lock erpl0 flush unlock submit lock tdms1 erpl1 resumed unlock"), true);
+	       log_is(&aic_dr_order[0], 0, "term lock erpl0 flush unlock submit lock tdms1 erpl1 tstart resumed unlock"), true);
 	expect("today's stop is order 0", today_is_order0(1) &&
 	       log_is(&aic_dr_order[0], 1, "slave timer ud1000 term lock enb0 tdms0 flush erpl0 report unlock"), true);
 	expect("parameter values refused",

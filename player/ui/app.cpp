@@ -11231,7 +11231,7 @@ bool App::np_open_armed() const
     bool home = phase_ == Phase::Home && !pan_moving_ && !pan_drag_ && !home_moving(now_);
     bool page = phase_ == Phase::Page && page_idle(top(), now_) && top() != PageId::Rescan &&
                 top() != PageId::CompanionPair && top() != PageId::Wb &&
-                !(top() == PageId::Web && web_m_.sessions == 0) &&
+                !(top() == PageId::Web && (web_m_.sessions == 0 || web_m_.armed)) &&
                 !(top() == PageId::Settings && settings_.editing()) &&
                 !(top() == PageId::Eq && eq_.editing()) &&
                 !(top() == PageId::Bt && (bt_page_.bond_pending() || bt_page_.eq_pane().editing()));
@@ -14790,7 +14790,8 @@ void App::set_web_model(const WebModel& m, int64_t now)
     const WebTrash& t = m.trash;
     if (t.gen != web_m_.trash.gen || t.card != web_m_.trash.card || t.read != web_m_.trash.read)
         web_trash_at_ = now;
-    if (m.sessions > 0 && web_m_.sessions == 0 && phase_ == Phase::Page && top() == PageId::Web)
+    if (((m.sessions > 0 && web_m_.sessions == 0) || (web_m_.armed && !m.armed)) && phase_ == Phase::Page &&
+        top() == PageId::Web)
         np_free_at_ = std::max(np_free_at_, now);
     if (m != web_m_)
         web_m_ = m;

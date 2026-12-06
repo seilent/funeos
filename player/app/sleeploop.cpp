@@ -54,8 +54,8 @@ void SleepLoop::reset_held()
 void SleepLoop::held(int64_t now, SleepBlock b)
 {
     static_assert(int(SleepBlock::Input) < 32, "held reasons");
-    if (b == SleepBlock::None || b == SleepBlock::Board || b == SleepBlock::Flag || b == SleepBlock::PowerOff ||
-        b == SleepBlock::ScreenOn || b == SleepBlock::Wait || b == SleepBlock::Input || !log_info_on()) {
+    if (b == SleepBlock::None || b == SleepBlock::Board || b == SleepBlock::PowerOff || b == SleepBlock::ScreenOn ||
+        b == SleepBlock::Wait || b == SleepBlock::Input || !log_info_on()) {
         held_from_ = -1;
         return;
     }

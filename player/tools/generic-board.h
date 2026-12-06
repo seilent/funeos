@@ -16,6 +16,7 @@ constexpr bool kMoveGroundCut = false;
 constexpr bool kGroundInked = false;
 constexpr bool kFuseRows = true;
 constexpr bool kKeyPressWords = false;
+constexpr bool kMoveHeadRow = false;
 constexpr int kNpStartMs = 120;
 constexpr int kMvGroundMax = kScreenH;
 constexpr bool kGlyphsAhead = false;

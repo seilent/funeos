@@ -30249,9 +30249,10 @@ constexpr uint16_t kMvLeave = 32, kMvArrive = 33, kMvTile = 34, kMvStrip = 35, k
                    kMvWord = 40, kMvZoom = 42, kMvLeaveWord = 44, kMvFade = 46, kMvNpRing = 50, kMvNpTicks = 51,
                    kMvNpStatus = 52, kMvNpArt = 53, kMvNpLeave = 60, kMvNpArrive = 61, kMvUnderLeave = 62,
                    kMvUnderArrive = 63, kMvNpStrip = layer_ids(LayerBlock::NpStrip).first;
+constexpr uint16_t kMvHeadRow = 38;
 
-static_assert(layer_in(LayerBlock::Move, kMvLeave) && layer_in(LayerBlock::Move, kMvFade + 3) &&
-                  layer_in(LayerBlock::Move, kMvUnderArrive),
+static_assert(layer_in(LayerBlock::Move, kMvLeave) && layer_in(LayerBlock::Move, kMvHeadRow) &&
+                  layer_in(LayerBlock::Move, kMvFade + 3) && layer_in(LayerBlock::Move, kMvUnderArrive),
               "the move layer ids sit in the Move block");
 static_assert(kNpStrips <= layer_ids(LayerBlock::NpStrip).count, "the now playing strip ids fit their block");
 
@@ -30353,6 +30354,15 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.key = m.pivrow_ground;
         r.fmt = LayerFmt::Masked;
         r.oy = m.pivrow_y;
+        return true;
+    }
+    if (id == kMvHeadRow) {
+        if (!m.headrow_on)
+            return false;
+        r.s = app->mv_.headrow.surface();
+        r.mask = nullptr;
+        r.fmt = LayerFmt::Opaque;
+        r.keyed = false;
         return true;
     }
     if (id == kMvNpRing) {
@@ -34368,6 +34378,57 @@ void App::pivrow_render(PageId id, int w)
         m.arrive_line = line_band(id);
 }
 
+void App::headrow_render(PageId id)
+{
+    MoveCtx& m = mv_;
+    m.headrow_on = false;
+    Chrome* ch = chrome_of(id);
+    if (!ch || album_header(id) || ch->moving(now_) || ch->lit(Chrome::kHeader, now_))
+        return;
+    Scope scope(page_fit(id), "move");
+    int h = std_px(tok::pivotTop);
+    if (h <= 0)
+        return;
+    m.headrow = Buffer(kPortraitW, h);
+    m.headrow_ground = palette(ui_scheme()).bg;
+    Canvas c(m.headrow.surface());
+    c.ground(Rect{0, 0, kPortraitW, h}, m.headrow_ground);
+    ch->set_header_part(ChromePart{});
+    ChromePart hidden;
+    hidden.hidden = true;
+    for (int i = 0; i < ch->pivots(); i++)
+        ch->set_pivot_part(i, hidden);
+    fonts_.begin_frame(-1);
+    m.headrow_on = ch->draw(c, fonts_, now_);
+    fonts_.begin_frame(kGlyphCap);
+    ch->clear_parts();
+    m.headrow_stamp = ch->header_stamp();
+}
+
+bool App::headrow_due(const Frame& f, int n)
+{
+    const MoveCtx& m = mv_;
+    const PageMove& v = move_;
+    int64_t at = m.shown;
+    if (!m.headrow_on || m.to_home || f.ground != m.headrow_ground || v.at(Part::Header, Prop::A, at) != kOne)
+        return false;
+    if (m.morph && at < m.morph_end && m.arrive_kind == MorphSide::Kind::Header && v.kind() != MoveKind::T4)
+        return false;
+    Chrome* ch = chrome_of(m.to);
+    if (!ch || ch->moving(at) || ch->lit(Chrome::kHeader, at) || ch->header_stamp() != m.headrow_stamp)
+        return false;
+    Rect band{0, 0, kPortraitW, mv_.headrow.surface().h};
+    for (int i = 0; i < n; i++) {
+        const Op& o = f.ops[i];
+        if (o.kind == OpKind::End)
+            continue;
+        Rect b = (o.kind == OpKind::Quad ? op_bounds(o) : o.src).intersect(o.clip).intersect(kScreen);
+        if (!b.intersect(band).empty())
+            return false;
+    }
+    return true;
+}
+
 Rect App::line_band(PageId id)
 {
     if (id != PageId::Artist && id != PageId::SvcArtist)
@@ -35155,6 +35216,9 @@ void App::move_start(MoveKind k, int64_t now)
         }
         pivrow_render(to, fx_floor(reach) + 2);
     }
+    if constexpr (board::kMoveHeadRow)
+        if (!to_home && !np_move(k) && (m.rows || !m.arrive_line.empty()))
+            headrow_render(to);
     kstep("reach");
     m.morph_end = now + move_.word_end();
     words_tick();
@@ -35702,7 +35766,9 @@ void App::move_stop()
     mv_.hide_row = -1;
     albcol_hide_clear();
     mv_.tile_on = mv_.thumb = mv_.pivrow_on = mv_.tail_on = false;
+    mv_.headrow_on = mv_.headrow_drawn = false;
     mv_.pivrow = Layer(0, 0);
+    mv_.headrow = Buffer(0, 0);
     mv_.tail = Layer(0, 0);
     Image().mem.swap(mv_.tile.mem);
     std::vector<uint8_t>().swap(mv_.tile_mask);
@@ -35827,7 +35893,7 @@ void App::move_ops(Frame& f, int64_t at)
             place(o, kOne, fx_int(fx_round(v.at(Part::LeavePivots, Prop::X, at))) + m.leave_ox,
                   fx_int(fx_round(v.at(Part::LeavePivots, Prop::Y, at))) + m.leave_oy);
         }
-    int chrome_op = -1, home_op = -1, arrive_op = -1;
+    int chrome_op = -1, home_op = -1, arrive_op = -1, head_op = -1;
     if (!m.from_home && !m.turn && !m.leave_held && f.add(OpKind::Paint, kMoveLeaveChrome))
         chrome_op = f.n - 1;
     Xform hx;
@@ -35936,8 +36002,10 @@ void App::move_ops(Frame& f, int64_t at)
             o->src = kScreen;
             if (board::kGroundInked)
                 arrive_op = f.n - 1;
+            if (board::kMoveHeadRow && m.headrow_on)
+                head_op = f.n - 1;
         }
-    mv_.word_drawn = mv_.start_drawn = mv_.leave_sprite = mv_.arrive_sprite = false;
+    mv_.word_drawn = mv_.start_drawn = mv_.leave_sprite = mv_.arrive_sprite = mv_.headrow_drawn = false;
     fx hext = fx_int(std_px(tok::pivotTop) - std_px(tok::page_headerBaseline));
     Sample word_sample = mode_on(tok::motion_wordSample, "linear") ? Sample::Linear : Sample::Nearest;
     auto sprite = [&](uint16_t op, uint16_t base, const std::string& text, const TextStyle& st, fx s, fx x, fx y,
@@ -36045,11 +36113,32 @@ void App::move_ops(Frame& f, int64_t at)
         f.n--;
         if (arrive_op > home_op)
             arrive_op--;
+        if (head_op > home_op)
+            head_op--;
         home_op = -1;
     }
     for (int i : {chrome_op, arrive_op, home_op})
         if (i >= 0)
             f.ops[i].src = f.ops[i].bounds = move_paint_bounds(f.ops[i]);
+    if (head_op < 0 || f.n >= Frame::kOps || !headrow_due(f, head_op))
+        return;
+    Op* o = f.add(OpKind::Quad, kMoveHeader);
+    o->layer = kMvHeadRow;
+    o->src = Rect{0, 0, mv_.headrow.surface().w, mv_.headrow.surface().h};
+    std::rotate(f.ops + head_op, f.ops + f.n - 1, f.ops + f.n);
+    mv_.headrow_drawn = true;
+    Op& p = f.ops[head_op + 1];
+    ChromeLook l;
+    chrome_look(p, l);
+    bool shows = l.row_a > 0;
+    for (const ChromePart& c : l.piv)
+        shows = shows || !c.hidden;
+    if (!shows) {
+        std::copy(f.ops + head_op + 2, f.ops + f.n, f.ops + head_op + 1);
+        f.n--;
+    } else if (arrive_op >= 0) {
+        p.src = p.bounds = move_paint_bounds(p);
+    }
 }
 
 Rect App::move_paint_bounds(const Op& o)
@@ -36188,6 +36277,8 @@ Chrome* App::chrome_look(const Op& o, ChromeLook& l)
         h.alpha = drawn ? 0 : ma;
         h.hidden = h.alpha <= 0;
     }
+    if (!leave && m.headrow_drawn)
+        h.hidden = true;
     int act = ch->active();
     l.piv.assign((size_t)ch->pivots(), ChromePart{});
     for (int i = 0; i < ch->pivots(); i++) {

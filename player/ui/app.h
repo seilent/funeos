@@ -199,6 +199,7 @@ enum class OpFamily : uint8_t {
     Adjust,
     Mv,
     NpParts,
+    MoveHead,
     Count
 };
 
@@ -212,12 +213,14 @@ struct OpIds {
 
 inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},   {16, 64}, {1, 15},   {16, 12},
                                                        {28, 12},  {40, 40}, {80, 48},  {128, 32},
-                                                       {160, 4},  {164, 16}, {180, 92}, {252, Frame::kOps}};
+                                                       {160, 4},  {164, 16}, {180, 92}, {252, Frame::kOps},
+                                                       {252 + Frame::kOps, 1}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
                                         OpFamily::Adjust};
 inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands, OpFamily::MoveLeaveBands,
                                         OpFamily::Np,       OpFamily::Overlay,   OpFamily::Hud,
-                                        OpFamily::MoveRows, OpFamily::Adjust,    OpFamily::NpParts};
+                                        OpFamily::MoveRows, OpFamily::Adjust,    OpFamily::NpParts,
+                                        OpFamily::MoveHead};
 inline constexpr OpFamily kMvOps[] = {OpFamily::Np, OpFamily::Mv};
 
 constexpr OpIds op_ids(OpFamily f) { return kOpIds[(int)f]; }
@@ -847,7 +850,8 @@ public:
                               kMoveNpRing = kMoveNpPeek + 3,
                               kMoveNpUnder = kMoveNpPeek + 4,
                               kMoveNpEnd = kMoveNpUnder + 16, kMoveNpLeave = kMoveNpEnd,
-                              kMoveNpParts = op_ids(OpFamily::NpParts).first;
+                              kMoveNpParts = op_ids(OpFamily::NpParts).first,
+                              kMoveHeader = op_ids(OpFamily::MoveHead).first;
     static constexpr int kNpLeaveBands = 9;
     static_assert(kMoveNpLeave + kNpLeaveBands <= op_ids(OpFamily::Np).end(), "the T7 leave bands fit the np op block");
     static constexpr uint16_t kOverPage = op_ids(OpFamily::Overlay).first, kOverBand = kOverPage + 1,
@@ -2890,6 +2894,8 @@ private:
     bool press_held();
     int slices_of(PageId to) const;
     void pivrow_render(PageId id, int w = kPortraitW);
+    void headrow_render(PageId id);
+    bool headrow_due(const Frame& f, int n);
     Rect line_band(PageId id);
     bool row_case(PageId id, Case& c, Weight& w) const;
     pos64 page_scroll(PageId id);
@@ -4581,6 +4587,10 @@ private:
         uint32_t pivrow_ground = tok::key_layer;
         int pivrow_y = 0;
         bool pivrow_on = false;
+        Buffer headrow{0, 0};
+        uint32_t headrow_ground = 0;
+        uint64_t headrow_stamp = 0;
+        bool headrow_on = false, headrow_drawn = false;
         Rect leave_line, arrive_line;
         Layer tail{0, 0};
         uint32_t tail_ground = tok::key_layer;

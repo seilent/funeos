@@ -1,0 +1,139 @@
+--- a/src/rtp.h
++++ b/src/rtp.h
+@@ -83,7 +83,7 @@
+ } __attribute__ ((packed)) rtp_lhdc_media_header_t;
+ 
+ void *rtp_a2dp_init(void *s, rtp_header_t **hdr, void **phdr, size_t phdr_size);
+-void *rtp_a2dp_get_payload(const rtp_header_t *hdr);
++void *rtp_a2dp_get_payload(const rtp_header_t *hdr, size_t len, size_t phdr_size);
+ 
+ /* Structure for storing local state
+  * of the ongoing RTP transmission. */
+--- a/src/rtp.c
++++ b/src/rtp.c
+@@ -33,7 +33,6 @@
+  * @param hdr The address where the pointer to the RTP header will be stored.
+  * @param phdr The address where the pointer to the RTP payload header will
+  *   be stored. This parameter might be NULL.
+- * @param phdr_size The size of the RTP payload header.
+  * @return This function returns the address of the RTP payload region. */
+ void *rtp_a2dp_init(void *s, rtp_header_t **hdr, void **phdr, size_t phdr_size) {
+ 
+@@ -56,7 +55,7 @@
+  * @param hdr The pointer to data with RTP header.
+  * @return On success, this function returns pointer to data just after
+  *   the RTP header - RTP header payload. On failure, NULL is returned. */
+-void *rtp_a2dp_get_payload(const rtp_header_t *hdr) {
++void *rtp_a2dp_get_payload(const rtp_header_t *hdr, size_t len, size_t phdr_size) {
+ 
+ #if ENABLE_PAYLOADCHECK
+ 	if (hdr->paytype < 96) {
+@@ -65,7 +64,19 @@
+ 	}
+ #endif
+ 
+-	return (void *)&hdr->csrc[hdr->cc];
++	size_t offset = RTP_HEADER_LEN + hdr->cc * sizeof(*hdr->csrc);
++
++	if (hdr->extbit) {
++		if (len < offset + 4)
++			return NULL;
++		const uint8_t *ext = (const uint8_t *)hdr + offset;
++		offset += 4 + 4 * ((ext[2] << 8) | ext[3]);
++	}
++
++	if (len < offset + phdr_size)
++		return NULL;
++
++	return (uint8_t *)hdr + offset;
+ }
+ 
+ /**
+--- a/src/a2dp-aac.c
++++ b/src/a2dp-aac.c
+@@ -490,7 +490,7 @@
+ 
+ 		const uint8_t *rtp_latm;
+ 		const rtp_header_t *rtp_header = bt.data;
+-		if ((rtp_latm = rtp_a2dp_get_payload(rtp_header)) == NULL)
++		if ((rtp_latm = rtp_a2dp_get_payload(rtp_header, len, 0)) == NULL)
+ 			continue;
+ 
+ 		int missing_rtp_frames = 0;
+--- a/src/a2dp-aptx-hd.c
++++ b/src/a2dp-aptx-hd.c
+@@ -288,7 +288,7 @@
+ 
+ 		const uint8_t *rtp_payload;
+ 		const rtp_header_t *rtp_header = bt.data;
+-		if ((rtp_payload = rtp_a2dp_get_payload(rtp_header)) == NULL)
++		if ((rtp_payload = rtp_a2dp_get_payload(rtp_header, len, 0)) == NULL)
+ 			continue;
+ 
+ 		int missing_rtp_frames = 0;
+--- a/src/a2dp-lc3plus.c
++++ b/src/a2dp-lc3plus.c
+@@ -486,7 +486,7 @@
+ 
+ 		const rtp_header_t *rtp_header = bt.data;
+ 		const rtp_media_header_t *rtp_media_header;
+-		if ((rtp_media_header = rtp_a2dp_get_payload(rtp_header)) == NULL)
++		if ((rtp_media_header = rtp_a2dp_get_payload(rtp_header, len, sizeof(*rtp_media_header))) == NULL)
+ 			continue;
+ 
+ 		int missing_rtp_frames = 0;
+--- a/src/a2dp-ldac.c
++++ b/src/a2dp-ldac.c
+@@ -346,7 +346,7 @@
+ 
+ 		const rtp_header_t *rtp_header = bt.data;
+ 		const rtp_media_header_t *rtp_media_header;
+-		if ((rtp_media_header = rtp_a2dp_get_payload(rtp_header)) == NULL)
++		if ((rtp_media_header = rtp_a2dp_get_payload(rtp_header, len, sizeof(*rtp_media_header))) == NULL)
+ 			continue;
+ 
+ 		int missing_rtp_frames = 0;
+--- a/src/a2dp-lhdc.c
++++ b/src/a2dp-lhdc.c
+@@ -475,7 +475,7 @@
+ 
+ 		const rtp_header_t *rtp_header = bt.data;
+ 		const rtp_lhdc_media_header_t *rtp_lhdc_media_header;
+-		if ((rtp_lhdc_media_header = rtp_a2dp_get_payload(rtp_header)) == NULL)
++		if ((rtp_lhdc_media_header = rtp_a2dp_get_payload(rtp_header, len, sizeof(*rtp_lhdc_media_header))) == NULL)
+ 			continue;
+ 
+ 		int missing_rtp_frames = 0;
+--- a/src/a2dp-mpeg.c
++++ b/src/a2dp-mpeg.c
+@@ -434,7 +434,7 @@
+ 
+ 		const rtp_header_t *rtp_header = bt.data;
+ 		const rtp_mpeg_audio_header_t *rtp_mpeg_header;
+-		if ((rtp_mpeg_header = rtp_a2dp_get_payload(rtp_header)) == NULL)
++		if ((rtp_mpeg_header = rtp_a2dp_get_payload(rtp_header, len, sizeof(*rtp_mpeg_header))) == NULL)
+ 			continue;
+ 
+ 		int missing_rtp_frames = 0;
+--- a/src/a2dp-opus.c
++++ b/src/a2dp-opus.c
+@@ -324,7 +324,7 @@
+ 
+ 		const rtp_header_t *rtp_header = bt.data;
+ 		const rtp_media_header_t *rtp_media_header;
+-		if ((rtp_media_header = rtp_a2dp_get_payload(rtp_header)) == NULL)
++		if ((rtp_media_header = rtp_a2dp_get_payload(rtp_header, len, sizeof(*rtp_media_header))) == NULL)
+ 			continue;
+ 
+ 		int missing_rtp_frames = 0;
+--- a/src/a2dp-sbc.c
++++ b/src/a2dp-sbc.c
+@@ -352,7 +352,7 @@
+ 
+ 		const rtp_header_t *rtp_header = bt.data;
+ 		const rtp_media_header_t *rtp_media_header;
+-		if ((rtp_media_header = rtp_a2dp_get_payload(rtp_header)) == NULL)
++		if ((rtp_media_header = rtp_a2dp_get_payload(rtp_header, len, sizeof(*rtp_media_header))) == NULL)
+ 			continue;
+ 
+ 		int missing_rtp_frames = 0;

@@ -20863,7 +20863,7 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
     const SleepFacts& f = sleep_facts_;
     if (!board::kSleep)
         return SleepBlock::Board;
-    if (!f.flag)
+    if (!f.flag && !(board::kLpaSleep && !menu && player_ && player_->playing() && f.lpa_on))
         return SleepBlock::Flag;
     bool playing = player_ && player_->playing();
     bool lpa = board::kLpaSleep && playing && f.lpa_on;

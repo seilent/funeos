@@ -48,7 +48,7 @@ int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int64_t kSettled = 1 << 30;
 constexpr int64_t kSleepFadeMs = 500;
 constexpr int64_t kIdleWarnMs = 60000;
-constexpr int64_t kQuietIdleMs = 180000;
+constexpr int64_t kQuietIdleMs = 30000;
 constexpr int64_t kSvcGuardMs = 1000;
 constexpr int64_t kSvcAskMs = 60000;
 constexpr int kVolUpPivot = -1;

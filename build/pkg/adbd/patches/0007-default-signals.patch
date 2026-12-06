@@ -1,0 +1,50 @@
+--- a/core/adbd/adb.c
++++ b/core/adbd/adb.c
+@@ -1218,6 +1218,9 @@
+ #elif defined(HAVE_FORKEXEC)
+     // No SIGCHLD. Let the service subproc handle its children.
+     signal(SIGPIPE, SIG_IGN);
++    signal(SIGINT, SIG_DFL);
++    signal(SIGQUIT, SIG_DFL);
++    signal(SIGUSR1, SIG_DFL);
+ #endif
+ 
+     init_transport_registration();
+--- a/core/adbd/services.c
++++ b/core/adbd/services.c
+@@ -261,6 +261,19 @@
+ }
+ 
+ #if !ADB_HOST
++static void child_signals(void)
++{
++    sigset_t mask;
++    int n;
++
++    for (n = 1; n < NSIG; n++) {
++        if (n != SIGKILL && n != SIGSTOP)
++            signal(n, SIG_DFL);
++    }
++    sigemptyset(&mask);
++    sigprocmask(SIG_SETMASK, &mask, NULL);
++}
++
+ static int create_subprocess(const char *cmd, const char *arg0, const char *arg1, pid_t *pid)
+ {
+ #ifdef HAVE_WIN32_PROC
+@@ -320,6 +333,7 @@
+         } else {
+            D("adb: unable to open %s\n", text);
+         }
++        child_signals();
+         execl(cmd, cmd, arg0, arg1, NULL);
+         fprintf(stderr, "- exec '%s' failed: %s (%d) -\n",
+                 cmd, strerror(errno), errno);
+@@ -368,6 +382,7 @@
+             adb_write(fd, "0", 1);
+             adb_close(fd);
+         }
++        child_signals();
+         execl(cmd, cmd, arg0, arg1, NULL);
+         fprintf(stderr, "- exec '%s' failed: %s (%d) -\n",
+                 cmd, strerror(errno), errno);

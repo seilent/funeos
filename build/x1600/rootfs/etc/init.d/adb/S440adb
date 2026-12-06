@@ -78,7 +78,7 @@ on() {
     killall adbd 2> /dev/null
     echo -1000 2> /dev/null > "$r/proc/self/oom_score_adj"
     echo "Starting adb ..."
-    "$r/sbin/adbserver.sh" 440 < /dev/null > /dev/null 2>&1 3<&- &
+    setsid "$r/sbin/adbserver.sh" 440 < /dev/null > /dev/null 2>&1 3<&- &
 }
 
 off() {

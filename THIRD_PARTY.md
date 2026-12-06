@@ -227,6 +227,9 @@ These parts of the images are not built here.
 - V1 and R1: the stock binary kernel modules in `/module_driver`, glibc and the rest of the stock userland, the Wi-Fi
   and Bluetooth firmware, the stock fonts
 - V1: the stock HBC3000 FPGA configuration (`hbc3000.fw`), cut at build from the stock `sa_sound_hbc3000.ko`
+- V1 and R1: the stock `cywdhd.ko` (Broadcom DHD 1.363.125.19 with the vendor's Bluetooth power driver, modinfo
+  `license=GPL and additional rights` and `license=GPL v2`), its failed load exit patched at build to unregister its
+  Bluetooth power device and driver (`build/lib/cywdhdfix.py`), with no source offer
 - R1: the AIC8800D80 firmware from the AICSemi archive, with no license text
 - AP80: HiBy's stock 3.10 kernel and rootfs
 - DX160: iBasso's 4.4.103 kernel and dtb (the dtb with one pin group added), and from the 1.09 OTA vendor tree

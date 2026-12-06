@@ -53,7 +53,7 @@ read -r kind stock_md5 unpack <<< "$(conf base)"
 read -r fs comp block fsmax <<< "$(conf fs)"
 read -r -a tools <<< "$(conf tools)"
 if [[ $kind == stock ]]; then
-    need ximax chunk delete alsa mtdtools nvram wpa_stock exec pack rootroom
+    need ximax chunk delete alsa mtdtools nvram wpa_stock cywdhd exec pack rootroom
     [[ -n $stock_md5 && ($unpack == scratch || $unpack == kept) ]] || die "$recipe base is not stock MD5 scratch|kept"
     [[ $fs == squashfs && $(conf pack) == ota ]] || die "$recipe is not a squashfs ota recipe"
     mtd2=$fsmax
@@ -70,6 +70,7 @@ if [[ $kind == stock ]]; then
     coex=("${coex[@]:1}")
     read -r wpa_path wpa_md5 <<< "$(conf wpa_stock)"
     [[ -n $wpa_path && $wpa_md5 =~ ^[0-9a-f]{32}$ ]] || die "$recipe wpa_stock is not PATH MD5"
+    cywdhd=$(conf cywdhd)
     read -r compat compat_md5 <<< "$(conf ota_compat)"
     [[ -z $compat || ($compat_md5 =~ ^[0-9a-f]{32}$ && $(printf '%s\n' "$compat" | md5sum | cut -c1-32) == "$compat_md5") ]] ||
         die "$recipe ota_compat is not LINE MD5, MD5 the md5 of the line and its newline"
@@ -442,6 +443,11 @@ player_files() {
     for f in "${coex[@]}"; do
         grep -q "^${f%%=*}=" "$g/$nvram" || printf '%s\r\n' "$f" >> "$g/$nvram"
     done
+    [[ -f $u/rootfs/$cywdhd ]] || die "no stock $cywdhd"
+    mkdir -p "$(dirname "$g/$cywdhd")"
+    python3 "$repo/build/lib/cywdhdfix.py" "$u/rootfs/$cywdhd" "$g/$cywdhd" ||
+        die "build/lib/cywdhdfix.py refuses $u/rootfs/$cywdhd"
+    chmod 664 "$g/$cywdhd"
 }
 
 sources() {
@@ -857,6 +863,11 @@ EOF
     [[ $have == "$wpa_md5" ]] ||
         die "$wpa_path md5 $have, funeos-wifi's bss_wpa 200 is the default of the stock $wpa_md5"
     echo "fw-$b: $wpa_path is the stock $wpa_md5"
+    python3 "$repo/build/lib/cywdhdfix.py" "$u/rootfs/$cywdhd" "$t/cywdhd.ko" > /dev/null ||
+        die "build/lib/cywdhdfix.py refuses $u/rootfs/$cywdhd"
+    sudo -n cmp -s "$t/rn/$cywdhd" "$t/cywdhd.ko" ||
+        die "$cywdhd is not the build/lib/cywdhdfix.py patch of the stock module"
+    echo "fw-$b: $cywdhd patched by build/lib/cywdhdfix.py, sha256 $(sha256sum < "$t/cywdhd.ko" | cut -c1-64)"
     f=$(tag_of <(sudo -n cat "$t/rn/usr/bin/funeos"))
     [[ -n $f && $(sudo -n cat "$t/rn/etc/funeos/version") == "$f" ]] ||
         die "/etc/funeos/version is not the FUNEOS_VERSION ${f:-none} of usr/bin/funeos"

@@ -38,7 +38,7 @@ GID=1030
 GR=/etc/group
 UB=/usr/bin/funeos
 WK=${WALK_KEEPS:-}
-KC="50d1b1fae7a3d27fd884e70efb45f719595c52d7:e88ab8b40ad9da92e1b49a8dd5c0026ef327e501 b7503b376ed742d622809d1495e0682112f01223:35575fa80979a400740d6d6c955ed7ce466da389"
+KC="5865862689db7ec206700d81c269c781b44feed5:50d1b1fae7a3d27fd884e70efb45f719595c52d7:e88ab8b40ad9da92e1b49a8dd5c0026ef327e501 ef70724edb4954a4653ae0203bee7862ecd3c66c:b7503b376ed742d622809d1495e0682112f01223:35575fa80979a400740d6d6c955ed7ce466da389"
 PLD=/mnt/sd_0/Playlists
 SL=/mnt/sd_0/.scrobbler.log
 HS=/sys/devices/platform/hold_switch/state
@@ -479,7 +479,7 @@ keeps() {
         kok=1
         for kg in $KC; do
             kg1=0
-            for kk in ${kg%%:*} ${kg#*:}; do
+            for kk in $(printf '%s\n' "$kg" | tr ':' ' '); do
                 ky=$(git -C "$kr" cherry "$kh" "$kk" "$kk^" 2> /dev/null) || continue
                 case $ky in *+*) ;; *) kg1=1; break ;; esac
             done

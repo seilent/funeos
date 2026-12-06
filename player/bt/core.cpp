@@ -3508,7 +3508,10 @@ void BtCore::connect(const std::string& path, int64_t now)
         run_clear();
     if (search_resume_ != path)
         search_resume_.clear();
-    if ((d->connected && audio_up(d->path)) || (run_.active && run_.call))
+    if (run_.active && run_.call)
+        return;
+    bool up = d->connected && audio_up(d->path);
+    if (up && !headset)
         return;
     for (auto& o : m_.devices)
         if (!hosted_ && o.connected && o.path != path && has(o.uuids, kBtSinkUuid)) {
@@ -3516,6 +3519,8 @@ void BtCore::connect(const std::string& path, int64_t now)
             call(kBluez, o.path, "org.bluez.Device1", "Disconnect");
         }
     allowed_headset_ = path;
+    if (up)
+        return;
     if (m_.connect_failed == path)
         m_.connect_failed.clear();
     if (uint32_t id = call(kBluez, path, "org.bluez.Device1", "Connect"))

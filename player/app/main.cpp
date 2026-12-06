@@ -11305,6 +11305,13 @@ struct RunPorts : SleepPorts {
             return -1;
         return fa::lpa_remaining_ms(s, fa::Engine::clock_ns(CLOCK_BOOTTIME));
     }
+    int64_t lpa_bound_ms() override
+    {
+        fa::LpaSample s;
+        if (!engine || !engine->lpa_sample(s))
+            return -1;
+        return fa::lpa_bound_ms(s, fa::Engine::clock_ns(CLOCK_BOOTTIME));
+    }
     std::string lpa_note() override
     {
         fa::LpaSample s;

@@ -27,6 +27,7 @@ public:
     virtual bool woke() { return false; }
     virtual bool lpa_ready() { return false; }
     virtual int64_t lpa_remaining_ms() { return -1; }
+    virtual int64_t lpa_bound_ms() { return -1; }
     virtual std::string lpa_note() { return ""; }
     virtual bool dirty() { return true; }
 #ifdef FD_PREFETCH
@@ -69,7 +70,7 @@ enum class SleepBlock : uint8_t {
 };
 
 enum class SleepStage : uint8_t { Idle, Winding, Counting };
-enum class SleepEnd : uint8_t { None, Aborted, Rtc, Other, Retry, Key, Jack, Refill, Bt };
+enum class SleepEnd : uint8_t { None, Aborted, Rtc, Other, Retry, Key, Jack, Refill, Bt, Bound };
 enum class SleepMode : uint8_t { Idle, Play };
 
 struct SleepWake {
@@ -80,6 +81,7 @@ struct SleepWake {
 
 constexpr int64_t kSleepWindMs = 5000;
 constexpr int64_t kSleepCountMs = 3000;
+constexpr int64_t kSleepBoundMarginS = 1;
 constexpr int kSleepFails = 3;
 #ifdef FD_PREFETCH
 constexpr int64_t kSleepPrefetchMs = 10000;
@@ -136,7 +138,7 @@ private:
     CountRead read_;
     int efd_ = -1;
     SleepStage stage_ = SleepStage::Idle;
-    int64_t at_ = 0, alarm_at_ = -1, alarm_ = 0, user_ = 0, refill_ = 0, window_ = 0;
+    int64_t at_ = 0, alarm_at_ = -1, alarm_ = 0, user_ = 0, refill_ = 0, bound_ = 0, window_ = 0;
     SleepMode mode_ = SleepMode::Idle;
     bool play_primed_ = false, bt_held_ = false, sync_due_ = false, ride_ = false;
     int stage_n_ = 0, bt_n_ = 0;

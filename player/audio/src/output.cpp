@@ -1251,7 +1251,11 @@ void Engine::output_loop()
         bool full = on && want_long() && !lp_end && !ramp && !lp_room();
         bool fresh = lp_steps > (lp_woke ? lp_wake_steps : 0);
         int64_t boot = Engine::clock_ns(CLOCK_BOOTTIME);
-        uint32_t w[14] = {uint32_t(on) | uint32_t(full) << 1 | uint32_t(fresh) << 2,
+        uint64_t next = 0;
+        for (uint32_t i = 0; i < nb && !next; i++)
+            if (bounds[i].pos > lp_step_hw && bounds[i].track != kLiveTrack)
+                next = bounds[i].pos;
+        uint32_t w[16] = {uint32_t(on) | uint32_t(full) << 1 | uint32_t(fresh) << 2 | uint32_t(next != 0) << 3,
                           orate,
                           lp_steps,
                           info.period,
@@ -1264,7 +1268,9 @@ void Engine::output_loop()
                           uint32_t(lp_step_hw),
                           uint32_t(lp_step_hw >> 32),
                           uint32_t(written),
-                          uint32_t(written >> 32)};
+                          uint32_t(written >> 32),
+                          uint32_t(next),
+                          uint32_t(next >> 32)};
         lpa_words_.store(w);
     };
 
@@ -2588,8 +2594,10 @@ void Engine::output_loop()
             if (open && dop)
                 dop_idle(block);
             flushes_.fetch_add(1, std::memory_order_release);
-            if (open && lng)
+            if (open && lng) {
                 lp_reset();
+                lp_publish();
+            }
             return;
         }
         if (!open && !have_resume)
@@ -2714,6 +2722,7 @@ void Engine::output_loop()
                 }
             }
             nb = i;
+            lp_publish();
             if (last_gen && dead(last_gen))
                 last_gen = nb ? bounds[nb - 1].gen : (have_playing ? playing.gen : 0);
             break;

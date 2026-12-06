@@ -100,10 +100,10 @@ inline const char* lost_why_name(uint32_t why)
 bool seq_after(uint32_t a, uint32_t b);
 
 struct LpaSample {
-    bool on = false, full = false, fresh = false;
+    bool on = false, full = false, fresh = false, bound_on = false;
     uint32_t rate = 0, steps = 0, period = 0;
     int64_t boot_ns = 0, off_ns = 0, step_boot_ns = 0;
-    uint64_t step_hw = 0, written = 0;
+    uint64_t step_hw = 0, written = 0, bound = 0;
 };
 
 inline int64_t lpa_remaining_ms(const LpaSample& s, int64_t boot_ns)
@@ -111,6 +111,15 @@ inline int64_t lpa_remaining_ms(const LpaSample& s, int64_t boot_ns)
     if (!s.rate)
         return 0;
     uint64_t ahead = s.written > s.step_hw ? s.written - s.step_hw : 0;
+    int64_t left = int64_t(ahead * 1000 / s.rate) - (boot_ns - s.step_boot_ns) / 1000000;
+    return std::max<int64_t>(0, left);
+}
+
+inline int64_t lpa_bound_ms(const LpaSample& s, int64_t boot_ns)
+{
+    if (!s.bound_on || !s.rate)
+        return -1;
+    uint64_t ahead = s.bound > s.step_hw ? s.bound - s.step_hw : 0;
     int64_t left = int64_t(ahead * 1000 / s.rate) - (boot_ns - s.step_boot_ns) / 1000000;
     return std::max<int64_t>(0, left);
 }
@@ -686,7 +695,7 @@ private:
     std::atomic<bool> long_want_{false};
     std::atomic<uint32_t> long_epoch_{0};
     std::atomic<bool> lpa_on_{false};
-    SeqWords<14> lpa_words_;
+    SeqWords<16> lpa_words_;
     SeqWords<7> rb_words_;
     SeqWords<4> fade_words_;
     uint32_t rb_done_ = 0;

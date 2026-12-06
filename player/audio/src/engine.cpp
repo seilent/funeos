@@ -756,13 +756,14 @@ void Engine::set_long_buffer(bool on)
 
 bool Engine::lpa_sample(LpaSample& s) const
 {
-    uint32_t w[14];
+    uint32_t w[16];
     if (!lpa_words_.load(w))
         return false;
     auto u64 = [&](int i) { return uint64_t(w[i + 1]) << 32 | w[i]; };
     s.on = w[0] & 1;
     s.full = w[0] & 2;
     s.fresh = w[0] & 4;
+    s.bound_on = w[0] & 8;
     s.rate = w[1];
     s.steps = w[2];
     s.period = w[3];
@@ -771,6 +772,7 @@ bool Engine::lpa_sample(LpaSample& s) const
     s.step_boot_ns = int64_t(u64(8));
     s.step_hw = u64(10);
     s.written = u64(12);
+    s.bound = u64(14);
     return true;
 }
 

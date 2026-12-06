@@ -13,7 +13,7 @@ namespace fd {
 
 namespace {
 
-const char* const kEndNames[] = {"none", "aborted", "rtc", "other", "retry", "key", "jack", "refill", "bt"};
+const char* const kEndNames[] = {"none", "aborted", "rtc", "other", "retry", "key", "jack", "refill", "bt", "bound"};
 
 }
 
@@ -97,7 +97,7 @@ bool SleepRun::start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode, b
     stage_ = SleepStage::Winding;
     at_ = now;
     alarm_at_ = alarm_at;
-    alarm_ = user_ = refill_ = 0;
+    alarm_ = user_ = refill_ = bound_ = 0;
     flag_ = flag;
     reply_ = -1;
     mode_ = mode;
@@ -184,10 +184,11 @@ SleepEnd SleepRun::woke_end(bool jack, int64_t j0)
 {
     bool play = mode_ == SleepMode::Play;
     int64_t at = s_.epoch();
-    SleepEnd timed = !play                     ? (alarm_ > 0 && at >= alarm_ ? SleepEnd::Rtc : SleepEnd::Other)
-                     : user_ > 0 && at >= user_ ? SleepEnd::Rtc
-                     : at >= refill_            ? SleepEnd::Refill
-                                                : SleepEnd::Other;
+    SleepEnd timed = !play                       ? (alarm_ > 0 && at >= alarm_ ? SleepEnd::Rtc : SleepEnd::Other)
+                     : user_ > 0 && at >= user_   ? SleepEnd::Rtc
+                     : at >= refill_              ? SleepEnd::Refill
+                     : bound_ > 0 && at >= bound_ ? SleepEnd::Bound
+                                                  : SleepEnd::Other;
     WakeIrq irq = s_.wake_irq();
     bool key = p_.input_pending(), codec = !key && (play || timed != SleepEnd::Rtc) && jack_woke(j0);
     if (irq == WakeIrq::None && !play)
@@ -264,7 +265,13 @@ SleepWake SleepRun::prime(int64_t now)
         return abort("refill", 0, false);
     refill_ = wall + left;
     user_ = alarm_at_ >= 0 ? wall + std::max<int64_t>(1, (alarm_at_ - now + 999) / 1000) : 0;
+    int64_t next = ride_ ? p_.lpa_bound_ms() : -1;
+    bound_ = next >= 0 ? wall + std::max<int64_t>(1, (next + 999) / 1000) + kSleepBoundMarginS : 0;
+    if (bound_ >= refill_)
+        bound_ = 0;
     alarm_ = user_ ? std::min(user_, refill_) : refill_;
+    if (bound_)
+        alarm_ = std::min(alarm_, bound_);
     e = s_.arm(alarm_);
     if (e)
         return abort("alarm", e, false);
@@ -273,8 +280,8 @@ SleepWake SleepRun::prime(int64_t now)
     if (sync_due_)
         io.sync();
     s_.log("enter play boot " + std::to_string(io.boot_ms()) + " alarm " + std::to_string(user_) + " refill " +
-           std::to_string(refill_) + " battery " + std::to_string(p_.battery()) + " flag " + (flag_ ? "1" : "0") +
-           " rtc " + std::to_string(wall));
+           std::to_string(refill_) + " bound " + std::to_string(bound_) + " battery " + std::to_string(p_.battery()) +
+           " flag " + (flag_ ? "1" : "0") + " rtc " + std::to_string(wall));
     window_ = io.mono_ms();
     count_job(now);
     return {};

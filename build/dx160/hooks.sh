@@ -107,8 +107,8 @@ EOF
             echo "$n $v" | text 644 etc/funeos/gpufloor
             while read -r p s m; do
                 [[ -f $vendor/$s ]] || die "no $vendor/$s, set FUNEOS_DX160_VENDOR to the OTA's vendor tree"
-                v=$(md5sum < "$vendor/$s" | cut -c1-32)
-                [[ $v == "$m" ]] || die "$vendor/$s md5 $v, build/dx160/vendor.txt has $m"
+                v=$(sha256sum < "$vendor/$s" | cut -c1-64)
+                [[ $v == "$m" ]] || die "$vendor/$s sha256 $v, build/dx160/vendor.txt has $m"
                 add 644 "$vendor/$s" "$p" vendor
             done < "$repo/build/dx160/vendor.txt"
             if package bt; then
@@ -290,12 +290,12 @@ hook_verify_extra() {
         "gl at $g in etc/passwd and etc/group, S10 mounts vendor read only and gives gl dri/card1, pvr_sync and ion," \
         "root:gl 660 on its one grant line, usr/bin/funeos-gl 0:0 755 for driver $v"
     while read -r p s m; do
-        [[ $(md5sum < "$t/rn/$p" | cut -c1-32) == "$m" ]] || die "$p in the image is not md5 $m, its build/dx160/vendor.txt row"
+        [[ $(sha256sum < "$t/rn/$p" | cut -c1-64) == "$m" ]] || die "$p in the image is not sha256 $m, its build/dx160/vendor.txt row"
     done < "$repo/build/dx160/vendor.txt"
     rel=$(hook_kernel kv release)
     grep -qaF -- "vermagic=$rel " "$t/rn/lib/modules/$rel/bcmdhd.ko" ||
         die "lib/modules/$rel/bcmdhd.ko is missing or not built for the $rel kernel"
-    echo "fw-dx160: $(wc -l < "$repo/build/dx160/vendor.txt") vendor files at their build/dx160/vendor.txt md5," \
+    echo "fw-dx160: $(wc -l < "$repo/build/dx160/vendor.txt") vendor files at their build/dx160/vendor.txt sha256," \
         "lib/modules/$rel/bcmdhd.ko with vermagic $rel"
 }
 

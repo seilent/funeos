@@ -651,7 +651,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             if (dev_name_ok(v))
                 p.dev_name = v;
         } else if (k == "companion") {
-            if (v == "on" || v == "off")
+            if (board::kCompanionCleared && (v == "on" || v == "off"))
                 p.companion = v == "on";
         } else if (k == "streaming") {
             if (board::kHasWifi && (v == "on" || v == "off"))

@@ -122,7 +122,7 @@ trait kAicWifiHelperMs 20000
 trait kWebPeers 0
 trait kSleep 1
 trait kLateStage 0
-trait kLdacSink 0
+trait kLdacSink 1
 trait kNumidMute 0
 trait kNumidPort 0
 trait kNumidFilter 0
@@ -150,7 +150,7 @@ trait kRunAheadMs 0
 trait kJackDetectMs 0
 trait kLpaSleep 0
 trait kBtRidesSleep 0
-trait kBtUart ""
+trait kBtUart "ttyS0"
 trait kWakeIrqRtc {"RTC alarm"}
 trait kWakeIrqBt {}
 trait kSleepWithRoute 0
@@ -207,7 +207,7 @@ trait kMixBands 0
 trait kFlatRuns 0
 trait kMoveGroundCut 0
 trait kSaverPhases 4
-trait kBtCleared 0
+trait kBtCleared 1
 trait kReceiverPeriod 512
 trait kReceiverPeriods 4
 trait kPcmRateMin 44100

@@ -32,9 +32,11 @@ A105_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "vendor/", "mnt/", "ru
 DX160_ROOTS = STAGE_ROOTS + ["etc/init.d/S10_dx160_early", "usr/bin/funeos-early", "usr/bin/umtprd",
                              "usr/libexec/funeos-wifi/funeos-wifi", "usr/libexec/funeos-wifi/udhcpc.script",
                              "usr/sbin/wpa_supplicant", "sbin/insmod", "sbin/rmmod", "sbin/ifconfig", "sbin/route",
-                             "sbin/udhcpc", "bin/uname", "bin/mktemp"]
+                             "sbin/udhcpc", "bin/uname", "bin/mktemp",
+                             "usr/libexec/funeos-bt/funeos-bt", "usr/libexec/funeos-bt/bluetoothd",
+                             "usr/libexec/funeos-bt/bluealsad", "usr/bin/brcm_patchram_plus", "usr/bin/dbus-daemon"]
 DX160_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "vendor/", "mnt/", "run/")
-DX160_MARKERS = STAGE_MARKERS | {"usr/bin/funeos-abrefill", "usr/bin/funeos-wdt", "usr/libexec/funeos-bt/funeos-bt"}
+DX160_MARKERS = STAGE_MARKERS | {"usr/bin/funeos-abrefill", "usr/bin/funeos-wdt"}
 
 
 OWN = {

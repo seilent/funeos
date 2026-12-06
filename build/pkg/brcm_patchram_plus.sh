@@ -23,7 +23,7 @@ mkdir -p "$dst.part/licenses"
 "$cc" $cflags -w -static -Wl,--gc-sections -o "$dst.part/brcm_patchram_plus" "$c"
 "$bin/$tc_host-strip" "$dst.part/brcm_patchram_plus"
 pkg_elf "$dst.part/brcm_patchram_plus"
-for o in enable_hci no2bytes baudrate patchram tosleep; do
+for o in enable_hci no2bytes baudrate patchram tosleep bd_addr use_baudrate_for_download; do
     grep -qx "$o" <(strings "$dst.part/brcm_patchram_plus") || { echo "$me: no option $o" >&2; exit 1; }
 done
 cat "$c.COPYING" "$cache/Apache-2.0.txt" > "$dst.part/licenses/brcm_patchram_plus.txt"

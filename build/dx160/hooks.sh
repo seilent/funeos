@@ -7,6 +7,10 @@ hook_kernel() {
             ;;
         inputs)
             avb=$("$repo/build/a105/avb/tools.sh")
+            if package bt; then
+                bpp=$(FUNEOS_PKG_ARCH=$arch "$repo/build/pkg/brcm_patchram_plus.sh") ||
+                    die "build/pkg/brcm_patchram_plus.sh $arch failed"
+            fi
             ;;
         check)
             local n want size have
@@ -107,6 +111,10 @@ EOF
                 [[ $v == "$m" ]] || die "$vendor/$s md5 $v, build/dx160/vendor.txt has $m"
                 add 644 "$vendor/$s" "$p" vendor
             done < "$repo/build/dx160/vendor.txt"
+            if package bt; then
+                add 755 "$bpp/brcm_patchram_plus" usr/bin/brcm_patchram_plus pkg
+                add 644 "$bpp/licenses/brcm_patchram_plus.txt" usr/share/doc/funeos/licenses/brcm_patchram_plus.txt license
+            fi
             ;;
         ramdisk_rows)
             local f

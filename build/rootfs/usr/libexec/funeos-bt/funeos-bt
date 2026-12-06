@@ -21,6 +21,7 @@ case $board in
     a105) fam=a105 ;;
     ap80) fam=ap80 ;;
     a30) fam=mt8590 ;;
+    dx160) fam=dx160 ;;
     *) fam= ;;
 esac
 dname="fune $board"
@@ -305,6 +306,19 @@ chip_v1() {
         --bd_addr "$a"
 }
 
+chip_dx160() {
+    local chip fw a
+    chip=$(cat "$r/sys/class/rkwifi/chip" 2>/dev/null)
+    case $chip in
+        AP6255) fw=BCM4345C0.hcd ;;
+        *) failed "rkwifi chip '$chip', the image carries the AP6255 patch only" ;;
+    esac
+    conf "$dname"
+    a=$(bdaddr "$r/data/funeos/bt/bt_macaddr.txt")
+    start hciattach "$r/usr/bin/brcm_patchram_plus" --enable_hci --baudrate 1500000 --no2bytes \
+        --patchram "$r/lib/firmware/brcm/$fw" "$r/dev/ttyS0" --tosleep=50000 --use_baudrate_for_download --bd_addr "$a"
+}
+
 sdio_aic() {
     local v
     for v in "$r"/sys/bus/sdio/devices/*/vendor; do
@@ -458,7 +472,7 @@ cmd_init() {
         say "rfkill cycled"
     fi
     rm -f "$sock" "$r"/data/funeos/bt/lib/bluetooth/*/admin_policy_settings
-    case $fam in a105 | mt8590) machine_id ;; esac
+    case $fam in a105 | mt8590 | dx160) machine_id ;; esac
     start bus "$r/usr/bin/dbus-daemon" --config-file="$etc/system.conf" --nofork --nopidfile
     wait_for 2 bus_up || failed "no bus socket"
     say "bus socket up"
@@ -466,6 +480,7 @@ cmd_init() {
         x1600) if [ -n "$aic" ]; then chip_aic; else chip_v1; fi ;;
         a105) chip_a105 ;;
         mt8590) chip_mt8590 ;;
+        dx160) chip_dx160 ;;
         *) chip_ap80 ;;
     esac
     if [ $fam = mt8590 ]; then

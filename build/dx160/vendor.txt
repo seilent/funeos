@@ -1,3 +1,4 @@
 lib/modules/4.4.103/bcmdhd.ko lib/modules/wifi/bcmdhd.ko 01eff37ee9a4c692e9c2bb88978505d6
 lib/firmware/bcmdhd/fw_bcm43455c0_ag.bin etc/firmware/fw_bcm43455c0_ag.bin 466568dfb2c65df8d3029fd35e214b8d
 lib/firmware/bcmdhd/nvram_ap6255.txt etc/firmware/nvram_ap6255.txt ed7809b05d07f5c2ca40681c83db36a9
+lib/firmware/brcm/BCM4345C0.hcd etc/firmware/BCM4345C0.hcd d6313cb3835f7645240e2ad63ff152ab

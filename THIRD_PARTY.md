@@ -78,7 +78,7 @@ funeOS's own code, nothing more. Each image carries the license texts of its com
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
-## umtprd (`/usr/bin/umtprd`, TempoTec V1, HiBy R1 and Sony NW-A105)
+## umtprd (`/usr/bin/umtprd`, TempoTec V1, HiBy R1, Sony NW-A105 and iBasso DX160)
 
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
@@ -99,7 +99,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | all | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
-## Sony NW-A105 Tools
+## Sony NW-A105 and iBasso DX160 Tools
 
 | Binary | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|---|
@@ -114,6 +114,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `btmgmt` | ncurses | 6.6 | X11-distribute-modifications-variant | https://invisible-island.net/ncurses/ | `ncurses-6.6.tar.gz` |
 | `dbus-daemon` | dbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` |
 | `dbus-daemon` | Expat | 2.9.0 | MIT | https://libexpat.github.io/ | `expat-2.9.0.tar.xz` |
+| `brcm_patchram_plus` (DX160) | brcm-patchram-plus | AsteroidOS `8b4a2d84` | Apache-2.0 | https://github.com/AsteroidOS/brcm-patchram-plus | `brcm_patchram_plus-8b4a2d84.c`, `brcm_patchram_plus-8b4a2d84.c.COPYING` (`src/main.c` and `COPYING`, fetched by `build/pkg/brcm_patchram_plus.sh`) |
 | all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | all | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
@@ -170,10 +171,10 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `/usr/share/alsa/` (V1, R1) | alsa-lib 1.2.16.1 `src/conf/` | LGPL-2.1-or-later |
 | `/etc/inittab` (V1, R1) | Buildroot 2020.02.1 `package/busybox/inittab` (Copyright (C) 2001 Erik Andersen) | GPL-2.0-or-later |
 | `/etc/mdev.conf` (V1, R1) | Buildroot 2020.02.1 `package/busybox/mdev.conf` | GPL-2.0-or-later |
-| `/usr/libexec/funeos-wifi/udhcpc.script` (V1, R1) | Buildroot 2020.02.1 `package/busybox/udhcpc.script` | GPL-2.0-or-later |
-| `/etc/mke2fs.conf` (NW-A105) | e2fsprogs 1.47.1 `misc/mke2fs.conf.in`, trimmed | GPL-2.0-only |
+| `/usr/libexec/funeos-wifi/udhcpc.script` (V1, R1, NW-A105, DX160) | Buildroot 2020.02.1 `package/busybox/udhcpc.script` | GPL-2.0-or-later |
+| `/etc/mke2fs.conf` (NW-A105, DX160) | e2fsprogs 1.47.1 `misc/mke2fs.conf.in`, trimmed | GPL-2.0-only |
 
-## CA Certificates (TempoTec V1, HiBy R1 and Sony NW-A105)
+## CA Certificates (TempoTec V1, HiBy R1, Sony NW-A105 and iBasso DX160)
 
 | Data | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
@@ -186,11 +187,11 @@ The faces are in `/usr/share/funeos/fonts` unless a row gives another path.
 | Font | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
 | Selawik | 1.01 | OFL-1.1 | https://github.com/microsoft/Selawik | `OFL.txt` installed next to the faces |
-| Noto Sans Arabic (V1, R1, NW-A105) | 2.013 | OFL-1.1 | https://github.com/notofonts/arabic | `NotoSansArabic-OFL.txt` installed next to the faces |
-| Noto Sans Hebrew (V1, R1, NW-A105) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
-| Noto Serif JP Regular, subset to `player/gfx/fontserif.txt` (V1, R1, NW-A105) | 2.003 | OFL-1.1 | https://github.com/notofonts/noto-cjk | `NotoSerifJP-OFL.txt` installed next to the face |
+| Noto Sans Arabic (V1, R1, NW-A105, DX160) | 2.013 | OFL-1.1 | https://github.com/notofonts/arabic | `NotoSansArabic-OFL.txt` installed next to the faces |
+| Noto Sans Hebrew (V1, R1, NW-A105, DX160) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
+| Noto Serif JP Regular, subset to `player/gfx/fontserif.txt` (V1, R1, NW-A105, DX160) | 2.003 | OFL-1.1 | https://github.com/notofonts/noto-cjk | `NotoSerifJP-OFL.txt` installed next to the face |
 | Noto Sans S Chinese DemiLight (`/usr/resource/fonts/default.otf`; the stock file on the V1, R1 and AP80) | 1.000, noto-cjk `a384263c` | Apache-2.0 | https://github.com/googlefonts/noto-cjk | `noto-cjk-a384263c-LICENSE` |
-| NanumGothic Bold (`/usr/resource/fonts/Korean.ttf`; Debian fonts-nanum 20140930-1 on the NW-A105, the stock file on the AP80, a modified subset of the stock file named funeOS Hangul on the V1 and R1) | 3.020 | OFL-1.1 | https://sources.debian.org/src/fonts-nanum/20140930-1/ | `fonts-nanum-20140930-1-copyright` |
+| NanumGothic Bold (`/usr/resource/fonts/Korean.ttf`; Debian fonts-nanum 20140930-1 on the NW-A105 and DX160, the stock file on the AP80, a modified subset of the stock file named funeOS Hangul on the V1 and R1) | 3.020 | OFL-1.1 | https://sources.debian.org/src/fonts-nanum/20140930-1/ | `fonts-nanum-20140930-1-copyright` |
 | CS ChatThaiUI (`/usr/resource/fonts/Thai.ttf`; the stock file on the V1 and R1, not loaded) | v1 | CC-BY-4.0 | http://boonuni.org | not attached (the stock file, unchanged) |
 
 - Copyright 2015, Microsoft Corporation (www.microsoft.com), with Reserved Font Name Selawik.
@@ -227,6 +228,9 @@ These parts of the images are not built here.
   and Bluetooth firmware, the stock fonts
 - R1: the AIC8800D80 firmware from the AICSemi archive, with no license text
 - AP80: HiBy's stock 3.10 kernel and rootfs
+- DX160: iBasso's 4.4.103 kernel and dtb (the dtb with one pin group added), and from the 1.09 OTA vendor tree
+  `bcmdhd.ko` (DHD 1.579.77.41.2, modinfo `license=GPL and additional rights`), `fw_bcm43455c0_ag.bin`,
+  `nvram_ap6255.txt` and `BCM4345C0.hcd`, the three firmware files with no license text
 
 ## Copyright Notices
 
@@ -271,6 +275,7 @@ These parts of the images are not built here.
   Swetland <swetland@frotz.net>.
 - libmincrypt: Copyright 2008, The Android Open Source Project.
 - wpa_supplicant: Copyright (c) 2002-2026, Jouni Malinen <j@w1.fi> and contributors. All Rights Reserved.
+- brcm-patchram-plus: Copyright (C) 2009-2011 Broadcom Corporation.
 - Expat: Copyright (c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper, Copyright (c) 2001-2025 Expat
   maintainers.
 - ncurses: Copyright 2018-2024,2025 Thomas E. Dickey, Copyright 1998-2017,2018 Free Software Foundation, Inc.
@@ -288,9 +293,9 @@ Each file in `/usr/share/doc/funeos/licenses/` is named after its component: `mu
 `alsa-lib.txt`, `alsa-utils.txt`, `dbus.txt`, `glib.txt`, `pcre2.txt`, `libffi.txt`, `sbc.txt`, `libopenaptx.txt`,
 `libopenaptx-readme.txt`, `ldacBT.txt`, `libldac.txt`, `libldac-notice.txt`, `libldac-dec.txt`,
 `libldac-dec-notice.txt`, `umtprd.txt`, `mbedtls.txt`, `mtd-utils.txt`, `busybox.txt`, `linux.txt`, `android-tools.txt`,
-`mincrypt.txt`, `e2fsprogs.txt`, `wpa_supplicant.txt`, `libnl.txt`, `expat.txt`, `readline.txt`, `ncurses.txt`,
-`ca-certificates.txt`, `noto-cjk.txt`, `nanum.txt`, `chatthai.txt`. `unicode.txt` covers the Unicode data in the
-FriBidi and HarfBuzz tables. `linux.txt` covers the kernel, its modules and the AIC8800 modules.
+`mincrypt.txt`, `e2fsprogs.txt`, `wpa_supplicant.txt`, `libnl.txt`, `brcm_patchram_plus.txt`, `expat.txt`,
+`readline.txt`, `ncurses.txt`, `ca-certificates.txt`, `noto-cjk.txt`, `nanum.txt`, `chatthai.txt`. `unicode.txt` covers
+the Unicode data in the FriBidi and HarfBuzz tables. `linux.txt` covers the kernel, its modules and the AIC8800 modules.
 
 ## Patents
 

@@ -90,12 +90,12 @@ inline const char* lpa_why_name(uint32_t why)
     return why <= LpaAhead ? names[why] : "?";
 }
 
-enum LostWhy : uint32_t { LostPipe, LostJackOut, LostJackUnknown, LostAhead, LostStuck, LostOpen };
+enum LostWhy : uint32_t { LostPipe, LostJackOut, LostJackUnknown, LostAhead, LostStuck, LostOpen, LostWait };
 
 inline const char* lost_why_name(uint32_t why)
 {
-    static const char* const names[] = {"pipe", "jack out", "jack unknown", "run ahead", "stuck", "open"};
-    return why <= LostOpen ? names[why] : "?";
+    static const char* const names[] = {"pipe", "jack out", "jack unknown", "run ahead", "stuck", "open", "wait"};
+    return why <= LostWait ? names[why] : "?";
 }
 
 bool seq_after(uint32_t a, uint32_t b);

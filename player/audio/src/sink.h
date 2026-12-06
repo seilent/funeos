@@ -207,6 +207,8 @@ public:
         return false;
     }
     virtual bool open_refused() const { return false; }
+    virtual bool open_waits() const { return false; }
+    virtual bool node_free() const { return true; }
     virtual int lock(bool required, const char*& what, size_t& size)
     {
         (void)required;

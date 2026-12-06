@@ -135,6 +135,8 @@ public:
     void waiting(Wait kind) override { cur_->waiting(kind); }
     bool retune(const PcmFormat& in, SinkInfo& info) override;
     bool open_refused() const override { return cur_->open_refused(); }
+    bool open_waits() const override { return cur_->open_waits(); }
+    bool node_free() const override { return (want_alt_.load() ? b_ : a_)->node_free(); }
     int lock(bool required, const char*& what, size_t& size) override
     {
         const char* w = nullptr;

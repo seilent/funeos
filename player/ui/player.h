@@ -440,6 +440,7 @@ public:
     std::vector<std::string> remote_paths() const;
     bool buffering() const { return buffering_; }
     bool no_output() const { return no_output_ || (eng_ && eng_->down()); }
+    bool output_waits() const { return wait_out_; }
     bool dsd_source() const;
     uint32_t live_delay(uint32_t token) const { return token && token == live_tok_ ? live_frames_ : UINT32_MAX; }
     void clear_live_delay() { live_tok_ = 0; }
@@ -646,7 +647,7 @@ private:
     uint32_t link_off_ = 0;
     mutable int64_t link_high_ = -1;
     mutable std::unordered_set<uint64_t> missing_;
-    bool buffering_ = false, no_output_ = false;
+    bool buffering_ = false, no_output_ = false, wait_out_ = false;
     PlayThrough through_ = PlayThrough::Off;
     uint32_t through_key_ = 0;
     mutable std::vector<uint32_t> rows_;

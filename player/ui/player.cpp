@@ -3401,9 +3401,10 @@ bool Player::tick(int64_t now)
             session_.lost(w);
             bool pressed = w == press_word_;
             bool stale = pressed || fa::seq_after(eng_->reopen_word(), w >> 8);
-            if ((w & 0xff) != fa::LostPipe && playing() && !stale)
+            bool pauses = (w & 0xff) != fa::LostPipe && (w & 0xff) != fa::LostWait;
+            if (pauses && playing() && !stale)
                 lost_pause(fa::lost_why_name(w & 0xff));
-            else if ((w & 0xff) != fa::LostPipe && pressed && playing() && eng_->paused() && !want_) {
+            else if (pauses && pressed && playing() && eng_->paused() && !want_) {
                 if (lost_hook_)
                     lost_hook_();
                 if (eng_->loss_word() == w)
@@ -4080,10 +4081,13 @@ void Player::take_words(uint32_t loss, uint32_t first)
         if (!fresh[i])
             continue;
         word_seq_ = q[i];
-        if (i)
-            no_output_ = false;
-        else if ((loss & 0xff) == fa::LostOpen || (loss & 0xff) == fa::LostStuck)
-            no_output_ = true;
+        uint32_t why = loss & 0xff;
+        if (i) {
+            no_output_ = wait_out_ = false;
+        } else {
+            no_output_ = no_output_ || why == fa::LostOpen || why == fa::LostStuck || why == fa::LostWait;
+            wait_out_ = why == fa::LostWait;
+        }
     }
 }
 

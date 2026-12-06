@@ -21244,8 +21244,9 @@ void App::power_tick(int64_t now)
         end_off_ = true;
         settings_.set_info(settings_info(), now);
     }
-    if ((player_ && player_->playing()) || phone_.active || idle_hold_ || con_hold_ || hub_.scanning() ||
-        (link_ && (link_->web_active() || link_->latched())) || (sys_ && sys_->formatting()) || card)
+    if ((player_ && player_->playing() && !player_->output_waits()) || phone_.active || idle_hold_ || con_hold_ ||
+        hub_.scanning() || (link_ && (link_->web_active() || link_->latched())) || (sys_ && sys_->formatting()) ||
+        card)
         idle_from_ = now;
     if ((player_ && player_->playing()) || phone_.active || quiet_hold_ || con_hold_ || hub_.scanning() ||
         (link_ && (link_->web_active() || link_->latched())) ||

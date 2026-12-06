@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <sound/asound.h>
+#include <sys/ioctl.h>
 #include <time.h>
 #include <tinyalsa/asoundlib.h>
 #include <unistd.h>
@@ -56,6 +58,32 @@ bool AlsaSink::internal_card()
     if (c >= 0)
         card_ = unsigned(c);
     return c >= 0;
+}
+
+bool AlsaSink::holder() const
+{
+    char path[160];
+    snprintf(path, sizeof path, "%s/controlC%u", dev_dir_.c_str(), card_);
+    int fd = ::open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    struct snd_pcm_info info{};
+    info.device = device_;
+    info.subdevice = 0;
+    info.stream = SNDRV_PCM_STREAM_PLAYBACK;
+    int r = ioctl(fd, SNDRV_CTL_IOCTL_PCM_INFO, &info);
+    ::close(fd);
+    return r == 0 && info.subdevices_count > 0 && info.subdevices_avail == 0;
+}
+
+bool AlsaSink::held()
+{
+    if (!holder())
+        return false;
+    open_waits_ = true;
+    if (Engine::debug())
+        fprintf(stderr, "funeos: pcm card %u device %u held by another process, waiting\n", card_, device_);
+    return true;
 }
 
 uint32_t AlsaSink::down_rate(const PcmFormat& in, uint32_t channels, uint32_t top) const
@@ -134,7 +162,7 @@ bool AlsaSink::open_at(const PcmFormat& in, uint32_t channels, uint32_t rate, co
     OutFormat cands[3];
     int ncand = out_candidates(in, cands);
     SinkGeometry g = sink_geometry(rate, req, pmin, pmax, cmin, cmax);
-    for (int i = 0; i < ncand && !pcm_ && !open_err_; i++) {
+    for (int i = 0; i < ncand && !pcm_ && !open_err_ && !open_waits_; i++) {
         enum pcm_format pf = pcm_formats[int(cands[i])];
         if (pp && !pcm_params_format_test(pp, pf))
             continue;
@@ -145,9 +173,18 @@ bool AlsaSink::open_at(const PcmFormat& in, uint32_t channels, uint32_t rate, co
         cfg.period_count = g.count;
         cfg.format = pf;
         cfg.start_threshold = req.start_one ? g.period : req.start;
-        struct pcm* p = pcm_open(card_, device_, PCM_OUT | PCM_MONOTONIC | PCM_NORESTART, &cfg);
+        struct pcm* p = pcm_open(card_, device_, PCM_OUT | PCM_MONOTONIC | PCM_NORESTART | PCM_NONBLOCK, &cfg);
         int e = errno;
         if (p && pcm_is_ready(p)) {
+            int fd = pcm_get_file_descriptor(p);
+            int fl = fcntl(fd, F_GETFL);
+            if (fl < 0 || fcntl(fd, F_SETFL, fl & ~O_NONBLOCK) != 0) {
+                open_err_ = errno ? errno : EIO;
+                set_error(strerror(open_err_));
+                fprintf(stderr, "funeos: pcm open at %u Hz failed: %s, errno %d\n", rate, error_, open_err_);
+                pcm_close(p);
+                continue;
+            }
             if (pcm_get_rate(p) != rate) {
                 refined = true;
                 set_error("rate refined away");
@@ -166,11 +203,11 @@ bool AlsaSink::open_at(const PcmFormat& in, uint32_t channels, uint32_t rate, co
             pcm_info_.period = pcm_get_config(p)->period_size;
             pcm_info_.buffer = pcm_get_buffer_size(p);
         } else {
-            if (e != EINVAL)
+            if (e != EINVAL && !held())
                 open_err_ = e ? e : EIO;
             int shown = open_err_ ? open_err_ : e;
             set_error(strerror(shown));
-            if (open_err_ || Engine::debug())
+            if (open_err_ || (Engine::debug() && !open_waits_))
                 fprintf(stderr, "funeos: pcm open at %u Hz failed: %s, errno %d\n", rate, error_, shown);
             if (p)
                 pcm_close(p);
@@ -193,6 +230,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     close();
     error_[0] = 0;
     open_refused_ = false;
+    open_waits_ = false;
     open_err_ = 0;
     if (!fd::board::kPcmCleared && !test_cleared_.load()) {
         set_error("no pcm on this board before its silent checks");
@@ -205,7 +243,9 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         fprintf(stderr, "funeos: pcm open failed: no card %s\n", fd::board::kInternalCardId);
         return false;
     }
-    struct pcm_params* pp = pcm_params_get(card_, device_, PCM_OUT);
+    struct pcm_params* pp = pcm_params_get(card_, device_, PCM_OUT | PCM_NONBLOCK);
+    if (!pp && held())
+        return false;
     uint32_t chmin = 1, chmax = 2, rmin = 0, rmax = 0;
     if (pp) {
         chmin = pcm_params_get_min(pp, PCM_PARAM_CHANNELS);
@@ -259,7 +299,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         return false;
     }
     bool refined = false;
-    for (uint32_t k = 0; k < n && !pcm_; k++) {
+    for (uint32_t k = 0; k < n && !pcm_ && !open_waits_; k++) {
         uint32_t t = tries[k];
         if (direct && k && !refined)
             break;
@@ -283,7 +323,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         pcm_params_free(pp);
     if (!pcm_) {
         stage_.off();
-        open_refused_ = params && !open_err_;
+        open_refused_ = params && !open_err_ && !open_waits_;
         return false;
     }
     if (pcm_rate_ != in.rate && Engine::debug())

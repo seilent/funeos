@@ -396,13 +396,20 @@ void Engine::output_loop()
     const bool kept = route_kept();
     int64_t jack_wait_until = 0;
     int64_t t_due = 0, t_kept = 0, t_from = 0;
-    bool t_mix = false;
+    bool t_mix = false, t_wait = false;
     uint32_t t_step = 0, perm_fails = 0, perm_key = 0;
-    bool refused = false, mix_refused = false;
+    bool refused = false, mix_refused = false, node_held = false;
     auto end_keep = [&]() {
         t_due = t_kept = t_from = 0;
         t_step = 0;
-        t_mix = false;
+        t_mix = t_wait = false;
+    };
+    auto keep_step = [&]() {
+        uint32_t step = t_step ? std::min(t_step * 2, kKeepStepMaxMs) : kKeepStepMs;
+        bool moved = step != t_step;
+        t_step = step;
+        t_due = mono_ns() + int64_t(step) * 1000000;
+        return moved;
     };
     auto stop_keep_clock = [&]() {
         if (!t_from)
@@ -410,7 +417,7 @@ void Engine::output_loop()
         t_kept += mono_ns() - t_from;
         t_from = 0;
     };
-    bool resume_jack = false, resume_owed = false;
+    bool resume_jack = false, resume_owed = false, resume_wait = false;
     uint32_t waited_req = 0;
     auto held_for = [&](uint32_t q) {
         if (q && q != waited_req) {
@@ -1790,7 +1797,7 @@ void Engine::output_loop()
             if (!ph_from)
                 ph_from = pw;
         }
-        refused = mix_refused = false;
+        refused = mix_refused = node_held = false;
         rs_begin(true);
         if (port_cur != port_held && mixer_ && sink_->next_dac()) {
             mix_sync(MixMute, 1);
@@ -1827,6 +1834,7 @@ void Engine::output_loop()
         o.rate = f.rate / ratio;
         if (!sink_->open(o, si, req)) {
             refused = sink_->open_refused();
+            node_held = sink_->open_waits();
             return false;
         }
         if (ph)
@@ -1906,6 +1914,8 @@ void Engine::output_loop()
         SinkRequest plain{req_period_, req_count_};
         plain.start_one = out_pace_.load(std::memory_order_relaxed) && !(f.pad & kDopFlag);
         bool ok = lw && dac_open(f, si, lpa_geometry(f.rate), true);
+        if (!ok && lw && node_held)
+            return false;
         if (!ok && lw) {
             fail_epoch = short_epoch = long_epoch_.load();
             lp_cool = false;
@@ -2169,7 +2179,9 @@ void Engine::output_loop()
             rs_stop();
             reopen_from = 0;
             bool keep = !lv && !refused;
-            bool park = keep && sink_->own_dac();
+            bool held = keep && sink_->own_dac() && node_held;
+            bool park = keep && sink_->own_dac() && !held;
+            bool first = !t_wait;
             bool note = true;
             if (park) {
                 end_keep();
@@ -2190,10 +2202,8 @@ void Engine::output_loop()
                 t_kept = t_from = 0;
             }
             if (keep && !park) {
-                uint32_t step = t_step ? std::min(t_step * 2, kKeepStepMaxMs) : kKeepStepMs;
-                note = step != t_step;
-                t_step = step;
-                t_due = mono_ns() + int64_t(step) * 1000000;
+                note = keep_step();
+                t_wait = held;
             } else if (!keep && !lv && !perm_fails++) {
                 perm_key = r->track;
             }
@@ -2214,6 +2224,8 @@ void Engine::output_loop()
             if (park) {
                 paused = true;
                 loss_post(LostOpen);
+            } else if (held && first) {
+                loss_post(LostWait, false);
             } else if (lv && !refused && sink_->own_dac()) {
                 loss_post(LostOpen, false, r->gen == tok_gen ? tok_val : 0);
             }
@@ -2494,7 +2506,9 @@ void Engine::output_loop()
             sink_lost(jack_why());
             return;
         }
-        have_resume = false;
+        have_resume = resume_wait = false;
+        uint32_t step = t_step;
+        end_keep();
         if (sink_->down_ratio(fmt) != ratio) {
             rebuffer(LpaPause);
             return;
@@ -2516,21 +2530,30 @@ void Engine::output_loop()
             if (rs_wait)
                 fprintf(stderr, "funeos: output: open failed, pcm restart %u settled\n", rs_req);
             rs_stop();
+            bool lf = lv || (live && node_held);
             EngineEvent ev;
             ev.type = EngineEvent::OpenFailed;
             ev.fmt = fmt;
-            if (lv)
+            if (lf)
                 ev.track = kLiveTrack;
             post(ev);
-            if (!lv && !refused && sink_->own_dac()) {
+            if (!lf && !refused && sink_->own_dac() && node_held) {
+                have_resume = paused = resume_wait = true;
+                t_step = step;
+                keep_step();
+                if (!step)
+                    loss_post(LostWait, false);
+                return;
+            }
+            if (!lf && !refused && sink_->own_dac()) {
                 have_resume = true;
                 paused = true;
                 loss_post(LostOpen);
                 return;
             }
-            if (lv && !refused && sink_->own_dac())
+            if (lf && !refused && sink_->own_dac())
                 loss_post(LostOpen, false, live_tok);
-            if (lv)
+            if (lf)
                 add_drop(live_gen, live_gen + 1);
             forget_stream();
             return;
@@ -3006,6 +3029,17 @@ void Engine::output_loop()
             if (paused && !stalled && !out_hold_.load() && !paused_.load())
                 do_resume();
         }
+        if (resume_wait) {
+            bool probe = have_resume && !(jack_gone() && sink_->next_dac());
+            bool due = !probe || mono_ns() >= t_due;
+            if (due && probe && !sink_->node_free()) {
+                keep_step();
+            } else if (due) {
+                resume_wait = false;
+                if (paused && !stalled && !out_hold_.load() && !paused_.load())
+                    do_resume();
+            }
+        }
         auto vol_cmd = [](int w) { return OutputCmd{OutputCmd::Volume, 0, 0, (w & kVolNow) != 0, w & (kVolNow - 1)}; };
         OutputCmd oc, next;
         bool owed = false;
@@ -3087,7 +3121,7 @@ void Engine::output_loop()
                     quiet = false;
                 pause_at = oc.order;
                 resume_gated = false;
-                resume_jack = false;
+                resume_jack = resume_wait = false;
                 jack_wait_until = 0;
                 if (!paused)
                     do_pause();
@@ -3185,6 +3219,8 @@ void Engine::output_loop()
             sink_open_ = open;
             if (resume_jack)
                 out_w_.wait_deadline(WakeCmd, jack_wait_until, jack_ready);
+            else if (resume_wait)
+                out_w_.wait_deadline(WakeCmd, t_due, cmd_ready);
             else
                 out_w_.wait(WakeCmd, second_backstop(),
                             [&]() { return cmd_ready() || (resume_owed && !resume_held(false)); });
@@ -3383,6 +3419,10 @@ void Engine::output_loop()
         if (!open && t_due && !(r->fmt.pad & kLiveFlag) && mono_ns() < t_due) {
             sink_open_ = open;
             out_w_.wait_deadline(WakeCmd, t_due, cmd_ready);
+            continue;
+        }
+        if (!open && t_wait && !(r->fmt.pad & kLiveFlag) && !sink_->node_free()) {
+            keep_step();
             continue;
         }
         if (!open) {

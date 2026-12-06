@@ -27,6 +27,8 @@ public:
     ~AlsaSink() override { close(); }
     bool open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req = SinkRequest{}) override;
     bool open_refused() const override { return open_refused_; }
+    bool open_waits() const override { return open_waits_; }
+    bool node_free() const override { return !holder(); }
     int lock(bool required, const char*&, size_t&) override
     {
         stage_.require(required);
@@ -71,14 +73,17 @@ public:
 
     bool retune(const PcmFormat& in, SinkInfo& info) override;
     uint32_t pcm_rate() const { return pcm_rate_; }
-    void set_sound_dir(const std::string& dir)
+    void set_sound_dir(const std::string& dir, const std::string& dev = "/dev/snd")
     {
         sound_dir_ = dir;
+        dev_dir_ = dev;
         internal_ = slot_ ? -1 : 0;
     }
 
 private:
     bool internal_card();
+    bool holder() const;
+    bool held();
     uint32_t down_rate(const PcmFormat& in, uint32_t channels, uint32_t top) const;
     uint32_t up_rates(const PcmFormat& in, uint32_t channels, uint32_t* out) const;
     bool refused(uint32_t rate) const;
@@ -97,14 +102,14 @@ private:
     SinkInfo info_, pcm_info_;
     PcmFormat in_{};
     RateStage stage_;
-    std::string sound_dir_ = kSoundDir;
+    std::string sound_dir_ = kSoundDir, dev_dir_ = "/dev/snd";
     uint32_t rate_ = 0, pcm_rate_ = 0, lo_ = 0, hi_ = 0, ceil_ = 0;
     int internal_ = -1;
     void (*recover_)(void*, uint32_t) = nullptr;
     void* recover_ctx_ = nullptr;
     uint64_t pcm_written_ = 0, bound_at_ = 0;
     uint32_t bound_in_ = 0;
-    bool bound_ = false, exact_ = false, open_refused_ = false, gaps_ = false;
+    bool bound_ = false, exact_ = false, open_refused_ = false, open_waits_ = false, gaps_ = false;
     StartCost* cost_ = nullptr;
     bool cost_write_ = false;
     uint32_t refused_[kStdRateCount] = {};

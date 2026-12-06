@@ -872,12 +872,17 @@ size_t TileCache::make_room()
     size_t c = charged();
     if (bytes_ + c <= board::kMem.tiles || (room_mark_ == mark_ && room_rev_ == rev_ && c <= room_charge_))
         return 0;
+    size_t was = bytes_, n = map_.size();
     size_t freed = yield(bytes_ + c - board::kMem.tiles, nullptr, true);
     if (!freed) {
         room_mark_ = mark_;
         room_rev_ = rev_;
         room_charge_ = c;
+        log_info("funeos: tiles room charge %zu, bytes %zu of %zu, none yields\n", c, was, board::kMem.tiles);
+        return 0;
     }
+    log_info("funeos: tiles room charge %zu, bytes %zu of %zu, yielded %zu in %zu entries\n", c, was, board::kMem.tiles,
+             freed, n - map_.size());
     return freed;
 }
 

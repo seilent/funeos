@@ -1466,7 +1466,10 @@ lastlog() {
         }'
 }
 
-usb_word() { sed -n 's/^usbDebug=//p' "$1" 2> /dev/null | tail -n 1 | tr -d '\r '; }
+usb_word() {
+    sed -n 's/^[[:space:]]*usbDebug[[:space:]]*=[[:space:]]*//p' "$1" 2> /dev/null | tail -n 1 | tr -d '\r' |
+        sed 's/[[:space:]]*$//'
+}
 
 vol0() {
     [ -f "$d/state.json" ] || return 0

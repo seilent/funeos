@@ -150,8 +150,6 @@ const char* const kNoLockedRestore =
     "Android's boot image is not Sony's stock for this model; the locked restore is not available.";
 const char* const kStopRelockPart = "Android's {0} is not Sony's stock for this model, so the player cannot be relocked. "
                                     "Restore Android without relocking instead.";
-const char* const kUncheckedCopy = "The player was unlocked outside the installer, so the copy funeOS goes to could not "
-                                   "be checked.";
 const char* const kKeepConnected = "Do not turn the player off now. Keep it connected; this restarts the step.";
 const char* const kA30Lost = "The connection to the player was lost. Nothing was written. Unplug it, hold Power about "
                              "10 s, then run the installer again.";

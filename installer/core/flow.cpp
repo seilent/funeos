@@ -2146,12 +2146,8 @@ Flow::Step Flow::fastboot_step(const Seen& s)
     }
     if (unlocked != "yes")
         return fail("getvar unlocked reads " + unlocked);
-    if (!j_.has("unlock_done")) {
-        if (kind_ == "install" && !j_.has("unlock_start") && !j_.has("again") && !kept_record(j_) &&
-            j_.kept("f_state").empty())
-            note(kUncheckedCopy);
+    if (!j_.has("unlock_done"))
         j_.add("unlock_done", unix_text());
-    }
     if (!o.valid()) {
         fb.reboot();
         return again();

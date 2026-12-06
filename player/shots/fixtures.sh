@@ -23,6 +23,8 @@ magick -size 1000x1000 gradient:'#ff0000-#0000ff' -interlace PNG PNG24:img/adam7
 magick -size 1000x1000 gradient:'#ff0000-#0000ff' -interlace none PNG24:img/flat1000.png
 magick -size 400x400 gradient:'#00ff00-#ff00ff' -interlace PNG PNG24:img/adam7small.png
 magick -size 900x900 gradient:'#ffff00-#0000ff' -interlace PNG PNG24:img/adam7cap.png
+magick -seed 17 -size 1400x1400 plasma:'#304050-#d0b070' -blur 0x2 -interlace PNG PNG24:img/adam7_1400.png
+magick -seed 19 -size 300x300 plasma:'#503020-#70b0d0' -blur 0x1 -interlace PNG PNG24:img/adam7_300.png
 magick -seed 5 -size 800x800 plasma:'#203040-#c0a060' -interlace none -quality 92 img/noise800.jpg
 magick -seed 7 -size 1400x1400 plasma:'#304050-#d0b070' -blur 0x2 -sampling-factor 4:2:0 -interlace JPEG -quality 90 \
     img/prog1400.jpg

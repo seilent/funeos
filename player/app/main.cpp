@@ -2171,9 +2171,13 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
         v = x;
         return true;
     };
+    std::string pic;
     for (; n < f.size(); n++)
-        if (!stamp(f[n], "touch=", touch) && !stamp(f[n], "key=", key))
+        if (f[n].compare(0, 6, "cover=") == 0 && pic.empty() && f[n].size() > 6 && f[n].find('/') == std::string::npos)
+            pic = f[n].substr(6);
+        else if (!stamp(f[n], "touch=", touch) && !stamp(f[n], "key=", key))
             bad = true;
+    bad = bad || (!pic.empty() && !look.empty());
     int64_t to = (int64_t)secs * 1000, end = to;
     bad = bad || touch > to || key > to;
     if (!bad && touch >= 0)
@@ -2186,8 +2190,9 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
             styles += std::string(!i ? "" : i + 1 < (int)MvStyle::Count ? ", " : " or ") + mv_style_word((MvStyle)i);
         fprintf(stderr,
                 "funeos: FUNEOS_SHOT_SCREEN mvclip[:SECONDS[:latin][:STYLE][:song:FORM[:flat|:peak]]"
-                "[:touch=MS|:key=MS]], STYLE %s, FORM plain, sub, long, blank, dense, burst or sparse, MS with its "
-                "wake or fade inside SECONDS, FUNEOS_SHOT the frames dir\n",
+                "[:cover=FILE][:touch=MS|:key=MS]], STYLE %s, FORM plain, sub, long, blank, dense, burst or sparse, "
+                "FILE a picture in FUNEOS_SHOT_PICTURES as the folder art in place of flat or peak, MS with its wake "
+                "or fade inside SECONDS, FUNEOS_SHOT the frames dir\n",
                 styles.c_str());
         return 2;
     }
@@ -2198,7 +2203,13 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     }
     ShotScratch scratch("mvclip");
     std::string root = scratch.dir + "/root", data = scratch.dir + "/data", run = scratch.dir + "/run",
-                arts = scratch.dir + "/art", cover = env("FUNEOS_SHOT_PICTURES", "") + "/../render/base.jpg";
+                arts = scratch.dir + "/art", cover = env("FUNEOS_SHOT_PICTURES", "") + "/../render/base.jpg",
+                art_name = "cover.jpg";
+    if (!pic.empty()) {
+        size_t dot = pic.rfind('.');
+        cover = env("FUNEOS_SHOT_PICTURES", "") + "/" + pic;
+        art_name = "front" + (dot == std::string::npos ? std::string() : pic.substr(dot));
+    }
     const std::string kana_cue = "TITLE \"海辺の手紙\"\nPERFORMER \"灯台\"\nFILE \"mv.flac\" WAVE\n  TRACK 01 AUDIO\n"
                                  "    TITLE \"夜明けの駅\"\n    PERFORMER \"灯台\"\n    INDEX 01 00:00:00\n";
     const std::string latin_cue = "TITLE \"Harbour Letters\"\nPERFORMER \"Lantern Hill\"\nFILE \"mv.flac\" WAVE\n"
@@ -2230,7 +2241,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
                  read_file(paths().root + "/flac/cjk.flac", flac, 64 << 20) &&
                  (look.empty() ? read_file(cover, jpg, 64 << 20) : mvclip_cover(look, scratch.dir, jpg)) &&
                  write_atomic(root + "/mv.flac", flac.data(), flac.size()) &&
-                 write_atomic(root + "/cover.jpg", jpg.data(), jpg.size()) &&
+                 write_atomic(root + "/" + art_name, jpg.data(), jpg.size()) &&
                  write_atomic(root + "/mv.cue", cue.data(), cue.size());
     ScanStats st;
     std::shared_ptr<const Snapshot> snap =

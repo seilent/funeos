@@ -10743,9 +10743,9 @@ void App::dialog_accept(int64_t now)
                 if (leave_why_ == UsbLeave::Audio) {
                     pending_usb_dac_ = true;
                     usb_dac_leave_ = false;
-                } else if (leave_why_ == UsbLeave::Charge) {
+                } else if (leave_why_ == UsbLeave::Charge || leave_why_ == UsbLeave::Mtp) {
                     Prefs p = prefs();
-                    p.usb_mode = UsbMode::Charge;
+                    p.usb_mode = leave_why_ == UsbLeave::Mtp ? UsbMode::Mtp : UsbMode::Charge;
                     apply_prefs(p, now);
                     settings_.set_prefs(p, now);
                 }
@@ -14213,7 +14213,7 @@ bool App::usb_mode_to(UsbMode m, int64_t now)
         return true;
     }
     if (sys_ && m != UsbMode::Storage && m != UsbMode::Prompt && sys_->exported())
-        return open_leave(UsbLeave::Charge, now);
+        return open_leave(m == UsbMode::Mtp ? UsbLeave::Mtp : UsbLeave::Charge, now);
     if (sys_ && !sys_->set_usb_mode(m))
         return true;
     p.usb_mode = m;

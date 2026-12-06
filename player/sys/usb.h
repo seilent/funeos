@@ -25,7 +25,7 @@ inline std::vector<UsbMode> usb_picks()
         v.push_back(UsbMode::Mtp);
     return v;
 }
-enum class UsbLeave { Manual, Charge, PowerOff, Other, Audio };
+enum class UsbLeave { Manual, Charge, PowerOff, Other, Audio, Mtp };
 
 struct UsbPaths {
     std::string gadget, udc, online, session, charge, start_ok, feedback, inquiry, ffs, proc, script, fail, role;

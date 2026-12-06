@@ -757,6 +757,12 @@ bool Usb::leave(UsbLeave why)
     if (why == UsbLeave::Charge) {
         row_ = UsbMode::Charge;
         apply();
+    } else if (why == UsbLeave::Mtp) {
+        row_ = UsbMode::Mtp;
+        mtp_blocked_ = false;
+        failed_ = switch_failed_ = false;
+        tries_ = 0;
+        apply();
     }
     return true;
 }

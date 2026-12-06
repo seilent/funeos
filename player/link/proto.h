@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "34"},
+    {"minor", "35"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -313,6 +313,7 @@ inline constexpr EnumValue kEnums[] = {
     {"EQ_PRESET_OP", 2, "rename"},
     {"EQ_PRESET_OP", 3, "update"},
     {"EQ_PRESET_OP", 4, "resetCustom"},
+    {"EQ_PRESET_OP", 5, "exportPreset"},
     {"BLOCK_CMD", 0, "blockImage"},
     {"BLOCK_CMD", 1, "wrongArtist"},
     {"LYRICS_KIND", 0, "synced"},
@@ -376,7 +377,7 @@ inline constexpr EnumValue kEnums[] = {
     {"LYR_ROLE", 1, "translation"},
     {"LYR_ROLE", 2, "background"},
 };
-inline constexpr int kEnumCount = 167;
+inline constexpr int kEnumCount = 168;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -795,6 +796,7 @@ inline constexpr Tag kTags[] = {
     {"EQ_PRESET", 9, "gains", "Graphic", Kind::Rec, false},
     {"EQ_PRESET", 10, "target", "u32", Kind::U32, false},
     {"EQ_PRESET.reply", 1, "key", "str", Kind::Str, false},
+    {"EQ_PRESET.reply", 2, "file", "str", Kind::Str, false},
     {"ART_BLOCK", 1, "cmd", "BLOCK_CMD", Kind::Enum, false},
     {"ART_BLOCK", 2, "name", "str", Kind::Str, false},
     {"ART_BLOCK", 3, "mbid", "str", Kind::Str, false},
@@ -1260,12 +1262,12 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 785;
+inline constexpr int kTagCount = 786;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 34;
+inline constexpr int64_t minor = 35;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1664,6 +1666,7 @@ inline constexpr uint8_t remove = 1;
 inline constexpr uint8_t rename = 2;
 inline constexpr uint8_t update = 3;
 inline constexpr uint8_t resetCustom = 4;
+inline constexpr uint8_t exportPreset = 5;
 }
 namespace BLOCK_CMD {
 inline constexpr uint8_t blockImage = 0;
@@ -2166,6 +2169,7 @@ inline constexpr uint8_t target = 10;
 }
 namespace EQ_PRESET_reply {
 inline constexpr uint8_t key = 1;
+inline constexpr uint8_t file = 2;
 }
 namespace ART_BLOCK {
 inline constexpr uint8_t cmd = 1;

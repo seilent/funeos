@@ -23,6 +23,7 @@
 
 namespace fd {
 
+struct PersistMade;
 struct PlayReq;
 
 constexpr const char* kLinkDevDevice = "dev";
@@ -328,6 +329,7 @@ public:
     void hello(LinkHello& reply, uint64_t app_features) override;
     void command(LinkCommand& c, int64_t now) override;
     void lyrics_offset_set(uint64_t id);
+    void eq_exported(const PersistMade& m, int64_t now);
 
 private:
     struct EqPush {
@@ -719,6 +721,11 @@ private:
         uint64_t token = 0;
         LinkCommand c;
     };
+    struct EqExportWait {
+        uint32_t gen = 0;
+        uint64_t seq = 0;
+        LinkCommand c;
+    };
     struct PlayWait {
         uint32_t gen = 0, build = 0, token = 0, from = 0;
         LinkCommand c;
@@ -900,6 +907,7 @@ private:
     std::vector<uint32_t> svc_touched_;
     DelWait del_;
     bool del_wait_ = false;
+    std::vector<EqExportWait> eq_exports_;
     std::vector<PlayWait> play_waits_;
     PlEditReq pl_;
     bool pl_wait_ = false;

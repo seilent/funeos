@@ -1,6 +1,7 @@
 #include "server.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
@@ -19,6 +20,7 @@
 #include "../core/rand.h"
 #include "../lib/art.h"
 #include "../lib/index.h"
+#include "../lib/persist.h"
 #include "../lib/section.h"
 #include "../lib/util.h"
 #if FD_NET
@@ -1811,6 +1813,7 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
     bool sleep_end = c.body.has("sleepEnd") && c.body.u("kind", 255) == proto::val::DRAFT_KIND::sleep;
     uint8_t code = proto::err::refused;
     LinkResult res;
+    uint64_t made = 0;
     bool web = p.cls == LinkClass::web;
     if (!p.refused && c.type == m::SET)
         code = c.body.has("text") ? app_.link_set(c.body.str("text"), kept, refused, now, web, rich(p))
@@ -1822,8 +1825,12 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::staleRev;
     else if (!p.refused && c.type == m::EQ_SET)
         code = app_.link_eq_set(c.body, eq_out(p, c.body), now, eq_slots(p) > 2);
+    else if (!p.refused && c.type == m::EQ_PRESET &&
+             c.body.u("op", UINT64_MAX) == proto::val::EQ_PRESET_OP::exportPreset &&
+             std::any_of(eq_exports_.begin(), eq_exports_.end(), [&](const EqExportWait& w) { return w.gen == p.gen; }))
+        code = proto::err::busy;
     else if (!p.refused) {
-        res = app_.link_eq_preset(c.body, eq_out(p, c.body), key, now);
+        res = app_.link_eq_preset(c.body, eq_out(p, c.body), key, made, now);
         code = res.code;
     }
     refresh(now, false, c.type == m::DRAFT);
@@ -1832,9 +1839,24 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
     settings(p, now);
     if (pending)
         draft_wait_ = true;
-    log_info("funeos: companion %s seq %u, %s\n", name, c.seq, code ? "refused" : pending ? "pending" : "ok");
+    log_info("funeos: companion %s seq %u, %s\n", name, c.seq, code ? "refused" : pending || made ? "pending" : "ok");
+    if (code && res.text == kCardUnavailable) {
+        fail_card(p, c, now);
+        return;
+    }
     if (code) {
         p.s->fail(c, code, res.text ? res.text : link_err_text(code), now, refused, res.detail);
+        return;
+    }
+    if (made) {
+        EqExportWait e;
+        e.gen = p.gen;
+        e.seq = made;
+        e.c.type = c.type;
+        e.c.flags = c.flags;
+        e.c.seq = c.seq;
+        eq_exports_.push_back(std::move(e));
+        c.deferred = true;
         return;
     }
     LinkWriter w;
@@ -1851,6 +1873,30 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
         w.str(proto::tag::EQ_PRESET_reply::key, key);
     }
     p.s->reply(c, w, now);
+}
+
+void LinkServer::eq_exported(const PersistMade& m, int64_t now)
+{
+    auto it =
+        std::find_if(eq_exports_.begin(), eq_exports_.end(), [&](const EqExportWait& w) { return w.seq == m.seq; });
+    if (it == eq_exports_.end())
+        return;
+    EqExportWait w = std::move(*it);
+    eq_exports_.erase(it);
+    Peer* p = peer(w.gen);
+    if (!p)
+        return;
+    log_info("funeos: companion EQ_PRESET seq %u, export %s, err %d\n", w.c.seq, m.name.c_str(), m.err);
+    if (!m.err) {
+        LinkWriter r;
+        r.str(proto::tag::EQ_PRESET_reply::file, "EQ/" + m.name);
+        p->s->reply(w.c, r, now);
+    } else if (m.err == EROFS) {
+        p->s->fail(w.c, proto::err::readOnly, "card read only", now, {}, "check it on a computer");
+    } else {
+        fail_card(*p, w.c, now);
+    }
+    tick(*p, now);
 }
 
 namespace {

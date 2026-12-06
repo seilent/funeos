@@ -20774,7 +20774,7 @@ void App::list_stamp()
         favs_->set_card(id, gen);
 }
 
-ListEdit App::list_check(const std::string& src)
+ListEdit App::card_write_check() const
 {
     if (!card_ok() || (persist_ && persist_->holding()))
         return ListEdit::Card;
@@ -20782,6 +20782,13 @@ ListEdit App::list_check(const std::string& src)
     int w = root_access_ ? root_access_(root_.c_str(), W_OK) : ::access(root_.c_str(), W_OK);
     if (w != 0 && errno == EROFS)
         return ListEdit::ReadOnly;
+    return ListEdit::Ok;
+}
+
+ListEdit App::list_check(const std::string& src)
+{
+    if (ListEdit w = card_write_check(); w != ListEdit::Ok)
+        return w;
     list_stamp();
     if (favs_ && src == favs_->list().source) {
         if (favs_->failed()) {
@@ -25298,6 +25305,9 @@ void App::tick_at(int64_t now)
     if (prefs_)
         prefs_->tick(now);
     eqs_.tick(now);
+    for (const PersistMade& m : eqs_.take_exported())
+        if (link_)
+            link_->eq_exported(m, now);
     delete_tick(now);
     debug_tick(now);
     rename_tick(now);

@@ -572,7 +572,7 @@ public:
     uint8_t link_draft(const LinkBody& b, bool& pending, int64_t now, bool web = false);
     uint8_t link_eq_set(const LinkBody& b, int out, int64_t now, bool stages = false);
     uint32_t link_eq_target(int out) const { return eqs_.target(out); }
-    LinkResult link_eq_preset(const LinkBody& b, int out, std::string& key, int64_t now);
+    LinkResult link_eq_preset(const LinkBody& b, int out, std::string& key, uint64_t& made, int64_t now);
     uint32_t link_gen(int64_t now) const { return link_gen(prefs(), settings_info(), now); }
     uint32_t link_gen(const Prefs& p, const SettingsInfo& info, int64_t now) const;
     void link_closed();
@@ -2461,6 +2461,7 @@ private:
                                               int* genre_row = nullptr, std::vector<std::string>* keys = nullptr);
     std::vector<std::string> info_lines(const Snapshot& lib, uint32_t track, int& path_row);
     void list_stamp();
+    ListEdit card_write_check() const;
     ListEdit list_check(const std::string& src);
     ListEdit list_add(const std::string& src, const std::vector<uint32_t>& tracks, size_t cap, std::string& name,
                       int& added);

@@ -194,7 +194,7 @@ void graphic_wire(const int gains[fa::kEqStageBands], LinkWriter& w)
 
 const uint8_t kActOps[] = {proto::val::EQ_PRESET_OP::save, proto::val::EQ_PRESET_OP::update,
                            proto::val::EQ_PRESET_OP::resetCustom, proto::val::EQ_PRESET_OP::remove,
-                           proto::val::EQ_PRESET_OP::rename};
+                           proto::val::EQ_PRESET_OP::rename, proto::val::EQ_PRESET_OP::exportPreset};
 
 LinkResult eq_refusal(EqRefusal why)
 {
@@ -616,7 +616,7 @@ uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now, bool stages)
     return 0;
 }
 
-LinkResult App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64_t now)
+LinkResult App::link_eq_preset(const LinkBody& b, int o, std::string& key, uint64_t& made, int64_t now)
 {
     now = step_time(now);
     namespace op = proto::val::EQ_PRESET_OP;
@@ -625,8 +625,25 @@ LinkResult App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64
     bool save = what == op::save, replace = b.u("replace") != 0;
     bool graphic = b.u("mode") == proto::val::EQ_MODE::graphic;
     std::string name = b.str("name"), path = b.str("key");
-    if (what > op::resetCustom || b.u("mode") > proto::val::EQ_MODE::graphic || o == -1)
+    if (what > op::exportPreset || b.u("mode") > proto::val::EQ_MODE::graphic || o == -1)
         return LinkResult(proto::err::badValue);
+    if (what == op::exportPreset) {
+        if (o < 0 || !b.has("key"))
+            return LinkResult(proto::err::badValue);
+        LinkEq e;
+        link_eq_values(o, e);
+        if (!listed_op(e, op::exportPreset) || path != (eqs_.graphic(o) ? eqs_.preset(o) : eqs_.key(o)))
+            return LinkResult(proto::err::staleRev);
+        ListEdit w = card_write_check();
+        if (w == ListEdit::ReadOnly)
+            return LinkResult(proto::err::readOnly, "card read only", "check it on a computer");
+        if (w == ListEdit::Ok)
+            made = eqs_.export_preset(o);
+        if (!made)
+            return LinkResult(proto::err::busy, kCardUnavailable);
+        log_info("funeos: companion EQ_PRESET op %u, %s\n", (unsigned)what, path.c_str());
+        return LinkResult();
+    }
     if (what == op::resetCustom) {
         if (o < 0)
             return LinkResult(proto::err::badValue);
@@ -948,8 +965,7 @@ void App::link_eq_values(int o, LinkEq& e) const
     e.origin = r.origin;
     e.act.clear();
     for (EqAct a : r.acts)
-        if (a != EqAct::Export)
-            e.act.push_back(kActOps[(int)a]);
+        e.act.push_back(kActOps[(int)a]);
     const EqProfileI* parametric = &eqs_.custom(o);
     for (const EqSource& s : eqs_.sources())
         if (s.path == eqs_.key(o))

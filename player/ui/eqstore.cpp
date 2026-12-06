@@ -2182,11 +2182,11 @@ std::string EqStore::import_name(const std::string& base, bool graphic) const
     return "";
 }
 
-bool EqStore::export_preset(int out)
+uint64_t EqStore::export_preset(int out)
 {
     std::string path = preset_path(out);
     if (path.empty() || !persist_)
-        return false;
+        return 0;
     bool g = graphic_dir(path);
     std::string text, name = preset_name(path);
     if (g)
@@ -2195,7 +2195,14 @@ bool EqStore::export_preset(int out)
         text = eq_autoeq_text(source(path)->profile);
     exports_.push_back(persist_->write_new(root_ + "/EQ", eq_export_base(name), g ? ".ini" : " ParametricEQ.txt",
                                            std::vector<uint8_t>(text.begin(), text.end())));
-    return true;
+    return exports_.back();
+}
+
+std::vector<PersistMade> EqStore::take_exported()
+{
+    std::vector<PersistMade> out;
+    out.swap(exported_);
+    return out;
 }
 
 void EqStore::imported(bool read, bool parsed, fa::EqFitEnd end, const fa::EqProfile& p)
@@ -2893,7 +2900,11 @@ bool EqStore::tick(int64_t now)
                     n.resize(n.size() - tail.size());
             notes_.push_back(m.err ? eq_card_note(m.err) : std::make_pair(std::string("exported"), n));
             made = made || !m.err;
+            exported_.push_back(m);
         }
+        for (uint64_t q : exports_)
+            if (q < below)
+                exported_.push_back({q, "", ECANCELED});
         exports_.erase(std::remove_if(exports_.begin(), exports_.end(), [below](uint64_t q) { return q < below; }),
                        exports_.end());
         if (made) {

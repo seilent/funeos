@@ -10,7 +10,7 @@ dec hello 0.body.minor 0
 dec hello 0.body.appVersion 0.1.0
 act hello accept
 vec hello_reply dev
-hex hello_reply bc000101010001040046444350020200010003020022000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
+hex hello_reply bc000101010001040046444350020200010003020023000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
 hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ffff0000000000600e0400070000000f04000300000010040004000000111a00010a00
 hex hello_reply 6865616470686f6e6573020a004845414450484f4e4553111800010900626c7565746f6f7468020900424c5545544f4f54481201000012010001120100021201
 hex hello_reply 0003
@@ -21,7 +21,7 @@ dec hello_reply 0.flags 0x01
 dec hello_reply 0.seq 1
 dec hello_reply 0.body.magic 1346585670
 dec hello_reply 0.body.major 1
-dec hello_reply 0.body.minor 34
+dec hello_reply 0.body.minor 35
 dec hello_reply 0.body.board ap80
 dec hello_reply 0.body.version 20261016.9d125d2
 dec hello_reply 0.body.screenW 360
@@ -9216,9 +9216,9 @@ act eq_origin accept
 vec eq_act dev
 hex eq_act 800013005700080a006865616470686f6e6573020600637573746f6d0f010001100400000000001801000018010004042a00010400e2ffffff02200001010001
 hex eq_act 0204002200000003040040420f00040400ecffffff0504008d000000050400030000000604000300000007010000090100000a03006f66660d0400030000000e
-hex eq_act 040003000000930013005800080900626c7565746f6f7468021a002f646174612f66756e656f732f65712f4844203635302e7478740f01000110040000000000
-hex eq_act 1801000118010002042a00010400e2ffffff022000010100010204002200000003040040420f00040400ecffffff0504008d0000000504000300000006040003
-hex eq_act 00000007010000090100000a03006f66660d0400030000000e040003000000
+hex eq_act 040003000000970013005800080900626c7565746f6f7468021a002f646174612f66756e656f732f65712f4844203635302e7478740f01000110040000000000
+hex eq_act 180100011801000218010005042a00010400e2ffffff022000010100010204002200000003040040420f00040400ecffffff0504008d00000005040003000000
+hex eq_act 0604000300000007010000090100000a03006f66660d0400030000000e040003000000
 dec eq_act 0.len 128
 dec eq_act 0.type EQ
 dec eq_act 0.flags 0x00
@@ -9242,7 +9242,7 @@ dec eq_act 0.body.mode parametric
 dec eq_act 0.body.graphicKey off
 dec eq_act 0.body.graphicOffset 3
 dec eq_act 0.body.graphicTotal 3
-dec eq_act 1.len 147
+dec eq_act 1.len 151
 dec eq_act 1.type EQ
 dec eq_act 1.flags 0x00
 dec eq_act 1.seq 88
@@ -9252,6 +9252,7 @@ dec eq_act 1.body.on true
 dec eq_act 1.body.target 0
 dec eq_act 1.body.act[0] remove
 dec eq_act 1.body.act[1] rename
+dec eq_act 1.body.act[2] exportPreset
 dec eq_act 1.body.ints.preamp10 -30
 dec eq_act 1.body.ints.band[0].type peak
 dec eq_act 1.body.ints.band[0].grid 34
@@ -9320,3 +9321,34 @@ dec eq_preset_reset_custom_reply 0.type EQ_PRESET
 dec eq_preset_reset_custom_reply 0.flags 0x01
 dec eq_preset_reset_custom_reply 0.seq 90
 act eq_preset_reset_custom_reply accept
+vec eq_preset_export app
+hex eq_preset_export 320037045b0001010005031a002f646174612f66756e656f732f65712f4844203635302e747874070a006865616470686f6e657308010000
+dec eq_preset_export 0.len 50
+dec eq_preset_export 0.type EQ_PRESET
+dec eq_preset_export 0.flags 0x04
+dec eq_preset_export 0.seq 91
+dec eq_preset_export 0.body.op exportPreset
+dec eq_preset_export 0.body.key /data/funeos/eq/HD 650.txt
+dec eq_preset_export 0.body.slot headphones
+dec eq_preset_export 0.body.mode parametric
+act eq_preset_export accept
+vec eq_preset_export_reply dev
+hex eq_preset_export_reply 1d0037015b00021a0045512f48442036353020506172616d657472696345512e747874
+re eq_preset_export_reply eq_preset_export
+dec eq_preset_export_reply 0.len 29
+dec eq_preset_export_reply 0.type EQ_PRESET
+dec eq_preset_export_reply 0.flags 0x01
+dec eq_preset_export_reply 0.seq 91
+dec eq_preset_export_reply 0.body.file EQ/HD 650 ParametricEQ.txt
+act eq_preset_export_reply accept
+vec eq_preset_export_read_only dev
+hex eq_preset_export_read_only 2e0037035b000101000b020e00636172642072656164206f6e6c79041600636865636b206974206f6e206120636f6d7075746572
+re eq_preset_export_read_only eq_preset_export
+dec eq_preset_export_read_only 0.len 46
+dec eq_preset_export_read_only 0.type EQ_PRESET
+dec eq_preset_export_read_only 0.flags 0x03
+dec eq_preset_export_read_only 0.seq 91
+dec eq_preset_export_read_only 0.body.code 11
+dec eq_preset_export_read_only 0.body.text card read only
+dec eq_preset_export_read_only 0.body.detail check it on a computer
+act eq_preset_export_read_only accept

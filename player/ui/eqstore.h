@@ -17,6 +17,7 @@
 namespace fd {
 
 class Persist;
+struct PersistMade;
 
 constexpr int kEqOutputs = 2;
 constexpr int kEqSlots = 2 * kEqOutputs;
@@ -260,7 +261,8 @@ public:
     std::string find_equal(bool graphic, const EqProfileI& p, const int gains[fa::kEqStageBands]) const;
     int preset_room(bool graphic) const;
     bool snap_profile(const EqSnap& s, EqProfileI& out) const;
-    bool export_preset(int out);
+    uint64_t export_preset(int out);
+    std::vector<PersistMade> take_exported();
     bool exporting() const { return !exports_.empty(); }
     bool card_key(const std::string& key) const;
     const std::vector<EqBackup>& backups() const { return backups_; }
@@ -432,6 +434,7 @@ private:
     std::map<std::string, Pending> pending_;
     std::vector<std::pair<std::string, std::string>> notes_;
     std::vector<uint64_t> exports_;
+    std::vector<PersistMade> exported_;
     bool full_noted_ = false;
     bool dirty_[kEqSlots] = {};
     int64_t changed_[kEqSlots] = {};

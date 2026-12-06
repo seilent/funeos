@@ -846,6 +846,8 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
             w.str(t::imageVersion, hello_.image_version);
         if (hello_.pkg_min_seq)
             w.u32(t::pkgMinSeq, hello_.pkg_min_seq);
+        if (hello_.pkg_go_min && ((hello_.features >> proto::feature::pkgGo) & 1))
+            w.u32(t::pkgGoMin, hello_.pkg_go_min);
         if (!hello_.pkg_armed.empty())
             w.str(t::pkgArmed, hello_.pkg_armed);
     }

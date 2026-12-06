@@ -257,19 +257,19 @@ struct GetDone {
 enum class UpdCode : uint8_t { Ok, BadValue, Other, NoSpace, ReadOnly, WriteError, Busy, Md5, Offset, Signature, Older, Kept };
 
 struct UpdJob {
-    enum Kind : uint8_t { Begin, Data, End, Hold };
+    enum Kind : uint8_t { Begin, Data, End, Hold, Drop };
     Kind kind = Begin;
     uint32_t id = 0, size = 0, offset = 0, min_seq = 0, refused_seq = 0;
-    std::string md5, sha, sig, build, refused;
+    std::string md5, sha, sig, build, refused, name;
     std::vector<uint8_t> bytes;
-    bool pkg = false, minor = false;
+    bool pkg = false, minor = false, go = false;
 };
 
 struct UpdDone {
     UpdJob::Kind kind = UpdJob::Begin;
     uint32_t id = 0, offset = 0, seq = 0;
     UpdCode code = UpdCode::Ok;
-    bool pkg = false;
+    bool pkg = false, go = false;
     std::string word, pin_version, name, sha, version;
 };
 
@@ -732,7 +732,8 @@ private:
     UpdCode pkg_begin(const UpdJob& j, UpdDone& d);
     UpdCode pkg_sums(const std::string& path, uint8_t* sha, uint8_t* elf, bool& tail);
     UpdCode pkg_store(UpdDone& d, uint32_t min_seq);
-    void pkg_mark(UpdDone& d, const std::string& name, uint32_t min_seq);
+    UpdCode pkg_mark(UpdDone& d, const std::string& name, uint32_t min_seq);
+    void go_drop(const std::string& name);
     std::string pkg_dir() const { return card_dir_ + "/player"; }
     void get_busy(const GetJob& j);
     void boot_job(BootJob& j);

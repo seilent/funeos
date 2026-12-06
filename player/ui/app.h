@@ -623,11 +623,20 @@ public:
     bool link_play_busy() const;
     bool link_battery_ok() const { return !sys_ || sys_->battery_ok(); }
     bool link_minor() const { return prefs().minor_updates; }
-    uint32_t link_pkg_min_seq() const { return sys_ ? sys_->pl_min_seq() : 0; }
-    std::string link_pkg_armed() const { return arm_.on && prefs().minor_updates ? arm_.version : ""; }
+    uint32_t link_pkg_min_seq(bool refused = true) const { return sys_ ? sys_->pl_min_seq(refused) : 0; }
+    std::string link_pkg_armed() const
+    {
+        return go_.on ? go_.version : arm_.on && prefs().minor_updates ? arm_.version : "";
+    }
+    bool link_go_pending() const { return go_.on && !go_waits(false); }
+    uint32_t link_pkg_go_min() const
+    {
+        FwRefused r;
+        return link_pkg_min_seq(!(link_pkg_refused(r) && fw_fixable(r.word)));
+    }
     bool link_pkg_refused(FwRefused& r) const { return sys_ && sys_->pl_refused(r); }
     void link_update_ready(int64_t now, bool package, const std::string& name, const std::string& sha,
-                           const std::string& version, uint32_t seq);
+                           const std::string& version, uint32_t seq, bool go = false);
     void link_ask_done(const LinkAnswer& a, int64_t now);
     void set_bt_sending(bool sending);
     void set_bt_holding(bool holding) { bt_holding_ = holding; }
@@ -2325,12 +2334,16 @@ private:
     void open_news(int64_t now);
     void pl_tick(int64_t now);
     void pl_done(const PlDone& d, int64_t now);
-    void pl_end(FwQuiet q, const std::string& name, const std::string& pin, int64_t now);
+    void pl_end(FwQuiet q, const std::string& name, const std::string& pin, int64_t now, bool go = false);
     void pl_drop(const std::string& name, bool copy);
+    void go_drop(const std::string& name);
     void pl_toast(const std::string& title, const std::string& sub, int64_t now);
+    void pl_note(bool held, const std::string& title, const std::string& sub, int64_t now);
     void auto_notice(int64_t now);
     bool quiet_idle(int64_t now) const;
-    bool quiet_waits() const;
+    struct PlArm;
+    bool quiet_waits(const PlArm& a) const;
+    bool go_waits(bool transfer = true) const;
     void minor_changed(bool on);
     void fw_notes(const FwImage& m);
     bool fw_open() const;
@@ -4344,7 +4357,7 @@ private:
         int battery = -1;
         bool on = false;
     };
-    PlArm arm_;
+    PlArm arm_, go_;
     FwImage pl_prompt_;
     FwList pl_list_;
     std::vector<FwQuiet> pl_ends_;
@@ -4352,7 +4365,7 @@ private:
     std::vector<std::pair<std::string, std::string>> pl_toasts_;
     std::vector<FwChange> news_;
     int64_t quiet_from_ = 0, pl_toast_at_ = 0;
-    bool pl_start_ = true, pl_prompt_due_ = false, pl_ok_ = false, quiet_hold_ = false;
+    bool pl_start_ = true, pl_prompt_due_ = false, pl_ok_ = false, quiet_hold_ = false, pl_dark_ = false;
     std::function<bool()> keepk_healthy_;
     Lyrics lyrics_;
     Dir lyr_dir_ = Dir::Ltr;

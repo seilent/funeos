@@ -2331,12 +2331,17 @@ bool ArtService::settle()
         for (const GetJob& j : gets_)
             get_busy(j);
         gets_.clear();
-        for (const UpdJob& j : upds_) {
+        std::deque<UpdJob> drops;
+        for (UpdJob& j : upds_) {
+            if (j.kind == UpdJob::Drop) {
+                drops.push_back(std::move(j));
+                continue;
+            }
             if (j.kind == UpdJob::Data)
                 backlog_ -= j.bytes.size();
             upd_busy(j);
         }
-        upds_.clear();
+        upds_.swap(drops);
         posted = true;
     }
     for (bool pkg : {false, true})
@@ -2474,6 +2479,10 @@ void ArtService::update(UpdJob j)
                 backlog_ += j.bytes.size();
             upds_.push_back(std::move(j));
             cv_.notify_one();
+            return;
+        }
+        if (j.kind == UpdJob::Drop) {
+            upds_.push_back(std::move(j));
             return;
         }
         upd_busy(j);
@@ -3052,24 +3061,48 @@ UpdCode ArtService::pkg_store(UpdDone& d, uint32_t min_seq)
         unlink((base + ".inf").c_str());
         unlink((base + ".sig.part").c_str());
         fsync_dir(dir);
-        pkg_mark(d, "funeos-player/" + name + ".fnpl", min_seq);
+        code = pkg_mark(d, "funeos-player/" + name + ".fnpl", min_seq);
         fsync_dir(pkg_dir());
         stat_card();
     }
     return code;
 }
 
-void ArtService::pkg_mark(UpdDone& d, const std::string& name, uint32_t min_seq)
+UpdCode ArtService::pkg_mark(UpdDone& d, const std::string& name, uint32_t min_seq)
 {
     d.name = name;
     d.sha = statement_hash(pkg_.sig);
     d.version = pkg_.pl.version;
     d.seq = pkg_.pl.seq;
-    std::string rec = d.name + " " + d.sha + "\n", armed = data_ + "/player.armed";
-    if (minor_.load() && d.seq < min_seq)
+    std::string armed = data_ + "/player.armed", go = data_ + "/player.go", path = d.go ? go : armed;
+    std::string rec = d.name + " " + d.sha + (d.go ? " " + std::to_string(d.seq) : "") + "\n";
+    if (!d.go && !minor_.load())
+        return UpdCode::Ok;
+    if (d.seq < min_seq) {
         log_info("funeos: %s not armed, seq %u under %u\n", d.name.c_str(), d.seq, min_seq);
-    else if (minor_.load() && !write_atomic(armed, rec.data(), rec.size(), "", 0600))
-        log_info("funeos: %s not written\n", armed.c_str());
+        if (d.go)
+            d.word = "older";
+        return d.go ? UpdCode::Older : UpdCode::Ok;
+    }
+    if (!write_atomic(path, rec.data(), rec.size(), "", 0600)) {
+        log_info("funeos: %s not written\n", path.c_str());
+        return d.go ? UpdCode::WriteError : UpdCode::Ok;
+    }
+    if (d.go)
+        return UpdCode::Ok;
+    std::string g = read_mark(go), seq = g.substr(g.rfind(' ') + 1);
+    if (!g.empty() && (g.compare(0, d.name.size() + 1, d.name + " ") == 0 ||
+                       (!seq.empty() && seq.size() <= 10 && seq.find_first_not_of("0123456789") == std::string::npos &&
+                        std::stoull(seq) < d.seq)))
+        unlink(go.c_str());
+    return UpdCode::Ok;
+}
+
+void ArtService::go_drop(const std::string& name)
+{
+    std::string go = data_ + "/player.go";
+    if (name.empty() || read_mark(go).compare(0, name.size() + 1, name + " ") == 0)
+        unlink(go.c_str());
 }
 
 void ArtService::upd_job(UpdJob& j)
@@ -3078,10 +3111,15 @@ void ArtService::upd_job(UpdJob& j)
         upd_acked(j.id);
         return;
     }
+    if (j.kind == UpdJob::Drop) {
+        go_drop(j.name);
+        return;
+    }
     UpdDone d;
     d.kind = j.kind;
     d.id = j.id;
     d.pkg = j.pkg;
+    d.go = j.go;
     if (!j.pkg && board::kUpdateKind == board::UpdateKind::None) {
         if (j.kind == UpdJob::Data)
             return;
@@ -3139,10 +3177,10 @@ void ArtService::upd_job(UpdJob& j)
             upd_spoil(pkg_);
         } else if (!pkg_.stored.empty()) {
             log_info("funeos: %s already stored, confirmed\n", pkg_.stored.c_str());
-            pkg_mark(d, pkg_.stored.substr(card_root_.size() + 1), j.min_seq);
+            d.code = pkg_mark(d, pkg_.stored.substr(card_root_.size() + 1), j.min_seq);
         } else {
             d.code = pkg_store(d, j.min_seq);
-            if (d.code == UpdCode::Ok)
+            if (d.code == UpdCode::Ok || !d.name.empty())
                 pkg_.bad.clear();
         }
         pkg_.active = false;

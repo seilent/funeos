@@ -66,7 +66,7 @@ struct PlJob {
     std::string card, name, sha, record, build;
     uint64_t need = 0;
     uint32_t seq = 0;
-    bool copy = false;
+    bool copy = false, go = false;
 };
 
 struct PlDone {

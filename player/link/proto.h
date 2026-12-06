@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "27"},
+    {"minor", "28"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -199,8 +199,9 @@ inline constexpr Code kFeatures[] = {
     {"about", 54},
     {"playerPkg", 56},
     {"lyricsSyl", 57},
+    {"pkgGo", 59},
 };
-inline constexpr int kFeatureCount = 54;
+inline constexpr int kFeatureCount = 55;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -503,6 +504,7 @@ inline constexpr Tag kTags[] = {
     {"HELLO.reply", 30, "imageVersion", "str", Kind::Str, false},
     {"HELLO.reply", 31, "pkgMinSeq", "u32", Kind::U32, false},
     {"HELLO.reply", 32, "pkgArmed", "str", Kind::Str, false},
+    {"HELLO.reply", 33, "pkgGoMin", "u32", Kind::U32, false},
     {"BYE", 1, "reason", "BYE_REASON", Kind::Enum, false},
     {"BYE", 2, "major", "u16", Kind::U16, false},
     {"BYE", 3, "minor", "u16", Kind::U16, false},
@@ -1058,10 +1060,12 @@ inline constexpr Tag kTags[] = {
     {"PKG_BEGIN", 2, "size", "u32", Kind::U32, false},
     {"PKG_BEGIN", 3, "sha", "bytes", Kind::Bytes, false},
     {"PKG_BEGIN", 4, "sig", "bytes", Kind::Bytes, false},
+    {"PKG_BEGIN", 5, "go", "bool", Kind::Bool, false},
     {"PKG_BEGIN.reply", 1, "offset", "u32", Kind::U32, false},
     {"PKG_DATA", 1, "offset", "u32", Kind::U32, false},
     {"PKG_DATA", 2, "data", "bytes", Kind::Bytes, false},
     {"PKG_END", 1, "sha", "bytes", Kind::Bytes, false},
+    {"PKG_END", 2, "go", "bool", Kind::Bool, false},
     {"PKG_ABORT", 1, "offset", "u32", Kind::U32, false},
     {"PKG_ABORT", 2, "code", "ABORT_CODE", Kind::Enum, false},
     {"LRC_DOC", 1, "track", "u64", Kind::U64, false},
@@ -1236,12 +1240,12 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 769;
+inline constexpr int kTagCount = 772;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 27;
+inline constexpr int64_t minor = 28;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1394,6 +1398,7 @@ inline constexpr int rowPages = 53;
 inline constexpr int about = 54;
 inline constexpr int playerPkg = 56;
 inline constexpr int lyricsSyl = 57;
+inline constexpr int pkgGo = 59;
 }
 
 namespace msg {
@@ -1766,6 +1771,7 @@ inline constexpr uint8_t imageBuild = 29;
 inline constexpr uint8_t imageVersion = 30;
 inline constexpr uint8_t pkgMinSeq = 31;
 inline constexpr uint8_t pkgArmed = 32;
+inline constexpr uint8_t pkgGoMin = 33;
 }
 namespace BYE {
 inline constexpr uint8_t reason = 1;
@@ -2575,6 +2581,7 @@ inline constexpr uint8_t board = 1;
 inline constexpr uint8_t size = 2;
 inline constexpr uint8_t sha = 3;
 inline constexpr uint8_t sig = 4;
+inline constexpr uint8_t go = 5;
 }
 namespace PKG_BEGIN_reply {
 inline constexpr uint8_t offset = 1;
@@ -2585,6 +2592,7 @@ inline constexpr uint8_t data = 2;
 }
 namespace PKG_END {
 inline constexpr uint8_t sha = 1;
+inline constexpr uint8_t go = 2;
 }
 namespace PKG_ABORT {
 inline constexpr uint8_t offset = 1;

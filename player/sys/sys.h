@@ -187,11 +187,12 @@ public:
     bool fw_hand(const FwImage& m, bool keep, std::string& line, bool quiet = false);
     bool pl_job(PlJob j);
     bool pl_running() const { return pl_.running(); }
-    uint32_t pl_min_seq() const;
+    uint32_t pl_min_seq(bool refused = true) const;
     bool pl_refuse(const std::string& line);
     bool pl_refused(FwRefused& r) const;
     bool pl_locked() const { return exists(run_ + "/plslot.lock"); }
     bool pl_dev() const { return exists(data_ + "/dev/funeos"); }
+    bool pl_go() const { return exists(data_ + "/player.go"); }
     bool pl_dark() const;
     std::string run_note(const std::string& name) const;
     bool set_run_note(const std::string& name, const std::string& text);

@@ -29,7 +29,7 @@ LinkWriter link_about_rec(const LinkAboutLine& a);
 
 struct LinkHello {
     std::string board, version, image_build, image_version, pkg_armed;
-    uint32_t pkg_min_seq = 0;
+    uint32_t pkg_min_seq = 0, pkg_go_min = 0;
     uint16_t screen_w = 0, screen_h = 0, backdrop_w = 0, backdrop_h = 0;
     uint32_t idle_ms = (uint32_t)proto::keepaliveIdleMs, busy_ms = (uint32_t)proto::keepaliveBusyMs;
     uint64_t features = 0;

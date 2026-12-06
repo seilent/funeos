@@ -626,7 +626,7 @@ std::string fw_pl_why(const std::string& w, const std::string& pin)
            : w == "changed"                     ? "the file changed since it was picked"
            : w == "busy"                        ? "try again in a minute"
            : w == "card"                        ? "the card was busy"
-           : w == "handoff"                     ? "the install did not start"
+           : w == "handoff" || w == "fit"       ? "the install did not start"
            : w == "rescue"                      ? rescue
            : w == "bound"                       ? "the check took too long"
                                                 : "the file did not read";
@@ -713,6 +713,8 @@ bool fw_refusal(const std::string& word)
             return true;
     return false;
 }
+
+bool fw_fixable(const std::string& word) { return word == "space" || word == "handoff" || word == "rescue"; }
 
 bool fw_refused(const std::string& line, FwRefused& r)
 {

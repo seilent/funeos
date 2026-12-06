@@ -9019,7 +9019,7 @@ int64_t App::saver_line_due() const
 }
 
 void App::link_update_ready(int64_t now, bool package, const std::string& name, const std::string& sha,
-                            const std::string& version, uint32_t seq)
+                            const std::string& version, uint32_t seq, bool go)
 {
     now = step_time(now);
     PlJob j;
@@ -9037,12 +9037,38 @@ void App::link_update_ready(int64_t now, bool package, const std::string& name, 
         pl_jobs_.push_back(j);
         return;
     }
+    if (go) {
+        if (seq <= sig::running_seq()) {
+            log_info("funeos: %s runs already, no install\n", name.c_str());
+            return;
+        }
+        uint32_t min = link_pkg_go_min();
+        if (seq < min) {
+            log_info("funeos: %s not armed, seq %u under %u\n", name.c_str(), seq, min);
+            pl_note(off_, "fune " + version + " not installed", fw_pl_why("older", ""), now);
+            go_drop(name);
+            return;
+        }
+        if (go_.on && go_.name == name && go_.sha == sha)
+            return;
+        arm_ = PlArm{};
+        pl_drop("", false);
+        go_ = PlArm{};
+        go_.name = name;
+        go_.sha = sha;
+        go_.version = version;
+        go_.seq = seq;
+        go_.on = true;
+        return;
+    }
     if (prefs().minor_updates) {
         if (seq < link_pkg_min_seq()) {
             log_info("funeos: %s not armed, seq %u under %u\n", name.c_str(), seq, link_pkg_min_seq());
             toast_.show(now, "fune " + version + " not installed", fw_pl_why("older", ""));
             return;
         }
+        if (go_.on && (go_.name == name || go_.seq < seq))
+            go_ = PlArm{};
         arm_ = PlArm{};
         arm_.name = name;
         arm_.sha = sha;
@@ -9059,7 +9085,7 @@ void App::start_dark(int64_t now)
 {
     off_ = true;
     off_at_ = sleep_from_ = now;
-    black_pending_ = true;
+    black_pending_ = pl_dark_ = true;
     if (player_)
         player_->set_screen_off(true);
     log_info("funeos: screen off at start after a quiet install\n");
@@ -9069,6 +9095,14 @@ void App::pl_toast(const std::string& title, const std::string& sub, int64_t now
 {
     pl_toasts_.push_back({title, sub});
     pl_toast_at_ = now;
+}
+
+void App::pl_note(bool held, const std::string& title, const std::string& sub, int64_t now)
+{
+    if (held)
+        pl_toast(title, sub, now);
+    else
+        toast_.show(now, title, sub);
 }
 
 void App::auto_notice(int64_t now)
@@ -9095,17 +9129,26 @@ void App::auto_notice(int64_t now)
                 {false, false});
 }
 
-bool App::quiet_waits() const
+bool App::quiet_waits(const PlArm& a) const
 {
-    const std::string& w = arm_.wait;
-    return sys_ && ((w == "battery" && sys_->battery() <= arm_.battery && !sys_->powered() && !sys_->charging()) ||
-                    (w == "busy" && sys_->pl_locked()) || (w == "card" && sys_->mounts() == arm_.mounts) ||
+    const std::string& w = a.wait;
+    return sys_ && ((w == "battery" && sys_->battery() <= a.battery && !sys_->powered() && !sys_->charging()) ||
+                    (w == "busy" && sys_->pl_locked()) || (w == "card" && sys_->mounts() == a.mounts) ||
                     (w == "dev" && sys_->pl_dev()));
 }
 
 bool App::quiet_idle(int64_t now) const
 {
-    return sys_ && now - std::max(quiet_from_, last_input_) >= kQuietIdleMs && sys_->battery_ok() && !quiet_waits();
+    return sys_ && now - std::max(quiet_from_, last_input_) >= kQuietIdleMs && sys_->battery_ok() &&
+           !quiet_waits(arm_);
+}
+
+bool App::go_waits(bool transfer) const
+{
+    return !sys_ || !card_mounted() || !upd_art_ || !sys_->battery_ok() || quiet_waits(go_) ||
+           (transfer && link_ && link_->latched()) || sys_->exported() || sys_->usb_mtp_up() || sys_->card_changing() ||
+           sys_->card_run() || sys_->poweroff_wanted() || update_hold() ||
+           (sys_->update_checking() && !sys_->pl_running()) || upt_push_ || upt_pushed_ || upt_ready_ || rescue_;
 }
 
 void App::pl_drop(const std::string& name, bool copy)
@@ -9115,6 +9158,15 @@ void App::pl_drop(const std::string& name, bool copy)
     j.name = name;
     j.copy = copy && !name.empty();
     pl_jobs_.push_back(j);
+}
+
+void App::go_drop(const std::string& name)
+{
+    UpdJob j;
+    j.kind = UpdJob::Drop;
+    j.name = name;
+    if (upd_art_)
+        upd_art_->update(std::move(j));
 }
 
 void App::minor_changed(bool on)
@@ -9127,14 +9179,15 @@ void App::minor_changed(bool on)
     pl_drop("", false);
 }
 
-void App::pl_end(FwQuiet q, const std::string& name, const std::string& pin, int64_t now)
+void App::pl_end(FwQuiet q, const std::string& name, const std::string& pin, int64_t now, bool go)
 {
     const std::string& w = q.word;
     std::string t = "fune " + q.version;
-    bool own = !name.empty();
+    bool own = !name.empty() && !go;
+    auto note = [&](const std::string& title, const std::string& sub) { pl_note(!go || pl_dark_, title, sub, now); };
     log_info("funeos: quiet end %s %s %u\n", w.empty() ? "with no result" : w.c_str(), q.version.c_str(), q.seq);
     if (w == "ok") {
-        pl_toast(t + " installed", "about > what's new", now);
+        note(t + " installed", "about > what's new");
         pl_ok_ = pl_start_ = true;
         if (sys_)
             sys_->set_run_note("funeos.prune", "due");
@@ -9142,14 +9195,14 @@ void App::pl_end(FwQuiet q, const std::string& name, const std::string& pin, int
             arm_ = PlArm{};
         return;
     }
-    if (w == "dev") {
+    if (w == "dev" && !go) {
         if (own)
             arm_.wait = w;
         return;
     }
     if (w == "battery" || w == "busy" || w == "card" || w.empty()) {
         std::string key = q.version + " " + std::to_string(q.seq);
-        if (sys_ && sys_->run_note("funeos.transient") != key) {
+        if (!go && sys_ && sys_->run_note("funeos.transient") != key) {
             sys_->set_run_note("funeos.transient", key);
             if (own) {
                 arm_.wait = w;
@@ -9159,10 +9212,10 @@ void App::pl_end(FwQuiet q, const std::string& name, const std::string& pin, int
             return;
         }
         if (w == "battery")
-            pl_toast("battery under " + std::to_string(update_battery_min()) + "%", "charge or plug in first", now);
+            note("battery under " + std::to_string(update_battery_min()) + "%", "charge or plug in first");
         else
-            pl_toast(t + " not installed",
-                     w == "busy" ? "another install was running" : fw_pl_why(w.empty() ? "rescue" : w, ""), now);
+            note(t + " not installed",
+                 w == "busy" ? "another install was running" : fw_pl_why(w.empty() ? "rescue" : w, ""));
         if (own) {
             arm_ = PlArm{};
             pl_drop(name, false);
@@ -9170,12 +9223,12 @@ void App::pl_end(FwQuiet q, const std::string& name, const std::string& pin, int
         return;
     }
     bool refusal = fw_refusal(w);
-    bool shown = refusal || w == "signature" || w == "size" || w == "firmware" || w == "unsigned" || w == "cut";
+    bool shown = go || refusal || w == "signature" || w == "size" || w == "firmware" || w == "unsigned" || w == "cut";
     if (refusal && q.seq && sys_)
         sys_->pl_refuse(sys_->fw_build() + " " + std::to_string(q.seq) + " " + w);
     if (shown)
-        pl_toast(t + (w == "cut" ? " install cut off" : " not installed"),
-                 w == "cut" ? "" : fw_pl_why(w, pin.empty() ? "not for this firmware" : "for fune " + pin), now);
+        note(t + (w == "cut" ? " install cut off" : " not installed"),
+             w == "cut" ? "" : fw_pl_why(w, pin.empty() ? "not for this firmware" : "for fune " + pin));
     if (own) {
         arm_ = PlArm{};
         pl_drop(name, shown && w != "space" && w != "rescue");
@@ -9220,7 +9273,38 @@ void App::pl_done(const PlDone& d, int64_t now)
         }
         break;
     case PlJob::Quiet: {
-        if (!arm_.on || arm_.name != m.name)
+        if (go_.on && go_.name == d.job.name && go_.sha == d.job.sha) {
+            std::string line, w = d.ok ? "" : m.word.empty() ? "file" : m.word;
+            if (w == "battery") {
+                go_.wait = w;
+                go_.battery = sys_->battery();
+                break;
+            }
+            if (w == "bound" || w == "fit") {
+                pl_note(off_, "fune " + go_.version + " not installed", fw_pl_why(w, ""), now);
+                go_ = PlArm{};
+                break;
+            }
+            if (w.empty() && (go_waits() || !sys_->fw_hand(m, false, line, true))) {
+                if (go_waits())
+                    break;
+                w = "changed";
+            }
+            if (!w.empty()) {
+                pl_note(off_, "fune " + go_.version + " not installed", fw_pl_why(w, "for fune " + m.pin_version), now);
+                go_drop(go_.name);
+                go_ = PlArm{};
+                break;
+            }
+            log_info("funeos: go handoff %s\n", line.c_str());
+            sys_->set_run_note("funeos.go", go_.name + " " + go_.sha);
+            sys_->set_run_note("funeos.screen", off_ ? "dark" : "lit");
+            kbd_.close();
+            rescue_line_ = line;
+            rescue_ = true;
+            break;
+        }
+        if (!arm_.on || arm_.name != m.name || go_.on)
             break;
         if (!d.ok) {
             pl_end({m.word.empty() ? "file" : m.word, m.version, m.seq, false}, m.name, m.pin_version, now);
@@ -9248,10 +9332,58 @@ void App::pl_done(const PlDone& d, int64_t now)
         break;
     }
     case PlJob::Arm: {
+        if (d.job.go) {
+            if (go_.on)
+                break;
+            std::string handed = sys_ ? sys_->run_note("funeos.go") : "";
+            bool ran = std::any_of(pl_ends_.begin(), pl_ends_.end(), [&](const FwQuiet& q) {
+                return !q.mark && q.version == m.version && (!q.seq || q.seq == m.seq);
+            });
+            bool mine = d.matched && (ran || handed == m.name + " " + d.sha), ended = false;
+            if (sys_)
+                sys_->set_run_note("funeos.go", "");
+            for (auto it = pl_ends_.begin(); mine && it != pl_ends_.end();) {
+                if (it->version != m.version || (it->mark && it->seq != m.seq)) {
+                    ++it;
+                    continue;
+                }
+                FwQuiet q = *it;
+                it = pl_ends_.erase(it);
+                if (!q.seq)
+                    q.seq = m.seq;
+                ended = true;
+                pl_end(q, m.name, m.pin_version, now, true);
+            }
+            if (mine && !ended && m.seq <= sig::running_seq()) {
+                go_drop(m.name);
+                break;
+            }
+            if (mine && !ended) {
+                std::string key = m.version + " " + std::to_string(m.seq);
+                mine = !sys_ || sys_->run_note("funeos.transient") == key;
+                if (sys_)
+                    sys_->set_run_note("funeos.transient", key);
+                pl_end({"", m.version, m.seq, false}, m.name, m.pin_version, now, true);
+            }
+            if (mine || !d.ok) {
+                if (mine || m.word != "bound")
+                    go_drop(m.name);
+                break;
+            }
+            go_ = PlArm{};
+            go_.name = m.name;
+            go_.sha = d.sha;
+            go_.version = m.version;
+            go_.seq = m.seq;
+            go_.on = true;
+            arm_ = PlArm{};
+            pl_drop("", false);
+            break;
+        }
         std::vector<FwQuiet> ends;
         ends.swap(pl_ends_);
         arm_ = PlArm{};
-        if (d.ok && prefs().minor_updates) {
+        if (d.ok && prefs().minor_updates && !go_.on) {
             arm_.name = m.name;
             arm_.sha = d.sha;
             arm_.version = m.version;
@@ -9273,7 +9405,7 @@ void App::pl_done(const PlDone& d, int64_t now)
         }
         if (!ended && d.ok && handed == m.version + " " + std::to_string(m.seq))
             pl_end({"", m.version, m.seq, false}, m.name, m.pin_version, now);
-        if (!d.ok && m.word != "bound")
+        if ((!d.ok && m.word != "bound") || (d.ok && go_.on))
             pl_drop(m.name, false);
         break;
     }
@@ -9313,6 +9445,13 @@ void App::pl_tick(int64_t now)
         return;
     if (pl_start_) {
         pl_start_ = false;
+        if (sys_->pl_go()) {
+            PlJob g;
+            g.kind = PlJob::Arm;
+            g.go = true;
+            g.seq = sig::running_seq() + 1;
+            pl_jobs_.push_back(g);
+        }
         if (prefs().minor_updates || !pl_ends_.empty() || pl_ok_) {
             PlJob a;
             a.kind = PlJob::Arm;
@@ -9331,9 +9470,19 @@ void App::pl_tick(int64_t now)
             pl_jobs_.erase(pl_jobs_.begin());
         return;
     }
-    if (!arm_.wait.empty() && !quiet_waits())
+    if (!arm_.wait.empty() && !quiet_waits(arm_))
         arm_.wait.clear();
-    if (arm_.on && prefs().minor_updates && quiet_idle(now)) {
+    if (!go_.wait.empty() && !quiet_waits(go_))
+        go_.wait.clear();
+    if (go_.on && !go_waits()) {
+        PlJob q;
+        q.kind = PlJob::Quiet;
+        q.name = go_.name;
+        q.sha = go_.sha;
+        pl_jobs_.push_back(q);
+        return;
+    }
+    if (arm_.on && !go_.on && prefs().minor_updates && quiet_idle(now)) {
         PlJob q;
         q.kind = PlJob::Quiet;
         q.name = arm_.name;

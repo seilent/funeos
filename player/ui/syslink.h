@@ -78,7 +78,11 @@ public:
         return false;
     }
     virtual bool pl_running() const { return false; }
-    virtual uint32_t pl_min_seq() const { return 0; }
+    virtual uint32_t pl_min_seq(bool refused = true) const
+    {
+        (void)refused;
+        return 0;
+    }
     virtual bool pl_refuse(const std::string& line)
     {
         (void)line;
@@ -91,6 +95,7 @@ public:
     }
     virtual bool pl_locked() const { return false; }
     virtual bool pl_dev() const { return false; }
+    virtual bool pl_go() const { return false; }
     virtual std::string run_note(const std::string& name) const
     {
         (void)name;
@@ -169,11 +174,12 @@ public:
     }
     bool pl_job(const PlJob& j) override { return s_.pl_job(j); }
     bool pl_running() const override { return s_.pl_running(); }
-    uint32_t pl_min_seq() const override { return s_.pl_min_seq(); }
+    uint32_t pl_min_seq(bool refused) const override { return s_.pl_min_seq(refused); }
     bool pl_refuse(const std::string& line) override { return s_.pl_refuse(line); }
     bool pl_refused(FwRefused& r) const override { return s_.pl_refused(r); }
     bool pl_locked() const override { return s_.pl_locked(); }
     bool pl_dev() const override { return s_.pl_dev(); }
+    bool pl_go() const override { return s_.pl_go(); }
     std::string run_note(const std::string& name) const override { return s_.run_note(name); }
     bool set_run_note(const std::string& name, const std::string& text) override
     {

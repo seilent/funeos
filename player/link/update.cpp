@@ -194,7 +194,7 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
             p.pkg = false;
             unlatch(p.device, kLinkLatchPkg);
         }
-        if (other || art_->update_held() || pushing(true))
+        if (other || art_->update_held() || pushing(true) || app_.link_go_pending())
             code = proto::err::busy;
         else if (c.body.str("board") != hello_.board || !c.body.has("size") || c.body.u("size") == 0 ||
                  c.body.u("size") > UINT32_MAX || !hex32(c.body.str("md5")))
@@ -322,7 +322,7 @@ void LinkServer::pkg_cmd(Peer& p, LinkCommand& c, int64_t now)
             p.upd = false;
             unlatch(p.device, kLinkLatchUpd);
         }
-        if (other || pushing(false) || pushing(true, p.device))
+        if (other || pushing(false) || pushing(true, p.device) || app_.link_go_pending())
             code = proto::err::busy;
         else if (c.body.str("board") != hello_.board || !c.body.has("size") || c.body.u("size") == 0 ||
                  c.body.u("size") > UINT32_MAX)
@@ -339,12 +339,15 @@ void LinkServer::pkg_cmd(Peer& p, LinkCommand& c, int64_t now)
     j.kind = c.type == m::PKG_BEGIN ? UpdJob::Begin : UpdJob::End;
     j.size = (uint32_t)std::min<uint64_t>(c.body.u("size"), UINT32_MAX);
     j.build = hello_.image_build;
+    j.go = c.body.u("go") != 0;
+    FwRefused r;
+    bool ref = !code && app_.link_pkg_refused(r);
+    bool fix = j.go && ref && fw_fixable(r.word);
     if (!code)
-        j.min_seq = app_.link_pkg_min_seq();
-    if (!code && c.type == m::PKG_BEGIN && app_.link_minor()) {
-        FwRefused r;
+        j.min_seq = app_.link_pkg_min_seq(!fix);
+    if (!code && c.type == m::PKG_BEGIN && (app_.link_minor() || j.go)) {
         j.minor = true;
-        if (app_.link_pkg_refused(r)) {
+        if (ref && !fix) {
             j.refused_seq = r.seq;
             j.refused = r.word;
         }
@@ -380,7 +383,7 @@ void LinkServer::pkg_done(UpdDone& d, int64_t now)
     if (d.kind == UpdJob::Data)
         return upd_abort_all(d, now);
     if (d.kind == UpdJob::End && d.code == UpdCode::Ok)
-        app_.link_update_ready(now, true, d.name, d.sha, d.version, d.seq);
+        app_.link_update_ready(now, true, d.name, d.sha, d.version, d.seq, d.go);
     auto it = std::find_if(pending_.begin(), pending_.end(), [&](const Pending& q) { return q.id == d.id; });
     if (it == pending_.end())
         return;

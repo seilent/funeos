@@ -115,6 +115,7 @@ std::vector<FwChange> fw_news(const std::string& notes, const std::string& image
 bool fw_quiet_line(const std::string& line, FwQuiet& q);
 bool fw_quiet_mark(const std::string& text, FwQuiet& q);
 bool fw_refusal(const std::string& word);
+bool fw_fixable(const std::string& word);
 bool fw_refused(const std::string& line, FwRefused& r);
 
 }

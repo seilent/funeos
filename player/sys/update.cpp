@@ -401,7 +401,7 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
         if (pl_check(path, m, cancel) != UptCheck::Ok)
             break;
         if (int rc = pl_fit(st.size + st.helper_size, j.need, cancel); rc != 0) {
-            m.word = rc == 12 ? "space" : "file";
+            m.word = rc == 12 ? "space" : "fit";
             break;
         }
         if (spawn_for({kDatafw, "battery"}, kPlBatteryMs, cancel, out, cut) != 0) {
@@ -419,6 +419,7 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
         }
         m.name = rec.substr(0, sp);
         std::string want = rec.substr(sp + 1);
+        want = want.substr(0, want.find(' '));
         path = j.card + "/" + m.name;
         if (!pl_store_name(m.name) || !pl_statement(path, m, st, d.sha) || d.sha != want) {
             if (m.word.empty())

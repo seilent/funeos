@@ -3279,7 +3279,7 @@ uint64_t link_features(bool art)
     if (books_on())
         m |= 1ull << f::books;
     if (board::kPlayerPkg)
-        m |= 1ull << f::playerPkg;
+        m |= 1ull << f::playerPkg | 1ull << f::pkgGo;
     return m;
 }
 

@@ -100,6 +100,7 @@ void LinkServer::hello(LinkHello& reply, uint64_t app_features)
     reply.about = app_.link_about(false);
     if constexpr (board::kPlayerPkg) {
         reply.pkg_min_seq = app_.link_pkg_min_seq();
+        reply.pkg_go_min = app_.link_pkg_go_min();
         reply.pkg_armed = app_.link_pkg_armed();
     }
     if (svc_)
@@ -410,7 +411,7 @@ void LinkServer::app_cmd(Peer& p, LinkCommand& c, int64_t now)
             app_gen_ = 0;
             app_beginning_ = false;
         }
-        if (app_ending_ || app_beginning_ || app_gen_)
+        if (app_ending_ || app_beginning_ || app_gen_ || app_.link_go_pending())
             return no(proto::err::busy, "");
         uint64_t version = c.body.u("version"), size = c.body.u("size");
         std::string id = c.body.str("id");

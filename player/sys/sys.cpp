@@ -137,6 +137,7 @@ void Sys::start(int64_t now)
             log_info("funeos: quiet mark not read: %s\n", got.c_str());
         }
         ::unlink(mark.c_str());
+        ::unlink((run_ + "/funeos.screen").c_str());
     }
     if (board::kernel().gadget == board::Gadget::Configfs && usb_start_set_)
         usb_.preset(usb_start_);
@@ -345,7 +346,7 @@ bool Sys::pl_job(PlJob j)
     j.build = fw_build_;
     j.need = cards_need(data_);
     if (j.kind == PlJob::Arm || j.kind == PlJob::Drop)
-        j.record = data_ + "/player.armed";
+        j.record = data_ + (j.go ? "/player.go" : "/player.armed");
     if (j.kind == PlJob::Image)
         j.seq = upt_floor_;
     if (j.kind == PlJob::Prune) {
@@ -367,7 +368,9 @@ bool Sys::pl_dark() const
 {
     if constexpr (!board::kPlayerPkg)
         return false;
-    std::string q = std::string(kHandoffQuiet) + " ";
+    std::string q = std::string(kHandoffQuiet) + " ", screen = read_mark(run_ + "/funeos.screen");
+    if (!screen.empty())
+        return screen == "dark";
     return read_mark(data_ + "/player.result").compare(0, q.size(), q) == 0 || exists(run_ + "/funeos.quiet");
 }
 
@@ -396,14 +399,14 @@ bool Sys::set_run_note(const std::string& name, const std::string& text)
     return write_atomic(p, t.data(), t.size(), p + ".tmp", 0600);
 }
 
-uint32_t Sys::pl_min_seq() const
+uint32_t Sys::pl_min_seq(bool refused) const
 {
     std::vector<sig::FloorLine> lines;
     uint64_t top = sig::running_seq();
     if (sig::floor_load(data_ + "/player.floor", lines, nullptr) > 0)
         top = std::max<uint64_t>(top, sig::floor_seq(lines, fw_build_));
     FwRefused r;
-    if (pl_refused(r))
+    if (refused && pl_refused(r))
         top = std::max<uint64_t>(top, r.seq);
     return (uint32_t)std::min<uint64_t>(top + 1, 0xffffffffull);
 }

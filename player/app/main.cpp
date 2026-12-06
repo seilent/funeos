@@ -7701,27 +7701,40 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         std::string on = f.size() > 1 ? f[1] : "";
         int speed = num(3, 2000), from = num(4, speed), gap = num(5, f.size() > 3 ? kStep : 10);
         int lag = num(6, 0), moves = num(7, 0), phase = num(8, 0), start = num(9, 0);
-        bool down = speed < 0;
+        bool down = speed < 0, start_end = f.size() > 9 && f[9] == "end";
         if (!speed || !from || (from < 0) != down || gap <= 0 || lag < 0 || moves < 0 || moves == 1 || phase < 0 ||
             start < 0) {
             fprintf(stderr, "funeos: fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]] takes a SPEED "
                             "and a FROM of one sign, not 0 (below 0 drags down), a GAP above 0 ms, a LAG, a PHASE and "
-                            "a START of 0 or more, MOVES 0 or at least 2\n");
+                            "a START of 0 or more or end, MOVES 0 or at least 2\n");
             return 2;
         }
         int sp = std::abs(speed), fr = std::abs(from);
         int t0 = 2800, y0 = 300;
         std::function<const Scroll&()> sc;
         bool hub = on != "quickplay" && on != "home" && on != "settings" && on != "lyrics";
-        if (start && !hub) {
-            fprintf(stderr, "funeos: fling:%s: START runs on a hub pivot\n", on.c_str());
+        if ((start || start_end) && !hub && on != "quickplay") {
+            fprintf(stderr, "funeos: fling:%s: START runs on a hub pivot or quickplay\n", on.c_str());
             return 2;
         }
+        auto start_at = [&missed, on, start, start_end](Scroll& s) {
+            if (start_end || pos_int(start) <= s.limit()) {
+                s.set(start_end ? s.limit() : pos_int(start));
+                return;
+            }
+            fprintf(stderr, "funeos: fling:%s: START %d u is past the list's limit %d u\n", on.c_str(), start,
+                    (int)(s.limit() >> kFxBits));
+            missed = true;
+        };
         if (on == "quickplay") {
             seed("full");
             std_tap(1000, peek_x, peek_y);
             t0 = 1650;
             sc = [&app]() -> const Scroll& { return app.quickplay().scroll(); };
+            if (start || start_end) {
+                acts.push_back({1900, [&app, start_at](int) { start_at(app.quickplay().scroll()); }});
+                t0 = 2300;
+            }
         } else if (on == "home") {
             Prefs pr = shot_prefs.get();
             pr.streaming = true;
@@ -7751,17 +7764,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             int pivot = f.size() > 1 ? pivot_of(f[1]) : kSongPivot;
             enter_hub(pivot < 0 ? kSongPivot : pivot);
             sc = [&app]() -> const Scroll& { return app.hub().pane().scroll(); };
-            if (start)
-                acts.push_back({2400, [&app, &missed, on, start](int) {
-                                    Scroll& s = app.hub().pane().scroll();
-                                    if (pos_int(start) <= s.limit()) {
-                                        s.set(pos_int(start));
-                                        return;
-                                    }
-                                    fprintf(stderr, "funeos: fling:%s: START %d u is past the list's limit %d u\n",
-                                            on.c_str(), start, (int)(s.limit() >> kFxBits));
-                                    missed = true;
-                                }});
+            if (start || start_end)
+                acts.push_back({2400, [&app, start_at](int) { start_at(app.hub().pane().scroll()); }});
         }
         if (down)
             y0 = 130;

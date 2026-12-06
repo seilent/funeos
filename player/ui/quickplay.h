@@ -221,6 +221,7 @@ public:
     int count() const { return (int)tiles_v_.size(); }
     int section_count(int s) const { return counts_[s]; }
     pos64 offset() const { return scroll_.pos(); }
+    Scroll& scroll() { return scroll_; }
     const Scroll& scroll() const { return scroll_; }
     bool land() { return scroll_.land(); }
     void halt()

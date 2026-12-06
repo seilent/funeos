@@ -18456,6 +18456,9 @@ void App::reset_page_presses()
 void App::select_edge(bool down, int64_t now)
 {
     if (!down) {
+        if constexpr (board::kKeyPressWords)
+            if (key_words_item_ >= 0)
+                key_words_up_ = now;
         home_items_.key_up(now);
         qp_.key_up(now);
         jump_.key_up(now);
@@ -18495,6 +18498,18 @@ void App::select_edge(bool down, int64_t now)
         } else {
             home_items_.key_down(focus_, true, now);
             home_glow_.down(focus_, now);
+            if constexpr (board::kKeyPressWords && !board::kWordResident) {
+                PageId to = PageId::Hub;
+                if (key_words_item_ >= 0 && key_words_item_ == focus_) {
+                    key_words_up_ = -1;
+                } else if (forms_.word_morph && press_from_ == PressFrom::None && !move_.live() &&
+                           item_page(focus_, to)) {
+                    press_from_ = PressFrom::Home;
+                    key_words_item_ = focus_;
+                    key_words_up_ = -1;
+                    home_press_words(focus_, to, now);
+                }
+            }
         }
         return;
     }
@@ -33703,6 +33718,18 @@ int App::thumb_key(PageId id) const
     return f ? alpha256(fx_mul(tok::scrollbar_alpha, f->at(now_))) : 0;
 }
 
+void App::home_press_words(int item, PageId to, int64_t now)
+{
+    if (row_warm_seq_)
+        words_free(row_warm_seq_);
+    row_warm_seq_ = move_seq_ + 1;
+    row_warm_up_ = false;
+    word_want(items_[(size_t)item].name, header_style(to), row_warm_seq_, false);
+    words_tick();
+    press_zoom_ = item;
+    press_zoom_at_ = now;
+}
+
 void App::move_prepare(int item, int row, int64_t now)
 {
     press_drop(false);
@@ -33713,6 +33740,8 @@ void App::move_prepare(int item, int row, int64_t now)
     press_from_ = PressFrom::None;
     press_zoom_ = -1;
     press_home_ = 0;
+    key_words_item_ = -1;
+    key_words_up_ = -1;
 #ifdef FD_GL
     prep_row_ = -1;
 #endif
@@ -33725,16 +33754,8 @@ void App::move_prepare(int item, int row, int64_t now)
             return;
         press_from_ = PressFrom::Home;
         if constexpr (!board::kWordResident) {
-            if (forms_.word_morph) {
-                if (row_warm_seq_)
-                    words_free(row_warm_seq_);
-                row_warm_seq_ = move_seq_ + 1;
-                row_warm_up_ = false;
-                word_want(items_[(size_t)item].name, header_style(to), row_warm_seq_, false);
-                words_tick();
-                press_zoom_ = item;
-                press_zoom_at_ = now;
-            }
+            if (forms_.word_morph)
+                home_press_words(item, to, now);
         }
         if constexpr (Backend::kWarm) {
             item_open(to, now);
@@ -34428,6 +34449,8 @@ void App::prep_drop()
     press_item_ = -1;
     press_zoom_ = -1;
     press_home_ = 0;
+    key_words_item_ = -1;
+    key_words_up_ = -1;
     if (!move_.live()) {
         table_drop(backend_.scratch());
         for (TableOwed& o : table_owed_)
@@ -34446,8 +34469,10 @@ bool App::press_held()
     case PressFrom::None:
         return false;
     case PressFrom::Home:
-        return phase_ == Phase::Home && over_ == Over::None && touch_down_ && lp_armed_ && !home_drag_ &&
-               touch_item_ >= 0;
+        return phase_ == Phase::Home && over_ == Over::None &&
+               ((touch_down_ && lp_armed_ && !home_drag_ && touch_item_ >= 0) ||
+                (board::kKeyPressWords && !touch_down_ && key_words_item_ >= 0 && key_words_item_ == focus_ &&
+                 (home_items_.key || (key_words_up_ >= 0 && now_ - key_words_up_ <= ms(tok::input_knobDoubleMs)))));
     case PressFrom::Sheet:
         return over_ == Over::Sheet && touch_down_ && menu_.pressed() >= 0 && menu_.pressed() == press_item_;
     case PressFrom::Pull:
@@ -35198,6 +35223,10 @@ void App::move_start(MoveKind k, int64_t now)
     press_from_ = PressFrom::None;
     press_zoom_ = -1;
     press_home_ = 0;
+    if (key_words_item_ >= 0 && row_warm_seq_)
+        row_warm_up_ = true;
+    key_words_item_ = -1;
+    key_words_up_ = -1;
     phase_start_ = now;
     phase_end_ = move_.swap_at();
     if (!retargeting_) {

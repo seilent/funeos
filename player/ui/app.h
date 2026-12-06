@@ -2858,6 +2858,7 @@ private:
     void move_leave();
     bool leave_twin_kept(PageId id, bool fit, int hide, uint32_t thumb);
     void edge_arm(int64_t now);
+    void home_press_words(int item, PageId to, int64_t now);
     void move_prepare(int item, int row, int64_t now);
 #ifdef FD_GL
     void gpu_move_prep(PageId target, int item, int64_t now);
@@ -3966,6 +3967,8 @@ private:
     int push_row_ = -1;
     uint32_t row_warm_seq_ = 0;
     bool row_warm_up_ = false;
+    int key_words_item_ = -1;
+    int64_t key_words_up_ = -1;
     bool popping_ = false;
     std::vector<Rec> drawn_;
     LayerBuf layer_[2];

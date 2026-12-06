@@ -228,6 +228,7 @@ constexpr bool kFlatRuns = true;
 constexpr bool kMoveGroundCut = true;
 constexpr bool kGroundInked = true;
 constexpr bool kFuseRows = false;
+constexpr bool kKeyPressWords = true;
 constexpr int kSaverPhases = 4;
 constexpr bool kBtCleared = true;
 constexpr uint32_t kReceiverPeriod = 512;

@@ -208,6 +208,7 @@ trait kFlatRuns 1
 trait kMoveGroundCut 1
 trait kGroundInked 1
 trait kFuseRows 0
+trait kKeyPressWords 1
 trait kSaverPhases 4
 trait kBtCleared 1
 trait kReceiverPeriod 512

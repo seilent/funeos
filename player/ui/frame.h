@@ -366,7 +366,7 @@ struct FrameScratch {
     std::unique_ptr<FrameInk> fresh;
     std::unique_ptr<FlatRows> flat;
     Inked inked;
-    bool ink_on = false;
+    bool ink_on = false, ink_held_now = false;
     uint32_t ink_was = 0, ink_now = 0;
     uint64_t ground_inked = 0, ground_of = 0;
     size_t table_cap = SIZE_MAX;

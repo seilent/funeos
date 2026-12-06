@@ -2917,6 +2917,7 @@ private:
     void pivrow_render(PageId id, int w = kPortraitW);
     void headrow_render(PageId id);
     bool headrow_due(const Frame& f, int n);
+    bool head_clear(const Frame& f, int i0, int i1, int h);
     Rect line_band(PageId id);
     bool row_case(PageId id, Case& c, Weight& w) const;
     pos64 page_scroll(PageId id);
@@ -4612,6 +4613,9 @@ private:
         uint32_t headrow_ground = 0;
         uint64_t headrow_stamp = 0;
         bool headrow_on = false, headrow_drawn = false;
+        int head_keep = 0;
+        uint64_t head_seq = 0;
+        uint32_t head_kept = 0, head_full = 0;
         int arrive_top = 0;
         uint32_t arrive_top_gen = 0;
         Rect leave_line, arrive_line;

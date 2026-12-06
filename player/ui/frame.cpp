@@ -3582,6 +3582,7 @@ bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch
         plan_frame(f, t, src, sc, first, pl);
         ink = ink_on && ground_used(f, t, pl);
         held = ink && ink_held(f, t, sc);
+        sc.ink_held_now = held;
         ground_rows(f, c, src, pl, sc, first, held);
         owned_ground(f, t, pl, sc);
     }

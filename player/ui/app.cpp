@@ -34693,9 +34693,15 @@ bool App::headrow_due(const Frame& f, int n)
     Chrome* ch = chrome_of(m.to);
     if (!ch || ch->moving(at) || ch->lit(Chrome::kHeader, at) || ch->header_stamp() != m.headrow_stamp)
         return false;
-    Rect band{0, 0, kPortraitW, mv_.headrow.surface().h};
+    return head_clear(f, 0, n, mv_.headrow.surface().h);
+}
+
+bool App::head_clear(const Frame& f, int i0, int i1, int h)
+{
+    const MoveCtx& m = mv_;
+    Rect band{0, 0, kPortraitW, h};
     int top = m.arrive_top_gen == buf_gen(move_buf(m.arrive)) ? m.arrive_top : 0;
-    for (int i = 0; i < n; i++) {
+    for (int i = i0; i < i1; i++) {
         const Op& o = f.ops[i];
         if (o.kind == OpKind::End)
             continue;
@@ -36039,6 +36045,8 @@ void App::move_stop()
 {
     if (!move_.live())
         return;
+    if (mv_.head_kept || mv_.head_full)
+        log_info("funeos: move head %u kept %u full %u\n", mv_.seq, mv_.head_kept, mv_.head_full);
     if (leave_read_at_ >= 0)
         leave_read("stop", now_);
     words_free(mv_.seq);
@@ -36074,6 +36082,7 @@ void App::move_drop_held()
 
 void App::move_ops(Frame& f, int64_t at)
 {
+    mv_.head_keep = 0;
     if (np_ops(f, at)) {
         if (f.over_cap && !std::exchange(mv_.np_cap_said, true))
             fprintf(stderr, "funeos: np move %u frame over the op cap, %d ops\n", mv_.seq, f.n);
@@ -36426,6 +36435,9 @@ void App::move_ops(Frame& f, int64_t at)
     } else if (arrive_op >= 0) {
         p.src = p.bounds = move_paint_bounds(p);
     }
+    int keep = mv_.headrow.surface().h / kTurnBand * kTurnBand;
+    if (head_clear(f, head_op + 1, f.n, keep))
+        mv_.head_keep = keep;
 }
 
 Rect App::move_paint_bounds(const Op& o)
@@ -38767,6 +38779,7 @@ void App::draw_move(int64_t at, Presenter& p)
     }
 #endif
     fd::Shown shown = fd::Shown::None;
+    fs.ink_held_now = false;
     {
         prof::Scope pc(prof::MoveCompose);
         shown = show(move_fr_, move_src_, p, wall, h, o);
@@ -38790,6 +38803,7 @@ void App::draw_move(int64_t at, Presenter& p)
             phase_start_ += d;
             phase_end_ += d;
         }
+    int keep = cpu && fs.ink_held_now && !nav_on() ? mv_.head_keep : 0;
     if (cpu) {
         prof::Scope pp(prof::MovePresent);
         if (nav_on()) {
@@ -38797,8 +38811,12 @@ void App::draw_move(int64_t at, Presenter& p)
             nav_drawn_ = nav_glyphs(at, 0);
             nav_.draw(c, glyphs_, nav_drawn_, 256);
         }
-        p.present(kScreen);
+        bool kept = keep > 0 && mv_.head_seq == frame_seq_;
+        p.present(kept ? Rect{0, keep, kPortraitW, kPortraitH} : kScreen);
+        mv_.head_kept += kept;
+        mv_.head_full += mv_.headrow_drawn && !kept;
     }
+    mv_.head_seq = keep > 0 ? frame_seq_ + 1 : 0;
     if (fs.tally) {
         static const char* const kSetup[4] = {"none", "ring", "strips", "both"};
         log_info("funeos: np warp whole %u copy %u mask %u zero %u inside %u strip %u szero %u builds %u solid %u "

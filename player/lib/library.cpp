@@ -323,6 +323,7 @@ void Library::card(const CardReq& r)
         req_ = r;
         card_want_ = true;
         mseq_.answer = CardAnswer::Pending;
+        mseq_.card = CardPin{};
         if (mount_want_)
             mseq_.done = mseq_.want;
         mount_want_ = false;
@@ -598,6 +599,15 @@ void Library::mount_card(const std::string& names, uint32_t gen, std::shared_ptr
     bool adopted = !id_.fs.empty() && store_.adopt(dir_, id_, o_.root);
     CardId c = id_;
     c.names = names;
+    auto pinned = [this, gen](const CardPin& p) {
+        std::lock_guard<std::mutex> l(mu_);
+        if (gen == card_gen_)
+            mseq_.card = p;
+    };
+    if (card_pin) {
+        CardPin pin = card_pin(o_.root, id_, pinned);
+        c.card = pin.state == CardIdState::IoError ? have.card : pin.id;
+    }
     store_.claim(dir_, c);
     store_.prune(dir_);
     if (adopted) {

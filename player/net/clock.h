@@ -22,6 +22,7 @@ public:
     bool sntp(int64_t utc_ms);
     bool bootstrap(int64_t utc_s);
     int64_t tls_now() const;
+    int64_t utc_ms(ClockSource& src) const;
     bool tls_known() const;
     ClockSource source() const;
     int64_t lock_now() const;
@@ -33,6 +34,7 @@ public:
 
     static constexpr int64_t kAgreeS = 300;
     static constexpr int64_t kAheadS = 20 * 31557600LL;
+    static constexpr int64_t kClockAheadMs = 3600000;
 
 private:
     struct Mark {
@@ -43,6 +45,7 @@ private:
     int64_t real() const;
     int64_t at(const Mark& m, int64_t boot_now) const { return m.utc_ms + (boot_now - m.boot_ms); }
     ClockSource pick(int64_t boot_now, int64_t& ms) const;
+    bool wall(int64_t& ms) const;
 
     int64_t floor_;
     ClockSeam seam_;

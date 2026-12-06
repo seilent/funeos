@@ -110,6 +110,7 @@ struct MountSeq {
     CardAnswer answer = CardAnswer::Pending;
     bool scan_open = false, unread = false;
     ScanStatus scan_end = ScanStatus::Done;
+    CardPin card;
 };
 
 class Library {
@@ -154,6 +155,7 @@ public:
     bool scanning() const { return scanning_.load(); }
     int found() const { return found_.load(); }
     ScanStats last() const;
+    std::function<CardPin(const std::string&, const CardId&, std::function<void(const CardPin&)>)> card_pin;
 
 private:
     void run();

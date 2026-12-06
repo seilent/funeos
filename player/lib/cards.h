@@ -21,11 +21,18 @@ constexpr uint64_t kCardFloor = 4u << 20, kCardMargin = 2u << 20, kLauncherMargi
 
 extern const char* const kCardFiles[13];
 
+enum class CardIdState : uint8_t { Pinned, Volume, Bad, IoError };
+
+struct CardPin {
+    uint64_t id = 0, parent = 0;
+    CardIdState state = CardIdState::Volume;
+};
+
 struct CardId {
     std::string fs, label, cid, names;
     uint32_t serial = 0;
     bool has_serial = false;
-    uint64_t sectors = 0, used = 0;
+    uint64_t sectors = 0, used = 0, card = 0;
 };
 
 std::string card_key(const CardId& c);

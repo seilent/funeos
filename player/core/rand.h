@@ -1,4 +1,5 @@
 #pragma once
+#include <cerrno>
 #include <cstdint>
 #include <fcntl.h>
 #include <poll.h>
@@ -45,6 +46,43 @@ inline bool rand64(uint64_t& v)
 {
     v = 0;
     return rand_fill(&v, sizeof v) == (ssize_t)sizeof v;
+}
+
+constexpr int kRandWaitMs = 250;
+
+inline bool rand64_wait(uint64_t& v, int stop_fd)
+{
+    v = 0;
+    uint8_t* p = (uint8_t*)&v;
+    int fd = -1;
+    if constexpr (!board::kGetrandom) {
+        fd = open("/dev/random", O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        if (fd < 0)
+            return false;
+    }
+    size_t got = 0;
+    while (got < sizeof v) {
+        ssize_t n;
+        if constexpr (board::kGetrandom)
+            n = getrandom(p + got, sizeof v - got, GRND_NONBLOCK);
+        else
+            n = read(fd, p + got, sizeof v - got);
+        if (n > 0) {
+            got += (size_t)n;
+            continue;
+        }
+        if (n == 0 || (errno != EAGAIN && errno != EINTR))
+            break;
+        if (errno == EINTR)
+            continue;
+        pollfd w[2] = {{stop_fd, POLLIN, 0}, {fd, POLLIN, 0}};
+        int r = poll(w, fd >= 0 ? 2 : 1, fd >= 0 ? -1 : kRandWaitMs);
+        if ((r < 0 && errno != EINTR) || (r > 0 && (w[0].revents & POLLIN)))
+            break;
+    }
+    if (fd >= 0)
+        close(fd);
+    return got == sizeof v;
 }
 
 inline uint64_t rnd64()

@@ -129,16 +129,18 @@ bool card_same(const CardId& a, const CardId& b)
 
 std::string card_text(const CardId& c)
 {
-    char serial[16] = "none";
+    char serial[16] = "none", card[32] = "";
     if (c.has_serial)
         snprintf(serial, sizeof serial, "%08x", c.serial);
+    if (c.card)
+        snprintf(card, sizeof card, "cardid %016llx\n", (unsigned long long)c.card);
     return "fs " + c.fs + "\nserial " + serial + "\nsectors " + std::to_string(c.sectors) + "\ncid " + c.cid +
-           "\nlabel " + c.label + "\nnames " + c.names + "\nused " + std::to_string(c.used) + "\n";
+           "\nlabel " + c.label + "\nnames " + c.names + "\nused " + std::to_string(c.used) + "\n" + card;
 }
 
 bool card_parse(const std::string& text, CardId& c)
 {
-    std::string serial, sectors, used;
+    std::string serial, sectors, used, card;
     c = CardId{};
     if (!line_of(text, "fs", c.fs) || !line_of(text, "serial", serial) || !line_of(text, "sectors", sectors))
         return false;
@@ -146,10 +148,12 @@ bool card_parse(const std::string& text, CardId& c)
     line_of(text, "label", c.label);
     line_of(text, "names", c.names);
     line_of(text, "used", used);
+    line_of(text, "cardid", card);
     c.has_serial = serial != "none";
     c.serial = c.has_serial ? (uint32_t)strtoul(serial.c_str(), nullptr, 16) : 0;
     c.sectors = strtoull(sectors.c_str(), nullptr, 10);
     c.used = strtoull(used.c_str(), nullptr, 10);
+    c.card = strtoull(card.c_str(), nullptr, 16);
     return true;
 }
 

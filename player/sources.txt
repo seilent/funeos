@@ -25,6 +25,7 @@ lib link/phonesrc.cpp
 lib link/svclink.cpp
 lib link/webop.cpp
 lib core/clock.cpp
+lib net/clock.cpp
 lib core/jpeg.cpp
 lib core/late.cpp
 lib core/log.cpp
@@ -51,6 +52,7 @@ lib lib/art.cpp
 lib lib/artstore.cpp
 lib lib/render.cpp
 lib lib/cards.cpp
+lib lib/ident.cpp
 lib lib/cue.cpp
 lib lib/index.cpp
 lib lib/library.cpp
@@ -284,7 +286,6 @@ tools svc/demo/streams.cpp net
 tools svc/demo/manifest.cpp net
 tools svc/canvastest/manifest.cpp net
 tools svc/canvastest/write.cpp net
-net_src net/clock.cpp
 net_src net/sntp.cpp
 net_src net/url.cpp
 net_src net/dns.cpp

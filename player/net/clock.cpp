@@ -77,13 +77,8 @@ ClockSource NetClock::pick(int64_t boot_now, int64_t& ms) const
         ms = at(sntp_, boot_now);
         return ClockSource::Sntp;
     }
-    if (zone_known_ && !distrusted_) {
-        int64_t w = real() - (int64_t)zone_ * 1000;
-        if (w >= floor_ * 1000) {
-            ms = w;
-            return ClockSource::Wall;
-        }
-    }
+    if (wall(ms))
+        return ClockSource::Wall;
     if (boot_strap_.on) {
         ms = at(boot_strap_, boot_now);
         return ClockSource::Bootstrap;
@@ -98,6 +93,30 @@ int64_t NetClock::tls_now() const
     int64_t ms;
     pick(boot(), ms);
     return std::max(ms / 1000, floor_);
+}
+
+bool NetClock::wall(int64_t& ms) const
+{
+    if (!zone_known_ || distrusted_)
+        return false;
+    ms = real() - (int64_t)zone_ * 1000;
+    return ms >= floor_ * 1000;
+}
+
+int64_t NetClock::utc_ms(ClockSource& src) const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    int64_t b = boot(), ms, w;
+    if (anchor_.on && sntp_agrees_ && sntp_.boot_ms > anchor_.boot_ms) {
+        src = ClockSource::Sntp;
+        return at(sntp_, b);
+    }
+    src = pick(b, ms);
+    if (src == ClockSource::Anchor || src == ClockSource::Wall)
+        return ms;
+    if (src == ClockSource::Floor)
+        return -1;
+    return wall(w) && ms <= w + kClockAheadMs ? ms : -1;
 }
 
 ClockSource NetClock::source() const

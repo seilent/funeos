@@ -177,6 +177,8 @@ const std::vector<DataPath>& data_paths()
         {"bt/lib/", S, false, true},
         {"scrob/auth*", S},
         {"web/", S},
+        {"ident/", S},
+        {"cards/*/chglog.*", S},
         {"svc/*.store*", S},
         {"svc/*.format*", S},
         {"svc/*.floor", S},

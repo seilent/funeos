@@ -48,6 +48,7 @@
 #include "../gfx/rscratch.h"
 #include "../gfx/shape.h"
 #include "../lib/art.h"
+#include "../lib/ident.h"
 #include "../lib/library.h"
 #include "../lib/memres.h"
 #include "../lib/persist.h"
@@ -11802,6 +11803,8 @@ int main(int argc, char** argv)
     Paths dirs = paths();
     remove_tmp(dirs.data);
     LibWatch lib_watch;
+    NetClock net_clock;
+    Ident ident;
     Persist persist;
     persist.set_card_root(dirs.root);
     if constexpr (board::kHosted)
@@ -11922,6 +11925,7 @@ int main(int argc, char** argv)
     if constexpr (board::kHosted)
         if (!mount_watch.out())
             watch_library();
+    ident.wire(library, persist, dirs.data, &net_clock);
     if (library.start(so, &persist, scan_now, sys_on))
         watch(library.event_fd());
     auto mount_poll = [&] { mount_watch.poll(); };
@@ -12164,7 +12168,6 @@ int main(int argc, char** argv)
         bt = std::make_unique<Bt>(bo);
     }
 #if FD_NET
-    NetClock net_clock;
     std::unique_ptr<NetService> net;
 #endif
     std::unique_ptr<Wifi> wifi;
@@ -12176,8 +12179,8 @@ int main(int argc, char** argv)
         wo.txt = env("FUNEOS_WIFI_TXT", wo.txt.c_str());
     }
     free(real_dev);
-#if FD_NET
     net_clock.set_zone(playlog.has_zone(), playlog.zone_s());
+#if FD_NET
     NetOptions no;
     no.clock = &net_clock;
     no.netoff = dev_dir + "/netoff";
@@ -13468,8 +13471,8 @@ int main(int argc, char** argv)
                 uint64_t x;
                 if (read(hfd, &x, sizeof x) > 0) {
                     mk.heartbeat(nms);
-#if FD_NET
                     net_clock.set_zone(playlog.has_zone(), playlog.zone_s());
+#if FD_NET
                     if (svc)
                         svc->set_clock(net_clock.tls_now() * 1000, (uint8_t)net_clock.source(),
                                        net_clock.has_anchor() ? net_clock.lock_now() : 0);

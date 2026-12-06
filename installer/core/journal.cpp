@@ -185,7 +185,7 @@ bool Journal::open(const std::string& path, std::string& why, bool write)
         parse("", bad);
         return false;
     }
-    if (write && keep.size() != text.size() && !write_file(path, keep)) {
+    if (write && keep.size() != text.size() && !write_file(path, keep, true)) {
         why = "cannot repair " + path;
         return false;
     }
@@ -388,7 +388,7 @@ bool Journal::load_copy(const std::string& folder, const std::string& key, std::
         why = "the journal in " + folder + " is for the player " + copy.kept("unit") + ", not " + key;
         return false;
     }
-    if (!make_dirs(dir_of(path_)) || !write_file(path_, keep)) {
+    if (!make_dirs(dir_of(path_)) || !write_file(path_, keep, true)) {
         why = "cannot write " + path_;
         return false;
     }

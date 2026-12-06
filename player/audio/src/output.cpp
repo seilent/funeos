@@ -376,11 +376,14 @@ void Engine::output_loop()
         uint32_t stream;
         uint16_t speed = kStretchUnity;
         bool fresh;
+        uint32_t ratio = 1, lead = 0;
     } bounds[kMaxBounds];
     uint32_t nb = 0;
     Bound playing{};
     bool have_playing = false;
-    auto source_at = [](const Bound& b, uint64_t hw) { return b.start_frame + (hw - b.pos) * b.speed / kStretchUnity; };
+    auto source_at = [](const Bound& b, uint64_t hw) {
+        return b.start_frame + ((hw - b.pos) * b.ratio + b.lead) * b.speed / kStretchUnity;
+    };
 
     bool open = false, user_flush = false;
     bool port_on = false;
@@ -409,6 +412,7 @@ void Engine::output_loop()
     bool have_resume = false, replay_dac = false;
     uint32_t replay = 0;
     PcmFormat fmt{};
+    uint32_t ratio = 1, orate = 0;
     SinkInfo info{};
     uint32_t block = 0;
     uint32_t fill = 0;
@@ -714,13 +718,14 @@ void Engine::output_loop()
         pos_seq_.store(s + 2, std::memory_order_release);
     };
 
-    auto pcm_row = [&](const EqSet* set, int out, uint32_t rate, int cls, uint32_t& cap) -> const EqRateRow* {
+    auto pcm_row = [&](const EqSet* set, int out, uint32_t rate, uint32_t in_rate, int cls,
+                       uint32_t& cap) -> const EqRateRow* {
         const EqRateRow* r = set && set->active ? eq_row(set, rate) : nullptr;
         cap = 0;
         if (!r)
             return nullptr;
         int i = 0;
-        while (i < kEqRates && kEqRateList[i] != rate)
+        while (i < kEqRates && kEqRateList[i] != in_rate)
             i++;
         int budget = i < kEqRates ? eq_budget_[out][i][cls] : 0;
         if (int(r->count) <= budget)
@@ -731,13 +736,13 @@ void Engine::output_loop()
             r = nullptr;
             level = 2;
         }
-        cap = eq_cap(level, rate, cls);
+        cap = eq_cap(level, in_rate, cls);
         return r;
     };
     auto dop_trim = [&](const PcmFormat& f) {
         uint32_t k = f.rate / 176400, cap = 0;
         const EqSet* set = eqs[int(EqOut::Dac)];
-        const EqRateRow* r = pcm_row(set, int(EqOut::Dac), 352800, k == 4 ? 3 : int(k), cap);
+        const EqRateRow* r = pcm_row(set, int(EqOut::Dac), 352800, 352800, k == 4 ? 3 : int(k), cap);
         return r ? std::max(0, int((cap & 3) == 1 ? set->correction_loud_n : set->loud_n)) : 0;
     };
     auto store_trim = [&](const PcmFormat& f) {
@@ -753,7 +758,7 @@ void Engine::output_loop()
         int out = int(open && !sink_->dac() ? EqOut::Pipe : EqOut::Dac);
         eq = eqs[out];
         uint32_t cap = 0;
-        row = open && !dop ? pcm_row(eq, out, fmt.rate, dsd_class(fmt), cap) : nullptr;
+        row = open && !dop ? pcm_row(eq, out, orate, fmt.rate, dsd_class(fmt), cap) : nullptr;
         if (open)
             store_trim(fmt);
         if (open && !dop)
@@ -773,7 +778,7 @@ void Engine::output_loop()
         if (!open || dop || fmt.channels != 2 || info.channels != 2 || !sink_->dac())
             return -1;
         for (int i = 0; i < kEqRates; i++)
-            if (kEqRateList[i] == fmt.rate)
+            if (kEqRateList[i] == orate)
                 return i;
         return -1;
     };
@@ -808,7 +813,7 @@ void Engine::output_loop()
             xf_cur = want;
             xf_mix = 0;
         }
-        int32_t step = want != xf_cur ? -xfeed_step(fmt.rate) : xf_mix == kXfeedUnity ? 0 : xfeed_step(fmt.rate);
+        int32_t step = want != xf_cur ? -xfeed_step(orate) : xf_mix == kXfeedUnity ? 0 : xfeed_step(orate);
         xf_mix = xfeed_run(xf_table_[xf_cur - 1][slot], xfst, w, frames, xf_mix, step);
         if (want != xf_cur && xf_mix == 0)
             xf_cur = 0;
@@ -818,7 +823,7 @@ void Engine::output_loop()
         if (!open || dop || info.channels != 2 || !sink_->dac())
             return -1;
         for (int i = 0; i < kEqRates; i++)
-            if (kEqRateList[i] == fmt.rate)
+            if (kEqRateList[i] == orate)
                 return i;
         return -1;
     };
@@ -866,7 +871,7 @@ void Engine::output_loop()
             tb_cur = want;
             tb_mix = 0;
         }
-        int32_t step = want != tb_cur ? -tube_step(fmt.rate) : tb_mix == kTubeUnity ? 0 : tube_step(fmt.rate);
+        int32_t step = want != tb_cur ? -tube_step(orate) : tb_mix == kTubeUnity ? 0 : tube_step(orate);
         tb_mix = tube_run(tb_coef_[tb_cur - 1][slot], tbst, w, frames, tb_mix, step);
         if (want != tb_cur && tb_mix == 0)
             tb_cur = 0;
@@ -902,7 +907,7 @@ void Engine::output_loop()
         }
         if (wd_mix == kWidthUnity && wd_cur == kWidthOff)
             return;
-        wd_mix = width_run(wd_from, wd_to, w, frames, wd_mix, wd_mix == kWidthUnity ? 0 : width_step(fmt.rate));
+        wd_mix = width_run(wd_from, wd_to, w, frames, wd_mix, wd_mix == kWidthUnity ? 0 : width_step(orate));
         if (wd_mix == kWidthUnity)
             wd_from = wd_to;
     };
@@ -921,8 +926,8 @@ void Engine::output_loop()
         cur_stat.empty_ms = uint32_t(empty_ns / 1000000);
         if (anchored && l_sec > 1.0 && fit_ts.n > 16) {
             cur_stat.seconds = l_sec;
-            cur_stat.ppm = (fit_ts.slope() / double(fmt.rate) - 1.0) * 1e6;
-            cur_stat.wall_ppm = (fit_wall.slope() / double(fmt.rate) - 1.0) * 1e6;
+            cur_stat.ppm = (fit_ts.slope() / double(orate) - 1.0) * 1e6;
+            cur_stat.wall_ppm = (fit_wall.slope() / double(orate) - 1.0) * 1e6;
             cur_stat.tstamp_lag_ms = lag_sum / fit_ts.n * 1e3;
             cur_stat.hw_step_min = step_min;
             cur_stat.hw_step_max = step_max;
@@ -940,7 +945,7 @@ void Engine::output_loop()
     };
 
     auto ramp_step = [&]() {
-        double block_ms = open ? (lng ? double(kVolTickMs) : 1000.0 * block / fmt.rate) : 20.0;
+        double block_ms = open ? (lng ? double(kVolTickMs) : 1000.0 * block / orate) : 20.0;
         int steps = std::max(1, int(kRampMs / std::max(1.0, block_ms)));
         int span = std::abs(vol_target - std::max(0, vol_cur));
         vol_step = std::max(1, (span + steps - 1) / steps);
@@ -1034,16 +1039,16 @@ void Engine::output_loop()
         int64_t moved = 0;
         if (ra_t && hw >= ra_hw) {
             int64_t us = std::min<int64_t>(t - ra_t, 1000000000000) / 1000;
-            moved = int64_t(hw - ra_hw) - us * fmt.rate * 101 / 100000000;
+            moved = int64_t(hw - ra_hw) - us * orate * 101 / 100000000;
         }
         bool rebase = ra_t && t - mono - ra_off > kLpaWakeJumpNs;
         if (ra_win) {
             ra_shadow = std::max<int64_t>(0, ra_shadow + moved);
             ra_main = std::max(ra_main, ra_shadow);
-            uint64_t est = ra_wake_hw + uint64_t(std::max<int64_t>(0, t - ra_wake_boot)) * fmt.rate / 1000000000;
+            uint64_t est = ra_wake_hw + uint64_t(std::max<int64_t>(0, t - ra_wake_boot)) * orate / 1000000000;
             bool by_hw = hw + lp_shallow >= est;
             bool cap = !by_hw && mono - ra_wake_mono >= int64_t(fd::board::kLpaNoStepMs) * 1000000;
-            rebase = rebase || !cap || hw + fmt.rate >= est;
+            rebase = rebase || !cap || hw + orate >= est;
             ra_rebases += rebase;
             if (by_hw || cap) {
                 ra_win = false;
@@ -1051,8 +1056,8 @@ void Engine::output_loop()
                     EngineEvent ge;
                     ge.type = EngineEvent::LpaGuard;
                     ge.token = ra_rebases;
-                    ge.frame = uint64_t((int64_t(hw) - int64_t(est)) * 1000 / int64_t(fmt.rate));
-                    ge.delay = uint32_t(ra_main * 1000 / fmt.rate);
+                    ge.frame = uint64_t((int64_t(hw) - int64_t(est)) * 1000 / int64_t(orate));
+                    ge.delay = uint32_t(ra_main * 1000 / orate);
                     ge.ms = uint32_t((t - ra_win_at) / 1000000);
                     ge.fresh = by_hw;
                     post(ge);
@@ -1063,7 +1068,7 @@ void Engine::output_loop()
         ra_t = t;
         ra_hw = hw;
         ra_off = t - mono;
-        return ra_over > int64_t(fmt.rate) * ms / 1000 + (lng ? std::max(info.period, lp_shallow) : info.buffer);
+        return ra_over > int64_t(orate) * ms / 1000 + (lng ? std::max(info.period, lp_shallow) : info.buffer);
     };
 
     auto advance_to = [&](uint64_t hw, bool arm = true) {
@@ -1146,7 +1151,7 @@ void Engine::output_loop()
         return lp_cool && lp_cool_ep == long_epoch_.load(std::memory_order_relaxed) &&
                long_want_.load(std::memory_order_relaxed);
     };
-    auto lp_period_ns = [&]() { return int64_t(info.period) * 1000000000 / std::max(1u, fmt.rate); };
+    auto lp_period_ns = [&]() { return int64_t(info.period) * 1000000000 / std::max(1u, orate); };
     const int64_t lp_nostep_ns = int64_t(fd::board::kLpaNoStepMs) * 1000000;
 
     auto lp_reset = [&]() {
@@ -1201,7 +1206,7 @@ void Engine::output_loop()
         }
         if (hw > lp_last_hw) {
             if (lp_cooling())
-                lp_cool_us += (hw - lp_last_hw) * 1000000 / std::max(1u, fmt.rate);
+                lp_cool_us += (hw - lp_last_hw) * 1000000 / std::max(1u, orate);
             lp_steps++;
             lp_step_hw = lp_last_hw = hw;
             lp_step_boot = boot;
@@ -1213,7 +1218,7 @@ void Engine::output_loop()
         if (!lp_steps)
             return lp_last_hw;
         int64_t el = Engine::clock_ns(CLOCK_BOOTTIME) - lp_step_boot;
-        uint64_t e = lp_step_hw + (el > 0 ? uint64_t(el) * fmt.rate / 1000000000 : 0);
+        uint64_t e = lp_step_hw + (el > 0 ? uint64_t(el) * orate / 1000000000 : 0);
         return std::max(lp_last_hw, std::min(e, written));
     };
 
@@ -1242,7 +1247,7 @@ void Engine::output_loop()
         bool fresh = lp_steps > (lp_woke ? lp_wake_steps : 0);
         int64_t boot = Engine::clock_ns(CLOCK_BOOTTIME);
         uint32_t w[14] = {uint32_t(on) | uint32_t(full) << 1 | uint32_t(fresh) << 2,
-                          fmt.rate,
+                          orate,
                           lp_steps,
                           info.period,
                           uint32_t(uint64_t(boot)),
@@ -1262,10 +1267,13 @@ void Engine::output_loop()
         uint32_t delay = 0;
         timespec ts{};
         bool pos = open && sink_->position(delay, ts);
+        char to[24] = "";
+        if (orate != fmt.rate)
+            snprintf(to, sizeof to, " to %u Hz", orate);
         fprintf(stderr,
-                "funeos: output stuck at %s: %u Hz%s %u bit, %lld ms since the open, %lld ms since the last move, "
+                "funeos: output stuck at %s: %u Hz%s%s %u bit, %lld ms since the open, %lld ms since the last move, "
                 "first move %lld ms, written %llu, owed %u, queued %d, xruns %u, broken %d\n",
-                kStuckWhy[stuck_why], fmt.rate, dop ? " dop" : "",
+                kStuckWhy[stuck_why], fmt.rate, to, dop ? " dop" : "",
                 info.format == OutFormat::S16 ? 16u : info.format == OutFormat::S24 ? 24u : 32u,
                 (long long)((now - dl_open) / 1000000), (long long)((now - (dl_moved ? dl_move : dl_set)) / 1000000),
                 (long long)(dl_first < 0 ? -1 : dl_first / 1000000), (unsigned long long)written, owed,
@@ -1445,7 +1453,7 @@ void Engine::output_loop()
     auto fade_publish = [&]() {
         if (!mixer_)
             return;
-        uint32_t w[4] = {fmt.rate, uint32_t(sent - fade_sent), start_frames,
+        uint32_t w[4] = {orate, uint32_t(sent - fade_sent), start_frames,
                          started_ns ? uint32_t((mono_ns() - started_ns) / 1000000) : UINT32_MAX};
         fade_words_.store(w);
     };
@@ -2171,6 +2179,7 @@ void Engine::output_loop()
         end_keep();
         info = si;
         fmt = r->fmt;
+        orate = fmt.rate / ratio;
         sink_period_ns_.store(uint32_t(lp_period_ns()), std::memory_order_relaxed);
         block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
         fill = 0;
@@ -2743,7 +2752,7 @@ void Engine::output_loop()
         }
     };
 
-    auto period_ns = [&]() { return int64_t(block) * 1000000000 / std::max(1u, fmt.rate); };
+    auto period_ns = [&]() { return int64_t(block) * 1000000000 / std::max(1u, orate); };
 
     auto pace_due = [&](uint32_t b) {
         if (!pace_on)
@@ -2770,7 +2779,7 @@ void Engine::output_loop()
         if (!start_two)
             return false;
         bool end = false;
-        uint32_t want = consumed + 2 * std::max(info.period, b) - b;
+        uint32_t want = consumed + ratio * (2 * std::max(info.period, b) - b);
         auto two = [&]() { return ring_.frames_held(want, end) >= want || end; };
         if (two()) {
             start_two = false;
@@ -3030,7 +3039,7 @@ void Engine::output_loop()
                 if (!live && !quiet) {
                     quiet = true;
                     quiet_len = quiet_left = open && sink_->dac() && !dop && !paused
-                                                 ? std::max(1u, uint32_t(fmt.rate * kFadeMs / 1000))
+                                                 ? std::max(1u, uint32_t(orate * kFadeMs / 1000))
                                                  : 0;
                 }
                 continue;
@@ -3180,6 +3189,7 @@ void Engine::output_loop()
             int64_t t0 = debug_.load(std::memory_order_relaxed) ? mono_ns() : 0;
             if (!dop && !(r->fmt.pad & kDopFlag) && sink_->retune(r->fmt, si)) {
                 fmt = r->fmt;
+                orate = fmt.rate / ratio;
                 if (t0)
                     timed(EngineEvent::Retuned, t0, mono_ns());
                 info = si;
@@ -3253,7 +3263,7 @@ void Engine::output_loop()
                 uint64_t ahead = bounds[0].pos > e ? bounds[0].pos - e : 0;
                 sink_open_ = open;
                 lp_publish();
-                int64_t until = backstop(int64_t(ahead * 1000000000 / std::max(1u, fmt.rate)) + 1000000);
+                int64_t until = backstop(int64_t(ahead * 1000000000 / std::max(1u, orate)) + 1000000);
                 if (jack_grace_.load(std::memory_order_acquire)) {
                     int64_t left = grace_end - Engine::clock_ns(CLOCK_MONOTONIC);
                     if (left > 0)
@@ -3269,7 +3279,7 @@ void Engine::output_loop()
                 nb--;
             }
             bounds[nb++] = Bound{written + fill, r->start_frame + uint64_t(consumed) * r->speed / kStretchUnity, r->gen,
-                                 r->track, r->fmt, r->stream, r->speed, r->fresh != 0};
+                                 r->track, r->fmt, r->stream, r->speed, r->fresh != 0, ratio, 0};
             last_gen = r->gen;
             written_gen_ = r->gen;
         }

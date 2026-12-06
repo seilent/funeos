@@ -16399,10 +16399,13 @@ void App::fw_ask(const FwImage& m, bool keep, int64_t now)
 void App::fw_go(bool keep, int64_t now)
 {
     std::string line;
-    if (!sys_ || !(board::kRescue || fw_pick_.package) || !sys_->fw_hand(fw_pick_, keep, line)) {
+    bool hand = sys_ && (board::kRescue || fw_pick_.package);
+    if (!hand || !sys_->fw_hand(fw_pick_, keep, line)) {
         fprintf(stderr, "funeos: firmware handoff refused\n");
         upd_hold_ = false;
-        toast_.show(now, fw_pick_.title + (keep ? " not kept" : " not installed"), "the file changed since it was picked");
+        if (!hand || sys_->battery_ok())
+            toast_.show(now, fw_pick_.title + (keep ? " not kept" : " not installed"),
+                        "the file changed since it was picked");
         return;
     }
     FwRefused refused;

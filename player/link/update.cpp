@@ -324,9 +324,6 @@ void LinkServer::pkg_cmd(Peer& p, LinkCommand& c, int64_t now)
         else if (!sf || sf->s.size() > sig::kPlStatementMax) {
             code = proto::err::badSignature;
             why = fw_pl_why("signature", "");
-        } else if (!app_.link_battery_ok()) {
-            code = proto::err::refused;
-            why = battery_why();
         } else {
             j.sig.assign(sf->s.begin(), sf->s.end());
         }

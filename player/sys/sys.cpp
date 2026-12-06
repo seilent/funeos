@@ -420,15 +420,15 @@ bool Sys::pl_refuse(const std::string& line)
 bool Sys::fw_hand(const FwImage& m, bool keep, std::string& line, bool quiet)
 {
     UptStamp now;
+    if (!battery_ok()) {
+        update_note(UpdateNote::Battery, "battery low at confirm");
+        return false;
+    }
     if (sd_.state() == SdState::Exported || card_changing() || card_run() || poweroff_)
         return false;
     if (!m.known && (!upt_stamp(upt_root_ + "/" + m.name, now) || now.size != m.size || now.mtime != m.mtime)) {
         if (!m.package)
             update_note(UpdateNote::Bad, "file changed since the check");
-        return false;
-    }
-    if (!battery_ok()) {
-        update_note(UpdateNote::Battery, "battery low at confirm");
         return false;
     }
     line = m.package ? fw_pl_handoff(m, cards_need(data_), quiet) : keep ? fw_keep_handoff(m) : fw_handoff(m);

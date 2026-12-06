@@ -244,6 +244,7 @@ constexpr int kWebId = 0;
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "FUNEPB";
 constexpr bool kMkfsExcl = false;
+constexpr bool kMkfsAlign = false;
 constexpr bool kFormatK = false;
 constexpr UpdateKind kUpdateKind = UpdateKind::None;
 constexpr const char* kUpdateFile = "";

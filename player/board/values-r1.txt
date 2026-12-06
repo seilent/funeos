@@ -247,6 +247,7 @@ trait kMtpUsbBuffer 65536
 trait kMkfs "/sbin/mkdosfs"
 trait kMkfsLabel "FUNER1"
 trait kMkfsExcl 0
+trait kMkfsAlign 1
 trait kFormatK 1
 trait kUpdateKind V1Ota
 trait kUpdateFile "r1.upt"

@@ -25,6 +25,8 @@ case ${BOARD:-ap80} in
         esac
         ;;
 esac
+mkfs_patch=
+[[ $bb_ver != 1.31.1 ]] || mkfs_patch=$repo/build/pkg/busybox-mkfs-vfat.patch
 stock=${FUNEOS_BUSYBOX_STOCK:-$stock}
 target=${1:-host}
 cc=gcc
@@ -91,7 +93,7 @@ ccid() {
         echo "$tc_sha"
     fi
 }
-stamp=$( (echo "$bb_sha"; echo "$list"; echo "$fopts"; ccid; echo "${cpu[*]}"; cat "$0" ${cfg:+"$cfg"}) | sha256sum | cut -c1-16)
+stamp=$( (echo "$bb_sha"; echo "$list"; echo "$fopts"; ccid; echo "${cpu[*]}"; cat "$0" ${cfg:+"$cfg"} ${mkfs_patch:+"$mkfs_patch"}) | sha256sum | cut -c1-16)
 lock=$dst.lock
 dst=$dst-$stamp
 fresh() { [[ -x $dst/bin/busybox ]]; }
@@ -125,6 +127,9 @@ for f in coreutils/date.c util-linux/rdate.c; do
     sed -i 's/stime(&\([a-z_.]*\))/clock_settime(CLOCK_REALTIME, \&(struct timespec){\1})/' "$f"
     ! grep -q 'stime(' "$f" || { echo "busybox.sh: stime left in $f" >&2; exit 1; }
 done
+if [[ -n $mkfs_patch ]]; then
+    patch -p1 -s --no-backup-if-mismatch < "$mkfs_patch" || { echo "busybox.sh: $mkfs_patch does not apply" >&2; exit 1; }
+fi
 [[ -z $cfg && $target == host ]] || export KCONFIG_NOTIMESTAMP=1
 if [[ -n $cfg ]]; then
     own=

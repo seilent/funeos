@@ -16387,8 +16387,11 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
             return;
         format_mounted_ = sys_->mounted();
         format_card_ = sys_->card_id();
-        open_dialog(DialogKind::Format, format_mounted_ ? "format micro sd card?" : "the card did not mount",
-                    {"format card", "keep card"}, 1, now);
+        if (sys_->format_too_large())
+            open_dialog(DialogKind::Format, "too large", {"keep card"}, 0, now);
+        else
+            open_dialog(DialogKind::Format, format_mounted_ ? "format micro sd card?" : "the card did not mount",
+                        {"format card", "keep card"}, 1, now);
         return;
     case SettingsPage::Act::CompanionPair:
         if (phase_ != Phase::Page || over_ != Over::None)

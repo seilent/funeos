@@ -85,6 +85,7 @@ std::string names_key(const MountLine& m);
 const char* exfat_tree_why(const std::string& opts, bool* utf8);
 bool exfat_tree_covered(const std::string& opts, const std::string& version);
 uint8_t part_type(const uint8_t* s, uint64_t start, uint64_t size, const FatVolume& v, bool wide);
+unsigned format_spc(uint64_t sectors);
 
 class SysOps {
 public:
@@ -289,6 +290,7 @@ public:
     int format();
     void child();
     bool formattable() const;
+    bool format_too_large() const;
     bool checking() const { return check_ > 0; }
     bool checkable() const { return formattable() && !checking(); }
     int check_card();

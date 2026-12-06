@@ -241,6 +241,7 @@ trait kMtpUsbBuffer 16384
 trait kMkfs "/sbin/mkdosfs"
 trait kMkfsLabel "FUNEPB"
 trait kMkfsExcl 0
+trait kMkfsAlign 0
 trait kFormatK 0
 trait kUpdateKind None
 trait kUpdateFile ""

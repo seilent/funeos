@@ -124,6 +124,16 @@ bool numeric(const char* s)
     return true;
 }
 
+bool read_p1(const std::string& block, const std::string& d, uint64_t* size, std::string* start)
+{
+    std::string sys = block + "/" + d + "/" + d + "p1", s = trim(read_small(sys + "/size"));
+    *start = trim(read_small(sys + "/start"));
+    if (!exists(block + "/" + d + "/device") || !numeric(s.c_str()) || !numeric(start->c_str()))
+        return false;
+    *size = strtoull(s.c_str(), nullptr, 10);
+    return true;
+}
+
 uint32_t le32(const uint8_t* p)
 {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -417,6 +427,20 @@ uint8_t part_type(const uint8_t* s, uint64_t start, uint64_t size, const FatVolu
     for (int k : {0x01, 0x04, 0x06, 0x07, 0x0B, 0x0C, 0x0E, 0x83})
         if (t == k)
             return want;
+    return 0;
+}
+
+unsigned format_spc(uint64_t sectors)
+{
+    uint64_t bytes = sectors * 512;
+    unsigned spc = bytes <= 260ull << 20   ? 1
+                   : bytes <= 8ull << 30   ? 8
+                   : bytes <= 16ull << 30  ? 16
+                   : bytes <= 192ull << 30 ? 32
+                                           : 64;
+    for (; spc <= 128; spc *= 2)
+        if (sectors / spc <= kFatClusterCap)
+            return spc;
     return 0;
 }
 
@@ -2506,11 +2530,20 @@ bool SdMachine::formattable() const
     return state_ == SdState::Unmounted && mount_failed_ && lun_empty() && present(disk()) && !mounted();
 }
 
+bool SdMachine::format_too_large() const
+{
+    if (!board::kMkfsAlign)
+        return false;
+    uint64_t size = 0;
+    std::string start;
+    return read_p1(p_.block, disk(), &size, &start) && !format_spc(size);
+}
+
 int SdMachine::format()
 {
     if (observe())
         return EPERM;
-    if (!formattable())
+    if (!formattable() || format_too_large())
         return EINVAL;
     std::string d = disk(), part = p_.dev + "/" + d + "p1";
     unsigned maj = 0, min = 0;
@@ -2542,7 +2575,27 @@ int SdMachine::format_tail()
         begin_mount(Adopt::None, RunTrigger::FormatEnd);
         return ce;
     }
-    pid_t pid = ops_.spawn({kMkfs, "-F", "32", "-n", board::kMkfsLabel, part}, claim, true);
+    std::vector<std::string> argv = {kMkfs, "-F", "32", "-n", board::kMkfsLabel, part};
+    if (board::kMkfsAlign) {
+        uint64_t size = 0;
+        std::string start;
+        bool gone = !read_p1(p_.block, d, &size, &start);
+        unsigned spc = gone ? 0 : format_spc(size);
+        if (!spc) {
+            fprintf(stderr, "funeos: sd format: %s %s, not formatted\n", part.c_str(),
+                    gone ? "gone" : "over the cluster cap");
+            ops_.drop(claim);
+            format_over(false);
+            hooks_.note(SdNote::FormatFailed);
+            begin_mount(Adopt::None, RunTrigger::FormatEnd);
+            return EIO;
+        }
+        uint64_t au = strtoull(read_small(p_.block + "/" + d + "/device/preferred_erase_size").c_str(), nullptr, 10);
+        uint64_t bound = au ? std::min<uint64_t>(au & -au, 64u << 20) : 4u << 20;
+        argv = {kMkfs, "-F", "32", "-s", std::to_string(spc), "-h", start, "-B", std::to_string(bound), "-n",
+                board::kMkfsLabel, part};
+    }
+    pid_t pid = ops_.spawn(argv, claim, true);
     ops_.drop(claim);
     fmt_spawned_ = pid > 0;
     if (pid <= 0) {

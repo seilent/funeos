@@ -263,7 +263,7 @@ int Sys::format()
     if constexpr (board::kFormatK) {
         if (kphase_ != KPhase::None || keep_.running())
             return EBUSY;
-        if (sd_.formattable() && !fw_build_.empty()) {
+        if (sd_.formattable() && !sd_.format_too_large() && !fw_build_.empty()) {
             if (!battery_ok()) {
                 log_info("funeos: toast battery under %d%%, charge or plug in first\n", update_battery_min());
                 push({SysEvent::Toast, SdNote::RepairBattery});

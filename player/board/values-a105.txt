@@ -247,6 +247,7 @@ trait kMtpUsbBuffer 16384
 trait kMkfs "/sbin/mkdosfs"
 trait kMkfsLabel "FUNEA105"
 trait kMkfsExcl 0
+trait kMkfsAlign 1
 trait kFormatK 0
 trait kUpdateKind A105Ab
 trait kUpdateFile "a105.upt"

@@ -267,6 +267,7 @@ constexpr int kWebId = 0;
 constexpr char kMkfs[] = "/bin/mkfs.fat";
 constexpr const char* kMkfsLabel = "FUNEAP80";
 constexpr bool kMkfsExcl = true;
+constexpr bool kMkfsAlign = false;
 constexpr bool kFormatK = false;
 constexpr UpdateKind kUpdateKind = UpdateKind::Ap80Iso;
 constexpr const char* kUpdateFile = "update.upt";

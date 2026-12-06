@@ -516,6 +516,7 @@ struct ShotSys : SysLink {
     bool update_checking() const override { return checking; }
     bool update_run() override { return true; }
     bool formattable() const override { return !exp && !fmt && !keep; }
+    bool format_too_large() const override { return large; }
     std::string card_id() const override { return "mmcblk0"; }
     bool formatting() const override { return fmt || keep; }
     int format() override { return 0; }
@@ -528,7 +529,7 @@ struct ShotSys : SysLink {
     bool logs_copying() const override { return logs; }
     std::string fw_version() const override { return fw_ver; }
     bool fw_check(const FwImage&) override { return fw_checks; }
-    bool checking = false, fmt = false, keep = false, card_check = false, rel = false, adb_down = false;
+    bool checking = false, fmt = false, keep = false, large = false, card_check = false, rel = false, adb_down = false;
     bool fw_checks = false, logs = false;
     std::string fw_ver;
     SdThen rel_then = SdThen::Export;
@@ -6676,11 +6677,13 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             bool refused = m == "refused" || m == "refusedro";
             if (m == "unread")
                 acts.push_back({0, [&](int) { shot_sys.unread = true; }});
+            if (m == "large")
+                acts.push_back({0, [&](int) { shot_sys.large = true; }});
             tab(at, Ev::Next, false);
             at += 1000;
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::Format, t); }});
             at += 300;
-            if (m == "confirm" || m == "unread")
+            if (m == "confirm" || m == "unread" || m == "large")
                 key(at, Ev::KnobSelect);
             else if (m == "screen")
                 acts.push_back({at, [&](int) { shot_sys.fmt = true; }});

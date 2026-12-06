@@ -249,6 +249,7 @@ trait kMtpUsbBuffer 16384
 trait kMkfs "/usr/libexec/funeos-bin/mkdosfs"
 trait kMkfsLabel "FUNEA40"
 trait kMkfsExcl 0
+trait kMkfsAlign 1
 trait kFormatK 0
 trait kUpdateKind None
 trait kUpdateFile ""

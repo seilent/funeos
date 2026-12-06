@@ -1,0 +1,220 @@
+--- a/util-linux/mkfs_vfat.c
++++ b/util-linux/mkfs_vfat.c
+@@ -29,19 +29,16 @@
+ //kbuild:lib-$(CONFIG_MKFS_VFAT) += mkfs_vfat.o
+ 
+ //usage:#define mkfs_vfat_trivial_usage
+-//usage:       "[-v] [-n LABEL] BLOCKDEV [KBYTES]"
+-/* Accepted but ignored:
+-       "[-c] [-C] [-I] [-l bad-block-file] [-b backup-boot-sector] "
+-       "[-m boot-msg-file] [-i volume-id] "
+-       "[-s sectors-per-cluster] [-S logical-sector-size] [-f number-of-FATs] "
+-       "[-h hidden-sectors] [-F fat-size] [-r root-dir-entries] [-R reserved-sectors] "
+-*/
++//usage:       "[-v] [-n LABEL] [-s SPC] [-h SECTORS] [-B BYTES] BLOCKDEV [KBYTES]"
+ //usage:#define mkfs_vfat_full_usage "\n\n"
+ //usage:       "Make a FAT32 filesystem\n"
+ /* //usage:  "\n	-c	Check device for bad blocks" */
+ //usage:     "\n	-v	Verbose"
+ /* //usage:  "\n	-I	Allow to use entire disk device (e.g. /dev/hda)" */
+ //usage:     "\n	-n LBL	Volume label"
++//usage:     "\n	-s SPC	Sectors per cluster, 1 to 128"
++//usage:     "\n	-h SECTORS	Hidden sectors"
++//usage:     "\n	-B BYTES	Align the data area to BYTES"
+ 
+ #include "libbb.h"
+ 
+@@ -90,12 +87,9 @@
+  */
+ 
+ enum {
+-// Perhaps this should remain constant
+ 	info_sector_number = 1,
+ // TODO: make these cmdline options
+-// dont forget sanity check: backup_boot_sector + 3 <= reserved_sect
+ 	backup_boot_sector = 3,
+-	reserved_sect      = 6,
+ };
+ 
+ // how many blocks we try to read while testing
+@@ -222,15 +216,20 @@
+ {
+ 	struct stat st;
+ 	const char *volume_label = "";
++	const char *str_s, *str_h, *str_B;
+ 	char *buf;
+ 	char *device_name;
+ 	uoff_t volume_size_bytes;
+ 	uoff_t volume_size_sect;
+ 	uint32_t total_clust;
+ 	uint32_t volume_id;
++	uint32_t hidden = 0;
+ 	int dev;
+ 	unsigned bytes_per_sect;
+ 	unsigned sect_per_fat;
++	unsigned reserved_sect;
++	unsigned arg_spc = 0;
++	unsigned arg_bound = 0;
+ 	unsigned opts;
+ 	uint16_t sect_per_track;
+ 	uint8_t media_byte;
+@@ -243,7 +242,7 @@
+ 		OPT_C = 1 << 3,	 // [IGNORED] create a new file
+ 		OPT_f = 1 << 4,	 // [IGNORED] number of FATs
+ 		OPT_F = 1 << 5,	 // [IGNORED, implied 32] choose FAT size
+-		OPT_h = 1 << 6,	 // [IGNORED] number of hidden sectors
++		OPT_h = 1 << 6,
+ 		OPT_I = 1 << 7,	 // [IGNORED] don't bark at entire disk devices
+ 		OPT_i = 1 << 8,	 // [IGNORED] volume ID
+ 		OPT_l = 1 << 9,	 // [IGNORED] bad block filename
+@@ -251,17 +250,30 @@
+ 		OPT_n = 1 << 11, // volume label
+ 		OPT_r = 1 << 12, // [IGNORED] root directory entries
+ 		OPT_R = 1 << 13, // [IGNORED] number of reserved sectors
+-		OPT_s = 1 << 14, // [IGNORED] sectors per cluster
++		OPT_s = 1 << 14,
+ 		OPT_S = 1 << 15, // [IGNORED] sector size
+ 		OPT_v = 1 << 16, // verbose
++		OPT_B = 1 << 17,
+ 	};
+ 
+ 	opts = getopt32(argv, "^"
+-		"Ab:cCf:F:h:Ii:l:m:n:r:R:s:S:v"
++		"Ab:cCf:F:h:Ii:l:m:n:r:R:s:S:vB:"
+ 		"\0" "-1", //:b+:f+:F+:h+:r+:R+:s+:S+:vv:c--l:l--c
+-		NULL, NULL, NULL, NULL, NULL,
+-		NULL, NULL, &volume_label, NULL, NULL, NULL, NULL);
++		NULL, NULL, NULL, &str_h, NULL,
++		NULL, NULL, &volume_label, NULL, NULL, &str_s, NULL, &str_B);
+ 	argv += optind;
++	if (opts & OPT_s) {
++		arg_spc = xatou_range(str_s, 1, 128);
++		if (arg_spc & (arg_spc - 1))
++			bb_error_msg_and_die("bad -s %s", str_s);
++	}
++	if (opts & OPT_h)
++		hidden = xatou32(str_h);
++	if (opts & OPT_B) {
++		arg_bound = xatou(str_B);
++		if (arg_bound < SECTOR_SIZE || (arg_bound & (arg_bound - 1)))
++			bb_error_msg_and_die("bad -B %s", str_B);
++	}
+ 
+ 	// cache device name
+ 	device_name = argv[0];
+@@ -391,6 +403,18 @@
+ 				sect_per_track = 9;
+ 		}
+ 	}
++	if (arg_spc)
++		sect_per_clust = arg_spc;
++	reserved_sect = 6;
++	if (arg_bound) {
++		unsigned align;
++
++		if (arg_bound < bytes_per_sect)
++			bb_error_msg_and_die("bad -B %s", str_B);
++		arg_bound /= bytes_per_sect;
++		align = MIN(arg_bound, 16 * 1024 * 1024 / bytes_per_sect);
++		reserved_sect += (align - (hidden + reserved_sect) % align) % align;
++	}
+ 
+ 	//
+ 	// Calculate number of clusters, sectors/cluster, sectors/FAT
+@@ -444,6 +468,15 @@
+ 		sect_per_fat = (sect_per_fat / 2) | 1;
+ 	}
+  found_total_clust:
++	if (arg_bound) {
++		while ((hidden + reserved_sect + NUM_FATS * sect_per_fat) % arg_bound)
++			sect_per_fat++;
++	}
++	if ((uoff_t)reserved_sect + NUM_FATS * sect_per_fat + sect_per_clust >= volume_size_sect)
++		bb_error_msg_and_die("the image is too small for FAT32");
++	total_clust = (volume_size_sect - reserved_sect - NUM_FATS * sect_per_fat) / sect_per_clust;
++	if (total_clust < 65525)
++		bb_error_msg_and_die("too few clusters for FAT32");
+ 
+ 	//
+ 	// Print info
+@@ -470,7 +503,7 @@
+ 	//
+ 	{
+ 		// (a | b) is poor man's max(a, b)
+-		unsigned bufsize = reserved_sect;
++		unsigned bufsize = backup_boot_sector;
+ 		//bufsize |= sect_per_fat; // can be quite large
+ 		bufsize |= 2; // use this instead
+ 		bufsize |= sect_per_clust;
+@@ -480,6 +513,7 @@
+ 	{ // boot and fsinfo sectors, and their copies
+ 		struct msdos_boot_sector *boot_blk = (void*)buf;
+ 		struct fat32_fsinfo *info = (void*)(buf + bytes_per_sect);
++		unsigned i;
+ 
+ 		strcpy(boot_blk->boot_jump_and_sys_id, "\xeb\x58\x90" "mkdosfs");
+ 		STORE_LE(boot_blk->bytes_per_sect, bytes_per_sect);
+@@ -498,7 +532,7 @@
+ 		//STORE_LE(boot_blk->sect_per_fat, 0);
+ 		STORE_LE(boot_blk->sect_per_track, sect_per_track);
+ 		STORE_LE(boot_blk->heads, heads);
+-		//STORE_LE(boot_blk->hidden, 0);
++		STORE_LE(boot_blk->hidden, hidden);
+ 		STORE_LE(boot_blk->fat32_volume_size_sect, volume_size_sect);
+ 		STORE_LE(boot_blk->fat32_sect_per_fat, sect_per_fat);
+ 		//STORE_LE(boot_blk->fat32_flags, 0);
+@@ -510,7 +544,12 @@
+ 		STORE_LE(boot_blk->vi.ext_boot_sign, 0x29);
+ 		STORE_LE(boot_blk->vi.volume_id32, volume_id);
+ 		memcpy(boot_blk->vi.fs_type, "FAT32   ", sizeof(boot_blk->vi.fs_type));
+-		strncpy(boot_blk->vi.volume_label, volume_label, sizeof(boot_blk->vi.volume_label));
++		memset(boot_blk->vi.volume_label, ' ', sizeof(boot_blk->vi.volume_label));
++		if (volume_label[0])
++			memcpy(boot_blk->vi.volume_label, volume_label,
++				strnlen(volume_label, sizeof(boot_blk->vi.volume_label)));
++		else
++			memcpy(boot_blk->vi.volume_label, "NO NAME", 7);
+ 		memcpy(boot_blk->boot_code, boot_code, sizeof(boot_code));
+ 		STORE_LE(boot_blk->boot_sign, BOOT_SIGN);
+ 
+@@ -521,10 +560,10 @@
+ 		STORE_LE(info->next_cluster, 2);
+ 		STORE_LE(info->boot_sign, BOOT_SIGN);
+ 
+-		// 1st copy
+ 		xwrite(dev, buf, bytes_per_sect * backup_boot_sector);
+-		// 2nd copy and possibly zero sectors
+-		xwrite(dev, buf, bytes_per_sect * (reserved_sect - backup_boot_sector));
++		xwrite(dev, buf, bytes_per_sect * backup_boot_sector);
++		for (i = 2 * backup_boot_sector; i < reserved_sect; i++)
++			xwrite(dev, buf + 2 * bytes_per_sect, bytes_per_sect);
+ 	}
+ 
+ 	{ // file allocation tables
+@@ -548,14 +587,14 @@
+ 	// empty directory is just a set of zero bytes
+ 	memset(buf, 0, sect_per_clust * bytes_per_sect);
+ 	if (volume_label[0]) {
+-		// create dir entry for volume_label
+ 		struct msdos_dir_entry *de;
+ #if 0
+ 		struct tm tm_time;
+ 		uint16_t t, d;
+ #endif
+ 		de = (void*)buf;
+-		strncpy(de->name, volume_label, sizeof(de->name));
++		memset(de->name, ' ', sizeof(de->name));
++		memcpy(de->name, volume_label, strnlen(volume_label, sizeof(de->name)));
+ 		STORE_LE(de->attr, ATTR_VOLUME);
+ #if 0
+ 		localtime_r(&create_time, &tm_time);
+@@ -628,6 +667,9 @@
+ 	}
+ #endif
+ 
++	if (fsync(dev) != 0)
++		bb_simple_perror_msg_and_die("fsync");
++
+ 	// cleanup
+ 	if (ENABLE_FEATURE_CLEAN_UP) {
+ 		free(buf);

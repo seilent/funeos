@@ -55,10 +55,10 @@ WORK_PAGE(IDD_CHECKS)
 PAGE(IDD_CHOICES)
 BEGIN
     LTEXT "", IDC_NOTES, 7, 7, 303, 24, SS_NOPREFIX
-    AUTOCHECKBOX "Copy the player's internal storage to this computer first", IDC_INTERNAL, 7, 38, 303, 10, WS_TABSTOP
+    AUTOCHECKBOX "Back up internal storage", IDC_INTERNAL, 7, 38, 303, 10, WS_TABSTOP
     LTEXT "Partition backup:", IDC_PARTS, 7, 55, 303, 8
-    AUTORADIOBUTTON "Small: partition table, small partitions and Android's boot (about 0.23 GB)", IDC_PARTS_SMALL, 7, 67, 303, 10, WS_GROUP | WS_TABSTOP
-    AUTORADIOBUTTON "Everything but the copy funeOS replaces (about 4.6 GB)", IDC_PARTS_ALL, 7, 81, 303, 10
+    AUTORADIOBUTTON "Small (about 0.23 GB)", IDC_PARTS_SMALL, 7, 67, 303, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Everything (about 4.6 GB)", IDC_PARTS_ALL, 7, 81, 303, 10
     AUTORADIOBUTTON "None", IDC_PARTS_NONE, 7, 95, 303, 10
     LTEXT "", IDC_FOLDER, 7, 115, 231, 8, SS_PATHELLIPSIS | SS_NOPREFIX
     PUSHBUTTON "Choose folder", IDC_BROWSE, 242, 112, 68, 14, WS_GROUP | WS_TABSTOP
@@ -82,16 +82,16 @@ PAGE(IDD_DONE)
 BEGIN
     LTEXT "", IDC_TEXT, 7, 7, 303, 16, SS_NOPREFIX
     LTEXT "", IDC_STATUS, 7, 30, 303, 16, SS_NOPREFIX
-    PUSHBUTTON "Restore Android", IDC_TO_RESTORE, 7, 53, 78, 14
+    PUSHBUTTON "Restore Android (NW-A105)", IDC_TO_RESTORE, 7, 53, 130, 14
     REPORT_LINK
 END
 
 PAGE(IDD_RESTORE)
 BEGIN
-    AUTORADIOBUTTON "Android, unlocked (funeOS starts on the player)", IDC_R1, 7, 7, 303, 10, WS_GROUP | WS_TABSTOP
-    AUTORADIOBUTTON "Android, from the loader (funeOS does not start)", IDC_R2, 7, 21, 303, 10
-    AUTORADIOBUTTON "Android, locked again", IDC_R3, 7, 35, 303, 10
-    AUTORADIOBUTTON "Sony's firmware (NW-A30 and NW-A50 series)", IDC_R4, 7, 49, 303, 10
+    AUTORADIOBUTTON "Restore Android, erase funeOS (NW-A105)", IDC_R1, 7, 7, 303, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Restore Android partitions (NW-A105)", IDC_R2, 7, 21, 303, 10
+    AUTORADIOBUTTON "Restore Android, erase funeOS, relock bootloader (NW-A105)", IDC_R3, 7, 35, 303, 10
+    AUTORADIOBUTTON "Restore Sony firmware (NW-A30 and NW-A50 series)", IDC_R4, 7, 49, 303, 10
     REPORT_LINK
 END
 

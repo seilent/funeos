@@ -661,7 +661,7 @@ void pins_wanted(const Feed& f, const Entry* latest, bool dev, const std::vector
         bool form = dev && !p.seq ? build_name(p.version) : p.seq && fwseq(p.version) == p.seq;
         if (!hex_form(p.sha, 64) || (!e && !form)) {
             out.refused.push_back({p.sha, "funeOS " + journal_shown(p.version) + " is not a release this installer "
-                                          "fetches"});
+                                          "downloads"});
             continue;
         }
         if (e && !bounds(*e).empty()) {
@@ -777,7 +777,7 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, A105Set& ou
         short_why = data + " has " + std::to_string(have / kMb) + " MB free, " +
                     std::to_string((need + kMb - 1) / kMb) + " MB needed";
         if (std::any_of(gets.begin(), gets.end(), [](const Get& g) { return g.latest; }))
-            space = "This needs " + std::to_string((need + kMb - 1) / kMb) + " MB free on " + data + " (now " +
+            space = "The download needs " + std::to_string((need + kMb - 1) / kMb) + " MB free on " + data + " (now " +
                     std::to_string(have / kMb) + " MB). Free space on that drive, then " + in.rerun + ".";
     }
     if (!short_why.empty()) {

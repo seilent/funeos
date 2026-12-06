@@ -906,7 +906,7 @@ std::string restore_check(const Journal& j, const ModelSet& set, A30Stage& st, c
     Sums seen;
     const HeadRow* h = heads_row(set.heads, "sony", set, st.dir, st.saved, seen);
     if (!h)
-        return "its parts are in no Sony row";
+        return "its files match no Sony firmware the installer knows";
     if (h->seq < floor)
         return "it is older than the player's Sony firmware";
     row = h;
@@ -1220,14 +1220,15 @@ std::string a30_label(const A30Known& k)
 {
     std::string series = k.series == kA50Board.board   ? "NW-A50 series"
                          : k.series == kA30Board.board ? "NW-A30 series"
-                                                       : "series not read";
+                                                       : "series unknown";
     std::string run = k.flow == "a30-install"   ? "an install"
                       : k.flow == "a30-update"  ? "an update"
                       : k.flow == "a30-restore" ? "a restore of Sony's firmware"
                       : k.flow == "a30-backup"  ? "a backup"
                                                 : "";
-    return series + ", " + (k.serials.empty() ? "no serial on record" : "serial " + k.serials.back()) +
-           (run.empty() ? ", no run on record" : ", last run " + run) + (k.cut ? ", cut" : k.open ? ", open" : "");
+    return series + ", " + (k.serials.empty() ? "no serial number recorded" : "serial number " + k.serials.back()) +
+           (run.empty() ? ", nothing done yet" : ", last used for " + run) +
+           (k.cut ? ", interrupted" : k.open ? ", unfinished" : "");
 }
 
 }
@@ -1281,7 +1282,8 @@ void a30_status(const std::string& data, UnitStatus& st)
         bool tie = !st.usb_serial.empty() && std::any_of(k.serials.begin(), k.serials.end(), same);
         if (a30 && k.cut && (tie || st.state == "a30-download"))
             st.state = "a30-broken";
-        st.notes.push_back(k.key + ": " + (k.bad.empty() ? a30_label(k) : "the journal did not read (" + k.bad + ")"));
+        st.notes.push_back(k.key + ": " +
+                           (k.bad.empty() ? a30_label(k) : "the installer's record did not read (" + k.bad + ")"));
     }
 }
 
@@ -2314,7 +2316,7 @@ bool Flow::a30_confirmed(Step& w)
         w = told(Outcome::Stopped, "unconfirmed",
                  fill(kA30Unconfirmed, {a == "battery"   ? "the battery level"
                                         : a == "restore" ? "the restore"
-                                                         : "the other player's saved copy"}),
+                                                         : "the other player's backup"}),
                  state_name());
         return false;
     }
@@ -2329,7 +2331,7 @@ bool Flow::a30_stage(A30Stage& st, const std::string& sub, const std::string& li
         return false;
     st.dir = path_join(folder_, sub);
     wait_line(fill(kA30Checking, {st.dir}));
-    why = stamp_form(sub) ? set_check(st.dir, list, set, st) : "the journal names no saved copy";
+    why = stamp_form(sub) ? set_check(st.dir, list, set, st) : "the installer's record names no backup";
     if (!why.empty()) {
         io_.log.line("a30 the saved copy " + st.dir + ": " + why);
         w = told(Outcome::Stopped, "rehash", fill(flow_wrote() ? kA30SetBadCut : kA30SetBad, {st.dir, why}),
@@ -2387,7 +2389,7 @@ A30Put Flow::a30_put(Mtk& m, A30Stage& st, const std::string& step, const std::s
             tries++;
     }
     if (tries >= kTries) {
-        why = "the player's " + part + " took its " + std::to_string(kTries) + " tries";
+        why = "writing the player's " + part + " failed " + std::to_string(kTries) + " times";
         return A30Put::Tries;
     }
     if (!j_.add("try", part + " " + std::to_string(tries + 1) + " " + step))
@@ -2401,7 +2403,7 @@ A30Put Flow::a30_put(Mtk& m, A30Stage& st, const std::string& step, const std::s
     std::vector<uint8_t> buf;
     for (size_t k = 0; k < src.windows.size(); k++) {
         if (!src.load(k, buf) || buf.size() != src.windows[k].len) {
-            why = "the copy of the player's " + part + " changed since it was checked";
+            why = "the data for the player's " + part + " changed since it was checked";
             return A30Put::Failed;
         }
         if (!k && !j_.add(step, part + " begin " + src.sha))

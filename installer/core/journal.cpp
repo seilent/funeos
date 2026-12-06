@@ -179,9 +179,9 @@ bool Journal::open(const std::string& path, std::string& why, bool write)
     std::string keep = whole_lines(text);
     if (int n = parse(keep, bad)) {
         std::string folder = kept("folder");
-        why = "The journal " + path + " line " + std::to_string(n) + " is damaged (" + bad +
-              "). Move it away; the next run then loads the copy in " +
-              (folder.empty() ? std::string("the backup folder") : folder) + " when there is one.";
+        why = "The installer's progress file " + path + " is damaged at line " + std::to_string(n) + " (" + bad +
+              "). Move it away, then run the installer again. It then uses the backup of that file in " +
+              (folder.empty() ? std::string("the backup folder") : folder) + ", if there is one.";
         parse("", bad);
         return false;
     }
@@ -378,7 +378,8 @@ bool Journal::load_copy(const std::string& folder, const std::string& key, std::
     int n = copy.parse(keep, bad);
     if (n || keep.size() != text.size()) {
         std::string what = n ? "line " + std::to_string(n) + ": " + bad : std::string("cut short");
-        why = "The journal copy " + from + " is damaged (" + what + "). Move it away to run without it.";
+        why = "The backup of the installer's progress in " + from + " is damaged (" + what +
+              "). Move it away to go on without it.";
         if (damaged)
             *damaged = true;
         return false;

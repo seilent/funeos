@@ -46,7 +46,7 @@ const char* const kFromFolder = "Select Use funeOS from a folder, then Retry.";
 const char* const kShotFolder = "C:\\Users\\username\\funeOS backup\\0123456789abcdef";
 const char* const kStopsAfter = "Stops after this step.";
 const char* const kNoWorker = "The installer could not start.";
-const char* const kDriverWait = "Waiting for the driver install to end.";
+const char* const kDriverWait = "Waiting for the driver install to finish.";
 const char* const kDriverAgain = "Select Install driver to try again.";
 const char* const kFolderLine = "Backup folder: ";
 const char* const kReleaseLine = "funeOS folder: ";
@@ -199,7 +199,15 @@ public:
 
     std::string retry(bool) override { return "Select Retry to try again."; }
 
-    std::string restore_android() override { return "Restore Android on the Restore page"; }
+    std::string restore_android() override
+    {
+        return "Choose Restore Android, erase funeOS (NW-A105) on the Restore page";
+    }
+
+    std::string restore_locked() override
+    {
+        return "choose Restore Android, erase funeOS, relock bootloader (NW-A105) on the Restore page";
+    }
 
     std::string start_over(bool) override { return kStartOver; }
 
@@ -214,7 +222,9 @@ public:
 
     std::string restore_sony(bool again) override
     {
-        return again ? kRerun : "choose Restore the player's own firmware, then Sony's firmware";
+        return again ? kRerun
+                     : "choose Restore the player's own firmware, then Restore Sony firmware (NW-A30 and NW-A50 "
+                       "series)";
     }
 
     std::string set_folder() override
@@ -492,12 +502,6 @@ bool event_page(Page p)
            p == Page::Stop;
 }
 
-const char* awake_line(Page p)
-{
-    bool on = p == Page::Download || p == Page::Writing || (p == Page::Restoring && g->mode == "sony");
-    return on ? kKeepOn : kKeepAwake;
-}
-
 void apply(Page p)
 {
     HWND h = g->pages[(int)p];
@@ -505,7 +509,7 @@ void apply(Page p)
         return;
     const PageState& s = st(p);
     set_text(h, IDC_TEXT, s.text);
-    set_text(h, IDC_AWAKE, awake_line(p));
+    set_text(h, IDC_AWAKE, kKeepAwake);
     HWND d = GetDlgItem(h, IDC_DRIVER);
     if (d) {
         ShowWindow(d, s.gate == Gate::Driver ? SW_SHOW : SW_HIDE);
@@ -1020,7 +1024,7 @@ bool notify(HWND h, Page p, UINT code, LRESULT& r)
 
 void init_page(HWND h, Page p)
 {
-    set_text(h, IDC_AWAKE, awake_line(p));
+    set_text(h, IDC_AWAKE, kKeepAwake);
     SendDlgItemMessageW(h, IDC_PROGRESS, PBM_SETMARQUEE, TRUE, 0);
     if (p == Page::Welcome) {
         set_text(h, IDC_TEXT, kIntro);
@@ -1093,7 +1097,8 @@ bool shot_state(const std::string& name)
         {"android-setup", Page::Prepare, Gate::AndroidSetup, gate_text(Gate::AndroidSetup), ""},
         {"checks", Page::Checks, Gate::Space, gate_text(Gate::Space, {"6.0", kShotFolder, "2.1", kOtherFolder}), ""},
         {"choices", Page::Choices, Gate::None, model_note("icx1293_001") + "\n" + kOneCopyReplaced, ""},
-        {"erase", Page::Erase, Gate::None, fill(kEraseAsk, {"The unlock"}) + " " + ask_words(Ask::Erase), ""},
+        {"erase", Page::Erase, Gate::None,
+         fill(kEraseAsk, {"Unlocking the bootloader"}) + " " + ask_words(Ask::Erase), ""},
         {"files", Page::Files, Gate::Wait, fill(kFilesCopying, {"800", "2400"}), ""},
         {"unlock", Page::Unlock, Gate::Wait, kUnlocking, ""},
         {"recovery", Page::Recovery, Gate::Wait, fill(kPartsCopying, {"28"}), ""},

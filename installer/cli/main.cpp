@@ -106,7 +106,7 @@ public:
         printf("%s%s%s%s\n", follows ? "" : "\n", name_.c_str(), name_.empty() ? "" : ": ", text_.c_str());
         if (g == Gate::A30Entry && cmd_ == "install" && !kept_on_) {
             kept_on_ = true;
-            printf("%s\n", kKeepOn);
+            printf("%s\n", kKeepAwake);
         }
         fflush(stdout);
         last_ = clock_.now_ms();
@@ -141,12 +141,12 @@ public:
     {
         for (const std::string& n : notes)
             printf("%s\n", n.c_str());
-        printf("\nCopy the player's internal storage to this computer first? [Y/n]: ");
+        printf("\nBack up the player's internal storage to this computer first? [Y/n]: ");
         fflush(stdout);
         std::string a = read_line();
         c.internal = a.empty() || a == "y" || a == "Y" || a == "yes";
         printf("Partition backup: 1 small: partition table, small partitions and Android's boot (about 0.23 GB, "
-               "default), 2 everything but the copy funeOS replaces (about 4.6 GB), 3 none: ");
+               "default), 2 everything but the Android system funeOS replaces (about 4.6 GB), 3 none: ");
         fflush(stdout);
         a = read_line();
         c.parts = a == "2" ? PartSet::All : a == "3" ? PartSet::None : PartSet::Small;
@@ -175,6 +175,8 @@ public:
     std::string retry(bool install) override { return install ? "Run install again." : "Run the restore again."; }
 
     std::string restore_android() override { return "Run restore android"; }
+
+    std::string restore_locked() override { return "run restore locked"; }
 
     std::string start_over(bool install) override
     {
@@ -427,8 +429,7 @@ int flow(const std::string& data, const Args& args)
         return fail(why);
     for (const std::string& l : env.a105.lines)
         printf("%s\n", l.c_str());
-    bool a30 = args.words[0] == "backup" || args.words[0] == "a30check" || (!install && args.words[1] == "sony");
-    printf("%s\n", a30 ? kKeepOn : kKeepAwake);
+    printf("%s\n", kKeepAwake);
     for (const std::string& w : env.warnings)
         printf("warning: %s\n", w.c_str());
     FlowIo io{*env.usb, clock, log, env.key, *env.stock, ui};
@@ -502,8 +503,8 @@ int run(const std::vector<std::string>& argv, bool wizard)
     if (running_as_root())
         return fail("Do not run this as root. To let it open the player as your own user, run once: " + udev_command());
     if (running_elevated()) {
-        show("Do not run this as administrator. Start it again as your own user, without Run as administrator; the "
-             "driver step asks for an administrator itself.");
+        show("Do not run this as administrator. Start it again as your own user, without Run as administrator. The "
+             "driver install asks for an administrator itself.");
         return 1;
     }
 #ifdef _WIN32
@@ -516,8 +517,8 @@ int run(const std::vector<std::string>& argv, bool wizard)
     bool shell = false;
     if (other_user(shell)) {
         show("This installer runs under another account than the one signed in to Windows, so its files would go to "
-             "that account. Close it and start it again as the account signed in to Windows. The driver step asks for "
-             "an administrator's password itself.");
+             "that account. Close it and start it again as the account signed in to Windows. The driver install asks "
+             "for an administrator's password itself.");
         return 1;
     }
     g_here = admin_token();
@@ -528,7 +529,7 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return fail("This computer has an ARM processor. Use an x64 PC or Linux.");
     std::string data = data_dir();
     if (data.empty())
-        return fail("no folder for the installer's data (HOME or LOCALAPPDATA is not set)");
+        return fail("The installer has no folder for its data (HOME or LOCALAPPDATA is not set).");
     InstanceLock lock;
     std::string why;
     if (!lock.take(data, why))

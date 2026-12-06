@@ -53,6 +53,7 @@ public:
     virtual std::string rerun(bool install) = 0;
     virtual std::string retry(bool install) = 0;
     virtual std::string restore_android() = 0;
+    virtual std::string restore_locked() = 0;
     virtual std::string start_over(bool install) = 0;
     virtual std::string other_folder(bool stopped) = 0;
     virtual std::string release_folder() = 0;

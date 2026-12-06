@@ -16,26 +16,24 @@ constexpr const char* kDriverStillRuns =
     "the player again.";
 constexpr const char* kDriverRuns = "Installing the driver.";
 constexpr const char* kDriverCliLoader =
-    "Windows needs a driver for the player's loader mode connection. Type yes below, then select Yes in the Windows "
-    "prompt. A standard account needs an administrator's password here.";
-constexpr const char* kDriverHere = "Windows needs a driver for the player's debug connection. Select Install driver.";
+    "Windows needs a driver for the player in bootloader mode. Type yes below, then select Yes in the Windows prompt. "
+    "A standard account needs an administrator's password here.";
+constexpr const char* kDriverHere = "Windows needs a driver for USB debugging. Select Install driver.";
 constexpr const char* kDriverLoaderHere =
-    "Windows needs a driver for the player's loader mode connection. Select Install driver.";
-constexpr const char* kDriverCliHere = "Windows needs a driver for the player's debug connection. Type yes below.";
+    "Windows needs a driver for the player in bootloader mode. Select Install driver.";
+constexpr const char* kDriverCliHere = "Windows needs a driver for USB debugging. Type yes below.";
 constexpr const char* kDriverCliLoaderHere =
-    "Windows needs a driver for the player's loader mode connection. Type yes below.";
+    "Windows needs a driver for the player in bootloader mode. Type yes below.";
 constexpr const char* kDriverDownloadHere =
-    "Windows needs a driver for the player's download mode connection. It serves every MediaTek device in download "
-    "mode on this computer, and its certificate stays in the computer's Root and TrustedPublisher stores. Select "
-    "Install driver.";
+    "Windows needs a driver for the player in download mode. It also serves other MediaTek devices in download mode, "
+    "and Windows keeps it and its certificate. Select Install driver.";
 constexpr const char* kDriverCliDownload =
-    "Windows needs a driver for the player's download mode connection. It serves every MediaTek device in download "
-    "mode on this computer, and its certificate stays in the computer's Root and TrustedPublisher stores. Type yes "
-    "below, then select Yes in the Windows prompt. A standard account needs an administrator's password here.";
+    "Windows needs a driver for the player in download mode. It also serves other MediaTek devices in download mode, "
+    "and Windows keeps it and its certificate. Type yes below, then select Yes in the Windows prompt. A standard "
+    "account needs an administrator's password here.";
 constexpr const char* kDriverCliDownloadHere =
-    "Windows needs a driver for the player's download mode connection. It serves every MediaTek device in download "
-    "mode on this computer, and its certificate stays in the computer's Root and TrustedPublisher stores. Type yes "
-    "below.";
+    "Windows needs a driver for the player in download mode. It also serves other MediaTek devices in download mode, "
+    "and Windows keeps it and its certificate. Type yes below.";
 constexpr const char* kAdbCompat = "USB\\Class_ff&SubClass_42&Prot_01";
 constexpr const char* kFastbootCompat = "USB\\Class_ff&SubClass_42&Prot_03";
 constexpr const char* kMtkCompat = "USB\\VID_0E8D&PID_2000";

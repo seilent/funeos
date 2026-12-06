@@ -44,11 +44,11 @@ const char* page_title(Page p)
     case Page::Choices:
         return "Backup choices";
     case Page::Erase:
-        return "Erase confirm";
+        return "Confirm the erase";
     case Page::Files:
         return "Backing up files";
     case Page::Unlock:
-        return "Unlock and write funeOS";
+        return "Unlock the bootloader and write funeOS";
     case Page::Recovery:
         return "Checking and backing up partitions";
     case Page::Handoff:
@@ -62,12 +62,12 @@ const char* page_title(Page p)
     case Page::Download:
         return "Download mode";
     case Page::Writing:
-        return "Saving and writing";
+        return "Backing up and writing";
     case Page::Stop:
     case Page::Count:
         break;
     }
-    return "Stop";
+    return "Stopped";
 }
 
 Page phase_page(const Journal& j, const std::string& want)

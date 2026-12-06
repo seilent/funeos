@@ -252,9 +252,9 @@ int version_cmp(const std::string& a, const std::string& b)
 std::string model_note(const std::string& id)
 {
     if (!model_known(id))
-        return "This is not an NW-A105 the installer knows (" + id + ").";
+        return "The installer does not know this NW-A105 model.";
     if (!model_tested(id))
-        return "This model (" + id + ") has not been tested with the installer yet.";
+        return "The installer has not been tested on this NW-A105 model yet.";
     return "";
 }
 

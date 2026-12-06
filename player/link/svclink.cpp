@@ -204,7 +204,7 @@ bool LinkServer::linked(uint32_t gen) const
 
 bool LinkServer::svc_open(const Peer& p) const
 {
-    return svc_ && feature(proto::feature::svcLogin) && p.hello && !p.refused && p.s->open() &&
+    return comp(p) && svc_ && feature(proto::feature::svcLogin) && p.hello && !p.refused && p.s->open() &&
            p.s->app_bit(proto::feature::svcLogin);
 }
 
@@ -358,7 +358,7 @@ void LinkServer::svc_ask(Peer& p, LinkCommand& c, int64_t now)
 
 bool LinkServer::app_open(const Peer& p) const
 {
-    return svc_ && feature(proto::feature::appPkg) && p.hello && !p.refused && p.s->open() &&
+    return comp(p) && svc_ && feature(proto::feature::appPkg) && p.hello && !p.refused && p.s->open() &&
            p.s->app_bit(proto::feature::appPkg);
 }
 

@@ -528,7 +528,7 @@ private:
     void scrob_poll(int64_t now);
     bool scrob_bit(const Peer& p) const
     {
-        return scrob_ && feature(proto::feature::scrobWifi) && p.s->app_bit(proto::feature::scrobWifi);
+        return comp(p) && scrob_ && feature(proto::feature::scrobWifi) && p.s->app_bit(proto::feature::scrobWifi);
     }
     void svc_ask(Peer& p, LinkCommand& c, int64_t now);
     void svc_poll(int64_t now);
@@ -622,7 +622,7 @@ private:
     }
     bool now_bit(const Peer& p) const
     {
-        return feature(proto::feature::nowState) && p.s->app_bit(proto::feature::nowState);
+        return comp(p) && feature(proto::feature::nowState) && p.s->app_bit(proto::feature::nowState);
     }
     bool about_bit(const Peer& p) const
     {

@@ -2214,7 +2214,7 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
 LinkResult LinkServer::svc_favorite(Peer& p, const LinkCommand& c, int64_t now)
 {
     const LinkBody& b = c.body;
-    if (!now_bit(p) || b.u("cmd", 255) != proto::val::ACTION_CMD::favorite || !b.has("service") ||
+    if (!comp(p) || !now_bit(p) || b.u("cmd", 255) != proto::val::ACTION_CMD::favorite || !b.has("service") ||
         !b.has("serviceKey") || b.has("track"))
         return LinkResult(proto::err::badValue);
     return app_.link_svc_favorite(b.str("service"), b.u("serviceKey"), now);

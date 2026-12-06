@@ -781,6 +781,7 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
     app_minor_ = (uint16_t)std::min<uint64_t>(c.body.u("minor"), UINT16_MAX);
     if (handler_)
         handler_->hello(hello_, app_features_);
+    app_features_ &= hello_.features;
     namespace t = proto::tag::HELLO_reply;
     LinkWriter w;
     w.u32(t::magic, (uint32_t)proto::magic)

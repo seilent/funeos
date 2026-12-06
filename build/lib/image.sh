@@ -139,6 +139,10 @@ web_id() {
     "$repo/build/lib/trait.sh" "$b" kWebId || true
 }
 
+dhcp_id() {
+    "$repo/build/lib/trait.sh" "$b" kDhcpId || true
+}
+
 field() {
     awk -v n="$2" -v k="$3" '$0 == "img_name=" n {f = 1; next} f && index($0, "img_name=") == 1 {exit} f && index($0, k "=") == 1 {print substr($0, length(k) + 2); exit}' "$1"
 }
@@ -251,7 +255,7 @@ cmd_unpack() {
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
     local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} adbd=${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}
-    local id web mtd exf x bb ver fonts wr
+    local id web dhcp mtd exf x bb ver fonts wr
     face_set "$o/fonts"
     local falls=("${fallnames[@]%%:*}")
     for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/devctl" "$o/datatable" "$o/formats" "${fonts[@]}" "$o/ca/ca.der" \
@@ -279,6 +283,15 @@ player_files() {
         die "uid $web or the name web is taken in the stock /etc/passwd"
     awk -F: -v id="$web" '$1 == "web" || $3 == id {f = 1} END {exit f}' "$u/rootfs/etc/group" ||
         die "gid $web or the name web is taken in the stock /etc/group"
+    dhcp=$(dhcp_id)
+    [[ $dhcp =~ ^[0-9]+$ ]] || die "no kDhcpId in the $b board facts"
+    if ((dhcp > 0)); then
+        ((dhcp != id && dhcp != web)) || die "kDhcpId $dhcp equals kMtpId or kWebId"
+        awk -F: -v id="$dhcp" '$1 == "dhcp" || $3 == id {f = 1} END {exit f}' "$u/rootfs/etc/passwd" ||
+            die "uid $dhcp or the name dhcp is taken in the stock /etc/passwd"
+        awk -F: -v id="$dhcp" '$1 == "dhcp" || $3 == id {f = 1} END {exit f}' "$u/rootfs/etc/group" ||
+            die "gid $dhcp or the name dhcp is taken in the stock /etc/group"
+    fi
     rm -rf "$g"
     for f in "${tools[@]}"; do
         size_check "$o/$arch/$f"
@@ -374,9 +387,10 @@ player_files() {
         die "build/pkg/busybox.sh $arch failed"
     bb=${bb%/bin}
     install -D -m 755 "$bb/bin/busybox" "$g/bin/busybox"
-    { cat "$u/rootfs/etc/passwd"; echo "mtp:x:$id:$id:mtp:/:/bin/false"; echo "web:x:$web:$web:web:/:/bin/false"; } > \
-        "$g/etc/passwd"
-    { cat "$u/rootfs/etc/group"; echo "mtp:x:$id:"; echo "web:x:$web:"; } > "$g/etc/group"
+    { cat "$u/rootfs/etc/passwd"; echo "mtp:x:$id:$id:mtp:/:/bin/false"; echo "web:x:$web:$web:web:/:/bin/false"
+        ((dhcp == 0)) || echo "dhcp:x:$dhcp:$dhcp:dhcp:/:/bin/false"; } > "$g/etc/passwd"
+    { cat "$u/rootfs/etc/group"; echo "mtp:x:$id:"; echo "web:x:$web:"; ((dhcp == 0)) || echo "dhcp:x:$dhcp:"; } > \
+        "$g/etc/group"
     chmod 664 "$g/etc/passwd" "$g/etc/group"
     sudo -n awk -F: -v OFS=: '$2 == "" {$2 = "*"} {print}' "$u/rootfs/etc/shadow" > "$g/etc/shadow"
     chmod 600 "$g/etc/shadow"
@@ -575,7 +589,7 @@ launch_check() {
 }
 
 cmd_verify() {
-    local bad s92 p type mode from base want have got id web f mo inits bs reports rc x
+    local bad s92 p type mode from base want have got id web dhcp f mo inits bs reports rc x
     t=$dir/verify
     [[ -f $out ]] || die "no $out, run build/$b/fw.sh pack"
     hook_kernel check
@@ -734,6 +748,14 @@ EOF
         die "no web user and group $web in the image"
     [[ $(sudo -n awk -F: -v id="$web" '$3 == id' "$t/rn/etc/passwd" "$t/rn/etc/group" | wc -l) == 2 ]] ||
         die "id $web is used more than once in /etc/passwd or /etc/group"
+    dhcp=$(dhcp_id)
+    [[ $dhcp =~ ^[0-9]+$ ]] || die "no kDhcpId in the $b board facts"
+    if ((dhcp > 0)); then
+        sudo -n grep -qx "dhcp:x:$dhcp:$dhcp:dhcp:/:/bin/false" "$t/rn/etc/passwd" &&
+            sudo -n grep -qx "dhcp:x:$dhcp:" "$t/rn/etc/group" || die "no dhcp user and group $dhcp in the image"
+        [[ $(sudo -n awk -F: -v id="$dhcp" '$3 == id' "$t/rn/etc/passwd" "$t/rn/etc/group" | wc -l) == 2 ]] ||
+            die "id $dhcp is used more than once in /etc/passwd or /etc/group"
+    fi
     [[ $(sudo -n cat "$t/rn/etc/funeos/vfat.opts") == "$("$repo/build/lib/vfatopts.sh" "$b")" ]] ||
         die "vfat.opts differs from kVfatData"
     case $("$repo/build/lib/trait.sh" "$b" kPlayerKeepData) in
@@ -788,6 +810,7 @@ EOF
     fi
     sudo -n cmp -s "$t/rn/bin/busybox" "$dir/gen/bin/busybox" || die "bin/busybox is not the build/pkg/busybox.sh one"
     ! sudo -n cmp -s "$t/rn/bin/busybox" "$u/rootfs/bin/busybox" || die "bin/busybox is the stock one"
+    sudo -n grep -qaF 'relayed packet, ignoring' "$t/rn/bin/busybox" || die "bin/busybox has no relay drop"
     sudo -n python3 "$repo/build/lib/bblinks.py" "$t/rs" "$t/rn" || die "a stock busybox link does not reach an applet"
     sudo -n env FUNEOS_PLAYER_OUT="${FUNEOS_PLAYER_OUT:-$repo/player/out}" python3 "$repo/build/lib/shcmds.py" \
         --stock "$t/rs" "$t/rn" "$t/rn/bin/busybox" "$b" ||

@@ -2290,7 +2290,8 @@ mtp_strays() {
 
 svc_live() {
     local s n st x
-    for s in $(grep -lE "^Uid:[[:space:]]+(102[0-7]|10[45][0-9]|1061)[[:space:]]" "$sp"/[0-9]*/status 2> /dev/null); do
+    for s in $(grep -lE "^Uid:[[:space:]]+(102[0-7]|10[45][0-9]|106[12])[[:space:]]" \
+        "$sp"/[0-9]*/status 2> /dev/null); do
         st=
         while read -r n st x; do
             [ "$n" = State: ] && break
@@ -2330,7 +2331,7 @@ svc_strays() {
         esac
     done < "$r/proc/mounts"
     set --
-    for x in 1020:8 1040:20 1061:1; do
+    for x in 1020:8 1040:20 1061:2; do
         i=${x%:*}
         while [ $i -lt $((${x%:*} + ${x#*:})) ]; do
             set -- "$@" -o -user $i
@@ -2509,10 +2510,20 @@ ids_v1() {
     [ "$s" = "$dname" ] || echo "$dname" > "$k/strings/0x409/product"
 }
 
+ncm_down() {
+    local nif= x
+    read -r nif x 2> /dev/null < "$k/functions/ncm.usb0/ifname"
+    if [ -n "$nif" ] && [ -e "$r/sys/class/net/$nif" ]; then
+        "$r/bin/busybox" ip addr flush dev "$nif" < /dev/null > /dev/null 2>&1 || say "usb net $nif address not flushed"
+        "$r/bin/busybox" ip link set "$nif" down < /dev/null > /dev/null 2>&1 || say "usb net $nif not set down"
+    fi
+}
+
 base_gadget() {
     local u x a=${1:-} f=${2:-} w=${3:-} up=0 how=ep1 m=$k/functions/mass_storage.0 c=$k/configs/c.1
     read -r u x 2>/dev/null < "$k/UDC"
     [ -n "$u" ] && up=1
+    ncm_down
     [ "$a" = adb ] && [ $kick = 1 ] && [ $up = 1 ] && [ -L "$c/ffs.adb" ] && hostcfg "$u" && how=hook
     [ -n "$u" ] || u=$(ls "$r/sys/class/udc" 2>/dev/null | head -n 1)
     if [ ! -d "$m" ] && mkdir "$m" 2> /dev/null; then
@@ -2521,6 +2532,7 @@ base_gadget() {
     fi
     [ ! -e "$inq" ] || printf 'fune    %-16s    ' "$dname" 2> /dev/null > "$inq"
     if [ $up = 1 ] && [ -e "$c/mass_storage.0" ] && [ ! -e "$c/uac_sa.a" ] && [ ! -e "$c/ffs.mtp" ] &&
+        [ ! -e "$c/ncm.usb0" ] &&
         { { [ "$a" = adb ] && [ -L "$c/ffs.adb" ]; } || { [ "$a" != adb ] && [ ! -L "$c/ffs.adb" ]; }; }; then
         [ -z "$f" ] || echo "$f" 2> /dev/null > "$m/lun.0/file"
         return 0
@@ -2529,6 +2541,7 @@ base_gadget() {
     ids_v1 2> /dev/null
     set --
     [ -e "$c/uac_sa.a" ] && set -- "$c/uac_sa.a"
+    [ -e "$c/ncm.usb0" ] && set -- "$@" "$c/ncm.usb0"
     [ "$a" = adb ] || { [ -L "$c/ffs.adb" ] && set -- "$@" "$c/ffs.adb"; }
     [ -e "$c/ffs.mtp" ] && set -- "$@" "$c/ffs.mtp"
     if [ $# -gt 0 ]; then
@@ -2558,7 +2571,8 @@ gadget_off() {
     fi
     read -r u x 2>/dev/null < "$k/UDC"
     if [ -n "$u" ] && [ -e "$k/configs/c.1/mass_storage.0" ] && [ ! -e "$k/configs/c.1/uac_sa.a" ] &&
-        [ ! -e "$k/configs/c.1/ffs.mtp" ] && [ ! -L "$k/configs/c.1/ffs.adb" ]; then
+        [ ! -e "$k/configs/c.1/ffs.mtp" ] && [ ! -e "$k/configs/c.1/ncm.usb0" ] &&
+        [ ! -L "$k/configs/c.1/ffs.adb" ]; then
         return 0
     fi
     [ -e "$k/configs/c.1/ffs.mtp" ] || [ -d "$k/functions/ffs.mtp" ] || [ -e "$t/funeos-mtp/umtprd.pid" ] && mtp=1
@@ -2569,6 +2583,7 @@ gadget_off() {
 
 gadget_v1() {
     local u x i=0 w=0 mtp=0 up=0 fresh=0 how=ep1 c=$k/configs/c.1 e
+    ncm_down
     if ! adb_want; then
         gadget_off
         return 0
@@ -2597,7 +2612,8 @@ gadget_v1() {
         read -r u x 2>/dev/null < "$k/UDC"
     done
     [ $i = 0 ] || how=now
-    [ -n "$u" ] && [ ! -e "$c/uac_sa.a" ] && [ $mtp = 0 ] && { [ -e "$c/ffs.adb" ] || lun_set; } && return 0
+    [ -n "$u" ] && [ ! -e "$c/uac_sa.a" ] && [ ! -e "$c/ncm.usb0" ] && [ $mtp = 0 ] &&
+        { [ -e "$c/ffs.adb" ] || lun_set; } && return 0
     [ -n "$u" ] && up=1
     [ $kick = 1 ] && [ $up = 1 ] && [ -L "$c/ffs.adb" ] && hostcfg "$u" && how=hook
     [ -n "$u" ] || u=$(ls "$r/sys/class/udc" 2>/dev/null | head -n 1)
@@ -2609,6 +2625,7 @@ gadget_v1() {
     [ $mtp = 1 ] && mtp_down
     set --
     [ -e "$c/uac_sa.a" ] && set -- "$c/uac_sa.a"
+    [ -e "$c/ncm.usb0" ] && set -- "$@" "$c/ncm.usb0"
     lun_set || { [ -e "$c/mass_storage.0" ] && set -- "$@" "$c/mass_storage.0"; }
     [ -e "$c/ffs.mtp" ] && set -- "$@" "$c/ffs.mtp"
     if [ $# -gt 0 ]; then
@@ -3870,6 +3887,9 @@ launch() {
         done
         for p in shmmax shmall msgmni msgmnb; do
             echo 0 2> /dev/null > "$r/proc/sys/kernel/$p"
+        done
+        for p in all default; do
+            echo 0 2> /dev/null > "$r/proc/sys/net/ipv4/conf/$p/accept_redirects"
         done
         echo 1 2> /dev/null > "$r/proc/sys/kernel/print-fatal-signals"
         echo "0 0 0 0" 2> /dev/null > "$r/proc/sys/kernel/sem"

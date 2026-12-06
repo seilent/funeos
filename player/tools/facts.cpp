@@ -576,6 +576,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     flag("kMtp", board::kMtp);
     num("kMtpId", board::kMtpId);
     num("kWebId", board::kWebId);
+    num("kDhcpId", board::kDhcpId);
     text("kVfatData", board::kVfatData);
     text("kCardGroup", board::kCardGroup);
     num("kPcmRateMin", board::kPcmRateMin);

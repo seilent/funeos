@@ -134,6 +134,13 @@ done
 if [[ -n $mkfs_patch ]]; then
     patch -p1 -s --no-backup-if-mismatch < "$mkfs_patch" || { echo "busybox.sh: $mkfs_patch does not apply" >&2; exit 1; }
 fi
+if [[ ${BOARD:-ap80} != ap80 ]]; then
+    f=networking/udhcp/dhcpd.c
+    rt='if (packet.gateway_nip) { bb_info_msg("relayed packet, ignoring"); continue; }'
+    [[ $(grep -cF 'if (packet.hlen != 6) {' "$f") == 1 ]] || { echo "busybox.sh: no single hlen test in $f" >&2; exit 1; }
+    sed -i -e "/if (packet\.hlen != 6) {/,/^[[:space:]]*}\$/{/^[[:space:]]*}\$/a $rt" -e '}' "$f"
+    [[ $(grep -cxF "$rt" "$f") == 1 ]] || { echo "busybox.sh: no single relay test in $f" >&2; exit 1; }
+fi
 [[ -z $cfg && $target == host ]] || export KCONFIG_NOTIMESTAMP=1
 if [[ -n $cfg ]]; then
     own=

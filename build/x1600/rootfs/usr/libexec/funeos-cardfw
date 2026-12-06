@@ -2092,6 +2092,7 @@ unit_light() {
     [ -e "$gd/configs/c.1/ffs.mtp" ] && l="$l mtp"
     [ -e "$gd/configs/c.1/mass_storage.0" ] && l="$l storage"
     [ -e "$gd/configs/c.1/uac_sa.a" ] && l="$l audio"
+    [ -e "$gd/configs/c.1/ncm.usb0" ] && l="$l web"
     umtprd_on && l="$l umtprd"
     echo "usb${l:- charge}"
     # TODO: dev/dock goes once no dev unit runs a pre-rename player

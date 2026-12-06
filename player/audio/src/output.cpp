@@ -3469,9 +3469,19 @@ void Engine::output_loop()
         bool tb_split = !want_bypass && !blk_bypass && tb_slot() >= 0 &&
                         tube_rung(tb_drive, r->tube) != tube_rung(tb_drive, blk_tube);
         if (fill && (want_bypass != blk_bypass || tb_split)) {
-            if (!write_block(fill, blk_bypass))
-                continue;
-            fill = 0;
+            if (lng) {
+                uint32_t b = std::min(fill, lp_room());
+                if (b)
+                    write_part(b);
+                if (fill) {
+                    lp_wait(true, false);
+                    continue;
+                }
+            } else {
+                if (!write_block(fill, blk_bypass))
+                    continue;
+                fill = 0;
+            }
             n = std::min(block, r->frames - consumed);
         }
         if (fill == 0) {

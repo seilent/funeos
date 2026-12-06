@@ -1900,7 +1900,7 @@ uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, 
     uint8_t view = (uint8_t)c.body.u("view");
     std::string parent = c.body.str("parent");
     if ((view == v::artistSongs && !songs) || (paged_view(view) && !keyed && !web_view(web, view)) ||
-        view == v::through)
+        view == v::through || view == v::books)
         return proto::err::badValue;
     if (edit && !edit_view(view, parent))
         return proto::err::badValue;
@@ -1994,7 +1994,8 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     uint8_t view = (uint8_t)c.body.u("view");
     bool keyed = pages_bit(p), web = p.cls == LinkClass::web;
     if ((view == proto::val::VIEW::artistSongs && !songs_bit(p)) ||
-        (paged_view(view) && !keyed && !web_view(web, view)) || (view == proto::val::VIEW::through && !web))
+        (paged_view(view) && !keyed && !web_view(web, view)) || (view == proto::val::VIEW::through && !web) ||
+        (view == proto::val::VIEW::books && !books_bit(p)))
         return proto::err::badValue;
     if (uint8_t e = rev_code(c.body, list_view(view), false, web))
         return e;
@@ -2046,7 +2047,7 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     bool del = lib_delete_bit(p) && lib.album_span && lib.album_deletable;
     bool years = (keyed || web) && (view == vw::albums || view == vw::artistAlbums || view == vw::searchAlbums ||
                                     view == vw::genreAlbums || view == vw::albumsAdded);
-    bool times = keyed && view == vw::albumTracks;
+    bool times = keyed && (view == vw::albumTracks || view == vw::books);
     std::shared_ptr<const std::vector<int64_t>> added;
 #if FD_NET
     if (web)
@@ -2080,6 +2081,8 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
             w.flag(r::writable, true);
         if (row.dur_ms && (times || (web && row.track != kNone)))
             w.u32(r::durationMs, row.dur_ms);
+        if (row.has_spot)
+            w.u32(r::spotMs, row.spot_ms);
         if (web && row.track != kNone) {
             const LibTrack& tr = lib.snap->track(row.track);
             w.u8(r::codec, tr.codec);

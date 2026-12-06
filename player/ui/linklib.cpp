@@ -37,6 +37,17 @@ LinkLib App::link_lib(bool genres) const
                 tracks.push_back(snap->album_track(a.first + i));
             return album_deletable(snap, album, tracks);
         };
+        l.book_spot = [this, snap](uint32_t album, uint32_t& ms) {
+            uint32_t chapter = 0, at = 0;
+            if (player_->library() != snap || !player_->book_spot(album, chapter, at))
+                return false;
+            const LibAlbum& a = snap->album(album);
+            uint64_t sum = at;
+            for (uint32_t j = 0; j < chapter && j < a.count; j++)
+                sum += snap->track(snap->album_track(a.first + j)).dur_ms;
+            ms = (uint32_t)std::min<uint64_t>(sum, UINT32_MAX);
+            return true;
+        };
         l.through = [this, snap, folders = l.folders](uint32_t t, const std::string& list, bool held,
                                                        std::vector<uint32_t>& out) -> uint8_t {
             ThroughFrom f;

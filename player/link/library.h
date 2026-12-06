@@ -31,14 +31,15 @@ struct LinkLib {
     std::shared_ptr<const KeyTable> keys;
     std::function<bool(uint32_t)> favorite;
     std::function<uint8_t(uint32_t, const std::string&, bool, std::vector<uint32_t>&)> through;
+    std::function<bool(uint32_t, uint32_t&)> book_spot;
 };
 
 struct LinkRow {
     std::string name, key, mbid, artist, track_artist, album, album_key, album_artist;
-    uint32_t count = 0, dur_ms = 0, track = kNone;
+    uint32_t count = 0, dur_ms = 0, track = kNone, spot_ms = 0;
     uint64_t first = 0;
     uint16_t year = 0;
-    bool has_first = false, has_album = false;
+    bool has_first = false, has_album = false, has_spot = false;
 };
 
 struct LinkSection {

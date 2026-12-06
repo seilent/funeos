@@ -250,6 +250,14 @@ uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& pare
         albums_ = *order;
         total_ = (uint32_t)albums_.size();
         return parent.empty() ? 0 : proto::err::badValue;
+    case v::books:
+        if (!parent.empty())
+            return proto::err::badValue;
+        for (uint32_t i = s.music_albums(); i < s.albums(); i++)
+            if (s.book_album(s.album_order(i)))
+                albums_.push_back(s.album_order(i));
+        total_ = (uint32_t)albums_.size();
+        return 0;
     case v::songs:
         total_ = s.music_tracks();
         return parent.empty() ? 0 : proto::err::badValue;
@@ -854,6 +862,7 @@ uint32_t LinkView::album_at(uint32_t i) const
         return s_->album_order(i);
     case v::artistAlbums:
     case v::albumsAdded:
+    case v::books:
         return albums_[i];
     case v::searchAlbums:
         return hits_->albums[i];
@@ -898,6 +907,16 @@ void LinkView::row(uint32_t i, LinkRow& out) const
     case v::genreAlbums:
         link_album_row(s, genres_->albums[item_][i], out, k);
         return;
+    case v::books: {
+        uint32_t a = albums_[i];
+        link_album_row(s, a, out, k);
+        uint64_t ms = 0;
+        for (uint32_t j = 0; j < s.album(a).count; j++)
+            ms += s.track(s.album_track(s.album(a).first + j)).dur_ms;
+        out.dur_ms = (uint32_t)std::min<uint64_t>(ms, UINT32_MAX);
+        out.has_spot = lib_->book_spot && lib_->book_spot(a, out.spot_ms);
+        return;
+    }
     case v::folderTracks:
         link_track_row(s, lib_->folders->track_at(item_, i), out, k);
         return;

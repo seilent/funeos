@@ -582,7 +582,7 @@ flag_off() {
         fi
         sleep "$poll"
     done
-    # TODO(usb-charge): dev/dock goes once no dev unit runs a pre-rename player
+    # TODO: dev/dock goes once no dev unit runs a pre-rename player
     say "charge flag not removed: adb -s $ser shell 'rm /data/funeos/dev/charge /data/funeos/dev/dock /data/funeos/cardfw.charge'" >&2
 }
 

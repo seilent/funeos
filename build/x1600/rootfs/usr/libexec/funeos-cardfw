@@ -1256,7 +1256,7 @@ cmd_boot() {
     [ $rc = 0 ] && [ "$m" = "$w" ]
 }
 
-# TODO(usb-charge): dev/dock goes once no dev unit runs a pre-rename player
+# TODO: dev/dock goes once no dev unit runs a pre-rename player
 cmd_charge() {
     case ${1:-} in
         on)
@@ -1706,7 +1706,7 @@ unit_light() {
     [ -e "$gd/configs/c.1/uac_sa.a" ] && l="$l audio"
     umtprd_on && l="$l umtprd"
     echo "usb${l:- charge}"
-    # TODO(usb-charge): dev/dock goes once no dev unit runs a pre-rename player
+    # TODO: dev/dock goes once no dev unit runs a pre-rename player
     if [ -e "$note" ]; then
         echo "charge mine"
     elif [ -e "$d/dev/charge" ] || [ -e "$d/dev/dock" ]; then

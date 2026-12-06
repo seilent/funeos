@@ -3464,12 +3464,12 @@ void App::pan_finish(int64_t now)
         }
         if (!pan_end_built_)
             log_info("funeos: pan end keep %s %s painted %lld\n", why, front ? "front" : "home", (long long)painted);
-        if (!keep && (pan_stale_ || (pan_front_ && !front)) && !pan_end_built_) {
+        if (!keep && front && pan_stale_ && !pan_end_built_) {
             fonts_.begin_frame(-1);
-            if (front) {
-                render_menu_layer(now, 0, now);
-                Surface s = layer_[1].surface();
-                uint8_t* m = mask_of(layer_[1]);
+            render_menu_layer(now, 0, now);
+            Surface s = layer_[1].surface();
+            uint8_t* m = mask_of(layer_[1]);
+            {
                 prof::Scope pb(prof::MipBuild);
                 mip_build(s, m, kScreen, menu_key(m), menu1_);
                 mip_blocks(s, m, kScreen, menu_key(m), kScreen, menu0_);
@@ -3483,23 +3483,6 @@ void App::pan_finish(int64_t now)
                 if (menu_level_ok_)
                     menu_moved_ = 0;
                 lm_ = {mip_view(s, m, kScreen, menu_key(m), &menu0_), mip_view(menu1_)};
-            } else {
-                {
-                    prof::Scope pl(prof::Layer1);
-                    menu_scratch();
-                    Canvas c = layer_canvas(layer_[1]);
-                    c.set_clip(kScreen);
-                    qp_ground_ = flat_ground(c, ui_scheme());
-                    c.ground(kScreen, qp_ground_);
-                    qp_.render(c, now, false, false);
-                }
-                Surface s = layer_[1].surface();
-                const uint8_t* m = peek_mask(layer_[1]);
-                prof::Scope pb(prof::MipBuild);
-                mip_build(s, m, pan_qp(), qp_key(m), qp1_);
-                qpb_.ok = false;
-                qp_band_ = -1;
-                lq_ = {mip_view(s, m, pan_qp(), qp_key(m)), mip_view(qp1_)};
             }
             fonts_.begin_frame(kGlyphCap);
             pan_end_built_ = true;
@@ -3547,7 +3530,7 @@ void App::pan_finish(int64_t now)
 #ifdef FD_GL
             peek_gen_++;
 #endif
-            peek_stale_ = false;
+            peek_stale_ = pan_stale_ || pan_front_;
             peek_sig_ = 0;
             peek_tried_ = 0;
             peek_run_.stage = peek_run_.rows = 0;

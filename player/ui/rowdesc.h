@@ -13,7 +13,7 @@ struct RowDesc {
     uint8_t kind = 0;
     bool ini = false, web = false;
     std::vector<std::string> values, words;
-    int min = 0, max = 0, step = 0;
+    int min = 0, max = 0, step = 0, draft = -1, role = -1;
     std::vector<uint8_t> flags;
 
     bool has(uint8_t flag) const;

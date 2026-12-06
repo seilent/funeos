@@ -10,7 +10,7 @@ dec hello 0.body.minor 0
 dec hello 0.body.appVersion 0.1.0
 act hello accept
 vec hello_reply dev
-hex hello_reply bc00010101000104004644435002020001000302001e000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
+hex hello_reply bc00010101000104004644435002020001000302001f000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
 hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ffff0000000000600e0400070000000f04000300000010040004000000111a00010a00
 hex hello_reply 6865616470686f6e6573020a004845414450484f4e4553111800010900626c7565746f6f7468020900424c5545544f4f54481201000012010001120100021201
 hex hello_reply 0003
@@ -21,7 +21,7 @@ dec hello_reply 0.flags 0x01
 dec hello_reply 0.seq 1
 dec hello_reply 0.body.magic 1346585670
 dec hello_reply 0.body.major 1
-dec hello_reply 0.body.minor 30
+dec hello_reply 0.body.minor 31
 dec hello_reply 0.body.board ap80
 dec hello_reply 0.body.version 20261016.9d125d2
 dec hello_reply 0.body.screenW 360
@@ -9011,3 +9011,56 @@ dec lrc_del_own_lyrics_error 0.seq 49
 dec lrc_del_own_lyrics_error 0.body.code 17
 dec lrc_del_own_lyrics_error 0.body.text song's own lyrics
 act lrc_del_own_lyrics_error accept
+vec schema_page_draft dev
+hex schema_page_draft 8d0011000c00010700636f6e6e656374020400000000000304000100000004010000055f000107007573624d6f6465020800555342204d4f4445030700636f6e
+hex schema_page_draft 6e6563740401000505060070726f6d707405070073746f7261676505060063686172676509060050524f4d505409070053544f52414745090600434841524745
+hex schema_page_draft 0d010000060400010000000701000608010009900011000d00010900626c7565746f6f7468020400000000000304000100000004010000056000011100627443
+hex schema_page_draft 6f6465634865616470686f6e6573020500434f444543030900626c7565746f6f7468040100050504006175746f0504006c646163050300616163090400415554
+hex schema_page_draft 4f0904004c4441430903004141430a0100010d0100010e010001060400010000000701000808010009
+dec schema_page_draft 0.len 141
+dec schema_page_draft 0.type SCHEMA
+dec schema_page_draft 0.flags 0x00
+dec schema_page_draft 0.seq 12
+dec schema_page_draft 0.body.pivot connect
+dec schema_page_draft 0.body.offset 0
+dec schema_page_draft 0.body.total 1
+dec schema_page_draft 0.body.more false
+dec schema_page_draft 0.body.row[0].key usbMode
+dec schema_page_draft 0.body.row[0].label USB MODE
+dec schema_page_draft 0.body.row[0].pivot connect
+dec schema_page_draft 0.body.row[0].kind draft
+dec schema_page_draft 0.body.row[0].value[0] prompt
+dec schema_page_draft 0.body.row[0].value[1] storage
+dec schema_page_draft 0.body.row[0].value[2] charge
+dec schema_page_draft 0.body.row[0].word[0] PROMPT
+dec schema_page_draft 0.body.row[0].word[1] STORAGE
+dec schema_page_draft 0.body.row[0].word[2] CHARGE
+dec schema_page_draft 0.body.row[0].draft usbMode
+dec schema_page_draft 0.body.rev 1
+dec schema_page_draft 0.body.pivotIndex 6
+dec schema_page_draft 0.body.pivotCount 9
+dec schema_page_draft 1.len 144
+dec schema_page_draft 1.type SCHEMA
+dec schema_page_draft 1.flags 0x00
+dec schema_page_draft 1.seq 13
+dec schema_page_draft 1.body.pivot bluetooth
+dec schema_page_draft 1.body.offset 0
+dec schema_page_draft 1.body.total 1
+dec schema_page_draft 1.body.more false
+dec schema_page_draft 1.body.row[0].key btCodecHeadphones
+dec schema_page_draft 1.body.row[0].label CODEC
+dec schema_page_draft 1.body.row[0].pivot bluetooth
+dec schema_page_draft 1.body.row[0].kind draft
+dec schema_page_draft 1.body.row[0].value[0] auto
+dec schema_page_draft 1.body.row[0].value[1] ldac
+dec schema_page_draft 1.body.row[0].value[2] aac
+dec schema_page_draft 1.body.row[0].word[0] AUTO
+dec schema_page_draft 1.body.row[0].word[1] LDAC
+dec schema_page_draft 1.body.row[0].word[2] AAC
+dec schema_page_draft 1.body.row[0].flag[0] restart
+dec schema_page_draft 1.body.row[0].draft btCodec
+dec schema_page_draft 1.body.row[0].role headphones
+dec schema_page_draft 1.body.rev 1
+dec schema_page_draft 1.body.pivotIndex 8
+dec schema_page_draft 1.body.pivotCount 9
+act schema_page_draft accept

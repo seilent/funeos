@@ -742,6 +742,10 @@ const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web, bool rich
                 w.str(r::sub, sub);
             if (led && x.key == K::Led)
                 w.str(r::page, "led");
+            if (x.d.draft >= 0)
+                w.u8(r::draft, (uint8_t)x.d.draft);
+            if (x.d.role >= 0)
+                w.u8(r::role, (uint8_t)x.d.role);
             return w;
         };
         if (defs) {

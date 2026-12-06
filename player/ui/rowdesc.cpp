@@ -12,6 +12,7 @@ namespace {
 using K = SettingsPage::Key;
 namespace kind = proto::val::ROW_KIND;
 namespace flag = proto::val::ROW_FLAG;
+namespace dk = proto::val::DRAFT_KIND;
 
 std::string off_or(int v, const char* unit) { return v <= 0 ? "OFF" : std::to_string(v) + " " + unit; }
 
@@ -127,6 +128,8 @@ RowDesc desc(K k, BtRole role)
         }
         RowDesc d = words(role == BtRole::Receiver ? "btCodec" : "btCodecHeadphones", kind::draft, true, v, w);
         d.flags = {flag::restart};
+        d.draft = dk::btCodec;
+        d.role = role == BtRole::Receiver ? proto::val::BT_ROLE::receiver : proto::val::BT_ROLE::headphones;
         return d;
     }
     case K::SampleRate:
@@ -228,6 +231,7 @@ RowDesc desc(K k, BtRole role)
     case K::Sleep: {
         RowDesc d = steps("sleep", k, [](int m) { return off_or(m, "MIN"); });
         d.kind = kind::draft;
+        d.draft = dk::sleep;
         d.ini = false;
         d.min = 0;
         d.max = 999;
@@ -322,6 +326,7 @@ RowDesc desc(K k, BtRole role)
             d.values.push_back("mtp");
             d.words.push_back("MTP");
         }
+        d.draft = dk::usbMode;
         return d;
     }
     case K::UsbFeedback: {
@@ -346,8 +351,11 @@ RowDesc desc(K k, BtRole role)
     case K::Month:
     case K::Day:
     case K::Hour:
-    case K::Minute:
-        return fixed("dateTime", kind::draft, {});
+    case K::Minute: {
+        RowDesc d = fixed("dateTime", kind::draft, {});
+        d.draft = dk::clock;
+        return d;
+    }
     case K::Companion: {
         RowDesc d = words("companion", kind::toggle, true, toggle, toggle_words);
         d.flags = {flag::readOnly, flag::boardOnly};

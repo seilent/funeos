@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "30"},
+    {"minor", "31"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -1101,6 +1101,8 @@ inline constexpr Tag kTags[] = {
     {"Row", 10, "flag", "ROW_FLAG", Kind::Enum, true},
     {"Row", 11, "sub", "str", Kind::Str, false},
     {"Row", 12, "page", "str", Kind::Str, false},
+    {"Row", 13, "draft", "DRAFT_KIND", Kind::Enum, false},
+    {"Row", 14, "role", "BT_ROLE", Kind::Enum, false},
     {"EqName", 1, "key", "str", Kind::Str, false},
     {"EqName", 2, "name", "str", Kind::Str, false},
     {"EqName", 3, "preset", "bool", Kind::Bool, false},
@@ -1250,12 +1252,12 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 777;
+inline constexpr int kTagCount = 779;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 30;
+inline constexpr int64_t minor = 31;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -2648,6 +2650,8 @@ inline constexpr uint8_t word = 9;
 inline constexpr uint8_t flag = 10;
 inline constexpr uint8_t sub = 11;
 inline constexpr uint8_t page = 12;
+inline constexpr uint8_t draft = 13;
+inline constexpr uint8_t role = 14;
 }
 namespace EqName {
 inline constexpr uint8_t key = 1;

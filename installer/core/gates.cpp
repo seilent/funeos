@@ -124,9 +124,6 @@ const char* const kStateHanded =
 
 const char* const kStopOutsideUpdate = "Android was updated on this player since the installer last ran; {0}.";
 const char* const kStopNotSupported = "The player runs software version {1}. This installer supports version {0} only.";
-const char* const kStopNeverUsed =
-    "The copy of Android that funeOS would replace was never used on this player, so it may hold no working loader. "
-    "funeOS cannot go there yet. Nothing was changed.";
 const char* const kStopWentBack =
     "funeOS did not start; the player went back to Android. {0} to try once more.";
 const char* const kStopWentBackAgain =

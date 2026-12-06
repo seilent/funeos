@@ -77,7 +77,6 @@ extern const char* const kStateHanded;
 
 extern const char* const kStopOutsideUpdate;
 extern const char* const kStopNotSupported;
-extern const char* const kStopNeverUsed;
 extern const char* const kStopWentBack;
 extern const char* const kStopWentBackAgain;
 extern const char* const kStopNotInstalled;

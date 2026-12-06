@@ -2251,10 +2251,9 @@ Flow::Step Flow::unlock(Fastboot& fb, const Orientation& o)
         }
         j_.add("f_state", f_state_text(f));
         reads_.push_back(std::string(kept ? "f_state kept " : "f_state ") + f_state_text(f));
-        if (f_never_used(f, o) && !kept_record(j_)) {
-            std::string stay = loader_end(fb);
-            return stop("never_used", kStopNeverUsed + stay);
-        }
+        if (f_never_used(f, o) && !kept_record(j_))
+            io_.log.line("never used: the copy funeOS goes to reads factory fresh (" + f_state_words(f, o) +
+                         "; active slot " + journal_shown(f.current) + ")");
     }
     FbReply ar = fb.unlock_ability();
     int ability = fb_ability(ar);

@@ -188,8 +188,14 @@ module_param_cb(failed, &cs43131_count_ops, &fails, 0444);
 module_param_cb(bad, &cs43131_count_ops, &bad, 0444);
 module_param_cb(gain_timeouts, &cs43131_count_ops, &gain_timeouts, 0444);
 
+#ifdef CS43131_DEV
+#define cs43131_tr_on()	(READ_ONCE(codec_trace) & 1)
+#else
+#define cs43131_tr_on()	READ_ONCE(codec_trace)
+#endif
+
 #define cs43131_tr(fmt, ...) \
-	do { if (READ_ONCE(codec_trace)) pr_info("cs43131: " fmt "\n", ##__VA_ARGS__); } while (0)
+	do { if (cs43131_tr_on()) pr_info("cs43131: " fmt "\n", ##__VA_ARGS__); } while (0)
 
 static struct cs43131_pdata cs43131_data = {
 	.reset_gpio = -1,
@@ -260,7 +266,7 @@ static int cs43131_xfer(struct i2c_adapter *a, struct i2c_msg *m, int n)
 
 static void cs43131_prep_begin(void)
 {
-	prep_on = READ_ONCE(codec_trace);
+	prep_on = cs43131_tr_on();
 	prep_n = 0;
 	prep_wall = prep_max = 0;
 }
@@ -445,6 +451,83 @@ static const struct kernel_param_ops cs43131_pulse_ops = {
 	.get = param_get_int,
 };
 module_param_cb(reset_pulse, &cs43131_pulse_ops, &reset_pulse, 0644);
+
+static const char *const cs43131_loads[] = { "trim", "gain", "fresh", "narrow", "skip" };
+static ktime_t rate_at;
+static s64 rate_us = -1;
+static int rate_kind, asp_win, asp_late;
+
+static void cs43131_asp_trace(const char *at)
+{
+	u8 s1, s2, s5;
+
+	if (!__cs43131_read_reg(CS43131_INT_STATUS_1, &s1) && !__cs43131_read_reg(CS43131_INT_STATUS_2, &s2) &&
+	    !__cs43131_read_reg(CS43131_INT_STATUS_5, &s5))
+		pr_info("cs43131: asp %s %#x %#x %#x\n", at, s1, s2, s5);
+}
+
+static void cs43131_dev_begin(void)
+{
+	u8 st;
+
+	rate_at = ktime_set(0, 0);
+	rate_kind = CS43131_LOAD_TRIM;
+	asp_win = READ_ONCE(codec_trace) & 2;
+	if (!asp_win)
+		return;
+	__cs43131_read_reg(CS43131_INT_STATUS_1, &st);
+	__cs43131_read_reg(CS43131_INT_STATUS_2, &st);
+	__cs43131_read_reg(CS43131_INT_STATUS_5, &st);
+}
+
+static void cs43131_rate_mark(int ret)
+{
+	if (!ret)
+		rate_at = ktime_get();
+}
+
+static void cs43131_rate_stop(void)
+{
+	rate_us = ktime_to_ns(rate_at) ? ktime_us_delta(ktime_get(), rate_at) : -1;
+}
+
+static void cs43131_rate_line(void)
+{
+	if (rate_us >= 0)
+		pr_info("cs43131: rate to return %lld us %s\n", rate_us, cs43131_loads[rate_kind]);
+	rate_us = -1;
+}
+
+static void cs43131_asp_unmute(void)
+{
+	if (!(READ_ONCE(codec_trace) & 2))
+		return;
+	cs43131_asp_trace("unmute");
+	asp_late = 1;
+}
+
+static void cs43131_asp_late(struct cs43131_priv *c)
+{
+	if (!asp_late)
+		return;
+	asp_late = 0;
+	msleep(20);
+	mutex_lock(&c->reg_mutex);
+	cs43131_asp_trace("+20");
+	mutex_unlock(&c->reg_mutex);
+}
+
+#define cs43131_rate_kind(l)	(rate_kind = (l))
+#define cs43131_asp_window()	asp_win
+#else
+#define cs43131_dev_begin()	do { } while (0)
+#define cs43131_rate_mark(ret)	do { } while (0)
+#define cs43131_rate_stop()	do { } while (0)
+#define cs43131_rate_line()	do { } while (0)
+#define cs43131_asp_unmute()	do { } while (0)
+#define cs43131_asp_late(c)	do { } while (0)
+#define cs43131_rate_kind(l)	do { } while (0)
+#define cs43131_asp_window()	0
 #endif
 
 static unsigned int cs43131_pcm_speed(unsigned int rate)
@@ -607,9 +690,11 @@ static int __cs43131_format_regs(struct cs43131_priv *c, unsigned int rate)
 	if (c->dsd_en) {
 		ret = cs43131_i2c_write(CS43131_DSD_PATH_2, CS43131_DOP_TAIL | (rate == 352800 ? 1 : 0) << 2);
 		ret = ret ?: cs43131_i2c_write(CS43131_ASP_RATE, cs43131_pcm_speed(rate));
+		cs43131_rate_mark(ret);
 		ret = ret ?: cs43131_i2c_write(CS43131_ASP_SIZE, CS43131_DOP_BITSIZE);
 	} else {
 		ret = cs43131_i2c_write(CS43131_ASP_RATE, cs43131_pcm_speed(rate));
+		cs43131_rate_mark(ret);
 		ret = ret ?: cs43131_i2c_write(CS43131_ASP_SIZE, 0x00);
 		ret = ret ?: cs43131_i2c_write(CS43131_DSD_PATH_2, 0x02);
 	}
@@ -934,6 +1019,7 @@ static void cs43131_open_paths_work(struct work_struct *work)
 	if (!rec && c->powered && c->clocked && c->amp_on && !c->mute_held && !c->nos_busy) {
 		cs43131_is5(" at unmute");
 		__cs43131_mute_paths(0);
+		cs43131_asp_unmute();
 		cs43131_tr("%s", c->lingering ? "resume, unmute" : "unmute");
 	} else if (c->mute_held) {
 		cs43131_tr("mute held");
@@ -944,6 +1030,7 @@ static void cs43131_open_paths_work(struct work_struct *work)
 	if (!rec)
 		WRITE_ONCE(c->paths_settled, c->paths_settled + 1);
 	mutex_unlock(&c->reg_mutex);
+	cs43131_asp_late(c);
 	if (!rec)
 		return;
 	mutex_lock(&cs43131_drop_mutex);
@@ -1451,6 +1538,7 @@ static int cs43131_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 	mutex_lock(&cs43131_drop_mutex);
 	mutex_lock(&c->reg_mutex);
 	cs43131_prep_begin();
+	cs43131_dev_begin();
 	c->szc = READ_ONCE(pcm_szc) == 2 ? 2 : 1;
 	rate = params_rate(&c->params);
 	c->asp_due = 0;
@@ -1461,6 +1549,7 @@ static int cs43131_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 		cs43131_chip_on(c);
 	cs43131_prep_read(&p, c, rate);
 	load = cs43131_prep_pick(&p);
+	cs43131_rate_kind(load);
 	if (load == CS43131_LOAD_TRIM) {
 		why = "power";
 		ret = __cs43131_power_ok(c);
@@ -1496,6 +1585,7 @@ static int cs43131_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 		}
 		cs43131_prep_read(&p, c, rate);
 		load = cs43131_prep_load(&p);
+		cs43131_rate_kind(load);
 	}
 	why = "write";
 	if (load == CS43131_LOAD_FRESH) {
@@ -1528,16 +1618,20 @@ fail:
 	if (!p.valid)
 		__cs43131_forget(c);
 clear:
-	__cs43131_read_reg(CS43131_INT_STATUS_1, &st);
-	__cs43131_read_reg(CS43131_INT_STATUS_2, &st);
-	__cs43131_read_reg(CS43131_INT_STATUS_5, &st);
+	if (!cs43131_asp_window()) {
+		__cs43131_read_reg(CS43131_INT_STATUS_1, &st);
+		__cs43131_read_reg(CS43131_INT_STATUS_2, &st);
+		__cs43131_read_reg(CS43131_INT_STATUS_5, &st);
+	}
 out:
+	cs43131_rate_stop();
 	ret = cs43131_prep_ret(&p);
 	if (ret)
 		printk(KERN_ERR "[CS43131] prepare failed at %s: %d\n", p.why, ret);
 	cs43131_prep_end();
 	mutex_unlock(&c->reg_mutex);
 	mutex_unlock(&cs43131_drop_mutex);
+	cs43131_rate_line();
 	return ret;
 }
 

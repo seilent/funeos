@@ -707,6 +707,7 @@ if os.path.isfile(recipe):
     BOOT[variant] = words("rootset_boot")
     REPLACED_OK[variant] = set(words("rootset_replaced"))
     NAMED_OK[variant] = {"overlay " + row[0]: set(row[1:]) for row in conf.get("rootset_named_overlay", [])}
+    NAMED_OK[variant].update({row[0]: set(row[1:]) for row in conf.get("rootset_named_stock", [])})
     OVERLAYS = {row[0]: [row[1]] for row in conf.get("overlay", [])}
     OVERLAYS.update({row[0]: row[1:] for row in conf.get("rootset_overlay", [])})
     if words("rootset_svc") == ["yes"]:

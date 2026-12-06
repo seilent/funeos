@@ -4,6 +4,7 @@ etc/init.d/S40network
 etc/init.d/S43wifi_bcm_init_config
 etc/init.d/S50sys_server
 etc/init.d/S80_bt_init
+etc/localtime
 etc/logo1.jpeg
 etc/logo2.jpeg
 etc/ntp.conf

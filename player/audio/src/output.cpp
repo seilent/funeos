@@ -392,6 +392,9 @@ void Engine::output_loop()
     };
 
     bool open = false, user_flush = false, at_start = false;
+    bool dop_warm = false, warm_due = false, warm_log = false;
+    uint64_t warm_at = 0;
+    int64_t warm_t = 0, warm_r = 0;
     bool port_on = false;
     const bool kept = route_kept();
     int64_t jack_wait_until = 0;
@@ -542,6 +545,7 @@ void Engine::output_loop()
         arm_cost();
         prep_flush++;
         stage_rs_.reset();
+        dop_warm = warm_due = warm_log = false;
         bool ok = sink_->flush();
         start_two = one_start;
         dl_arm();
@@ -1509,8 +1513,7 @@ void Engine::output_loop()
 
     auto fade_out = [&]() {
         fade_at = 0;
-        if (sink_->dac())
-            mix_sync(MixFade, FadeOut);
+        return !sink_->dac() || mix_sync(MixFade, FadeOut);
     };
 
     auto note_start = [&]() {
@@ -1581,6 +1584,18 @@ void Engine::output_loop()
                 return;
             frames -= m;
         }
+    };
+
+    auto warm_line = [&](bool joined) {
+        warm_log = false;
+        uint32_t delay = 0, rate = std::max(1u, fmt.rate);
+        timespec ts{};
+        if (!sink_->position(delay, ts))
+            delay = 0;
+        fprintf(stderr,
+                "funeos: output: dop keep, %u ms queued, first record %lld ms after, %u ms queued at its write, %s\n",
+                uint32_t(warm_at * 1000 / rate), (long long)(warm_r / 1000000), uint32_t(uint64_t(delay) * 1000 / rate),
+                joined ? "joined" : "closed");
     };
 
     auto write_block = [&](uint32_t frames, bool bypass) -> uint32_t {
@@ -1659,6 +1674,8 @@ void Engine::output_loop()
             apply_volume();
         if (cost_dsp)
             cost.set(StartCost::Dsp, cost_cpu0, cost_wall0);
+        if (warm_log)
+            warm_line(true);
         uint32_t took = send(outbuf_, frames);
         if (lng)
             frames = took;
@@ -1817,6 +1834,7 @@ void Engine::output_loop()
             return false;
         }
         sent = 0;
+        dop_warm = warm_due = warm_log = false;
         if (out_dre_)
             mix_sync(MixDre, 1);
         if (out_fs_ && (!ctl_sync(MixFullScale, fs_cur) || !mix_fs_ok_.load(std::memory_order_relaxed))) {
@@ -1947,6 +1965,7 @@ void Engine::output_loop()
         sink_->close();
         rs_stop();
         pace_on = false;
+        dop_warm = warm_due = warm_log = false;
         stuck = dl_own = false;
         owed = dl_skip = 0;
         open = false;
@@ -2317,6 +2336,48 @@ void Engine::output_loop()
         wd_restart();
     };
 
+    auto dop_keep = [&]() {
+        uint32_t q = 0;
+        timespec ts{};
+        if (!(fd::board::kDop && fd::board::kCodecDsdMuteMs > 0 && open && dop && !lng && !live && !stuck && !paused &&
+              sink_->codec_paths() && !sink_->broken() && sink_->position(q, ts)))
+            return false;
+        rs_psv = false;
+        rs_begin(true);
+        if (!fade_out())
+            fprintf(stderr, "funeos: output: dop keep, fade out not acked\n");
+        arm_cost();
+        forget_stream();
+        warm_t = mono_ns();
+        written = warm_at = q;
+        rs_hw = written;
+        pace_on = false;
+        dop_warm = warm_due = true;
+        warm_log = false;
+        return true;
+    };
+
+    auto warm_feed = [&]() {
+        if (!open || !dop_warm)
+            return false;
+        uint32_t delay = 0;
+        timespec ts{};
+        if (written > warm_at) {
+            dop_warm = false;
+            return false;
+        }
+        if (fill) {
+            if (write_block(fill, blk_bypass))
+                fill = 0;
+            return true;
+        }
+        if (!sink_->position(delay, ts) || delay >= 2 * info.period)
+            return false;
+        dop_idle(block);
+        update_position();
+        return true;
+    };
+
     auto rebuffer = [&](uint32_t why, bool keep_open = false) {
         fade_out();
         if (lng)
@@ -2616,6 +2677,10 @@ void Engine::output_loop()
                 flushes_.fetch_add(1, std::memory_order_release);
                 return;
             }
+            if (c.value == DropTrack && dop_keep()) {
+                flushes_.fetch_add(1, std::memory_order_release);
+                return;
+            }
             if (open) {
                 if (c.value == DropTrack)
                     rs_begin(true);
@@ -2666,6 +2731,8 @@ void Engine::output_loop()
                 forget_stream();
                 return;
             }
+            if (dop_keep())
+                return;
             rs_begin(true);
             fade_out();
             bool lost = !flush_sink();
@@ -3107,9 +3174,9 @@ void Engine::output_loop()
                 if (open && sink_->dac())
                     vol_set = std::min(vol_set, dac_cap_.load());
                 vol_target = open && sink_->dac() && line_level() ? kMaxVolume : vol_set;
-                if (vol_cur >= 0 && (fade_at || !open) && !(live && open)) {
+                if (vol_cur >= 0 && (fade_at || warm_due || !open) && !(live && open)) {
                     vol_cur = vol_target;
-                    if (fade_at)
+                    if (fade_at || warm_due)
                         want_volume(vol_cur);
                 } else if (oc.flush && vol_cur > vol_target) {
                     vol_cur = vol_target;
@@ -3279,6 +3346,8 @@ void Engine::output_loop()
                 silence();
                 continue;
             }
+            if (warm_feed())
+                continue;
             int64_t t0 = open ? mono_ns() : 0;
             sink_open_ = open;
             if (rs_wait && !rs_due)
@@ -3305,11 +3374,14 @@ void Engine::output_loop()
             continue;
         }
         if (!open || at_start) {
+            if (warm_feed())
+                continue;
             if (held_for(unserved())) {
                 stop_keep_clock();
                 sink_open_ = open;
                 int64_t held = dl_now();
-                out_w_.wait(WakeCmd, second_backstop(), [&]() { return cmd_ready() || !unserved(); });
+                out_w_.wait(WakeCmd, open && dop_warm ? backstop(period_ns()) : second_backstop(),
+                            [&]() { return cmd_ready() || !unserved(); });
                 dl_hold(held);
                 continue;
             }
@@ -3338,6 +3410,18 @@ void Engine::output_loop()
             continue;
         }
         bool want_live = (r->fmt.pad & kLiveFlag) != 0;
+        if (warm_due) {
+            warm_due = false;
+            bool join = open && want_live == live && joinable(fmt, r->fmt);
+            if (join)
+                arm_fade();
+            if (open && debug_.load(std::memory_order_relaxed)) {
+                warm_r = mono_ns() - warm_t;
+                warm_log = join;
+                if (!join)
+                    warm_line(false);
+            }
+        }
         if (open && lng && !joinable(fmt, r->fmt) && lp_drain())
             continue;
         if (open && want_live == live && !live && !joinable(fmt, r->fmt)) {

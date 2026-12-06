@@ -4,6 +4,7 @@
 
 namespace fd::board {
 
+constexpr int kCodecDsdMuteMs = 0;
 constexpr int kDataMode = 0644;
 constexpr bool kDop = false;
 constexpr unsigned kDopMaxRate = 0;

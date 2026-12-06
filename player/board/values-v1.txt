@@ -213,6 +213,7 @@ trait kFuseRows 1
 trait kKeyPressWords 0
 trait kMoveHeadRow 0
 trait kSaverPhases 4
+trait kSaverSlotLeadMs 0
 trait kBtCleared 1
 trait kReceiverPeriod 256
 trait kReceiverPeriods 3

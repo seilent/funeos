@@ -244,6 +244,7 @@ private:
         bool asked = false, held = false, capped = false;
         std::shared_ptr<const Image> img, wait;
         size_t cost = 0;
+        int64_t at = 0;
     };
     bool saver_source(uint32_t track, ArtSource& out);
     bool slot_want(DecodeAsk a);

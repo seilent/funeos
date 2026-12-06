@@ -178,6 +178,7 @@ public:
     uint32_t thumb_draws() const { return thumb_draws_; }
     uint32_t swaps() const { return swaps_; }
     uint64_t swap_want(int64_t now, size_t& bytes) const;
+    bool slot_wanted(int64_t now) const;
     void set_swap_room(uint64_t id) { swap_room_ = id; }
     static size_t cut_bytes(int side, int w, int h, int angle, Pt dir, bool slot);
     static bool cut(const Image& src, int w, int h, int angle, Pt dir, bool slot, Image* tile,

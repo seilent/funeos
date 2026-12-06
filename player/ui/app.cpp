@@ -11835,6 +11835,8 @@ uint64_t App::saver_slot_key(int64_t now)
     bool due = saver_armed() && now >= saver_from() + saver_after_ms_ - lead;
     if (!player_ || (saver_.shown() ? saver_.mv() : !due || saver_mv_due()))
         return 0;
+    if (board::kSaverSlotLeadMs && saver_.shown() && !saver_.slot_wanted(now))
+        return 0;
     if (phone_track_)
         return art_.matches(phone_view_) && !art_.jpg.empty()
                    ? TileCache::saver_key(art_.serial, art_.handle, art_.crc)

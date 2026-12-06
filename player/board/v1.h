@@ -218,6 +218,7 @@ constexpr bool kFuseRows = true;
 constexpr bool kKeyPressWords = false;
 constexpr bool kMoveHeadRow = false;
 constexpr int kSaverPhases = 4;
+constexpr int kSaverSlotLeadMs = 0;
 constexpr bool kBtCleared = true;
 constexpr uint32_t kReceiverPeriod = 256;
 constexpr uint32_t kReceiverPeriods = 3;

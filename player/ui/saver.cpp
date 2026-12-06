@@ -5183,6 +5183,22 @@ uint64_t Saver::swap_want(int64_t now, size_t& bytes) const
     return 0;
 }
 
+bool Saver::slot_wanted(int64_t now) const
+{
+    int64_t lead = board::kSaverSlotLeadMs;
+    if (start_at_ >= 0 || cut_due_ >= 0 || now >= scene_end() + ms(tok::motion_saverWhoosh) - lead)
+        return true;
+    for (const Lane& l : lanes_) {
+        if (l.spec->src != Src::Art)
+            continue;
+        if ((l.job && l.job->slot && l.job->art) || (l.swap && l.swap->art) || swap_due(l, now))
+            return true;
+        if (!l.skip && !l.job && now < l.out && (l.first || now >= lane_on(l) - kLeadMs - lead))
+            return true;
+    }
+    return false;
+}
+
 const Image* Saver::tile_image(int i, int phase, const uint8_t** cov) const
 {
     const TileJob* j = has(i) && phase >= 0 && phase < kPhases ? tile_of(lanes_[(size_t)i]) : nullptr;
@@ -5428,10 +5444,14 @@ int64_t Saver::event_at(int64_t now) const
         take(scene_end());
         take(scene_end() + ms(tok::motion_saverWhoosh));
     }
-    int64_t ahead = 2 * kPhases * (int64_t)ms(tok::saver_aheadMs);
+    int64_t ahead = 2 * kPhases * (int64_t)ms(tok::saver_aheadMs), lead = board::kSaverSlotLeadMs;
+    if (lead && start_at_ < 0)
+        take(scene_end() + ms(tok::motion_saverWhoosh) - lead);
     for (const Lane& l : lanes_) {
         if (!l.skip && now < lane_on(l))
             take(lane_on(l) - ahead);
+        if (lead && !l.skip && !l.job && l.spec->src == Src::Art)
+            take(lane_on(l) - kLeadMs - lead);
         if (!l.skip && l.spec->off) {
             take(lane_on(l));
             take(scene_at_ + secs_ms(l.spec->off));

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <unordered_set>
 
+#include "../core/clock.h"
 #include "../core/log.h"
 #include "../lib/util.h"
 
@@ -969,6 +970,7 @@ bool TileCache::slot_want(DecodeAsk a)
         a.need = saver_need_kb();
         slot_.want = a.id;
         slot_.ask = std::move(a);
+        slot_.at = clock_ms(CLOCK_MONOTONIC);
     } else if (slot_.img || slot_.wait || slot_.asked) {
         return true;
     }
@@ -1000,6 +1002,8 @@ bool TileCache::slot_settle()
     slot_.img = std::move(slot_.wait);
     slot_.cost = c;
     bytes_ += c;
+    log_info("funeos: saver slot settled %lld ms after the ask, %zu B\n",
+             (long long)(clock_ms(CLOCK_MONOTONIC) - slot_.at), c);
     if constexpr (board::kMem.ledger)
         publish(this, bytes_);
     rev_++;

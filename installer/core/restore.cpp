@@ -395,6 +395,8 @@ Flow::Step Flow::r3_funeos(Adb& a, const Orientation& o)
     if (!relock_checked_) {
         wait_line("Checking Android on the player. This takes a few minutes.");
         StockCheck c = check_stock_slot(a, *m, o, true);
+        for (const std::string& l : c.reads)
+            io_.log.line("stock read " + l);
         if (!c.read_ok)
             return fail("Android's partitions did not read (" + c.why + ").");
         if (!c.mismatch.empty())

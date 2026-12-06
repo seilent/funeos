@@ -107,6 +107,10 @@ StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, b
     bool vr = unit_md5(a, o.s_part("vendor"), kVendorBytes, v, kMd5BigMs, &vwhy);
     bool mr = unit_md5(a, o.s_part("m4_os"), kM4osBytes, m4, kAdbMsgMs, &mwhy);
     c.read_ok = vr && mr;
+    if (vr)
+        c.reads.push_back(o.s_part("vendor") + " " + v + ", row " + m.vendor.md5);
+    if (mr)
+        c.reads.push_back(o.s_part("m4_os") + " " + m4 + ", row " + m.m4_os.md5);
     if (!vr)
         c.why = o.s_part("vendor") + ": " + vwhy;
     else if (!mr)
@@ -119,6 +123,8 @@ StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, b
         bool ok = r.name == "vendor" ? vr : unit_md5(a, o.s_part(r.name), r.bytes, got, kMd5BigMs, &why);
         if (r.name == "vendor")
             got = v;
+        else if (ok)
+            c.reads.push_back(o.s_part(r.name) + " " + got + ", row " + r.md5);
         if (!ok) {
             c.read_ok = false;
             if (c.why.empty())

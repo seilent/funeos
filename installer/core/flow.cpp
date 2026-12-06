@@ -3159,6 +3159,8 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
     if (!j_.has("stock_checked")) {
         wait_line("Checking Android on the player.");
         StockCheck c = check_stock_slot(a, *m, o, false);
+        for (const std::string& l : c.reads)
+            io_.log.line("stock read " + l);
         if (!c.read_ok)
             return fail("Android's partitions did not read (" + c.why + ").");
         if (c.source_ok)
@@ -3511,6 +3513,8 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
     if (!j_.has("stock_checked")) {
         wait_line("Checking Android on the player.");
         StockCheck c = check_stock_slot(a, *m, o, false);
+        for (const std::string& l : c.reads)
+            io_.log.line("stock read " + l);
         if (!c.read_ok)
             return fail("Android's partitions did not read (" + c.why + ").");
         if (c.source_ok)

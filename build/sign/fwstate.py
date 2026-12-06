@@ -391,7 +391,7 @@ def plsign(a):
     if n == 0:
         fail(f"version {a.version} gives no seq")
     if n < 5000000:
-        fail(f"version {a.version} seq {n} is under 5000000, the first player update is v0.5.1")
+        fail(f"version {a.version} seq {n} is under 5000000, the player update line starts at the v0.5 image line")
     if a.seq != n:
         fail(f"seq {a.seq} is not fwseq.sh's {n} for {a.version}")
     if q == 0:

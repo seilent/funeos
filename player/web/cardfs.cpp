@@ -2967,7 +2967,7 @@ int open_part(WebCards::State& st, WebCardOps& o, PutRun& r, WebPart& p, int wd,
         return errno;
     bool resume = r.have && had && (uint64_t)sb.st_size >= r.good.offset && (uint64_t)sb.st_size <= q.size;
     if (r.have && !resume)
-        fprintf(stderr, "funeos: web upload %s: part does not match its good slot, written again\n", q.path.c_str());
+        log_info("funeos: web upload %s: part does not match its good slot, written again\n", q.path.c_str());
     if (q.restart || (had && !resume))
         if (int e = gone_part(st, o, t, pn))
             return e;
@@ -3180,8 +3180,8 @@ std::shared_ptr<WebCardJob> WebCards::put_mark(std::shared_ptr<WebPart> part, ui
             return job->fail(io_code(err), io_text(err));
         }
         if (!match)
-            fprintf(stderr, "funeos: web mark %s at %llu missed, back to %llu\n", part->path.c_str(),
-                    (unsigned long long)offset, (unsigned long long)part->good.offset);
+            log_info("funeos: web mark %s at %llu missed, back to %llu\n", part->path.c_str(),
+                     (unsigned long long)offset, (unsigned long long)part->good.offset);
         else
             log_info("funeos: web mark %s at %llu\n", part->path.c_str(), (unsigned long long)offset);
         job->count = match;

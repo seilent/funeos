@@ -15,7 +15,9 @@ SECTIONS
         */fa/eq.o(.text._ZN2fa6eq_run* .text._ZN2fa8gain_run* .text._ZN2fa9gain_ramp* .text._ZN2fa6eq_row* .text._ZN2fa8eq_reset*
                   .text._ZN2faL10direct_run* .text._ZN2faL9delta_run* .rodata .rodata.*)
         */fa/engine.o(.text._ZN2fa6WakerT*)
-        *(.text._ZNK2fa4Sink3dacEv .text._ZNK2fa4Sink8next_dacEv .text._ZNK2fa4Sink6brokenEv .text._ZNK2fa4Sink7own_dacEv .text._ZNK2fa4Sink7droppedEv)
+        *(.text*._ZNK2fa4Sink3dacEv .text*._ZNK2fa4Sink8next_dacEv .text*._ZNK2fa4Sink6brokenEv .text*._ZNK2fa4Sink7own_dacEv
+          .text*._ZNK2fa4Sink7droppedEv .text*._ZNK2fa4Sink3lpaEv .text*._ZNK2fa4Sink11native_rateERKNS_9PcmFormatE
+          .text*._ZN2fa4Sink9bind_quitEPKSt6atomicIbE)
         */fa/xfeed.o(.text._ZN2fa9xfeed_run* .text._ZN2fa11xfeed_reset* .text._ZN2fa10xfeed_step*)
         *(.text*._ZN2fa4Sink10down_ratioERKNS_9PcmFormatE)
         */fa/width.o(.text._ZN2fa9width_run* .text._ZN2fa10width_coef* .text._ZN2fa13width_between* .text._ZN2fa10width_step*)

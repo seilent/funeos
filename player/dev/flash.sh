@@ -30,7 +30,7 @@ card=/usr/data/mnt/sd_0
 lock=/tmp/funeos-devlock
 rd=/data/funeos-flash
 board= ser= where= H= T= tabled= locked=0 flagged=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= x_trailer= k_line= x_left= parked=
-x_fwsig= xj= judged= held= tlpid= tlw= tlr= pinned= pinrc= quiet= pf= rdm=
+x_fwsig= xj= judged= held= tlpid= tlw= tlr= pinned= pinrc= quiet= pf= rdm= jw= jout=
 
 usage() {
     cat >&2 << EOF
@@ -316,7 +316,7 @@ sig_back() {
 }
 
 helper_drop() {
-    [[ -z $pf ]] || return 0
+    [[ -z $pf && -z $jw ]] || return 0
     T=
     [[ -n $rdm ]] || return 0
     D "rm -rf $R$rd; true" > /dev/null
@@ -333,28 +333,33 @@ unit() {
 fact() { awk -v k="$1" '$1 == k {sub(/^[^ ]+ ?/, ""); print; exit}' <<< "$facts"; }
 
 job() {
-    local t0 out rc
+    local t0 out rc v=$1
+    jout=
     rundir || { say "funeos-cardfw $*: the unit's $rd not made fresh" >&2; return 1; }
     D "rm -f $R$rd/cardfw-job.log; true" > /dev/null
+    jw=$*
     A shell "umask 077; cd / && sh -c 'nohup setsid sh ${pf:-$H} $* > $R$rd/cardfw-job.log 2>&1 < /dev/null &'; sleep 1" > /dev/null 2>&1 || true
-    if ! out=$(D "[ -e $R$rd/cardfw-job.log ] && echo started; true"); then
-        say "funeos-cardfw $*: its start not read, adb gone" >&2
-        return 124
-    fi
-    [[ $out == started ]] || { say "funeos-cardfw $* did not start" >&2; return 1; }
+    t0=$SECONDS
+    until out=$(D "[ -e $R$rd/cardfw-job.log ] && echo started; true"); do
+        ((SECONDS - t0 < job_s)) || { say "funeos-cardfw $*: its start not read in $job_s s, adb gone" >&2; exit 1; }
+        sleep "$poll"
+    done
+    [[ $out == started ]] || { say "funeos-cardfw $* did not start" >&2; jw=; return 1; }
     t0=$SECONDS
     while ((SECONDS - t0 < job_s)); do
         out=$(D "cat $R$rd/cardfw-job.log 2> /dev/null; true") || out=
-        if [[ $out == *"cardfw: end "* ]]; then
-            sed '/^cardfw: end /d; s/^/  /' <<< "$out"
-            rc=$(sed -n 's/^cardfw: end [a-z]* rc \([0-9]*\)$/\1/p' <<< "$out" | tail -n 1)
+        if [[ $out == *"cardfw: end $v rc "* ]]; then
+            jout=$(sed '/^cardfw: end /d; s/^/  /' <<< "$out")
+            [[ -z $jout ]] || printf '%s\n' "$jout"
+            rc=$(sed -n "s/^cardfw: end $v rc \([0-9]*\)\$/\1/p" <<< "$out" | tail -n 1)
             D "rm -f $R$rd/cardfw-job.log; true" > /dev/null
+            jw=
             return "${rc:-1}"
         fi
         sleep "$poll"
     done
     say "funeos-cardfw $* gave no end line in $job_s s" >&2
-    return 124
+    exit 1
 }
 
 tree_lock() {
@@ -594,14 +599,24 @@ upt_now() {
 }
 
 finish() {
-    local rc=$?
+    local rc=$? w=
     set +e
     tree_free
-    [[ -z $x_left ]] || say "$board.upt reads $(upt_now), not read back from the card: run flash.sh place-k $board" >&2
+    if [[ -n $pf || -n $jw ]]; then
+        w="the device lock"
+        ((!flagged)) || w+=", the charge flag"
+        if [[ -n $pf ]]; then
+            say "the pause may still run on the unit: $w and $rd stay with $owner" >&2
+        else
+            say "funeos-cardfw $jw may still run on the unit: $w and $rd stay with $owner" >&2
+        fi
+        locked=0 flagged=0
+    fi
+    [[ -z $x_left ]] ||
+        say "$board.upt reads $(upt_now), not read back from the card: run flash.sh place-k $board${w:+ once the job has ended and $owner's device lock is released}" >&2
     [[ -z $pinned ]] || ! pin_kept ||
         say "the usbDebug pin stays on the unit: settings.ini keeps usbDebug=on, settings.ini.pin and cardfw.pin kept: flash.sh place-k $board settles it" >&2
     sig_back
-    [[ -z $pf ]] || { say "the pause may still run on the unit: the device lock, the charge flag and $rd stay with $owner" >&2; locked=0 flagged=0; }
     flag_off
     judge_drop
     helper_drop
@@ -624,7 +639,7 @@ pre() {
 }
 
 plan_checks() {
-    local bad=0 x out
+    local bad=0 x
     say "battery $(fact battery) %, usb power $(fact usbpower), uptime $(fact uptime) s"
     say "running $(fact version), build $(fact build), /usr/bin/funeos $(fact bin), seq $(fact seq)"
     say "usb debugging $(fact usbdebug), image marker $(fact testkey)"
@@ -637,10 +652,9 @@ plan_checks() {
     say "card $(fact card), free $(fact cardfree) KB, busy $(fact busy), usb $(fact usb), charge flag $(fact charge)"
     x=0
     rundir || die "the unit's $rd not made fresh"
-    out=$(job check $(others)) || x=1
-    echo "$out"
+    job check $(others) || x=1
     ((x == 0)) || bad=1
-    [[ $out != *"  cardfw: $board.upt md5 "* ]] || say "$board.upt is not K: run flash.sh place-k $board"
+    [[ $jout != *"  cardfw: $board.upt md5 "* ]] || say "$board.upt is not K: run flash.sh place-k $board"
     [[ -n $k_line ]] && say "record $k_line" || { say "no K record for $board, run flash.sh first"; bad=1; }
     [[ $(fact marker) == none ]] || say "restore marker $(fact marker)"
     if [[ $(fact pin) == lone ]]; then
@@ -865,7 +879,6 @@ pause_player() {
     [[ $a == "$want" ]] || die "pushed flash-pause.sh md5 ${a:-none}, the tree has $want"
     pf=$R$rd/funeos-flashpause
     job pause "$H" || rc=$?
-    ((rc != 124)) || exit 1
     if ((rc == 3)) || { ((rc != 0)) && { ! unit || [[ $l == yes && $(fact launcher) == no ]]; }; }; then
         locked=0
         hold=1

@@ -115,11 +115,10 @@ bool post(Event* e)
 
 std::string want_of(const std::string& mode)
 {
-    return mode == "android"    ? "r1"
-           : mode == "fastboot" ? "r2"
-           : mode == "locked"   ? "r3"
-           : mode == "sony"     ? "a30-restore"
-                                : "install";
+    return mode == "auto"     ? "ra"
+           : mode == "locked" ? "r3"
+           : mode == "sony"   ? "a30-restore"
+                              : "install";
 }
 
 ReportIn report_in(const Flow& f, const Log& log, const std::string& outcome)
@@ -897,8 +896,7 @@ Page next_from(HWND h, Page p)
     case Page::Restore:
         g->mode = IsDlgButtonChecked(h, IDC_R4) == BST_CHECKED   ? "sony"
                   : IsDlgButtonChecked(h, IDC_R3) == BST_CHECKED ? "locked"
-                  : IsDlgButtonChecked(h, IDC_R2) == BST_CHECKED ? "fastboot"
-                                                                  : "android";
+                                                                  : "auto";
         start();
         return Page::Restoring;
     case Page::Choices:

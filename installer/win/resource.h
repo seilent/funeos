@@ -48,7 +48,6 @@
 #define IDC_FOLDER 1026
 #define IDC_BROWSE 1027
 #define IDC_R1 1030
-#define IDC_R2 1031
 #define IDC_R3 1032
 #define IDC_R4 1033
 #define IDC_RETRY 1040

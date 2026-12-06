@@ -6,7 +6,7 @@ namespace fd::inst {
 
 namespace {
 
-bool restoring(const std::string& want) { return want == "r1" || want == "r2" || want == "r3"; }
+bool restoring(const std::string& want) { return want == "r1" || want == "r2" || want == "r3" || want == "ra"; }
 
 bool flashed(const Journal& j) { return j.get("flash_F").rfind("done ", 0) == 0; }
 

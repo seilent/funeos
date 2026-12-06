@@ -39,7 +39,7 @@ constexpr const char* kRestoringLocked = "The player may be restoring Android. O
 constexpr const char* kBatterySupply = "/sys/class/power_supply/max1704x_battery";
 constexpr uint64_t kBootWaitMs = 600000, kFsckWaitMs = 120000, kWdtResetMs = 60000;
 constexpr uint64_t kModeWaitMs = kFsckWaitMs + kWdtResetMs;
-constexpr const char* kA105Kinds[] = {"install", "reinstall", "r1", "r2", "r3"};
+constexpr const char* kA105Kinds[] = {"install", "reinstall", "r1", "r2", "r3", "ra"};
 
 std::string lowered(std::string s)
 {
@@ -298,6 +298,7 @@ FlowResult Flow::install()
 FlowResult Flow::restore(const std::string& how)
 {
     want_ = how == "android"    ? "r1"
+            : how == "auto"     ? "ra"
             : how == "fastboot" ? "r2"
             : how == "locked"   ? "r3"
             : how == "sony"     ? "a30-restore"
@@ -421,6 +422,8 @@ Flow::Step Flow::bounded_wait(const std::string& name, uint64_t ms, const std::s
         return again(kSlowMs);
     }
     wait_name_.clear();
+    if (want_ == "ra" && kind_ == "r1" && !j_.has("restore_asked"))
+        return stop("not_started", text + " Start it into its recovery menu, then " + rerun_word() + ".");
     return flow_fail(text);
 }
 
@@ -762,7 +765,8 @@ Flow::Step Flow::wait_state(const Seen& s)
             return a30_step(s);
         } else if (a30_offer()) {
             return a30_step(s);
-        } else if (want_ == "r2" && io_.clock.now_ms() + 1 - none_since_ >= kToFastbootMs) {
+        } else if ((want_ == "r2" || (want_ == "ra" && kind_ != "r1")) &&
+                   io_.clock.now_ms() + 1 - none_since_ >= kToFastbootMs) {
             show(Gate::ToFastboot);
         } else if (!seen_) {
             show(Gate::Plug);
@@ -1276,6 +1280,9 @@ bool Flow::pending_start(std::string& why)
 bool Flow::begin(const Seen& s, const std::string& mode, Step& w)
 {
     std::string open = j_.flow_open() ? j_.flow() : "";
+    bool r2 = s.kind == UnitKind::Fastboot ||
+              (s.kind == UnitKind::Funeos && (mode == "recovery" || mode == "choice" || mode == "error"));
+    std::string want = want_ != "ra" ? want_ : open == "r1" || open == "r2" ? open : r2 ? "r2" : "r1";
     if (flow_board() == Board::A30) {
         bool wrote = journal_broken(j_) || (!open.empty() && j_.has("write"));
         if (!a30_mode(wrote, w))
@@ -1297,14 +1304,14 @@ bool Flow::begin(const Seen& s, const std::string& mode, Step& w)
             return false;
         else
             start_flow(s.kind == UnitKind::Funeos ? "reinstall" : "install");
-    } else if (want_ == "r2" && (open == "install" || open == "reinstall") && j_.has("order")) {
+    } else if (want == "r2" && (open == "install" || open == "reinstall") && j_.has("order")) {
         r2_refused_ = true;
         return false;
-    } else if (open != want_ && s.kind == UnitKind::Funeos && mode == "recovery") {
+    } else if (open != want && s.kind == UnitKind::Funeos && mode == "recovery") {
         return false;
     } else {
-        kind_ = want_;
-        if (open != want_)
+        kind_ = want;
+        if (open != want)
             j_.start(kind_, run_id_, io_.clock.unix_s());
     }
     settle();
@@ -1451,7 +1458,7 @@ Flow::Step Flow::rec_restore(Adb& a)
         return told(Outcome::Stopped, "show_unread", misc_words(v), state_name());
     if (v.record && v.kind == "install")
         return told(Outcome::Stopped, "not_installed", kStopNotYet, state_name());
-    kind_ = want_;
+    kind_ = want_ == "ra" ? "r2" : want_;
     j_.start(kind_, run_id_, io_.clock.unix_s());
     settle();
     if (!j_.add("run", run_id_ + " " + unix_text()))

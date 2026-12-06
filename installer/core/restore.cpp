@@ -38,7 +38,8 @@ Flow::Step Flow::r1_step(const Seen& s)
 {
     if (s.kind == UnitKind::StockMtp || s.kind == UnitKind::StockAdb) {
         if (!j_.has("restore_asked"))
-            return stop("not_funeos", "Android already runs on the player.");
+            return stop("not_funeos", "Android runs on the player. If funeOS is on it too, start the player into "
+                                      "funeOS, then " + rerun_word() + ".");
         Orientation o = recorded();
         j_.add("done", unix_text());
         if (o.valid())
@@ -117,7 +118,8 @@ Flow::Step Flow::r2_step(const Seen& s)
 {
     if (s.kind == UnitKind::StockMtp || s.kind == UnitKind::StockAdb) {
         if (!j_.has("gpt_written"))
-            return stop("android_runs", "Android already runs on the player.");
+            return stop("android_runs", "Android runs on the player. If funeOS is on it too, start the player into "
+                                        "funeOS or its recovery menu, then " + rerun_word() + ".");
         Orientation o = recorded();
         j_.add("done", unix_text());
         if (o.valid())

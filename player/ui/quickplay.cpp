@@ -662,6 +662,29 @@ void Quickplay::draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest, u
                  art_keep_.writes);
 }
 
+size_t Quickplay::drop_stale_art()
+{
+    if (waiting_ || (!art_keep_.key && !art_keep_.pend))
+        return 0;
+    for (int i = 0; i < count(); i++) {
+        const QpTile& t = tiles_v_[i];
+        if (t.section != kPlayingSection)
+            continue;
+        const Image* img = nullptr;
+        uint64_t key = 0;
+        uint32_t gen = 0;
+        tiles_.probe_begin();
+        art_of(t, std_px(tile_side(i)), img, key);
+        if (!tiles_.probe_end(gen) || (img && gen && (gen == art_keep_.key || gen == art_keep_.pend)))
+            return 0;
+        break;
+    }
+    size_t n = page_drop(art_keep_.rgb.data(), art_keep_.rgb.capacity() * sizeof(Canvas::T)) +
+               page_drop(art_keep_.cov.data(), art_keep_.cov.capacity());
+    art_keep_.key = art_keep_.pend = 0;
+    return n;
+}
+
 void Quickplay::free_art(const char* why)
 {
     if (art_keep_.key || art_keep_.pend)

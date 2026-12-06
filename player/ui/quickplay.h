@@ -154,6 +154,7 @@ public:
     }
     void set_art_fill(bool on) { art_fill_ = on; }
     size_t art_kept() const { return art_keep_.rgb.capacity() * sizeof(Canvas::T) + art_keep_.cov.capacity(); }
+    size_t drop_stale_art();
     const ArtKeep<Canvas::T>& art_keep() const { return art_keep_; }
     void shot_art_keep(bool on) { art_on_ = on; }
     void cancel()

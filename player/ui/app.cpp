@@ -13015,6 +13015,27 @@ void App::layer0_drop()
     log_info("funeos: layer0 released %zu B behind the saver, frame %llu\n", n, (unsigned long long)frame_seq_);
 }
 
+void App::home_drop(int64_t now)
+{
+    home_show_ = saver_.shown_at();
+    home_ask_ = saver_.ask_from();
+    size_t qp = 0, peek = 0, art = qp_.drop_stale_art();
+    if (qp1_.built && !qp_run_.stage && (!qpb_.ok || qpb_.gen != qp_gen_)) {
+        qp = page_drop(qp1_.v.data(), qp1_.v.capacity() * sizeof(qp1_.v[0])) +
+             page_drop(qp1_.m.data(), qp1_.m.capacity());
+        mip_drop(qp1_);
+    }
+    if (peek_stale_ && !peek_run_.stage && !peek_run_.rows && !peek_sprite_.px.empty() && !peek_holds(now)) {
+        peek = page_drop(peek_sprite_.px.data(), peek_sprite_.px.capacity() * sizeof(peek_sprite_.px[0]));
+        peek_sprite_.px.clear();
+        peek_sprite_.r = Rect{};
+    }
+    if (qp || peek || art)
+        log_info("funeos: home caches released behind the saver: qp level %zu B, peek %zu B, art keep %zu B, frame "
+                 "%llu\n",
+                 qp, peek, art, (unsigned long long)frame_seq_);
+}
+
 void App::layer0_back(const char* who)
 {
     if (!layer0_out_)
@@ -14037,8 +14058,11 @@ void App::draw_saver(int64_t now, Presenter& p)
     }
     if (saver_np_frame(now, p))
         return;
-    if (!np_mask_due(now))
+    if (!np_mask_due(now)) {
         np_mask(false);
+        if (board::kSaverDropBehind && (home_show_ != saver_.shown_at() || home_ask_ != saver_.ask_from()))
+            home_drop(now);
+    }
     bool toast = toast_.moving(now) || toast_drawn_ != toast_.visible(now);
     Rect r = toast || saver_np_stale(now) ? kScreen : saver_.damage(now);
     if (r.empty())

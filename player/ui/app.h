@@ -2530,6 +2530,7 @@ private:
     bool t16_staged(int64_t now) const;
     void layer0_drop();
     void layer0_back(const char* who);
+    void home_drop(int64_t now);
     void draw_t16(int64_t now, Presenter& p);
     enum class Hide : uint8_t { Fade, Wake, Land };
     void hide_saver(int64_t now, Hide h);
@@ -4557,6 +4558,7 @@ private:
     PressOpen press_;
     uint32_t layer0_gen_ = 0, content_gen_ = 0, tail_gen_ = 0, layer0_show_gen_ = 0, layer0_out_gen_ = 0;
     bool layer0_out_ = false;
+    int64_t home_show_ = -1, home_ask_ = -1;
     uint32_t layer0_ground_ = tok::key_layer, content_ground_ = tok::key_layer;
     bool movecheck_ = false, warptally_ = false, postpone_ = true, npartheld_ = false;
     uint32_t np_art_rows_ = 0, leave_cols_miss_ = 0;

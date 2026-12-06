@@ -1957,6 +1957,8 @@ void Engine::output_loop()
             mix_sync(MixFade, FadeHold);
             if (ph && ph_pre())
                 cost.add(StartCost::PhDrain, dc, dw);
+            if (sink_->stalled())
+                return false;
         } else {
             fade_out();
         }
@@ -2342,7 +2344,7 @@ void Engine::output_loop()
         lp_cool_us = 0;
     };
 
-    auto do_pause = [&]() {
+    auto do_pause = [&](bool post_lost = true) {
         if (cost_due)
             put_cost();
         if (ph_due)
@@ -2351,14 +2353,20 @@ void Engine::output_loop()
         reopen_from = 0;
         if (!open)
             return;
+        bool lost = post_lost && sink_->stalled();
+        uint32_t why = sink_->dac() ? LostStuck : LostPipe, tok = live ? live_tok : 0;
         if (lng && !lp_replay()) {
             rebuffer(LpaPause);
+            if (lost)
+                loss_post(why, true, tok);
             return;
         }
         uint32_t delay = 0;
         timespec ts{};
         if (!lng && owed && sink_->position(delay, ts) && uint64_t(delay) + owed > hist_count) {
             rebuffer(LpaPause);
+            if (lost)
+                loss_post(why, true, tok);
             return;
         }
         fade_out();
@@ -2386,11 +2394,13 @@ void Engine::output_loop()
         lp_publish();
         advance_to(written);
         have_resume = true;
+        if (lost)
+            loss_post(why, true, tok);
     };
 
     auto sink_lost = [&](uint32_t why) {
         uint32_t tok = live ? live_tok : 0;
-        do_pause();
+        do_pause(false);
         loss_post(why, true, tok);
     };
     auto stuck_lost = [&]() {
@@ -2404,7 +2414,7 @@ void Engine::output_loop()
             return;
         }
         loss_post(LostStuck);
-        do_pause();
+        do_pause(false);
     };
     auto check_lost = [&]() {
         if (sink_->stalled()) {
@@ -2779,7 +2789,7 @@ void Engine::output_loop()
             if (stuck)
                 return;
             fill = 0;
-            do_pause();
+            do_pause(false);
             if (stalled || stalled_.load()) {
                 resume_gated = false;
             } else if (dac_gated()) {

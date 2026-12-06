@@ -537,7 +537,6 @@ public:
     uint32_t flush_sent() const { return flush_sent_.load(std::memory_order_acquire); }
     uint32_t flush_took() const { return flush_took_.load(std::memory_order_acquire); }
     uint32_t prep_waits() const { return prep_waits_.load(std::memory_order_relaxed); }
-    bool prep_marked() const { return play_mark_.load(std::memory_order_relaxed) != 0; }
     uint32_t rerendered() const { return rerendered_.load(); }
     bool held() const
     {
@@ -827,7 +826,6 @@ private:
     std::atomic<uint32_t> reopen_word_{0};
     std::atomic<uint32_t> stuck_lines_{0};
     std::atomic<uint32_t> resume_seq_{0};
-    std::atomic<uint32_t> play_mark_{0};
     std::atomic<bool> stalled_{false};
     std::atomic<uint32_t> stalls_{0};
     Waker prime_w_;

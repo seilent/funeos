@@ -336,6 +336,11 @@ void Engine::output_loop()
                 return true;
         return false;
     };
+    auto unserved = [&]() -> uint32_t {
+        uint32_t done = req_done_.load(std::memory_order_acquire);
+        uint32_t seq = req_seq_.load(std::memory_order_relaxed);
+        return int32_t(done - seq) < 0 ? seq : 0;
+    };
     auto add_drop = [&](uint32_t lo, uint32_t hi) {
         if (lo >= hi)
             return;
@@ -386,7 +391,7 @@ void Engine::output_loop()
         return b.start_frame + ((hw - b.pos) * b.ratio + b.lead) * b.speed / kStretchUnity;
     };
 
-    bool open = false, user_flush = false;
+    bool open = false, user_flush = false, at_start = false;
     bool port_on = false;
     const bool kept = route_kept();
     int64_t jack_wait_until = 0;
@@ -406,6 +411,14 @@ void Engine::output_loop()
         t_from = 0;
     };
     bool resume_jack = false, resume_owed = false;
+    uint32_t waited_req = 0;
+    auto held_for = [&](uint32_t q) {
+        if (q && q != waited_req) {
+            prep_waits_.fetch_add(1, std::memory_order_relaxed);
+            waited_req = q;
+        }
+        return q != 0;
+    };
     bool paused = false;
     bool stalled = false;
     bool quiet = false;
@@ -2235,7 +2248,7 @@ void Engine::output_loop()
         begin_stat();
         eq_reset(eqst);
         pre_cur = -1;
-        open = true;
+        open = at_start = true;
         xf_restart();
         tb_restart();
         wd_restart();
@@ -2271,6 +2284,7 @@ void Engine::output_loop()
 
     auto forget_stream = [&]() {
         live = false;
+        at_start = true;
         first_due = false;
         written = 0;
         owed = 0;
@@ -2457,10 +2471,14 @@ void Engine::output_loop()
         return false;
     };
 
+    auto resume_held = [&](bool count) {
+        if (!have_resume || !prep_cut_.load(std::memory_order_relaxed))
+            return false;
+        uint32_t q = unserved();
+        return (count ? held_for(q) : q != 0) || !dec_out_.empty();
+    };
     auto do_resume = [&]() {
-        if (play_mark_.load(std::memory_order_relaxed)) {
-            if (!resume_owed)
-                prep_waits_.fetch_add(1, std::memory_order_relaxed);
+        if (resume_held(true)) {
             resume_owed = true;
             return;
         }
@@ -2721,6 +2739,8 @@ void Engine::output_loop()
                         if (lng)
                             lp_rebase();
                         hist_head = hist_count = 0;
+                        if (!i)
+                            at_start = true;
                         if (lost) {
                             flush_lost();
                         } else {
@@ -3140,13 +3160,10 @@ void Engine::output_loop()
             }
             handle_drop(oc);
             got_cmd = true;
-            if (oc.flush) {
-                play_mark_.store(0, std::memory_order_relaxed);
-                if (resume_owed) {
-                    resume_owed = false;
-                    try_resume();
-                }
-            }
+        }
+        if (resume_owed && !resume_held(true)) {
+            resume_owed = false;
+            try_resume();
         }
         if (got_cmd)
             r = ring_.peek();
@@ -3169,7 +3186,8 @@ void Engine::output_loop()
             if (resume_jack)
                 out_w_.wait_deadline(WakeCmd, jack_wait_until, jack_ready);
             else
-                out_w_.wait(WakeCmd, second_backstop(), cmd_ready);
+                out_w_.wait(WakeCmd, second_backstop(),
+                            [&]() { return cmd_ready() || (resume_owed && !resume_held(false)); });
             continue;
         }
         if (rb_hold) {
@@ -3250,6 +3268,18 @@ void Engine::output_loop()
             consumed = 0;
             continue;
         }
+        if (!open || at_start) {
+            if (held_for(unserved())) {
+                stop_keep_clock();
+                sink_open_ = open;
+                int64_t held = dl_now();
+                out_w_.wait(WakeCmd, second_backstop(), [&]() { return cmd_ready() || !unserved(); });
+                dl_hold(held);
+                continue;
+            }
+            if (!dec_out_.empty())
+                continue;
+        }
         if (r->kind == REC_END) {
             out_w_.worked();
             if (open && lng && lp_drain())
@@ -3310,7 +3340,7 @@ void Engine::output_loop()
                 select_row();
                 ramp_step();
                 user_flush = false;
-                if (!dec_out_.empty())
+                if (!dec_out_.empty() || (at_start && unserved()))
                     continue;
             } else {
                 if (!drain_close(user_flush && !dop && rate_drop_.load(std::memory_order_relaxed))) {
@@ -3318,6 +3348,7 @@ void Engine::output_loop()
                     continue;
                 }
                 reopen_from = drain_end;
+                continue;
             }
         } else if (open && (want_live != live || !joinable(fmt, r->fmt))) {
             if (!drain_close()) {
@@ -3325,6 +3356,7 @@ void Engine::output_loop()
                 continue;
             }
             reopen_from = drain_end;
+            continue;
         }
         user_flush = false;
         if (!open && dac_gated()) {
@@ -3356,7 +3388,7 @@ void Engine::output_loop()
         if (!open) {
             if (!open_stream(r))
                 continue;
-            if (!dec_out_.empty())
+            if (!dec_out_.empty() || unserved())
                 continue;
         }
         if (r->gen != last_gen && lng && nb == kMaxBounds) {
@@ -3388,6 +3420,7 @@ void Engine::output_loop()
                                  uint32_t(int64_t(made) * ratio - held)};
             last_gen = r->gen;
             written_gen_ = r->gen;
+            at_start = false;
         }
         uint32_t n = std::min(block - fill, r->frames - consumed);
         uint32_t ch = info.channels;

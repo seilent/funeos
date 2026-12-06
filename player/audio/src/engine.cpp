@@ -647,8 +647,6 @@ void Engine::play(const std::vector<QueueEntry>& queue, uint32_t index, uint64_t
 {
     DecodeCmd c{DecodeCmd::Play, new std::vector<QueueEntry>(queue), copy_keys(keys), index, frame, 0, false};
     c.rate = rate;
-    if (prep_cut_.load(std::memory_order_relaxed))
-        play_mark_.store(1, std::memory_order_relaxed);
     push_cmd(c, true);
 }
 
@@ -2691,8 +2689,10 @@ void Engine::decode_loop()
                     open_track(t, c.frame, rate, false);
                 }
             }
-            if (c.req)
+            if (c.req) {
                 req_done_.store(c.req, std::memory_order_release);
+                out_w_.wake(WakeCmd);
+            }
             if (c.start) {
                 if (!ui_floor_.load(std::memory_order_relaxed))
                     ui_floor_.store(UINT32_MAX, std::memory_order_release);

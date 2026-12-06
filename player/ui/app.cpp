@@ -1665,9 +1665,9 @@ void App::shot_qp_whole(int64_t now, bool active)
 
 void App::ensure_sprites(int64_t now)
 {
-    if (stack_.empty() && peek_run_.rows)
+    if (stack_.empty() && peek_run_.rows && !pan_wait_.on)
         peek_finish(now);
-    if (over_ != Over::None || lock_shown_ || pan_moving_ || pan_drag_ || !stack_.empty() ||
+    if (over_ != Over::None || lock_shown_ || pan_moving_ || pan_drag_ || pan_wait_.on || !stack_.empty() ||
         (!peek_stale_ && !menu_stale_))
         return;
     fonts_.begin_frame(-1);
@@ -1806,7 +1806,7 @@ bool App::pan_layers(bool front, int64_t now)
             mip_update(layer_[1].surface(), mask_of(layer_[1]), r, menu1_);
 #endif
     const char* miss = qp_miss(front, true);
-    if (!miss && qp_art_moved(now))
+    if (!miss && !pan_held_ && qp_art_moved(now))
         miss = "art";
     bool l0 = false;
 #ifdef FD_GL
@@ -2286,7 +2286,14 @@ void App::show_quickplay(bool front, int64_t now)
         qp_focus(front, now);
         return;
     }
-    if (!pan_layers(front, now))
+    if (pan_wait_.on) {
+        if (front != pan_wait_.front)
+            pan_wait_drop("back");
+        else
+            pan_wait_.drag = false;
+        return;
+    }
+    if (pan_wait(front, false, 0, now) || !pan_layers(front, now))
         return;
 #ifndef FD_ALSA
     if (const char* d = getenv("FUNEOS_PAN_OUT"); d && *d && !shot_pan_dump(front, now, d))
@@ -2303,12 +2310,147 @@ void App::show_quickplay(bool front, int64_t now)
 
 void App::pan_begin(fx x, int64_t now)
 {
-    if (!pan_layers(!qp_front_, now))
+    if (pan_wait_.on) {
+        if (pan_wait_.drag)
+            pan_wait_.x = x;
+        return;
+    }
+    if (pan_wait(!qp_front_, true, x, now) || !pan_layers(!qp_front_, now))
         return;
     pan_x0_ = to_std(x);
     pan_drag_ = true;
     pan_drawn_ = -1;
     pan_.set(qp_front_ ? kOne : 0);
+}
+
+const char* App::pan_wait_why(bool front, int64_t now, bool art)
+{
+    const char* why = qp_miss(front, true);
+    if (!why && art && qp_art_moved(now))
+        why = "art";
+    if (!why && ((qp_run_.kept && qp_run_.stage == 2) || !qp1_.built))
+        why = "level";
+#ifdef FD_GL
+    if (!why && qpb_.l0)
+        why = "level";
+    if (!why && gpu_pan_lag(false))
+        why = "gl";
+#endif
+    return why;
+}
+
+void App::pan_wait_view(bool front, int64_t now)
+{
+    if (front && qp_rebuild_due())
+        rebuild_quickplay();
+    qp_.drop_key_focus();
+    qp_.land();
+    qp_.halt();
+    if (front)
+        qp_.ensure_visible(now, 0);
+}
+
+bool App::pan_wait(bool front, bool drag, fx x, int64_t now)
+{
+    if (pan_held_ || !board::kMipPan || !prebuild_on_ || landscape() || phase_ != Phase::Home || over_ != Over::None ||
+        pan_moving_ || pan_drag_ || front == qp_front_ || (front && !prefs().quickplay) ||
+        (board::kSaverGroundCut && saver_.visible(now)) || !qp_back())
+        return false;
+    pan_wait_view(front, now);
+    const char* why = pan_wait_why(front, now, true);
+    if (!why)
+        return false;
+    if (std::strcmp(why, "art") == 0)
+        qpb_.ok = false;
+    if (!peek_run_.rows)
+        peek_run_.stage = 0;
+    QpView v = front ? qp_.pan_view() : qp_.view();
+    pan_wait_ = {true, front, drag, now, qp_.stamp(now, v.pos, false, qp_rows()), tiles_.rev(), x};
+    pan_wait_.held = held_.size();
+#ifdef FD_GL
+    pan_wait_.sent = backend_.stats().upload;
+#endif
+    log_info("funeos: pan hold %s %s, %s\n", front ? "in" : "out", drag ? "drag" : "tap", why);
+    return true;
+}
+
+void App::pan_wait_tick(int64_t now)
+{
+    PanWait& w = pan_wait_;
+    const char* stop = phase_ != Phase::Home || !stack_.empty() ? "page"
+                       : over_ != Over::None                    ? "overlay"
+                       : saver_.shown()                         ? "saver"
+                       : lock_shown_                            ? "lock"
+                       : off_ || po_                            ? "screen off"
+                       : storage_                               ? "storage"
+                       : !prefs().quickplay                     ? "quickplay off"
+                       : w.drag && !finger_                     ? "lift"
+                       : !qp_back()                             ? "loan"
+                                                                : nullptr;
+    if (stop) {
+        pan_wait_drop(stop);
+        return;
+    }
+    w.ticks++;
+    pan_wait_view(w.front, now);
+    const char* why = pan_wait_why(w.front, now, false);
+    if (why && std::strcmp(why, "gl") != 0) {
+        int64_t room = INT64_MAX;
+#ifdef FD_GL
+        uint64_t sent = backend_.stats().upload;
+        room = backend_.tick_budget() - hold_take_ - backend_.ahead_used();
+#endif
+        w.bands += qp_slices(now, w.front, room);
+#ifdef FD_GL
+        backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
+#endif
+        why = pan_wait_why(w.front, now, false);
+    }
+    if (why)
+        return;
+    PanWait done = w;
+    uint64_t up = 0;
+#ifdef FD_GL
+    up = backend_.stats().upload - done.sent;
+#endif
+    pan_wait_ = PanWait{};
+    log_info("funeos: pan hold %s done in %d ticks, %d bands, %llu kB written, %lld ms\n", done.front ? "in" : "out",
+             done.ticks, done.bands, (unsigned long long)(up >> 10), (long long)(now - done.at));
+    pan_held_ = true;
+    if (done.drag)
+        pan_begin(done.x, now);
+    else
+        show_quickplay(done.front, now);
+    pan_held_ = false;
+    pan_held_at_ = pan_moving_ || pan_drag_ ? now : -1;
+    held_due_ = held_due_ || !held_.empty();
+}
+
+void App::pan_wait_drop(const char* why)
+{
+    if (!pan_wait_.on)
+        return;
+    log_info("funeos: pan hold %s dropped, %s\n", pan_wait_.front ? "in" : "out", why);
+    bool home = phase_ == Phase::Home && stack_.empty() && over_ == Over::None && !saver_.shown() && !lock_shown_ &&
+                !off_ && !po_ && !storage_ && prefs().quickplay;
+    if (!home && held_.size() > pan_wait_.held) {
+        auto first = held_.begin() + (long)pan_wait_.held;
+        bool touch = false;
+        cut_starts_.clear();
+        for (auto h = first; h != held_.end(); ++h) {
+            if (h->e.kind == Ev::TouchDown || h->e.kind == Ev::TouchMove || h->e.kind == Ev::TouchUp)
+                touch = true;
+            else if (!press_end(h->e.kind))
+                cut_starts_.push_back(h->e);
+        }
+        held_.erase(first, held_.end());
+        if (touch) {
+            held_drop_ = held_drop_ || finger_;
+            cancel_touch();
+        }
+    }
+    pan_wait_ = PanWait{};
+    held_due_ = held_due_ || !held_.empty();
 }
 
 void App::pan_drag(fx x)
@@ -3153,7 +3295,7 @@ void App::qp_land_form(int64_t now)
 }
 #endif
 
-bool App::qp_slices(int64_t now, bool active, int64_t room)
+int App::qp_slices(int64_t now, bool active, int64_t room)
 {
 #ifdef FD_GL
     uint64_t sent = backend_.stats().upload;
@@ -3164,10 +3306,12 @@ bool App::qp_slices(int64_t now, bool active, int64_t room)
         SpriteRun& r = qp_run_;
         if (!qp_back()) {
             r.stage = 0;
-            return false;
+            return 0;
         }
         QpView v = active ? qp_.pan_view() : qp_.view();
-        uint64_t art = qp_.stamp(now, v.pos, false, qp_rows()), key = qp_run_key(active, v, art);
+        bool held = pan_wait_.on && pan_wait_.front == active;
+        uint64_t art = held ? pan_wait_.art : qp_.stamp(now, v.pos, false, qp_rows());
+        uint64_t key = qp_run_key(active, v, art), rev = held ? pan_wait_.rev : tiles_.rev();
         if (!r.stage || r.sig != key) {
             r.stage = 1;
             r.row = 0;
@@ -3204,7 +3348,7 @@ bool App::qp_slices(int64_t now, bool active, int64_t room)
                     level_start(qp1_, panel, true, qp_key(qm), r.done);
                     r.stage = 2;
 #ifdef FD_GL
-                    qpb_ = {true, active, qp_gen_, v, art, tiles_.rev(), true};
+                    qpb_ = {true, active, qp_gen_, v, art, rev, true};
                     backend_.pan_stale(0);
 #endif
                 }
@@ -3244,7 +3388,7 @@ bool App::qp_slices(int64_t now, bool active, int64_t room)
                 slices_say("qp", qp_fill_);
 #endif
                 qpb_owed_ = r.owed;
-                qpb_ = {true, active, qp_gen_, v, art, tiles_.rev()};
+                qpb_ = {true, active, qp_gen_, v, art, rev};
                 qp_runs_++;
                 r.stage = 0;
                 r.kept = false;
@@ -3255,9 +3399,9 @@ bool App::qp_slices(int64_t now, bool active, int64_t room)
         if (n > 0)
             log_info("funeos: qp prebuild slice %d bands %.2f ms, %s\n", n, (prof::mono_ns() - t0) / 1e6,
                      r.stage ? "owed" : "done");
-        return n > 0;
+        return n;
     }
-    return false;
+    return 0;
 }
 
 bool App::preload_quiet(int64_t now) const
@@ -3571,6 +3715,11 @@ void App::draw_pan(int64_t now, Presenter& p)
     shot_pt_ = pt;
     shot_t_ = t;
 #endif
+    if (pan_held_at_ >= 0) {
+        log_info("funeos: pan hold first frame t %.3f, %lld ms after the hold\n", (double)t / kOne,
+                 (long long)(now - pan_held_at_));
+        pan_held_at_ = -1;
+    }
     Frame& f = backend_.next();
     pan_ops(f, pt, t);
 #ifdef FD_GL
@@ -4286,13 +4435,13 @@ void App::gpu_ahead(Presenter& p)
         backend_.pan_stale(3);
         gpu_focus_.clear();
     }
-    if (!gpu_focus_.empty() && (finger_ || !presses_rest(now_)))
+    if (!gpu_focus_.empty() && (finger_ || !presses_rest(now_)) && !pan_wait_.on)
         return;
     if (!gpu_focus_.empty()) {
-        gpu_focus_put(p, animating() && ahead_cap_ < 0 ? backend_.tick_budget() : ahead_left());
+        gpu_focus_put(p, animating() && ahead_cap_ < 0 && !pan_wait_.on ? backend_.tick_budget() : ahead_left());
         return;
     }
-    if (ahead_cap_ >= 0)
+    if (ahead_cap_ >= 0 && !pan_wait_.on)
         return;
     bool say = log_info_on();
     auto pass_line = [&](int s, int rows, int h, uint64_t u0, int64_t t0) {
@@ -4348,7 +4497,7 @@ void App::gpu_ahead(Presenter& p)
     if (gpu_tile_glow_rest())
         return;
     uint32_t mark = gpu_mark_up_;
-    if (!gpu_mark() || gpu_mark_up_ != mark)
+    if (!gpu_mark() || gpu_mark_up_ != mark || ahead_cap_ >= 0)
         return;
     const Frame& f = backend_.base();
     if (!qp_front_ && f.n > 0 && std::strcmp(f.label, "home") == 0 && !(f.flags & kFrameFront)) {
@@ -5513,6 +5662,7 @@ void App::begin_home_enter(int64_t now, int stagger)
     }
     peek_enter_.run(now, 0, kOne, ms(tok::motion_homeEnterPeek), Curve::Decel);
     qp_front_ = pan_moving_ = pan_drag_ = pan_finishing_ = false;
+    pan_wait_drop("reset");
     pan_until_ = std::min(pan_until_, now);
     pan_.set(0);
     pan_press_end();
@@ -7777,6 +7927,7 @@ void App::home_under(int64_t now)
         it.enter.set(kOne);
     peek_enter_.set(kOne);
     qp_front_ = pan_moving_ = pan_drag_ = pan_finishing_ = false;
+    pan_wait_drop("reset");
     pan_until_ = std::min(pan_until_, now);
     pan_.set(0);
     pan_press_end();
@@ -22087,8 +22238,8 @@ bool App::player_key(const Event& e) const
 {
     if (e.src != Src::Board || e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause)
         return true;
-    if ((np_moving() || panning()) && (e.kind == Ev::VolUp || e.kind == Ev::VolDown || e.kind == Ev::VolUpHold ||
-                                       e.kind == Ev::VolDownHold))
+    if ((np_moving() || panning() || pan_wait_.on) &&
+        (e.kind == Ev::VolUp || e.kind == Ev::VolDown || e.kind == Ev::VolUpHold || e.kind == Ev::VolDownHold))
         return true;
     bool track = e.kind == Ev::Prev || e.kind == Ev::Next || e.kind == Ev::PrevHold || e.kind == Ev::NextHold ||
                  e.kind == Ev::PrevHoldEnd || e.kind == Ev::NextHoldEnd;
@@ -22247,6 +22398,15 @@ bool App::hold_event(const Event& e, int64_t now)
     if (held_replay_)
         return false;
     drop_vol_due(e);
+    if (press_end(e.kind) && !cut_starts_.empty()) {
+        auto c = std::find_if(cut_starts_.begin(), cut_starts_.end(), [&e](const Event& s) {
+            return key_of(s.kind) == key_of(e.kind) && s.src == e.src && s.pressed() == e.pressed();
+        });
+        if (c != cut_starts_.end()) {
+            cut_starts_.erase(c);
+            return true;
+        }
+    }
     if (np_wait_ && !player_key(e) && !continuation(e)) {
         if (e.kind == Ev::KnobDouble || (board::kHasNav && e.kind == Ev::PlayDouble)) {
             held_.clear();
@@ -22288,6 +22448,18 @@ bool App::hold_event(const Event& e, int64_t now)
             end_arrives(e, now);
         else
             held_.push_back({e});
+        return true;
+    }
+    if (pan_wait_.on && !po_ && !player_key(e) && !continuation(e) &&
+        !(pan_wait_.drag && (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp))) {
+        if (e.kind == Ev::KnobDouble || (board::kHasNav && e.kind == Ev::PlayDouble)) {
+            if (pan_wait_.front)
+                pan_wait_drop("back");
+        } else if (press_end(e.kind) && !held_start(e)) {
+            end_arrives(e, now);
+        } else {
+            held_.push_back({e});
+        }
         return true;
     }
     if (backend_.scheme_holding() && (e.kind == Ev::PowerTap || e.kind == Ev::PowerHold))
@@ -22519,7 +22691,7 @@ void App::replay(int64_t now)
     bool raw = false, drop = false;
     size_t i = 0;
     for (; i < q.size(); i++) {
-        if (pan_finishing_ || np_wait_) {
+        if (pan_finishing_ || np_wait_ || pan_wait_.on) {
             if (np_wait_ && held_.empty())
                 np_cut();
             held_.insert(held_.end(), q.begin() + i, q.end());
@@ -24672,9 +24844,9 @@ void App::tick_at(int64_t now)
         tick_ahead_ = false;
         if (log_info_on())
             np_rest_note(lag, run, now);
-        if (lag && (run || press) && !held) {
+        if (lag && (run || press) && !held && !pan_wait_.on) {
             gpu_ahead_at_ = std::max(gpu_ahead_at_, now + kGpuAheadMs);
-        } else if (held || (lag && now >= gpu_ahead_at_ && !down_tick_)) {
+        } else if (held || (lag && (pan_wait_.on || (now >= gpu_ahead_at_ && !down_tick_)))) {
             tick_ahead_ = true;
             uint64_t sent = backend_.stats().upload;
             uint32_t skips = backend_.table_skips();
@@ -24755,7 +24927,9 @@ void App::tick_at(int64_t now)
     leave_tick(now);
     leave_cols_tick(layer0_gen_ == g0);
     bool quiet = now - last_input_ >= kPrebuildMs && !(input_waiting_ && input_waiting_());
-    if (bd_warm_due())
+    if (pan_wait_.on)
+        pan_wait_tick(now);
+    else if (bd_warm_due())
         bd_warm();
     else if (mix_bands_due(now))
         mix_bands(now);
@@ -25410,6 +25584,8 @@ int64_t App::wake_step() const
         take(post_end_ >= 0 && postpone_ && !post_shown() ? std::max(now_ + 1, post_end_ + 2 * period_ms()) : now_ + 1);
     if (prebuild_due(now_))
         take(prebuild_runs() ? std::max(prebuild_at(), now_ + 16) : prebuild_at());
+    if (pan_wait_.on)
+        take(now_ + 16);
     take(sprite_wake_);
     if (icon_due() || warm_idle_due() || ahead_wait_)
         take(std::max(now_ + 16, last_input_ + kPrebuildMs));
@@ -27257,7 +27433,8 @@ void App::track_text(std::string& artist, std::string& title) const
 
 void App::open_volume(int64_t now)
 {
-    if ((np_moving() || panning() || (phase_ == Phase::Np && var_at_ >= 0 && over_ == Over::None)) && !po_) {
+    if ((np_moving() || panning() || pan_wait_.on || (phase_ == Phase::Np && var_at_ >= 0 && over_ == Over::None)) &&
+        !po_) {
         vol_due_ = true;
         return;
     }
@@ -35649,6 +35826,7 @@ void App::move_swap(int64_t at)
         phase_ = Phase::HomeEnter;
         home_at_ = at;
         qp_front_ = pan_moving_ = pan_drag_ = pan_finishing_ = false;
+        pan_wait_drop("reset");
         pan_until_ = std::min(pan_until_, at);
         pan_.set(0);
         pan_press_end();
@@ -40872,8 +41050,9 @@ void App::frame_at(int64_t now, Presenter& p)
     if (qp_rebuild_due())
         rebuild_quickplay();
 #ifdef FD_GL
-    if (qp_front_ && prebuild_rest(now) && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && !menu_run_.stage &&
-        !peek_run_.stage && !qp_.scrolling() && (qp_lv_owed() || (!qp_ready(true) && !qp_ready(false)))) {
+    if (qp_front_ && !pan_wait_.on && prebuild_rest(now) && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ &&
+        !menu_run_.stage && !peek_run_.stage && !qp_.scrolling() &&
+        (qp_lv_owed() || (!qp_ready(true) && !qp_ready(false)))) {
         int cap = fonts_.budget();
         uint64_t sent = backend_.stats().upload;
         qp_slices(now, false, backend_.tick_budget() - hold_take_ - backend_.ahead_used());
@@ -43959,6 +44138,13 @@ void App::swipe_watch(const Event& in, int64_t now)
                  (swipe_.edge() == Gesture::Edge::Right && s == Swipe::Left)) &&
                 edge_ok();
     bool ok = s != Swipe::None && swipe_same() && (back || swipe_ok());
+    if (pan_wait_.on && pan_wait_.drag) {
+        if (ok && (s == Swipe::Right) != qp_front_)
+            pan_wait_.drag = false;
+        else
+            pan_wait_drop("lift");
+        return;
+    }
     if (pan_drag_) {
         pan_drag(swipe_.lift_x());
         pan_end(ok && (s == Swipe::Right) != qp_front_, now);

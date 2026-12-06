@@ -3619,7 +3619,7 @@ private:
     bool qp_art_moved(int64_t now);
     bool qp_ready(bool active) const { return !qp_miss(active); }
     int64_t prebuild_at() const;
-    bool qp_slices(int64_t now, bool active, int64_t room);
+    int qp_slices(int64_t now, bool active, int64_t room);
     uint64_t qp_run_key(bool active, const QpView& v, uint64_t art) const;
     bool qp_lv_owed() const { return qp_run_.kept && qp_run_.stage != 0; }
 #ifdef FD_GL
@@ -3674,6 +3674,11 @@ private:
     void pan_stop(int64_t now);
     void pan_drop();
     void pan_end(bool commit, int64_t now);
+    const char* pan_wait_why(bool front, int64_t now, bool art);
+    void pan_wait_view(bool front, int64_t now);
+    bool pan_wait(bool front, bool drag, fx x, int64_t now);
+    void pan_wait_tick(int64_t now);
+    void pan_wait_drop(const char* why);
     void quickplay_event(const Event& e, int64_t now);
     bool quickplay_touch(const Event& e, int64_t now);
     void play_tile(int64_t now, bool knob);
@@ -4418,6 +4423,17 @@ private:
         Rect boxes[2];
         int64_t painted = 0;
     } pan_press_;
+    struct PanWait {
+        bool on = false, front = false, drag = false;
+        int64_t at = 0;
+        uint64_t art = 0, rev = 0;
+        fx x = 0;
+        int ticks = 0, bands = 0;
+        uint64_t sent = 0;
+        size_t held = 0;
+    } pan_wait_;
+    bool pan_held_ = false;
+    int64_t pan_held_at_ = -1;
     bool press_return_on_ = true, pan_clip_on_ = true;
     bool pan_cut_on_ = true, pan_ring_on_ = true;
 #ifdef FD_GL
@@ -5567,6 +5583,7 @@ private:
     Shown shown_[kShown];
     int shown_n_ = 0;
     std::vector<Held> held_;
+    std::vector<Event> cut_starts_;
     bool held_due_ = false, held_replay_ = false, held_target_ = false, held_band_ = false, held_tap_ = false;
     bool scheme_queued_ = false;
     bool held_dev_ = false, held_drop_ = false, device_pop_ = false;

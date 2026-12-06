@@ -10,7 +10,7 @@
 
 namespace fd::glproto {
 
-constexpr uint32_t kProto = 12;
+constexpr uint32_t kProto = 13;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -34,6 +34,7 @@ enum Type : uint32_t {
     kFrame = 6,
     kDone = 7,
     kQuit = 8,
+    kSpans = 9,
 };
 
 enum Err : uint32_t {
@@ -94,6 +95,11 @@ struct Done {
 
 struct Quit {
     uint32_t type = kQuit;
+};
+
+struct SpanMsg {
+    uint32_t type = kSpans;
+    uint32_t seq = 0;
 };
 
 inline uint32_t egl_fourcc(Role role, uint32_t fourcc)
@@ -206,7 +212,7 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
 
 constexpr size_t spans_bytes(uint32_t n) { return sizeof n + n * sizeof(Span); }
 
-template <class InfoOf> bool spans_ok(const Frame& f, const unsigned char* t, size_t bytes, InfoOf info_of)
+template <class InfoOf> bool spans_ok(const unsigned char* t, size_t bytes, InfoOf info_of)
 {
     uint32_t n = 0;
     if (bytes < sizeof n)
@@ -214,16 +220,11 @@ template <class InfoOf> bool spans_ok(const Frame& f, const unsigned char* t, si
     memcpy(&n, t, sizeof n);
     if (n > (uint32_t)board::kGlUpSpans || bytes != spans_bytes(n))
         return false;
-    const GlFrameCmd& c = f.cmd;
     for (uint32_t i = 0; i < n; i++) {
         Span s;
         memcpy(&s, t + sizeof n + i * sizeof s, sizeof s);
-        bool sampled = false;
-        for (uint32_t d = 0; d < c.count && !sampled; d++)
-            for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
-                sampled = sampled || c.draws[d].src[k] == s.id;
         BufInfo b = info_of(s.id);
-        if (!sampled || b.role != Role::Layer || s.y0 >= s.y1 || s.x0 >= s.x1 || s.y1 > b.h || s.x1 > b.w)
+        if (b.role != Role::Layer || s.y0 >= s.y1 || s.x0 >= s.x1 || s.y1 > b.h || s.x1 > b.w)
             return false;
     }
     return true;
@@ -246,13 +247,15 @@ template <class Out> void rebinds(const GlFrameCmd& c, Out out)
         out(first);
 }
 
-static_assert(kProto == 12 && kGlMaxDraws == 96 && sizeof(GlDraw) == 212 && offsetof(Hello, proto) == 4 &&
+static_assert(kProto == 13 && kGlMaxDraws == 96 && sizeof(GlDraw) == 212 && offsetof(Hello, proto) == 4 &&
                   sizeof(Hello) == 84 && sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 &&
-                  sizeof(Done) == 16 && sizeof(Quit) == 4 && kFrameHead == 40 && sizeof(Frame) == 20392,
-              "the proto 12 wire layout: a layout change needs a kProto bump");
+                  sizeof(Done) == 16 && sizeof(Quit) == 4 && kFrameHead == 40 && sizeof(Frame) == 20392 &&
+                  sizeof(SpanMsg) == 8 && offsetof(SpanMsg, seq) == 4,
+              "the proto 13 wire layout: a layout change needs a kProto bump");
 static_assert(sizeof(Span) == 12 && offsetof(Span, y0) == 4 && offsetof(Span, y1) == 6 && offsetof(Span, x0) == 8 &&
                   offsetof(Span, x1) == 10 &&
-                  kMsgMax == sizeof(Frame) + (board::kGlUpSpans > 0 ? spans_bytes((uint32_t)board::kGlUpSpans) : 0),
+                  kMsgMax == sizeof(Frame) + (board::kGlUpSpans > 0 ? spans_bytes((uint32_t)board::kGlUpSpans) : 0) &&
+                  sizeof(SpanMsg) + kSpansMax <= kMsgMax,
               "the a30 frame tail of upload spans: a layout change needs a kProto bump");
 
 }

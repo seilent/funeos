@@ -70,6 +70,8 @@ template <> struct SlotSpans<0> {
 
 template <int N> struct SlotTail {
     glproto::SpansT<N> tail_;
+    std::vector<uint16_t> ahead_;
+    int64_t ahead_cap_ = 0;
 };
 
 template <> struct SlotTail<0> {
@@ -107,6 +109,9 @@ public:
     void redirty(const uint32_t* ids, size_t n);
     void spans(int slot, Rect dirty, const Rect* paid, int fold);
     void respan(const glproto::Span* s, size_t n);
+    void ahead(const uint16_t* keys, int n, int64_t cap);
+    bool ahead_owed() const;
+    bool span_only(uint32_t seq);
     const glproto::Spans& tail() const;
 #ifndef FD_ALSA
     bool buf(uint32_t id, uint32_t& layer, uint32_t& version) const;
@@ -135,7 +140,8 @@ private:
     void span_add(Rec& b, Rect r, int fold);
     void span_join(Rec& b, Rect r);
     void span_clear(Rec& b);
-    void span_emit(const GlFrameCmd& c);
+    void span_emit(const GlFrameCmd& c, uint32_t seq);
+    void span_undrawn(Rec* const* drawn, int nd, int64_t left, int room, uint32_t seq);
     void span_ring(int slot, int j);
 
     std::vector<Slot> slots_;

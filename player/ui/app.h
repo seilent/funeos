@@ -254,13 +254,14 @@ enum class LayerBlock : uint8_t {
     Np,
     NpStrip,
     Mv,
+    QpPage,
     Count
 };
 
 inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},  {32, 32},  {64, 16},
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
                                                             {80, 16},  {96, 16},  {112, 16}, {298, 15},
-                                                            {313, 34}};
+                                                            {313, 34}, {180, 8}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -294,6 +295,9 @@ static_assert(layer_in(LayerBlock::Np, kNpBd0) && layer_in(LayerBlock::Np, kNpVa
                   layer_in(LayerBlock::Tail, kTailNpTicks) && layer_in(LayerBlock::Tail, kTailNpStatus) &&
                   layer_in(LayerBlock::Tail, kTailNpShade),
               "the Now Playing layers sit in the Np block, its time and status layers in the Tail block");
+static_assert(layer_ids(LayerBlock::QpPage).first == kQpPage0 && layer_ids(LayerBlock::QpPage).count == kQpPageIds &&
+                  board::kQpPages <= kQpPageIds,
+              "the Quickplay page layers sit in the QpPage block, one per page key");
 static_assert(layer_ids(LayerBlock::Hud).first == op_ids(OpFamily::Hud).first &&
                   layer_ids(LayerBlock::Hud).count == op_ids(OpFamily::Hud).count,
               "the HUD layers are the HUD op ids");
@@ -3450,7 +3454,7 @@ private:
     Rect np_pose_show(int64_t now, Presenter& p);
     void np_fill(int64_t& budget, int64_t allow);
     void np_first_step(int64_t now);
-    void np_pin();
+    void gpu_pins();
     bool np_home_stale() const;
     bool np_home_ready() const;
     bool np_down() const;

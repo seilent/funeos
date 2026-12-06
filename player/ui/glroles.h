@@ -138,7 +138,8 @@ enum MoveKey : int {
     OvPanel,
     OvPage,
     NpRest1,
-    Keys = NpRest1
+    QpPage0,
+    Keys = QpPage0 + board::kQpPages - 1
 };
 
 constexpr int kScreenSlotW = board::kScreenW + 2, kScreenSlotH = board::kScreenH + 2;

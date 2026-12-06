@@ -42,6 +42,8 @@ constexpr bool kBgal = fd::board::kGlLoader == fd::board::GlLoader::Bgal;
 constexpr bool kNative = fd::board::kGlNeed & gp::kCapFence;
 constexpr bool kWin = !(fd::board::kGlNeed & gp::kCapSurfaceless);
 constexpr bool kUp = fd::board::kGlUpSpans > 0;
+constexpr uint64_t kSpanCap = 2 * (uint64_t)fd::board::kGpuUpTick;
+static_assert(!kUp || !kNative, "an upload span board acks its span messages through the frame queue");
 constexpr EGLint kWindowBit = 0x0004;
 constexpr unsigned kSyncFence = 0x30F9;
 constexpr EGLint kSyncFlush = 0x0001;
@@ -1545,8 +1547,9 @@ void gl_rebind(Gpu& g, Buf& b, const Span* s, int n)
 void show(Gpu& g, const Pend& p)
 {
     Win& w = win();
-    Buf& t = g.bufs[p.target];
-    if (p.back || p.slot) {
+    auto it = g.bufs.find(p.target);
+    if (it != g.bufs.end() && (p.back || p.slot)) {
+        Buf& t = it->second;
         Buf* d[2] = {};
         int n = 0;
         for (auto& e : g.bufs)
@@ -1564,7 +1567,8 @@ void show(Gpu& g, const Pend& p)
         }
     }
     bool swapped = true;
-    if (p.show) {
+    if (it != g.bufs.end() && p.show) {
+        Buf& t = it->second;
         g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
         g.gl.Viewport(0, 0, kW, kH);
         g.vw = (float)kW;
@@ -1693,10 +1697,28 @@ size_t frame_head(const gp::Frame& f, size_t n)
     return f.cmd.count <= fd::kGlMaxDraws ? std::min(n, gp::frame_bytes(f.cmd.count)) : n;
 }
 
+uint64_t undrawn_bytes(const unsigned char* t, const fd::GlFrameCmd* c)
+{
+    uint32_t n = 0;
+    memcpy(&n, t, sizeof n);
+    uint64_t bytes = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        gp::Span s;
+        memcpy(&s, t + sizeof n + i * sizeof s, sizeof s);
+        bool drawn = false;
+        for (uint32_t d = 0; c && d < c->count && !drawn; d++)
+            for (int k = 0; k < fd::gl_srcs(c->draws[d].op); k++)
+                drawn = drawn || c->draws[d].src[k] == s.id;
+        bytes += drawn ? 0 : (uint64_t)(s.y1 - s.y0) * (uint64_t)(s.x1 - s.x0) * 4;
+    }
+    return bytes;
+}
+
 template <class F> void frame_tail(const gp::Frame& f, size_t n, F info_of)
 {
     size_t head = frame_head(f, n);
-    if (!gp::spans_ok(f, (const unsigned char*)&f + head, n - head, info_of))
+    const unsigned char* t = (const unsigned char*)&f + head;
+    if (!gp::spans_ok(t, n - head, info_of) || undrawn_bytes(t, &f.cmd) > kSpanCap)
         bad("frame spans", f.type, (ssize_t)n);
 }
 
@@ -1820,6 +1842,22 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     frame_say(g, f.seq, recv, issued, end);
 }
 
+void on_spans(Gpu& g, const unsigned char* m, size_t n)
+{
+    static const fd::GlFrameCmd none{};
+    gp::SpanMsg h;
+    memcpy(&h, m, sizeof h);
+    const unsigned char* t = m + sizeof h;
+    auto info_of = [&](uint32_t id) {
+        auto it = g.bufs.find(id);
+        return it == g.bufs.end() ? gp::BufInfo{} : gp::BufInfo{it->second.role, it->second.w, it->second.h};
+    };
+    if (!gp::spans_ok(t, n - sizeof h, info_of) || undrawn_bytes(t, nullptr) > kSpanCap)
+        bad("span message", h.type, (ssize_t)n);
+    upload(g, t);
+    queue(g, h.seq, none, 0, 0);
+}
+
 void gl_preflight()
 {
     long off = 0;
@@ -1909,6 +1947,8 @@ int main()
             on_forget(g, *(const gp::Forget*)buf);
         else if (type == gp::kFrame && n >= (ssize_t)gp::kFrameHead)
             on_frame(g, *(const gp::Frame*)buf, (size_t)n);
+        else if (kUp && type == gp::kSpans && n >= (ssize_t)sizeof(gp::SpanMsg))
+            on_spans(g, buf, (size_t)n);
         else if (type == gp::kQuit && n == (ssize_t)sizeof(gp::Quit))
             _exit(0);
         else

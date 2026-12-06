@@ -115,6 +115,15 @@ Rect span_fold(Rect r, int fold)
 
 bool span_touch(Rect a, Rect b) { return a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1; }
 
+Rect span_wide(Rect s, int ox, int w)
+{
+    if (2 * (s.x1 - s.x0) > w || s.y1 - s.y0 < 16) {
+        s.x0 = ox;
+        s.x1 = ox + w;
+    }
+    return s;
+}
+
 int64_t span_gap(Rect a, Rect b)
 {
     return std::max({0, a.x0 - b.x1, b.x0 - a.x1}) + std::max({0, a.y0 - b.y1, b.y0 - a.y1});
@@ -183,7 +192,7 @@ void SlotTable::respan(const gp::Span* s, size_t n)
                     span_join(sl.b[j], Rect{s[i].x0, s[i].y0, s[i].x1, s[i].y1});
 }
 
-void SlotTable::span_emit(const GlFrameCmd& c)
+void SlotTable::span_emit(const GlFrameCmd& c, uint32_t seq)
 {
     gp::Spans& t = tail_;
     t.n = 0;
@@ -199,11 +208,10 @@ void SlotTable::span_emit(const GlFrameCmd& c)
         }
     }
     int room = board::kGlUpSpans - ns - parts;
+    int64_t own = 0;
     auto emit = [&](const Rec& r, Rect s) {
-        if (2 * (s.x1 - s.x0) > r.w || s.y1 - s.y0 < 16) {
-            s.x0 = r.ox;
-            s.x1 = r.ox + r.w;
-        }
+        s = span_wide(s, r.ox, r.w);
+        own += (int64_t)(s.y1 - s.y0) * (s.x1 - s.x0) * (int64_t)sizeof(uint32_t);
         t.s[t.n++] = gp::Span{r.id, (uint16_t)s.y0, (uint16_t)s.y1, (uint16_t)s.x0, (uint16_t)s.x1};
     };
     for (int i = 0; i < ns; i++) {
@@ -220,13 +228,75 @@ void SlotTable::span_emit(const GlFrameCmd& c)
         }
         r.nsp = 0;
     }
+    for (uint32_t d = 0; d < c.count && d < kGlMaxDraws; d++)
+        for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
+            if (Rec* r = used_[d][k]; r && std::find(src, src + ns, r) == src + ns)
+                src[ns++] = r;
+    span_undrawn(src, ns, std::min<int64_t>(ahead_cap_, board::kGpuUpTick - own),
+                 board::kGlUpSpans - parts - (int)t.n, seq);
+}
+
+void SlotTable::span_undrawn(Rec* const* drawn, int nd, int64_t left, int room, uint32_t seq)
+{
+    gp::Spans& t = tail_;
+    for (size_t a = 0; a < ahead_.size() && left > 0 && room > 0; a++) {
+        if (!bound(ahead_[a]))
+            continue;
+        Slot& sl = slots_[ahead_[a] - 1];
+        for (int j = 0; j < sl.n && left > 0 && room > 0; j++) {
+            Rec& r = sl.b[j];
+            if (!r.nsp || std::find(drawn, drawn + nd, &r) != drawn + nd)
+                continue;
+            std::sort(r.sp, r.sp + r.nsp, [](const Rect& p, const Rect& q) { return p.y0 < q.y0; });
+            int sent = 0;
+            for (; sent < r.nsp && left > 0 && room > 0; sent++) {
+                Rect s = span_wide(r.sp[sent], r.ox, r.w);
+                int64_t row = (int64_t)(s.x1 - s.x0) * (int64_t)sizeof(uint32_t);
+                int take = (int)std::min<int64_t>(s.y1 - s.y0, left / row);
+                if (take <= 0)
+                    break;
+                t.s[t.n++] = gp::Span{r.id, (uint16_t)s.y0, (uint16_t)(s.y0 + take), (uint16_t)s.x0, (uint16_t)s.x1};
+                r.last = seq;
+                left -= take * row;
+                room--;
+                if (take < s.y1 - s.y0) {
+                    r.sp[sent].y0 += take;
+                    break;
+                }
+            }
+            std::copy(r.sp + sent, r.sp + r.nsp, r.sp);
+            r.nsp -= sent;
+        }
+    }
+}
+
+void SlotTable::ahead(const uint16_t* keys, int n, int64_t cap)
+{
+    ahead_.assign(keys, keys + n);
+    ahead_cap_ = cap;
+}
+
+bool SlotTable::ahead_owed() const
+{
+    for (uint16_t s : ahead_)
+        for (int j = 0; bound(s) && j < slots_[s - 1].n; j++)
+            if (slots_[s - 1].b[j].nsp)
+                return true;
+    return false;
+}
+
+bool SlotTable::span_only(uint32_t seq)
+{
+    tail_.n = 0;
+    span_undrawn(nullptr, 0, std::min<int64_t>(ahead_cap_, board::kGpuUpTick), board::kGlUpSpans, seq);
+    return tail_.n > 0;
 }
 
 const gp::Spans& SlotTable::tail() const { return tail_; }
 
 void GlClient::set_tail(const gp::Spans* t) { tail_ = t; }
 
-bool GlClient::send_spans(const gp::Frame& f, size_t n)
+bool GlClient::send_spans(const void* head, size_t n)
 {
     static const uint32_t none = 0;
     const void* t = tail_ ? (const void*)tail_ : (const void*)&none;
@@ -238,9 +308,9 @@ bool GlClient::send_spans(const gp::Frame& f, size_t n)
         const Imp& i = imps_.at(id);
         return gp::BufInfo{i.role, i.w, i.h};
     };
-    if (k > (uint32_t)board::kGlUpSpans || !gp::spans_ok(f, (const unsigned char*)t, tn, info_of))
+    if (k > (uint32_t)board::kGlUpSpans || !gp::spans_ok((const unsigned char*)t, tn, info_of))
         return false;
-    iovec io[2] = {{const_cast<gp::Frame*>(&f), n}, {const_cast<void*>(t), tn}};
+    iovec io[2] = {{const_cast<void*>(head), n}, {const_cast<void*>(t), tn}};
     msghdr h{};
     h.msg_iov = io;
     h.msg_iovlen = 2;
@@ -255,6 +325,18 @@ bool GlClient::send_spans(const gp::Frame& f, size_t n)
     if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
         fail(GlFault::Exit, std::string("send: ") + strerror(errno));
     return false;
+}
+
+bool GlClient::spans(uint32_t seq)
+{
+    if (state_ != GlState::Up || frames_.size() >= kGlInFlight || find(seq) || !tail_ || !tail_->n)
+        return false;
+    gp::SpanMsg m;
+    m.seq = seq;
+    if (!send_spans(&m, sizeof m))
+        return false;
+    track(seq, now());
+    return true;
 }
 
 void GpuDevice::gpu_spans_open()

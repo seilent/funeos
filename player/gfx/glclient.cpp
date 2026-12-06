@@ -1116,11 +1116,17 @@ bool GlClient::frame(uint32_t seq, const GlFrameCmd& cmd)
         pend_flush_ = false;
     }
     if constexpr (board::kGlUpSpans > 0) {
-        if (!send_spans(f, n))
+        if (!send_spans(&f, n))
             return false;
     } else if (!send(&f, n)) {
         return false;
     }
+    track(seq, t);
+    return true;
+}
+
+void GlClient::track(uint32_t seq, int64_t t)
+{
     Pend p;
     p.seq = seq;
     p.late_at = t + cfg_.late_ns;
@@ -1130,7 +1136,6 @@ bool GlClient::frame(uint32_t seq, const GlFrameCmd& cmd)
     stats_.frames++;
     inflight_++;
     busy_at_ = t;
-    return true;
 }
 
 const GlClient::Pend* GlClient::find(uint32_t seq) const

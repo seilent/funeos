@@ -22,6 +22,7 @@ constexpr uint16_t kNpBd0 = 112, kNpBds = 6, kNpMix = 118, kNpArt0 = 119, kNpArt
 constexpr uint16_t kPivHead = 96, kPivStripA = 97, kPivStripB = 98, kPivPaneC = 99, kPivPaneL = 100, kPivTwin = 101,
                    kPivStripC = 102, kPivStripD = 103, kPivHeadArrive = 104, kPivGround = 105, kPivArt = 106,
                    kPivStripE = 107, kPivStripF = 108;
+constexpr uint16_t kQpPage0 = 180, kQpPageIds = 8;
 
 enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 

@@ -243,11 +243,16 @@ void GpuDevice::gpu_service()
             for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
                 bad = bad || std::find(flat_bad_.begin(), flat_bad_.end(), c.draws[d].src[k]) != flat_bad_.end();
         bool flat = std::find(flat_out_.begin(), flat_out_.end(), mail[i].first) != flat_out_.end();
-        if constexpr (board::kGlUpSpans > 0)
+        bool posted = !bad && g.state() == GlState::Up;
+        if constexpr (board::kGlUpSpans > 0) {
             gpu_spans_next(g, i);
-        if (bad || g.state() != GlState::Up || !g.frame(mail[i].first, c)) {
+            posted = posted && (c.target ? g.frame(mail[i].first, c) : g.spans(mail[i].first));
+        } else {
+            posted = posted && g.frame(mail[i].first, c);
+        }
+        if (!posted) {
             lost.push_back(i);
-            if (flat)
+            if (flat && c.target)
                 flat_bad_.push_back(c.target);
         }
     }
@@ -290,7 +295,7 @@ void GpuDevice::gpu_service()
             auto at = std::find(flat_.begin(), flat_.end(), seq);
             if (at != flat_.end()) {
                 flat_.erase(at);
-                screen = true;
+                screen = screen || c.target;
             }
             gstats_.drops++;
         }
@@ -670,6 +675,41 @@ GpuPost GpuDevice::gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_
     gstats_.flats++;
     s.scan_wake();
     return GpuPost::Posted;
+}
+
+GpuPost GpuDevice::gpu_spans_only(uint32_t& seq)
+{
+    seq = 0;
+    if constexpr (board::kGlUpSpans == 0) {
+        return GpuPost::Gone;
+    } else {
+        Presenter& s = static_cast<Presenter&>(*this);
+        auto lk = s.scan_lock();
+        gwhy_ = !table_ ? GpuWhy::Table : GpuWhy::Down;
+        if (!table_ || !gpu_up_)
+            return GpuPost::Gone;
+        gwhy_ = GpuWhy::None;
+        gpu_spans_back();
+        if (!table_->ahead_owed())
+            return GpuPost::Posted;
+        int busy = (int)flat_.size();
+        for (int i = 0; i < ntgt(); i++)
+            busy += gst_[i] == GState::Gpu;
+        if (busy + 2 > (int)kGlInFlight) {
+            gstats_.skips++;
+            return GpuPost::Skip;
+        }
+        uint32_t next = s.scan_next_seq();
+        if (!table_->span_only(next))
+            return GpuPost::Posted;
+        seq = next;
+        flat_.push_back(seq);
+        gpu_done_store();
+        mail_.push_back({seq, GlFrameCmd{}});
+        gpu_spans_post();
+        s.scan_wake();
+        return GpuPost::Posted;
+    }
 }
 
 uint32_t GpuDevice::gpu_posted_seq() const

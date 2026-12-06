@@ -84,6 +84,7 @@ public:
     bool imported(uint32_t id) const;
     bool forget(uint32_t id);
     bool frame(uint32_t seq, const GlFrameCmd& cmd);
+    bool spans(uint32_t seq);
     void set_tail(const glproto::Spans* t);
     bool complete(uint32_t seq) const;
     int fence(uint32_t seq) const;
@@ -143,7 +144,8 @@ private:
     void read_all();
     void on_msg(const unsigned char* m, ssize_t n, int fd);
     bool send(const void* m, size_t n, int fd = -1);
-    bool send_spans(const glproto::Frame& f, size_t n);
+    bool send_spans(const void* head, size_t n);
+    void track(uint32_t seq, int64_t t);
     void close_fences();
     const Pend* find(uint32_t seq) const;
 

@@ -96,7 +96,7 @@ constexpr int kGpuNpMixFlatKey = gl::Keys + 5;
 constexpr int kGpuLastKey = board::kGlUpSpans > 0 ? kGpuNpMixFlatKey : kGpuGroupKey;
 constexpr int kGpuProbeBufs = 2;
 
-enum class GpuKind : uint8_t { Twin, Painted, Scratch, Group, Master };
+enum class GpuKind : uint8_t { Twin, Painted, Scratch, Group, Master, Band };
 
 struct GpuKeyDef {
     int cls = 0, bufs = 2;
@@ -108,6 +108,7 @@ struct GpuKeyDef {
 };
 
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
+constexpr int kGpuPageBand = 160;
 
 constexpr GpuKeyDef gpu_key_def(int key)
 {
@@ -119,6 +120,8 @@ constexpr GpuKeyDef gpu_key_def(int key)
     }
     if (key >= gl::Item0 && key < gl::Item0 + 2 * gl::kItems)
         return (key - gl::Item0) % 2 ? GpuKeyDef{kClsSub, 2} : GpuKeyDef{kClsItem, 1};
+    if (key >= gl::QpPage0 && key < gl::QpPage0 + board::kQpPages)
+        return {kClsScreen, 1, false, GpuKind::Band, (uint16_t)(kQpPage0 + (key - gl::QpPage0))};
     if (key >= gl::NpBd0 && key <= gl::NpBd5)
         return {kClsScreen, 1, false, GpuKind::Master, (uint16_t)(kNpBd0 + (key - gl::NpBd0)), true};
     if (key == gl::NpMix)
@@ -237,7 +240,7 @@ constexpr int gpu_painted_key(uint16_t layer)
 {
     for (int k = 1; layer && k <= kGpuLastKey; k++) {
         GpuKeyDef d = gpu_key_def(k);
-        if ((d.kind == GpuKind::Painted || d.kind == GpuKind::Scratch) && d.layer == layer)
+        if ((d.kind == GpuKind::Painted || d.kind == GpuKind::Scratch || d.kind == GpuKind::Band) && d.layer == layer)
             return k;
     }
     return 0;
@@ -307,6 +310,10 @@ static_assert(gpu_painted_key(kTailToast) == gl::Toast && gpu_painted_key(kTailT
                   gpu_painted_key(kTailNpStatus) == gl::NpBar && gpu_painted_key(kNpBd0) == 0 &&
                   gpu_painted_key(1) == 0,
               "the painted keys name their layers");
+static_assert(board::kQpPages == 0 || (gpu_painted_key(kQpPage0) == gl::QpPage0 &&
+                                       gpu_painted_key(kQpPage0 + board::kQpPages - 1) == gl::Keys &&
+                                       gpu_key_def(gl::Keys).kind == GpuKind::Band),
+              "the page keys are the last keys and name their page layers");
 static_assert(gpu_master_key(kNpBd0 + kNpBds - 1) == gl::NpBd5 && gpu_master_key(kNpArt0 + kNpArts - 1) == gl::NpArt2 &&
                   gpu_master_key(kNpRest) == 0 && gl::NpBd5 - gl::NpBd0 + 1 == kNpBds &&
                   gl::NpArt2 - gl::NpArt0 + 1 == kNpArts,
@@ -478,6 +485,8 @@ public:
     void masters_ahead(const FrameSources& src, int64_t& budget);
     void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget);
     void pin(const uint16_t* keys, int n);
+    void span_ahead(const uint16_t* keys, int n, int64_t cap);
+    bool span_post();
     void pack_near(int key) { pack_hint_ = key; }
     bool snapshot(const Frame& f, const FrameSources& src, int key, uint32_t layer, uint32_t version, Rect damage,
                   bool ring);
@@ -710,10 +719,12 @@ private:
     int pack_of(int key) const;
     void evict(int key, int by = 0);
     bool keep(int key) const;
+    void demand(int cls, int key);
     void collect(const Frame& f, const FrameSources& src);
     void paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
-               int64_t allowance = -1);
+               int64_t allowance = -1, bool ahead = false);
     void paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left, bool lead);
+    void paint_band(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
     void paint_twin(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
     bool painted_source(int key, const Op& o, GlSrc& s) const;
     bool master_source(int key, const Op& o, GlSrc& s) const;
@@ -786,6 +797,8 @@ private:
     int cut_ = kGlCutAll;
     GlFlat flat_;
     std::vector<Layer> scratch_;
+    Layer band_{0, 0};
+    int demand_high_ = 0;
     int64_t paint_tick_ = kGpuPaintTick, painted_ = 0;
     std::vector<uint16_t> cur_, posted_, warm_[3];
     uint32_t posted_seq_ = 0, frame_ = 0;

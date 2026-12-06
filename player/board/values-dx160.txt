@@ -290,6 +290,7 @@ trait kGlLoader Bgal
 trait kGlBufKb 0
 trait kGlUpSpans 0
 trait kGlProcAddr 1
+trait kQpPages 0
 trait kWebId 0
 trait kSwapKeys 1
 trait kFourthKey 0

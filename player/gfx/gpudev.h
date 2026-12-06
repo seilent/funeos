@@ -88,6 +88,7 @@ public:
     int64_t gpu_retry_at(bool idle) const;
     GpuPost gpu_present(const GlFrameCmd& cmd, uint32_t& seq);
     GpuPost gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_t& seq);
+    GpuPost gpu_spans_only(uint32_t& seq);
     void gpu_part(const Rect* parts, const Rect* painted, int n);
     void gpu_part_end();
     void gpu_readback(bool on);

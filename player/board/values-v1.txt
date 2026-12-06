@@ -255,6 +255,7 @@ trait kUsbMaker "fune"
 trait kSetupForm None
 trait kGlBufKb 0
 trait kGlUpSpans 0
+trait kQpPages 0
 trait kWebId 1061
 trait kSwapKeys 0
 trait kFourthKey 0

@@ -364,7 +364,7 @@ bool SlotTable::resolve(GlFrameCmd& c)
 void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
 {
     if constexpr (board::kGlUpSpans > 0)
-        span_emit(c);
+        span_emit(c, seq);
     for (uint32_t d = 0; d < c.count; d++) {
         c.draws[d].dirty = 0;
         for (int k = 0; k < gl_srcs(c.draws[d].op); k++) {

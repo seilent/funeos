@@ -4341,6 +4341,8 @@ int App::rest_keys(uint16_t* keys, int cap, Phase ph) const
             add(k);
         if (warmed_on_)
             add(gl::MvB0);
+        for (int k = 0; k < board::kQpPages; k++)
+            add(gl::QpPage0 + k);
     }
     for (int k = gl::HudStatic; k <= gl::AdjLines; k++)
         add(k);
@@ -4369,8 +4371,8 @@ void App::gpu_ahead(Presenter& p)
         nav_land();
         return;
     }
-    uint16_t keys[gl::TileGlow1 + 6];
-    backend_.warm(fd::Warm::Rest, keys, rest_keys(keys, gl::TileGlow1 + 6, phase_));
+    uint16_t keys[gl::TileGlow1 + 6 + board::kQpPages];
+    backend_.warm(fd::Warm::Rest, keys, rest_keys(keys, gl::TileGlow1 + 6 + board::kQpPages, phase_));
     if (over_lag()) {
         over_ahead();
         return;
@@ -28881,7 +28883,7 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
     if (id == kRestTwin || id == kRestGround)
         return &app.rest_src_;
 #endif
-    if (layer_in(LayerBlock::Home, id) || layer_in(LayerBlock::HomeItems, id))
+    if (layer_in(LayerBlock::Home, id) || layer_in(LayerBlock::HomeItems, id) || layer_in(LayerBlock::QpPage, id))
         return &app.home_src_;
     if (move_block(id))
         return &app.move_src_;
@@ -31909,11 +31911,16 @@ bool App::np_home_stale() const
            (!pk.painted || pk.key != (int)peek_gen_ || pk.rows < pk.t.h);
 }
 
-void App::np_pin()
+void App::gpu_pins()
 {
-    uint16_t k = stack_.size() > 1 ? (uint16_t)gl::Under : (uint16_t)gl::MvB0;
-    bool on = gpu_p_ && phase_ == Phase::Np && !move_.live();
-    backend_.pin(&k, on ? 1 : 0);
+    uint16_t keys[1 + board::kQpPages];
+    int n = 0;
+    bool t8 = phase_ == Phase::NpExit && move_.live() && move_.kind() == MoveKind::T8 && mv_.to_home && qp_front_;
+    if (gpu_p_ && phase_ == Phase::Np && !move_.live())
+        keys[n++] = stack_.size() > 1 ? (uint16_t)gl::Under : (uint16_t)gl::MvB0;
+    for (int k = 0; gpu_p_ && (phase_ == Phase::Home || t8) && k < board::kQpPages; k++)
+        keys[n++] = (uint16_t)(gl::QpPage0 + k);
+    backend_.pin(keys, n);
 }
 
 bool App::np_keys_owed() const
@@ -41221,7 +41228,7 @@ void App::frame_at(int64_t now, Presenter& p)
 #ifdef FD_GL
     if (!np_under_.buf.pix.empty() && !np_moving() && !in_stack(PageId::Np))
         np_under_ = Layer(0, 0);
-    np_pin();
+    gpu_pins();
 #endif
 #if defined(FD_GL) && !defined(FD_ALSA)
     shot_pt_ = -1;

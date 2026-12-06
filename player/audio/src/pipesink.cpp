@@ -41,15 +41,18 @@ void close_target(PipeTarget& t)
 
 }
 
-PipeSink::PipeSink()
+size_t PipeSink::reserve()
 {
+    if (ready_.load())
+        return 0;
+    size_t q = kMaxBlock * 2 * sizeof(int32_t), r = kOutCap * 2 * sizeof(int32_t), b = kOutCap * 8;
     q27_ = new int32_t[kMaxBlock * 2];
     res_ = new int32_t[kOutCap * 2];
     bytes_ = new uint8_t[kOutCap * 8];
-    mlock(q27_, kMaxBlock * 2 * sizeof(int32_t));
-    mlock(res_, kOutCap * 2 * sizeof(int32_t));
-    mlock(bytes_, kOutCap * 8);
-    rs_.lock();
+    size_t n = (mlock(q27_, q) == 0 ? q : 0) + (mlock(res_, r) == 0 ? r : 0) + (mlock(bytes_, b) == 0 ? b : 0);
+    n += rs_.lock();
+    ready_.store(true, std::memory_order_release);
+    return n;
 }
 
 PipeSink::~PipeSink()

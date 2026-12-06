@@ -12316,6 +12316,14 @@ int main(int argc, char** argv)
             bo.mgmt = false;
             bo.settings = hosted_settings(bo.settings);
         }
+        bo.reserve_pipe = [&bt_pipe] {
+            if (bt_pipe.ready())
+                return;
+            int64_t t0 = now_ns();
+            size_t n = bt_pipe.reserve();
+            log_info("funeos: bluetooth pipe reserved, locked %zu KiB in %lld us\n", n >> 10,
+                     (long long)((now_ns() - t0) / 1000));
+        };
         bt = std::make_unique<Bt>(bo);
     }
 #if FD_NET

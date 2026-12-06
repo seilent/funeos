@@ -19,8 +19,9 @@ struct PipeTarget {
 
 class PipeSink : public Sink {
 public:
-    PipeSink();
     ~PipeSink() override;
+    size_t reserve();
+    bool ready() const { return ready_.load(std::memory_order_acquire); }
     void attach(const PipeTarget& t);
     void detach();
     void set_gain(int32_t q29) { gain_ = q29; }
@@ -63,7 +64,7 @@ private:
     PipeTarget next_;
     uint32_t applied_ = 0;
     PipeTarget cur_;
-    Resampler rs_;
+    Resampler rs_{kRsCoefCap, false, false, true};
     int32_t* q27_ = nullptr;
     int32_t* res_ = nullptr;
     uint8_t* bytes_ = nullptr;
@@ -74,6 +75,7 @@ private:
     std::atomic<uint32_t> pcm_delay_{0}, frames_{0};
     std::atomic<bool> lost_{false};
     std::atomic<bool> attached_{false};
+    std::atomic<bool> ready_{false};
     bool open_ = false, drained_ = false, holding_ = false, gone_ = false, open_refused_ = false, lost_said_ = false;
     uint32_t held_ = 0, unsent_ = 0, dropped_ = 0;
     uint64_t sent_ = 0, bound_at_ = 0;

@@ -87,7 +87,13 @@ void plan(uint32_t in_rate, uint32_t out_rate, uint32_t& l, uint32_t& m, uint32_
 
 }
 
-Resampler::Resampler(uint32_t coef_cap, bool half, bool sig) : cap_(coef_cap), half_rows_(half), sig_(sig)
+Resampler::Resampler(uint32_t coef_cap, bool half, bool sig, bool later) : cap_(coef_cap), half_rows_(half), sig_(sig)
+{
+    if (!later)
+        alloc();
+}
+
+void Resampler::alloc()
 {
     coef_ = static_cast<int32_t*>(calloc(cap_, sizeof(int32_t)));
     buf_ = static_cast<int32_t*>(calloc(size_t(kBufFrames) * 2, sizeof(int32_t)));
@@ -226,6 +232,8 @@ void Resampler::set_drift(int32_t ppb)
 
 size_t Resampler::lock()
 {
+    if (!coef_)
+        alloc();
     size_t c = size_t(cap_) * sizeof(int32_t), b = size_t(kBufFrames) * 2 * sizeof(int32_t);
     return (mlock(coef_, c) == 0 ? c : 0) + (mlock(buf_, b) == 0 ? b : 0);
 }

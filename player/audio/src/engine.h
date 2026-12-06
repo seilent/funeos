@@ -873,7 +873,8 @@ private:
     int8_t eq_budget_[kEqOuts][kEqRates][kDsdClasses] = {};
     std::atomic<uint32_t> eq_cap_{0};
     uint32_t cmd_seq_ = 0;
-    Resampler live_rs_{(kRsServoPhases + 1) * kRsServoTaps};
+    Resampler live_rs_{(kRsServoPhases + 1) * kRsServoTaps, false, false, true};
+    bool live_locked_ = false;
     Resampler stage_rs_{kStageCoefCap, true, true};
     LiveServo servo_;
     int32_t* live_in_ = nullptr;

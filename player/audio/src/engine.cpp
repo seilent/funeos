@@ -189,7 +189,7 @@ void Engine::lock_image()
     locked_bytes_ += lock_range(hist_in_, hist_in_ + kHistFrames * 2);
     locked_bytes_ += lock_range(stats_, stats_ + kMaxStreams);
     locked_bytes_ += lock_range(live_in_, live_in_ + kMaxBlock * 2);
-    locked_bytes_ += live_rs_.lock();
+    locked_bytes_ += live_locked_ ? live_rs_.lock() : 0;
     locked_bytes_ += stage_rs_.lock();
 }
 
@@ -1772,6 +1772,14 @@ void Engine::decode_loop()
         live_in_fb_ = uint32_t(live_fmt.channels) * live_fmt.bytes;
         live_fill_ = 0;
         live_pipe_ = 0;
+        if (!live_locked_) {
+            int64_t t0 = mono_ns();
+            size_t n = live_rs_.lock();
+            live_locked_ = true;
+            if (debug_.load(std::memory_order_relaxed))
+                fprintf(stderr, "funeos: live resampler reserved, locked %zu KiB in %lld us\n", n >> 10,
+                        (long long)((mono_ns() - t0) / 1000));
+        }
         gen = next_gen++;
         OutputCmd go{OutputCmd::Resume, gen, c.key, false, 0};
         go.order = c.order;

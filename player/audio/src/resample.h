@@ -16,7 +16,7 @@ constexpr uint32_t kRsChunk = 8192;
 
 class Resampler {
 public:
-    explicit Resampler(uint32_t coef_cap = kRsCoefCap, bool half = false, bool sig = false);
+    explicit Resampler(uint32_t coef_cap = kRsCoefCap, bool half = false, bool sig = false, bool later = false);
     ~Resampler();
     Resampler(const Resampler&) = delete;
     Resampler& operator=(const Resampler&) = delete;
@@ -45,6 +45,7 @@ public:
     int32_t drift() const { return drift_; }
 
 private:
+    void alloc();
     void design(uint32_t phases, uint32_t taps, uint32_t rows, double fc);
     void compact();
     uint32_t produce(int32_t* out, uint32_t cap, uint32_t end);

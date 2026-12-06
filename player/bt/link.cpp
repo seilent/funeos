@@ -107,7 +107,7 @@ void BtLink::hold_output(int64_t now, const char* why)
 
 void BtLink::route(bool alt, int64_t now, const char* why)
 {
-    if (!route_ || !engine_)
+    if (!route_ || !engine_ || (alt && !(pipe_ && pipe_->ready())))
         return;
     int was = player_ ? player_->volume() : -1;
     int bt = alt && player_ ? bt_level() : -1;
@@ -426,7 +426,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             ::close(e.ctl_fd);
             break;
         }
-        if (!e.sink && engine_ && route_ && pipe_) {
+        if (!e.sink && engine_ && route_ && pipe_ && pipe_->ready()) {
             fa::PipeFormat f;
             if (pipe_format(e.format, f)) {
                 bool again = e.path == reattach_path_ && route_->alt();

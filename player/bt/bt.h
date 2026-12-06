@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -37,6 +38,7 @@ struct BtOptions {
     std::string con_root;
     uid_t con_uid = 0;
     uint32_t con_seq = 0;
+    std::function<void()> reserve_pipe;
 };
 
 ConCfg make_con_cfg(const BtOptions& o);
@@ -80,6 +82,11 @@ private:
     bool queued(BtCommand::Type t, int& n);
     void fast_connectable(bool on) override;
     int con_probe(const std::string& addr, int channel) override { return con_probe_bind(addr, channel); }
+    void reserve_pipe() override
+    {
+        if (o_.reserve_pipe)
+            o_.reserve_pipe();
+    }
     void loop();
     void deliver(int64_t now);
     void command(const BtCommand& c, int64_t now);

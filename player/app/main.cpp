@@ -4606,8 +4606,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             pick(5);
         else if (how == "many")
             at = knob(at, 8) + 600;
-        else if (how == "installing" || how == "offer")
+        else if (how == "installing" || how == "offer" || how == "rowtap")
             at = knob(at, 4) + 600;
+        else if (how == "rowkey")
+            at = knob(at, 1) + 600;
         else if (how == "updating" || how == "prefsbad")
             at = knob(at, 2) + 600;
         if (how == "remove" || how == "clear" || how == "helpersheet" || how == "removeplaying") {
@@ -4635,6 +4637,17 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                 app.apps_done(d, t);
                             }});
             at += 800;
+        } else if (how == "rowkey") {
+            acts.push_back({at, [&app](int t) { app.event({Ev::SelectDown, t}, t); }});
+        } else if (how == "rowtap") {
+            auto touch = [&app](Ev k, int t) {
+                const ListView& l = app.apps_page().pane();
+                fx y = (fx)((pos64)l.top() + (pos64)l.focus_row() * l.pitch() - l.offset() + l.pitch() / 2);
+                app.event({k, t, canvas_w() / 2, y}, t);
+            };
+            acts.push_back({at, [touch](int t) { touch(Ev::TouchDown, t); }});
+            acts.push_back({at + 50, [touch](int t) { touch(Ev::TouchUp, t); }});
+            at += 50;
         } else if (how == "pushed") {
             acts.push_back({at, [&app](int t) {
                                 AppsDone d;
@@ -10453,7 +10466,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             shot_prefs.set(pr, 0);
             app.set_prefs(&shot_prefs);
             app.set_sys(&shot_sys);
-            bool ask = how == "ask";
+            bool ask = how == "ask" || how == "ringask" || how == "ringclose";
             auto pair_model = [&](int at, bool open, bool off, bool bound) {
                 acts.push_back({at, [&app, open, off, bound, ask](int t) {
                                     BtModel m = ask ? shot_bt({"headphones", "active", "running"}, t)
@@ -10530,6 +10543,21 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 at += how == "connected" ? 1000 : 10;
             } else if (how == "off") {
                 pair_model(at, false, true, false);
+            } else if (how == "ringask" || how == "ringclose") {
+                key(at, Ev::KnobCcw);
+                key(at + 120, Ev::KnobSelect);
+                at += 1920;
+                auto touch = [&app](Ev k, int t) {
+                    fx y = kPairRingY - fx_div(fx_int(app.pair_page().pairing().ring_lift()), ppu());
+                    app.event({k, t, canvas_w() / 2, y}, t);
+                };
+                acts.push_back({at, [touch](int t) { touch(Ev::TouchDown, t); }});
+                acts.push_back({at + 50, [touch](int t) { touch(Ev::TouchUp, t); }});
+                at += 50;
+                if (how == "ringclose") {
+                    key(at + 500, Ev::KnobSelect);
+                    at += 500 + (tok::motion_dialogHide >> kFxBits);
+                }
             }
             end = at + ms;
         } else {

@@ -18990,6 +18990,7 @@ void App::select_edge(bool down, int64_t now)
         playlists_.key_up(now);
         list_page_.key_up(now);
         history_.key_up(now);
+        apps_page_.key_up(now);
         bt_page_.key_up(now);
         pair_page_.key_up(now);
         wifi_page_.key_up(now);
@@ -19061,6 +19062,9 @@ void App::select_edge(bool down, int64_t now)
         break;
     case PageId::History:
         history_.key_down(now);
+        break;
+    case PageId::Apps:
+        apps_page_.key_down(now);
         break;
     case PageId::Bt:
         bt_page_.key_down(now);
@@ -25951,6 +25955,7 @@ int64_t App::wake_step() const
     take(playlists_.press_due(now_));
     take(list_page_.press_due(now_));
     take(history_.press_due(now_));
+    take(apps_page_.press_due(now_));
     take(bt_page_.press_due(now_));
     take(settings_.press_due(now_));
     take(eq_.eq_pane().press_due(now_));

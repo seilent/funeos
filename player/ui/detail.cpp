@@ -453,7 +453,7 @@ void ArtistPage::switch_pivot(int p, int64_t now)
     }
     bool ready = motion_.prepared(pane_stamp());
     land();
-    pane().reset_presses();
+    reset_presses();
     if (!ready)
         leave(now);
     else

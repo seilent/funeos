@@ -106,7 +106,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     bt:500:settings:bluetooth:off bt:500:settings:bluetooth:edit
     bt:500:settings:headphones:ldac seek:500 seek:500:200
     btpair:500:idle btpair:500:open btpair:500:code btpair:500:paired btpair:500:connected btpair:500:off
-    btpair:500:refused btpair:500:ask btpair:500:yes bt:500:phone:none:tap
+    btpair:500:refused btpair:500:ask btpair:500:ringask btpair:17:ringclose btpair:317:ringclose btpair:500:yes
+    bt:500:phone:none:tap
     bt:500:phone:last:tap bt:500:phone:two bt:500:phone:two:active bt:500:phone:two:other bt:500:phone:two:row
     bt:500:phone:phones:active bt:500:phone:two:waits bt:500:phone:two:pickagain bt:500:phone:two:rowsheet bt:500:pairing:two:open:code
     bt:500:pairing:two:open:nocode bt:500:pairing:two:open:refused bt:500:pairing:two:open:code:yes
@@ -453,9 +454,9 @@ apps_list=(apps:500 apps:500:empty apps:500:one apps:500:many apps:500:stopped a
     apps:500:sheet apps:500:install apps:500:installing apps:500:installerror apps:500:updating apps:500:longname
     apps:500:streamoff apps:500:home apps:500:remove apps:500:clear apps:500:helpersheet apps:500:linkask
     apps:500:removeplaying apps:500:streamtoast apps:500:homeempty apps:500:pushed apps:500:offer apps:500:prefsbad
-    apps:500:resetask apps:500:resetsheet apps:500:resetasklong)
+    apps:500:resetask apps:500:resetsheet apps:500:resetasklong apps:500:rowtap)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=("${apps_list[@]}")
-[[ $board == v1 ]] && shot_list+=(apps:500:longname:navon)
+[[ $board == v1 ]] && shot_list+=(apps:500:longname:navon apps:500:rowkey)
 browse_list=()
 for h in hub albums album albumlong artists artist artistsongs playlists node search searchkb searchhits searchnone loading \
     nothing nonetwork refused nocard long login loginstarting loginexpired logindone loginfailed logincancelled loginlong \

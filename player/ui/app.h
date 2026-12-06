@@ -4004,7 +4004,7 @@ private:
     LayerBuf leave_page_{1, 1};
     uint32_t leave_page_gen_ = 0, leave_page_ground_ = tok::key_layer;
     bool leave_took_ = false;
-    LayerBuf qpl_{board::kMipPan ? kPortraitW : 1, board::kMipPan ? kPortraitH : 1};
+    LayerBuf qpl_{1, 1};
     struct QpBuilt {
         bool ok = false, active = false;
         uint32_t gen = 0;

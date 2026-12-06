@@ -555,7 +555,14 @@ void App::start(int64_t now)
         fonts_.draw(warm, role::watermark.style(), kOsName, 0, 100, kWhite, 256);
     }
     if constexpr (board::kMipPan) {
-        mip_alloc(qp1_, pan_qp(), true);
+        Rect qr = pan_qp();
+        int ring = 0;
+        {
+            Scope scope(Fit::Kept, "qp");
+            ring = px(tok::focus_border);
+        }
+        qpl_ = LayerBuf(std::min(kPortraitW, std::max(qr.x1, qp_.panel().x1 + ring)), kPortraitH);
+        mip_alloc(qp1_, qr, true);
         mip_alloc(menu1_, kScreen, true);
     }
     hub_.start();
@@ -2112,11 +2119,14 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
     auto put = [&](const char* name, const void* data, size_t n) { return write_atomic(d + "/" + name, data, n); };
     auto pixels = [&](const char* name, LayerBuf& l) {
         Surface s = l.surface();
-        return put(name, s.px, (size_t)kPortraitW * kPortraitH * sizeof(*s.px));
+        return put(name, s.px, (size_t)s.w * s.h * sizeof(*s.px));
     };
-    bool ok = qp_back() && pixels("qp.raw", qp_layer()) && pixels("menu.raw", layer_[1]);
+    Surface qs = qp_layer().surface();
+    std::string dims = std::to_string(qs.w) + " " + std::to_string(qs.h) + "\n";
+    bool ok = qp_back() && pixels("qp.raw", qp_layer()) && pixels("menu.raw", layer_[1]) &&
+              put("qp.dims", dims.data(), dims.size());
     if (uint8_t* m = mask_of(qp_layer()))
-        ok = ok && put("qp.mask", m, (size_t)kPortraitW * kPortraitH);
+        ok = ok && put("qp.mask", m, (size_t)qs.w * qs.h);
     if (uint8_t* m = mask_of(layer_[1]))
         ok = ok && put("menu.mask", m, (size_t)kPortraitW * kPortraitH);
     Rect panel = qp_.panel();
@@ -30120,11 +30130,17 @@ const char* App::front_layer(Canvas& c, int64_t now, int menu_a)
     int ma = menu_a < 0 ? alpha256(tok::motion_quickplayAlpha) : menu_a;
     Rect clip = c.clip(), sr = menu_sprite_.r.intersect(clip);
     Surface src = qp_layer().surface(), dst = c.surface();
+    Pix ground = LiveF::pack(palette(ui_scheme()).bg);
+    auto span = [&](int y, int a, int b) {
+        int m = std::clamp(src.w, a, b);
+        copy_px(dst.row(y) + a, src.row(y) + a, m - a);
+        fill_px(dst.row(y) + m, ground, b - m);
+    };
     for (int y = clip.y0; y < clip.y1; y++) {
         bool mid = !sr.empty() && y >= sr.y0 && y < sr.y1;
         int x0 = mid ? sr.x0 : clip.x1, x1 = mid ? sr.x1 : clip.x1;
-        copy_px(dst.row(y) + clip.x0, src.row(y) + clip.x0, x0 - clip.x0);
-        copy_px(dst.row(y) + x1, src.row(y) + x1, clip.x1 - x1);
+        span(y, clip.x0, x0);
+        span(y, x1, clip.x1);
     }
     c.set_clip(sr);
     c.ground(sr, palette(ui_scheme()).bg);

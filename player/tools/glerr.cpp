@@ -57,6 +57,16 @@ bool load_mask(const std::string& path, std::vector<uint8_t>& m)
     return ok;
 }
 
+bool load_dims(const std::string& path, int& w, int& h)
+{
+    FILE* f = fopen(path.c_str(), "r");
+    if (!f)
+        return false;
+    bool ok = fscanf(f, "%d %d", &w, &h) == 2 && w > 0 && h > 0;
+    fclose(f);
+    return ok;
+}
+
 GLuint upload(Gl& gl, const GlPanTex& t)
 {
     std::vector<uint8_t> b(t.px.size() * 4);
@@ -141,21 +151,28 @@ int main(int argc, char** argv)
     mkdir(outdir.c_str(), 0755);
     size_t n = (size_t)kPortraitW * kPortraitH;
     uint32_t key = tok::key_layer & 0xFFFFFF, bg = tok::color_bg & 0xFFFFFF;
-    std::vector<uint32_t> rm(n), rq(n), rb(n);
-    if (!load_raw(argv[1], rm) || !load_raw(argv[2], rq)) {
-        printf("RESULT glerr want menu and qp as %dx%d XRGB rows\n", kPortraitW, kPortraitH);
+    std::string a1 = argv[1], dir = a1.rfind('/') == std::string::npos ? "." : a1.substr(0, a1.rfind('/'));
+    int qw = 0, qh = 0;
+    if (!load_dims(dir + "/qp.dims", qw, qh)) {
+        printf("RESULT glerr want the qp layer size in %s/qp.dims\n", dir.c_str());
         return 2;
     }
-    SurfaceT<X888, Rows> sm{rm.data(), kPortraitW}, sq{rq.data(), kPortraitW}, sb{rb.data(), kPortraitW};
+    size_t nq = (size_t)qw * qh;
+    std::vector<uint32_t> rm(n), rq(nq), rb(n);
+    if (!load_raw(argv[1], rm) || !load_raw(argv[2], rq)) {
+        printf("RESULT glerr want menu as %dx%d and qp as %dx%d XRGB rows\n", kPortraitW, kPortraitH, qw, qh);
+        return 2;
+    }
+    SurfaceT<X888, Rows> sm{rm.data(), kPortraitW}, sq{rq.data(), qw, qw, qh}, sb{rb.data(), kPortraitW};
     Rect qpr{0, 0, px(tok::qpW), kPortraitH};
-    std::string a1 = argv[1], dir = a1.rfind('/') == std::string::npos ? "." : a1.substr(0, a1.rfind('/'));
-    std::vector<uint8_t> mm(n), qm(n);
+    std::vector<uint8_t> mm(n), qm(nq);
     bool masks = load_mask(dir + "/menu.mask", mm) && load_mask(dir + "/qp.mask", qm);
-    if (!masks)
-        for (size_t i = 0; i < n; i++) {
+    if (!masks) {
+        for (size_t i = 0; i < n; i++)
             mm[i] = rm[i] == key ? 0 : 255;
+        for (size_t i = 0; i < nq; i++)
             qm[i] = rq[i] == key ? 0 : 255;
-        }
+    }
     MipLevelT<X888> mq1, mm1;
     MipBlocks mm0, mq0;
     MipScratch msc;

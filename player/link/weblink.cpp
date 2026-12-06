@@ -1130,6 +1130,8 @@ void LinkServer::drain_tick(int64_t now)
     if (!empty_ && !empty_run_.ids.empty())
         empty_ = empty_step();
     if (restore_ && restore_->ready()) {
+        if (!restore_run_.failed && !restore_->failed_why.empty())
+            restore_run_.why = restore_->failed_why[0];
         restore_run_.done += restore_->count;
         restore_run_.failed += restore_->failed;
         if (restore_->code)
@@ -1137,10 +1139,17 @@ void LinkServer::drain_tick(int64_t now)
         if (restore_->code)
             restore_run_.ids.clear();
         const char* what = restore_run_.done ? "trash partly restored" : "trash not restored";
-        if (restore_->code)
+        if (restore_->code) {
             app_.web_trash_note(what, restore_->code, restore_->text, now);
-        else if (restore_run_.failed && restore_run_.ids.empty())
-            app_.web_trash_note(what, proto::err::exists, "", now);
+        } else if (restore_run_.failed && restore_run_.ids.empty()) {
+            namespace f = proto::val::CARD_OP_FAIL;
+            uint8_t w = restore_run_.why;
+            uint8_t code = w == f::exists                            ? proto::err::exists
+                           : (w == f::notFound || w == f::recovered) ? proto::err::notFound
+                           : w == f::io                              ? proto::err::unknown
+                                                                     : proto::err::refused;
+            app_.web_trash_note(what, code, "", now);
+        }
         if (restore_->lists)
             app_.web_lists_changed();
         run_changed(restore_->changed);

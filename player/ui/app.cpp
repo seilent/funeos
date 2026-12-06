@@ -10902,8 +10902,14 @@ static const char* web_cause(uint8_t code, const std::string& text)
         return kCardUnavailable;
     if (code == proto::err::busy && text == "queued")
         return "already queued";
+    if (code == proto::err::busy && text.empty())
+        return "busy";
     if (code == proto::err::unknown)
         return "card error";
+    if (code == proto::err::notFound)
+        return "not found";
+    if (!code)
+        return "not saved";
     return "";
 }
 

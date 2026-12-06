@@ -965,6 +965,7 @@ private:
         std::vector<uint32_t> ids;
         uint64_t key = 0;
         uint32_t mtp = 0, done = 0, failed = 0;
+        uint8_t why = 0;
     };
     WebCards* cards_ = nullptr;
     std::vector<CardWait> card_waits_;

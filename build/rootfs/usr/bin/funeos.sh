@@ -3250,6 +3250,20 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
     crash_take left
     taint_notice
     [ $first = 0 ] || pmu_boot
+    p=
+    read -r p 2> /dev/null < "$d/fatcheck.build"
+    if [ -n "$build" ] && [ "$p" != "$build" ]; then
+        if [ ! -e "$d/fatcheck.vol" ]; then
+            put "$d/fatcheck.build" "$build"
+        elif rm -f "$d/fatcheck.vol.$$.tmp" && (umask 077 &&
+            sed '/^[^ ]* [^ ]* partial /s/ closed [^ ]*$//' "$d/fatcheck.vol" > "$d/fatcheck.vol.$$.tmp") && sync &&
+            mv -f "$d/fatcheck.vol.$$.tmp" "$d/fatcheck.vol" && sync; then
+            put "$d/fatcheck.build" "$build"
+        else
+            rm -f "$d/fatcheck.vol.$$.tmp"
+            say "fatcheck.vol partial lines not reopened, retried at the next start"
+        fi
+    fi
     if { [ $fam = x1600 ] || [ $fam = dx160 ]; } && [ $first = 1 ] && [ "$(num "$runs")" != 0 ] && ! crash_sign; then
         say "n $(num "$runs") from the last boot, no crash sign, n 0"
         put_n 0

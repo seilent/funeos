@@ -29,6 +29,7 @@ constexpr int kPages = 16;
 constexpr size_t kUnit = 64 << 10;
 constexpr int kDepthCap = 130;
 constexpr uint64_t kBudgetFloor = 16 << 20;
+constexpr uint64_t kWalkCap = 512 << 20;
 constexpr size_t kSlack = 768 << 10;
 
 uint16_t le16(const uint8_t* p) { return (uint16_t)(p[0] | p[1] << 8); }
@@ -190,11 +191,17 @@ private:
     void phase_d();
     void phase_l();
     bool fat(uint32_t c, uint32_t* v);
-    bool walked(uint64_t n)
+    bool walked(uint64_t n, bool page)
     {
         c_.walk_reads++;
         c_.walk_bytes += n;
-        if (c_.walk_bytes > c_.budget)
+        if (!blocked_ && c_.blocking()) {
+            blocked_ = true;
+            c_.budget = charged_ + kBudgetFloor;
+        }
+        if (page || blocked_)
+            charged_ += n;
+        if (charged_ > c_.budget || c_.walk_bytes > kWalkCap)
             return fail(kFatNotChecked, "budget");
         return true;
     }
@@ -216,7 +223,8 @@ private:
     int stop_ = 0;
     Scan* scan_;
     FatProgress* prog_;
-    uint64_t reached_ = 0;
+    uint64_t reached_ = 0, charged_ = 0;
+    bool blocked_ = false;
     Bits a_bits_, b_bits_;
     Buf<uint32_t> crc_, crc2_;
     Buf<uint8_t> c1_, c2_, lru_, unit_;
@@ -366,7 +374,7 @@ bool Checker::fat(uint32_t c, uint32_t* v)
         slot = old;
         size_t at = (size_t)page * kPage, n = range_bytes_ - at < kPage ? range_bytes_ - at : kPage;
         tag_[slot] = -1;
-        if (!walked(n) || !read(g_.fat_off(0) + at, lru_.p + (size_t)slot * kPage, n))
+        if (!walked(n, true) || !read(g_.fat_off(0) + at, lru_.p + (size_t)slot * kPage, n))
             return false;
         if (crc32(lru_.p + (size_t)slot * kPage, n) != crc_.p[page])
             return fail(kFatMismatch, "mismatch");
@@ -413,6 +421,8 @@ bool Checker::step(uint32_t* c, bool* end)
 void Checker::file(uint32_t start, uint32_t size, bool svc)
 {
     c_.files++;
+    if (!blocked_)
+        c_.budget += kPage;
     if (start == 0) {
         if (size > 0)
             c_.start0_size++;
@@ -462,6 +472,8 @@ void Checker::file(uint32_t start, uint32_t size, bool svc)
 bool Checker::enter(uint32_t start, uint8_t place)
 {
     c_.dirs++;
+    if (!blocked_)
+        c_.budget += kPage;
     if (start < 2 || start >= g_.max_cluster) {
         c_.start_range++;
         return false;
@@ -501,7 +513,7 @@ bool Checker::load(const Level& l, uint32_t* n)
         }
         m = root - at < kUnit ? root - at : kUnit;
     }
-    if (!walked(m) || !read(unit_off(l), unit_.p, m))
+    if (!walked(m, false) || !read(unit_off(l), unit_.p, m))
         return false;
     held_ = top_;
     *n = (uint32_t)(m / 32);
@@ -664,7 +676,7 @@ void Checker::phase_d()
             uint8_t one[32];
             const uint8_t* e = unit_.p + (size_t)i * 32;
             if (held_ != top_) {
-                if (!walked(32) || !read(unit_off(l) + (uint64_t)i * 32, one, 32))
+                if (!walked(32, false) || !read(unit_off(l) + (uint64_t)i * 32, one, 32))
                     return;
                 e = one;
             }
@@ -849,7 +861,7 @@ void Checker::heads()
             c = v;
         }
         size_t m = g_.csize();
-        if (!walked(m) || !read(g_.cluster_off(h), unit_.p, m))
+        if (!walked(m, false) || !read(g_.cluster_off(h), unit_.p, m))
             return;
         bool dots = !memcmp(unit_.p, ".          ", 11) && !memcmp(unit_.p + 32, "..         ", 11);
         for (size_t i = 0; i < m / 32; i++) {

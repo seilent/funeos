@@ -369,7 +369,8 @@ struct FrameScratch {
     uint32_t ink_was = 0, ink_now = 0;
     uint64_t ground_inked = 0, ground_of = 0;
     size_t table_cap = SIZE_MAX;
-    bool occlude = true, fuse = true, own = true, fold = true, use_tables = true, check = false, cover_cut = true;
+    bool occlude = true, fuse = board::kFuseRows, own = true, fold = true, use_tables = true, check = false;
+    bool cover_cut = true;
     bool copies = true;
     bool quads = true, bound = true, groups = true, repeat = true, faint = true;
     uint32_t frames = 0, fused_rows = 0, under_rows = 0, owned_rows = 0, table_rows = 0, checked_rows = 0, stale_rows = 0;

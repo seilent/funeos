@@ -4604,7 +4604,7 @@ void zm_forms(const std::vector<std::string>& raws, bool t16)
                 uint32_t fused = sc.fused_rows;
                 snprintf(name, sizeof name, "zm rowmap-zoom %.2f a%d%s", s, a, l.tail);
                 int64_t t = zm_draw(name, f, out, src, sc);
-                sc.fuse = true;
+                sc.fuse = board::kFuseRows;
                 if (l.target)
                     zm_report(name + 3, t, {7.0, 3.0, 9.0});
                 else

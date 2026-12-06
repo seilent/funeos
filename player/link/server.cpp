@@ -259,8 +259,48 @@ void LinkServer::phone_edge(int64_t now)
     phone_quiet_ = false;
     if (dev == phone_dev_)
         return;
+    bool held = latch_.count(dev.empty() ? phone_dev_ : dev) != 0 ||
+                (!dev.empty() && dev == phone_owed_ && phone_owed_until_ > now);
+    phone_owed_ = dev.empty() && held && !quiet ? phone_dev_ : std::string();
+    phone_owed_until_ = -1;
     phone_dev_ = dev;
-    app_.link_live(dev, quiet, now);
+    app_.link_live(dev, held || (dev.empty() && quiet), now);
+}
+
+void LinkServer::latch(Peer& p, uint8_t kind, int64_t now)
+{
+    p.frame_at = now;
+    auto it = latch_.find(p.device);
+    if (it == latch_.end()) {
+        auto g = latch_gap_.find(p.device);
+        if (g != latch_gap_.end()) {
+            g->second = now;
+            return;
+        }
+        it = latch_.emplace(p.device, Latch{}).first;
+        it->second.since = now;
+    } else if (now - it->second.since >= kLinkLatchCapMs) {
+        it->second.capped = true;
+        return;
+    }
+    it->second.until = now + kLinkLatchMs;
+    it->second.kinds |= kind;
+}
+
+void LinkServer::unlatch(const std::string& device, uint8_t kinds)
+{
+    auto it = latch_.find(device);
+    if (it == latch_.end())
+        return;
+    it->second.kinds &= (uint8_t)~kinds;
+    if (it->second.kinds)
+        return;
+    if (device == phone_owed_)
+        phone_owed_until_ = it->second.until;
+    bool capped = it->second.capped;
+    latch_.erase(it);
+    if (capped)
+        latch_gap_[device] = -1;
 }
 
 int64_t LinkServer::hold_until(int64_t now)
@@ -706,6 +746,17 @@ void LinkServer::poll(int64_t now)
             if ((*it)->web)
                 web_closed(**it, now);
 #endif
+            uint8_t kinds = ((*it)->pkg ? kLinkLatchPkg : 0) | ((*it)->upd ? kLinkLatchUpd : 0) |
+                            (app_gen_ && (*it)->gen == app_gen_ ? kLinkLatchApp : 0);
+            auto l = latch_.find((*it)->device);
+            if (kinds && now - (*it)->frame_at < kLinkLatchMs && l != latch_.end()) {
+                if (now - l->second.since < kLinkLatchCapMs) {
+                    l->second.until = std::max(l->second.until, now + kLinkLatchMs);
+                    l->second.kinds |= kinds;
+                } else {
+                    l->second.capped = true;
+                }
+            }
             it = peers_.erase(it);
             if (was && std::none_of(peers_.begin(), peers_.end(), [](const auto& o) { return comp(*o); })) {
                 app_.link_queue_served(0, 0);
@@ -715,7 +766,44 @@ void LinkServer::poll(int64_t now)
             ++it;
         }
     }
+    for (const auto& p : peers_) {
+        auto l = latch_.find(p->device);
+        if (l == latch_.end() || !(p->pkg || p->upd || (app_gen_ && p->gen == app_gen_)) || p->s->reading())
+            continue;
+        if (now - l->second.since < kLinkLatchCapMs)
+            l->second.until = std::max(l->second.until, now + kLinkLatchMs);
+        else
+            l->second.capped = true;
+    }
+    for (auto it = latch_.begin(); it != latch_.end();) {
+        auto at = it++;
+        if (at->second.until > now)
+            continue;
+        if (now - at->second.since >= kLinkLatchCapMs)
+            at->second.capped = true;
+        unlatch(std::string(at->first), at->second.kinds);
+    }
+    for (auto it = latch_gap_.begin(); it != latch_gap_.end();) {
+        if (it->second < 0)
+            it->second = now;
+        if (now - it->second >= kLinkLatchGapMs)
+            it = latch_gap_.erase(it);
+        else
+            ++it;
+    }
     phone_edge(now);
+    if (!phone_owed_.empty() && phone_owed_until_ >= 0 && phone_dev_.empty()) {
+        if (now >= phone_owed_until_) {
+            phone_owed_.clear();
+            phone_owed_until_ = -1;
+            app_.link_live("", false, now);
+        } else if (next_at_ < 0 || phone_owed_until_ < next_at_) {
+            next_at_ = phone_owed_until_;
+        }
+    }
+    for (const auto& l : latch_)
+        if (next_at_ < 0 || l.second.until < next_at_)
+            next_at_ = l.second.until;
     if (svc_)
         svc_poll(now);
     for (const auto& p : peers_)

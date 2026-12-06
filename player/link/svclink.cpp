@@ -376,6 +376,7 @@ void LinkServer::app_cmd(Peer& p, LinkCommand& c, int64_t now)
         const LinkField* d = c.body.get("data");
         if (!app_open(p) || p.gen != app_gen_ || app_ending_ || app_beginning_)
             return;
+        latch(p, kLinkLatchApp, now);
         int code = !d || d->s.empty() || d->s.size() > (size_t)proto::updChunk
                        ? (int)proto::val::ABORT_CODE::badValue
                        : svc_->app_data((uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX), d->s);
@@ -387,11 +388,14 @@ void LinkServer::app_cmd(Peer& p, LinkCommand& c, int64_t now)
         svc_->app_close();
         app_gen_ = 0;
         app_beginning_ = false;
+        unlatch(p.device, kLinkLatchApp);
         return;
     }
     if (c.type != m::APP_BEGIN && c.type != m::APP_END)
         return;
     auto no = [&](uint8_t code, const std::string& t) {
+        if (c.type == m::APP_BEGIN && code != proto::err::unknown)
+            unlatch(p.device, kLinkLatchApp);
         app_refuse(*p.s, c, code, t.empty() ? link_err_text(code) : t, now);
     };
     if (!app_open(p))
@@ -418,6 +422,7 @@ void LinkServer::app_cmd(Peer& p, LinkCommand& c, int64_t now)
             return no((uint8_t)code, text);
         app_gen_ = p.gen;
         app_device_ = p.device;
+        latch(p, kLinkLatchApp, now);
         if (app_owner_.size() >= kLinkAppResultsMax)
             app_owner_.erase(app_owner_.begin());
         uint32_t stage = svc_->app_stage().stage;
@@ -467,6 +472,7 @@ void LinkServer::app_poll(int64_t now)
         svc_->app_close();
         app_beginning_ = false;
         app_gen_ = 0;
+        unlatch(p->device, kLinkLatchApp);
         svc_touched_.push_back(p->gen);
     }
     if (p && app_beginning_ && !st.opening) {
@@ -481,6 +487,7 @@ void LinkServer::app_poll(int64_t now)
             app_refuse(*p->s, app_begin_, code, st.text.empty() ? link_err_text(code) : st.text, now);
             app_gen_ = 0;
             app_beginning_ = false;
+            unlatch(p->device, kLinkLatchApp);
         }
         svc_touched_.push_back(p->gen);
     }
@@ -491,6 +498,7 @@ void LinkServer::app_poll(int64_t now)
         svc_->app_close();
         app_gen_ = 0;
         app_beginning_ = false;
+        unlatch(p->device, kLinkLatchApp);
         svc_touched_.push_back(p->gen);
     } else if (p && app_ending_ && (!st.ending || now >= app_end_by_)) {
         uint8_t code = st.code ? st.code : proto::err::refused;
@@ -505,6 +513,7 @@ void LinkServer::app_poll(int64_t now)
         app_ending_ = false;
         app_gen_ = 0;
         app_beginning_ = false;
+        unlatch(p->device, kLinkLatchApp);
         svc_touched_.push_back(p->gen);
     } else if (p && st.open && p->s->reading() == app_held(*p)) {
         svc_touched_.push_back(p->gen);

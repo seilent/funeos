@@ -44889,7 +44889,7 @@ void App::link_live(const std::string& device, bool quiet, int64_t now)
     }
     if (!device.empty())
         link_name_ = bt_name(device);
-    if (off_ || in_stack(PageId::CompanionPair) || (device.empty() && quiet))
+    if (off_ || in_stack(PageId::CompanionPair) || quiet)
         return;
     toast_.show(now, device.empty() ? "phone app not linked" : "phone app linked", link_name_);
 }

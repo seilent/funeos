@@ -112,14 +112,16 @@ void LinkServer::upd_abort(Peer& p, bool pkg, uint32_t offset, uint8_t code, int
         .u8(pkg ? proto::tag::PKG_ABORT::code : proto::tag::UPD_ABORT::code, code);
     p.s->push(pkg ? proto::msg::PKG_ABORT : proto::msg::UPD_ABORT, w, now);
     (pkg ? p.pkg : p.upd) = false;
+    unlatch(p.device, pkg ? kLinkLatchPkg : kLinkLatchUpd);
 }
 
 void LinkServer::upd_data(Peer& p, LinkCommand& c, bool pkg, int64_t now)
 {
     const LinkField* d = c.body.get("data");
     size_t chunk = (size_t)(pkg ? proto::pkgChunk : proto::updChunk);
-    if (p.refused || !art_ || !(pkg ? p.pkg : p.upd) || !d || d->s.size() > chunk)
+    if (p.refused || !art_ || !(pkg ? p.pkg : p.upd) || !d || d->s.empty() || d->s.size() > chunk)
         return;
+    latch(p, pkg ? kLinkLatchPkg : kLinkLatchUpd, now);
     uint32_t offset = (uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX);
     if (card_cause()) {
         card_state(p, now);
@@ -167,6 +169,8 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::busy;
     else if (card_cause()) {
         p.upd = false;
+        if (c.type == m::UPD_BEGIN)
+            unlatch(p.device, kLinkLatchUpd);
         fail_card(p, c, now);
         return;
     }
@@ -180,8 +184,10 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
         if (sf)
             j.sig.assign(sf->s.begin(), sf->s.end());
         bool other = in_flight(p, m::PKG_BEGIN);
-        if (!other)
+        if (!other) {
             p.pkg = false;
+            unlatch(p.device, kLinkLatchPkg);
+        }
         if (other || art_->update_held() || pushing(true))
             code = proto::err::busy;
         else if (c.body.str("board") != hello_.board || !c.body.has("size") || c.body.u("size") == 0 ||
@@ -209,15 +215,20 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
     log_info("funeos: companion %s seq %u, %s\n", c.type == m::UPD_BEGIN ? "UPD_BEGIN" : "UPD_END", c.seq,
              code ? why.c_str() : "queued");
     if (code) {
-        if (c.type == m::UPD_BEGIN)
+        if (c.type == m::UPD_BEGIN) {
             p.upd = false;
+            unlatch(p.device, kLinkLatchUpd);
+        }
         p.s->fail(c, code, why, now);
         return;
     }
     p.upd = c.type == m::UPD_BEGIN;
+    if (p.upd)
+        latch(p, kLinkLatchUpd, now);
     Pending q;
     q.id = j.id;
     q.gen = p.gen;
+    q.device = p.device;
     q.c.type = c.type;
     q.c.flags = c.flags;
     q.c.seq = c.seq;
@@ -237,10 +248,13 @@ void LinkServer::update_done(UpdDone& d, int64_t now)
         return;
     Pending q = std::move(*it);
     pending_.erase(it);
+    bool ended = d.code != UpdCode::Ok || d.kind == UpdJob::End;
+    if (ended)
+        unlatch(q.device, kLinkLatchUpd);
     Peer* p = peer(q.gen);
     if (!p)
         return;
-    if (d.code != UpdCode::Ok || d.kind == UpdJob::End)
+    if (ended)
         p->upd = false;
     log_info("funeos: companion %s reply %d, offset %u\n", d.kind == UpdJob::Begin ? "UPD_BEGIN" : "UPD_END",
              (int)d.code, d.offset);
@@ -277,6 +291,8 @@ void LinkServer::pkg_cmd(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::busy;
     else if (card_cause()) {
         p.pkg = false;
+        if (c.type == m::PKG_BEGIN)
+            unlatch(p.device, kLinkLatchPkg);
         fail_card(p, c, now);
         return;
     }
@@ -296,8 +312,10 @@ void LinkServer::pkg_cmd(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::badValue;
     else if (c.type == m::PKG_BEGIN && !code) {
         bool other = in_flight(p, m::UPD_BEGIN);
-        if (!other)
+        if (!other) {
             p.upd = false;
+            unlatch(p.device, kLinkLatchUpd);
+        }
         if (other || pushing(false))
             code = proto::err::busy;
         else if (c.body.str("board") != hello_.board || !c.body.has("size") || c.body.u("size") == 0 ||
@@ -332,15 +350,20 @@ void LinkServer::pkg_cmd(Peer& p, LinkCommand& c, int64_t now)
         why = link_err_text(code);
     log_info("funeos: companion %s seq %u, %s\n", name, c.seq, code ? why.c_str() : "queued");
     if (code) {
-        if (c.type == m::PKG_BEGIN)
+        if (c.type == m::PKG_BEGIN) {
             p.pkg = false;
+            unlatch(p.device, kLinkLatchPkg);
+        }
         p.s->fail(c, code, why, now);
         return;
     }
     p.pkg = c.type == m::PKG_BEGIN;
+    if (p.pkg)
+        latch(p, kLinkLatchPkg, now);
     Pending q;
     q.id = j.id;
     q.gen = p.gen;
+    q.device = p.device;
     q.c.type = c.type;
     q.c.flags = c.flags;
     q.c.seq = c.seq;
@@ -360,10 +383,13 @@ void LinkServer::pkg_done(UpdDone& d, int64_t now)
         return;
     Pending q = std::move(*it);
     pending_.erase(it);
+    bool ended = d.code != UpdCode::Ok || d.kind == UpdJob::End;
+    if (ended)
+        unlatch(q.device, kLinkLatchPkg);
     Peer* p = peer(q.gen);
     if (!p)
         return;
-    if (d.code != UpdCode::Ok || d.kind == UpdJob::End)
+    if (ended)
         p->pkg = false;
     log_info("funeos: companion %s reply %d %s, offset %u\n", d.kind == UpdJob::Begin ? "PKG_BEGIN" : "PKG_END",
              (int)d.code, d.word.c_str(), d.offset);

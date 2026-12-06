@@ -45,6 +45,12 @@ constexpr size_t kLinkAppResultsMax = 16;
 constexpr int64_t kLinkWakeJumpMs = 10;
 constexpr uint32_t kLinkRideIdleMs = 120000;
 constexpr int64_t kLinkArtStallMs = 10000;
+constexpr int64_t kLinkLatchMs = 75000;
+constexpr int64_t kLinkLatchCapMs = 3600000;
+constexpr int64_t kLinkLatchGapMs = 300000;
+constexpr uint8_t kLinkLatchPkg = 1;
+constexpr uint8_t kLinkLatchUpd = 2;
+constexpr uint8_t kLinkLatchApp = 4;
 constexpr long kLinkWebArtGets = 4;
 constexpr int64_t kScrobPhoneGraceMs = 120000;
 constexpr int64_t kLinkPageWaitMs = 5000;
@@ -298,6 +304,7 @@ public:
     int64_t next_at() const;
     bool connected() const;
     bool working(int64_t now);
+    bool latched() const { return !latch_.empty(); }
     bool has_session() const;
     std::vector<int> session_fds() const;
     bool live_peer(const std::string& device) const;
@@ -377,7 +384,7 @@ private:
         uint32_t gen = 0, push = 0;
         bool refused = false, hello = false, upd = false, pkg = false, phone = false, token_said_del = false,
              token_said_scrob = false, token_said_pl = false;
-        int64_t hello_at = -1;
+        int64_t hello_at = -1, frame_at = -1;
         int fd = -1, events = -1;
         bool ready = false;
         PhoneStage stage;
@@ -554,6 +561,8 @@ private:
     Peer* ask_peer(uint8_t type) const;
     const Peer* phone_peer() const;
     void phone_edge(int64_t now);
+    void latch(Peer& p, uint8_t kind, int64_t now);
+    void unlatch(const std::string& device, uint8_t kinds);
     bool ask(uint8_t type, const LinkWriter& w, const std::string& name, int64_t now,
              int64_t timeout_ms = proto::requestTimeoutMs);
     void answers(int64_t now);
@@ -719,7 +728,7 @@ private:
     struct Pending {
         uint32_t id = 0, gen = 0, offset = 0, count = 0, have = 0, have_full = 0, rev = 0;
         bool has_have = false, has_full = false, svc = false;
-        std::string service;
+        std::string service, device;
         uint64_t key = 0;
         int64_t size = 0, mtime = 0;
         LinkCommand c;
@@ -789,9 +798,17 @@ private:
     Peer* ticking_ = nullptr;
     int ep_ = -1;
     uint32_t gen_ = 0, lib_rev_ = 0, snap_rev_ = 0, stat_rev_ = 0, fav_rev_ = 0, qp_rev_ = 0;
-    std::string phone_dev_;
+    std::string phone_dev_, phone_owed_;
+    int64_t phone_owed_until_ = -1;
     uint32_t phone_gen_ = 0;
     bool phone_quiet_ = false;
+    struct Latch {
+        int64_t until = 0, since = 0;
+        uint8_t kinds = 0;
+        bool capped = false;
+    };
+    std::map<std::string, Latch> latch_;
+    std::map<std::string, int64_t> latch_gap_;
     LinkQpSig qp_sig_;
     std::weak_ptr<const Snapshot> lib_;
     std::weak_ptr<const PlaylistSet> lists_;

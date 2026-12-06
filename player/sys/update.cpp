@@ -266,7 +266,22 @@ UptCheck pl_check(const std::string& path, FwImage& m, const std::atomic<bool>* 
 }
 
 constexpr char kDatafw[] = "/usr/libexec/funeos-datafw";
-constexpr int64_t kPlFitMs = 5000, kPlBatteryMs = 10000;
+constexpr char kCardfw[] = "/usr/libexec/funeos-cardfw";
+constexpr int64_t kPlFitMs = 5000, kPlBatteryMs = 10000, kLogsMs = 120000, kLogsFullMs = 240000, kLogsTermMs = 5000;
+
+std::string logs_line(const std::string& out)
+{
+    std::vector<std::string> ls = lines(out);
+    for (size_t i = ls.size(); i-- > 0;) {
+        std::string l = trim(ls[i]);
+        for (const char* tag : {"cardfw: ", "datafw: "})
+            if (l.compare(0, strlen(tag), tag) == 0)
+                l = l.substr(strlen(tag));
+        if (!l.empty() && l.compare(0, 4, "end ") != 0 && l.compare(0, 8, "journal:") != 0)
+            return l;
+    }
+    return "";
+}
 
 bool pl_statement(const std::string& path, FwImage& m, sig::PlStatement& st, std::string& sha)
 {
@@ -484,6 +499,49 @@ bool PlWorker::take(PlDone& d)
         return false;
     th_.join();
     d = done_job_;
+    return true;
+}
+
+LogCopier::~LogCopier() { stop(); }
+
+void LogCopier::stop()
+{
+    cancel_ = true;
+    if (th_.joinable())
+        th_.join();
+}
+
+bool LogCopier::start(bool full)
+{
+    if (th_.joinable())
+        return false;
+    done_ = false;
+    cancel_ = false;
+    done_logs_ = LogsDone{};
+    done_logs_.full = full;
+    th_ = std::thread([this, full] {
+        lower_priority(10, true);
+        std::vector<std::string> argv = {kCardfw, "logs"};
+        if (full)
+            argv.push_back("full");
+        std::string out;
+        bool cut = false;
+        done_logs_.rc = spawn_for(argv, full ? kLogsFullMs : kLogsMs, &cancel_, out, cut, nullptr, kLogsTermMs);
+        done_logs_.line = logs_line(out);
+        if (done_logs_.rc != 0)
+            fprintf(stderr, "funeos: %s logs%s exit %d%s, %s\n", kCardfw, full ? " full" : "", done_logs_.rc,
+                    cut ? ", stopped" : "", done_logs_.line.empty() ? "no line" : done_logs_.line.c_str());
+        done_ = true;
+    });
+    return true;
+}
+
+bool LogCopier::take(LogsDone& d)
+{
+    if (!th_.joinable() || !done_.load())
+        return false;
+    th_.join();
+    d = done_logs_;
     return true;
 }
 

@@ -165,6 +165,8 @@ std::vector<SdTask> Sys::unheld()
     std::vector<SdTask> v = r_.unheld();
     if (upt_.running())
         v.push_back({"update", 0});
+    if (logs_.running())
+        v.push_back({"logs", 0});
     if (!mtp_.held())
         v.push_back({"mtp", mtp_.pid()});
     return v;
@@ -358,6 +360,13 @@ bool Sys::pl_job(PlJob j)
     return pl_.start(j);
 }
 
+bool Sys::logs_copy(bool full)
+{
+    if (card_changing() || sd_.state() != SdState::Mounted)
+        return false;
+    return logs_.start(full);
+}
+
 bool Sys::exists(const std::string& p)
 {
     struct stat st;
@@ -461,6 +470,12 @@ void Sys::poll_update()
     SysEvent pe{SysEvent::PlFinished};
     if (pl_.take(pe.pl))
         push(pe);
+    LogsDone ld;
+    if (logs_.take(ld)) {
+        SysEvent le{SysEvent::LogsCopied};
+        le.logs = ld;
+        push(le);
+    }
     UptCheck r;
     UptStamp stamp;
     UptInfo info;

@@ -11298,6 +11298,9 @@ void App::sys_event(const SysEvent& e, int64_t now)
     case SysEvent::PlFinished:
         pl_done(e.pl, now);
         break;
+    case SysEvent::LogsCopied:
+        logs_done(e.logs, now);
+        break;
     case SysEvent::PlEnded:
         pl_ends_.push_back(e.quiet);
         pl_start_ = true;
@@ -16051,6 +16054,8 @@ SettingsInfo App::settings_info() const
         i.usb_debug_held = sys_->usb_debug_held();
     }
     about_info(i);
+    i.logs = board::kRescue && i.sys && i.card;
+    i.logs_busy = sys_ && sys_->logs_copying() ? logs_full_ ? 2 : 1 : 0;
     i.usb_dac = usb_dac_on();
     i.usb_failed = sys_ && sys_->usb_switch_failed();
     i.jack_detect = jack_detect_;
@@ -16222,6 +16227,10 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         return;
     case SettingsPage::Act::ImportSettings:
         open_backup_sheet(now);
+        return;
+    case SettingsPage::Act::CopyLogs:
+    case SettingsPage::Act::CopyFullLogs:
+        copy_logs(a == SettingsPage::Act::CopyFullLogs, now);
         return;
     case SettingsPage::Act::UsbMode:
         usb_mode_to(settings_.usb_draft(), now);

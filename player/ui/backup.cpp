@@ -177,6 +177,34 @@ void App::export_settings(int64_t now)
     backup_seq_ = persist_->write_dir(root_ + "/Backup", name, std::move(files));
 }
 
+void App::copy_logs(bool full, int64_t now)
+{
+    if (!sys_ || !card_writable(now))
+        return;
+    if (!sys_->logs_copy(full)) {
+        toast_.show(now, full ? "copy full logs not done" : "copy logs not done", "try again in a minute");
+        return;
+    }
+    logs_full_ = full;
+}
+
+void App::logs_done(const LogsDone& d, int64_t now)
+{
+    std::string what = d.full ? "full logs" : "logs";
+    if (d.rc == 0) {
+        toast_.show(now, what + " copied", "in funeos-logs on the card");
+        return;
+    }
+    const std::string& l = d.line;
+    auto has = [&](const char* x) { return l.find(x) != std::string::npos; };
+    auto head = [&](const char* x) { return l.rfind(x, 0) == 0; };
+    toast_.show(now, "copy " + what + " not done",
+                head("data dir busy") || head("card writer lock held by") ? "try again in a minute"
+                : head("card free ") && has(", the logs need ")            ? "card full"
+                : head("card ") && has(" not mounted rw")                  ? "card read only"
+                                                                           : "not copied");
+}
+
 void App::open_backup_sheet(int64_t now)
 {
     if (!page_settled() || over_ != Over::None || eqs_.backups().empty())

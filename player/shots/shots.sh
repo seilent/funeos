@@ -329,6 +329,9 @@ rate_list=(settings:500:rate:44100:pcm settings:500:rate:352800:dop settings:500
     settings:500:rate:768000:pcm settings:500:rate:705600:dop:unf settings:500:rate:44100:pcm:unf)
 row_list=(settings:500:row:btnp settings:500:row:eq settings:500:row:sleep999 settings:500:row:sleep9)
 shot_list+=("${row_list[@]}")
+[[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:row:logs settings:500:row:logscopying
+    settings:500:row:logsfullcopying settings:500:row:logscopied settings:500:row:logsfull settings:500:row:logsbusy
+    settings:500:export:sys settings:1200:pivot:system:bottom:sys)
 [[ $board == ap80 ]] && shot_list+=(settings:500:rate:352800:pcm)
 [[ $board == v1 ]] && shot_list+=("${rate_list[@]}" settings:150:rate:705600:dop:swap settings:450:rate:705600:dop:swap)
 [[ $board == v1 || $board == r1 || $board == a105 || $board == dx160 ]] && shot_list+=(jump:500:top jump:500:mid jump:500:end

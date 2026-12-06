@@ -504,6 +504,10 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::ExportSettings, "export settings", "", true);
     if (!host && info_.card && info_.backups)
         row(Key::ImportSettings, "import settings", "", true);
+    if (!host && info_.logs) {
+        row(Key::CopyLogs, "copy logs", info_.logs_busy == 1 ? "copying" : "", true);
+        row(Key::CopyFullLogs, "copy full logs", info_.logs_busy == 2 ? "copying" : "", true);
+    }
     std::tm w = wall_tm(info_.wall);
     char dt[64];
     snprintf(dt, sizeof dt, "%04d-%02d-%02d %02d:%02d", w.tm_year + 1900, w.tm_mon + 1, w.tm_mday, w.tm_hour, w.tm_min);
@@ -551,6 +555,8 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         r.words = values(r.key).words;
         if (r.key == Key::CheckCard)
             r.words.push_back("checking");
+        else if (r.key == Key::CopyLogs || r.key == Key::CopyFullLogs)
+            r.words.push_back("copying");
         else if (r.key == Key::Rescan) {
             r.words.push_back("scanning");
             r.words.push_back("scan failed");
@@ -1874,6 +1880,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return Act::ExportSettings;
     if (r.key == Key::ImportSettings)
         return Act::ImportSettings;
+    if (r.key == Key::CopyLogs || r.key == Key::CopyFullLogs)
+        return info_.logs_busy ? Act::None : r.key == Key::CopyLogs ? Act::CopyLogs : Act::CopyFullLogs;
     if (r.key == Key::Format)
         return Act::Format;
 #ifdef FD_BOARD_A105

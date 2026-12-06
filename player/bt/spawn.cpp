@@ -183,7 +183,7 @@ int spawn_wait(const std::vector<std::string>& argv, std::string* out)
 }
 
 int spawn_for(const std::vector<std::string>& argv, int64_t bound_ms, const std::atomic<bool>* cancel, std::string& out,
-              bool& cut, int* sig)
+              bool& cut, int* sig, int64_t term_ms)
 {
     auto mono_ms = [] {
         timespec ts{};
@@ -224,8 +224,8 @@ int spawn_for(const std::vector<std::string>& argv, int64_t bound_ms, const std:
             break;
         out.append(buf, (size_t)n);
     }
-    close(p[0]);
     int st = 0;
+    bool reaped = false;
     while (!cut) {
         pid_t w = waitpid(pid, &st, WNOHANG);
         if (w < 0 && errno == EINTR)
@@ -237,9 +237,23 @@ int spawn_for(const std::vector<std::string>& argv, int64_t bound_ms, const std:
         else
             usleep(10000);
     }
+    if (cut && term_ms > 0) {
+        ::kill(-pid, SIGTERM);
+        for (int64_t until = mono_ms() + term_ms;;) {
+            pid_t w = waitpid(pid, &st, WNOHANG);
+            if (w == pid) {
+                reaped = true;
+                break;
+            }
+            if ((w < 0 && errno != EINTR) || mono_ms() >= until)
+                break;
+            usleep(10000);
+        }
+    }
+    close(p[0]);
     if (cut) {
         ::kill(-pid, SIGKILL);
-        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+        while (!reaped && waitpid(pid, &st, 0) < 0 && errno == EINTR) {
         }
     }
     out.erase(out.find_last_of('\n') + 1);

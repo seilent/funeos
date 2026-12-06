@@ -98,6 +98,27 @@ private:
     PlDone done_job_;
 };
 
+struct LogsDone {
+    bool full = false;
+    int rc = -1;
+    std::string line;
+};
+
+class LogCopier {
+public:
+    ~LogCopier();
+    bool start(bool full);
+    void cancel() { cancel_ = true; }
+    void stop();
+    bool running() const { return th_.joinable(); }
+    bool take(LogsDone& d);
+
+private:
+    std::thread th_;
+    std::atomic<bool> done_{false}, cancel_{false};
+    LogsDone done_logs_;
+};
+
 class UptChecker {
 public:
     ~UptChecker();

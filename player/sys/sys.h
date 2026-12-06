@@ -62,7 +62,7 @@ enum class UpdateNote { Missing, Bad, Battery, Other, Result };
 
 struct SysEvent {
     enum Type { Toast, LowBattery, UsbDialog, UsbDialogClose, ConfirmClose, UpdateReady, UpdateFailed, FwReady,
-                FwChecked, VendorFailed, PlFinished, PlEnded, UpdateCancelled } type;
+                FwChecked, VendorFailed, PlFinished, PlEnded, UpdateCancelled, LogsCopied } type;
     SdNote note = SdNote::CardError;
     int capacity = 0;
     UpdateNote update = UpdateNote::Missing;
@@ -70,6 +70,7 @@ struct SysEvent {
     FwList fw;
     FwImage img;
     PlDone pl;
+    LogsDone logs;
     FwQuiet quiet;
     std::string part;
     bool ok = false;
@@ -194,6 +195,9 @@ public:
     bool pl_dev() const { return exists(data_ + "/dev/funeos"); }
     bool pl_go() const { return exists(data_ + "/player.go"); }
     bool pl_dark() const;
+    bool logs_copy(bool full);
+    bool logs_copying() const { return logs_.running(); }
+    void logs_stop() { logs_.stop(); }
     std::string run_note(const std::string& name) const;
     bool set_run_note(const std::string& name, const std::string& text);
     const std::string& fw_build() const { return fw_build_; }
@@ -234,11 +238,15 @@ private:
         upt_.cancel();
         fw_.cancel();
         pl_.cancel();
+        logs_.cancel();
         upt_ok_ = false;
         mtp_.hold(k, ops_.now_ms());
         r_.hold(k);
     }
-    bool held() override { return !upt_.running() && !fw_.running() && !pl_.running() && mtp_.held() && r_.held(); }
+    bool held() override
+    {
+        return !upt_.running() && !fw_.running() && !pl_.running() && !logs_.running() && mtp_.held() && r_.held();
+    }
     std::vector<SdTask> unheld() override;
     void resume(bool left) override;
     void rescan() override { r_.rescan(); }
@@ -291,6 +299,7 @@ private:
     UptChecker upt_;
     FwLister fw_;
     PlWorker pl_;
+    LogCopier logs_;
     std::string fw_build_, fw_version_, data_, run_;
     mutable std::string refused_bad_;
     UptStamp upt_stamp_;

@@ -523,9 +523,12 @@ struct ShotSys : SysLink {
     bool card_checking() const override { return card_check; }
     int check_card() override { return 0; }
     bool usb_adb_down() const override { return adb_down; }
+    bool logs_copy(bool) override { return logs = true; }
+    bool logs_copying() const override { return logs; }
     std::string fw_version() const override { return fw_ver; }
     bool fw_check(const FwImage&) override { return fw_checks; }
     bool checking = false, fmt = false, card_check = false, rel = false, adb_down = false, fw_checks = false;
+    bool logs = false;
     std::string fw_ver;
     SdThen rel_then = SdThen::Export;
     SdRun rec;
@@ -6086,11 +6089,29 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 pr.output_priority = OutputPriority::Bluetooth;
                 shot_prefs.set(pr, 0);
                 app.set_prefs(&shot_prefs);
+            } else if (which == "logs" || which == "logscopying" || which == "logsfullcopying") {
+                shot_sys.logs = which == "logscopying";
+                app.set_sys(&shot_sys);
+                fk = which == "logsfullcopying" ? K::CopyFullLogs : K::CopyLogs;
+            } else if (which == "logscopied" || which == "logsfull" || which == "logsbusy") {
+                app.set_sys(&shot_sys);
+                acts.push_back({at - 100, [&app, which](int t) {
+                                    SysEvent e{SysEvent::LogsCopied};
+                                    e.logs.rc = which == "logscopied" ? 0 : 1;
+                                    e.logs.full = which == "logsfull";
+                                    e.logs.line = which == "logsfull"   ? "card free 900 KB, the logs need 24576 KB"
+                                                  : which == "logsbusy" ? "card writer lock held by 812"
+                                                                        : "";
+                                    app.sys_event(e, t);
+                                }});
+                fk = which == "logsfull" ? K::CopyFullLogs : K::CopyLogs;
             } else {
                 fprintf(stderr, "shot: unknown settings row %s\n", which.c_str());
                 return 2;
             }
             acts.push_back({at, [&app, fk](int t) { app.settings_page().focus_on(fk, t); }});
+            if (which == "logsfullcopying")
+                key(at + 20, Ev::KnobSelect);
             at += 600;
         } else if (how == "rate") {
             uint32_t rate = (uint32_t)num(3, 44100);
@@ -6205,6 +6226,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                     app.tick(t);
                 }
             };
+            if (std::find(f.begin(), f.end(), "sys") != f.end())
+                app.set_sys(&shot_sys);
             acts.push_back({at - 100, settle});
             open(at, how == "export" ? K::ExportSettings : K::ImportSettings);
             at += 20;
@@ -6742,6 +6765,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 shot_prefs.set(pr, 0);
                 app.set_prefs(&shot_prefs);
             }
+            if (std::find(f.begin(), f.end(), "sys") != f.end())
+                app.set_sys(&shot_sys);
             acts.push_back({at, [&app, n](int t) { app.settings_page().switch_pivot(n, t); }});
             std::string steps = f.size() > 4 ? f[4] : "";
             if (steps == "bottom")
@@ -13034,6 +13059,7 @@ int main(int argc, char** argv)
         }
 #endif
         sys->mtp_off(1000);
+        sys->logs_stop();
         persist.stop();
         rd.pause_at(SdStep::Poweroff);
         mk.stop();

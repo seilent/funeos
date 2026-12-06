@@ -766,6 +766,24 @@ std::string set_check(const std::string& dir, const std::string& list, const Mod
     return why.empty() ? "" : std::string(kWindows) + ": " + why;
 }
 
+std::string read_check(const Journal& j, const ModelSet& s, const A30Stage& st)
+{
+    Sums reads;
+    for (const auto& l : j.lines()) {
+        std::vector<std::string> w = spaced(l.second);
+        if (l.first == "flow")
+            reads.clear();
+        else if (l.first == "read" && w.size() == 3)
+            reads.insert(reads.begin(), {w[0] + " " + w[1], w[2]});
+    }
+    if (reads.empty())
+        return "";
+    for (const auto& x : st.saved)
+        if (sum_of(reads, x.first + " " + std::to_string(s.row(x.first)->size)) != x.second)
+            return x.first + ".img differs from what the installer read from the player";
+    return "";
+}
+
 std::string entry_of(const ModelSet& s, const std::string& part)
 {
     for (const auto& t : s.targets)
@@ -2331,23 +2349,42 @@ bool Flow::a30_stage(A30Stage& st, const std::string& sub, const std::string& li
         return false;
     st.dir = path_join(folder_, sub);
     wait_line(fill(kA30Checking, {st.dir}));
-    why = stamp_form(sub) ? set_check(st.dir, list, set, st) : "the installer's record names no backup";
-    if (!why.empty()) {
-        io_.log.line("a30 the saved copy " + st.dir + ": " + why);
-        w = told(Outcome::Stopped, "rehash", fill(flow_wrote() ? kA30SetBadCut : kA30SetBad, {st.dir, why}),
+    auto bad = [&](const std::string& cause) {
+        io_.log.line("a30 the saved copy " + st.dir + ": " + cause);
+        w = told(Outcome::Stopped, "rehash", fill(flow_wrote() ? kA30SetBadCut : kA30SetBad, {st.dir, cause}),
                  state_name());
         return false;
-    }
-    if (!j_.add("rehash", "ok")) {
-        w = journal_failed();
-        return false;
-    }
+    };
+    bool update = j_.flow() == "a30-update";
+    Sums seen;
+    why = stamp_form(sub) ? set_check(st.dir, list, set, st) : "the installer's record names no backup";
+    if (why.empty())
+        why = read_check(j_, set, st);
+    if (why.empty() && !update && !heads_row(set.heads, "sony", set, st.dir, st.saved, seen))
+        why = "its files match no Sony firmware the installer knows";
+    if (!why.empty())
+        return bad(why);
     st.r = a30_release(a30_set_);
     if (!st.r) {
         w = told(Outcome::Stopped, "release",
                  fill(kA30NoRelease, {a30_set_ == kA50Board.board ? kA50Board.file : kA30Board.file,
                                       io_.ui.release_folder()}),
                  state_name());
+        return false;
+    }
+    std::vector<HeadRow> rel;
+    why = update ? release_heads(*st.r, set, rel) : "";
+    if (!why.empty()) {
+        w = told(Outcome::Failed, "release",
+                 fill(flow_wrote() ? kA30ReleaseCut : kA30ReleaseBad,
+                      {st.r->upt, "heads: " + why, rerun_word(), io_.ui.restore_sony(false)}),
+                 state_name());
+        return false;
+    }
+    if (update && !heads_row(rel, "funeos", set, st.dir, st.saved, seen))
+        return bad("its files match no funeOS release the installer knows");
+    if (!j_.add("rehash", "ok")) {
+        w = journal_failed();
         return false;
     }
     why = release_parts(*st.r, set, st);

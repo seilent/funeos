@@ -4056,8 +4056,11 @@ void SvcManager::take_done(int64_t now)
                 art_trim(d.id, s, d.name);
                 if (o_.on_art)
                     o_.on_art(d.id, d.ref);
-            } else if (!d.why.empty() && s.art_dir == d.text && !s.clearing) {
-                s.art_failed[d.ref] = art_frame_ + 1;
+            } else {
+                if (!d.why.empty() && s.art_dir == d.text && !s.clearing)
+                    s.art_failed[d.ref] = art_frame_ + 1;
+                if (o_.on_art_end)
+                    o_.on_art_end();
             }
             if (Run* ar = run_of(d.id))
                 art_ask(*ar, now);
@@ -4085,6 +4088,8 @@ void SvcManager::take_done(int64_t now)
                 s.art_use = std::max(s.art_use, f.second.use);
             s.art_loaded = true;
             art_trim(d.id, s, "");
+            if (o_.on_art_end)
+                o_.on_art_end();
             if (Run* ar = run_of(d.id))
                 art_ask(*ar, now);
             break;
@@ -6459,6 +6464,8 @@ void SvcManager::art_end(Run& r, bool keep, bool count, int64_t now)
     r.art = Run::ArtOut();
     if (keep && !s.clearing && !(count && ++w.misses >= 2))
         art_want(s, std::move(w));
+    if (o_.on_art_end)
+        o_.on_art_end();
     art_ask(r, now);
 }
 
@@ -6532,6 +6539,8 @@ void SvcManager::art_trim(const std::string& id, Slot& s, const std::string& kee
 
 void SvcManager::art_drop(Slot& s)
 {
+    if (o_.on_art_end && !s.art_wants.empty())
+        o_.on_art_end();
     s.art_wants.clear();
     s.art_parked.clear();
     s.art_files.clear();
@@ -6616,7 +6625,8 @@ SvcArtState SvcManager::art_cover(const std::string& id, const std::string& ref,
     w.frame = frame;
     if (art_out(s, id, w))
         return SvcArtState::Wanted;
-    art_want(s, std::move(w));
+    if (!art_want(s, std::move(w)))
+        return SvcArtState::Missed;
     if (Run* r = run_of(id))
         art_ask(*r, now_);
     return SvcArtState::Wanted;
@@ -6688,6 +6698,17 @@ void SvcManager::art_bad(const std::string& id, const std::string& ref)
         s.art_fails.erase(ref);
         art_miss(s, ref, now_);
     }
+}
+
+void SvcManager::art_unwant(const std::string& id, const std::string& ref)
+{
+    auto it = slots_.find(id);
+    if (it == slots_.end())
+        return;
+    std::vector<ArtWant>& v = it->second.art_wants;
+    v.erase(std::remove_if(v.begin(), v.end(),
+                           [&](const ArtWant& w) { return !w.picture && w.ref == ref && w.prio == SvcArtPrio::Now; }),
+            v.end());
 }
 
 void SvcManager::art_good(const std::string& id, const std::string& ref)

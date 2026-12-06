@@ -397,6 +397,12 @@ SvcArtState SvcStream::peek(const std::string& id, const std::string& ref, SvcAr
     return m ? m->art_peek(id, ref, out) : SvcArtState::Missed;
 }
 
+void SvcStream::unwant(const std::string& id, const std::string& ref)
+{
+    if (m)
+        m->art_unwant(id, ref);
+}
+
 bool SvcStream::artist(const std::string& id, const std::string& ref, const std::string& name)
 {
     return m && m->art_artist(id, ref, name);

@@ -770,6 +770,10 @@ void metadata(DBusMessageIter* v, const BtTrack& t)
     }
     dbus_int64_t len = dbus_int64_t(t.length_us);
     entry_str(&m, "mpris:length", "x", &len);
+    if (!t.img.empty()) {
+        const char* img = t.img.c_str();
+        entry_str(&m, "funeos:imgHandle", "s", &img);
+    }
     dbus_message_iter_close_container(v, &m);
 }
 
@@ -917,7 +921,7 @@ void BtDbus::player_state(const BtTrack& t)
     uint64_t was = clock_us(now), slack = uint64_t(kBtPosSlackMs) * 1000;
     bool fresh = t.play != track_.play || t.title != track_.title || t.artist != track_.artist ||
                  t.album != track_.album || t.genre != track_.genre || t.track_no != track_.track_no ||
-                 t.length_us != track_.length_us;
+                 t.length_us != track_.length_us || t.img != track_.img;
     bool status = t.status != track_.status, playing = t.status == "Playing";
     bool resumed = playing && (status || (track_.held && !t.held));
     uint64_t drift = t.position_us > was ? t.position_us - was : was - t.position_us;

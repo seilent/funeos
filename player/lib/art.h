@@ -289,7 +289,10 @@ struct CardPut {
     std::function<bool(const std::string&, const std::vector<uint8_t>&)> put;
 };
 
+enum class GetOwner : uint8_t { Link, Bt };
+
 struct GetJob {
+    GetOwner owner = GetOwner::Link;
     uint32_t id = 0;
     std::shared_ptr<const Snapshot> snap;
     uint32_t track = ~0u;
@@ -300,8 +303,10 @@ struct GetJob {
 };
 
 constexpr int64_t kGetFileMax = 1 << 20;
+constexpr int64_t kBtArtWaitMs = 10000;
 
 struct GetDone {
+    GetOwner owner = GetOwner::Link;
     uint32_t id = 0;
     GetCode code = GetCode::Ok;
     uint64_t track = 0;
@@ -573,8 +578,8 @@ public:
     uint32_t update_floor() const { return upd_floor_.load(); }
     uint32_t update_verifies() const { return upd_verifies_.load(); }
     void art_get(GetJob j);
-    bool art_drop(uint32_t id);
-    bool take_get(GetDone& out);
+    bool art_drop(uint32_t id, GetOwner owner = GetOwner::Link);
+    bool take_get(GetOwner owner, GetDone& out);
     bool take_started(uint32_t& id);
     void card_put(CardPut j);
     uint32_t card_puts() const { return card_puts_.load(); }
@@ -952,7 +957,7 @@ private:
     bool run_first_ = false, run_posted_ = false, ahead_off_ = false;
     uint64_t fly_id_ = 0;
     int fly_px_ = -1;
-    bool fly_pre_ = false, fly_list_ = false, preload_ok_ = false, pre_fill_ = false;
+    bool fly_pre_ = false, fly_list_ = false, preload_ok_ = false, pre_fill_ = false, fill_owed_ = false;
     std::atomic<bool> fly_stop_{false};
     int64_t pre_gap_ns_ = 0, pre_next_ = 0;
     std::deque<uint64_t> renders_;
@@ -1134,7 +1139,7 @@ private:
     std::string fly_version_;
     uint32_t fly_seq_ = 0;
     bool pkg_fly_ = false;
-    std::deque<GetJob> gets_;
+    std::deque<GetJob> gets_, bt_gets_;
     std::deque<CardPut> puts_;
     std::atomic<uint32_t> card_puts_{0};
     void put_job(CardPut& j);

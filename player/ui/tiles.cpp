@@ -132,6 +132,7 @@ void TileCache::set_library(std::shared_ptr<const Snapshot> s)
     tracks_.clear();
     pending_.clear();
     asks_.clear();
+    dropped_++;
     set_.clear();
     rev_++;
     gen_++;
@@ -159,6 +160,7 @@ void TileCache::reload()
     tracks_.clear();
     pending_.clear();
     asks_.clear();
+    dropped_++;
     set_.clear();
     pins_.clear();
     rev_++;
@@ -401,6 +403,7 @@ void TileCache::keep(const void* pane, const char* name, int64_t now, int64_t of
             if (!p.in && svc_->cancel(p.src.id, p.px)) {
                 if (sp)
                     sp->cancelled++;
+                dropped_++;
                 pending_.erase(i);
                 continue;
             }
@@ -449,6 +452,7 @@ void TileCache::leave(const void* pane)
         if (svc_->cancel(p.src.id, p.px)) {
             if (at != panes_.end())
                 at->second.cancelled++;
+            dropped_++;
             pending_.erase(i);
             continue;
         }
@@ -749,6 +753,7 @@ bool TileCache::first(uint32_t track, int px)
     if (i < pending_.size()) {
         if (svc_)
             svc_->drop(pending_[i].src.id, first_px_);
+        dropped_++;
         pending_.erase(i);
     }
     first_px_ = px;
@@ -1408,6 +1413,7 @@ void TileCache::ahead_set(const std::vector<uint32_t>& tracks, int px)
         if (!pending_[i].ahead) {
             i++;
         } else if (std::find(set_.begin(), set_.end(), pending_.key(i)) == set_.end()) {
+            dropped_++;
             pending_.erase(i);
         } else {
             jobs.push_back({pending_[i].src, px, pending_[i].alt});
@@ -1461,12 +1467,14 @@ bool TileCache::ahead_send(const std::vector<uint32_t>& tracks, int px, const st
 
 void TileCache::ahead_suspend(bool on)
 {
-    if (on)
+    if (on) {
         for (size_t i = 0; i < pending_.size();)
             if (pending_[i].ahead)
                 pending_.erase(i);
             else
                 i++;
+        dropped_++;
+    }
     if (svc_)
         svc_->ahead_suspend(on);
 }

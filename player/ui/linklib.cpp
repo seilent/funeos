@@ -583,6 +583,12 @@ SvcArtState App::link_svc_want(const std::string& id, const std::string& ref, Sv
     return svc_art_ ? svc_art_->cover(id, ref, SvcArtPrio::Now, 0, out) : SvcArtState::Missed;
 }
 
+void App::link_svc_unwant(const std::string& id, const std::string& ref)
+{
+    if (svc_art_)
+        svc_art_->unwant(id, ref);
+}
+
 LinkResult App::link_svc_favorite(const std::string& id, uint64_t key, int64_t now)
 {
     now = step_time(now);

@@ -154,6 +154,7 @@ public:
     void set_library(std::shared_ptr<const Snapshot> s);
     const Snapshot* library() const { return snap_.get(); }
     size_t waiting() const { return pending_.size(); }
+    uint32_t dropped() const { return dropped_; }
     void reload();
     const Image* get(uint32_t album, int px, CoverTile* cover = nullptr);
     uint64_t art_key(uint32_t album);
@@ -450,6 +451,7 @@ private:
     bool cover_card_ = false;
     std::string card_name_;
     uint64_t frame_ = 1, mark_ = 0, rev_ = 0, gen_ = 0, stops_ = 0, dry_mark_ = ~0ull, dry_rev_ = ~0ull;
+    uint32_t dropped_ = 0;
     uint64_t room_mark_ = ~0ull, room_rev_ = ~0ull;
     uint64_t first_key_ = 0;
     int first_px_ = 0;

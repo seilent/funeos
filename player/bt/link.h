@@ -65,6 +65,8 @@ public:
     bool receiving() const { return !live_path_.empty(); }
     bool held(const std::string& phone) const { return !hold_.phone.empty() && hold_.phone == phone; }
     bool sending() const { return !src_path_.empty(); }
+    std::string sink() const { return sending() ? pcm_address(src_path_) : std::string(); }
+    void set_cover(const std::string& handle) { cover_ = handle; }
     bool holding() const { return held_; }
     std::string headset_device() const { return src_path_.empty() && reattach_path_.empty() ? "" : src_device_; }
     bool bt_audio() const;
@@ -140,6 +142,7 @@ private:
     uint32_t live_token_ = 0;
     uint32_t last_track_ = UINT32_MAX;
     BtTrack sent_;
+    std::string cover_;
     uint32_t play_ = 0, seek_ = 0, last_starts_ = 0;
     bool absorb_ = false, pos_playing_ = false, pos_held_ = false;
     int64_t pos_ms_ = 0, pos_at_ = -1, check_at_ = -1, recheck_at_ = -1;

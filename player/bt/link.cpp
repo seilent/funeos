@@ -925,6 +925,7 @@ void BtLink::track_state(int64_t now)
         text = v && (v->title != sent_.title || bt_artist(*v) != sent_.artist || v->album != sent_.album ||
                      uint64_t(v->dur_ms) * 1000 != sent_.length_us || v->track_no != sent_.track_no);
     }
+    text = text || (!cover_.empty() && cover_ != sent_.img);
     const char* status = playing ? "Playing" : "Paused";
     if (!text && play_ == sent_.play && seek_ == sent_.seek && sent_.status == status && held == sent_.held &&
         sent_.loop == loop && shuffle == sent_.shuffle && can == sent_.can_play && filled == sent_.can_prev &&
@@ -955,6 +956,7 @@ void BtLink::track_state(int64_t now)
             sent_.length_us = uint64_t(t.dur_ms) * 1000;
             sent_.track_no = t.track_no;
         }
+        sent_.img = cover_;
     }
     sent_.status = status;
     sent_.loop = loop;

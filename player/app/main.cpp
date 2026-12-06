@@ -34,6 +34,7 @@
 #include "../board/board.h"
 #include "../bt/bt.h"
 #include "../bt/btart.h"
+#include "../bt/btcover.h"
 #include "../bt/link.h"
 #include "../bt/spawn.h"
 #include "../core/clock.h"
@@ -15486,6 +15487,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     bool svc_link = false, svc_radio = true;
     uint32_t svc_link_gen = 0;
     App* svc_app = nullptr;
+    BtCover* svc_cover = nullptr;
     std::string svc_path;
     uint32_t svc_qrev = 0, svc_mrev = 0;
     if (sys_on && !seq_ok)
@@ -15515,9 +15517,15 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         };
         svo.cover_px = kThumbMax;
         svo.picture_px = board::kBackdropH;
-        svo.on_art = [&svc_app](const std::string& id, const std::string& ref) {
+        svo.on_art = [&svc_app, &svc_cover](const std::string& id, const std::string& ref) {
             if (svc_app)
                 svc_app->svc_art_ready(id, ref);
+            if (svc_cover)
+                svc_cover->art_event();
+        };
+        svo.on_art_end = [&svc_cover] {
+            if (svc_cover)
+                svc_cover->art_event();
         };
         svo.on_artist = [&art](const std::string& id, const std::string& ref, const std::string& name,
                                std::vector<uint8_t>&& bytes) { art.import(id, ref, name, std::move(bytes)); };
@@ -15533,8 +15541,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     }
 #endif
     std::unique_ptr<BtArt> bt_art;
-    if (bt && board::kBtCleared && !board::kHosted)
+    std::unique_ptr<BtCover> bt_cover;
+    if (bt && board::kBtCleared && !board::kHosted) {
         bt_art = std::make_unique<BtArt>();
+        bt_cover = std::make_unique<BtCover>();
+    }
     bool bt_up = false, bt_off = false;
     BtLink bt_link(bt.get(), engine.get(), &player, route.get(), &bt_pipe, &in);
     std::string uac_path = env("FUNEOS_SYS_ROOT", "") + "/dev/uac_sa";
@@ -15591,6 +15602,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     app.set_player(&player);
 #if FD_NET
     svc_app = &app;
+    svc_cover = bt_cover.get();
 #endif
     app.set_marks(&marks);
     if constexpr (board::kRescue)
@@ -16106,6 +16118,43 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                  engine->rt_bytes() >> 10);
 #endif
     };
+    std::string bt_want_id, bt_want_ref;
+    uint32_t bt_tile_drops = 0;
+    auto bt_cover_row = [&](uint32_t t, bool fetch) {
+        BtCoverRow r;
+        r.job.track = t;
+        std::string id, ref;
+        bool svc = remote_track(t) && app.svc_cover_of(t, id, ref);
+        if (fetch && !bt_want_id.empty() && (id != bt_want_id || ref != bt_want_ref)) {
+            app.link_svc_unwant(bt_want_id, bt_want_ref);
+            bt_want_id.clear();
+            bt_want_ref.clear();
+        }
+        if (t == kNone)
+            return r;
+        if (!remote_track(t)) {
+            const Image* tile = nullptr;
+            r.ready = tiles.cover(t, std_px(kNpArt), false, tile, r.key) != CoverTile::Wait;
+            r.job.snap = player.library();
+            return r;
+        }
+        SvcArtFile f;
+        if (!svc)
+            return r;
+        r.key = hash64("svc\n" + id + "\n" + ref);
+        SvcArtState st = fetch ? app.link_svc_want(id, ref, f) : app.link_svc_peek(id, ref, f);
+        if (fetch && st == SvcArtState::Wanted) {
+            bt_want_id = id;
+            bt_want_ref = ref;
+        }
+        r.ready = st != SvcArtState::Wanted;
+        if (st == SvcArtState::Ready) {
+            r.job.file = f.path;
+            r.job.size = f.size;
+            r.job.mtime = f.mtime;
+        }
+        return r;
+    };
     auto start_radios = [&] {
         AicRadio aic = late.aic_radio();
         if (aic.on) {
@@ -16133,6 +16182,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         if (bt_art && bt->up() && bt_art->start())
             watch(bt_art->event_fd());
+        if (bt_cover && bt->up() && bt_cover->start())
+            watch(bt_cover->event_fd());
         if (board::kLateStage)
             led_open();
     };
@@ -16511,7 +16562,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             return prof::Timer;
         if (fd == library.event_fd())
             return prof::Library;
-        if (fd == art.event_fd() || (bt_art && fd == bt_art->event_fd()))
+        if (fd == art.event_fd() || (bt_art && fd == bt_art->event_fd()) || (bt_cover && fd == bt_cover->event_fd()))
             return prof::Art;
         if (bt && fd == bt->event_fd())
             return prof::Bt;
@@ -16657,6 +16708,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             limit(companion.next_at());
         if (bt && bt->up() && bt_link.next_at(nms) >= 0)
             limit(bt_link.next_at(nms));
+        if (bt_cover && bt->up() && bt_cover->next_at(nms) >= 0)
+            limit(bt_cover->next_at(nms));
         if (late.next_at() >= 0)
             limit(late.next_at());
         if (lib_watch.next_at() >= 0)
@@ -17105,6 +17158,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                         favs.loaded(fr.status, fr.bytes, fr.left);
                     else
                         app.file_read(fr);
+                if (bt_cover) {
+                    bt_cover->art_event();
+                    GetDone gd;
+                    while (art.take_get(GetOwner::Bt, gd))
+                        bt_cover->got(gd, nms);
+                }
                 companion.art_done(nms);
 #if FD_NET
             } else if (svc && svc->owns(fd)) {
@@ -17131,6 +17190,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 bool pos_only = false;
                 if (bt->take(m, &pos_only)) {
                     bt_link.on_model(m, nms);
+                    if (bt_cover)
+                        bt_cover->set_model(m, art);
                     app.bt_model(m, nms, pos_only);
                     if (m.up != bt_up || m.off != bt_off) {
                         bt_up = m.up;
@@ -17172,6 +17233,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 BtArtEvent ae;
                 while (bt_art->take(ae))
                     app.phone_art(std::move(ae));
+            } else if (bt_cover && fd == bt_cover->event_fd()) {
+                bt_cover->events();
 #if FD_DEVCTL
             } else if (drag.fd >= 0 && fd == drag.fd) {
                 drag.read_fifo();
@@ -17212,6 +17275,20 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             bool ps = prof::src_begin(prof::Bt);
             bt_link.set_wired(app.bt_wired(), nms);
             bt_link.set_transport_blocked(app.dac_held());
+            if (bt_cover) {
+                bt_cover->set_sink(bt_link.sink());
+                if (tiles.dropped() != bt_tile_drops) {
+                    bt_tile_drops = tiles.dropped();
+                    bt_cover->art_event();
+                }
+                if (bt_cover->due(player.track(), player.next_track(), nms)) {
+                    BtCoverRow cur = bt_cover_row(player.track(), true), next;
+                    if (cur.ready)
+                        next = bt_cover_row(player.next_track(), false);
+                    bt_cover->ask(cur, cur.ready ? &next : nullptr, art, nms);
+                }
+                bt_link.set_cover(bt_cover->shown());
+            }
             bt_link.poll(nms);
             app.set_bt_sending(bt_link.sending());
             app.set_bt_holding(bt_link.holding());

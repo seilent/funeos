@@ -718,6 +718,7 @@ public:
     bool link_svc_art(const std::string& id, uint64_t key, std::string& ref, bool& current) const;
     SvcArtState link_svc_peek(const std::string& id, const std::string& ref, SvcArtFile& out) const;
     SvcArtState link_svc_want(const std::string& id, const std::string& ref, SvcArtFile& out);
+    void link_svc_unwant(const std::string& id, const std::string& ref);
     LinkResult link_svc_favorite(const std::string& id, uint64_t key, int64_t now);
     std::string link_folder(const std::shared_ptr<const Snapshot>& lib, uint32_t t) const;
     void link_lists_current(int64_t now);

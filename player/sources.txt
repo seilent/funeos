@@ -1,8 +1,10 @@
 lib net/wpactl.cpp
 lib net/wifi.cpp
 lib bt/bip.cpp
+lib bt/bipsrv.cpp
 lib bt/bt.cpp
 lib bt/btart.cpp
+lib bt/btcover.cpp
 lib bt/conctl.cpp
 lib bt/core.cpp
 lib bt/dbus.cpp

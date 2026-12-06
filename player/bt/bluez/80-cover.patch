@@ -1,0 +1,132 @@
+--- a/profiles/audio/avrcp.c
++++ b/profiles/audio/avrcp.c
+@@ -128,6 +128,8 @@
+ #define AVRCP_FEATURE_CT_GET_IMAGE			0x0100
+ #define AVRCP_FEATURE_CT_GET_THUMBNAIL		0x0200
+ 
++#define AVRCP_COVER_PSM		0x1021
++
+ #define AVRCP_BATTERY_STATUS_NORMAL		0
+ #define AVRCP_BATTERY_STATUS_WARNING		1
+ #define AVRCP_BATTERY_STATUS_CRITICAL		2
+@@ -377,7 +379,8 @@
+ static void avrcp_register_notification(struct avrcp *session, uint8_t event);
+ static GList *player_list_settings(struct avrcp_player *player);
+ 
+-static void avrcp_browsing_record(sdp_record_t *record, sdp_data_t *version)
++static void avrcp_browsing_record(sdp_record_t *record, sdp_data_t *version,
++							sdp_list_t *more)
+ {
+ 	sdp_list_t *apseq;
+ 	uuid_t l2cap, avctp;
+@@ -397,6 +400,8 @@
+ 	apseq = sdp_list_append(apseq, proto[1]);
+ 
+ 	aproto = sdp_list_append(NULL, apseq);
++	if (more)
++		aproto = sdp_list_append(aproto, more);
+ 	sdp_set_add_access_protos(record, aproto);
+ 
+ 	free(psm);
+@@ -458,7 +463,7 @@
+ 	/* Additional Protocol Descriptor List */
+ 	if (browsing) {
+ 		feat |= AVRCP_FEATURE_BROWSING;
+-		avrcp_browsing_record(record, version);
++		avrcp_browsing_record(record, version, NULL);
+ 	}
+ 
+ 	/* Bluetooth Profile Descriptor List */
+@@ -488,12 +493,15 @@
+ static sdp_record_t *avrcp_tg_record(bool browsing, bool sink)
+ {
+ 	sdp_list_t *svclass_id, *pfseq, *apseq, *root;
+-	uuid_t root_uuid, l2cap, avctp, avrtg;
++	uuid_t root_uuid, l2cap, avctp, avrtg, obex;
+ 	sdp_profile_desc_t profile[1];
+ 	sdp_list_t *aproto_control, *proto_control[2];
++	sdp_list_t *aproto_cover, *proto_cover[2] = { NULL, NULL };
++	sdp_list_t *apseq_cover = NULL;
+ 	sdp_record_t *record;
+-	sdp_data_t *psm_control, *version, *features;
++	sdp_data_t *psm_control, *psm_cover = NULL, *version, *features;
+ 	uint16_t lp = AVCTP_CONTROL_PSM;
++	uint16_t cp = AVRCP_COVER_PSM;
+ 	uint16_t avctp_ver = 0x0104;
+ 	uint16_t feat = ( AVRCP_FEATURE_CATEGORY_1 |
+ 					AVRCP_FEATURE_TG_PLAYER_SETTINGS);
+@@ -531,9 +539,25 @@
+ 	sdp_set_access_protos(record, aproto_control);
+ 
+ 	/* Additional Protocol Descriptor List */
++	if (!sink) {
++		feat |= AVRCP_FEATURE_TG_COVERT_ART;
++		proto_cover[0] = sdp_list_append(NULL, &l2cap);
++		psm_cover = sdp_data_alloc(SDP_UINT16, &cp);
++		proto_cover[0] = sdp_list_append(proto_cover[0], psm_cover);
++		apseq_cover = sdp_list_append(NULL, proto_cover[0]);
++
++		sdp_uuid16_create(&obex, OBEX_UUID);
++		proto_cover[1] = sdp_list_append(NULL, &obex);
++		apseq_cover = sdp_list_append(apseq_cover, proto_cover[1]);
++	}
++
+ 	if (browsing) {
+ 		feat |= AVRCP_FEATURE_BROWSING;
+-		avrcp_browsing_record(record, version);
++		avrcp_browsing_record(record, version, apseq_cover);
++	} else if (apseq_cover) {
++		aproto_cover = sdp_list_append(NULL, apseq_cover);
++		sdp_set_add_access_protos(record, aproto_cover);
++		sdp_list_free(aproto_cover, NULL);
+ 	}
+ 
+ 	/* Bluetooth Profile Descriptor List */
+@@ -553,6 +577,10 @@
+ 	sdp_list_free(proto_control[1], NULL);
+ 	sdp_list_free(apseq, NULL);
+ 	sdp_list_free(aproto_control, NULL);
++	free(psm_cover);
++	sdp_list_free(proto_cover[0], NULL);
++	sdp_list_free(proto_cover[1], NULL);
++	sdp_list_free(apseq_cover, NULL);
+ 	sdp_list_free(pfseq, NULL);
+ 	sdp_list_free(root, NULL);
+ 	sdp_list_free(svclass_id, NULL);
+--- a/profiles/audio/media.c
++++ b/profiles/audio/media.c
+@@ -2466,6 +2466,25 @@
+ 	return TRUE;
+ }
+ 
++static void parse_handle_metadata(struct local_player *mp,
++							DBusMessageIter *iter)
++{
++	const char *value;
++	int i;
++
++	if (dbus_message_iter_get_arg_type(iter) != DBUS_TYPE_STRING)
++		return;
++
++	dbus_message_iter_get_basic(iter, &value);
++
++	for (i = 0; i < 7; i++)
++		if (value[i] < '0' || value[i] > '9')
++			return;
++
++	if (value[7] == '\0')
++		set_metadata(mp, "ImgHandle", value);
++}
++
+ static gboolean parse_player_metadata(struct local_player *mp,
+ 							DBusMessageIter *iter)
+ {
+@@ -2525,6 +2544,8 @@
+ 		} else if (strcasecmp(key, "xesam:trackNumber") == 0) {
+ 			if (!parse_int32_metadata(mp, "TrackNumber", &var))
+ 				return FALSE;
++		} else if (strcasecmp(key, "funeos:imgHandle") == 0) {
++			parse_handle_metadata(mp, &var);
+ 		} else
+ 			DBG("%s not supported, ignoring", key);
+ 

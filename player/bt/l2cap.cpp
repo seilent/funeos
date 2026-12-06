@@ -21,6 +21,7 @@ const int kProtoHci = 1;
 const int kSolBluetooth = 274;
 const int kBtSecurity = 4;
 const uint8_t kSecurityLow = 1;
+const uint8_t kSecurityMedium = 2;
 const int kSolL2cap = 6;
 const int kL2capOptions = 1;
 const uint8_t kModeErtm = 3;
@@ -29,6 +30,7 @@ const uint16_t kChannelRaw = 0;
 const uint8_t kAclLink = 1;
 const uint16_t kConnected = 1;
 const uint32_t kLinkAuth = 0x0002;
+const uint32_t kLinkEncrypt = 0x0004;
 const unsigned long kGetConnInfo = _IOR('H', 213, int);
 
 struct __attribute__((packed)) Bdaddr {
@@ -137,6 +139,12 @@ bool bt_acl_auth(const std::string& address, bool& listed)
     return listed && (c.link_mode & kLinkAuth);
 }
 
+bool bt_acl_encrypted(const std::string& address)
+{
+    ConnInfo c = {};
+    return acl_info(address, c) && (c.link_mode & kLinkEncrypt);
+}
+
 int bt_l2cap_connect(const std::string& address, uint16_t psm, bool ertm, int timeout_ms, L2capInfo& info, int stop)
 {
     info = L2capInfo();
@@ -193,6 +201,54 @@ int bt_l2cap_connect(const std::string& address, uint16_t psm, bool ertm, int ti
             return fail(s, info, e);
     }
     ol = sizeof o;
+    if (getsockopt(s, kSolL2cap, kL2capOptions, &o, &ol) < 0)
+        return fail(s, info, errno);
+    info.imtu = o.imtu;
+    info.omtu = o.omtu;
+    info.mode = o.mode;
+    return s;
+}
+
+int bt_l2cap_listen(uint16_t psm, L2capInfo& info)
+{
+    info = L2capInfo();
+    int s = socket(kAfBluetooth, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, kProtoL2cap);
+    if (s < 0)
+        return fail(-1, info, errno);
+    SockaddrL2 a = {};
+    a.family = kAfBluetooth;
+    a.psm = htole16(psm);
+    if (bind(s, (sockaddr*)&a, sizeof a) < 0)
+        return fail(s, info, errno);
+    Security sec = {kSecurityMedium, 0};
+    if (setsockopt(s, kSolBluetooth, kBtSecurity, &sec, sizeof sec) < 0)
+        return fail(s, info, errno);
+    Options o = {};
+    socklen_t ol = sizeof o;
+    if (getsockopt(s, kSolL2cap, kL2capOptions, &o, &ol) < 0)
+        return fail(s, info, errno);
+    o.mode = kModeErtm;
+    o.imtu = kMtu;
+    o.omtu = kMtu;
+    if (setsockopt(s, kSolL2cap, kL2capOptions, &o, sizeof o) < 0 || listen(s, 1) < 0)
+        return fail(s, info, errno);
+    return s;
+}
+
+int bt_l2cap_accept(int fd, std::string& address, L2capInfo& info)
+{
+    info = L2capInfo();
+    SockaddrL2 a = {};
+    socklen_t al = sizeof a;
+    int s = accept4(fd, (sockaddr*)&a, &al, SOCK_CLOEXEC | SOCK_NONBLOCK);
+    if (s < 0)
+        return fail(-1, info, errno);
+    char b[18];
+    snprintf(b, sizeof b, "%02X:%02X:%02X:%02X:%02X:%02X", a.bdaddr.b[5], a.bdaddr.b[4], a.bdaddr.b[3],
+             a.bdaddr.b[2], a.bdaddr.b[1], a.bdaddr.b[0]);
+    address = b;
+    Options o = {};
+    socklen_t ol = sizeof o;
     if (getsockopt(s, kSolL2cap, kL2capOptions, &o, &ol) < 0)
         return fail(s, info, errno);
     info.imtu = o.imtu;

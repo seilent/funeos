@@ -118,6 +118,7 @@ struct SvcOptions {
     size_t lyric_misses = kSvcLyricMisses, lyric_asks = kSvcLyricAsks;
     uint64_t art_cap = kSvcArtCap;
     std::function<void(const std::string& id, const std::string& ref)> on_art;
+    std::function<void()> on_art_end;
     std::function<void(const std::string& id, const std::string& ref, const std::string& name,
                        std::vector<uint8_t>&& bytes)>
         on_artist;
@@ -358,6 +359,7 @@ public:
     bool art_artist(const std::string& id, const std::string& ref, const std::string& name);
     void art_bad(const std::string& id, const std::string& ref);
     void art_good(const std::string& id, const std::string& ref);
+    void art_unwant(const std::string& id, const std::string& ref);
     void art_shown(uint64_t frame);
     void art_imported(const std::string& id, const std::string& ref, PushCode code);
     size_t art_wants(const std::string& id) const;

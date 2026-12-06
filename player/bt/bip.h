@@ -13,16 +13,23 @@ enum : uint8_t {
     kObexAbort = 0xFF,
     kObexContinue = 0x90,
     kObexOk = 0xA0,
+    kObexBadRequest = 0xC0,
     kObexForbidden = 0xC3,
     kObexNotFound = 0xC4,
+    kObexNotAcceptable = 0xCC,
+    kObexNotImplemented = 0xD1,
     kObexImgHandle = 0x30,
     kObexType = 0x42,
     kObexTarget = 0x46,
     kObexBody = 0x48,
     kObexEndOfBody = 0x49,
     kObexWho = 0x4A,
+    kObexImgDescription = 0x71,
+    kObexLength = 0xC3,
     kObexConnectionId = 0xCB,
 };
+
+extern const uint8_t kBipTarget[16];
 
 const size_t kBipBuffer = 32768;
 const size_t kBipBodyCap = 128 * 1024;
@@ -42,6 +49,9 @@ struct ObexPacket {
 };
 
 bool obex_parse(const uint8_t* p, size_t n, bool connect, ObexPacket& out);
+void obex_put16(std::vector<uint8_t>& v, uint16_t x);
+void obex_put32(std::vector<uint8_t>& v, uint32_t x);
+std::vector<uint8_t> obex_done(std::vector<uint8_t> v);
 std::vector<uint8_t> obex_connect(uint16_t max_packet);
 std::vector<uint8_t> obex_get(const uint32_t* conn, const std::string& handle);
 std::vector<uint8_t> obex_abort(const uint32_t* conn);

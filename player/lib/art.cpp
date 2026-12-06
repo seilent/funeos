@@ -2403,13 +2403,16 @@ bool ArtService::settle()
         posted = true;
         it = boots_.erase(it);
     }
-    if (!lrcs_.empty() || !gets_.empty() || !upds_.empty()) {
+    if (!lrcs_.empty() || !gets_.empty() || !bt_gets_.empty() || !upds_.empty()) {
         for (const LrcJob& j : lrcs_)
             lrc_busy(j);
         lrcs_.clear();
         for (const GetJob& j : gets_)
             get_busy(j);
         gets_.clear();
+        for (const GetJob& j : bt_gets_)
+            get_busy(j);
+        bt_gets_.clear();
         std::deque<UpdJob> drops;
         for (UpdJob& j : upds_) {
             if (j.kind == UpdJob::Drop || stage_job(j)) {
@@ -3911,9 +3914,11 @@ void ArtService::art_get(GetJob j)
     {
         std::lock_guard<std::mutex> l(mu_);
         if (!held_) {
-            visible_locked();
+            bool bt = j.owner == GetOwner::Bt;
+            if (!bt)
+                visible_locked();
             j.at = mono_ns();
-            gets_.push_back(std::move(j));
+            (bt ? bt_gets_ : gets_).push_back(std::move(j));
             cv_.notify_one();
             return;
         }
@@ -3922,13 +3927,14 @@ void ArtService::art_get(GetJob j)
     wake();
 }
 
-bool ArtService::art_drop(uint32_t id)
+bool ArtService::art_drop(uint32_t id, GetOwner owner)
 {
     std::lock_guard<std::mutex> l(mu_);
-    auto it = std::find_if(gets_.begin(), gets_.end(), [&](const GetJob& j) { return j.id == id; });
-    if (it == gets_.end())
+    std::deque<GetJob>& q = owner == GetOwner::Bt ? bt_gets_ : gets_;
+    auto it = std::find_if(q.begin(), q.end(), [&](const GetJob& j) { return j.id == id; });
+    if (it == q.end())
         return false;
-    gets_.erase(it);
+    q.erase(it);
     return true;
 }
 
@@ -3969,13 +3975,14 @@ bool ArtService::take_started(uint32_t& id)
     return true;
 }
 
-bool ArtService::take_get(GetDone& out)
+bool ArtService::take_get(GetOwner owner, GetDone& out)
 {
     std::lock_guard<std::mutex> l(mu_);
-    if (get_done_.empty())
+    auto it = std::find_if(get_done_.begin(), get_done_.end(), [&](const GetDone& d) { return d.owner == owner; });
+    if (it == get_done_.end())
         return false;
-    out = std::move(get_done_.front());
-    get_done_.pop_front();
+    out = std::move(*it);
+    get_done_.erase(it);
     return true;
 }
 
@@ -4087,6 +4094,7 @@ void ArtService::boot_job(BootJob& j)
 void ArtService::get_busy(const GetJob& j)
 {
     GetDone d;
+    d.owner = j.owner;
     d.id = j.id;
     d.code = GetCode::Busy;
     d.px = j.px;
@@ -4149,7 +4157,7 @@ std::vector<ArtSource> ArtService::track_sources(const Snapshot* s, uint32_t tra
 
 void ArtService::get_job(GetJob& j)
 {
-    if (!j.file.empty()) {
+    if (!j.file.empty() && j.owner == GetOwner::Link) {
         GetDone d;
         d.id = j.id;
         d.px = j.px;
@@ -4189,10 +4197,22 @@ void ArtService::get_job(GetJob& j)
         return;
     }
     GetDone d;
+    d.owner = j.owner;
     d.id = j.id;
     d.px = j.px;
     d.code = GetCode::NotFound;
-    std::vector<ArtSource> srcs = track_sources(j.snap.get(), j.track, &d.track);
+    std::vector<ArtSource> srcs;
+    if (j.file.empty()) {
+        srcs = track_sources(j.snap.get(), j.track, &d.track);
+    } else {
+        ArtSource a;
+        a.path = j.file;
+        a.len = (uint32_t)j.size;
+        a.kind = ArtKind::Jpeg;
+        a.size = j.size;
+        a.mtime = j.mtime;
+        srcs.push_back(a);
+    }
     int64_t t0 = timing_ns();
     for (const ArtSource& a : srcs) {
         int fd = ::open(a.path.c_str(), O_RDONLY | O_CLOEXEC);
@@ -6479,7 +6499,7 @@ bool ArtService::render_cut(void* p)
     }
     if (!s.jobs_.empty() || s.first_on_ || !s.reads_.empty() || !s.gets_.empty() ||
         (!c.first && (s.bd_pending_ || s.cover_pending_ || s.ground_pending_ || s.lay_pending_ || s.fold_pending_ ||
-                      s.decode_any()))) {
+                      s.decode_any() || !s.bt_gets_.empty()))) {
         c.why = CutWhy::Arena;
         return true;
     }
@@ -8610,7 +8630,7 @@ void ArtService::run()
                        (!jobs_.empty() || first_on_ || (!ahead_.empty() && !ahead_off_) || fills_due() ||
                         bd_pending_ || cover_pending_ || ground_pending_ || lay_pending_ || fold_pending_ ||
                         decode_any() || !boots_.empty() ||
-                        !gets_.empty() ||
+                        !gets_.empty() || !bt_gets_.empty() || fill_owed_ ||
                         (writable_ && !renders_.empty()) ||
                         (preload_ok_ && !preloads_.empty() && mono_ns() >= pre_next_));
             };
@@ -8718,14 +8738,30 @@ void ArtService::run()
             if (walking && (prune_due_ || blocked()))
                 walk_rush_ = true;
             bool dec = !decode_hold_.load();
-            bool others = (dec && (!jobs_.empty() || first_on_ || !gets_.empty() || bd_pending_ || cover_pending_ ||
-                                   ground_pending_ || lay_pending_ || fold_pending_ || decode_any())) ||
+            bool others = (dec && (!jobs_.empty() || first_on_ || !gets_.empty() || !bt_gets_.empty() || bd_pending_ ||
+                                   cover_pending_ || ground_pending_ || lay_pending_ || fold_pending_ ||
+                                   decode_any())) ||
                           !thumb_writes_.empty() || !reads_.empty() || !lrcs_.empty() || !upds_.empty() || !puts_.empty() ||
                           bd_keep_ || copy_.on ||
                           (pushes() && !blocked());
             bool tiles = dec && std::any_of(jobs_.begin(), jobs_.end(), [](const Job& x) { return x.pane; });
             int64_t now = mono_ns();
             auto aged = [&](int64_t at) { return !tiles || now - at >= kLateNs; };
+            while (!bt_gets_.empty() && now - bt_gets_.front().at >= kBtArtWaitMs * 1000000) {
+                get_busy(bt_gets_.front());
+                bt_gets_.pop_front();
+                wake();
+            }
+            auto refill = [this] {
+                if (pre_fill_ && !pre_missed_.empty() && fills_.size() < kFillMax) {
+                    fills_.push_back(std::move(pre_missed_.front()));
+                    pre_missed_.pop_front();
+                }
+            };
+            if (fill_owed_ && bt_gets_.empty()) {
+                fill_owed_ = false;
+                refill();
+            }
             bool rush = pushes() && blocked() && aged(pushes_.front().at);
             int urgent = dec && !held_ ? decode_pick(true) : -1, normal = dec && !held_ ? decode_pick(false) : -1;
             auto take_decode_ask = [&](int k) {
@@ -8870,10 +8906,15 @@ void ArtService::run()
                     j = std::move(fills_.front());
                     fills_.pop_front();
                     fill = true;
-                    if (pre_fill_ && !pre_missed_.empty()) {
-                        fills_.push_back(std::move(pre_missed_.front()));
-                        pre_missed_.pop_front();
-                    }
+                    if (bt_gets_.empty())
+                        refill();
+                    else
+                        fill_owed_ = true;
+                } else if (dec && !bt_gets_.empty() && !visible_queued_locked() && (ahead_.empty() || ahead_off_) &&
+                           !fills_due()) {
+                    gj = std::move(bt_gets_.front());
+                    bt_gets_.pop_front();
+                    task = 18;
                 } else if (dec && writable_ && !renders_.empty()) {
                     rk = renders_.front();
                     renders_.pop_front();
@@ -9036,6 +9077,8 @@ void ArtService::run()
                 publish_blocks();
         } else if (task == 6) {
             wake();
+            get_job(gj);
+        } else if (task == 18) {
             get_job(gj);
         } else if (task == 17) {
             put_job(cp);

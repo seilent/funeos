@@ -377,7 +377,7 @@ void LinkServer::art_done(int64_t now)
     while (art_->take_started(started))
         art_get_started(started, now);
     GetDone gd;
-    while (art_->take_get(gd))
+    while (art_->take_get(GetOwner::Link, gd))
         art_get_done(gd, now);
     UpdDone ud;
     while (art_->take_update(ud))

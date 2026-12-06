@@ -581,13 +581,13 @@ key() {
 
 check() {
     local psm cover f
-    if [[ -f $here/bluez/30-cover.patch ]]; then
-        psm=$(grep -oE "^\+.*AVRCP_COVER_PSM[[:space:]]+0x[0-9a-fA-F]+" "$here/bluez/30-cover.patch" |
+    if [[ -f $here/bluez/80-cover.patch ]]; then
+        psm=$(grep -oE "^\+.*AVRCP_COVER_PSM[[:space:]]+0x[0-9a-fA-F]+" "$here/bluez/80-cover.patch" |
             grep -oE "0x[0-9a-fA-F]+$" || true)
         cover=$(grep -oE "kBtCoverPsm[[:space:]]*=[[:space:]]*0x[0-9a-fA-F]+" "$here/btcover.h" 2>/dev/null |
             grep -oE "0x[0-9a-fA-F]+$" || true)
         [[ -n $psm && ${psm,,} == "${cover,,}" ]] || {
-            echo "bt/build.sh: cover psm ${psm:-none} in bluez/30-cover.patch," \
+            echo "bt/build.sh: cover psm ${psm:-none} in bluez/80-cover.patch," \
                 "kBtCoverPsm ${cover:-none} in btcover.h" >&2
             exit 1
         }

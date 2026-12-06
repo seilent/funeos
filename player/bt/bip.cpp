@@ -9,11 +9,13 @@
 
 namespace fd {
 
+const uint8_t kBipTarget[16] = {0x71, 0x63, 0xDD, 0x54, 0x4A, 0x7E, 0x11, 0xE2,
+                                0xB4, 0x7C, 0x00, 0x50, 0xC2, 0x49, 0x00, 0x48};
+
 namespace {
 
-const uint8_t kTarget[16] = {0x71, 0x63, 0xDD, 0x54, 0x4A, 0x7E, 0x11, 0xE2,
-                             0xB4, 0x7C, 0x00, 0x50, 0xC2, 0x49, 0x00, 0x48};
 const char kThumb[] = "x-bt/img-thm";
+const size_t kHeaderCap = 64;
 
 int64_t now_ms()
 {
@@ -22,35 +24,35 @@ int64_t now_ms()
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-void put16(std::vector<uint8_t>& v, uint16_t x)
-{
-    v.push_back(uint8_t(x >> 8));
-    v.push_back(uint8_t(x));
-}
-
-void put32(std::vector<uint8_t>& v, uint32_t x)
-{
-    put16(v, uint16_t(x >> 16));
-    put16(v, uint16_t(x));
-}
-
 std::vector<uint8_t> packet(uint8_t op, const uint32_t* conn)
 {
     std::vector<uint8_t> v = {op, 0, 0};
     if (conn) {
         v.push_back(kObexConnectionId);
-        put32(v, *conn);
+        obex_put32(v, *conn);
     }
     return v;
 }
 
-std::vector<uint8_t> done(std::vector<uint8_t> v)
+}
+
+void obex_put16(std::vector<uint8_t>& v, uint16_t x)
+{
+    v.push_back(uint8_t(x >> 8));
+    v.push_back(uint8_t(x));
+}
+
+void obex_put32(std::vector<uint8_t>& v, uint32_t x)
+{
+    obex_put16(v, uint16_t(x >> 16));
+    obex_put16(v, uint16_t(x));
+}
+
+std::vector<uint8_t> obex_done(std::vector<uint8_t> v)
 {
     v[1] = uint8_t(v.size() >> 8);
     v[2] = uint8_t(v.size());
     return v;
-}
-
 }
 
 const ObexHeader* ObexPacket::find(uint8_t id) const
@@ -99,6 +101,8 @@ bool obex_parse(const uint8_t* p, size_t n, bool connect, ObexPacket& out)
             h.value = uint32_t(p[i + 1]) << 24 | uint32_t(p[i + 2]) << 16 | uint32_t(p[i + 3]) << 8 | p[i + 4];
             i += 5;
         }
+        if (out.headers.size() >= kHeaderCap)
+            return false;
         out.headers.push_back(h);
     }
     return true;
@@ -107,11 +111,11 @@ bool obex_parse(const uint8_t* p, size_t n, bool connect, ObexPacket& out)
 std::vector<uint8_t> obex_connect(uint16_t max_packet)
 {
     std::vector<uint8_t> v = {kObexConnect, 0, 0, 0x10, 0x00};
-    put16(v, max_packet);
+    obex_put16(v, max_packet);
     v.push_back(kObexTarget);
-    put16(v, 3 + sizeof kTarget);
-    v.insert(v.end(), kTarget, kTarget + sizeof kTarget);
-    return done(v);
+    obex_put16(v, 3 + sizeof kBipTarget);
+    v.insert(v.end(), kBipTarget, kBipTarget + sizeof kBipTarget);
+    return obex_done(v);
 }
 
 std::vector<uint8_t> obex_get(const uint32_t* conn, const std::string& handle)
@@ -119,20 +123,20 @@ std::vector<uint8_t> obex_get(const uint32_t* conn, const std::string& handle)
     std::vector<uint8_t> v = packet(kObexGet, conn);
     if (!handle.empty()) {
         v.push_back(kObexType);
-        put16(v, uint16_t(3 + sizeof kThumb));
+        obex_put16(v, uint16_t(3 + sizeof kThumb));
         v.insert(v.end(), kThumb, kThumb + sizeof kThumb);
         v.push_back(kObexImgHandle);
-        put16(v, uint16_t(3 + 2 * (handle.size() + 1)));
+        obex_put16(v, uint16_t(3 + 2 * (handle.size() + 1)));
         for (char c : handle)
-            put16(v, uint8_t(c));
-        put16(v, 0);
+            obex_put16(v, uint8_t(c));
+        obex_put16(v, 0);
     }
-    return done(v);
+    return obex_done(v);
 }
 
-std::vector<uint8_t> obex_abort(const uint32_t* conn) { return done(packet(kObexAbort, conn)); }
+std::vector<uint8_t> obex_abort(const uint32_t* conn) { return obex_done(packet(kObexAbort, conn)); }
 
-std::vector<uint8_t> obex_disconnect(const uint32_t* conn) { return done(packet(kObexDisconnect, conn)); }
+std::vector<uint8_t> obex_disconnect(const uint32_t* conn) { return obex_done(packet(kObexDisconnect, conn)); }
 
 bool bip_handle_ok(const std::string& h)
 {

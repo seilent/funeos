@@ -60,6 +60,7 @@ struct SvcStream : StreamSend, SvcSend, SvcArt, SvcHistory, AppsSend {
     SvcArtState cover(const std::string& id, const std::string& ref, SvcArtPrio prio, uint64_t frame,
                       SvcArtFile& out) override;
     SvcArtState peek(const std::string& id, const std::string& ref, SvcArtFile& out) const override;
+    void unwant(const std::string& id, const std::string& ref) override;
     bool artist(const std::string& id, const std::string& ref, const std::string& name) override;
     void bad(const std::string& id, const std::string& ref) override;
     void good(const std::string& id, const std::string& ref) override;

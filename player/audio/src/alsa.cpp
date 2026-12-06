@@ -263,10 +263,16 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         uint32_t t = tries[k];
         if (direct && k && !refined)
             break;
-        if (t == in.rate)
+        if (t == in.rate) {
             stage_.off();
-        else if (!stage_.setup(in.rate, t))
-            continue;
+        } else if (!stage_.setup(in.rate, t)) {
+            if (!stage_.lock_err())
+                continue;
+            open_err_ = stage_.lock_err();
+            fprintf(stderr, "funeos: output: rate stage lock %zu KiB: %s, the open fails\n", stage_.lock_size() >> 10,
+                    strerror(open_err_));
+            break;
+        }
         if (open_at(in, channels, t, req, pp, refined))
             pcm_rate_ = t;
         else if (t != in.rate && nrefused_ < kStdRateCount)

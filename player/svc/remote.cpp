@@ -75,8 +75,6 @@ void chunk_free(uint8_t* p) { fa::chunk_pool().give(fa::ChunkOwner::Svc, p); }
 
 uint64_t remote_bytes() { return (uint64_t)fa::chunk_pool().mapped(fa::ChunkOwner::Svc) * kRemoteChunk; }
 
-uint32_t remote_unlocked() { return fa::chunk_pool().unlocked(fa::ChunkOwner::Svc); }
-
 uint32_t remote_reserved() { return fa::chunk_pool().reserved(fa::ChunkOwner::Svc); }
 
 RemoteRing::~RemoteRing() { drop_locked(); }

@@ -13,6 +13,7 @@ constexpr uint32_t kRsServoShift = 14;
 constexpr uint32_t kRsCoefCap = 48 * 1024;
 constexpr uint32_t kRsServoScale = 1u << 24;
 constexpr uint32_t kRsChunk = 8192;
+constexpr uint32_t kRsBufFrames = kRsChunk + 2 * kRsMaxTaps;
 
 class Resampler {
 public:
@@ -20,13 +21,13 @@ public:
     ~Resampler();
     Resampler(const Resampler&) = delete;
     Resampler& operator=(const Resampler&) = delete;
+    void alloc();
 
     static bool fits(uint32_t in_rate, uint32_t out_rate, uint32_t coef_cap);
     bool setup(uint32_t in_rate, uint32_t out_rate);
     bool setup_servo(uint32_t rate);
     void set_drift(int32_t ppb);
     void reset();
-    size_t lock();
     uint32_t run(const int32_t* in, uint32_t frames, int32_t* out, uint32_t cap, uint32_t* used = nullptr);
     uint32_t flush(int32_t* out, uint32_t cap);
     void cut(uint32_t frames);
@@ -43,9 +44,12 @@ public:
     uint32_t buffered() const { return have_ > pos_ ? have_ - pos_ : 0; }
     int32_t held() const { return int32_t(have_ - pos_); }
     int32_t drift() const { return drift_; }
+    const int32_t* coef() const { return coef_; }
+    size_t coef_bytes() const { return size_t(cap_) * sizeof(int32_t); }
+    const int32_t* buf() const { return buf_; }
+    size_t buf_bytes() const { return size_t(kRsBufFrames) * 2 * sizeof(int32_t); }
 
 private:
-    void alloc();
     void design(uint32_t phases, uint32_t taps, uint32_t rows, double fc);
     void compact();
     uint32_t produce(int32_t* out, uint32_t cap, uint32_t end);

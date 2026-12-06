@@ -45,14 +45,53 @@ size_t PipeSink::reserve()
 {
     if (ready_.load())
         return 0;
-    size_t q = kMaxBlock * 2 * sizeof(int32_t), r = kOutCap * 2 * sizeof(int32_t), b = kOutCap * 8;
-    q27_ = new int32_t[kMaxBlock * 2];
-    res_ = new int32_t[kOutCap * 2];
-    bytes_ = new uint8_t[kOutCap * 8];
-    size_t n = (mlock(q27_, q) == 0 ? q : 0) + (mlock(res_, r) == 0 ? r : 0) + (mlock(bytes_, b) == 0 ? b : 0);
-    n += rs_.lock();
+    if (!q27_) {
+        q27_ = new int32_t[kMaxBlock * 2];
+        res_ = new int32_t[kOutCap * 2];
+        bytes_ = new uint8_t[kOutCap * 8];
+    }
+    rs_.alloc();
+    const char* what = nullptr;
+    size_t size = 0, n = 0;
+    bool null = !rs_.coef() || !rs_.buf();
+    if (int e = lock_parts(what, size, n); e && (required_ || null)) {
+        fprintf(stderr, "funeos: engine lock %s %zu KiB: %s, the pipe is not used\n", what, size >> 10, strerror(e));
+        return 0;
+    }
     ready_.store(true, std::memory_order_release);
     return n;
+}
+
+int PipeSink::lock(bool, const char*& what, size_t& size)
+{
+    size_t n = 0;
+    return ready_.load() ? lock_parts(what, size, n) : 0;
+}
+
+int PipeSink::lock_parts(const char*& what, size_t& size, size_t& bytes)
+{
+    struct Part {
+        const char* what;
+        const void* p;
+        size_t n;
+    } parts[] = {
+        {"pipe q27", q27_, kMaxBlock * 2 * sizeof(int32_t)},
+        {"pipe out", res_, kOutCap * 2 * sizeof(int32_t)},
+        {"pipe bytes", bytes_, kOutCap * 8},
+        {"pipe resampler", rs_.coef(), rs_.coef_bytes()},
+        {"pipe resampler", rs_.buf(), rs_.buf_bytes()},
+    };
+    int err = 0;
+    for (const Part& t : parts) {
+        if (t.p && mlock(t.p, t.n) == 0) {
+            bytes += t.n;
+        } else if (!err) {
+            err = t.p ? errno : ENOMEM;
+            what = t.what;
+            size = t.n;
+        }
+    }
+    return err;
 }
 
 PipeSink::~PipeSink()

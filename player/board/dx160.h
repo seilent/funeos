@@ -106,6 +106,7 @@ constexpr uint64_t kGpuFloorHz = 576000000;
 constexpr uint64_t kGpuFloorRestHz = 200000000;
 constexpr bool kUiRt = false;
 constexpr bool kOutPace = false;
+constexpr bool kRtGrant = true;
 constexpr bool kWordResident = true;
 constexpr bool kWordColor = true;
 constexpr bool kWordNamed = true;

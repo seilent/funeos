@@ -627,6 +627,17 @@ strict_check() {
     echo "fw-$b: mixer controls $( (IFS=,; echo "${ctls[*]:-none}") ) in $2, remote module $([[ -n $sw ]] && echo present || echo "not needed")"
 }
 
+launch_check() {
+    local run=()
+    [[ ${2:-} != sudo ]] || run=(sudo -n)
+    "$repo/build/lib/trait.sh" "$b" kRtGrant > /dev/null || die "no kRtGrant in the $b board facts"
+    [[ $("$repo/build/lib/trait.sh" "$b" kRtGrant) == 1 ]] || return 0
+    "${run[@]}" "$repo/build/lib/launchcheck.sh" "$1" ||
+        die "the launch chain changes the player's uid, capabilities, limits, cgroup, RT runtime or SELinux state"
+    echo "fw-$b: the player starts from rcS, S92 and funeos.sh with init's uid, capabilities and limits," \
+        "no cgroup, RT runtime or SELinux change"
+}
+
 cmd_verify() {
     local bad s92 p type mode from base want have got id web faces f mo inits bs reports rc
     t=$dir/verify
@@ -771,6 +782,7 @@ EOF
     sudo -n grep -qF '"$r/usr/bin/adbon"' "$t/rn/usr/bin/funeos.sh" || die "the launcher does not start adb"
     [[ -z $(sudo -n find "$t/rn/etc/init.d" -maxdepth 1 -name 'S92*' ! -name S92_03_start_music_player) ]] ||
         die "another S92 script"
+    launch_check "$t/rn" sudo
     for p in "${execs[@]}"; do
         sudo -n test -x "$t/rn/$p" || die "$p not executable in the image"
     done
@@ -1543,6 +1555,7 @@ EOF
     cmp -s "$t/rn/usr/share/doc/funeos/licenses/linux.txt" "$repo/kernel/COPYING" ||
         die "usr/share/doc/funeos/licenses/linux.txt is not kernel/COPYING"
     "$repo/build/lib/devcheck.sh" "$t/rn" "$bb/busybox.config" || die "/dev is not the kernel's devtmpfs alone"
+    launch_check "$t/rn"
     if package bt; then
         python3 - "$t/rn" "$b" usr/bin/funeos usr/libexec/funeos-bt/bluetoothd usr/libexec/funeos-bt/bluealsad <<'EOF' || die "a system bus client dials another socket than the bus listens on"
 import os

@@ -50,12 +50,13 @@ inline int volume_index(int value)
     return i;
 }
 
-enum class LiveEnd : uint32_t { None, Eof, ReadError, PollError, Fionread, Command };
+enum class LiveEnd : uint32_t { None, Eof, ReadError, PollError, Fionread, Command, Lock };
 
 inline const char* live_end_name(uint32_t why)
 {
-    static const char* const names[] = {"none", "end of file", "read error", "poll error", "FIONREAD", "command"};
-    return why <= uint32_t(LiveEnd::Command) ? names[why] : "?";
+    static const char* const names[] = {"none", "end of file", "read error", "poll error", "FIONREAD", "command",
+                                        "lock"};
+    return why <= uint32_t(LiveEnd::Lock) ? names[why] : "?";
 }
 
 struct EngineEvent {
@@ -508,6 +509,7 @@ public:
         drop_wait_ms_.store(ramp_ms, std::memory_order_relaxed);
     }
     void set_out_pace(bool on) { out_pace_ = on; }
+    void set_rt_required(bool on) { rt_required_ = on; }
     uint32_t out_paces() const { return out_paces_.load(std::memory_order_relaxed); }
     uint32_t out_pace_arms() const { return out_arms_.load(std::memory_order_relaxed); }
     bool start_pace() const { return start_on_.load(); }
@@ -666,7 +668,7 @@ private:
         (void)n;
     }
     void free_retired();
-    void lock_image();
+    bool lock_image(bool lock);
 
     Sink* sink_;
     Mixer* mixer_;
@@ -808,6 +810,7 @@ private:
     std::atomic<int> nos_want_{-1};
     int vol_held_ = -1;
     bool rt_ = false;
+    bool rt_required_ = false;
     bool silent_ = false;
     std::atomic<uint32_t> req_period_{0};
     std::atomic<uint32_t> req_count_{0};
@@ -857,6 +860,8 @@ private:
     std::atomic<int> mix_tid_{0};
     static constexpr int kNoNice = INT32_MIN;
     std::atomic<int> dec_nice_{kNoNice};
+    std::atomic<int> dec_first_{-1};
+    std::atomic<int> out_stack_{-1};
     std::atomic<uint32_t> xruns_{0};
     std::atomic<uint32_t> play_gen_{0};
     std::atomic<uint32_t> fg_seq_{0};

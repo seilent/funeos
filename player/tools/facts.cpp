@@ -417,6 +417,7 @@ int values()
     FD_TRAIT(kUiRt) FD_TRAIT(kOutPace) FD_TRAIT(kWordResident) FD_TRAIT(kWordColor) FD_TRAIT(kWordNamed)
     FD_TRAIT(kMoveMaskResident) FD_TRAIT(kPressArriveHome) FD_TRAIT(kTilePrewarm) FD_TRAIT(kHasNav) FD_TRAIT(kScaleRow)
     FD_TRAIT(kBackgroundRow)
+    FD_TRAIT(kRtGrant)
     FD_TRAIT(kBootLogo) FD_TRAIT(kRescue) FD_TRAIT(kRescueKey) FD_TRAIT(kHasWifi)
     FD_TRAIT(kWifi24Only) FD_TRAIT(kWifiHelperMs) FD_TRAIT(kAicWifiHelperMs) FD_TRAIT(kWebPeers) FD_TRAIT(kSleep)
     FD_TRAIT(kLateStage) FD_TRAIT(kLdacSink) FD_TRAIT(kNumidMute) FD_TRAIT(kNumidPort) FD_TRAIT(kNumidFilter)
@@ -534,6 +535,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kGpuFloorNode", board::kGpuFloorNode);
     num("kGpuFloorRestHz", static_cast<long long>(board::kGpuFloorRestHz));
     flag("kUiRt", board::kUiRt);
+    flag("kRtGrant", board::kRtGrant);
     text("kJackKind", name(board::kJackKind));
     num("kMem.prefetch", static_cast<long long>(board::kMem.prefetch));
     flag("kHosted", board::kHosted);

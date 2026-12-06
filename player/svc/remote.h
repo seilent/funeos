@@ -27,7 +27,6 @@ constexpr size_t kRemoteTombs = 16;
 static_assert(kRemoteChunk == fa::kPoolChunk, "a svc ring chunk is a pool chunk");
 
 uint64_t remote_bytes();
-uint32_t remote_unlocked();
 uint32_t remote_reserved();
 
 class RemoteHub;

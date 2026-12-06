@@ -4,13 +4,11 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <sys/mman.h>
 
 namespace fa {
 
 namespace {
 
-constexpr uint32_t kBufFrames = kRsChunk + 2 * kRsMaxTaps;
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kCut = 0.92;
 constexpr uint32_t kHalfMinOut = 352800;
@@ -95,8 +93,10 @@ Resampler::Resampler(uint32_t coef_cap, bool half, bool sig, bool later) : cap_(
 
 void Resampler::alloc()
 {
-    coef_ = static_cast<int32_t*>(calloc(cap_, sizeof(int32_t)));
-    buf_ = static_cast<int32_t*>(calloc(size_t(kBufFrames) * 2, sizeof(int32_t)));
+    if (!coef_)
+        coef_ = static_cast<int32_t*>(calloc(cap_, sizeof(int32_t)));
+    if (!buf_)
+        buf_ = static_cast<int32_t*>(calloc(size_t(kRsBufFrames) * 2, sizeof(int32_t)));
 }
 
 Resampler::~Resampler()
@@ -230,14 +230,6 @@ void Resampler::set_drift(int32_t ppb)
     step_r_ = uint32_t(step % den_);
 }
 
-size_t Resampler::lock()
-{
-    if (!coef_)
-        alloc();
-    size_t c = size_t(cap_) * sizeof(int32_t), b = size_t(kBufFrames) * 2 * sizeof(int32_t);
-    return (mlock(coef_, c) == 0 ? c : 0) + (mlock(buf_, b) == 0 ? b : 0);
-}
-
 void Resampler::reset()
 {
     frac_ = 0;
@@ -261,7 +253,7 @@ uint32_t Resampler::flush(int32_t* out, uint32_t cap)
     if (!active_)
         return 0;
     uint32_t pad = taps_ / 2;
-    if (have_ + pad > kBufFrames)
+    if (have_ + pad > kRsBufFrames)
         compact();
     uint32_t end = have_;
     memset(buf_ + size_t(have_) * 2, 0, size_t(pad) * 2 * sizeof(int32_t));
@@ -278,7 +270,7 @@ void Resampler::cut(uint32_t frames)
 
 int32_t* Resampler::window(uint32_t& room)
 {
-    room = kBufFrames - have_;
+    room = kRsBufFrames - have_;
     return buf_ + size_t(have_) * 2;
 }
 
@@ -332,7 +324,7 @@ uint32_t Resampler::run(const int32_t* in, uint32_t frames, int32_t* out, uint32
     }
     uint32_t made = 0, took = 0;
     while (took < frames && made < cap) {
-        uint32_t n = std::min(frames - took, kBufFrames - have_);
+        uint32_t n = std::min(frames - took, kRsBufFrames - have_);
         memcpy(buf_ + size_t(have_) * 2, in + size_t(took) * 2, size_t(n) * 2 * sizeof(int32_t));
         have_ += n;
         took += n;

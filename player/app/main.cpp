@@ -11733,7 +11733,7 @@ int main(int argc, char** argv)
 #else
     const uint32_t svc_chunks = 0;
 #endif
-    fa::ChunkPool stream_pool(board::kStreamPoolChunks, svc_chunks, kPhoneChunks);
+    fa::ChunkPool stream_pool(board::kStreamPoolChunks, svc_chunks, kPhoneChunks, board::kRtGrant);
     fa::set_chunk_pool(&stream_pool);
     auto debug_log = [] {
         log_info_set(env("FUNEOS_LOG_INFO", "0") == "1" ||
@@ -12100,6 +12100,7 @@ int main(int argc, char** argv)
     std::unique_ptr<fa::BoardMixer> mixer;
 #endif
     fa::PipeSink bt_pipe;
+    bt_pipe.require(board::kRtGrant);
     std::unique_ptr<fa::RouteSink> route;
 #if defined(FD_ALSA) && defined(FD_BOARD_PB)
     std::unique_ptr<fa::NamedSink> named;
@@ -12123,6 +12124,7 @@ int main(int argc, char** argv)
             engine->set_coax_route(wired.get());
             engine->set_codec_ramp(board::kCodecSzcParam, board::kCodecPcmMuteMs, board::kCodecRampMuteMs);
             engine->defer_start();
+            engine->set_rt_required(board::kRtGrant);
         } else {
             fprintf(stderr, "funeos: no audio output on %s\n", board::kName);
         }
@@ -12147,6 +12149,7 @@ int main(int argc, char** argv)
         access((dev_dir + "/nullsink").c_str(), F_OK) == 0) {
         null_sink = std::make_unique<fa::NullSink>();
         engine = std::make_unique<fa::Engine>(null_sink.get(), nullptr);
+        engine->set_rt_required(board::kRtGrant);
         if (engine->start(10))
             log_info("funeos: audio output null sink (dev/nullsink)\n");
         else
@@ -12318,11 +12321,14 @@ int main(int argc, char** argv)
         }
         bo.reserve_pipe = [&bt_pipe] {
             if (bt_pipe.ready())
-                return;
+                return true;
             int64_t t0 = now_ns();
             size_t n = bt_pipe.reserve();
+            if (!bt_pipe.ready())
+                return false;
             log_info("funeos: bluetooth pipe reserved, locked %zu KiB in %lld us\n", n >> 10,
                      (long long)((now_ns() - t0) / 1000));
+            return true;
         };
         bt = std::make_unique<Bt>(bo);
     }

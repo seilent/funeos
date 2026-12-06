@@ -4937,11 +4937,18 @@ void BtCore::open_pcm(const std::string& path)
     for (auto& o : opens_)
         if (o.second.first == path && o.second.second == c->seq)
             return;
-    if (uint32_t id = call(kBluealsa, path, "org.bluealsa.PCM1", "Open")) {
-        opens_[id] = {path, c->seq};
-        if (c->transport == "A2DP-source")
-            port_.reserve_pipe();
+    if (c->transport == "A2DP-source" && !port_.reserve_pipe()) {
+        BtEvent e;
+        e.type = BtEvent::OpenFailed;
+        e.path = path;
+        e.value = "pipe lock";
+        ev_.push_back(e);
+        post(BtEvent::AudioFailed, c->device);
+        dirty_ = true;
+        return;
     }
+    if (uint32_t id = call(kBluealsa, path, "org.bluealsa.PCM1", "Open"))
+        opens_[id] = {path, c->seq};
 }
 
 void BtCore::release_pcm(const std::string& path, bool reopen)

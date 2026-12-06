@@ -112,6 +112,7 @@ trait kTilePrewarm 0
 trait kHasNav 1
 trait kScaleRow 1
 trait kBackgroundRow 0
+trait kRtGrant 0
 trait kBootLogo 0
 trait kRescue 0
 trait kRescueKey -1

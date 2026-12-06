@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -25,13 +26,13 @@ constexpr uint32_t kKeepStepMs = 100, kKeepStepMaxMs = 1000;
 constexpr uint32_t kNosMaxRate = 352800;
 constexpr int kVolTickMs = 20;
 
-__attribute__((noinline)) void thread_setup(std::atomic<int>& tid)
+__attribute__((noinline)) int thread_setup(std::atomic<int>& tid)
 {
     tid = thread_id();
     volatile uint8_t touch[64 * 1024];
     for (size_t i = 0; i < sizeof touch; i += 1024)
         touch[i] = 0;
-    mlock(const_cast<uint8_t*>(touch), sizeof touch);
+    return mlock(const_cast<uint8_t*>(touch), sizeof touch) == 0 ? 0 : errno;
 }
 
 double ts_sec(const timespec& t)
@@ -311,7 +312,7 @@ bool Engine::mix_wait(uint32_t seq)
     sink_->waiting(Wait::Mixer);
     bool ok = true;
     while (!acked())
-        if (out_w_.wait_deadline(WakeAck | WakeCmd, until, 100, acked) == WaitEnd::TimedOut) {
+        if (out_w_.wait_deadline(WakeAck | WakeCmd, until, acked) == WaitEnd::TimedOut) {
             ok = acked();
             break;
         }
@@ -321,7 +322,7 @@ bool Engine::mix_wait(uint32_t seq)
 
 void Engine::output_loop()
 {
-    thread_setup(out_tid_);
+    out_stack_.store(thread_setup(out_tid_));
     if (out_power_)
         mix_post(MixPower, 0);
 
@@ -1403,11 +1404,11 @@ void Engine::output_loop()
             ns = lpa_refill_wait_ns(Engine::clock_ns(CLOCK_BOOTTIME), lp_step_boot, ns);
         int64_t until = backstop(ns);
         auto ready = [&]() { return cmd_ready() || (on_change && want_long() != deep); };
-        if (out_w_.wait(WakeCmd, until, 1000, ready, use_fd ? sink_->poll_fd() : -1, POLLOUT) == WaitEnd::FdError) {
+        if (out_w_.wait(WakeCmd, until, ready, use_fd ? sink_->poll_fd() : -1, POLLOUT) == WaitEnd::FdError) {
             if (sink_->broken())
                 lp_err = true;
             else
-                out_w_.wait(WakeCmd, until, 1000, ready);
+                out_w_.wait(WakeCmd, until, ready);
         }
         update_position();
         lp_publish();
@@ -1532,7 +1533,7 @@ void Engine::output_loop()
             if (!room) {
                 if (quit_.load() || Engine::clock_ns(CLOCK_MONOTONIC) - t0 > lp_nostep_ns)
                     break;
-                if (out_w_.wait(0, backstop(lp_period_ns()), 1000, [&]() { return quit_.load(); }, sink_->poll_fd(),
+                if (out_w_.wait(0, backstop(lp_period_ns()), [&]() { return quit_.load(); }, sink_->poll_fd(),
                                 POLLOUT) == WaitEnd::FdError)
                     break;
                 continue;
@@ -2830,7 +2831,7 @@ void Engine::output_loop()
             return false;
         out_paces_.fetch_add(1, std::memory_order_relaxed);
         int64_t held = dl_now();
-        out_w_.wait(WakeCmd, pace_t0 + int64_t(k + 1) * per, 1000, cmd_ready);
+        out_w_.wait(WakeCmd, pace_t0 + int64_t(k + 1) * per, cmd_ready);
         dl_hold(held);
         return true;
     };
@@ -2847,7 +2848,7 @@ void Engine::output_loop()
         }
         dl_pend = dl_own;
         int64_t held = dl_now();
-        out_w_.wait(WakeCmd | WakeData, backstop(period_ns()), 1000, [&]() { return cmd_ready() || two(); });
+        out_w_.wait(WakeCmd | WakeData, backstop(period_ns()), [&]() { return cmd_ready() || two(); });
         dl_hold(held);
         dl_check();
         return true;
@@ -2963,7 +2964,7 @@ void Engine::output_loop()
                 continue;
             }
             if (jack_grace_.load(std::memory_order_acquire) && Engine::clock_ns(CLOCK_MONOTONIC) < grace_end) {
-                out_w_.wait_deadline(WakeCmd, grace_end, 5000, [&]() { return quit_.load(); });
+                out_w_.wait_deadline(WakeCmd, grace_end, [&]() { return quit_.load(); });
                 continue;
             }
             stuck_lost();
@@ -3164,15 +3165,15 @@ void Engine::output_loop()
             stop_keep_clock();
             sink_open_ = open;
             if (resume_jack)
-                out_w_.wait_deadline(WakeCmd, jack_wait_until, 5000, jack_ready);
+                out_w_.wait_deadline(WakeCmd, jack_wait_until, jack_ready);
             else
-                out_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready);
+                out_w_.wait(WakeCmd, second_backstop(), cmd_ready);
             continue;
         }
         if (rb_hold) {
             stop_keep_clock();
             sink_open_ = open;
-            out_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready);
+            out_w_.wait(WakeCmd, second_backstop(), cmd_ready);
             continue;
         }
         if (open && lng && lp_gate())
@@ -3181,7 +3182,7 @@ void Engine::output_loop()
             pay_owed();
         if (quiet && !open && !(r && dead(r->gen))) {
             sink_open_ = open;
-            out_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready);
+            out_w_.wait(WakeCmd, second_backstop(), cmd_ready);
             continue;
         }
         if (quiet && (!r || !quiet_left) && (!r || !dead(r->gen))) {
@@ -3229,7 +3230,7 @@ void Engine::output_loop()
             if (open)
                 sink_->waiting(Wait::Starve);
             int64_t held = dl_now();
-            out_w_.wait(WakeCmd | WakeData, open ? backstop(period_ns()) : second_backstop(), open ? 1000 : 5000,
+            out_w_.wait(WakeCmd | WakeData, open ? backstop(period_ns()) : second_backstop(),
                         [&]() { return cmd_ready() || ring_.has_data(); });
             if (open) {
                 sink_->waiting(Wait::None);
@@ -3327,7 +3328,7 @@ void Engine::output_loop()
         if (!open && dac_gated()) {
             stop_keep_clock();
             sink_open_ = open;
-            out_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready);
+            out_w_.wait(WakeCmd, second_backstop(), cmd_ready);
             continue;
         }
         if (!open)
@@ -3336,7 +3337,7 @@ void Engine::output_loop()
             if (jack_wait()) {
                 stop_keep_clock();
                 sink_open_ = open;
-                out_w_.wait_deadline(WakeCmd, jack_wait_until, 5000, jack_ready);
+                out_w_.wait_deadline(WakeCmd, jack_wait_until, jack_ready);
                 continue;
             }
             sink_lost(jack_why());
@@ -3347,7 +3348,7 @@ void Engine::output_loop()
             t_from = mono_ns();
         if (!open && t_due && !(r->fmt.pad & kLiveFlag) && mono_ns() < t_due) {
             sink_open_ = open;
-            out_w_.wait_deadline(WakeCmd, t_due, 5000, cmd_ready);
+            out_w_.wait_deadline(WakeCmd, t_due, cmd_ready);
             continue;
         }
         if (!open) {
@@ -3369,7 +3370,7 @@ void Engine::output_loop()
                     if (left > 0)
                         until = std::min(until, mono_ns() + left);
                 }
-                out_w_.wait(WakeCmd, until, 1000, cmd_ready);
+                out_w_.wait(WakeCmd, until, cmd_ready);
                 continue;
             }
         }
@@ -3401,7 +3402,7 @@ void Engine::output_loop()
                     sink_open_ = open;
                     sink_->waiting(Wait::Live);
                     int64_t held = dl_now();
-                    out_w_.wait(WakeCmd | WakeData, backstop(period_ns()), 2000, [&]() {
+                    out_w_.wait(WakeCmd | WakeData, backstop(period_ns()), [&]() {
                         return cmd_ready() || live_eof_.load() || live_frames() >= want;
                     });
                     sink_->waiting(Wait::None);

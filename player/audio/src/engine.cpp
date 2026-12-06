@@ -58,19 +58,50 @@ private:
     std::function<bool()> stop_;
 };
 
-size_t lock_range(const void* lo, const void* hi)
+struct LockPass {
+    bool lock = true;
+    size_t bytes = 0;
+    int err = 0;
+    const char* what = nullptr;
+    size_t size = 0;
+    bool null = false;
+};
+
+void lock_range(LockPass& p, const char* what, const void* lo, const void* hi)
 {
     uintptr_t page = uintptr_t(sysconf(_SC_PAGESIZE));
     uintptr_t a = uintptr_t(lo) & ~(page - 1);
     uintptr_t b = (uintptr_t(hi) + page - 1) & ~(page - 1);
-    if (b <= a || mlock(reinterpret_cast<void*>(a), b - a) != 0)
-        return 0;
-    return b - a;
+    if (b <= a)
+        return;
+    if (!p.lock) {
+        munlock(reinterpret_cast<void*>(a), b - a);
+    } else if (mlock(reinterpret_cast<void*>(a), b - a) == 0) {
+        p.bytes += b - a;
+    } else if (!p.err) {
+        p.err = errno;
+        p.what = what;
+        p.size = b - a;
+    }
+}
+
+void lock_range(LockPass& p, const char* what, const void* lo, size_t n)
+{
+    if (lo) {
+        lock_range(p, what, lo, static_cast<const char*>(lo) + n);
+    } else if (p.lock) {
+        p.null = true;
+        if (!p.err) {
+            p.err = ENOMEM;
+            p.what = what;
+            p.size = n;
+        }
+    }
 }
 
 int lock_writable(dl_phdr_info* info, size_t, void* data)
 {
-    size_t* total = static_cast<size_t*>(data);
+    LockPass& pass = *static_cast<LockPass*>(data);
     for (int i = 0; i < info->dlpi_phnum; i++) {
         const ElfW(Phdr)& p = info->dlpi_phdr[i];
         if (p.p_type != PT_LOAD || !(p.p_flags & PF_W))
@@ -79,10 +110,11 @@ int lock_writable(dl_phdr_info* info, size_t, void* data)
         const char* hi = lo + p.p_memsz;
         uintptr_t cut = uintptr_t(__nolock_start), cut_end = uintptr_t(__nolock_end);
         if (cut && cut_end > cut && cut >= uintptr_t(lo) && cut_end <= uintptr_t(hi)) {
-            *total += lock_range(lo, __nolock_start) + lock_range(__nolock_end, hi);
+            lock_range(pass, "data", lo, __nolock_start);
+            lock_range(pass, "data", __nolock_end, hi);
             continue;
         }
-        *total += lock_range(lo, hi);
+        lock_range(pass, "data", lo, hi);
     }
     return 1;
 }
@@ -142,8 +174,8 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
                 eq_budget_[o][r][c] = int8_t(eq_budget(EqOut(o) == EqOut::Pipe, kEqRateList[r], c));
     ring_.set_wakers(&out_w_, &dec_w_);
     ev_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (!out_w_.ok() || !dec_w_.ok() || !mix_w_.ok() || ev_fd_ < 0)
-        fprintf(stderr, "funeos: engine eventfd: %s, the engine threads poll\n", strerror(errno));
+    if (!out_w_.ok() || !dec_w_.ok() || !mix_w_.ok() || !prime_w_.ok() || ev_fd_ < 0)
+        fprintf(stderr, "funeos: engine eventfd: %s, the engine does not start\n", strerror(errno));
 }
 
 Engine::~Engine()
@@ -181,24 +213,37 @@ Engine::~Engine()
     delete[] x_buf_;
 }
 
-void Engine::lock_image()
+bool Engine::lock_image(bool lock)
 {
-    locked_bytes_ = 0;
-    rt_bytes_ = 0;
-    if (__rt_start && uintptr_t(__rt_end) > uintptr_t(__rt_start)) {
-        rt_bytes_ = lock_range(__rt_start, __rt_end);
-        locked_bytes_ += rt_bytes_;
+    LockPass p;
+    p.lock = lock;
+    if (__rt_start && uintptr_t(__rt_end) > uintptr_t(__rt_start))
+        lock_range(p, "rt", __rt_start, __rt_end);
+    size_t rt = p.bytes;
+    dl_iterate_phdr(lock_writable, &p);
+    lock_range(p, "ring", ring_.data(), ring_.data() + ring_.capacity());
+    lock_range(p, "work", work_, work_ + kMaxBlock * 2);
+    lock_range(p, "out", outbuf_, outbuf_ + kMaxBlock * 2 * 4);
+    lock_range(p, "hist", hist_, hist_ + kHistFrames * 2 * 4);
+    lock_range(p, "hist in", hist_in_, hist_in_ + kHistFrames * 2);
+    lock_range(p, "stats", stats_, stats_ + kMaxStreams);
+    lock_range(p, "live in", live_in_, live_in_ + kMaxBlock * 2);
+    if (live_locked_) {
+        lock_range(p, "live resampler", live_rs_.coef(), live_rs_.coef_bytes());
+        lock_range(p, "live resampler", live_rs_.buf(), live_rs_.buf_bytes());
     }
-    dl_iterate_phdr(lock_writable, &locked_bytes_);
-    locked_bytes_ += lock_range(ring_.data(), ring_.data() + ring_.capacity());
-    locked_bytes_ += lock_range(work_, work_ + kMaxBlock * 2);
-    locked_bytes_ += lock_range(outbuf_, outbuf_ + kMaxBlock * 2 * 4);
-    locked_bytes_ += lock_range(hist_, hist_ + kHistFrames * 2 * 4);
-    locked_bytes_ += lock_range(hist_in_, hist_in_ + kHistFrames * 2);
-    locked_bytes_ += lock_range(stats_, stats_ + kMaxStreams);
-    locked_bytes_ += lock_range(live_in_, live_in_ + kMaxBlock * 2);
-    locked_bytes_ += live_locked_ ? live_rs_.lock() : 0;
-    locked_bytes_ += stage_rs_.lock();
+    lock_range(p, "stage resampler", stage_rs_.coef(), stage_rs_.coef_bytes());
+    lock_range(p, "stage resampler", stage_rs_.buf(), stage_rs_.buf_bytes());
+    if (!lock)
+        return true;
+    rt_bytes_ = rt;
+    locked_bytes_ = p.bytes;
+    if (!p.err || (!rt_required_ && !p.null))
+        return true;
+    fprintf(stderr, "funeos: engine lock %s %zu KiB: %s, the engine does not start\n", p.what, p.size >> 10,
+            strerror(p.err));
+    lock_image(false);
+    return false;
 }
 
 bool Engine::start(int rt_priority)
@@ -211,12 +256,51 @@ bool Engine::start(int rt_priority)
         fprintf(stderr, "funeos: engine read ahead or crossfade buffer not allocated, the engine does not start\n");
         return false;
     }
+    if (!out_w_.ok() || !dec_w_.ok() || !mix_w_.ok() || !prime_w_.ok() || ev_fd_ < 0)
+        return false;
     take_pre(false);
-    lock_image();
+    if (!lock_image(true))
+        return false;
+    const char* what = "";
+    size_t size = 0;
+    if (int e = sink_->lock(rt_required_, what, size); e && rt_required_) {
+        fprintf(stderr, "funeos: engine lock %s %zu KiB: %s, the engine does not start\n", what, size >> 10,
+                strerror(e));
+        lock_image(false);
+        return false;
+    }
     if (mix_held_) {
         pthread_join(mix_thread_, nullptr);
         mix_held_ = false;
     }
+    bool dec_made = false, out_made = false;
+    auto fail = [&]() {
+        quit_ = true;
+        rt_clk_on_[0] = rt_clk_on_[1] = false;
+        if (out_made) {
+            out_w_.wake_all();
+            pthread_join(out_thread_, nullptr);
+        }
+        if (dec_made) {
+            dec_w_.wake_all();
+            pthread_join(dec_thread_, nullptr);
+        }
+        stop_prime();
+        mix_quit_ = true;
+        if (mix_started_) {
+            mix_w_.wake_all();
+            pthread_join(mix_thread_, nullptr);
+        }
+        mix_started_ = false;
+        lock_image(false);
+        return false;
+    };
+    auto first = [](std::atomic<int>& a) {
+        int e;
+        while ((e = a.load()) < 0)
+            sleep_us(100);
+        return e;
+    };
     quit_ = false;
     sink_->bind_quit(&quit_);
     uint32_t pv = 0;
@@ -236,33 +320,45 @@ bool Engine::start(int rt_priority)
             mixer_->set_dop(false);
         int l = -1, r = -1;
         orig_volume_ = fd::board::kMixerReadback && mixer_->get_volume(l, r) ? std::max(l, r) : kSafeVolume;
-        mix_started_ = pthread_create(&mix_thread_, nullptr, mixer_main, this) == 0;
+        int ce = pthread_create(&mix_thread_, nullptr, mixer_main, this);
+        mix_started_ = ce == 0;
+        if (ce && rt_required_) {
+            fprintf(stderr, "funeos: engine mixer thread: %s, the engine does not start\n", strerror(ce));
+            return fail();
+        }
         if (mix_started_)
             pthread_setname_np(mix_thread_, "fd-mixer");
         if (mix_started_ && rt_priority > kMixPriority) {
             sched_param sp{};
             sp.sched_priority = kMixPriority;
-            rt_clk_on_[1] = pthread_setschedparam(mix_thread_, SCHED_FIFO, &sp) == 0 &&
-                            pthread_getcpuclockid(mix_thread_, &rt_clk_[1]) == 0;
+            int e = pthread_setschedparam(mix_thread_, SCHED_FIFO, &sp);
+            rt_clk_on_[1] = e == 0 && pthread_getcpuclockid(mix_thread_, &rt_clk_[1]) == 0;
+            if (e && rt_required_) {
+                fprintf(stderr, "funeos: engine mixer thread SCHED_FIFO %d: %s, the engine does not start\n",
+                        kMixPriority, strerror(e));
+                return fail();
+            }
         }
     }
     dec_nice_.store(kNoNice, std::memory_order_relaxed);
-    prime_started_ = pthread_create(&prime_thread_, nullptr, prime_main, this) == 0;
+    dec_first_.store(-1);
+    out_stack_.store(-1);
+    int pe = pthread_create(&prime_thread_, nullptr, prime_main, this);
+    prime_started_ = pe == 0;
+    if (pe && rt_required_) {
+        fprintf(stderr, "funeos: engine prime thread: %s, the engine does not start\n", strerror(pe));
+        return fail();
+    }
     if (prime_started_)
         pthread_setname_np(prime_thread_, "fd-prime");
-    if (pthread_create(&dec_thread_, nullptr, decode_main, this) != 0) {
-        quit_ = true;
-        rt_clk_on_[1] = false;
-        stop_prime();
-        mix_quit_ = true;
-        if (mix_started_) {
-            mix_w_.wake_all();
-            pthread_join(mix_thread_, nullptr);
-        }
-        mix_started_ = false;
-        return false;
-    }
+    if (pthread_create(&dec_thread_, nullptr, decode_main, this) != 0)
+        return fail();
+    dec_made = true;
     pthread_setname_np(dec_thread_, "fd-decode");
+    if (int e = rt_required_ ? first(dec_first_) : 0) {
+        fprintf(stderr, "funeos: engine decode nice -5: %s, the engine does not start\n", strerror(e));
+        return fail();
+    }
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, 256 * 1024);
@@ -271,15 +367,25 @@ bool Engine::start(int rt_priority)
     if (rt_priority > 0) {
         sched_param sp{};
         sp.sched_priority = rt_priority;
+        int e = 0;
 #if defined(__ANDROID_API__) && __ANDROID_API__ < 28
         out_started = pthread_create(&out_thread_, &attr, output_main, this) == 0;
-        rt_ = out_started && pthread_setschedparam(out_thread_, SCHED_FIFO, &sp) == 0;
+        e = out_started ? pthread_setschedparam(out_thread_, SCHED_FIFO, &sp) : 0;
+        rt_ = out_started && e == 0;
 #else
         pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);
         pthread_attr_setschedpolicy(&attr, SCHED_FIFO);
         pthread_attr_setschedparam(&attr, &sp);
-        rt_ = out_started = pthread_create(&out_thread_, &attr, output_main, this) == 0;
+        e = pthread_create(&out_thread_, &attr, output_main, this);
+        rt_ = out_started = e == 0;
 #endif
+        if (e && rt_required_) {
+            pthread_attr_destroy(&attr);
+            out_made = out_started;
+            fprintf(stderr, "funeos: engine output thread SCHED_FIFO %d: %s, the engine does not start\n",
+                    rt_priority, strerror(e));
+            return fail();
+        }
     }
     if (!out_started) {
         pthread_attr_destroy(&attr);
@@ -287,22 +393,16 @@ bool Engine::start(int rt_priority)
         pthread_attr_setstacksize(&attr, 256 * 1024);
         if (pthread_create(&out_thread_, &attr, output_main, this) != 0) {
             pthread_attr_destroy(&attr);
-            quit_ = true;
-            rt_clk_on_[1] = false;
-            dec_w_.wake_all();
-            pthread_join(dec_thread_, nullptr);
-            stop_prime();
-            mix_quit_ = true;
-            if (mix_started_) {
-                mix_w_.wake_all();
-                pthread_join(mix_thread_, nullptr);
-            }
-            mix_started_ = false;
-            return false;
+            return fail();
         }
     }
+    out_made = true;
     pthread_attr_destroy(&attr);
     pthread_setname_np(out_thread_, "fd-output");
+    if (int e = rt_required_ ? first(out_stack_) : 0) {
+        fprintf(stderr, "funeos: engine output stack lock 64 KiB: %s, the engine does not start\n", strerror(e));
+        return fail();
+    }
     rt_clk_on_[0] = rt_ && pthread_getcpuclockid(out_thread_, &rt_clk_[0]) == 0;
     if (void (*fn)() = start_fn_.load())
         fn();
@@ -1036,7 +1136,7 @@ void Engine::prime_loop()
                 if (s.ready_at(off, n) != Ready::Wait)
                     return true;
                 s.want_at(off, n, &prime_w_);
-                prime_w_.wait(WakeData | WakeCmd, mono_ns() + stream_step_ns(), 2000,
+                prime_w_.wait(WakeData | WakeCmd, mono_ns() + stream_step_ns(),
                               [&]() { return gone() || s.ready_at(off, n) != Ready::Wait; });
             }
         }, gone);
@@ -1309,7 +1409,7 @@ void Engine::mixer_loop()
     int cmd = 0;
     while (!mix_quit_) {
         bool watch = settle_watch_.load(std::memory_order_relaxed);
-        mix_w_.wait(WakeCmd | WakePrefs, watch ? mono_ns() + kSettlePollNs : second_backstop(), 5000, [&]() {
+        mix_w_.wait(WakeCmd | WakePrefs, watch ? mono_ns() + kSettlePollNs : second_backstop(), [&]() {
             int v = mix_want_.load();
             return mix_quit_.load() || !mix_q_.empty() || prefs_moved() || (!gated && v >= 0 && v != last);
         });
@@ -1358,7 +1458,10 @@ void Engine::decode_loop()
         return e;
     };
     int nice = -5;
-    bool slow_ok = renice(-5) == 0;
+    int e0 = renice(-5);
+    dec_first_.store(e0);
+    bool slow_ok = e0 == 0;
+    bool refused = false;
     auto set_nice = [&](int n) {
         if (n == -5)
             ui_floor_.store(UINT32_MAX, std::memory_order_release);
@@ -1367,6 +1470,13 @@ void Engine::decode_loop()
         int e = renice(n);
         if (e == 0) {
             nice = n;
+            refused = false;
+            return;
+        }
+        if (rt_required_) {
+            if (!refused)
+                fprintf(stderr, "funeos: decode nice %d refused: %s\n", n, strerror(e));
+            refused = true;
             return;
         }
         slow_ok = false;
@@ -1531,13 +1641,13 @@ void Engine::decode_loop()
         out_w_.wake(WakeCmd);
     };
     auto cmd_ready = [&]() { return !dec_cmds_.empty() || quit_.load(); };
-    auto idle_wait = [&]() { dec_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready); };
+    auto idle_wait = [&]() { dec_w_.wait(WakeCmd, second_backstop(), cmd_ready); };
     auto room_wait = [&](uint32_t need, uint64_t rate, bool batch) {
         ring_.want_room(need);
         int64_t until = room_backstop(need, rate);
         if (stalled)
             until = std::min(until, mono_ns() + stream_step_ns());
-        dec_w_.wait(WakeCmd | WakeRoom, until, 2000,
+        dec_w_.wait(WakeCmd | WakeRoom, until,
                     [&]() { return cmd_ready() || batch_on() != batch || ring_.has_room(need); });
         ring_.want_room(0);
     };
@@ -1683,7 +1793,7 @@ void Engine::decode_loop()
     auto stream_wait = [&](auto ready) {
         uint32_t room = stall_room();
         ring_.want_room(room);
-        dec_w_.wait(WakeCmd | WakeData | WakeRoom, mono_ns() + stream_step_ns(), 2000,
+        dec_w_.wait(WakeCmd | WakeData | WakeRoom, mono_ns() + stream_step_ns(),
                     [&]() { return ready() || (room && ring_.has_room(room)); });
         ring_.want_room(0);
     };
@@ -1796,10 +1906,25 @@ void Engine::decode_loop()
         live_pipe_ = 0;
         if (!live_locked_) {
             int64_t t0 = mono_ns();
-            size_t n = live_rs_.lock();
-            live_locked_ = true;
+            live_rs_.alloc();
+            LockPass p;
+            lock_range(p, "live resampler", live_rs_.coef(), live_rs_.coef_bytes());
+            lock_range(p, "live resampler", live_rs_.buf(), live_rs_.buf_bytes());
+            live_locked_ = !p.err || (!rt_required_ && !p.null);
+            if (!live_locked_) {
+                fprintf(stderr, "funeos: engine lock live resampler %zu KiB: %s, the live stream ends\n", p.size >> 10,
+                        strerror(p.err));
+                live_cur_ = c.key;
+                end_live(LiveEnd::Lock, p.err);
+                uint32_t pend = c.key;
+                live_pend_.compare_exchange_strong(pend, 0);
+                live_ended();
+                if (void (*fn)() = live_end_fn_.load())
+                    fn();
+                return;
+            }
             if (debug_.load(std::memory_order_relaxed))
-                fprintf(stderr, "funeos: live resampler reserved, locked %zu KiB in %lld us\n", n >> 10,
+                fprintf(stderr, "funeos: live resampler reserved, locked %zu KiB in %lld us\n", p.bytes >> 10,
                         (long long)((mono_ns() - t0) / 1000));
         }
         gen = next_gen++;
@@ -1846,7 +1971,7 @@ void Engine::decode_loop()
             if (void (*fn)() = live_end_fn_.load())
                 fn();
         };
-        WaitEnd e = dec_w_.wait(WakeCmd, second_backstop(), 10000, cmd_ready, live_fd);
+        WaitEnd e = dec_w_.wait(WakeCmd, second_backstop(), cmd_ready, live_fd);
         if (e == WaitEnd::FdError) {
             short rev = dec_w_.revents();
             int soerr = 0;
@@ -2796,7 +2921,7 @@ void Engine::decode_loop()
             uint32_t room = cap - high / 2 - (ring_.used_bytes() - std::min(ring_.used_bytes(), filled));
             int64_t to_low = std::max<int64_t>(int64_t(uint64_t(filled - high / 2) * 1000000000ull / rate), 2000000);
             ring_.want_room(room);
-            dec_w_.wait(WakeCmd | WakeRoom, std::min(hold_until, now + to_low), 2000,
+            dec_w_.wait(WakeCmd | WakeRoom, std::min(hold_until, now + to_low),
                         [&]() { return cmd_ready() || hold_ms_.load() != hold_seen || ring_.has_room(room); });
             ring_.want_room(0);
             continue;

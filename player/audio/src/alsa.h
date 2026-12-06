@@ -27,6 +27,11 @@ public:
     ~AlsaSink() override { close(); }
     bool open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req = SinkRequest{}) override;
     bool open_refused() const override { return open_refused_; }
+    int lock(bool required, const char*&, size_t&) override
+    {
+        stage_.require(required);
+        return 0;
+    }
     bool prepare() override;
     int write(const void* data, uint32_t frames) override;
     bool position(uint32_t& delay, timespec& ts) override;

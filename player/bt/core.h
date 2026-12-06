@@ -191,7 +191,7 @@ public:
     virtual bool queued_radio(int& n) = 0;
     virtual void fast_connectable(bool on) = 0;
     virtual int con_probe(const std::string& addr, int channel) = 0;
-    virtual void reserve_pipe() = 0;
+    virtual bool reserve_pipe() = 0;
 };
 
 class BtCore {

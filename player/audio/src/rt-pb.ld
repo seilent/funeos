@@ -3,7 +3,6 @@ SECTIONS
     .rtsetup :
     {
         */fa/output.o(.text.*thread_setup*)
-        */fa/resample.o(.text._ZN2fa9Resampler4lockEv)
     }
     .rt : ALIGN(4096)
     {

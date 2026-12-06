@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <sys/mman.h>
 
@@ -27,7 +28,7 @@ Kept& kept()
 
 }
 
-ChunkPool::ChunkPool(uint32_t cap, uint32_t svc_cap, uint32_t phone_cap) : cap_(cap)
+ChunkPool::ChunkPool(uint32_t cap, uint32_t svc_cap, uint32_t phone_cap, bool required) : cap_(cap), required_(required)
 {
     owners_[(int)ChunkOwner::Svc].cap = svc_cap;
     owners_[(int)ChunkOwner::Phone].cap = phone_cap;
@@ -80,15 +81,26 @@ uint8_t* ChunkPool::take(ChunkOwner o)
     bool tell = false;
     {
         std::lock_guard<std::mutex> g(mu_);
+        Owner& w = owners_[(int)o];
         if (locked) {
             locked_++;
             locked_peak_ = std::max(locked_peak_, locked_);
+            w.refused = false;
+        } else if (required_) {
+            w.mapped--;
+            tell = !w.refused;
+            w.refused = true;
         } else {
-            owners_[(int)o].unlocked++;
             unlocked_chunks_.push_back(static_cast<uint8_t*>(p));
             tell = !told_;
             told_ = true;
         }
+    }
+    if (!locked && required_) {
+        munmap(p, kPoolChunk);
+        if (tell)
+            fprintf(stderr, "funeos: stream pool chunk mlock: %s, the chunk is not taken\n", strerror(e));
+        return nullptr;
     }
     if (tell)
         fprintf(stderr, "funeos: stream pool chunk not locked in RAM: %s\n", strerror(e));
@@ -149,12 +161,6 @@ uint32_t ChunkPool::mapped(ChunkOwner o) const
     return owners_[(int)o].mapped;
 }
 
-uint32_t ChunkPool::unlocked(ChunkOwner o) const
-{
-    std::lock_guard<std::mutex> g(mu_);
-    return owners_[(int)o].unlocked;
-}
-
 uint32_t ChunkPool::locked() const
 {
     std::lock_guard<std::mutex> g(mu_);
@@ -190,9 +196,12 @@ void ChunkPool::keep_freed(bool on)
 
 ChunkPool& chunk_pool()
 {
-    static ChunkPool* fallback = new ChunkPool(64, 64, 0);
     ChunkPool* p = g_pool.load();
-    return p ? *p : *fallback;
+    if (!p) {
+        fprintf(stderr, "funeos: no stream chunk pool set\n");
+        abort();
+    }
+    return *p;
 }
 
 void set_chunk_pool(ChunkPool* p) { g_pool = p; }

@@ -207,6 +207,13 @@ public:
         return false;
     }
     virtual bool open_refused() const { return false; }
+    virtual int lock(bool required, const char*& what, size_t& size)
+    {
+        (void)required;
+        (void)what;
+        (void)size;
+        return 0;
+    }
 };
 
 class Mixer {

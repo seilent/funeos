@@ -1,4 +1,5 @@
 #include "ratestage.h"
+#include <cerrno>
 #include <sys/mman.h>
 
 namespace fa {
@@ -67,14 +68,21 @@ RateStage::~RateStage()
 
 bool RateStage::setup(uint32_t in_rate, uint32_t out_rate)
 {
+    lock_err_ = 0;
     if (!fits(in_rate, out_rate) || !rs_.setup(in_rate, out_rate))
         return false;
     if (rs_.active() && !locked_) {
-        rs_.lock();
-        mlock(q27_, kStageChunk * 2 * sizeof(int32_t));
-        mlock(res_, kStageOut * 2 * sizeof(int32_t));
-        mlock(bytes_, kStageOut * 8);
-        locked_ = true;
+        const void* p[] = {rs_.coef(), rs_.buf(), q27_, res_, bytes_};
+        size_t n[] = {rs_.coef_bytes(), rs_.buf_bytes(), kStageChunk * 2 * sizeof(int32_t),
+                      kStageOut * 2 * sizeof(int32_t), kStageOut * 8};
+        for (int i = 0; i < 5; i++)
+            if (mlock(p[i], n[i]) != 0 && !lock_err_) {
+                lock_err_ = errno;
+                lock_size_ = n[i];
+            }
+        locked_ = !required_ || !lock_err_;
+        if (!locked_)
+            return false;
     }
     tpdf_.s = kStageSeed;
     return true;

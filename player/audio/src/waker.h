@@ -49,9 +49,9 @@ public:
     short revents() const { return revents_; }
 
     template <typename Ready>
-    WaitEnd wait(uint32_t mask, int64_t until, long nap_us, Ready ready, int fd = -1, short events = POLLIN)
+    WaitEnd wait(uint32_t mask, int64_t until, Ready ready, int fd = -1, short events = POLLIN)
     {
-        WaitEnd e = run(mask, until, nap_us, ready, fd, events);
+        WaitEnd e = run(mask, until, ready, fd, events);
         timed_ = e == WaitEnd::TimedOut && efd_ >= 0 && ready_at_timeout_;
         if (e == WaitEnd::TimedOut)
             add(timeouts_);
@@ -59,9 +59,9 @@ public:
     }
 
     template <typename Ready>
-    WaitEnd wait_deadline(uint32_t mask, int64_t until, long nap_us, Ready ready)
+    WaitEnd wait_deadline(uint32_t mask, int64_t until, Ready ready)
     {
-        WaitEnd e = run(mask, until, nap_us, ready, -1, POLLIN);
+        WaitEnd e = run(mask, until, ready, -1, POLLIN);
         if (e == WaitEnd::TimedOut && mono_ns() < until)
             return WaitEnd::Woken;
         if (e == WaitEnd::TimedOut)
@@ -122,7 +122,7 @@ private:
     }
 
     template <typename Ready>
-    WaitEnd run(uint32_t mask, int64_t until, long nap_us, Ready& ready, int fd, short events)
+    WaitEnd run(uint32_t mask, int64_t until, Ready& ready, int fd, short events)
     {
         add(waits_);
         armed_.store(mask, std::memory_order_relaxed);
@@ -143,8 +143,6 @@ private:
         for (;;) {
             int64_t left = until - mono_ns();
             int64_t ms = left <= 0 ? 0 : std::min<int64_t>((left + 999999) / 1000000, INT_MAX);
-            if (efd_ < 0)
-                ms = std::min<int64_t>(ms, (nap_us + 999) / 1000);
             r = ::poll(p, n, int(ms));
             if (r >= 0 || errno != EINTR)
                 break;

@@ -52,7 +52,7 @@ SECTIONS
         */fa/engine.o(.text._ZN2fa6WakerT*)
         *(.text*._ZNK2fa4Sink3dacEv .text*._ZNK2fa4Sink8next_dacEv .text*._ZNK2fa4Sink6brokenEv .text*._ZNK2fa4Sink7own_dacEv
           .text*._ZNK2fa4Sink7droppedEv .text*._ZNK2fa4Sink3lpaEv .text*._ZNK2fa4Sink11native_rateERKNS_9PcmFormatE
-          .text*._ZN2fa4Sink9bind_quitEPKSt6atomicIbE)
+          .text*._ZN2fa4Sink9bind_quitEPKSt6atomicIbE .text*._ZN2fa4Sink4lockEbRPKcR*)
         *(.text*._ZNK2fa5Mixer10route_keptEv)
         *(.text*._ZNK2fa9AlsaMixer10route_keptEv)
         */fa/xfeed.o(.text._ZN2fa9xfeed_run* .text._ZN2fa11xfeed_reset* .text._ZN2fa10xfeed_step*)

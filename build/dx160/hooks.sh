@@ -292,11 +292,15 @@ hook_verify_extra() {
     while read -r p s m; do
         [[ $(sha256sum < "$t/rn/$p" | cut -c1-64) == "$m" ]] || die "$p in the image is not sha256 $m, its build/dx160/vendor.txt row"
     done < "$repo/build/dx160/vendor.txt"
+    cmp -s "$repo/build/dx160/rootfs/lib/firmware/bcmdhd/config.txt" "$t/rn/lib/firmware/bcmdhd/config.txt" ||
+        die "lib/firmware/bcmdhd/config.txt in the image is not build/dx160/rootfs/lib/firmware/bcmdhd/config.txt"
+    [[ ! -e $t/rn/lib/firmware/bcmdhd/nvram_unknown.txt && ! -L $t/rn/lib/firmware/bcmdhd/nvram_unknown.txt ]] ||
+        die "lib/firmware/bcmdhd/nvram_unknown.txt is in the image, the nvram_path no chip may load"
     rel=$(hook_kernel kv release)
     grep -qaF -- "vermagic=$rel " "$t/rn/lib/modules/$rel/bcmdhd.ko" ||
         die "lib/modules/$rel/bcmdhd.ko is missing or not built for the $rel kernel"
     echo "fw-dx160: $(wc -l < "$repo/build/dx160/vendor.txt") vendor files at their build/dx160/vendor.txt sha256," \
-        "lib/modules/$rel/bcmdhd.ko with vermagic $rel"
+        "lib/firmware/bcmdhd/config.txt as in the repo and no nvram_unknown.txt, lib/modules/$rel/bcmdhd.ko with vermagic $rel"
 }
 
 cmd_data() {

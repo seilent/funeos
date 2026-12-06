@@ -114,7 +114,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `btmgmt` | ncurses | 6.6 | X11-distribute-modifications-variant | https://invisible-island.net/ncurses/ | `ncurses-6.6.tar.gz` |
 | `dbus-daemon` | dbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` |
 | `dbus-daemon` | Expat | 2.9.0 | MIT | https://libexpat.github.io/ | `expat-2.9.0.tar.xz` |
-| `brcm_patchram_plus` (DX160) | brcm-patchram-plus | AsteroidOS `8b4a2d84` | Apache-2.0 | https://github.com/AsteroidOS/brcm-patchram-plus | `brcm_patchram_plus-8b4a2d84.c`, `brcm_patchram_plus-8b4a2d84.c.COPYING` (`src/main.c` and `COPYING`, fetched by `build/pkg/brcm_patchram_plus.sh`) |
+| `brcm_patchram_plus` (DX160) | brcm-patchram-plus, patched (`build/pkg/brcm_patchram_plus-patchdir.patch`) | AsteroidOS `8b4a2d84` | Apache-2.0 | https://github.com/AsteroidOS/brcm-patchram-plus | `brcm_patchram_plus-8b4a2d84.c`, `brcm_patchram_plus-8b4a2d84.c.COPYING` (`src/main.c` and `COPYING`, fetched by `build/pkg/brcm_patchram_plus.sh`) |
 | all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | all | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
@@ -231,7 +231,8 @@ These parts of the images are not built here.
 - AP80: HiBy's stock 3.10 kernel and rootfs
 - DX160: iBasso's 4.4.103 kernel and dtb (the dtb with one pin group added), and from the 1.09 OTA vendor tree
   `bcmdhd.ko` (DHD 1.579.77.41.2, modinfo `license=GPL and additional rights`), `fw_bcm43455c0_ag.bin`,
-  `nvram_ap6255.txt` and `BCM4345C0.hcd`, the three firmware files with no license text
+  `nvram_ap6255.txt` and `BCM4345C0.hcd` for the AP6255, `fw_bcm43456c5_ag.bin`, `nvram_ap6256.txt` and
+  `BCM4345C5.hcd` for the AP6256, the six firmware files with no license text
 
 ## Copyright Notices
 
@@ -276,7 +277,9 @@ These parts of the images are not built here.
   Swetland <swetland@frotz.net>.
 - libmincrypt: Copyright 2008, The Android Open Source Project.
 - wpa_supplicant: Copyright (c) 2002-2026, Jouni Malinen <j@w1.fi> and contributors. All Rights Reserved.
-- brcm-patchram-plus: Copyright (C) 2009-2011 Broadcom Corporation.
+- brcm-patchram-plus: Copyright (C) 2009-2011 Broadcom Corporation. I changed `src/main.c`: a `--patchdir` option
+  that reads the controller's local name and loads the patch of that name, and an exit on a failed UART read
+  (`build/pkg/brcm_patchram_plus-patchdir.patch`).
 - Expat: Copyright (c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper, Copyright (c) 2001-2025 Expat
   maintainers.
 - ncurses: Copyright 2018-2024,2025 Thomas E. Dickey, Copyright 1998-2017,2018 Free Software Foundation, Inc.

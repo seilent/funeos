@@ -307,16 +307,11 @@ chip_v1() {
 }
 
 chip_dx160() {
-    local chip fw a
-    chip=$(cat "$r/sys/class/rkwifi/chip" 2>/dev/null)
-    case $chip in
-        AP6255) fw=BCM4345C0.hcd ;;
-        *) failed "rkwifi chip '$chip', the image carries the AP6255 patch only" ;;
-    esac
+    local a
     conf "$dname"
     a=$(bdaddr "$r/data/funeos/bt/bt_macaddr.txt")
     start hciattach "$r/usr/bin/brcm_patchram_plus" --enable_hci --baudrate 1500000 --no2bytes \
-        --patchram "$r/lib/firmware/brcm/$fw" "$r/dev/ttyS0" --tosleep=50000 --use_baudrate_for_download --bd_addr "$a"
+        --patchdir "$r/lib/firmware/brcm" "$r/dev/ttyS0" --tosleep=50000 --use_baudrate_for_download --bd_addr "$a"
 }
 
 sdio_aic() {
@@ -486,6 +481,10 @@ cmd_init() {
     if [ $fam = mt8590 ]; then
         wait_for 40 stpbt_up
         pid_of hciattach > /dev/null || failed "funeos-stpbt exited: $(tail -n 1 "$run/hciattach.log" 2> /dev/null)"
+        hci_up || failed "no hci0"
+    elif [ $fam = dx160 ]; then
+        wait_for 10 stpbt_up
+        pid_of hciattach > /dev/null || failed "brcm_patchram_plus exited: $(tail -n 1 "$run/hciattach.log" 2> /dev/null)"
         hci_up || failed "no hci0"
     else
         wait_for 10 hci_up || failed "no hci0"

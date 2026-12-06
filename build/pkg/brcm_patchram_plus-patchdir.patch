@@ -1,0 +1,172 @@
+--- a/src/main.c
++++ b/src/main.c
+@@ -167,12 +167,15 @@
+ int i2s = 0;
+ int no2bytes = 0;
+ int tosleep = 0;
++char *patchdir = NULL;
+ 
+ struct termios termios;
+ uchar buffer[1024];
+ 
+ uchar hci_reset[] = { 0x01, 0x03, 0x0c, 0x00 };
+ 
++uchar hci_read_local_name[] = { 0x01, 0x14, 0x0c, 0x00 };
++
+ uchar hci_download_minidriver[] = { 0x01, 0x2e, 0xfc, 0x00 };
+ 
+ uchar hci_update_baud_rate[] = { 0x01, 0x18, 0xfc, 0x06, 0x00, 0x00,
+@@ -534,6 +537,13 @@
+ 	return(0);
+ }
+ 
++int
++parse_patchdir(char *optarg)
++{
++	patchdir = optarg;
++	return(0);
++}
++
+ void
+ usage(char *argv0)
+ {
+@@ -576,6 +586,7 @@
+ 	printf("\t\tbefore starting patchram download. Newer chips\n");
+ 	printf("\t\tdo not generate these two bytes.>\n");
+ 	printf("\t<--tosleep=microseconds>\n");
++	printf("\t<--patchdir patch_dir> loads patch_dir/<local name>.hcd\n");
+ 	printf("\tuart_device_name\n");
+ }
+ 
+@@ -590,7 +601,8 @@
+ 	PFI parse[] = { parse_patchram, parse_baudrate,
+ 		parse_bdaddr, parse_enable_lpm, parse_enable_hci,
+ 		parse_use_baudrate_for_download,
+-		parse_scopcm, parse_i2s, parse_no2bytes, parse_tosleep};
++		parse_scopcm, parse_i2s, parse_no2bytes, parse_tosleep,
++		parse_patchdir};
+ 
+ 	while (1) {
+ 		int this_option_optind = optind ? optind : 1;
+@@ -607,6 +619,7 @@
+ 			{"i2s", 1, 0, 0},
+ 			{"no2bytes", 0, 0, 0},
+ 			{"tosleep", 1, 0, 0},
++			{"patchdir", 1, 0, 0},
+ 			{0, 0, 0, 0}
+ 		};
+ 
+@@ -715,6 +728,10 @@
+ 	int count;
+ 
+ 	while ((count = read(fd, &buffer[i], len)) < len) {
++		if (count <= 0) {
++			fprintf(stderr, "uart read failed\n");
++			exit(3);
++		}
+ 		i += count;
+ 		len -= count;
+ 	}
+@@ -723,6 +740,10 @@
+ 	len = buffer[2];
+ 
+ 	while ((count = read(fd, &buffer[i], len)) < len) {
++		if (count <= 0) {
++			fprintf(stderr, "uart read failed\n");
++			exit(3);
++		}
+ 		i += count;
+ 		len -= count;
+ 	}
+@@ -769,6 +790,68 @@
+ }
+ 
+ void
++name_expired(int sig)
++{
++	static const char m[] = "no local name reply\n";
++
++	write(2, m, sizeof(m) - 1);
++	_exit(3);
++}
++
++void
++proc_patchdir()
++{
++	char name[249];
++	char path[PATH_MAX];
++	int i;
++	int n;
++
++	signal(SIGALRM, name_expired);
++
++	hci_send_cmd(hci_read_local_name, sizeof(hci_read_local_name));
++
++	alarm(4);
++
++	do {
++		read_event(uart_fd, buffer);
++	} while (buffer[0] != 0x04 || buffer[1] != 0x0e || buffer[2] < 4 ||
++		buffer[4] != 0x14 || buffer[5] != 0x0c);
++
++	alarm(0);
++
++	if (buffer[6] != 0) {
++		fprintf(stderr, "local name not read, status 0x%02x\n", buffer[6]);
++		exit(3);
++	}
++
++	for (i = 0; i < 248 && i < buffer[2] - 4 && buffer[7 + i] &&
++		buffer[7 + i] != ' '; i++) {
++		name[i] = buffer[7 + i];
++	}
++
++	name[i] = 0;
++
++	if (!i || strchr(name, '/')) {
++		fprintf(stderr, "chip name \"%s\" names no patch\n", name);
++		exit(3);
++	}
++
++	n = snprintf(path, sizeof(path), "%s/%s.hcd", patchdir, name);
++
++	if (n < 0 || n >= (int)sizeof(path)) {
++		fprintf(stderr, "chip %s, patch path too long\n", name);
++		exit(3);
++	}
++
++	if ((hcdfile_fd = open(path, O_RDONLY)) == -1) {
++		fprintf(stderr, "chip %s, no patch %s\n", name, path);
++		exit(3);
++	}
++
++	fprintf(stderr, "chip %s, patch %s\n", name, path);
++}
++
++void
+ proc_patchram()
+ {
+ 	int len;
+@@ -934,6 +1017,11 @@
+ 		exit(1);
+ 	}
+ 
++	if (patchdir && hcdfile_fd != -1) {
++		fprintf(stderr, "--patchram and --patchdir together\n");
++		exit(1);
++	}
++
+ 	if (uart_fd < 0) {
+ 		exit(2);
+ 	}
+@@ -942,6 +1030,10 @@
+ 
+ 	proc_reset();
+ 
++	if (patchdir) {
++		proc_patchdir();
++	}
++
+ 	if (use_baudrate_for_download) {
+ 		if (termios_baudrate) {
+ 			proc_baudrate();

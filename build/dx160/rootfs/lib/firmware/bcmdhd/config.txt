@@ -1,0 +1,1 @@
+nv_by_chip=2 17221 6 nvram_ap6255.txt 17221 9 nvram_ap6256.txt

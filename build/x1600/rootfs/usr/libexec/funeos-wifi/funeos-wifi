@@ -254,14 +254,10 @@ bcm_loaded() {
     grep -q '^bcmdhd ' "$r/proc/modules" 2> /dev/null
 }
 
-bcm_unloaded() {
-    ! bcm_loaded
-}
-
 bcm_up() {
     if ! bcm_loaded; then
         "$r/sbin/insmod" "$r/lib/modules/$(uname -r)/bcmdhd.ko" firmware_path="$bcm/fw_bcm43455c0_ag.bin" \
-            nvram_path="$bcm/nvram_ap6255.txt" || { say "power: insmod bcmdhd failed"; return 1; }
+            nvram_path="$bcm/nvram_unknown.txt" || { say "power: insmod bcmdhd failed"; return 1; }
         say "power: bcmdhd loaded"
     fi
     wait_for $load_secs wl_netdev || { say "power: no wlan0"; return 1; }
@@ -270,9 +266,7 @@ bcm_up() {
 
 bcm_down() {
     bcm_loaded || return 0
-    "$r/sbin/rmmod" bcmdhd || say "power: rmmod bcmdhd failed"
-    wait_for 3 bcm_unloaded || { say "power: bcmdhd still loaded"; return 1; }
-    say "power: bcmdhd unloaded"
+    say "power: bcmdhd left loaded, wlan0 down"
     return 0
 }
 

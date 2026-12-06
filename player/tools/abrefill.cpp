@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -30,7 +31,9 @@ int usage()
                     "       funeos-abrefill md5 NAME [BYTES] | md5 disk OFFSET BYTES\n"
                     "       funeos-abrefill dump NAME MD5FILE | dump disk OFFSET BYTES MD5FILE\n"
                     "       funeos-abrefill setro NAME | stock-copy | setup-gpt NAME MD5FILE\n"
-                    "       funeos-abrefill avbcheck | avbcheck [--model ID] [--table FILE] VBMETA VENDOR DTBO\n");
+                    "       funeos-abrefill avbcheck | avbcheck [--model ID] [--table FILE] VBMETA VENDOR DTBO\n"
+                    "       funeos-abrefill avbcheck relock PART...\n"
+                    "       funeos-abrefill avbcheck relock [--model ID] [--table FILE] VBMETA PART=FILE...\n");
     return 64;
 }
 
@@ -49,18 +52,38 @@ bool count(const char* s, uint64_t& out)
     return *end == 0;
 }
 
-int stock_copy()
+void catch_stop(int sig)
 {
     struct sigaction sa {};
     sa.sa_handler = [](int) { g_stop = 1; };
     sigemptyset(&sa.sa_mask);
-    sigaction(SIGTERM, &sa, nullptr);
+    sigaction(sig, &sa, nullptr);
+}
+
+fd::StockCopyIo stock_io()
+{
     fd::StockCopyIo c;
     c.cmdline = fd::read_text("/proc/cmdline");
     c.ab_conf = fd::read_text(fd::kAbConfig);
     c.table = file_text(fd::kStockTable);
     c.build_prop = file_text("/vendor/build.prop");
     c.model = file_text(fd::kUpdModel);
+    return c;
+}
+
+std::string model_rows(const std::string& model, const std::string& table, fd::StockRows& rows)
+{
+    if (!model.empty() && !fd::stock_rows(file_text(table), model, rows))
+        return "no stock rows for " + model + " in " + table;
+    if (!model.empty() && rows.vbmeta_bytes != fd::kAvbHead)
+        return "no relock vbmeta row of " + std::to_string(fd::kAvbHead) + " bytes for " + model + " in " + table;
+    return "";
+}
+
+int stock_copy()
+{
+    catch_stop(SIGTERM);
+    fd::StockCopyIo c = stock_io();
     c.mounts = fd::read_text("/proc/mounts");
     c.stop = &g_stop;
     c.say = [](const std::string& line) {
@@ -70,17 +93,82 @@ int stock_copy()
     return fd::stock_copy(c);
 }
 
+int relock(int n, char** a)
+{
+    catch_stop(SIGTERM);
+    catch_stop(SIGHUP);
+    catch_stop(SIGINT);
+    catch_stop(SIGQUIT);
+    signal(SIGPIPE, SIG_IGN);
+    auto say = [](const std::string& line) {
+        if (printf("%s\n", line.c_str()) < 0 || fflush(stdout) != 0)
+            g_stop = 1;
+    };
+    say("avb form relock 1");
+    std::string model, table = fd::kStockTable, vbmeta, why;
+    int i = 0;
+    for (; i + 1 < n; i += 2) {
+        if (strcmp(a[i], "--model") == 0)
+            model = a[i + 1];
+        else if (strcmp(a[i], "--table") == 0)
+            table = a[i + 1];
+        else
+            break;
+    }
+    bool files = false;
+    for (int k = i; k < n; k++)
+        files = files || strchr(a[k], '=');
+    if (files && !strchr(a[i], '='))
+        vbmeta = a[i++];
+    else if (files)
+        why = "no VBMETA before PART=FILE";
+    else if (i > 0)
+        why = "--model and --table need VBMETA PART=FILE";
+    std::vector<std::string> parts, paths;
+    for (int k = i; k < n && why.empty(); k++) {
+        const char* eq = strchr(a[k], '=');
+        std::string part = eq ? std::string(a[k], (size_t)(eq - a[k])) : a[k];
+        if (files && !eq)
+            why = part + " beside PART=FILE";
+        else if (part != "boot" && part != "dtbo" && part != "vendor" && part != "system")
+            why = part + " is not boot, dtbo, vendor or system";
+        else if (std::find(parts.begin(), parts.end(), part) != parts.end())
+            why = part + " twice";
+        parts.push_back(part);
+        if (eq)
+            paths.push_back(eq + 1);
+    }
+    if (why.empty() && parts.empty())
+        why = "no PART";
+    if (!why.empty()) {
+        say("avb usage " + why);
+        return usage();
+    }
+    fd::AvbRelock r;
+    if (!files) {
+        r = fd::relock_unit(stock_io(), parts);
+    } else {
+        fd::StockRows rows;
+        r.why = model_rows(model, table, rows);
+        r.parts = parts;
+        r.paths = paths;
+        r.vbmeta = vbmeta;
+        r.vbmeta_md5 = rows.vbmeta_md5;
+        r.model = model;
+        r.kernel = geteuid() == 0;
+        r.io.direct = 0;
+    }
+    return fd::avb_relock(r, say, &g_stop);
+}
+
 int avbcheck(int n, char** a)
 {
     fd::StockCopyIo c;
     fd::AvbParts p;
+    if (n > 0 && strcmp(a[0], "relock") == 0)
+        return relock(n - 1, a + 1);
     if (n == 0) {
-        c.cmdline = fd::read_text("/proc/cmdline");
-        c.ab_conf = fd::read_text(fd::kAbConfig);
-        c.table = file_text(fd::kStockTable);
-        c.build_prop = file_text("/vendor/build.prop");
-        c.model = file_text(fd::kUpdModel);
-        p = fd::stock_avb(c);
+        p = fd::stock_avb(stock_io());
     } else {
         std::string model, table = fd::kStockTable;
         int i = 0;
@@ -95,11 +183,9 @@ int avbcheck(int n, char** a)
         if (i + 3 != n)
             return usage();
         fd::StockRows rows;
-        if (!model.empty() && !fd::stock_rows(file_text(table), model, rows)) {
-            p.vendor = p.dtbo = "no stock rows for " + model + " in " + table;
-        } else if (!model.empty() && rows.vbmeta_bytes != fd::kAvbHead) {
-            p.vendor = p.dtbo = "no relock vbmeta row of " + std::to_string(fd::kAvbHead) + " bytes for " + model +
-                                " in " + table;
+        std::string why = model_rows(model, table, rows);
+        if (!why.empty()) {
+            p.vendor = p.dtbo = why;
         } else {
             c.io.direct = 0;
             p = fd::avb_check(a[i], rows.vbmeta_md5, a[i + 1], a[i + 2], c.io);

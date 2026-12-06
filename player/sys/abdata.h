@@ -123,6 +123,8 @@ std::string slot_suffix(int slot);
 std::string block_path(const std::string& name, const std::string& sys_block = "/sys/class/block",
                        const std::string& dev_dir = "/dev");
 bool block_size(const std::string& path, uint64_t& bytes, const MiscIo& io = {});
+AbError scan(int fd, uint64_t at, uint64_t bytes, const MiscIo& io,
+             const std::function<bool(const uint8_t*, size_t)>& fn);
 AbError block_scan(const std::string& path, uint64_t at, uint64_t bytes,
                    const std::function<bool(const uint8_t*, size_t)>& fn, const MiscIo& io = {});
 AbError block_md5(const std::string& path, uint64_t at, uint64_t bytes, std::string& hex, int out = -1,

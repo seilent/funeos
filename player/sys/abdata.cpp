@@ -157,6 +157,8 @@ bool put_out(int fd, const uint8_t* buf, size_t n)
     return true;
 }
 
+}
+
 AbError scan(int fd, uint64_t at, uint64_t bytes, const MiscIo& io,
              const std::function<bool(const uint8_t*, size_t)>& fn)
 {
@@ -172,6 +174,8 @@ AbError scan(int fd, uint64_t at, uint64_t bytes, const MiscIo& io,
     }
     return AbError::Ok;
 }
+
+namespace {
 
 struct CopyPair {
     std::string kind, src, dst, src_name, row_md5, full;

@@ -11,12 +11,13 @@ apache_sha=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
 c=$cache/brcm_patchram_plus-${rev:0:8}.c
 export SOURCE_DATE_EPOCH=1775001600
 
+pkg_fetch "$base/src/main.c" "$c" "$sha"
+pkg_fetch "$base/COPYING" "$c.COPYING" "$lic_sha"
+[[ ${1:-} != source ]] || exit 0
 if ! pkg_start brcm_patchram_plus "$sha" "$lic_sha" "$apache_sha"; then
     echo "$dst"
     exit 0
 fi
-pkg_fetch "$base/src/main.c" "$c" "$sha"
-pkg_fetch "$base/COPYING" "$c.COPYING" "$lic_sha"
 pkg_fetch "$apache_url" "$cache/Apache-2.0.txt" "$apache_sha"
 rm -rf "${dst:?}.part"
 mkdir -p "$dst.part/licenses"

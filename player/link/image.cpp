@@ -268,14 +268,17 @@ void LinkServer::image_done(PushDone& d, int64_t now)
     } else if (d.kind == PushJob::List) {
         namespace t = proto::tag::IMG_LIST_reply;
         namespace e = proto::tag::ImgEntry;
-        bool src = p->s->app_bit(proto::feature::imgSource);
+        bool src = p->s->app_bit(proto::feature::imgSource), made = made_bit(*p);
+        auto made_s = [&](const ArtistEntry& a) {
+            return made && a.made >= kTouchFrom && a.made <= (int64_t)UINT32_MAX;
+        };
         size_t cap = (size_t)proto::maxPayload * proto::pageFillPct / 100, used = src ? 51 : 40;
         uint32_t total = (uint32_t)d.entries.size(), from = std::min(q.offset, total), n = 0;
         while (from + n < total && n < q.count) {
             const ArtistEntry& a = d.entries[from + n];
             size_t size = 6 + a.name.size() + (a.mbid.empty() ? 0 : 3 + a.mbid.size()) +
                           4 * (size_t)(((a.origin & kOriginLibrary) != 0) + ((a.origin & kOriginPhone) != 0)) +
-                          (src ? (a.held ? 25 : 18) : 0);
+                          (src ? (a.held ? 25 : 18) + (made_s(a) ? 7 : 0) : 0);
             if (n > 0 && used + size > cap)
                 break;
             used += size;
@@ -298,6 +301,8 @@ void LinkServer::image_done(PushDone& d, int64_t now)
                     r.u32(e::crc, a.crc);
                 if (a.held)
                     r.u32(e::srcCrc, a.held_crc);
+                if (made_s(a))
+                    r.u32(e::srcMadeS, (uint32_t)a.made);
             }
             w.rec(t::entry, r);
         }

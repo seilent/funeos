@@ -29,6 +29,7 @@ public:
     virtual bool mkdirs(const std::string& path) = 0;
     virtual bool sync_dir(const std::string& path) = 0;
     virtual int open_rw(const std::string& path, bool trunc) = 0;
+    virtual int open_new(const std::string& path) = 0;
 };
 
 ArtFs& posix_art_fs();

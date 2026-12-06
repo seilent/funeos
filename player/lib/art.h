@@ -519,6 +519,12 @@ public:
         std::lock_guard<std::mutex> l(mu_);
         art_free_ = bytes;
     }
+    void set_zone(bool known, int32_t zone_s)
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        zone_known_ = known;
+        zone_ = zone_s;
+    }
     uint32_t renders_done() const { return renders_done_.load(); }
     size_t push_backlog() const { return backlog_.load(); }
     uint32_t link_jobs_done() const { return link_done_.load(); }
@@ -718,6 +724,7 @@ private:
     void queue_render(uint64_t key);
     PushCode full_gate();
     int64_t art_free();
+    int64_t made_now();
     void stat_card();
     void lrc_job(LrcJob& j);
     void lrc_cut_log(uint64_t id);
@@ -785,6 +792,8 @@ private:
     uint32_t sync_bd_crc_ = 0;
     bool sync_hold_ = false;
     int64_t art_free_ = -1;
+    bool zone_known_ = false;
+    int32_t zone_ = 0;
     bool sweep_due_ = false, bd_yield_ = false;
     CutWhy cut_why_ = CutWhy::None;
     bool rendered_ = false;

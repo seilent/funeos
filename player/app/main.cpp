@@ -12308,6 +12308,7 @@ int main(int argc, char** argv)
     PlayLog playlog;
     playlog.attach(&persist, dirs.data + "/" + kPlayLogFile);
     playlog.load();
+    art.set_zone(playlog.has_zone(), playlog.zone_s());
     CardLog cardlog;
     cardlog.attach(&persist, dirs.data + "/" + kCardLogFile);
     cardlog.load();

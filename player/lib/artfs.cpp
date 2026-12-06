@@ -78,6 +78,11 @@ public:
     {
         return ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | (trunc ? O_TRUNC : 0), 0644);
     }
+
+    int open_new(const std::string& path) override
+    {
+        return ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    }
 };
 
 }

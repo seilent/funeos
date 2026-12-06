@@ -4057,7 +4057,7 @@ void ArtService::push_job(PushJob& j)
             break;
         }
         active_push_ = 0;
-        d.code = store_.end(j.crc);
+        d.code = store_.end(j.crc, made_now());
         keys = d.code == PushCode::Ok;
         break;
     case PushJob::List:
@@ -4187,6 +4187,13 @@ int64_t ArtService::art_free()
 PushCode ArtService::full_gate()
 {
     return bt_play_.load() || art_free() < 0 ? PushCode::Busy : PushCode::Ok;
+}
+
+int64_t ArtService::made_now()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    int64_t t = zone_known_ ? ((int64_t)time(nullptr) - zone_) & ~(int64_t)1 : 0;
+    return t >= kTouchFrom && t <= INT32_MAX ? t : 0;
 }
 
 void ArtService::queue_render(uint64_t key)

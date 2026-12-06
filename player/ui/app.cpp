@@ -5654,6 +5654,8 @@ bool App::clock_to(int64_t s, bool has_zone, int32_t zone)
         playlog_->clock_set(s, boot_now(), has_zone, zone);
     if (cardlog_)
         cardlog_->store().clock_set(s, boot_now(), has_zone, zone);
+    if (bd_src_)
+        bd_src_->set_zone(has_zone, zone);
     return true;
 }
 

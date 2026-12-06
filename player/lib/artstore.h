@@ -50,7 +50,7 @@ struct ArtistEntry {
     uint64_t key = 0;
     std::string name, mbid, source, credit;
     uint32_t crc = 0, size = 0;
-    int64_t mtime = 0;
+    int64_t mtime = 0, made = 0;
     bool wrong = false;
     uint8_t origin = 0;
     uint16_t fx = kNoFocus, fy = kNoFocus;
@@ -129,7 +129,7 @@ public:
     const std::string& error() const { return error_; }
     PushCode begin(const ImgHead& h, uint32_t& offset, uint32_t& prefix_crc, const PushGate* gate = nullptr);
     PushCode data(uint32_t offset, const uint8_t* p, size_t n);
-    PushCode end(uint32_t crc);
+    PushCode end(uint32_t crc, int64_t made = 0);
     bool remove(const std::string& name);
     PushCode ban(const std::string& name, uint32_t crc);
     bool tag(const std::string& name, uint8_t bits);
@@ -227,8 +227,9 @@ private:
     bool banned(uint64_t key, uint32_t crc, uint32_t size);
     bool cut(Part& p, uint32_t len);
     bool write_info(const ArtistEntry& e);
-    bool write_src_info(const ArtistEntry& e);
-    PushCode end_source(Part& p);
+    bool write_made(const std::string& path, const std::string& b, const timespec& at);
+    bool write_src_info(ArtistEntry& e, bool keep);
+    PushCode end_source(Part& p, int64_t made);
     PushCode sof_scan(Part& p);
     void set_aside(uint64_t key);
     void drop_source(uint64_t key);
@@ -264,7 +265,7 @@ private:
     std::vector<ArtistEntry> entries_, sources_, found_src_;
     bool src_dirty_ = false, src_trusted_ = true;
     std::vector<std::pair<uint64_t, uint8_t>> origins_;
-    bool origins_dirty_ = false, origins_failed_ = false;
+    bool origins_dirty_ = false, origins_failed_ = false, made_failed_ = false;
     bool index_dirty_ = false, index_failed_ = false, walking_ = false, walk_cut_ = false, trusted_ = false;
     bool walk_kept_ = false, walk_moved_ = false, settled_ = false, walk_failed_ = false;
     int fail_err_ = 0;

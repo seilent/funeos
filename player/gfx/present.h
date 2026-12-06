@@ -61,9 +61,11 @@ struct PresentCall {
 };
 
 struct PaceFrame {
-    int64_t spin_ns = -1, wake_ns = -1, gate_ns = 0;
+    int64_t spin_ns = -1, wake_ns = -1, gate_ns = 0, late_path_ns = 0;
     bool late = false, unlocked = false, missed = false, heavy = false, deferred = false;
     int risky = 0, gates = 0, dropped = 0;
+    int late_path = 0, path_waited = 0, path_started = 0, path_quick = 0, path_none = 0, path_ontime = 0;
+    int path_early = 0;
 };
 
 class RotPresenter {
@@ -145,6 +147,7 @@ private:
     void note_work();
     int64_t work_pred() const;
     void sync();
+    void late_sync(int64_t l, int64_t now);
     bool acquire(bool cpu);
     void wrote(int r0, int r1, Rect mem);
     bool heavy(Rect mem) const;
@@ -167,6 +170,7 @@ private:
     bool te_grid_ = false;
     int64_t te_pan_ = -1;
     int64_t te_last_pan_ = -1;
+    int64_t te_pan_margin_ = 0;
     int64_t te_sync_l_ = -1;
     int64_t te_sample_at_ = -1;
     int64_t spin_at_ = -1;

@@ -67,6 +67,7 @@ namespace {
 
 constexpr int64_t kTeDMax = 8700000;
 constexpr int64_t kTeEdge = 200000;
+constexpr int64_t kTeMargin = 1000000;
 constexpr int64_t kTeLead = 400000;
 constexpr int64_t kTeGrid = 1000000;
 constexpr int64_t kTeCreep = 50000;
@@ -324,6 +325,7 @@ void RotPresenter::pan()
     if (!te_on())
         return;
     te_pan_ = te_last_pan_;
+    te_pan_margin_ = te_l_ >= 0 ? due(te_pan_) - kTeDMax - kTeEdge - (te_grid_ ? 0 : kTeConfirm) - te_pan_ : 0;
     if (te_sync_l_ >= 0 && te_l_ >= 0 && due(te_pan_) > te_sync_l_ + te_t_ + kTeEdge)
         pf_.late = true;
     te_sync_l_ = -1;
@@ -508,6 +510,33 @@ void RotPresenter::sync()
     te_pan_ = -1;
 }
 
+void RotPresenter::late_sync(int64_t l, int64_t now)
+{
+    pf_.late_path++;
+    if (now - l < kTeDMin)
+        pf_.path_early++;
+    int64_t start = l + te_t_ + kTeEdge - kTeDMin;
+    if (spin() >= kSampleNs) {
+        pf_.path_waited++;
+    } else if (spin_at_ >= start) {
+        pf_.path_quick++;
+    } else if (te_pan_margin_ >= kTeMargin) {
+        pf_.path_ontime++;
+    } else {
+        if (start > clock_now()) {
+            prof::Scope pw(prof::Wait);
+            int64_t t0 = clock_now();
+            clock_sleep(start);
+            wait_ns_ += clock_now() - t0;
+        }
+        if (spin() >= kSampleNs)
+            pf_.path_started++;
+        else
+            pf_.path_none++;
+    }
+    pf_.late_path_ns += clock_now() - now;
+}
+
 bool RotPresenter::acquire(bool cpu)
 {
     pf_.unlocked = true;
@@ -589,6 +618,8 @@ bool RotPresenter::burst(Rect m)
     if (l < 0 || now >= l + kTeEdge) {
         if (te_pan_ >= 0 && (l < 0 || !te_ok_))
             sync();
+        else if (l >= 0)
+            late_sync(l, now);
         te_pan_ = -1;
         write(m);
         return true;

@@ -709,7 +709,9 @@ struct PhaseStats {
     long panel_pans = 0, panel_lcdc = 0;
     std::vector<int> sync_us, wake_us;
     long paced = 0, late = 0, unlocked = 0, missed = 0, heavy = 0, deferred = 0, risky = 0, gates = 0, dropped = 0;
-    int64_t gate_ns = 0;
+    long late_path = 0, path_waited = 0, path_started = 0, path_quick = 0, path_none = 0, path_ontime = 0;
+    long path_early = 0;
+    int64_t gate_ns = 0, late_path_ns = 0;
     ProfStats pr;
 };
 
@@ -837,6 +839,14 @@ struct Stats {
         s.late += f.late;
         s.unlocked += f.unlocked;
         s.missed += f.missed;
+        s.late_path += f.late_path;
+        s.late_path_ns += f.late_path_ns;
+        s.path_waited += f.path_waited;
+        s.path_started += f.path_started;
+        s.path_quick += f.path_quick;
+        s.path_none += f.path_none;
+        s.path_ontime += f.path_ontime;
+        s.path_early += f.path_early;
         s.heavy += f.heavy;
         s.deferred += f.deferred;
         s.risky += f.risky;
@@ -1732,9 +1742,12 @@ struct Stats {
             line("sync", s.sync_us);
             line("wake", s.wake_us);
             if (s.paced)
-                printf("  pace   %ld frames, late %ld, unlocked %ld, no sample %ld, heavy %ld, deferred %ld, risky %ld, "
-                       "gate waits %ld %lld us, dropped samples %ld\n",
-                       s.paced, s.late, s.unlocked, s.missed, s.heavy, s.deferred, s.risky, s.gates,
+                printf("  pace   %ld frames, late %ld, unlocked %ld, no sample %ld, late path %ld %lld us waited %ld "
+                       "started %ld quick %ld none %ld ontime %ld early %ld slow %ld, heavy %ld, deferred %ld, "
+                       "risky %ld, gate waits %ld %lld us, dropped samples %ld\n",
+                       s.paced, s.late, s.unlocked, s.missed, s.late_path, (long long)(s.late_path_ns / 1000),
+                       s.path_waited, s.path_started, s.path_quick, s.path_none, s.path_ontime, s.path_early,
+                       s.late_path - s.path_early, s.heavy, s.deferred, s.risky, s.gates,
                        (long long)(s.gate_ns / 1000), s.dropped);
             if (s.panel_ns > 0)
                 printf("  panel  %s\n", panel_line(s).c_str());

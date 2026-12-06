@@ -5255,7 +5255,7 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
             const T* s = layer.row(y) + x0 - dx;
             T* d = dst.row(y) + x0;
             if (a >= 256)
-                copy_px(d, s, x1 - x0);
+                kern::copy_lines(d, s, x1 - x0);
             else
                 for (int i = 0; i < x1 - x0; i++)
                     d[i] = F::blend(d[i], s[i], a);
@@ -5274,7 +5274,7 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
             const T* s = layer.row(y) + lo - dx;
             T* d = dst.row(y) + lo;
             if (a >= 256)
-                copy_px(d, s, hi - lo);
+                kern::copy_lines(d, s, hi - lo);
             else
                 blend(y, d, s, lo - dx, hi - lo);
         }

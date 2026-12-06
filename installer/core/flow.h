@@ -383,7 +383,7 @@ private:
     Gate gate_ = Gate::None;
     UnitKind restore_kind_ = UnitKind::None;
     bool bound_ = false, seen_ = false, oem_wait_ = false, end_cleared_ = false, relock_checked_ = false;
-    bool r2_refused_ = false, r3_back_ = false;
+    bool r2_refused_ = false, r3_back_ = false, unlock_wait_ = false;
     std::vector<std::string> reads_;
     std::string noserial_id_, fb_known_, restore_id_;
     uint64_t noserial_at_ = 0;

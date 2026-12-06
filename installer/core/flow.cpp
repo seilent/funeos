@@ -608,7 +608,8 @@ std::string Flow::state_name() const
                : kind_ == "r3" && j_.has("end_written")
                    ? kRestoringLocked + rerun_word() + ". If it shows its bootloader or Android, " +
                          io_.ui.install_funeos() + " again, then " + io_.ui.restore_locked() + "."
-                   : "funeOS is on the player as before.";
+               : kind_ == "r1" && j_.has("from_install") ? "The install did not finish."
+                                                         : "funeOS is on the player as before.";
     if (j_.has("handed"))
         return kStateHanded;
     if (flash_done())
@@ -765,7 +766,7 @@ Flow::Step Flow::wait_state(const Seen& s)
             return a30_step(s);
         } else if (a30_offer()) {
             return a30_step(s);
-        } else if ((want_ == "r2" || (want_ == "ra" && kind_ != "r1")) &&
+        } else if ((want_ == "r2" || (want_ == "ra" && kind_ == "r2")) &&
                    io_.clock.now_ms() + 1 - none_since_ >= kToFastbootMs) {
             show(Gate::ToFastboot);
         } else if (!seen_) {
@@ -1277,9 +1278,11 @@ bool Flow::pending_start(std::string& why)
 bool Flow::begin(const Seen& s, const std::string& mode, Step& w)
 {
     std::string open = j_.flow_open() ? j_.flow() : "";
-    bool r2 = s.kind == UnitKind::Fastboot ||
+    bool r2 = (s.kind == UnitKind::Fastboot && open != "install" && open != "reinstall") ||
               (s.kind == UnitKind::Funeos && (mode == "recovery" || mode == "choice" || mode == "error"));
     std::string want = want_ != "ra" ? want_ : open == "r1" || open == "r2" ? open : r2 ? "r2" : "r1";
+    bool unlocking = s.kind == UnitKind::Fastboot && journal_unlock_running(j_) &&
+                     io_.clock.unix_s() - journal_time(j_.get("unlock_start")) < kUnlockWaitS;
     if (flow_board() == Board::A30) {
         bool wrote = journal_broken(j_) || (!open.empty() && j_.has("write"));
         if (!a30_mode(wrote, w))
@@ -1301,6 +1304,9 @@ bool Flow::begin(const Seen& s, const std::string& mode, Step& w)
             return false;
         else
             start_flow(s.kind == UnitKind::Funeos ? "reinstall" : "install");
+    } else if ((want == "r1" || want == "r3") && unlocking) {
+        unlock_wait_ = true;
+        return false;
     } else if (want == "r2" && (open == "install" || open == "reinstall") && j_.has("order")) {
         r2_refused_ = true;
         return false;
@@ -1310,6 +1316,8 @@ bool Flow::begin(const Seen& s, const std::string& mode, Step& w)
         kind_ = want;
         if (open != want)
             j_.start(kind_, run_id_, io_.clock.unix_s());
+        if (want == "r1" && s.kind == UnitKind::Fastboot && (open == "install" || open == "reinstall"))
+            j_.add("from_install", open);
     }
     settle();
     return true;
@@ -1366,6 +1374,11 @@ bool Flow::again_used() const
 
 Flow::Step Flow::unstarted(const Seen& s, const std::string& mode)
 {
+    if (unlock_wait_) {
+        unlock_wait_ = false;
+        wait_line(kUnlocking);
+        return again(kSlowMs);
+    }
     if (r2_refused_)
         return told(Outcome::Stopped, "not_installed", kStopNotYet, state_name());
     if (s.kind == UnitKind::Fastboot)

@@ -22,6 +22,7 @@ std::string file_md5(const std::string& data)
 }
 
 constexpr int64_t kLockWaitS = (int64_t)(kFbUnlockMs / 1000) + 300;
+constexpr uint64_t kRebootGoneMs = 15000;
 
 }
 
@@ -56,8 +57,19 @@ Flow::Step Flow::r1_step(const Seen& s)
         if (e != UsbError::Ok)
             return open_failed(e, s.dev, fb.open_step());
         Step w = again();
-        if (fb_ours(fb, s, w))
-            fb.reboot();
+        if (!fb_ours(fb, s, w))
+            return w;
+        std::string loader = "The player went back to its bootloader. " + upper_first(io_.ui.install_funeos()) +
+                             " to finish the install, then " + rerun_word() + ".";
+        bool cut = j_.has("from_install");
+        if (cut && j_.has("r1_reboot"))
+            return stop("in_loader", loader);
+        if (cut && !j_.add("r1_reboot", unix_text()))
+            return journal_failed();
+        fb.reboot();
+        fb.close();
+        if (cut && !gone(s.dev.id, kRebootGoneMs))
+            return stop("in_loader", loader);
         return w;
     }
     Adb a(usb_, io_.clock, io_.log);

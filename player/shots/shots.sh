@@ -352,7 +352,7 @@ keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(webui:500:row webui:500:erase webui:500:rise
     webui:500:forgetall webui:500:dropaccount webui:500:emptytrash webui:500:trashchanged webui:500:leave
     webui:500:leave:no webui:500:pair webui:500:pairreset webui:500:rownolabel webui:500:erasenolabel
-    webui:500:toastnolabel)
+    webui:500:toastnolabel webui:500:erasing webui:500:trash)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(webnp:1000 webnp:1000:paused webnp:1000:rings
     webnp:1000:long webnp:1000:volume webnp:1000:fav webnp:1000:gone webnp:1000:noart webnp:1000:vol0
     webnp:1000:vol100 webnp:1000:wide webnp:1000:saver webnp:1000:savergone webnp:1000:lock webnp:1000:lockgone
@@ -360,6 +360,17 @@ keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
     webnp:1000:statusvol webnp:1000:nolabel webnp:1000:volnolabel webnp:1000:linenolabel)
 [[ $board == v1 ]] && shot_list+=(webnp:1000:sheet)
 [[ $board == r1 || $board == a105 ]] && shot_list+=(webnp:1000:pull webnp:1000:pullnolabel)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(usbdialog:500:hub:play:navon:usbweb usbdialog:500:hub:navon:usbweb
+    usbdialog:500:hub:play:usbweb usbdialog:500:hub:usbweb usbdialog:500:hub:play:navon settings:500:editkey:usbmodeweb
+    settings:500:editkey:usbmodeweb:1 settings:1200:pivot:connect:usbmodeweb
+    settings:1200:pivot:connect:usbweb:webfailed settings:1200:pivot:connect:usbweb:wifioff webui:500:address:usb
+    webui:500:address:usb:wifioff webui:500:address:usblong webui:500:address:toast)
+[[ $board == v1 ]] && shot_list+=(usbdialog:150:hub:navon:usbweb usbdialog:75:hub:navon:usbweb:cancel
+    usbdialog:500:hub:navon:usbweb:cancel usbdialog:30:hub:navon:usbweb:unplug usbdialog:75:hub:navon:usbweb:unplug)
+[[ $board == v1 || $board == r1 || $board == a105 ]] && for w in starting failed stopped notready port80busy waiting \
+    slowed playing unitlow unitlowtoast pair nochanges cardlong nonetwork labellong; do
+    shot_list+=("webui:500:address:$w")
+done
 if [[ $board == a105 ]]; then
     a105_shots=()
     for sh in "${shot_list[@]}"; do

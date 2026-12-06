@@ -87,7 +87,6 @@ std::vector<SvcAppView> svc_apps(const SvcManager& svc, bool icons)
         a.keys = mf.keys;
         a.signed_in = i.signed_in;
         a.account = i.account;
-        a.restarts_left = i.restarts_left;
         a.order = i.order;
         a.removing = i.removing_app;
         a.app = i.app;

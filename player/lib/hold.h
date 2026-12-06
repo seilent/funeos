@@ -18,6 +18,7 @@ public:
     virtual void card_writable(bool on) = 0;
     virtual void card_masked(bool on) = 0;
     virtual void card_key(uint64_t key) = 0;
+    virtual void card_unkeyed() {}
 };
 
 }

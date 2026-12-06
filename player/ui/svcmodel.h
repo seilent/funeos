@@ -56,16 +56,15 @@ struct SvcAppView {
     uint8_t kind = 0;
     bool home = false, screen_hold = false, removing = false, app = false, update_pending = false, prefs_bad = false;
     std::vector<uint8_t> keys;
-    int signed_in = -1, restarts_left = 0;
+    int signed_in = -1;
     uint32_t order = 0;
     uint64_t done = 0, total = 0;
     bool operator==(const SvcAppView& o) const
     {
         return id == o.id && name == o.name && state == o.state && account == o.account && kind == o.kind &&
                home == o.home && screen_hold == o.screen_hold && keys == o.keys && signed_in == o.signed_in &&
-               restarts_left == o.restarts_left && icon == o.icon && removing == o.removing && order == o.order &&
-               done == o.done && total == o.total && app == o.app && update_pending == o.update_pending &&
-               prefs_bad == o.prefs_bad;
+               icon == o.icon && removing == o.removing && order == o.order && done == o.done && total == o.total &&
+               app == o.app && update_pending == o.update_pending && prefs_bad == o.prefs_bad;
     }
     bool operator!=(const SvcAppView& o) const { return !(*this == o); }
 };

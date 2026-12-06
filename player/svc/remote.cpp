@@ -378,6 +378,9 @@ std::shared_ptr<fa::StreamSource> RemoteHub::open(const std::string& path, fa::S
         std::lock_guard<std::mutex> rg(ring->mu);
         if (off_) {
             off_locked(*ring);
+        } else if (failed_) {
+            fail(*ring);
+            ring->wake_locked();
         } else {
             ring->held = holding_;
             if (attached_ && !holding_)
@@ -449,6 +452,7 @@ void RemoteHub::attach(Send send, const void* owner, uint64_t feats)
     std::lock_guard<std::mutex> g(mu_);
     send_ = std::move(send);
     attached_ = true;
+    failed_ = false;
     owner_ = owner;
     feats_ = feats;
     tombs_.clear();
@@ -489,6 +493,19 @@ void RemoteHub::set_off(bool on)
     }
 }
 
+void RemoteHub::set_failed(bool on)
+{
+    std::lock_guard<std::mutex> g(mu_);
+    failed_ = on;
+    if (!on)
+        return;
+    for (auto& e : rings_) {
+        std::lock_guard<std::mutex> rg(e.second->mu);
+        fail(*e.second);
+        e.second->wake_locked();
+    }
+}
+
 void RemoteHub::exempt_all(int64_t now_ms)
 {
     std::lock_guard<std::mutex> g(mu_);
@@ -512,7 +529,7 @@ void RemoteHub::post_seek(RemoteRing& r)
     std::lock_guard<std::mutex> g(mu_);
     std::lock_guard<std::mutex> rg(r.mu);
     stat_.seeks++;
-    if (off_) {
+    if (off_ || failed_) {
         off_locked(r);
         return;
     }

@@ -244,7 +244,6 @@ struct SvcAppEvent {
     uint32_t gen = 0;
     SvcAppEventKind kind = SvcAppEventKind::Admitted;
     SvcExitWhy why = SvcExitWhy::Crash;
-    int restarts_left = 0;
     std::string busy_id, reason;
     bool busy_ends = false;
 };
@@ -261,9 +260,9 @@ struct SvcInfo {
     int uid = -1;
     bool stopped = false, refused = false, net_hold = false, touched = false, seen = false;
     bool clearing = false, builtin = false, card = false;
-    bool locked = false, removing = false, dl_hold = false;
+    bool locked = false, removing = false;
     uint32_t downloads = 0, queued = 0;
-    int exits = 0, starts = 0, restarts_left = 0;
+    int starts = 0;
     int8_t signed_in = -1;
     bool logging_out = false, counted = false, forgetting = false, up = false, on = false, other_run = false;
     bool other_login = false;
@@ -437,6 +436,7 @@ public:
     void card_writable(bool on) override;
     void card_masked(bool on) override;
     void card_key(uint64_t key) override;
+    void card_unkeyed() override { card_known_ = false; }
 
 private:
     struct PageAsk {
@@ -490,7 +490,6 @@ private:
     struct Slot {
         uint32_t needs = 0;
         int64_t need_end = -1, retry_at = 0;
-        std::deque<int64_t> exits;
         bool stopped = false, refused = false, forgetting = false, forgotten = false, list_refused = false;
         bool clearing = false, wiped = false, waiting = false;
         int clear_uid = -1;
@@ -539,8 +538,9 @@ private:
         bool clock_told = false;
         std::string dl_key;
         uint32_t dl_queued = 0, dl_downloads = 0;
-        bool dl_locked = false, dl_removing = false, dl_hold = false, dl_pending = false, dl_rdonly = false;
-        bool last_fault = false, forget_ok = false, forget_live = false;
+        bool dl_locked = false, dl_removing = false, dl_pending = false, dl_rdonly = false;
+        bool fault_bad = false, forget_ok = false, forget_live = false;
+        std::set<uint64_t> fault_keys;
         std::vector<ArtWant> art_wants;
         std::map<std::string, ArtFile> art_files;
         std::map<std::string, int64_t> art_miss;
@@ -570,7 +570,7 @@ private:
             Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample, Verify, Clean, List, Lyrics, TracksLoad,
             TracksGet, TracksPut, TracksKeep, Events, Prefs, Art, ArtLoad, ArtDrop, ArtRoom, Pending, ForgetStep, KeysTxt,
             KeysDel, HashClose, Scan, Install, Remove, Check, StoreCopy, StoreDrop, StoreRestore, StageBegin, StageData,
-            StageEnd, StageDrop, Count
+            StageEnd, StageDrop, Fault, Count
         } kind = File;
         uint32_t gen = 0, holds = 0;
         int uid = -1, step = 0;
@@ -623,7 +623,7 @@ private:
         SvcManifestError fit = SvcManifestError::None;
         uint64_t need = 0, room_floor = 0;
         uint32_t version = 0, epoch = 0;
-        bool hold = false, update = false;
+        bool hold = false, update = false, fault_gone = false;
         uint8_t sha[sig::kShaLen] = {};
         uint8_t key_id[sig::kIdLen] = {};
     };
@@ -639,6 +639,8 @@ private:
     void scan_apps(int64_t now);
     void apps_done(Done& d, int64_t now);
     void apps_poll(int64_t now);
+    void gone_mark(const std::string& id, const Slot& s);
+    void hub_failed(const std::string& id, bool on);
     void apps_hash(Job& j, Done& d);
     void apps_io(Job& j, Done& d);
     void apps_exit(const std::string& id, bool counted, bool stopped, int64_t now);
@@ -703,6 +705,7 @@ private:
     void flush_events(bool quit = false);
     void post_keep();
     void post_prefs(const std::string& id, const std::vector<std::pair<std::string, std::string>>& prefs, bool reset);
+    void post_fault(const std::string& id, const Slot& s);
     bool events_want(const std::string& id, int64_t now);
     void prune_events();
     int64_t boot_now() const;
@@ -822,7 +825,7 @@ private:
     int net_holds_ = 0, low_reads_ = 0, hard_reads_ = 0;
     int64_t mem_at_ = 0;
 
-    bool holding_ = false, card_mounted_ = false, card_writable_ = false, card_masked_ = false;
+    bool holding_ = false, card_mounted_ = false, card_writable_ = false, card_masked_ = false, card_known_ = false;
     std::string card_dir_;
     uint64_t card_key_ = 0;
     uint64_t close_posted_ = 0, close_done_ = 0, hclose_posted_ = 0, hclose_done_ = 0;

@@ -49,9 +49,6 @@ constexpr int kCanvasUi = 1, kCanvasHold = 2;
 static_assert(kSvcBundleMax <= UINT32_MAX, "install progress counts a package in 32 bits");
 constexpr int64_t kSlotWaitMs = 100;
 constexpr int kClassKeep = 0, kClassUser = 1, kClassWork = 2;
-constexpr int64_t kRestartMs[] = {1000, 2000, 4000};
-constexpr int64_t kExitWindowMs = 600000;
-constexpr size_t kExitsMax = 4;
 constexpr uint64_t kTmpFloor = 8ull << 20;
 
 bool keys_read(const std::string& path, std::string& buf, struct stat& st)
@@ -91,6 +88,7 @@ constexpr int64_t kHeldRetryMs = 500;
 constexpr long kTmpfsMagic = 0x01021994;
 constexpr int kDirFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
 constexpr size_t kPrefsMax = 4096, kPrefsCount = 8, kPrefValueMax = 16;
+constexpr size_t kFaultLine = 17, kFaultKeys = 64;
 
 std::string slurp(const std::string& path, size_t cap = 65536)
 {
@@ -227,6 +225,26 @@ SvcFileRead read_prefs(const std::string& path, std::vector<std::pair<std::strin
     return SvcFileRead::Ok;
 }
 
+SvcFileRead read_fault(const std::string& path, std::set<uint64_t>& out, std::string& why)
+{
+    out.clear();
+    std::string text;
+    SvcFileRead r = read_owned(path, kFaultKeys * kFaultLine, text, why);
+    if (r != SvcFileRead::Ok)
+        return r;
+    for (size_t a = 0; a < text.size(); a += kFaultLine) {
+        const char* p = text.c_str() + a;
+        if (text.size() - a < kFaultLine || strspn(p, "0123456789abcdef") != kFaultLine - 1 ||
+            p[kFaultLine - 1] != '\n') {
+            out.clear();
+            why = "line " + std::to_string(a / kFaultLine + 1) + ": not a card key";
+            return SvcFileRead::Bad;
+        }
+        out.insert(strtoull(p, nullptr, 16));
+    }
+    return SvcFileRead::Ok;
+}
+
 bool own_dir(const std::string& path, mode_t mode)
 {
     if (::mkdir(path.c_str(), mode) != 0 && errno != EEXIST)
@@ -273,11 +291,6 @@ std::string hex_of(const std::string& b)
         out += hex[c & 15];
     }
     return out;
-}
-
-size_t recent(const std::deque<int64_t>& exits, int64_t now)
-{
-    return (size_t)std::count_if(exits.begin(), exits.end(), [&](int64_t t) { return now - t <= kExitWindowMs; });
 }
 
 int need_class(uint32_t needs)
@@ -1373,11 +1386,13 @@ bool SvcManager::start(int64_t now)
     }
     uids_.load(o_.paths.dir + "/uids.bin", o_.uid_base, o_.uid_count, o_.uid_base2, o_.uid_count2);
     if (DIR* d = opendir(o_.paths.dir.c_str())) {
-        std::vector<std::string> orphans, aside, kept;
+        std::vector<std::string> orphans, aside, kept, faults;
         while (dirent* e = readdir(d)) {
             std::string n = e->d_name;
             if (n.size() > 6 && n.compare(n.size() - 6, 6, ".prefs") == 0 && svc_id_ok(n.substr(0, n.size() - 6)))
                 kept.push_back(n.substr(0, n.size() - 6));
+            if (n.size() > 6 && n.compare(n.size() - 6, 6, ".fault") == 0 && svc_id_ok(n.substr(0, n.size() - 6)))
+                faults.push_back(n.substr(0, n.size() - 6));
             if (n.size() > 6 && n.compare(n.size() - 6, 6, ".store") == 0 && svc_id_ok(n.substr(0, n.size() - 6)) &&
                 uids_.get(n.substr(0, n.size() - 6)) < 0)
                 orphans.push_back(n.substr(0, n.size() - 6));
@@ -1409,6 +1424,17 @@ bool SvcManager::start(int64_t now)
             s.refused = true;
             s.why = "prefs";
             fprintf(stderr, "funeos: svc: %s.prefs not read, %s\n", id.c_str(), why.c_str());
+        }
+        for (const std::string& id : faults) {
+            Slot& s = slot(id);
+            std::string why;
+            SvcFileRead r = read_fault(o_.paths.dir + "/" + id + ".fault", s.fault_keys, why);
+            if (r == SvcFileRead::Ok || r == SvcFileRead::Absent)
+                continue;
+            s.fault_bad = s.refused = true;
+            if (!s.prefs_bad)
+                s.why = "fault";
+            fprintf(stderr, "funeos: svc: %s.fault not read, %s\n", id.c_str(), why.c_str());
         }
     }
     for (const auto& e : uids_.all())
@@ -1627,7 +1653,7 @@ bool SvcManager::clear(const std::string& id)
     s.login_out.clear();
     s.login_cancels = 0;
     dl_forget(s);
-    s.dl_hold = false;
+    s.fault_keys.clear();
     if (s.keys.on && s.keys.result == SvcKeysResult::Wait)
         keys_end(id, s, SvcKeysResult::Refused, now_);
     s.keys_held.clear();
@@ -1739,6 +1765,19 @@ void SvcManager::post_prefs(const std::string& id, const std::vector<std::pair<s
     post(std::move(j));
 }
 
+void SvcManager::post_fault(const std::string& id, const Slot& s)
+{
+    Job j;
+    j.kind = Job::Fault;
+    j.text = o_.paths.dir + "/" + id + ".fault";
+    char line[kFaultLine + 1];
+    for (uint64_t k : s.fault_keys) {
+        snprintf(line, sizeof line, "%016llx\n", (unsigned long long)k);
+        j.blob.insert(j.blob.end(), line, line + kFaultLine);
+    }
+    post(std::move(j));
+}
+
 bool SvcManager::reset_prefs(const std::string& id)
 {
     auto it = slots_.find(id);
@@ -1768,11 +1807,11 @@ void SvcManager::reset(const std::string& id)
 {
     Slot& s = slot(id);
     s.stopped = s.list_refused = false;
-    s.refused = s.prefs_bad;
+    hub_failed(id, false);
+    s.refused = s.prefs_bad || s.fault_bad;
     rev_++;
-    s.exits.clear();
     s.retry_at = 0;
-    s.why = s.prefs_bad ? "prefs" : "";
+    s.why = s.prefs_bad ? "prefs" : s.fault_bad ? "fault" : "";
     if (verify_id_ == id)
         verify_gen_++;
 }
@@ -1884,15 +1923,11 @@ SvcInfo SvcManager::info(const std::string& id) const
             i.name = it->second.seen.name;
         i.signed_in = it->second.signed_in;
         i.account = it->second.account;
-        i.exits = (int)it->second.exits.size();
-        i.restarts_left =
-            it->second.stopped ? 0 : (int)(kExitsMax - std::min(kExitsMax, recent(it->second.exits, now_)));
         i.starts = it->second.starts;
         i.why = it->second.why;
         i.clearing = it->second.clearing;
         i.locked = it->second.dl_locked;
         i.removing = it->second.dl_removing;
-        i.dl_hold = it->second.dl_hold;
         i.downloads = it->second.dl_downloads;
         i.queued = it->second.dl_queued;
         i.logging_out = it->second.logging_out;
@@ -2113,6 +2148,7 @@ void SvcManager::card_key(uint64_t key)
         rev_++;
     }
     card_key_ = key;
+    card_known_ = true;
     {
         std::lock_guard<std::mutex> l(key_mu_);
         io_key_ = key;
@@ -2541,22 +2577,23 @@ void SvcManager::finish(Run& r, int64_t now)
     if (s.login.status == SvcLoginStatus::Starting &&
         std::find(s.login_out.begin(), s.login_out.end(), (uint8_t)kLoginStart) == s.login_out.end())
         s.login_out.push_back(kLoginStart);
-    s.last_fault = counted;
-    s.dl_hold = counted;
     bool restat = !counted && (s.dl_queued || s.dl_removing);
     if (counted) {
-        s.exits.push_back(now);
-        while (!s.exits.empty() && now - s.exits.front() > kExitWindowMs)
-            s.exits.pop_front();
         s.why = r.why.empty() ? std::string(st) : r.why;
-        if (s.exits.size() >= kExitsMax) {
-            s.stopped = true;
-            rev_++;
-            fprintf(stderr, "funeos: svc: %s stopped, %zu exits in 10 min\n", r.id.c_str(), s.exits.size());
-        } else {
-            s.retry_at = now + kRestartMs[std::min<size_t>(s.exits.size() - 1, 2)];
-        }
+        s.stopped = true;
+        rev_++;
         fprintf(stderr, "funeos: svc: %s %s, %s\n", r.id.c_str(), st, s.why.c_str());
+        gone_mark(r.id, s);
+        hub_failed(r.id, true);
+        if (!s.clearing && card_ok() && card_known_) {
+            if (s.fault_keys.size() < kFaultKeys || s.fault_keys.count(card_key_)) {
+                s.fault_keys.insert(card_key_);
+                post_fault(r.id, s);
+            } else {
+                fprintf(stderr, "funeos: svc: %s.fault full, %zu cards, this card not added\n", r.id.c_str(),
+                        kFaultKeys);
+            }
+        }
     } else {
         s.retry_at = updated ? now + o_.update_deadline_ms : now;
         log_info("funeos: svc: %s %s, %s\n", r.id.c_str(), st, r.why.c_str());
@@ -2579,7 +2616,6 @@ void SvcManager::finish(Run& r, int64_t now)
         ev.why = SvcExitWhy::Crash;
     else
         ev.why = counted ? SvcExitWhy::Fault : SvcExitWhy::Closed;
-    ev.restarts_left = s.stopped ? 0 : (int)(kExitsMax - std::min(kExitsMax, recent(s.exits, now)));
     push_event(std::move(ev));
     r.cv.drop();
     if (r.m.kind == sp::val::KIND::canvas && (!r.stop_seen || s.canvas_opens == r.stop_opens))
@@ -2715,15 +2751,20 @@ void SvcManager::handle(Run& r, SvcMessage& m, int64_t now)
             kill_run(r, svc_fault_name(f), true, now);
             return;
         }
+        Slot& hs = slot(r.id);
+        bool fault = card_ok() && card_known_ && hs.fault_keys.count(card_key_);
         send(r, sp::msg::HELLO, (uint8_t)sp::flagReply, seq,
-             svc_hello_reply(o_.image, o_.image_seq, o_.board, o_.features, slot(r.id).last_fault));
+             svc_hello_reply(o_.image, o_.image_seq, o_.board, o_.features, fault));
         if (r.phase == SvcPhase::Kill)
             return;
+        if (fault) {
+            hs.fault_keys.erase(card_key_);
+            post_fault(r.id, hs);
+        }
         r.phase = SvcPhase::Ready;
         r.ping_at = now + sp::pingMs;
         r.ready_at = now;
         r.feats = hi.features & o_.features;
-        Slot& hs = slot(r.id);
         if (!hs.feats_known || hs.feats != r.feats)
             rev_++;
         hs.feats = r.feats;
@@ -3588,6 +3629,7 @@ void SvcManager::poll(int64_t now)
         if (r.phase == SvcPhase::Kill && !r.stuck && now >= r.reap_by) {
             r.stuck = true;
             s.stopped = true;
+            hub_failed(r.id, true);
             rev_++;
             s.why = "stuck";
             net_drop(r);
@@ -3888,7 +3930,8 @@ bool SvcManager::post(Job j)
                                                 "events", "prefs",   "art",       "artload",  "artdrop",
                                                 "artroom", "pending", "forgetstep", "keystxt", "keysdel", "hashclose",
                                                 "scan", "install", "remove", "check", "storecopy", "storedrop",
-                                                "storerestore", "stagebegin", "stagedata", "stageend", "stagedrop"};
+                                                "storerestore", "stagebegin", "stagedata", "stageend", "stagedrop",
+                                                "fault"};
             static_assert(sizeof names / sizeof names[0] == Job::Count, "a name for every job kind");
             io_peak_ = n;
             io_peak_kinds_.clear();
@@ -4088,6 +4131,7 @@ void SvcManager::take_done(int64_t now)
             Slot& s = slot(d.id);
             if (d.prefs_gone)
                 s.prefs_file = false;
+            s.fault_bad = s.fault_bad && !d.fault_gone;
             if (d.live > 0)
                 live_uids_[d.uid] = d.first;
             s.forget_ok = d.ok;
@@ -4212,7 +4256,7 @@ void SvcManager::take_done(int64_t now)
                         post_prefs(l.id, p, false);
                     }
                 }
-                std::string why = l.why.empty() && s.prefs_bad ? "prefs" : l.why;
+                std::string why = !l.why.empty() ? l.why : s.prefs_bad ? "prefs" : s.fault_bad ? "fault" : "";
                 if (why.empty()) {
                     if (s.list_refused) {
                         s.refused = s.list_refused = false;
@@ -4296,10 +4340,10 @@ void SvcManager::take_done(int64_t now)
             log_info("funeos: svc: %s.prefs reset\n", d.id.c_str());
             if (s.why != "prefs")
                 break;
-            s.refused = s.list_refused = false;
-            s.why.clear();
+            s.refused = s.list_refused = s.fault_bad;
+            s.why = s.fault_bad ? "fault" : "";
             for (const SvcListed& l : builtin_)
-                if (l.id == d.id && l.why.empty())
+                if (l.id == d.id && l.why.empty() && !s.fault_bad)
                     streams(d.id);
             break;
         }
@@ -4623,6 +4667,14 @@ void SvcManager::io_loop()
             if (!d.ok)
                 fprintf(stderr, "funeos: svc: %s not written\n", j.text.c_str());
             break;
+        case Job::Fault:
+            if (j.blob.empty())
+                d.ok = (::unlink(j.text.c_str()) == 0 || errno == ENOENT) && fsync_dir(dir_of(j.text));
+            else
+                d.ok = write_atomic(j.text, j.blob.data(), j.blob.size(), "", 0600) && fsync_dir(dir_of(j.text));
+            if (!d.ok)
+                fprintf(stderr, "funeos: svc: %s not %s\n", j.text.c_str(), j.blob.empty() ? "removed" : "written");
+            break;
         case Job::End:
             if (x) {
                 x->broker.end();
@@ -4665,7 +4717,8 @@ void SvcManager::io_loop()
                 for (const char* x : {".store.prev", ".store.prev.part", ".store.old", ".format.prev", ".format.old"})
                     svc_remove_tree(dd, (j.id + x).c_str());
                 d.prefs_gone = svc_remove_tree(dd, (j.id + ".prefs").c_str());
-                store_gone = d.prefs_gone && store_gone;
+                d.fault_gone = svc_remove_tree(dd, (j.id + ".fault").c_str());
+                store_gone = d.prefs_gone && d.fault_gone && store_gone;
                 fsync(dd);
                 ::close(dd);
             }
@@ -5647,7 +5700,7 @@ bool SvcManager::dl_on(const std::string& id) const
 
 bool SvcManager::dl_want(const std::string& id, const Slot& s) const
 {
-    if (!enabled_ || !dl_on(id) || !card_ok() || s.dl_rdonly || s.dl_hold || s.clearing)
+    if (!enabled_ || !dl_on(id) || !card_ok() || s.dl_rdonly || s.clearing)
         return false;
     const Run* r = run_of(id);
     bool mine = r != nullptr;
@@ -7198,9 +7251,9 @@ void SvcManager::apps_done(Done& d, int64_t now)
         if (res.ok) {
             Slot& s = slot(d.id);
             s.seen_on = s.stopped = s.list_refused = false;
-            s.refused = s.prefs_bad;
-            s.exits.clear();
-            s.why = s.prefs_bad ? "prefs" : "";
+            hub_failed(d.id, false);
+            s.refused = s.prefs_bad || s.fault_bad;
+            s.why = s.prefs_bad ? "prefs" : s.fault_bad ? "fault" : "";
             s.retry_at = now;
             if (d.hold && hold_now) {
                 windows_.insert(d.id);
@@ -7385,7 +7438,7 @@ void SvcManager::apps_done(Done& d, int64_t now)
             s.retry_at = now;
             if (d.ok && d.update) {
                 s.stopped = false;
-                s.exits.clear();
+                hub_failed(d.id, false);
                 s.why.clear();
             }
         }
@@ -7398,20 +7451,30 @@ void SvcManager::apps_done(Done& d, int64_t now)
     }
 }
 
+void SvcManager::gone_mark(const std::string& id, const Slot& s)
+{
+    bool g = hubs_.count(id) && (s.stopped || s.refused) && !pends_.count(id);
+    bool was = gone_.count(id) != 0;
+    if (g == was)
+        return;
+    fa::gone_stream(id + ":", g);
+    if (g)
+        gone_.insert(id);
+    else
+        gone_.erase(id);
+}
+
+void SvcManager::hub_failed(const std::string& id, bool on)
+{
+    auto h = hubs_.find(id);
+    if (h != hubs_.end())
+        h->second->set_failed(on);
+}
+
 void SvcManager::apps_poll(int64_t now)
 {
-    for (auto& e : slots_) {
-        bool hub = hubs_.count(e.first) != 0;
-        bool g = hub && (e.second.stopped || e.second.refused) && !pends_.count(e.first);
-        bool was = gone_.count(e.first) != 0;
-        if (g == was)
-            continue;
-        fa::gone_stream(e.first + ":", g);
-        if (g)
-            gone_.insert(e.first);
-        else
-            gone_.erase(e.first);
-    }
+    for (const auto& e : slots_)
+        gone_mark(e.first, e.second);
     if (!o_.installs)
         return;
     bool want = listed_ && cleaned_ && card_ok() && started_;

@@ -117,6 +117,8 @@ struct cs43131_priv {
 	int shut;
 	int fs_set;
 	int fs_try;
+	int rate_wrote;
+	int slots;
 	struct codec_rec dre;
 	struct cs43131_rec pcm_path;
 	struct cs43131_rec dsd_path;
@@ -331,6 +333,8 @@ static int cs43131_fail(unsigned int reg)
 #define cs43131_fail(reg) 0
 #endif
 
+static ktime_t cs43131_xfer_end;
+
 static s64 cs43131_now(void)
 {
 	return ktime_to_ms(ktime_get());
@@ -348,6 +352,7 @@ static int cs43131_raw_write(unsigned int reg, u8 val)
 		struct i2c_msg msg = { .addr = client->addr, .flags = 0, .len = sizeof(buf), .buf = buf };
 
 		ret = cs43131_fail(reg) ? -EIO : cs43131_xfer(client->adapter, &msg, 1);
+		cs43131_xfer_end = ktime_get();
 	}
 	if (ret == 1)
 		return 0;
@@ -402,6 +407,7 @@ static int cs43131_xfer_read(struct i2c_client *client, unsigned int reg, u8 *va
 	buf[1] = reg >> 8;
 	buf[2] = reg;
 	ret = cs43131_fail(reg) ? -EIO : cs43131_xfer(client->adapter, msgs, 2);
+	cs43131_xfer_end = ktime_get();
 	if (ret == 2)
 		return 0;
 	ret = ret < 0 ? ret : -EIO;
@@ -673,7 +679,7 @@ static void cs43131_asp_late(struct cs43131_priv *c)
 }
 
 #define cs43131_rate_kind(l)	(rate_kind = (l))
-#define cs43131_asp_window()	asp_win
+#define cs43131_status_due()	(!asp_win && READ_ONCE(asp_check))
 #else
 #define cs43131_dev_begin()	do { } while (0)
 #define cs43131_rate_mark(ret)	do { } while (0)
@@ -682,8 +688,21 @@ static void cs43131_asp_late(struct cs43131_priv *c)
 #define cs43131_asp_unmute()	do { } while (0)
 #define cs43131_asp_late(c)	do { } while (0)
 #define cs43131_rate_kind(l)	do { } while (0)
-#define cs43131_asp_window()	0
+#define cs43131_status_due()	(READ_ONCE(asp_check) || cs43131_tr_on())
 #endif
+
+static void __cs43131_rate_set(struct cs43131_priv *c, int ret)
+{
+	if (!ret)
+		c->rate_wrote = 1;
+	cs43131_rate_mark(ret);
+}
+
+static void __cs43131_hold(struct cs43131_priv *c)
+{
+	if (c->rate_wrote)
+		codec_wait_until(ktime_add_us(cs43131_xfer_end, codec_hold_us(c->slots)));
+}
 
 static unsigned int cs43131_pcm_speed(unsigned int rate)
 {
@@ -846,11 +865,11 @@ static int __cs43131_format_regs(struct cs43131_priv *c, unsigned int rate)
 	if (c->dsd_en) {
 		ret = cs43131_i2c_write(CS43131_DSD_PATH_2, CS43131_DOP_TAIL | (rate == 352800 ? 1 : 0) << 2);
 		ret = ret ?: cs43131_i2c_write(CS43131_ASP_RATE, cs43131_pcm_speed(rate));
-		cs43131_rate_mark(ret);
+		__cs43131_rate_set(c, ret);
 		ret = ret ?: cs43131_i2c_write(CS43131_ASP_SIZE, CS43131_DOP_BITSIZE);
 	} else {
 		ret = cs43131_i2c_write(CS43131_ASP_RATE, cs43131_pcm_speed(rate));
-		cs43131_rate_mark(ret);
+		__cs43131_rate_set(c, ret);
 		ret = ret ?: cs43131_i2c_write(CS43131_ASP_SIZE, 0x00);
 		ret = ret ?: cs43131_i2c_write(CS43131_DSD_PATH_2, 0x02);
 	}
@@ -1582,7 +1601,6 @@ static void cs43131_dai_shutdown(struct snd_pcm_substream *substream, struct snd
 {
 	struct cs43131_priv *c = snd_soc_codec_get_drvdata(dai->codec);
 	int drop = 0;
-	u8 st;
 
 	cs43131_hpd_stop();
 	cancel_work_sync(&cs43131_up_work);
@@ -1593,8 +1611,7 @@ static void cs43131_dai_shutdown(struct snd_pcm_substream *substream, struct snd
 	c->clocked = 0;
 	c->up_due = 0;
 	c->asp_due = 0;
-	if (c->powered && c->mute_ok && !c->stream_recovered &&
-	    !__cs43131_read_reg(CS43131_INT_STATUS_1, &st) && !__cs43131_read_reg(CS43131_DEVID_AB, &st))
+	if (c->powered && c->mute_ok && !c->stream_recovered)
 		clean_closes++;
 	c->stream_recovered = 0;
 	drop = !c->port_on;
@@ -1697,6 +1714,8 @@ static int cs43131_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 	c->szc = READ_ONCE(pcm_szc) == 2 ? 2 : 1;
 	rate = params_rate(&c->params);
 	c->asp_due = 0;
+	c->rate_wrote = 0;
+	c->slots = 0;
 	p.shut = c->shut;
 	if (p.shut)
 		goto out;
@@ -1770,12 +1789,15 @@ fail:
 	if (!p.valid)
 		__cs43131_forget(c);
 clear:
-	if (!cs43131_asp_window()) {
+	if (cs43131_status_due()) {
 		__cs43131_read_reg(CS43131_INT_STATUS_1, &st);
 		__cs43131_read_reg(CS43131_INT_STATUS_2, &st);
 		__cs43131_read_reg(CS43131_INT_STATUS_5, &st);
+	} else if (c->rate_wrote) {
+		c->slots += 3;
 	}
 out:
+	__cs43131_hold(c);
 	cs43131_rate_stop();
 	ret = cs43131_prep_ret(&p);
 	if (ret)

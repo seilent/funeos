@@ -20797,7 +20797,7 @@ void App::power_tick(int64_t now)
         (link_ && link_->web_active()) || (sys_ && sys_->formatting()) || card)
         idle_from_ = now;
     if ((player_ && player_->playing()) || phone_.active || quiet_hold_ || con_hold_ || hub_.scanning() ||
-        (link_ && (link_->web_active() || link_->working(now))) ||
+        (link_ && (link_->web_active() || link_->latched())) ||
         (sys_ && (sys_->formatting() || sys_->exported() || sys_->usb_mtp_up())) || card || storage_ ||
         over_ != Over::None || kbd_.active())
         quiet_from_ = now;

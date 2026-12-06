@@ -1,0 +1,467 @@
+From: seilent <github@seilent.net>
+Date: Sun, 6 Dec 2026 16:38:56 +0900
+Subject: [PATCH] usb: gadget: f_ncm bounds checks on received NTBs
+
+ncm_unwrap_ntb reads only inside the received transfer: the NTH, the
+block length, every NDP and every datagram are checked against it, NDP
+indices only move forward, an NTB holds at most 8 NDPs and 64 datagrams,
+each datagram is at most wMaxSegmentSize and their sum at most the block.
+The function offers NTB16 only, refuses CRC mode, and refuses the NTB
+input size, format and CRC mode requests while the data interface is
+active. The NDP signature is set at every reset. A TX NTB fills only up
+to the size it was allocated with, and a pending one is dropped at an
+alt reset, at disable and on a wrap error, which also frees the packaged
+one. The notify request in flight is counted, the TX tasklet reads
+netdev once under the lock, disable disconnects whenever netdev is set,
+a NULL gadget reports bitrate 0 and bad NTB lines are rate limited. The
+read only parameter ntb_bounds marks this parser.
+
+--- a/drivers/usb/gadget/function/f_ncm.c
++++ b/drivers/usb/gadget/function/f_ncm.c
+@@ -57,6 +57,7 @@
+ 	struct usb_ep			*notify;
+ 	struct usb_request		*notify_req;
+ 	u8				notify_state;
++	atomic_t			notify_count;
+ 	bool				is_open;
+ 
+ 	const struct ndp_parser_opts	*parser_opts;
+@@ -74,6 +75,7 @@
+ 	/* For multi-frame NDP TX */
+ 	struct sk_buff			*skb_tx_data;
+ 	struct sk_buff			*skb_tx_ndp;
++	unsigned			tx_ntb_size;
+ 	u16				ndp_dgram_count;
+ 	bool				timer_force_tx;
+ 	struct tasklet_struct		tx_tasklet;
+@@ -90,7 +92,9 @@
+ /* peak (theoretical) bulk transfer rate in bits-per-second */
+ static inline unsigned ncm_bitrate(struct usb_gadget *g)
+ {
+-	if (gadget_is_dualspeed(g) && g->speed == USB_SPEED_HIGH)
++	if (!g)
++		return 0;
++	else if (gadget_is_dualspeed(g) && g->speed == USB_SPEED_HIGH)
+ 		return 13 * 512 * 8 * 1000 * 8;
+ 	else
+ 		return 19 *  64 * 1 * 1000 * 8;
+@@ -119,8 +123,13 @@
+ /* Delay for the transmit to wait before sending an unfilled NTB frame. */
+ #define TX_TIMEOUT_NSECS	300000
+ 
+-#define FORMATS_SUPPORTED	(USB_CDC_NCM_NTB16_SUPPORTED |	\
+-				 USB_CDC_NCM_NTB32_SUPPORTED)
++#define NCM_RX_MAX_NDP		8
++#define NCM_RX_MAX_DGRAMS	64
++
++static bool ntb_bounds = true;
++module_param(ntb_bounds, bool, 0444);
++
++#define FORMATS_SUPPORTED	USB_CDC_NCM_NTB16_SUPPORTED
+ 
+ static struct usb_cdc_ncm_ntb_parameters ntb_parameters = {
+ 	.wLength = cpu_to_le16(sizeof(ntb_parameters)),
+@@ -459,6 +468,7 @@
+ {
+ 	ncm->parser_opts = &ndp16_opts;
+ 	ncm->is_crc = false;
++	ncm->ndp_sign = ncm->parser_opts->ndp_sign;
+ 	ncm->port.cdc_filter = DEFAULT_FILTER;
+ 
+ 	/* doesn't make sense for ncm, fixed size used */
+@@ -468,6 +478,16 @@
+ 	ncm->port.fixed_in_len = NTB_DEFAULT_IN_SIZE;
+ }
+ 
++static void ncm_tx_drop(struct f_ncm *ncm)
++{
++	hrtimer_try_to_cancel(&ncm->task_timer);
++	dev_kfree_skb_any(ncm->skb_tx_data);
++	ncm->skb_tx_data = NULL;
++	dev_kfree_skb_any(ncm->skb_tx_ndp);
++	ncm->skb_tx_ndp = NULL;
++	ncm->ndp_dgram_count = 0;
++}
++
+ /*
+  * Context: ncm->lock held
+  */
+@@ -480,7 +500,7 @@
+ 	int				status;
+ 
+ 	/* notification already in flight? */
+-	if (!req)
++	if (atomic_read(&ncm->notify_count))
+ 		return;
+ 
+ 	event = req->buf;
+@@ -520,7 +540,8 @@
+ 	event->bmRequestType = 0xA1;
+ 	event->wIndex = cpu_to_le16(ncm->ctrl_id);
+ 
+-	ncm->notify_req = NULL;
++	atomic_inc(&ncm->notify_count);
++
+ 	/*
+ 	 * In double buffering if there is a space in FIFO,
+ 	 * completion callback can be called right after the call,
+@@ -530,7 +551,7 @@
+ 	status = usb_ep_queue(ncm->notify, req, GFP_ATOMIC);
+ 	spin_lock(&ncm->lock);
+ 	if (status < 0) {
+-		ncm->notify_req = req;
++		atomic_dec(&ncm->notify_count);
+ 		DBG(cdev, "notify --> %d\n", status);
+ 	}
+ }
+@@ -565,17 +586,19 @@
+ 	case 0:
+ 		VDBG(cdev, "Notification %02x sent\n",
+ 		     event->bNotificationType);
++		atomic_dec(&ncm->notify_count);
+ 		break;
+ 	case -ECONNRESET:
+ 	case -ESHUTDOWN:
++		atomic_set(&ncm->notify_count, 0);
+ 		ncm->notify_state = NCM_NOTIFY_NONE;
+ 		break;
+ 	default:
+ 		DBG(cdev, "event %02x --> %d\n",
+ 			event->bNotificationType, req->status);
++		atomic_dec(&ncm->notify_count);
+ 		break;
+ 	}
+-	ncm->notify_req = req;
+ 	ncm_do_notify(ncm);
+ 	spin_unlock(&ncm->lock);
+ }
+@@ -677,7 +700,8 @@
+ 	case ((USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE) << 8)
+ 		| USB_CDC_SET_NTB_INPUT_SIZE:
+ 	{
+-		if (w_length != 4 || w_value != 0 || w_index != ncm->ctrl_id)
++		if (w_length != 4 || w_value != 0 || w_index != ncm->ctrl_id ||
++		    ncm->port.in_ep->enabled)
+ 			goto invalid;
+ 		req->complete = ncm_ep0out_complete;
+ 		req->length = w_length;
+@@ -704,17 +728,14 @@
+ 	case ((USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE) << 8)
+ 		| USB_CDC_SET_NTB_FORMAT:
+ 	{
+-		if (w_length != 0 || w_index != ncm->ctrl_id)
++		if (w_length != 0 || w_index != ncm->ctrl_id ||
++		    ncm->port.in_ep->enabled)
+ 			goto invalid;
+ 		switch (w_value) {
+ 		case 0x0000:
+ 			ncm->parser_opts = &ndp16_opts;
+ 			DBG(cdev, "NCM16 selected\n");
+ 			break;
+-		case 0x0001:
+-			ncm->parser_opts = &ndp32_opts;
+-			DBG(cdev, "NCM32 selected\n");
+-			break;
+ 		default:
+ 			goto invalid;
+ 		}
+@@ -740,7 +761,8 @@
+ 	{
+ 		int ndp_hdr_crc = 0;
+ 
+-		if (w_length != 0 || w_index != ncm->ctrl_id)
++		if (w_length != 0 || w_index != ncm->ctrl_id ||
++		    ncm->port.in_ep->enabled)
+ 			goto invalid;
+ 		switch (w_value) {
+ 		case 0x0000:
+@@ -748,11 +770,6 @@
+ 			ndp_hdr_crc = NCM_NDP_HDR_NOCRC;
+ 			DBG(cdev, "non-CRC mode selected\n");
+ 			break;
+-		case 0x0001:
+-			ncm->is_crc = true;
+-			ndp_hdr_crc = NCM_NDP_HDR_CRC;
+-			DBG(cdev, "CRC mode selected\n");
+-			break;
+ 		default:
+ 			goto invalid;
+ 		}
+@@ -818,11 +835,14 @@
+ 		if (alt > 1)
+ 			goto fail;
+ 
+-		if (ncm->port.in_ep->enabled) {
++		if (ncm->netdev) {
+ 			DBG(cdev, "reset ncm\n");
++			spin_lock(&ncm->lock);
+ 			ncm->timer_stopping = true;
+ 			ncm->netdev = NULL;
++			spin_unlock(&ncm->lock);
+ 			gether_disconnect(&ncm->port);
++			ncm_tx_drop(ncm);
+ 			ncm_reset_values(ncm);
+ 		}
+ 
+@@ -988,7 +1008,7 @@
+ 		    || (ncm->skb_tx_data->len +
+ 		    div + rem + skb->len +
+ 		    ncm->skb_tx_ndp->len + ndp_align + (2 * dgram_idx_len))
+-		    > max_size)) {
++		    > min(max_size, ncm->tx_ntb_size))) {
+ 			skb2 = package_for_tx(ncm);
+ 			if (!skb2)
+ 				goto err;
+@@ -1003,6 +1023,7 @@
+ 			ncm->skb_tx_data = alloc_skb(max_size, GFP_ATOMIC);
+ 			if (!ncm->skb_tx_data)
+ 				goto err;
++			ncm->tx_ntb_size = max_size;
+ 
+ 			ntb_data = (void *) skb_put(ncm->skb_tx_data, ncb_len);
+ 			memset(ntb_data, 0, ncb_len);
+@@ -1076,10 +1097,8 @@
+ 
+ 	if (skb)
+ 		dev_kfree_skb_any(skb);
+-	if (ncm->skb_tx_data)
+-		dev_kfree_skb_any(ncm->skb_tx_data);
+-	if (ncm->skb_tx_ndp)
+-		dev_kfree_skb_any(ncm->skb_tx_ndp);
++	dev_kfree_skb_any(skb2);
++	ncm_tx_drop(ncm);
+ 
+ 	return NULL;
+ }
+@@ -1090,8 +1109,13 @@
+ static void ncm_tx_tasklet(unsigned long data)
+ {
+ 	struct f_ncm	*ncm = (void *)data;
++	struct net_device	*net;
++	unsigned long	flags;
+ 
+-	if (ncm->timer_stopping)
++	spin_lock_irqsave(&ncm->lock, flags);
++	net = ncm->timer_stopping ? NULL : ncm->netdev;
++	spin_unlock_irqrestore(&ncm->lock, flags);
++	if (!net)
+ 		return;
+ 
+ 	/* Only send if data is available. */
+@@ -1104,7 +1128,7 @@
+ 		 * XXX and performed in some way outside of the ndo_start_xmit
+ 		 * XXX interface.
+ 		 */
+-		ncm->netdev->netdev_ops->ndo_start_xmit(NULL, ncm->netdev);
++		net->netdev_ops->ndo_start_xmit(NULL, net);
+ 
+ 		ncm->timer_force_tx = false;
+ 	}
+@@ -1128,36 +1152,49 @@
+ 	struct f_ncm	*ncm = func_to_ncm(&port->func);
+ 	__le16		*tmp = (void *) skb->data;
+ 	unsigned	index, index2;
+-	int		ndp_index;
++	unsigned	ndp_index, ndp_prev = 0;
+ 	unsigned	dg_len, dg_len2;
+ 	unsigned	ndp_len;
++	unsigned	block_len;
++	unsigned	ndps = 0, dg_sum = 0;
+ 	struct sk_buff	*skb2;
+ 	int		ret = -EINVAL;
+-	unsigned	max_size = le32_to_cpu(ntb_parameters.dwNtbOutMaxSize);
++	unsigned	ntb_max = le32_to_cpu(ntb_parameters.dwNtbOutMaxSize);
++	unsigned	frame_max = le16_to_cpu(ecm_desc.wMaxSegmentSize);
+ 	const struct ndp_parser_opts *opts = ncm->parser_opts;
+ 	unsigned	crc_len = ncm->is_crc ? sizeof(uint32_t) : 0;
+-	int		dgram_counter;
++	int		dgram_counter = 0;
+ 
+ 	/* dwSignature */
+-	if (get_unaligned_le32(tmp) != opts->nth_sign) {
+-		INFO(port->func.config->cdev, "Wrong NTH SIGN, skblen %d\n",
+-			skb->len);
+-		print_hex_dump(KERN_INFO, "HEAD:", DUMP_PREFIX_ADDRESS, 32, 1,
+-			       skb->data, 32, false);
+-
++	if (skb->len < opts->nth_size ||
++	    get_unaligned_le32(tmp) != opts->nth_sign) {
++		if (net_ratelimit()) {
++			INFO(port->func.config->cdev,
++			     "Wrong NTH SIGN, skblen %d\n", skb->len);
++			print_hex_dump(KERN_INFO, "HEAD:", DUMP_PREFIX_OFFSET,
++				       32, 1, skb->data,
++				       min_t(unsigned, skb->len, 32), false);
++		}
+ 		goto err;
+ 	}
+ 	tmp += 2;
+ 	/* wHeaderLength */
+ 	if (get_unaligned_le16(tmp++) != opts->nth_size) {
+-		INFO(port->func.config->cdev, "Wrong NTB headersize\n");
++		if (net_ratelimit())
++			INFO(port->func.config->cdev, "Wrong NTB headersize\n");
+ 		goto err;
+ 	}
+ 	tmp++; /* skip wSequence */
+ 
+ 	/* (d)wBlockLength */
+-	if (get_ncm(&tmp, opts->block_length) > max_size) {
+-		INFO(port->func.config->cdev, "OUT size exceeded\n");
++	block_len = get_ncm(&tmp, opts->block_length);
++	if (block_len == 0)
++		block_len = skb->len;
++	if (block_len < opts->nth_size || block_len > skb->len ||
++	    block_len > ntb_max) {
++		if (net_ratelimit())
++			INFO(port->func.config->cdev,
++			     "Bad block length: %#X\n", block_len);
+ 		goto err;
+ 	}
+ 
+@@ -1166,17 +1203,30 @@
+ 	/* Run through all the NDP's in the NTB */
+ 	do {
+ 		/* NCM 3.2 */
+-		if (((ndp_index % 4) != 0) &&
+-				(ndp_index < opts->nth_size)) {
+-			INFO(port->func.config->cdev, "Bad index: %#X\n",
+-			     ndp_index);
++		if (((ndp_index % 4) != 0) ||
++				(ndp_index < opts->nth_size) ||
++				(ndp_index <= ndp_prev) ||
++				(ndp_index > (block_len -
++					      opts->ndp_size))) {
++			if (net_ratelimit())
++				INFO(port->func.config->cdev,
++				     "Bad index: %#X\n", ndp_index);
+ 			goto err;
+ 		}
++		if (++ndps > NCM_RX_MAX_NDP) {
++			if (net_ratelimit())
++				INFO(port->func.config->cdev,
++				     "Too many NDPs\n");
++			goto err;
++		}
++		ndp_prev = ndp_index;
+ 
+ 		/* walk through NDP */
+ 		tmp = (void *)(skb->data + ndp_index);
+ 		if (get_unaligned_le32(tmp) != ncm->ndp_sign) {
+-			INFO(port->func.config->cdev, "Wrong NDP SIGN\n");
++			if (net_ratelimit())
++				INFO(port->func.config->cdev,
++				     "Wrong NDP SIGN\n");
+ 			goto err;
+ 		}
+ 		tmp += 2;
+@@ -1191,9 +1241,11 @@
+ 		 */
+ 		if ((ndp_len < opts->ndp_size
+ 				+ 2 * 2 * (opts->dgram_item_len * 2))
+-				|| (ndp_len % opts->ndplen_align != 0)) {
+-			INFO(port->func.config->cdev, "Bad NDP length: %#X\n",
+-			     ndp_len);
++				|| (ndp_len % opts->ndplen_align != 0)
++				|| (ndp_len > block_len - ndp_index)) {
++			if (net_ratelimit())
++				INFO(port->func.config->cdev,
++				     "Bad NDP length: %#X\n", ndp_len);
+ 			goto err;
+ 		}
+ 		tmp += opts->reserved1;
+@@ -1204,16 +1256,38 @@
+ 		ndp_len -= opts->ndp_size;
+ 		index2 = get_ncm(&tmp, opts->dgram_item_len);
+ 		dg_len2 = get_ncm(&tmp, opts->dgram_item_len);
+-		dgram_counter = 0;
+ 
+ 		do {
+ 			index = index2;
++			if ((index < opts->nth_size) ||
++					(index > block_len - opts->dpe_size)) {
++				if (net_ratelimit())
++					INFO(port->func.config->cdev,
++					     "Bad index: %#X\n", index);
++				goto err;
++			}
++
+ 			dg_len = dg_len2;
+ 			if (dg_len < 14 + crc_len) { /* ethernet hdr + crc */
+-				INFO(port->func.config->cdev,
+-				     "Bad dgram length: %#X\n", dg_len);
++				if (net_ratelimit())
++					INFO(port->func.config->cdev,
++					     "Bad dgram length: %#X\n", dg_len);
++				goto err;
++			}
++			if (dg_len > frame_max || dg_len > block_len - index ||
++			    dg_len > block_len - dg_sum) {
++				if (net_ratelimit())
++					INFO(port->func.config->cdev,
++					     "Bad dgram length: %#X\n", dg_len);
++				goto err;
++			}
++			if (dgram_counter >= NCM_RX_MAX_DGRAMS) {
++				if (net_ratelimit())
++					INFO(port->func.config->cdev,
++					     "Too many datagrams\n");
+ 				goto err;
+ 			}
++			dg_sum += dg_len;
+ 			if (ncm->is_crc) {
+ 				uint32_t crc, crc2;
+ 
+@@ -1224,8 +1298,9 @@
+ 						 skb->data + index,
+ 						 dg_len - crc_len);
+ 				if (crc != crc2) {
+-					INFO(port->func.config->cdev,
+-					     "Bad CRC\n");
++					if (net_ratelimit())
++						INFO(port->func.config->cdev,
++						     "Bad CRC\n");
+ 					goto err;
+ 				}
+ 			}
+@@ -1233,6 +1308,13 @@
+ 			index2 = get_ncm(&tmp, opts->dgram_item_len);
+ 			dg_len2 = get_ncm(&tmp, opts->dgram_item_len);
+ 
++			if (index2 > block_len - opts->dpe_size) {
++				if (net_ratelimit())
++					INFO(port->func.config->cdev,
++					     "Bad index: %#X\n", index2);
++				goto err;
++			}
++
+ 			/*
+ 			 * Copy the data into a new skb.
+ 			 * This ensures the truesize is correct
+@@ -1273,10 +1355,13 @@
+ 
+ 	DBG(cdev, "ncm deactivated\n");
+ 
+-	if (ncm->port.in_ep->enabled) {
++	if (ncm->netdev) {
++		spin_lock(&ncm->lock);
+ 		ncm->timer_stopping = true;
+ 		ncm->netdev = NULL;
++		spin_unlock(&ncm->lock);
+ 		gether_disconnect(&ncm->port);
++		ncm_tx_drop(ncm);
+ 	}
+ 
+ 	if (ncm->notify->enabled) {
+@@ -1559,6 +1644,11 @@
+ 	ncm_string_defs[0].id = 0;
+ 	usb_free_all_descriptors(f);
+ 
++	if (atomic_read(&ncm->notify_count)) {
++		usb_ep_dequeue(ncm->notify, ncm->notify_req);
++		atomic_set(&ncm->notify_count, 0);
++	}
++
+ 	kfree(ncm->notify_req->buf);
+ 	usb_ep_free_request(ncm->notify, ncm->notify_req);
+ }

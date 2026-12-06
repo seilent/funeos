@@ -10,7 +10,7 @@ defconfig=x1600_halley6_module_base_linux_sfc_nand_defconfig
 dts=arch/mips/boot/dts/ingenic/x1600_halley6_module_base.dts
 case $level in
     parity) frags=(required parity fs) ;;
-    all) frags=(required parity fs ram cpufreq pstore seccomp) ;;
+    all) frags=(required parity fs ram cpufreq pstore seccomp usbnet) ;;
     abineg) frags=() ;;
     *) echo "kernel: level $level, want parity, all or abineg" >&2; exit 2 ;;
 esac

@@ -1,0 +1,116 @@
+From: seilent <github@seilent.net>
+Date: Sun, 6 Dec 2026 17:01:55 +0900
+Subject: [PATCH] usb: gadget: u_ether reads port_usb only under the lock
+
+eth_start_xmit takes the link, its IN endpoint, its multi frame flag and
+its fixed IN size once under dev->lock, together with the wrap call, and
+drops the frame when the link is gone, so a disconnect between the lock
+sections no longer leaves a NULL port_usb to dereference. A NULL frame
+with no IN endpoint returns at once. rx_submit keeps dev->lock while it
+reads port_usb for the request size, and rx_complete calls unwrap only
+while both the link and unwrap are set.
+
+--- a/drivers/usb/gadget/function/u_ether.c
++++ b/drivers/usb/gadget/function/u_ether.c
+@@ -207,10 +207,11 @@
+ 		out = dev->port_usb->out_ep;
+ 	else
+ 		out = NULL;
+-	spin_unlock_irqrestore(&dev->lock, flags);
+ 
+-	if (!out)
++	if (!out) {
++		spin_unlock_irqrestore(&dev->lock, flags);
+ 		return -ENOTCONN;
++	}
+ 
+ 
+ 	/* Padding up to RX_EXTRA handles minor disagreements with host.
+@@ -232,6 +233,7 @@
+ 
+ 	if (dev->port_usb->is_fixed)
+ 		size = max_t(size_t, size, dev->port_usb->fixed_out_len);
++	spin_unlock_irqrestore(&dev->lock, flags);
+ 
+ 	skb = alloc_skb(size + NET_IP_ALIGN, gfp_flags);
+ 	if (skb == NULL) {
+@@ -281,7 +283,7 @@
+ 			unsigned long	flags;
+ 
+ 			spin_lock_irqsave(&dev->lock, flags);
+-			if (dev->port_usb) {
++			if (dev->port_usb && dev->unwrap) {
+ 				status = dev->unwrap(dev->port_usb,
+ 							skb,
+ 							&dev->rx_frames);
+@@ -494,6 +496,9 @@
+ 	unsigned long		flags;
+ 	struct usb_ep		*in;
+ 	u16			cdc_filter;
++	struct gether		*link;
++	bool			multi;
++	u32			fixed;
+ 
+ 	spin_lock_irqsave(&dev->lock, flags);
+ 	if (dev->port_usb) {
+@@ -505,8 +510,9 @@
+ 	}
+ 	spin_unlock_irqrestore(&dev->lock, flags);
+ 
+-	if (skb && !in) {
+-		dev_kfree_skb_any(skb);
++	if (!in) {
++		if (skb)
++			dev_kfree_skb_any(skb);
+ 		return NETDEV_TX_OK;
+ 	}
+ 
+@@ -555,21 +561,23 @@
+ 	 * or the hardware can't use skb buffers.
+ 	 * or there's not enough space for extra headers we need
+ 	 */
+-	if (dev->wrap) {
+-		unsigned long	flags;
+-
+-		spin_lock_irqsave(&dev->lock, flags);
+-		if (dev->port_usb)
+-			skb = dev->wrap(dev->port_usb, skb);
++	spin_lock_irqsave(&dev->lock, flags);
++	link = dev->port_usb;
++	if (!link) {
+ 		spin_unlock_irqrestore(&dev->lock, flags);
+-		if (!skb) {
+-			/* Multi frame CDC protocols may store the frame for
+-			 * later which is not a dropped frame.
+-			 */
+-			if (dev->port_usb->supports_multi_frame)
+-				goto multiframe;
+-			goto drop;
+-		}
++		dev_kfree_skb_any(skb);
++		goto drop;
++	}
++	in = link->in_ep;
++	multi = link->supports_multi_frame;
++	fixed = link->is_fixed ? link->fixed_in_len : 0;
++	if (dev->wrap)
++		skb = dev->wrap(link, skb);
++	spin_unlock_irqrestore(&dev->lock, flags);
++	if (!skb) {
++		if (multi)
++			goto multiframe;
++		goto drop;
+ 	}
+ 
+ 	length = skb->len;
+@@ -578,8 +586,8 @@
+ 	req->complete = tx_complete;
+ 
+ 	/* NCM requires no zlp if transfer is dwNtbInMaxSize */
+-	if (dev->port_usb->is_fixed &&
+-	    length == dev->port_usb->fixed_in_len &&
++	if (fixed &&
++	    length == fixed &&
+ 	    (length % in->maxpacket) == 0)
+ 		req->zero = 0;
+ 	else

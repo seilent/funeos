@@ -110,32 +110,29 @@ void EqPane::build(int64_t now, uint64_t focus)
     out.push_back({ERow::Mode, -1, EqField::Type, "mode", graphic ? "graphic" : "parametric"});
     ERow head{ERow::Headroom, -1, EqField::Type, "total", ""}, peak{ERow::Peak, -1, EqField::Type, "peak gain", ""};
     peak_line_.clear();
-    bool headed = false, peaked = false;
-    if (store_) {
-        EqPaneRows r = eq_pane_rows(*store_, p);
-        headed = r.total;
-        head.value = r.has_total ? eq_gain_text(r.total10, false) : r.total_off;
-        peaked = r.peak;
-        if (r.has_peak)
-            peak.value = eq_gain_text(r.peak10, true);
-        if (peaked)
-            peak_line_ = r.capped ? head.value : peak.value.empty() ? "" : peak.title + " " + peak.value;
-    }
+    EqPaneRows rows = store_ ? eq_pane_rows(*store_, p) : EqPaneRows();
+    bool headed = rows.total, peaked = rows.peak;
+    head.value = rows.has_total ? eq_gain_text(rows.total10, false) : rows.total_off;
+    if (rows.has_peak)
+        peak.value = eq_gain_text(rows.peak10, true);
+    if (peaked)
+        peak_line_ = rows.capped ? head.value : peak.value.empty() ? "" : peak.title + " " + peak.value;
     if (!graphic)
         out.push_back({ERow::Profile, -1, EqField::Type, "profile", store_ ? store_->profile_text(p) : "off"});
     if (graphic)
         out.push_back({ERow::Preset, -1, EqField::Type, "preset", store_->preset_text(p)});
-    if (store_ && store_->listed_once() && (graphic ? store_->preset(p) : store_->key(p)) == "custom") {
-        out.push_back({ERow::SavePreset, -1, EqField::Type, "save preset", ""});
-        std::string from = store_->origin(p);
-        if (!from.empty())
-            out.push_back({ERow::UpdatePreset, -1, EqField::Type, "update preset", store_->preset_name(from)});
-        if (!graphic)
+    for (EqAct a : rows.acts) {
+        if (a == EqAct::Save)
+            out.push_back({ERow::SavePreset, -1, EqField::Type, "save preset", ""});
+        else if (a == EqAct::Update)
+            out.push_back({ERow::UpdatePreset, -1, EqField::Type, "update preset", store_->preset_name(rows.origin)});
+        else if (a == EqAct::Reset)
             out.push_back({ERow::ResetCustom, -1, EqField::Type, "reset custom", ""});
-    } else if (store_ && store_->device_preset(p)) {
-        out.push_back({ERow::DeletePreset, -1, EqField::Type, "delete preset", ""});
-        out.push_back({ERow::RenamePreset, -1, EqField::Type, "rename preset", ""});
-        if (!board::kHosted)
+        else if (a == EqAct::Delete)
+            out.push_back({ERow::DeletePreset, -1, EqField::Type, "delete preset", ""});
+        else if (a == EqAct::Rename)
+            out.push_back({ERow::RenamePreset, -1, EqField::Type, "rename preset", ""});
+        else
             out.push_back({ERow::ExportPreset, -1, EqField::Type, "export preset", ""});
     }
     if (!board::kHosted && store_ && store_->importable(graphic))

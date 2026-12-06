@@ -1536,7 +1536,8 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due, bool w
                 sig.append((const char*)eq_[o].gains.data().data(), eq_[o].gains.size());
             }
             sig += "\nt" + (eq_[o].has_total ? std::to_string(eq_[o].total10) : "") + '\t' + eq_[o].total_off +
-                   "\np" + (eq_[o].has_peak ? std::to_string(eq_[o].peak10) : "");
+                   "\np" + (eq_[o].has_peak ? std::to_string(eq_[o].peak10) : "") + "\no" + eq_[o].origin + "\na";
+            sig.append(eq_[o].act.begin(), eq_[o].act.end());
         }
     }
 }
@@ -1578,8 +1579,8 @@ void LinkServer::push_eq(Peer& p, int o, int64_t now)
     bool graphic = feature(proto::feature::eqGraphic);
     size_t cap = (size_t)proto::maxPayload * proto::pageFillPct / 100;
     size_t fixed = q.key.size() + q.ints.size() + 48 + (slots(p) ? hello_.eq_slots[(size_t)o].key.size() : 0) +
-                   (graphic ? q.graphic_key.size() + q.gains.size() + 32 : 0) + q.total_off.size() +
-                   3 * proto::tlvHeaderBytes + 8;
+                   (graphic ? q.graphic_key.size() + q.gains.size() + 32 : 0) + q.origin.size() +
+                   q.total_off.size() + (4 + q.act.size()) * proto::tlvHeaderBytes + 8 + q.act.size();
     auto name = [&](LinkWriter& w, uint8_t tag, const LinkEqName& x) {
         LinkWriter n;
         n.str(e::key, x.key).str(e::name, x.name);
@@ -1601,12 +1602,16 @@ void LinkServer::push_eq(Peer& p, int o, int64_t now)
         }
         if (p.cls == LinkClass::web)
             w.i32(t::gainMin10, kEqGainMin10).i32(t::gainMax10, kEqGainMax10);
+        if (!q.origin.empty())
+            w.str(t::origin, q.origin);
         if (q.has_total)
             w.i32(t::total10, q.total10);
         if (!q.total_off.empty())
             w.str(t::totalOff, q.total_off);
         if (q.has_peak)
             w.i32(t::peak10, q.peak10);
+        for (uint8_t a : q.act)
+            w.u8(t::act, a);
     };
     auto tail = [&](LinkWriter& w, uint32_t offset, bool more) {
         w.rec(t::ints, q.ints).u32(t::offset, offset).u32(t::total, (uint32_t)q.names.size()).flag(t::more, more);

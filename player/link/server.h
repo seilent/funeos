@@ -217,7 +217,8 @@ struct LinkEq {
     bool graphic = false, on = true, has_total = false, has_peak = false;
     uint32_t target = 0;
     int32_t total10 = 0, peak10 = 0;
-    std::string headset, total_off;
+    std::string headset, total_off, origin;
+    std::vector<uint8_t> act;
 };
 
 struct WebPlay {

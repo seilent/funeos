@@ -296,7 +296,8 @@ public:
     uint32_t rev() const { return rev_; }
     bool listed_once() const { return listed_once_; }
     std::string origin(int out) const;
-    bool update_preset(int out, bool graphic, const std::string& path, const std::string& name, int64_t now);
+    bool update_preset(int out, bool graphic, const std::string& path, const std::string& name, int64_t now,
+                       EqRefusal* why = nullptr);
     bool reset_custom(int out, int64_t now);
     bool keep_custom(int out, bool graphic, int64_t now);
     bool keep_pair(int out, int64_t now);
@@ -457,10 +458,13 @@ private:
     fa::EqFitOptions fit_opts_;
 };
 
+enum class EqAct : uint8_t { Save, Update, Reset, Delete, Rename, Export };
+
 struct EqPaneRows {
     bool total = false, peak = false, capped = false, has_total = false, has_peak = false;
     int total10 = 0, peak10 = 0;
-    std::string total_off;
+    std::string total_off, origin;
+    std::vector<EqAct> acts;
 };
 
 EqPaneRows eq_pane_rows(const EqStore& s, int out);

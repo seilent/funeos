@@ -10,7 +10,7 @@ dec hello 0.body.minor 0
 dec hello 0.body.appVersion 0.1.0
 act hello accept
 vec hello_reply dev
-hex hello_reply bc000101010001040046444350020200010003020021000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
+hex hello_reply bc000101010001040046444350020200010003020022000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
 hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ffff0000000000600e0400070000000f04000300000010040004000000111a00010a00
 hex hello_reply 6865616470686f6e6573020a004845414450484f4e4553111800010900626c7565746f6f7468020900424c5545544f4f54481201000012010001120100021201
 hex hello_reply 0003
@@ -21,7 +21,7 @@ dec hello_reply 0.flags 0x01
 dec hello_reply 0.seq 1
 dec hello_reply 0.body.magic 1346585670
 dec hello_reply 0.body.major 1
-dec hello_reply 0.body.minor 33
+dec hello_reply 0.body.minor 34
 dec hello_reply 0.body.board ap80
 dec hello_reply 0.body.version 20261016.9d125d2
 dec hello_reply 0.body.screenW 360
@@ -9183,3 +9183,140 @@ dec eq_total_off 0.body.graphicKey off
 dec eq_total_off 0.body.graphicOffset 3
 dec eq_total_off 0.body.graphicTotal 3
 act eq_total_off accept
+vec eq_origin dev
+hex eq_origin a10013005600080a006865616470686f6e6573020600637573746f6d0f01000110040000000000141a002f646174612f66756e656f732f65712f484420363530
+hex eq_origin 2e747874180100001801000318010004042a00010400e2ffffff022000010100010204002200000003040040420f00040400ecffffff0504008d000000050400
+hex eq_origin 030000000604000300000007010000090100000a03006f66660d0400030000000e040003000000
+dec eq_origin 0.len 161
+dec eq_origin 0.type EQ
+dec eq_origin 0.flags 0x00
+dec eq_origin 0.seq 86
+dec eq_origin 0.body.slot headphones
+dec eq_origin 0.body.key custom
+dec eq_origin 0.body.on true
+dec eq_origin 0.body.target 0
+dec eq_origin 0.body.origin /data/funeos/eq/HD 650.txt
+dec eq_origin 0.body.act[0] save
+dec eq_origin 0.body.act[1] update
+dec eq_origin 0.body.act[2] resetCustom
+dec eq_origin 0.body.ints.preamp10 -30
+dec eq_origin 0.body.ints.band[0].type peak
+dec eq_origin 0.body.ints.band[0].grid 34
+dec eq_origin 0.body.ints.band[0].milliHz 1000000
+dec eq_origin 0.body.ints.band[0].gain10 -20
+dec eq_origin 0.body.ints.band[0].q100 141
+dec eq_origin 0.body.offset 3
+dec eq_origin 0.body.total 3
+dec eq_origin 0.body.more false
+dec eq_origin 0.body.mode parametric
+dec eq_origin 0.body.graphicKey off
+dec eq_origin 0.body.graphicOffset 3
+dec eq_origin 0.body.graphicTotal 3
+act eq_origin accept
+vec eq_act dev
+hex eq_act 800013005700080a006865616470686f6e6573020600637573746f6d0f010001100400000000001801000018010004042a00010400e2ffffff02200001010001
+hex eq_act 0204002200000003040040420f00040400ecffffff0504008d000000050400030000000604000300000007010000090100000a03006f66660d0400030000000e
+hex eq_act 040003000000930013005800080900626c7565746f6f7468021a002f646174612f66756e656f732f65712f4844203635302e7478740f01000110040000000000
+hex eq_act 1801000118010002042a00010400e2ffffff022000010100010204002200000003040040420f00040400ecffffff0504008d0000000504000300000006040003
+hex eq_act 00000007010000090100000a03006f66660d0400030000000e040003000000
+dec eq_act 0.len 128
+dec eq_act 0.type EQ
+dec eq_act 0.flags 0x00
+dec eq_act 0.seq 87
+dec eq_act 0.body.slot headphones
+dec eq_act 0.body.key custom
+dec eq_act 0.body.on true
+dec eq_act 0.body.target 0
+dec eq_act 0.body.act[0] save
+dec eq_act 0.body.act[1] resetCustom
+dec eq_act 0.body.ints.preamp10 -30
+dec eq_act 0.body.ints.band[0].type peak
+dec eq_act 0.body.ints.band[0].grid 34
+dec eq_act 0.body.ints.band[0].milliHz 1000000
+dec eq_act 0.body.ints.band[0].gain10 -20
+dec eq_act 0.body.ints.band[0].q100 141
+dec eq_act 0.body.offset 3
+dec eq_act 0.body.total 3
+dec eq_act 0.body.more false
+dec eq_act 0.body.mode parametric
+dec eq_act 0.body.graphicKey off
+dec eq_act 0.body.graphicOffset 3
+dec eq_act 0.body.graphicTotal 3
+dec eq_act 1.len 147
+dec eq_act 1.type EQ
+dec eq_act 1.flags 0x00
+dec eq_act 1.seq 88
+dec eq_act 1.body.slot bluetooth
+dec eq_act 1.body.key /data/funeos/eq/HD 650.txt
+dec eq_act 1.body.on true
+dec eq_act 1.body.target 0
+dec eq_act 1.body.act[0] remove
+dec eq_act 1.body.act[1] rename
+dec eq_act 1.body.ints.preamp10 -30
+dec eq_act 1.body.ints.band[0].type peak
+dec eq_act 1.body.ints.band[0].grid 34
+dec eq_act 1.body.ints.band[0].milliHz 1000000
+dec eq_act 1.body.ints.band[0].gain10 -20
+dec eq_act 1.body.ints.band[0].q100 141
+dec eq_act 1.body.offset 3
+dec eq_act 1.body.total 3
+dec eq_act 1.body.more false
+dec eq_act 1.body.mode parametric
+dec eq_act 1.body.graphicKey off
+dec eq_act 1.body.graphicOffset 3
+dec eq_act 1.body.graphicTotal 3
+act eq_act accept
+vec eq_preset_update app
+hex eq_preset_update 5f003704590001010003031a002f646174612f66756e656f732f65712f4844203635302e747874052a00010400e2ffffff022000010100010204002200000003
+hex eq_preset_update 040040420f00040400ecffffff0504008d000000070a006865616470686f6e657308010000
+dec eq_preset_update 0.len 95
+dec eq_preset_update 0.type EQ_PRESET
+dec eq_preset_update 0.flags 0x04
+dec eq_preset_update 0.seq 89
+dec eq_preset_update 0.body.op update
+dec eq_preset_update 0.body.key /data/funeos/eq/HD 650.txt
+dec eq_preset_update 0.body.ints.preamp10 -30
+dec eq_preset_update 0.body.ints.band[0].type peak
+dec eq_preset_update 0.body.ints.band[0].grid 34
+dec eq_preset_update 0.body.ints.band[0].milliHz 1000000
+dec eq_preset_update 0.body.ints.band[0].gain10 -20
+dec eq_preset_update 0.body.ints.band[0].q100 141
+dec eq_preset_update 0.body.slot headphones
+dec eq_preset_update 0.body.mode parametric
+act eq_preset_update accept
+vec eq_preset_update_reply dev
+hex eq_preset_update_reply 1d0037015900011a002f646174612f66756e656f732f65712f4844203635302e747874
+re eq_preset_update_reply eq_preset_update
+dec eq_preset_update_reply 0.len 29
+dec eq_preset_update_reply 0.type EQ_PRESET
+dec eq_preset_update_reply 0.flags 0x01
+dec eq_preset_update_reply 0.seq 89
+dec eq_preset_update_reply 0.body.key /data/funeos/eq/HD 650.txt
+act eq_preset_update_reply accept
+vec eq_preset_update_stale dev
+hex eq_preset_update_stale 100037035900010100070209007374616c6520726576
+re eq_preset_update_stale eq_preset_update
+dec eq_preset_update_stale 0.len 16
+dec eq_preset_update_stale 0.type EQ_PRESET
+dec eq_preset_update_stale 0.flags 0x03
+dec eq_preset_update_stale 0.seq 89
+dec eq_preset_update_stale 0.body.code 7
+dec eq_preset_update_stale 0.body.text stale rev
+act eq_preset_update_stale accept
+vec eq_preset_reset_custom app
+hex eq_preset_reset_custom 110037045a0001010004070a006865616470686f6e6573
+dec eq_preset_reset_custom 0.len 17
+dec eq_preset_reset_custom 0.type EQ_PRESET
+dec eq_preset_reset_custom 0.flags 0x04
+dec eq_preset_reset_custom 0.seq 90
+dec eq_preset_reset_custom 0.body.op resetCustom
+dec eq_preset_reset_custom 0.body.slot headphones
+act eq_preset_reset_custom accept
+vec eq_preset_reset_custom_reply dev
+hex eq_preset_reset_custom_reply 000037015a00
+re eq_preset_reset_custom_reply eq_preset_reset_custom
+dec eq_preset_reset_custom_reply 0.len 0
+dec eq_preset_reset_custom_reply 0.type EQ_PRESET
+dec eq_preset_reset_custom_reply 0.flags 0x01
+dec eq_preset_reset_custom_reply 0.seq 90
+act eq_preset_reset_custom_reply accept

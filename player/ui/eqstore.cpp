@@ -2536,11 +2536,13 @@ bool EqStore::reset_custom(int out, int64_t now)
     return true;
 }
 
-bool EqStore::update_preset(int out, bool g, const std::string& path, const std::string& name, int64_t now)
+bool EqStore::update_preset(int out, bool g, const std::string& path, const std::string& name, int64_t now,
+                            EqRefusal* why)
 {
     bool ok = graphic_[out] == g && !path.empty() && origin(out) == path && preset_name(path) == name &&
               preset_taken(g, name, "") == path &&
-              (g ? save_graphic(out, gains_[out], name, true, now) : save_preset(out, custom_[out], name, true, now));
+              (g ? save_graphic(out, gains_[out], name, true, now, why)
+                 : save_preset(out, custom_[out], name, true, now, why));
     if (!ok)
         notes_.push_back({"preset not saved", name});
     return ok;
@@ -3100,10 +3102,24 @@ EqPaneRows eq_pane_rows(const EqStore& s, int out)
         r.has_total = true;
         r.total10 = level == 1 ? s.shown(c).preamp10 : lv.preamp10;
     }
-    r.peak = !s.graphic(out) && s.on(out) && s.listed(out);
+    bool graphic = s.graphic(out);
+    r.peak = !graphic && s.on(out) && s.listed(out);
     r.has_peak = level == 2 || (level == 1 ? one.has_peak : dop || lv.has_peak);
     if (r.has_peak && level != 2)
         r.peak10 = level == 1 ? one.peak10 : dop ? -5 * s.dop_trim(base) : lv.peak10;
+    if (s.listed_once() && (graphic ? s.preset(out) : s.key(out)) == "custom") {
+        r.acts.push_back(EqAct::Save);
+        r.origin = s.origin(out);
+        if (!r.origin.empty())
+            r.acts.push_back(EqAct::Update);
+        if (!graphic)
+            r.acts.push_back(EqAct::Reset);
+    } else if (s.device_preset(out)) {
+        r.acts.push_back(EqAct::Delete);
+        r.acts.push_back(EqAct::Rename);
+        if (!board::kHosted)
+            r.acts.push_back(EqAct::Export);
+    }
     return r;
 }
 

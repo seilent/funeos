@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "33"},
+    {"minor", "34"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -311,6 +311,8 @@ inline constexpr EnumValue kEnums[] = {
     {"EQ_PRESET_OP", 0, "save"},
     {"EQ_PRESET_OP", 1, "remove"},
     {"EQ_PRESET_OP", 2, "rename"},
+    {"EQ_PRESET_OP", 3, "update"},
+    {"EQ_PRESET_OP", 4, "resetCustom"},
     {"BLOCK_CMD", 0, "blockImage"},
     {"BLOCK_CMD", 1, "wrongArtist"},
     {"LYRICS_KIND", 0, "synced"},
@@ -374,7 +376,7 @@ inline constexpr EnumValue kEnums[] = {
     {"LYR_ROLE", 1, "translation"},
     {"LYR_ROLE", 2, "background"},
 };
-inline constexpr int kEnumCount = 165;
+inline constexpr int kEnumCount = 167;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -615,9 +617,11 @@ inline constexpr Tag kTags[] = {
     {"EQ", 17, "headset", "str", Kind::Str, false},
     {"EQ", 18, "gainMin10", "i32", Kind::I32, false},
     {"EQ", 19, "gainMax10", "i32", Kind::I32, false},
+    {"EQ", 20, "origin", "str", Kind::Str, false},
     {"EQ", 21, "total10", "i32", Kind::I32, false},
     {"EQ", 22, "totalOff", "str", Kind::Str, false},
     {"EQ", 23, "peak10", "i32", Kind::I32, false},
+    {"EQ", 24, "act", "EQ_PRESET_OP", Kind::Enum, true},
     {"QUEUE", 1, "rev", "u32", Kind::U32, false},
     {"QUEUE", 2, "offset", "u32", Kind::U32, false},
     {"QUEUE", 3, "total", "u32", Kind::U32, false},
@@ -1256,12 +1260,12 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 783;
+inline constexpr int kTagCount = 785;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 33;
+inline constexpr int64_t minor = 34;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1658,6 +1662,8 @@ namespace EQ_PRESET_OP {
 inline constexpr uint8_t save = 0;
 inline constexpr uint8_t remove = 1;
 inline constexpr uint8_t rename = 2;
+inline constexpr uint8_t update = 3;
+inline constexpr uint8_t resetCustom = 4;
 }
 namespace BLOCK_CMD {
 inline constexpr uint8_t blockImage = 0;
@@ -1908,9 +1914,11 @@ inline constexpr uint8_t target = 16;
 inline constexpr uint8_t headset = 17;
 inline constexpr uint8_t gainMin10 = 18;
 inline constexpr uint8_t gainMax10 = 19;
+inline constexpr uint8_t origin = 20;
 inline constexpr uint8_t total10 = 21;
 inline constexpr uint8_t totalOff = 22;
 inline constexpr uint8_t peak10 = 23;
+inline constexpr uint8_t act = 24;
 }
 namespace QUEUE {
 inline constexpr uint8_t rev = 1;

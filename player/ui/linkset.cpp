@@ -192,6 +192,33 @@ void graphic_wire(const int gains[fa::kEqStageBands], LinkWriter& w)
     }
 }
 
+const uint8_t kActOps[] = {proto::val::EQ_PRESET_OP::save, proto::val::EQ_PRESET_OP::update,
+                           proto::val::EQ_PRESET_OP::resetCustom, proto::val::EQ_PRESET_OP::remove,
+                           proto::val::EQ_PRESET_OP::rename};
+
+LinkResult eq_refusal(EqRefusal why)
+{
+    switch (why) {
+    case EqRefusal::Busy:
+        return LinkResult(proto::err::busy);
+    case EqRefusal::Name:
+    case EqRefusal::Profile:
+        return LinkResult(proto::err::badValue);
+    case EqRefusal::Exists:
+        return LinkResult(proto::err::exists);
+    case EqRefusal::Full:
+        return LinkResult(proto::err::noSpace);
+    case EqRefusal::NotFound:
+        return LinkResult(proto::err::notFound);
+    case EqRefusal::ReadOnly:
+        return LinkResult(proto::err::readOnly);
+    default:
+        return LinkResult(proto::err::refused);
+    }
+}
+
+bool listed_op(const LinkEq& e, uint8_t op) { return std::find(e.act.begin(), e.act.end(), op) != e.act.end(); }
+
 }
 
 void App::link_cancel(int64_t now)
@@ -598,8 +625,40 @@ LinkResult App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64
     bool save = what == op::save, replace = b.u("replace") != 0;
     bool graphic = b.u("mode") == proto::val::EQ_MODE::graphic;
     std::string name = b.str("name"), path = b.str("key");
-    if (what > op::rename || b.u("mode") > proto::val::EQ_MODE::graphic || o == -1)
+    if (what > op::resetCustom || b.u("mode") > proto::val::EQ_MODE::graphic || o == -1)
         return LinkResult(proto::err::badValue);
+    if (what == op::resetCustom) {
+        if (o < 0)
+            return LinkResult(proto::err::badValue);
+        LinkEq e;
+        link_eq_values(o, e);
+        if (!listed_op(e, op::resetCustom))
+            return LinkResult(proto::err::staleRev);
+        eqs_.reset_custom(o, now);
+        eq_changed(now);
+        log_info("funeos: companion EQ_PRESET op %u\n", (unsigned)what);
+        return LinkResult();
+    }
+    if (what == op::update) {
+        if (o < 0 || !b.has("key") || b.has(graphic ? "ints" : "gains"))
+            return LinkResult(proto::err::badValue);
+        const LinkField* sent = b.get(graphic ? "gains" : "ints");
+        std::vector<uint8_t> was;
+        if (sent)
+            link_encode(sent->rec, was);
+        LinkEq e;
+        link_eq_values(o, e);
+        if (!listed_op(e, op::update) || eqs_.graphic(o) != graphic || path != e.origin ||
+            (sent && was != (graphic ? e.gains : e.ints).data()))
+            return LinkResult(proto::err::staleRev);
+        EqRefusal why = EqRefusal::None;
+        if (!eqs_.update_preset(o, graphic, path, eqs_.preset_name(path), now, &why))
+            return eq_refusal(why);
+        key = path;
+        eq_changed(now);
+        log_info("funeos: companion EQ_PRESET op %u, %s\n", (unsigned)what, key.c_str());
+        return LinkResult();
+    }
     if (save ? o < 0 : !b.has("key") || (what == op::rename && !b.has("name")))
         return LinkResult(proto::err::badValue);
     if ((save && b.has("name") && name.empty()) || b.has(graphic ? "ints" : "gains"))
@@ -633,25 +692,8 @@ LinkResult App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64
               : save               ? eqs_.save_preset(out, p, name, replace, now, &why)
               : what == op::rename ? eqs_.rename_preset(path, name, now, replace, &why)
                                    : eqs_.delete_preset(path, now, &why);
-    if (!ok) {
-        switch (why) {
-        case EqRefusal::Busy:
-            return LinkResult(proto::err::busy);
-        case EqRefusal::Name:
-        case EqRefusal::Profile:
-            return LinkResult(proto::err::badValue);
-        case EqRefusal::Exists:
-            return LinkResult(proto::err::exists);
-        case EqRefusal::Full:
-            return LinkResult(proto::err::noSpace);
-        case EqRefusal::NotFound:
-            return LinkResult(proto::err::notFound);
-        case EqRefusal::ReadOnly:
-            return LinkResult(proto::err::readOnly);
-        default:
-            return LinkResult(proto::err::refused);
-        }
-    }
+    if (!ok)
+        return eq_refusal(why);
     if (save) {
         key = graphic ? eqs_.preset(out) : eqs_.key(out);
     } else if (what == op::rename) {
@@ -903,6 +945,11 @@ void App::link_eq_values(int o, LinkEq& e) const
     e.total_off = row_upper(r.total_off);
     e.has_peak = r.peak && r.has_peak;
     e.peak10 = r.peak10;
+    e.origin = r.origin;
+    e.act.clear();
+    for (EqAct a : r.acts)
+        if (a != EqAct::Export)
+            e.act.push_back(kActOps[(int)a]);
     const EqProfileI* parametric = &eqs_.custom(o);
     for (const EqSource& s : eqs_.sources())
         if (s.path == eqs_.key(o))

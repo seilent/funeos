@@ -268,9 +268,9 @@ gl_cycled() {
 alive() {
     local a b s x
     [ -n "$1" ] && [ -r "/proc/$1/stat" ] || return 1
-    read -r a b s x < "/proc/$1/stat" || return 1
+    read -r a b s x 2> /dev/null < "/proc/$1/stat" || return 1
     [ "$s" != Z ] || return 1
-    case $(tr '\0' ' ' < "/proc/$1/cmdline") in
+    case $(tr '\0' ' ' 2> /dev/null < "/proc/$1/cmdline") in
         *funeos*) return 0 ;;
     esac
     return 1
@@ -290,7 +290,7 @@ pstart() {
 alive_child() {
     local a b s p x
     [ -n "$1" ] && [ -r "/proc/$1/stat" ] || return 1
-    read -r a b s p x < "/proc/$1/stat" || return 1
+    read -r a b s p x 2> /dev/null < "/proc/$1/stat" || return 1
     [ "$s" != Z ] && [ "$p" = $$ ] || return 1
     [ $checked = 0 ] || return 0
     checked=1
@@ -542,7 +542,7 @@ wdt_pid() {
 wdt_stop() {
     local p a b s x i=0
     p=$(wdt_pid) || return 0
-    kill -TERM "$p"
+    kill -TERM "$p" 2> /dev/null
     while [ $i -lt 20 ] && read -r a b s x 2> /dev/null < "/proc/$p/stat" && [ "$s" != Z ]; do
         sleep 0.1
         i=$((i + 1))
@@ -949,7 +949,7 @@ lock_take() {
         q=$(cat "$s/child" 2>/dev/null)
         if alive "$q"; then
             say "stale lock of $p, killing orphan $q"
-            kill -9 "$q"
+            kill -9 "$q" 2> /dev/null
             orphan=1
             w=0
             while group "$q" && [ $w -lt 25 ]; do
@@ -1010,7 +1010,7 @@ marks() {
 on_req() {
     [ -e "$lock/stop" ] || [ -e "$lock/restart" ] || return 0
     alive_child "$child" || return 0
-    kill -TERM "$child"
+    kill -TERM "$child" 2> /dev/null
     asked=1
 }
 
@@ -1049,7 +1049,7 @@ quit() {
 on_term() {
     if alive_child "$child"; then
         true > "$t/funeos.stop"
-        kill -TERM "$child"
+        kill -TERM "$child" 2> /dev/null
     fi
     [ $rmode = 0 ] || lun_clear
     say term
@@ -3543,7 +3543,7 @@ cmd_shutdown() {
     launcher_gone 5 && { put_n 0; alive "$q" || down_mark; exit 0; }
     vwait
     q=$(cat "$lock/child" 2>/dev/null)
-    alive "$q" && kill -9 "$q"
+    alive "$q" && kill -9 "$q" 2> /dev/null
     launcher_gone 1
     i=0
     while alive "$q" && [ $i -lt 25 ]; do

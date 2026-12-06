@@ -104,6 +104,10 @@ public:
                                                          : kDriverCli;
 #endif
         printf("%s%s%s%s\n", follows ? "" : "\n", name_.c_str(), name_.empty() ? "" : ": ", text_.c_str());
+        if (g == Gate::A30Entry && cmd_ == "install" && !kept_on_) {
+            kept_on_ = true;
+            printf("%s\n", kKeepOn);
+        }
         fflush(stdout);
         last_ = clock_.now_ms();
 #ifdef _WIN32
@@ -235,7 +239,7 @@ private:
     Clock& clock_;
     Log& log_;
     uint64_t last_ = 0;
-    bool told_ = false;
+    bool told_ = false, kept_on_ = false;
     std::string name_, text_, cmd_;
 };
 

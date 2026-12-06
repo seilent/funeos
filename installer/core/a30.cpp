@@ -47,7 +47,7 @@ using Window = A30Source::Window;
 
 constexpr uint64_t kChainBytes = 0x500000, kNvpTable = 0x2000, kNvpCluster = 0x2000, kListLine = 256, kWindowLine = 128;
 constexpr uint64_t kProgressMs = 2000, kMb = 1000000, kBlank = 4ull << 20, kEntryMs = 20, kAccessMs = 2000;
-constexpr uint64_t kFormatS2Ms = 600000, kBootS2Ms = 180000, kDriverW1Ms = 5000, kStoreMs = 2000;
+constexpr uint64_t kFormatS2Ms = 600000, kBootS2Ms = 180000, kReactMs = 300000, kDriverW1Ms = 5000, kStoreMs = 2000;
 constexpr uint64_t kIdleD0Ms = 300000;
 constexpr size_t kEbrMax = 64;
 constexpr int kTries = 2;
@@ -1558,10 +1558,10 @@ Flow::Step Flow::a30_boot(const Seen& s)
     std::string why;
     const ModelTable& t = model_table(why);
     const SizeClass* c = t.size_class(a30_class_);
-    uint64_t low = c ? c->sectors : 1, bound = kBootS2Ms;
+    uint64_t low = c ? c->sectors : 1, bound = kReactMs + kBootS2Ms;
     for (const SizeClass& x : t.classes)
         low = std::min(low, x.sectors);
-    if (c)
+    if (c && j_.flow() == "a30-install")
         bound += kFormatS2Ms * c->sectors / low;
     bool sony = j_.flow() == "a30-restore", a50 = a30_set_ == kA50Board.board;
     bool mine = sony ? (s.kind == UnitKind::A30Sony && (!a50 || s.dev.pid != kA30SonyPid)) ||
@@ -1664,10 +1664,14 @@ Flow::Step Flow::a30_step(const Seen& s)
         w = told(Outcome::Stopped, "cid", why, state_name());
     else if (begun && !ran)
         w = journal_failed();
+    bool finished = w.kind == 2 && w.res.outcome == Outcome::Done && j_.has("done"), boot = ended && finished;
     if (!ended && !cut && !lost() && w.kind == 2)
-        w.res.text += std::string(" ") + kA30NoEnd;
-    if (!ended || w.kind != 2 || w.res.outcome != Outcome::Done || !j_.has("done"))
+        w.res.text = finished ? std::string(kA30NoEnd) + " " + w.res.text : w.res.text + " " + kA30NoEnd;
+    else if (ended && w.kind == 2 && !boot)
+        w.res.text += std::string(" ") + kA30Off;
+    if (!boot)
         return w;
+    w.res.text += std::string(" ") + kA30CableIn;
     a30_done_ = w.res;
     a30_boot_at_ = io_.clock.now_ms() + 1;
     wait_line(w.res.text);
@@ -1708,7 +1712,8 @@ bool Flow::a30_folder(Step& w)
         !names_other(path_join(base, "unit.txt"), "cid", key_.substr(strlen(kA30Prefix))))
         return true;
     io_.log.line(base + " holds the backup of another player");
-    w = told(Outcome::Stopped, "folder", fill(kA30OtherFolder, {base, io_.ui.other_folder(true)}), state_name());
+    w = told(Outcome::Stopped, "folder", fill(kA30OtherFolder, {base, upper_first(io_.ui.other_folder(true))}),
+             state_name());
     return false;
 }
 
@@ -1750,8 +1755,8 @@ Flow::Step Flow::a30_session(Mtk& m)
     uint64_t need = save_need(set, parts);
     for (bool read = false; !space_gate(need, read, why);) {
         if (!read)
-            return told(Outcome::Stopped, "folder", fill(kA30RoomUnread, {folder_, why, io_.ui.other_folder(true)}),
-                        state_name());
+            return told(Outcome::Stopped, "folder",
+                        fill(kA30RoomFirst, {folder_, why, upper_first(io_.ui.other_folder(true))}), state_name());
         if (lost())
             return reconnect();
         if (io_.ui.cancelled())
@@ -1982,8 +1987,8 @@ Flow::Step Flow::a30_read_failed(const MtkError& e, const std::string& what, con
     if (!dir.empty() && !drop_set(dir))
         io_.log.line("the unsaved set " + dir + " stays for the next run");
     const char* words = kind_ == "a30-restore" ? kA30RestoreRead : flow_wrote() ? kA30ReadCut : kA30ReadFailed;
-    return told(Outcome::Stopped, "read", fill(words, {what, mtk_error_text(e), io_.ui.restore_sony(true)}),
-                state_name());
+    return told(Outcome::Stopped, "read",
+                fill(words, {what, mtk_error_text(e), upper_first(io_.ui.restore_sony(true))}), state_name());
 }
 
 bool Flow::a30_save(Mtk& m, const std::string& dir, const std::vector<std::string>& parts, const std::string& list,
@@ -2447,7 +2452,7 @@ bool Flow::a30_layout_same(Mtk& m, Step& w)
     if (e.ok() && a30_head_.size() >= kSector && std::equal(b.begin(), b.end(), a30_head_.begin()))
         return true;
     io_.log.line("a30 the partition table after a write error: " + why);
-    w = told(Outcome::Failed, "layout", fill(words, {why, io_.ui.restore_sony(true)}), state_name());
+    w = told(Outcome::Failed, "layout", fill(words, {why, upper_first(io_.ui.restore_sony(true))}), state_name());
     return false;
 }
 
@@ -2475,7 +2480,8 @@ Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string
         bool blanked = std::find(back.begin(), back.end(), kContents) != back.end();
         back.erase(std::remove(back.begin(), back.end(), std::string(kContents)), back.end());
         if (r == A30Put::Tries && !blanked)
-            return told(Outcome::Stopped, "tries", fill(kA30TriesOut, {p, io_.ui.restore_sony(false)}), state_name());
+            return told(Outcome::Stopped, "tries", fill(kA30TriesOut, {p, upper_first(io_.ui.restore_sony(false))}),
+                        state_name());
         if (back.empty())
             return told(Outcome::Failed, "write", fill(kA30WriteNone, {why}), state_name());
         Step w;
@@ -2530,8 +2536,9 @@ Flow::Step Flow::a30_back(Mtk& m, A30Stage& st, const std::vector<std::string>& 
             if (r == A30Put::Tries)
                 return told(Outcome::Failed, "rollback",
                             cause.empty()
-                                ? fill(kA30BackCut, {last.empty() ? why : last, io_.ui.restore_sony(false)})
-                                : fill(kA30BackFailed, {cause, io_.ui.restore_sony(false)}),
+                                ? fill(kA30BackCut,
+                                       {last.empty() ? why : last, upper_first(io_.ui.restore_sony(false))})
+                                : fill(kA30BackFailed, {cause, upper_first(io_.ui.restore_sony(false))}),
                             state_name());
             last = why;
             Step w;
@@ -2644,15 +2651,16 @@ Flow::Step Flow::a30_restore(Mtk& m)
     A30Stage st;
     std::string from = a30_other_ ? io_.folder : folder_, sub = restore_sub(j_, from, a30_other_);
     if (sub.empty())
-        return told(Outcome::Stopped, "no_set", fill(kA30NoRestoreSet, {io_.ui.set_folder()}), state_name());
+        return told(Outcome::Stopped, "no_set", fill(kA30NoSetFirst, {upper_first(io_.ui.set_folder())}),
+                    state_name());
     st.dir = path_join(from, sub);
     wait_line(fill(kA30Checking, {st.dir}));
     const HeadRow* row = nullptr;
     why = restore_check(j_, set, st, row);
     if (!row) {
         io_.log.line("a30 " + st.dir + " is no restore set: " + why);
-        return told(Outcome::Stopped, "no_set", fill(kA30RestoreSetBad, {st.dir, why, io_.ui.set_folder()}),
-                    state_name());
+        return told(Outcome::Stopped, "no_set",
+                    fill(kA30SetBadFirst, {st.dir, why, upper_first(io_.ui.set_folder())}), state_name());
     }
     io_.log.line("a30 restore from " + st.dir + ", Sony row " + row->row);
     if (!j_.add("rehash", "ok"))
@@ -2701,7 +2709,8 @@ Flow::Step Flow::a30_restore(Mtk& m)
                 return reconnect();
             if (!e.ok())
                 return told(Outcome::Failed, "read",
-                            fill(kA30RestoreStopped, {mtk_error_text(e), io_.ui.restore_sony(true)}), state_name());
+                            fill(kA30RestoreStopped, {mtk_error_text(e), upper_first(io_.ui.restore_sony(true))}),
+                            state_name());
             if (fat32_kept(first, cls.sectors)) {
                 io_.log.line("a30 contents holds a FAT32 of the class's " + std::to_string(cls.sectors) +
                              " sectors and stays");
@@ -2719,8 +2728,8 @@ Flow::Step Flow::a30_restore(Mtk& m)
                 return journal_failed();
             io_.log.line("a30 restore " + part + ": " + why);
             if (r == A30Put::Tries)
-                return told(Outcome::Failed, "tries", fill(kA30RestoreTries, {part, io_.ui.restore_sony(true)}),
-                            state_name());
+                return told(Outcome::Failed, "tries",
+                            fill(kA30RestoreTries, {part, upper_first(io_.ui.restore_sony(true))}), state_name());
             if (!a30_layout_same(m, w))
                 return w;
         }
@@ -2799,6 +2808,8 @@ FlowResult Flow::a30_check(const std::string& what)
             r = {Outcome::Done, "a30check", done, "Nothing was written to the player."};
         if (!ended && !cut)
             r.text += std::string(" ") + kA30NoEnd;
+        else if (ended)
+            r.text += std::string(" ") + kA30Off;
         return a30_end(r);
     }
 }

@@ -219,7 +219,7 @@ public:
 
     std::string set_folder() override
     {
-        return "select Use another backup folder, choose the folder that holds its backup, then Retry";
+        return "select Use another backup folder, choose the folder with its backup, then Retry";
     }
 
     void driver(const UsbDevice& d) override

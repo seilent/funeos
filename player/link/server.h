@@ -328,7 +328,7 @@ private:
     struct EqPush {
         std::string names;
         size_t at = 0;
-        bool graphic = false;
+        bool graphic = false, lost = false;
     };
     struct WebPeer {
         enum Step : uint8_t {
@@ -396,7 +396,7 @@ private:
         bool svc_stated = false, svc_state_now = false, card_read = false, card_log = false, state_owed = false;
         std::map<uint64_t, uint32_t> card_newest, card_done;
         std::set<uint64_t> card_lost;
-        std::string eq[4];
+        std::string eq[4], eq_names[4];
         EqPush eq_push[4];
         std::unique_ptr<PhonePort> port;
         LinkSig sent;

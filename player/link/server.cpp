@@ -1510,7 +1510,8 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due, bool w
         eq_fresh_ = true;
         eq_seen_ = er;
         for (int o = 0; o < 4; o++) {
-            eq_[o] = app_.link_eq(o);
+            app_.link_eq_names(o, eq_[o]);
+            app_.link_eq_values(o, eq_[o]);
             bool graphic = feature(proto::feature::eqGraphic);
             std::string sig;
             for (const LinkEqName& n : eq_[o].names)
@@ -1604,7 +1605,19 @@ void LinkServer::push_eq(Peer& p, int o, int64_t now)
     };
     EqPush& ep = p.eq_push[o];
     size_t split = eq_names_[o];
+    if (ep.names.empty() && p.eq_names[o].size() == split && eq_sig_[o].compare(0, split, p.eq_names[o]) == 0) {
+        LinkWriter w;
+        head(w);
+        tail(w, (uint32_t)q.names.size(), false);
+        if (graphic)
+            w.u32(t::graphicOffset, (uint32_t)q.graphic_names.size())
+                .u32(t::graphicTotal, (uint32_t)q.graphic_names.size());
+        if (p.s->push(proto::msg::EQ, w, now))
+            p.eq[o] = eq_sig_[o];
+        return;
+    }
     if (ep.names.size() != split || eq_sig_[o].compare(0, split, ep.names) != 0) {
+        p.eq_names[o].clear();
         ep = EqPush();
         ep.names = eq_sig_[o].substr(0, split);
     }
@@ -1647,7 +1660,8 @@ void LinkServer::push_eq(Peer& p, int o, int64_t now)
         for (size_t i = from; i < to; i++)
             name(w, t::profile, q.names[i]);
         tail(w, (uint32_t)from, to < q.names.size() || graphic);
-        p.s->push(proto::msg::EQ, w, now);
+        if (!p.s->push(proto::msg::EQ, w, now))
+            ep.lost = true;
     };
     auto graphics = [&](size_t from, size_t to) {
         LinkWriter w;
@@ -1656,15 +1670,19 @@ void LinkServer::push_eq(Peer& p, int o, int64_t now)
         for (size_t i = from; i < to; i++)
             name(w, t::graphicName, q.graphic_names[i]);
         w.u32(t::graphicOffset, (uint32_t)from).u32(t::graphicTotal, (uint32_t)q.graphic_names.size());
-        p.s->push(proto::msg::EQ, w, now);
+        if (!p.s->push(proto::msg::EQ, w, now))
+            ep.lost = true;
     };
     if (!ep.graphic && !run(q.names, parametric))
         return;
     ep.graphic = true;
     if (graphic && !run(q.graphic_names, graphics))
         return;
+    if (!ep.lost) {
+        p.eq[o] = eq_sig_[o];
+        p.eq_names[o] = std::move(ep.names);
+    }
     ep = EqPush();
-    p.eq[o] = eq_sig_[o];
 }
 
 bool LinkServer::slots(const Peer& p) const

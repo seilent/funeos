@@ -580,7 +580,8 @@ public:
     uint32_t link_schema_builds() const { return link_memo_.builds; }
     std::string link_settings(int64_t now, bool web = false, bool rich = false) const;
     bool link_led_rows() const;
-    LinkEq link_eq(int out) const;
+    void link_eq_names(int out, LinkEq& e) const;
+    void link_eq_values(int out, LinkEq& e) const;
     std::vector<LinkEqSlot> link_eq_slots() const;
     std::vector<uint8_t> link_band_types() const;
     uint32_t link_prefs_rev() const { return prefs_rev_; }

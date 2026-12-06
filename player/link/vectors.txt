@@ -9064,3 +9064,28 @@ dec schema_page_draft 1.body.rev 1
 dec schema_page_draft 1.body.pivotIndex 8
 dec schema_page_draft 1.body.pivotCount 9
 act schema_page_draft accept
+vec eq_values_page dev
+hex eq_values_page 780013005200080a006865616470686f6e6573020600637573746f6d0f01000110040000000000042a00010400e2ffffff022000010100010204002200000003
+hex eq_values_page 040040420f00040400ecffffff0504008d000000050400030000000604000300000007010000090100000a03006f66660d0400030000000e040003000000
+dec eq_values_page 0.len 120
+dec eq_values_page 0.type EQ
+dec eq_values_page 0.flags 0x00
+dec eq_values_page 0.seq 82
+dec eq_values_page 0.body.slot headphones
+dec eq_values_page 0.body.key custom
+dec eq_values_page 0.body.on true
+dec eq_values_page 0.body.target 0
+dec eq_values_page 0.body.ints.preamp10 -30
+dec eq_values_page 0.body.ints.band[0].type peak
+dec eq_values_page 0.body.ints.band[0].grid 34
+dec eq_values_page 0.body.ints.band[0].milliHz 1000000
+dec eq_values_page 0.body.ints.band[0].gain10 -20
+dec eq_values_page 0.body.ints.band[0].q100 141
+dec eq_values_page 0.body.offset 3
+dec eq_values_page 0.body.total 3
+dec eq_values_page 0.body.more false
+dec eq_values_page 0.body.mode parametric
+dec eq_values_page 0.body.graphicKey off
+dec eq_values_page 0.body.graphicOffset 3
+dec eq_values_page 0.body.graphicTotal 3
+act eq_values_page accept

@@ -868,29 +868,16 @@ std::string App::link_settings(int64_t now, bool web, bool rich) const
     return out;
 }
 
-LinkEq App::link_eq(int o) const
+void App::link_eq_names(int o, LinkEq& e) const
 {
-    namespace pt = proto::tag::Profile;
-    namespace bt = proto::tag::Band;
-    LinkEq e;
-    e.key = eqs_.following(o) ? "default" : eqs_.key(o);
-    e.on = eqs_.on(o);
-    e.target = eqs_.target(o);
-    if (o == kEqSlots - 1 && !eqs_.headset().empty())
-        e.headset = eqs_.headset_name();
+    e.names.clear();
+    e.graphic_names.clear();
     if (o == kEqSlots - 1 && !eqs_.headset().empty())
         e.names.push_back({"default", row_upper("default (" + eqs_.default_text() + ")")});
     e.names.push_back({"off", "OFF"});
     e.names.push_back({"custom", "CUSTOM"});
-    const EqProfileI* parametric = &eqs_.custom(o);
-    for (const EqSource& s : eqs_.sources()) {
+    for (const EqSource& s : eqs_.sources())
         e.names.push_back({s.path, s.name, eqs_.device(s.path)});
-        if (s.path == eqs_.key(o))
-            parametric = &s.profile;
-    }
-    const EqProfileI& p = *parametric;
-    e.graphic = eqs_.graphic(o);
-    e.graphic_key = eqs_.following(o) ? "default" : eqs_.preset(o);
     if (o == kEqSlots - 1 && !eqs_.headset().empty())
         e.graphic_names.push_back({"default", row_upper("default (" + eqs_.default_text() + ")")});
     e.graphic_names.push_back({"off", "OFF"});
@@ -898,12 +885,33 @@ LinkEq App::link_eq(int o) const
     for (const EqGraphicSource& g : eqs_.graphics())
         e.graphic_names.push_back({g.path, g.name, true});
     e.graphic_names.push_back({"custom", "CUSTOM"});
+}
+
+void App::link_eq_values(int o, LinkEq& e) const
+{
+    namespace pt = proto::tag::Profile;
+    namespace bt = proto::tag::Band;
+    e.key = eqs_.following(o) ? "default" : eqs_.key(o);
+    e.on = eqs_.on(o);
+    e.target = eqs_.target(o);
+    e.headset.clear();
+    if (o == kEqSlots - 1 && !eqs_.headset().empty())
+        e.headset = eqs_.headset_name();
+    const EqProfileI* parametric = &eqs_.custom(o);
+    for (const EqSource& s : eqs_.sources())
+        if (s.path == eqs_.key(o))
+            parametric = &s.profile;
+    const EqProfileI& p = *parametric;
+    e.graphic = eqs_.graphic(o);
+    e.graphic_key = eqs_.following(o) ? "default" : eqs_.preset(o);
+    e.gains = LinkWriter();
     if (eqs_.preset(o) != "off" && !eqs_.preset_missing(o)) {
         int g[fa::kEqStageBands];
         for (int i = 0; i < fa::kEqStageBands; i++)
             g[i] = eqs_.gain(o, i);
         graphic_wire(g, e.gains);
     }
+    e.ints = LinkWriter();
     e.ints.i32(pt::preamp10, p.preamp10);
     if (p.auto_preamp)
         e.ints.flag(pt::autoPreamp, true);
@@ -914,7 +922,6 @@ LinkEq App::link_eq(int o) const
             .i32(bt::q100, b.q100);
         e.ints.rec(pt::band, w);
     }
-    return e;
 }
 
 std::vector<LinkEqSlot> App::link_eq_slots() const

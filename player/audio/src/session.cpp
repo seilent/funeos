@@ -12,6 +12,23 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate, bool start)
     std::vector<QueueEntry> entries;
     std::vector<uint32_t> keys;
     uint32_t slot = q_->current_slot();
+    if (fresh)
+        refused_.clear();
+    for (uint32_t n = 1; !fresh && n < q_->count(); n++) {
+        uint32_t k = q_->key(q_->row_at(slot));
+        std::vector<uint32_t> nx = q_->follow(slot, 1);
+        if (k == stop_key_ || !refused_.count(k) || nx.empty() || nx[0] == slot)
+            break;
+        slot = nx[0];
+    }
+    if (slot != q_->current_slot()) {
+        q_->select_slot(slot);
+        frame = 0;
+        rate = 0;
+        pos_valid_ = false;
+        start_pos_ = 0;
+        start_pos_rate_ = 0;
+    }
     uint32_t row = q_->row_at(slot);
     entries.push_back(entry(row));
     keys.push_back(q_->key(row));
@@ -28,11 +45,17 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate, bool start)
     }
     if (stop_key_ == keys[0])
         ahead.clear();
+    skipped_ = 0;
     for (uint32_t s : ahead) {
         uint32_t r = q_->row_at(s);
-        entries.push_back(entry(r, row));
-        keys.push_back(q_->key(r));
+        uint32_t k = q_->key(r);
         last_slot_ = s;
+        if (!fresh && k != stop_key_ && refused_.count(k)) {
+            skipped_++;
+            continue;
+        }
+        entries.push_back(entry(r, row));
+        keys.push_back(k);
         row = r;
     }
     cur_key_ = keys[0];
@@ -81,7 +104,7 @@ void Session::top_up()
     }
     if (!entries.empty()) {
         std::set<uint32_t> ahead;
-        for (uint32_t s : q_->follow(q_->current_slot(), uint32_t(fed_.size() + entries.size())))
+        for (uint32_t s : q_->follow(q_->current_slot(), uint32_t(fed_.size() + entries.size() + skipped_)))
             ahead.insert(q_->key(q_->row_at(s)));
         for (auto it = fed_.begin(); it != fed_.end();)
             it = ahead.count(it->first) ? std::next(it) : fed_.erase(it);
@@ -102,9 +125,12 @@ bool Session::fed_changed() const
         return false;
     uint32_t slot = q_->current_slot();
     int64_t prev = int64_t(q_->row_at(slot));
-    for (uint32_t s : q_->follow(slot, uint32_t(fed_.size()))) {
+    for (uint32_t s : q_->follow(slot, uint32_t(fed_.size() + skipped_))) {
         uint32_t r = q_->row_at(s);
-        auto it = fed_.find(q_->key(r));
+        uint32_t k = q_->key(r);
+        if (k != stop_key_ && refused_.count(k))
+            continue;
+        auto it = fed_.find(k);
         if (it != fed_.end() && it->first != decoding_key_) {
             QueueEntry e = entry(r, prev);
             if (e.gain != it->second.gain || e.tube != it->second.tube || e.gapless != it->second.gapless ||
@@ -379,9 +405,9 @@ void Session::respeed()
         play_slot(q_->current_slot(), at, true, rate);
         return;
     }
-    uint32_t was = cur_speed_;
+    uint32_t was = cur_speed_, slot = q_->current_slot();
     feed(false, at, rate, true);
-    if (cur_speed_ == was)
+    if (cur_speed_ == was || q_->current_slot() != slot)
         return;
     pos_valid_ = false;
     start_pos_ = at;
@@ -406,6 +432,7 @@ void Session::stop_all()
 {
     held_old_ = false;
     stop_key_ = 0;
+    refused_.clear();
     if (!live_held())
         eng_->play({}, 0);
     status_ = Status::Stopped;
@@ -457,6 +484,7 @@ bool Session::handle(const EngineEvent& ev)
         pos_gen_ = ev.gen;
         pos_last_ = ev.frame;
         pos_speed_ = ev.speed;
+        refused_.clear();
         if (q_->select_key(ev.track)) {
             if (ev.track != cur_key_) {
                 auto it = fed_.find(ev.track);
@@ -478,9 +506,11 @@ bool Session::handle(const EngineEvent& ev)
         if (now && !ev.parks && run_stops(ev.delay, ev.stream))
             return false;
         top_up();
-    } else if (ev.type == EngineEvent::OpenFailed) {
-        if (ev.gen && !eng_->stale(ev.gen) && run_stops(ev.delay, ev.stream))
+    } else if (ev.type == EngineEvent::OpenFailed && ev.gen && !eng_->stale(ev.gen)) {
+        if (run_stops(ev.delay, ev.stream))
             return false;
+        if (ev.token == 1)
+            refused_.insert(ev.track);
     } else if (ev.type == EngineEvent::Ended) {
         if (!eng_->final_end(ev.gen))
             return false;

@@ -3,6 +3,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <utility>
 #include <vector>
 #include "engine.h"
@@ -124,6 +125,8 @@ private:
         uint32_t speed;
     };
     std::map<uint32_t, Fed> fed_;
+    std::set<uint32_t> refused_;
+    uint32_t skipped_ = 0;
     uint32_t feeds_ = 0, decoding_key_ = 0;
     Status status_ = Status::Stopped;
     uint32_t cur_key_ = 0;

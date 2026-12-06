@@ -250,7 +250,8 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         return false;
     }
     if (pcm_rate_ != in.rate && Engine::debug())
-        fprintf(stderr, "funeos: sink rate %u to %u, fold %s\n", in.rate, pcm_rate_, stage_.folded() ? "on" : "off");
+        fprintf(stderr, "funeos: sink rate %u to %u, fold %s\n", in.rate, pcm_rate_,
+                stage_.halved() ? "half" : stage_.folded() ? "on" : "off");
     rate_ = in.rate;
     in_ = in;
     pcm_written_ = 0;

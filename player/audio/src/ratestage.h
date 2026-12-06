@@ -28,13 +28,14 @@ public:
     void reset();
     bool active() const { return rs_.active(); }
     bool folded() const { return rs_.folded(); }
+    bool halved() const { return rs_.halved(); }
     uint32_t buffered() const { return rs_.buffered(); }
     uint32_t delay() const { return rs_.active() ? rs_.buffered() : 0; }
     bool run(const void* data, uint32_t frames, OutFormat f, StagePut put, void* ctx, uint32_t* used = nullptr);
     bool flush(OutFormat f, StagePut put, void* ctx);
 
 private:
-    Resampler rs_{kStageCoefCap};
+    Resampler rs_{kStageCoefCap, true};
     int32_t* q27_ = nullptr;
     int32_t* res_ = nullptr;
     uint8_t* bytes_ = nullptr;

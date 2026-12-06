@@ -25,7 +25,7 @@ trait kInputKeyDevs {"mtk-kpd","icx_key"}
 trait kInputAdcKeys ""
 trait kInputRing ""
 trait kInputRemote ""
-trait kJackSwitch ""
+trait kJackSwitch "/sys/class/switch/cxd3778gf_h2w/state"
 trait kRemoteSw ""
 trait kInputPad ""
 trait kPadBus 0
@@ -33,7 +33,7 @@ trait kPadVendor 0
 trait kPadProduct 0
 trait kPadPhys ""
 trait kPadLink ""
-trait kJackKind None
+trait kJackKind Switch
 trait kJackExtcon ""
 trait kJackWakeCount ""
 trait kHoldSwitch ""

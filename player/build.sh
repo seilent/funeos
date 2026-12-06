@@ -1042,7 +1042,7 @@ compile() {
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
         [[ $s == lib/render.cpp ]] && extra=("-DFUNEOS_RENDER_RULES=\"$render_rules\"")
         [[ $s == lib/artstore.cpp ]] && extra=("-DFUNEOS_ART_RULES=\"$art_rules\"")
-        [[ $s == lib/seal.cpp || $s == link/webauth.cpp || $s == web/srv/http.cpp ]] &&
+        [[ $s == lib/seal.cpp || $s == link/webauth.cpp || $s == web/srv/http.cpp || $s == sys/avb.cpp ]] &&
             extra=("${mflags[@]}")
         [[ $s == tools/blitbench.cpp ]] && extra=(-I"$pixman_dir/pixman")
         [[ ($s == ui/app.cpp || $s == app/main.cpp) &&
@@ -1118,9 +1118,9 @@ compile() {
     [[ $board == a105 ]] && pool binary "$dir/funeos-drmprobe" "$cxx" "$@" "$ob/tools_drmprobe.cpp.o" \
         "$ob"/gfx_{canvas,present,drm,glclient,gpudev,slottable}.cpp.o "$ob"/{svc_spawn,lib_util,core_log}.cpp.o \
         -lpthread
-    [[ $board == a105 ]] && pool binary "$dir/funeos-abrefill" "$cxx" "$@" "$ob/tools_abrefill.cpp.o" "$ob"/sys_{abdata,partro}.cpp.o \
-        "$ob"/{lib_util,bt_spawn}.cpp.o "$ob"/sys_{a105update,a105upt}.cpp.o "${sobj0[@]}" "${mobj0[@]}" \
-        -Wl,--gc-sections -lpthread
+    [[ $board == a105 ]] && pool binary "$dir/funeos-abrefill" "$cxx" "$@" "$ob/tools_abrefill.cpp.o" \
+        "$ob"/sys_{abdata,avb,partro}.cpp.o "$ob"/{lib_util,bt_spawn}.cpp.o "$ob"/sys_{a105update,a105upt}.cpp.o \
+        "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections -lpthread
     [[ $board == a105 ]] && pool binary "$dir/funeos-kernbench" "$cxx" "$@" "$ob/tools_kernbench.cpp.o" \
         "$ob"/gfx_{canvas,compose,kernels,mip,warp,xform}.cpp.o "$ob/core_curves.cpp.o"
     [[ $board == a105 ]] && pool binary "$dir/funeos-gcprobe" "$cxx" "$@" "$ob/tools_gcprobe.cpp.o"

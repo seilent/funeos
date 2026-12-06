@@ -185,6 +185,7 @@ lib sys/gpufloor.cpp gpufloor
 lib sys/panelgamma.cpp panelgamma
 lib sys/partro.cpp
 lib sys/abdata.cpp ab
+lib sys/avb.cpp ab
 lib sys/boottarget.cpp ab
 lib sys/gpt.cpp ab
 lib sys/setup.cpp ab

@@ -14,6 +14,7 @@
 #include "../lib/util.h"
 #include "../sys/a105update.h"
 #include "../sys/abdata.h"
+#include "../sys/avb.h"
 
 namespace {
 
@@ -28,7 +29,8 @@ int usage()
                     "       funeos-abrefill [--misc DEV] crash [package] [adb]\n"
                     "       funeos-abrefill md5 NAME [BYTES] | md5 disk OFFSET BYTES\n"
                     "       funeos-abrefill dump NAME MD5FILE | dump disk OFFSET BYTES MD5FILE\n"
-                    "       funeos-abrefill setro NAME | stock-copy | setup-gpt NAME MD5FILE\n");
+                    "       funeos-abrefill setro NAME | stock-copy | setup-gpt NAME MD5FILE\n"
+                    "       funeos-abrefill avbcheck | avbcheck [--model ID] [--table FILE] VBMETA VENDOR DTBO\n");
     return 64;
 }
 
@@ -68,10 +70,56 @@ int stock_copy()
     return fd::stock_copy(c);
 }
 
+int avbcheck(int n, char** a)
+{
+    fd::StockCopyIo c;
+    fd::AvbParts p;
+    if (n == 0) {
+        c.cmdline = fd::read_text("/proc/cmdline");
+        c.ab_conf = fd::read_text(fd::kAbConfig);
+        c.table = file_text(fd::kStockTable);
+        c.build_prop = file_text("/vendor/build.prop");
+        c.model = file_text(fd::kUpdModel);
+        p = fd::stock_avb(c);
+    } else {
+        std::string model, table = fd::kStockTable;
+        int i = 0;
+        for (; i + 3 < n; i += 2) {
+            if (strcmp(a[i], "--model") == 0)
+                model = a[i + 1];
+            else if (strcmp(a[i], "--table") == 0)
+                table = a[i + 1];
+            else
+                return usage();
+        }
+        if (i + 3 != n)
+            return usage();
+        fd::StockRows rows;
+        if (!model.empty() && !fd::stock_rows(file_text(table), model, rows)) {
+            p.vendor = p.dtbo = "no stock rows for " + model + " in " + table;
+        } else if (!model.empty() && rows.vbmeta_bytes != fd::kAvbHead) {
+            p.vendor = p.dtbo = "no relock vbmeta row of " + std::to_string(fd::kAvbHead) + " bytes for " + model +
+                                " in " + table;
+        } else {
+            c.io.direct = 0;
+            p = fd::avb_check(a[i], rows.vbmeta_md5, a[i + 1], a[i + 2], c.io);
+        }
+        p.model = model;
+    }
+    if (!p.model.empty())
+        printf("avb model %s slot %s\n", p.model.c_str(), p.slot.empty() ? "none" : p.slot.c_str());
+    else if (n > 0)
+        printf("avb anchor none\n");
+    printf("avb vendor %s\navb dtbo %s\n", p.vendor.c_str(), p.dtbo.c_str());
+    return p.vendor == "ok" ? 0 : 1;
+}
+
 int disk_verb(const std::string& op, int n, char** a)
 {
     if (op == "stock-copy")
         return n == 0 ? stock_copy() : usage();
+    if (op == "avbcheck")
+        return avbcheck(n, a);
     bool disk = n > 0 && strcmp(a[0], "disk") == 0;
     if (op == "setro" ? n != 1 || disk
                       : op == "md5" ? (disk ? n != 3 : n != 1 && n != 2) : (disk ? n != 4 : n != 2))
@@ -205,7 +253,8 @@ int main(int argc, char** argv)
     if (i < argc)
         op = argv[i++];
     bool update = fd::board::kUpdateKind == fd::board::UpdateKind::A105Ab;
-    if (update && misc.empty() && (op == "md5" || op == "dump" || op == "setro" || op == "stock-copy"))
+    if (update && misc.empty() &&
+        (op == "md5" || op == "dump" || op == "setro" || op == "stock-copy" || op == "avbcheck"))
         return disk_verb(op, argc - i, argv + i);
     if (update && op == "setup-gpt")
         return i + 2 == argc ? setup_gpt(argv[i], argv[i + 1]) : usage();

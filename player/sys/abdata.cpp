@@ -13,6 +13,7 @@
 
 #include "../lib/md5.h"
 #include "../lib/util.h"
+#include "avb.h"
 #include "fwlist.h"
 
 namespace fd {
@@ -696,6 +697,17 @@ bool block_size(const std::string& path, uint64_t& bytes, const MiscIo& io)
     return ok;
 }
 
+AbError block_scan(const std::string& path, uint64_t at, uint64_t bytes,
+                   const std::function<bool(const uint8_t*, size_t)>& fn, const MiscIo& io)
+{
+    int fd = io.open(path.c_str(), O_RDONLY | O_CLOEXEC | io.direct);
+    if (fd < 0)
+        return AbError::Io;
+    AbError r = scan(fd, at, bytes, io, fn);
+    close(fd);
+    return r;
+}
+
 AbError block_md5(const std::string& path, uint64_t at, uint64_t bytes, std::string& hex, int out, const MiscIo& io)
 {
     int fd = io.open(path.c_str(), O_RDONLY | O_CLOEXEC | io.direct);
@@ -756,9 +768,30 @@ bool stock_rows(const std::string& table, const std::string& model, StockRows& o
             out.m4_os_bytes = count_of(f[3]);
         } else if (f[1] == "part" && f.size() == 5) {
             out.parts.emplace_back(f[2], count_of(f[4]));
+        } else if (f[1] == "relock" && f.size() == 5 && f[2] == "vbmeta" && md5_text(f[4])) {
+            out.vbmeta_md5 = f[4];
+            out.vbmeta_bytes = count_of(f[3]);
         }
     }
     return !out.vendor_md5.empty() && out.vendor_bytes && !out.m4_os_md5.empty() && out.m4_os_bytes;
+}
+
+std::string stock_source(const StockCopyIo& c, int& f, std::string& model, StockRows& rows)
+{
+    f = slot_of(c.cmdline);
+    AbConfig cfg;
+    if (f < 0)
+        return "no slot on the cmdline";
+    if (!ab_config(c.ab_conf, c.cmdline, cfg) || cfg.self != SlotRole::Funeos || cfg.other != SlotRole::Stock)
+        return "ab.conf is not other=stock";
+    model = prop_value(c.build_prop, "ro.product.vendor.name");
+    if (model.empty())
+        model = trim(c.model.substr(0, c.model.find('\n')));
+    if (model.empty())
+        return "no model id in /vendor/build.prop or /data/funeos/model";
+    if (!stock_rows(c.table, model, rows))
+        return "no stock rows for " + model;
+    return "";
 }
 
 int stock_copy(const StockCopyIo& c)
@@ -774,20 +807,12 @@ int stock_copy(const StockCopyIo& c)
         return rc;
     };
     auto refuse = [&all](const std::string& why) { return all("refused " + why, 2); };
-    int f = slot_of(c.cmdline);
-    AbConfig cfg;
-    if (f < 0)
-        return refuse("no slot on the cmdline");
-    if (!ab_config(c.ab_conf, c.cmdline, cfg) || cfg.self != SlotRole::Funeos || cfg.other != SlotRole::Stock)
-        return refuse("ab.conf is not other=stock");
-    std::string model = prop_value(c.build_prop, "ro.product.vendor.name");
-    if (model.empty())
-        model = trim(c.model.substr(0, c.model.find('\n')));
+    int f = -1;
+    std::string model;
     StockRows rows;
-    if (model.empty())
-        return refuse("no model id in /vendor/build.prop or /data/funeos/model");
-    if (!stock_rows(c.table, model, rows))
-        return refuse("no stock rows for " + model);
+    std::string why = stock_source(c, f, model, rows);
+    if (!why.empty())
+        return refuse(why);
     CopyPair pairs[2];
     for (int i = 0; i < 2; i++) {
         CopyPair& p = pairs[i];
@@ -839,10 +864,14 @@ int stock_copy(const StockCopyIo& c)
         if (r != AbError::Ok)
             return all(halted(c) ? "stopped" : "failed " + p.src_name + " unreadable", 4);
         std::string have = pre.hex();
-        if (have != p.row_md5)
-            return refuse(p.src_name + " md5 " + have + ", " + model + " has " + p.row_md5);
-        if (!zero)
-            return refuse(p.src_name + " not zero after " + std::to_string(p.row_bytes) + " bytes");
+        std::string avb = p.kind == "vendor" && (have != p.row_md5 || !zero) ? stock_avb(c, false).vendor : "";
+        if (avb == "stopped")
+            return all("stopped", 4);
+        std::string also = avb.empty() ? "" : ", avb " + avb;
+        if (have != p.row_md5 && avb != "ok")
+            return refuse(p.src_name + " md5 " + have + ", " + model + " has " + p.row_md5 + also);
+        if (!zero && avb != "ok")
+            return refuse(p.src_name + " not zero after " + std::to_string(p.row_bytes) + " bytes" + also);
         p.full = whole.hex();
     }
     int rc = 0;

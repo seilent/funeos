@@ -78,8 +78,8 @@ struct MiscIo {
 };
 
 struct StockRows {
-    std::string version, vendor_md5, m4_os_md5;
-    uint64_t vendor_bytes = 0, m4_os_bytes = 0;
+    std::string version, vendor_md5, m4_os_md5, vbmeta_md5;
+    uint64_t vendor_bytes = 0, m4_os_bytes = 0, vbmeta_bytes = 0;
     std::vector<std::pair<std::string, uint64_t>> parts;
 };
 
@@ -123,12 +123,15 @@ std::string slot_suffix(int slot);
 std::string block_path(const std::string& name, const std::string& sys_block = "/sys/class/block",
                        const std::string& dev_dir = "/dev");
 bool block_size(const std::string& path, uint64_t& bytes, const MiscIo& io = {});
+AbError block_scan(const std::string& path, uint64_t at, uint64_t bytes,
+                   const std::function<bool(const uint8_t*, size_t)>& fn, const MiscIo& io = {});
 AbError block_md5(const std::string& path, uint64_t at, uint64_t bytes, std::string& hex, int out = -1,
                   const MiscIo& io = {});
 AbError block_dump(const std::string& path, uint64_t at, uint64_t bytes, int out, const std::string& sums,
                    const MiscIo& io = {});
 std::string prop_value(const std::string& text, const std::string& key);
 bool stock_rows(const std::string& table, const std::string& model, StockRows& out);
+std::string stock_source(const StockCopyIo& c, int& f, std::string& model, StockRows& rows);
 int stock_copy(const StockCopyIo& c);
 
 }

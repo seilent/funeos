@@ -115,7 +115,26 @@ StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, b
         c.why = o.s_part("vendor") + ": " + vwhy;
     else if (!mr)
         c.why = o.s_part("m4_os") + ": " + mwhy;
-    c.source_ok = c.read_ok && v == m.vendor.md5 && m4 == m.m4_os.md5;
+    bool vendor_ok = v == m.vendor.md5;
+    if (c.read_ok && !vendor_ok && !with_system) {
+        std::string out;
+        int rc = -1;
+        bool ran = sh(a, "funeos-abrefill avbcheck 2>&1", out, rc, kMd5BigMs), said = false;
+        if (!ran) {
+            c.read_ok = false;
+            c.why = "funeos-abrefill avbcheck: " + a.error();
+        }
+        for (const std::string& l : lines_of(out)) {
+            if (l.rfind("avb ", 0) != 0)
+                continue;
+            c.reads.push_back(l);
+            said = true;
+            vendor_ok = vendor_ok || (rc == 0 && l == "avb vendor ok");
+        }
+        if (!said || !ran)
+            c.reads.push_back("avbcheck " + (ran ? "exit " + std::to_string(rc) : a.error()));
+    }
+    c.source_ok = c.read_ok && vendor_ok && m4 == m.m4_os.md5;
     for (const StockRelock& r : m.relock) {
         if (r.name == "system" && !with_system)
             continue;

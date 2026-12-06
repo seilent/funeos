@@ -128,10 +128,10 @@ const char* const kStopNotInstalled =
     "funeOS was not installed, and the player went back to Android. {0} to try once more.";
 const char* const kStopOldJournal = "This install was started by an older installer. {0}.";
 const char* const kStopNotYet = "funeOS is not installed yet. Choose BOOT ANDROID on the player.";
-const char* const kStopStockParts = "Android on this player is not Sony's own for this model, so funeOS cannot use its "
-                                    "parts. Choose BOOT ANDROID on the player.";
-const char* const kStopStockPartsAgain = "Android on this player is not Sony's own for this model, so funeOS cannot be "
-                                         "installed again. funeOS on the player was not changed.";
+const char* const kStopStockParts = "Android on this player does not match the Sony files the installer knows, so "
+                                    "funeOS cannot use its parts. Choose BOOT ANDROID on the player.";
+const char* const kStopStockPartsAgain = "Android on this player does not match the Sony files the installer knows, so "
+                                         "funeOS cannot be installed again. funeOS on the player was not changed.";
 const char* const kStopCrashNet = "funeOS does not start on the player.";
 const char* const kStopUpdateFirst =
     "Update the player's software to version {0} first. On the player, connect to Wi-Fi, then Settings > System > "
@@ -141,10 +141,10 @@ const char* const kOneCopyReplaced = "funeOS replaces one of the player's two An
 const char* const kEraseAsk =
     "{0} erases the player's internal storage and Android's settings. Android itself stays on the player. The "
     "microSD card stays as it is, with the two funeOS files on it.";
-const char* const kNoLockedRestore = "Android's boot partition is not Sony's original for this model, so relocking the "
-                                     "bootloader is not available.";
-const char* const kStopRelockPart = "Android's {0} partition is not Sony's original for this model, so the bootloader "
-                                    "cannot be relocked. {1} instead.";
+const char* const kNoLockedRestore = "Relocking the bootloader is not available: Android on this player does not match "
+                                     "the Sony files the installer knows.";
+const char* const kStopRelockPart = "Android on this player does not match the Sony files the installer knows ({0}), "
+                                    "so the bootloader cannot be relocked. {1} instead.";
 const char* const kKeepConnected = "Do not turn the player off now. Keep it connected until this step ends.";
 const char* const kA30Lost = "The connection to the player was lost. Nothing was written. Unplug it, hold Power about "
                              "10 s, then run the installer again.";

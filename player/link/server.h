@@ -925,7 +925,7 @@ private:
         uint64_t size = 0, next = 0, due = 0, key = 0, wrote = 0;
         int64_t last = 0;
         int usb = -1;
-        bool open = false, sealing = false;
+        bool open = false, sealing = false, marking = false;
         std::shared_ptr<WebPart> part;
         std::optional<LinkCommand> end;
     };

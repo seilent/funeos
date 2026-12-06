@@ -2119,11 +2119,16 @@ void LinkServer::mark_cmd(Peer& p, LinkCommand& c, int64_t now)
         p.s->fail(c, proto::err::refused, "no upload", now);
         return;
     }
+    if (up_->marking) {
+        p.s->fail(c, proto::err::busy, "mark running", now);
+        return;
+    }
     if (!sha || sha->s.size() != 32 || !up_->due || c.body.u("offset") != up_->due) {
         p.s->fail(c, proto::err::badValue, "no mark due", now);
         return;
     }
     up_->last = now;
+    up_->marking = true;
     UpJob j;
     j.step = UpStep::Mark;
     j.gen = p.gen;
@@ -2434,6 +2439,8 @@ void LinkServer::up_poll(int64_t now)
             break;
         }
         case UpStep::Mark: {
+            if (cur)
+                up_->marking = false;
             if (job.code) {
                 if (live)
                     p->s->fail(j.c, job.code, job.text, now);

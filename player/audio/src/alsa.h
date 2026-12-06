@@ -13,9 +13,17 @@ struct mixer_ctl;
 
 namespace fa {
 
+constexpr const char* kSoundDir = "/sys/class/sound";
+
+int find_card(const char* sound_dir, const char* id);
+
 class AlsaSink : public Sink {
 public:
-    AlsaSink(unsigned card, unsigned device) : card_(card), device_(device) {}
+    AlsaSink(unsigned card, unsigned device)
+        : card_(card), device_(device), slot_(card == fd::board::kPcmCard && device == fd::board::kPcmDevice),
+          internal_(slot_ ? -1 : 0)
+    {
+    }
     ~AlsaSink() override { close(); }
     bool open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req = SinkRequest{}) override;
     bool open_refused() const override { return open_refused_; }
@@ -33,7 +41,7 @@ public:
     uint32_t xruns() const override { return xruns_; }
     bool lpa() const override
     {
-        return fd::board::kLpaSleep && card_ == fd::board::kPcmCard && device_ == fd::board::kPcmDevice;
+        return fd::board::kLpaSleep && internal_ != 0 && device_ == fd::board::kPcmDevice;
     }
     bool codec_paths() const override { return pcm_ && internal_ > 0; }
     bool own_dac() const override { return true; }
@@ -61,7 +69,7 @@ public:
     void set_sound_dir(const std::string& dir)
     {
         sound_dir_ = dir;
-        internal_ = -1;
+        internal_ = slot_ ? -1 : 0;
     }
 
 private:
@@ -79,11 +87,12 @@ private:
     static bool put(void* ctx, const uint8_t* bytes, uint32_t frames);
 
     unsigned card_, device_;
+    bool slot_;
     struct pcm* pcm_ = nullptr;
     SinkInfo info_, pcm_info_;
     PcmFormat in_{};
     RateStage stage_;
-    std::string sound_dir_ = "/sys/class/sound";
+    std::string sound_dir_ = kSoundDir;
     uint32_t rate_ = 0, pcm_rate_ = 0, lo_ = 0, hi_ = 0, ceil_ = 0;
     int internal_ = -1;
     void (*recover_)(void*, uint32_t) = nullptr;

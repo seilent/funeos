@@ -44,6 +44,12 @@ bool AlsaMixer::open()
             fprintf(stderr, "funeos: codec table %s%s not loaded\n", table_root_.c_str(), t.file);
             table = false;
         }
+    if (*fd::board::kInternalCardId) {
+        int c = find_card(kSoundDir, fd::board::kInternalCardId);
+        if (c < 0)
+            return false;
+        card_ = unsigned(c);
+    }
     mixer_ = mixer_open(card_);
     if (!mixer_)
         return false;

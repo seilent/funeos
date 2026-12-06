@@ -24,27 +24,38 @@ void AlsaSink::set_error(const char* e)
     snprintf(error_, sizeof error_, "%s", e ? e : "");
 }
 
+int find_card(const char* sound_dir, const char* want)
+{
+    constexpr unsigned kCards = 32;
+    for (unsigned c = 0; c < kCards; c++) {
+        char path[160];
+        snprintf(path, sizeof path, "%s/card%u/id", sound_dir, c);
+        int fd = ::open(path, O_RDONLY | O_CLOEXEC);
+        if (fd < 0)
+            continue;
+        char id[64];
+        ssize_t n = ::read(fd, id, sizeof id - 1);
+        ::close(fd);
+        if (n <= 0)
+            continue;
+        while (n > 0 && (id[n - 1] == '\n' || id[n - 1] == ' '))
+            n--;
+        id[n] = 0;
+        if (strcmp(id, want) == 0)
+            return int(c);
+    }
+    return -1;
+}
+
 bool AlsaSink::internal_card()
 {
-    if (!*fd::board::kInternalCardId)
+    if (!slot_ || !*fd::board::kInternalCardId)
         return false;
-    if (internal_ >= 0)
-        return internal_ != 0;
-    char path[160];
-    snprintf(path, sizeof path, "%s/card%u/id", sound_dir_.c_str(), card_);
-    int fd = ::open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
-        return false;
-    char id[64];
-    ssize_t n = ::read(fd, id, sizeof id - 1);
-    ::close(fd);
-    if (n <= 0)
-        return false;
-    while (n > 0 && (id[n - 1] == '\n' || id[n - 1] == ' '))
-        n--;
-    id[n] = 0;
-    internal_ = strcmp(id, fd::board::kInternalCardId) == 0;
-    return internal_ != 0;
+    int c = find_card(sound_dir_.c_str(), fd::board::kInternalCardId);
+    internal_ = c >= 0;
+    if (c >= 0)
+        card_ = unsigned(c);
+    return c >= 0;
 }
 
 uint32_t AlsaSink::down_rate(const PcmFormat& in, uint32_t channels, uint32_t top) const
@@ -188,6 +199,12 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         open_refused_ = true;
         return false;
     }
+    if (slot_ && *fd::board::kInternalCardId && !internal_card()) {
+        set_error("no internal card");
+        open_err_ = ENODEV;
+        fprintf(stderr, "funeos: pcm open failed: no card %s\n", fd::board::kInternalCardId);
+        return false;
+    }
     struct pcm_params* pp = pcm_params_get(card_, device_, PCM_OUT);
     uint32_t chmin = 1, chmax = 2, rmin = 0, rmax = 0;
     if (pp) {
@@ -206,7 +223,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         open_refused_ = true;
         return false;
     }
-    bool internal = internal_card();
+    bool internal = internal_ > 0;
     uint32_t floor = internal ? fd::board::kPcmRateMin : 0;
     ceil_ = internal ? fd::board::kPcmRateMax : 0;
     gaps_ = internal;
@@ -488,7 +505,11 @@ std::string AlsaSink::params() const
 {
     if (!fd::board::kPcmCleared)
         return "no pcm on this board before its silent checks";
-    struct pcm_params* pp = pcm_params_get(card_, device_, PCM_OUT);
+    int card = slot_ && *fd::board::kInternalCardId ? find_card(sound_dir_.c_str(), fd::board::kInternalCardId)
+                                                    : int(card_);
+    if (card < 0)
+        return "no internal card";
+    struct pcm_params* pp = pcm_params_get(unsigned(card), device_, PCM_OUT);
     if (!pp)
         return "pcm_params_get failed";
     char buf[4096];

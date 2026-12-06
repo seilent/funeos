@@ -63,11 +63,16 @@ warm_rule() {
 }
 
 sound() {
-    local i=0 id
+    local i=0 id f n
     while [ $i -lt 50 ]; do
-        id=
-        read -r id 2> /dev/null < "$r/sys/class/sound/card0/id"
-        [ "$id" = "$card" ] && [ -e "$r/dev/snd/controlC0" ] && [ -e "$r/dev/snd/pcmC0D0p" ] && return 0
+        for f in "$r"/sys/class/sound/card*/id; do
+            id=
+            read -r id 2> /dev/null < "$f"
+            [ "$id" = "$card" ] || continue
+            n=${f%/id}
+            n=${n##*/card}
+            [ -e "$r/dev/snd/controlC$n" ] && [ -e "$r/dev/snd/pcmC${n}D0p" ] && return 0
+        done
         sleep 0.1
         i=$((i + 1))
     done

@@ -1,9 +1,11 @@
+#include <arpa/inet.h>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <netinet/in.h>
 #include <poll.h>
 #include <string>
 #include <sys/socket.h>
@@ -133,6 +135,16 @@ class Peer {
 public:
     bool open(const char* path)
     {
+        const char* colon = strrchr(path, ':');
+        if (colon && !strchr(path, '/')) {
+            sockaddr_in in{};
+            in.sin_family = AF_INET;
+            in.sin_port = htons((uint16_t)atoi(colon + 1));
+            std::string host(path, (size_t)(colon - path));
+            fd_ = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            return fd_ >= 0 && inet_pton(AF_INET, host.c_str(), &in.sin_addr) == 1 &&
+                   connect(fd_, (sockaddr*)&in, sizeof in) == 0;
+        }
         fd_ = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
         sockaddr_un sa{};
         sa.sun_family = AF_UNIX;
@@ -326,6 +338,72 @@ int set(Peer& p, const char* line, uint16_t& seq)
     return 0;
 }
 
+int eq(Peer& p, const char* out, const char* what, uint16_t& seq)
+{
+    Writer w;
+    w.u8(tg::EQ_SET::output, (uint8_t)atoi(out));
+    if (strcmp(what, "on") == 0 || strcmp(what, "off") == 0)
+        w.u8(tg::EQ_SET::on, strcmp(what, "on") == 0);
+    else
+        w.str(tg::EQ_SET::key, what);
+    uint16_t s = ++seq;
+    Frame f;
+    if (!p.send(m::EQ_SET, kWant, s, w.b) || !p.reply(m::EQ_SET, s, f, mono_ms() + 5000)) {
+        fprintf(stderr, "linkpeer: EQ_SET %s %s got no reply\n", out, what);
+        return 1;
+    }
+    if (f.flags & kError)
+        printf("linkpeer: EQ_SET %s %s code %llu '%s'\n", out, what, (unsigned long long)num(f.body, tg::error::code),
+               text(f.body, tg::error::text).c_str());
+    else
+        printf("linkpeer: EQ_SET %s %s ok\n", out, what);
+    return 0;
+}
+
+int queue_op(Peer& p, const char* cmd, const char* slot, const char* to, uint16_t& seq)
+{
+    bool move = strcmp(cmd, "move") == 0;
+    if ((!move && strcmp(cmd, "remove") != 0) || (move && !to)) {
+        fprintf(stderr, "linkpeer: queue takes remove SLOT or move SLOT TO\n");
+        return 2;
+    }
+    Writer w;
+    w.u8(tg::QUEUE_OP::cmd, pr::val::QUEUE_CMD::page).u32(tg::QUEUE_OP::offset, 0).u32(tg::QUEUE_OP::count, 1);
+    uint16_t s = ++seq;
+    std::vector<Frame> pushes;
+    Frame f;
+    if (!p.send(m::QUEUE_OP, kWant, s, w.b) || !p.reply(m::QUEUE_OP, s, f, mono_ms() + 5000, &pushes) ||
+        (f.flags & kError)) {
+        fprintf(stderr, "linkpeer: QUEUE_OP page got no reply\n");
+        return 1;
+    }
+    uint64_t rev = num(f.body, tg::QUEUE_OP_reply::rev, UINT64_MAX);
+    for (const Frame& x : pushes)
+        if (x.type == m::QUEUE)
+            rev = num(x.body, tg::QUEUE::rev, rev);
+    if (rev == UINT64_MAX) {
+        fprintf(stderr, "linkpeer: no queue rev in the page\n");
+        return 1;
+    }
+    Writer op;
+    op.u8(tg::QUEUE_OP::cmd, move ? pr::val::QUEUE_CMD::move : pr::val::QUEUE_CMD::remove)
+        .u32(tg::QUEUE_OP::rev, (uint32_t)rev)
+        .u32(tg::QUEUE_OP::slot, (uint32_t)atoi(slot));
+    if (move)
+        op.u32(tg::QUEUE_OP::to, (uint32_t)atoi(to));
+    s = ++seq;
+    if (!p.send(m::QUEUE_OP, kWant, s, op.b) || !p.reply(m::QUEUE_OP, s, f, mono_ms() + 5000)) {
+        fprintf(stderr, "linkpeer: QUEUE_OP %s %s got no reply\n", cmd, slot);
+        return 1;
+    }
+    if (f.flags & kError)
+        printf("linkpeer: QUEUE_OP %s %s rev %llu code %llu '%s'\n", cmd, slot, (unsigned long long)rev,
+               (unsigned long long)num(f.body, tg::error::code), text(f.body, tg::error::text).c_str());
+    else
+        printf("linkpeer: QUEUE_OP %s %s rev %llu ok\n", cmd, slot, (unsigned long long)rev);
+    return 0;
+}
+
 int pkg(Peer& p, const Frame& hello, const char* path, uint16_t& seq)
 {
     std::string st;
@@ -360,13 +438,22 @@ int pkg(Peer& p, const Frame& hello, const char* path, uint16_t& seq)
 
 int main(int argc, char** argv)
 {
-    if (argc < 4) {
+    bool eq_mode = argc > 2 && strcmp(argv[2], "eq") == 0, queue_mode = argc > 2 && strcmp(argv[2], "queue") == 0;
+    if (argc < ((eq_mode || queue_mode) ? 5 : 4)) {
         fprintf(stderr, "usage: funeos-linkpeer SOCKET VIEW KEY|@last [PARENT] [COUNT] [GAP_MS]\n"
                         "       funeos-linkpeer SOCKET pkg FILE\n"
-                        "       funeos-linkpeer SOCKET set KEY=VALUE\n");
+                        "       funeos-linkpeer SOCKET set KEY=VALUE\n"
+                        "       funeos-linkpeer SOCKET eq OUTPUT on|off|KEY\n"
+                        "       funeos-linkpeer SOCKET queue remove SLOT\n"
+                        "       funeos-linkpeer SOCKET queue move SLOT TO\n"
+                        "SOCKET is a unix socket path or HOST:PORT\n");
         return 2;
     }
     bool pkg_mode = strcmp(argv[2], "pkg") == 0, set_mode = strcmp(argv[2], "set") == 0;
+    uint64_t features = pkg_mode || set_mode ? kRich
+                        : eq_mode            ? kFeatures | 1ull << pr::feature::eq
+                        : queue_mode         ? kFeatures | 1ull << pr::feature::queue
+                                             : kFeatures;
     uint8_t view = (uint8_t)atoi(argv[2]);
     std::string key = argv[3], parent = argc > 4 ? argv[4] : "";
     int count = argc > 5 ? atoi(argv[5]) : 1, gap = argc > 6 ? atoi(argv[6]) : 0;
@@ -380,7 +467,7 @@ int main(int argc, char** argv)
         .u16(tg::HELLO::major, (uint16_t)pr::major)
         .u16(tg::HELLO::minor, (uint16_t)pr::minor)
         .str(tg::HELLO::appVersion, "linkpeer")
-        .u64(tg::HELLO::features, pkg_mode || set_mode ? kRich : kFeatures);
+        .u64(tg::HELLO::features, features);
     Frame f;
     uint16_t seq = 1;
     if (!p.send(m::HELLO, kWant, seq, h.b) || !p.reply(m::HELLO, seq, f, mono_ms() + 5000) || (f.flags & kError)) {
@@ -393,6 +480,10 @@ int main(int argc, char** argv)
         return pkg(p, f, argv[3], seq);
     if (set_mode)
         return set(p, argv[3], seq);
+    if (eq_mode)
+        return eq(p, argv[3], argv[4], seq);
+    if (queue_mode)
+        return queue_op(p, argv[3], argv[4], argc > 5 ? argv[5] : nullptr, seq);
     uint32_t lib = (uint32_t)num(f.body, tg::HELLO_reply::libRev);
     if (!((num(f.body, tg::HELLO_reply::features) >> pr::feature::libPages) & 1)) {
         fprintf(stderr, "linkpeer: the device has no bit 51\n");

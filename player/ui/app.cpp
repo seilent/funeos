@@ -10597,8 +10597,10 @@ void App::dialog_accept(int64_t now)
         return;
     }
     if (dialog_ == DialogKind::Rebuild) {
-        if (item == "rebuild")
+        if (item == "rebuild" && !rebuild_stale())
             open_rebuild(now);
+        else if (item == "rebuild" && sys_ && sys_->card_out())
+            show_note(SdNote::CardOut, now);
         return;
     }
     if (dialog_ == DialogKind::AutoNotice) {
@@ -17312,7 +17314,8 @@ void App::rebuild_tick(int64_t now)
         rebuild_ended_ = true;
         rebuild_end_ = scan_status_;
     }
-    if (sys_ && sys_->card_changing())
+    bool shows = phase_ == Phase::Page || phase_ == Phase::Np || phase_ == Phase::Home;
+    if ((sys_ && sys_->card_changing()) || !screen_on() || !shows)
         return;
     if (rebuild_end_ == ScanStatus::CardOut && card_mounted() && (!sys_ || sys_->card_id() == rebuild_card_))
         toast_.show(now, "scan failed", "");

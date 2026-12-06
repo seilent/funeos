@@ -3299,10 +3299,10 @@ struct Run565 {
           m(mix ? Mix565(g, 256 - run_w1(a1, a2) - a2, run_w1(a1, a2), a2, 0) : Mix565(g, 0, 256 - a2, a2, 0))
     {
     }
-    uint32_t pair(uint32_t g1, uint32_t g2)
+    template <bool Keyed> uint32_t pair(uint32_t g1, uint32_t g2)
     {
         uint32_t c = pre ? f1.pair(g1) : g1, w = m.two(c, g2);
-        bool lo = (g2 & 0xFFFFu) == key, hi = (g2 >> 16) == key;
+        bool lo = Keyed && (g2 & 0xFFFFu) == key, hi = Keyed && (g2 >> 16) == key;
         if (lo || hi) {
             uint32_t u = mixed ? f1.pair(g1) : c;
             if (lo)
@@ -3313,10 +3313,11 @@ struct Run565 {
         }
         return w;
     }
-    uint16_t one(uint16_t g1, uint16_t g2)
+    template <bool Keyed> uint16_t one(uint16_t g1, uint16_t g2)
     {
-        uint32_t c = pre || (mixed && (uint32_t)g2 == key) ? f1.pair(g1) : g1;
-        if ((uint32_t)g2 == key) {
+        bool hole = Keyed && (uint32_t)g2 == key;
+        uint32_t c = pre || (mixed && hole) ? f1.pair(g1) : g1;
+        if (hole) {
             keys++;
             return (uint16_t)c;
         }
@@ -3332,18 +3333,19 @@ struct Join565 {
     const uint8_t* m = nullptr;
 
     Join565(const Mix565& all, const Mix565& under, uint32_t key, int a) : j(all), jf(under), mp(key, a, true) {}
-    uint16_t one(Run565& k, uint16_t g1, uint16_t g2, int x)
+    template <bool Keyed>
+    [[gnu::always_inline]] uint16_t one(Run565& k, MaskedPx<R565>& px, uint16_t g1, uint16_t g2, int x)
     {
         int s = mx[x], mm = m[s];
         if (mm == 255) {
-            if ((uint32_t)g2 == k.key) {
+            if (Keyed && (uint32_t)g2 == k.key) {
                 k.keys++;
                 return (uint16_t)jf.two(g1, v[s]);
             }
             return (uint16_t)j.three(g1, g2, v[s]);
         }
-        uint16_t c = k.one(g1, g2);
-        return mm ? mp(c, v[s], mm) : c;
+        uint16_t c = k.one<Keyed>(g1, g2);
+        return mm ? px(c, v[s], mm) : c;
     }
 };
 
@@ -3352,44 +3354,50 @@ bool odd_pair(const uint16_t* d, const uint16_t* p, const uint16_t* q)
     return (((uintptr_t)d ^ (uintptr_t)p) | ((uintptr_t)d ^ (uintptr_t)q)) & 2;
 }
 
-void run_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, Run565& k)
+template <bool Keyed> void run_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, Run565& rk)
 {
+    Run565 k = rk;
     if (odd_pair(d + x, p + x, q + x)) {
         for (; x < x1; x++)
-            d[x] = k.one(p[x], q[x]);
+            d[x] = k.one<Keyed>(p[x], q[x]);
+        rk.keys = k.keys;
         return;
     }
     if (x < x1 && ((uintptr_t)(d + x) & 2)) {
-        d[x] = k.one(p[x], q[x]);
+        d[x] = k.one<Keyed>(p[x], q[x]);
         x++;
     }
     for (; x + 1 < x1; x += 2)
-        *(PixPair*)(d + x) = k.pair(*(const PixPair*)(p + x), *(const PixPair*)(q + x));
+        *(PixPair*)(d + x) = k.pair<Keyed>(*(const PixPair*)(p + x), *(const PixPair*)(q + x));
     if (x < x1)
-        d[x] = k.one(p[x], q[x]);
+        d[x] = k.one<Keyed>(p[x], q[x]);
+    rk.keys = k.keys;
 }
 
-void join_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, Run565& k, Join565& b)
+template <bool Keyed>
+void join_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, Run565& rk, Join565& rb)
 {
+    Run565 k = rk;
+    Join565 b = rb;
     bool odd = odd_pair(d + x, p + x, q + x);
     if (!odd && x < x1 && ((uintptr_t)(d + x) & 2)) {
-        d[x] = b.one(k, p[x], q[x], x);
+        d[x] = b.one<Keyed>(k, rb.mp, p[x], q[x], x);
         x++;
     }
     for (; !odd && x + 1 < x1; x += 2) {
         int s0 = b.mx[x], s1 = b.mx[x + 1];
         if (!b.m[s0] && !b.m[s1]) {
-            *(PixPair*)(d + x) = k.pair(*(const PixPair*)(p + x), *(const PixPair*)(q + x));
+            *(PixPair*)(d + x) = k.pair<Keyed>(*(const PixPair*)(p + x), *(const PixPair*)(q + x));
             continue;
         }
         if (b.m[s0] != 255 || b.m[s1] != 255) {
-            d[x] = b.one(k, p[x], q[x], x);
-            d[x + 1] = b.one(k, p[x + 1], q[x + 1], x + 1);
+            d[x] = b.one<Keyed>(k, rb.mp, p[x], q[x], x);
+            d[x + 1] = b.one<Keyed>(k, rb.mp, p[x + 1], q[x + 1], x + 1);
             continue;
         }
         uint32_t g1 = *(const PixPair*)(p + x), g2 = *(const PixPair*)(q + x);
         uint32_t v = (uint32_t)b.v[s0] | (uint32_t)b.v[s1] << 16, w = b.j.three(g1, g2, v);
-        bool lo = (g2 & 0xFFFFu) == k.key, hi = (g2 >> 16) == k.key;
+        bool lo = Keyed && (g2 & 0xFFFFu) == k.key, hi = Keyed && (g2 >> 16) == k.key;
         if (lo || hi) {
             uint32_t u = b.jf.two(g1, v);
             if (lo)
@@ -3401,7 +3409,8 @@ void join_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, 
         *(PixPair*)(d + x) = w;
     }
     for (; x < x1; x++)
-        d[x] = b.one(k, p[x], q[x], x);
+        d[x] = b.one<Keyed>(k, rb.mp, p[x], q[x], x);
+    rk.keys = k.keys;
 }
 
 GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<R565, Rows>& g,
@@ -3437,21 +3446,28 @@ GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<
         b.mx = band->map_x;
     }
     bool join = xa < xb && ya < yb;
-    for (int y = c.y0; y < c.y1; y++) {
-        uint16_t* d = dst.row(y);
-        const uint16_t *p = g.s[0].row(y), *q = g.s[1].row(y);
-        if (!join || y < ya || y >= yb) {
-            run_seg(d, p, q, c.x0, c.x1, k);
-            continue;
+    auto rows = [&](auto keyed) {
+        constexpr bool kd = decltype(keyed)::value;
+        for (int y = c.y0; y < c.y1; y++) {
+            uint16_t* d = dst.row(y);
+            const uint16_t *p = g.s[0].row(y), *q = g.s[1].row(y);
+            if (!join || y < ya || y >= yb) {
+                run_seg<kd>(d, p, q, c.x0, c.x1, k);
+                continue;
+            }
+            int sy = band->map_y[y];
+            b.v = band->s.row(sy);
+            b.m = band->mask + band->s.index(0, sy);
+            run_seg<kd>(d, p, q, c.x0, xa, k);
+            join_seg<kd>(d, p, q, xa, xb, k, b);
+            run_seg<kd>(d, p, q, xb, c.x1, k);
+            out.joined++;
         }
-        int sy = band->map_y[y];
-        b.v = band->s.row(sy);
-        b.m = band->mask + band->s.index(0, sy);
-        run_seg(d, p, q, c.x0, xa, k);
-        join_seg(d, p, q, xa, xb, k, b);
-        run_seg(d, p, q, xb, c.x1, k);
-        out.joined++;
-    }
+    };
+    if (g.keyed)
+        rows(std::true_type{});
+    else
+        rows(std::false_type{});
     out.mixed = mixed ? (uint32_t)(c.y1 - c.y0) : 0;
     out.key = k.keys;
     return out;

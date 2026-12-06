@@ -3,6 +3,7 @@
 #include <linux/cpufreq.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <asm/cpu-info.h>
 
 #define V1_L2C_MAX 552000000UL
 #define V1_POINTS 5
@@ -10,10 +11,17 @@
 static struct clk *mux, *sclka, *cpu_x1, *cpu_x2;
 static struct cpufreq_frequency_table table[V1_POINTS + 1];
 static DEFINE_MUTEX(lock);
+static unsigned long ref_udelay, cur_rate;
+static unsigned int ref_khz;
 
 static struct clk *divider_for(unsigned long rate)
 {
 	return rate > V1_L2C_MAX ? cpu_x2 : cpu_x1;
+}
+
+static void delay_for(unsigned long rate)
+{
+	cpu_data[0].udelay_val = cpufreq_scale(ref_udelay, ref_khz, rate / 1000);
 }
 
 static unsigned long set_once(struct clk *div, unsigned long want)
@@ -37,9 +45,17 @@ static int v1_target(struct cpufreq_policy *policy, unsigned int index)
 	int ret = 0;
 
 	mutex_lock(&lock);
+	if (want > cur_rate)
+		delay_for(want);
 	got = set_once(div, want);
 	if (got != want)
 		got = set_once(div, want);
+	if (got) {
+		delay_for(got);
+		cur_rate = got;
+	} else if (want > cur_rate) {
+		cur_rate = want;
+	}
 	policy->clk = divider_for(got);
 	if (got != want) {
 		pr_warn("v1_cpufreq: asked %lu kHz, got %lu kHz, was %u kHz\n", want / 1000, got / 1000, policy->cur);
@@ -97,6 +113,14 @@ static int __init v1_cpufreq_init(void)
 		pr_info("v1_cpufreq: %u kHz\n", table[i].frequency);
 	}
 	table[V1_POINTS].frequency = CPUFREQ_TABLE_END;
+	ref_udelay = cpu_data[0].udelay_val;
+	ref_khz = clk_get_rate(divider_for(clk_get_rate(cpu_x1))) / 1000;
+	if (!ref_udelay || !ref_khz) {
+		pr_err("v1_cpufreq: udelay %lu at %u kHz, not scaled\n", ref_udelay, ref_khz);
+		ret = -EINVAL;
+		goto fail;
+	}
+	cur_rate = ref_khz * 1000UL;
 	ret = cpufreq_register_driver(&v1_driver);
 	if (!ret)
 		return 0;

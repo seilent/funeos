@@ -2116,6 +2116,8 @@ uint64_t NowPlaying::content_key(bool lines) const
         text(phone_->shuffle);
         text(phone_->repeat);
         mix(phone_->playing());
+        mix(phone_->has_shuffle);
+        mix(phone_->has_repeat);
     }
     mix((uint64_t)(int64_t)ring_);
     mix(book_rings());
@@ -2481,7 +2483,7 @@ void NowPlaying::reset_focus(int64_t now)
 void NowPlaying::toggle_ring(int i)
 {
     if (variant_ && phone_) {
-        if (!send_ || switching_)
+        if (!send_ || switching_ || !ring_shown(i))
             return;
         if (i == 0) {
             BtCommand c;
@@ -2671,7 +2673,10 @@ NowPlaying::Act NowPlaying::pad(PadKey k, int64_t now)
     Scope scope(Fit::Kept, "np");
     touched(now);
     int last = heart_shown() ? 2 : 1;
+    while (last > 0 && !ring_shown(last))
+        last--;
     ring_ = std::min(ring_, last);
+    fit_ring();
     switch (k) {
     case PadKey::Up:
     case PadKey::Down:

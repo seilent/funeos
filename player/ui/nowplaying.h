@@ -769,6 +769,11 @@ public:
     std::string shown_art() const { return variant_ ? std::string() : shown_.art; }
     const std::string& shown_title() const { return shown_.title; }
     void favorite_changed() { mark(kSiteFavoriteChanged); }
+    void phone_changed()
+    {
+        fit_ring();
+        invalidate("phone_changed");
+    }
     void set_phone(const BtPhone* p, BtSend* send)
     {
         phone_ = p;
@@ -951,10 +956,17 @@ private:
         return variant_ || (shown_.track != kNone && (!remote_track(shown_.track) || svc_heart() >= 0));
     }
     bool book_rings() const { return !variant_ && shown_.book; }
-    bool ring_shown(int i) const { return book_rings() ? i != 1 || shown_.stretch : i < (heart_shown() ? 3 : 2); }
+    bool ring_shown(int i) const
+    {
+        if (book_rings())
+            return i != 1 || shown_.stretch;
+        if (variant_ && phone_ && i)
+            return i == 1 ? phone_->has_shuffle : phone_->has_repeat;
+        return i < (heart_shown() ? 3 : 2);
+    }
     void fit_ring()
     {
-        if (book_rings() && !ring_shown(ring_))
+        if ((book_rings() || variant_) && !ring_shown(ring_))
             ring_ = 0;
     }
     void draw_face(Canvas& c, const char* text, int cx, int cy, int a);

@@ -185,6 +185,8 @@ shot_list+=(vol:300:lines:marks vol:300:lines:markplain vol:300:lines:marklatin 
     settings:500:package:uptconfirm settings:500:package:uptpush settings:500:package:notice
     settings:500:package:notice:turn)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bt:500:headphones:none)
+shot_list+=(btnp:1000:noshuffle:norepeat btnp:1000:noshuffle btnp:1000:norepeat)
+[[ $board == v1 ]] && shot_list+=(btnp:500:keys:noshuffle)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookkeys:500 bookkeys:500:slow)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookpage:2500 bookpage:2500:long bookhist:1000 bookhist:500:sheet
     bookhist:500:sheet:qpoff)

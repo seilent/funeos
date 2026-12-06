@@ -1284,8 +1284,8 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
             pl.artist = has("long") ? "An Artist Name Long Enough To Clip At The Right Edge" : "FW7";
             pl.album = "Swing On, We're Fumbling";
             pl.status = has("paused") ? "paused" : "playing";
-            pl.shuffle = has("shuffle") ? "alltracks" : "off";
-            pl.repeat = has("repeat") ? "alltracks" : has("one") ? "singletrack" : "off";
+            pl.shuffle = has("noshuffle") ? "" : has("shuffle") ? "alltracks" : "off";
+            pl.repeat = has("norepeat") ? "" : has("repeat") ? "alltracks" : has("one") ? "singletrack" : "off";
             if (!has("nodur")) {
                 pl.track = 4;
                 pl.tracks = 11;
@@ -10326,6 +10326,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             bt_row();
             key(2600, Ev::PlayDouble);
             end = 2600 + ms;
+            if (has(fl, "keys")) {
+                key(4200, Ev::PlayHold);
+                end = 5400 + ms;
+            }
         } else if (kind == "btvar") {
             app.force_bt_scope(true);
             std::string how = f.size() > 2 ? f[2] : "";

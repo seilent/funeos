@@ -21548,6 +21548,8 @@ void App::open_np_keys(int64_t now)
 {
     if (phase_ != Phase::Np || !page_settled() || over_ != Over::None || !player_)
         return;
+    if (np_.variant() && !phone_view_.has_repeat && !phone_view_.has_shuffle)
+        return;
     std::vector<std::string> art;
     SheetTarget a;
     if (art_sheet(a))
@@ -21565,12 +21567,20 @@ void App::open_np_keys(int64_t now)
     bool book = !np_.variant() && player_->book();
     sheet_.np_book = book;
     sheet_.np_speed = book && player_->stretches();
-    if (!book)
-        sheet_verbs_ = {std::string("repeat ") + np_.repeat_word(), std::string("shuffle ") + np_.shuffle_word()};
-    else if (player_->stretches())
-        sheet_verbs_ = {std::string("speed ") + speed_face(player_->applied_speed())};
-    else
+    sheet_.np_variant = np_.variant();
+    sheet_.np_shuffle = phone_view_.has_shuffle;
+    sheet_.np_repeat = phone_view_.has_repeat;
+    if (!book) {
         sheet_verbs_.clear();
+        if (!np_.variant() || phone_view_.has_repeat)
+            sheet_verbs_.push_back(std::string("repeat ") + np_.repeat_word());
+        if (!np_.variant() || phone_view_.has_shuffle)
+            sheet_verbs_.push_back(std::string("shuffle ") + np_.shuffle_word());
+    } else if (player_->stretches()) {
+        sheet_verbs_ = {std::string("speed ") + speed_face(player_->applied_speed())};
+    } else {
+        sheet_verbs_.clear();
+    }
     if (!np_.variant()) {
         if (const char* fav = book ? nullptr : np_.fav_verb())
             sheet_verbs_.push_back(fav);
@@ -41468,7 +41478,10 @@ void App::frame_at(int64_t now, Presenter& p)
     }
     if (over_ == Over::Sheet && sheet_.np_keys && !over_closing_ && player_) {
         bool book = !np_.variant() && player_->book();
-        if (book != sheet_.np_book || (book && player_->stretches() != sheet_.np_speed))
+        bool phone = np_.variant() &&
+                     (phone_view_.has_shuffle != sheet_.np_shuffle || phone_view_.has_repeat != sheet_.np_repeat);
+        if (book != sheet_.np_book || (book && player_->stretches() != sheet_.np_speed) ||
+            np_.variant() != sheet_.np_variant || phone)
             close_overlay(now);
     }
     if ((pled_.rev() != pled_rev_ || (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_)) &&
@@ -44896,7 +44909,7 @@ void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
         else if (track)
             np_changed(now);
         else
-            np_.invalidate("take_bt");
+            np_.phone_changed();
     }
     if (bt_glyph_ != had_glyph) {
         turn_bump(TurnSite::Bt);

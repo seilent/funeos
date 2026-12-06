@@ -11225,6 +11225,11 @@ void App::show_note(SdNote n, int64_t now)
         toast_.show(now, "usb", "mtp unavailable");
         return;
     }
+    if (n == SdNote::FormatUnitFull || n == SdNote::FormatUnitReadOnly) {
+        toast_.show(now, "formatting failed",
+                    n == SdNote::FormatUnitFull ? "unit storage full" : "unit storage read only");
+        return;
+    }
     int k = (int)n;
     toast_.show(now, kNote[k][0], kNote[k][1]);
 }
@@ -18020,6 +18025,8 @@ bool App::answer_wait() const
 bool App::run_screen() const
 {
     SdRun r = sys_->card_run_record();
+    if (r.trigger == RunTrigger::KnownGood)
+        return false;
     if (r.trigger != RunTrigger::BootAdopt && r.trigger != RunTrigger::BootMount)
         return true;
     return storage_ || (r.stalled && ui_still()) || r.step == RunStep::Repair || card_answer() == CardAnswer::No;
@@ -41412,6 +41419,8 @@ void App::frame_at(int64_t now, Presenter& p)
         land_saver();
         if (wanted && lock_shown_)
             lock_hide();
+        if (!wanted && storage_form_ == StoreForm::Formatting)
+            format_refocus_ = true;
         storage_ = wanted;
         if (wanted && phase_ == Phase::HomeEnter) {
             phase_ = Phase::Home;
@@ -41429,12 +41438,20 @@ void App::frame_at(int64_t now, Presenter& p)
         full_redraw("frame_at");
         retake = true;
     } else if (storage_ && storage_form() != storage_form_) {
+        format_refocus_ |= storage_form_ == StoreForm::Formatting;
         storage_form_ = storage_form();
         mount_band_.t0 = -1;
         storage_down_ = false;
         cancel_touch();
         full_redraw("frame_at_2");
         retake = true;
+    }
+    if (format_refocus_ && !storage_) {
+        format_refocus_ = false;
+        if (top() == PageId::Settings) {
+            settings_.set_info(settings_info(), now);
+            settings_.focus_on(SettingsPage::Key::Format, now);
+        }
     }
     if (retake && (over_ == Over::Dialog || over_ == Over::Guard) && !over_moving_ && !over_closing_) {
         snapshot_page(now, snap_hide_, snap_covered_, snap_chrome_);

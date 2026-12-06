@@ -36,11 +36,13 @@ enum class SdNote {
     NotChecked,
     Repaired,
     RepairBattery,
-    MtpUnavailable
+    MtpUnavailable,
+    FormatUnitFull,
+    FormatUnitReadOnly
 };
 enum class DevMatch { Same, Different, Unknown };
-enum class RunTrigger { Insert, BootAdopt, BootMount, ExportEnd, FormatEnd, CheckCard, Kept };
-enum class RunStep { Mount, Repair, Handover, Index, Scan, Scanning };
+enum class RunTrigger { Insert, BootAdopt, BootMount, ExportEnd, FormatEnd, CheckCard, Kept, KnownGood };
+enum class RunStep { Mount, Repair, Handover, Index, Scan, Scanning, KnownGood };
 enum class CardStep { Index, Scan, Scanning, Done };
 
 struct SdRun {
@@ -106,6 +108,7 @@ public:
     virtual int unlink(const std::string& path) = 0;
     virtual void sync() = 0;
     virtual void syncfs(const std::string& path) = 0;
+    virtual int flush(const std::string& part) = 0;
     virtual pid_t spawn(const std::vector<std::string>& argv, int keep, bool oom = false) = 0;
     virtual bool reap(pid_t pid, int* code) = 0;
     virtual void stop(pid_t pid) = 0;
@@ -139,6 +142,7 @@ public:
     int unlink(const std::string& path) override;
     void sync() override;
     void syncfs(const std::string& path) override;
+    int flush(const std::string& part) override;
     pid_t spawn(const std::vector<std::string>& argv, int keep, bool oom) override;
     bool reap(pid_t pid, int* code) override;
     void stop(pid_t pid) override;
@@ -243,6 +247,16 @@ public:
         (void)v;
         (void)cid;
     }
+    virtual void format_end(bool spawned, bool ok)
+    {
+        (void)spawned;
+        (void)ok;
+    }
+    virtual void card_made(const FatVolume& v, const std::string& cid)
+    {
+        (void)v;
+        (void)cid;
+    }
     virtual void card_out() {}
     virtual void card_formatting() {}
     virtual void card_error() {}
@@ -299,6 +313,9 @@ public:
     bool card_run() const { return run_.live; }
     void card_step(uint32_t id, CardStep s);
     void card_live(uint32_t id);
+    void keep_begin();
+    void keep_end(const char* why);
+    bool keeping() const { return keep_; }
 
 private:
     enum class Phase { Hold, Flush, Tail, Lun };
@@ -357,6 +374,7 @@ private:
     bool fix_child(pid_t pid) const;
     void adopt_done(SdJob& j, bool rw, bool mode, bool wp);
     void format_note(bool ok);
+    void format_over(bool ok);
     void finish_mount();
     bool ident_same(const SdJob& j) const;
     void landed(SdJob& j);
@@ -436,7 +454,7 @@ private:
     bool d_logged_ = false, d_wait_ = false, mount_logged_ = false, label_ok_ = false, boot_end_ = false;
     int part_tries_ = 0;
     int fmt_note_ = -1;
-    bool fmt_type_ = false, fmt_wide_ = false;
+    bool fmt_type_ = false, fmt_wide_ = false, fmt_live_ = false, fmt_spawned_ = false;
     std::string fmt_cid_;
     std::string part_;
     FatVolume ident_;
@@ -452,6 +470,7 @@ private:
     int64_t fix_until_ = 0;
     FatVolume fix_vol_;
     SdRun run_;
+    bool keep_ = false;
     uint32_t run_ids_ = 0;
     int64_t run_moved_ = 0, prog_at_ = 0;
 };

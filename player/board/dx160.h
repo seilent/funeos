@@ -255,6 +255,7 @@ constexpr int kWebId = 0;
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "FUNEDX160";
 constexpr bool kMkfsExcl = false;
+constexpr bool kFormatK = false;
 constexpr UpdateKind kUpdateKind = UpdateKind::None;
 constexpr const char* kUpdateFile = "";
 constexpr const char* kUpdateOther = "";

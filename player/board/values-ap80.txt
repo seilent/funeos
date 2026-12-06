@@ -247,6 +247,7 @@ trait kMtpUsbBuffer 65536
 trait kMkfs "/bin/mkfs.fat"
 trait kMkfsLabel "FUNEAP80"
 trait kMkfsExcl 1
+trait kFormatK 0
 trait kUpdateKind Ap80Iso
 trait kUpdateFile "update.upt"
 trait kUpdateOther "ap80.upt"

@@ -238,6 +238,8 @@ const char* run_step_name(RunStep s)
         return "scan";
     case RunStep::Scanning:
         return "scanning";
+    case RunStep::KnownGood:
+        return "known good";
     }
     return "?";
 }
@@ -575,6 +577,16 @@ void RealOps::syncfs(const std::string& path)
     if (::syncfs(fd) != 0)
         fprintf(stderr, "funeos: sd syncfs %s: %s\n", path.c_str(), strerror(errno));
     ::close(fd);
+}
+
+int RealOps::flush(const std::string& part)
+{
+    int fd = ::open(part.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return errno;
+    int e = ::fsync(fd) == 0 ? 0 : errno;
+    ::close(fd);
+    return e;
 }
 
 pid_t RealOps::spawn(const std::vector<std::string>& argv, int keep, bool oom)
@@ -1289,10 +1301,12 @@ void SdMachine::read_volume()
 {
     mstep_ = Mstep::Volume;
     std::string part = part_, cid = p_.block + "/" + disk_ + "/device/cid";
-    bool label = fmt_note_ == 2, backup = !trim(read_small(p_.fix_pend)).empty();
+    bool label = fmt_note_ == 2, made = board::kFormatK && fmt_note_ == 1;
+    bool backup = !trim(read_small(p_.fix_pend)).empty();
     io("volume",
-       [part, label, cid, backup](SysOps& ops, SdJob& j) {
-           j.rc = {ops.volume(part, &j.vol)};
+       [part, label, made, cid, backup](SysOps& ops, SdJob& j) {
+           int f = made ? ops.flush(part) : 0;
+           j.rc = {ops.volume(part, &j.vol), f};
            if (backup)
                ops.backup_volume(part, &j.vol2);
            j.cid = trim(read_small(cid));
@@ -1315,6 +1329,8 @@ void SdMachine::volume_done(SdJob& j)
         mount_now(reread_need_, reread_ro_);
         return;
     }
+    if (board::kFormatK && fmt_note_ == 1 && !j.rc[1] && !j.vol.fs.empty())
+        hooks_.card_made(j.vol, j.cid);
     label_ok_ = j.ok[0];
     bool need = wants_check(disk_, j.rc[0], j.vol) && !detached_present_;
     fix_card_ = false;
@@ -1615,11 +1631,26 @@ void SdMachine::mount_exit(SdState s)
 
 void SdMachine::format_note(bool ok)
 {
-    if (fmt_note_ < 0)
+    if (fmt_note_ < 0) {
+        if (fmt_live_) {
+            format_over(false);
+            if (board::kFormatK)
+                hooks_.note(SdNote::FormatFailed);
+        }
         return;
+    }
     bool fine = ok && (fmt_note_ == 1 || (fmt_note_ == 2 && label_ok_));
     fmt_note_ = -1;
+    format_over(fine);
     hooks_.note(fine ? SdNote::Formatted : SdNote::FormatFailed);
+}
+
+void SdMachine::format_over(bool ok)
+{
+    if (!fmt_live_)
+        return;
+    fmt_live_ = false;
+    hooks_.format_end(fmt_spawned_, ok);
 }
 
 bool SdMachine::begin_release(SdThen t)
@@ -1641,6 +1672,8 @@ void SdMachine::back_mounted() { set(SdState::Mounted); }
 
 void SdMachine::then_note()
 {
+    if (then_ == SdThen::Format)
+        format_over(false);
     if (rerun_) {
         rerun_ = false;
         return;
@@ -1677,6 +1710,8 @@ void SdMachine::advance_release()
     if (busy()) {
         back_mounted();
         hooks_.resume(false);
+        if (then_ == SdThen::Format)
+            format_over(false);
         if (!rerun_)
             hooks_.note(SdNote::Busy);
         rerun_ = false;
@@ -1718,6 +1753,8 @@ void SdMachine::flush_done(SdJob& j)
     int e = j.rc[0];
     if (e) {
         fprintf(stderr, "funeos: sd umount: %s\n", strerror(e));
+        if (then_ == SdThen::Format)
+            format_over(false);
         if (!ui_end_ && !cancel_ && !rerun_)
             hooks_.note(SdNote::Busy);
         rerun_ = false;
@@ -2462,7 +2499,7 @@ bool SdMachine::orphan()
 
 bool SdMachine::formattable() const
 {
-    if (!board::kSdManaged)
+    if (!board::kSdManaged || keep_)
         return false;
     if (state_ == SdState::Mounted)
         return true;
@@ -2482,6 +2519,8 @@ int SdMachine::format()
         hooks_.note(SdNote::FormatFailed);
         return ENOENT;
     }
+    fmt_live_ = true;
+    fmt_spawned_ = false;
     if (state_ == SdState::Mounted) {
         begin_release(SdThen::Format);
         return 0;
@@ -2498,14 +2537,17 @@ int SdMachine::format_tail()
     int ce = ops_.claim(part, board::kMkfsExcl ? nullptr : &claim);
     if (ce) {
         fprintf(stderr, "funeos: sd format: claim %s: %s\n", part.c_str(), strerror(ce));
+        format_over(false);
         hooks_.note(ce == EBUSY ? SdNote::Busy : SdNote::FormatFailed);
         begin_mount(Adopt::None, RunTrigger::FormatEnd);
         return ce;
     }
     pid_t pid = ops_.spawn({kMkfs, "-F", "32", "-n", board::kMkfsLabel, part}, claim, true);
     ops_.drop(claim);
+    fmt_spawned_ = pid > 0;
     if (pid <= 0) {
         fprintf(stderr, "funeos: sd format: spawn %s failed\n", kMkfs);
+        format_over(false);
         hooks_.note(SdNote::FormatFailed);
         begin_mount(Adopt::None, RunTrigger::FormatEnd);
         return EIO;
@@ -2518,6 +2560,7 @@ int SdMachine::format_tail()
         fprintf(stderr, "funeos: sd format: marker %s not written, mkfs stopped\n", p_.marker.c_str());
         ops_.stop(pid);
         stopped_.push_back(pid);
+        format_over(false);
         hooks_.note(SdNote::FormatFailed);
         begin_mount(Adopt::None, RunTrigger::FormatEnd);
         return EIO;
@@ -3511,6 +3554,7 @@ void SdMachine::run_step(RunStep s)
 
 void SdMachine::run_end(const char* why)
 {
+    keep_ = false;
     if (!run_.live)
         return;
     log_info("funeos: sd run %u ends in %s: %s, %lld ms\n", run_.id, run_step_name(run_.step), why,
@@ -3520,7 +3564,8 @@ void SdMachine::run_end(const char* why)
 
 void SdMachine::card_step(uint32_t id, CardStep s)
 {
-    if (!run_.live || id != run_.id || run_.step == RunStep::Mount || run_.step == RunStep::Repair)
+    if (!run_.live || id != run_.id || run_.step == RunStep::Mount || run_.step == RunStep::Repair ||
+        run_.step == RunStep::KnownGood)
         return;
     if (s == CardStep::Done) {
         run_end("done");
@@ -3529,6 +3574,19 @@ void SdMachine::card_step(uint32_t id, CardStep s)
     run_step(s == CardStep::Index  ? RunStep::Index
              : s == CardStep::Scan ? RunStep::Scan
                                    : RunStep::Scanning);
+}
+
+void SdMachine::keep_begin()
+{
+    run_begin(RunTrigger::KnownGood);
+    run_step(RunStep::KnownGood);
+    keep_ = true;
+}
+
+void SdMachine::keep_end(const char* why)
+{
+    if (keep_)
+        run_end(why);
 }
 
 void SdMachine::card_live(uint32_t id)
@@ -3550,7 +3608,8 @@ void SdMachine::run_tick()
         prog_at_ = now();
         run_progress();
     }
-    if (run_.stalled || child || run_.step == RunStep::Scanning || now() - run_moved_ < kRunStallMs)
+    if (run_.stalled || child || run_.step == RunStep::Scanning || run_.step == RunStep::KnownGood ||
+        now() - run_moved_ < kRunStallMs)
         return;
     run_.stalled = true;
     fprintf(stderr, "funeos: sd run stalled in %s\n", run_step_name(run_.step));

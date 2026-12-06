@@ -1146,7 +1146,7 @@ public:
     void set_quiet_hold(bool on) { quiet_hold_ = on; }
     void quiet_input(int64_t now) { quiet_from_ = std::max(quiet_from_, now); }
     void start_dark(int64_t now);
-    bool update_hold() const { return upd_hold_ || upd_confirmed_; }
+    bool update_hold() const { return upd_hold_ || upd_confirmed_ || (sys_ && sys_->card_keeping()); }
     bool file_read(FileRead& fr);
     void svc_lyrics_ready(const std::string& path);
     void svc_art_ready(const std::string& id, const std::string& ref);
@@ -2289,7 +2289,10 @@ private:
     void wb_event(const Event& e, int64_t now);
     void wb_set(int step, int64_t now);
     void card_run_tick();
-    bool run_waits() const { return sys_ && sys_->card_run(); }
+    bool run_waits() const
+    {
+        return sys_ && sys_->card_run() && sys_->card_run_record().trigger != RunTrigger::KnownGood;
+    }
     bool library_due(int64_t now) const;
     void close_card_overlays(int64_t now);
     void apply_library(int64_t now);
@@ -5267,6 +5270,7 @@ private:
     bool usb_pending_ = false, update_pending_ = false, storage_ = false, storage_down_ = false, format_mounted_ = false;
     bool check_play_ = false, upt_push_ = false, upt_pushed_ = false, upt_ready_ = false, line_seen_ = false;
     StoreForm storage_form_ = StoreForm::Usb;
+    bool format_refocus_ = false;
     bool po_ = false, po_update_ = false;
     std::vector<SysEvent> po_held_, po_queue_;
     std::string format_card_;

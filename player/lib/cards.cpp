@@ -220,6 +220,34 @@ uint64_t card_floor(const std::string& data_dir, const std::string& dir, uint64_
     return card_need(dir, floor, margin) + slot_reserve(data_dir, pkg);
 }
 
+bool web_cardfw_held(const std::string& lock, const std::string& proc)
+{
+    struct stat st;
+    if (lstat(lock.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
+        return false;
+    std::string pid = trim(read_small(lock + "/pid"));
+    if (pid.empty() || pid.find_first_not_of("0123456789") != std::string::npos)
+        return false;
+    std::vector<uint8_t> raw;
+    if (!read_file(proc + "/" + pid + "/cmdline", raw, 4096))
+        return false;
+    std::string text(raw.begin(), raw.end());
+    std::replace(text.begin(), text.end(), '\0', ' ');
+    std::vector<std::string> words;
+    for (size_t at = 0; at < text.size() && words.size() < 2;) {
+        size_t a = text.find_first_not_of(" \t\n", at);
+        if (a == std::string::npos)
+            break;
+        size_t b = std::min(text.find_first_of(" \t\n", a), text.size());
+        words.push_back(text.substr(a, b - a));
+        at = b;
+    }
+    for (const std::string& w : words)
+        if (base_of(w) == "funeos-cardfw")
+            return true;
+    return false;
+}
+
 void CardStore::attach(const std::string& data_dir, Persist* p, bool pkg)
 {
     data_ = data_dir;

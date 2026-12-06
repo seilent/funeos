@@ -18,6 +18,7 @@ constexpr const char* kLegacySpot = "legacy.spot";
 constexpr const char* kArtSumFile = "art.sum";
 constexpr size_t kCardSample = 16, kCardSampleHits = 12;
 constexpr uint64_t kCardFloor = 4u << 20, kCardMargin = 2u << 20, kLauncherMargin = 576u << 10;
+constexpr const char* kWebCardfwLock = "/tmp/funeos-cardfw.lock";
 
 extern const char* const kCardFiles[13];
 
@@ -44,6 +45,7 @@ uint64_t card_need(const std::string& dir, uint64_t floor, uint64_t margin);
 uint64_t cards_need(const std::string& data_dir);
 uint64_t slot_reserve(const std::string& data_dir, bool pkg);
 uint64_t card_floor(const std::string& data_dir, const std::string& dir, uint64_t floor, uint64_t margin, bool pkg);
+bool web_cardfw_held(const std::string& lock = kWebCardfwLock, const std::string& proc = "/proc");
 
 class CardStore {
 public:

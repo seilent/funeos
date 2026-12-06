@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "../core/ifaces.h"
+#include "../lib/cards.h"
 #include "../lib/hold.h"
 #include "../lib/m3u.h"
 #include "../link/frame.h"
@@ -27,7 +28,6 @@ constexpr int kWebDepthMax = 64;
 constexpr size_t kWebNameUnits = 255;
 constexpr int kWebWalkDepth = 16;
 constexpr size_t kWebWalkDirs = 256;
-constexpr const char* kWebCardfwLock = "/tmp/funeos-cardfw.lock";
 constexpr const char* kWebDir = "web";
 constexpr const char* kWebDevJail = "funeos/devtest/webui";
 constexpr const char* kWebDevDir = ".web";
@@ -71,7 +71,6 @@ bool web_alias_shape(const std::string& name);
 size_t web_units(const std::string& name);
 bool web_name_ok(const std::string& name, bool vfat);
 WebFs web_fs(long f_type);
-bool web_cardfw_held(const std::string& lock = kWebCardfwLock, const std::string& proc = "/proc");
 
 class WebWalk {
 public:

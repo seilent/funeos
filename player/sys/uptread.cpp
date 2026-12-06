@@ -23,7 +23,7 @@ struct OtaImage {
     std::string type, name, size, md5;
 };
 
-UptCheck ota_chain(int fd, const Dir& ota, const OtaImage& img, uint32_t size, const std::atomic<bool>* cancel)
+UptCheck ota_chain(int fd, const Dir& ota, const OtaImage& img, UptImage& out)
 {
     std::string list;
     if (!read_text(fd, ota, "ota_md5_" + img.name + "." + img.md5, list, 1 << 16))
@@ -32,40 +32,28 @@ UptCheck ota_chain(int fd, const Dir& ota, const OtaImage& img, uint32_t size, c
     for (const std::string& l : lines(list))
         if (!l.empty())
             sums.push_back(l);
-    Md5 whole;
     std::string pre = img.md5;
     uint64_t total = 0;
     size_t i = 0;
-    for (; total < size; i++) {
+    for (; total < out.size; i++) {
         char num[8];
         snprintf(num, sizeof num, "%04zu", i);
         auto f = ota.find(img.name + "." + num + "." + pre);
         if (i >= sums.size() || i > 9999 || f == ota.end() || f->second.dir || f->second.size == 0 ||
-            total + f->second.size > size)
+            total + f->second.size > out.size)
             return UptCheck::Bad;
-        if (i == 0) {
-            uint8_t h[64];
-            if (f->second.size < sizeof h || !read_at(fd, (uint64_t)f->second.lba * kSector, h, sizeof h))
-                return UptCheck::Bad;
-            bool kernel = img.type == "kernel";
-            if (kernel && (be32(h) != 0x27051956 || h[28] != 5 || h[29] != 5 || h[30] != 2 || be32(h + 16) != kOtaLoad))
-                return UptCheck::Bad;
-            if (!kernel && memcmp(h, "hsqs", 4) != 0)
-                return UptCheck::Bad;
-        }
-        if (!extent_md5(fd, f->second, pre, cancel, &whole))
-            return cancel && cancel->load() ? UptCheck::Cancelled : UptCheck::Bad;
-        if (pre != sums[i])
-            return UptCheck::Bad;
+        out.chunks.push_back({f->second.lba, f->second.size, total, sums[i]});
+        pre = sums[i];
         total += f->second.size;
     }
-    return i == sums.size() && whole.hex() == img.md5 ? UptCheck::Ok : UptCheck::Bad;
+    return i == sums.size() ? UptCheck::Ok : UptCheck::Bad;
 }
 
 }
 
-UptCheck check_v1(int fd, const std::atomic<bool>* cancel)
+UptCheck v1_images(int fd, std::vector<UptImage>& out)
 {
+    out.clear();
     Extent root;
     Dir top, ota;
     std::string cfg, in, ver;
@@ -121,9 +109,43 @@ UptCheck check_v1(int fd, const std::atomic<bool>* cancel)
     if (!version || kernels != 1 || rootfs != 1)
         return UptCheck::Bad;
     for (size_t i = 0; i < imgs.size(); i++) {
-        UptCheck r = ota_chain(fd, ota, imgs[i], sizes[i], cancel);
+        UptImage m;
+        m.kernel = imgs[i].type == "kernel";
+        m.size = sizes[i];
+        m.md5 = imgs[i].md5;
+        UptCheck r = ota_chain(fd, ota, imgs[i], m);
         if (r != UptCheck::Ok)
             return r;
+        out.push_back(std::move(m));
+    }
+    return UptCheck::Ok;
+}
+
+UptCheck check_v1(int fd, const std::atomic<bool>* cancel)
+{
+    std::vector<UptImage> imgs;
+    UptCheck r = v1_images(fd, imgs);
+    if (r != UptCheck::Ok)
+        return r;
+    for (const UptImage& m : imgs) {
+        uint8_t h[64];
+        const UptChunk& c = m.chunks[0];
+        if (c.size < sizeof h || !read_at(fd, (uint64_t)c.lba * kSector, h, sizeof h))
+            return UptCheck::Bad;
+        if (m.kernel && (be32(h) != 0x27051956 || h[28] != 5 || h[29] != 5 || h[30] != 2 || be32(h + 16) != kOtaLoad))
+            return UptCheck::Bad;
+        if (!m.kernel && memcmp(h, "hsqs", 4) != 0)
+            return UptCheck::Bad;
+        Md5 whole;
+        for (const UptChunk& k : m.chunks) {
+            std::string got;
+            if (!extent_md5(fd, {k.lba, k.size, false}, got, cancel, &whole))
+                return cancel && cancel->load() ? UptCheck::Cancelled : UptCheck::Bad;
+            if (got != k.md5)
+                return UptCheck::Bad;
+        }
+        if (whole.hex() != m.md5)
+            return UptCheck::Bad;
     }
     return UptCheck::Ok;
 }

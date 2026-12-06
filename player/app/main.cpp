@@ -495,7 +495,7 @@ struct ShotSys : SysLink {
     void set_usb_feedback(bool) override {}
     PowerOff power_off(bool confirmed) override
     {
-        if (fmt)
+        if (fmt || keep)
             return PowerOff::Refused;
         PowerOff r = confirmed || !exp ? PowerOff::Started : PowerOff::NeedConfirm;
         if (live && r == PowerOff::Started)
@@ -515,11 +515,12 @@ struct ShotSys : SysLink {
     bool fw_list() override { return checking = true; }
     bool update_checking() const override { return checking; }
     bool update_run() override { return true; }
-    bool formattable() const override { return !exp && !fmt; }
+    bool formattable() const override { return !exp && !fmt && !keep; }
     std::string card_id() const override { return "mmcblk0"; }
-    bool formatting() const override { return fmt; }
+    bool formatting() const override { return fmt || keep; }
     int format() override { return 0; }
-    bool card_checkable() const override { return !exp && !fmt && !card_check; }
+    bool card_keeping() const override { return keep; }
+    bool card_checkable() const override { return !exp && !fmt && !keep && !card_check; }
     bool card_checking() const override { return card_check; }
     int check_card() override { return 0; }
     bool usb_adb_down() const override { return adb_down; }
@@ -527,8 +528,8 @@ struct ShotSys : SysLink {
     bool logs_copying() const override { return logs; }
     std::string fw_version() const override { return fw_ver; }
     bool fw_check(const FwImage&) override { return fw_checks; }
-    bool checking = false, fmt = false, card_check = false, rel = false, adb_down = false, fw_checks = false;
-    bool logs = false;
+    bool checking = false, fmt = false, keep = false, card_check = false, rel = false, adb_down = false;
+    bool fw_checks = false, logs = false;
     std::string fw_ver;
     SdThen rel_then = SdThen::Export;
     SdRun rec;
@@ -6672,6 +6673,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         } else if (how == "format") {
             app.set_sys(&shot_sys);
             std::string m = f.size() > 3 ? f[3] : "";
+            bool refused = m == "refused" || m == "refusedro";
             if (m == "unread")
                 acts.push_back({0, [&](int) { shot_sys.unread = true; }});
             tab(at, Ev::Next, false);
@@ -6682,11 +6684,27 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 key(at, Ev::KnobSelect);
             else if (m == "screen")
                 acts.push_back({at, [&](int) { shot_sys.fmt = true; }});
+            else if (m == "keep" || refused)
+                acts.push_back({at, [&](int) {
+                                    shot_sys.keep = true;
+                                    shot_sys.rec.live = true;
+                                    shot_sys.rec.trigger = RunTrigger::KnownGood;
+                                    shot_sys.rec.step = RunStep::KnownGood;
+                                }});
             else if (m == "done" || m == "fail")
                 acts.push_back({at, [&app, m](int t) {
                                     app.sys_event({SysEvent::Toast, m == "done" ? SdNote::Formatted : SdNote::FormatFailed},
                                                   t);
                                 }});
+            if (refused) {
+                at += 700;
+                SdNote sn = m == "refused" ? SdNote::FormatUnitFull : SdNote::FormatUnitReadOnly;
+                acts.push_back({at, [&, sn](int t) {
+                                    shot_sys.keep = false;
+                                    shot_sys.rec.live = false;
+                                    app.sys_event({SysEvent::Toast, sn}, t);
+                                }});
+            }
         } else if (how == "recovery") {
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::PowerRecovery, t); }});
             at += 300;
@@ -12559,6 +12577,7 @@ int main(int argc, char** argv)
         sys->set_usb_debug(prefs.get().usb_debug, false);
         sys->set_usb_mode(prefs.get().usb_mode, false);
         sys->set_usb_feedback(prefs.get().usb_feedback);
+        sys->set_keep_gate(safe, [&mk] { return mk.healthy(); });
     }
 
     int64_t t0 = now_ns();

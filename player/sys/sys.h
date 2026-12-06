@@ -7,6 +7,7 @@
 #include "../sig/sig.h"
 #include "battery.h"
 #include "charge.h"
+#include "kseed.h"
 #include "sd.h"
 #include "uevent.h"
 #include "update.h"
@@ -158,11 +159,13 @@ public:
     bool formattable() const { return sd_.formattable(); }
     std::string card_id() const { return sd_.card_id(); }
     std::function<std::string()> card_cid() const { return sd_.card_cid(); }
-    bool formatting() const { return sd_.state() == SdState::Formatting; }
-    int format()
+    bool formatting() const { return sd_.state() == SdState::Formatting || kscreen_; }
+    int format();
+    bool card_keeping() const { return kphase_ != KPhase::None; }
+    void set_keep_gate(bool safe, std::function<bool()> healthy)
     {
-        next_ = 0;
-        return sd_.format();
+        ksafe_ = safe;
+        khealthy_ = std::move(healthy);
     }
     bool checkable() const { return sd_.checkable(); }
     bool checking() const { return sd_.checking() || sd_.card_repairing(); }
@@ -231,6 +234,8 @@ public:
     void set_charge_speed(int ma) { speed_.set(ma); }
 
 private:
+    enum class KPhase : uint8_t { None, Prep, Format, Start, Run };
+
     bool charge_full() const { return charge_.done() && cable_ && cable(); }
     static bool exists(const std::string& p);
     bool charge_cable();
@@ -255,17 +260,37 @@ private:
     void step(SdStep s) override { r_.pause_at(s); }
     void append_ok(bool ok) override { r_.append_ok(ok); }
     void card_exfat(bool on) override { r_.card_exfat(on); }
-    void card_writable(bool on) override { r_.card_writable(on); }
+    void card_writable(bool on) override
+    {
+        kwritable_ = on;
+        r_.card_writable(on);
+    }
     void raw_ok(bool ok) override { r_.raw_ok(ok); }
     bool power_ok() override { return battery_ok(); }
     void note(SdNote n) override;
-    void card_ident(const FatVolume* v, const std::string& cid) override { r_.card_ident(v, cid); }
+    void card_ident(const FatVolume* v, const std::string& cid) override
+    {
+        kid_on_ = v != nullptr;
+        if (v)
+            kid_ = *v;
+        kid_cid_ = cid;
+        r_.card_ident(v, cid);
+    }
     void card_mounted(const std::string& names) override { r_.card_mounted(names); }
     void card_masked(bool on) override { r_.card_masked(on); }
     void card_formatted(const FatVolume& v, const std::string& cid) override { r_.card_formatted(v, cid); }
+    void format_end(bool spawned, bool ok) override;
+    void card_made(const FatVolume& v, const std::string& cid) override;
     void card_out() override { r_.card_out(); }
     void card_formatting() override { r_.card_formatting(); }
     void card_error() override { r_.card_error(); }
+    void keep_tick();
+    void prepped(const KDone& d);
+    void kept(const KDone& d);
+    void keep_start(bool screen);
+    void keep_resume();
+    void keep_quit();
+    void keep_reset();
     void push(const SysEvent& e);
     void collect();
     void poll_update();
@@ -302,6 +327,15 @@ private:
     PlWorker pl_;
     LogCopier logs_;
     std::string fw_build_, fw_version_, data_, run_;
+    uint32_t fw_seq_ = 0;
+    KKeeper keep_;
+    KPhase kphase_ = KPhase::None;
+    std::string root_, kdir_, kcid_, kid_cid_;
+    FatVolume kid_;
+    bool kid_on_ = false, kwritable_ = false, kheld_ = false, kfresh_ = false, kbound_ = false, khold_ = false;
+    bool kscreen_ = false, ksafe_ = false;
+    uint32_t ktried_ = 0xffffffffu;
+    std::function<bool()> khealthy_;
     mutable std::string refused_bad_;
     UptStamp upt_stamp_;
     UptInfo upt_info_;

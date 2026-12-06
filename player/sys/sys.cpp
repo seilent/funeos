@@ -50,6 +50,10 @@ const char* note_name(SdNote n)
         return "battery low, card checked only";
     case SdNote::MtpUnavailable:
         return "mtp unavailable";
+    case SdNote::FormatUnitFull:
+        return "formatting failed, unit storage full";
+    case SdNote::FormatUnitReadOnly:
+        return "formatting failed, unit storage read only";
     }
     return "?";
 }
@@ -73,8 +77,14 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
     if (!fw_hex32(fw_build_))
         fw_build_.clear();
     fw_version_ = trim(read_small(root + "/etc/funeos/version"));
+    std::string seq = trim(read_small(root + "/etc/funeos/seq"));
+    if (!seq.empty() && seq.size() <= 10 && seq.find_first_not_of("0123456789") == std::string::npos &&
+        strtoull(seq.c_str(), nullptr, 10) <= 0xffffffffull)
+        fw_seq_ = (uint32_t)strtoull(seq.c_str(), nullptr, 10);
     data_ = data_dir;
     run_ = run_dir;
+    root_ = root;
+    kdir_ = data_dir + "/" + kSeedDir;
 }
 
 bool Sys::open() { return sock_.open(); }
@@ -89,6 +99,8 @@ void Sys::start(int64_t now)
     if (*board::kChargeCurrent)
         speed_.start();
     read_hold();
+    if constexpr (board::kFormatK)
+        kseed_prune(kdir_, fw_build_, kSeedsMax);
     std::string rel = trim(read_small(sd_.paths().release));
     ::unlink(sd_.paths().release.c_str());
     sd_.reconcile();
@@ -220,8 +232,201 @@ void Sys::push(const SysEvent& e)
 
 void Sys::note(SdNote n)
 {
+    if (n == SdNote::Formatted && khold_) {
+        khold_ = false;
+        return;
+    }
     log_info("funeos: toast %s\n", note_name(n));
     push({SysEvent::Toast, n});
+}
+
+void Sys::format_end(bool spawned, bool ok)
+{
+    if (kphase_ != KPhase::Format)
+        return;
+    if (ok && kbound_) {
+        kphase_ = KPhase::Start;
+        khold_ = true;
+        next_ = 0;
+        return;
+    }
+    if (ok)
+        fprintf(stderr, "funeos: format K: the new volume has no seed record, K waits for the next FORMAT\n");
+    if (!spawned && kfresh_)
+        kseed_drop(kdir_, kcid_);
+    keep_reset();
+}
+
+int Sys::format()
+{
+    next_ = 0;
+    if constexpr (board::kFormatK) {
+        if (kphase_ != KPhase::None || keep_.running())
+            return EBUSY;
+        if (sd_.formattable() && !fw_build_.empty()) {
+            if (!battery_ok()) {
+                log_info("funeos: toast battery under %d%%, charge or plug in first\n", update_battery_min());
+                push({SysEvent::Toast, SdNote::RepairBattery});
+                return EAGAIN;
+            }
+            std::string cid = trim(read_small(sd_.paths().block + "/" + sd_.disk() + "/device/cid"));
+            bool mounted = sd_.state() == SdState::Mounted;
+            if (fw_hex32(cid) && (mounted || kseed_held(kdir_, cid))) {
+                KJob j;
+                j.prep = true;
+                j.card = upt_root_;
+                j.dir = kdir_;
+                j.cid = cid;
+                j.root = root_;
+                j.run = fw_build_;
+                j.data = data_;
+                j.seq = fw_seq_;
+                j.mounted = mounted;
+                j.older = !ksafe_ && khealthy_ && khealthy_();
+                if (mounted)
+                    sd_.keep_begin();
+                kheld_ = mounted;
+                keep_.start(j);
+                kphase_ = KPhase::Prep;
+                kcid_ = cid;
+                kscreen_ = true;
+                return 0;
+            }
+        }
+    }
+    return sd_.format();
+}
+
+void Sys::card_made(const FatVolume& v, const std::string& cid)
+{
+    if (kphase_ != KPhase::Format || cid != kcid_ || !v.has_serial)
+        return;
+    kbound_ = kseed_bind(kdir_, cid, v.serial);
+}
+
+void Sys::keep_tick()
+{
+    keep_.set_power(battery_ok());
+    KDone d;
+    if (keep_.take(d)) {
+        if (kheld_)
+            sd_.keep_end(d.prep ? "prep" : "known good");
+        kheld_ = false;
+        if (d.prep)
+            prepped(d);
+        else
+            kept(d);
+    } else if (kheld_ && !sd_.keeping()) {
+        keep_.cancel();
+    }
+    if (kphase_ == KPhase::Start)
+        keep_start(true);
+    else if (kphase_ == KPhase::None)
+        keep_resume();
+}
+
+void Sys::prepped(const KDone& d)
+{
+    kfresh_ = d.fresh;
+    if (d.end == KEnd::Seed) {
+        log_info("funeos: format K: seed of %s %s\n", d.twin.c_str(), d.fresh ? "written" : "kept");
+        kphase_ = KPhase::Format;
+        int rc = sd_.format();
+        if (rc != 0 && kphase_ == KPhase::Format) {
+            keep_quit();
+            if (rc != ENOENT)
+                note(SdNote::FormatFailed);
+        }
+        return;
+    }
+    keep_reset();
+    if (d.end == KEnd::Neither) {
+        if (!d.why.empty())
+            fprintf(stderr, "funeos: format K: %s, no K after the format\n", d.why.c_str());
+        int rc = sd_.format();
+        if (rc == EINVAL || rc == EPERM)
+            note(SdNote::FormatFailed);
+        return;
+    }
+    SdNote n = SdNote::FormatFailed;
+    if (d.end == KEnd::Unwritten) {
+        fprintf(stderr, "funeos: format K: %s, the format is refused\n", d.why.c_str());
+        n = d.err == ENOSPC ? SdNote::FormatUnitFull : d.err == EROFS ? SdNote::FormatUnitReadOnly : n;
+    }
+    note(n);
+}
+
+void Sys::kept(const KDone& d)
+{
+    if (d.end == KEnd::Placed)
+        log_info("funeos: format K: %s placed as K\n", d.twin.c_str());
+    else if (d.end == KEnd::Dropped)
+        fprintf(stderr, "funeos: format K: %s: %s, the seed dropped, no K\n", d.twin.c_str(), d.why.c_str());
+    else if (d.end == KEnd::Kept)
+        fprintf(stderr, "funeos: format K: %s: %s, the seed stays for the next mount\n", d.twin.c_str(), d.why.c_str());
+    else
+        log_info("funeos: format K: %s cut, the seed stays for the next mount\n", d.twin.c_str());
+    bool screen = kscreen_;
+    keep_reset();
+    if (screen) {
+        log_info("funeos: toast %s\n", note_name(SdNote::Formatted));
+        push({SysEvent::Toast, SdNote::Formatted});
+    }
+}
+
+void Sys::keep_start(bool screen)
+{
+    if (sd_.state() != SdState::Mounted || !kwritable_ || !kid_on_ || kid_cid_ != kcid_ || !battery_ok() ||
+        keep_.running()) {
+        fprintf(stderr, "funeos: format K: the card is not mounted rw or the battery is low, K waits for a mount\n");
+        keep_reset();
+        if (screen) {
+            log_info("funeos: toast %s\n", note_name(SdNote::Formatted));
+            push({SysEvent::Toast, SdNote::Formatted});
+        }
+        return;
+    }
+    KJob j;
+    j.card = upt_root_;
+    j.dir = kdir_;
+    j.cid = kcid_;
+    j.cidf = sd_.paths().block + "/" + sd_.disk() + "/device/cid";
+    j.root = root_;
+    j.data = data_;
+    j.screen = screen;
+    ktried_ = sd_.mounts();
+    sd_.keep_begin();
+    kheld_ = true;
+    keep_.start(j);
+    kphase_ = KPhase::Run;
+    kscreen_ = screen;
+}
+
+void Sys::keep_resume()
+{
+    if (sd_.mounts() == ktried_ || sd_.state() != SdState::Mounted || !kwritable_ || !kid_on_ || !kid_.has_serial ||
+        sd_.card_run() || keep_.running() || usb_.mtp_up() || !battery_ok())
+        return;
+    if (!kseed_bound(kdir_, kid_cid_, kid_.serial)) {
+        ktried_ = sd_.mounts();
+        return;
+    }
+    kcid_ = kid_cid_;
+    keep_start(false);
+}
+
+void Sys::keep_quit()
+{
+    if (kfresh_)
+        kseed_drop(kdir_, kcid_);
+    keep_reset();
+}
+
+void Sys::keep_reset()
+{
+    kphase_ = KPhase::None;
+    kscreen_ = kfresh_ = kbound_ = false;
+    kcid_.clear();
 }
 
 void Sys::drain()
@@ -364,7 +569,7 @@ bool Sys::pl_job(PlJob j)
 
 bool Sys::logs_copy(bool full)
 {
-    if (card_changing() || sd_.state() != SdState::Mounted)
+    if (card_changing() || card_keeping() || sd_.state() != SdState::Mounted)
         return false;
     return logs_.start(full);
 }
@@ -594,6 +799,8 @@ void Sys::tick(int64_t now)
             return;
         }
     }
+    if constexpr (board::kFormatK)
+        keep_tick();
     usb_.mtp_poll();
     if (now >= check_at_) {
         check_at_ = now + 1000;
@@ -649,7 +856,7 @@ bool Sys::leave_storage(UsbLeave why)
 
 PowerOff Sys::power_off(bool confirmed)
 {
-    if (sd_.state() == SdState::Formatting)
+    if (formatting())
         return PowerOff::Refused;
     if (sd_.state() == SdState::Exported) {
         if (!confirmed)
@@ -663,18 +870,20 @@ PowerOff Sys::power_off(bool confirmed)
         }
     }
     sd_.abort();
+    keep_.cancel();
     poweroff_ = true;
     return PowerOff::Started;
 }
 
 void Sys::power_off_now(bool battery)
 {
-    if (!battery && sd_.state() == SdState::Formatting)
+    if (!battery && formatting())
         return;
     battery_off_ = battery_off_ || battery;
     if (sd_.state() == SdState::Exported)
         sd_.unexport(false, true);
     sd_.abort();
+    keep_.cancel();
     poweroff_ = true;
 }
 

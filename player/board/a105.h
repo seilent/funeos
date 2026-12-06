@@ -264,6 +264,7 @@ constexpr int kWebId = 1061;
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "FUNEA105";
 constexpr bool kMkfsExcl = false;
+constexpr bool kFormatK = false;
 constexpr UpdateKind kUpdateKind = UpdateKind::A105Ab;
 constexpr const char* kUpdateFile = "a105.upt";
 constexpr const char* kUpdateOther = "update.upt";

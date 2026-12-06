@@ -664,7 +664,7 @@ EOF
     { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
-    "$r/usr/bin/funeos-fbmsg" "$f" "$@" "$a" ${b:+"$b"} ${c:+"$c"}
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$f" "$@" "$a" ${b:+"$b"} ${c:+"$c"}
     exit 0
 }
 
@@ -786,7 +786,7 @@ taint_reboot() {
 }
 
 taint_notice() {
-    local last bid x cur
+    local last bid x cur h=$hung
     [ $fam = x1600 ] || return 0
     [ -e "$t/funeos.taintnotice" ] && return 0
     read -r last bid x 2> /dev/null < "$d/taintreboot"
@@ -794,8 +794,8 @@ taint_notice() {
     read -r cur 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
     [ -n "$cur" ] && [ "$bid" != "$cur" ] || return 0
     true > "$t/funeos.taintnotice"
-    "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "restarted after a kernel fault" \
-        < /dev/null >> "$log" 2>&1
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "restarted after a kernel fault"
+    hung=$h
     put "$d/taintreboot" "$last"
 }
 
@@ -1170,8 +1170,8 @@ recovery() {
         { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
-        "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos stopped." \
-            "Recovery does not start." "$a" ${b:+"$b"} ${c:+"$c"} < /dev/null >> "$log" 2>&1
+        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos stopped." \
+            "Recovery does not start." "$a" ${b:+"$b"} ${c:+"$c"}
         quit "recovery does not start"
     fi
     rm -rf "$lock"
@@ -1392,8 +1392,8 @@ gate_msg() {
     { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
-    "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$2" "$a" ${b:+"$b"} \
-        ${c:+"$c"} < /dev/null >> "$log" 2>&1
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$2" "$a" \
+        ${b:+"$b"} ${c:+"$c"}
     return 1
 }
 
@@ -1478,8 +1478,7 @@ arm() {
 
 a105_msg() {
     echo $blv 2> /dev/null > "$bl"
-    "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$@" \
-        < /dev/null >> "$log" 2>&1
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$@"
 }
 
 to_rec() {
@@ -1585,8 +1584,8 @@ EOF
     if [ $fam = mt8590 ] && [ -n "$dlm" ]; then
         dlm_watch "${3:-funeos does not start.}" ${2:+"$2"}
     else
-        "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "${3:-funeos does not start.}" ${2:+"$2"} \
-            "$a" ${b:+"$b"} ${c:+"$c"} ${lm:+"$lm"} < /dev/null >> "$log" 2>&1
+        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "${3:-funeos does not start.}" \
+            ${2:+"$2"} "$a" ${b:+"$b"} ${c:+"$c"} ${lm:+"$lm"}
     fi
     quit "${1:-crash net}"
 }
@@ -2513,8 +2512,8 @@ data_mt() {
     [ "$s" = format ] || return 0
     tell "internal storage $w, format"
     echo $blv 2> /dev/null > "$bl"
-    "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "Preparing storage." \
-        "Do not turn the player off." < /dev/null >> "$log" 2>&1
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "Preparing storage." \
+        "Do not turn the player off."
     bounded_for 900 "$r/usr/libexec/funeos-data" format
     hung=$h
     if [ -n "$bleft" ]; then
@@ -2541,8 +2540,8 @@ settle() {
         return 0
     fi
     echo $blv 2> /dev/null > "$bl"
-    "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "data dir not settled" \
-        < /dev/null >> "$log" 2>&1
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." \
+        "data dir not settled"
     quit "data dir not settled"
 }
 
@@ -3176,8 +3175,7 @@ launch() {
         tell "$why, not started"
         [ $b1 = 1 ] && [ -x "$rbin" ] && [ -f "$r/etc/init.d/S12z_funeos_rescue" ] && rdone
         echo $blv 2> /dev/null > "$bl"
-        "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$why" \
-            < /dev/null >> "$log" 2>&1
+        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$why"
         exit 1
     fi
     lock_take || exit 0

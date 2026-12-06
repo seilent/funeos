@@ -26,6 +26,7 @@ constexpr size_t kBtSourceSelects = 2;
 constexpr int64_t kBtSwitchMs = 5000;
 constexpr int64_t kBtResolveMs = 10000;
 constexpr int64_t kBtAdapterMs = 10000;
+constexpr int64_t kBtGoneMs = 2000;
 constexpr int64_t kBtConnectWindowMs = 3000;
 constexpr int64_t kBtVolumeGapMs = 100;
 constexpr int64_t kBtVolumeSettleMs = 1000;
@@ -594,7 +595,7 @@ private:
     BtRow row_ = BtRow::Init;
     int fails_ = 0, daemon_pct_ = -1;
     bool suspended_ = false, ldac_sink_ = false, report_ready_ = false;
-    int64_t redo_at_ = -1, adapter_deadline_ = -1, poll_at_ = -1;
+    int64_t redo_at_ = -1, adapter_deadline_ = -1, poll_at_ = -1, companion_gone_at_ = -1;
     Run run_;
     int unknown_acl_ = 0;
     int64_t want_at_ = -1, fast_until_ = -1, wake_at_ = -1;
@@ -629,7 +630,7 @@ private:
     int64_t held_by_ = -1, pair_by_ = -1;
     std::string shown_;
     std::set<uint32_t> zero_ids_;
-    std::string held_dev_, approved_, sink_check_, sink_prev_, held_bind_, approved_prev_;
+    std::string held_dev_, approved_, sink_check_, sink_prev_, held_bind_, approved_prev_, companion_gone_;
     int64_t approved_at_ = -1, bonding_end_ = -1, hold_until_ = -1;
     std::set<std::string> bonded_at_open_, removing_, keyless_;
     std::map<uint32_t, std::string> removes_;

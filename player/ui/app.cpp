@@ -44180,16 +44180,20 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
                 pin_show_end(now);
             return;
         }
-        if (e.token == 0 && e.value == "cancelled") {
+        bool cancel = e.token == 0 && e.value == "cancelled";
+        if (cancel) {
             pair_yes_ = false;
             pair_cancel_ = true;
+        }
+        if (!pair_token_ || (e.token != pair_token_ && !(cancel && e.path == pair_path_))) {
+            if (!cancel)
+                return;
             const BtDevice* d = bt_device(bt_, e.path);
             std::string name = printable(d ? (d->alias.empty() ? d->address : d->alias) : std::string());
             if (!off_)
                 toast_.show(now, name.empty() ? bt_address(e.path) : name, "did not confirm");
-        }
-        if (e.token == 0 || e.token != pair_token_)
             return;
+        }
         bool waiting = pair_wait_ && pair_kind_ == BtAsk::Pin;
         pair_token_ = 0;
         pair_wait_ = false;

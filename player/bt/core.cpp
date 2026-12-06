@@ -1560,6 +1560,8 @@ void BtCore::drop_stack(bool lost, const char* end)
     close_companion("", false);
     port_.close();
     connected_ = bluez_ = ready_ = adapter_seen_ = false;
+    companion_gone_.clear();
+    companion_gone_at_ = -1;
     bluealsa_owner_.clear();
     sw_ = Switch();
     writes_.clear();
@@ -2087,6 +2089,8 @@ void BtCore::on_removed(const std::string& path, const std::string& iface, int64
 {
     dirty_ = true;
     if (iface == "org.bluez.Adapter1" && path == m_.adapter) {
+        companion_gone_.clear();
+        companion_gone_at_ = -1;
         if (bluez_)
             fail(BtRow::Hci, now);
         return;
@@ -2105,7 +2109,8 @@ void BtCore::on_removed(const std::string& path, const std::string& iface, int64
                         cons_.end());
             return;
         }
-        if (removing_.count(path)) {
+        bool ours = removing_.count(path) > 0;
+        if (ours) {
             post(BtEvent::Removed, path);
             if (keyless_.erase(path))
                 ev_.back().keyless = true;
@@ -2113,6 +2118,10 @@ void BtCore::on_removed(const std::string& path, const std::string& iface, int64
         removing_.erase(path);
         bond_gone(path);
         trust_drop(path);
+        if (!ours && m_.companion_phone == path) {
+            companion_gone_ = path;
+            companion_gone_at_ = now + kBtGoneMs;
+        }
         own_pairs_.erase(std::remove(own_pairs_.begin(), own_pairs_.end(), path), own_pairs_.end());
         m_.devices.erase(std::remove_if(m_.devices.begin(), m_.devices.end(),
                                         [&](const BtDevice& d) { return d.path == path; }),
@@ -5035,6 +5044,14 @@ void BtCore::tick(int64_t now)
     if (suspended_)
         return;
     held_tick(now);
+    if (companion_gone_at_ >= 0 && now >= companion_gone_at_) {
+        if (m_.companion_phone == companion_gone_ && !dev(companion_gone_) && !m_.adapter.empty()) {
+            m_.companion_phone.clear();
+            dirty_ = true;
+        }
+        companion_gone_.clear();
+        companion_gone_at_ = -1;
+    }
     if (suspending()) {
         if (blocks_suspend() && now < suspend_until_)
             return;
@@ -5190,6 +5207,7 @@ int64_t BtCore::next_at() const
         min(blocks_suspend() ? suspend_until_ : 0);
     min(redo_at_);
     min(adapter_deadline_);
+    min(companion_gone_at_);
     if (pol_.phase != 0)
         min(pol_.deadline);
     if (sw_.active)

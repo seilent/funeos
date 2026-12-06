@@ -326,6 +326,10 @@ RowDesc desc(K k, BtRole role)
             d.values.push_back("mtp");
             d.words.push_back("MTP");
         }
+        if (usb_web_listed()) {
+            d.values.push_back("web");
+            d.words.push_back("WEB UI");
+        }
         d.draft = dk::usbMode;
         return d;
     }

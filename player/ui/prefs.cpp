@@ -22,7 +22,8 @@ namespace fd {
 namespace {
 
 const char* kOutputs[] = {"auto", "headphones", "bluetooth"};
-const char* kUsbModes[] = {"storage", "charge", "audio", "mtp", "prompt"};
+const char* kUsbModes[] = {"storage", "charge", "audio", "mtp", "prompt", "web"};
+static_assert(std::size(kUsbModes) == (size_t)UsbMode::Web + 1);
 const char* kCodecs[] = {"auto", "ldac", "aptx", "aac", "sbc"};
 const char* kOffKeys[] = {"all", "play", "none"};
 const char* kBootLogos[] = {"fune", "picture"};
@@ -880,8 +881,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "usbMode") {
             if (v == "dock")
                 p.usb_mode = UsbMode::Charge;
-            for (UsbMode m : {UsbMode::Prompt, UsbMode::Storage, UsbMode::Charge, UsbMode::Mtp})
-                if (v == kUsbModes[(int)m] && (m != UsbMode::Mtp || board::kMtp))
+            for (UsbMode m : {UsbMode::Prompt, UsbMode::Storage, UsbMode::Charge, UsbMode::Mtp, UsbMode::Web})
+                if (v == kUsbModes[(int)m] && (m != UsbMode::Mtp || board::kMtp) &&
+                    (m != UsbMode::Web || usb_web_listed()))
                     p.usb_mode = m;
         } else if (k == "usbDebug") {
             if (board::kAdbToggle)

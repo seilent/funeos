@@ -11,10 +11,16 @@
 
 namespace fd {
 
-enum class UsbMode { Storage, Charge, Audio, Mtp, Prompt };
+enum class UsbMode { Storage, Charge, Audio, Mtp, Prompt, Web };
 constexpr int64_t kMtpHookMs = 300;
 constexpr int64_t kUsbHostMs = 5000;
 constexpr int64_t kAdbScriptMs = 10000;
+
+static_assert(!board::kUsbWeb || (board::kUsbCleared && board::kHasWifi && board::kWebPeers > 0 &&
+                                  board::kDhcpId > 0 && board::kKernels[0].gadget == board::Gadget::Configfs),
+              "kUsbWeb needs a cleared configfs gadget, the web helper and a DHCP account");
+
+bool usb_web_listed();
 
 inline std::vector<UsbMode> usb_picks()
 {
@@ -23,13 +29,15 @@ inline std::vector<UsbMode> usb_picks()
         v.push_back(UsbMode::Audio);
     if (board::kMtp)
         v.push_back(UsbMode::Mtp);
+    if (usb_web_listed())
+        v.push_back(UsbMode::Web);
     return v;
 }
-enum class UsbLeave { Manual, Charge, PowerOff, Other, Audio, Mtp };
+enum class UsbLeave { Manual, Charge, PowerOff, Other, Audio, Mtp, Web };
 
 struct UsbPaths {
     std::string gadget, udc, online, session, charge, start_ok, feedback, inquiry, ffs, proc, script, fail, role,
-        composite;
+        composite, ntb;
     static UsbPaths at(const std::string& root, const std::string& run_dir, const std::string& dev_dir);
 };
 
@@ -50,6 +58,10 @@ public:
     bool mtp_waiting() const { return mtp_wait_; }
     bool mtp_busy() const { return mtp_wait_ || (mtp_ && mtp_->running()) || mtp_up(); }
     void set_mtp_hook(std::function<bool()> f) { mtp_hook_ = std::move(f); }
+    bool web(bool from_dialog);
+    bool web_up() const { return current_ == UsbMode::Web && plugged_; }
+    void web_quit();
+    void set_unit_id(std::string id) { unit_id_ = std::move(id); }
     bool configured() const { return state_ == "CONFIGURED" && !gone_; }
     UsbMode mode() const { return charge_file_ ? UsbMode::Charge : row_; }
     UsbMode row() const { return row_; }
@@ -91,6 +103,7 @@ private:
     int write_set(const char* functions, bool cls, bool audio);
     enum class Owner { Read, Hook, Writer };
     int bind_set(UsbMode to, Owner own = Owner::Read);
+    int web_refusal() const;
     bool kick_now() const;
     int put_ids(const std::vector<std::pair<const char*, const char*>>& ids);
     int cut(UsbMode to, bool up);
@@ -148,6 +161,7 @@ private:
     pid_t adb_pid_ = 0, adb_seen_ = 0;
     int64_t adb_at_ = 0;
     UsbMode tried_mode_ = UsbMode::Storage, current_ = UsbMode::Storage;
+    std::string unit_id_;
     std::deque<UsbEvent> ev_;
 };
 

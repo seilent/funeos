@@ -10653,6 +10653,8 @@ void App::render_snapshot(Canvas& c, int64_t now, bool hide_focus, bool covered,
         if (under && kbd_.secret(r))
             c.fill(r, kbd_.ground());
         kbd_snap(c, now);
+        if (chrome && bar_under())
+            draw_nav(c, now);
         return;
     }
     if (saver_.shown() && !under && saver_.mv()) {
@@ -10690,7 +10692,7 @@ void App::render_snapshot(Canvas& c, int64_t now, bool hide_focus, bool covered,
             render_home(c, now, recs, true, alpha256(role::watermark.alpha), now);
         }
     }
-    if (chrome && bar_here())
+    if (chrome && (bar_here() || bar_under()))
         draw_nav(c, now);
 }
 
@@ -10730,9 +10732,12 @@ void App::begin_overlay(Over k, int64_t now)
     ensure_sprites(now);
     over_ = k;
     guard_down_at_ = -1;
-    over_nav_ = nav_here() && !lock_shown_;
     fx bottom = surface_bottom();
-    menu_.set_frame(px(tok::statusTop + tok::statusHeight), px(bottom));
+    bool room = k == Over::Dialog && dialog_ == DialogKind::Usb &&
+                Menu::dialog_end(fonts_, (int)dialog_items_.size(), {}, {}) > px(bottom);
+    over_nav_ = nav_here() && !lock_shown_ && !room;
+    over_room_ = nav_here() && !lock_shown_ && room;
+    menu_.set_frame(px(tok::statusTop + tok::statusHeight), px(room ? canvas_h() : bottom), over_room_);
     kbd_.set_bottom(bottom, ppu());
     if (k == Over::Jump)
         jump_.set_bottom(bottom, ppu());
@@ -11421,9 +11426,12 @@ void App::dialog_accept(int64_t now)
                 if (leave_why_ == UsbLeave::Audio) {
                     pending_usb_dac_ = true;
                     usb_dac_leave_ = false;
-                } else if (leave_why_ == UsbLeave::Charge || leave_why_ == UsbLeave::Mtp) {
+                } else if (leave_why_ == UsbLeave::Charge || leave_why_ == UsbLeave::Mtp ||
+                           leave_why_ == UsbLeave::Web) {
                     Prefs p = prefs();
-                    p.usb_mode = leave_why_ == UsbLeave::Mtp ? UsbMode::Mtp : UsbMode::Charge;
+                    p.usb_mode = leave_why_ == UsbLeave::Mtp   ? UsbMode::Mtp
+                                 : leave_why_ == UsbLeave::Web ? UsbMode::Web
+                                                               : UsbMode::Charge;
                     apply_prefs(p, now);
                     settings_.set_prefs(p, now);
                 }
@@ -11553,6 +11561,9 @@ void App::dialog_accept(int64_t now)
     } else if (item == "mtp") {
         if (sys_)
             sys_->usb_mtp(dialog_ == DialogKind::Usb);
+    } else if (item == "web ui") {
+        if (sys_)
+            sys_->usb_web(dialog_ == DialogKind::Usb);
     } else if (item == "usb audio") {
         kbd_.close();
         if (usb_mode_to(UsbMode::Audio, now)) {
@@ -15719,7 +15730,10 @@ bool App::usb_mode_to(UsbMode m, int64_t now)
         return true;
     }
     if (sys_ && m != UsbMode::Storage && m != UsbMode::Prompt && sys_->exported())
-        return open_leave(m == UsbMode::Mtp ? UsbLeave::Mtp : UsbLeave::Charge, now);
+        return open_leave(m == UsbMode::Mtp   ? UsbLeave::Mtp
+                          : m == UsbMode::Web ? UsbLeave::Web
+                                              : UsbLeave::Charge,
+                          now);
     if (sys_ && !sys_->set_usb_mode(m))
         return true;
     p.usb_mode = m;
@@ -21291,6 +21305,9 @@ void App::resume_keyboard()
     if (kbd_.request().target == KbTarget::BtPin)
         touch_cut(now_);
     over_ = Over::Keyboard;
+    over_nav_ = nav_here();
+    over_room_ = false;
+    menu_.set_frame(px(tok::statusTop + tok::statusHeight), px(surface_bottom()));
     over_moving_ = over_closing_ = rise_tag_ = false;
     over_dirty_ = true;
     toast_drawn_ = false;
@@ -45071,6 +45088,8 @@ void App::frame_at(int64_t now, Presenter& p)
             items.push_back("mtp");
         if (board::kUsbDac && !usb_audio_refused())
             items.push_back("usb audio");
+        if (usb_web_listed())
+            items.push_back("web ui");
         items.push_back("cancel");
         open_dialog(DialogKind::Usb, "usb", items, player_ && player_->playing() ? (int)items.size() - 1 : 0, now);
     }

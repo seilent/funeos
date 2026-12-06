@@ -85,10 +85,11 @@ public:
     Thumb track_thumb(int64_t now);
     static int dialog_end(Fonts& f, int rows, const std::vector<std::string>& wraps,
                           const std::vector<std::string>& subs);
-    void set_frame(int top, int bottom)
+    void set_frame(int top, int bottom, bool room = false)
     {
         top_px_ = top;
         bottom_px_ = bottom;
+        room_ = room;
     }
     int bottom_px() const { return bottom_px_; }
     Rect bounds() const { return bounds_; }
@@ -147,6 +148,7 @@ public:
 
 private:
     int row_at(fx y) const;
+    int dialog_top() const;
     Form form_ = Dialog;
     bool read_only_ = false, mixed_title_ = false, value_ = false, wrap_ = false;
     int mixed_row_ = -1, lead_ = 0, mark_ = -1, edit_ = -1;
@@ -160,6 +162,7 @@ private:
     ItemsModel model_;
     ListView list_;
     int top_px_ = 0, bottom_px_ = kPortraitH;
+    bool room_ = false;
     int panel_h_ = 0, first_ = 0, shown_ = 0, pin_ = 0, max_first_ = 0;
     fx items_top_ = 0;
     Rect title_rect_, bounds_;

@@ -16311,8 +16311,10 @@ int main(int argc, char** argv)
     for (const auto& m : multi)
         log_info("funeos: %s: %u frames presented more than once\n", m.first.c_str(), m.second);
     if (!powered_off) {
-        if (sys)
+        if (sys) {
             sys->mtp_quit(1000);
+            sys->web_quit();
+        }
 #if FD_NET
         if (fetch)
             fetch->save_now(now_ns() / 1000000);

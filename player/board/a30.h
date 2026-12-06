@@ -302,6 +302,7 @@ constexpr const char* kVfatData = "codepage=437,iocharset=utf8,shortname=mixed,e
 constexpr const char* kCardGroup = "noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr const char* kCardMask = "noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr int kDataMode = 0640;
+constexpr bool kUsbWeb = false;
 constexpr bool kMtp = false;
 constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x4000;
@@ -312,6 +313,8 @@ constexpr int kWebId = 0;
 constexpr int kWebId = 1061;
 #endif
 constexpr const char* kWebRoot = "/usr/libexec/funeos-web";
+constexpr int kDhcpId = 0;
+constexpr const char* kUnitIdFile = "";
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 #if defined(FD_BOARD_A50)
 constexpr const char* kMkfsLabel = "FUNEA50";

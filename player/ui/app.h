@@ -3502,6 +3502,7 @@ private:
     }
     bool bar_here() const { return bar_kind() ? over_nav_ : nav_here(); }
     bool bar_over() const { return bar_kind() && over_nav_; }
+    bool bar_under() const { return bar_kind() && over_room_; }
     void nav_layout();
     unsigned nav_set_of(bool home, PageId id) const;
     unsigned nav_page_set() const;
@@ -4472,7 +4473,7 @@ private:
     int64_t adj_lp_at_ = -1;
     bool adj_down_ = false;
     bool over_closing_ = false, over_moving_ = false, over_dirty_ = false, over_show_ = false, deco_dirty_ = false,
-         over_nav_ = false;
+         over_nav_ = false, over_room_ = false;
     Over over_drawn_ = Over::None;
     bool drag_top_ = false, drag_scrolled_ = false;
     fx drag_y_min_ = 0;

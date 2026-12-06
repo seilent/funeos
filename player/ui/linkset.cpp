@@ -21,7 +21,8 @@ using K = SettingsPage::Key;
 
 constexpr int kBluetoothPivot = (int)SettingsPage::Pivot::Count;
 const char* link_pivot(int p) { return p == kBluetoothPivot ? "bluetooth" : SettingsPage::pivot_name(p); }
-const char* kUsbWords[] = {"storage", "charge", "audio", "mtp", "prompt"};
+const char* kUsbWords[] = {"storage", "charge", "audio", "mtp", "prompt", "web"};
+static_assert(std::size(kUsbWords) == (size_t)UsbMode::Web + 1);
 const uint8_t kBandTypes[] = {proto::val::BAND_TYPE::off, proto::val::BAND_TYPE::peak, proto::val::BAND_TYPE::lowShelf,
                               proto::val::BAND_TYPE::highShelf};
 

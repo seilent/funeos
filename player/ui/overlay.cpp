@@ -25,6 +25,7 @@ constexpr int kRows = (kSlotCount + kSlots - 1) / kSlots;
 constexpr fx kPitch = kJump.pitch;
 constexpr fx kTile = kJump.pitch - kJump.gap;
 constexpr fx kLeft = kJump.left;
+constexpr fx kRoomRise = fx_int(7);
 constexpr int kLatinSections = 27;
 constexpr int kSearchSlot = kLatinSections + 1;
 constexpr int ms_of(fx t) { return t >> kFxBits; }
@@ -352,7 +353,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
     auto nrh = [&](size_t u, bool at_top) { return nr[u].h + (!at_top ? nr[u].g : nr[u].second ? npad : 0); };
     notes_h_ = 0;
     if (form_ == Dialog && !nr.empty()) {
-        int room = bottom_px_ - px(tok::contentTop), used = 0, last = (int)nr.size();
+        int room = bottom_px_ - dialog_top(), used = 0, last = (int)nr.size();
         for (int i = 0; i < n; i++)
             room -= h[(size_t)i];
         size_t fit = 0;
@@ -379,7 +380,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
         return h[(size_t)i] - (at_top && (size_t)i < gaps_.size() && gaps_[(size_t)i] ? gap : 0);
     };
     if (n > 0) {
-        auto head = [&] { return form_ == Sheet ? top_px_ + 2 * edge + title_h : px(tok::contentTop) + notes_h_; };
+        auto head = [&] { return form_ == Sheet ? top_px_ + 2 * edge + title_h : dialog_top() + notes_h_; };
         int room_h = bottom_px_ - head();
         int lim = form_ == Sheet && varied && fixed_h_ > 0 ? std::min(fixed_h_, room_h) : room_h;
         bool flow = read_only_, tall = false;
@@ -463,7 +464,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
         c.set_clip(keep);
         c.ground(kScreen, tok::color_black);
         title_base = px(tok::pivotBaseline);
-        top = px(tok::contentTop) + notes_h_;
+        top = dialog_top() + notes_h_;
         bounds = {0, title_base - f.ascent(ts.px), kPortraitW, top + rows_h};
     }
     items_top_ = fx_div(fx_int(top), ppu());
@@ -481,7 +482,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
         title_rect_ = {x0, title_base - f.ascent(ts.px), x1, title_base + f.descent(ts.px)};
     }
     if (notes_h_ > 0) {
-        int nt = px(tok::contentTop), ny = nt;
+        int nt = dialog_top(), ny = nt;
         fx na = tok::type_dialogItem_alphaDim;
         uint32_t nink = kWhite;
         c.set_clip(Rect{0, nt, kPortraitW - edge, nt + notes_h_}.intersect(keep));
@@ -705,9 +706,11 @@ bool Menu::notes_to(int first)
 
 bool Menu::notes_hit(fx y) const
 {
-    int py = fx_round(to_px(y)), nt = px(tok::contentTop);
+    int py = fx_round(to_px(y)), nt = dialog_top();
     return form_ == Dialog && notes_h_ > 0 && py >= nt && py < nt + notes_h_;
 }
+
+int Menu::dialog_top() const { return px(tok::contentTop) - (room_ ? px(kRoomRise) : 0); }
 
 int Menu::row_at(fx y) const
 {

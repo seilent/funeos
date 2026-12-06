@@ -28,7 +28,13 @@ public:
         (void)from_dialog;
         return false;
     }
+    virtual bool usb_web(bool from_dialog)
+    {
+        (void)from_dialog;
+        return false;
+    }
     virtual bool usb_mtp_up() const { return false; }
+    virtual bool usb_web_up() const { return false; }
     virtual bool usb_mtp_busy() const { return false; }
     virtual bool usb_switch_failed() const { return false; }
     virtual void keep_playing() = 0;
@@ -184,7 +190,9 @@ public:
     bool usb_offered() const override { return s_.usb_offered(); }
     bool usb_storage(bool from_dialog) override { return s_.usb_storage(from_dialog); }
     bool usb_mtp(bool from_dialog) override { return s_.usb_mtp(from_dialog); }
+    bool usb_web(bool from_dialog) override { return s_.usb_web(from_dialog); }
     bool usb_mtp_up() const override { return s_.usb_mtp_up(); }
+    bool usb_web_up() const override { return s_.usb_web_up(); }
     bool usb_mtp_busy() const override { return s_.usb_mtp_busy(); }
     bool usb_switch_failed() const override { return s_.usb_switch_failed(); }
     void keep_playing() override { s_.keep_playing(); }

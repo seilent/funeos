@@ -266,11 +266,14 @@ constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed,e
 constexpr const char* kCardGroup = "nodelayed_meta,noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr const char* kCardMask = "noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr int kDataMode = 0640;
+constexpr bool kUsbWeb = true;
 constexpr bool kMtp = true;
 constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x10000;
 constexpr int kWebId = 1061;
 constexpr const char* kWebRoot = "/usr/share/funeos";
+constexpr int kDhcpId = 1062;
+constexpr const char* kUnitIdFile = "/proc/jz/efuse/efuse_chip_id";
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "FUNEV1";
 constexpr bool kMkfsExcl = false;

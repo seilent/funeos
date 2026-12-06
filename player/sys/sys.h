@@ -135,13 +135,16 @@ public:
     void usb_audio_answer() { usb_.audio_answer(); }
     bool usb_storage(bool from_dialog);
     bool usb_mtp(bool from_dialog);
+    bool usb_web(bool from_dialog);
     bool usb_mtp_up() const { return usb_.mtp_up(); }
+    bool usb_web_up() const { return usb_.web_up(); }
     bool usb_mtp_busy() const { return usb_.mtp_busy(); }
     uint32_t mtp_seen() const { return mtp_seen_; }
     void set_mtp_hook(std::function<bool()> f) { usb_.set_mtp_hook(std::move(f)); }
     CardGate& mtp_gate() { return mtp_.gate(); }
     void mtp_off(int64_t bound_ms) { mtp_.off(bound_ms); }
     void mtp_quit(int64_t bound_ms) { usb_.mtp_quit(bound_ms); }
+    void web_quit() { usb_.web_quit(); }
     bool set_usb_mode(UsbMode m, bool user = true);
     void set_usb_start(UsbMode m)
     {

@@ -282,11 +282,14 @@ constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed,e
 constexpr const char* kCardGroup = "";
 constexpr const char* kCardMask = "";
 constexpr int kDataMode = 0644;
+constexpr bool kUsbWeb = false;
 constexpr bool kMtp = false;
 constexpr int kMtpId = 0;
 constexpr int kMtpUsbBuffer = 0x10000;
 constexpr int kWebId = 0;
 constexpr const char* kWebRoot = "/usr/share/funeos";
+constexpr int kDhcpId = 0;
+constexpr const char* kUnitIdFile = "";
 constexpr char kMkfs[] = "/bin/mkfs.fat";
 constexpr const char* kMkfsLabel = "FUNEAP80";
 constexpr bool kMkfsExcl = true;

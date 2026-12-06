@@ -33,7 +33,8 @@ constexpr int kDropped = board::kHosted ? (int)SettingsPage::Pivot::Connect : -1
 int shown_of(int p) { return kDropped >= 0 && p > kDropped ? p - 1 : p; }
 
 int pivot_at(int shown) { return kDropped >= 0 && shown >= kDropped ? shown + 1 : shown; }
-const char* kUsbNames[] = {"storage", "charge", "audio", "mtp", "ask"};
+const char* kUsbNames[] = {"storage", "charge", "audio", "mtp", "ask", "web ui"};
+static_assert(std::size(kUsbNames) == (size_t)UsbMode::Web + 1);
 
 const char* key_sub(SettingsPage::Key k)
 {

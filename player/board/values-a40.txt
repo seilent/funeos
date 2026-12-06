@@ -160,6 +160,9 @@ trait kOutputPortLine -1
 trait kOutputPortCoax -1
 trait kCoaxCard 0
 trait kCoaxDevice 0
+trait kUsbWeb 0
+trait kDhcpId 0
+trait kUnitIdFile ""
 trait kPcmNeedsJack 1
 trait kRunAheadMs 0
 trait kJackDetectMs 0

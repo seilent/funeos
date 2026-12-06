@@ -279,12 +279,15 @@ constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed,e
 constexpr const char* kCardGroup = "noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr const char* kCardMask = "noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr int kDataMode = 0640;
+constexpr bool kUsbWeb = false;
 constexpr bool kMtp = true;
 constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x4000;
 constexpr int kGlId = 1030;
 constexpr int kWebId = 1061;
 constexpr const char* kWebRoot = "/usr/share/funeos";
+constexpr int kDhcpId = 0;
+constexpr const char* kUnitIdFile = "";
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "FUNEA105";
 constexpr bool kMkfsExcl = false;

@@ -972,6 +972,14 @@ bool Sys::usb_mtp(bool from_dialog)
     return ok;
 }
 
+bool Sys::usb_web(bool from_dialog)
+{
+    next_ = 0;
+    bool ok = usb_.web(from_dialog);
+    collect();
+    return ok;
+}
+
 bool Sys::set_usb_mode(UsbMode m, bool user)
 {
     next_ = 0;

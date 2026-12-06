@@ -525,7 +525,7 @@ tree() {
         ln "$d/$rel" "$w/funeos/$rel" || { say "$rel not linked"; exit 1; }
     done || return 1
     if [ -f "$d/settings.ini" ]; then
-        ini drop "secret keep" "$d/settings.ini" > "$w/funeos/settings.ini" || return 1
+        ini drop "secret keep unknown" "$d/settings.ini" > "$w/funeos/settings.ini" || return 1
     fi
     printf 'board %s\nbuild %s\ndate %s\ntable %s\n' "$board" "$(built)" "$(date +%Y%m%d-%H%M%S)" \
         "$(awk '$1 == "version" {print $2; exit}' "$tab")" > "$w/funeos/.backup" || return 1

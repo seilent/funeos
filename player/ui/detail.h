@@ -107,6 +107,7 @@ struct RingRow {
 
     int cx(int i, int size) const { return lefts ? px(xs[i]) + size / 2 : px(xs[i]); }
     int hit(fx sx) const;
+    int hit(fx x, fx y) const;
     void draw(Canvas& c, GlyphCache& g, int cy, int size, int focused, int64_t now, bool lit, int a256 = 256);
     void draw_press(Canvas& c, GlyphCache& g, int cy, int size, int64_t now, int a256);
     bool pressing(int64_t now) const;
@@ -117,6 +118,7 @@ struct RingRow {
     void reset();
     void untap(int64_t now);
     void key_up(int64_t now);
+    void turn(int to, bool key, int64_t now);
 };
 
 class DetailPage {
@@ -391,6 +393,7 @@ public:
         rings_.reset();
         panes_[0].reset_presses();
         panes_[1].reset_presses();
+        key_held_ = false;
     }
     int64_t press_due(int64_t now) const override;
     void key_down(int64_t now) override;

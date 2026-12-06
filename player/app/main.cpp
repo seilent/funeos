@@ -4555,6 +4555,19 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             at = drag(at, 150, 150, line(150, 150, 150, 195, 3));
         } else if (how == "press") {
             acts.push_back({1000, [&app, ix, iy](int t) { app.event({Ev::TouchDown, t, ix, iy}, t); }});
+        } else if (how == "rowheld" || how == "rowkey") {
+            at = knob(1000, 1);
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            if (how == "rowkey")
+                acts.push_back({at, [&app](int t) { app.event({Ev::SelectDown, t}, t); }});
+            else
+                acts.push_back({at, [&app](int t) {
+                                    const ListView& l = app.stream_page().pane();
+                                    fx y = (fx)((pos64)l.top() + (pos64)l.focus_row() * l.pitch() - l.offset() +
+                                                l.pitch() / 2);
+                                    app.event({Ev::TouchDown, t, canvas_w() / 2, y}, t);
+                                }});
         } else if (how == "toastfling") {
             tap(1000, fx_int(20), fx_int(30));
             at = drag(1300, 150, 250, line(150, 250, 150, 205, 3));
@@ -5025,9 +5038,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             return -1;
         };
         const std::pair<const char*, const char*> pivots[] = {
-            {"albums", "albums"},       {"album", "albums"},       {"artists", "artists"}, {"artist", "artists"},
-            {"artistsongs", "artists"}, {"playlists", "playlists"}, {"playlist", "playlists"}, {"mixes", "mixes"},
-            {"mix", "mixes"},           {"search", "search"}};
+            {"albums", "albums"},         {"album", "albums"},        {"artists", "artists"}, {"artist", "artists"},
+            {"artistsongs", "artists"},   {"playlists", "playlists"}, {"playlist", "playlists"}, {"mixes", "mixes"},
+            {"mix", "mixes"},             {"search", "search"},       {"artistring", "artists"},
+            {"artistringkey", "artists"}, {"artistkey", "artists"},   {"mixkey", "mixes"}, {"albumskey", "albums"}};
         for (const auto& p : pivots)
             if (how == p.first) {
                 int n = fx_pivot(p.second, false);
@@ -5038,7 +5052,9 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 acts.push_back({at, [&app, n](int t) { app.svc_page().switch_pivot(n, t); }});
                 at += 800;
             }
-        if (how == "album" || how == "artist" || how == "artistsongs" || how == "playlist" || how == "mix") {
+        bool artist = how == "artistring" || how == "artistringkey" || how == "artistkey";
+        if (how == "album" || how == "artist" || how == "artistsongs" || how == "playlist" || how == "mix" || artist ||
+            how == "mixkey") {
             key(at, Ev::KnobSelect);
             at += 1800;
         }
@@ -5089,6 +5105,13 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             acts.push_back({at, [&app](int t) { app.svc_page().search("lanterns", t); }});
             at += 800;
         }
+        if (how == "artistring")
+            std_ev(at + num(1, 500) - 150, Ev::TouchDown, tok::detailRingX1 + tok::detailBlockRing / 2,
+                   tok::detailRingTop + tok::detailBlockRing / 2);
+        if (how == "artistkey")
+            at = knob(at, 3) + 300;
+        if (how == "artistringkey" || how == "artistkey" || how == "mixkey" || how == "albumskey")
+            acts.push_back({at, [&app](int t) { app.event({Ev::SelectDown, t}, t); }});
         bool photo = how == "npphoto" || how == "artsheet" || how == "keysheet";
         bool nout = how == "npnooutput" || how == "npnooutputpaused";
         if (how == "np" || how == "npbuffering" || nout || how == "queue" || how == "lyrics" || heart || photo) {

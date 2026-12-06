@@ -442,8 +442,10 @@ usbdac_list=(usbdac:500:host:none usbdac:500:host:connected usbdac:500:host:acti
 [[ $board == a105 ]] || shot_list+=("${usbdac_list[@]}")
 stream_list=(stream:1000:rest stream:600:end stream:1500:page stream:150:press stream:0:fling stream:16:fling
     stream:33:fling stream:50:fling stream:66:fling stream:100:fling stream:200:fling stream:600:fling stream:0:flingback
-    stream:33:flingback stream:100:flingback stream:600:flingback stream:33:toastfling stream:500:saver)
+    stream:33:flingback stream:100:flingback stream:600:flingback stream:33:toastfling stream:500:saver
+    stream:150:rowkey)
 [[ $board == v1 ]] && shot_list+=("${stream_list[@]}")
+[[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(stream:150:rowheld)
 svc_list=(svcpage:500:home svcpage:500:homeout svcpage:500:homeoff svcpage:500:hometwo svcpage:500:rows
     svcpage:500:signedin svcpage:500:notsigned svcpage:500:stopped svcpage:500:broken svcpage:500:nocard
     svcpage:500:notinfw svcpage:500:longname svcpage:500:longaccount svcpage:500:many svcpage:500:manyend
@@ -479,9 +481,10 @@ tidal_list=()
 for h in favorites albums album artists artist artistsongs playlists playlist mixes mix search np npbuffering \
     npnooutput npnooutputpaused queue \
     lyrics npheart npheartoff npheartadd npheartnonet npheartsignedout npheartcard npheartfail \
-    settings quality npphoto artsheet keysheet qp history qp:4 history:play; do
+    settings quality npphoto artsheet keysheet qp history qp:4 history:play artistring; do
     tidal_list+=("tidal:500:$h")
 done
+[[ $board == v1 ]] && shot_list+=(tidal:500:artistringkey tidal:500:mixkey tidal:500:albumskey tidal:500:artistkey)
 tidaldl_list=()
 for h in downloads dlverify dlpaused dlpausedro dlwaiting dlalbum dlplaylist dllocked dlother dlold dloffline dlsheet \
     dlsheetfailed dlsheetalbum dlremoveall dltoast dllocked6 dllockedalbum dlother6 dlend dl100 dlv100; do

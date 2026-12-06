@@ -143,7 +143,7 @@ void StreamPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = list_.row_px(r);
         fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false))
+        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.glow(r, now), now))
             retry_ = true;
     }
 }

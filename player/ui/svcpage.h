@@ -123,18 +123,24 @@ public:
     void pivot_drop() { land(); }
     void unpress_focus(int64_t now)
     {
-        if (unring_) {
-            rings_.on = true;
-            unring_ = false;
+        if (was_ring_ >= 0) {
+            rings_.on = was_on_;
+            rings_.ring = was_ring_;
+            was_ring_ = -1;
             dirty_ = true;
         }
         pane().unpress_focus(now);
     }
     void drop_unpress()
     {
-        unring_ = false;
+        was_ring_ = -1;
         for (ListView& p : panes_)
             p.drop_unpress();
+    }
+    void untap(int64_t now)
+    {
+        rings_.untap(now);
+        pane().untap(now);
     }
     uint64_t pane_stamp() const;
     uint64_t pane_version() const;
@@ -158,11 +164,13 @@ public:
     bool shows_art(const std::string& id, const std::string& ref) const;
     bool on_rings() const { return rings_.on; }
     int ring() const { return rings_.ring; }
+    bool rings_rest(int64_t now) const { return rings_.rest(now); }
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false) override;
     bool draw_name(Canvas& c, int dy);
     int block_bands(Rect* out, int cap) const;
     Rect ring_band() const;
+    Rect ring_area() const;
     bool block_draw(Canvas& c, bool focused);
     uint64_t block_version() const;
     uint64_t focus_version() const { return stamp_mix({block_version(), (uint64_t)rings_.ring}); }
@@ -171,6 +179,28 @@ public:
     Rect act_press(Canvas& c, int64_t now) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
+    void cancel_touch() override
+    {
+        rings_.drop();
+        DetailPage::cancel_touch();
+    }
+    bool pressing(int64_t now) const override { return rings_.pressing(now); }
+    void hold_presses(int64_t now) override
+    {
+        rings_.hold(now);
+        DetailPage::hold_presses(now);
+    }
+    bool presses_rest(int64_t now) const override { return rings_.rest(now) && DetailPage::presses_rest(now); }
+    void reset_presses() override
+    {
+        rings_.reset();
+        for (ListView& p : panes_)
+            p.reset_presses();
+        key_held_ = false;
+    }
+    int64_t press_due(int64_t now) const override { return rings_.due(now, DetailPage::press_due(now)); }
+    void key_down(int64_t now) override;
+    void key_up(int64_t now) override;
     void set_bottom(fx b) override;
     ListView& pane() override { return panes_[pivot_]; }
     const ListView& pane() const override { return panes_[pivot_]; }
@@ -186,6 +216,7 @@ public:
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;
     Rect content_rect() const override;
+    Rect draw_press(Canvas& c, int64_t now) override;
     fx rows_top() const;
 
 private:
@@ -213,7 +244,7 @@ private:
     void draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64_t now, bool focused, fx frame);
     std::vector<GlowRec> glows_;
     std::vector<Rect> glow_holes_;
-    void draw_rings(Canvas& c, bool hide_focus);
+    void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     void block_rings(Canvas& c, int dy, bool focused);
     void draw_rows(Canvas& c, int64_t now, bool hide_focus);
     void draw_motion(Canvas& c, int64_t now);
@@ -233,7 +264,8 @@ private:
     ListView panes_[kPivotsMax];
     int pivot_ = 0, search_pivot_ = -1;
     RingRow rings_{kArtistRingGlyphs, kArtistRingX, 3, true, false};
-    bool unring_ = false;
+    bool was_on_ = true, key_held_ = false;
+    int was_ring_ = -1;
     Want want_ = Want::None;
     SvcRow picked_;
     int picked_item_ = -1;

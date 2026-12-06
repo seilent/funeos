@@ -48,6 +48,13 @@ int RingRow::hit(fx sx) const
     return h;
 }
 
+int RingRow::hit(fx x, fx y) const
+{
+    fx half = (tok::detailBlockRing + tok::detailRingGap) / 2;
+    fx cy = tok::detailRingTop + tok::detailBlockRing / 2, sy = to_std(y);
+    return sy >= cy - half && sy < cy + half ? hit(to_std(x)) : -1;
+}
+
 void RingRow::draw(Canvas& c, GlyphCache& g, int cy, int size, int focused, int64_t now, bool lit, int a256)
 {
     for (int i = 0; i < count; i++)
@@ -118,6 +125,17 @@ void RingRow::key_up(int64_t now)
 {
     for (int i = 0; i < count; i++)
         press[i].key_up(now);
+}
+
+void RingRow::turn(int to, bool key, int64_t now)
+{
+    if (to == ring)
+        return;
+    if (key)
+        press[ring].cancel(now);
+    ring = to;
+    if (key)
+        press[ring].down(now);
 }
 
 Rect back_ring_clip(const BackRing& r)
@@ -967,7 +985,7 @@ bool ArtistPage::pad(PadKey k, int64_t now)
         return true;
     ListView& p = pane();
     if (rings_.on && (k == PadKey::Left || k == PadKey::Right)) {
-        rings_.ring = std::clamp(rings_.ring + (k == PadKey::Right ? 1 : -1), 0, rings_.count - 1);
+        rings_.turn(std::clamp(rings_.ring + (k == PadKey::Right ? 1 : -1), 0, rings_.count - 1), key_held_, now);
         dirty_ = true;
     } else if (rings_.on && k == PadKey::Down && p.model()->count() > 0) {
         rings_.on = false;
@@ -1000,7 +1018,7 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
     switch (e.kind) {
     case Ev::KnobCw:
         if (rings_.on && rings_.ring < 2) {
-            rings_.ring++;
+            rings_.turn(rings_.ring + 1, key_held_, now);
         } else if (rings_.on && n > 0) {
             rings_.on = false;
             p.ensure_visible(now);
@@ -1028,7 +1046,7 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
             p.move(-1, now);
             return Act::None;
         } else if (rings_.ring > 0) {
-            rings_.ring--;
+            rings_.turn(rings_.ring - 1, key_held_, now);
         } else {
             return Act::None;
         }
@@ -1043,9 +1061,7 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
         touch_list_ = e.y >= kept_u(tok::detailRowsTop);
         was_on_ = rings_.on;
         was_ring_ = rings_.ring;
-        fx half = (tok::detailBlockRing + tok::detailRingGap) / 2;
-        fx cy = tok::detailRingTop + tok::detailBlockRing / 2, sy = to_std(e.y);
-        rings_.touch = sy >= cy - half && sy < cy + half ? rings_.hit(to_std(e.x)) : -1;
+        rings_.touch = rings_.hit(e.x, e.y);
         if (rings_.touch >= 0) {
             rings_.on = true;
             rings_.ring = rings_.touch;
@@ -1809,7 +1825,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
     switch (e.kind) {
     case Ev::KnobCw:
         if (rings_.on && rings_.ring < rings_.count - 1) {
-            rings_.ring++;
+            rings_.turn(rings_.ring + 1, key_held_, now);
             list_.to_top(now);
         } else if (rings_.on) {
             rings_.on = false;
@@ -1838,7 +1854,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
             list_.move(-1, now);
             return Act::None;
         } else if (rings_.ring > 0) {
-            rings_.ring--;
+            rings_.turn(rings_.ring - 1, key_held_, now);
             list_.to_top(now);
         } else {
             return Act::None;

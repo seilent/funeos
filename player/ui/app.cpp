@@ -18907,6 +18907,7 @@ void App::hold_presses(int64_t now)
     playlists_.hold_presses(now);
     list_page_.hold_presses(now);
     history_.hold_presses(now);
+    stream_page_.hold_presses(now);
     apps_page_.hold_presses(now);
     bt_page_.hold_presses(now);
     pair_page_.hold_presses(now);
@@ -18990,10 +18991,14 @@ void App::select_edge(bool down, int64_t now)
         playlists_.key_up(now);
         list_page_.key_up(now);
         history_.key_up(now);
+        stream_page_.key_up(now);
         apps_page_.key_up(now);
         bt_page_.key_up(now);
         pair_page_.key_up(now);
         wifi_page_.key_up(now);
+        svc_page_.key_up(now);
+        svc_artist_.key_up(now);
+        svc_album_.key_up(now);
         settings_.key_up();
         eq_.eq_pane().key_up();
         usb_dac_page_.key_up();
@@ -19063,6 +19068,9 @@ void App::select_edge(bool down, int64_t now)
     case PageId::History:
         history_.key_down(now);
         break;
+    case PageId::Stream:
+        stream_page_.key_down(now);
+        break;
     case PageId::Apps:
         apps_page_.key_down(now);
         break;
@@ -19074,6 +19082,11 @@ void App::select_edge(bool down, int64_t now)
         break;
     case PageId::Wifi:
         wifi_page_.key_down(now);
+        break;
+    case PageId::Service:
+    case PageId::SvcArtist:
+    case PageId::SvcAlbum:
+        svc_on(top())->key_down(now);
         break;
     case PageId::Settings:
         settings_.key_down(now);
@@ -25955,6 +25968,7 @@ int64_t App::wake_step() const
     take(playlists_.press_due(now_));
     take(list_page_.press_due(now_));
     take(history_.press_due(now_));
+    take(stream_page_.press_due(now_));
     take(apps_page_.press_due(now_));
     take(bt_page_.press_due(now_));
     take(settings_.press_due(now_));
@@ -26734,6 +26748,8 @@ App::PressCut App::np_press_cut(int64_t now)
             held_add(cut.rects, album_.ring_area());
         } else if (id == PageId::Artist && !artist_.rings_rest(now)) {
             held_add(cut.rects, artist_.ring_area());
+        } else if (id == PageId::SvcArtist && !svc_artist_.rings_rest(now)) {
+            held_add(cut.rects, svc_artist_.ring_area());
         } else if (id == PageId::Bt) {
             bt_page_.phones_list().touch_rows(cut.rects, now);
             held_add(cut.rects, bt_page_.pairing().ring_rect());
@@ -28040,6 +28056,8 @@ void App::play_refused(int64_t now)
         qp_.untap(now);
     else if (phase_ == Phase::Page && top() == PageId::Artist)
         artist_.untap(now);
+    else if (phase_ == Phase::Page && top() == PageId::SvcArtist)
+        svc_artist_.untap(now);
     else if (ListView* v = phase_ == Phase::Page ? list_view(top()) : nullptr)
         v->untap(now);
 }

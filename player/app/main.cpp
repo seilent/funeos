@@ -879,6 +879,9 @@ std::vector<SvcView> shot_svc_views(const std::string& how, bool live)
     bool phone = how.compare(0, 5, "phone") == 0 && how != "phonestartcode";
     v.signed_in = how.compare(0, 5, "login") == 0 || how == "setout" || phone || start ? 0 : 1;
     v.phone = phone;
+    v.can_login = how != "setnologin";
+    if (!v.can_login)
+        v.signed_in = -1;
     v.account = how == "setlong" ? "night.owl.listener.long@example.com" : "night owl";
     v.needs_card = true;
     v.pivots = {{"favorites", "favorites"}, {"albums", "albums"}, {"artists", "artists"}, {"playlists", "playlists"},
@@ -924,6 +927,7 @@ bool shot_svc_fixture(const std::string& dir, SvcView& v)
         fprintf(stderr, "funeos: shot svc rows %s/view.txt not readable\n", dir.c_str());
         return false;
     }
+    v.can_login = true;
     for (const std::string& line : split(std::string(b.begin(), b.end()), '\n')) {
         std::vector<std::string> f = split(line, '\t');
         if (f[0] == "id" && f.size() > 1)
@@ -936,6 +940,8 @@ bool shot_svc_fixture(const std::string& dir, SvcView& v)
             v.favorites = true;
         else if (f[0] == "download")
             v.download = true;
+        else if (f[0] == "nologin")
+            v.can_login = false;
         else if (f[0] == "pivot" && f.size() > 2)
             v.pivots.push_back({f[1], f[2], f.size() > 3 && f[3] == "local"});
         else if (f[0] == "setting" && f.size() > 3)
@@ -4999,7 +5005,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             key(at, Ev::KnobSelect);
             at += 1800;
         }
-        auto pivot_of = [&shot_fx](const std::string& node, bool local) {
+        auto fx_pivot = [&shot_fx](const std::string& node, bool local) {
             for (size_t i = 0; i < shot_fx.pivots.size(); i++)
                 if (local ? shot_fx.pivots[i].local : shot_fx.pivots[i].node == node)
                     return (int)i;
@@ -5010,8 +5016,12 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             {"artistsongs", "artists"}, {"playlists", "playlists"}, {"playlist", "playlists"}, {"mixes", "mixes"},
             {"mix", "mixes"},           {"search", "search"}};
         for (const auto& p : pivots)
-            if (how == p.first && pivot_of(p.second, false) >= 0) {
-                int n = pivot_of(p.second, false);
+            if (how == p.first) {
+                int n = fx_pivot(p.second, false);
+                if (n < 0) {
+                    fprintf(stderr, "funeos: shot: %s: no %s pivot\n", screen.c_str(), p.second);
+                    return 2;
+                }
                 acts.push_back({at, [&app, n](int t) { app.svc_page().switch_pivot(n, t); }});
                 at += 800;
             }
@@ -5023,7 +5033,11 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         if (dl)
             shot_svc.how = how;
         if (dl && how != "dloffline" && how != "dlremoveall" && how != "dltoast") {
-            int n = pivot_of("", true);
+            int n = fx_pivot("", true);
+            if (n < 0) {
+                fprintf(stderr, "funeos: shot: %s: no local pivot\n", screen.c_str());
+                return 2;
+            }
             acts.push_back({at, [&app, n](int t) { app.svc_page().switch_pivot(n, t); }});
             at += 800;
         }

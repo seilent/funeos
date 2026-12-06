@@ -463,7 +463,8 @@ for h in hub albums album albumlong artists artist artistsongs playlists node se
     setclear setoff sheettrack sheetalbum sheetplaylist sheetmix sheetartist sheetartistsong sheetalbumtrack sheetlong \
     sheetfail dlsheettrack dlsheetalbum dlsheetfailed dlsheetbelow dlsheetold dlremovesheet dlremoveall dltoast \
     dltoastsignedout dloffline dlopenhold signoutcard signoutswap signoutstopped signoutbroken clearing phonestart \
-    phonestartsigning phonestartcode signoutflight signoutfailed playlistsdiv resetsheet resetask resetasklong; do
+    phonestartsigning phonestartcode signoutflight signoutfailed playlistsdiv resetsheet resetask resetasklong \
+    setnologin; do
     browse_list+=("svcbrowse:500:$h")
 done
 [[ $board == v1 || $board == r1 ]] && shot_list+=("${browse_list[@]}")

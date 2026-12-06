@@ -9,9 +9,10 @@ namespace fd {
 struct StreamRow {
     std::string id, name, state;
     int signed_in = -1;
+    bool can_login = true;
     bool operator==(const StreamRow& o) const
     {
-        return id == o.id && name == o.name && state == o.state && signed_in == o.signed_in;
+        return id == o.id && name == o.name && state == o.state && signed_in == o.signed_in && can_login == o.can_login;
     }
     bool operator!=(const StreamRow& o) const { return !(*this == o); }
 };

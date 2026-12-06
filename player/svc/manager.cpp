@@ -1733,6 +1733,8 @@ void SvcManager::set_prefs(const std::string& id, const std::vector<std::pair<st
 {
     if (!svc_id_ok(id))
         return;
+    if (!started_ || down_)
+        return;
     Slot& s = slot(id);
     if (s.clearing || s.prefs_bad || s.prefs == prefs)
         return;
@@ -2956,6 +2958,8 @@ void SvcManager::handle(Run& r, SvcMessage& m, int64_t now)
         }
         if (l.status == SvcLoginStatus::SignedOut && l.reason.empty() && s.logging_out && s.logout_sent)
             logout_done(s, SvcLogoutEnd::Ok);
+        if (l.status == SvcLoginStatus::SignedOut && !l.reason.empty() && s.logging_out && s.logout_sent)
+            s.logout_early = true;
         l.seq = s.login.seq;
         if (l != s.login) {
             if (l.status == SvcLoginStatus::Pending)
@@ -2968,7 +2972,10 @@ void SvcManager::handle(Run& r, SvcMessage& m, int64_t now)
     case sp::msg::STATUS: {
         r.job = m.body.u("job") != 0;
         Slot& s = slot(r.id);
-        s.signed_in = m.body.u("signedIn") ? 1 : 0;
+        if (m.body.has("signedIn") || r.m.can(sp::val::CAP::loginPkce) || r.m.can(sp::val::CAP::loginDeviceCode))
+            s.signed_in = m.body.u("signedIn") ? 1 : 0;
+        else
+            s.signed_in = -1;
         s.account = s.signed_in ? m.body.str("account") : std::string();
         if (s.signed_in && events_.release(r.id, SvcPlayHold::Parked))
             push_plays(r);
@@ -2987,7 +2994,7 @@ void SvcManager::handle(Run& r, SvcMessage& m, int64_t now)
         s.dl_removing = m.body.u("removing") != 0;
         if (m.body.has("dlKey"))
             s.dl_key = m.body.str("dlKey");
-        if (s.logging_out && s.signed_in == 0 && (!s.logout_sent || s.dl_removing))
+        if (s.logging_out && s.signed_in == 0 && (!s.logout_sent || (s.dl_removing && !s.logout_early)))
             logout_done(s, SvcLogoutEnd::Ok);
         rev_++;
         return;
@@ -5241,6 +5248,7 @@ void SvcManager::push_pages(Run& r)
                 s.login_cancels++;
             } else {
                 s.logout_sent = true;
+                s.logout_early = false;
                 if (!s.logging_out) {
                     s.logging_out = true;
                     s.logout_gen++;
@@ -5763,7 +5771,7 @@ void SvcManager::logout_done(Slot& s, SvcLogoutEnd e, const std::string& why)
 {
     if (!s.logging_out)
         return;
-    s.logging_out = s.logout_sent = false;
+    s.logging_out = s.logout_sent = s.logout_early = false;
     s.logout_end = e;
     s.logout_why = why;
     rev_++;

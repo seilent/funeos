@@ -24,7 +24,7 @@ std::string upper(std::string s)
 
 }
 
-std::string svc_run_word(const SvcInfo& i, bool needs_card)
+std::string svc_run_word(const SvcInfo& i, bool needs_card, bool login)
 {
     if (i.clearing)
         return "clearing";
@@ -38,7 +38,7 @@ std::string svc_run_word(const SvcInfo& i, bool needs_card)
         return "no card";
     if (i.signed_in == 1)
         return i.account.empty() ? "signed in" : i.account;
-    return "not signed in";
+    return login ? "not signed in" : "";
 }
 
 std::string svc_app_word(const SvcInfo& i, const SvcListed& l)
@@ -86,6 +86,7 @@ std::vector<SvcAppView> svc_apps(const SvcManager& svc, bool icons)
         a.screen_hold = mf.screen_hold;
         a.keys = mf.keys;
         a.signed_in = i.signed_in;
+        a.can_login = mf.can(svcproto::val::CAP::loginPkce) || mf.can(svcproto::val::CAP::loginDeviceCode);
         a.account = i.account;
         a.order = i.order;
         a.removing = i.removing_app;
@@ -109,7 +110,7 @@ std::string svc_apps_word(const SvcAppView& a)
     if (a.state == "running" || a.state == "idle") {
         if (a.kind != svcproto::val::KIND::pages)
             return "";
-        return a.signed_in == 1 ? (a.account.empty() ? "signed in" : a.account) : "not signed in";
+        return a.signed_in == 1 ? (a.account.empty() ? "signed in" : a.account) : a.can_login ? "not signed in" : "";
     }
     return a.state;
 }
@@ -237,7 +238,9 @@ StreamModel svc_stream(const SvcManager& svc)
         r.id = l.id;
         r.name = i.name.empty() ? upper(l.id) : i.name;
         r.signed_in = i.signed_in;
-        r.state = svc_run_word(i, l.manifest.needs_card);
+        r.can_login =
+            l.manifest.can(svcproto::val::CAP::loginPkce) || l.manifest.can(svcproto::val::CAP::loginDeviceCode);
+        r.state = svc_run_word(i, l.manifest.needs_card, r.can_login);
         m.rows.push_back(r);
         have.insert(l.id);
     }
@@ -491,6 +494,8 @@ std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send)
         v.needs_card = sh.needs_card;
         v.phone = man && man->can(svcproto::val::CAP::loginPkce) &&
                   !svc.helper_lacks(id, svcproto::feature::loginRedirect);
+        v.can_login =
+            man && (man->can(svcproto::val::CAP::loginPkce) || man->can(svcproto::val::CAP::loginDeviceCode));
         v.favorites = man && man->can(svcproto::val::CAP::favorites) &&
                       !svc.helper_lacks(id, svcproto::feature::favoriteKeys);
         v.download = man && man->can(svcproto::val::CAP::download);

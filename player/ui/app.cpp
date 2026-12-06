@@ -255,7 +255,7 @@ std::vector<std::string> svc_sheet_verbs(const SvcView& v, bool phone)
     std::vector<std::string> out;
     if (v.stopped && !v.prefs_bad)
         out.push_back("restart service");
-    else if (!v.logging_out && !v.prefs_bad)
+    else if (!v.logging_out && !v.prefs_bad && (v.can_login || v.signed_in == 1))
         out.push_back(v.signed_in == 1 ? "sign out" : "sign in");
     if (phone && !v.prefs_bad)
         out.push_back("sign in on phone");
@@ -272,7 +272,8 @@ std::vector<std::string> svc_sheet_verbs(const SvcView& v, bool phone)
 
 std::vector<std::string> svc_sheet_keys(const SvcView& v, bool phone)
 {
-    std::vector<std::string> out(v.prefs_bad ? 0 : (v.stopped || !v.logging_out ? 1 : 0) + (phone ? 1 : 0));
+    int first = v.stopped || (!v.logging_out && (v.can_login || v.signed_in == 1)) ? 1 : 0;
+    std::vector<std::string> out(v.prefs_bad ? 0 : first + (phone ? 1 : 0));
     if (!v.prefs_bad)
         for (const SvcSettingView& st : v.settings)
             out.push_back(st.key);
@@ -286,7 +287,8 @@ std::vector<std::string> svc_sheet_keys(const SvcView& v, bool phone)
 
 std::vector<std::string> svc_sheet_cells(const SvcView& v, bool phone)
 {
-    std::vector<std::string> out(v.prefs_bad ? 0 : (v.stopped || !v.logging_out ? 1 : 0) + (phone ? 1 : 0));
+    int first = v.stopped || (!v.logging_out && (v.can_login || v.signed_in == 1)) ? 1 : 0;
+    std::vector<std::string> out(v.prefs_bad ? 0 : first + (phone ? 1 : 0));
     if (!v.prefs_bad)
         for (const SvcSettingView& st : v.settings)
             out.push_back(st.value >= 0 && st.value < (int)st.choices.size() ? st.choices[(size_t)st.value] : "");
@@ -6524,7 +6526,7 @@ void App::svc_open(const std::string& id, int64_t now)
         return;
     }
     int key = svc_key(id);
-    if (v->signed_in == 0) {
+    if (v->signed_in == 0 && v->can_login) {
         push_row_ = -1;
         if (press_take(PageId::SvcLogin, key))
             svc_login_.ask_login();
@@ -16182,10 +16184,11 @@ SettingsInfo App::settings_info() const
     i.scrob_parked = scrob_parked_ != 0;
     for (const SvcView& v : svc_views_)
         i.services.push_back({v.id, v.name.empty() ? v.id : v.name,
-                              v.prefs_bad         ? "settings not read"
-                              : v.signed_in != 1  ? "not signed in"
-                              : v.account.empty() ? "signed in"
-                                                  : v.account});
+                              v.prefs_bad                      ? "settings not read"
+                              : v.signed_in != 1 && v.can_login ? "not signed in"
+                              : v.signed_in != 1               ? ""
+                              : v.account.empty()              ? "signed in"
+                                                               : v.account});
     return i;
 }
 
@@ -34573,7 +34576,7 @@ void App::move_prepare(int item, int row, int64_t now)
         const SvcView* v = sid.empty() ? nullptr : svc_view(sid);
         if (!v || svc_gone(sid))
             return;
-        to = v->signed_in == 0 ? PageId::SvcLogin : PageId::Service;
+        to = v->signed_in == 0 && v->can_login ? PageId::SvcLogin : PageId::Service;
         key = svc_key(sid);
         text = v->name.empty() ? v->id : v->name;
         hs = header_style(to);

@@ -514,7 +514,7 @@ private:
         SvcLogin login;
         std::deque<uint8_t> login_out;
         uint64_t logout_key = 0;
-        bool logging_out = false, logout_sent = false, dl_known = false, dl_stale = false;
+        bool logging_out = false, logout_sent = false, logout_early = false, dl_known = false, dl_stale = false;
         uint32_t logout_gen = 0;
         SvcLogoutEnd logout_end = SvcLogoutEnd::Wait;
         std::string logout_why;

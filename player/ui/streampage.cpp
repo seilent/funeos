@@ -22,7 +22,9 @@ std::string stream_home_sub(const std::vector<StreamRow>& rows, int max64,
                             const std::function<int(const std::string&)>& width64)
 {
     std::string in;
+    bool login = false;
     for (const StreamRow& r : rows) {
+        login = login || r.can_login;
         if (r.signed_in != 1)
             continue;
         std::string more = in.empty() ? r.name : in + " " + r.name;
@@ -30,7 +32,7 @@ std::string stream_home_sub(const std::vector<StreamRow>& rows, int max64,
             break;
         in = more;
     }
-    return in.empty() ? "not signed in" : in;
+    return !in.empty() ? in : login ? "not signed in" : "";
 }
 
 std::vector<std::string> stream_split(const std::string& text, int max64,

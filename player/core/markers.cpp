@@ -87,6 +87,12 @@ void Markers::heartbeat(int64_t now)
     }
 }
 
+void Markers::scanned()
+{
+    if (!put(dir_ + "/funeos.scanned", ""))
+        fprintf(stderr, "funeos: %s/funeos.scanned not written\n", dir_.c_str());
+}
+
 void Markers::poweroff() { put(dir_ + "/funeos.poweroff", ""); }
 
 void Markers::recovery() { put(dir_ + "/funeos.recovery", ""); }

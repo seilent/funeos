@@ -12,6 +12,7 @@ public:
     void stamp(const char* name, int64_t boot_ms);
     void first_frame(int64_t now_ms);
     void heartbeat(int64_t now_ms);
+    void scanned();
     void stop();
     void poweroff();
     void recovery();

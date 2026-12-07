@@ -12170,6 +12170,8 @@ int main(int argc, char** argv)
         if (!mount_watch.out())
             watch_library();
     ident.wire(library, persist, dirs.data, &net_clock);
+    if constexpr (board::kRescue)
+        library.on_scanned = [&mk] { mk.scanned(); };
     if (library.start(so, &persist, scan_now, sys_on))
         watch(library.event_fd());
     auto mount_poll = [&] { mount_watch.poll(); };

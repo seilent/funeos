@@ -1699,6 +1699,7 @@ cardfw_mark() {
     local x
     [ ! -d "$t/funeos.cardfw.run" ] && cardfw_marker || return 0
     [ -e "$t/funeos.home" ] || [ -e "$t/funeos.late" ] || return 0
+    [ -e "$t/funeos.scanned" ] || [ -e "$t/funeos.healthy" ] || return 0
     sd_rw || return 0
     x=
     read -r x 2> /dev/null < "$k/functions/mass_storage.0/lun.0/file"
@@ -3388,7 +3389,8 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         fi
         rm -f "$t/funeos.stop" "$t/funeos.healthy" "$t/funeos.n0" "$t/funeos.poweroff" \
             "$t/funeos.recovery" "$t/funeos.hb" "$t/funeos.memgate.exit" "$t/funeos.home" "$t/funeos.reboot" \
-            "$t/funeos.rtkill" "$t/funeos.rtkill.tmp" "$t/funeos.rescue" "$t/funeos.player" "$t/funeos.plgl"
+            "$t/funeos.rtkill" "$t/funeos.rtkill.tmp" "$t/funeos.rescue" "$t/funeos.player" "$t/funeos.plgl" \
+            "$t/funeos.scanned"
         [ $webkeep = 1 ] || rm -f "$t/funeos.web"
         webkeep=0
         seen_h=0

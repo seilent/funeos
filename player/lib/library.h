@@ -158,6 +158,7 @@ public:
     ScanStats last() const;
     std::function<CardPin(const std::string&, const CardId&, std::function<void(const CardPin&)>)> card_pin;
     LogSeam log_seam;
+    std::function<void()> on_scanned;
 
 private:
     void run();

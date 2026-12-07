@@ -627,6 +627,7 @@ void Library::run()
     boot_ = true;
     std::string err;
     std::shared_ptr<const Snapshot> cur;
+    bool marked = false;
     if (cards_)
         store_.finish_tmp();
     if (!cards_) {
@@ -794,11 +795,12 @@ void Library::run()
             auto t1 = std::chrono::steady_clock::now();
             keys_ms = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
         }
-        bool now_card;
+        bool now_card, quitting;
         size_t kept = keys.keep.size(), left = 0, old = keys.old.size();
         {
             std::lock_guard<std::mutex> l(mu_);
             now_card = gen == card_gen_;
+            quitting = quit_;
             fresh = fresh && now_card;
             last_ = st;
             if (now_card && (st.status == ScanStatus::Done || st.raw_defect)) {
@@ -869,6 +871,10 @@ void Library::run()
                 ack_ = gen_.load();
         }
         cv_.notify_all();
+        if (on_scanned && !marked && !quitting) {
+            marked = true;
+            on_scanned();
+        }
         if (done)
             log_info("funeos: scan artist keys %zu kept, %zu left, %zu old in %lld ms\n", kept, left, old, keys_ms);
         if (fresh)

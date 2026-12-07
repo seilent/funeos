@@ -189,6 +189,7 @@ void Fetch::set_take(uint8_t bit, int64_t now, const FetchFacts& f)
     t.down = f.s.up ? -1 : now;
     t.up_at = f.s.up ? now : -1;
     t.linked = f.s.up;
+    t.brought = !f.s.up;
     t.stuck = -1;
     t.waited = false;
     if (bit == kTakeRide)
@@ -706,7 +707,7 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
         set_take(kTakeRide, now, f);
     }
     if (wake_ask_ >= 0) {
-        if ((form_ || wake_wants_) && (only_takes_ & kTakeWake)) {
+        if ((form_ || wake_wants_) && !f.s.bt_audio && (only_takes_ & kTakeWake)) {
             slice_.clear();
             for (const Want& w : win_)
                 if (able(w, kTakeWake, f, now))
@@ -726,7 +727,8 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
                         return w && able(*w, kTakeWake, f, now);
                     });
         if ((quiet_ && !form_) || f.s.storage || f.s.netoff || !f.s.radio_ok || f.s.sleep || !left ||
-            now - wake_at_ >= kFetchWakeMs || (!f.s.idle_long && !busy) || gone)
+            (f.s.bt_audio && take(kTakeWake).brought) || now - wake_at_ >= kFetchWakeMs ||
+            (!f.s.idle_long && !busy) || gone)
             clear_take(kTakeWake);
         else if (!form_)
             wait_rule(kTakeWake, now, f);
@@ -741,8 +743,11 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
     if (mask_ & kTakePlay) {
         Take& t = take(kTakePlay);
         bool gone = no_link(kTakePlay, now, f), miss = !t.linked;
-        if (hard || !cw || !able(*cw, kTakePlay, f, now) || (board::kLpaSleep && f.lpa_drop) ||
-            (t.up_at >= 0 && now - t.up_at >= kFetchAskMs)) {
+        if (f.s.bt_audio && t.brought) {
+            clear_take(kTakePlay);
+            play_took_ = false;
+        } else if (hard || !cw || !able(*cw, kTakePlay, f, now) || (board::kLpaSleep && f.lpa_drop) ||
+                   (t.up_at >= 0 && now - t.up_at >= kFetchAskMs)) {
             clear_take(kTakePlay);
         } else if (gone) {
             clear_take(kTakePlay);
@@ -751,9 +756,9 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
         } else {
             wait_rule(kTakePlay, now, f);
         }
-    } else if (!play_took_ && cw && !hard && f.s.timed && !low && !(board::kLpaSleep && f.lpa_off) &&
-               (only_takes_ & kTakePlay) && able(*cw, kTakePlay, f, now) && cadence &&
-               retake_ok(kTakePlay, now, f)) {
+    } else if (!play_took_ && cw && !hard && !f.s.bt_audio && f.s.timed && !low &&
+               !(board::kLpaSleep && f.lpa_off) && (only_takes_ & kTakePlay) && able(*cw, kTakePlay, f, now) &&
+               cadence && retake_ok(kTakePlay, now, f)) {
         set_take(kTakePlay, now, f);
         play_took_ = (mask_ & kTakePlay) != 0;
     }
@@ -770,7 +775,7 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
             }
             if (o_.scrob)
                 o_.scrob->radio_missed();
-        } else if (hard || !any(kTakeCharge, f, now)) {
+        } else if (hard || !any(kTakeCharge, f, now) || (f.s.bt_audio && t.brought)) {
             clear_take(kTakeCharge);
         } else if (gone) {
             clear_take(kTakeCharge);
@@ -779,11 +784,11 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
         } else {
             wait_rule(kTakeCharge, now, f);
         }
-    } else if (power_at_ >= 0 && now - power_at_ >= kFetchPowerMs && !hard && (only_takes_ & kTakeCharge) &&
-               any(kTakeCharge, f, now) && cadence && retake_ok(kTakeCharge, now, f)) {
+    } else if (power_at_ >= 0 && now - power_at_ >= kFetchPowerMs && !hard && !f.s.bt_audio &&
+               (only_takes_ & kTakeCharge) && any(kTakeCharge, f, now) && cadence && retake_ok(kTakeCharge, now, f)) {
         set_take(kTakeCharge, now, f);
     }
-    wake_wants_ = kFetchWake && !quiet_ && card_ok_ && !f.power && f.s.battery >= kScrobBattery &&
+    wake_wants_ = kFetchWake && !quiet_ && card_ok_ && !f.power && !f.s.bt_audio && f.s.battery >= kScrobBattery &&
                   (only_takes_ & kTakeWake) && any(kTakeWake, f, now);
 }
 

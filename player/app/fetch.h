@@ -152,7 +152,7 @@ private:
     };
     struct Take {
         int64_t down = -1, up_at = -1, stuck = -1, retake = -1;
-        bool linked = false, waited = false, wait_screen = false;
+        bool linked = false, waited = false, wait_screen = false, brought = false;
         uint32_t wait_gen = 0;
     };
     struct Gate {

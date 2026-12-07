@@ -2082,30 +2082,70 @@ std::string mvclip_song(bool latin, const std::string& form, int64_t& len)
                                 "It turns into your song", "Until the morning breaks", "I will be waiting here",
                                 "Even if the clock stands still", "Something keeps on ringing",
                                 "All the words I could not find", "I gave them to the wind"};
-    const std::string forms[] = {"plain", "sub", "long", "blank", "dense", "burst", "sparse"};
+    const char* const roma[] = {"madobe ni oita aoi bin", "gogo no hikari ga koborete iku",
+                                "furui chizu wo yubi de nazoru", "shiranai machi no namae",
+                                "saka no ue kara umi ga mieta", "kazami no tori ga mawatte iru",
+                                "nooto no sumi ni egaita hoshi", "kane no oto ga tooku de hibiku",
+                                "ameagari no ishidatami", "kasa wo tatande arukidasu", "mizutamari ni utsuru kumo",
+                                "chiisana hashi wo watattara", "akari ga hitotsu mata hitotsu",
+                                "namae wo yobu koe ga shita", "furikaereba yuuyake", "kage ga futatsu nobite iku",
+                                "sora no mukou e", "te wo nobashite", "hikari no tsubu wo atsumete",
+                                "kimi no uta ni naru", "yoru ga akeru made", "koko de matte iru",
+                                "tokei no hari ga tomatte mo", "mune no oku de naritsuzukeru",
+                                "kotoba ni naranai omoi wo", "sotto kaze ni azuketa"};
+    const std::string forms[] = {"plain", "sub", "long", "ruby", "longsub", "longtag", "blank", "dense", "burst",
+                                 "sparse"};
     if (std::find(std::begin(forms), std::end(forms), form) == std::end(forms))
         return {};
     const int64_t step = form == "dense" ? 1500 : form == "sparse" ? 7000 : 3500;
+    const bool joined = form == "long" || form == "ruby";
     auto text = [&](int k, bool other) {
         bool lat = latin != other;
         const char* const* set = lat ? word : kana;
         std::string t = set[k];
-        for (int j = 1; form == "long" && j <= (lat ? 2 : 3); j++)
+        for (int j = 1; joined && j <= (lat ? 2 : 3); j++)
             t += std::string(lat ? ", " : "、") + set[(k + 6 * j + 1) % 26];
         return t;
     };
     std::string lrc;
-    auto stamp = [&](int64_t at, const std::string& t) {
-        char tag[32];
-        snprintf(tag, sizeof tag, "[%02lld:%02lld.%02lld]", (long long)(at / 60000), (long long)(at / 1000 % 60),
-                 (long long)(at / 10 % 100));
-        lrc += tag + t + "\n";
+    auto tag = [](int64_t at, char open, char close) {
+        char t[32];
+        snprintf(t, sizeof t, "%c%02lld:%02lld.%02lld%c", open, (long long)(at / 60000), (long long)(at / 1000 % 60),
+                 (long long)(at / 10 % 100), close);
+        return std::string(t);
     };
+    auto stamp = [&](int64_t at, const std::string& t) { lrc += tag(at, '[', ']') + t + "\n"; };
     int64_t at = 17000;
+    auto spoken = [&](int k, int64_t next) {
+        std::string r = roma[k], t;
+        for (int j = 1; j <= 3; j++)
+            r += std::string(", ") + roma[(k + 6 * j + 1) % 26];
+        int64_t n = std::count(r.begin(), r.end(), ' ') + 1, w = 0;
+        for (size_t a = 0; a <= r.size(); w++) {
+            size_t b = std::min(r.find(' ', a), r.size());
+            t += tag(at + next * w / n, '<', '>') + r.substr(a, b - a) + (b < r.size() ? " " : "");
+            a = b + 1;
+        }
+        return t;
+    };
+    auto letters = [](const std::string& s) {
+        return std::count_if(s.begin(), s.end(), [](char c) { return ((unsigned char)c & 0xC0) != 0x80; });
+    };
+    auto told = [&](int k) {
+        bool lat = !latin;
+        std::string t = text(k, true);
+        for (int j = 1; letters(t) <= 45; j++)
+            t += std::string(lat ? ", " : "、") + (lat ? word : kana)[(k + 6 * j + 1) % 26];
+        return t;
+    };
     auto sing = [&](int k, int64_t next) {
         stamp(at, text(k, false));
         if (form == "sub")
             stamp(at, text(k, true));
+        if (form == "ruby" && !latin)
+            lrc += "[ro:]" + spoken(k, next) + "\n";
+        if (form == "longsub")
+            lrc += "[tr:]" + told(k) + "\n";
         if (form == "blank")
             stamp(at + next / 2, "");
         at += next;
@@ -2206,7 +2246,8 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
             styles += std::string(!i ? "" : i + 1 < (int)MvStyle::Count ? ", " : " or ") + mv_style_word((MvStyle)i);
         fprintf(stderr,
                 "funeos: FUNEOS_SHOT_SCREEN mvclip[:SECONDS[:latin][:STYLE][:song:FORM[:flat|:peak]]"
-                "[:cover=FILE][:touch=MS|:key=MS]], STYLE %s, FORM plain, sub, long, blank, dense, burst or sparse, "
+                "[:cover=FILE][:touch=MS|:key=MS]], STYLE %s, FORM plain, sub, long, ruby, longsub, longtag, blank, "
+                "dense, burst or sparse, "
                 "FILE a picture in FUNEOS_SHOT_PICTURES as the folder art in place of flat or peak, MS with its wake "
                 "or fade inside SECONDS, FUNEOS_SHOT the frames dir\n",
                 styles.c_str());
@@ -2231,6 +2272,10 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     const std::string latin_cue = "TITLE \"Harbour Letters\"\nPERFORMER \"Lantern Hill\"\nFILE \"mv.flac\" WAVE\n"
                                   "  TRACK 01 AUDIO\n    TITLE \"Morning Platform\"\n    PERFORMER \"Lantern Hill\"\n"
                                   "    INDEX 01 00:00:00\n";
+    const std::string tag_cue = "TITLE \"Harbour Letters\"\nPERFORMER \"Lantern Hill and the Copper Kettle Choir\"\n"
+                                "FILE \"mv.flac\" WAVE\n  TRACK 01 AUDIO\n"
+                                "    TITLE \"Morning Platforms Where the Harbour Lanterns Wait for a Tide\"\n"
+                                "    PERFORMER \"Lantern Hill and the Copper Kettle Choir\"\n    INDEX 01 00:00:00\n";
     const std::string latin_lrc = "[00:04.00]Wild\n"
                                   "[00:06.80]Her salt flora\n"
                                   "[00:09.60]Lost spray sailboat up her lull egos gray eon by eon\n"
@@ -2251,7 +2296,8 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
                                  "[00:27.20]線路沿いの坂道を君と歩いた日の、ちいさな約束を今もまだ覚えている\n"
                                  "[00:29.80]星の上へ渡ろう\n"
                                  "[00:31.60]ふたりの影を連れて\n";
-    const std::string &cue = latin ? latin_cue : kana_cue, &lrc = !song.empty() ? song : latin ? latin_lrc : kana_lrc;
+    const std::string &cue = form == "longtag" ? tag_cue : latin ? latin_cue : kana_cue,
+                      &lrc = !song.empty() ? song : latin ? latin_lrc : kana_lrc;
     std::vector<uint8_t> flac, jpg;
     bool built = mkdirs(root) && mkdirs(data) && mkdirs(run) && mkdirs(arts) &&
                  read_file(paths().root + "/flac/cjk.flac", flac, 64 << 20) &&
@@ -2391,6 +2437,9 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     printf("funeos: mvclip ops %s peak %d least room %d drops %u fx drops %u\n", mv_style_word(style),
            app.saver().mv_ops_peak(), app.saver().mv_ops_least(), app.saver().mv_drops(), app.saver().mv_fx_drops());
     printf("funeos: mvclip %d s: %d frames -> %s\n", secs, idx, out.c_str());
+    RasterUse ru = raster_take();
+    log_info("funeos: raster peak mvclip %s: %u B, touch %zu B, range %zu B, tails %u\n", mv_style_word(style), ru.peak,
+             board::kRasterTouch, board::kRasterRange, ru.tails);
     return 0;
 }
 #endif

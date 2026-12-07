@@ -1,0 +1,138 @@
+From: seilent <github@seilent.net>
+Date: Mon, 7 Dec 2026 22:20:00 +0900
+Subject: [PATCH] usb: dwc2 parses the newest of back to back setup packets
+
+In buffer DMA mode ctrl_buff is mapped once for its three SETUP slots. A
+SETUP completion counts the packets the core wrote from the 7 bit DOEPTSIZ0
+XferSize and parses the newest. Past three, ep0 stalls with an error and no
+SETUP is parsed.
+
+--- a/drivers/usb/dwc2_new/core.h
++++ b/drivers/usb/dwc2_new/core.h
+@@ -1213,6 +1213,8 @@
+ 	struct usb_request *ctrl_req;
+ 	void *ep0_buff;
+ 	void *ctrl_buff;
++	dma_addr_t setup_dma;
++	u8 setup_slot;
+ 	enum dwc2_ep0_state ep0_state;
+ 	unsigned delayed_status : 1;
+ 	u8 test_mode;
+--- a/drivers/usb/dwc2_new/gadget.c
++++ b/drivers/usb/dwc2_new/gadget.c
+@@ -437,6 +437,12 @@
+ {
+ 	struct usb_request *req = &hs_req->req;
+ 
++	if (req == hsotg->ctrl_req && !using_desc_dma(hsotg)) {
++		dma_sync_single_for_cpu(hsotg->dev, hsotg->setup_dma,
++					DWC2_SETUP_BUFF_SIZE, DMA_FROM_DEVICE);
++		return;
++	}
++
+ 	usb_gadget_unmap_request(&hsotg->gadget, req, hs_ep->map_dir);
+ }
+ 
+@@ -1258,6 +1264,14 @@
+ 	int ret;
+ 
+ 	hs_ep->map_dir = hs_ep->dir_in;
++	if (req == hsotg->ctrl_req && !using_desc_dma(hsotg)) {
++		req->dma = hsotg->setup_dma;
++		dma_sync_single_for_device(hsotg->dev, hsotg->setup_dma,
++					   DWC2_SETUP_BUFF_SIZE,
++					   DMA_FROM_DEVICE);
++		return 0;
++	}
++
+ 	ret = usb_gadget_map_request(&hsotg->gadget, req, hs_ep->dir_in);
+ 	if (ret)
+ 		goto dma_error;
+@@ -2029,7 +2043,8 @@
+ 	if (req->actual == 0)
+ 		dwc2_hsotg_enqueue_setup(hsotg);
+ 	else
+-		dwc2_hsotg_process_control(hsotg, req->buf);
++		dwc2_hsotg_process_control(hsotg,
++					   req->buf + 8 * hsotg->setup_slot);
+ 	spin_unlock(&hsotg->lock);
+ }
+ 
+@@ -2061,6 +2076,7 @@
+ 	hsotg->eps_out[0]->dir_in = 0;
+ 	hsotg->eps_out[0]->send_zlp = 0;
+ 	hsotg->ep0_state = DWC2_EP0_SETUP;
++	hsotg->setup_slot = 0;
+ 
+ 	ret = dwc2_hsotg_ep_queue(&hsotg->eps_out[0]->ep, req, GFP_ATOMIC);
+ 	if (ret < 0) {
+@@ -2408,6 +2424,22 @@
+ 	return bytes_rem;
+ }
+ 
++static unsigned int dwc2_hsotg_count_setups(struct dwc2_hsotg *hsotg,
++					    unsigned int loaded)
++{
++	u32 left = dwc2_readl(hsotg, DOEPTSIZ0) & DOEPTSIZ0_XFERSIZE_MASK;
++	unsigned int n = ((loaded - left) & DOEPTSIZ0_XFERSIZE_MASK) / 8;
++
++	if (n > 3) {
++		dev_err_ratelimited(hsotg->dev,
++				    "ep0 stall on %u back to back setups\n", n);
++		dwc2_set_bit(hsotg, DIEPCTL0, DXEPCTL_STALL);
++		dwc2_set_bit(hsotg, DOEPCTL0, DXEPCTL_STALL);
++	}
++
++	return n;
++}
++
+ /**
+  * dwc2_hsotg_handle_outdone - handle receiving OutDone/SetupDone from RXFIFO
+  * @hsotg: The device instance
+@@ -2441,7 +2473,17 @@
+ 	if (using_desc_dma(hsotg))
+ 		size_left = dwc2_gadget_get_xfersize_ddma(hs_ep);
+ 
+-	if (using_dma(hsotg)) {
++	if (req == hsotg->ctrl_req && using_dma(hsotg) &&
++	    !using_desc_dma(hsotg)) {
++		unsigned int n = dwc2_hsotg_count_setups(hsotg,
++							 hs_ep->size_loaded);
++
++		req->actual = 0;
++		if (n && n <= 3) {
++			hsotg->setup_slot = n - 1;
++			req->actual = 8;
++		}
++	} else if (using_dma(hsotg)) {
+ 		unsigned int size_done;
+ 
+ 		/*
+@@ -5215,6 +5257,17 @@
+ 		return -ENOMEM;
+ 	}
+ 
++	if (using_dma(hsotg) && !using_desc_dma(hsotg)) {
++		hsotg->setup_dma = dma_map_single(dev, hsotg->ctrl_buff,
++						  DWC2_SETUP_BUFF_SIZE,
++						  DMA_FROM_DEVICE);
++		if (dma_mapping_error(dev, hsotg->setup_dma)) {
++			dwc2_hsotg_ep_free_request(&hsotg->eps_out[0]->ep,
++						   hsotg->ctrl_req);
++			return -ENOMEM;
++		}
++	}
++
+ 	/* initialise the endpoints now the core has been initialised */
+ 	for (epnum = 0; epnum < hsotg->num_of_eps; epnum++) {
+ 		if (hsotg->eps_in[epnum])
+@@ -5244,6 +5297,9 @@
+ 
+ 	usb_del_gadget_udc(&hsotg->gadget);
+ 	dwc2_hsotg_ep_free_request(&hsotg->eps_out[0]->ep, hsotg->ctrl_req);
++	if (using_dma(hsotg) && !using_desc_dma(hsotg))
++		dma_unmap_single(hsotg->dev, hsotg->setup_dma,
++				 DWC2_SETUP_BUFF_SIZE, DMA_FROM_DEVICE);
+ 
+ 	return 0;
+ }

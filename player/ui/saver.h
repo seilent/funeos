@@ -307,7 +307,7 @@ public:
     static void mv_unview(const MvPose& ps, double qx, double qy, double& px, double& py);
     static void mv_toview(const MvPose& ps, double px, double py, double& qx, double& qy);
     static bool mv_reach(const std::vector<char>& busy, int h, int mid);
-    static std::vector<fx> mv_sizes(bool big, size_t& nbig, size_t& cols);
+    static std::vector<fx> mv_sizes(bool big, size_t& nbig, size_t& cols, fx g);
     static int mv_tall(const MvLine& l, const Words& w, int32_t wide64, int shaped, const std::vector<int>& pitch,
                        const std::vector<int>& rpitch, int sub_pitch, int* low);
     static std::vector<uint32_t> mv_score(const std::vector<uint32_t>& map);

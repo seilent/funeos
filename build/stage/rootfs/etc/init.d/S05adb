@@ -68,7 +68,11 @@ gadget() {
     echo 0x18d1 > "$g/idVendor"
     echo 0xd002 > "$g/idProduct"
     echo 0x200 > "$g/bcdUSB"
-    echo 0x101 > "$g/bcdDevice"
+    if [ "$b" = dx160 ]; then
+        echo 0x103 > "$g/bcdDevice"
+    else
+        echo 0x101 > "$g/bcdDevice"
+    fi
     mkdir -p "$g/strings/0x409"
     echo fune > "$g/strings/0x409/manufacturer"
     echo "fune $b" > "$g/strings/0x409/product"

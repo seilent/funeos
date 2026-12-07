@@ -161,6 +161,18 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | AICSemi AIC8800 driver (`aic8800_bsp`, `aic8800_btlpm`, `aic8800_fdrv`), patched (`kernel/boards/r1/aic8800/`) | radxa-pkg `b6e136a9` (`5.0+git20260123.5f7be68d-11`) | GPL-2 (the archive's `debian/copyright`); the modules declare `MODULE_LICENSE("GPL")` | https://github.com/radxa-pkg/aic8800 | `aic8800-b6e136a9fe30a4babf0dde5ba9d02313e1c99c30.tar.gz` (sha256 `69200aa0bf268e480af6f6ba4fa472f5bf6869341062c32b627c8cd6f64f88b4`), `funeos-kernel-<tree hash>.tar.gz` |
 | AICSemi AIC8800D80 firmware (`/lib/firmware/aic8800D80/`) | radxa-pkg `b6e136a9` (`5.0+git20260123.5f7be68d-11`) | no license text; the archive's `debian/copyright` lists `src/*` as GPL-2 | https://github.com/radxa-pkg/aic8800 | `aic8800-b6e136a9fe30a4babf0dde5ba9d02313e1c99c30.tar.gz` |
 
+## Sony NW-A105 Kernel (`a105.upt`)
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| Linux, Sony's NW-A105 GPL source (`kernel_imx`: NXP linux-imx `p9.0.0_1.0.0-ga` with Sony's changes; the `Image` in `boot.img`, the DTBs in `dtbo.img`) | 4.14.78 | GPL-2.0-only | https://prodgpl.blob.core.windows.net/download/Audio/20211022/gpl_source.tgz, sha256 `cd8942393d154c3ff72dd0c85cd32b7b0a3c60e20afd89e7b40a7d2454319d3f` | `funeos-a105-kernel.tar.gz` (the patched `kernel_imx` tree, `build/a105/kernel/` as `kernel/`: patches, config, build scripts, and the kernel table as `kernel/kernel.txt`) |
+| funeOS kernel patches and build scripts (`build/a105/kernel/`) | this repo | GPL-2.0-only | this repo | `funeos-a105-kernel.tar.gz` |
+| exFAT driver, imported (patch 0012) | linux-exfat-oot `68072a2` | GPL-2.0-or-later; the up-case table in `fs/exfat/nls.c` CC BY 4.0 | https://github.com/namjaejeon/linux-exfat-oot | `funeos-a105-kernel.tar.gz` |
+| Linux exFAT fixes, backported (patches 0013 to 0038, each commit named in its patch) | 26 commits | GPL-2.0-or-later | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git | `funeos-a105-kernel.tar.gz` |
+| Linux commits, backported (patches 0010, 0042, 0043) | `ec841b8d73cf`, `ca8d18aa7b0f`, `1c2e54fbf1da`, `75e5b4849b81` | GPL-2.0-only; `f_fs.c` and `composite.c` GPL-2.0-or-later | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git | `funeos-a105-kernel.tar.gz` |
+| Vivante galcore GPU driver in Sony's tree, built in, with NXP linux-imx commits `791ea1313a06` and `51ee01ba9253` backported (patches 0002, 0003) | 6.2.4.p4.190076 | MIT or GPL-2.0-or-later, used under GPL-2.0-or-later | https://github.com/nxp-imx/linux-imx | `funeos-a105-kernel.tar.gz` |
+| `wlan.ko` (`/lib/modules/4.14.78-g69dd21e/`), Qualcomm qcacld-2.0 in Sony's tree (`drivers/net/wireless/qcacld-2.0_sony`), built in the same tree | 4.5.25.4.004 | ISC, parts under BSD style terms (`NOTICE`) | https://prodgpl.blob.core.windows.net/download/Audio/20211022/gpl_source.tgz | `funeos-a105-kernel.tar.gz` |
+
 ## Overlay Files
 
 | File | Derived from | License |
@@ -233,6 +245,9 @@ These parts of the images are not built here.
   Bluetooth power device and driver (`build/lib/cywdhdfix.py`), with no source offer
 - R1: the AIC8800D80 firmware from the AICSemi archive, with no license text
 - AP80: HiBy's stock 3.10 kernel and rootfs
+- NW-A105: the Wi-Fi and QCA Bluetooth firmware stay on the unit's own vendor partition and load from
+  `/vendor/firmware`; the image holds only two links to the Bluetooth files (`rampatch_tlv_3.2.tlv`,
+  `nvm_tlv_3.2.bin`) in `/lib/firmware/qca/`
 - DX160: iBasso's 4.4.103 kernel and dtb (the dtb with one pin group added), and from the 1.09 OTA vendor tree
   `bcmdhd.ko` (DHD 1.579.77.41.2, modinfo `license=GPL and additional rights`), `fw_bcm43455c0_ag.bin`,
   `nvram_ap6255.txt` and `BCM4345C0.hcd` for the AP6255, `fw_bcm43456c5_ag.bin`, `nvram_ap6256.txt` and

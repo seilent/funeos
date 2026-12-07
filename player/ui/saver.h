@@ -205,7 +205,7 @@ public:
     };
     struct MvCue {
         uint16_t ev = 0;
-        int64_t from = 0, to = 0;
+        int64_t from = 0, to = 0, fade = 0;
         int line = -1, run = 0, page = -1;
     };
     struct MvSpan {

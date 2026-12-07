@@ -6462,6 +6462,11 @@ void Saver::mv_cues(MvPlan& p)
             break;
         }
     }
+    for (MvCue& c : p.cues) {
+        c.fade = c.to;
+        if (c.to == p.end)
+            c.to = kNever;
+    }
     std::stable_sort(p.cues.begin(), p.cues.end(), [](const MvCue& a, const MvCue& b) { return a.from < b.from; });
     p.ev_at.assign((size_t)k.n_events + 1, 0);
     for (const MvCue& c : p.cues)
@@ -11610,7 +11615,7 @@ std::shared_ptr<const Saver::MvPages> Saver::mv_pages(const std::shared_ptr<cons
             int64_t reveal = r.show + mv_page_at(k, g, r.row, lead, r.fixed) +
                              std::max<int64_t>(0, glyphs(g) - 1) * r.step + ms(mv_layout(k, lead).move_ms);
             c.from = (ev.shown ? r.to : ev.reveal ? reveal : r.show) + ev.offset_ms;
-            c.to = ev.dur_ms > 0 ? c.from + ev.dur_ms : r.to;
+            c.fade = c.to = ev.dur_ms > 0 ? c.from + ev.dur_ms : r.to;
             if (ev.shown)
                 c.from = std::max(c.from, r.from);
             c.page = (int)x;
@@ -11803,7 +11808,7 @@ bool Saver::mv_lay_word(MvSlot& s, const MvCue& c)
     for (const char *p0 = t.data(), *e0 = p0 + t.size(); p0 < e0 && !cjk;)
         cjk = cjk_cp(utf8_next(p0, e0));
     int64_t type = std::max<int64_t>(1, ms(lay.stagger_ms));
-    int most = (int)std::max<int64_t>(1, (c.to - c.from) / type);
+    int most = (int)std::max<int64_t>(1, (c.fade - c.from) / type);
     s.gen = ++mv_slot_gen_;
     auto glyphs = [&](const TextStyle& ts) {
         std::vector<MvGlyph> out;
@@ -11869,7 +11874,7 @@ bool Saver::mv_lay_word(MvSlot& s, const MvCue& c)
         }
     }
     int64_t step = cjk ? type
-                       : std::min<int64_t>(type, std::max<int64_t>(1, (c.to - c.from - ms(lay.in_ms)) /
+                       : std::min<int64_t>(type, std::max<int64_t>(1, (c.fade - c.from - ms(lay.in_ms)) /
                                                                           (int64_t)std::max<size_t>(1, s.g.size())));
     for (size_t q = 0; q < s.g.size(); q++)
         s.g[q].at = ms(lay.in_ms) + (int64_t)q * step;
@@ -12968,7 +12973,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
     const MvPlan& sp = *s.plan;
     int64_t edge = std::max<int64_t>(1, ms(tok::motion_mvOut));
     auto pull_of = [&](const MvCue& c, const MvEvent& ce) {
-        pull = std::max(pull, (fx)std::lround(kOne * mv_pull_level(ce, c.from, c.to, pos)));
+        pull = std::max(pull, (fx)std::lround(kOne * mv_pull_level(ce, c.from, c.fade, pos)));
     };
     for (uint16_t ev = 0; ev < sp.look->n_events; ev++) {
         const MvEvent& ce = sp.look->events[ev];
@@ -12980,7 +12985,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
             if (pos >= c.to)
                 continue;
             bare = bare || ce.bare;
-            field = field || (bars && (ce.cut || std::min(pos - c.from, c.to - pos) >= edge));
+            field = field || (bars && (ce.cut || std::min(pos - c.from, c.fade - pos) >= edge));
             if (blur && s.page < 0 && c.line == s.phrase)
                 pull_of(c, ce);
         }
@@ -14109,7 +14114,7 @@ void Saver::mv_prism_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e
     const Rect& cell = j->cell[(size_t)j->first[e.sprite]];
     int w = cell.x1 - cell.x0, h = cell.y1 - cell.y0, n = k.n_hues;
     int step = std::max(1, (int)std::lround((w - h * kMvArcSag) / 2)), span = w + (n - 1) * step;
-    fx t = ratio(pos - c.from, std::max<int64_t>(1, c.to - c.from));
+    fx t = ratio(pos - c.from, std::max<int64_t>(1, c.fade - c.from));
     int x0 = -span + fx_round(fx_mul(fx_int(kPortraitW + span), t)), y0 = (kPortraitH - h) / 2;
     MvQuads qd{f, op, end, kMvMask, mv_fx_drop_};
     for (int i = 0; i < n; i++)
@@ -14129,7 +14134,7 @@ void Saver::mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, 
     if (e.at == MvMark::Page) {
         for (size_t x = 0; mv_pages_ && mv_pages_->look == p.look && x < mv_pages_->cues.size(); x++)
             if (const MvCue& c = mv_pages_->cues[x]; c.ev == ev && c.from <= pos && pos < c.to) {
-                int64_t fade = std::max<int64_t>(1, ms(tok::motion_mvOut)), edge = std::min(pos - c.from, c.to - pos);
+                int64_t fade = std::max<int64_t>(1, ms(tok::motion_mvOut)), edge = std::min(pos - c.from, c.fade - pos);
                 int ea = edge < fade && !e.cut ? (int)(a * edge / fade) : a;
                 if (e.kind == MvEvKind::Bars)
                     mv_bars_ops(f, pos, c, e, ea, op, end);
@@ -14155,7 +14160,7 @@ void Saver::mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, 
                 if (pos >= c.to)
                     continue;
                 lo = lo < 0 ? b : lo;
-                int64_t edge = std::min(pos - c.from, c.to - pos);
+                int64_t edge = std::min(pos - c.from, c.fade - pos);
                 ea = std::max(ea, edge < fade ? (int)(a * edge / fade) : a);
             }
         if (lo != ev)
@@ -14183,8 +14188,8 @@ void Saver::mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, 
         e.kind == MvEvKind::Prism) {
         int64_t fade = std::max<int64_t>(1, ms(tok::motion_mvOut));
         for (uint32_t x = p.live_at(ev, pos); x < p.cue_at(ev + 1) && p.cues[p.ev_cue[x]].from <= pos; x++)
-            if (const MvCue& c = p.cues[p.ev_cue[x]]; pos < c.to) {
-                int64_t edge = std::min(pos - c.from, c.to - pos);
+            if (const MvCue& c = p.cues[p.ev_cue[x]]; pos < c.to && (e.cut || pos < c.fade)) {
+                int64_t edge = std::min(pos - c.from, c.fade - pos);
                 int ea = edge < fade && !e.cut ? (int)(a * edge / fade) : a;
                 if (e.kind == MvEvKind::Sprite)
                     mv_sprite_ops(f, pos, e, ea, op, end);
@@ -14245,7 +14250,7 @@ void Saver::mv_bars_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e,
 int Saver::mv_fill_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op,
                        uint16_t end) const
 {
-    fx w = curve((Curve)e.curve, ratio(pos - c.from, c.to - c.from));
+    fx w = curve((Curve)e.curve, ratio(pos - c.from, c.fade - c.from));
     int qa = fx_mul(256, e.a + fx_mul(e.b - e.a, w)) * a >> 8;
     if (qa <= 0 || op >= end || f.n >= Frame::kOps - kMvTail)
         return 0;
@@ -14263,7 +14268,7 @@ void Saver::mv_spot_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e,
     const MvSprites* j = mv_sprites_ && mv_sprites_->done.load(std::memory_order_acquire) ? mv_sprites_.get() : nullptr;
     if (!j || j->sw <= 0 || !mv_plan_ || j->look != mv_plan_->look || e.reach <= 0)
         return;
-    fx t = ratio(pos - c.from, c.to - c.from), w = curve((Curve)e.curve, t);
+    fx t = ratio(pos - c.from, c.fade - c.from), w = curve((Curve)e.curve, t);
     int qa = fx_mul(256, e.a + fx_mul(e.b - e.a, w)) * a >> 8, r = px(e.reach);
     int cx = fx_round(fx_mul(e.side + fx_mul(e.side_to - e.side, t), fx_int(kPortraitW))),
         cy = fx_round(fx_mul(e.top + fx_mul(e.top_to - e.top, t), fx_int(kPortraitH)));
@@ -14298,8 +14303,9 @@ bool Saver::mv_hidden(int64_t pos, int a) const
     };
     auto covers = [&](const MvEvent& e, const MvCue& c) {
         if (full(e))
-            return e.cut || std::min(pos - c.from, c.to - pos) >= fade;
-        return fx_mul(256, e.a + fx_mul(e.b - e.a, curve((Curve)e.curve, ratio(pos - c.from, c.to - c.from)))) >= 256;
+            return e.cut || std::min(pos - c.from, c.fade - pos) >= fade;
+        return fx_mul(256, e.a + fx_mul(e.b - e.a, curve((Curve)e.curve, ratio(pos - c.from, c.fade - c.from)))) >=
+               256;
     };
     for (uint16_t ev = 0; ev < p.look->n_events; ev++) {
         const MvEvent& e = p.look->events[ev];
@@ -14440,7 +14446,7 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
             continue;
         if (live == 1 && at >= 0 && e.kind == MvEvKind::Fill && !e.hides) {
             const MvCue& q = mv_pages_->cues[(size_t)at];
-            fa = fx_mul(256, e.a + fx_mul(e.b - e.a, curve((Curve)e.curve, ratio(pos - q.from, q.to - q.from))));
+            fa = fx_mul(256, e.a + fx_mul(e.b - e.a, curve((Curve)e.curve, ratio(pos - q.from, q.fade - q.from))));
             frgb = !e.rim ? e.rgb : mv_lab_ && mv_rim_lab_ == mv_lab_ ? mv_rim_ : palette(dark_scheme()).bg;
             fold = fa > 0 ? at : -1;
         }
@@ -14470,7 +14476,7 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
     o->lift = e.lift;
     const MvBlur* bl = mv_blur_ && mv_blur_->done.load(std::memory_order_acquire) ? mv_blur_.get() : nullptr;
     double b = 0;
-    auto pull = [&](const MvCue& c, const MvEvent& ce) { b = std::max(b, 2 * mv_pull_level(ce, c.from, c.to, pos)); };
+    auto pull = [&](const MvCue& c, const MvEvent& ce) { b = std::max(b, 2 * mv_pull_level(ce, c.from, c.fade, pos)); };
     for (uint16_t ev = 0; pp && bl && !bl->lv[1].empty() && ev < pp->look->n_events; ev++)
         for (uint32_t x = pp->live_at(ev, pos);
              pp->look->events[ev].kind == MvEvKind::Blur && x < pp->cue_at(ev + 1) &&
@@ -14530,7 +14536,7 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
             const MvEvent& ev = pp->look->events[m];
             if (pos >= c.to)
                 continue;
-            int64_t fade = std::max<int64_t>(1, ms(tok::motion_mvOut)), edge = std::min(pos - c.from, c.to - pos);
+            int64_t fade = std::max<int64_t>(1, ms(tok::motion_mvOut)), edge = std::min(pos - c.from, c.fade - pos);
             int ma = fx_mul(256, ev.a);
             mono = std::max(mono, edge < fade ? (int)(ma * edge / fade) : ma);
         }
@@ -14985,7 +14991,7 @@ void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) cons
         for (size_t x = 0; ev.hides && x < mv_pages_->recs.size(); x++)
             if (const MvPageRec& r = mv_pages_->recs[x]; (ev.hides >> r.page & 1) && pos >= r.from && pos < r.to)
                 return false;
-        fx w = curve((Curve)ev.curve, ratio(pos - q->from, q->to - q->from));
+        fx w = curve((Curve)ev.curve, ratio(pos - q->from, q->fade - q->from));
         lift = std::min(256, fx_mul(256, ev.a + fx_mul(ev.b - ev.a, w)) * a >> 8);
         grey = (int)(rgb & 255);
         lat = t.n;

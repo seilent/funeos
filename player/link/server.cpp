@@ -307,6 +307,82 @@ void LinkServer::unlatch(const std::string& device, uint8_t kinds)
         latch_gap_[device] = -1;
 }
 
+void LinkServer::rx_ask(Peer& p, LinkCommand& c, int64_t now)
+{
+    bool on = c.body.u("on") != 0;
+    LinkResult r;
+    if (!c.body.has("on"))
+        r = LinkResult(proto::err::badValue);
+    else if (p.refused || !comp(p))
+        r = LinkResult(proto::err::refused);
+    if (!r.code && rx_defer_.gen) {
+        LinkResult o;
+        if (!app_.link_receiver_done(rx_defer_.gen, o)) {
+            app_.link_receiver_cancel(rx_defer_.gen);
+            o = LinkResult(proto::err::cancelled);
+        }
+        if (Peer* q = peer(rx_defer_.gen)) {
+            rx_reply(*q, rx_defer_.c, o, now);
+            if (q != &p)
+                next_at_ = now;
+        }
+        rx_defer_ = RxDefer();
+    }
+    if (!r.code) {
+        app_.link_receiver(on, p.device, p.gen);
+        if (!app_.link_receiver_done(p.gen, r)) {
+            log_info("funeos: companion RECEIVER_MODE seq %u %s, deferred\n", c.seq, on ? "on" : "off");
+            rx_defer_.gen = p.gen;
+            rx_defer_.drop_at = now + proto::requestTimeoutMs - kLinkSvcMarginMs;
+            rx_defer_.c.type = c.type;
+            rx_defer_.c.flags = c.flags;
+            rx_defer_.c.seq = c.seq;
+            c.deferred = true;
+            return;
+        }
+    }
+    rx_reply(p, c, r, now);
+}
+
+void LinkServer::rx_poll(int64_t now)
+{
+    if (!rx_defer_.gen)
+        return;
+    Peer* p = peer(rx_defer_.gen);
+    if (!p) {
+        log_info("funeos: companion RECEIVER_MODE seq %u dropped, session gone\n", rx_defer_.c.seq);
+        app_.link_receiver_cancel(rx_defer_.gen);
+        rx_defer_ = RxDefer();
+        return;
+    }
+    LinkResult r;
+    if (!app_.link_receiver_done(rx_defer_.gen, r)) {
+        if (now < rx_defer_.drop_at) {
+            if (next_at_ < 0 || rx_defer_.drop_at < next_at_)
+                next_at_ = rx_defer_.drop_at;
+            return;
+        }
+        app_.link_receiver_cancel(rx_defer_.gen);
+        r = LinkResult(proto::err::busy, "timeout");
+    }
+    LinkCommand c = std::move(rx_defer_.c);
+    rx_defer_ = RxDefer();
+    rx_reply(*p, c, r, now);
+    tick(*p, now);
+}
+
+void LinkServer::rx_reply(Peer& p, const LinkCommand& c, const LinkResult& r, int64_t now)
+{
+    const char* text = r.text ? r.text : link_err_text(r.code);
+    log_info("funeos: companion RECEIVER_MODE seq %u, %s\n", c.seq, r.code ? text : "ok");
+    if (!r.code)
+        p.s->reply(c, LinkWriter(), now);
+    else if (r.text == kCardUnavailable)
+        fail_card(p, c, now);
+    else
+        p.s->fail(c, r.code, text, now);
+}
+
 int64_t LinkServer::hold_until(int64_t now)
 {
     int64_t t = -1;
@@ -813,6 +889,7 @@ void LinkServer::poll(int64_t now)
     for (const auto& l : latch_)
         if (next_at_ < 0 || l.second.until < next_at_)
             next_at_ = l.second.until;
+    rx_poll(now);
     if (svc_)
         svc_poll(now);
     for (const auto& p : peers_)
@@ -1058,6 +1135,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return svc_keys(*p, c, now);
     if (c.type == m::SVC_LOGIN_START || c.type == m::SVC_LOGOUT)
         return svc_ask(*p, c, now);
+    if (c.type == m::RECEIVER_MODE)
+        return rx_ask(*p, c, now);
     if (c.type >= m::UPD_BEGIN && c.type <= m::UPD_ABORT)
         return update(*p, c, now);
     if (c.type >= m::PKG_BEGIN && c.type <= m::PKG_END)
@@ -3387,6 +3466,8 @@ uint64_t link_features(bool art)
         m |= 1ull << f::books;
     if (board::kPlayerPkg)
         m |= 1ull << f::playerPkg | 1ull << f::pkgGo;
+    if (board::kBtCleared && board::kCompanionCleared)
+        m |= 1ull << f::receiverMode;
     return m;
 }
 

@@ -241,6 +241,8 @@ void Bt::con_profile_input(uint32_t token, const std::string& method, const std:
 
 void Bt::command(const BtCommand& c, int64_t now)
 {
+    if (c.type == BtCommand::Role || c.type == BtCommand::PhoneSelect)
+        core_.role_ask();
     if (o_.companion_only && c.type != BtCommand::Companion && c.type != BtCommand::CompanionPair &&
         c.type != BtCommand::PairConfirm && c.type != BtCommand::Page && c.type != BtCommand::Suspend &&
         c.type != BtCommand::Resume && c.type != BtCommand::Radio)

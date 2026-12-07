@@ -88,6 +88,8 @@ int group_of(uint8_t type)
     case m::SVC_LOGOUT:
     case m::SVC_STATE:
         return proto::feature::svcAccount;
+    case m::RECEIVER_MODE:
+        return proto::feature::receiverMode;
     case m::APP_BEGIN:
     case m::APP_DATA:
     case m::APP_END:

@@ -10,7 +10,7 @@ dec hello 0.body.minor 0
 dec hello 0.body.appVersion 0.1.0
 act hello accept
 vec hello_reply dev
-hex hello_reply bc000101010001040046444350020200010003020024000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
+hex hello_reply bc000101010001040046444350020200010003020025000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
 hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ffff0000000000600e0400070000000f04000300000010040004000000111a00010a00
 hex hello_reply 6865616470686f6e6573020a004845414450484f4e4553111800010900626c7565746f6f7468020900424c5545544f4f54481201000012010001120100021201
 hex hello_reply 0003
@@ -21,7 +21,7 @@ dec hello_reply 0.flags 0x01
 dec hello_reply 0.seq 1
 dec hello_reply 0.body.magic 1346585670
 dec hello_reply 0.body.major 1
-dec hello_reply 0.body.minor 36
+dec hello_reply 0.body.minor 37
 dec hello_reply 0.body.board ap80
 dec hello_reply 0.body.version 20261016.9d125d2
 dec hello_reply 0.body.screenW 360
@@ -9365,3 +9365,156 @@ dec eq_preset_export_read_only 0.body.code 11
 dec eq_preset_export_read_only 0.body.text card read only
 dec eq_preset_export_read_only 0.body.detail check it on a computer
 act eq_preset_export_read_only accept
+vec hello_reply_bit33 dev
+hex hello_reply_bit33 3e00010101000104004644435002020001000302002500040200723105060076302e362e31060200e0010702002003080200000209020020030d0800ffffff7f
+hex hello_reply_bit33 03000000
+re hello_reply_bit33 hello
+dec hello_reply_bit33 0.len 62
+dec hello_reply_bit33 0.type HELLO
+dec hello_reply_bit33 0.flags 0x01
+dec hello_reply_bit33 0.seq 1
+dec hello_reply_bit33 0.body.magic 1346585670
+dec hello_reply_bit33 0.body.major 1
+dec hello_reply_bit33 0.body.minor 37
+dec hello_reply_bit33 0.body.board r1
+dec hello_reply_bit33 0.body.version v0.6.1
+dec hello_reply_bit33 0.body.screenW 480
+dec hello_reply_bit33 0.body.screenH 800
+dec hello_reply_bit33 0.body.backdropW 512
+dec hello_reply_bit33 0.body.backdropH 800
+dec hello_reply_bit33 0.body.features 15032385535
+act hello_reply_bit33 accept
+vec receiver_mode_on app
+hex receiver_mode_on 04004704500001010001
+dec receiver_mode_on 0.len 4
+dec receiver_mode_on 0.type RECEIVER_MODE
+dec receiver_mode_on 0.flags 0x04
+dec receiver_mode_on 0.seq 80
+dec receiver_mode_on 0.body.on true
+act receiver_mode_on accept
+vec receiver_mode_off app
+hex receiver_mode_off 04004704500001010000
+dec receiver_mode_off 0.len 4
+dec receiver_mode_off 0.type RECEIVER_MODE
+dec receiver_mode_off 0.flags 0x04
+dec receiver_mode_off 0.seq 80
+dec receiver_mode_off 0.body.on false
+act receiver_mode_off accept
+vec receiver_mode_reply dev
+hex receiver_mode_reply 000047015000
+re receiver_mode_reply receiver_mode_on
+dec receiver_mode_reply 0.len 0
+dec receiver_mode_reply 0.type RECEIVER_MODE
+dec receiver_mode_reply 0.flags 0x01
+dec receiver_mode_reply 0.seq 80
+act receiver_mode_reply accept
+vec receiver_mode_bad dev
+hex receiver_mode_bad 100047035000010100020209006261642076616c7565
+re receiver_mode_bad receiver_mode_on
+dec receiver_mode_bad 0.len 16
+dec receiver_mode_bad 0.type RECEIVER_MODE
+dec receiver_mode_bad 0.flags 0x03
+dec receiver_mode_bad 0.seq 80
+dec receiver_mode_bad 0.body.code 2
+dec receiver_mode_bad 0.body.text bad value
+act receiver_mode_bad accept
+vec receiver_mode_refused dev
+hex receiver_mode_refused 0e00470350000101000402070072656675736564
+re receiver_mode_refused receiver_mode_on
+dec receiver_mode_refused 0.len 14
+dec receiver_mode_refused 0.type RECEIVER_MODE
+dec receiver_mode_refused 0.flags 0x03
+dec receiver_mode_refused 0.seq 80
+dec receiver_mode_refused 0.body.code 4
+dec receiver_mode_refused 0.body.text refused
+act receiver_mode_refused accept
+vec receiver_mode_card dev
+hex receiver_mode_card 1900470350000101000e02120063617264206e6f7420617661696c61626c65
+re receiver_mode_card receiver_mode_on
+dec receiver_mode_card 0.len 25
+dec receiver_mode_card 0.type RECEIVER_MODE
+dec receiver_mode_card 0.flags 0x03
+dec receiver_mode_card 0.seq 80
+dec receiver_mode_card 0.body.code 14
+dec receiver_mode_card 0.body.text card not available
+act receiver_mode_card accept
+vec receiver_mode_usbdac dev
+hex receiver_mode_usbdac 0e00470350000101000402070075736220646163
+re receiver_mode_usbdac receiver_mode_on
+dec receiver_mode_usbdac 0.len 14
+dec receiver_mode_usbdac 0.type RECEIVER_MODE
+dec receiver_mode_usbdac 0.flags 0x03
+dec receiver_mode_usbdac 0.seq 80
+dec receiver_mode_usbdac 0.body.code 4
+dec receiver_mode_usbdac 0.body.text usb dac
+act receiver_mode_usbdac accept
+vec receiver_mode_playing dev
+hex receiver_mode_playing 0e004703500001010003020700706c6179696e67
+re receiver_mode_playing receiver_mode_on
+dec receiver_mode_playing 0.len 14
+dec receiver_mode_playing 0.type RECEIVER_MODE
+dec receiver_mode_playing 0.flags 0x03
+dec receiver_mode_playing 0.seq 80
+dec receiver_mode_playing 0.body.code 3
+dec receiver_mode_playing 0.body.text playing
+act receiver_mode_playing accept
+vec receiver_mode_busy dev
+hex receiver_mode_busy 0b00470350000101000302040062757379
+re receiver_mode_busy receiver_mode_on
+dec receiver_mode_busy 0.len 11
+dec receiver_mode_busy 0.type RECEIVER_MODE
+dec receiver_mode_busy 0.flags 0x03
+dec receiver_mode_busy 0.seq 80
+dec receiver_mode_busy 0.body.code 3
+dec receiver_mode_busy 0.body.text busy
+act receiver_mode_busy accept
+vec receiver_mode_headset dev
+hex receiver_mode_headset 10004703500001010004020900636f6e6e6563746564
+re receiver_mode_headset receiver_mode_on
+dec receiver_mode_headset 0.len 16
+dec receiver_mode_headset 0.type RECEIVER_MODE
+dec receiver_mode_headset 0.flags 0x03
+dec receiver_mode_headset 0.seq 80
+dec receiver_mode_headset 0.body.code 4
+dec receiver_mode_headset 0.body.text connected
+act receiver_mode_headset accept
+vec receiver_mode_cancelled dev
+hex receiver_mode_cancelled 1000470350000101000d02090063616e63656c6c6564
+re receiver_mode_cancelled receiver_mode_on
+dec receiver_mode_cancelled 0.len 16
+dec receiver_mode_cancelled 0.type RECEIVER_MODE
+dec receiver_mode_cancelled 0.flags 0x03
+dec receiver_mode_cancelled 0.seq 80
+dec receiver_mode_cancelled 0.body.code 13
+dec receiver_mode_cancelled 0.body.text cancelled
+act receiver_mode_cancelled accept
+vec receiver_mode_timeout dev
+hex receiver_mode_timeout 0e00470350000101000302070074696d656f7574
+re receiver_mode_timeout receiver_mode_on
+dec receiver_mode_timeout 0.len 14
+dec receiver_mode_timeout 0.type RECEIVER_MODE
+dec receiver_mode_timeout 0.flags 0x03
+dec receiver_mode_timeout 0.seq 80
+dec receiver_mode_timeout 0.body.code 3
+dec receiver_mode_timeout 0.body.text timeout
+act receiver_mode_timeout accept
+vec receiver_mode_powering_off dev
+hex receiver_mode_powering_off 13004703500001010003020c00706f776572696e67206f6666
+re receiver_mode_powering_off receiver_mode_on
+dec receiver_mode_powering_off 0.len 19
+dec receiver_mode_powering_off 0.type RECEIVER_MODE
+dec receiver_mode_powering_off 0.flags 0x03
+dec receiver_mode_powering_off 0.seq 80
+dec receiver_mode_powering_off 0.body.code 3
+dec receiver_mode_powering_off 0.body.text powering off
+act receiver_mode_powering_off accept
+vec receiver_mode_starting_update dev
+hex receiver_mode_starting_update 16004703500001010003020f007374617274696e6720757064617465
+re receiver_mode_starting_update receiver_mode_on
+dec receiver_mode_starting_update 0.len 22
+dec receiver_mode_starting_update 0.type RECEIVER_MODE
+dec receiver_mode_starting_update 0.flags 0x03
+dec receiver_mode_starting_update 0.seq 80
+dec receiver_mode_starting_update 0.body.code 3
+dec receiver_mode_starting_update 0.body.text starting update
+act receiver_mode_starting_update accept

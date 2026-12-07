@@ -530,6 +530,9 @@ public:
     bool web_handoff(uint64_t track, uint32_t& ms) const;
     bool link_play_done(uint32_t gen, uint32_t token, LinkResult& r);
     void link_play_drop(uint32_t gen, uint32_t token);
+    void link_receiver(bool on, const std::string& device, uint32_t gen);
+    bool link_receiver_done(uint32_t gen, LinkResult& r);
+    void link_receiver_cancel(uint32_t gen);
     LinkResult link_play_service(const std::string& service, uint64_t key, int64_t now, uint32_t* token = nullptr);
     uint8_t link_qp_page(bool svc, LinkQpHead& h, bool full = false);
     void link_qp_item(bool svc, uint32_t i, LinkWriter& w, const KeyTable* keys = nullptr, bool full = false) const;
@@ -2175,6 +2178,7 @@ private:
     void svc_sign_out(const std::string& id, int64_t now);
     bool svc_take_due() const;
     void svc_phone_take(int64_t now);
+    void take_overlays(int64_t now);
     void keys_tick(int64_t now);
     void keys_answer(bool yes);
     bool keys_guard(const Event& e, int64_t now);
@@ -3929,6 +3933,16 @@ private:
     void refresh_bt_sub(int64_t now);
     void bt_scope_edge(int64_t now);
     void bt_want(bool page);
+    enum class RxDo : uint8_t { Answer, Pick, Leave, Switch, Push };
+    RxDo rx_ask_rows(bool take, LinkResult& r) const;
+    bool rx_ask_due() const;
+    void rx_ask_take(int64_t now);
+    void rx_ask_end(const LinkResult& r);
+    void rx_ask_pick(const std::string& device);
+    void rx_ask_leave(int64_t now);
+    void rx_ask_enter(int64_t now);
+    void rx_role_back();
+    bool bt_entering() const;
     void post_output();
     void post_wifi_block();
     bool jack_first(bool in, bool pick) const;
@@ -5555,6 +5569,17 @@ private:
     int64_t flip_at_ = -1, phone_out_at_ = -1;
     bool rx_leave_ = false;
     BtPhone rx_view_;
+    struct RxAsk {
+        uint32_t gen = 0;
+        bool on = false, switched = false, done = false;
+        std::string device;
+        uint8_t code = 0;
+        const char* text = nullptr;
+    };
+    RxAsk rx_ask_;
+    bool rx_held_ = false, rx_said_ = false;
+    uint32_t role_asks_ = 0, rx_posted_ = 0;
+    std::string rx_pick_;
     std::string toast_title_;
     uint32_t phone_forgets_ = 0;
     bool bt_core_seen_ = false;

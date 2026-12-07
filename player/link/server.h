@@ -31,6 +31,10 @@ constexpr int64_t kLinkCardMs = 60000;
 constexpr uint32_t kLinkLyricsAhead = 16;
 constexpr const char* kLinkReceiver = "bluetooth receiver";
 constexpr const char* kLinkUsbDac = "usb dac";
+constexpr const char* kLinkPlaying = "playing";
+constexpr const char* kLinkPoweringOff = "powering off";
+constexpr const char* kLinkStartingUpdate = "starting update";
+constexpr const char* kLinkConnected = "connected";
 constexpr const char* kLinkNothing = "nothing to play";
 constexpr const char* kLinkLibChanged = "library changed";
 constexpr const char* kLinkNewerPlay = "a newer play";
@@ -310,6 +314,7 @@ public:
     void ready(int fd);
     void poll(int64_t now);
     int64_t next_at() const;
+    void wake() { next_at_ = 0; }
     bool connected() const;
     bool working(int64_t now);
     bool latched() const { return !latch_.empty(); }
@@ -573,6 +578,9 @@ private:
     void phone_edge(int64_t now);
     void latch(Peer& p, uint8_t kind, int64_t now);
     void unlatch(const std::string& device, uint8_t kinds);
+    void rx_ask(Peer& p, LinkCommand& c, int64_t now);
+    void rx_poll(int64_t now);
+    void rx_reply(Peer& p, const LinkCommand& c, const LinkResult& r, int64_t now);
     bool ask(uint8_t type, const LinkWriter& w, const std::string& name, int64_t now,
              int64_t timeout_ms = proto::requestTimeoutMs);
     void answers(int64_t now);
@@ -787,6 +795,11 @@ private:
         int64_t drop_at = 0;
         bool out = false;
     };
+    struct RxDefer {
+        uint32_t gen = 0;
+        int64_t drop_at = 0;
+        LinkCommand c;
+    };
     struct SvcRelay {
         uint32_t seq = 0;
         bool open = false, phone = false, asked = false;
@@ -897,6 +910,7 @@ private:
     std::vector<AppOut> app_out_;
     std::vector<std::pair<uint32_t, std::string>> app_owner_;
     std::vector<SvcDefer> svc_defers_;
+    RxDefer rx_defer_;
     std::map<std::string, SvcRelay> relay_;
     std::map<std::string, SvcAsked> asked_;
     uint32_t relay_rev_ = 0, relay_gen_ = 0, state_rev_ = 0;

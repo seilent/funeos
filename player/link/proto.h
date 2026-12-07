@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "36"},
+    {"minor", "37"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -178,6 +178,7 @@ inline constexpr Code kFeatures[] = {
     {"eqStages", 29},
     {"liveRows", 30},
     {"svcLogin", 32},
+    {"receiverMode", 33},
     {"libSections", 34},
     {"svcAccount", 35},
     {"imgFocusX", 36},
@@ -205,7 +206,7 @@ inline constexpr Code kFeatures[] = {
     {"playWhole", 61},
     {"lyricsExact", 62},
 };
-inline constexpr int kFeatureCount = 58;
+inline constexpr int kFeatureCount = 59;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -428,6 +429,7 @@ inline constexpr Msg kMsgs[] = {
     {"SVC_LOGIN_END", 0x44, "dev", "push"},
     {"SVC_PKCE", 0x45, "dev", "req"},
     {"SVC_KEYS", 0x46, "app", "req"},
+    {"RECEIVER_MODE", 0x47, "app", "req"},
     {"SVC_LOGIN_START", 0x48, "app", "req"},
     {"SVC_LOGOUT", 0x49, "app", "req"},
     {"SVC_STATE", 0x4a, "dev", "push"},
@@ -472,7 +474,7 @@ inline constexpr Msg kMsgs[] = {
     {"PKG_ABORT", 0x7e, "dev", "push"},
     {"LRC_DOC", 0x7f, "app", "req"},
 };
-inline constexpr int kMsgCount = 91;
+inline constexpr int kMsgCount = 92;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -880,6 +882,7 @@ inline constexpr Tag kTags[] = {
     {"SVC_PKCE.reply", 1, "redirect", "str", Kind::Str, false},
     {"SVC_KEYS", 1, "service", "str", Kind::Str, false},
     {"SVC_KEYS", 2, "key", "SvcKey", Kind::Rec, true},
+    {"RECEIVER_MODE", 1, "on", "bool", Kind::Bool, false},
     {"SVC_LOGIN_START", 1, "service", "str", Kind::Str, false},
     {"SVC_LOGIN_START.reply", 1, "seq", "u32", Kind::U32, false},
     {"SVC_LOGOUT", 1, "service", "str", Kind::Str, false},
@@ -1263,12 +1266,12 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 787;
+inline constexpr int kTagCount = 788;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 36;
+inline constexpr int64_t minor = 37;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1400,6 +1403,7 @@ inline constexpr int imgSource = 28;
 inline constexpr int eqStages = 29;
 inline constexpr int liveRows = 30;
 inline constexpr int svcLogin = 32;
+inline constexpr int receiverMode = 33;
 inline constexpr int libSections = 34;
 inline constexpr int svcAccount = 35;
 inline constexpr int imgFocusX = 36;
@@ -1477,6 +1481,7 @@ inline constexpr uint8_t SVC_LOGIN = 0x43;
 inline constexpr uint8_t SVC_LOGIN_END = 0x44;
 inline constexpr uint8_t SVC_PKCE = 0x45;
 inline constexpr uint8_t SVC_KEYS = 0x46;
+inline constexpr uint8_t RECEIVER_MODE = 0x47;
 inline constexpr uint8_t SVC_LOGIN_START = 0x48;
 inline constexpr uint8_t SVC_LOGOUT = 0x49;
 inline constexpr uint8_t SVC_STATE = 0x4a;
@@ -2298,6 +2303,9 @@ inline constexpr uint8_t redirect = 1;
 namespace SVC_KEYS {
 inline constexpr uint8_t service = 1;
 inline constexpr uint8_t key = 2;
+}
+namespace RECEIVER_MODE {
+inline constexpr uint8_t on = 1;
 }
 namespace SVC_LOGIN_START {
 inline constexpr uint8_t service = 1;

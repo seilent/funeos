@@ -6284,19 +6284,7 @@ void App::svc_phone_take(int64_t now)
         return;
     bool swap = other && phase_ == Phase::Page && top() == PageId::SvcLogin;
     if (!here || swap) {
-        cancel_touch();
-        if (over_ == Over::Volume)
-            vol_.dismiss();
-        else if (over_ == Over::PullDown)
-            pull_.dismiss();
-        guard_down_at_ = -1;
-        if (kbd_.active())
-            kbd_.close();
-        adjust_close(true, now);
-        close_value_sheet(true, true, now);
-        close_row_sheet(true, now);
-        over_ = Over::None;
-        over_moving_ = over_closing_ = false;
+        take_overlays(now);
         full_redraw("svc_phone_take");
     }
     hide_saver(now, Hide::Land);
@@ -6308,6 +6296,23 @@ void App::svc_phone_take(int64_t now)
         leave_home(PageId::SvcLogin, now);
     else if (!here)
         push_page(PageId::SvcLogin, now);
+}
+
+void App::take_overlays(int64_t now)
+{
+    cancel_touch();
+    if (over_ == Over::Volume)
+        vol_.dismiss();
+    else if (over_ == Over::PullDown)
+        pull_.dismiss();
+    guard_down_at_ = -1;
+    if (kbd_.active())
+        kbd_.close();
+    adjust_close(true, now);
+    close_value_sheet(true, true, now);
+    close_row_sheet(true, now);
+    over_ = Over::None;
+    over_moving_ = over_closing_ = false;
 }
 
 void App::svc_act_send(const std::string& id, const std::string& node, uint64_t key, uint8_t verb,
@@ -25534,6 +25539,8 @@ void App::tick_at(int64_t now)
     if (saver_armed() && now - saver_from() >= saver_after_ms_)
         show_saver(now, (uint32_t)(board::kGlyphsAhead ? saver_from() + saver_after_ms_ : now));
     rx_leave(now);
+    if (off_ || po_)
+        rx_ask_take(now);
     flip_lapse(now);
     bool flip = flip_ready();
     if (np_open_armed() && (flip || (!np_held_ && np_return_at_ <= last_input_ &&
@@ -25720,6 +25727,9 @@ void App::tick_at(int64_t now)
     if (bt_.window != BtWindow::None)
         refresh_bt_sub(now);
     bt_scope_edge(now);
+    if (!rx_pick_.empty() && !bt_entering() && !in_stack(PageId::Bt))
+        rx_pick_.clear();
+    rx_role_back();
     usb_dac_edge(now);
     if (phone_track() != phone_track_)
         take_bt(bt_, now);
@@ -25882,7 +25892,7 @@ int64_t App::wake_step() const
         take(std::max({last_input_, web_opened_at_, web_m_.used}) + kWebIdleMs);
     if (web_send_ && web_reopen_)
         take(std::max(now_ + 16, web_trash_at_ + kWebTrashStillMs));
-    if ((flip_ready() && np_open_armed()) || rx_leave_due())
+    if ((flip_ready() && np_open_armed()) || rx_leave_due() || ((off_ || po_) && rx_ask_due()))
         take(now_ + 1);
     if (np_variant_due() && var_exit_at_ < 0 && !pan_moving_ && !pan_drag_)
         take(now_ + 1);
@@ -28426,6 +28436,8 @@ const char* App::animating_term(bool pan) const
         return "vol_ready()";
     if (boot_logo_shown() && over_ == Over::None && !storage_ && storage_wanted() == storage_)
         return page_full_ ? "boot_logo_shown() && over_ == Over::None && !storage_ && storage_wa..." : nullptr;
+    if (rx_ask_due())
+        return "rx_ask_due()";
     if (over_ == Over::Volume)
         return (over_dirty_ || vol_.moving(now_) || !vol_.visible(now_) ||
                ((behind_ >= 0 || np_.dirty() || np_sec() != behind_sec_) && np_behind() && !np_.in_motion(now_)) ||
@@ -41442,6 +41454,7 @@ void App::frame_at(int64_t now, Presenter& p)
     }
     usb_dac_take(now);
     svc_phone_take(now);
+    rx_ask_take(now);
     if (usb_pending_ && slot_free() && page_settled()) {
         usb_pending_ = false;
         std::vector<std::string> items = {"usb storage"};
@@ -41785,6 +41798,11 @@ void App::bt_scope_edge(int64_t now)
     c.type = BtCommand::Scope;
     c.n = s ? 1 : 0;
     bt_send_->post(c);
+    if (s && !rx_pick_.empty())
+        rx_ask_pick(rx_pick_);
+    rx_pick_.clear();
+    if (!s && rx_ask_.gen && !rx_ask_.done)
+        rx_ask_end(rx_ask_.on ? LinkResult(proto::err::cancelled) : LinkResult());
     if (s)
         bt_want(true);
     take_bt(bt_, now);
@@ -41805,6 +41823,190 @@ void App::bt_want(bool page)
             return;
     }
     bt_post(BtCommand::Want);
+}
+
+void App::link_receiver(bool on, const std::string& device, uint32_t gen)
+{
+    rx_ask_ = RxAsk();
+    rx_ask_.gen = gen;
+    rx_ask_.on = on;
+    rx_ask_.device = device;
+    LinkResult r;
+    RxDo d = rx_ask_rows(false, r);
+    if (d == RxDo::Pick)
+        rx_ask_pick(device);
+    if (d == RxDo::Answer || d == RxDo::Pick)
+        rx_ask_end(r);
+}
+
+bool App::link_receiver_done(uint32_t gen, LinkResult& r)
+{
+    if (rx_ask_.gen != gen || !rx_ask_.done)
+        return false;
+    r = LinkResult(rx_ask_.code, rx_ask_.text);
+    rx_ask_ = RxAsk();
+    return true;
+}
+
+void App::link_receiver_cancel(uint32_t gen)
+{
+    if (rx_ask_.gen != gen)
+        return;
+    rx_ask_ = RxAsk();
+    rx_role_back();
+}
+
+App::RxDo App::rx_ask_rows(bool take, LinkResult& r) const
+{
+    r = LinkResult();
+    if (po_) {
+        r = LinkResult(proto::err::busy, po_update_ ? kLinkStartingUpdate : kLinkPoweringOff);
+        return RxDo::Answer;
+    }
+    bool rx = receiver_hold(), hp = bt_.role == BtRole::Headphones;
+    if (!rx_ask_.on)
+        return rx || (bt_present_ && !hp && bt_entering()) ? RxDo::Leave : RxDo::Answer;
+    const BtDevice* a = bt_audio_peer(bt_);
+    const BtDevice* d = bt_device(bt_, rx_ask_.device);
+    bool linked = false, linking = false;
+    for (const BtDevice& h : bt_.devices)
+        if (h.paired && bt_sink(h) && !(bt_.companion && h.path == bt_.companion_phone)) {
+            linked = linked || h.connected;
+            linking = linking || h.path == bt_.connect_target;
+        }
+    if (storage_wanted())
+        r = LinkResult(proto::err::busy, kCardUnavailable);
+    else if (dac_held() || pending_usb_dac_)
+        r = take ? LinkResult(proto::err::cancelled) : LinkResult(proto::err::refused, kLinkUsbDac);
+    else if (bt_.window != BtWindow::None || bt_.pending != BtWindow::None || !bt_.bonding.empty() || bt_.switching)
+        r = LinkResult(proto::err::busy);
+    else if (player_ && player_->playing())
+        r = LinkResult(proto::err::busy, kLinkPlaying);
+    else if ((rx && a && a->path != rx_ask_.device) || ((rx || hp) && !bt_.up))
+        r = LinkResult(proto::err::busy);
+    else if (rx)
+        return RxDo::Pick;
+    else if (hp && in_stack(PageId::Bt))
+        r = LinkResult(proto::err::busy);
+    else if (hp && linked)
+        r = LinkResult(proto::err::refused, kLinkConnected);
+    else if (hp && (linking || !d || !bt_source(*d)))
+        r = LinkResult(proto::err::busy);
+    else if (hp)
+        return RxDo::Switch;
+    else if (!in_stack(PageId::Bt))
+        return RxDo::Push;
+    return RxDo::Answer;
+}
+
+bool App::rx_ask_due() const
+{
+    bool storage = off_ || po_ ? storage_wanted() : storage_;
+    if (!rx_ask_.gen || rx_ask_.done || storage || over_ == Over::Dialog || !page_settled())
+        return false;
+    return !rx_ask_.switched || (bt_.role == BtRole::Receiver && bt_.up && !bt_.switching);
+}
+
+void App::rx_ask_take(int64_t now)
+{
+    if (!rx_ask_due())
+        return;
+    LinkResult r;
+    RxDo d = rx_ask_rows(true, r);
+    if (d == RxDo::Switch) {
+        log_info("funeos: bluetooth receiver role posted for the phone app\n");
+        rx_held_ = rx_ask_.switched = true;
+        bt_post(BtCommand::PhoneSelect, rx_ask_.device);
+        rx_posted_ = role_asks_;
+        rx_said_ = false;
+        return;
+    }
+    if (d == RxDo::Leave || d == RxDo::Push) {
+        take_overlays(now);
+        if (off_) {
+            land_saver();
+        } else {
+            full_redraw("rx_ask_take");
+            hide_saver(now, Hide::Land);
+        }
+        if (d == RxDo::Leave)
+            rx_ask_leave(now);
+        else
+            rx_ask_enter(now);
+        if (off_ && turning())
+            turn_land(now);
+    } else if (d == RxDo::Pick && !rx_ask_.switched) {
+        rx_ask_pick(rx_ask_.device);
+    }
+    rx_ask_end(r);
+}
+
+void App::rx_ask_end(const LinkResult& r)
+{
+    rx_ask_.done = true;
+    rx_ask_.code = r.code;
+    rx_ask_.text = r.text;
+    if (link_)
+        link_->wake();
+    rx_role_back();
+}
+
+void App::rx_ask_pick(const std::string& device)
+{
+    const BtDevice* d = bt_device(bt_, device);
+    if (d && bt_source(*d))
+        bt_post(BtCommand::PhoneSelect, device);
+}
+
+void App::rx_ask_leave(int64_t now)
+{
+    size_t at = 0, n = stack_.size();
+    while (at < n && stack_[at].id != PageId::Bt)
+        at++;
+    if (at == n)
+        return;
+    leave_pages(at, n - 1, now);
+    stack_erase(at, n - 1);
+    if (phase_ != Phase::Np) {
+        pop_page(now);
+        return;
+    }
+    if (stack_.front().id == PageId::Np)
+        home_under(now);
+    close_now_playing(now);
+}
+
+void App::rx_ask_enter(int64_t now)
+{
+    bt_page_.open(BtPage::Phone, now);
+    if (phase_ == Phase::Home)
+        leave_home(PageId::Bt, now);
+    else
+        push_page(PageId::Bt, now);
+    if (!rx_ask_.switched)
+        rx_pick_ = rx_ask_.device;
+}
+
+bool App::bt_entering() const
+{
+    return (phase_ == Phase::HomeExit || (phase_ == Phase::PageExit && !popping_)) && pending_page_ == PageId::Bt;
+}
+
+void App::rx_role_back()
+{
+    if (!rx_held_ || (rx_ask_.gen && !rx_ask_.done) || receiver_hold() || bt_entering() || !bt_present_ || po_ ||
+        bt_.role_asks < rx_posted_ || !bt_.up || bt_.switching)
+        return;
+    rx_held_ = false;
+    if (bt_.role == BtRole::Headphones)
+        return;
+    log_info("funeos: bluetooth role back posted\n");
+    BtCommand c;
+    c.type = BtCommand::Role;
+    c.role = BtRole::Headphones;
+    tap_.post(c);
+    rx_posted_ = role_asks_;
+    rx_said_ = true;
 }
 
 void App::phone_set(const std::string& prop, const std::string& value)
@@ -41946,6 +42148,11 @@ void App::eq_peaks()
 
 void App::BtTap::post(const BtCommand& c)
 {
+    const BtDevice* d = bt_device(app->bt_, c.path);
+    if (c.type == BtCommand::Search || c.type == BtCommand::Pair || (c.type == BtCommand::Connect && d && bt_sink(*d)))
+        app->rx_held_ = false;
+    if (c.type == BtCommand::Role || c.type == BtCommand::PhoneSelect)
+        app->role_asks_++;
     app->headset_tap(c);
     app->phone_sent(c);
     app->bt_send_->post(c);
@@ -44753,7 +44960,7 @@ void App::apply_bt_prefs(int64_t now)
     if (!bt_core_seen_)
         return;
     Prefs p = prefs();
-    p.bt_role = bt_.role;
+    p.bt_role = rx_held_ || (rx_said_ && bt_.role_asks < rx_posted_) ? BtRole::Headphones : bt_.role;
     bool forgot = bt_.phone_forgets != phone_forgets_;
     phone_forgets_ = bt_.phone_forgets;
     std::string phone = bt_address(bt_.last_phone);
@@ -44789,6 +44996,11 @@ void App::bt_model(const BtModel& m, int64_t now, bool pos_only)
 {
     now = step_time(now);
     bt_core_seen_ = true;
+    if (rx_said_ && !pos_only && m.role_asks >= rx_posted_ && m.up && !m.switching) {
+        rx_said_ = false;
+        if (m.role == BtRole::Receiver)
+            fprintf(stderr, "funeos: bluetooth role back not taken\n");
+    }
     take_bt(m, now, pos_only);
 }
 
@@ -44942,6 +45154,7 @@ void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
     }
     if (phase_ == Phase::Page && top() == PageId::Settings)
         settings_.set_info(settings_info(), now);
+    rx_role_back();
 }
 
 BtArtTarget App::art_target()

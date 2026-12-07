@@ -129,7 +129,7 @@ struct BtModel {
     bool companion = false, profile = false;
     std::string companion_phone;
     std::vector<std::string> allow;
-    uint32_t trust_writes = 0, pair_confirms = 0;
+    uint32_t trust_writes = 0, pair_confirms = 0, role_asks = 0;
     std::vector<std::string> phones_a2dp;
     std::set<std::string> pin_needed;
 };
@@ -219,6 +219,11 @@ public:
     void hold_model();
     void host_background();
     void user_act(bool on) { user_ = on; }
+    void role_ask()
+    {
+        m_.role_asks++;
+        dirty_ = true;
+    }
 
     enum class ConClass { None, Reject, Ok };
     void set_con_env(const std::string& root, uid_t uid, std::function<int64_t(clockid_t)> clock = nullptr);

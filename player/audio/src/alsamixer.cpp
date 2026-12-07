@@ -38,6 +38,12 @@ bool AlsaMixer::open()
 {
     if (mixer_ || !fd::board::kPcmCleared)
         return mixer_ != nullptr;
+    if (!AlsaSink::codec_loader_found()) {
+        if (!loader_said_)
+            fprintf(stderr, "funeos: codec loader %s missing, codec left closed\n", fd::board::kCodecLoader);
+        loader_said_ = true;
+        return false;
+    }
     bool table = true;
     for (const fd::board::CodecTable& t : fd::board::kCodecTables)
         if (*t.file && !load_codec_table((table_root_ + t.file).c_str(), (table_root_ + t.port).c_str(), t.bytes)) {

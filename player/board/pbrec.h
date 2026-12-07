@@ -65,6 +65,7 @@ constexpr const char* kCodecSys = "";
 constexpr const char* kCodecPower = "";
 constexpr const char* kCodecGain = "";
 constexpr const char* kCodecHardMute = "";
+constexpr const char* kCodecLoader = "";
 constexpr const char* kCodecSzcParam = "";
 constexpr int kCodecPcmMuteMs = 0, kCodecRampMuteMs = 0, kCodecDsdMuteMs = 0;
 constexpr const char* kCtlPort = "";

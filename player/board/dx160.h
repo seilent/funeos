@@ -67,6 +67,7 @@ constexpr const char* kCodecSys = "/sys/class/codec";
 constexpr const char* kCodecPower = "analog_power";
 constexpr const char* kCodecGain = "codec_gain";
 constexpr const char* kCodecHardMute = "analog_mute";
+constexpr const char* kCodecLoader = "";
 constexpr const char* kCodecSzcParam = "";
 constexpr int kCodecPcmMuteMs = 0, kCodecRampMuteMs = 0, kCodecDsdMuteMs = 0;
 constexpr const char* kCtlPort = "headset_state";

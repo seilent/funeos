@@ -64,6 +64,7 @@ trait kCodecSys "/sys/class/codec"
 trait kCodecPower "analog_power"
 trait kCodecGain "codec_gain"
 trait kCodecHardMute "analog_mute"
+trait kCodecLoader ""
 trait kCtlMute "codec_mute"
 trait kCodecSzcParam ""
 trait kCodecPcmMuteMs 0

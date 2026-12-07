@@ -66,6 +66,7 @@ constexpr const char* kCodecSys = "";
 constexpr const char* kCodecPower = "";
 constexpr const char* kCodecGain = "";
 constexpr const char* kCodecHardMute = "";
+constexpr const char* kCodecLoader = "";
 constexpr const char* kCodecSzcParam = "/sys/module/codec_cs43131/parameters/pcm_szc";
 constexpr int kCodecPcmMuteMs = 20, kCodecRampMuteMs = 130, kCodecDsdMuteMs = 150;
 constexpr const char* kCtlPort = "Output Port Switch";

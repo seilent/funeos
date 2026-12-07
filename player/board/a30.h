@@ -75,6 +75,11 @@ constexpr const char* kCodecSys = "";
 constexpr const char* kCodecPower = "";
 constexpr const char* kCodecGain = "";
 constexpr const char* kCodecHardMute = "";
+#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+constexpr const char* kCodecLoader = "";
+#else
+constexpr const char* kCodecLoader = "/sbin/funeos-sonydrv.sh";
+#endif
 constexpr const char* kCodecSzcParam = "";
 constexpr int kCodecPcmMuteMs = 0, kCodecRampMuteMs = 0, kCodecDsdMuteMs = 0;
 constexpr const char* kCtlPort = "output device";

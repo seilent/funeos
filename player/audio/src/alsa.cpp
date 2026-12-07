@@ -62,6 +62,8 @@ bool AlsaSink::internal_card()
 
 bool AlsaSink::holder() const
 {
+    if (!loader_)
+        return false;
     char path[160];
     snprintf(path, sizeof path, "%s/controlC%u", dev_dir_.c_str(), card_);
     int fd = ::open(path, O_RDONLY | O_CLOEXEC);
@@ -104,7 +106,7 @@ uint32_t AlsaSink::down_rate(const PcmFormat& in, uint32_t channels, uint32_t to
 
 uint32_t AlsaSink::down_ratio(const PcmFormat& in)
 {
-    if (in.rate <= kEngineDownAbove || in.channels > 2 || (in.pad & kLiveFlag) || !internal_card())
+    if (!loader_ || in.rate <= kEngineDownAbove || in.channels > 2 || (in.pad & kLiveFlag) || !internal_card())
         return 1;
     uint32_t t = down_rate(in, 2, fd::board::kPcmRateMax);
     return t ? in.rate / t : 1;
@@ -237,6 +239,11 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     last_err_ = 0;
     if (!fd::board::kPcmCleared && !test_cleared_.load()) {
         set_error("no pcm on this board before its silent checks");
+        open_refused_ = true;
+        return false;
+    }
+    if (!loader_) {
+        set_error("codec loader missing");
         open_refused_ = true;
         return false;
     }
@@ -569,6 +576,8 @@ std::string AlsaSink::params() const
 {
     if (!fd::board::kPcmCleared)
         return "no pcm on this board before its silent checks";
+    if (!loader_)
+        return "codec loader missing";
     int card = slot_ && *fd::board::kInternalCardId ? find_card(sound_dir_.c_str(), fd::board::kInternalCardId)
                                                     : int(card_);
     if (card < 0)
@@ -580,6 +589,11 @@ std::string AlsaSink::params() const
     pcm_params_to_string(pp, buf, sizeof buf);
     pcm_params_free(pp);
     return buf;
+}
+
+bool AlsaSink::codec_loader_found()
+{
+    return !*fd::board::kCodecLoader || access(fd::board::kCodecLoader, F_OK) == 0;
 }
 
 }

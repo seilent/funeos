@@ -61,6 +61,7 @@ trait kCodecSys ""
 trait kCodecPower ""
 trait kCodecGain ""
 trait kCodecHardMute ""
+trait kCodecLoader ""
 trait kCtlMute ""
 trait kCodecSzcParam ""
 trait kCodecPcmMuteMs 0

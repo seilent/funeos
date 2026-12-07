@@ -72,6 +72,7 @@ public:
     const char* error() const { return error_; }
     static void set_test_cleared(bool on) { test_cleared_ = on; }
     std::string params() const;
+    static bool codec_loader_found();
 
     bool retune(const PcmFormat& in, SinkInfo& info) override;
     uint32_t pcm_rate() const { return pcm_rate_; }
@@ -116,6 +117,7 @@ private:
     bool cost_write_ = false;
     uint32_t refused_[kStdRateCount] = {};
     uint32_t nrefused_ = 0;
+    bool loader_ = codec_loader_found();
     uint32_t xruns_ = 0;
     uint32_t put_left_ = 0;
     int put_err_ = 0, open_err_ = 0, last_err_ = 0;
@@ -173,6 +175,7 @@ private:
     bool muted_ = false;
     bool hard_mute_ = false;
     bool route_kept_ = false;
+    bool loader_said_ = false;
 };
 
 class SysMixer : public Mixer {

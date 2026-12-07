@@ -66,6 +66,7 @@ trait kCodecSys ""
 trait kCodecPower ""
 trait kCodecGain ""
 trait kCodecHardMute ""
+trait kCodecLoader "/sbin/funeos-sonydrv.sh"
 trait kCtlMute "playback mute"
 trait kCodecSzcParam ""
 trait kCodecPcmMuteMs 0

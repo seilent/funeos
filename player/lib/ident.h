@@ -53,6 +53,7 @@ public:
     uint64_t unit() const;
     bool stamp(Stamp& out, uint8_t* clock = nullptr);
     bool see(const Stamp& s);
+    bool plausible(uint64_t hlc) const;
     int64_t now_ms() const;
     CardPlan plan(const std::string& root, const CardId& c) const;
     uint64_t pin(Persist& p, const std::string& root, const CardPlan& plan, std::function<void(CardIdState)> done);

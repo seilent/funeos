@@ -1,5 +1,6 @@
 #include "ident.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
@@ -24,7 +25,7 @@ namespace {
 
 constexpr char kUnitMagic[6] = {'F', 'D', 'U', 'I', 'D', '1'};
 constexpr char kCardMagic[6] = {'F', 'D', 'C', 'I', 'D', '1'};
-constexpr size_t kUnitBytes = 35, kCardBytes = 65, kCardHead = 15;
+constexpr size_t kUnitBytes = 35, kCardBytes = 65, kCardHead = 15, kCardPrefix = 37;
 
 enum class CardRead : uint8_t { None, Valid, Bad, Newer, Unread };
 
@@ -60,7 +61,7 @@ uint8_t fs_code(const std::string& fs)
     return fs == "fat12" ? 1 : fs == "fat16" ? 2 : fs == "fat32" ? 3 : fs == "exfat" ? 4 : 0;
 }
 
-std::vector<uint8_t> card_bytes(const CardId& c, uint64_t id, uint64_t parent, int64_t made, uint64_t by)
+std::vector<uint8_t> card_bytes(const CardId& c, uint64_t id, uint64_t parent, int64_t made)
 {
     std::vector<uint8_t> b(kCardMagic, kCardMagic + 6);
     b.push_back(1);
@@ -72,7 +73,7 @@ std::vector<uint8_t> card_bytes(const CardId& c, uint64_t id, uint64_t parent, i
     put_le(b, birth_cid(cid_form(c.cid)));
     put_le(b, parent);
     put_le(b, made);
-    put_le(b, by);
+    put_le(b, uint64_t{0});
     put_le(b, crc32(b.data(), b.size()));
     return b;
 }
@@ -90,16 +91,17 @@ CardRead card_read(const std::string& path, CardFile& f, int& err)
     bool head = b.size() >= 7 && memcmp(b.data(), kCardMagic, 6) == 0;
     if (head && b.size() >= kCardHead)
         f.id = take<uint64_t>(b.data() + 7);
-    if (head && b[6] > 1 && f.id)
-        return CardRead::Newer;
-    if (!head || b[6] != 1 || b.size() != kCardBytes || take<uint32_t>(b.data() + 61) != crc32(b.data(), 61) ||
-        !f.id || !take<uint64_t>(b.data() + 29))
+    bool newer = head && b[6] > 1 && b.size() >= kCardPrefix;
+    bool v1 = head && b[6] == 1 && b.size() == kCardBytes && take<uint32_t>(b.data() + 61) == crc32(b.data(), 61);
+    if (!(v1 || newer) || !f.id || !take<uint64_t>(b.data() + 29))
         return CardRead::Bad;
     f.fs = b[15];
     f.ser = take<uint32_t>(b.data() + 16);
     f.has = b[20];
     f.sect = take<uint64_t>(b.data() + 21);
     f.cid = take<uint64_t>(b.data() + 29);
+    if (newer)
+        return CardRead::Newer;
     f.parent = take<uint64_t>(b.data() + 37);
     return CardRead::Valid;
 }
@@ -202,7 +204,8 @@ bool Ident::load(const std::string& path)
     std::lock_guard<std::mutex> l(mu_);
     path_ = path;
     if (had && b.size() == kUnitBytes && memcmp(b.data(), kUnitMagic, 6) == 0 && b[6] == 1 &&
-        take<uint32_t>(b.data() + 31) == crc32(b.data(), 31) && take<uint64_t>(b.data() + 7)) {
+        take<uint32_t>(b.data() + 31) == crc32(b.data(), 31) && take<uint64_t>(b.data() + 7) &&
+        take<uint64_t>(b.data() + 15) != kHlcMax) {
         id_ = take<uint64_t>(b.data() + 7);
         ceiling_ = hi_ = take<uint64_t>(b.data() + 15);
         made_ = take<int64_t>(b.data() + 23);
@@ -294,10 +297,22 @@ bool Ident::stamp(Stamp& out, uint8_t* clock)
     return true;
 }
 
+bool Ident::plausible(uint64_t hlc) const
+{
+    StampIn in = read_input();
+    uint64_t ahead = (uint64_t)NetClock::kAheadS * 1000, now = (uint64_t)build_utc() * 1000;
+    if (in.ms > 0 && (uint64_t)in.ms > now)
+        now = (uint64_t)in.ms;
+    std::lock_guard<std::mutex> l(mu_);
+    return hlc <= hi_ || (hlc >> 16) <= std::min(now, kHlcMaxMs - ahead) + ahead;
+}
+
 bool Ident::see(const Stamp& s)
 {
+    if (!plausible(s.hlc))
+        return false;
     std::lock_guard<std::mutex> l(mu_);
-    if (!id_ || (s.hlc >> 16) > kHlcMaxMs)
+    if (!id_)
         return false;
     if (s.hlc <= hi_)
         return true;
@@ -317,11 +332,11 @@ CardPlan Ident::plan(const std::string& root, const CardId& c) const
     int err = 0;
     CardRead r = card_read(path, f, err);
     p.pin.id = volume_id(c);
-    bool born = r == CardRead::Valid && f.fs == fs_code(c.fs) && f.has == (c.has_serial ? 1 : 0) &&
-                f.ser == (c.has_serial ? c.serial : 0u) && f.sect == c.sectors &&
+    bool same = (r == CardRead::Valid || r == CardRead::Newer) && f.fs == fs_code(c.fs) &&
+                f.has == (c.has_serial ? 1 : 0) && f.ser == (c.has_serial ? c.serial : 0u) && f.sect == c.sectors &&
                 (form.empty() || f.cid == birth_cid(form));
-    if (born || r == CardRead::Newer) {
-        p.pin = CardPin{f.id, born ? f.parent : 0, CardIdState::Pinned};
+    if (same) {
+        p.pin = CardPin{f.id, r == CardRead::Valid ? f.parent : 0, CardIdState::Pinned};
         return p;
     }
     if (r == CardRead::Unread) {
@@ -338,7 +353,7 @@ CardPlan Ident::plan(const std::string& root, const CardId& c) const
         return p;
     p.write = true;
     p.aside = r == CardRead::Bad;
-    p.bytes = card_bytes(c, p.pin.id, p.pin.parent, now_ms(), unit());
+    p.bytes = card_bytes(c, p.pin.id, p.pin.parent, now_ms());
     return p;
 }
 

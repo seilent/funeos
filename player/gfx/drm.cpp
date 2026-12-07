@@ -767,6 +767,31 @@ void DrmPresenter::drm_frame(Rect p, bool rows)
         drm_post(b);
 }
 
+#ifdef FD_GL
+bool DrmPresenter::scan_copy(Rect p)
+{
+    std::unique_lock<std::mutex> lk(mu_);
+    if (!on_ || dark_ || lost_ || held_ || pending_ || retry_ || front_ < 2 || !buf_[0].px || !buf_[1].px)
+        return false;
+    p = p.intersect(kScreen);
+    lk.unlock();
+    mem_.sync(p);
+    S src = mem_.screen();
+    for (const GpuBuf& b : buf_) {
+        size_t line = b.pitch / 4;
+        for (int y = p.y0; y < p.y1; y++)
+            stream_px(b.px + (size_t)y * line + p.x0, src.row(y) + p.x0, p.x1 - p.x0);
+    }
+    lk.lock();
+    auto in = [&](Rect r) { return p.x0 <= r.x0 && p.y0 <= r.y0 && p.x1 >= r.x1 && p.y1 >= r.y1; };
+    for (Rect& o : owed_)
+        if (in(o))
+            o = {};
+    cpu_full_ = cpu_full_ && !in(kScreen);
+    return true;
+}
+#endif
+
 void DrmPresenter::drm_post(int b)
 {
     if (dark_) {

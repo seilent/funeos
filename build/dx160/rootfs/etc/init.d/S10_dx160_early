@@ -4,6 +4,7 @@ r=${FUNEOS_ROOT:-}
 ps=$r/sys/fs/pstore
 kc=$r/data/funeos/kcrash
 tag=funeos-s10
+mkfs_s=300
 
 . "$r/usr/libexec/funeos-stage.sh"
 . "$r/usr/libexec/funeos-bounded.sh"
@@ -25,22 +26,84 @@ fsck_limit() {
     kill -9 "$2"
 }
 
+zeros() {
+    [ "$(dd if="$1" bs=65536 count=16 2> /dev/null | wc -c)" = 1048576 ] &&
+        [ -z "$(dd if="$1" bs=65536 count=16 2> /dev/null | tr -d '\0' | head -c 1)" ]
+}
+
+uuid() {
+    dd if="$1" bs=1 skip=1128 count=16 2> /dev/null | od -An -tx1 | tr -d ' \n'
+}
+
+unformed() {
+    local l k=$r/data/.funeos-data e=
+    [ ! -L "$k" ] && [ -d "$r/data/lost+found" ] && [ ! -L "$r/data/lost+found" ] || return 1
+    if [ -e "$k" ]; then
+        [ -f "$k" ] && [ ! -s "$k" ] || return 1
+        e=".funeos-data
+"
+    fi
+    l=$(ls -1A "$r/data/lost+found") && [ -z "$l" ] || return 1
+    l=$(ls -1A "$r/data") || return 1
+    [ "$l" = "${e}lost+found" ] && return 0
+    [ "$l" = "${e}funeos
+lost+found" ] && [ -d "$r/data/funeos" ] && [ ! -L "$r/data/funeos" ] || return 1
+    l=$(ls -1A "$r/data/funeos") && [ -z "$l" ]
+}
+
+format() {
+    local p=$1 u=$3 f i=0 rc
+    [ -n "$u" ] || miss "no data uuid in /etc/funeos/datauuid, /dev/$p not formatted"
+    say "/dev/$p $2, format"
+    MKE2FS_CONFIG=$r/etc/mke2fs.conf "$r/sbin/mke2fs" -q -F -t ext4 -b 4096 -m 0 -U "$u" \
+        -E lazy_itable_init=0,lazy_journal_init=0,nodiscard "$r/dev/$p" < /dev/null > /dev/null 2>&1 &
+    f=$!
+    while kill -0 $f 2> /dev/null && [ $i -lt $((mkfs_s / 2)) ]; do
+        sleep 2
+        i=$((i + 1))
+    done
+    if kill -0 $f 2> /dev/null; then
+        say "mke2fs /dev/$p still running after $mkfs_s s, killed"
+        kill -9 $f
+    fi
+    wait $f
+    rc=$?
+    [ $rc = 0 ] || miss "mke2fs /dev/$p exit $rc"
+    fsck "$p" 120 || miss "/dev/$p not checked after the format"
+    bounded_run 30 say /dev/null : "$r/bin/mount" -t ext4 -o rw,noatime,nodev,nosuid "$r/dev/$p" "$r/data" ||
+        miss "/dev/$p not mounted after the format"
+    mkdir -m 700 "$r/data/funeos" && sync && (umask 022 && echo dx160 > "$r/data/.funeos-data") && sync ||
+        miss "/dev/$p data mark not written after the format"
+    say "/dev/$p formatted, uuid $u"
+}
+
 data() {
-    local p m=
+    local p m= w= c=0
     set -- $(parts "$(emmc)" userdata)
     [ $# = 1 ] || miss "$# userdata partitions"
     p=$1
-    ext4 "$r/dev/$p" || miss "/dev/$p is not ext4"
-    "$r/usr/bin/funeos-early" setro "$r/dev/$p" || miss "/dev/$p not set read only"
-    bounded_run 30 say /dev/null : "$r/bin/mount" -t ext4 -o ro,noload "$r/dev/$p" "$r/data" ||
-        miss "/dev/$p not mounted read only"
-    read -r m 2> /dev/null < "$r/data/.funeos-data"
-    "$r/bin/umount" "$r/data" || miss "/dev/$p not unmounted after the mark read"
-    "$r/usr/bin/funeos-early" setrw "$r/dev/$p" || miss "/dev/$p not set read write"
-    [ "$m" = dx160 ] || miss "/dev/$p data mark ${m:-not found}"
-    fsck "$p" 120 || miss "/dev/$p not checked"
-    bounded_run 30 say /dev/null : "$r/bin/mount" -t ext4 -o rw,noatime,nodev,nosuid "$r/dev/$p" "$r/data" ||
-        miss "/dev/$p not mounted"
+    read -r w 2> /dev/null < "$r/etc/funeos/datauuid"
+    if zeros "$r/dev/$p"; then
+        format "$p" "first 1 MiB zero" "$w"
+    else
+        ext4 "$r/dev/$p" || miss "/dev/$p is not ext4"
+        [ -n "$w" ] && [ "$(uuid "$r/dev/$p")" = "$(echo "$w" | tr -d -)" ] || w=
+        "$r/usr/bin/funeos-early" setro "$r/dev/$p" || miss "/dev/$p not set read only"
+        bounded_run 30 say /dev/null : "$r/bin/mount" -t ext4 -o ro,noload "$r/dev/$p" "$r/data" ||
+            miss "/dev/$p not mounted read only"
+        read -r m 2> /dev/null < "$r/data/.funeos-data"
+        [ "$m" != dx160 ] && [ -n "$w" ] && unformed && c=1
+        "$r/bin/umount" "$r/data" || miss "/dev/$p not unmounted after the mark read"
+        "$r/usr/bin/funeos-early" setrw "$r/dev/$p" || miss "/dev/$p not set read write"
+        if [ $c = 1 ]; then
+            format "$p" "a cut format" "$w"
+        else
+            [ "$m" = dx160 ] || miss "/dev/$p data mark ${m:-not found}"
+            fsck "$p" 120 || miss "/dev/$p not checked"
+            bounded_run 30 say /dev/null : "$r/bin/mount" -t ext4 -o rw,noatime,nodev,nosuid "$r/dev/$p" "$r/data" ||
+                miss "/dev/$p not mounted"
+        fi
+    fi
     say "data /dev/$p"
     journal
 }

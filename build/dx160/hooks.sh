@@ -100,6 +100,10 @@ EOF
             f=$("$repo/build/lib/trait.sh" "$b" kTouchBlankFb) || die "no kTouchBlankFb in the $b board facts"
             [[ $f =~ ^fb[0-9]+$ ]] || die "kTouchBlankFb '$f', want one fb name"
             echo "$f" | text 644 etc/funeos/touchfb
+            f=$("$repo/build/lib/trait.sh" "$b" kDataUuid) || die "no kDataUuid in the $b board facts"
+            [[ $f =~ ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]] ||
+                die "kDataUuid '$f', want one lowercase random UUID"
+            echo "$f" | text 644 etc/funeos/datauuid
             n=$("$repo/build/lib/trait.sh" "$b" kGpuFloorNode) || die "no kGpuFloorNode in the $b board facts"
             v=$("$repo/build/lib/trait.sh" "$b" kGpuFloorRestHz) || die "no kGpuFloorRestHz in the $b board facts"
             [[ $n =~ ^/sys/class/devfreq/[A-Za-z0-9_-][A-Za-z0-9._-]*$ && $v =~ ^[1-9][0-9]*$ ]] ||
@@ -238,6 +242,9 @@ hook_verify_extra() {
     [[ $(cat "$t/rn/etc/funeos/touchfb") =~ ^fb[0-9]+$ && $(wc -l < "$t/rn/etc/funeos/touchfb") == 1 &&
         $(cat "$t/rn/etc/funeos/touchfb") == "$("$repo/build/lib/trait.sh" "$b" kTouchBlankFb)" ]] ||
         die "etc/funeos/touchfb is not the one line kTouchBlankFb"
+    [[ $(wc -l < "$t/rn/etc/funeos/datauuid") == 1 &&
+        $(cat "$t/rn/etc/funeos/datauuid") == "$("$repo/build/lib/trait.sh" "$b" kDataUuid)" ]] ||
+        die "etc/funeos/datauuid is not the one line kDataUuid"
     h=$("$repo/build/lib/trait.sh" "$b" kCardHost)
     [[ -n $h && $h != ff0f0000.dwmmc ]] || die "kCardHost '$h', want the card host, not empty or the eMMC's ff0f0000.dwmmc"
     gf="$("$repo/build/lib/trait.sh" "$b" kGpuFloorNode) $("$repo/build/lib/trait.sh" "$b" kGpuFloorRestHz)"
@@ -285,7 +292,7 @@ hook_verify_extra() {
     [[ -n $v ]] && grep -qF -- "$v" < <(strings -a "$t/rn/usr/bin/funeos-gl") ||
         die "usr/bin/funeos-gl does not carry kGlVersion ${v:-unread}"
     echo "fw-dx160: board dx160, trust release, marker 0, no funeos-wdt, touchfb $(cat "$t/rn/etc/funeos/touchfb"), card host $h," \
-        "gpufloor $gf," \
+        "datauuid $(cat "$t/rn/etc/funeos/datauuid"), gpufloor $gf," \
         "$n codepage and iocharset words in the kernel's NLS tables, system/vendor a link to /vendor, system and vendor 755," \
         "gl at $g in etc/passwd and etc/group, S10 mounts vendor read only and gives gl dri/card1, pvr_sync and ion," \
         "root:gl 660 on its one grant line, usr/bin/funeos-gl 0:0 755 for driver $v"

@@ -248,6 +248,7 @@ constexpr const char* kVfatData = "codepage=437,iocharset=utf8,shortname=mixed,e
 constexpr const char* kCardGroup = "noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr const char* kCardMask = "noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr int kDataMode = 0640;
+constexpr const char* kDataUuid = "b3a7c6bb-dc6c-48e3-a90f-0809ff5ac72c";
 constexpr bool kMtp = true;
 constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x4000;

@@ -245,6 +245,7 @@ trait kCardMask "noatime,gid=1010,fmask=0007,dmask=0007"
 trait kMtp 1
 trait kMtpId 1010
 trait kDataMode 416
+trait kDataUuid "b3a7c6bb-dc6c-48e3-a90f-0809ff5ac72c"
 trait kMtpUsbBuffer 16384
 trait kMkfs "/sbin/mkdosfs"
 trait kMkfsLabel "FUNEDX160"

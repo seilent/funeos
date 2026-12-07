@@ -25,6 +25,7 @@ constexpr None kGlLibDir{}, kGlLibs{}, kGlVersion{}, kGlOom{}, kGlAsBaseKb{}, kG
     kGpuRestMs{}, kGpuUpTick{}, kGpuPaintRate{}, kGpuPaintTick{}, kGpuBeginMs{}, kGpuHolds{}, kGpuPoolKb{},
     kGlRetryNs{}, kGlLoss{}, kGlRoutes{}, kGlNeed{}, kGlExts{}, kGlFragHigh{}, kGlBoard{}, kGlLoader{}, kGlProcAddr{};
 constexpr None kFbPeriodNs{}, kFbLatchNs{};
+constexpr None kDataUuid{};
 #ifdef FD_FACTS_VALUES
 constexpr None kGlBufDir{};
 #else
@@ -148,6 +149,8 @@ void text(const char* key, const char* v)
         fail(key, "holds a newline");
     printf("%s=%s\n", key, v);
 }
+
+[[maybe_unused]] void text(const char*, board::None) {}
 
 void num(const char* key, long long v)
 {
@@ -465,7 +468,7 @@ int values()
     FD_TRAIT(kPhoneRingKb) FD_TRAIT(kStreamPoolChunks) FD_TRAIT(kStreamMoovKb) FD_TRAIT(kPhoneNextChunks)
     FD_TRAIT(kPhoneWav) FD_TRAIT(kExfatReadOnly) FD_TRAIT(kExfatTreePass) FD_TRAIT(kExfatUtf8Charset) FD_TRAIT(kMount)
     FD_TRAIT(kMountRoot) FD_TRAIT(kVfatData) FD_TRAIT(kCardGroup) FD_TRAIT(kCardMask) FD_TRAIT(kMtp) FD_TRAIT(kMtpId)
-    FD_TRAIT(kDataMode)
+    FD_TRAIT(kDataMode) FD_TRAIT(kDataUuid)
     FD_TRAIT(kMtpUsbBuffer) FD_TRAIT(kMkfs) FD_TRAIT(kMkfsLabel) FD_TRAIT(kMkfsExcl) FD_TRAIT(kMkfsAlign)
     FD_TRAIT(kFatClusterCap) FD_TRAIT(kFormatK) FD_TRAIT(kUpdateKind)
     FD_TRAIT(kUpdateFile) FD_TRAIT(kUpdateOther) FD_TRAIT(kRecoveryNames) FD_TRAIT(kUpdateProduct) FD_TRAIT(kDeviceName)
@@ -566,6 +569,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     flag("kAdbToggle", board::kAdbToggle);
     text("kAdbScript", board::kAdbScript);
     text("kTouchBlankFb", board::kTouchBlankFb);
+    text("kDataUuid", board::kDataUuid);
     flag("kMixerStrict", board::kMixerStrict);
     flag("kHasDre", board::kHasDre);
     text("kCtlDre", board::kCtlDre);

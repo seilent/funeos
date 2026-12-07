@@ -31,6 +31,7 @@ fb_fix_screeninfo fix;
 uint8_t* mem = nullptr;
 stbtt_fontinfo font;
 int pages = 0;
+int screen_w = 0, screen_h = 0;
 
 constexpr int kChordKeys[] = {fd::board::kKeyPlay, fd::board::kKeyVolDown};
 static_assert(fd::board::kKeyPlay <= KEY_MAX && fd::board::kKeyVolDown <= KEY_MAX, "the chord keys fit the key bitmap");
@@ -43,9 +44,14 @@ unsigned channel(int v, const fb_bitfield& f)
 
 void put(int page, int x, int y, int v)
 {
-    if (x < 0 || y < 0 || x >= (int)var.xres || y >= (int)var.yres)
+    if (x < 0 || y < 0 || x >= screen_w || y >= screen_h)
         return;
-    uint8_t* p = mem + (size_t)(page * var.yres + y) * fix.line_length + (size_t)x * (var.bits_per_pixel / 8);
+    size_t bpp = var.bits_per_pixel / 8;
+    uint8_t* p = mem + (size_t)page * var.yres * fix.line_length;
+    if (fd::board::kFbRotated)
+        p += ((size_t)(screen_w - 1 - x) * screen_h + y) * bpp;
+    else
+        p += (size_t)y * fix.line_length + (size_t)x * bpp;
     unsigned c = channel(v, var.red) | channel(v, var.green) | channel(v, var.blue);
 #if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
     if (var.transp.length)
@@ -59,9 +65,9 @@ void put(int page, int x, int y, int v)
 
 int show(int fb, int lines, char** text)
 {
-    int margin = (int)var.xres / 16, px = (int)var.yres / 18, step = px * 3 / 2;
-    int top = ((int)var.yres - lines * step) / 2;
-    float room = (float)var.xres - 2 * margin, full = stbtt_ScaleForPixelHeight(&font, (float)px), body = full;
+    int margin = screen_w / 16, px = screen_h / 18, step = px * 3 / 2;
+    int top = (screen_h - lines * step) / 2;
+    float room = (float)screen_w - 2 * margin, full = stbtt_ScaleForPixelHeight(&font, (float)px), body = full;
     std::vector<int> width(lines, 0);
     for (int l = 0; l < lines; l++) {
         int adv, lsb;
@@ -88,7 +94,7 @@ int show(int fb, int lines, char** text)
                 scale = room / (float)w;
             int asc, desc, gap;
             stbtt_GetFontVMetrics(&font, &asc, &desc, &gap);
-            float x = ((float)var.xres - w * scale) / 2;
+            float x = ((float)screen_w - w * scale) / 2;
             int base = top + l * step + (int)(asc * scale);
             for (const char* c = s; *c; c++) {
                 int cp = (unsigned char)*c, gw, gh, ox, oy;
@@ -103,6 +109,11 @@ int show(int fb, int lines, char** text)
                 x += adv * scale;
             }
         }
+    }
+    if (fd::board::kFbRotated) {
+        int v = 0;
+        if (ioctl(fb, fd::board::kernel().fb_wait, &v))
+            fprintf(stderr, "fbmsg: transfer wait: %s\n", strerror(errno));
     }
     var.yoffset = 0;
     return fb < 0 ? 0 : ioctl(fb, FBIOPAN_DISPLAY, &var);
@@ -307,7 +318,10 @@ int main(int argc, char** argv)
         return 1;
     }
     pages = fd::fb_pages(var, fix);
-    if (!pages) {
+    screen_w = fd::board::kFbRotated ? fd::board::kScreenW : (int)var.xres;
+    screen_h = fd::board::kFbRotated ? fd::board::kScreenH : (int)var.yres;
+    if (!pages || (fd::board::kFbRotated &&
+                   (size_t)var.yres * fix.line_length < (size_t)screen_w * screen_h * (var.bits_per_pixel / 8))) {
         fprintf(stderr, "fbmsg: fb layout refused\n");
         return 1;
     }

@@ -11,7 +11,7 @@ image=funeos-fw:$(cat "$repo/build/lib/container/Containerfile" "$repo/build/lib
 ovl=$work/overlay
 sources=(adb:build/ap80/adb player:build/rootfs player:build/ap80/rootfs)
 lists=(build/ap80/player.base build/ap80/player.delete)
-tools=(funeos funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt)
+tools=(funeos funeos-fbmsg funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt)
 
 die() {
     echo "fw: $*" >&2

@@ -335,8 +335,14 @@ void LinkServer::art_done(int64_t now)
     while (art_->take_push(d))
         image_done(d, now);
     LrcDone ld;
-    while (art_->take_lyrics(ld))
+    while (art_->take_lyrics(ld)) {
+        if (ld.fetch && fetch_done_) {
+            fetch_done_(ld);
+            if (ld.kind != LrcJob::PutIfAbsent)
+                continue;
+        }
         lyrics_done(ld, now);
+    }
     uint32_t started = 0;
     while (art_->take_started(started))
         art_get_started(started, now);

@@ -268,6 +268,7 @@ public:
     void set_phone_card(std::function<std::string()> f) { phone_card_ = std::move(f); }
     void set_phone_put(std::function<void(const std::string&, std::vector<uint8_t>)> f) { phone_put_ = std::move(f); }
     void set_lpa_fresh(std::function<bool()> f) { lpa_fresh_ = std::move(f); }
+    void set_fetch_done(std::function<void(const LrcDone&)> f) { fetch_done_ = std::move(f); }
     void art_done(int64_t now);
     void open(int fd, const std::string& device, bool refused, int64_t now);
     void open_web(int fd, const std::string& ip, int64_t now);
@@ -328,6 +329,7 @@ public:
     bool card_reader() const;
     bool card_linked() const;
     bool about_linked() const;
+    bool window_linked(int bit) const;
     bool scrob_defer(int64_t now) const;
     size_t sessions() const { return peers_.size(); }
     size_t play_waits() const { return play_waits_.size(); }
@@ -888,6 +890,7 @@ private:
     LyrCache lyr_cache_;
     std::function<std::string()> stream_owner_;
     std::function<bool()> lpa_fresh_;
+    std::function<void(const LrcDone&)> fetch_done_;
     uint32_t art_done_ = 0;
     int64_t art_from_ = -1;
     std::string pull_flag_, pull_spec_, pull_key_;

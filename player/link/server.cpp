@@ -995,6 +995,14 @@ bool LinkServer::about_linked() const
     return false;
 }
 
+bool LinkServer::window_linked(int bit) const
+{
+    for (const auto& p : peers_)
+        if (comp(*p) && feature(bit) && p->s->app_bit(bit) && p->hello && !p->refused && p->s->open())
+            return true;
+    return false;
+}
+
 bool LinkServer::scrob_defer(int64_t now) const
 {
     for (const auto& p : peers_)

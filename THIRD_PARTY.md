@@ -248,10 +248,13 @@ These parts of the images are not built here.
 - NW-A105: the Wi-Fi and QCA Bluetooth firmware stay on the unit's own vendor partition and load from
   `/vendor/firmware`; the image holds only two links to the Bluetooth files (`rampatch_tlv_3.2.tlv`,
   `nvm_tlv_3.2.bin`) in `/lib/firmware/qca/`
-- DX160: iBasso's 4.4.103 kernel and dtb (the dtb with one pin group added), and from the 1.09 OTA vendor tree
-  `bcmdhd.ko` (DHD 1.579.77.41.2, modinfo `license=GPL and additional rights`), `fw_bcm43455c0_ag.bin`,
-  `nvram_ap6255.txt` and `BCM4345C0.hcd` for the AP6255, `fw_bcm43456c5_ag.bin`, `nvram_ap6256.txt` and
-  `BCM4345C5.hcd` for the AP6256, the six firmware files with no license text
+- DX160: iBasso's 4.4.103 kernel and dtb from each iBasso firmware the installer supports (1.05.162 and 1.09.350),
+  with no source offer, the dtb with one patch: a `bt-wake-host-pull` pin group that pulls the Bluetooth host wake pin
+  (gpio3 7) down (`build/dx160/hooks.sh`)
+- DX160: from the 1.09 OTA vendor tree `bcmdhd.ko` (DHD 1.579.77.41.2, modinfo `license=GPL and additional rights`),
+  with no source offer, `fw_bcm43455c0_ag.bin`, `nvram_ap6255.txt` and `BCM4345C0.hcd` for the AP6255,
+  `fw_bcm43456c5_ag.bin`, `nvram_ap6256.txt` and `BCM4345C5.hcd` for the AP6256, the six firmware files with no license
+  text
 
 ## Copyright Notices
 

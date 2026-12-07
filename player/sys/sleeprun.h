@@ -54,6 +54,7 @@ enum class SleepBlock : uint8_t {
     Bluetooth,
     Link,
     Storage,
+    Copy,
     Format,
     UsbAudio,
     Update,

@@ -21487,9 +21487,9 @@ const char* sleep_block_name(SleepBlock b)
 {
     static const char* const names[] = {"none",      "board",  "flag",    "poweroff", "disabled", "healthy",
                                         "screen",    "wait",   "playing", "phone",    "btscope",  "linkhold",
-                                        "bluetooth", "link",   "storage", "format",   "usbaudio", "update",
-                                        "cable",     "wifi",   "scan",    "fade",     "keyboard", "alarm",
-                                        "check",     "refill", "route",   "input"};
+                                        "bluetooth", "link",   "storage", "copy",     "format",   "usbaudio",
+                                        "update",    "cable",  "wifi",    "scan",     "fade",     "keyboard",
+                                        "alarm",     "check",  "refill",  "route",    "input"};
     static_assert(sizeof names / sizeof *names == int(SleepBlock::Input) + 1, "sleep block names");
     return names[(int)b];
 }
@@ -21569,6 +21569,8 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
     }
     if (storage_ || (sys_ && (sys_->exported() || sys_->card_changing() || sys_->card_run())))
         return SleepBlock::Storage;
+    if (upd_art_ && upd_art_->copying())
+        return SleepBlock::Copy;
     if (sys_ && sys_->formatting())
         return SleepBlock::Format;
     if (sys_ && sys_->card_checking())

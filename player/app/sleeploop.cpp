@@ -74,11 +74,14 @@ void SleepLoop::menu_entry(int64_t now, bool playing)
     SleepBlock b = app_.sleep_ready(now, true);
     if (b == SleepBlock::None) {
         linked_ = false;
+        if constexpr (!board::kBtRidesSleep)
+            pending_ = false;
         start(now, true, playing);
-    } else if (pending_ && b == SleepBlock::Link) {
+    } else if (b == SleepBlock::Copy || (pending_ && b == SleepBlock::Link)) {
         if (!linked_)
-            sleeper_.log("gate link");
+            sleeper_.log(std::string("gate ") + sleep_block_name(b));
         linked_ = true;
+        pending_ = true;
     } else {
         sleeper_.log(std::string("gate ") + sleep_block_name(b));
         pending_ = false;

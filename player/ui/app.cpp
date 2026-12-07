@@ -4035,6 +4035,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
         Scope qp(Fit::Kept, "qp");
         int side = px(Quickplay::playing_art()) + 2 * tile_glow_reach() + 2;
         s[kClsTileGlow] = {side, side};
+        s[kClsTileGlow].fold = fold ? 4 : 0;
     }
     s[kClsPivRow] = {unit(1104), unit(124)};
     s[kClsStrip0] = {3, gl::kScreenSlotH};
@@ -29999,6 +30000,7 @@ void App::pan_glow_ops(Frame& f)
         if (!o)
             return;
         o->layer = (uint16_t)(kLayerTileGlow + g);
+        o->rgb = kWhite;
         o->src = l.at;
         o->xf = xf;
         o->a = alpha256(fx_mul(tok::tileGlowAlpha, l.zoom)) * a >> 8;

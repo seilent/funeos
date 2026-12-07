@@ -100,6 +100,32 @@ void gl_pan_texture(const MipViewT<X888>& lv, bool coverage, GlPanTex& out, uint
             out.px[(size_t)j * out.w + i] = gl_pan_texel(lv, coverage, r.x0 - 1 + i, r.y0 - 1 + j, ground);
 }
 
+int gl_fold_touched(int a, int b, int fold)
+{
+    int n = 0, end = 0;
+    for (int lane = 3; lane >= 0; lane--) {
+        int s = std::max({0, a + 1 - lane * fold, end}), e = std::min(fold + 2, b + 1 - lane * fold);
+        if (e > s) {
+            n += e - s;
+            end = e;
+        }
+    }
+    return n;
+}
+
+int gl_fold_fit(int a, int most, int fold, int64_t cap)
+{
+    int lo = 0, hi = most;
+    while (lo < hi) {
+        int mid = lo + (hi - lo + 1) / 2;
+        if (gl_fold_touched(a, a + mid, fold) <= cap)
+            lo = mid;
+        else
+            hi = mid - 1;
+    }
+    return lo;
+}
+
 void gl_fold_row(const uint32_t* row, int w, int t, int x, uint32_t* const* dst, int n, int stride, int fold)
 {
     for (int lane = 0; lane < 4; lane++) {
@@ -173,7 +199,8 @@ int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, 
         for (int b = 0; b < n; b++)
             std::memcpy(dst[b] + off, row.data(), (size_t)w * sizeof(uint32_t));
     }
-    return (int64_t)w * (texels.y1 - texels.y0) * n * (int64_t)sizeof(uint32_t);
+    int rows = fold ? gl_fold_touched(texels.y0 - r.y0 + 1, texels.y1 - r.y0 + 1, fold) : texels.y1 - texels.y0;
+    return (int64_t)w * rows * n * (int64_t)sizeof(uint32_t);
 }
 
 int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uint32_t* dst, int stride,
@@ -202,7 +229,8 @@ int64_t gl_pan_clear_rect(const MipViewT<X888>& lv, Rect texels, uint32_t* const
         for (int b = 0; b < n; b++)
             std::fill_n(dst[b] + (size_t)(j - r.y0 + 1) * stride + (size_t)(texels.x0 - r.x0 + 1), w, 0u);
     }
-    return (int64_t)w * (texels.y1 - texels.y0) * n * (int64_t)sizeof(uint32_t);
+    int rows = fold ? gl_fold_touched(texels.y0 - r.y0 + 1, texels.y1 - r.y0 + 1, fold) : texels.y1 - texels.y0;
+    return (int64_t)w * rows * n * (int64_t)sizeof(uint32_t);
 }
 
 int gl_pan_cover(const MipViewT<X888>& lv, bool coverage, const double* m, int x, int y)

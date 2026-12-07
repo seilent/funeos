@@ -1077,6 +1077,11 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
     int n = (int)std::min<int64_t>(lim - l.rows, budget / row);
     if (l.sprite && gpu_fold_rows(shape(key)))
         return false;
+    if (int fold = gpu_fold_rows(shape(key))) {
+        n = gl_fold_fit(l.rows, lim - l.rows, fold, budget / row);
+        if (n <= 0)
+            return false;
+    }
     GpuWrite w;
     if (!write(key, gpu_key((uint16_t)key, l), l.ver, both, w, key == gl::MvB1 || l.band))
         return false;

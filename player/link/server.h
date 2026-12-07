@@ -110,7 +110,7 @@ struct LinkSig {
     uint8_t scrob_refused = 0;
     int lyrics_syl = -1;
     int32_t lyrics_offset = 0;
-    bool charging = false, receiver = false, art = false;
+    bool charging = false, receiver = false, art = false, card_queue = false;
     int64_t card_free = -1, card_total = -1;
     bool img_hold = false, upd_hold = false, buffering = false, scan_failed = false, folders = false;
     int svc_fav = -1;
@@ -143,7 +143,7 @@ struct LinkSig {
                folders == o.folders && svc_fav == o.svc_fav && pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
                pcm_dop == o.pcm_dop && adb_off == o.adb_off && gpu_off == o.gpu_off && unit_low == o.unit_low &&
                apps == o.apps && scrob_parked == o.scrob_parked && scrob_mode == o.scrob_mode &&
-               about_free == o.about_free && about_total == o.about_total;
+               about_free == o.about_free && about_total == o.about_total && card_queue == o.card_queue;
     }
 };
 

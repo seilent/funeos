@@ -10,7 +10,7 @@ dec hello 0.body.minor 0
 dec hello 0.body.appVersion 0.1.0
 act hello accept
 vec hello_reply dev
-hex hello_reply bc000101010001040046444350020200010003020023000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
+hex hello_reply bc000101010001040046444350020200010003020024000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
 hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ffff0000000000600e0400070000000f04000300000010040004000000111a00010a00
 hex hello_reply 6865616470686f6e6573020a004845414450484f4e4553111800010900626c7565746f6f7468020900424c5545544f4f54481201000012010001120100021201
 hex hello_reply 0003
@@ -21,7 +21,7 @@ dec hello_reply 0.flags 0x01
 dec hello_reply 0.seq 1
 dec hello_reply 0.body.magic 1346585670
 dec hello_reply 0.body.major 1
-dec hello_reply 0.body.minor 35
+dec hello_reply 0.body.minor 36
 dec hello_reply 0.body.board ap80
 dec hello_reply 0.body.version 20261016.9d125d2
 dec hello_reply 0.body.screenW 360
@@ -8901,6 +8901,19 @@ dec state_art_rev 0.body.playing false
 dec state_art_rev 0.body.libRev 1
 dec state_art_rev 0.body.artRev 4
 act state_art_rev accept
+vec state_card_queue dev
+hex state_card_queue 1b001000110001010000020100000c01000015040001000000250100024d010001
+dec state_card_queue 0.len 27
+dec state_card_queue 0.type STATE
+dec state_card_queue 0.flags 0x00
+dec state_card_queue 0.seq 17
+dec state_card_queue 0.body.source local
+dec state_card_queue 0.body.output wired
+dec state_card_queue 0.body.playing false
+dec state_card_queue 0.body.libRev 1
+dec state_card_queue 0.body.card busy
+dec state_card_queue 0.body.cardQueue true
+act state_card_queue accept
 vec img_list_reply_made dev
 hex img_list_reply_made a10034011200010400000000000204000300000003010000042c00010c004b697269652048616e616e6f030100010401000105040080cfdb6a0604003d2c1b6a
 hex img_list_reply_made 09040066520c6b04280001050047656d6d6104010000050400606eda6a0604000df0ad0b070400cdab34120904009a520c6b04110001030048616c0401000005

@@ -45641,6 +45641,7 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
                  : busy || card_status().empty()    ? c::busy
                                                     : c::error;
     }
+    s.card_queue = !link_play_busy();
     s.output = dac_held()    ? proto::val::OUTPUT::usbDac
                : phone       ? proto::val::OUTPUT::phoneReceiver
                : bt_sending_ ? proto::val::OUTPUT::btHeadset
@@ -45870,6 +45871,7 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
         w.flag(t::favorite, s.svc_fav != 0);
     if (s.card >= 0)
         w.u8(t::card, (uint8_t)s.card);
+    w.flag(t::cardQueue, s.card_queue);
     if (s.receiver)
         w.flag(t::receiver, true);
     if (!now_bit)

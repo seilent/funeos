@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "35"},
+    {"minor", "36"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -589,6 +589,7 @@ inline constexpr Tag kTags[] = {
     {"STATE", 72, "lyricsCrcFull", "u32", Kind::U32, false},
     {"STATE", 73, "isrc", "str", Kind::Str, false},
     {"STATE", 76, "artRev", "u32", Kind::U32, false},
+    {"STATE", 77, "cardQueue", "bool", Kind::Bool, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -1262,12 +1263,12 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 786;
+inline constexpr int kTagCount = 787;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 35;
+inline constexpr int64_t minor = 36;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1882,6 +1883,7 @@ inline constexpr uint8_t lyricsSyl = 71;
 inline constexpr uint8_t lyricsCrcFull = 72;
 inline constexpr uint8_t isrc = 73;
 inline constexpr uint8_t artRev = 76;
+inline constexpr uint8_t cardQueue = 77;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;

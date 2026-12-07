@@ -3208,9 +3208,15 @@ launch() {
         fi
     fi
     for p in "$d"/* "$d"/.[!.]* "$d"/..?*; do
-        case $p in "$d"/sdmnt-stray.* | "$d"/svc) continue ;; esac
+        case $p in "$d"/sdmnt-stray.* | "$d"/svc | "$d"/dev) continue ;; esac
         [ -L "$p" ] || chmod -R $dm "$p" 2> /dev/null
     done
+    if [ -e "$d/dev" ] && [ ! -L "$d/dev" ]; then
+        chmod $dm "$d/dev" 2> /dev/null
+        for p in "$d"/dev/* "$d"/dev/.[!.]* "$d"/dev/..?*; do
+            [ "$p" = "$d/dev/svc" ] || [ -L "$p" ] || [ ! -e "$p" ] || chmod -R $dm "$p" 2> /dev/null
+        done
+    fi
     glh=$d/dev/funeos-gl
     if [ -e "$r/usr/bin/funeos-gl" ] && [ -f "$glh" ] && [ ! -L "$glh" ] &&
         [ "$(find "$d" "$d/dev" -maxdepth 0 -type d -user "$(id -u)" ! -perm /022 2> /dev/null)" = "$d

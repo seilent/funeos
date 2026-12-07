@@ -376,12 +376,38 @@ SvcTreeStep svc_remove_step(SvcBrokerOps& o, int at, const std::string& name, bo
     return st;
 }
 
-int SvcBuiltin::root(const std::string& path, mode_t deny) const
+int SvcBuiltin::root(const std::string& path, mode_t deny, bool writable) const
 {
     if (path.empty())
         return -1;
-    int fd = ::open(path.c_str(), kDirFlags);
-    if (fd >= 0 && !dir_ok(fd, d_.owner, deny)) {
+    if (!writable) {
+        int fd = ::open(path.c_str(), kDirFlags);
+        if (fd >= 0 && !dir_ok(fd, d_.owner, deny)) {
+            ::close(fd);
+            errno = EPERM;
+            return -1;
+        }
+        return fd;
+    }
+    size_t s = path.rfind('/');
+    std::string parent = s == std::string::npos ? "." : path.substr(0, s);
+    while (parent.size() > 1 && parent.back() == '/')
+        parent.pop_back();
+    if (parent.empty())
+        parent = "/";
+    const char* leaf = s == std::string::npos ? path.c_str() : path.c_str() + s + 1;
+    int up = ::open(parent.c_str(), kDirFlags);
+    if (up < 0)
+        return -1;
+    int fd = openat(up, leaf, kDirFlags);
+    int err = errno;
+    bool ok = fd >= 0 && dir_ok(up, d_.owner, 022) && dir_ok(fd, d_.owner, deny);
+    ::close(up);
+    if (fd < 0) {
+        errno = err;
+        return -1;
+    }
+    if (!ok) {
         ::close(fd);
         errno = EPERM;
         return -1;
@@ -408,7 +434,7 @@ std::string SvcBuiltin::dev_why() const
 {
     if (!d_.test_image || d_.dev.empty())
         return "";
-    int r = root(d_.dev, 077);
+    int r = root(d_.dev, 077, true);
     int err = r < 0 ? errno : 0;
     if (r >= 0)
         ::close(r);
@@ -435,7 +461,7 @@ bool SvcBuiltin::check(const std::string& id, int* out_fd, SvcListed& out, bool 
     mode_t deny = 022;
     int dfd = -1;
     if (d_.test_image && !d_.dev.empty() && !image_only) {
-        int r = root(d_.dev, 077);
+        int r = root(d_.dev, 077, true);
         int err = r < 0 ? errno : 0;
         said(d_.dev, err == ENOENT ? 0 : err);
         if (r < 0 && err != ENOENT) {
@@ -457,7 +483,7 @@ bool SvcBuiltin::check(const std::string& id, int* out_fd, SvcListed& out, bool 
     }
     if (dfd < 0) {
         deny = 022;
-        int r = root(d_.image, deny);
+        int r = root(d_.image, deny, false);
         if (r < 0)
             return fail(errno == ENOENT ? "missing" : "file");
         dfd = openat(r, id.c_str(), kDirFlags);
@@ -542,8 +568,8 @@ bool SvcBuiltin::open(const std::string& id, SvcVerified& out, std::string& why)
 std::vector<SvcListed> SvcBuiltin::list()
 {
     std::vector<std::string> ids;
-    auto scan = [&](const std::string& path, mode_t deny) {
-        int r = root(path, deny);
+    auto scan = [&](const std::string& path, mode_t deny, bool writable) {
+        int r = root(path, deny, writable);
         DIR* d = r < 0 ? nullptr : fdopendir(r);
         if (!d) {
             if (r >= 0)
@@ -555,9 +581,9 @@ std::vector<SvcListed> SvcBuiltin::list()
                 ids.push_back(e->d_name);
         closedir(d);
     };
-    scan(d_.image, 022);
+    scan(d_.image, 022, false);
     if (d_.test_image)
-        scan(d_.dev, 077);
+        scan(d_.dev, 077, true);
     std::sort(ids.begin(), ids.end());
     ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
     std::vector<SvcListed> out;
@@ -571,7 +597,7 @@ std::vector<SvcListed> SvcBuiltin::list()
 
 void SvcBuiltin::clean()
 {
-    int d = root(d_.data, 022);
+    int d = root(d_.data, 022, true);
     if (d < 0)
         return;
     bool gone = false;

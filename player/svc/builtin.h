@@ -89,7 +89,7 @@ public:
     uint32_t gen() const override { return gen_.load(); }
 
 private:
-    int root(const std::string& path, mode_t deny) const;
+    int root(const std::string& path, mode_t deny, bool writable) const;
     bool check(const std::string& id, int* fd, SvcListed& out, bool image_only = false) const;
     void said(const std::string& path, int err) const;
 

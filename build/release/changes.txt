@@ -1,3 +1,9 @@
 v0.5.0 Player updates without a full flash
-v0.5.0 AUTO UPDATE installs them quietly
+v0.5.0 AUTO UPDATE, off by default
 v0.5.0 WHAT'S NEW in Settings > system > ABOUT
+v0.5.2 STATIC MV styles, longer list flings
+v0.5.2 R1 restart fix, A105 Android in recovery
+v0.5.2 Prompt, glyph, volume title and MV fixes
+v0.5.3.1 A105 sleeps while playing, screen off
+v0.5.3.1 Web UI security fix, radio switches
+v0.5.3.1 Playback, Bluetooth, V1 static fixes

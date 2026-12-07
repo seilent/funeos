@@ -8801,14 +8801,8 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         }
     } else if (!vert && !sub.empty()) {
         under.push_back({0, fonts_.run(ss, sub, Dir::Auto)});
-        if (const GlyphRun& one = under.back().run; one.width64 > (int64_t)across * 64) {
-            int64_t lo = (one.width64 - (int64_t)across * 64) / 2, hi = lo + (int64_t)across * 64;
-            for (size_t gi = 0; gi < one.g.size(); gi++) {
-                uint32_t b1 = gi + 1 < one.g.size() ? one.g[gi + 1].byte : (uint32_t)sub.size();
-                int64_t x1 = gi + 1 < one.g.size() ? one.g[gi + 1].x64 : one.width64;
-                if (one.g[gi].x64 >= lo && x1 <= hi && b1 > one.g[gi].byte)
-                    sub_kept += b1 - one.g[gi].byte;
-            }
+        if (under.back().run.width64 > (int64_t)across * 64) {
+            under.back().run = mv_dots(ss, sub, across, {}, &sub_kept);
             sub_cut = true;
         }
         mv_rows(ss, sub, across, two, true);

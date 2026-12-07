@@ -437,6 +437,7 @@ if [[ $level == all ]]; then
         for m in "$r"/modules/*.ko; do
             [[ -f $m ]] && echo "module $(basename "$m") $(md5sum < "$m" | cut -c1-32)"
         done
+        echo "dev codec_cs43131.ko $(md5sum < "$r/modules/dev/codec_cs43131.ko" | cut -c1-32)"
         for m in "$r"/firmware/*/*; do
             [[ -f $m ]] && echo "firmware ${m#"$r"/firmware/} $(md5sum < "$m" | cut -c1-32)"
         done

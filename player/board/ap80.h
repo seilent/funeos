@@ -218,8 +218,8 @@ constexpr bool kUacFeedback = false;
 constexpr const char* kUsbRole = "";
 constexpr const char* kUsbComposite = "";
 constexpr bool kSdManaged = true;
-constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 1572864, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3614884,
-                         469156, 0};
+constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 1572864, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3622252,
+                         476524, 0};
 constexpr bool kArtAhead = true;
 constexpr long kAheadFloorKb = 12288;
 constexpr long kAheadSwitchKb = 5888;

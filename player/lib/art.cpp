@@ -82,7 +82,7 @@ static_assert(kThumbSizes[0] == 232 && kThumbSizes[1] == 154 && kThumbSizes[4] =
 static_assert(kThumbSizes[0] == 522 && kThumbSizes[1] == 333 && kThumbSizes[4] == 57 && kThumbSizes[5] == 293,
               "thumbnail sizes");
 #else
-static_assert(kThumbSizes[0] == 174 && kThumbSizes[1] == 116 && kThumbSizes[4] == 19 && kThumbSizes[5] == 98,
+static_assert(kThumbSizes[0] == 174 && kThumbSizes[1] == 111 && kThumbSizes[4] == 19 && kThumbSizes[5] == 98,
               "thumbnail sizes");
 #endif
 

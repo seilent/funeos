@@ -8305,7 +8305,7 @@ int Saver::mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t 
     int p0 = mv_px(r0[e.at >= 0 ? (size_t)e.at : r0.size() - 1].z, kOne);
     bool capped = e.at >= 0 && r0[(size_t)e.at].capped;
     for (int set = kMvF != kOne ? 1 : 2; set <= 2; set++)
-        for (const MvTry& c : mv_ladder(look, *lay, l.kind, latin, set))
+        for (const MvTry& c : mv_ladder(look, *fl, fl == lay ? l.kind : kind, latin, fl != lay && set == 2 ? 3 : set))
             if (mv_px(c.z, c.g) > p0 && (c.capped || !capped))
                 up.push_back(c);
     std::stable_sort(up.begin(), up.end(), [](const MvTry& a, const MvTry& b) {
@@ -8400,7 +8400,11 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         return look.engine && lay->pitch ? fx_round(fx_mul(t, fx_int(p * 64))) : 0;
     };
     auto pitch_of = [&](int p) { return fonts_.ascent(p) + fonts_.descent(p); };
-    std::vector<MvTry> tries = mv_ladder(look, *lay, kind, latin, a.set);
+    const MvLayout* own = lay;
+    if (uint8_t to = lay->fallback != kMvNone ? lay->fallback : lay->flat; a.r0 && !a.r0->vert && to != kMvNone)
+        own = &mv_layout(look, to);
+    std::vector<MvTry> tries =
+        mv_ladder(look, *own, own == lay ? kind : mv_kind(own->form), latin, own != lay && a.set == 2 ? 3 : a.set);
     const MvSlot* prior = l.pair >= 0 && l.pair < phrase ? mv_find(l.pair) : nullptr;
     size_t from = 0;
     if (!a.r0 && (l.kind == MvKind::Vert || l.kind == MvKind::Lead) && prior && prior->vert)
@@ -8495,8 +8499,8 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     if (a.r0 && a.r0->vert && !vert)
         return false;
     if (!vert) {
-        if (lay->fallback != kMvNone) {
-            lay = &mv_layout(look, lay->fallback);
+        if (uint8_t to = lay->fallback != kMvNone ? lay->fallback : a.r0 ? lay->flat : kMvNone; to != kMvNone) {
+            lay = &mv_layout(look, to);
             kind = mv_kind(lay->form);
         }
         head = {};

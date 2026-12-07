@@ -149,6 +149,7 @@ constexpr std::array<MvLayout, 19> manu_layouts()
     col.rgb_light = kManuInk;
     col.glow = 0xbcd6f4;
     col.box = manu_grid(mv_fr(1.5), mv_fr(0.62), mv_fr(3.0), mv_fr(5.5));
+    col.flat = kManuPair;
     MvLayout& big = a[kManuBig] = manu_glow(
         manu_big({MvPlace::Home, mv_fr(0.08), kHalf, mv_anchor(kMvLeft, kMvMid)}, tok::mvBigMax, fx_int(40), 3),
         mv_fr(0.07), 200);
@@ -220,8 +221,11 @@ constexpr std::array<MvLayout, 19> manu_layouts()
     pre_col.rgb = kManuDeep;
     pre_col.rgb_light = kManuInk;
     pre_col.halo = 0;
+    pre_col.flat = kManuPreRow;
     a[kManuInRow] = a[kManuEndRow] = pre_row;
     a[kManuInCol] = a[kManuEndCol] = pre_col;
+    a[kManuInCol].flat = kManuInRow;
+    a[kManuEndCol].flat = kManuEndRow;
     MvLayout& shut = a[kManuShut] = manu_card(mv_fr(0.525), fx_int(23), kManuTitle, fx_int(200));
     shut.min_size = shut.size;
     shut.lines = 2;

@@ -98,6 +98,7 @@ constexpr std::array<MvLayout, 19> head_layouts()
     ruled.move_ms = fx_int(167);
     ruled.rgb = 0x1e1516;
     ruled.box = {MvBoxKind::Rules, 0x636266, 0, mv_fr(5.95), 0, mv_fr(0.253), mv_fr(0.746), 0};
+    ruled.flat = kHeadLow;
     a[kHeadLead] =
         head_lead(head_base(MvForm::Lead, {MvPlace::Home, mv_fr(0.108), mv_fr(0.275), mv_anchor(kMvLeft, kMvTop)}));
     MvLayout& flat = a[kHeadFlat] =
@@ -131,12 +132,14 @@ constexpr std::array<MvLayout, 19> head_layouts()
     cols.step_x = mv_fr(-1.1);
     cols.lines = 2;
     cols.move_ms = fx_int(167);
+    cols.flat = kHeadFlat;
     MvLayout& word = a[kHeadWord] =
         head_base(MvForm::Column, {MvPlace::Home, kHalf, kHalf, mv_anchor(kMvMid, kMvMid)});
     word.size = fx_int(26);
     word.move_ms = fx_int(83);
     word.reveal = 1;
     word.stagger_ms = fx_int(333);
+    word.flat = kHeadFlat;
     MvLayout& giant = a[kHeadGiant] =
         head_lead(head_base(MvForm::Edge, {MvPlace::Edge, kOne, mv_fr(0.3), mv_anchor(kMvMid, kMvTop)}));
     giant.lead = fx_int(93);

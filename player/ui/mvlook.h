@@ -124,6 +124,7 @@ struct MvLayout {
     fx spread = 0, spread_gap = 0, spread_ms = 0;
     int8_t turn = 0;
     fx part_mid = 0;
+    uint8_t flat = kMvNone;
 };
 
 struct MvEvent {
@@ -263,7 +264,11 @@ constexpr bool mv_valid(const MvLook& k)
         const MvLayout& l = k.layouts[i];
         if (l.parts < 1 || l.parts > 3 || !id(l.fallback) || !sprite(l.stars) || (l.curve && l.curve->n < 2) ||
             ((l.widen || l.widen_long) && (l.box.kind != MvBoxKind::None || l.curve)) ||
-            (l.count && l.count->tick_ms <= 0) || !angle(l.turn) || l.part_mid < 0 || l.part_mid > kOne)
+            (l.count && l.count->tick_ms <= 0) || !angle(l.turn) || l.part_mid < 0 || l.part_mid > kOne ||
+            !id(l.flat))
+            return false;
+        if (l.flat != kMvNone &&
+            (l.form != MvForm::Column || l.fallback != kMvNone || k.layouts[l.flat].form == MvForm::Column))
             return false;
         for (uint8_t j = 0; j < l.parts; j++) {
             const MvPart& q = l.part[j];

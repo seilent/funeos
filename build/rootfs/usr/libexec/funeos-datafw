@@ -1,7 +1,14 @@
 #!/bin/sh
 
 r=${FUNEOS_ROOT:-}
-[ -n "$r" ] || PATH=/sbin:/usr/sbin:/bin:/usr/bin
+board=
+read -r board 2> /dev/null < "$r/etc/funeos/board"
+if [ -z "$r" ]; then
+    case $board in
+        a30 | a40 | a50) PATH=/usr/libexec/funeos-bin ;;
+        *) PATH=/sbin:/usr/sbin:/bin:/usr/bin ;;
+    esac
+fi
 pr=${FUNEOS_PROC:-/proc}
 dt=$r/data
 d=$dt/funeos
@@ -12,8 +19,6 @@ lk=$r/tmp/funeos-datafw.lock
 tab=$r/etc/funeos/datatable
 mk=$r/usr/libexec/funeos-logmask.sed
 tw=$r/tmp/funeos-datafw.$$.w
-board=
-read -r board 2> /dev/null < "$r/etc/funeos/board"
 locked=0
 run=0
 left=0
@@ -688,14 +693,31 @@ copy_full() {
 }
 
 cmd_logs() {
-    local out=${1:-} f=${2:-} x free
+    local out=${1:-} f=${2:-} x free m y o z= g p
     case $#$f in 1 | 2full) ;; *) usage ;; esac
     [ -s "$mk" ] || { say "no log mask $mk"; return 1; }
     begin
     [ $? != 1 ] || return 1
+    unlock
+    run=0
+    lk=$r/tmp/funeos-datafw-logs.lock
+    lock || return 1
     table_ok || return 1
+    while read -r x m y o x; do
+        [ "$m" = "${out%/*}" ] && z=$o
+    done < "$pr/mounts"
+    case ,$z, in *,rw,*) ;; *) say "card ${out%/*} not mounted rw"; return 1 ;; esac
     real "${out%/*}" || { say "${out%/*} is not a directory"; return 1; }
     real "$out" || mkdir "$out" || { say "$out not made"; return 1; }
+    for g in "$out"/*.part.*; do
+        [ -f "$g" ] || [ -d "$g" ] || continue
+        [ ! -L "$g" ] || continue
+        p=${g##*.part.}
+        case $p in '' | *[!0-9]*) continue ;; esac
+        [ "$p" = $$ ] && continue
+        live "$p" && continue
+        rm -rf "${g:?}" && say "part ${g##*/} of a writer that is gone removed"
+    done
     if [ -n "$f" ]; then
         free=$(df -k "$out" 2> /dev/null | awk 'NR == 2 {print $4}')
         case $free in '' | *[!0-9]*) say "card free space not read"; return 1 ;; esac
@@ -1118,8 +1140,9 @@ case $v in
         ;;
     takeold | reset | usbdebug) ;;
     backup | logs | restore | factory | set)
-        case $board in
-            v1 | r1 | a105) ;;
+        case $v:$board in
+            "$v":v1 | "$v":r1 | "$v":a105) ;;
+            logs:dx160 | logs:a30 | logs:a40 | logs:a50 | logs:ap80) ;;
             *)
                 if [ -e "$r/etc/funeos/board" ]; then say "board file says '$board'"; else say "no board file"; fi
                 exit 1

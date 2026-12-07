@@ -1303,6 +1303,7 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
         }
         c.set_clip(content_rect());
         draw_content(c, now, hide_focus, covered);
+        paint_thumb(c, now);
         c.set_clip(kScreen);
         drawn_off_ = pane().offset();
         drawn_at_ = now;
@@ -1332,6 +1333,7 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
         c.set_clip(kScreen);
         return;
     }
+    paint_thumb(c, now);
     drawn_off_ = pane().offset();
     c.set_clip(kScreen);
     drawn_at_ = now;

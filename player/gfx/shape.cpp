@@ -645,9 +645,13 @@ bool Fonts::ho_band(const TextStyle& st, int& top, int& bottom)
     return true;
 }
 
-VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64, int pitch64)
+void Fonts::vertical_units(const TextStyle& st, std::string_view s, VertTurn turn, VerticalLine& v,
+                           std::vector<VerticalUnit>& units)
 {
-    VerticalLine v;
+    bool all = turn == VertTurn::All;
+    v.g.clear();
+    v.complete = true;
+    units.clear();
     v.st = st;
     std::string text(s);
     std::vector<uint32_t> cp, at;
@@ -658,14 +662,6 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
     at.push_back((uint32_t)text.size());
     size_t n = cp.size();
     int px = st.px, em = px * 64;
-    struct Unit {
-        size_t g0, g1;
-        uint32_t b, e, c0, c1;
-        int len;
-        Script s0, s1;
-        bool blank;
-    };
-    std::vector<Unit> units;
     auto unit = [&](size_t g0, size_t i, size_t j, int len, bool space) {
         size_t last = j - 1;
         while (last > i && bidi_mark(cp[last]))
@@ -709,11 +705,12 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
             continue;
         }
         size_t g0 = v.g.size(), j = i + 1;
-        if (blank(cp[i]) || orient(cp[i]) == kTurn) {
+        if (blank(cp[i]) || all || orient(cp[i]) == kTurn) {
             bool space = blank(cp[i]);
-            while (j < n && blank(cp[j]) == space && (space || orient(cp[j]) == kTurn))
+            while (j < n && blank(cp[j]) == space && (space || all || orient(cp[j]) == kTurn))
                 j++;
-            bool tcy = !space && j - i <= 2 && std::all_of(cp.begin() + (long)i, cp.begin() + (long)j, [](uint32_t c) {
+            bool tcy = !all && !space && j - i <= 2 &&
+                       std::all_of(cp.begin() + (long)i, cp.begin() + (long)j, [](uint32_t c) {
                            return c >= '0' && c <= '9';
                        });
             if (space && roman == units.size() && j < n && script_of(cp[j]) == Script::Latin) {
@@ -721,9 +718,9 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
                 i = j;
                 continue;
             }
-            if (!space && !tcy && std::any_of(cp.begin() + (long)i, cp.begin() + (long)j, [](uint32_t c) {
-                    return script_of(c) == Script::Latin;
-                })) {
+            if (turn == VertTurn::None && !space && !tcy &&
+                std::any_of(cp.begin() + (long)i, cp.begin() + (long)j,
+                            [](uint32_t c) { return script_of(c) == Script::Latin; })) {
                 int len = 0;
                 for (size_t k = i; k < j; k++) {
                     int fi = -1, gid = 0;
@@ -854,6 +851,14 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
         }
         i = j;
     }
+}
+
+VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64, int pitch64)
+{
+    VerticalLine v;
+    std::vector<VerticalUnit> units;
+    vertical_units(st, s, VertTurn::None, v, units);
+    int px = st.px, em = px * 64;
     auto span = [&](size_t a, size_t b) {
         while (a < b && units[a].blank)
             a++;
@@ -868,7 +873,7 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
     if (max64 > 0 && span(0, units.size()) > max64) {
         int64_t best = INT64_MAX;
         for (size_t k = 1; k < units.size(); k++) {
-            const Unit &a = units[k - 1], &b = units[k];
+            const VerticalUnit &a = units[k - 1], &b = units[k];
             if ((!b.blank && sticks(b.c0)) || (!a.blank && opens(a.c1)))
                 continue;
             int64_t l1 = span(0, k), l2 = span(k, units.size()), most = std::max(l1, l2);

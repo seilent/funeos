@@ -81,6 +81,14 @@ enum class Script : uint8_t { Other, Han, Hira, Kata, Latin };
 
 Script script_of(uint32_t c);
 
+struct VerticalUnit {
+    size_t g0 = 0, g1 = 0;
+    uint32_t b = 0, e = 0, c0 = 0, c1 = 0;
+    int len = 0;
+    Script s0 = Script::Other, s1 = Script::Other;
+    bool blank = false;
+};
+
 std::vector<RangedFace> ranged_faces(const std::string& dir);
 
 }

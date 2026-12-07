@@ -96,6 +96,9 @@ struct TextLayout;
 struct GlyphRun;
 struct TextPrefix;
 struct VerticalLine;
+struct VerticalUnit;
+
+enum class VertTurn : uint8_t { None, Latin, All };
 
 struct GlyphRaster {
     int w = 0, h = 0, xoff = 0, yoff = 0;
@@ -256,6 +259,8 @@ public:
     void run_into(GlyphRun& out, const TextStyle& st, const TextLayout& l, size_t b, size_t e);
     void run_into(GlyphRun& out, const TextStyle& st, std::string_view s, Dir d);
     VerticalLine vertical(const TextStyle& st, std::string_view s, int max64, int pitch64);
+    void vertical_units(const TextStyle& st, std::string_view s, VertTurn turn, VerticalLine& v,
+                        std::vector<VerticalUnit>& units);
     int span64(const TextStyle& st, const TextLayout& l, size_t b, size_t e);
     bool prefix64(const TextStyle& st, const TextLayout& l, TextPrefix& p);
     bool draw(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a256);

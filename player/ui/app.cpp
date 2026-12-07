@@ -43702,6 +43702,21 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         rest_due_ = false;
         return false;
     }
+    GpuLayer& tw = gpu_mv_[0];
+    int64_t budget = backend_.tick_budget() - hold_take_ - backend_.ahead_used();
+    uint64_t sent = backend_.stats().upload;
+    if (tw.stamp == twin_stamp() && tw.rows < tw.t.h)
+        backend_.upload(gl::MvB0, tw, budget, true);
+    if (!leave_owed_.empty() && budget > 0 && tw.painted && tw.stamp == twin_stamp() && tw.rows >= tw.t.h) {
+        gpu_put_rects(gl::MvB0, tw, leave_owed_, budget, false);
+        twin_debt_tries_ = 0;
+    }
+    backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
+    if (!tw.painted || tw.over || tw.stamp != twin_stamp() || !leave_owed_.empty() ||
+        !backend_.held(gl::MvB0, gpu_key(gl::MvB0, tw), tw.ver)) {
+        rest_due_ = false;
+        return false;
+    }
     page_owe_.clear();
     Frame& f = backend_.next();
     {

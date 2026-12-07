@@ -1499,8 +1499,9 @@ unpin() {
     [ -e "$q" ] || { say "no usbDebug pin to undo"; return 0; }
     pin_read || { say "cardfw.pin reads '$(head -c 200 "$q" | head -n 1)': settings.ini, settings.ini.pin and cardfw.pin kept"; return 1; }
     if [ "$px" != none ] && [ "$(md5of "$r/usr/bin/funeos")" = "$px" ]; then
-        rm -f "${b:?}" "$d/dev/usbdebug.pin" && rm -f "${q:?}" && sync || { say "unit runs X $px, the usbDebug pin backup not removed"; return 1; }
-        say "unit runs X $px with usbDebug=on kept (pin), settings.ini not restored"
+        rm -f "${b:?}" "$d/dev/usbdebug.pin" && rm -f "${q:?}" && sync ||
+            { say "unit runs its pinned build $px, the usbDebug pin backup not removed"; return 1; }
+        say "unit runs its pinned build $px with usbDebug=on kept (pin), settings.ini not restored"
         return 4
     fi
     if [ -d "$t/funeos.launcher.lock" ] || [ -n "$(players)" ]; then

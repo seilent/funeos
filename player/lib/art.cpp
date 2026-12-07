@@ -2464,6 +2464,7 @@ void ArtService::lrc_busy(const LrcJob& j)
     d.kind = j.kind;
     d.id = j.id;
     d.code = LrcCode::Busy;
+    d.fetch = j.fetch;
     if (j.snap)
         for (uint32_t t : j.tracks)
             if (t < j.snap->tracks())
@@ -3910,6 +3911,18 @@ void ArtService::lrc_job(LrcJob& j)
         lyric_done_++;
         return;
     }
+    bool stale = j.fetch && !card_is(j.card);
+    if (stale)
+        d.code = LrcCode::Stale;
+    if (stale || ((j.kind == LrcJob::Read || j.kind == LrcJob::Mark) && !fetch_job(j, d))) {
+        if (tabs_.read_only())
+            fetch_ro_ = true;
+        note_fill();
+        std::lock_guard<std::mutex> l(mu_);
+        lrc_done_.push_back(std::move(d));
+        lyric_done_++;
+        return;
+    }
     LrcCode doc = LrcCode::Ok;
     if (j.doc) {
         std::string raw(j.raw, '\0');
@@ -3977,6 +3990,8 @@ void ArtService::lrc_job(LrcJob& j)
         std::vector<LrcLine> base = cut(0);
         d.flags.push_back({id, lrc_have(base, f.plain), f.source == LrcSource::Store ? (int)lrc_level(f.lines) : -1,
                            f.isrc, f.from, f.want});
+        if (j.fetch && j.kind == LrcJob::Probe)
+            fetch_recs(key, (uint32_t)d.flags.size() - 1, d);
         if (j.kind == LrcJob::Get) {
             d.lines = off ? cut(off) : std::move(base);
             d.plain = std::move(f.plain);
@@ -3988,6 +4003,60 @@ void ArtService::lrc_job(LrcJob& j)
     std::lock_guard<std::mutex> l(mu_);
     lrc_done_.push_back(std::move(d));
     lyric_done_++;
+}
+
+bool ArtService::fetch_job(LrcJob& j, LrcDone& d)
+{
+    const Snapshot* s = j.snap.get();
+    uint64_t key = s && !j.tracks.empty() ? track_store_key(*s, j.tracks[0]) : 0;
+    uint8_t lk = (uint8_t)FetchKind::Lyrics;
+    if (!key || !tabs_.on) {
+        d.code = LrcCode::Busy;
+        return false;
+    }
+    bool rec = today_ >= 0 && !fetch_stopped();
+    if (j.kind == LrcJob::Mark) {
+        FetchRec m;
+        bool had = tabs_.marks.get(lk, key, 0, m), miss = had && (m.flags & kMarkMiss);
+        uint8_t step = miss ? (uint8_t)std::min<int>(m.step + 1, kFetchStepLast) : 0;
+        if (rec)
+            tabs_.marks.put({key, 0, lk, 0, (uint8_t)((had ? m.flags : 0) | kMarkMiss), step, (uint16_t)today_},
+                            today_);
+        return false;
+    }
+    std::string text;
+    bool ro = false;
+    d.read = j.reader ? j.reader->read(j.status, j.data, text, ro) : FetchVerdict::Empty;
+    std::string().swap(j.data);
+    if (d.read == FetchVerdict::Text) {
+        j.kind = d.kind = LrcJob::PutIfAbsent;
+        j.text = std::move(text);
+        j.ro = ro;
+        return true;
+    }
+    uint8_t flags = d.read == FetchVerdict::Empty ? kReqEmpty : d.read == FetchVerdict::Rejected ? kReqRejected : 0;
+    if (flags && j.req && rec)
+        tabs_.reqs.put({key, j.req, lk, (uint8_t)j.src, flags, 0, (uint16_t)today_}, today_);
+    return false;
+}
+
+void ArtService::fetch_recs(uint64_t key, uint32_t at, LrcDone& d)
+{
+    if (!tabs_.on)
+        return;
+    uint8_t lk = (uint8_t)FetchKind::Lyrics;
+    FetchRec m;
+    if (tabs_.marks.get(lk, key, 0, m)) {
+        d.recs.push_back(m);
+        d.of.push_back(at);
+    }
+    std::vector<FetchRec> got;
+    tabs_.reqs.range(lk, key, got);
+    for (const FetchRec& r : got)
+        if (fetch_req_live(r, today_)) {
+            d.recs.push_back(r);
+            d.of.push_back(at);
+        }
 }
 
 uint64_t ArtService::track_store_key(const Snapshot& s, uint32_t t)
@@ -4296,6 +4365,7 @@ void ArtService::ix_step()
 void ArtService::note_fill()
 {
     lrc_filled_ = lrc_ix_.ready() && lrc_ix_.bytes() * 100 >= lrc_cap() * (uint64_t)kFetchFillPct;
+    marks_full_ = tabs_.on && tabs_.marks.full();
     lrc_ready_ = tabs_.on && lrc_ix_.ready() && !naming_;
 }
 
@@ -4306,7 +4376,7 @@ void ArtService::fetch_close(bool flush)
     tabs_.close();
     lrc_ix_.reset();
     naming_ = named_ok_ = false;
-    lrc_filled_ = lrc_ready_ = false;
+    lrc_filled_ = marks_full_ = lrc_ready_ = false;
     ix_due_ = true;
 }
 

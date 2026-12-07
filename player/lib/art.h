@@ -199,8 +199,16 @@ struct PushDone {
     int64_t free = -1;
 };
 
+enum class FetchVerdict : uint8_t { More, Text, Empty, Rejected };
+
+class FetchReader {
+public:
+    virtual ~FetchReader() {}
+    virtual FetchVerdict read(int status, const std::string& body, std::string& text, bool& ro) = 0;
+};
+
 struct LrcJob {
-    enum Kind : uint8_t { Put, Del, Probe, Get, PutIfAbsent, Skip };
+    enum Kind : uint8_t { Put, Del, Probe, Get, PutIfAbsent, Skip, Read, Mark };
     Kind kind = Put;
     uint32_t id = 0;
     std::shared_ptr<const Snapshot> snap;
@@ -213,6 +221,8 @@ struct LrcJob {
     uint64_t req = 0;
     int64_t at = 0, wall = 0;
     std::vector<FetchRec> asks, gives;
+    std::shared_ptr<FetchReader> reader;
+    int status = 0;
 };
 
 struct LrcFlag {
@@ -237,6 +247,7 @@ struct LrcDone {
     std::vector<FetchRec> recs;
     std::vector<uint32_t> of;
     uint32_t taken = 0;
+    FetchVerdict read = FetchVerdict::More;
 };
 
 enum class FetchRoom : uint8_t { Unknown, Full, Room };
@@ -480,6 +491,7 @@ public:
     bool fetch_stopped();
     uint64_t lrc_cap();
     bool lrc_filled() const { return lrc_filled_.load(); }
+    bool marks_full() const { return marks_full_.load(); }
     bool lrc_ready() const { return lrc_ready_.load(); }
     bool holding()
     {
@@ -753,6 +765,8 @@ private:
     void phone_put(uint64_t key, uint64_t was, uint64_t now, uint32_t t, const Snapshot& s);
     void phone_del(uint64_t key, uint64_t was);
     void skip_job(const LrcJob& j, LrcDone& d);
+    bool fetch_job(LrcJob& j, LrcDone& d);
+    void fetch_recs(uint64_t key, uint32_t at, LrcDone& d);
     bool lrc_room(uint64_t keep, uint64_t add, const Snapshot& s);
     bool evict_one(uint64_t keep, const Snapshot& s);
     bool evict_key(uint64_t key);
@@ -903,7 +917,7 @@ private:
     StoreIndex lrc_ix_;
     int today_ = -1;
     std::string fetch_card_;
-    std::atomic<bool> fetch_ro_{false}, lrc_filled_{false}, lrc_ready_{false};
+    std::atomic<bool> fetch_ro_{false}, lrc_filled_{false}, marks_full_{false}, lrc_ready_{false};
     bool ix_due_ = true, naming_ = false, named_ok_ = false, hist_ok_ = false, plays_new_ = false;
     uint32_t name_at_ = 0;
     size_t ev_at_ = 0;

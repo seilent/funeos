@@ -316,7 +316,7 @@ public:
     static int mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t wide64, int shaped,
                        const std::vector<int>& pitch, int* low);
     static std::vector<uint32_t> mv_score(const std::vector<uint32_t>& map);
-    static MvWalk mv_walk(const std::vector<uint32_t>& map);
+    static MvWalk mv_walk(const std::vector<uint32_t>& map, fx cg);
     static std::vector<uint32_t> mv_view(const std::vector<uint32_t>& map, const MvPose& ps);
     static void mv_stagger(const MvText& t, const MvLine& l, const std::vector<uint32_t>& bytes, bool dense,
                            std::vector<int64_t>& at, int64_t median = 0);

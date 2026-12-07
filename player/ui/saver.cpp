@@ -357,10 +357,10 @@ int mv_px(fx size, fx g)
 
 int mv_floor(fx g) { return fx_round(fx_mul(tok::minTextPx, g)); }
 
-void mv_badge_band(double& top, double& high)
+void mv_badge_band(double& top, double& high, fx g)
 {
-    double tall = mv_px(tok::mvCard, kMvF) * (1 + 2 * tok::mvPillPadY / 65536.0);
-    high = tall * (1 + tok::mvCardGap / 65536.0) + mv_floor(kMvF);
+    double tall = mv_px(tok::mvCard, g) * (1 + 2 * tok::mvPillPadY / 65536.0);
+    high = tall * (1 + tok::mvCardGap / 65536.0) + mv_floor(g);
     top = std::min(tok::mvCardY / 65536.0 * kPortraitH - tall / 2, kPortraitH - px(tok::saverBottomMargin) - high);
 }
 
@@ -7442,7 +7442,7 @@ void Saver::mv_ground(std::shared_ptr<const Image> g, uint64_t key, const std::v
         mv_lab_start();
         mv_map_ = map;
         int64_t landed = mv_walk_.landed;
-        mv_walk_ = mv_walk(map);
+        mv_walk_ = mv_walk(map, mv_look(mv_style_).badge ? kOne : kMvF);
         mv_walk_.landed = landed;
         mv_gen_++;
         full_ = true;
@@ -7455,7 +7455,7 @@ void Saver::mv_ground(std::shared_ptr<const Image> g, uint64_t key, const std::v
     mv_g_ = std::move(g);
     mv_lab_start();
     mv_map_ = map;
-    mv_walk_ = mv_walk(map);
+    mv_walk_ = mv_walk(map, mv_look(mv_style_).badge ? kOne : kMvF);
     mv_walk_.landed = std::max<int64_t>(0, mv_pos(now));
     mv_land_at_ = now;
     mv_turn_at_ = -1;
@@ -7826,6 +7826,9 @@ void Saver::mv_step(int64_t now)
         mv_seek_ = pos;
         mv_fresh_ = mv_restyle_ = true;
         full_ = true;
+        int64_t landed = mv_walk_.landed;
+        mv_walk_ = mv_walk(mv_map_, mv_look(mv_style_).badge ? kOne : kMvF);
+        mv_walk_.landed = landed;
     }
     const MvLook* look = &mv_look(mv_style_);
     if ((want_words_ != mv_words_ || restyle) && !(mv_job_ && mv_job_->w == want_words_ && mv_job_->look == look)) {
@@ -8228,7 +8231,7 @@ int Saver::mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t 
         if (!look.engine || !look.badge)
             return span;
         double top = 0, high = 0;
-        mv_badge_band(top, high);
+        mv_badge_band(top, high, kOne);
         int y0 = (int)top, y1 = (int)(top + high), clear = mv_px(lay->size, g) * 85 / 100;
         return std::min(span, y0 + y1 < kPortraitH ? kPortraitH - m - y1 - clear : y0 - clear - m);
     };
@@ -10336,26 +10339,37 @@ bool Saver::mv_lay_credits(MvSlot& s)
                    lay.plain ? Case::Mixed : Case::Upper, false, lay.plain};
     const std::pair<const char*, const std::string*> rows[] = {{"Title", &title_}, {"Artist", &artist_},
                                                                {"Album", &album_}};
-    int em = role.px, gap = fx_round(fx_mul(lay.step_x, fx_int(em))),
-        pitch = fx_round(fx_mul(lay.line_pitch, fx_int(em)));
+    int em = role.px, low = mv_px(lay.size, kOne), step = std::max(1, px(fx_mul(tok::mvStep, kMvF))), gap = 0,
+        pitch = 0;
     std::vector<GlyphRun> roles, names;
     std::vector<TextStyle> name_st;
     std::vector<const std::string*> text;
-    int lw = 0, nw = 0;
-    for (const auto& r : rows) {
-        if (r.second->empty())
-            continue;
-        TextStyle ns{Weight::Light, em, 0, Case::Mixed, false, kana(*r.second)};
-        roles.push_back(fonts_.run(role, r.first, Dir::Auto));
-        names.push_back(fonts_.run(ns, *r.second, Dir::Auto));
-        name_st.push_back(ns);
-        text.push_back(r.second);
-        lw = std::max(lw, (int)((roles.back().width64 + 63) >> 6));
-        nw = std::max(nw, (int)((names.back().width64 + 63) >> 6));
+    for (;; em = std::max(low, em - step)) {
+        role.px = em;
+        gap = fx_round(fx_mul(lay.step_x, fx_int(em)));
+        pitch = fx_round(fx_mul(lay.line_pitch, fx_int(em)));
+        roles.clear();
+        names.clear();
+        name_st.clear();
+        text.clear();
+        int lw = 0, nw = 0;
+        for (const auto& r : rows) {
+            if (r.second->empty())
+                continue;
+            TextStyle ns{Weight::Light, em, 0, Case::Mixed, false, kana(*r.second)};
+            roles.push_back(fonts_.run(role, r.first, Dir::Auto));
+            names.push_back(fonts_.run(ns, *r.second, Dir::Auto));
+            name_st.push_back(ns);
+            text.push_back(r.second);
+            lw = std::max(lw, (int)((roles.back().width64 + 63) >> 6));
+            nw = std::max(nw, (int)((names.back().width64 + 63) >> 6));
+        }
+        if (roles.empty())
+            return false;
+        gap = std::max(lw + em, std::min(gap, wide - nw));
+        if (em <= low || gap + nw <= wide)
+            break;
     }
-    if (roles.empty())
-        return false;
-    gap = std::max(lw + em, std::min(gap, wide - nw));
     for (size_t r = 0; r < roles.size(); r++) {
         if (gap + ((names[r].width64 + 63) >> 6) > wide)
             names[r] = mv_dots(name_st[r], *text[r], wide - gap);
@@ -10442,7 +10456,7 @@ bool Saver::mv_lay_header(MvSlot& s, const MvLayout& lay)
     if (t.empty())
         return false;
     int m = fx_round(fx_mul(lay.box.tail, fx_int(kPortraitW)));
-    TextStyle st{lay.weight ? Weight::Regular : Weight::Light, mv_px(lay.size, kMvF), 0, Case::Mixed, false, true};
+    TextStyle st{lay.weight ? Weight::Regular : Weight::Light, mv_px(lay.size, kOne), 0, Case::Mixed, false, true};
     st.track64 = fx_round(fx_mul(lay.latin_track, fx_int(st.px * 64)));
     int gap = fx_round(fx_mul(lay.box.lead, fx_int(st.px))), width = std::max(1, kPortraitW - 2 * m - 2 * gap);
     GlyphRun run = fonts_.run(st, t, Dir::Auto);
@@ -10550,8 +10564,9 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
     };
     std::vector<Laid> laid;
     const MvLayout* lay = nullptr;
-    auto column = [&](const TextStyle& vs, const std::string& t, int high) {
+    auto column = [&](const TextStyle& vs, const std::string& t, int high, uint32_t& shown) {
         VerticalLine v = fonts_.vertical(vs, t, 0, vs.px * 64);
+        shown = UINT32_MAX;
         if (v.height64 <= (int64_t)high * 64)
             return v;
         std::vector<uint32_t> at;
@@ -10565,7 +10580,8 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
         };
         auto in = std::partition_point(at.begin(), at.end(),
                                        [&](uint32_t b) { return dots(b).height64 <= (int64_t)high * 64; });
-        return dots(in == at.begin() ? 0 : *(in - 1));
+        shown = in == at.begin() ? 0 : *(in - 1);
+        return dots(shown);
     };
     for (uint8_t i = 0; i < n; i++) {
         const MvTitleRow& r = rows[i];
@@ -10581,78 +10597,96 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
             from = (uint32_t)(head.size() + std::string_view(join).size()) + 1;
         }
         bool serif = r.face == MvFace::Serif || (r.face == MvFace::Lyric && kana(text));
-        TextStyle st{r.weight, mv_px(ly.size, kMvF), 0, r.tcase, false, serif};
         const MvLayout* ll = r.label_layout != kMvNone ? &mv_layout(look, r.label_layout) : nullptr;
-        TextStyle lst = !ll ? st
-                            : TextStyle{r.label_weight, mv_px(ll->size, kMvF), 0, r.tcase, false,
-                                        r.label_face == MvFace::Serif ||
-                                            (r.label_face == MvFace::Lyric && kana(head))};
         bool stack = r.stack && !join && !head.empty();
-        auto runs = [&](Laid& l) {
-            l.st.track64 = fx_round(fx_mul(r.track, fx_int(l.st.px * 64)));
-            l.lst.track64 = fx_round(fx_mul(ll ? r.label_track : r.track, fx_int(l.lst.px * 64)));
-            l.label = join || head.empty() ? GlyphRun{} : fonts_.run(l.lst, head, Dir::Auto);
-            l.name = fonts_.run(l.st, join || r.field != MvField::Label ? text : std::string(), Dir::Auto);
-            l.lw = (int)((l.label.width64 + 63) >> 6);
-            l.nw = (int)((l.name.width64 + 63) >> 6);
-        };
-        Laid l{{}, {}, {}, st, lst, &r};
-        l.stack = stack;
-        runs(l);
-        auto span = [&](int g) { return stack ? std::max(l.lw, l.nw) : l.lw + g + l.nw; };
-        int gap = l.lw && !stack ? fx_round(fx_mul(r.gap, fx_int(l.st.px))) : 0,
-            lo = mv_px(ly.min_size ? ly.min_size : ly.size, kMvF),
-            edge = fx_round(fx_mul(ly.box.lead, fx_int(l.st.px))),
-            hair = fx_round(fx_mul(ly.box.bottom - ly.box.top, fx_int(kPortraitH))) - 2 * edge,
-            far = ly.turn != 90 && ly.turn != -90 ? wide
-                  : ly.box.kind == MvBoxKind::Hair ? std::max(1, hair)
-                                                   : kPortraitH - 2 * m,
-            room = ly.wrap ? std::min(far, fx_round(fx_mul(ly.wrap, fx_int(mv_px(ly.size, kOne))))) : far;
-        bool cjk = false;
-        for (const char *p = text.data(), *e = p + text.size(); p < e && !cjk && (ly.turn == 90 || ly.turn == -90);)
-            cjk = cjk_cp(utf8_next(p, e));
-        l.upright = cjk && !l.lw;
-        if (!l.upright && span(gap) > room && l.st.px > lo) {
-            int was = l.st.px;
-            l.st.px = std::max(lo, (int)((int64_t)l.st.px * room / std::max(1, span(gap))));
-            l.lst.px = ll ? std::max(1, (int)((int64_t)l.lst.px * l.st.px / was)) : l.st.px;
+        auto lay_row = [&](fx gz, std::vector<Laid>& out, uint32_t& shown) {
+            TextStyle st{r.weight, mv_px(ly.size, gz), 0, r.tcase, false, serif};
+            TextStyle lst = !ll ? st
+                                : TextStyle{r.label_weight, mv_px(ll->size, gz), 0, r.tcase, false,
+                                            r.label_face == MvFace::Serif ||
+                                                (r.label_face == MvFace::Lyric && kana(head))};
+            auto runs = [&](Laid& l) {
+                l.st.track64 = fx_round(fx_mul(r.track, fx_int(l.st.px * 64)));
+                l.lst.track64 = fx_round(fx_mul(ll ? r.label_track : r.track, fx_int(l.lst.px * 64)));
+                l.label = join || head.empty() ? GlyphRun{} : fonts_.run(l.lst, head, Dir::Auto);
+                l.name = fonts_.run(l.st, join || r.field != MvField::Label ? text : std::string(), Dir::Auto);
+                l.lw = (int)((l.label.width64 + 63) >> 6);
+                l.nw = (int)((l.name.width64 + 63) >> 6);
+            };
+            Laid l{{}, {}, {}, st, lst, &r};
+            l.stack = stack;
             runs(l);
-        }
-        gap = l.lw && !stack ? fx_round(fx_mul(r.gap, fx_int(l.st.px))) : 0;
-        int cut = stack ? 0 : l.lw + gap;
-        lay = lay ? lay : &ly;
-        if (l.upright) {
-            l.column = column(l.st, text, room);
-            l.nw = (l.column.width64 + 63) >> 6;
-            laid.push_back(std::move(l));
-            continue;
-        }
-        if (span(gap) > room && !text.empty() && ly.lines > 1 && r.field != MvField::Label) {
-            std::vector<MvRow> wr;
-            mv_rows(l.st, text, std::max(1, room - cut), wr, true, false, {}, from);
-            if (wr.size() >= 2 && wr[1].b >= from) {
-                size_t keep = std::min<size_t>(wr.size(), ly.lines) - 1;
-                std::string_view rest = stripped(std::string_view(text).substr(wr[keep].b));
-                for (size_t q = 0; q < keep; q++) {
-                    Laid w{q ? GlyphRun{} : std::move(l.label), std::move(wr[q].run), {}, l.st, l.lst, &r};
-                    w.lw = q ? 0 : l.lw;
-                    w.stack = !q && stack;
-                    w.nw = (int)((w.name.width64 + 63) >> 6);
-                    laid.push_back(std::move(w));
-                }
-                Laid z{{}, fonts_.run(l.st, rest, Dir::Auto), {}, l.st, l.lst, &r};
-                if (z.name.width64 > (int64_t)room * 64)
-                    z.name = mv_dots(z.st, rest, room);
-                z.nw = (int)((z.name.width64 + 63) >> 6);
-                laid.push_back(std::move(z));
-                continue;
+            auto span = [&](int g) { return stack ? std::max(l.lw, l.nw) : l.lw + g + l.nw; };
+            int gap = l.lw && !stack ? fx_round(fx_mul(r.gap, fx_int(l.st.px))) : 0,
+                lo = mv_px(ly.min_size ? ly.min_size : ly.size, gz),
+                edge = fx_round(fx_mul(ly.box.lead, fx_int(l.st.px))),
+                hair = fx_round(fx_mul(ly.box.bottom - ly.box.top, fx_int(kPortraitH))) - 2 * edge,
+                far = ly.turn != 90 && ly.turn != -90 ? wide
+                      : ly.box.kind == MvBoxKind::Hair ? std::max(1, hair)
+                                                       : kPortraitH - 2 * m,
+                room = ly.wrap ? std::min(far, fx_round(fx_mul(ly.wrap, fx_int(mv_px(ly.size, kOne))))) : far;
+            bool cjk = false;
+            for (const char *p = text.data(), *e = p + text.size(); p < e && !cjk && (ly.turn == 90 || ly.turn == -90);)
+                cjk = cjk_cp(utf8_next(p, e));
+            l.upright = cjk && !l.lw;
+            if (!l.upright && span(gap) > room && l.st.px > lo) {
+                int was = l.st.px;
+                l.st.px = std::max(lo, (int)((int64_t)l.st.px * room / std::max(1, span(gap))));
+                l.lst.px = ll ? std::max(1, (int)((int64_t)l.lst.px * l.st.px / was)) : l.st.px;
+                runs(l);
             }
-        }
-        if (span(gap) > room && !text.empty())
-            l.name = join || r.field != MvField::Label ? mv_dots(l.st, text, std::max(1, room - cut))
-                                                       : mv_dots(l.lst, head, std::max(1, room - cut));
-        l.nw = (int)((l.name.width64 + 63) >> 6);
-        laid.push_back(std::move(l));
+            gap = l.lw && !stack ? fx_round(fx_mul(r.gap, fx_int(l.st.px))) : 0;
+            int cut = stack ? 0 : l.lw + gap;
+            shown = UINT32_MAX;
+            if (l.upright) {
+                l.column = column(l.st, text, room, shown);
+                l.nw = (l.column.width64 + 63) >> 6;
+                out.push_back(std::move(l));
+                return;
+            }
+            if (span(gap) > room && !text.empty() && ly.lines > 1 && r.field != MvField::Label) {
+                std::vector<MvRow> wr;
+                mv_rows(l.st, text, std::max(1, room - cut), wr, true, false, {}, from);
+                if (wr.size() >= 2 && wr[1].b >= from) {
+                    size_t keep = std::min<size_t>(wr.size(), ly.lines) - 1;
+                    std::string_view rest = stripped(std::string_view(text).substr(wr[keep].b));
+                    for (size_t q = 0; q < keep; q++) {
+                        Laid w{q ? GlyphRun{} : std::move(l.label), std::move(wr[q].run), {}, l.st, l.lst, &r};
+                        w.lw = q ? 0 : l.lw;
+                        w.stack = !q && stack;
+                        w.nw = (int)((w.name.width64 + 63) >> 6);
+                        out.push_back(std::move(w));
+                    }
+                    Laid z{{}, fonts_.run(l.st, rest, Dir::Auto), {}, l.st, l.lst, &r};
+                    if (uint32_t k = 0; z.name.width64 > (int64_t)room * 64) {
+                        z.name = mv_dots(z.st, rest, room, {}, &k);
+                        shown = (uint32_t)(rest.data() - text.data()) + k;
+                    }
+                    z.nw = (int)((z.name.width64 + 63) >> 6);
+                    out.push_back(std::move(z));
+                    return;
+                }
+            }
+            if (span(gap) > room && !text.empty())
+                l.name = join || r.field != MvField::Label ? mv_dots(l.st, text, std::max(1, room - cut), {}, &shown)
+                                                           : mv_dots(l.lst, head, std::max(1, room - cut), {}, &shown);
+            l.nw = (int)((l.name.width64 + 63) >> 6);
+            out.push_back(std::move(l));
+        };
+        auto least = [](const std::vector<Laid>& v) {
+            int p = INT32_MAX;
+            for (const Laid& x : v)
+                p = std::min(p, x.st.px);
+            return p;
+        };
+        std::vector<Laid> was, up;
+        uint32_t shown = 0, more = 0;
+        lay_row(kOne, was, shown);
+        if (kMvF != kOne)
+            lay_row(kMvF, up, more);
+        lay = lay ? lay : &ly;
+        for (Laid& x : kMvF != kOne && more >= shown && least(up) >= least(was) ? up : was)
+            laid.push_back(std::move(x));
     }
     if (laid.empty() || !lay)
         return false;
@@ -11535,29 +11569,53 @@ bool Saver::mv_lay_card(MvSlot& s)
     if (mv_look(mv_style_).credits != kMvNone)
         return mv_card_phase_ == 0 && mv_lay_credits(s);
     int m = px(tok::saverBottomMargin), wide = kPortraitW - 2 * m;
-    TextStyle title{Weight::Light, mv_px(tok::mvCard, kMvF), to64(tok::mvCardTracking), Case::Mixed, false};
-    TextStyle names{Weight::Light, mv_floor(kMvF), 0, Case::Upper, false};
+    const fx cg = mv_look(mv_style_).badge ? kOne : kMvF;
+    int step = std::max(1, px(fx_mul(tok::mvStep, cg)));
+    TextStyle title{Weight::Light, mv_px(tok::mvCard, kOne), to64(tok::mvCardTracking), Case::Mixed, false};
+    TextStyle names{Weight::Light, mv_floor(cg), 0, Case::Upper, false};
     names.track64 = fx_round(fx_mul(tok::mvCardNameTracking, fx_int(names.px * 64)));
     auto inside = [&](const TextStyle& t) { return wide - 2 * fx_round(fx_mul(tok::mvPillPadX, fx_int(t.px))); };
-    GlyphRun head;
+    GlyphRun head, who;
     if (!title_.empty()) {
-        for (fx tr = tok::mvCardTracking;; tr -= std::min(tr, kOne)) {
-            title.track64 = to64(tr);
-            head = fonts_.run(title, title_, Dir::Auto);
-            if (head.width64 <= (int64_t)inside(title) * 64 || tr == 0)
-                break;
+        auto lay_title = [&](fx g, TextStyle& t, GlyphRun& run) {
+            t.px = mv_px(tok::mvCard, g);
+            for (fx tr = tok::mvCardTracking;; tr -= std::min(tr, kOne)) {
+                t.track64 = to64(tr);
+                run = fonts_.run(t, title_, Dir::Auto);
+                if (run.width64 <= (int64_t)inside(t) * 64 || tr == 0)
+                    break;
+            }
+            for (fx z = tok::mvCard;
+                 run.width64 > (int64_t)inside(t) * 64 && to_px(fx_mul(z, g)) > fx_mul(tok::minTextPx, g);) {
+                z -= tok::mvStep;
+                t.px = mv_px(z, g);
+                run = fonts_.run(t, title_, Dir::Auto);
+            }
+            uint32_t kept = (uint32_t)title_.size();
+            if (run.width64 > (int64_t)inside(t) * 64)
+                run = mv_dots(t, title_, inside(t), {}, &kept);
+            return kept;
+        };
+        uint32_t shown = lay_title(kOne, title, head);
+        if (TextStyle big = title; cg != kOne) {
+            GlyphRun up;
+            if (uint32_t more = lay_title(cg, big, up); big.px >= title.px && more >= shown) {
+                title = big;
+                head = std::move(up);
+                shown = more;
+            }
         }
-        for (fx z = tok::mvCard;
-             head.width64 > (int64_t)inside(title) * 64 && to_px(fx_mul(z, kMvF)) > fx_mul(tok::minTextPx, kMvF);) {
-            z -= tok::mvStep;
-            title.px = mv_px(z, kMvF);
-            head = fonts_.run(title, title_, Dir::Auto);
-        }
-        s.cut = head.width64 > (int64_t)inside(title) * 64;
-        if (s.cut)
-            head = mv_dots(title, title_, inside(title));
+        s.cut = shown < title_.size();
         s.px = title.px;
         s.track = title.track64;
+    }
+    if (!artist_.empty()) {
+        who = fonts_.run(names, artist_, Dir::Auto);
+        while (who.width64 > (int64_t)wide * 64 && names.px > mv_floor(kOne)) {
+            names.px = std::max(mv_floor(kOne), names.px - step);
+            names.track64 = fx_round(fx_mul(tok::mvCardNameTracking, fx_int(names.px * 64)));
+            who = fonts_.run(names, artist_, Dir::Auto);
+        }
     }
     int padx = fx_round(fx_mul(tok::mvPillPadX, fx_int(title.px)));
     int pady = fx_round(fx_mul(tok::mvPillPadY, fx_int(title.px)));
@@ -11569,7 +11627,7 @@ bool Saver::mv_lay_card(MvSlot& s)
         const TextStyle& st = r ? names : title;
         if (t.empty())
             continue;
-        GlyphRun run = r ? fonts_.run(st, t, Dir::Auto) : head;
+        GlyphRun run = r ? who : head;
         if (r && run.width64 > (int64_t)wide * 64)
             run = mv_dots(st, t, wide);
         int x0 = -(int)((run.width64 + 127) / 128);
@@ -12248,7 +12306,7 @@ std::vector<uint32_t> Saver::mv_view(const std::vector<uint32_t>& map, const MvP
     return out;
 }
 
-Saver::MvWalk Saver::mv_walk(const std::vector<uint32_t>& map)
+Saver::MvWalk Saver::mv_walk(const std::vector<uint32_t>& map, fx cg)
 {
     MvWalk w;
     const int g = mv_h(), m = kMvGrid / 2;
@@ -12301,7 +12359,7 @@ Saver::MvWalk Saver::mv_walk(const std::vector<uint32_t>& map)
     const double sw = kPortraitW, sh = kPortraitH, rest = tok::mvZoom / 65536.0, least = std::max(sw, sh) / g,
                  lo = sw / (2 * least);
     double top = 0, high = 0;
-    mv_badge_band(top, high);
+    mv_badge_band(top, high, cg);
     int r0 = std::clamp((int)(top * kMvBands / sh), 0, kMvBands - 1),
         r1 = std::clamp((int)((top + high - 1) * kMvBands / sh), r0, kMvBands - 1);
     auto under = [&](double x, double y, double z) {

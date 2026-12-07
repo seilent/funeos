@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+b=ap80
+arch=mips
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=${FUNEOS_WORK:-$repo/work}
 epoch=${SOURCE_DATE_EPOCH:-${FUNEOS_BUILD_UTC:-$(git -C "$repo" log -1 --format=%ct 2> /dev/null || date +%s)}}
@@ -9,6 +11,14 @@ image=funeos-fw:$(cat "$repo/build/lib/container/Containerfile" "$repo/build/lib
 ovl=$work/overlay
 sources=(adb:build/ap80/adb player:build/rootfs player:build/ap80/rootfs)
 lists=(build/ap80/player.base build/ap80/player.delete)
+tools=(funeos funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt)
+
+die() {
+    echo "fw: $*" >&2
+    exit 1
+}
+
+. "$repo/build/lib/identity.sh"
 
 variants() {
     echo stock
@@ -47,40 +57,36 @@ EOF
 }
 
 player_files() {
-    local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} dst=$ovl/player
-    local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/selawksl.ttf"
-        "$o/fonts/OFL.txt")
-    [[ -f $o/mips/funeos && -f $o/mips/funeos-fatck && -f $o/mips/funeos-syncfs && -f $o/mips/funeos-fwsig &&
-        -f $o/mips/funeos-wdt && -f $o/seq &&
-        -f ${fonts[0]} && -f ${fonts[1]} && -f ${fonts[2]} && -f ${fonts[3]} && -f ${fonts[4]} ]] || { echo "fw: no player build in $o, run player/build.sh mips" >&2; exit 1; }
-    if [[ $(cat "$o/seq") != 0 ]]; then
-        compgen -G "$repo/build/sign/fw-keys/*.pub" > /dev/null || { echo "fw: release version with no build/sign/fw-keys key" >&2; exit 1; }
-        python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "$o/mips/funeos" "$o/mips/funeos-fwsig" ||
-            { echo "fw: release version with a test key in funeos or funeos-fwsig" >&2; exit 1; }
-        [[ -f $o/con && $(cat "$o/con") == 1 ]] && { echo "fw: release version built with FUNEOS_CON=1" >&2; exit 1; }
-        [[ -e $o/mips/funeos-con ]] && { echo "fw: release version with funeos-con in the player out" >&2; exit 1; }
-    fi
-    install -D -m 775 "$o/mips/funeos" "$dst/usr/bin/funeos"
-    install -D -m 775 "$o/mips/funeos-fatck" "$dst/usr/bin/funeos-fatck"
-    install -D -m 775 "$o/mips/funeos-syncfs" "$dst/usr/bin/funeos-syncfs"
-    install -D -m 775 "$o/mips/funeos-fwsig" "$dst/usr/bin/funeos-fwsig"
-    install -D -m 775 "$o/mips/funeos-wdt" "$dst/usr/bin/funeos-wdt"
+    local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} dst=$ovl/player fonts f ver
+    face_set "$o/fonts"
+    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "${fonts[@]}"; do
+        [[ -f $f ]] || die "no $f, run player/build.sh mips"
+    done
+    release_keys "$o"
+    hooks_check "$o/$arch/funeos" "$o/$arch/funeos"
+    for f in "${tools[@]}"; do
+        size_check "$o/$arch/$f"
+    done
+    install -D -m 775 -t "$dst/usr/bin" "${tools[@]/#/$o/$arch/}"
     install -D -m 664 -t "$dst/usr/share/funeos/fonts" "${fonts[@]}"
     install -D -m 664 -t "$dst/usr/share/doc/funeos" "$repo/LICENSE" "$repo/THIRD_PARTY.md"
     mkdir -p "$dst/etc/funeos"
     "$repo/build/lib/vfatopts.sh" ap80 > "$dst/etc/funeos/vfat.opts"
     chmod 664 "$dst/etc/funeos/vfat.opts"
     install -m 664 "$o/seq" "$dst/etc/funeos/seq"
-    md5sum < "$o/mips/funeos" | cut -c1-32 > "$dst/etc/funeos/build"
+    trust_class "$o" > "$dst/etc/funeos/trust"
+    chmod 664 "$dst/etc/funeos/trust"
+    testkey_mark "$o" > "$dst/etc/funeos/testkey"
+    chmod 664 "$dst/etc/funeos/testkey"
+    md5sum < "$o/$arch/funeos" | cut -c1-32 > "$dst/etc/funeos/build"
     chmod 664 "$dst/etc/funeos/build"
-    local tag s
-    tag=$(strings -n 8 "$o/mips/funeos" | sed -n 's/^FUNEOS_VERSION //p' | LC_ALL=C sort -u)
-    s=$(cat "$o/seq")
-    [[ $s != 0 ]] || s=$("$repo/build/sign/fwseq.sh" "${tag%%-*}")
-    python3 "$repo/build/sign/fwstate.py" imgchanges --changes "$repo/build/release/changes.txt" --seq "$s" \
-        --out "$dst/etc/funeos/changes" > /dev/null ||
-        { echo "fw: no changes cut for $tag (seq $s) from build/release/changes.txt" >&2; exit 1; }
+    ver=$(version_of "$o/$arch/funeos") || exit 1
+    echo "$ver" > "$dst/etc/funeos/version"
+    chmod 664 "$dst/etc/funeos/version"
+    changes_cut "$o" "$ver" "$dst/etc/funeos/changes"
     chmod 664 "$dst/etc/funeos/changes"
+    player_faces "$dst" "the player overlay"
+    font_check "$dst" "the player overlay"
     local bt=${FUNEOS_BT_OUT:-$repo/player/bt/out}
     [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad ]] ||
         { echo "fw: no Bluetooth build in $bt/bin, run player/bt/build.sh" >&2; exit 1; }

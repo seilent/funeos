@@ -18,20 +18,7 @@ need() {
     done
 }
 
-face_files() {
-    local prim rtl serif f lic=()
-    prim=$(sed -n 's/^const char\* kFaceFiles\[Fonts::kPrimFaces\] = {\(.*\)};$/\1/p' "$repo/player/gfx/font.cpp" | tr -d '",')
-    [[ -n $prim ]] || die "no kFaceFiles list in player/gfx/font.cpp"
-    rtl=$(sed -n '/^std::vector<RangedFace> rtl_faces(/,/^}/s|.*dir + "/\([^"]*\)".*|\1|p' "$repo/player/gfx/shape.cpp" | paste -sd' ')
-    [[ -n $rtl ]] || die "no rtl_faces list in player/gfx/shape.cpp"
-    serif=$(sed -n 's/^const char\* kSerifFace = "\([^"]*\)";$/\1/p' "$repo/player/gfx/font.cpp")
-    [[ -n $serif ]] || die "no kSerifFace in player/gfx/font.cpp"
-    [[ ${1:-} != ramdisk ]] || serif=
-    for f in $rtl $serif; do
-        lic+=("${f%-*}-OFL.txt")
-    done
-    echo "$prim $rtl${serif:+ $serif} ${lic[*]}"
-}
+. "$repo/build/lib/identity.sh"
 
 need container
 read -r -a cfiles <<< "$(conf container)"
@@ -97,57 +84,6 @@ elif [[ $kind == stage ]]; then
 else
     die "$recipe base is not stock or stage"
 fi
-
-release_keys() {
-    [[ $(cat "$1/seq") == 0 ]] && return 0
-    [[ -f $1/con && $(cat "$1/con") == 1 ]] && die "release version (seq $(cat "$1/seq")) built with FUNEOS_CON=1"
-    [[ -e $1/$arch/funeos-con ]] && die "release version (seq $(cat "$1/seq")) with funeos-con in the player out"
-    compgen -G "$repo/build/sign/fw-keys/*.pub" > /dev/null || die "release version (seq $(cat "$1/seq")) with no build/sign/fw-keys key"
-    local bins=("$1/$arch/funeos" "$1/$arch/funeos-fwsig")
-    [[ " ${tools[*]} " == *" funeos-plslot "* ]] && bins+=("$1/$arch/funeos-plslot")
-    python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "${bins[@]}" ||
-        die "release version (seq $(cat "$1/seq")) with a test key in ${bins[*]##*/}"
-}
-
-trust_class() {
-    local c
-    c=$(python3 "$repo/player/sig/keys.py" --trust "$repo/build/sign" "$1/$arch/funeos") || die "keys.py --trust refuses $1/$arch/funeos"
-    [[ -f $1/trust && $(< "$1/trust") == "$c" ]] ||
-        die "$1/$arch/funeos is a $c build, $1/trust says $(cat "$1/trust" 2> /dev/null || echo nothing)"
-    echo "$c"
-}
-
-testkey_mark() {
-    local c
-    c=$(trust_class "$1") || exit 1
-    [[ $c == release ]] && echo 0 || echo 1
-}
-
-tag_of() {
-    strings -n 8 "$1" | sed -n 's/^FUNEOS_VERSION //p' | LC_ALL=C sort -u
-}
-
-changes_cut() {
-    local s
-    s=$(cat "$1/seq")
-    [[ $s != 0 ]] || s=$("$repo/build/sign/fwseq.sh" "${2%%-*}")
-    python3 "$repo/build/sign/fwstate.py" imgchanges --changes "$repo/build/release/changes.txt" --seq "$s" \
-        --out "$3" > /dev/null || die "no changes cut for $2 (seq $s) from build/release/changes.txt"
-}
-
-hooks_check() {
-    local rc=0
-    grep -qaF 'FUNEOS_WEB_HOOKS 1' "$1" || rc=$?
-    ((rc != 0)) || die "$2 carries the web dev hooks (FUNEOS_WEB_HOOKS 1)"
-    ((rc == 1)) || die "$2: read failed"
-}
-
-size_check() {
-    local rc=0
-    grep -qaF 'FUNEOS_FATCK_SIZE 1' "$1" || rc=$?
-    ((rc != 0)) || die "$1 carries the fatck test size seam (FUNEOS_FATCK_SIZE 1)"
-    ((rc == 1)) || die "$1: read failed"
-}
 
 web_list() {
     local l f
@@ -306,11 +242,8 @@ cmd_unpack() {
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
     local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} adbd=${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}
-    local id web mtd bb ver fl face lic p rows k
-    local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/selawksl.ttf"
-        "$o/fonts/selawksb.ttf" "$o/fonts/OFL.txt"
-        "$o"/fonts/NotoSansArabic-*.ttf "$o"/fonts/NotoSansHebrew-*.ttf "$o/fonts/NotoSansArabic-OFL.txt"
-        "$o/fonts/NotoSansHebrew-OFL.txt" "$o"/fonts/NotoSerifJP-*.otf "$o/fonts/NotoSerifJP-OFL.txt")
+    local id web mtd bb ver fl face lic p rows k fonts
+    face_set "$o/fonts"
     local falls=("${fallnames[@]%%:*}")
     for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "$o/formats" "${fonts[@]}" "$o/ca/ca.der" \
         "$o/ca/ca.idx" "$o/$arch/funeos-web" "$o/web/manifest" "${falls[@]/#/$o/fallback/}"; do
@@ -374,8 +307,7 @@ player_files() {
     install -m 664 "$o/formats" "$g/etc/funeos/formats"
     md5sum < "$o/$arch/funeos" | cut -c1-32 > "$g/etc/funeos/build"
     chmod 664 "$g/etc/funeos/build"
-    ver=$(tag_of "$o/$arch/funeos")
-    [[ $ver =~ ^[A-Za-z0-9._+-]+$ ]] || die "$o/$arch/funeos carries no single FUNEOS_VERSION tag"
+    ver=$(version_of "$o/$arch/funeos") || exit 1
     echo "$ver" > "$g/etc/funeos/version"
     chmod 664 "$g/etc/funeos/version"
     changes_cut "$o" "$ver" "$g/etc/funeos/changes"
@@ -587,22 +519,6 @@ init_exit() {
     done
 }
 
-font_check() {
-    local root=$1 run=() p face lic hit
-    [[ ${2:-} == sudo ]] && run=(sudo -n)
-    while IFS= read -r p; do
-        hit=
-        while read -r face lic; do
-            [[ $p == $face ]] || continue
-            "${run[@]}" test -s "$root/$lic" || die "$p is in the image with no $lic"
-            hit=1
-            break
-        done < "$repo/build/lib/fontlic.txt"
-        [[ -n $hit ]] || die "$p is in the image with no row in build/lib/fontlic.txt"
-    done < <("${run[@]}" find "$root" -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.ttc' \) -printf '%P\n' | LC_ALL=C sort)
-    echo "fw-$b: every face in the image has its license text"
-}
-
 strict_check() {
     local p strict sw has ctl ctls=() run=()
     [[ ${3:-} != sudo ]] || run=(sudo -n)
@@ -639,7 +555,7 @@ launch_check() {
 }
 
 cmd_verify() {
-    local bad s92 p type mode from base want have got id web faces f mo inits bs reports rc
+    local bad s92 p type mode from base want have got id web f mo inits bs reports rc
     t=$dir/verify
     [[ -f $out ]] || die "no $out, run build/$b/fw.sh pack"
     hook_kernel check
@@ -822,12 +738,8 @@ EOF
         die "card.opts does not turn exFAT delayed metadata off"
     [[ ,$("$repo/build/lib/vfatopts.sh" "$b"), != *,nodelayed_meta,* ]] || die "vfat.opts carries nodelayed_meta, vfat refuses it"
     echo "fw-$b: S92 starts funeos.sh, the launcher runs adbon first, adb and recovery tools in place"
-    faces=$(face_files) || exit 1
-    for f in $faces; do
-        sudo -n test -s "$t/rn/usr/share/funeos/fonts/$f" || die "usr/share/funeos/fonts/$f, a font file Fonts::open needs, is not in the image"
-    done
-    echo "fw-$b: usr/share/funeos/fonts holds the player's faces $faces"
-    font_check "$t/rn" sudo
+    player_faces "$t/rn" "the image" sudo
+    font_check "$t/rn" "the image" sudo
     fall_check "$t/rn/usr/resource/fonts" sudo
     echo "fw-$b: usr/resource/fonts ${fallnames[*]%%:*}, sha256 as the player/build.sh pins"
     for f in "${fallnames[@]}"; do
@@ -1248,8 +1160,7 @@ stage_rootfs() {
     add 644 "$o/datatable" etc/funeos/datatable player
     add 644 "$o/formats" etc/funeos/formats player
     md5sum < "$o/$arch/funeos" | cut -c1-32 | text 644 etc/funeos/build
-    ver=$(tag_of "$o/$arch/funeos")
-    [[ $ver =~ ^[A-Za-z0-9._+-]+$ ]] || die "$o/$arch/funeos carries no single FUNEOS_VERSION tag"
+    ver=$(version_of "$o/$arch/funeos") || exit 1
     echo "$ver" | text 644 etc/funeos/version
     mkdir -p "$dir/gen/etc/funeos"
     changes_cut "$o" "$(tag_of "$o/$arch/funeos")" "$dir/gen/etc/funeos/changes"
@@ -1413,7 +1324,7 @@ syntax() {
 }
 
 stage_verify() {
-    local bad faces f n blocks bsz uuid tops pre=squashfs-root extra rc
+    local bad f n blocks bsz uuid tops pre=squashfs-root extra rc
     t=$dir/verify
     hook_kernel check
     stage_inputs
@@ -1511,12 +1422,8 @@ EOF
     hooks_check "$t/rn/usr/bin/funeos" "usr/bin/funeos in system.img"
     fall_check "$t/rn/usr/resource/fonts"
     echo "fw-$b: usr/resource/fonts ${fallnames[*]%%:*}, sha256 as the player/build.sh pins"
-    faces=$(face_files) || exit 1
-    for f in $faces; do
-        [[ -s $t/rn/usr/share/funeos/fonts/$f ]] || die "usr/share/funeos/fonts/$f, a font file Fonts::open needs, is not in system.img"
-    done
-    echo "fw-$b: usr/share/funeos/fonts in system.img holds the player's faces $faces"
-    font_check "$t/rn"
+    player_faces "$t/rn" system.img
+    font_check "$t/rn" "the image"
     awk -F: '$2 !~ /^[*!]/ {f = 1} END {exit f}' "$t/rn/etc/shadow" || die "/etc/shadow leaves a password unlocked"
     awk -F: '$2 != "x" {f = 1} END {exit f}' "$t/rn/etc/passwd" || die "/etc/passwd holds a password field other than x"
     bad=$(find "$t/rn" \( -iname '*mtd0w*' -o -iname '*mtd0*.sh' \) -printf '/%P\n')

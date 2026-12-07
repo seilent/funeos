@@ -717,7 +717,7 @@ pos64 Quickplay::visible_pos() const
     Scope scope(Fit::Kept, "qp");
     pos64 top = 0, bottom = 0;
     pos64 y = scroll_.target();
-    if (!focus_span(top, bottom))
+    if (!key_focus_ || !focus_span(top, bottom))
         return y;
     pos64 view = tok::canvasH;
     if (bottom > y + view)
@@ -730,6 +730,10 @@ pos64 Quickplay::visible_pos() const
 void Quickplay::ensure_visible(int64_t now, int dur)
 {
     Scope scope(Fit::Kept, "qp");
+    if (!key_focus_) {
+        clamp_focus_to_view();
+        return;
+    }
     pos64 top = 0, bottom = 0;
     if (!focus_span(top, bottom))
         return;
@@ -830,7 +834,8 @@ bool Quickplay::step(int64_t now)
     Scope scope(Fit::Kept, "qp");
     if (refocus_) {
         refocus_ = false;
-        ensure_visible(now, ms(tok::motion_scroll));
+        if (key_focus_)
+            ensure_visible(now, ms(tok::motion_scroll));
     }
     bool fl = scroll_.flinging();
     bool moved = scroll_.step(now);
@@ -935,7 +940,6 @@ Quickplay::Act Quickplay::event(const Event& in, int64_t now)
             return Act::None;
         }
         press_.tap(now);
-        ensure_visible(now, ms(tok::motion_scroll));
         return Act::Play;
     }
     default:

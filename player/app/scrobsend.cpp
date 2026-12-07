@@ -1033,10 +1033,34 @@ bool ScrobSend::path1_due(int64_t now, const ScrobFacts& f) const
     return first_rise_ || sendable_ >= kScrobWaitEntries || (head_at_ >= 0 && now - head_at_ >= kScrobWaitMs);
 }
 
+int64_t ScrobSend::gap() const
+{
+    return hour_s_ > 0 ? hour_s_ : st_.fails >= kScrobBringupFails ? kScrobBringupSlowS : kScrobBringupS;
+}
+
+bool ScrobSend::radio_take_ok(int64_t wall) const { return loaded_ && (!st_.fails || wall - st_.bringup_s >= gap()); }
+
+void ScrobSend::radio_took(int64_t wall)
+{
+    if (!loaded_)
+        return;
+    st_.bringup_s = wall;
+    save_state();
+}
+
+void ScrobSend::radio_missed()
+{
+    if (!loaded_)
+        return;
+    st_.fails++;
+    save_state();
+}
+
 bool ScrobSend::bringup_due(int64_t now, const ScrobFacts& f) const
 {
     (void)now;
-    if (bring_.on || req_.id || quiet_ || f.up || f.radio_busy || f.defer || f.card_peer || !f.idle_long || f.sleep)
+    if (bring_.on || req_.id || (quiet_ && !form_) || f.up || f.radio_busy || f.defer || f.card_peer ||
+        !f.idle_long || f.sleep)
         return false;
     if (f.bt_audio)
         return false;
@@ -1044,15 +1068,14 @@ bool ScrobSend::bringup_due(int64_t now, const ScrobFacts& f) const
         return false;
     if (!o_.net || !o_.net->up() || o_.net->down())
         return false;
-    if (!probe_) {
+    if (!probe_ && !form_ && !f.fetch) {
         if (!usable(f.wall) || !sendable_)
             return false;
         for (int s = 0; s < kScrobSvcs; s++)
             if ((set_.enabled >> s & 1) && st_.svc[s].retry_at > f.wall + kScrobBringupMs / 1000)
                 return false;
     }
-    int64_t gap = hour_s_ > 0 ? hour_s_ : st_.fails >= kScrobBringupFails ? kScrobBringupSlowS : kScrobBringupS;
-    return f.wall - st_.bringup_s >= gap;
+    return f.wall - st_.bringup_s >= gap();
 }
 
 void ScrobSend::bringup_start(int64_t now, const ScrobFacts& f)
@@ -1069,6 +1092,8 @@ void ScrobSend::bringup_start(int64_t now, const ScrobFacts& f)
     bring_.at = now;
     probe_sent_ = false;
     log_info("funeos: scrobble bring-up%s\n", probe_ ? ", probe" : "");
+    if (o_.woke)
+        o_.woke(now);
 }
 
 void ScrobSend::bringup_end(int64_t now, bool linked)
@@ -1595,7 +1620,7 @@ void ScrobSend::tick(int64_t now, const ScrobFacts& f)
         dirty_ = true;
     }
     if (bring_.on) {
-        bool cut = f.storage || f.defer || quiet_ || f.bt_audio;
+        bool cut = f.storage || f.defer || (quiet_ && !form_) || f.bt_audio;
         if (!bring_.linked && now - bring_.at >= kScrobJoinMs) {
             bringup_end(now, false);
         } else if (now - bring_.at >= kScrobBringupMs) {
@@ -1693,12 +1718,13 @@ int64_t ScrobSend::due(int64_t now) const
             take(again_at_);
             if (head_at_ >= 0)
                 take(head_at_ + kScrobWaitMs);
-            int64_t gap = hour_s_ > 0 ? hour_s_ : st_.fails >= kScrobBringupFails ? kScrobBringupSlowS : kScrobBringupS;
-            take(at_wall(st_.bringup_s + gap));
+            take(at_wall(st_.bringup_s + gap()));
             for (int s = 0; s < kScrobSvcs; s++)
                 take(at_wall(st_.svc[s].retry_at));
         }
     }
+    if (!win_.open && !req_.id && !bring_.on && (fetch_ || form_))
+        take(at_wall(st_.bringup_s + gap()));
     if (auth_job_)
         take(now + 50);
     return w;

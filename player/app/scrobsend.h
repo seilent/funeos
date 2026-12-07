@@ -61,7 +61,7 @@ struct ScrobFacts {
     std::string key, phone;
     bool defer = false, reader = false, card_peer = false;
     bool up = false, radio_busy = false, netoff = false, radio_ok = false, storage = false;
-    bool idle = false, idle_long = false, mtp = false, sleep = false, ring = true, bt_audio = false;
+    bool idle = false, idle_long = false, mtp = false, sleep = false, ring = true, bt_audio = false, fetch = false;
     int battery = -1;
 };
 
@@ -74,6 +74,7 @@ struct ScrobOptions {
     bool hosted = false;
     std::function<void(uint32_t)> raise;
     std::function<void(bool)> hold;
+    std::function<void(int64_t)> woke;
 };
 
 struct ScrobLogin {
@@ -143,6 +144,12 @@ public:
     void set_quiet(bool on) { quiet_ = on; }
     void set_probe(bool on) { probe_ = on; }
     void set_hour(int64_t s) { hour_s_ = s; }
+    void set_fetch(bool on) { fetch_ = on; }
+    void set_form(bool on) { form_ = on; }
+    bool radio_take_ok(int64_t wall) const;
+    void radio_took(int64_t wall);
+    void radio_missed();
+    int64_t radio_next_s() const { return st_.bringup_s + gap(); }
     bool bringing() const { return bring_.on; }
     bool window_open() const { return win_.open; }
     const ScrobState& state() const { return st_; }
@@ -244,6 +251,7 @@ private:
     bool need_send(const Entry& e, int s, int64_t wall) const;
     bool may_request(int64_t now, const ScrobFacts& f) const;
     bool path1_due(int64_t now, const ScrobFacts& f) const;
+    int64_t gap() const;
     bool bringup_due(int64_t now, const ScrobFacts& f) const;
     void bringup_start(int64_t now, const ScrobFacts& f);
     void bringup_end(int64_t now, bool linked);
@@ -261,6 +269,7 @@ private:
     std::shared_ptr<Job> load_, auth_job_;
     uint64_t load_seq_ = 0, auth_seq_ = 0, state_seq_ = 0, own_seq_ = 0;
     bool loaded_ = false, quiet_ = false, probe_ = false, held_ = false, own_dirty_ = false, check_off_[kScrobSvcs] = {};
+    bool fetch_ = false, form_ = false;
     int auth_code_ = -2;
     ScrobAuthSet set_, pending_;
     int64_t disk_confirmed_ = 0;

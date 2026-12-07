@@ -109,7 +109,7 @@ struct Prefs {
     bool eq_on[2] = {true, true};
     BtRole bt_role = BtRole::Receiver;
     BtCodec bt_codec = BtCodec::Auto, bt_codec_headphones = BtCodec::Auto;
-    std::string bt_last_phone, bt_last_headset, bt_last_phone_name;
+    std::string bt_last_phone, bt_last_headset, bt_last_phone_name, bt_last_headset_adapter;
     std::vector<std::string> bt_phones_a2dp;
     bool bt_pick = false;
     int filter = 0;
@@ -151,6 +151,7 @@ struct Prefs {
                bt_role == o.bt_role && bt_codec == o.bt_codec &&
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
                bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name &&
+               bt_last_headset_adapter == o.bt_last_headset_adapter &&
                bt_phones_a2dp == o.bt_phones_a2dp && bt_pick == o.bt_pick && filter == o.filter &&
                output_gain == o.output_gain && led == o.led && led_map == o.led_map && led_levels == o.led_levels &&
                dsd_output == o.dsd_output && jack_output == o.jack_output && balance == o.balance &&

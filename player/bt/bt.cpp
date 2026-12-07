@@ -218,6 +218,9 @@ void Bt::deliver(int64_t now)
         case BtInput::Gone:
             core_.on_gone(in.path, in.name, now);
             break;
+        case BtInput::Listed:
+            core_.on_listed();
+            break;
         case BtInput::Lost:
             core_.on_bus_lost(now);
             return;

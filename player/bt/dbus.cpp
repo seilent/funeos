@@ -406,6 +406,11 @@ void BtDbus::on_done(Pending* p, DBusMessage* r)
             in_.push_back(in);
         for (auto& in : later)
             in_.push_back(in);
+        if (p->name == "org.bluez") {
+            BtInput in;
+            in.type = BtInput::Listed;
+            in_.push_back(in);
+        }
         return;
     }
     BtInput in;

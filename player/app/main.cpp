@@ -12485,6 +12485,7 @@ int main(int argc, char** argv)
         bo.settings.live = bt_scope;
         bo.settings.output_bt = boot_output_bt(pp, !jack.detects() || jack.state() == JackState::In, jack.detects());
         bo.settings.last_headset = bt_path(pp.bt_last_headset);
+        bo.settings.last_headset_adapter = pp.bt_last_headset_adapter;
         bo.settings.companion = pp.companion;
         bo.settings.companion_phone = bt_path(pp.companion_phone);
         bo.settings.radio = pp.bt_radio;

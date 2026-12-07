@@ -138,6 +138,7 @@ const std::vector<DataKey>& data_keys()
         {"btLastPhone", S},
         {"btLastPhoneName", S},
         {"btLastHeadset", S},
+        {"btLastHeadsetAdapter", S},
         {"btPhonesA2dp", S},
         {"btPick", S},
         {"companionPhone", S},

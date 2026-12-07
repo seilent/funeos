@@ -45111,6 +45111,7 @@ void App::apply_bt_prefs(int64_t now)
         p.bt_last_phone = phone;
     }
     p.bt_last_headset = bt_address(bt_.last_headset);
+    p.bt_last_headset_adapter = p.bt_last_headset.empty() ? std::string() : bt_.last_headset_adapter;
     p.bt_phones_a2dp.clear();
     for (const std::string& path : bt_.phones_a2dp)
         if (!bt_address(path).empty())

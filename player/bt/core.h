@@ -124,7 +124,7 @@ struct BtModel {
     std::vector<BtPcm> pcms;
     std::vector<BtPlayer> players;
     int volume = 0, volume_cap = 255, number = 0;
-    std::string last_phone, last_headset, last_phone_name;
+    std::string last_phone, last_headset, last_phone_name, last_headset_adapter;
     uint32_t phone_forgets = 0;
     bool companion = false, profile = false;
     std::string companion_phone;
@@ -154,7 +154,7 @@ struct BtEvent {
 struct BtSettings {
     BtRole role = BtRole::Receiver;
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
-    std::string last_phone, last_headset, last_phone_name;
+    std::string last_phone, last_headset, last_phone_name, last_headset_adapter;
     int volume = 0, volume_cap = 255, number = 0;
     bool live = false, companion = false, ldac_sink = false, fast = true, output_bt = true, report_ready = false;
     bool rx_a2dp = false, hosted = false, radio = true;
@@ -170,6 +170,7 @@ inline BtSettings hosted_settings(BtSettings s)
     s.companion = false;
     s.companion_phone.clear();
     s.last_headset.clear();
+    s.last_headset_adapter.clear();
     s.last_phone.clear();
     s.last_phone_name.clear();
     return s;
@@ -201,6 +202,7 @@ public:
 
     void start(bool safe, int64_t now);
     void on_bus_lost(int64_t now);
+    void on_listed();
     void on_name(const std::string& name, const std::string& owner, int64_t now);
     void on_added(const std::string& path, const std::string& iface, const BtProps& p, int64_t now);
     void on_removed(const std::string& path, const std::string& iface, int64_t now);
@@ -645,7 +647,7 @@ private:
     std::set<std::string> bonded_at_open_, removing_, keyless_;
     std::map<uint32_t, std::string> removes_;
     int64_t start_at_ = 0, exit_at_ = 0, disconnect_until_ = -1, suspend_until_ = -1;
-    bool headsets_ = false;
+    bool headsets_ = false, headset_gone_ = false, listed_ = false;
     Kept kept_ = Kept::None;
     std::string kept_path_;
 

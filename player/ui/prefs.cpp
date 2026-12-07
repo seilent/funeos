@@ -497,6 +497,8 @@ std::string prefs_text(const Prefs& p)
         kv("btLastPhoneName", p.bt_last_phone_name);
     if (!p.bt_last_headset.empty())
         kv("btLastHeadset", p.bt_last_headset);
+    if (!p.bt_last_headset_adapter.empty())
+        kv("btLastHeadsetAdapter", p.bt_last_headset_adapter);
     if (p.bt_pick)
         kv("btPick", "on");
     if (!p.bt_phones_a2dp.empty()) {
@@ -520,6 +522,7 @@ std::string prefs_backup_text(const Prefs& p)
     q.bt_last_phone.clear();
     q.bt_last_phone_name.clear();
     q.bt_last_headset.clear();
+    q.bt_last_headset_adapter.clear();
     q.bt_phones_a2dp.clear();
     q.bt_pick = false;
     q.companion_phone.clear();
@@ -642,6 +645,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "btLastPhone" || k == "btLastHeadset") {
             if (address(v))
                 (k == "btLastPhone" ? p.bt_last_phone : p.bt_last_headset) = v;
+        } else if (k == "btLastHeadsetAdapter") {
+            if (address(v))
+                p.bt_last_headset_adapter = v;
         } else if (k == "btLastPhoneName") {
             p.bt_last_phone_name = v;
         } else if (k == "btPick") {

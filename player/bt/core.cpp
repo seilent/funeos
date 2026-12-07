@@ -151,6 +151,7 @@ BtCore::BtCore(BtPort& port, const BtSettings& s, std::function<int64_t(int64_t)
     m_.headphones_codec = s.headphones_codec;
     m_.last_phone = s.last_phone;
     m_.last_headset = s.last_headset;
+    m_.last_headset_adapter = s.last_headset_adapter;
     m_.last_phone_name = s.last_phone_name;
     m_.volume = s.volume;
     m_.volume_cap = std::clamp(s.volume_cap, 1, 255);
@@ -204,11 +205,11 @@ std::vector<std::string> BtCore::allow_list() const
 bool BtCore::paired_headset() const
 {
     if (!ready_ && !sw_.active)
-        return headsets_ || !m_.last_headset.empty();
+        return headsets_;
     for (const BtDevice& d : m_.devices)
         if (d.paired && has(d.uuids, kBtSinkUuid) && !removing_.count(d.path))
             return true;
-    return false;
+    return headset_gone_;
 }
 
 void BtCore::set_output(bool on, int64_t now)
@@ -1568,9 +1569,10 @@ void BtCore::drop_stack(bool lost, const char* end)
     agent_call_ = 0;
     own_pairs_.clear();
     headsets_ = paired_headset();
+    headset_gone_ = false;
     close_companion("", false);
     port_.close();
-    connected_ = bluez_ = ready_ = adapter_seen_ = false;
+    connected_ = bluez_ = ready_ = adapter_seen_ = listed_ = false;
     companion_gone_.clear();
     companion_gone_at_ = -1;
     bluealsa_owner_.clear();
@@ -1652,6 +1654,7 @@ void BtCore::fail(BtRow row, int64_t now)
     }
     if (light) {
         bals_window_ = bals_restore_ = false;
+        headsets_ = paired_headset();
         ready_ = m_.up = false;
         rx_clear();
         close_pcms("A2DP-source", kBtStackLost);
@@ -1678,6 +1681,7 @@ void BtCore::fail(BtRow row, int64_t now)
 void BtCore::switch_fail(int64_t now)
 {
     redo_target_ = sw_.role == BtRole::Headphones ? sw_.target : std::string();
+    headsets_ = paired_headset();
     sw_ = Switch();
     m_.switching = m_.role_switch = false;
     m_.pending = BtWindow::None;
@@ -1836,6 +1840,7 @@ void BtCore::begin_exit(int64_t now)
             if (!hosted_ && d.path != m_.last_phone)
                 remove_device(d.path, "stack exit before its services");
         }
+    headsets_ = paired_headset();
     sw_ = Switch();
     run_clear();
     watch_ = Watch();
@@ -1906,6 +1911,8 @@ void BtCore::on_bus_lost(int64_t now)
     if (connected_)
         fail(BtRow::Bus, now);
 }
+
+void BtCore::on_listed() { listed_ = true; }
 
 void BtCore::on_name(const std::string& name, const std::string& owner, int64_t now)
 {
@@ -2142,6 +2149,9 @@ void BtCore::on_removed(const std::string& path, const std::string& iface, int64
             companion_gone_ = path;
             companion_gone_at_ = now + kBtGoneMs;
         }
+        if (const BtDevice* d = ours ? nullptr : dev(path))
+            if (d->paired && d->bonded && has(d->uuids, kBtSinkUuid))
+                headset_gone_ = true;
         own_pairs_.erase(std::remove(own_pairs_.begin(), own_pairs_.end(), path), own_pairs_.end());
         m_.devices.erase(std::remove_if(m_.devices.begin(), m_.devices.end(),
                                         [&](const BtDevice& d) { return d.path == path; }),
@@ -2736,8 +2746,22 @@ void BtCore::run_boot(int64_t now)
     run_clear();
     if (m_.role != BtRole::Headphones || !m_.output_bt)
         return;
-    allowed_headset_ = m_.last_headset;
     const BtDevice* d = dev(m_.last_headset);
+    if (d && d->paired && m_.last_headset_adapter != m_.address) {
+        m_.last_headset_adapter = m_.address;
+        dirty_ = true;
+    }
+    if (listed_ && ready_ && !headset_gone_ && !m_.last_headset.empty() && !m_.address.empty() &&
+        m_.last_headset_adapter == m_.address && (!d || (!d->paired && !d->bonded && !d->connected)) &&
+        m_.window == BtWindow::None && m_.pending == BtWindow::None && m_.bonding.empty() && pairs_.empty() &&
+        kept_ == Kept::None) {
+        log_info("funeos: bluetooth saved headset %s has no bond for adapter %s, cleared\n",
+                 d && !d->address.empty() ? d->address.c_str() : m_.last_headset.c_str(), m_.address.c_str());
+        m_.last_headset.clear();
+        m_.last_headset_adapter.clear();
+        dirty_ = true;
+    }
+    allowed_headset_ = m_.last_headset;
     if (!d || !d->paired)
         return;
     if (d->connected) {
@@ -3588,8 +3612,10 @@ void BtCore::forget(const std::string& path, const char* why)
         m_.last_phone_name.clear();
         m_.phone_forgets++;
     }
-    if (m_.last_headset == path)
+    if (m_.last_headset == path) {
         m_.last_headset.clear();
+        m_.last_headset_adapter.clear();
+    }
     if (allowed_headset_ == path)
         allowed_headset_.clear();
     m_.pin_needed.erase(path);
@@ -4028,6 +4054,7 @@ void BtCore::check_device(BtDevice& d, int64_t now)
         d.source_paired = false;
         if (w == BtWindow::Source) {
             m_.last_headset = d.path;
+            m_.last_headset_adapter = m_.address;
             allowed_headset_ = d.path;
             search_resume_.clear();
             dirty_ = true;
@@ -4058,6 +4085,7 @@ void BtCore::check_device(BtDevice& d, int64_t now)
     }
     if (m_.role == BtRole::Headphones) {
         m_.last_headset = d.path;
+        m_.last_headset_adapter = m_.address;
         allowed_headset_ = d.path;
         if (run_.active && run_.target != d.path)
             run_clear();
@@ -4071,6 +4099,7 @@ void BtCore::check_device(BtDevice& d, int64_t now)
 void BtCore::headset_bond(BtDevice& d)
 {
     m_.last_headset = d.path;
+    m_.last_headset_adapter = m_.address;
     allowed_headset_ = d.path;
     headsets_ = true;
     dirty_ = true;

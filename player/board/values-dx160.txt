@@ -197,7 +197,7 @@ trait kUacFeedback 0
 trait kSdManaged 1
 trait kUsbRole ""
 trait kUsbComposite "/sys/class/android_usb/android0/state"
-trait kMem {gate=Total,gate_total_kb=344064,gate_net_kb=169336,ledger=1,tiles=134217728,glyphs=21233664,glyphs_scaled=5308416,search=32,search_bytes=4194304,read_ahead=1048576,read_chunk=262144,prefetch=0,art_source=3937428,bt_art_source=791700,ram_kb=2006468}
+trait kMem {gate=Total,gate_total_kb=344064,gate_net_kb=169336,ledger=1,tiles=134217728,glyphs=21233664,glyphs_scaled=5308416,search=32,search_bytes=4194304,read_ahead=1048576,read_chunk=262144,prefetch=0,art_source=3937428,bt_art_source=791700,ram_kb=2006464}
 trait kArtAhead 0
 trait kAheadFloorKb 9728
 trait kAheadSwitchKb 5888

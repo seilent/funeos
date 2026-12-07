@@ -2598,6 +2598,7 @@ public:
         sleep_ = screen_.dark() || sleep_;
     }
     bool lost() const { return lost_; }
+    bool shows() const { return up_ && !lost_; }
 
 private:
     void loop()
@@ -2607,6 +2608,7 @@ private:
             fprintf(stderr, "funeos: update page: no presenter\n");
             return;
         }
+        up_ = true;
         RecoveryPage page(fonts_);
         uint64_t shown = 0;
         bool dimmed = false;
@@ -2641,6 +2643,7 @@ private:
                 page.frame(nms, p);
                 drawn = nms;
             }
+            p.ready();
             if (p.lost()) {
                 lost_ = true;
                 fprintf(stderr, "funeos: update page ends, the update goes on headless\n");
@@ -2662,7 +2665,7 @@ private:
     uint64_t seq_ = 0;
     UpdScreen screen_;
     bool sleep_ = false, wake_ = false, started_ = false;
-    std::atomic<bool> lost_{false};
+    std::atomic<bool> up_{false}, lost_{false};
 };
 
 std::string first_line(const std::string& path)
@@ -2747,6 +2750,7 @@ UpdEnd recovery_update(Fonts& fonts, const UpdEnv& e, const std::string& run, in
     UpdPage& page = *new UpdPage(fonts);
     Input in(KeyUse::Menu);
     bool keys = false;
+    int dropped = 0;
     UpdHooks h = recovery_hooks(e, run, dog, fed);
     h.page = [&] {
         std::string mark = run + "/funeos.page";
@@ -2773,12 +2777,17 @@ UpdEnd recovery_update(Fonts& fonts, const UpdEnv& e, const std::string& run, in
         }
         in.tick(now_ns() / 1000000, evs);
         for (const Event& ev : evs)
-            if (ev.kind == Ev::PowerTap)
-                return true;
+            if (ev.kind == Ev::PowerTap) {
+                if (page.shows())
+                    return true;
+                dropped++;
+            }
         return false;
     };
     UpdEnd end = upd_run(e, h, &why);
     page_lost = page.lost();
+    if (dropped > 0)
+        fprintf(stderr, "funeos: recovery update dropped %d keys with no screen\n", dropped);
     return end;
 }
 
@@ -2864,10 +2873,12 @@ int run_recovery(Fonts& fonts)
         perror("funeos: recovery event setup");
         return 1;
     }
-    if (page_lost)
-        fprintf(stderr, "funeos: recovery goes on with no screen, the update page lost its presenter\n");
+    if (page_lost) {
+        fprintf(stderr, "funeos: recovery ends with no screen, the update page lost its presenter\n");
+        return 1;
+    }
     Presenter p;
-    if (!p.open(env("FD_PRESENT", "warp+kick"), !page_lost && env("FD_FB", "") != "mem"))
+    if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
         return 1;
     Input in(KeyUse::Menu);
     in.open_all(false);
@@ -2945,10 +2956,15 @@ int run_recovery(Fonts& fonts)
     bool running = true;
     std::vector<Event> evs;
     int64_t drawn = -1;
-    while (running) {
+    int dropped = 0;
+    for (;;) {
         int64_t nms = now_ns() / 1000000;
         bool lit = !ir || !ir->dark();
-        bool gone = page_lost || p.lost();
+        bool gone = p.lost();
+        if (ir ? ir->finish(nms, gone) : rr.finish(nms, gone))
+            break;
+        if (!running || (gone && !(ir ? ir->busy() : rr.busy())))
+            break;
         int timeout = lit && !gone && page.animating(nms) ? p.frame_wait(nms, drawn) : -1;
         for (int64_t at : {page.wake_at(nms), in.deadline(), ir ? ir->wake_at(nms) : (int64_t)-1})
             if (at >= 0) {
@@ -2979,6 +2995,14 @@ int run_recovery(Fonts& fonts)
             }
         }
         in.tick(nms, evs);
+        if (!evs.empty()) {
+            p.ready();
+            gone = p.lost();
+        }
+        if (gone) {
+            dropped += (int)evs.size();
+            evs.clear();
+        }
         for (const Event& e : evs) {
             Event m = e;
             if (m.kind == Ev::Play)
@@ -2992,17 +3016,15 @@ int run_recovery(Fonts& fonts)
             ir->tick(nms);
         else
             rr.tick(nms);
-        gone = page_lost || p.lost();
+        gone = p.lost();
         if ((!ir || !ir->dark()) && !gone && page.animating(nms) && p.claim()) {
             page.frame(nms, p);
             drawn = nms;
         }
-        if (ir ? ir->finish(now_ns() / 1000000, gone) : rr.finish(now_ns() / 1000000, gone))
-            running = false;
-        if (gone && !(ir ? ir->busy() : rr.busy()))
-            running = false;
     }
-    int rc = (ir && ir->stopped()) || page_lost || p.lost() ? 1 : 0;
+    if (p.lost())
+        fprintf(stderr, "funeos: recovery ends with no screen, %d inputs dropped\n", dropped);
+    int rc = (ir && ir->stopped()) || p.lost() ? 1 : 0;
     ir.reset();
     p.stop();
     return rc;
@@ -3124,7 +3146,7 @@ int run_chargewait(Fonts& fonts)
 #endif
 
 template <class P> struct PageLoop {
-    std::string run, mark;
+    std::string run, mark, name;
     P p;
     Input in{KeyUse::Menu};
     Markers mk;
@@ -3143,6 +3165,7 @@ template <class P> struct PageLoop {
 
     bool open(const std::string& data, const char* what)
     {
+        name = what;
         sigset_t mask;
         sigemptyset(&mask);
         for (int sig : {SIGTERM, SIGINT, SIGHUP, SIGUSR1, SIGCHLD})
@@ -3192,10 +3215,17 @@ template <class P> struct PageLoop {
         write_atomic(run + "/funeos.fb", rows.data(), rows.size() * sizeof(Pix), "", 0600);
     }
 
+    bool blind()
+    {
+        p.ready();
+        return p.lost();
+    }
+
     template <class Act, class Settled> int loop(SetupPage& page, Act act, Settled settled)
     {
         std::vector<Event> evs;
         int64_t drawn = -1;
+        int dropped = 0;
         while (running) {
             int64_t nms = now_ns() / 1000000;
             int timeout = !p.lost() && page.animating(nms) ? p.frame_wait(nms, drawn) : busy ? 16 : -1;
@@ -3236,6 +3266,10 @@ template <class P> struct PageLoop {
                 }
             }
             in.tick(nms, evs);
+            if (!evs.empty() && blind()) {
+                dropped += (int)evs.size();
+                evs.clear();
+            }
             for (const Event& e : evs) {
                 SetupPage::Act a = page.event(e, nms);
                 if (a == SetupPage::Act::PowerOff) {
@@ -3271,7 +3305,10 @@ template <class P> struct PageLoop {
         if (worker.joinable())
             worker.join();
         p.stop();
-        return p.lost() ? 1 : 0;
+        if (!p.lost())
+            return 0;
+        fprintf(stderr, "funeos: %s ends with no screen, %d inputs dropped\n", name.c_str(), dropped);
+        return 1;
     }
 };
 

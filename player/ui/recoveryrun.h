@@ -81,7 +81,7 @@ public:
     void act(RecoveryPage::Act a, int64_t now);
     void tick(int64_t now);
     bool finish(int64_t now, bool lost);
-    bool busy() const { return done_ != nullptr || stop_ || job_ == Job::Pick; }
+    bool busy() const { return done_ != nullptr || stop_ || job_ == Job::Pick || want_pick_; }
     bool stopped() const { return stop_; }
     bool cancelled() const { return cancel_.load(); }
     bool dark() const { return dark_; }

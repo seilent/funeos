@@ -319,7 +319,7 @@ bool InstallRun::key(const Event& e, int64_t now)
 void InstallRun::act(RecoveryPage::Act a, int64_t now)
 {
     using A = RecoveryPage::Act;
-    if (busy() || want_pick_ || a == A::None)
+    if (busy() || a == A::None)
         return;
     if (form_ == Form::Hold) {
         if (a == A::Skip) {

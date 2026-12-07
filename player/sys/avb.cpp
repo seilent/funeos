@@ -192,10 +192,13 @@ std::string tree_layout(const std::string& path, const Desc& t, const MiscIo& io
 }
 
 std::string tree_check(const std::string& path, const Desc& t, const MiscIo& io, volatile sig_atomic_t* stop,
-                       Leaves* out = nullptr)
+                       Leaves* out = nullptr, uint64_t bytes = 0, const AvbFeed& feed = {})
 {
     Levels v;
     std::string why = tree_layout(path, t, io, v);
+    if (why.empty() && feed && bytes < t.tree_offset + t.tree_size)
+        why = std::to_string(bytes) + " bytes, the tree ends at " + std::to_string(t.tree_offset) + " + " +
+              std::to_string(t.tree_size);
     if (!why.empty())
         return why;
     uint32_t bs = t.data_block;
@@ -233,6 +236,8 @@ std::string tree_check(const std::string& path, const Desc& t, const MiscIo& io,
     uint64_t k = 0, nonzero = 0;
     bool hashed = true, same = true;
     auto leaf = [&](const uint8_t* d, size_t n) {
+        if (feed && !feed(d, n))
+            return false;
         for (size_t o = 0; o < n; o += bs, k++) {
             if (k >= v.blocks)
                 return false;
@@ -259,6 +264,11 @@ std::string tree_check(const std::string& path, const Desc& t, const MiscIo& io,
         out->compared = true;
         out->nonzero = nonzero;
     }
+    uint64_t end = t.tree_offset + t.tree_size;
+    if (same && feed &&
+        (!feed(tree.data(), tree.size()) ||
+         (bytes > end && block_scan(path, end, bytes - end, feed, io) != AbError::Ok)))
+        return halted() ? "stopped" : "unreadable";
     return same ? "ok" : "differs";
 }
 
@@ -730,7 +740,8 @@ int relock_parts(const AvbRelock& r, int ctl, const AvbSay& say, volatile sig_at
 }
 
 AvbParts avb_check(const std::string& vbmeta, const std::string& vbmeta_md5, const std::string& vendor,
-                   const std::string& dtbo, const MiscIo& io, volatile sig_atomic_t* stop)
+                   const std::string& dtbo, const MiscIo& io, volatile sig_atomic_t* stop, uint64_t bytes,
+                   const AvbFeed& feed)
 {
     auto both = [&dtbo](const std::string& why) { return AvbParts{why, dtbo.empty() ? "" : why}; };
     uint8_t head[kAvbHead] = {};
@@ -748,13 +759,13 @@ AvbParts avb_check(const std::string& vbmeta, const std::string& vbmeta_md5, con
         return both(why);
     const Desc *tree = find(all, kTagTree, "vendor"), *hash = find(all, kTagHash, "dtbo");
     AvbParts out;
-    out.vendor = tree ? tree_check(vendor, *tree, io, stop) : "no vendor hashtree in vbmeta";
+    out.vendor = tree ? tree_check(vendor, *tree, io, stop, nullptr, bytes, feed) : "no vendor hashtree in vbmeta";
     if (!dtbo.empty())
         out.dtbo = hash ? hash_check(dtbo, *hash, io) : "no dtbo hash in vbmeta";
     return out;
 }
 
-AvbParts stock_avb(const StockCopyIo& c, bool dtbo)
+AvbParts stock_avb(const StockCopyIo& c, bool dtbo, uint64_t bytes, const AvbFeed& feed)
 {
     static const char* const kNames[] = {"vbmeta", "vendor", "dtbo"};
     int f = -1;
@@ -772,7 +783,7 @@ AvbParts stock_avb(const StockCopyIo& c, bool dtbo)
     std::string dtbo_name = kNames[2] + slot_suffix(1 - f);
     if (why.empty() && dtbo)
         path[2] = block_path(dtbo_name, c.sys_block, c.dev_dir);
-    AvbParts out = why.empty() ? avb_check(path[0], rows.vbmeta_md5, path[1], path[2], c.io, c.stop)
+    AvbParts out = why.empty() ? avb_check(path[0], rows.vbmeta_md5, path[1], path[2], c.io, c.stop, bytes, feed)
                                : AvbParts{why, dtbo ? why : ""};
     if (why.empty() && dtbo && path[2].empty())
         out.dtbo = dtbo_name + " not one partition on mmcblk2";

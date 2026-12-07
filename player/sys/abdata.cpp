@@ -868,7 +868,13 @@ int stock_copy(const StockCopyIo& c)
         if (r != AbError::Ok)
             return all(halted(c) ? "stopped" : "failed " + p.src_name + " unreadable", 4);
         std::string have = pre.hex();
-        std::string avb = p.kind == "vendor" && (have != p.row_md5 || !zero) ? stock_avb(c, false).vendor : "";
+        Md5 fed;
+        auto feed = [&fed, &c](const uint8_t* d, size_t n) {
+            fed.update(d, n);
+            return !halted(c);
+        };
+        std::string avb =
+            p.kind == "vendor" && (have != p.row_md5 || !zero) ? stock_avb(c, false, p.size, feed).vendor : "";
         if (avb == "stopped")
             return all("stopped", 4);
         std::string also = avb.empty() ? "" : ", avb " + avb;
@@ -876,7 +882,7 @@ int stock_copy(const StockCopyIo& c)
             return refuse(p.src_name + " md5 " + have + ", " + model + " has " + p.row_md5 + also);
         if (!zero && avb != "ok")
             return refuse(p.src_name + " not zero after " + std::to_string(p.row_bytes) + " bytes" + also);
-        p.full = whole.hex();
+        p.full = avb.empty() ? whole.hex() : fed.hex();
     }
     int rc = 0;
     for (const CopyPair& p : pairs) {

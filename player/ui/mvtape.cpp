@@ -32,6 +32,7 @@ constexpr MvLayout tape_base(MvForm f, MvPart at)
     k.out_ms = fx_int(42);
     k.apart = true;
     k.box = {MvBoxKind::Under, kTapeBox, 0, mv_fr(0.15), mv_fr(0.2), mv_fr(-0.08), mv_fr(1.12)};
+    k.box.pad = mv_fr(0.09);
     return k;
 }
 
@@ -84,6 +85,7 @@ constexpr std::array<MvLayout, 14> tape_layouts()
     col.box.top = mv_fr(-0.015);
     col.box.bottom = mv_fr(1.015);
     col.box.out = fx_int(83);
+    col.box.pad = 0;
     MvLayout& mid = a[kTapeMid] =
         tape_cut(tape_base(MvForm::Row, {MvPlace::Home, kHalf, kHalf, mv_anchor(kMvMid, kMvMid)}));
     mid.pitch = mv_fr(1.45);
@@ -106,6 +108,7 @@ constexpr std::array<MvLayout, 14> tape_layouts()
     big.zig = mv_fr(0.4);
     big.latin_track = tok::mvCardNameTracking;
     big.box = {MvBoxKind::Cell, kTapeLit, 0, mv_fr(0.06), mv_fr(0.06), mv_fr(0.1), mv_fr(1.04)};
+    big.box.pad = mv_fr(0.06);
     MvLayout& zig = a[kTapeZig] =
         tape_base(MvForm::Row, {MvPlace::Home, mv_fr(0.1), mv_fr(0.36), mv_anchor(kMvLeft, kMvTop)});
     zig.size = fx_int(16);
@@ -139,6 +142,7 @@ constexpr std::array<MvLayout, 14> tape_layouts()
     MvLayout& title = a[kTapeTitle] = tape_block(fx_mul(tok::mvSub, mv_fr(2.93)), 0);
     title.lines = 2;
     title.box = {MvBoxKind::Under, kTapeTitleBox, 0, mv_fr(0.09), 0, mv_fr(-0.05), mv_fr(1.03)};
+    title.box.pad = mv_fr(0.04);
     MvLayout& artist = a[kTapeArtist] = tape_block(tok::mvSub, mv_fr(2.2));
     artist.join = true;
     artist.lines = 2;

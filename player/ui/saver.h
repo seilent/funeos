@@ -969,6 +969,8 @@ private:
         bool ok = false;
     };
     std::unordered_map<uint64_t, MvCol> mv_cols_;
+    std::unordered_map<uint32_t, std::pair<int, int>> mv_reach_;
+    void mv_glyph_reach(Weight wt, bool serif, int cls, int p, int& up, int& dn);
     std::vector<uint8_t> mv_rule_cov_;
     CoverRuns mv_rule_runs_;
     void mv_rule_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end) const;

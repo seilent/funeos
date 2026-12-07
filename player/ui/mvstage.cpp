@@ -62,16 +62,16 @@ constexpr std::array<MvLayout, 14> stage_layouts()
     cols.halo = 192;
     cols.fallback = kStageRows;
     MvLayout& bars = a[kStageBars] = stage_base(
-        MvForm::Column, {MvPlace::Home, mv_fr(0.80), mv_fr(0.25), mv_anchor(kMvMid, kMvTop)}, tok::mvSub);
+        MvForm::Column, {MvPlace::Home, mv_fr(0.80), mv_fr(0.27), mv_anchor(kMvMid, kMvTop)}, tok::mvSub);
     bars.parts = 3;
-    bars.part[1] = {MvPlace::Home, kHalf, mv_fr(0.25), mv_anchor(kMvMid, kMvTop)};
-    bars.part[2] = {MvPlace::Home, mv_fr(0.20), mv_fr(0.25), mv_anchor(kMvMid, kMvTop)};
+    bars.part[1] = {MvPlace::Home, kHalf, mv_fr(0.27), mv_anchor(kMvMid, kMvTop)};
+    bars.part[2] = {MvPlace::Home, mv_fr(0.20), mv_fr(0.27), mv_anchor(kMvMid, kMvTop)};
     bars.pitch = mv_fr(1.6);
     bars.lines = 3;
     bars.kept = true;
     bars.move_ms = fx_int(133);
     bars.rgb = kStageInk;
-    bars.box = {MvBoxKind::Bar, kStageDeep, mv_fr(1.9), mv_fr(1.6), mv_fr(1.6), 0, 0, mv_fr(0.5)};
+    bars.box = {MvBoxKind::Bar, kStageDeep, mv_fr(1.9), mv_fr(1.6), mv_fr(1.6), 0, 0, mv_fr(0.53)};
     bars.fallback = kStageBand;
     MvLayout& quiet = a[kStageQuiet] =
         stage_base(MvForm::Column, {MvPlace::Home, kHalf, mv_fr(0.24), mv_anchor(kMvMid, kMvTop)}, tok::mvSub);
@@ -81,7 +81,6 @@ constexpr std::array<MvLayout, 14> stage_layouts()
     MvLayout& mid = a[kStageMidBar] = a[kStageBars];
     mid.parts = 1;
     mid.part[0] = {MvPlace::Home, kHalf, mv_fr(0.20), mv_anchor(kMvMid, kMvTop)};
-    mid.box.min_w = mv_fr(0.6);
     MvLayout& call = a[kStageCall] =
         stage_base(MvForm::BigRow, {MvPlace::Home, kHalf, mv_fr(0.30), mv_anchor(kMvMid, kMvMid)}, fx_int(60));
     call.min_size = fx_int(30);
@@ -160,6 +159,7 @@ constexpr std::array<MvLayout, 14> stage_layouts()
     band.move_ms = fx_int(133);
     band.rgb = kStageInk;
     band.box = {MvBoxKind::Under, kStageDeep, 0, mv_fr(0.7), mv_fr(0.7), mv_fr(-0.35), mv_fr(1.35)};
+    band.box.pad = mv_fr(0.31);
     MvLayout& drow = a[kStageDiscRow] = a[kStageDiscs];
     drow.form = MvForm::BigRow;
     drow.pitch = 0;

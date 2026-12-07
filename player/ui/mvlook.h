@@ -62,6 +62,8 @@ struct MvBox {
     const MvRamp* ramp = nullptr;
     bool hollow = false;
     fx line = 0;
+    fx pad = 0;
+    bool mark = false;
 };
 
 struct MvKey {
@@ -277,6 +279,8 @@ constexpr bool mv_valid(const MvLook& k)
                            (ky == kMvTop ? q.stop > q.ay : q.stop < q.ay)))
                 return false;
         }
+        if (l.box.pad < 0 || (l.box.mark && l.box.kind != MvBoxKind::Under))
+            return false;
         for (uint8_t j = 1; j < l.n_keys; j++)
             if (l.keys[j].ms < l.keys[j - 1].ms)
                 return false;

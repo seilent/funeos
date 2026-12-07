@@ -90,6 +90,7 @@ public:
         due_ = false;
     }
     Shown show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o);
+    int warm_rows(const Frame& f, const FrameSources& src) { return frame_warm_rows(f, src, sc_); }
     static constexpr bool after() { return false; }
     void lost() {}
     FrameScratch& scratch() { return sc_; }

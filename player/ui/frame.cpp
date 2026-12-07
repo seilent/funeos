@@ -3647,6 +3647,42 @@ bool frame_draw_ops(const Frame& f, int i0, int i1, Canvas& c, const FrameSource
     return ok;
 }
 
+namespace {
+
+bool maps_part(const Op& q, const LayerRef& l)
+{
+    const Xform& xf = q.xf;
+    return q.part && !q.copy && !toned(q) && q.sample == Sample::Nearest && !xf.hom && !xf.swivel && xf.angle == 0 &&
+           xf.scale > 0 && l.keyed && l.fmt == LayerFmt::Masked && l.mask;
+}
+
+}
+
+int frame_warm_rows(const Frame& f, const FrameSources& src, FrameScratch& sc)
+{
+    int n = 0;
+    for (int i = 0; i < f.n; i++) {
+        const Op& q = f.ops[i];
+        const Xform& xf = q.xf;
+        LayerRef l;
+        if (q.kind != OpKind::Quad || !src.layer(q.layer, l) || !maps_part(q, l))
+            continue;
+        InkGroups* g = groups_of(sc, l);
+        if (!g)
+            continue;
+        Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h}), c = q.clip.intersect(kScreen);
+        maps_of(sc, xf.scale, xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, kPortraitW, kPortraitH);
+        for (int y = c.y0; y < c.y1; y++) {
+            int j = sc.map_y[(size_t)y];
+            if (j >= s.y0 - l.oy && j < s.y1 - l.oy && j >= 0 && j < g->h && !g->built[(size_t)j]) {
+                ink_groups_row(*g, j);
+                n++;
+            }
+        }
+    }
+    return n;
+}
+
 void frame_mark_owed(Frame& f, const std::bitset<Frame::kOps>& owed)
 {
     for (int i = 0; i < f.n; i++)

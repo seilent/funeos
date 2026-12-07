@@ -421,6 +421,10 @@ public:
     {
         return cpu_.cpu(f, src, p, now, h);
     }
+    int warm_rows(const Frame& f, const FrameSources& src)
+    {
+        return run_.path == GpuPath::Cpu ? cpu_.warm_rows(f, src) : 0;
+    }
     void direct(Rect r)
     {
         cpu_.direct(r);

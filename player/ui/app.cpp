@@ -13100,12 +13100,17 @@ void App::show_saver(int64_t now, uint32_t seed, int64_t at)
         turn_.toast = toast_;
         toast_.hide();
     }
+    int rows = 0;
     {
         prof::Scope ps(prof::SaverT16);
         if (t16_at_ >= 0 && hit)
             t16_times(now);
         else if (t16_at_ >= 0)
             t16_layer(now);
+        if (t16_at_ >= 0) {
+            t16_ops(saver_fr_, pres_ ? pres_->show_at(now, false) : now);
+            rows = backend_.warm_rows(saver_fr_, saver_src_);
+        }
     }
     t16_prep_at_ = -1;
     turn_.restart = np_restart_;
@@ -13113,7 +13118,7 @@ void App::show_saver(int64_t now, uint32_t seed, int64_t at)
     saver_run_mark(now);
     saver_shows_++;
     turn_.at = now;
-    log_info("funeos: saver turn %.2f ms%s\n", (prof::mono_ns() - t0) / 1e6, prep);
+    log_info("funeos: saver turn %.2f ms, %d rows%s\n", (prof::mono_ns() - t0) / 1e6, rows, prep);
 }
 
 bool App::saver_undo()
@@ -13195,12 +13200,19 @@ void App::layer0_back(const char* who)
 
 void App::draw_t16(int64_t now, Presenter& p)
 {
-    int64_t at = p.show_at(now), e = at - t16_at_;
-    NpParts parts = Saver::t16_parts(e);
-    bool blur = saver_blur_t16(parts);
+    int64_t at = p.show_at(now);
     if (t16_bd_ && !t16_bd_live())
         t16_backdrop(now);
-    Frame& f = saver_fr_;
+    t16_ops(saver_fr_, at);
+    saver_tail(saver_fr_, at);
+    saver_show(saver_fr_, p, now);
+}
+
+void App::t16_ops(Frame& f, int64_t at)
+{
+    int64_t e = at - t16_at_;
+    NpParts parts = Saver::t16_parts(e);
+    bool blur = saver_blur_t16(parts);
     f.reset(palette(dark_scheme()).bg, "t16", (int)phase_, (int)over_,
             kFrameFull | (board::kGround5 && e < ms(tok::motion_saverFade) ? kFrameFive : 0));
     f.damage = kScreen;
@@ -13227,8 +13239,6 @@ void App::draw_t16(int64_t now, Presenter& p)
             }
     }
     np_zoom_ops(f, parts, e);
-    saver_tail(f, at);
-    saver_show(f, p, now);
 }
 
 void App::hide_saver(int64_t now, Hide h)

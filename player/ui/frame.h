@@ -476,6 +476,7 @@ Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src,
                   DamageList* out = nullptr);
 bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc);
 bool frame_draw_ops(const Frame& f, int i0, int i1, Canvas& c, const FrameSources& src, FrameScratch& sc);
+int frame_warm_rows(const Frame& f, const FrameSources& src, FrameScratch& sc);
 bool frame_group_keyed(const Op& o);
 Rect frame_group_area(const Frame& f, int i, int end);
 void frame_group_copy(const Frame& f, int i, int end, const FrameSources& src, GroupCopy& out);

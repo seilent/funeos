@@ -2548,6 +2548,7 @@ private:
     void layer0_back(const char* who);
     void home_drop(int64_t now);
     void draw_t16(int64_t now, Presenter& p);
+    void t16_ops(Frame& f, int64_t at);
     enum class Hide : uint8_t { Fade, Wake, Land };
     void hide_saver(int64_t now, Hide h);
     bool saver_undo();

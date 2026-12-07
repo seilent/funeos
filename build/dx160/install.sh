@@ -64,10 +64,10 @@ usage: build/dx160/install.sh parts
 <serial> is the unit's Android serial (adb devices).
 parts cuts the parameter block (LBA 0 to 8191), boot, recovery, backup, system, cache, misc and resource from
 \$FUNEOS_DX160_BACKUP/dx160-emmc.img (the eMMC from LBA 0, only read) into \$FUNEOS_DX160_PARTS (default
-\$FUNEOS_WORK/dx160/parts), once, with md5.txt, dumpe2fs -h of the cache and system cuts and the stock recovery
-ramdisk's rc, prop and fstab files in recovery-rd/. userdata, the parameter block's grow entry, ends at the eMMC's
-$emmc_sectors sectors. back cuts userdata, and back and dev resource cut resource into a parts dir made without it,
-from the same dump when they need it, each md5 added to md5.txt.
+\$FUNEOS_WORK/dx160-stock/dx160/parts), once, with md5.txt, dumpe2fs -h of the cache and system cuts and the stock
+recovery ramdisk's rc, prop and fstab files in recovery-rd/. userdata, the parameter block's grow entry, ends at the
+eMMC's $emmc_sectors sectors. back cuts userdata, and back and dev resource cut resource into a parts dir made without
+it, from the same dump when they need it, each md5 added to md5.txt.
 reads: boot, system and misc md5 against the cuts, the recovery SHA1, partition uevents, mmcblk types, card mounts,
 NLS symbols, power supplies and loop devices, on Android with adb root, into <run dir>/reads.txt.
 card: the card image into \$FUNEOS_DX160_CARD (dir 700) as dx160-card-<date>.img, md5 equal to the unit's.
@@ -104,7 +104,7 @@ system, oneshot and back run only after proof backup and proof cache passed.
 dry prints the rkdeveloptool rl and wl of a verb with LBA and count from the parameter cut, and dev resource's rsce.py
 patch.
 The unit verbs run the executable \$FUNEOS_DX160_HELD under timeout 60 before each change of the unit's state and stop
-unless it exits 0; without it they refuse. Run dir: \$FUNEOS_DX160_RUN (default \$FUNEOS_WORK/dx160/runs/<verb>-<time>).
+unless it exits 0; without it they refuse. Run dir: \$FUNEOS_DX160_RUN (default \$FUNEOS_WORK/dx160-runs/<verb>-<time>).
 Images: \$FUNEOS_DX160_IMAGES (default \$FUNEOS_WORK/out/dx160), each against verified.txt, which build/dx160/fw.sh
 verify writes last.
 No parts, card or run dir under the backup dir. A unit verb ends with the line "dx160-install: end class <n>: <state>"
@@ -1595,9 +1595,9 @@ run_verb() {
         outside "$run" "the run dir"
         [[ -d $run ]] || die "no run dir $run"
     else
-        run=$work/dx160/runs/$verb-$(date +%Y%m%d-%H%M%S)
+        run=$work/dx160-runs/$verb-$(date +%Y%m%d-%H%M%S)
         outside "$run" "the run dir"
-        mkdir -p "$work/dx160/runs"
+        mkdir -p "$work/dx160-runs"
         mkdir "$run"
     fi
     say "$verb${1:+ $*} start $(date '+%F %T'), unit $serial, run dir $run, $0 md5 $(md5 "$0")"
@@ -1630,7 +1630,7 @@ main() {
         parts=$(realpath -e -- "$(dirname -- "$FUNEOS_DX160_PARTS")") || die "no $(dirname -- "$FUNEOS_DX160_PARTS")"
         parts+=/$(basename -- "$FUNEOS_DX160_PARTS")
     else
-        parts=$work/dx160/parts
+        parts=$work/dx160-stock/dx160/parts
     fi
     if [[ -n $backup ]]; then
         bk=$(realpath -e -- "$backup") || die "no backup dir $backup"

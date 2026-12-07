@@ -11,7 +11,7 @@ hook_kernel() {
         fv)
             awk -v f="$1" -v k="$2" '$1 == "fw" && $2 == f && $3 == k {print $4, $5}' "$table"
             ;;
-        src)
+        link)
             local w x
             read -r w x <<< "$(hook_kernel fv "$1" from)"
             case $w in
@@ -19,6 +19,29 @@ hook_kernel() {
                 ota) echo "$ota/boot.img" ;;
                 *) die "build/dx160/kernel.txt gives firmware $1 no from row of parts or ota" ;;
             esac
+            ;;
+        src)
+            local l
+            l=$(hook_kernel link "$1") || exit 1
+            realpath -e "$l" 2> /dev/null || die "no $l, the stock boot of firmware $1: run build/dx160/install.sh parts or" \
+                "set FUNEOS_DX160_PARTS for the dev unit's cut, FUNEOS_DX160_OTA for the dir of the OTA's boot.img"
+            ;;
+        stock)
+            local f p r v=${vendor%/}
+            for f in $(hook_kernel fws); do
+                p=$(hook_kernel link "$f") || exit 1
+                r=$(realpath -e "$p") || die "no $p, the stock boot of firmware $f"
+                [[ -f $p.sha256 ]] || die "no $p.sha256, the sum of $p"
+                (cd "${p%/*}" && sha256sum -c --quiet --strict "${p##*/}.sha256") > /dev/null ||
+                    die "$p ($r) is not its $p.sha256"
+            done
+            r=$(realpath -e "$v") || die "no $v, the vendor tree"
+            [[ -f $v.list && -f $v.list.sha256 ]] || die "no $v.list or $v.list.sha256, the sums of $v"
+            (cd "${v%/*}" && sha256sum -c --quiet --strict "${v##*/}.list.sha256") > /dev/null ||
+                die "$v.list is not the one $v.list.sha256 sums"
+            cmp -s "$v.list" <(cd "$r" && find . -printf "%y %m %s %P\n" | LC_ALL=C sort -k4) ||
+                die "$r is not the tree $v.list lists"
+            echo "fw-dx160: the stock boots and $v ($r) match their sums"
             ;;
         inputs)
             if package bt; then
@@ -525,9 +548,9 @@ cmd_data() {
 }
 
 cmd_rows() {
-    local f=$1 s=$2 d=$dir/rows n
+    local f=$1 s d=$dir/rows n
     [[ $f =~ ^[0-9]+(\.[0-9]+)+$ ]] || die "rows: firmware $f, want a dotted number"
-    [[ -f $s ]] || die "rows: no $s"
+    s=$(realpath -e "$2" 2> /dev/null) && [[ -f $s ]] || die "rows: no $2"
     rm -rf "${d:?}"
     hook_kernel cut "$s" "$d/cut"
     hook_kernel patch "$d/cut/second" "$d/dtb"

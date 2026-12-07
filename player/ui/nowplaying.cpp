@@ -2969,6 +2969,8 @@ Rect NowPlaying::text_ink_box() const
         y0 = std::min(y0, base - fonts_.ink_ascent(p) - 1);
         y1 = std::max(y1, base + fonts_.ink_descent(p) + 1);
     };
+    if (!shown_.from.empty() || (text_held_ && !held_.from.empty()))
+        line(from_role(), px(kLay.from_y));
     line(artist_role(), px(tok::npArtistY));
     line(album_role(), px(tok::npAlbumY));
     line(title_role(), px(tok::npTitleY));
@@ -3087,7 +3089,7 @@ std::string NowPlaying::text_key() const
     std::string k = held_.artist + '\x1f' + held_.album_title + '\x1f' + held_.title;
     for (int i = 0; i < next_lines(); i++)
         k += '\x1f' + (i ? held_.later[(size_t)i - 1] : held_.next);
-    return k + '\x1f' + std::to_string(px(tok::npTitleY));
+    return k + '\x1f' + std::to_string(px(tok::npTitleY)) + '\x1f' + held_.from;
 }
 
 void NowPlaying::status_step(int64_t now, bool first)
@@ -3578,7 +3580,7 @@ std::string NowPlaying::shown_key() const
     std::string k = shown_.artist + '\x1f' + shown_.album_title + '\x1f' + shown_.title;
     for (int i = 0; i < next_lines(); i++)
         k += '\x1f' + (i ? shown_.later[(size_t)i - 1] : shown_.next);
-    return k + '\x1f' + std::to_string(px(tok::npTitleY));
+    return k + '\x1f' + std::to_string(px(tok::npTitleY)) + '\x1f' + shown_.from;
 }
 
 bool NowPlaying::at_rest(int64_t now) const
@@ -3866,6 +3868,9 @@ Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
             if (base + st.px > k.y0 && base - 2 * st.px < k.y1)
                 draw_text(c, st, s, x64, base, la, text_clip);
         };
+        if (!t.from.empty())
+            line(from_role().style(), t.from, to64(kLay.text_x), px(kLay.from_y) + oy,
+                 alpha256(from_role().alpha) * parts_.top >> 8);
         line(artist_role().style(), t.artist, to64(tok::npTextX), px(tok::npArtistY) + oy,
              alpha256(artist_role().alpha) * parts_.top >> 8);
         line(album_role().style(), t.album_title, to64(tok::npTextX), px(tok::npAlbumY) + oy,

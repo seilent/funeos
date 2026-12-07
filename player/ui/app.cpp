@@ -25314,6 +25314,8 @@ void App::set_wifi(WifiSend* s)
         wifi_blocked_ = !prefs().wifi_radio;
         return;
     }
+    if (wifi_held_ && net_page_)
+        net_page_(false);
     wifi_held_ = false;
     if (!in_stack(PageId::Wifi))
         return;
@@ -25555,6 +25557,8 @@ void App::tick_at(int64_t now)
         c.type = WifiCommand::Hold;
         c.n = held ? 1 : 0;
         wifi_send_->post(c);
+        if (net_page_)
+            net_page_(held);
     }
     page_hold_tick(now);
     if (over_ == Over::Dialog && dialog_ == DialogKind::WifiForget && !over_closing_ &&

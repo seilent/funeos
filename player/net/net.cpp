@@ -360,6 +360,27 @@ void NetService::hold(uint32_t who, bool on)
 {
     std::lock_guard<std::mutex> l(mu_);
     holds_ = on ? holds_ | who : holds_ & ~who;
+    post_hold();
+}
+
+bool NetService::hold_beside(uint32_t who)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (!(holds_ & ~who) && !page_)
+        return false;
+    holds_ |= who;
+    post_hold();
+    return true;
+}
+
+void NetService::set_page(bool on)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    page_ = on;
+}
+
+void NetService::post_hold()
+{
     bool want = holds_ && !netoff_.load();
     if (want == held_)
         return;
@@ -390,6 +411,23 @@ bool NetService::client_hold() const
 {
     std::lock_guard<std::mutex> l(mu_);
     return held_;
+}
+
+uint32_t NetService::holds() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return holds_;
+}
+
+bool NetService::page() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return page_;
+}
+
+int64_t NetService::sntp_wait_ms() const
+{
+    return o_.sntp_ms + (o_.sntp_retry_ms.empty() ? 0 : o_.sntp_retry_ms.back() + o_.sntp_ms);
 }
 
 void NetService::reload()

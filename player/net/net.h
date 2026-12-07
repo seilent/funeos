@@ -32,6 +32,7 @@ constexpr uint32_t kNetHoldSvc = 1;
 constexpr uint32_t kNetHoldPage = 2;
 constexpr uint32_t kNetHoldScrob = 4;
 constexpr uint32_t kNetHoldWeb = 8;
+constexpr uint32_t kNetHoldFetch = 16;
 
 struct HttpRequest {
     std::string method = "GET", url;
@@ -115,12 +116,17 @@ public:
     void reprio(uint64_t id, int prio);
     void set_link(const std::string& ip, uint32_t gen);
     void hold(uint32_t who, bool on);
+    bool hold_beside(uint32_t who);
+    void set_page(bool on);
     void set_wifi(WifiSend* w);
     void pause_bulk(bool on);
     void reload();
     bool link_up() const { return link_.load(); }
     bool netoff() const { return netoff_.load(); }
     bool client_hold() const;
+    uint32_t holds() const;
+    bool page() const;
+    int64_t sntp_wait_ms() const;
     NetStats stats() const;
     NetClock& clock() { return *clock_; }
     size_t roots() const;
@@ -141,6 +147,7 @@ private:
         bool on = false;
     };
     void post(Cmd c);
+    void post_hold();
     int64_t mono_ms() const;
     uint64_t new_id();
     void loop();
@@ -196,7 +203,7 @@ private:
     std::atomic<pid_t> tid_{0};
     uint64_t next_id_ = 1;
     uint32_t holds_ = 0;
-    bool held_ = false;
+    bool held_ = false, page_ = false;
     int ep_ = -1, wake_ = -1;
     NetStats st_;
 

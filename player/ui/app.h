@@ -485,6 +485,7 @@ public:
     void set_wifi(WifiSend* s);
     void wifi_model(const WifiModel& m, int64_t now);
     void set_net_hold(std::function<void(bool)> f) { net_hold_ = std::move(f); }
+    void set_net_page(std::function<void(bool)> f) { net_page_ = std::move(f); }
     bool radio_possible() const;
     bool bt_streams() const;
     bool wifi_busy() const { return wifi_page_.model().up || wifi_page_.model().starting; }
@@ -5492,7 +5493,7 @@ private:
     std::map<uint32_t, int64_t> keys_sessions_;
     WifiSend* wifi_send_ = nullptr;
     bool wifi_held_ = false, wifi_blocked_ = false;
-    std::function<void(bool)> net_hold_;
+    std::function<void(bool)> net_hold_, net_page_;
     bool page_held_ = false;
     int64_t page_up_at_ = -1, page_tail_ = -1, page_give_at_ = -1, page_gave_ = -1;
     PageId page_gave_on_ = PageId::Hub;

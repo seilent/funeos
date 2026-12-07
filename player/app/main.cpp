@@ -12922,8 +12922,10 @@ int main(int argc, char** argv)
     app.set_bt_held([&bt_link](const std::string& p) { return bt_link.held(p); });
     app.set_wifi(wifi.get());
 #if FD_NET
-    if (net)
+    if (net) {
         app.set_net_hold([n = net.get()](bool on) { n->hold(kNetHoldPage, on); });
+        app.set_net_page([n = net.get()](bool on) { n->set_page(on); });
+    }
 #endif
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
     app.set_news(news_read(env("FUNEOS_SYS_ROOT", ""), pkg ? dirs.data : ""));

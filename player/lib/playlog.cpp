@@ -275,7 +275,7 @@ void PlayLog::load()
     }
     edits_++;
     load_side();
-    next_ = std::max(next, low);
+    next_ = std::max(next, low) + (uint32_t)((in.size() - at) / play_record(PlayEntry()).size());
     durable_->store(next_ - 1);
     if (at != in.size()) {
         fprintf(stderr, "funeos: %s cut at byte %zu of %zu, %zu entries kept\n", name_.c_str(), at, in.size(),

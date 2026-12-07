@@ -649,6 +649,7 @@ public:
     void link_ask_done(const LinkAnswer& a, int64_t now);
     void set_bt_sending(bool sending);
     void set_bt_holding(bool holding) { bt_holding_ = holding; }
+    void set_bt_headset(const std::string& device);
     void set_con_active(bool working, bool busy)
     {
         con_active_ = working;
@@ -5566,6 +5567,7 @@ private:
     BtTap tap_;
     BtModel bt_;
     bool bt_present_ = false, bt_sending_ = false, bt_holding_ = false, bt_glyph_ = false, bt_lost_ = false;
+    std::string bt_headset_;
     bool link_glyph_ = false;
     std::string link_name_;
     bool force_scope_ = false, scope_sent_ = false, was_playing_ = false, output_sent_ = true;

@@ -14080,6 +14080,7 @@ int main(int argc, char** argv)
             bt_link.poll(nms);
             app.set_bt_sending(bt_link.sending());
             app.set_bt_holding(bt_link.holding());
+            app.set_bt_headset(bt_link.headset_device());
             app.set_phone_paused(bt_link.paused_at());
             prof::src_end(ps);
         }

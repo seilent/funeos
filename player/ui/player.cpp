@@ -349,7 +349,7 @@ bool Player::eq_pending(int out)
     if (!eng_ || out < 0 || out >= fa::kEqOuts)
         return false;
     std::lock_guard<std::mutex> l(eq_mu_);
-    return eq_want_[out] || (eq_building_ && eq_last_ == out) || eq_ready_[out];
+    return eq_unlisted_[out] || eq_want_[out] || (eq_building_ && eq_last_ == out) || eq_ready_[out];
 }
 
 bool Player::eq_ready_for(int out, const std::string& owner)
@@ -365,6 +365,13 @@ void Player::set_eq_owner(int out, const std::string& owner)
         return;
     eq_owned_ = true;
     eq_owner_[out] = owner;
+}
+
+void Player::set_eq_unlisted(int out, bool on)
+{
+    if (out < 0 || out >= fa::kEqOuts)
+        return;
+    eq_unlisted_[out] = on;
 }
 
 void Player::wait_dac_eq(bool on)
@@ -437,6 +444,9 @@ void Player::eq_run()
         delete eq_ready_[o];
         eq_ready_[o] = set;
         eq_mark(o, both, s, con && on && peaks ? &alone : nullptr, peaks);
+        uint64_t one = 1;
+        ssize_t w = write(build_fd_, &one, sizeof one);
+        (void)w;
     }
 }
 

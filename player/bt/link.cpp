@@ -97,6 +97,7 @@ void BtLink::hold_output(int64_t now, const char* why)
     reattach_path_ = src_path_;
     src_path_.clear();
     route_wait_ = -1;
+    drop_kept();
     reattach_until_ = now + kBtReattachMs;
     held_ = true;
     if (engine_)
@@ -131,6 +132,10 @@ void BtLink::route(bool alt, int64_t now, const char* why)
 void BtLink::attach_route(int64_t now, const char* why)
 {
     route_wait_ = -1;
+    if (kept_.pcm >= 0) {
+        pipe_->attach(kept_);
+        kept_ = fa::PipeTarget{};
+    }
     if (why)
         route(true, now, why);
     if (held_) {
@@ -141,9 +146,19 @@ void BtLink::attach_route(int64_t now, const char* why)
     }
 }
 
+void BtLink::drop_kept()
+{
+    if (kept_.pcm >= 0)
+        ::close(kept_.pcm);
+    if (kept_.ctl >= 0)
+        ::close(kept_.ctl);
+    kept_ = fa::PipeTarget{};
+}
+
 void BtLink::drop_wait()
 {
     route_wait_ = -1;
+    drop_kept();
     if (held_) {
         held_ = false;
         if (engine_)
@@ -432,16 +447,25 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 bool again = e.path == reattach_path_ && route_->alt();
                 stale_loss_ = !held_ && !src_path_.empty() && pipe_->lost();
                 src_path_ = e.path;
+                src_device_ = phone_of(e.path);
                 reattach_path_.clear();
                 reattach_until_ = -1;
                 full_range();
                 update_audio(now);
                 pipe_->set_gain(gain(now));
                 pipe_->set_delay(pcm_delay_ = 0);
-                pipe_->attach(fa::PipeTarget{e.pcm_fd, e.ctl_fd, e.rate, f});
-                route_addr_ = pcm_address(e.path);
-                if (!again && player_ && !player_->eq_ready_for(int(fa::EqOut::Pipe), route_addr_))
-                    route_wait_ = now + kBtEqWaitMs;
+                fa::PipeTarget t{e.pcm_fd, e.ctl_fd, e.rate, f};
+                bool wait = !again && player_ && !player_->eq_ready_for(int(fa::EqOut::Pipe), pcm_address(e.path));
+                drop_kept();
+                if (wait && route_->alt() && !held_) {
+                    held_ = true;
+                    engine_->hold_output(true, fa::Hold::Link);
+                    kept_ = t;
+                } else {
+                    pipe_->attach(t);
+                }
+                if (wait)
+                    route_wait_ = now;
                 else if (!again)
                     attach_route(now, "headset attached");
                 else
@@ -629,7 +653,8 @@ int64_t BtLink::next_at(int64_t now) const
     take(reattach_until_);
     take(abs_hold_until_);
     take(retry_at_);
-    take(route_wait_);
+    if (route_wait_ >= 0 && player_->eq_ready_for(int(fa::EqOut::Pipe), pcm_address(src_path_)))
+        take(now);
     if (abs_pending_ && !src_path_.empty() && pipe_)
         take(now + kBtAbsPollMs);
     if (log_info_on())
@@ -693,8 +718,11 @@ void BtLink::poll(int64_t now)
     }
     if (route_wait_ >= 0 && src_path_.empty())
         drop_wait();
-    if (route_wait_ >= 0 && (now >= route_wait_ || player_->eq_ready_for(int(fa::EqOut::Pipe), route_addr_)))
-        attach_route(now, now >= route_wait_ ? "headset attached, eq wait over" : "headset attached");
+    if (route_wait_ >= 0 && player_->eq_ready_for(int(fa::EqOut::Pipe), pcm_address(src_path_))) {
+        char why[64];
+        snprintf(why, sizeof why, "headset attached, eq wait %lld ms", (long long)(now - route_wait_));
+        attach_route(now, why);
+    }
     if (reattach_until_ >= 0 && now >= reattach_until_) {
         src_path_ = reattach_path_;
         route_back(now, "hold window ended");

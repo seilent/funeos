@@ -14592,6 +14592,7 @@ void App::apply_eq()
             if (!(eqs_.on(0) && eqs_.active(0)) && !(eqs_.on(c) && eqs_.active(c)))
                 player_->wait_dac_eq(false);
         }
+        player_->set_eq_unlisted(o, unlisted);
         if (unlisted)
             continue;
         const EqProfileI* p = eqs_.on(o) ? eqs_.active(o) : nullptr;
@@ -42143,7 +42144,9 @@ void App::headset_edges(const BtModel& m)
 
 void App::eq_headset(int64_t now)
 {
-    const BtDevice* d = bt_.role == BtRole::Headphones ? bt_connected(bt_) : nullptr;
+    const BtDevice* d = nullptr;
+    if (bt_.role == BtRole::Headphones)
+        d = bt_headset_.empty() ? bt_connected(bt_) : bt_device(bt_, bt_headset_);
     std::string id = eq_headset_id(d ? d->address : "");
     if (player_)
         player_->set_eq_owner(int(fa::EqOut::Pipe), d ? d->address : "");
@@ -42260,6 +42263,14 @@ void App::set_bt_sending(bool sending)
         return;
     bt_sending_ = sending;
     usb_dac_page_.set_eq_output(eq_output(), now_);
+}
+
+void App::set_bt_headset(const std::string& device)
+{
+    if (device == bt_headset_)
+        return;
+    bt_headset_ = device;
+    eq_headset(now_);
 }
 
 bool App::play_file(const std::string& path)

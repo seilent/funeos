@@ -310,6 +310,7 @@ public:
     bool eq_pending(int out);
     bool eq_ready_for(int out, const std::string& owner);
     void set_eq_owner(int out, const std::string& owner);
+    void set_eq_unlisted(int out, bool on);
     const std::string& eq_owner(int out) const { return eq_owner_[out]; }
     void set_eq_hook(std::function<void()> f) { eq_hook_ = std::move(f); }
     void set_eq_scan_hook(std::function<void()> f) { eq_scan_hook_ = std::move(f); }
@@ -772,6 +773,7 @@ private:
     std::function<void()> eq_hook_, eq_scan_hook_, lost_hook_;
     std::string eq_owner_[fa::kEqOuts];
     bool eq_owned_ = false;
+    bool eq_unlisted_[fa::kEqOuts] = {};
     std::vector<std::shared_ptr<const fa::Mp3Index>> idx_;
     std::vector<fa::Mp3Index> idx_new_;
     std::vector<fa::FileKey> idx_miss_, idx_used_;

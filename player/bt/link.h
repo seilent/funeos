@@ -18,7 +18,6 @@ class Player;
 
 constexpr int64_t kBtReattachMs = 2000;
 constexpr int64_t kBtStallSayMs = 30000;
-constexpr int64_t kBtEqWaitMs = 200;
 constexpr uint32_t kBtDelayStep = 50;
 constexpr fa::LivePRow kReceiverRows[] = {{5805, 75}, {11610, 90}};
 constexpr bool rows_ascend(const fa::LivePRow* r, size_t n)
@@ -66,6 +65,7 @@ public:
     bool held(const std::string& phone) const { return !hold_.phone.empty() && hold_.phone == phone; }
     bool sending() const { return !src_path_.empty(); }
     bool holding() const { return held_; }
+    std::string headset_device() const { return src_path_.empty() && reattach_path_.empty() ? "" : src_device_; }
     bool bt_audio() const;
     int64_t paused_at() const { return paused_at_; }
 
@@ -78,6 +78,7 @@ private:
     void route(bool alt, int64_t now, const char* why);
     void route_back(int64_t now, const char* why, bool quiet = false);
     void attach_route(int64_t now, const char* why);
+    void drop_kept();
     void drop_wait();
     std::string pcm_address(const std::string& path) const;
     void end_live(bool pause_phone, const char* why, int64_t now, bool reopen = false, bool loud = false);
@@ -108,13 +109,14 @@ private:
     Input* in_;
     BtModel m_;
     std::set<std::string> connected_;
-    std::string live_path_, src_path_, reattach_path_, skipped_path_, reopen_path_, route_addr_;
+    std::string live_path_, src_path_, reattach_path_, skipped_path_, reopen_path_, src_device_;
     struct PhoneNote {
         std::string phone, status;
         bool played = false;
     };
     PhoneNote lost_, hold_;
     std::string refused_;
+    fa::PipeTarget kept_;
     int64_t reattach_until_ = -1, abs_hold_until_ = -1, paused_at_ = -1, retry_at_ = -1, route_wait_ = -1, gap_at_ = -1;
     int retries_ = 0;
     std::vector<std::pair<std::string, int64_t>> reopens_;

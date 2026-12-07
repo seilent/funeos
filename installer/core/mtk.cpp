@@ -260,7 +260,7 @@ MtkError Mtk::keep(MtkError e, uint64_t sent, uint64_t size)
     e.sent = sent;
     e.size = size;
     if (e.status == MtkStatus::Timeout || e.status == MtkStatus::Usb || e.status == MtkStatus::Short ||
-        e.status == MtkStatus::Transfer)
+        e.status == MtkStatus::Transfer || e.status == MtkStatus::Checksum)
         cut_ = true;
     return e;
 }
@@ -846,9 +846,14 @@ MtkError Mtk::read(uint64_t addr, uint64_t length, const MtkSink& sink)
         e = recv_u16(checksum, kMtkReadMs, step);
         if (!e.ok())
             return keep(e, length - left, length);
+        uint16_t sum = byte_sum(buf.data(), take);
         if (left == length)
-            log_.say("mtk %s: first packet checksum %04x, byte sum %04x, xor16 %04x, %u bulk ins", step, checksum,
-                     byte_sum(buf.data(), take), da_xor16(buf.data(), take), ins);
+            log_.say("mtk %s: first packet checksum %04x, byte sum %04x, xor16 %04x, %u bulk ins", step, checksum, sum,
+                     da_xor16(buf.data(), take), ins);
+        if (checksum != sum) {
+            log_.say("mtk %s: checksum %04x against %04x", step, checksum, sum);
+            return keep(fail(MtkStatus::Checksum, step), length - left, length);
+        }
         if (!sink(buf.data(), take))
             return keep(fail(MtkStatus::Transfer, step), length - left, length);
         uint8_t ack = kRspAck;

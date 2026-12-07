@@ -684,7 +684,7 @@ bool names_other(const std::string& path, const std::string& key, const std::str
 bool mtk_cut(const MtkError& e)
 {
     return e.status == MtkStatus::Timeout || e.status == MtkStatus::Usb || e.status == MtkStatus::Short ||
-           e.status == MtkStatus::Transfer || e.status == MtkStatus::Cut;
+           e.status == MtkStatus::Transfer || e.status == MtkStatus::Checksum || e.status == MtkStatus::Cut;
 }
 
 void le_put(uint8_t* p, uint64_t v, int n)
@@ -2018,8 +2018,10 @@ bool Flow::a30_read(Mtk& m, uint64_t at, uint64_t n, const std::string& what, st
 
 Flow::Step Flow::a30_read_failed(const MtkError& e, const std::string& what, const std::string& dir)
 {
-    if (mtk_cut(e) || lost())
+    if (mtk_cut(e) || lost()) {
+        io_.log.line("a30 read " + what + ": " + mtk_error_text(e));
         return reconnect();
+    }
     if (!dir.empty() && !drop_set(dir))
         io_.log.line("the unsaved set " + dir + " stays for the next run");
     const char* words = kind_ == "a30-restore" ? kA30RestoreRead : flow_wrote() ? kA30ReadCut : kA30ReadFailed;
@@ -2485,7 +2487,10 @@ A30Put Flow::a30_put(Mtk& m, A30Stage& st, const std::string& step, const std::s
         }
         if (!e.ok()) {
             why = mtk_error_text(e);
-            return mtk_cut(e) || lost() ? A30Put::Cut : A30Put::Failed;
+            if (!mtk_cut(e) && !lost())
+                return A30Put::Failed;
+            io_.log.line("a30 " + step + " " + part + ": " + why);
+            return A30Put::Cut;
         }
     }
     io_.log.line("a30 " + step + " " + part + " written and read back");
@@ -2501,6 +2506,7 @@ bool Flow::a30_layout_same(Mtk& m, Step& w)
         return true;
     });
     if (!e.ok() && (mtk_cut(e) || lost())) {
+        io_.log.line("a30 read partition table: " + mtk_error_text(e));
         w = reconnect();
         return false;
     }
@@ -2761,8 +2767,10 @@ Flow::Step Flow::a30_restore(Mtk& m)
                 first.insert(first.end(), p, p + n);
                 return true;
             });
-            if (!e.ok() && (mtk_cut(e) || lost()))
+            if (!e.ok() && (mtk_cut(e) || lost())) {
+                io_.log.line("a30 read " + part + ": " + mtk_error_text(e));
                 return reconnect();
+            }
             if (!e.ok())
                 return told(Outcome::Failed, "read",
                             fill(kA30RestoreStopped, {mtk_error_text(e), upper_first(io_.ui.restore_sony(true))}),

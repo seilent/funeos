@@ -24,6 +24,7 @@ pp=
 fp=
 fs=
 kb= kid= ktwin= kmd5= kbuild= kx= kline=
+pword= pkept=0
 
 say() {
     echo "cardfw: $*"
@@ -34,6 +35,7 @@ usage() {
 usage: funeos-cardfw [-c CARD] check [--drop] BOARD...
        funeos-cardfw [-c CARD] [-w SECS] twin BOARD TWIN [MD5]
        funeos-cardfw [-c CARD] [-w SECS] droptwin BOARD TWIN MD5 [KEEP...]
+       funeos-cardfw [-c CARD] [-w SECS] prune BOARD
        funeos-cardfw [-c CARD] [-w SECS] place BOARD X TWIN MD5
        funeos-cardfw [-c CARD] [-w SECS] place BOARD K [TWIN MD5 BUILD]
        funeos-cardfw [-c CARD] [-w SECS] place BOARD K --first TWIN MD5 BUILD
@@ -503,20 +505,162 @@ cmd_droptwin() {
     [ "$u" != "$m" ] || { say "$b.upt reads md5 $m, $n kept"; return 1; }
     got=$(md5of "$c/$n")
     [ "$got" = "$m" ] || { say "$n md5 ${got:-missing}, want $m, kept"; return 1; }
-    rm -f "${c:?}/$n.sig" "${c:?}/$n" || { say "$n not removed"; return 1; }
+    twin_rm "$n" || return 1
+    cache_drop "$n" || return 1
+    twin_gone "$n" || return 1
+    k_same "$b" "$line" "$u" || return 1
+    say "$n dropped, md5 $m"
+}
+
+twin_rm() {
+    rm -f "${c:?}/$1.sig" "${c:?}/$1" || { say "$1 not removed"; return 1; }
+}
+
+cache_drop() {
     sync
     if ! echo 3 2> /dev/null > "$r/proc/sys/vm/drop_caches"; then
-        say "page cache not dropped, $n not read back from the card"
+        say "page cache not dropped, $1 not read back from the card"
         return 1
     fi
-    if [ -e "$c/$n" ] || [ -L "$c/$n" ] || [ -e "$c/$n.sig" ] || [ -L "$c/$n.sig" ]; then
-        say "$n or its .sig still on the card"
+}
+
+twin_gone() {
+    if [ -e "$c/$1" ] || [ -L "$c/$1" ] || [ -e "$c/$1.sig" ] || [ -L "$c/$1.sig" ]; then
+        say "$1 or its .sig still on the card"
         return 1
     fi
+}
+
+k_same() {
+    local b=$1 line=$2 u=$3 got
     rec_read "$c/$b.upt.k" "$b" 5 && [ "$kline" = "$line" ] || { say "$b.upt.k does not read back"; return 1; }
     got=$(md5of "$c/$b.upt")
     [ "$got" = "$u" ] || { say "$b.upt reads md5 ${got:-none} after the drop, was ${u:-none}"; return 1; }
-    say "$n dropped, md5 $m"
+}
+
+size_of() {
+    ls -lnd "$1" 2> /dev/null | awk '{print $5}'
+}
+
+legacy_tail() {
+    local h='[0-9a-f]'
+    case $1 in *-$h$h$h$h$h$h$h$h.bak) return 0 ;; esac
+    return 1
+}
+
+prune_word() {
+    local b=$1 n=$2 kt=$3 rt=$4 pt=$5 w=${2%.sig} ln l
+    ln=$(lower "$n")
+    l=${ln%.sig}
+    case $ln in
+        "$b.upt" | "$b.upt.sig") pword="keep image" ;;
+        "$b.upt.k") pword="keep record" ;;
+        *)
+            if [ "$l" = "$kt" ]; then
+                pword="keep K"
+            elif [ "$l" = "$rt" ]; then
+                pword="keep running"
+            elif [ -n "$pt" ] && [ "$l" = "$pt" ]; then
+                pword="keep picked"
+            elif twin_ok "$b" "$w" && legacy_tail "$w" && [ -f "$c/$w" ] && [ ! -L "$c/$w" ]; then
+                pword="drop legacy"
+            else
+                pword="keep other"
+            fi
+            ;;
+    esac
+}
+
+prune_list() {
+    local b=$1 kt=$2 rt=$3 pt=$4 at=$5 f n s
+    pkept=0
+    for f in "$c/$b".upt*; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        n=${f##*/}
+        s=$(size_of "$f")
+        prune_word "$b" "$n" "$kt" "$rt" "$pt"
+        case $pword in keep*) pkept=$((pkept + 1)) ;; esac
+        say "$at $n ${s:-0} bytes, $pword"
+    done
+}
+
+cmd_prune() {
+    local b=${1:-} own run fl fm fb w x y z kt rt pt p line u f n s cnt=0 bytes=0 gone= bad=0 nr=
+    [ $# = 1 ] && board_ok "$b" || usage
+    own=
+    read -r own 2> /dev/null < "$r/etc/funeos/board"
+    [ "$b" = "$own" ] || { say "prune takes the unit's own board ${own:-none}"; return 1; }
+    writable || return 1
+    cmd_check "$b" || { say "check $b not ok, nothing removed"; return 1; }
+    for f in "$c/$b".upt*.sig.bad; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        say "${f##*/} held by a flash, nothing removed"
+        return 1
+    done
+    rec_read "$c/$b.upt.k" "$b" 5 || { say "no K record for $b, nothing removed"; return 1; }
+    line=$kline kt=$ktwin u=$kmd5
+    run=
+    read -r run 2> /dev/null < "$r/etc/funeos/build"
+    fl= fm= fb=
+    if mine "$d/cardfw.flashed"; then
+        while read -r w x y z; do
+            [ "$w" != twin ] || { fl=$x fm=$y fb=$z; }
+        done 2> /dev/null < "$d/cardfw.flashed"
+    fi
+    if hex32 "$run" && [ "$fb" = "$run" ]; then
+        if ! twin_ok "$b" "$fl" || ! hex32 "$fm" || ! suffix_ok "$fl" "$fm" ||
+            [ ! -f "$c/$fl" ] || [ -L "$c/$fl" ]; then
+            say "cardfw.flashed names ${fl:-none} of the running build, not a twin on the card; nothing removed"
+            return 1
+        fi
+        rt=$fl
+    elif hex32 "$run" && [ "$kbuild" = "$run" ]; then
+        rt=$kt
+    else
+        say "the running image's twin is not named: K build $kbuild," \
+            "cardfw.flashed build ${fb:-none}, running ${run:-none}; nothing removed"
+        return 1
+    fi
+    pt=
+    f=$(picked "$b")
+    if [ -f "$f" ] && [ ! -L "$f" ]; then
+        read -r pt p 2> /dev/null < "$f"
+        pt=$(lower "$pt")
+    fi
+    kt=$(lower "$kt") rt=$(lower "$rt")
+    prune_list "$b" "$kt" "$rt" "$pt" before
+    for f in "$c/$b".upt.*.bak; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        n=${f##*/}
+        prune_word "$b" "$n" "$kt" "$rt" "$pt"
+        [ "$pword" = "drop legacy" ] || continue
+        s=$(size_of "$f")
+        x=
+        [ ! -f "$f.sig" ] || x=$(size_of "$f.sig")
+        twin_rm "$n" || { bad=1; break; }
+        gone="$gone $n:$((${s:-0} + ${x:-0})):${x:+1}"
+    done
+    nr=
+    if [ -n "$gone" ] && ! cache_drop "the dropped twins"; then
+        bad=1 nr=1
+    fi
+    for f in $gone; do
+        n=${f%%:*} x=${f##*:} s=${f#*:}
+        s=${s%%:*}
+        if [ -n "$nr" ]; then
+            say "$n removed, not read back"
+        else
+            twin_gone "$n" || { bad=1; continue; }
+            say "$n dropped${x:+ with its .sig}, $s bytes"
+        fi
+        cnt=$((cnt + 1))
+        bytes=$((bytes + s))
+    done
+    k_same "$b" "$line" "$u" || bad=1
+    prune_list "$b" "$kt" "$rt" "$pt" after
+    say "pruned $cnt twins, $bytes bytes, $pkept names kept${nr:+, not read back}"
+    [ $bad = 0 ] || return 1
+    cmd_check "$b" || { say "check $b not ok after the prune"; return 1; }
 }
 
 cmd_place() {
@@ -1867,7 +2011,7 @@ case $v in
     unit) cmd_unit "$@"; exit 0 ;;
     tar) cmd_tar "$@"; exit $? ;;
     check | twin | place | mark | unmark | flashed | stopped | boot | charge | usbdebug | resolve | keeproot | keepk | \
-        flash | moveupdate | dropsig | droptwin) ;;
+        flash | moveupdate | dropsig | droptwin | prune) ;;
     backup | logs)
         trap on_exit EXIT
         trap 'term=1' HUP INT TERM
@@ -1900,6 +2044,7 @@ case $v in
     moveupdate) cmd_moveupdate "$@" || rc=$? ;;
     dropsig) cmd_dropsig "$@" || rc=$? ;;
     droptwin) cmd_droptwin "$@" || rc=$? ;;
+    prune) cmd_prune "$@" || rc=$? ;;
 esac
 on_exit
 echo "cardfw: end $v rc $rc"

@@ -210,7 +210,7 @@ static int codec_board_i2s_hw_params(struct snd_pcm_substream *substream, struct
 	if (ret)
 		return ret;
 	mutex_lock(&out_lock);
-	if (!out_shutdown) {
+	if (!out_shutdown && codec_board_ot >= ROUTE_HP && codec_board_ot <= ROUTE_SPDIF) {
 		hbc3000_start();
 		cs43198_clk_start();
 	}
@@ -222,7 +222,7 @@ static int codec_board_i2s_prepare(struct snd_pcm_substream *substream)
 {
 	aic_slave_flush();
 	mutex_lock(&out_lock);
-	if (!out_shutdown) {
+	if (!out_shutdown && codec_board_ot >= ROUTE_HP && codec_board_ot <= ROUTE_SPDIF) {
 		hbc3000_start();
 		cs43198_clk_start();
 	}
@@ -322,7 +322,7 @@ static void snd_card_work_schedule(struct work_struct *work)
 static void aic_trigger_start(void *data)
 {
 	mutex_lock(&out_lock);
-	if (!out_shutdown) {
+	if (!out_shutdown && codec_board_ot >= ROUTE_HP && codec_board_ot <= ROUTE_SPDIF) {
 		if (dop_en)
 			mdelay(10);
 		hbc3000_start();

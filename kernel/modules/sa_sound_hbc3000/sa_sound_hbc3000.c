@@ -970,7 +970,6 @@ static int hbc3000_probe(struct platform_device *pdev)
 	if (ret < 0)
 		printk(KERN_ERR "hbc3000: enable failed at the probe (%d)\n", ret);
 	hbc3000_stop();
-	hbc3000_disable();
 	printk(KERN_INFO "hbc3000: probe done\n");
 	return 0;
 }

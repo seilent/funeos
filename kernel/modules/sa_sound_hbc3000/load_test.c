@@ -646,7 +646,7 @@ static void init_and_exit(void)
 	      "the power on settles in usleep_range(50000, 50500): %s", events);
 	CHECK(strstr(events, "usleep 1000 1200\n") != NULL, "the start pulse is usleep_range(1000, 1200): %s", events);
 	CHECK(lines("waiting") == 0, "no off wait at the first probe");
-	CHECK(!level[P_POWER] && !hbc3000_enabled, "the probe leaves the FPGA off");
+	CHECK(level[P_POWER] && hbc3000_enabled, "the probe keeps the FPGA on");
 	CHECK(ioremap_phys == HBC3000_GPIO_BASE, "port A mapped: %#lx", ioremap_phys);
 	CHECK(writes > 0 && order_bad == 0 && mask_bad == 0, "edges through PXPAT0S and PXPAT0C, each read back: %d writes, %d unordered, %d bad",
 	      writes, order_bad, mask_bad);
@@ -664,6 +664,7 @@ static void no_reload(void)
 
 	reset();
 	CHECK(hbc3000_probe(&sa_sound_hbc3000_dev) == 0, "probe");
+	hbc3000_disable();
 	advance(2000000000LL);
 	CHECK(hbc3000_enable() >= 0, "enable from off");
 	CHECK(sessions == 2 && running && hbc3000_enabled, "a load from off: %d sessions", sessions);
@@ -683,6 +684,7 @@ static void nostart(void)
 
 	reset();
 	CHECK(hbc3000_probe(&sa_sound_hbc3000_dev) == 0, "probe");
+	hbc3000_disable();
 	advance(2000000000LL);
 	flip_once = 1;
 	CHECK(hbc3000_enable() >= 0, "enable with one bit flipped in the first write");
@@ -693,6 +695,7 @@ static void nostart(void)
 
 	reset();
 	CHECK(hbc3000_probe(&sa_sound_hbc3000_dev) == 0, "probe");
+	hbc3000_disable();
 	advance(2000000000LL);
 	flip_all = 1;
 	CHECK(hbc3000_enable() < 0, "enable with every write flipped");
@@ -724,8 +727,9 @@ static void off_wait(void)
 {
 	reset();
 	CHECK(hbc3000_probe(&sa_sound_hbc3000_dev) == 0, "probe");
+	hbc3000_disable();
 	advance(300000000);
-	CHECK(hbc3000_enable() >= 0, "enable 300 ms after the probe's power off");
+	CHECK(hbc3000_enable() >= 0, "enable 300 ms after a power off");
 	CHECK(strstr(events, "msleep 700\npower 1\nusleep 50000 50500\n") != NULL,
 	      "waits the 700 ms left of 1000, then powers on: %s", events);
 	CHECK(lines("hbc3000: off 300 ms, waiting 700 ms\n") == 1, "the wait line: %s", kmsg);
@@ -758,6 +762,7 @@ static void bursts(void)
 {
 	reset();
 	CHECK(hbc3000_probe(&sa_sound_hbc3000_dev) == 0, "probe");
+	hbc3000_disable();
 	advance(2000000000LL);
 	rt_caller = 1;
 	edge_ns = 500;
@@ -775,6 +780,7 @@ static void bursts(void)
 
 	reset();
 	CHECK(hbc3000_probe(&sa_sound_hbc3000_dev) == 0, "probe");
+	hbc3000_disable();
 	advance(2000000000LL);
 	edge_ns = 500;
 	CHECK(hbc3000_enable() >= 0 && running, "enable from a CFS caller");

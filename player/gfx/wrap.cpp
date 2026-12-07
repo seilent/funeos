@@ -220,14 +220,14 @@ void block_ranges(Ranges& out, std::vector<int>& wide, std::string_view s, int w
 
 void wrap_ranges(std::vector<std::pair<size_t, size_t>>& out, std::string_view s, int width64, size_t max_rows,
                  const std::function<int(size_t, size_t)>& width, const std::function<size_t(size_t, size_t)>& step,
-                 bool path, bool gt)
+                 bool path, bool gt, const std::function<bool(size_t)>& breaks)
 {
     out.clear();
     size_t lb = 0, le = 0, lw = 0, lp = 0, i = 0;
     bool line = false;
     while (i < s.size() && out.size() < max_rows) {
         size_t sp = s.find(' ', i);
-        size_t gap = sp == std::string_view::npos ? s.size() : sp, end = word_end(s, i, gap);
+        size_t gap = sp == std::string_view::npos ? s.size() : sp, end = breaks ? gap : word_end(s, i, gap);
         size_t sl = path && i + 1 < end ? s.substr(0, end).find('/', i + 1) : std::string_view::npos;
         bool cut = sl != std::string_view::npos && sl + 1 < end;
         size_t we = cut ? sl + 1 : end;
@@ -246,7 +246,8 @@ void wrap_ranges(std::vector<std::pair<size_t, size_t>>& out, std::string_view s
             i = next;
             continue;
         }
-        if (line) {
+        bool seed = line && breaks;
+        if (line && !seed) {
             if (gt && s[i] == '>' && lw > lb) {
                 out.push_back({lb, lp});
                 line = false;
@@ -258,13 +259,15 @@ void wrap_ranges(std::vector<std::pair<size_t, size_t>>& out, std::string_view s
             if (out.size() >= max_rows)
                 break;
         }
-        size_t p = i, pb = i, pe = i;
-        bool part = false;
+        size_t p = i, pb = seed ? lb : i, pe = seed ? le : i, bp = i;
+        bool part = seed;
         while (p < we) {
             size_t q = step(p, we);
             if (part && width(pb, q) > width64) {
-                out.push_back({pb, pe});
+                size_t be = bp > pb ? bp : pe;
+                out.push_back({pb, pb < i && be == i ? le : be});
                 part = false;
+                p = be;
                 if (out.size() >= max_rows)
                     break;
                 continue;
@@ -274,6 +277,8 @@ void wrap_ranges(std::vector<std::pair<size_t, size_t>>& out, std::string_view s
             part = true;
             pe = q;
             p = q;
+            if (!breaks || breaks(q))
+                bp = q;
         }
         lb = pb;
         le = pe;
@@ -288,10 +293,10 @@ void wrap_ranges(std::vector<std::pair<size_t, size_t>>& out, std::string_view s
 std::vector<std::pair<size_t, size_t>> wrap_ranges(std::string_view s, int width64, size_t max_rows,
                                                    const std::function<int(size_t, size_t)>& width,
                                                    const std::function<size_t(size_t, size_t)>& step, bool path,
-                                                   bool gt)
+                                                   bool gt, const std::function<bool(size_t)>& breaks)
 {
     std::vector<std::pair<size_t, size_t>> out;
-    wrap_ranges(out, s, width64, max_rows, width, step, path, gt);
+    wrap_ranges(out, s, width64, max_rows, width, step, path, gt, breaks);
     return out;
 }
 

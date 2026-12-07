@@ -101,13 +101,12 @@ std::string battery_why()
 
 bool LinkServer::pushing(bool pkg, const std::string& except) const
 {
+    uint8_t kind = pkg ? kLinkLatchPkg : kLinkLatchUpd;
+    if (!except.empty())
+        return std::any_of(latch_.begin(), latch_.end(),
+                           [&](const auto& l) { return l.first != except && (l.second.kinds & kind); });
     return std::any_of(peers_.begin(), peers_.end(), [&](const std::unique_ptr<Peer>& o) {
-        if (!(pkg ? o->pkg : o->upd) || o->s->closed())
-            return false;
-        if (except.empty())
-            return true;
-        auto l = latch_.find(o->device);
-        return o->device != except && l != latch_.end() && (l->second.kinds & (pkg ? kLinkLatchPkg : kLinkLatchUpd));
+        return (pkg ? o->pkg : o->upd) && !o->s->closed();
     });
 }
 
@@ -194,7 +193,7 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
             p.pkg = false;
             unlatch(p.device, kLinkLatchPkg);
         }
-        if (other || art_->update_held() || pushing(true) || app_.link_go_pending())
+        if (other || art_->update_held() || pushing(true) || pushing(false, p.device) || app_.link_go_pending())
             code = proto::err::busy;
         else if (c.body.str("board") != hello_.board || !c.body.has("size") || c.body.u("size") == 0 ||
                  c.body.u("size") > UINT32_MAX || !hex32(c.body.str("md5")))

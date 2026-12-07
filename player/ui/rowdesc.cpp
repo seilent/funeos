@@ -270,6 +270,8 @@ RowDesc desc(K k, BtRole role)
             v.push_back(mv_style_word((MvStyle)i));
             w.push_back(row_upper(mv_style_shown((MvStyle)i)));
         }
+        v.push_back(kMvRandom);
+        w.push_back(row_upper(kMvRandomShown));
         return words("mvStyle", kind::choice, true, std::move(v), std::move(w));
     }
     case K::NavBar:

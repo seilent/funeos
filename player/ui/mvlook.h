@@ -27,6 +27,7 @@ enum class MvPass : uint8_t { Cut, Fade, Blur, BlurFade };
 
 inline constexpr uint8_t kMvAny = 0xFF, kMvNone = 0xFF, kMvSlotMax = 6, kMvPageMax = 12;
 inline constexpr uint8_t kMvLeft = 0, kMvMid = 1, kMvRight = 2, kMvTop = 0, kMvBottom = 2;
+inline constexpr const char* kMvRandom = "random";
 
 constexpr uint8_t mv_anchor(uint8_t x, uint8_t y) { return (uint8_t)(x + 3 * y); }
 constexpr fx mv_fr(double v) { return (fx)(v * kOne + (v < 0 ? -0.5 : 0.5)); }
@@ -356,6 +357,7 @@ extern const MvLook kMvHud;
 const MvLook& mv_look(MvStyle s);
 const char* mv_style_word(MvStyle s);
 const char* mv_style_shown(MvStyle s);
+inline constexpr const char* kMvRandomShown = "random";
 bool mv_style_of(std::string_view word, MvStyle& s);
 const MvLayout& mv_layout(const MvLook& k, uint8_t id);
 uint8_t mv_role_layout(const MvLook& k, MvRole r, bool kana);

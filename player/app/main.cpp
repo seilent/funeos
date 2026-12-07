@@ -2272,6 +2272,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     pr.accent_off = false;
     pr.lyrics_style = LyricsStyle::MV;
     pr.mv_style = style;
+    pr.mv_random = false;
     pr.lyrics_mode = true;
     prefs.set(pr, 0);
     ArtService art;

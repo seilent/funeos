@@ -2519,6 +2519,7 @@ private:
     bool saver_mv_due() const;
     bool mv_known() const;
     uint64_t mv_key() const;
+    MvStyle mv_style_want();
     void mv_tick(int64_t now);
     void draw_mv(int64_t now, Presenter& p);
     bool np_open_armed() const;
@@ -4244,6 +4245,9 @@ private:
     bool mv_img_set_ = false;
     int64_t mv_held_until_ = -1, mv_held_ms_ = kAheadReadMs, mv_ask_ns_ = 0;
     uint64_t mv_ask_key_ = 0;
+    MvStyle mv_pick_ = MvStyle::Classic, mv_next_ = MvStyle::Classic;
+    std::pair<uint64_t, uint32_t> mv_pick_key_{0, kNone};
+    bool mv_drawn_ = false;
     uint64_t ground_laid_ = 0;
     SaverSrc saver_src_;
     Frame saver_fr_;

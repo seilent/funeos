@@ -18,6 +18,7 @@
 #include "../core/clock.h"
 #include "../core/log.h"
 #include "../core/prof.h"
+#include "../core/rand.h"
 #include "../gfx/png.h"
 #include "../gfx/wrap.h"
 #include "../lib/library.h"
@@ -11425,9 +11426,29 @@ uint64_t App::mv_key() const
     return lib && t < lib->tracks() ? lib->track(t).id : 0;
 }
 
+MvStyle App::mv_style_want()
+{
+    static_assert((int)MvStyle::Count > 1, "a random mv style draws from two styles or more");
+    uint64_t id = mv_key();
+    std::pair<uint64_t, uint32_t> k{id, id || !player_ ? kNone : player_->track()};
+    auto draw = [](int n, int skip) {
+        int r = (int)(rnd64() % (uint64_t)n);
+        return (MvStyle)(skip >= 0 && r >= skip ? r + 1 : r);
+    };
+    if (prefs().mv_random && (!mv_drawn_ || k != mv_pick_key_)) {
+        int n = (int)MvStyle::Count, shown = (int)saver_.mv_style();
+        mv_pick_ = !mv_drawn_ ? draw(n, -1) : shown != (int)mv_pick_ ? draw(n - 1, shown) : mv_next_;
+        mv_next_ = draw(n - 1, (int)mv_pick_);
+        mv_pick_key_ = k;
+        mv_drawn_ = true;
+    }
+    return prefs().mv_random ? mv_pick_ : prefs().mv_style;
+}
+
 void App::mv_tick(int64_t now)
 {
-    if (MvStyle s = prefs().mv_style; s != saver_.mv_style()) {
+    if (MvStyle s = mv_style_want();
+        s != saver_.mv_style() && (!saver_.mv_ground_image() || saver_.mv_ground_key() == mv_key())) {
         if (!saver_.mv_ground_image() ||
             room_wait(now, mv_style_room_, "mv style", (uint64_t)s + 1,
                       saver_.mv_style_kb(board::kMvGroundMax, board::kMvGroundMax, s), true,
@@ -11495,7 +11516,7 @@ void App::mv_tick(int64_t now)
         if (!saver_.mv_ground_image())
             backend_.scratch().drop_mv();
         int w = board::kMvGroundMax, h = board::kMvGroundMax;
-        long need = mv_need_kb(w, h) + saver_.mv_style_kb(w, h, saver_.mv_style());
+        long need = mv_need_kb(w, h) + saver_.mv_style_kb(w, h, mv_style_want());
         if (!room_wait(now, mv_room_, "mv ground", want, need, true, saver_.shown() || room_still()))
             return;
         DecodeAsk a;
@@ -11533,7 +11554,7 @@ void App::mv_tick(int64_t now)
             mv_room_ = RoomWait{};
         } else if (d.room) {
             int w = board::kMvGroundMax, h = board::kMvGroundMax;
-            mv_room_ = RoomWait{d.id, mv_need_kb(w, h) + saver_.mv_style_kb(w, h, saver_.mv_style()), room_seq_, true,
+            mv_room_ = RoomWait{d.id, mv_need_kb(w, h) + saver_.mv_style_kb(w, h, mv_style_want()), room_seq_, true,
                                 true};
         } else {
             bare(d.id, d.why);
@@ -11700,7 +11721,7 @@ void App::saver_text()
 #endif
     saver_.set_track(title, artist, album, phone_track_);
     if (!saver_.mv_ground_image())
-        saver_.set_mv_style(prefs().mv_style);
+        saver_.set_mv_style(mv_style_want());
     if (lyrics_.pending && lyrics_.track == t && saver_lyr_key_.track == t && saver_lyr_key_.on)
         return;
     bool mv = saver_mv_due();
@@ -11708,8 +11729,10 @@ void App::saver_text()
                      !lyrics_.pending && !lyr_hidden_);
     int64_t dur = player_ ? player_->duration_ms() : 0;
     SaverLyrKey key{lyrics_.crc_full, t, lyrics_.offset_ms, lyr_texts_, on, lyr_hidden_, dur};
+    bool held = mv && prefs().mv_random && !(saver_lyr_key_.on && saver_lyr_key_.track == t) &&
+                mv_style_want() != saver_.mv_style();
     if (!(key == saver_lyr_key_)) {
-        std::shared_ptr<const Saver::Words> w = on ? saver_words(dur) : nullptr;
+        std::shared_ptr<const Saver::Words> w = on && !held ? saver_words(dur) : nullptr;
         const Saver::Words* had = saver_.wanted_words();
         auto word = [](const LrcWord& a, const LrcWord& b) {
             return a.byte == b.byte && a.joins == b.joins && a.ms == b.ms && a.end == b.end;
@@ -11723,7 +11746,8 @@ void App::saver_text()
                     w->rat == had->rat && w->rtext == had->rtext &&
                     std::equal(w->roles.begin(), w->roles.end(), had->roles.begin(), had->roles.end(), role) &&
                     std::equal(w->rwords.begin(), w->rwords.end(), had->rwords.begin(), had->rwords.end(), word);
-        saver_lyr_key_ = key;
+        if (!held)
+            saver_lyr_key_ = key;
         if (!same)
             saver_.set_words(std::move(w));
     }

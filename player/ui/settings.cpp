@@ -430,7 +430,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     row(Key::LyricsStyle, "lyrics style", lyrics_style_shown(prefs_.lyrics_style), false);
     if ((editing_ && edit_key_ == Key::LyricsStyle ? original_.lyrics_style : prefs_.lyrics_style) == LyricsStyle::MV) {
         row(Key::NoSynced, "no synced lyrics", no_synced_shown(prefs_.no_synced), false);
-        row(Key::MvStyle, "mv style", mv_style_shown(prefs_.mv_style), false);
+        row(Key::MvStyle, "mv style", prefs_.mv_random ? kMvRandomShown : mv_style_shown(prefs_.mv_style), false);
     }
     pv = Pivot::Power;
     if (!host && board::kSleep && info_.sleep_lost)
@@ -1084,7 +1084,7 @@ std::vector<int> SettingsPage::codes(Key k) const
             c.push_back((int)m);
         return c;
     case Key::MvStyle:
-        n = (int)MvStyle::Count;
+        n = (int)MvStyle::Count + 1;
         break;
     case Key::UsbDebug:
         if (info_.usb_debug_held)
@@ -1256,7 +1256,7 @@ int SettingsPage::get(Key k, const Prefs& p) const
     case Key::NoSynced:
         return (int)p.no_synced;
     case Key::MvStyle:
-        return (int)p.mv_style;
+        return p.mv_random ? (int)MvStyle::Count : (int)p.mv_style;
     case Key::BatteryPercent:
         return p.battery_percent;
     case Key::StatusVolume:
@@ -1415,7 +1415,8 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         p.no_synced = (NoSynced)v;
         break;
     case Key::MvStyle:
-        p.mv_style = (MvStyle)v;
+        p.mv_random = v == (int)MvStyle::Count;
+        p.mv_style = p.mv_random ? MvStyle::Classic : (MvStyle)v;
         break;
     case Key::BatteryPercent:
         p.battery_percent = v != 0;

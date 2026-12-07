@@ -425,7 +425,7 @@ std::string prefs_text(const Prefs& p)
     kv("artistPhoto", p.artist_photo ? "on" : "off");
     kv("lyricsStyle", kLyricsStyles[(int)p.lyrics_style]);
     kv("noSyncedLyrics", kNoSynced[(int)p.no_synced]);
-    kv("mvStyle", mv_style_word(p.mv_style));
+    kv("mvStyle", p.mv_random ? kMvRandom : mv_style_word(p.mv_style));
     kv("navBar", p.nav_bar ? "on" : "off");
     kv("navOrder", kNavOrders[(int)p.nav_order]);
     kv("navButton", kNavButtonWords[(int)p.nav_button]);
@@ -729,6 +729,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
                     p.no_synced = (NoSynced)i;
         } else if (k == "mvStyle") {
             p.mv_style = MvStyle::Classic;
+            p.mv_random = v == kMvRandom;
             mv_style_of(v, p.mv_style);
         } else if (k == "navBar") {
             if (v == "on" || v == "off")

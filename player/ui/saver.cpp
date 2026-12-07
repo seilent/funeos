@@ -5647,6 +5647,8 @@ void Saver::drew(int64_t now)
         mv_drawn_on_ = mv_card_on(now);
         mv_last_ = mv_now(now);
         mv_shown_ = mv_mixing_ && mv_last_mix_ < 128 ? mv_old_pose_ : mv_froze_ ? mv_next_pose_ : mv_last_;
+        for (MvTakes& e : mv_takes_)
+            e.shown = e.shown || mv_takes_due(e);
     }
     drawn_stage_ = stage(now);
     drawn_scene_ = scene_;
@@ -7543,16 +7545,16 @@ void Saver::mv_ground(std::shared_ptr<const Image> g, uint64_t key, const std::v
     mv_key_ = key;
     mv_laid_ = true;
     mv_await_ = false;
-    int64_t pos = mv_pos(now);
+    mv_unlay(mv_pos(now));
+    full_ = true;
+}
+
+void Saver::mv_unlay(int64_t pos)
+{
     mv_ahead_ = MvSlot{};
     for (MvSlot& s : mv_slot_)
-        if (s.plan && s.plan == mv_plan_ && s.leave < 0 && s.phrase >= 0) {
-            const MvLine& l = s.plan->lines[(size_t)s.phrase];
-            int64_t from = l.pair >= 0 && l.pair < s.phrase ? s.plan->lines[(size_t)l.pair].ms : l.ms;
-            if (pos < from + s.lag)
-                s = MvSlot{};
-        }
-    full_ = true;
+        if (s.plan && s.plan == mv_plan_ && s.leave < 0 && s.phrase >= 0 && pos < mv_time(s).from)
+            s = MvSlot{};
 }
 
 int Saver::mv_card_in(int64_t now) const
@@ -7740,18 +7742,17 @@ std::vector<Rect> Saver::mv_boxes(const MvSlot& s, int run)
 
 const std::vector<Saver::MvTake>& Saver::mv_takes(const std::shared_ptr<const MvPlan>& p) const
 {
-    int64_t open = mv_card_open(p.get());
-    for (MvTakes& e : mv_takes_)
-        if (e.plan == p && e.landed == mv_walk_.landed && e.open == open && e.gen == mv_gen_)
+    static const std::vector<MvTake> none;
+    for (const MvTakes& e : mv_takes_)
+        if (e.plan == p)
             return e.shots;
-    size_t k = mv_takes_[0].plan == p ? 0 : mv_takes_[1].plan == p || mv_takes_[0].plan == mv_plan_ ? 1 : 0;
-    MvTakes& e = mv_takes_[k];
-    e.plan = p;
-    e.landed = mv_walk_.landed;
-    e.open = open;
-    e.gen = mv_gen_;
-    e.shots = p ? mv_shots(*p, mv_walk_, open) : std::vector<MvTake>();
-    return e.shots;
+    return none;
+}
+
+bool Saver::mv_takes_due(const MvTakes& e) const
+{
+    return mv_plan_ && e.plan == mv_plan_ &&
+           (e.landed != mv_walk_.landed || e.open != mv_card_open(mv_plan_.get()) || e.gen != mv_gen_);
 }
 
 std::vector<Saver::MvPose> Saver::mv_path(const MvSlot& s, std::vector<MvExpo>* ex) const
@@ -7950,6 +7951,7 @@ void Saver::mv_step(int64_t now)
             mv_job_ = j;
             j->walk = mv_walk_;
             j->gen = mv_gen_;
+            j->ground = mv_key_;
             fonts_.post_ahead(
                 [j] {
                     j->plan.look = j->look;
@@ -7979,15 +7981,17 @@ void Saver::mv_step(int64_t now)
         }
         mv_push_from_ = push ? pos : -1;
         mv_late_line();
-        MvTakes& e = mv_takes_[mv_takes_[0].plan == mv_plan_ ? 1 : 0];
+        MvTakes& e = mv_takes_[mv_takes_[0].stamp < mv_takes_[1].stamp ? 0 : 1];
         auto plan = std::make_shared<const MvPlan>(std::move(mv_job_->plan));
         if (mv_card_.job && mv_look(mv_card_style_).engine && mv_card_of(plan, pos, false) != mv_card_a(pos)) {
             mv_card_swap(now, pos);
             mv_card_key_.clear();
         }
         mv_plan_ = std::move(plan);
-        if (mv_job_->gen == mv_gen_ && mv_job_->walk.landed == mv_walk_.landed)
-            e = MvTakes{mv_plan_, mv_walk_.landed, ms(tok::motion_mvOpen), mv_gen_, std::move(mv_job_->shots)};
+        e = MvTakes{mv_plan_, mv_job_->walk.landed, ms(tok::motion_mvOpen), mv_job_->gen, std::move(mv_job_->shots)};
+        e.stamp = ++mv_takes_gen_;
+        e.ground = mv_job_->ground;
+        mv_next_at_ = -1;
         mv_plan_gen_++;
         mv_word_ = MvSlot{};
         mv_word_cue_ = -1;
@@ -8000,6 +8004,55 @@ void Saver::mv_step(int64_t now)
         log_info("funeos: mv cues %s %zu at pos %lld\n", mv_style_word(mv_plan_->look->style), mv_plan_->cues.size(),
                  (long long)pos);
     }
+    if (mv_takes_job_ && mv_takes_job_->done.load(std::memory_order_acquire)) {
+        MvTakesJob& j = *mv_takes_job_;
+        MvTakes* e = nullptr;
+        for (MvTakes& t : mv_takes_)
+            e = t.plan && t.plan == mv_plan_ ? &t : e;
+        if (e && j.plan == mv_plan_ && j.walk.landed == mv_walk_.landed && j.open == mv_card_open(mv_plan_.get()) &&
+            j.gen == mv_gen_) {
+            std::vector<MvTake> shots = std::move(j.shots);
+            int64_t from = -1;
+            if (mv_up_at_ < 0 && e->shown && e->ground == j.ground) {
+                auto by = [](const MvTake& t, int64_t v) { return t.at < v; };
+                auto cut = std::lower_bound(shots.begin(), shots.end(), pos, by);
+                from = cut == shots.end() ? kNever : cut->at;
+                auto keep = std::lower_bound(e->shots.begin(), e->shots.end(), from, by);
+                std::vector<MvTake> both(e->shots.begin(), keep);
+                both.insert(both.end(), cut, shots.end());
+                shots = std::move(both);
+            }
+            log_info("funeos: mv takes %zu in %lld us at pos %lld from %lld\n", shots.size(), (long long)(j.ns / 1000),
+                     (long long)pos, (long long)from);
+            *e = MvTakes{j.plan, j.walk.landed, j.open, j.gen, std::move(shots)};
+            e->stamp = ++mv_takes_gen_;
+            e->ground = j.ground;
+            mv_next_at_ = -1;
+            mv_unlay(pos);
+            full_ = true;
+        }
+        mv_takes_job_.reset();
+    }
+    for (const MvTakes& e : mv_takes_)
+        if (!mv_takes_job_ && mv_takes_due(e)) {
+            auto j = std::make_shared<MvTakesJob>();
+            j->plan = e.plan;
+            j->walk = mv_walk_;
+            j->open = mv_card_open(e.plan.get());
+            j->gen = mv_gen_;
+            j->ground = mv_key_;
+            mv_takes_job_ = j;
+            log_info("funeos: mv takes job at pos %lld\n", (long long)pos);
+            fonts_.post_ahead(
+                [j] {
+                    int64_t t0 = prof::mono_ns();
+                    j->shots = mv_shots(*j->plan, j->walk, j->open);
+                    j->ns = prof::mono_ns() - t0;
+                    j->done.store(true, std::memory_order_release);
+                    return false;
+                },
+                0);
+        }
     const MvLook* pl = mv_plan_ ? mv_plan_->look : nullptr;
     bool sprites = pl && (pl->n_sprites || mv_plan_->spot > 0);
     if (sprites && (!mv_sprites_ || mv_sprites_->look != pl))
@@ -8125,7 +8178,7 @@ int64_t Saver::mv_rule_end(const MvRules& r) const
     const std::vector<MvTake>& t = mv_takes(r.plan);
     int k = mv_take_of(r.plan, r.plan->lines[(size_t)r.phrase].ms);
     bool hard = k >= 0 && (size_t)k + 1 < t.size() && t[(size_t)k + 1].block >= 0;
-    return hard ? std::min(r.until, t[(size_t)k].end) : r.until;
+    return hard ? std::min({r.until, t[(size_t)k].end, t[(size_t)k + 1].at}) : r.until;
 }
 
 int Saver::mv_card_a(int64_t pos) const { return mv_card_of(mv_plan_, pos, mv_job_ != nullptr); }
@@ -8892,9 +8945,9 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     int upto = side < 0 ? l.part_last : phrase;
     int64_t walk0 = (side < 0 ? l.show : l.ms) + lag;
     if (mv_marks_.plan_gen != mv_plan_gen_ || mv_marks_.phrase != phrase || mv_marks_.upto != upto ||
-        mv_marks_.gen != mv_gen_ || mv_marks_.landed != mv_walk_.landed || mv_marks_.lag != lag ||
-        mv_marks_.start != walk0) {
-        mv_marks_ = MvMarks{mv_plan_gen_, phrase, upto, mv_gen_, mv_walk_.landed, lag, walk0, {}, {}};
+        mv_marks_.gen != mv_gen_ || mv_marks_.takes != mv_takes_gen_ || mv_marks_.landed != mv_walk_.landed ||
+        mv_marks_.lag != lag || mv_marks_.start != walk0) {
+        mv_marks_ = MvMarks{mv_plan_gen_, phrase, upto, mv_gen_, mv_takes_gen_, mv_walk_.landed, lag, walk0, {}, {}};
         if (int take = mv_take_of(mv_plan_, l.ms); take >= 0) {
             auto same = [](const MvPose& a, const MvPose& b) {
                 return a.scale == b.scale && a.sx == b.sx && a.sy == b.sy && a.ax == b.ax && a.ay == b.ay &&
@@ -9309,6 +9362,8 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 const std::vector<MvTake>& takes = mv_takes(mv_plan_);
                 int sk = mv_take_of(mv_plan_, l.ms);
                 int64_t s0 = sk >= 0 ? takes[(size_t)sk].at : l.ms, s1 = sk >= 0 ? takes[(size_t)sk].end : l.ms;
+                if (sk >= 0 && (size_t)sk + 1 < takes.size())
+                    s1 = std::min(s1, takes[(size_t)sk + 1].at);
                 for (size_t k = 0; !s.held && k < mv_plan_->lines.size() && mv_plan_->lines[k].ms < s1; k++) {
                     const MvLine& o = mv_plan_->lines[k];
                     if ((int)k == phrase || o.ms < s0 || o.blank || o.kind != MvKind::Vert ||
@@ -12222,6 +12277,8 @@ void Saver::mv_want(int64_t now)
     int i = mv_line_at(p, pos), n = (int)p.lines.size(), slots = std::min<int>(p.look->slots, kMvSlots);
     int64_t hand = ms(tok::motion_mvOverlap);
     bool face = !p.kana || fonts_.serif_ready();
+    bool takes_due = std::any_of(std::begin(mv_takes_), std::end(mv_takes_),
+                                 [&](const MvTakes& e) { return mv_takes_due(e); });
     for (MvSlot& s : mv_slot_)
         if (s.plan && s.phrase >= 0 && s.leave < 0 && (s.plan != mv_plan_ || s.phrase < i - 1))
             mv_hold(s, inl);
@@ -12246,7 +12303,7 @@ void Saver::mv_want(int64_t now)
             bool gone = pos >= mv_off_in(mv_plan_, k, lag) + mv_out_in(mv_plan_, k, lag);
             if (gone && mv_ahead_.phrase == k)
                 mv_ahead_ = MvSlot{};
-            if (!face || (mv_await_ && l.show - pos >= hand) || gone)
+            if (!face || ((mv_await_ || takes_due) && l.show - pos >= hand) || gone)
                 continue;
             auto free = [&](const MvSlot& o) {
                 return o.phrase < 0 ||

@@ -983,6 +983,7 @@ private:
         MvPlan plan;
         MvWalk walk;
         uint32_t gen = 0;
+        uint64_t ground = 0;
         std::vector<MvTake> shots;
         std::atomic<bool> done{false};
     };
@@ -1033,6 +1034,7 @@ private:
     void mv_drop();
     void mv_late_line();
     void mv_drop_ground();
+    void mv_unlay(int64_t pos);
     void mv_text_drop();
     void mv_leave(int64_t now);
     const MvSlot* mv_find(int phrase) const;
@@ -1242,8 +1244,23 @@ private:
         int64_t landed = -1, open = -1;
         uint32_t gen = 0;
         std::vector<MvTake> shots;
+        bool shown = false;
+        uint32_t stamp = 0;
+        uint64_t ground = 0;
     };
-    mutable MvTakes mv_takes_[2];
+    struct MvTakesJob {
+        std::shared_ptr<const MvPlan> plan;
+        MvWalk walk;
+        int64_t open = -1, ns = 0;
+        uint32_t gen = 0;
+        uint64_t ground = 0;
+        std::vector<MvTake> shots;
+        std::atomic<bool> done{false};
+    };
+    bool mv_takes_due(const MvTakes& e) const;
+    MvTakes mv_takes_[2];
+    std::shared_ptr<MvTakesJob> mv_takes_job_;
+    uint32_t mv_takes_gen_ = 0;
     int64_t mv_turn_at_ = -1, mv_in_at_ = -1, mv_open_at_ = -1, mv_land_at_ = -1, mv_halt_at_ = -1,
             mv_drew_pos_ = -1, mv_drew_at_ = -1, mv_drew_gap_ = 0;
     std::shared_ptr<const Words> mv_words_;
@@ -1258,7 +1275,7 @@ private:
     struct MvMarks {
         uint32_t plan_gen = 0;
         int phrase = -1, upto = -1;
-        uint32_t gen = 0;
+        uint32_t gen = 0, takes = 0;
         int64_t landed = -1, lag = 0, start = 0;
         std::vector<Rect> cells, faces;
     };

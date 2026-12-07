@@ -295,7 +295,7 @@ InternalResult backup_internal(BackupIo& io, const std::vector<DeviceFile>& file
 {
     InternalResult r;
     std::string dir = path_join(io.folder, "internal"), progress = path_join(io.folder, "internal.txt.part");
-    if (!make_dirs(dir)) {
+    if (!make_dirs(dir, true, Found::Own)) {
         r.why = "cannot make " + dir;
         return r;
     }
@@ -331,9 +331,9 @@ InternalResult backup_internal(BackupIo& io, const std::vector<DeviceFile>& file
             io.adb.sync_end();
             return r;
         }
-        make_dirs(dir_of(full));
+        make_dirs(dir_of(full), true, Found::Own);
         Copy s;
-        s.f = open_file(full + ".part", "wb");
+        s.f = open_owner(full + ".part");
         if (!s.f) {
             r.why = "cannot write " + full;
             io.adb.sync_end();
@@ -397,7 +397,7 @@ InternalResult backup_internal(BackupIo& io, const std::vector<DeviceFile>& file
         r.bytes += n;
     }
     std::string path = path_join(io.folder, "internal.txt");
-    if (!write_file(path, manifest)) {
+    if (!write_file(path, manifest, true)) {
         r.why = "cannot write " + path;
         return r;
     }
@@ -471,7 +471,7 @@ PartsResult backup_parts(BackupIo& io, const std::vector<PartItem>& items, const
 {
     PartsResult r;
     std::string dir = path_join(io.folder, "parts"), progress = path_join(io.folder, "parts.txt.part");
-    if (!make_dirs(dir)) {
+    if (!make_dirs(dir, true, Found::Own)) {
         r.why = "cannot make " + dir;
         return r;
     }
@@ -501,7 +501,7 @@ PartsResult backup_parts(BackupIo& io, const std::vector<PartItem>& items, const
             continue;
         }
         Copy s;
-        s.f = open_file(img + ".part", "wb");
+        s.f = open_owner(img + ".part");
         if (!s.f) {
             r.why = "cannot write " + img;
             return r;
@@ -566,7 +566,7 @@ PartsResult backup_parts(BackupIo& io, const std::vector<PartItem>& items, const
     for (const PartItem& it : items)
         m += done[it.item] + "\n";
     std::string path = path_join(io.folder, "parts.txt");
-    if (!write_file(path, m)) {
+    if (!write_file(path, m, true)) {
         r.why = "cannot write " + path;
         return r;
     }

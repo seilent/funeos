@@ -138,6 +138,7 @@ extern const char* const kA30ReadCut;
 extern const char* const kA30RestoreRead;
 extern const char* const kA30ReadTwice;
 extern const char* const kA30SaveFailed;
+extern const char* const kA30SaveDenied;
 extern const char* const kA30OtherFolder;
 extern const char* const kA30Space;
 extern const char* const kA30Copying;

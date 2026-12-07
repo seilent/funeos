@@ -8,10 +8,13 @@
 
 namespace fd::inst {
 
+enum class Found { Keep, Own, Strict };
+
 std::string data_dir();
 std::string path_join(const std::string& a, const std::string& b);
 std::string dir_of(const std::string& path);
-bool make_dirs(const std::string& path, bool owner_only = false);
+bool make_dirs(const std::string& path, bool owner_only = false, Found found = Found::Keep, bool* refused = nullptr);
+std::string modeless_folder();
 bool file_exists(const std::string& path);
 bool file_size(const std::string& path, uint64_t& size);
 bool read_file(const std::string& path, std::string& out);

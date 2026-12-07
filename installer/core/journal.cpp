@@ -6,6 +6,7 @@
 #include <system_error>
 
 #include "backup.h"
+#include "log.h"
 #include "os.h"
 #include "unit.h"
 
@@ -135,6 +136,15 @@ int64_t journal_time(const std::string& v)
 std::string unit_dir(const std::string& data, const std::string& serial)
 {
     return path_join(path_join(data, "units"), serial);
+}
+
+std::string default_folder(const std::string& serial)
+{
+#ifdef _WIN32
+    return path_join(path_join(home_dir(), "funeOS backup"), serial);
+#else
+    return path_join(path_join(home_dir(), "funeos-backup"), serial);
+#endif
 }
 
 int Journal::parse(const std::string& text, std::string& bad)
@@ -377,10 +387,19 @@ bool Journal::set_folder(const std::string& folder)
 
 bool Journal::copy() const
 {
-    bool own = unit_.rfind(kA30Prefix, 0) == 0;
-    if (folder_.empty() || !make_dirs(folder_, own))
+    if (folder_.empty())
         return false;
-    return write_file(path_join(folder_, kJournalFile), text(), own);
+    bool refused = false;
+    std::string why;
+    if (!make_dirs(folder_, true, folder_ == default_folder(unit_) ? Found::Own : Found::Keep, &refused))
+        why = refused ? "cannot make the folder owner only" : "cannot make the folder";
+    else if (!write_file(path_join(folder_, kJournalFile), text(), true))
+        why = std::string("cannot write ") + kJournalFile;
+    std::string said = why.empty() ? "" : "journal copy to " + folder_ + " failed: " + why;
+    if (!said.empty() && said != copy_said_ && log_)
+        log_->line(said);
+    copy_said_ = said;
+    return why.empty();
 }
 
 bool Journal::load_copy(const std::string& folder, const std::string& key, std::string& why, bool* damaged)

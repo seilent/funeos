@@ -6,6 +6,8 @@
 
 namespace fd::inst {
 
+class Log;
+
 constexpr const char* kJournalFile = "journal.txt";
 constexpr const char* kA30Pending = "a30-pending";
 
@@ -21,6 +23,7 @@ std::string shown_text(const std::string& text, bool lines);
 std::string journal_shown(const std::string& text);
 bool journal_closes(const std::string& key);
 std::string unit_dir(const std::string& data, const std::string& serial);
+std::string default_folder(const std::string& serial);
 
 class Journal {
 public:
@@ -44,6 +47,7 @@ public:
     const std::vector<std::pair<std::string, std::string>>& lines() const { return lines_; }
     const std::string& last_error() const { return err_; }
     bool broken() const { return broken_; }
+    void set_log(Log* log) { log_ = log; }
 
 private:
     int parse(const std::string& text, std::string& bad);
@@ -53,6 +57,8 @@ private:
     std::vector<std::pair<std::string, std::string>> lines_;
     size_t flow_at_ = 0;
     bool has_flow_ = false, broken_ = false;
+    Log* log_ = nullptr;
+    mutable std::string copy_said_;
 };
 
 bool journal_unlock_running(const Journal& j);

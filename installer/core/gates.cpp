@@ -229,6 +229,9 @@ const char* const kA30ReadTwice =
     "The player's {0} read differently twice. Nothing was written. Run the installer again.";
 const char* const kA30SaveFailed =
     "{0} could not be saved. Nothing was written to the player. Free space on that drive, or {1}.";
+const char* const kA30SaveDenied =
+    "{0} could not be saved: the installer cannot limit that folder to your account. Nothing was written to the "
+    "player. {1}.";
 const char* const kA30OtherFolder = "{0} holds the backup of another player. Nothing was written. {1}.";
 const char* const kA30Space =
     "The backup needs {0} GB free on {1} (now {2} GB). Free space on that drive and the backup starts, or {3}.";

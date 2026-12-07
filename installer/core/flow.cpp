@@ -276,15 +276,6 @@ const char* outcome_name(Outcome o)
     return "failed";
 }
 
-std::string default_folder(const std::string& serial)
-{
-#ifdef _WIN32
-    return path_join(path_join(home_dir(), "funeOS backup"), serial);
-#else
-    return path_join(path_join(home_dir(), "funeos-backup"), serial);
-#endif
-}
-
 FlowResult Flow::install()
 {
     want_ = "install";
@@ -3332,12 +3323,12 @@ bool Flow::keep_gpt(const std::vector<std::pair<std::string, std::string>>& file
         std::string have;
         if (read_file(path_join(dir, files[0].first), have) && gpt_original(have))
             continue;
-        if (!make_dirs(dir)) {
+        if (!make_dirs(dir, true, Found::Own)) {
             why = "cannot make " + dir;
             return false;
         }
         for (const auto& f : files)
-            if (!write_file(path_join(dir, f.first), f.second)) {
+            if (!write_file(path_join(dir, f.first), f.second, true)) {
                 why = "cannot write " + path_join(dir, f.first);
                 return false;
             }

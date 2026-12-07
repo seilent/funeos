@@ -1367,6 +1367,9 @@ bool Flow::a30_driver(Step& w)
 
 FlowResult Flow::a30_end(FlowResult r)
 {
+    std::string bare = modeless_folder();
+    if (!bare.empty())
+        io_.log.line("no owner only modes for " + bare + ": its filesystem keeps none");
     if (!a30_inf_.empty())
         io_.log.line("driver: the download mode package is " + a30_inf_ + "; it serves every MediaTek device in "
                      "download mode on this computer, its certificate stays in the Root and TrustedPublisher stores, "
@@ -1755,13 +1758,20 @@ Flow::Step Flow::a30_session(Mtk& m)
         return journal_failed();
     a30_cleanup();
     std::string unit = path_join(folder_, "unit.txt");
-    if (!a30_unit())
-        return told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {unit, io_.ui.other_folder(true)}), state_name());
+    bool denied = false;
+    auto unsaved = [&] {
+        std::string other = io_.ui.other_folder(true);
+        return told(Outcome::Stopped, "folder",
+                    denied ? fill(kA30SaveDenied, {unit, upper_first(other)}) : fill(kA30SaveFailed, {unit, other}),
+                    state_name());
+    };
+    if (!a30_unit(&denied))
+        return unsaved();
     Step w;
     if (!a30_guard(m, w))
         return w;
-    if (!a30_unit())
-        return told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {unit, io_.ui.other_folder(true)}), state_name());
+    if (!a30_unit(&denied))
+        return unsaved();
     if (kind_ == "a30-resume")
         return a30_resume(m);
     if (kind_ == "a30-restore")
@@ -2137,7 +2147,7 @@ std::string Flow::a30_kept(const std::vector<std::pair<std::string, std::string>
     return "";
 }
 
-bool Flow::a30_unit()
+bool Flow::a30_unit(bool* refused)
 {
     const char* const keys[] = {"chip", "cid", "series", "class", "set"};
     std::string path = path_join(folder_, "unit.txt"), old, text;
@@ -2167,7 +2177,8 @@ bool Flow::a30_unit()
     for (size_t i = 0; i < v.size(); i++)
         if (!v[i].empty())
             text += std::string(keys[i]) + " " + v[i] + "\n";
-    return make_dirs(folder_, true) && write_file(path, text, true);
+    return make_dirs(folder_, true, folder_ == default_folder(key_) ? Found::Own : Found::Keep, refused) &&
+           write_file(path, text, true);
 }
 
 void Flow::a30_cleanup()

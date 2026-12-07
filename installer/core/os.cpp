@@ -18,9 +18,11 @@
 #else
 #include <dirent.h>
 #include <fcntl.h>
+#include <linux/magic.h>
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 #endif
 
@@ -59,6 +61,19 @@ bool sync_dir(const std::string& path)
 #endif
 
 bool is_sep(char c) { return c == '/' || c == kSep; }
+
+std::string g_modeless;
+
+#ifndef _WIN32
+bool modeless(const std::string& path)
+{
+    struct statfs s;
+    bool none = statfs(path.c_str(), &s) == 0 && (s.f_type == MSDOS_SUPER_MAGIC || s.f_type == EXFAT_SUPER_MAGIC);
+    if (none && g_modeless.empty())
+        g_modeless = path;
+    return none;
+}
+#endif
 
 #ifdef _WIN32
 size_t root_len(const std::string& p)
@@ -195,12 +210,12 @@ std::string dir_of(const std::string& path)
 #endif
 }
 
-bool make_dirs(const std::string& path, bool owner_only)
+bool make_dirs(const std::string& path, bool owner_only, Found found, bool* refused)
 {
     if (path.empty())
         return false;
     size_t start = 1;
-    bool ok = true;
+    bool ok = true, denied = false;
 #ifdef _WIN32
     size_t root = root_len(path);
     if (root)
@@ -218,16 +233,36 @@ bool make_dirs(const std::string& path, bool owner_only)
             continue;
         ok = CreateDirectoryW(wpath(part).c_str(), sd ? &sa : nullptr) || GetLastError() == ERROR_ALREADY_EXISTS;
 #else
-        if (mkdir(part.c_str(), owner_only ? 0700 : 0755) == 0)
+        bool last = at + 1 >= path.size();
+        if (mkdir(part.c_str(), owner_only ? 0700 : 0755) == 0) {
             ok = !owner_only || sync_dir(part);
-        else
-            ok = errno == EEXIST && (!owner_only || at + 1 < path.size() || chmod(part.c_str(), 0700) == 0);
+            if (ok && owner_only && last)
+                modeless(part);
+        } else {
+            ok = errno == EEXIST;
+            if (ok && owner_only && last && found != Found::Keep && chmod(part.c_str(), 0700) != 0) {
+                ok = found == Found::Own && errno == EPERM && modeless(part);
+                denied = !ok;
+            }
+        }
 #endif
     }
 #ifdef _WIN32
     LocalFree(sd);
+#else
+    if (ok && owner_only && found == Found::Strict && modeless(path))
+        ok = false;
 #endif
+    if (refused)
+        *refused = denied;
     return ok;
+}
+
+std::string modeless_folder()
+{
+    std::string f;
+    f.swap(g_modeless);
+    return f;
 }
 
 bool file_exists(const std::string& path)

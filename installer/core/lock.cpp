@@ -63,7 +63,7 @@ bool InstanceLock::take(const std::string& data, std::string& why)
     if (fd_ >= 0)
         return true;
     std::string path = path_join(data, "run.lock");
-    if (!make_dirs(data, true)) {
+    if (!make_dirs(data, true, Found::Strict)) {
         why = "cannot make " + data + " owner only";
         return false;
     }

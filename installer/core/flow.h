@@ -93,8 +93,6 @@ struct FlowIo {
     std::function<void(const std::string&)> release_say;
 };
 
-std::string default_folder(const std::string& serial);
-
 struct A30Known {
     std::string key, flow, series, folder, release, bad;
     std::vector<std::string> serials;
@@ -147,7 +145,7 @@ private:
 
 class Flow {
 public:
-    explicit Flow(FlowIo& io) : io_(io), usb_(io.usb) {}
+    explicit Flow(FlowIo& io) : io_(io), usb_(io.usb) { j_.set_log(&io.log); }
     FlowResult install();
     FlowResult restore(const std::string& how);
     FlowResult backup();
@@ -331,7 +329,7 @@ private:
     bool a30_save(Mtk& m, const std::string& dir, const std::vector<std::string>& parts, const std::string& list,
                   std::vector<std::pair<std::string, std::string>>& sums, Step& w);
     std::string a30_kept(const std::vector<std::pair<std::string, std::string>>& sums) const;
-    bool a30_unit();
+    bool a30_unit(bool* refused = nullptr);
     void a30_cleanup();
     std::string a30_whole(const std::string& series, const std::string& cut);
     bool a30_kept(const std::string& series, const std::string& sha);

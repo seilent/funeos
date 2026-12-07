@@ -12,6 +12,7 @@
 #include <windows.h>
 #include <ntsecapi.h>
 #include <sddl.h>
+#include <aclapi.h>
 #include <knownfolders.h>
 #include <shlobj.h>
 #include <winhttp.h>
@@ -61,19 +62,6 @@ bool sync_dir(const std::string& path)
 #endif
 
 bool is_sep(char c) { return c == '/' || c == kSep; }
-
-std::string g_modeless;
-
-#ifndef _WIN32
-bool modeless(const std::string& path)
-{
-    struct statfs s;
-    bool none = statfs(path.c_str(), &s) == 0 && (s.f_type == MSDOS_SUPER_MAGIC || s.f_type == EXFAT_SUPER_MAGIC);
-    if (none && g_modeless.empty())
-        g_modeless = path;
-    return none;
-}
-#endif
 
 #ifdef _WIN32
 size_t root_len(const std::string& p)
@@ -137,6 +125,51 @@ PSECURITY_DESCRIPTOR owner_sd(bool dir)
     }
     LocalFree(sid);
     return sd;
+}
+#endif
+
+std::string g_modeless;
+
+bool modeless(const std::string& path)
+{
+#ifdef _WIN32
+    std::wstring w = wpath(path);
+    std::vector<wchar_t> vol(w.size() + 2);
+    DWORD flags = 0;
+    bool none = !w.empty() && GetVolumePathNameW(w.c_str(), vol.data(), (DWORD)vol.size()) &&
+                GetVolumeInformationW(vol.data(), nullptr, 0, nullptr, nullptr, &flags, nullptr, 0) &&
+                !(flags & FILE_PERSISTENT_ACLS);
+#else
+    struct statfs s;
+    bool none = statfs(path.c_str(), &s) == 0 && (s.f_type == MSDOS_SUPER_MAGIC || s.f_type == EXFAT_SUPER_MAGIC);
+#endif
+    if (none && g_modeless.empty())
+        g_modeless = path;
+    return none;
+}
+
+#ifdef _WIN32
+bool owner_dir(const std::string& path, PSECURITY_DESCRIPTOR sd, bool bare_ok)
+{
+    std::wstring w = wpath(path);
+    BOOL present = FALSE, given = FALSE;
+    PACL want = nullptr, have = nullptr;
+    PSECURITY_DESCRIPTOR now = nullptr;
+    SECURITY_DESCRIPTOR_CONTROL ctl = 0;
+    DWORD rev = 0;
+    void *a = nullptr, *b = nullptr;
+    if (w.empty() || !GetSecurityDescriptorDacl(sd, &present, &want, &given) || !present || !want)
+        return false;
+    bool same = GetNamedSecurityInfoW(&w[0], SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &have,
+                                      nullptr, &now) == ERROR_SUCCESS &&
+                GetSecurityDescriptorControl(now, &ctl, &rev) && (ctl & SE_DACL_PROTECTED) && have &&
+                have->AceCount == 1 && want->AceCount == 1 && GetAce(have, 0, &a) && GetAce(want, 0, &b) &&
+                ((ACE_HEADER*)a)->AceSize == ((ACE_HEADER*)b)->AceSize &&
+                memcmp(a, b, ((ACE_HEADER*)b)->AceSize) == 0;
+    LocalFree(now);
+    return same || (bare_ok && modeless(path)) ||
+           SetNamedSecurityInfoW(&w[0], SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                 nullptr, nullptr, want, nullptr) == ERROR_SUCCESS;
 }
 #endif
 
@@ -228,12 +261,21 @@ bool make_dirs(const std::string& path, bool owner_only, Found found, bool* refu
         if (at < path.size() && !is_sep(path[at]))
             continue;
         std::string part = path.substr(0, at);
+        bool last = at + 1 >= path.size();
 #ifdef _WIN32
         if (part.back() == ':' || part.size() <= root)
             continue;
-        ok = CreateDirectoryW(wpath(part).c_str(), sd ? &sa : nullptr) || GetLastError() == ERROR_ALREADY_EXISTS;
+        std::wstring w = wpath(part);
+        if (CreateDirectoryW(w.c_str(), sd ? &sa : nullptr)) {
+            if (sd && last)
+                modeless(part);
+        } else if (GetLastError() != ERROR_ALREADY_EXISTS) {
+            ok = false;
+        } else if (sd && last && found != Found::Keep) {
+            ok = owner_dir(part, sd, found == Found::Own);
+            denied = !ok;
+        }
 #else
-        bool last = at + 1 >= path.size();
         if (mkdir(part.c_str(), owner_only ? 0700 : 0755) == 0) {
             ok = !owner_only || sync_dir(part);
             if (ok && owner_only && last)
@@ -249,10 +291,9 @@ bool make_dirs(const std::string& path, bool owner_only, Found found, bool* refu
     }
 #ifdef _WIN32
     LocalFree(sd);
-#else
+#endif
     if (ok && owner_only && found == Found::Strict && modeless(path))
         ok = false;
-#endif
     if (refused)
         *refused = denied;
     return ok;

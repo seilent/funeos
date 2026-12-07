@@ -613,7 +613,7 @@ finish() {
         locked=0 flagged=0
     fi
     [[ -z $x_left ]] ||
-        say "$board.upt reads $(upt_now), not read back from the card: run flash.sh place-k $board${w:+ once the job has ended and $owner's device lock is released}" >&2
+        say "$board.upt reads $(upt_now), not read back from the card: run flash.sh place-k $board${w:+ once the job has ended and $owner has released the device lock}" >&2
     [[ -z $pinned ]] || ! pin_kept ||
         say "the usbDebug pin stays on the unit: settings.ini keeps usbDebug=on, settings.ini.pin and cardfw.pin kept: flash.sh place-k $board settles it" >&2
     sig_back

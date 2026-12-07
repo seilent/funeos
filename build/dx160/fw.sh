@@ -37,9 +37,10 @@ image path. Scratch: \$FUNEOS_DX160_SCRATCH (default \$FUNEOS_WORK/dx160-fw). Ou
 boot-FW.img, system.img, md5.txt, build.txt) and \$FUNEOS_WORK/out/dx160.upt.
 rootfs packs system.img, ext4 with no journal and its stamp block, for the backup partition. pack writes boot-FW.img
 for each firmware: its stock boot's header but ramdisk_size and the Rockchip id, its kernel, its second with the
-Bluetooth host wake pin pulled down in rk-kernel.dtb (dtc on the host) and its logos as cut, the early stage ramdisk;
-boot.img is the boot-FW.img of the firmware from parts. The boot logo is the resource partition's, written by
-build/dx160/install.sh dev resource. upt writes dx160.upt, container v2 (FND160U1): heads, the boot-FW.img of every
+Bluetooth host wake pin pulled down in rk-kernel.dtb (dtc on the host) and the fune logo in logo.bmp and
+logo_kernel.bmp (build/dx160/rsce.py logo), the early stage ramdisk; boot.img is the boot-FW.img of the firmware from
+parts. The dev unit's boot logo is the resource partition's, written by build/dx160/install.sh dev resource. upt
+writes dx160.upt, container v2 (FND160U1): heads, the boot-FW.img of every
 firmware as boots, system.img as system, the fune logo as logo (the BMP of kernel.txt's logo row,
 build/dx160/logo.bmp.gz gunzipped), the image's etc/funeos/changes as its change block, unsigned; a tagged
 release (seq above 0) is signed by build/sign/fw-sign.sh. Its ibasso rows are build/dx160/installer.txt's, one per

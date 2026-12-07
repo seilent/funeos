@@ -9351,9 +9351,10 @@ bool App::quiet_idle(int64_t now) const
 bool App::go_waits(bool transfer) const
 {
     return !sys_ || !card_mounted() || !upd_art_ || !sys_->battery_ok() || quiet_waits(go_) ||
-           (transfer && link_ && link_->latched()) || sys_->exported() || sys_->usb_mtp_up() || sys_->card_changing() ||
-           sys_->card_run() || sys_->poweroff_wanted() || update_hold() ||
-           (sys_->update_checking() && !sys_->pl_running()) || upt_push_ || upt_pushed_ || upt_ready_ || rescue_;
+           (transfer && ((link_ && link_->latched()) || upd_art_->copying())) || sys_->exported() ||
+           sys_->usb_mtp_up() || sys_->card_changing() || sys_->card_run() || sys_->poweroff_wanted() ||
+           update_hold() || (sys_->update_checking() && !sys_->pl_running()) || upt_push_ || upt_pushed_ ||
+           upt_ready_ || rescue_;
 }
 
 void App::pl_drop(const std::string& name, bool copy)

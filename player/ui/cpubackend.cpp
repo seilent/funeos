@@ -91,7 +91,8 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int6
     if (h.draw(f, p, now, drawn))
         return drawn;
     uint32_t was = takes_of(p);
-    Canvas c(p.draw_target());
+    bool pan = f.flags & kFramePan;
+    Canvas c(kPanWarp && pan ? p.warp_target() : p.draw_target());
     if (part)
         c.set_clip(f.damage);
     if (sole && !part)
@@ -112,6 +113,12 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int6
         ok_ = frame_draw(f, c, src, sc_);
     }
     rows_give(p, sc_);
+    if (pan) {
+        if constexpr (kPanWarp)
+            p.present_warp();
+        else
+            p.present(kScreen);
+    }
     return part ? f.damage : kScreen;
 }
 

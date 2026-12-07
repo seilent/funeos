@@ -64,6 +64,7 @@ class CpuBackend {
 public:
     static constexpr bool kWarm = false;
     static constexpr bool kArtKeep = true;
+    static constexpr bool kPanWarp = board::kMipPan && std::is_same_v<LiveF, X888>;
 
     static constexpr bool lands() { return false; }
 

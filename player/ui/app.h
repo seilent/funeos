@@ -3270,6 +3270,7 @@ private:
     void pan_frame_project(int64_t now, fx t, const Surface& dst);
     struct HomeSrc : FrameSources {
         App* app = nullptr;
+        mutable MipLayer cut;
         bool layer(uint16_t id, LayerRef& r) const override;
         bool rects(uint16_t id, const Rect*& out, int& n) const override;
         bool extent(uint16_t id, PaintedExt& e) const override;

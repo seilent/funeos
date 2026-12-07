@@ -29142,15 +29142,29 @@ void App::AppSrc::kept(uint16_t id, uint32_t v) const
 
 bool App::HomeSrc::layer(uint16_t id, LayerRef& r) const
 {
+    if (id == kLayerPanRing) {
+        r.fmt = LayerFmt::Mip;
+        r.mip = &app->lr_;
+        return true;
+    }
+    if (id == kLayerQpCut) {
+        const MipView& q = app->lq_.l0;
+        cut.l0 = mip_cover(q.m, q.stride, q.src, palette(ui_scheme()).bg, q.blocks);
+        cut.l0.r = q.r;
+        cut.l0.ox = q.ox;
+        cut.l0.oy = q.oy;
+        r.fmt = LayerFmt::Cover;
+        r.mip = &cut;
+        return true;
+    }
     if (id != kLayerMenu && id != kLayerQp)
-        return false;
-    if (id == kLayerQp && !app->qp_back())
         return false;
     LayerBuf& l = id == kLayerMenu ? app->layer_[1] : app->qp_layer();
     r.s = l.surface();
     r.mask = mask_of(l);
     r.key = id == kLayerMenu ? app->menu_key(r.mask) : app->qp_key(r.mask);
-    r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
+    r.fmt = LayerFmt::Mip;
+    r.mip = id == kLayerMenu ? &app->lm_ : &app->lq_;
     return true;
 }
 
@@ -31008,17 +31022,6 @@ bool App::HomeHooks::draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn
 {
     if (f.phase != (int)Phase::Home)
         return false;
-    if (f.flags & kFramePan) {
-        if constexpr (kPanFront) {
-            a.pan_compose(f, p.warp_target());
-            p.present_warp();
-        } else {
-            a.pan_compose(f, p.draw_target());
-            p.present(kScreen);
-        }
-        drawn = kScreen;
-        return true;
-    }
     if (f.flags & kFrameFront) {
         const Op* m = op_of(f, kOpMenu);
         drawn = !front.empty() ? front : f.flags & kFrameFull ? kScreen : f.damage;

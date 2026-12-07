@@ -894,6 +894,13 @@ PageCase held_case(const Frame& f, int i, int end, const Tgt& t, const FrameSour
 
 constexpr int kMixRects = 16, kMixCovers = 4;
 
+struct PanPair {
+    int menu = -1, qp = -1, ring = -1, end = -1, cut = -1, nfill = 0, bad = -1;
+    LayerRef ml, ql, rl, cl;
+    const Rect* fills = nullptr;
+    const char* why = nullptr;
+};
+
 struct Plan {
     bool on = false, ground = true, cover = false, cols = false, fuse = false, under = false, own = false,
          strips = false, fold = false, bound = false, page = false;
@@ -905,6 +912,7 @@ struct Plan {
     Rect mix_r[kMixRects];
     int mix_n = -1;
     int v0 = -1, v1 = -1, vf = -1, vb = -1;
+    PanPair pan;
 };
 
 bool scrim_fits(const Frame& f, const Op& q, const LayerRef& l, const Op& n, const Tgt& t, Rect oc, Rect nc, fx dx,
@@ -1713,10 +1721,89 @@ void solid_rows(const Op& o, const LayerRef& l, Rect clip, int h, FrameScratch& 
     }
 }
 
+bool plan_pan(const Frame& f, const Tgt& t, const FrameSources& src, int first, Plan& pl)
+{
+    if (!(f.flags & kFramePan))
+        return false;
+    PanPair& p = pl.pan;
+    auto miss = [&](int i, const char* why) {
+        p.bad = i;
+        p.why = why;
+        pl.ground = false;
+        return true;
+    };
+    if (t.m)
+        return miss(first, "masked target");
+    if (!same_rect(t.clip.intersect(t.s.rect()), t.s.rect()))
+        return miss(first, "part clip");
+    if (first >= f.n)
+        return miss(first, "no op");
+    const Op& o = f.ops[first];
+    if (o.kind != OpKind::Quad || !src.layer(o.layer, p.ml) || p.ml.fmt != LayerFmt::Mip || !p.ml.mip)
+        return miss(first, "menu not a mip quad");
+    int i = first + 1;
+    for (; i < f.n && p.qp < 0; i++) {
+        const Op& q = f.ops[i];
+        LayerRef l;
+        PaintedExt e;
+        if (q.kind == OpKind::Fill && q.layer && !p.fills && src.rects(q.layer, p.fills, p.nfill))
+            continue;
+        if (q.kind != OpKind::Quad)
+            return miss(i, "not a quad");
+        if (!src.layer(q.layer, l)) {
+            if (src.extent(q.layer, e))
+                return miss(i, "painted layer");
+            continue;
+        }
+        if (l.fmt == LayerFmt::Cover && l.mip && p.cut < 0) {
+            p.cut = i;
+            p.cl = l;
+        } else if (l.fmt != LayerFmt::Mip || !l.mip) {
+            return miss(i, "not a mip level");
+        } else if (q.xf == o.xf && p.ring < 0) {
+            p.ring = i;
+            p.rl = l;
+        } else {
+            p.qp = i;
+            p.ql = l;
+        }
+    }
+    if (p.qp < 0)
+        return miss(i, "no quickplay level");
+    LayerRef l;
+    if (p.ring < 0 && i < f.n && f.ops[i].kind == OpKind::Quad && f.ops[i].xf == o.xf &&
+        src.layer(f.ops[i].layer, l) && l.fmt == LayerFmt::Mip && l.mip) {
+        p.ring = i++;
+        p.rl = l;
+    }
+    p.menu = first;
+    p.end = i;
+    pl.on = true;
+    pl.ground = false;
+    return true;
+}
+
+void pan_draw(const Frame& f, const PanPair& p, Tgt& t, FrameScratch& sc)
+{
+    prof::Scope ps(prof::FrameMip);
+    auto form = [](const Op& o) { return o.sample == Sample::Nearest ? MipForm::Nearest : MipForm::Bilinear; };
+    const Op &m = f.ops[p.menu], &q = f.ops[p.qp];
+    const Op* r = p.ring >= 0 ? &f.ops[p.ring] : nullptr;
+    MipLayer ink = *p.ml.mip;
+    ink.l0.src = ink.l0.src.intersect(m.src);
+    if (!sc.mip)
+        sc.mip = std::make_unique<MipScratch>();
+    mip_pan(*p.ql.mip, ink, t.s, q.xf.projection(), mip_alpha<LiveF>(q.a), form(q), q.level, m.xf.projection(),
+            mip_alpha<LiveF>(m.a), form(m), m.level, f.ground, *sc.mip, r ? *p.rl.mip : MipLayer{},
+            r ? mip_alpha<LiveF>(r->a) : 0, p.ring > p.qp, p.cut >= 0 ? *p.cl.mip : MipLayer{}, p.fills, p.nfill);
+}
+
 void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScratch& sc, int first, Plan& pl)
 {
     sc.row_k_px = nullptr;
     Rect clip = t.clip.intersect(t.s.rect());
+    if (plan_pan(f, t, src, first, pl))
+        return;
     if (!sc.occlude || t.m || clip.empty() || first >= f.n)
         return;
     pl.on = true;
@@ -2202,6 +2289,11 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
         const Op& o = f.ops[i];
         if (o.kind == OpKind::End)
             continue;
+        if (pl && i == pl->pan.menu) {
+            pan_draw(f, pl->pan, t, sc);
+            i = pl->pan.end - 1;
+            continue;
+        }
         if (pl && i == pl->v0) {
             prof::Scope pw(prof::FrameRows);
             Rect r = clip.intersect(t.clip).intersect(t.s.rect());
@@ -3641,7 +3733,16 @@ bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch
     bool ok = true;
     sc.scrim_used = false;
     sc.mv_used = false;
-    draw_range(f, 0, f.n, t, 0, 0, kScreen, src, sc, 0, 0, first, ok, pl.on ? &pl : nullptr);
+    if (pl.pan.bad >= 0) {
+        c.ground(c.clip(), f.ground);
+        ok = false;
+        if (!sc.pan_said) {
+            sc.pan_said = true;
+            fprintf(stderr, "funeos: frame pan clause unread: op %d %s\n", pl.pan.bad, pl.pan.why);
+        }
+    } else {
+        draw_range(f, 0, f.n, t, 0, 0, kScreen, src, sc, 0, 0, first, ok, pl.on ? &pl : nullptr);
+    }
     if (ink)
         ink_write(f, t, sc, held);
     else if (ink_on)

@@ -120,7 +120,7 @@ ratchet|target|app/powerdown.cpp|PresenterScreen::seq|1
 ratchet|target|app/powerdown.cpp|PresenterScreen::target|1
 ratchet|target|app/powerdown.h|PresenterScreen|2
 ratchet|target|ui/app.cpp|App::HomeHooks::begin|1
-ratchet|target|ui/app.cpp|App::HomeHooks::draw|5
+ratchet|target|ui/app.cpp|App::HomeHooks::draw|1
 ratchet|target|ui/app.cpp|App::adjust_ops|1
 ratchet|target|ui/app.cpp|App::draw_home|1
 ratchet|target|ui/app.cpp|App::draw_lock|7

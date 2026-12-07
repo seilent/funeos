@@ -63,7 +63,6 @@ struct MvBox {
     bool hollow = false;
     fx line = 0;
     fx pad = 0;
-    bool mark = false;
 };
 
 struct MvKey {
@@ -281,8 +280,7 @@ constexpr bool mv_valid(const MvLook& k)
                            (ky == kMvTop ? q.stop > q.ay : q.stop < q.ay)))
                 return false;
         }
-        if (l.box.pad < 0 || (l.box.mark && l.box.kind != MvBoxKind::Under) || l.win_dy <= -kHalf ||
-            l.win_dy >= kHalf)
+        if (l.box.pad < 0 || l.win_dy <= -kHalf || l.win_dy >= kHalf)
             return false;
         bool named = false;
         for (uint16_t e = 0; e < k.n_events && !named; e++)

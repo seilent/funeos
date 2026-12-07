@@ -177,7 +177,6 @@ constexpr std::array<MvLayout, 14> soft_layouts()
     mag.rgb = 0x4d5774;
     mag.rgb_light = kSoftWhite;
     mag.box = {MvBoxKind::Under, 0xfcfcfc, 0, kOne, mv_fr(1.35), mv_fr(0.42), mv_fr(0.93), 0};
-    mag.box.mark = true;
     MvLayout& bridge = a[kSoftBridge];
     bridge.form = MvForm::Row;
     bridge.part[0] = {MvPlace::Home, mv_fr(0.147), mv_fr(0.733), mv_anchor(kMvLeft, kMvMid)};

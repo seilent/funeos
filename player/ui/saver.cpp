@@ -9111,7 +9111,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         bwide = fx_round(fx_mul(bbx.w, fx_int(bem)));
     bool pill = bbx.kind == MvBoxKind::Pill && rows.size() == 1;
     if (!vert && !ruby.empty() &&
-        ((bbx.kind == MvBoxKind::Under && bbx.pad && !bbx.mark) || (bbx.kind == MvBoxKind::Cell && bbx.pad) || pill)) {
+        ((bbx.kind == MvBoxKind::Under && bbx.pad) || (bbx.kind == MvBoxKind::Cell && bbx.pad) || pill)) {
         bool seen[4] = {};
         for (const char *c = body.data(), *e = c + body.size(); c < e;) {
             int k = mv_script(utf8_next(c, e));
@@ -10191,7 +10191,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             need = (int)std::lround(2 * std::hypot(rx, ry)) + 2 * in_em(bx.lead),
             d = std::min(kPortraitW, std::max(in_em(bx.w), need)), cx = lx - d / 2, cy = ly - d / 2;
         s.boxes.push_back({cx, cy, cx + d, cy + d});
-    } else if (bx.kind == MvBoxKind::Under && bx.pad && !bx.mark) {
+    } else if (bx.kind == MvBoxKind::Under && bx.pad) {
         std::vector<Rect> each;
         for (const MvGlyph& q : g) {
             if (q.part || q.run < 0)
@@ -11333,7 +11333,7 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
         s.inks.push_back(laid[r].row->layout);
     }
     if (lay->box.kind == MvBoxKind::Under) {
-        bool hug = lay->box.pad && !lay->box.mark && !lay->turn;
+        bool hug = lay->box.pad && !lay->turn;
         std::vector<Rect> each(laid.size());
         std::vector<std::pair<int, int>> reach(laid.size());
         for (size_t r = 0; hug && r < laid.size(); r++) {

@@ -950,6 +950,9 @@ private:
         std::vector<MvSlot> turned;
         int8_t turn = 0, base = -1;
         mutable int8_t live = -1;
+        fx prof = kOne;
+        bool block = false;
+        int bdx = 0, bdy = 0;
     };
     struct MvRules {
         std::shared_ptr<const MvPlan> plan;

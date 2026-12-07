@@ -173,6 +173,12 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | Vivante galcore GPU driver in Sony's tree, built in, with NXP linux-imx commits `791ea1313a06` and `51ee01ba9253` backported (patches 0002, 0003) | 6.2.4.p4.190076 | MIT or GPL-2.0-or-later, used under GPL-2.0-or-later | https://github.com/nxp-imx/linux-imx | `funeos-a105-kernel.tar.gz` |
 | `wlan.ko` (`/lib/modules/4.14.78-g69dd21e/`), Qualcomm qcacld-2.0 in Sony's tree (`drivers/net/wireless/qcacld-2.0_sony`), built in the same tree | 4.5.25.4.004 | ISC, parts under BSD style terms (`NOTICE`) | https://prodgpl.blob.core.windows.net/download/Audio/20211022/gpl_source.tgz | `funeos-a105-kernel.tar.gz` |
 
+## Sony NW-A30 Series Bluetooth Modules (`/usr/libexec/funeos-bt/`)
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| `bluetooth.ko`, `rfcomm.ko`, `hci_vhci.ko`, patched (`build/a30/kmod/patches/bt/`: the local extended features read stops at page 1) | 3.10.26 | GPL-2.0-only | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/linux-kernel-3.10.26.tar.gz (Sony's NW-A57 kernel source, sha256 `3aef2bdcc4ecd43ab9fed0f038fa384e2515c58851573908dc8b1743febb1609`) | not attached |
+
 ## Overlay Files
 
 | File | Derived from | License |

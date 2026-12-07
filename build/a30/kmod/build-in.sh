@@ -10,12 +10,17 @@ ours=(net/bluetooth/bluetooth.ko net/bluetooth/rfcomm/rfcomm.ko drivers/bluetoot
 export PATH=/tc/bin:$PATH
 command -v arm-eabi-gcc > /dev/null || { echo "kernel: no arm-eabi-gcc in /tc/bin" >&2; exit 1; }
 echo "kernel: $(arm-eabi-gcc -v 2>&1 | tail -n 1)"
-if [[ $(cat "$src/.funeos-gpl" 2> /dev/null) != "$gpl_sha" ]]; then
+tree="$gpl_sha $(cat "$a"/patches/bt/*.patch | sha256sum | cut -c1-64)"
+if [[ $(cat "$src/.funeos-gpl" 2> /dev/null) != "$tree" ]]; then
     echo "kernel: extracting the GPL tree"
     rm -rf "${src:?}"
     mkdir -p "$src"
     tar --no-same-owner -xzf /gpl.tar.gz -C "$src"
-    echo "$gpl_sha" > "$src/.funeos-gpl"
+    for p in "$a"/patches/bt/*.patch; do
+        patch -d "$src" -p1 -F0 -N -t --no-backup-if-mismatch < "$p" ||
+            { echo "kernel: ${p##*/} does not apply clean to the GPL tree" >&2; exit 1; }
+    done
+    echo "$tree" > "$src/.funeos-gpl"
 fi
 cd "$src"
 MK=(make ARCH=arm CROSS_COMPILE=arm-eabi- "HOSTCC=gcc -fcommon" LOCALVERSION=)

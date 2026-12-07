@@ -1,0 +1,14 @@
+Local extended features max page capped at 1, as upstream HCI_QUIRK_BROKEN_LOCAL_EXT_FEATURES_PAGE_2 sets it
+(commit id unverified). The MT8590 lists page 2 and answers its read with status 0x30.
+
+--- a/net/bluetooth/hci_event.c
++++ b/net/bluetooth/hci_event.c
+@@ -544,7 +544,7 @@
+ 	if (rp->status)
+ 		return;
+ 
+-	hdev->max_page = rp->max_page;
++	hdev->max_page = min_t(u8, rp->max_page, 1);
+ 
+ 	if (rp->page < HCI_MAX_PAGES)
+ 		memcpy(hdev->features[rp->page], rp->features, 8);

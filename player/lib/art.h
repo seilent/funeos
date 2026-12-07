@@ -269,13 +269,14 @@ struct UpdDone {
     UpdJob::Kind kind = UpdJob::Begin;
     uint32_t id = 0, offset = 0, seq = 0;
     UpdCode code = UpdCode::Ok;
-    bool pkg = false, go = false;
+    bool pkg = false, go = false, copy = false;
     std::string word, pin_version, name, sha, version;
 };
 
 constexpr int64_t kUpdStaleS = 7 * 86400;
 constexpr uint64_t kUpdReserve = 64u << 20;
 constexpr uint32_t kUpdCkStep = 1u << 20, kUpdCopyChunk = 256u << 10;
+constexpr int64_t kUpdCopyStallNs = 10000000000;
 
 struct BootJob {
     enum Kind : uint8_t { List, Convert, Keep, Drop, Clear, State };
@@ -481,6 +482,7 @@ public:
     uint32_t set_update_hold(bool on);
     bool update_hold_acked(uint32_t mark) const { return upd_ack_.load() >= mark || !th_.joinable(); }
     bool update_held() const { return upd_hold_.load(); }
+    bool copying() const;
     void set_minor(bool on) { minor_ = on; }
     void set_update_floor(uint32_t seq) { upd_floor_ = seq; }
     uint32_t update_floor() const { return upd_floor_.load(); }
@@ -731,7 +733,7 @@ private:
     void get_job(GetJob& j);
     void upd_job(UpdJob& j);
     void upd_busy(const UpdJob& j);
-    UpdCode upd_begin(const UpdJob& j, uint32_t& offset);
+    UpdCode upd_begin(const UpdJob& j, UpdDone& d);
     UpdCode upd_sums(const std::string& path, std::string& md5, uint8_t* sha);
     UpdCode upd_store(const std::string& sig);
     bool upd_other() const;
@@ -885,10 +887,14 @@ private:
         bool on = false, pkg = false;
         int in = -1, out = -1;
         uint32_t at = 0, len = 0, mount = 0;
-        std::string sum;
+        int64_t from = 0;
+        std::string want, sum;
         std::vector<uint8_t> buf;
         std::unique_ptr<sig::Sha256> h;
     } copy_;
+    mutable std::mutex copy_mu_;
+    int64_t copy_at_ = -1;
+    void copy_stamp(int64_t at);
     void upd_drop(const Upd& u);
     void upd_spoil(Upd& u);
     void part_keep(Upd& u);

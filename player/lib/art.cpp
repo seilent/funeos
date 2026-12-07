@@ -2770,10 +2770,27 @@ bool ArtService::copy_start(Upd& u, const std::string& want, const std::string& 
     copy_.at = 0;
     copy_.len = (uint32_t)len;
     copy_.mount = mount;
+    copy_.want = want;
     copy_.sum = t.substr(b + 1, c - b - 1);
     copy_.buf.resize(kUpdCopyChunk);
     copy_.h = std::make_unique<sig::Sha256>();
+    copy_.from = mono_ns();
+    copy_stamp(copy_.from);
+    log_info("funeos: %s copying %u bytes\n", part.c_str(), copy_.len);
     return true;
+}
+
+void ArtService::copy_stamp(int64_t at)
+{
+    std::lock_guard<std::mutex> l(copy_mu_);
+    copy_at_ = at;
+}
+
+bool ArtService::copying() const
+{
+    int64_t now = mono_ns();
+    std::lock_guard<std::mutex> l(copy_mu_);
+    return copy_at_ >= 0 && now - copy_at_ < kUpdCopyStallNs;
 }
 
 void ArtService::copy_step()
@@ -2803,6 +2820,7 @@ void ArtService::copy_step()
         copy_end(false, errno ? errno : EIO);
         return;
     }
+    copy_stamp(mono_ns());
     if (c.at < c.len)
         return;
     uint8_t sum[sig::kShaLen];
@@ -2813,6 +2831,7 @@ void ArtService::copy_step()
     }
     Upd& u = c.pkg ? pkg_ : upd_;
     std::string base = upd_base(u), part = base + ".part";
+    copy_stamp(mono_ns());
     errno = 0;
     bool ok = fsync(c.out) == 0;
     ok = ::close(c.out) == 0 && ok;
@@ -2825,12 +2844,14 @@ void ArtService::copy_step()
     ::close(c.in);
     c.in = -1;
     c.on = false;
+    copy_stamp(-1);
     std::vector<uint8_t>().swap(c.buf);
     u.len = c.len;
     u.mount = c.mount;
     u.ck = true;
     u.h = std::move(c.h);
     upd_ck(u, -1);
+    log_info("funeos: %s copied %u bytes in %.1f ms\n", part.c_str(), c.len, ms(mono_ns() - c.from));
 }
 
 void ArtService::copy_end(bool held, int err)
@@ -2844,6 +2865,7 @@ void ArtService::copy_end(bool held, int err)
         ::close(c.in);
     c.in = c.out = -1;
     c.on = false;
+    copy_stamp(-1);
     std::vector<uint8_t>().swap(c.buf);
     c.h.reset();
     if (err != EROFS)
@@ -2855,15 +2877,19 @@ void ArtService::copy_end(bool held, int err)
             err > 0 ? strerror(err) : err < 0 ? "short read" : "sum differs");
 }
 
-UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
+UpdCode ArtService::upd_begin(const UpdJob& j, UpdDone& d)
 {
     uint32_t mount = mount_.load();
     part_back(upd_, mount);
     bool same = upd_.mount == mount && upd_.stored.empty();
     upd_.active = false;
     upd_.stored.clear();
-    if (upd_hold_.load() || copy_.on)
+    bool hold = upd_hold_.load();
+    if (hold || copy_.on) {
+        std::string want = std::to_string(j.size) + " " + j.md5 + " " + statement_hash(j.sig) + "\n";
+        d.copy = !hold && !copy_.pkg && copy_.want == want && copying();
         return UpdCode::Busy;
+    }
     if (card_root_.empty())
         return UpdCode::WriteError;
     if (upd_other())
@@ -2900,7 +2926,7 @@ UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
         upd_.md5 = j.md5;
         upd_.sig = j.sig;
         upd_.st = st;
-        offset = j.size;
+        d.offset = j.size;
         return UpdCode::Ok;
     }
     held.clear();
@@ -2919,6 +2945,7 @@ UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
         upd_.md5 = j.md5;
         upd_.sig = j.sig;
         upd_.st = st;
+        d.copy = copying();
         return UpdCode::Busy;
     }
     uint32_t len = resume ? (uint32_t)st_part.st_size : 0;
@@ -2954,7 +2981,7 @@ UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
         upd_.ck = !resume && a == AppendKind::Copy;
         upd_.h.reset(upd_.ck ? new sig::Sha256 : nullptr);
     }
-    offset = len;
+    d.offset = len;
     return UpdCode::Ok;
 }
 
@@ -3066,8 +3093,13 @@ constexpr bool kPkgGl = board::kBackend == board::BackendKind::Gl;
 UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
 {
     uint32_t mount = mount_.load();
-    if (upd_hold_.load() || copy_.on)
+    bool hold = upd_hold_.load();
+    if (hold || copy_.on) {
+        std::string want = std::to_string(j.size) + " " + hex_of((const uint8_t*)j.sha.data(), j.sha.size()) + " " +
+                           statement_hash(j.sig) + "\n";
+        d.copy = !hold && copy_.pkg && copy_.want == want && copying();
         return UpdCode::Busy;
+    }
     if (card_root_.empty())
         return UpdCode::WriteError;
     struct stat fs;
@@ -3166,6 +3198,7 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
         pkg_.sha = j.sha;
         pkg_.sig = j.sig;
         pkg_.pl = st;
+        d.copy = copying();
         return UpdCode::Busy;
     }
     uint32_t len = resume ? (uint32_t)fs.st_size : 0;
@@ -3346,7 +3379,7 @@ void ArtService::upd_job(UpdJob& j)
     std::string part = j.pkg ? pkg_dir() + "/" + board::kPlayerFile + ".part"
                              : upd_dir() + "/" + board::kUpdateFile + ".part";
     if (j.kind == UpdJob::Begin) {
-        d.code = j.pkg ? pkg_begin(j, d) : upd_begin(j, d.offset);
+        d.code = j.pkg ? pkg_begin(j, d) : upd_begin(j, d);
     } else if (j.kind == UpdJob::Data) {
         if (!u.active)
             return;

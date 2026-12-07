@@ -242,10 +242,7 @@ LedPage::Act LedPage::event(const Event& e, int64_t now)
             return Act::None;
         if (!touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             lit_.up();
-            if (glow_.key() >= 0 && !glow_.fading()) {
-                glow_.fade(now);
-                dirty_ = true;
-            }
+            dirty_ = glow_.off() || dirty_;
         }
         if (touch_list_)
             list_.move_touch(e.x, e.y, e.ms, now);
@@ -255,7 +252,10 @@ LedPage::Act LedPage::event(const Event& e, int64_t now)
             return Act::None;
         touch_down_ = false;
         lit_.up();
-        glow_.idle_up(now);
+        if (touch_tap(touch_x_, touch_y_, e.x, e.y))
+            glow_.idle_up(now);
+        else
+            dirty_ = glow_.off() || dirty_;
         if (touch_list_) {
             touch_list_ = false;
             int row = -1, col = 0;

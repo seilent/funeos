@@ -21122,7 +21122,7 @@ void App::vol_touch(const Event& e, int64_t now)
             if (in)
                 mini_press_.reset();
             else
-                mini_press_.cancel(now);
+                mini_press_.cancel(now, true);
             over_dirty_ = true;
         }
         mini_close_ = mini_close_ || (in && e.kind == Ev::TouchUp);
@@ -23974,7 +23974,7 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
         }
         if (!touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             home_press_.cancel(now);
-            home_items_.cancel(now);
+            home_items_.cancel(now, true);
             home_lit_.up();
             if (home && home_scroll_.limit() > 0 && axis_of(e.x - touch_x_, e.y - touch_y_) == Axis::Vertical) {
                 home_drag_ = true;
@@ -24025,7 +24025,7 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
         int64_t slop = std_u(tok::touchSlop);
         if (dx * dx + dy * dy > slop * slop) {
             home_press_.cancel(now);
-            home_items_.cancel(now);
+            home_items_.cancel(now, true);
             break;
         }
         home_press_.tap(now, phase_ == Phase::Home && touch_item_ == -3 && home_hit(e) == -3);

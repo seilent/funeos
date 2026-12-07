@@ -1179,10 +1179,7 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             press_.cancel(now);
             phone_press_.cancel(now);
             touch_block_ = false;
-            if (glow_.key() >= 0 && !glow_.fading()) {
-                glow_.fade(now);
-                dirty_ = true;
-            }
+            dirty_ = glow_.off() || dirty_;
         }
         return Act::None;
     case Ev::TouchUp: {
@@ -1199,6 +1196,7 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         } else {
             press_.cancel(now);
             phone_press_.cancel(now);
+            dirty_ = glow_.off() || dirty_;
         }
         touch_block_ = false;
         if (touch_list_) {

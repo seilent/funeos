@@ -71,7 +71,7 @@ struct Press {
             t.run(now, v, kOne, kMs, Curve::Linear);
     }
 
-    void cancel(int64_t now)
+    void cancel(int64_t now, bool cut = false)
     {
         if (!held())
             return;
@@ -81,7 +81,7 @@ struct Press {
             t.set(kOne);
         else
             t.run(now, v, kOne, kMs, Curve::Linear);
-        if (l == 0)
+        if (l == 0 || cut)
             g.set(0);
         else
             g.run(now, l, 0, kMs, Curve::Linear);
@@ -264,10 +264,10 @@ struct PressSlots {
     }
     void tap(int64_t now, bool acts = true) { on.p.tap(now, acts); }
     void untap(int64_t now) { on.p.untap(now); }
-    void cancel(int64_t now)
+    void cancel(int64_t now, bool cut = false)
     {
         key = false;
-        on.p.cancel(now);
+        on.p.cancel(now, cut);
     }
     void drop()
     {

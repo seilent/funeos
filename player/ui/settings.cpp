@@ -1989,10 +1989,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
             clamp_focus_to_view(now);
         } else if (!touch_tap(down_x_, down_y_, e.x, e.y)) {
             lit_.up();
-            if (glow_.key() >= 0 && !glow_.fading()) {
-                glow_.fade(now);
-                dirty_ = true;
-            }
+            dirty_ = glow_.off() || dirty_;
             int64_t dx = (int64_t)e.x - down_x_, dy = (int64_t)e.y - down_y_;
             if (editing_ || axis_of(dx, dy) == Axis::Horizontal) {
                 down_ = false;
@@ -2008,7 +2005,10 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
             return Act::None;
         down_ = false;
         lit_.up();
-        glow_.idle_up(now);
+        if (touch_tap(down_x_, down_y_, e.x, e.y))
+            glow_.idle_up(now);
+        else
+            dirty_ = glow_.off() || dirty_;
         vel_.add(e.ms, e.y);
         if (drag_) {
             drag_ = false;

@@ -817,6 +817,8 @@ void GpuDevice::gpu_describe(std::string& out) const
                  g.up ? "up" : g.gone ? "gone" : "starting", g.frames, g.flips, g.drops, g.skips, g.late, g.hung,
                  g.exits, g.fences);
         out += b;
+        if constexpr (Presenter::kScanCopy)
+            out += " wins " + std::to_string(g.wins);
     } else if (!gpu_off_.empty()) {
         out += ", gpu off: " + gpu_off_;
     }

@@ -14,6 +14,7 @@ struct PanDone {
     bool ok = true;
 #if defined(FD_DRM) || defined(FD_GL)
     int64_t gpu_ns = -1, ready_ns = -1, post_ns = -1, done_ns = -1, sent_ns = -1;
+    bool win = false;
 #endif
 };
 

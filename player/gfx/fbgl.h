@@ -209,6 +209,7 @@ private:
     uint32_t lay_seq_[2] = {};
     bool lay_t_[kScanTargets] = {};
     int64_t conv_t_[kScanTargets] = {};
+    uint32_t win_seq_[kScanTargets] = {};
     Rect owed_[2] = {kScreen, kScreen}, rows_, own_;
     int part_b_ = -1, part_n_ = 0;
     Rect part_rows_[kParts];

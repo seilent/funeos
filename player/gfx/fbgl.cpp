@@ -270,6 +270,7 @@ void FbGlPresenter::win_post()
             screen_seq_ = cpu_seq_;
             lay_t_[t] = true;
             conv_t_[t] = conv_ns_;
+            win_seq_[t] = cpu_seq_;
         }
     } else {
         owed_[lay_b_] = owed_[lay_b_].unite(rows_);
@@ -291,6 +292,7 @@ void FbGlPresenter::scan_ready(int t, uint32_t seq)
         done_.erase(done_.begin());
     PanDone d{seq, std::exchange(conv_t_[t], 0), board::kFbLatchNs, at};
     gpu_times(d, true);
+    d.win = win_seq_[t] == seq;
     done_.push_back(d);
     pans_++;
     cv_.notify_all();
@@ -760,7 +762,7 @@ GpuPost GpuDevice::gpu_win_post(int b, Rect rows, Rect own, uint32_t seq, int& t
         to.s[to.n++] = gp::Span{lay_[b].id, (uint16_t)rows.y0, (uint16_t)rows.y1, (uint16_t)rows.x0,
                                 (uint16_t)rows.x1};
     }
-    gstats_.frames++;
+    gstats_.wins++;
     t = i;
     s.scan_wake();
     return GpuPost::Posted;

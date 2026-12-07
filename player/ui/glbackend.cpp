@@ -2369,12 +2369,12 @@ template <class P> bool GlBackend::part_of(const void* ctx, const Op& o, uint8_t
 }
 
 template <class P, class S>
-void GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& p, int64_t now, FrameHooks& h)
+int64_t GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& p, int64_t now, FrameHooks& h)
 {
     static_assert(S::kParts >= kGlParts, "the presenter stages a row set for every part rect");
     if (q.nparts == 0) {
         q.nprev = 0;
-        return;
+        return -1;
     }
     Rect dmg = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage.intersect(kScreen);
     bool same = q.prev_at == q.part_at && q.prev_id == q.part_id;
@@ -2405,8 +2405,9 @@ void GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& p, 
     q.prev_id = q.part_id;
     p.gpu_part(q.parts, painted, q.nparts);
     if (log_info_on())
-        log_info("funeos: gl parts %s: %d rects to op %d, %lld px painted\n", run_.label, q.nparts, q.part_at,
-                 (long long)px);
+        log_info("funeos: gl parts %s: %d rects to op %d, %lld px painted, op id %u, layer %u\n", run_.label, q.nparts,
+                 q.part_at, (long long)px, (unsigned)f.ops[q.part_at].id, (unsigned)f.ops[q.part_at].layer);
+    return px;
 }
 
 Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o)
@@ -2620,8 +2621,9 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         group_posted(fseq);
     }
     if (post) {
+        int64_t part_px = -1;
         if constexpr (kGlPartLayer)
-            part_paint(flat_, f, src, p, now, h);
+            part_px = part_paint(flat_, f, src, p, now, h);
         uint32_t seq = 0;
         GpuPost r = p.gpu_present(cmd_, seq);
         if constexpr (kGlPartLayer)
@@ -2665,6 +2667,10 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                      cmd_.count, (long long)(px / 1000), (long long)(blended / 1000), linear, fills);
         }
         if (r == GpuPost::Posted) {
+            if (part_px >= 0) {
+                paths_.parts++;
+                paths_.part_px += (uint32_t)part_px;
+            }
             if (run.path == GpuPath::Cpu) {
                 run.moved = true;
                 paths_.path++;

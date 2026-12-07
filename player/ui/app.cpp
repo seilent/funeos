@@ -11722,11 +11722,10 @@ int64_t App::code_end(int64_t now) const
 
 bool App::screen_hold(int64_t now) const { return lyrics_hold() || code_end(now) >= 0; }
 
-void App::saver_text()
+void App::saver_strings(std::string& title, std::string& artist, std::string& album) const
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     uint32_t t = player_ ? player_->track() : kNone;
-    std::string title, artist, album;
     if (phone_track_) {
         title = phone_view_.title;
         artist = phone_view_.artist;
@@ -11750,20 +11749,48 @@ void App::saver_text()
     if (!shot_saver_album_.empty())
         album = shot_saver_album_;
 #endif
+}
+
+bool App::saver_lyr_held() const
+{
+    uint32_t t = player_ ? player_->track() : kNone;
+    return lyrics_.pending && lyrics_.track == t && saver_lyr_key_.track == t && saver_lyr_key_.on;
+}
+
+App::SaverLyrKey App::saver_lyr_want() const
+{
+    uint32_t t = player_ ? player_->track() : kNone;
+    bool on = saver_mv_due() || (prefs().saver_lyrics_scene && !phone_track_ && player_ && lyrics_.track == t &&
+                                 !lyrics_.pending && !lyr_hidden_);
+    int64_t dur = on && player_ ? player_->duration_ms() : 0;
+    return {lyrics_.crc_full, t, lyrics_.offset_ms, lyr_texts_, on, lyr_hidden_, dur};
+}
+
+App::SaverLead App::saver_lead() const
+{
+    SaverLead k;
+    saver_strings(k.title, k.artist, k.album);
+    k.track = t16_key();
+    k.lyr = saver_lyr_held() ? saver_lyr_key_ : saver_lyr_want();
+    k.mv = saver_mv_due();
+    return k;
+}
+
+void App::saver_text()
+{
+    std::string title, artist, album;
+    saver_strings(title, artist, album);
     saver_.set_track(title, artist, album, phone_track_);
     if (!saver_.mv_ground_image())
         saver_.set_mv_style(mv_style_want());
-    if (lyrics_.pending && lyrics_.track == t && saver_lyr_key_.track == t && saver_lyr_key_.on)
+    if (saver_lyr_held())
         return;
     bool mv = saver_mv_due();
-    bool on = mv || (prefs().saver_lyrics_scene && !phone_track_ && player_ && lyrics_.track == t &&
-                     !lyrics_.pending && !lyr_hidden_);
-    int64_t dur = player_ ? player_->duration_ms() : 0;
-    SaverLyrKey key{lyrics_.crc_full, t, lyrics_.offset_ms, lyr_texts_, on, lyr_hidden_, dur};
-    bool held = mv && prefs().mv_random && !(saver_lyr_key_.on && saver_lyr_key_.track == t) &&
+    SaverLyrKey key = saver_lyr_want();
+    bool held = mv && prefs().mv_random && !(saver_lyr_key_.on && saver_lyr_key_.track == key.track) &&
                 mv_style_want() != saver_.mv_style();
     if (!(key == saver_lyr_key_)) {
-        std::shared_ptr<const Saver::Words> w = on && !held ? saver_words(dur) : nullptr;
+        std::shared_ptr<const Saver::Words> w = key.on && !held ? saver_words(key.dur) : nullptr;
         const Saver::Words* had = saver_.wanted_words();
         auto word = [](const LrcWord& a, const LrcWord& b) {
             return a.byte == b.byte && a.joins == b.joins && a.ms == b.ms && a.end == b.end;
@@ -25579,24 +25606,28 @@ void App::tick_at(int64_t now)
             saver_from_seen_ = from;
         }
     }
-    if constexpr (board::kGlyphsAhead) {
+    {
         int64_t due = saver_from() + saver_after_ms_;
         if (saver_warm_ >= 0 && !saver_.visible(now) && (!saver_armed() || saver_warm_ != due)) {
             saver_.drop_warm(now);
             saver_warm_ = -1;
         }
-        if (saver_armed() && saver_warm_ != due && now >= due - Saver::kLeadMs && now < due) {
+        if (saver_.has_lead() && !saver_.visible(now) && (!(saver_lead() == saver_lead_) || !saver_.lead_holds())) {
+            saver_.drop_lead();
+            saver_warm_ = -1;
+        }
+        if (saver_armed() && saver_warm_ != due && now >= due - Saver::kLeadMs && now < due && !animating()) {
             saver_warm_ = due;
             saver_text();
+            saver_lead_ = saver_lead();
             saver_.set_seed((uint32_t)due);
             int64_t a = prof::mono_ns();
             size_t n = saver_.warm(due);
-            log_info("funeos: saver warm %.2f ms, %zu keys\n", (prof::mono_ns() - a) / 1e6, n);
+            log_info("funeos: saver warm %.2f ms, %zu keys, %zu B\n", (prof::mono_ns() - a) / 1e6, n,
+                     saver_.lead_bytes());
         }
-    }
-    if (saver_armed() && now - saver_from() >= saver_after_ms_) {
-        int64_t due = saver_from() + saver_after_ms_;
-        show_saver(now, (uint32_t)due, now - due <= period_ms() ? due : now);
+        if (saver_armed() && now >= due)
+            show_saver(now, (uint32_t)due, now - due <= period_ms() ? due : now);
     }
     rx_leave(now);
     if (off_ || po_)
@@ -25942,8 +25973,8 @@ int64_t App::wake_step() const
     if (saver_armed()) {
         if (t16_prep_at_ < 0 && t16_staged(now_))
             take(saver_from() + saver_after_ms_ - kT16PrepMs);
-        if (board::kGlyphsAhead && saver_warm_ != saver_from() + saver_after_ms_)
-            take(saver_from() + saver_after_ms_ - Saver::kLeadMs);
+        if (saver_warm_ != saver_from() + saver_after_ms_ && !animating())
+            take(std::max(now_ + 1, saver_from() + saver_after_ms_ - Saver::kLeadMs));
         take(saver_from() + saver_after_ms_);
     }
     if (np_return_armed())

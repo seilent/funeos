@@ -283,6 +283,7 @@ public:
     uint32_t hb_objects() const { return hb_made_; }
     size_t face_count() const { return kPrimFaces + fall_.size(); }
     int face_state(int i) const;
+    uint32_t face_gen() const { return face_gen_.load(std::memory_order_acquire); }
     std::string face_file(int i) const;
     bool face_metrics(int i, int& upem, int& top, int& bottom, int& ascent, int& descent, int& gap) const;
     void mem_regions(const std::function<void(const std::string&, const void*, size_t)>& add);
@@ -470,7 +471,7 @@ private:
     };
     std::deque<std::function<void()>> tasks_;
     std::deque<Ahead> ahead_tasks_;
-    std::atomic<uint32_t> tasks_run_{0};
+    std::atomic<uint32_t> tasks_run_{0}, face_gen_{0};
     std::vector<Done> done_, direct_done_;
     Job busy_;
     bool busy_on_ = false, busy_nice_ = false, loading_ = false, quit_ = false, ui_busy_ = false, idle_ahead_ = false,

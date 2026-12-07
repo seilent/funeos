@@ -408,8 +408,10 @@ bool Fonts::load_face(Face& f, bool worker)
                 v.bottom = f.bottom;
             }
             v.state.store(ok ? 1 : -1, std::memory_order_release);
+            face_gen_.fetch_add(1, std::memory_order_release);
         }
         f.state.store(ok ? 1 : -1, std::memory_order_release);
+        face_gen_.fetch_add(1, std::memory_order_release);
     }
     face_cv_.notify_all();
     return ok;
@@ -498,6 +500,7 @@ bool Fonts::open_faces(const std::string& dir, const std::vector<std::string>& f
         prim_[i].path = dir + "/" + kFaceFiles[i];
         bool got = load(prim_[i], false);
         prim_[i].state.store(got ? 1 : -1, std::memory_order_release);
+        face_gen_.fetch_add(1, std::memory_order_release);
         if (got)
             continue;
         if (i == (int)Weight::SemiLight) {

@@ -99,6 +99,14 @@ public:
     void show(int64_t now, int64_t at);
     size_t warm(int64_t at);
     void drop_warm(int64_t now);
+    bool has_lead() const { return lead_ != nullptr; }
+    bool lead_holds() const
+    {
+        int64_t from = -1;
+        return lead_ && lead_match(*lead_, lead_->at, from);
+    }
+    void drop_lead() { lead_.reset(); }
+    size_t lead_bytes() const;
     void hide(int64_t now);
     bool lit(int64_t now) const;
     int64_t hide_at() const { return hide_at_; }
@@ -125,7 +133,7 @@ public:
     void set_lay_room(bool ok) { lay_room_ = ok; }
     bool shown() const { return shown_; }
     int64_t shown_at() const { return shown_at_; }
-    int64_t first_at() const { return first_at_; }
+    int64_t first_at() const { return ar_.first_at; }
     fx from_scale() const { return from_scale_; }
     fx from_page() const { return from_page_; }
     int64_t from_at() const { return from_at_; }
@@ -133,10 +141,10 @@ public:
     bool moving(int64_t now) const { return !fade_.done(now); }
     fx progress(int64_t now) const { return fade_.at(now); }
     void set_track(const std::string& title, const std::string& artist, const std::string& album, bool bluetooth);
-    bool bluetooth() const { return bluetooth_; }
-    const std::string& title() const { return title_; }
-    const std::string& artist() const { return artist_; }
-    const std::string& album() const { return album_; }
+    bool bluetooth() const { return ar_.bluetooth; }
+    const std::string& title() const { return ar_.title; }
+    const std::string& artist() const { return ar_.artist; }
+    const std::string& album() const { return ar_.album; }
     void set_position(std::function<int64_t()> f) { pos_ = std::move(f); }
     struct Words {
         struct Role {
@@ -425,91 +433,91 @@ public:
     int64_t event_at(int64_t now) const;
     void invalidate() { full_ = true; }
     Stage stage(int64_t now) const;
-    int scene() const { return scene_; }
-    int64_t scene_at() const { return scene_at_; }
+    int scene() const { return ar_.scene; }
+    int64_t scene_at() const { return ar_.scene_at; }
     int64_t scene_end() const;
     int64_t next_at() const;
     int64_t start_at() const { return start_at_; }
     int64_t light_at() const { return light_at_; }
     int64_t out_at() const;
     void shot_scene(int scene, int64_t first_ink);
-    int lanes() const { return (int)lanes_.size(); }
-    bool has(int i) const { return i >= 0 && i < (int)lanes_.size(); }
+    int lanes() const { return (int)ar_.lanes.size(); }
+    bool has(int i) const { return i >= 0 && i < (int)ar_.lanes.size(); }
     int64_t ask_from() const { return ask_from_; }
-    const Spec& lane_spec(int i) const { return has(i) ? *lanes_[(size_t)i].spec : kNoSpec; }
-    bool lane_live(int i, int64_t now) const { return has(i) && lane_in(lanes_[(size_t)i], now); }
-    const std::string& lane_text(int i) const { return has(i) ? lanes_[(size_t)i].t.s : kNoText; }
-    int period(int i) const { return has(i) ? lanes_[(size_t)i].period : 0; }
-    int count(int i) const { return has(i) ? lanes_[(size_t)i].count : 0; }
+    const Spec& lane_spec(int i) const { return has(i) ? *ar_.lanes[(size_t)i].spec : kNoSpec; }
+    bool lane_live(int i, int64_t now) const { return has(i) && lane_in(ar_.lanes[(size_t)i], now); }
+    const std::string& lane_text(int i) const { return has(i) ? ar_.lanes[(size_t)i].t.s : kNoText; }
+    int period(int i) const { return has(i) ? ar_.lanes[(size_t)i].period : 0; }
+    int count(int i) const { return has(i) ? ar_.lanes[(size_t)i].count : 0; }
     Rect ink(int i) const
     {
-        return has(i) ? Rect{lanes_[(size_t)i].t.ink0, lanes_[(size_t)i].t.top, lanes_[(size_t)i].t.ink1,
-                             lanes_[(size_t)i].t.bottom}
+        return has(i) ? Rect{ar_.lanes[(size_t)i].t.ink0, ar_.lanes[(size_t)i].t.top, ar_.lanes[(size_t)i].t.ink1,
+                             ar_.lanes[(size_t)i].t.bottom}
                       : Rect{};
     }
-    int ink_top64(int i) const { return has(i) ? lanes_[(size_t)i].t.top64 : 0; }
-    int ink_bottom64(int i) const { return has(i) ? lanes_[(size_t)i].t.bottom64 : 0; }
-    int ink0_64(int i) const { return has(i) ? lanes_[(size_t)i].t.ink0_64 : 0; }
-    int ink1_64(int i) const { return has(i) ? lanes_[(size_t)i].t.ink1_64 : 0; }
-    int64_t lane_out(int i) const { return has(i) ? lanes_[(size_t)i].out : -1; }
-    int64_t lane_t0(int i) const { return has(i) ? lanes_[(size_t)i].t0 - scene_at_ : 0; }
+    int ink_top64(int i) const { return has(i) ? ar_.lanes[(size_t)i].t.top64 : 0; }
+    int ink_bottom64(int i) const { return has(i) ? ar_.lanes[(size_t)i].t.bottom64 : 0; }
+    int ink0_64(int i) const { return has(i) ? ar_.lanes[(size_t)i].t.ink0_64 : 0; }
+    int ink1_64(int i) const { return has(i) ? ar_.lanes[(size_t)i].t.ink1_64 : 0; }
+    int64_t lane_out(int i) const { return has(i) ? ar_.lanes[(size_t)i].out : -1; }
+    int64_t lane_t0(int i) const { return has(i) ? ar_.lanes[(size_t)i].t0 - ar_.scene_at : 0; }
     int64_t lane_hold(int i) const;
-    int64_t lane_latest(int i) const { return has(i) ? latest(lanes_[(size_t)i]) - scene_at_ : 0; }
-    int64_t lane_across(int i) const { return has(i) ? lanes_[(size_t)i].across : 0; }
+    int64_t lane_latest(int i) const { return has(i) ? latest(ar_.lanes[(size_t)i]) - ar_.scene_at : 0; }
+    int64_t lane_across(int i) const { return has(i) ? ar_.lanes[(size_t)i].across : 0; }
     bool lane_cjk(int i) const;
-    TextStyle lane_style(int i) const { return has(i) ? lanes_[(size_t)i].t.st : TextStyle{}; }
+    TextStyle lane_style(int i) const { return has(i) ? ar_.lanes[(size_t)i].t.st : TextStyle{}; }
     void copy_range(int i, int64_t now, int& c0, int& c1) const;
     bool lane_spans(int y, int k, std::vector<std::pair<int64_t, int64_t>>& ys,
                     std::vector<std::pair<int64_t, int64_t>>& ks) const;
     int copy_glyphs(int i, int c, int& g0, int& g1) const;
     void glyph_quads(int i, int64_t now, std::vector<Quad>& out) const;
-    Blocker lane_blocker(int i) const { return has(i) ? lanes_[(size_t)i].block : Blocker{}; }
-    int cross_left() const { return cross_left_; }
-    const std::vector<Cross>& crosses() const { return crosses_; }
+    Blocker lane_blocker(int i) const { return has(i) ? ar_.lanes[(size_t)i].block : Blocker{}; }
+    int cross_left() const { return ar_.cross_left; }
+    const std::vector<Cross>& crosses() const { return ar_.crosses; }
     int lane_foot64(int u, int d) const
     {
-        return has(u) && has(d) ? band_foot(lanes_[(size_t)u], lanes_[(size_t)d]) : 0;
+        return has(u) && has(d) ? band_foot(ar_.lanes[(size_t)u], ar_.lanes[(size_t)d]) : 0;
     }
     int pieces(int i) const;
-    int pack_passes() const { return pack_passes_; }
-    int glyph_steps() const { return glyph_steps_; }
-    int cut_glyphs(int i) const { return has(i) ? lanes_[(size_t)i].kept : -1; }
+    int pack_passes() const { return ar_.pack_passes; }
+    int glyph_steps() const { return ar_.glyph_steps; }
+    int cut_glyphs(int i) const { return has(i) ? ar_.lanes[(size_t)i].kept : -1; }
     Break lane_break(int i) const;
     static bool kept_cp(uint32_t c);
     int lane_pick_cut(int i, int most, int least) const;
-    bool lane_kept_letter(int i, int g0, int g1) const { return has(i) && kept_letter(lanes_[(size_t)i], g0, g1); }
+    bool lane_kept_letter(int i, int g0, int g1) const { return has(i) && kept_letter(ar_.lanes[(size_t)i], g0, g1); }
     bool lane_boundary(int i, int at, bool word) const
     {
-        return has(i) && boundary(lanes_[(size_t)i], lanes_[(size_t)i].t.g, lanes_[(size_t)i].t.cut, at, word);
+        return has(i) && boundary(ar_.lanes[(size_t)i], ar_.lanes[(size_t)i].t.g, ar_.lanes[(size_t)i].t.cut, at, word);
     }
-    int64_t copy_off(int i, int c) const { return has(i) ? lane_copy_off(lanes_[(size_t)i], c) : 0; }
+    int64_t copy_off(int i, int c) const { return has(i) ? lane_copy_off(ar_.lanes[(size_t)i], c) : 0; }
     bool lane_spans(int y, int k, Spans& out) const;
     bool try_break(int i, int copy, int keep, int add);
     void undo_break(int i);
-    int64_t cut_by(int i) const { return has(i) ? lanes_[(size_t)i].cut_by : -1; }
-    bool cut_fell(int i) const { return has(i) && lanes_[(size_t)i].cut_fell; }
-    int64_t hold_region(int i) const { return has(i) ? lanes_[(size_t)i].hold_region : -1; }
-    int64_t hold_glyph(int i) const { return has(i) ? lanes_[(size_t)i].hold_glyph : -1; }
-    int64_t hold_contact(int i) const { return has(i) ? lanes_[(size_t)i].contact : -1; }
-    double hold_p2_thick(int i) const { return has(i) ? lanes_[(size_t)i].p2thick : 0; }
-    int64_t hold_p2_run(int i) const { return has(i) ? lanes_[(size_t)i].p2run : 0; }
-    int64_t hold_p2_total(int i) const { return has(i) ? lanes_[(size_t)i].p2total : 0; }
-    bool hold_capped(int i) const { return has(i) && lanes_[(size_t)i].capped; }
-    bool lane_unfit(int i) const { return has(i) && lanes_[(size_t)i].unfit; }
-    bool lane_redone(int i) const { return has(i) && lanes_[(size_t)i].redone; }
-    int lane_redo_cut(int i) const { return has(i) ? lanes_[(size_t)i].redo_cut : -1; }
-    int64_t lane_bound(int i) const { return has(i) ? bound(lanes_[(size_t)i]) : -1; }
-    bool words() const { return worded_ && !lanes_.empty(); }
+    int64_t cut_by(int i) const { return has(i) ? ar_.lanes[(size_t)i].cut_by : -1; }
+    bool cut_fell(int i) const { return has(i) && ar_.lanes[(size_t)i].cut_fell; }
+    int64_t hold_region(int i) const { return has(i) ? ar_.lanes[(size_t)i].hold_region : -1; }
+    int64_t hold_glyph(int i) const { return has(i) ? ar_.lanes[(size_t)i].hold_glyph : -1; }
+    int64_t hold_contact(int i) const { return has(i) ? ar_.lanes[(size_t)i].contact : -1; }
+    double hold_p2_thick(int i) const { return has(i) ? ar_.lanes[(size_t)i].p2thick : 0; }
+    int64_t hold_p2_run(int i) const { return has(i) ? ar_.lanes[(size_t)i].p2run : 0; }
+    int64_t hold_p2_total(int i) const { return has(i) ? ar_.lanes[(size_t)i].p2total : 0; }
+    bool hold_capped(int i) const { return has(i) && ar_.lanes[(size_t)i].capped; }
+    bool lane_unfit(int i) const { return has(i) && ar_.lanes[(size_t)i].unfit; }
+    bool lane_redone(int i) const { return has(i) && ar_.lanes[(size_t)i].redone; }
+    int lane_redo_cut(int i) const { return has(i) ? ar_.lanes[(size_t)i].redo_cut : -1; }
+    int64_t lane_bound(int i) const { return has(i) ? bound(ar_.lanes[(size_t)i]) : -1; }
+    bool words() const { return ar_.worded && !ar_.lanes.empty(); }
     int lane_word(int i, int part) const
     {
-        return has(i) && part >= 0 && part < 2 ? lanes_[(size_t)i].w[part].line : -1;
+        return has(i) && part >= 0 && part < 2 ? ar_.lanes[(size_t)i].w[part].line : -1;
     }
-    uint32_t word_shapes() const { return word_shapes_; }
+    uint32_t word_shapes() const { return ar_.word_shapes; }
     size_t lane_bytes(int i) const;
     size_t words_bytes() const;
-    int lane_glyphs(int i) const { return has(i) ? (int)lanes_[(size_t)i].t.g.size() : 0; }
+    int lane_glyphs(int i) const { return has(i) ? (int)ar_.lanes[(size_t)i].t.g.size() : 0; }
     uint32_t lane_glyph_cp(int i, int g) const;
-    int lane_cut(int i) const { return has(i) ? lanes_[(size_t)i].t.cut : 0; }
+    int lane_cut(int i) const { return has(i) ? ar_.lanes[(size_t)i].t.cut : 0; }
     Rect lane_glyph_box(int i, int g) const;
     int pieces_drawn(int i) const;
     void set_trim(bool on) { trim_ = on; }
@@ -530,21 +538,21 @@ public:
     }
     void set_entry_hold(bool on) { entry_ = on; }
     static bool derived(int scene) { return scene == J || scene == L; }
-    bool lane_gave(int i) const { return has(i) && lanes_[(size_t)i].gave; }
-    int arrange_most() const { return most_; }
+    bool lane_gave(int i) const { return has(i) && ar_.lanes[(size_t)i].gave; }
+    int arrange_most() const { return ar_.most; }
     void set_redo(bool on, bool keep = true)
     {
         redo_ = on;
         redo_keep_ = keep;
     }
     void render_lane(Canvas& c, int i, int64_t now, Rect r);
-    int lane_alpha(int i, int64_t now) const { return has(i) ? alpha(lanes_[(size_t)i], now) : 0; }
+    int lane_alpha(int i, int64_t now) const { return has(i) ? alpha(ar_.lanes[(size_t)i], now) : 0; }
     Pt pen(int i, int64_t now) const;
-    Pt drawn_pen(int i) const { return has(i) ? lanes_[(size_t)i].drawn : Pt{kNoPen, kNoPen}; }
-    Pt fine_pen(int i, int64_t now) const { return has(i) ? fine_of(lanes_[(size_t)i], now) : Pt{kNoPen, kNoPen}; }
+    Pt drawn_pen(int i) const { return has(i) ? ar_.lanes[(size_t)i].drawn : Pt{kNoPen, kNoPen}; }
+    Pt fine_pen(int i, int64_t now) const { return has(i) ? fine_of(ar_.lanes[(size_t)i], now) : Pt{kNoPen, kNoPen}; }
     int phase(int i, int64_t now) const;
     int phase_code(int i, int j) const;
-    bool tile_ready(int i) const { return has(i) && tile_of(lanes_[(size_t)i]); }
+    bool tile_ready(int i) const { return has(i) && tile_of(ar_.lanes[(size_t)i]); }
     const Image* tile_image(int i, int phase, const uint8_t** cov) const;
     size_t lane_tile_bytes(int i) const;
     struct RasterView {
@@ -741,6 +749,41 @@ private:
         bool redone = false;
         int redo_cut = -1;
     };
+    struct Arranged {
+        std::vector<Lane> lanes;
+        std::vector<Cross> crosses;
+        int cross_left = 0, pack_passes = 0, glyph_steps = 0, redo_steps = 0, most = 0;
+        int64_t step_at = -1;
+        std::string title, artist, album;
+        bool bluetooth = false;
+        std::shared_ptr<const Words> words;
+        int start = -1;
+        int64_t start_pos = -1;
+        uint32_t word_shapes = 0;
+        bool worded = false;
+        std::mt19937 rng;
+        int scene = E;
+        int64_t scene_at = 0, gap = 0;
+        bool latch_due = false;
+        int64_t asked_at = -1, first_at = -1;
+        int64_t read_p = -1, read_at = 0;
+        bool read = false, read_run = false;
+    };
+    struct Lead {
+        Arranged ar;
+        int pin = -1, pin_from = -1, walk_at = 0;
+        bool walk = false;
+        uint8_t seams = 0;
+        uint32_t seed = 0, faces = 0;
+        int64_t at = -1;
+    };
+    bool lead_match(const Lead& d, int64_t at, int64_t& from) const;
+    uint8_t seams() const
+    {
+        return (uint8_t)(trim_ | cjk_ << 1 | redo_ << 2 | redo_keep_ << 3 | time_keep_ << 4 | give_ << 5 | entry_ << 6 |
+                         cut_ << 7);
+    }
+    static size_t bytes_of(const Lane& l);
     void lay(Lane& l);
     void reshape(Lane& l, int part);
     std::string src_text(const Lane& l, int part, const std::string& time) const;
@@ -748,7 +791,7 @@ private:
     void place(Lane& l);
     void begin(int scene, int64_t at, bool first, int64_t now);
     void lay_scene(int64_t now);
-    int64_t pos_read() const { return read_ ? read_p_ : pos_ ? pos_() : -1; }
+    int64_t pos_read() const { return ar_.read ? ar_.read_p : pos_ ? pos_() : -1; }
     void assign();
     int start_line(const Words& w, int64_t p) const;
     bool shape_word(Verse& w, const Spec& sp, int part, std::string s, int line);
@@ -1151,16 +1194,14 @@ private:
     static void mv_build(MvAtlas& j);
 
     Fonts& fonts_;
-    bool shown_ = false, bluetooth_ = false;
+    bool shown_ = false;
     int64_t hide_at_ = -1;
     Tween fade_;
-    std::string title_, artist_, album_, want_title_, want_artist_, want_album_;
+    std::string want_title_, want_artist_, want_album_;
     bool want_bluetooth_ = false;
-    std::vector<Lane> lanes_;
-    int cross_left_ = 0, pack_passes_ = 0, glyph_steps_ = 0, redo_steps_ = 0, most_ = 0;
+    Arranged ar_;
+    std::unique_ptr<Lead> lead_;
     mutable uint32_t occupy_calls_ = 0, occupy_copies_ = 0;
-    std::vector<Cross> crosses_;
-    int64_t step_at_ = -1;
     std::vector<Held> window_;
     std::unordered_map<uint64_t, uint32_t> index_;
     uint32_t mark_ = 0, sync_rasters_ = 0, time_lays_ = 0, tile_sync_ = 0, tile_late_ = 0;
@@ -1170,25 +1211,17 @@ private:
     std::function<int64_t()> pos_;
     std::function<int64_t(int64_t)> pos_at_;
     std::function<bool()> run_;
-    int64_t read_p_ = -1, read_at_ = 0;
-    bool read_ = false, read_run_ = false;
-    std::shared_ptr<const Words> want_words_, words_;
-    int start_ = -1;
-    int64_t start_pos_ = -1;
-    uint32_t word_shapes_ = 0;
-    bool worded_ = false, trim_ = true, cjk_ = true, redo_ = true, redo_keep_ = true, time_keep_ = true, give_ = true,
-         entry_ = true, cut_ = true;
+    std::shared_ptr<const Words> want_words_;
+    bool trim_ = true, cjk_ = true, redo_ = true, redo_keep_ = true, time_keep_ = true, give_ = true, entry_ = true,
+         cut_ = true;
     std::function<Art()> art_;
     uint32_t slot_waits_ = 0, thumb_draws_ = 0, swaps_ = 0;
     uint64_t swap_room_ = 0;
     uint32_t seed_ = 1;
-    std::mt19937 rng_;
-    int scene_ = E, pin_ = -1, walk_at_ = 0;
+    int pin_ = -1, walk_at_ = 0;
     bool walk_ = false, warming_ = false, warmed_ = false;
-    int64_t scene_at_ = 0, gap_ = 0;
-    bool after_change_ = false, latch_due_ = false;
-    int64_t asked_at_ = -1;
-    int64_t shown_at_ = -1, first_at_ = -1, from_at_ = -1;
+    bool after_change_ = false;
+    int64_t shown_at_ = -1, from_at_ = -1;
     fx from_scale_ = 0, from_page_ = 0;
     int64_t start_at_ = -1, ask_from_ = -1, ready_at_ = -1, light_at_ = -1, hold_at_ = -1, black_ = 0;
     int64_t cut_due_ = -1, key_until_ = -1;

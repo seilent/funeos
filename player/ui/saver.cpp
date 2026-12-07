@@ -1085,13 +1085,14 @@ void Saver::show(int64_t now, int64_t at)
     Scope scope(Fit::Kept, "saver");
     if (shown_)
         return;
+    std::unique_ptr<Lead> lead = std::move(lead_);
     shown_ = true;
     warmed_ = false;
     ilude_scene_ = false;
     shown_at_ = now;
     hide_at_ = -1;
     fade_.run(now, fade_.at(now), kOne, ms(tok::motion_saverFade), Curve::Linear);
-    rng_.seed(seed_);
+    ar_.rng.seed(seed_);
     stepped_ = false;
     leg_ = GLeg::None;
     if (mv_want_) {
@@ -1108,13 +1109,23 @@ void Saver::show(int64_t now, int64_t at)
     full_ = true;
     start_at_ = cut_due_ = key_until_ = -1;
     after_change_ = false;
-    first_at_ = at + uniform(rng_, tok::motion_saverWordDelayMin, tok::motion_saverWordDelayMax);
-    word_shapes_ = 0;
-    {
-        prof::Scope ps(prof::SaverScene);
-        begin(draw(false), first_at_, true, now);
+    int64_t from = -1;
+    const char* why = !lead ? "none" : lead->at != at ? "late" : !lead_match(*lead, now, from) ? "key" : nullptr;
+    if (why) {
+        ar_.first_at = at + uniform(ar_.rng, tok::motion_saverWordDelayMin, tok::motion_saverWordDelayMax);
+        ar_.word_shapes = 0;
+        {
+            prof::Scope ps(prof::SaverScene);
+            begin(draw(false), ar_.first_at, true, now);
+        }
+        log_info("funeos: saver lead built %s\n", why);
+    } else {
+        ar_ = std::move(lead->ar);
+        pin_ = lead->pin;
+        ar_.start_pos = from;
+        log_info("funeos: saver lead taken\n");
     }
-    latch_due_ = false;
+    ar_.latch_due = false;
     mark_++;
     prof::Scope ps(prof::SaverAsk);
     want_all(now);
@@ -1123,6 +1134,7 @@ void Saver::show(int64_t now, int64_t at)
 size_t Saver::warm(int64_t at)
 {
     Scope scope(Fit::Kept, "saver");
+    lead_.reset();
     if (!fonts_.worker() || visible(at) || mv_want_)
         return 0;
     drop_window();
@@ -1135,14 +1147,17 @@ size_t Saver::warm(int64_t at)
     s.pos_ = pos_;
     s.pos_at_ = pos_at_;
     s.run_ = run_;
-    s.trim_ = trim_;
+    seams_to(s);
     s.pin_ = pin_;
     s.walk_ = walk_;
     s.walk_at_ = walk_at_;
     s.warming_ = true;
-    s.rng_.seed(seed_);
-    s.first_at_ = at + uniform(s.rng_, tok::motion_saverWordDelayMin, tok::motion_saverWordDelayMax);
-    s.begin(s.draw(false), s.first_at_, true, at);
+    s.ar_ = ar_;
+    s.ar_.rng.seed(seed_);
+    s.ar_.first_at = at + uniform(s.ar_.rng, tok::motion_saverWordDelayMin, tok::motion_saverWordDelayMax);
+    s.ar_.word_shapes = 0;
+    s.begin(s.draw(false), s.ar_.first_at, true, at);
+    lead_ = std::make_unique<Lead>(Lead{s.ar_, s.pin_, pin_, walk_at_, walk_, seams(), seed_, fonts_.face_gen(), at});
     s.mark_++;
     s.want_all(at);
     window_ = std::move(s.window_);
@@ -1158,8 +1173,42 @@ size_t Saver::warm(int64_t at)
 
 void Saver::drop_warm(int64_t now)
 {
-    if (!visible(now))
-        drop_window();
+    if (visible(now))
+        return;
+    drop_window();
+    lead_.reset();
+}
+
+bool Saver::lead_match(const Lead& d, int64_t at, int64_t& from) const
+{
+    if (d.seed != seed_ || d.pin_from != pin_ || d.walk != walk_ || d.walk_at != walk_at_ || d.seams != seams() ||
+        d.faces != fonts_.face_gen() || d.ar.title != want_title_ || d.ar.artist != want_artist_ ||
+        d.ar.album != want_album_ || d.ar.bluetooth != want_bluetooth_ || d.ar.words != want_words_)
+        return false;
+    int64_t p = mv_raw(at);
+    bool run = run_ && run_();
+    from = p >= 0 && run ? std::max<int64_t>(0, p + d.ar.scene_at - at) : p;
+    if (run != d.ar.read_run || (d.ar.words ? start_line(*d.ar.words, from) : -1) != d.ar.start)
+        return false;
+    std::string tm = p < 0 ? std::string() : format_time(p);
+    int64_t len = secs_ms(length(d.ar.scene));
+    auto grow = [len](int64_t v) {
+        return v >= 0 && ((v < 600000 && v + len >= 600000) || (v < 3600000 && v + len >= 3600000));
+    };
+    for (const Lane& l : d.ar.lanes)
+        if ((l.spec->src == Src::Time || l.spec->src2 == Src::Time) && (l.time != tm || grow(p) != grow(d.ar.read_p)))
+            return false;
+    return true;
+}
+
+size_t Saver::lead_bytes() const
+{
+    if (!lead_)
+        return 0;
+    size_t n = sizeof(Lead) + lead_->ar.lanes.capacity() * sizeof(Lane) + lead_->ar.crosses.capacity() * sizeof(Cross);
+    for (const Lane& l : lead_->ar.lanes)
+        n += bytes_of(l);
+    return n;
 }
 
 void Saver::hide(int64_t now)
@@ -1167,7 +1216,7 @@ void Saver::hide(int64_t now)
     Scope scope(Fit::Kept, "saver");
     if (!shown_)
         return;
-    for (Lane& l : lanes_)
+    for (Lane& l : ar_.lanes)
         if (!lane_in(l, now))
             l.skip = true;
     shown_ = false;
@@ -1178,7 +1227,7 @@ void Saver::hide(int64_t now)
 
 bool Saver::lit(int64_t now) const
 {
-    for (const Lane& l : lanes_)
+    for (const Lane& l : ar_.lanes)
         if (lane_in(l, now) && alpha(l, now) > 0 && (l.spec->src != Src::Art || tile_of(l)))
             return true;
     return false;
@@ -1208,7 +1257,7 @@ void Saver::release()
         text = text || m.job;
     for (const MvSlot& m : mv_page_)
         text = text || m.job;
-    if (!ground_ && !whole_ && !frame_ && !spare_ && !mv_laid_ && !text && window_.empty() && lanes_.empty())
+    if (!ground_ && !whole_ && !frame_ && !spare_ && !mv_laid_ && !text && window_.empty() && ar_.lanes.empty())
         return;
     release_lanes(-1);
     release_ground();
@@ -1222,8 +1271,8 @@ void Saver::release_lanes(int64_t now)
         else
             leg_at_ = light_at_ >= 0 && stage(now) != Stage::Cut ? np_zoom() : now;
     }
-    bool held = !lanes_.empty() || (!warmed_ && !window_.empty());
-    lanes_.clear();
+    bool held = !ar_.lanes.empty() || (!warmed_ && !window_.empty());
+    ar_.lanes.clear();
     mv_text_drop();
     mv_card_ = MvSlot{};
     mv_card_key_.clear();
@@ -1412,22 +1461,22 @@ void Saver::set_track(const std::string& title, const std::string& artist, const
     want_artist_ = artist;
     want_album_ = album;
     want_bluetooth_ = bluetooth;
-    if (shown_ && !lanes_.empty() && bluetooth == bluetooth_)
+    if (shown_ && !ar_.lanes.empty() && bluetooth == ar_.bluetooth)
         return;
-    if (title == title_ && artist == artist_ && album == album_ && bluetooth == bluetooth_)
+    if (title == ar_.title && artist == ar_.artist && album == ar_.album && bluetooth == ar_.bluetooth)
         return;
-    bool t = title != title_, a = artist != artist_, b = album != album_;
+    bool t = title != ar_.title, a = artist != ar_.artist, b = album != ar_.album;
     auto one = [&](Src x) {
         return (t && (x == Src::Title || x == Src::First)) || (a && x == Src::Artist) || (b && x == Src::Album);
     };
     auto uses = [&](const Spec& s) { return one(s.src) || one(s.src2); };
-    title_ = title;
-    artist_ = artist;
-    album_ = album;
-    bluetooth_ = bluetooth;
-    for (Lane& l : lanes_) {
+    ar_.title = title;
+    ar_.artist = artist;
+    ar_.album = album;
+    ar_.bluetooth = bluetooth;
+    for (Lane& l : ar_.lanes) {
         bool word = l.w[0].line >= 0 || l.w[1].line >= 0;
-        if (word && l.t0 <= step_at_)
+        if (word && l.t0 <= ar_.step_at)
             continue;
         if (word)
             l.w[0] = l.w[1] = Verse{};
@@ -1440,8 +1489,8 @@ void Saver::set_track(const std::string& title, const std::string& artist, const
             l.skip = l.skip || (l.spec->src != Src::Art && l.t.g.empty());
         }
     }
-    if (shown_ && !lanes_.empty() && cut_due_ < 0 && start_at_ < 0)
-        arrange(step_at_);
+    if (shown_ && !ar_.lanes.empty() && cut_due_ < 0 && start_at_ < 0)
+        arrange(ar_.step_at);
     full_ = true;
 }
 
@@ -1519,11 +1568,11 @@ std::string Saver::src_text(const Lane& l, int part, const std::string& time) co
     if (l.w[part].line >= 0)
         return l.w[part].s;
     Src s = part ? l.spec->src2 : l.spec->src;
-    return s == Src::Title    ? title_
-           : s == Src::Artist ? artist_
-           : s == Src::Album  ? album_
+    return s == Src::Title    ? ar_.title
+           : s == Src::Artist ? ar_.artist
+           : s == Src::Album  ? ar_.album
            : s == Src::Time   ? time
-           : s == Src::First  ? first_char(title_)
+           : s == Src::First  ? first_char(ar_.title)
                               : std::string();
 }
 
@@ -1736,23 +1785,23 @@ void Saver::place(Lane& l)
 
 void Saver::take_strings()
 {
-    title_ = want_title_;
-    artist_ = want_artist_;
-    album_ = want_album_;
-    bluetooth_ = want_bluetooth_;
+    ar_.title = want_title_;
+    ar_.artist = want_artist_;
+    ar_.album = want_album_;
+    ar_.bluetooth = want_bluetooth_;
 }
 
 void Saver::begin(int scene, int64_t at, bool first, int64_t now)
 {
     take_strings();
-    words_ = want_words_;
-    asked_at_ = -1;
-    scene_ = scene;
-    scene_at_ = at;
-    gap_ = draw_gap(rng_);
-    latch_due_ = true;
-    lanes_.clear();
-    cross_left_ = pack_passes_ = 0;
+    ar_.words = want_words_;
+    ar_.asked_at = -1;
+    ar_.scene = scene;
+    ar_.scene_at = at;
+    ar_.gap = draw_gap(ar_.rng);
+    ar_.latch_due = true;
+    ar_.lanes.clear();
+    ar_.cross_left = ar_.pack_passes = 0;
     for (const Spec& sp : specs())
         if (sp.scene == scene) {
             Lane l;
@@ -1761,19 +1810,19 @@ void Saver::begin(int scene, int64_t at, bool first, int64_t now)
             l.out = scene_end();
             l.first = first;
             l.across = to_px(sp.across);
-            lanes_.push_back(std::move(l));
+            ar_.lanes.push_back(std::move(l));
         }
     lay_scene(now);
 }
 
 void Saver::lay_scene(int64_t now)
 {
-    read_p_ = mv_raw(now);
-    read_at_ = now;
-    read_run_ = run_ && run_();
-    read_ = true;
+    ar_.read_p = mv_raw(now);
+    ar_.read_at = now;
+    ar_.read_run = run_ && run_();
+    ar_.read = true;
     assign();
-    for (Lane& l : lanes_) {
+    for (Lane& l : ar_.lanes) {
         lay(l);
         l.skip = l.spec->src != Src::Art && l.t.g.empty();
         if (!l.skip)
@@ -1781,14 +1830,14 @@ void Saver::lay_scene(int64_t now)
     }
     arrange(-kNever);
     fit();
-    read_ = false;
+    ar_.read = false;
 }
 
 void Saver::reword(int64_t now)
 {
-    words_ = want_words_;
-    for (Lane& l : lanes_) {
-        l.t0 = scene_at_ + secs_ms(l.spec->in);
+    ar_.words = want_words_;
+    for (Lane& l : ar_.lanes) {
+        l.t0 = ar_.scene_at + secs_ms(l.spec->in);
         l.across = to_px(l.spec->across);
         l.span[0] = l.span[1] = Span{};
         l.kept = -1;
@@ -1830,7 +1879,7 @@ bool Saver::ink_run(const GlyphRun& r, int px)
 bool Saver::shape_word(Verse& w, const Spec& sp, int part, std::string s, int line)
 {
     TextStyle st = part_style(sp, part, cjk_);
-    word_shapes_++;
+    ar_.word_shapes++;
     w = Verse{};
     w.lay = fonts_.layout(st, s, Dir::Auto, 0);
     w.s = std::move(s);
@@ -1910,33 +1959,35 @@ uint32_t Saver::break_at(const Verse& w, const TextStyle& st, uint32_t b0, uint3
 
 void Saver::assign()
 {
-    worded_ = false;
-    start_ = -1;
-    for (Lane& l : lanes_) {
+    ar_.worded = false;
+    ar_.start = -1;
+    for (Lane& l : ar_.lanes) {
         l.w[0] = l.w[1] = Verse{};
         l.pieced = false;
     }
-    const Words* w = words_.get();
-    start_pos_ = read_p_ >= 0 && read_run_ ? std::max<int64_t>(0, read_p_ + scene_at_ - read_at_) : read_p_;
-    start_ = w ? start_line(*w, start_pos_) : -1;
-    if (start_ < 0)
+    const Words* w = ar_.words.get();
+    ar_.start_pos =
+        ar_.read_p >= 0 && ar_.read_run ? std::max<int64_t>(0, ar_.read_p + ar_.scene_at - ar_.read_at) : ar_.read_p;
+    ar_.start = w ? start_line(*w, ar_.start_pos) : -1;
+    if (ar_.start < 0)
         return;
     struct Slot {
         size_t lane;
         int part;
     };
     std::vector<Slot> slots;
-    for (size_t i = 0; i < lanes_.size(); i++)
+    for (size_t i = 0; i < ar_.lanes.size(); i++)
         for (int k = 0; k < 2; k++) {
-            const Spec& sp = *lanes_[i].spec;
+            const Spec& sp = *ar_.lanes[i].spec;
             int part = sp.speed >= 0 ? 1 - k : k;
             Src src = part ? sp.src2 : sp.src;
             if (src == Src::Title || src == Src::Artist || src == Src::Album)
                 slots.push_back({i, part});
         }
-    std::stable_sort(slots.begin(), slots.end(),
-                     [&](const Slot& a, const Slot& b) { return lanes_[a.lane].spec->in < lanes_[b.lane].spec->in; });
-    int n = w->lines(), cur = start_;
+    std::stable_sort(slots.begin(), slots.end(), [&](const Slot& a, const Slot& b) {
+        return ar_.lanes[a.lane].spec->in < ar_.lanes[b.lane].spec->in;
+    });
+    int n = w->lines(), cur = ar_.start;
     std::vector<std::string_view> taken;
     auto next = [&](std::string_view& text) {
         for (int pass = 0; pass < 2; pass++)
@@ -1954,7 +2005,7 @@ void Saver::assign()
     std::string rest;
     int rest_line = -1;
     for (const Slot& sl : slots) {
-        Lane& l = lanes_[sl.lane];
+        Lane& l = ar_.lanes[sl.lane];
         const Spec& sp = *l.spec;
         Verse& wd = l.w[sl.part];
         auto take = [&](std::string_view text, int line) {
@@ -1973,7 +2024,7 @@ void Saver::assign()
         }
         if (!got)
             continue;
-        worded_ = true;
+        ar_.worded = true;
         TextStyle st = part_style(sp, sl.part, cjk_);
         uint32_t len = (uint32_t)wd.s.size();
         if (sp.angle != 90 || ink_len(wd, st, 0, len) <= kPortraitH)
@@ -1990,12 +2041,12 @@ void Saver::assign()
             rest = std::string(stripped(std::string_view(wd.s).substr(y)));
         rest_line = wd.line;
     }
-    for (Lane& l : lanes_) {
+    for (Lane& l : ar_.lanes) {
         if (l.spec->src != Src::First)
             continue;
         const Verse* echo = nullptr;
         fx near = 0;
-        for (const Lane& k : lanes_)
+        for (const Lane& k : ar_.lanes)
             for (int part = 0; part < 2; part++) {
                 fx d = std::abs(k.spec->in - l.spec->in);
                 if ((part ? k.spec->src2 : k.spec->src) == Src::Title && (!echo || d < near)) {
@@ -2015,13 +2066,13 @@ void Saver::fit()
 {
     for (int pass = 0; pass < 7; pass++) {
         bool cut = false;
-        for (Lane& l : lanes_)
+        for (Lane& l : ar_.lanes)
             cut = piece_cut(l) || cut;
         if (!cut)
             break;
         again();
     }
-    for (Lane& l : lanes_)
+    for (Lane& l : ar_.lanes)
         cull(l);
 }
 
@@ -2064,8 +2115,8 @@ bool Saver::piece_cut(Lane& l)
 
 void Saver::again()
 {
-    for (Lane& l : lanes_) {
-        l.t0 = scene_at_ + secs_ms(l.spec->in);
+    for (Lane& l : ar_.lanes) {
+        l.t0 = ar_.scene_at + secs_ms(l.spec->in);
         l.across = to_px(l.spec->across);
         l.skip = l.spec->src != Src::Art && l.t.g.empty();
         if (!l.skip)
@@ -2156,16 +2207,16 @@ void Saver::cull(Lane& l)
 
 void Saver::arrange(int64_t from)
 {
-    int64_t ns = prof::mono_ns(), steps = 0, most = 0, now = step_at_;
+    int64_t ns = prof::mono_ns(), steps = 0, most = 0, now = ar_.step_at;
     int passes = 0;
-    step_at_ = from > -kNever ? step_at_ : -kNever;
-    int64_t p = pos_read(), len = scene_end() - scene_at_;
-    cross_left_ = 0;
-    for (Lane& l : lanes_) {
+    ar_.step_at = from > -kNever ? ar_.step_at : -kNever;
+    int64_t p = pos_read(), len = scene_end() - ar_.scene_at;
+    ar_.cross_left = 0;
+    for (Lane& l : ar_.lanes) {
         l.redone = false;
         l.redo_cut = -1;
     }
-    for (Lane& l : lanes_) {
+    for (Lane& l : ar_.lanes) {
         if (l.t0 <= from)
             continue;
         const Spec& sp = *l.spec;
@@ -2174,7 +2225,7 @@ void Saver::arrange(int64_t from)
             l.skip = sp.src != Src::Art && l.t.g.empty();
         }
         if (from > -kNever) {
-            l.t0 = std::max(scene_at_ + secs_ms(sp.in), from + 1);
+            l.t0 = std::max(ar_.scene_at + secs_ms(sp.in), from + 1);
             l.across = to_px(sp.across);
             l.span[0] = l.span[1] = Span{};
             l.kept = -1;
@@ -2199,34 +2250,34 @@ void Saver::arrange(int64_t from)
     }
     auto gaves = [&] {
         int g = 0;
-        for (const Lane& l : lanes_)
+        for (const Lane& l : ar_.lanes)
             g += l.gave;
         return g;
     };
     for (int pass = 0; pass < 7; pass++) {
         std::vector<int> kept;
-        for (const Lane& l : lanes_)
+        for (const Lane& l : ar_.lanes)
             kept.push_back(l.kept);
         int gave = gaves();
         pack(from);
-        for (Lane& l : lanes_)
+        for (Lane& l : ar_.lanes)
             if (l.t0 > from && !l.skip)
                 place(l);
         open_cut(from);
         schedule(from);
-        steps += glyph_steps_ + redo_steps_;
-        most = std::max<int64_t>(most, glyph_steps_ + redo_steps_);
+        steps += ar_.glyph_steps + ar_.redo_steps;
+        most = std::max<int64_t>(most, ar_.glyph_steps + ar_.redo_steps);
         passes++;
         bool cut = false;
-        for (size_t i = 0; i < lanes_.size(); i++)
-            cut = cut || lanes_[i].kept != kept[i];
+        for (size_t i = 0; i < ar_.lanes.size(); i++)
+            cut = cut || ar_.lanes[i].kept != kept[i];
         if ((!cut && gaves() == gave) || pass == 6)
             break;
-        cross_left_ = 0;
-        for (Lane& l : lanes_) {
+        ar_.cross_left = 0;
+        for (Lane& l : ar_.lanes) {
             if (l.t0 <= from)
                 continue;
-            l.t0 = std::max(scene_at_ + secs_ms(l.spec->in), from + 1);
+            l.t0 = std::max(ar_.scene_at + secs_ms(l.spec->in), from + 1);
             l.across = to_px(l.spec->across);
             l.block = l.gave ? l.block : Blocker{};
             l.skip = (l.spec->src != Src::Art && l.t.g.empty()) || l.gave;
@@ -2234,18 +2285,18 @@ void Saver::arrange(int64_t from)
                 place(l);
         }
     }
-    most_ = (int)most;
-    step_at_ = now;
+    ar_.most = (int)most;
+    ar_.step_at = now;
     if (!log_info_on())
         return;
     int held = 0, unfit = 0;
-    for (size_t i = 0; i < lanes_.size(); i++) {
-        held += !lanes_[i].skip && lane_hold((int)i) > 0;
-        unfit += lanes_[i].unfit;
+    for (size_t i = 0; i < ar_.lanes.size(); i++) {
+        held += !ar_.lanes[i].skip && lane_hold((int)i) > 0;
+        unfit += ar_.lanes[i].unfit;
     }
     log_info("funeos: saver arrange %s glyph steps %lld in %d passes, cap %d per pass, max pass %lld, holds %d, "
              "unfit %d, gave %d, %.1f ms\n",
-             name(scene_), (long long)steps, passes, kGlyphSteps, (long long)most, held, unfit, gaves(),
+             name(ar_.scene), (long long)steps, passes, kGlyphSteps, (long long)most, held, unfit, gaves(),
              (prof::mono_ns() - ns) / 1e6);
 }
 
@@ -2553,18 +2604,18 @@ void Saver::keep_glyphs(Lane& l, const std::vector<G>& g, int cut, const Span* b
 int Saver::anchor() const
 {
     bool diag = false;
-    for (const Lane& l : lanes_)
+    for (const Lane& l : ar_.lanes)
         diag = diag || (!l.skip && turned(l.spec->angle));
     int a = -1;
-    for (size_t i = 0; i < lanes_.size(); i++) {
-        const Spec& sp = *lanes_[i].spec;
-        if (lanes_[i].skip || sp.src == Src::Art || sp.angle == 90 || turned(sp.angle) != diag)
+    for (size_t i = 0; i < ar_.lanes.size(); i++) {
+        const Spec& sp = *ar_.lanes[i].spec;
+        if (ar_.lanes[i].skip || sp.src == Src::Art || sp.angle == 90 || turned(sp.angle) != diag)
             continue;
         if (a < 0) {
             a = (int)i;
             continue;
         }
-        const Spec& as = *lanes_[(size_t)a].spec;
+        const Spec& as = *ar_.lanes[(size_t)a].spec;
         bool g = sp.size >= tok::saverGiantCjk, ag = as.size >= tok::saverGiantCjk;
         if (diag ? !ag && (g || sp.size > as.size) : sp.size > as.size)
             a = (int)i;
@@ -2575,22 +2626,22 @@ int Saver::anchor() const
 void Saver::open_cut(int64_t from)
 {
     int f = -1;
-    for (size_t i = 0; i < lanes_.size(); i++) {
-        const Lane& l = lanes_[i];
-        if (!l.skip && l.spec->angle != 90 && (f < 0 || l.spec->in < lanes_[(size_t)f].spec->in))
+    for (size_t i = 0; i < ar_.lanes.size(); i++) {
+        const Lane& l = ar_.lanes[i];
+        if (!l.skip && l.spec->angle != 90 && (f < 0 || l.spec->in < ar_.lanes[(size_t)f].spec->in))
             f = (int)i;
     }
-    if (f < 0 || lanes_[(size_t)f].t0 <= from)
+    if (f < 0 || ar_.lanes[(size_t)f].t0 <= from)
         return;
     int64_t lim = secs_ms(tok::motion_saverOpenHold);
     auto held = [&](int only) {
         std::vector<Need> v;
-        for (size_t k = 0; k < lanes_.size(); k++) {
+        for (size_t k = 0; k < ar_.lanes.size(); k++) {
             Need nd;
             nd.k = (int)k;
             nd.kind = kP1;
-            if ((only < 0 || (size_t)only == k) && !lanes_[k].skip && lanes_[k].spec->angle == 90 &&
-                region(lanes_[(size_t)f], lanes_[k], nd))
+            if ((only < 0 || (size_t)only == k) && !ar_.lanes[k].skip && ar_.lanes[k].spec->angle == 90 &&
+                region(ar_.lanes[(size_t)f], ar_.lanes[k], nd))
                 v.push_back(nd);
         }
         return v.empty() ? (int64_t)0 : settle(f, v, kNever, false);
@@ -2598,8 +2649,8 @@ void Saver::open_cut(int64_t from)
     if (held(-1) <= lim)
         return;
     std::vector<std::pair<int64_t, size_t>> order;
-    for (size_t v = 0; v < lanes_.size(); v++) {
-        const Lane& V = lanes_[v];
+    for (size_t v = 0; v < ar_.lanes.size(); v++) {
+        const Lane& V = ar_.lanes[v];
         if (!V.skip && V.spec->angle == 90 && V.spec->src != Src::Art && V.t0 > from)
             order.push_back({-held((int)v), v});
     }
@@ -2607,7 +2658,7 @@ void Saver::open_cut(int64_t from)
     for (const std::pair<int64_t, size_t>& o : order) {
         if (held(-1) <= lim)
             break;
-        Lane& V = lanes_[o.second];
+        Lane& V = ar_.lanes[o.second];
         std::vector<G> full = V.t.g;
         int fcut = V.t.cut, n = (int)full.size();
         Span base[2] = {V.span[0], V.span[1]};
@@ -2634,30 +2685,30 @@ void Saver::open_cut(int64_t from)
 
 void Saver::pack(int64_t from)
 {
-    size_t n = lanes_.size();
+    size_t n = ar_.lanes.size();
     std::vector<int64_t> tn(n);
-    auto text = [&](size_t i) { return lanes_[i].spec->src != Src::Art; };
-    auto moves = [&](size_t i) { return !lanes_[i].skip && lanes_[i].t0 > from; };
+    auto text = [&](size_t i) { return ar_.lanes[i].spec->src != Src::Art; };
+    auto moves = [&](size_t i) { return !ar_.lanes[i].skip && ar_.lanes[i].t0 > from; };
     for (size_t i = 0; i < n; i++)
-        tn[i] = to_px(lanes_[i].spec->across);
+        tn[i] = to_px(ar_.lanes[i].spec->across);
     std::vector<size_t> up;
     for (size_t i = 0; i < n; i++)
-        if (!lanes_[i].skip && lanes_[i].spec->angle == 90 && text(i))
+        if (!ar_.lanes[i].skip && ar_.lanes[i].spec->angle == 90 && text(i))
             up.push_back(i);
     std::sort(up.begin(), up.end(), [&](size_t x, size_t y) { return tn[x] != tn[y] ? tn[x] < tn[y] : x < y; });
     if (up.size() >= 2 && moves(up[1])) {
-        const Lane& I = lanes_[up[0]];
-        Lane& O = lanes_[up[1]];
+        const Lane& I = ar_.lanes[up[0]];
+        Lane& O = ar_.lanes[up[1]];
         int64_t gap = O.across - I.across + (int64_t)(I.t.top - O.t.bottom) * kOne;
         if (gap < kOne)
             O.across += kOne - gap;
     }
     int a = anchor();
-    if (a < 0 || !turned(lanes_[(size_t)a].spec->angle))
+    if (a < 0 || !turned(ar_.lanes[(size_t)a].spec->angle))
         return;
-    int axis = lanes_[(size_t)a].spec->angle;
+    int axis = ar_.lanes[(size_t)a].spec->angle;
     auto nominal = [&](size_t i, int64_t& t, int64_t& b) {
-        const Lane& L = lanes_[i];
+        const Lane& L = ar_.lanes[i];
         int64_t base = L.across - (L.spec->top ? (int64_t)L.t.top * kOne : 0);
         t = base + (int64_t)L.t.top * kOne;
         b = base + (int64_t)L.t.bottom * kOne;
@@ -2675,7 +2726,7 @@ void Saver::pack(int64_t from)
     int64_t tlo = 0, thi = 0;
     bool any = false, seen = false, fixed = false;
     for (size_t i = 0; i < n; i++) {
-        if (lanes_[i].skip || lanes_[i].spec->angle != axis)
+        if (ar_.lanes[i].skip || ar_.lanes[i].spec->angle != axis)
             continue;
         fixed = fixed || !moves(i);
         int64_t t = 0, b = 0;
@@ -2694,13 +2745,13 @@ void Saver::pack(int64_t from)
     else if (seen && !fixed && tlo < -lim)
         sh = std::min(-lim - tlo, std::max<int64_t>(0, lim - hi));
     for (size_t i = 0; i < n && sh; i++)
-        if (!lanes_[i].skip && lanes_[i].spec->angle == axis)
-            lanes_[i].across += sh;
+        if (!ar_.lanes[i].skip && ar_.lanes[i].spec->angle == axis)
+            ar_.lanes[i].across += sh;
 }
 
 void Saver::spans_of(int y, const Need& nd, std::vector<Seg>& ys, std::vector<Seg>& ks) const
 {
-    const Lane &Y = lanes_[(size_t)y], &K = lanes_[(size_t)nd.k];
+    const Lane &Y = ar_.lanes[(size_t)y], &K = ar_.lanes[(size_t)nd.k];
     ys.clear();
     ks.clear();
     if (K.skip || (K.spec->src != Src::Art && K.t.g.empty()))
@@ -2725,14 +2776,14 @@ bool Saver::lane_spans(int y, int k, std::vector<std::pair<int64_t, int64_t>>& y
     Need nd;
     nd.k = k;
     nd.kind = kP2;
-    if (!has(y) || !has(k) || !region(lanes_[(size_t)y], lanes_[(size_t)k], nd))
+    if (!has(y) || !has(k) || !region(ar_.lanes[(size_t)y], ar_.lanes[(size_t)k], nd))
         return false;
     std::vector<Seg> a, b;
     spans_of(y, nd, a, b);
     for (const Seg& s : a)
-        ys.push_back({s.a - scene_at_, s.b - scene_at_});
+        ys.push_back({s.a - ar_.scene_at, s.b - ar_.scene_at});
     for (const Seg& s : b)
-        ks.push_back({s.a - scene_at_, s.b - scene_at_});
+        ks.push_back({s.a - ar_.scene_at, s.b - ar_.scene_at});
     return true;
 }
 
@@ -2889,11 +2940,11 @@ bool Saver::lane_spans(int y, int k, Spans& out) const
     out = Spans{};
     if (!has(y) || !has(k) || y == k)
         return false;
-    const Lane& K = lanes_[(size_t)k];
+    const Lane& K = ar_.lanes[(size_t)k];
     Need nd;
     nd.k = k;
     nd.kind = kP2;
-    if (!region(lanes_[(size_t)y], K, nd))
+    if (!region(ar_.lanes[(size_t)y], K, nd))
         return false;
     out.u0 = nd.rk0;
     out.u1 = nd.rk1;
@@ -2924,7 +2975,7 @@ Saver::Break Saver::lane_break(int i) const
 {
     if (!has(i))
         return Break{};
-    const Lane& l = lanes_[(size_t)i];
+    const Lane& l = ar_.lanes[(size_t)i];
     return Break{l.brk_copy, l.brk_keep, (int)brk_add(l)};
 }
 
@@ -2932,7 +2983,7 @@ bool Saver::try_break(int i, int copy, int keep, int add)
 {
     if (!has(i))
         return false;
-    Lane& l = lanes_[(size_t)i];
+    Lane& l = ar_.lanes[(size_t)i];
     int n = (int)l.t.g.size();
     bool fwd = l.spec->speed >= 0;
     if (l.skip || l.spec->src == Src::Art || !l.period || l.count || l.brk_copy || copy < 1 || keep < 1 ||
@@ -2944,9 +2995,9 @@ bool Saver::try_break(int i, int copy, int keep, int add)
                      !time_kept(l, fwd ? n - keep : 0, fwd ? n : keep) ||
                      !boundary(l, l.t.g, l.t.cut, fwd ? n - keep : keep, true)))
         return false;
-    if (lane_in(l, step_at_)) {
+    if (lane_in(l, ar_.step_at)) {
         int c0, c1;
-        lane_copy_range(l, step_at_, c0, c1);
+        lane_copy_range(l, ar_.step_at, c0, c1);
         if (c1 >= (keep < n ? copy - 1 : copy))
             return false;
     }
@@ -2961,14 +3012,14 @@ void Saver::undo_break(int i)
 {
     if (!has(i))
         return;
-    Lane& l = lanes_[(size_t)i];
+    Lane& l = ar_.lanes[(size_t)i];
     l.brk_copy = l.brk_keep = 0;
     l.brk_edge = l.brk_start = 0;
 }
 
 bool Saver::touches_ok(int y, const Need& nd, Probe* pr) const
 {
-    const Lane &Y = lanes_[(size_t)y], &K = lanes_[(size_t)nd.k];
+    const Lane &Y = ar_.lanes[(size_t)y], &K = ar_.lanes[(size_t)nd.k];
     std::vector<Seg> ys, ks, on;
     spans_of(y, nd, ys, ks);
     for (const Seg& s : ys)
@@ -2988,7 +3039,7 @@ bool Saver::touches_ok(int y, const Need& nd, Probe* pr) const
     std::vector<Box> by, bk;
     std::vector<Quad> q;
     for (const Seg& s : on) {
-        int64_t t = scene_at_ + std::max<int64_t>(0, (s.a - scene_at_ + kGridMs - 1) / kGridMs) * kGridMs;
+        int64_t t = ar_.scene_at + std::max<int64_t>(0, (s.a - ar_.scene_at + kGridMs - 1) / kGridMs) * kGridMs;
         for (t = std::max(t, last + kGridMs); t <= s.b; t += kGridMs) {
             if (pr && pr->steps >= pr->left) {
                 pr->capped = true;
@@ -3013,8 +3064,8 @@ bool Saver::touches_ok(int y, const Need& nd, Probe* pr) const
                     }
                     dist = std::min(dist, std::hypot(std::max(0.0, -w), std::max(0.0, -h)));
                 }
-            if (shared && pr && pr->at0 && (pr->contact < 0 || t - scene_at_ < pr->contact))
-                pr->contact = t - scene_at_;
+            if (shared && pr && pr->at0 && (pr->contact < 0 || t - ar_.scene_at < pr->contact))
+                pr->contact = t - ar_.scene_at;
             if (shared && pr && pr->at0 && nd.kind == kP2)
                 pr->thick = std::max(pr->thick, thick);
             if (nd.kind == kP1 && (shared || dist < gap))
@@ -3041,7 +3092,7 @@ bool Saver::touches_ok(int y, const Need& nd, Probe* pr) const
 int64_t Saver::settle(int y, const std::vector<Need>& v, int64_t cap, bool glyphs, Probe* pr,
                       std::unordered_map<uint64_t, bool>* seen)
 {
-    Lane& Y = lanes_[(size_t)y];
+    Lane& Y = ar_.lanes[(size_t)y];
     size_t m = v.size();
     std::vector<std::vector<Seg>> ys(m), ks(m);
     for (size_t j = 0; j < m; j++)
@@ -3101,7 +3152,7 @@ Saver::Blocker Saver::blame(int y, const std::vector<Need>& v, int64_t by)
     }
     if (!w)
         return r;
-    const Lane& K = lanes_[(size_t)w->k];
+    const Lane& K = ar_.lanes[(size_t)w->k];
     bool p3 = w->kind >= kP3;
     r.lane = w->k;
     r.keep = p3 ? clears(K, K.umin / 65536.0, K.umax / 65536.0, -1e18, 1e18, by, r.len64)
@@ -3129,18 +3180,19 @@ int Saver::pick_cut(const Lane& K, const std::vector<G>& full, int fcut, int mos
 
 int Saver::lane_pick_cut(int i, int most, int least) const
 {
-    return has(i) ? pick_cut(lanes_[(size_t)i], lanes_[(size_t)i].t.g, lanes_[(size_t)i].t.cut, most, least) : 0;
+    return has(i) ? pick_cut(ar_.lanes[(size_t)i], ar_.lanes[(size_t)i].t.g, ar_.lanes[(size_t)i].t.cut, most, least)
+                  : 0;
 }
 
 int64_t Saver::cut_blocker(int y, const std::vector<Need>& v, int64_t cap, int64_t from, int least, bool search)
 {
     if (!cut_)
         return kNever;
-    Lane& Y = lanes_[(size_t)y];
-    Y.block = blame(y, v, scene_at_ + secs_ms(Y.spec->in));
+    Lane& Y = ar_.lanes[(size_t)y];
+    Y.block = blame(y, v, ar_.scene_at + secs_ms(Y.spec->in));
     if (Y.block.lane < 0)
         return kNever;
-    Lane& K = lanes_[(size_t)Y.block.lane];
+    Lane& K = ar_.lanes[(size_t)Y.block.lane];
     if (K.spec->src == Src::Art || K.t0 <= from || (K.period && !K.count) || K.t.g.size() < 2)
         return kNever;
     std::vector<G> full = K.t.g;
@@ -3213,7 +3265,7 @@ int64_t Saver::cut_blocker(int y, const std::vector<Need>& v, int64_t cap, int64
             x1 = std::max(x1, full[(size_t)i].ox + full[(size_t)i].box.x1);
         }
     K.kept = pick;
-    K.cut_by = chose < 0 ? -1 : chose - scene_at_;
+    K.cut_by = chose < 0 ? -1 : chose - ar_.scene_at;
     K.cut_fell = fell;
     Y.block.keep = pick;
     Y.block.len64 = x1 > x0 ? (int64_t)(x1 - x0) * 64 : 0;
@@ -3222,12 +3274,12 @@ int64_t Saver::cut_blocker(int y, const std::vector<Need>& v, int64_t cap, int64
 
 bool Saver::leads(int y, int skip) const
 {
-    const Lane& Y = lanes_[(size_t)y];
+    const Lane& Y = ar_.lanes[(size_t)y];
     int a = anchor();
-    if (a < 0 || !turned(Y.spec->angle) || Y.spec->angle != -lanes_[(size_t)a].spec->angle)
+    if (a < 0 || !turned(Y.spec->angle) || Y.spec->angle != -ar_.lanes[(size_t)a].spec->angle)
         return true;
-    for (size_t m = 0; m < lanes_.size(); m++) {
-        const Lane& M = lanes_[m];
+    for (size_t m = 0; m < ar_.lanes.size(); m++) {
+        const Lane& M = ar_.lanes[m];
         Need nd;
         if ((int)m == skip || M.skip || M.spec->src == Src::Art || M.t.g.empty() || M.spec->angle != -Y.spec->angle ||
             !region(Y, M, nd))
@@ -3243,13 +3295,13 @@ bool Saver::leads(int y, int skip) const
 
 void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
 {
-    if (lanes_[(size_t)y].skip || v.empty())
+    if (ar_.lanes[(size_t)y].skip || v.empty())
         return;
-    Lane& Y = lanes_[(size_t)y];
+    Lane& Y = ar_.lanes[(size_t)y];
     bool cut = false, tile = Y.spec->src == Src::Art;
     size_t m = v.size();
     for (size_t j = 0; tile && j < m; j++)
-        if (v[j].kind == kP2 && lanes_[(size_t)v[j].k].brk_copy && lanes_[(size_t)v[j].k].t0 > from)
+        if (v[j].kind == kP2 && ar_.lanes[(size_t)v[j].k].brk_copy && ar_.lanes[(size_t)v[j].k].t0 > from)
             undo_break(v[j].k);
     int64_t cap = bound(Y);
     std::unordered_map<uint64_t, bool> seen;
@@ -3257,9 +3309,9 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
         int64_t d = settle(y, v, cap, false);
         if (d > 0 && d != kNever) {
             Probe pr;
-            pr.left = kGlyphSteps - glyph_steps_;
+            pr.left = kGlyphSteps - ar_.glyph_steps;
             int64_t g = pr.left > 0 ? settle(y, v, d - 1, true, &pr, &seen) : kNever;
-            glyph_steps_ += pr.steps;
+            ar_.glyph_steps += pr.steps;
             Y.capped = pr.left <= 0 || pr.capped;
             Y.hold_region = d;
             d = g == kNever ? d : g;
@@ -3284,7 +3336,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
         std::vector<std::vector<std::vector<Seg>>> ks(m);
         std::vector<std::pair<double, double>> runs;
         for (size_t j = 0; j < m; j++) {
-            const Lane& K = lanes_[(size_t)v[j].k];
+            const Lane& K = ar_.lanes[(size_t)v[j].k];
             rep[j] = v[j].kind == kP2 && K.spec->src != Src::Art && K.period && !K.count && !K.brk_copy &&
                      !K.t.g.empty() && px_of(K.spec->speed) != 0;
             spans_of(y, v[j], ys[j], kall[j]);
@@ -3296,9 +3348,9 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
             }
         }
         Probe pr;
-        pr.left = kGlyphSteps - glyph_steps_;
+        pr.left = kGlyphSteps - ar_.glyph_steps;
         auto hit = [&](size_t j, int64_t d, const std::vector<Seg>& on, int64_t dt) {
-            int64_t out = lanes_[(size_t)v[j].k].out;
+            int64_t out = ar_.lanes[(size_t)v[j].k].out;
             for (const Seg& s : ys[j]) {
                 int64_t a = s.a + d, b = std::min(s.b + d, Y.out);
                 for (const Seg& k : on) {
@@ -3316,7 +3368,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
             if (!rep[j])
                 ok = !hit(j, d, kall[j], 0);
             for (size_t c = 0; rep[j] && ok && c < ks[j].size(); c++)
-                if (f.k < 0 || (int)c != f.copy - 1 || f.keep >= (int)lanes_[(size_t)f.k].t.g.size())
+                if (f.k < 0 || (int)c != f.copy - 1 || f.keep >= (int)ar_.lanes[(size_t)f.k].t.g.size())
                     ok = !hit(j, d, ks[j][c], f.k >= 0 && (int)c >= f.copy ? f.dt : 0);
             if (ok || f.k >= 0 || entry)
                 return ok;
@@ -3332,7 +3384,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
             return ok;
         };
         auto shift_for = [&](size_t j, int64_t d, int copy, int keep, Fix& f) {
-            const Lane& K = lanes_[(size_t)v[j].k];
+            const Lane& K = ar_.lanes[(size_t)v[j].k];
             double sp = std::abs(px_of(K.spec->speed));
             std::vector<int64_t> dts{0};
             for (size_t c = (size_t)copy; c < ks[j].size(); c++)
@@ -3356,7 +3408,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
             return false;
         };
         auto kept_by = [&](size_t j, int c, int64_t by) {
-            const Lane& K = lanes_[(size_t)v[j].k];
+            const Lane& K = ar_.lanes[(size_t)v[j].k];
             const Need& nd = v[j];
             int s = K.spec->speed >= 0 ? 1 : -1, n = (int)K.t.g.size(), keep = 0;
             double gap = px_of(tok::saverCrossGap), off = -s * (double)lane_copy_off(K, c);
@@ -3372,7 +3424,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
         };
         auto hold_for = [&](size_t j, int64_t d, Fix& f) {
             int k = v[j].k;
-            const Lane& K = lanes_[(size_t)k];
+            const Lane& K = ar_.lanes[(size_t)k];
             Need nd;
             nd.k = y;
             nd.kind = kP2;
@@ -3404,7 +3456,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
             f = Fix{};
             if (clear(j, d, f))
                 return true;
-            int c = 0, n = (int)lanes_[(size_t)v[j].k].t.g.size();
+            int c = 0, n = (int)ar_.lanes[(size_t)v[j].k].t.g.size();
             while (rep[j] && c < (int)ks[j].size() && !hit(j, d, ks[j][(size_t)c], 0))
                 c++;
             bool at = rep[j] && c < (int)ks[j].size();
@@ -3417,7 +3469,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
             int64_t by = kNever;
             for (const Seg& s : ys[j])
                 by = std::min(by, s.a + d);
-            const Lane& K = lanes_[(size_t)v[j].k];
+            const Lane& K = ar_.lanes[(size_t)v[j].k];
             bool fwd = K.spec->speed >= 0, letter = false;
             std::string txt[2] = {src_text(K, 0, K.time), src_text(K, 1, K.time)};
             int most = std::min(kept_by(j, c, by), n - 1), pick = 0;
@@ -3453,9 +3505,9 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
         };
         auto others_ok = [&](const Fix& f) {
             int kk = f.k;
-            Lane& K = lanes_[(size_t)kk];
-            for (size_t o = 0; o < lanes_.size(); o++) {
-                const Lane& O = lanes_[o];
+            Lane& K = ar_.lanes[(size_t)kk];
+            for (size_t o = 0; o < ar_.lanes.size(); o++) {
+                const Lane& O = ar_.lanes[o];
                 int a = O.spec->angle;
                 bool cross = a == 90 ? K.spec->angle != 90 : turned(a) && a == -K.spec->angle;
                 Need nd;
@@ -3484,12 +3536,12 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
             size_t a = 0;
             for (; on && a < fs.size(); a++)
                 if (fs[a].hold)
-                    lanes_[(size_t)fs[a].k].t0 += fs[a].hold;
+                    ar_.lanes[(size_t)fs[a].k].t0 += fs[a].hold;
                 else if (!try_break(fs[a].k, fs[a].copy, fs[a].keep, fs[a].add))
                     break;
             for (size_t i = on ? a : fs.size(); !on && i > 0; i--)
                 if (fs[i - 1].hold)
-                    lanes_[(size_t)fs[i - 1].k].t0 -= fs[i - 1].hold;
+                    ar_.lanes[(size_t)fs[i - 1].k].t0 -= fs[i - 1].hold;
                 else
                     undo_break(fs[i - 1].k);
             return a;
@@ -3504,8 +3556,8 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
             for (size_t i = 0; ok && i < fs.size(); i++) {
                 if (!fs[i].hold)
                     continue;
-                lanes_[(size_t)fs[i].k].block = Blocker{y, 0, 0};
-                for (Cross& r : crosses_) {
+                ar_.lanes[(size_t)fs[i].k].block = Blocker{y, 0, 0};
+                for (Cross& r : ar_.crosses) {
                     r.am += r.m == fs[i].k && r.am >= 0 ? fs[i].hold : 0;
                     r.ax += r.x == fs[i].k && r.ax >= 0 ? fs[i].hold : 0;
                 }
@@ -3514,7 +3566,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
         };
         auto done = [&](int64_t d) {
             Y.t0 = t0;
-            glyph_steps_ += pr.steps;
+            ar_.glyph_steps += pr.steps;
             Y.capped = Y.capped || pr.capped;
             return d;
         };
@@ -3532,7 +3584,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
                     ends(j, c);
                 if (!rep[j])
                     continue;
-                const Lane& K = lanes_[(size_t)v[j].k];
+                const Lane& K = ar_.lanes[(size_t)v[j].k];
                 const Need& nd = v[j];
                 int s = K.spec->speed >= 0 ? 1 : -1, n = (int)K.t.g.size();
                 double gap = px_of(tok::saverCrossGap);
@@ -3599,7 +3651,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
             Fix none;
             if (!rep[j] || ks[j].empty() || !hit(j, 0, ks[j][0], 0) || clear(j, 0, none))
                 continue;
-            const Lane& K = lanes_[(size_t)v[j].k];
+            const Lane& K = ar_.lanes[(size_t)v[j].k];
             first = late || wait > K.period * 1000 / std::abs(px_of(K.spec->speed));
         }
         std::vector<Fix> fs, best;
@@ -3641,7 +3693,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
     if (d == kNever && tile) {
         std::vector<Need> once;
         for (const Need& nd : v) {
-            const Lane& K = lanes_[(size_t)nd.k];
+            const Lane& K = ar_.lanes[(size_t)nd.k];
             if (nd.kind == kP2 && K.spec->src != Src::Art && !(K.period && !K.count))
                 once.push_back(nd);
         }
@@ -3654,7 +3706,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
         };
         std::vector<Was> was;
         for (const Need& nd : once) {
-            const Lane& K = lanes_[(size_t)nd.k];
+            const Lane& K = ar_.lanes[(size_t)nd.k];
             was.push_back(Was{K.t.g, K.t.cut, K.kept, {K.span[0], K.span[1]}, K.cut_by, K.cut_fell});
         }
         if (!once.empty() && cut_blocker(y, once, cap, from, 1) != kNever) {
@@ -3664,7 +3716,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
                 d = way(d, false);
             cut = d != kNever;
             for (size_t j = 0; !cut && j < once.size(); j++) {
-                Lane& K = lanes_[(size_t)once[j].k];
+                Lane& K = ar_.lanes[(size_t)once[j].k];
                 if (K.kept == was[j].kept)
                     continue;
                 keep_glyphs(K, was[j].g, was[j].cut, was[j].span, 0, (int)was[j].g.size());
@@ -3674,27 +3726,27 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
             }
         }
     }
-    if (d == kNever && tile && entry_ && derived(scene_))
+    if (d == kNever && tile && entry_ && derived(ar_.scene))
         d = way(kNever, true);
     if (d == kNever && !tile) {
         d = cut_blocker(y, v, cap, from, 0);
         cut = d != kNever;
     }
     if (d == kNever && tile) {
-        Y.block = blame(y, v, scene_at_ + secs_ms(Y.spec->in));
+        Y.block = blame(y, v, ar_.scene_at + secs_ms(Y.spec->in));
         Y.unfit = !give_;
         Y.gave = give_;
         Y.skip = Y.skip || give_;
-        Y.t0 = std::max(scene_at_ + secs_ms(Y.spec->in), from + 1);
+        Y.t0 = std::max(ar_.scene_at + secs_ms(Y.spec->in), from + 1);
         return;
     }
     if (d == kNever) {
-        Y.block = blame(y, v, scene_at_ + secs_ms(Y.spec->in));
+        Y.block = blame(y, v, ar_.scene_at + secs_ms(Y.spec->in));
         int k = Y.block.lane;
         auto at = std::find_if(v.begin(), v.end(), [&](const Need& nd) { return nd.k == k; });
-        if (k >= 0 && at != v.end() && lanes_[(size_t)k].t0 > from && lanes_[(size_t)k].t0 >= Y.t0 &&
-            !lanes_[(size_t)k].skip) {
-            Lane& K = lanes_[(size_t)k];
+        if (k >= 0 && at != v.end() && ar_.lanes[(size_t)k].t0 > from && ar_.lanes[(size_t)k].t0 >= Y.t0 &&
+            !ar_.lanes[(size_t)k].skip) {
+            Lane& K = ar_.lanes[(size_t)k];
             Need nd;
             nd.k = y;
             nd.kind = at->kind;
@@ -3712,7 +3764,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
         if (give_ && !Y.period) {
             Y.gave = true;
             Y.skip = true;
-            Y.t0 = std::max(scene_at_ + secs_ms(Y.spec->in), from + 1);
+            Y.t0 = std::max(ar_.scene_at + secs_ms(Y.spec->in), from + 1);
             return;
         }
         Y.unfit = true;
@@ -3720,7 +3772,7 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
         return;
     }
     if (d > 0 && !cut) {
-        Blocker b = blame(y, v, scene_at_ + secs_ms(lanes_[(size_t)y].spec->in));
+        Blocker b = blame(y, v, ar_.scene_at + secs_ms(ar_.lanes[(size_t)y].spec->in));
         if (b.lane >= 0)
             Y.block = b;
     }
@@ -3729,10 +3781,10 @@ void Saver::hold(int y, const std::vector<Need>& v, int64_t from)
 
 void Saver::schedule(int64_t from)
 {
-    size_t n = lanes_.size();
-    crosses_.clear();
-    glyph_steps_ = redo_steps_ = 0;
-    for (Lane& l : lanes_) {
+    size_t n = ar_.lanes.size();
+    ar_.crosses.clear();
+    ar_.glyph_steps = ar_.redo_steps = 0;
+    for (Lane& l : ar_.lanes) {
         l.hold_region = l.hold_glyph = l.contact = -1;
         l.p2thick = 0;
         l.p2run = l.p2total = 0;
@@ -3746,17 +3798,17 @@ void Saver::schedule(int64_t from)
     std::vector<std::vector<Need>> need(n);
     std::vector<int64_t> wa(n), wb(n);
     for (size_t i = 0; i < n; i++)
-        ref_window(lanes_[i], wa[i], wb[i]);
+        ref_window(ar_.lanes[i], wa[i], wb[i]);
     auto live = [&](size_t i) {
-        return !lanes_[i].skip && (lanes_[i].spec->src == Src::Art || !lanes_[i].t.g.empty());
+        return !ar_.lanes[i].skip && (ar_.lanes[i].spec->src == Src::Art || !ar_.lanes[i].t.g.empty());
     };
-    auto text = [&](size_t i) { return lanes_[i].spec->src != Src::Art; };
-    auto started = [&](size_t i) { return lanes_[i].t0 <= from; };
+    auto text = [&](size_t i) { return ar_.lanes[i].spec->src != Src::Art; };
+    auto started = [&](size_t i) { return ar_.lanes[i].t0 <= from; };
     auto pair = [&](size_t y, size_t k, int kind) {
         Need v;
         v.k = (int)k;
         v.kind = kind;
-        if (kind < kP3 && !region(lanes_[y], lanes_[k], v))
+        if (kind < kP3 && !region(ar_.lanes[y], ar_.lanes[k], v))
             return;
         need[y].push_back(v);
     };
@@ -3765,53 +3817,53 @@ void Saver::schedule(int64_t from)
             return started(x);
         if (ax != az)
             return ax < az;
-        return lanes_[x].spec->in != lanes_[z].spec->in ? lanes_[x].spec->in < lanes_[z].spec->in : x < z;
+        return ar_.lanes[x].spec->in != ar_.lanes[z].spec->in ? ar_.lanes[x].spec->in < ar_.lanes[z].spec->in : x < z;
     };
     for (size_t y = 0; y < n; y++)
-        if (live(y) && !started(y) && lanes_[y].spec->angle != 90) {
+        if (live(y) && !started(y) && ar_.lanes[y].spec->angle != 90) {
             for (size_t k = 0; k < n; k++)
-                if (live(k) && lanes_[k].spec->angle == 90)
+                if (live(k) && ar_.lanes[k].spec->angle == 90)
                     pair(y, k, kP1);
             hold((int)y, need[y], from);
         }
     int a = anchor();
-    int axis = a >= 0 ? lanes_[(size_t)a].spec->angle : 0;
+    int axis = a >= 0 ? ar_.lanes[(size_t)a].spec->angle : 0;
     for (size_t x = 0; x < n && turned(axis); x++) {
-        if (!live(x) || lanes_[x].spec->angle != -axis)
+        if (!live(x) || ar_.lanes[x].spec->angle != -axis)
             continue;
         std::vector<size_t> mains;
         for (size_t m = 0; m < n; m++) {
             Need v;
-            if (live(m) && lanes_[m].spec->angle == axis && !(started(x) && started(m)) &&
-                region(lanes_[x], lanes_[m], v))
+            if (live(m) && ar_.lanes[m].spec->angle == axis && !(started(x) && started(m)) &&
+                region(ar_.lanes[x], ar_.lanes[m], v))
                 mains.push_back(m);
         }
         std::vector<char> first(mains.size(), 0);
-        bool redo = redo_ && text(x) && !lanes_[x].redone;
+        bool redo = redo_ && text(x) && !ar_.lanes[x].redone;
         std::vector<Lane> pre;
         std::vector<Cross> pc;
-        int64_t t0 = lanes_[x].t0;
-        int g0 = glyph_steps_;
+        int64_t t0 = ar_.lanes[x].t0;
+        int g0 = ar_.glyph_steps;
         size_t nv = need[x].size();
         Blocker held;
         auto rounds = [&] {
-            for (size_t round = 0; round <= mains.size() && !lanes_[x].skip; round++) {
+            for (size_t round = 0; round <= mains.size() && !ar_.lanes[x].skip; round++) {
                 bool more = false;
                 for (size_t j = 0; j < mains.size(); j++) {
                     Need v;
-                    if (first[j] || !region(lanes_[x], lanes_[mains[j]], v))
+                    if (first[j] || !region(ar_.lanes[x], ar_.lanes[mains[j]], v))
                         continue;
                     std::vector<Seg> sx, sm;
-                    occupy(lanes_[x], v.ry0, v.ry1, v.ryv0, v.ryv1, sx);
-                    occupy(lanes_[mains[j]], v.rk0, v.rk1, v.rkv0, v.rkv1, sm);
+                    occupy(ar_.lanes[x], v.ry0, v.ry1, v.ryv0, v.ryv1, sx);
+                    occupy(ar_.lanes[mains[j]], v.rk0, v.rk1, v.rkv0, v.rkv1, sm);
                     Cross r{(int)x, (int)mains[j], v.ry0, v.ry1, v.rk0, v.rk1,
-                            sx.empty() ? -1 : sx[0].a - scene_at_, sm.empty() ? -1 : sm[0].a - scene_at_, false};
+                            sx.empty() ? -1 : sx[0].a - ar_.scene_at, sm.empty() ? -1 : sm[0].a - ar_.scene_at, false};
                     bool tx = text(x) || started(x), tm = text(mains[j]) || started(mains[j]);
                     r.kept = !sx.empty() && !sm.empty() && (tx != tm ? tx : keeps(x, mains[j], sx[0].a, sm[0].a));
-                    auto at = std::find_if(crosses_.begin(), crosses_.end(),
+                    auto at = std::find_if(ar_.crosses.begin(), ar_.crosses.end(),
                                            [&](const Cross& c) { return c.x == r.x && c.m == r.m; });
-                    if (at == crosses_.end())
-                        crosses_.push_back(r);
+                    if (at == ar_.crosses.end())
+                        ar_.crosses.push_back(r);
                     else
                         *at = r;
                     if (sx.empty() || sm.empty() || r.kept)
@@ -3823,65 +3875,65 @@ void Saver::schedule(int64_t from)
                 if (!more)
                     break;
                 if (redo && pre.empty()) {
-                    pre = lanes_;
-                    pc = crosses_;
+                    pre = ar_.lanes;
+                    pc = ar_.crosses;
                 }
                 hold((int)x, need[x], from);
-                if (held.lane < 0 && !lanes_[x].unfit && !lanes_[x].gave && lanes_[x].t0 > t0)
-                    held = lanes_[x].block;
+                if (held.lane < 0 && !ar_.lanes[x].unfit && !ar_.lanes[x].gave && ar_.lanes[x].t0 > t0)
+                    held = ar_.lanes[x].block;
             }
         };
         rounds();
-        if (redo && !pre.empty() && (lanes_[x].unfit || lanes_[x].gave) && held.lane >= 0) {
-            std::vector<Lane> snap = lanes_;
-            std::vector<Cross> cs = crosses_;
+        if (redo && !pre.empty() && (ar_.lanes[x].unfit || ar_.lanes[x].gave) && held.lane >= 0) {
+            std::vector<Lane> snap = ar_.lanes;
+            std::vector<Cross> cs = ar_.crosses;
             std::vector<Need> nx = need[x], v;
             std::vector<char> fs = first;
-            int g1 = glyph_steps_;
-            lanes_ = pre;
-            crosses_ = pc;
-            glyph_steps_ = g0;
+            int g1 = ar_.glyph_steps;
+            ar_.lanes = pre;
+            ar_.crosses = pc;
+            ar_.glyph_steps = g0;
             need[x].resize(nv);
             std::fill(first.begin(), first.end(), 0);
             for (const Need& nd : nx)
                 if (nd.k == held.lane)
                     v.push_back(nd);
-            Lane& X = lanes_[x];
+            Lane& X = ar_.lanes[x];
             int64_t cap = std::min<int64_t>(bound(X), secs_ms(tok::motion_saverPass));
             bool cut = !v.empty() && cut_blocker((int)x, v, cap, from, 1, true) != kNever;
             X.block = pre[x].block;
             if (cut)
                 rounds();
-            if (!cut || lanes_[x].unfit || lanes_[x].gave || !redo_keep_) {
-                redo_steps_ += glyph_steps_ - g0;
-                lanes_ = snap;
-                crosses_ = cs;
+            if (!cut || ar_.lanes[x].unfit || ar_.lanes[x].gave || !redo_keep_) {
+                ar_.redo_steps += ar_.glyph_steps - g0;
+                ar_.lanes = snap;
+                ar_.crosses = cs;
                 need[x] = nx;
                 first = fs;
-                glyph_steps_ = g1;
+                ar_.glyph_steps = g1;
             } else {
-                redo_steps_ += g1 - g0;
-                lanes_[x].redo_cut = held.lane;
+                ar_.redo_steps += g1 - g0;
+                ar_.lanes[x].redo_cut = held.lane;
             }
-            lanes_[x].redone = true;
+            ar_.lanes[x].redone = true;
         }
-        for (size_t j = 0; j < mains.size() && !lanes_[x].skip; j++)
+        for (size_t j = 0; j < mains.size() && !ar_.lanes[x].skip; j++)
             if (!first[j]) {
                 pair(mains[j], x, kP2);
                 hold((int)mains[j], need[mains[j]], from);
             }
     }
     std::vector<char> seen(n * n, 0);
-    pack_passes_ = 0;
+    ar_.pack_passes = 0;
     for (size_t pass = 0; pass <= n * n; pass++) {
-        pack_passes_++;
+        ar_.pack_passes++;
         bool found = false;
         std::vector<int64_t> ca(n), cb(n);
         for (size_t i = 0; i < n; i++)
-            window(lanes_[i], ca[i], cb[i]);
+            window(ar_.lanes[i], ca[i], cb[i]);
         for (size_t x = 0; x < n; x++)
             for (size_t z = x + 1; z < n; z++) {
-                const Lane &X = lanes_[x], &Z = lanes_[z];
+                const Lane &X = ar_.lanes[x], &Z = ar_.lanes[z];
                 int ang = X.spec->angle;
                 if (seen[x * n + z] || !live(x) || !live(z) || text(x) != text(z) || ang != Z.spec->angle ||
                     ang == 90 || (started(x) && started(z)) || !(ca[x] < cb[z] && ca[z] < cb[x]) ||
@@ -3912,12 +3964,12 @@ int Saver::draw(bool other)
     if (walk_)
         return walk_at_;
     if (!other)
-        return std::uniform_int_distribution<int>(0, kTemplates - 1)(rng_);
-    int n = std::uniform_int_distribution<int>(0, kTemplates - 2)(rng_);
-    return n >= scene_ ? n + 1 : n;
+        return std::uniform_int_distribution<int>(0, kTemplates - 1)(ar_.rng);
+    int n = std::uniform_int_distribution<int>(0, kTemplates - 2)(ar_.rng);
+    return n >= ar_.scene ? n + 1 : n;
 }
 
-int64_t Saver::scene_end() const { return scene_at_ + secs_ms(length(scene_)); }
+int64_t Saver::scene_end() const { return ar_.scene_at + secs_ms(length(ar_.scene)); }
 
 int64_t Saver::out_at() const { return hold_at_ < 0 ? kNever : hold_at_ + ms(tok::motion_saverNpHold); }
 
@@ -3925,7 +3977,7 @@ int64_t Saver::next_at() const
 {
     if (start_at_ >= 0)
         return hold_at_ < 0 ? kNever : out_at() + ms(tok::motion_saverFade) + black_;
-    return scene_end() + ms(tok::motion_saverWhoosh) + gap_;
+    return scene_end() + ms(tok::motion_saverWhoosh) + ar_.gap;
 }
 
 Saver::Stage Saver::stage(int64_t now) const
@@ -3944,7 +3996,7 @@ Saver::Stage Saver::stage(int64_t now) const
     }
     if (cut_due_ >= 0)
         return now < cut_due_ ? Stage::Whoosh : Stage::Cut;
-    if (now < scene_at_)
+    if (now < ar_.scene_at)
         return Stage::Gap;
     if (now < scene_end())
         return Stage::Scene;
@@ -3956,7 +4008,7 @@ Saver::Stage Saver::stage(int64_t now) const
 void Saver::step(int64_t now)
 {
     Scope scope(Fit::Kept, "saver");
-    step_at_ = now;
+    ar_.step_at = now;
     settle_tiles(now);
     if (!visible(now) || hiding())
         return;
@@ -3995,14 +4047,14 @@ void Saver::step(int64_t now)
     }
     if (start_at_ < 0 && cut_due_ < 0)
         while (now >= scene_end() + ms(tok::motion_saverWhoosh)) {
-            int64_t at = scene_end() + ms(tok::motion_saverWhoosh) + gap_;
+            int64_t at = scene_end() + ms(tok::motion_saverWhoosh) + ar_.gap;
             ilude_scene_ = false;
             begin(draw(!std::exchange(after_change_, false)), at, false, now);
         }
-    if (!lanes_.empty() && now < scene_at_) {
-        int64_t p = pos_at_ ? pos_at_(scene_at_) : -1;
-        if (want_words_ != words_ ||
-            (words_ && std::abs(p - start_pos_) > kWordSlackMs && start_line(*words_, p) != start_))
+    if (!ar_.lanes.empty() && now < ar_.scene_at) {
+        int64_t p = pos_at_ ? pos_at_(ar_.scene_at) : -1;
+        if (want_words_ != ar_.words ||
+            (ar_.words && std::abs(p - ar_.start_pos) > kWordSlackMs && start_line(*ar_.words, p) != ar_.start))
             reword(now);
     }
     Stage st = stage(now);
@@ -4016,7 +4068,7 @@ void Saver::step(int64_t now)
     bool fill = (!(ground_ || whole_) || (by_frame_ && sharp_)) && !frame_ &&
                 (st == Stage::Gap || st == Stage::Scene || st == Stage::Whoosh);
     bool ilude = st == Stage::Cut || st == Stage::In || st == Stage::Hold || st == Stage::Out;
-    if (!same && (fill || st == Stage::Black || (st == Stage::Scene && latch_due_) ||
+    if (!same && (fill || st == Stage::Black || (st == Stage::Scene && ar_.latch_due) ||
                   (ilude && (!by_frame_ || board::kSaverGroundCut)))) {
         if (!by_frame_ && (ilude || st == Stage::Black)) {
             lay_band(now);
@@ -4051,10 +4103,10 @@ void Saver::step(int64_t now)
         full_ = true;
     }
     if (st == Stage::Scene)
-        latch_due_ = false;
+        ar_.latch_due = false;
     std::string tm;
     bool read = false;
-    for (Lane& l : lanes_) {
+    for (Lane& l : ar_.lanes) {
         bool soon = !l.skip && now < lane_on(l) && now >= lane_on(l) - kLeadMs;
         if (l.time.empty() || !(soon || lane_in(l, now)))
             continue;
@@ -4147,7 +4199,7 @@ void Saver::skip(int64_t now, int64_t window)
         return;
     switch (stage(now)) {
     case Stage::Scene:
-        for (Lane& l : lanes_) {
+        for (Lane& l : ar_.lanes) {
             l.skip = l.skip || l.t0 >= now;
             l.out = std::min(l.out, now);
         }
@@ -4170,7 +4222,7 @@ void Saver::cut(int64_t now)
     ilude_ = ilude_scene_ = false;
     start_at_ = ask_from_ = now;
     ready_at_ = light_at_ = hold_at_ = -1;
-    black_ = uniform(rng_, tok::motion_saverNpBlackMin, tok::motion_saverNpBlackMax);
+    black_ = uniform(ar_.rng, tok::motion_saverNpBlackMin, tok::motion_saverNpBlackMax);
     after_change_ = true;
     clear_lanes();
     take_strings();
@@ -4180,8 +4232,8 @@ void Saver::cut(int64_t now)
 
 void Saver::clear_lanes()
 {
-    bool swap = std::any_of(lanes_.begin(), lanes_.end(), [](const Lane& l) { return l.swap != nullptr; });
-    lanes_.clear();
+    bool swap = std::any_of(ar_.lanes.begin(), ar_.lanes.end(), [](const Lane& l) { return l.swap != nullptr; });
+    ar_.lanes.clear();
     if (swap && freed_)
         freed_();
 }
@@ -4507,15 +4559,15 @@ int64_t Saver::along(const Lane& l, int64_t at) const
     return l.u0 + (l.spec->speed >= 0 ? 1 : -1) * (int64_t)steps(l, at - l.t0) * step_len(l.spec->angle) / kPhases;
 }
 
-int64_t Saver::lane_on(const Lane& l) const { return l.spec->off ? scene_at_ + secs_ms(l.spec->on) : l.t0; }
+int64_t Saver::lane_on(const Lane& l) const { return l.spec->off ? ar_.scene_at + secs_ms(l.spec->on) : l.t0; }
 
 bool Saver::lane_in(const Lane& l, int64_t now) const
 {
-    if (l.skip || now < scene_at_)
+    if (l.skip || now < ar_.scene_at)
         return false;
     if (now < l.t0 || now < lane_on(l) || now >= l.out + ms(tok::motion_saverWhoosh))
         return false;
-    if (l.spec->off && (hiding() ? std::min(now, hide_at_) : now) >= scene_at_ + secs_ms(l.spec->off))
+    if (l.spec->off && (hiding() ? std::min(now, hide_at_) : now) >= ar_.scene_at + secs_ms(l.spec->off))
         return false;
     if (l.period && !l.count)
         return true;
@@ -4553,22 +4605,22 @@ int Saver::code_of(const Lane& l, int j, bool& down) const
 
 int Saver::phase(int i, int64_t now) const
 {
-    if (!has(i) || !lane_in(lanes_[(size_t)i], now))
+    if (!has(i) || !lane_in(ar_.lanes[(size_t)i], now))
         return -1;
-    return steps_now(lanes_[(size_t)i], now) % kPhases;
+    return steps_now(ar_.lanes[(size_t)i], now) % kPhases;
 }
 
 int Saver::phase_code(int i, int j) const
 {
     bool down = false;
-    return has(i) ? code_of(lanes_[(size_t)i], wrap(j, kPhases), down) : 0;
+    return has(i) ? code_of(ar_.lanes[(size_t)i], wrap(j, kPhases), down) : 0;
 }
 
 bool Saver::phases_ready(int i, int64_t at)
 {
     if (!has(i))
         return false;
-    Lane& l = lanes_[(size_t)i];
+    Lane& l = ar_.lanes[(size_t)i];
     Pt p = pen_of(l, at);
     if (p.x == kNoPen || l.spec->src == Src::Art)
         return true;
@@ -4593,7 +4645,7 @@ bool Saver::phases_ready(int i, int64_t at)
 Saver::Pt Saver::pen(int i, int64_t now) const
 {
     Scope scope(Fit::Kept, "saver");
-    return has(i) ? pen_of(lanes_[(size_t)i], now) : Pt{kNoPen, kNoPen};
+    return has(i) ? pen_of(ar_.lanes[(size_t)i], now) : Pt{kNoPen, kNoPen};
 }
 
 int64_t Saver::step_at(const Lane& l, int64_t now) const
@@ -4696,15 +4748,15 @@ int64_t Saver::lane_hold(int i) const
 {
     if (!has(i))
         return 0;
-    const Lane& l = lanes_[(size_t)i];
-    return l.t0 - scene_at_ - secs_ms(l.spec->in);
+    const Lane& l = ar_.lanes[(size_t)i];
+    return l.t0 - ar_.scene_at - secs_ms(l.spec->in);
 }
 
 int Saver::pieces(int i) const
 {
     if (!has(i))
         return 0;
-    const Lane& l = lanes_[(size_t)i];
+    const Lane& l = ar_.lanes[(size_t)i];
     return l.two ? 2 * l.count - l.half : l.count;
 }
 
@@ -4714,7 +4766,7 @@ void Saver::copy_range(int i, int64_t now, int& c0, int& c1) const
     c1 = -1;
     if (!lane_live(i, now))
         return;
-    const Lane& l = lanes_[(size_t)i];
+    const Lane& l = ar_.lanes[(size_t)i];
     lane_copy_range(l, now, c0, c1);
 }
 
@@ -4722,7 +4774,7 @@ int Saver::pieces_drawn(int i) const
 {
     if (!has(i))
         return 0;
-    const Lane& l = lanes_[(size_t)i];
+    const Lane& l = ar_.lanes[(size_t)i];
     if (l.skip || l.spec->src == Src::Art || l.t.g.empty())
         return 0;
     int s = l.spec->speed >= 0 ? 1 : -1, n = 0, copies = l.count ? l.count : l.period ? 255 : 1;
@@ -4740,11 +4792,10 @@ int Saver::pieces_drawn(int i) const
     return n;
 }
 
-size_t Saver::lane_bytes(int i) const
+size_t Saver::lane_bytes(int i) const { return has(i) ? bytes_of(ar_.lanes[(size_t)i]) : 0; }
+
+size_t Saver::bytes_of(const Lane& l)
 {
-    if (!has(i))
-        return 0;
-    const Lane& l = lanes_[(size_t)i];
     size_t n = (l.t.g.capacity() + l.ahead.capacity()) * sizeof(G);
     for (const Verse& w : l.w)
         n += w.run.g.capacity() * sizeof(GlyphRun::G) + w.box.capacity() * sizeof(Rect);
@@ -4753,7 +4804,7 @@ size_t Saver::lane_bytes(int i) const
 
 size_t Saver::words_bytes() const
 {
-    const Words* w = words_.get();
+    const Words* w = ar_.words.get();
     return w ? sizeof(Words) + w->text.capacity() + w->at.capacity() * sizeof(uint32_t) +
                    w->ms.capacity() * sizeof(int64_t)
              : 0;
@@ -4764,7 +4815,7 @@ int Saver::copy_glyphs(int i, int c, int& g0, int& g1) const
     g0 = g1 = 0;
     if (!has(i))
         return 0;
-    const Lane& l = lanes_[(size_t)i];
+    const Lane& l = ar_.lanes[(size_t)i];
     size_t a = 0, b = 0;
     lane_copy_glyphs(l, c, l.t.g, a, b);
     g0 = (int)a;
@@ -4816,7 +4867,7 @@ uint32_t Saver::lane_glyph_cp(int i, int g) const
 {
     if (g < 0 || g >= lane_glyphs(i))
         return 0;
-    const Lane& l = lanes_[(size_t)i];
+    const Lane& l = ar_.lanes[(size_t)i];
     return cp_at(src_text(l, g >= l.t.cut ? 1 : 0, l.time), l.t.g[(size_t)g].byte);
 }
 
@@ -4832,7 +4883,7 @@ Rect Saver::lane_glyph_box(int i, int g) const
 {
     if (g < 0 || g >= lane_glyphs(i))
         return {};
-    const G& x = lanes_[(size_t)i].t.g[(size_t)g];
+    const G& x = ar_.lanes[(size_t)i].t.g[(size_t)g];
     return x.box.empty() ? Rect{} : Rect{x.ox + x.box.x0, x.oy + x.box.y0, x.ox + x.box.x1, x.oy + x.box.y1};
 }
 
@@ -4840,7 +4891,7 @@ void Saver::glyph_quads(int i, int64_t now, std::vector<Quad>& out) const
 {
     out.clear();
     if (has(i))
-        quads_of(lanes_[(size_t)i], now, out);
+        quads_of(ar_.lanes[(size_t)i], now, out);
 }
 
 void Saver::boxes(const Lane& l, int64_t t, int angle, int64_t ox, int64_t oy, std::vector<Box>& out,
@@ -4868,7 +4919,7 @@ void Saver::render_lane(Canvas& c, int i, int64_t now, Rect r)
     r = r.intersect(kScreen);
     if (!lane_live(i, now) || r.empty())
         return;
-    Lane& l = lanes_[(size_t)i];
+    Lane& l = ar_.lanes[(size_t)i];
     Rect keep = c.clip();
     c.set_clip(r);
     draw_lane(c, l, pen_of(l, now), r, now);
@@ -5109,7 +5160,7 @@ void Saver::ask(int64_t now)
     Scope scope(Fit::Kept, "saver");
     if (!visible(now) || hiding())
         return;
-    asked_at_ = now;
+    ar_.asked_at = now;
     mark_++;
     fonts_.ahead_round();
     want_all(now);
@@ -5120,7 +5171,7 @@ void Saver::ask(int64_t now)
 
 void Saver::want_all(int64_t now)
 {
-    for (Lane& l : lanes_)
+    for (Lane& l : ar_.lanes)
         want(l, now);
     for (const Later& a : later_)
         hold(a, false);
@@ -5225,7 +5276,7 @@ bool Saver::cut(const Image& src, int w, int h, int angle, Pt dir, bool slot, Im
 void Saver::settle_tiles(int64_t now)
 {
     bool freed = false;
-    for (Lane& l : lanes_) {
+    for (Lane& l : ar_.lanes) {
         for (TileJob* j : {l.job.get(), l.swap.get()})
             if (j && !j->settled && j->done.load(std::memory_order_acquire)) {
                 j->settled = true;
@@ -5254,14 +5305,14 @@ void Saver::settle_tiles(int64_t now)
 
 uint64_t Saver::swap_id(const Lane& l) const
 {
-    return (uint64_t)(scene_at_ + 1) << 8 | (uint64_t)(&l - lanes_.data() + 1);
+    return (uint64_t)(ar_.scene_at + 1) << 8 | (uint64_t)(&l - ar_.lanes.data() + 1);
 }
 
 bool Saver::swap_due(const Lane& l, int64_t now) const
 {
     if (l.skip || l.took || !l.job || l.job->slot || l.swap || now >= lane_on(l))
         return false;
-    for (const Lane& o : lanes_)
+    for (const Lane& o : ar_.lanes)
         if (o.swap)
             return false;
     return true;
@@ -5270,7 +5321,7 @@ bool Saver::swap_due(const Lane& l, int64_t now) const
 uint64_t Saver::swap_want(int64_t now, size_t& bytes) const
 {
     bytes = 0;
-    for (const Lane& l : lanes_) {
+    for (const Lane& l : ar_.lanes) {
         if (l.spec->src != Src::Art || !swap_due(l, now))
             continue;
         Art a = art_ ? art_() : Art{};
@@ -5289,7 +5340,7 @@ bool Saver::slot_wanted(int64_t now) const
     int64_t lead = board::kSaverSlotLeadMs;
     if (start_at_ >= 0 || cut_due_ >= 0 || now >= scene_end() + ms(tok::motion_saverWhoosh) - lead)
         return true;
-    for (const Lane& l : lanes_) {
+    for (const Lane& l : ar_.lanes) {
         if (l.spec->src != Src::Art)
             continue;
         if ((l.job && l.job->slot && l.job->art) || (l.swap && l.swap->art) || swap_due(l, now))
@@ -5302,7 +5353,7 @@ bool Saver::slot_wanted(int64_t now) const
 
 const Image* Saver::tile_image(int i, int phase, const uint8_t** cov) const
 {
-    const TileJob* j = has(i) && phase >= 0 && phase < kPhases ? tile_of(lanes_[(size_t)i]) : nullptr;
+    const TileJob* j = has(i) && phase >= 0 && phase < kPhases ? tile_of(ar_.lanes[(size_t)i]) : nullptr;
     if (j && !j->span[phase].mem.empty())
         j = nullptr;
     if (cov)
@@ -5313,7 +5364,7 @@ const Image* Saver::tile_image(int i, int phase, const uint8_t** cov) const
 size_t Saver::lane_tile_bytes(int i) const
 {
     size_t n = 0;
-    const Lane* l = has(i) ? &lanes_[(size_t)i] : nullptr;
+    const Lane* l = has(i) ? &ar_.lanes[(size_t)i] : nullptr;
     if (!l || !l->job)
         return 0;
     if (tile_of(*l))
@@ -5344,7 +5395,7 @@ const Saver::TileJob* Saver::tile_of(const Lane& l)
 
 void Saver::prune(int64_t now)
 {
-    for (const Lane& l : lanes_)
+    for (const Lane& l : ar_.lanes)
         if (!l.skip && now >= l.out && now < l.out + ms(tok::motion_saverWhoosh)) {
             if (room_)
                 room_();
@@ -5377,7 +5428,7 @@ size_t Saver::window_bytes() const
 size_t Saver::tile_bytes() const
 {
     size_t n = 0;
-    for (size_t i = 0; i < lanes_.size(); i++)
+    for (size_t i = 0; i < ar_.lanes.size(); i++)
         n += lane_tile_bytes((int)i);
     return n;
 }
@@ -5420,7 +5471,7 @@ void Saver::mem_regions(std::vector<MemRegion>& out) const
             mem_region(out, "saver.mvfx", *v);
     for (const Held& h : window_)
         mem_region(out, "saver.window", h.r.cov);
-    for (const Lane& l : lanes_) {
+    for (const Lane& l : ar_.lanes) {
         const TileJob* swap = l.swap && l.swap->done.load(std::memory_order_acquire) ? l.swap.get() : nullptr;
         for (const TileJob* j : {tile_of(l), swap})
             for (int k = 0; j && k < kPhases; k++) {
@@ -5440,7 +5491,7 @@ Rect Saver::band(int i) const
     Scope scope(Fit::Kept, "saver");
     if (!has(i))
         return {};
-    const Lane& l = lanes_[(size_t)i];
+    const Lane& l = ar_.lanes[(size_t)i];
     if (l.skip)
         return {};
     if (l.spec->angle != 0)
@@ -5451,8 +5502,8 @@ Rect Saver::band(int i) const
 bool Saver::changed(int64_t now) const
 {
     Stage st = stage(now);
-    return full_ || st != drawn_stage_ || scene_ != drawn_scene_ || scene_at_ != drawn_scene_at_ || st == Stage::In ||
-           st == Stage::Out || st == Stage::Whoosh || ground_moving(now);
+    return full_ || st != drawn_stage_ || ar_.scene != drawn_scene_ || ar_.scene_at != drawn_scene_at_ ||
+           st == Stage::In || st == Stage::Out || st == Stage::Whoosh || ground_moving(now);
 }
 
 bool Saver::stale(int64_t now, bool pan) const
@@ -5465,7 +5516,7 @@ bool Saver::stale(int64_t now, bool pan) const
         return true;
     if (!pan)
         return false;
-    for (const Lane& l : lanes_)
+    for (const Lane& l : ar_.lanes)
         if (moved(l, now))
             return true;
     return false;
@@ -5476,7 +5527,7 @@ bool Saver::drifting(int64_t now) const
     Scope scope(Fit::Kept, "saver");
     if (mv_on_)
         return mv_moving(now) || mv_pos(now) != mv_drawn_;
-    for (const Lane& l : lanes_)
+    for (const Lane& l : ar_.lanes)
         if (drifted(l, now))
             return true;
     return false;
@@ -5488,10 +5539,10 @@ Rect Saver::damage(int64_t now) const
     if (changed(now))
         return kScreen;
     Rect d;
-    for (size_t i = 0; i < lanes_.size(); i++) {
-        if (!moved(lanes_[i], now))
+    for (size_t i = 0; i < ar_.lanes.size(); i++) {
+        if (!moved(ar_.lanes[i], now))
             continue;
-        if (lanes_[i].spec->angle != 0)
+        if (ar_.lanes[i].spec->angle != 0)
             return kScreen;
         d = d.unite(band((int)i));
     }
@@ -5507,7 +5558,7 @@ int64_t Saver::wake_at(int64_t now) const
             w = t;
     };
     bool timed = false;
-    for (const Lane& l : lanes_) {
+    for (const Lane& l : ar_.lanes) {
         take(step_at(l, now));
         timed = timed || (!l.time.empty() && lane_in(l, now));
     }
@@ -5541,21 +5592,21 @@ int64_t Saver::event_at(int64_t now) const
             take(ask_from_ + kAskHoldMs);
         }
     } else {
-        take(scene_at_);
+        take(ar_.scene_at);
         take(scene_end());
         take(scene_end() + ms(tok::motion_saverWhoosh));
     }
     int64_t ahead = 2 * kPhases * (int64_t)ms(tok::saver_aheadMs), lead = board::kSaverSlotLeadMs;
     if (lead && start_at_ < 0)
         take(scene_end() + ms(tok::motion_saverWhoosh) - lead);
-    for (const Lane& l : lanes_) {
+    for (const Lane& l : ar_.lanes) {
         if (!l.skip && now < lane_on(l))
             take(lane_on(l) - ahead);
         if (lead && !l.skip && !l.job && l.spec->src == Src::Art)
             take(lane_on(l) - kLeadMs - lead);
         if (!l.skip && l.spec->off) {
             take(lane_on(l));
-            take(scene_at_ + secs_ms(l.spec->off));
+            take(ar_.scene_at + secs_ms(l.spec->off));
         }
     }
     if (mv_on_)
@@ -5664,9 +5715,9 @@ void Saver::drew(int64_t now)
             e.shown = e.shown || mv_takes_due(e);
     }
     drawn_stage_ = stage(now);
-    drawn_scene_ = scene_;
-    drawn_scene_at_ = scene_at_;
-    if (walk_ && drawn_stage_ == Stage::Scene && scene_ == walk_at_)
+    drawn_scene_ = ar_.scene;
+    drawn_scene_at_ = ar_.scene_at;
+    if (walk_ && drawn_stage_ == Stage::Scene && ar_.scene == walk_at_)
         walk_at_ = (walk_at_ + 1) % kTemplates;
 }
 
@@ -5681,15 +5732,15 @@ void Saver::render(Canvas& c, int64_t now, Rect r)
     Rect keep = c.clip();
     c.set_clip(r);
     draw_ground(c, r, now);
-    bool fresh = asked_at_ != now;
+    bool fresh = ar_.asked_at != now;
     if (fresh) {
         mark_++;
         fonts_.ahead_round();
         want_all(now);
     }
     for (bool tiles : {false, true})
-        for (size_t i = 0; i < lanes_.size(); i++) {
-            Lane& l = lanes_[i];
+        for (size_t i = 0; i < ar_.lanes.size(); i++) {
+            Lane& l = ar_.lanes[i];
             if ((l.spec->src == Src::Art) != tiles)
                 continue;
             Pt p = pen_of(l, now);
@@ -7251,7 +7302,7 @@ void Saver::set_mv(bool on, bool known, int64_t now)
     if (!shown_ || !mv_on_ || on || !known)
         return;
     mv_on_ = false;
-    scene_at_ = now;
+    ar_.scene_at = now;
     mv_drop();
     mv_scratch_.reset();
     mv_text_drop();
@@ -7268,7 +7319,7 @@ void Saver::mv_begin()
     ilude_scene_ = false;
     start_at_ = cut_due_ = key_until_ = -1;
     after_change_ = false;
-    lanes_.clear();
+    ar_.lanes.clear();
     drop_window();
     mv_late_line();
     mv_plan_.reset();
@@ -9655,7 +9706,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     f.cut[1] = sub_cut;
     f.cut[2] = ruby_cut;
     f.cut[3] = lead_cut;
-    uint32_t seed = (uint32_t)hash64(title_, hash64(artist_));
+    uint32_t seed = (uint32_t)hash64(ar_.title, hash64(ar_.artist));
     bool after = l.pair >= 0 && l.pair < phrase && prior && !prior->ink.empty();
     bool ruled = kind == MvKind::Vert && (!rules.empty() || s.held || after);
     int64_t mid[32] = {};
@@ -10730,8 +10781,8 @@ bool Saver::mv_lay_credits(MvSlot& s)
     const MvLayout& lay = mv_layout(look, look.credits);
     TextStyle role{lay.plain ? Weight::Light : Weight::Bold, mv_px(lay.size, kMvF), 0,
                    lay.plain ? Case::Mixed : Case::Upper, false, lay.plain};
-    const std::pair<const char*, const std::string*> rows[] = {{"Title", &title_}, {"Artist", &artist_},
-                                                               {"Album", &album_}};
+    const std::pair<const char*, const std::string*> rows[] = {{"Title", &ar_.title}, {"Artist", &ar_.artist},
+                                                               {"Album", &ar_.album}};
     int em = role.px, low = mv_px(lay.size, kOne), step = std::max(1, px(fx_mul(tok::mvStep, kMvF))), gap = 0,
         pitch = 0;
     std::vector<GlyphRun> roles, names;
@@ -10845,7 +10896,7 @@ int64_t Saver::mv_card_ms() const { return ms(tok::motion_mvCardFade); }
 
 bool Saver::mv_lay_header(MvSlot& s, const MvLayout& lay)
 {
-    std::string t = artist_.empty() || title_.empty() ? artist_ + title_ : artist_ + "-" + title_;
+    std::string t = ar_.artist.empty() || ar_.title.empty() ? ar_.artist + ar_.title : ar_.artist + "-" + ar_.title;
     if (t.empty())
         return false;
     int m = fx_round(fx_mul(lay.box.tail, fx_int(kPortraitW)));
@@ -10854,11 +10905,11 @@ bool Saver::mv_lay_header(MvSlot& s, const MvLayout& lay)
     int gap = fx_round(fx_mul(lay.box.lead, fx_int(st.px))), width = std::max(1, kPortraitW - 2 * m - 2 * gap);
     GlyphRun run = fonts_.run(st, t, Dir::Auto);
     s.cut = run.width64 > (int64_t)width * 64;
-    bool both = !artist_.empty() && !title_.empty();
-    if (s.cut && both && fonts_.run(st, "…-" + title_, Dir::Auto).width64 <= (int64_t)width * 64)
-        run = mv_dots(st, artist_, width, "-" + title_);
+    bool both = !ar_.artist.empty() && !ar_.title.empty();
+    if (s.cut && both && fonts_.run(st, "…-" + ar_.title, Dir::Auto).width64 <= (int64_t)width * 64)
+        run = mv_dots(st, ar_.artist, width, "-" + ar_.title);
     else if (s.cut)
-        run = mv_dots(st, both ? title_ : t, width);
+        run = mv_dots(st, both ? ar_.title : t, width);
     int x0 = -(int)((run.width64 + 127) / 128), base = fonts_.ascent(st.px);
     for (const GlyphRun::G& q : run.g) {
         Rect b;
@@ -10939,12 +10990,13 @@ bool Saver::mv_lay_header(MvSlot& s, const MvLayout& lay)
 
 std::string Saver::mv_row_text(const MvTitleRow& r) const
 {
-    bool both = !title_.empty() && !artist_.empty();
-    return r.field == MvField::Title    ? title_
-           : r.field == MvField::Artist ? artist_
-           : r.field == MvField::Album  ? album_
-           : r.field == MvField::Header ? (both ? artist_ + "-" + title_ : artist_ + title_)
-           : r.field == MvField::Song   ? (both ? title_ + (r.joiner ? r.joiner : "") + artist_ : title_ + artist_)
+    bool both = !ar_.title.empty() && !ar_.artist.empty();
+    return r.field == MvField::Title    ? ar_.title
+           : r.field == MvField::Artist ? ar_.artist
+           : r.field == MvField::Album  ? ar_.album
+           : r.field == MvField::Header ? (both ? ar_.artist + "-" + ar_.title : ar_.artist + ar_.title)
+           : r.field == MvField::Song
+               ? (both ? ar_.title + (r.joiner ? r.joiner : "") + ar_.artist : ar_.title + ar_.artist)
            : r.field == MvField::Count  ? std::string("0123456789%")
                                         : std::string();
 }
@@ -11415,7 +11467,7 @@ bool Saver::mv_lay_page(MvSlot& s, const MvPageRec& r)
     for (size_t k = 0; k < s.g.size(); k++)
         rank[k] = (int64_t)k;
     if (lay.shuffle && !lay.typed) {
-        uint32_t h = (uint32_t)hash64(title_, hash64(artist_)) ^ (uint32_t)(r.page * 64 + r.row) * 0x9E3779B1u;
+        uint32_t h = (uint32_t)hash64(ar_.title, hash64(ar_.artist)) ^ (uint32_t)(r.page * 64 + r.row) * 0x9E3779B1u;
         for (size_t k = s.g.size(); k > 1; k--) {
             h ^= h << 13;
             h ^= h >> 17;
@@ -11720,12 +11772,12 @@ bool Saver::mv_page_set(int64_t now, int64_t pos)
         return false;
     }
     auto keyed = [&](std::string_view k) {
-        size_t a = title_.size(), b = artist_.size();
-        return k.size() == a + b + album_.size() + 2 && k.substr(0, a) == title_ && k[a] == '\n' &&
-               k.substr(a + 1, b) == artist_ && k[a + 1 + b] == '\n' && k.substr(a + b + 2) == album_;
+        size_t a = ar_.title.size(), b = ar_.artist.size();
+        return k.size() == a + b + ar_.album.size() + 2 && k.substr(0, a) == ar_.title && k[a] == '\n' &&
+               k.substr(a + 1, b) == ar_.artist && k[a + 1 + b] == '\n' && k.substr(a + b + 2) == ar_.album;
     };
     if (!mv_pages_ || mv_pages_->plan != mv_plan_ || !keyed(mv_pages_->key) || pos >= mv_pages_->due) {
-        std::string key = title_ + "\n" + artist_ + "\n" + album_;
+        std::string key = ar_.title + "\n" + ar_.artist + "\n" + ar_.album;
         std::shared_ptr<const MvPages> was = std::move(mv_pages_);
         int64_t open = was && was->open >= 0 ? was->open : ms(tok::motion_mvOpen);
         mv_pages_ = mv_pages(mv_plan_, key, pos, std::min(open, pos));
@@ -11994,12 +12046,12 @@ bool Saver::mv_lay_card(MvSlot& s)
     names.track64 = fx_round(fx_mul(tok::mvCardNameTracking, fx_int(names.px * 64)));
     auto inside = [&](const TextStyle& t) { return wide - 2 * fx_round(fx_mul(tok::mvPillPadX, fx_int(t.px))); };
     GlyphRun head, who;
-    if (!title_.empty()) {
+    if (!ar_.title.empty()) {
         auto lay_title = [&](fx g, TextStyle& t, GlyphRun& run) {
             t.px = mv_px(tok::mvCard, g);
             for (fx tr = tok::mvCardTracking;; tr -= std::min(tr, kOne)) {
                 t.track64 = to64(tr);
-                run = fonts_.run(t, title_, Dir::Auto);
+                run = fonts_.run(t, ar_.title, Dir::Auto);
                 if (run.width64 <= (int64_t)inside(t) * 64 || tr == 0)
                     break;
             }
@@ -12007,11 +12059,11 @@ bool Saver::mv_lay_card(MvSlot& s)
                  run.width64 > (int64_t)inside(t) * 64 && to_px(fx_mul(z, g)) > fx_mul(tok::minTextPx, g);) {
                 z -= tok::mvStep;
                 t.px = mv_px(z, g);
-                run = fonts_.run(t, title_, Dir::Auto);
+                run = fonts_.run(t, ar_.title, Dir::Auto);
             }
-            uint32_t kept = (uint32_t)title_.size();
+            uint32_t kept = (uint32_t)ar_.title.size();
             if (run.width64 > (int64_t)inside(t) * 64)
-                run = mv_dots(t, title_, inside(t), {}, &kept);
+                run = mv_dots(t, ar_.title, inside(t), {}, &kept);
             return kept;
         };
         uint32_t shown = lay_title(kOne, title, head);
@@ -12023,23 +12075,23 @@ bool Saver::mv_lay_card(MvSlot& s)
                 shown = more;
             }
         }
-        s.cut = shown < title_.size();
+        s.cut = shown < ar_.title.size();
         s.px = title.px;
         s.track = title.track64;
     }
-    if (!artist_.empty()) {
-        who = fonts_.run(names, artist_, Dir::Auto);
+    if (!ar_.artist.empty()) {
+        who = fonts_.run(names, ar_.artist, Dir::Auto);
         while (who.width64 > (int64_t)wide * 64 && names.px > mv_floor(kOne)) {
             names.px = std::max(mv_floor(kOne), names.px - step);
             names.track64 = fx_round(fx_mul(tok::mvCardNameTracking, fx_int(names.px * 64)));
-            who = fonts_.run(names, artist_, Dir::Auto);
+            who = fonts_.run(names, ar_.artist, Dir::Auto);
         }
     }
     int padx = fx_round(fx_mul(tok::mvPillPadX, fx_int(title.px)));
     int pady = fx_round(fx_mul(tok::mvPillPadY, fx_int(title.px)));
     int top = -fonts_.ascent(title.px), low = fonts_.descent(title.px);
     bool seen[4] = {};
-    for (const char *c = title_.data(), *e = c + title_.size(); c < e;)
+    for (const char *c = ar_.title.data(), *e = c + ar_.title.size(); c < e;)
         seen[mv_script(utf8_next(c, e))] = true;
     for (int k = 1, any = 0; k < 4; k++)
         if (seen[k]) {
@@ -12053,7 +12105,7 @@ bool Saver::mv_lay_card(MvSlot& s)
     int gap = std::max(1, fx_floor(fx_mul(tok::mvCardGap, fx_int(tall))));
     int base[2] = {pady - top, tall + gap + fonts_.ascent(names.px)}, half = 0;
     for (int r = 0; r < 2; r++) {
-        const std::string& t = r ? artist_ : title_;
+        const std::string& t = r ? ar_.artist : ar_.title;
         const TextStyle& st = r ? names : title;
         if (t.empty())
             continue;
@@ -12085,7 +12137,7 @@ bool Saver::mv_lay_card(MvSlot& s)
         return false;
     auto j = std::make_shared<MvAtlas>();
     j->g = s.g;
-    if (!title_.empty()) {
+    if (!ar_.title.empty()) {
         j->pill = {-half - padx, 0, half + padx, tall};
         j->line = std::max(1, fx_round(tok::mvCardRule));
     }
@@ -12100,7 +12152,7 @@ bool Saver::mv_lay_card(MvSlot& s)
     s.y = fit(fx_round(fx_mul(tok::mvCardY, fx_int(kPortraitH))) - tall / 2, m - j->ink.y0, kPortraitH - m - j->ink.y1);
     s.ink = {j->ink.x0 + s.x, j->ink.y0 + s.y, j->ink.x1 + s.x, j->ink.y1 + s.y};
     j->pad = (int)std::ceil(std_to_px(fx_mul(tok::mvHaloFade, kMvF)) / 65536.0) + 2;
-    j->cut = title_.empty() || artist_.empty() ? 0 : tall + gap / 2 - j->ink.y0 + j->pad;
+    j->cut = ar_.title.empty() || ar_.artist.empty() ? 0 : tall + gap / 2 - j->ink.y0 + j->pad;
     s.job = std::move(j);
     return true;
 }
@@ -12173,11 +12225,11 @@ void Saver::mv_hold(MvSlot& s, bool sync)
 void Saver::mv_want(int64_t now)
 {
     int64_t pos = std::max<int64_t>(0, mv_pos(now));
-    size_t tn = title_.size();
-    bool same = mv_card_key_.size() == tn + 1 + artist_.size() && !mv_card_key_.compare(0, tn, title_) &&
-                mv_card_key_[tn] == '\n' && !mv_card_key_.compare(tn + 1, std::string::npos, artist_) &&
+    size_t tn = ar_.title.size();
+    bool same = mv_card_key_.size() == tn + 1 + ar_.artist.size() && !mv_card_key_.compare(0, tn, ar_.title) &&
+                mv_card_key_[tn] == '\n' && !mv_card_key_.compare(tn + 1, std::string::npos, ar_.artist) &&
                 mv_card_style_ == mv_style_ && mv_card_phase_ == mv_card_phase(pos) &&
-                (mv_album(mv_look(mv_style_)) ? mv_card_album_ == album_ : mv_card_album_.empty());
+                (mv_album(mv_look(mv_style_)) ? mv_card_album_ == ar_.album : mv_card_album_.empty());
     const MvLook& lk = mv_look(mv_style_);
     if (lk.lamp < lk.n_sprites && mv_lab_ && mv_lab_->done.load(std::memory_order_acquire) && mv_lab_ != mv_lamp_lab_) {
         int lz = px(lk.sprites[lk.lamp].size);
@@ -12215,8 +12267,8 @@ void Saver::mv_want(int64_t now)
     if (!same || (mv_card_.job && flip)) {
         if (mv_card_.job)
             mv_card_swap(now, pos);
-        mv_card_key_ = title_ + "\n" + artist_;
-        mv_card_album_ = mv_album(mv_look(mv_style_)) ? album_ : std::string();
+        mv_card_key_ = ar_.title + "\n" + ar_.artist;
+        mv_card_album_ = mv_album(mv_look(mv_style_)) ? ar_.album : std::string();
         mv_card_style_ = mv_style_;
         mv_card_phase_ = mv_card_phase(pos);
         mv_card_ = MvSlot{};
@@ -13464,7 +13516,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         int k = std::min<int>(lay.glitch - 1, (int)((pos - off) * lay.glitch / std::max<int64_t>(1, out)));
         int n = std::max<int>(1, lay.bands), pd = j->pad, ha = a * sa >> 8;
         split(2 * n * units + 2 * rubies, 7 * n * hit);
-        uint32_t seed = (uint32_t)hash64(title_, hash64(artist_)) ^ (uint32_t)(s.phrase * 64 + k) * 0x9E3779B1u;
+        uint32_t seed = (uint32_t)hash64(ar_.title, hash64(ar_.artist)) ^ (uint32_t)(s.phrase * 64 + k) * 0x9E3779B1u;
         for (size_t i = 0; i < s.g.size() && i < j->unit.size(); i++) {
             size_t u = (size_t)j->unit[i];
             if (s.g[i].part == 2 || (i > 0 && j->unit[i - 1] == j->unit[i]) || u >= j->ubox.size())
@@ -14126,7 +14178,7 @@ void Saver::mv_sprite_ops(Frame& f, int64_t pos, const MvEvent& e, int a, uint16
         return;
     const MvSprite& sp = j->look->sprites[e.sprite];
     int turns = j->first[(size_t)e.sprite + 1] - j->first[e.sprite];
-    uint32_t seed = (uint32_t)hash64(title_, hash64(artist_));
+    uint32_t seed = (uint32_t)hash64(ar_.title, hash64(ar_.artist));
     double t = pos / 1000.0, v = px(sp.speed), fall = px(sp.fall), spin = sp.spin / 65536.0;
     MvQuads qd{f, op, end, kMvMask, mv_fx_drop_};
     for (int i = 0; i < sp.count; i++) {

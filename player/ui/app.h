@@ -2585,6 +2585,8 @@ private:
     bool saver_blur_t16(NpParts& parts) const;
     void land_saver(int64_t keep = -1);
     void saver_text();
+    void saver_strings(std::string& title, std::string& artist, std::string& album) const;
+    bool saver_lyr_held() const;
     int64_t saver_position() const;
     int64_t saver_position_at(int64_t at) const;
     bool saver_running() const;
@@ -4324,6 +4326,20 @@ private:
         }
     };
     SaverLyrKey saver_lyr_key_{0, UINT32_MAX - 1, 0, 0, false, false, 0};
+    struct SaverLead {
+        std::string title, artist, album;
+        uint64_t track = 0;
+        SaverLyrKey lyr;
+        bool mv = false;
+        bool operator==(const SaverLead& o) const
+        {
+            return title == o.title && artist == o.artist && album == o.album && track == o.track && lyr == o.lyr &&
+                   mv == o.mv;
+        }
+    };
+    SaverLead saver_lead_;
+    SaverLead saver_lead() const;
+    SaverLyrKey saver_lyr_want() const;
     int64_t phone_start_at_ = -1000000;
 #ifndef FD_ALSA
     std::string shot_saver_title_, shot_saver_artist_, shot_saver_album_, shot_vol_artist_, shot_vol_title_;

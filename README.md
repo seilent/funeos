@@ -1,62 +1,58 @@
 # funeOS
 
-Music player firmware for portable music players. It replaces the stock player.
-
-It works best with [funeCOMP](https://github.com/seilent/funecomp), the Android app for funeOS.
-
-## Devices
-
-- TempoTec V1
-- HiBy R1
-- Sony NW-A105
-
-In progress: the Sony NW-A30 and NW-A50 series, the iBasso DX160 and the Hidizs AP80.
-
-## Install
-
-Firmware images are on [funeos.com](https://funeos.com).
-
-The NW-A105 installs from Windows with funeos-install.exe, on the same page. It fetches the image itself and walks
-through the A105's settings, a backup and the install.
-
-## funeCOMP
-
-The Android app for funeOS, over Bluetooth:
-
-- Playback, volume, queue, library, settings and EQ from the phone
-- Lyrics fetched on the phone and sent to the player
-- Artist photos fetched on the phone, shown as the Now Playing backdrop
-
-Pair it from Settings > system > phone app, then pair phone app. The APK is on [funeos.com](https://funeos.com),
-the source at [seilent/funecomp](https://github.com/seilent/funecomp).
-
-## Recovery
-
-The V1 and R1 have their own recovery: safe start, brightness, screen off and max volume, backup and restore to the
-card, settings and factory reset, USB storage and USB debugging, a log copy, firmware flashing from the card, and the
-built in player back after a player update. Power menu > recovery (Settings > Power with the power menu off), or hold
-Play while it boots.
-
-The NW-A105's recovery installs an image from the card, boots Android or reboots to fastboot. Power menu > reboot >
-recovery.
-
-## Audiobooks
-
-`.m4b` files, audiobook tagged files and anything in an Audiobooks folder are books. They get their own Home item,
-list their chapters and resume where they stopped. Now Playing skips 30 s and plays books at 0.75x to 2x.
-
-## Screenshots
-
-Captured on the Sony NW-A105.
+A Zune HD style music player for the TempoTec V1, the HiBy R1 and the Sony NW-A105.
 
 <table>
 <tr><td align="center"><img src="media/turnstile.gif" width="180"><br>Turnstile</td><td align="center"><img src="media/lyrics.gif" width="180"><br>Lyrics</td><td align="center"><img src="media/saver.gif" width="180"><br>Saver</td></tr>
 </table>
 
 <table>
-<tr><td align="center"><img src="media/home.png" width="140"><br>Home</td><td align="center"><img src="media/hub-albums.png" width="140"><br>Albums</td><td align="center"><img src="media/album.png" width="140"><br>Album</td><td align="center"><img src="media/artist.png" width="140"><br>Artist</td><td align="center"><img src="media/nowplaying.png" width="140"><br>Now playing</td></tr>
+<tr><td align="center"><img src="media/home.png" width="140"><br>Home</td><td align="center"><img src="media/hub-albums.png" width="140"><br>Albums</td><td align="center"><img src="media/album.png" width="140"><br>Album</td><td align="center"><img src="media/artist.png" width="140"><br>Artist</td><td align="center"><img src="media/nowplaying.png" width="140"><br>Now Playing</td></tr>
 <tr><td align="center"><img src="media/queue.png" width="140"><br>Queue</td><td align="center"><img src="media/settings.png" width="140"><br>Settings</td><td align="center"><img src="media/eq.png" width="140"><br>EQ</td><td align="center"><img src="media/quickplay.png" width="140"><br>Quickplay</td></tr>
 </table>
+
+Taken on the NW-A105.
+
+## Install
+
+Images are on [funeos.com](https://funeos.com). For the NW-A105 there is also funeos-install.exe, a Windows installer
+that downloads the image and takes you through a backup and the install.
+
+Updates come from funeos.com, the card or the phone. AUTO UPDATE: Settings > system > ABOUT > UPDATE FIRMWARE. Off by
+default.
+
+## funeCOMP
+
+funeOS works best with [funeCOMP](https://github.com/seilent/funecomp), the Android app. Over Bluetooth, the phone
+controls playback, the queue, the library, settings and EQ, and sends the player lyrics and artist photos.
+
+To pair: Settings > system > PHONE APP, then PAIR PHONE APP. The APK is on [funeos.com](https://funeos.com).
+
+## Web UI
+
+Over Wi-Fi, in the Zune desktop's style: Settings > connect > WEB UI.
+
+## Playback
+
+- FLAC, ALAC, AAC, MP3, Opus, Vorbis, WAV, AIFF, APE, DSF and DFF, gapless, up to 384 kHz (192 kHz on the NW-A105)
+- Parametric and graphic EQ, ReplayGain, crossfeed and crossfade
+- Bluetooth headphones over LDAC, aptX, AAC or SBC, and USB DAC on the V1 and R1
+- Audiobooks with chapters, resume and 0.75x to 2x
+- Scrobbling to Last.fm and ListenBrainz
+
+## Recovery
+
+The V1 and R1 have a recovery that needs no PC: hold Play at boot, or pick RECOVERY in the power menu. A known good
+image stays on the card for recovery to flash back. Recovery also has safe mode, the built in player after a player
+update, backup and restore to the card, resets and log copies. I hope you never need it.
+
+On the NW-A105, recovery is in the power menu under REBOOT > RECOVERY, for installing an image from the card or
+booting Android.
+
+## Devices
+
+On the bench: the Sony NW-A30 and NW-A50 series, the iBasso DX160 and the Hidizs AP80. Other devices come once I have
+them.
 
 ## Music in the Screenshots
 

@@ -185,6 +185,30 @@ pick() {
     fi
 }
 
+panic() {
+    local d=$r/data/funeos f=$r/data/funeos/dev/panic k v x n=0
+    [ -e "$f" ] || [ -L "$f" ] || return 0
+    if [ "$(find "$d" "$d/dev" -maxdepth 0 -type d -user 0 ! -perm -020 ! -perm -002 2> /dev/null)" != "$d
+$d/dev" ] || [ "$(find "$f" -maxdepth 0 -type f -user 0 ! -perm -020 ! -perm -002 2> /dev/null)" != "$f" ]; then
+        say "dev/panic refused, it or its dirs not owned by root or group or world writable"
+        return 0
+    fi
+    while [ $n -lt 8 ] && { read -r k v x || [ -n "$k" ]; }; do
+        n=$((n + 1))
+        [ -n "$k" ] || continue
+        case $k:$v:$x in
+            kernel/panic:[1-9]: | kernel/panic:[1-9][0-9]: | kernel/panic:[1-9][0-9][0-9]:)
+                if echo "$v" 2> /dev/null > "$r/proc/sys/$k"; then
+                    say "dev/panic: $k $v"
+                else
+                    say "dev/panic: $k $v not written"
+                fi
+                ;;
+            *) say "dev/panic: $k $v refused" ;;
+        esac
+    done < "$f"
+}
+
 early() {
     local out rc
     out=$(FUNEOS_RUN_DIR=$t "$r/usr/bin/funeos-abrefill" early 2>&1)
@@ -259,6 +283,7 @@ start() {
     [ -w "$r/sys/class/vtconsole/vtcon1/bind" ] && echo 0 > "$r/sys/class/vtconsole/vtcon1/bind"
     "$r/sbin/hwclock" -s -u
     pick
+    panic
     wl_boot < /dev/null > /dev/null 2>&1 &
 }
 

@@ -906,13 +906,15 @@ public:
     bool page_moving() const { return move_.live(); }
     bool move_boost() const
     {
-        int64_t ahead = lyric_boost_at();
+        int64_t ahead = lyric_boost_at(), start = saver_boost_at();
         return move_.live() || phase_ == Phase::NpEnter || phase_ == Phase::NpExit || wake_.t0 >= 0 || finger_ ||
                glide_running(now_) || (np_.sliding() && now_ - np_.slide_at() < np_.slide_ms()) ||
-               (ahead >= 0 && now_ >= ahead);
+               (ahead >= 0 && now_ >= ahead) || (start >= 0 && now_ >= start) ||
+               (t16_at_ >= 0 && now_ - t16_at_ < (tok::motion_saverFade >> kFxBits));
     }
     void set_boost_lead(int ms) { boost_lead_ = ms; }
     int64_t lyric_boost_at() const;
+    int64_t saver_boost_at() const;
     void set_move_forms(const MoveForms& f) { forms_ = f; }
     const Frame& move_frame() const { return move_fr_; }
     size_t move_arrive_mask();

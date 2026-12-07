@@ -14243,8 +14243,8 @@ int main(int argc, char** argv)
         boost_keys(boost, evs, nms);
         bool input_pass = board::kBoostMotionOnly && !evs.empty();
         if constexpr (board::kBoostMovesOnly) {
-            int64_t ahead = app.lyric_boost_at();
-            if (ahead >= 0 && nms >= ahead)
+            int64_t ahead = app.lyric_boost_at(), start = app.saver_boost_at();
+            if ((ahead >= 0 && nms >= ahead) || (start >= 0 && nms >= start))
                 boost.tick(nms, true);
         }
         for (const Event& e : evs) {

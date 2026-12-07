@@ -25910,6 +25910,14 @@ int64_t App::lyric_boost_at() const
     return due < 0 ? -1 : due - boost_lead_;
 }
 
+int64_t App::saver_boost_at() const
+{
+    if (boost_lead_ <= 0 || !saver_armed() || saver_.shown())
+        return -1;
+    int64_t due = saver_from() + saver_after_ms_;
+    return (saver_warm_ == due ? due : due - Saver::kLeadMs) - boost_lead_;
+}
+
 int64_t App::wake_step() const
 {
     int64_t w = -1;
@@ -26149,6 +26157,7 @@ int64_t App::wake_step() const
     if (np_lines_live())
         take(np_.wake_at(pos_seen_, pos_seen_at_, now_));
     take(lyric_boost_at());
+    take(saver_boost_at());
     if (phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np)
         take(toast_.wake_at(now_));
     take(nav_.press.due(now_));

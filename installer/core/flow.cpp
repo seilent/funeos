@@ -679,9 +679,12 @@ Board Flow::run_board() const
     Board b = flow_board();
     if (b == Board::A30 || b == Board::DX160)
         return b;
-    bool any = io_.release_a30 || io_.release_a50 || io_.release_dx160 || !io_.a30_why.empty() ||
-               !io_.a50_why.empty() || io_.fetch_a30 || io_.fetch_a50;
-    return want_ != "install" || !any || (bound_ && serial_form(key_)) ? Board::A105 : Board::Any;
+    if (want_ != "install" || (bound_ && serial_form(key_)))
+        return Board::A105;
+    bool a105 = (io_.a105 && io_.a105->any()) || io_.a105_bad, dx160 = io_.release_dx160;
+    bool a30 = io_.release_a30 || io_.release_a50 || !io_.a30_why.empty() || !io_.a50_why.empty() || io_.fetch_a30 ||
+               io_.fetch_a50;
+    return a105 + a30 + dx160 > 1 ? Board::Any : a30 ? Board::A30 : dx160 ? Board::DX160 : Board::A105;
 }
 
 Seen Flow::look()
@@ -689,7 +692,8 @@ Seen Flow::look()
     Seen s;
     bool loader = bound_ && (journal_unlock_running(j_) || journal_lock_running(j_));
     Board run = run_board();
-    UnitPick p = unit_pick(io_.usb.list(), io_.data, serial_, loader, run, run == Board::Any && a30_cuts_);
+    bool download = flow_board() == Board::A30 || ((run == Board::Any || run == Board::A30) && a30_cuts_);
+    UnitPick p = unit_pick(io_.usb.list(), io_.data, serial_, loader, run, download);
     if (!p.state.empty()) {
         s.state = p.state;
         s.why = p.why;
@@ -701,11 +705,6 @@ Seen Flow::look()
     if (run == Board::Any && board == Board::DX160 && !io_.release_dx160) {
         s.state = "none";
         s.others = p.others + 1;
-        return s;
-    }
-    if (run != Board::Any && board != run) {
-        s.state = "other-board";
-        s.dev = d;
         return s;
     }
     std::string mine = serial_.size() >= 4 ? serial_.substr(serial_.size() - 4) : "";
@@ -751,12 +750,12 @@ Flow::Step Flow::wait_state(const Seen& s)
         restore_at_ = 0;
         if (!none_since_)
             none_since_ = io_.clock.now_ms() + 1;
-        if (s.others && !own) {
-            show(Gate::OtherBoard);
-        } else if (flow_board() == Board::A30 && (!kind_.empty() || want_ == "a30-restore")) {
+        if (flow_board() == Board::A30 && (!kind_.empty() || want_ == "a30-restore")) {
             return a30_step(s);
         } else if (a30_offer()) {
             return a30_step(s);
+        } else if (s.others && !own) {
+            show(Gate::OtherBoard);
         } else if ((want_ == "r2" || (want_ == "ra" && kind_ == "r2")) &&
                    io_.clock.now_ms() + 1 - none_since_ >= kToFastbootMs) {
             show(Gate::ToFastboot);
@@ -775,8 +774,6 @@ Flow::Step Flow::wait_state(const Seen& s)
         show(Gate::One);
     else if (s.state == "other-serial")
         show(Gate::Same, {journal_shown(s.dev.serial), io_.ui.start_over(want_ == "install")});
-    else if (s.state == "other-board")
-        show(Gate::OtherBoard);
     else if (s.state == "noperm")
         show(Gate::Udev, {udev_command()});
     else if (s.state == "busy")

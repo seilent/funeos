@@ -85,7 +85,7 @@ struct DX160Release : Release {};
 
 struct A105Set {
     A105Release latest;
-    bool has_latest = false, cancelled = false;
+    bool has_latest = false, cancelled = false, offered = false;
     std::vector<A105Release> kept;
     std::vector<std::pair<std::string, std::string>> refused, failed;
     std::vector<std::string> lines;

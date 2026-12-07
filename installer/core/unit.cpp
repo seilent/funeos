@@ -549,8 +549,7 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
             p.why = why;
             return p;
         }
-        if (k == UnitKind::None || (k == UnitKind::A30Download && run != Board::A30 && !download) ||
-            (rock_loader(k) && !rock))
+        if (k == UnitKind::None || (k == UnitKind::A30Download && !download) || (rock_loader(k) && !rock))
             continue;
         a105 = a105 || unit_board(k) == Board::A105;
         a30 = a30 || unit_board(k) == Board::A30;
@@ -561,9 +560,10 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
     }
     auto other = [&](const UnitPick& u) {
         Board b = unit_board(u.kind);
-        bool loose = run == Board::Any && a30 && (rock_loader(u.kind) || nothing_read(u.dev));
-        return (b == Board::A30 || b == Board::DX160) && b != run &&
-               (a105 || run == Board::A105 || (b == Board::DX160 && loose));
+        if (run != Board::Any)
+            return b != run;
+        bool loose = a30 && (rock_loader(u.kind) || nothing_read(u.dev));
+        return (b == Board::A30 || b == Board::DX160) && (a105 || (b == Board::DX160 && loose));
     };
     p.others = (int)std::count_if(units.begin(), units.end(), other);
     units.erase(std::remove_if(units.begin(), units.end(), other), units.end());

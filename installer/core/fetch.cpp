@@ -702,6 +702,7 @@ void prune(const std::string& data, const std::vector<std::string>& keep, Log& l
 std::string a105_folder(const std::string& data, const ReleaseIn& in, A105Set& out, Log& log)
 {
     out.folder = in.dir;
+    out.offered = file_exists(path_join(in.dir, kA105Board.file));
     std::string why = release_check(in.dir, release_policy(), out.latest);
     out.has_latest = why.empty();
     out.none = why;
@@ -728,6 +729,7 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, A105Set& ou
     Feed feed;
     std::string why = read_feed(data, in, dev, feed, log), list = why, space;
     const Entry* e = why.empty() ? pick(feed, [](const Entry& x) { return x.a105; }) : nullptr;
+    out.offered = e != nullptr || !list.empty();
     const Entry* a30 = why.empty() ? pick(feed, [](const Entry& x) { return !x.a30.sha.empty(); }) : nullptr;
     const Entry* a50 = why.empty() ? pick(feed, [](const Entry& x) { return !x.a50.sha.empty(); }) : nullptr;
     if (a30)

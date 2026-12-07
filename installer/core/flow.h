@@ -86,6 +86,7 @@ struct FlowIo {
     const A30Release* release_a30 = nullptr;
     const A30Release* release_a50 = nullptr;
     const DX160Release* release_dx160 = nullptr;
+    bool a105_bad = false;
     std::string data, folder, gpt_file, dev_boot_stock, a105_why, a30_why, a50_why, awake_why, version = "dev";
     std::function<bool(const std::string&, uint64_t&, std::string*)> free;
     A30Fetch fetch_a30, fetch_a50;

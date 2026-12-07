@@ -434,6 +434,8 @@ int flow(const std::string& data, const Args& args)
         printf("warning: %s\n", w.c_str());
     FlowIo io{*env.usb, clock, log, env.key, *env.stock, ui};
     io.a105 = install && env.a105.any() ? &env.a105 : nullptr;
+    io.a105_bad =
+        install && !env.a105.any() && (env.a105.offered || !env.a105.refused.empty() || !env.a105.failed.empty());
     io.release_a30 = install && env.a30 ? &env.release_a30 : nullptr;
     io.release_a50 = install && env.a50 ? &env.release_a50 : nullptr;
     io.release_dx160 = install && env.dx160 ? &env.release_dx160 : nullptr;

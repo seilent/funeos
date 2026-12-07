@@ -6117,6 +6117,35 @@ void Saver::mv_runs(const Words& w, MvPlan& p)
                         p.twin[(size_t)i] = j;
 }
 
+namespace {
+
+int mv_lead_run(const Saver::MvPlan& p)
+{
+    int last = -1;
+    for (size_t r = 0; r < p.runs.size(); r++) {
+        int j = p.runs[r][0] - 1;
+        while (j >= 0 && p.lines[(size_t)j].blank)
+            j--;
+        if (j >= 0 && p.lines[(size_t)j].role != MvRole::Chorus && p.lines[(size_t)j].role != MvRole::Tail)
+            last = (int)r;
+    }
+    return p.runs.size() > 1 ? last : -1;
+}
+
+int64_t mv_hold_to(const Saver::MvPlan& p, const MvEvent& ev, size_t r)
+{
+    int64_t at = p.lines[(size_t)p.runs[r][0]].ms;
+    if (!ev.last_ms || (int)r != mv_lead_run(p))
+        return at;
+    for (size_t x = r; x < p.runs.size(); x++)
+        for (int i : p.runs[x])
+            if (p.lines[(size_t)i].part == 0 && p.lines[(size_t)i].ms >= at + ev.last_ms)
+                return p.lines[(size_t)i].ms;
+    return at;
+}
+
+}
+
 void Saver::mv_decks(MvPlan& p, const std::vector<char>& up)
 {
     const MvLook& k = *p.look;
@@ -6208,6 +6237,15 @@ void Saver::mv_decks(MvPlan& p, const std::vector<char>& up)
             l.parts = p.lines[(size_t)t].parts;
         }
     }
+    for (uint16_t e = 0; e < k.n_events; e++) {
+        const MvEvent& ev = k.events[e];
+        int r = ev.held != kMvNone ? mv_lead_run(p) : -1;
+        int64_t to = r >= 0 ? mv_hold_to(p, ev, (size_t)r) : 0;
+        for (size_t x = r >= 0 ? (size_t)r : p.runs.size(); x < p.runs.size(); x++)
+            for (int i : p.runs[x])
+                if (p.lines[(size_t)i].ms < to)
+                    p.lines[(size_t)i].layout = ev.held;
+    }
 }
 
 void Saver::mv_cues(MvPlan& p)
@@ -6236,7 +6274,6 @@ void Saver::mv_cues(MvPlan& p)
         auto group = [](MvRole r) {
             return r == MvRole::Tail ? MvRole::Chorus : r == MvRole::PreEnd ? MvRole::Pre : r;
         };
-        size_t own = p.cues.size();
         switch (ev.at) {
         case MvMark::TrackStart:
             add(0, -1, 0);
@@ -6256,8 +6293,15 @@ void Saver::mv_cues(MvPlan& p)
             break;
         case MvMark::Entry:
             for (size_t r = 0; r < p.runs.size(); r++) {
-                int i = p.runs[r][0];
-                add(p.lines[(size_t)i].ms, i, (int)r + 1);
+                int i = p.runs[r][0], j = i - 1;
+                while (ev.lead && j >= 0 && p.lines[(size_t)j].blank)
+                    j--;
+                if (ev.lead && (j < 0 || group(p.lines[(size_t)j].role) == MvRole::Chorus))
+                    continue;
+                size_t before = p.cues.size();
+                add(p.lines[(size_t)(ev.lead ? p.lines[(size_t)j].part_first : i)].ms, i, (int)r + 1);
+                if (ev.lead && ev.dur_ms < 0 && p.cues.size() > before)
+                    p.cues.back().to = mv_hold_to(p, ev, r) + ev.tail_ms;
             }
             break;
         case MvMark::LineStart:
@@ -6328,19 +6372,6 @@ void Saver::mv_cues(MvPlan& p)
             break;
         case MvMark::Page:
             break;
-        }
-        if (ev.except && ev.at != MvMark::Page) {
-            std::vector<MvCue> rest;
-            int64_t t = 0;
-            for (size_t q = own; q < p.cues.size(); q++) {
-                if (p.cues[q].from > t)
-                    rest.push_back({e, t, p.cues[q].from, -1, 0});
-                t = std::max(t, p.cues[q].to);
-            }
-            if (t < p.end)
-                rest.push_back({e, t, p.end, -1, 0});
-            p.cues.resize(own);
-            p.cues.insert(p.cues.end(), rest.begin(), rest.end());
         }
     }
     std::stable_sort(p.cues.begin(), p.cues.end(), [](const MvCue& a, const MvCue& b) { return a.from < b.from; });
@@ -9229,7 +9260,13 @@ bool Saver::mv_lay(MvSlot& s, int phrase, size_t from, int64_t lag)
             int kx = q.anchor % 3, ky = q.anchor / 3, by = ky == kMvBottom ? k - (n - 1) : k;
             int x = fx_round(fx_mul(q.ax, fx_int(kPortraitW))) + k * fx_round(fx_mul(lay->step_x, fx_int(em))) +
                     (k % 2) * fx_round(fx_mul(lay->part_dx, fx_int(em))) - (ink.x0 * (2 - kx) + ink.x1 * kx) / 2;
-            int y = fx_round(fx_mul(q.ay, fx_int(kPortraitH))) + by * fx_round(fx_mul(lay->step_y, fx_int(em))) +
+            int ay = fx_round(fx_mul(q.ay, fx_int(kPortraitH)));
+            if (q.stop && lay->part_mid) {
+                int mid = fx_round(fx_mul(lay->part_mid, fx_int(kPortraitH))), h = ink.y1 - ink.y0,
+                    edge = fx_round(fx_mul(q.stop, fx_int(kPortraitH)));
+                ay = ky == kMvTop ? std::max(std::min(ay, mid - h), edge) : std::min(std::max(ay, mid + h), edge);
+            }
+            int y = ay + by * fx_round(fx_mul(lay->step_y, fx_int(em))) +
                     (k & 1) * fx_round(fx_mul(lay->part_dy, fx_int(em))) - (ink.y0 * (2 - ky) + ink.y1 * ky) / 2;
             if (const MvSlot* up = own && k > 0 && lay->step_y > 0 ? part_slot(l.part - stride) : nullptr;
                 up && !up->ink.empty())

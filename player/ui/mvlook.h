@@ -35,6 +35,7 @@ struct MvPart {
     MvPlace place = MvPlace::Band;
     fx ax = 0, ay = 0;
     uint8_t anchor = 0;
+    fx stop = 0;
 };
 
 struct MvCurve {
@@ -121,6 +122,7 @@ struct MvLayout {
     bool typed = false, shuffle = false, join = false, sweep = false;
     fx spread = 0, spread_gap = 0, spread_ms = 0;
     int8_t turn = 0;
+    fx part_mid = 0;
 };
 
 struct MvEvent {
@@ -137,11 +139,14 @@ struct MvEvent {
     uint8_t layout = kMvNone, sprite = 0;
     fx top = 0, bottom = 0, side = 0, line = 0;
     int32_t slide_ms = 0, tail_ms = 0;
-    bool except = false, sharp = false, bare = false, rim = false, sung = false, each = false, shown = false,
-         cut = false, reveal = false;
+    bool sharp = false, bare = false, rim = false, sung = false, each = false, shown = false, cut = false,
+         reveal = false;
     uint8_t word = kMvNone;
     uint16_t hides = 0;
     fx side_to = 0, top_to = 0, reach = 0;
+    bool lead = false;
+    int32_t last_ms = 0;
+    uint8_t held = kMvNone;
 };
 
 struct MvTitleRow {
@@ -257,8 +262,15 @@ constexpr bool mv_valid(const MvLook& k)
         const MvLayout& l = k.layouts[i];
         if (l.parts < 1 || l.parts > 3 || !id(l.fallback) || !sprite(l.stars) || (l.curve && l.curve->n < 2) ||
             ((l.widen || l.widen_long) && (l.box.kind != MvBoxKind::None || l.curve)) ||
-            (l.count && l.count->tick_ms <= 0) || !angle(l.turn))
+            (l.count && l.count->tick_ms <= 0) || !angle(l.turn) || l.part_mid < 0 || l.part_mid > kOne)
             return false;
+        for (uint8_t j = 0; j < l.parts; j++) {
+            const MvPart& q = l.part[j];
+            int ky = q.anchor / 3;
+            if (q.stop && (!l.part_mid || l.mirror.place >= MvPlace::Home || (ky != kMvTop && ky != kMvBottom) ||
+                           (ky == kMvTop ? q.stop > q.ay : q.stop < q.ay)))
+                return false;
+        }
         for (uint8_t j = 1; j < l.n_keys; j++)
             if (l.keys[j].ms < l.keys[j - 1].ms)
                 return false;
@@ -279,7 +291,8 @@ constexpr bool mv_valid(const MvLook& k)
         const MvEvent& v = k.events[e];
         if (!id(v.layout) || !id(v.word) ||
             ((v.kind == MvEvKind::Sprite || v.kind == MvEvKind::Prism) && v.sprite >= k.n_sprites) ||
-            (k.n_pages < 16 && (v.hides >> k.n_pages) != 0))
+            (k.n_pages < 16 && (v.hides >> k.n_pages) != 0) || (v.lead && v.at != MvMark::Entry) ||
+            v.last_ms < 0 || (v.last_ms && !v.lead) || !id(v.held) || (v.held != kMvNone && !v.last_ms))
             return false;
     }
     if (k.n_pages > 16 || (k.n_pages && !k.pages) || (k.n_frame && !k.frame))

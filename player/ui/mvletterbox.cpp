@@ -9,7 +9,7 @@ namespace fd {
 namespace {
 
 constexpr uint32_t kLetterWhite = 0xffffff;
-constexpr uint8_t kLetterVerse = 0, kLetterChorus = 1;
+constexpr uint8_t kLetterVerse = 0, kLetterChorus = 1, kLetterHeld = 2;
 
 constexpr MvLayout letter_verse()
 {
@@ -54,7 +54,18 @@ constexpr MvLayout letter_chorus()
     return k;
 }
 
-constexpr MvLayout kLetterLayouts[] = {letter_verse(), letter_chorus()};
+constexpr MvLayout letter_held()
+{
+    MvLayout k = letter_chorus();
+    k.part[0].stop = k.part[0].ay;
+    k.part[0].ay = mv_fr(0.17);
+    k.part[1].stop = k.part[1].ay;
+    k.part[1].ay = mv_fr(0.8);
+    k.part_mid = mv_fr(0.485);
+    return k;
+}
+
+constexpr MvLayout kLetterLayouts[] = {letter_verse(), letter_chorus(), letter_held()};
 
 constexpr uint8_t kLetterVerseDeck[] = {kLetterVerse}, kLetterChorusDeck[] = {kLetterChorus}, kLetterPage[] = {2};
 
@@ -71,12 +82,12 @@ constexpr MvDeckSet kLetterDecks[] = {
 
 constexpr MvEvent letter_bars()
 {
-    MvEvent e{MvEvKind::Bars, MvEvGroup::Under, MvMark::LineStart};
-    e.offset_ms = 250;
+    MvEvent e{MvEvKind::Bars, MvEvGroup::Under, MvMark::Entry};
     e.dur_ms = -1;
-    e.role = MvRole::Chorus;
-    e.except = true;
-    e.sung = true;
+    e.tail_ms = 250;
+    e.lead = true;
+    e.last_ms = 11900;
+    e.held = kLetterHeld;
     e.top = mv_fr(0.129);
     e.bottom = mv_fr(0.129);
     return e;

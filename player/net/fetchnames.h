@@ -10,6 +10,7 @@ std::string uni_utf8(const std::u32string& s);
 std::u32string uni_nfkc(const std::u32string& s);
 std::u32string uni_nfc(const std::u32string& s);
 std::u32string uni_lower(const std::u32string& s);
+bool uni_blank(const std::string& s);
 
 struct LyricClean {
     std::string title, artist;

@@ -7,14 +7,18 @@
 
 namespace fd {
 
-std::string api_enc(const std::string& s)
+namespace {
+
+std::string enc(const std::string& s, bool form)
 {
     static const char* x = "0123456789ABCDEF";
     std::string out;
     for (unsigned char c : s) {
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' ||
-            c == '*' || c == '_') {
+            c == '_' || (form ? c == '~' : c == '*')) {
             out += (char)c;
+        } else if (form && c == ' ') {
+            out += '+';
         } else {
             out += '%';
             out += x[c >> 4];
@@ -23,6 +27,12 @@ std::string api_enc(const std::string& s)
     }
     return out;
 }
+
+}
+
+std::string api_enc(const std::string& s) { return enc(s, false); }
+
+std::string api_form(const std::string& s) { return enc(s, true); }
 
 int64_t api_wait_s(const HttpResponse& r, bool lb)
 {

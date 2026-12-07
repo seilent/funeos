@@ -68,6 +68,7 @@
 #include "../net/wifi.h"
 #if FD_NET
 #include "fetch.h"
+#include "fetchlyrics.h"
 #include "scrobsend.h"
 #include "../sig/sig.h"
 #include "../svc/admit.h"
@@ -13155,7 +13156,10 @@ int main(int argc, char** argv)
                 e->raise_ring(std::max(ring_scrob, ring_fetch));
             };
         fo.room = [&app] { return app.gate_room(); };
+        fo.names = fetch_names;
         fetch = std::make_unique<Fetch>(fo);
+        fetch->add(fetch_lrclib(FUNEOS_VERSION));
+        fetch->add(fetch_netease(FUNEOS_VERSION));
         watch(fetch->event_fd());
         companion.set_fetch_done([&fetch](const LrcDone& d) {
             if (fetch)

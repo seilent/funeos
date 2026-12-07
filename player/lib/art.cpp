@@ -4018,6 +4018,8 @@ void ArtService::lrc_job(LrcJob& j)
                            f.isrc, f.from, f.want});
         if (j.fetch && j.kind == LrcJob::Probe)
             fetch_recs(key, (uint32_t)d.flags.size() - 1, d);
+        if (j.fetch && j.kind == LrcJob::Probe && j.namer)
+            j.namer->name(*s, t, d.flags.back());
         if (j.kind == LrcJob::Get) {
             d.lines = off ? cut(off) : std::move(base);
             d.plain = std::move(f.plain);

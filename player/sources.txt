@@ -231,6 +231,7 @@ lib net/fetchnames.cpp net
 lib net/scrob.cpp net
 lib app/scrobsend.cpp net
 lib app/fetch.cpp net
+lib app/fetchlyrics.cpp net
 lib link/webauth.cpp net
 lib link/weblink.cpp net
 lib web/host.cpp net

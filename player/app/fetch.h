@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -13,6 +14,7 @@
 #include "../board/board.h"
 #include "../lib/art.h"
 #include "../lib/index.h"
+#include "../net/fetchnames.h"
 #include "../net/net.h"
 #include "scrobsend.h"
 
@@ -48,7 +50,12 @@ struct FetchItem {
     FetchKind kind = FetchKind::Lyrics;
     uint64_t id = 0;
     std::string title, artist, album, isrc;
+    std::vector<std::string> artists;
     uint32_t dur_ms = 0;
+    bool split = false;
+    std::string left, right, tails, device, core, clean_core;
+    LyricClean clean;
+    std::set<std::string> keys;
 };
 
 struct FetchAsk {
@@ -98,6 +105,7 @@ struct FetchOptions {
     std::string dev, dir;
     std::function<void(uint32_t)> raise;
     std::function<long()> room;
+    std::function<void(FetchItem&)> names;
 };
 
 class Fetch {
@@ -137,11 +145,12 @@ private:
         FetchRec m;
         std::vector<FetchRec> reqs;
         std::string isrc;
+        std::shared_ptr<const FetchItem> cur, other;
     };
     struct Want {
         uint64_t id = 0, a_key = 0;
         uint32_t track = kNone;
-        bool queue = false, probed = false, done = false, failed = false, has_a = false;
+        bool queue = false, probed = false, done = false, failed = false, has_a = false, marked = false;
         Probe p;
         size_t src = 0;
         std::shared_ptr<FetchChain> chain;
@@ -159,6 +168,7 @@ private:
         int fails = 0;
         int64_t until = -1, denied = -1;
     };
+    struct Names;
     struct Req {
         uint64_t id = 0, want = 0;
         uint32_t job = 0;
@@ -225,9 +235,10 @@ private:
     size_t sweep_h_ = 0, probe_h_ = 0;
     int today_ = -1;
     int64_t wall_ = 0, up_at_ = -1, ring_from_ = -1, tail_ = -1, wake_at_ = -1, wake_ask_ = -1, power_at_ = -1;
-    int64_t saved_at_ = 0, wait_at_ = -1;
+    int64_t saved_at_ = 0, wait_at_ = -1, now_ = 0;
     std::map<std::string, uint32_t> curs_;
     Req req_;
+    std::shared_ptr<Names> names_;
 };
 
 }

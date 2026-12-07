@@ -199,12 +199,20 @@ struct PushDone {
     int64_t free = -1;
 };
 
-enum class FetchVerdict : uint8_t { More, Text, Empty, Rejected };
+enum class FetchVerdict : uint8_t { More, Text, Empty, Rejected, Failed };
 
 class FetchReader {
 public:
     virtual ~FetchReader() {}
     virtual FetchVerdict read(int status, const std::string& body, std::string& text, bool& ro) = 0;
+};
+
+struct LrcFlag;
+
+class FetchNamer {
+public:
+    virtual ~FetchNamer() {}
+    virtual void name(const Snapshot& s, uint32_t t, const LrcFlag& f) = 0;
 };
 
 struct LrcJob {
@@ -222,6 +230,7 @@ struct LrcJob {
     int64_t at = 0, wall = 0;
     std::vector<FetchRec> asks, gives;
     std::shared_ptr<FetchReader> reader;
+    std::shared_ptr<FetchNamer> namer;
     int status = 0;
     std::vector<uint64_t> ids;
 };

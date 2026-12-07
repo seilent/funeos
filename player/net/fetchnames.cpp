@@ -1101,6 +1101,12 @@ std::u32string uni_lower(const std::u32string& s)
     return out;
 }
 
+bool uni_blank(const std::string& s)
+{
+    U u = uni_cps(s);
+    return std::all_of(u.begin(), u.end(), kws);
+}
+
 bool lyric_split(const std::string& title, const std::string& artist, std::string& left, std::string& right)
 {
     U l, r;

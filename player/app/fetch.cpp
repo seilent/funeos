@@ -9,7 +9,9 @@
 #include "../core/rand.h"
 #include "../lib/index.h"
 #include "../lib/persist.h"
+#include "../lib/playlog.h"
 #include "../lib/util.h"
+#include "../link/library.h"
 #include "../link/proto.h"
 #include "../link/server.h"
 #include "../net/api.h"
@@ -75,6 +77,11 @@ const char* take_name(uint8_t bit)
         return "charge";
     }
     return "?";
+}
+
+bool fetch_wanted(LrcHave have, FetchSrc from)
+{
+    return have == LrcHave::None || (have == LrcHave::Plain && from != FetchSrc::None && from != FetchSrc::Hand);
 }
 
 }
@@ -294,11 +301,7 @@ bool Fetch::lyrics_src() const
     return std::any_of(srcs_.begin(), srcs_.end(), [](const auto& s) { return s->kind() == FetchKind::Lyrics; });
 }
 
-bool Fetch::wanted(const Probe& p) const
-{
-    return p.have == LrcHave::None ||
-           (p.have == LrcHave::Plain && p.from != FetchSrc::None && p.from != FetchSrc::Hand);
-}
+bool Fetch::wanted(const Probe& p) const { return fetch_wanted(p.have, p.from); }
 
 bool Fetch::able(const Want& w, uint8_t bit, const FetchFacts& f, int64_t now) const
 {
@@ -307,7 +310,7 @@ bool Fetch::able(const Want& w, uint8_t bit, const FetchFacts& f, int64_t now) c
     bool play = bit == kTakePlay;
     if (w.queue ? f.phone_lyrics : (play || filled_ || marks_full_))
         return false;
-    if (play && w.p.have != LrcHave::None)
+    if (play && w.p.have != LrcHave::None && !w.marked)
         return false;
     if (!w.queue && bit == kTakeRide && f.s.battery < kScrobBattery && !f.power)
         return false;
@@ -374,20 +377,50 @@ Fetch::Want* Fetch::find(uint64_t id)
     return nullptr;
 }
 
+struct Fetch::Names : FetchNamer {
+    void name(const Snapshot& s, uint32_t t, const LrcFlag& f) override;
+    std::function<void(FetchItem&)> fill;
+    std::vector<std::pair<std::shared_ptr<const FetchItem>, std::shared_ptr<const FetchItem>>> out;
+};
+
+void Fetch::Names::name(const Snapshot& s, uint32_t t, const LrcFlag& f)
+{
+    out.emplace_back();
+    if (!fetch_wanted(f.have, f.from) || t >= s.tracks())
+        return;
+    const LibTrack& tr = s.track(t);
+    auto cur = std::make_shared<FetchItem>();
+    cur->id = f.id;
+    cur->isrc = f.isrc;
+    std::vector<std::string> mbids;
+    link_item_artists(s, t, cur->artists, mbids);
+    cur->title = play_text(s.str(tr.title));
+    if (tr.album < s.albums())
+        cur->album = s.str(s.album(tr.album).title);
+    cur->dur_ms = tr.dur_ms;
+    auto other = std::make_shared<FetchItem>(*cur);
+    cur->artist = play_text(s.str(tr.artist));
+    for (size_t i = 0; i < other->artists.size(); i++)
+        other->artist += (i ? ", " : "") + other->artists[i];
+    bool same = cur->artist == other->artist;
+    if (fill) {
+        fill(*cur);
+        if (!same)
+            fill(*other);
+    }
+    out.back().first = cur;
+    out.back().second = same ? std::shared_ptr<const FetchItem>(cur) : std::shared_ptr<const FetchItem>(other);
+}
+
 FetchItem Fetch::item(const Want& w) const
 {
-    FetchItem it;
-    it.id = w.id;
-    it.isrc = w.p.isrc;
-    if (!snap_ || w.track >= snap_->tracks())
-        return it;
-    const LibTrack& tr = snap_->track(w.track);
-    it.title = snap_->str(tr.title);
-    it.artist = snap_->str(tr.artist);
-    if (tr.album < snap_->albums())
-        it.album = snap_->str(snap_->album(tr.album).title);
-    it.dur_ms = tr.dur_ms;
-    return it;
+    const std::shared_ptr<const FetchItem>& it = w.id == cur_id_ ? w.p.cur : w.p.other;
+    if (it)
+        return *it;
+    FetchItem e;
+    e.id = w.id;
+    e.isrc = w.p.isrc;
+    return e;
 }
 
 void Fetch::read_list()
@@ -564,6 +597,10 @@ void Fetch::probe(int64_t now, const FetchFacts& f)
     if (hist) {
         j.ids = *f.history;
         probe_rev_ = f.history_rev;
+    } else {
+        names_ = std::make_shared<Names>();
+        names_->fill = o_.names;
+        j.namer = names_;
     }
     probe_job_ = j.id;
     probe_t_ = std::move(ts);
@@ -575,6 +612,7 @@ void Fetch::probe_done(const LrcDone& d)
     if (!probe_job_ || d.id != probe_job_)
         return;
     probe_job_ = 0;
+    std::shared_ptr<Names> names = std::move(names_);
     if (d.code == LrcCode::Busy || d.code == LrcCode::Stale) {
         for (uint32_t t : probe_t_)
             if (t < probed_.size())
@@ -602,6 +640,10 @@ void Fetch::probe_done(const LrcDone& d)
         p.have = fl.have;
         p.from = fl.from;
         p.isrc = fl.isrc;
+        if (names && i < names->out.size()) {
+            p.cur = names->out[i].first;
+            p.other = names->out[i].second;
+        }
         for (size_t k = 0; k < d.recs.size() && k < d.of.size(); k++) {
             if (d.of[k] != i)
                 continue;
@@ -639,6 +681,7 @@ void Fetch::probe_done(const LrcDone& d)
 void Fetch::tick(int64_t now, const FetchFacts& f)
 {
     kick_ = false;
+    now_ = now;
     wall_ = f.s.timed ? f.s.wall : 0;
     int today = f.s.timed ? fetch_day(f.s.wall) : -1;
     if (today != today_)
@@ -1017,6 +1060,10 @@ void Fetch::lrc_done(const LrcDone& d)
         w->done = true;
         return;
     }
+    if (d.read == FetchVerdict::Failed) {
+        fail(*w, true, now_);
+        return;
+    }
     if (d.kind != LrcJob::PutIfAbsent)
         return;
     bool copy = w->p.have == LrcHave::Plain;
@@ -1028,14 +1075,18 @@ void Fetch::lrc_done(const LrcDone& d)
         next_src(*w);
         return;
     }
-    if ((d.code == LrcCode::Ok && w->p.have == LrcHave::Plain) || (d.code == LrcCode::Synced && copy))
-        mark(*w);
+    if (w->p.have == LrcHave::Plain && (d.code == LrcCode::Ok || (d.code == LrcCode::Synced && copy))) {
+        if (!w->marked)
+            mark(*w);
+        w->marked = true;
+        return;
+    }
     w->done = true;
 }
 
 void Fetch::end_want(Want& w)
 {
-    if (!w.failed)
+    if (!w.failed && !w.marked)
         mark(w);
     w.done = true;
     w.has_a = false;

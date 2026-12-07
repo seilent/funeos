@@ -308,8 +308,13 @@ public:
     static void mv_toview(const MvPose& ps, double px, double py, double& qx, double& qy);
     static bool mv_reach(const std::vector<char>& busy, int h, int mid);
     static std::vector<fx> mv_sizes(bool big, size_t& nbig, size_t& cols, fx g);
-    static int mv_tall(const MvLine& l, const Words& w, int32_t wide64, int shaped, const std::vector<int>& pitch,
-                       const std::vector<int>& rpitch, int sub_pitch, int* low);
+    struct MvTry {
+        fx z = 0, g = kOne;
+        bool capped = false, column = false;
+    };
+    static std::vector<MvTry> mv_ladder(const MvLook& look, const MvLayout& lay, MvKind kind, bool latin, int set);
+    static int mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t wide64, int shaped,
+                       const std::vector<int>& pitch, int* low);
     static std::vector<uint32_t> mv_score(const std::vector<uint32_t>& map);
     static MvWalk mv_walk(const std::vector<uint32_t>& map);
     static std::vector<uint32_t> mv_view(const std::vector<uint32_t>& map, const MvPose& ps);
@@ -968,8 +973,7 @@ private:
         std::shared_ptr<const Words> w;
         const MvLook* look = nullptr;
         std::vector<int32_t> wide64;
-        std::vector<int> rows, pitch, rpitch;
-        int sub_pitch = 0;
+        std::vector<int> rows, pitch;
         bool kana = false;
         MvPlan plan;
         MvWalk walk;
@@ -1039,8 +1043,26 @@ private:
     bool mv_rows(const TextStyle& st, std::string_view s, int width, std::vector<MvRow>& out, bool words = false,
                  bool split = false, const std::function<int(const GlyphRun&, uint32_t)>& less = {},
                  uint32_t from = 0);
-    GlyphRun mv_dots(const TextStyle& st, std::string_view t, int width, std::string_view tail = {});
-    bool mv_lay(MvSlot& s, int phrase, size_t from = 0, int64_t lag = 0);
+    GlyphRun mv_dots(const TextStyle& st, std::string_view t, int width, std::string_view tail = {},
+                     uint32_t* kept = nullptr);
+    struct MvFit {
+        bool vert = false, capped = false, narrow = true;
+        int px = 0, at = -1, rows = 0;
+        fx g = kOne;
+        uint8_t layout = 0;
+        int part_px[4] = {};
+        uint32_t text[4] = {};
+        bool cut[4] = {};
+        int64_t wide64 = 0;
+    };
+    struct MvAsk {
+        const MvFit* r0 = nullptr;
+        int set = 0;
+        bool scan = false, narrow = true;
+        int only = -1;
+    };
+    bool mv_lay(MvSlot& s, int phrase, int64_t lag = 0);
+    bool mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit& f);
     struct MvLab {
         std::vector<uint8_t> lab;
         int w = 0, h = 0, cell = 0;

@@ -45,6 +45,7 @@ constexpr std::array<MvLayout, 4> gray_layouts()
     sub.out_ms = fx_int(167);
     sub.clear_ms = fx_int(167);
     sub.margin = fx_int(4);
+    sub.rows_h = mv_fr(0.114);
     sub.rgb = kGrayInk;
     sub.rgb_light = kGrayInk;
     sub.halo = 0;

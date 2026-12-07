@@ -717,6 +717,58 @@ bool mv_field(const MvEvent& e, uint8_t layout)
            fx_round(fx_mul(e.top, fx_int(kPortraitH))) + fx_round(fx_mul(e.bottom, fx_int(kPortraitH))) >= kPortraitH;
 }
 
+int mv_window(const MvLook& k, uint8_t layout, const MvPart& at, Rect& win)
+{
+    for (uint16_t i = 0; i < k.n_events; i++) {
+        const MvEvent& e = k.events[i];
+        if (e.kind != MvEvKind::Bars || e.group != MvEvGroup::Under || e.layout != layout)
+            continue;
+        int top = fx_round(fx_mul(e.top, fx_int(kPortraitH))), bot = fx_round(fx_mul(e.bottom, fx_int(kPortraitH))),
+            side = fx_round(fx_mul(e.side, fx_int(kPortraitW))), x = fx_round(fx_mul(at.ax, fx_int(kPortraitW))),
+            y = fx_round(fx_mul(at.ay, fx_int(kPortraitH)));
+        win = {0, 0, kPortraitW, kPortraitH};
+        if (top + bot >= kPortraitH)
+            return 1;
+        if (y < top || y >= kPortraitH - bot) {
+            win = y < top ? Rect{0, 0, kPortraitW, top} : Rect{0, kPortraitH - bot, kPortraitW, kPortraitH};
+            return 3;
+        }
+        if (x < side || x >= kPortraitW - side) {
+            win = x < side ? Rect{0, top, side, kPortraitH - bot}
+                           : Rect{kPortraitW - side, top, kPortraitW, kPortraitH - bot};
+            return 4;
+        }
+        win = {side, top, kPortraitW - side, kPortraitH - bot};
+        return 2;
+    }
+    return 0;
+}
+
+Rect mv_inner(const Rect& win, int kind)
+{
+    int m = px(tok::saverBottomMargin);
+    return kind == 4 ? Rect{win.x0, win.y0 + m, win.x1, win.y1 - m}
+                     : Rect{win.x0 + m, win.y0 + m, win.x1 - m, win.y1 - m};
+}
+
+Rect mv_part_frame(const MvLook& k, uint8_t layout, const MvPart& at, Rect& win, int& wk)
+{
+    const MvLayout& lay = mv_layout(k, layout);
+    int m = px(tok::saverBottomMargin), py = fx_round(fx_mul(at.ay, fx_int(kPortraitH)));
+    Rect f;
+    wk = mv_window(k, layout, at, win);
+    if (wk >= 2 && !lay.win_dy)
+        f = mv_inner(win, wk);
+    if (!f.empty() && lay.own_y && at.anchor / 3 != kMvBottom) {
+        int d = at.anchor / 3 == kMvTop ? f.y1 - py : std::min(py - f.y0, f.y1 - py);
+        f.y0 = at.anchor / 3 == kMvTop ? py : py - d;
+        f.y1 = py + d;
+    }
+    if (!wk && lay.box.kind == MvBoxKind::Rules)
+        f = {m, py, kPortraitW - m, fx_round(fx_mul(lay.box.bottom, fx_int(kPortraitH)))};
+    return f;
+}
+
 double mv_on(const Saver::MvPick& p, const Saver::MvPick& on)
 {
     double y = mv_y_of(p.ink);
@@ -734,8 +786,9 @@ bool mv_legible(const MvLayout& lay, uint32_t ink, int px)
     return lay.glow && ink == lay.rgb_light ? mv_light(lay.glow) : !lay.halo && !lay.glow;
 }
 
-void mv_place(const MvLayout& lay, const Rect& ink, int& x, int& y)
+void mv_place(const MvLook& look, uint8_t id, const Rect& ink, int& x, int& y)
 {
+    const MvLayout& lay = mv_layout(look, id);
     int m = px(tok::saverBottomMargin);
     uint8_t ax = lay.part[0].anchor % 3, ay = lay.part[0].anchor / 3;
     int cx = fx_round(fx_mul(lay.part[0].ax, fx_int(kPortraitW))),
@@ -744,6 +797,14 @@ void mv_place(const MvLayout& lay, const Rect& ink, int& x, int& y)
     auto fit = [](int v, int lo, int hi) { return lo > hi ? (lo + hi) / 2 : std::clamp(v, lo, hi); };
     x = fit(cx - at(ax, ink.x0, ink.x1), m - ink.x0, kPortraitW - m - ink.x1);
     y = fit(cy - at(ay, ink.y0, ink.y1), m - ink.y0, kPortraitH - m - ink.y1);
+    Rect win;
+    if (int wk = mv_window(look, id, lay.part[0], win); wk > 0) {
+        Rect in = mv_inner(win, wk);
+        x = fit((in.x0 + in.x1 - ink.x0 - ink.x1) / 2, in.x0 - ink.x0, in.x1 - ink.x1);
+        y = fit(lay.own_y ? cy - at(ay, ink.y0, ink.y1)
+                          : (win.y0 + win.y1 - ink.y0 - ink.y1) / 2 + fx_round(fx_mul(lay.win_dy, fx_int(kPortraitH))),
+                in.y0 - ink.y0, in.y1 - ink.y1);
+    }
 }
 
 int64_t mv_count_steps(const MvCount& c, int64_t fixed)
@@ -8313,17 +8374,25 @@ int Saver::mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t 
     struct Est {
         int at = -1, rows = 0, tall = 0;
     };
+    const MvPart& pp = lay->part[lay->stack ? l.part % lay->parts : std::min<int>(l.part, lay->parts - 1)];
+    Rect win;
+    int wk = 0;
+    Rect frame = mv_part_frame(look, l.layout, pp, win, wk);
+    bool boxed = !frame.empty() && fl->own_y;
     auto walk = [&](const std::vector<MvTry>& list, int wide, bool cand) {
         Est e;
+        bool fr = cand && boxed;
         for (size_t k = 0; k < list.size(); k++) {
             fx g = list[k].g;
             int p = mv_px(list[k].z, g), sub = subbed ? pitch_of(mv_px(tok::mvSub, g)) : 0,
-                room = (span_at(g) - sub) / (shared ? l.parts : 1),
+                high = fr ? std::min(span_at(g), frame.y1 - frame.y0) : span_at(g),
+                room = (high - sub) / (shared ? l.parts : 1),
                 band = look.engine ? room : fx_round(fx_mul(tok::mvBigBand, fx_int(kPortraitH))) - sub,
                 rp = pitch_of(p) + (l.ruby >= 0 ? pitch_of(ruby_px(p, g)) : 0);
             if (look.engine && fl->rows_h)
                 band = std::min(band, fx_round(fx_mul(fl->rows_h, fx_int(kPortraitH))) - (cand ? sub : 0));
-            int64_t w64 = (int64_t)wide64 * p / std::max(1, lyric), row = (int64_t)wide * 64;
+            int64_t w64 = (int64_t)wide64 * p / std::max(1, lyric),
+                    row = (int64_t)(fr ? std::min(wide, frame.x1 - frame.x0) : wide) * 64;
             int64_t n = std::max<int64_t>(1, (w64 + row - 1) / row);
             int rows = (int)(n > 1 && (w64 - (n - 1) * row) * 5 > row * 4 ? n + 1 : n);
             if (list[k].capped ? rows <= rows_max && rows * rp <= band
@@ -8364,8 +8433,33 @@ bool Saver::mv_lay(MvSlot& s, int phrase, int64_t lag)
     MvFit r0, up;
     if (!mv_lay_at(s, phrase, lag, MvAsk{}, r0))
         return false;
+    auto kept = [&](const MvFit& f) {
+        for (int k = 0; k < 4; k++)
+            if (r0.text[k] && (f.text[k] < r0.text[k] || f.part_px[k] < r0.part_px[k]))
+                return false;
+        return true;
+    };
+    auto from_pre = [&](const MvAsk& ask, MvFit& t) {
+        std::vector<MvRules> was = mv_rules_;
+        MvSide wside = mv_side_;
+        mv_rules_ = rules;
+        mv_side_ = side;
+        MvSlot c;
+        if (mv_lay_at(c, phrase, lag, ask, t) && kept(t)) {
+            s = std::move(c);
+            return true;
+        }
+        mv_rules_ = std::move(was);
+        mv_side_ = wside;
+        return false;
+    };
+    bool windowed = false;
+    if (MvFit t; r0.spill && from_pre(MvAsk{nullptr, 0, false, true, -1, r0.z}, t)) {
+        r0 = t;
+        windowed = true;
+    }
     MvAsk best;
-    for (int set = kMvF != kOne ? 1 : 2; set <= 2; set++) {
+    for (int set = kMvF != kOne ? 1 : 2; !windowed && set <= 2; set++) {
         MvSlot c;
         MvFit t;
         if (mv_lay_at(c, phrase, lag, MvAsk{&r0, set, true}, t) &&
@@ -8374,25 +8468,9 @@ bool Saver::mv_lay(MvSlot& s, int phrase, int64_t lag)
             up = t;
         }
     }
-    auto kept = [&](const MvFit& f) {
-        for (int k = 0; k < 4; k++)
-            if (r0.text[k] && (f.text[k] < r0.text[k] || f.part_px[k] < r0.part_px[k]))
-                return false;
-        return true;
-    };
     const MvFit* d = &r0;
-    if (best.r0) {
-        std::swap(rules, mv_rules_);
-        std::swap(side, mv_side_);
-        MvSlot c;
-        if (mv_lay_at(c, phrase, lag, best, up) && kept(up)) {
-            s = std::move(c);
-            d = &up;
-        } else {
-            mv_rules_ = std::move(rules);
-            mv_side_ = side;
-        }
-    }
+    if (best.r0 && from_pre(best, up))
+        d = &up;
     log_info("funeos: mv: lay phrase %d layout %d px %d profile %.3f r0 %d %s %d cut main %d sub %d ruby %d lead %d\n",
              phrase, (int)d->layout, d->px, d->g / 65536.0, r0.px, d->vert ? "cols" : "rows", d->rows, (int)d->cut[0],
              (int)d->cut[1], (int)d->cut[2], (int)d->cut[3]);
@@ -8515,6 +8593,13 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         if (tries.empty())
             return false;
     }
+    if (a.wz > 0) {
+        uint8_t to = lay->fallback != kMvNone ? lay->fallback : lay->flat;
+        if (to == kMvNone)
+            return false;
+        bool big = mv_kind(mv_layout(look, to).form) == MvKind::Big;
+        tries.assign(1, MvTry{a.wz, kOne, big && a.wz > tok::mvSub, false});
+    }
     std::string_view head, rest = main;
     TextStyle ls = st;
     VerticalLine v, lv, twin;
@@ -8608,56 +8693,87 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     int cjks = 0;
     for (const char *c = rest.data(), *e = c + rest.size(); a.r0 && c < e;)
         cjks += cjk_cp(utf8_next(c, e));
-    if ((!a.r0 || a.r0->vert) && (kind == MvKind::Vert || kind == MvKind::Lead))
-        for (size_t k = from; k < tries.size() && !vert; k++) {
-            if (!tries[k].column)
-                continue;
-            used = k;
-            st.px = mv_px(tries[k].z, zf);
-            int over = kind == MvKind::Vert && lay->rules ? 2 * px(tok::mvRuleOver) : 0;
-            int colp = kind == MvKind::Vert ? fx_round(fx_mul(tok::mvBlockX, fx_int(st.px))) : pitch_of(st.px);
-            if (lay->line_pitch)
-                colp = fx_round(fx_mul(lay->line_pitch, fx_int(st.px)));
-            int high = span - top - over;
-            if (lay->tall)
-                high = std::min(high, fx_round(fx_mul(lay->tall, fx_int(st.px))));
-            if (subw)
-                vsub = 0;
-            for (size_t gi = 0; subw && gi < subl.g.size(); gi++) {
-                uint32_t b1 = gi + 1 < subl.g.size() ? subl.g[gi + 1].byte : (uint32_t)sub.size();
-                if (subl.g[gi].box.y1 <= high && b1 > subl.g[gi].byte)
-                    vsub += b1 - subl.g[gi].byte;
-            }
-            if (a.r0 && tracked && (int64_t)cjks * st.px > 2 * (int64_t)high)
-                continue;
-            v = rest.empty() ? VerticalLine{} : fonts_.vertical(turn(st), rest, high * 64, colp * 64);
-            int rbands = (ruby.empty() ? 0 : v.cols.size() > 1 ? 2 : 1) + (twin_ruby ? 1 : 0);
-            int ruled = ((v.width64 + 63) >> 6) + (l.pair >= 0 ? colp : 0) +
-                        (subw ? subw + pitch_of(st.px) - st.px : 0) + rbands * ruby_band(st.px, zf) +
-                        (lay->rules ? 2 * (px(tok::mvRuleGap) + std::max(1, fx_round(tok::mvRule))) : 0);
-            vert = rest.empty() ? !head.empty() : v.fits && (kind != MvKind::Vert || ruled <= width);
-            if (vert && look.engine && lay->single && v.cols.size() > 1 && tries[k].z > lay->min_size)
-                vert = false;
-            if (vert && kind == MvKind::Vert && l.pair > phrase) {
-                int drop = fx_round(fx_mul(tok::mvBlockY, fx_int(st.px)));
-                twin = fonts_.vertical(turn(st), w.line(mv_plan_->lines[(size_t)l.pair].main),
-                                       (span - top - over - drop) * 64, colp * 64);
-                vert = twin.fits && twin.cols.size() <= 1;
-            }
-            if (vert && a.r0) {
-                int band = ruby.empty() ? 0 : ruby_band(st.px, zf), rb = (v.cols.size() > 1 ? 2 : 1) * band,
-                    ey = head.empty() ? st.px : ls.px, mw = (v.width64 + 63) >> 6,
-                    sx = subw ? subw + pitch_of(st.px) - st.px : 0, h0 = ((v.height64 + 63) >> 6) + top,
-                    hsub = subw ? ((subl.height64 + 63) >> 6) + top : 0;
-                vert = whole(st.px, ey, ey, true, false, 0, 0, mw + rb + sx, h0,
-                             mw / 2 + std::max(band, (v.cols.size() > 1 ? band : 0) + sx),
-                             std::max(h0, hsub) - h0 / 2);
-            }
+    const MvPart& pp = lay->part[lay->stack ? l.part % lay->parts : std::min<int>(l.part, lay->parts - 1)];
+    Rect win;
+    int wk = 0;
+    Rect frame = mv_part_frame(look, l.layout, pp, win, wk);
+    bool fitted = false, in_win = wk == 1 || (wk >= 2 && lay->win_dy) || a.wz > 0,
+         alone = a.wz > 0 && lay->parts > 1 && !lay->stack;
+    for (uint8_t j = 0; alone && j < lay->parts; j++)
+        if (Rect wj; &lay->part[j] != &pp && mv_window(look, l.layout, lay->part[j], wj) == wk && same_rect(wj, win))
+            alone = false;
+    auto col_fit = [&](size_t k, bool framed) {
+        st.px = mv_px(tries[k].z, zf);
+        int over = kind == MvKind::Vert && lay->rules ? 2 * px(tok::mvRuleOver) : 0;
+        int colp = kind == MvKind::Vert ? fx_round(fx_mul(tok::mvBlockX, fx_int(st.px))) : pitch_of(st.px);
+        if (lay->line_pitch)
+            colp = fx_round(fx_mul(lay->line_pitch, fx_int(st.px)));
+        int high = span - top - over, room_x = width;
+        if (lay->tall)
+            high = std::min(high, fx_round(fx_mul(lay->tall, fx_int(st.px))));
+        if (framed) {
+            int pads = lay->box.kind != MvBoxKind::Bar ? 0
+                                                       : fx_round(fx_mul(lay->box.lead, fx_int(st.px))) +
+                                                             fx_round(fx_mul(lay->box.tail, fx_int(st.px)));
+            high = std::min(high, frame.y1 - frame.y0 - top - over - pads);
+            room_x = frame.x1 - frame.x0;
         }
+        if (subw)
+            vsub = 0;
+        for (size_t gi = 0; subw && gi < subl.g.size(); gi++) {
+            uint32_t b1 = gi + 1 < subl.g.size() ? subl.g[gi + 1].byte : (uint32_t)sub.size();
+            if (subl.g[gi].box.y1 <= high && b1 > subl.g[gi].byte)
+                vsub += b1 - subl.g[gi].byte;
+        }
+        if (a.r0 && tracked && (int64_t)cjks * st.px > 2 * (int64_t)high)
+            return false;
+        v = rest.empty() ? VerticalLine{} : fonts_.vertical(turn(st), rest, high * 64, colp * 64);
+        int rbands = (ruby.empty() ? 0 : v.cols.size() > 1 ? 2 : 1) + (twin_ruby ? 1 : 0);
+        int ruled = ((v.width64 + 63) >> 6) + (l.pair >= 0 ? colp : 0) +
+                    (subw ? subw + pitch_of(st.px) - st.px : 0) + rbands * ruby_band(st.px, zf) +
+                    (lay->rules ? 2 * (px(tok::mvRuleGap) + std::max(1, fx_round(tok::mvRule))) : 0);
+        bool ok = rest.empty() ? !head.empty()
+                               : v.fits && (kind != MvKind::Vert || ruled <= width) &&
+                                     (!framed || ruled - (l.pair >= 0 ? colp : 0) <= room_x);
+        if (ok && look.engine && lay->single && v.cols.size() > 1 && tries[k].z > lay->min_size)
+            ok = false;
+        if (ok && kind == MvKind::Vert && l.pair > phrase) {
+            int drop = fx_round(fx_mul(tok::mvBlockY, fx_int(st.px)));
+            twin = fonts_.vertical(turn(st), w.line(mv_plan_->lines[(size_t)l.pair].main),
+                                   (span - top - over - drop) * 64, colp * 64);
+            ok = twin.fits && twin.cols.size() <= 1;
+        }
+        if (ok && a.r0) {
+            int band = ruby.empty() ? 0 : ruby_band(st.px, zf), rb = (v.cols.size() > 1 ? 2 : 1) * band,
+                ey = head.empty() ? st.px : ls.px, mw = (v.width64 + 63) >> 6,
+                sx = subw ? subw + pitch_of(st.px) - st.px : 0, h0 = ((v.height64 + 63) >> 6) + top,
+                hsub = subw ? ((subl.height64 + 63) >> 6) + top : 0;
+            ok = whole(st.px, ey, ey, true, false, 0, 0, mw + rb + sx, h0,
+                       mw / 2 + std::max(band, (v.cols.size() > 1 ? band : 0) + sx), std::max(h0, hsub) - h0 / 2);
+        }
+        return ok;
+    };
+    bool framed = !frame.empty() && (kind == MvKind::Vert || kind == MvKind::Lead);
+    if ((!a.r0 || a.r0->vert) && a.wz <= 0 && (kind == MvKind::Vert || kind == MvKind::Lead))
+        for (size_t k = from; k < tries.size() && !vert; k++)
+            if (tries[k].column) {
+                used = k;
+                vert = col_fit(k, framed && a.r0);
+            }
+    bool spills = framed && !a.r0 && a.wz <= 0 && wk >= 2 && (lay->fallback != kMvNone || lay->flat != kMvNone);
+    if (vert && framed) {
+        fitted = a.r0 || col_fit(used, true);
+        if (!fitted)
+            col_fit(used, false);
+        in_win = in_win || fitted;
+        f.spill = !fitted && spills;
+        f.z = tries[used].z;
+    }
     if (a.r0 && a.r0->vert && !vert)
         return false;
     if (!vert) {
-        if (uint8_t to = lay->fallback != kMvNone ? lay->fallback : a.r0 ? lay->flat : kMvNone; to != kMvNone) {
+        if (uint8_t to = lay->fallback != kMvNone ? lay->fallback : a.r0 || a.wz > 0 ? lay->flat : kMvNone;
+            to != kMvNone) {
             lay = &mv_layout(look, to);
             kind = mv_kind(lay->form);
         }
@@ -8672,6 +8788,10 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     int across = kind == MvKind::Small && s.grow ? (int)((int64_t)width * kOne / (kOne + s.grow)) : width;
     if (look.engine && kind == MvKind::Big && lay->part[0].place == MvPlace::Edge)
         across = kPortraitW;
+    bool boxed = !vert && !frame.empty() && (a.wz > 0 || (a.r0 && lay->own_y));
+    int roomw = boxed ? std::min(width, frame.x1 - frame.x0) : width;
+    if (boxed)
+        across = std::min(across, roomw);
     if (!vert && !sub.empty() && look.engine) {
         mv_rows(ss, sub, across, under, true);
         if (under.size() > 2) {
@@ -8702,6 +8822,8 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     if (a.r0 && std::max(sub_text, two_text) < a.r0->text[1])
         return false;
     int room = span - (sub.empty() ? 0 : std::max<int>(1, (int)under.size()) * sp);
+    if (boxed)
+        room -= std::max(0, span - (frame.y1 - frame.y0));
     bool shared = look.engine && lay->share && l.parts > 1;
     if (shared)
         room /= l.parts;
@@ -8897,17 +9019,22 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         across = std::min(across, fx_round(fx_mul(lay->wrap, fx_int(mv_px(lay->size, kOne)))));
     bool narrow = true;
     if (a.only >= 0 && !a.narrow) {
-        lay_rows(width);
+        lay_rows(roomw);
         narrow = false;
     } else {
         lay_rows(across);
-        if (!vert && kind == MvKind::Small && rows.size() > 2 && across < width) {
-            lay_rows(width);
+        if (!vert && kind == MvKind::Small && rows.size() > 2 && across < roomw) {
+            lay_rows(roomw);
             narrow = false;
         }
     }
-    if (a.r0 && !held)
+    if ((a.r0 || a.wz > 0) && !held)
         return false;
+    in_win = in_win || boxed;
+    if (!vert && spills) {
+        f.spill = true;
+        f.z = tries[chose].z;
+    }
     if (a.scan) {
         f.vert = vert;
         f.at = (int)(vert ? used : chose);
@@ -9700,7 +9827,8 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     int bar = bbx.kind == MvBoxKind::Bar && bbx.min_w ? fx_round(fx_mul(bbx.min_w, fx_int(kPortraitH))) : 0;
     if (home) {
         int k = 0, n = 1;
-        chain(*lay, k, n);
+        if (!alone)
+            chain(*lay, k, n);
         auto at = [&](const MvPart& q, int k, int n, bool own) {
             int kx = q.anchor % 3, ky = q.anchor / 3, by = ky == kMvBottom ? k - (n - 1) : k,
                 hx0 = sized ? (line.x0 + line.x1) / 2 : (ink.x0 * (2 - kx) + ink.x1 * kx) / 2,
@@ -9715,6 +9843,13 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             }
             int y = ay + by * fx_round(fx_mul(lay->step_y, fx_int(em))) +
                     (k & 1) * fx_round(fx_mul(lay->part_dy, fx_int(em))) - hy0;
+            Rect wq = win;
+            if (int qk = lay == &mv_layout(look, l.layout) ? mv_window(look, l.layout, q, wq) : wk;
+                in_win && !sized && n == 1 && qk > 0) {
+                x = (wq.x0 + wq.x1 - line.x0 - line.x1) / 2;
+                if (!lay->own_y && !(q.stop && lay->part_mid))
+                    y = (wq.y0 + wq.y1 - line.y0 - line.y1) / 2 + fx_round(fx_mul(lay->win_dy, fx_int(kPortraitH)));
+            }
             if (const MvSlot* h = own && k > 0 ? part_slot(l.part - k * stride) : nullptr; h && h->block) {
                 x += h->bdx;
                 y += h->bdy;
@@ -9854,6 +9989,17 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         return rowbusy < 0 || ink.y1 + y <= rowbusy * kPortraitH / kMvBands ||
                ink.y0 + y >= (rowbusy + 1) * kPortraitH / kMvBands;
     };
+    Rect lim{rim, rim, kPortraitW - rim, kPortraitH - rim}, took = ink;
+    if (in_win && !frame.empty())
+        lim = frame;
+    if (bar) {
+        int len = std::max(bar, line.y1 - line.y0 + fx_round(fx_mul(bbx.lead, fx_int(em))) +
+                                    fx_round(fx_mul(bbx.tail, fx_int(em))));
+        took.y0 = std::min(took.y0, (line.y0 + line.y1 - len) / 2);
+        took.y1 = std::max(took.y1, (line.y0 + line.y1 - len) / 2 + len);
+    }
+    auto hx = [&](int x) { return fit(x, lim.x0 - took.x0, lim.x1 - took.x1); };
+    auto hy = [&](int y) { return fit(y, lim.y0 - took.y0, lim.y1 - took.y1); };
     bool placed = s.held;
     if (!placed && look.engine) {
         size_t c0 = 0;
@@ -9861,8 +10007,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         for (size_t c = 0; c < 2 && !foot[c].empty(); c++) {
             int64_t face = 0, over = 0, miss = 0;
             for (const std::pair<int, int>& q : foot[c]) {
-                int x = fit(q.first, rim - ink.x0, kPortraitW - rim - ink.x1),
-                    y = fit(q.second, rim - ink.y0, kPortraitH - rim - ink.y1);
+                int x = hx(q.first), y = hy(q.second);
                 Rect self{ink.x0 + x, ink.y0 + y, ink.x1 + x, ink.y1 + y};
                 miss += !(apart(x) && clean(cells, x, y) && (vert || row_free(y)));
                 for (const Rect& f : faces)
@@ -9876,9 +10021,9 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 c0 = c;
             }
         }
-        s.x = fit(spots[c0].first, rim - ink.x0, kPortraitW - rim - ink.x1);
-        s.y = fit(spots[c0].second, rim - ink.y0, kPortraitH - rim - ink.y1);
-        if (int bk = 0, bn = 1; home && chain(*lay, bk, bn) && bk == 0) {
+        s.x = hx(spots[c0].first);
+        s.y = hy(spots[c0].second);
+        if (int bk = 0, bn = 1; home && !alone && chain(*lay, bk, bn) && bk == 0) {
             const MvPart& q = (int)c0 == mirror_at ? lay->mirror : part;
             int kx = q.anchor % 3, ky = q.anchor / 3, ax = (ink.x0 * (2 - kx) + ink.x1 * kx) / 2,
                 ay = (ink.y0 * (2 - ky) + ink.y1 * ky) / 2;
@@ -9934,10 +10079,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         }
     }
     if (look.engine && !spots.empty()) {
-        auto fitted = [&](const std::pair<int, int>& q) {
-            return fit(q.first, rim - ink.x0, kPortraitW - rim - ink.x1) == s.x &&
-                   fit(q.second, rim - ink.y0, kPortraitH - rim - ink.y1) == s.y;
-        };
+        auto fitted = [&](const std::pair<int, int>& q) { return hx(q.first) == s.x && hy(q.second) == s.y; };
         s.mirror = mirror_at >= 0 && fitted(spots[(size_t)mirror_at]);
         if (part.place == MvPlace::Edge)
             s.x = spots[0].first;
@@ -10485,7 +10627,7 @@ bool Saver::mv_take_pick(MvSlot& s)
             continue;
         MvMove v;
         v.layout = to;
-        mv_place(mv_layout(*look, to), s.job->ink, v.dx, v.dy);
+        mv_place(*look, to, s.job->ink, v.dx, v.dy);
         v.dx -= s.x;
         v.dy -= s.y;
         std::vector<Rect> at = mv_boxes(s, 0);
@@ -11032,7 +11174,7 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
                 u = u.empty() ? g.box : u.unite(g.box);
         int x = 0, y = 0;
         if (!u.empty())
-            mv_place(mv_layout(look, laid[r0].row->layout), u, x, y);
+            mv_place(look, laid[r0].row->layout, u, x, y);
         if (!r0) {
             gx = x;
             gy = y;
@@ -11087,7 +11229,7 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
         s.x = gx;
         s.y = gy;
     } else {
-        mv_place(*lay, pin, s.x, s.y);
+        mv_place(look, (uint8_t)(lay - look.layouts), pin, s.x, s.y);
     }
     s.hairs.clear();
     for (size_t r = 0; r < laid.size(); r++) {

@@ -1060,12 +1060,15 @@ private:
         uint32_t text[4] = {};
         bool cut[4] = {};
         int64_t wide64 = 0;
+        bool spill = false;
+        fx z = 0;
     };
     struct MvAsk {
         const MvFit* r0 = nullptr;
         int set = 0;
         bool scan = false, narrow = true;
         int only = -1;
+        fx wz = 0;
     };
     bool mv_lay(MvSlot& s, int phrase, int64_t lag = 0);
     bool mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit& f);

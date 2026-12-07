@@ -172,6 +172,7 @@ constexpr std::array<MvLayout, 19> manu_layouts()
     mid.out_ms = fx_int(42);
     mid.curve = &kManuSwirl;
     a[kManuBridge] = mid;
+    mid.win_dy = mv_fr(-0.095);
     MvLayout& giant = a[kManuGiant] =
         manu_glow(manu_big({MvPlace::Home, mv_fr(0.06), kHalf, mv_anchor(kMvLeft, kMvMid)}, fx_int(96), fx_int(60), 3),
                   mv_fr(0.06), 220);
@@ -223,6 +224,7 @@ constexpr std::array<MvLayout, 19> manu_layouts()
     pre_col.halo = 0;
     pre_col.flat = kManuPreRow;
     a[kManuInRow] = a[kManuEndRow] = pre_row;
+    a[kManuInRow].own_y = a[kManuEndRow].own_y = true;
     a[kManuInCol] = a[kManuEndCol] = pre_col;
     a[kManuInCol].flat = kManuInRow;
     a[kManuEndCol].flat = kManuEndRow;
@@ -344,7 +346,7 @@ constexpr MvEvent kManuEvents[] = {
     manu_bars(kManuInCol, mv_fr(0.149), mv_fr(0.108), mv_fr(0.072)),
     manu_bars(kManuEndRow, mv_fr(0.149), mv_fr(0.108), mv_fr(0.072)),
     manu_bars(kManuEndCol, mv_fr(0.149), mv_fr(0.108), mv_fr(0.072)),
-    manu_bars(kManuMid, mv_fr(0.149), mv_fr(0.149), 0),
+    manu_bars(kManuMid, mv_fr(0.13), mv_fr(0.14), 0),
     {MvEvKind::Blur, MvEvGroup::Ground, MvMark::LineStart, 0, 0, 750, 0, 0, 0, 0, MvRole::Chorus, 0, 0, kManuBig},
     {MvEvKind::Card, MvEvGroup::Over, MvMark::TrackStart},
     manu_flash(MvMark::Entry, 750, 0xffffff, MvRole::Count, kMvNone),

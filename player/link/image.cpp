@@ -173,14 +173,23 @@ void LinkServer::image(Peer& p, LinkCommand& c, int64_t now)
         j.kind = PushJob::List;
         break;
     case m::IMG_DEL:
+        if (!c.want())
+            return;
         if (c.body.str("name").empty()) {
             p.s->fail(c, proto::err::badValue, "bad value", now);
+            return;
+        }
+        if (in_flight(p, m::IMG_DEL)) {
+            log_info("funeos: companion IMG_DEL seq %u, busy, one in flight\n", c.seq);
+            p.s->fail(c, proto::err::busy, "busy", now);
             return;
         }
         j.kind = PushJob::Del;
         j.name = c.body.str("name");
         break;
     case m::IMG_TAG:
+        if (!c.want())
+            return;
         if (c.body.str("name").empty() || !c.body.has("origin")) {
             p.s->fail(c, proto::err::badValue, "bad value", now);
             return;
@@ -189,7 +198,7 @@ void LinkServer::image(Peer& p, LinkCommand& c, int64_t now)
             p.s->fail(c, proto::err::refused, "refused", now);
             return;
         }
-        if (c.want() && in_flight(p, m::IMG_TAG)) {
+        if (in_flight(p, m::IMG_TAG)) {
             log_info("funeos: companion IMG_TAG seq %u, busy, one in flight\n", c.seq);
             p.s->fail(c, proto::err::busy, "busy", now);
             return;

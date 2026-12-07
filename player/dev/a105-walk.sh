@@ -93,6 +93,7 @@ say() {
     "WALK_CRASH "[1-9]*) VR="$VR crash" ;;
     "WALK_CARD CHANGED"*) VR="$VR card" ;;
     "WALK_DATA CHANGED"* | "WALK_DATA the after list"*) VR="$VR data" ;;
+    "WALK_PLSLOT CHANGED"*) VR="$VR plslot" ;;
     "WALK_NOTE album-too-short"*) VR="$VR album-too-short" ;;
     WALK_END*) WE=1 ;;
     esac
@@ -289,6 +290,26 @@ pl_check() {
         case $f in *.m3u8) ;; *) say "WALK_NOTE $f not taken by rb playlists" ;; esac
     done < "$S/pl.odd"
     return 0
+}
+
+slot_sum() {
+    for f in funeos funeos-gl; do
+        if [ -e "$D/player/$f" ]; then
+            echo "$f $(md5sum "$D/player/$f" | cut -d' ' -f1)"
+        else
+            echo "$f absent"
+        fi
+    done
+}
+
+slot_check() {
+    [ -e "$S/slot" ] || return 0
+    slot_sum > "$S/slot.after"
+    if cmp -s "$S/slot" "$S/slot.after"; then
+        say "WALK_PLSLOT unchanged after the walk: $(tr '\n' ';' < "$S/slot")"
+    else
+        say "WALK_PLSLOT CHANGED during the walk: $D/player before $(tr '\n' ';' < "$S/slot") after $(tr '\n' ';' < "$S/slot.after")"
+    fi
 }
 
 sl_sum() {
@@ -959,6 +980,7 @@ restore() {
     fi
     [ -e "$S/applied" ] || logs_back || ok=0
     walk_flags
+    slot_check
     gpu_back || ok=0
     case $RT in
     kill | sim)
@@ -1715,6 +1737,10 @@ real_on() {
     gl0=$(logsize)
     start_player || { say "WALK_STOP funeos not up for real output"; exit 5; }
     P=$(pidof funeos)
+    X=$(readlink "/proc/$P/exe")
+    if [ -n "$B" ]; then
+        case $X in */dev/funeos) ;; *) say "WALK_STOP WALK_BIN installed but funeos runs $X for real output"; exit 5 ;; esac
+    fi
     quiet 15 || { tripped=1; say "WALK_STOP the touch IRQ moved in the 15 s after the real output start"; exit 3; }
     I0=$(irq)
     vol_live real-start
@@ -2845,6 +2871,10 @@ pausehold_route() {
     ts=$um
     start_player || { say "WALK_STOP funeos not up for leg a"; exit 5; }
     P=$(pidof funeos)
+    X=$(readlink "/proc/$P/exe")
+    if [ -n "$B" ]; then
+        case $X in */dev/funeos) ;; *) say "WALK_STOP WALK_BIN installed but funeos runs $X for leg a"; exit 5 ;; esac
+    fi
     for at in 5 15 30; do
         ph_wait "$ts" "$at"
         ph_read a "$ts" "$lg"
@@ -4369,7 +4399,7 @@ fi
 [ -z "$B" ] || [ ! -e "$V/funeos" ] || { say "WALK_STOP WALK_BIN given and $V/funeos is already there"; exit 5; }
 [ -z "$GL" ] || [ -f "$GL" ] || { say "WALK_STOP WALK_GL $GL is not a file"; exit 5; }
 [ -z "$GL" ] || [ ! -e "$V/funeos-gl" ] || { say "WALK_STOP WALK_GL given and $V/funeos-gl is already there"; exit 5; }
-[ -z "$GL" ] || { [ ! -e "$D/player" ] && [ ! -L "$D/player" ]; } || { say "WALK_STOP WALK_GL given and a player update is in $D/player"; exit 5; }
+[ -z "$GL" ] || [ -n "$B" ] || { [ ! -e "$D/player" ] && [ ! -L "$D/player" ]; } || { say "WALK_STOP WALK_GL given without WALK_BIN and a player update is in $D/player, whose player runs only its own helper"; exit 5; }
 if [ -n "$GL" ] && [ "$(sed -n 's/^gl:x:\([0-9][0-9]*\):.*/\1/p' "$GR")" != "$GID" ]; then
     say "WALK_STOP WALK_GL needs group gl $GID in /etc/group, the helper runs as $GID"
     exit 5
@@ -4377,6 +4407,10 @@ fi
 case $W in "$PR"/*/*) say "WALK_STOP WALK_DIR $W is more than one level under $PR, where no later walk sees its save"; exit 2 ;; esac
 save || { say "WALK_STOP save failed"; exit 5; }
 saved=1
+if [ -n "$B" ] && { [ -e "$D/player" ] || [ -L "$D/player" ]; }; then
+    slot_sum > "$S/slot" || { say "WALK_STOP the write of $S/slot failed"; exit 5; }
+    say "WALK_PLSLOT a player update is in $D/player [$(tr '\n' ';' < "$S/slot")], WALK_BIN runs beside it: an AUTO UPDATE install during the walk is refused while $V/funeos or $V/funeos-gl exists (funeos-plslot install refuses dev)"
+fi
 rm -rf "${R:?}"
 mkdir -p "$R"
 say "WALK_GPU before: $(tr '\n' ';' < "$S/gpu.before")"
@@ -4441,6 +4475,7 @@ if [ -n "${WALK_GL:-}" ] && [ -n "${WALK_BIN:-}" ] && { [ -z "$GL" ] || [ -z "$B
     say "WALK_STOP WALK_BIN and WALK_GL ship together, one was dropped by the install cap (player ${B:-image}, helper ${GL:-image})"
     exit 5
 fi
+[ -n "$B" ] || [ ! -e "$S/slot" ] || { say "WALK_STOP WALK_BIN dropped by the install cap with a player update in $D/player, whose player would run instead"; exit 5; }
 if [ -n "${WALK_GL:-}" ] && [ -z "$GL" ]; then
     case $RT in
     g16 | soak | pans | kill | sim | match | look | motion | npopen | pausehold | tiltprobe | chain | books)

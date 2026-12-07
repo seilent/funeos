@@ -6682,6 +6682,8 @@ SvcArtState SvcManager::art_peek(const std::string& id, const std::string& ref, 
         out.px = o_.cover_px;
         return SvcArtState::Ready;
     }
+    if (s.art_failed.count(ref))
+        return SvcArtState::Missed;
     auto m = s.art_miss.find(ref);
     return m != s.art_miss.end() && now_ < m->second ? SvcArtState::Missed : SvcArtState::Wanted;
 }

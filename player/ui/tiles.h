@@ -135,15 +135,15 @@ public:
     void probe_begin()
     {
         probe_ = true;
-        probe_lost_ = false;
+        probe_svc_ = false;
         probe_gen_ = 0;
     }
-    bool probe_end(uint32_t& gen)
+    uint32_t probe_end()
     {
         probe_ = false;
-        gen = probe_gen_;
-        return !probe_lost_;
+        return probe_gen_;
     }
+    bool probe_svc() const { return probe_svc_; }
     void pin(uint32_t track);
     void ahead_set(const std::vector<uint32_t>& tracks, int px);
     bool ahead_want(const std::vector<uint32_t>& tracks, int px);
@@ -294,7 +294,7 @@ private:
     int first_px_ = 0;
     bool asking_ = false, first_done_ = false, mute_ = false;
     uint32_t draw_ = 0, pre_i_ = 0, pre_from_ = kNone, entry_gen_ = 0, probe_gen_ = 0;
-    bool probe_ = false, probe_lost_ = false;
+    bool probe_ = false, probe_svc_ = false;
     int pre_gap_ = -1;
     bool pre_on_ = false, pre_said_ = false;
 #ifndef FD_ALSA

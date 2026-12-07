@@ -455,12 +455,11 @@ bool TileCache::resolve(uint32_t track, ArtSource& src, ArtSource& alt)
 bool TileCache::svc_ready(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, ArtSource& out,
                           SvcArtState* state)
 {
-    if (probe_) {
-        probe_lost_ = true;
-        return false;
-    }
     SvcArtFile f;
-    SvcArtState st = svc_art_ && !ref.empty() ? svc_art_->cover(id, ref, prio, frame_, f) : SvcArtState::Missed;
+    probe_svc_ = probe_svc_ || probe_;
+    SvcArtState st = !svc_art_ || ref.empty() ? SvcArtState::Missed
+                     : probe_                 ? svc_art_->peek(id, ref, f)
+                                              : svc_art_->cover(id, ref, prio, frame_, f);
     if (state)
         *state = st;
     if (st != SvcArtState::Ready)
@@ -476,6 +475,8 @@ bool TileCache::svc_ready(const std::string& id, const std::string& ref, int px,
         if (kThumbSizes[i] == px)
             out.want |= 1u << i;
     out.thumbs = false;
+    if (probe_)
+        return true;
     if (svc_refs_.size() >= std::max(kTrackSources * 4, svc_sweep_at_)) {
         std::unordered_set<uint64_t> busy;
         for (const auto& p : pending_)

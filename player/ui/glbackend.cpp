@@ -649,8 +649,9 @@ void GlBackend::pin(const uint16_t* keys, int n)
 {
     if (pins_.size() == (size_t)n && std::equal(pins_.begin(), pins_.end(), keys))
         return;
+    bool moved = pins_.size() == (size_t)n && std::is_permutation(pins_.begin(), pins_.end(), keys);
     pins_.assign(keys, keys + n);
-    if (!up())
+    if (moved || !up())
         return;
     for (uint16_t k : pins_)
         if (!bind(k, 3))

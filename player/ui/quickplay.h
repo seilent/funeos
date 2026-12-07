@@ -252,6 +252,8 @@ private:
     pos64 content_limit() const;
     bool focus_span(pos64& top, pos64& bottom) const;
     void draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest, uint32_t gen, fx level);
+    void draw_heads(Canvas& c, int view);
+    uint64_t stamp_at(int64_t now, int view, bool presses, int rows, pos64 off, bool near);
     bool art_tile(int i) const;
     GlowRec glow_of(int i, fx level) const;
     std::vector<GlowRec> glows_;

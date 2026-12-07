@@ -454,7 +454,8 @@ void Quickplay::look_up(int64_t now, bool active, bool hide_focus, pos64 off, bo
             const Image* seen = nullptr;
             tiles_.probe_begin();
             art_of(t, side, seen, key);
-            if (!tiles_.probe_end(q.gen) || seen != q.img)
+            q.gen = tiles_.probe_end();
+            if (seen != q.img)
                 q.gen = 0;
         }
         q.pix = q.img ? q.img->mem.data() : nullptr;
@@ -478,23 +479,7 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
     held_.on = false;
     Rect keep = c.clip();
     c.set_clip(Rect{0, 0, kPortraitW, rows}.intersect(keep));
-    {
-        prof::Scope pt(prof::QpText);
-        TextStyle hs = role::quickplayHeader.style();
-        int ha = alpha256(role::quickplayHeader.alpha), view = px64(-off);
-        if (playing_)
-            fonts_.draw(c, hs, paused_ ? kPaused : kPlaying, to64(tok::qpTextX),
-                        px64((pos64)section_top(kPlayingSection)) + view, kWhite, ha);
-        for (int s = 0; s < 3; s++)
-            fonts_.draw(c, hs, kHeaders[s], to64(tok::qpTextX), px64((pos64)section_top(s)) + view, kWhite, ha);
-        if (counts_[0] == 0 && !waiting_) {
-            TextStyle ts = role::qpHint.style();
-            for (size_t i = 0; i < hint_.size(); i++)
-                fonts_.draw(c, ts, hint_[i].c_str(), to64(tok::qpTextX),
-                            px64((pos64)section_top(0) + hint_base() + (fx)i * hint_step()) + view, kWhite,
-                            alpha256(role::qpHint.alpha));
-        }
-    }
+    draw_heads(c, px64(-off));
     if (!held) {
         prof::Scope pl(prof::QpLook);
         look_up(now, active, hide_focus, off, presses, rows);
@@ -573,9 +558,33 @@ CoverTile Quickplay::art_of(const QpTile& t, int side, const Image*& img, uint64
     return cover;
 }
 
+void Quickplay::draw_heads(Canvas& c, int view)
+{
+    prof::Scope pt(prof::QpText);
+    TextStyle hs = role::quickplayHeader.style();
+    int ha = alpha256(role::quickplayHeader.alpha);
+    if (playing_)
+        fonts_.draw(c, hs, paused_ ? kPaused : kPlaying, to64(tok::qpTextX),
+                    px64((pos64)section_top(kPlayingSection)) + view, kWhite, ha);
+    for (int s = 0; s < 3; s++)
+        fonts_.draw(c, hs, kHeaders[s], to64(tok::qpTextX), px64((pos64)section_top(s)) + view, kWhite, ha);
+    if (counts_[0] == 0 && !waiting_) {
+        TextStyle ts = role::qpHint.style();
+        for (size_t i = 0; i < hint_.size(); i++)
+            fonts_.draw(c, ts, hint_[i].c_str(), to64(tok::qpTextX),
+                        px64((pos64)section_top(0) + hint_base() + (fx)i * hint_step()) + view, kWhite,
+                        alpha256(role::qpHint.alpha));
+    }
+}
+
 uint64_t Quickplay::stamp(int64_t now, pos64 off, bool presses, int rows)
 {
     Scope scope(Fit::Kept, "qp");
+    return stamp_at(now, px64(-off), presses, rows, off, board::kScrollNearMove && scrolling());
+}
+
+uint64_t Quickplay::stamp_at(int64_t now, int view, bool presses, int rows, pos64 off, bool near)
+{
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
     auto text = [&](const std::string& s) {
@@ -593,8 +602,8 @@ uint64_t Quickplay::stamp(int64_t now, pos64 off, bool presses, int rows)
     for (const std::string& s : hint_)
         text(s);
     mix((uint64_t)off);
-    mix(board::kScrollNearMove && scrolling());
-    int b = px(tok::focus_border), view = px64(-off);
+    mix(near);
+    int b = px(tok::focus_border);
     for (int i = 0; !waiting_ && i < count(); i++) {
         int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i)) + view;
         if (y >= rows || y + side + b <= 0)
@@ -612,10 +621,10 @@ uint64_t Quickplay::stamp(int64_t now, pos64 off, bool presses, int rows)
         text(t.art);
         const Image* img = nullptr;
         uint64_t key = 0;
-        uint32_t gen = 0;
         tiles_.probe_begin();
         CoverTile cover = art_of(t, side, img, key);
-        if (!tiles_.probe_end(gen))
+        uint32_t gen = tiles_.probe_end();
+        if (tiles_.probe_svc())
             return 0;
         mix((uint64_t)cover);
         mix((uint64_t)(uintptr_t)img);
@@ -672,10 +681,10 @@ size_t Quickplay::drop_stale_art()
             continue;
         const Image* img = nullptr;
         uint64_t key = 0;
-        uint32_t gen = 0;
         tiles_.probe_begin();
         art_of(t, std_px(tile_side(i)), img, key);
-        if (!tiles_.probe_end(gen) || (img && gen && (gen == art_keep_.key || gen == art_keep_.pend)))
+        uint32_t gen = tiles_.probe_end();
+        if (img && gen && (gen == art_keep_.key || gen == art_keep_.pend))
             return 0;
         break;
     }

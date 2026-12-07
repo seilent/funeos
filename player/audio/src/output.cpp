@@ -2562,7 +2562,8 @@ void Engine::output_loop()
         }
         uint32_t delay = 0;
         timespec ts{};
-        if (!lng && owed && sink_->position(delay, ts) && uint64_t(delay) + owed > hist_count) {
+        if (!lng && (owed || (!live && hist_count == kHistFrames)) && sink_->position(delay, ts) &&
+            uint64_t(delay) + owed > hist_count) {
             rebuffer(LpaPause);
             if (lost)
                 loss_post(why, true, tok);

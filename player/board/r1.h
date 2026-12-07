@@ -270,6 +270,7 @@ constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "FUNER1";
 constexpr bool kMkfsExcl = false;
 constexpr bool kMkfsAlign = true;
+constexpr uint32_t kFatClusterCap = 32u << 20;
 constexpr bool kFormatK = true;
 constexpr UpdateKind kUpdateKind = UpdateKind::V1Ota;
 constexpr const char* kUpdateFile = "r1.upt";

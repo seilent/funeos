@@ -1502,7 +1502,7 @@ recovery_gate() {
 arm() {
     if bounded_for 120 "$r/usr/bin/funeos-abrefill" arm --player-off "$1" "$2"; then
         say "$3, $1 armed from $2, reboot"
-        fix_card
+        fix_card cut
         rm -rf "$lock"
         "$r/sbin/reboot"
         exit 0
@@ -1794,6 +1794,10 @@ fix_card() {
     bounded_for 90 "$r/usr/bin/funeos-fatck" --repair --claim "$r$part" --vol "$vol" --start "$start" \
         --out "$d/fatfix.out" --log "$d/fatfix.log" --pend "$d/fatfix.pend" --side "$d" || rc=$?
     say "card repair $part exit $rc"
+    if [ "${1:-}" = cut ] && [ -n "$bleft" ]; then
+        put "$d/fatfix.cut" "$vol" || say "card repair $part cut record not written"
+        say "card repair $part cut at its 90 s bound"
+    fi
 }
 
 writer_bump() {
@@ -3011,7 +3015,7 @@ rexit() {
                 vwait
                 lun_clear
                 runmount
-                fix_card
+                fix_card cut
                 rm -rf "$lock"
                 "$r/sbin/reboot"
                 exit 0
@@ -3022,7 +3026,7 @@ rexit() {
                 lun_clear
                 runmount
                 put_n 0
-                fix_card
+                fix_card cut
                 rm -rf "$lock"
                 wdt_stop
                 "$r/sbin/poweroff"
@@ -3564,7 +3568,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         if [ -e "$t/funeos.poweroff" ] && [ $fam = mt8590 ]; then
             put_n 0
             say "exit $status, poweroff"
-            fix_card
+            fix_card cut
             rm -rf "$lock"
             mt_off
             exit 0
@@ -3573,7 +3577,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             put_n 0
             say "exit $status, poweroff"
             [ $fam = a105 ] && [ $hbs = 1 ] && [ -z "$(norefill)" ] && true > "$t/funeos.userdown"
-            fix_card
+            fix_card cut
             rm -rf "$lock"
             [ $fam = a105 ] || wdt_stop
             "$r/sbin/poweroff"
@@ -3583,7 +3587,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             put_n 0
             say "exit $status, reboot"
             [ $hbs = 1 ] && [ -z "$(norefill)" ] && true > "$t/funeos.userdown"
-            fix_card
+            fix_card cut
             rm -rf "$lock"
             "$r/sbin/reboot"
             exit 0

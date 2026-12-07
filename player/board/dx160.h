@@ -257,6 +257,7 @@ constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "FUNEDX160";
 constexpr bool kMkfsExcl = false;
 constexpr bool kMkfsAlign = true;
+constexpr uint32_t kFatClusterCap = 32u << 20;
 constexpr bool kFormatK = false;
 constexpr UpdateKind kUpdateKind = UpdateKind::None;
 constexpr const char* kUpdateFile = "";

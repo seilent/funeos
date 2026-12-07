@@ -266,6 +266,7 @@ constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "FUNEA105";
 constexpr bool kMkfsExcl = false;
 constexpr bool kMkfsAlign = true;
+constexpr uint32_t kFatClusterCap = 32u << 20;
 constexpr bool kFormatK = false;
 constexpr UpdateKind kUpdateKind = UpdateKind::A105Ab;
 constexpr const char* kUpdateFile = "a105.upt";

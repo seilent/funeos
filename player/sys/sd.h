@@ -64,7 +64,8 @@ const char* run_step_name(RunStep s);
 struct SdPaths {
     std::string root, present, block, mounts, filesystems, proc, mnt, dev, lun, marker;
     std::string check_marker, check_out, check_seen, record, release, fail, holders;
-    std::string fix_marker, fix_out, fix_prog, fix_want, fix_fold, fix_log, fix_pend, fix_side, run_off, writer;
+    std::string fix_marker, fix_out, fix_prog, fix_want, fix_fold, fix_log, fix_pend, fix_cut, fix_side;
+    std::string run_off, writer;
     std::string mnt_name = board::kMount;
     static SdPaths at(const std::string& root, const std::string& run_dir, const std::string& data_dir);
 };
@@ -369,6 +370,7 @@ private:
     int fold(const std::string& res, const FatVolume& v, bool* ro_only, bool* need, bool* card = nullptr);
     void stop_fix();
     void fold_launcher();
+    void fold_cut();
     void lend();
     bool hw_ro() const;
     bool adopt_fix();

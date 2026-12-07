@@ -5861,8 +5861,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             r.step = how == "scannew" ? RunStep::Scanning : how == "wait" ? RunStep::Mount : RunStep::Repair;
             r.known = r.step == RunStep::Repair;
             r.phase = how == "checkcard" ? "writes" : "d";
-            r.k = how == "checkcard" ? 6 : 2;
-            r.n = how == "checkcard" ? 6 : 5;
+            r.k = how == "checkcard" ? 8 : 2;
+            r.n = how == "checkcard" ? 8 : 7;
             r.done = how == "checkcard" ? 3 : 40;
             r.total = how == "checkcard" ? 4 : 100;
             acts.push_back({1000, [&, found](int) {

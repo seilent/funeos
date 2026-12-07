@@ -298,6 +298,7 @@ SdPaths SdPaths::at(const std::string& root, const std::string& run_dir, const s
     p.fix_fold = data_dir + "/fatfix.out";
     p.fix_log = data_dir + "/fatfix.log";
     p.fix_pend = data_dir + "/fatfix.pend";
+    p.fix_cut = data_dir + "/fatfix.cut";
     p.fix_side = data_dir;
     p.run_off = data_dir + "/dev/nomountscreen";
     p.writer = data_dir + "/sd.writer";
@@ -439,7 +440,7 @@ unsigned format_spc(uint64_t sectors)
                    : bytes <= 192ull << 30 ? 32
                                            : 64;
     for (; spc <= 128; spc *= 2)
-        if (sectors / spc <= kFatClusterCap)
+        if (sectors / spc <= board::kFatClusterCap)
             return spc;
     return 0;
 }
@@ -2695,6 +2696,7 @@ void SdMachine::reconcile()
 {
     if (observe())
         return;
+    fold_cut();
     fold_launcher();
     if (orphan()) {
         disk_ = disk();
@@ -3414,6 +3416,9 @@ int SdMachine::fold(const std::string& res, const FatVolume& v, bool* ro_only, b
             return;
         }
     });
+    if (((cls == kFatClean && !dirty) || cls == kFatRepaired) &&
+        trim(read_small(p_.fix_cut)) == fat_vol(v.serial, v.total))
+        ::unlink(p_.fix_cut.c_str());
     std::string kept = fat_record(fat_line(read_small(p_.record), v)).cls;
     if (card)
         *card = cls == kFatIo && (why == "io" || why == "write");
@@ -3466,6 +3471,25 @@ void SdMachine::fold_launcher()
         fprintf(stderr, "funeos: sd repair at power off: no volume in %s\n", p_.fix_fold.c_str());
     }
     ::unlink(p_.fix_fold.c_str());
+}
+
+void SdMachine::fold_cut()
+{
+    std::string cut = read_small(p_.fix_cut);
+    if (cut.empty() && !exists(p_.fix_cut))
+        return;
+    unsigned serial = 0;
+    unsigned long long total = 0;
+    if (sscanf(cut.c_str(), "%8x:%llu", &serial, &total) == 2) {
+        FatVolume v;
+        v.serial = serial;
+        v.total = (uint32_t)total;
+        count_fail(v);
+        fprintf(stderr, "funeos: sd repair cut at the launcher's bound, counted\n");
+    } else {
+        fprintf(stderr, "funeos: sd repair cut: no volume in %s\n", p_.fix_cut.c_str());
+    }
+    ::unlink(p_.fix_cut.c_str());
 }
 
 void SdMachine::lend()

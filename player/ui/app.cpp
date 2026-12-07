@@ -41450,6 +41450,8 @@ void App::frame_at(int64_t now, Presenter& p)
         np_pose_take();
         np_end();
         settle_phase();
+        if (phase_ == Phase::Page)
+            show_page_thumb(p.show_at(now, false));
     }
     if (vol_ready()) {
         vol_due_ = false;
@@ -41562,8 +41564,12 @@ void App::frame_at(int64_t now, Presenter& p)
                     np_pose_take();
                     np_end();
                     settle_phase();
+                    if (phase_ == Phase::Page)
+                        show_page_thumb(at);
                 } else if (phase_ == Phase::PageEnter) {
                     settle_phase();
+                    if (!move_.reversed())
+                        show_page_thumb(at);
                 } else {
                     phase_ = Phase::Home;
                     motion_end(now);

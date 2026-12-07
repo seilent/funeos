@@ -286,7 +286,7 @@ constexpr MvEvent manu_bars(uint8_t layout, fx top, fx bottom, fx side)
     e.bottom = bottom;
     e.side = side;
     e.each = true;
-    e.sung = true;
+    e.shown = true;
     return e;
 }
 

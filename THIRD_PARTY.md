@@ -130,7 +130,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `funeos-install.exe` | mingw-w64 runtime (UCRT) | 14.0.0 | ZPL-2.1, parts public domain or BSD style | https://www.mingw-w64.org/ | not attached |
 | `funeos-install.exe` | winpthreads (mingw-w64) | 14.0.0 | MIT, `pthread.h` BSD-3-Clause, parts public domain | https://www.mingw-w64.org/ | not attached |
 | `funeos-install.exe` | libstdc++, libgcc, libgcc_eh | GCC 16.2.0 (mingw-w64-gcc) | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached (the exception covers the linked runtime) |
-| `funeos-install`, `funeos-install.exe` | MediaTek Download Agent, the MT8590 entry of `MTK_DA_V5.bin` (stages 1 and 2 embedded, extracted by `installer/build.sh` `gen`) | mtkclient `118a000a83` | no terms on record (binary only) | https://github.com/bkerler/mtkclient | `MTK_DA_V5.bin`, sha256 `aef234190ccb8145d2e3b8459741e9adb70f2caa8481aa216c1b25152afaca1f` (not committed; fetched by `installer/deps.txt`) |
+| `funeos-install`, `funeos-install.exe` | MediaTek Download Agent, the MT8590 entry of `MTK_DA_V5.bin` (stages 1 and 2 embedded, extracted by `installer/build.sh` `gen`) | mtkclient `118a000a83` | no terms on record (binary only) | https://github.com/bkerler/mtkclient | not attached (binary only: `MTK_DA_V5.bin`, sha256 `aef234190ccb8145d2e3b8459741e9adb70f2caa8481aa216c1b25152afaca1f`, fetched by `installer/deps.txt`) |
 | `funeos-install`, `funeos-install.exe` | mtkclient, the MediaTek download mode protocol reference (no code included) | `118a000a83` | GPL-3.0-only | https://github.com/bkerler/mtkclient | not attached (protocol reference) |
 
 ## TempoTec V1 Kernel (`v1.upt`)

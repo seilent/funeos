@@ -433,6 +433,8 @@ uint8_t part_type(const uint8_t* s, uint64_t start, uint64_t size, const FatVolu
 
 unsigned format_spc(uint64_t sectors)
 {
+    if (sectors > UINT32_MAX)
+        return 0;
     uint64_t bytes = sectors * 512;
     unsigned spc = bytes <= 260ull << 20   ? 1
                    : bytes <= 8ull << 30   ? 8

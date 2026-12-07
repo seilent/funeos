@@ -121,7 +121,7 @@
  
  	//
  	// Calculate number of clusters, sectors/cluster, sectors/FAT
-@@ -444,6 +468,15 @@
+@@ -444,6 +468,17 @@
  		sect_per_fat = (sect_per_fat / 2) | 1;
  	}
   found_total_clust:
@@ -129,6 +129,8 @@
 +		while ((hidden + reserved_sect + NUM_FATS * sect_per_fat) % arg_bound)
 +			sect_per_fat++;
 +	}
++	if (volume_size_sect > 0xFFFFFFFF)
++		bb_error_msg_and_die("the image is too large for FAT32");
 +	if ((uoff_t)reserved_sect + NUM_FATS * sect_per_fat + sect_per_clust >= volume_size_sect)
 +		bb_error_msg_and_die("the image is too small for FAT32");
 +	total_clust = (volume_size_sect - reserved_sect - NUM_FATS * sect_per_fat) / sect_per_clust;
@@ -137,7 +139,7 @@
  
  	//
  	// Print info
-@@ -470,7 +503,7 @@
+@@ -470,7 +505,7 @@
  	//
  	{
  		// (a | b) is poor man's max(a, b)
@@ -146,7 +148,7 @@
  		//bufsize |= sect_per_fat; // can be quite large
  		bufsize |= 2; // use this instead
  		bufsize |= sect_per_clust;
-@@ -480,6 +513,7 @@
+@@ -480,6 +515,7 @@
  	{ // boot and fsinfo sectors, and their copies
  		struct msdos_boot_sector *boot_blk = (void*)buf;
  		struct fat32_fsinfo *info = (void*)(buf + bytes_per_sect);
@@ -154,7 +156,7 @@
  
  		strcpy(boot_blk->boot_jump_and_sys_id, "\xeb\x58\x90" "mkdosfs");
  		STORE_LE(boot_blk->bytes_per_sect, bytes_per_sect);
-@@ -498,7 +532,7 @@
+@@ -498,7 +534,7 @@
  		//STORE_LE(boot_blk->sect_per_fat, 0);
  		STORE_LE(boot_blk->sect_per_track, sect_per_track);
  		STORE_LE(boot_blk->heads, heads);
@@ -163,7 +165,7 @@
  		STORE_LE(boot_blk->fat32_volume_size_sect, volume_size_sect);
  		STORE_LE(boot_blk->fat32_sect_per_fat, sect_per_fat);
  		//STORE_LE(boot_blk->fat32_flags, 0);
-@@ -510,7 +544,12 @@
+@@ -510,7 +546,12 @@
  		STORE_LE(boot_blk->vi.ext_boot_sign, 0x29);
  		STORE_LE(boot_blk->vi.volume_id32, volume_id);
  		memcpy(boot_blk->vi.fs_type, "FAT32   ", sizeof(boot_blk->vi.fs_type));
@@ -177,7 +179,7 @@
  		memcpy(boot_blk->boot_code, boot_code, sizeof(boot_code));
  		STORE_LE(boot_blk->boot_sign, BOOT_SIGN);
  
-@@ -521,10 +560,10 @@
+@@ -521,10 +562,10 @@
  		STORE_LE(info->next_cluster, 2);
  		STORE_LE(info->boot_sign, BOOT_SIGN);
  
@@ -191,7 +193,7 @@
  	}
  
  	{ // file allocation tables
-@@ -548,14 +587,14 @@
+@@ -548,14 +589,14 @@
  	// empty directory is just a set of zero bytes
  	memset(buf, 0, sect_per_clust * bytes_per_sect);
  	if (volume_label[0]) {
@@ -208,7 +210,7 @@
  		STORE_LE(de->attr, ATTR_VOLUME);
  #if 0
  		localtime_r(&create_time, &tm_time);
-@@ -628,6 +667,9 @@
+@@ -628,6 +669,9 @@
  	}
  #endif
  

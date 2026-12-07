@@ -1080,7 +1080,7 @@ const char* Saver::name(int scene)
     return scene >= 0 && scene < kTemplates ? n[scene] : "";
 }
 
-void Saver::show(int64_t now)
+void Saver::show(int64_t now, int64_t at)
 {
     Scope scope(Fit::Kept, "saver");
     if (shown_)
@@ -1108,11 +1108,11 @@ void Saver::show(int64_t now)
     full_ = true;
     start_at_ = cut_due_ = key_until_ = -1;
     after_change_ = false;
-    first_at_ = now + uniform(rng_, tok::motion_saverWordDelayMin, tok::motion_saverWordDelayMax);
+    first_at_ = at + uniform(rng_, tok::motion_saverWordDelayMin, tok::motion_saverWordDelayMax);
     word_shapes_ = 0;
     {
         prof::Scope ps(prof::SaverScene);
-        begin(draw(false), first_at_, true);
+        begin(draw(false), first_at_, true, now);
     }
     latch_due_ = false;
     mark_++;
@@ -1134,6 +1134,7 @@ size_t Saver::warm(int64_t at)
     s.want_words_ = want_words_;
     s.pos_ = pos_;
     s.pos_at_ = pos_at_;
+    s.run_ = run_;
     s.trim_ = trim_;
     s.pin_ = pin_;
     s.walk_ = walk_;
@@ -1141,7 +1142,7 @@ size_t Saver::warm(int64_t at)
     s.warming_ = true;
     s.rng_.seed(seed_);
     s.first_at_ = at + uniform(s.rng_, tok::motion_saverWordDelayMin, tok::motion_saverWordDelayMax);
-    s.begin(s.draw(false), s.first_at_, true);
+    s.begin(s.draw(false), s.first_at_, true, at);
     s.mark_++;
     s.want_all(at);
     window_ = std::move(s.window_);
@@ -1446,7 +1447,7 @@ void Saver::set_track(const std::string& title, const std::string& artist, const
 
 std::string Saver::time_text() const
 {
-    int64_t p = pos_ ? pos_() : -1;
+    int64_t p = pos_read();
     return p < 0 ? std::string() : format_time(p);
 }
 
@@ -1491,7 +1492,7 @@ void Saver::lay(Lane& l)
     }
     l.time = tm;
     Text next;
-    compose(l, format_time((pos_() / 1000 + 1) * 1000), next);
+    compose(l, format_time((pos_read() / 1000 + 1) * 1000), next);
     l.ahead_cut = next.cut;
     l.ahead = std::move(next.g);
     carry_break(l, copy, keep, n0, edge, start);
@@ -1741,7 +1742,7 @@ void Saver::take_strings()
     bluetooth_ = want_bluetooth_;
 }
 
-void Saver::begin(int scene, int64_t at, bool first)
+void Saver::begin(int scene, int64_t at, bool first, int64_t now)
 {
     take_strings();
     words_ = want_words_;
@@ -1762,11 +1763,15 @@ void Saver::begin(int scene, int64_t at, bool first)
             l.across = to_px(sp.across);
             lanes_.push_back(std::move(l));
         }
-    lay_scene();
+    lay_scene(now);
 }
 
-void Saver::lay_scene()
+void Saver::lay_scene(int64_t now)
 {
+    read_p_ = mv_raw(now);
+    read_at_ = now;
+    read_run_ = run_ && run_();
+    read_ = true;
     assign();
     for (Lane& l : lanes_) {
         lay(l);
@@ -1776,6 +1781,7 @@ void Saver::lay_scene()
     }
     arrange(-kNever);
     fit();
+    read_ = false;
 }
 
 void Saver::reword(int64_t now)
@@ -1789,7 +1795,7 @@ void Saver::reword(int64_t now)
         l.cut_by = -1;
         l.cut_fell = false;
     }
-    lay_scene();
+    lay_scene(now);
     mark_++;
     want_all(now);
 }
@@ -1911,7 +1917,7 @@ void Saver::assign()
         l.pieced = false;
     }
     const Words* w = words_.get();
-    start_pos_ = pos_at_ ? pos_at_(scene_at_) : -1;
+    start_pos_ = read_p_ >= 0 && read_run_ ? std::max<int64_t>(0, read_p_ + scene_at_ - read_at_) : read_p_;
     start_ = w ? start_line(*w, start_pos_) : -1;
     if (start_ < 0)
         return;
@@ -2153,7 +2159,7 @@ void Saver::arrange(int64_t from)
     int64_t ns = prof::mono_ns(), steps = 0, most = 0, now = step_at_;
     int passes = 0;
     step_at_ = from > -kNever ? step_at_ : -kNever;
-    int64_t p = pos_ ? pos_() : -1, len = scene_end() - scene_at_;
+    int64_t p = pos_read(), len = scene_end() - scene_at_;
     cross_left_ = 0;
     for (Lane& l : lanes_) {
         l.redone = false;
@@ -3972,7 +3978,7 @@ void Saver::step(int64_t now)
             ilude_ = true;
             ilude_scene_ = true;
             after_change_ = false;
-            begin(draw(false), next_at(), false);
+            begin(draw(false), next_at(), false, now);
             mark_++;
             want_all(now);
         }
@@ -3991,7 +3997,7 @@ void Saver::step(int64_t now)
         while (now >= scene_end() + ms(tok::motion_saverWhoosh)) {
             int64_t at = scene_end() + ms(tok::motion_saverWhoosh) + gap_;
             ilude_scene_ = false;
-            begin(draw(!std::exchange(after_change_, false)), at, false);
+            begin(draw(!std::exchange(after_change_, false)), at, false, now);
         }
     if (!lanes_.empty() && now < scene_at_) {
         int64_t p = pos_at_ ? pos_at_(scene_at_) : -1;
@@ -4301,7 +4307,7 @@ void Saver::shot_scene(int scene, int64_t first_ink)
     start_at_ = cut_due_ = key_until_ = -1;
     after_change_ = false;
     drop_window();
-    begin(scene, first_ink, false);
+    begin(scene, first_ink, false, first_ink);
     full_ = true;
 }
 

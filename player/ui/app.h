@@ -1182,7 +1182,7 @@ public:
     void shot_open_adjust(int64_t now) { open_adjust(Adj::Balance, now); }
     void shot_np_return_after(int64_t ms) { np_return_ms_ = ms; }
     void shot_play_stays(bool on) { play_stays_ = on; }
-    void shot_show_saver(int64_t now) { show_saver(now, (uint32_t)now); }
+    void shot_show_saver(int64_t now) { show_saver(now, (uint32_t)now, now); }
     void shot_saver_pin(int scene) { saver_.pin_next(scene); }
     uint32_t shot_over_ver() const { return over_ver_; }
     uint32_t shot_layer1_gen() const { return layer1_gen_; }
@@ -2540,7 +2540,7 @@ private:
     bool receiver_idle() const;
     bool rx_leave_due() const;
     void rx_leave(int64_t now);
-    void show_saver(int64_t now, uint32_t seed);
+    void show_saver(int64_t now, uint32_t seed, int64_t at);
     bool t16_staged(int64_t now) const;
     void layer0_drop();
     void layer0_back(const char* who);

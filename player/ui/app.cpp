@@ -8964,7 +8964,7 @@ void App::mv_follow(int64_t now)
         mv_session_ = true;
     } else if (up && !off_ && !po_ && !saver_.visible(now)) {
         mv_session_ = true;
-        show_saver(now, (uint32_t)now);
+        show_saver(now, (uint32_t)now, now);
     } else if (!up && mv_session_) {
         if (lyrics_target() && !np_.lyrics_mode()) {
             np_.set_lyrics_mode(true);
@@ -11816,6 +11816,8 @@ bool App::saver_running() const
 
 int64_t App::saver_position_at(int64_t at) const
 {
+    if (phone_track_)
+        return phone_view_.position_at > 0 ? phone_view_.position_ms(at) : -1;
     int64_t p = saver_position();
     return p >= 0 && saver_running() ? std::max<int64_t>(0, p + at - now_) : p;
 }
@@ -13012,7 +13014,7 @@ void App::np_changed(int64_t now)
 
 bool App::np_sync_change() const { return wake_.t0 >= 0 || (over_ == Over::Volume && phase_ == Phase::Np); }
 
-void App::show_saver(int64_t now, uint32_t seed)
+void App::show_saver(int64_t now, uint32_t seed, int64_t at)
 {
     {
         prof::Scope ps(prof::SaverGround);
@@ -13044,7 +13046,7 @@ void App::show_saver(int64_t now, uint32_t seed)
     saver_.set_seed(seed);
     t16_at_ = staged ? now : -1;
     t16_photo_ = ground_photo() != 0;
-    saver_.show(now);
+    saver_.show(now, at);
     mv_room_ = RoomWait{};
     mv_style_room_ = RoomWait{};
     mv_held_ = 0;
@@ -25592,8 +25594,10 @@ void App::tick_at(int64_t now)
             log_info("funeos: saver warm %.2f ms, %zu keys\n", (prof::mono_ns() - a) / 1e6, n);
         }
     }
-    if (saver_armed() && now - saver_from() >= saver_after_ms_)
-        show_saver(now, (uint32_t)(board::kGlyphsAhead ? saver_from() + saver_after_ms_ : now));
+    if (saver_armed() && now - saver_from() >= saver_after_ms_) {
+        int64_t due = saver_from() + saver_after_ms_;
+        show_saver(now, (uint32_t)due, now - due <= period_ms() ? due : now);
+    }
     rx_leave(now);
     if (off_ || po_)
         rx_ask_take(now);

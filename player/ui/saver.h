@@ -96,7 +96,7 @@ public:
     static_assert(kPhases > 0 && Fonts::kPhaseSteps % kPhases == 0, "a lane phase is a whole font phase step");
 
     explicit Saver(Fonts& f) : fonts_(f) {}
-    void show(int64_t now);
+    void show(int64_t now, int64_t at);
     size_t warm(int64_t at);
     void drop_warm(int64_t now);
     void hide(int64_t now);
@@ -746,8 +746,9 @@ private:
     std::string src_text(const Lane& l, int part, const std::string& time) const;
     int compose(const Lane& l, const std::string& time, Text& t);
     void place(Lane& l);
-    void begin(int scene, int64_t at, bool first);
-    void lay_scene();
+    void begin(int scene, int64_t at, bool first, int64_t now);
+    void lay_scene(int64_t now);
+    int64_t pos_read() const { return read_ ? read_p_ : pos_ ? pos_() : -1; }
     void assign();
     int start_line(const Words& w, int64_t p) const;
     bool shape_word(Verse& w, const Spec& sp, int part, std::string s, int line);
@@ -1169,6 +1170,8 @@ private:
     std::function<int64_t()> pos_;
     std::function<int64_t(int64_t)> pos_at_;
     std::function<bool()> run_;
+    int64_t read_p_ = -1, read_at_ = 0;
+    bool read_ = false, read_run_ = false;
     std::shared_ptr<const Words> want_words_, words_;
     int start_ = -1;
     int64_t start_pos_ = -1;

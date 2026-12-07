@@ -454,6 +454,11 @@ public:
         press_.cancel(now);
         target_ = false;
     }
+    void slop_cancel(int64_t now)
+    {
+        press_.slop_cancel(now);
+        target_ = false;
+    }
     void reset()
     {
         press_.reset();

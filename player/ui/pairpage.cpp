@@ -368,14 +368,14 @@ PairPage::Act PairPage::event(const Event& e, int64_t now)
         return Act::None;
     case Ev::TouchMove:
         if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y))
-            press_.cancel(now);
+            press_.slop_cancel(now);
         return Act::None;
     case Ev::TouchUp: {
         if (!touch_down_)
             return Act::None;
         touch_down_ = false;
         if (!touch_tap(touch_x_, touch_y_, e.x, e.y)) {
-            press_.cancel(now);
+            press_.slop_cancel(now);
             return Act::None;
         }
         Act a = chrome_.header_hit(touch_x_, touch_y_)  ? header_action()

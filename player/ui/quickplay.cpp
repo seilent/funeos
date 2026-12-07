@@ -913,7 +913,7 @@ Quickplay::Act Quickplay::event(const Event& in, int64_t now)
         int64_t slop = std_u(tok::touchSlop);
         if (dx * dx + dy * dy <= slop * slop)
             return Act::None;
-        press_.cancel(now);
+        press_.slop_cancel(now);
         if (axis_of(dx, dy) == Axis::Horizontal) {
             down_ = false;
             return Act::None;
@@ -936,7 +936,7 @@ Quickplay::Act Quickplay::event(const Event& in, int64_t now)
         int64_t dx = (int64_t)e.x - down_x_, dy = (int64_t)e.y - down_y_;
         int64_t slop = std_u(tok::touchSlop);
         if (dx * dx + dy * dy > slop * slop || down_tile_ < 0) {
-            press_.cancel(now);
+            press_.slop_cancel(now);
             return Act::None;
         }
         press_.tap(now);

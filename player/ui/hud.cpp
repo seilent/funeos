@@ -563,7 +563,7 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         bool lit = exit_lit_, pressed = press_ != None && press_up_ < 0;
         exit_lit_ = lit && drag_ == Drag::Tap;
         if (lit && !exit_lit_)
-            exit_press_.cancel(now, true);
+            exit_press_.slop_cancel(now, true);
         if (pressed && drag_ != Drag::Tap) {
             press_up_ = now;
             press_end_ = Up::Cancelled;
@@ -606,7 +606,7 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
     }
     if (!tap) {
         if (exit_lit_)
-            exit_press_.tap(now, false);
+            exit_press_.slop_cancel(now, true);
         exit_lit_ = false;
         return Act::None;
     }

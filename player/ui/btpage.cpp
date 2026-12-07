@@ -1176,8 +1176,8 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         if (touch_phones_)
             phones_list_.move_touch(e.x, e.y, e.ms, now);
         if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y)) {
-            press_.cancel(now);
-            phone_press_.cancel(now);
+            press_.slop_cancel(now);
+            phone_press_.slop_cancel(now, true);
             touch_block_ = false;
             dirty_ = glow_.off() || dirty_;
         }
@@ -1186,16 +1186,16 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         if (!touch_down_)
             return Act::None;
         touch_down_ = false;
-        if (glow_.key() >= 0) {
-            glow_.idle_up(now);
-            dirty_ = true;
-        }
         if (touch_tap(touch_x_, touch_y_, e.x, e.y)) {
+            if (glow_.key() >= 0) {
+                glow_.idle_up(now);
+                dirty_ = true;
+            }
             press_.tap(now);
             phone_press_.tap(now);
         } else {
-            press_.cancel(now);
-            phone_press_.cancel(now);
+            press_.slop_cancel(now);
+            phone_press_.slop_cancel(now, true);
             dirty_ = glow_.off() || dirty_;
         }
         touch_block_ = false;

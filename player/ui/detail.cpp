@@ -1086,7 +1086,7 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
             list_touch(e, now, row);
         }
         if (rings_.touch >= 0 && !touch_tap(touch_x_, touch_y_, e.x, e.y))
-            rings_.press[rings_.touch].cancel(now);
+            rings_.press[rings_.touch].slop_cancel(now);
         return Act::None;
     case Ev::TouchUp: {
         if (!touch_down_)
@@ -1097,7 +1097,7 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
         if (ring >= 0 && touch_tap(touch_x_, touch_y_, e.x, e.y))
             rings_.press[ring].tap(now);
         else if (ring >= 0)
-            rings_.press[ring].cancel(now);
+            rings_.press[ring].slop_cancel(now);
         if (touch_list_) {
             touch_list_ = false;
             int row;
@@ -1896,7 +1896,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
             list_touch(e, now, row);
         }
         if (rings_.touch >= 0 && !touch_tap(touch_x_, touch_y_, e.x, e.y))
-            rings_.press[rings_.touch].cancel(now);
+            rings_.press[rings_.touch].slop_cancel(now);
         fade_focus();
         return Act::None;
     case Ev::TouchUp: {
@@ -1910,7 +1910,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
         if (ring >= 0 && tap)
             rings_.press[ring].tap(now);
         else if (ring >= 0)
-            rings_.press[ring].cancel(now);
+            rings_.press[ring].slop_cancel(now);
         if (touch_list_) {
             touch_list_ = false;
             int row;

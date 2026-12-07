@@ -2420,7 +2420,7 @@ void NowPlaying::release_presses(bool tap, int64_t now)
         if (tap)
             p.tap(now);
         else
-            p.cancel(now);
+            p.slop_cancel(now);
     if (title_glow_.off())
         mark(kSiteReleasePresses);
 }

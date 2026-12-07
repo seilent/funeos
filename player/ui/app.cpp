@@ -18853,6 +18853,11 @@ void App::take_touch(bool np)
         menu_.press(-1);
         over_press_ = true;
     }
+    if (mini_down_) {
+        mini_down_ = false;
+        mini_press_.drop();
+        over_dirty_ = true;
+    }
     touch_down_ = touch_menu_ = lp_armed_ = exit_hold_ = toast_touch_ = false;
     menu_.set_held(false);
     release_thumbs(now_);
@@ -21111,21 +21116,23 @@ void App::vol_touch(const Event& e, int64_t now)
     bool saver = e.kind == Ev::TouchDown && (saver_.shown() || lock_shown_);
     if (mini_ && e.kind == Ev::TouchDown && mini_close_hit(e)) {
         mini_down_ = true;
+        mini_x_ = e.x;
+        mini_y_ = e.y;
         mini_press_.down(now);
         over_dirty_ = true;
         return;
     }
     if (mini_ && mini_down_ && (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)) {
-        bool in = mini_close_hit(e);
-        if (!in || e.kind == Ev::TouchUp) {
+        bool tap = touch_tap(mini_x_, mini_y_, e.x, e.y);
+        if (!tap || e.kind == Ev::TouchUp) {
             mini_down_ = false;
-            if (in)
+            if (tap)
                 mini_press_.reset();
             else
-                mini_press_.cancel(now, true);
+                mini_press_.slop_cancel(now, true);
             over_dirty_ = true;
         }
-        mini_close_ = mini_close_ || (in && e.kind == Ev::TouchUp);
+        mini_close_ = mini_close_ || (tap && e.kind == Ev::TouchUp);
         return;
     }
     if (phase_ == Phase::Np)
@@ -23973,8 +23980,8 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
             break;
         }
         if (!touch_tap(touch_x_, touch_y_, e.x, e.y)) {
-            home_press_.cancel(now);
-            home_items_.cancel(now, true);
+            home_press_.slop_cancel(now);
+            home_items_.slop_cancel(now, true);
             home_lit_.up();
             if (home && home_scroll_.limit() > 0 && axis_of(e.x - touch_x_, e.y - touch_y_) == Axis::Vertical) {
                 home_drag_ = true;
@@ -24024,8 +24031,8 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
         int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
         int64_t slop = std_u(tok::touchSlop);
         if (dx * dx + dy * dy > slop * slop) {
-            home_press_.cancel(now);
-            home_items_.cancel(now, true);
+            home_press_.slop_cancel(now);
+            home_items_.slop_cancel(now, true);
             break;
         }
         home_press_.tap(now, phase_ == Phase::Home && touch_item_ == -3 && home_hit(e) == -3);
@@ -27959,7 +27966,7 @@ bool App::pull_event(const Event& e, int64_t now)
     if (e.kind == Ev::TouchMove) {
         press_event(e);
         if (!touch_tap(pd_x_, pd_y_, e.x, e.y))
-            toast_.cancel(now);
+            toast_.slop_cancel(now);
         if (e.y - pd_y_ > std_u(tok::touchSlop)) {
             pd_arm_ = false;
             open_pulldown(now);
@@ -27976,8 +27983,10 @@ bool App::pull_event(const Event& e, int64_t now)
             handle(scoped({Ev::TouchDown, e.ms, pd_x_, pd_y_}), now);
             handle(e, now);
             pd_replay_ = false;
-        } else {
+        } else if (touch_tap(pd_x_, pd_y_, e.x, e.y)) {
             toast_.cancel(now);
+        } else {
+            toast_.slop_cancel(now);
         }
         return true;
     }
@@ -28028,15 +28037,17 @@ bool App::toast_event(const Event& e, int64_t now)
     swipe_seen_ = true;
     if (e.kind == Ev::TouchMove) {
         if (!touch_tap(toast_x_, toast_y_, e.x, e.y))
-            toast_.cancel(now);
+            toast_.slop_cancel(now);
         return true;
     }
     toast_touch_ = false;
     if (touch_tap(toast_x_, toast_y_, e.x, e.y) && e.ms - toast_at_ < ms(tok::input_keyHoldMs)) {
         if (toast_.tap(now))
             go_np(now);
-    } else {
+    } else if (touch_tap(toast_x_, toast_y_, e.x, e.y)) {
         toast_.cancel(now);
+    } else {
+        toast_.slop_cancel(now);
     }
     return true;
 }
@@ -28280,7 +28291,7 @@ void App::pulldown_event(const Event& e, int64_t now)
         if (!touch_down_ || touch_tap(touch_x_, touch_y_, e.x, e.y))
             return;
         pull_lp_at_ = -1;
-        pull_.cancel(now);
+        pull_.slop_cancel(now);
         touch_down_ = false;
         if (touch_y_ - e.y > std_u(tok::touchSlop))
             pull_.close(now);
@@ -28289,6 +28300,10 @@ void App::pulldown_event(const Event& e, int64_t now)
         if (!touch_down_)
             return;
         touch_down_ = false;
+        if (!touch_tap(touch_x_, touch_y_, e.x, e.y)) {
+            pull_.slop_cancel(now);
+            return;
+        }
         bool held = pull_lp_at_ >= 0 && e.ms - pull_lp_at_ >= ms(tok::input_keyHoldMs);
         pull_lp_at_ = -1;
         if (held) {
@@ -46775,7 +46790,7 @@ bool App::bar_touch(const Event& in, int64_t now, int& act)
         return false;
     if (e.kind == Ev::TouchMove) {
         if (bar_slot_ >= 0 && !touch_tap(bar_x_, bar_y_down_, e.x, e.y)) {
-            nav_.press.cancel(now);
+            nav_.press.slop_cancel(now);
             bar_slot_ = -1;
         }
         return true;
@@ -46785,7 +46800,11 @@ bool App::bar_touch(const Event& in, int64_t now, int& act)
     bar_slot_ = -1;
     if (slot < 0)
         return true;
-    if (!touch_tap(bar_x_, bar_y_down_, e.x, e.y) || !page_settled() || overlay_moving() || turns_ != bar_turns_) {
+    if (!touch_tap(bar_x_, bar_y_down_, e.x, e.y)) {
+        nav_.press.slop_cancel(now);
+        return true;
+    }
+    if (!page_settled() || overlay_moving() || turns_ != bar_turns_) {
         nav_.press.cancel(now);
         return true;
     }

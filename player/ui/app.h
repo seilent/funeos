@@ -4025,6 +4025,7 @@ private:
     bool full_ = true;
     bool page_full_ = true;
     bool background_ = false, mini_ = false, mini_hide_ = false, mini_close_ = false, mini_down_ = false;
+    fx mini_x_ = 0, mini_y_ = 0;
     fx layer_k_ = kOne;
     uint32_t pad_seek_track_ = kNone;
     int64_t pad_seek_pos_ = 0;

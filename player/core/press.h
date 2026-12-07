@@ -87,6 +87,14 @@ struct Press {
             g.run(now, l, 0, kMs, Curve::Linear);
     }
 
+    void slop_cancel(int64_t now, bool cut = false)
+    {
+        if (!held())
+            return;
+        cancel(now, cut);
+        t.set(kOne);
+    }
+
     void untap(int64_t now)
     {
         if (release_at < 0)
@@ -268,6 +276,11 @@ struct PressSlots {
     {
         key = false;
         on.p.cancel(now, cut);
+    }
+    void slop_cancel(int64_t now, bool cut = false)
+    {
+        key = false;
+        on.p.slop_cancel(now, cut);
     }
     void drop()
     {

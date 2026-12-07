@@ -914,7 +914,7 @@ bool JumpGrid::move_touch(fx x, fx y, int64_t at, int64_t now)
     int64_t slop = std_u(tok::touchSlop);
     if (dx * dx + dy * dy <= slop * slop)
         return false;
-    press_.cancel(now, true);
+    press_.slop_cancel(now, true);
     if (axis_of(dx, dy) == Axis::Horizontal) {
         down_ = false;
         return false;
@@ -946,7 +946,7 @@ int JumpGrid::release(fx x, fx y, int64_t at, int64_t now)
     int64_t dx = (int64_t)x - down_x_, dy = (int64_t)y - down_y_;
     int64_t slop = std_u(tok::touchSlop);
     if (caught_ || dx * dx + dy * dy > slop * slop) {
-        press_.cancel(now, true);
+        press_.slop_cancel(now, true);
         return -2;
     }
     press_.tap(now);

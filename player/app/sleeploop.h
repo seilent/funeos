@@ -13,7 +13,7 @@ struct SleepFacts;
 struct SleepWake;
 enum class SleepBlock : uint8_t;
 
-constexpr int64_t kSleepTtyReadMs = 1000, kSleepGateLogMs = 10000;
+constexpr int64_t kSleepTtyReadMs = 1000, kSleepGateLogMs = 10000, kSleepKeyWaitMs = 100;
 
 class SleepLoop {
 public:

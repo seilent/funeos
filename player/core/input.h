@@ -56,6 +56,7 @@ public:
     void set_power_wake(bool on) { power_wake_ = on; }
     void set_touch_quiet(bool on) { touch_quiet_ = on; }
     void after_wake(int64_t now);
+    void wait_key(int64_t until) { key_wait_ = until; }
     bool release_all(int64_t ms, std::vector<Event>& out);
     bool all_up() const;
     bool waking() const { return waking_; }
@@ -163,7 +164,7 @@ private:
     PadKey pad_rep_key_ = PadKey::None;
     bool gas_ = false, brake_ = false;
     int gas_flat_ = 0, brake_flat_ = 0;
-    int64_t wake_until_ = -1;
+    int64_t wake_until_ = -1, key_wait_ = -1;
     std::vector<int> wake_down_;
     int ring_code_ = -1;
     int64_t ring_at_ = -1;

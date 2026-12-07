@@ -156,11 +156,11 @@ SleepWake SleepRun::abort(const char* stage, int err, bool fail)
     if (bt_n_ >= kSleepFails)
         retry_at_ = now_ + std::min<int64_t>(60000, int64_t(1000) << std::min(bt_n_ - kSleepFails, 6));
     if (mode_ == SleepMode::Play) {
-        bool counts = !bt && st != "input";
+        bool counts = !bt && st != "input" && st != "key";
         stage_n_ += counts;
         if (counts && stage_n_ >= 3)
             retry_at_ = now_ + std::min<int64_t>(60000, int64_t(1000) << std::min(stage_n_ - 3, 6));
-        return {SleepEnd::Retry, 0, true, bt};
+        return {SleepEnd::Retry, 0, true, bt, st == "key"};
     }
     if (bt)
         return {SleepEnd::Retry, 0, false, true};
@@ -177,7 +177,11 @@ const char* SleepRun::moved(const char* stage)
 const char* SleepRun::mem_why(int err)
 {
     WakeIrq irq = err == EBUSY ? s_.wake_irq() : WakeIrq::None;
-    return irq == WakeIrq::Bt ? "uart" : irq == WakeIrq::Rtc ? "rtc" : irq == WakeIrq::Other ? "other" : moved("mem");
+    return irq == WakeIrq::Bt      ? "uart"
+           : irq == WakeIrq::Rtc   ? "rtc"
+           : irq == WakeIrq::Key   ? "key"
+           : irq == WakeIrq::Other ? "other"
+                                   : moved("mem");
 }
 
 SleepEnd SleepRun::woke_end(bool jack, int64_t j0)
@@ -190,6 +194,8 @@ SleepEnd SleepRun::woke_end(bool jack, int64_t j0)
                      : bound_ > 0 && at >= bound_ ? SleepEnd::Bound
                                                   : SleepEnd::Other;
     WakeIrq irq = s_.wake_irq();
+    if (irq == WakeIrq::Key)
+        return SleepEnd::Key;
     bool key = p_.input_pending(), codec = !key && (play || timed != SleepEnd::Rtc) && jack_woke(j0);
     if (irq == WakeIrq::None && !play)
         return codec ? SleepEnd::Jack : timed;

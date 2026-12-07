@@ -921,6 +921,8 @@ void Input::tick(int64_t now, std::vector<Event>& out)
     }
     if (power_drop_ >= 0 && now >= power_drop_)
         power_drop_ = -1;
+    if (key_wait_ >= 0 && now >= key_wait_)
+        key_wait_ = -1;
     for (int p : {0, 1})
         if (play_pending_[p] >= 0 && now - play_pending_[p] > kDoubleMs) {
             out.push_back({Ev::Play, play_pending_[p] + kDoubleMs, 0, 0, p ? Src::Avrcp : Src::Board, false,
@@ -962,6 +964,8 @@ int64_t Input::deadline() const
         take(power_pending_ + kDoubleMs + 1);
     if (power_drop_ >= 0)
         take(power_drop_);
+    if (key_wait_ >= 0)
+        take(key_wait_);
     return d;
 }
 
@@ -1459,6 +1463,8 @@ bool Input::read(int fd, std::vector<Event>& out)
                 continue;
             }
             if (dev->kind != DevTouch) {
+                if (e.type == EV_KEY)
+                    key_wait_ = -1;
                 if (dev->dropping) {
                     dev->dropping = !(e.type == EV_SYN && e.code == SYN_REPORT);
                     if (!dev->dropping && dev->hold) {

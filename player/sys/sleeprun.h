@@ -76,7 +76,7 @@ enum class SleepMode : uint8_t { Idle, Play };
 struct SleepWake {
     SleepEnd end = SleepEnd::None;
     int64_t slept_ms = 0;
-    bool play = false, bt = false;
+    bool play = false, bt = false, key = false;
 };
 
 constexpr int64_t kSleepWindMs = 5000;

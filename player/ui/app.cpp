@@ -21415,7 +21415,7 @@ void App::sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now)
     slept(w.slept_ms);
     if (w.end == SleepEnd::Bt || w.end == SleepEnd::Jack || (w.play && w.end != SleepEnd::Rtc))
         return;
-    if (w.end == SleepEnd::Other) {
+    if (w.end == SleepEnd::Other || w.end == SleepEnd::Key) {
         finger_ = false;
         wake(now);
     }

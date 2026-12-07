@@ -155,6 +155,7 @@ trait kBtRidesSleep 0
 trait kBtUart ""
 trait kWakeIrqRtc {}
 trait kWakeIrqBt {}
+trait kWakeIrqKey {}
 trait kSleepWithRoute 1
 trait kLpaBufferMs 0
 trait kLpaPeriodMs 0

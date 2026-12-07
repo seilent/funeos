@@ -165,6 +165,7 @@ constexpr bool kBtRidesSleep = true;
 constexpr const char* kBtUart = "ttymxc0";
 constexpr std::array<const char*, 1> kWakeIrqRtc{"rtc alarm"};
 constexpr std::array<const char*, 2> kWakeIrqBt{"30860000.serial", "wobt_irq"};
+constexpr std::array<const char*, 1> kWakeIrqKey{"30370000.snvs:snvs-powerkey"};
 constexpr bool kSleepWithRoute = false;
 constexpr uint32_t kLpaBufferMs = 20000, kLpaPeriodMs = 23, kLpaWakeMarginMs = 4000, kLpaNoStepMs = 2000;
 constexpr bool kDop = false;

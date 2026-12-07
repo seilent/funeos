@@ -140,8 +140,10 @@ SleepWake SleepLoop::turn(int64_t now, const SleepFacts& facts, bool playing)
     } else if (run_.active()) {
         SleepWake w = run_.tick(now, app_.sleep_ready(now, menu_));
         int64_t t = clock_();
-        if (w.end == SleepEnd::Other && !w.play)
+        if ((w.end == SleepEnd::Other || w.end == SleepEnd::Key) && !w.play)
             in_.after_wake(t);
+        else if (w.end == SleepEnd::Key || w.key)
+            in_.wait_key(t + kSleepKeyWaitMs);
         app_.sleep_woke(w, w.end == SleepEnd::Rtc && cable_(), timer_, t);
         if (w.end != SleepEnd::None) {
             menu_ = false;

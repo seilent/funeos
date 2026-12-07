@@ -150,6 +150,7 @@ constexpr bool kBtRidesSleep = false;
 constexpr const char* kBtUart = "";
 constexpr std::array<const char*, 0> kWakeIrqRtc{};
 constexpr std::array<const char*, 0> kWakeIrqBt{};
+constexpr std::array<const char*, 0> kWakeIrqKey{};
 constexpr bool kSleepWithRoute = false;
 constexpr uint32_t kLpaBufferMs = 20000, kLpaPeriodMs = 23, kLpaWakeMarginMs = 4000, kLpaNoStepMs = 2000;
 constexpr bool kDop = false;

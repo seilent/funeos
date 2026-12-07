@@ -31,7 +31,7 @@ public:
     void sync() override;
 };
 
-enum class WakeIrq : uint8_t { None, Rtc, Bt, Other };
+enum class WakeIrq : uint8_t { None, Rtc, Bt, Other, Key };
 enum class SleepLast : uint8_t { None, Lost, Battery };
 
 constexpr size_t kSleepLogCap = 64 * 1024;
@@ -64,7 +64,7 @@ private:
     SleepPaths p_;
     SleepIo& io_;
     bool lost_ = false, irqs_ = false;
-    std::vector<int> irq_rtc_, irq_bt_, irq_nest_;
+    std::vector<int> irq_rtc_, irq_bt_, irq_key_, irq_nest_;
     int64_t rtc_n_ = -1, rtc0_ = -1;
     int rtc_cols_ = 0, cols0_ = 0;
 };

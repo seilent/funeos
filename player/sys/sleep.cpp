@@ -179,6 +179,7 @@ void Sleeper::read_irqs()
 {
     irq_rtc_.clear();
     irq_bt_.clear();
+    irq_key_.clear();
     irq_nest_.clear();
     rtc_n_ = -1;
     rtc_cols_ = 0;
@@ -222,6 +223,8 @@ void Sleeper::read_irqs()
         }
         if (names(board::kWakeIrqBt))
             irq_bt_.push_back(irq);
+        if (names(board::kWakeIrqKey))
+            irq_key_.push_back(irq);
     }
     std::istringstream again(all);
     while (!chips.empty() && std::getline(again, line)) {
@@ -237,16 +240,18 @@ WakeIrq Sleeper::wake_irq()
     int64_t n = 0, before = rtc0_;
     int cols = cols0_;
     rtc0_ = -1;
-    if ((board::kWakeIrqRtc.empty() && board::kWakeIrqBt.empty()) || !number(io_.get(p_.wake_irq), n))
+    if ((board::kWakeIrqRtc.empty() && board::kWakeIrqBt.empty() && board::kWakeIrqKey.empty()) ||
+        !number(io_.get(p_.wake_irq), n))
         return WakeIrq::None;
     auto in = [&](const std::vector<int>& v) { return std::find(v.begin(), v.end(), (int)n) != v.end(); };
     bool fresh = !irqs_;
     if (fresh)
         read_irqs();
-    if (!fresh && !in(irq_rtc_) && !in(irq_bt_))
+    if (!fresh && !in(irq_rtc_) && !in(irq_bt_) && !in(irq_key_))
         read_irqs();
-    if (in(irq_rtc_) || in(irq_bt_) || !in(irq_nest_) || before < 0 || rtc_n_ <= before || rtc_cols_ != cols)
-        return in(irq_rtc_) ? WakeIrq::Rtc : in(irq_bt_) ? WakeIrq::Bt : WakeIrq::Other;
+    if (in(irq_rtc_) || in(irq_bt_) || in(irq_key_) || !in(irq_nest_) || before < 0 || rtc_n_ <= before ||
+        rtc_cols_ != cols)
+        return in(irq_rtc_) ? WakeIrq::Rtc : in(irq_bt_) ? WakeIrq::Bt : in(irq_key_) ? WakeIrq::Key : WakeIrq::Other;
     log_info("funeos: sleep wake irq %lld, rtc by count %lld to %lld\n", (long long)n, (long long)before,
              (long long)rtc_n_);
     return WakeIrq::Rtc;

@@ -153,7 +153,7 @@ constexpr int kJackDetectMs = 0;
 constexpr bool kLpaSleep = false;
 constexpr bool kBtRidesSleep = false;
 constexpr const char* kBtUart = "";
-constexpr std::array<const char*, 0> kWakeIrqRtc{}, kWakeIrqBt{};
+constexpr std::array<const char*, 0> kWakeIrqRtc{}, kWakeIrqBt{}, kWakeIrqKey{};
 constexpr bool kSleepWithRoute = true;
 constexpr uint32_t kLpaBufferMs = 0, kLpaPeriodMs = 0, kLpaWakeMarginMs = 0, kLpaNoStepMs = 0;
 constexpr bool kDop = false;

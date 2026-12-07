@@ -199,16 +199,12 @@ void Readers::poll()
     }
 }
 
-void Readers::append_ok(bool ok)
+void Readers::append(AppendKind a)
 {
     if (art)
-        art->set_append(ok);
-}
-
-void Readers::card_exfat(bool on)
-{
-    if (art)
-        art->set_exfat(on);
+        art->set_append(a);
+    if (web)
+        web->card_append(a);
 }
 
 void Readers::card_writable(bool on)

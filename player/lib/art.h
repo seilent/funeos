@@ -275,6 +275,7 @@ struct UpdDone {
 
 constexpr int64_t kUpdStaleS = 7 * 86400;
 constexpr uint64_t kUpdReserve = 64u << 20;
+constexpr uint32_t kUpdCkStep = 1u << 20, kUpdCopyChunk = 256u << 10;
 
 struct BootJob {
     enum Kind : uint8_t { List, Convert, Keep, Drop, Clear, State };
@@ -444,8 +445,7 @@ public:
     bool held() const { return holding_.load() && ack_.load() == gen_.load(); }
     pid_t tid() const { return tid_.load(); }
     void set_options(const ArtOptions& o) { opts_ = o; }
-    void set_append(bool ok) { append_ok_ = ok; }
-    void set_exfat(bool on) { exfat_ = on; }
+    void set_append(AppendKind a) { append_ = a; }
     void set_writable(bool on);
     void set_screen(bool on);
     void set_ui_fifo(const std::atomic<bool>* f) { ui_fifo_.store(f, std::memory_order_release); }
@@ -868,14 +868,38 @@ private:
     std::deque<UpdJob> upds_;
     std::deque<UpdDone> upd_done_;
     struct Upd {
-        bool active = false;
+        bool active = false, ck = false;
         uint32_t size = 0, len = 0, mount = 0;
         std::string md5, sha, sig, stored, bad;
         sig::FwStatement st;
         sig::PlStatement pl;
+        std::unique_ptr<sig::Sha256> h;
+        struct Kept {
+            bool on = false, ck = false;
+            uint32_t size = 0, len = 0, mount = 0;
+            std::string md5, sha, sig;
+            std::unique_ptr<sig::Sha256> h;
+        } kept;
     } upd_, pkg_;
+    struct UpdCopy {
+        bool on = false, pkg = false;
+        int in = -1, out = -1;
+        uint32_t at = 0, len = 0, mount = 0;
+        std::string sum;
+        std::vector<uint8_t> buf;
+        std::unique_ptr<sig::Sha256> h;
+    } copy_;
     void upd_drop(const Upd& u);
     void upd_spoil(Upd& u);
+    void part_keep(Upd& u);
+    void part_back(Upd& u, uint32_t mount);
+    std::string upd_base(const Upd& u) const;
+    std::string upd_ck_path(const Upd& u) const { return data_ + (&u == &pkg_ ? "/pkg.ck" : "/upd.ck"); }
+    void upd_ck(Upd& u, int fd);
+    uint64_t card_room(uint64_t& reserve);
+    bool copy_start(Upd& u, const std::string& want, const std::string& hash, uint32_t size, uint32_t mount);
+    void copy_step();
+    void copy_end(bool held, int err);
     std::string upd_verified_, pkg_verified_;
     std::atomic<bool> upd_hold_{false}, minor_{false};
     std::atomic<uint32_t> upd_mark_{0}, upd_ack_{0};
@@ -894,7 +918,8 @@ private:
     std::deque<BootDone> boot_done_;
     std::atomic<bool> boot_stop_{false};
     bool boot_file() const { return !boots_.empty() && !boots_.front().card(); }
-    std::atomic<bool> holding_{false}, append_ok_{true}, exfat_{false};
+    std::atomic<bool> holding_{false};
+    std::atomic<AppendKind> append_{board::kSdManaged ? AppendKind::Restart : AppendKind::Proven};
     std::atomic<uint32_t> encoded_{0};
     std::vector<std::pair<uint64_t, uint32_t>> keys_;
     ArtistEntry bd_entry_;

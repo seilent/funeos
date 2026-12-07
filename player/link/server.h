@@ -1029,7 +1029,7 @@ private:
     uint32_t play_ids_ = 0;
     WebStreams* streams_ = nullptr;
     std::optional<uint64_t> sum_for_;
-    bool drain_due_ = false, trashed_ = false;
+    bool drain_due_ = false, trashed_ = false, copy_wait_ = false;
     TrashRun restore_run_, empty_run_;
     std::function<void(const std::vector<std::string>&, bool)> web_rescan_;
     std::function<uint64_t()> booked_;

@@ -1976,7 +1976,7 @@ void LinkServer::web_wake(int64_t now)
                  !app_.link_mtp() && !cards_->cardfw_held();
     if (web_->committing() || web_->saving() || web_->faking() || !card_waits_.empty() || !web_waits_.empty() ||
         !web_swept_.empty() || prep_ || drain_ || empty_ || restore_ || sum_ || map_ || drain || !up_jobs_.empty() ||
-        !put_checks_.empty())
+        !put_checks_.empty() || copy_wait_)
         t = t < 0 ? now + 50 : std::min(t, now + 50);
     if (run_.open && !run_.jobs && !up_)
         t = t < 0 ? run_.last + kBatchQuietMs : std::min(t, run_.last + kBatchQuietMs);
@@ -2398,6 +2398,19 @@ bool LinkServer::up_held(const Peer& p) const
 void LinkServer::up_poll(int64_t now)
 {
     namespace a = proto::val::ABORT_CODE;
+    if (copy_wait_ && !cards_->copying()) {
+        copy_wait_ = false;
+        if (!up_)
+            up_free(app_.web_card_playing() ? "playing" : "done", now);
+    } else if (copy_wait_ && app_.web_card_playing()) {
+        copy_wait_ = false;
+        cards_->copy_stop();
+        for (uint32_t gen : up_waits_)
+            if (Peer* p = peer(gen))
+                p->state_owed = p->state_owed || !p->sent.playing;
+        if (!up_)
+            up_free("playing", now);
+    }
     for (size_t i = 0; i < put_checks_.size();) {
         if (!put_checks_[i].job->ready() || dry_held()) {
             i++;
@@ -2486,9 +2499,13 @@ void LinkServer::up_poll(int64_t now)
             }
             if (live)
                 p->s->fail(j.c, ended.empty() ? job.code : proto::err::busy, ended.empty() ? job.text : ended, now);
+            if (job.copy) {
+                up_waits_.insert(j.gen);
+                copy_wait_ = true;
+            }
             if (cur)
                 up_.reset();
-            if (!up_)
+            if (!up_ && !copy_wait_)
                 up_free(ended.empty() ? "done" : ended.c_str(), now);
             break;
         }
@@ -2593,7 +2610,7 @@ void LinkServer::up_poll(int64_t now)
                 uint32_t done = j.step == UpStep::Close ? 1 : job.count;
                 p->s->reply(j.c, op_body(done, job.failed + (uint32_t)j.paths.size(), paths, whys, 0, 0), now);
             }
-            if (!up_)
+            if (!up_ && !copy_wait_)
                 up_free("done", now);
             break;
         }

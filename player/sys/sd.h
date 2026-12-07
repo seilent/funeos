@@ -63,7 +63,7 @@ const char* run_step_name(RunStep s);
 
 struct SdPaths {
     std::string root, present, block, mounts, filesystems, proc, mnt, dev, lun, marker;
-    std::string check_marker, check_out, check_seen, record, release, fail, holders;
+    std::string check_marker, check_out, check_seen, record, release, fail, holders, proven;
     std::string fix_marker, fix_out, fix_prog, fix_want, fix_fold, fix_log, fix_pend, fix_cut, fix_side;
     std::string run_off, writer;
     std::string mnt_name = board::kMount;
@@ -232,8 +232,7 @@ public:
     virtual void drain() = 0;
     virtual void step(SdStep s) = 0;
     virtual void note(SdNote n) = 0;
-    virtual void append_ok(bool ok) = 0;
-    virtual void card_exfat(bool on) { (void)on; }
+    virtual void append(AppendKind a) = 0;
     virtual void card_writable(bool on) { (void)on; }
     virtual void raw_ok(bool ok) { (void)ok; }
     virtual bool power_ok() { return true; }
@@ -410,7 +409,10 @@ private:
     void remount_rw(std::function<void(bool)> after);
     void mode_ro();
     void opened();
-    bool appendable() const;
+    bool appendable(const std::string& line) const;
+    AppendKind adopt_kind(const SdJob& j) const;
+    void append(AppendKind a);
+    void hold(HoldKind k);
     void record(const std::string& rest);
     void rec(const FatVolume& v, const std::function<void(FatRecord&)>& edit);
     void count_fail(const FatVolume& v);
@@ -446,6 +448,7 @@ private:
     pid_t mkfs_ = 0, orphan_ = 0, check_ = 0;
     int64_t check_until_ = 0;
     bool restart_check_ = false;
+    AppendKind mount_kind_ = AppendKind::Restart;
     std::vector<pid_t> stopped_;
     SdThen then_ = SdThen::Export;
     Phase phase_ = Phase::Hold;

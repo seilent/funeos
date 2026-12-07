@@ -27,7 +27,7 @@ std::string web_part_name(const std::string& path, uint64_t size, int64_t mtime)
 
 bool web_part_file(const std::string& name, std::string& part)
 {
-    for (const char* ext : {kWebPartExt, kWebInfGood, kWebInfNewest}) {
+    for (const char* ext : {kWebPartExt, kWebInfGood, kWebInfNewest, kWebPartCopy}) {
         size_t n = strlen(ext);
         if (name.size() != 16 + n || name.compare(16, n, ext) != 0)
             continue;

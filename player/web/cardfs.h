@@ -60,6 +60,7 @@ public:
     virtual int fstatvfs(int fd, struct statvfs* st);
     virtual bool list(int dir, std::vector<WebEntry>& out);
     virtual int sync_range(int fd, off_t at, off_t n);
+    virtual int fdatasync(int fd);
 };
 
 WebCardOps& web_card_ops();
@@ -122,6 +123,7 @@ uint32_t web_track(const WebPathMap* m, const Snapshot* s, const std::string& re
 struct WebCard {
     std::string root, dir, id, data, jail;
     uint64_t key = 0;
+    AppendKind append = AppendKind::Proven;
     std::function<std::string()> cid;
     std::function<uint64_t()> need, reserve;
     bool same() const { return !cid || cid() == id; }
@@ -182,7 +184,7 @@ struct WebCardJob {
     std::vector<WebMove> moved;
     bool fold = false, writes = false;
     std::vector<uint32_t> drop_tracks, uploads;
-    bool data_low = false, more = false;
+    bool data_low = false, more = false, copy = false;
     uint64_t offset = 0, durable = 0;
 
     bool ready()
@@ -291,6 +293,8 @@ public:
     bool take_resumed() { return std::exchange(resumed_, false); }
     bool writable() const { return writable_; }
     uint64_t key() const { return key_; }
+    bool copying() const;
+    void copy_stop();
 
     void card_hold() override;
     bool card_held() override;
@@ -300,6 +304,7 @@ public:
     void card_writable(bool on) override { writable_ = on; }
     void card_masked(bool on) override { (void)on; }
     void card_key(uint64_t key) override { key_ = key; }
+    void card_append(AppendKind a) override { append_ = a; }
 
     struct State;
 
@@ -315,6 +320,7 @@ private:
     std::shared_ptr<State> st_;
     std::string jail_;
     uint64_t key_ = 0;
+    AppendKind append_;
     bool writable_ = true, resumed_ = false;
 };
 

@@ -53,6 +53,7 @@ public:
     Sha256& operator=(const Sha256&) = delete;
     void add(const void* data, size_t n);
     void end(uint8_t* out);
+    void peek(uint8_t* out) const;
 
 private:
     void* ctx_;

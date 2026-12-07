@@ -2565,6 +2565,13 @@ void ArtService::upd_sweep()
         }
         closedir(d);
     }
+    for (const Upd* u : {&upd_, &pkg_}) {
+        std::string ck = upd_ck_path(*u);
+        struct stat st;
+        unlink((ck + ".tmp").c_str());
+        if (stat(ck.c_str(), &st) == 0 && std::min<int64_t>((int64_t)st.st_mtime, now) < now - kUpdStaleS)
+            unlink(ck.c_str());
+    }
 }
 
 namespace {
@@ -2657,21 +2664,205 @@ void ArtService::upd_spoil(Upd& u)
         u.bad = statement_hash(u.sig);
 }
 
+void ArtService::part_keep(Upd& u)
+{
+    Upd::Kept& k = u.kept;
+    k.on = true;
+    k.ck = u.ck;
+    k.size = u.size;
+    k.len = u.len;
+    k.mount = u.mount;
+    k.md5 = u.md5;
+    k.sha = u.sha;
+    k.sig = u.sig;
+    k.h = std::move(u.h);
+    u.ck = false;
+}
+
+void ArtService::part_back(Upd& u, uint32_t mount)
+{
+    Upd::Kept& k = u.kept;
+    if (k.on && k.mount != mount)
+        k = Upd::Kept{};
+    if (u.stored.empty() || !k.on)
+        return;
+    u.ck = k.ck;
+    u.size = k.size;
+    u.len = k.len;
+    u.mount = k.mount;
+    u.md5 = k.md5;
+    u.sha = k.sha;
+    u.sig = k.sig;
+    u.h = std::move(k.h);
+    u.stored.clear();
+    k.on = false;
+}
+
+std::string ArtService::upd_base(const Upd& u) const
+{
+    return &u == &pkg_ ? pkg_dir() + "/" + board::kPlayerFile : upd_dir() + "/" + board::kUpdateFile;
+}
+
 void ArtService::upd_drop(const Upd& u)
 {
-    std::string base = &u == &pkg_ ? pkg_dir() + "/" + board::kPlayerFile : upd_dir() + "/" + board::kUpdateFile;
+    std::string base = upd_base(u), ck = upd_ck_path(u);
     unlink((base + ".part").c_str());
     unlink((base + ".inf").c_str());
     unlink((base + ".sig.part").c_str());
+    unlink((base + ".new.part").c_str());
+    unlink(ck.c_str());
+    unlink((ck + ".tmp").c_str());
+}
+
+void ArtService::upd_ck(Upd& u, int fd)
+{
+    std::string ck = upd_ck_path(u);
+    uint8_t h[sig::kShaLen];
+    u.h->peek(h);
+    std::string line = "ok " + std::to_string(u.len) + " " + hex_of(h, sizeof h) + " " + statement_hash(u.sig) + "\n";
+    if ((fd >= 0 && fdatasync(fd) != 0) || !write_atomic(ck, line.data(), line.size()))
+        fprintf(stderr, "funeos: %s not written\n", ck.c_str());
+}
+
+uint64_t ArtService::card_room(uint64_t& reserve)
+{
+    struct statvfs v {};
+    uint64_t free_b = statvfs(card_root_.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
+    std::lock_guard<std::mutex> l(mu_);
+    reserve = upd_reserve_;
+    return upd_free_ >= 0 ? (uint64_t)upd_free_ : free_b;
+}
+
+bool ArtService::copy_start(Upd& u, const std::string& want, const std::string& hash, uint32_t size, uint32_t mount)
+{
+    std::string base = upd_base(u), part = base + ".part", tmp = base + ".new.part";
+    std::vector<uint8_t> have, ck;
+    if (!read_file(base + ".inf", have, 256) || std::string(have.begin(), have.end()) != want ||
+        !read_file(upd_ck_path(u), ck, 256))
+        return false;
+    std::string t(ck.begin(), ck.end());
+    size_t a = t.find(' '), b = a == std::string::npos ? a : t.find(' ', a + 1);
+    size_t c = b == std::string::npos ? b : t.find(' ', b + 1);
+    if (c == std::string::npos || t.compare(0, a, "ok") != 0 || t.back() != '\n' ||
+        t.compare(c + 1, std::string::npos, hash + "\n") != 0)
+        return false;
+    std::string n = t.substr(a + 1, b - a - 1);
+    if (n.empty() || n.size() > 10 || n.find_first_not_of("0123456789") != std::string::npos)
+        return false;
+    uint64_t len = std::stoull(n), reserve = 0;
+    struct stat st;
+    if (!len || len > size || stat(part.c_str(), &st) != 0 || (uint64_t)st.st_size < len)
+        return false;
+    uint64_t room = card_room(reserve);
+    if (room < std::max<uint64_t>(len, size - len) + reserve)
+        return false;
+    int in = ::open(part.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    int out = in >= 0 ? ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644) : -1;
+    if (out < 0) {
+        if (in >= 0)
+            ::close(in);
+        return false;
+    }
+    copy_.on = true;
+    copy_.pkg = &u == &pkg_;
+    copy_.in = in;
+    copy_.out = out;
+    copy_.at = 0;
+    copy_.len = (uint32_t)len;
+    copy_.mount = mount;
+    copy_.sum = t.substr(b + 1, c - b - 1);
+    copy_.buf.resize(kUpdCopyChunk);
+    copy_.h = std::make_unique<sig::Sha256>();
+    return true;
+}
+
+void ArtService::copy_step()
+{
+    if (holding_.load() || upd_hold_.load()) {
+        copy_end(true, 0);
+        return;
+    }
+    UpdCopy& c = copy_;
+    errno = 0;
+    ssize_t r = pread(c.in, c.buf.data(), std::min<size_t>(c.buf.size(), c.len - c.at), (off_t)c.at);
+    if (r < 0 && errno == EINTR)
+        return;
+    if (r <= 0) {
+        copy_end(false, r < 0 ? errno : -1);
+        return;
+    }
+    c.h->add(c.buf.data(), (size_t)r);
+    errno = 0;
+    if (pwrite_at(c.out, c.buf.data(), (size_t)r, (off_t)c.at) != r) {
+        copy_end(false, errno ? errno : EIO);
+        return;
+    }
+    uint32_t was = c.at;
+    c.at += (uint32_t)r;
+    if (c.at / kUpdCkStep != was / kUpdCkStep && fdatasync(c.out) != 0) {
+        copy_end(false, errno ? errno : EIO);
+        return;
+    }
+    if (c.at < c.len)
+        return;
+    uint8_t sum[sig::kShaLen];
+    c.h->peek(sum);
+    if (hex_of(sum, sizeof sum) != c.sum) {
+        copy_end(false, 0);
+        return;
+    }
+    Upd& u = c.pkg ? pkg_ : upd_;
+    std::string base = upd_base(u), part = base + ".part";
+    errno = 0;
+    bool ok = fsync(c.out) == 0;
+    ok = ::close(c.out) == 0 && ok;
+    c.out = -1;
+    ok = ok && rename((base + ".new.part").c_str(), part.c_str()) == 0 && fsync_dir(dir_of(part));
+    if (!ok) {
+        copy_end(false, errno ? errno : EIO);
+        return;
+    }
+    ::close(c.in);
+    c.in = -1;
+    c.on = false;
+    std::vector<uint8_t>().swap(c.buf);
+    u.len = c.len;
+    u.mount = c.mount;
+    u.ck = true;
+    u.h = std::move(c.h);
+    upd_ck(u, -1);
+}
+
+void ArtService::copy_end(bool held, int err)
+{
+    UpdCopy& c = copy_;
+    Upd& u = c.pkg ? pkg_ : upd_;
+    std::string tmp = upd_base(u) + ".new.part";
+    if (c.out >= 0)
+        ::close(c.out);
+    if (c.in >= 0)
+        ::close(c.in);
+    c.in = c.out = -1;
+    c.on = false;
+    std::vector<uint8_t>().swap(c.buf);
+    c.h.reset();
+    if (err != EROFS)
+        unlink(tmp.c_str());
+    if (held)
+        return;
+    unlink(upd_ck_path(u).c_str());
+    fprintf(stderr, "funeos: %s not copied: %s\n", tmp.c_str(),
+            err > 0 ? strerror(err) : err < 0 ? "short read" : "sum differs");
 }
 
 UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
 {
     uint32_t mount = mount_.load();
+    part_back(upd_, mount);
     bool same = upd_.mount == mount && upd_.stored.empty();
     upd_.active = false;
     upd_.stored.clear();
-    if (upd_hold_.load())
+    if (upd_hold_.load() || copy_.on)
         return UpdCode::Busy;
     if (card_root_.empty())
         return UpdCode::WriteError;
@@ -2701,6 +2892,8 @@ UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
         (uint64_t)st_part.st_size == j.size &&
         read_file(dst + ".sig", held, sig::kFwStatementMax, O_NOFOLLOW | O_NONBLOCK) &&
         std::string(held.begin(), held.end()) == j.sig) {
+        if (same)
+            part_keep(upd_);
         upd_.active = true;
         upd_.stored = dst;
         upd_.size = upd_.len = j.size;
@@ -2714,16 +2907,24 @@ UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
     bool here = same && mount_.load() == mount && upd_.size == j.size && upd_.md5 == j.md5 &&
                 statement_hash(upd_.sig) == hash && stat(part.c_str(), &st_part) == 0 &&
                 (uint64_t)st_part.st_size == upd_.len;
-    bool resume = here || (append_ok_.load() && read_file(inf, have, 256) &&
+    AppendKind a = append_.load();
+    bool resume = here || (a == AppendKind::Proven && read_file(inf, have, 256) &&
                            std::string(have.begin(), have.end()) == want && stat(part.c_str(), &st_part) == 0 &&
                            (uint64_t)st_part.st_size <= j.size);
-    if (resume && !here && exfat_.load()) {
-        resume = false;
-        fprintf(stderr, "funeos: %s not resumed, exfat card\n", part.c_str());
+    if (!here)
+        unlink((base + ".new.part").c_str());
+    if (!here && a == AppendKind::Copy && copy_start(upd_, want, hash, j.size, mount)) {
+        upd_.size = j.size;
+        upd_.len = 0;
+        upd_.md5 = j.md5;
+        upd_.sig = j.sig;
+        upd_.st = st;
+        return UpdCode::Busy;
     }
     uint32_t len = resume ? (uint32_t)st_part.st_size : 0;
     errno = 0;
     if (!resume) {
+        unlink(upd_ck_path(upd_).c_str());
         int fd = mkdirs(upd_dir()) ? ::open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644) : -1;
         bool ok = fd >= 0 && ::close(fd) == 0 && write_atomic(sigp, j.sig.data(), j.sig.size()) &&
                   write_atomic(inf, want.data(), want.size());
@@ -2735,15 +2936,8 @@ UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
     }
     if (here && !write_atomic(inf, want.data(), want.size()))
         log_info("funeos: %s not written\n", inf.c_str());
-    struct statvfs v {};
-    uint64_t free_b = statvfs(card_root_.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
-    uint64_t reserve;
-    {
-        std::lock_guard<std::mutex> l(mu_);
-        reserve = upd_reserve_;
-        if (upd_free_ >= 0)
-            free_b = (uint64_t)upd_free_;
-    }
+    uint64_t reserve = 0;
+    uint64_t free_b = card_room(reserve);
     if ((uint64_t)(j.size - len) + reserve > free_b) {
         if (!resume)
             upd_drop(upd_);
@@ -2756,6 +2950,10 @@ UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
     upd_.md5 = j.md5;
     upd_.sig = j.sig;
     upd_.st = st;
+    if (!here) {
+        upd_.ck = !resume && a == AppendKind::Copy;
+        upd_.h.reset(upd_.ck ? new sig::Sha256 : nullptr);
+    }
     offset = len;
     return UpdCode::Ok;
 }
@@ -2811,6 +3009,7 @@ UpdCode ArtService::upd_store(const std::string& sig)
     if (ok) {
         unlink((base + ".inf").c_str());
         unlink((base + ".sig.part").c_str());
+        unlink(upd_ck_path(upd_).c_str());
         fsync_dir(card_root_);
         fsync_dir(upd_dir());
         stat_card();
@@ -2821,7 +3020,7 @@ UpdCode ArtService::upd_store(const std::string& sig)
 void ArtService::upd_recover()
 {
     if (board::kUpdateKind == board::UpdateKind::None || card_root_.empty() || upd_.active || upd_hold_.load() ||
-        upd_other() || upd_kept())
+        copy_.on || upd_other() || upd_kept())
         return;
     std::string base = upd_dir() + "/" + board::kUpdateFile;
     std::vector<uint8_t> inf, sigb;
@@ -2867,7 +3066,7 @@ constexpr bool kPkgGl = board::kBackend == board::BackendKind::Gl;
 UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
 {
     uint32_t mount = mount_.load();
-    if (upd_hold_.load())
+    if (upd_hold_.load() || copy_.on)
         return UpdCode::Busy;
     if (card_root_.empty())
         return UpdCode::WriteError;
@@ -2923,6 +3122,7 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
             return UpdCode::NoSpace;
         }
     }
+    part_back(pkg_, mount);
     bool same = pkg_.mount == mount && mount_.load() == mount && pkg_.stored.empty();
     pkg_.active = false;
     pkg_.stored.clear();
@@ -2936,6 +3136,8 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
     if (sfd >= 0)
         ::close(sfd);
     if (stored) {
+        if (same)
+            part_keep(pkg_);
         pkg_.active = true;
         pkg_.stored = dst;
         pkg_.size = pkg_.len = j.size;
@@ -2952,16 +3154,24 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
     std::vector<uint8_t> have, held;
     bool here = same && pkg_.size == j.size && pkg_.sha == j.sha && statement_hash(pkg_.sig) == hash &&
                 stat(part.c_str(), &fs) == 0 && (uint64_t)fs.st_size == pkg_.len;
-    bool resume = here || (append_ok_.load() && read_file(inf, have, 256) &&
+    AppendKind a = append_.load();
+    bool resume = here || (a == AppendKind::Proven && read_file(inf, have, 256) &&
                            std::string(have.begin(), have.end()) == want && stat(part.c_str(), &fs) == 0 &&
                            (uint64_t)fs.st_size <= j.size);
-    if (resume && !here && exfat_.load()) {
-        resume = false;
-        fprintf(stderr, "funeos: %s not resumed, exfat card\n", part.c_str());
+    if (!here)
+        unlink((base + ".new.part").c_str());
+    if (!here && a == AppendKind::Copy && copy_start(pkg_, want, hash, j.size, mount)) {
+        pkg_.size = j.size;
+        pkg_.len = 0;
+        pkg_.sha = j.sha;
+        pkg_.sig = j.sig;
+        pkg_.pl = st;
+        return UpdCode::Busy;
     }
     uint32_t len = resume ? (uint32_t)fs.st_size : 0;
     errno = 0;
     if (!resume) {
+        unlink(upd_ck_path(pkg_).c_str());
         int fd = mkdirs(pkg_dir()) ? ::open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644) : -1;
         bool ok = fd >= 0 && ::close(fd) == 0 && write_atomic(sigp, j.sig.data(), j.sig.size()) &&
                   write_atomic(inf, want.data(), want.size());
@@ -2973,15 +3183,8 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
     }
     if (here && !write_atomic(inf, want.data(), want.size()))
         log_info("funeos: %s not written\n", inf.c_str());
-    struct statvfs v {};
-    uint64_t free_b = statvfs(card_root_.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
-    uint64_t reserve;
-    {
-        std::lock_guard<std::mutex> l(mu_);
-        reserve = upd_reserve_;
-        if (upd_free_ >= 0)
-            free_b = (uint64_t)upd_free_;
-    }
+    uint64_t reserve = 0;
+    uint64_t free_b = card_room(reserve);
     if ((uint64_t)(j.size - len) + reserve > free_b) {
         if (!resume)
             upd_drop(pkg_);
@@ -2994,6 +3197,10 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
     pkg_.sha = j.sha;
     pkg_.sig = j.sig;
     pkg_.pl = st;
+    if (!here) {
+        pkg_.ck = !resume && a == AppendKind::Copy;
+        pkg_.h.reset(pkg_.ck ? new sig::Sha256 : nullptr);
+    }
     d.offset = len;
     return UpdCode::Ok;
 }
@@ -3066,6 +3273,7 @@ UpdCode ArtService::pkg_store(UpdDone& d, uint32_t min_seq)
     if (ok) {
         unlink((base + ".inf").c_str());
         unlink((base + ".sig.part").c_str());
+        unlink(upd_ck_path(pkg_).c_str());
         fsync_dir(dir);
         code = pkg_mark(d, "funeos-player/" + name + ".fnpl", min_seq);
         fsync_dir(pkg_dir());
@@ -3155,12 +3363,19 @@ void ArtService::upd_job(UpdJob& j)
             bool ok = fd >= 0 &&
                       pwrite_at(fd, j.bytes.data(), j.bytes.size(), (off_t)j.offset) == (ssize_t)j.bytes.size();
             int err = errno;
+            if (ok) {
+                uint32_t was = u.len;
+                u.len += (uint32_t)j.bytes.size();
+                if (u.ck) {
+                    u.h->add(j.bytes.data(), j.bytes.size());
+                    if (u.len / kUpdCkStep != was / kUpdCkStep)
+                        upd_ck(u, fd);
+                }
+            }
             if (fd >= 0)
                 ::close(fd);
-            if (ok) {
-                u.len += (uint32_t)j.bytes.size();
+            if (ok)
                 return;
-            }
             d.code = err == ENOSPC ? UpdCode::NoSpace : UpdCode::WriteError;
         }
         u.active = false;
@@ -6312,7 +6527,7 @@ void ArtService::run()
                        (boot_file() && !decode_hold_.load()) ||
                        ((decodes() || !thumb_writes_.empty() || !reads_.empty() || pushes() || bd_keep_ ||
                          reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() || !upds_.empty() || !puts_.empty() ||
-                         upd_sweep_ ||
+                         upd_sweep_ || copy_.on ||
                          (artists_ && store_.walking()) || (writable_ && sweep_due_)) &&
                         !held_);
             };
@@ -6341,6 +6556,8 @@ void ArtService::run()
                 l.unlock();
                 if (posted)
                     wake();
+                if (copy_.on)
+                    copy_end(true, 0);
                 if (release)
                     flush_same();
                 bool cut = false;
@@ -6389,7 +6606,7 @@ void ArtService::run()
             bool others = (dec && (!jobs_.empty() || first_on_ || !gets_.empty() || bd_pending_ || cover_pending_ ||
                                    ground_pending_ || lay_pending_ || fold_pending_ || decode_any())) ||
                           !thumb_writes_.empty() || !reads_.empty() || !lrcs_.empty() || !upds_.empty() || !puts_.empty() ||
-                          bd_keep_ ||
+                          bd_keep_ || copy_.on ||
                           (pushes() && !blocked());
             bool tiles = dec && std::any_of(jobs_.begin(), jobs_.end(), [](const Job& x) { return x.pane; });
             int64_t now = mono_ns();
@@ -6511,6 +6728,8 @@ void ArtService::run()
                     fly_id_ = j.src.id;
                     fly_px_ = j.px;
                     fly_list_ = j.list;
+                } else if (copy_.on) {
+                    low = 4;
                 } else if (dec && !ahead_.empty() && !ahead_off_) {
                     j = std::move(ahead_.front());
                     ahead_.pop_front();
@@ -6701,6 +6920,10 @@ void ArtService::run()
             bool more = store_.sweep_step();
             std::lock_guard<std::mutex> l(mu_);
             sweep_due_ = more;
+            continue;
+        }
+        if (low == 4) {
+            copy_step();
             continue;
         }
         if (pre) {

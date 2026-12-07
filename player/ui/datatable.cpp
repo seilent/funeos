@@ -222,6 +222,8 @@ const std::vector<DataPath>& data_paths()
         {"clean", T},
         {"dev/", T},
         {"update/", T},
+        {"pkg.ck", T},
+        {"upd.ck", T},
         {"cards/*/library.bin", T},
         {"cards/*/paths.bin", T},
         {".funeos-dir", K},

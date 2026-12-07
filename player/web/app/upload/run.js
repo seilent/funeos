@@ -11,7 +11,7 @@ const READ = 1048576;
 const RATE_MS = 5000;
 const TICK_MS = 250;
 
-export const PLAYING = 'waiting: the device is playing';
+export const PLAYING = 'playing';
 export const MISMATCH = 'the card copy does not match this file';
 export const UNVERIFIED = 'the device could not verify this file';
 export const LINK = 'the link to the device closed';
@@ -19,8 +19,9 @@ export const UNREAD = 'the file cannot be read: choose it again';
 export const ODD = 'the device answered an offset it should not';
 const DATA_FULL = 'the device has no room for its library files';
 const BUSY = Object.assign({}, card.BUSY, {
-  idle: 'upload stopped', 'upload running': 'another browser is uploading', playing: PLAYING,
+  idle: 'idle', 'upload running': 'upload running', playing: PLAYING, preparing: 'preparing',
 });
+const WAITS = new Set(['upload running', 'preparing']);
 const LIVE = new Set(['queued', 'paused', 'active']);
 
 class Hasher {
@@ -639,9 +640,10 @@ export class Uploads {
   ack(a) {
     const b = this.batch;
     if (a.id === 0) {
-      if (b && b.state === 'waiting' && b.why === BUSY['upload running']) {
+      if (b && b.state === 'waiting' && WAITS.has(b.word)) {
         if (a.text === 'playing' || (this.app.state || {}).playing) {
           b.why = PLAYING;
+          b.word = 'playing';
           this.changed();
         } else {
           this.resume();
@@ -673,7 +675,7 @@ export class Uploads {
     else if (c === 'noCard')
       this.halt(b, f, 'card out');
     else if (c === 'busy')
-      this.halt(b, f, BUSY[text] || 'card busy', text === 'playing');
+      this.halt(b, f, BUSY[text] || 'card busy', text);
     else if (c === 'writeError')
       this.halt(b, f, text === 'readOnly' ? 'card read only' : 'card error');
     else if (c === 'offsetMismatch' || c === 'superseded')
@@ -691,7 +693,7 @@ export class Uploads {
     return 'card full: ' + card.size(this.left() + L.C.fileReserveBytes) + ' needed, empty the trash on the DAP';
   }
 
-  halt(b, f, why, playing) {
+  halt(b, f, why, word) {
     if (f && f.state === 'active') {
       f.state = 'queued';
       f.got = f.good || 0;
@@ -700,8 +702,9 @@ export class Uploads {
       f.id = undefined;
     if (b.state === 'cancelled' || b !== this.batch)
       return;
-    b.state = playing || why === BUSY['upload running'] ? 'waiting' : 'paused';
+    b.state = word === 'playing' || WAITS.has(word) ? 'waiting' : 'paused';
     b.why = why;
+    b.word = word || '';
     b.pausing = false;
     b.gen++;
     this.save();
@@ -772,7 +775,7 @@ export class Uploads {
       return;
     }
     if (e.code === E.busy) {
-      this.halt(b, f, BUSY[e.why] || 'card busy', e.why === 'playing');
+      this.halt(b, f, BUSY[e.why] || 'card busy', e.why);
       return;
     }
     if (e.code === E.noSpace) {
@@ -796,7 +799,7 @@ export class Uploads {
 
   state(s) {
     const b = this.batch;
-    if (b && b.state === 'waiting' && b.why === PLAYING && !s.playing)
+    if (b && b.state === 'waiting' && b.word === 'playing' && !s.playing)
       this.resume();
   }
 

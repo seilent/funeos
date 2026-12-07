@@ -237,6 +237,15 @@ void Sha256::add(const void* data, size_t n) { mbedtls_sha256_update((mbedtls_sh
 
 void Sha256::end(uint8_t* out) { mbedtls_sha256_finish((mbedtls_sha256_context*)ctx_, out); }
 
+void Sha256::peek(uint8_t* out) const
+{
+    mbedtls_sha256_context c;
+    mbedtls_sha256_init(&c);
+    mbedtls_sha256_clone(&c, (const mbedtls_sha256_context*)ctx_);
+    mbedtls_sha256_finish(&c, out);
+    mbedtls_sha256_free(&c);
+}
+
 void sha256(const void* data, size_t n, uint8_t* out)
 {
     Sha256 h;

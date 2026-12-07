@@ -50,8 +50,7 @@ struct Readers : SysReaders {
     void resume(bool left) override;
     void poll() override;
     void hold_engine();
-    void append_ok(bool ok) override;
-    void card_exfat(bool on) override;
+    void append(AppendKind a) override;
     void card_writable(bool on) override;
     void rescan() override;
     void raw_ok(bool ok) override { raw_ok_ = ok; }

@@ -287,6 +287,7 @@ SdPaths SdPaths::at(const std::string& root, const std::string& run_dir, const s
     p.check_marker = run_dir + "/funeos.fatck";
     p.check_out = run_dir + "/funeos.fatck.out";
     p.check_seen = run_dir + "/funeos.fatck.seen";
+    p.proven = run_dir + "/funeos.proven";
     p.record = data_dir + "/fatcheck.vol";
     p.holders = data_dir + "/sd.holders";
     p.release = run_dir + "/funeos.sdrel";
@@ -1485,7 +1486,7 @@ void SdMachine::mount_done(SdJob& j, const std::vector<std::pair<std::string, Mo
     ro_noted_ = ro_by_check_ = false;
     if (ro_only) {
         ro_noted_ = ro_by_check_ = true;
-        hooks_.append_ok(false);
+        append(AppendKind::Restart);
     } else if (need) {
         ro_noted_ = ro_by_check_ = true;
         if (!start_check(part_)) {
@@ -1506,6 +1507,8 @@ void SdMachine::mount_done(SdJob& j, const std::vector<std::pair<std::string, Mo
             mode_ro();
         } else if (exfat_ro(tries[j.rc.size() - 1].first)) {
             mode_ro();
+        } else {
+            append(mount_kind_);
         }
     }
     finish_mount();
@@ -1526,13 +1529,13 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
             check_until_ = ops_.now_ms() + kCheckMs;
             ro_noted_ = ro_by_check_ = !rw;
             log_info("funeos: sd check %d still runs\n", (int)boot_run_);
-            hooks_.append_ok(false);
+            append(AppendKind::Restart);
         } else if (exists(p_.check_marker)) {
             ro_noted_ = ro_by_check_ = !rw;
             boot_end_ = true;
         } else {
+            append(rw ? adopt_kind(j) : AppendKind::Restart);
             opened();
-            hooks_.append_ok(appendable());
         }
         boot_run_ = 0;
     } else {
@@ -1553,6 +1556,8 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
                 });
             }
             return;
+        } else if (!again) {
+            append(rw ? adopt_kind(j) : AppendKind::Restart);
         }
     }
     if (mode && !rw) {
@@ -1617,7 +1622,6 @@ void SdMachine::finish_mount()
         mounts_++;
     }
     hooks_.card_masked(mt && mount_masked(m.opts));
-    hooks_.card_exfat(mt && m.type == "exfat");
     hooks_.resume(left);
     if (!quiet && mt)
         hooks_.card_mounted(names_key(m));
@@ -1682,7 +1686,7 @@ void SdMachine::format_over(bool ok)
 
 bool SdMachine::begin_release(SdThen t)
 {
-    hooks_.hold(HoldKind::Release);
+    hold(HoldKind::Release);
     then_ = t;
     phase_ = Phase::Hold;
     deadline_ = now() + kReleaseMs;
@@ -2056,7 +2060,7 @@ void SdMachine::pull()
     stop_fix();
     reread_ = false;
     ro_by_check_ = false;
-    hooks_.hold(HoldKind::Gone);
+    hold(HoldKind::Gone);
     have_cap_ = false;
     abandon();
     stray_lun();
@@ -2104,7 +2108,7 @@ void SdMachine::lost()
     stop_fix();
     reread_ = false;
     ro_by_check_ = false;
-    hooks_.hold(HoldKind::Gone);
+    hold(HoldKind::Gone);
     abandon();
     stray_lun();
     tidy();
@@ -2402,7 +2406,7 @@ void SdMachine::check()
         } else if (!mt) {
             lost();
         } else if (!ro_noted_ && (mount_opts(m.opts).flags & MS_RDONLY)) {
-            ro_noted_ = true;
+            mode_ro();
             fprintf(stderr, "funeos: sd %s mounted read only\n", m.src.c_str());
             hooks_.note(SdNote::ReadOnly);
             hooks_.card_writable(false);
@@ -2561,7 +2565,7 @@ int SdMachine::format()
         begin_release(SdThen::Format);
         return 0;
     }
-    hooks_.hold(HoldKind::Gone);
+    hold(HoldKind::Gone);
     disk_ = d;
     return format_tail();
 }
@@ -2773,6 +2777,7 @@ bool SdMachine::wants_check(const std::string& d, int r, const FatVolume& v)
         return false;
     };
     have_vol_ = false;
+    mount_kind_ = AppendKind::Restart;
     if (trim(read_small(p_.block + "/" + d + "/ro")) == "1")
         return skip();
     if (r == kFatIo)
@@ -2782,10 +2787,17 @@ bool SdMachine::wants_check(const std::string& d, int r, const FatVolume& v)
     if (r == kFatNotChecked) {
         if (!record_line().empty())
             record("");
-        hooks_.append_ok(true);
+        mount_kind_ = AppendKind::Copy;
         return skip();
     }
     bool need = forced || r == kFatBlocking || pend_has(v) || fat_probe(v, read_small(p_.record)) == kFatProbeCheck;
+    if (!need) {
+        std::string line = record_line();
+        if (line.compare(0, 8, "checked ") == 0)
+            mount_kind_ = AppendKind::Proven;
+        else if (appendable(line))
+            mount_kind_ = AppendKind::Copy;
+    }
     if (need && !forced && !pend_has(v) && seen("unknown") >= 2) {
         if (seen("skip") == 0) {
             see("skip");
@@ -2793,8 +2805,6 @@ bool SdMachine::wants_check(const std::string& d, int r, const FatVolume& v)
         }
         need = false;
     }
-    if (!need)
-        hooks_.append_ok(appendable());
     return need;
 }
 
@@ -2806,7 +2816,7 @@ bool SdMachine::start_check(const std::string& part)
                 r.cls = "deep";
             r.closed.clear();
         });
-    hooks_.append_ok(false);
+    append(AppendKind::Restart);
     ::unlink(p_.check_out.c_str());
     int fd = -1;
     int e = ops_.open_ro(part, &fd);
@@ -2969,13 +2979,13 @@ void SdMachine::check_end()
                 if (!r.rerun.empty())
                     r.rerun = state;
             });
-        hooks_.append_ok(false);
+        append(AppendKind::Restart);
         check_note(SdNote::CheckErrors, forced);
         return;
     }
     auto held = [this, cls, forced] {
         fprintf(stderr, "funeos: sd check ended %d with a repair pending, card read only\n", cls);
-        hooks_.append_ok(false);
+        append(AppendKind::Restart);
         if (forced)
             hooks_.note(SdNote::NotChecked);
         else
@@ -2983,9 +2993,9 @@ void SdMachine::check_end()
     };
     switch (cls) {
     case kFatClean:
-        remount_rw([this, dirty, forced, fixed, mark](bool) {
+        remount_rw([this, dirty, forced, fixed, mark](bool ok) {
             mark(dirty ? "checked" : "");
-            hooks_.append_ok(true);
+            append(ok ? AppendKind::Proven : AppendKind::Restart);
             if (fixed) {
                 if (forced || !seen("repaired")) {
                     see("repaired");
@@ -3000,7 +3010,7 @@ void SdMachine::check_end()
         fprintf(stderr, "funeos: sd check %s, card rw\n", found.c_str());
         remount_rw([this, forced, mark](bool) {
             mark("reported");
-            hooks_.append_ok(false);
+            append(AppendKind::Restart);
             check_note(SdNote::CheckErrors, forced);
         });
         return;
@@ -3014,6 +3024,7 @@ void SdMachine::check_end()
                 r.fix = false;
                 r.closed.clear();
             });
+        append(AppendKind::Restart);
         check_note(SdNote::CheckErrors, forced);
         return;
     case kFatNotChecked: {
@@ -3033,9 +3044,9 @@ void SdMachine::check_end()
             held();
             return;
         }
-        remount_rw([this, budget, forced, kept](bool) {
+        remount_rw([this, budget, forced, kept](bool ok) {
             kept();
-            hooks_.append_ok(!budget && appendable());
+            append(ok && !budget && appendable(record_line()) ? AppendKind::Copy : AppendKind::Restart);
             if (forced)
                 hooks_.note(SdNote::NotChecked);
         });
@@ -3051,7 +3062,7 @@ void SdMachine::check_end()
             return;
         }
         remount_rw([this, forced](bool) {
-            hooks_.append_ok(false);
+            append(AppendKind::Restart);
             if (forced)
                 hooks_.note(SdNote::NotChecked);
         });
@@ -3096,7 +3107,7 @@ void SdMachine::remount_rw(std::function<void(bool)> after)
 void SdMachine::mode_ro()
 {
     ro_noted_ = true;
-    hooks_.append_ok(false);
+    append(AppendKind::Restart);
 }
 
 void SdMachine::opened()
@@ -3105,10 +3116,39 @@ void SdMachine::opened()
         rec(vol_, [](FatRecord& r) { r.closed.clear(); });
 }
 
-bool SdMachine::appendable() const
+bool SdMachine::appendable(const std::string& line) const
 {
-    std::string line = record_line();
     return line.empty() || line.compare(0, 8, "checked ") == 0 || line == "checked";
+}
+
+AppendKind SdMachine::adopt_kind(const SdJob& j) const
+{
+    if (j.rc[0] == kFatNotChecked)
+        return AppendKind::Copy;
+    if (j.rc[0] != kFatClean)
+        return AppendKind::Restart;
+    std::string line = fat_line(read_small(p_.record), j.vol);
+    if (pend_has(j.vol) || fat_record(line).fix)
+        return AppendKind::Restart;
+    if (trim(read_small(p_.proven)) == trim(fat_key(j.vol) + " " + j.cid))
+        return AppendKind::Proven;
+    return appendable(line) ? AppendKind::Copy : AppendKind::Restart;
+}
+
+void SdMachine::append(AppendKind a)
+{
+    hooks_.append(a);
+    std::string key = fat_key(vol_) + " " + ident_cid_ + "\n";
+    if (a != AppendKind::Proven || !have_vol_ || (state_ != SdState::Mounted && state_ != SdState::Mounting))
+        ::unlink(p_.proven.c_str());
+    else if (!write_atomic(p_.proven, key.data(), key.size()))
+        fprintf(stderr, "funeos: sd %s not written\n", p_.proven.c_str());
+}
+
+void SdMachine::hold(HoldKind k)
+{
+    hooks_.hold(k);
+    append(AppendKind::Restart);
 }
 
 std::string SdMachine::record_line() const { return have_vol_ ? fat_line(read_small(p_.record), vol_) : ""; }
@@ -3315,6 +3355,7 @@ void SdMachine::repair_end()
     fix_counted_ = false;
     if (!ro_only && pend_has(fix_vol_))
         need = true;
+    mount_kind_ = appendable(fat_line(read_small(p_.record), fix_vol_)) ? AppendKind::Copy : AppendKind::Restart;
     bool reread = fix_adopted_ || fix_vol_.serial != vol_.serial || fix_vol_.total != vol_.total;
     fix_adopted_ = false;
     if (reread) {
@@ -3590,7 +3631,7 @@ int SdMachine::check_card()
         begin_release(SdThen::Check);
         return 0;
     }
-    hooks_.hold(HoldKind::Gone);
+    hold(HoldKind::Gone);
     forced_ = true;
     begin_mount(Adopt::None, RunTrigger::CheckCard);
     return 0;

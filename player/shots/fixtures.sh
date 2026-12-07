@@ -999,6 +999,14 @@ tagged("booktoc/chapimg.mp3", [t23(b"TIT2", "Pictures"), chap(b"a", 0, 1500, "Co
 PY
 rm -rf books/.src
 
+mkdir -p read
+fill='窓辺置青瓶午後光床照古地図指町名坂上海見風鳥星描鐘音遠雨石畳傘水雲小橋渡灯声夕影空手粒歌夜明時計針胸奥言葉思'
+printf '%s\n' vertical "$fill" '^字、^字。とだけ書いてあった' '^字」と言って笑った' '^「かぎ」の前で待つ' > read/vertical.txt
+printf '%s\n' vertical "$fill" '{漢|かん}{字|じ}の{振|ふ}り{仮|が}{名|な}を{読|よ}む' '{明日|あした}の{天気|てんき}は{晴|は}れ' \
+    '{空|そらのむこう}を{見上|みあ}げた' '7月12日に2026年のpianoを弾いた' > read/ruby.txt
+printf '%s\n' horizontal "$fill" '{明日|あした}の{天気|てんき}は{晴|は}れ、{空|そらのむこう}は青い' '^字、^字。と書いた' \
+    '^字」と言った' '^「かぎ」の前で待つ' 'pianoを7時12分に弾いた' > read/horizontal.txt
+
 cd /
 rm -rf "$out"
 mv "$out.part" "$out"

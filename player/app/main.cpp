@@ -83,6 +83,7 @@
 #include "../web/host.h"
 #endif
 #ifdef FD_READER
+#include "../gfx/flow.h"
 #include "../read/helper.h"
 #include "../read/owner.h"
 #endif
@@ -2794,6 +2795,129 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
              board::kRasterTouch, board::kRasterRange, ru.tails);
     return 0;
 }
+
+#ifdef FD_READER
+int run_read_shot(Fonts& fonts, const std::string& path, const std::vector<std::string>& f)
+{
+    std::string form = f.size() > 2 ? f[2] : "", src = env("FUNEOS_SHOT_PICTURES", "") + "/../read/" + form + ".txt";
+    std::vector<uint8_t> raw;
+    std::vector<std::string> rows;
+    if ((form == "vertical" || form == "horizontal" || form == "ruby") && read_file(src, raw, 1u << 16))
+        rows = split(std::string(raw.begin(), raw.end()), '\n');
+    if (rows.size() < 3 || rows[1].empty()) {
+        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN read:MS:vertical|horizontal|ruby, no fixture %s\n", src.c_str());
+        return 2;
+    }
+    BlobStyle style;
+    style.mode = (uint8_t)(rows[0] == "vertical" ? ReadMode::Vertical : ReadMode::Horizontal);
+    ItemRuns runs;
+    runs.style = &style;
+    runs.styles = 1;
+    int margin = std_px(tok::readMargin);
+    FlowLook look;
+    look.w = kPortraitW - 2 * margin;
+    look.h = kPortraitH - 2 * margin;
+    look.body = std_text_px(tok::readBody);
+    look.vertical = flow_vertical(runs, ReadMode::Unset);
+    std::vector<std::string> fill;
+    for (const char *p = rows[1].data(), *e = p + rows[1].size(); p < e;) {
+        const char* c = p;
+        utf8_next(p, e);
+        fill.emplace_back(c, p);
+    }
+    TextStyle body{Weight::Regular, look.body, 0, Case::Mixed, false, true};
+    int64_t em = look.vertical ? (int64_t)look.body * 64 : fonts.run(body, fill[0], Dir::Ltr).width64;
+    size_t room = em > 0 ? (size_t)((int64_t)(look.vertical ? look.h : look.w) * 64 / em) : 0, at = 0;
+    std::string text, pool;
+    std::vector<BlobSpan> spans;
+    std::vector<BlobBlock> blocks;
+    std::vector<BlobRuby> rubies;
+    for (size_t i = 2; i < rows.size(); i++) {
+        const std::string& row = rows[i];
+        uint32_t start = (uint32_t)text.size();
+        for (size_t k = 0; k < row.size();) {
+            size_t bar = row[k] == '{' ? row.find('|', k) : std::string::npos;
+            size_t end = bar == std::string::npos ? bar : row.find('}', bar);
+            if (row[k] == '^') {
+                for (size_t j = 1; j < room; j++)
+                    text += fill[at++ % fill.size()];
+                k++;
+            } else if (end != std::string::npos) {
+                BlobRuby y;
+                y.base = (uint32_t)text.size();
+                text += row.substr(k + 1, bar - k - 1);
+                y.base_end = (uint32_t)text.size();
+                y.ruby = (uint32_t)pool.size();
+                pool += row.substr(bar + 1, end - bar - 1);
+                y.ruby_end = (uint32_t)pool.size();
+                if (y.base_end > y.base && y.ruby_end > y.ruby)
+                    rubies.push_back(y);
+                k = end + 1;
+            } else {
+                text += row[k++];
+            }
+        }
+        if (text.size() == start)
+            continue;
+        blocks.push_back({start, (uint32_t)i, 0, (uint8_t)ReadBlock::Para, 0, {}});
+        spans.push_back({start, (uint32_t)text.size(), 0, (uint32_t)i});
+    }
+    for (BlobRuby& y : rubies) {
+        y.ruby += (uint32_t)text.size();
+        y.ruby_end += (uint32_t)text.size();
+    }
+    std::string all = text + pool;
+    runs.text = runs.pool = all.data();
+    runs.span = spans.data();
+    runs.block = blocks.data();
+    runs.ruby = rubies.data();
+    runs.text_n = (uint32_t)text.size();
+    runs.pool_n = (uint32_t)all.size();
+    runs.spans = (uint32_t)spans.size();
+    runs.blocks = (uint32_t)blocks.size();
+    runs.rubies = (uint32_t)rubies.size();
+    Arena arena;
+    ReadVec<FlowPage> pages;
+    Flow flow(fonts);
+    if (!arena.init((size_t)board::kReadArenaKb << 10) || !flow.begin(runs, look, arena, pages, nullptr)) {
+        fprintf(stderr, "funeos: read %s: no reader arena\n", form.c_str());
+        return 1;
+    }
+    FlowStep st = flow.paginate();
+    while (st == FlowStep::More)
+        st = flow.paginate();
+    if (st != FlowStep::Done || !flow.pages()) {
+        fprintf(stderr, "funeos: read %s: no page, %s\n", form.c_str(), read_part_name(flow.part()));
+        return 1;
+    }
+    FlowLaid laid;
+    if (!flow_laid(arena, laid)) {
+        fprintf(stderr, "funeos: read %s: no laid page buffer\n", form.c_str());
+        return 1;
+    }
+    FlowStep ls = flow.lay(0, laid);
+    while (ls == FlowStep::More)
+        ls = flow.lay(0, laid);
+    if (ls != FlowStep::Done) {
+        fprintf(stderr, "funeos: read %s: page 1 not laid, %s\n", form.c_str(), read_part_name(flow.part()));
+        return 1;
+    }
+    Buffer page;
+    Canvas c(page.surface());
+    const Palette& pal = palette(Scheme::Black);
+    c.fill(kScreen, pal.bg);
+    uint32_t done = 0;
+    while (flow.paint(c, laid, margin, margin, pal.ink, done) == FlowStep::More)
+        continue;
+    if (!write_png(path, page.surface())) {
+        fprintf(stderr, "funeos: cannot write %s\n", path.c_str());
+        return 1;
+    }
+    printf("funeos: read %s: %u pages, %s page order, %u glyphs on the first -> %s\n", form.c_str(), flow.pages(),
+           flow_rtl(ReadDir::Default, look.vertical) ? "rtl" : "ltr", laid.n, path.c_str());
+    return 0;
+}
+#endif
 #endif
 
 [[maybe_unused]] int drop_presses(std::vector<Event>& evs)
@@ -4410,6 +4534,10 @@ std::string fonts_dir();
         return run_ffrev(fonts, path, split(screen));
     if (screen == "mvclip" || screen.compare(0, 7, "mvclip:") == 0)
         return run_mvclip(fonts, path, split(screen));
+#ifdef FD_READER
+    if (screen.compare(0, 5, "read:") == 0)
+        return run_read_shot(fonts, path, split(screen));
+#endif
     std::vector<std::string> lw = split(asked);
     if (lw.size() > 2 && lw[0] == "lybg" && !shot_fx.id.empty() && lw[2] == shot_fx.id)
         screen = shot_fx.id + ":" + lw[1] + ":lyrics";

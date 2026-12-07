@@ -180,6 +180,7 @@ public:
     virtual ~BtPort() {}
     virtual bool marked() = 0;
     virtual int run(const std::vector<std::string>& args, std::string* out) = 0;
+    virtual bool stopping() = 0;
     virtual bool connect() = 0;
     virtual void close() = 0;
     virtual uint32_t call(const BtCall& c) = 0;

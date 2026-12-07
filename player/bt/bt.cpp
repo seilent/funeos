@@ -166,10 +166,19 @@ int Bt::run(const std::vector<std::string>& args, std::string* out)
             out->clear();
         return 0;
     }
+    bool stop_verb = args[0] == "stop";
+    if (down_ && !stop_verb)
+        return -1;
     std::vector<std::string> argv = {o_.shell, o_.tool};
     argv.insert(argv.end(), args.begin(), args.end());
-    int rc = spawn_wait(argv, out);
-    if (rc != 0 && args.size() == 1 && args[0] == "init")
+    std::string got;
+    bool cut = false;
+    int rc = spawn_for(argv, kSpawnNoBound, stop_verb ? nullptr : &down_, got, cut);
+    if (out)
+        *out = got;
+    if (cut)
+        printf("funeos: bluetooth helper %s %s cut by the stop\n", o_.tool.c_str(), args[0].c_str());
+    else if (rc != 0 && args.size() == 1 && args[0] == "init")
         printf("funeos: bluetooth helper %s init failed, exit %d\n", o_.tool.c_str(), rc);
     return rc;
 }

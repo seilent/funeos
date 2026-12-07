@@ -591,7 +591,8 @@ void BtCore::after_retarget(int64_t now)
 void BtCore::go_none(int64_t now)
 {
     if (port_.run({"role", "none"}, nullptr) != 0) {
-        printf("funeos: bluetooth role none failed\n");
+        if (!port_.stopping())
+            printf("funeos: bluetooth role none failed\n");
         fail(BtRow::Bluealsad, now);
         return;
     }

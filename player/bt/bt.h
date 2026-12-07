@@ -70,6 +70,7 @@ public:
 private:
     bool marked() override;
     int run(const std::vector<std::string>& args, std::string* out) override;
+    bool stopping() override { return down_; }
     bool connect() override { return dbus_.connect(); }
     void close() override;
     uint32_t call(const BtCall& c) override { return dbus_.call(c); }

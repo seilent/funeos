@@ -203,7 +203,7 @@ int spawn_for(const std::vector<std::string>& argv, int64_t bound_ms, const std:
         close(p[0]);
         return -1;
     }
-    int64_t end = mono_ms() + bound_ms;
+    int64_t end = bound_ms == kSpawnNoBound ? INT64_MAX : mono_ms() + bound_ms;
     for (;;) {
         int64_t left = end - mono_ms();
         if (left <= 0 || (cancel && cancel->load())) {

@@ -41,10 +41,12 @@ for each firmware: its stock boot's header but ramdisk_size and the Rockchip id,
 Bluetooth host wake pin pulled down in rk-kernel.dtb (dtc on the host) and the fune logo in logo.bmp and
 logo_kernel.bmp (build/dx160/rsce.py logo), the early stage ramdisk; boot.img is the boot-FW.img of the firmware from
 parts. The dev unit's boot logo is the resource partition's, written by build/dx160/install.sh dev resource. upt
-writes dx160.upt, container v2 (FND160U1): heads, the boot-FW.img of every
-firmware as boots, system.img as system, the fune logo as logo (the BMP of kernel.txt's logo row,
-build/dx160/logo.bmp.gz gunzipped), the image's etc/funeos/changes as its change block, unsigned; a tagged
-release (seq above 0) is signed by build/sign/fw-sign.sh. Its ibasso rows are build/dx160/installer.txt's, one per
+writes dx160.upt, container v2 (FND160U1): heads, the boot-FW.img of every firmware as boots, system.img as system,
+the fune logo as logo (the BMP of kernel.txt's logo row, build/dx160/logo.bmp.gz gunzipped), the image's
+etc/funeos/changes as its change block. A seq 0 build of class release leaves it unsigned; a seq 0 test
+build of class testkey (FUNEOS_SIG_TESTKEY=1) signs it with the test key into dx160.upt.sig, checked with the host
+funeos-fwsig (BOARD=dx160 player/build.sh host, needed by every seq 0 build); a tagged release (seq above 0) is signed
+by build/sign/fw-sign.sh. Its ibasso rows are build/dx160/installer.txt's, one per
 firmware in kernel.txt order, each the stock boot over its header lengths. \$FUNEOS_DX160_PREV names the previous
 release's dx160.upt, whose ibasso and funeos rows the new heads extend; a build of a seq above 0 needs it, or
 \$FUNEOS_DX160_FIRST set to its version for the first release. data DIR writes DIR/data.img, the /data install state for

@@ -330,8 +330,34 @@ upt_facts() {
 }
 
 hook_pack() {
-    local seq ver changes fwargs
+    local seq ver changes fwargs note tc v
     case $1 in
+        self)
+            local f=$o/host/funeos-fwsig rc=0 tc k
+            [[ $(cat "$o/seq") == 0 ]] || return 0
+            [[ -x $f ]] || die "no $f, run BOARD=dx160 player/build.sh host"
+            tc=$(trust_class "$o") || exit 1
+            if [[ $tc == release ]]; then
+                [[ ! -e $upt.sig ]] || die "$upt.sig beside a class release seq 0 ${upt##*/}"
+                python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "$f" ||
+                    die "$f carries a test key, it is not built like the device binaries"
+                "$f" "$upt" "$upt.sig" 0 > /dev/null || rc=$?
+                ((rc == 1)) || die "$f gives ${upt##*/} with no .sig rc $rc, want 1 (unsigned), as a class release unit reads it"
+                echo "fw-dx160: ${upt##*/} seq 0 class release, unsigned, read unsigned by the host funeos-fwsig of class release, as on the unit"
+                return 0
+            fi
+            [[ $tc == testkey && ${FUNEOS_SIG_TESTKEY:-} == 1 ]] ||
+                die "a seq 0 ${upt##*/} of class $tc: the dx160 builds class release, or class testkey with FUNEOS_SIG_TESTKEY=1"
+            [[ -f $upt.sig ]] || die "no $upt.sig beside a class testkey seq 0 ${upt##*/}"
+            python3 "$repo/build/sign/fwstate.py" test-key --seed funeos-fw-test-1 --out "$dir/fw-test.pem"
+            k=$(python3 "$repo/build/sign/fwstate.py" pub --key "$dir/fw-test.pem" | cut -d' ' -f1)
+            [[ $(od -An -tx1 -j8 -N8 "$upt.sig" | tr -d ' \n') == "$k" ]] || die "$upt.sig is not a statement of the test key $k"
+            python3 "$repo/player/sig/keys.py" --present-fw "$repo/build/sign" "$f" ||
+                die "$f does not trust the test key, it is not built like the device binaries"
+            "$f" "$upt" "$upt.sig" 0 > /dev/null || rc=$?
+            ((rc == 0)) || die "$f refuses ${upt##*/} with rc $rc, the unit would refuse it too"
+            echo "fw-dx160: ${upt##*/} accepted by the host funeos-fwsig built with the device flags"
+            ;;
         upt)
             [[ -f $out/system.img && -f $out/md5.txt ]] || die "no $out/system.img or $out/md5.txt, run build/dx160/fw.sh pack"
             (cd "$out" && md5sum -c --quiet md5.txt) || die "md5.txt does not match the images, run build/dx160/fw.sh pack"
@@ -340,20 +366,38 @@ hook_pack() {
             python3 -I "$repo/build/dx160/upt.py" pack "$seq" "$(hook_kernel kv release)" "$changes" "$out/system.img" \
                 "$repo/build/dx160/logo.bmp.gz" "$table" "$repo/build/dx160/installer.txt" "$upt" "${prev:--}" \
                 "${fwargs[@]}" || die "${upt##*/} not written"
+            note=", unsigned until build/sign/fw-sign.sh signs a tagged release"
+            if ((seq == 0)); then
+                tc=$(trust_class "$o") || exit 1
+                note=", unsigned"
+                if [[ $tc != release ]]; then
+                    [[ $tc == testkey && ${FUNEOS_SIG_TESTKEY:-} == 1 ]] ||
+                        die "a seq 0 build of class $tc: the dx160 builds class release, or class testkey with FUNEOS_SIG_TESTKEY=1"
+                    note=", test signed"
+                    v=
+                    [[ -f $repo/.funeos-release ]] && v=$(awk '$1 == "version" {print $2}' "$repo/.funeos-release")
+                    [[ ! ${v%%-*} =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ||
+                        $("$repo/build/sign/fwseq.sh" "${v%%-*}") != 0 ]] || v=
+                    python3 "$repo/build/sign/fwstate.py" test-key --seed funeos-fw-test-1 --out "$dir/fw-test.pem"
+                    python3 "$repo/build/sign/fwstate.py" sign --key "$dir/fw-test.pem" --board "$b" --version "${v:-dev}" \
+                        --seq 0 --image "$upt" --out "$upt.sig" > /dev/null
+                fi
+                hook_pack self
+            fi
             sed -i '/^upt /d' "$out/build.txt"
             echo "upt ${upt##*/} sha256 $(sha256sum < "$upt" | cut -c1-64) md5 $(md5sum < "$upt" | cut -c1-32)" >> "$out/build.txt"
-            echo "fw-dx160: $upt $(stat -c %s "$upt") bytes, seq $seq, version $ver, unsigned until build/sign/fw-sign.sh signs a tagged release"
+            echo "fw-dx160: $upt $(stat -c %s "$upt") bytes, seq $seq, version $ver$note"
             ;;
         verify)
             [[ -f $upt ]] || die "no $upt, run build/dx160/fw.sh upt"
             upt_facts
             grep -qxF "upt ${upt##*/} sha256 $(sha256sum < "$upt" | cut -c1-64) md5 $(md5sum < "$upt" | cut -c1-32)" "$out/build.txt" ||
                 die "$out/build.txt has no upt line for these bytes of $upt"
-            [[ ! -e $upt.sig ]] || ((seq > 0)) || die "$upt.sig beside a seq 0 ${upt##*/}"
             python3 -I "$repo/build/dx160/upt.py" table "$repo/build/dx160/installer.txt" || die "build/dx160/installer.txt does not check"
             python3 -I "$repo/build/dx160/upt.py" check "$seq" "$(hook_kernel kv release)" "$changes" "$out/system.img" \
                 "$repo/build/dx160/logo.bmp.gz" "$table" "$repo/build/dx160/installer.txt" "$upt" "${prev:--}" \
                 "${fwargs[@]}" || die "${upt##*/} check failed"
+            hook_pack self
             ;;
         summary)
             (cd "$out" && md5sum -c --quiet md5.txt && cp md5.txt verified.txt.tmp && mv -f verified.txt.tmp verified.txt) ||
@@ -369,8 +413,14 @@ hook_pack() {
 
 hook_verify_extra() {
     local w o n=0 h nls g v gf p s m rel
-    [[ $(cat "$t/rn/etc/funeos/board") == dx160 && $(cat "$t/rn/etc/funeos/trust") == release &&
-        $(cat "$t/rn/etc/funeos/testkey") == 0 ]] || die "etc/funeos board, trust and testkey are not dx160, release and 0"
+    if [[ ${FUNEOS_SIG_TESTKEY:-} == 1 ]]; then
+        [[ $(cat "$t/rn/etc/funeos/board") == dx160 && $(cat "$t/rn/etc/funeos/trust") == testkey &&
+            $(cat "$t/rn/etc/funeos/testkey") == 1 && $(cat "$t/rn/etc/funeos/seq") == 0 ]] ||
+            die "FUNEOS_SIG_TESTKEY=1, and etc/funeos board, trust, testkey and seq are not dx160, testkey, 1 and 0"
+    else
+        [[ $(cat "$t/rn/etc/funeos/board") == dx160 && $(cat "$t/rn/etc/funeos/trust") == release &&
+            $(cat "$t/rn/etc/funeos/testkey") == 0 ]] || die "etc/funeos board, trust and testkey are not dx160, release and 0"
+    fi
     [[ ! -e $t/rn/usr/bin/funeos-wdt ]] || die "usr/bin/funeos-wdt in the image, nothing arms a watchdog on the dx160"
     [[ $(cat "$t/rn/etc/funeos/touchfb") =~ ^fb[0-9]+$ && $(wc -l < "$t/rn/etc/funeos/touchfb") == 1 &&
         $(cat "$t/rn/etc/funeos/touchfb") == "$("$repo/build/lib/trait.sh" "$b" kTouchBlankFb)" ]] ||
@@ -424,7 +474,8 @@ hook_verify_extra() {
     v=$("$repo/build/lib/trait.sh" "$b" kGlVersion)
     [[ -n $v ]] && grep -qF -- "$v" < <(strings -a "$t/rn/usr/bin/funeos-gl") ||
         die "usr/bin/funeos-gl does not carry kGlVersion ${v:-unread}"
-    echo "fw-dx160: board dx160, trust release, marker 0, no funeos-wdt, touchfb $(cat "$t/rn/etc/funeos/touchfb"), card host $h," \
+    echo "fw-dx160: board dx160, trust $(cat "$t/rn/etc/funeos/trust"), marker $(cat "$t/rn/etc/funeos/testkey")," \
+        "no funeos-wdt, touchfb $(cat "$t/rn/etc/funeos/touchfb"), card host $h," \
         "datauuid $(cat "$t/rn/etc/funeos/datauuid"), gpufloor $gf," \
         "$n codepage and iocharset words in the kernel's NLS tables, system/vendor a link to /vendor, system and vendor 755," \
         "gl at $g in etc/passwd and etc/group, S10 mounts vendor read only and gives gl dri/card1, pvr_sync and ion," \

@@ -250,6 +250,7 @@ lib web/cardfs.cpp net
 lib web/upload.cpp net
 lib svc/spawn.cpp net|gl|reader
 lib svc/sweep.cpp net|reader
+lib gfx/flow.cpp reader
 lib read/blob.cpp reader
 lib read/css.cpp reader
 lib read/helper.cpp reader

@@ -166,6 +166,8 @@ bool sticks(uint32_t c)
            c == 0x309E || c == 0x30FD || c == 0x30FE || (c >= 0x3099 && c <= 0x309C) || c == 0xFF65 || c == 0xFF70;
 }
 
+bool word_cp(uint32_t c) { return !blank(c) && orient(c) == kTurn; }
+
 Script script_of(uint32_t c)
 {
     if ((c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) ||

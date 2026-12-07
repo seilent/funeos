@@ -272,6 +272,7 @@ public:
     static constexpr int kAheadUpright = 0, kAheadTurned = 1, kAheadTile = 2, kAheadKinds = 3;
     enum class Fetch : uint8_t { Taken, Asked, Held };
     GlyphRaster direct(int face, int px, int gid, int angle = 0, int phase = 0);
+    void put_glyph(Canvas& c, int face, int px, int gid, int angle, int x, int y, uint32_t rgb);
     GlyphRaster ink(int face, int px, int gid);
     bool glyph_box(int face, int px, int gid, Rect& box);
     bool glyph_vbox(int face, int px, int gid, int& y0, int& y1);

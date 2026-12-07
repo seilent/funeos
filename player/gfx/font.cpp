@@ -1145,6 +1145,25 @@ GlyphRaster Fonts::direct(int fi, int px, int gid, int angle, int phase)
     return {g.w, g.h, g.xoff, g.yoff, std::move(g.rot), a != 0};
 }
 
+void Fonts::put_glyph(Canvas& c, int fi, int px, int gid, int angle, int x, int y, uint32_t rgb)
+{
+    int b = angle ? direct_bucket(angle) : 0, a = 0;
+    float sx = 0, sy = 0;
+    if (b)
+        bucket_shift(b, a, sx, sy);
+    uint64_t key = key_of(b, fi, px, gid);
+    Cache& cache = b ? scaled_ : plain_;
+    Glyph* g = find(cache, key);
+    if (!g)
+        g = b ? insert(cache, key, turned(fi, px, gid, a, sx, sy), true) : claim(cache, key, fi, px, gid, 1.0f);
+    if (!g || g->w <= 0 || g->h <= 0)
+        return;
+    if (b)
+        c.spans(g->rot.data(), g->h, x + g->xoff, y + g->yoff, rgb, 256);
+    else
+        c.coverage(g->rot.data(), g->w, g->h, x + g->xoff, y + g->yoff, rgb, 256);
+}
+
 GlyphRaster Fonts::ink(int fi, int px, int gid)
 {
     Glyph g = make(fi, px, gid, 1.0f);

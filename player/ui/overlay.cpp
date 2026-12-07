@@ -429,8 +429,10 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
     int rows_h = 0;
     for (int row = 0; row < vis; row++)
         rows_h += hh(row < pin_ ? row : first_ + row - pin_, pin_ == 0 && row == 0);
+    relayout_ = false;
     if (form_ == Sheet && varied && max_first_ > (flow_ || read_only_ ? 0 : pin_)) {
-        if (fixed_h_ == 0)
+        relayout_ = fixed_h_ == 0;
+        if (relayout_)
             fixed_h_ = rows_h;
         rows_h = std::max(rows_h, fixed_h_);
     }

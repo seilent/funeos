@@ -134,6 +134,7 @@ public:
         return list_.animating(now) || list_.animating(drawn_at_) || glow_.moving(now);
     }
     bool thumb_stale(int64_t now) const { return fade_.fading(now) || bar_.faded(fade_.at(now)) != thumb_; }
+    bool relayout_owed() const { return relayout_; }
     Rect thumb_rect() const { return bar_.r.unite(thumb_.r); }
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
@@ -161,7 +162,7 @@ private:
     ThumbFade fade_;
     int drawn_first_ = 0;
     bool held_ = false;
-    bool free_ = false, flow_ = false;
+    bool free_ = false, flow_ = false, relayout_ = false;
     bool title_shown_ = false, title_clip_ = false;
     int press_ = -1;
     bool unglow_ = false;

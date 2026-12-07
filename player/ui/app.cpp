@@ -19556,7 +19556,13 @@ bool App::overlay_settle(int64_t now)
         fonts_.begin_frame(kGlyphCap);
     }
     motion_end(now);
-    over_dirty_ = true;
+    bool kept = over_ == Over::Sheet && !over_dirty_ && layer1_gen_ == over_gen_ &&
+                over_stamp_ == ((uint64_t)over_ << 32 | menu_.serial()) && over_focus_drawn_ == menu_.focus() &&
+                over_press_drawn_ == menu_.pressed() && !menu_.thumb_stale(now) && !menu_.relayout_owed();
+    if (kept)
+        over_show_ = true;
+    else
+        over_dirty_ = true;
     return true;
 }
 

@@ -12,6 +12,7 @@
 #include "../lib/util.h"
 #include "../link/proto.h"
 #include "../link/server.h"
+#include "../net/api.h"
 #include "../net/url.h"
 #include "../sys/sys.h"
 #include "../ui/app.h"
@@ -940,7 +941,7 @@ void Fetch::got(int64_t now, NetDone& d)
 
 bool Fetch::retry(Want& w, const FetchSource& s, const NetDone& d, int64_t now)
 {
-    int64_t after = scrob_wait_s(d.resp, false);
+    int64_t after = api_wait_s(d.resp, false);
     if (after > kFetchRetryMaxS || --w.a_left <= 0)
         return false;
     int64_t wait = after > 0 ? after * 1000 : kFetchBackoffMs << (s.tries() - w.a_left - 1);

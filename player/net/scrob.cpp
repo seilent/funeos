@@ -9,6 +9,7 @@
 #include "../lib/md5.h"
 #include "../lib/playlog.h"
 #include "../lib/util.h"
+#include "api.h"
 
 namespace fd {
 
@@ -94,23 +95,6 @@ ScrobMap scrob_map(const PlayEntry& e, bool log_zone, int32_t log_zone_s, int64_
     return ScrobMap::Send;
 }
 
-std::string scrob_enc(const std::string& s)
-{
-    static const char* x = "0123456789ABCDEF";
-    std::string out;
-    for (unsigned char c : s) {
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' ||
-            c == '*' || c == '_') {
-            out += (char)c;
-        } else {
-            out += '%';
-            out += x[c >> 4];
-            out += x[c & 15];
-        }
-    }
-    return out;
-}
-
 std::string scrob_quote(const std::string& s)
 {
     std::string out = "\"";
@@ -167,7 +151,7 @@ std::string scrob_lastfm_form(const std::vector<ScrobListen>& batch, const std::
     }
     std::string sig = scrob_sign(p, secret), out;
     for (const auto& kv : p)
-        out += (out.empty() ? "" : "&") + scrob_enc(kv.first) + "=" + scrob_enc(kv.second);
+        out += (out.empty() ? "" : "&") + api_enc(kv.first) + "=" + api_enc(kv.second);
     out += "&api_sig=" + sig + "&format=json";
     for (auto& kv : p)
         std::fill(kv.second.begin(), kv.second.end(), 0);
@@ -207,14 +191,14 @@ std::string scrob_lb_body(const std::vector<ScrobListen>& batch, const std::stri
 std::string scrob_lastfm_read(const std::string& base, const std::string& user, const std::string& key, int64_t from,
                               int64_t to)
 {
-    return base + "?method=user.getrecenttracks&user=" + scrob_enc(user) + "&from=" + std::to_string(from) +
-           "&to=" + std::to_string(to) + "&limit=" + std::to_string(kScrobLastFmLimit) + "&api_key=" + scrob_enc(key) +
+    return base + "?method=user.getrecenttracks&user=" + api_enc(user) + "&from=" + std::to_string(from) +
+           "&to=" + std::to_string(to) + "&limit=" + std::to_string(kScrobLastFmLimit) + "&api_key=" + api_enc(key) +
            "&format=json";
 }
 
 std::string scrob_lb_read(const std::string& base, const std::string& user, int64_t max_ts, int count)
 {
-    return base + "/1/user/" + scrob_enc(user) + "/listens?max_ts=" + std::to_string(max_ts) +
+    return base + "/1/user/" + api_enc(user) + "/listens?max_ts=" + std::to_string(max_ts) +
            "&count=" + std::to_string(count);
 }
 
@@ -427,20 +411,6 @@ void ScrobReadSink::value(JsonTok t, const std::string& text)
     }
 }
 
-int64_t scrob_wait_s(const HttpResponse& r, bool lb)
-{
-    int64_t w = 0;
-    if (const std::string* h = r.header("retry-after"))
-        w = std::max<int64_t>(w, strtoll(h->c_str(), nullptr, 10));
-    if (lb) {
-        const std::string* rem = r.header("x-ratelimit-remaining");
-        const std::string* in = r.header("x-ratelimit-reset-in");
-        if (in && (r.status == 429 || (rem && trim(*rem) == "0")))
-            w = std::max<int64_t>(w, strtoll(in->c_str(), nullptr, 10));
-    }
-    return std::max<int64_t>(0, std::min<int64_t>(w, 3600));
-}
-
 ScrobPostOut scrob_lastfm_result(const NetDone& d, const ScrobPostSink& s)
 {
     ScrobPostOut o;
@@ -448,7 +418,7 @@ ScrobPostOut scrob_lastfm_result(const NetDone& d, const ScrobPostSink& s)
         o.r = d.wrote ? ScrobSent::Retry : ScrobSent::NotSent;
         return o;
     }
-    o.wait_s = scrob_wait_s(d.resp, false);
+    o.wait_s = api_wait_s(d.resp, false);
     if (s.bad() || !s.done()) {
         o.r = ScrobSent::Retry;
         return o;
@@ -492,7 +462,7 @@ ScrobPostOut scrob_lb_result(const NetDone& d)
     }
     int st = d.resp.status;
     o.code = st;
-    o.wait_s = scrob_wait_s(d.resp, true);
+    o.wait_s = api_wait_s(d.resp, true);
     o.r = st == 200 ? ScrobSent::Ok
           : st == 401 ? ScrobSent::Reauth
           : st == 400 ? ScrobSent::Skip

@@ -47,7 +47,6 @@ struct ScrobListen {
 enum class ScrobMap : uint8_t { Send, Pass, Stop };
 ScrobMap scrob_map(const PlayEntry& e, bool log_zone, int32_t log_zone_s, int64_t now_s, ScrobListen& out);
 
-std::string scrob_enc(const std::string& s);
 std::string scrob_quote(const std::string& s);
 std::string scrob_sign(const std::map<std::string, std::string>& params, const std::string& secret);
 std::string scrob_lastfm_form(const std::vector<ScrobListen>& batch, const std::string& key, const std::string& secret,
@@ -142,7 +141,6 @@ struct ScrobPostOut {
 
 ScrobPostOut scrob_lastfm_result(const NetDone& d, const ScrobPostSink& s);
 ScrobPostOut scrob_lb_result(const NetDone& d);
-int64_t scrob_wait_s(const HttpResponse& r, bool lb);
 
 enum class ScrobRead : uint8_t { Ok, Retry, Counted, Permanent };
 ScrobRead scrob_read_result(const NetDone& d, const ScrobReadSink& s, bool lastfm);

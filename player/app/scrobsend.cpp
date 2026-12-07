@@ -18,6 +18,7 @@
 #include "../lib/util.h"
 #include "../link/proto.h"
 #include "../link/server.h"
+#include "../net/api.h"
 #include "../svc/store.h"
 #include "../sys/sys.h"
 #include "../ui/app.h"
@@ -1364,7 +1365,7 @@ void ScrobSend::got_read(int64_t now, const ScrobFacts& f, const NetDone& d, con
         return;
     }
     win_.check.failed();
-    win_.retry_s = scrob_wait_s(d.resp, s == kScrobListenBrainz);
+    win_.retry_s = api_wait_s(d.resp, s == kScrobListenBrainz);
     after_check(now, f, r);
 }
 

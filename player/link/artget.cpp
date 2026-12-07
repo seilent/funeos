@@ -13,11 +13,11 @@ void LinkServer::art_reply(Peer& p, const LinkCommand& c, uint32_t offset, bool 
                            int64_t now)
 {
     const ArtJpeg& j = art_cache_.jpg;
-    art_reply(p, c, j.bytes, j.crc, j.side, j.side, offset, has_have, have, now);
+    art_reply(p, c, j.bytes, j.crc, j.side, j.side, art_cache_.cid, offset, has_have, have, now);
 }
 
 void LinkServer::art_reply(Peer& p, const LinkCommand& c, const std::vector<uint8_t>& bytes, uint32_t crc, int wpx,
-                           int hpx, uint32_t offset, bool has_have, uint32_t have, int64_t now)
+                           int hpx, uint64_t cid, uint32_t offset, bool has_have, uint32_t have, int64_t now)
 {
     namespace t = proto::tag::ART_GET_reply;
     uint32_t total = (uint32_t)bytes.size();
@@ -30,6 +30,8 @@ void LinkServer::art_reply(Peer& p, const LinkCommand& c, const std::vector<uint
     LinkWriter w;
     if (offset == 0)
         w.u32(t::crc, crc).u32(t::total, total).u16(t::w, (uint16_t)wpx).u16(t::h, (uint16_t)hpx);
+    if (offset == 0 && cid && art_bit(p))
+        w.u64(t::art, cid);
     w.u32(t::offset, offset);
     if (!(offset == 0 && has_have && have == crc)) {
         size_t n = std::min<size_t>((size_t)proto::artChunk, total - offset);
@@ -64,7 +66,8 @@ void LinkServer::art_get(Peer& p, LinkCommand& c, int64_t now)
             code = proto::err::notFound;
         if (!code) {
             uint32_t offset = (uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX);
-            art_reply(p, c, a->jpg, a->crc, a->w, a->h, offset, c.body.has("have"), (uint32_t)c.body.u("have"), now);
+            art_reply(p, c, a->jpg, a->crc, a->w, a->h, 0, offset, c.body.has("have"), (uint32_t)c.body.u("have"),
+                      now);
             return;
         }
     } else if (!art_)
@@ -137,6 +140,7 @@ void LinkServer::art_get_done(GetDone& d, int64_t now)
         art_cache_.ok = true;
         art_cache_.svc = q.svc;
         art_cache_.track = q.svc ? 0 : d.track;
+        art_cache_.cid = q.svc ? 0 : d.cid;
         art_cache_.service = q.service;
         art_cache_.key = q.key;
         art_cache_.size = q.size;

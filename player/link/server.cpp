@@ -2518,6 +2518,7 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     LinkRow row;
     uint32_t at = (uint32_t)offset;
     bool artists = track_artist(p);
+    bool ids = art_bit(p);
     bool albums = songs_bit(p) && view != proto::val::VIEW::albumTracks;
     bool lists = pl_bit(p) && view == proto::val::VIEW::playlists && parent.empty();
     bool del = lib_delete_bit(p) && lib.album_span && lib.album_deletable;
@@ -2549,6 +2550,8 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
             w.str(r::artist, row.artist);
         else if (artists && !row.track_artist.empty())
             w.str(r::artist, row.track_artist);
+        if (ids && row.has_art && row.track == kNone && v.album_at(i) != kNone)
+            w.u64(r::art, row.art);
         if (del && v.album_at(i) != kNone && !lib.album_deletable(v.album_at(i)))
             w.flag(r::noDelete, true);
         if (albums && row.has_album)
@@ -3688,6 +3691,8 @@ uint64_t link_features(bool art, bool writer)
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin | 1ull << f::updSig |
              1ull << f::lyricsOffset | 1ull << f::imgSource | 1ull << f::imgFocusX | 1ull << f::lyricsSyl |
              1ull << f::srcMade | 1ull << f::lyricsExact;
+    if (art && board::kCompanionCleared)
+        m |= 1ull << f::artId;
     if (board::no_image_install(board::kUpdateKind))
         m &= ~(1ull << f::update | 1ull << f::updSig);
     if (art && writer && !board::no_image_install(board::kUpdateKind))

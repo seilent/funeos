@@ -4,6 +4,7 @@
 #include <cstring>
 #include <unordered_map>
 
+#include "../lib/artid.h"
 #include "../lib/artstore.h"
 #include "../lib/section.h"
 #include "../lib/tags.h"
@@ -785,6 +786,7 @@ void link_album_row(const Snapshot& s, uint32_t a, LinkRow& out, const KeyTable*
     out.has_first = al.count > 0;
     out.first = out.has_first ? s.track(s.album_track(al.first)).id : 0;
     out.key = !out.has_first ? std::string() : keys ? link_album_key(s, *keys, a) : link_id(out.first);
+    out.has_art = out.has_first && album_art_id(al, out.art);
 }
 
 void link_artist_row(const Snapshot& s, const AlbumArtistList* l, uint32_t ai, LinkRow& out)

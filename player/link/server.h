@@ -633,7 +633,7 @@ private:
     void art_get_started(uint32_t id, int64_t now);
     void art_reply(Peer& p, const LinkCommand& c, uint32_t offset, bool has_have, uint32_t have, int64_t now);
     void art_reply(Peer& p, const LinkCommand& c, const std::vector<uint8_t>& bytes, uint32_t crc, int w, int h,
-                   uint32_t offset, bool has_have, uint32_t have, int64_t now);
+                   uint64_t cid, uint32_t offset, bool has_have, uint32_t have, int64_t now);
     Peer* peer(uint32_t gen);
     bool in_flight(const Peer& p, uint8_t type) const;
     Peer* ask_peer(uint8_t type) const;
@@ -688,6 +688,10 @@ private:
     bool sect_bit(const Peer& p) const
     {
         return feature(proto::feature::libSections) && p.s->app_bit(proto::feature::libSections);
+    }
+    bool art_bit(const Peer& p) const
+    {
+        return comp(p) && feature(proto::feature::artId) && p.s->app_bit(proto::feature::artId);
     }
     bool kinds_bit(const Peer& p) const
     {
@@ -840,7 +844,7 @@ private:
     };
     struct ArtCache {
         bool ok = false, svc = false;
-        uint64_t track = 0, key = 0;
+        uint64_t track = 0, key = 0, cid = 0;
         uint32_t rev = 0;
         int px = 0;
         std::string service;

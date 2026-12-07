@@ -44,6 +44,7 @@ std::vector<ArtSource> art_sources(const Snapshot& s, uint32_t track, const std:
 AlbumKeys album_keys(const Snapshot& s, uint32_t album);
 Cid art_cid(const ArtSource& a, std::vector<uint8_t>& buf, const std::atomic<bool>* stop, uint64_t& id,
             uint64_t& bytes, int& err);
+bool album_art_id(const LibAlbum& a, uint64_t& id);
 bool ids_due(const LibAlbum& a);
 bool ids_due(const Snapshot& s);
 IdsPass ids_pass(const Snapshot& s, const std::string& root, const std::atomic<bool>& cancel,

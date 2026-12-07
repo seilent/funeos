@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "47"},
+    {"minor", "48"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -181,6 +181,7 @@ inline constexpr Code kFeatures[] = {
     {"imgSource", 28},
     {"eqStages", 29},
     {"liveRows", 30},
+    {"artId", 31},
     {"svcLogin", 32},
     {"receiverMode", 33},
     {"libSections", 34},
@@ -213,7 +214,7 @@ inline constexpr Code kFeatures[] = {
     {"lyricsExact", 62},
     {"updWant", 63},
 };
-inline constexpr int kFeatureCount = 62;
+inline constexpr int kFeatureCount = 63;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -795,6 +796,7 @@ inline constexpr Tag kTags[] = {
     {"ART_GET.reply", 4, "h", "u16", Kind::U16, false},
     {"ART_GET.reply", 5, "offset", "u32", Kind::U32, false},
     {"ART_GET.reply", 6, "data", "bytes", Kind::Bytes, false},
+    {"ART_GET.reply", 7, "art", "u64", Kind::U64, false},
     {"LRC_PUT", 1, "track", "u64", Kind::U64, false},
     {"LRC_PUT", 2, "libRev", "u32", Kind::U32, false},
     {"LRC_PUT", 3, "text", "bytes", Kind::Bytes, false},
@@ -1246,6 +1248,7 @@ inline constexpr Tag kTags[] = {
     {"LibRow", 4, "key", "str", Kind::Str, false},
     {"LibRow", 5, "mbid", "str", Kind::Str, false},
     {"LibRow", 6, "artist", "str", Kind::Str, false},
+    {"LibRow", 7, "art", "u64", Kind::U64, false},
     {"LibRow", 9, "noDelete", "bool", Kind::Bool, false},
     {"LibRow", 10, "album", "str", Kind::Str, false},
     {"LibRow", 11, "albumKey", "str", Kind::Str, false},
@@ -1381,12 +1384,12 @@ inline constexpr Tag kTags[] = {
     {"SkipRec", 6, "req", "u64", Kind::U64, false},
     {"SkipRec", 7, "ageS", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 845;
+inline constexpr int kTagCount = 847;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 47;
+inline constexpr int64_t minor = 48;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1521,6 +1524,7 @@ inline constexpr int updSig = 27;
 inline constexpr int imgSource = 28;
 inline constexpr int eqStages = 29;
 inline constexpr int liveRows = 30;
+inline constexpr int artId = 31;
 inline constexpr int svcLogin = 32;
 inline constexpr int receiverMode = 33;
 inline constexpr int libSections = 34;
@@ -2257,6 +2261,7 @@ inline constexpr uint8_t w = 3;
 inline constexpr uint8_t h = 4;
 inline constexpr uint8_t offset = 5;
 inline constexpr uint8_t data = 6;
+inline constexpr uint8_t art = 7;
 }
 namespace LRC_PUT {
 inline constexpr uint8_t track = 1;
@@ -2958,6 +2963,7 @@ inline constexpr uint8_t first = 3;
 inline constexpr uint8_t key = 4;
 inline constexpr uint8_t mbid = 5;
 inline constexpr uint8_t artist = 6;
+inline constexpr uint8_t art = 7;
 inline constexpr uint8_t noDelete = 9;
 inline constexpr uint8_t album = 10;
 inline constexpr uint8_t albumKey = 11;

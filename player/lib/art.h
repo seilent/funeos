@@ -300,7 +300,7 @@ struct GetDone {
     GetOwner owner = GetOwner::Link;
     uint32_t id = 0;
     GetCode code = GetCode::Ok;
-    uint64_t track = 0;
+    uint64_t track = 0, cid = 0;
     int px = 0;
     ArtJpeg jpg;
 };

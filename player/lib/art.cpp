@@ -4208,6 +4208,7 @@ void ArtService::get_job(GetJob& j)
         std::string why;
         d.jpg = ArtJpeg();
         d.code = encode_art(fd, a.off, len, a.kind, j.px, arena_, d.jpg, &holding_, &why);
+        d.cid = d.code == GetCode::Ok ? a.cid : 0;
         ::close(fd);
         encoded_++;
         if (d.code == GetCode::Ok)

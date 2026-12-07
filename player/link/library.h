@@ -37,9 +37,9 @@ struct LinkLib {
 struct LinkRow {
     std::string name, key, mbid, artist, track_artist, album, album_key, album_artist;
     uint32_t count = 0, dur_ms = 0, track = kNone, spot_ms = 0;
-    uint64_t first = 0;
+    uint64_t first = 0, art = 0;
     uint16_t year = 0;
-    bool has_first = false, has_album = false, has_spot = false;
+    bool has_first = false, has_album = false, has_spot = false, has_art = false;
 };
 
 struct LinkSection {

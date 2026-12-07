@@ -204,6 +204,18 @@ Cid art_cid(const ArtSource& a, std::vector<uint8_t>& buf, const std::atomic<boo
     return r;
 }
 
+bool album_art_id(const LibAlbum& a, uint64_t& id)
+{
+    Cid f = cid_first(a);
+    if (f == Cid::Computed)
+        id = a.first_cid;
+    else if (f != Cid::Pending && cid_art(a) == Cid::Computed)
+        id = a.art_cid;
+    else
+        return false;
+    return true;
+}
+
 bool ids_due(const LibAlbum& a)
 {
     Cid f = cid_first(a);

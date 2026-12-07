@@ -10,7 +10,7 @@ dec hello 0.body.minor 0
 dec hello 0.body.appVersion 0.1.0
 act hello accept
 vec hello_reply dev
-hex hello_reply bc00010101000104004644435002020001000302002e000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
+hex hello_reply bc000101010001040046444350020200010003020030000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
 hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ffff0000000000600e0400070000000f04000300000010040004000000111a00010a00
 hex hello_reply 6865616470686f6e6573020a004845414450484f4e4553111800010900626c7565746f6f7468020900424c5545544f4f54481201000012010001120100021201
 hex hello_reply 0003
@@ -21,7 +21,7 @@ dec hello_reply 0.flags 0x01
 dec hello_reply 0.seq 1
 dec hello_reply 0.body.magic 1346585670
 dec hello_reply 0.body.major 1
-dec hello_reply 0.body.minor 46
+dec hello_reply 0.body.minor 48
 dec hello_reply 0.body.board ap80
 dec hello_reply 0.body.version 20261016.9d125d2
 dec hello_reply 0.body.screenW 360
@@ -9518,3 +9518,223 @@ dec receiver_mode_starting_update 0.seq 80
 dec receiver_mode_starting_update 0.body.code 3
 dec receiver_mode_starting_update 0.body.text starting update
 act receiver_mode_starting_update accept
+vec hello_bit31 app
+hex hello_bit31 2400010401000104004644435002020001000302003000040500302e312e300508000000008000000000
+dec hello_bit31 0.len 36
+dec hello_bit31 0.type HELLO
+dec hello_bit31 0.flags 0x04
+dec hello_bit31 0.seq 1
+dec hello_bit31 0.body.magic 1346585670
+dec hello_bit31 0.body.major 1
+dec hello_bit31 0.body.minor 48
+dec hello_bit31 0.body.appVersion 0.1.0
+dec hello_bit31 0.body.features 2147483648
+act hello_bit31 accept
+vec hello_reply_bit31 dev
+hex hello_reply_bit31 3e00010101000104004644435002020001000302003000040200723105060076302e372e30060200e0010702002003080200000209020020030d0800ffffffff
+hex hello_reply_bit31 00000000
+re hello_reply_bit31 hello
+dec hello_reply_bit31 0.len 62
+dec hello_reply_bit31 0.type HELLO
+dec hello_reply_bit31 0.flags 0x01
+dec hello_reply_bit31 0.seq 1
+dec hello_reply_bit31 0.body.magic 1346585670
+dec hello_reply_bit31 0.body.major 1
+dec hello_reply_bit31 0.body.minor 48
+dec hello_reply_bit31 0.body.board r1
+dec hello_reply_bit31 0.body.version v0.7.0
+dec hello_reply_bit31 0.body.screenW 480
+dec hello_reply_bit31 0.body.screenH 800
+dec hello_reply_bit31 0.body.backdropW 512
+dec hello_reply_bit31 0.body.backdropH 800
+dec hello_reply_bit31 0.body.features 4294967295
+act hello_reply_bit31 accept
+vec lib_albums_art dev
+hex lib_albums_art da0015002900010400070000000201000d0305004a2d506f7008040004000000040400000000000504000200000006010000075800010a00476c617373204269
+hex lib_albums_art 72640204000c000000030800c900000000000000041700393337303137363233373433363230373432353a323031060c004b697269652048616e616e6f070800
+hex lib_albums_art efcdab8967452301100200cf07075000010d00456d626572204c616e7465726e0204000c0000000308002d010000000000000417003134303633333831353731
+hex lib_albums_art 30323635383233313a333031060c004b697269652048616e616e6f100200d807
+dec lib_albums_art 0.len 218
+dec lib_albums_art 0.type LIB
+dec lib_albums_art 0.flags 0x00
+dec lib_albums_art 0.seq 41
+dec lib_albums_art 0.body.libRev 7
+dec lib_albums_art 0.body.view genreAlbums
+dec lib_albums_art 0.body.parent J-Pop
+dec lib_albums_art 0.body.snapRev 4
+dec lib_albums_art 0.body.offset 0
+dec lib_albums_art 0.body.total 2
+dec lib_albums_art 0.body.more false
+dec lib_albums_art 0.body.row[0].name Glass Bird
+dec lib_albums_art 0.body.row[0].count 12
+dec lib_albums_art 0.body.row[0].first 201
+dec lib_albums_art 0.body.row[0].key 9370176237436207425:201
+dec lib_albums_art 0.body.row[0].artist Kirie Hanano
+dec lib_albums_art 0.body.row[0].art 81985529216486895
+dec lib_albums_art 0.body.row[0].year 1999
+dec lib_albums_art 0.body.row[1].name Ember Lantern
+dec lib_albums_art 0.body.row[1].count 12
+dec lib_albums_art 0.body.row[1].first 301
+dec lib_albums_art 0.body.row[1].key 1406338157102658231:301
+dec lib_albums_art 0.body.row[1].artist Kirie Hanano
+dec lib_albums_art 0.body.row[1].year 2008
+act lib_albums_art accept
+vec lib_albums_art_same dev
+hex lib_albums_art_same 870015002a00010400070000000201000d0305004a2d506f7008040004000000040400000000000504000100000006010000075800010a00476c617373204269
+hex lib_albums_art_same 72640204000c000000030800c900000000000000041700393337303137363233373433363230373432353a323031060c004b697269652048616e616e6f070800
+hex lib_albums_art_same efcdab8967452301100200cf07
+dec lib_albums_art_same 0.len 135
+dec lib_albums_art_same 0.type LIB
+dec lib_albums_art_same 0.flags 0x00
+dec lib_albums_art_same 0.seq 42
+dec lib_albums_art_same 0.body.libRev 7
+dec lib_albums_art_same 0.body.view genreAlbums
+dec lib_albums_art_same 0.body.parent J-Pop
+dec lib_albums_art_same 0.body.snapRev 4
+dec lib_albums_art_same 0.body.offset 0
+dec lib_albums_art_same 0.body.total 1
+dec lib_albums_art_same 0.body.more false
+dec lib_albums_art_same 0.body.row[0].name Glass Bird
+dec lib_albums_art_same 0.body.row[0].count 12
+dec lib_albums_art_same 0.body.row[0].first 201
+dec lib_albums_art_same 0.body.row[0].key 9370176237436207425:201
+dec lib_albums_art_same 0.body.row[0].artist Kirie Hanano
+dec lib_albums_art_same 0.body.row[0].art 81985529216486895
+dec lib_albums_art_same 0.body.row[0].year 1999
+act lib_albums_art_same accept
+vec lib_albums_art_own dev
+hex lib_albums_art_own 8a0015002b00010400070000000201000d0305004a2d506f7008040004000000040400000000000504000100000006010000075b00010d00456d626572204c61
+hex lib_albums_art_own 6e7465726e0204000c0000000308002d01000000000000041700313430363333383135373130323635383233313a333031060c004b697269652048616e616e6f
+hex lib_albums_art_own 0708001032547698badcfe100200d807
+dec lib_albums_art_own 0.len 138
+dec lib_albums_art_own 0.type LIB
+dec lib_albums_art_own 0.flags 0x00
+dec lib_albums_art_own 0.seq 43
+dec lib_albums_art_own 0.body.libRev 7
+dec lib_albums_art_own 0.body.view genreAlbums
+dec lib_albums_art_own 0.body.parent J-Pop
+dec lib_albums_art_own 0.body.snapRev 4
+dec lib_albums_art_own 0.body.offset 0
+dec lib_albums_art_own 0.body.total 1
+dec lib_albums_art_own 0.body.more false
+dec lib_albums_art_own 0.body.row[0].name Ember Lantern
+dec lib_albums_art_own 0.body.row[0].count 12
+dec lib_albums_art_own 0.body.row[0].first 301
+dec lib_albums_art_own 0.body.row[0].key 1406338157102658231:301
+dec lib_albums_art_own 0.body.row[0].artist Kirie Hanano
+dec lib_albums_art_own 0.body.row[0].art 18364758544493064720
+dec lib_albums_art_own 0.body.row[0].year 2008
+act lib_albums_art_own accept
+vec lib_albums_art_shared dev
+hex lib_albums_art_shared e50015002c00010400070000000201000d0305004a2d506f7008040004000000040400000000000504000200000006010000075800010a00476c617373204269
+hex lib_albums_art_shared 72640204000c000000030800c900000000000000041700393337303137363233373433363230373432353a323031060c004b697269652048616e616e6f070800
+hex lib_albums_art_shared 778899aabbccddee100200cf07075b00010d00456d626572204c616e7465726e0204000c0000000308002d010000000000000417003134303633333831353731
+hex lib_albums_art_shared 30323635383233313a333031060c004b697269652048616e616e6f070800778899aabbccddee100200d807
+dec lib_albums_art_shared 0.len 229
+dec lib_albums_art_shared 0.type LIB
+dec lib_albums_art_shared 0.flags 0x00
+dec lib_albums_art_shared 0.seq 44
+dec lib_albums_art_shared 0.body.libRev 7
+dec lib_albums_art_shared 0.body.view genreAlbums
+dec lib_albums_art_shared 0.body.parent J-Pop
+dec lib_albums_art_shared 0.body.snapRev 4
+dec lib_albums_art_shared 0.body.offset 0
+dec lib_albums_art_shared 0.body.total 2
+dec lib_albums_art_shared 0.body.more false
+dec lib_albums_art_shared 0.body.row[0].name Glass Bird
+dec lib_albums_art_shared 0.body.row[0].count 12
+dec lib_albums_art_shared 0.body.row[0].first 201
+dec lib_albums_art_shared 0.body.row[0].key 9370176237436207425:201
+dec lib_albums_art_shared 0.body.row[0].artist Kirie Hanano
+dec lib_albums_art_shared 0.body.row[0].art 17212138457273043063
+dec lib_albums_art_shared 0.body.row[0].year 1999
+dec lib_albums_art_shared 0.body.row[1].name Ember Lantern
+dec lib_albums_art_shared 0.body.row[1].count 12
+dec lib_albums_art_shared 0.body.row[1].first 301
+dec lib_albums_art_shared 0.body.row[1].key 1406338157102658231:301
+dec lib_albums_art_shared 0.body.row[1].artist Kirie Hanano
+dec lib_albums_art_shared 0.body.row[1].art 17212138457273043063
+dec lib_albums_art_shared 0.body.row[1].year 2008
+act lib_albums_art_shared accept
+vec art_get_art_same app
+hex art_get_art_same 170029042f00010800c900000000000000020200000203040000000000
+dec art_get_art_same 0.len 23
+dec art_get_art_same 0.type ART_GET
+dec art_get_art_same 0.flags 0x04
+dec art_get_art_same 0.seq 47
+dec art_get_art_same 0.body.track 201
+dec art_get_art_same 0.body.px 512
+dec art_get_art_same 0.body.offset 0
+act art_get_art_same accept
+vec art_get_art app
+hex art_get_art 1700290430000108002d01000000000000020200000203040000000000
+dec art_get_art 0.len 23
+dec art_get_art 0.type ART_GET
+dec art_get_art 0.flags 0x04
+dec art_get_art 0.seq 48
+dec art_get_art 0.body.track 301
+dec art_get_art 0.body.px 512
+dec art_get_art 0.body.offset 0
+act art_get_art accept
+vec art_get_reply_art_same dev
+hex art_get_reply_art_same 450029012f00010400a31c291c020400faa0000003020000020402000002070800efcdab896745230105040000000000061800ffd8ffe000104a464946000101
+hex art_get_reply_art_same 00000100010000ffdb0043
+re art_get_reply_art_same art_get_art_same
+dec art_get_reply_art_same 0.len 69
+dec art_get_reply_art_same 0.type ART_GET
+dec art_get_reply_art_same 0.flags 0x01
+dec art_get_reply_art_same 0.seq 47
+dec art_get_reply_art_same 0.body.crc 472456355
+dec art_get_reply_art_same 0.body.total 41210
+dec art_get_reply_art_same 0.body.w 512
+dec art_get_reply_art_same 0.body.h 512
+dec art_get_reply_art_same 0.body.art 81985529216486895
+dec art_get_reply_art_same 0.body.offset 0
+dec art_get_reply_art_same 0.body.data ffd8ffe000104a46494600010100000100010000ffdb0043
+act art_get_reply_art_same accept
+vec art_get_reply_art dev
+hex art_get_reply_art 450029013000010400a31c291c020400faa00000030200000204020000020708001032547698badcfe05040000000000061800ffd8ffe000104a464946000101
+hex art_get_reply_art 00000100010000ffdb0043
+re art_get_reply_art art_get_art
+dec art_get_reply_art 0.len 69
+dec art_get_reply_art 0.type ART_GET
+dec art_get_reply_art 0.flags 0x01
+dec art_get_reply_art 0.seq 48
+dec art_get_reply_art 0.body.crc 472456355
+dec art_get_reply_art 0.body.total 41210
+dec art_get_reply_art 0.body.w 512
+dec art_get_reply_art 0.body.h 512
+dec art_get_reply_art 0.body.art 18364758544493064720
+dec art_get_reply_art 0.body.offset 0
+dec art_get_reply_art 0.body.data ffd8ffe000104a46494600010100000100010000ffdb0043
+act art_get_reply_art accept
+vec art_get_reply_fallback dev
+hex art_get_reply_fallback 450029013000010400a31c291c020400faa0000003020000020402000002070800887766554433221105040000000000061800ffd8ffe000104a464946000101
+hex art_get_reply_fallback 00000100010000ffdb0043
+re art_get_reply_fallback art_get_art
+dec art_get_reply_fallback 0.len 69
+dec art_get_reply_fallback 0.type ART_GET
+dec art_get_reply_fallback 0.flags 0x01
+dec art_get_reply_fallback 0.seq 48
+dec art_get_reply_fallback 0.body.crc 472456355
+dec art_get_reply_fallback 0.body.total 41210
+dec art_get_reply_fallback 0.body.w 512
+dec art_get_reply_fallback 0.body.h 512
+dec art_get_reply_fallback 0.body.art 1234605616436508552
+dec art_get_reply_fallback 0.body.offset 0
+dec art_get_reply_fallback 0.body.data ffd8ffe000104a46494600010100000100010000ffdb0043
+act art_get_reply_fallback accept
+vec art_get_reply_have dev
+hex art_get_reply_have 2a0029012e00010400512a0e8f0204001c3a00000302000001040200000107080078695a4b3c2d1e0f05040000000000
+re art_get_reply_have art_get_have
+dec art_get_reply_have 0.len 42
+dec art_get_reply_have 0.type ART_GET
+dec art_get_reply_have 0.flags 0x01
+dec art_get_reply_have 0.seq 46
+dec art_get_reply_have 0.body.crc 2400070225
+dec art_get_reply_have 0.body.total 14876
+dec art_get_reply_have 0.body.w 256
+dec art_get_reply_have 0.body.h 256
+dec art_get_reply_have 0.body.art 1089357896855742840
+dec art_get_reply_have 0.body.offset 0
+act art_get_reply_have accept

@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 47
+const minor 48
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -131,6 +131,7 @@ feature updSig 27
 feature imgSource 28
 feature eqStages 29
 feature liveRows 30
+feature artId 31
 feature svcLogin 32
 feature receiverMode 33
 feature libSections 34
@@ -656,6 +657,7 @@ tag ART_GET.reply 3 w u16 one
 tag ART_GET.reply 4 h u16 one
 tag ART_GET.reply 5 offset u32 one
 tag ART_GET.reply 6 data bytes one
+tag ART_GET.reply 7 art u64 one
 msg LRC_PUT 0x2a app req
 tag LRC_PUT 1 track u64 one
 tag LRC_PUT 2 libRev u32 one
@@ -1184,6 +1186,7 @@ tag LibRow 3 first u64 one
 tag LibRow 4 key str one
 tag LibRow 5 mbid str one
 tag LibRow 6 artist str one
+tag LibRow 7 art u64 one
 tag LibRow 9 noDelete bool one
 tag LibRow 10 album str one
 tag LibRow 11 albumKey str one

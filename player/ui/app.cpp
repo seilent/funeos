@@ -43683,6 +43683,22 @@ bool App::rest_stale() const
            (top() == PageId::Hub && (hub_.lists_stale(player_) || hub_.scan_stale(now_)));
 }
 
+Thumb App::rest_thumb(PageId id, int64_t now)
+{
+    switch (id) {
+    case PageId::Hub:
+        return hub_at(id).rest_thumb(now);
+    case PageId::AlbumCol:
+        return albcol_.rest_thumb(now);
+    case PageId::Queue:
+        return queue_.rest_thumb(now);
+    case PageId::Settings:
+        return settings_.rest_thumb(now);
+    default:
+        return {};
+    }
+}
+
 void App::rest_ops(Frame& f, PageId id, int64_t now)
 {
     uint32_t bg = palette(ui_scheme()).bg;
@@ -43699,23 +43715,7 @@ void App::rest_ops(Frame& f, PageId id, int64_t now)
         o->src = kScreen;
         o->a = 256;
     }
-    Thumb t;
-    switch (id) {
-    case PageId::Hub:
-        t = hub_at(id).rest_thumb(now);
-        break;
-    case PageId::AlbumCol:
-        t = albcol_.rest_thumb(now);
-        break;
-    case PageId::Queue:
-        t = queue_.rest_thumb(now);
-        break;
-    case PageId::Settings:
-        t = settings_.rest_thumb(now);
-        break;
-    default:
-        break;
-    }
+    Thumb t = rest_thumb(id, now);
     bool baked = !t.r.empty() && !with_pivot_page(id, [](auto&) {});
     if (baked && rest_flat_)
         if (Op* o = f.add(OpKind::Fill, 17)) {
@@ -43793,6 +43793,10 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         twin_debt_tries_ = 0;
     }
     backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
+    if (!rest_due_ && !toast_.visible(now) && !toast_drawn_ && !rest_thumb(id, now).on()) {
+        d = {};
+        return true;
+    }
     if (!tw.painted || tw.over || tw.stamp != twin_stamp() || !leave_owed_.empty() ||
         !backend_.held(gl::MvB0, gpu_key(gl::MvB0, tw), tw.ver)) {
         rest_due_ = false;

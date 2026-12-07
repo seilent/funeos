@@ -5108,6 +5108,7 @@ private:
     bool rest_flat_ = false, rest_due_ = false;
     bool rest_busy(PageId id, int64_t now) const;
     bool rest_stale() const;
+    Thumb rest_thumb(PageId id, int64_t now);
     void rest_ops(Frame& f, PageId id, int64_t now);
     bool rest_frame(int64_t now, Presenter& p, Rect& d);
 #endif

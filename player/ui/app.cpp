@@ -19633,9 +19633,12 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
         if (target == KbTarget::Search) {
             search_query_ = text;
             search_due_ = -1;
-            search_land_ = true;
+            search_land_ = !text.empty();
             run_search(now);
-            close_keyboard(now);
+            if (text.empty())
+                pop_page(now);
+            else
+                close_keyboard(now);
             return;
         }
         if (target == KbTarget::WifiSsid) {
@@ -40240,7 +40243,6 @@ KbRequest App::search_request() const
     r.target = KbTarget::Search;
     r.title = "search";
     r.initial = search_query_;
-    r.min = 1;
     r.max = kSearchMaxBytes;
     return r;
 }

@@ -1,0 +1,61 @@
+From: seilent <github@seilent.net>
+Date: Mon, 7 Dec 2026 22:25:00 +0900
+Subject: [PATCH] usb: dwc2 reads a setup that arrives in the status stage
+
+In buffer DMA mode the status OUT stage points DOEPDMA at ctrl_buff. A
+SETUP that arrives there ends the data IN request with -EAGAIN and is parsed
+as the next control request, counted as in the SETUP stage.
+
+--- a/drivers/usb/dwc2_new/gadget.c
++++ b/drivers/usb/dwc2_new/gadget.c
+@@ -2114,6 +2114,12 @@
+ 		dwc2_writel(hsotg, DXEPTSIZ_MC(1) | DXEPTSIZ_PKTCNT(1) |
+ 			    DXEPTSIZ_XFERSIZE(0),
+ 			    epsiz_reg);
++		if (using_dma(hsotg) && !index && !hs_ep->dir_in) {
++			dma_sync_single_for_device(hsotg->dev, hsotg->setup_dma,
++						   DWC2_SETUP_BUFF_SIZE,
++						   DMA_FROM_DEVICE);
++			dwc2_writel(hsotg, hsotg->setup_dma, DOEPDMA(0));
++		}
+ 	}
+ 
+ 	ctrl = dwc2_readl(hsotg, epctl_reg);
+@@ -2554,6 +2560,27 @@
+ 	dwc2_hsotg_complete_request(hsotg, hs_ep, hs_req, result);
+ }
+ 
++static void dwc2_hsotg_status_setup(struct dwc2_hsotg *hsotg)
++{
++	unsigned int n = dwc2_hsotg_count_setups(hsotg, 0);
++
++	if (!n) {
++		dwc2_hsotg_handle_outdone(hsotg, 0);
++		return;
++	}
++
++	kill_all_requests(hsotg, hsotg->eps_out[0], -EAGAIN);
++	if (n > 3) {
++		dwc2_hsotg_enqueue_setup(hsotg);
++		return;
++	}
++
++	dma_sync_single_for_cpu(hsotg->dev, hsotg->setup_dma,
++				DWC2_SETUP_BUFF_SIZE, DMA_FROM_DEVICE);
++	hsotg->ep0_state = DWC2_EP0_SETUP;
++	dwc2_hsotg_process_control(hsotg, hsotg->ctrl_buff + 8 * (n - 1));
++}
++
+ /**
+  * dwc2_hsotg_handle_rx - RX FIFO has data
+  * @hsotg: The device instance
+@@ -3221,6 +3248,9 @@
+ 
+ 			if (dir_in)
+ 				WARN_ON_ONCE(1);
++			else if (hsotg->ep0_state == DWC2_EP0_STATUS_OUT &&
++				 !using_desc_dma(hsotg))
++				dwc2_hsotg_status_setup(hsotg);
+ 			else
+ 				dwc2_hsotg_handle_outdone(hsotg, 0);
+ 		}

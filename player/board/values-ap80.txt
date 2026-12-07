@@ -43,14 +43,14 @@ trait kKeyRingCw 105
 trait kKeyRingCcw 106
 trait kRingPairMs 150
 trait kKeyPrev 165
-trait kKeyPlay 116
+trait kKeyPlay 164
 trait kKeyNext 163
-trait kKeyPower 164
+trait kKeyPower 116
 trait kKeyVolUp -1
 trait kKeyVolDown -1
-trait kKeyMap Nav
+trait kKeyMap Icons
 trait kNextKeyAbove 0
-trait kPrevNextVol 1
+trait kPrevNextVol 0
 trait kCwLouder 1
 trait kAdcHoldMs 400
 trait kPcmCard 0
@@ -112,7 +112,7 @@ trait kWordNamed 0
 trait kMoveMaskResident 1
 trait kPressArriveHome 1
 trait kTilePrewarm 0
-trait kHasNav 1
+trait kHasNav 0
 trait kScaleRow 1
 trait kBackgroundRow 0
 trait kRtGrant 0
@@ -265,7 +265,7 @@ trait kGlBufKb 0
 trait kGlUpSpans 0
 trait kQpPages 0
 trait kWebId 0
-trait kSwapKeys 0
+trait kSwapKeys 1
 trait kFourthKey 0
 trait kAdbToggle 0
 trait kAdbScript ""

@@ -701,7 +701,11 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
             if (edge)
                 return;
             flush_play(ms, out);
-            out.push_back({code == board::kKeyRingCw ? Ev::KnobCw : Ev::KnobCcw, ms});
+            bool cw = code == board::kKeyRingCw;
+            if (board::kHasNav)
+                out.push_back({cw ? Ev::KnobCw : Ev::KnobCcw, ms});
+            else
+                out.push_back({cw == board::kCwLouder ? Ev::VolUp : Ev::VolDown, ms});
         }
         return;
     }

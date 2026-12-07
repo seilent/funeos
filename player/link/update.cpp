@@ -106,7 +106,10 @@ bool LinkServer::pushing(bool pkg, const std::string& except) const
         return std::any_of(latch_.begin(), latch_.end(),
                            [&](const auto& l) { return l.first != except && (l.second.kinds & kind); });
     return std::any_of(peers_.begin(), peers_.end(), [&](const std::unique_ptr<Peer>& o) {
-        return (pkg ? o->pkg : o->upd) && !o->s->closed();
+        if (!(pkg ? o->pkg : o->upd) || o->s->closed())
+            return false;
+        auto l = latch_.find(o->device);
+        return l != latch_.end() && (l->second.kinds & kind);
     });
 }
 
@@ -253,7 +256,9 @@ void LinkServer::update_done(UpdDone& d, int64_t now)
         return;
     Pending q = std::move(*it);
     pending_.erase(it);
-    bool ended = d.code != UpdCode::Ok || d.kind == UpdJob::End;
+    bool card = d.code == UpdCode::Busy && card_cause();
+    bool kept = d.code == UpdCode::Busy && d.copy && !card;
+    bool ended = (d.code != UpdCode::Ok && !kept) || d.kind == UpdJob::End;
     if (ended)
         unlatch(q.device, kLinkLatchUpd);
     Peer* p = peer(q.gen);
@@ -261,10 +266,14 @@ void LinkServer::update_done(UpdDone& d, int64_t now)
         return;
     if (ended)
         p->upd = false;
-    log_info("funeos: companion %s reply %d, offset %u\n", d.kind == UpdJob::Begin ? "UPD_BEGIN" : "UPD_END",
-             (int)d.code, d.offset);
-    if (d.code == UpdCode::Busy && card_cause()) {
+    if (d.kind == UpdJob::Begin)
+        p->copy_wait = kept;
+    log_info("funeos: companion %s reply %d, offset %u%s\n", d.kind == UpdJob::Begin ? "UPD_BEGIN" : "UPD_END",
+             (int)d.code, d.offset, kept ? ", copy" : "");
+    if (card) {
         fail_card(*p, q.c, now);
+    } else if (kept) {
+        p->s->fail(q.c, proto::err::busy, "preparing", now, {}, nullptr, true);
     } else if (d.code != UpdCode::Ok) {
         uint8_t code = err_of(d.code, p->s->app_minor() >= kLinkErrMinor);
         p->s->fail(q.c, code, text_of(d.code, code), now);
@@ -388,7 +397,9 @@ void LinkServer::pkg_done(UpdDone& d, int64_t now)
         return;
     Pending q = std::move(*it);
     pending_.erase(it);
-    bool ended = d.code != UpdCode::Ok || d.kind == UpdJob::End;
+    bool card = d.code == UpdCode::Busy && card_cause();
+    bool kept = d.code == UpdCode::Busy && d.copy && !card;
+    bool ended = (d.code != UpdCode::Ok && !kept) || d.kind == UpdJob::End;
     if (ended)
         unlatch(q.device, kLinkLatchPkg);
     Peer* p = peer(q.gen);
@@ -396,10 +407,14 @@ void LinkServer::pkg_done(UpdDone& d, int64_t now)
         return;
     if (ended)
         p->pkg = false;
-    log_info("funeos: companion %s reply %d %s, offset %u\n", d.kind == UpdJob::Begin ? "PKG_BEGIN" : "PKG_END",
-             (int)d.code, d.word.c_str(), d.offset);
-    if (d.code == UpdCode::Busy && card_cause()) {
+    if (d.kind == UpdJob::Begin)
+        p->copy_wait = kept;
+    log_info("funeos: companion %s reply %d %s, offset %u%s\n", d.kind == UpdJob::Begin ? "PKG_BEGIN" : "PKG_END",
+             (int)d.code, d.word.c_str(), d.offset, kept ? ", copy" : "");
+    if (card) {
         fail_card(*p, q.c, now);
+    } else if (kept) {
+        p->s->fail(q.c, proto::err::busy, "preparing", now, {}, nullptr, true);
     } else if (d.code != UpdCode::Ok) {
         uint8_t code = err_of(d.code, true);
         std::string why = text_of(d.code, code);

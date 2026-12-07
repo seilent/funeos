@@ -400,7 +400,7 @@ private:
              token_said_scrob = false, token_said_pl = false;
         int64_t hello_at = -1, frame_at = -1;
         int fd = -1, events = -1;
-        bool ready = false;
+        bool ready = false, copy_wait = false, copy_owed = false;
         PhoneStage stage;
         uint32_t schema = 0, settings = 0, live_rev = 0;
         std::vector<uint8_t> svc_state, svc_state_key;

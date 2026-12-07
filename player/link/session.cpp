@@ -184,7 +184,7 @@ bool auth_type(uint8_t type)
 }
 
 std::vector<uint8_t> error_body(uint8_t code, const std::string& text, const std::vector<std::string>& refused,
-                                const char* detail = nullptr)
+                                const char* detail = nullptr, bool copy = false)
 {
     namespace t = proto::tag::error;
     LinkWriter w;
@@ -193,6 +193,8 @@ std::vector<uint8_t> error_body(uint8_t code, const std::string& text, const std
         w.str(t::refused, k);
     if (detail)
         w.str(t::detail, detail);
+    if (copy)
+        w.flag(t::copy, true);
     return w.data();
 }
 
@@ -1076,9 +1078,9 @@ bool LinkSession::reply(const LinkCommand& c, const LinkWriter& body, int64_t no
 }
 
 bool LinkSession::fail(const LinkCommand& c, uint8_t code, const std::string& text, int64_t now,
-                       const std::vector<std::string>& refused, const char* detail)
+                       const std::vector<std::string>& refused, const char* detail, bool copy)
 {
-    return answer(c, proto::flagReply | proto::flagError, error_body(code, text, refused, detail), now);
+    return answer(c, proto::flagReply | proto::flagError, error_body(code, text, refused, detail, copy), now);
 }
 
 void LinkSession::bye(uint8_t reason, int64_t now)

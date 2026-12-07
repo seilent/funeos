@@ -627,7 +627,7 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         next_at_ = p.sent_scan_at + proto::pushGateMs;
     bool owed = p.state_owed && !app_.web_card_playing();
     bool due = p.sent_at < 0 || !sig.same(p.sent) || rev != p.sent_rev || (qp && qrev != p.sent_qp) || scan_due ||
-               owed || (made_bit(p) && sig.art_rev != p.sent.art_rev);
+               owed || (made_bit(p) && sig.art_rev != p.sent.art_rev) || p.copy_owed;
     if (!due && sig.playing)
         due = (!quiet() && now - p.sent_at >= proto::stateIntervalMs) || (moved && drifted(p, sig.position, now));
     if (!due && !sig.playing && p.sent.position != sig.position)
@@ -702,6 +702,7 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     LinkWriter w = b->w;
     int64_t sent = clock_().boot;
     w.u64(proto::tag::STATE::sentMs, (uint64_t)sent);
+    p.copy_owed = false;
     if (!p.s->push(proto::msg::STATE, w, now))
         return false;
     if (log_info_on()) {
@@ -776,6 +777,12 @@ void LinkServer::poll(int64_t now)
     once_ = {};
     polling_ = true;
     bool backlog = art_ && art_->push_backlog() > kLinkQueueBytes;
+    bool copying = art_ && art_->copying();
+    for (auto& p : peers_)
+        if (p->copy_wait && !copying && !p->s->closed()) {
+            p->copy_wait = false;
+            p->copy_owed = true;
+        }
     for (auto& p : peers_) {
         if (p->s->closed())
             continue;

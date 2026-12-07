@@ -143,7 +143,7 @@ public:
     void started(const LinkCommand& c, int64_t now);
     bool owes(const LinkCommand& c) const;
     bool fail(const LinkCommand& c, uint8_t code, const std::string& text, int64_t now,
-              const std::vector<std::string>& refused = {}, const char* detail = nullptr);
+              const std::vector<std::string>& refused = {}, const char* detail = nullptr, bool copy = false);
     void bye(uint8_t reason, int64_t now);
     void abort_image(uint8_t code, int64_t now);
     void set_busy(bool busy, int64_t now);

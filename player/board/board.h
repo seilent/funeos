@@ -5,14 +5,17 @@
 #elif defined(FD_BOARD_R1)
 #include "r1.h"
 #define FD_PIX16 1
+#define FD_READER 1
 #elif defined(FD_BOARD_V1)
 #include "v1.h"
 #define FD_PIX16 1
+#define FD_READER 1
 #elif defined(FD_BOARD_A105)
 #include "a105.h"
 #define FD_PREFETCH 1
 #define FD_DRM 1
 #define FD_GL 1
+#define FD_READER 1
 #elif defined(FD_BOARD_PB)
 #include "pb.h"
 #define FD_DRM 1
@@ -54,6 +57,7 @@ constexpr int kGlUpSpans = 0;
 constexpr int kFrameOps = 96;
 constexpr long kGlBufKb = 0;
 constexpr SetupForm kSetupForm = SetupForm::None;
+constexpr bool kReader = false;
 constexpr const Kernel& kernel() { return kKernels[0]; }
 constexpr const char* kBlockDir = "/dev";
 constexpr bool kCardNodesMdev = false;
@@ -75,6 +79,11 @@ constexpr bool kHasHold = *kHoldSwitch || kHoldKey >= 0 || board::kHoldSwCode >=
 static_assert(fd::board::kMem.prefetch > 0, "a prefetch board has a prefetch window");
 #else
 static_assert(fd::board::kMem.prefetch == 0, "a prefetch window needs FD_PREFETCH");
+#endif
+#ifdef FD_READER
+static_assert(fd::board::kReader, "an FD_READER board turns the reader on");
+#else
+static_assert(!fd::board::kReader, "a board without FD_READER keeps the reader off");
 #endif
 static_assert((fd::board::kJackKind == fd::board::JackKind::Switch) == (*fd::board::kJackSwitch != '\0'),
               "a switch jack names its path");

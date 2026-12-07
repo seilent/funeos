@@ -13,7 +13,6 @@ namespace fd {
 namespace {
 
 thread_local Arena* g_arena = nullptr;
-constexpr size_t kAlign = 16;
 
 #ifdef __SANITIZE_ADDRESS__
 void hide(const void* p, size_t n) { ASAN_POISON_MEMORY_REGION(p, n); }
@@ -79,7 +78,7 @@ void* Arena::alloc(size_t n)
 {
     if (!base_ || n > cap_)
         return nullptr;
-    size_t need = (n + kAlign + kAlign - 1) & ~(kAlign - 1);
+    size_t need = taken(n);
     if (need > cap_ - used_)
         return nullptr;
     unsigned char* p = base_ + used_;

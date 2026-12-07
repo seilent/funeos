@@ -13,13 +13,9 @@
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/ioctl.h>
-#include <sys/ipc.h>
 #include <sys/mman.h>
-#include <sys/msg.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
-#include <sys/sem.h>
-#include <sys/shm.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -276,13 +272,6 @@ void epoll_set(int ep, int op, int fd)
     epoll_ctl(ep, op, fd, &ev);
 }
 
-bool zombie(const std::string& status)
-{
-    size_t at = status.find("\nState:");
-    size_t i = at == std::string::npos ? at : status.find_first_not_of(" \t", at + 7);
-    return i != std::string::npos && status[i] == 'Z';
-}
-
 std::string hex_of(const std::string& b)
 {
     static const char hex[] = "0123456789abcdef";
@@ -354,50 +343,6 @@ const char* svc_exit_name(SvcExitWhy w)
     return "?";
 }
 
-std::vector<SvcIpcObj> svc_ipc_parse(const std::string& shm, const std::string& msg, const std::string& sem)
-{
-    std::vector<SvcIpcObj> out;
-    auto lines = [](const std::string& text, auto fn) {
-        size_t a = text.find('\n');
-        while (a != std::string::npos && a + 1 < text.size()) {
-            size_t b = text.find('\n', a + 1);
-            std::string line = text.substr(a + 1, b == std::string::npos ? std::string::npos : b - a - 1);
-            fn(line);
-            a = b;
-        }
-    };
-    lines(shm, [&](const std::string& l) {
-        long long key;
-        int id, perms;
-        unsigned long long size;
-        int cpid, lpid;
-        unsigned long nattch;
-        unsigned uid, gid, cuid;
-        if (sscanf(l.c_str(), "%lld %d %o %llu %d %d %lu %u %u %u", &key, &id, &perms, &size, &cpid, &lpid, &nattch, &uid,
-                   &gid, &cuid) == 10)
-            out.push_back({'m', id, (uid_t)uid, (uid_t)cuid, (pid_t)cpid, (uint64_t)size});
-    });
-    lines(msg, [&](const std::string& l) {
-        long long key;
-        int id, perms;
-        unsigned long long cbytes, qnum;
-        int lspid, lrpid;
-        unsigned uid, gid, cuid;
-        if (sscanf(l.c_str(), "%lld %d %o %llu %llu %d %d %u %u %u", &key, &id, &perms, &cbytes, &qnum, &lspid, &lrpid,
-                   &uid, &gid, &cuid) == 10)
-            out.push_back({'q', id, (uid_t)uid, (uid_t)cuid, 0, (uint64_t)cbytes});
-    });
-    lines(sem, [&](const std::string& l) {
-        long long key;
-        int id, perms;
-        unsigned long nsems;
-        unsigned uid, gid, cuid;
-        if (sscanf(l.c_str(), "%lld %d %o %lu %u %u %u", &key, &id, &perms, &nsems, &uid, &gid, &cuid) == 7)
-            out.push_back({'s', id, (uid_t)uid, (uid_t)cuid, 0, 0});
-    });
-    return out;
-}
-
 bool SvcOps::reap(pid_t pid, int* status)
 {
     int st = 0;
@@ -422,78 +367,13 @@ void SvcOps::term(pid_t pid)
         ::kill(pid, SIGTERM);
 }
 
-void SvcOps::kill_uid(uid_t uid)
-{
-    if (uid == 0 || geteuid() != 0)
-        return;
-    for (int round = 0; round < 5 && !pids(uid).empty(); round++) {
-        pid_t p = fork();
-        if (p == 0) {
-            if (syscall(SYS_setresgid, uid, uid, uid) == 0 && syscall(SYS_setresuid, uid, uid, uid) == 0 &&
-                getuid() == uid)
-                ::kill(-1, SIGKILL);
-            _exit(0);
-        }
-        if (p < 0)
-            return;
-        bool done = false;
-        for (int i = 0; i < 200 && !done; i++) {
-            int st = 0;
-            pid_t r = waitpid(p, &st, WNOHANG | WUNTRACED);
-            if (r == p && WIFSTOPPED(st))
-                ::kill(p, SIGKILL);
-            else if (r == p || (r < 0 && errno != EINTR))
-                done = true;
-            else
-                usleep(5000);
-        }
-        if (!done) {
-            ::kill(p, SIGKILL);
-            while (waitpid(p, nullptr, 0) < 0 && errno == EINTR) {
-            }
-        }
-    }
-}
+void SvcOps::kill_uid(uid_t uid) { uid_kill(proc, uid); }
 
-std::vector<pid_t> SvcOps::pids(uid_t uid)
-{
-    std::vector<pid_t> out;
-    DIR* d = opendir(proc.c_str());
-    if (!d)
-        return out;
-    while (dirent* e = readdir(d)) {
-        char* end = nullptr;
-        long n = strtol(e->d_name, &end, 10);
-        if (n <= 0 || *end)
-            continue;
-        std::string s = slurp(proc + "/" + e->d_name + "/status", 4096);
-        size_t at = s.find("\nUid:");
-        if (at != std::string::npos && strtoul(s.c_str() + at + 5, nullptr, 10) == uid && !zombie(s))
-            out.push_back((pid_t)n);
-    }
-    closedir(d);
-    return out;
-}
+std::vector<pid_t> SvcOps::pids(uid_t uid) { return uid_pids(proc, uid); }
 
-std::vector<SvcIpcObj> SvcOps::ipc(uid_t uid)
-{
-    std::vector<SvcIpcObj> all = svc_ipc_parse(slurp(sysvipc + "/shm"), slurp(sysvipc + "/msg"), slurp(sysvipc + "/sem"));
-    std::vector<SvcIpcObj> out;
-    for (const SvcIpcObj& o : all)
-        if (o.uid == uid || o.cuid == uid)
-            out.push_back(o);
-    return out;
-}
+std::vector<SvcIpcObj> SvcOps::ipc(uid_t uid) { return uid_ipc(sysvipc, uid); }
 
-void SvcOps::ipc_remove(const SvcIpcObj& o)
-{
-    if (o.kind == 'm')
-        shmctl(o.id, IPC_RMID, nullptr);
-    else if (o.kind == 'q')
-        msgctl(o.id, IPC_RMID, nullptr);
-    else
-        semctl(o.id, 0, IPC_RMID);
-}
+void SvcOps::ipc_remove(const SvcIpcObj& o) { ipc_drop(o); }
 
 int SvcOps::free_bytes(const std::string& path, uint64_t& free)
 {

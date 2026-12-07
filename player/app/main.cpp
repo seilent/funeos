@@ -82,6 +82,10 @@
 #include "../web/cardfs.h"
 #include "../web/host.h"
 #endif
+#ifdef FD_READER
+#include "../read/helper.h"
+#include "../read/owner.h"
+#endif
 #include "../svc/proto.h"
 #include "../sys/a105upt.h"
 #include "../sys/backlight.h"
@@ -14469,6 +14473,10 @@ static_assert(kLauncherIface == 3);
 
 int main(int argc, char** argv)
 {
+#ifdef FD_READER
+    if (argc == 1 && strcmp(argv[0], kReadName) == 0)
+        read_helper_main();
+#endif
 #ifdef FD_GL
     if (argc > 1 && strcmp(argv[1], "--pool") == 0)
         return run_pool();
@@ -14489,6 +14497,10 @@ int main(int argc, char** argv)
         fa::Engine::set_debug(log_info_on());
     };
     debug_log();
+#ifdef FD_READER
+    ReadBase read_base;
+    read_exe_hold(read_base);
+#endif
     if (paths().inside)
         return 1;
     if (argc > 1 && strcmp(argv[1], "--scan") == 0)
@@ -14640,6 +14652,9 @@ int main(int argc, char** argv)
     mk.stamp("fonts", at_fonts);
     mk.stamp("fb", at_fb);
     mk.stamp("input", at_input);
+#if defined(FD_READER) && defined(FD_ALSA)
+    read_start(read_base, paths().run);
+#endif
     MemGate gate;
     gate.start({"/proc/self", paths().run, paths().dev}, board::kMem.gate_total_kb);
     if constexpr (board::kMem.ledger) {
@@ -15322,6 +15337,9 @@ int main(int argc, char** argv)
     };
     app.set_ahead_mem(mem);
     art.set_cover_mem(mem, gate.gate_kb());
+#ifdef FD_READER
+    read_base.room.set_mem(mem, gate.gate_kb());
+#endif
     if (access((dev_dir + "/noahead").c_str(), F_OK) == 0) {
         app.set_ahead(false);
         log_info("funeos: art ahead off (dev/noahead)\n");

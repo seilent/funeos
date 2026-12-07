@@ -20,6 +20,9 @@ namespace fd {
 
 class Arena {
 public:
+    static constexpr size_t kAlign = 16;
+    static constexpr size_t taken(size_t n) { return (n + kAlign + kAlign - 1) & ~(kAlign - 1); }
+
     ~Arena();
     bool init(size_t bytes);
     void* alloc(size_t n);

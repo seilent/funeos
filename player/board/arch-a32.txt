@@ -1,5 +1,6 @@
 arch a32
 macro __ANDROID_API__ -
+macro __MIPSEL__ -
 macro __SANITIZE_ADDRESS__ -
 macro __SANITIZE_THREAD__ -
 macro __SIZEOF_DOUBLE__ 8

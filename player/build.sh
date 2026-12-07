@@ -1344,11 +1344,44 @@ no_hw() {
     done
 }
 
+no_host_form() {
+    local d=$1 f n bins
+    [[ -f $d/funeos.map ]] ||
+        { echo "build.sh: $d/funeos.map is missing, so the host form check reads no map" >&2; exit 1; }
+    mapfile -t bins < <(find "$d" -maxdepth 1 -type f -name 'funeos*' ! -name '*.map' | sort)
+    [[ " ${bins[*]} " == *" $d/funeos "* ]] ||
+        { echo "build.sh: $d/funeos is not in the host form check's binary list" >&2; exit 1; }
+    for f in "$d"/*.map; do
+        [[ -f $f ]] || continue
+        n=$(grep -c -F read_helper_host "$f") || [[ $? == 1 ]] ||
+            { echo "build.sh: $f not read for the host form check" >&2; exit 1; }
+        echo "build.sh: host form: ${f##*/} read_helper_host $n"
+        ((n == 0)) ||
+            { echo "build.sh: $f names read_helper_host, the read helper host form is in a device build" >&2; exit 1; }
+    done
+    for f in "${bins[@]}"; do
+        n=$(LC_ALL=C grep -c -a -F 'funeos-read: host form' "$f") || [[ $? == 1 ]] ||
+            { echo "build.sh: $f not read for the host form check" >&2; exit 1; }
+        echo "build.sh: host form: ${f##*/} line $n"
+        ((n == 0)) || { echo "build.sh: $f holds the read helper host form line" >&2; exit 1; }
+    done
+}
+
+host_form_canary() {
+    local f=$1 s n
+    s=$(nm -C "$f" | grep -c -F 'fd::read_helper_host()' || true)
+    n=$(LC_ALL=C grep -c -a -F 'funeos-read: host form' "$f" || true)
+    echo "build.sh: host form canary: ${f##*/} symbol $s line $n"
+    ((s >= 1 && n >= 1)) ||
+        { echo "build.sh: $f lacks the read helper host form, so the device host form check proves nothing" >&2; exit 1; }
+}
+
 build_host() {
     audio "$htarget"
     dbus_for "$bt_out/host"
     compile g++ "$host" "" "${san[@]}" "${dbus_inc[@]}"
     [[ $board == pb ]] && ((lsmode == 0)) && no_hw nm "$host/funeos"
+    [[ ${pred[reader]} == 1 ]] && ((lsmode == 0)) && host_form_canary "$host/funeos"
     if ((glpool && lsmode == 0)) && [[ $htarget == host ]]; then
         FUNEOS_FONTS="$out/fonts" FUNEOS_FALLBACK_DIR="$fall" "$host/funeos" --pool > "$host/pool.txt" ||
             { echo "build.sh: $host/funeos --pool: the gpu pool is over kGpuPoolKb or its buffer files over kGlBufKb," \
@@ -1769,6 +1802,7 @@ build_dev() {
             "$d/funeos-gcprobe" "$d/funeos-gc2d" "$d/funeos-blitbench" "$d/funeos-gl" "$d/funeos-gltest" "$d/funeos-glerr"
         ((net)) && "$bin/$tc_host-strip" "$d/funeos-svcprobe" "$d/funeos-svcexe" "$d/funeos-svcdemo" \
             "$d/funeos-canvastest" "$d/funeos-web"
+        [[ ${pred[reader]} == 1 ]] && no_host_form "$d"
         local outs
         mapfile -t outs < <(find "$d" -maxdepth 1 -type f -name 'funeos*' ! -name '*.map' | sort)
         repro_check "$repo" "$cache" "$out" "$bt_out" -- "${outs[@]}"

@@ -30,19 +30,10 @@
 #include "sinks.h"
 #include "spawn.h"
 #include "store.h"
+#include "sweep.h"
 #include "tracks.h"
 
 namespace fd {
-
-struct SvcIpcObj {
-    char kind = 'm';
-    int id = -1;
-    uid_t uid = 0, cuid = 0;
-    pid_t cpid = 0;
-    uint64_t bytes = 0;
-};
-
-std::vector<SvcIpcObj> svc_ipc_parse(const std::string& shm, const std::string& msg, const std::string& sem);
 
 class SvcOps {
 public:

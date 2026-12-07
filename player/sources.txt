@@ -248,7 +248,17 @@ lib link/weblink.cpp net
 lib web/host.cpp net
 lib web/cardfs.cpp net
 lib web/upload.cpp net
-lib svc/spawn.cpp net|gl
+lib svc/spawn.cpp net|gl|reader
+lib svc/sweep.cpp net|reader
+lib read/blob.cpp reader
+lib read/css.cpp reader
+lib read/helper.cpp reader
+lib read/opf.cpp reader
+lib read/owner.cpp reader
+lib read/text.cpp reader
+lib read/xhtml.cpp reader
+lib read/xml.cpp reader
+lib read/zip.cpp reader
 con_helper con/exec.cpp
 con_helper con/helper.cpp
 web_srv web/srv/http.cpp

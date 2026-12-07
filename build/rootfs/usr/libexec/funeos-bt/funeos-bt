@@ -342,7 +342,8 @@ machine_id() {
             say "machine-id not stored"
         fi
     fi
-    { mkdir -p "$d" && echo "$m" > "$d/machine-id"; } 2> /dev/null || say "machine-id not written to /var/lib/dbus"
+    [ "$(cat "$d/machine-id" 2>/dev/null)" = "$m" ] ||
+        { mkdir -p "$d" && echo "$m" > "$d/machine-id"; } 2> /dev/null || say "machine-id not written to /var/lib/dbus"
 }
 
 cmdline_addr() {
@@ -467,7 +468,7 @@ cmd_init() {
         say "rfkill cycled"
     fi
     rm -f "$sock" "$r"/data/funeos/bt/lib/bluetooth/*/admin_policy_settings
-    case $fam in a105 | mt8590 | dx160) machine_id ;; esac
+    case $fam in a105 | mt8590 | dx160 | ap80) machine_id ;; esac
     start bus "$r/usr/bin/dbus-daemon" --config-file="$etc/system.conf" --nofork --nopidfile
     wait_for 2 bus_up || failed "no bus socket"
     say "bus socket up"

@@ -8,6 +8,10 @@ work=${FUNEOS_WORK:-$repo/work}
 epoch=${SOURCE_DATE_EPOCH:-${FUNEOS_BUILD_UTC:-$(git -C "$repo" log -1 --format=%ct 2> /dev/null || date +%s)}}
 [[ $epoch =~ ^[0-9]+$ ]] || { echo "fw: SOURCE_DATE_EPOCH $epoch, want seconds" >&2; exit 2; }
 image=funeos-fw:$(cat "$repo/build/lib/container/Containerfile" "$repo/build/lib/container/ubi-requirements.txt" "$repo/build/lib/container/sortdir.c" | sha256sum | cut -c1-12)
+pm=(podman)
+if [[ -n ${FUNEOS_PODMAN_ROOT:-} ]]; then
+    pm+=(--root "$FUNEOS_PODMAN_ROOT/user" --runroot "$FUNEOS_PODMAN_ROOT/user-run")
+fi
 ovl=$work/overlay
 sources=(adb:build/ap80/adb player:build/rootfs player:build/ap80/rootfs)
 lists=(build/ap80/player.base build/ap80/player.delete)
@@ -100,6 +104,16 @@ player_files() {
     done
 }
 
+update_name() {
+    local n v
+    n=$("$repo/build/lib/trait.sh" ap80 kUpdateFile) && [[ $n =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*\.upt$ ]] ||
+        die "kUpdateFile '$n' in the ap80 board facts is not a NAME.upt file name"
+    for v in $(variants); do
+        [[ $n != "funeos-$v.upt" ]] || die "kUpdateFile $n is the $v variant's own file"
+    done
+    echo "$n"
+}
+
 kmount=()
 if [[ -n ${FUNEOS_AP80_KERNEL:-} ]]; then
     k=$(realpath "$FUNEOS_AP80_KERNEL")
@@ -110,14 +124,14 @@ if [[ -n ${FUNEOS_AP80_KERNEL:-} ]]; then
 fi
 
 run() {
-    podman run --rm --network none -e SOURCE_DATE_EPOCH="$epoch" -v "$repo:/src:ro" -v "$work:/work" "${kmount[@]}" "$image" \
+    "${pm[@]}" run --rm --network none -e SOURCE_DATE_EPOCH="$epoch" -v "$repo:/src:ro" -v "$work:/work" "${kmount[@]}" "$image" \
         bash /src/build/ap80/fw-in.sh "$@"
 }
 
 mkdir -p "$work/out"
 case ${1:-} in
     image)
-        podman build -q -t "$image" "$repo/build/lib/container" > /dev/null
+        "${pm[@]}" build -q -t "$image" "$repo/build/lib/container" > /dev/null
         echo "fw: image $image"
         ;;
     unpack)
@@ -128,7 +142,11 @@ case ${1:-} in
     pack)
         [[ -n ${2:-} ]] || usage
         [[ $2 == stock ]] || stage "$2"
-        [[ $2 != player ]] || player_files
+        if [[ $2 == player ]]; then
+            player_files
+            name=$(update_name) || exit 1
+            rm -f "$work/out/$name"
+        fi
         run pack /work/stock "$2" "/work/out/funeos-$2.upt"
         ;;
     verify)
@@ -137,12 +155,17 @@ case ${1:-} in
         ;;
     all)
         python3 "$repo/build/ap80/fbioctl.py" "$repo/kernel/patches/ap80-fb.patch" "$repo/player/board/ap80.h" || exit 1
+        "${pm[@]}" image exists "$image" || "${pm[@]}" build -q -t "$image" "$repo/build/lib/container" > /dev/null
         stage $(variants | grep -vx stock)
         player_files
+        name=$(update_name) || exit 1
+        rm -f "$work/out/$name"
         for v in $(variants); do
             run pack /work/stock "$v" "/work/out/funeos-$v.upt"
             run verify /work/stock "$v" "/work/out/funeos-$v.upt"
         done
+        cp "$work/out/funeos-player.upt" "$work/out/$name"
+        echo "fw: $work/out/$name is funeos-player.upt"
         ;;
     *)
         usage

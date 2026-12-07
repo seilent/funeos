@@ -7,9 +7,14 @@ image=funeos-fw:$(cat "$repo/build/lib/container/Containerfile" "$repo/build/lib
 out=$work/kverify
 cid=$work/kverify.cid
 state=/tmp/funeos-kverify.state
+pm=(podman)
 read -r -a sglob <<< "${FUNEOS_PODMAN_SUDO:-}"
 spm=(sudo -n podman "${sglob[@]}")
 read -r -a ctr <<< "${FUNEOS_PODMAN_RUN:-}"
+if [[ -n ${FUNEOS_PODMAN_ROOT:-} ]]; then
+    pm+=(--root "$FUNEOS_PODMAN_ROOT/user" --runroot "$FUNEOS_PODMAN_ROOT/user-run")
+    spm+=(--root "$FUNEOS_PODMAN_ROOT/root" --runroot "$FUNEOS_PODMAN_ROOT/root-run")
+fi
 owned='^(nandsim|ubifs|ubi|mtd|nand|nandcore|nand_ecc|nand_bch|bch|mtd_blkdevs|mtdblock)$'
 
 die() {
@@ -73,7 +78,7 @@ for v in "${variants[@]}"; do
     specs+=("$v=/work/stock/iso-$v/system.ubi")
 done
 
-podman save "$image" | "${spm[@]}" load -q > /dev/null
+"${pm[@]}" save "$image" | "${spm[@]}" load -q > /dev/null
 sudo -n rm -rf "$out" "$cid"
 "${spm[@]}" run --rm "${ctr[@]}" --cidfile "$cid" --privileged -v /dev:/dev -v /run/udev:/run/udev:ro -v "$repo:/src:ro" -v "$work:/work" "$image" \
     bash /src/build/ap80/kverify-in.sh "$mtd" /work/kverify "${specs[@]}"

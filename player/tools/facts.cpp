@@ -121,6 +121,19 @@ const char* name(board::LedKind v)
     return nullptr;
 }
 
+const char* name(board::LogCopy v)
+{
+    switch (v) {
+    case board::LogCopy::None:
+        return "None";
+    case board::LogCopy::Cardfw:
+        return "Cardfw";
+    case board::LogCopy::Datafw:
+        return "Datafw";
+    }
+    return nullptr;
+}
+
 [[noreturn]] void fail(const char* key, const char* why)
 {
     fprintf(stderr, "funeos-facts: %s %s\n", key, why);
@@ -418,7 +431,7 @@ int values()
     FD_TRAIT(kMoveMaskResident) FD_TRAIT(kPressArriveHome) FD_TRAIT(kTilePrewarm) FD_TRAIT(kHasNav) FD_TRAIT(kScaleRow)
     FD_TRAIT(kBackgroundRow)
     FD_TRAIT(kRtGrant)
-    FD_TRAIT(kBootLogo) FD_TRAIT(kRescue) FD_TRAIT(kRescueKey) FD_TRAIT(kHasWifi)
+    FD_TRAIT(kBootLogo) FD_TRAIT(kRescue) FD_TRAIT(kRescueKey) FD_TRAIT(kLogCopy) FD_TRAIT(kHasWifi)
     FD_TRAIT(kWifi24Only) FD_TRAIT(kWifiHelperMs) FD_TRAIT(kAicWifiHelperMs) FD_TRAIT(kWebPeers) FD_TRAIT(kSleep)
     FD_TRAIT(kLateStage) FD_TRAIT(kLdacSink) FD_TRAIT(kNumidMute) FD_TRAIT(kNumidPort) FD_TRAIT(kNumidFilter)
     FD_TRAIT(kMixerStrict) FD_TRAIT(kMixerReadback) FD_TRAIT(kMuteByVolume) FD_TRAIT(kVolumeLaw)
@@ -437,7 +450,7 @@ int values()
     FD_TRAIT(kPanelGamma)
     FD_TRAIT(kBatterySupply) FD_TRAIT(kAcOnline) FD_TRAIT(kUsbOnline) FD_TRAIT(kAxpReg) FD_TRAIT(kAxpVoltage)
     FD_TRAIT(kCellVoltage) FD_TRAIT(kChargeCurrent) FD_TRAIT(kChargeNormal) FD_TRAIT(kCardHost)
-    FD_TRAIT(kBlockDir)
+    FD_TRAIT(kBlockDir) FD_TRAIT(kHelperShell)
     FD_TRAIT(kKeyOffBoundMs)
     FD_TRAIT(kKernels) FD_TRAIT(kUacFeedback) FD_TRAIT(kSdManaged)
     FD_TRAIT(kUsbRole) FD_TRAIT(kUsbComposite)
@@ -546,6 +559,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     num("kSvcBoard", board::kSvcBoard);
     flag("kPcmNeedsJack", board::kPcmNeedsJack);
     flag("kRescue", board::kRescue);
+    text("kLogCopy", name(board::kLogCopy));
     flag("kBtCleared", board::kBtCleared);
     flag("kCompanionCleared", board::kCompanionCleared);
     text("kLedKind", name(board::kLedKind));

@@ -123,6 +123,7 @@ constexpr bool kBackgroundRow = true;
 constexpr bool kBootLogo = false;
 constexpr bool kRescue = false;
 constexpr int kRescueKey = -1;
+constexpr LogCopy kLogCopy = LogCopy::Datafw;
 constexpr bool kHasWifi = true;
 constexpr bool kWifi24Only = false;
 constexpr int kWifiHelperMs = 20000;

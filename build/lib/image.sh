@@ -1459,6 +1459,18 @@ EOF
     fi
     cmp -s "$t/rn/usr/libexec/funeos-logmask.sed" "$repo/build/rootfs/usr/libexec/funeos-logmask.sed" ||
         die "usr/libexec/funeos-logmask.sed is not the build/rootfs one"
+    case $("$repo/build/lib/trait.sh" "$b" kLogCopy) in
+        Datafw)
+            cmp -s "$t/rn/usr/libexec/funeos-datafw" "$repo/build/rootfs/usr/libexec/funeos-datafw" &&
+                cmp -s "$t/rn/etc/funeos/datatable" "$o/datatable" && [[ -f $t/rn/usr/libexec/funeos-bounded.sh ]] ||
+                die "kLogCopy Datafw, and system.img lacks funeos-datafw, funeos-bounded.sh or the datatable"
+            ;;
+        Cardfw)
+            [[ -f $t/rn/usr/libexec/funeos-cardfw ]] || die "kLogCopy Cardfw, and system.img has no funeos-cardfw"
+            ;;
+        None) ;;
+        *) die "no kLogCopy in the $b board facts" ;;
+    esac
     cmp -s "$t/rn/usr/share/doc/funeos/licenses/linux.txt" "$repo/kernel/COPYING" ||
         die "usr/share/doc/funeos/licenses/linux.txt is not kernel/COPYING"
     "$repo/build/lib/devcheck.sh" "$t/rn" "$bb/busybox.config" || die "/dev is not the kernel's devtmpfs alone"

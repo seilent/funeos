@@ -118,6 +118,7 @@ constexpr bool kBackgroundRow = true;
 constexpr bool kBootLogo = true;
 constexpr bool kRescue = true;
 constexpr int kRescueKey = KEY_PLAYPAUSE;
+constexpr LogCopy kLogCopy = LogCopy::Cardfw;
 constexpr bool kHasWifi = true;
 constexpr bool kWifi24Only = true;
 constexpr int kWifiHelperMs = 10000;

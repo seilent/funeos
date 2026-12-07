@@ -16,7 +16,8 @@ die() {
     { echo "usage: BOARD=a30|a40|a50 payload.sh <new out dir>" >&2; exit 2; }
 out=$1
 [[ ! -e $out ]] || die "$out exists"
-for f in "$o/a32/funeos" "$o/a32g/funeos-gl" "$o/a32/funeos-fbmsg" "$o/a32/funeos-fatck" "$o/trust" "$o/seq"; do
+for f in "$o/a32/funeos" "$o/a32g/funeos-gl" "$o/a32/funeos-fbmsg" "$o/a32/funeos-fatck" "$o/trust" "$o/seq" \
+    "$o/datatable"; do
     [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh dev"
 done
 if [[ $b == a30 ]]; then
@@ -46,16 +47,17 @@ mkdir -p "$out/usr/bin" "$out/usr/libexec/funeos-bin" "$out/usr/share/funeos/fon
 install -m 755 "$o/a32/funeos" "$o/a32/funeos-fbmsg" "$o/a32/funeos-fatck" "$repo/build/rootfs/usr/bin/funeos.sh" \
     "$out/usr/bin/"
 install -m 750 "$o/a32g/funeos-gl" "$out/usr/bin/funeos-gl"
-install -m 644 "$repo/build/rootfs/usr/libexec/funeos-bounded.sh" "$out/usr/libexec/funeos-bounded.sh"
-install -m 755 "$repo/build/a30/rootfs/usr/libexec/funeos-adb" "$repo/build/a30/rootfs/usr/libexec/funeos-data" \
+install -m 644 "$repo/build/rootfs/usr/libexec/funeos-bounded.sh" "$repo/build/rootfs/usr/libexec/funeos-logmask.sed" \
     "$out/usr/libexec/"
+install -m 755 "$repo/build/a30/rootfs/usr/libexec/funeos-adb" "$repo/build/a30/rootfs/usr/libexec/funeos-data" \
+    "$repo/build/rootfs/usr/libexec/funeos-datafw" "$out/usr/libexec/"
 install -m 755 "$bb/busybox" "$e2/e2fsck" "$e2/mke2fs" "$e2/tune2fs" "$out/usr/libexec/funeos-bin/"
 while read -r a; do
     a=${a##*/}
     [[ $a == busybox || -e $out/usr/libexec/funeos-bin/$a ]] || ln -s busybox "$out/usr/libexec/funeos-bin/$a"
 done < "${bb%/bin}/busybox.links"
 for a in sh dd od tr md5sum mount umount mv cp wc readlink mkdir rmdir ls grep head chmod sync rm pidof sleep sed find \
-    tail cat awk chown cut dirname mkdosfs setsid; do
+    tail cat awk chown cut dirname mkdosfs setsid df date touch xargs nice; do
     [[ -L $out/usr/libexec/funeos-bin/$a ]] || die "busybox has no $a applet, which our scripts run"
 done
 install -m 644 "$o"/fonts/* "$out/usr/share/funeos/fonts/"
@@ -95,6 +97,18 @@ md5sum < "$o/a32/funeos" | cut -c1-32 > "$out/etc/funeos/build"
 echo "$c" > "$out/etc/funeos/trust"
 [[ $c == release ]] && echo 0 > "$out/etc/funeos/testkey" || echo 1 > "$out/etc/funeos/testkey"
 install -m 644 "$o/seq" "$out/etc/funeos/seq"
+install -m 644 "$o/datatable" "$out/etc/funeos/datatable"
+case $("$repo/build/lib/trait.sh" "$b" kLogCopy) in
+    Datafw)
+        cmp -s "$out/usr/libexec/funeos-datafw" "$repo/build/rootfs/usr/libexec/funeos-datafw" &&
+            cmp -s "$out/usr/libexec/funeos-logmask.sed" "$repo/build/rootfs/usr/libexec/funeos-logmask.sed" &&
+            cmp -s "$out/etc/funeos/datatable" "$o/datatable" && [[ -f $out/usr/libexec/funeos-bounded.sh ]] ||
+            die "kLogCopy Datafw, and the payload lacks funeos-datafw, funeos-bounded.sh, the log mask or the datatable"
+        ;;
+    Cardfw) [[ -f $out/usr/libexec/funeos-cardfw ]] || die "kLogCopy Cardfw, and the payload has no funeos-cardfw" ;;
+    None) ;;
+    *) die "no kLogCopy in the $b board facts" ;;
+esac
 echo "gl:x:$gl:" > "$out/etc/group"
 chmod 644 "$out/etc/funeos/board" "$out/etc/funeos/build" "$out/etc/funeos/trust" "$out/etc/funeos/testkey" \
     "$out/etc/group"

@@ -513,7 +513,7 @@ void LogCopier::stop()
 
 bool LogCopier::start(bool full)
 {
-    if (th_.joinable())
+    if (board::kLogCopy == board::LogCopy::None || th_.joinable())
         return false;
     done_ = false;
     cancel_ = false;
@@ -521,7 +521,11 @@ bool LogCopier::start(bool full)
     done_logs_.full = full;
     th_ = std::thread([this, full] {
         lower_priority(10, true);
+        constexpr bool cardfw = board::kLogCopy == board::LogCopy::Cardfw;
+        const char* helper = cardfw ? kCardfw : kDatafw;
         std::vector<std::string> argv = {kCardfw, "logs"};
+        if (!cardfw)
+            argv = {board::kHelperShell, kDatafw, "logs", std::string(board::kMount) + "/funeos-logs"};
         if (full)
             argv.push_back("full");
         std::string out;
@@ -529,7 +533,7 @@ bool LogCopier::start(bool full)
         done_logs_.rc = spawn_for(argv, full ? kLogsFullMs : kLogsMs, &cancel_, out, cut, nullptr, kLogsTermMs);
         done_logs_.line = logs_line(out);
         if (done_logs_.rc != 0)
-            fprintf(stderr, "funeos: %s logs%s exit %d%s, %s\n", kCardfw, full ? " full" : "", done_logs_.rc,
+            fprintf(stderr, "funeos: %s logs%s exit %d%s, %s\n", helper, full ? " full" : "", done_logs_.rc,
                     cut ? ", stopped" : "", done_logs_.line.empty() ? "no line" : done_logs_.line.c_str());
         done_ = true;
     });

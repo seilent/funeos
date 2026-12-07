@@ -131,6 +131,7 @@ constexpr bool kBackgroundRow = true;
 constexpr bool kBootLogo = false;
 constexpr bool kRescue = false;
 constexpr int kRescueKey = -1;
+constexpr LogCopy kLogCopy = LogCopy::Datafw;
 constexpr bool kHasWifi = false;
 constexpr bool kWifi24Only = false;
 constexpr int kWifiHelperMs = 20000;
@@ -258,6 +259,7 @@ constexpr int kMtpUsbBuffer = 0x4000;
 constexpr int kGlId = 1030;
 constexpr int kWebId = 0;
 constexpr char kMkfs[] = "/usr/libexec/funeos-bin/mkdosfs";
+constexpr const char* kHelperShell = "/usr/libexec/funeos-bin/sh";
 #if defined(FD_BOARD_A50)
 constexpr const char* kMkfsLabel = "FUNEA50";
 #elif defined(FD_BOARD_A40)

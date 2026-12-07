@@ -334,7 +334,8 @@ rate_list=(settings:500:rate:44100:pcm settings:500:rate:352800:dop settings:500
     settings:500:rate:768000:pcm settings:500:rate:705600:dop:unf settings:500:rate:44100:pcm:unf)
 row_list=(settings:500:row:btnp settings:500:row:eq settings:500:row:sleep999 settings:500:row:sleep9)
 shot_list+=("${row_list[@]}")
-[[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:row:logs settings:500:row:logscopying
+log_copy=$("$repo/build/lib/trait.sh" "$board" kLogCopy) || { echo "build.sh: no kLogCopy for $board" >&2; exit 2; }
+[[ $log_copy != None ]] && shot_list+=(settings:500:row:logs settings:500:row:logscopying
     settings:500:row:logsfullcopying settings:500:row:logscopied settings:500:row:logsfull settings:500:row:logsbusy
     settings:500:export:sys settings:1200:pivot:system:bottom:sys)
 [[ $board == ap80 ]] && shot_list+=(settings:500:rate:352800:pcm)

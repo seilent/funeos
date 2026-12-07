@@ -115,6 +115,7 @@ trait kRtGrant 0
 trait kBootLogo 0
 trait kRescue 0
 trait kRescueKey -1
+trait kLogCopy None
 trait kHasWifi 0
 trait kWifi24Only 0
 trait kWifiHelperMs 20000
@@ -189,6 +190,7 @@ trait kChargeCurrent ""
 trait kChargeNormal 0
 trait kCardHost ""
 trait kBlockDir "/dev"
+trait kHelperShell "/bin/sh"
 trait kKeyOffBoundMs 10000
 trait kKernels {{gadget=Configfs,gadget_path="",gadget_lun="",gadget_inquiry="",card_present="",backlight="/sys/class/leds/lcd-backlight/brightness",fb_sleep=0,fb_wait=0,flip_marker="",panel_irq=""}}
 trait kUacFeedback 0

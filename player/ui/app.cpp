@@ -16157,7 +16157,7 @@ SettingsInfo App::settings_info() const
         i.usb_debug_held = sys_->usb_debug_held();
     }
     about_info(i);
-    i.logs = board::kRescue && i.sys && i.card;
+    i.logs = board::kLogCopy != board::LogCopy::None && i.sys && i.card;
     i.logs_busy = sys_ && sys_->logs_copying() ? logs_full_ ? 2 : 1 : 0;
     i.usb_dac = usb_dac_on();
     i.usb_failed = sys_ && sys_->usb_switch_failed();

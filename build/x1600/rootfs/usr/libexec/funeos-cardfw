@@ -33,6 +33,7 @@ usage() {
     cat >&2 << EOF
 usage: funeos-cardfw [-c CARD] check [--drop] BOARD...
        funeos-cardfw [-c CARD] [-w SECS] twin BOARD TWIN [MD5]
+       funeos-cardfw [-c CARD] [-w SECS] droptwin BOARD TWIN MD5 [KEEP...]
        funeos-cardfw [-c CARD] [-w SECS] place BOARD X TWIN MD5
        funeos-cardfw [-c CARD] [-w SECS] place BOARD K [TWIN MD5 BUILD]
        funeos-cardfw [-c CARD] [-w SECS] place BOARD K --first TWIN MD5 BUILD
@@ -482,6 +483,40 @@ cmd_twin() {
     got=$(md5of "$c/$n")
     [ "$got" = "$w" ] || { say "$n reads md5 ${got:-none}, want $w"; return 1; }
     say "$n placed, md5 $w"
+}
+
+cmd_droptwin() {
+    local b=${1:-} n=${2:-} m=${3:-} k line u got
+    [ $# -ge 3 ] && board_ok "$b" || usage
+    shift 3
+    twin_ok "$b" "$n" || { say "twin name $n refused"; return 1; }
+    hex32 "$m" || { say "md5 $m refused"; return 1; }
+    suffix_ok "$n" "$m" || { say "$n does not end in the md5 $m, kept"; return 1; }
+    for k in "$@"; do
+        [ "$k" != "$n" ] || { say "$n named as found, kept"; return 1; }
+    done
+    writable || return 1
+    rec_read "$c/$b.upt.k" "$b" 5 || { say "no K record for $b, $n kept"; return 1; }
+    line=$kline
+    [ "$n" != "$ktwin" ] || { say "$n is K, kept"; return 1; }
+    u=$(md5of "$c/$b.upt")
+    [ "$u" != "$m" ] || { say "$b.upt reads md5 $m, $n kept"; return 1; }
+    got=$(md5of "$c/$n")
+    [ "$got" = "$m" ] || { say "$n md5 ${got:-missing}, want $m, kept"; return 1; }
+    rm -f "${c:?}/$n.sig" "${c:?}/$n" || { say "$n not removed"; return 1; }
+    sync
+    if ! echo 3 2> /dev/null > "$r/proc/sys/vm/drop_caches"; then
+        say "page cache not dropped, $n not read back from the card"
+        return 1
+    fi
+    if [ -e "$c/$n" ] || [ -L "$c/$n" ] || [ -e "$c/$n.sig" ] || [ -L "$c/$n.sig" ]; then
+        say "$n or its .sig still on the card"
+        return 1
+    fi
+    rec_read "$c/$b.upt.k" "$b" 5 && [ "$kline" = "$line" ] || { say "$b.upt.k does not read back"; return 1; }
+    got=$(md5of "$c/$b.upt")
+    [ "$got" = "$u" ] || { say "$b.upt reads md5 ${got:-none} after the drop, was ${u:-none}"; return 1; }
+    say "$n dropped, md5 $m"
 }
 
 cmd_place() {
@@ -1832,7 +1867,7 @@ case $v in
     unit) cmd_unit "$@"; exit 0 ;;
     tar) cmd_tar "$@"; exit $? ;;
     check | twin | place | mark | unmark | flashed | stopped | boot | charge | usbdebug | resolve | keeproot | keepk | \
-        flash | moveupdate | dropsig) ;;
+        flash | moveupdate | dropsig | droptwin) ;;
     backup | logs)
         trap on_exit EXIT
         trap 'term=1' HUP INT TERM
@@ -1864,6 +1899,7 @@ case $v in
     keepk) cmd_keepk "$@" || rc=$? ;;
     moveupdate) cmd_moveupdate "$@" || rc=$? ;;
     dropsig) cmd_dropsig "$@" || rc=$? ;;
+    droptwin) cmd_droptwin "$@" || rc=$? ;;
 esac
 on_exit
 echo "cardfw: end $v rc $rc"

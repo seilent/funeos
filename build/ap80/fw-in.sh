@@ -148,6 +148,9 @@ cmd_pack() {
     if [[ $variant != stock && -f $ovl/$variant.delete ]]; then
         delete_paths "$stage" "$ovl/$variant.delete" "$dir/$variant.overlay" "$dir/$variant.deleted"
     fi
+    local bad
+    bad=$(find "$stage" -perm /6000 -printf '/%P\n')
+    [[ -z $bad ]] || die "setuid or setgid in the $variant stage: ${bad//$'\n'/ }"
     chown -R -h 1001:1001 "$stage"
     local xattrs
     xattrs=$(getfattr -R -h -d -m - "$stage" 2>/dev/null | head -c 200 || true)

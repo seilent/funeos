@@ -6577,8 +6577,8 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
                                              g / 2, g / 2});
     }
     double tau = std::max(1.0, (double)ms(tok::motion_mvPanRamp)),
-           drift = sw * tok::mvHoldPan / 65536.0 / 1000 / least *
-                   (piece + tok::mvPanRamp / 65536.0 * tau * 2 * (1 - std::exp(-(double)piece / tau)));
+           lift = p.look->engine ? 0 : tok::mvPanRamp / 65536.0 * tau * 2 * (1 - std::exp(-(double)piece / tau)),
+           drift = sw * tok::mvHoldPan / 65536.0 / 1000 / least * (piece + lift);
     bool roomy = (g - 2 * lo - drift) * least / sw >= apart - 1e-9;
     for (size_t i = 0; i < shots.size(); i++) {
         if (shots[i].kind != MvScene::Gap && shots[i].kind != MvScene::Outro)
@@ -6695,6 +6695,7 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
             t.dir = tilts % 2 ? 1 : -1;
         else if (!t.chorus) {
             t.move = 1;
+            t.steady = p.look->engine;
             t.dir = t.sec >= 0 && verse_of[(size_t)t.sec] % 2 ? -1 : 1;
             t.z = k < nt ? tight : 0;
         }
@@ -6973,6 +6974,7 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
             double x = b.kind == MvScene::Floor ? b.sx : b.dir < 0 ? lo : b.dir > 0 ? g - lo : g / 2;
             s.sx = x * 2 <= g ? g - lo : lo;
             s.z = least;
+            s.steady = p.look->engine;
             if (tail) {
                 s.card = w.ends[s.sx * 2 < g ? 0 : 1];
                 s.least = std::min(w.ends[0], w.ends[1]);
@@ -6998,6 +7000,7 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
             s.span = f.tx != f.sx ? std::abs(f.tx - f.sx) : std::abs(f.ty - f.sy);
             s.kind = MvScene::White;
             s.move = 1;
+            s.steady = p.look->engine;
             s.dir = s.sec >= 0 && verse_of[(size_t)s.sec] % 2 ? -1 : 1;
             s.tall = std::max(1, tallest(i));
         }
@@ -7017,6 +7020,7 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
             s.dir = tilts++ % 2 ? 1 : -1;
         else if (!s.chorus) {
             s.move = 1;
+            s.steady = p.look->engine;
             s.dir = s.sec >= 0 && verse_of[(size_t)s.sec] % 2 ? -1 : 1;
         }
     }
@@ -7192,18 +7196,18 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, 
                stand = s.chorus ? std::clamp(s.sy + high / z, s.sy + keep - hh, s.sy - keep + hh)
                                 : s.sy + (s.z > 0 ? 0 : high / z),
                y = hh * 2 >= g ? g / 2 : std::clamp(stand, hh, g - hh),
-               v = s.chorus ? std::min(s.span / across, cap / z) : rate / z, lift = s.chorus ? 0 : ramp;
+               v = s.chorus ? std::min(s.span / across, cap / z) : rate / z,
+               lift = s.chorus || s.steady ? 0 : ramp;
         auto space = [&](int way) {
             double cover = way > 0 ? g - hw - x : x - hw;
             return std::max(0.0, s.chorus ? std::min(cover, hw - keep - way * (x - s.sx)) : cover);
         };
-        int dir = x <= hw + 0.5 ? 1 : x >= g - hw - 0.5 ? -1 : s.dir;
-        if (s.chorus && space(dir) < v * d && space(-dir) > space(dir))
-            dir = -dir;
-        double room = space(dir);
-        if (s.chorus)
-            v = std::min(v, room / std::max(1.0, d - kMvPathMs));
         auto run = [&](double u) { return v * u + lift * v * ends(u); };
+        int dir = x <= hw + 0.5 ? 1 : x >= g - hw - 0.5 ? -1 : s.dir;
+        if (space(dir) < run(d) && space(-dir) > space(dir))
+            dir = -dir;
+        double room = space(dir), fin = std::max(1.0, d - kMvPathMs);
+        v = std::min(v, room / (fin + lift * ends(fin)));
         centred(x + dir * std::min(room, run(t)), y, z);
         break;
     }

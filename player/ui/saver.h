@@ -266,7 +266,7 @@ public:
         double ax = 0, ay = 0;
         bool anchored = false;
         double z = 0, tx = 0, ty = 0;
-        bool to = false, drift = false;
+        bool to = false, drift = false, steady = false;
         double span = 0, sr = 0, tr = 0;
     };
     static MvPlan mv_plan(const Words& w, const std::vector<int32_t>& wide64, const MvLook& look);

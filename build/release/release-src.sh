@@ -58,6 +58,8 @@ awk -F'|' '
 ' "$repo/THIRD_PARTY.md" > "$tmp/list" || die "THIRD_PARTY.md has a Source asset cell it cannot read"
 sort -u "$tmp/list" > "$tmp/assets"
 [[ -s $tmp/assets ]] || die "no source assets in THIRD_PARTY.md"
+. "$repo/build/lib/kasset.sh"
+kcheck "$repo/THIRD_PARTY.md" || die "THIRD_PARTY.md has a Kernel section heading that names no update file"
 
 scripts=("$repo"/player/build.sh "$repo"/player/pins.sh "$repo"/player/*/build.sh "$repo"/build/*/*.sh "$repo"/build/pkg/*/build.sh
     "$repo"/build/*/image.conf "$repo"/installer/deps.txt "$repo"/kernel/initramfs-*/build.sh)
@@ -81,7 +83,7 @@ named=
 [[ ! -f $repo/.funeos-release ]] || named=$(awk '$1 == "board" {$1 = ""; print substr($0, 2)}' "$repo/.funeos-release")
 [[ $named =~ ^([a-z0-9]+)?$ ]] || die "$repo/.funeos-release has a board line other than one board name"
 . "$repo/player/dev/boards.sh"
-kern=0 seen=
+kern=0 seen= ups= ksrcs=()
 for b in $(board_names); do
     board_facts "$b" || die "player/board/boards.txt row $b"
     if [[ -n $named ]]; then
@@ -91,19 +93,40 @@ for b in $(board_names); do
     elif [[ $board_image == - || $board_legs == halted ]]; then
         continue
     fi
-    ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$repo/$board_image/image.conf" || kern=1
+    recipe=$repo/$board_image/image.conf
+    ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$recipe" || kern=1
+    FUNEOS_PLAYER_OUT=$tmp/po "$repo/build/lib/facts.sh" "$b" || die "build/lib/facts.sh $b failed"
+    u=$(FUNEOS_PLAYER_OUT=$tmp/po "$repo/build/lib/trait.sh" "$b" kUpdateFile) || die "no kUpdateFile trait for $b"
+    ups+=" $u"
+    k=$(awk '$1 == "ksrc" {$1 = ""; print substr($0, 2)}' "$recipe")
+    [[ $k != *$'\n'* ]] || die "$recipe has more than one ksrc line"
+    kt=$(awk '$1 == "ktree" {print $2}' "$recipe")
+    [[ -z $k ]] || ksrcs+=("$b ${u:--} ${kt:--} $k")
 done
 [[ -z $named || -n $seen ]] || die "$repo/.funeos-release names $named, no row of player/board/boards.txt"
-kasset() {
-    ((!kern)) && awk -v n="\`$1\`" '/^## / {k = / Kernel \(/} index($0, n) {if (k) y = 1; else o = 1} END {exit !(y && !o)}' \
-        "$repo/THIRD_PARTY.md"
-}
 if ((kern)); then
     want=$("$repo/kernel/build.sh" hash)
     have=$(awk '$1 == "tree" {print $2}' "$FUNEOS_KERNEL_OUT/report.txt" 2> /dev/null || true)
     [[ $have == "$want" ]] || die "$FUNEOS_KERNEL_OUT is built from tree ${have:-none}, kernel/ is $want, run kernel/build.sh all"
     "$repo/kernel/build.sh" source "$dst"
 fi
+kin=${FUNEOS_KSRC_IN:-$cache/src}
+for k in "${ksrcs[@]}"; do
+    read -r b u kt s n x <<< "$k"
+    [[ $u != - ]] || die "$b has a ksrc line and no kUpdateFile, so no Kernel section of THIRD_PARTY.md gives its sum"
+    [[ $s =~ ^build/[a-z0-9/]+/source\.sh$ && -f $repo/$s && -f $repo/${s%/*}/build.sh && $n =~ ^[A-Za-z0-9._+-]+$ && -z $x ]] ||
+        die "the ksrc line of $b is not SCRIPT INPUT: $k"
+    h=$("$repo/${s%/*}/build.sh" hash) || die "${s%/*}/build.sh hash failed"
+    [[ $h == "$kt" ]] || die "${s%/*}/ hashes to $h, the ktree line of the $b recipe is $kt"
+    [[ -f $kin/$n ]] || die "no $kin/$n, the ksrc input $n of $b (FUNEOS_KSRC_IN, default $cache/src)"
+    ksum=$(awk -v k="$n, sha256 \`" -v u="\`$u\`" '/^## / {s = / Kernel \(/ && index($0, u)}
+        s {i = index($0, k); if (i) print substr($0, i + length(k), 64)}' "$repo/THIRD_PARTY.md" | LC_ALL=C sort -u)
+    [[ $ksum =~ ^[0-9a-f]{64}$ ]] || die "the $u Kernel section of THIRD_PARTY.md gives the ksrc input $n of $b no one sha256"
+    [[ $(sha256sum < "$kin/$n" | cut -c1-64) == "$ksum" ]] || die "$kin/$n is not sha256 $ksum (THIRD_PARTY.md)"
+    "$repo/${s%/*}/build.sh" tree "$tmp/ksrc-$b" "$kin/$n" || die "${s%/*}/build.sh tree $kin/$n failed"
+    "$repo/$s" "$tmp/ksrc-$b" "$dst" || die "$s failed"
+    rm -rf "${tmp:?}/ksrc-$b"
+done
 
 "$repo/player/build.sh" source
 FUNEOS_PKG_ARCH=a64 "$repo/build/pkg/brcm_patchram_plus.sh" source
@@ -127,8 +150,8 @@ qr_rev=$(sed -n 's/^qr_rev=//p' "$repo/player/build.sh")
 missing=0
 : > "$tmp/keep"
 while read -r n; do
-    if kasset "$n"; then
-        echo "release-src: $n left out, a Kernel section asset and no recipe here has a kernel line"
+    if kasset "$repo/THIRD_PARTY.md" "$n" "$ups"; then
+        echo "release-src: $n left out, named only in the Kernel sections of boards not in this release"
         continue
     fi
     if [[ $n == *'<'* ]]; then
@@ -160,7 +183,7 @@ while read -r n; do
 done < "$tmp/assets"
 
 while read -r n sha; do
-    ! kasset "$n" || continue
+    ! kasset "$repo/THIRD_PARTY.md" "$n" "$ups" || continue
     [[ -f $dst/$n && $(sha256sum < "$dst/$n" | cut -c1-64) == "$sha" ]] && continue
     echo "release-src: $n is not sha256 $sha (THIRD_PARTY.md)" >&2
     missing=$((missing + 1))
@@ -169,8 +192,13 @@ done < <({ grep -oE '`[^`]+` \([^)]*sha256 `[0-9a-f]{64}`' "$repo/THIRD_PARTY.md
 
 ((missing == 0)) || die "$missing source assets missing or wrong in $dst"
 for f in "$dst"/*; do
-    grep -qxF "$(basename "$f")" "$tmp/keep" && continue
-    echo "release-src: dropped $(basename "$f"), THIRD_PARTY.md does not name it"
+    x=$(basename "$f")
+    grep -qxF "$x" "$tmp/keep" && continue
+    if kasset "$repo/THIRD_PARTY.md" "$(kentry "$repo/THIRD_PARTY.md" "$x")" "$ups"; then
+        echo "release-src: $x left out, named only in the Kernel sections of boards not in this release"
+    else
+        echo "release-src: dropped $x, THIRD_PARTY.md does not name it"
+    fi
     rm -f -- "${f:?}"
 done
 (cd "$dst" && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS)

@@ -7,6 +7,7 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 here=$repo/build/release
 base=https://funeos.com
 . "$repo/build/sign/kinds.sh"
+. "$repo/build/lib/kasset.sh"
 die() {
     echo "site-publish: $*" >&2
     exit 1
@@ -50,7 +51,7 @@ fwseq() { "$repo/build/sign/fwseq.sh" "$1"; }
 field() { awk -v k="$2" '$1 == k {print $2}' "$1/.funeos-release" 2> /dev/null; }
 small() {
     case $1 in
-        *.sig | *.sha256 | */published | */promoted | *.md | *.txt | */SHA256SUMS | *.html | fw/index.json | player/index.json | fw/assets/*) return 0 ;;
+        *.sig | *.sha256 | */published | */promoted | *.md | *.txt | */SHA256SUMS | */SHA256SUMS-* | *.html | fw/index.json | player/index.json | fw/assets/*) return 0 ;;
     esac
     return 1
 }
@@ -436,6 +437,8 @@ pathstate() {
         while read -r b name; do
             [[ -z ${sf[$name]+x} && -z ${sf[$name.sig]+x} && -z ${sf[$name.sha256]+x} ]] || continue
             jb+=" $b" jf+=" $name $name.sig $name.sha256"
+            [[ ! -f $k/pub/source/SHA256SUMS-$b ]] ||
+                jf+=" source/SHA256SUMS-$b$(sed 's/^[0-9a-f]\{64\}  / source\//' "$k/pub/source/SHA256SUMS-$b" | tr -d '\n')"
         done < <(case $p in fw/*) boards_of "$k" ;; player/*) players_of "$k" ;; esac)
         read -r -a la <<< "$lacks"
         read -r -a ja <<< "$jf"
@@ -911,8 +914,10 @@ refcheck() {
     [[ -z $h || $h == "$(kind_board_rev "$gitco" "$1" "$2")" ]] || git -C "$gitco" rev-parse --verify -q "refs/board/$1/$2^{commit}" > /dev/null ||
         die "$3 names rev $h for $1, and $gitco has no refs/board/$1/$2: fetch refs/board/$1/$2 into $gitco"
 }
-kasset() {
-    awk -v n="\`$2\`" '/^## / {k = / Kernel \(/} index($0, n) {if (k) y = 1; else o = 1} END {exit !(y && !o)}' "$1"
+kept_rel() {
+    local f=$2/rec/.funeos-release-$3
+    [[ -f $f ]] || f=$2/rec/.funeos-release
+    cmp -s "$1/.funeos-release" "$f" || die "$f is not $1's"
 }
 kept_join() {
     local k=$1 old=${1%/*}/.${1##*/}.$id.old
@@ -931,9 +936,9 @@ kept_join() {
 stage() {
     [[ $# == 4 ]] || usage
     local v=$1 a s notes seq rev k b f bf name names kind r sumf h fs ss kid sb sv sseq ssize ssha rec iso line tree tr n pin pins bt nsrc mtp
-    local srcsum src join=0 kern=0
-    local -a bs=() kb=()
-    local -A fname=() fdir=() fkind=() fsum=() ssum=() rsum=()
+    local srcsum src join=0 kern=0 ups= e x
+    local -a bs=() kb=() jadd=()
+    local -A fname=() fdir=() fkind=() fsum=() ssum=() rsum=() jsum=()
     seq=$(fwseq "$v")
     [[ $seq != 0 ]] || die "$v gives no seq by fwseq.sh"
     a=$(cd "$2" && pwd) || die "no mirror $2"
@@ -991,6 +996,7 @@ stage() {
         name=$("$a/build/lib/trait.sh" "$b" kUpdateFile) && kind=$("$a/build/lib/trait.sh" "$b" kUpdateKind) ||
             die "no kUpdateFile and kUpdateKind for $b in $a"
         [[ $name =~ ^[a-z0-9]+\.upt$ ]] || die "$b updates by $kind $name, the site takes .upt images"
+        ups+=" $name"
         kind_form "$kind"
         r=$a/$kf_dir sumf=$a/$name.sha256
         [[ " ${kf_parts[*]} " != *" .sha256 "* ]] || sumf=$r/$name.sha256
@@ -1037,24 +1043,45 @@ stage() {
     srcsum=$(sha "$s/SHA256SUMS")
     [[ $(sed 's/^[0-9a-f]\{64\}  //' "$s/SHA256SUMS" | LC_ALL=C sort) == "$(cd "$s" && find . -mindepth 1 ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort)" ]] ||
         die "$s/SHA256SUMS does not list exactly the other files of $s"
+    kcheck "$a/THIRD_PARTY.md" || die "$a/THIRD_PARTY.md has a Kernel section heading that names no update file"
     src=$s
     if ((join)); then
         kept_verify "$k" || die "$k does not hold its MANIFEST"
         src=$k/pub/source
-        [[ -z $(grep -vxFf "$src/SHA256SUMS" "$s/SHA256SUMS") ]] || die "$s holds a source asset that $src, the kept source of $v, lacks"
+        while IFS= read -r line; do
+            n=${line#*  }
+            e=$(kentry "$a/THIRD_PARTY.md" "$n")
+            [[ ! -e $src/$n ]] && kasset "$a/THIRD_PARTY.md" "$e" "" && ! kasset "$a/THIRD_PARTY.md" "$e" "$ups" ||
+                die "$s holds $n, which $src, the kept source of $v, lacks or holds otherwise, and which is no Kernel section asset of ${bs[*]}"
+            jadd+=("$n")
+            for b in "${bs[@]}"; do
+                ! kasset "$a/THIRD_PARTY.md" "$e" "${fname[$b]}" || continue
+                jsum[$b]+=$line$'\n'
+                break
+            done
+        done < <(grep -vxFf <(cat "$src"/SHA256SUMS*) "$s/SHA256SUMS" || true)
     fi
     if ((kern)); then
         tr=$(awk '$1 == "tree" {print $2}' "$a-kernel-out/report.txt" 2> /dev/null || true)
         [[ $tr =~ ^[0-9a-f]{64}$ ]] || die "no kernel tree line in $a-kernel-out/report.txt"
-        [[ $(cd "$src" && find . -maxdepth 1 -name 'funeos-kernel-*.tar.gz' -printf '%P\n') == "funeos-kernel-${tr:0:12}.tar.gz" ]] ||
-            die "$src holds no one funeos-kernel-${tr:0:12}.tar.gz, the kernel built from tree $tr"
+        [[ $(cd "$s" && find . -maxdepth 1 -name 'funeos-kernel-*.tar.gz' -printf '%P\n') == "funeos-kernel-${tr:0:12}.tar.gz" ]] ||
+            die "$s holds no one funeos-kernel-${tr:0:12}.tar.gz, the kernel built from tree $tr"
+        [[ ! -f $k/rec/kernel.txt ]] || ((!join)) || cmp -s <(grep '^tree ' "$a-kernel-out/report.txt") "$k/rec/kernel.txt" ||
+            die "$a's kernel is tree $tr, $k/rec/kernel.txt names another"
+        if ((join)) && [[ ! -f $k/rec/kernel.txt ]]; then
+            h=$(cd "$src" && find . -maxdepth 1 -name 'funeos-kernel-*.tar.gz' -printf '%P\n')
+            [[ -z $h || $h == "funeos-kernel-${tr:0:12}.tar.gz" ]] ||
+                die "$src holds $h, $a's kernel is funeos-kernel-${tr:0:12}.tar.gz"
+        fi
     fi
     pins=$({ grep -oE '`[^`]+` \([^)]*sha256 `[0-9a-f]{64}`' "$a/THIRD_PARTY.md" || true; } |
         sed -E 's/^`([^`]+)`.*sha256 `([0-9a-f]{64})`$/\1 \2/')
     [[ -n $pins ]] || die "$a/THIRD_PARTY.md names no asset by its sha256"
     while read -r n pin; do
-        ((kern)) || ! kasset "$a/THIRD_PARTY.md" "$n" || continue
-        [[ -f $src/$n && $(sha "$src/$n") == "$pin" ]] || die "$src/$n is not sha256 $pin ($a/THIRD_PARTY.md)"
+        ! kasset "$a/THIRD_PARTY.md" "$n" "$ups" || [[ -e $src/$n ]] || continue
+        f=$src/$n
+        [[ " ${jadd[*]} " != *" $n "* ]] || f=$s/$n
+        [[ -f $f && $(sha "$f") == "$pin" ]] || die "$f is not sha256 $pin ($a/THIRD_PARTY.md)"
     done <<< "$pins"
     bt=$(awk -F= '/^(ldac_rev|libldac_rev|vela_rev)=[0-9a-f]{40}$/ {r[$1] = substr($2, 1, 8)}
         /^sources=\($/ {s = 1; next} s && /^\)$/ {s = 0} s {split($1, w, " "); m = split(w[1], p, "/"); sub(/^"/, "", p[m]); print p[m]}
@@ -1080,11 +1107,18 @@ stage() {
             done
             cmp -s "$k/pub/$name.sha256" <(printf '%s  %s\n' "${fsum[$b]}" "$name") || die "$k/pub/$name.sha256 is not the sum of $a's $name"
             cmp -s "$review/$v/sums-$b.txt" "$k/rec/sums-$b.txt" || die "$k/rec/sums-$b.txt is not $review/$v/sums-$b.txt"
+            kept_rel "$a" "$k" "$b"
         done
-        cmp -s "$a/.funeos-release" "$k/rec/.funeos-release" || die "$k/rec/.funeos-release is not $a's"
         cmp -s "$run/notes.txt" "$k/rec/notes.txt" || die "$k/rec/notes.txt is not the $v lines of git archive $v's build/release/changes.txt"
-        [[ $(cd "$s" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) == "$(cd "$k/pub/source" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)" ]] ||
-            die "$k/pub/source is not $s"
+        x=$(cd "$k/pub/source" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
+        if [[ $(cd "$s" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) != "$x" ]]; then
+            [[ $x == *"  ./SHA256SUMS-"* && -z $(sed 's/  /  .\//' "$s/SHA256SUMS" | grep -vxFf <(echo "$x")) ]] ||
+                die "$k/pub/source is not $s, nor a joined source that holds every file of $s"
+            for b in "${bs[@]}"; do
+                [[ ! -f $k/pub/source/SHA256SUMS-$b || -z $(grep -vxFf "$s/SHA256SUMS" "$k/pub/source/SHA256SUMS-$b") ]] ||
+                    die "$s lacks a source asset that $k/pub/source/SHA256SUMS-$b names"
+            done
+        fi
         say "stage $v: $k is there and holds $a's files, on to the backup copy"
         backup_sync "fw/$v"
         say "stage $v: kept and backup copies equal"
@@ -1096,12 +1130,20 @@ stage() {
         cmp -s "$run/notes.txt" "$k/rec/notes.txt" || die "$k/rec/notes.txt is not the $v lines of git archive $v's build/release/changes.txt"
         cmp -s "$notes" "$k/pub/release-notes.md" || die "$notes is not $k/pub/release-notes.md: a board joins with the version's notes, the notes verb changes them"
         cp -a "$k" "$tmpk"
+        if ((${#jadd[@]})); then
+            for n in "${jadd[@]}"; do
+                cp "$s/$n" "$tmpk/pub/source/"
+            done
+            say "stage $v: ${bs[*]} add ${jadd[*]} to $k/pub/source"
+        fi
+        ((!kern)) || [[ -f $tmpk/rec/kernel.txt ]] || grep '^tree ' "$a-kernel-out/report.txt" > "$tmpk/rec/kernel.txt"
     else
         mkdir "$tmpk" "$tmpk/pub" "$tmpk/pub/source" "$tmpk/rec"
     fi
     for b in "${bs[@]}"; do
         name=${fname[$b]}
-        for f in "pub/$name" "pub/$name.sig" "pub/$name.sha256" "rec/sums-$b.txt" "rec/ledger-$b.txt" "rec/kind-$b.txt"; do
+        for f in "pub/$name" "pub/$name.sig" "pub/$name.sha256" "pub/source/SHA256SUMS-$b" "rec/sums-$b.txt" "rec/ledger-$b.txt" "rec/kind-$b.txt" \
+            "rec/.funeos-release-$b"; do
             [[ ! -e $tmpk/$f && ! -L $tmpk/$f ]] || die "$k holds $f, a file of $b"
         done
         cp "${fdir[$b]}/$name" "${fdir[$b]}/$name.sig" "$tmpk/pub/"
@@ -1113,6 +1155,13 @@ stage() {
             $(sha "$tmpk/rec/sums-$b.txt") == "${rsum[$b]}" ]] || die "the copy of $b's release set and record is not what was checked"
     done
     if ((join)); then
+        for b in "${bs[@]}"; do
+            cp "$a/.funeos-release" "$tmpk/rec/.funeos-release-$b"
+            [[ -n ${jsum[$b]:-} ]] || continue
+            printf '%s' "${jsum[$b]}" > "$tmpk/pub/source/SHA256SUMS-$b"
+            (cd "$tmpk/pub/source" && sha256sum -c --quiet --strict "SHA256SUMS-$b") ||
+                die "the joined source $tmpk/pub/source does not check against SHA256SUMS-$b"
+        done
         kept_join "$k"
         say "stage $v: ${bs[*]} joined $k"
     else
@@ -1279,8 +1328,8 @@ stage_player() {
             done
             cmp -s "$review/$v/sums-$b-player.txt" "$k/rec/sums-$b-player.txt" ||
                 die "$k/rec/sums-$b-player.txt is not $review/$v/sums-$b-player.txt"
+            kept_rel "$a" "$k" "$b"
         done
-        cmp -s "$a/.funeos-release" "$k/rec/.funeos-release" || die "$k/rec/.funeos-release is not $a's"
         cmp -s "$run/notes.txt" "$k/rec/notes.txt" || die "$k/rec/notes.txt is not $review/$v/notes.txt"
         say "stage-player $v: $k is there and holds $a's files, on to the backup copy"
         backup_sync "player/$v"
@@ -1299,7 +1348,7 @@ stage_player() {
     fi
     for b in "${bs[@]}"; do
         name=$b-player.fnpl
-        for f in "pub/$name" "pub/$name.sig" "pub/$name.sha256" "rec/sums-$b-player.txt" "rec/ledger-$b.txt"; do
+        for f in "pub/$name" "pub/$name.sig" "pub/$name.sha256" "rec/sums-$b-player.txt" "rec/ledger-$b.txt" "rec/.funeos-release-$b"; do
             [[ ! -e $tmpk/$f && ! -L $tmpk/$f ]] || die "$k holds $f, a file of $b"
         done
         cp "$a/work/out/release/$name" "$a/work/out/release/$name.sig" "$a/work/out/release/$name.sha256" "$tmpk/pub/"
@@ -1310,6 +1359,9 @@ stage_player() {
         cmp -s "$tmpk/pub/$name.sha256" <(printf '%s  %s\n' "${fsum[$b]}" "$name") || die "the copy of $name.sha256 is not what was checked"
     done
     if ((join)); then
+        for b in "${bs[@]}"; do
+            cp "$a/.funeos-release" "$tmpk/rec/.funeos-release-$b"
+        done
         kept_join "$k"
         say "stage-player $v: ${bs[*]} joined $k"
     else
@@ -1444,17 +1496,22 @@ EOF
 }
 
 join_place() {
-    local p=$1 k=$kept/$1 x b name
+    local p=$1 k=$kept/$1 x b name n
     local -a files=()
     shift
     for b in "$@"; do
         name=$b-player.fnpl
         [[ $p == player/* ]] || name=$(awk 'NR == 1 {print $2}' "$k/rec/sums-$b.txt")
-        files+=("$k/pub/$name" "$k/pub/$name.sig" "$k/pub/$name.sha256")
+        files+=("$k/pub/./$name" "$k/pub/./$name.sig" "$k/pub/./$name.sha256")
+        [[ -f $k/pub/source/SHA256SUMS-$b ]] || continue
+        files+=("$k/pub/./source/SHA256SUMS-$b")
+        while read -r _ n; do
+            files+=("$k/pub/./source/$n")
+        done < "$k/pub/source/SHA256SUMS-$b"
     done
     x=$(cd "$k/pub" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
     stage_dir "$p"
-    tosite "${files[@]}" "$sitelogin:$sstage/run-$id/$p/" || die "the copy of the joined files of $p to the site stage failed"
+    tosite -R "${files[@]}" "$sitelogin:$sstage/run-$id/$p/" || die "the copy of the joined files of $p to the site stage failed"
     remote join-place served sstage id p x <<'EOF'
 src=$sstage/run-$id/$p
 dst=$served/$p

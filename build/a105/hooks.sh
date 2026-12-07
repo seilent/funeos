@@ -21,6 +21,14 @@ hook_kernel() {
                 grep -qsx "CONFIG_$opt=y" "$kernel/config" ||
                     die "/dev as the kernel's devtmpfs needs CONFIG_$opt=y, $kernel/config does not have it"
             done
+            want=$(conf ktree)
+            have=$("$repo/build/a105/kernel/build.sh" hash) || die "build/a105/kernel/build.sh hash failed"
+            [[ $have == "$want" ]] ||
+                die "build/a105/kernel/ hashes to $have, the ktree line of $recipe is ${want:-missing}"
+            have=
+            [[ ! -f $kernel/ktree ]] || have=$(cat "$kernel/ktree")
+            [[ $have == "$want" ]] ||
+                die "$kernel/ktree is ${have:-missing}, the ktree line of $recipe is ${want:-missing}"
             while read -r p want; do
                 case $p in dir | rev | release) continue ;; esac
                 [[ -f $kernel/$p ]] || die "no $kernel/$p"

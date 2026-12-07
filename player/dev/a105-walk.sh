@@ -1406,6 +1406,25 @@ row() {
 
 peek() { echo 685 692; }
 
+home_at() {
+    hf=""
+    case $2 in
+    top) swipe 90 400 90 1100 12 35 ;;
+    end)
+        swipe 90 1100 90 400 12 35
+        [ "$(sed -n 's/^btRadio=//p' "$D/settings.ini" 2> /dev/null | tail -n 1)" = off ] && hf=$1
+        ;;
+    esac
+    kf=$keepfb
+    keepfb=0
+    shot "$1-home$2" home
+    keepfb=$kf
+    cp "$T/funeos.fb" "$R/home-last.fb" 2> /dev/null
+    qp_is "$1-home$2" rest
+}
+
+home_few() { [ -n "$hf" ] && [ "$hf" = "$1" ] && echo ", btRadio=off: with no books or streaming item Home has five items and Settings sits at 961, not 1126"; }
+
 tap() {
     start_at "$1" "$2"
     move_to $(($1 + 1)) "$2"
@@ -1582,7 +1601,7 @@ shot() {
         cpusnap "$R/$k-$name.idle" idle
     fi
     for want in "page $page" "overlay $over" "screen $screen" "saver $saver"; do
-        case " $st " in *" $want "*) ;; *) say "WALK_STOP $name: want $want$(hold_on)"; exit 4 ;; esac
+        case " $st " in *" $want "*) ;; *) say "WALK_STOP $name: want $want$(hold_on)$(home_few "$name")"; exit 4 ;; esac
     done
     [ "$pivot" = - ] && return 0
     case " $st " in *" pivot $pivot "*) ;; *) say "WALK_STOP $name: want pivot $pivot$(hold_on)"; exit 4 ;; esac
@@ -1858,6 +1877,7 @@ walk() {
     swipe 660 700 210 700 16
     shot t6-close home
     qp_is t6-close rest
+    home_at t2-hub top
     tap 400 "$(row music)"
     shot t2-hub hub
     p=$(pivot_now t2-hub)
@@ -1916,6 +1936,7 @@ walk() {
     swipe 14 700 434 700 12 35
     shot t4-home home
     upnote t4-home
+    home_at t3-settings end
     tap 300 "$(row settings)"
     shot t3-settings settings
     swipe 560 700 160 700 12 35
@@ -2181,6 +2202,7 @@ kill_route() {
     lost_check kill-rest kill "gl helper exit" "$f0"
     hang_now kill-rest
     [ ! -e "$T/gpuhung" ] || { say "WALK_STOP kill-rest: gpuhung is set after a helper exit"; exit 4; }
+    home_at kill-hub top
     tap 400 "$(row music)"
     shot kill-hub hub
     p=$(pivot_now kill-hub)
@@ -2297,6 +2319,7 @@ motion_route() {
     noplay start
     j=0
     while [ $j -lt "$RP" ]; do
+        home_at t2-hub top
         lg=$(logsize)
         tap 400 "$(row music)"
         shot t2-hub hub none 0
@@ -2336,6 +2359,7 @@ motion_route() {
         shot t4h home
         qp_is t4h rest
         upnote t4h
+        home_at t7-home top
         lg=$(logsize)
         tap 77 275
         shot t7-home nowplaying
@@ -2378,6 +2402,7 @@ motion_route() {
         qp_is t8-qp front
         kit swlfd14
         noplay t8-qp
+        home_at t2-songrow top
         tap 400 "$(row music)"
         shot t2-songrow hub none 0
         for p in 1 2 3; do
@@ -2411,6 +2436,7 @@ motion_route() {
         swipe 14 700 434 700 12 35
         shot t4h-songrow home
         qp_is t4h-songrow rest
+        home_at t3m-settings end
         tap 300 "$(row settings)"
         shot t3m-settings settings
         swipe 360 1000 360 500 12 35
@@ -2530,9 +2556,11 @@ look_route() {
             gpu_wait
             wake
             home_from_np "$sc-$pg"
+            home_at "$sc-$pg-start" top
             shot "$sc-$pg-start" home
             case $pg in
             hub)
+                home_at "$sc-hub-open" top
                 tap 400 "$(row music)"
                 shot "$sc-hub-open" hub none 0 on 3000
                 for s in 0 1300 1600 1750 1900; do
@@ -2555,6 +2583,7 @@ look_route() {
                 shot "$sc-hub-home" home
                 ;;
             albcol)
+                home_at "$sc-albcol-hub" top
                 tap 400 "$(row music)"
                 shot "$sc-albcol-hub" hub none 0 on 3000
                 look_pick "$sc-albcol"
@@ -2607,6 +2636,7 @@ look_route() {
                 ;;
             settings)
                 for s in 0 1300 1600 1750 1900; do
+                    home_at "$sc-settings-open-$s" end
                     tap 300 "$(row settings)"
                     shot "$sc-settings-open-$s" settings
                     if [ $s = 0 ]; then
@@ -2658,6 +2688,7 @@ npopen_route() {
         { say "WALK_STOP npopen: no 'funeos: restored' line with tracks, Now Playing wants a queue"; exit 4; }
     lg=$gl0
     noplay start
+    home_at t7-home top
     lg=$(logsize)
     tap 77 275
     shot t7-home nowplaying
@@ -2667,6 +2698,7 @@ npopen_route() {
     shot t8-home home
     qp_is t8-home rest
     played t8-home
+    home_at t2-hub top
     lg=$(logsize)
     tap 400 "$(row music)"
     shot t2-hub hub none 0
@@ -2776,6 +2808,7 @@ albcol_route() {
     noplay start
     j=1
     while [ $j -le "$RP" ]; do
+        home_at t2-hub top
         lg=$(logsize)
         tap 400 "$(row music)"
         shot t2-hub hub none 0
@@ -3269,6 +3302,7 @@ alb_skip() {
 
 alb_open() {
     alb_letter
+    home_at "$1-hub" top
     tap 400 "$(row music)"
     shot "$1-hub" hub none 0
     tap 118 458
@@ -3395,6 +3429,7 @@ t5p_rep() {
 }
 
 t5p_hub() {
+    home_at "$1-hub" top
     tap 400 "$(row music)"
     shot "$1-hub" hub none 0
     swipe 560 700 160 700 12 35
@@ -3494,6 +3529,7 @@ tileglow_route() {
         say "WALK_TILEGLOW tg-pin: skipped, the pins list is empty"
     fi
     kit swlfd14
+    home_at tg-hub top
     ry=$(row music)
     tap 400 "$ry"
     keepfb=1
@@ -3514,6 +3550,7 @@ t3cold_route() {
     lg=$gl0
     noplay start
     mkdir -p "$R/t3c"
+    home_at t3c-hub top
     tap 400 "$(row music)"
     shot t3c-hub hub none 0
     tc=1
@@ -3595,6 +3632,7 @@ chain_route() {
     gpu_wait
     lg=$gl0
     noplay start
+    home_at chain-hub top
     tap 400 "$(row music)"
     shot chain-hub hub none 0
     chain_case chain01 2 32 L L
@@ -3665,6 +3703,7 @@ artist_route() {
     noplay start
     j=1
     while [ $j -le "$RP" ]; do
+        home_at "t2-hub-$j" top
         lg=$(logsize)
         sm=$lg
         tap 400 "$(row music)"

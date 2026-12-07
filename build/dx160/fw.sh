@@ -27,6 +27,7 @@ usage: build/dx160/fw.sh rootfs
        build/dx160/fw.sh imglist
        build/dx160/fw.sh data DIR
        build/dx160/fw.sh rows FW BOOT
+       build/dx160/fw.sh seq FILE
 Firmware: each fw row set of build/dx160/kernel.txt is one accepted iBasso firmware. Its stock boot is
 \$FUNEOS_DX160_PARTS/boot.img (from parts: default \$FUNEOS_WORK/dx160/parts, the dev unit's cut, written by
 build/dx160/install.sh parts) or \$FUNEOS_DX160_OTA/boot.img (from ota: default \$FUNEOS_WORK/dx160-stock/img, the OTA's
@@ -48,7 +49,8 @@ firmware in kernel.txt order, each the stock boot over its header lengths. \$FUN
 release's dx160.upt, whose ibasso and funeos rows the new heads extend; a build of a seq above 0 needs it, or
 \$FUNEOS_DX160_FIRST set to its version for the first release. data DIR writes DIR/data.img, the /data install state for
 the userdata partition: .funeos-data and funeos/settings.ini with usbDebug=on. rows FW BOOT prints the kernel.txt rows
-and the installer.txt ibasso row of a stock boot image of firmware FW.
+and the installer.txt ibasso row of a stock boot image of firmware FW. seq FILE prints the seq a dx160.upt carries, 0
+included, which build/sign/fw-sign.sh holds to the tag's.
 imglist prints the path of each file an image compare reads, relative to \$FUNEOS_WORK.
 EOF
     exit 2
@@ -62,6 +64,11 @@ fi
 if [[ ${1:-} == rows ]]; then
     (($# == 3)) || usage
     cmd_rows "$2" "$3"
+    exit 0
+fi
+if [[ ${1:-} == seq ]]; then
+    (($# == 2)) || usage
+    python3 -I "$repo/build/dx160/upt.py" seq "$2"
     exit 0
 fi
 image_main "$@"

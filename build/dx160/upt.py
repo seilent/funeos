@@ -336,6 +336,11 @@ def cmd_table(path):
           (path, len(names), len(installer_rows(path))))
 
 
+def cmd_seq(upt):
+    seq = read_upt(upt)["seq"]
+    print(seq)
+
+
 def cmd_info(upt):
     h = read_upt(upt)
     print("magic %s" % MAGIC.decode())
@@ -361,6 +366,8 @@ def main():
         sys.stdout.write(text_of([stock_row(a[1], a[2])]))
     elif a[:1] == ["table"] and len(a) == 2:
         cmd_table(a[1])
+    elif a[:1] == ["seq"] and len(a) == 2:
+        cmd_seq(a[1])
     elif a[:1] == ["info"] and len(a) == 2:
         cmd_info(a[1])
     else:
@@ -368,6 +375,7 @@ def main():
                          "           FW STOCK IMAGE...\n"
                          "       upt.py head FW STOCK\n"
                          "       upt.py table INSTALLER\n"
+                         "       upt.py seq UPT\n"
                          "       upt.py info UPT")
 
 

@@ -38,6 +38,10 @@ if ((kf_id)); then
     [[ $(idf board) == "$board" && $(idf version) == "$tag" && $(idf seq) == "$seq" ]] ||
         die "$img funeos.id names $(idf board) $(idf version) seq $(idf seq), not $board $tag seq $seq"
 fi
+if ((kf_seq)); then
+    fs=$("$a/$board_image/fw.sh" seq "$img") || die "$board_image/fw.sh seq refuses $img"
+    [[ $fs == none || $fs == "$seq" ]] || die "$img carries seq $fs, not the seq $seq of $tag"
+fi
 [[ -r $key ]] || die "no key $key"
 keytables
 read -r kid point < <(python3 "${st[@]}" pub --key "$key")

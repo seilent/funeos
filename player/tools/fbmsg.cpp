@@ -110,7 +110,7 @@ int show(int fb, int lines, char** text)
             }
         }
     }
-    if (fd::board::kFbRotated) {
+    if (fd::board::kFbRotated && fb >= 0) {
         int v = 0;
         if (ioctl(fb, fd::board::kernel().fb_wait, &v))
             fprintf(stderr, "fbmsg: transfer wait: %s\n", strerror(errno));

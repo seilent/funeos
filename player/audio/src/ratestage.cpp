@@ -69,7 +69,14 @@ RateStage::~RateStage()
 bool RateStage::setup(uint32_t in_rate, uint32_t out_rate)
 {
     lock_err_ = 0;
-    if (!fits(in_rate, out_rate) || !rs_.setup(in_rate, out_rate))
+    if (!fits(in_rate, out_rate))
+        return false;
+    if (!rs_.coef() || !rs_.buf()) {
+        lock_err_ = ENOMEM;
+        lock_size_ = rs_.coef() ? rs_.buf_bytes() : rs_.coef_bytes();
+        return false;
+    }
+    if (!rs_.setup(in_rate, out_rate))
         return false;
     if (rs_.active() && !locked_) {
         const void* p[] = {rs_.coef(), rs_.buf(), q27_, res_, bytes_};

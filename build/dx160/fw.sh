@@ -29,9 +29,9 @@ vendor tree), each checked against its build/dx160/vendor.txt row and placed at 
 build.txt).
 rootfs packs system.img, ext4 with no journal and its stamp block, for the backup partition. pack writes boot.img: the
 stock header fields, the unit's kernel, its second with the Bluetooth host wake pin pulled down in rk-kernel.dtb (dtc
-on the host) and both logos build/dx160/logo.bmp.gz (rsce.py), the early stage ramdisk, the Rockchip id. data DIR
-writes DIR/data.img, the /data install state for the userdata partition: .funeos-data and funeos/settings.ini with
-usbDebug=on.
+on the host) and its logos as cut, the early stage ramdisk, the Rockchip id. The boot logo is the resource partition's,
+written by build/dx160/install.sh dev resource. data DIR writes DIR/data.img, the /data install state for the userdata
+partition: .funeos-data and funeos/settings.ini with usbDebug=on.
 imglist prints the path of each file an image compare reads, relative to \$FUNEOS_WORK.
 EOF
     exit 2

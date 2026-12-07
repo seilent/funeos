@@ -1,59 +1,3 @@
-fune_second() {
-    local lz=$repo/build/dx160/logo.bmp.gz bm bs bz n at size m
-    local -A lat lsz
-    read -r bm bs bz <<< "$(awk '$1 == "logo" {print $2, $3, $4}' "$table")"
-    [[ -n $bz ]] || die "no logo row in build/dx160/kernel.txt"
-    m=$(md5sum < "$lz" | cut -c1-32)
-    [[ $m == "$bz" ]] || die "build/dx160/logo.bmp.gz is md5 $m, the logo row of build/dx160/kernel.txt has $bz"
-    python3 "$repo/build/dx160/rsce.py" repack "$dir/cut/second" "$dir/second.repack" ||
-        { rm -f "$dir/second.repack"; die "rsce.py repack of the stock second failed"; }
-    m=$(md5sum < "$dir/second.repack" | cut -c1-32)
-    rm -f "$dir/second.repack"
-    [[ $m == "$(hook_kernel kv second)" ]] ||
-        die "rsce.py repack of the stock second is md5 $m, the second row has $(hook_kernel kv second): its layout is not the one rsce.py writes"
-    python3 "$repo/build/dx160/rsce.py" list "$dir/cut/second" > "$dir/second.list" ||
-        { rm -f "$dir/second.list"; die "rsce.py list of the stock second failed"; }
-    while read -r n at size m; do
-        lat[$n]=$at
-        lsz[$n]=$size
-    done < "$dir/second.list"
-    rm -f "$dir/second.list"
-    [[ ${lsz[logo.bmp]:-} == "$bs" && ${lsz[logo_kernel.bmp]:-} == "$bs" ]] ||
-        die "the stock second's logo.bmp and logo_kernel.bmp are ${lsz[logo.bmp]:-none} and ${lsz[logo_kernel.bmp]:-none} bytes, the logo row has $bs"
-    python3 - "$lz" "$dir/logo.bmp" "$bm" "$bs" "$dir/cut/second" "${lat[logo.bmp]}" "${lat[logo_kernel.bmp]}" <<'EOF' || die "the logo asset check failed"
-import gzip, hashlib, sys
-lz, out, md5, size, sec = sys.argv[1:6]
-d = gzip.decompress(open(lz, "rb").read())
-assert len(d) == int(size) and hashlib.md5(d).hexdigest() == md5, \
-    f"build/dx160/logo.bmp.gz gunzips to {len(d)} bytes md5 {hashlib.md5(d).hexdigest()}, the logo row has {size} bytes md5 {md5}"
-s = open(sec, "rb").read()
-for name, at in (("logo.bmp", sys.argv[6]), ("logo_kernel.bmp", sys.argv[7])):
-    o = int(at) * 512
-    assert d[:54] == s[o:o + 54], f"the logo's 54 byte header differs from the stock {name}'s"
-row = 1080 * 3
-assert not any(d[54:54 + 420 * row]) and not any(d[54 + 1500 * row:]), "the logo has lit pixels outside rows 420 to 1499"
-open(out, "wb").write(d)
-print(f"fw-dx160: logo {md5}, {size} bytes, header as both stock logos', rows outside 420 to 1499 black")
-EOF
-    python3 "$repo/build/dx160/rsce.py" swap "$dir/dtb/second" "$dir/second" logo.bmp "$dir/logo.bmp" logo_kernel.bmp "$dir/logo.bmp" ||
-        die "rsce.py swap of the logos failed"
-    python3 - "$dir/dtb/second" "$dir/second" "$dir/logo.bmp" "${lat[logo.bmp]}" "${lat[logo_kernel.bmp]}" <<'EOF' || die "the fune second check failed"
-import sys
-s, f, a = (open(p, "rb").read() for p in sys.argv[1:4])
-assert len(f) == len(s), f"the fune second is {len(f)} bytes, the second with the patched rk-kernel.dtb {len(s)}"
-x = bytearray(f)
-for at in sys.argv[4:6]:
-    o = int(at) * 512
-    e = o + -(-len(a) // 512) * 512
-    assert f[o:o + len(a)] == a, f"the logo at block {at} differs from the asset"
-    assert not any(f[o + len(a):e]), f"the padding after the logo at block {at} is not zero"
-    x[o:o + len(a)] = s[o:o + len(a)]
-assert x == s, "the fune second differs from the second with the patched rk-kernel.dtb outside the two logos"
-print(f"fw-dx160: fune second {len(f)} bytes, the second with the patched rk-kernel.dtb but both logos the asset")
-EOF
-    return 0
-}
-
 hook_kernel() {
     local op=$1
     shift
@@ -188,7 +132,6 @@ EOF
             rm -f "$out/boot.img" "$out/verified.txt"
             hook_kernel check
             hook_kernel second "$dir/dtb"
-            fune_second
             stage_inputs
             [[ -f $out/system.img ]] || die "no $out/system.img, run build/dx160/fw.sh rootfs"
             stage_ramdisk "$dir/ramdisk.files" "$dir/rd"
@@ -196,7 +139,7 @@ EOF
             truncate -s %4 "$rd"
             read -r ko ro so to <<< "$(conf boot_offsets)"
             read -r osv osp <<< "$(conf boot_os)"
-            python3 "$avb/mkbootimg.py" --header_version 0 --kernel "$dir/cut/kernel" --ramdisk "$rd" --second "$dir/second" \
+            python3 "$avb/mkbootimg.py" --header_version 0 --kernel "$dir/cut/kernel" --ramdisk "$rd" --second "$dir/dtb/second" \
                 --base "$(conf boot_base)" --kernel_offset "$ko" --ramdisk_offset "$ro" --second_offset "$so" --tags_offset "$to" \
                 --pagesize "$(conf boot_page)" --os_version "$osv" --os_patch_level "$osp" --cmdline "$(conf cmdline_stock)" \
                 -o "$out/boot.img"
@@ -208,9 +151,7 @@ EOF
             {
                 echo "kernel $(hook_kernel kv kernel) second $(hook_kernel kv second) from $parts/boot.img $(hook_kernel kv boot)"
                 echo "rk-kernel.dtb $(md5sum < "$dir/dtb/stock.dtb" | cut -c1-32) as cut, $(md5sum < "$dir/dtb/new.dtb" | cut -c1-32) with bt-wake-host-pull," \
-                    "second $(md5sum < "$dir/dtb/second" | cut -c1-32)"
-                echo "fune second $(md5sum < "$dir/second" | cut -c1-32), logo.bmp and logo_kernel.bmp the logo"
-                echo "logo $(awk '$1 == "logo" {print $2, $3 " bytes, build/dx160/logo.bmp.gz", $4}' "$table")"
+                    "second $(md5sum < "$dir/dtb/second" | cut -c1-32), the dtb second: its logos as cut"
                 echo "release $(hook_kernel name)"
                 echo "cmdline $(conf cmdline_stock)"
                 echo "ramdisk $(stat -c %s "$rd") bytes, $(wc -l < "$dir/ramdisk.files") entries"
@@ -221,26 +162,20 @@ EOF
             sed 's/^/fw-dx160:   /' "$out/md5.txt" "$out/build.txt"
             ;;
         verify)
-            local f want size have bm bs
+            local f want size
             [[ -f $out/boot.img && -f $out/md5.txt ]] || die "no $out/boot.img, run build/dx160/fw.sh all"
             (cd "$out" && md5sum -c --quiet md5.txt) || die "md5.txt does not match the images"
-            want=$(awk '$1 == "fune" && $2 == "second" {sub(",", "", $3); print $3}' "$out/build.txt" 2> /dev/null)
-            have=$(md5sum < "$dir/second" | cut -c1-32)
-            [[ $want =~ ^[0-9a-f]{32}$ && $have == "$want" ]] ||
-                die "$dir/second is md5 $have, build.txt's fune second line has ${want:-none}: run build/dx160/fw.sh pack"
             rm -rf "$t"
             mkdir -p "$t"
             hook_kernel entry "$t"
-            python3 "$repo/build/dx160/rsce.py" list "$dir/cut/second" > "$t/second.list" || die "rsce.py list of the stock second failed"
             read -r want size <<< "$(awk '$1 == "dtb" {print $2, $3}' "$table")"
-            read -r bm bs <<< "$(awk '$1 == "logo" {print $2, $3}' "$table")"
             python3 - "$out/boot.img" "$parts/boot.img" "$dir/cut/kernel" "$dir/cut/second" "$dir/ramdisk.img" "$boot_max" \
-                "$t/entry" "$want" "$size" "$dir/second" "$t/second.list" "$repo/build/dx160/logo.bmp.gz" "$bm" "$bs" <<'EOF' || die "boot.img check failed"
-import gzip, hashlib, struct, sys
-img, stock, kern, sec, rd, cap, ent, dsha, dsize, fune, lst, lz, lmd5, lsize = sys.argv[1:15]
+                "$t/entry" "$want" "$size" <<'EOF' || die "boot.img check failed"
+import hashlib, struct, sys
+img, stock, kern, sec, rd, cap, ent, dsha, dsize = sys.argv[1:10]
 b = open(img, "rb").read()
 a = open(stock, "rb").read(2048)
-k, s, r, f = (open(p, "rb").read() for p in (kern, sec, rd, fune))
+k, s, r = (open(p, "rb").read() for p in (kern, sec, rd))
 e, ds, end = (int(x) for x in open(ent).read().split())
 n = int(dsize)
 ks, rs, ss, page = (struct.unpack_from("<I", b, o)[0] for o in (8, 16, 24, 36))
@@ -253,29 +188,14 @@ assert b[page:page + ks] == k, "kernel bytes differ from the cut"
 assert rs == len(r) and b[at:at + rs] == r, "ramdisk bytes differ from ramdisk.img"
 at += -(-rs // page) * page
 c = b[at:at + ss]
-assert c == f, "second bytes differ from the fune second"
-lg = gzip.decompress(open(lz, "rb").read())
-assert len(lg) == int(lsize) and hashlib.md5(lg).hexdigest() == lmd5, \
-    "build/dx160/logo.bmp.gz does not gunzip to the logo row's BMP"
-x = bytearray(c)
-seen = set()
-for name, blk, sz, _ in (l.split() for l in open(lst)):
-    if name in ("logo.bmp", "logo_kernel.bmp"):
-        o = int(blk) * 512
-        assert int(sz) == len(lg) and c[o:o + len(lg)] == lg, f"the second's {name} is not the logo row's BMP"
-        x[o:o + int(sz)] = s[o:o + int(sz)]
-        seen.add(name)
-assert seen == {"logo.bmp", "logo_kernel.bmp"}, f"the cut second lists {sorted(seen)} of logo.bmp and logo_kernel.bmp"
-c = bytes(x)
 assert ss == len(s) and struct.unpack_from("<I", c, e + 264)[0] == n and hashlib.sha256(c[ds:ds + n]).hexdigest() == dsha, \
     "the second's rk-kernel.dtb is not the patched dtb of build/dx160/kernel.txt"
 assert c[:e + 264] == s[:e + 264] and c[e + 268:ds] == s[e + 268:ds] and c[ds + n:end] == bytes(end - ds - n) and c[end:] == s[end:], \
-    "second bytes beyond logo.bmp, logo_kernel.bmp, rk-kernel.dtb, its zero fill and its size differ from the cut"
+    "second bytes beyond rk-kernel.dtb, its zero fill and its size differ from the cut"
 assert len(b) == at + -(-ss // page) * page and len(b) <= int(cap), f"{len(b)} bytes"
 print(f"fw-dx160: boot.img v0, header as the stock boot cut but ramdisk_size and id, kernel {ks} bytes equal to the cut,"
-      f" second {ss} bytes the fune second: equal to the cut but logo.bmp and logo_kernel.bmp, both the logo row's BMP,"
-      f" and rk-kernel.dtb, the patched dtb of sha256 {dsha[:16]} and {n} bytes, and its size, ramdisk {rs} bytes,"
-      f" {len(b)} of {cap} bytes")
+      f" second {ss} bytes the dtb second: equal to the cut, its logos too, but rk-kernel.dtb, the patched dtb of"
+      f" sha256 {dsha[:16]} and {n} bytes, and its size, ramdisk {rs} bytes, {len(b)} of {cap} bytes")
 EOF
             python3 "$repo/build/dx160/rkid.py" check "$out/boot.img" > /dev/null || die "rkid.py check refuses boot.img"
             python3 "$repo/build/lib/cpio.py" check "$dir/ramdisk.files" "$out/boot.img" "$epoch" || die "boot.img ramdisk check failed"

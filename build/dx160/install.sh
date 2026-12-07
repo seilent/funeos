@@ -24,6 +24,7 @@ long_s=3600
 rec_bytes=42774528
 rec_sha1=0607e1d3a878251f793a6765819f84de410b570c
 boot_md5=f0515c4f8f7fe07a105897683a5b060a
+resource_md5=2e64322781ded38bdce7d619083363dc
 empty_md5=d41d8cd98f00b204e9800998ecf8427e
 emmc_sectors=61071360
 c_rockusb=10
@@ -31,7 +32,7 @@ c_funeos=11
 c_card=12
 c_written=13
 c_unknown=14
-cuts=(parameter boot recovery backup system cache misc)
+cuts=(parameter boot recovery backup system cache misc resource)
 dry=0
 verb=
 undo=
@@ -58,14 +59,15 @@ usage: build/dx160/install.sh parts
        build/dx160/install.sh -s <serial> reads|card|loader|android|back|system|commit|data|boot-back
        build/dx160/install.sh -s <serial> proof backup|cache
        build/dx160/install.sh -s <serial> oneshot boot.img
-       build/dx160/install.sh -s <serial> dev [boot] [system] [data]
+       build/dx160/install.sh -s <serial> dev [boot] [system] [data] [resource]
        build/dx160/install.sh dry <verb> [<args>]
 <serial> is the unit's Android serial (adb devices).
-parts cuts the parameter block (LBA 0 to 8191), boot, recovery, backup, system, cache and misc from
+parts cuts the parameter block (LBA 0 to 8191), boot, recovery, backup, system, cache, misc and resource from
 \$FUNEOS_DX160_BACKUP/dx160-emmc.img (the eMMC from LBA 0, only read) into \$FUNEOS_DX160_PARTS (default
 \$FUNEOS_WORK/dx160/parts), once, with md5.txt, dumpe2fs -h of the cache and system cuts and the stock recovery
 ramdisk's rc, prop and fstab files in recovery-rd/. userdata, the parameter block's grow entry, ends at the eMMC's
-$emmc_sectors sectors; back cuts it from the same dump when it needs it and adds its md5 to md5.txt.
+$emmc_sectors sectors. back cuts userdata, and back and dev resource cut resource into a parts dir made without it,
+from the same dump when they need it, each md5 added to md5.txt.
 reads: boot, system and misc md5 against the cuts, the recovery SHA1, partition uevents, mmcblk types, card mounts,
 NLS symbols, power supplies and loop devices, on Android with adb root, into <run dir>/reads.txt.
 card: the card image into \$FUNEOS_DX160_CARD (dir 700) as dx160-card-<date>.img, md5 equal to the unit's.
@@ -73,8 +75,8 @@ loader: rockusb from Android, recovery or funeOS adb, the parameter block read e
 android: rd 1 from rockusb, then Android up.
 proof: a partition read in loader mode and written back as read, then Android up.
 back: backup, cache (cache-live.img from proof cache, else the cut), misc when it differs, userdata (the dump's) when
-install.txt holds a funeOS data write since the last back, then boot, then Android up. After back no verb installs
-funeOS again until a new install path lands.
+install.txt holds a funeOS data write since the last back, resource (the cut), then boot, then Android up. After back
+no verb installs funeOS again until a new install path lands.
 system: from Android, system.img to backup in loader mode, then Android up with its boot and system as the cuts. It
 writes no /data: funeOS's /data is userdata, Android's own /data until commit.
 oneshot: on Android, boot.img of \$FUNEOS_DX160_IMAGES dd'd to recovery and booted once by adb reboot recovery, after
@@ -84,18 +86,23 @@ boot.img and system.img md5s in parts/install.txt. oneshot data refuses: Android
 commit: only in the rockusb session dev reached from a oneshot boot, for the boot.img it booted, once: boot.img to
 boot, the recovery cut to recovery, then funeOS adb from boot and mapkeep.sh --promote image.
 dev: from funeOS through rcK to rockusb; with no image it stops there for commit, else after commit it writes the
-named images (data, then system, then boot), then funeOS adb; a failure in this run's rockusb with nothing or only
-userdata written runs rd 1 back to funeOS. data is dev data: a fresh data.img to userdata, once the unit's userdata
-partition reads as the parameter cut and the eMMC give. boot needs \$FUNEOS_DX160_BOOT_MD5 equal to boot.img's md5,
-data needs \$FUNEOS_DX160_DATA equal to the running boot's /proc/sys/kernel/random/boot_id. A system write keeps /data
-and with it the launcher's crash count for the same build; another build or a data write clears it. Before any write,
-dev boot reads the unit's boot, equal to the last boot install.txt records, and keeps it as parts/boot-prev.img (600);
-back and commit remove it.
+named images (data, then system, then resource, then boot), then funeOS adb; a failure in this run's rockusb with
+nothing or only userdata written runs rd 1 back to funeOS. data is dev data: a fresh data.img to userdata, once the
+unit's userdata partition reads as the parameter cut and the eMMC give. boot needs \$FUNEOS_DX160_BOOT_MD5 equal to
+boot.img's md5, data needs \$FUNEOS_DX160_DATA equal to the running boot's /proc/sys/kernel/random/boot_id. A system
+write keeps /data and with it the launcher's crash count for the same build; another build or a data write clears it.
+resource is the unit's own resource with logo.bmp and logo_kernel.bmp the BMP of the logo row of
+build/dx160/kernel.txt (build/dx160/logo.bmp.gz by build/dx160/rsce.py logo, tried on the resource cut before the
+loader step). Before any write, dev boot reads the unit's boot, equal to the last boot install.txt records, and keeps
+it as parts/boot-prev.img (600), and dev resource reads the unit's resource, equal to the last resource install.txt
+records or, with none, the cut, and keeps it as parts/resource-prev.img (600); back removes both, commit boot-prev.img.
 boot-back: from rockusb (or funeOS or recovery adb, through the loader), after commit: misc from its cut when it
-differs, parts/boot-prev.img to boot, then funeOS adb; it ends class $c_funeos, or $c_rockusb when the boot misses to
-rockusb again. Started on funeOS and stopped before any write, it boots funeOS again.
+differs, then each image kept, parts/resource-prev.img to resource and parts/boot-prev.img to boot, then funeOS adb;
+it ends class $c_funeos, or $c_rockusb when the boot misses to rockusb again. Started on funeOS and stopped before any
+write, it boots funeOS again.
 system, oneshot and back run only after proof backup and proof cache passed.
-dry prints the rkdeveloptool rl and wl of a verb with LBA and count from the parameter cut.
+dry prints the rkdeveloptool rl and wl of a verb with LBA and count from the parameter cut, and dev resource's rsce.py
+patch.
 The unit verbs run the executable \$FUNEOS_DX160_HELD under timeout 60 before each change of the unit's state and stop
 unless it exits 0; without it they refuse. Run dir: \$FUNEOS_DX160_RUN (default \$FUNEOS_WORK/dx160/runs/<verb>-<time>).
 Images: \$FUNEOS_DX160_IMAGES (default \$FUNEOS_WORK/out/dx160), each against verified.txt, which build/dx160/fw.sh
@@ -223,16 +230,18 @@ room() {
 cut_check() {
     local f=$parts/$1.img want
     want=$(listed "$parts/md5.txt" "$1.img")
-    if [[ -z $want && $1 == userdata ]]; then
+    if [[ -z $want && ($1 == userdata || $1 == resource) ]]; then
         dump_check
         [[ $(head -c 4194304 "$dump" | md5sum | cut -c1-32) == "$(listed "$parts/md5.txt" parameter.img)" ]] ||
-            die "$dump starts with another parameter block than $parts/parameter.img, userdata not cut from it"
-        room "$parts" $((pcnt[userdata] * 512)) "the userdata cut"
-        show "userdata.img: ${pcnt[userdata]} sectors from LBA ${plba[userdata]} of $dump"
-        cut_part userdata
+            die "$dump starts with another parameter block than $parts/parameter.img, $1 not cut from it"
+        room "$parts" $((pcnt[$1] * 512)) "the $1 cut"
+        show "$1.img: ${pcnt[$1]} sectors from LBA ${plba[$1]} of $dump"
+        cut_part "$1"
         want=$(md5 "$f")
-        echo "$want  userdata.img" >> "$parts/md5.txt"
-        say "userdata cut from $dump, md5 $want, in $parts/md5.txt"
+        [[ $1 != resource || $want == "$resource_md5" ]] ||
+            die "the resource cut reads md5 $want, the unit's resource is $resource_md5"
+        echo "$want  $1.img" >> "$parts/md5.txt"
+        say "$1 cut from $dump, md5 $want, in $parts/md5.txt"
         return 0
     fi
     [[ -n $want ]] || die "$parts/md5.txt has no $1.img"
@@ -395,6 +404,15 @@ boot_last() {
         $1 == "commit" || $1 == "dev" || $1 == "boot-back" {
             for (i = 2; i < NF; i++)
                 if ($i == "boot.img" || $i == "boot-prev.img") m = $(i + 1)
+        }
+        END {print m}' "$parts/install.txt" 2> /dev/null
+}
+
+resource_last() {
+    awk '$1 == "back" {m = ""}
+        $1 == "dev" || $1 == "boot-back" || $1 == "resource" {
+            for (i = 2; i < NF; i++)
+                if ($i == "resource.img" || $i == "resource-prev.img") m = $(i + 1)
         }
         END {print m}' "$parts/install.txt" 2> /dev/null
 }
@@ -618,6 +636,25 @@ EOF
     return 0
 }
 
+resource_keep() {
+    local want got from="install.txt's last resource write" p=$parts/resource-prev.img
+    want=$(resource_last)
+    if [[ -z $want ]]; then
+        want=$(listed "$parts/md5.txt" resource.img)
+        from="the resource cut"
+    fi
+    [[ $want =~ ^[0-9a-f]{32}$ ]] || die "no md5 for the unit's resource from $from: resource not kept, nothing written"
+    room "$parts" $((pcnt[resource] * 512)) "the read of resource"
+    rk_rl resource "$p.part" || die "the loader read of resource failed, nothing written"
+    got=$(md5 "$p.part")
+    [[ $got == "$want" ]] || die "resource reads md5 $got, $from is $want: resource not kept, nothing written"
+    chmod 600 "$p.part"
+    mv -f "$p.part" "$p"
+    echo "$want  resource-prev.img" > "$parts/resource-prev-md5.txt"
+    say "resource read equal to $from, md5 $want, kept as $p"
+    return 0
+}
+
 rd_funeos() {
     local at
     show "$rk rd 1"
@@ -706,6 +743,15 @@ fresh_data() {
     [[ $(stat -c %s "$run/data.img") == $((pcnt[userdata] * 512)) ]] || die "data.img is not the size of userdata"
     dmd5=$(md5 "$run/data.img")
     say "data.img fresh, md5 $dmd5"
+    return 0
+}
+
+logo_patch() {
+    show "python3 $repo/build/dx160/rsce.py logo $1 $2 $repo/build/dx160/logo.bmp.gz $repo/build/dx160/kernel.txt"
+    ((dry)) && return 0
+    room "$run" "$(stat -c %s "$1")" "the patched resource"
+    python3 "$repo/build/dx160/rsce.py" logo "$1" "$2" "$repo/build/dx160/logo.bmp.gz" "$repo/build/dx160/kernel.txt" ||
+        { rm -f "${2:?}"; die "rsce.py logo refuses $1, nothing written"; }
     return 0
 }
 
@@ -810,7 +856,7 @@ system_undo() {
 
 dev_undo() {
     rm -f "${run:?}/data.img" "${run:?}/backup-back.img" "${run:?}/userdata-back.img" "${run:?}/boot-back.img" "${run:?}/recovery-back.img" \
-        "${parts:?}/boot-prev.img.part"
+        "${run:?}/resource.img" "${run:?}/resource-back.img" "${parts:?}/boot-prev.img.part" "${parts:?}/resource-prev.img.part"
     [[ -n $loc ]] && ((!rebooted)) && [[ -z $wrote || $wrote == " userdata" ]] && [[ $(where) == loader ]] || return 0
     show "$rk rd 1"
     held && same_loader && timeout "$run_s" "$rk" rd 1 >> "$run/rk.out" 2>&1 && await_funeos || return 1
@@ -819,7 +865,7 @@ dev_undo() {
 }
 
 bootback_undo() {
-    rm -f "${run:?}/boot-back.img" "${run:?}/misc-rl.img" "${run:?}/misc-back.img"
+    rm -f "${run:?}/boot-back.img" "${run:?}/resource-back.img" "${run:?}/misc-rl.img" "${run:?}/misc-back.img"
     [[ $bstart == funeos && -n $loc && -z $wrote ]] && [[ $(where) == loader ]] || return 0
     show "$rk rd 1"
     held && same_loader && timeout "$run_s" "$rk" rd 1 >> "$run/rk.out" 2>&1 && await_funeos || return 1
@@ -859,7 +905,8 @@ proof_undo() {
 }
 
 back_undo() {
-    rm -f "${run:?}/misc-rl.img" "${run:?}/backup-back.img" "${run:?}/cache-back.img" "${run:?}/misc-back.img" "${run:?}/userdata-back.img" "${run:?}/boot-back.img"
+    rm -f "${run:?}/misc-rl.img" "${run:?}/backup-back.img" "${run:?}/cache-back.img" "${run:?}/misc-back.img" "${run:?}/userdata-back.img" \
+        "${run:?}/resource-back.img" "${run:?}/boot-back.img"
     android_undo || return 1
     return 0
 }
@@ -908,6 +955,8 @@ cmd_parts() {
     done
     sum=$(md5 "$parts/boot.img")
     [[ $sum == "$boot_md5" ]] || die "the boot cut reads md5 $sum, the unit's boot is $boot_md5"
+    sum=$(md5 "$parts/resource.img")
+    [[ $sum == "$resource_md5" ]] || die "the resource cut reads md5 $sum, the unit's resource is $resource_md5"
     for n in cache system; do
         "$e2dump" -h "$parts/$n.img" > "$parts/$n.dumpe2fs" 2>&1 || die "dumpe2fs -h of the $n cut failed"
     done
@@ -1127,7 +1176,7 @@ cmd_back() {
     table
     undo=back_undo
     proved
-    for n in backup misc boot; do
+    for n in backup misc resource boot; do
         cut_check "$n"
         sum[$n]=$(listed "$parts/md5.txt" "$n.img")
     done
@@ -1146,7 +1195,7 @@ cmd_back() {
         ls=$(listed "$parts/md5.txt" cache.img)
     fi
     if ((ud)); then
-        backs_room "$parts/backup.img" "$lf" "$parts/misc.img" "$parts/boot.img" "$parts/userdata.img"
+        backs_room "$parts/backup.img" "$lf" "$parts/misc.img" "$parts/resource.img" "$parts/boot.img" "$parts/userdata.img"
         case $(where) in
             funeos)
                 f=$(fune_serial) || die "funeOS adb is gone"
@@ -1156,7 +1205,7 @@ cmd_back() {
             *) say "not on funeOS or Android adb: the userdata partition check skipped, the dump's size and parameter block stand for it" ;;
         esac
     else
-        backs_room "$parts/backup.img" "$lf" "$parts/misc.img" "$parts/boot.img"
+        backs_room "$parts/backup.img" "$lf" "$parts/misc.img" "$parts/resource.img" "$parts/boot.img"
     fi
     to_loader
     put backup "$parts/backup.img" "${sum[backup]}"
@@ -1175,18 +1224,20 @@ cmd_back() {
     else
         say "userdata not written: install.txt holds no funeOS data write since the last back"
     fi
+    put resource "$parts/resource.img" "${sum[resource]}"
     put boot "$parts/boot.img" "${sum[boot]}"
     record back
-    rm -f "${parts:?}/boot-prev.img" "${parts:?}/prev-md5.txt"
+    rm -f "${parts:?}/boot-prev.img" "${parts:?}/prev-md5.txt" "${parts:?}/resource-prev.img" \
+        "${parts:?}/resource-prev-md5.txt"
     to_android
     root
-    for n in boot system; do
+    for n in boot system resource; do
         want=$(listed "$parts/md5.txt" "$n.img")
         got=$(pmd5 "$n" $((pcnt[$n] * 512))) || got=
         [[ $got == "$want" ]] || die "$n on Android reads md5 ${got:-nothing}, the cut $want"
     done
     unroot || die "adb unroot failed"
-    say "boot and system on Android equal to the cuts"
+    say "boot, system and resource on Android equal to the cuts"
 }
 
 cmd_system() {
@@ -1292,7 +1343,7 @@ cmd_commit() {
 }
 
 cmd_dev() {
-    local o="" f bid w=() b=()
+    local o="" f bid rmd5 w=() b=()
     table
     [[ $(where) == funeos ]] || die "dev starts from funeOS adb"
     if (($#)); then
@@ -1313,6 +1364,11 @@ cmd_dev() {
             ud_check fsh "$f"
             b+=("$run/data.img")
         fi
+        if [[ " $* " == *" resource "* ]]; then
+            cut_check resource
+            logo_patch "$parts/resource.img" "$run/resource.img"
+            b+=("$run/resource.img")
+        fi
         [[ " $* " != *" system "* ]] || b+=("$images/system.img")
         [[ " $* " != *" boot "* ]] || b+=("$images/boot.img")
         backs_room "${b[@]}"
@@ -1328,6 +1384,11 @@ cmd_dev() {
         return 0
     fi
     [[ " $* " != *" boot "* ]] || boot_keep
+    if [[ " $* " == *" resource "* ]]; then
+        resource_keep
+        logo_patch "$parts/resource-prev.img" "$run/resource.img"
+        rmd5=$(md5 "$run/resource.img")
+    fi
     if [[ " $* " == *" data "* ]]; then
         put userdata "$run/data.img" "$dmd5"
         rm -f "${run:?}/data.img"
@@ -1339,6 +1400,13 @@ cmd_dev() {
         w+=(system.img "$(listed "$images/verified.txt" system.img)")
         [[ " $* " == *" data "* ]] ||
             say "system written with /data kept: the launcher keeps its crash count for the same build, another build or a data write clears it"
+    fi
+    if [[ " $* " == *" resource "* ]]; then
+        put resource "$run/resource.img" "$rmd5"
+        record resource resource.img "$rmd5"
+        rm -f "${run:?}/resource.img"
+        w+=(resource.img "$rmd5")
+        say "resource written with the logo in logo.bmp and logo_kernel.bmp"
     fi
     if [[ " $* " == *" boot "* ]]; then
         put boot "$images/boot.img" "$(listed "$images/verified.txt" boot.img)"
@@ -1352,13 +1420,21 @@ cmd_dev() {
 }
 
 cmd_boot_back() {
-    local want mm got
+    local bw= rw= mm got w=()
     table
     undo=bootback_undo
     committed || die "boot-back runs only after a commit that no back followed ($parts/install.txt)"
-    want=$(listed "$parts/prev-md5.txt" boot-prev.img 2> /dev/null) || want=
-    [[ -n $want && -f $parts/boot-prev.img && $(md5 "$parts/boot-prev.img") == "$want" ]] ||
-        die "no $parts/boot-prev.img of md5 ${want:-listed} in $parts/prev-md5.txt: dev boot keeps it"
+    if [[ -e $parts/boot-prev.img ]]; then
+        bw=$(listed "$parts/prev-md5.txt" boot-prev.img 2> /dev/null) || bw=
+        [[ -n $bw && $(md5 "$parts/boot-prev.img") == "$bw" ]] ||
+            die "$parts/boot-prev.img is not md5 ${bw:-listed} in $parts/prev-md5.txt"
+    fi
+    if [[ -e $parts/resource-prev.img ]]; then
+        rw=$(listed "$parts/resource-prev-md5.txt" resource-prev.img 2> /dev/null) || rw=
+        [[ -n $rw && $(md5 "$parts/resource-prev.img") == "$rw" ]] ||
+            die "$parts/resource-prev.img is not md5 ${rw:-listed} in $parts/resource-prev-md5.txt"
+    fi
+    [[ -n $bw || -n $rw ]] || die "no $parts/boot-prev.img or $parts/resource-prev.img: dev boot and dev resource keep them"
     cut_check misc
     mm=$(listed "$parts/md5.txt" misc.img)
     bstart=$(where)
@@ -1372,10 +1448,18 @@ cmd_boot_back() {
         say "misc reads md5 $got, its cut $mm"
         put misc "$parts/misc.img" "$mm"
     fi
-    put boot "$parts/boot-prev.img" "$want"
-    record boot-back boot-prev.img "$want"
+    if [[ -n $rw ]]; then
+        put resource "$parts/resource-prev.img" "$rw"
+        record resource resource-prev.img "$rw"
+        w+=(resource-prev.img "$rw")
+    fi
+    if [[ -n $bw ]]; then
+        put boot "$parts/boot-prev.img" "$bw"
+        w+=(boot-prev.img "$bw")
+    fi
+    record boot-back "${w[@]}"
     rd_funeos
-    say "boot written back from boot-prev.img, funeOS adb up"
+    say "written back from ${w[0]}${w[2]:+ and ${w[2]}}, funeOS adb up"
 }
 
 cmd_data() {
@@ -1389,7 +1473,7 @@ cmd_dry() {
         oneshot) (($# == 2)) && [[ $p == boot.img ]] || usage ;;
         dev)
             for a in "${@:2}"; do
-                case $a in boot | system | data) ;; *) usage ;; esac
+                case $a in boot | system | data | resource) ;; *) usage ;; esac
             done
             ;;
         parts | reads | card | loader | android | back | system | commit | data | boot-back) [[ -z $p ]] || usage ;;
@@ -1445,6 +1529,8 @@ cmd_dry() {
             put misc "$parts/misc.img"
             say "when install.txt holds a funeOS data write since the last back:"
             put userdata "$parts/userdata.img"
+            say "then:"
+            put resource "$parts/resource.img"
             put boot "$parts/boot.img"
             show "$rk rd 1"
             ;;
@@ -1465,16 +1551,25 @@ cmd_dry() {
             rk_rl misc "$run/misc-rl.img"
             say "when misc differs from its cut:"
             put misc "$parts/misc.img"
+            say "when resource-prev.img is kept:"
+            put resource "$parts/resource-prev.img"
+            say "when boot-prev.img is kept:"
             put boot "$parts/boot-prev.img"
             show "$rk rd 1"
             ;;
         dev | data)
             [[ $v == dev ]] || set -- dev data
-            rk_rl parameter "$run/parameter-rl.img"
             [[ " ${*:2} " != *" data "* ]] || fresh_data
+            [[ " ${*:2} " != *" resource "* ]] || logo_patch "$parts/resource.img" "$run/resource.img"
+            rk_rl parameter "$run/parameter-rl.img"
             [[ " ${*:2} " != *" boot "* ]] || rk_rl boot "$parts/boot-prev.img.part"
+            if [[ " ${*:2} " == *" resource "* ]]; then
+                rk_rl resource "$parts/resource-prev.img.part"
+                logo_patch "$parts/resource-prev.img" "$run/resource.img"
+            fi
             [[ " ${*:2} " != *" data "* ]] || put userdata "$run/data.img"
             [[ " ${*:2} " != *" system "* ]] || put backup "$images/system.img"
+            [[ " ${*:2} " != *" resource "* ]] || put resource "$run/resource.img"
             [[ " ${*:2} " != *" boot "* ]] || put boot "$images/boot.img"
             (($# == 1)) || show "$rk rd 1"
             ;;
@@ -1490,7 +1585,7 @@ run_verb() {
         oneshot) (($# == 1 || $# == 2)) && [[ $1 == boot.img && ${2:-data} == data ]] || usage ;;
         dev)
             for at in "$@"; do
-                case $at in boot | system | data) ;; *) usage ;; esac
+                case $at in boot | system | data | resource) ;; *) usage ;; esac
             done
             ;;
     esac

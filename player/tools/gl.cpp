@@ -1873,6 +1873,7 @@ void gl_preflight()
 
 int main()
 {
+    prctl(PR_SET_NAME, "funeos-gl", 0, 0, 0);
     sigset_t all;
     sigfillset(&all);
     fd::crash::fault_mask(&all);

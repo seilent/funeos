@@ -956,6 +956,7 @@ compile() {
         "$here/tools/nocursor.sh" "$here" "$repo/installer" "$repo/build"
         "$here/tools/npsites.sh" "$here"
         "$here/tools/palcheck.sh" "$here"
+        "$here/tools/drawpath.sh" "$here"
         ((net)) && "$here/tools/scroblog.sh" "$here"
         mkdir -p "$dir/obj"
         stale "$dir"
@@ -1728,6 +1729,7 @@ rec_compile() {
         "$here/tools/nocursor.sh" "$here" "$repo/installer" "$repo/build"
         "$here/tools/npsites.sh" "$here"
         "$here/tools/palcheck.sh" "$here"
+        "$here/tools/drawpath.sh" "$here"
         mkdir -p "$ob"
         stale "$dir"
     fi

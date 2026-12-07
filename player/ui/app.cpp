@@ -13057,14 +13057,11 @@ void App::show_saver(int64_t now, uint32_t seed, int64_t at)
     turn_.dropped = drop && !layer0_out_;
     {
         prof::Scope ps(prof::SaverSnap);
-        if (drop) {
+        if (drop)
             snapshot_state(now);
-            layer0_drop();
-        } else {
+        else
             snapshot_page(now, false, false, false);
-        }
     }
-    layer0_show_gen_ = layer0_gen_;
     fonts_.begin_frame(kGlyphCap);
     {
         prof::Scope ps(prof::SaverText);
@@ -13100,7 +13097,7 @@ void App::show_saver(int64_t now, uint32_t seed, int64_t at)
         turn_.toast = toast_;
         toast_.hide();
     }
-    int rows = 0;
+    int rows = 0, paths = 0;
     {
         prof::Scope ps(prof::SaverT16);
         if (t16_at_ >= 0 && hit)
@@ -13110,15 +13107,21 @@ void App::show_saver(int64_t now, uint32_t seed, int64_t at)
         if (t16_at_ >= 0) {
             t16_ops(saver_fr_, pres_ ? pres_->show_at(now, false) : now);
             rows = backend_.warm_rows(saver_fr_, saver_src_);
+            if (!board::kSaverDropBehind || !layer0_out_)
+                paths = backend_.warm_show(saver_fr_, saver_src_,
+                                           board::kSaverDropBehind ? layer_[0].surface() : Surface{});
         }
     }
+    if (drop)
+        layer0_drop();
+    layer0_show_gen_ = layer0_gen_;
     t16_prep_at_ = -1;
     turn_.restart = np_restart_;
     np_restart_ = false;
     saver_run_mark(now);
     saver_shows_++;
     turn_.at = now;
-    log_info("funeos: saver turn %.2f ms, %d rows%s\n", (prof::mono_ns() - t0) / 1e6, rows, prep);
+    log_info("funeos: saver turn %.2f ms, %d rows, %d paths%s\n", (prof::mono_ns() - t0) / 1e6, rows, paths, prep);
 }
 
 bool App::saver_undo()

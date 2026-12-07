@@ -3683,6 +3683,28 @@ int frame_warm_rows(const Frame& f, const FrameSources& src, FrameScratch& sc)
     return n;
 }
 
+int frame_warm_paths(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc, bool store)
+{
+    int n = 0;
+    for (int i = 0; i < f.n; i++) {
+        LayerRef l;
+        if (f.ops[i].kind != OpKind::Quad || !src.layer(f.ops[i].layer, l) || l.fmt == LayerFmt::Opaque ||
+            maps_part(f.ops[i], l))
+            continue;
+        frame_draw_ops(f, i, i + 1, c, src, sc);
+        n++;
+    }
+    sc.owed.reset();
+    if (store) {
+        sc.scrim_held = FrameScratch::ScrimKey{};
+        for (uint8_t& r : sc.scrim_rows)
+            r &= (uint8_t)~FrameScratch::kRowBuilt;
+        if (sc.held)
+            sc.held->comp_valid = false;
+    }
+    return n;
+}
+
 void frame_mark_owed(Frame& f, const std::bitset<Frame::kOps>& owed)
 {
     for (int i = 0; i < f.n; i++)

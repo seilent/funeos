@@ -151,4 +151,15 @@ Shown CpuBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t 
     return Shown::Cpu;
 }
 
+int CpuBackend::warm_show(const Frame& f, const FrameSources& src, Surface to)
+{
+    bool store = !to.px;
+    if (store) {
+        sc_.scrim.resize((size_t)kPortraitW * kPortraitH);
+        to = Surface{sc_.scrim.data(), kPortraitW, kPortraitW, kPortraitH};
+    }
+    Canvas c(to);
+    return frame_warm_paths(f, c, src, sc_, store);
+}
+
 }

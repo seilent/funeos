@@ -250,7 +250,7 @@ StreamModel svc_stream(const SvcManager& svc)
         StreamRow r;
         r.id = id;
         r.name = upper(id);
-        r.state = "not in firmware";
+        r.state = "not installed";
         m.rows.push_back(r);
     };
     for (const auto& e : svc.uids().all())

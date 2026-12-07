@@ -811,7 +811,7 @@ StreamModel shot_stream(const std::string& how, const std::string& id, const std
     StreamRow gone;
     gone.id = "nightradio";
     gone.name = "NIGHTRADIO";
-    gone.state = "not in firmware";
+    gone.state = "not installed";
     if (how == "longname" || how == "longaccount" || how == "longclear")
         m.rows = {radio, svc, demo};
     else if (how == "hometwo")

@@ -1131,6 +1131,14 @@ void Saver::show(int64_t now, int64_t at)
     want_all(now);
 }
 
+void Saver::go(int64_t now)
+{
+    shown_at_ = now;
+    if (!mv_on_)
+        laid_at_ = now;
+    fade_.run(now, fade_.from, kOne, ms(tok::motion_saverFade), Curve::Linear);
+}
+
 size_t Saver::warm(int64_t at)
 {
     Scope scope(Fit::Kept, "saver");

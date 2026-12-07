@@ -2550,6 +2550,8 @@ private:
     void draw_t16(int64_t now, Presenter& p);
     enum class Hide : uint8_t { Fade, Wake, Land };
     void hide_saver(int64_t now, Hide h);
+    bool saver_undo();
+    void saver_go(int64_t now);
     void saver_cover_drop();
     void saver_cover_show(int64_t now);
     void saver_start(int64_t now, bool local = true);
@@ -4299,6 +4301,13 @@ private:
     uint32_t t16_bd_img_gen_ = 0;
     bool t16_bd_ = false, t16_photo_ = false, np_restart_ = false, np_out_kept_ = false;
     uint32_t saver_shows_ = 1;
+    struct SaverTurn {
+        int64_t at = -1, deferred = -1;
+        bool hid = false, restart = false, dropped = false;
+        NavStrip strip;
+        Toast toast;
+    };
+    SaverTurn turn_;
     int64_t np_src_at_ = -1, behind_sec_ = -1;
     int np_src_ = 0, behind_ = -1;
     bool np_src_status_ = false;

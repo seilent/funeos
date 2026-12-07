@@ -8965,6 +8965,7 @@ void App::mv_follow(int64_t now)
     } else if (up && !off_ && !po_ && !saver_.visible(now)) {
         mv_session_ = true;
         show_saver(now, (uint32_t)now, now);
+        saver_go(now);
     } else if (!up && mv_session_) {
         if (lyrics_target() && !np_.lyrics_mode()) {
             np_.set_lyrics_mode(true);
@@ -13043,14 +13044,17 @@ bool App::np_sync_change() const { return wake_.t0 >= 0 || (over_ == Over::Volum
 
 void App::show_saver(int64_t now, uint32_t seed, int64_t at)
 {
+    int64_t t0 = prof::mono_ns();
     {
         prof::Scope ps(prof::SaverGround);
         ground_tick(now, !saver_mv_due());
     }
     cancel_touch();
     reset_presses();
+    turn_.strip = strip_;
     strip_.drop();
     bool staged = t16_staged(now), drop = board::kSaverDropBehind && staged;
+    turn_.dropped = drop && !layer0_out_;
     {
         prof::Scope ps(prof::SaverSnap);
         if (drop) {
@@ -13089,19 +13093,57 @@ void App::show_saver(int64_t now, uint32_t seed, int64_t at)
         prof::Scope ps(prof::SaverSlot);
         saver_slot_tick(now);
     }
-    if (saver_.mv() && toast_.track())
+    bool hit = t16_prep_at_ >= 0 && t16_prep_key_ == t16_key();
+    const char* prep = t16_at_ < 0 ? "" : hit ? ", prep hit" : ", prep miss";
+    turn_.hid = saver_.mv() && toast_.track();
+    if (turn_.hid) {
+        turn_.toast = toast_;
         toast_.hide();
+    }
     {
         prof::Scope ps(prof::SaverT16);
-        if (t16_at_ >= 0 && t16_prep_at_ >= 0 && t16_prep_key_ == t16_key())
+        if (t16_at_ >= 0 && hit)
             t16_times(now);
         else if (t16_at_ >= 0)
             t16_layer(now);
     }
     t16_prep_at_ = -1;
+    turn_.restart = np_restart_;
     np_restart_ = false;
     saver_run_mark(now);
     saver_shows_++;
+    turn_.at = now;
+    log_info("funeos: saver turn %.2f ms%s\n", (prof::mono_ns() - t0) / 1e6, prep);
+}
+
+bool App::saver_undo()
+{
+    if (turn_.at < 0)
+        return false;
+    turn_.at = -1;
+    saver_.land();
+    t16_at_ = t16_prep_at_ = -1;
+    t16_bd_ = false;
+    np_mask(false);
+    strip_ = turn_.strip;
+    if (turn_.hid)
+        toast_ = turn_.toast;
+    np_restart_ = turn_.restart;
+    saver_run_at_ = -1;
+    saver_shows_--;
+    if (turn_.dropped)
+        full_redraw("saver undo");
+    log_info("funeos: saver turn undone\n");
+    return true;
+}
+
+void App::saver_go(int64_t now)
+{
+    turn_.at = -1;
+    if (t16_at_ >= 0)
+        t16_at_ = now;
+    saver_.go(now);
+    saver_run_mark(now);
 }
 
 bool App::t16_staged(int64_t now) const
@@ -13191,6 +13233,8 @@ void App::draw_t16(int64_t now, Presenter& p)
 
 void App::hide_saver(int64_t now, Hide h)
 {
+    if (saver_undo())
+        return;
     if (wake_.t0 >= 0)
         wake_land();
     if (!saver_.shown())
@@ -13321,6 +13365,8 @@ void App::saver_cover_show(int64_t now)
 
 void App::land_saver(int64_t keep)
 {
+    if (saver_undo())
+        return;
     if (keep < 0 && wake_.t0 >= 0)
         wake_land();
     saver_cover_show(now_);
@@ -13970,6 +14016,8 @@ bool App::saver_blur_t16(NpParts& parts) const
 
 bool App::saver_event(const Event& e, int64_t now)
 {
+    if (saver_undo())
+        return false;
     if (saver_touch_ && (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)) {
         if (e.kind == Ev::TouchUp)
             saver_touch_ = false;
@@ -18105,6 +18153,8 @@ bool App::frame_held(int64_t now)
             log_info("funeos: first drawable frame at %lld ms, run %u from %lld ms\n", (long long)now,
                      sys_->card_run_record().id, (long long)sys_->card_run_record().start);
     }
+    if (turn_.at >= 0)
+        return true;
     if (gpu_force_)
         return false;
     if (held_at(now))
@@ -19858,7 +19908,7 @@ bool App::pad_event(Event& e, int64_t now)
     bool knob = pad_knob(e.kind), tab = k == PadKey::L1 || k == PadKey::R1;
     int d = k == PadKey::Right || k == PadKey::R1 || k == PadKey::R2 ? 1 : -1;
     if (saver_.shown() && over_ == Over::None) {
-        if (knob)
+        if (knob || saver_undo())
             return false;
         if (mv_session_)
             mv_end(now);
@@ -25626,8 +25676,16 @@ void App::tick_at(int64_t now)
             log_info("funeos: saver warm %.2f ms, %zu keys, %zu B\n", (prof::mono_ns() - a) / 1e6, n,
                      saver_.lead_bytes());
         }
-        if (saver_armed() && now >= due)
-            show_saver(now, (uint32_t)due, now - due <= period_ms() ? due : now);
+        const char* busy = saver_armed() && now >= due ? animating_term() : nullptr;
+        if (busy) {
+            if (turn_.deferred != due)
+                log_info("funeos: saver turn deferred by %s\n", busy);
+            turn_.deferred = due;
+        } else if (saver_armed() && now >= due) {
+            int64_t keep = turn_.deferred == due ? ms(tok::motion_saverWordDelayMin) - ms(tok::motion_saverFade)
+                                                 : period_ms();
+            show_saver(now, (uint32_t)due, now - due <= keep ? due : now);
+        }
     }
     rx_leave(now);
     if (off_ || po_)
@@ -25650,7 +25708,9 @@ void App::tick_at(int64_t now)
     }
     if (saver_.shown())
         saver_text();
-    if (saver_.visible(now)) {
+    if (turn_.at >= 0 && now > turn_.at)
+        saver_go(now);
+    if (saver_.visible(now) && turn_.at < 0) {
         if (board::kSaverGroundCut ? !exit_live() : !saver_dropped_ || np_.backdrop_ref())
             saver_ground_feed();
         np_mask(np_mask_due(now));
@@ -25690,7 +25750,7 @@ void App::tick_at(int64_t now)
         }
         if (saver_ask_at_ >= 0 && now >= saver_ask_at_)
             saver_restore();
-    } else {
+    } else if (!saver_.visible(now)) {
         saver_.release_lanes(now);
         if constexpr (board::kSaverGroundCut) {
             lay_room_ = RoomWait{};
@@ -25983,8 +26043,10 @@ int64_t App::wake_step() const
             take(saver_from() + saver_after_ms_ - kT16PrepMs);
         if (saver_warm_ != saver_from() + saver_after_ms_ && !animating())
             take(std::max(now_ + 1, saver_from() + saver_after_ms_ - Saver::kLeadMs));
-        take(saver_from() + saver_after_ms_);
+        take(animating() ? saver_from() + saver_after_ms_ : std::max(now_ + 1, saver_from() + saver_after_ms_));
     }
+    if (turn_.at >= 0)
+        take(now_ + 1);
     if (np_return_armed())
         take(std::max(last_input_, np_free_at_) + np_return_ms_);
     if (web_send_ && in_stack(PageId::Web))

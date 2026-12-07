@@ -97,6 +97,7 @@ public:
 
     explicit Saver(Fonts& f) : fonts_(f) {}
     void show(int64_t now, int64_t at);
+    void go(int64_t now);
     size_t warm(int64_t at);
     void drop_warm(int64_t now);
     bool has_lead() const { return lead_ != nullptr; }

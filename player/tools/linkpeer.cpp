@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <arpa/inet.h>
 #include <cerrno>
 #include <cstdint>
@@ -29,6 +30,8 @@ constexpr uint64_t kFeatures =
 constexpr uint64_t kRich = 1ull << pr::feature::settings | 1ull << pr::feature::liveRows |
                            1ull << pr::feature::rowPages | 1ull << pr::feature::playerPkg;
 constexpr size_t kStatementCap = 4096, kShaBytes = 32, kTrailerBytes = 12;
+constexpr int64_t kBusyRetryMs = 5000;
+constexpr int kBusyTries = 60;
 
 int64_t mono_ms()
 {
@@ -120,6 +123,20 @@ std::string joined(const Bytes& b, uint8_t tag)
     return s;
 }
 
+std::string tags(const Bytes& b)
+{
+    std::string s;
+    for (size_t i = 0; i + 3 <= b.size();) {
+        size_t len = b[i + 1] | b[i + 2] << 8;
+        if (i + 3 + len > b.size())
+            break;
+        if (b[i] != tg::error::code && b[i] != tg::error::text)
+            s += (s.empty() ? "" : ",") + std::to_string(b[i]);
+        i += 3 + len;
+    }
+    return s.empty() ? "none" : s;
+}
+
 uint64_t num(const Bytes& b, uint8_t tag, uint64_t none = 0)
 {
     size_t at = 0, n = 0;
@@ -164,6 +181,7 @@ public:
         }
         return true;
     }
+    void shut() { shutdown(fd_, SHUT_WR); }
     bool next(Frame& f, int64_t until)
     {
         for (;;) {
@@ -434,26 +452,179 @@ int pkg(Peer& p, const Frame& hello, const char* path, uint16_t& seq)
     return 0;
 }
 
+bool hex_bytes(const char* s, Bytes& out)
+{
+    if (strlen(s) != 2 * kShaBytes || strspn(s, "0123456789abcdefABCDEF") != 2 * kShaBytes)
+        return false;
+    out.resize(kShaBytes);
+    for (size_t i = 0; i < kShaBytes; i++) {
+        char two[3] = {s[2 * i], s[2 * i + 1], 0};
+        out[i] = (uint8_t)strtoul(two, nullptr, 16);
+    }
+    return true;
+}
+
+bool aborted(const Frame& f, uint32_t at)
+{
+    if (f.type != m::PKG_ABORT)
+        return false;
+    printf("linkpeer: PKG_ABORT at %llu code %llu, sent to %u\n",
+           (unsigned long long)num(f.body, tg::PKG_ABORT::offset), (unsigned long long)num(f.body, tg::PKG_ABORT::code),
+           at);
+    return true;
+}
+
+int pkg_begin(Peer& p, const Bytes& body, const char* path, uint16_t& seq, uint64_t& off)
+{
+    Frame f;
+    for (int tries = 1;; tries++) {
+        uint16_t s = ++seq;
+        if (!p.send(m::PKG_BEGIN, kWant, s, body) || !p.reply(m::PKG_BEGIN, s, f, mono_ms() + 15000)) {
+            fprintf(stderr, "linkpeer: PKG_BEGIN %s got no reply\n", path);
+            return 1;
+        }
+        if (!(f.flags & kError)) {
+            off = num(f.body, tg::PKG_BEGIN_reply::offset);
+            return 0;
+        }
+        uint64_t code = num(f.body, tg::error::code);
+        printf("linkpeer: PKG_BEGIN %s try %d of %d code %llu '%s' tag %s\n", path, tries, kBusyTries,
+               (unsigned long long)code, text(f.body, tg::error::text).c_str(), tags(f.body).c_str());
+        fflush(stdout);
+        if (code != pr::err::busy)
+            return 4;
+        if (tries == kBusyTries)
+            return 5;
+        int64_t wait = mono_ms() + kBusyRetryMs;
+        while (p.next(f, wait)) {
+        }
+    }
+}
+
+int push(Peer& p, const Frame& hello, const char* path, const Bytes& sha, const std::string& st, uint32_t size,
+         uint32_t limit, uint16_t& seq)
+{
+    Writer w;
+    w.str(tg::PKG_BEGIN::board, text(hello.body, tg::HELLO_reply::board))
+        .u32(tg::PKG_BEGIN::size, size)
+        .raw(tg::PKG_BEGIN::sha, sha.data(), sha.size())
+        .str(tg::PKG_BEGIN::sig, st);
+    uint64_t off = 0;
+    int rc = pkg_begin(p, w.b, path, seq, off);
+    if (rc)
+        return rc;
+    if (off > size) {
+        fprintf(stderr, "linkpeer: PKG_BEGIN %s offset %llu over %u\n", path, (unsigned long long)off, size);
+        return 4;
+    }
+    uint32_t at = (uint32_t)off, sent = 0;
+    printf("linkpeer: PKG_BEGIN %s offset %u of %u\n", path, at, size);
+    FILE* in = fopen(path, "rb");
+    if (!in || fseek(in, (long)at, SEEK_SET) != 0) {
+        fprintf(stderr, "linkpeer: %s not read from %u: %s\n", path, at, strerror(errno));
+        if (in)
+            fclose(in);
+        return 8;
+    }
+    Bytes buf((size_t)pr::pkgChunk);
+    Frame f;
+    while (at < size && (!limit || sent < limit)) {
+        uint32_t n = std::min<uint32_t>((uint32_t)buf.size(), size - at);
+        if (limit)
+            n = std::min<uint32_t>(n, limit - sent);
+        if (fread(buf.data(), 1, n, in) != n) {
+            fprintf(stderr, "linkpeer: %s short read at %u\n", path, at);
+            fclose(in);
+            return 8;
+        }
+        Writer d;
+        d.u32(tg::PKG_DATA::offset, at).raw(tg::PKG_DATA::data, buf.data(), n);
+        if (!p.send(m::PKG_DATA, 0, ++seq, d.b)) {
+            fprintf(stderr, "linkpeer: PKG_DATA at %u not sent: %s\n", at, strerror(errno));
+            fclose(in);
+            return 1;
+        }
+        at += n;
+        sent += n;
+        for (int64_t until = mono_ms() + 1; p.next(f, until);)
+            if (aborted(f, at)) {
+                fclose(in);
+                return 6;
+            }
+    }
+    fclose(in);
+    if (limit) {
+        p.shut();
+        for (int64_t until = mono_ms() + 10000; p.next(f, until);)
+            if (aborted(f, at))
+                return 6;
+        printf("linkpeer: stopped at %u after %u bytes, no PKG_END\n", at, sent);
+        return 3;
+    }
+    Writer e;
+    e.raw(tg::PKG_END::sha, sha.data(), sha.size());
+    uint16_t s = ++seq;
+    std::vector<Frame> pushes;
+    if (!p.send(m::PKG_END, kWant, s, e.b) || !p.reply(m::PKG_END, s, f, mono_ms() + 60000, &pushes)) {
+        fprintf(stderr, "linkpeer: PKG_END %s got no reply\n", path);
+        return 1;
+    }
+    for (const Frame& x : pushes)
+        if (aborted(x, at))
+            return 6;
+    if (f.flags & kError) {
+        uint64_t code = num(f.body, tg::error::code);
+        printf("linkpeer: PKG_END %s code %llu '%s' tag %s\n", path, (unsigned long long)code,
+               text(f.body, tg::error::text).c_str(), tags(f.body).c_str());
+        return code == pr::err::busy ? 5 : 7;
+    }
+    printf("linkpeer: PKG_END %s stored, %u bytes\n", path, size);
+    return 0;
+}
+
 }
 
 int main(int argc, char** argv)
 {
     bool eq_mode = argc > 2 && strcmp(argv[2], "eq") == 0, queue_mode = argc > 2 && strcmp(argv[2], "queue") == 0;
-    if (argc < ((eq_mode || queue_mode) ? 5 : 4)) {
+    bool push_mode = argc > 2 && strcmp(argv[2], "push") == 0;
+    if (argc < ((eq_mode || queue_mode || push_mode) ? 5 : 4)) {
         fprintf(stderr, "usage: funeos-linkpeer SOCKET VIEW KEY|@last [PARENT] [COUNT] [GAP_MS]\n"
                         "       funeos-linkpeer SOCKET pkg FILE\n"
+                        "       funeos-linkpeer SOCKET push FILE SHA256 [STOP]\n"
                         "       funeos-linkpeer SOCKET set KEY=VALUE\n"
                         "       funeos-linkpeer SOCKET eq OUTPUT on|off|KEY\n"
                         "       funeos-linkpeer SOCKET queue remove SLOT\n"
                         "       funeos-linkpeer SOCKET queue move SLOT TO\n"
-                        "SOCKET is a unix socket path or HOST:PORT\n");
+                        "SOCKET is a unix socket path or HOST:PORT\n"
+                        "push sends FILE from the unit's offset, then PKG_END\n"
+                        "with STOP, STOP bytes from that offset and no PKG_END\n"
+                        "a busy unit gets 60 asks, 5 s apart\n"
+                        "push exits 0 stored, 1 link, 2 usage, 3 stopped, 4 refused, 5 busy, 6 aborted, "
+                        "7 not stored, 8 file\n");
         return 2;
     }
+    Bytes sha;
+    std::string st;
+    uint32_t size = 0, limit = 0;
+    if (push_mode) {
+        char* end = nullptr;
+        unsigned long long cut = argc > 5 ? strtoull(argv[5], &end, 10) : 0;
+        if (!hex_bytes(argv[4], sha) || (argc > 5 && (!*argv[5] || *end || !cut || cut > UINT32_MAX))) {
+            fprintf(stderr, "linkpeer: push takes FILE, its SHA256 in hex and a byte count above 0\n");
+            return 2;
+        }
+        limit = (uint32_t)cut;
+        if (!read_trailer(argv[3], st, size)) {
+            fprintf(stderr, "linkpeer: %s has no trailer or its statement is over %zu bytes\n", argv[3], kStatementCap);
+            return 8;
+        }
+    }
     bool pkg_mode = strcmp(argv[2], "pkg") == 0, set_mode = strcmp(argv[2], "set") == 0;
-    uint64_t features = pkg_mode || set_mode ? kRich
-                        : eq_mode            ? kFeatures | 1ull << pr::feature::eq
-                        : queue_mode         ? kFeatures | 1ull << pr::feature::queue
-                                             : kFeatures;
+    uint64_t features = pkg_mode || set_mode || push_mode ? kRich
+                        : eq_mode                         ? kFeatures | 1ull << pr::feature::eq
+                        : queue_mode                      ? kFeatures | 1ull << pr::feature::queue
+                                                          : kFeatures;
     uint8_t view = (uint8_t)atoi(argv[2]);
     std::string key = argv[3], parent = argc > 4 ? argv[4] : "";
     int count = argc > 5 ? atoi(argv[5]) : 1, gap = argc > 6 ? atoi(argv[6]) : 0;
@@ -474,10 +645,12 @@ int main(int argc, char** argv)
         fprintf(stderr, "linkpeer: no HELLO reply\n");
         return 1;
     }
-    if ((pkg_mode || set_mode) && !rich(p, f))
+    if ((pkg_mode || set_mode || push_mode) && !rich(p, f))
         return 1;
     if (pkg_mode)
         return pkg(p, f, argv[3], seq);
+    if (push_mode)
+        return push(p, f, argv[3], sha, st, size, limit, seq);
     if (set_mode)
         return set(p, argv[3], seq);
     if (eq_mode)

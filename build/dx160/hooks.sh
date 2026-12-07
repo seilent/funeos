@@ -5,21 +5,56 @@ hook_kernel() {
         kv)
             awk -v k="$1" '$1 == k {print $2}' "$table"
             ;;
+        fws)
+            awk '$1 == "fw" && $3 == "from" {print $2}' "$table"
+            ;;
+        fv)
+            awk -v f="$1" -v k="$2" '$1 == "fw" && $2 == f && $3 == k {print $4, $5}' "$table"
+            ;;
+        src)
+            local w x
+            read -r w x <<< "$(hook_kernel fv "$1" from)"
+            case $w in
+                parts) echo "$parts/boot.img" ;;
+                ota) echo "$ota/boot.img" ;;
+                *) die "build/dx160/kernel.txt gives firmware $1 no from row of parts or ota" ;;
+            esac
+            ;;
         inputs)
-            avb=$("$repo/build/a105/avb/tools.sh")
             if package bt; then
                 bpp=$(FUNEOS_PKG_ARCH=$arch "$repo/build/pkg/brcm_patchram_plus.sh") ||
                     die "build/pkg/brcm_patchram_plus.sh $arch failed"
             fi
             ;;
         check)
-            local n want size have
-            [[ -f $parts/boot.img ]] || die "no $parts/boot.img, run build/dx160/install.sh parts or set FUNEOS_DX160_PARTS"
-            have=$(md5sum < "$parts/boot.img" | cut -c1-32)
-            want=$(hook_kernel kv boot)
-            [[ $have == "$want" ]] || die "$parts/boot.img md5 $have, build/dx160/kernel.txt has $want"
-            mkdir -p "$dir/cut"
-            python3 - "$parts/boot.img" "$dir/cut" <<'EOF' || die "no kernel and second cut from $parts/boot.img"
+            local f s n want size have
+            [[ -n $(hook_kernel fws) && -z $(hook_kernel fws | sort | uniq -d) &&
+                $(awk '$1 == "fw" && $3 == "from" && $4 == "parts"' "$table" | wc -l) == 1 ]] ||
+                die "build/dx160/kernel.txt names no firmware, one twice, or not one from parts"
+            for f in $(hook_kernel fws); do
+                [[ $f =~ ^[0-9]+(\.[0-9]+)+$ &&
+                    $(awk -v f="$f" '$1 == "fw" && $2 == f {print $3}' "$table" | sort | tr '\n' ' ') == "boot dtb from kernel second " ]] ||
+                    die "build/dx160/kernel.txt firmware $f, want a dotted number with one from, boot, kernel, second and dtb row"
+                s=$(hook_kernel src "$f") || exit 1
+                [[ -f $s ]] || die "no $s, the stock boot of firmware $f: run build/dx160/install.sh parts or set FUNEOS_DX160_PARTS" \
+                    "for the dev unit's cut, FUNEOS_DX160_OTA for the dir of the OTA's boot.img"
+                read -r want size <<< "$(hook_kernel fv "$f" boot)"
+                have=$(md5sum < "$s" | cut -c1-32)
+                [[ $have == "$want" && $(stat -c %s "$s") == "$size" ]] ||
+                    die "$s is md5 $have, $(stat -c %s "$s") bytes; build/dx160/kernel.txt has firmware $f boot $want, $size bytes"
+                hook_kernel cut "$s" "$dir/fw/$f/cut"
+                for n in kernel second; do
+                    read -r want size <<< "$(hook_kernel fv "$f" "$n")"
+                    have=$(md5sum < "$dir/fw/$f/cut/$n" | cut -c1-32)
+                    [[ $have == "$want" && $(stat -c %s "$dir/fw/$f/cut/$n") == "$size" ]] ||
+                        die "the $n cut of $s is md5 $have, $(stat -c %s "$dir/fw/$f/cut/$n") bytes; build/dx160/kernel.txt has" \
+                            "firmware $f $n $want, $size bytes"
+                done
+            done
+            ;;
+        cut)
+            mkdir -p "$2"
+            python3 - "$1" "$2" <<'EOF' || die "no kernel and second cut from $1"
 import struct, sys
 d = open(sys.argv[1], "rb").read()
 ks, rs, ss, page = (struct.unpack_from("<I", d, o)[0] for o in (8, 16, 24, 36))
@@ -28,16 +63,10 @@ at = page + -(-ks // page) * page + -(-rs // page) * page
 open(sys.argv[2] + "/kernel", "wb").write(d[page:page + ks])
 open(sys.argv[2] + "/second", "wb").write(d[at:at + ss])
 EOF
-            for n in kernel second; do
-                read -r want size <<< "$(awk -v k="$n" '$1 == k {print $2, $3}' "$table")"
-                have=$(md5sum < "$dir/cut/$n" | cut -c1-32)
-                [[ $have == "$want" && $(stat -c %s "$dir/cut/$n") == "$size" ]] ||
-                    die "the $n cut of $parts/boot.img is md5 $have, $(stat -c %s "$dir/cut/$n") bytes; build/dx160/kernel.txt has $want, $size bytes"
-            done
             ;;
         entry)
-            mkdir -p "$1"
-            python3 - "$dir/cut/second" "$1" <<'EOF' || die "no rk-kernel.dtb pulled from the cut second"
+            mkdir -p "$2"
+            python3 - "$1" "$2" <<'EOF' || die "no rk-kernel.dtb pulled from $1"
 import struct, sys
 d = open(sys.argv[1], "rb").read()
 magic, ver, cver, hb, toff, eb, n = struct.unpack_from("<4sHHBBBxI", d, 0)
@@ -58,12 +87,12 @@ open(sys.argv[2] + "/stock.dtb", "wb").write(d[at:at + size])
 open(sys.argv[2] + "/entry", "w").write(f"{e} {at} {end}\n")
 EOF
             ;;
-        second)
-            local d=$1 e at end want size have
+        patch)
+            local c=$1 d=$2 e at end
             command -v dtc > /dev/null || die "no dtc on this host, the rk-kernel.dtb patch of the second needs it"
-            hook_kernel entry "$d"
-            dtc -q -I dtb -O dts -o "$d/stock.dts" "$d/stock.dtb" || die "dtc did not read the cut rk-kernel.dtb"
-            python3 - "$d/stock.dts" "$d/new.dts" <<'EOF' || die "the bt-wake-host-pull edits do not apply to the cut rk-kernel.dtb"
+            hook_kernel entry "$c" "$d"
+            dtc -q -I dtb -O dts -o "$d/stock.dts" "$d/stock.dtb" || die "dtc did not read the rk-kernel.dtb of $c"
+            python3 - "$d/stock.dts" "$d/new.dts" <<'EOF' || die "the bt-wake-host-pull edits do not apply to the rk-kernel.dtb of $c"
 import sys
 s = open(sys.argv[1]).read()
 a = "\t\t\tuart0-rts-gpio {\n\t\t\t\trockchip,pins = <0x02 0x1b 0x00 0x92>;\n\t\t\t\tlinux,phandle = <0xa3>;\n\t\t\t\tphandle = <0xa3>;\n\t\t\t};\n"
@@ -77,13 +106,9 @@ assert "bt-wake-host-pull" not in s, "a bt-wake-host-pull node is in the cut"
 s = s.replace(a, a + p).replace(c, c.replace("<0xa2>", "<0xa2 0xa5>").replace("<0xa3>", "<0xa3 0xa5>"))
 open(sys.argv[2], "w").write(s)
 EOF
-            dtc -q -I dts -O dtb -o "$d/new.dtb" "$d/new.dts" || die "dtc did not compile the patched rk-kernel.dtb"
-            read -r want size <<< "$(awk '$1 == "dtb" {print $2, $3}' "$table")"
-            have=$(sha256sum < "$d/new.dtb" | cut -c1-64)
-            [[ $have == "$want" && $(stat -c %s "$d/new.dtb") == "$size" ]] ||
-                die "the patched rk-kernel.dtb is sha256 $have, $(stat -c %s "$d/new.dtb") bytes; build/dx160/kernel.txt has $want, $size bytes"
+            dtc -q -I dts -O dtb -o "$d/new.dtb" "$d/new.dts" || die "dtc did not compile the patched rk-kernel.dtb of $c"
             read -r e at end < "$d/entry"
-            python3 - "$dir/cut/second" "$d/new.dtb" "$d/second" "$e" "$at" "$end" <<'EOF' || die "no second written with the patched rk-kernel.dtb"
+            python3 - "$c" "$d/new.dtb" "$d/second" "$e" "$at" "$end" <<'EOF' || die "no second written with the patched rk-kernel.dtb of $c"
 import struct, sys
 cut, new, out = sys.argv[1:4]
 e, at, end = (int(x) for x in sys.argv[4:7])
@@ -94,6 +119,35 @@ d[at:end] = b + bytes(end - at - len(b))
 struct.pack_into("<I", d, e + 264, len(b))
 open(out, "wb").write(d)
 EOF
+            ;;
+        second)
+            local d=$dir/fw/$1/dtb want size have
+            hook_kernel patch "$dir/fw/$1/cut/second" "$d"
+            read -r want size <<< "$(hook_kernel fv "$1" dtb)"
+            have=$(sha256sum < "$d/new.dtb" | cut -c1-64)
+            [[ $have == "$want" && $(stat -c %s "$d/new.dtb") == "$size" ]] ||
+                die "the patched rk-kernel.dtb of firmware $1 is sha256 $have, $(stat -c %s "$d/new.dtb") bytes;" \
+                    "build/dx160/kernel.txt has $want, $size bytes"
+            ;;
+        image)
+            local s n
+            s=$(hook_kernel src "$1") || exit 1
+            hook_kernel second "$1"
+            python3 - "$s" "$dir/fw/$1/cut/kernel" "$dir/ramdisk.img" "$dir/fw/$1/dtb/second" "$2" <<'EOF' || die "no ${2##*/} written"
+import struct, sys
+stock, kern, rd, sec, out = sys.argv[1:6]
+h = bytearray(open(stock, "rb").read(2048))
+k, r, s = (open(p, "rb").read() for p in (kern, rd, sec))
+assert h[:8] == b"ANDROID!" and struct.unpack_from("<I", h, 36)[0] == 2048, "no Android boot image with 2048 byte pages"
+assert struct.unpack_from("<I", h, 8)[0] == len(k) and struct.unpack_from("<I", h, 24)[0] == len(s), \
+    "the stock header's kernel or second size is not the cut's"
+struct.pack_into("<I", h, 16, len(r))
+open(out, "wb").write(bytes(h) + b"".join(x + bytes(-len(x) % 2048) for x in (k, r, s)))
+EOF
+            python3 "$repo/build/dx160/rkid.py" fix "$2" > /dev/null || die "rkid.py fix of ${2##*/} failed"
+            python3 "$repo/build/dx160/rkid.py" check "$2" > /dev/null || die "rkid.py check refuses ${2##*/}"
+            n=$(stat -c %s "$2")
+            (( n <= boot_max )) || die "${2##*/} $n bytes, the boot partition holds $boot_max"
             ;;
         files)
             local f n v p s m
@@ -132,51 +186,60 @@ EOF
             done
             ;;
         pack)
-            local rd=$dir/ramdisk.img ko ro so to osv osp n mk
-            rm -f "$out/boot.img" "$out/verified.txt"
+            local rd=$dir/ramdisk.img f s p n imgs=()
+            for f in $(hook_kernel fws); do
+                imgs+=("boot-$f.img")
+            done
+            for f in boot.img "${imgs[@]}" verified.txt; do
+                rm -f "$out/$f"
+            done
             hook_kernel check
-            hook_kernel second "$dir/dtb"
             stage_inputs
             [[ -f $out/system.img ]] || die "no $out/system.img, run build/dx160/fw.sh rootfs"
             stage_ramdisk "$dir/ramdisk.files" "$dir/rd"
             python3 "$repo/build/lib/cpio.py" write "$dir/ramdisk.files" "$dir/rd" "$epoch" "$rd" || die "ramdisk.img: cpio.py write failed"
             truncate -s %4 "$rd"
-            read -r ko ro so to <<< "$(conf boot_offsets)"
-            read -r osv osp <<< "$(conf boot_os)"
-            python3 "$avb/mkbootimg.py" --header_version 0 --kernel "$dir/cut/kernel" --ramdisk "$rd" --second "$dir/dtb/second" \
-                --base "$(conf boot_base)" --kernel_offset "$ko" --ramdisk_offset "$ro" --second_offset "$so" --tags_offset "$to" \
-                --pagesize "$(conf boot_page)" --os_version "$osv" --os_patch_level "$osp" --cmdline "$(conf cmdline_stock)" \
-                -o "$out/boot.img"
-            python3 "$repo/build/dx160/rkid.py" fix "$out/boot.img" > /dev/null || die "rkid.py fix of boot.img failed"
-            python3 "$repo/build/dx160/rkid.py" check "$out/boot.img" > /dev/null || die "rkid.py check refuses boot.img"
-            n=$(stat -c %s "$out/boot.img")
-            (( n <= boot_max )) || die "boot.img $n bytes, the boot partition holds $boot_max"
-            mk=$(md5sum < "$avb/mkbootimg.py" | cut -c1-32)
+            for f in $(hook_kernel fws); do
+                hook_kernel image "$f" "$out/boot-$f.img"
+            done
+            p=$(awk '$1 == "fw" && $3 == "from" && $4 == "parts" {print $2}' "$table")
+            cp "$out/boot-$p.img" "$out/boot.img"
             {
-                echo "kernel $(hook_kernel kv kernel) second $(hook_kernel kv second) from $parts/boot.img $(hook_kernel kv boot)"
-                echo "rk-kernel.dtb $(md5sum < "$dir/dtb/stock.dtb" | cut -c1-32) as cut, $(md5sum < "$dir/dtb/new.dtb" | cut -c1-32) with bt-wake-host-pull," \
-                    "second $(md5sum < "$dir/dtb/second" | cut -c1-32), the dtb second: its logos as cut"
+                for f in $(hook_kernel fws); do
+                    s=$(hook_kernel src "$f") || exit 1
+                    echo "firmware $f: kernel $(hook_kernel fv "$f" kernel | cut -d' ' -f1) second $(hook_kernel fv "$f" second | cut -d' ' -f1)" \
+                        "from $s $(hook_kernel fv "$f" boot | cut -d' ' -f1)"
+                    echo "firmware $f: rk-kernel.dtb $(md5sum < "$dir/fw/$f/dtb/stock.dtb" | cut -c1-32) as cut," \
+                        "$(md5sum < "$dir/fw/$f/dtb/new.dtb" | cut -c1-32) with bt-wake-host-pull, second" \
+                        "$(md5sum < "$dir/fw/$f/dtb/second" | cut -c1-32), the dtb second: its logos as cut"
+                    echo "firmware $f: boot-$f.img $(stat -c %s "$out/boot-$f.img") bytes, the stock header but ramdisk_size and id"
+                done
+                echo "boot.img the boot-$p.img of firmware $p, the dev unit's cut"
                 echo "release $(hook_kernel name)"
-                echo "cmdline $(conf cmdline_stock)"
                 echo "ramdisk $(stat -c %s "$rd") bytes, $(wc -l < "$dir/ramdisk.files") entries"
-                echo "mkbootimg.py md5 $mk, the kit 1 copy eb8e4d08d9f9b9237346b856c95afd7f: $([[ $mk == eb8e4d08d9f9b9237346b856c95afd7f ]] && echo equal || echo differs)"
             } > "$out/build.txt"
-            (cd "$out" && md5sum boot.img system.img > md5.txt)
+            (cd "$out" && md5sum boot.img "${imgs[@]}" system.img > md5.txt)
+            n=$(stat -c %s "$out/boot.img")
             echo "fw-dx160: packed $out, boot.img $n of $boot_max bytes:"
             sed 's/^/fw-dx160:   /' "$out/md5.txt" "$out/build.txt"
             ;;
         verify)
-            local f want size
+            local f s want size p
             [[ -f $out/boot.img && -f $out/md5.txt ]] || die "no $out/boot.img, run build/dx160/fw.sh all"
             (cd "$out" && md5sum -c --quiet md5.txt) || die "md5.txt does not match the images"
-            rm -rf "$t"
+            p=$(awk '$1 == "fw" && $3 == "from" && $4 == "parts" {print $2}' "$table")
+            cmp -s "$out/boot.img" "$out/boot-$p.img" || die "boot.img is not boot-$p.img, the image of the dev unit's firmware $p"
+            rm -rf "${t:?}"
             mkdir -p "$t"
-            hook_kernel entry "$t"
-            read -r want size <<< "$(awk '$1 == "dtb" {print $2, $3}' "$table")"
-            python3 - "$out/boot.img" "$parts/boot.img" "$dir/cut/kernel" "$dir/cut/second" "$dir/ramdisk.img" "$boot_max" \
-                "$t/entry" "$want" "$size" <<'EOF' || die "boot.img check failed"
+            for f in $(hook_kernel fws); do
+                s=$(hook_kernel src "$f") || exit 1
+                [[ -f $out/boot-$f.img ]] || die "no $out/boot-$f.img, run build/dx160/fw.sh pack"
+                hook_kernel entry "$dir/fw/$f/cut/second" "$t/fw/$f"
+                read -r want size <<< "$(hook_kernel fv "$f" dtb)"
+                python3 - "$out/boot-$f.img" "$s" "$dir/fw/$f/cut/kernel" "$dir/fw/$f/cut/second" "$dir/ramdisk.img" "$boot_max" \
+                    "$t/fw/$f/entry" "$want" "$size" "$f" <<'EOF' || die "boot-$f.img check failed"
 import hashlib, struct, sys
-img, stock, kern, sec, rd, cap, ent, dsha, dsize = sys.argv[1:10]
+img, stock, kern, sec, rd, cap, ent, dsha, dsize, fw = sys.argv[1:11]
 b = open(img, "rb").read()
 a = open(stock, "rb").read(2048)
 k, s, r = (open(p, "rb").read() for p in (kern, sec, rd))
@@ -197,24 +260,31 @@ assert ss == len(s) and struct.unpack_from("<I", c, e + 264)[0] == n and hashlib
 assert c[:e + 264] == s[:e + 264] and c[e + 268:ds] == s[e + 268:ds] and c[ds + n:end] == bytes(end - ds - n) and c[end:] == s[end:], \
     "second bytes beyond rk-kernel.dtb, its zero fill and its size differ from the cut"
 assert len(b) == at + -(-ss // page) * page and len(b) <= int(cap), f"{len(b)} bytes"
-print(f"fw-dx160: boot.img v0, header as the stock boot cut but ramdisk_size and id, kernel {ks} bytes equal to the cut,"
-      f" second {ss} bytes the dtb second: equal to the cut, its logos too, but rk-kernel.dtb, the patched dtb of"
-      f" sha256 {dsha[:16]} and {n} bytes, and its size, ramdisk {rs} bytes, {len(b)} of {cap} bytes")
+print(f"fw-dx160: boot-{fw}.img v0, header as firmware {fw}'s stock boot but ramdisk_size and id, kernel {ks} bytes"
+      f" equal to its cut, second {ss} bytes the dtb second: equal to its cut, its logos too, but rk-kernel.dtb, the"
+      f" patched dtb of sha256 {dsha[:16]} and {n} bytes, and its size, ramdisk {rs} bytes, {len(b)} of {cap} bytes")
 EOF
-            python3 "$repo/build/dx160/rkid.py" check "$out/boot.img" > /dev/null || die "rkid.py check refuses boot.img"
-            python3 "$repo/build/lib/cpio.py" check "$dir/ramdisk.files" "$out/boot.img" "$epoch" || die "boot.img ramdisk check failed"
+                python3 "$repo/build/dx160/rkid.py" check "$out/boot-$f.img" > /dev/null || die "rkid.py check refuses boot-$f.img"
+                python3 "$repo/build/lib/cpio.py" check "$dir/ramdisk.files" "$out/boot-$f.img" "$epoch" ||
+                    die "boot-$f.img ramdisk check failed"
+            done
             ! grep -qE '^\./(usr/bin/adbd|etc/init\.d/S05adb|usr/bin/funeos) ' "$dir/ramdisk.files" ||
                 die "the ramdisk holds adbd, S05adb or the player"
             for f in init usr/bin/funeos-early usr/libexec/funeos-stage.sh etc/funeos/board; do
                 grep -q "^\./$f f " "$dir/ramdisk.files" || die "no /$f in the ramdisk"
             done
-            echo "fw-dx160: rkid.py check ok, ramdisk /init the early stage with funeos-early, funeos-stage.sh and the board file, no adbd"
+            echo "fw-dx160: rkid.py check ok, boot.img the boot-$p.img of the dev unit's firmware, ramdisk /init the early stage" \
+                "with funeos-early, funeos-stage.sh and the board file, no adbd"
             ;;
         name)
-            echo "$(hook_kernel kv release) $(hook_kernel kv version)"
+            echo "$(hook_kernel kv release), iBasso firmware" $(hook_kernel fws)
             ;;
         imglist)
+            local f
             echo "$out/boot.img $out/md5.txt $out/build.txt $out/verified.txt"
+            for f in $(hook_kernel fws); do
+                echo "$out/boot-$f.img"
+            done
             ;;
         dirs) ;;
         *)
@@ -223,13 +293,57 @@ EOF
     esac
 }
 
+upt_facts() {
+    local f s
+    seq=$(cat "$o/seq")
+    ver=$(tag_of "$o/$arch/funeos")
+    [[ $ver =~ ^[A-Za-z0-9._+-]+$ ]] || die "$o/$arch/funeos carries no single FUNEOS_VERSION"
+    [[ -z $prev || -z $first ]] || die "FUNEOS_DX160_FIRST and FUNEOS_DX160_PREV both set: a first release has no previous ${upt##*/}"
+    ((seq == 0)) || [[ -n $prev || $first == "$ver" ]] ||
+        die "seq $seq with no FUNEOS_DX160_PREV: set it to the previous release's ${upt##*/}, or FUNEOS_DX160_FIRST=$ver for the first release"
+    changes=$(awk '$1 == "./etc/funeos/changes" && $2 == "f" {print $5}' "$dir/$b.files")
+    [[ -n $changes && -f $changes ]] || die "$b.files: no etc/funeos/changes"
+    fwargs=()
+    for f in $(hook_kernel fws); do
+        s=$(hook_kernel src "$f") || exit 1
+        fwargs+=("$f" "$s" "$out/boot-$f.img")
+    done
+}
+
 hook_pack() {
+    local seq ver changes fwargs
     case $1 in
+        upt)
+            [[ -f $out/system.img && -f $out/md5.txt ]] || die "no $out/system.img or $out/md5.txt, run build/dx160/fw.sh pack"
+            (cd "$out" && md5sum -c --quiet md5.txt) || die "md5.txt does not match the images, run build/dx160/fw.sh pack"
+            upt_facts
+            rm -f "$upt" "$upt.sig"
+            python3 -I "$repo/build/dx160/upt.py" pack "$seq" "$(hook_kernel kv release)" "$changes" "$out/system.img" \
+                "$repo/build/dx160/logo.bmp.gz" "$table" "$repo/build/dx160/installer.txt" "$upt" "${prev:--}" \
+                "${fwargs[@]}" || die "${upt##*/} not written"
+            sed -i '/^upt /d' "$out/build.txt"
+            echo "upt ${upt##*/} sha256 $(sha256sum < "$upt" | cut -c1-64) md5 $(md5sum < "$upt" | cut -c1-32)" >> "$out/build.txt"
+            echo "fw-dx160: $upt $(stat -c %s "$upt") bytes, seq $seq, version $ver, unsigned until build/sign/fw-sign.sh signs a tagged release"
+            ;;
+        verify)
+            [[ -f $upt ]] || die "no $upt, run build/dx160/fw.sh upt"
+            upt_facts
+            grep -qxF "upt ${upt##*/} sha256 $(sha256sum < "$upt" | cut -c1-64) md5 $(md5sum < "$upt" | cut -c1-32)" "$out/build.txt" ||
+                die "$out/build.txt has no upt line for these bytes of $upt"
+            [[ ! -e $upt.sig ]] || ((seq > 0)) || die "$upt.sig beside a seq 0 ${upt##*/}"
+            python3 -I "$repo/build/dx160/upt.py" table "$repo/build/dx160/installer.txt" || die "build/dx160/installer.txt does not check"
+            python3 -I "$repo/build/dx160/upt.py" check "$seq" "$(hook_kernel kv release)" "$changes" "$out/system.img" \
+                "$repo/build/dx160/logo.bmp.gz" "$table" "$repo/build/dx160/installer.txt" "$upt" "${prev:--}" \
+                "${fwargs[@]}" || die "${upt##*/} check failed"
+            ;;
         summary)
             (cd "$out" && md5sum -c --quiet md5.txt && cp md5.txt verified.txt.tmp && mv -f verified.txt.tmp verified.txt) ||
                 die "verified.txt not written"
             echo "fw-dx160: verified.txt, the images install.sh takes:"
             sed 's/^/fw-dx160:   /' "$out/verified.txt"
+            ;;
+        imglist)
+            echo "$upt"
             ;;
     esac
 }
@@ -338,4 +452,20 @@ cmd_data() {
     rm -f "$d/data.list"
     echo "fw-dx160: $d/data.img $(conf data_size) bytes with a journal, .funeos-data dx160, funeos/settings.ini usbDebug=on 600," \
         "md5 $(md5sum < "$d/data.img" | cut -c1-32)"
+}
+
+cmd_rows() {
+    local f=$1 s=$2 d=$dir/rows n
+    [[ $f =~ ^[0-9]+(\.[0-9]+)+$ ]] || die "rows: firmware $f, want a dotted number"
+    [[ -f $s ]] || die "rows: no $s"
+    rm -rf "${d:?}"
+    hook_kernel cut "$s" "$d/cut"
+    hook_kernel patch "$d/cut/second" "$d/dtb"
+    echo "fw $f boot $(md5sum < "$s" | cut -c1-32) $(stat -c %s "$s")"
+    for n in kernel second; do
+        echo "fw $f $n $(md5sum < "$d/cut/$n" | cut -c1-32) $(stat -c %s "$d/cut/$n")"
+    done
+    echo "fw $f dtb $(sha256sum < "$d/dtb/new.dtb" | cut -c1-64) $(stat -c %s "$d/dtb/new.dtb")"
+    python3 -I "$repo/build/dx160/upt.py" head "$f" "$s" || die "rows: upt.py head refuses $s"
+    rm -rf "${d:?}"
 }

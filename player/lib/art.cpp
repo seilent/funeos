@@ -4113,35 +4113,9 @@ std::vector<ArtSource> ArtService::track_sources(const Snapshot* s, uint32_t tra
     const LibTrack& t = s->track(track);
     if (id)
         *id = t.id;
-    PathRec pr;
-    if (t.art_kind && s->path(track, pr)) {
-        ArtSource a;
-        a.path = card_root_ + "/" + pr.path;
-        a.off = t.art_off;
-        a.len = t.art_len;
-        a.kind = (ArtKind)t.art_kind;
-        a.mtime = pr.mtime;
-        a.size = pr.size;
-        srcs.push_back(a);
-    }
+    srcs = art_sources(*s, track, card_root_);
     if (t.album < s->albums()) {
         const LibAlbum& al = s->album(t.album);
-        if (al.art_track != kNone && al.art_kind && s->path(al.art_track, pr)) {
-            std::string rel = pr.path;
-            if (al.art_name != kNone) {
-                size_t k = rel.rfind('/');
-                rel = (k == std::string::npos ? "" : rel.substr(0, k + 1)) + s->str(al.art_name);
-            }
-            ArtSource a;
-            a.path = card_root_ + "/" + rel;
-            a.off = al.art_off;
-            a.len = al.art_len;
-            a.kind = (ArtKind)al.art_kind;
-            a.mtime = al.art_mtime;
-            a.size = al.art_size;
-            if (srcs.empty() || a.path != srcs[0].path || a.off != srcs[0].off)
-                srcs.push_back(a);
-        }
         uint64_t key = store && !al.art_kind ? album_key(*s, t.album) : 0;
         uint32_t size = 0, mtime = 0;
         if (key && cover_ix_.meta_of(key, size, mtime)) {

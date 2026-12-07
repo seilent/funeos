@@ -25,6 +25,8 @@ constexpr uint8_t kChaptered = 8;
 constexpr uint8_t kChapterSplit = 16;
 constexpr uint8_t kNoAlbumTag = 32;
 
+enum class Cid : uint8_t { Pending, Computed, Failed, None };
+
 struct LibTrack {
     uint64_t id;
     uint32_t title, artist, genre, mbid;

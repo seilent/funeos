@@ -1156,8 +1156,9 @@ struct Base64 {
 };
 
 void ogg_picture_value(OggPackets& p, uint64_t chars, uint64_t at, Tags& t, int& best, uint64_t target,
-                       std::vector<uint8_t>* image)
+                       std::vector<uint8_t>* image, uint64_t size)
 {
+    uint64_t from = image ? p.tell() : 0;
     Base64 b{p, chars};
     auto get = [&b](uint64_t o, void* d, size_t k) { return b.get(o, d, k); };
     int type;
@@ -1165,8 +1166,10 @@ void ogg_picture_value(OggPackets& p, uint64_t chars, uint64_t at, Tags& t, int&
     if ((!image || at == target) && picture_block(get, 0, chars / 4 * 3, type, data, n) && n >= 8 &&
         n <= kOggArtCap) {
         if (image) {
-            image->resize((size_t)n);
-            if (!b.get(data, image->data(), image->size()) || art_kind_of(image->data(), image->size()) == ArtKind::None)
+            if ((data + n + 2) / 3 * 4 <= (size > from ? size - from : 0))
+                image->resize((size_t)n);
+            if (image->empty() || !b.get(data, image->data(), image->size()) ||
+                art_kind_of(image->data(), image->size()) == ArtKind::None)
                 image->clear();
         } else {
             uint8_t head[8];
@@ -1237,7 +1240,7 @@ bool ogg(const Reader& r, Tags& t, uint64_t target, std::vector<uint8_t>* image)
             if (p.read(key, kn) != kn)
                 break;
             if (kn == kPictureKeyLen && strncasecmp(key, kPictureKey, kn) == 0) {
-                ogg_picture_value(p, len - kn, at, t, best, target, image);
+                ogg_picture_value(p, len - kn, at, t, best, target, image, r.size);
                 if (image && at == target)
                     return true;
             } else if (image || len > kTextCap || (r.lyrics && (len > kLyricRaw || !lyrics_key(key, kn)))) {

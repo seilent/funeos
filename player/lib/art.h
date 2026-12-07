@@ -21,6 +21,7 @@
 #include "../gfx/canvas.h"
 #include "../sig/sig.h"
 #include "arena.h"
+#include "artid.h"
 #include "artstore.h"
 #include "bootlogo.h"
 #include "cards.h"
@@ -80,16 +81,6 @@ struct ArtJpeg {
     int side = 0;
     uint32_t crc = 0;
     size_t arena_peak = 0;
-};
-
-struct ArtSource {
-    uint64_t id = 0;
-    std::string path;
-    uint32_t off = 0, len = 0;
-    ArtKind kind = ArtKind::None;
-    int64_t mtime = 0, size = 0;
-    uint32_t want = ~0u;
-    bool thumbs = true;
 };
 
 struct Thumbs {

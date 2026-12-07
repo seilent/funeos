@@ -82,6 +82,8 @@ lib/arena.cpp
 lib/arena.h
 lib/artfs.cpp
 lib/artfs.h
+lib/artid.cpp
+lib/artid.h
 lib/artkeys.h
 lib/artrules.txt
 lib/artstore.cpp
@@ -111,6 +113,7 @@ lib/lrcstore.cpp
 lib/lrcstore.h
 lib/m3u.cpp
 lib/m3u.h
+lib/md5.h
 lib/ogg.cpp
 lib/ogg.h
 lib/persist.cpp

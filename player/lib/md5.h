@@ -78,7 +78,7 @@ struct Md5 {
         }
     }
 
-    std::string hex()
+    void digest(uint8_t out[16])
     {
         uint64_t bits = len * 8;
         uint8_t pad = 0x80;
@@ -90,14 +90,21 @@ struct Md5 {
         for (int i = 0; i < 8; i++)
             l[i] = (uint8_t)(bits >> (8 * i));
         update(l, 8);
+        for (int k = 0; k < 4; k++)
+            for (int i = 0; i < 4; i++)
+                out[k * 4 + i] = (uint8_t)(h[k] >> (8 * i));
+    }
+
+    std::string hex()
+    {
+        uint8_t d[16];
+        digest(d);
         static const char* x = "0123456789abcdef";
         std::string out;
-        for (uint32_t v : h)
-            for (int i = 0; i < 4; i++) {
-                uint8_t b = (uint8_t)(v >> (8 * i));
-                out += x[b >> 4];
-                out += x[b & 15];
-            }
+        for (uint8_t b : d) {
+            out += x[b >> 4];
+            out += x[b & 15];
+        }
         return out;
     }
 };

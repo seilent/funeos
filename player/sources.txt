@@ -52,6 +52,7 @@ lib gfx/xform.cpp
 lib lib/arena.cpp
 lib lib/remote.cpp
 lib lib/art.cpp
+lib lib/artid.cpp
 lib lib/artstore.cpp
 lib lib/artfs.cpp
 lib lib/render.cpp

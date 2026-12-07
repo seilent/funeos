@@ -1,3 +1,5 @@
+artid.cpp
+artid.h
 crc.h
 cue.cpp
 cue.h

@@ -8610,8 +8610,8 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     }
     int sp = pitch_of(ss.px);
     bool sub_cut = false, ruby_cut = false, lead_cut = false;
-    uint32_t main_kept = 0, sub_kept = 0, ruby_text = 0;
-    std::vector<MvRow> rows, under;
+    uint32_t main_kept = 0, sub_kept = 0, ruby_text = 0, two_kept = UINT32_MAX;
+    std::vector<MvRow> rows, under, two;
     s.grow = lay->widen_long && l.hold >= ms(lay->widen_after_ms) ? lay->widen_long : lay->widen;
     int across = kind == MvKind::Small && s.grow ? (int)((int64_t)width * kOne / (kOne + s.grow)) : width;
     if (look.engine && kind == MvKind::Big && lay->part[0].place == MvPlace::Edge)
@@ -8635,9 +8635,15 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             }
             sub_cut = true;
         }
+        mv_rows(ss, sub, across, two, true);
+        if (two.size() > 2) {
+            two.resize(2);
+            two.back().run = mv_dots(ss, sub.substr(two.back().b), across, {}, &two_kept);
+        }
     }
-    uint32_t sub_text = (uint32_t)(vert ? vsub : sub_cut ? under.back().b + sub_kept : sub.size());
-    if (a.r0 && sub_text < a.r0->text[1])
+    uint32_t sub_text = (uint32_t)(vert ? vsub : sub_cut ? under.back().b + sub_kept : sub.size()),
+             two_text = two.empty() ? 0 : (uint32_t)(two_kept != UINT32_MAX ? two.back().b + two_kept : sub.size());
+    if (a.r0 && std::max(sub_text, two_text) < a.r0->text[1])
         return false;
     int room = span - (sub.empty() ? 0 : std::max<int>(1, (int)under.size()) * sp);
     bool shared = look.engine && lay->share && l.parts > 1;
@@ -8848,6 +8854,13 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         f.capped = !vert && tries[chose].capped;
         f.narrow = narrow;
         return true;
+    }
+    if (int more = (int)(two.size() - std::min(two.size(), under.size())) * sp,
+        tall = (int)rows.size() * row_pitch(st.px) + head_x(st.px);
+        two.size() > 1 && held && (tries[chose].capped ? tall <= band - more : tall <= room - more)) {
+        under = std::move(two);
+        sub_cut = two_kept != UINT32_MAX;
+        sub_text = (uint32_t)(sub_cut ? under.back().b + two_kept : sub.size());
     }
     int pitch = row_pitch(st.px);
     std::vector<MvGlyph>& g = s.g;

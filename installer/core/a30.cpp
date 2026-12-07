@@ -1089,7 +1089,7 @@ A30Source fat_source(const std::vector<uint8_t>& img)
 
 struct Ext4 {
     Mtk& m;
-    uint64_t base, span, blocks = 0, nodes = 0;
+    uint64_t base, span, blocks = 0, nodes = 0, mapped = 0;
     uint32_t bs = 0, ipg = 0, inodes = 0, isz = 0, dsz = 32, first = 0, incompat = 0;
     MtkError err;
     const char* why = nullptr;
@@ -1185,6 +1185,9 @@ bool ext_map(Ext4& x, const uint8_t* node, size_t room, int depth, std::string& 
             continue;
         }
         uint32_t len = u16(e + 4), blank = len > 32768;
+        if (lb < x.mapped)
+            return ext_fail(x, "an extent tree it does not read");
+        x.mapped = lb + len - blank * 32768;
         for (uint32_t k = 0; k < len - blank * 32768 && (lb + k) * x.bs < out.size(); k++) {
             if (!blank && !ext_block(x, start + k, b))
                 return false;
@@ -1204,6 +1207,7 @@ bool ext_file(Ext4& x, const std::vector<uint8_t>& ino, uint64_t max, std::strin
     int depth = (int)((uint32_t)ino[0x28 + 6] | (uint32_t)ino[0x28 + 7] << 8);
     out.assign((size_t)size, '\0');
     x.nodes = (size + x.bs - 1) / x.bs + depth;
+    x.mapped = 0;
     return ext_map(x, &ino[0x28], 60, depth, out);
 }
 

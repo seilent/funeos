@@ -1007,6 +1007,7 @@ private:
         std::vector<uint8_t> spot;
         CoverRuns spot_runs;
         std::atomic<bool> done{false};
+        std::vector<int> big;
     };
     std::shared_ptr<MvSprites> mv_sprites_;
     uint32_t mv_blur_gen_ = 0;

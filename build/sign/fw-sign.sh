@@ -20,11 +20,9 @@ tag=$1 board=$2 a=$(cd "$3" && pwd) b=$(cd "$4" && pwd)
 resign=${FUNEOS_SIGN_RESIGN:-}
 [[ -z $resign || $resign =~ ^[0-9a-f]{64}$ ]] || die "FUNEOS_SIGN_RESIGN $resign is not a .sig sha256"
 . "$repo/player/dev/boards.sh"
-board_facts "$board" 2> /dev/null && "$repo/build/lib/facts.sh" "$board" >&2 &&
-    name=$("$repo/build/lib/trait.sh" "$board" kUpdateFile) && [[ -n $name ]] &&
-    kind=$("$repo/build/lib/trait.sh" "$board" kUpdateKind) ||
+board_facts "$board" 2> /dev/null && "$repo/build/lib/facts.sh" "$board" >&2 && kind_file "$repo" "$board" ||
     die "board $board, want a board of player/board/boards.txt with an update file"
-kind_form "$kind"
+name=$kf_name
 seq=$("$repo/build/sign/fwseq.sh" "$tag")
 [[ $seq != 0 ]] || die "$tag gives no seq"
 mirrors

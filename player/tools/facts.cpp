@@ -27,9 +27,10 @@ constexpr None kGlLibDir{}, kGlLibs{}, kGlVersion{}, kGlOom{}, kGlAsBaseKb{}, kG
 constexpr None kFbPeriodNs{}, kFbLatchNs{};
 constexpr None kDataUuid{};
 #ifdef FD_FACTS_VALUES
-constexpr None kGlBufDir{};
+constexpr None kGlBufDir{}, kSignFile{};
 #else
 constexpr const char* kGlBufDir = nullptr;
+constexpr const char* kSignFile = "";
 #endif
 }
 using namespace absent;
@@ -471,8 +472,8 @@ int values()
     FD_TRAIT(kDataMode) FD_TRAIT(kDataUuid)
     FD_TRAIT(kMtpUsbBuffer) FD_TRAIT(kMkfs) FD_TRAIT(kMkfsLabel) FD_TRAIT(kMkfsExcl) FD_TRAIT(kMkfsAlign)
     FD_TRAIT(kFatClusterCap) FD_TRAIT(kFormatK) FD_TRAIT(kUpdateKind)
-    FD_TRAIT(kUpdateFile) FD_TRAIT(kUpdateOther) FD_TRAIT(kRecoveryNames) FD_TRAIT(kUpdateProduct) FD_TRAIT(kDeviceName)
-    FD_TRAIT(kPlayerPkg) FD_TRAIT(kPlayerFile)
+    FD_TRAIT(kUpdateFile) FD_TRAIT(kSignFile) FD_TRAIT(kUpdateOther) FD_TRAIT(kRecoveryNames) FD_TRAIT(kUpdateProduct)
+    FD_TRAIT(kDeviceName) FD_TRAIT(kPlayerPkg) FD_TRAIT(kPlayerFile)
     FD_TRAIT(kUsbMaker) FD_TRAIT(kGpuCounts) FD_TRAIT(kGpuCountsTileGlow) FD_TRAIT(kSetupDisk) FD_TRAIT(kGlId)
     FD_TRAIT(kSetupForm)
     FD_TRAIT(kGlLibDir) FD_TRAIT(kGlLibs) FD_TRAIT(kGlVersion) FD_TRAIT(kGlOom) FD_TRAIT(kGlAsBaseKb)
@@ -545,6 +546,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kCardHost", board::kCardHost);
     text("kUpdateKind", name(board::kUpdateKind));
     text("kUpdateFile", board::kUpdateFile);
+    text("kSignFile", board::kSignFile);
     list("kRecoveryNames", board::kRecoveryNames);
     flag("kPlayerPkg", board::kPlayerPkg);
     text("kPlayerFile", board::kPlayerFile);

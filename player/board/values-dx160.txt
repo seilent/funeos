@@ -255,6 +255,7 @@ trait kFatClusterCap 33554432
 trait kFormatK 0
 trait kUpdateKind None
 trait kUpdateFile ""
+trait kSignFile "dx160.upt"
 trait kUpdateOther ""
 trait kRecoveryNames {""}
 trait kUpdateProduct ""

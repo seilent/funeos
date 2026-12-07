@@ -262,6 +262,7 @@ constexpr uint32_t kFatClusterCap = 32u << 20;
 constexpr bool kFormatK = false;
 constexpr UpdateKind kUpdateKind = UpdateKind::None;
 constexpr const char* kUpdateFile = "";
+constexpr const char* kSignFile = "dx160.upt";
 constexpr const char* kUpdateOther = "";
 constexpr const char* kRecoveryNames[] = {""};
 constexpr const char* kUpdateProduct = "";

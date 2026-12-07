@@ -2,6 +2,7 @@
 
 #include <cstdarg>
 
+#include "journal.h"
 #include "os.h"
 
 namespace fd::inst {
@@ -32,10 +33,7 @@ bool Log::open(const std::string& path)
 
 void Log::line(const std::string& text)
 {
-    std::string l = utc_text(clock_.unix_s()) + " " + text;
-    for (char& c : l)
-        if ((unsigned char)c < 0x20 || c == 0x7f)
-            c = ' ';
+    std::string l = clean_text(utc_text(clock_.unix_s()) + " " + text, " ", "");
     tail_.push_back(l);
     if (tail_.size() > kLogTail)
         tail_.pop_front();

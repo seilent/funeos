@@ -5,6 +5,7 @@
 #include <sstream>
 #include <system_error>
 
+#include "backup.h"
 #include "os.h"
 #include "unit.h"
 
@@ -59,20 +60,34 @@ bool stamp_form(const std::string& v)
     return true;
 }
 
-std::string shown_text(const std::string& text, bool lines)
+std::string clean_text(const std::string& text, const char* put, const std::string& keep)
 {
     std::string s;
-    for (size_t i = 0; i < text.size(); i++) {
-        unsigned char c = (unsigned char)text[i], d = i + 1 < text.size() ? (unsigned char)text[i + 1] : 0;
-        if (c == 0xc2 && d >= 0x80 && d <= 0x9f)
-            i++;
-        else if ((lines && c == '\n') || (c >= 0x20 && c != 0x7f))
-            s += (char)c;
+    for (size_t i = 0; i < text.size();) {
+        uint32_t c = 0;
+        size_t n = utf8_at(text, i, c);
+        bool bad = !n || (c < 0x20 && keep.find((char)c) == std::string::npos) || (c >= 0x7f && c <= 0x9f) ||
+                   c == 0x61c || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || c == 0x2028 ||
+                   c == 0x2029 || (c >= 0x2066 && c <= 0x2069) || c == 0xfeff;
+        if (bad)
+            s += put;
+        else
+            s.append(text, i, n);
+        i += n ? n : 1;
     }
     return s;
 }
 
-std::string journal_shown(const std::string& text) { return shown_text(text, false).substr(0, 80); }
+std::string shown_text(const std::string& text, bool lines) { return clean_text(text, "", lines ? "\n" : ""); }
+
+std::string journal_shown(const std::string& text)
+{
+    std::string s = shown_text(text, false);
+    size_t cut = std::min<size_t>(s.size(), 80);
+    while (cut < s.size() && ((unsigned char)s[cut] & 0xc0) == 0x80)
+        cut--;
+    return s.substr(0, cut);
+}
 
 bool journal_key_ok(const std::string& key)
 {

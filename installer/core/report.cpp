@@ -79,23 +79,7 @@ size_t path_end(const std::string& l, size_t at, size_t from)
     return end == std::string::npos ? l.size() : end;
 }
 
-std::string cleaned(const std::string& s)
-{
-    std::string out;
-    for (size_t i = 0; i < s.size();) {
-        uint32_t c = 0;
-        size_t n = utf8_at(s, i, c);
-        bool bad = !n || (c < 0x20 && c != '\t') || (c >= 0x7f && c <= 0x9f) || c == 0x61c ||
-                   (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || c == 0x2028 || c == 0x2029 ||
-                   (c >= 0x2066 && c <= 0x2069) || c == 0xfeff;
-        if (bad)
-            out += kFffd;
-        else
-            out.append(s, i, n);
-        i += n ? n : 1;
-    }
-    return out;
-}
+std::string cleaned(const std::string& s) { return clean_text(s, kFffd, "\t"); }
 
 void put_folder(std::string& l, const std::pair<std::string, std::string>& f, bool below)
 {
@@ -304,11 +288,21 @@ Scrub scrub_of(const ReportIn& in, const std::string& head)
         s.users.push_back(base);
     std::sort(s.users.begin(), s.users.end(),
               [](const std::string& a, const std::string& b) { return a.size() > b.size(); });
-    for (auto& f : s.folders) {
-        f.first = lower(cleaned(f.first));
-        while (!f.first.empty() && is_sep(f.first.back()))
-            f.first.pop_back();
+    std::vector<std::pair<std::string, std::string>> forms;
+    size_t below = 0;
+    for (size_t i = 0; i < s.folders.size(); i++) {
+        std::string a = lower(cleaned(s.folders[i].first)), b = lower(clean_text(s.folders[i].first, " ", ""));
+        for (std::string* f : {&a, &b})
+            while (!f->empty() && is_sep(f->back()))
+                f->pop_back();
+        forms.push_back({a, s.folders[i].second});
+        if (b != a)
+            forms.push_back({b, s.folders[i].second});
+        if (i + 1 == s.below)
+            below = forms.size();
     }
+    s.folders.swap(forms);
+    s.below = below;
     return s;
 }
 

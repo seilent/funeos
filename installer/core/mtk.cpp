@@ -585,7 +585,7 @@ MtkError Mtk::send_da(uint32_t addr, uint32_t sig_len, const uint8_t* data, size
     if (!e.ok())
         return e;
     uint16_t want = da_xor16(data, n);
-    if (checksum != 0 && checksum != want) {
+    if (checksum != want) {
         log_.say("mtk %s: checksum %04x against %04x", step, checksum, want);
         return fail(MtkStatus::Checksum, step);
     }

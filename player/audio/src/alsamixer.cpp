@@ -36,19 +36,18 @@ AlsaMixer::AlsaMixer(unsigned card, const std::string& table_root) : card_(card)
 
 bool AlsaMixer::open()
 {
-    if (mixer_ || !fd::board::kPcmCleared)
+    if (mixer_ || closed_ || !fd::board::kPcmCleared)
         return mixer_ != nullptr;
     if (!AlsaSink::codec_loader_found()) {
-        if (!loader_said_)
-            fprintf(stderr, "funeos: codec loader %s missing, codec left closed\n", fd::board::kCodecLoader);
-        loader_said_ = true;
+        fprintf(stderr, "funeos: codec loader %s missing, codec left closed\n", fd::board::kCodecLoader);
+        closed_ = true;
         return false;
     }
-    bool table = true;
     for (const fd::board::CodecTable& t : fd::board::kCodecTables)
         if (*t.file && !load_codec_table((table_root_ + t.file).c_str(), (table_root_ + t.port).c_str(), t.bytes)) {
-            fprintf(stderr, "funeos: codec table %s%s not loaded\n", table_root_.c_str(), t.file);
-            table = false;
+            fprintf(stderr, "funeos: codec table %s%s not loaded, codec left closed\n", table_root_.c_str(), t.file);
+            closed_ = true;
+            return false;
         }
     if (*fd::board::kInternalCardId) {
         int c = find_card(kSoundDir, fd::board::kInternalCardId);
@@ -75,7 +74,7 @@ bool AlsaMixer::open()
     struct mixer_ctl* kept = *fd::board::kCtlRouteKept ? find_ctl(mixer_, fd::board::kCtlRouteKept, 0) : nullptr;
     route_kept_ = kept && mixer_ctl_get_value(kept, 0) == 1;
     if (fd::board::kMixerStrict &&
-        !(table && left_ && (right_ || !*fd::board::kCtlRight) && (mute_ || !*fd::board::kCtlMute) && port_ &&
+        !(left_ && (right_ || !*fd::board::kCtlRight) && (mute_ || !*fd::board::kCtlMute) && port_ &&
           (filter_ || !*fd::board::kCtlFilter) && (dop_ || !*fd::board::kCtlDop) && (dre_ || !fd::board::kHasDre) &&
           (nos_ || !*fd::board::kCtlNos) && (fs_ || !fd::board::kHasFullScale) &&
           (bal_l_ || !*fd::board::kCtlBalanceL) && (bal_r_ || !*fd::board::kCtlBalanceR))) {

@@ -175,7 +175,7 @@ private:
     bool muted_ = false;
     bool hard_mute_ = false;
     bool route_kept_ = false;
-    bool loader_said_ = false;
+    bool closed_ = false;
 };
 
 class SysMixer : public Mixer {

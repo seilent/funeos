@@ -23,7 +23,10 @@ inline size_t read_to_end(const char* path, std::vector<char>& buf)
 inline bool load_codec_table(const char* src, const char* port, size_t bytes)
 {
     std::vector<char> buf(bytes + 1);
-    if (read_to_end(port, buf) != bytes - 8 || read_to_end(src, buf) != bytes)
+    if (read_to_end(src, buf) != bytes)
+        return false;
+    std::vector<char> cur(bytes + 1);
+    if (read_to_end(port, cur) != bytes - 8)
         return false;
     int out = ::open(port, O_WRONLY | O_CLOEXEC);
     if (out < 0)

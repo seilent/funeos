@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -11,6 +13,9 @@ namespace fd {
 
 constexpr size_t kLayoutEntries = 128;
 constexpr size_t kLayoutBytes = 96 << 10;
+constexpr double kRubyAxis = 0.63;
+
+inline int ruby_off(int p, int r) { return std::max((int)std::lround(kRubyAxis * p), (p + r + 1) / 2); }
 
 struct TextLayout {
     struct G {

@@ -486,8 +486,6 @@ void mv_badge_band(double& top, double& high, fx g, int sh, int sm)
 
 int ruby_px(int p, fx g) { return std::max((int)std::lround(Saver::kMvRuby * p), mv_floor(g)); }
 
-int ruby_off(int p, int r) { return std::max((int)std::lround(Saver::kMvRubyAxis * p), (p + r + 1) / 2); }
-
 int ruby_band(int p, fx g) { return ruby_off(p, ruby_px(p, g)) + (ruby_px(p, g) + 1) / 2 - p / 2; }
 
 struct RubySyl {

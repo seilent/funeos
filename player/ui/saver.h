@@ -238,7 +238,7 @@ public:
     static_assert(kMvGreyBlur + 1 < kMvEnd, "the mv layer ids end at 346");
     static constexpr int kMvTail = 3;
     static constexpr int kMvLevels = (tok::mvBlurLevels >> kFxBits) > 2 ? tok::mvBlurLevels >> kFxBits : 2;
-    static constexpr double kMvArcSag = 0.0635, kMvRuby = 0.23, kMvRubyAxis = 0.63;
+    static constexpr double kMvArcSag = 0.0635, kMvRuby = 0.23;
     enum class MvKind : uint8_t { Vert, Lead, Big, Small };
     struct MvLine {
         int64_t ms = 0, show = 0, hold = 0, sung = 0, reveal = 0, last = 0;

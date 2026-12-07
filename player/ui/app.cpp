@@ -28438,6 +28438,8 @@ const char* App::animating_term(bool pan) const
         return page_full_ ? "boot_logo_shown() && over_ == Over::None && !storage_ && storage_wa..." : nullptr;
     if (rx_ask_due())
         return "rx_ask_due()";
+    if (svc_take_due())
+        return "svc_take_due()";
     if (over_ == Over::Volume)
         return (over_dirty_ || vol_.moving(now_) || !vol_.visible(now_) ||
                ((behind_ >= 0 || np_.dirty() || np_sec() != behind_sec_) && np_behind() && !np_.in_motion(now_)) ||
@@ -28491,8 +28493,6 @@ const char* App::animating_term(bool pan) const
         return "storage_wanted() != storage_ && page_settled()";
     if (pending_usb_dac_ && over_ == Over::None && !storage_ && page_settled())
         return "pending_usb_dac_ && over_ == Over::None && !storage_ && page_settled()";
-    if (svc_take_due())
-        return "svc_take_due()";
     if (usb_dac_leave_ && phase_ == Phase::Page && top() == PageId::UsbDac)
         return "usb_dac_leave_ && phase_ == Phase::Page && top() == PageId::UsbDac";
     if ((usb_pending_ || update_pending_ || row_return_.kind) && page_settled())

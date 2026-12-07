@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yang Wen <anmuxixixi@gmail.com>
+Date: Tue, 28 Jul 2026 23:07:04 +0800
+Subject: [PATCH] exfat: fix overflow in cluster-to-dentry conversion
+
+commit 0eb24ad05a6a31a3b25c091820ac5cd8ee5e5ae8 upstream.
+
+68072a2 has the conversion as the EXFAT_CLU_TO_DEN macro, and its
+exfat_readdir already takes min_t(u64, ...) but casts after the shift
+(dir.c), so the shift still runs in u32. The cast moves into the macro,
+whose only user is exfat_readdir.
+
+The cluster-to-dentry calculation is performed as u32 and may overflow
+and wrap around on large volumes. This can result in an incorrect
+max_dentries value, causing readdir to stop early and omit directory
+entries.
+
+Cast nr_clusters to u64 before shifting to avoid the overflow.
+
+Signed-off-by: Yang Wen <anmuxixixi@gmail.com>
+Signed-off-by: Namjae Jeon <linkinjeon@kernel.org>
+---
+ fs/exfat/exfat_fs.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/fs/exfat/exfat_fs.h b/fs/exfat/exfat_fs.h
+index ee090e7..10c06c8 100644
+--- a/fs/exfat/exfat_fs.h
++++ b/fs/exfat/exfat_fs.h
+@@ -122,7 +122,7 @@ enum {
+  * helpers for cluster size to dentry size conversion.
+  */
+ #define EXFAT_CLU_TO_DEN(clu, sbi)	\
+-	((clu) << ((sbi)->cluster_size_bits - DENTRY_SIZE_BITS))
++	((u64)(clu) << ((sbi)->cluster_size_bits - DENTRY_SIZE_BITS))
+ #define EXFAT_DEN_TO_CLU(dentry, sbi)	\
+ 	((dentry) >> ((sbi)->cluster_size_bits - DENTRY_SIZE_BITS))
+ 

@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Philipp Hahn <phahn-oss@avm.de>
+Date: Tue, 3 Mar 2026 11:59:14 +0100
+Subject: [PATCH] exfat: Fix bitwise operation having different size
+
+commit 3dce5bb82c97fc2ac28d80d496120a6525ce3fb7 upstream.
+
+cpos has type loff_t (long long), while s_blocksize has type u32. The
+inversion wil happen on u32, the coercion to s64 happens afterwards and
+will do 0-left-paddding, resulting in the upper bits getting masked out.
+
+Cast s_blocksize to loff_t before negating it.
+
+Found by static code analysis using Klocwork.
+
+Signed-off-by: Philipp Hahn <phahn-oss@avm.de>
+Signed-off-by: Namjae Jeon <linkinjeon@kernel.org>
+---
+ fs/exfat/dir.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/fs/exfat/dir.c b/fs/exfat/dir.c
+index 58f027f..9033f95 100644
+--- a/fs/exfat/dir.c
++++ b/fs/exfat/dir.c
+@@ -268,7 +268,7 @@ get_new:
+ 		 */
+ 		if (err == -EIO) {
+ 			cpos += 1 << (sb->s_blocksize_bits);
+-			cpos &= ~(sb->s_blocksize - 1);
++			cpos &= ~(loff_t)(sb->s_blocksize - 1);
+ 		}
+ 
+ 		err = -EIO;

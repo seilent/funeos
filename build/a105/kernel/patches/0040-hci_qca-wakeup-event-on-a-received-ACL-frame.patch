@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Mon, 2 Nov 2026 23:59:19 +0900
+Subject: [PATCH] Bluetooth: hci_qca: wakeup event on a received ACL frame
+
+Each ACL frame received from the controller reports a wakeup event on
+the UART's tty device before hci_recv_frame(). SCO, event and IBS
+packets keep their handlers. The event has no effect while wakeup is
+disabled on the tty device.
+
+Kernel revision r13.
+---
+ drivers/bluetooth/hci_qca.c |   13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff -ruN a/drivers/bluetooth/hci_qca.c b/drivers/bluetooth/hci_qca.c
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -30,6 +30,7 @@
+ 
+ #include <linux/kernel.h>
+ #include <linux/debugfs.h>
++#include <linux/tty.h>
+ 
+ #include <net/bluetooth/bluetooth.h>
+ #include <net/bluetooth/hci_core.h>
+@@ -781,8 +782,18 @@
+ 	.lsize = 0, \
+ 	.maxlen = HCI_MAX_IBS_SIZE
+ 
++static int qca_recv_acl_data(struct hci_dev *hdev, struct sk_buff *skb)
++{
++	struct hci_uart *hu = hci_get_drvdata(hdev);
++
++	if (hu->tty)
++		pm_wakeup_event(hu->tty->dev, 0);
++
++	return hci_recv_frame(hdev, skb);
++}
++
+ static const struct h4_recv_pkt qca_recv_pkts[] = {
+-	{ H4_RECV_ACL,             .recv = hci_recv_frame    },
++	{ H4_RECV_ACL,             .recv = qca_recv_acl_data },
+ 	{ H4_RECV_SCO,             .recv = hci_recv_frame    },
+ 	{ H4_RECV_EVENT,           .recv = hci_recv_frame    },
+ 	{ QCA_IBS_WAKE_IND_EVENT,  .recv = qca_ibs_wake_ind  },

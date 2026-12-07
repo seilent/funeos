@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Wed, 28 Oct 2026 06:35:16 +0900
+Subject: [PATCH] cxd3778gf: output mute over a jack status change
+
+A jack status change with the headphone output selected mutes the output
+for the whole change: the tone control reload, the no PCM mute release
+and the DNC block changes, unmuting after them. The mute covered only
+the tone control reload before, and only when noise cancel was on and
+changed state.
+
+Kernel revision r7.
+---
+ sound/soc/codecs/cxd3778gf/cxd3778gf_control.c |   21 ++++++++-------------
+ 1 file changed, 8 insertions(+), 13 deletions(-)
+
+diff -ruN a/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c b/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c
+--- a/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c
++++ b/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c
+@@ -3837,16 +3837,12 @@
+ //			||  ((present.jack_status_se==JACK_STATUS_SE_3PIN || present.jack_status_se==JACK_STATUS_SE_4PIN) && backup==JACK_STATUS_SE_5PIN) ){
+ 
+ 		if(backup != status) {
+-			if(present.output_device==OUTPUT_DEVICE_HEADPHONE){
+-				int muted = 0;
+-				if(present.noise_cancel_mode) {
+-					if ((present.noise_cancel_active && status != JACK_STATUS_SE_5PIN) ||
+-						(!present.noise_cancel_active && status == JACK_STATUS_SE_5PIN)) {
+-						cxd3778gf_set_output_device_mute(&present,ON,TRUE);
+-						muted = 1;
+-					}
+-				}
++			int muted = present.output_device==OUTPUT_DEVICE_HEADPHONE;
++
++			if(muted)
++				cxd3778gf_set_output_device_mute(&present,ON,TRUE);
+ 
++			if(present.output_device==OUTPUT_DEVICE_HEADPHONE){
+ 				adjust_tone_control(
+ 					present.output_device,
+ 					present.headphone_amp,
+@@ -3862,10 +3858,6 @@
+ 					present.noise_cancel_active,
+ 					present.analog_playback_mute
+ 				);
+-
+-				if(muted) {
+-					cxd3778gf_set_output_device_mute(&present,OFF,TRUE);
+-				}
+ 			}
+ 			if(present.jack_status_se!=JACK_STATUS_SE_NONE || present.jack_status_btl!=JACK_STATUS_BTL_NONE)
+ 				cxd3778gf_set_no_pcm_mute(OFF);
+@@ -3877,6 +3869,9 @@
+ 
+ 			if (present.inactive_dnc_block == DNC2_INACTIVE)
+ 				disable_dnc2_block();
++
++			if(muted)
++				cxd3778gf_set_output_device_mute(&present,OFF,TRUE);
+ 		}
+ 	}
+ 

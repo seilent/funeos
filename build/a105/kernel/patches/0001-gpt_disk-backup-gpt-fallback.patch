@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Sat, 24 Oct 2026 17:29:27 +0900
+Subject: [PATCH] block: efi: gpt_disk= reads the backup GPT on the named
+ disk
+
+gpt_disk=<name> on the command line gives the disk of that name the
+forced semantics of gpt: the protective MBR check is skipped, and the
+backup GPT at the last LBA is read when the primary header, or the
+alternate it names, is invalid. Every other disk keeps the stock
+behavior. The
+value reads back from /sys/module/kernel/parameters/gpt_disk.
+
+The name compared is bd_disk->disk_name: state->name reads "p" for every
+disk whose name ends in a digit.
+
+Kernel revision r1, first as 0001-gpt_disk-backup-gpt-fallback.patch.
+---
+ block/partitions/efi.c |   12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff -ruN a/block/partitions/efi.c b/block/partitions/efi.c
+--- a/block/partitions/efi.c
++++ b/block/partitions/efi.c
+@@ -100,6 +100,7 @@
+ #include <linux/crc32.h>
+ #include <linux/ctype.h>
+ #include <linux/math64.h>
++#include <linux/moduleparam.h>
+ #include <linux/slab.h>
+ #include "check.h"
+ #include "efi.h"
+@@ -117,6 +118,9 @@
+ }
+ __setup("gpt", force_gpt_fn);
+ 
++static char *gpt_disk;
++core_param(gpt_disk, gpt_disk, charp, 0444);
++
+ 
+ /**
+  * efi_crc32() - EFI version of crc32 function
+@@ -603,12 +607,16 @@
+ 	legacy_mbr *legacymbr;
+ 	sector_t total_sectors = i_size_read(state->bdev->bd_inode) >> 9;
+ 	u64 lastlba;
++	int force = force_gpt;
+ 
+ 	if (!ptes)
+ 		return 0;
+ 
++	if (gpt_disk && !strcmp(state->bdev->bd_disk->disk_name, gpt_disk))
++		force = 1;
++
+ 	lastlba = last_lba(state->bdev);
+-        if (!force_gpt) {
++	if (!force) {
+ 		/* This will be added to the EFI Spec. per Intel after v1.02. */
+ 		legacymbr = kzalloc(sizeof(*legacymbr), GFP_KERNEL);
+ 		if (!legacymbr)
+@@ -632,7 +640,7 @@
+ 		good_agpt = is_gpt_valid(state,
+ 					 le64_to_cpu(pgpt->alternate_lba),
+ 					 &agpt, &aptes);
+-        if (!good_agpt && force_gpt)
++	if (!good_agpt && force)
+                 good_agpt = is_gpt_valid(state, lastlba, &agpt, &aptes);
+ 
+         /* The obviously unsuccessful case */

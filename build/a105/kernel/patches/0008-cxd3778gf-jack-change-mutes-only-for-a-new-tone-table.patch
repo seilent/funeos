@@ -1,0 +1,165 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Thu, 29 Oct 2026 10:55:57 +0900
+Subject: [PATCH] cxd3778gf: jack change mutes only for a new tone table
+
+A jack status change with the headphone output selected reloads the
+tone control, muted around it, only when the table for the new state
+differs from the loaded one; a non TYPE_A board reloads on every change
+as before. tone_table() picks the table, -1 when none fits.
+loaded_tone_table is set once a load completes and cleared at the start
+of a load and at a chip reset.
+
+put_output_device and resume_core clear the no PCM mute when the output
+is the headphone.
+
+Kernel revision r10.
+---
+ sound/soc/codecs/cxd3778gf/cxd3778gf_control.c |   68 ++++++++++++++++++------
+ 1 file changed, 52 insertions(+), 16 deletions(-)
+
+diff -ruN a/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c b/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c
+--- a/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c
++++ b/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c
+@@ -115,6 +115,13 @@
+ 	int jack_status_se
+ );
+ 
++static int tone_table(
++	int output_device,
++	int headphone_amp,
++	int headphone_type,
++	int jack_status_se
++);
++
+ static int adjust_device_gain(
+ 	int input_device
+ );
+@@ -178,6 +185,7 @@
+ static int initialized = FALSE;
+ static struct mutex * global_mutex = NULL;
+ static int core_active = FALSE;
++static int loaded_tone_table = -1;
+ static struct work_struct  dsd_mute_termination_work;
+ struct workqueue_struct *dsd_mute_wq_high = NULL;
+ 
+@@ -3201,6 +3209,9 @@
+ 		present.analog_playback_mute
+ 	);
+ 
++	if(present.output_device==OUTPUT_DEVICE_HEADPHONE)
++		cxd3778gf_set_no_pcm_mute(OFF);
++
+ #ifdef ICX_ENABLE_AU2CLK
+ 	if (present.board_type == TYPE_A)
+ 		change_external_osc(OFF);
+@@ -3837,12 +3848,16 @@
+ //			||  ((present.jack_status_se==JACK_STATUS_SE_3PIN || present.jack_status_se==JACK_STATUS_SE_4PIN) && backup==JACK_STATUS_SE_5PIN) ){
+ 
+ 		if(backup != status) {
+-			int muted = present.output_device==OUTPUT_DEVICE_HEADPHONE;
++			int reload = present.output_device==OUTPUT_DEVICE_HEADPHONE &&
++				(present.board_type != TYPE_A ||
++				 tone_table(present.output_device,
++					    present.headphone_amp,
++					    present.headphone_type,
++					    present.jack_status_se) != loaded_tone_table);
+ 
+-			if(muted)
++			if(reload){
+ 				cxd3778gf_set_output_device_mute(&present,ON,TRUE);
+ 
+-			if(present.output_device==OUTPUT_DEVICE_HEADPHONE){
+ 				adjust_tone_control(
+ 					present.output_device,
+ 					present.headphone_amp,
+@@ -3870,7 +3885,7 @@
+ 			if (present.inactive_dnc_block == DNC2_INACTIVE)
+ 				disable_dnc2_block();
+ 
+-			if(muted)
++			if(reload)
+ 				cxd3778gf_set_output_device_mute(&present,OFF,TRUE);
+ 		}
+ 	}
+@@ -4406,6 +4421,9 @@
+ 		present.analog_playback_mute
+ 	);
+ 
++	if(present.output_device==OUTPUT_DEVICE_HEADPHONE)
++		cxd3778gf_set_no_pcm_mute(OFF);
++
+ 	/* previous setting before playback for reducing hardware mute */
+ 	if(present.format==DSD_MODE)
+ 		dsdif_pass_change();
+@@ -4844,19 +4862,10 @@
+ 	return(judge);
+ }
+ 
+-static int adjust_tone_control(int output_device, int headphone_amp,
+-			     int headphone_type, int jack_status_se)
++static int tone_table(int output_device, int headphone_amp,
++		      int headphone_type, int jack_status_se)
+ {
+-	int table;
+-	int rv;
+-	int n;
+-
+-	print_trace("%s(%d,%d,%d,%d)\n", __func__,
+-		    output_device, headphone_amp,
+-		    headphone_type, jack_status_se);
+-
+-	if (present.board_type != TYPE_A)
+-		return 0;
++	int table = -1;
+ 
+ 	switch (output_device) {
+ 	case OUTPUT_DEVICE_HEADPHONE:
+@@ -4890,6 +4899,30 @@
+ 		break;
+ 	}
+ 
++	return table;
++}
++
++static int adjust_tone_control(int output_device, int headphone_amp,
++			     int headphone_type, int jack_status_se)
++{
++	int table;
++	int rv;
++	int n;
++
++	print_trace("%s(%d,%d,%d,%d)\n", __func__,
++		    output_device, headphone_amp,
++		    headphone_type, jack_status_se);
++
++	if (present.board_type != TYPE_A)
++		return 0;
++
++	table = tone_table(output_device, headphone_amp, headphone_type,
++			   jack_status_se);
++	if (table < 0)
++		return -1;
++
++	loaded_tone_table = -1;
++
+ 	cxd3778gf_register_modify(CXD3778GF_CODEC_EN, 0x00, 0x02);
+ 	cxd3778gf_register_modify(CXD3778GF_CLK_HALT, 0x00, 0x08);
+ 
+@@ -4928,6 +4961,8 @@
+ 	cxd3778gf_register_modify(CXD3778GF_CLK_HALT, 0x08, 0x08);
+ 	cxd3778gf_register_modify(CXD3778GF_CODEC_EN, 0x02, 0x02);
+ 
++	loaded_tone_table = table;
++
+ 	return 0;
+ }
+ 
+@@ -5602,6 +5637,7 @@
+ //	cxd3778gf_register_modify(CXD3778GF_POWER_CONTROL_2,0xFF,0xFF);
+ 
+ 	cxd3778gf_reset();
++	loaded_tone_table = -1;
+ 
+ 	/* external OSC off (only 1240/1265) */
+ 	cxd3778gf_switch_external_osc(EXTERNAL_OSC_OFF);

@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Thu, 29 Oct 2026 15:17:18 +0900
+Subject: [PATCH] cxd3778gf: table dump only with DEBUG_PRINT_ON
+
+dump_data() and its call at the end of a full read of a
+/proc/icx_audio_cxd3778gf_data node build only with the driver's
+DEBUG_PRINT_ON, so a table read does not print the table to the kernel
+log.
+
+Kernel revision r11.
+---
+ sound/soc/codecs/cxd3778gf/cxd3778gf_table.c |    6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff -ruN a/sound/soc/codecs/cxd3778gf/cxd3778gf_table.c b/sound/soc/codecs/cxd3778gf/cxd3778gf_table.c
+--- a/sound/soc/codecs/cxd3778gf/cxd3778gf_table.c
++++ b/sound/soc/codecs/cxd3778gf/cxd3778gf_table.c
+@@ -63,7 +63,9 @@
+ );
+ 
+ static int check_data(unsigned char * buf, int size);
++#ifdef DEBUG_PRINT_ON
+ static void dump_data(void * buf, int size, int columns, int rows, int width);
++#endif
+ 
+ #endif
+ #if 0
+@@ -397,6 +399,7 @@
+ 	*pos=*pos+count;
+ 
+ 	if(*pos>=port_info_table[index].size){
++#ifdef DEBUG_PRINT_ON
+ 		dump_data(
+ 			(unsigned char *)port_info_table[index].table,
+ 			port_info_table[index].size,
+@@ -404,6 +407,7 @@
+ 			port_info_table[index].rows,
+ 			port_info_table[index].width
+ 		);
++#endif
+ 		print_debug("done\n");
+ 		mutex_unlock(global_mutex);
+ 	}
+@@ -442,6 +446,7 @@
+ 	return(0);
+ }
+ 
++#ifdef DEBUG_PRINT_ON
+ static void dump_data(void * buf, int size, int columns, int rows, int width)
+ {
+ 	unsigned char * uc;
+@@ -496,6 +501,7 @@
+ 
+ 	return;
+ }
++#endif
+ 
+ #endif
+ 

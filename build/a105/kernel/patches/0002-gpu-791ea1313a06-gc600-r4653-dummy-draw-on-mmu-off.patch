@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wujian sun <wujian.sun@nxp.com>
+Date: Thu, 7 Nov 2019 17:20:50 +0800
+Subject: [PATCH] MGS-5261 [#imx-1771] Both vdk ES20 test and ctrl c stress
+ test met GPU hang on G2D compositor
+
+commit 791ea1313a069606ee1ab124bdf6a6984e661a71 in NXP linux-imx.
+
+For 8MM_EVK maybe power off is failed,the GPU still has been power on.
+so we need to check the mmu enable flag to see if we need to dummy draw
+
+Signed-off-by: Wujian sun <wujian.sun@nxp.com>
+[seilent: ported to the galcore driver in Sony's kernel_imx. On the
+ GC600 r4653 the power on dummy draw runs only while the GPU MMU is
+ off. Kernel revision r6, first as
+ 0002-gpu-791ea1313a06-gc600-r4653-dummy-draw-on-mmu-off.patch.]
+---
+ .../hal/kernel/arch/gc_hal_kernel_hardware.c       |   45 +++++++++++++++++++-
+ 1 file changed, 42 insertions(+), 3 deletions(-)
+
+diff -ruN a/drivers/mxc/gpu-viv/hal/kernel/arch/gc_hal_kernel_hardware.c b/drivers/mxc/gpu-viv/hal/kernel/arch/gc_hal_kernel_hardware.c
+--- a/drivers/mxc/gpu-viv/hal/kernel/arch/gc_hal_kernel_hardware.c
++++ b/drivers/mxc/gpu-viv/hal/kernel/arch/gc_hal_kernel_hardware.c
+@@ -11082,6 +11082,48 @@
+ 
+     if (flag & gcvPOWER_FLAG_INITIALIZE)
+     {
++        gctBOOL hwMmuDisabled =  gcvTRUE;
++
++        /* VIV for 8MM_EVK, maybe power off is failed, the GPU still has been power on,
++        so we need to check the mmu enable flag to see if we need to dummy draw */
++        if (_IsHardwareMatch(Hardware, gcv600, 0x4653))
++        {
++            if (Hardware->options.secureMode == gcvSECURE_IN_NORMAL)
++            {
++                gctUINT32 regMmuCtrl = 0;
++                gcmkONERROR(gckOS_ReadRegisterEx(
++                    Hardware->os,
++                    Hardware->core,
++                    0x00388,
++                    &regMmuCtrl
++                    ));
++
++                hwMmuDisabled = ((((((gctUINT32) (regMmuCtrl)) >> (0 ? 0:0)) & ((gctUINT32) ((((1 ? 0:0) - (0 ? 0:0) + 1) == 32) ? ~0U : (~(~0U << ((1 ? 0:0) - (0 ? 0:0) + 1)))))) ) == 0x1)
++                           ? gcvFALSE
++                           : gcvTRUE;
++            }
++            else
++            {
++                gctUINT32 regMmuCtrl = 0;
++
++                gcmkONERROR(gckOS_ReadRegisterEx(
++                    Hardware->os,
++                    Hardware->core,
++                    0x0018C,
++                    &regMmuCtrl
++                    ));
++
++                hwMmuDisabled = ((((((gctUINT32) (regMmuCtrl)) >> (0 ? 0:0)) & ((gctUINT32) ((((1 ? 0:0) - (0 ? 0:0) + 1) == 32) ? ~0U : (~(~0U << ((1 ? 0:0) - (0 ? 0:0) + 1)))))) ) == 0x1)
++                              ? gcvFALSE
++                              : gcvTRUE;
++            }
++        }
++
++        if(hwMmuDisabled)
++        {
++            command->dummyDraw = gcvTRUE;
++        }
++
+         /* Initialize hardware. */
+         gcmkONERROR(gckHARDWARE_InitializeHardware(Hardware));
+ 
+@@ -11091,9 +11133,6 @@
+ 
+         /* Force the command queue to reload the next context. */
+         command->currContext = gcvNULL;
+-
+-        /* Trigger a possible dummy draw. */
+-        command->dummyDraw = gcvTRUE;
+     }
+ 
+     /* Get time until initialized. */

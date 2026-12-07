@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xianzhong <xianzhong.li@nxp.com>
+Date: Tue, 29 Oct 2019 01:55:53 +0800
+Subject: [PATCH] MGS-5284 [#imx-1786] fix GPU panic with vm_mmap failure
+
+commit 51ee01ba92534e2c57f0844a40c3223b041042f2 in NXP linux-imx.
+
+When vm_mmap fail, code jump to OnError with error status and userLogical variable != 0.
+Then _CMAFSLUnmapUser is called with a invalid virtual address (MdlMap->vmaAddr) and cause panic.
+
+Check userLogical to avoid GPU kernel panic for error handling.
+
+Signed-off-by: Xianzhong <xianzhong.li@nxp.com>
+(cherry picked from commit 7ba5a24fc46a7f50d8406d9ae9ca6ce75c2a71ba)
+[seilent: ported to the galcore driver in Sony's kernel_imx. Kernel
+ revision r6, first as 0003-gpu-51ee01ba9253-cma-map-user-err-ptr.patch.]
+---
+ .../freescale/gc_hal_kernel_allocator_cma.c        |    2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff -ruN a/drivers/mxc/gpu-viv/hal/os/linux/kernel/allocator/freescale/gc_hal_kernel_allocator_cma.c b/drivers/mxc/gpu-viv/hal/os/linux/kernel/allocator/freescale/gc_hal_kernel_allocator_cma.c
+--- a/drivers/mxc/gpu-viv/hal/os/linux/kernel/allocator/freescale/gc_hal_kernel_allocator_cma.c
++++ b/drivers/mxc/gpu-viv/hal/os/linux/kernel/allocator/freescale/gc_hal_kernel_allocator_cma.c
+@@ -438,7 +438,7 @@
+     up_write(&current->mm->mmap_sem);
+ 
+ OnError:
+-    if (gcmIS_ERROR(status) && userLogical)
++    if (gcmIS_ERROR(status) && userLogical && !IS_ERR(userLogical))
+     {
+         _CMAFSLUnmapUser(Allocator, Mdl, userLogical, Mdl->numPages * PAGE_SIZE);
+     }

@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jaehun Gou <p22gone@gmail.com>
+Date: Tue, 14 Oct 2025 22:01:46 +0900
+Subject: [PATCH] exfat: fix improper check of dentry.stream.valid_size
+
+commit 82ebecdc74ff555daf70b811d854b1f32a296bea upstream.
+
+68072a2 has no valid_size in struct exfat_dir_entry: info->size holds
+ValidDataLength (loff_t), so the check is on info->size. A negative
+size also passes the used_clusters check of 13940cef9549, as
+EXFAT_B_TO_CLU_ROUND_UP of a negative loff_t is negative. The check goes
+after exfat_put_dentry_set, ahead of that one, where 9aee8de970f1
+("exfat: fix refcount leak in exfat_find") later puts both.
+
+We found an infinite loop bug in the exFAT file system that can lead to a
+Denial-of-Service (DoS) condition. When a dentry in an exFAT filesystem is
+malformed, the following system calls, SYS_openat, SYS_ftruncate, and
+SYS_pwrite64, can cause the kernel to hang.
+
+Root cause analysis shows that the size validation code in exfat_find()
+does not check whether dentry.stream.valid_size is negative. As a result,
+the system calls mentioned above can succeed and eventually trigger the DoS
+issue.
+
+This patch adds a check for negative dentry.stream.valid_size to prevent
+this vulnerability.
+
+Co-developed-by: Seunghun Han <kkamagui@gmail.com>
+Signed-off-by: Seunghun Han <kkamagui@gmail.com>
+Co-developed-by: Jihoon Kwon <jimmyxyz010315@gmail.com>
+Signed-off-by: Jihoon Kwon <jimmyxyz010315@gmail.com>
+Signed-off-by: Jaehun Gou <p22gone@gmail.com>
+Signed-off-by: Namjae Jeon <linkinjeon@kernel.org>
+---
+ fs/exfat/namei.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/fs/exfat/namei.c b/fs/exfat/namei.c
+index e9756e6..fa23d72 100644
+--- a/fs/exfat/namei.c
++++ b/fs/exfat/namei.c
+@@ -772,6 +772,11 @@ static int exfat_find(struct inode *dir, struct qstr *qname,
+ 			     0);
+ 	exfat_put_dentry_set(&es, false);
+ 
++	if (info->size < 0) {
++		exfat_fs_error(sb, "data valid size is invalid(%lld)", info->size);
++		return -EIO;
++	}
++
+ 	if (unlikely(EXFAT_B_TO_CLU_ROUND_UP(info->size, sbi) > sbi->used_clusters)) {
+ 		exfat_fs_error(sb, "data size is invalid(%lld)", info->size);
+ 		return -EIO;

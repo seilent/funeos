@@ -1,0 +1,124 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yang Wen <anmuxixixi@gmail.com>
+Date: Fri, 28 Aug 2026 20:51:54 +0800
+Subject: [PATCH] exfat: validate vendor allocation directory entries
+
+commit 9b68707fc7c27780f7920855f922d857ba9d1095 upstream.
+
+68072a2 validates the file entry and the cached entries with two
+exfat_validate_entry calls in exfat_get_dentry_set; both take the new
+arguments. It has no exfat_cluster_to_bytes, so the size bound uses
+EXFAT_CLU_TO_B. In 68072a2 unlink and rename free a benign secondary
+entry's clusters with no check of its fields
+(exfat_free_benign_secondary_clusters through exfat_remove_entries and
+exfat_init_ext_entry), so the full set read in exfat_find is what keeps
+a malformed Vendor Allocation entry from reaching them.
+
+The exfat entry validator checks the type and ordering of benign secondary
+entries, but does not validate Vendor Allocation entry fields. In addition,
+exfat_find() reads only the first two entries, allowing malformed trailing
+Vendor Allocation entries to bypass validation.
+
+Validate the allocation flags, VendorGuid, FirstCluster, DataLength, and
+NoFatChain extent. Read the complete entry set during lookup so malformed
+Vendor Allocation entries are rejected.
+
+Signed-off-by: Yang Wen <anmuxixixi@gmail.com>
+Signed-off-by: Namjae Jeon <linkinjeon@kernel.org>
+---
+ fs/exfat/dir.c   | 50 ++++++++++++++++++++++++++++++++++++++++++++----
+ fs/exfat/namei.c |  3 ++-
+ 2 files changed, 48 insertions(+), 5 deletions(-)
+
+diff --git a/fs/exfat/dir.c b/fs/exfat/dir.c
+index 2b0e297..54671f0 100644
+--- a/fs/exfat/dir.c
++++ b/fs/exfat/dir.c
+@@ -812,11 +812,53 @@ enum exfat_validate_dentry_mode {
+ 	ES_MODE_GET_BENIGN_SEC_ENTRY,
+ };
+ 
+-static bool exfat_validate_entry(unsigned int type,
+-		enum exfat_validate_dentry_mode *mode)
++static bool exfat_validate_vendor_alloc(struct super_block *sb,
++		struct exfat_dentry *ep)
++{
++	struct exfat_sb_info *sbi = EXFAT_SB(sb);
++	u8 flags = ep->dentry.vendor_alloc.flags;
++	u32 start_clu = le32_to_cpu(ep->dentry.vendor_alloc.start_clu);
++	u64 size = le64_to_cpu(ep->dentry.vendor_alloc.size);
++	u64 max_size = EXFAT_CLU_TO_B((u64)EXFAT_DATA_CLUSTER_COUNT(sbi), sbi);
++	u64 num_clusters;
++
++	/* AllocationPossible is required for Vendor Allocation entries. */
++	if (!(flags & ALLOC_POSSIBLE))
++		return false;
++
++	/* The null GUID does not identify a valid vendor allocation. */
++	if (!memchr_inv(ep->dentry.vendor_alloc.vendor_guid, 0,
++			sizeof(ep->dentry.vendor_alloc.vendor_guid)))
++		return false;
++
++	if (!start_clu)
++		return !size && !(flags & (ALLOC_NO_FAT_CHAIN ^ ALLOC_FAT_CHAIN));
++
++	if (!is_valid_cluster(sbi, start_clu) || size > max_size)
++		return false;
++
++	if ((flags & ALLOC_NO_FAT_CHAIN) == ALLOC_NO_FAT_CHAIN) {
++		if (!size)
++			return false;
++
++		num_clusters = DIV_ROUND_UP_ULL(size, sbi->cluster_size);
++		if (num_clusters > sbi->num_clusters - start_clu)
++			return false;
++	}
++
++	return true;
++}
++
++static bool exfat_validate_entry(struct super_block *sb,
++		struct exfat_dentry *ep, enum exfat_validate_dentry_mode *mode)
+ {
++	unsigned int type = exfat_get_entry_type(ep);
++
+ 	if (type == TYPE_UNUSED || type == TYPE_DELETED)
+ 		return false;
++	if (type == TYPE_VENDOR_ALLOC &&
++	    !exfat_validate_vendor_alloc(sb, ep))
++		return false;
+ 
+ 	switch (*mode) {
+ 	case ES_MODE_STARTED:
+@@ -910,7 +952,7 @@ int exfat_get_dentry_set(struct exfat_entry_set_cache *es,
+ 	es->bh[es->num_bh++] = bh;
+ 
+ 	ep = exfat_get_dentry_cached(es, ES_IDX_FILE);
+-	if (!exfat_validate_entry(exfat_get_entry_type(ep), &mode))
++	if (!exfat_validate_entry(sb, ep, &mode))
+ 		goto put_es;
+ 
+ 	num_entries = type == ES_ALL_ENTRIES ?
+@@ -950,7 +992,7 @@ int exfat_get_dentry_set(struct exfat_entry_set_cache *es,
+ 	/* validate cached dentries */
+ 	for (i = ES_IDX_STREAM; i < num_entries; i++) {
+ 		ep = exfat_get_dentry_cached(es, i);
+-		if (!exfat_validate_entry(exfat_get_entry_type(ep), &mode))
++		if (!exfat_validate_entry(sb, ep, &mode))
+ 			goto put_es;
+ 	}
+ 	return 0;
+diff --git a/fs/exfat/namei.c b/fs/exfat/namei.c
+index 0c5b9e7..381de69 100644
+--- a/fs/exfat/namei.c
++++ b/fs/exfat/namei.c
+@@ -734,7 +734,8 @@ static int exfat_find(struct inode *dir, struct qstr *qname,
+ 	if (cdir.flags & ALLOC_NO_FAT_CHAIN)
+ 		cdir.size -= dentry / sbi->dentries_per_clu;
+ 	dentry = hint_opt.eidx;
+-	if (exfat_get_dentry_set(&es, sb, &cdir, dentry, ES_2_ENTRIES))
++	/* Validate the complete set, including recognized benign entries. */
++	if (exfat_get_dentry_set(&es, sb, &cdir, dentry, ES_ALL_ENTRIES))
+ 		return -EIO;
+ 	ep = exfat_get_dentry_cached(&es, ES_IDX_FILE);
+ 	ep2 = exfat_get_dentry_cached(&es, ES_IDX_STREAM);

@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yuezhang Mo <Yuezhang.Mo@sony.com>
+Date: Sat, 8 Feb 2025 17:16:58 +0800
+Subject: [PATCH] exfat: add a check for invalid data size
+
+commit 13940cef95491472760ca261b6713692ece9b946 upstream.
+
+In 68072a2 the size checked is ValidDataLength, the size exfat_find
+takes. The check goes after exfat_put_dentry_set, where 9aee8de970f1
+("exfat: fix refcount leak in exfat_find") later moves it, so the error
+return does not keep the entry set's buffer heads.
+
+Add a check for invalid data size to avoid corrupted filesystem
+from being further corrupted.
+
+Signed-off-by: Yuezhang Mo <Yuezhang.Mo@sony.com>
+Signed-off-by: Namjae Jeon <linkinjeon@kernel.org>
+---
+ fs/exfat/namei.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/fs/exfat/namei.c b/fs/exfat/namei.c
+index be31051..318de72 100644
+--- a/fs/exfat/namei.c
++++ b/fs/exfat/namei.c
+@@ -772,6 +772,11 @@ static int exfat_find(struct inode *dir, struct qstr *qname,
+ 			     0);
+ 	exfat_put_dentry_set(&es, false);
+ 
++	if (unlikely(EXFAT_B_TO_CLU_ROUND_UP(info->size, sbi) > sbi->used_clusters)) {
++		exfat_fs_error(sb, "data size is invalid(%lld)", info->size);
++		return -EIO;
++	}
++
+ 	if (ei->start_clu == EXFAT_FREE_CLUSTER) {
+ 		exfat_fs_error(sb,
+ 			       "non-zero size file starts with zero cluster (size : %llu, p_dir : %u, entry : 0x%08x)",

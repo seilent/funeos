@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Chi Zhiling <chizhiling@kylinos.cn>
+Date: Fri, 4 Sep 2026 11:26:41 +0800
+Subject: [PATCH] exfat: clear the volume dirty flag only when remounting
+ read-only
+
+commit 7d390ca06fe71b6959c8c983a9e43230220029e4 upstream.
+
+4.14 uses 68072a2's remount_fs path, exfat_remount. It clears the flag
+only on a read write to read only remount, the rule upstream applies in
+exfat_reconfigure, which gets the same change.
+
+The forced case cannot be told apart on 4.14: remount_fs gets no force
+flag, and do_remount_sb with force sets s_readonly_remount without
+sb_prepare_remount_readonly (fs/super.c:857-866), so writers active at
+that moment are not refused. The emergency remount of sysrq u is such a
+remount (fs/super.c:930). On it this port clears the flag after the
+sync while such a writer may still dirty the volume; upstream leaves
+the flag set there.
+
+exfat_reconfigure() does not hold s_lock while calling
+sync_filesystem(). Therefore, the filesystem can become dirty again
+between the sync and clearing the volume dirty flag, leaving a dirty
+filesystem with a clean volume flag.
+
+Holding s_lock across sync_filesystem() is not an option because it can
+lead to a deadlock: writeback takes s_lock in exfat_write_inode().
+Instead, clear the volume dirty flag only when remounting the filesystem
+read-only, where no writer can modify the filesystem after the sync.
+
+For a normal read-only remount, reconfigure_super() calls
+sb_prepare_remount_readonly() before ->reconfigure(), which returns
+-EBUSY if any writer is still active. Afterwards
+sb_start_ro_state_change() sets sb->s_readonly_remount, so
+mnt_get_write_access() fails with -EROFS and no new writer can start
+until the reconfiguration finishes. Therefore no writer can race with
+the sync and the clearing.
+
+Forced remounts are different: with SB_FORCE, reconfigure_super() skips
+sb_prepare_remount_readonly(), so the writers active at that moment are
+not blocked and can still dirty the filesystem after the sync. Do not
+clear the volume dirty flag in this case.
+
+Signed-off-by: Chi Zhiling <chizhiling@kylinos.cn>
+Signed-off-by: Namjae Jeon <linkinjeon@kernel.org>
+---
+ fs/exfat/super.c | 23 +++++++++++++++++------
+ 1 file changed, 17 insertions(+), 6 deletions(-)
+
+diff --git a/fs/exfat/super.c b/fs/exfat/super.c
+index 552316f..61f7c79 100644
+--- a/fs/exfat/super.c
++++ b/fs/exfat/super.c
+@@ -228,9 +228,16 @@ static int exfat_remount(struct super_block *sb, int *flags, char *data)
+ #endif
+ 
+ 	sync_filesystem(sb);
+-	mutex_lock(&EXFAT_SB(sb)->s_lock);
+-	exfat_clear_volume_dirty(sb);
+-	mutex_unlock(&EXFAT_SB(sb)->s_lock);
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
++	if ((*flags & SB_RDONLY) && !sb_rdonly(sb)) {
++#else
++	if ((*flags & MS_RDONLY) && !(sb->s_flags & MS_RDONLY)) {
++#endif
++		mutex_lock(&EXFAT_SB(sb)->s_lock);
++		exfat_clear_volume_dirty(sb);
++		mutex_unlock(&EXFAT_SB(sb)->s_lock);
++	}
+ 
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+ 	if (!(*flags & SB_RDONLY) && EXFAT_SB(sb)->root_bit_unwritten) {
+@@ -1109,9 +1116,13 @@ static int exfat_reconfigure(struct fs_context *fc)
+ 	fc->sb_flags |= SB_NODIRATIME;
+ 
+ 	sync_filesystem(sb);
+-	mutex_lock(&EXFAT_SB(sb)->s_lock);
+-	exfat_clear_volume_dirty(sb);
+-	mutex_unlock(&EXFAT_SB(sb)->s_lock);
++
++	if ((fc->sb_flags & (SB_FORCE | SB_RDONLY)) == SB_RDONLY &&
++	    !sb_rdonly(sb)) {
++		mutex_lock(&EXFAT_SB(sb)->s_lock);
++		exfat_clear_volume_dirty(sb);
++		mutex_unlock(&EXFAT_SB(sb)->s_lock);
++	}
+ 
+ 	if (!(fc->sb_flags & SB_RDONLY) && EXFAT_SB(sb)->root_bit_unwritten) {
+ 		mutex_lock(&EXFAT_SB(sb)->s_lock);

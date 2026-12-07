@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Mon, 2 Nov 2026 23:59:19 +0900
+Subject: [PATCH] serial: imx: wakeup event on RX before suspend_noirq
+
+suspend clears USR1_AWAKE once the port IRQ is disabled. suspend_noirq,
+with clk_ipg on and before the UART wakeup is armed, reports a wakeup
+event on the tty device when USR1_AWAKE or USR2_RDR is set: an RX edge
+or a byte in the FIFO between the two callbacks. Neither callback
+returns an error for it. The event has no effect while wakeup is
+disabled on the tty device.
+
+Kernel revision r13.
+---
+ drivers/tty/serial/imx.c |   22 +++++++++++++++++++++-
+ 1 file changed, 21 insertions(+), 1 deletion(-)
+
+diff -ruN a/drivers/tty/serial/imx.c b/drivers/tty/serial/imx.c
+--- a/drivers/tty/serial/imx.c
++++ b/drivers/tty/serial/imx.c
+@@ -2408,12 +2408,22 @@
+ {
+ 	struct platform_device *pdev = to_platform_device(dev);
+ 	struct imx_port *sport = platform_get_drvdata(pdev);
++	struct tty_struct *tty;
+ 	int ret;
+ 
+ 	ret = clk_enable(sport->clk_ipg);
+ 	if (ret)
+ 		return ret;
+ 
++	if ((readl(sport->port.membase + USR1) & USR1_AWAKE) ||
++	    (readl(sport->port.membase + USR2) & USR2_RDR)) {
++		tty = tty_port_tty_get(&sport->port.state->port);
++		if (tty) {
++			pm_wakeup_event(tty->dev, 0);
++			tty_kref_put(tty);
++		}
++	}
++
+ 	/* enable wakeup from i.MX UART */
+ 	serial_imx_enable_wakeup(sport, true);
+ 
+@@ -2452,12 +2462,22 @@
+ {
+ 	struct platform_device *pdev = to_platform_device(dev);
+ 	struct imx_port *sport = platform_get_drvdata(pdev);
++	int ret;
+ 
+ 	uart_suspend_port(&imx_reg, &sport->port);
+ 	disable_irq(sport->port.irq);
+ 
+ 	/* Needed to enable clock in suspend_noirq */
+-	return clk_prepare(sport->clk_ipg);
++	ret = clk_prepare(sport->clk_ipg);
++	if (ret)
++		return ret;
++
++	if (!clk_enable(sport->clk_ipg)) {
++		writel(USR1_AWAKE, sport->port.membase + USR1);
++		clk_disable(sport->clk_ipg);
++	}
++
++	return 0;
+ }
+ 
+ static int imx_serial_port_resume(struct device *dev)

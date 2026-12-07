@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Sat, 24 Oct 2026 15:50:19 +0900
+Subject: [PATCH] selinux: drop sys/socket.h from genheaders and mdp
+
+genheaders and mdp are host programs. With a host glibc whose PF_MAX is
+above 44, <sys/socket.h> trips the "#error New address family defined"
+check in security/selinux/include/classmap.h. Neither program needs the
+header. Mainline dropped the same include in dfbd199a7cfe ("selinux: use
+kernel linux/socket.h for genheaders and mdp").
+
+Host build only: no kernel or module object changes. Part of the r0
+baseline, whose Image is byte equal to the stock 4.06 kernel.
+---
+ scripts/selinux/genheaders/genheaders.c |    1 -
+ scripts/selinux/mdp/mdp.c               |    1 -
+ 2 files changed, 2 deletions(-)
+
+diff -ruN a/scripts/selinux/genheaders/genheaders.c b/scripts/selinux/genheaders/genheaders.c
+--- a/scripts/selinux/genheaders/genheaders.c
++++ b/scripts/selinux/genheaders/genheaders.c
+@@ -9,7 +9,6 @@
+ #include <string.h>
+ #include <errno.h>
+ #include <ctype.h>
+-#include <sys/socket.h>
+ 
+ struct security_class_mapping {
+ 	const char *name;
+diff -ruN a/scripts/selinux/mdp/mdp.c b/scripts/selinux/mdp/mdp.c
+--- a/scripts/selinux/mdp/mdp.c
++++ b/scripts/selinux/mdp/mdp.c
+@@ -32,7 +32,6 @@
+ #include <stdlib.h>
+ #include <unistd.h>
+ #include <string.h>
+-#include <sys/socket.h>
+ 
+ static void usage(char *name)
+ {

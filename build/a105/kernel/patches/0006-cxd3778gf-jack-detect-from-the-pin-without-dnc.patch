@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Wed, 28 Oct 2026 18:56:32 +0900
+Subject: [PATCH] cxd3778gf: jack detect from the pin without dnc
+
+On a TYPE_A board in interrupt detect mode with no DNC module
+registered, the single ended jack status comes from the detect pin
+alone: three reads one settle time apart must agree, for up to 10
+rounds. The settle time is the debounce interval, at least 50 ms. A
+status that never settles returns -1 and the caller skips it.
+
+Each detect edge pushes the detect work back by one settle time, for up
+to 10 settle times after the first edge of a burst.
+
+cxd3778gf_dnc_present() reports whether a DNC module is registered.
+
+Kernel revision r9, rev 2 of
+0006-cxd3778gf-jack-detect-from-the-pin-without-dnc.patch.
+---
+ sound/soc/codecs/cxd3778gf/cxd3778gf_control.c |   54 ++++++++++++++++++++++--
+ sound/soc/codecs/cxd3778gf/cxd3778gf_dnc.c     |    5 ++
+ sound/soc/codecs/cxd3778gf/cxd3778gf_dnc.h     |    1 +
+ 3 files changed, 55 insertions(+), 5 deletions(-)
+
+diff -ruN a/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c b/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c
+--- a/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c
++++ b/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c
+@@ -3995,6 +3995,13 @@
+ 	return;
+ }
+ 
++static unsigned long hp_det_first;
++
++static int hp_det_settle_ms(void)
++{
++	return max(cxd3778gf_get_hp_debounce_interval(), 50);
++}
++
+ /************************/
+ /*@ handle_hp_det_event */
+ /************************/
+@@ -4002,16 +4009,19 @@
+ {
+ 	struct cxd3778gf_control_data *cdata =
+ 		(struct cxd3778gf_control_data *)ddata->control_data;
++	unsigned long settle = msecs_to_jiffies(hp_det_settle_ms());
+         int rv;
+ 
+         print_trace("%s()\n",__FUNCTION__);
+ 
+ 	pm_wakeup_event(ddata->codec->dev, 10000);
+ 
+-	/* hp det */
+-	schedule_delayed_work(
+-		&cdata->hp_det_event_work,
+-		msecs_to_jiffies(cxd3778gf_get_hp_debounce_interval()));
++	if (!delayed_work_pending(&cdata->hp_det_event_work))
++		hp_det_first = jiffies;
++	if (time_before(jiffies, hp_det_first + 10 * settle))
++		mod_delayed_work(system_wq, &cdata->hp_det_event_work, settle);
++	else
++		queue_delayed_work(system_wq, &cdata->hp_det_event_work, settle);
+ 
+         return(0);
+ }
+@@ -6268,6 +6278,34 @@
+ 	return(0);
+ }
+ 
++static int pin_jack_status_se(void)
++{
++	int got[3];
++	int now;
++	int i;
++	int n;
++
++	now = present.jack_status_se == JACK_STATUS_SE_ANTENNA ?
++		JACK_STATUS_SE_3PIN : present.jack_status_se;
++	got[0] = (cxd3778gf_get_hp_det_se_value() & 0x01) ?
++		JACK_STATUS_SE_3PIN : JACK_STATUS_SE_NONE;
++	if (got[0] == now)
++		return got[0];
++
++	for (n = 0; n < 10; n++) {
++		for (i = 1; i < 3; i++) {
++			msleep(hp_det_settle_ms());
++			got[i] = (cxd3778gf_get_hp_det_se_value() & 0x01) ?
++				JACK_STATUS_SE_3PIN : JACK_STATUS_SE_NONE;
++		}
++		if (got[0] == got[1] && got[1] == got[2])
++			return got[0];
++		got[0] = got[2];
++	}
++
++	return -1;
++}
++
+ #define TH_VS0 13
+ #define TH_VS4 231
+ static int get_jack_status_se(int noise_cancel_active, int jack_mode)
+@@ -6281,7 +6319,13 @@
+ 	int i;
+ 	/* print_trace("%s(%d,%d)\n",__FUNCTION__,noise_cancel_active,jack_mode); */
+ 
+-	if (present.board_type == TYPE_A) {
++	if (present.board_type == TYPE_A &&
++	    present.headphone_detect_mode == HEADPHONE_DETECT_INTERRUPT &&
++	    !cxd3778gf_dnc_present()) {
++		status = pin_jack_status_se();
++		if (status < 0)
++			return status;
++	} else if (present.board_type == TYPE_A) {
+ 		if (present.output_device == OUTPUT_DEVICE_NONE)
+ 			wakeup_chip(1);
+ 		hp = cxd3778gf_get_hp_det_se_value();
+diff -ruN a/sound/soc/codecs/cxd3778gf/cxd3778gf_dnc.c b/sound/soc/codecs/cxd3778gf/cxd3778gf_dnc.c
+--- a/sound/soc/codecs/cxd3778gf/cxd3778gf_dnc.c
++++ b/sound/soc/codecs/cxd3778gf/cxd3778gf_dnc.c
+@@ -36,6 +36,11 @@
+ 	return(0);
+ }
+ 
++int cxd3778gf_dnc_present(void)
++{
++	return dnc_interface != NULL;
++}
++
+ int cxd3778gf_dnc_initialize(void)
+ {
+ 	int rv;
+diff -ruN a/sound/soc/codecs/cxd3778gf/cxd3778gf_dnc.h b/sound/soc/codecs/cxd3778gf/cxd3778gf_dnc.h
+--- a/sound/soc/codecs/cxd3778gf/cxd3778gf_dnc.h
++++ b/sound/soc/codecs/cxd3778gf/cxd3778gf_dnc.h
+@@ -22,6 +22,7 @@
+ #define _CXD3778GF_DNC_HEADER_
+ 
+ int cxd3778gf_dnc_register_module(struct cxd3778gf_dnc_interface * interface);
++int cxd3778gf_dnc_present(void);
+ int cxd3778gf_dnc_initialize(void);
+ int cxd3778gf_dnc_shutdown(void);
+ int cxd3778gf_dnc_prepare(void);

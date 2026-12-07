@@ -1,0 +1,135 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Mon, 2 Nov 2026 23:59:19 +0900
+Subject: [PATCH] imx-pcm-rpmsg: lpa_rpmsg only with 2 s or less queued
+
+A TX period done takes the lpa_rpmsg wake lock only while the playback
+stream is RUNNING with 2 s of audio or less queued after the period the
+M4 reports, so a long buffer lets the system suspend between refills.
+The check runs under the stream lock.
+
+A playback close marks TX closed under lock[0] and waits for the period
+dones in flight before the flush and TX_CLOSE. A period done that comes
+after the close is dropped, its callback included. Start clears the
+mark.
+
+Kernel revision r13.
+---
+ sound/soc/fsl/imx-pcm-rpmsg.c |   59 ++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 58 insertions(+), 1 deletion(-)
+
+diff -ruN a/sound/soc/fsl/imx-pcm-rpmsg.c b/sound/soc/fsl/imx-pcm-rpmsg.c
+--- a/sound/soc/fsl/imx-pcm-rpmsg.c
++++ b/sound/soc/fsl/imx-pcm-rpmsg.c
+@@ -29,6 +29,9 @@
+ extern void imx_lpa_dsd_mode_enable(bool enable);
+ 
+ struct i2s_info *i2s_info_g;
++static bool tx_closed;
++static unsigned int tx_inflight;
++static DECLARE_WAIT_QUEUE_HEAD(tx_idle);
+ 
+ static struct snd_pcm_hardware imx_rpmsg_pcm_hardware = {
+ 	.info = SNDRV_PCM_INFO_INTERLEAVED |
+@@ -233,6 +236,7 @@
+ 	struct i2s_rpmsg     *rpmsg;
+ 	struct dmaengine_pcm_runtime_data *prtd =
+ 					substream->runtime->private_data;
++	unsigned long flags;
+ 
+ 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
+ 		rpmsg = &i2s_info->rpmsg[I2S_TX_CLOSE];
+@@ -246,6 +250,13 @@
+ 
+ 	imx_lpa_dsd_mode_enable(false);
+ 
++	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
++		spin_lock_irqsave(&i2s_info->lock[0], flags);
++		tx_closed = true;
++		spin_unlock_irqrestore(&i2s_info->lock[0], flags);
++		wait_event(tx_idle, !READ_ONCE(tx_inflight));
++	}
++
+ 	flush_workqueue(i2s_info->rpmsg_wq);
+ 	i2s_info->send_message(rpmsg, i2s_info);
+ 
+@@ -351,6 +362,12 @@
+ 	i2s_info->callback[substream->stream] = imx_rpmsg_pcm_dma_complete;
+ 	i2s_info->callback_param[substream->stream] = substream;
+ 
++	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
++		spin_lock_irqsave(&i2s_info->lock[0], flags);
++		tx_closed = false;
++		spin_unlock_irqrestore(&i2s_info->lock[0], flags);
++	}
++
+ 	spin_lock_irqsave(&i2s_info->wq_lock, flags);
+ 	if (i2s_info->work_write_index != i2s_info->work_read_index) {
+ 		int index = i2s_info->work_write_index;
+@@ -789,6 +806,31 @@
+ }
+ EXPORT_SYMBOL_GPL(imx_rpmsg_platform_register);
+ 
++static void imx_rpmsg_tx_hold(struct snd_pcm_substream *substream,
++			      unsigned int buffer_tail)
++{
++	struct snd_pcm_runtime *runtime;
++	snd_pcm_uframes_t size, pos, played;
++	snd_pcm_sframes_t queued;
++	unsigned long flags;
++
++	if (!substream)
++		return;
++
++	snd_pcm_stream_lock_irqsave(substream, flags);
++	runtime = substream->runtime;
++	if (runtime && runtime->status->state == SNDRV_PCM_STATE_RUNNING) {
++		size = runtime->buffer_size;
++		pos = buffer_tail * runtime->period_size;
++		played = (pos + size - runtime->status->hw_ptr % size) % size;
++		queued = snd_pcm_playback_hw_avail(runtime) -
++			 (snd_pcm_sframes_t)played;
++		if (queued <= (snd_pcm_sframes_t)runtime->rate * 2)
++			wake_lock(&i2s_info_g->rpmsg_lock);
++	}
++	snd_pcm_stream_unlock_irqrestore(substream, flags);
++}
++
+ static int i2s_rpmsg_cb(struct rpmsg_device *rpdev, void *data, int len,
+ 			void *priv, u32 src)
+ {
+@@ -801,7 +843,7 @@
+ 
+ 	if (msg->header.type == I2S_TYPE_C) {
+ 		if (msg->header.cmd == I2S_TX_PERIOD_DONE) {
+-			wake_lock(&i2s_info_g->rpmsg_lock);
++			unsigned int buffer_tail;
+ 
+ 			spin_lock_irqsave(&i2s_info_g->lock[0], flags);
+ 			rpmsg = &i2s_info_g->rpmsg[I2S_TX_PERIOD_DONE + I2S_TYPE_A_NUM];
+@@ -814,10 +856,25 @@
+ 
+ 			rpmsg->recv_msg.param.buffer_tail %=
+ 						i2s_info_g->num_period[0];
++			buffer_tail = rpmsg->recv_msg.param.buffer_tail;
++
++			if (tx_closed) {
++				spin_unlock_irqrestore(&i2s_info_g->lock[0], flags);
++				return 0;
++			}
++			tx_inflight++;
+ 
+ 			spin_unlock_irqrestore(&i2s_info_g->lock[0], flags);
++
++			imx_rpmsg_tx_hold(i2s_info_g->callback_param[0],
++					  buffer_tail);
+ 			i2s_info_g->callback[0](i2s_info_g->callback_param[0]);
+ 
++			spin_lock_irqsave(&i2s_info_g->lock[0], flags);
++			if (!--tx_inflight)
++				wake_up(&tx_idle);
++			spin_unlock_irqrestore(&i2s_info_g->lock[0], flags);
++
+ 		} else if (msg->header.cmd == I2S_RX_PERIOD_DONE) {
+ 			spin_lock_irqsave(&i2s_info_g->lock[1], flags);
+ 			rpmsg = &i2s_info_g->rpmsg[I2S_RX_PERIOD_DONE + I2S_TYPE_A_NUM];

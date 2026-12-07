@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xu Yang <xu.yang_2@nxp.com>
+Date: Mon, 23 Sep 2024 16:12:02 +0800
+Subject: [PATCH] usb: chipidea: udc: limit usb request length to max 16KB
+
+Backport of two mainline commits.
+
+commit ec841b8d73cff37f8960e209017efe1eb2fb21f2 upstream.
+
+usb: chipidea: add CI_HDRC_HAS_SHORT_PKT_LIMIT flag
+
+Currently, the imx deivice controller has below limitations:
+
+1. can't generate short packet interrupt if IOC not set in dTD. So if one
+   request span more than one dTDs and only the last dTD set IOC, the usb
+   request will pending there if no more data comes.
+2. the controller can't accurately deliver data to differtent usb requests
+   in some cases due to short packet. For example: one usb request span 3
+   dTDs, then if the controller received a short packet the next packet
+   will go to 2nd dTD of current request rather than the first dTD of next
+   request.
+3. can't build a bus packet use multiple dTDs. For example: controller
+   needs to send one packet of 512 bytes use dTD1 (200 bytes) + dTD2
+   (312 bytes), actually the host side will see 200 bytes short packet.
+
+Based on these limits, add CI_HDRC_HAS_SHORT_PKT_LIMIT flag and use it on
+imx platforms.
+
+Signed-off-by: Xu Yang <xu.yang_2@nxp.com>
+Acked-by: Peter Chen <peter.chen@kernel.org>
+Link: https://lore.kernel.org/r/20240923081203.2851768-1-xu.yang_2@nxp.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+
+commit ca8d18aa7b0f22d66a3ca9a90d8f73431b8eca89 upstream.
+
+usb: chipidea: udc: limit usb request length to max 16KB
+
+To let the device controller work properly on short packet limitations,
+one usb request should only correspond to one dTD. Then every dTD will
+set IOC. In theory, each dTD support up to 20KB data transfer if the
+offset is 0. Due to we cannot predetermine the offset, this will limit
+the usb request length to max 16KB. This should be fine since most of
+the user transfer data based on this size policy.
+
+Signed-off-by: Xu Yang <xu.yang_2@nxp.com>
+Acked-by: Peter Chen <peter.chen@kernel.org>
+Link: https://lore.kernel.org/r/20240923081203.2851768-2-xu.yang_2@nxp.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+[seilent: both commits as one backport to 4.14.78. The flag is BIT(19),
+ after Sony's conditional CI_HDRC_VBUS_SUSPEND_OFF at BIT(18). Kernel
+ revision r11, first as
+ 0010-chipidea-udc-limit-usb-request-length-to-max-16KB.patch.]
+---
+ drivers/usb/chipidea/ci.h          |    2 ++
+ drivers/usb/chipidea/ci_hdrc_imx.c |    1 +
+ drivers/usb/chipidea/core.c        |    2 ++
+ drivers/usb/chipidea/udc.c         |    6 ++++++
+ include/linux/usb/chipidea.h       |    1 +
+ 5 files changed, 12 insertions(+)
+
+diff -ruN a/drivers/usb/chipidea/ci.h b/drivers/usb/chipidea/ci.h
+--- a/drivers/usb/chipidea/ci.h
++++ b/drivers/usb/chipidea/ci.h
+@@ -27,6 +27,7 @@
+ #define TD_PAGE_COUNT      5
+ #define CI_HDRC_PAGE_SIZE  4096ul /* page size for TD's */
+ #define ENDPT_MAX          32
++#define CI_MAX_REQ_SIZE	(4 * CI_HDRC_PAGE_SIZE)
+ 
+ /******************************************************************************
+  * REGISTERS
+@@ -264,6 +265,7 @@
+ 	bool				b_sess_valid_event;
+ 	bool				vbus_glitch_check_event;
+ 	bool				imx28_write_fix;
++	bool				has_short_pkt_limit;
+ 	bool				supports_runtime_pm;
+ 	bool				in_lpm;
+ 	bool				wakeup_int;
+diff -ruN a/drivers/usb/chipidea/ci_hdrc_imx.c b/drivers/usb/chipidea/ci_hdrc_imx.c
+--- a/drivers/usb/chipidea/ci_hdrc_imx.c
++++ b/drivers/usb/chipidea/ci_hdrc_imx.c
+@@ -592,6 +592,7 @@
+ 	struct ci_hdrc_platform_data pdata = {
+ 		.name		= dev_name(&pdev->dev),
+ 		.capoffset	= DEF_CAPOFFSET,
++		.flags		= CI_HDRC_HAS_SHORT_PKT_LIMIT,
+ 		.notify_event	= ci_hdrc_imx_notify_event,
+ 	};
+ 	int ret;
+diff -ruN a/drivers/usb/chipidea/core.c b/drivers/usb/chipidea/core.c
+--- a/drivers/usb/chipidea/core.c
++++ b/drivers/usb/chipidea/core.c
+@@ -1003,6 +1003,8 @@
+ 		CI_HDRC_IMX28_WRITE_FIX);
+ 	ci->supports_runtime_pm = !!(ci->platdata->flags &
+ 		CI_HDRC_SUPPORTS_RUNTIME_PM);
++	ci->has_short_pkt_limit = !!(ci->platdata->flags &
++		CI_HDRC_HAS_SHORT_PKT_LIMIT);
+ 	platform_set_drvdata(pdev, ci);
+ 
+ 	ret = hw_device_init(ci, base);
+diff -ruN a/drivers/usb/chipidea/udc.c b/drivers/usb/chipidea/udc.c
+--- a/drivers/usb/chipidea/udc.c
++++ b/drivers/usb/chipidea/udc.c
+@@ -839,6 +839,12 @@
+ 		return -EMSGSIZE;
+ 	}
+ 
++	if (ci->has_short_pkt_limit &&
++		hwreq->req.length > CI_MAX_REQ_SIZE) {
++		dev_err(hwep->ci->dev, "request length too big (max 16KB)\n");
++		return -EMSGSIZE;
++	}
++
+ 	/* first nuke then test link, e.g. previous status has not sent */
+ 	if (!list_empty(&hwreq->queue)) {
+ 		dev_err(hwep->ci->dev, "request already in queue\n");
+diff -ruN a/include/linux/usb/chipidea.h b/include/linux/usb/chipidea.h
+--- a/include/linux/usb/chipidea.h
++++ b/include/linux/usb/chipidea.h
+@@ -69,6 +69,7 @@
+ #if (defined(CONFIG_USB_ICX_VBUS_SUSPEND_OFF))
+ #define CI_HDRC_VBUS_SUSPEND_OFF	BIT(18)
+ #endif /* (defined(CONFIG_USB_ICX_VBUS_SUSPEND_OFF)) */
++#define	CI_HDRC_HAS_SHORT_PKT_LIMIT	BIT(19)
+ 	enum usb_dr_mode	dr_mode;
+ #define CI_HDRC_CONTROLLER_RESET_EVENT		0
+ #define CI_HDRC_CONTROLLER_STOPPED_EVENT	1

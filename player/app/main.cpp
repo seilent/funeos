@@ -13196,12 +13196,14 @@ int main(int argc, char** argv)
             return;
         int64_t t = p.next_tick(now, std::max(frame_target + kFrameNs, now));
 #ifdef FD_GL
-        if (app.gpu_frames()) {
-            if (!p.claim()) {
-                want_frame = true;
-                return;
+        if constexpr (!Presenter::kScanCopy) {
+            if (app.gpu_frames()) {
+                if (!p.claim()) {
+                    want_frame = true;
+                    return;
+                }
+                t = now;
             }
-            t = now;
         }
 #endif
         itimerspec its{};

@@ -47,7 +47,7 @@ struct Op {
     bool same(const Op& o) const;
 };
 
-constexpr uint32_t kFrameFull = 1, kFramePan = 2, kFrameFront = 4, kFrameFive = 8;
+constexpr uint32_t kFrameFull = 1, kFramePan = 2, kFrameFront = 4, kFrameFive = 8, kFrameParts = 16;
 
 struct Frame {
     static constexpr int kOps = 96, kHoms = 8;

@@ -324,6 +324,8 @@ constexpr int ring_halo(int d)
 void draw_ring_press(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, fx lit, int a256 = 256);
 void draw_ring_press(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, fx lit, int a256, int halo,
                      int spread, fx halo_a);
+void draw_ring_halo(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, int a, int halo, int spread);
+void draw_ring_disc(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, int a);
 void draw_glyph_press(Canvas& c, GlyphCache& g, const char* name, int size, int cx, int cy, fx lit, int a256 = 256);
 void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, uint32_t ground, const Zoom& z);
 

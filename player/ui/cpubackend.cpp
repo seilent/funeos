@@ -78,8 +78,9 @@ void CpuBackend::split(DamageList& l)
 Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, bool sole)
 {
     bool part = !(f.flags & kFrameFull) && !f.damage.empty() && !whole(f.damage);
-    if (!h.begin(f, p)) {
-        if (part)
+    int n = (f.flags & kFrameParts) && !(f.flags & kFrameFull) && p.keeps_last() ? nparts_ : 0;
+    if (!h.begin(f, p) && !n) {
+        if (part || (f.flags & kFrameParts))
             p.begin_cover(f.damage);
         else
             p.begin_full();
@@ -98,7 +99,18 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int6
     sc_.ink_on = board::kGroundInked && p.keeps_last() && !part;
     sc_.ink_was = was;
     sc_.ink_now = takes_of(p);
-    ok_ = frame_draw(f, c, src, sc_);
+    if (n) {
+        std::bitset<Frame::kOps> owed;
+        ok_ = true;
+        for (int i = 0; i < n; i++) {
+            c.set_clip(parts_[i]);
+            ok_ = frame_draw(f, c, src, sc_) && ok_;
+            owed |= sc_.owed;
+        }
+        sc_.owed = owed;
+    } else {
+        ok_ = frame_draw(f, c, src, sc_);
+    }
     rows_give(p, sc_);
     return part ? f.damage : kScreen;
 }

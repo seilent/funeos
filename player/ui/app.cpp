@@ -766,6 +766,15 @@ Rect home_ring_rect(int view, bool halo = true)
 
 int home_glow_reach() { return px(tok::homeGlowDilate) + px(tok::homeGlow); }
 
+int ring_part_a(uint16_t id, fx lit, int a)
+{
+    if (id == kLayerHomeRing)
+        return a;
+    if (lit <= 0)
+        return 0;
+    return alpha256(fx_mul(lit, id == kLayerHomeHalo ? tok::homeRingHaloAlpha : tok::vol_discAlpha)) * a >> 8;
+}
+
 static_assert(tok::qpPeekScale >= kOne / 4 && tok::motion_quickplayScale >= kOne / 4,
               "pan scales under 0.25 need a second mip level");
 
@@ -3724,6 +3733,7 @@ void App::draw_pan(int64_t now, Presenter& p)
                  (long long)(now - pan_held_at_));
         pan_held_at_ = -1;
     }
+    home_scratch(now);
     Frame& f = backend_.next();
     pan_ops(f, pt, t);
 #ifdef FD_GL
@@ -4735,22 +4745,22 @@ namespace {
 
 int home_pan_slot(uint16_t layer, int level)
 {
-    return layer == App::kLayerQp      ? level > 0
-           : layer == App::kLayerQpCut ? 0
-           : layer == App::kLayerMenu  ? 2 + (level > 0)
-           : layer == App::kLayerPanRing ? 4
-                                         : -1;
+    return layer == kLayerQp        ? level > 0
+           : layer == kLayerQpCut   ? 0
+           : layer == kLayerMenu    ? 2 + (level > 0)
+           : layer == kLayerPanRing ? 4
+                                    : -1;
 }
 
 int home_role(uint16_t id)
 {
-    if (id >= App::kLayerItem && id < App::kLayerItem + 2 * gl::kItems)
-        return gl::Item0 + (id - App::kLayerItem);
-    if (id == App::kLayerGlow || id == App::kLayerGlow + 1)
-        return gl::Glow0 + (id - App::kLayerGlow);
-    if (id == App::kLayerTileGlow || id == App::kLayerTileGlow + 1)
-        return gl::TileGlow0 + (id - App::kLayerTileGlow);
-    return id == App::kLayerHomeRing ? gl::HomeRing : id == App::kLayerPeek ? gl::Peek : 0;
+    if (id >= kLayerItem && id < kLayerItem + 2 * gl::kItems)
+        return gl::Item0 + (id - kLayerItem);
+    if (id == kLayerGlow || id == kLayerGlow + 1)
+        return gl::Glow0 + (id - kLayerGlow);
+    if (id == kLayerTileGlow || id == kLayerTileGlow + 1)
+        return gl::TileGlow0 + (id - kLayerTileGlow);
+    return id == kLayerHomeRing ? gl::HomeRing : id == kLayerPeek ? gl::Peek : 0;
 }
 
 }
@@ -28418,10 +28428,8 @@ void App::wake(int64_t now)
         if (b->t0 >= 0)
             b->t0 += now - off_at_;
     int64_t t0 = prof::mono_ns();
-#ifndef FD_GL
     if (phase_ == Phase::Home)
         scratch_caps_.clear();
-#endif
     backend_.scratch().take_back(scratch_caps_);
     scratch_caps_.clear();
     log_info("funeos: frame scratch %zu KiB taken back in %lld us\n", backend_.scratch().bytes() >> 10,
@@ -28745,13 +28753,76 @@ void App::home_recs(int64_t now, std::vector<Rec>& recs)
 
 void App::draw_home_ring(Canvas& c, int a, fx lit, int ox, int oy)
 {
+    if (lit > 0)
+        for (uint16_t id : {kLayerHomeHalo, kLayerHomeDisc})
+            draw_home_ring_part(c, id, ring_part_a(id, lit, a), ox, oy);
+    draw_home_ring_part(c, kLayerHomeRing, a, ox, oy);
+}
+
+void App::draw_home_ring_part(Canvas& c, uint16_t id, int a, int ox, int oy)
+{
     Scope scope(Fit::Std, "home");
     int size = px(tok::homeRingSize), stroke = px(tok::homeRingStroke);
     int cx = px(tok::homeRingX) - ox, cy = px(tok::homeRingY) + home_view_px() - oy;
-    draw_ring_press(c, glyphs_, size, stroke, cx, cy, lit, a, px(tok::homeRingHalo), px(tok::homeRingHaloSpread),
-                    tok::homeRingHaloAlpha);
-    draw_centered(c, glyphs_.ring(size, stroke), cx, cy, kWhite, a);
-    draw_centered(c, glyphs_.glyph("play", size / 2), cx, cy, kWhite, a);
+    if (id == kLayerHomeHalo) {
+        draw_ring_halo(c, glyphs_, size, stroke, cx, cy, a, px(tok::homeRingHalo), px(tok::homeRingHaloSpread));
+    } else if (id == kLayerHomeDisc) {
+        draw_ring_disc(c, glyphs_, size, stroke, cx, cy, a);
+    } else {
+        draw_centered(c, glyphs_.ring(size, stroke), cx, cy, kWhite, a);
+        draw_centered(c, glyphs_.glyph("play", size / 2), cx, cy, kWhite, a);
+    }
+}
+
+namespace {
+
+bool home_peek_rect(Rect panel, Rect sprite, Rect& r)
+{
+    bool land = landscape();
+    r = land ? panel : sprite;
+    return land;
+}
+
+}
+
+void App::draw_home_peek(Canvas& c, int64_t now, int pa)
+{
+    if (!prefs().quickplay)
+        return;
+    Rect dmg = c.clip(), panel;
+    if (!home_peek_rect(qp_.panel(), peek_sprite_.r, panel)) {
+        draw_sprite(c, peek_sprite_, pa);
+        return;
+    }
+    panel = panel.intersect(dmg);
+    if (panel.empty())
+        return;
+    c.set_clip(panel);
+    c.ground(panel, flat_ground(c, ui_scheme()));
+    if (pa > 0) {
+        qp_.render(c, now, false, false);
+        c.blend(panel, flat_ground(c, ui_scheme()), 256 - pa);
+    }
+    c.set_clip(dmg);
+}
+
+bool App::draw_home_mark(Canvas& c, int x64, int base, int a)
+{
+    return fonts_.draw(c, role::watermark.style(), kOsName, x64, base, kWhite, a);
+}
+
+bool App::draw_home_item(Canvas& c, size_t i, int part, int x64, int base, int a)
+{
+    const Item& it = items_[i];
+    if (part)
+        return fonts_.draw(c, role::homeSubtitle.style(), it.sub, x64 + to64(tok::homeSubtitleX),
+                           base + item_sub_drop(it), kWhite, a);
+    return fonts_.draw(c, role::homeItem.style(), it.name, x64, base, kWhite, a);
+}
+
+bool App::draw_home_glow(Canvas& c, PressGlow& g, size_t i, int x64, int base, Rect r, int a)
+{
+    return a < 0 || g.paint(c, fonts_, {{role::homeItem.style(), items_[i].name, x64, base}}, r, {}, a);
 }
 
 void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, bool peek, int watermark_a, int64_t press_at,
@@ -28764,31 +28835,16 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, bool
     if (ground)
         c.ground(dmg, flat_ground(c, ui_scheme()));
     int pa = peek_a < 0 ? alpha256(peek_alpha(now)) : peek_a;
-    if (peek && prefs().quickplay && landscape()) {
-        Rect panel = qp_.panel().intersect(dmg);
-        if (!panel.empty()) {
-            c.set_clip(panel);
-            c.ground(panel, flat_ground(c, ui_scheme()));
-            if (pa > 0) {
-                qp_.render(c, now, false, false);
-                c.blend(panel, flat_ground(c, ui_scheme()), 256 - pa);
-            }
-            c.set_clip(dmg);
-        }
-    } else if (peek && prefs().quickplay) {
-        draw_sprite(c, peek_sprite_, pa);
-    }
-    if (!fonts_.draw(c, role::watermark.style(), kOsName, to64(kHome.text_x), px(watermark_baseline()) + home_view_px(),
-                     kWhite, watermark_a))
+    if (peek)
+        draw_home_peek(c, now, pa);
+    if (!draw_home_mark(c, to64(kHome.text_x), px(watermark_baseline()) + home_view_px(), watermark_a))
         watermark_owed_ = true;
     if (peek && !home_ring_rect(home_view_px()).intersect(dmg).empty())
         draw_home_ring(c, ring_a < 0 ? ring_alpha(now) : ring_a, home_press_.look(ring_at < 0 ? now : ring_at), 0, 0);
-    TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
     for (size_t i = 0; i < items_.size(); i++) {
         const Rec& r = recs[i];
         if (r.r.intersect(walk).empty())
             continue;
-        int sub_drop = item_sub_drop(items_[i]);
         fx gl = press_at < 0 ? 0 : home_items_.look((int)i, press_at);
         PressGlow* hg = home_glow_.key() == (int)i        ? &home_glow_
                         : home_back_glow_.key() == (int)i ? &home_back_glow_
@@ -28799,10 +28855,9 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, bool
         }
         if (hg)
             hg->level(gl);
-        bool ok = press_at < 0 || !hg ||
-                  hg->draw(c, fonts_, {{ts, items_[i].name, r.x64, r.base}}, r.r, {}, now);
-        ok = fonts_.draw(c, ts, items_[i].name, r.x64, r.base, kWhite, r.a) && ok;
-        ok = fonts_.draw(c, ss, items_[i].sub, r.x64 + to64(tok::homeSubtitleX), r.base + sub_drop, kWhite, r.v) && ok;
+        bool ok = press_at < 0 || !hg || draw_home_glow(c, *hg, i, r.x64, r.base, r.r, hg->alpha_at(gl, now));
+        ok = draw_home_item(c, i, 0, r.x64, r.base, r.a) && ok;
+        ok = draw_home_item(c, i, 1, r.x64, r.base, r.v) && ok;
         if (!ok)
             retry_ = true;
     }
@@ -28820,6 +28875,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
             menu_stale_ = front_dirty_ = staled("land_press");
     }
     drawn_at_ = now;
+    home_scratch(now);
     Frame& f = backend_.next();
     if (qp_front_) {
         bool moved = qp_.step(now);
@@ -28938,10 +28994,8 @@ Rect App::draw_home(int64_t now, Presenter& p)
     home_recs(now, recs);
     home_ops(f, now, recs, pa, ra);
     tail_ops(f, now);
-    backend_.direct(toast_owed_);
     ShowOpts o;
     o.commit = true;
-    o.extra = watermark_owed_ ? watermark_rect() : Rect{};
     retry_ = watermark_owed_ = false;
     ring_drawn_ = ra;
     struct Prep : HomeHooks {
@@ -28957,7 +29011,6 @@ Rect App::draw_home(int64_t now, Presenter& p)
         }
 #endif
     } prep(*this, f, now);
-    prep.items = &recs;
     fd::Shown sh = show(f, home_src_, p, now, prep, o);
 #ifdef FD_GL
     if (!(f.flags & kFrameFront))
@@ -28978,13 +29031,19 @@ Rect App::draw_home(int64_t now, Presenter& p)
 namespace {
 
 constexpr uint16_t kOpPeek = 1, kOpMark = 2, kOpCut = 3, kOpRing = 4, kOpMenu = 5, kOpQp = 6, kOpCutFill = 7,
-                   kOpHome = 8, kOpToast = 10, kOpTileGlow = 13, kOpItem = 16;
+                   kOpHome = 8, kOpHalo = 9, kOpToast = 10, kOpTileGlow = 13, kOpDisc = 15, kOpItem = 16, kOpGlow = 50;
 constexpr int kHomeRects = 40;
 
 static_assert(kOpToast + 2 < kOpItem && op_ids(OpFamily::Home).has(kOpToast + 2),
               "the Home toast fill, text and glow ops sit in the Home op block below the items");
 static_assert(kOpToast + 2 < kOpTileGlow && kOpTileGlow + 1 < kOpItem && op_ids(OpFamily::Home).has(kOpTileGlow + 1),
               "the Quickplay tile glow ops sit in the Home op block between the toast and the items");
+static_assert(kOpHome < kOpHalo && kOpHalo < kOpToast && kOpTileGlow + 1 < kOpDisc && kOpDisc < kOpItem &&
+                  op_ids(OpFamily::Home).has(kOpHalo) && op_ids(OpFamily::Home).has(kOpDisc),
+              "the Home ring halo and disc ops sit in the Home op block apart from the others");
+static_assert(kOpItem + layer_ids(LayerBlock::HomeItems).count <= kOpGlow &&
+                  op_ids(OpFamily::HomeItems).has(kOpGlow) && op_ids(OpFamily::HomeItems).has(kOpGlow + 1),
+              "the Home item glow ops sit in the Home items op block past the item ops");
 
 const Op* op_of(const Frame& f, uint16_t id)
 {
@@ -29014,7 +29073,8 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
     if (id == kRestTwin || id == kRestGround)
         return &app.rest_src_;
 #endif
-    if (layer_in(LayerBlock::Home, id) || layer_in(LayerBlock::HomeItems, id) || layer_in(LayerBlock::QpPage, id))
+    if (layer_in(LayerBlock::Home, id) || layer_in(LayerBlock::HomeItems, id) || layer_in(LayerBlock::QpPage, id) ||
+        layer_in(LayerBlock::HomeParts, id))
         return &app.home_src_;
     if (move_block(id))
         return &app.move_src_;
@@ -29103,6 +29163,77 @@ bool App::HomeSrc::rects(uint16_t id, const Rect*& out, int& n) const
     return true;
 }
 
+bool App::HomeSrc::extent(uint16_t id, PaintedExt& e) const
+{
+    const App& a = *app;
+    Scope scope(Fit::Std, "home");
+    int view = a.home_view_px();
+    if (id == kLayerPeek) {
+        home_peek_rect(a.qp_.panel(), a.peek_sprite_.r, e.r);
+        e.version = a.peek_ver_;
+        return true;
+    }
+    if (id == kLayerHomeMark) {
+        Rect r = a.watermark_rect();
+        e.r = Rect{r.x0, r.y0 - view, r.x1, r.y1 - view};
+        e.version = a.mark_ver_;
+        return true;
+    }
+    if (id == kLayerHomeHalo || id == kLayerHomeDisc || id == kLayerHomeRing) {
+        Rect r = home_ring_rect(view);
+        e.r = Rect{0, 0, r.x1 - r.x0, r.y1 - r.y0};
+        return true;
+    }
+    int frac = to64(kHome.text_x) & 63;
+    if (id == kLayerGlow || id == kLayerGlow + 1) {
+        int k = (id == kLayerGlow ? a.home_glow_ : a.home_back_glow_).key();
+        if (k < 0 || k >= (int)a.items_.size())
+            return false;
+        e.r = a.item_rect(a.items_[(size_t)k], frac, 0);
+        e.r.x0 -= home_glow_reach();
+        e.version = a.glow_ver_[id - kLayerGlow];
+        return true;
+    }
+    size_t k = (size_t)(id - kLayerItem) / 2;
+    if (!layer_in(LayerBlock::HomeItems, id) || k >= a.items_.size() || k >= a.item_ver_.size())
+        return false;
+    e.r = a.item_rect(a.items_[k], frac, 0);
+    e.version = a.item_ver_[k];
+    return true;
+}
+
+Painted App::HomeSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const
+{
+    App& p = *app;
+    Scope scope(Fit::Std, "home");
+    PaintedExt e;
+    if (!extent(id, e) || e.version != v)
+        return Painted::Gone;
+    if (id == kLayerPeek) {
+        p.draw_home_peek(c, p.drawn_at_, a);
+        return Painted::Done;
+    }
+    if (id == kLayerHomeHalo || id == kLayerHomeDisc || id == kLayerHomeRing) {
+        Rect r = home_ring_rect(p.home_view_px());
+        p.draw_home_ring_part(c, id, a, r.x0 - ox, r.y0 - oy);
+        return Painted::Done;
+    }
+    int frac = to64(kHome.text_x) & 63;
+    bool ok = true;
+    if (id == kLayerHomeMark) {
+        ok = p.draw_home_mark(c, to64(kHome.text_x) + 64 * ox, px(p.watermark_baseline()) + oy, a);
+    } else if (id == kLayerGlow || id == kLayerGlow + 1) {
+        PressGlow& g = id == kLayerGlow ? p.home_glow_ : p.home_back_glow_;
+        size_t k = (size_t)g.key();
+        Rect r = p.item_rect(p.items_[k], frac, 0);
+        ok = p.draw_home_glow(c, g, k, frac + 64 * ox, oy, Rect{r.x0 + ox, r.y0 + oy, r.x1 + ox, r.y1 + oy}, a);
+    } else {
+        size_t k = (size_t)(id - kLayerItem);
+        ok = p.draw_home_item(c, k / 2, (int)(k & 1), frac + 64 * ox, oy, a);
+    }
+    return ok ? Painted::Done : Painted::Owed;
+}
+
 #ifdef FD_GL
 bool App::HomeSrc::retained(const Op& o, RetainedOps& out) const
 {
@@ -29153,9 +29284,11 @@ bool App::HomeSrc::retained(const Op& o, RetainedOps& out) const
         }
         return true;
     }
-    if (o.id == kOpRing && o.layer == 0)
+    if (o.id == kOpHalo || o.id == kOpDisc || o.id == kOpGlow || o.id == kOpGlow + 1)
+        return true;
+    if (o.id == kOpRing && o.layer == kLayerHomeRing)
         return a.gpu_ring_.painted && quad(kLayerHomeRing, a.gpu_ring_, o.xf, o.a, o.clip);
-    if (o.id == kOpMark && o.layer == 0) {
+    if (o.id == kOpMark && o.layer == kLayerHomeMark) {
         Op* q = out.add(OpKind::Quad);
         if (!q)
             return false;
@@ -29167,13 +29300,14 @@ bool App::HomeSrc::retained(const Op& o, RetainedOps& out) const
         q->version = a.mark_ver_;
         return a.gpu_mark_set_;
     }
-    if (o.id >= kOpItem && o.layer == 0) {
+    if (o.id >= kOpItem && layer_in(LayerBlock::HomeItems, o.layer)) {
         size_t k = (size_t)(o.id - kOpItem);
         if (k >= 2 * gl::kItems || !a.gpu_items_[k].painted)
             return false;
+        Scope scope(Fit::Std, "home");
         const GpuLayer& l = a.gpu_items_[k];
         Xform xf = o.xf;
-        xf.x += (fx)l.ox * 1024;
+        xf.x += (fx)(l.ox + (to64(kHome.text_x) & 63)) * 1024;
         xf.y += fx_int(l.oy);
         for (int g = 0; g < 2 && k % 2 == 0; g++) {
             const GpuLayer& gw = a.gpu_glow_[g];
@@ -29239,14 +29373,11 @@ int App::Twins::refused(const Op& o) const
         return a.move_refused(o);
     if (s == &a.np_rest_src_)
         return a.np_.np_refused(o);
-    if (s != &a.home_src_ || o.kind != OpKind::Quad || o.layer != 0)
+    if (s != &a.home_src_ || o.kind != OpKind::Quad)
         return 0;
-    if (o.id == kOpQp)
+    if (o.id == kOpQp && o.layer == 0)
         return a.qp_form_ == QpForm::None && !a.qp_.pressed_tile() && !a.qp_.tile_moving(a.now_) ? 1 : 0;
-    return o.id == kOpPeek || o.id == kOpRing || o.id == kOpMark ||
-                   (o.id >= kOpItem && o.id < kOpItem + 2 * gl::kItems)
-               ? 1
-               : 0;
+    return (o.id == kOpRing || o.id >= kOpItem) && a.gpu_layer(o.layer) ? 1 : 0;
 }
 
 bool App::Twins::unready(const Op& o) const
@@ -29901,7 +30032,7 @@ void App::gpu_home_layers(const Frame& f, int64_t now, bool live)
             continue;
         if (o.id == kOpPeek) {
             gpu_peek_fit();
-        } else if (o.id == kOpRing && o.layer == 0) {
+        } else if (o.id == kOpRing && o.layer == kLayerHomeRing) {
             GpuLayer& l = gpu_ring_;
             fx lit = live ? home_press_.look(now) : home_press_.lit(now);
             Rect rr = o.bounds;
@@ -29912,7 +30043,7 @@ void App::gpu_home_layers(const Frame& f, int64_t now, bool live)
             Canvas c(l.px);
             draw_home_ring(c, 256, lit, rr.x0, rr.y0);
             l.zoom = lit;
-        } else if (o.id >= kOpItem && o.layer == 0) {
+        } else if (o.id >= kOpItem && layer_in(LayerBlock::HomeItems, o.layer)) {
             size_t k = (size_t)(o.id - kOpItem), it = k / 2;
             int part = (int)(k & 1);
             if (k >= 2 * gl::kItems || it >= items_.size())
@@ -30248,30 +30379,48 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
 {
     Scope scope(Fit::Std, "home");
     bool full = full_ || drawn_.size() != recs.size();
-    f.reset(palette(ui_scheme()).bg, "home", (int)Phase::Home, (int)Over::None, full ? kFrameFull : 0u);
+    f.reset(palette(ui_scheme()).bg, "home", (int)Phase::Home, (int)Over::None, (full ? kFrameFull : 0u) | kFrameParts);
     fx scroll = fx_int(-home_view_px());
     item_ver_.resize(recs.size());
-    if (pa != peek_drawn_) {
+    if (peek_drawn_ < 0)
         peek_ver_++;
-        ring_ver_++;
-    }
-    if (home_press_.stale(now) || ra != ring_drawn_)
-        ring_ver_++;
     int lit = home_items_.held() ? home_items_.on.item : -1;
     for (size_t i = 0; i < recs.size(); i++)
-        if (home_retry_ || home_items_.stale((int)i, now))
+        if (home_retry_)
             item_ver_[i]++;
     if (watermark_owed_)
         mark_ver_++;
     lit_drawn_ = lit;
     home_retry_ = false;
+    PressGlow* glows[2] = {&home_glow_, &home_back_glow_};
+    int glow_at[2] = {-1, -1}, glow_a[2] = {0, 0};
+    for (size_t i = 0; i < recs.size(); i++) {
+        fx gl = home_items_.look((int)i, now);
+        PressGlow* hg = home_glow_.key() == (int)i        ? &home_glow_
+                        : home_back_glow_.key() == (int)i ? &home_back_glow_
+                                                           : nullptr;
+        if (hg && gl == 0 && (hg == &home_back_glow_ || !home_lit_.on((int)i, now))) {
+            hg->clear();
+            hg = nullptr;
+        }
+        if (!hg)
+            continue;
+        hg->level(gl);
+        int g = hg == &home_back_glow_;
+        glow_at[g] = (int)i;
+        glow_a[g] = hg->alpha_at(gl, now);
+    }
+    for (int g = 0; g < 2; g++) {
+        if (glows[g]->key() != glow_key_[g])
+            glow_ver_[g]++;
+        glow_key_[g] = glows[g]->key();
+    }
     if (Op* o = f.add(OpKind::Quad, kOpPeek)) {
-        o->layer = kLayerQp;
-        o->src = qp_.panel();
-        o->xf = Xform::of(qp_projection(0));
+        o->layer = kLayerPeek;
+        home_peek_rect(qp_.panel(), peek_sprite_.r, o->src);
+        o->xf = Xform::at(0, 0);
         o->a = pa;
-        o->sample = op_sample(pan_form_.qp);
-        o->bounds = projected_bounds(qp_.panel(), qp_projection(0));
+        o->bounds = o->src;
         o->clip = kNoClip;
         o->version = peek_ver_;
     }
@@ -30281,66 +30430,85 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
         o->clip = kNoClip;
     }
     if (Op* o = f.add(OpKind::Quad, kOpMark)) {
+        o->layer = kLayerHomeMark;
         o->xf = Xform::at(0, fx_int(home_view_px()) + scroll);
         o->bounds = watermark_rect();
+        o->src = Rect{o->bounds.x0, o->bounds.y0 - home_view_px(), o->bounds.x1, o->bounds.y1 - home_view_px()};
         o->clip = kNoClip;
         o->a = alpha256(role::watermark.alpha);
         o->version = mark_ver_;
     }
-    if (Op* o = f.add(OpKind::Quad, kOpRing)) {
-        o->bounds = home_ring_rect(home_view_px());
-        o->xf = Xform::at(fx_int(o->bounds.x0), fx_int(o->bounds.y0) + scroll);
-        o->a = ra;
-        o->clip = kNoClip;
-        o->version = ring_ver_;
+    Rect rr = home_ring_rect(home_view_px());
+    auto ring = [&](uint16_t id, uint16_t layer, int a) {
+        if (Op* o = f.add(OpKind::Quad, id)) {
+            o->layer = layer;
+            o->bounds = rr;
+            o->src = Rect{0, 0, rr.x1 - rr.x0, rr.y1 - rr.y0};
+            o->xf = Xform::at(fx_int(rr.x0), fx_int(rr.y0) + scroll);
+            o->a = a;
+            o->clip = kNoClip;
+        }
+    };
+    fx ring_lit = home_press_.look(now);
+    if (ring_lit > 0) {
+        ring(kOpHalo, kLayerHomeHalo, ring_part_a(kLayerHomeHalo, ring_lit, ra));
+        ring(kOpDisc, kLayerHomeDisc, ring_part_a(kLayerHomeDisc, ring_lit, ra));
     }
-    for (size_t i = 0; i < recs.size(); i++)
+    ring(kOpRing, kLayerHomeRing, ra);
+    int frac = to64(kHome.text_x) & 63, reach = home_glow_reach();
+    for (size_t i = 0; i < recs.size(); i++) {
+        const Rec& r = recs[i];
+        Rect box = item_rect(items_[i], frac, 0);
+        Xform xf = Xform::at(fx_int(r.x64 >> 6), fx_int(r.base) + scroll);
+        for (int g = 0; g < 2; g++)
+            if (glow_at[g] == (int)i && glow_a[g] > 0)
+                if (Op* o = f.add(OpKind::Quad, (uint16_t)(kOpGlow + g))) {
+                    o->layer = (uint16_t)(kLayerGlow + g);
+                    o->src = Rect{box.x0 - reach, box.y0, box.x1, box.y1};
+                    o->bounds = Rect{r.r.x0 - reach, r.r.y0, r.r.x1, r.r.y1};
+                    o->xf = xf;
+                    o->a = glow_a[g];
+                    o->clip = kNoClip;
+                    o->version = glow_ver_[g];
+                }
         for (int part = 0; part < 2; part++) {
             Op* o = f.add(OpKind::Quad, (uint16_t)(kOpItem + 2 * i + part));
             if (!o)
                 break;
-            o->xf = Xform::at(recs[i].x64 * 1024, fx_int(recs[i].base) + scroll);
-            o->a = part ? recs[i].v : recs[i].a;
-            o->bounds = recs[i].r;
+            o->layer = (uint16_t)(kLayerItem + 2 * i + part);
+            o->xf = xf;
+            o->a = part ? r.v : r.a;
+            o->src = box;
+            o->bounds = r.r;
             o->clip = kNoClip;
             o->version = item_ver_[i];
         }
+    }
     f.add(OpKind::End, 0);
 }
 
-void App::home_paint(const Frame& f, Canvas& c, int64_t now, Rect walk)
+void App::home_scratch(int64_t now)
 {
-    Scope scope(Fit::Std, "home");
-    std::vector<Rec>& recs = paint_recs_;
-    recs.assign(items_.size(), Rec{});
-    int mark = 0, peek = -1;
-    fx gy = 0;
-    for (int i = 0; i < f.n; i++) {
-        const Op& o = f.ops[i];
-        if (o.kind == OpKind::End)
-            continue;
-        if (o.id == kOpHome)
-            gy = o.xf.y;
-        else if (o.id == kOpPeek)
-            peek = o.a;
-        else if (o.id == kOpMark)
-            mark = o.a;
-        else if (o.id >= kOpItem) {
-            size_t k = (size_t)(o.id - kOpItem) / 2;
-            if (k >= recs.size())
-                continue;
-            Rec& r = recs[k];
-            if ((o.id - kOpItem) & 1) {
-                r.v = o.a;
-            } else {
-                r.r = o.bounds;
-                r.x64 = o.xf.x / 1024;
-                r.base = (o.xf.y + gy) / kOne;
-                r.a = o.a;
-            }
+    FrameScratch& sc = backend_.scratch();
+    auto walk_drop = [&sc] {
+        std::vector<TurnCol>().swap(sc.leave_walk);
+        std::vector<TurnCol>().swap(sc.leave_cur);
+        std::vector<uint8_t>().swap(sc.leave_idx);
+    };
+    if (!sc.leave_cols) {
+        walk_drop();
+    } else {
+        long room = room_at_ != INT64_MIN && now - room_at_ < 1000 ? room_kb_ : gate_room();
+        if (room < 0) {
+            sc.leave_cols.reset();
+            walk_drop();
+        } else if (!sc.leave_cols->runs) {
+            walk_drop();
         }
     }
-    render_home(c, now, recs, true, mark, now, peek < 0 ? 0 : peek, true, -1, walk);
+    if (home_seq_ + 1 < frame_seq_)
+        sc.release();
+    home_seq_ = frame_seq_;
 }
 
 const char* App::home_held(const std::vector<Rec>& recs, Rect* rs, int& n, int cap)
@@ -30383,24 +30551,6 @@ const char* App::home_held(const std::vector<Rec>& recs, Rect* rs, int& n, int c
     if (menu_wa_ != alpha256(role::watermark.alpha))
         add(watermark_rect());
     return nullptr;
-}
-
-void App::home_layer(const Frame& f, Presenter& p, int64_t now, const Rect* rs, int n)
-{
-    Scope scope(Fit::Std, "home");
-    Rect clip = f.damage.intersect(kScreen);
-    Surface src = layer_[1].surface(), dst = p.draw_target();
-    for (int y = clip.y0; y < clip.y1; y++)
-        copy_px(dst.row(y) + clip.x0, src.row(y) + clip.x0, clip.x1 - clip.x0);
-    int reach = home_glow_reach();
-    for (int i = 0; i < n; i++) {
-        Rect r = rs[i].intersect(clip);
-        if (r.empty())
-            continue;
-        Canvas c(p.draw_target());
-        c.set_clip(r);
-        home_paint(f, c, now, Rect{r.x0, r.y0, r.x1 + reach, r.y1});
-    }
 }
 
 bool App::home_snap(Canvas& c, int64_t now, const std::vector<Rec>& recs)
@@ -30830,19 +30980,10 @@ void App::pan_compose(const Frame& f, const Surface& dst)
 
 bool App::HomeHooks::begin(const Frame& f, Presenter& p)
 {
-    if (f.phase != (int)Phase::Home || (f.flags & kFramePan) || ((f.flags & kFrameFront) && (f.flags & kFrameFull)))
+    if (f.phase != (int)Phase::Home || !(f.flags & kFrameFront) || (f.flags & kFrameFull))
         return false;
-    const Rect* r = nullptr;
-    if (!split(f, p, r))
-        p.begin_cover(f.damage);
+    p.begin_cover(f.damage);
     return true;
-}
-
-int App::HomeHooks::split(const Frame& f, const Presenter& p, const Rect*& r) const
-{
-    if (f.phase != (int)Phase::Home || (f.flags & (kFramePan | kFrameFront | kFrameFull)) || !p.keeps_last())
-        return 0;
-    return a.backend_.parts(r);
 }
 
 void App::tail_ops(Frame& f, int64_t now)
@@ -30867,24 +31008,6 @@ bool App::HomeHooks::draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn
 {
     if (f.phase != (int)Phase::Home)
         return false;
-    FrameScratch& sc = a.backend_.scratch();
-    auto walk_drop = [&sc] {
-        std::vector<TurnCol>().swap(sc.leave_walk);
-        std::vector<TurnCol>().swap(sc.leave_cur);
-        std::vector<uint8_t>().swap(sc.leave_idx);
-    };
-    if (!sc.leave_cols) {
-        walk_drop();
-    } else {
-        long room = a.room_at_ != INT64_MIN && now - a.room_at_ < 1000 ? a.room_kb_ : a.gate_room();
-        if (room < 0) {
-            sc.leave_cols.reset();
-            walk_drop();
-        } else if (!sc.leave_cols->runs) {
-            walk_drop();
-        }
-    }
-    sc.release();
     if (f.flags & kFramePan) {
         if constexpr (kPanFront) {
             a.pan_compose(f, p.warp_target());
@@ -30915,46 +31038,7 @@ bool App::HomeHooks::draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn
         a.home_tails(f, p, drawn, now);
         return true;
     }
-    const Rect* r = nullptr;
-    Rect rs[kHomeRects];
-    int k = 0;
-    if (int n = split(f, p, r)) {
-        if (items && log_info_on()) {
-            const char* why = a.home_held(*items, rs, k, kHomeRects);
-            const char* by = a.stale_tag(why);
-            log_info("funeos: home full split %s%s%s\n", why ? why : "held", *by ? " " : "", by);
-        }
-        for (int i = 0; i < n; i++) {
-            {
-                Canvas c(p.draw_target());
-                c.set_clip(r[i]);
-                a.home_paint(f, c, now);
-            }
-            a.home_tails(f, p, r[i], now);
-        }
-        drawn = f.damage;
-        return true;
-    }
-    if (items && (f.flags & kFrameFull)) {
-        const char* why = a.home_held(*items, rs, k, kHomeRects);
-        a.home_why_ = why ? why : "held";
-        const char* by = a.stale_tag(why);
-        log_info("funeos: home full full %s%s%s\n", a.home_why_, *by ? " " : "", by);
-        if (!why) {
-            a.home_layer(f, p, now, rs, k);
-            a.home_tails(f, p, f.damage, now);
-            drawn = f.damage;
-            return true;
-        }
-    }
-    {
-        Canvas c(p.draw_target());
-        c.set_clip(f.damage);
-        a.home_paint(f, c, now);
-    }
-    a.home_tails(f, p, f.damage, now);
-    drawn = f.damage;
-    return true;
+    return false;
 }
 
 #ifdef FD_GL
@@ -32026,7 +32110,7 @@ bool App::np_home_stale() const
         return false;
     for (int i = 0; i < f.n; i++) {
         const Op& o = f.ops[i];
-        if (o.kind == OpKind::End || o.id < kOpItem || o.layer != 0)
+        if (o.kind == OpKind::End || o.id < kOpItem || !layer_in(LayerBlock::HomeItems, o.layer))
             continue;
         size_t k = (size_t)(o.id - kOpItem), it = k / 2;
         if (k >= 2 * gl::kItems || it >= items_.size())
@@ -33329,7 +33413,7 @@ bool App::home_layers_stale() const
         return false;
     for (int i = 0; i < f.n; i++) {
         const Op& o = f.ops[i];
-        if (o.kind == OpKind::End || o.id < kOpItem || o.layer != 0)
+        if (o.kind == OpKind::End || o.id < kOpItem || !layer_in(LayerBlock::HomeItems, o.layer))
             continue;
         size_t k = (size_t)(o.id - kOpItem), it = k / 2;
         if (k >= 2 * gl::kItems || it >= items_.size())

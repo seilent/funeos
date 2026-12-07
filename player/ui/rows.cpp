@@ -1271,10 +1271,20 @@ void draw_ring_press(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy
 {
     if (lit <= 0 || d <= 0)
         return;
-    draw_centered(c, g.halo(d, stroke, halo, spread), cx, cy, kWhite, alpha256(fx_mul(lit, halo_a)) * a256 >> 8);
+    draw_ring_halo(c, g, d, stroke, cx, cy, alpha256(fx_mul(lit, halo_a)) * a256 >> 8, halo, spread);
+    draw_ring_disc(c, g, d, stroke, cx, cy, alpha256(fx_mul(lit, tok::vol_discAlpha)) * a256 >> 8);
+}
+
+void draw_ring_halo(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, int a, int halo, int spread)
+{
+    draw_centered(c, g.halo(d, stroke, halo, spread), cx, cy, kWhite, a);
+}
+
+void draw_ring_disc(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, int a)
+{
     int in = d - 2 * stroke;
     if (in > 0)
-        draw_centered(c, g.ring(in, in / 2), cx, cy, kWhite, alpha256(fx_mul(lit, tok::vol_discAlpha)) * a256 >> 8);
+        draw_centered(c, g.ring(in, in / 2), cx, cy, kWhite, a);
 }
 
 void draw_glyph_press(Canvas& c, GlyphCache& g, const char* name, int size, int cx, int cy, fx lit, int a256)

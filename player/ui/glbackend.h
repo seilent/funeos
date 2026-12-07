@@ -452,7 +452,6 @@ public:
     FrameScratch& scratch() { return cpu_.scratch(); }
     const FrameScratch& scratch() const { return cpu_.scratch(); }
     bool ok() const { return cpu_.ok(); }
-    int parts(const Rect*& r) const { return cpu_.parts(r); }
     void uploads(const Frame& f, const FrameSources& src, Presenter& p, int64_t budget, FrameHooks& h);
     GlLowered lower(const Frame& f, const FrameSources& src, GlFrameCmd& c);
     bool upload(int key, GpuLayer& l, int64_t& budget, bool both = false, const SlotDamage* d = nullptr);

@@ -131,11 +131,11 @@ public:
     int reach() const { return px(dilate_) + px(blur_); }
     bool draw(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z, int64_t now);
     bool raster(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip);
+    bool paint(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z, int a);
     Rect rect(Rect clip) const;
 
 private:
     bool build(Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z);
-    bool paint(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z, int a);
     bool ended(int64_t now) const
     {
         int back = tok::motion_press >> kFxBits;

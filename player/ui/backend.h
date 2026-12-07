@@ -23,6 +23,9 @@ constexpr uint16_t kPivHead = 96, kPivStripA = 97, kPivStripB = 98, kPivPaneC = 
                    kPivStripC = 102, kPivStripD = 103, kPivHeadArrive = 104, kPivGround = 105, kPivArt = 106,
                    kPivStripE = 107, kPivStripF = 108;
 constexpr uint16_t kQpPage0 = 180, kQpPageIds = 8;
+constexpr uint16_t kLayerMenu = 1, kLayerQp = 2, kLayerMark = 3, kLayerPanRing = 4, kLayerHomeMark = 5,
+                   kLayerHomeRing = 6, kLayerQpCut = 7, kLayerPeek = 8, kLayerGlow = 9, kLayerTileGlow = 11,
+                   kLayerItem = 16, kLayerHomeHalo = 189, kLayerHomeDisc = 190;
 
 enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 
@@ -91,11 +94,6 @@ public:
     FrameScratch& scratch() { return sc_; }
     const FrameScratch& scratch() const { return sc_; }
     bool ok() const { return ok_; }
-    int parts(const Rect*& r) const
-    {
-        r = parts_;
-        return nparts_;
-    }
     bool due() const { return due_; }
     static constexpr void drop_held() {}
     static constexpr void scheme_hold() {}

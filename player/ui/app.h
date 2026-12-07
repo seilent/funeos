@@ -255,13 +255,14 @@ enum class LayerBlock : uint8_t {
     NpStrip,
     Mv,
     QpPage,
+    HomeParts,
     Count
 };
 
 inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},  {32, 32},  {64, 16},
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
                                                             {80, 16},  {96, 16},  {112, 16}, {298, 15},
-                                                            {313, 34}, {180, 8}};
+                                                            {313, 34}, {180, 8},  {188, 3}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -1194,12 +1195,11 @@ public:
     void shot_toast_ops(Frame& f) const { toast_ops(f, 10, 11, 12); }
     void shot_next_tick() { frame_seq_++; }
     const FrameSources& shot_toast_src() const { return toast_src_; }
-    static constexpr uint16_t kLayerMenu = 1, kLayerQp = 2, kLayerMark = 3, kLayerPanRing = 4, kLayerHomeMark = 5,
-                              kLayerHomeRing = 6, kLayerQpCut = 7, kLayerPeek = 8, kLayerGlow = 9, kLayerTileGlow = 11,
-                              kLayerItem = 16;
     static_assert(layer_in(LayerBlock::Home, kLayerMenu) && layer_in(LayerBlock::Home, kLayerGlow + 1) &&
                       layer_in(LayerBlock::Home, kLayerTileGlow + 1) &&
-                      layer_ids(LayerBlock::HomeItems).first == kLayerItem,
+                      layer_ids(LayerBlock::HomeItems).first == kLayerItem &&
+                      layer_in(LayerBlock::HomeParts, kLayerHomeHalo) &&
+                      layer_in(LayerBlock::HomeParts, kLayerHomeDisc),
                   "the Home layer ids sit in the Home blocks");
 #ifndef FD_ALSA
     void shot_on_show(std::function<void(const Frame&, const FrameSources&, bool)> f) { shot_show_ = std::move(f); }
@@ -1230,7 +1230,6 @@ public:
     const Frame& shot_home_frame() const { return backend_.base(); }
     const Frame& shot_front_frame() const { return backend_.next(); }
     int shot_ring_alpha(int64_t now) const { return ring_alpha(now); }
-    void shot_home_paint(Canvas& c) { home_paint(backend_.base(), c, now_); }
     void shot_front_paint(Canvas& c)
     {
         qp_.shot_art_keep(false);
@@ -1243,7 +1242,6 @@ public:
     Rect shot_front_drawn() const { return front_drawn_.drawn; }
     const char* shot_front_why() const { return front_drawn_.why; }
     const char* shot_front_cause() const { return front_cause_; }
-    const char* shot_home_why() const { return home_why_; }
     const char* shot_snap_why() const { return snap_why_; }
     uint32_t shot_snap_helds() const { return snap_helds_; }
     const char* shot_front_snap() const { return front_snap_why_; }
@@ -1651,7 +1649,6 @@ public:
         watermark_owed_ = true;
     }
     bool shot_mark_current() const { return gpu_mark_set_ && gpu_mark_ver_ == mark_ver_; }
-    uint32_t shot_ring_ver() const { return ring_ver_; }
     const MipView& shot_ring_view() const { return gpu_ring_.v; }
     Rect shot_toast_rect() const { return toast_.rect(); }
     const Toast::Look& shot_toast_look() const { return toast_look_; }
@@ -3256,6 +3253,11 @@ private:
     void menu_layer_done(std::vector<Rec> recs, int watermark_a, int64_t press_at);
     bool menu_held(int64_t now, int watermark_a);
     void draw_home_ring(Canvas& c, int a, fx lit, int ox, int oy);
+    void draw_home_ring_part(Canvas& c, uint16_t id, int a, int ox, int oy);
+    void draw_home_peek(Canvas& c, int64_t now, int pa);
+    bool draw_home_mark(Canvas& c, int x64, int base, int a);
+    bool draw_home_item(Canvas& c, size_t i, int part, int x64, int base, int a);
+    bool draw_home_glow(Canvas& c, PressGlow& g, size_t i, int x64, int base, Rect r, int a);
     fx peek_alpha(int64_t now) const;
     void knob_focus(int64_t now, bool on);
     fx ring_level() const;
@@ -3270,6 +3272,8 @@ private:
         App* app = nullptr;
         bool layer(uint16_t id, LayerRef& r) const override;
         bool rects(uint16_t id, const Rect*& out, int& n) const override;
+        bool extent(uint16_t id, PaintedExt& e) const override;
+        Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
 #ifdef FD_GL
         bool retained(const Op& o, RetainedOps& out) const override;
 #endif
@@ -3295,7 +3299,6 @@ private:
         Rect front;
         bool front_live = false;
         const char* front_why = nullptr;
-        const std::vector<Rec>* items = nullptr;
         explicit HomeHooks(App& app) : a(app) {}
         bool begin(const Frame& f, Presenter& p) override;
         bool draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn) override;
@@ -3303,7 +3306,6 @@ private:
         int part_from(const Frame& f) override;
         bool part(const Frame& f, Canvas& c, int64_t now, Rect r, int end) override;
 #endif
-        int split(const Frame& f, const Presenter& p, const Rect*& r) const;
     };
     struct HudHooks : FrameHooks {
         App& a;
@@ -3317,9 +3319,8 @@ private:
     };
     fd::Shown show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now, FrameHooks& h, ShowOpts o = {});
     void home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, int ra);
-    void home_paint(const Frame& f, Canvas& c, int64_t now, Rect walk = {});
+    void home_scratch(int64_t now);
     const char* home_held(const std::vector<Rec>& recs, Rect* rs, int& n, int cap);
-    void home_layer(const Frame& f, Presenter& p, int64_t now, const Rect* rs, int n);
     bool home_snap(Canvas& c, int64_t now, const std::vector<Rec>& recs);
     void home_tails(const Frame& f, Presenter& p, Rect clip, int64_t now);
     void tail_ops(Frame& f, int64_t now);
@@ -4081,7 +4082,6 @@ private:
     const char* front_snap_why_ = nullptr;
     uint32_t front_helds_ = 0;
     bool front_keep_on_ = true, snap_held_on_ = true, front_snap_on_ = true;
-    const char* home_why_ = nullptr;
     const char* snap_why_ = nullptr;
     uint32_t snap_helds_ = 0;
     uint32_t qp_gen_ = 0, qp_ground_ = tok::key_layer;
@@ -5162,9 +5162,12 @@ private:
     Sprite peek_sprite_, menu_sprite_, peek_side_;
     HomeSrc home_src_;
     std::vector<Rec> paint_recs_;
-    uint32_t peek_ver_ = 0, ring_ver_ = 0, mark_ver_ = 0;
+    uint32_t peek_ver_ = 0, mark_ver_ = 0;
     std::vector<uint32_t> item_ver_;
+    uint32_t glow_ver_[2] = {};
+    int glow_key_[2] = {-1, -1};
     int lit_drawn_ = -1;
+    uint64_t home_seq_ = 0;
     bool home_retry_ = false;
     Rect menu_ink_;
     bool peek_stale_ = true, menu_stale_ = true;

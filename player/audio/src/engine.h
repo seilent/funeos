@@ -658,7 +658,8 @@ private:
     void live_loop();
     void prime_loop();
     void stop_prime();
-    void prime_post(uint32_t id, std::shared_ptr<StreamSource> src, uint32_t begin_ms, bool dop);
+    void prime_post(uint32_t id, std::shared_ptr<StreamSource> src, const std::string& path, uint32_t begin_ms,
+                    bool dop);
     void prime_cancel();
     bool prime_peek(uint32_t id, PcmFormat& fmt, uint64_t& length, bool& dsd);
     std::unique_ptr<Decoder> prime_take(uint32_t id);
@@ -877,6 +878,7 @@ private:
     uint32_t prime_busy_ = 0;
     uint32_t prime_done_ = 0;
     std::shared_ptr<StreamSource> prime_src_;
+    std::string prime_path_;
     uint32_t prime_begin_ms_ = 0;
     bool prime_dop_ = false;
     std::unique_ptr<Decoder> prime_dec_;

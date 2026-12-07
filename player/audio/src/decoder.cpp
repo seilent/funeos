@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <vector>
+#include "../../core/crashpath.h"
 
 namespace fa {
 
@@ -75,6 +76,7 @@ bool dop_file(const std::string& path)
 {
     if (stream_claimed(path))
         return false;
+    fd::crash::PathScope at(path.c_str());
     FileSource src(path);
     std::unique_ptr<Decoder> d = open_dsd(src, true);
     return d && (d->format().pad & kDopFlag);
@@ -84,6 +86,7 @@ uint32_t dsd_pcm_file_rate(const std::string& path)
 {
     if (stream_claimed(path))
         return 0;
+    fd::crash::PathScope at(path.c_str());
     FileSource src(path);
     std::unique_ptr<Decoder> d = open_dsd(src, false);
     return d ? d->format().rate : 0;

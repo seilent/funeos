@@ -8,6 +8,7 @@
 #include <link.h>
 #include <memory>
 #include <new>
+#include <optional>
 #include <pthread.h>
 #include <sched.h>
 #include <sys/eventfd.h>
@@ -16,6 +17,7 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <utility>
+#include "../../core/crashpath.h"
 #include "../../lib/util.h"
 #include "decoder.h"
 #include "seekidx.h"
@@ -1226,6 +1228,7 @@ void Engine::prime_loop()
     for (;;) {
         uint32_t id;
         std::shared_ptr<StreamSource> src;
+        std::string path;
         uint32_t begin_ms;
         bool dop;
         {
@@ -1237,6 +1240,7 @@ void Engine::prime_loop()
             prime_next_ = 0;
             prime_busy_ = id;
             src = prime_src_;
+            path = std::move(prime_path_);
             begin_ms = prime_begin_ms_;
             dop = prime_dop_;
         }
@@ -1258,6 +1262,7 @@ void Engine::prime_loop()
             primes_.fetch_add(1);
             int64_t head = src->size() >= 0 ? std::min<int64_t>(kPrimeHead, src->size()) : kPrimeHead;
             if (waiter.wait(*src, 0, head)) {
+                fd::crash::PathScope at(path.c_str());
                 std::string err;
                 dec = make_decoder(src.get(), err, dop);
                 if (dec && begin_ms && !dec->seek(uint64_t(begin_ms) * dec->format().rate / 1000))
@@ -1290,9 +1295,11 @@ void Engine::prime_loop()
     }
 }
 
-void Engine::prime_post(uint32_t id, std::shared_ptr<StreamSource> src, uint32_t begin_ms, bool dop)
+void Engine::prime_post(uint32_t id, std::shared_ptr<StreamSource> src, const std::string& path, uint32_t begin_ms,
+                        bool dop)
 {
     std::unique_ptr<Decoder> old;
+    std::string named = path;
     {
         std::lock_guard<std::mutex> g(prime_mu_);
         old = std::move(prime_dec_);
@@ -1300,6 +1307,7 @@ void Engine::prime_post(uint32_t id, std::shared_ptr<StreamSource> src, uint32_t
         prime_next_ = id;
         prime_want_ = id;
         prime_src_ = std::move(src);
+        prime_path_.swap(named);
         prime_begin_ms_ = begin_ms;
         prime_dop_ = dop;
     }
@@ -1621,6 +1629,16 @@ void Engine::decode_loop()
     std::vector<QueueEntry> queue;
     std::vector<uint32_t> keys;
     std::unique_ptr<Decoder> dec;
+    std::optional<fd::crash::PathScope> dec_path;
+    std::string dec_named;
+    auto name_dec = [&](const std::string* p) {
+        dec_path.reset();
+        dec_named.clear();
+        if (!p)
+            return;
+        dec_path.emplace(p->c_str());
+        dec_named = *p;
+    };
     struct FileSlot {
         FileKey key;
         SeekData data;
@@ -2161,7 +2179,7 @@ void Engine::decode_loop()
             prime_key = key_of(i + 1);
             prime_src = src;
             prime_index = i + 1;
-            prime_post(prime_job, src, e.begin_ms, dop_.load());
+            prime_post(prime_job, src, e.path, e.begin_ms, dop_.load());
             return;
         }
         prime_drop();
@@ -2227,6 +2245,7 @@ void Engine::decode_loop()
             src->set_waiter(&dwait);
         }
         if (!d) {
+            fd::crash::PathScope at(e.path.c_str());
             o = ra == &ra_ ? &xra_ : &ra_;
             x_used = true;
             std::string err;
@@ -2251,6 +2270,7 @@ void Engine::decode_loop()
         dec = std::move(d);
         dec_sd = fade_sd;
         ra = o;
+        name_dec(&ra->current_path());
         x_len = len;
         x_done = 0;
         x_step = kPi / 2 / double(len);
@@ -2416,6 +2436,7 @@ void Engine::decode_loop()
             std::string err;
             bool primed = handed != nullptr;
             SeekData* sd = primed || reuse ? nullptr : slot_for(ra, queue[i]);
+            name_dec(&p);
             dec = primed  ? std::move(handed)
                   : reuse ? std::move(keep_dec)
                           : make_decoder(ra->current(), err, dop_.load(), sd, queue[i].exact);
@@ -2465,6 +2486,7 @@ void Engine::decode_loop()
                 event(EngineEvent::Decoding, key_of(i));
             return;
         }
+        name_dec(nullptr);
         free_sources();
         cur = i;
         end_pending = true;
@@ -2773,6 +2795,7 @@ void Engine::decode_loop()
         read_kib_ = uint32_t((ra_.bytes_read() + xra_.bytes_read()) >> 10);
         read_calls_ = uint32_t(ra_.reads() + xra_.reads());
         if (live_tok) {
+            name_dec(nullptr);
             dec_w_.wait(WakeCmd, second_backstop(),
                         [&]() { return cmd_ready() || live_gone_.load(std::memory_order_acquire) == live_tok; });
             continue;
@@ -2806,6 +2829,7 @@ void Engine::decode_loop()
             x_used = false;
         }
         if (!dec) {
+            name_dec(nullptr);
             if (ra->pump()) {
                 dec_w_.worked();
             } else {
@@ -2815,6 +2839,8 @@ void Engine::decode_loop()
             }
             continue;
         }
+        if (!dec_path || dec_named != ra->current_path())
+            name_dec(&ra->current_path());
         if (!ui_floor_.load(std::memory_order_relaxed))
             ui_floor_.store(UINT32_MAX, std::memory_order_release);
         const PcmFormat& f = dec->format();

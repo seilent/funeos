@@ -36,13 +36,28 @@ inline const char* find_path(pid_t tid, size_t& len)
     return top ? top->path : nullptr;
 }
 
+inline void put_tl_path(const char* p)
+{
+    tl_path[0] = 0;
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    size_t n = 0;
+    if (p && p[0])
+        for (n = 1; p[n] && n + 1 < kPathCap; n++)
+            tl_path[n] = p[n];
+    tl_path[n] = 0;
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    if (p && p[0])
+        tl_path[0] = p[0];
+}
+
 struct PathScope {
     explicit PathScope(const char* p)
     {
-        size_t n = 0;
-        for (; p && p[n] && n + 1 < kPathCap; n++)
-            tl_path[n] = p[n];
-        tl_path[n] = 0;
+        size_t k = 0;
+        for (; tl_path[k] && k + 1 < kPathCap; k++)
+            prev_[k] = tl_path[k];
+        prev_[k] = 0;
+        put_tl_path(p);
         for (PathSlot& s : g_paths)
             if (!s.used.exchange(1, std::memory_order_acquire)) {
                 slot_ = &s;
@@ -68,7 +83,7 @@ struct PathScope {
     }
     ~PathScope()
     {
-        tl_path[0] = 0;
+        put_tl_path(prev_);
         if (!slot_)
             return;
         slot_->tid.store(0, std::memory_order_release);
@@ -79,6 +94,7 @@ struct PathScope {
 
 private:
     PathSlot* slot_ = nullptr;
+    char prev_[kPathCap];
 };
 
 }

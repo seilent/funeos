@@ -389,6 +389,7 @@ build() {
                 list+=("$cc|$tinyalsa/src/$s.c|$obj/tinyalsa/$s.o|-std=gnu23 -w $tinc")
             done
             list+=("$cxx|$here/src/play.cpp|$obj/fa/play.o|-std=c++17 -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
+            list+=("$cxx|$repo/player/lib/util.cpp|$obj/lib/util.o|-std=c++17 -Wextra -Wno-unused-parameter $fadef $inc")
         fi
     fi
 
@@ -424,7 +425,7 @@ build() {
     if ((dev)); then
         local tobjs=("$obj/@find:tinyalsa")
         ((lsmode)) || mapfile -t tobjs < <(find "$obj/tinyalsa" -name '*.o' | sort)
-        local play_objs=("$obj/fa/play.o" "$obj/fa/alsa.o" "$obj/fa/alsamixer.o" "${fa_objs[@]}" "${libobjs[@]}" "${tobjs[@]}")
+        local play_objs=("$obj/fa/play.o" "$obj/lib/util.o" "$obj/fa/alsa.o" "$obj/fa/alsamixer.o" "${fa_objs[@]}" "${libobjs[@]}" "${tobjs[@]}")
         linkto "$out/$target/funeos-play" "$cxx" $arch_flags "${play_objs[@]}" "${ldflags[@]}" \
             -Wl,-Map,"$out/$target/funeos-play.map"
         local roots=(-Wl,-u,@roots) sym vobjs=("$obj/fa/alsa.o" "$obj/fa/pipesink.o" "$obj/fa/alsamixer.o")

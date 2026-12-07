@@ -47,6 +47,7 @@ hook_kernel() {
             for f in wlan.ko modules.dep; do
                 add 644 "$kernel/lib/modules/$release/$f" "lib/modules/$release/$f" kernel
             done
+            add 644 "$repo/build/a105/licenses/qcacld.txt" usr/share/doc/funeos/licenses/qcacld.txt license
             ;;
         ramdisk_rows)
             local f d

@@ -318,6 +318,10 @@ These parts of the images are not built here.
 - ncurses: Copyright 2018-2024,2025 Thomas E. Dickey, Copyright 1998-2017,2018 Free Software Foundation, Inc.
 - AIC8800 driver: Copyright (C) AICSemi 2018-2020, Copyright (C) RivieraWaves 2012-2019, and the other holders its
   sources name.
+- qcacld-2.0 (`wlan.ko`, NW-A105): Copyright (c) 2004-2019 The Linux Foundation, Copyright 2019 Sony Home
+  Entertainment & Sound Products Inc., Copyright (c) 2002-2009 Sam Leffler, Errno Consulting, Copyright (c) 2005-2011
+  Atheros Communications, Inc., Copyright (c) 1991, 1993 The Regents of the University of California (all in
+  `qcacld.txt`).
 - MediaTek Download Agent (the MT8590 entry of `MTK_DA_V5.bin`, embedded in the installer): no copyright or license
   notice is present in the binary or on record. mtkclient ships the file, and its own LICENSE covers mtkclient's code.
 
@@ -331,8 +335,9 @@ Each file in `/usr/share/doc/funeos/licenses/` is named after its component: `mu
 `libopenaptx-readme.txt`, `ldacBT.txt`, `libldac.txt`, `libldac-notice.txt`, `libldac-dec.txt`,
 `libldac-dec-notice.txt`, `umtprd.txt`, `mbedtls.txt`, `mtd-utils.txt`, `busybox.txt`, `linux.txt`, `android-tools.txt`,
 `mincrypt.txt`, `e2fsprogs.txt`, `wpa_supplicant.txt`, `libnl.txt`, `brcm_patchram_plus.txt`, `expat.txt`,
-`readline.txt`, `ncurses.txt`, `ca-certificates.txt`, `noto-cjk.txt`, `nanum.txt`, `chatthai.txt`. `unicode.txt` covers
-the Unicode data in the FriBidi and HarfBuzz tables. `linux.txt` covers the kernel, its modules and the AIC8800 modules.
+`readline.txt`, `ncurses.txt`, `ca-certificates.txt`, `noto-cjk.txt`, `nanum.txt`, `chatthai.txt`, `qcacld.txt`.
+`unicode.txt` covers the Unicode data in the FriBidi and HarfBuzz tables. `linux.txt` covers the kernel, its modules and
+the AIC8800 modules. `qcacld.txt` is the qcacld-2.0 `NOTICE` and covers the NW-A105's `wlan.ko`.
 
 ## Patents
 

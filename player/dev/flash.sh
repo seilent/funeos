@@ -770,10 +770,17 @@ card_up() {
     ((SECONDS - rwt >= grace_s))
 }
 
+scan_end() {
+    D "for f in funeos.scanned funeos.healthy; do [ -e $R/tmp/funeos/\$f ] && { echo \$f; break; }; done; true" |
+        head -n 1
+}
+
 restore_wait() {
-    local t0=$SECONDS c
+    local t0=$SECONDS c g= hs
+    hs=$(D "cat $R/data/funeos/dev/healthy_s 2> /dev/null; true" | head -n 1) || hs=
+    [[ $hs =~ ^[1-9][0-9]{0,5}$ ]] || hs=600
     rwt=-1
-    while ((SECONDS - t0 < settle_s)); do
+    while ((SECONDS - t0 < settle_s + hs)); do
         if up && unit light; then
             if [[ $(fact marker) == none ]]; then
                 say "the launcher restore put K back"
@@ -781,13 +788,13 @@ restore_wait() {
             fi
             c=0
             card_up || c=$?
-            if ((c == 0)); then
+            if ((c == 0)) && g=$(scan_end) && [[ -n $g ]]; then
                 if [[ $(fact busy) == *lun* || $(fact usb) == *storage* || $(fact usb) == *umtprd* ]]; then
                     blocked "usb $(fact usb), busy $(fact busy)"
                 fi
                 job place "$board" K || blocked "place K on the rw card failed"
                 D "sh $H unmark" > /dev/null
-                say "K back by place K on the rw card"
+                say "K back by place K on the rw card after $g"
                 return 0
             fi
             if ((c == 2)) && [[ $(fact launcher) == no && $(fact player) == none ]]; then
@@ -797,7 +804,8 @@ restore_wait() {
         fi
         sleep "$poll"
     done
-    blocked "K not back $settle_s s after the boot: card $(fact card), busy $(fact busy)"
+    g=$(scan_end) || g=
+    blocked "K not back $((settle_s + hs)) s after the boot: card $(fact card), busy $(fact busy), scan mark ${g:-none}"
 }
 
 card_wait() {

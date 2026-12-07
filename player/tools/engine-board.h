@@ -12,6 +12,7 @@ constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3
                           10.4, 60};
 constexpr bool kHasDre = false;
 constexpr bool kHasFullScale = false;
+constexpr uint32_t kHistFrames = 32768;
 constexpr bool kHosted = true;
 constexpr int kJackDetectMs = 0;
 constexpr JackKind kJackKind = JackKind::None;

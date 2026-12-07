@@ -164,6 +164,7 @@ constexpr unsigned kDopMaxRate = 0;
 constexpr bool kStartPace = true;
 constexpr bool kStartPostpone = true;
 constexpr int kStartCostPct = 8;
+constexpr uint32_t kHistFrames = 32768;
 constexpr const char* kFilters[] = {"linear fast", "linear slow", "min fast",    "min slow",
                                     "apod fast",   "apod slow",   "hybrid fast", "brick wall"};
 

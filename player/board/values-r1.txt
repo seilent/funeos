@@ -169,6 +169,7 @@ trait kDopMaxRate 352800
 trait kStartPace 1
 trait kStartPostpone 1
 trait kStartCostPct 8
+trait kHistFrames 32768
 trait kFilters {"fast","fast phase","slow","slow phase","nos"}
 trait kBacklightMax 101
 trait kBacklightTop 100

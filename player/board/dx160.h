@@ -168,6 +168,7 @@ constexpr unsigned kDopMaxRate = 0;
 constexpr bool kStartPace = false;
 constexpr bool kStartPostpone = false;
 constexpr int kStartCostPct = 8;
+constexpr uint32_t kHistFrames = 32768;
 constexpr const char* kFilters[] = {"fast", "fast phase", "slow phase", "slow", "nos"};
 
 constexpr int kBacklightMax = 256;

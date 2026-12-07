@@ -203,6 +203,15 @@ bool Resampler::setup(uint32_t in_rate, uint32_t out_rate)
     return true;
 }
 
+bool Resampler::steps(uint32_t& out, uint32_t& in) const
+{
+    if (!active_ || servo_)
+        return false;
+    out = den_;
+    in = step_q_ * den_ + step_r_;
+    return true;
+}
+
 bool Resampler::setup_servo(uint32_t rate)
 {
     if ((kRsServoPhases + 1) * kRsServoTaps > cap_)

@@ -3,6 +3,7 @@
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+#include "../../board/board.h"
 
 namespace fa {
 
@@ -18,7 +19,7 @@ inline void sleep_us(long us)
 }
 
 constexpr uint32_t kMaxBlock = 8192;
-constexpr uint32_t kHistFrames = kMaxBlock * 4;
+constexpr uint32_t kHistFrames = fd::board::kHistFrames;
 constexpr uint32_t kMaxStreams = 256;
 
 }

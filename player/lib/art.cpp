@@ -3893,6 +3893,28 @@ LyricsFound ArtService::lyrics_for(const TrackView& v, bool* sink)
     return found;
 }
 
+namespace {
+
+std::vector<uint32_t> play_tracks(const Snapshot& s, const std::vector<uint64_t>& ids)
+{
+    std::unordered_map<uint64_t, uint32_t> at;
+    at.reserve(ids.size());
+    for (uint64_t id : ids)
+        at.emplace(id, kNone);
+    for (uint32_t i = 0; i < s.tracks(); i++) {
+        auto it = at.find(s.track(i).id);
+        if (it != at.end() && it->second == kNone)
+            it->second = i;
+    }
+    std::vector<uint32_t> out;
+    out.reserve(ids.size());
+    for (uint64_t id : ids)
+        out.push_back(at[id]);
+    return out;
+}
+
+}
+
 void ArtService::lrc_job(LrcJob& j)
 {
     LrcDone d;
@@ -3936,6 +3958,10 @@ void ArtService::lrc_job(LrcJob& j)
     if (j.kind == LrcJob::Put)
         lrc_prov_strip(j.text);
     const Snapshot* s = j.snap.get();
+    if (j.fetch && j.kind == LrcJob::Probe && s && !j.ids.empty())
+        for (uint32_t t : play_tracks(*s, j.ids))
+            if (t != kNone)
+                d.hist.push_back(t);
     for (size_t i = 0; i < j.tracks.size(); i++) {
         uint32_t t = j.tracks[i];
         if (!s || t >= s->tracks())
@@ -4177,19 +4203,11 @@ bool ArtService::evict_one(uint64_t keep, const Snapshot& js)
         ev_at_++;
     }
     if (!hist_ok_) {
-        std::unordered_map<uint64_t, uint32_t> at;
-        at.reserve(plays_.size());
-        for (uint64_t id : plays_)
-            at.emplace(id, kNone);
-        for (uint32_t i = 0; i < s.tracks(); i++) {
-            auto it = at.find(s.track(i).id);
-            if (it != at.end() && it->second == kNone)
-                it->second = i;
-        }
+        std::vector<uint32_t> at = play_tracks(s, plays_);
         hist_sorted_.clear();
-        for (size_t i = 0; i < plays_.size(); i++)
-            if (at[plays_[i]] != kNone)
-                hist_sorted_.push_back({at[plays_[i]], (uint32_t)i});
+        for (size_t i = 0; i < at.size(); i++)
+            if (at[i] != kNone)
+                hist_sorted_.push_back({at[i], (uint32_t)i});
         std::sort(hist_sorted_.begin(), hist_sorted_.end());
         hist_ok_ = true;
     }

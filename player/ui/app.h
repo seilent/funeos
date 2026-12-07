@@ -1172,6 +1172,9 @@ public:
     bool link_phone() const { return phone_track(); }
     const PhoneArt* link_phone_art() const;
     uint32_t link_track_at(uint32_t slot) const { return player_ ? player_->track_at(slot) : kNone; }
+    uint32_t link_queue_slot() const { return player_ ? player_->slot() : kNone; }
+    const std::vector<uint64_t>* link_history() const { return marks_ ? &marks_->history() : nullptr; }
+    uint32_t link_history_rev() const { return marks_ ? marks_->rev() : 0; }
     const Lyrics& lyrics() const { return lyrics_; }
     Dir lyrics_dir() const { return lyr_dir_; }
     bool lyrics_hidden() const { return lyr_hidden_; }
@@ -1943,6 +1946,7 @@ public:
     int64_t wake_at() const;
     int64_t last_input() const { return last_input_; }
     bool screen_on() const { return !off_; }
+    int64_t screen_off_at() const { return off_at_; }
     void enter_power_off(bool update, int64_t now);
     bool power_shown() const { return po_; }
     bool power_update() const { return po_update_; }

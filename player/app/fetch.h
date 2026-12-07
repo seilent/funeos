@@ -1,0 +1,233 @@
+#pragma once
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "../board/board.h"
+#include "../lib/art.h"
+#include "../lib/index.h"
+#include "../net/net.h"
+#include "scrobsend.h"
+
+namespace fd {
+
+constexpr uint8_t kTakeRide = 1, kTakeWake = 2, kTakePlay = 4, kTakeSearch = 8, kTakeCharge = 16;
+constexpr uint8_t kTakesAll = kTakeRide | kTakeWake | kTakePlay | kTakeSearch | kTakeCharge;
+constexpr bool kFetchWake = board::kHasWifi;
+constexpr int64_t kFetchTailMs = 20000;
+constexpr int64_t kFetchJoinMs = 20000;
+constexpr int64_t kFetchWaitMs = 20000;
+constexpr int64_t kFetchWakeMs = 90000;
+constexpr int64_t kFetchAskMs = 60000;
+constexpr int64_t kFetchPowerMs = 30000;
+constexpr uint32_t kFetchAhead = 5;
+constexpr size_t kFetchProbe = 32;
+constexpr int kFetchTrackAsks = 15;
+constexpr int kFetchTries = 4;
+constexpr int64_t kFetchGapMs = 1000;
+constexpr int64_t kFetchBackoffMs = 2000;
+constexpr int64_t kFetchRetryMaxS = 60;
+constexpr int kFetchTrip = 3;
+constexpr int64_t kFetchTripMs = 15 * 60000;
+constexpr int64_t kFetchDenyMs = 24 * 3600000LL;
+constexpr int kFetchConnIdleMs = 3000;
+constexpr long kFetchTlsBytes = 29711;
+constexpr int64_t kFetchPollMs = 1000;
+constexpr int64_t kFetchSaveMs = 60000;
+constexpr size_t kFetchSkips = 8;
+constexpr const char* kFetchDir = "fetch";
+
+struct FetchItem {
+    FetchKind kind = FetchKind::Lyrics;
+    uint64_t id = 0;
+    std::string title, artist, album, isrc;
+    uint32_t dur_ms = 0;
+};
+
+struct FetchAsk {
+    HttpRequest req;
+    size_t parse = 0;
+};
+
+class FetchChain : public FetchReader {
+public:
+    virtual bool next(FetchAsk& out) = 0;
+};
+
+class FetchSource {
+public:
+    virtual ~FetchSource() {}
+    virtual FetchSrc src() const = 0;
+    virtual FetchKind kind() const = 0;
+    virtual int tries() const { return kFetchTries; }
+    virtual int jitter_pct() const { return 0; }
+    virtual int64_t gap_ms(const std::string& host) const
+    {
+        (void)host;
+        return kFetchGapMs;
+    }
+    virtual std::shared_ptr<FetchChain> chain(const FetchItem& item) = 0;
+};
+
+struct FetchFacts {
+    ScrobFacts s;
+    std::shared_ptr<const Snapshot> snap;
+    uint32_t track = kNone;
+    std::vector<uint32_t> ahead;
+    const std::vector<uint64_t>* history = nullptr;
+    uint32_t history_rev = 0;
+    bool lyrics = false, screen = true, power = false, lpa_off = false, lpa_drop = false, phone_lyrics = false;
+    bool playing = false;
+};
+
+FetchFacts fetch_facts(const App& app, const LinkServer& link, const NetService* net, const Sys* sys, int64_t now,
+                       bool ring, bool playing);
+
+struct FetchOptions {
+    NetService* net = nullptr;
+    ArtService* art = nullptr;
+    ScrobSend* scrob = nullptr;
+    Persist* persist = nullptr;
+    std::string dev, dir;
+    std::function<void(uint32_t)> raise;
+    std::function<long()> room;
+};
+
+class Fetch {
+public:
+    explicit Fetch(const FetchOptions& o);
+    ~Fetch();
+    Fetch(const Fetch&) = delete;
+    Fetch& operator=(const Fetch&) = delete;
+
+    void add(std::unique_ptr<FetchSource> s);
+    void set_dev(bool quiet, bool form);
+    void tick(int64_t now, const FetchFacts& f);
+    int64_t due(int64_t now) const;
+    int event_fd() const { return box_ ? box_->fd : -1; }
+    void drain();
+    void woke(int64_t now);
+    bool wake_wants() const { return wake_wants_; }
+    bool kicked() const { return kick_; }
+    void lrc_done(const LrcDone& d);
+    void save_now(int64_t now) { save(now, true); }
+
+private:
+    struct Inbox {
+        std::mutex mu;
+        std::deque<NetDone> done;
+        int fd = -1;
+        ~Inbox();
+    };
+    struct Body : NetSink {
+        void put(const uint8_t* p, size_t n) override { text.append((const char*)p, n); }
+        std::string text;
+    };
+    struct Probe {
+        LrcHave have = LrcHave::None;
+        FetchSrc from = FetchSrc::None;
+        bool mark = false;
+        FetchRec m;
+        std::vector<FetchRec> reqs;
+        std::string isrc;
+    };
+    struct Want {
+        uint64_t id = 0, a_key = 0;
+        uint32_t track = kNone;
+        bool queue = false, probed = false, done = false, failed = false, has_a = false;
+        Probe p;
+        size_t src = 0;
+        std::shared_ptr<FetchChain> chain;
+        FetchAsk a;
+        std::string a_host;
+        int asks = 0, a_left = 0;
+        bool asked = false;
+    };
+    struct Take {
+        int64_t down = -1, up_at = -1, stuck = -1, retake = -1;
+        bool linked = false, waited = false, wait_screen = false;
+        uint32_t wait_gen = 0;
+    };
+    struct Gate {
+        int fails = 0;
+        int64_t until = -1, denied = -1;
+    };
+    struct Req {
+        uint64_t id = 0, want = 0;
+        uint32_t job = 0;
+        std::shared_ptr<Body> sink;
+        bool reading = false;
+    };
+
+    Take& take(uint8_t bit);
+    void set_take(uint8_t bit, int64_t now, const FetchFacts& f);
+    void clear_take(uint8_t bit);
+    bool no_link(uint8_t bit, int64_t now, const FetchFacts& f);
+    void wait_rule(uint8_t bit, int64_t now, const FetchFacts& f);
+    bool retake_ok(uint8_t bit, int64_t now, const FetchFacts& f);
+    bool paused(FetchSrc s, int64_t now) const;
+    int64_t pause_end(int64_t now) const;
+    bool lyrics_src() const;
+    bool wanted(const Probe& p) const;
+    bool able(const Want& w, uint8_t bit, const FetchFacts& f, int64_t now) const;
+    bool any(uint8_t bit, const FetchFacts& f, int64_t now) const;
+    bool sweeping(const FetchFacts& f, int64_t now) const;
+    bool admits(const Want& w, const FetchFacts& f, int64_t now) const;
+    Want* find(uint64_t id);
+    FetchItem item(const Want& w) const;
+    void read_list();
+    bool only(uint32_t t) const;
+    void reset(const FetchFacts& f);
+    void window(const FetchFacts& f);
+    void probe(int64_t now, const FetchFacts& f);
+    void probe_done(const LrcDone& d);
+    void takes(int64_t now, const FetchFacts& f);
+    void step(int64_t now, const FetchFacts& f);
+    bool prepare(Want& w, int64_t now);
+    void submit(Want& w, int64_t now);
+    void got(int64_t now, NetDone& d);
+    bool retry(Want& w, const FetchSource& s, const NetDone& d, int64_t now);
+    void fail(Want& w, bool count, int64_t now);
+    void next_src(Want& w);
+    void read_job(Want& w, int status, std::string body);
+    void end_want(Want& w);
+    void mark(const Want& w);
+    void save(int64_t now, bool force = false);
+
+    FetchOptions o_;
+    std::shared_ptr<Inbox> box_;
+    std::vector<std::unique_ptr<FetchSource>> srcs_;
+    Gate gates_[16];
+    std::unordered_map<std::string, int64_t> host_at_;
+    Take takes_[5];
+    uint8_t mask_ = 0, only_takes_ = kTakesAll;
+    bool quiet_ = false, form_ = false, wake_wants_ = false, kick_ = false, card_ok_ = false, filled_ = false;
+    bool marks_full_ = false, play_took_ = false, only_on_ = false, up_ = false, sweep_end_ = false;
+    bool lib_probe_ = false, curs_dirty_ = false, probe_back_ = false, probe_hist_ = false, lrc_ok_ = false;
+    std::string card_, only_text_;
+    std::unordered_set<std::string> only_;
+    std::shared_ptr<const Snapshot> snap_;
+    std::vector<bool> probed_;
+    std::vector<Want> win_;
+    std::deque<Want> lib_;
+    std::vector<uint32_t> probe_t_, hist_t_, win_t_;
+    std::vector<uint64_t> slice_;
+    uint32_t probe_job_ = 0, job_ = 0, want_gen_ = 0, hist_rev_ = 0, sweep_i_ = 0, probe_i_ = 0, probe_rev_ = 0;
+    uint64_t cur_id_ = 0, hand_ = 0;
+    int64_t probe_at_ = -1;
+    size_t sweep_h_ = 0, probe_h_ = 0;
+    int today_ = -1;
+    int64_t wall_ = 0, up_at_ = -1, ring_from_ = -1, tail_ = -1, wake_at_ = -1, wake_ask_ = -1, power_at_ = -1;
+    int64_t saved_at_ = 0, wait_at_ = -1;
+    std::map<std::string, uint32_t> curs_;
+    Req req_;
+};
+
+}

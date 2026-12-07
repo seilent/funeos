@@ -67,6 +67,7 @@
 #include "../net/net.h"
 #include "../net/wifi.h"
 #if FD_NET
+#include "fetch.h"
 #include "scrobsend.h"
 #include "../sig/sig.h"
 #include "../svc/admit.h"
@@ -13118,6 +13119,8 @@ int main(int argc, char** argv)
 #if FD_NET
     if (svc)
         companion.set_svc(&link_svc);
+    uint32_t ring_scrob = 0, ring_fetch = 0;
+    std::unique_ptr<Fetch> fetch;
     std::unique_ptr<ScrobSend> scrob;
     if (net) {
         ScrobOptions so;
@@ -13128,10 +13131,36 @@ int main(int argc, char** argv)
         so.log = &cardlog;
         so.hosted = board::kHosted;
         if (engine)
-            so.raise = [e = engine.get()](uint32_t ms) { e->raise_ring(ms); };
+            so.raise = [e = engine.get(), &ring_scrob, &ring_fetch](uint32_t ms) {
+                ring_scrob = ms;
+                e->raise_ring(std::max(ring_scrob, ring_fetch));
+            };
         so.hold = [n = net.get()](bool on) { n->hold(kNetHoldScrob, on); };
+        so.woke = [&fetch](int64_t at) {
+            if (fetch)
+                fetch->woke(at);
+        };
         scrob = std::make_unique<ScrobSend>(so);
         watch(scrob->event_fd());
+        FetchOptions fo;
+        fo.net = net.get();
+        fo.art = &art;
+        fo.scrob = scrob.get();
+        fo.persist = &persist;
+        fo.dev = dev_dir;
+        fo.dir = dirs.data + "/" + kFetchDir;
+        if (engine)
+            fo.raise = [e = engine.get(), &ring_scrob, &ring_fetch](uint32_t ms) {
+                ring_fetch = ms;
+                e->raise_ring(std::max(ring_scrob, ring_fetch));
+            };
+        fo.room = [&app] { return app.gate_room(); };
+        fetch = std::make_unique<Fetch>(fo);
+        watch(fetch->event_fd());
+        companion.set_fetch_done([&fetch](const LrcDone& d) {
+            if (fetch)
+                fetch->lrc_done(d);
+        });
     }
     companion.set_scrob(scrob.get());
     std::unique_ptr<WebHost> web;
@@ -13182,13 +13211,18 @@ int main(int argc, char** argv)
     auto scrob_dev = [&]() {
         if (!scrob)
             return;
-        scrob->set_quiet(access((dev_dir + "/noscrob").c_str(), F_OK) == 0);
+        bool quiet = access((dev_dir + "/noscrob").c_str(), F_OK) == 0;
+        bool form = quiet && access((dev_dir + "/fetchwake").c_str(), F_OK) == 0;
+        scrob->set_quiet(quiet);
+        scrob->set_form(form);
         scrob->set_probe(access((dev_dir + "/scrobprobe").c_str(), F_OK) == 0);
         scrob->set_hour(atoll(trim(read_small(dev_dir + "/scrobhour")).c_str()));
+        if (fetch)
+            fetch->set_dev(quiet, form);
     };
     scrob_dev();
-    bool scrob_woke = false;
-    int64_t scrob_next = 0;
+    bool scrob_woke = false, fetch_woke = false;
+    int64_t scrob_next = 0, fetch_next = 0;
 #endif
     int link_dev = -1;
     if (access((dev_dir + "/linksock").c_str(), F_OK) == 0) {
@@ -13425,6 +13459,8 @@ int main(int argc, char** argv)
         app.eq_store().flush();
         marks.flush();
 #if FD_NET
+        if (fetch)
+            fetch->save_now(now_ns() / 1000000);
         if (svc) {
             app.svc_quit();
             svc->shutdown(1000);
@@ -13750,6 +13786,8 @@ int main(int argc, char** argv)
             limit(svc->next_at(nms));
         if (scrob && scrob->due(nms) >= 0)
             limit(scrob->due(nms));
+        if (fetch && fetch->due(nms) >= 0)
+            limit(fetch->due(nms));
         if (web && web->next_at(nms) >= 0)
             limit(web->next_at(nms));
 #endif
@@ -14160,6 +14198,9 @@ int main(int argc, char** argv)
             } else if (scrob && fd == scrob->event_fd()) {
                 scrob->drain();
                 scrob_woke = true;
+            } else if (fetch && fd == fetch->event_fd()) {
+                fetch->drain();
+                fetch_woke = true;
 #endif
             } else if (sys && fd == sys->fd()) {
                 sys->on_uevent();
@@ -14482,9 +14523,19 @@ int main(int argc, char** argv)
         if (scrob && (scrob_woke || nms >= scrob_next)) {
             scrob_woke = false;
             bool ring = !engine || !player.playing() || engine->ring_raised();
-            scrob->tick(nms, scrob_facts(app, companion, net.get(), sys.get(), nms, ring));
+            ScrobFacts facts = scrob_facts(app, companion, net.get(), sys.get(), nms, ring);
+            facts.fetch = fetch && fetch->wake_wants();
+            scrob->tick(nms, facts);
             int64_t d = scrob->due(nms);
             scrob_next = std::min(d >= 0 ? d : INT64_MAX, nms + kScrobPollMs);
+        }
+        if (fetch && (fetch_woke || fetch->kicked() || nms >= fetch_next)) {
+            fetch_woke = false;
+            bool ring = !engine || !player.playing() || engine->ring_raised();
+            fetch->tick(nms, fetch_facts(app, companion, net.get(), sys.get(), nms, ring, player.playing()));
+            scrob->set_fetch(fetch->wake_wants());
+            int64_t d = fetch->due(nms);
+            fetch_next = std::min(d >= 0 ? d : INT64_MAX, nms + kFetchPollMs);
         }
 #endif
         prof::src_end(ps);
@@ -15029,6 +15080,8 @@ int main(int argc, char** argv)
         if (sys)
             sys->mtp_quit(1000);
 #if FD_NET
+        if (fetch)
+            fetch->save_now(now_ns() / 1000000);
         if (svc) {
             app.svc_quit();
             svc->shutdown(1000);

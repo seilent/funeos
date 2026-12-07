@@ -228,6 +228,7 @@ lib svc/install.cpp net
 lib lib/seal.cpp net
 lib net/scrob.cpp net
 lib app/scrobsend.cpp net
+lib app/fetch.cpp net
 lib link/webauth.cpp net
 lib link/weblink.cpp net
 lib web/host.cpp net

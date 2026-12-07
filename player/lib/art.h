@@ -223,6 +223,7 @@ struct LrcJob {
     std::vector<FetchRec> asks, gives;
     std::shared_ptr<FetchReader> reader;
     int status = 0;
+    std::vector<uint64_t> ids;
 };
 
 struct LrcFlag {
@@ -247,6 +248,7 @@ struct LrcDone {
     std::vector<FetchRec> recs;
     std::vector<uint32_t> of;
     uint32_t taken = 0;
+    std::vector<uint32_t> hist;
     FetchVerdict read = FetchVerdict::More;
 };
 

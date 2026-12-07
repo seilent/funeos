@@ -34,9 +34,8 @@ traits() {
     local -x FUNEOS_PLAYER_OUT=$td/player/out
     git -C "$gitdir" archive "$1" player build/lib | tar -x -C "$td" || die "no player/ and build/lib/ in git archive $1 of $gitdir"
     . "$td/player/dev/boards.sh"
-    board_facts "$board" 2> /dev/null && "$td/build/lib/facts.sh" "$board" >&2 &&
-        name=$("$td/build/lib/trait.sh" "$board" kUpdateFile) && [[ -n $name ]] &&
-        kind=$("$td/build/lib/trait.sh" "$board" kUpdateKind) && [[ $kind == V1Ota || $kind == A105Ab ]] &&
+    board_facts "$board" 2> /dev/null && "$td/build/lib/facts.sh" "$board" >&2 && kind_file "$td" "$board" &&
+        name=$kf_name kind=$kf_kind && [[ -n $name && ($kind == V1Ota || $kind == A105Ab) ]] &&
         [[ $("$td/build/lib/trait.sh" "$board" kPlayerPkg) == 1 ]] &&
         pname=$("$td/build/lib/trait.sh" "$board" kPlayerFile) && [[ -n $pname ]] ||
         die "board $board, want a V1Ota or A105Ab board of player/board/boards.txt at $1 with a player package file"

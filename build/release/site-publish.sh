@@ -936,6 +936,7 @@ kept_join() {
 stage() {
     [[ $# == 4 ]] || usage
     local v=$1 a s notes seq rev k b f bf name names kind r sumf h fs ss kid sb sv sseq ssize ssha rec iso line tree tr n pin pins bt nsrc mtp
+    local cs
     local srcsum src join=0 kern=0 ups= e x
     local -a bs=() kb=() jadd=()
     local -A fname=() fdir=() fkind=() fsum=() ssum=() rsum=() jsum=()
@@ -969,10 +970,9 @@ stage() {
             board_facts "$b" || die "board $b is not in $a/player/board/boards.txt"
             bf=$(board_factspath)
             [[ -f $bf ]] || continue
-            name=$("$a/build/lib/trait.sh" "$b" kUpdateFile) && kind=$("$a/build/lib/trait.sh" "$b" kUpdateKind) ||
-                die "$b has $bf with no kUpdateFile or kUpdateKind"
+            kind_file "$a" "$b" || die "$b has $bf with no kUpdateFile or kUpdateKind"
+            name=$kf_name
             [[ -n $name ]] || continue
-            kind_form "$kind"
             [[ ! -e $a/$kf_dir/$name ]] ||
                 die "$b is built in $a for $rev and $lhost:$ldir/signed.txt signs no $v $b: sign it or remove the file $a/$kf_dir/$name"
             continue
@@ -993,11 +993,10 @@ stage() {
     ((join)) || above fw "" "$seq"
     for b in "${bs[@]}"; do
         board_facts "$b" 2> /dev/null || die "board $b is not in $a/player/board/boards.txt"
-        name=$("$a/build/lib/trait.sh" "$b" kUpdateFile) && kind=$("$a/build/lib/trait.sh" "$b" kUpdateKind) ||
-            die "no kUpdateFile and kUpdateKind for $b in $a"
+        kind_file "$a" "$b" || die "no kUpdateFile and kUpdateKind for $b in $a"
+        name=$kf_name kind=$kf_kind
         [[ $name =~ ^[a-z0-9]+\.upt$ ]] || die "$b updates by $kind $name, the site takes .upt images"
         ups+=" $name"
-        kind_form "$kind"
         r=$a/$kf_dir sumf=$a/$name.sha256
         [[ " ${kf_parts[*]} " != *" .sha256 "* ]] || sumf=$r/$name.sha256
         for f in "$r/$name" "$r/$name.sig" "$sumf"; do
@@ -1034,6 +1033,10 @@ stage() {
         else
             "$a/$board_outdir/host/funeos-fwsig" "$r/$name" "$r/$name.sig" "$seq" ||
                 die "$a/$board_outdir/host/funeos-fwsig refuses $name.sig over $name"
+        fi
+        if ((kf_seq)); then
+            cs=$("$a/$board_image/fw.sh" seq "$r/$name") || die "$a/$board_image/fw.sh seq refuses $r/$name"
+            [[ $cs == none || $cs == "$seq" ]] || die "$r/$name carries seq $cs, not the seq $seq of $v"
         fi
         ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$a/$board_image/image.conf" || kern=1
         fname[$b]=$name fdir[$b]=$r fkind[$b]=$kind fsum[$b]=$fs ssum[$b]=$ss rsum[$b]=$(sha "$rec")
@@ -1242,7 +1245,8 @@ stage_player() {
         name=$b-player.fnpl
         [[ $("$a/build/lib/trait.sh" "$b" kPlayerPkg) == 1 && $("$a/build/lib/trait.sh" "$b" kPlayerFile) == "$name" ]] ||
             die "$b has no player package $name by kPlayerPkg and kPlayerFile in $a"
-        kind=$("$a/build/lib/trait.sh" "$b" kUpdateKind) || die "no kUpdateKind for $b in $a"
+        kind_file "$a" "$b" || die "no kUpdateKind for $b in $a"
+        kind=$kf_kind
         r=$a/work/out/release
         for f in "$name" "$name.sig" "$name.sha256"; do
             [[ -f $r/$f && ! -L $r/$f ]] || die "no $r/$f"
@@ -1282,7 +1286,7 @@ stage_player() {
         iname=$(boards_of "$kept/fw/$pv" | awk -v b="$b" '$1 == b {print $2}')
         [[ -n $iname ]] || die "$kept/fw/$pv holds no $b image"
         kept_ledger "$kept/fw/$pv" "$b"
-        [[ $klk == "$kind" ]] || die "$kept/fw/$pv records $b as $klk, $a's kUpdateKind is $kind"
+        [[ $klk == "$kind" ]] || die "$kept/fw/$pv records $b as $klk, $a's release form is $kind"
         kind_form "$klk"
         line=$(awk -v t="$pv" -v b="$b" '$1 == t && $2 == b' "$klf" | tail -n 1)
         case $klk in

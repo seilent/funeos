@@ -18,10 +18,13 @@ kind_file() {
     kf_name=$("$t" "$2" kUpdateFile) || return 1
     s=$("$t" "$2" kSignFile 2> /dev/null) || s=
     [[ -z $s || -z $kf_name ]] || die "board $2 sets both kSignFile $s and kUpdateFile $kf_name"
+    kf_kind=
     if [[ -n $s ]]; then
         kf_name=$s kf_kind=Sidecar
+    elif [[ -n $kf_name ]]; then
+        kf_kind=$("$t" "$2" kUpdateKind) || return 1
     else
-        [[ -n $kf_name ]] && kf_kind=$("$t" "$2" kUpdateKind) || return 1
+        return 0
     fi
     kind_form "$kf_kind"
 }

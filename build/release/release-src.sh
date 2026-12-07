@@ -10,6 +10,7 @@ die() {
     echo "release-src: $*" >&2
     exit 1
 }
+. "$repo/build/sign/kinds.sh"
 [[ $# == 1 ]] || { echo "usage: release-src.sh OUT_DIR" >&2; exit 2; }
 mkdir -p "$1"
 dst=$(cd "$1" && pwd)
@@ -96,7 +97,8 @@ for b in $(board_names); do
     recipe=$repo/$board_image/image.conf
     ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$recipe" || kern=1
     FUNEOS_PLAYER_OUT=$tmp/po "$repo/build/lib/facts.sh" "$b" || die "build/lib/facts.sh $b failed"
-    u=$(FUNEOS_PLAYER_OUT=$tmp/po "$repo/build/lib/trait.sh" "$b" kUpdateFile) || die "no kUpdateFile trait for $b"
+    FUNEOS_PLAYER_OUT=$tmp/po kind_file "$repo" "$b" || die "build/lib/trait.sh reads no release file of $b"
+    u=$kf_name
     ups+=" $u"
     k=$(awk '$1 == "ksrc" {$1 = ""; print substr($0, 2)}' "$recipe")
     [[ $k != *$'\n'* ]] || die "$recipe has more than one ksrc line"
@@ -113,7 +115,7 @@ fi
 kin=${FUNEOS_KSRC_IN:-$cache/src}
 for k in "${ksrcs[@]}"; do
     read -r b u kt s n x <<< "$k"
-    [[ $u != - ]] || die "$b has a ksrc line and no kUpdateFile, so no Kernel section of THIRD_PARTY.md gives its sum"
+    [[ $u != - ]] || die "$b has a ksrc line and no release file, so no Kernel section of THIRD_PARTY.md gives its sum"
     [[ $s =~ ^build/[a-z0-9/]+/source\.sh$ && -f $repo/$s && -f $repo/${s%/*}/build.sh && $n =~ ^[A-Za-z0-9._+-]+$ && -z $x ]] ||
         die "the ksrc line of $b is not SCRIPT INPUT: $k"
     h=$("$repo/${s%/*}/build.sh" hash) || die "${s%/*}/build.sh hash failed"

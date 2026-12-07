@@ -1099,6 +1099,38 @@ bt_stop() {
     ) || say "funeos-bt stop failed, exit $?"
 }
 
+a105_off() {
+    local i=0 h=${FUNEOS_HOLD_S:-600}
+    [ $fam = a105 ] || return 0
+    case $h in
+        ''|*[!0-9]*|0?*) h=600 ;;
+        ??????????*) h=999999999 ;;
+    esac
+    trap on_req USR1
+    wd_release
+    while [ $i -lt $h ]; do
+        if [ -e "$lock/stop" ]; then
+            say "$1, held $i s, stopped"
+            rm -f "$t/funeos.restart"
+            return 0
+        fi
+        if [ -e "$lock/restart" ]; then
+            say "$1, held $i s, restart"
+            true > "$t/funeos.restart" || { put_n 0; put "$crashes" 0; put "$memx" 0; }
+            rm -rf "$lock"
+            nohup setsid sh "$0" > /dev/null 2>&1 < /dev/null 3>&- &
+            exit 0
+        fi
+        sleep 1
+        [ "$(cat "$r/sys/class/power_supply/bq25898-charger/online" 2> /dev/null)" = 1 ] ||
+            [ -d "$r/tmp/funeos-devlock" ] || i=$((i + 1))
+    done
+    say "$1, held $h s, power off"
+    rm -rf "$lock"
+    "$r/sbin/poweroff"
+    exit 0
+}
+
 quit() {
     say "$1"
     gate_back
@@ -1117,6 +1149,7 @@ quit() {
             say "funeos-wifi down failed, exit $?"
     fi
     bt_stop
+    [ "$2" = off ] && a105_off "$1"
     if [ -e "$lock/restart" ] || [ -e "$t/funeos.restart" ]; then
         tell "a restart asked during the quit is not taken"
     fi
@@ -1488,7 +1521,7 @@ to_rec() {
     if ! put_n 0; then
         say "$1, runs not reset"
         a105_msg "$l2" "hold volume down at power on" "then pick BOOT ANDROID"
-        quit "$3"
+        quit "$3" off
     fi
     if [ -n "$e" ]; then
         a105_msg "$l2" "recovery starts in 10 s" "pick BUILT IN PLAYER"
@@ -1525,7 +1558,7 @@ to_rec() {
         say "$1, crash net, recovery not written"
         a105_msg "$l2" "hold volume down at power on" "then pick BOOT ANDROID"
     fi
-    quit "$3"
+    quit "$3" off
 }
 
 crashnet() {
@@ -1588,7 +1621,7 @@ EOF
         bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "${3:-start failed}" \
             ${2:+"$2"} "$a" ${b:+"$b"} ${c:+"$c"} ${lm:+"$lm"}
     fi
-    quit "${1:-crash net}"
+    quit "${1:-crash net}" off
 }
 
 dead_logs() {
@@ -2543,7 +2576,7 @@ settle() {
     echo $blv 2> /dev/null > "$bl"
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "start failed" \
         "data repair failed"
-    quit "data dir not settled"
+    quit "data dir not settled" off
 }
 
 hand_read() {

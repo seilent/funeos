@@ -1619,6 +1619,10 @@ bool Flow::a30_enter(const Seen& s, Mtk& m, Step& w)
     bool listed = std::any_of(bus.begin(), bus.end(),
                               [](const UsbDevice& d) { return unit_kind(d) == UnitKind::A30Download; });
     w = again(kEntryMs);
+    auto entry = [&] {
+        if (!lost())
+            present(Gate::A30Entry, a30_funeos_ ? kA30EntryFuneos : gate_text(Gate::A30Entry));
+    };
     if (s.kind != UnitKind::A30Download || !a30_armed_) {
         a30_armed_ = !listed;
         a30_mtk_ = a30_mtk_ && listed;
@@ -1626,7 +1630,7 @@ bool Flow::a30_enter(const Seen& s, Mtk& m, Step& w)
         if (a30_mtk_)
             present(Gate::A30Entry, kA30OtherDevice);
         else
-            show(Gate::A30Entry);
+            entry();
         return false;
     }
     MtkError e = m.open(s.dev);
@@ -1639,12 +1643,12 @@ bool Flow::a30_enter(const Seen& s, Mtk& m, Step& w)
     m.close();
     if (!opened && e.usb == UsbError::Access && (!a30_access_at_ || t - a30_access_at_ < kAccessMs)) {
         a30_access_at_ = a30_access_at_ ? a30_access_at_ : t;
-        show(Gate::A30Entry);
+        entry();
         return false;
     }
     if (!opened && e.usb == UsbError::NoDriver && (!a30_driver_at_ || t - a30_driver_at_ < kDriverW1Ms)) {
         a30_driver_at_ = a30_driver_at_ ? a30_driver_at_ : t;
-        show(Gate::A30Entry);
+        entry();
         return false;
     }
     if (!opened) {
@@ -1665,6 +1669,8 @@ Flow::Step Flow::a30_step(const Seen& s)
 {
     if (a30_boot_at_)
         return a30_boot(s);
+    if (s.kind != UnitKind::None && s.kind != UnitKind::A30Download)
+        a30_funeos_ = s.kind == UnitKind::A30Funeos || s.kind == UnitKind::A50Funeos;
     Step w;
     if (kind_.empty() && !a30_open(s, w))
         return w;

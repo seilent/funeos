@@ -373,7 +373,7 @@ private:
     FlowResult a30_done_;
     std::string a30_dir_, a30_inf_;
     bool a30_cuts_ = false, a30_dark_ = false, a30_ready_ = false, a30_armed_ = false, a30_mtk_ = false;
-    bool a30_other_ = false, a30_offered_ = false, a30_staged_ = false;
+    bool a30_other_ = false, a30_offered_ = false, a30_staged_ = false, a30_funeos_ = false;
     uint64_t a30_boot_at_ = 0, a30_access_at_ = 0, a30_driver_at_ = 0;
     int lost_at_ = 0;
     uint64_t none_since_ = 0;

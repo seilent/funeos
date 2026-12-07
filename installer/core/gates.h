@@ -96,6 +96,7 @@ extern const char* const kA30NoRelease;
 extern const char* const kA30ReleaseBad;
 extern const char* const kA30NoSession;
 extern const char* const kA30OtherDevice;
+extern const char* const kA30EntryFuneos;
 extern const char* const kA30BackupDark;
 extern const char* const kA30Finish;
 extern const char* const kA30FinishOffer;

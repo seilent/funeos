@@ -155,6 +155,9 @@ const char* const kA30ReleaseBad = "{0} failed its check ({1}). Put the whole fi
 const char* const kA30NoSession = "The player did not answer in download mode ({0}). Nothing was written. Unplug it, "
                                   "hold Power about 10 s, then run the installer again.";
 const char* const kA30OtherDevice = "Another MediaTek device is in download mode. Disconnect it.";
+const char* const kA30EntryFuneos = "Unplug the player. Hold Power about 2 s, and choose power off if a menu opens. "
+                                    "When the screen goes dark, hold Play and Volume Down, connect the cable and keep "
+                                    "holding until this page moves on.";
 const char* const kA30BackupDark = "The player is in download mode only, and a backup needs it running Sony's firmware "
                                    "or funeOS. Run install to finish an interrupted install of funeOS, or restore "
                                    "sony to put Sony's firmware back.";

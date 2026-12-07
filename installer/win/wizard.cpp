@@ -1109,6 +1109,7 @@ bool shot_state(const std::string& name)
          "Nothing on the player was changed."},
         {"restore", Page::Restore, Gate::None, "", ""},
         {"download", Page::Download, Gate::A30Entry, gate_text(Gate::A30Entry), ""},
+        {"download-funeos", Page::Download, Gate::A30Entry, kA30EntryFuneos, ""},
         {"download-driver", Page::Download, Gate::Driver, kDriverDownload, ""},
         {"writing", Page::Writing, Gate::Wait, fill(kA30Writing, {"420", "861"}), ""},
         {"a30-erase", Page::Erase, Gate::None, std::string(kA30EraseAsk) + " " + ask_words(Ask::Erase), ""},

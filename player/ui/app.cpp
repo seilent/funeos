@@ -750,7 +750,11 @@ void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> n
                       std::shared_ptr<const SearchIndex> search, const CardView& card, const IdMoves& ids,
                       std::vector<std::string> not_read, std::shared_ptr<const KeyTable> keys)
 {
+    bool same = pending_ && pending_card_.gen == card.gen;
+    bool scanned = same && pending_card_.scanned, adopted = same && pending_card_.adopted;
     pending_card_ = card;
+    pending_card_.scanned = pending_card_.scanned || scanned;
+    pending_card_.adopted = pending_card_.adopted || adopted;
     pending_not_read_ = std::move(not_read);
     pending_keys_ = std::move(keys);
     pending_search_ = std::move(search);

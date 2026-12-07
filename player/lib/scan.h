@@ -42,6 +42,7 @@ struct ScanOptions {
     bool pkg = false;
     bool books = kBooksDefault;
     uint64_t drop_seq = 0;
+    bool art_ids = false;
 };
 
 enum class ScanStatus { Done, CardOut, Failed };
@@ -50,6 +51,7 @@ bool is_mount(const std::string& root);
 bool disc_dir(const std::string& rel, uint16_t& disc);
 int art_rank(const char* n);
 int eq_file_kind(const char* name);
+std::string lib_room(const std::string& dir, uint64_t need);
 
 using AlbumMoves = std::vector<std::pair<uint64_t, uint64_t>>;
 using IdMoves = std::vector<std::pair<uint64_t, uint64_t>>;

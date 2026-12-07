@@ -18,6 +18,7 @@
 #include "../core/ifaces.h"
 #include "../core/log.h"
 #include "../ui/tokens.h"
+#include "artid.h"
 #include "section.h"
 #include "tags.h"
 #include "util.h"
@@ -333,7 +334,7 @@ void Library::hold(bool on)
             gen_++;
             done_ = ArtistKeys{};
             done_ready_ = false;
-            if (!scanning_.load() && !touching_)
+            if (!scanning_.load() && !hashing_.load() && !touching_)
                 ack_ = gen_.load();
         }
     }
@@ -864,7 +865,8 @@ void Library::run()
             auto t1 = std::chrono::steady_clock::now();
             keys_ms = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
         }
-        bool now_card, quitting;
+        bool now_card, quitting, hash = false;
+        bool due = o_.art_ids && done && ids_due(*next);
         size_t kept = keys.keep.size(), left = 0, old = keys.old.size();
         {
             std::lock_guard<std::mutex> l(mu_);
@@ -944,6 +946,8 @@ void Library::run()
                 full_ = true;
                 touched_.clear();
             }
+            hash = due && now_card && !held_;
+            hashing_ = hash;
             scanning_ = false;
             if (held_)
                 ack_ = gen_.load();
@@ -977,6 +981,8 @@ void Library::run()
             signal_fd(efd_);
         if (fresh)
             publish_index(next);
+        if (hash)
+            art_ids(cur, gen);
     }
 }
 
@@ -1020,6 +1026,76 @@ void Library::publish_index(const std::shared_ptr<const Snapshot>& s)
         search_ = std::move(x);
     }
     signal_fd(efd_);
+}
+
+void Library::art_ids(std::shared_ptr<const Snapshot>& cur, uint32_t gen)
+{
+    std::shared_ptr<const Snapshot> s = cur;
+    IdsPass p = ids_pass(*s, o_.root, cancel_, [this, &s] {
+        std::unique_lock<std::mutex> l(mu_);
+        if (want_ || mount_want_ || !formatted_.empty())
+            return true;
+        if (!artists_want_ || !s->tracks())
+            return false;
+        l.unlock();
+        publish_artists(s);
+        return false;
+    });
+    std::shared_ptr<const Snapshot> ids;
+    if (!p.stopped && p.ids)
+        ids = Snapshot::with_album_cids(*s, std::move(p.cids));
+    if (!p.stopped && p.ids && !ids)
+        fprintf(stderr, "funeos: scan art ids: %u ids not published\n", p.ids);
+    if (ids) {
+        std::string lib_path = o_.data_dir + "/" + kLibFile;
+        std::string room = lib_room(o_.data_dir, (uint64_t)ids->head().body_bytes + sizeof(LibHeader));
+        if (!room.empty())
+            fprintf(stderr, "funeos: scan art ids: %s\n", room.c_str());
+        else if (!write_atomic(lib_path, ids->segments(), "", board::kDataMode))
+            fprintf(stderr, "funeos: %s: write failed: %s\n", lib_path.c_str(), strerror(errno));
+        if (publish_ids(ids, gen))
+            cur = ids;
+    }
+    log_info("funeos: scan art ids %u albums, read %u, %llu bytes, carried %u, failed %u, pending %u, %u io errors in "
+             "%lld ms%s\n",
+             p.albums, p.read, (unsigned long long)p.bytes, p.carried, p.failed, p.pending, p.io, p.ms,
+             p.stopped ? ", stopped" : "");
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        hashing_ = false;
+        if (held_)
+            ack_ = gen_.load();
+    }
+    cv_.notify_all();
+}
+
+bool Library::publish_ids(const std::shared_ptr<const Snapshot>& ids, uint32_t gen)
+{
+    std::vector<uint32_t> nw = newest_albums(*ids, o_.data_dir, kNewest);
+    std::shared_ptr<const Folders> fs = Folders::build(*ids, o_.data_dir + "/" + kPathsFile);
+    std::shared_ptr<const KeyTable> ks = key_table(ids);
+    std::shared_ptr<const AlbumArtistList> al = artists_for(ids);
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (gen != card_gen_)
+            return false;
+        if (!ready_) {
+            ready_card_.scanned = false;
+            ready_card_.adopted = false;
+            not_read_ = last_not_read_;
+        }
+        ready_ = ids;
+        newest_.swap(nw);
+        folders_ = std::move(fs);
+        keys_ = std::move(ks);
+        search_.reset();
+        artists_ = artists_on_ ? std::move(al) : nullptr;
+        if (artists_)
+            artists_want_ = false;
+    }
+    signal_fd(efd_);
+    publish_index(ids);
+    return true;
 }
 
 uint64_t album_key(const Snapshot& s, uint32_t album)

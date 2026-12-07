@@ -2,9 +2,13 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <unordered_map>
 
 #include "md5.h"
 
@@ -26,6 +30,16 @@ ArtSource source(const std::string& root, const std::string& rel, uint32_t off, 
     a.size = size;
     a.key = art_key(art_rel(rel), off, len, mtime, size);
     return a;
+}
+
+bool own_source(const Snapshot& s, uint32_t track, const std::string& root, ArtSource& out)
+{
+    const LibTrack& t = s.track(track);
+    PathRec pr;
+    if (!t.art_kind || !s.path(track, pr))
+        return false;
+    out = source(root, pr.path, t.art_off, t.art_len, (ArtKind)t.art_kind, pr.mtime, pr.size);
+    return true;
 }
 
 }
@@ -72,6 +86,7 @@ bool album_source(const Snapshot& s, uint32_t album, const std::string& root, Ar
         rel = (k == std::string::npos ? "" : rel.substr(0, k + 1)) + s.str(al.art_name);
     }
     out = source(root, rel, al.art_off, al.art_len, (ArtKind)al.art_kind, al.art_mtime, al.art_size);
+    out.cid = cid_art(al) == Cid::Computed ? al.art_cid : 0;
     return true;
 }
 
@@ -81,13 +96,43 @@ std::vector<ArtSource> art_sources(const Snapshot& s, uint32_t track, const std:
     if (track >= s.tracks())
         return v;
     const LibTrack& t = s.track(track);
-    PathRec pr;
-    if (t.art_kind && s.path(track, pr))
-        v.push_back(source(root, pr.path, t.art_off, t.art_len, (ArtKind)t.art_kind, pr.mtime, pr.size));
-    ArtSource b;
-    if (album_source(s, t.album, root, b) && (v.empty() || b.path != v[0].path || b.off != v[0].off))
+    ArtSource o, b;
+    bool has_b = album_source(s, t.album, root, b);
+    if (own_source(s, track, root, o)) {
+        if (has_b && o.key == b.key) {
+            o.cid = b.cid;
+        } else if (t.album < s.albums()) {
+            const LibAlbum& al = s.album(t.album);
+            if (al.count && s.album_track(al.first) == track && cid_first(al) == Cid::Computed)
+                o.cid = al.first_cid;
+        }
+        v.push_back(std::move(o));
+    }
+    if (has_b && (v.empty() || b.path != v[0].path || b.off != v[0].off))
         v.push_back(std::move(b));
     return v;
+}
+
+AlbumKeys album_keys(const Snapshot& s, uint32_t album)
+{
+    AlbumKeys k;
+    const LibAlbum& al = s.album(album);
+    uint32_t f = al.count ? s.album_track(al.first) : kNone;
+    ArtSource b, o;
+    bool has_b = album_source(s, album, "", b);
+    bool has_o = f != kNone && own_source(s, f, "", o);
+    if (has_b)
+        k.art = b.key;
+    if (has_o && has_b && o.key == b.key) {
+        k.first_none = true;
+        return k;
+    }
+    if (has_o)
+        k.first = o.key;
+    k.first_none = f == kNone || !s.track(f).art_kind;
+    k.art_none = f == kNone || al.art_track == kNone || !al.art_kind ||
+                 (has_o && has_b && b.path == o.path && b.off == o.off);
+    return k;
 }
 
 Cid art_cid(const ArtSource& a, std::vector<uint8_t>& buf, const std::atomic<bool>* stop, uint64_t& id,
@@ -156,6 +201,96 @@ Cid art_cid(const ArtSource& a, std::vector<uint8_t>& buf, const std::atomic<boo
         id = id << 8 | d[i];
     if (!id)
         id = 1;
+    return r;
+}
+
+bool ids_due(const LibAlbum& a)
+{
+    Cid f = cid_first(a);
+    return a.count && (f == Cid::Pending || (f != Cid::Computed && cid_art(a) == Cid::Pending));
+}
+
+bool ids_due(const Snapshot& s)
+{
+    for (uint32_t a = 0; a < s.albums(); a++)
+        if (ids_due(s.album(a)))
+            return true;
+    return false;
+}
+
+IdsPass ids_pass(const Snapshot& s, const std::string& root, const std::atomic<bool>& cancel,
+                 const std::function<bool()>& wish)
+{
+    IdsPass r;
+    auto t0 = std::chrono::steady_clock::now();
+    std::unordered_map<std::string, std::pair<Cid, uint64_t>> seen;
+    std::vector<uint8_t> buf;
+    struct stat rs;
+    bool dev_ok = stat(root.c_str(), &rs) == 0;
+    dev_t dev0 = dev_ok ? rs.st_dev : 0;
+    auto answers = [&] { return dev_ok && stat(root.c_str(), &rs) == 0 && S_ISDIR(rs.st_mode) && rs.st_dev == dev0; };
+    bool cut = false;
+    for (uint32_t a = 0; a < s.albums() && !r.stopped && !cut; a++) {
+        const LibAlbum& al = s.album(a);
+        if (!ids_due(al))
+            continue;
+        if (cancel.load()) {
+            r.stopped = true;
+            break;
+        }
+        if (wish && wish())
+            break;
+        r.albums++;
+        ArtSource b;
+        bool has_b = album_source(s, a, root, b);
+        Cid st[2] = {cid_art(al), cid_first(al)};
+        uint64_t id[2] = {al.art_cid, al.first_cid};
+        bool moved = false;
+        for (const ArtSource& src : art_sources(s, s.album_track(al.first), root)) {
+            int k = has_b && src.key == b.key ? 0 : 1;
+            if (st[k] == Cid::Computed)
+                break;
+            if (st[k] != Cid::Pending)
+                continue;
+            auto it = seen.find(src.key);
+            if (it != seen.end()) {
+                st[k] = it->second.first;
+                id[k] = it->second.second;
+                r.carried++;
+            } else {
+                int err = 0;
+                Cid c = art_cid(src, buf, &cancel, id[k], r.bytes, err);
+                if (cancel.load()) {
+                    r.stopped = true;
+                    break;
+                }
+                if (c == Cid::Pending) {
+                    r.pending++;
+                    if (err) {
+                        if (!r.io++)
+                            fprintf(stderr, "funeos: scan art id %s: %s\n", src.path.c_str(), strerror(err));
+                        cut = !answers();
+                    }
+                    break;
+                }
+                st[k] = c;
+                seen.emplace(src.key, std::make_pair(c, id[k]));
+                if (c == Cid::Computed)
+                    r.read++;
+                else
+                    r.failed++;
+            }
+            moved = true;
+            if (st[k] == Cid::Computed) {
+                r.ids++;
+                break;
+            }
+        }
+        if (moved)
+            r.cids.push_back({a, cid_states(st[0], st[1]), id[0], id[1]});
+    }
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0);
+    r.ms = (long long)ms.count();
     return r;
 }
 

@@ -9,7 +9,9 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <unordered_map>
 
+#include "artid.h"
 #include "section.h"
 #include "util.h"
 
@@ -18,14 +20,15 @@ namespace fd {
 static_assert(sizeof(LibTrack) == 88, "LibTrack layout");
 static_assert(offsetof(LibTrack, channels) == 80, "LibTrack v7 prefix");
 static_assert(offsetof(LibTrack, kind) == 81 && offsetof(LibTrack, sub_hi) == 82, "LibTrack v9 fields");
-static_assert(sizeof(LibAlbum) == 56, "LibAlbum layout");
+static_assert(sizeof(LibAlbum) == 80, "LibAlbum layout");
+static_assert(offsetof(LibAlbum, art_cid) == 56, "LibAlbum v10 prefix");
 static_assert(sizeof(LibArtist) == 20, "LibArtist layout");
 static_assert(sizeof(LibHeader) == 96, "LibHeader layout");
 
 namespace {
 
 constexpr size_t kPathHead = 24, kPathTail = 16, kRecHead = 42;
-constexpr size_t kTrackV7 = 80;
+constexpr size_t kTrackV7 = 80, kAlbumV10 = 56;
 
 const char* head_error(const LibHeader& h, uint64_t size)
 {
@@ -153,10 +156,11 @@ std::shared_ptr<const Snapshot> Snapshot::from(std::vector<uint8_t> bytes, int p
         h.n_artist_links = h.n_links;
     size_t total = bytes.size();
     size_t stride = h.version < 8 ? kTrackV7 : sizeof(LibTrack);
+    size_t astride = h.version < 11 ? kAlbumV10 : sizeof(LibAlbum);
     if (crc32(bytes.data() + sizeof h, h.body_bytes) != h.crc)
         return fail("crc");
     if (!range(h.off_pool, h.n_pool, 1, total) || !range(h.off_tracks, h.n_tracks, stride, total) ||
-        !range(h.off_albums, h.n_albums, sizeof(LibAlbum), total) ||
+        !range(h.off_albums, h.n_albums, astride, total) ||
         !range(h.off_artists, h.n_artists, sizeof(LibArtist), total) ||
         !range(h.off_album_tracks, h.n_tracks, 4, total) || !range(h.off_artist_tracks, h.n_artist_links, 4, total) ||
         !range(h.off_song_order, h.n_tracks, 4, total) || !range(h.off_album_order, h.n_albums, 4, total) ||
@@ -179,6 +183,12 @@ std::shared_ptr<const Snapshot> Snapshot::from(std::vector<uint8_t> bytes, int p
         for (uint32_t i = 0; i < h.n_tracks; i++)
             memcpy(&s->wide_[i], s->bytes_.data() + h.off_tracks + (size_t)i * stride, stride);
         s->tracks_ = s->wide_.data();
+    }
+    if (astride != sizeof(LibAlbum)) {
+        s->wide_albums_.assign(h.n_albums, LibAlbum{});
+        for (uint32_t i = 0; i < h.n_albums; i++)
+            memcpy(&s->wide_albums_[i], s->bytes_.data() + h.off_albums + (size_t)i * astride, astride);
+        s->albums_ = s->wide_albums_.data();
     }
     for (uint32_t i = 0; i < h.n_tracks; i++) {
         const LibTrack& t = s->tracks_[i];
@@ -208,6 +218,8 @@ std::shared_ptr<const Snapshot> Snapshot::from(std::vector<uint8_t> bytes, int p
     for (uint32_t i = 0; i < h.n_links; i++)
         if (s->track_artists_[i] >= h.n_artists)
             return fail("link");
+    if (astride != sizeof(LibAlbum))
+        s->states(s->wide_albums_.data(), nullptr);
     s->music();
     return s;
 }
@@ -316,7 +328,7 @@ std::vector<uint8_t> Snapshot::serialize() const
     return out;
 }
 
-std::shared_ptr<const Snapshot> Snapshot::build(LibParts parts, uint64_t stamp, int paths_fd)
+std::shared_ptr<const Snapshot> Snapshot::build(LibParts parts, uint64_t stamp, int paths_fd, const Snapshot* carry)
 {
     if (parts.artist_tracks.size() < parts.track_artists.size()) {
         if (paths_fd >= 0)
@@ -364,14 +376,84 @@ std::shared_ptr<const Snapshot> Snapshot::build(LibParts parts, uint64_t stamp, 
     at += h.n_links * 4;
     pad();
     h.body_bytes = at - (uint32_t)sizeof h;
+    s->point();
+    s->states(s->parts_->albums.data(), carry);
     uint32_t crc = 0;
     std::vector<Segment> segs = s->segments();
     for (size_t i = 1; i < segs.size(); i++)
         crc = crc32(segs[i].p, segs[i].n, crc);
     h.crc = crc;
-    s->point();
     s->music();
     return s;
+}
+
+std::shared_ptr<const Snapshot> Snapshot::with_album_cids(const Snapshot& s, std::vector<AlbumCids> cids)
+{
+    int fd = s.paths_fd_ >= 0 ? fcntl(s.paths_fd_, F_DUPFD_CLOEXEC, 0) : -1;
+    if (fd < 0)
+        return nullptr;
+    const LibHeader& h = s.head();
+    LibParts p;
+    p.pool.assign(s.pool_, s.pool_ + h.n_pool);
+    p.tracks.assign(s.tracks_, s.tracks_ + h.n_tracks);
+    p.albums.assign(s.albums_, s.albums_ + h.n_albums);
+    p.artists.assign(s.artists_, s.artists_ + h.n_artists);
+    p.album_tracks.assign(s.album_tracks_, s.album_tracks_ + h.n_tracks);
+    p.artist_tracks.assign(s.artist_tracks_, s.artist_tracks_ + h.n_artist_links);
+    p.songs.assign(s.songs_, s.songs_ + h.n_tracks);
+    p.album_order.assign(s.album_ord_, s.album_ord_ + h.n_albums);
+    p.artist_order.assign(s.artist_ord_, s.artist_ord_ + h.n_artists);
+    p.track_artists.assign(s.track_artists_, s.track_artists_ + h.n_links);
+    for (const AlbumCids& c : cids) {
+        if (c.album >= p.albums.size())
+            continue;
+        LibAlbum& a = p.albums[c.album];
+        a.cid_state = c.state;
+        a.art_cid = c.art;
+        a.first_cid = c.first;
+    }
+    return build(std::move(p), h.paths_stamp, fd);
+}
+
+void Snapshot::states(LibAlbum* rows, const Snapshot* carry)
+{
+    auto kept = [](Cid c) { return c == Cid::Computed || c == Cid::Failed; };
+    std::unordered_map<std::string, std::pair<Cid, uint64_t>> was;
+    for (uint32_t a = 0; carry && a < carry->albums(); a++) {
+        const LibAlbum& o = carry->album(a);
+        Cid art = cid_art(o), first = cid_first(o);
+        if (!kept(art) && !kept(first))
+            continue;
+        AlbumKeys k = album_keys(*carry, a);
+        if (kept(art) && !k.art.empty())
+            was.emplace(k.art, std::make_pair(art, o.art_cid));
+        if (kept(first) && !k.first.empty())
+            was.emplace(k.first, std::make_pair(first, o.first_cid));
+    }
+    for (uint32_t a = 0; a < albums(); a++) {
+        LibAlbum& al = rows[a];
+        AlbumKeys k = album_keys(*this, a);
+        Cid art = cid_art(al), first = cid_first(al);
+        uint64_t aid = al.art_cid, fid = al.first_cid;
+        auto take = [&](bool none, const std::string& key, Cid& c, uint64_t& id) {
+            if (none)
+                c = Cid::None;
+            else if (c == Cid::None)
+                c = Cid::Pending;
+            auto it = c == Cid::Pending && !key.empty() ? was.find(key) : was.end();
+            if (it != was.end()) {
+                c = it->second.first;
+                id = it->second.second;
+            }
+            if (c != Cid::Computed)
+                id = 0;
+        };
+        take(k.art_none, k.art, art, aid);
+        take(k.first_none, k.first, first, fid);
+        al.cid_state = cid_states(art, first);
+        al.art_cid = aid;
+        al.first_cid = fid;
+    }
 }
 
 std::shared_ptr<const Snapshot> Snapshot::empty()

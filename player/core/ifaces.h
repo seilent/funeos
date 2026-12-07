@@ -4,7 +4,7 @@
 
 namespace fd {
 
-constexpr uint32_t kLibVersion = 10;
+constexpr uint32_t kLibVersion = 11;
 constexpr char kLibMagic[8] = {'F', 'D', 'L', 'I', 'B', 'R', 'A', 'Y'};
 constexpr char kPathMagic[8] = {'F', 'D', 'P', 'A', 'T', 'H', 'S', '2'};
 constexpr char kPathEnd[8] = {'F', 'D', 'P', 'A', 'T', 'H', 'E', 'N'};

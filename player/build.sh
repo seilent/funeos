@@ -1204,7 +1204,8 @@ compile() {
     [[ ${pred[pkg]} == 1 ]] && pool binary "$dir/funeos-plslot" "$cxx" "$@" "$ob/tools_plslot.cpp.o" "$ob/lib_util.cpp.o" \
         "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $dir == "$host" ]] &&
-        pool binary "$dir/funeos-libdump" "$cxx" "$@" "$ob/tools_libdump.cpp.o" "$ob"/lib_{index,util}.cpp.o
+        pool binary "$dir/funeos-libdump" "$cxx" "$@" "$ob/tools_libdump.cpp.o" \
+            "$ob"/lib_{index,util,artid,tags,ogg}.cpp.o
     [[ $dir == "$host" ]] && pool binary "$dir/funeos-fb2png" "$cxx" "$@" "$ob/tools_fb2png.cpp.o" "$ob/gfx_png.cpp.o"
     pool binary "$dir/funeos-btcheck" "$cxx" "$@" "$ob/tools_btcheck.cpp.o" "$ob"/bt_{bt,conctl,core,dbus,l2cap,mgmt,spawn}.cpp.o \
         "$ob"/con_{proto,trust}.cpp.o "${mobj0[@]}" "$ob/core_log.cpp.o" "${ld[@]}" -Wl,--gc-sections

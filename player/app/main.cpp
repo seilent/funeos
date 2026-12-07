@@ -14593,6 +14593,31 @@ int run_scan(int argc, char** argv)
                st.error.empty() ? "" : ", ", st.error.c_str());
         if (!s || !st.error.empty())
             return 1;
+        if (board::kCompanionCleared && st.status == ScanStatus::Done) {
+            std::atomic<bool> stop{false};
+            long anon = anon_kb();
+            IdsPass p = ids_pass(*s, o.root, stop, nullptr);
+            std::shared_ptr<const Snapshot> ids;
+            if (p.ids)
+                ids = Snapshot::with_album_cids(*s, std::move(p.cids));
+            if (p.ids && !ids)
+                fprintf(stderr, "funeos: scan art ids: %u ids not published\n", p.ids);
+            if (ids) {
+                std::string room = lib_room(o.data_dir, (uint64_t)ids->head().body_bytes + sizeof(LibHeader));
+                if (!room.empty()) {
+                    fprintf(stderr, "funeos: scan art ids: %s\n", room.c_str());
+                    return 1;
+                }
+                if (!write_atomic(o.data_dir + "/" + kLibFile, ids->segments(), "", board::kDataMode))
+                    return 1;
+            }
+            printf("SCAN pass %d: art ids %u albums, read %u, %llu bytes, carried %u, failed %u, pending %u, %u io "
+                   "errors in %lld ms, anon %+ld kB, VmHWM %ld kB, library.bin %ld kB%s\n",
+                   pass + 1, p.albums, p.read, (unsigned long long)p.bytes, p.carried, p.failed, p.pending, p.io,
+                   p.ms, anon_kb() - anon, hwm_kb(), file_kb(o.data_dir + "/" + kLibFile), ids ? ", written" : "");
+            if (ids)
+                s = ids;
+        }
         if (FILE* cr = fopen("/proc/self/clear_refs", "w")) {
             fputs("5", cr);
             fclose(cr);
@@ -15123,6 +15148,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     ScanOptions so{dirs.root, dirs.data, dirs.run, env("FUNEOS_REQUIRE_MOUNT", "1") != "0", ~0ull};
     so.pkg = board::kPlayerPkg;
     so.books = prefs.get().books;
+    so.art_ids = board::kCompanionCleared;
     int64_t mount_at = 0;
     auto watch_library = [&] {
         int64_t t = clock_ms(CLOCK_MONOTONIC);

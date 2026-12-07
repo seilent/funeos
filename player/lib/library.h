@@ -156,7 +156,7 @@ public:
     std::shared_ptr<const PlaylistSet> take_playlists();
     std::shared_ptr<const std::vector<std::string>> take_eq_files();
     bool take_done(ArtistKeys& out);
-    bool scanning() const { return scanning_.load(); }
+    bool scanning() const { return scanning_.load() || hashing_.load(); }
     int found() const { return found_.load(); }
     ScanStats last() const;
     std::function<CardPin(const std::string&, const CardId&, std::function<void(const CardPin&)>)> card_pin;
@@ -172,6 +172,8 @@ private:
     void publish_lists(PlaylistSet set, uint32_t gen);
     void publish_eq(std::vector<std::string> files, uint32_t gen);
     void publish_index(const std::shared_ptr<const Snapshot>& s);
+    void art_ids(std::shared_ptr<const Snapshot>& cur, uint32_t gen);
+    bool publish_ids(const std::shared_ptr<const Snapshot>& ids, uint32_t gen);
     std::shared_ptr<const AlbumArtistList> artists_for(const std::shared_ptr<const Snapshot>& s);
     void publish_artists(const std::shared_ptr<const Snapshot>& s);
     void boot_done();
@@ -228,6 +230,7 @@ private:
     CardId id_;
     std::atomic<bool> cancel_{false};
     std::atomic<bool> scanning_{false};
+    std::atomic<bool> hashing_{false};
     std::atomic<int> found_{0};
     std::atomic<bool> holding_{false};
     std::atomic<uint32_t> gen_{0}, ack_{0};

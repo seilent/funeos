@@ -65,6 +65,19 @@ struct LibAlbum {
     uint16_t year;
     uint8_t art_kind, section;
     uint32_t scope;
+    uint64_t art_cid, first_cid;
+    uint8_t cid_state;
+    uint8_t pad[7];
+};
+
+inline Cid cid_art(const LibAlbum& a) { return (Cid)(a.cid_state & 3); }
+inline Cid cid_first(const LibAlbum& a) { return (Cid)(a.cid_state >> 2 & 3); }
+inline uint8_t cid_states(Cid art, Cid first) { return (uint8_t)((uint8_t)art | (uint8_t)first << 2); }
+
+struct AlbumCids {
+    uint32_t album;
+    uint8_t state;
+    uint64_t art, first;
 };
 
 struct LibArtist {
@@ -108,7 +121,9 @@ public:
     Snapshot& operator=(const Snapshot&) = delete;
 
     static std::shared_ptr<const Snapshot> from(std::vector<uint8_t> bytes, int paths_fd, std::string* err);
-    static std::shared_ptr<const Snapshot> build(LibParts parts, uint64_t paths_stamp, int paths_fd);
+    static std::shared_ptr<const Snapshot> build(LibParts parts, uint64_t paths_stamp, int paths_fd,
+                                                 const Snapshot* carry = nullptr);
+    static std::shared_ptr<const Snapshot> with_album_cids(const Snapshot& s, std::vector<AlbumCids> cids);
     static std::shared_ptr<const Snapshot> load(const std::string& dir, std::string* err);
     static bool probe(const std::string& dir, std::string* err);
     static std::shared_ptr<const Snapshot> empty();
@@ -150,6 +165,7 @@ private:
     Snapshot();
     void point();
     void music();
+    void states(LibAlbum* rows, const Snapshot* carry);
 
     uint32_t gen_;
     uint32_t music_[3] = {};
@@ -157,6 +173,7 @@ private:
     std::vector<uint8_t> bytes_;
     std::unique_ptr<LibParts> parts_;
     std::vector<LibTrack> wide_;
+    std::vector<LibAlbum> wide_albums_;
     int paths_fd_ = -1;
     const char* pool_ = nullptr;
     const LibTrack* tracks_ = nullptr;

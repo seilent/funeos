@@ -1059,7 +1059,7 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
     auto want = splits_.find(rel);
     bool fresh = o_.reparse || want != splits_.end();
     uint32_t old_version = old_ ? old_->head().version : 0;
-    bool kept = old_version == 9 || old_version == kLibVersion;
+    bool kept = old_version == 9 || old_version == 10 || old_version == kLibVersion;
     const OldRec* old = kept && !fresh ? oldt_.find(key, key2, -1) : nullptr;
     if (old && old->stamp == ((uint32_t)mtime ^ cue_stamp(p.cue_mtime, p.cue_size)) && old->size == (uint32_t)size &&
         !fills_artist(old->track) && !flac_reread(old->track, fmt, name))
@@ -2549,7 +2549,8 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     int fd = ::open((paths_path_ + ".tmp").c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0)
         return unsaved(paths_path_ + ".tmp: cannot open: " + strerror(errno));
-    std::shared_ptr<const Snapshot> snap = Snapshot::build(std::move(parts), stamp_, fd);
+    std::shared_ptr<const Snapshot> snap =
+        Snapshot::build(std::move(parts), stamp_, fd, o_.reparse ? nullptr : old_.get());
     if (!snap)
         return unsaved(lib_path + ": inconsistent artist lists");
     uint64_t need = (uint64_t)snap->head().body_bytes + sizeof(LibHeader);
@@ -2558,12 +2559,9 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
                        " MiB cap");
     if (persist && o_.drop_seq)
         persist->wait_done(o_.drop_seq);
-    uint64_t free = 0;
-    if (!fs_free(o_.data_dir, free))
-        return unsaved(o_.data_dir + ": free room not read: " + strerror(errno));
-    if (free < need + kCardMargin)
-        return unsaved(o_.data_dir + ": " + std::to_string(free >> 10) + " kB free of " +
-                       std::to_string((need + kCardMargin) >> 10) + " kB wanted for " + kLibFile);
+    std::string room = lib_room(o_.data_dir, need);
+    if (!room.empty())
+        return unsaved(room);
     written.stop();
     if (!staged(stages_.lib, [&] { return write_staged(lib_tmp, snap->segments(), board::kDataMode); }))
         return unsaved(lib_path + ": write failed: " + strerror(errno));
@@ -2596,6 +2594,17 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     return snap;
 }
 
+}
+
+std::string lib_room(const std::string& dir, uint64_t need)
+{
+    uint64_t free = 0;
+    if (!fs_free(dir, free))
+        return dir + ": free room not read: " + strerror(errno);
+    if (free < need + kCardMargin)
+        return dir + ": " + std::to_string(free >> 10) + " kB free of " + std::to_string((need + kCardMargin) >> 10) +
+               " kB wanted for " + kLibFile;
+    return "";
 }
 
 int art_rank(const char* n)

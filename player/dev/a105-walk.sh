@@ -87,6 +87,9 @@ say() {
     "WALK_BT companion token kept aside"*) VR="$VR token-kept" ;;
     "WALK_BT companionPhone back from the save"*) VR="$VR phone-back" ;;
     "WALK_SCROBBLE CHANGED"*) VR="$VR scrobble" ;;
+    "WALK_BT scrobble login "*" wiped, gone "*) VR="$VR login-wiped" ;;
+    "WALK_BT scrobble login kept aside"*) VR="$VR login-kept" ;;
+    "WALK_BT scrobble login handed to the caller"*) VR="$VR login-handed" ;;
     "WALK_LOG KEPT-ASIDE"*) VR="$VR kept-aside" ;;
     WALK_LOG*MISMATCH*) VR="$VR log-mismatch" ;;
     WALK_TOUCH*) VR="$VR touch" ;;
@@ -733,6 +736,110 @@ tok_kept() {
     done
 }
 
+scrob_aside() {
+    if [ "$(sed -n 's/^companion=//p' "$D/settings.ini" 2> /dev/null | tail -n 1)" != on ]; then
+        say "WALK_BT scrobble login stays in $D/scrob: companion is off before the walk, its start changes no companion"
+        return 0
+    fi
+    scc=0
+    for scx in "$D/scrob/auth.key" "$D/scrob/auth.bin"; do
+        [ -e "$scx" ] || continue
+        if [ $scc = 0 ]; then
+            mkdir "$S/scrob" && chmod 700 "$S/scrob" && true > "$S/scrob.list" && chmod 600 "$S/scrob.list" || return 1
+        fi
+        scs=$(tok_sum "$scx") || return 1
+        echo "$scs ${scx##*/}" >> "$S/scrob.list" || return 1
+        mv "$scx" "$S/scrob/${scx##*/}" || return 1
+        scc=$((scc + 1))
+    done
+    if [ $scc = 0 ]; then
+        say "WALK_BT scrobble login none in $D/scrob, nothing moved aside"
+    else
+        say "WALK_BT scrobble login moved aside: $scc files [$(cut -d' ' -f5 "$S/scrob.list" | tr '\n' ' ')] in $S/scrob, the walk's start turns companion off"
+    fi
+}
+
+scrob_away() {
+    if ! mkdir -p "$KP" || ! chmod 700 "${KP%/*}" "$KP" || ! mv "$S/scrob" "$KP/scrob"; then
+        say "WALK_BT scrobble login could not move to $KP, left in $S/scrob"
+        return 1
+    fi
+    if ! mv "$S/scrob.list" "$KP/scrob.list"; then
+        scw=$KP/scrob
+        mv "$KP/scrob" "$S/scrob" 2> /dev/null && scw=$S/scrob
+        say "WALK_BT scrobble login list could not move to $KP: the login is in $scw, its list in $S/scrob.list"
+        return 1
+    fi
+    if [ -e "$S/scrob.hold" ]; then
+        rm -f "${S:?}/scrob.hold"
+        say "WALK_BT scrobble login kept aside in $KP/scrob: [$(cut -d' ' -f5 "$KP/scrob.list" | tr '\n' ' ')] the kept settings.ini does not name its phone as the save does, so the start would wipe it; put it back in $D/scrob with funeOS stopped once companion is on and companionPhone names the phone it was made with"
+    else
+        say "WALK_BT scrobble login handed to the caller in $KP/scrob, list $KP/scrob.list: the restore starts funeOS with companion off; put it back in $D/scrob by the list with funeOS stopped once companion is on and companionPhone names the phone it was made with, then check md5, mode and owner by the list"
+    fi
+}
+
+scrob_back() {
+    scb=""
+    if [ ! -d "$S/scrob" ]; then
+        [ -e "$S/scrob.list" ] || return 0
+        say "WALK_BT scrobble $S/scrob.list names login files no longer in $S/scrob: an earlier WALK_BT scrobble line names where they are; put them back or remove the list by hand, then run: $(rcmd)"
+        return 1
+    fi
+    if [ "${tkh:-0}" = 1 ] || [ -e "$S/token.hold" ]; then
+        true > "$S/scrob.hold" || return 1
+    fi
+    if [ -e "$S/scrob.hold" ] || [ "$(sed -n 's/^companion=//p' "$D/settings.ini" 2> /dev/null | tail -n 1)" != on ]; then
+        scrob_away
+        return $?
+    fi
+    scf=0
+    true > "$S/scrob.owe" && chmod 600 "$S/scrob.owe" || return 1
+    while read -r scm scp scu scg scn; do
+        sce=""
+        if [ -e "$S/scrob/$scn" ]; then
+            if [ "$(tok_sum "$S/scrob/$scn")" != "$scm $scp $scu $scg" ]; then
+                sce="MISMATCH in $S/scrob: md5, mode or owner differ from its list, kept there"
+            elif [ -e "$D/scrob/$scn" ]; then
+                sce="is in $D/scrob with funeOS stopped and the saved one in $S/scrob: compare the two and keep one; to keep the saved one remove $D/scrob/$scn, to keep the other remove $S/scrob/$scn and its $S/scrob.list line; then run: $(rcmd)"
+            elif ! mv "$S/scrob/$scn" "$D/scrob/$scn"; then
+                sce="move back to $D/scrob failed, kept in $S/scrob"
+            fi
+        elif [ ! -e "$D/scrob/$scn" ]; then
+            sce="missing in both $S/scrob and $D/scrob"
+        fi
+        if [ -z "$sce" ] && [ "$(tok_sum "$D/scrob/$scn")" != "$scm $scp $scu $scg" ]; then
+            sce="MISMATCH after the move back to $D/scrob: md5, mode or owner differ from its list"
+            mv "$D/scrob/$scn" "$S/scrob/$scn" 2> /dev/null && sce="$sce, moved to $S/scrob again"
+        fi
+        if [ -n "$sce" ]; then
+            say "WALK_BT scrobble login $scn $sce"
+            echo "$scm $scp $scu $scg $scn" >> "$S/scrob.owe"
+            scf=1
+        else
+            say "WALK_BT scrobble login $scn back in $D/scrob, md5, mode $scp and owner $scu:$scg as saved"
+            scb="$scb $scn"
+        fi
+    done < "$S/scrob.list"
+    if [ $scf = 0 ] && rmdir "$S/scrob"; then
+        rm -f "${S:?}/scrob.list" "${S:?}/scrob.owe"
+        return 0
+    fi
+    [ $scf = 1 ] || say "WALK_BT scrobble $S/scrob holds files its list does not name, left there"
+    mv "$S/scrob.owe" "$S/scrob.list"
+    return 1
+}
+
+scrob_kept() {
+    [ -n "$scb" ] || return 0
+    for scn in $scb; do
+        if [ -e "$D/scrob/$scn" ]; then
+            say "WALK_BT scrobble login $scn present $1"
+        else
+            say "WALK_BT scrobble login $scn wiped, gone $1"
+        fi
+    done
+}
+
 bt_left() {
     btl=""
     for btn in bluetoothd bluealsad dbus-daemon btattach; do
@@ -928,12 +1035,12 @@ restore() {
         rm -f "${S:?}/madebin" "${S:?}/madegl" "${S:?}/nodev"
         echo "$FL" | tr ' ' '\n' > "$S/dev"
         volume0
-        say "WALK_URGENT restore stop failed: the walk's dev binary, helper and flags are removed so a reset boots the image pair, state.json volume 0, nothing else copied; the save and the lock stay, the play logs in $S/f$([ -d "$S/token" ] && echo ", the companion token in $S/token") and the walk keys in settings.ini; after the reset run: $(rcmd)"
+        say "WALK_URGENT restore stop failed: the walk's dev binary, helper and flags are removed so a reset boots the image pair, state.json volume 0, nothing else copied; the save and the lock stay, the play logs in $S/f$([ -d "$S/token" ] && echo ", the companion token in $S/token")$([ -d "$S/scrob" ] && echo ", the scrobble login in $S/scrob") and the walk keys in settings.ini; after the reset run: $(rcmd)"
         return 2
     fi
     if ! bt_down; then
         urgent "the Bluetooth stack is up with funeOS stopped"
-        say "WALK_STOP restore: nothing copied with the Bluetooth stack up, the save and the lock stay$([ -d "$S/token" ] && echo ", the companion token in $S/token"); run: $(rcmd)"
+        say "WALK_STOP restore: nothing copied with the Bluetooth stack up, the save and the lock stay$([ -d "$S/token" ] && echo ", the companion token in $S/token")$([ -d "$S/scrob" ] && echo ", the scrobble login in $S/scrob"); run: $(rcmd)"
         return 1
     fi
     ok=1
@@ -1014,9 +1121,11 @@ restore() {
             say "WALK_BT companion left off: companionPhone $rb, btLastPhone $rl${rn:+, ${rn% }}"
         fi
     fi
+    scrob_back || ok=0
     tok_back || ok=0
     start_player || ok=0
     tok_kept "5 s after the start"
+    scrob_kept "5 s after the start"
     if [ $ok = 1 ] && [ -e "$S/applied" ]; then
         if stash "$S/f" "$KP/save" mv; then
             say "WALK_KEPT the save the incomplete restore applied is in $KP/save"
@@ -1032,6 +1141,7 @@ restore() {
     if [ $ok = 1 ]; then
         rm -rf "${S:?}"
         tok_kept "at WALK_RESTORED"
+        scrob_kept "at WALK_RESTORED"
         say "WALK_RESTORED player $(pidof funeos) ${rn}$(grep -oE '"(status|position|volume)":("[a-z]*"|[0-9]*)' "$D/state.json" 2> /dev/null | tr '\n' ' ')dev [$(ls "$V" 2>&1)]"
         return 0
     fi
@@ -1195,7 +1305,7 @@ deadman() {
     true > "$V/nullsink" || urgent "the dead man's write of $V/nullsink failed, the player starts on real output at volume 0"
     volume0
     start_player
-    say "WALK_DEADMAN done: player $(pidof funeos) $(grep -o '"volume":[[:space:]]*[0-9]*' "$D/state.json" 2> /dev/null) dev [$(ls "$V" | tr '\n' ' ')]$([ -d "$S/token" ] && echo ", the companion token stays in $S/token"); run: $(rcmd)"
+    say "WALK_DEADMAN done: player $(pidof funeos) $(grep -o '"volume":[[:space:]]*[0-9]*' "$D/state.json" 2> /dev/null) dev [$(ls "$V" | tr '\n' ' ')]$([ -d "$S/token" ] && echo ", the companion token stays in $S/token")$([ -d "$S/scrob" ] && echo ", the scrobble login stays in $S/scrob"); run: $(rcmd)"
 }
 
 dm_off() {
@@ -4399,6 +4509,11 @@ quiet 60 || { say "WALK_STOP the touch IRQ moved in the 60 s watch, someone is o
 bc=$(bt_seen companionPhone)
 bl=$(bt_seen btLastPhone)
 say "WALK_BT companionPhone $bc, btLastPhone $bl"
+skd=""
+for skx in "$W"/kept/*/scrob; do
+    [ -d "$skx" ] && skd="$skd $skx"
+done
+[ -z "$skd" ] || say "WALK_BT scrobble login left in kept dirs by earlier walks:$skd; put each back in $D/scrob by its list with funeOS stopped once companion is on and companionPhone names the phone it was made with"
 img_keep "$bc" "$bl" || exit 5
 [ "$bc" = match ] && say "WALK_NOTE companionPhone is a WALK_NOBT phone: the walk runs with companion=off and the restore starts funeOS with companion=off, the one change to settings.ini"
 [ "$bl" = "no match" ] || { say "WALK_STOP btLastPhone is a WALK_NOBT phone: set it to the run's peer with funeOS stopped first"; exit 5; }
@@ -4464,6 +4579,7 @@ stop_player || { stopfail=1; say "WALK_STOP funeos still running after the stop"
 bt_down || { say "WALK_STOP the Bluetooth stack is up after the walk's stop, nothing else changed"; exit 5; }
 logs_aside || { say "WALK_STOP the play log aside failed, the restore puts back what moved"; exit 5; }
 tok_aside || { say "WALK_STOP the companion token move aside failed, the restore puts back what moved"; exit 5; }
+scrob_aside || { say "WALK_STOP the scrobble login move aside failed, the restore puts back what moved"; exit 5; }
 if [ ! -d "$V" ]; then
     mkdir "$V" && chmod 755 "$V"
 fi

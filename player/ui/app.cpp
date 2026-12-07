@@ -13014,21 +13014,33 @@ bool App::np_sync_change() const { return wake_.t0 >= 0 || (over_ == Over::Volum
 
 void App::show_saver(int64_t now, uint32_t seed)
 {
-    ground_tick(now, !saver_mv_due());
+    {
+        prof::Scope ps(prof::SaverGround);
+        ground_tick(now, !saver_mv_due());
+    }
     cancel_touch();
     reset_presses();
     strip_.drop();
     bool staged = t16_staged(now), drop = board::kSaverDropBehind && staged;
-    if (drop) {
-        snapshot_state(now);
-        layer0_drop();
-    } else {
-        snapshot_page(now, false, false, false);
+    {
+        prof::Scope ps(prof::SaverSnap);
+        if (drop) {
+            snapshot_state(now);
+            layer0_drop();
+        } else {
+            snapshot_page(now, false, false, false);
+        }
     }
     layer0_show_gen_ = layer0_gen_;
     fonts_.begin_frame(kGlyphCap);
-    saver_text();
-    saver_ground_feed(true);
+    {
+        prof::Scope ps(prof::SaverText);
+        saver_text();
+    }
+    {
+        prof::Scope ps(prof::SaverFeed);
+        saver_ground_feed(true);
+    }
     saver_.set_seed(seed);
     t16_at_ = staged ? now : -1;
     t16_photo_ = ground_photo() != 0;
@@ -13040,14 +13052,23 @@ void App::show_saver(int64_t now, uint32_t seed)
         lay_room_ = RoomWait{};
         saver_.set_lay_room(false);
     }
-    mv_tick(now);
-    saver_slot_tick(now);
+    {
+        prof::Scope ps(prof::SaverMv);
+        mv_tick(now);
+    }
+    {
+        prof::Scope ps(prof::SaverSlot);
+        saver_slot_tick(now);
+    }
     if (saver_.mv() && toast_.track())
         toast_.hide();
-    if (t16_at_ >= 0 && t16_prep_at_ >= 0 && t16_prep_key_ == t16_key())
-        t16_times(now);
-    else if (t16_at_ >= 0)
-        t16_layer(now);
+    {
+        prof::Scope ps(prof::SaverT16);
+        if (t16_at_ >= 0 && t16_prep_at_ >= 0 && t16_prep_key_ == t16_key())
+            t16_times(now);
+        else if (t16_at_ >= 0)
+            t16_layer(now);
+    }
     t16_prep_at_ = -1;
     np_restart_ = false;
     saver_run_mark(now);

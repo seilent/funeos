@@ -1100,16 +1100,23 @@ void Saver::show(int64_t now)
     }
     mv_on_ = false;
     mv_scratch_.reset();
-    lay();
+    {
+        prof::Scope ps(prof::SaverLay);
+        lay();
+    }
     laid_at_ = now;
     full_ = true;
     start_at_ = cut_due_ = key_until_ = -1;
     after_change_ = false;
     first_at_ = now + uniform(rng_, tok::motion_saverWordDelayMin, tok::motion_saverWordDelayMax);
     word_shapes_ = 0;
-    begin(draw(false), first_at_, true);
+    {
+        prof::Scope ps(prof::SaverScene);
+        begin(draw(false), first_at_, true);
+    }
     latch_due_ = false;
     mark_++;
+    prof::Scope ps(prof::SaverAsk);
     want_all(now);
 }
 

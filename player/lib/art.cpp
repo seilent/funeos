@@ -2720,7 +2720,7 @@ void ArtService::upd_ck(Upd& u, int fd)
     uint8_t h[sig::kShaLen];
     u.h->peek(h);
     std::string line = "ok " + std::to_string(u.len) + " " + hex_of(h, sizeof h) + " " + statement_hash(u.sig) + "\n";
-    if ((fd >= 0 && fdatasync(fd) != 0) || !write_atomic(ck, line.data(), line.size()))
+    if ((fd >= 0 && fdatasync(fd) != 0) || !write_atomic(ck, line.data(), line.size(), "", board::kDataMode))
         fprintf(stderr, "funeos: %s not written\n", ck.c_str());
 }
 

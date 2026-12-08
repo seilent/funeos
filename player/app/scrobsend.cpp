@@ -1060,7 +1060,7 @@ void ScrobSend::radio_missed()
 bool ScrobSend::bringup_due(int64_t now, const ScrobFacts& f) const
 {
     (void)now;
-    if (bring_.on || req_.id || (quiet_ && !form_) || f.up || f.radio_busy || f.defer || f.card_peer ||
+    if (bring_.on || req_.id || (quiet_ && !form_ && !f.fetch) || f.up || f.radio_busy || f.defer || f.card_peer ||
         !f.idle_long || f.sleep)
         return false;
     if (f.bt_audio)
@@ -1621,7 +1621,7 @@ void ScrobSend::tick(int64_t now, const ScrobFacts& f)
         dirty_ = true;
     }
     if (bring_.on) {
-        bool cut = f.storage || f.defer || (quiet_ && !form_) || f.bt_audio;
+        bool cut = f.storage || f.defer || (quiet_ && !form_ && !f.fetch) || f.bt_audio;
         if (!bring_.linked && now - bring_.at >= kScrobJoinMs) {
             bringup_end(now, false);
         } else if (now - bring_.at >= kScrobBringupMs) {
@@ -1648,7 +1648,7 @@ void ScrobSend::tick(int64_t now, const ScrobFacts& f)
     }
     if (req_.id)
         return;
-    if (bring_.on && bring_.linked && probe_) {
+    if (bring_.on && bring_.linked && probe_ && !(quiet_ && !form_)) {
         if (!probe_sent_ && o_.net && o_.net->up() && !o_.net->down()) {
             probe_sent_ = true;
             HttpRequest r = base(now, false);

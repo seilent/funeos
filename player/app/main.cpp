@@ -13216,8 +13216,9 @@ int main(int argc, char** argv)
         if (!scrob)
             return;
         bool quiet = access((dev_dir + "/noscrob").c_str(), F_OK) == 0;
+        bool only = access((dev_dir + "/fetchonly").c_str(), F_OK) == 0;
         bool form = quiet && access((dev_dir + "/fetchwake").c_str(), F_OK) == 0;
-        scrob->set_quiet(quiet);
+        scrob->set_quiet(quiet || only);
         scrob->set_form(form);
         scrob->set_probe(access((dev_dir + "/scrobprobe").c_str(), F_OK) == 0);
         scrob->set_hour(atoll(trim(read_small(dev_dir + "/scrobhour")).c_str()));

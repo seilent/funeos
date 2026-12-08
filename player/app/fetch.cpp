@@ -157,6 +157,8 @@ void Fetch::set_dev(bool quiet, bool form)
 {
     quiet_ = quiet;
     form_ = quiet && form;
+    if (quiet)
+        wake_wants_ = false;
 }
 
 void Fetch::drain()

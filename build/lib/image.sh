@@ -1490,7 +1490,12 @@ EOF
     esac
     cmp -s "$t/rn/usr/share/doc/funeos/licenses/linux.txt" "$repo/kernel/COPYING" ||
         die "usr/share/doc/funeos/licenses/linux.txt is not kernel/COPYING"
-    "$repo/build/lib/devcheck.sh" "$t/rn" "$bb/busybox.config" || die "/dev is not the kernel's devtmpfs alone"
+    if [[ -n ${kconfig:-} ]]; then
+        "$repo/build/lib/devcheck.sh" "$t/rn" "$bb/busybox.config" "$kconfig" ||
+            die "/dev is not what its kernel config $kconfig gives: the kernel's devtmpfs alone, or with none our mdev"
+    else
+        "$repo/build/lib/devcheck.sh" "$t/rn" "$bb/busybox.config" || die "/dev is not the kernel's devtmpfs alone"
+    fi
     launch_check "$t/rn"
     if package bt; then
         python3 - "$t/rn" "$b" usr/bin/funeos usr/libexec/funeos-bt/bluetoothd usr/libexec/funeos-bt/bluealsad <<'EOF' || die "a system bus client dials another socket than the bus listens on"

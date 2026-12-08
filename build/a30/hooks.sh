@@ -245,6 +245,7 @@ hook_kernel() {
             add 755 "$repo/build/a30/early/init" init a30
             add 644 "$repo/build/stage/rootfs/usr/libexec/funeos-stage.sh" usr/libexec/funeos-stage.sh stage
             add 644 "$g/etc/funeos/board" etc/funeos/board build
+            add 644 "$repo/build/a30/rootfs/etc/mdev.conf" etc/mdev.conf a30
             [[ $devroot == 0 ]] || add 644 "$repo/build/a30/early/devroot" usr/libexec/funeos-devroot.sh a30
             add 755 "$o/$arch/funeos-fbmsg" usr/bin/funeos-fbmsg player
             add 644 "$o/fonts/selawk.ttf" usr/share/funeos/fonts/selawk.ttf player
@@ -293,6 +294,8 @@ hook_kernel() {
             for f in init usr/libexec/funeos-stage.sh etc/funeos/board usr/bin/funeos-fbmsg usr/share/funeos/fonts/selawk.ttf; do
                 grep -q "^\./$f f " "$dir/ramdisk.files" || die "no /$f in the ramdisk"
             done
+            [[ $(awk '$1 == "./etc/mdev.conf" && $2 == "f" {print $5}' "$dir/ramdisk.files") == "$repo/build/a30/rootfs/etc/mdev.conf" ]] ||
+                die "the ramdisk's etc/mdev.conf is not build/a30/rootfs/etc/mdev.conf, the rootfs's"
             if [[ $devroot == 1 ]]; then
                 grep -q '^\./usr/libexec/funeos-devroot\.sh f ' "$dir/ramdisk.files" || die "a dev root build with no dev root ramdisk"
             else
@@ -409,6 +412,7 @@ hook_verify_extra() {
     done
     cmp -s "$t/rn/etc/init.d/S05adb" "$repo/build/a30/rootfs/etc/init.d/S05adb" ||
         die "etc/init.d/S05adb is not build/a30/rootfs's"
+    cmp -s "$t/rn/etc/mdev.conf" "$repo/build/a30/rootfs/etc/mdev.conf" || die "etc/mdev.conf is not build/a30/rootfs's"
     g=$("$repo/build/lib/trait.sh" "$b" kGlId)
     [[ -n $g ]] && grep -qx "gl:x:$g:$g:gl:/:/bin/false" "$t/rn/etc/passwd" && grep -qx "gl:x:$g:" "$t/rn/etc/group" ||
         die "etc/passwd and etc/group hold no gl at kGlId ${g:-unread}"

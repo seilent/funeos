@@ -21,6 +21,7 @@ dir=$work/a30-fw$sfx
 out=$work/out/a30$sfx
 upg=$work/out/a30$sfx.upg
 km=${FUNEOS_A30_KERNEL_OUT:-$repo-a30-kernel-out}
+kconfig=$km/stock/config
 prev=${FUNEOS_A30_PREV:-}
 first=${FUNEOS_A30_FIRST:-}
 magic=FNA030U1

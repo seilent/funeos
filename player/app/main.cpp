@@ -14603,7 +14603,7 @@ int main(int argc, char** argv)
 #if FD_NET
                 ImportDone imp;
                 while (art.take_import(imp))
-                    if (svc)
+                    if (svc && !imp.unit)
                         svc->art_imported(imp.id, imp.ref, imp.code);
 #endif
                 FileRead fr;

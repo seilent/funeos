@@ -19030,7 +19030,12 @@ bool App::art_sheet(SheetTarget& t)
                 break;
             }
         if (!e.source.empty()) {
-            sheet_verbs_.push_back(e.credit.empty() ? e.source : e.source + ", " + e.credit);
+            std::string from = e.source;
+            if (unit_source(from)) {
+                const SvcView* v = svc_view(from.substr(5));
+                from = v && !v->name.empty() ? v->name : from.substr(5);
+            }
+            sheet_verbs_.push_back(e.credit.empty() ? from : from + ", " + e.credit);
             t.lead = 1;
         }
         sheet_verbs_.push_back("block image");
@@ -19167,7 +19172,7 @@ void App::open_sheet(int64_t now)
 void App::run_sheet_verb(const std::string& verb, int64_t now, bool knob)
 {
     if (sheet_.art) {
-        if (verb == "block image" && svc_source(art_entry_.source)) {
+        if (verb == "block image" && (svc_source(art_entry_.source) || unit_source(art_entry_.source))) {
             if (bd_src_ && bd_src_->block_svc(art_entry_.name))
                 toast_.show(now, "image blocked", art_entry_.name);
         } else if (verb == "pick image" && !art_names_.empty())

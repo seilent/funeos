@@ -2370,6 +2370,7 @@ void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
                 }
                 fetch_close(!gone_);
                 active_push_ = 0;
+                pushing_ = false;
                 ack_ = gen_.load();
                 if (posted)
                     wake();
@@ -5008,8 +5009,9 @@ void ArtService::publish_entry(uint64_t key)
 
 void ArtService::push_busy(const PushJob& j)
 {
-    if (j.kind == PushJob::Import) {
-        import_done_.push_back({j.head.source.substr(4), j.ref, PushCode::Busy});
+    if (j.kind == PushJob::Import || j.kind == PushJob::UnitImport) {
+        bool unit = j.kind == PushJob::UnitImport;
+        import_done_.push_back({unit ? j.head.source : j.head.source.substr(4), j.ref, PushCode::Busy, unit});
         return;
     }
     if (j.kind == PushJob::Ban) {
@@ -5124,6 +5126,19 @@ void ArtService::import(const std::string& id, const std::string& ref, const std
     push(std::move(j));
 }
 
+void ArtService::import_unit(const std::string& source, const std::string& ref, const std::string& name,
+                             const std::string& credit, std::vector<uint8_t>&& bytes)
+{
+    PushJob j;
+    j.kind = PushJob::UnitImport;
+    j.ref = ref;
+    j.head.name = name;
+    j.head.source = source;
+    j.head.credit = credit;
+    j.bytes = std::move(bytes);
+    push(std::move(j));
+}
+
 bool ArtService::take_import(ImportDone& out)
 {
     std::lock_guard<std::mutex> l(mu_);
@@ -5186,19 +5201,42 @@ void ArtService::publish_blocks()
 PushCode ArtService::import_job(PushJob& j)
 {
     imports_++;
+    bool unit = j.kind == PushJob::UnitImport;
+    if (unit && j.bytes.size() > kSrcMaxBytes)
+        return PushCode::TooBig;
+    auto clean = [](const std::string& s) {
+        std::string out;
+        const char* p = s.data();
+        const char* e = p + s.size();
+        while (p < e) {
+            const char* at = p;
+            uint32_t c = utf8_next(p, e);
+            size_t n = (size_t)(p - at);
+            bool shortest = n == (c < 0x80 ? 1u : c < 0x800 ? 2u : c < 0x10000 ? 3u : 4u);
+            if (c == 0xFFFD || !shortest || (c >= 0xD800 && c < 0xE000) || c > 0x10FFFF || text_control(c))
+                continue;
+            out.append(at, n);
+        }
+        return cap_meta(out);
+    };
+    j.head.source = clean(j.head.source);
+    j.head.credit = clean(j.head.credit);
     int w = 0, h = 0;
     bool progressive = false;
-    if (trim(j.head.name).empty() || !svc_source(j.head.source) ||
+    if (trim(j.head.name).empty() || j.head.name.size() > kArtMetaBytes ||
+        !(unit ? unit_source(j.head.source) : svc_source(j.head.source)) ||
         !jpeg_info(j.bytes.data(), j.bytes.size(), w, h, progressive))
         return PushCode::BadValue;
     uint64_t key = artist_key(j.head.name);
     const ArtistEntry* src = store_.source(key);
     auto art = std::find_if(store_.entries().begin(), store_.entries().end(),
                             [&](const ArtistEntry& e) { return e.key == key; });
-    if ((src && src->source != j.head.source) ||
-        (art != store_.entries().end() && art->source != j.head.source) || store_.blocked(key))
+    auto holds = [&](const std::string& s) { return s != j.head.source && (unit || !unit_source(s)); };
+    int ub = unit ? store_.unit_block(key) : 0;
+    if ((src && holds(src->source)) || (art != store_.entries().end() && holds(art->source)) || store_.blocked(key) ||
+        ub > 0)
         return PushCode::Refused;
-    if (active_push_ || store_.pushing())
+    if (ub < 0 || active_push_ || store_.pushing())
         return PushCode::Busy;
     if (!arena_ready())
         return PushCode::Busy;
@@ -5215,6 +5253,8 @@ PushCode ArtService::import_job(PushJob& j)
     ImgHead head;
     head.name = j.head.name;
     head.source = j.head.source;
+    head.credit = j.head.credit;
+    head.origin = unit ? kOriginLibrary : 0;
     head.total = (uint32_t)out.size();
     head.crc = crc32(out.data(), out.size());
     head.w = bd_w_;
@@ -5326,9 +5366,11 @@ void ArtService::push_job(PushJob& j)
             art_rev_++;
         break;
     }
-    case PushJob::Import: {
+    case PushJob::Import:
+    case PushJob::UnitImport: {
         post = false;
-        ImportDone done{j.head.source.substr(4), j.ref, import_job(j)};
+        bool unit = j.kind == PushJob::UnitImport;
+        ImportDone done{unit ? j.head.source : j.head.source.substr(4), j.ref, import_job(j), unit};
         keys = done.code == PushCode::Ok;
         std::lock_guard<std::mutex> l(mu_);
         import_done_.push_back(std::move(done));
@@ -5361,6 +5403,7 @@ void ArtService::push_job(PushJob& j)
         break;
     }
     }
+    pushing_ = active_push_ || store_.pushing();
     if (sync_ && artists_ && store_.origins_due())
         store_.flush_origins();
     uint64_t sk = store_.take_stored();
@@ -5480,7 +5523,7 @@ bool ArtService::render_cut(void* p)
     PushJob::Kind k = s.pushes_.front().kind;
     if (s.store_.walking() && !(k == PushJob::List || k == PushJob::Tag))
         return false;
-    if (k == PushJob::Import) {
+    if (k == PushJob::Import || k == PushJob::UnitImport) {
         c.why = CutWhy::Arena;
         return true;
     }
@@ -7574,7 +7617,8 @@ void ArtService::run()
             visible_idle_ = !visible_queued_locked();
             cv_.notify_all();
             auto pushes = [this] {
-                return !pushes_.empty() && !(decode_hold_.load() && pushes_.front().kind == PushJob::Import);
+                PushJob::Kind k = pushes_.empty() ? PushJob::Begin : pushes_.front().kind;
+                return !pushes_.empty() && !(decode_hold_.load() && (k == PushJob::Import || k == PushJob::UnitImport));
             };
             auto decodes = [this] {
                 return !decode_hold_.load() &&
@@ -7657,6 +7701,7 @@ void ArtService::run()
                 walk_rush_ = false;
                 active_push_ = 0;
                 thumb_bucket_ = -1;
+                pushing_ = false;
                 ack_ = g;
                 continue;
             }

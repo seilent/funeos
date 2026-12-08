@@ -1,0 +1,18 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+a=$r/usr/libexec/funeos-adb
+
+case "$1" in
+    start)
+        echo 1 2> /dev/null > "$r/sys/class/android_usb/android0/f_mass_storage/nluns" ||
+            echo "funeos-s05: usb storage luns not set to 1" 2> /dev/null > "$r/dev/kmsg"
+        [ "$(cat "$r/etc/funeos/testkey" 2> /dev/null)" != 1 ] || "$a" on < /dev/null > /dev/null 2>&1
+        ;;
+    on | off)
+        "$a" "$1" < /dev/null > /dev/null 2>&1
+        exit $?
+        ;;
+esac
+
+exit 0

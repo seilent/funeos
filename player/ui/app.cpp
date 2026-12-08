@@ -9261,7 +9261,7 @@ void App::link_update_ready(int64_t now, bool package, const std::string& name, 
         pl_jobs_.push_back(j);
         return;
     }
-    FwWent w;
+    sig::WentLine w;
     if (sys_ && sys_->pl_went(w) && (w.version != version || w.seq != seq))
         sys_->set_pl_went("");
     if (go) {
@@ -9433,12 +9433,12 @@ void App::pl_went(const std::string& version, uint32_t seq, std::string w)
         log_info("funeos: player went %s, read as other\n", w.c_str());
         w = "other";
     }
-    sys_->set_pl_went(sys_->fw_build() + " " + std::to_string(seq) + " " + version + " " + w);
+    sys_->set_pl_went(sig::went_text({sys_->fw_build(), version, w, seq}));
 }
 
 void App::pl_fail(const std::string& version, uint32_t seq, const std::string& w, bool went)
 {
-    FwWent was;
+    sig::WentLine was;
     bool again = w == "cut" && sys_ && sys_->pl_went(was) && was.seq == seq && was.word == "cut";
     if (fw_refusal(w) && (w != "cut" || again) && seq && sys_)
         sys_->pl_refuse(sys_->fw_build() + " " + std::to_string(seq) + " " + w);
@@ -9462,7 +9462,7 @@ std::string App::pl_stored(bool go) const
     FwMark k;
     if (!sys_ || !card_mounted() || !sys_->pl_mark(go, k) || !k.seq)
         return "";
-    std::string v = pl_store_version(k.name);
+    std::string v = sig::pl_store_version(k.name, board::kName);
     if (v.empty() || (go ? k.seq <= sig::running_seq() || k.seq < link_pkg_go_min() : k.seq < link_pkg_min_seq()))
         return "";
     if (sys_->run_note("funeos.go") == k.name + " " + k.sha ||
@@ -9491,7 +9491,7 @@ std::string App::link_pkg_prompt() const
 
 LinkPkgWent App::link_pkg_went() const
 {
-    FwWent w;
+    sig::WentLine w;
     LinkPkgWent r;
     if (!sys_ || !sys_->pl_went(w) || w.seq <= sig::running_seq() || w.version == link_pkg_armed() ||
         w.version == link_pkg_prompt())
@@ -17404,7 +17404,7 @@ void App::fw_go(bool keep, int64_t now)
     }
     if (fw_pick_.package) {
         FwRefused refused;
-        FwWent went;
+        sig::WentLine went;
         if (sys_->pl_refused(refused) && refused.seq == fw_pick_.seq)
             sys_->pl_refuse("");
         if (sys_->pl_went(went) && went.version == fw_pick_.version && (went.word != "cut" || went.seq != fw_pick_.seq))

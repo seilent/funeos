@@ -98,7 +98,7 @@ public:
         (void)line;
         return false;
     }
-    virtual bool pl_went(FwWent& w) const
+    virtual bool pl_went(sig::WentLine& w) const
     {
         (void)w;
         return false;
@@ -204,7 +204,7 @@ public:
     bool pl_refuse(const std::string& line) override { return s_.pl_refuse(line); }
     bool pl_refused(FwRefused& r) const override { return s_.pl_refused(r); }
     bool set_pl_went(const std::string& line) override { return s_.set_pl_went(line); }
-    bool pl_went(FwWent& w) const override { return s_.pl_went(w); }
+    bool pl_went(sig::WentLine& w) const override { return s_.pl_went(w); }
     bool pl_locked() const override { return s_.pl_locked(); }
     bool pl_dev() const override { return s_.pl_dev(); }
     bool pl_go() const override { return s_.pl_go(); }

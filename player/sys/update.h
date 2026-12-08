@@ -81,7 +81,6 @@ struct PlDone {
 
 int pl_fit(uint64_t size, uint64_t need, const std::atomic<bool>* cancel = nullptr);
 PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel = nullptr);
-std::string pl_store_version(const std::string& n);
 
 class PlWorker {
 public:

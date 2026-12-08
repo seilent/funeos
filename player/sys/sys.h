@@ -198,7 +198,7 @@ public:
     bool pl_refuse(const std::string& line);
     bool pl_refused(FwRefused& r) const;
     bool set_pl_went(const std::string& line);
-    bool pl_went(FwWent& w) const;
+    bool pl_went(sig::WentLine& w) const;
     bool pl_locked() const { return exists(run_ + "/plslot.lock"); }
     bool pl_dev() const { return exists(data_ + "/dev/funeos"); }
     bool pl_go() const { return exists(data_ + "/player.go"); }

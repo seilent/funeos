@@ -129,6 +129,21 @@ struct FloorLine {
     uint32_t seq = 0;
 };
 
+struct LeftLine {
+    std::string build, version;
+    uint32_t seq = 0;
+};
+
+struct WentLine {
+    std::string build, version, word;
+    uint32_t seq = 0;
+};
+
+struct PrevLine {
+    std::string build, version, sha;
+    uint32_t seq = 0;
+};
+
 enum class PlCheck { Ok, Unsigned, File, Layout, Firmware, Key, Board, Size, Signature };
 
 bool parse_pl(const uint8_t* p, size_t n, PlStatement& st);
@@ -144,5 +159,16 @@ int floor_load(const std::string& path, std::vector<FloorLine>& out, std::vector
 std::string floor_text(const std::vector<FloorLine>& lines);
 uint32_t floor_seq(const std::vector<FloorLine>& lines, const std::string& build);
 void floor_put(std::vector<FloorLine>& lines, const std::string& build, uint32_t seq);
+std::vector<LeftLine> left_parse(const std::string& text, std::vector<int>* skipped);
+std::string left_text(const std::vector<LeftLine>& lines);
+void left_put(std::vector<LeftLine>& lines, const LeftLine& l);
+void left_drop(std::vector<LeftLine>& lines, const std::string& build);
+bool went_parse(const std::string& line, WentLine& w);
+std::string went_text(const WentLine& w);
+bool prev_parse(const std::string& line, PrevLine& p);
+std::string prev_text(const PrevLine& p);
+bool allow_parse(const std::string& line, PrevLine& p);
+std::string allow_text(const PrevLine& p);
+std::string pl_store_version(const std::string& name, const char* board);
 
 }

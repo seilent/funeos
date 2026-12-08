@@ -557,6 +557,131 @@ void floor_put(std::vector<FloorLine>& lines, const std::string& build, uint32_t
         lines.erase(lines.begin(), lines.end() - kFloorLines);
 }
 
+namespace {
+
+bool build_seq(const std::string& l, std::string& build, uint32_t& seq, std::string& rest)
+{
+    size_t sp = l.find(' ', 33);
+    std::string s = l.size() > 33 && sp != l.npos ? l.substr(33, sp - 33) : "";
+    if (s.empty() || s.size() > 10 || l[32] != ' ' || l.find_first_not_of("0123456789abcdef") != 32 ||
+        s.find_first_not_of("0123456789") != s.npos || strtoull(s.c_str(), nullptr, 10) > 0xffffffffull)
+        return false;
+    build = l.substr(0, 32);
+    seq = (uint32_t)strtoull(s.c_str(), nullptr, 10);
+    rest = l.substr(sp + 1);
+    return true;
+}
+
+}
+
+std::vector<LeftLine> left_parse(const std::string& text, std::vector<int>* skipped)
+{
+    std::vector<LeftLine> out;
+    size_t at = 0;
+    for (int n = 1; at < text.size(); n++) {
+        size_t e = std::min(text.find('\n', at), text.size());
+        LeftLine l;
+        if (build_seq(text.substr(at, e - at), l.build, l.seq, l.version) && version_ok(l.version))
+            out.push_back(l);
+        else if (skipped)
+            skipped->push_back(n);
+        at = e + 1;
+    }
+    return out;
+}
+
+std::string left_text(const std::vector<LeftLine>& lines)
+{
+    std::string s;
+    for (const LeftLine& l : lines)
+        s += l.build + " " + std::to_string(l.seq) + " " + l.version + "\n";
+    return s;
+}
+
+void left_put(std::vector<LeftLine>& lines, const LeftLine& l)
+{
+    LeftLine top = l;
+    for (auto it = lines.begin(); it != lines.end();) {
+        if (it->build == l.build) {
+            if (it->seq > top.seq)
+                top = *it;
+            it = lines.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    lines.push_back(top);
+    if (lines.size() > kFloorLines)
+        lines.erase(lines.begin(), lines.end() - kFloorLines);
+}
+
+void left_drop(std::vector<LeftLine>& lines, const std::string& build)
+{
+    lines.erase(std::remove_if(lines.begin(), lines.end(), [&](const LeftLine& l) { return l.build == build; }),
+                lines.end());
+}
+
+bool went_parse(const std::string& line, WentLine& w)
+{
+    WentLine g;
+    std::string rest;
+    if (!build_seq(line, g.build, g.seq, rest))
+        return false;
+    size_t sp = rest.find(' ');
+    g.version = rest.substr(0, sp);
+    g.word = sp == rest.npos ? "" : rest.substr(sp + 1);
+    if (!version_ok(g.version) || g.word.empty() ||
+        !std::all_of(g.word.begin(), g.word.end(), [](char c) { return c >= 'a' && c <= 'z'; }))
+        return false;
+    w = g;
+    return true;
+}
+
+std::string went_text(const WentLine& w)
+{
+    return w.build + " " + std::to_string(w.seq) + " " + w.version + " " + w.word;
+}
+
+bool allow_parse(const std::string& line, PrevLine& p)
+{
+    PrevLine g;
+    if (!build_seq(line, g.build, g.seq, g.sha) || g.sha.size() != 2 * kShaLen ||
+        g.sha.find_first_not_of("0123456789abcdef") != g.sha.npos)
+        return false;
+    p = g;
+    return true;
+}
+
+std::string allow_text(const PrevLine& p) { return p.build + " " + std::to_string(p.seq) + " " + p.sha; }
+
+bool prev_parse(const std::string& line, PrevLine& p)
+{
+    size_t a = line.find(' '), b = a == line.npos ? a : line.find(' ', a + 1);
+    PrevLine g;
+    if (b == line.npos || !allow_parse(line.substr(0, a) + line.substr(b), g))
+        return false;
+    g.version = line.substr(a + 1, b - a - 1);
+    if (!version_ok(g.version))
+        return false;
+    p = g;
+    return true;
+}
+
+std::string prev_text(const PrevLine& p)
+{
+    return p.build + " " + p.version + " " + std::to_string(p.seq) + " " + p.sha;
+}
+
+std::string pl_store_version(const std::string& name, const char* board)
+{
+    std::string head = std::string("funeos-player/") + board + "-player-";
+    if (name.size() <= head.size() + 5 || name.compare(0, head.size(), head) != 0 ||
+        name.compare(name.size() - 5, 5, ".fnpl"))
+        return "";
+    std::string v = name.substr(head.size(), name.size() - head.size() - 5);
+    return version_ok(v) ? v : "";
+}
+
 #ifndef _WIN32
 
 namespace {

@@ -66,11 +66,6 @@ struct FwRefused {
     uint32_t seq = 0;
 };
 
-struct FwWent {
-    std::string build, version, word;
-    uint32_t seq = 0;
-};
-
 struct FwMark {
     std::string name, sha;
     uint32_t seq = 0;
@@ -134,7 +129,6 @@ bool fw_quiet_mark(const std::string& text, FwQuiet& q);
 bool fw_refusal(const std::string& word);
 bool fw_fixable(const std::string& word);
 bool fw_refused(const std::string& line, FwRefused& r);
-bool fw_went(const std::string& line, FwWent& w);
 bool fw_picked(const std::string& note, const std::string& version, uint32_t& seq);
 bool fw_mark(const std::string& line, FwMark& k);
 

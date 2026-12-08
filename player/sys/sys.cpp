@@ -574,7 +574,7 @@ bool Sys::pl_job(PlJob j)
     if (j.kind == PlJob::Prune) {
         j.seq = sig::running_seq();
         FwRefused r;
-        FwWent w;
+        sig::WentLine w;
         if (pl_refused(r) && r.seq < j.seq)
             pl_refuse("");
         if (pl_went(w) && w.seq < j.seq)
@@ -666,12 +666,12 @@ bool Sys::set_pl_went(const std::string& line)
     return write_atomic(p, t.data(), t.size(), p + ".tmp", 0600);
 }
 
-bool Sys::pl_went(FwWent& w) const
+bool Sys::pl_went(sig::WentLine& w) const
 {
     std::string line = read_mark(data_ + "/player.went");
     if (line.empty())
         return false;
-    if (!fw_went(line, w)) {
+    if (!sig::went_parse(line, w)) {
         if (line != went_bad_ && fw_plain(line))
             log_info("funeos: player.went not read: %s\n", line.c_str());
         else if (line != went_bad_)

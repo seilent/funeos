@@ -761,17 +761,6 @@ bool fw_refused(const std::string& line, FwRefused& r)
     return true;
 }
 
-bool fw_went(const std::string& line, FwWent& w)
-{
-    std::string rest;
-    std::vector<std::string> f = fields(line, 3, rest);
-    if (f.empty() || !fw_hex32(f[0]) || !digits(f[1], 10) || strtoull(f[1].c_str(), nullptr, 10) > 0xffffffffull ||
-        !fw_name_ok(f[2]) || !word_ok(rest))
-        return false;
-    w = FwWent{f[0], f[2], rest, (uint32_t)strtoull(f[1].c_str(), nullptr, 10)};
-    return true;
-}
-
 bool fw_picked(const std::string& note, const std::string& version, uint32_t& seq)
 {
     std::string rest;

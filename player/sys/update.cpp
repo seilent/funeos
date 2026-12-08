@@ -318,20 +318,7 @@ bool pl_statement(const std::string& path, FwImage& m, sig::PlStatement& st, std
     return true;
 }
 
-}
-
-std::string pl_store_version(const std::string& n)
-{
-    std::string head = std::string("funeos-player/") + board::kName + "-player-", v;
-    if (n.size() <= head.size() + 5 || n.compare(0, head.size(), head) != 0 || n.compare(n.size() - 5, 5, ".fnpl"))
-        return "";
-    v = n.substr(head.size(), n.size() - head.size() - 5);
-    return fw_name_ok(v) ? v : "";
-}
-
-namespace {
-
-bool pl_store_name(const std::string& n) { return !pl_store_version(n).empty(); }
+bool pl_store_name(const std::string& n) { return !sig::pl_store_version(n, board::kName).empty(); }
 
 void pl_prune(const PlJob& j, PlDone& d, const std::atomic<bool>* cancel)
 {
@@ -395,7 +382,7 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
         }
         if (d.sha != j.sha) {
             m.word = "changed";
-            m.version = pl_store_version(m.name);
+            m.version = sig::pl_store_version(m.name, board::kName);
             break;
         }
         if (m.seq <= sig::running_seq()) {
@@ -453,7 +440,7 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
         if (!pl_store_name(m.name) || !pl_statement(path, m, st, d.sha) || d.sha != k.sha) {
             if (m.word.empty() || (!d.sha.empty() && d.sha != k.sha))
                 m.word = "changed";
-            m.version = pl_store_version(m.name);
+            m.version = sig::pl_store_version(m.name, board::kName);
             m.seq = k.seq;
             break;
         }
@@ -480,7 +467,7 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
     }
     }
     if (m.package && m.version.empty())
-        m.version = pl_store_version(m.name);
+        m.version = sig::pl_store_version(m.name, board::kName);
     d.cancelled = j.kind != PlJob::Drop && cancel && cancel->load();
     return d;
 }

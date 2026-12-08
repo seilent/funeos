@@ -5,6 +5,7 @@
 #include <thread>
 #include <vector>
 
+#include "../sig/sig.h"
 #include "../ui/tokens.h"
 #include "fwlist.h"
 #include "uptread.h"
@@ -51,6 +52,7 @@ public:
     void stop();
     bool running() const { return th_.joinable() && !done_.load(); }
     bool busy() const { return th_.joinable(); }
+    bool off_card() const { return off_card_; }
     bool take(FwList& list, FwImage& img, UptCheck& checked, bool& was_check);
 
 private:
@@ -58,14 +60,14 @@ private:
 
     std::thread th_;
     std::atomic<bool> done_{false}, cancel_{false};
-    bool checking_ = false;
+    bool checking_ = false, off_card_ = false;
     FwList list_;
     FwImage img_;
     UptCheck checked_ = UptCheck::Missing;
 };
 
 struct PlJob {
-    enum Kind : uint8_t { Ready, Image, Quiet, Arm, Prune, Drop } kind = Ready;
+    enum Kind : uint8_t { Ready, Image, Quiet, Arm, Prune, Drop, Prev } kind = Ready;
     std::string card, name, sha, record, build, data;
     uint64_t need = 0;
     uint32_t seq = 0, left = 0;
@@ -79,8 +81,9 @@ struct PlDone {
     FwImage img;
     FwList list;
     std::string sha;
+    sig::PrevLine prev;
     int removed = 0;
-    bool ok = false, matched = false, cancelled = false;
+    bool ok = false, matched = false, cancelled = false, reach = false;
 };
 
 int pl_fit(uint64_t size, uint64_t need, const std::atomic<bool>* cancel = nullptr);
@@ -94,6 +97,7 @@ public:
     void cancel() { cancel_ = true; }
     void stop();
     bool running() const { return th_.joinable(); }
+    bool off_card() const { return off_card_; }
     bool take(PlDone& d);
 
 private:
@@ -101,6 +105,7 @@ private:
     std::atomic<bool> done_{false}, cancel_{false};
     PlJob job_;
     PlDone done_job_;
+    bool off_card_ = false;
 };
 
 struct LogsDone {

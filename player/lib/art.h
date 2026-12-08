@@ -552,6 +552,7 @@ public:
     }
     bool take_update(UpdDone& out);
     uint32_t set_update_hold(bool on);
+    bool pkg_flight(std::string& version, uint32_t& seq);
     bool update_hold_acked(uint32_t mark) const { return upd_ack_.load() >= mark || !th_.joinable(); }
     bool update_held() const { return upd_hold_.load(); }
     bool copying() const;
@@ -838,6 +839,7 @@ private:
     void note_fill();
     void get_job(GetJob& j);
     void upd_job(UpdJob& j);
+    void fly_set();
     void upd_busy(const UpdJob& j);
     UpdCode upd_begin(const UpdJob& j, UpdDone& d);
     UpdCode upd_sums(const std::string& path, std::string& md5, uint8_t* sha);
@@ -1042,6 +1044,9 @@ private:
     std::vector<std::string> thumb_stale_;
     uint64_t upd_reserve_ = kUpdReserve;
     int64_t upd_free_ = -1;
+    std::string fly_version_;
+    uint32_t fly_seq_ = 0;
+    bool pkg_fly_ = false;
     std::deque<GetJob> gets_;
     std::deque<CardPut> puts_;
     std::atomic<uint32_t> card_puts_{0};

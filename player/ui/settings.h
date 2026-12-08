@@ -43,7 +43,8 @@ struct SettingsInfo {
     bool fetch_full = false;
     bool suspend = false, rescue = false, reboot = false, sleep_lost = false;
     bool usb_debug_held = false, web = false, adb_off = false, scrob_parked = false, package = false, unit_low = false;
-    bool news = false, logs = false;
+    bool news = false, logs = false, go_back = false, go_checking = false;
+    std::string go_why;
     int logs_busy = 0;
     std::string firmware;
     std::vector<SettingsService> services;
@@ -73,7 +74,8 @@ struct SettingsInfo {
                boot_busy == o.boot_busy && card_free == o.card_free && card_total == o.card_total &&
                streaming == o.streaming && usb_debug_held == o.usb_debug_held && web == o.web && adb_off == o.adb_off &&
                scrob_parked == o.scrob_parked && package == o.package && unit_low == o.unit_low && news == o.news &&
-               logs == o.logs && logs_busy == o.logs_busy && firmware == o.firmware && services == o.services
+               logs == o.logs && logs_busy == o.logs_busy && firmware == o.firmware && services == o.services &&
+               go_back == o.go_back && go_checking == o.go_checking && go_why == o.go_why
 #ifdef FD_BOARD_A105
                && restorable == o.restorable
 #endif
@@ -235,6 +237,7 @@ public:
         Firmware,
         UnitStorage,
         BuiltIn,
+        GoBack,
         WhatsNew,
         MinorUpdates,
         Wb,

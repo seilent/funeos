@@ -377,6 +377,36 @@ std::string pl_back_dir(const std::string& card, const std::string& data)
 
 namespace {
 
+bool pl_room(const sig::PlStatement& st, uint64_t need, FwImage& m, const std::atomic<bool>* cancel)
+{
+    std::string out;
+    bool cut = false;
+    if (int rc = pl_fit(st.size + st.helper_size, need, cancel); rc != 0) {
+        m.word = rc == 12 ? "space" : "fit";
+        return false;
+    }
+    if (spawn_for({kDatafw, "battery"}, kPlBatteryMs, cancel, out, cut) != 0) {
+        m.word = "battery";
+        return false;
+    }
+    return true;
+}
+
+UptCheck pl_back_check(const std::string& path, const std::string& data, uint64_t need, FwImage& m,
+                       const std::atomic<bool>* cancel)
+{
+    FwImage k;
+    sig::PlStatement st;
+    sig::PrevLine p;
+    std::string sha;
+    if (!sig::prev_parse(read_mark(data + "/player.prev"), p) || !pl_statement(path, k, st, sha) || sha != p.sha) {
+        m.word = "changed";
+        return UptCheck::Bad;
+    }
+    UptCheck c = pl_check(path, m, cancel, "--back");
+    return c == UptCheck::Ok && !pl_room(st, need, m, cancel) ? UptCheck::Bad : c;
+}
+
 constexpr size_t kStageBlock = 128u << 10;
 
 std::mutex stage_mu;
@@ -699,16 +729,8 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
             m.word = "changed";
             break;
         }
-        if (pl_check(path, m, cancel) != UptCheck::Ok)
+        if (pl_check(path, m, cancel) != UptCheck::Ok || !pl_room(st, j.need, m, cancel))
             break;
-        if (int rc = pl_fit(st.size + st.helper_size, j.need, cancel); rc != 0) {
-            m.word = rc == 12 ? "space" : "fit";
-            break;
-        }
-        if (spawn_for({kDatafw, "battery"}, kPlBatteryMs, cancel, out, cut) != 0) {
-            m.word = "battery";
-            break;
-        }
         d.ok = pl_stage(j.card, j.data, j.writable, j.need, j.image, path, m, cancel) == UptCheck::Ok;
         break;
     case PlJob::Arm: {
@@ -740,6 +762,23 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
         pl_prune(j, d, cancel);
         d.ok = true;
         break;
+    case PlJob::Prev: {
+        sig::PrevLine& p = d.prev;
+        std::vector<sig::FloorLine> lines;
+        d.reach = sig::prev_parse(read_mark(j.record), p) && p.build == j.build && p.seq > j.image &&
+                  p.seq != sig::running_seq() && sig::floor_load(j.data + "/player.floor", lines, nullptr) >= 0 &&
+                  p.seq <= sig::floor_seq(lines, j.build);
+        if (!d.reach || (!board::kPlayerKeepData && j.card.empty()))
+            break;
+        std::string dir = pl_back_dir(j.card, j.data);
+        for (int i = 1; i <= 2 && !d.ok; i++) {
+            m = FwImage();
+            m.name = sig::pl_back_name(board::kName, i);
+            d.ok = pl_statement(dir + "/" + m.name, m, st, d.sha) && d.sha == p.sha && m.seq == p.seq;
+        }
+        m.back = d.ok;
+        break;
+    }
     case PlJob::Drop: {
         std::string rec = read_mark(j.record);
         bool named = j.name.empty() || rec.compare(0, j.name.size() + 1, j.name + " ") == 0;
@@ -770,6 +809,7 @@ bool PlWorker::start(const PlJob& j)
     done_ = false;
     cancel_ = false;
     job_ = j;
+    off_card_ = j.kind == PlJob::Prev && (board::kPlayerKeepData || j.card.empty());
     th_ = std::thread([this] {
         lower_priority(10, true);
         done_job_ = pl_job(job_, &cancel_);
@@ -1007,7 +1047,7 @@ bool FwLister::list(const std::string& card, uint32_t floor, uint32_t left, cons
 {
     if (!begin())
         return false;
-    checking_ = false;
+    checking_ = off_card_ = false;
     th_ = std::thread([this, card, floor, left, running, data] {
         lower_priority(10, true);
         list_ = fw_list(card, board::kName, floor, left, running, [] { return clock_ms(CLOCK_MONOTONIC); }, &cancel_,
@@ -1024,12 +1064,15 @@ bool FwLister::check(const std::string& card, const FwImage& m, uint32_t floor, 
     if (!begin())
         return false;
     checking_ = true;
+    off_card_ = m.back && board::kPlayerKeepData;
     img_ = m;
     th_ = std::thread([this, card, floor, data, need, writable, image] {
         lower_priority(10, true);
-        std::string path = card + "/" + img_.name;
-        checked_ = img_.package ? pl_check(path, img_, &cancel_) : fw_check(path, floor, img_, &cancel_);
-        if (img_.package && checked_ == UptCheck::Ok)
+        std::string path = (img_.back ? pl_back_dir(card, data) : card) + "/" + img_.name;
+        checked_ = img_.back      ? pl_back_check(path, data, need, img_, &cancel_)
+                   : img_.package ? pl_check(path, img_, &cancel_)
+                                  : fw_check(path, floor, img_, &cancel_);
+        if (img_.package && !img_.back && checked_ == UptCheck::Ok)
             checked_ = pl_stage(card, data, writable, need, image, path, img_, &cancel_);
         done_ = true;
     });

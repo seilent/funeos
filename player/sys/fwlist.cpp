@@ -586,7 +586,7 @@ std::pair<std::string, std::string> fw_pl_result(const std::string& line, int ba
     if (w.empty() || !std::all_of(w.begin(), w.end(), [](char x) { return x >= 'a' && x <= 'z'; }))
         return {line.substr(0, c), w};
     if (w == "battery")
-        return {line.substr(0, c), "battery under " + std::to_string(battery_min) + "%, charge or plug in first"};
+        return {"battery under " + std::to_string(battery_min) + "%", "charge or plug in first"};
     return {line.substr(0, c), fw_pl_why(w, "not for this firmware")};
 }
 

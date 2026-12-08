@@ -2542,6 +2542,7 @@ void ArtService::update(UpdJob j)
 {
     if (sync_) {
         upd_job(j);
+        fly_set();
         return;
     }
     {
@@ -2584,6 +2585,24 @@ uint32_t ArtService::set_update_hold(bool on)
     uint32_t mark = j.id;
     update(std::move(j));
     return mark;
+}
+
+bool ArtService::pkg_flight(std::string& version, uint32_t& seq)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    version = fly_version_;
+    seq = fly_seq_;
+    return !version.empty();
+}
+
+void ArtService::fly_set()
+{
+    uint32_t seq = pkg_fly_ ? pkg_.pl.seq : 0;
+    if (seq == fly_seq_ && (!pkg_fly_ || pkg_.pl.version == fly_version_))
+        return;
+    std::lock_guard<std::mutex> l(mu_);
+    fly_version_ = pkg_fly_ ? pkg_.pl.version : "";
+    fly_seq_ = seq;
 }
 
 void ArtService::upd_acked(uint32_t mark)
@@ -2909,6 +2928,8 @@ void ArtService::sent_clean()
 
 void ArtService::upd_spoil(Upd& u)
 {
+    if (&u == &pkg_)
+        pkg_fly_ = false;
     if (u.stored.empty())
         upd_drop(u);
     else
@@ -2956,6 +2977,8 @@ std::string ArtService::upd_base(const Upd& u) const
 
 void ArtService::upd_drop(const Upd& u)
 {
+    if (&u == &pkg_)
+        pkg_fly_ = false;
     std::string base = upd_base(u), ck = upd_ck_path(u);
     unlink((base + ".part").c_str());
     unlink((base + ".inf").c_str());
@@ -3473,6 +3496,8 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
             return UpdCode::NoSpace;
         }
     }
+    if (pkg_fly_ && hash != statement_hash(pkg_.sig))
+        pkg_fly_ = false;
     part_back(pkg_, mount);
     bool same = pkg_.mount == mount && mount_.load() == mount && pkg_.stored.empty();
     pkg_.active = false;
@@ -3489,7 +3514,7 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
     if (stored) {
         if (same)
             part_keep(pkg_);
-        pkg_.active = true;
+        pkg_.active = pkg_fly_ = true;
         pkg_.stored = dst;
         pkg_.size = pkg_.len = j.size;
         pkg_.sha = j.sha;
@@ -3509,6 +3534,7 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
     if (!here)
         unlink((base + ".new.part").c_str());
     if (!here && a != AppendKind::Restart && j.copy_ok && copy_start(pkg_, want, hash, j.size, mount)) {
+        pkg_fly_ = true;
         pkg_.size = j.size;
         pkg_.len = 0;
         pkg_.sha = j.sha;
@@ -3540,7 +3566,7 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
             upd_drop(pkg_);
         return UpdCode::NoSpace;
     }
-    pkg_.active = true;
+    pkg_.active = pkg_fly_ = true;
     pkg_.size = j.size;
     pkg_.len = len;
     pkg_.mount = mount;
@@ -3768,6 +3794,8 @@ void ArtService::upd_job(UpdJob& j)
                 pkg_.bad.clear();
         }
         pkg_.active = false;
+        if (!d.name.empty())
+            pkg_fly_ = false;
     } else {
         std::string sum;
         uint8_t sha[sig::kShaLen];
@@ -8091,6 +8119,7 @@ void ArtService::run()
             stat_card();
         } else if (task == 7) {
             upd_job(uj);
+            fly_set();
             link_done_++;
         } else if (task == 5) {
             lrc_job(lj);

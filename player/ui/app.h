@@ -2090,7 +2090,7 @@ private:
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
         PairAsk, BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, WebPair, WebForgetAll,
-        WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, AutoNotice, LineOut,
+        WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, GoBack, AutoNotice, LineOut,
 #ifdef FD_BOARD_A105
         Restore,
 #endif
@@ -2392,7 +2392,7 @@ private:
     void pl_done(const PlDone& d, int64_t now);
     void pl_end(FwQuiet q, const std::string& name, const std::string& pin, int64_t now, bool go = false,
                 bool first = false);
-    void pl_went(const std::string& version, uint32_t seq, std::string w);
+    bool pl_went(const std::string& version, uint32_t seq, std::string w);
     void pl_fail(const std::string& version, uint32_t seq, const std::string& w, bool went = true);
     void pl_picked(const std::string& version, const std::string& w);
     std::string pl_stored(bool go) const;
@@ -2408,6 +2408,11 @@ private:
     void minor_changed(bool on);
     void fw_notes(const FwImage& m);
     bool fw_open() const;
+    bool go_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::GoBack; }
+    void go_read();
+    void go_pick(int64_t now);
+    void go_check(int64_t now);
+    void go_yes(int64_t now);
     void update_start(int64_t now);
     const FwImage* fw_keep_item() const;
     void open_band_sheet(int band, int out, EqField focus, int64_t now);
@@ -4550,6 +4555,11 @@ private:
     bool fw_pending_ = false, fw_asking_ = false, fw_keep_ = false, fw_recovery_ = false, fw_norec_ = false,
          keepk_own_ = false;
     bool pkg_ = false, unit_low_ = false, low_told_ = false, builtin_ask_ = false, builtin_ = false;
+    FwImage go_img_;
+    int64_t go_bad_size_ = -1, go_bad_mtime_ = -1;
+    std::string go_bad_word_;
+    sig::PrevLine go_prev_;
+    bool go_reach_ = false, go_reading_ = false, go_checking_ = false, go_wait_ = false, go_ask_ = false;
     struct PlArm {
         std::string name, sha, version, wait;
         uint32_t seq = 0, mounts = 0;

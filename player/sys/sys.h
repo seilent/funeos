@@ -201,6 +201,8 @@ public:
     bool pl_went(sig::WentLine& w) const;
     bool pl_drop_marks(bool& any);
     bool pl_prev(sig::PrevLine& p) const;
+    bool pl_allow(const std::string& line);
+    bool card_rw() const { return kwritable_; }
     bool pl_left(sig::LeftLine& l) const;
     std::string pl_back_dir() const;
     bool pl_locked() const { return exists(run_ + "/plslot.lock"); }
@@ -252,8 +254,10 @@ private:
     void hold(HoldKind k) override
     {
         upt_.cancel();
-        fw_.cancel();
-        pl_.cancel();
+        if (!fw_.off_card())
+            fw_.cancel();
+        if (!pl_.off_card())
+            pl_.cancel();
         logs_.cancel();
         upt_ok_ = false;
         mtp_.hold(k, ops_.now_ms());
@@ -261,7 +265,8 @@ private:
     }
     bool held() override
     {
-        return !upt_.running() && !fw_.running() && !pl_.running() && !logs_.running() && mtp_.held() && r_.held();
+        return !upt_.running() && (!fw_.running() || fw_.off_card()) && (!pl_.running() || pl_.off_card()) &&
+               !logs_.running() && mtp_.held() && r_.held();
     }
     std::vector<SdTask> unheld() override;
     void resume(bool left) override;

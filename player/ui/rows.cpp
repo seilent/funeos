@@ -1042,7 +1042,8 @@ std::vector<std::string> settings_title_split(Fonts& f, const Role& role, const 
     for (int pass = comma64 > 0 ? 0 : 1; pass < 2 && best.size() < 2; pass++)
         for (size_t sp = title.find(' '); sp != std::string::npos; sp = title.find(' ', sp + 1)) {
             std::string l0 = title.substr(0, sp), l1 = title.substr(sp + 1);
-            if (l0.empty() || l1.empty() || l0.back() == ' ' || l1[0] == ' ' || (pass == 0 && l0.back() != ','))
+            if (l0.empty() || l1.empty() || l0.back() == ' ' || l1[0] == ' ' || l1[0] == '>' ||
+                (pass == 0 && l0.back() != ','))
                 continue;
             int w = std::max(f.width64(ts, l0.c_str()), f.width64(ts, l1.c_str()));
             if ((pass == 1 || w <= comma64) && (best.size() < 2 || w < narrow)) {

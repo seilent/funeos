@@ -584,9 +584,10 @@ bool Sys::fw_check(const FwImage& m)
 
 bool Sys::pl_job(PlJob j)
 {
-    if (card_changing() || card_run() || sd_.state() != SdState::Mounted || (j.kind == PlJob::Image && fw_.running()))
+    bool card = !card_changing() && !card_run() && sd_.state() == SdState::Mounted;
+    if ((j.kind != PlJob::Prev && !card) || (j.kind == PlJob::Image && fw_.running()))
         return false;
-    j.card = upt_root_;
+    j.card = card ? upt_root_ : "";
     j.build = fw_build_;
     j.need = cards_need(data_);
     j.data = data_;
@@ -594,6 +595,8 @@ bool Sys::pl_job(PlJob j)
     j.image = fw_seq_;
     if (j.kind == PlJob::Arm || j.kind == PlJob::Drop)
         j.record = data_ + (j.go ? "/player.go" : "/player.armed");
+    if (j.kind == PlJob::Prev)
+        j.record = data_ + "/player.prev";
     if (j.kind == PlJob::Image) {
         j.seq = upt_floor_;
         j.left = left_seq();
@@ -724,6 +727,15 @@ bool Sys::pl_drop_marks(bool& any)
 bool Sys::pl_prev(sig::PrevLine& p) const
 {
     return sig::prev_parse(read_mark(data_ + "/player.prev"), p) && p.build == fw_build_;
+}
+
+bool Sys::pl_allow(const std::string& line)
+{
+    std::string p = data_ + "/player.allow";
+    if (line.empty())
+        return ::unlink(p.c_str()) == 0 || errno == ENOENT;
+    std::string t = line + "\n";
+    return write_atomic(p, t.data(), t.size(), p + ".tmp", 0600);
 }
 
 bool Sys::pl_left(sig::LeftLine& l) const

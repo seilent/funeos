@@ -1736,10 +1736,14 @@ std::vector<SettingsPage::Item> SettingsPage::about_items(const SettingsInfo& in
         out.push_back({Key::Adb, "adb", "off", true});
     if (info.unit_low)
         out.push_back({Key::UnitStorage, "unit storage", "low", true});
+    if (!info.go_back && !info.go_why.empty())
+        out.push_back({Key::GoBack, "go back", info.go_why, true});
     if (info.news)
         out.push_back({Key::WhatsNew, "what's new", ""});
     if (info.sys)
         out.push_back({Key::Update, info.updating ? "checking" : "update firmware", ""});
+    if (info.go_back)
+        out.push_back({Key::GoBack, info.go_checking ? "checking" : "go back", ""});
     if (info.package)
         out.push_back({Key::BuiltIn, "built in player", ""});
     return out;

@@ -29,7 +29,8 @@ constexpr uint16_t kLayerMenu = 1, kLayerQp = 2, kLayerMark = 3, kLayerPanRing =
 
 enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 
-enum class Warm : uint8_t { Rest, Press, Move };
+enum class Warm : uint8_t { Rest, Press, Move, Ahead };
+constexpr int kWarmOwners = (int)Warm::Ahead + 1;
 
 enum class WarmBy : uint8_t { HomeRest };
 

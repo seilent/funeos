@@ -472,7 +472,7 @@ public:
     FrameScratch& scratch() { return cpu_.scratch(); }
     const FrameScratch& scratch() const { return cpu_.scratch(); }
     bool ok() const { return cpu_.ok(); }
-    void uploads(const Frame& f, const FrameSources& src, Presenter& p, int64_t budget, FrameHooks& h);
+    void uploads(const Frame& f, const FrameSources& src, Presenter& p, int64_t budget, int64_t cap, FrameHooks& h);
     GlLowered lower(const Frame& f, const FrameSources& src, GlFrameCmd& c);
     bool upload(int key, GpuLayer& l, int64_t& budget, bool both = false, const SlotDamage* d = nullptr);
     int painted_key(uint16_t layer) const;
@@ -762,11 +762,11 @@ private:
     int set_key(uint16_t layer) const;
     bool in_sets(uint16_t layer) const;
     void union_keys(std::vector<uint16_t>& out) const;
-    int64_t warm_up(int64_t& budget);
+    int64_t warm_up(int64_t& budget, int64_t left, bool frame);
     void warm_rest();
     void warm_spans();
-    void paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
-               int64_t allowance = -1, bool ahead = false);
+    int64_t paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
+                  int64_t allowance = -1, bool ahead = false);
     bool takes(int key, uint32_t layer, uint32_t version, bool band = false);
     bool slot_ready(int key, uint32_t& done);
     void paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left, bool lead);
@@ -849,11 +849,12 @@ private:
     Layer band_{0, 0};
     int demand_high_ = 0;
     int64_t paint_tick_ = kGpuPaintTick, painted_ = 0;
-    std::vector<uint16_t> cur_, posted_, warm_[3], id_layers_;
+    std::vector<uint16_t> cur_, posted_, warm_[kWarmOwners], id_layers_;
     std::vector<WarmSet> sets_;
     uint32_t posted_seq_ = 0, frame_ = 0, pool_gen_ = 0;
     int64_t rest_up_ = 0;
-    bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false;
+    uint64_t warm_aside_ = 0;
+    bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false, warm_bind_ = false;
     mutable bool fmt_said_ = false;
     std::vector<std::pair<uint16_t, uint32_t>> id_ops_;
     GlPanTex pan_tex_[5];

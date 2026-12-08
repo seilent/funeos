@@ -82,6 +82,8 @@ public:
     void open(const std::vector<int>& slot_bufs);
     void assign(int slot, const SlotBuf* b, int n);
     void release(int slot);
+    bool grow(int slot, const SlotBuf& b);
+    int shrink(int slot, uint32_t done);
     void clear() { slots_.clear(); }
     int slots() const { return (int)slots_.size(); }
     int bufs(int slot) const { return slot < 1 || slot > (int)slots_.size() ? 0 : slots_[slot - 1].n; }
@@ -134,7 +136,7 @@ private:
     };
     struct Slot {
         Rec b[2];
-        int n = 2, cur = -1, writing = -1, band = -1, pend = -1;
+        int n = 2, n0 = 2, cur = -1, writing = -1, band = -1, pend = -1;
         bool both = false, on = false;
         uint32_t wlayer = 0, wversion = 0;
         Rect wbase[2], wwait[2];

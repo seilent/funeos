@@ -8,7 +8,7 @@ void SlotTable::open(const std::vector<int>& slot_bufs)
 {
     slots_.assign(slot_bufs.size(), Slot{});
     for (size_t i = 0; i < slot_bufs.size(); i++)
-        slots_[i].n = std::clamp(slot_bufs[i], 1, 2);
+        slots_[i].n = slots_[i].n0 = std::clamp(slot_bufs[i], 1, 2);
 }
 
 void SlotTable::assign(int slot, const SlotBuf* b, int n)
@@ -16,8 +16,10 @@ void SlotTable::assign(int slot, const SlotBuf* b, int n)
     if (slot < 1 || slot > (int)slots_.size() || n != slots_[slot - 1].n)
         return;
     Slot& sl = slots_[slot - 1];
+    int n0 = sl.n0;
     sl = Slot{};
     sl.n = n;
+    sl.n0 = n0;
     for (int j = 0; j < n; j++) {
         static_cast<SlotBuf&>(sl.b[j]) = b[j];
         sl.b[j].dirty = true;
@@ -36,9 +38,43 @@ void SlotTable::release(int slot)
             last_.resize((size_t)sl.b[j].id + 1, 0);
         last_[sl.b[j].id] = sl.b[j].last;
     }
-    int n = sl.n;
+    int n0 = sl.n0;
     sl = Slot{};
-    sl.n = n;
+    sl.n = sl.n0 = n0;
+}
+
+bool SlotTable::grow(int slot, const SlotBuf& b)
+{
+    if (!bound(slot) || slots_[slot - 1].n != 1)
+        return false;
+    Slot& sl = slots_[slot - 1];
+    sl.b[1] = Rec{};
+    static_cast<SlotBuf&>(sl.b[1]) = b;
+    sl.b[1].dirty = true;
+    sl.b[1].last = b.id < last_.size() ? last_[b.id] : 0;
+    sl.n = 2;
+    return true;
+}
+
+int SlotTable::shrink(int slot, uint32_t done)
+{
+    if (!bound(slot))
+        return -1;
+    Slot& sl = slots_[slot - 1];
+    if (sl.n != 2 || sl.n0 != 1 || sl.cur < 0 || sl.band >= 0 || sl.pend >= 0 || sl.writing >= 0)
+        return -1;
+    int o = 1 - sl.cur;
+    if (!sl.b[o].whole || buf_sampled(slot, o, done))
+        return -1;
+    if (sl.b[o].id >= last_.size())
+        last_.resize((size_t)sl.b[o].id + 1, 0);
+    last_[sl.b[o].id] = sl.b[o].last;
+    if (sl.cur == 1)
+        sl.b[0] = sl.b[1];
+    sl.b[1] = Rec{};
+    sl.cur = 0;
+    sl.n = 1;
+    return o;
 }
 
 bool SlotTable::sampled(int slot, uint32_t done) const

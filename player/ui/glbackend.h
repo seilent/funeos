@@ -105,6 +105,7 @@ struct GpuKeyDef {
     uint16_t layer = 0;
     bool packed = false;
     bool nostale = false;
+    bool piece = false;
 };
 
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
@@ -719,7 +720,7 @@ private:
         Layer px{0, 0};
         MipView v;
         GlPanTex t;
-        uint32_t ram = 0, want = 0, gen = 0, calls = 0, wait_ver = 0;
+        uint32_t ram = 0, want = 0, gen = 0, calls = 0, wait_ver = 0, nogrow = 0;
         int flat = -1;
         bool waits = false;
         GpuBandList left, acc;
@@ -754,6 +755,7 @@ private:
     bool make_room(int cls, int need, int tiers, int key);
     int pack_of(int key) const;
     void evict(int key, int by = 0);
+    void shrink();
     bool keep(int key) const;
     void demand(int cls, int key);
     void collect(const Frame& f, const FrameSources& src);
@@ -778,6 +780,8 @@ private:
     bool slot_ready(int key, uint32_t& done);
     void paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left, bool lead);
     static int band_rows(int w, int64_t left, int64_t budget);
+    bool grows(int key, uint32_t layer, uint32_t version) const;
+    void grow(int key, uint32_t layer, uint32_t version);
     void paint_band(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
     void paint_twin(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
     bool painted_source(int key, const Op& o, GlSrc& s) const;

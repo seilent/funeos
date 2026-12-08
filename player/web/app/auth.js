@@ -33,17 +33,19 @@ export function checkUser(raw) {
   const user = raw.normalize('NFC');
   if (!user)
     return 'enter a username';
-  if (clean(user) !== user || utf8(user).length > L.C.webLabelMaxBytes)
-    return 'a username is 1 to 32 bytes with no control or format characters';
+  if (utf8(user).length > L.C.webLabelMaxBytes)
+    return 'the username is too long';
+  if (clean(user) !== user)
+    return 'the username has a character the device does not take';
   return '';
 }
 
 export function checkPassword(user, password, again) {
   const p = password.normalize('NFC');
   if ([...p].length < L.C.webPassMinChars)
-    return 'a password has at least ' + L.C.webPassMinChars + ' characters';
+    return 'the password needs at least ' + L.C.webPassMinChars + ' characters';
   if (utf8(p).length > L.C.webPassMaxBytes)
-    return 'a password has at most ' + L.C.webPassMaxBytes + ' bytes';
+    return 'the password is too long';
   if (fold(p) === fold(user.normalize('NFC')))
     return 'the password cannot be the username';
   if (again !== undefined && again.normalize('NFC') !== p)
@@ -176,7 +178,7 @@ export async function pairBegin(app) {
   if (!r.key || r.key.length !== L.C.webKeyBytes || !r.nonce || r.nonce.length !== L.C.webPairNonceBytes) {
     wipe(sk);
     s.close('pair begin reply');
-    throw new Error('the pairing reply is malformed');
+    throw new Error('pairing failed: pair again');
   }
   return { s, hello, sk, pb, nb, pd: r.key, nd: r.nonce, digits: sas(pb, r.key, nb, r.nonce) };
 }
@@ -260,16 +262,16 @@ export async function login(app, raw, password, remember, name, step) {
   }
   if (!info.salt || info.salt.length !== L.C.webSaltBytes || !(info.iterations >= L.C.webIterationsMin) ||
     info.iterations > L.C.webIterationsMax)
-    throw new Error('the device sent login values out of bounds');
+    throw new Error('sign in failed: try again');
   const w = await spake.derive(password, fold(user), a.hello.webId, info.salt, info.iterations, step);
   const { s, hello } = await app.session();
   if (!hello.webId || !a.hello.webId || !same(hello.webId, a.hello.webId)) {
     s.close('another device');
-    throw new Error('another device answered');
+    throw new Error('a different device answered at this address');
   }
   if (!hello.webNonce || !hello.bootId) {
     s.close('login hello');
-    throw new Error('the device sent no session values');
+    throw new Error('sign in failed: try again');
   }
   const x = spake.share(w.w0);
   let r;
@@ -289,7 +291,7 @@ export async function login(app, raw, password, remember, name, step) {
   if (!r.confirm) {
     wipe(f.shared);
     s.close('login confirm');
-    throw new Error('the device sent no login confirm');
+    throw new Error('sign in failed: try again');
   }
   if (!same(f.confirmV, r.confirm)) {
     wipe(f.shared);

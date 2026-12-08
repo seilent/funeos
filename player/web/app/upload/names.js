@@ -40,9 +40,9 @@ export function nameWhy(name, vfat) {
       return 'a character the card does not take';
   }
   if (name.endsWith('.') || name.endsWith(' '))
-    return 'a trailing dot or space';
+    return 'ends with a dot or a space';
   if (vfat && aliasShape(name))
-    return 'a short name alias';
+    return 'a name like ABCDEF~1';
   return '';
 }
 
@@ -56,10 +56,15 @@ export function locked(parts) {
     ROOT_HEADS.some((h) => top.startsWith(h));
 }
 
+export function depthWhy(path) {
+  return path.split('/').length > DEPTH ? 'deeper than ' + DEPTH + ' folders' : '';
+}
+
 export function pathWhy(path, vfat, size) {
   const parts = path.split('/');
-  if (parts.length > DEPTH)
-    return 'deeper than ' + DEPTH + ' folders';
+  const deep = depthWhy(path);
+  if (deep)
+    return deep;
   for (const p of parts) {
     const w = nameWhy(p, vfat);
     if (w)
@@ -68,7 +73,7 @@ export function pathWhy(path, vfat, size) {
   if (locked(parts))
     return 'a name the device keeps for itself';
   if (vfat && size !== undefined && size > VFAT_MAX)
-    return 'over 4 GB on a FAT card';
+    return 'over 4 GB on a FAT32 card';
   return '';
 }
 

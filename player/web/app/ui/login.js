@@ -48,12 +48,12 @@ function why(e) {
   if (!e)
     return '';
   if (e.code === L.E.busy && e.why === 'wait')
-    return 'logins slowed: try again later';
+    return 'too many tries: try again later';
   if (e.code === L.E.busy && e.why === 'full')
     return 'the device has no room for another browser';
   if (e.code === L.E.busy)
     return 'the device is busy: try again';
-  return e.why || e.message || 'error';
+  return e.why || e.message || 'failed';
 }
 
 export class Login {
@@ -107,7 +107,7 @@ export class Login {
   tab() {
     const w = this.page(0);
     add(w, el('div', 'head f-caps30', 'open in another tab'),
-      el('div', 'say f-z10', 'this browser has the web UI open in another tab'));
+      el('div', 'say f-z10', 'close the other tab to use WEB UI here'));
   }
 
   form(note, info) {
@@ -162,7 +162,7 @@ export class Login {
     if (reset)
       btns.appendChild(button('cancel', () => this.show('login')));
     add(w, el('div', 'head f-caps30', reset ? 'reset the password' : 'set up this browser'),
-      el('div', 'say f-z10', 'press PAIR BROWSER on the device'), err, btns);
+      el('div', 'say f-z10', 'on the device, open Settings > connect > WEB UI and press PAIR BROWSER'), err, btns);
     go.focus();
   }
 
@@ -189,12 +189,13 @@ export class Login {
       return;
     }
     if (p.slowed) {
-      err.textContent = 'pairing slowed: try again later';
+      err.textContent = 'too many tries: try again later';
       go.disabled = false;
       return;
     }
     if (p.unarmed) {
-      err.textContent = 'the device is not waiting for a browser: press PAIR BROWSER on the device, then continue';
+      err.textContent = 'the device is not waiting for a browser: ' +
+        'open Settings > connect > WEB UI and press PAIR BROWSER, then continue';
       go.disabled = false;
       return;
     }
@@ -260,8 +261,8 @@ export class Login {
     again.input.autocomplete = 'new-password';
     const err = el('div', 'err f-sb10');
     const go = button('done', () => this.setup(reset, p, user.input.value, pass.input, again.input, err, go));
-    add(w, el('div', 'head f-caps30', reset ? 'reset the password' : 'set up the login'), user.f, pass.f, again.f,
-      el('div', 'note f-z9', 'use a password kept for this device only'), err, add(el('div', 'btns'), go));
+    add(w, el('div', 'head f-caps30', reset ? 'reset the password' : 'set up the account'), user.f, pass.f, again.f,
+      el('div', 'note f-z9', 'use a password only for this device'), err, add(el('div', 'btns'), go));
     user.input.focus();
   }
 
@@ -295,7 +296,7 @@ export class Login {
       auth.pairDrop(p);
       if (run === this.run && this.pairing === p) {
         this.pairing = null;
-        this.arm(reset, 'the device did not take the account (' + why(e) + '): pair again');
+        this.arm(reset, 'the device did not take the account: pair again');
       }
     }
   }

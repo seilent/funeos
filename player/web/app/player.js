@@ -3,10 +3,11 @@ import * as codec from './codec.js';
 import { hex } from './bytes.js';
 import { Pages } from './lib.js';
 import { biquad } from './eq.js';
-import { INNER_MAX } from './card.js';
+import { INNER_MAX, BUSY } from './card.js';
 
 const SAMPLE_MS = L.C.webSampleMs;
 export const MAX = L.C.playMaxTracks;
+export const PLAYS = 'the device is playing';
 const RESTART_MS = 3000;
 const MOVED = ['track', 'slot', 'queueRev', 'positionMs', 'playing'];
 const GAIN_MB = 5100;
@@ -534,10 +535,12 @@ export class Player {
 
   busy(e) {
     if (e.why === 'playing')
-      return 'playing on the device';
+      return PLAYS;
     if (e.why === 'receiver')
       return 'the device is busy as a receiver or USB DAC';
-    return 'the device is busy' + (e.why ? ' (' + e.why + ')' : '');
+    if (e.why === 'another browser')
+      return 'another browser is playing';
+    return BUSY[e.why] || 'the device is busy';
   }
 
   async go(i, how = {}) {
@@ -755,7 +758,7 @@ export class Player {
     }
     this.dropPre();
     this.cut = true;
-    this.app.shell.say('player', 'the stream ended');
+    this.app.shell.say('player', 'playback stopped');
     this.changed();
   }
 
@@ -1114,7 +1117,7 @@ export class Player {
         while (at < to && got.has(at))
           at++;
         if (at === was)
-          throw { why: 'the queue did not load' };
+          throw { why: 'now playing did not load' };
       }
     } finally {
       off();
@@ -1183,7 +1186,7 @@ export class Player {
         this.taken = { rev: s.queueRev };
         this.fails = 0;
         if (!await this.go(at, { own: true, handoff: true, paused: !playing }))
-          throw { why: 'the play moved' };
+          throw { why: 'the song changed' };
         if (again && moved()) {
           this.end();
           continue;
@@ -1197,7 +1200,7 @@ export class Player {
       }
     } catch (e) {
       if (e.mime && playing)
-        this.app.request('TRANSPORT', { cmd: 'play' }).catch((x) => this.app.fail('transport', x));
+        this.app.request('TRANSPORT', { cmd: 'play' }).catch((x) => this.app.fail('play', x));
       this.end();
       Object.assign(this, kept);
       throw this.transient(e) ? { why: this.busy(e) } : e;

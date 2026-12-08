@@ -1,8 +1,12 @@
 import * as L from './link.js';
+import { errWord } from './session.js';
 
 const RETRIES = 3;
 export const INNER_MAX = L.C.maxPayload - 35;
-export const BUSY = { hold: 'card busy', card: 'card busy', cardfw: 'card busy', mtp: 'card busy', usb: 'card busy' };
+export const BUSY = {
+  hold: 'card not available', card: 'card not available', cardfw: 'card being written', mtp: 'mtp on',
+  usb: 'usb mode changed',
+};
 
 export function on(app) {
   const f = app.hello ? app.hello.features : undefined;
@@ -120,13 +124,21 @@ export function why(e) {
     return BUSY[e.why];
   if (e.code === L.E.busy && e.why === 'in use')
     return 'in use by the player';
+  if (e.code === L.E.refused && e.why === 'locked')
+    return 'a name the device keeps for itself';
   if (e.code === L.E.noCard)
-    return 'card out';
+    return 'no card';
   if (e.code === L.E.readOnly)
     return 'card read only';
   if (e.code === L.E.staleRev)
     return 'the card changed: try again';
-  return e.why || e.message;
+  if (e.code === L.E.exists)
+    return 'already there';
+  if (e.code === L.E.notFound)
+    return 'not found';
+  if (e.code === L.E.unknown)
+    return 'card error';
+  return errWord(e);
 }
 
 export function size(n) {

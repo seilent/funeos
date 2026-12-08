@@ -1123,7 +1123,7 @@ void LinkServer::command(LinkCommand& c, int64_t now)
     if (const char* why = link_gate(p->cls == LinkClass::web, c.type, !p->s->web_pending(), c.sealed)) {
         log_info("funeos: companion %s seq %u refused, %s\n", link_msg(c.type)->name, c.seq, why);
         if (c.want())
-            p->s->fail(c, proto::err::refused, why, now);
+            p->s->fail(c, proto::err::refused, "refused", now);
         return;
     }
     if (c.type == m::HELLO)

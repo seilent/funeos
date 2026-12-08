@@ -6,9 +6,9 @@ import { el, add, clear, place, icon } from './dom.js';
 import { ROW, keyed, scrollbar } from './list.js';
 import { walk, picked, entries, TooMany } from '../upload/walk.js';
 import { plan, musicDir } from '../upload/plan.js';
-import { fold, join, split, pathWhy, nameWhy, locked } from '../upload/names.js';
+import { fold, join, split, pathWhy, nameWhy, locked, depthWhy } from '../upload/names.js';
 import { PLAYING } from '../upload/run.js';
-import { SLEEPS } from '../player.js';
+import { SLEEPS, PLAYS } from '../player.js';
 import { clock } from './transport.js';
 
 const KINDS = ['music', 'playlists', 'lyrics', 'art', 'parts', 'books', 'other', 'trash'];
@@ -30,14 +30,13 @@ const WHY = {
   overCap: 'more than ' + L.C.fileOpMax + ' files: move its folders one at a time',
   locked: 'a name the device keeps for itself',
   busy: 'in use by the player',
-  notFound: 'not on the card',
-  exists: 'there on the card',
+  notFound: 'not found',
+  exists: 'already there',
   io: 'card error',
   badName: 'a name the card does not take',
-  nested: 'inside another item of this change',
+  nested: 'inside another selected item',
   intoSelf: 'cannot go into itself',
   cueSub: 'part of a cue image: change the image',
-  recovered: 'a recovered entry with no original path',
   notMade: 'not made by this upload',
 };
 
@@ -248,7 +247,7 @@ export class Device {
     this.drawWork();
     const s = this.sub(args);
     if (!card.on(this.app)) {
-      dev.appendChild(el('div', 'note f-z10', 'This device has no card files on the web.'));
+      dev.appendChild(el('div', 'note f-z10', 'Card files are not available on this device.'));
       if (s === 'card' || s === 'trash')
         return;
     }
@@ -272,7 +271,7 @@ export class Device {
       const err = el('div', 'err f-sb10');
       const long = () => utf8(input.value.trim()).length > L.C.webLabelMaxBytes;
       const say = () => {
-        err.textContent = long() ? 'a name of at most ' + L.C.webLabelMaxBytes + ' bytes' : '';
+        err.textContent = long() ? 'name too long' : '';
       };
       input.oninput = say;
       const ok = dlgButton('ok', async () => {
@@ -287,7 +286,7 @@ export class Device {
           close();
           this.redraw();
         } catch (e) {
-          err.textContent = e.why || e.message;
+          err.textContent = app.why(e);
         }
       });
       input.onkeydown = (e) => {
@@ -380,7 +379,7 @@ export class Device {
       for (const [n, s] of segs)
         s.classList.toggle('focus', n === k && n !== 'other');
       const p = segs.has(k) && parts.get(k);
-      l.textContent = p ? k + ' ' + mib(p.mib) : '';
+      l.textContent = p ? (k === 'parts' ? 'unfinished uploads' : k) + ' ' + mib(p.mib) : '';
     };
     for (const k of KINDS) {
       const p = parts.get(k);
@@ -673,7 +672,7 @@ export class Device {
       if (e.code === L.E.busy && e.why === 'playing') {
         this.refusedPlaying = true;
         this.drawWork();
-        return PLAYING;
+        return PLAYS;
       }
       if (e.code === L.E.staleRev)
         this.refresh('card');
@@ -761,7 +760,7 @@ export class Device {
   }
 
   tooMany(e) {
-    const why = e instanceof TooMany ? 'this drop holds ' + e.count + ' entries, more than 10000' : e.message;
+    const why = e instanceof TooMany ? 'over 10000 files and folders in one drop' : e.message;
     this.app.fail('upload', { why });
   }
 
@@ -796,7 +795,7 @@ export class Device {
   async upload(dir, got, make) {
     const app = this.app;
     if (!card.on(app)) {
-      app.fail('upload', { why: 'this device has no card files on the web' });
+      app.fail('upload', { why: 'card files are not available on this device' });
       return;
     }
     if (app.uploads.rematch(got, dir))
@@ -809,7 +808,7 @@ export class Device {
     try {
       st = this.store = await card.storage(app);
     } catch (e) {
-      app.fail('upload', e);
+      app.fail('upload', { why: card.why(e) });
       return;
     }
     let r;
@@ -830,7 +829,7 @@ export class Device {
         ask: (f, to) => this.clash(f, to),
       });
     } catch (e) {
-      app.fail('upload', e);
+      app.fail('upload', { why: card.why(e) });
       return;
     }
     if (!r.files.length && !r.mkdir.length) {
@@ -844,18 +843,18 @@ export class Device {
     try {
       p = await card.plan(app, dir, bytes, r.files.length, r.mkdir.length);
     } catch (e) {
-      app.fail('upload', e);
+      app.fail('upload', { why: card.why(e) });
       return;
     }
     if (!p.ok) {
       const lines = [];
       const trash = (st.part || []).find((x) => x.kind === 'trash');
       if (p.shortfall)
-        lines.push('The card needs ' + card.size(p.shortfall) + ' more for this batch, and the trash holds ' +
-          mib(trash ? trash.mib : 0) + ': empty the trash on the DAP.');
+        lines.push('The card needs ' + card.size(p.shortfall) + ' more. The trash holds ' + mib(trash ? trash.mib : 0) +
+          '. Empty it on the device: Settings > connect > WEB UI > TRASH.');
       if (p.dataShortfall)
         lines.push('The device needs ' + card.size(p.dataShortfall) + ' more room for its library files.');
-      this.info('not enough space', lines.length ? lines : ['The device refused the batch.']);
+      this.info('not enough space', lines.length ? lines : ['The device refused the upload.']);
       return;
     }
     r.card = { total: st.totalMiB || 0, free: st.freeMiB || 0 };
@@ -892,7 +891,8 @@ export class Device {
         const at = el('div', 'txt f-sb10', to);
         at.dir = 'auto';
         add(box, el('div', 'head f-uc21', 'file exists'), at,
-          el('div', 'note f-sb8', card.size(f.size) + ' new. Replace moves the card file to the trash.'), apply,
+          el('div', 'note f-sb8', 'The new file is ' + card.size(f.size) +
+            '. Replace moves the one on the card to the trash.'), apply,
           add(el('div', 'btns'), dlgButton('replace', () => pick('replace')),
             dlgButton('keep both', () => pick('keep')), dlgButton('skip', () => pick('skip'))));
       }, gone);
@@ -1030,6 +1030,11 @@ export class Device {
       this.app.fail('move', { why: 'a folder the device keeps for itself' });
       return;
     }
+    const deep = paths.map((p) => depthWhy(join(dir, split(p)[1]))).find(Boolean);
+    if (deep) {
+      this.app.fail('move', { why: deep });
+      return;
+    }
     await this.cardOp('move', 'move', { to: dir }, paths, this.listing && this.listing.rev);
   }
 
@@ -1038,6 +1043,11 @@ export class Device {
   }
 
   async cardOp(what, kind, base, paths, rev) {
+    const deep = paths.map(depthWhy).find(Boolean);
+    if (deep) {
+      this.app.fail(what, { why: deep });
+      return;
+    }
     if (this.busy) {
       this.app.fail(what, { why: 'another card change is running' });
       return;
@@ -1070,9 +1080,9 @@ export class Device {
     const st = this.app.state || {};
     const b = this.app.uploads.batch;
     const tp = (cmd, what) => () => this.app.request('TRANSPORT', { cmd }).catch((e) => this.app.fail(what, e));
-    const waiting = this.held || this.refusedPlaying || (b && b.state === 'waiting' && b.why === PLAYING);
-    if (waiting && st.playing)
-      add(box, el('span', 'note f-z9', PLAYING), button('pause device', tp('pause', 'pause device')));
+    const waits = this.held || (b && b.state === 'waiting' && b.word === 'playing');
+    if ((waits || this.refusedPlaying) && st.playing)
+      add(box, el('span', 'note f-z9', waits ? PLAYING : PLAYS), button('pause device', tp('pause', 'pause device')));
     box.hidden = !box.firstChild;
   }
 
@@ -1126,7 +1136,7 @@ export class Device {
     const files = rows.reduce((a, r) => a + (r.files || (r.dir ? 0 : 1)), 0);
     const bytes = rows.reduce((a, r) => a + Number(r.size || 0), 0);
     hold.appendChild(el('div', 'note f-sb10', files + (files === 1 ? ' file, ' : ' files, ') + card.size(bytes) +
-      ' in the trash. Emptying the trash happens on the DAP: WEB UI page, TRASH.'));
+      ' in the trash. Empty it on the device: Settings > connect > WEB UI > TRASH.'));
     const cols = [
       { w: 29, cls: 'pick', get: (r) => {
         const c = el('span', 'check' + (this.tsel.has(r.id) ? ' on' : '') + (r.path ? '' : ' off'));
@@ -1135,7 +1145,7 @@ export class Device {
         c.appendChild(box);
         return c;
       } },
-      { fill: true, label: 'original path', bidi: true, get: (r) => r.path || WHY.recovered },
+      { fill: true, label: 'original path', bidi: true, get: (r) => r.path || 'unknown' },
       { w: 55, num: true, label: 'files', get: (r) => r.files || '' },
       { w: 85, num: true, label: 'size', get: (r) => card.size(r.size) },
       { w: 85, get: (r) => (r.path ? button('restore', () => this.restore([r])) : '') },
@@ -1196,9 +1206,8 @@ export class Device {
       return;
     }
     const r = rows[0];
-    const why = (rep.failedWhy || [])[0];
-    this.info('restore', [!why || why === 'exists' ? r.path + ' is there on the card. The entry stays in the trash.' :
-      r.path + ': ' + (WHY[why] || 'not restored') + '. The entry stays in the trash.']);
+    const why = (rep.failedWhy || [])[0] || 'exists';
+    this.info('restore', [r.path + ': ' + (WHY[why] || 'not restored') + '. The item stays in the trash.']);
   }
 
   queue(dev, entering) {
@@ -1218,8 +1227,8 @@ export class Device {
     empty.disabled = !p.queue.length;
     const mins = typeof p.sleep === 'number' && !SLEEPS.includes(p.sleep) ? [...SLEEPS, p.sleep].sort((a, b) => a - b) :
       SLEEPS;
-    const sleeps = [[null, 'sleep off'], ...mins.map((n) => [n, 'sleep after ' + n + ' min']),
-      ['track', 'sleep at the end of the track']];
+    const sleeps = [[null, 'sleep timer off'], ...mins.map((n) => [n, 'sleep timer ' + n + ' min']),
+      ['track', 'sleep timer end of track']];
     const at = Math.max(0, sleeps.findIndex(([v]) => v === p.sleep));
     const sleep = el('button', 'combo f-sb10', sleeps[at][1]);
     sleep.setAttribute('aria-haspopup', 'menu');
@@ -1370,7 +1379,7 @@ export class Device {
     add(head, this.uqSay, el('span', 'sp'));
     if (b.state === 'running' && !b.pausing)
       head.appendChild(link('pause', () => u.pause()));
-    if (b.state === 'paused' || (b.state === 'waiting' && b.why !== PLAYING))
+    if (b.state === 'paused' || (b.state === 'waiting' && b.word !== 'playing'))
       head.appendChild(link('resume', () => u.resume()));
     if (u.busy())
       head.appendChild(link('cancel', () => u.cancel()));
@@ -1380,10 +1389,11 @@ export class Device {
     if (b.why)
       box.appendChild(el('div', 'note f-z9' + (b.state === 'paused' ? ' err' : ''), b.why));
     if (!b.kept)
-      box.appendChild(el('div', 'note f-z9', 'this batch will not survive a reload'));
+      box.appendChild(el('div', 'note f-z9', 'this upload stops if the page reloads'));
     if (b.left)
-      box.appendChild(el('div', 'note f-z9', b.left === 1 ? '1 part stays on the card until the device sweeps it' :
-        b.left + ' parts stay on the card until the device sweeps them'));
+      box.appendChild(el('div', 'note f-z9', b.left === 1 ?
+        '1 unfinished upload stays on the card until the device clears it' :
+        b.left + ' unfinished uploads stay on the card until the device clears them'));
     if (b.dirsLeft)
       box.appendChild(el('div', 'note f-z9', b.dirsLeft === 1 ? '1 new folder stays on the card' :
         b.dirsLeft + ' new folders stay on the card'));
@@ -1413,7 +1423,7 @@ export class Device {
       const r = el('div', 'uqrow off');
       const nm = el('span', 'nm f-sb10', s.path);
       nm.dir = 'auto';
-      const st = el('span', 'st f-z9', 'skipped, ' + s.why);
+      const st = el('span', 'st f-z9', s.why ? 'skipped, ' + s.why : 'skipped');
       st.title = st.textContent;
       add(r, el('span', 'pspace'), nm, el('span', 'sz f-z9', ''), st, el('span', 'acts'));
       rows.appendChild(r);
@@ -1424,7 +1434,7 @@ export class Device {
 
   word(f, b) {
     if (f.state === 'failed')
-      return 'failed, ' + f.why;
+      return f.why ? 'failed, ' + f.why : 'failed';
     if (f.state === 'active')
       return f.ended ? 'checking' : (f.miss >= 0 && f.miss === f.good) || f.restarted ? 'sending again' : STATES.active;
     if (f.state === 'queued' && f.got > 0 && b.state !== 'running')

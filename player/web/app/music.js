@@ -124,7 +124,7 @@ export class Music {
 
   held(what) {
     if (this.app.flipping)
-      this.app.fail(what, { why: 'the play target is switching' });
+      this.app.fail(what, { why: 'switching to ' + (this.app.flipping === 'browser' ? 'this browser' : 'the device') });
     return !!this.app.flipping;
   }
 
@@ -201,7 +201,7 @@ export class Music {
     Object.assign(body, { snapRev: this.snap, bootId: h.bootId });
     return this.app.request('LIB_DELETE', body).then((r) => {
       if (r.failed)
-        this.app.fail('move to trash', { why: r.failed + ' not moved' });
+        this.app.fail('move to trash', { why: r.failed + (r.failed === 1 ? ' song' : ' songs') + ' not moved' });
     }, this.fail('move to trash'));
   }
 
@@ -258,7 +258,7 @@ export class Music {
       const err = el('div', 'err f-sb10');
       const long = () => utf8(input.value.trim()).length > NAME_MAX;
       input.oninput = () => {
-        err.textContent = long() ? 'a name of at most ' + NAME_MAX + ' bytes' : '';
+        err.textContent = long() ? 'name too long' : '';
       };
       let busy = false;
       const ok = el('button', 'btn big f-b8 press', 'ok');
@@ -271,7 +271,7 @@ export class Music {
           await fn(v);
           close();
         } catch (e) {
-          err.textContent = e.why || e.message;
+          err.textContent = this.app.why(e);
         }
         busy = false;
       };

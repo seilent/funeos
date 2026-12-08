@@ -1,7 +1,7 @@
 import * as L from './link.js';
 import * as auth from './auth.js';
 import * as store from './store.js';
-import { Session, LinkError } from './session.js';
+import { Session, LinkError, errWord } from './session.js';
 import { Lease, KEY as LEASE, RENEW_MS } from './lease.js';
 import { Shell } from './ui/shell.js';
 import { Transport } from './ui/transport.js';
@@ -27,7 +27,18 @@ const BACKOFF = String(L.C.backoffMs).split(',').map(Number);
 const NOTE_MS = 10000;
 const TITLE = 'funeOS';
 const TARGET = 'funeos-web/target';
-const SIGNED_OUT = 'forgets this browser here; FORGET on the device revokes it';
+const SIGN_OUT = 'forgets the sign in on this browser';
+const SIGNED_OUT = 'signed out on this browser, ' +
+  'to remove it from the device: Settings > connect > WEB UI > BROWSERS > FORGET';
+const SHOWN = {
+  'bluetooth receiver': 'Bluetooth receiver', 'usb dac': 'USB DAC', 'delete waiting': 'busy', 'index waiting': 'busy',
+  'edit waiting': 'busy', 'rename waiting': 'busy', 'card work': 'card busy', 'count changed': 'library changed',
+  'queue cleared': 'now playing changed', 'a queue jump': 'now playing changed',
+};
+const BYE = {
+  'bye shutdown': 'funeOS on the device stopped', 'bye replaced': 'opened in another tab or browser',
+  'bye version': 'reload this page',
+};
 
 export class App {
   constructor() {
@@ -115,7 +126,7 @@ export class App {
   who() {
     const b = document.getElementById('player');
     const to = this.flipping || this.target;
-    const name = to === 'browser' ? 'this browser' : this.devName;
+    const name = to === 'browser' ? 'plays in this browser' : 'plays on ' + this.devName;
     const other = to === 'browser' ? this.devName : 'this browser';
     b.hidden = !this.devName;
     b.setAttribute('aria-disabled', this.flipping ? 'true' : 'false');
@@ -126,7 +137,7 @@ export class App {
       n.dir = 'auto';
       b.firstChild.replaceChildren('on ', n);
     }
-    b.setAttribute('aria-label', 'play target: ' + name + ', switch to ' + other);
+    b.setAttribute('aria-label', name + ', switch to ' + other);
   }
 
   browser() {
@@ -196,7 +207,7 @@ export class App {
     const set = el('button', 'set', 'settings');
     set.onclick = () => this.shell.go('settings');
     const out = el('button', '', 'sign out');
-    out.title = SIGNED_OUT;
+    out.title = SIGN_OUT;
     out.onclick = () => this.signOut();
     row.appendChild(set);
     row.appendChild(out);
@@ -217,7 +228,7 @@ export class App {
       if (!text || !this.main)
         return;
       if (utf8(text).length > L.C.searchMaxBytes) {
-        this.fail('search', { why: 'over ' + L.C.searchMaxBytes + ' bytes' });
+        this.fail('search', { why: 'too long' });
         return;
       }
       this.shell.go('collection', { view: 'search', q: text });
@@ -295,7 +306,7 @@ export class App {
       r = await auth.remembered(this, first);
     } catch (e) {
       this.retry(e.code === L.E.busy && e.why === 'full' ? 'the device has no room for another browser' :
-        e.code === L.E.busy ? 'the device is busy: trying again' : e.code ? 'sign in: ' + (e.why || e.message) : '');
+        e.code === L.E.busy ? 'the device is busy: trying again' : e.code ? 'sign in failed' : '');
       return;
     }
     if (r) {
@@ -307,7 +318,7 @@ export class App {
   }
 
   retry(why) {
-    this.shell.say('link', why || 'open WEB UI on the device');
+    this.shell.say('link', why || 'open Settings > connect > WEB UI on the device');
     if (document.hidden && !this.player.resumes()) {
       this.waiting = -1;
       return;
@@ -383,7 +394,8 @@ export class App {
       this.retry();
       return;
     }
-    this.login.show(this.hello && this.hello.webAccount ? 'login' : 'first', 'the link to the device closed: ' + why);
+    this.login.show(this.hello && this.hello.webAccount ? 'login' : 'first',
+      BYE[why] || 'disconnected from the device');
   }
 
   signOut() {
@@ -425,9 +437,13 @@ export class App {
   fail(what, e) {
     if (!this.main)
       return;
-    this.shell.say('fail', what + ': ' + (e.why || e.message));
+    this.shell.say('fail', what + ': ' + this.why(e));
     clearTimeout(this.failT);
     this.failT = setTimeout(() => this.shell.say('fail', ''), NOTE_MS);
+  }
+
+  why(e) {
+    return SHOWN[e.why] || errWord(e);
   }
 
   nowPlaying() {

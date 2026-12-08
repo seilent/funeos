@@ -233,7 +233,7 @@ void LinkServer::web_play(Peer& p, LinkCommand& c, int64_t now)
     if (!cards_ || !streams_)
         return fail(proto::err::busy, "no helper");
     if (!c.body.has("track") || !c.body.has("snapRev"))
-        return fail(proto::err::badValue, "bad value");
+        return fail(proto::err::badValue, "refused");
     if (std::count_if(web_waits_.begin(), web_waits_.end(), [&](const WebWait& x) { return x.gen == p.gen; }) +
             std::count_if(web_swept_.begin(), web_swept_.end(), [&](const WebSwept& x) { return x.gen == p.gen; }) >=
         proto::webStreamsMax + 2)
@@ -628,7 +628,7 @@ bool LinkServer::card_command(Peer& p, LinkCommand& c, int64_t now)
         if (c.body.has("name")) {
             std::string name = web_clean(c.body.str("name"));
             if (name.empty()) {
-                p.s->fail(c, proto::err::badValue, "bad value", now);
+                p.s->fail(c, proto::err::badValue, "refused", now);
                 return true;
             }
             app_.link_dev_name(name, now);
@@ -657,7 +657,7 @@ bool LinkServer::card_command(Peer& p, LinkCommand& c, int64_t now)
                      (op == k::move && !paths.empty() && to) || (op == k::trash && !paths.empty()) ||
                      (op == k::restore && !ids.empty()) || op == k::cancel || op == k::close;
         if (!shape || paths.size() > (size_t)proto::fileOpMax || ids.size() > (size_t)proto::fileOpMax) {
-            p.s->fail(c, proto::err::badValue, "bad value", now);
+            p.s->fail(c, proto::err::badValue, "refused", now);
             return true;
         }
         if (op == k::cancel || op == k::close) {
@@ -1250,7 +1250,7 @@ void LinkServer::web_pair_begin(Peer& p, LinkCommand& c, int64_t now)
         return;
     }
     if (!take(c, "commit", w.commit)) {
-        p.s->fail(c, proto::err::badValue, "bad value", now);
+        p.s->fail(c, proto::err::badValue, "refused", now);
         return;
     }
     web_arm_ = false;
@@ -1383,7 +1383,7 @@ void LinkServer::web_account(Peer& p, LinkCommand& c, int64_t now)
     link_wipe(pad.data(), pad.size());
     ok = ok && web_scalar(a.w0.data(), a.w0.size()) && web_point(a.L.data(), a.L.size());
     if (!ok) {
-        p.s->fail(c, proto::err::badValue, "bad value", now);
+        p.s->fail(c, proto::err::badValue, "refused", now);
         return;
     }
     bool reset = had != nullptr;
@@ -1430,7 +1430,7 @@ void LinkServer::web_login_begin(Peer& p, LinkCommand& c, int64_t now)
         return;
     }
     if (!take(c, "share", op->x) || !web_point(op->x.data(), op->x.size())) {
-        p.s->fail(c, proto::err::badValue, "bad value", now);
+        p.s->fail(c, proto::err::badValue, "refused", now);
         return;
     }
     if (!web_room(p, 0, now)) {
@@ -1484,7 +1484,7 @@ void LinkServer::web_login_end(Peer& p, LinkCommand& c, int64_t now)
     w.step = WebPeer::done;
     WebKey confirm{};
     if (!take(c, "confirm", confirm)) {
-        p.s->fail(c, proto::err::badValue, "bad value", now);
+        p.s->fail(c, proto::err::badValue, "refused", now);
         return;
     }
     std::shared_ptr<WebOp> op = std::move(w.op);
@@ -1548,7 +1548,7 @@ void LinkServer::web_auth(Peer& p, LinkCommand& c, int64_t now)
     }
     WebKey proof{};
     if (!take(c, "proof", proof)) {
-        p.s->fail(c, proto::err::badValue, "bad value", now);
+        p.s->fail(c, proto::err::badValue, "refused", now);
         return;
     }
     uint32_t id = (uint32_t)c.body.u("tokenId");
@@ -2071,11 +2071,11 @@ bool LinkServer::upload_command(Peer& p, LinkCommand& c, int64_t now)
     case m::CARD_END: {
         const LinkField* sha = c.body.get("sha256");
         if (!up_ || up_->gen != p.gen || up_->id != (uint32_t)c.body.u("id") || !up_->open) {
-            p.s->fail(c, proto::err::refused, "no upload", now);
+            p.s->fail(c, proto::err::refused, "upload stopped", now);
             return true;
         }
         if (!sha || sha->s.size() != 32 || up_->end || up_->sealing) {
-            p.s->fail(c, proto::err::badValue, "bad value", now);
+            p.s->fail(c, proto::err::badValue, "refused", now);
             return true;
         }
         up_->last = now;
@@ -2098,7 +2098,7 @@ void LinkServer::put_cmd(Peer& p, LinkCommand& c, int64_t now)
 {
     const char* text = nullptr;
     if (!c.body.has("path") || !c.body.has("size") || !c.body.has("mtime")) {
-        p.s->fail(c, proto::err::badValue, "bad value", now);
+        p.s->fail(c, proto::err::badValue, "refused", now);
         return;
     }
     if (uint8_t e = card_gate(text)) {
@@ -2189,7 +2189,7 @@ void LinkServer::mark_cmd(Peer& p, LinkCommand& c, int64_t now)
 {
     const LinkField* sha = c.body.get("sha256");
     if (!up_ || up_->gen != p.gen || up_->id != (uint32_t)c.body.u("id") || !up_->open) {
-        p.s->fail(c, proto::err::refused, "no upload", now);
+        p.s->fail(c, proto::err::refused, "upload stopped", now);
         return;
     }
     if (up_->marking) {
@@ -2244,7 +2244,7 @@ void LinkServer::up_ops(Peer& p, LinkCommand& c, bool cancel, int64_t now)
     namespace f = proto::val::CARD_OP_FAIL;
     std::vector<const LinkField*> ids = c.body.all("upload"), paths = c.body.all("path");
     if (!cancel && (ids.empty() || !paths.empty())) {
-        p.s->fail(c, proto::err::badValue, "bad value", now);
+        p.s->fail(c, proto::err::badValue, "refused", now);
         return;
     }
     std::vector<UpGone>& gone = up_gone_[p.gen];
@@ -2256,7 +2256,7 @@ void LinkServer::up_ops(Peer& p, LinkCommand& c, bool cancel, int64_t now)
         bool mine = up_ && up_->id == id && up_->gen == p.gen && up_->open;
         auto was = std::find_if(gone.begin(), gone.end(), [&](const UpGone& g) { return g.id == id; });
         if (!mine && !cancel) {
-            p.s->fail(c, proto::err::refused, "not your upload", now);
+            p.s->fail(c, proto::err::refused, "already stopped", now);
             return;
         }
         open = open || mine;
@@ -2556,7 +2556,7 @@ void LinkServer::up_poll(int64_t now)
             if (live && job.count)
                 end_cmd(*p, held, u.sha);
             else if (live)
-                p->s->fail(held, proto::err::badValue, "mark missed", now);
+                p->s->fail(held, proto::err::badValue, "not verified", now);
             break;
         }
         case UpStep::End: {

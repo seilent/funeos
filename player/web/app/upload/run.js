@@ -3,6 +3,7 @@ import { Sha256 } from '../crypto/sha256.js';
 import * as card from '../card.js';
 import * as Q from './queue.js';
 import { bothName, nameWhy, split, join } from './names.js';
+import { PLAYS } from '../player.js';
 
 const CHUNK = L.C.fileChunk;
 const MARK = L.C.fileMarkBytes;
@@ -11,15 +12,15 @@ const READ = 1048576;
 const RATE_MS = 5000;
 const TICK_MS = 250;
 
-export const PLAYING = 'playing';
+export const PLAYING = 'waiting: ' + PLAYS;
 export const MISMATCH = 'the card copy does not match this file';
 export const UNVERIFIED = 'the device could not verify this file';
-export const LINK = 'the link to the device closed';
+export const LINK = 'disconnected from the device';
 export const UNREAD = 'the file cannot be read: choose it again';
-export const ODD = 'the device answered an offset it should not';
+export const ODD = 'the device sent a wrong reply';
 const DATA_FULL = 'the device has no room for its library files';
 const BUSY = Object.assign({}, card.BUSY, {
-  idle: 'idle', 'upload running': 'upload running', playing: PLAYING, preparing: 'preparing',
+  idle: 'upload stopped', 'upload running': 'another upload is running', playing: PLAYING, preparing: 'preparing',
 });
 const WAITS = new Set(['upload running', 'preparing']);
 const LIVE = new Set(['queued', 'paused', 'active']);
@@ -673,15 +674,15 @@ export class Uploads {
     if (c === 'noSpace')
       this.halt(b, f, text === 'data full' ? DATA_FULL : this.fullWhy());
     else if (c === 'noCard')
-      this.halt(b, f, 'card out');
+      this.halt(b, f, 'no card');
     else if (c === 'busy')
       this.halt(b, f, BUSY[text] || 'card busy', text);
     else if (c === 'writeError')
       this.halt(b, f, text === 'readOnly' ? 'card read only' : 'card error');
     else if (c === 'offsetMismatch' || c === 'superseded')
-      this.halt(b, f, c === 'superseded' ? 'card busy' : 'card error');
+      this.halt(b, f, c === 'superseded' ? BUSY[text] || 'card busy' : 'card error');
     else
-      this.fail(f, text || String(c));
+      this.fail(f, text);
   }
 
   left() {
@@ -690,7 +691,7 @@ export class Uploads {
   }
 
   fullWhy() {
-    return 'card full: ' + card.size(this.left() + L.C.fileReserveBytes) + ' needed, empty the trash on the DAP';
+    return 'card full: ' + card.size(this.left() + L.C.fileReserveBytes) + ' needed, empty the trash on the device';
   }
 
   halt(b, f, why, word) {
@@ -783,18 +784,22 @@ export class Uploads {
       return;
     }
     if (e.code === E.noCard) {
-      this.halt(b, f, 'card out');
+      this.halt(b, f, 'no card');
       return;
     }
     if (e.code === E.readOnly) {
       this.halt(b, f, 'card read only');
       return;
     }
-    if (f && (e.code === E.exists || e.code === E.badValue || e.code === E.tooBig || e.code === E.crc)) {
-      this.fail(f, e.code === E.exists ? 'there on the card' : e.code === E.crc ? MISMATCH : e.why || 'refused');
+    if (f && e.code === E.badValue && e.why === 'not verified') {
+      await this.failOpen(f, UNVERIFIED);
       return;
     }
-    this.halt(b, f, (e.why || e.message || 'refused'));
+    if (f && (e.code === E.exists || e.code === E.badValue || e.code === E.tooBig || e.code === E.crc)) {
+      this.fail(f, e.code === E.exists ? 'already there' : e.code === E.crc ? MISMATCH : e.why || 'refused');
+      return;
+    }
+    this.halt(b, f, card.why(e));
   }
 
   state(s) {

@@ -376,7 +376,7 @@ export class NowPlaying {
         this.moving = false;
         this.focusAt = undefined;
       }
-      this.app.fail('queue', e);
+      this.app.fail('now playing', e);
     });
   }
 
@@ -456,7 +456,7 @@ export class NowPlaying {
     add(row, this.status(playing), song, add(el('div', 'rt'), this.rate(it.track, playing)));
     const op = (cmd) => () => {
       if (!this.app.flipping)
-        this.app.request('QUEUE_OP', { cmd, slot: i, rev: q.rev }).catch((e) => this.app.fail('queue', e));
+        this.app.request('QUEUE_OP', { cmd, slot: i, rev: q.rev }).catch((e) => this.app.fail('now playing', e));
     };
     row.onclick = op('playAt');
     row.oncontextmenu = (e) => this.app.menu.open(e, [

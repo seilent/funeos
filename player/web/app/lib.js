@@ -154,7 +154,7 @@ export class Pages {
         this.asked.add(at);
         if (await this.fetch(at) && this.rows[at] === undefined) {
           if (this.total === null || at < this.total)
-            this.error = { why: 'the device sent no rows' };
+            this.error = { why: 'the list did not load' };
           break;
         }
         continue;

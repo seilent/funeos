@@ -45,7 +45,7 @@ export async function plan(drop, target, opt) {
     if (under(d))
       continue;
     const [up, name] = split(d);
-    const why = junk(name) ? 'skipped' : pathWhy(join(target, d), vfat);
+    const why = junk(name) ? 'system folder' : pathWhy(join(target, d), vfat);
     if (why) {
       refused.push(d);
       out.skipped.push({ path: d, why, dir: true });
@@ -73,7 +73,7 @@ export async function plan(drop, target, opt) {
     }
     const [up, name] = split(f.path);
     if (junk(name)) {
-      out.skipped.push({ path: f.path, why: 'skipped' });
+      out.skipped.push({ path: f.path, why: 'system file' });
       continue;
     }
     const why = pathWhy(join(target, f.path), vfat, f.size);
@@ -90,7 +90,7 @@ export async function plan(drop, target, opt) {
     }
     const mine = !!there && !!there.mine;
     if (there && !mine && there.size === f.size) {
-      out.skipped.push({ path: f.path, why: 'present' });
+      out.skipped.push({ path: f.path, why: 'already there' });
       continue;
     }
     let to = name;
@@ -105,7 +105,7 @@ export async function plan(drop, target, opt) {
           all = act;
       }
       if (act === 'skip') {
-        out.skipped.push({ path: f.path, why: 'skipped' });
+        out.skipped.push({ path: f.path, why: '' });
         continue;
       }
       if (act === 'replace' && !mine) {

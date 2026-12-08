@@ -21,6 +21,16 @@ export class LinkError extends Error {
   }
 }
 
+const WORDS = {
+  [L.E.badValue]: 'refused', [L.E.busy]: 'busy', [L.E.refused]: 'refused', [L.E.tooBig]: 'too big',
+  [L.E.staleRev]: 'library changed', [L.E.noLibrary]: 'no library', [L.E.noSpace]: 'full', [L.E.notFound]: 'not found',
+  [L.E.readOnly]: 'read only', [L.E.exists]: 'already there', [L.E.cancelled]: 'cancelled', [L.E.noCard]: 'no card',
+};
+
+export function errWord(e) {
+  return e.why || (e.code ? WORDS[e.code] || 'failed' : e.message);
+}
+
 export function deadlineMs(name) {
   if (name === 'LIB_DELETE')
     return L.C.libDeleteMs;
@@ -104,14 +114,14 @@ export class Session {
 
   request(name, body = {}, opt = {}) {
     if (this.closed || !this.hello)
-      return Promise.reject(new LinkError(name, 0, this.why || 'not open'));
+      return Promise.reject(new LinkError(name, 0, this.why || 'disconnected from the device'));
     const seq = this.next();
     return new Promise((resolve, reject) => {
       const ms = (opt.timeoutMs || deadlineMs(name)) + MARGIN_MS;
       const t = setTimeout(() => {
         this.open.delete(seq);
         this.sealed.delete(seq);
-        reject(new LinkError(name, 0, 'no reply in ' + ms + ' ms'));
+        reject(new LinkError(name, 0, 'no answer from the device'));
         this.tick();
       }, ms);
       this.open.set(seq, { name, resolve, reject, t });

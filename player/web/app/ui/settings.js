@@ -574,7 +574,7 @@ export class Settings {
         this.redraw();
       }, false, 'theme=' + k));
     add(box, el('div', 'slabel f-sb14', 'Theme'), opts,
-      el('div', 'note f-sb10', themes.kept() ? 'Kept in this browser.' : 'Kept for this session only.'));
+      el('div', 'note f-sb10', themes.kept() ? 'Kept in this browser.' : 'Kept until this page reloads.'));
     body.appendChild(box);
   }
 
@@ -588,7 +588,7 @@ export class Settings {
         this.redraw();
       }, false, 'scale=' + k));
     add(box, el('div', 'slabel f-sb14', 'Scale'), opts,
-      el('div', 'note f-sb10', themes.scaleKept() ? 'Kept in this browser.' : 'Kept for this session only.'));
+      el('div', 'note f-sb10', themes.scaleKept() ? 'Kept in this browser.' : 'Kept until this page reloads.'));
     body.appendChild(box);
   }
 }

@@ -83,7 +83,8 @@ export class Transport {
       this.times();
       return Promise.resolve();
     }
-    return this.app.request('TRANSPORT', Object.assign({ cmd }, extra)).catch((e) => this.app.fail('transport', e));
+    const what = cmd === 'toggle' ? (this.st.playing ? 'pause' : 'play') : cmd === 'prev' ? 'previous' : cmd;
+    return this.app.request('TRANSPORT', Object.assign({ cmd }, extra)).catch((e) => this.app.fail(what, e));
   }
 
   hold(btn, cmd, dir) {

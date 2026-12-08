@@ -140,6 +140,11 @@ std::string io_text(int e)
     return strerror(e);
 }
 
+std::string split_why(const std::vector<std::string>& parts)
+{
+    return parts.size() > (size_t)kWebDepthMax ? "deeper than " + std::to_string(kWebDepthMax) + " folders" : "refused";
+}
+
 bool under(const std::string& rel, const std::string& top)
 {
     return rel == top || (rel.size() > top.size() && rel.compare(0, top.size(), top) == 0 && rel[top.size()] == '/');
@@ -1016,7 +1021,7 @@ std::shared_ptr<WebCardJob> WebCards::list(const std::string& dir, uint32_t offs
         WebCardOps& o = *st->ops;
         std::vector<std::string> parts;
         if (!web_split(dir, parts))
-            return job->fail(proto::err::badValue, "bad path");
+            return job->fail(proto::err::badValue, split_why(parts));
         if (web_locked(parts))
             return job->fail(proto::err::refused, "locked");
         int root = open_root(o, c, *job);
@@ -1042,7 +1047,7 @@ std::shared_ptr<WebCardJob> WebCards::list(const std::string& dir, uint32_t offs
             uint32_t total = (uint32_t)sorted.size();
             if (offset > total) {
                 o.close(root);
-                return job->fail(proto::err::badValue, "bad value");
+                return job->fail(proto::err::badValue, "refused");
             }
             const size_t fill = (size_t)proto::maxPayload * proto::pageFillPct / 100;
             LinkWriter head;
@@ -1488,12 +1493,12 @@ uint8_t OpRun::mkdir()
 {
     std::vector<std::string> parts;
     if (q.paths.size() != 1 || !web_split(q.paths[0], parts) || parts.empty())
-        return refuse(proto::err::badValue, "bad path");
+        return refuse(proto::err::badValue, split_why(parts));
     if (web_locked(parts))
         return refuse(proto::err::refused, "locked");
     const std::string& name = parts.back();
     if (!web_name_ok(name, vfat))
-        return refuse(proto::err::badValue, "bad name");
+        return refuse(proto::err::badValue, "a name the card does not take");
     int err = 0;
     int parent = w.dir(parts, parts.size() - 1, err);
     if (parent < 0)
@@ -1518,13 +1523,13 @@ uint8_t OpRun::rename()
 {
     std::vector<std::string> parts;
     if (q.paths.size() != 1 || !web_split(q.paths[0], parts) || parts.empty())
-        return refuse(proto::err::badValue, "bad path");
+        return refuse(proto::err::badValue, split_why(parts));
     std::vector<std::string> next = parts;
     next.back() = q.to;
     if (web_locked(parts) || web_locked(next))
         return refuse(proto::err::refused, "locked");
     if (!web_name_ok(q.to, vfat))
-        return refuse(proto::err::badValue, "bad name");
+        return refuse(proto::err::badValue, "a name the card does not take");
     int err = 0;
     int parent = w.dir(parts, parts.size() - 1, err);
     if (parent < 0)
@@ -1597,7 +1602,7 @@ uint8_t OpRun::move()
 {
     std::vector<std::string> dest;
     if (q.paths.empty() || !web_split(q.to, dest))
-        return refuse(proto::err::badValue, "bad path");
+        return refuse(proto::err::badValue, split_why(dest));
     if (web_locked(dest))
         return refuse(proto::err::refused, "locked");
     int err = 0;
@@ -2226,7 +2231,7 @@ void run_op(WebCards::State& st, const WebCard& c, const WebOpReq& q, WebCardJob
                : q.op == k::move    ? r.move()
                : q.op == k::trash   ? r.trash(t)
                : q.op == k::restore ? r.restore(t)
-                                    : r.refuse(proto::err::badValue, "bad value");
+                                    : r.refuse(proto::err::badValue, "refused");
         if (r.wrote)
             st.wrote(q.peer);
         r.lists(root);
@@ -2419,7 +2424,7 @@ std::shared_ptr<WebCardJob> WebCards::trash_list(uint32_t offset)
         std::sort(rows.begin(), rows.end(), [](const WebTrashEntry* a, const WebTrashEntry* b) { return a->seq > b->seq; });
         uint32_t total = (uint32_t)rows.size();
         if (offset > total)
-            return job->fail(proto::err::badValue, "bad value");
+            return job->fail(proto::err::badValue, "refused");
         const size_t fill = (size_t)proto::maxPayload * proto::pageFillPct / 100;
         LinkWriter body;
         body.u32(t::total, total);
@@ -2613,7 +2618,7 @@ std::shared_ptr<WebOpenJob> WebCards::open_stream(const std::string& rel)
             return job->fail(proto::err::busy, "a newer play");
         std::vector<std::string> parts;
         if (!web_split(rel, parts) || parts.empty())
-            return job->fail(proto::err::badValue, "bad path");
+            return job->fail(proto::err::badValue, split_why(parts));
         int root = open_root(o, c, *job);
         if (root < 0)
             return;
@@ -2640,7 +2645,8 @@ std::shared_ptr<WebOpenJob> WebCards::open_stream(const std::string& rel)
                 o.close(fd);
             if (err != ENOENT && err != ENOTDIR)
                 fprintf(stderr, "funeos: web stream %s: %s\n", rel.c_str(), strerror(err ? err : EIO));
-            return job->fail(walk_code(err ? err : EIO), err ? strerror(err) : "open");
+            return job->fail(walk_code(err ? err : EIO),
+                             err == ENOENT || err == ENOTDIR ? "not found" : "card error");
         }
         {
             std::lock_guard<std::mutex> l(st->mu);
@@ -2701,7 +2707,7 @@ std::shared_ptr<WebCardJob> WebCards::plan(WebPlanReq q)
         WebCardOps& o = *st->ops;
         std::vector<std::string> parts;
         if (!web_split(q.dir, parts))
-            return job->fail(proto::err::badValue, "bad path");
+            return job->fail(proto::err::badValue, split_why(parts));
         if (web_locked(parts))
             return job->fail(proto::err::refused, "locked");
         int root = open_root(o, c, *job);
@@ -2944,14 +2950,14 @@ uint8_t PutRun::check(int wd)
 {
     std::vector<std::string> parts;
     if (!web_split(q.path, parts) || parts.empty())
-        return refuse(proto::err::badValue, "bad path");
+        return refuse(proto::err::badValue, split_why(parts));
     if (web_locked(parts))
         return refuse(proto::err::refused, "locked");
     if (!c.inside(q.path))
         return refuse(proto::err::refused, "outside devtest");
     name = parts.back();
     if (!web_name_ok(name, vfat))
-        return refuse(proto::err::badValue, "bad name");
+        return refuse(proto::err::badValue, "a name the card does not take");
     if (vfat && q.size > 0xffffffffull)
         return refuse(proto::err::tooBig, "too big for this card");
     int err = 0;
@@ -3415,7 +3421,7 @@ std::shared_ptr<WebCardJob> WebCards::put_end(std::shared_ptr<WebPart> part, std
         if (!card_ok(*st, c, tq.mtp, *job))
             return done();
         if (part->fd < 0 || part->at != part->size || part->due || sha.size() != sizeof h) {
-            job->fail(proto::err::badValue, "not at its end");
+            job->fail(proto::err::badValue, "incomplete");
             return done();
         }
         int root = open_root(o, c, *job);
@@ -3454,14 +3460,14 @@ std::shared_ptr<WebCardJob> WebCards::put_end(std::shared_ptr<WebPart> part, std
             fprintf(stderr, "funeos: web upload %s: part holds %lld bytes, not %llu, part kept\n", part->path.c_str(),
                     (long long)ps.st_size, (unsigned long long)part->size);
             code = proto::err::badValue;
-            why = "not at its end";
+            why = "incomplete";
         }
         WebWalk w(o, root);
         std::vector<std::string> parts;
         int err = 0, parent = -1;
         if (!code && (!web_split(part->path, parts) || parts.empty())) {
             code = proto::err::badValue;
-            why = "bad path";
+            why = split_why(parts);
         } else if (!code && (parent = w.dir(parts, parts.size() - 1, err)) < 0) {
             code = walk_code(err);
             why = strerror(err);

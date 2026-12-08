@@ -60,6 +60,9 @@ public:
     bool exec(const std::string& cmd, const Sink& sink, uint64_t idle_ms);
     bool run(const std::string& cmd, std::string& out, int& rc, uint64_t idle_ms = kAdbMsgMs);
     bool reboot_bootloader();
+    std::string root();
+    std::string unroot();
+    bool reboot_loader();
     bool sync_start();
     void sync_end();
     bool stat(const std::string& path, SyncStat& st);
@@ -74,6 +77,8 @@ private:
     bool get(AdbMsg& m, uint64_t timeout_ms);
     AdbState connected(const AdbMsg& m);
     bool stream_open(const std::string& service);
+    bool once(const char* service);
+    std::string reply(const char* service);
     bool pump(uint64_t timeout_ms);
     bool stream_write(const std::string& data);
     bool stream_read(std::string& out, size_t n);

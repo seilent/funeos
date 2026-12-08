@@ -217,6 +217,8 @@ void serial_words(const std::string& l, std::vector<std::string>& keys)
 {
     harvest(l, "serial ", l.find(" open ") != std::string::npos, keys);
     harvest(l, "emmc cid ", true, keys);
+    harvest(l, "cid ", false, keys);
+    harvest(l, "cache ", false, keys);
     harvest(l, "expect ", false, keys);
     harvest(l, "serialno OKAY ", true, keys);
     harvest(l, "drained OKAY", false, keys);
@@ -244,7 +246,7 @@ Scrub scrub_of(const ReportIn& in, const std::string& head)
     s.folders.push_back({in.chosen, "%BACKUP%"});
     if (in.journal)
         for (const auto& l : in.journal->lines()) {
-            if (l.first == "unit" || l.first == "expect")
+            if (l.first == "unit" || l.first == "expect" || l.first == "cid" || l.first == "cache")
                 keys.push_back(l.second);
             if (l.first == "folder")
                 s.folders.push_back({l.second, "%BACKUP%"});

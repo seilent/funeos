@@ -217,6 +217,8 @@ const RkPart* table_part(const char* name)
 
 }
 
+const RkPart* rk_part(const char* name) { return table_part(name); }
+
 const char* rk_status_name(RkStatus s)
 {
     switch (s) {

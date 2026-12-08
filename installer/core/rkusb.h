@@ -54,6 +54,8 @@ struct RkResidue {
 
 using RkSink = bool (*)(void* arg, const uint8_t* data, size_t n);
 
+const RkPart* rk_part(const char* name);
+
 class Rkusb {
 public:
     Rkusb(Transport& t, Clock& c, Log& log) : t_(t), c_(c), log_(log) {}

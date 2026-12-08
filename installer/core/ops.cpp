@@ -42,6 +42,36 @@ std::vector<std::string> lines_of(const std::string& text)
     return out;
 }
 
+int battery_level(const std::string& v)
+{
+    std::string s = trimmed(v);
+    if (s.empty() || s.size() > 3 || s.find_first_not_of("0123456789") != std::string::npos)
+        return -1;
+    int n = std::stoi(s);
+    return n <= 100 ? n : -1;
+}
+
+bool dx160_props(Adb& a, std::vector<std::string>& props)
+{
+    std::string out;
+    int rc = -1;
+    bool ok = sh(a, "getprop ro.product.model; getprop ro.product.brand; getprop ro.board.platform; getprop "
+                    "ro.product.firmware; getprop ro.build.display.id; getprop ro.debuggable; getprop ro.serialno",
+                 out, rc) && rc == 0;
+    props = lines_of(out);
+    props.resize(7);
+    for (std::string& p : props)
+        p = trimmed(p);
+    return ok;
+}
+
+bool dx160_model(const std::vector<std::string>& props)
+{
+    return props.size() == 7 && props[0] == "DX160" && props[1] == "iBasso" && props[2] == "rk3368";
+}
+
+std::string dx160_board(Adb& a) { return sh_text(a, "cat /etc/funeos/board"); }
+
 std::string quoted(const std::string& s)
 {
     std::string q = "'";

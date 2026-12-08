@@ -67,5 +67,7 @@ bool journal_broken(const Journal& j);
 bool journal_wrote_funeos(const Journal& j);
 bool journal_keeps_release(const Journal& j);
 int64_t journal_time(const std::string& v);
+std::vector<std::string> journal_begun(const Journal& j);
+bool journal_rolling(const Journal& j);
 
 }

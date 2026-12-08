@@ -126,6 +126,33 @@ bool journal_keeps_release(const Journal& j)
     return (f == "install" || f == "reinstall") && (card || journal_wrote_funeos(j));
 }
 
+std::vector<std::string> journal_begun(const Journal& j)
+{
+    std::vector<std::string> out;
+    for (const auto& l : j.lines()) {
+        std::istringstream in(l.second);
+        std::string part, word;
+        in >> part >> word;
+        if (l.first == "flow")
+            out.clear();
+        if (l.first == "write" && word == "begin" && std::find(out.begin(), out.end(), part) == out.end())
+            out.push_back(part);
+    }
+    return out;
+}
+
+bool journal_rolling(const Journal& j)
+{
+    bool back = false;
+    for (const auto& l : j.lines()) {
+        std::istringstream in(l.second);
+        std::string part, word;
+        in >> part >> word;
+        back = l.first != "flow" && (back || (l.first == "rollback" && word == "begin"));
+    }
+    return back;
+}
+
 int64_t journal_time(const std::string& v)
 {
     int64_t t = 0;

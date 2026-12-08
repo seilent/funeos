@@ -411,13 +411,36 @@ bool Adb::run(const std::string& cmd, std::string& out, int& rc, uint64_t idle_m
     return true;
 }
 
-bool Adb::reboot_bootloader()
+bool Adb::once(const char* service)
 {
-    log_.line("adb > reboot:bootloader");
-    bool ok = stream_open("reboot:bootloader");
+    log_.line(std::string("adb > ") + service);
+    bool ok = stream_open(service);
     stream_ = false;
     return ok;
 }
+
+bool Adb::reboot_bootloader() { return once("reboot:bootloader"); }
+
+std::string Adb::reply(const char* service)
+{
+    log_.line(std::string("adb > ") + service);
+    std::string text;
+    bool ok = stream_open(service);
+    while (ok) {
+        text += rx_;
+        rx_.clear();
+        ok = !closed_ && pump(kAdbCloseMs);
+    }
+    stream_ = false;
+    log_.line(std::string("adb < ") + service + " " + text);
+    return text;
+}
+
+std::string Adb::root() { return reply("root:"); }
+
+std::string Adb::unroot() { return reply("unroot:"); }
+
+bool Adb::reboot_loader() { return once("reboot:loader"); }
 
 bool Adb::sync_start()
 {

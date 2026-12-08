@@ -30,6 +30,8 @@ enum class Gate {
     NotA105,
     OtherBoard,
     A30Entry,
+    DX160Loader,
+    NotDX160,
     Wait,
 };
 
@@ -181,5 +183,53 @@ extern const char* const kDX160Lost;
 extern const char* const kDX160LostWriting;
 extern const char* const kDX160Layout;
 extern const char* const kDX160Replug;
+extern const char* const kDX160Recovery;
+extern const char* const kDX160Restarts;
+extern const char* const kDX160NotLoader;
+extern const char* const kDX160RootStop;
+extern const char* const kDX160KeptRoot;
+extern const char* const kDX160OtherUnit;
+extern const char* const kDX160Maskrom;
+extern const char* const kDX160FwOld;
+extern const char* const kDX160FwUnknown;
+extern const char* const kDX160StockUnknown;
+extern const char* const kDX160FuneosUnlisted;
+extern const char* const kDX160Newer;
+extern const char* const kDX160BootBad;
+extern const char* const kDX160Logo;
+extern const char* const kDX160BootBadCut;
+extern const char* const kDX160LogoCut;
+extern const char* const kDX160Holds;
+extern const char* const kDX160NoSet;
+extern const char* const kDX160NoKey;
+extern const char* const kDX160BatteryAsk;
+extern const char* const kDX160NoFiles;
+extern const char* const kDX160NoNone;
+extern const char* const kDX160EraseAsk;
+extern const char* const kDX160EraseNoFiles;
+extern const char* const kDX160PickUnit;
+extern const char* const kDX160BackInLoader;
+extern const char* const kDX160InRecovery;
+extern const char* const kDX160FirstStart;
+extern const char* const kDX160Starts;
+extern const char* const kDX160Restarting;
+extern const char* const kDX160CutRelease;
+extern const char* const kDX160RestoreCut;
+extern const char* const kDX160AsItWas;
+extern const char* const kDX160RestoreAsk;
+extern const char* const kDX160CopyBack;
+extern const char* const kDX160OtherSet;
+extern const char* const kDX160NoLogoBack;
+extern const char* const kDX160AndroidStarts;
+extern const char* const kDX160Restored;
+extern const char* const kDX160RestoreNotStarted;
+extern const char* const kDX160MiscKept;
+extern const char* const kDX160Framing;
+extern const char* const kDX160ReadCut;
+extern const char* const kDX160SetBadCut;
+extern const char* const kDX160WriteStopped;
+extern const char* const kDX160RestoreStopped;
+extern const char* const kDX160Restoring;
+extern const char* const kDX160StateIbasso;
 
 }

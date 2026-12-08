@@ -28,8 +28,13 @@ struct MtkError;
 struct A30Source;
 struct A30Stage;
 enum class A30Put;
+class Rkusb;
+struct RkError;
+struct DxSource;
+struct DxStage;
+enum class DxPut;
 
-constexpr uint64_t kSpaceMs = 5000, kSpaceSpare = 1ull << 30;
+constexpr uint64_t kSpaceMs = 5000, kSpaceSpare = 1ull << 30, kDX160WindowMs = 60000;
 
 enum class Ask { Erase, NoInternal, NoParts, Unreadable, Restore, Relock, Battery, Finish, Unit, LastUnit };
 
@@ -60,6 +65,7 @@ public:
     virtual std::string install_funeos() = 0;
     virtual std::string restore_sony(bool again) = 0;
     virtual std::string set_folder() = 0;
+    virtual std::string restore_ibasso(bool again) { return again ? "run restore ibasso again" : "run restore ibasso"; }
     virtual void tick() {}
     virtual void driver(const UsbDevice&) {}
 };
@@ -102,6 +108,17 @@ struct A30Known {
 
 std::vector<A30Known> a30_known(const std::string& data);
 void a30_status(const std::string& data, UnitStatus& st);
+
+struct DxRun {
+    DX160Release rel;
+    std::vector<uint8_t> logo;
+    std::string fw, debuggable, serial, cid, cache, key, expect, layout, why, depart, head, dir, note, wait;
+    const char* words = "";
+    uint64_t emmc = 0, left_at = 0, boot_at = 0, total = 0, done = 0, said = 0;
+    bool on = false, checked = false, props = false, keyed = false, bound = false, root = false, unroot = false;
+    bool gone = false, battery = false, android = false, loader = false, offered = false, other = false;
+    bool reset = false;
+};
 
 struct Seen {
     std::string state, why;
@@ -351,6 +368,57 @@ private:
     Step a30_restore(Mtk& m);
     std::string a30_state() const;
 
+    Step copy_internal(Adb& a);
+
+    Step dx160_step(const Seen& s);
+    Step dx_none(const Seen& s);
+    Step dx_boot(const Seen& s);
+    Step dx_android(const Seen& s);
+    Step dx_funeos(const Seen& s);
+    Step dx_loader(const Seen& s);
+    Step dx_head_session(const Seen& s);
+    Step dx_session(const Seen& s);
+    Step dx_enter(Adb& a, bool android);
+    Step dx_close(Rkusb& rk, Step w);
+    Step dx_rk_fail(Rkusb& rk, const RkError& e, const std::string& what);
+    Step dx_work(Rkusb& rk);
+    Step dx_resume(Rkusb& rk);
+    Step dx_restore(Rkusb& rk);
+    Step dx_forward(Rkusb& rk, DxStage& st, const std::vector<std::string>& todo, bool misc, bool blank);
+    Step dx_back(Rkusb& rk, DxStage& st, const std::vector<std::string>& todo, const std::string& cause);
+    Step dx_exit(Step w);
+    Step dx_stop(const std::string& code, const std::string& text);
+    bool dx_release(Step& w);
+    bool dx_props(Adb& a, const Seen& s, Step& w);
+    bool dx_fw_ok(const std::string& fw, Step& w);
+    bool dx_reads(Adb& a, Step& w);
+    std::string dx_head(Adb& a, bool& refused);
+    bool dx_bind(const Seen& s, Step& w);
+    bool dx_mode(Step& w);
+    bool dx_asks(Adb* a, Step& w);
+    bool dx_battery(Adb* a, Step& w);
+    bool dx_restore_asks(Step& w);
+    bool dx_open(Rkusb& rk, const Seen& s, Step& w);
+    bool dx_save(Rkusb& rk, const std::string& dir, const std::vector<std::string>& parts, const std::string& list,
+                 std::vector<std::pair<std::string, std::string>>& sums, Step& w);
+    bool dx_stage(DxStage& st, Step& w);
+    std::string dx_rehash(DxStage& st, const std::vector<std::string>& parts) const;
+    bool dx_formatted(Rkusb& rk, bool& formatted, Step& w);
+    RkError dx_read(Rkusb& rk, uint64_t lba, uint64_t n, std::vector<uint8_t>& out);
+    RkError dx_sums(Rkusb& rk, const std::string& part, std::vector<uint64_t> at,
+                    std::vector<std::pair<std::string, std::string>>& out);
+    DxPut dx_put(Rkusb& rk, const std::string& step, const std::string& part, const DxSource& src, std::string& why);
+    void dx_tick(uint64_t n);
+    void dx_label(const std::string& key, const std::string& value);
+    void dx_unit();
+    void dx_cleanup();
+    void dx_leave();
+    bool dx_offer();
+    std::string dx_set_dir(const std::string& key) const;
+    std::string dx_kept(const std::vector<std::pair<std::string, std::string>>& sums) const;
+    std::string dx_known() const;
+    std::string dx_state() const;
+
     Step restore_dispatch(const Seen& s);
     Step r1_step(const Seen& s);
     Step r2_step(const Seen& s);
@@ -375,6 +443,7 @@ private:
     bool a30_cuts_ = false, a30_dark_ = false, a30_ready_ = false, a30_armed_ = false, a30_mtk_ = false;
     bool a30_other_ = false, a30_offered_ = false, a30_staged_ = false, a30_funeos_ = false;
     uint64_t a30_boot_at_ = 0, a30_access_at_ = 0, a30_driver_at_ = 0;
+    DxRun dx_;
     int lost_at_ = 0;
     uint64_t none_since_ = 0;
     Journal j_, pending_;

@@ -60,6 +60,10 @@ const Row kRows[] = {
     {Gate::A30Entry, "G_A30_ENTRY",
      "Unplug the player. Hold Power about 10 s until it turns off. Then hold Play and Volume Down, connect the cable "
      "and keep holding until this page moves on."},
+    {Gate::DX160Loader, "G_DX160_LOADER",
+     "Turn the player off. Hold Play, connect the cable, and keep holding Play until this page moves on.\nOr turn on "
+     "USB debugging. {0}."},
+    {Gate::NotDX160, "G_NOT_DX160", "This is not an iBasso DX160."},
     {Gate::Wait, "", "{0}"},
 };
 
@@ -297,6 +301,86 @@ const char* const kDX160LostWriting = "The connection to the player was lost whi
 const char* const kDX160Layout =
     "This is not an iBasso DX160 in loader mode, or its storage layout is one the installer does not know.";
 const char* const kDX160Replug = "Disconnect the cable and connect it again, then run the installer again.";
+const char* const kDX160Recovery = "If the player shows Android's recovery menu, choose Reboot system now there. To "
+                                   "install without Android, turn it off and use loader mode by hand.";
+const char* const kDX160Restarts = "Android restarts its USB.";
+const char* const kDX160NotLoader = "The player did not restart into loader mode. Nothing was written.";
+const char* const kDX160RootStop =
+    "This player's Android did not give the installer a root shell. Nothing was written. To install without copying "
+    "the player's files to this computer, turn it off and use loader mode by hand (hold Play while you connect the "
+    "cable).";
+const char* const kDX160KeptRoot = "Android kept the root shell the installer opened. Restart the player, then run "
+                                   "install again. Nothing was written.";
+const char* const kDX160OtherUnit = "This is another DX160 than the one this run is for. Nothing was written. Connect "
+                                    "the one this run is for.";
+const char* const kDX160Maskrom = "The player is in its chip's own USB mode, which the installer does not use. Unplug "
+                                  "it and keep the report.";
+const char* const kDX160FwOld =
+    "This player runs iBasso firmware {0}. Update it with iBasso's updater to {1}, then run install again.";
+const char* const kDX160FwUnknown = "This player runs iBasso firmware {0}, which this installer does not know (it "
+                                    "knows {1}). Nothing was written.";
+const char* const kDX160StockUnknown =
+    "This player's iBasso firmware is not one this installer knows (it knows {0}). Nothing was written.";
+const char* const kDX160FuneosUnlisted = "This player runs a funeOS this file does not list. Use the latest release.";
+const char* const kDX160Newer = "This player already runs this funeOS or a newer one.";
+const char* const kDX160BootBad =
+    "This release's boot image for firmware {0} is not one the player's loader starts. Nothing was written.";
+const char* const kDX160Logo = "The installer cannot put the funeOS startup logo on this player. Nothing was written.";
+const char* const kDX160BootBadCut =
+    "This release's boot image for firmware {0} is not one the player's loader starts. Run the installer again with a "
+    "whole copy of the same dx160.upt to finish, or to restore iBasso's firmware.";
+const char* const kDX160LogoCut = "The installer cannot put the funeOS startup logo on this player. Run the installer "
+                                  "again to finish or to restore iBasso's firmware.";
+const char* const kDX160Holds = "The player holds {0}, not what it showed before loader mode. Run install again.";
+const char* const kDX160NoSet = "No whole saved copy of this player's iBasso firmware was found. Choose the folder "
+                                "that holds its backup.";
+const char* const kDX160NoKey = "The installer could not read this player's storage ID. Nothing was written.";
+const char* const kDX160BatteryAsk = "Is the player's battery at 50 % or more?";
+const char* const kDX160NoFiles = "The player's files can be copied only while it runs Android.";
+const char* const kDX160NoNone =
+    "The player's own firmware is always saved first, so the partition backup cannot be none.";
+const char* const kDX160EraseAsk = "funeOS replaces Android on the player. Its internal storage is erased, music and "
+                                   "apps included; the files you chose are copied to this computer first. Erase and "
+                                   "go on?";
+const char* const kDX160EraseNoFiles = "funeOS replaces Android on the player. Its internal storage is erased, music "
+                                       "and apps included. No files were copied from this player. Erase and go on?";
+const char* const kDX160PickUnit = "Is the player you are connecting this one: {0}?";
+const char* const kDX160BackInLoader =
+    "funeOS did not start; the player is back in loader mode. {0}, then install again, and keep the report.";
+const char* const kDX160InRecovery =
+    "funeOS did not start; the player shows Android's recovery. {0}, then install again, and keep the report.";
+const char* const kDX160FirstStart = "funeOS starts on the player and prepares its storage the first time. If its "
+                                     "screen stays dark, run install again.";
+const char* const kDX160Starts = "The player holds this funeOS. It starts now.";
+const char* const kDX160Restarting = "The player restarts into {0}. Keep the cable in.";
+const char* const kDX160CutRelease = "This player's install was cut with funeOS {0}. Put that dx160.upt beside the "
+                                     "installer to finish it, or restore iBasso's firmware.";
+const char* const kDX160RestoreCut =
+    "A restore of iBasso's firmware on this player was interrupted. To finish it, {0}.";
+const char* const kDX160AsItWas = "The player holds iBasso's firmware as it was. Run install again.";
+const char* const kDX160RestoreAsk = "iBasso's firmware comes back. funeOS and its data on the player are erased.";
+const char* const kDX160CopyBack = "Android starts as new; copy your files back from {0}.";
+const char* const kDX160OtherSet = "This backup is from another DX160 ({0}). Only its iBasso system part is used, no "
+                                   "personal data. Use it?";
+const char* const kDX160NoLogoBack = "The installer could not put iBasso's startup logo back, so the player keeps the "
+                                     "startup logo it has now.";
+const char* const kDX160AndroidStarts =
+    "Android starts on the player; its first start after a restore takes a few minutes.";
+const char* const kDX160Restored = "iBasso's firmware is back on the player. The backup it came from is in {0}; keep a "
+                                   "second copy of that folder.";
+const char* const kDX160RestoreNotStarted = "Android did not start on the player. {0}, and keep the report.";
+const char* const kDX160MiscKept = "The saved copy holds a recovery command, so it was not written back. If the player "
+                                   "starts in Android's recovery, choose Reboot system now there.";
+const char* const kDX160Framing = "The connection to the player in loader mode failed ({0}). Disconnect the cable and "
+                                  "connect it again, then run the installer again.";
+const char* const kDX160ReadCut =
+    "The player's {0} did not read ({1}). Run the installer again to finish or to restore iBasso's firmware.";
+const char* const kDX160SetBadCut = "The backup in {0} changed since it was made ({1}). Put that folder back as it "
+                                    "was, then run the installer again to finish or to restore iBasso's firmware.";
+const char* const kDX160WriteStopped = "Writing funeOS stopped ({0}). Run the installer again to finish, or {1}.";
+const char* const kDX160RestoreStopped = "Writing iBasso's firmware stopped ({0}). {1}.";
+const char* const kDX160Restoring = "Writing iBasso's firmware to the player: {0} of {1} MB. Keep the cable in.";
+const char* const kDX160StateIbasso = "iBasso's firmware is on the player.";
 
 const char* gate_name(Gate g)
 {

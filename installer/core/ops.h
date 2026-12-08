@@ -22,6 +22,10 @@ std::string upper_first(std::string s);
 std::string head_word(const std::string& s);
 std::vector<std::string> lines_of(const std::string& text);
 std::string quoted(const std::string& s);
+int battery_level(const std::string& v);
+bool dx160_props(Adb& a, std::vector<std::string>& props);
+bool dx160_model(const std::vector<std::string>& props);
+std::string dx160_board(Adb& a);
 
 bool sh(Adb& a, const std::string& cmd, std::string& out, int& rc, uint64_t idle_ms = kAdbMsgMs);
 bool sh_ok(Adb& a, const std::string& cmd, uint64_t idle_ms = kAdbMsgMs);

@@ -69,15 +69,6 @@ std::string show_reason(const std::string& out)
     return t.empty() ? std::string("funeos-abrefill show printed nothing") : t;
 }
 
-int battery_level(const std::string& v)
-{
-    std::string s = trimmed(v);
-    if (s.empty() || s.size() > 3 || s.find_first_not_of("0123456789") != std::string::npos)
-        return -1;
-    int n = std::stoi(s);
-    return n <= 100 ? n : -1;
-}
-
 bool choices_parse(const std::string& v, bool& internal, PartSet& set)
 {
     size_t sp = v.find(' ');
@@ -293,6 +284,7 @@ FlowResult Flow::restore(const std::string& how)
             : how == "fastboot" ? "r2"
             : how == "locked"   ? "r3"
             : how == "sony"     ? "a30-restore"
+            : how == "ibasso"   ? "dx160-restore"
                                 : "";
     if (want_.empty())
         return {Outcome::Failed, "usage", "restore android, fastboot or locked", ""};
@@ -440,7 +432,7 @@ Flow::Step Flow::now()
 Flow::Step Flow::reconnect()
 {
     Board b = flow_board();
-    if (b == Board::DX160 && loader_at_ && io_.clock.now_ms() + 1 - loader_at_ < kToFastbootMs)
+    if (b == Board::DX160 && dx_.left_at && io_.clock.now_ms() + 1 - dx_.left_at < kDX160WindowMs)
         return again(kSlowMs);
     if (b == Board::A30 || b == Board::DX160) {
         io_.log.line("the connection to the player was lost in this step");
@@ -590,6 +582,8 @@ std::string Flow::state_name() const
         return "Nothing on the player was changed.";
     if (flow_board() == Board::A30)
         return a30_state();
+    if (flow_board() == Board::DX160)
+        return dx_state();
     bool back = j_.has("gpt_written") || (kind_ == "r3" && (r3_back_ || j_.has("vbmeta_zero")));
     if (kind_ == "r1" || kind_ == "r2" || kind_ == "r3")
         return j_.has("done") || j_.has("full_stock_restored") ? "Android runs on the player."
@@ -671,6 +665,8 @@ bool Flow::own_restart() const
 Board Flow::flow_board() const
 {
     Board b = kind_board(kind_);
+    if (b == Board::Any && dx_.on)
+        return Board::DX160;
     return b == Board::Any && want_ != "install" ? kind_board(want_) : b;
 }
 
@@ -705,6 +701,12 @@ Seen Flow::look()
     if (run == Board::Any && board == Board::DX160 && !io_.release_dx160) {
         s.state = "none";
         s.others = p.others + 1;
+        return s;
+    }
+    if (dx_.boot_at && board == Board::DX160) {
+        s.dev = d;
+        s.kind = p.kind;
+        s.state = unit_kind_name(p.kind);
         return s;
     }
     std::string mine = serial_.size() >= 4 ? serial_.substr(serial_.size() - 4) : "";
@@ -754,6 +756,8 @@ Flow::Step Flow::wait_state(const Seen& s)
             return a30_step(s);
         } else if (a30_offer()) {
             return a30_step(s);
+        } else if (run_board() == Board::DX160) {
+            return dx_none(s);
         } else if (s.others && !own) {
             show(Gate::OtherBoard);
         } else if ((want_ == "r2" || (want_ == "ra" && kind_ == "r2")) &&
@@ -809,9 +813,14 @@ bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
         return false;
     }
     AdbState st = a.connect(auth ? &io_.key : nullptr, kConnectMs);
+    uint64_t asked = io_.clock.now_ms();
     while (st == AdbState::NeedAllow) {
         std::string fp = io_.key.fingerprint();
-        show(Gate::Allow, {fp.substr(fp.size() > 8 ? fp.size() - 8 : 0)});
+        std::string text = gate_text(Gate::Allow, {fp.substr(fp.size() > 8 ? fp.size() - 8 : 0)});
+        if (unit_board(s.kind) == Board::DX160 && io_.clock.now_ms() - asked >= kDX160WindowMs)
+            text += std::string(" ") + kDX160Recovery;
+        if (!lost())
+            present(Gate::Allow, text);
         if (io_.ui.cancelled()) {
             a.close();
             w = cancelled();
@@ -850,7 +859,8 @@ bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
         unanswered_ = 0;
         unread_id_ = s.dev.id;
     }
-    if ((s.kind == UnitKind::Funeos || (bound_ && s.dev.serial.empty())) && !adb_ours(a, s, w)) {
+    bool own = s.kind == UnitKind::Funeos || (bound_ && s.dev.serial.empty() && unit_board(s.kind) != Board::DX160);
+    if (own && !adb_ours(a, s, w)) {
         a.close();
         return false;
     }
@@ -1183,7 +1193,7 @@ bool Flow::bind(const std::string& key, Step& w)
     }
     io_.log.open(log_path(io_.data, io_.clock.unix_s(), key));
     bound_ = true;
-    return want_ != "install" || flow_board() == Board::A30 || !io_.a105 || pin(w);
+    return want_ != "install" || flow_board() == Board::A30 || flow_board() == Board::DX160 || !io_.a105 || pin(w);
 }
 
 bool Flow::pin(Step& w)
@@ -1283,6 +1293,9 @@ bool Flow::begin(const Seen& s, const std::string& mode, Step& w)
         std::string pend = pending_.path();
         if (j_.merge(pending_) && (linked(pend) || !(remove_file(pend) && remove_dir(dir_of(pend)))))
             io_.log.line("the pending journal " + pend + " stays");
+    } else if (flow_board() == Board::DX160) {
+        if (!dx_mode(w))
+            return false;
     } else if (want_ == "install") {
         if (open == "install" || open == "reinstall")
             kind_ = open;
@@ -1322,6 +1335,15 @@ void Flow::start_flow(const std::string& kind, const std::string& series)
         const A30Release* r = kind == "a30-install" || kind == "a30-update" ? a30_release(series) : nullptr;
         if (r)
             j_.add("release", r->sha_hex + " " + r->version);
+        return;
+    }
+    if (kind_board(kind) == Board::DX160) {
+        kind_ = kind;
+        j_.start(kind, run_id_, t);
+        if (kind != "dx160-restore")
+            j_.add("release", dx_.rel.sha_hex + " " + dx_.rel.version + " " + std::to_string(dx_.rel.seq));
+        if (!dx_.expect.empty())
+            j_.add("expect", dx_.expect);
         return;
     }
     bool offer = !again_used() && last_close(j_) == (kind == "install" ? "went_back" : "crash_net");
@@ -1565,7 +1587,7 @@ Flow::Step Flow::dispatch(const Seen& s)
     if (board == Board::A30)
         return a30_step(s);
     if (board == Board::DX160)
-        return told(Outcome::Stopped, "other_board", gate_text(Gate::OtherBoard), state_name());
+        return dx160_step(s);
     if (want_ == "install" && !(io_.a105 && io_.a105->any()))
         return told(Outcome::Failed, "release", io_.a105_why, state_name());
     if (s.kind == UnitKind::FuneosNoAdb)
@@ -1799,45 +1821,9 @@ Flow::Step Flow::stock_step(const Seen& s)
         j_.add("space", "ok");
     }
     if (internal && !j_.has("internal")) {
-        std::string why;
-        if (!walked_ && !walk_tree(a, kSdcard, walk_, why))
-            return fail("The installer could not list the player's internal storage (" + why + ").");
-        walked_ = true;
-        uint64_t total = total_bytes(walk_), said = io_.clock.now_ms() + 1;
-        auto copied_line = [&](uint64_t n) {
-            uint64_t all = std::max(total, n);
-            wait_line(fill(kFilesCopying, {std::to_string((n + kMb / 2) / kMb),
-                                           std::to_string(all ? std::max<uint64_t>(1, (all + kMb / 2) / kMb) : 0)}));
-        };
-        copied_line(0);
-        BackupIo b{a, io_.clock, io_.log, folder_, [&] { return io_.ui.cancelled(); },
-                   [&](uint64_t n, uint64_t) {
-                       uint64_t t = io_.clock.now_ms() + 1;
-                       if (t - said < kProgressMs)
-                           return;
-                       said = t;
-                       copied_line(n);
-                   }};
-        InternalResult r = backup_internal(b, walk_);
-        if (r.stopped)
-            return cancelled();
-        if (!r.ok)
-            return fail("The internal storage backup stopped (" + r.why + ").",
-                        r.why.rfind("cannot ", 0) == 0 ? "folder" : "error");
-        copied_line(r.bytes);
-        std::string list = "These files on the player did not copy, or could not be checked:\n";
-        for (size_t i = 0; i < r.unverified.size() && i < kListShown; i++)
-            list += r.unverified[i] + "\n";
-        if (r.unverified.size() > kListShown)
-            list += "and " + std::to_string(r.unverified.size() - kListShown) + " more.\n";
-        if (!r.unverified.empty())
-            io_.log.line("internal storage backup: " + std::to_string(r.unverified.size()) +
-                         " files did not copy or did not check");
-        list += "Nothing on the player was changed.";
-        if (!r.unverified.empty() && !io_.ui.ask(Ask::Unreadable, list))
-            return cancelled();
-        j_.add("internal", "done " + std::to_string(r.files) + " " + std::to_string(r.bytes) + " " + r.manifest_sha);
-        j_.copy();
+        Step c = copy_internal(a);
+        if (c.kind != 1)
+            return c;
     }
     if (!internal && !j_.has("internal"))
         j_.add("internal", "skip");
@@ -1850,6 +1836,50 @@ Flow::Step Flow::stock_step(const Seen& s)
     none_line(kToLoader);
     a.reboot_bootloader();
     return again();
+}
+
+Flow::Step Flow::copy_internal(Adb& a)
+{
+    std::string why;
+    if (!walked_ && !walk_tree(a, kSdcard, walk_, why))
+        return fail("The installer could not list the player's internal storage (" + why + ").");
+    walked_ = true;
+    uint64_t total = total_bytes(walk_), said = io_.clock.now_ms() + 1;
+    auto copied_line = [&](uint64_t n) {
+        uint64_t all = std::max(total, n);
+        wait_line(fill(kFilesCopying, {std::to_string((n + kMb / 2) / kMb),
+                                       std::to_string(all ? std::max<uint64_t>(1, (all + kMb / 2) / kMb) : 0)}));
+    };
+    copied_line(0);
+    BackupIo b{a, io_.clock, io_.log, folder_, [&] { return io_.ui.cancelled(); },
+               [&](uint64_t n, uint64_t) {
+                   uint64_t t = io_.clock.now_ms() + 1;
+                   if (t - said < kProgressMs)
+                       return;
+                   said = t;
+                   copied_line(n);
+               }};
+    InternalResult r = backup_internal(b, walk_);
+    if (r.stopped)
+        return cancelled();
+    if (!r.ok)
+        return fail("The internal storage backup stopped (" + r.why + ").",
+                    r.why.rfind("cannot ", 0) == 0 ? "folder" : "error");
+    copied_line(r.bytes);
+    std::string list = "These files on the player did not copy, or could not be checked:\n";
+    for (size_t i = 0; i < r.unverified.size() && i < kListShown; i++)
+        list += r.unverified[i] + "\n";
+    if (r.unverified.size() > kListShown)
+        list += "and " + std::to_string(r.unverified.size() - kListShown) + " more.\n";
+    if (!r.unverified.empty())
+        io_.log.line("internal storage backup: " + std::to_string(r.unverified.size()) +
+                     " files did not copy or did not check");
+    list += "Nothing on the player was changed.";
+    if (!r.unverified.empty() && !io_.ui.ask(Ask::Unreadable, list))
+        return cancelled();
+    j_.add("internal", "done " + std::to_string(r.files) + " " + std::to_string(r.bytes) + " " + r.manifest_sha);
+    j_.copy();
+    return now();
 }
 
 Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
@@ -2637,6 +2667,10 @@ void Flow::unit_unlock(Adb& a)
 
 void Flow::end_cleanup()
 {
+    if (flow_board() == Board::DX160) {
+        dx_leave();
+        return;
+    }
     if (kind_ != "r3" || !j_.has("end_written") || j_.has("locked"))
         return;
     Seen s = look();

@@ -146,7 +146,11 @@ constexpr int kAicWifiHelperMs = kWifiHelperMs;
 constexpr int kWebPeers = 0;
 constexpr bool kSleep = false;
 constexpr bool kLateStage = false;
+#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 constexpr bool kLdacSink = false;
+#else
+constexpr bool kLdacSink = true;
+#endif
 constexpr unsigned kNumidMute = 0, kNumidPort = 0, kNumidFilter = 0;
 constexpr bool kMixerStrict = true;
 constexpr bool kMixerReadback = false;

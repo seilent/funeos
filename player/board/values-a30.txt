@@ -129,7 +129,7 @@ trait kAicWifiHelperMs 20000
 trait kWebPeers 0
 trait kSleep 0
 trait kLateStage 0
-trait kLdacSink 0
+trait kLdacSink 1
 trait kNumidMute 0
 trait kNumidPort 0
 trait kNumidFilter 0

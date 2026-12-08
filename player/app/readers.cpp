@@ -248,13 +248,14 @@ void Readers::card_ident(const FatVolume* v, const std::string& cid)
         std::string key = card_key(r.id) + " " + r.id.cid;
         same_ = key == card_;
         card_ = key;
-        keyed_ = true;
+        keyed_ = !v->fs.empty();
         if (svc)
             svc->card_key(hash64(key));
         web_key();
         art->set_card_id(key, library->store().find(r.id) + "/" + kArtSumFile);
     } else {
         keyed_ = false;
+        web_key();
         if (svc)
             svc->card_unkeyed();
     }
@@ -273,6 +274,8 @@ void Readers::web_key()
 {
     if (web && keyed_)
         web->card_key(hash64(card_));
+    else if (web)
+        web->card_unkeyed();
 }
 
 void Readers::card_mounted(const std::string& names) { library->mounted(names); }

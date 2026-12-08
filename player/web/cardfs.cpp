@@ -956,10 +956,14 @@ void WebCards::forget(uint32_t peer)
     st_->by.erase(peer);
 }
 
-uint64_t WebCards::queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std::function<void()> fn)
+uint64_t WebCards::queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std::function<void()> fn, bool keyed)
 {
     if (c.root.empty() || !persist_) {
         job->fail(proto::err::noCard, "no card");
+        return 0;
+    }
+    if (keyed && !c.key) {
+        job->fail(proto::err::busy, "card");
         return 0;
     }
     Persist* p = persist_;
@@ -1074,7 +1078,7 @@ std::shared_ptr<WebCardJob> WebCards::list(const std::string& dir, uint32_t offs
             job->finish(std::move(body));
         }
         o.close(root);
-    });
+    }, false);
     return job;
 }
 
@@ -1101,6 +1105,10 @@ std::shared_ptr<WebCardJob> WebCards::storage(std::shared_ptr<const Snapshot> sn
         }
         std::shared_ptr<const WebPathMap> map = st->map_for(snap.get());
         WebSums sums = st->sums_for(c);
+        if (!c.key) {
+            sums.trash = sums.parts = 0;
+            sums.trash_files = sums.part_files = 0;
+        }
         uint64_t lists = 0;
         uint32_t list_files = 0;
         std::vector<WebEntry> top;
@@ -1139,7 +1147,7 @@ std::shared_ptr<WebCardJob> WebCards::storage(std::shared_ptr<const Snapshot> sn
                                             : proto::val::CARD_FS::other);
         o.close(root);
         job->finish(std::move(body));
-    });
+    }, false);
     return job;
 }
 
@@ -2575,7 +2583,7 @@ std::shared_ptr<WebCardJob> WebCards::map(std::shared_ptr<const Snapshot> snap)
     queue(card(), job, [st, job, snap] {
         st->map_for(snap.get());
         job->finish();
-    });
+    }, false);
     return job;
 }
 
@@ -2638,7 +2646,7 @@ std::shared_ptr<WebOpenJob> WebCards::open_stream(const std::string& rel)
         job->fd = fd;
         job->size = (uint64_t)s.st_size;
         job->finish();
-    });
+    }, false);
     return job;
 }
 

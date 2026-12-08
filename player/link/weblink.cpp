@@ -978,7 +978,7 @@ void LinkServer::card_prep(int64_t now)
         prep_.reset();
     std::shared_ptr<const Snapshot> snap = app_.link_library();
     if (page_ && prep_due_ && !prep_ && cards_->writable() && !app_.link_card_none() && !app_.link_card_busy() &&
-        !app_.link_card_ro() && !mtp && !cards_->cardfw_held() && !cards_->held()) {
+        !app_.link_card_ro() && !mtp && !cards_->cardfw_held() && !cards_->held() && cards_->key()) {
         prep_due_ = false;
         prep_ = cards_->prep(cards_->mtp(), snap);
         map_gen_ = snap ? snap->gen() : 0;

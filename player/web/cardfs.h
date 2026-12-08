@@ -304,13 +304,15 @@ public:
     void card_writable(bool on) override { writable_ = on; }
     void card_masked(bool on) override { (void)on; }
     void card_key(uint64_t key) override { key_ = key; }
+    void card_unkeyed() override { key_ = 0; }
     void card_append(AppendKind a) override { append_ = a; }
 
     struct State;
 
 private:
     WebCard card() const;
-    uint64_t queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std::function<void()> fn);
+    uint64_t queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std::function<void()> fn,
+                   bool keyed = true);
     void close_fat(bool held);
 
     Persist* persist_;

@@ -408,7 +408,7 @@ private:
     pos64 drawn_off_ = 0, grid_off_ = 0;
     bool grid_up_ = false, bottom_said_ = false, twin_ = false;
     bool touch_content_ = false;
-    fx touch_x_ = 0, touch_y_ = 0;
+    fx touch_x_ = INT32_MIN / 2, touch_y_ = INT32_MIN / 2;
 };
 
 }

@@ -1751,6 +1751,8 @@ Hub::Act Hub::event(const Event& e, int64_t now)
             pane.move_touch(e.x, e.y, e.ms, now);
         return Act::None;
     case Ev::TouchUp: {
+        fx x0 = touch_x_, y0 = touch_y_;
+        touch_x_ = touch_y_ = INT32_MIN / 2;
         if (touch_content_) {
             touch_content_ = false;
             int r = -1, c = 0;
@@ -1767,11 +1769,11 @@ Hub::Act Hub::event(const Event& e, int64_t now)
             bool ring = m->collection() && pane.slot(r).ring;
             return ring && pane.ring_down() ? Act::Ring : Act::Select;
         }
-        int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
+        int64_t dx = e.x - x0, dy = e.y - y0;
         int64_t slop = std_u(tok::touchSlop);
         if (dx * dx + dy * dy > slop * slop)
             return Act::None;
-        int pv = chrome_.pivot_hit(touch_x_, touch_y_);
+        int pv = chrome_.pivot_hit(x0, y0);
         if (pv >= 0) {
             if (pv == pivot_)
                 to_top(now);
@@ -1779,7 +1781,7 @@ Hub::Act Hub::event(const Event& e, int64_t now)
                 switch_pivot(pv, now);
             return Act::None;
         }
-        if (chrome_.header_hit(touch_x_, touch_y_))
+        if (chrome_.header_hit(x0, y0))
             return Act::Back;
         return Act::None;
     }

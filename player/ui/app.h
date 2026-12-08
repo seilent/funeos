@@ -1184,6 +1184,7 @@ public:
     enum class LyricsForm : uint8_t { Normal, Text, Mv, Zune };
     bool lyrics_key() const;
     bool lyrics_hold() const;
+    void undo_lyrics_hold(int64_t at);
     LyricsForm lyrics_form() const;
     bool mv_session() const { return mv_session_; }
     const Image* mv_held_ground() const { return mv_img_.get(); }
@@ -2903,7 +2904,6 @@ private:
     void land_np_fade();
     bool lyrics_toggle_key(int64_t now, bool hold);
     void undo_lyrics();
-    void undo_lyrics_hold(int64_t at);
     void end_np_fade();
     void np_back(int64_t now);
     void backdrop_tick(int64_t now);
@@ -4060,6 +4060,8 @@ private:
     fx layer_k_ = kOne;
     uint32_t pad_seek_track_ = kNone;
     int64_t pad_seek_pos_ = 0;
+    PadKey pad_trig_ = PadKey::None;
+    uint8_t vol_seen_ = 0;
     Press mini_press_;
     PressGlow mini_glow_;
     int keep_pick_ = 0;
@@ -5317,7 +5319,8 @@ private:
     bool link_ren_done_ = false, link_ren_ok_ = false;
     Image boot_preview_, boot_ready_;
     std::vector<std::string> boot_names_;
-    bool boot_started_ = false, boot_valid_ = false, boot_listing_ = false, boot_converting_ = false, boot_pick_ = false;
+    bool boot_started_ = false, boot_valid_ = false, boot_listing_ = false, boot_converting_ = false, boot_pick_ = false,
+         boot_down_ = false;
     uint64_t backup_seq_ = 0;
     bool logs_full_ = false;
     EqPane::ERow eq_value_;

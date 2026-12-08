@@ -73,6 +73,17 @@ struct Event {
     int64_t pressed() const { return press_at < 0 ? ms : press_at; }
 };
 
+inline bool press_end(Ev k)
+{
+    return k == Ev::PrevHoldEnd || k == Ev::NextHoldEnd || k == Ev::RemoteRewEnd || k == Ev::RemoteFfEnd ||
+           k == Ev::VolUpRelease || k == Ev::VolDownRelease || k == Ev::SelectUp || k == Ev::PowerHoldShortEnd;
+}
+
+inline bool blind_passes(Ev k)
+{
+    return press_end(k) || k == Ev::TouchUp || k == Ev::PadUp || k == Ev::VolUpHold || k == Ev::VolDownHold;
+}
+
 inline Event std_event(Event e)
 {
     e.ppu = tok::u;

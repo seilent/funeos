@@ -2463,6 +2463,13 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
 }
 #endif
 
+[[maybe_unused]] int drop_presses(std::vector<Event>& evs)
+{
+    size_t had = evs.size();
+    evs.erase(std::remove_if(evs.begin(), evs.end(), [](const Event& e) { return !blind_passes(e.kind); }), evs.end());
+    return (int)(had - evs.size());
+}
+
 #ifdef FD_BOARD_A105
 InstallRun::Io shot_io(const std::string& card, const std::string& backup, int capacity)
 {
@@ -3063,10 +3070,8 @@ int run_recovery(Fonts& fonts)
             p.ready();
             gone = p.lost();
         }
-        if (gone) {
-            dropped += (int)evs.size();
-            evs.clear();
-        }
+        if (gone)
+            dropped += drop_presses(evs);
         for (const Event& e : evs) {
             Event m = e;
             if (m.kind == Ev::Play)
@@ -3470,10 +3475,8 @@ template <class P> struct PageLoop {
                 }
             }
             in.tick(nms, evs);
-            if (!evs.empty() && blind()) {
-                dropped += (int)evs.size();
-                evs.clear();
-            }
+            if (!evs.empty() && blind())
+                dropped += drop_presses(evs);
             for (const Event& e : evs) {
                 SetupPage::Act a = page.event(e, nms);
                 if (a == SetupPage::Act::PowerOff) {
@@ -14526,8 +14529,10 @@ int main(int argc, char** argv)
             blind = blind || (board::kGlLoss == board::GlLoss::End && p.scan_on() && (!p.gpu_up() || !gl_lit));
 #endif
             if (blind) {
-                dropped += (int)evs.size();
-                evs.clear();
+                for (const Event& e : evs)
+                    if (e.kind == Ev::PowerHold)
+                        app.undo_lyrics_hold(e.ms);
+                dropped += drop_presses(evs);
             }
         }
 #endif

@@ -137,10 +137,18 @@ void App::boot_logo_preview(Image img, bool confirm, int64_t now)
 
 bool App::boot_event(const Event& e, int64_t now)
 {
-    if (!boot_logo_shown() || over_ != Over::None)
+    if (!boot_logo_shown() || over_ != Over::None) {
+        boot_down_ = false;
         return false;
+    }
     switch (e.kind) {
+    case Ev::TouchDown:
+        boot_down_ = true;
+        break;
     case Ev::TouchUp:
+        if (std::exchange(boot_down_, false))
+            open_dialog(DialogKind::BootLogo, "use as boot logo?", {"keep", "cancel"}, 0, now);
+        break;
     case Ev::Play:
     case Ev::KnobSelect:
         open_dialog(DialogKind::BootLogo, "use as boot logo?", {"keep", "cancel"}, 0, now);

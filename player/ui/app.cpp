@@ -224,12 +224,6 @@ bool pad_only(const Event& e)
 
 bool pad_knob(Ev k) { return k == Ev::KnobCw || k == Ev::KnobCcw || k == Ev::KnobSelect || k == Ev::KnobDouble; }
 
-bool press_end(Ev k)
-{
-    return k == Ev::PrevHoldEnd || k == Ev::NextHoldEnd || k == Ev::RemoteRewEnd || k == Ev::RemoteFfEnd ||
-           k == Ev::VolUpRelease || k == Ev::VolDownRelease || k == Ev::SelectUp || k == Ev::PowerHoldShortEnd;
-}
-
 bool np_phase(Phase p) { return p == Phase::Np || p == Phase::NpEnter || p == Phase::NpExit; }
 
 Fit page_fit(PageId id) { return id == PageId::Np ? Fit::Std : Fit::Page; }
@@ -22731,6 +22725,23 @@ void App::mode_leave(int64_t now)
 
 void App::event(const Event& in, int64_t now)
 {
+    if (!held_replay_) {
+        if (in.kind == Ev::Pad && (in.pad == PadKey::L2 || in.pad == PadKey::R2))
+            pad_trig_ = in.pad;
+        else if (in.kind == Ev::PadUp && std::exchange(pad_trig_, PadKey::None) != in.pad)
+            return;
+        if (!finger_ && (in.kind == Ev::TouchMove || in.kind == Ev::TouchUp))
+            return;
+        bool held = in.kind == Ev::VolUpHold || in.kind == Ev::VolDownHold;
+        bool up = in.kind == Ev::VolUpRelease || in.kind == Ev::VolDownRelease;
+        uint8_t v = in.kind == Ev::VolDown || in.kind == Ev::VolDownHold || in.kind == Ev::VolDownRelease ? 2 : 1;
+        if ((in.kind == Ev::VolUp || in.kind == Ev::VolDown) && in.nav)
+            vol_seen_ |= v;
+        else if ((held || up) && !(vol_seen_ & v))
+            return;
+        if (up)
+            vol_seen_ &= (uint8_t)~v;
+    }
     if (pad_only(in) && !pad_keyboard())
         return;
 #ifdef FD_GL

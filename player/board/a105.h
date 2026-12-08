@@ -214,6 +214,7 @@ constexpr const char* kAdbScript = "/etc/init.d/S05adb";
 constexpr bool kUacFeedback = false;
 constexpr const char* kUsbRole = "";
 constexpr const char* kUsbComposite = "";
+constexpr bool kUsbMaxPowerByMode = false;
 constexpr SetupForm kSetupForm = SetupForm::Split;
 constexpr bool kSdManaged = true;
 constexpr uint32_t kStreamPoolChunks = 512;

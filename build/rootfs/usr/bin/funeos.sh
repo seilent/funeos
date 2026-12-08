@@ -2380,12 +2380,13 @@ adbd_mt() {
 }
 
 gadget_mt() {
-    local v= p= f= s= e= l= x= w= a b= fn=mass_storage,adb bw=
+    local v= p= f= s= e= l= x= w= a b= m= fn=mass_storage,adb bw=
     read -r v 2> /dev/null < "$g/idVendor"
     read -r p 2> /dev/null < "$g/idProduct"
     read -r f 2> /dev/null < "$g/functions"
     read -r s 2> /dev/null < "$g/iSerial"
     read -r e 2> /dev/null < "$g/enable"
+    read -r m 2> /dev/null < "$g/MaxPower"
     set -f
     for a in $(cat "$r/proc/cmdline" 2> /dev/null); do
         case $a in androidboot.serialno=*) x=${a#*=} ;; esac
@@ -2403,7 +2404,7 @@ gadget_mt() {
         [ -z "$bw" ] || read -r b 2> /dev/null < "$g/bcdDevice"
         adb_want || fn=mass_storage
     fi
-    if [ "$v $p $f $s $e $b" = "18d1 d002 $fn $x 1 $bw" ]; then
+    if [ "$v $p $f $s $e $b $m" = "18d1 d002 $fn $x 1 $bw 500" ]; then
         adbd_mt $fn
         return 0
     fi
@@ -2428,6 +2429,7 @@ gadget_mt() {
     echo fune 2> /dev/null > "$g/iManufacturer" || w="$w iManufacturer"
     echo "$dname" 2> /dev/null > "$g/iProduct" || w="$w iProduct"
     echo "$x" 2> /dev/null > "$g/iSerial" || w="$w iSerial"
+    echo 500 2> /dev/null > "$g/MaxPower" || say "gadget max power 500 not written"
     [ $fn != mass_storage ] || adbd_mt $fn
     if [ -n "$w" ] && [ $fn = mass_storage ]; then
         echo 0 2> /dev/null > "$g/enable"

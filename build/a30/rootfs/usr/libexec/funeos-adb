@@ -20,6 +20,7 @@ functions() {
     fi
     if echo 0 2> /dev/null > "$g/enable" && echo "$1" 2> /dev/null > "$g/functions"; then
         echo 1 2> /dev/null > "$g/f_mass_storage/nluns" || say "usb storage luns not set to 1"
+        echo 500 2> /dev/null > "$g/MaxPower" || say "usb max power not set to 500"
         if echo 1 2> /dev/null > "$g/enable"; then
             say "functions $1"
             return 0

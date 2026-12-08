@@ -204,6 +204,7 @@ constexpr const char* kAdbScript = "/etc/init.d/adb/S440adb";
 constexpr bool kUacFeedback = true;
 constexpr const char* kUsbRole = "/sys/devices/platform/tcs1421/tcs1421_cfg";
 constexpr const char* kUsbComposite = "";
+constexpr bool kUsbMaxPowerByMode = false;
 constexpr bool kSdManaged = true;
 constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 1572864, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3937428,
                          791700, 56972};

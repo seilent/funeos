@@ -803,8 +803,16 @@ int Usb::write_set(const char* functions, bool cls, bool audio)
     e = e ? e : ops_.put(p_.gadget + "/iProduct", board::kDeviceName);
     if (!e)
         inquiry(p_.inquiry);
+    int m = 0;
+    const char* mw = audio ? "100" : "500";
+    if (!e && board::kUsbMaxPowerByMode)
+        e = m = ops_.put(p_.gadget + "/MaxPower", mw);
     int f = ops_.put(p_.gadget + "/enable", "1");
-    if (e || f)
+    if (m && f)
+        fprintf(stderr, "funeos: usb functions %s, max power %s and enable 1 not written\n", functions, mw);
+    else if (m)
+        fprintf(stderr, "funeos: usb functions %s, max power %s not written\n", functions, mw);
+    else if (e || f)
         fprintf(stderr, "funeos: usb functions %s, write failed\n", functions);
     else
         log_info("funeos: usb functions %s\n", functions);
@@ -988,6 +996,8 @@ void Usb::apply()
         return;
     std::string c = trim(read_small(p_.gadget + "/bDeviceClass"));
     bool cls_ok = strtol(c.c_str(), nullptr, 0) == (want == UsbMode::Audio ? 239 : 0);
+    int mp = board::kUsbMaxPowerByMode ? atoi(trim(read_small(p_.gadget + "/MaxPower")).c_str()) : 0;
+    bool power_ok = !board::kUsbMaxPowerByMode || mp == (want == UsbMode::Audio ? 100 : 500);
     bool held = board::kernel().gadget == board::Gadget::Configfs && !bound();
     bool waits = cable_waits();
     bool match = !debug_ && want == UsbMode::Charge ? current_ == UsbMode::Storage : current_ == want;
@@ -996,7 +1006,7 @@ void Usb::apply()
         fprintf(stderr, "funeos: usb udc found unbound, %s\n", functions_of(want, debug_));
         switch_record(std::string("udc found unbound ") + functions_of(want, debug_));
     }
-    bool change = (!same || !cls_ok) && (current_ != UsbMode::Storage || sd_.lun_empty());
+    bool change = (!same || !cls_ok || !power_ok) && (current_ != UsbMode::Storage || sd_.lun_empty());
     bool whole = !debug_ || exists(p_.gadget + "/configs/c.1/ffs.adb") || !exists(p_.gadget + "/functions/ffs.adb");
     if (!change) {
         if (held) {

@@ -11299,13 +11299,33 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             }
         } else if (kind == "btvar") {
             app.force_bt_scope(true);
-            std::string how = f.size() > 2 ? f[2] : "";
-            bool mid = how == "stay" && f.size() > 3 && f[3] == "mid";
-            if (how == "out" || how == "stay")
+            std::string how = f.size() > 2 ? f[2] : "", form = f.size() > 3 ? f[3] : "";
+            bool mid = how == "stay" && form == "mid", back = how == "back";
+            if (form == "nav") {
+                Prefs pr = shot_prefs.get();
+                pr.nav_bar = true;
+                shot_prefs.set(pr, 0);
+                app.set_prefs(&shot_prefs);
+            }
+            if (how == "out" || how == "stay" || back)
                 model(0, {"active"});
-            int at = now_playing(kAlbumPivot, 1) + 1000;
-            if (how != "stay" || mid)
-                model(at, how == "out" ? std::vector<std::string>{} : std::vector<std::string>{"active"});
+            int at = now_playing(kAlbumPivot, 1) + (back ? 3000 : 1000);
+#ifndef FD_ALSA
+            if (form == "lyrics")
+                acts.push_back({at - 500, [&app](int) { app.shot_lyrics(shot_lyric("short"), true); }});
+            if (form == "toast")
+                acts.push_back({at - 200, [&app](int t) { app.shot_toast(t, "toast", "shown across the switch"); }});
+#endif
+            if (back)
+                acts.push_back({at, [&player](int) { player.resume(); }});
+            if (how == "in" || back)
+                model(at, {back ? "paused" : "active"});
+            if (how == "out")
+                model(at, {});
+            if (mid)
+                model(at + 450, {"active"});
+            if (how == "in" && form == "move")
+                model(at, {"active", "paused", "shuffle", "one"});
             end = at + ms;
         } else if (kind == "btwired") {
             model(0, {"headphones", "active"});

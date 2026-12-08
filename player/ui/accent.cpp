@@ -36,9 +36,9 @@ bool accent_off() { return g_off; }
 
 void set_accent_off(bool off) { g_off = off; }
 
-void page_ground(Canvas& c, Rect r, Scheme s)
+void page_ground(Canvas& c, Rect r, Scheme s, int oy)
 {
-    c.vgradient(r, palette(s).bg, accent(s), g_off ? 0 : alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    c.vgradient(r, palette(s).bg, accent(s), g_off ? 0 : alpha256(tok::pageSurface_alphaTop), 0, oy, kPortraitH + oy);
 }
 
 Pix page_ground_row(const Canvas& c, Scheme s, int y)

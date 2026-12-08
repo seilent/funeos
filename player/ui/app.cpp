@@ -8462,6 +8462,7 @@ void App::np_return(int64_t now)
         mv_.to = turn_from_;
     else
         mv_.to_home = true;
+    np_t8_nav();
     if (page && turn_from_ == PageId::Album && marks_ && album_.book()) {
         if (marks_->books_save() != album_save_) {
             album_save_ = marks_->books_save();
@@ -25016,8 +25017,12 @@ void App::fonts_ready()
         snapshot_lift_end(now_);
     } else if (snap_owed_ && over_ == Over::None && phase_ == Phase::NpEnter && leave_here()) {
         leave_whole(leave_.at);
+        if (mv_.np_nav)
+            np_leave_nav(mv_.from, mv_.np_nav_look);
     } else if (snap_owed_ && (over_ != Over::None || phase_ == Phase::NpEnter || phase_ == Phase::NpExit)) {
         snapshot_page(now_, snap_hide_, snap_covered_, snap_chrome_);
+        if (over_ == Over::None && mv_.np_nav && (phase_ == Phase::NpEnter || phase_ == Phase::NpExit))
+            np_leave_nav(phase_ == Phase::NpEnter ? mv_.from : mv_.to, mv_.np_nav_look);
         fonts_.begin_frame(kGlyphCap);
     }
     if (mv_.np && np_glyph_owed())
@@ -27351,6 +27356,10 @@ void App::open_now_playing(int64_t now, bool knob)
             }
             band = band.unite(cut.band);
         }
+        if (bar_here()) {
+            np_leave_nav(top(), nav_drawn_);
+            band = band.unite(NavBar::band());
+        }
         if (!band.empty()) {
             layer0_gen_++;
 #ifdef FD_GL
@@ -27389,6 +27398,8 @@ void App::open_now_playing(int64_t now, bool knob)
     if (!home)
         mv_.from = top();
     mv_.to = PageId::Np;
+    mv_.np_nav = !home && bar_here();
+    mv_.np_nav_look = nav_drawn_;
     phase_ = Phase::NpEnter;
     move_start(MoveKind::T7, now);
     if (pend) {
@@ -28015,6 +28026,7 @@ void App::close_now_playing(int64_t now)
         mv_.to_home = true;
     else
         mv_.to = top();
+    np_t8_nav();
     if (top() == PageId::Album && marks_ && album_.book()) {
         if (marks_->books_save() != album_save_) {
             album_save_ = marks_->books_save();
@@ -36262,6 +36274,10 @@ void App::move_start(MoveKind k, int64_t now)
     m.tile_on = req.tile_on;
     m.tile_px = req.tile_px;
     m.tile_album = req.tile_album;
+    if (np_move(k)) {
+        m.np_nav = req.np_nav;
+        m.np_nav_look = req.np_nav_look;
+    }
     m.seq = ++move_seq_;
     scroll_land_move(m);
     m.t0 = now;
@@ -38193,6 +38209,8 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
             m.np_whole = true;
         }
 #endif
+        if (m.np_whole && m.np_nav)
+            np_leave_nav(m.to, m.np_nav_look);
         if (m.to == PageId::Artist) {
             std::vector<Rect> r;
             std::vector<Part> p;
@@ -38200,7 +38218,6 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
                 Scope ps(page_fit(m.to), "move");
                 artist_.leave_bands(r, p);
             }
-            int end = 0;
             for (size_t i = 0; i < r.size() && i < p.size(); i++) {
                 if (std::any_of(m.np_bands.begin(), m.np_bands.end(), [&](const Rect& b) {
                         return !b.intersect(r[i]).empty();
@@ -38209,11 +38226,6 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
                 bool head = p[i] == Part::NpLHead || p[i] == Part::NpLPivot || p[i] == Part::NpLName;
                 m.np_bands.push_back(r[i]);
                 m.np_legs.push_back(head ? Part::NpUnder : Part::NpURows);
-                end = std::max(end, r[i].y1);
-            }
-            if (end < kPortraitH) {
-                m.np_bands.push_back({0, end, kPortraitW, kPortraitH});
-                m.np_legs.push_back(Part::NpURows);
             }
             m.np_artist = !m.np_bands.empty() && m.np_bands.size() <= (size_t)kNpLeaveBands;
             if (!m.np_artist) {
@@ -39137,6 +39149,10 @@ void App::np_band(int y0, int y1)
     band_begin(move_.kind() == MoveKind::T8 ? BandPage : BandNp);
     if (move_.kind() == MoveKind::T8) {
         render_page(m.to, c, move_.t0(), false, false, false);
+        if (m.np_nav && !band.intersect(NavBar::band()).empty()) {
+            c.set_clip(band);
+            nav_paint(c, m.to, m.np_nav_look, 0);
+        }
     } else {
         NpParts q;
         q.back = 0;
@@ -39767,7 +39783,7 @@ void App::draw_move(int64_t at, Presenter& p)
     int keep = cpu && fs.ink_held_now && !nav_on() ? mv_.head_keep : 0;
     if (cpu) {
         prof::Scope pp(prof::MovePresent);
-        if (nav_on()) {
+        if (nav_on() && !mv_.np) {
             Canvas c(p.draw_target());
             nav_drawn_ = nav_glyphs(at, 0);
             nav_.draw(c, glyphs_, nav_drawn_, 256);
@@ -40196,9 +40212,8 @@ bool App::OverSrc::paint(const Op& o, Canvas& c) const
     if (o.id == kOverNav) {
         if (c.clip().empty())
             return true;
-        a.paint_band(c);
         a.nav_drawn_ = a.nav_glyphs(a.over_at_, 0);
-        a.nav_.draw(c, a.glyphs_, a.nav_drawn_, 256);
+        a.nav_paint(c, a.top(), a.nav_drawn_, 0);
         return true;
     }
     return false;
@@ -47096,20 +47111,42 @@ NavBar::Look App::nav_glyphs(int64_t now, int y)
     return nav_.look(a, g, y, now);
 }
 
-void App::paint_band(Canvas& c)
+void App::nav_paint(Canvas& c, PageId id, const NavBar::Look& l, int oy)
 {
     Rect b = NavBar::band();
-    if (!page_gradient(top()))
+    b.y0 += oy;
+    b.y1 += oy;
+    if (!page_gradient(id))
         c.fill(b, palette(ui_scheme()).bg);
     else
-        page_ground(c, b, ui_scheme());
+        page_ground(c, b, ui_scheme(), oy);
+    NavBar::Look at = l;
+    at.y += oy;
+    nav_.draw(c, glyphs_, at, 256);
+}
+
+void App::np_leave_nav(PageId id, const NavBar::Look& l)
+{
+    Canvas c = layer_canvas(layer_[0]);
+    c.set_clip(NavBar::band());
+    nav_paint(c, id, l, 0);
+}
+
+void App::np_t8_nav()
+{
+    mv_.np_nav = !mv_.to_home && nav_on();
+    if (!mv_.np_nav)
+        return;
+    unsigned s = nav_set_of(false, mv_.to);
+    for (int i = 0; i < NavBar::kSlots; i++)
+        mv_.np_nav_look.alpha[i] = s >> i & 1 ? kOne : 0;
+    mv_.np_nav_look.custom = nav_custom();
 }
 
 void App::draw_nav(Canvas& c, int64_t now)
 {
     c.set_clip(NavBar::band());
-    paint_band(c);
-    nav_.draw(c, glyphs_, nav_glyphs(now, 0), 256);
+    nav_paint(c, top(), nav_glyphs(now, 0), 0);
 }
 
 void App::overlay_band(const Surface& dst, int64_t now)
@@ -47118,9 +47155,8 @@ void App::overlay_band(const Surface& dst, int64_t now)
         return;
     Canvas c(dst);
     c.set_clip(NavBar::band());
-    paint_band(c);
     nav_drawn_ = nav_glyphs(now, 0);
-    nav_.draw(c, glyphs_, nav_drawn_, 256);
+    nav_paint(c, top(), nav_drawn_, 0);
 }
 
 Rect App::nav_tail(Presenter& p, Rect d, int64_t now, bool was)
@@ -47148,8 +47184,7 @@ Rect App::nav_tail(Presenter& p, Rect d, int64_t now, bool was)
         return d;
     Canvas c(p.draw_target());
     c.set_clip(band);
-    paint_band(c);
-    nav_.draw(c, glyphs_, l, 256);
+    nav_paint(c, top(), l, 0);
     nav_drawn_ = l;
     return d.unite(band);
 }

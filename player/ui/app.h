@@ -3216,7 +3216,9 @@ private:
     void overlay_band(const Surface& dst, int64_t now);
     void nav_settle(int64_t now);
     NavBar::Look nav_glyphs(int64_t now, int y);
-    void paint_band(Canvas& c);
+    void nav_paint(Canvas& c, PageId id, const NavBar::Look& l, int oy);
+    void np_leave_nav(PageId id, const NavBar::Look& l);
+    void np_t8_nav();
     void draw_nav(Canvas& c, int64_t now);
     Rect nav_tail(Presenter& p, Rect d, int64_t now, bool was);
     void draw_strip(Canvas& c, int64_t now);
@@ -4779,6 +4781,8 @@ private:
         Image tile_img;
         std::vector<uint8_t> tile_keep;
         bool np = false, leave_opaque = false, arrive_opaque = false, np_whole = false, np_late = false;
+        bool np_nav = false;
+        NavBar::Look np_nav_look;
         NpForm np_form = NpForm::Page;
         NpLeave np_leave = NpLeave::Pane;
         int np_slice = 0, np_slices = 2, np_per = 1, np_hinge = 0, np_eye = 0, np_in_eye = 0, np_in_d = 1,

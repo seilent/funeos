@@ -1431,7 +1431,7 @@ void album_leave_bands(Fonts& f, const char* artist, const char* album, Rect art
     leave_band({0, rows, kPortraitW, ring}, Part::NpLArtist, r, p);
     int split = std::clamp(list.row_px(list.first_visible() + 1), ring, bottom);
     leave_band({0, ring, kPortraitW, split}, Part::NpLRow1, r, p);
-    leave_band({0, split, kPortraitW, bottom}, Part::NpLRows, r, p);
+    leave_band({0, split, kPortraitW, kPortraitH}, Part::NpLRows, r, p);
 }
 
 void detail_leave_bands(int rows, const ListView& list, int press_ring, bool press_row, std::vector<Rect>& r,
@@ -1457,7 +1457,7 @@ void detail_leave_bands(int rows, const ListView& list, int press_ring, bool pre
     for (int i = 0; i < 3; i++)
         leave_band({xs[i], r0, xs[i + 1], r1}, i == press_ring ? Part::NpLPress : rp[i], r, p);
     leave_band({0, r1, kPortraitW, rows}, Part::NpLLabel, r, p);
-    leave_band({0, rows, kPortraitW, bottom}, Part::NpLLabel, r, p);
+    leave_band({0, rows, kPortraitW, kPortraitH}, Part::NpLLabel, r, p);
     int f = list.focus_row();
     if (press_row && f >= 0)
         leave_band({0, std::max(rows, list.row_px(f)), kPortraitW, std::min(bottom, list.row_px(f + 1))},

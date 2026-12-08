@@ -9492,9 +9492,10 @@ std::string App::link_pkg_prompt() const
 LinkPkgWent App::link_pkg_went() const
 {
     sig::WentLine w;
+    sig::LeftLine l;
     LinkPkgWent r;
-    if (!sys_ || !sys_->pl_went(w) || w.seq <= sig::running_seq() || w.version == link_pkg_armed() ||
-        w.version == link_pkg_prompt())
+    if (!sys_ || !sys_->pl_went(w) || w.seq <= sig::running_seq() || (sys_->pl_left(l) && w.seq <= l.seq) ||
+        w.version == link_pkg_armed() || w.version == link_pkg_prompt())
         return r;
     if ((w.word == "battery" && sys_->battery_ok()) || (w.word == "card" && card_mounted()) ||
         (w.word == "busy" && !sys_->pl_locked()) || (w.word == "dev" && !sys_->pl_dev()))

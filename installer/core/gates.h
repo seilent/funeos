@@ -92,6 +92,8 @@ extern const char* const kOneCopyReplaced;
 extern const char* const kEraseAsk;
 extern const char* const kNoLockedRestore;
 extern const char* const kStopRelockPart;
+extern const char* const kStopRelockOld;
+extern const char* const kAndroidUnread;
 extern const char* const kKeepConnected;
 extern const char* const kA30Lost;
 extern const char* const kA30LostWriting;

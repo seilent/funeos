@@ -30,8 +30,8 @@ bool kept_record(const Journal& j);
 std::string stock_fallback(const SlotVars& s, bool stock_seen, bool stock_verified);
 
 struct StockCheck {
-    bool source_ok = false, read_ok = false;
-    std::string mismatch, why;
+    bool source_ok = false, read_ok = false, old_form = false;
+    std::string mismatch, unread, why;
     std::vector<std::string> reads;
 };
 

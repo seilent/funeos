@@ -394,14 +394,28 @@ Flow::Step Flow::r3_funeos(Adb& a, const Orientation& o)
         return stop("rows", "This installer cannot relock this NW-A105 model.");
     if (!relock_checked_) {
         wait_line("Checking Android on the player. This takes a few minutes.");
+        std::string boot = sh_text(a, "cat /proc/sys/kernel/random/boot_id");
         StockCheck c = check_stock_slot(a, *m, o, true);
         for (const std::string& l : c.reads)
             io_.log.line("stock read " + l);
         if (!c.read_ok)
-            return fail("Android's partitions did not read (" + c.why + ").");
-        if (!c.mismatch.empty())
-            return stop("relock_row", fill(kStopRelockPart, {c.mismatch, io_.ui.restore_android()}));
+            io_.log.line("stock read failed " + c.why);
+        if (boot.empty())
+            io_.log.line("stock read failed boot_id");
+        if (!c.unread.empty())
+            j_.add("relock_rows", "unread " + c.unread);
+        if (!c.read_ok || boot.empty() || !c.unread.empty())
+            return fail(fill(kAndroidUnread, {io_.ui.retry(want_ == "install")}));
+        if (c.old_form && !c.mismatch.empty())
+            return stop("relock_old",
+                        fill(kStopRelockOld, {upper_first(io_.ui.install_funeos()), io_.ui.restore_locked()}));
+        if (!c.mismatch.empty()) {
+            io_.log.line("relock_rows differ " + c.mismatch);
+            j_.add("relock_rows", "differ " + c.mismatch);
+            return stop("relock_row", fill(kStopRelockPart, {io_.ui.restore_android()}));
+        }
         relock_checked_ = true;
+        relock_boot_ = boot;
         j_.add("relock_rows", "ok");
     }
     if (!j_.has("relock_asked")) {
@@ -415,6 +429,12 @@ Flow::Step Flow::r3_funeos(Adb& a, const Orientation& o)
     if (!unit_lock(a, w))
         return w;
     std::string boot = sh_text(a, "cat /proc/sys/kernel/random/boot_id"), t = sh_text(a, "date +%s");
+    if (!boot.empty() && boot != relock_boot_) {
+        unit_unlock(a);
+        io_.log.line("boot_id " + boot + " differs from the relock check's " + relock_boot_ + ", checking again");
+        relock_checked_ = false;
+        return again();
+    }
     bool set = !boot.empty() && !t.empty() && put_text(a, run_file("funeos.restore.end"), {"fastboot " + boot + " " + t});
     unit_unlock(a);
     if (!set)

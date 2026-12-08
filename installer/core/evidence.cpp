@@ -1,10 +1,147 @@
 #include "evidence.h"
 
 #include <charconv>
+#include <cstring>
 #include <system_error>
 #include <vector>
 
 namespace fd::inst {
+
+namespace {
+
+const char* const kForm = "avb form relock ";
+
+struct RelockLines {
+    int lines = 0, kernels = 0, zeros = 0;
+    bool verdict = false;
+    std::string word, kernel;
+};
+
+bool tree_part(const std::string& p) { return p == "system" || p == "vendor"; }
+
+bool verdict_word(const std::string& w) { return w != "ok" && w.rfind("unread ", 0) != 0; }
+
+bool relock_line(const std::string& l, const std::string& p, RelockLines& g)
+{
+    std::string own = "avb " + p + " ", kernel = "avb kernel " + p + " ";
+    if (l.rfind(own, 0) == 0) {
+        g.lines++;
+        g.word = l.substr(own.size());
+        g.verdict = g.verdict || verdict_word(g.word);
+        return true;
+    }
+    if (tree_part(p) && l.rfind(kernel, 0) == 0) {
+        g.kernels++;
+        g.kernel = l.substr(kernel.size());
+        g.verdict = g.verdict || (g.kernel != "none" && verdict_word(g.kernel));
+        return true;
+    }
+    if (tree_part(p) && l.rfind("avb zero " + p + " ", 0) == 0) {
+        g.zeros++;
+        return true;
+    }
+    return false;
+}
+
+std::string part_why(const RelockLines& g, const std::string& p)
+{
+    if (g.lines != 1)
+        return std::to_string(g.lines) + " avb " + p + " lines";
+    if (g.word != "ok")
+        return g.word;
+    if (tree_part(p) && g.kernels != 1)
+        return std::to_string(g.kernels) + " avb kernel " + p + " lines";
+    if (tree_part(p) && g.kernel != "ok")
+        return "kernel " + g.kernel;
+    if (tree_part(p) && g.zeros > 1)
+        return std::to_string(g.zeros) + " avb zero " + p + " lines";
+    return "";
+}
+
+void relock_form(Adb& a, const StockModel& m, const Orientation& o, const std::vector<std::string>& parts,
+                 StockCheck& c)
+{
+    std::string cmd = "funeos-abrefill avbcheck relock", out;
+    for (const std::string& p : parts)
+        cmd += " " + p;
+    int rc = -1;
+    bool ran = sh(a, cmd + " 2>&1", out, rc, kMd5BigMs);
+    std::vector<std::string> avb;
+    for (const std::string& l : lines_of(out))
+        if (l.rfind("avb ", 0) == 0) {
+            avb.push_back(l);
+            c.reads.push_back(l);
+        }
+    std::string first = avb.empty() ? "" : avb[0], form = std::string(kForm) + "1";
+    bool any_form = false;
+    for (const std::string& l : avb)
+        any_form = any_form || l.rfind("avb form", 0) == 0;
+    if (ran && ((rc == 64 && avb.empty()) || (rc == 1 && first == "avb anchor none" && !any_form))) {
+        c.reads.push_back("avbcheck relock: no form, exit " + std::to_string(rc));
+        c.old_form = true;
+        c.mismatch = parts[0];
+        return;
+    }
+    if (first.rfind(kForm, 0) == 0 && first != form) {
+        c.reads.push_back("avbcheck relock: form " + first.substr(strlen(kForm)) + " not taken");
+        c.mismatch = parts[0];
+        return;
+    }
+    const StockRelock* vb = m.relock_row("vbmeta");
+    std::string model = "avb model " + m.id + " slot " + o.s_slot(), vbmeta = "avb vbmeta " + (vb ? vb->md5 : "");
+    std::vector<RelockLines> got(parts.size());
+    int models = 0, vbmetas = 0;
+    bool model_ok = false, vbmeta_ok = false;
+    std::string extra;
+    for (size_t i = 1; i < avb.size(); i++) {
+        const std::string& l = avb[i];
+        if (l.rfind("avb model ", 0) == 0) {
+            models++;
+            model_ok = l == model;
+            continue;
+        }
+        if (l.rfind("avb vbmeta ", 0) == 0) {
+            vbmetas++;
+            vbmeta_ok = l == vbmeta;
+            continue;
+        }
+        size_t k = 0;
+        while (k < parts.size() && !relock_line(l, parts[k], got[k]))
+            k++;
+        if (k == parts.size() && extra.empty())
+            extra = l;
+    }
+    model_ok = model_ok && models == 1;
+    vbmeta_ok = vb && vbmeta_ok && vbmetas == 1;
+    std::string run;
+    if (!ran)
+        run = a.error();
+    else if (first != form)
+        run = first.empty() ? "no avb line" : "first line " + first;
+    else if (!model_ok)
+        run = "names no " + model;
+    else if (!vbmeta_ok)
+        run = "names no " + vbmeta;
+    else if (!extra.empty())
+        run = "extra line " + extra;
+    size_t bad = 0;
+    while (bad < parts.size() && part_why(got[bad], parts[bad]).empty())
+        bad++;
+    if (ran && run.empty() && bad == parts.size() && rc == 0)
+        return;
+    bool named = ran && first == form && model_ok && vbmeta_ok;
+    for (size_t k = 0; named && rc == 1 && k < parts.size(); k++)
+        if (got[k].verdict) {
+            c.mismatch = parts[k];
+            return;
+        }
+    if (run.empty() && bad == parts.size())
+        run = "exit " + std::to_string(rc);
+    c.unread = parts[bad == parts.size() ? 0 : bad];
+    c.reads.push_back("relock unread " + c.unread + ": " + (run.empty() ? part_why(got[bad], parts[bad]) : run));
+}
+
+}
 
 FState read_f_state(Fastboot& fb, const Orientation& o)
 {
@@ -143,6 +280,8 @@ StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, b
         vendor_ok = ran && rc == 0 && named && passed;
     }
     c.source_ok = c.read_ok && vendor_ok && m4 == m.m4_os.md5;
+    std::vector<std::string> differ;
+    bool by_vbmeta = true;
     for (const StockRelock& r : m.relock) {
         if (r.name == "system" && !with_system)
             continue;
@@ -157,11 +296,23 @@ StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, b
             if (c.why.empty())
                 c.why = o.s_part(r.name) + ": " + (r.name == "vendor" ? vwhy : why);
         }
-        if (!ok || got != r.md5) {
+        if (!ok || (r.name == "vbmeta" && got != r.md5)) {
             c.mismatch = r.name;
             break;
         }
+        if (got != r.md5) {
+            differ.push_back(r.name);
+            by_vbmeta = by_vbmeta && (r.name == "boot" || r.name == "dtbo" || tree_part(r.name));
+        }
     }
+    if (c.read_ok && c.mismatch.empty() && !differ.empty()) {
+        if (by_vbmeta)
+            relock_form(a, m, o, differ, c);
+        else
+            c.mismatch = differ[0];
+    }
+    if (c.read_ok && c.mismatch.empty() && c.unread.empty() && m4 != m.m4_os.md5)
+        c.mismatch = "m4_os";
     if (m.relock.empty())
         c.mismatch = "relock rows";
     return c;

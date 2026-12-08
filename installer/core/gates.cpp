@@ -154,7 +154,9 @@ const char* const kEraseAsk =
 const char* const kNoLockedRestore =
     "Relocking the bootloader is not available: the installer does not know this Android.";
 const char* const kStopRelockPart =
-    "The installer does not know this Android ({0}), so the bootloader cannot be relocked. {1} instead.";
+    "The installer does not know this Android, so the bootloader cannot be relocked. {0} instead.";
+const char* const kStopRelockOld = "funeOS on the player is too old to check Android. {0} again, then {1}.";
+const char* const kAndroidUnread = "Android on the player did not read. {0}";
 const char* const kKeepConnected = "Do not turn the player off now. Keep it connected until this step ends.";
 const char* const kA30Lost = "The connection to the player was lost. Nothing was written. Unplug it, hold Power about "
                              "10 s, then run the installer again.";

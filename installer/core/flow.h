@@ -468,7 +468,7 @@ private:
     uint64_t noserial_at_ = 0;
     std::vector<DeviceFile> walk_;
     bool walked_ = false, hb_moved_ = false;
-    std::string hb_, lock_owner_, lock_boot_, loader_boot_, unread_id_, boot_, pid_, net_;
+    std::string hb_, lock_owner_, lock_boot_, loader_boot_, unread_id_, boot_, pid_, net_, relock_boot_;
     uint64_t hb_at_ = 0, progress_at_ = 0, alive_at_ = 0, beat_at_ = 0, polled_at_ = 0, read_at_ = 0;
     int unread_ = 0, unanswered_ = 0, left_blocked_ = 0, boots_ = 0;
     bool oem_trip_ = false;

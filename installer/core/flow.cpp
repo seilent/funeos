@@ -3183,11 +3183,15 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
         StockCheck c = check_stock_slot(a, *m, o, false);
         for (const std::string& l : c.reads)
             io_.log.line("stock read " + l);
-        if (!c.read_ok)
-            return fail("Android's partitions did not read (" + c.why + ").");
+        if (!c.read_ok) {
+            io_.log.line("stock read failed " + c.why);
+            return fail(fill(kAndroidUnread, {io_.ui.retry(want_ == "install")}));
+        }
         if (c.source_ok)
             j_.add("stock_verified");
-        if (!c.mismatch.empty()) {
+        if (!c.unread.empty()) {
+            j_.add("relock_rows", "unread " + c.unread);
+        } else if (!c.mismatch.empty()) {
             note(kNoLockedRestore);
             j_.add("relock_rows", "differ " + c.mismatch);
         }
@@ -3537,11 +3541,15 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
         StockCheck c = check_stock_slot(a, *m, o, false);
         for (const std::string& l : c.reads)
             io_.log.line("stock read " + l);
-        if (!c.read_ok)
-            return fail("Android's partitions did not read (" + c.why + ").");
+        if (!c.read_ok) {
+            io_.log.line("stock read failed " + c.why);
+            return fail(fill(kAndroidUnread, {io_.ui.retry(want_ == "install")}));
+        }
         if (c.source_ok)
             j_.add("stock_verified");
-        if (!c.mismatch.empty()) {
+        if (!c.unread.empty()) {
+            j_.add("relock_rows", "unread " + c.unread);
+        } else if (!c.mismatch.empty() && !c.old_form) {
             note(kNoLockedRestore);
             j_.add("relock_rows", "differ " + c.mismatch);
         }

@@ -114,6 +114,7 @@ public:
     void respan(const glproto::Span* s, size_t n);
     void ahead(const uint16_t* keys, int n, int64_t cap);
     bool ahead_owed() const;
+    int64_t ahead_bytes() const;
     bool span_only(uint32_t seq);
     const glproto::Spans& tail() const;
 #ifndef FD_ALSA

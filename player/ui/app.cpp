@@ -794,7 +794,6 @@ constexpr int kLeaveRetries = 3;
 constexpr int kWholeDecays = 3;
 #ifdef FD_GL
 constexpr int kGpuBandRows = 160, kGpuPostBands = 48;
-constexpr int64_t kGpuPostSlackNs = 1000000;
 constexpr const char* kPanSlots[] = {"QpL0", "QpL1", "MenuL0", "MenuL1", "PanRing"};
 constexpr int64_t kGpuAheadMs = 16;
 constexpr int64_t kNpExitWaitMs = 1000;
@@ -4832,8 +4831,7 @@ void App::gpu_pan_half()
 void App::gpu_pan_bands()
 {
     Scope scope(Fit::Std, "home");
-    int64_t t0 = prof::mono_ns(), vbl = gpu_p_ ? gpu_p_->gpu_vblank(t0) : -1,
-            end = vbl < 0 ? -1 : vbl - kGpuPostSlackNs;
+    int64_t t0 = prof::mono_ns(), end = backend_.post_end(t0);
     int units = 0;
     const MipView* views[4] = {&lq_.l0, &lq_.l1, &lm_.l0, &lm_.l1};
     auto owed = [&] { return (qp_band_ >= 0 && qp_band_ < qp1_.r.y1) || menu_band_ < menu1_.r.y1; };
@@ -30558,6 +30556,7 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
 {
     shows_++;
     o.seq = frame_seq_;
+    o.tick = tick_ns_;
     o.cpu = o.cpu || (nav_on() && !stack_.empty());
 #ifndef FD_ALSA
     if (shot_show_)

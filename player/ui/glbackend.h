@@ -467,6 +467,7 @@ public:
     bool scheme_holding() const { return scheme_held_; }
     void scheme_end() { scheme_hold_ = scheme_held_ = false; }
     bool after() const { return p_ && p_->gpu_after(); }
+    int64_t post_end(int64_t t0) const;
     bool gpu_off() const { return (p_ && p_->gpu_off()) || (twins_ && twins_->bad()); }
     bool gpu_ready() const { return p_ && p_->gpu_up(); }
     void lost();
@@ -766,7 +767,8 @@ private:
     int set_key(uint16_t layer) const;
     bool in_sets(uint16_t layer) const;
     void union_keys(std::vector<uint16_t>& out) const;
-    int64_t warm_up(int64_t& budget, int64_t left, bool frame);
+    int64_t warm_up(int64_t& budget, int64_t left, bool frame, int64_t end = -1);
+    bool warm_late(int64_t& budget, int64_t paint, int64_t copy) const;
     void warm_rest();
     void warm_spans();
     int64_t paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
@@ -871,7 +873,8 @@ private:
     PanHalf half_[2];
     std::vector<uint32_t> flats_, strip_col_;
     int64_t part_put_ = 0, put_owed_ = 0;
-    int64_t scratch_paint_ns_ = 0, scratch_copy_ns_ = 0;
+    int64_t scratch_paint_ns_ = 0, scratch_copy_ns_ = 0, band_ns_ = 0, band_b_ = 0, copy_ns_ = 0, copy_b_ = 0;
+    int64_t warm_end_ = -1, show_tick_ = -1;
     Src src_;
     Run run_;
     GpuPaths paths_;

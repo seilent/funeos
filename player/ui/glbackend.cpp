@@ -954,13 +954,37 @@ bool GlBackend::warm_owed() const
     return false;
 }
 
-int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame)
+int64_t GlBackend::post_end(int64_t t0) const
+{
+    int64_t vbl = p_ ? p_->gpu_vblank(t0) : -1;
+    if (vbl < 0 || show_tick_ < 0)
+        return -1;
+    return std::min(vbl, show_tick_ + kFrameNs) - kGpuPostSlackNs;
+}
+
+bool GlBackend::warm_late(int64_t& budget, int64_t paint, int64_t copy) const
+{
+    if (warm_end_ < 0)
+        return false;
+    int64_t now = prof::mono_ns();
+    budget = std::min(budget, kGpuUpRate * std::max<int64_t>(warm_end_ - now, 0) / 1000000);
+    if (budget <= 0)
+        return true;
+    if (((paint && !band_b_) || (copy && !copy_b_)) &&
+        paint + copy > 2 * (int64_t)gl::kScreenSlotW * kGpuPageBand * (int64_t)sizeof(uint32_t))
+        return true;
+    int64_t ns = (band_b_ ? band_ns_ * paint / band_b_ : 0) + (copy_b_ ? copy_ns_ * copy / copy_b_ : 0);
+    return now + ns > warm_end_;
+}
+
+int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t end)
 {
     uint64_t sent = table_.upload();
     bool mapped = false;
+    warm_end_ = end;
     for (Warm owner : kWarmOrder)
         for (WarmSet& w : sets_)
-            for (size_t i = 0; w.owner == owner && i < w.ids.size() && budget > 0; i++) {
+            for (size_t i = 0; w.owner == owner && i < w.ids.size() && budget > 0 && !warm_late(budget, 0, 0); i++) {
                 if (w.miss[i] == pool_gen_ + 1)
                     continue;
                 int k = set_key(w.ids[i]);
@@ -970,6 +994,8 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame)
                     k = a ? a : k;
                 }
                 if (!k)
+                    continue;
+                if (end >= 0 && table_.bufs(k) == 1 && std::find(posted_.begin(), posted_.end(), k) != posted_.end())
                     continue;
                 warm_bind_ = frame;
                 bool bound = k > 0 && bind(k, 2);
@@ -1003,6 +1029,7 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame)
                 if (std::find(cur_.begin(), cur_.end(), k) == cur_.end())
                     warm_aside_ += table_.upload() - was;
             }
+    warm_end_ = -1;
     if (mapped)
         warm_spans();
     return (int64_t)(table_.upload() - sent);
@@ -2098,10 +2125,20 @@ void GlBackend::master_warm(const FrameSources& src, uint16_t layer, uint32_t ve
         return;
     MasterRec& m = master_[(size_t)key];
     master_sync(key, r, version);
-    if (gpu_half(key))
-        upload_half(key, m, budget);
-    else
-        upload(key, m.l, budget);
+    int64_t chunk = (int64_t)shape(key).w * kGpuPageBand * (int64_t)sizeof(uint32_t);
+    for (bool more = true; more;) {
+        int64_t part = warm_end_ < 0 ? budget : std::min(budget, chunk), was = part;
+        int64_t t0 = warm_end_ < 0 ? 0 : prof::mono_ns();
+        uint64_t at = table_.upload();
+        bool done = gpu_half(key) ? upload_half(key, m, part) : upload(key, m.l, part);
+        budget -= was - part;
+        int64_t sent = (int64_t)(table_.upload() - at);
+        if (warm_end_ >= 0 && sent > 0) {
+            copy_ns_ = prof::mono_ns() - t0;
+            copy_b_ = sent;
+        }
+        more = warm_end_ >= 0 && sent > 0 && !done && budget > 0 && !warm_late(budget, 0, std::min(budget, chunk));
+    }
 }
 
 void GlBackend::masters_ahead(const FrameSources& src, int64_t& budget)
@@ -2172,7 +2209,8 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
         return;
     }
     int64_t room = (rest_paint_ || lead) && !joint_ && left > 0 ? std::max(left, bytes) : left;
-    if (room < bytes || (!lead && budget < up_bytes + (joint_ ? bytes : 0)) || !takes(key, id, e.version))
+    if (warm_late(budget, bytes, up_bytes) || room < bytes || (!lead && budget < up_bytes + (joint_ ? bytes : 0)) ||
+        !takes(key, id, e.version))
         return;
     int cls = gpu_key_def(key).cls;
     Layer& sc = scratch_[(size_t)cls];
@@ -2189,6 +2227,8 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
     }
     int64_t t1 = prof::mono_ns();
     scratch_paint_ns_ += t1 - t0;
+    band_ns_ = t1 - t0;
+    band_b_ = bytes;
     r.calls++;
     r.waits = a != Painted::Done;
     r.wait_ver = e.version;
@@ -2203,7 +2243,10 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
         return;
     prof::Scope pc(prof::Copy);
     int64_t up = gl_pan_cover_rect(v, v.r.grow(1), wr.px, wr.n, wr.stride, wr.fold);
-    scratch_copy_ns_ += prof::mono_ns() - t1;
+    int64_t t2 = prof::mono_ns();
+    scratch_copy_ns_ += t2 - t1;
+    copy_ns_ = t2 - t1;
+    copy_b_ = std::max(up, up_bytes);
     Rect paid{0, 0, slot.w, slot.h};
     wrote(key, {0, 0, t.w, t.h}, true, up, &paid);
     budget -= std::max(up, up_bytes);
@@ -2235,13 +2278,16 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         band_ = Layer(w, kGpuPageBand);
     uint16_t layer = layer_of(key);
     for (int done = rows(key, id, e.version); done < h + 2;) {
+        if (warm_late(budget, 0, 0))
+            return;
         int n = joint_ ? band_rows(w + 2, budget / 2, budget / 2) : band_rows(w + 2, left, budget);
         if (n < 1)
             return;
         int y0 = done > 0 ? done - 1 : 0, y1 = std::min(y0 + n, h);
         int r0 = y0 ? y0 + 1 : 0, r1 = y1 == h ? h + 2 : y1 + 1;
         int64_t bytes = (int64_t)w * (y1 - y0) * (int64_t)sizeof(uint32_t), up_bytes = (int64_t)(w + 2) * (r1 - r0) * 4;
-        if (left < bytes || budget < up_bytes + (joint_ ? bytes : 0) || !takes(key, id, e.version, done > 0))
+        if (warm_late(budget, bytes, up_bytes) || left < bytes || budget < up_bytes + (joint_ ? bytes : 0) ||
+            !takes(key, id, e.version, done > 0))
             return;
         Painted a = Painted::Gone;
         int64_t t0 = prof::mono_ns();
@@ -2256,6 +2302,8 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         }
         int64_t t1 = prof::mono_ns();
         scratch_paint_ns_ += t1 - t0;
+        band_ns_ = t1 - t0;
+        band_b_ = bytes;
         r.calls++;
         left = std::max<int64_t>(left - bytes, 0);
         painted_ += bytes;
@@ -2271,7 +2319,10 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         prof::Scope pc(prof::Copy);
         int64_t up = gl_pan_cover_rect(v, Rect{e.r.x0 - 1, e.r.y0 - 1 + r0, e.r.x1 + 1, e.r.y0 - 1 + r1}, wr.px, wr.n,
                                        wr.stride, wr.fold);
-        scratch_copy_ns_ += prof::mono_ns() - t1;
+        int64_t t2 = prof::mono_ns();
+        scratch_copy_ns_ += t2 - t1;
+        copy_ns_ = t2 - t1;
+        copy_b_ = std::max(up, up_bytes);
         Rect paid{0, r0, slot.w, y1 == h ? slot.h : r1};
         wrote(key, {0, r0, w + 2, r1}, y1 == h, up, &paid);
         budget -= std::max(up, up_bytes);
@@ -2325,8 +2376,13 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
             Rect& part = r.left.r[0];
             int64_t row = (int64_t)(part.x1 - part.x0) * (int64_t)sizeof(uint32_t);
             int n = (int)std::min<int64_t>(part.y1 - part.y0, left / row);
+            bool paced = warm_end_ >= 0;
+            n = paced ? std::min(n, kGpuPageBand) : n;
             Rect band{part.x0, part.y0, part.x1, part.y0 + n};
+            if (warm_late(budget, row * n, 0))
+                return;
             Painted a;
+            int64_t t0 = paced ? prof::mono_ns() : 0;
             {
                 prof::Scope pp(prof::Paint);
                 Canvas c(r.px);
@@ -2335,6 +2391,10 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
                 c.set_keyed(e.keyed);
                 c.set_clip(lb);
                 a = src.content(layer, r.want, c, -e.r.x0, -e.r.y0, 256);
+            }
+            if (paced) {
+                band_ns_ = prof::mono_ns() - t0;
+                band_b_ = row * n;
             }
             r.calls++;
             r.dirty = true;
@@ -2376,15 +2436,16 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
     GpuSlotSize slot = shape(key);
     if (r.t.w > slot.w || r.t.h > slot.h)
         return;
-    int64_t urow = (int64_t)r.t.w * (int64_t)sizeof(uint32_t);
-    if (budget < urow)
+    int64_t urow = (int64_t)r.t.w * (int64_t)sizeof(uint32_t), chunk = urow * kGpuPageBand;
+    if (warm_late(budget, 0, std::min(budget, chunk)) || budget < urow)
         return;
     GpuSpan ts{&r.log, all, Rect{0, 0, r.t.w, r.t.h}, true};
     SlotDamage sd = ts.damage();
     GpuWrite wr;
     if (!write(key, id, r.ram, r.both, wr, true, &sd))
         return;
-    SpanRows sr = span_rows(wr, r.t.w, r.t.h, slot, budget, urow, ts.cols);
+    SpanRows sr = span_rows(wr, r.t.w, r.t.h, slot, warm_end_ < 0 ? budget : std::min(budget, chunk), urow, ts.cols);
+    int64_t c0 = warm_end_ < 0 ? 0 : prof::mono_ns();
     prof::Scope pc(prof::Copy);
     int64_t up = 0;
     for (int i = 0; i < sr.n; i++)
@@ -2392,13 +2453,18 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
                                 Rect{r.v.r.x0 - 1 + sr.x0[i], r.v.r.y0 - 1 + sr.y0[i], r.v.r.x0 - 1 + sr.x1[i],
                                      r.v.r.y0 - 1 + sr.y0[i] + sr.rows[i]},
                                 wr.px, wr.n, wr.stride, wr.fold);
+    if (warm_end_ >= 0) {
+        copy_ns_ = prof::mono_ns() - c0;
+        copy_b_ = std::max(up, urow);
+    }
     wrote(key, sr.dirty(r.t.w), sr.done, up, &sr.paid);
     if (sr.done)
         r.both = false;
-    if (layer == kNpText0 || layer == kNpText0 + 1 || layer == kNpRest || layer == kTailNpRest1)
+    if ((sr.done || warm_end_ < 0) &&
+        (layer == kNpText0 || layer == kNpText0 + 1 || layer == kNpRest || layer == kTailNpRest1))
         ink_scan(key, r.v, {}, id, r.ram);
     budget -= std::max(up, urow);
-    if (sr.done && writing && !r.left.empty())
+    if ((sr.done && writing && !r.left.empty()) || (!sr.done && warm_end_ >= 0))
         paint_twin(key, r, src, budget, left);
 }
 
@@ -3301,6 +3367,20 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                 posted_ = cur_;
             }
             h.posted(seq);
+            if (warm_owed()) {
+                int64_t t0 = prof::mono_ns(), until = post_end(t0);
+                int64_t budget = until < 0 ? 0 : kGpuUpRate * std::max<int64_t>(until - t0, 0) / 1000000;
+                if constexpr (board::kGlUpSpans > 0)
+                    budget = std::min(budget, kGpuUpTick - table_.ahead_bytes());
+                if (budget > 0) {
+                    int64_t up = warm_up(budget, budget, true, until);
+                    GpuUps& u = ups_ring_[(ups_at_ - 1) % std::size(ups_ring_)];
+                    if (seq && log_info_on() && u.seq == seq) {
+                        u.post = up;
+                        u.post_ns = prof::mono_ns() - t0;
+                    }
+                }
+            }
             run.post_stale = stale.any();
             run.land = o.land;
             gl_mark_stale(f, stale);
@@ -3376,6 +3456,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
 Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o)
 {
     scheme_held_ = false;
+    show_tick_ = o.tick;
     if (o.commit) {
         f.damage = cpu_.diff(f, src, o.extra);
         if (f.damage.empty() && !due_)

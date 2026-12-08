@@ -56,7 +56,7 @@ struct ShowOpts {
     bool cpu = false, land = false, cold = false, sole = false, hold_cpu = false;
     uint32_t probe = 0;
     uint64_t seq = 0;
-    int64_t lead = -1;
+    int64_t lead = -1, tick = -1;
 };
 
 template <class P, class = void> inline constexpr bool kRowsOut = false;

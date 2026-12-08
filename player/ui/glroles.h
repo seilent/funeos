@@ -51,7 +51,7 @@ struct GpuPaths {
 
 struct GpuUps {
     uint32_t seq = 0;
-    int64_t warm = 0, room = 0, room_used = 0, lower = -1;
+    int64_t warm = 0, room = 0, room_used = 0, lower = -1, post = 0, post_ns = 0;
 };
 
 #ifdef FD_GL
@@ -67,6 +67,7 @@ constexpr int64_t kGpuBeginMs = board::kGpuBeginMs;
 constexpr int kGpuHolds = board::kGpuHolds;
 constexpr int64_t kGpuPaintRate = board::kGpuPaintRate;
 constexpr int64_t kGpuPaintTick = board::kGpuPaintTick;
+constexpr int64_t kGpuPostSlackNs = 1000000;
 #else
 constexpr int64_t kGpuUpTick = 462080;
 constexpr int64_t kGpuBeginMs = 50;

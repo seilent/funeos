@@ -2,6 +2,7 @@ declare -A dmg=([a50-1.02]=NW-A50_V1_02.dmg [a30-1.20]=NW-A30_V1_20.dmg [zx300-2
 declare -A sonykey=([a50-1.02]=nw-a50 [a30-1.20]=nw-a30 [zx300-2.02]=nw-zx300)
 stockfiles=$here/stockfiles.txt
 btmods=(bluetooth.ko rfcomm.ko hci_vhci.ko)
+wifimods=(compat.ko cfg80211.ko mtk_wmt_wifi_soc.ko wlan_mt.ko)
 mapfile -t oots < <(awk '$1 == "rebuilt" && NF == 4 {print $2}' "$here/kmod/stock.txt")
 guarded=(optproc_for_boot.sh optproc_for_boot_1291.sh optproc_for_updater.sh optproc_for_updater_1291.sh
     sony_tovis_updater.sh cxd3778gf_ucom_fwupdate.sh cxd3778gf_ucom_fwerase.sh nfc_cxd225x_updater.sh)
@@ -141,7 +142,7 @@ a30_unpacked() {
 
 a30_kmod() {
     a30_unpacked
-    "$repo/build/a30/kmod/build.sh" "$u/$kern/part" || die "build/a30/kmod/build.sh $u/$kern/part failed"
+    "$repo/build/a30/kmod/build.sh" "$u/$kern/part" wifi || die "build/a30/kmod/build.sh $u/$kern/part wifi failed"
 }
 
 a30_info() {
@@ -199,6 +200,9 @@ hook_kernel() {
             for f in "${btmods[@]}"; do
                 [[ -f $km/modules/$f ]] || die "no $km/modules/$f, run build/a30/fw.sh kmod"
             done
+            for f in "${wifimods[@]}"; do
+                [[ -f $km/wifi/modules/$f ]] || die "no $km/wifi/modules/$f, run build/a30/fw.sh kmod"
+            done
             for f in "${oots[@]}"; do
                 [[ -f $km/rebuilt/$f && $(md5sum < "$km/stock/modules/$f" | cut -c1-32) == \
                     $(awk -v m="$f" '$1 == "module" && $2 == m {print $3}' "$here/kmod/stock.txt") ]] ||
@@ -246,6 +250,9 @@ hook_kernel() {
             add 755 "$bt/bin/funeos-stpbt" usr/libexec/funeos-bt/funeos-stpbt bt
             for f in "${btmods[@]}"; do
                 add 644 "$km/modules/$f" "usr/libexec/funeos-bt/$f" kmod
+            done
+            for f in "${wifimods[@]}"; do
+                add 644 "$km/wifi/modules/$f" "usr/libexec/funeos-wifi/$f" kmod
             done
             : > "$dir/oot.txt"
             for f in "${oots[@]}"; do
@@ -435,6 +442,19 @@ hook_verify_extra() {
         cmp -s "$t/rn$l" "$repo/build/a30/rootfs$l" || die "kCodecLoader ${l:-unread} is not an empty file of the a30 overlay in the image"
     [[ -L $t/rn/system/lib/modules && $(readlink "$t/rn/system/lib/modules") == /lib/modules ]] ||
         die "system/lib/modules is not a link to /lib/modules"
+    for p in etc/firmware:/system/etc/firmware etc/resolv.conf:/run/resolv.conf; do
+        [[ -L $t/rn/${p%%:*} && $(readlink "$t/rn/${p%%:*}") == "${p#*:}" ]] || die "${p%%:*} is not a link to ${p#*:}"
+    done
+    for f in "${wifimods[@]}"; do
+        cmp -s "$t/rn/usr/libexec/funeos-wifi/$f" "$km/wifi/modules/$f" ||
+            die "usr/libexec/funeos-wifi/$f in the image is not the build's $km/wifi/modules/$f"
+        [[ ! -e $t/rn/lib/modules/$f && ! -L $t/rn/lib/modules/$f ]] ||
+            die "lib/modules/$f is in the image, where wmt_loader gives it one try at S11"
+    done
+    m=$(awk '$1 == "order" {$1 = ""; print substr($0, 2)}' "$here/kmod/wifi.txt")
+    h=$(sed -n 's/^mtmods="\(.*\)"$/\1/p' "$t/rn/usr/libexec/funeos-wifi/funeos-wifi")
+    [[ -n $m && $m == "${wifimods[*]}" && -n $h && $m == "${h// /.ko }.ko" ]] ||
+        die "build/a30/kmod/wifi.txt order '$m', hooks.sh wifimods '${wifimods[*]}' and the helper's mtmods '$h' differ"
     for p in usr/bin/adbon sbin/usb_adb_enable.sh dev/usb-ffs; do
         [[ ! -e $t/rn/$p && ! -L $t/rn/$p ]] || die "$p is in the image, the a30's adb is funeos-adb on the android_usb gadget"
     done
@@ -586,7 +606,10 @@ EOF
     n=$(awk '$2 != "link" {n++} END {print n + 0}' "$stockfiles")
     echo "fw-$b: board a30, trust $(cat "$t/rn/etc/funeos/trust"), marker $(cat "$t/rn/etc/funeos/testkey")," \
         "$([[ $devroot == 1 ]] && echo "the dev root mark" || echo "no dev root mark"), kCodecLoader" \
-        "$l empty, system/lib/modules a link to /lib/modules, S05adb the a30's with no adbon, usb_adb_enable.sh or usb-ffs," \
+        "$l empty, system/lib/modules a link to /lib/modules, etc/firmware a link to /system/etc/firmware," \
+        "etc/resolv.conf a link to /run/resolv.conf, ${wifimods[*]} the build's in usr/libexec/funeos-wifi in the order" \
+        "of kmod/wifi.txt and the helper's mtmods, none in" \
+        "lib/modules, S05adb the a30's with no adbon, usb_adb_enable.sh or usb-ffs," \
         "gl at $g, usr/bin/funeos-gl 0:0 755, libMali_linux.so md5 $v, $n stock files at their build/a30/stockfiles.txt" \
         "sha256, $(awk '{print $1, $2}' "$dir/oot.txt" | paste -sd, | sed 's/,/, /g') as oot.txt names," \
         "the kmod/stock.txt load rows the insmod order of S10, wmt_loader, S12 and funeos-bt," \

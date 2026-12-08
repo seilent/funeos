@@ -44,10 +44,11 @@ usage: build/a30/fw.sh unpack
        build/a30/fw.sh info [IMG]
        build/a30/fw.sh imglist
 Stock: \$FUNEOS_WORK/sony-a30/ (the mirror's link to \$FUNEOS_STOCK_WORK/sony-a30/), Sony's public updates by the sha256
-of build/a30/stock.txt; unpack writes \$FUNEOS_WORK/a30-sony/. kmod builds the Bluetooth modules from the unpacked ZX300
-2.02 parts into \$FUNEOS_A30_KERNEL_OUT (build/a30/kmod/build.sh), with Sony's modules beside them. rootfs packs
-system.img: our own rootfs, ext4 with no journal over the android partition less its last 4096 bytes, which hold the
-stamp funeos-system <UUID> <blocks>, with the stock files of build/a30/stockfiles.txt in its system dir. pack writes
+of build/a30/stock.txt; unpack writes \$FUNEOS_WORK/a30-sony/. kmod builds the Bluetooth and Wi-Fi modules from the
+unpacked ZX300 2.02 parts into \$FUNEOS_A30_KERNEL_OUT (build/a30/kmod/build.sh), with Sony's modules beside them.
+rootfs packs system.img: our own rootfs, ext4 with no journal over the android partition less its last 4096 bytes,
+which hold the stamp funeos-system <UUID> <blocks>, with the stock files of build/a30/stockfiles.txt in its system dir
+and the Wi-Fi modules beside the Wi-Fi helper in usr/libexec/funeos-wifi. pack writes
 boot.img, the ZX300 2.02 boot with our early ramdisk, which mounts the stamped android partition read only and
 switches to it, and tz.img. With FUNEOS_A30_DEVROOT=1 the ramdisk instead binds the tree at funeos-root on Sony's
 system partition as the root, the rootfs carries the dev root mark etc/funeos/devroot, which starts adb at every boot

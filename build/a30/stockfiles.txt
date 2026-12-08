@@ -13,6 +13,7 @@ system/lib/libcxxrt.so.1 a50-1.02:ramdisk/lib/libcxxrt.so.1 20306bc0fb47f1611cec
 system/etc/firmware/WMT_SOC.cfg a50-1.02:system/etc/firmware/WMT_SOC.cfg f4a59b622a4e0c1470e475ce33f3edae43b27f1fbdeba54dc7cf07503d132880
 system/etc/firmware/ROMv2_lm_patch_1_0_hdr.bin a50-1.02:system/etc/firmware/ROMv2_lm_patch_1_0_hdr.bin d04903ffaa7ace69e4b050ea85a01676653f7131359f1be15c057d341dbdc538
 system/etc/firmware/ROMv2_lm_patch_1_1_hdr.bin a50-1.02:system/etc/firmware/ROMv2_lm_patch_1_1_hdr.bin d27ea073a765e6a1f00984176c409792c4ccaac58152826fbd8f223d7bca659a
+system/etc/firmware/WIFI_RAM_CODE_8590 a50-1.02:system/etc/firmware/WIFI_RAM_CODE_8590 04a7df36acf7f366218d8809d3d299cc82127c2afe411b9f00fc2d2482e94df2
 system/usr/share/audio_dac/ov_1291.tbl a50-1.02:system/usr/share/audio_dac/ov_1291.tbl 3000a4edb25f30f54f2e6e930db507fb984faea3d08dd4c39580da73512ea890
 system/usr/share/audio_dac/tc_1291.tbl a50-1.02:system/usr/share/audio_dac/tc_1291.tbl 3dfd8d0c30624b2cb9be81699c4fbe717fb2454ea8f7b83839a411ce90971ff7
 lib/modules/mtk_wmt_detect.ko zx300-2.02:system/lib/modules/mtk_wmt_detect.ko e421f51f7d1b6720588bcffbdc6467acd4f7e484ab86beb14ae6424396771d9e

@@ -118,7 +118,8 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `adbd` | libmincrypt | `android-4.2.2_r1` | BSD-3-Clause | https://android.googlesource.com/platform/system/core/+/refs/tags/android-4.2.2_r1/libmincrypt | `rsa.c`, `rsa_e_3.c`, `rsa_e_f4.c`, `sha.c`, `NOTICE` |
 | `e2fsck`, `mke2fs` (NW-A105, DX160) | e2fsprogs | 1.47.1 | GPL-2.0-only; `lib/ext2fs`, `lib/e2p` LGPL-2.0-only; `lib/uuid` BSD-3-Clause; `lib/et`, `lib/ss` MIT | https://e2fsprogs.sourceforge.net/ | `e2fsprogs-1.47.1.tar.xz` (built by `build/pkg/e2fsprogs.sh a64`) |
 | `e2fsck`, `mke2fs`, `tune2fs` (NW-A30 series) | e2fsprogs | 1.47.1 | GPL-2.0-only; `lib/ext2fs`, `lib/e2p` LGPL-2.0-only; `lib/uuid` BSD-3-Clause; `lib/et`, `lib/ss` MIT | https://e2fsprogs.sourceforge.net/ | `e2fsprogs-1.47.1.tar.xz` (built by `build/pkg/e2fsprogs.sh a32`) |
-| `wpa_supplicant` | wpa_supplicant, custom config | 2.12 | BSD-3-Clause | https://w1.fi/wpa_supplicant/ | `wpa_supplicant-2.12.tar.gz` (built by `build/pkg/wpa_supplicant.sh` with `FUNEOS_PKG_ARCH=a64`) |
+| `wpa_supplicant` (NW-A105, DX160) | wpa_supplicant, custom config | 2.12 | BSD-3-Clause | https://w1.fi/wpa_supplicant/ | `wpa_supplicant-2.12.tar.gz` (built by `build/pkg/wpa_supplicant.sh` with `FUNEOS_PKG_ARCH=a64`) |
+| `wpa_supplicant` (NW-A30 series) | wpa_supplicant, custom config | 2.12 | BSD-3-Clause | https://w1.fi/wpa_supplicant/ | `wpa_supplicant-2.12.tar.gz` (built by `build/pkg/wpa_supplicant.sh` with `FUNEOS_PKG_ARCH=a32`) |
 | `wpa_supplicant` | libnl | 3.12.0 | LGPL-2.1-only | https://github.com/thom311/libnl | `libnl-3.12.0.tar.gz` (built by `build/pkg/libnl.sh`) |
 | `btattach`, `btmgmt` (NW-A105, DX160) | BlueZ tools | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` |
 | `btattach`, `btmgmt` (NW-A30 series) | BlueZ tools | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` (built by `BOARD=a30 player/bt/build.sh`) |
@@ -208,8 +209,9 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
 | Linux, Sony's ZX300 2.02 kernel, as found (the zImage in `boot.img`) | 3.10.26 | GPL-2.0-only | https://prodgpl.blob.core.windows.net/download/Audio/NW-ZX300/linux-kernel-3.10.26.tar.gz (Sony's NW-ZX300 kernel source) | `nw-zx300-linux-kernel-3.10.26.tar.gz` (sha256 `9ca98ce647656fdc3d8da3d5fdfb9353ac6d230f47e5ff962d244fe060a03442`) |
-| funeOS module build and patches (`build/a30/kmod/`: the Bluetooth and `wm_key` patches, the build scripts and the module checks), with the tarballs below the source of every module patched or rebuilt here | this repo | GPL-2.0-only | this repo | `funeos-a30-kmod.tar.gz` |
+| funeOS module build and patches (`build/a30/kmod/`: the Bluetooth, Wi-Fi and `wm_key` patches, the build scripts and the module checks), with the tarballs below the source of every module patched or rebuilt here | this repo | GPL-2.0-only | this repo | `funeos-a30-kmod.tar.gz` |
 | `bluetooth.ko`, `rfcomm.ko`, `hci_vhci.ko` (`/usr/libexec/funeos-bt/`), patched (`build/a30/kmod/patches/bt/`: the local extended features read stops at page 1) | 3.10.26 | GPL-2.0-only | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/linux-kernel-3.10.26.tar.gz (Sony's NW-A57 kernel source, the tree every module here is built in) | `nw-a57-linux-kernel-3.10.26.tar.gz` (sha256 `3aef2bdcc4ecd43ab9fed0f038fa384e2515c58851573908dc8b1743febb1609`), `funeos-a30-kmod.tar.gz` (`build/a30/kmod/`: the patches, the build scripts and the module checks) |
+| `compat.ko`, `cfg80211.ko`, `wlan_mt.ko` (`/usr/libexec/funeos-wifi/`), built from the backports tree in the NW-A57 kernel source, `wlan_mt.ko` patched (`build/a30/kmod/patches/wifi-nowext.patch`, `wifi-testmode.patch`: it builds with no wireless extensions and with the backports test mode option), and `mtk_wmt_wifi_soc.ko` (`/usr/libexec/funeos-wifi/`), built from the same source | 3.10.26, backports 3.17.1-1 | GPL by the `MODULE_LICENSE` of each source: `compat.ko` (`backports-3.17.1-1/compat/main.c:22`), `cfg80211.ko` (`backports-3.17.1-1/net/wireless/core.c:34`), `wlan_mt.ko` (`backports-3.17.1-1/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_init.c:712`); `mtk_wmt_wifi_soc.ko` Dual BSD/GPL (`drivers/misc/mediatek/conn_soc/common/linux/pub/wmt_chrdev_wifi.c:34`) | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/linux-kernel-3.10.26.tar.gz (`backports-3.17.1-1/`, `drivers/misc/mediatek/conn_soc/common/`) | `nw-a57-linux-kernel-3.10.26.tar.gz`, `funeos-a30-kmod.tar.gz` |
 | `mtk_wmt_detect.ko`, `mtk_stp_wmt_soc.ko`, `mtk_stp_bt_soc.ko` (`/lib/modules`), Sony's ZX300 2.02 modules, as found; the build rebuilds each from the NW-A57 kernel source and checks its code and data equal | 3.10.26 | GPL by modinfo, `mtk_stp_bt_soc.ko` Dual BSD/GPL | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/linux-kernel-3.10.26.tar.gz (`drivers/misc/mediatek/common_detect/`, `drivers/misc/mediatek/conn_soc/common/`) | `nw-a57-linux-kernel-3.10.26.tar.gz`, `funeos-a30-kmod.tar.gz` |
 | `wm_key.ko`, `icx_carddet.ko`, `icx_usbconn.ko` (`/lib/modules`), built out of tree from Sony's `icx_key`, `icx_carddet` and `icx_usbconn` sources against the NW-A57 kernel source, `wm_key.ko` patched (`build/a30/kmod/patches/icx_key/`: its probe marks each key channel's resume status unread, as Sony's ZX300 2.02 module does); Sony's ZX300 2.02 module ships where its bytes equal the build, the build's where they differ | 3.10.26 | GPL by modinfo | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/ (Sony's NW-A57 package set) | `icx_key.tar.gz` (sha256 `477e7e8cdfab2694b1613f5c2456a64ad89ee16277d80f03a67a746ddf262eba`), `icx_carddet.tar.gz` (sha256 `da297aa03a71e67c206050b01d192e3816284f16b077a001233a7ed35f6091eb`), `icx_usbconn.tar.gz` (sha256 `a6f33fbaf027cf5a714809b9e97897047077acc7f579c94cd8aff724e212e9ff`), `nw-a57-linux-kernel-3.10.26.tar.gz`, `funeos-a30-kmod.tar.gz` |
 
@@ -231,7 +233,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `/usr/share/alsa/` (V1, R1, AP80) | alsa-lib 1.2.16.1 `src/conf/` | LGPL-2.1-or-later |
 | `/etc/inittab` (V1, R1) | Buildroot 2020.02.1 `package/busybox/inittab` (Copyright (C) 2001 Erik Andersen) | GPL-2.0-or-later |
 | `/etc/mdev.conf` (V1, R1) | Buildroot 2020.02.1 `package/busybox/mdev.conf` | GPL-2.0-or-later |
-| `/usr/libexec/funeos-wifi/udhcpc.script` (V1, R1, NW-A105, DX160) | Buildroot 2020.02.1 `package/busybox/udhcpc.script` | GPL-2.0-or-later |
+| `/usr/libexec/funeos-wifi/udhcpc.script` (V1, R1, NW-A105, DX160, NW-A30 series) | Buildroot 2020.02.1 `package/busybox/udhcpc.script` | GPL-2.0-or-later |
 | `/etc/mke2fs.conf` (NW-A105, DX160, NW-A30 series) | e2fsprogs 1.47.1 `misc/mke2fs.conf.in`, trimmed | GPL-2.0-only |
 
 ## CA Certificates (TempoTec V1, HiBy R1, Sony NW-A105 and iBasso DX160)
@@ -312,8 +314,8 @@ These parts of the images are not built here.
     Project, by Sony's notice in that system (`/system/etc/NOTICE.html.gz`)
   - the Arm Mali user driver `libMali_linux.so`, MediaTek's connectivity tools `wmt_loader` and `6620_launcherA`, and
     from its boot ramdisk `libc++.so.1.0` and `libcxxrt.so.1`: neither the files nor Sony's notice state a license
-  - the connectivity firmware (`WMT_SOC.cfg`, `ROMv2_lm_patch_1_0_hdr.bin`, `ROMv2_lm_patch_1_1_hdr.bin`) and the
-    codec tables `ov_1291.tbl` and `tc_1291.tbl`, with no license text
+  - the connectivity firmware (`WMT_SOC.cfg`, `ROMv2_lm_patch_1_0_hdr.bin`, `ROMv2_lm_patch_1_1_hdr.bin`), the Wi-Fi
+    firmware `WIFI_RAM_CODE_8590` and the codec tables `ov_1291.tbl` and `tc_1291.tbl`, with no license text
 
 ## Copyright Notices
 

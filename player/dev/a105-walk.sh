@@ -961,8 +961,8 @@ setkey() {
 }
 
 walk_settings() {
-    wk="saverMode=off screenOffSeconds=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft gestures=on companion=off"
-    [ "$PL" = real ] && wk="saverMode=off screenOffSeconds=0 powerOnVolume=0 powerOnScale=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft gestures=on companion=off"
+    wk="saverMode=off screenOffSeconds=0 scrobble=off onlineLyrics=off onlinePhotos=off lyricsMode=off navBar=off navButton=search navOrder=backLeft gestures=on companion=off"
+    [ "$PL" = real ] && wk="saverMode=off screenOffSeconds=0 powerOnVolume=0 powerOnScale=0 scrobble=off onlineLyrics=off onlinePhotos=off lyricsMode=off navBar=off navButton=search navOrder=backLeft gestures=on companion=off"
     case $RT in motion | npopen | pausehold | tiltprobe) wk="$wk saverLyricsScene=off saverBlur=off" ;; esac
     [ "$RT" = t3cold ] && wk="$wk accentOff=on"
     [ "$RT" = books ] && wk="$wk powerOnVolume=0 powerOnScale=0"
@@ -4043,12 +4043,12 @@ bk_gpu() {
 }
 
 bk_settings() {
-    for bkv in scrobble=off companion=off powerOnVolume=0 powerOnScale=0; do
+    for bkv in scrobble=off onlineLyrics=off onlinePhotos=off companion=off powerOnVolume=0 powerOnScale=0; do
         bkr=$(grep "^${bkv%%=*}=" "$D/settings.ini" | tail -n 1)
         [ "$bkr" = "$bkv" ] || { say "WALK_STOP settings: $D/settings.ini reads [$bkr], want $bkv"; exit 4; }
     done
     grep -q '"volume":0[,}]' "$D/state.json" || { say "WALK_STOP settings: $D/state.json does not read volume 0"; exit 4; }
-    say "WALK_BOOKS settings read back: scrobble=off companion=off powerOnVolume=0 powerOnScale=0, state.json volume 0, dev [$(for bkd in "$V"/*; do [ -e "$bkd" ] && printf '%s ' "${bkd##*/}"; done)]"
+    say "WALK_BOOKS settings read back: scrobble=off onlineLyrics=off onlinePhotos=off companion=off powerOnVolume=0 powerOnScale=0, state.json volume 0, dev [$(for bkd in "$V"/*; do [ -e "$bkd" ] && printf '%s ' "${bkd##*/}"; done)]"
 }
 
 bk_close() {

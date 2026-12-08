@@ -2797,6 +2797,10 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
 }
 
 #ifdef FD_READER
+constexpr int kShotReadMs = 20000;
+constexpr long kShotReadRoomKb = 1L << 20;
+ReadBase* shot_read = nullptr;
+
 int run_read_shot(Fonts& fonts, const std::string& path, const std::vector<std::string>& f)
 {
     std::string form = f.size() > 2 ? f[2] : "", src = env("FUNEOS_SHOT_PICTURES", "") + "/../read/" + form + ".txt";
@@ -4710,6 +4714,9 @@ std::string fonts_dir();
         app.svc_model(shot_svc_views(shot_svc.how, false), 0);
     }
     ShotArt shot_art;
+#if defined(FD_READER) && !defined(FD_ALSA)
+    std::unique_ptr<BookReader> shot_reader;
+#endif
     ShotHistory shot_hist;
     if (fx_kind || fx_press) {
         shot_svc.rows_dir = env("FUNEOS_SHOT_SVCROWS", "");
@@ -7008,6 +7015,75 @@ std::string fonts_dir();
             key(end, Ev::VolUp);
             end += 400;
         }
+    } else if (kind == "reader") {
+#if defined(FD_READER) && !defined(FD_ALSA)
+        std::string book = env("FUNEOS_SHOT_PICTURES", "") + "/../read/book.epub", how = f.size() > 2 ? f[2] : "page";
+        struct stat st;
+        if (!shot_read || stat(book.c_str(), &st) != 0) {
+            fprintf(stderr, "funeos: shot reader: no fixture %s\n", book.c_str());
+            return 1;
+        }
+        shot_read->room.set_mem(
+            [](long& anon, long& avail) {
+                anon = 0;
+                avail = kShotReadRoomKb;
+                return true;
+            },
+            kShotReadRoomKb);
+        shot_reader = std::make_unique<BookReader>(*shot_read, std::string());
+        if (!shot_reader->start() || !shot_reader->run()) {
+            fprintf(stderr, "funeos: shot reader: fd-read not started\n");
+            return 1;
+        }
+        app.set_reader(shot_reader.get());
+        auto settle = [&app, &broken, &p](int t) {
+            int64_t until = clock_ms(CLOCK_MONOTONIC) + kShotReadMs;
+            while (!broken && !app.read_settled()) {
+                if (clock_ms(CLOCK_MONOTONIC) >= until) {
+                    fprintf(stderr, "funeos: shot reader: not settled %d ms after the step at %d\n", kShotReadMs, t);
+                    broken = true;
+                }
+                usleep(2000);
+                app.tick(t);
+                if (app.animating() && !app.frame_held(t)) {
+                    app.frame(t, p);
+                    p.flip();
+                }
+            }
+        };
+        uint64_t size = (uint64_t)st.st_size;
+        int64_t mtime = (int64_t)st.st_mtime;
+        acts.push_back({200, [&app, settle, book, size, mtime](int t) {
+                            app.read_book(book, size, mtime, t);
+                            settle(t);
+                        }});
+        int at = 2000;
+        fx w = canvas_w(), h = canvas_h();
+        acts.push_back({at - 100, settle});
+        if (how == "chrome") {
+            tap(at, w / 2, h / 2);
+            acts.push_back({at + 60, settle});
+            at += 500;
+        } else if (how == "sheet") {
+            acts.push_back({at, [&app, w, h](int t) { app.event({Ev::TouchDown, t, w / 2, h / 2}, t); }});
+            at += (tok::input_keyHoldMs >> kFxBits) + 100;
+            acts.push_back({at, [&app, w, h](int t) { app.event({Ev::TouchUp, t, w / 2, h / 2}, t); }});
+            at += 1000;
+        } else if (how == "turn" || how == "turns") {
+            for (int i = 0, n = how == "turns" ? 3 : 1; i < n; i++) {
+                tap(at, w / 6, h / 2);
+                acts.push_back({at + 60, settle});
+                at += 1000;
+            }
+        } else if (how != "page") {
+            fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN reader:MS:page|chrome|sheet|turn|turns, not %s\n", how.c_str());
+            return 2;
+        }
+        end = at + num(1, 500);
+#else
+        fprintf(stderr, "funeos: shot reader: this board compiles the reader out\n");
+        return 2;
+#endif
     } else if (kind == "settings") {
         int at = knob(1000, 5) + 120;
         key(at, Ev::KnobSelect);
@@ -14684,6 +14760,9 @@ int main(int argc, char** argv)
         fonts.open_style(font_dir);
 #ifndef FD_ALSA
     std::string shot = env("FUNEOS_SHOT", "");
+#ifdef FD_READER
+    shot_read = &read_base;
+#endif
     if (!shot.empty())
         return run_shot(fonts, shot, env("FUNEOS_SHOT_SCREEN", "home"));
 #endif

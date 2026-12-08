@@ -242,7 +242,8 @@ shot_list+=(btnp:1000:noshuffle:norepeat btnp:1000:noshuffle btnp:1000:norepeat)
     bookpage:1000:names:sheet:he bookpage:1000:names:sheet:cjk bookpage:1000:names:sheet:ar
     bookpage:1000:names:delfile:ask:turnup bookpage:1000:kana bookpage:1000:kana:tag
     bookpage:1000:kana:rows bookpage:1000:kana:tag:rows)
-[[ ${pred[reader]} == 1 ]] && shot_list+=(read:500:vertical read:500:horizontal read:500:ruby)
+[[ ${pred[reader]} == 1 ]] && shot_list+=(read:500:vertical read:500:horizontal read:500:ruby reader:500:page
+    reader:500:chrome reader:500:sheet reader:500:turn reader:500:turns)
 [[ $board == v1 ]] && shot_list+=(album:2500:2:1)
 shot_list+=("${kb_list[@]}")
 accentoff_list=(settings:500:accent:accentoff settings:500:editkey:replaygain:1:accentoff hub:songs:9:play:accentoff

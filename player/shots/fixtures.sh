@@ -1006,6 +1006,71 @@ printf '%s\n' vertical "$fill" '{漢|かん}{字|じ}の{振|ふ}り{仮|が}{�
     '{空|そらのむこう}を{見上|みあ}げた' '7月12日に2026年のpianoを弾いた' > read/ruby.txt
 printf '%s\n' horizontal "$fill" '{明日|あした}の{天気|てんき}は{晴|は}れ、{空|そらのむこう}は青い' '^字、^字。と書いた' \
     '^字」と言った' '^「かぎ」の前で待つ' 'pianoを7時12分に弾いた' > read/horizontal.txt
+python3 - "$fill" img/cover600.jpg img/port1200.jpg read/book.epub <<'PY'
+import sys, zipfile
+fill, cover, fig, dst = sys.argv[1:5]
+kana = 'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん'
+head = '<?xml version="1.0" encoding="UTF-8"?>\n'
+xhtml = ('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="ja">'
+         '<head><title>%s</title><link rel="stylesheet" type="text/css" href="style.css"/></head><body>%s</body></html>')
+
+def run(src, at, n, step):
+    return ''.join(src[(at + k * step) % len(src)] for k in range(n))
+
+def para(i):
+    return ('<p>%s、<ruby>明日<rt>あした</rt></ruby>%sの<ruby>漢<rt>かん</rt>字<rt>じ</rt></ruby>を%s12月に2026年の%s。</p>'
+            % (run(fill, i * 11, 14, 1), run(kana, i * 7, 18, 5), run(fill, i * 5, 10, 3), run(kana, i * 3, 12, 7)))
+
+def chapter(title, at):
+    return head + xhtml % (title, '<h1>%s</h1>' % title + ''.join(para(at + i) for i in range(6)))
+
+illust = head + (
+    '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ja"><head><title>絵</title>'
+    '<meta name="viewport" content="width=800, height=1200"/></head><body>'
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" '
+    'width="100%" height="100%" viewBox="0 0 800 1200" preserveAspectRatio="xMidYMid meet">'
+    '<image width="800" height="1200" xlink:href="fig.jpg"/></svg></body></html>')
+nav = head + xhtml % ('目次', '<nav epub:type="toc"><ol><li><a href="c1.xhtml">一</a></li>'
+                              '<li><a href="c2.xhtml">二</a></li></ol></nav>')
+opf = head + (
+    '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="ja">'
+    '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+    '<dc:identifier id="uid">urn:uuid:00000000-0000-4000-8000-000000000001</dc:identifier>'
+    '<dc:title>試し読み</dc:title><dc:language>ja</dc:language>'
+    '<meta property="dcterms:modified">2026-01-01T00:00:00Z</meta><meta name="cover" content="cover"/></metadata>'
+    '<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+    '<item id="css" href="style.css" media-type="text/css"/>'
+    '<item id="cover" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/>'
+    '<item id="fig" href="fig.jpg" media-type="image/jpeg"/>'
+    '<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>'
+    '<item id="illust" href="illust.xhtml" media-type="application/xhtml+xml" properties="svg"/>'
+    '<item id="c2" href="c2.xhtml" media-type="application/xhtml+xml"/></manifest>'
+    '<spine page-progression-direction="rtl"><itemref idref="c1"/>'
+    '<itemref idref="illust" properties="rendition:layout-pre-paginated"/><itemref idref="c2"/></spine></package>')
+container = head + (
+    '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+    '<rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+css = ('html { writing-mode: vertical-rl; -webkit-writing-mode: vertical-rl; -epub-writing-mode: vertical-rl; }\n'
+       'body { font-family: serif; }\np { text-indent: 1em; }\nh1 { font-size: 1.2em; }\n')
+
+def add(z, name, data, stored=False):
+    i = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
+    i.compress_type = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
+    i.external_attr = 0o644 << 16
+    z.writestr(i, data)
+
+with zipfile.ZipFile(dst, 'w') as z:
+    add(z, 'mimetype', b'application/epub+zip', True)
+    add(z, 'META-INF/container.xml', container.encode())
+    add(z, 'OEBPS/content.opf', opf.encode())
+    add(z, 'OEBPS/nav.xhtml', nav.encode())
+    add(z, 'OEBPS/style.css', css.encode())
+    add(z, 'OEBPS/c1.xhtml', chapter('一', 0).encode())
+    add(z, 'OEBPS/illust.xhtml', illust.encode())
+    add(z, 'OEBPS/c2.xhtml', chapter('二', 6).encode())
+    add(z, 'OEBPS/cover.jpg', open(cover, 'rb').read(), True)
+    add(z, 'OEBPS/fig.jpg', open(fig, 'rb').read(), True)
+PY
 
 cd /
 rm -rf "$out"

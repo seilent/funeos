@@ -84,6 +84,11 @@ const char* take_name(uint8_t bit)
     return "?";
 }
 
+const char* kind_name(FetchKind k)
+{
+    return k == FetchKind::Artist ? "artist" : k == FetchKind::Cover ? "cover" : "lyrics";
+}
+
 bool fetch_wanted(LrcHave have, FetchSrc from)
 {
     return have == LrcHave::None || (have == LrcHave::Plain && from != FetchSrc::None && from != FetchSrc::Hand);
@@ -443,7 +448,7 @@ size_t Fetch::lib_count(FetchKind k) const
     return (size_t)std::count_if(lib_.begin(), lib_.end(), [k](const Want& w) { return w.kind == k; });
 }
 
-bool Fetch::admits(const Want& w, const FetchFacts& f, int64_t now) const
+uint8_t Fetch::admits(const Want& w, const FetchFacts& f, int64_t now) const
 {
     for (uint8_t bit : {kTakeRide, kTakeWake, kTakePlay, kTakeCharge}) {
         if (!(mask_ & bit) || (bit == kTakePlay && !w.queue) || (bit == kTakeWake && form_))
@@ -451,9 +456,9 @@ bool Fetch::admits(const Want& w, const FetchFacts& f, int64_t now) const
         if (bit == kTakeRide && tail_ >= 0 && w.id != hand_)
             continue;
         if (able(w, bit, f, now))
-            return true;
+            return bit;
     }
-    return false;
+    return 0;
 }
 
 Fetch::Want* Fetch::find(uint64_t id)
@@ -1178,7 +1183,7 @@ void Fetch::step(int64_t now, const FetchFacts& f)
     long need = (long)((w->a.req.body_cap + (uint64_t)kFetchTlsBytes + w->a.parse) >> 10) + 1;
     if (o_.room && o_.room() < need)
         return;
-    submit(*w, now);
+    submit(*w, now, admits(*w, f, now));
 }
 
 bool Fetch::prepare(Want& w, int64_t now)
@@ -1230,7 +1235,7 @@ bool Fetch::prepare(Want& w, int64_t now)
     return false;
 }
 
-void Fetch::submit(Want& w, int64_t now)
+void Fetch::submit(Want& w, int64_t now, uint8_t take)
 {
     FetchSource& s = *srcs_[w.src];
     HttpRequest r = w.a.req;
@@ -1255,6 +1260,13 @@ void Fetch::submit(Want& w, int64_t now)
     req_.id = id;
     req_.want = w.id;
     req_.sink = std::move(sink);
+    if (log_info_on()) {
+        Url u;
+        url_parse(w.a.req.url, u);
+        sent_at_[id] = now;
+        log_info("funeos: fetch req %llu %s %s %s %s\n", (unsigned long long)id, take_name(take), kind_name(w.kind),
+                 fetch_src_name(s.src()), u.host.c_str());
+    }
     int64_t& at = host_at_[w.a_host];
     at = std::max(at, now + s.gap_ms(w.a_host));
     if (w.a_left == s.tries())
@@ -1264,6 +1276,12 @@ void Fetch::submit(Want& w, int64_t now)
 
 void Fetch::got(int64_t now, NetDone& d)
 {
+    auto sent = sent_at_.find(d.id);
+    if (sent != sent_at_.end()) {
+        log_info("funeos: fetch ans %llu %d %llu %lld\n", (unsigned long long)d.id, d.resp.status,
+                 (unsigned long long)d.bytes, (long long)(now - sent->second));
+        sent_at_.erase(sent);
+    }
     if (!req_.id || d.id != req_.id)
         return;
     std::shared_ptr<Body> sink = std::move(req_.sink);

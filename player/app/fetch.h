@@ -236,7 +236,7 @@ private:
     bool any(uint8_t bit, const FetchFacts& f, int64_t now) const;
     bool sweeping(const FetchFacts& f, int64_t now) const;
     size_t lib_count(FetchKind k) const;
-    bool admits(const Want& w, const FetchFacts& f, int64_t now) const;
+    uint8_t admits(const Want& w, const FetchFacts& f, int64_t now) const;
     Want* find(uint64_t id);
     FetchItem item(const Want& w) const;
     void read_list();
@@ -251,7 +251,7 @@ private:
     void takes(int64_t now, const FetchFacts& f);
     void step(int64_t now, const FetchFacts& f);
     bool prepare(Want& w, int64_t now);
-    void submit(Want& w, int64_t now);
+    void submit(Want& w, int64_t now, uint8_t take);
     void got(int64_t now, NetDone& d);
     bool retry(Want& w, const FetchSource& s, const NetDone& d, int64_t now);
     void fail(Want& w, bool count, int64_t now);
@@ -268,6 +268,7 @@ private:
     Gate gates_[16];
     std::unordered_map<std::string, Gate> host_gates_;
     std::unordered_map<std::string, int64_t> host_at_;
+    std::unordered_map<uint64_t, int64_t> sent_at_;
     Take takes_[5];
     uint8_t mask_ = 0, only_takes_ = kTakesAll;
     bool quiet_ = false, form_ = false, wake_wants_ = false, kick_ = false, card_ok_ = false, filled_ = false;

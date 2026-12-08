@@ -148,9 +148,7 @@ const char* const kStopUpdateFirst =
     "Advanced > System updates. The player updates itself and restarts.";
 const char* const kOneCopyReplaced = "funeOS replaces one of the player's two Android systems; Android stays on the "
                                      "other. The partition table is saved on this computer either way.";
-const char* const kEraseAsk =
-    "{0} erases the player's internal storage and Android's settings. Android itself stays on the player. The "
-    "microSD card stays as it is, with the two funeOS files on it.";
+const char* const kEraseAsk = "{0} erases the player's internal storage and Android's settings.";
 const char* const kNoLockedRestore =
     "Relocking the bootloader is not available: the installer does not know this Android.";
 const char* const kStopRelockPart =

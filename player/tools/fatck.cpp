@@ -26,7 +26,7 @@ int usage()
 {
     fprintf(stderr, "usage: funeos-fatck [--claim PATH] [--out FILE] [--progress FILE]\n"
                     "       funeos-fatck --repair --vol SERIAL:TOTAL [--start SECTOR] --log FILE --pend FILE\n"
-                    "                    --side DIR [--claim PATH] [--out FILE] [--progress FILE]\n"
+                    "                    --side DIR [--claim PATH] [--out FILE] [--progress FILE] [--bound MS]\n"
                     "       funeos-fatck --probe PATH --record FILE [--pend FILE]\n"
                     "       funeos-fatck --key PATH\n"
                     "       funeos-fatck --fmtpend FILE --dev PATH --cid CID\n");
@@ -235,6 +235,7 @@ bool read_only(int f)
 int main(int argc, char** argv)
 {
     std::string claim, out, probe_path, record, vol, start, pend, log, side, progress, key_path, fmt_path, dev, cid;
+    std::string bound;
     bool fix = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -273,6 +274,9 @@ int main(int argc, char** argv)
             dev = v;
         else if (a == "--cid")
             cid = v;
+        else if (a == "--bound" && !v.empty() && v.size() < 20 &&
+                 v.find_first_not_of("0123456789") == std::string::npos)
+            bound = v;
 #ifdef FD_FATCK_SIZE
         else if (a == "--size" && !v.empty() && v.size() < 20 && v.find_first_not_of("0123456789") == std::string::npos)
             size_seam = strtoull(v.c_str(), nullptr, 10);
@@ -283,7 +287,7 @@ int main(int argc, char** argv)
     if (!fmt_path.empty()) {
         if (dev.empty() || cid.empty() || fix || !key_path.empty() || !probe_path.empty() || !record.empty() ||
             !claim.empty() || !out.empty() || !vol.empty() || !start.empty() || !pend.empty() || !log.empty() ||
-            !side.empty() || !progress.empty())
+            !side.empty() || !progress.empty() || !bound.empty())
             return usage();
         return fmtpend(fmt_path, dev, cid);
     }
@@ -291,20 +295,20 @@ int main(int argc, char** argv)
         return usage();
     if (!key_path.empty()) {
         if (fix || !probe_path.empty() || !record.empty() || !claim.empty() || !out.empty() || !vol.empty() ||
-            !start.empty() || !pend.empty() || !log.empty() || !side.empty() || !progress.empty())
+            !start.empty() || !pend.empty() || !log.empty() || !side.empty() || !progress.empty() || !bound.empty())
             return usage();
         return key(key_path);
     }
     if (!probe_path.empty()) {
         if (fix || record.empty() || !claim.empty() || !out.empty() || !vol.empty() || !log.empty() || !side.empty() ||
-            !progress.empty())
+            !progress.empty() || !bound.empty())
             return usage();
         return probe(probe_path, record, pend);
     }
     if (!record.empty())
         return usage();
     if (fix != !vol.empty() || (fix && (log.empty() || pend.empty() || side.empty())) ||
-        (!fix && (!start.empty() || !pend.empty() || !log.empty() || !side.empty())))
+        (!fix && (!start.empty() || !pend.empty() || !log.empty() || !side.empty() || !bound.empty())))
         return usage();
     int f = 3;
     if (!claim.empty()) {
@@ -320,6 +324,7 @@ int main(int argc, char** argv)
         o.log = log;
         o.pend = pend;
         o.side = side;
+        o.bound = bound.empty() ? 0 : strtoull(bound.c_str(), nullptr, 10);
         repair(f, !claim.empty(), out, vol, start, o);
     }
     uint64_t size = 0;

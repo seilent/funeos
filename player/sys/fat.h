@@ -96,7 +96,8 @@ struct FatCheck {
     size_t heap_peak = 0;
     bool has_crc = false;
     uint32_t fat_crc = 0;
-    uint32_t fix_lost = 0, fix_mirror = 0, fix_long = 0, redo = 0, restored = 0, writes = 0, guard = 0;
+    uint32_t fix_lost = 0, fix_mirror = 0, fix_long = 0, fix_drop = 0, fix_cut = 0;
+    uint32_t redo = 0, restored = 0, writes = 0, guard = 0;
     bool fix_dirty_state = false, fix_dirty_fat1 = false, fix_fsinfo_free = false, fix_fsinfo_next = false;
     std::string redo_drop, fp, vol;
     bool dirty() const { return dirty_state || dirty_fat1; }
@@ -150,6 +151,7 @@ struct FatFileStore : FatStore {
 struct FatGuard {
     FatGeom g;
     std::vector<uint32_t> entries, ends;
+    std::vector<uint64_t> dels;
     std::vector<std::pair<uint64_t, uint64_t>> windows;
     bool entry1 = false;
     uint32_t fires = 0;
@@ -159,7 +161,7 @@ struct FatGuard {
 
 struct FatRepairOpts {
     uint32_t serial = 0, total = 0;
-    uint64_t start = 0, run = 0;
+    uint64_t start = 0, run = 0, bound = 0;
     std::string log, pend, side;
     FatProgress* progress = nullptr;
 };

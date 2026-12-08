@@ -137,7 +137,7 @@ struct Scan {
     uint32_t order[kFatFixHeads], orders = 0;
     Slot del[kFatFixHeads * (kLfnMax + 1)];
     uint32_t dels = 0;
-    bool entry1 = false, lostdir = false, cycle = false;
+    bool entry1 = false, lostdir = false, cycle = false, knot = false;
     const char* veto = nullptr;
     bool make(FatAlloc& a)
     {
@@ -1001,7 +1001,7 @@ void Checker::heads()
             if (v == 0 || v >= bad || v < 2 || v >= g_.max_cluster)
                 break;
             if (std::binary_search(scan_->into.begin(), scan_->into.end(), c)) {
-                scan_->veto = "veto";
+                scan_->knot = true;
                 return;
             }
             if (!b_bits_.get(v))
@@ -1025,7 +1025,7 @@ void Checker::heads()
     }
     for (uint32_t c : scan_->lost)
         if (b_bits_.get(c)) {
-            scan_->veto = "veto";
+            scan_->knot = true;
             return;
         }
     if (prog_)
@@ -1061,6 +1061,7 @@ namespace {
 constexpr uint64_t kWin = 32;
 constexpr size_t kSpan = 3 * kPage;
 constexpr int kWinSides = 4;
+constexpr size_t kDirWins = 8;
 
 int64_t uptime_ms()
 {
@@ -1538,6 +1539,11 @@ private:
         return g_.reserved + (uint64_t)k * g_.fat_len + end / 512;
     }
     uint32_t* table(int k) { return tab_[k]; }
+    bool outside(uint64_t t, uint64_t s) const
+    {
+        uint64_t c0 = g_.data_start + (t - g_.data_start) / g_.spc * g_.spc;
+        return s < c0 || s >= c0 + g_.spc;
+    }
     bool mixed(uint64_t lo, uint64_t hi) const
     {
         for (uint64_t s = lo; s < hi; s++) {
@@ -1615,6 +1621,7 @@ private:
     void repair(Checker& ck, Scan& scan);
     bool after_of(const Item& it, const uint8_t* before, uint8_t* out);
     void end_stop(uint64_t id, bool fresh);
+    void second_pass();
 
     FatReader& r_;
     FatWriter& w_;
@@ -1636,6 +1643,8 @@ private:
     std::vector<std::string> pend_bad_;
     bool pend_err_ = false, due_ = false, fsinfo_due_ = false, fi_next_ = false, torn_ = false;
     std::vector<uint32_t> targets_, ends_;
+    std::vector<uint64_t> dels_;
+    bool art_ = false, second_ = false;
     uint32_t entry1_raw_ = 0, fi_free_ = 0, run_writes_ = 0;
     uint64_t redo_run_ = 0;
     bool entry1_ = false;
@@ -1711,9 +1720,11 @@ bool Repair::put(uint64_t t, const uint8_t* n, const char* kind, const uint32_t*
         return fail(kFatIo, "write");
     if (memcmp(post_.p + (t - a) * 512, n, 512))
         return fail(kFatIo, "readback");
-    bool again = false;
+    bool again = false, de = !strcmp(kind, "de");
     for (uint64_t s = lo; s < hi; s++)
         if (s != t && crc32(post_.p + (s - a) * 512, 512) != wcrc[s - lo]) {
+            if (de && outside(t, s))
+                return fail(kFatIo, "neighbour");
             if (!restore(seq, s, pre_.p + (s - a) * 512, wcrc[s - lo], nullptr))
                 return false;
             again = true;
@@ -1906,12 +1917,18 @@ bool Repair::prepare(const Run& run, Assess& a, const char** why)
                     (end ? guard_.ends : guard_.entries).push_back((uint32_t)((rel + (uint64_t)i) / es));
                 }
             guard_.entry1 = guard_.entry1 || (rel == 0 && memcmp(x.image + es, after + es, (size_t)es));
+        } else if (x.kind == "de" && x.sector >= g_.data_start) {
+            for (int i = 0; i < 512; i += 32)
+                if (x.image[i] != after[i])
+                    guard_.dels.push_back(x.sector * 512 + (uint64_t)i);
         }
     }
     for (auto* v : {&guard_.entries, &guard_.ends}) {
         std::sort(v->begin(), v->end());
         v->erase(std::unique(v->begin(), v->end()), v->end());
     }
+    std::sort(guard_.dels.begin(), guard_.dels.end());
+    guard_.dels.erase(std::unique(guard_.dels.begin(), guard_.dels.end()), guard_.dels.end());
     if (a.f && (!a.plan || a.plan->before != a.first->before || a.plan->after != a.f->after)) {
         *why = "log";
         return true;
@@ -1997,6 +2014,11 @@ bool Repair::assess(const Run& run, Assess& a, const char** why)
             return true;
         }
     }
+    for (uint64_t s : damaged)
+        if (f.kind == "de" && outside(f.sector, s)) {
+            *why = "neighbour";
+            return true;
+        }
     for (uint64_t s : damaged) {
         uint32_t want = f.wcrc[s - lo];
         std::vector<uint8_t> pick;
@@ -2232,6 +2254,12 @@ bool Repair::after_of(const Item& it, const uint8_t* before, uint8_t* out)
             le32_put(out + 492, 0xFFFFFFFFu);
         return true;
     }
+    if (it.kind == 4) {
+        for (uint64_t d : dels_)
+            if (d / 512 == it.sector)
+                out[d % 512] = 0xE5;
+        return true;
+    }
     int es = g_.bits / 8;
     uint64_t rel = (it.sector - g_.reserved - (uint64_t)it.kind * g_.fat_len) * 512;
     for (int i = 0; i < 512; i += es) {
@@ -2292,24 +2320,29 @@ void Repair::check(Scan& scan, bool* refused)
 void Repair::repair(Checker& ck, Scan& scan)
 {
     const FatGeom& g = c_.g;
-    if (c_.exit != kFatClean && c_.exit != kFatReport)
+    bool art = !second_ && c_.exit == kFatBlocking && (c_.art_drop || c_.art_cut) && !c_.blocking() &&
+               c_.why.empty() && !c_.long_chain && !c_.long_svc && !c_.size0_start && !c_.erased && !c_.backup_boot &&
+               !c_.fsinfo_sig;
+    if (!art && c_.exit != kFatClean && c_.exit != kFatReport)
         return;
     bool info = g.bits == 32 && !c_.fsinfo_sig;
-    if (!c_.lost && !c_.long_svc && !c_.long_art && !due_)
+    if (!art && !c_.lost && !c_.long_svc && !c_.long_art && !due_)
         return;
     auto refuse = [&](const char* why) { c_.why = why; };
     if (g.fats != 2) {
-        c_.exit = kFatNotChecked;
+        if (!art)
+            c_.exit = kFatNotChecked;
         return refuse("onefat");
     }
     if (c_.long_chain || c_.size0_start || c_.backup_boot || c_.fsinfo_sig || c_.media_both || c_.media_fat1)
         return refuse("veto");
-    if (scan.lost.n > kFatFixClusters || scan.lost.n + scan.mirror.n + scan.tail.n > kFatFixClusters ||
-        scan.heads.n > kFatFixHeads || scan.slots > kFatFixHeads)
+    if (art ? scan.tail.n > kFatFixClusters || scan.slots > kFatFixHeads || c_.art_drop > kFatFixHeads
+            : scan.lost.n > kFatFixClusters || scan.lost.n + scan.mirror.n + scan.tail.n > kFatFixClusters ||
+                  scan.heads.n > kFatFixHeads || scan.slots > kFatFixHeads)
         return refuse("cap");
-    if (scan.veto || scan.cycle)
+    if (scan.veto || scan.cycle || (!art && scan.knot))
         return refuse("veto");
-    if (scan.lostdir)
+    if (!art && scan.lostdir)
         return refuse("lostdir");
     if (pend_err_ || !pend_bad_.empty())
         return refuse("pend");
@@ -2322,12 +2355,18 @@ void Repair::repair(Checker& ck, Scan& scan)
     setup(g, o_.start);
     tab_[0] = ck.crc1();
     tab_[1] = ck.crc2();
-    targets_.assign(scan.lost.begin(), scan.lost.end());
-    targets_.insert(targets_.end(), scan.mirror.begin(), scan.mirror.end());
-    targets_.insert(targets_.end(), scan.tail.begin(), scan.tail.end());
+    targets_.assign(scan.tail.begin(), scan.tail.end());
+    if (!art) {
+        targets_.insert(targets_.end(), scan.lost.begin(), scan.lost.end());
+        targets_.insert(targets_.end(), scan.mirror.begin(), scan.mirror.end());
+    }
     std::sort(targets_.begin(), targets_.end());
     ends_.assign(scan.ends, scan.ends + scan.slots);
-    entry1_ = c_.dirty_fat1 || scan.entry1;
+    dels_.clear();
+    for (uint32_t d = 0; art && d < scan.dels; d++)
+        dels_.push_back(scan.del[d].off);
+    std::sort(dels_.begin(), dels_.end());
+    entry1_ = !art && (c_.dirty_fat1 || scan.entry1);
     int es = g.bits / 8;
     uint8_t e1[4] = {};
     if (r_.read(g.fat_off(0) + (uint64_t)es, e1, (size_t)es)) {
@@ -2352,7 +2391,7 @@ void Repair::repair(Checker& ck, Scan& scan)
     for (uint32_t i : secs)
         if (std::find(order.begin(), order.end(), i) == order.end())
             order.push_back(i);
-    fi_free_ = c_.free + c_.lost + scan.tail.n;
+    fi_free_ = c_.free + (art ? 0 : c_.lost) + scan.tail.n;
     fi_next_ = c_.fsinfo_next;
     std::vector<Item> items, late;
     std::vector<Pl> plan, seen;
@@ -2369,18 +2408,31 @@ void Repair::repair(Checker& ck, Scan& scan)
             seen.push_back({sector, it.before, it.after});
         return true;
     };
+    for (size_t d = 0; d < dels_.size(); d++) {
+        uint64_t s = dels_[d] / 512;
+        if (d && dels_[d - 1] / 512 == s)
+            continue;
+        if (!add(s, 4, items)) {
+            c_.exit = kFatIo;
+            return refuse("io");
+        }
+        for (uint32_t j = 0; j < scan.dels; j++)
+            if (scan.del[j].off / 512 == s && memcmp(cur + scan.del[j].off % 512, scan.del[j].e, 32))
+                return refuse("veto");
+    }
     for (uint32_t i : order)
         for (int k : {1, 0})
             if (!add(g.reserved + (uint64_t)k * g.fat_len + i, k, i == 0 && !lost0 ? late : items)) {
                 c_.exit = kFatIo;
                 return refuse("io");
             }
-    if (info && (c_.lost || scan.longs || fsinfo_due_) && !add(g.fsinfo, 2, items)) {
+    bool fsinfo = art ? scan.tail.n > 0 : c_.lost || scan.longs || fsinfo_due_;
+    if (info && fsinfo && !add(g.fsinfo, 2, items)) {
         c_.exit = kFatIo;
         return refuse("io");
     }
     items.insert(items.end(), late.begin(), late.end());
-    if (c_.dirty_state && !add(0, 3, items)) {
+    if (!art && c_.dirty_state && !add(0, 3, items)) {
         c_.exit = kFatIo;
         return refuse("io");
     }
@@ -2395,18 +2447,22 @@ void Repair::repair(Checker& ck, Scan& scan)
     }
     if (items.empty())
         return;
-    std::vector<std::pair<uint64_t, uint64_t>> mix;
+    std::vector<std::pair<uint64_t, uint64_t>> mix, dirs;
     for (auto& it : items) {
         uint64_t lo, hi;
         window(it.sector, &lo, &hi);
         guard_.windows.push_back({lo, hi});
-        if (mixed(lo, hi) && std::find(mix.begin(), mix.end(), std::make_pair(lo, hi)) == mix.end())
-            mix.push_back({lo, hi});
+        auto w = std::make_pair(lo, hi);
+        if (mixed(lo, hi) && std::find(mix.begin(), mix.end(), w) == mix.end() &&
+            std::find(dirs.begin(), dirs.end(), w) == dirs.end())
+            (it.kind == 4 ? dirs : mix).push_back(w);
     }
-    if (mix.size() > (size_t)kWinSides)
+    if (mix.size() > (size_t)kWinSides || dirs.size() > kDirWins)
         return refuse("cap");
+    mix.insert(mix.end(), dirs.begin(), dirs.end());
     guard_.entries = targets_;
     guard_.ends = ends_;
+    guard_.dels = dels_;
     guard_.entry1 = entry1_;
     uint64_t id = o_.run ? o_.run : (uint64_t)uptime_ms();
     for (bool clash = true; clash;) {
@@ -2492,7 +2548,7 @@ void Repair::repair(Checker& ck, Scan& scan)
         return refuse("store");
     }
     int64_t t0 = now_ms();
-    static const char* const kind[] = {"f1", "f2", "fi", "s0"};
+    static const char* const kind[] = {"f1", "f2", "fi", "s0", "de"};
     uint64_t done = 0;
     if (o_.progress)
         o_.progress->begin("writes", items.size());
@@ -2516,12 +2572,14 @@ void Repair::repair(Checker& ck, Scan& scan)
     }
     if (o_.progress)
         o_.progress->end(items.size());
-    c_.fix_lost = scan.lost.n;
-    c_.fix_mirror = scan.mirror.n;
+    c_.fix_lost = art ? 0 : scan.lost.n;
+    c_.fix_mirror = art ? 0 : scan.mirror.n;
     c_.fix_long = scan.longs;
-    c_.fix_dirty_state = c_.dirty_state;
+    c_.fix_drop = art ? c_.art_drop : 0;
+    c_.fix_cut = art ? c_.art_cut : 0;
+    c_.fix_dirty_state = !art && c_.dirty_state;
     c_.fix_dirty_fat1 = entry1_ && c_.dirty_fat1;
-    if (info && (c_.lost || scan.longs || fsinfo_due_)) {
+    if (info && fsinfo) {
         const uint8_t* f = ck.fsinfo();
         c_.fix_fsinfo_free = le32(f + 488) != fi_free_;
         c_.fix_fsinfo_next = fi_next_;
@@ -2532,12 +2590,44 @@ void Repair::repair(Checker& ck, Scan& scan)
     bool has = g.bits == 32 && g.fsinfo < g.reserved;
     if (sector(0, s0) && (!has || sector(g.fsinfo, fi)))
         c_.fp = fat_fingerprint(s0, has ? fi : nullptr);
+    if (!stop_) {
+        c_.exit = kFatRepaired;
+        art_ = art;
+    }
+}
+
+void Repair::second_pass()
+{
+    FatCheck first = c_;
+    c_ = FatCheck{};
+    c_.vol = first.vol;
+    second_ = true;
+    tab_[0] = tab_[1] = nullptr;
+    pre_.drop(a_);
+    post_.drop(a_);
+    Scan scan;
+    bool refused = false;
+    check(scan, &refused);
+    c_.fix_drop = first.fix_drop;
+    c_.fix_cut = first.fix_cut;
+    c_.fix_long += first.fix_long;
+    c_.fix_fsinfo_free = c_.fix_fsinfo_free || first.fix_fsinfo_free;
+    c_.fix_fsinfo_next = c_.fix_fsinfo_next || first.fix_fsinfo_next;
+    c_.redo = first.redo;
+    c_.restored += first.restored;
+    c_.writes += first.writes;
+    c_.guard += first.guard;
+    c_.ms_w += first.ms_w;
+    c_.redo_drop = first.redo_drop;
+    if (c_.fp.empty())
+        c_.fp = first.fp;
     if (!stop_)
         c_.exit = kFatRepaired;
 }
 
 void Repair::body()
 {
+    int64_t t0 = now_ms();
     if (!pre_.make(a_, kSpan) || !post_.make(a_, kSpan)) {
         c_.exit = kFatIo;
         c_.why = "nomem";
@@ -2636,6 +2726,8 @@ void Repair::body()
     check(scan, &refused);
     if (!stop_ && !refused && c_.exit == kFatClean && redo_writes)
         c_.exit = kFatRepaired;
+    if (!stop_ && art_ && o_.bound && now_ms() - t0 < (int64_t)(o_.bound / 3))
+        second_pass();
 }
 
 }
@@ -2936,6 +3028,8 @@ std::string fat_results(const FatCheck& c)
     n("fix_lost", c.fix_lost);
     n("fix_mirror", c.fix_mirror);
     n("fix_long", c.fix_long);
+    n("fix_drop", c.fix_drop);
+    n("fix_cut", c.fix_cut);
     n("fix_dirty_state", c.fix_dirty_state);
     n("fix_dirty_fat1", c.fix_dirty_fat1);
     n("fix_fsinfo_free", c.fix_fsinfo_free);
@@ -3328,6 +3422,13 @@ bool FatGuard::change(uint64_t s, const uint8_t* b, const uint8_t* a)
                 return fire();
         return true;
     }
+    if (s >= g.data_start) {
+        for (int i = 0; i < 512; i++)
+            if (b[i] != a[i] && (i % 32 || !b[i] || b[i] == 0xE5 || a[i] != 0xE5 ||
+                                 !std::binary_search(dels.begin(), dels.end(), s * 512 + (uint64_t)i)))
+                return fire();
+        return true;
+    }
     int k = fat_copy(g, s);
     if (k < 0)
         return fire();
@@ -3401,11 +3502,14 @@ bool fat_repairable(const std::string& results)
     if (results.empty() || results[0] < '0' || results[0] > '9')
         return false;
     int cls = atoi(results.c_str());
-    if (cls != kFatClean && cls != kFatReport)
+    if (cls != kFatClean && cls != kFatReport && cls != kFatBlocking)
         return false;
-    bool trig = false, two = false;
+    bool trig = false, art = false, two = false;
+    uint64_t drops = 0, cuts = 0;
     static const char* const kNo[] = {"why",       "bad_bpb",     "media_both", "media_fat1", "long_chain",
                                       "size0_start", "backup_boot", "fsinfo_sig"};
+    static const char* const kOut[] = {"revisit",     "into_free",     "through_bad", "short_chain", "start_range",
+                                       "start0_size", "range_reached", "depth",       "long_svc",    "erased"};
     for (auto& l : lines_of(results, nullptr)) {
         auto w = words(l);
         if (w.empty())
@@ -3413,10 +3517,20 @@ bool fat_repairable(const std::string& results)
         for (const char* k : kNo)
             if (w[0] == k)
                 return false;
+        for (const char* k : kOut)
+            if (cls == kFatBlocking && w[0] == k)
+                return false;
         trig = trig || w[0] == "lost" || w[0] == "long_svc" || w[0] == "long_art";
+        art = art || w[0] == "art_drop" || w[0] == "art_cut";
         two = two || (w[0] == "fats" && w.size() == 2 && w[1] == "2");
+        uint64_t v = w.size() == 2 ? strtoull(w[1].c_str(), nullptr, 10) : 0;
+        if (w[0] == "art_drop")
+            drops = v;
+        else if (w[0] == "art_cut" || w[0] == "long_art")
+            cuts += v;
     }
-    return trig && two;
+    art = art && drops <= kFatFixHeads && cuts <= kFatFixHeads;
+    return two && (art || (cls != kFatBlocking && trig));
 }
 
 std::string fat_vol(uint32_t serial, uint32_t total) { return hex32(serial) + ":" + num(total); }

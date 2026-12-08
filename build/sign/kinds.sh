@@ -17,7 +17,6 @@ kind_file() {
     local t=$1/build/lib/trait.sh s
     kf_name=$("$t" "$2" kUpdateFile) || return 1
     s=$("$t" "$2" kSignFile 2> /dev/null) || s=
-    [[ -z $s || -z $kf_name ]] || die "board $2 sets both kSignFile $s and kUpdateFile $kf_name"
     kf_kind=
     if [[ -n $s ]]; then
         kf_name=$s kf_kind=Sidecar

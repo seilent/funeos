@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "38"},
+    {"minor", "39"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -231,6 +231,7 @@ inline constexpr EnumValue kEnums[] = {
     {"BYE_REASON", 4, "shutdown"},
     {"BYE_REASON", 5, "streaming"},
     {"BYE_REASON", 6, "bluetoothOff"},
+    {"BYE_REASON", 7, "install"},
     {"ROW_KIND", 0, "choice"},
     {"ROW_KIND", 1, "steps"},
     {"ROW_KIND", 2, "range"},
@@ -377,8 +378,31 @@ inline constexpr EnumValue kEnums[] = {
     {"LYR_ROLE", 0, "translit"},
     {"LYR_ROLE", 1, "translation"},
     {"LYR_ROLE", 2, "background"},
+    {"PKG_WHY", 0, "file"},
+    {"PKG_WHY", 1, "changed"},
+    {"PKG_WHY", 2, "fit"},
+    {"PKG_WHY", 3, "bound"},
+    {"PKG_WHY", 4, "battery"},
+    {"PKG_WHY", 5, "busy"},
+    {"PKG_WHY", 6, "card"},
+    {"PKG_WHY", 7, "dev"},
+    {"PKG_WHY", 8, "cut"},
+    {"PKG_WHY", 9, "notSigned"},
+    {"PKG_WHY", 10, "signature"},
+    {"PKG_WHY", 11, "size"},
+    {"PKG_WHY", 12, "firmware"},
+    {"PKG_WHY", 13, "space"},
+    {"PKG_WHY", 14, "trust"},
+    {"PKG_WHY", 15, "older"},
+    {"PKG_WHY", 16, "pin"},
+    {"PKG_WHY", 17, "board"},
+    {"PKG_WHY", 18, "key"},
+    {"PKG_WHY", 19, "handoff"},
+    {"PKG_WHY", 20, "rescue"},
+    {"PKG_WHY", 21, "kept"},
+    {"PKG_WHY", 22, "other"},
 };
-inline constexpr int kEnumCount = 168;
+inline constexpr int kEnumCount = 192;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -515,6 +539,8 @@ inline constexpr Tag kTags[] = {
     {"HELLO.reply", 31, "pkgMinSeq", "u32", Kind::U32, false},
     {"HELLO.reply", 32, "pkgArmed", "str", Kind::Str, false},
     {"HELLO.reply", 33, "pkgGoMin", "u32", Kind::U32, false},
+    {"HELLO.reply", 34, "pkgPrompt", "str", Kind::Str, false},
+    {"HELLO.reply", 35, "pkgWent", "PkgWent", Kind::Rec, false},
     {"BYE", 1, "reason", "BYE_REASON", Kind::Enum, false},
     {"BYE", 2, "major", "u16", Kind::U16, false},
     {"BYE", 3, "minor", "u16", Kind::U16, false},
@@ -1104,6 +1130,7 @@ inline constexpr Tag kTags[] = {
     {"error", 3, "refused", "str", Kind::Str, true},
     {"error", 4, "detail", "str", Kind::Str, false},
     {"error", 5, "copy", "bool", Kind::Bool, false},
+    {"error", 6, "heldGo", "str", Kind::Str, false},
     {"Row", 1, "key", "str", Kind::Str, false},
     {"Row", 2, "label", "str", Kind::Str, false},
     {"Row", 3, "pivot", "str", Kind::Str, false},
@@ -1266,13 +1293,16 @@ inline constexpr Tag kTags[] = {
     {"AboutLine", 1, "title", "str", Kind::Str, false},
     {"AboutLine", 2, "value", "str", Kind::Str, false},
     {"AboutLine", 3, "mixed", "bool", Kind::Bool, false},
+    {"PkgWent", 1, "version", "str", Kind::Str, false},
+    {"PkgWent", 2, "seq", "u32", Kind::U32, false},
+    {"PkgWent", 3, "why", "PKG_WHY", Kind::Enum, false},
 };
-inline constexpr int kTagCount = 789;
+inline constexpr int kTagCount = 795;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 38;
+inline constexpr int64_t minor = 39;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1560,6 +1590,7 @@ inline constexpr uint8_t companionOff = 3;
 inline constexpr uint8_t shutdown = 4;
 inline constexpr uint8_t streaming = 5;
 inline constexpr uint8_t bluetoothOff = 6;
+inline constexpr uint8_t install = 7;
 }
 namespace ROW_KIND {
 inline constexpr uint8_t choice = 0;
@@ -1765,6 +1796,31 @@ inline constexpr uint8_t translit = 0;
 inline constexpr uint8_t translation = 1;
 inline constexpr uint8_t background = 2;
 }
+namespace PKG_WHY {
+inline constexpr uint8_t file = 0;
+inline constexpr uint8_t changed = 1;
+inline constexpr uint8_t fit = 2;
+inline constexpr uint8_t bound = 3;
+inline constexpr uint8_t battery = 4;
+inline constexpr uint8_t busy = 5;
+inline constexpr uint8_t card = 6;
+inline constexpr uint8_t dev = 7;
+inline constexpr uint8_t cut = 8;
+inline constexpr uint8_t notSigned = 9;
+inline constexpr uint8_t signature = 10;
+inline constexpr uint8_t size = 11;
+inline constexpr uint8_t firmware = 12;
+inline constexpr uint8_t space = 13;
+inline constexpr uint8_t trust = 14;
+inline constexpr uint8_t older = 15;
+inline constexpr uint8_t pin = 16;
+inline constexpr uint8_t board = 17;
+inline constexpr uint8_t key = 18;
+inline constexpr uint8_t handoff = 19;
+inline constexpr uint8_t rescue = 20;
+inline constexpr uint8_t kept = 21;
+inline constexpr uint8_t other = 22;
+}
 }
 
 namespace tag {
@@ -1809,6 +1865,8 @@ inline constexpr uint8_t imageVersion = 30;
 inline constexpr uint8_t pkgMinSeq = 31;
 inline constexpr uint8_t pkgArmed = 32;
 inline constexpr uint8_t pkgGoMin = 33;
+inline constexpr uint8_t pkgPrompt = 34;
+inline constexpr uint8_t pkgWent = 35;
 }
 namespace BYE {
 inline constexpr uint8_t reason = 1;
@@ -2668,6 +2726,7 @@ inline constexpr uint8_t text = 2;
 inline constexpr uint8_t refused = 3;
 inline constexpr uint8_t detail = 4;
 inline constexpr uint8_t copy = 5;
+inline constexpr uint8_t heldGo = 6;
 }
 namespace Row {
 inline constexpr uint8_t key = 1;
@@ -2878,6 +2937,11 @@ namespace AboutLine {
 inline constexpr uint8_t title = 1;
 inline constexpr uint8_t value = 2;
 inline constexpr uint8_t mixed = 3;
+}
+namespace PkgWent {
+inline constexpr uint8_t version = 1;
+inline constexpr uint8_t seq = 2;
+inline constexpr uint8_t why = 3;
 }
 }
 

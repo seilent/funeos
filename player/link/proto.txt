@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 38
+const minor 39
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -177,6 +177,7 @@ enum BYE_REASON 3 companionOff
 enum BYE_REASON 4 shutdown
 enum BYE_REASON 5 streaming
 enum BYE_REASON 6 bluetoothOff
+enum BYE_REASON 7 install
 enum ROW_KIND 0 choice
 enum ROW_KIND 1 steps
 enum ROW_KIND 2 range
@@ -323,6 +324,29 @@ enum CARD_OP_FAIL 11 notMade
 enum LYR_ROLE 0 translit
 enum LYR_ROLE 1 translation
 enum LYR_ROLE 2 background
+enum PKG_WHY 0 file
+enum PKG_WHY 1 changed
+enum PKG_WHY 2 fit
+enum PKG_WHY 3 bound
+enum PKG_WHY 4 battery
+enum PKG_WHY 5 busy
+enum PKG_WHY 6 card
+enum PKG_WHY 7 dev
+enum PKG_WHY 8 cut
+enum PKG_WHY 9 notSigned
+enum PKG_WHY 10 signature
+enum PKG_WHY 11 size
+enum PKG_WHY 12 firmware
+enum PKG_WHY 13 space
+enum PKG_WHY 14 trust
+enum PKG_WHY 15 older
+enum PKG_WHY 16 pin
+enum PKG_WHY 17 board
+enum PKG_WHY 18 key
+enum PKG_WHY 19 handoff
+enum PKG_WHY 20 rescue
+enum PKG_WHY 21 kept
+enum PKG_WHY 22 other
 msg HELLO 0x01 app req
 tag HELLO 1 magic u32 one
 tag HELLO 2 major u16 one
@@ -362,6 +386,8 @@ tag HELLO.reply 30 imageVersion str one
 tag HELLO.reply 31 pkgMinSeq u32 one
 tag HELLO.reply 32 pkgArmed str one
 tag HELLO.reply 33 pkgGoMin u32 one
+tag HELLO.reply 34 pkgPrompt str one
+tag HELLO.reply 35 pkgWent PkgWent one
 msg PING 0x02 both req
 msg BYE 0x03 dev push
 tag BYE 1 reason BYE_REASON one
@@ -1042,6 +1068,7 @@ tag error 2 text str one
 tag error 3 refused str list
 tag error 4 detail str one
 tag error 5 copy bool one
+tag error 6 heldGo str one
 tag Row 1 key str one
 tag Row 2 label str one
 tag Row 3 pivot str one
@@ -1204,3 +1231,6 @@ tag TrashRow 5 files u32 one
 tag AboutLine 1 title str one
 tag AboutLine 2 value str one
 tag AboutLine 3 mixed bool one
+tag PkgWent 1 version str one
+tag PkgWent 2 seq u32 one
+tag PkgWent 3 why PKG_WHY one

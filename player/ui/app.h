@@ -2594,6 +2594,7 @@ private:
     void saver_ground_feed(bool show = false);
     void saver_photo(bool stale);
     bool saver_ground_latched() const;
+    bool latch_due() const;
     bool ground_current() const;
     bool saver_blur_t16(NpParts& parts) const;
     void land_saver(int64_t keep = -1);

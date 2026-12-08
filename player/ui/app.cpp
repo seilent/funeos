@@ -13121,6 +13121,8 @@ void App::show_saver(int64_t now, uint32_t seed, int64_t at)
     }
     if (drop)
         layer0_drop();
+    if (board::kSaverGroundCut && !qp_loan_ && saver_ground_latched() && latch_due())
+        loan_new();
     layer0_show_gen_ = layer0_gen_;
     t16_prep_at_ = -1;
     turn_.restart = np_restart_;
@@ -14024,6 +14026,13 @@ bool App::saver_ground_latched() const
     std::shared_ptr<const BdImage> b = np_.backdrop_ref();
     bool held = b && (board::kBackdropRows ? saver_.latched(b->plain) : saver_.latched(b->x888));
     return held || (f && saver_.latched_frame(f));
+}
+
+bool App::latch_due() const
+{
+    bool latch = prefs().saver_blur && saver_.laid_frame() && ground_current() && lay_key_ != shown_photo() &&
+                 (copy_dst_ || !qp_loan_ || qp_loan_.use_count() == 1);
+    return latch && !copy_dst_ && copy_band_ < 0 && (!bd_src_ || !bd_src_->lay_busy(qp_loan_.get()));
 }
 
 bool App::saver_blur_t16(NpParts& parts) const
@@ -25759,9 +25768,7 @@ void App::tick_at(int64_t now)
             copy_tick(now);
             if (saver_ground_latched()) {
                 ground_laid_ = ground_photo();
-                bool latch = prefs().saver_blur && saver_.laid_frame() && ground_current() &&
-                             lay_key_ != shown_photo() && (copy_dst_ || !qp_loan_ || qp_loan_.use_count() == 1);
-                if (latch && !copy_dst_ && copy_band_ < 0 && (!bd_src_ || !bd_src_->lay_busy(qp_loan_.get()))) {
+                if (latch_due()) {
                     std::shared_ptr<const BdImage> b = np_.backdrop_ref();
                     copy_bd_ = b ? b->plain : nullptr;
                     copy_key_ = shown_photo();

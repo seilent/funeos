@@ -968,7 +968,8 @@ def plvectors(a):
         pb.update(image="v0.6.0")
         o["early"].append(dict(line, version="v0.6.0", seq=fwseq("v0.6.0")))
 
-    form, rule, kinds, notes_rule = "is not format player-1", "is not a UTC stamp", "want image for", "notes are not"
+    form, rule, kinds, notes_rule = ("is not format player-1", "is not a UTC stamp", "want image or player",
+                                     "notes are not")
     lcases = [
         ("ok", "entries", "", dump(good)),
         ("ok", "kept-image", "", edit(kept)),
@@ -989,8 +990,11 @@ def plvectors(a):
         ("bad", "size-missing", "not an integer", edit(lambda o, i, p, ib, pb: pb.pop("size"))),
         ("bad", "hash-upper", "not 64 hex", edit(lambda o, i, p, ib, pb: pb.update(sha256=hexsha(fnpl).upper()))),
         ("bad", "sigsha-missing", "not 64 hex", edit(lambda o, i, p, ib, pb: ib.pop("sigSha256"))),
-        ("bad", "kind-image", kinds, edit(lambda o, i, p, ib, pb: p.update(kind="image"))),
-        ("bad", "kind-player", kinds, edit(lambda o, i, p, ib, pb: i.update(kind="player"))),
+        ("ok", "kind-image", "", edit(lambda o, i, p, ib, pb: p.update(
+            version="v0.5.4", seq=fwseq("v0.5.4"), kind="image",
+            boards={"v1": {k: x for k, x in pb.items() if k not in ("pin", "image")}}))),
+        ("ok", "kind-player", "", edit(lambda o, i, p, ib, pb: p.update(
+            version="v0.5.4", seq=fwseq("v0.5.4"), kind="player"))),
         ("bad", "kind-other", kinds, edit(lambda o, i, p, ib, pb: p.update(kind="package"))),
         ("bad", "kind-missing", kinds, edit(lambda o, i, p, ib, pb: i.pop("kind"))),
         ("bad", "notes-41", notes_rule, edit(lambda o, i, p, ib, pb: p.update(notes=["a" * 41]))),

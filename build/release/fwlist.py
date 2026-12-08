@@ -398,9 +398,8 @@ def reader(data, what, form=1):
                 fail(f"{what}: {v} twice")
             seen.add(v)
             if feed:
-                z = re.fullmatch(r"v[0-9]+\.[0-9]+\.([0-9]+)(\.[0-9]+)?", v)
-                if e.get("kind") not in ("image", "player") or not z[2] and (z[1] == "0") != (e["kind"] == "image"):
-                    fail(f"{what}: {v} kind {e.get('kind')!r}, want image for vX.Y.0, player for vX.Y.Z with Z above 0")
+                if e.get("kind") not in ("image", "player"):
+                    fail(f"{what}: {v} kind {e.get('kind')!r}, want image or player")
                 ns = e.get("notes")
                 if not isinstance(ns, list) or not 1 <= len(ns) <= NOTE_LINES or not all(
                         isinstance(t, str) and NOTE.fullmatch(t) and t[0] != " " and t[-1] != " " for t in ns):

@@ -420,7 +420,7 @@ private:
     bool wants_check(const std::string& disk, int vol_rc, const FatVolume& v);
     bool start_check(const std::string& part);
     void reap_checks();
-    void check_end();
+    void check_end(char stopped = 0);
     void remount_rw(std::function<void(bool)> after);
     void mode_ro();
     void opened();

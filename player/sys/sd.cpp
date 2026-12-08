@@ -35,7 +35,7 @@ namespace {
 constexpr const auto& kMkfs = board::kMkfs;
 constexpr const auto& kMkfsExfat = board::kMkfsExfat;
 constexpr char kFatck[] = "/usr/bin/funeos-fatck";
-constexpr int64_t kCheckMs = 120000, kRepairMs = 120000, kRunStallMs = 60000, kProgMs = 250;
+constexpr int64_t kCheckMs = 120000, kCheckSlackMs = 10000, kRepairMs = 120000, kRunStallMs = 60000, kProgMs = 250;
 
 bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
 
@@ -1632,7 +1632,7 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
         if (boot_run_ > 0) {
             check_ = boot_run_;
             check_own_ = false;
-            check_until_ = ops_.now_ms() + kCheckMs;
+            check_until_ = ops_.now_ms() + kCheckMs + kCheckSlackMs;
             ro_noted_ = ro_by_check_ = !rw;
             log_info("funeos: sd check %d still runs\n", (int)boot_run_);
             append(AppendKind::Restart);
@@ -3189,7 +3189,7 @@ bool SdMachine::start_check(const std::string& part)
         forced_ = false;
         return false;
     }
-    pid_t pid = ops_.spawn({kFatck, "--out", p_.check_out}, fd, true);
+    pid_t pid = ops_.spawn({kFatck, "--bound", std::to_string(kCheckMs), "--out", p_.check_out}, fd, true);
     ops_.drop(fd);
     if (pid <= 0) {
         fprintf(stderr, "funeos: sd check: spawn %s failed\n", kFatck);
@@ -3208,7 +3208,7 @@ bool SdMachine::start_check(const std::string& part)
     }
     check_ = pid;
     check_own_ = true;
-    check_until_ = ops_.now_ms() + kCheckMs;
+    check_until_ = ops_.now_ms() + kCheckMs + kCheckSlackMs;
     ioend_check_ = ioend_pending_ ? pid : 0;
     log_info("funeos: sd check %s, pid %d, card read only\n", part.c_str(), (int)pid);
     return true;
@@ -3246,15 +3246,17 @@ void SdMachine::reap_checks()
     }
     if (ops_.now_ms() < check_until_)
         return;
-    fprintf(stderr, "funeos: sd check %d still running after %d s, stopped\n", (int)check_, (int)(kCheckMs / 1000));
+    char s = proc_state(p_.proc + "/" + std::to_string(check_));
+    fprintf(stderr, "funeos: sd check %d still running %d s after its bound in state %c, stopped\n", (int)check_,
+            (int)(kCheckSlackMs / 1000), s);
     ops_.stop(check_);
     if (check_own_)
         stopped_.push_back(check_);
     ::unlink(p_.check_out.c_str());
-    check_end();
+    check_end(s);
 }
 
-void SdMachine::check_end()
+void SdMachine::check_end(char stopped)
 {
     bool commit = ioend_check_ > 0 && ioend_check_ == check_;
     ioend_check_ = 0;
@@ -3407,8 +3409,8 @@ void SdMachine::check_end()
         check_note(SdNote::CheckErrors, forced);
         return;
     case kFatNotChecked: {
-        fprintf(stderr, "funeos: sd check not done: %s\n", why.c_str());
-        bool budget = why == "budget";
+        fprintf(stderr, "funeos: sd check not done: %s%s%s\n", why.c_str(), found.empty() ? "" : ", ", found.c_str());
+        bool budget = why == "budget" || why == "time";
         auto kept = [this, budget] {
             if (have_vol_)
                 rec(vol_, [budget](FatRecord& r) {
@@ -3434,8 +3436,11 @@ void SdMachine::check_end()
     default:
         fprintf(stderr, "funeos: sd check ended %s%s\n", cls < 0 ? "with no result" : "with exit 4: ",
                 cls < 0 ? "" : why.c_str());
-        if (cls < 0)
+        if (cls < 0) {
             see("unknown");
+            fail_record(p_.fail, "sd",
+                        stopped ? std::string("check stopped in state ") + stopped : std::string("check no result"));
+        }
         if (have_vol_ && pend_has(vol_)) {
             held();
             return;

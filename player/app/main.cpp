@@ -12983,7 +12983,7 @@ int main(int argc, char** argv)
             return c;
         });
         cards->set_outer([&persist, &rd] { return (uint32_t)persist.card_writes() + rd.mtp_events.load(); });
-        rd.web = cards.get();
+        rd.set_web(cards.get());
         companion.set_cards(cards.get());
         companion.set_web_rescan([&rd](const std::vector<std::string>& paths, bool all) { rd.web_paths(paths, all); });
         companion.set_booked([m = svc.get()] { return m ? m->booked() : 0; });

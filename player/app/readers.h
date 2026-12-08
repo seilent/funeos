@@ -64,15 +64,17 @@ struct Readers : SysReaders {
     void card_error() override;
     void mtp_paths(const std::vector<std::string>& paths, bool all) override;
     void web_paths(const std::vector<std::string>& paths, bool all);
+    void set_web(CardUser* w);
     void mtp_end(const MtpEnd& e, bool mounted) override;
     void mtp_art() override;
 
 private:
     bool acked(int r) const;
     void release(int r);
+    void web_key();
 
     unsigned late_ = 0;
-    bool left_ = false, same_ = false;
+    bool left_ = false, same_ = false, keyed_ = false;
     std::string card_;
 };
 

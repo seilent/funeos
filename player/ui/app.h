@@ -1507,6 +1507,7 @@ public:
     bool gpu_frames() const { return backend_.frames(frame_seq_); }
     int gpu_depth() const { return backend_.depth(); }
     GpuPaths gpu_paths() const { return backend_.paths(); }
+    GpuUps gpu_ups(uint32_t seq) const { return backend_.ups_of(seq); }
     uint32_t table_skips() const { return backend_.table_skips(); }
     uint32_t ahead_tskips() const { return ahead_tskips_; }
     GlHeld gpu_held() const { return backend_.held(); }

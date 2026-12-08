@@ -49,6 +49,11 @@ struct GpuPaths {
     uint32_t cpu = 0, noform = 0, moved = 0, down = 0, failed[kGpuFails] = {};
 };
 
+struct GpuUps {
+    uint32_t seq = 0;
+    int64_t warm = 0, room = 0, room_used = 0, lower = -1;
+};
+
 #ifdef FD_GL
 constexpr int64_t kGpuUpRate = board::kGpuUpRate;
 constexpr int64_t kGpuFrameUs = board::kGpuFrameUs;

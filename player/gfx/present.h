@@ -661,6 +661,9 @@ constexpr bool kGpuSet =
     std::is_same_v<decltype(std::declval<P&>().gpu_detach()), void> &&
     std::is_same_v<decltype(std::declval<P&>().gpu_depth(0)), void> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_due(int64_t{})), int64_t> &&
+    std::is_same_v<decltype(std::declval<const P&>().gpu_last_ns(int64_t{}, std::declval<int64_t&>(),
+                                                                std::declval<uint32_t&>())),
+                   int64_t> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_up()), bool> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_off()), bool> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_after()), bool> &&

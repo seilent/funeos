@@ -1616,13 +1616,17 @@ struct Stats {
             s.gpuf += !d.win;
             s.gpu_us.push_back((int)(d.gpu_ns / 1000));
             s.ready_us.push_back((int)(d.ready_ns / 1000));
-            if (run_n < 4 || (cont && d.end_ns - pan_end > kLateNs))
+            if (run_n < 4 || (cont && d.end_ns - pan_end > kLateNs)) {
+                GpuUps u = ups.seq == d.seq ? ups : GpuUps{};
                 log_info("funeos: %s frame %d: interval %.1f ms, vblank to post %.1f, gpu %.1f, ready %.1f, flip %.1f, "
-                         "seq %u, post at %lld us, sent %.1f, done %.1f\n",
+                         "seq %u, post at %lld us, sent %.1f, done %.1f, lower %.1f, warm %lld, room %lld, room used "
+                         "%lld\n",
                          k.c_str(), run_n, cont ? (d.end_ns - pan_end) / 1e6 : -1.0,
                          cont ? (d.post_ns - pan_end) / 1e6 : -1.0, d.gpu_ns / 1e6, d.ready_ns / 1e6, d.pan_ns / 1e6,
                          d.seq, (long long)(d.post_ns / 1000), d.sent_ns >= 0 ? d.sent_ns / 1e6 : -1.0,
-                         d.done_ns >= 0 ? d.done_ns / 1e6 : -1.0);
+                         d.done_ns >= 0 ? d.done_ns / 1e6 : -1.0, u.lower >= 0 ? u.lower / 1e6 : -1.0,
+                         (long long)u.warm, (long long)u.room, (long long)u.room_used);
+            }
         }
 #endif
         gap(s, k, d.end_ns, gen, input, pan_end, pan_last, pan_gen);
@@ -1631,15 +1635,22 @@ struct Stats {
 #ifdef FD_GL
     struct GpuRun {
         std::string label;
-        int64_t end = -1, ready = -1;
+        int64_t end = -1, ready = -1, warm = 0, warm_max = 0;
         std::vector<int> r2r, own, done, fence;
     } grun;
+    GpuUps ups;
+
+    void gpu_ups(const GpuUps& u) { ups = u; }
 
     void gpu_run_add(const std::string& k, const PanDone& d)
     {
         if (grun.label != k || grun.end < 0 || d.end_ns - grun.end >= kGapNs)
             gpu_run_say();
         grun.label = k;
+        if (ups.seq == d.seq) {
+            grun.warm += ups.warm;
+            grun.warm_max = std::max(grun.warm_max, ups.warm);
+        }
         int64_t ready = d.post_ns + d.gpu_ns;
         if (grun.ready >= 0)
             grun.r2r.push_back((int)((ready - grun.ready) / 1000));
@@ -1664,6 +1675,7 @@ struct Stats {
             part("own", grun.own);
             part("post to done", grun.done);
             part("done to ready", grun.fence);
+            l += ", warm " + std::to_string(grun.warm) + ", largest frame warm " + std::to_string(grun.warm_max);
             log_info("%s\n", l.c_str());
         }
         grun = GpuRun{};

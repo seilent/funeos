@@ -386,7 +386,7 @@ struct GlTwins {
 
 struct GlUps {
     int64_t ahead = 0, tick_ahead = 0, tick_prep = 0, hook = 0, budget = 0, paint = 0, twins = 0, miss_budget = 0;
-    int64_t warm = 0;
+    int64_t warm = 0, room = 0, room_used = 0;
     uint32_t warmmiss = 0, skips = 0, bindhold = 0;
     int miss_key = 0, miss_rows = -1, miss_h = 0;
 };
@@ -567,6 +567,7 @@ public:
     }
     GpuPaths& paths() { return paths_; }
     GpuPaths paths() const { return paths_; }
+    GpuUps ups_of(uint32_t seq) const;
     GlHeld held() const { return held_; }
     void set_framed(bool on) { framed_ = on; }
     void rest(bool on) { rest_ = on; }
@@ -674,9 +675,10 @@ private:
         GpuPath path = GpuPath::None;
         int holds = 0;
         bool lost = false, moved = false;
-        uint32_t run = 0, post = 0;
+        uint32_t run = 0, post = 0, first = 0;
         bool post_stale = false, land = false, nostale_said = false, in_hold = false;
         int posts = 0;
+        int64_t lower = -1;
     };
     struct Src : GlSources {
         const GlTwins* twins = nullptr;
@@ -768,7 +770,8 @@ private:
     void warm_rest();
     void warm_spans();
     int64_t paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
-                  int64_t allowance = -1, bool ahead = false);
+                  int64_t allowance = -1, bool ahead = false, int64_t room = 0);
+    int64_t on_time_room(const Presenter& p) const;
     bool takes(int key, uint32_t layer, uint32_t version, bool band = false);
     bool slot_ready(int key, uint32_t& done);
     void paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left, bool lead);
@@ -877,6 +880,9 @@ private:
     fx cmd_t_ = 0;
     int64_t tick_ = kGpuUpTick, ahead_used_ = 0, spent_[3] = {}, hold_tick_ = 0, twins_owed_ = 0;
     GlUps ups_;
+    GpuUps ups_ring_[8];
+    uint32_t ups_at_ = 0;
+    int64_t lower_at_ = 0;
     bool due_ = false, framed_ = false, rest_ = false, joint_ = false, rest_paint_ = false, scheme_hold_ = false;
     bool scheme_held_ = false;
     int scheme_ticks_ = 0;

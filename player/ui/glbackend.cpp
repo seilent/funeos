@@ -2403,25 +2403,26 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
 }
 
 int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
-                         int64_t allowance, bool ahead)
+                         int64_t allowance, bool ahead, int64_t room)
 {
     struct Pick {
         int key = 0, rank = 0;
         bool warm = false;
+        uint32_t ver = 0;
     };
     Pick picks[kGpuKeys];
     int n = 0;
     bool none = paint_.empty() || !open_, cpu_only = none || (f.n > 0 && run_.path == GpuPath::Cpu);
     for (int i = 0; i < f.n && !cpu_only; i++)
         cpu_only = f.ops[i].kind == OpKind::Paint;
-    auto add = [&](uint16_t layer, bool w) {
+    auto add = [&](uint16_t layer, bool w, uint32_t ver) {
         int k = painted_key(layer);
         if (!k || n >= kGpuKeys || (!ahead && k < kGpuIdKey0 && gpu_key_def(k).kind == GpuKind::Band))
             return;
         for (int j = 0; j < n; j++)
             if (picks[j].key == k)
                 return;
-        picks[n++] = Pick{k, 0, w};
+        picks[n++] = Pick{k, 0, w, ver};
     };
     int lead = held_key();
     GpuKind lk = gpu_key_def(lead).kind;
@@ -2430,10 +2431,10 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
     for (int i = 0; i < f.n && !none; i++) {
         int k = f.ops[i].kind == OpKind::Quad ? painted_key(f.ops[i].layer) : 0;
         if (f.ops[i].kind == OpKind::Quad && (!cpu_only || gpu_key_def(k).nostale || (lead && k == lead)))
-            add(f.ops[i].layer, false);
+            add(f.ops[i].layer, false, f.ops[i].version);
     }
     for (int k = 0; k < nw && !paint_.empty() && open_; k++)
-        add(warm[k], true);
+        add(warm[k], true, 0);
     for (int j = 0; j < n; j++) {
         PaintRec& r = paint_[(size_t)picks[j].key];
         PaintedExt e;
@@ -2454,22 +2455,50 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
                         : !whole(picks[j].key, id)                      ? 1
                                                                       : 2;
     }
+    int64_t left = std::max(paint_tick_, allowance), start = budget, took = 0;
+    auto in_room = [&](const Pick& q) {
+        return !q.warm && q.key >= kGpuIdKey0 && gpu_key_def(q.key).kind == GpuKind::Band &&
+               q.ver == paint_[(size_t)q.key].e.version &&
+               !held(q.key, gpu_painted_id(q.key, paint_[(size_t)q.key].e.gen), q.ver);
+    };
+    auto room_draw = [&](int key) {
+        int64_t own = std::max(budget, room - (start - budget) - took), was = own, before = budget;
+        paint_band(key, paint_[(size_t)key], src, own, left);
+        took += was - own;
+        budget = std::min(budget, own);
+        ups_.room_used += (was - own) - (before - budget);
+    };
+    auto draw = [&](int key) {
+        PaintRec& r = paint_[(size_t)key];
+        GpuKind kind = gpu_key_def(key).kind;
+        if (kind == GpuKind::Band)
+            paint_band(key, r, src, budget, joint_ ? budget : left);
+        else if (kind == GpuKind::Scratch)
+            paint_scratch(key, r, src, budget, joint_ ? budget : left, key == lead);
+        else
+            paint_twin(key, r, src, budget, joint_ ? budget : left);
+    };
+    for (int rank = -3; rank < 0; rank++)
+        for (bool w : {false, true})
+            for (int j = 0; j < n; j++)
+                if (picks[j].key && picks[j].rank == rank && picks[j].warm == w) {
+                    if (in_room(picks[j]))
+                        room_draw(picks[j].key);
+                    else
+                        draw(picks[j].key);
+                    picks[j].key = 0;
+                }
+    for (int j = 0; j < n; j++)
+        if (picks[j].key && in_room(picks[j])) {
+            room_draw(picks[j].key);
+            picks[j].key = 0;
+        }
     std::stable_sort(picks, picks + n, [](const Pick& a, const Pick& b) {
         return a.rank != b.rank ? a.rank < b.rank : (int)a.warm < (int)b.warm;
     });
-    int64_t left = std::max(paint_tick_, allowance);
-    for (int j = 0; j < n; j++) {
-        if (!picks[j].key)
-            continue;
-        PaintRec& r = paint_[(size_t)picks[j].key];
-        GpuKind kind = gpu_key_def(picks[j].key).kind;
-        if (kind == GpuKind::Band)
-            paint_band(picks[j].key, r, src, budget, joint_ ? budget : left);
-        else if (kind == GpuKind::Scratch)
-            paint_scratch(picks[j].key, r, src, budget, joint_ ? budget : left, picks[j].key == lead);
-        else
-            paint_twin(picks[j].key, r, src, budget, joint_ ? budget : left);
-    }
+    for (int j = 0; j < n; j++)
+        if (picks[j].key)
+            draw(picks[j].key);
     return left;
 }
 
@@ -2560,8 +2589,9 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     if (nk || !warm_[(int)Warm::Move].empty())
         this->warm(Warm::Move, keys, nk);
     ups_.budget = budget;
-    int64_t left = paint(f, src, warm, nw, budget);
-    ups_.paint = ups_.budget - budget;
+    uint64_t pu = table_.upload();
+    int64_t left = paint(f, src, warm, nw, budget, -1, false, ups_.room);
+    ups_.paint = (int64_t)(table_.upload() - pu);
     masters(f, src, budget);
     strips(f, src, budget);
     uint64_t sent = table_.upload();
@@ -2602,6 +2632,26 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     ups_.warm = warm_up(budget, left, true);
 }
 
+int64_t GlBackend::on_time_room(const Presenter& p) const
+{
+    if (run_.lower < 0 || !run_.first)
+        return 0;
+    int64_t now = prof::mono_ns(), due = now;
+    uint32_t seq = 0;
+    int64_t gpu = p.gpu_last_ns(now, due, seq);
+    if (gpu < 0 || (int32_t)(seq - run_.first) < 0)
+        return 0;
+    return kGpuUpRate * std::max<int64_t>(0, std::min(due - now, p.scan_period_ns()) - gpu - run_.lower) / 1000000;
+}
+
+GpuUps GlBackend::ups_of(uint32_t seq) const
+{
+    for (const GpuUps& u : ups_ring_)
+        if (u.seq == seq)
+            return u;
+    return GpuUps{};
+}
+
 GlLowered GlBackend::lower(const Frame& f, const FrameSources& src, GlFrameCmd& c)
 {
     return gl_lower(f, src, src_, c);
@@ -2621,6 +2671,7 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
     if (g == 0 || twins_->bad())
         return Try::Slot;
     int64_t budget = std::max(tick_, hold_tick_) - ahead_used_, cap = tick_ - ahead_used_ - ups_.hook;
+    ups_.room = on_time_room(p);
     if (o.cpu_run_uploads || run_.path != GpuPath::Cpu)
         uploads(f, src, p, budget, cap, h);
     else
@@ -2637,6 +2688,7 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
 #endif
     why_ = 4;
     pool_fail_ = nostale_held_ = false;
+    lower_at_ = prof::mono_ns();
     GlLowered lw = gl_lower(f, src, src_, cmd_, &stale, &miss_, &flat_);
     if (nostale_held_) {
         paths_.failed[kFailNpRest]++;
@@ -3183,6 +3235,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             part_px = part_paint(flat_, f, src, p, now, h);
         uint32_t seq = 0;
         GpuPost r = p.gpu_present(cmd_, seq);
+        int64_t lower_ns = prof::mono_ns() - lower_at_;
         if constexpr (kGlPartLayer)
             p.gpu_part_end();
         if (r == GpuPost::Posted && log_info_on()) {
@@ -3234,6 +3287,12 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             }
             run.path = GpuPath::Gpu;
             run.holds = 0;
+            run.lower = lower_ns;
+            if (seq && !run.first)
+                run.first = seq;
+            if (seq && log_info_on())
+                ups_ring_[ups_at_++ % std::size(ups_ring_)] =
+                    GpuUps{seq, ups_.warm, ups_.room, ups_.room_used, lower_ns};
             directed_ = false;
             scheme_hold_ = false;
             run.post = p.gpu_posted_seq();

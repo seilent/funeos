@@ -30574,13 +30574,14 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
     auto say_held = [&](const char* label, const GlHeld& hd, int ticks) {
         const GlUps& u = hd.up;
         log_info("funeos: gl held %s, hold %u: why %u try %u, stale op %d layer %u, miss op %d why %u, budget %lld "
-                 "hook %lld paint %lld twins %lld, short key %d rows %d of %d at %lld, skips %u warmmiss %u "
-                 "bindhold %u, ahead %lld tick ahead %lld prep %lld, tick lag %d warm owed %d rest pass %d\n",
+                 "hook %lld paint %lld twins %lld room %lld room used %lld, short key %d rows %d of %d at %lld, skips "
+                 "%u warmmiss %u bindhold %u, ahead %lld tick ahead %lld prep %lld, tick lag %d warm owed %d rest pass "
+                 "%d\n",
                  label, hd.n, (unsigned)hd.why, (unsigned)hd.t, hd.stale_op, (unsigned)hd.stale_layer, hd.miss.op,
                  (unsigned)hd.miss.why, (long long)u.budget, (long long)u.hook, (long long)u.paint, (long long)u.twins,
-                 u.miss_key, u.miss_rows, u.miss_h, (long long)u.miss_budget, u.skips, u.warmmiss, u.bindhold,
-                 (long long)u.ahead, (long long)u.tick_ahead, (long long)u.tick_prep, ticks & 1, ticks >> 1 & 1,
-                 ticks >> 2 & 1);
+                 (long long)u.room, (long long)u.room_used, u.miss_key, u.miss_rows, u.miss_h,
+                 (long long)u.miss_budget, u.skips, u.warmmiss, u.bindhold, (long long)u.ahead, (long long)u.tick_ahead,
+                 (long long)u.tick_prep, ticks & 1, ticks >> 1 & 1, ticks >> 2 & 1);
     };
     if (s == fd::Shown::Held && log_info_on()) {
         GlHeld hd = backend_.held();

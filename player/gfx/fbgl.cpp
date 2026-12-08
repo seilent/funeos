@@ -607,7 +607,10 @@ void GpuDevice::gpu_win_done(GlClient& g)
         gready_[i] = now;
         tlast_[i] = gidx_[i];
         tfull_[i] = false;
-        flip_gpu_ns_ = now - gpost_[i];
+        if (gframe_[i]) {
+            flip_gpu_ns_ = now - gpost_[i];
+            flip_seq_ = gseq_[i];
+        }
         flip_ready_ns_ = 0;
         flip_post_ns_ = gpost_[i];
         flip_done_ns_ = gdone_at_[i] >= gpost_[i] ? gdone_at_[i] - gpost_[i] : -1;
@@ -747,6 +750,7 @@ GpuPost GpuDevice::gpu_win_post(int b, Rect rows, Rect own, uint32_t seq, int& t
     gidx_[i] = idx;
     gst_[i] = GState::Gpu;
     gseq_[i] = seq;
+    gframe_[i] = false;
     gpost_[i] = now_ns();
     gpu_done_store();
     gpu_win_mark(&c, seq);

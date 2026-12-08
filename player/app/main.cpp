@@ -14834,6 +14834,10 @@ int main(int argc, char** argv)
             while (p.take_done(d)) {
                 app.pan_done(d.seq);
                 prof::pan_returned(d.end_ns);
+#ifdef FD_GL
+                if (log_info_on())
+                    st.gpu_ups(app.gpu_ups(d.seq));
+#endif
                 st.done(d);
                 t5_done(d);
 #ifdef FD_GL

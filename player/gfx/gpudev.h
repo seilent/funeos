@@ -79,6 +79,7 @@ public:
     void gpu_depth(int d);
     int64_t gpu_due(int64_t now) const;
     int64_t gpu_vblank(int64_t now) const;
+    int64_t gpu_last_ns(int64_t now, int64_t& due, uint32_t& seq) const;
     bool gpu_up() const { return gpu_up_.load(); }
     bool gpu_off() const;
     bool gpu_after() const;
@@ -155,6 +156,7 @@ private:
     bool gpu_kept(const GlClient& g) const;
     int ntgt() const { return ngb_; }
     inline int gpu_queued() const;
+    int64_t due_at(int64_t now) const;
     void gpu_flip();
     void gpu_retire();
     void gpu_lost(const GlClient& g);
@@ -183,11 +185,12 @@ private:
     GState gst_[3] = {GState::Free, GState::Free, GState::Free};
     uint32_t gseq_[3] = {};
     uint32_t gpost_n_ = 0, gidx_[3] = {}, tlast_[3] = {};
-    bool tfull_[3] = {true, true, true};
+    bool tfull_[3] = {true, true, true}, gframe_[3] = {};
     int depth_ = 1;
     Rect thist_[8];
     int64_t gpost_[3] = {}, gready_[3] = {}, gdone_at_[3] = {}, gsent_at_[3] = {}, flip_gpu_ns_ = -1;
     int64_t flip_ready_ns_ = -1, flip_post_ns_ = -1, flip_done_ns_ = -1, flip_sent_ns_ = -1;
+    uint32_t flip_seq_ = 0;
     std::vector<PoolBuf> pool_;
     SlotTable* table_ = nullptr;
     std::vector<uint32_t> dropped_;

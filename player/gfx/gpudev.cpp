@@ -184,8 +184,13 @@ void GpuDevice::gpu_depth(int d)
 
 int64_t GpuDevice::gpu_due(int64_t now) const
 {
+    auto lk = static_cast<const Presenter&>(*this).scan_lock();
+    return due_at(now);
+}
+
+int64_t GpuDevice::due_at(int64_t now) const
+{
     const Presenter& s = static_cast<const Presenter&>(*this);
-    auto lk = s.scan_lock();
     int64_t vbl = s.scan_vbl_ns(), period = s.scan_period_ns();
     if (vbl <= 0 || period <= 0)
         return now;
@@ -203,6 +208,14 @@ int64_t GpuDevice::gpu_vblank(int64_t now) const
     if (vbl <= 0 || period <= 0)
         return -1;
     return vbl + std::max<int64_t>(1, (now - vbl + period - 1) / period) * period;
+}
+
+int64_t GpuDevice::gpu_last_ns(int64_t now, int64_t& due, uint32_t& seq) const
+{
+    auto lk = static_cast<const Presenter&>(*this).scan_lock();
+    due = due_at(now);
+    seq = flip_seq_;
+    return flip_gpu_ns_;
 }
 
 void GpuDevice::gpu_service()
@@ -390,6 +403,7 @@ void GpuDevice::gpu_flip()
     }
     gst_[best] = GState::Flipping;
     flip_gpu_ns_ = gready_[best] - gpost_[best];
+    flip_seq_ = gseq_[best];
     flip_ready_ns_ = at - gready_[best];
     flip_post_ns_ = gpost_[best];
     flip_done_ns_ = gdone_at_[best] >= gpost_[best] ? gdone_at_[best] - gpost_[best] : -1;
@@ -605,6 +619,7 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, uint32_t& seq)
     }
     gst_[i] = GState::Gpu;
     gseq_[i] = seq;
+    gframe_[i] = true;
     gpu_done_store();
     gpost_[i] = now_ns();
     gscope_ = s.scan_scope();

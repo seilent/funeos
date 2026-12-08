@@ -1088,6 +1088,9 @@ bool GlBackend::whole(int key, uint32_t layer) const { return open_ && p_->gpu_u
 
 bool GlBackend::layer_whole(uint16_t layer, uint32_t version) const
 {
+    if constexpr (gl_route(board::GlKey::NotUp) == board::GlRoute::CpuFrame)
+        if (!open_ || !p_->gpu_up())
+            return true;
     if (int key = painted_key(layer)) {
         if (key >= (int)paint_.size() || !paint_[(size_t)key].known)
             return false;

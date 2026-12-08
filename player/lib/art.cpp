@@ -5349,8 +5349,12 @@ void ArtService::push_job(PushJob& j)
         d.code = walk_gate();
         if (d.code != PushCode::Ok)
             break;
-        keys = store_.remove(j.name);
         uint64_t key = artist_key(j.name);
+        if (j.hide && unit_source(store_.drawn(key).source)) {
+            d.code = PushCode::NotFound;
+            break;
+        }
+        keys = store_.remove(j.name);
         std::lock_guard<std::mutex> l(mu_);
         renders_.erase(std::remove(renders_.begin(), renders_.end(), key), renders_.end());
         break;
@@ -5360,6 +5364,10 @@ void ArtService::push_job(PushJob& j)
         if (d.code != PushCode::Ok)
             break;
         uint64_t key = artist_key(j.name);
+        if (j.hide && unit_source(store_.drawn(key).source)) {
+            d.code = PushCode::NotFound;
+            break;
+        }
         uint8_t had = store_.origin(key);
         d.code = store_.tag(j.name, j.head.origin) ? PushCode::Ok : PushCode::NotFound;
         if (store_.origin(key) != had)

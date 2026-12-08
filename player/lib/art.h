@@ -173,6 +173,7 @@ struct PushJob {
     std::vector<uint8_t> bytes;
     std::string name, ref;
     int64_t at = 0;
+    bool hide = false;
 };
 
 struct ImportDone {

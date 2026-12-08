@@ -26571,7 +26571,7 @@ void App::tick_at(int64_t now)
     }
     if (builtin_ask_ && !off_ && !po_ && over_ == Over::None && page_settled()) {
         builtin_ask_ = false;
-        fw_dialog(DialogKind::BuiltIn, "built in player?", {"fune " + version_ + " is removed", "the card copy stays"},
+        fw_dialog(DialogKind::BuiltIn, "use the built in player?", {"fune " + version_ + " is removed", ""},
                   kYes, kNo, nullptr, now);
     }
     bool pushed = upt_ready_ && !kbd_.active() && !rescue_;

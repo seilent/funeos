@@ -2896,7 +2896,7 @@ mtp_stop() {
 }
 
 rcard() {
-    local dev=$r/dev/mmcblk0p1 i=0 u x f p rc key= kr=0 cls= ro= h
+    local dev=$r/dev/mmcblk0p1 i=0 u x y f p rc key= kr=0 cls= ro= h rep=0
     lun_clear
     if lun_set; then
         rrec exported
@@ -3000,8 +3000,8 @@ rcard() {
             rm -f "$t/funeos-rescue.vol"
             case $key in *[!0-9A-Za-z:-]*) key= ;; esac
             if [ -n "$key" ] && [ -f "$t/funeos-rescue.checked" ]; then
-                while read -r u x; do
-                    [ "$u" = "$key" ] && cls=$x
+                while read -r u x y; do
+                    [ "$u" = "$key" ] && cls=$x && rep=${y:-0}
                 done < "$t/funeos-rescue.checked"
             fi
             if [ -z "$cls" ]; then
@@ -3016,11 +3016,19 @@ rcard() {
                 fi
                 read -r cls x 2> /dev/null < "$t/funeos-rescue.fatck"
                 case $cls in '' | *[!0-9]*) cls=none ;; esac
-                [ -z "$key" ] || echo "$key $cls" >> "$t/funeos-rescue.checked"
+                if [ "$cls" = 2 ] &&
+                    "$r/usr/bin/funeos-fatck" --repairable "$t/funeos-rescue.fatck" --record "$d/fatcheck.vol"; then
+                    rep=1
+                fi
+                [ -z "$key" ] || echo "$key $cls $rep" >> "$t/funeos-rescue.checked"
                 say "card check class $cls, exit $rc"
             fi
             case $cls in
-                2 | 8) ro="card errors, START FUNEOS repairs" ;;
+                2)
+                    ro="card has errors, check it on a computer"
+                    [ "$rep" != 1 ] || ro="card has errors, START FUNEOS repairs"
+                    ;;
+                8) ro="card has errors, check it on a computer" ;;
                 0 | 6)
                     if [ -s "$d/fatfix.pend" ]; then
                         if [ -z "$key" ]; then

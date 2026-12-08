@@ -29,7 +29,8 @@ int usage()
                     "                    --side DIR [--claim PATH] [--out FILE] [--progress FILE] [--bound MS]\n"
                     "       funeos-fatck --probe PATH --record FILE [--pend FILE]\n"
                     "       funeos-fatck --key PATH\n"
-                    "       funeos-fatck --fmtpend FILE --dev PATH --cid CID\n");
+                    "       funeos-fatck --fmtpend FILE --dev PATH --cid CID\n"
+                    "       funeos-fatck --repairable FILE [--record FILE]\n");
     return 64;
 }
 
@@ -135,6 +136,38 @@ int key(const std::string& path)
     return 0;
 }
 
+int repairable(const std::string& path, const std::string& record)
+{
+    std::vector<uint8_t> b;
+    if (!fd::read_file(path, b, 64 << 10))
+        return 1;
+    std::string res(b.begin(), b.end()), crc;
+    if (!fd::fat_repairable(res))
+        return 1;
+    if (record.empty())
+        return 0;
+    fd::FatVolume v;
+    unsigned long long total = 0;
+    char tail = 0;
+    bool vol = false;
+    for (size_t a = 0; a < res.size();) {
+        size_t e = res.find('\n', a);
+        std::string l = res.substr(a, (e == std::string::npos ? res.size() : e) - a);
+        a = e == std::string::npos ? res.size() : e + 1;
+        if (l.compare(0, 4, "vol ") == 0)
+            vol = sscanf(l.c_str() + 4, "%8x:%llu%c", &v.serial, &total, &tail) == 2 && total <= 0xFFFFFFFFull;
+        else if (l.compare(0, 7, "fatcrc ") == 0)
+            crc = l.substr(7);
+    }
+    if (!vol)
+        return 1;
+    v.total = (uint32_t)total;
+    std::vector<uint8_t> t;
+    fd::read_file(record, t, 64 << 10);
+    fd::FatRecord r = fd::fat_record(fd::fat_line(std::string(t.begin(), t.end()), v));
+    return !r.torn && r.fixfail < 2 && (r.veto.empty() || r.veto_crc != crc) ? 0 : 1;
+}
+
 int fmtpend(const std::string& path, const std::string& dev, const std::string& cid)
 {
     int f = open(dev.c_str(), O_RDONLY | O_CLOEXEC);
@@ -235,7 +268,7 @@ bool read_only(int f)
 int main(int argc, char** argv)
 {
     std::string claim, out, probe_path, record, vol, start, pend, log, side, progress, key_path, fmt_path, dev, cid;
-    std::string bound;
+    std::string bound, rep_path;
     bool fix = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -274,6 +307,8 @@ int main(int argc, char** argv)
             dev = v;
         else if (a == "--cid")
             cid = v;
+        else if (a == "--repairable")
+            rep_path = v;
         else if (a == "--bound" && !v.empty() && v.size() < 20 &&
                  v.find_first_not_of("0123456789") == std::string::npos)
             bound = v;
@@ -283,6 +318,13 @@ int main(int argc, char** argv)
 #endif
         else
             return usage();
+    }
+    if (!rep_path.empty()) {
+        if (fix || !claim.empty() || !out.empty() || !probe_path.empty() || !vol.empty() || !start.empty() ||
+            !pend.empty() || !log.empty() || !side.empty() || !progress.empty() || !key_path.empty() ||
+            !fmt_path.empty() || !dev.empty() || !cid.empty() || !bound.empty())
+            return usage();
+        return repairable(rep_path, record);
     }
     if (!fmt_path.empty()) {
         if (dev.empty() || cid.empty() || fix || !key_path.empty() || !probe_path.empty() || !record.empty() ||

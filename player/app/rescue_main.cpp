@@ -387,7 +387,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             FwLineCtx c;
             c.card = v.card_rw                ? ""
                      : tail == "cardunknown" ? card_line({"none", kCardUnknown})
-                                             : card_line({"ro", "card errors, START FUNEOS repairs"});
+                                             : card_line({"ro", "card has errors, check it on a computer"});
             c.image = unread ? unread : "";
             c.running = "v0.5.0";
             c.k_damaged = kbad;
@@ -421,7 +421,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         if (at == RescuePage::Data && v.kept_two)
             line = "a restore or reset was cut off. two copies are kept";
         if (tail == "nocard")
-            line = card_line({"ro", "card errors, START FUNEOS repairs"});
+            line = card_line({"ro", "card has errors, START FUNEOS repairs"});
         if (tail == "cardunknown")
             line = card_line({"none", kCardUnknown});
         if (tail == "nodata")

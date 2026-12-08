@@ -47079,8 +47079,7 @@ bool App::look_due(int64_t now) const
 
 bool App::nav_moving(int64_t now) const
 {
-    if (nav_.press.stale(now) || (nav_swap_at_ >= 0 && now - nav_swap_at_ < ms(tok::motion_toggle)) ||
-        nav_drawn_.pop != kOne)
+    if (nav_.press.stale(now))
         return true;
     for (int i = 0; phase_ != Phase::Np && i < NavBar::kSlots; i++)
         if (alpha256(nav_fade_[i].at(now)) != alpha256(nav_drawn_.alpha[i]))
@@ -47091,18 +47090,10 @@ bool App::nav_moving(int64_t now) const
 NavBar::Look App::nav_glyphs(int64_t now, int y)
 {
     const char* g = nav_custom();
-    if (nav_glyph_ && strcmp(g, nav_glyph_) != 0)
-        nav_swap_at_ = now;
     nav_glyph_ = g;
     fx a[NavBar::kSlots];
     nav_alpha(now, a);
-    fx pop = kOne;
-    int64_t e = now - nav_swap_at_;
-    if (nav_swap_at_ >= 0 && e < ms(tok::motion_toggle)) {
-        pop = fx_lerp(tok::motion_toggleScale, kOne, curve(Curve::BezierPop, progress(e, ms(tok::motion_toggle))));
-        a[NavBar::Custom] = fx_mul(a[NavBar::Custom], progress(e, ms(tok::motion_toggleSwap)));
-    }
-    return nav_.look(a, g, pop, y, now);
+    return nav_.look(a, g, y, now);
 }
 
 void App::paint_band(Canvas& c)

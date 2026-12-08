@@ -18,7 +18,6 @@ public:
         const char* custom = "play";
         fx lit[kSlots] = {};
         int y = 0;
-        fx pop = kOne;
         fx ppu = 0;
         bool operator==(const Look& o) const;
         bool operator!=(const Look& o) const { return !(*this == o); }
@@ -36,7 +35,7 @@ public:
     fx center(int slot) const;
     int hit(fx x, fx y, const fx alpha[kSlots]) const;
     void draw(Canvas& c, GlyphCache& g, const Look& l, int a256);
-    Look look(const fx alpha[kSlots], const char* custom, fx pop, int y, int64_t now);
+    Look look(const fx alpha[kSlots], const char* custom, int y, int64_t now);
 
     PressSlots press;
 

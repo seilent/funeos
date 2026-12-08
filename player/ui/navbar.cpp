@@ -26,7 +26,7 @@ bool NavBar::Look::operator==(const Look& o) const
     for (int i = 0; i < kSlots; i++)
         if (alpha256(alpha[i]) != alpha256(o.alpha[i]) || lit[i] != o.lit[i])
             return false;
-    return strcmp(custom, o.custom) == 0 && y == o.y && pop == o.pop && ppu == o.ppu;
+    return strcmp(custom, o.custom) == 0 && y == o.y && ppu == o.ppu;
 }
 
 const char* NavBar::glyph_of(NavButton b, bool playing)
@@ -101,7 +101,7 @@ int NavBar::hit(fx x, fx y, const fx alpha[kSlots]) const
     return best;
 }
 
-NavBar::Look NavBar::look(const fx alpha[kSlots], const char* custom, fx pop, int y, int64_t now)
+NavBar::Look NavBar::look(const fx alpha[kSlots], const char* custom, int y, int64_t now)
 {
     Look l;
     for (int i = 0; i < kSlots; i++) {
@@ -109,7 +109,6 @@ NavBar::Look NavBar::look(const fx alpha[kSlots], const char* custom, fx pop, in
         l.lit[i] = press.look(i, now);
     }
     l.custom = custom;
-    l.pop = pop;
     l.y = y;
     l.ppu = ppu();
     return l;
@@ -117,12 +116,12 @@ NavBar::Look NavBar::look(const fx alpha[kSlots], const char* custom, fx pop, in
 
 void NavBar::draw(Canvas& c, GlyphCache& g, const Look& l, int a256)
 {
-    int size = px(tok::navGlyph), cy = px(top() + tok::navH / 2) + l.y;
+    int gs = px(tok::navGlyph), cy = px(top() + tok::navH / 2) + l.y;
     for (int i = 0; i < kSlots; i++) {
         int a = alpha256(fx_mul(tok::alpha_mid, l.alpha[i])) * a256 / 256;
         if (a <= 0)
             continue;
-        int cx = px(center(i)), gs = i == Custom ? fx_round(size * l.pop) : size;
+        int cx = px(center(i));
         const char* name = i == Back ? "back" : i == Home ? "home" : l.custom;
         int ga = alpha256(l.alpha[i]) * a256 / 256;
         if (strcmp(name, "search") == 0) {

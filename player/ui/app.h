@@ -4408,7 +4408,6 @@ private:
     NavBar::Look nav_drawn_;
     Tween nav_fade_[NavBar::kSlots];
     const char* nav_glyph_ = nullptr;
-    int64_t nav_swap_at_ = -1;
     unsigned nav_leave_ = 0, nav_set_drawn_ = 0;
     uint32_t nav_turns_ = UINT32_MAX;
     bool nav_shown_ = false, strip_drawn_ = false, bar_touch_ = false, swipe_strip_ = false;

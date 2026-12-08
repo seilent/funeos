@@ -129,7 +129,7 @@ ui/lock.cpp|c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);|1
 ui/lock.cpp|ok = fonts_.draw(c, role::lockTitle.style(), title_.c_str(), x64, px(title), kWhite,|1
 ui/lock.cpp|ok = fonts_.draw(c, role::lockArtist.style(), artist_.c_str(), x64, px(artist), kWhite,|1
 ui/lock.cpp|ok = fonts_.draw(c, role::lockAlbum.style(), album_title_.c_str(), x64, px(album), kWhite,|1
-ui/lock.cpp|px(tok::lockLyricBaseline), kWhite,|1
+ui/lock.cpp|px(tok::lockLyricBaseline) + oy, kWhite, a);|1
 ui/navbar.cpp|draw_centered(c, g.glyph("searchRing", gs), cx, cy, kWhite, a);|1
 ui/navbar.cpp|draw_centered(c, g.glyph("searchHandle", gs), cx, cy, kWhite, a);|1
 ui/navbar.cpp|draw_centered(c, g.glyph(name, gs), cx, cy, kWhite, a);|1

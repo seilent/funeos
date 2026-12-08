@@ -20,10 +20,10 @@ const Role& lyric_role() { return sz().npLyricNext; }
 
 }
 
-void LockPage::show(int64_t)
+void LockPage::show(int64_t, bool whole)
 {
     lyric_at_ = -1000000;
-    full_ = true;
+    full_ = full_ || whole;
     drawn_off_ = 0;
     drawn_a_ = 256;
     rest();
@@ -58,12 +58,13 @@ void LockPage::set_clock(const std::string& c) { clock_ = c; }
 
 void LockPage::set_lyric(const std::string& line, Dir level, bool right, int64_t now)
 {
-    if (line == lyric_.s && (line.empty() || (level == lyric_.level && right == lyric_.right)))
+    const Line& cur = line_[cur_];
+    if (line == cur.s && (line.empty() || (level == cur.level && right == cur.right)))
         return;
-    lyric_old_ = std::move(lyric_);
-    lyric_ = Line{line, level, right};
+    cur_ ^= 1;
+    line_[cur_] = Line{line, level, right};
+    line_ver_[cur_]++;
     lyric_at_ = now;
-    lyric_dirty_ = true;
 }
 
 void LockPage::lay(Line& l)
@@ -111,12 +112,45 @@ Rect LockPage::band() const
     return Rect{0, top, kPortraitW, bottom}.intersect(kScreen);
 }
 
-Rect LockPage::damage(int64_t now) const
+Rect LockPage::lyric_rect()
+{
+    Scope scope(Fit::Kept, "lock");
+    int base = px(tok::lockLyricBaseline), lp = lyric_role().style().px;
+    return Rect{0, base - 2 * lp, kPortraitW, base + lp}.intersect(kScreen);
+}
+
+int LockPage::lyric_slot(int64_t now) const { return now - lyric_at_ < ms(tok::motion_valueChange) ? cur_ ^ 1 : cur_; }
+
+int LockPage::lyric_a(int64_t now) const
+{
+    Scope scope(Fit::Kept, "lock");
+    return alpha256(fx_mul(lyric_role().alpha, lyric_alpha(now)));
+}
+
+bool LockPage::lyric_paint(Canvas& c, int slot, int ox, int oy, int a)
+{
+    Scope scope(Fit::Kept, "lock");
+    Line& line = line_[slot];
+    if (line.s.empty())
+        return true;
+    lay(line);
+    const GlyphRun& run = line.run;
+    int right64 = to64(tok::canvasW - tok::edge);
+    int x1 = std::min(kPortraitW, px(tok::canvasW - tok::edge) + ((run.ink_right64 + 63) >> 6));
+    Rect keep = c.clip();
+    c.set_clip(Rect{px(tok::edge) + ox, oy, x1 + ox, kPortraitH + oy}.intersect(keep));
+    bool ok = fonts_.draw(c, run, (line.right ? right64 - run.width64 : to64(tok::edge)) + 64 * ox,
+                          px(tok::lockLyricBaseline) + oy, kWhite, a);
+    c.set_clip(keep);
+    return ok && line.laid;
+}
+
+Rect LockPage::damage() const
 {
     if (full_ || (src_held_ && src_.expired()))
         return kScreen;
     Rect d;
-    if (text_dirty_ || art_dirty_ || lyric_dirty_ || retry_ || alpha256(lyric_alpha(now)) != drawn_lyric_)
+    if (text_dirty_ || art_dirty_ || retry_)
         d = band();
     if (clock_ != clock_drawn_ || retry_)
         d = d.unite(clock_band());
@@ -133,7 +167,7 @@ void LockPage::ground(Canvas& c, Rect r)
         c.fill(r, palette(dark_scheme()).bg);
 }
 
-void LockPage::render(Canvas& c, int64_t now, Rect r)
+void LockPage::render(Canvas& c, int64_t now, Rect r, bool sheet)
 {
     Scope scope(Fit::Kept, "lock");
     r = r.intersect(kScreen);
@@ -181,23 +215,17 @@ void LockPage::render(Canvas& c, int64_t now, Rect r)
         ok = fonts_.draw(c, role::lockAlbum.style(), album_title_.c_str(), x64, px(album), kWhite,
                          alpha256(role::lockAlbum.alpha)) &&
              ok;
-        Line& line = now - lyric_at_ < ms(tok::motion_valueChange) ? lyric_old_ : lyric_;
-        if (!line.s.empty()) {
-            lay(line);
-            const GlyphRun& run = line.run;
-            int x1 = std::min(kPortraitW, px(tok::canvasW - tok::edge) + ((run.ink_right64 + 63) >> 6));
-            c.set_clip(Rect{px(tok::edge), 0, x1, kPortraitH}.intersect(r));
-            ok = fonts_.draw(c, run, line.right ? right64 - run.width64 : to64(tok::edge),
-                             px(tok::lockLyricBaseline), kWhite,
-                             alpha256(fx_mul(lyric_role().alpha, lyric_alpha(now)))) &&
-                 line.laid && ok;
+        if (!sheet) {
+            c.set_clip(r);
+            ok = lyric_paint(c, lyric_slot(now), 0, 0, lyric_a(now)) && ok;
         }
     }
     c.set_clip(keep);
+    if (!sheet)
+        return;
     bool content_in = inside(content), clock_in = inside(clock_band());
     if (content_in) {
-        drawn_lyric_ = alpha256(lyric_alpha(now));
-        text_dirty_ = lyric_dirty_ = art_dirty_ = false;
+        text_dirty_ = art_dirty_ = false;
         art_owed_ = owed;
     }
     if (clock_in)

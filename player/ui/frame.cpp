@@ -1804,6 +1804,23 @@ void pan_draw(const Frame& f, const PanPair& p, Tgt& t, FrameScratch& sc)
             r ? mip_alpha<LiveF>(r->a) : 0, p.ring > p.qp, p.cut >= 0 ? *p.cl.mip : MipLayer{}, p.fills, p.nfill);
 }
 
+void cover_rows(const Op& o, const LayerRef& l, Rect clip, int h, FrameScratch& sc, Plan& pl)
+{
+    if (!o.covers || o.kind != OpKind::Quad || o.a < 256 || toned(o) || o.sample != Sample::Nearest ||
+        !px_translate(o.xf) || l.fmt != LayerFmt::Opaque || l.keyed || l.mix < 256 ||
+        o.blend != (o.part ? Blend::Copy : Blend::Over))
+        return;
+    int x = fx_floor(o.xf.x), y = fx_floor(o.xf.y);
+    Rect s = o.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+    Rect r = Rect{s.x0 + x, s.y0 + y, s.x1 + x, s.y1 + y}.intersect(o.clip.intersect(kScreen)).intersect(clip);
+    if (r.empty() || r.x0 > clip.x0 || r.x1 < clip.x1)
+        return;
+    if (!pl.cover)
+        sc.row_cover.assign((size_t)h, 0);
+    pl.cover = true;
+    mark(sc.row_cover, r.y0, r.y1, 1);
+}
+
 void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScratch& sc, int first, Plan& pl)
 {
     sc.row_k_px = nullptr;
@@ -1838,6 +1855,8 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
     }
     if (pl.m0 < 0 && pl.ground && !fused && sc.quads)
         plan_run(f, src, sc, top, first, clip, t.s.rect(), pl);
+    if (pl.ground && !fused && src.layer(o0.layer, l0))
+        cover_rows(o0, l0, clip, t.s.h, sc, pl);
     bool flat = fused || pl.ground || pl.page;
     for (int i = first + (fused ? 2 : 1); i < f.n; i++) {
         const Op& o = f.ops[i];
@@ -1846,6 +1865,8 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
         if (flat && top[i] && o.kind == OpKind::Quad && o.a >= 256 && !o.part && !toned(o) &&
             o.sample == Sample::Nearest && px_translate(o.xf) && src.layer(o.layer, l))
             solid_rows(o, l, clip, t.s.h, sc, pl);
+        if (flat && top[i] && o.covers && src.layer(o.layer, l))
+            cover_rows(o, l, clip, t.s.h, sc, pl);
         if (!top[i] || o.kind != OpKind::Fill || o.layer || o.a < 256)
             continue;
         Rect r = o.src.intersect(o.clip.intersect(kScreen)).intersect(clip);

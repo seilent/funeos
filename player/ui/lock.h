@@ -19,7 +19,7 @@ namespace fd {
 class LockPage {
 public:
     LockPage(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
-    void show(int64_t now);
+    void show(int64_t now, bool whole = true);
     void set_phone_art(const PhoneArt* a, const BtPhone* p)
     {
         art_ = a;
@@ -43,12 +43,18 @@ public:
     const std::string& artist() const { return artist_; }
     const std::string& album_title() const { return album_title_; }
     const std::string& clock() const { return clock_; }
-    const std::string& lyric() const { return lyric_.s; }
+    const std::string& lyric() const { return line_[cur_].s; }
     bool grounded() const { return !src_.expired(); }
-    void render(Canvas& c, int64_t now, Rect r = kScreen);
-    Rect damage(int64_t now) const;
+    void render(Canvas& c, int64_t now, Rect r = kScreen, bool sheet = false);
+    Rect damage() const;
     Rect band() const;
     static Rect clock_band();
+    static Rect lyric_rect();
+    int lyric_slot(int64_t now) const;
+    int lyric_a(int64_t now) const;
+    uint32_t lyric_ver(int slot) const { return line_ver_[slot]; }
+    bool lyric_on(int slot) const { return !line_[slot].s.empty(); }
+    bool lyric_paint(Canvas& c, int slot, int ox, int oy, int a);
     static void warm(const std::string& title, const std::string& artist, const std::string& album,
                      std::vector<WarmText>& out);
     static void warm_lyric(const std::string& line, Dir level, std::vector<WarmText>& out);
@@ -92,10 +98,11 @@ private:
     uint32_t track_ = 0xFFFFFFFFu;
     bool bluetooth_ = false;
     std::string title_, artist_, album_title_, clock_, clock_drawn_;
-    Line lyric_, lyric_old_;
+    Line line_[2];
+    uint32_t line_ver_[2] = {};
+    int cur_ = 0;
     int64_t lyric_at_ = -1000000;
-    int drawn_lyric_ = -1;
-    bool full_ = true, text_dirty_ = false, lyric_dirty_ = false, art_dirty_ = false, art_owed_ = false;
+    bool full_ = true, text_dirty_ = false, art_dirty_ = false, art_owed_ = false;
     bool retry_ = false;
     uint32_t text_gen_ = 0;
     bool drag_ = false, commit_ = false;

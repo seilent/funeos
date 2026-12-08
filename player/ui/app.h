@@ -270,6 +270,7 @@ enum class LayerBlock : uint8_t {
     Setup,
     Press,
     Sys,
+    Lock,
     Count
 };
 
@@ -277,7 +278,7 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
                                                             {80, 16},  {96, 16},  {112, 16}, {298, 15},
                                                             {313, 34}, {180, 8},  {188, 3},  {347, 3},
-                                                            {274, 11}, {285, 8}};
+                                                            {274, 11}, {285, 8},  {293, 4}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -336,6 +337,9 @@ static_assert(layer_in(LayerBlock::Np, kNpBd0) && layer_in(LayerBlock::Np, kNpVa
 static_assert(layer_ids(LayerBlock::QpPage).first == kQpPage0 &&
                   layer_ids(LayerBlock::QpPage).count == kQpPageIds,
               "the Quickplay page layers sit in the QpPage block");
+static_assert(layer_ids(LayerBlock::Lock).first == kLockSheet && layer_in(LayerBlock::Lock, kLockPage) &&
+                  layer_in(LayerBlock::Lock, kLockLyric0 + 1),
+              "the lock layers sit in the Lock block");
 static_assert(layer_ids(LayerBlock::Hud).first == op_ids(OpFamily::Hud).first &&
                   layer_ids(LayerBlock::Hud).count == op_ids(OpFamily::Hud).count,
               "the HUD layers are the HUD op ids");
@@ -1662,7 +1666,7 @@ public:
     void shot_font_budget(int cap) { fonts_.begin_frame(cap); }
     void shot_warm_mask_flip(int x, int y) { leave_twin_.mask[(size_t)y * kPortraitW + x] ^= 1; }
     void shot_home_sub(size_t i, const std::string& s);
-    void shot_lock_show(int64_t now) { lock_show(now); }
+    void shot_lock_show(int64_t now) { lock_show(now, lock_keep(), false); }
     void shot_lock_hide() { lock_hide(); }
     bool shot_scratch_bound()
     {
@@ -2763,7 +2767,12 @@ private:
     void np_changed(int64_t now);
     bool np_sync_change() const;
     bool np_frozen() const { return phase_ == Phase::NpEnter && move_.live(); }
-    void lock_show(int64_t now);
+    void lock_show(int64_t now, bool keep, bool same);
+    bool lock_pending() const;
+    bool lock_keep() const;
+    void lock_warm(int64_t now);
+    void lock_warm_set();
+    Rect lock_raster(int64_t now);
     void lock_hide();
     void lock_end();
     void lock_text();
@@ -2776,6 +2785,28 @@ private:
     void lock_touch(const Event& in, int64_t now);
     bool lock_event(const Event& e, int64_t now);
     bool lock_due() const;
+    uint32_t lock_version(int i) const;
+    bool lock_switch() const;
+    void lock_name_current();
+    struct LockSrc : FrameSources {
+        App* app = nullptr;
+        bool layer(uint16_t id, LayerRef& r) const override;
+        bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
+        bool extent(uint16_t id, PaintedExt& e) const override;
+        Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
+    };
+    struct LockHooks : FrameHooks {
+        App& a;
+        explicit LockHooks(App& app) : a(app) {}
+        int warm(uint16_t* ids, int cap) override;
+    };
+    static constexpr uint16_t kLockOpPage = op_ids(OpFamily::Np).first, kLockOpSheet = kLockOpPage + 1,
+                              kLockOpLyric = kLockOpPage + 2, kLockOpToast = kLockOpPage + 3;
+    static_assert(kLockOpToast + 2 < op_ids(OpFamily::Np).end(), "the lock ops and the toast ops fit the np op block");
+    void lock_paint(int64_t now, Rect r, Rect changed);
+    bool lock_lyric_due(int64_t now) const;
+    void lock_ops(int64_t now, int off, int a);
+    bool lock_post(Presenter& p, int64_t now);
     void draw_lock(int64_t now, Presenter& p);
     void render_page_under(int64_t now);
     bool sheet_target(SheetTarget& t);
@@ -4422,7 +4453,15 @@ private:
     bool lock_armed_ = false, lock_shown_ = false, lock_sheet_ = false, lock_under_ = false;
     uint64_t frame_seq_ = 0, lock_seq_ = 0, full_gen_ = 0, lock_gen_ = 0, lock_sig_ = 0, qp_req_seq_ = 0,
              row_req_seq_ = 0;
-    uint32_t lock_sheets_ = 0, lock_unders_ = 0;
+    uint32_t lock_sheets_ = 0, lock_unders_ = 0, lock_ver_ = 0, lock_lyric_ver_ = 0;
+    int lock_lyric_slot_ = -1, lock_lyric_a_ = -1;
+    bool lock_warm_ = false, lock_warm_due_ = false, lock_old_ = false, lock_rest_ = false, lock_valid_[2] = {};
+    uint64_t lock_warm_seq_ = 0;
+    uint32_t lock_l0_ = 0, lock_l1_ = 0, lock_want_[2] = {}, lock_named_[2] = {};
+    Rect lock_owe_;
+    DamageLog lock_log_;
+    LockSrc lock_src_;
+    Frame lock_fr_;
     int64_t last_input_ = 0, unplug_at_ = -1, usb_settle_at_ = -1, np_return_at_ = -1;
     bool powered_was_ = false, host_powered_ = false;
     int64_t sleep_at_ = -1, sleep_off_at_ = -1, idle_from_ = 0, idle_warned_ = -1, slept_ms_ = 0;

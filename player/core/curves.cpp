@@ -128,6 +128,10 @@ constexpr Tables make_tables()
 
 constexpr Tables kTables = make_tables();
 
+static_assert(eval(TExpOut6, (double)tok::motion_lockSliverDelay / tok::motion_lockCommit) * std_px(tok::canvasH) >=
+                  std_px(tok::lockLyricBaseline) + std_text_px(tok::type_npNext_size),
+              "the lock lyric line is off the screen before the lock sheet fades");
+
 uint32_t isqrt(uint64_t v)
 {
     uint64_t r = 0, b = 1ull << 62;

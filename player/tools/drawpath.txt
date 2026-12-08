@@ -28,7 +28,6 @@ allow|target|ui/recoverypage.cpp|RecoveryPage::frame|3
 allow|target|ui/setuppage.cpp|SetupPage::frame|1
 ratchet|backend|ui/glroles.h|-|1
 ratchet|backend|ui/glroles.h|tail_most|1
-ratchet|direct|ui/app.cpp|App::draw_lock|2
 ratchet|direct|ui/app.cpp|App::draw_np_variant|1
 ratchet|direct|ui/app.cpp|App::draw_overlay|1
 ratchet|direct|ui/app.cpp|App::draw_page|2
@@ -106,7 +105,6 @@ ratchet|target|ui/app.cpp|App::HomeHooks::begin|1
 ratchet|target|ui/app.cpp|App::HomeHooks::draw|1
 ratchet|target|ui/app.cpp|App::adjust_ops|1
 ratchet|target|ui/app.cpp|App::draw_home|1
-ratchet|target|ui/app.cpp|App::draw_lock|7
 ratchet|target|ui/app.cpp|App::draw_move|2
 ratchet|target|ui/app.cpp|App::draw_np_variant|3
 ratchet|target|ui/app.cpp|App::draw_overlay|3
@@ -114,6 +112,7 @@ ratchet|target|ui/app.cpp|App::draw_page|3
 ratchet|target|ui/app.cpp|App::draw_saver|4
 ratchet|target|ui/app.cpp|App::frame_at|5
 ratchet|target|ui/app.cpp|App::home_tails|1
+ratchet|target|ui/app.cpp|App::lock_post|1
 ratchet|target|ui/app.cpp|App::nav_tail|2
 ratchet|target|ui/app.cpp|App::open_copy|1
 ratchet|target|ui/app.cpp|App::open_pulldown|1

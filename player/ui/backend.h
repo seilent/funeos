@@ -27,6 +27,7 @@ constexpr uint16_t kLayerMenu = 1, kLayerQp = 2, kLayerMark = 3, kLayerPanRing =
                    kLayerHomeRing = 6, kLayerQpCut = 7, kLayerPeek = 8, kLayerGlow = 9, kLayerTileGlow = 11,
                    kLayerItem = 16, kLayerHomeHalo = 189, kLayerHomeDisc = 190;
 constexpr uint16_t kSysHead = 285, kSysLine = 286, kSysRow = 287, kSysLogo = 288, kSysGround = 290;
+constexpr uint16_t kLockSheet = 293, kLockPage = 294, kLockLyric0 = 295;
 
 enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 
@@ -34,7 +35,9 @@ enum class Warm : uint8_t { Rest, Press, Move, Ahead };
 constexpr int kWarmOwners = (int)Warm::Ahead + 1;
 constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest};
 
-enum class WarmBy : uint8_t { HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan, BootLogo };
+enum class WarmBy : uint8_t {
+    HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan, BootLogo, Lock
+};
 
 struct FrameHooks {
     virtual ~FrameHooks() = default;

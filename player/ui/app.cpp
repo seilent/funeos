@@ -514,6 +514,7 @@ App::App(Fonts& fonts, TileCache& tiles)
     qp_.set_art_fill(Backend::kArtKeep);
     move_src_.app = this;
     saver_src_.app = this;
+    lock_src_.app = this;
     over_src_.app = this;
     toast_src_.app = this;
     np_rest_src_.np = &np_;
@@ -4254,12 +4255,14 @@ int64_t App::gpu_ahead_wake() const
 
 bool App::gpu_lag() const
 {
-    if (gpu_pan_lag() || np_rest_lag() || twin_lag() || chrome_lag() || pivot_hold_lag() || np_page_lag() ||
-        hud_atlas_lag() || album_lag() || over_lag() || over_warm_lag() || rest_sync_lag() ||
+    if (lock_pending())
+        return false;
+    if ((!lock_shown_ && gpu_pan_lag()) || np_rest_lag() || twin_lag() || chrome_lag() || pivot_hold_lag() ||
+        np_page_lag() || hud_atlas_lag() || album_lag() || over_lag() || over_warm_lag() || rest_sync_lag() ||
         (!off_ && backend_.warm_owed()))
         return true;
     if (!board::kMipPan || gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up() || phase_ != Phase::Home ||
-        over_ != Over::None || pan_moving_ || pan_drag_ || off_)
+        over_ != Over::None || pan_moving_ || pan_drag_ || off_ || lock_shown_)
         return false;
     return !gpu_focus_.empty() || gpu_focus_due() || tile_glow_owed() || ring_rest_owed();
 }
@@ -4383,7 +4386,7 @@ int64_t App::ahead_left(uint64_t sent) const
 
 void App::gpu_ahead(Presenter& p)
 {
-    if (gpu_held_put())
+    if (!lock_shown_ && gpu_held_put())
         return;
     if (nav_held_ && phase_ == Phase::Np && nav_ready()) {
         nav_land();
@@ -4438,6 +4441,8 @@ void App::gpu_ahead(Presenter& p)
         np_page_step(p);
         return;
     }
+    if (lock_shown_)
+        return;
     if (gpu_focus_due()) {
         menu_focus_levels(now_);
         focus_ahead_ = true;
@@ -10533,7 +10538,6 @@ void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool
     }
     if (lock_shown_ && !under && !saver_.shown()) {
         lock_.render(c, now);
-        lock_.invalidate();
         return;
     }
     if (kbd_.active()) {
@@ -14779,33 +14783,96 @@ void App::mv_frame_ops(Frame& f, int64_t at, int a, int tail)
         saver_.mv_ops(f, at, a, op, kMvOpEnd, tail);
 }
 
-void App::lock_show(int64_t now)
+bool App::lock_pending() const { return off_ && lock_armed_ && lock_on() && !storage_; }
+
+bool App::lock_keep() const { return lock_warm_ && frame_seq_ == lock_warm_seq_ && layer1_gen_ == lock_l1_; }
+
+Rect App::lock_raster(int64_t now)
+{
+    Rect d = lock_.damage();
+    if (lock_sheet_) {
+        lock_paint(now, kScreen, d);
+        lock_sheet_ = false;
+        lock_sheets_++;
+        return kScreen;
+    }
+    if (!d.empty())
+        lock_paint(now, d, d);
+    return d;
+}
+
+void App::lock_warm(int64_t now)
+{
+    lock_text();
+    lock_.set_ground(np_.backdrop_ref());
+    lock_.show(now);
+    lock_sheet_ = lock_under_ = true;
+    lock_raster(now);
+    render_page_under(now);
+    lock_named_[0] = layer0_gen_;
+    lock_named_[1] = lock_ver_;
+    lock_valid_[0] = lock_valid_[1] = true;
+    lock_warm_ = true;
+    lock_warm_seq_ = frame_seq_;
+    lock_warm_set();
+}
+
+void App::lock_warm_set()
+{
+    uint16_t ids[4];
+    int n = 0;
+    if (lock_shown_ || lock_warm_) {
+        ids[n++] = kLockSheet;
+        ids[n++] = kLockPage;
+        for (int s = 0; s < 2; s++)
+            if (lock_.lyric_on(s))
+                ids[n++] = (uint16_t)(kLockLyric0 + s);
+    }
+    backend_.warm_layers(WarmBy::Lock, fd::Warm::Rest, &lock_src_, ids, n);
+}
+
+void App::lock_show(int64_t now, bool keep, bool same)
 {
     if (over_ == Over::Keyboard) {
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
     }
     lock_armed_ = false;
-    lock_shown_ = lock_sheet_ = lock_under_ = true;
+    lock_shown_ = true;
     lock_text();
     lock_.set_ground(np_.backdrop_ref());
-    lock_.show(now);
-    lock_sig_ = lock_sig();
-    lock_gen_ = lock_gen();
+    lock_.show(now, !keep);
+    lock_seq_ = frame_seq_;
+    lock_sheet_ = !keep;
+    lock_under_ = lock_under_ || !keep;
+    if (!keep) {
+        lock_sig_ = lock_sig();
+        lock_gen_ = lock_gen();
+    } else if (same) {
+        lock_gen_ = lock_gen();
+    }
+    lock_raster(now);
+    lock_owe_ = kScreen;
+    lock_rest_ = true;
+    lock_warm_set();
 }
 
 void App::lock_hide()
 {
     lock_shown_ = false;
     lock_armed_ = true;
+    lock_name_current();
     lock_.rest();
+    lock_warm_set();
     saver_cover_drop();
 }
 
 void App::lock_end()
 {
     lock_shown_ = lock_armed_ = false;
+    lock_name_current();
     lock_.rest();
+    lock_warm_set();
     menu_stale_ = peek_stale_ = staled("lock_end");
     saver_cover_drop();
     full_redraw("lock_end");
@@ -14856,6 +14923,8 @@ uint64_t App::lock_gen() const
     mix(player_ ? player_->track() : kNone);
     mix(np_.lyrics_shown());
     mix(phone_track_ ? (uint64_t)lock_.text_gen() + 1 : 0);
+    std::shared_ptr<const BdImage> b = np_.backdrop_ref();
+    mix(b ? b->key : 0);
     return h;
 }
 
@@ -14864,8 +14933,9 @@ void App::lock_check()
     uint64_t s = lock_sig(), g = lock_gen();
     if (s != lock_sig_)
         lock_sheet_ = lock_under_ = true;
-    if (g != lock_gen_)
+    if (g != lock_gen_ || layer0_gen_ != lock_l0_)
         lock_under_ = true;
+    lock_sheet_ = lock_sheet_ || layer1_gen_ != lock_l1_;
     lock_sig_ = s;
     lock_gen_ = g;
 }
@@ -14921,6 +14991,7 @@ void App::render_page_under(int64_t now)
         render_snapshot(layer_[0].surface(), now, false, false, true, true);
     }
     fonts_.begin_frame(kGlyphCap);
+    lock_l0_ = layer0_gen_;
     lock_under_ = false;
     lock_unders_++;
     lock_sig_ = lock_sig();
@@ -14937,18 +15008,11 @@ void App::lock_layers(int64_t now)
         lock_sheet_ = lock_under_ = true;
     }
     lock_check();
-    if (lock_sheet_) {
-        prof::Scope pl(prof::Layer1);
-        fonts_.begin_frame(-1);
-        menu_scratch();
-        Canvas lc(layer_[1].surface());
-        lock_.render(lc, now);
-        fonts_.begin_frame(kGlyphCap);
-        lock_sheet_ = false;
-        lock_sheets_++;
-    }
+    if (lock_sheet_)
+        lock_raster(now);
     if (lock_under_)
         render_page_under(now);
+    lock_warm_set();
 }
 
 void App::lock_touch(const Event& in, int64_t now)
@@ -15041,18 +15105,179 @@ bool App::lock_event(const Event& e, int64_t now)
 
 bool App::lock_due() const
 {
-    if (lock_sheet_ || lock_under_ || lock_seq_ != frame_seq_ || lock_sig() != lock_sig_ || lock_gen() != lock_gen_)
+    if (lock_sheet_ || lock_under_ || lock_seq_ != frame_seq_ || lock_sig() != lock_sig_ || lock_gen() != lock_gen_ ||
+        !lock_owe_.empty() || lock_switch())
         return true;
     if ((!lock_.dragging() && (lock_.moving(now_) || lock_.committing())) ||
         lock_.offset(now_) != lock_.drawn_offset() || lock_.sheet_alpha(now_) != lock_.drawn_alpha() ||
-        !lock_.damage(now_).empty())
+        !lock_.damage().empty() || lock_lyric_due(now_))
         return true;
     return toast_.moving(now_) || toast_drawn_ != toast_.visible(now_);
 }
 
+uint32_t App::lock_version(int i) const
+{
+    uint16_t id = i ? kLockSheet : kLockPage;
+    uint32_t v = i ? lock_ver_ : layer0_gen_;
+    bool older = lock_valid_[i] && !backend_.layer_whole(id, v) && backend_.layer_whole(id, lock_named_[i]);
+    return older ? lock_named_[i] : v;
+}
+
+bool App::lock_switch() const { return lock_old_ && lock_version(1) != lock_named_[1]; }
+
+void App::lock_name_current()
+{
+    lock_valid_[0] = lock_valid_[1] = false;
+    lock_old_ = false;
+}
+
+bool App::LockSrc::layer(uint16_t id, LayerRef& r) const
+{
+    if (id != kLockSheet && id != kLockPage)
+        return false;
+    if ((id == kLockSheet && app->layer1_gen_ != app->lock_l1_) ||
+        (id == kLockPage && (app->lock_under_ || app->layer0_gen_ != app->lock_l0_)))
+        return false;
+    r.s = app->layer_[id == kLockSheet ? 1 : 0].surface();
+    r.key = tok::key_layer;
+    r.fmt = LayerFmt::Opaque;
+    r.keyed = false;
+    r.gen = id == kLockSheet ? app->lock_ver_ : app->layer0_gen_;
+    r.bind = LayerBind::Live;
+    return true;
+}
+
+bool App::LockSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
+{
+    return id == kLockSheet && app->lock_log_.span(v0, v1, r);
+}
+
+bool App::LockSrc::extent(uint16_t id, PaintedExt& e) const
+{
+    int s = id - kLockLyric0;
+    if (s < 0 || s > 1 || !app->lock_.lyric_on(s))
+        return false;
+    e.r = LockPage::lyric_rect();
+    e.version = app->lock_.lyric_ver(s);
+    e.bind = PaintedBind::Whole;
+    return true;
+}
+
+Painted App::LockSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const
+{
+    int s = id - kLockLyric0;
+    if (s < 0 || s > 1 || !app->lock_.lyric_on(s) || v != app->lock_.lyric_ver(s))
+        return Painted::Gone;
+    return app->lock_.lyric_paint(c, s, ox, oy, a) ? Painted::Done : Painted::Owed;
+}
+
+int App::LockHooks::warm(uint16_t* ids, int cap)
+{
+    int n = 0;
+    for (int s = 0; s < 2 && n < cap; s++)
+        if (a.lock_.lyric_on(s))
+            ids[n++] = (uint16_t)(kLockLyric0 + s);
+    return n;
+}
+
+void App::lock_paint(int64_t now, Rect r, Rect changed)
+{
+    prof::Scope pl(prof::Layer1);
+    fonts_.begin_frame(-1);
+    menu_scratch();
+    lock_l1_ = layer1_gen_;
+    Canvas lc(layer_[1].surface());
+    lock_.render(lc, now, r, true);
+    fonts_.begin_frame(kGlyphCap);
+    if (changed.empty())
+        return;
+    lock_log_.add(lock_ver_, lock_ver_ + 1, changed);
+    lock_ver_++;
+}
+
+bool App::lock_lyric_due(int64_t now) const
+{
+    int s = lock_.lyric_slot(now);
+    if (s != lock_lyric_slot_ || lock_.lyric_ver(s) != lock_lyric_ver_)
+        return true;
+    return lock_.lyric_on(s) && lock_.lyric_a(now) != lock_lyric_a_;
+}
+
+void App::lock_ops(int64_t now, int off, int a)
+{
+    Frame& f = lock_fr_;
+    f.reset(palette(dark_scheme()).bg, "lock", (int)phase_, (int)over_, lock_rest_ ? kFrameRest : 0u);
+    lock_want_[0] = lock_version(0);
+    lock_want_[1] = lock_version(1);
+    if (off > 0 || a < 256)
+        if (Op* o = f.add(OpKind::Quad, kLockOpPage)) {
+            o->layer = kLockPage;
+            o->version = lock_want_[0];
+            o->src = kScreen;
+            o->covers = true;
+            if (a >= 256)
+                o->clip = Rect{0, kPortraitH - off, kPortraitW, kPortraitH};
+        }
+    if (Op* o = f.add(OpKind::Quad, kLockOpSheet)) {
+        o->layer = kLockSheet;
+        o->version = lock_want_[1];
+        o->src = kScreen;
+        o->xf = Xform::at(0, -fx_int(off));
+        o->a = a;
+        if (off > 0 && a >= 256) {
+            o->blend = Blend::Copy;
+            o->part = true;
+            o->covers = true;
+        }
+    }
+    int s = lock_.lyric_slot(now);
+    if (lock_.lyric_on(s))
+        if (Op* o = f.add(OpKind::Quad, kLockOpLyric)) {
+            o->layer = (uint16_t)(kLockLyric0 + s);
+            o->version = lock_.lyric_ver(s);
+            o->src = LockPage::lyric_rect();
+            o->xf = Xform::at(0, -fx_int(off));
+            o->a = lock_.lyric_a(now) * a / 256;
+        }
+    toast_step(now);
+    toast_ops(f, kLockOpToast, kLockOpToast + 1, kLockOpToast + 2);
+}
+
+bool App::lock_post(Presenter& p, int64_t now)
+{
+    Frame& f = lock_fr_;
+    bool drawn = toast_.visible(now);
+    Rect d = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage;
+    fonts_.begin_frame(-1);
+    lock_warm_set();
+    LockHooks h(*this);
+    ShowOpts o;
+    o.nav = false;
+    fd::Shown shown = show(f, lock_src_, p, now, h, o);
+    fonts_.begin_frame(kGlyphCap);
+    if (shown == fd::Shown::Cpu)
+        p.present(d);
+    lock_owe_ = shown == fd::Shown::Held || backend_.due() ? d : Rect{};
+    if (shown == fd::Shown::Held)
+        return false;
+    lock_rest_ = false;
+    if (shown != fd::Shown::None) {
+        bool cpu = shown == fd::Shown::Cpu;
+        lock_named_[0] = cpu ? layer0_gen_ : lock_want_[0];
+        lock_named_[1] = cpu ? lock_ver_ : lock_want_[1];
+        lock_valid_[0] = lock_valid_[1] = true;
+        lock_old_ = lock_named_[1] != lock_ver_;
+    }
+    toast_drawn_ = drawn;
+    int s = lock_.lyric_slot(now);
+    lock_lyric_slot_ = s;
+    lock_lyric_ver_ = lock_.lyric_ver(s);
+    lock_lyric_a_ = lock_.lyric_a(now);
+    return true;
+}
+
 void App::draw_lock(int64_t now, Presenter& p)
 {
-    gpu_cpu_tick();
     if (lock_seq_ + 1 != frame_seq_ || turning())
         lock_sheet_ = lock_under_ = true;
     lock_seq_ = frame_seq_;
@@ -15060,49 +15285,26 @@ void App::draw_lock(int64_t now, Presenter& p)
         turn_land(now);
     lock_check();
     int64_t at = p.show_at(now);
-    int off = lock_.offset(at);
+    int off = lock_.offset(at), a = lock_.sheet_alpha(at);
     bool shifted = off > 0 || lock_.drawn_offset() > 0 || (lock_.moving(at) && !lock_.dragging());
-    Rect r;
-    if (lock_sheet_) {
-        r = kScreen;
-        prof::Scope pl(prof::Layer1);
-        fonts_.begin_frame(-1);
-        menu_scratch();
-        Canvas lc(layer_[1].surface());
-        lock_.render(lc, now);
-        fonts_.begin_frame(kGlyphCap);
-        lock_sheet_ = false;
-        lock_sheets_++;
-    } else {
-        r = lock_.damage(now);
-        if (!r.empty()) {
-            prof::Scope pl(prof::Layer1);
-            fonts_.begin_frame(-1);
-            menu_scratch();
-            Canvas lc(layer_[1].surface());
-            lock_.render(lc, now, r);
-            fonts_.begin_frame(kGlyphCap);
-        }
+    Rect r = lock_raster(now);
+    if (lock_version(1) != lock_ver_) {
+        r = Rect{};
+        lock_old_ = true;
     }
+    r = r.unite(lock_owe_);
+    if (lock_lyric_due(now))
+        r = r.unite(LockPage::lyric_rect());
+    if (Rect s; lock_switch())
+        r = r.unite(lock_log_.span(lock_named_[1], lock_ver_, s) ? s : kScreen);
     if (shifted) {
         if (lock_under_)
             render_page_under(now);
-        p.begin_full();
-        Surface dst = p.draw_target();
-        int a = lock_.sheet_alpha(at);
-        if (a < 256)
-            blend_band(layer_[0].surface(), dst, kScreen, 0, 256);
-        blend_shifted(layer_[1].surface(), dst, kScreen, -off, a);
-        if (off > 0 && a >= 256)
-            blend_band(layer_[0].surface(), dst, {0, kPortraitH - off, kPortraitW, kPortraitH}, 0, 256);
-        toast_drawn_ = toast_.visible(now);
-        if (toast_drawn_) {
-            Canvas c(dst);
-            toast_.draw(c, fonts_, now);
-        }
-        p.present(kScreen);
-        backend_.direct(kScreen);
-        lock_.set_drawn_offset(off, a);
+        lock_ops(now, off, a);
+        lock_fr_.flags |= kFrameFull;
+        lock_fr_.damage = kScreen;
+        if (lock_post(p, now))
+            lock_.set_drawn_offset(off, a);
         if (!lock_.moving(at) && lock_.committing() && off >= kPortraitH)
             lock_end();
         else if (!lock_.moving(at) && off == 0)
@@ -15116,20 +15318,9 @@ void App::draw_lock(int64_t now, Presenter& p)
             render_page_under(now);
         return;
     }
-    if (whole(r))
-        p.begin_full();
-    else
-        p.begin_cover(r);
-    Surface dst = p.draw_target();
-    blend_band(layer_[1].surface(), dst, r, 0, 256);
-    toast_drawn_ = toast_.visible(now);
-    if (toast_drawn_) {
-        Canvas c(dst);
-        c.set_clip(r);
-        toast_.draw(c, fonts_, now);
-    }
-    p.present(r);
-    backend_.direct(r);
+    lock_ops(now, 0, 256);
+    lock_fr_.damage = r;
+    lock_post(p, now);
 }
 
 void App::set_prefs(PrefStore* p)
@@ -26236,6 +26427,11 @@ void App::tick_at(int64_t now)
         input_by_ = "line out";
     }
     line_seen_ = kJackOutputRow && line_seen_ && player_ && player_->line_asked();
+    if (lock_warm_due_ && off_ && !black_pending_) {
+        lock_warm_due_ = false;
+        if (lock_pending())
+            lock_warm(now);
+    }
 #ifdef FD_GL
     bool landed = !gpu_p_ || !gpu_p_->gpu_up() || backend_.lands();
 #else
@@ -27108,6 +27304,8 @@ int64_t App::wake_step() const
         take(prebuild_runs() ? std::max(prebuild_at(), now_ + 16) : prebuild_at());
     if (pan_wait_.on)
         take(now_ + 16);
+    if (lock_warm_due_ && !black_pending_)
+        take(now_ + 1);
     take(sprite_wake_);
     if (icon_due() || warm_idle_due() || ahead_wait_)
         take(std::max(now_ + 16, last_input_ + kPrebuildMs));
@@ -27126,6 +27324,8 @@ int64_t App::wake_step() const
         take(now_ + 1);
     take(jump_wake());
     if (!off_ && backend_.warm_owed())
+        take(now_ + 16);
+    if (off_ && backend_.warm_owed(WarmBy::Lock))
         take(now_ + 16);
     if (leave_rest()) {
         if (!leave_kept() || !leave_.whole || !leave_.owed.empty())
@@ -29610,6 +29810,8 @@ void App::screen_off(int64_t now)
     lock_armed_ = lock_on();
     bool locked = lock_shown_;
     lock_shown_ = false;
+    if (!locked)
+        lock_name_current();
     lock_.rest();
     if (locked && board::kSaverGroundCut)
         saver_cover_drop();
@@ -29625,6 +29827,9 @@ void App::screen_off(int64_t now)
     sleep_logged_ = false;
     black_pending_ = true;
     black_held_ = black_posted_ = false;
+    lock_warm_ = false;
+    lock_warm_due_ = lock_pending();
+    lock_warm_set();
     if (player_) {
         player_->save_now();
         player_->set_screen_off(true);
@@ -29664,9 +29869,13 @@ void App::wake(int64_t now)
     scratch_caps_.clear();
     log_info("funeos: frame scratch %zu KiB taken back in %lld us\n", backend_.scratch().bytes() >> 10,
              (long long)((prof::mono_ns() - t0) / 1000));
+    lock_warm_due_ = false;
+    bool keep = lock_keep(), same = keep && lock_gen() == lock_gen_;
+    lock_warm_ = false;
     full_redraw("wake");
     if (lock_armed_ && lock_on() && !storage_)
-        lock_show(now);
+        lock_show(now, keep, same);
+    lock_warm_set();
     if (over_ != Over::None) {
         over_dirty_ = true;
         if (lock_shown_)
@@ -30341,6 +30550,8 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
         return &app.pivot_src_;
     if (layer_in(LayerBlock::Hud, id) || layer_in(LayerBlock::Adjust, id))
         return &ops;
+    if (layer_in(LayerBlock::Lock, id))
+        return &app.lock_src_;
     return layer_in(LayerBlock::Saver, id) || layer_in(LayerBlock::Mv, id) ? &app.saver_src_ : nullptr;
 }
 
@@ -43293,6 +43504,8 @@ void App::frame_at(int64_t now, Presenter& p)
             black_posted_ = !p.ready();
         }
         black_held_ = black_pending_ && backend_.holds_down();
+        if (lock_warm_)
+            lock_warm_seq_ = frame_seq_;
         return;
     }
     if (po_) {

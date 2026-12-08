@@ -213,12 +213,23 @@ void harvest(const std::string& l, const char* mark, bool any, std::vector<std::
     }
 }
 
+bool hex32(const std::string& s)
+{
+    return s.size() == 32 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
 void serial_words(const std::string& l, std::vector<std::string>& keys)
 {
     harvest(l, "serial ", l.find(" open ") != std::string::npos, keys);
     harvest(l, "emmc cid ", true, keys);
-    harvest(l, "cid ", false, keys);
-    harvest(l, "cache ", false, keys);
+    for (size_t at = l.find("dx160 key "); at != std::string::npos; at = l.find("dx160 key ", at + 10)) {
+        size_t nl = l.find('\n', at), cid = l.find(" cid ", at), w = l.find_first_of(" \n", at + 10);
+        size_t e = cid < nl ? l.find_first_not_of("0123456789abcdef", cid + 5) : cid;
+        if (l.compare(at + 10, strlen(kDX160Prefix), kDX160Prefix) == 0)
+            keys.push_back(l.substr(at + 10, w - at - 10));
+        if (cid < nl && hex32(l.substr(cid + 5, e - cid - 5)))
+            keys.push_back(l.substr(cid + 5, 32));
+    }
     harvest(l, "expect ", false, keys);
     harvest(l, "serialno OKAY ", true, keys);
     harvest(l, "drained OKAY", false, keys);
@@ -246,7 +257,8 @@ Scrub scrub_of(const ReportIn& in, const std::string& head)
     s.folders.push_back({in.chosen, "%BACKUP%"});
     if (in.journal)
         for (const auto& l : in.journal->lines()) {
-            if (l.first == "unit" || l.first == "expect" || l.first == "cid" || l.first == "cache")
+            bool label = (l.first == "cid" || l.first == "cache") && hex32(l.second);
+            if (l.first == "unit" || l.first == "serial" || l.first == "expect" || label)
                 keys.push_back(l.second);
             if (l.first == "folder")
                 s.folders.push_back({l.second, "%BACKUP%"});

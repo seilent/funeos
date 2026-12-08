@@ -238,8 +238,6 @@ const char* rk_status_name(RkStatus s)
         return "CSW of another tag";
     case RkStatus::Status:
         return "CSW status other than 0 or 1";
-    case RkStatus::Residue:
-        return "nonzero residue";
     case RkStatus::Failed:
         return "the loader answered failed";
     case RkStatus::Layout:
@@ -324,10 +322,7 @@ RkError Rkusb::csw(const RkOp& op, uint32_t lba, unsigned timeout_ms)
         csw_log(op.name, b, got);
         return cut(bad, op.name);
     }
-    uint32_t left = le32(b + 8);
-    residue(op, left, lba);
-    if (kRkResidueCheck && left && (op.code == kReadLba.code || op.code == kWriteLba.code))
-        return cut(RkStatus::Residue, op.name);
+    residue(op, le32(b + 8), lba);
     return b[12] == 1 ? fail(RkStatus::Failed, op.name) : RkError();
 }
 

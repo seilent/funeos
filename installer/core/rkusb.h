@@ -17,10 +17,9 @@ constexpr uint16_t kRkPacket = 512;
 constexpr uint32_t kRkSector = 512, kRkChunk = 128, kRkBase = 8192, kRkParm = 8192, kRkFloor = 0x6000;
 constexpr uint64_t kRkBootMax = 33554432;
 constexpr size_t kRkInfoMin = 11, kRkInfoMax = 512, kRkResidues = 5;
-constexpr bool kRkResidueCheck = false;
 
 enum class RkStatus {
-    Ok, Interface, Usb, Timeout, Short, Sign, Tag, Status, Residue, Failed, Layout, NotReady, NotAllowed, Range,
+    Ok, Interface, Usb, Timeout, Short, Sign, Tag, Status, Failed, Layout, NotReady, NotAllowed, Range,
     Stopped, Cut
 };
 

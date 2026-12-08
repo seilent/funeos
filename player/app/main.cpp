@@ -2206,15 +2206,25 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     MvStyle style = MvStyle::Classic;
     if (f.size() > n && mv_style_of(f[n], style))
         n++;
-    std::string form, look;
+    std::string form, look, lrc_at;
     if (f.size() > n + 1 && f[n] == "song") {
         form = f[n + 1];
         n += 2;
+        if (form == "lrc" && f.size() > n)
+            lrc_at = f[n++];
         if (f.size() > n && (f[n] == "flat" || f[n] == "peak"))
             look = f[n++];
     }
     int64_t len = 0;
-    std::string song = form.empty() ? std::string() : mvclip_song(latin, form, len);
+    std::string song;
+    if (form == "lrc") {
+        std::vector<uint8_t> text;
+        if (!lrc_at.empty() && read_file(lrc_at, text, 1 << 20))
+            song.assign(text.begin(), text.end());
+        len = (int64_t)secs * 1000;
+    } else if (!form.empty()) {
+        song = mvclip_song(latin, form, len);
+    }
     bool bad = (!form.empty() && song.empty()) || secs <= 0;
     int64_t touch = -1, key = -1;
     auto stamp = [&bad](const std::string& s, const char* name, int64_t& v) {
@@ -2247,7 +2257,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
         fprintf(stderr,
                 "funeos: FUNEOS_SHOT_SCREEN mvclip[:SECONDS[:latin][:STYLE][:song:FORM[:flat|:peak]]"
                 "[:cover=FILE][:touch=MS|:key=MS]], STYLE %s, FORM plain, sub, long, ruby, longsub, longtag, blank, "
-                "dense, burst or sparse, "
+                "dense, burst, sparse or lrc:PATH (a timed LRC file played for SECONDS), "
                 "FILE a picture in FUNEOS_SHOT_PICTURES as the folder art in place of flat or peak, MS with its wake "
                 "or fade inside SECONDS, FUNEOS_SHOT the frames dir\n",
                 styles.c_str());
@@ -2423,6 +2433,13 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
         const char* const kinds[] = {"intro", "white", "entry", "half", "gap", "outro", "floor", "face"};
         printf("funeos: mvclip plan %zu lines, %zu sections, end %lld ms, landed %lld ms, %zu subjects\n",
                pl->lines.size(), pl->sections.size(), (long long)pl->end, (long long)wk.landed, wk.subjects.size());
+        const char* const roles[] = {"intro", "verse", "pre", "preend", "post", "chorus", "tail", "bridge", "lastverse",
+                                     "gapend", "outro", "none"};
+        static_assert(std::size(roles) == (size_t)MvRole::Count + 1, "every mv role has its name");
+        for (const Saver::MvLine& line : pl->lines)
+            if (!line.blank)
+                printf("funeos: mvclip line %lld %s run %d span %d\n", (long long)line.ms, roles[(int)line.role],
+                       line.run, line.span);
         for (const auto& [k, ev] : Saver::mv_events(*pl))
             printf("funeos: mvclip event %c %lld\n", k, (long long)ev);
         for (const Saver::MvTake& s : shots)

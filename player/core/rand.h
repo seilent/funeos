@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cerrno>
 #include <cstdint>
 #include <fcntl.h>
@@ -10,16 +11,25 @@
 
 namespace fd {
 
+inline std::atomic<bool> g_random_ready{false};
+
 inline ssize_t urandom_fill(void* b, size_t n)
 {
-    int fd = open("/dev/random", O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0)
-        return -1;
-    pollfd p{fd, POLLIN, 0};
-    int ready = poll(&p, 1, 0);
-    close(fd);
-    if (ready != 1)
-        return -1;
+    int fd;
+    if (!g_random_ready.load(std::memory_order_acquire)) {
+        fd = open("/dev/random", O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        if (fd < 0)
+            return -1;
+        pollfd p{fd, POLLIN, 0};
+        int ready = poll(&p, 1, 0);
+        int e = errno;
+        close(fd);
+        if (ready != 1) {
+            errno = ready == 0 ? EAGAIN : e;
+            return -1;
+        }
+        g_random_ready.store(true, std::memory_order_release);
+    }
     fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return -1;

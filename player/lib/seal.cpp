@@ -3,7 +3,6 @@
 #include <cerrno>
 #include <cstring>
 #include <string.h>
-#include <sys/random.h>
 #include <unistd.h>
 
 #include "mbedtls/chachapoly.h"
@@ -11,6 +10,7 @@
 #include "mbedtls/md.h"
 
 #include "../core/ifaces.h"
+#include "../core/rand.h"
 
 namespace fd {
 
@@ -26,7 +26,7 @@ bool seal_random(uint8_t* out, size_t n)
     size_t got = 0;
     int tries = 0;
     while (got < n) {
-        ssize_t r = getrandom(out + got, n - got, GRND_NONBLOCK);
+        ssize_t r = rand_fill(out + got, n - got);
         if (r > 0) {
             got += (size_t)r;
             continue;

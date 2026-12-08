@@ -4,7 +4,6 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
-#include <sys/random.h>
 #include <sys/stat.h>
 
 #include "mbedtls/ctr_drbg.h"
@@ -19,6 +18,7 @@ extern "C" {
 }
 
 #include "../core/ifaces.h"
+#include "../core/rand.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
 #include "frame.h"
@@ -43,7 +43,7 @@ int seed(void*, unsigned char* out, size_t len)
         return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
     size_t n = 0;
     while (n < len) {
-        ssize_t r = getrandom(out + n, len - n, GRND_NONBLOCK);
+        ssize_t r = rand_fill(out + n, len - n);
         if (r > 0)
             n += (size_t)r;
         else if (!(r < 0 && errno == EINTR))

@@ -2411,7 +2411,6 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     if (nk || !warm_[(int)Warm::Move].empty())
         this->warm(Warm::Move, keys, nk);
     ups_.budget = budget;
-    ups_.glow_bound = table_.bound(gl::Glow0);
     paint(f, src, warm, nw, budget);
     ups_.paint = ups_.budget - budget;
     masters(f, src, budget);

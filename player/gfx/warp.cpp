@@ -1252,10 +1252,11 @@ void project_sprite(const SurfaceT<F, L>& src, const uint8_t* mask, Rect s, cons
     sprite_into(src, mask, s, pr, bg, out);
 }
 
-template <class F, class L> void draw_sprite(CanvasT<F, L>& c, const SpriteT<F, L>& s, int a)
+template <class F, class L> void draw_sprite(CanvasT<F, L>& c, const SpriteT<F, L>& s, int a, int dx, int dy)
 {
     prof::Scope ps(prof::DrawSprite);
-    Rect d = s.r.intersect(c.clip());
+    Rect at{s.r.x0 + dx, s.r.y0 + dy, s.r.x1 + dx, s.r.y1 + dy};
+    Rect d = at.intersect(c.clip());
     if (d.empty() || a <= 0)
         return;
     SurfaceT<F, L> dst = c.surface();
@@ -1264,7 +1265,7 @@ template <class F, class L> void draw_sprite(CanvasT<F, L>& c, const SpriteT<F, 
     int w = s.r.x1 - s.r.x0;
     uint8_t* mk = c.mask();
     for (int y = d.y0; y < d.y1; y++) {
-        const uint32_t* src = s.px.data() + (size_t)(y - s.r.y0) * w + (d.x0 - s.r.x0);
+        const uint32_t* src = s.px.data() + (size_t)(y - at.y0) * w + (d.x0 - at.x0);
         T* row = dst.row(y);
         for (int x = d.x0; x < d.x1; x++) {
             uint32_t v = src[x - d.x0];
@@ -1326,7 +1327,7 @@ template void warp<X888, Rows>(const SR&, const SR&, const WarpRow*, uint32_t, i
                                const ColSpan*, bool, bool);
 template void project<X888, Rows>(const SR&, Rect, const SR&, Rect, const Projection&, uint32_t, int);
 template void project_sprite<X888, Rows>(const SR&, Rect, const Projection&, uint32_t, SpriteT<X888, Rows>&);
-template void draw_sprite<X888, Rows>(CanvasT<X888, Rows>&, const SpriteT<X888, Rows>&, int);
+template void draw_sprite<X888, Rows>(CanvasT<X888, Rows>&, const SpriteT<X888, Rows>&, int, int, int);
 template void swivel<X888, Rows>(const SR&, const SR&, const SR&, const SwivelCol*, uint32_t, int, int, bool);
 template void project<X888, Rows>(const SR&, const uint8_t*, Rect, const SR&, Rect, const Projection&, uint32_t, int);
 template void project_sprite<X888, Rows>(const SR&, const uint8_t*, Rect, const Projection&, uint32_t,
@@ -1343,7 +1344,7 @@ template void warp_part<X888, Rows>(const SR&, int, int, const uint8_t*, uint32_
 template void project<R565, Rows>(const S16&, const uint8_t*, Rect, const S16&, Rect, const Projection&, uint32_t, int);
 template void project_sprite<R565, Rows>(const S16&, const uint8_t*, Rect, const Projection&, uint32_t,
                                          SpriteT<R565, Rows>&);
-template void draw_sprite<R565, Rows>(CanvasT<R565, Rows>&, const SpriteT<R565, Rows>&, int);
+template void draw_sprite<R565, Rows>(CanvasT<R565, Rows>&, const SpriteT<R565, Rows>&, int, int, int);
 template void swivel<R565, Rows>(const S16&, const S16&, const uint8_t*, const S16&, const SwivelCol*, uint32_t, int,
                                  int, bool);
 

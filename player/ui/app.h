@@ -731,6 +731,7 @@ public:
     void shot_peek_clear()
     {
         peek_sprite_ = Sprite{};
+        peek_ver_++;
         peek_run_ = SpriteRun{};
         peek_stale_ = true;
         peek_sig_ = 0;
@@ -1655,7 +1656,6 @@ public:
         return l ? gpu_key((uint16_t)twins_.key(layer), *l) : 0;
     }
     uint32_t shot_peek_gen() const { return peek_gen_; }
-    bool shot_np_home_stale() const { return np_home_stale(); }
     bool shot_rest_held(int s) const { return gpu_rest_held(s); }
     void shot_gpu_bad(bool on) { gpu_bad_ = on; }
     void shot_mark_miss()
@@ -1664,7 +1664,6 @@ public:
         watermark_owed_ = true;
     }
     bool shot_mark_current() const { return gpu_mark_set_ && gpu_mark_ver_ == mark_ver_; }
-    const MipView& shot_ring_view() const { return gpu_ring_.v; }
     Rect shot_toast_rect() const { return toast_.rect(); }
     const Toast::Look& shot_toast_look() const { return toast_look_; }
     bool shot_toast_on() const { return toast_on_ && toast_seq_ == frame_seq_; }
@@ -2943,6 +2942,7 @@ private:
     void gpu_move_cancel(int64_t) {}
 #endif
     void prep_tick();
+    void home_rest_warm();
     void press_zoom_tick(int64_t spare);
     void press_home_tick(bool clock, int64_t t0, int64_t budget);
     void press_start(int64_t now);
@@ -3283,7 +3283,7 @@ private:
     bool menu_held(int64_t now, int watermark_a);
     void draw_home_ring(Canvas& c, int a, fx lit, int ox, int oy);
     void draw_home_ring_part(Canvas& c, uint16_t id, int a, int ox, int oy);
-    void draw_home_peek(Canvas& c, int64_t now, int pa);
+    void draw_home_peek(Canvas& c, int64_t now, int pa, int ox, int oy);
     bool draw_home_mark(Canvas& c, int x64, int base, int a);
     bool draw_home_item(Canvas& c, size_t i, int part, int x64, int base, int a);
     bool draw_home_glow(Canvas& c, PressGlow& g, size_t i, int x64, int base, Rect r, int a);
@@ -3349,6 +3349,8 @@ private:
     };
     fd::Shown show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now, FrameHooks& h, ShowOpts o = {});
     void home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, int ra);
+    void item_versions();
+    void item_moved(size_t i);
     void home_scratch(int64_t now);
     const char* home_held(const std::vector<Rec>& recs, Rect* rs, int& n, int cap);
     bool home_snap(Canvas& c, int64_t now, const std::vector<Rec>& recs);
@@ -3499,7 +3501,6 @@ private:
     void np_fill(int64_t& budget, int64_t allow);
     void np_first_step(int64_t now);
     void gpu_pins();
-    bool np_home_stale() const;
     bool np_home_ready() const;
     bool np_down() const;
     bool np_warm_stale() const;
@@ -3535,9 +3536,6 @@ private:
     void twin_keep();
     void twin_unpress(PageId id, int64_t now);
     bool twin_in_bands(const Rect& r, uint32_t bands) const;
-    bool home_layers_stale() const;
-    const Frame& home_frame() const;
-    Frame home_base_;
     int page_focus(PageId id);
     Rect press_rows(PageId id, int row);
     bool gpu_put_rects(int role, GpuLayer& l, std::vector<Rect>& owed, int64_t& budget, bool both);
@@ -3551,12 +3549,7 @@ private:
     void gpu_rest_words(Presenter& p, int64_t& budget);
     uint32_t twin_stamp() const { return leave_ver_ << 4 | 6u << 1; }
     uint32_t arrive_stamp(bool opaque) const { return content_ver_ << 4 | 1u << 1 | (opaque ? 1u : 0u); }
-    bool gpu_paint(GpuLayer& l, int role, int w, int h);
     GpuSlotSize gpu_size(int key) const { return backend_.shape(key); }
-    void gpu_home_layers(const Frame& f, int64_t now, bool live);
-    bool gpu_peek_fit();
-    void gpu_peek_up();
-    void gpu_glow_layer(int item, const TextStyle& st, int frac, bool live, int64_t now);
     int64_t gpu_ahead_room() const;
     void gpu_tile_glows(int64_t now);
     bool tile_glow_rest_shape(int& item, GlowRec& g, std::vector<Rect>& holes) const;
@@ -3717,7 +3710,7 @@ private:
     const char* peek_whole(int64_t now);
     void peek_slices(int64_t now, bool all);
     void peek_finish(int64_t now);
-    void peek_shown(pos64 off, bool next);
+    void peek_shown(pos64 off);
     void peek_swap(int64_t now, bool now_due);
     void menu_slices(int64_t now, bool drawn = false);
     bool home_moving(int64_t now) const;
@@ -4957,7 +4950,7 @@ private:
     Rect gpu_mark_r_;
     uint32_t gpu_mark_ver_ = 0;
     bool gpu_mark_set_ = false;
-    GpuLayer gpu_items_[2 * gl::kItems], gpu_glow_[2], gpu_tile_glow_[2], gpu_ring_, gpu_peek_, gpu_panel_, gpu_ovpage_;
+    GpuLayer gpu_tile_glow_[2], gpu_panel_, gpu_ovpage_;
     mutable std::vector<Rect> tile_holes_;
     std::vector<Rect> tile_at_;
     uint64_t tile_glow_sig_[2] = {};
@@ -5209,6 +5202,7 @@ private:
     uint32_t toast_ver_ = 0, toast_glow_ver_ = 0, toast_gen_ = 0;
     uint64_t toast_seq_ = 0;
     bool toast_on_ = false, toast_missed_ = false;
+    uint32_t home_missed_ = 0;
     void toast_step(int64_t t);
     void toast_ops(Frame& f, uint16_t fill_id, uint16_t quad_id, uint16_t glow_id) const;
     Backend backend_;
@@ -5223,11 +5217,12 @@ private:
     std::vector<Rec> paint_recs_;
     uint32_t peek_ver_ = 0, mark_ver_ = 0;
     std::vector<uint32_t> item_ver_;
+    std::vector<uint64_t> item_key_;
     uint32_t glow_ver_[2] = {};
     int glow_key_[2] = {-1, -1};
     int lit_drawn_ = -1;
     uint64_t home_seq_ = 0;
-    bool home_retry_ = false;
+    bool home_retry_ = false, home_warmed_ = false;
     Rect menu_ink_;
     bool peek_stale_ = true, menu_stale_ = true;
     const char* stale_by_ = "start";

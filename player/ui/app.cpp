@@ -762,6 +762,11 @@ Rect home_ring_rect(int view, bool halo = true)
 
 int home_glow_reach() { return px(tok::homeGlowDilate) + px(tok::homeGlow); }
 
+constexpr int kMissGlow = 8, kMissMark = kMissGlow + 2;
+
+static_assert(layer_ids(LayerBlock::HomeItems).count / 2 <= kMissGlow,
+              "a missed glyph bit for each Home item below the glows' and the watermark's");
+
 int ring_part_a(uint16_t id, fx lit, int a)
 {
     if (id == kLayerHomeRing)
@@ -1156,6 +1161,7 @@ void App::build_peek(int64_t now, LayerBuf& l, const char* site)
         }
     }
     sprite_peek(l.surface(), peek_mask(l), pan_form_, peek_sprite_);
+    peek_ver_++;
 #ifdef FD_GL
     peek_gen_++;
 #endif
@@ -1196,9 +1202,6 @@ void App::move_peek(int64_t now)
             log_info("funeos: sprite build peek move skip, under an overlay\n");
         fonts_.begin_frame(kGlyphCap);
     }
-#ifdef FD_GL
-    gpu_peek_up();
-#endif
 }
 
 void App::peek_live(int64_t now)
@@ -1450,10 +1453,6 @@ void App::peek_slices(int64_t now, bool all)
                                     (now < peek_land_at_ + 3 * period_ms() || !presses_rest(now)) &&
                                     gate_room() > (long)(peek_sprite_.px.size() * sizeof(uint32_t) / 1024);
                 Sprite& out = peek_side_on_ ? peek_side_ : peek_sprite_;
-#ifdef FD_GL
-                if (r.row == 0 && !peek_side_on_ && gpu_peek_.rows < gpu_peek_.t.h)
-                    gpu_peek_.painted = false;
-#endif
                 int to = all || whole ? INT_MAX : r.row + rows;
                 {
                     prof::Scope ps(prof::MipSprite);
@@ -1476,7 +1475,7 @@ void App::peek_slices(int64_t now, bool all)
                         peek_hold_ticks_ = 0;
                         peek_held_off_ = qp_.offset();
                     } else {
-                        peek_shown(qp_.offset(), next);
+                        peek_shown(qp_.offset());
                     }
                 }
             }
@@ -1489,17 +1488,14 @@ void App::peek_slices(int64_t now, bool all)
     }
 }
 
-void App::peek_shown(pos64 off, bool next)
+void App::peek_shown(pos64 off)
 {
     peek_off_ = off;
     qpb_.ok = false;
     peek_drawn_ = -1;
+    peek_ver_++;
 #ifdef FD_GL
     peek_gen_++;
-    if (next)
-        gpu_peek_up();
-#else
-    (void)next;
 #endif
 }
 
@@ -1521,7 +1517,7 @@ void App::peek_swap(int64_t now, bool now_due)
     std::swap(peek_sprite_, peek_side_);
     peek_side_ = Sprite();
     peek_held_ = false;
-    peek_shown(peek_held_off_, peek_home_next());
+    peek_shown(peek_held_off_);
 }
 
 void App::peek_finish(int64_t now)
@@ -1533,8 +1529,10 @@ void App::peek_finish(int64_t now)
     peek_swap(now, true);
     if (!peek_run_.stage)
         return;
-    if (peek_run_.rows)
+    if (peek_run_.rows) {
         peek_sprite_ = Sprite{};
+        peek_ver_++;
+    }
     peek_run_.stage = peek_run_.rows = 0;
     peek_stale_ = true;
     peek_sig_ = 0;
@@ -3682,6 +3680,7 @@ void App::pan_finish(int64_t now)
                 key.l0.m = key.l1.m = nullptr;
             prof::Scope ps(prof::MipSprite);
             mip_sprite(key, pr, pan_form_.qp, lv, mip_sc_, peek_sprite_);
+            peek_ver_++;
 #ifdef FD_GL
             peek_gen_++;
 #endif
@@ -3793,18 +3792,18 @@ const char* const kMoveKinds[] = {"t2", "t2n", "t4h", "t4n", "t3", "t4", "t3m", 
                                   "t7", "t8", "t3c", "t3a", "t4a", "t3z", "t4z", "none"};
 static_assert(sizeof kMoveKinds / sizeof kMoveKinds[0] == (size_t)MoveKind::None + 1, "a name per move kind");
 
+int item_pad() { return 4 + home_glow_reach(); }
+
+int item_layer_h(const Role& r) { return 2 * (text_px(r.size) + item_pad()); }
+
+int item_pen_y(const Role& r) { return text_px(r.size) + item_pad(); }
+
 }
 
 #ifdef FD_GL
 namespace {
 
 constexpr int np_snap_key() { return board::kGlUpSpans > 0 ? kGpuNpFlatKey : (int)gl::Np; }
-
-int item_pad() { return 4 + home_glow_reach(); }
-
-int item_layer_h(const Role& r) { return 2 * (text_px(r.size) + item_pad()); }
-
-int item_pen_y(const Role& r) { return text_px(r.size) + item_pad(); }
 
 constexpr uint32_t hud_layer(int key) { return (uint32_t)key | 1u << 16; }
 
@@ -4233,29 +4232,13 @@ int64_t App::gpu_ahead_wake() const
 bool App::gpu_lag() const
 {
     if (gpu_pan_lag() || np_rest_lag() || twin_lag() || chrome_lag() || pivot_hold_lag() || np_page_lag() ||
-        hud_atlas_lag() || album_lag() || over_lag() || over_warm_lag() || rest_sync_lag())
+        hud_atlas_lag() || album_lag() || over_lag() || over_warm_lag() || rest_sync_lag() ||
+        (!off_ && backend_.warm_owed()))
         return true;
     if (!board::kMipPan || gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up() || phase_ != Phase::Home ||
         over_ != Over::None || pan_moving_ || pan_drag_ || off_)
         return false;
-    if (!gpu_focus_.empty() || gpu_focus_due() || tile_glow_owed() || ring_rest_owed())
-        return true;
-    const Frame& f = backend_.base();
-    if (qp_front_ || f.n == 0 || std::strcmp(f.label, "home") != 0 || (f.flags & kFrameFront))
-        return false;
-    RetainedOps ro;
-    for (int i = 0; i < f.n; i++) {
-        ro.n = 0;
-        if (!home_src_.retained(f.ops[i], ro))
-            continue;
-        for (int k = 0; k < ro.n; k++)
-            if (const GpuLayer* l = gpu_layer(ro.ops[k].layer); l && l->painted && !l->over && l->rows < l->t.h)
-                return true;
-    }
-    for (size_t k = 0; k < items_.size() * 2 && k < 2 * gl::kItems; k++)
-        if (!gpu_items_[k].painted || (!gpu_items_[k].over && gpu_items_[k].rows < gpu_items_[k].t.h))
-            return true;
-    return false;
+    return !gpu_focus_.empty() || gpu_focus_due() || tile_glow_owed() || ring_rest_owed();
 }
 
 bool App::gpu_focus_due() const
@@ -4429,16 +4412,6 @@ void App::gpu_ahead(Presenter& p)
         }
         if (np_.by_ops() && !np_pose_ && !off_)
             np_snap_step();
-        int64_t left = ahead_left(sent);
-        if (left > 0 && !off_ && np_home_stale()) {
-            const Frame& f = home_frame();
-            int budget = fonts_.budget();
-            fonts_.begin_frame(-1);
-            gpu_home_layers(f, now_, false);
-            fonts_.begin_frame(budget);
-            FrameHooks none;
-            backend_.uploads(f, AppSrc(*this, home_src_), p, left, none);
-        }
         return;
     }
     if (gpu_focus_due()) {
@@ -4514,15 +4487,6 @@ void App::gpu_ahead(Presenter& p)
     uint32_t mark = gpu_mark_up_;
     if (!gpu_mark() || gpu_mark_up_ != mark || ahead_cap_ >= 0)
         return;
-    const Frame& f = backend_.base();
-    if (!qp_front_ && f.n > 0 && std::strcmp(f.label, "home") == 0 && !(f.flags & kFrameFront)) {
-        gpu_home_layers(f, now_, false);
-        uint64_t sent = backend_.stats().upload;
-        FrameHooks none;
-        backend_.uploads(f, AppSrc(*this, home_src_), p, backend_.tick_budget(), none);
-        if (backend_.stats().upload != sent)
-            return;
-    }
     np_home_step(p);
 }
 
@@ -4724,14 +4688,6 @@ bool App::gpu_mark()
 
 App::GpuLayer* App::gpu_layer(uint16_t id)
 {
-    if (id >= kLayerItem && id < kLayerItem + 2 * gl::kItems)
-        return &gpu_items_[id - kLayerItem];
-    if (id == kLayerHomeRing)
-        return &gpu_ring_;
-    if (id == kLayerPeek)
-        return &gpu_peek_;
-    if (id == kLayerGlow || id == kLayerGlow + 1)
-        return &gpu_glow_[id - kLayerGlow];
     if (id == kLayerTileGlow || id == kLayerTileGlow + 1)
         return &gpu_tile_glow_[id - kLayerTileGlow];
     return nullptr;
@@ -4752,31 +4708,9 @@ int home_pan_slot(uint16_t layer, int level)
 
 int home_role(uint16_t id)
 {
-    if (id >= kLayerItem && id < kLayerItem + 2 * gl::kItems)
-        return gl::Item0 + (id - kLayerItem);
-    if (id == kLayerGlow || id == kLayerGlow + 1)
-        return gl::Glow0 + (id - kLayerGlow);
-    if (id == kLayerTileGlow || id == kLayerTileGlow + 1)
-        return gl::TileGlow0 + (id - kLayerTileGlow);
-    return id == kLayerHomeRing ? gl::HomeRing : id == kLayerPeek ? gl::Peek : 0;
+    return id == kLayerTileGlow || id == kLayerTileGlow + 1 ? gl::TileGlow0 + (id - kLayerTileGlow) : 0;
 }
 
-}
-
-bool App::gpu_paint(GpuLayer& l, int role, int w, int h)
-{
-    if (w <= 0 || h <= 0)
-        return false;
-    if (l.px.buf.w != w || l.px.buf.h != h)
-        l.px = Layer(w, h);
-    Canvas c(l.px);
-    c.ground(l.px.surface().rect(), tok::key_layer);
-    l.sprite = nullptr;
-    l.v = mip_view(l.px.surface(), l.px.mask.data(), 0, 0, tok::key_layer);
-    l.t = gl_pan_geom(l.v);
-    l.at = l.v.r;
-    backend_.fit(l, role);
-    return true;
 }
 
 int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
@@ -7199,6 +7133,7 @@ void App::home_item(const char* name, const char* sub, bool on, int64_t now, con
         items_.erase(items_.begin() + at);
         items_[(size_t)focus_].alpha.set(tok::type_homeItem_alpha);
     }
+    item_versions();
     home_items_.reset();
     home_press_.drop();
     touch_item_ = -1;
@@ -13335,6 +13270,7 @@ void App::home_drop(int64_t now)
         peek = page_drop(peek_sprite_.px.data(), peek_sprite_.px.capacity() * sizeof(peek_sprite_.px[0]));
         peek_sprite_.px.clear();
         peek_sprite_.r = Rect{};
+        peek_ver_++;
     }
     if (qp || peek || art)
         log_info("funeos: home caches released behind the saver: qp level %zu B, peek %zu B, art keep %zu B, frame "
@@ -25041,6 +24977,14 @@ void App::fonts_ready()
         toast_ver_++;
         toast_glow_ver_++;
     }
+    if (uint32_t m = std::exchange(home_missed_, 0u)) {
+        for (size_t i = 0; i < item_ver_.size() && i < (size_t)kMissGlow; i++)
+            if ((m >> i) & 1)
+                item_moved(i);
+        for (int g = 0; g < 2; g++)
+            glow_ver_[g] += (m >> (kMissGlow + g)) & 1;
+        mark_ver_ += (m >> kMissMark) & 1;
+    }
     vol_owed_ = vol_owed_ || over_ != Over::Volume;
     full_redraw("fonts_ready");
 }
@@ -25428,7 +25372,7 @@ void App::tick_at(int64_t now)
              run = backend_.path() == GpuPath::Gpu && backend_.run_seq() != 0 && !backend_.directed(),
              press = moving && !presses_rest(now), held = gpu_held_slot() >= 0;
         tick_lag_ = lag;
-        tick_stale_ = log_info_on() && home_layers_stale();
+        tick_stale_ = log_info_on() && backend_.warm_owed();
         tick_ahead_ = false;
         if (log_info_on())
             np_rest_note(lag, run, now);
@@ -25479,6 +25423,8 @@ void App::tick_at(int64_t now)
     if (finger_)
         edge_arm(now);
     prep_tick();
+    home_rest_warm();
+    fonts_.begin_frame(kGlyphCap);
     backend_.rest_step();
     if constexpr (board::kTilePrewarm)
         if (!prewarmed_ && hub_.library() && page_settled() && !animating(false) && now - last_input_ >= kQuietMs) {
@@ -29042,24 +28988,25 @@ void App::item_measure(Item& it)
     it.name_w64 = fonts_.width64(ts, it.name);
     it.sub_w64 = fonts_.width64(ss, it.sub);
     it.drop = tok::homeSubtitleDrop;
-    if (!*it.sub)
-        return;
-    int left = 0, right = 0, top = 0, bottom = 0;
-    fonts_.ink64(ss, it.sub, left, right);
-    fonts_.ink_rows(ss, it.sub, top, bottom);
-    int x0 = to64(tok::homeSubtitleX) + left, x1 = to64(tok::homeSubtitleX) + right;
-    int y0 = item_sub_drop(it) + top;
-    GlyphRun run = fonts_.run(ts, it.name, Dir::Auto);
-    for (const GlyphRun::G& g : run.g) {
-        Rect b;
-        if (!fonts_.glyph_box(g.face, ts.px, (int)g.gid, b) || b.empty())
-            continue;
-        int gx = g.x64 + g.dx64;
-        if (b.y1 + (g.dy64 >> 6) > y0 && gx + 64 * b.x1 > x0 && gx + 64 * b.x0 < x1) {
-            it.drop = tok::homeSubtitleTailDrop;
-            return;
+    if (*it.sub) {
+        int left = 0, right = 0, top = 0, bottom = 0;
+        fonts_.ink64(ss, it.sub, left, right);
+        fonts_.ink_rows(ss, it.sub, top, bottom);
+        int x0 = to64(tok::homeSubtitleX) + left, x1 = to64(tok::homeSubtitleX) + right;
+        int y0 = item_sub_drop(it) + top;
+        GlyphRun run = fonts_.run(ts, it.name, Dir::Auto);
+        for (const GlyphRun::G& g : run.g) {
+            Rect b;
+            if (!fonts_.glyph_box(g.face, ts.px, (int)g.gid, b) || b.empty())
+                continue;
+            int gx = g.x64 + g.dx64;
+            if (b.y1 + (g.dy64 >> 6) > y0 && gx + 64 * b.x1 > x0 && gx + 64 * b.x0 < x1) {
+                it.drop = tok::homeSubtitleTailDrop;
+                break;
+            }
         }
     }
+    item_versions();
 }
 
 int App::item_sub_drop(const Item& it) const
@@ -29131,13 +29078,13 @@ bool home_peek_rect(Rect panel, Rect sprite, Rect& r)
 
 }
 
-void App::draw_home_peek(Canvas& c, int64_t now, int pa)
+void App::draw_home_peek(Canvas& c, int64_t now, int pa, int ox, int oy)
 {
     if (!prefs().quickplay)
         return;
     Rect dmg = c.clip(), panel;
     if (!home_peek_rect(qp_.panel(), peek_sprite_.r, panel)) {
-        draw_sprite(c, peek_sprite_, pa);
+        draw_sprite(c, peek_sprite_, pa, ox, oy);
         return;
     }
     panel = panel.intersect(dmg);
@@ -29182,7 +29129,7 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, bool
         c.ground(dmg, flat_ground(c, ui_scheme()));
     int pa = peek_a < 0 ? alpha256(peek_alpha(now)) : peek_a;
     if (peek)
-        draw_home_peek(c, now, pa);
+        draw_home_peek(c, now, pa, 0, 0);
     if (!draw_home_mark(c, to64(kHome.text_x), px(watermark_baseline()) + home_view_px(), watermark_a))
         watermark_owed_ = true;
     if (peek && !home_ring_rect(home_view_px()).intersect(dmg).empty())
@@ -29216,6 +29163,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
         if (!qp_front_ && (qp_.step(now) || qp_.others_moving())) {
             peek_stale_ = true;
             peek_drawn_ = -1;
+            peek_ver_++;
         }
         if (qp_front_ && home_press_.stale(now))
             menu_stale_ = front_dirty_ = staled("land_press");
@@ -29345,23 +29293,16 @@ Rect App::draw_home(int64_t now, Presenter& p)
     retry_ = watermark_owed_ = false;
     ring_drawn_ = ra;
     struct Prep : HomeHooks {
-        const Frame& f;
-        int64_t now;
-        Prep(App& app, const Frame& fr, int64_t t) : HomeHooks(app), f(fr), now(t) {}
+        explicit Prep(App& app) : HomeHooks(app) {}
 #ifdef FD_GL
         int gpu(Presenter&) override
         {
             a.gpu_mark();
-            a.gpu_home_layers(f, now, true);
             return 1;
         }
 #endif
-    } prep(*this, f, now);
+    } prep(*this);
     fd::Shown sh = show(f, home_src_, p, now, prep, o);
-#ifdef FD_GL
-    if (!(f.flags & kFrameFront))
-        home_base_ = f;
-#endif
     if (sh == fd::Shown::None || sh == fd::Shown::Held)
         return {};
     shown_home_ = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage;
@@ -29528,7 +29469,10 @@ bool App::HomeSrc::extent(uint16_t id, PaintedExt& e) const
     const App& a = *app;
     Scope scope(Fit::Std, "home");
     int view = a.home_view_px();
+    e.bind = PaintedBind::Whole;
     if (id == kLayerPeek) {
+        if (!a.prefs().quickplay)
+            return false;
         home_peek_rect(a.qp_.panel(), a.peek_sprite_.r, e.r);
         e.version = a.peek_ver_;
         return true;
@@ -29544,21 +29488,29 @@ bool App::HomeSrc::extent(uint16_t id, PaintedExt& e) const
         e.r = Rect{0, 0, r.x1 - r.x0, r.y1 - r.y0};
         return true;
     }
-    int frac = to64(kHome.text_x) & 63;
+    int x1 = kPortraitW - (to64(kHome.text_x) >> 6), ny = -item_pen_y(role::homeItem);
+    Rect name{-item_pad(), ny, x1, ny + item_layer_h(role::homeItem)};
     if (id == kLayerGlow || id == kLayerGlow + 1) {
         int k = (id == kLayerGlow ? a.home_glow_ : a.home_back_glow_).key();
         if (k < 0 || k >= (int)a.items_.size())
             return false;
-        e.r = a.item_rect(a.items_[(size_t)k], frac, 0);
-        e.r.x0 -= home_glow_reach();
+        e.r = name;
         e.version = a.glow_ver_[id - kLayerGlow];
         return true;
     }
-    size_t k = (size_t)(id - kLayerItem) / 2;
-    if (!layer_in(LayerBlock::HomeItems, id) || k >= a.items_.size() || k >= a.item_ver_.size())
+    size_t k = (size_t)(id - kLayerItem);
+    if (!layer_in(LayerBlock::HomeItems, id) || k / 2 >= a.items_.size() || k / 2 >= a.item_ver_.size())
         return false;
-    e.r = a.item_rect(a.items_[k], frac, 0);
-    e.version = a.item_ver_[k];
+    const Item& it = a.items_[k / 2];
+    if (k & 1) {
+        if (!*it.sub)
+            return false;
+        int sy = a.item_sub_drop(it) - item_pen_y(role::homeSubtitle);
+        e.r = Rect{(to64(tok::homeSubtitleX) >> 6) - item_pad(), sy, x1, sy + item_layer_h(role::homeSubtitle)};
+    } else {
+        e.r = name;
+    }
+    e.version = a.item_ver_[k / 2];
     return true;
 }
 
@@ -29570,7 +29522,7 @@ Painted App::HomeSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
     if (!extent(id, e) || e.version != v)
         return Painted::Gone;
     if (id == kLayerPeek) {
-        p.draw_home_peek(c, p.drawn_at_, a);
+        p.draw_home_peek(c, p.drawn_at_, a, ox, oy);
         return Painted::Done;
     }
     if (id == kLayerHomeHalo || id == kLayerHomeDisc || id == kLayerHomeRing) {
@@ -29580,17 +29532,23 @@ Painted App::HomeSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
     }
     int frac = to64(kHome.text_x) & 63;
     bool ok = true;
+    uint32_t misses = p.fonts_.fallback_misses(), part = 0;
     if (id == kLayerHomeMark) {
         ok = p.draw_home_mark(c, to64(kHome.text_x) + 64 * ox, px(p.watermark_baseline()) + oy, a);
+        part = 1u << kMissMark;
     } else if (id == kLayerGlow || id == kLayerGlow + 1) {
         PressGlow& g = id == kLayerGlow ? p.home_glow_ : p.home_back_glow_;
         size_t k = (size_t)g.key();
         Rect r = p.item_rect(p.items_[k], frac, 0);
         ok = p.draw_home_glow(c, g, k, frac + 64 * ox, oy, Rect{r.x0 + ox, r.y0 + oy, r.x1 + ox, r.y1 + oy}, a);
+        part = 1u << (kMissGlow + (id - kLayerGlow));
     } else {
         size_t k = (size_t)(id - kLayerItem);
         ok = p.draw_home_item(c, k / 2, (int)(k & 1), frac + 64 * ox, oy, a);
+        part = 1u << (k / 2);
     }
+    if (!ok || p.fonts_.fallback_misses() != misses)
+        p.home_missed_ |= part;
     return ok ? Painted::Done : Painted::Owed;
 }
 
@@ -29611,8 +29569,6 @@ bool App::HomeSrc::retained(const Op& o, RetainedOps& out) const
         q->version = l.ver;
         return true;
     };
-    if (o.id == kOpPeek)
-        return quad(kLayerPeek, a.gpu_peek_, Xform::at(0, 0), o.a, o.clip);
     if (o.id == kOpQp && o.layer == 0) {
         if (a.qp_form_ != QpForm::Rest)
             return false;
@@ -29643,39 +29599,6 @@ bool App::HomeSrc::retained(const Op& o, RetainedOps& out) const
                 return false;
         }
         return true;
-    }
-    if (o.id == kOpHalo || o.id == kOpDisc || o.id == kOpGlow || o.id == kOpGlow + 1)
-        return true;
-    if (o.id == kOpRing && o.layer == kLayerHomeRing)
-        return a.gpu_ring_.painted && quad(kLayerHomeRing, a.gpu_ring_, o.xf, o.a, o.clip);
-    if (o.id == kOpMark && o.layer == kLayerHomeMark) {
-        Op* q = out.add(OpKind::Quad);
-        if (!q)
-            return false;
-        q->layer = kLayerHomeMark;
-        q->src = a.gpu_mark_r_;
-        q->xf = o.xf;
-        q->a = o.a;
-        q->clip = o.clip;
-        q->version = a.mark_ver_;
-        return a.gpu_mark_set_;
-    }
-    if (o.id >= kOpItem && layer_in(LayerBlock::HomeItems, o.layer)) {
-        size_t k = (size_t)(o.id - kOpItem);
-        if (k >= 2 * gl::kItems || !a.gpu_items_[k].painted)
-            return false;
-        Scope scope(Fit::Std, "home");
-        const GpuLayer& l = a.gpu_items_[k];
-        Xform xf = o.xf;
-        xf.x += (fx)(l.ox + (to64(kHome.text_x) & 63)) * 1024;
-        xf.y += fx_int(l.oy);
-        for (int g = 0; g < 2 && k % 2 == 0; g++) {
-            const GpuLayer& gw = a.gpu_glow_[g];
-            if (gw.painted && gw.zoom > 0 && (size_t)gw.key == k / 2 &&
-                !quad((uint16_t)(kLayerGlow + g), gw, xf, alpha256(fx_mul(tok::homeGlowAlpha, gw.zoom)), o.clip))
-                return false;
-        }
-        return quad((uint16_t)(kLayerItem + k), l, xf, o.a, o.clip);
     }
     return false;
 }
@@ -29737,7 +29660,7 @@ int App::Twins::refused(const Op& o) const
         return 0;
     if (o.id == kOpQp && o.layer == 0)
         return a.qp_form_ == QpForm::None && !a.qp_.pressed_tile() && !a.qp_.tile_moving(a.now_) ? 1 : 0;
-    return (o.id == kOpRing || o.id >= kOpItem) && a.gpu_layer(o.layer) ? 1 : 0;
+    return 0;
 }
 
 bool App::Twins::unready(const Op& o) const
@@ -29769,7 +29692,7 @@ bool App::Twins::page_twin(int page) const
 int App::Twins::op_key(const Op& o) const
 {
     uint16_t layer = o.layer;
-    if (layer == kLayerMark || layer == kLayerHomeMark)
+    if (layer == kLayerMark)
         return gl::Mark;
     if (layer == kLayerQp)
         return o.level > 0 ? gl::QpL1 : gl::QpL0;
@@ -30213,16 +30136,8 @@ void App::hud_atlas_say() const
 
 App::GpuLayer* App::gpu_twin_key(int key)
 {
-    if (key >= gl::Item0 && key < gl::Item0 + 2 * gl::kItems)
-        return &gpu_items_[key - gl::Item0];
-    if (key == gl::Glow0 || key == gl::Glow1)
-        return &gpu_glow_[key - gl::Glow0];
     if (key == gl::TileGlow0 || key == gl::TileGlow1)
         return &gpu_tile_glow_[key - gl::TileGlow0];
-    if (key == gl::HomeRing)
-        return &gpu_ring_;
-    if (key == gl::Peek)
-        return &gpu_peek_;
     if (key >= gl::MvB0 && key <= gl::RowTail)
         return &gpu_mv_[key - gl::MvB0];
     if (key == gl::PaneA)
@@ -30237,15 +30152,14 @@ App::GpuLayer* App::gpu_twin_key(int key)
 bool App::home_source(const Op& o, uint16_t layer, GlSrc& s) const
 {
     const App& a = *this;
-    if (layer == kLayerMark || layer == kLayerHomeMark) {
-        s = a.gpu_mark_[layer == kLayerMark && o.level > 0];
+    if (layer == kLayerMark) {
+        s = a.gpu_mark_[o.level > 0];
         if (!s.slot) {
             s.slot = gl::Mark;
             s.hold = true;
             return true;
         }
-        if (layer == kLayerMark)
-            s.y0 += a.mark_shift();
+        s.y0 += a.mark_shift();
         s.stale = a.gpu_mark_ver_ != a.mark_ver_;
         return true;
     }
@@ -30346,136 +30260,6 @@ void App::shot_home_sub(size_t i, const std::string& s)
     full_ = true;
 }
 #endif
-
-bool App::gpu_peek_fit()
-{
-    GpuLayer& l = gpu_peek_;
-    if ((l.painted && l.key == (int)peek_gen_) || peek_sprite_.px.empty() || peek_run_.rows)
-        return false;
-    Rect r = peek_sprite_.r;
-    l.sprite = &peek_sprite_;
-    l.at = r;
-    l.t = GlPanTex{};
-    l.t.w = r.x1 - r.x0 + 2;
-    l.t.h = r.y1 - r.y0 + 2;
-    l.t.x0 = r.x0 - 1;
-    l.t.y0 = r.y0 - 1;
-    l.t.sw = l.t.w;
-    l.t.sh = l.t.h;
-    l.key = (int)peek_gen_;
-    backend_.fit(l, gl::Peek);
-    return true;
-}
-
-void App::gpu_peek_up()
-{
-    if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ || !prefs().quickplay)
-        return;
-    gpu_peek_fit();
-    GpuLayer& l = gpu_peek_;
-    if (!l.painted || l.over || l.key != (int)peek_gen_ || l.rows >= l.t.h)
-        return;
-    int64_t budget = INT64_MAX;
-    uint64_t sent = backend_.stats().upload;
-    backend_.upload(gl::Peek, l, budget);
-    log_info("funeos: sprite build peek move gpu %s %llu B\n", l.rows >= l.t.h ? "whole" : "short",
-             (unsigned long long)(backend_.stats().upload - sent));
-}
-
-void App::gpu_home_layers(const Frame& f, int64_t now, bool live)
-{
-    Scope scope(Fit::Std, "home");
-    TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
-    for (int i = 0; i < f.n; i++) {
-        const Op& o = f.ops[i];
-        if (o.kind == OpKind::End)
-            continue;
-        if (o.id == kOpPeek) {
-            gpu_peek_fit();
-        } else if (o.id == kOpRing && o.layer == kLayerHomeRing) {
-            GpuLayer& l = gpu_ring_;
-            fx lit = live ? home_press_.look(now) : home_press_.lit(now);
-            Rect rr = o.bounds;
-            if (l.painted && l.zoom == lit && l.at.x1 == rr.x1 - rr.x0 && l.at.y1 == rr.y1 - rr.y0)
-                continue;
-            if (!gpu_paint(l, gl::HomeRing, rr.x1 - rr.x0, rr.y1 - rr.y0))
-                continue;
-            Canvas c(l.px);
-            draw_home_ring(c, 256, lit, rr.x0, rr.y0);
-            l.zoom = lit;
-        } else if (o.id >= kOpItem && layer_in(LayerBlock::HomeItems, o.layer)) {
-            size_t k = (size_t)(o.id - kOpItem), it = k / 2;
-            int part = (int)(k & 1);
-            if (k >= 2 * gl::kItems || it >= items_.size())
-                continue;
-            GpuLayer& l = gpu_items_[k];
-            const char* text = part ? items_[it].sub : items_[it].name;
-            const Role& rl = part ? role::homeSubtitle : role::homeItem;
-            int pen_y = item_pen_y(rl), add = part ? to64(tok::homeSubtitleX) : 0;
-            int frac = (to64(tok::homeTextX) + add) & 63;
-            int oy = (part ? item_sub_drop(items_[it]) : 0) - pen_y;
-            if (part == 0)
-                gpu_glow_layer((int)it, ts, frac, live, now);
-            if (l.painted && !l.owed && l.text == text && l.oy == oy) {
-                if (part == 0 && l.rows >= l.t.h && !l.px.buf.pix.empty()) {
-                    l.px = Layer(0, 0);
-                    l.v = {};
-                }
-                continue;
-            }
-            if (!gpu_paint(l, gl::Item0 + (int)k, kPortraitW, item_layer_h(rl)))
-                continue;
-            Canvas c(l.px);
-            bool ok = fonts_.draw(c, part ? ss : ts, text, item_pad() * 64 + frac, pen_y, kWhite, 256);
-            l.text = text;
-            l.owed = !ok;
-            l.ox = add - frac - item_pad() * 64;
-            l.oy = oy;
-            retry_ = retry_ || !ok;
-        }
-    }
-}
-
-void App::gpu_glow_layer(int item, const TextStyle& st, int frac, bool live, int64_t now)
-{
-    fx lv = live ? home_items_.look(item, now) : home_items_.lit(item, now);
-    PressGlow* hg = home_glow_.key() == item ? &home_glow_ : home_back_glow_.key() == item ? &home_back_glow_ : nullptr;
-    int gi = -1;
-    for (int g = 0; g < 2; g++)
-        if (gpu_glow_[g].painted && gpu_glow_[g].key == item)
-            gi = g;
-    if (!hg || lv <= 0) {
-        if (gi >= 0)
-            gpu_glow_[gi].zoom = 0;
-        return;
-    }
-    if (gi < 0) {
-        int other = hg == &home_glow_ ? home_back_glow_.key() : home_glow_.key();
-        gi = gpu_glow_[0].painted && gpu_glow_[0].key == other ? 1 : 0;
-    }
-    GpuLayer& l = gpu_glow_[gi];
-    const char* text = items_[(size_t)item].name;
-    int pen_y = item_pen_y(role::homeItem), h = item_layer_h(role::homeItem);
-    if (!l.painted || l.owed || l.key != item || l.text != text) {
-        if (l.px.buf.w != kPortraitW || l.px.buf.h != h)
-            l.px = Layer(kPortraitW, h);
-        Canvas c(l.px);
-        c.ground(l.px.surface().rect(), tok::key_layer);
-        Rect clip = item_rect(items_[(size_t)item], item_pad() * 64 + frac, pen_y);
-        bool ok = hg->raster(c, fonts_, {{st, text, item_pad() * 64 + frac, pen_y}}, clip);
-        Rect r = hg->rect(clip).intersect(l.px.surface().rect());
-        l.sprite = nullptr;
-        l.v = mip_view(l.px.surface(), l.px.mask.data(), r, tok::key_layer);
-        l.t = gl_pan_geom(l.v);
-        l.at = l.v.r;
-        backend_.fit(l, gl::Glow0 + gi);
-        l.key = item;
-        l.text = text;
-        l.owed = !ok || r.empty();
-        retry_ = retry_ || l.owed;
-    }
-    l.zoom = l.at.empty() ? 0 : lv;
-}
 
 int64_t App::gpu_ahead_room() const
 {
@@ -30695,7 +30479,7 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
         const GlUps& u = hd.up;
         log_info("funeos: gl held %s, hold %u: why %u try %u, stale op %d layer %u, miss op %d why %u, budget %lld "
                  "hook %lld paint %lld twins %lld, short key %d rows %d of %d at %lld, skips %u warmmiss %u "
-                 "bindhold %u, ahead %lld tick ahead %lld prep %lld, tick lag %d home stale %d rest pass %d\n",
+                 "bindhold %u, ahead %lld tick ahead %lld prep %lld, tick lag %d warm owed %d rest pass %d\n",
                  label, hd.n, (unsigned)hd.why, (unsigned)hd.t, hd.stale_op, (unsigned)hd.stale_layer, hd.miss.op,
                  (unsigned)hd.miss.why, (long long)u.budget, (long long)u.hook, (long long)u.paint, (long long)u.twins,
                  u.miss_key, u.miss_rows, u.miss_h, (long long)u.miss_budget, u.skips, u.warmmiss, u.bindhold,
@@ -30735,15 +30519,35 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
     return s;
 }
 
+void App::item_versions()
+{
+    size_t n = items_.size();
+    item_ver_.resize(n);
+    item_key_.resize(n);
+    for (size_t i = 0; i < n; i++) {
+        const Item& it = items_[i];
+        uint64_t key = hash64(it.name, hash64(it.sub, (uint64_t)(uint32_t)it.drop));
+        if (key == item_key_[i])
+            continue;
+        item_key_[i] = key;
+        item_moved(i);
+    }
+}
+
+void App::item_moved(size_t i)
+{
+    item_ver_[i]++;
+    for (int g = 0; g < 2; g++)
+        if (glow_key_[g] == (int)i)
+            glow_ver_[g]++;
+}
+
 void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, int ra)
 {
     Scope scope(Fit::Std, "home");
     bool full = full_ || drawn_.size() != recs.size();
     f.reset(palette(ui_scheme()).bg, "home", (int)Phase::Home, (int)Over::None, (full ? kFrameFull : 0u) | kFrameParts);
     fx scroll = fx_int(-home_view_px());
-    item_ver_.resize(recs.size());
-    if (peek_drawn_ < 0)
-        peek_ver_++;
     int lit = home_items_.held() ? home_items_.on.item : -1;
     for (size_t i = 0; i < recs.size(); i++)
         if (home_retry_)
@@ -30775,7 +30579,7 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
             glow_ver_[g]++;
         glow_key_[g] = glows[g]->key();
     }
-    if (Op* o = f.add(OpKind::Quad, kOpPeek)) {
+    if (Op* o = prefs().quickplay ? f.add(OpKind::Quad, kOpPeek) : nullptr) {
         o->layer = kLayerPeek;
         home_peek_rect(qp_.panel(), peek_sprite_.r, o->src);
         o->xf = Xform::at(0, 0);
@@ -30791,6 +30595,7 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
     }
     if (Op* o = f.add(OpKind::Quad, kOpMark)) {
         o->layer = kLayerHomeMark;
+        o->rgb = kWhite;
         o->xf = Xform::at(0, fx_int(home_view_px()) + scroll);
         o->bounds = watermark_rect();
         o->src = Rect{o->bounds.x0, o->bounds.y0 - home_view_px(), o->bounds.x1, o->bounds.y1 - home_view_px()};
@@ -30802,6 +30607,7 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
     auto ring = [&](uint16_t id, uint16_t layer, int a) {
         if (Op* o = f.add(OpKind::Quad, id)) {
             o->layer = layer;
+            o->rgb = kWhite;
             o->bounds = rr;
             o->src = Rect{0, 0, rr.x1 - rr.x0, rr.y1 - rr.y0};
             o->xf = Xform::at(fx_int(rr.x0), fx_int(rr.y0) + scroll);
@@ -30832,6 +30638,8 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
                     o->version = glow_ver_[g];
                 }
         for (int part = 0; part < 2; part++) {
+            if (part && !*items_[i].sub)
+                continue;
             Op* o = f.add(OpKind::Quad, (uint16_t)(kOpItem + 2 * i + part));
             if (!o)
                 break;
@@ -32450,32 +32258,6 @@ void App::np_page_step(Presenter&)
     }
 }
 
-bool App::np_home_stale() const
-{
-    if (phase_ != Phase::Np || qp_front_ || !gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_)
-        return false;
-    const Frame& f = home_frame();
-    if (f.n == 0 || std::strcmp(f.label, "home") != 0 || (f.flags & kFrameFront))
-        return false;
-    for (int i = 0; i < f.n; i++) {
-        const Op& o = f.ops[i];
-        if (o.kind == OpKind::End || o.id < kOpItem || !layer_in(LayerBlock::HomeItems, o.layer))
-            continue;
-        size_t k = (size_t)(o.id - kOpItem), it = k / 2;
-        if (k >= 2 * gl::kItems || it >= items_.size())
-            continue;
-        const GpuLayer& l = gpu_items_[k];
-        if (l.over)
-            continue;
-        const char* text = (k & 1) ? items_[it].sub : items_[it].name;
-        if (!l.painted || l.owed || l.text != text || l.rows < l.t.h)
-            return true;
-    }
-    const GpuLayer& pk = gpu_peek_;
-    return !peek_sprite_.px.empty() && !peek_run_.rows && !pk.over &&
-           (!pk.painted || pk.key != (int)peek_gen_ || pk.rows < pk.t.h);
-}
-
 void App::gpu_pins()
 {
     uint16_t keys[1 + board::kQpPages];
@@ -32713,8 +32495,7 @@ bool App::np_rest_lag() const
         return false;
     if (phase_ == Phase::Np)
         return nav_held_ || np_ops_owed() ||
-               (!off_ && ((np_.by_ops() && !np_pose_ && !np_snap_current()) || !np_band_owed_.empty() ||
-                          np_home_stale()));
+               (!off_ && ((np_.by_ops() && !np_pose_ && !np_snap_current()) || !np_band_owed_.empty()));
     if (off_ || !np_home_ready())
         return false;
     const GpuLayer& w = gpu_mv_[0];
@@ -32788,46 +32569,44 @@ bool App::move_home_ops(RetainedOps& out)
     home_recs(at, recs);
     fx ha = v.at(Part::Home, Prop::A, at), sa = v.at(Part::Sub, Prop::A, at);
     bool word = !m.word.empty() && m.item >= 0;
-    auto quad = [&](uint16_t layer, const GpuLayer& l, Xform xf, int a) {
+    auto quad = [&](uint16_t layer, Rect src, Xform xf, int a, uint32_t version) {
         Op* q = out.add(OpKind::Quad);
         if (!q)
             return false;
         q->layer = layer;
         q->rgb = kWhite;
-        q->src = l.at;
+        q->src = src;
         q->xf = xf;
         q->a = a;
         q->clip = kNoClip;
-        q->version = l.ver;
+        q->version = version;
         return true;
     };
     int peek = alpha256(v.at(Part::Peek, Prop::A, at));
     if (prefs().quickplay && peek > 0 && !peek_sprite_.px.empty()) {
-        const GpuLayer& l = gpu_peek_;
-        Xform pxf = Xform::at(fx_int(fx_round(v.at(Part::Peek, Prop::X, at))), 0);
-        if (!l.painted || l.over || l.key != (int)peek_gen_ || !quad(kLayerPeek, l, pxf, peek))
+        Rect src;
+        home_peek_rect(qp_.panel(), peek_sprite_.r, src);
+        if (!quad(kLayerPeek, src, Xform::at(fx_int(fx_round(v.at(Part::Peek, Prop::X, at))), 0), peek, peek_ver_))
             return false;
     }
-    int wa = alpha256(fx_mul(role::watermark.alpha, ha));
-    if (wa > 0) {
-        Op* q = gpu_mark_set_ ? out.add(OpKind::Quad) : nullptr;
-        if (!q)
-            return false;
-        q->layer = kLayerHomeMark;
-        q->src = gpu_mark_r_;
-        q->xf = Xform::at(0, fx_int(home_view_px()));
-        q->a = wa;
-        q->clip = kNoClip;
-        q->version = mark_ver_;
-    }
+    int view = home_view_px(), wa = alpha256(fx_mul(role::watermark.alpha, ha));
+    Rect wr = watermark_rect(), ws{wr.x0, wr.y0 - view, wr.x1, wr.y1 - view};
+    if (wa > 0 && !quad(kLayerHomeMark, ws, Xform::at(0, fx_int(view)), wa, mark_ver_))
+        return false;
     int ra = alpha256(fx_mul(ring_level(), ha));
-    Rect rr = home_ring_rect(home_view_px());
+    Rect rr = home_ring_rect(view);
     if (ra > 0) {
-        const GpuLayer& l = gpu_ring_;
-        if (!l.painted || l.over || l.zoom != home_press_.lit(at) || l.at.x1 != rr.x1 - rr.x0 ||
-            l.at.y1 != rr.y1 - rr.y0 || !quad(kLayerHomeRing, l, Xform::at(fx_int(rr.x0), fx_int(rr.y0)), ra))
+        Rect src{0, 0, rr.x1 - rr.x0, rr.y1 - rr.y0};
+        Xform xf = Xform::at(fx_int(rr.x0), fx_int(rr.y0));
+        fx lit = home_press_.lit(at);
+        if (lit > 0)
+            for (uint16_t id : {kLayerHomeHalo, kLayerHomeDisc})
+                if (!quad(id, src, xf, ring_part_a(id, lit, ra), 0))
+                    return false;
+        if (!quad(kLayerHomeRing, src, xf, ra, 0))
             return false;
     }
+    int frac = to64(kHome.text_x) & 63;
     for (size_t i = 0; i < recs.size(); i++) {
         const Rec& r = recs[i];
         bool sel = word && (int)i == m.item;
@@ -32836,20 +32615,12 @@ bool App::move_home_ops(RetainedOps& out)
             a = m.to_home ? v.at(Part::Look, Prop::A, at) : (m.start_drawn ? kOne : 0);
         int ia = alpha256(fx_mul(a, items_[i].alpha.at(at)));
         int sv = alpha256(sel && m.to_home ? sa : fx_mul(ha, role::homeSubtitle.alpha));
+        Rect box = item_rect(items_[i], frac, 0);
+        Xform xf = Xform::at(fx_int(r.x64 >> 6), fx_int(r.base));
         for (int part = 0; part < 2; part++) {
-            int al = part ? sv : ia;
-            if (al <= 0)
-                continue;
-            size_t k = 2 * i + (size_t)part;
-            if (k >= 2 * gl::kItems)
-                return false;
-            const GpuLayer& l = gpu_items_[k];
-            const char* text = part ? items_[i].sub : items_[i].name;
-            if (!l.painted || l.over || l.owed || l.text != text ||
-                (part && l.oy != item_sub_drop(items_[i]) - item_pen_y(role::homeSubtitle)))
-                return false;
-            Xform xf = Xform::at((fx)r.x64 * 1024 + (fx)l.ox * 1024, fx_int(r.base + l.oy));
-            if (!quad((uint16_t)(kLayerItem + k), l, xf, al))
+            int al = part ? (*items_[i].sub ? sv : 0) : ia;
+            uint16_t layer = (uint16_t)(kLayerItem + 2 * i + (size_t)part);
+            if (al > 0 && (!layer_in(LayerBlock::HomeItems, layer) || !quad(layer, box, xf, al, item_ver_[i])))
                 return false;
         }
     }
@@ -33536,7 +33307,7 @@ bool App::twin_lag() const
         return !twin_scan_wait(id) && (twin_owed_bands_ || !twin_glyph_bands_ || now_ >= twin_retry_at_);
     const GpuLayer& l = gpu_mv_[0];
     return !twin_rest_done_ || l.stamp != twin_stamp() || l.rows < l.t.h || !leave_owed_.empty() ||
-           (twin_owing() && twin_debt_tries_ < kTwinDebtTries) || (stack_.size() == 1 && home_layers_stale());
+           (twin_owing() && twin_debt_tries_ < kTwinDebtTries);
 }
 
 bool App::twin_owing() const
@@ -33734,58 +33505,7 @@ void App::twin_step(Presenter& p)
     bool done = !twin_owed_bands_ && !twin_glyph_bands_ && l.rows >= l.t.h && leave_owed_.empty() && !owing;
     if (done && budget > 0)
         gpu_rest_words(p, budget);
-    if (done && budget > 0 && stack_.size() == 1 && home_layers_stale()) {
-        const Frame& f = home_frame();
-        int glyphs = fonts_.budget();
-        fonts_.begin_frame(-1);
-        gpu_home_layers(f, now_, false);
-        fonts_.begin_frame(glyphs);
-        FrameHooks none;
-        backend_.uploads(f, AppSrc(*this, home_src_), p, budget, none);
-        done = false;
-    }
     twin_rest_done_ = done;
-}
-
-const Frame& App::home_frame() const
-{
-    const Frame& b = backend_.base();
-    return b.n > 0 && std::strcmp(b.label, "home") == 0 && !(b.flags & kFrameFront) ? b : home_base_;
-}
-
-bool App::home_layers_stale() const
-{
-    if (qp_front_)
-        return false;
-    const Frame& f = home_frame();
-    if (f.n == 0 || std::strcmp(f.label, "home") != 0 || (f.flags & kFrameFront))
-        return false;
-    for (int i = 0; i < f.n; i++) {
-        const Op& o = f.ops[i];
-        if (o.kind == OpKind::End || o.id < kOpItem || !layer_in(LayerBlock::HomeItems, o.layer))
-            continue;
-        size_t k = (size_t)(o.id - kOpItem), it = k / 2;
-        if (k >= 2 * gl::kItems || it >= items_.size())
-            continue;
-        const GpuLayer& l = gpu_items_[k];
-        if (l.over)
-            continue;
-        bool part = (k & 1) != 0;
-        bool glow = !part && (home_glow_.key() == (int)it || home_back_glow_.key() == (int)it);
-        fx gl = glow ? home_items_.lit((int)it, now_) : 0;
-        const char* text = part ? items_[it].sub : items_[it].name;
-        if (!l.painted || l.text != text || l.rows < l.t.h)
-            return true;
-        if (gl > 0) {
-            const GpuLayer* gw = nullptr;
-            for (const GpuLayer& g : gpu_glow_)
-                if (g.painted && g.key == (int)it)
-                    gw = &g;
-            if (!gw || (!gw->at.empty() && (gw->zoom != gl || gw->rows < gw->t.h)))
-                return true;
-        }
-    }
-    return false;
 }
 
 Rect App::press_rows(PageId id, int row)
@@ -34059,13 +33779,7 @@ bool App::gpu_press_owed() const
     int item = home_glow_.key();
     if (phase_ != Phase::Home || item < 0)
         return false;
-    for (int g = 0; g < 2; g++) {
-        const GpuLayer& l = gpu_glow_[g];
-        if (l.painted && l.key == item && !l.over && l.rows >= l.t.h &&
-            backend_.held(gl::Glow0 + g, gpu_key((uint16_t)(gl::Glow0 + g), l), l.ver))
-            return false;
-    }
-    return true;
+    return glow_key_[0] != item || !backend_.layer_whole(kLayerGlow, glow_ver_[0]);
 }
 
 void App::gpu_prep_up(Presenter& p, int64_t budget)
@@ -35295,6 +35009,34 @@ DetailPage* App::press_page(PageId id)
     default:
         return svc_on(id);
     }
+}
+
+void App::home_rest_warm()
+{
+    bool on = phase_ == Phase::Home || phase_ == Phase::HomeEnter || phase_ == Phase::HomeExit ||
+              ((phase_ == Phase::PageEnter || phase_ == Phase::PageExit) && (mv_.from_home || mv_.to_home)) ||
+              ((phase_ == Phase::Page || phase_ == Phase::Np) && stack_.size() == 1) ||
+              (phase_ == Phase::NpExit && mv_.to_home);
+    if (!on && !home_warmed_)
+        return;
+    home_warmed_ = on;
+    constexpr uint16_t kFirst[] = {kLayerHomeMark, kLayerHomeRing};
+    constexpr uint16_t kLast[] = {kLayerHomeHalo, kLayerHomeDisc, kLayerGlow, (uint16_t)(kLayerGlow + 1)};
+    constexpr int kItemIds = layer_ids(LayerBlock::HomeItems).count;
+    uint16_t ids[std::size(kFirst) + kItemIds + 1 + std::size(kLast)];
+    int n = 0;
+    if (on) {
+        for (uint16_t id : kFirst)
+            ids[n++] = id;
+        for (int k = 0; k < kItemIds && k < 2 * (int)items_.size(); k++)
+            if (!(k & 1) || *items_[(size_t)k / 2].sub)
+                ids[n++] = (uint16_t)(kLayerItem + k);
+        if (phase_ == Phase::Home && prefs().quickplay)
+            ids[n++] = kLayerPeek;
+        for (uint16_t id : kLast)
+            ids[n++] = id;
+    }
+    backend_.warm_layers(WarmBy::HomeRest, fd::Warm::Rest, &home_src_, ids, n);
 }
 
 void App::prep_tick()

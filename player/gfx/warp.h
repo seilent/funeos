@@ -123,7 +123,8 @@ void project_sprite(const SurfaceT<F, L>& src, Rect src_rect, const Projection& 
 template <class F = LiveF, class L = LiveL>
 void project_sprite(const SurfaceT<F, L>& src, const uint8_t* mask, Rect src_rect, const Projection& pr, uint32_t bg,
                     SpriteT<F, L>& out);
-template <class F = LiveF, class L = LiveL> void draw_sprite(CanvasT<F, L>& c, const SpriteT<F, L>& s, int a256);
+template <class F = LiveF, class L = LiveL>
+void draw_sprite(CanvasT<F, L>& c, const SpriteT<F, L>& s, int a256, int dx = 0, int dy = 0);
 void swivel_cols(fx angle_deg, int hinge_px, int d_px, SwivelCol* cols);
 template <class F = LiveF, class L = LiveL>
 void swivel(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, const SwivelCol* cols,

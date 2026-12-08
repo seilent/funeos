@@ -31,7 +31,7 @@ enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 
 enum class Warm : uint8_t { Rest, Press, Move };
 
-enum class WarmBy : uint8_t {};
+enum class WarmBy : uint8_t { HomeRest };
 
 struct FrameHooks {
     virtual ~FrameHooks() = default;

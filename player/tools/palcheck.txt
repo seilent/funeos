@@ -30,7 +30,7 @@ ui/app.cpp|np_source(now, false, tok::color_black);|2
 ui/app.cpp|f.reset(tok::color_black, label, phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);|1
 ui/app.cpp|r.key = tok::color_black;|1
 ui/app.cpp|buf_ground(b) = tok::color_black;|1
-ui/app.cpp|o->rgb = kWhite;|11
+ui/app.cpp|o->rgb = kWhite;|13
 ui/app.cpp|l.v = mip_view(b->surface(), opaque ? nullptr : mask_of(*b), kScreen,|1
 ui/app.cpp|MipView v = mip_view(layer_[0].surface(), nullptr, kScreen, tok::key_layer);|1
 ui/app.cpp|l.v = mip_view(content_.surface(), nullptr, kScreen, tok::key_layer);|1
@@ -55,7 +55,6 @@ ui/app.cpp|draw_centered(c, glyphs_.glyph("play", size / 2), cx, cy, kWhite, a);
 ui/app.cpp|return fonts_.draw(c, role::watermark.style(), kOsName, x64, base, kWhite, a);|1
 ui/app.cpp|return fonts_.draw(c, role::homeItem.style(), it.name, x64, base, kWhite, a);|1
 ui/app.cpp|base + item_sub_drop(it), kWhite, a);|1
-ui/app.cpp|bool ok = fonts_.draw(c, part ? ss : ts, text, item_pad() * 64 + frac, pen_y, kWhite, 256);|1
 ui/app.cpp|Rect{b.x0 + ox, b.y0 + oy, b.x1 + ox, b.y1 + oy}, {}, tok::color_pageHeader)|1
 ui/app.cpp|c.coverage(r.cov.data(), r.w, r.h, 0, 0, kWhite, 256);|1
 ui/app.cpp|mip_build(r.cov.data(), (size_t)r.w, area, kWhite, r.l1);|1

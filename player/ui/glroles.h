@@ -76,17 +76,10 @@ enum Key : int {
     MenuL1,
     PanRing,
     Mark,
-    HomeRing,
-    Peek,
-    Item0,
-    Toast = Item0 + 16,
-    Glow0,
-    Glow1,
+    Toast,
     TileGlow0,
     TileGlow1
 };
-
-constexpr int kItems = 8;
 
 enum MoveKey : int {
     MvB0 = TileGlow1 + 1,

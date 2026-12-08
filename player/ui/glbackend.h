@@ -110,7 +110,20 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160;
 
-inline constexpr std::array<GpuKeyDef, 0> kGpuIdDefs{};
+inline constexpr std::array<GpuKeyDef, 23> kGpuIdDefs{{
+    {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
+    {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
+    {kClsPeek, 1, false, GpuKind::Scratch},     {kClsSub, 1, false, GpuKind::Scratch},
+    {kClsSub, 1, false, GpuKind::Scratch},      {kClsSub, 1, false, GpuKind::Scratch},
+    {kClsSub, 1, false, GpuKind::Scratch},      {kClsSub, 1, false, GpuKind::Scratch},
+    {kClsSub, 1, false, GpuKind::Scratch},      {kClsSub, 1, false, GpuKind::Scratch},
+    {kClsSub, 1, false, GpuKind::Scratch},      {kClsItem, 1, false, GpuKind::Scratch},
+    {kClsItem, 1, false, GpuKind::Scratch},     {kClsItem, 1, false, GpuKind::Scratch},
+    {kClsItem, 1, false, GpuKind::Scratch},     {kClsItem, 1, false, GpuKind::Scratch},
+    {kClsItem, 1, false, GpuKind::Scratch},     {kClsItem, 1, false, GpuKind::Scratch},
+    {kClsItem, 1, false, GpuKind::Scratch},     {kClsGlow, 1, false, GpuKind::Scratch},
+    {kClsGlow, 1, false, GpuKind::Scratch},
+}};
 constexpr int kGpuIdKey0 = kGpuLastKey + 1, kGpuKeys = kGpuLastKey + (int)kGpuIdDefs.size();
 
 constexpr GpuKeyDef gpu_key_def(int key)
@@ -124,8 +137,6 @@ constexpr GpuKeyDef gpu_key_def(int key)
         if (key == kGpuNpMixFlatKey)
             return {kClsNpMixFlat, 2, false, GpuKind::Master};
     }
-    if (key >= gl::Item0 && key < gl::Item0 + 2 * gl::kItems)
-        return (key - gl::Item0) % 2 ? GpuKeyDef{kClsSub, 2} : GpuKeyDef{kClsItem, 1};
     if (key >= gl::QpPage0 && key < gl::QpPage0 + board::kQpPages)
         return {kClsScreen, 1, false, GpuKind::Band, (uint16_t)(kQpPage0 + (key - gl::QpPage0))};
     if (key >= gl::NpBd0 && key <= gl::NpBd5)
@@ -156,10 +167,6 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsPanRing, 2};
     case gl::Mark:
         return {kClsMark, 2};
-    case gl::HomeRing:
-        return {kClsHomeRing, 2};
-    case gl::Peek:
-        return {kClsPeek, 2};
     case gl::Toast:
         return {kClsToast, 2, true, GpuKind::Scratch, kTailToast};
     case gl::ToastGlow:
@@ -171,9 +178,6 @@ constexpr GpuKeyDef gpu_key_def(int key)
     case gl::TileGlow0:
     case gl::TileGlow1:
         return {kClsTileGlow, 2};
-    case gl::Glow0:
-    case gl::Glow1:
-        return {kClsGlow, 2};
     case gl::NpRing:
         return {kClsNpRing, 2};
     case gl::NpTicks:
@@ -385,7 +389,7 @@ struct GlUps {
     int64_t ahead = 0, tick_ahead = 0, tick_prep = 0, hook = 0, budget = 0, paint = 0, twins = 0, miss_budget = 0;
     int64_t warm = 0;
     uint32_t warmmiss = 0, skips = 0, bindhold = 0;
-    int miss_key = 0, miss_rows = -1, miss_h = 0, glow_bound = -1;
+    int miss_key = 0, miss_rows = -1, miss_h = 0;
 };
 
 struct GlPanUps {

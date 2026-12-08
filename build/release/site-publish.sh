@@ -1194,24 +1194,24 @@ stage() {
 
 stage_player() {
     [[ $# == 3 ]] || usage
-    local v=$1 a notes seq rev k b f name kind r fs ss kid sb sv sseq pin pv esize esha nsize hsize hsha rec line img hot iname fid
+    local v=$1 a notes seq rev k b f name kind r fs ss kid sb sv sseq pin pv esize esha nsize hsize hsha rec line hot iname fid
     local ik isb isv isq isz ish tree
     local join=0 n
     local -a bs=() kb=() w st
     local -A fsum=() ssum=() rsum=()
     seq=$(fwseq "$v")
     [[ $seq != 0 ]] || die "$v gives no seq by fwseq.sh"
-    [[ $v =~ ^(v[0-9]+\.[0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]] || die "$v is not vX.Y.Z or vX.Y.Z.N"
-    img=${BASH_REMATCH[1]}.0 hot=
-    [[ -n ${BASH_REMATCH[3]} || ${BASH_REMATCH[2]} != 0 ]] || die "$v is an image, stage takes it"
-    [[ -z ${BASH_REMATCH[3]} ]] || hot=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}
+    [[ $v =~ ^(v[0-9]+\.[0-9]+\.[0-9]+)(\.[0-9]+)?$ ]] || die "$v is not vX.Y.Z or vX.Y.Z.N"
+    hot=
+    [[ -z ${BASH_REMATCH[2]} ]] || hot=${BASH_REMATCH[1]}
     a=$(cd "$2" && pwd) || die "no mirror $2"
     notes=$(realpath -e "$3") && [[ -f $notes ]] || die "no notes $3"
     pull
-    [[ -f $kept/fw/$img/rec/placed ]] || die "$img, the image of $v's line, is not placed"
+    [[ ! -d $kept/fw/$v ]] || die "$v is an image kept under fw/, stage takes it"
     if [[ -n $hot ]]; then
-        f=player/$hot
-        [[ ${hot##*.} != 0 ]] || f=fw/$hot
+        [[ ! -d $kept/fw/$hot || ! -d $kept/player/$hot ]] || die "$hot is kept under both fw/ and player/"
+        f=fw/$hot
+        [[ ! -d $kept/player/$hot ]] || f=player/$hot
         [[ -f $kept/$f/rec/placed ]] || die "$hot, the release $v is a hotfix of, is not placed"
     fi
     [[ $(field "$a" version) == "$v" ]] || die "$a/.funeos-release names $(field "$a" version), not $v"

@@ -127,7 +127,11 @@ fsck_feed() {
 }
 
 fsck_limit() {
+    local a b st x
     say "e2fsck /dev/$1 still running after 120 s, the watchdog no longer fed"
+    while read -r a b st x 2> /dev/null < "$r/proc/$2/stat" && [ "$st" != Z ]; do
+        sleep 1
+    done
 }
 
 model() {

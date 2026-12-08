@@ -14780,9 +14780,6 @@ int main(int argc, char** argv)
     mk.stamp("fonts", at_fonts);
     mk.stamp("fb", at_fb);
     mk.stamp("input", at_input);
-#if defined(FD_READER) && defined(FD_ALSA)
-    read_start(read_base, paths().run);
-#endif
     MemGate gate;
     gate.start({"/proc/self", paths().run, paths().dev}, board::kMem.gate_total_kb);
     if constexpr (board::kMem.ledger) {
@@ -15467,6 +15464,13 @@ int main(int argc, char** argv)
     art.set_cover_mem(mem, gate.gate_kb());
 #ifdef FD_READER
     read_base.room.set_mem(mem, gate.gate_kb());
+    BookReader books(read_base, paths().run);
+    if (books.start()) {
+        app.set_reader(&books);
+        watch(books.event_fd());
+    } else {
+        fprintf(stderr, "funeos: read: book eventfds not made, no book opens this run\n");
+    }
 #endif
     if (access((dev_dir + "/noahead").c_str(), F_OK) == 0) {
         app.set_ahead(false);
@@ -16900,6 +16904,10 @@ int main(int argc, char** argv)
                 }
                 if (std::shared_ptr<const std::vector<std::string>> eq = library.take_eq_files())
                     app.eq_store().set_found(*eq);
+#ifdef FD_READER
+            } else if (fd == books.event_fd()) {
+                app.read_news(nms);
+#endif
             } else if (fd == app.search_fd()) {
                 app.search_poll(nms);
             } else if (fd == fonts.event_fd()) {

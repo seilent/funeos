@@ -95,14 +95,17 @@ for b in $(board_names); do
         continue
     fi
     recipe=$repo/$board_image/image.conf
-    ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$recipe" || kern=1
+    k= kt=
+    if [[ -f $recipe ]]; then
+        ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$recipe" || kern=1
+        k=$(awk '$1 == "ksrc" {$1 = ""; print substr($0, 2)}' "$recipe")
+        [[ $k != *$'\n'* ]] || die "$recipe has more than one ksrc line"
+        kt=$(awk '$1 == "ktree" {print $2}' "$recipe")
+    fi
     FUNEOS_PLAYER_OUT=$tmp/po "$repo/build/lib/facts.sh" "$b" || die "build/lib/facts.sh $b failed"
     FUNEOS_PLAYER_OUT=$tmp/po kind_file "$repo" "$b" || die "build/lib/trait.sh reads no release file of $b"
     u=$kf_name
     ups+=" $u"
-    k=$(awk '$1 == "ksrc" {$1 = ""; print substr($0, 2)}' "$recipe")
-    [[ $k != *$'\n'* ]] || die "$recipe has more than one ksrc line"
-    kt=$(awk '$1 == "ktree" {print $2}' "$recipe")
     [[ -z $k ]] || ksrcs+=("$b ${u:--} ${kt:--} $k")
 done
 [[ -z $named || -n $seen ]] || die "$repo/.funeos-release names $named, no row of player/board/boards.txt"

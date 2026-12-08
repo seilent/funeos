@@ -57,11 +57,13 @@ for b in $(board_names); do
     kind_file "$repo" "$b" || die "build/lib/trait.sh reads no release file of $b"
     [[ -n $kf_name ]] || die "$b has no release file, no kSignFile or kUpdateFile"
     conf=$repo/$board_image/image.conf
-    sl=$(awk '$1 == "stock" {$1 = ""; print substr($0, 2)}' "$conf")
-    [[ -n $sl && $sl != *$'\n'* ]] || die "$conf has no one stock line"
-    read -r -a sd <<< "$sl"
-    paths+=("${sd[@]}")
-    ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$conf" || kern=1
+    if [[ -f $conf ]]; then
+        sl=$(awk '$1 == "stock" {$1 = ""; print substr($0, 2)}' "$conf")
+        [[ -n $sl && $sl != *$'\n'* ]] || die "$conf has no one stock line"
+        read -r -a sd <<< "$sl"
+        paths+=("${sd[@]}")
+        ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$conf" || kern=1
+    fi
     boards+=("$b") kinds+=("$kf_kind")
     upts+=("$kf_name")
     prevs[$b]=$pl files[$b]=$kf_name
@@ -121,7 +123,7 @@ for b in "${boards[@]}"; do
         printf '%s %s\n' "$(sha256sum < "$rf" | cut -c1-64)" "$kp_rec" > "$rf.prev"
     elif ((!player)); then
         step "$board_image/fw.sh" all
-    elif [[ $(awk '$1 == "base" {print $4}' "$board_image/image.conf") == scratch ]]; then
+    elif [[ -f $board_image/image.conf && $(awk '$1 == "base" {print $4}' "$board_image/image.conf") == scratch ]]; then
         step "$board_image/fw.sh" unpack
     fi
 done

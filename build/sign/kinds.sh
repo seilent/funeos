@@ -30,6 +30,7 @@ kind_file() {
 kind_prev() {
     local recipe=$1 b=$2 v=$3 seq=$4 file=$5 ledger=$6 kept=$7 fwsig=$8 pl l pv ps sig f rc=0
     kp_env= kp_rec=
+    [[ -f $recipe ]] || return 0
     pl=$(awk '$1 == "prev" {$1 = ""; print substr($0, 2)}' "$recipe")
     [[ -n $pl ]] || return 0
     [[ $pl =~ ^[A-Z][A-Z0-9_]*\ [A-Z][A-Z0-9_]*$ ]] || die "$recipe has a prev line other than one FIRSTVAR PREVVAR"

@@ -1042,7 +1042,8 @@ stage() {
         kind_prev "$a/$board_image/image.conf" "$b" "$v" "$seq" "$name" "$run/ledger.txt" "$kept" \
             "$a/$board_outdir/host/funeos-fwsig"
         [[ -z $kp_rec ]] || kind_prev_check "$r/$name.prev" "$r/$name"
-        ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$a/$board_image/image.conf" || kern=1
+        [[ ! -f $a/$board_image/image.conf ]] || ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$a/$board_image/image.conf" ||
+            kern=1
         fname[$b]=$name fdir[$b]=$r fkind[$b]=$kind fsum[$b]=$fs ssum[$b]=$ss rsum[$b]=$(sha "$rec")
     done
     [[ -f $s/SHA256SUMS ]] || die "no $s/SHA256SUMS: release-src.sh did not finish"

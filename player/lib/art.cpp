@@ -7086,9 +7086,9 @@ int ArtService::write_thumbs(const ArtSource& src, const Thumbs& th, bool skip, 
         std::string tmp = root_ + "/tmp/" + std::to_string(th.px[i]) + "-" + base_of(path) + ".tmp";
         batch_.wrote(enc.size());
         if (persist_)
-            persist_->write(path, std::move(enc), tmp);
+            persist_->write(path, std::move(enc), tmp, 0644, WriteForm::Fresh);
         else
-            write_atomic(path, enc.data(), enc.size(), tmp);
+            write_atomic(path, enc.data(), enc.size(), tmp, 0644, WriteForm::Fresh);
     }
     batch_turn();
     return -1;

@@ -225,8 +225,10 @@ bool fsync_dir(const std::string& dir)
     return ok;
 }
 
-bool write_atomic(const std::string& path, const std::vector<Segment>& segs, const std::string& tmp_path, mode_t mode)
+bool write_atomic(const std::string& path, const std::vector<Segment>& segs, const std::string& tmp_path, mode_t mode,
+                  WriteForm form)
 {
+    bool fresh = form == WriteForm::Fresh;
     std::string tmp = tmp_path.empty() ? path + ".tmp" : tmp_path;
     struct stat ls;
     bool own_link = false;
@@ -260,18 +262,26 @@ bool write_atomic(const std::string& path, const std::vector<Segment>& segs, con
             left -= (size_t)w;
         }
     }
-    ok = ok && fsync(fd) == 0;
+    ok = ok && (fresh || fsync(fd) == 0);
     ok = ::close(fd) == 0 && ok;
+    bool had = ok && fresh && unlink(path.c_str()) == 0;
+    ok = ok && (!fresh || had || errno == ENOENT);
     if (!ok || rename(tmp.c_str(), path.c_str()) != 0) {
-        unlink(tmp.c_str());
+        int e = errno;
+        if (had)
+            fsync_dir(dir_of(path));
+        if (unlink(tmp.c_str()) == 0)
+            fsync_dir(dir_of(tmp));
+        errno = e;
         return false;
     }
-    return fsync_dir(dir_of(path));
+    return (fresh && !had) || fsync_dir(dir_of(path));
 }
 
-bool write_atomic(const std::string& path, const void* data, size_t n, const std::string& tmp_path, mode_t mode)
+bool write_atomic(const std::string& path, const void* data, size_t n, const std::string& tmp_path, mode_t mode,
+                  WriteForm form)
 {
-    return write_atomic(path, std::vector<Segment>{{data, n}}, tmp_path, mode);
+    return write_atomic(path, std::vector<Segment>{{data, n}}, tmp_path, mode, form);
 }
 
 bool fail_record(const std::string& path, const char* area, const std::string& what)

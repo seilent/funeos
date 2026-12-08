@@ -44,9 +44,10 @@ public:
     ~Persist();
     void start();
     void stop();
-    uint64_t write(const std::string& path, std::vector<uint8_t> data, const std::string& tmp = "", mode_t mode = 0644);
+    uint64_t write(const std::string& path, std::vector<uint8_t> data, const std::string& tmp = "", mode_t mode = 0644,
+                   WriteForm form = WriteForm::Synced);
     uint64_t write(const std::string& path, std::shared_ptr<const void> owner, std::vector<Segment> segs,
-                   mode_t mode = 0644);
+                   mode_t mode = 0644, WriteForm form = WriteForm::Synced);
     uint64_t remove(const std::string& path, const std::string& keep);
     uint64_t remove_batch(const std::string& root, std::vector<std::string> paths, std::vector<std::string> dirs,
                           std::function<bool()> card);
@@ -81,6 +82,7 @@ private:
         std::string path, tmp, keep, dir, base, ext;
         bool unlink = false, made = false, tree = false, ungated = false;
         mode_t mode = 0644;
+        WriteForm form = WriteForm::Synced;
         std::function<void()> fn, failed;
         PersistFiles files;
         std::vector<uint8_t> data;

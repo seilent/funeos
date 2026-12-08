@@ -27,9 +27,12 @@ struct Segment {
     size_t n;
 };
 
-bool write_atomic(const std::string& path, const void* data, size_t n, const std::string& tmp = "", mode_t mode = 0644);
+enum class WriteForm : uint8_t { Synced, Fresh };
+
+bool write_atomic(const std::string& path, const void* data, size_t n, const std::string& tmp = "", mode_t mode = 0644,
+                  WriteForm form = WriteForm::Synced);
 bool write_atomic(const std::string& path, const std::vector<Segment>& segs, const std::string& tmp = "",
-                  mode_t mode = 0644);
+                  mode_t mode = 0644, WriteForm form = WriteForm::Synced);
 bool fail_record(const std::string& path, const char* area, const std::string& what);
 bool fsync_dir(const std::string& path);
 

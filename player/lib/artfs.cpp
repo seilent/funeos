@@ -21,9 +21,9 @@ public:
         return read_file(path, out, cap);
     }
 
-    bool write_atomic(const std::string& path, const void* data, size_t n, mode_t mode) override
+    bool write_atomic(const std::string& path, const void* data, size_t n, mode_t mode, WriteForm form) override
     {
-        return fd::write_atomic(path, data, n, path + ".tmp", mode);
+        return fd::write_atomic(path, data, n, path + ".tmp", mode, form);
     }
 
     bool replace(const std::string& from, const std::string& to) override

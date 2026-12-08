@@ -811,6 +811,12 @@ void ArtistStore::sync_gone()
     gone_.clear();
 }
 
+bool ArtistStore::write_fresh(const std::string& path, const std::vector<uint8_t>& b)
+{
+    changes_.wrote(b.size());
+    return fs_->write_atomic(path, b.data(), b.size(), 0644, WriteForm::Fresh);
+}
+
 void ArtistStore::take_changes(ArtChanges& into)
 {
     into.files += changes_.files;
@@ -1199,8 +1205,7 @@ bool ArtistStore::flush_sources()
         errno = EFBIG;
         return false;
     }
-    changes_.wrote(b.size());
-    if (!fs_->mkdirs(art_ + "/source") || !fs_->write_atomic(path, b.data(), b.size()))
+    if (!fs_->mkdirs(art_ + "/source") || !write_fresh(path, b))
         return false;
     std::string mp = art_ + kMadeFile;
     std::vector<uint8_t> m = made_bytes(b, sources_);
@@ -1257,9 +1262,8 @@ bool ArtistStore::write_index()
         fail_err_ = EFBIG;
         return false;
     }
-    changes_.wrote(b.size());
     errno = 0;
-    if (!fs_->mkdirs(art_ + "/artist") || !fs_->write_atomic(path, b.data(), b.size())) {
+    if (!fs_->mkdirs(art_ + "/artist") || !write_fresh(path, b)) {
         int e = errno ? errno : EIO;
         if (!index_failed_)
             fprintf(stderr, "funeos: art index write failed: %s\n", strerror(e));

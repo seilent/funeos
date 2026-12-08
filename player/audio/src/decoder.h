@@ -56,6 +56,7 @@ std::unique_ptr<Decoder> make_caf();
 std::unique_ptr<Decoder> make_vorbis();
 std::unique_ptr<Decoder> make_opus();
 std::unique_ptr<Decoder> make_ape(bool any_level = false);
+std::unique_ptr<Decoder> make_wavpack(bool dop, int64_t at = 0);
 
 class DsdProbe {
 public:

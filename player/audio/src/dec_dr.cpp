@@ -6,6 +6,7 @@
 #define DRWAV_MAX_SAMPLE_RATE 768000
 #define DR_FLAC_CRC16_LINE32 crc16_line32
 #include <cstdint>
+#include <cstring>
 
 namespace {
 
@@ -155,6 +156,13 @@ public:
             return false;
         }
         open_ = true;
+        uint8_t m[4] = {};
+        int64_t data = int64_t(w_.dataChunkDataPos);
+        if (w_.container != drwav_container_aiff && src->pread(m, sizeof m, data) == int64_t(sizeof m) &&
+            !memcmp(m, "wvpk", 4)) {
+            err = "wavpack before 4.0";
+            return false;
+        }
         if (w_.translatedFormatTag == DR_WAVE_FORMAT_IEEE_FLOAT) {
             err = name + " is float pcm";
             return false;

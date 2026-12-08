@@ -147,6 +147,12 @@ static std::unique_ptr<Decoder> make_format(Source* src, std::string& err, bool 
     } else if (ss && is_adts_sync(h)) {
         d = make_adts();
         c = Container::Adts;
+    } else if (!memcmp(h, "wvpk", 4)) {
+        d = make_wavpack(dop);
+        c = Container::WavPack;
+    } else if (!memcmp(after, "wvpk", 4)) {
+        d = make_wavpack(dop, at);
+        c = Container::WavPack;
     } else if (!memcmp(h, "ID3", 3) || is_mp3_sync(h)) {
         d = make_mp3();
         c = Container::Mp3;

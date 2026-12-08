@@ -18,6 +18,7 @@ audio/src/dec_dsd.cpp
 audio/src/dec_mp3.cpp
 audio/src/dec_mp4.cpp
 audio/src/dec_ogg.cpp
+audio/src/dec_wv.cpp
 audio/src/decoder.cpp
 audio/src/decoder.h
 audio/src/dither.h

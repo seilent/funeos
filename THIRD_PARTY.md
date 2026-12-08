@@ -16,6 +16,7 @@ funeOS's own code, nothing more. Each image carries the license texts of its com
 | Tremor, patched (`player/audio/patches/`) | `820fb323` | BSD-3-Clause | https://gitlab.xiph.org/xiph/tremor | `tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad.tar.gz` |
 | Opus | 1.5.2 | BSD-3-Clause | https://opus-codec.org/ | `opus-1.5.2.tar.gz` |
 | opusfile | 0.12 | BSD-3-Clause | https://opus-codec.org/ | `opusfile-0.12.tar.gz` |
+| WavPack | 5.9.0 | BSD-3-Clause | https://github.com/dbry/WavPack | `wavpack-5.9.0.tar.xz` (sha256 `b5291bc4e6d69ebbd3da3800c5bf4a70f19bb92679b23e09b3b612c1e648d1ff`) |
 | tinyalsa, patched (`player/audio/build.sh`) | 2.0.0 | BSD-3-Clause | https://github.com/tinyalsa/tinyalsa | `tinyalsa-2.0.0.tar.gz` |
 | libjpeg-turbo | 2.1.5.1 | IJG and BSD-3-Clause | https://github.com/libjpeg-turbo/libjpeg-turbo | `libjpeg-turbo-2.1.5.1.tar.gz` |
 | libspng | 0.7.4 | BSD-2-Clause | https://github.com/randy408/libspng | `libspng-0.7.4.tar.gz` |
@@ -326,6 +327,7 @@ These parts of the images are not built here.
 - Opus: Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin, Timothy B. Terriberry, CSIRO, Gregory
   Maxwell, Mark Borgerding, Erik de Castro Lopo, Mozilla, Amazon.
 - opusfile: Copyright (c) 1994-2013 Xiph.Org Foundation and contributors.
+- WavPack: Copyright (c) 1998 - 2025 David Bryant. All rights reserved.
 - tinyalsa: Copyright 2011, The Android Open Source Project.
 - libjpeg-turbo: Copyright (C)2009-2023 D. R. Commander. All Rights Reserved. Copyright (C)2015 Viktor Szathmáry.
   All Rights Reserved. This software is based in part on the work of the Independent JPEG Group (copyright (C)
@@ -388,9 +390,9 @@ These parts of the images are not built here.
 Each file in `/usr/share/doc/funeos/licenses/` is named after its component: `musl.txt`, `libjpeg-turbo.txt`,
 `libjpeg-turbo-ijg.txt`, `libspng.txt`, `zlib.txt`, `bs2b.txt`, `qrcodegen.txt`, `exfat-upcase.txt`, `stb_truetype.txt`,
 `dr_libs.txt`, `fribidi.txt`, `harfbuzz.txt`, `unicode.txt`, `libmad.txt`, `libdemac.txt`, `fdk-aac.txt`, `alac.txt`,
-`libogg.txt`, `tremor.txt`, `opus.txt`, `opusfile.txt`, `tinyalsa.txt`, `bluez.txt`, `bluez-lgpl.txt`, `bluez-alsa.txt`,
-`alsa-lib.txt`, `alsa-utils.txt`, `dbus.txt`, `glib.txt`, `pcre2.txt`, `libffi.txt`, `sbc.txt`, `libopenaptx.txt`,
-`libopenaptx-readme.txt`, `ldacBT.txt`, `libldac.txt`, `libldac-notice.txt`, `libldac-dec.txt`,
+`libogg.txt`, `tremor.txt`, `opus.txt`, `opusfile.txt`, `wavpack.txt`, `tinyalsa.txt`, `bluez.txt`, `bluez-lgpl.txt`,
+`bluez-alsa.txt`, `alsa-lib.txt`, `alsa-utils.txt`, `dbus.txt`, `glib.txt`, `pcre2.txt`, `libffi.txt`, `sbc.txt`,
+`libopenaptx.txt`, `libopenaptx-readme.txt`, `ldacBT.txt`, `libldac.txt`, `libldac-notice.txt`, `libldac-dec.txt`,
 `libldac-dec-notice.txt`, `umtprd.txt`, `mbedtls.txt`, `mtd-utils.txt`, `busybox.txt`, `linux.txt`, `android-tools.txt`,
 `mincrypt.txt`, `e2fsprogs.txt`, `exfatprogs.txt`, `wpa_supplicant.txt`, `libnl.txt`, `brcm_patchram_plus.txt`,
 `expat.txt`, `readline.txt`, `ncurses.txt`, `ca-certificates.txt`, `noto-cjk.txt`, `nanum.txt`, `chatthai.txt`,

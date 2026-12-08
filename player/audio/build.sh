@@ -23,7 +23,7 @@ case $board in
     *) echo "build.sh: BOARD $board, want ap80, v1, r1, a105, pb, dx160, a30, a40 or a50" >&2; exit 2 ;;
 esac
 
-fa_srcs=(eq eqfit source chunks decoder dec_dr dec_mp3 dec_mp4 dec_adts aac_fdk aac_core dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output
+fa_srcs=(eq eqfit source chunks decoder dec_dr dec_mp3 dec_mp4 dec_adts aac_fdk aac_core dec_caf dec_ogg dec_ape dec_wv dec_dsd alac mp4 caf engine output
     queue session state jack resample ratestage pipesink xfeed width tube stretch)
 [[ $board == a105 ]] && fa_srcs+=(jackext prefetch)
 [[ $board == pb ]] && fa_srcs+=(namedsink hostvolume)
@@ -69,6 +69,7 @@ tarballs=(
     "tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad 3974455fe776a41615f60e05c85733c1bb78bff310794cbb0236f8af4b44f583"
     "opus-1.5.2 65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1"
     "opusfile-0.12 118d8601c12dd6a44f52423e68ca9083cc9f2bfe72da7a8c1acb22a80ae3550b"
+    "wavpack-5.9.0 b5291bc4e6d69ebbd3da3800c5bf4a70f19bb92679b23e09b3b612c1e648d1ff tar.xz"
 )
 
 lib_url() {
@@ -121,6 +122,7 @@ ogg=$cache/src/libogg-1.3.5
 tremor=$cache/src/tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad
 opus=$cache/src/opus-1.5.2
 opusfile=$cache/src/opusfile-0.12
+wavpack=$cache/src/wavpack-5.9.0
 lic=$out/licenses
 if ((lsmode == 0)); then
     mkdir -p "$cache/inc" "$cache/src" "$out"
@@ -135,10 +137,10 @@ if ((lsmode == 0)); then
     done
     lib_fetch demac-copying "$demac/COPYING" "$demac_copying_sha"
     for d in "${tarballs[@]}"; do
-        read -r name sha <<<"$d"
+        read -r name sha suf <<<"$d"
         [[ $board == pb && $name == tinyalsa-* ]] && continue
-        lib_fetch "$name" "$cache/src/$name.tar.gz" "$sha"
-        unpack "$name" "$cache/src/$name.tar.gz"
+        lib_fetch "$name" "$cache/src/$name.${suf:-tar.gz}" "$sha"
+        unpack "$name" "$cache/src/$name.${suf:-tar.gz}"
     done
 
     lib_fetch libmad-debian "$cache/src/$mad_deb" "$mad_deb_sha"
@@ -165,6 +167,7 @@ if ((lsmode == 0)); then
     cp "$tremor/COPYING" "$lic/tremor.txt"
     cp "$opus/COPYING" "$lic/opus.txt"
     cp "$opusfile/COPYING" "$lic/opusfile.txt"
+    cp "$wavpack/COPYING" "$lic/wavpack.txt"
     [[ $board == pb ]] || cp "$tinyalsa/NOTICE" "$lic/tinyalsa.txt"
     sed -n '/^This software is available as a choice/,$p' "$cache/inc/dr_flac.h" | sed '$d' > "$lic/dr_libs.txt"
 fi
@@ -297,6 +300,10 @@ build() {
     for s in crc decoder filter_1280_15 filter_16_11 filter_256_13 filter_32_10 filter_64_11 parser predictor; do
         list+=("$cc|$demac/$s.c|$obj/demac/$s.o|-std=gnu23 -w -fwrapv -I$demac")
     done
+    for s in common_utils decorr_utils entropy_utils open_utils read_words unpack unpack_floats unpack_seek \
+        unpack_utils tags unpack_dsd; do
+        list+=("$cc|$wavpack/src/$s.c|$obj/wavpack/$s.o|-std=gnu23 -w -fwrapv -DENABLE_DSD -I$wavpack/include")
+    done
     local ogen=$out/$target/gen/ogg
     if ((lsmode == 0)); then
         mkdir -p "$ogen/ogg"
@@ -339,7 +346,7 @@ build() {
     for s in info internal opusfile stream; do
         list+=("$cc|$opusfile/src/$s.c|$obj/opusfile/$s.o|-std=gnu23 -w -DOP_FIXED_POINT -DOP_DISABLE_FLOAT_API -DOP_DISABLE_HTTP -DOP_HAVE_LRINTF -I$opusfile/include -I$opus/include $ogginc")
     done
-    local inc="-I$here/src -I$fgen -I$cache/inc -I$demac -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
+    local inc="-I$here/src -I$fgen -I$cache/inc -I$demac -I$wavpack/include -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
     local fadef="-DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8" faf
     read -r -a faf <<<"$fadef $inc"
     if ((lsmode == 0)); then
@@ -403,9 +410,9 @@ build() {
     done
     drain
 
-    local libobjs=("$obj/@find:fdk,mad,alac,ogg,tremor,opus,opusfile,demac") fa_objs
+    local libobjs=("$obj/@find:fdk,mad,alac,ogg,tremor,opus,opusfile,demac,wavpack") fa_objs
     ((lsmode)) || mapfile -t libobjs < <(find "$obj/fdk" "$obj/mad" "$obj/alac" "$obj/ogg" "$obj/tremor" "$obj/opus" \
-        "$obj/opusfile" "$obj/demac" -name '*.o' | sort)
+        "$obj/opusfile" "$obj/demac" "$obj/wavpack" -name '*.o' | sort)
     fa_objs=()
     for s in "${fa_srcs[@]}"; do
         fa_objs+=("$obj/fa/$s.o")

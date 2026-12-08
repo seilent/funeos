@@ -869,7 +869,7 @@ audio() {
     [[ $target == all ]] && return
     afl=$aout/$target/fa.flags
     aobjs=()
-    for s in eq eqfit source chunks decoder dec_dr dec_mp3 dec_mp4 dec_adts aac_fdk aac_core dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output \
+    for s in eq eqfit source chunks decoder dec_dr dec_mp3 dec_mp4 dec_adts aac_fdk aac_core dec_caf dec_ogg dec_ape dec_wv dec_dsd alac mp4 caf engine output \
         queue session state jack resample ratestage pipesink xfeed width tube stretch; do
         aobjs+=("$a/fa/$s.o")
     done
@@ -878,9 +878,9 @@ audio() {
     [[ $board == dx160 ]] && aobjs+=("$a/fa/sysmixer.o")
     [[ $board == pb && $target == "$arch" ]] && aobjs+=("$a/fa/alsalib.o")
     [[ $target == "$arch" && $board != pb ]] && aobjs+=("$a/fa/alsa.o" "$a/fa/alsamixer.o")
-    local more=("$a/@find:fdk,mad,alac,ogg,tremor,opus,opusfile,demac")
+    local more=("$a/@find:fdk,mad,alac,ogg,tremor,opus,opusfile,demac,wavpack")
     ((lsmode)) || mapfile -t more < <(find "$a/fdk" "$a/mad" "$a/alac" "$a/ogg" "$a/tremor" "$a/opus" "$a/opusfile" "$a/demac" \
-        -name '*.o' | sort)
+        "$a/wavpack" -name '*.o' | sort)
     aobjs+=("${more[@]}")
     if [[ $board == pb ]]; then
         for s in "${aobjs[@]}"; do
@@ -1404,9 +1404,9 @@ engine_out() {
         printf "build.sh: engine profile: %s\n" "${bad[@]}" >&2
         exit 1
     fi
-    more=("$h/obj/@find:fdk,mad,alac,ogg,tremor,opus,opusfile,demac")
+    more=("$h/obj/@find:fdk,mad,alac,ogg,tremor,opus,opusfile,demac,wavpack")
     ((lsmode)) || mapfile -t more < <(find "$h/obj/fdk" "$h/obj/mad" "$h/obj/alac" "$h/obj/ogg" "$h/obj/tremor" \
-        "$h/obj/opus" "$h/obj/opusfile" "$h/obj/demac" -name '*.o' | sort)
+        "$h/obj/opus" "$h/obj/opusfile" "$h/obj/demac" "$h/obj/wavpack" -name '*.o' | sort)
     pool binary "$e/funeos-engine" g++ "${objs[@]}" "${jo[@]/%/.o}" "${more[@]}" -lpthread -lm
     pool object "$e/obj/tubegen.o" g++ -std=c++17 -O2 -Wall -Wextra -I"$here/audio/src" -c "$here/audio/tools/tubegen.cpp"
     drain

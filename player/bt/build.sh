@@ -580,7 +580,7 @@ key() {
 }
 
 check() {
-    local psm cover
+    local psm cover f
     if [[ -f $here/bluez/30-cover.patch ]]; then
         psm=$(grep -oE "^\+.*AVRCP_COVER_PSM[[:space:]]+0x[0-9a-fA-F]+" "$here/bluez/30-cover.patch" |
             grep -oE "0x[0-9a-fA-F]+$" || true)
@@ -594,6 +594,10 @@ check() {
     fi
     [[ -f $out/stamp/out && $(cat "$out/stamp/out") == "$(key out)" ]] ||
         { echo "bt/build.sh: $out built from another tree, run player/bt/build.sh" >&2; exit 1; }
+    [[ $bt_arch == mips ]] || return 0
+    for f in bin/dbus-daemon bin/hciattach bin/funeos-psload licenses-ap80/expat.txt; do
+        [[ -f $out/$f ]] || { echo "bt/build.sh: no $out/$f, run player/bt/build.sh" >&2; exit 1; }
+    done
 }
 
 stage() {
@@ -635,13 +639,23 @@ stpbt() {
     ((lsmode)) || "$T/bin/$H-strip" "$out/bin/funeos-stpbt"
 }
 
+csr() {
+    local cc=$T/bin/$H-gcc b=$S/bluez-5.87
+    btcc "$cc" $fast $arch -static -Wall -Wextra -o "$out/bin/funeos-psload" "$here/tools/psload.c" -Wl,--gc-sections
+    btcc "$cc" $small $arch -static -I"$b" -I"$b/lib" -o "$out/bin/hciattach" "$b/tools/hciattach.c" \
+        "$b/tools/hciattach_st.c" "$b/tools/hciattach_ti.c" "$b/tools/hciattach_tialt.c" "$b/tools/hciattach_ath3k.c" \
+        "$b/tools/hciattach_qualcomm.c" "$b/tools/hciattach_intel.c" "$b/tools/hciattach_bcm43xx.c" -L"$P/usr/lib" \
+        -lbluetooth -Wl,--gc-sections
+    ((lsmode)) || "$T/bin/$H-strip" "$out/bin/funeos-psload" "$out/bin/hciattach"
+}
+
 bt_lists() {
     lsdir=$(mktemp -d)
     trap 'rm -rf "${lsdir:?}"' EXIT
     if [[ $bt_arch == a32 ]]; then
         stpbt > "$lsdir/raw"
     elif [[ $bt_arch != a64g ]]; then
-        (st_ldacrt && st_aptxrt && st_asrsrt && tools) > "$lsdir/raw"
+        (st_ldacrt && st_aptxrt && st_asrsrt && tools && { [[ $bt_arch != mips ]] || csr; }) > "$lsdir/raw"
     else
         : > "$lsdir/raw"
     fi
@@ -670,10 +684,10 @@ collect() {
     fi
     if [[ $bt_arch == a64 || $bt_arch == a32 ]]; then
         "$st" -o "$bin/btmgmt" "$B/bluez/tools/btmgmt"
-        "$st" -o "$bin/dbus-daemon" "$P/usr/bin/dbus-daemon"
     fi
+    "$st" -o "$bin/dbus-daemon" "$P/usr/bin/dbus-daemon"
     local lic=$out/licenses
-    rm -rf "$lic"
+    rm -rf "$lic" "${out:?}/licenses-ap80"
     mkdir -p "$lic"
     cp "$S/bluez-5.87/COPYING" "$lic/bluez.txt"
     cp "$S/bluez-5.87/COPYING.LIB" "$lic/bluez-lgpl.txt"
@@ -695,6 +709,8 @@ collect() {
     if [[ $bt_arch == mips ]]; then
         cp "$S/alsa-lib-1.2.16.1/COPYING" "$lic/alsa-lib.txt"
         cp "$S/alsa-utils-1.2.16/COPYING" "$lic/alsa-utils.txt"
+        mkdir -p "$out/licenses-ap80"
+        cp "$S/expat-2.9.0/COPYING" "$out/licenses-ap80/expat.txt"
     fi
     if [[ $bt_arch == a64 || $bt_arch == a32 ]]; then
         cp "$S/expat-2.9.0/COPYING" "$lic/expat.txt"
@@ -795,6 +811,7 @@ all() {
         grep "^asrsrt: " "$out/log/asrsrt.log"
         collect
         tools
+        [[ $bt_arch != mips ]] || csr
     fi
     repro
     list

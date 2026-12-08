@@ -194,14 +194,14 @@ p_reused() {
 }
 
 p_warm() {
-    say "warm reset: daemons stopped, rfkill left at 1, bccmd psload"
+    say "warm reset: daemons stopped, rfkill left at 1, funeos-psload"
     c sh $FB init
     for n in bluetoothd hciattach; do
         kill "$(cut -d' ' -f1 $run/$n.pid)"
     done
     sleep 2
     echo "rfkill $(cat /sys/class/rfkill/rfkill0/state)"
-    c /usr/bin/bccmd -t bcsp -d /dev/ttyS0 -b 115200 psload -r $run/csr8811.psr
+    c "$FUNEOS_BT_BIN/funeos-psload" /dev/ttyS0 $run/csr8811.psr
     c sh $FB stop
 }
 

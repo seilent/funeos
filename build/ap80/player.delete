@@ -27,6 +27,12 @@ usr/bin/hiby_player
 usr/bin/hiby_player.sh
 usr/sbin/bluetoothd
 usr/sbin/hciconfig
+usr/bin/bccmd
+usr/bin/hciattach
+usr/bin/sa_config
+usr/lib/libexpat.so
+usr/lib/libexpat.so.1
+usr/lib/libexpat.so.1.6.0
 usr/bin/bt-adapter
 usr/bin/bt-agent
 usr/bin/bt-connect

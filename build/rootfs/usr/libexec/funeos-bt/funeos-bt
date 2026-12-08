@@ -256,8 +256,15 @@ stop_body() {
 }
 
 psr() {
-    local src=$r/etc/csr8811.psr dst=$run/csr8811.psr a
-    a=$("$r/usr/bin/sa_config" bt_addr 2>/dev/null | awk '{split($0, d, ":"); print "00" d[4], d[5] d[6], "00" d[3], d[1] d[2]}')
+    local src=$r/etc/csr8811.psr dst=$run/csr8811.psr m a=
+    m=$(sed -n 's/.* bt_mac=\([^ ]*\).*/\1/p' "$r/proc/cmdline" 2>/dev/null)
+    if echo "$m" | grep -qix '[0-9a-f]\{12\}'; then
+        a=$(echo "$m" | awk '{print "00" substr($0, 7, 2), substr($0, 9, 4), "00" substr($0, 5, 2), substr($0, 1, 4)}')
+    elif grep -q ' bt_mac=' "$r/proc/cmdline" 2>/dev/null; then
+        say "bt_mac on the command line is not 12 hex digits, &0001 of $src"
+    else
+        say "no bt_mac address on the command line, &0001 of $src"
+    fi
     awk -v a="$a" '
         /^&0001 = / && a != "" { print "&0001 = " a; next }
         /^&0108 = / { print "&0108 = 7566 656e 6120 3870 0030"; next }
@@ -275,9 +282,10 @@ conf() {
 
 chip_ap80() {
     psr
-    "$r/usr/bin/bccmd" -t bcsp -d "$r/dev/ttyS0" -b 115200 psload -r "$run/csr8811.psr" >> "$run/bccmd.log" 2>&1 ||
-        failed "bccmd psload"
-    start hciattach "$r/usr/bin/hciattach" -n -s 115200 ttyS0 any 3000000
+    rotate "$run/psload.log"
+    "$bin/funeos-psload" "$r/dev/ttyS0" "$run/csr8811.psr" >> "$run/psload.log" 2>&1 ||
+        failed "funeos-psload exited: $(tail -n 1 "$run/psload.log" 2> /dev/null)"
+    start hciattach "$bin/hciattach" -n -s 115200 ttyS0 any 3000000
 }
 
 bdaddr() {

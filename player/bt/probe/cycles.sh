@@ -15,7 +15,7 @@ uuid() { ds org.freedesktop.DBus.Properties.Get string:org.bluez.Adapter1 string
 power() { ds org.freedesktop.DBus.Properties.Set string:org.bluez.Adapter1 string:Powered variant:boolean:true > /dev/null; }
 left() { local p; for p in dbus-daemon hciattach bluetoothd bluealsad; do pidof $p > /dev/null && echo -n "$p "; done; }
 hwerr() { grep -c "HCI Event: Hardware Error" $o/btmon.txt 2> /dev/null; }
-tmo() { cat $run/bccmd.log 2> /dev/null | grep -c "Initialization timed out"; }
+tmo() { cat $run/bccmd.log $run/psload.log 2> /dev/null | grep -c -e "Initialization timed out" -e "no BCSP link"; }
 anon() { awk '/^AnonPages/ {print $2}' /proc/meminfo; }
 pss() {
     local s=0 p v
@@ -95,14 +95,14 @@ kinit() {
     m0=$(tmo)
     at=$(tail -1 /tmp/funeos/funeos-bt.log | cut -d' ' -f3-)
     bc=0
-    pidof bccmd > /dev/null && bc=1
+    pidof bccmd funeos-psload > /dev/null && bc=1
     t0=$(cs)
     FUNEOS_BT_WAIT=0 sh $fb stop < /dev/null > /dev/null 2>&1
     t1=$(cs)
     l0=$(left)
     sleep 0.5
     r=$(bringup)
-    say "killed init $1 bccmd $bc last [$at] stop $((t1 - t0)) left [$l0] then $r psload_timeout $(($(tmo) - m0))"
+    say "killed init $1 psload $bc last [$at] stop $((t1 - t0)) left [$l0] then $r psload_timeout $(($(tmo) - m0))"
     sh $fb stop < /dev/null > /dev/null 2>&1
     sleep 0.5
 }
@@ -116,9 +116,9 @@ done
 for d in 0 0.1 0.2 0.3 0.4 0.5; do
     ( setsid sh $fb init < /dev/null > /dev/null 2>&1 & )
     k=0
-    while ! pidof bccmd > /dev/null && [ $k -lt 300 ]; do k=$((k + 1)); sleep 0.01; done
+    while ! pidof bccmd funeos-psload > /dev/null && [ $k -lt 300 ]; do k=$((k + 1)); sleep 0.01; done
     sleep $d
-    kinit "bccmd plus $d"
+    kinit "psload plus $d"
 done
 
 ( setsid sh $fb init < /dev/null > /dev/null 2>&1 & )

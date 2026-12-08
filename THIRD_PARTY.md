@@ -119,6 +119,19 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | all | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
+## Hidizs AP80 Tools
+
+`funeos-psload` is funeOS's own code.
+
+| Binary | Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|---|
+| `dbus-daemon` | dbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` |
+| `dbus-daemon` | Expat | 2.9.0 | MIT | https://libexpat.github.io/ | `expat-2.9.0.tar.xz` |
+| `hciattach` | BlueZ tools, `hciattach` only | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` (built by `player/bt/build.sh`) |
+| `hciattach` | libbluetooth (BlueZ) | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` |
+| `dbus-daemon`, `hciattach`, `funeos-psload` | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
+| `dbus-daemon`, `hciattach`, `funeos-psload` | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
+
 ## Installer (`funeos-install`, `funeos-install.exe`)
 
 | Binary | Component | Version | License | Upstream | Source asset |

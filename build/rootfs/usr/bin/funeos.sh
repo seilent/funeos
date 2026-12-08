@@ -2396,10 +2396,6 @@ gadget_mt() {
     case $x in *[!0-9A-Za-z]* | '') x=dev ;; esac
     x=fune_${board}_$x
     if [ -z "$r" ]; then
-        if ! data_on; then
-            say "gadget held, /data not mounted"
-            return 0
-        fi
         bw=$bcd
         [ -z "$bw" ] || read -r b 2> /dev/null < "$g/bcdDevice"
         adb_want || fn=mass_storage

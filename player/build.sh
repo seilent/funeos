@@ -2218,6 +2218,20 @@ shot() {
     [[ $screen == lybg:*:none ]] && art=art-none
     [[ $screen == apk:* ]] && art=art-apk
     [[ $screen == apk:*:one || $screen == apk:*:multi || $screen == apk:*:artists ]] && art=art-apk0
+    if [[ $screen == reader:* ]]; then
+        local rd rc=0
+        rd=$(mktemp -d "$out/tmp/read.XXXXXX") || return 1
+        if mkdir -p "$rd/data/dev" "$rd/root" "$rd/art" "$rd/run" && : > "$rd/data/dev/log"; then
+            env FUNEOS_FONTS="$out/fonts" FUNEOS_FALLBACK_DIR="$fall" FUNEOS_LIBRARY_ROOT="$rd/root" \
+                FUNEOS_DATA_DIR="$rd/data" FUNEOS_DEV_DIR="$rd/data/dev" FUNEOS_ART_DIR="$rd/art" \
+                FUNEOS_RUN_DIR="$rd/run" FUNEOS_SHOT="$file" FUNEOS_SHOT_SCREEN="$screen" FUNEOS_BATTERY="$bat" \
+                FUNEOS_SHOT_PICTURES="$out/fixtures/img" FUNEOS_SHOT_SVCROWS="$here/shots/svcrows" "$bin" || rc=$?
+        else
+            rc=1
+        fi
+        rm -rf "${rd:?}"
+        return $rc
+    fi
     local mt rc=0
     mt=$(mktemp -d "$out/tmp/mnt.XXXXXX")
     unshare -rm sh -c 'mount -t tmpfs none "$1" || exit 1
@@ -2294,7 +2308,7 @@ shot_todo() {
 }
 
 shot_dir() {
-    rm -rf "${out:?}/${1:?}" "${out:?}"/tmp/mnt.*
+    rm -rf "${out:?}/${1:?}" "${out:?}"/tmp/mnt.* "${out:?}"/tmp/read.*
     mkdir -p "$out/$1"
 }
 

@@ -27,6 +27,10 @@ radio() {
     while read -r l; do
         zone="$zone${zone:+; }$l"
     done 2> /dev/null < "$r/proc/buddyinfo"
+    if [ -e "$r/usr/data/funeos/dev/log" ]; then
+        read up x < /proc/uptime
+        echo "$up $1 zone ${zone:-unread}" >> "$b"
+    fi
     sh "$1"
     rc=$?
     read up x < /proc/uptime

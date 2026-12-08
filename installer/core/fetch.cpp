@@ -143,7 +143,7 @@ bool build_name(const std::string& v)
            v.find_first_not_of('.') != std::string::npos;
 }
 
-uint32_t fwseq(const std::string& v, size_t* parts = nullptr, uint64_t* z = nullptr)
+uint32_t fwseq(const std::string& v)
 {
     std::vector<std::string> p;
     if (v.empty() || v[0] != 'v')
@@ -169,10 +169,6 @@ uint32_t fwseq(const std::string& v, size_t* parts = nullptr, uint64_t* z = null
     uint64_t seq = p.size() == 3                                ? (b <= 4005 ? b : 1000 * b)
                    : b >= 4006 || (b == 4005 && n[3] == 1) ? 1000 * b + n[3]
                                                                 : 0;
-    if (parts)
-        *parts = p.size();
-    if (z)
-        *z = n[2];
     return seq <= 0xffffffffull ? (uint32_t)seq : 0;
 }
 
@@ -268,8 +264,7 @@ std::string entry_rules(const Node& n, bool dev, Entry& e, std::vector<uint64_t>
                         std::vector<uint64_t>& images)
 {
     std::string kind;
-    uint64_t seq = 0, z = 0;
-    size_t parts = 0;
+    uint64_t seq = 0;
     if (n.t != JsonTok::ObjBegin || !text_of(n.at("version"), e.version) || !whole(n.at("seq"), 0xffffffffull, seq) ||
         !text_of(n.at("kind"), kind) || (kind != "image" && kind != "player"))
         return "an entry without its version, seq or kind";
@@ -278,10 +273,8 @@ std::string entry_rules(const Node& n, bool dev, Entry& e, std::vector<uint64_t>
     e.image = kind == "image";
     if (!seq && !(dev && e.image && build_name(e.version)))
         return "seq 0 for " + v;
-    if (seq && fwseq(e.version, &parts, &z) != seq)
+    if (seq && fwseq(e.version) != seq)
         return "seq " + std::to_string(seq) + " for " + v;
-    if (seq && parts == 3 && e.image == (z > 0))
-        return "kind " + kind + " for " + v;
     text_of(n.at("published"), e.published);
     if (!notes_ok(n.at("notes")))
         return "the notes of " + v;

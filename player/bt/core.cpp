@@ -1583,6 +1583,8 @@ void BtCore::drop_stack(bool lost, const char* end)
     fast_ = false;
     fast_until_ = -1;
     connects_.clear();
+    disconnects_.clear();
+    relink_.clear();
     m_.connect_target.clear();
     m_.connect_failed.clear();
     pairs_.clear();
@@ -2426,6 +2428,27 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
         set_connecting();
         return;
     }
+    auto dc = disconnects_.find(id);
+    if (dc != disconnects_.end()) {
+        std::string path = dc->second;
+        disconnects_.erase(dc);
+        for (auto& u : disconnects_)
+            if (u.second == path)
+                return;
+        if (path != relink_)
+            return;
+        relink_.clear();
+        if (path != allowed_headset_ || m_.role != BtRole::Headphones || !ready_ || sw_.active || sink_gated() ||
+            suspending() || connect_pending(path))
+            return;
+        UserAct act(user_, hosted_);
+        if (m_.connect_failed == path)
+            m_.connect_failed.clear();
+        if (uint32_t cid = call(kBluez, path, "org.bluez.Device1", "Connect"))
+            connects_[cid] = path;
+        set_connecting();
+        return;
+    }
     auto cn = connects_.find(id);
     if (cn != connects_.end()) {
         bool busy = r.error == "org.bluez.Error.InProgress" || r.error == "org.bluez.Error.AlreadyConnected" ||
@@ -2946,7 +2969,7 @@ bool BtCore::saved_up() const
     for (auto& c : connects_)
         if (c.second == h)
             return true;
-    return run_.active && run_.user && run_.target == h;
+    return h == relink_ || (run_.active && run_.user && run_.target == h);
 }
 
 void BtCore::run_fire(int64_t now)
@@ -3576,18 +3599,34 @@ void BtCore::connect(const std::string& path, int64_t now)
     bool up = d->connected && audio_up(d->path);
     if (up && !headset)
         return;
+    std::set<std::string> drop;
     for (auto& o : m_.devices)
-        if (!hosted_ && o.connected && o.path != path && has(o.uuids, kBtSinkUuid)) {
-            src_unbook(o.path);
-            call(kBluez, o.path, "org.bluez.Device1", "Disconnect");
+        if (!hosted_ && o.connected && o.path != path && has(o.uuids, kBtSinkUuid))
+            drop.insert(o.path);
+    for (auto it = connects_.begin(); it != connects_.end();)
+        if (!hosted_ && it->second != path) {
+            if (dev(it->second))
+                drop.insert(it->second);
+            it = connects_.erase(it);
+        } else {
+            ++it;
         }
+    for (auto& o : drop) {
+        src_unbook(o);
+        if (uint32_t id = call(kBluez, o, "org.bluez.Device1", "Disconnect"))
+            disconnects_[id] = o;
+    }
+    relink_.clear();
+    for (auto& u : disconnects_)
+        if (u.second == path)
+            relink_ = path;
     allow_headset(path);
-    if (up)
-        return;
-    if (m_.connect_failed == path)
-        m_.connect_failed.clear();
-    if (uint32_t id = call(kBluez, path, "org.bluez.Device1", "Connect"))
-        connects_[id] = path;
+    if (!up && relink_.empty()) {
+        if (m_.connect_failed == path)
+            m_.connect_failed.clear();
+        if (uint32_t id = call(kBluez, path, "org.bluez.Device1", "Connect"))
+            connects_[id] = path;
+    }
     set_connecting();
 }
 
@@ -3596,7 +3635,10 @@ void BtCore::disconnect(const std::string& path)
     if (BtDevice* d = dev(path)) {
         d->rx = BtRx();
         src_unbook(path);
-        call(kBluez, path, "org.bluez.Device1", "Disconnect");
+        if (relink_ == path)
+            relink_.clear();
+        if (uint32_t id = call(kBluez, path, "org.bluez.Device1", "Disconnect"))
+            disconnects_[id] = path;
     }
 }
 
@@ -3935,7 +3977,8 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
             run_.acl = true;
         if (!hosted_ && sink_gated() && !candidate(d)) {
             src_unbook(d.path);
-            call(kBluez, d.path, "org.bluez.Device1", "Disconnect");
+            if (uint32_t id = call(kBluez, d.path, "org.bluez.Device1", "Disconnect"))
+                disconnects_[id] = d.path;
         }
     }
     if (!d.connected) {

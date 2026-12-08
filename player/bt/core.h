@@ -614,9 +614,9 @@ private:
     int64_t want_at_ = -1, fast_until_ = -1, wake_at_ = -1;
     bool entry_ = false, rx_a2dp_ = false;
     bool fast_ = false, fast_ok_ = true;
-    std::string allowed_headset_, search_resume_, phone_held_, redo_target_;
+    std::string allowed_headset_, search_resume_, phone_held_, redo_target_, relink_;
     std::function<int64_t(int64_t)> jitter_;
-    std::map<uint32_t, std::string> connects_, polls_, pairs_;
+    std::map<uint32_t, std::string> connects_, disconnects_, polls_, pairs_;
     std::map<uint32_t, std::pair<std::string, uint32_t>> opens_;
     std::map<uint32_t, SrcSel> selects_;
     uint32_t pcm_seq_ = 0;

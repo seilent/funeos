@@ -29,7 +29,7 @@ constexpr double kLrclibMatchS = 2.0;
 constexpr size_t kLrclibCleanQueries = 3;
 constexpr int64_t kNeteaseNearMs = 5000, kNeteaseMatchMs = 3000, kNeteaseOk = 200;
 constexpr int kNeteaseCap = 3;
-constexpr int kStatusNotFound = 404;
+constexpr size_t kNeteaseRows = 256;
 
 int64_t secs(uint32_t ms) { return ((int64_t)ms + 500) / 1000; }
 
@@ -299,7 +299,7 @@ private:
     NeSong cur_;
     std::string name_;
     std::vector<std::string> names_, ar_names_, ar_more_;
-    bool has_id_ = false;
+    bool has_id_ = false, ar_take_ = false;
 };
 
 bool NeteaseJson::in_song() const
@@ -325,13 +325,15 @@ void NeteaseJson::open()
         ar_more_.clear();
         has_id_ = false;
     } else if (n == 6 && in_ar()) {
-        ar_names_.emplace_back();
+        ar_take_ = ar_names_.size() < kNeteaseRows;
+        if (ar_take_)
+            ar_names_.emplace_back();
     }
 }
 
 void NeteaseJson::close()
 {
-    if (path_.size() != 4 || !in_song() || !has_id_)
+    if (path_.size() != 4 || !in_song() || !has_id_ || songs.size() >= kNeteaseRows)
         return;
     names_.push_back(name_);
     for (const std::string& n : names_)
@@ -374,14 +376,15 @@ void NeteaseJson::value(JsonTok t, const std::string& text)
             name_ = str ? text : std::string();
         }
     } else if (n == 5 && arr_[4] && (path_[4] == "alia" || path_[4] == "tns")) {
-        if (str)
+        if (str && names_.size() < kNeteaseRows)
             names_.push_back(text);
     } else if (n == 5 && in_ar()) {
-        ar_names_.emplace_back();
-    } else if (n == 6 && in_ar() && !arr_[5] && key_ == "name") {
+        if (ar_names_.size() < kNeteaseRows)
+            ar_names_.emplace_back();
+    } else if (n == 6 && in_ar() && !arr_[5] && key_ == "name" && ar_take_) {
         ar_names_.back() = str ? text : std::string();
     } else if (n == 7 && in_ar() && !arr_[5] && arr_[6] && (path_[6] == "alia" || path_[6] == "tns")) {
-        if (str)
+        if (str && ar_more_.size() < kNeteaseRows)
             ar_more_.push_back(text);
     }
 }

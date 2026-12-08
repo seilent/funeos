@@ -253,7 +253,11 @@ constexpr bool kMoveHeadRow = false;
 constexpr int kSaverPhases = 4;
 constexpr int kSaverSlotLeadMs = 0;
 constexpr bool kSaverDropBehind = false;
+#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 constexpr bool kBtCleared = false;
+#else
+constexpr bool kBtCleared = true;
+#endif
 constexpr uint32_t kReceiverPeriod = 512;
 constexpr uint32_t kReceiverPeriods = 4;
 constexpr uint32_t kPcmRateMin = 44100;

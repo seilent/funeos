@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <strings.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
 
@@ -82,6 +84,27 @@ const char* take_name(uint8_t bit)
         return "charge";
     }
     return "?";
+}
+
+bool digits(const std::string& s, size_t most)
+{
+    return !s.empty() && s.size() <= most &&
+           std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
+
+bool max_line(const std::string& s)
+{
+    return s.size() >= 4 && strncasecmp(s.c_str(), "max", 3) == 0 && (s[3] == ' ' || s[3] == '\t') &&
+           s.find('/') == std::string::npos;
+}
+
+int64_t max_value(const std::string& s)
+{
+    size_t i = 3;
+    while (i < s.size() && (s[i] == ' ' || s[i] == '\t'))
+        i++;
+    std::string n = s.substr(i);
+    return s.compare(0, 3, "max") == 0 && i > 3 && digits(n, 9) ? (int64_t)strtoll(n.c_str(), nullptr, 10) : -1;
 }
 
 const char* kind_name(FetchKind k)
@@ -388,7 +411,8 @@ bool Fetch::wanted(const Want& w) const { return w.kind != FetchKind::Lyrics || 
 
 bool Fetch::able(const Want& w, uint8_t bit, const FetchFacts& f, int64_t now) const
 {
-    if (!w.probed || w.done || !card_ok_ || !lrc_ok_ || !kind_set(w.kind, f) || today_ < 0 || !wanted(w))
+    if (!w.probed || w.done || !card_ok_ || !lrc_ok_ || !kind_set(w.kind, f) || today_ < 0 || !wanted(w) ||
+        (bounded() && !(w.id && w.id == req_.want)))
         return false;
     if (w.roomless && w.room_gen == room_gen_)
         return false;
@@ -429,7 +453,7 @@ bool Fetch::any(uint8_t bit, const FetchFacts& f, int64_t now) const
 
 bool Fetch::sweeping(const FetchFacts& f, int64_t now) const
 {
-    if (!card_ok_ || today_ < 0 || !snap_)
+    if (!card_ok_ || today_ < 0 || !snap_ || bounded())
         return false;
     for (FetchKind k : {FetchKind::Lyrics, FetchKind::Artist, FetchKind::Cover}) {
         bool lyr = k == FetchKind::Lyrics;
@@ -540,21 +564,34 @@ void Fetch::read_list()
 {
     std::string path = o_.dev + "/fetchonly";
     only_on_ = access(path.c_str(), F_OK) == 0;
-    std::string t = only_on_ ? read_small(path) : std::string();
-    if (t == only_text_)
-        return;
+    std::vector<uint8_t> b;
+    bool whole = only_on_ && read_file(path, b, kFetchOnlyBytes);
+    std::string t(b.begin(), b.end());
+    if (t != only_text_)
+        read_text(t);
+    errno = 0;
+    std::string sent = o_.dev + "/fetchonly.sent";
+    only_held_ = (!whole || only_max_ < 0) &&
+                 (access(sent.c_str(), F_OK) == 0 || (errno != ENOENT && errno != ENOTDIR));
+    say_bound();
+}
+
+void Fetch::read_text(const std::string& t)
+{
     only_text_ = t;
     only_.clear();
     only_takes_ = kTakesAll;
+    only_max_ = -1;
+    only_typo_ = false;
     size_t at = 0;
-    bool first = true;
+    bool head = true;
     while (at < t.size()) {
         size_t end = t.find('\n', at);
         std::string line = trim(t.substr(at, end == std::string::npos ? std::string::npos : end - at));
         at = end == std::string::npos ? t.size() : end + 1;
         if (line.empty())
             continue;
-        if (first && line.rfind("takes ", 0) == 0) {
+        if (head && line.rfind("takes ", 0) == 0) {
             only_takes_ = 0;
             size_t p = 6;
             while (p < line.size()) {
@@ -562,11 +599,76 @@ void Fetch::read_list()
                 only_takes_ |= take_of(line.substr(p, q == std::string::npos ? std::string::npos : q - p));
                 p = q == std::string::npos ? line.size() : q + 1;
             }
+        } else if (max_line(line)) {
+            int64_t n = max_value(line);
+            if (only_max_ >= 0 || only_typo_ || n < 0)
+                only_typo_ = true;
+            else
+                only_max_ = n;
         } else {
             only_.insert(line);
+            head = false;
         }
-        first = false;
     }
+    if (only_typo_)
+        only_max_ = -1;
+    if (only_max_ >= 0)
+        sent_load();
+}
+
+void Fetch::sent_load()
+{
+    std::string id = std::to_string(crc32(only_text_.data(), only_text_.size()));
+    std::vector<uint8_t> b;
+    only_sent_ = 0;
+    only_bad_ = false;
+    errno = 0;
+    if (!read_file(o_.dev + "/fetchonly.sent", b, kFetchOnlyBytes)) {
+        only_bad_ = errno != ENOENT || !sent_save();
+        return;
+    }
+    std::string t(b.begin(), b.end());
+    size_t sp = t.find(' ');
+    std::string had = t.substr(0, sp), n = sp == std::string::npos ? std::string() : trim(t.substr(sp + 1));
+    if (!digits(had, 10) || !digits(n, 9) || had != id) {
+        only_bad_ = true;
+        return;
+    }
+    only_sent_ = strtoull(n.c_str(), nullptr, 10);
+}
+
+bool Fetch::sent_save()
+{
+    std::string t = std::to_string(crc32(only_text_.data(), only_text_.size()));
+    t += " " + std::to_string(only_sent_) + "\n";
+    return write_atomic(o_.dev + "/fetchonly.sent", t.data(), t.size(), "", 0600);
+}
+
+uint8_t Fetch::bound_state() const
+{
+    if (only_held_ || (only_on_ && only_typo_))
+        return 3;
+    if (!only_on_ || only_max_ < 0)
+        return 0;
+    return only_bad_ ? 2 : only_sent_ >= (uint64_t)only_max_ ? 1 : 0;
+}
+
+void Fetch::say_bound()
+{
+    bool held = only_held_ || (only_on_ && only_max_ >= 0 && only_bad_);
+    if (held && !held_said_)
+        fprintf(stderr, "funeos: fetch held by dev/fetchonly.sent\n");
+    held_said_ = held;
+    uint8_t s = bound_state();
+    if (s == bound_said_)
+        return;
+    bound_said_ = s;
+    if (s == 1)
+        log_info("funeos: fetch max %lld reached\n", (long long)only_max_);
+    else if (s == 2)
+        log_info("funeos: fetch max %lld count unreadable\n", (long long)only_max_);
+    else if (s == 3)
+        log_info("funeos: fetch max bound unreadable\n");
 }
 
 bool Fetch::only(uint32_t t) const
@@ -1027,6 +1129,8 @@ void Fetch::tick(int64_t now, const FetchFacts& f)
         ring_from_ = now;
     if (f.s.ring)
         ring_from_ = -1;
+    if (bounded())
+        read_list();
     window(f);
     probe(now, f);
     lib_.erase(std::remove_if(lib_.begin(), lib_.end(),
@@ -1044,6 +1148,7 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
         o_.net->cancel(req_.id);
         req_ = Req();
     }
+    bool kept = bounded() && req_.id;
     bool hard = quiet_ || f.s.storage || f.s.netoff || !f.s.radio_ok;
     bool busy = req_.id || req_.reading;
     bool low = f.s.battery < kScrobBattery && !f.power;
@@ -1080,7 +1185,7 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
     }
     if (mask_ & kTakeWake) {
         bool gone = no_link(kTakeWake, now, f);
-        bool left = form_ || std::any_of(slice_.begin(), slice_.end(), [&](uint64_t id) {
+        bool left = form_ || kept || std::any_of(slice_.begin(), slice_.end(), [&](uint64_t id) {
                         const Want* w = find(id);
                         return w && able(*w, kTakeWake, f, now);
                     });
@@ -1106,7 +1211,7 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
         if (f.s.bt_audio && t.brought) {
             clear_take(kTakePlay);
             play_took_ = false;
-        } else if (hard || !cw || (board::kLpaSleep && f.lpa_drop) ||
+        } else if (hard || (!cw && !kept) || (board::kLpaSleep && f.lpa_drop) ||
                    (t.up_at >= 0 && now - t.up_at >= kFetchAskMs)) {
             clear_take(kTakePlay);
         } else if (gone) {
@@ -1135,7 +1240,7 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
             }
             if (o_.scrob)
                 o_.scrob->radio_missed();
-        } else if (hard || !any(kTakeCharge, f, now) || (f.s.bt_audio && t.brought)) {
+        } else if (hard || (!any(kTakeCharge, f, now) && !kept) || (f.s.bt_audio && t.brought)) {
             clear_take(kTakeCharge);
         } else if (gone) {
             clear_take(kTakeCharge);
@@ -1162,9 +1267,16 @@ void Fetch::step(int64_t now, const FetchFacts& f)
         return;
     if (!o_.net->clock().tls_known() && (up_at_ < 0 || now - up_at_ < o_.net->sntp_wait_ms()))
         return;
+    read_list();
     bool push = o_.art->pushing();
     auto ready = [&](Want& x) {
-        return admits(x, f, now) && (x.has_a || prepare(x, now)) && !(push && x.a.image && x.kind == FetchKind::Artist);
+        if (!admits(x, f, now))
+            return false;
+        if (!only(x.track)) {
+            x.done = true;
+            return false;
+        }
+        return (x.has_a || prepare(x, now)) && !(push && x.a.image && x.kind == FetchKind::Artist);
     };
     Want* w = nullptr;
     for (Want& x : win_)
@@ -1183,7 +1295,18 @@ void Fetch::step(int64_t now, const FetchFacts& f)
     long need = (long)((w->a.req.body_cap + (uint64_t)kFetchTlsBytes + w->a.parse) >> 10) + 1;
     if (o_.room && o_.room() < need)
         return;
-    submit(*w, now, admits(*w, f, now));
+    if (bounded())
+        return;
+    uint8_t take = admits(*w, f, now);
+    if (only_on_ && only_max_ >= 0) {
+        only_sent_++;
+        if (!sent_save())
+            only_bad_ = true;
+        say_bound();
+        if (only_bad_)
+            return;
+    }
+    submit(*w, now, take);
 }
 
 bool Fetch::prepare(Want& w, int64_t now)
@@ -1242,6 +1365,10 @@ void Fetch::submit(Want& w, int64_t now, uint8_t take)
     r.cls = NetClass::Art;
     r.prio = kPrioReport;
     r.max_idle_ms = kFetchConnIdleMs;
+    r.log_hops = true;
+    r.no_resend = only_on_ && only_max_ >= 0;
+    if (r.no_resend)
+        r.redirects = std::min(r.redirects, kFetchBoundHops);
     auto sink = std::make_shared<Body>();
     sink->raw = w.a.image && w.kind == FetchKind::Artist;
     std::shared_ptr<Inbox> box = box_;
@@ -1298,9 +1425,9 @@ void Fetch::got(int64_t now, NetDone& d)
         return;
     }
     if (d.result != NetResult::Ok || st >= 500 || st < 100) {
-        if (st == 503 && retry(*w, s, d, now))
+        if ((st == 503 || d.resend_refused) && retry(*w, s, d, now))
             return;
-        fail(*w, true, now);
+        fail(*w, !d.resend_refused, now);
         return;
     }
     if (st == 429) {

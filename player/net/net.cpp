@@ -146,7 +146,7 @@ struct NetService::Req {
     std::deque<std::string> sendq;
     HttpResponse resp;
     std::string suite, version;
-    bool resumed = false, over_cap = false, wrote = false;
+    bool resumed = false, over_cap = false, wrote = false, resend_refused = false;
     ~Req()
     {
         scrub(r.body);
@@ -1391,6 +1391,8 @@ void NetService::restart(Req* r)
         }
         r->u = r->next;
         r->redirecting = false;
+        if (r->r.log_hops)
+            log_info("funeos: fetch hop %llu %s\n", (unsigned long long)r->id, r->u.host.c_str());
         int s = r->redirect_status;
         if (s == 303 || ((s == 301 || s == 302) && r->r.method == "POST")) {
             r->r.method = "GET";
@@ -1399,6 +1401,14 @@ void NetService::restart(Req* r)
             r->r.body_size = -1;
         }
     } else {
+        if (r->r.no_resend) {
+            r->resend_refused = true;
+            r->resp = HttpResponse();
+            finish(r, NetResult::Failed, "resend refused");
+            return;
+        }
+        if (r->r.log_hops)
+            log_info("funeos: fetch resend %llu %s\n", (unsigned long long)r->id, r->u.host.c_str());
         r->retried = true;
         std::lock_guard<std::mutex> l(smu_);
         st_.retried++;
@@ -1423,6 +1433,7 @@ void NetService::finish(Req* r, NetResult res, const std::string& why)
     d.reused = r->reused;
     d.over_cap = r->over_cap;
     d.wrote = r->wrote;
+    d.resend_refused = r->resend_refused;
     if (r->st == Req::St::Queued) {
         auto it = std::find(queue_.begin(), queue_.end(), r);
         if (it != queue_.end())

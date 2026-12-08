@@ -48,6 +48,8 @@ constexpr int64_t kFetchPollMs = 1000;
 constexpr int64_t kFetchSaveMs = 60000;
 constexpr size_t kFetchSkips = 8;
 constexpr const char* kFetchDir = "fetch";
+constexpr size_t kFetchOnlyBytes = 1u << 16;
+constexpr int kFetchBoundHops = 2;
 
 struct FetchIds {
     std::string mbid, country, qid, discogs, group;
@@ -240,6 +242,12 @@ private:
     Want* find(uint64_t id);
     FetchItem item(const Want& w) const;
     void read_list();
+    void read_text(const std::string& t);
+    void sent_load();
+    bool sent_save();
+    uint8_t bound_state() const;
+    bool bounded() const { return bound_state() != 0; }
+    void say_bound();
     bool only(uint32_t t) const;
     void reset(const FetchFacts& f);
     std::vector<Want> art_wants(uint32_t t, uint8_t kinds, bool lib);
@@ -277,6 +285,10 @@ private:
     uint32_t room_gen_ = 0;
     bool lib_probe_ = false, curs_dirty_ = false, probe_back_ = false, probe_hist_ = false, lrc_ok_ = false;
     std::string card_, only_text_;
+    int64_t only_max_ = -1;
+    uint64_t only_sent_ = 0;
+    bool only_bad_ = false, only_held_ = false, only_typo_ = false, held_said_ = false;
+    uint8_t bound_said_ = 0;
     std::unordered_set<std::string> only_;
     std::shared_ptr<const Snapshot> snap_;
     std::vector<bool> probed_, album_seen_, artist_seen_;

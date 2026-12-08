@@ -45,7 +45,7 @@ struct HttpRequest {
     int connect_ms = 10000, first_byte_ms = 15000, idle_ms = 15000, queue_ms = 0, total_ms = 0, max_idle_ms = 0;
     uint64_t body_cap = 512 * 1024;
     int redirects = 5;
-    bool anchor = false, bootstrap = false, same_host = false;
+    bool anchor = false, bootstrap = false, same_host = false, log_hops = false, no_resend = false;
     std::vector<std::string> hosts;
 };
 
@@ -72,7 +72,7 @@ struct NetDone {
     HttpResponse resp;
     uint64_t bytes = 0;
     std::string error, suite, version;
-    bool resumed = false, reused = false, over_cap = false, wrote = false;
+    bool resumed = false, reused = false, over_cap = false, wrote = false, resend_refused = false;
 };
 using NetDoneFn = std::function<void(const NetDone&)>;
 

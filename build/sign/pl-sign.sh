@@ -82,10 +82,12 @@ pin_tree() {
     outs=${outs//$'\n'/ }
     bad=$(git -C "$gitdir" diff --no-renames --name-only "$pinrev" "$1" | awk -v x="$outs" '
         BEGIN {n = split(x, d, " ")}
-        {ok = $0 == "build/release/changes.txt" || index($0, "player/") == 1; for (i = 1; i <= n; i++) if (index($0, "player/" d[i] "/") == 1) ok = 0}
+        {ok = $0 == "build/release/changes.txt" || $0 == "build/release/kinds.txt" || index($0, "player/") == 1
+            for (i = 1; i <= n; i++) if (index($0, "player/" d[i] "/") == 1) ok = 0}
         !ok') || die "git diff $pin $2 failed in $gitdir"
     [[ -z $bad ]] ||
-        die "git diff $pin $2 names paths outside player/ and build/release/changes.txt or under player/{${outs// /,}}/: $(echo $bad)"
+        die "git diff $pin $2 names paths outside player/, build/release/changes.txt and build/release/kinds.txt" \
+            "or under player/{${outs// /,}}/: $(echo $bad)"
 }
 helpers() {
     local hout=$a/player/out-helpers log=$a/pl-helpers-$board.log putc gen=gen what=player_files types="a regular file" ok=f
@@ -318,8 +320,8 @@ rset() {
         find "$a/work/out/$board" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum || return 1
     fi
     for f in "$a/$board_outdir/$board_arch/funeos" "$a/$board_outdir/$board_arch/funeos-gl" "$a/$board_outdir/host/funeos-plslot" \
-        "$a/$board_outdir/trust" "$a/$board_outdir/formats" "$a/build/release/changes.txt" "$a/.funeos-release" "$pinf" \
-        "$pinf.sig"; do
+        "$a/$board_outdir/trust" "$a/$board_outdir/formats" "$a/build/release/changes.txt" \
+        "$a/build/release/kinds.txt" "$a/.funeos-release" "$pinf" "$pinf.sig"; do
         if [[ -f $f ]]; then
             sha256sum "$f" || return 1
         else
@@ -480,6 +482,7 @@ seq=$("$repo/build/sign/fwseq.sh" "$tag")
 iline=$((seq / 1000000))
 ((pseq / 1000000 == iline)) || die "$pin is not of the $tag image line $iline"
 mirrors
+tag_kind player
 traits "$pinrev"
 pgl=$glrows pkind=$kind
 traits "$tagrev"

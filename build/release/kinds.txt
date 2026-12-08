@@ -1,0 +1,4 @@
+v0.5.0 image
+v0.5.2 player
+v0.5.3.1 image
+v0.5.3.2 image

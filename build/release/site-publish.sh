@@ -936,7 +936,7 @@ kept_join() {
 stage() {
     [[ $# == 4 ]] || usage
     local v=$1 a s notes seq rev k b f bf name names kind r sumf h fs ss kid sb sv sseq ssize ssha rec iso line tree tr n pin pins bt nsrc mtp
-    local cs
+    local cs kt
     local srcsum src join=0 kern=0 ups= e x
     local -a bs=() kb=() jadd=()
     local -A fname=() fdir=() fkind=() fsum=() ssum=() rsum=() jsum=()
@@ -952,8 +952,9 @@ stage() {
     [[ $rev =~ ^[0-9a-f]{40}$ ]] || die "$a/.funeos-release names no rev"
     tree=$run/tree-$v
     mkdir "$tree"
-    git -C "$gitco" archive "$v" build/sign build/release/changes.txt | tar -x -C "$tree" ||
-        die "no build/sign and build/release/changes.txt in git archive $v"
+    kt=$(git -C "$gitco" ls-tree --name-only "$v" build/release/kinds.txt) || die "no git ls-tree $v in $gitco"
+    git -C "$gitco" archive "$v" build/sign build/release/changes.txt ${kt:+"$kt"} | tar -x -C "$tree" ||
+        die "no build/sign and build/release/changes.txt${kt:+ and $kt} in git archive $v"
     python3 "$tree/build/sign/fwstate.py" imgchanges --changes "$tree/build/release/changes.txt" --seq "$seq" --out "$run/changes" ||
         die "git archive $v's build/release/changes.txt does not pass fwstate.py's change line rules"
     awk -v v="$v" '$1 == v' "$run/changes" > "$run/notes.txt"

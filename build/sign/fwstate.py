@@ -338,6 +338,23 @@ def changes_runs(path):
         if why:
             fail(f"{path}:{n}: {why}")
         runs.setdefault(v, []).append(line + b"\n")
+    kp = os.path.join(os.path.dirname(path), "kinds.txt")
+    if os.path.exists(kp):
+        kb, seen = read(kp), set()
+        if kb and not kb.endswith(b"\n"):
+            fail(f"{kp} does not end in a newline")
+        for n, line in enumerate(kb[:-1].split(b"\n") if kb else [], 1):
+            v, _, k = line.decode("latin-1").partition(" ")
+            if not version_ok(v):
+                fail(f"{kp}:{n}: has no version")
+            if k not in ("image", "player"):
+                fail(f"{kp}:{n}: {v} kind {k!r}, want image or player")
+            if v in seen:
+                fail(f"{kp}:{n}: {v} twice")
+            seen.add(v)
+        for v in runs:
+            if v not in seen:
+                fail(f"{kp} has no line for {v}")
     return runs, {v: fwseq(v) for v in runs}
 
 

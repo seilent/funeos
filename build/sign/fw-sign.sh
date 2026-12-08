@@ -26,6 +26,7 @@ name=$kf_name
 seq=$("$repo/build/sign/fwseq.sh" "$tag")
 [[ $seq != 0 ]] || die "$tag gives no seq"
 mirrors
+tag_kind image "it is a player update, and a board joins only an image version"
 img=$a/work/out/$name
 [[ -f $img && -f $b/work/out/$name ]] || die "no $name in both mirrors' work/out"
 sa=$(sha256sum < "$img" | cut -c1-64)

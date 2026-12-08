@@ -73,6 +73,14 @@ mirrors() {
     [[ $(field "$a" rev) == "$tagrev" ]] ||
         die "the mirrors hold rev $(field "$a" rev), ${board:+refs/board/$board/$tag or }the tag $tag is $tagrev"
 }
+tag_kind() {
+    local f=$a/build/release/kinds.txt k
+    [[ -e $f ]] || return 0
+    k=$(awk -v t="$tag " 'index($0, t) == 1 {print substr($0, length(t) + 1)}' "$f") || die "cannot read $f"
+    [[ -n $k ]] || die "$f has no line for $tag"
+    [[ $k == "$1" || -z ${2:-} || ($k != image && $k != player) ]] || die "$f names $tag: $2"
+    [[ $k == "$1" ]] || die "$f names $tag kind ${k//$'\n'/ }, want $1"
+}
 pubs() {
     [[ -d $1/build/sign/$2 ]] || return 0
     (cd "$1/build/sign" && find "$2" -maxdepth 1 -name '*.pub' -type f | LC_ALL=C sort)

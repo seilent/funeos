@@ -1,4 +1,5 @@
 audio/build.sh
+audio/patches/dr_flac-speed.patch
 audio/patches/tremor-rescale64.patch
 audio/src/aac.h
 audio/src/aac_core.cpp

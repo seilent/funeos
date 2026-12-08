@@ -323,6 +323,14 @@ build() {
     for s in mdct block window synthesis info floor1 floor0 res012 mapping0 registry codebook sharedbook; do
         list+=("$cc|$tremor/$s.c|$obj/tremor/$s.o|-std=gnu23 -w -I$tremor $ogginc")
     done
+    local fgen=$out/$target/gen/drflac
+    if ((lsmode == 0)); then
+        mkdir -p "$fgen"
+        patch --fuzz=0 --batch --forward --no-backup-if-mismatch -s -r - -o "$fgen/dr_flac.h.tmp" "$cache/inc/dr_flac.h" \
+            < "$here/patches/dr_flac-speed.patch" || { echo "build.sh: dr_flac-speed.patch does not apply" >&2; exit 1; }
+        cmp -s "$fgen/dr_flac.h.tmp" "$fgen/dr_flac.h" 2>/dev/null && rm "$fgen/dr_flac.h.tmp" ||
+            mv "$fgen/dr_flac.h.tmp" "$fgen/dr_flac.h"
+    fi
     local oflags="-std=gnu23 -w -DOPUS_BUILD -DFIXED_POINT -DDISABLE_FLOAT_API -DVAR_ARRAYS -DHAVE_LRINT -DHAVE_LRINTF -I$opus/include -I$opus/celt -I$opus/silk -I$opus/silk/fixed"
     for s in $(mk_list "$opus/opus_sources.mk" OPUS_SOURCES) $(mk_list "$opus/silk_sources.mk" SILK_SOURCES) \
         $(mk_list "$opus/silk_sources.mk" SILK_SOURCES_FIXED) $(mk_list "$opus/celt_sources.mk" CELT_SOURCES); do
@@ -331,7 +339,7 @@ build() {
     for s in info internal opusfile stream; do
         list+=("$cc|$opusfile/src/$s.c|$obj/opusfile/$s.o|-std=gnu23 -w -DOP_FIXED_POINT -DOP_DISABLE_FLOAT_API -DOP_DISABLE_HTTP -DOP_HAVE_LRINTF -I$opusfile/include -I$opus/include $ogginc")
     done
-    local inc="-I$here/src -I$cache/inc -I$demac -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
+    local inc="-I$here/src -I$fgen -I$cache/inc -I$demac -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
     local fadef="-DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8" faf
     read -r -a faf <<<"$fadef $inc"
     if ((lsmode == 0)); then
@@ -483,7 +491,7 @@ if [[ $what == "$arch" || $what == all || $what == gen-dev ]]; then
         root=" --sysroot=$sysroot"
     fi
     build "$arch" "$bin/$tc_host-gcc" "$bin/$tc_host-g++" "$bin/$tc_host-strip" \
-        "${tc_cpu[*]} -ffile-prefix-map=$repo=. -ffile-prefix-map=$cache=cache$root" "$tc_long"
+        "${tc_cpu[*]} -ffile-prefix-map=$repo=. -ffile-prefix-map=$cache=cache -ffile-prefix-map=$out/$arch/gen/drflac=gen/drflac$root" "$tc_long"
 fi
 if [[ $what == host || $what == all || $what == gen ]]; then
     build host gcc g++ strip "" 8

@@ -1326,7 +1326,8 @@ engine_out() {
     local cflags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers
         "-DFD_BOARD_HEADER=\"$here/tools/engine-board.h\"" "-DFD_TOKENS_HEADER=\"$here/tools/engine-tokens.h\"")
     declare -A ok=([tools/engine.cpp]=1 [tools/engine-board.h]=1 [tools/engine-tokens.h]=1
-        [${aout#"$here"/}/gen/tube_tables.h]=1 [${h#"$here"/}/gen/ogg/ogg/config_types.h]=1)
+        [${aout#"$here"/}/gen/tube_tables.h]=1 [${h#"$here"/}/gen/ogg/ogg/config_types.h]=1
+        [${h#"$here"/}/gen/drflac/dr_flac.h]=1)
     mapfile -t list < "$here/engine.txt"
     fa=("@fa:$h/fa.flags")
     lconf=$board-engine

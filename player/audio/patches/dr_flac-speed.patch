@@ -1,0 +1,46 @@
+--- a/dr_flac.h
++++ b/dr_flac.h
+@@ -246,6 +246,9 @@
+ #elif defined(__arm__) || defined(_M_ARM) || defined(__arm64) || defined(__arm64__) || defined(__aarch64__) || defined(_M_ARM64) || defined(_M_ARM64EC)
+     #define DRFLAC_ARM
+ #endif
++#if defined(__mips__) && defined(__mips_isa_rev) && __mips_isa_rev >= 1 && !defined(DRFLAC_64BIT)
++    #define DRFLAC_MIPS_CLZ
++#endif
+ /* End Architecture Detection */
+ 
+ 
+@@ -1737,6 +1740,8 @@
+ 
+ #if defined(DRFLAC_HAS_LZCNT_INTRINSIC) && defined(DRFLAC_ARM) && (defined(__ARM_ARCH) && __ARM_ARCH >= 5)
+     drflac__gIsLZCNTSupported = DRFLAC_TRUE;
++#elif defined(DRFLAC_HAS_LZCNT_INTRINSIC) && defined(DRFLAC_MIPS_CLZ)
++    drflac__gIsLZCNTSupported = DRFLAC_TRUE;
+ #endif
+ }
+ #endif
+@@ -2685,6 +2690,8 @@
+     /* Fast compile time check for ARM. */
+ #if defined(DRFLAC_HAS_LZCNT_INTRINSIC) && defined(DRFLAC_ARM) && (defined(__ARM_ARCH) && __ARM_ARCH >= 5)
+     return DRFLAC_TRUE;
++#elif defined(DRFLAC_HAS_LZCNT_INTRINSIC) && defined(DRFLAC_MIPS_CLZ)
++    return DRFLAC_TRUE;
+ #elif defined(__MRC__)
+     return DRFLAC_TRUE;
+ #else
+@@ -2764,6 +2771,15 @@
+                 );
+ 
+                 return r;
++            }
++        #elif defined(DRFLAC_MIPS_CLZ)
++            {
++                drflac_uint32 r;
++                __asm__ __volatile__ (
++                    "clz %[out], %[in]" : [out]"=r"(r) : [in]"r"(x)
++                );
++
++                return r;
+             }
+         #else
+             if (x == 0) {

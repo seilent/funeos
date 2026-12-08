@@ -595,7 +595,7 @@ std::string no_driver_text(const UsbDevice& d)
 {
     UnitKind k = unit_kind(d);
     return k == UnitKind::Fastboot      ? kDriverLoader
-           : k == UnitKind::DX160Loader ? kNoLoaderDriver
+           : k == UnitKind::DX160Loader ? kDriverRk
            : k == UnitKind::A30Download ? kDriverDownload
                                         : gate_text(Gate::Driver);
 }
@@ -628,7 +628,7 @@ std::string udev_command()
                           "idVendor=18d1 --attr-match=idProduct=d002", "idVendor=18d1 --attr-match=idProduct=4ee2"})
         matches.push_back(m);
     adb_ids("2207", kDX160AdbPids);
-    ids.push_back("ATTR{idVendor}==\"2207\", ATTR{idProduct}==\"330a\"");
+    ids.push_back("ATTR{idVendor}==\"2207\", ATTR{idProduct}==\"330a\", ATTR{version}==\"*2.01\"");
     matches.push_back("idVendor=2207 --attr-match=idProduct=330a");
     ids.push_back("ATTR{idVendor}==\"0e8d\", ATTR{idProduct}==\"2000\", ENV{ID_MM_DEVICE_IGNORE}=\"1\"");
     matches.push_back("idVendor=0e8d --attr-match=idProduct=2000");

@@ -7,6 +7,7 @@
 #include <shobjidl.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <memory>
 #include <vector>
 
@@ -37,8 +38,8 @@ constexpr UINT_PTR kShotTimer = 1;
 constexpr int kPages = (int)Page::Count;
 constexpr int kRelated = 4, kUnrelated = 7;
 const wchar_t* const kCaption = L"funeOS installer";
-const char* const kIntro = "Installs funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player, or puts the "
-                           "player's own firmware back.";
+const char* const kIntro = "Installs funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player or an iBasso "
+                           "DX160, or puts the player's own firmware back.";
 const char* const kRerun = "select Retry";
 const char* const kStartOver = "select Cancel, then Retry";
 const char* const kOtherFolder = "select Cancel, then Use another backup folder, then Retry";
@@ -118,6 +119,7 @@ std::string want_of(const std::string& mode)
     return mode == "auto"     ? "ra"
            : mode == "locked" ? "r3"
            : mode == "sony"   ? "a30-restore"
+           : mode == "ibasso" ? "dx160-restore"
                               : "install";
 }
 
@@ -149,9 +151,11 @@ public:
         Event* e = new Event;
         e->gate = gt == Gate::Driver && !driver_ok_ ? Gate::Wait : gt;
         e->page = gate_page(gt, journal(), want_);
-        e->text = gt == Gate::Driver && driver_ok_ && g->args.here
-                      ? (download_ ? kDriverDownloadHere : loader_ ? kDriverLoaderHere : kDriverHere)
-                      : text;
+        const char* here = download_ ? kDriverDownloadHere
+                           : rk_     ? kDriverRkHere
+                           : loader_ ? kDriverLoaderHere
+                                     : kDriverHere;
+        e->text = gt == Gate::Driver && driver_ok_ && g->args.here ? here : text;
         post(e);
     }
 
@@ -226,6 +230,11 @@ public:
                        "series)";
     }
 
+    std::string restore_ibasso(bool again) override
+    {
+        return again ? kRerun : "choose Restore the player's own firmware, then Restore iBasso firmware (DX160)";
+    }
+
     std::string set_folder() override
     {
         return "select Use another backup folder, choose the folder with its backup, then Retry";
@@ -237,6 +246,7 @@ public:
         driver_ok_ = driver_dev(d, dev);
         loader_ = driver_ok_ && dev.compatible == kFastbootCompat;
         download_ = driver_ok_ && dev.vid == kMtkVid;
+        rk_ = driver_ok_ && dev.compatible == kRkCompat;
         EnterCriticalSection(&g->lock);
         g->driver_dev = driver_ok_ ? dev : DriverDev();
         LeaveCriticalSection(&g->lock);
@@ -277,7 +287,7 @@ private:
     Log& log_;
     const Flow* flow_ = nullptr;
     Journal empty_;
-    bool driver_ok_ = true, loader_ = false, download_ = false;
+    bool driver_ok_ = true, loader_ = false, download_ = false, rk_ = false;
 };
 
 DWORD WINAPI work(void*)
@@ -355,6 +365,7 @@ DWORD WINAPI work(void*)
     io.release_say = rel.say;
     sony_sources(g->args.data, rel, env, log, io);
     io.mtk_inf = [] { return driver_store_inf(kMtkInf); };
+    io.rk_inf = [] { return driver_store_inf(kRkInf); };
     Flow f(io);
     ui.attach(&f);
     FlowResult r = install ? f.install() : f.restore(g->mode);
@@ -362,7 +373,7 @@ DWORD WINAPI work(void*)
     ReportIn in = report_in(f, log, std::string(outcome_name(r.outcome)) + " " + r.code);
     end->result = r;
     end->extra = f.folder();
-    end->a30 = f.journal().flow().rfind(kA30Prefix, 0) == 0;
+    end->a30 = f.journal().flow().rfind(kA30Prefix, 0) == 0 || f.journal().flow().rfind(kDX160Prefix, 0) == 0;
     g->last_journal = f.journal();
     g->last = in;
     g->last.journal = &g->last_journal;
@@ -686,6 +697,13 @@ bool pick_folder(HWND owner, std::string& out)
 
 void fill_choices(HWND h)
 {
+    bool dx = g->choice.dx160;
+    char all[48] = "Everything";
+    if (g->choice.dx160_all)
+        snprintf(all, sizeof all, "Everything (about %.1f GB)", (double)g->choice.dx160_all / 1e9);
+    set_text(h, IDC_PARTS_SMALL, dx ? "Small (about 0.18 GB)" : "Small (about 0.23 GB)");
+    set_text(h, IDC_PARTS_ALL, dx ? all : "Everything (about 4.6 GB)");
+    ShowWindow(GetDlgItem(h, IDC_PARTS_NONE), dx ? SW_HIDE : SW_SHOW);
     set_text(h, IDC_NOTES, st(Page::Choices).text);
     CheckDlgButton(h, IDC_INTERNAL, g->choice.internal ? BST_CHECKED : BST_UNCHECKED);
     int part = g->choice.parts == PartSet::All    ? IDC_PARTS_ALL
@@ -896,7 +914,8 @@ Page next_from(HWND h, Page p)
         start();
         return Page::Release;
     case Page::Restore:
-        g->mode = IsDlgButtonChecked(h, IDC_R4) == BST_CHECKED   ? "sony"
+        g->mode = IsDlgButtonChecked(h, IDC_R5) == BST_CHECKED   ? "ibasso"
+                  : IsDlgButtonChecked(h, IDC_R4) == BST_CHECKED ? "sony"
                   : IsDlgButtonChecked(h, IDC_R3) == BST_CHECKED ? "locked"
                                                                   : "auto";
         start();
@@ -1030,7 +1049,7 @@ void init_page(HWND h, Page p)
         set_text(h, IDC_TEXT, kIntro);
         CheckRadioButton(h, IDC_INSTALL, IDC_RESTORE, IDC_INSTALL);
     } else if (p == Page::Restore) {
-        CheckRadioButton(h, IDC_R1, IDC_R4, IDC_R1);
+        CheckRadioButton(h, IDC_R1, IDC_R5, IDC_R1);
     }
     apply(p);
 }

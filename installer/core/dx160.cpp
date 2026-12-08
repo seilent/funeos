@@ -824,11 +824,6 @@ bool Flow::dx_asks(Adb* a, Step& w)
             w = dx_exit(cancelled());
             return false;
         }
-        if (c.parts == PartSet::None) {
-            note(kDX160NoNone);
-            w = now();
-            return false;
-        }
         if (!c.folder.empty() && c.folder != folder_) {
             folder_ = c.folder;
             j_.set_folder(folder_);
@@ -964,12 +959,44 @@ bool Flow::dx_restore_asks(Step& w)
     return true;
 }
 
+bool Flow::dx_driver(Step& w)
+{
+    if (!io_.rk_inf || !dx_.inf.empty())
+        return true;
+    dx_.inf = io_.rk_inf();
+    if (!dx_.inf.empty())
+        return true;
+    dx_.staged = true;
+    UsbDevice d;
+    d.vid = kRockVid;
+    d.pid = kRockLoaderPid;
+    d.bcd_usb = 0x0201;
+    d.ifaces.push_back({0, 0xff, 0x06, 0x05});
+    no_driver(d);
+    w = again(kPollMs);
+    return false;
+}
+
+FlowResult Flow::dx_end(FlowResult r)
+{
+    if (!dx_.inf.empty())
+        io_.log.line("driver: the loader mode package is " + dx_.inf + "; it serves every Rockchip device in loader "
+                     "mode (2207:330a) on this computer, its certificate stays in the Root and TrustedPublisher "
+                     "stores, and it goes by Device Manager, or by pnputil /delete-driver " + dx_.inf +
+                     " /uninstall from an administrator's prompt");
+    if (dx_.staged && !dx_.inf.empty())
+        r.state += "\n" + fill(kDX160Package, {dx_.inf});
+    return r;
+}
+
 Flow::Step Flow::dx_enter(Adb& a, bool android)
 {
+    Step w;
+    if (!dx_driver(w))
+        return w;
     if (!j_.has("to_loader") && !j_.add("to_loader"))
         return journal_failed();
     if (!android) {
-        Step w;
         if (!unit_lock(a, w))
             return w;
         std::string got = loader_word(a);

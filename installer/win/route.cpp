@@ -26,6 +26,18 @@ Page a30_page(const Journal& j, const std::string& want)
     return a30_bound(j) ? Page::Writing : Page::Checks;
 }
 
+bool dx160_run(const Journal& j, const std::string& want)
+{
+    return want == "dx160-restore" || j.flow().rfind(kDX160Prefix, 0) == 0;
+}
+
+Page dx160_page(const Journal& j, const std::string& want)
+{
+    if (want == "dx160-restore" || j.flow() == "dx160-restore")
+        return Page::Restoring;
+    return copying(j) ? Page::Files : j.has("to_loader") ? Page::Writing : Page::Checks;
+}
+
 }
 
 const char* page_title(Page p)
@@ -76,6 +88,8 @@ Page phase_page(const Journal& j, const std::string& want)
         return Page::Restoring;
     if (a30_run(j, want))
         return a30_page(j, want);
+    if (dx160_run(j, want))
+        return dx160_page(j, want);
     if (j.has("handed"))
         return Page::Handoff;
     if (j.flow_open() && j.flow() == "reinstall")
@@ -97,6 +111,8 @@ Page gate_page(Gate g, const Journal& j, const std::string& want)
         bool entry = g == Gate::A30Entry || g == Gate::Driver || g == Gate::Udev || g == Gate::Busy;
         return entry && !a30_bound(j) ? Page::Download : a30_page(j, want);
     }
+    if (dx160_run(j, want))
+        return g == Gate::Allow ? Page::Prepare : dx160_page(j, want);
     switch (g) {
     case Gate::Prepare:
     case Gate::Allow:

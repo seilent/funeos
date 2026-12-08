@@ -1218,7 +1218,7 @@ FlowResult Flow::a30_end(FlowResult r)
                      " /uninstall from an administrator's prompt");
     if (a30_staged_ && !a30_inf_.empty())
         r.state += "\n" + fill(kA30Package, {a30_inf_});
-    return r;
+    return dx_end(r);
 }
 
 bool Flow::a30_offer()

@@ -210,6 +210,11 @@ public:
 
     std::string restore_sony(bool again) override { return again ? "run restore sony again" : "run restore sony"; }
 
+    std::string restore_ibasso(bool again) override
+    {
+        return again ? "run restore ibasso again" : "run restore ibasso";
+    }
+
     std::string set_folder() override
     {
         return "run restore sony again with --backup naming the folder that holds its backup";
@@ -656,6 +661,7 @@ int flow(const std::string& data, const Args& args)
     sony_sources(data, rel, env, log, io);
 #ifdef _WIN32
     io.mtk_inf = [] { return driver_store_inf(kMtkInf); };
+    io.rk_inf = [] { return driver_store_inf(kRkInf); };
 #endif
     Flow f(io);
     const std::string& word = args.words[0];

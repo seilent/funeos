@@ -66,7 +66,7 @@ public:
     virtual std::string install_funeos() = 0;
     virtual std::string restore_sony(bool again) = 0;
     virtual std::string set_folder() = 0;
-    virtual std::string restore_ibasso(bool again) { return again ? "run restore ibasso again" : "run restore ibasso"; }
+    virtual std::string restore_ibasso(bool again) = 0;
     virtual void tick() {}
     virtual void driver(const UsbDevice&) {}
 };
@@ -97,7 +97,7 @@ struct FlowIo {
     std::string data, folder, gpt_file, dev_boot_stock, a105_why, a30_why, a50_why, awake_why, version = "dev";
     std::function<bool(const std::string&, uint64_t&, std::string*)> free;
     A30Fetch fetch_a30, fetch_a50;
-    std::function<std::string()> mtk_inf;
+    std::function<std::string()> mtk_inf, rk_inf;
     std::function<void(const std::string&)> release_say;
 };
 
@@ -121,12 +121,12 @@ void dx160_records(const std::string& data, UnitStatus& st);
 struct DxRun {
     DX160Release rel;
     std::vector<uint8_t> logo;
-    std::string fw, debuggable, serial, cid, cache, key, expect, layout, why, depart, head, dir, note, wait;
+    std::string fw, debuggable, serial, cid, cache, key, expect, layout, why, depart, head, dir, note, wait, inf;
     const char* words = "";
     uint64_t emmc = 0, left_at = 0, boot_at = 0, total = 0, done = 0, said = 0;
     bool on = false, checked = false, props = false, keyed = false, bound = false, root = false, unroot = false;
     bool gone = false, battery = false, android = false, loader = false, offered = false, other = false;
-    bool reset = false;
+    bool reset = false, staged = false;
 };
 
 struct Seen {
@@ -340,6 +340,8 @@ private:
     bool a30_offer();
     bool a30_driver(Step& w);
     FlowResult a30_end(FlowResult r);
+    bool dx_driver(Step& w);
+    FlowResult dx_end(FlowResult r);
     bool a30_open(const Seen& s, Step& w);
     bool a30_pre(Step& w);
     bool a30_first_set(Step& w);

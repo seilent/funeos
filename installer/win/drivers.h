@@ -35,14 +35,21 @@ constexpr const char* kDriverCliDownloadHere =
     "Windows needs a driver for the player in download mode. It also serves other MediaTek devices in download mode, "
     "and Windows keeps it and its certificate. Type yes below.";
 constexpr const char* kDriverCliRk =
-    "Windows needs a driver for the player's loader mode connection. Type yes below, then select Yes in the Windows "
-    "prompt. A standard account needs an administrator's password here.";
+    "Windows needs a driver for the player's loader mode connection. It also serves other Rockchip devices in loader "
+    "mode, and Windows keeps it and its certificate. Type yes below, then select Yes in the Windows prompt. A standard "
+    "account needs an administrator's password here.";
 constexpr const char* kDriverCliRkHere =
-    "Windows needs a driver for the player's loader mode connection. Type yes below.";
+    "Windows needs a driver for the player's loader mode connection. It also serves other Rockchip devices in loader "
+    "mode, and Windows keeps it and its certificate. Type yes below.";
+constexpr const char* kDriverRkHere =
+    "Windows needs a driver for the player's loader mode connection. It also serves other Rockchip devices in loader "
+    "mode, and Windows keeps it and its certificate. Select Install driver.";
 constexpr const char* kAdbCompat = "USB\\Class_ff&SubClass_42&Prot_01";
 constexpr const char* kFastbootCompat = "USB\\Class_ff&SubClass_42&Prot_03";
 constexpr const char* kMtkCompat = "USB\\VID_0E8D&PID_2000";
 constexpr const char* kMtkInf = "funeos-0e8d-2000.inf";
+constexpr const char* kRkCompat = "USB\\VID_2207&PID_330A";
+constexpr const char* kRkInf = "funeos-2207-330a.inf";
 constexpr unsigned kDriverWaitMs = 600000;
 
 struct DriverDev {
@@ -59,7 +66,7 @@ struct DriverPkg {
 };
 
 struct DriverPolicy {
-    bool stage_fastboot = false, stage_mtk = false;
+    bool stage_fastboot = false, stage_mtk = false, stage_rk = false;
 };
 
 bool driver_dev(const UsbDevice& d, DriverDev& out);

@@ -80,7 +80,13 @@ const char* const kDriverDownload =
     "Windows needs a driver for the player in download mode. It also serves other MediaTek devices in download mode, "
     "and Windows keeps it and its certificate. Select Install driver, then Yes in the Windows prompt. A standard "
     "account needs an administrator's password here.";
-const char* const kNoLoaderDriver = "Windows has no driver for this player in bootloader mode yet.";
+const char* const kDriverRk =
+    "Windows needs a driver for the player's loader mode connection. It also serves other Rockchip devices in loader "
+    "mode, and Windows keeps it and its certificate. Select Install driver, then Yes in the Windows prompt. A standard "
+    "account needs an administrator's password here.";
+const char* const kDX160Package = "The loader mode driver just installed ({0}) also serves other Rockchip devices in "
+                                  "loader mode, and Windows keeps it and its certificate. To remove it: Device "
+                                  "Manager, or pnputil /delete-driver {0} /uninstall from an administrator's prompt.";
 const char* const kUnlocking = "Unlocking the bootloader, about 2 minutes. Keep the cable in. If the screen is off, "
                                "press the power key. If the player asks to confirm, confirm it.";
 const char* const kBusyNoSerial = "The player is busy erasing its storage. Leave it connected.";
@@ -337,8 +343,6 @@ const char* const kDX160NoSet = "No whole saved copy of this player's iBasso fir
 const char* const kDX160NoKey = "The installer could not read this player's storage ID. Nothing was written.";
 const char* const kDX160BatteryAsk = "Is the player's battery at 50 % or more?";
 const char* const kDX160NoFiles = "The player's files can be copied only while it runs Android.";
-const char* const kDX160NoNone =
-    "The player's own firmware is always saved first, so the partition backup cannot be none.";
 const char* const kDX160EraseAsk = "funeOS replaces Android on the player. Its internal storage is erased, music and "
                                    "apps included; the files you chose are copied to this computer first. Erase and "
                                    "go on?";

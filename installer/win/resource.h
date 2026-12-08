@@ -50,6 +50,7 @@
 #define IDC_R1 1030
 #define IDC_R3 1032
 #define IDC_R4 1033
+#define IDC_R5 1034
 #define IDC_RETRY 1040
 #define IDC_LOAD 1041
 #define IDC_TO_RESTORE 1042

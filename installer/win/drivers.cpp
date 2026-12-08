@@ -41,6 +41,11 @@ const char* compat_for(uint16_t vid, uint16_t pid)
         return pid == kFuneosPid ? kAdbCompat : nullptr;
     if (vid == kMtkVid)
         return pid == kMtkPid ? kMtkCompat : nullptr;
+    if (vid == kRockVid)
+        return pid == kRockLoaderPid ? kRkCompat
+               : std::find(std::begin(kDX160AdbPids), std::end(kDX160AdbPids), pid) != std::end(kDX160AdbPids)
+                   ? kAdbCompat
+                   : nullptr;
     return vid == kUbootVid && pid == kUbootPid ? kFastbootCompat : nullptr;
 }
 
@@ -84,9 +89,12 @@ void add(std::vector<DriverPkg>& out, const DriverDev& d, int from)
 bool driver_dev(const UsbDevice& d, DriverDev& out)
 {
     const char* c = compat_for(d.vid, d.pid);
-    bool whole = c == kMtkCompat;
-    const UsbIface* f = !c || whole ? nullptr : c == kAdbCompat ? d.iface(0xff, 0x42, 0x01) : d.iface(0xff, 0x42, 0x03);
-    if (!f && !whole)
+    bool whole = c == kMtkCompat || c == kRkCompat;
+    const UsbIface* f = !c || c == kMtkCompat ? nullptr
+                        : c == kRkCompat      ? d.iface(0xff, 0x06, 0x05)
+                        : c == kAdbCompat     ? d.iface(0xff, 0x42, 0x01)
+                                              : d.iface(0xff, 0x42, 0x03);
+    if (!f && c != kMtkCompat)
         return false;
     out = DriverDev();
     out.vid = d.vid;
@@ -115,7 +123,7 @@ bool driver_id_parse(const std::string& s, DriverDev& out)
         !hex_at(s, 5, 4, p) || (composite && !hex_at(s, 10, 2, m)))
         return false;
     const char* c = compat_for((uint16_t)v, (uint16_t)p);
-    if (!c || (c == kMtkCompat && composite))
+    if (!c || ((c == kMtkCompat || c == kRkCompat) && composite))
         return false;
     out = DriverDev();
     out.vid = (uint16_t)v;
@@ -136,7 +144,7 @@ std::vector<DriverPkg> driver_plan(const std::vector<DriverDev>& driverless, con
         const char* c = compat_for(w.vid, w.pid);
         for (size_t i = 0; c && i < driverless.size(); i++) {
             const DriverDev& d = driverless[i];
-            if (!same_id(d, w) || (c != kMtkCompat && !same_text(d.compatible, c)))
+            if (!same_id(d, w) || (c != kMtkCompat && c != kRkCompat && !same_text(d.compatible, c)))
                 continue;
             add(out, d, (int)i);
             if (d.vid == kSonyVid && sony < 0)
@@ -164,6 +172,14 @@ std::vector<DriverPkg> driver_plan(const std::vector<DriverDev>& driverless, con
         d.pid = kMtkPid;
         d.compatible = kMtkCompat;
         d.desc = "NW-A30 and NW-A50 download mode";
+        add(out, d, -1);
+    }
+    if (policy.stage_rk) {
+        DriverDev d;
+        d.vid = kRockVid;
+        d.pid = kRockLoaderPid;
+        d.compatible = kRkCompat;
+        d.desc = "DX160 loader mode";
         add(out, d, -1);
     }
     return out;
@@ -363,10 +379,13 @@ int install_all(std::string& log, const std::vector<DriverDev>& wanted)
         log += "wanted " + driver_id(d) + "\n";
     std::vector<DriverPkg> plan = driver_plan(devs, wanted, DriverPolicy());
     auto mtk = [](const auto& d) { return d.vid == kMtkVid; };
+    auto rk = [](const auto& d) { return d.vid == kRockVid && d.pid == kRockLoaderPid; };
     bool stage = std::any_of(wanted.begin(), wanted.end(), mtk) &&
                  std::none_of(plan.begin(), plan.end(), [&](const DriverPkg& p) { return mtk(p.dev); });
+    bool stage_rk = std::any_of(wanted.begin(), wanted.end(), rk) &&
+                    std::none_of(plan.begin(), plan.end(), [&](const DriverPkg& p) { return rk(p.dev); });
     std::string other, other_desc;
-    if ((plan.empty() && !wanted.empty()) || stage) {
+    if ((plan.empty() && !wanted.empty()) || stage || stage_rk) {
         wdi_device_info* all = nullptr;
         wdi_options_create_list la = {};
         la.list_all = TRUE;
@@ -392,9 +411,10 @@ int install_all(std::string& log, const std::vector<DriverDev>& wanted)
         }
         drain(w);
     }
-    if (stage && other.empty()) {
+    if ((stage || stage_rk) && other.empty()) {
         DriverPolicy policy;
-        policy.stage_mtk = true;
+        policy.stage_mtk = stage;
+        policy.stage_rk = stage_rk;
         plan = driver_plan(devs, wanted, policy);
     }
     std::string why, dir = plan.empty() ? "" : scratch(why);

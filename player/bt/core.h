@@ -129,9 +129,9 @@ struct BtModel {
     bool companion = false, profile = false;
     std::string companion_phone;
     std::vector<std::string> allow;
-    uint32_t trust_writes = 0, pair_confirms = 0, role_asks = 0;
+    uint32_t trust_writes = 0, pair_confirms = 0, role_asks = 0, connect_fails = 0;
     std::vector<std::string> phones_a2dp;
-    std::set<std::string> pin_needed;
+    std::set<std::string> pin_needed, dropping;
 };
 
 struct BtEvent {

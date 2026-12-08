@@ -854,6 +854,7 @@ void BtCore::key_missing(const std::string& path, bool user)
     ev_.push_back(e);
     if (!user) {
         m_.connect_failed = path;
+        m_.connect_fails++;
         dirty_ = true;
         return;
     }
@@ -1585,6 +1586,7 @@ void BtCore::drop_stack(bool lost, const char* end)
     connects_.clear();
     disconnects_.clear();
     relink_.clear();
+    m_.dropping.clear();
     m_.connect_target.clear();
     m_.connect_failed.clear();
     pairs_.clear();
@@ -2435,11 +2437,20 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
         for (auto& u : disconnects_)
             if (u.second == path)
                 return;
+        if (m_.dropping.erase(path))
+            dirty_ = true;
         if (path != relink_)
             return;
         relink_.clear();
         if (path != allowed_headset_ || m_.role != BtRole::Headphones || !ready_ || sw_.active || sink_gated() ||
-            suspending() || connect_pending(path))
+            suspending())
+            return;
+        const BtDevice* d = dev(path);
+        if (!r.ok && d && d->connected)
+            for (BtPcm& c : m_.pcms)
+                if (c.transport == "A2DP-source" && c.device == path)
+                    pcm_ready(c);
+        if (connect_pending(path))
             return;
         UserAct act(user_, hosted_);
         if (m_.connect_failed == path)
@@ -2459,6 +2470,7 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
                    d && !d->address.empty() ? d->address.c_str() : cn->second.c_str(), r.error.c_str(),
                    r.message.c_str());
             m_.connect_failed = cn->second;
+            m_.connect_fails++;
             dirty_ = true;
         }
         std::string path = cn->second;
@@ -2825,6 +2837,7 @@ void BtCore::run_fail()
 {
     if (run_.user || (run_.kind == Kind::Phone && run_.origin == Origin::Tap)) {
         m_.connect_failed = run_.target;
+        m_.connect_fails++;
         dirty_ = true;
     }
     run_clear();
@@ -2902,6 +2915,8 @@ void BtCore::want(int64_t now)
         return;
     want_at_ = now;
     allowed_headset_ = h;
+    if (m_.dropping.erase(h))
+        dirty_ = true;
     user_connect_.clear();
     if (run_.active && run_.target == h) {
         run_.event = true;
@@ -2949,10 +2964,13 @@ void BtCore::audio_soon(const BtDevice& d, int64_t now)
 void BtCore::allow_headset(const std::string& path)
 {
     allowed_headset_ = path;
+    if (m_.dropping.erase(path))
+        dirty_ = true;
     for (BtPcm& c : m_.pcms)
         if (c.transport == "A2DP-source" && c.device == path) {
             c.spent = false;
-            pcm_ready(c);
+            if (path != relink_)
+                pcm_ready(c);
         }
 }
 
@@ -3205,6 +3223,7 @@ void BtCore::run_reply(const BtReply& r, int64_t now)
     if (run_.user && !r.ok && !busy) {
         run_.user = false;
         m_.connect_failed = run_.target;
+        m_.connect_fails++;
         dirty_ = true;
         set_connecting();
     }
@@ -3569,6 +3588,8 @@ void BtCore::connect(const std::string& path, int64_t now)
         return;
     if (!d || refused("connect", has(d->uuids, kBtSinkUuid) ? BtRole::Headphones : BtRole::Receiver))
         return;
+    if (m_.dropping.erase(path))
+        dirty_ = true;
     bool headset = has(d->uuids, kBtSinkUuid);
     BtRole want = headset ? BtRole::Headphones : BtRole::Receiver;
     if (!headset && m_.role == BtRole::Receiver)
@@ -3613,8 +3634,11 @@ void BtCore::connect(const std::string& path, int64_t now)
         }
     for (auto& o : drop) {
         src_unbook(o);
-        if (uint32_t id = call(kBluez, o, "org.bluez.Device1", "Disconnect"))
+        if (uint32_t id = call(kBluez, o, "org.bluez.Device1", "Disconnect")) {
             disconnects_[id] = o;
+            m_.dropping.insert(o);
+            dirty_ = true;
+        }
     }
     relink_.clear();
     for (auto& u : disconnects_)
@@ -3680,6 +3704,7 @@ void BtCore::forget(const std::string& path, const char* why)
     if (allowed_headset_ == path)
         allowed_headset_.clear();
     m_.pin_needed.erase(path);
+    m_.dropping.erase(path);
     if (run_.target == path)
         run_clear();
     if (search_resume_ == path)

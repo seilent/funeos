@@ -608,7 +608,8 @@ void BtPage::headset_action(int row)
             post(BtCommand::Pair, h.path);
         return;
     }
-    post(h.connected && (h.audio || h.connecting) ? BtCommand::Disconnect : BtCommand::Connect, h.path);
+    bool dropping = m_.role == BtRole::Headphones && m_.dropping.count(h.path);
+    post(h.connected && (h.audio || h.connecting) && !dropping ? BtCommand::Disconnect : BtCommand::Connect, h.path);
 }
 
 bool BtPage::header_closes() const

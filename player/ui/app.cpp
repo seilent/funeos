@@ -42304,7 +42304,8 @@ void App::headset_tap(const BtCommand& c)
         return;
     }
     pick_path_ = c.path;
-    pick_up_ = pick_gone_ = false;
+    pick_up_ = bt_.role == BtRole::Headphones && d && d->connected && !bt_.dropping.count(c.path);
+    pick_gone_ = false;
     post_output();
 }
 
@@ -42318,11 +42319,13 @@ void App::headset_edges(const BtModel& m)
         const BtDevice* o = bt_device(bt_, d.path);
         if ((!o || !o->connected) && !d.by_run)
             newest_jack_ = false;
-        if (d.path == pick_path_)
+        if (d.path == pick_path_ && (!o || !o->connected || bt_.role != BtRole::Headphones))
             pick_up_ = true;
     }
     const BtDevice* p = pick_up_ ? bt_device(m, pick_path_) : nullptr;
     if (pick_up_ && (!p || !p->connected))
+        pick_gone_ = true;
+    if (!pick_path_.empty() && m.connect_fails != bt_.connect_fails && m.connect_failed == pick_path_)
         pick_gone_ = true;
 }
 

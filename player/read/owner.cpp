@@ -37,6 +37,9 @@ constexpr size_t kLogLine = 512;
 #ifndef FD_ALSA
 constexpr uint64_t kReadHostCpuS = 60;
 constexpr uint64_t kReadHostAsSlack = 64ull << 20;
+constexpr bool kIdsFree = true;
+#else
+constexpr bool kIdsFree = board::kReadIdsFree;
 #endif
 
 const char* role_name(ReadRole r) { return r == ReadRole::Open ? "open" : "?"; }
@@ -248,7 +251,7 @@ void ReadSpace::close()
 
 bool read_exe_hold(ReadBase& b)
 {
-    if constexpr (!board::kReadIdsFree)
+    if constexpr (!kIdsFree)
         return false;
     b.exe = ::open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
     if (b.exe < 0) {
@@ -369,7 +372,7 @@ long ReadOwner::need_kb() const
 
 ReadClass ReadOwner::spawn(const ReadBook& b, ReadSpace* space, int64_t now)
 {
-    if (pid_ > 0 || has_due_ || b.fd < 0 || base_.exe < 0 || !base_.map || !base_.posture || !board::kReadIdsFree ||
+    if (pid_ > 0 || has_due_ || b.fd < 0 || base_.exe < 0 || !base_.map || !base_.posture || !kIdsFree ||
         (space && &space->room_ != &base_.room))
         return ReadClass::Run;
 #ifdef FD_ALSA
@@ -452,6 +455,7 @@ ReadClass ReadOwner::spawn(const ReadBook& b, ReadSpace* space, int64_t now)
         return ReadClass::Run;
     }
     pid_ = pid;
+    spawns_++;
     ctl_ = cs[0];
     log_ = lp[0];
     memfd_ = mfd;
@@ -553,6 +557,7 @@ bool ReadOwner::reply(const ReadReply& r, bool whole, int64_t now, ReadResult& o
             ready_seen_ = true;
             idle_at_ = now;
             out = ReadResult{};
+            out.spawn = spawns_;
             return true;
         }
         end_with(End::Run);
@@ -561,6 +566,7 @@ bool ReadOwner::reply(const ReadReply& r, bool whole, int64_t now, ReadResult& o
     out = ReadResult{};
     out.kind = kind_;
     out.reply = r;
+    out.spawn = spawns_;
     if (state_ != State::Busy) {
         out.cls = ReadClass::Book;
         end_with(End::Book);
@@ -715,6 +721,7 @@ void ReadOwner::reap_now()
         due_ = ReadResult{};
         due_.kind = pending_ ? kind_ : ReadKind::Ready;
         due_.cls = cls;
+        due_.spawn = spawns_;
         has_due_ = true;
     }
     if (!ready_seen_ && end_ != End::Owner) {

@@ -88,6 +88,7 @@ const char* read_class_name(ReadClass c);
 struct ReadResult {
     ReadKind kind = ReadKind::Ready;
     ReadClass cls = ReadClass::None;
+    uint32_t spawn = 0;
     ReadReply reply{};
 };
 
@@ -113,6 +114,8 @@ public:
     int payload() const { return memfd_; }
     uint32_t payload_size() const { return memfd_size_; }
     uint32_t seq() const { return seq_; }
+    uint32_t spawns() const { return spawns_; }
+    pid_t pid() const { return pid_; }
     int64_t next_at(int64_t now) const;
     long need_kb() const;
 
@@ -138,7 +141,7 @@ private:
     End end_ = End::None;
     pid_t pid_ = -1;
     int ctl_ = -1, log_ = -1, memfd_ = -1, book_fd_ = -1;
-    uint32_t memfd_size_ = 0, seq_ = 0, cap_ = 0;
+    uint32_t memfd_size_ = 0, seq_ = 0, cap_ = 0, spawns_ = 0;
     ReadKind kind_ = ReadKind::Ready;
     uint64_t size_ = 0, book_hash_ = 0, cpu_ask_ = 0, hard_s_ = 0;
     int64_t budget_ = 0, ready_by_ = 0, wall_by_ = 0, idle_at_ = 0, room_at_ = -1, room_by_ = -1;

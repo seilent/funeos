@@ -204,8 +204,8 @@ public:
     static constexpr double kMvArcSag = 0.0635, kMvRuby = 0.23, kMvRubyAxis = 0.63;
     enum class MvKind : uint8_t { Vert, Lead, Big, Small };
     struct MvLine {
-        int64_t ms = 0, show = 0, hold = 0, sung = 0, reveal = 0;
-        int main = -1, sub = -1, tr = -1, ruby = -1, pair = -1, tall = 0, low = 0;
+        int64_t ms = 0, show = 0, hold = 0, sung = 0, reveal = 0, last = 0;
+        int main = -1, sub = -1, tr = -1, ruby = -1, pair = -1, tall = 0, low = 0, units = 0;
         MvKind kind = MvKind::Small;
         bool chorus = false, entry = false, gap = false, blank = true, cut = false, half = false, shot = false;
         MvRole role = MvRole::Count;
@@ -322,6 +322,12 @@ public:
         bool capped = false, column = false;
     };
     static std::vector<MvTry> mv_ladder(const MvLook& look, const MvLayout& lay, MvKind kind, bool latin, int set);
+    struct MvReach {
+        int l = 0, t = 0, r = 0, b = 0, dl = 0, dt = 0, dr = 0, db = 0;
+        bool held = false;
+    };
+    static MvReach mv_travel(const MvLayout& lay, int p, int w, int h, int64_t moved, int lp = 0, int lw = 0,
+                             int lo = 0);
     static int mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t wide64, int shaped,
                        const std::vector<int>& pitch, int* low);
     static std::vector<uint32_t> mv_score(const std::vector<uint32_t>& map);
@@ -998,6 +1004,7 @@ private:
         fx prof = kOne;
         bool block = false;
         int bdx = 0, bdy = 0;
+        MvReach reach;
     };
     struct MvRules {
         std::shared_ptr<const MvPlan> plan;
@@ -1108,6 +1115,7 @@ private:
         bool cut[4] = {};
         int64_t wide64 = 0;
         bool spill = false;
+        int scanned = 0;
         fx z = 0;
     };
     struct MvAsk {
@@ -1155,7 +1163,8 @@ private:
     bool mv_lay_word(MvSlot& s, const MvCue& c);
     bool mv_lay_header(MvSlot& s, const MvLayout& lay);
     std::string mv_row_text(const MvTitleRow& r) const;
-    bool mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, uint8_t n, int apart = 0);
+    bool mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, uint8_t n, int apart = 0,
+                     const MvPage* pg = nullptr);
     bool mv_lay_page(MvSlot& s, const MvPageRec& r);
     std::shared_ptr<const MvPages> mv_pages(const std::shared_ptr<const MvPlan>& p, const std::string& key,
                                             int64_t pos, int64_t earliest);

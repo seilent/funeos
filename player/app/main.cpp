@@ -69,6 +69,7 @@
 #include "../net/wifi.h"
 #if FD_NET
 #include "fetch.h"
+#include "fetchart.h"
 #include "fetchlyrics.h"
 #include "scrobsend.h"
 #include "../sig/sig.h"
@@ -13565,6 +13566,8 @@ int main(int argc, char** argv)
         fetch = std::make_unique<Fetch>(fo);
         fetch->add(fetch_lrclib(FUNEOS_VERSION));
         fetch->add(fetch_netease(FUNEOS_VERSION));
+        for (std::unique_ptr<FetchSource>& s : fetch_art(FUNEOS_VERSION))
+            fetch->add(std::move(s));
         watch(fetch->event_fd());
         companion.set_fetch_done([&fetch](const LrcDone& d) {
             if (fetch)

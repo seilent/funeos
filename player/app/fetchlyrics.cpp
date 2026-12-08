@@ -21,7 +21,7 @@ constexpr const char* kNeteaseSearch = "https://music.163.com/api/cloudsearch/pc
 constexpr const char* kNeteaseLyric = "https://music.163.com/api/song/lyric";
 constexpr const char* kNeteaseReferer = "https://music.163.com/";
 constexpr const char* kNeteaseInstrumental = "纯音乐";
-constexpr int kLrclibTries = 6, kNeteaseTries = 4, kLyricsJitterPct = 30;
+constexpr int kLrclibTries = 6, kNeteaseTries = 4;
 constexpr int64_t kLrclibGapMs = 1000, kNeteaseGapMs = 1500;
 constexpr uint64_t kLyricsBodyCap = 256 * 1024;
 constexpr size_t kLyricsParse = 5 * kLyricsBodyCap;
@@ -260,7 +260,6 @@ public:
     FetchSrc src() const override { return FetchSrc::Lrclib; }
     FetchKind kind() const override { return FetchKind::Lyrics; }
     int tries() const override { return kLrclibTries; }
-    int jitter_pct() const override { return kLyricsJitterPct; }
     int64_t gap_ms(const std::string& host) const override
     {
         return host == kLrclibHost ? kLrclibGapMs : FetchSource::gap_ms(host);
@@ -641,7 +640,6 @@ public:
     FetchSrc src() const override { return FetchSrc::Netease; }
     FetchKind kind() const override { return FetchKind::Lyrics; }
     int tries() const override { return kNeteaseTries; }
-    int jitter_pct() const override { return kLyricsJitterPct; }
     int64_t gap_ms(const std::string& host) const override
     {
         return host == kNeteaseHost ? kNeteaseGapMs : FetchSource::gap_ms(host);

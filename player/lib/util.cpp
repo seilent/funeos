@@ -190,6 +190,30 @@ bool text_hidden(uint32_t c)
            (c >= 0x2060 && c <= 0x2069) || c == 0xfeff;
 }
 
+int hex_nibble(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    return c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+std::string pct_decode(std::string_view s)
+{
+    std::string out;
+    for (size_t i = 0; i < s.size(); i++) {
+        int h, l;
+        if (s[i] == '%' && i + 2 < s.size() && (h = hex_nibble(s[i + 1])) >= 0 && (l = hex_nibble(s[i + 2])) >= 0) {
+            out += (char)(h * 16 + l);
+            i += 2;
+        } else {
+            out += s[i];
+        }
+    }
+    return out;
+}
+
 std::string trim(std::string_view s)
 {
     size_t a = 0, b = s.size();

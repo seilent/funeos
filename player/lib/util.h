@@ -25,6 +25,8 @@ inline bool text_control(uint32_t c)
            (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) || c == 0xfeff || c == 0x061c || c == 0x2028 ||
            c == 0x2029 || (c >= 0x2060 && c <= 0x2064) || (c >= 0xfff9 && c <= 0xfffb) || (c >= 0xe0000 && c <= 0xe007f);
 }
+int hex_nibble(char c);
+std::string pct_decode(std::string_view s);
 std::string trim(std::string_view s);
 bool uuid_ok(std::string_view s);
 

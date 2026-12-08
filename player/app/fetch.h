@@ -34,8 +34,10 @@ constexpr size_t kFetchProbe = 32;
 constexpr int kFetchTrackAsks = 15, kFetchArtistAsks = 25, kFetchAlbumAsks = 10;
 constexpr size_t kFetchWalk = 512;
 constexpr int kFetchTries = 4;
+constexpr int kStatusNotFound = 404;
 constexpr int64_t kFetchGapMs = 1000;
 constexpr int64_t kFetchBackoffMs = 2000;
+constexpr int kFetchJitterPct = 30;
 constexpr int64_t kFetchRetryMaxS = 60;
 constexpr int kFetchTrip = 3;
 constexpr int64_t kFetchTripMs = 15 * 60000;
@@ -93,7 +95,7 @@ public:
     virtual FetchSrc src() const = 0;
     virtual FetchKind kind() const = 0;
     virtual int tries() const { return kFetchTries; }
-    virtual int jitter_pct() const { return 0; }
+    virtual int jitter_pct() const { return kFetchJitterPct; }
     virtual int64_t gap_ms(const std::string& host) const
     {
         (void)host;

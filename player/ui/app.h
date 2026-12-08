@@ -1493,6 +1493,7 @@ public:
         gpu_p_ = p;
         backend_.attach(*p, twins_, gpu_classes(up_probe_on_, kGpuClassCounts.data(), fold_on_),
                         gpu_class_bit(kClsScreen));
+        home_warm_.clear();
         hud_atlas_say();
     }
     void shot_fold(bool on) { fold_on_ = on; }
@@ -5226,7 +5227,8 @@ private:
     int glow_key_[2] = {-1, -1};
     int lit_drawn_ = -1;
     uint64_t home_seq_ = 0;
-    bool home_retry_ = false, home_warmed_ = false;
+    std::vector<uint16_t> home_warm_;
+    bool home_retry_ = false;
     Rect menu_ink_;
     bool peek_stale_ = true, menu_stale_ = true;
     const char* stale_by_ = "start";

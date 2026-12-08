@@ -4288,6 +4288,7 @@ void App::shot_gpu_attach(Presenter* p, const int* counts, GpuClassMask evict)
 {
     gpu_p_ = p;
     backend_.attach(*p, twins_, gpu_classes(up_probe_on_, counts, fold_on_), evict);
+    home_warm_.clear();
     hud_atlas_say();
 }
 
@@ -35110,9 +35111,6 @@ void App::home_rest_warm()
               ((phase_ == Phase::PageEnter || phase_ == Phase::PageExit) && (mv_.from_home || mv_.to_home)) ||
               ((phase_ == Phase::Page || phase_ == Phase::Np) && stack_.size() == 1) ||
               (phase_ == Phase::NpExit && mv_.to_home);
-    if (!on && !home_warmed_)
-        return;
-    home_warmed_ = on;
     constexpr uint16_t kFirst[] = {kLayerHomeMark, kLayerHomeRing};
     constexpr uint16_t kLast[] = {kLayerHomeHalo, kLayerHomeDisc, kLayerGlow, (uint16_t)(kLayerGlow + 1)};
     constexpr int kItemIds = layer_ids(LayerBlock::HomeItems).count;
@@ -35129,6 +35127,9 @@ void App::home_rest_warm()
         for (uint16_t id : kLast)
             ids[n++] = id;
     }
+    if (n == (int)home_warm_.size() && std::equal(ids, ids + n, home_warm_.begin()))
+        return;
+    home_warm_.assign(ids, ids + n);
     backend_.warm_layers(WarmBy::HomeRest, fd::Warm::Rest, &home_src_, ids, n);
 }
 

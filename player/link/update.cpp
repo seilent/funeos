@@ -322,7 +322,7 @@ void LinkServer::pkg_cmd(Peer& p, LinkCommand& c, int64_t now)
     if (const LinkField* hf = c.body.get("sha"))
         j.sha.assign(hf->s.begin(), hf->s.end());
     const LinkField* sf = c.body.get("sig");
-    std::string why;
+    std::string why, held;
     if (!code && art_->update_held())
         code = proto::err::busy;
     else if (!code && j.sha.size() != sig::kShaLen)
@@ -335,10 +335,13 @@ void LinkServer::pkg_cmd(Peer& p, LinkCommand& c, int64_t now)
         }
         auto l = latch_.find(p.device);
         bool open = l != latch_.end() && (l->second.kinds & kLinkLatchPkg);
-        if (other || pushing(false) || pushing(true, p.device) || (!open && app_.link_go_pending()))
+        if (other || pushing(false) || pushing(true, p.device))
             code = proto::err::busy;
-        else if (c.body.str("board") != hello_.board || !c.body.has("size") || c.body.u("size") == 0 ||
-                 c.body.u("size") > UINT32_MAX)
+        else if (!open && app_.link_go_pending()) {
+            code = proto::err::busy;
+            held = app_.link_pkg_armed();
+        } else if (c.body.str("board") != hello_.board || !c.body.has("size") || c.body.u("size") == 0 ||
+                   c.body.u("size") > UINT32_MAX)
             code = proto::err::badValue;
         else if (!sf || sf->s.size() > sig::kPlStatementMax) {
             code = proto::err::badSignature;
@@ -373,7 +376,7 @@ void LinkServer::pkg_cmd(Peer& p, LinkCommand& c, int64_t now)
             p.pkg = false;
             unlatch(p.device, kLinkLatchPkg);
         }
-        p.s->fail(c, code, why, now);
+        p.s->fail(c, code, why, now, {}, nullptr, false, held);
         return;
     }
     p.pkg = c.type == m::PKG_BEGIN;

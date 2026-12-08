@@ -9442,6 +9442,55 @@ void App::pl_picked(const std::string& version, const std::string& w)
         pl_fail(version, seq, w);
 }
 
+std::string App::pl_stored(bool go) const
+{
+    FwMark k;
+    if (!sys_ || !card_mounted() || !sys_->pl_mark(go, k) || !k.seq)
+        return "";
+    std::string v = pl_store_version(k.name);
+    if (v.empty() || (go ? k.seq <= sig::running_seq() || k.seq < link_pkg_go_min() : k.seq < link_pkg_min_seq()))
+        return "";
+    if (sys_->run_note("funeos.go") == k.name + " " + k.sha ||
+        sys_->run_note("funeos.handed") == v + " " + std::to_string(k.seq) ||
+        std::any_of(pl_ends_.begin(), pl_ends_.end(), [&](const FwQuiet& q) { return q.version == v; }))
+        return "";
+    return v;
+}
+
+std::string App::link_pkg_armed() const
+{
+    if (go_.on)
+        return go_.version;
+    std::string v = pl_start_ || pl_go_job_ ? pl_stored(true) : "";
+    if (!v.empty() || !prefs().minor_updates)
+        return v;
+    return arm_.on ? arm_.version : pl_start_ || pl_arm_job_ ? pl_stored(false) : "";
+}
+
+std::string App::link_pkg_prompt() const
+{
+    if (pl_prompt_due_ && pl_prompt_.package)
+        return pl_prompt_.version;
+    return over_ == Over::Dialog && dialog_ == DialogKind::FwPick && fw_pick_.package ? fw_pick_.version : "";
+}
+
+LinkPkgWent App::link_pkg_went() const
+{
+    FwWent w;
+    LinkPkgWent r;
+    if (!sys_ || !sys_->pl_went(w) || w.seq <= sig::running_seq() || w.version == link_pkg_armed() ||
+        w.version == link_pkg_prompt())
+        return r;
+    if ((w.word == "battery" && sys_->battery_ok()) || (w.word == "card" && card_mounted()) ||
+        (w.word == "busy" && !sys_->pl_locked()) || (w.word == "dev" && !sys_->pl_dev()))
+        return r;
+    if (!pkg_why(w.word, r.why))
+        r.why = proto::val::PKG_WHY::other;
+    r.version = w.version;
+    r.seq = w.seq;
+    return r;
+}
+
 void App::pl_end(FwQuiet q, const std::string& name, const std::string& pin, int64_t now, bool go, bool first)
 {
     const std::string& w = q.word;
@@ -9599,6 +9648,7 @@ void App::pl_done(const PlDone& d, int64_t now)
     }
     case PlJob::Arm: {
         if (d.job.go) {
+            pl_go_job_ = false;
             if (go_.on)
                 break;
             std::string handed = sys_ ? sys_->run_note("funeos.go") : "";
@@ -9648,6 +9698,7 @@ void App::pl_done(const PlDone& d, int64_t now)
             pl_drop("", false);
             break;
         }
+        pl_arm_job_ = false;
         std::vector<FwQuiet> ends;
         ends.swap(pl_ends_);
         arm_ = PlArm{};
@@ -9721,12 +9772,14 @@ void App::pl_tick(int64_t now)
             g.go = true;
             g.seq = sig::running_seq() + 1;
             pl_jobs_.push_back(g);
+            pl_go_job_ = true;
         }
         if (prefs().minor_updates || !pl_ends_.empty() || pl_ok_) {
             PlJob a;
             a.kind = PlJob::Arm;
             a.seq = sys_->pl_min_seq();
             pl_jobs_.push_back(a);
+            pl_arm_job_ = true;
         }
         if (!sys_->run_note("funeos.prune").empty()) {
             PlJob p;

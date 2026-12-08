@@ -3322,7 +3322,7 @@ UpdCode ArtService::pkg_mark(UpdDone& d, const std::string& name, uint32_t min_s
     d.version = pkg_.pl.version;
     d.seq = pkg_.pl.seq;
     std::string armed = data_ + "/player.armed", go = data_ + "/player.go", path = d.go ? go : armed;
-    std::string rec = d.name + " " + d.sha + (d.go ? " " + std::to_string(d.seq) : "") + "\n";
+    std::string rec = d.name + " " + d.sha + " " + std::to_string(d.seq) + "\n";
     if (!d.go && !minor_.load())
         return UpdCode::Ok;
     if (d.seq < min_seq) {

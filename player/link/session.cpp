@@ -184,7 +184,7 @@ bool auth_type(uint8_t type)
 }
 
 std::vector<uint8_t> error_body(uint8_t code, const std::string& text, const std::vector<std::string>& refused,
-                                const char* detail = nullptr, bool copy = false)
+                                const char* detail = nullptr, bool copy = false, const std::string& held = "")
 {
     namespace t = proto::tag::error;
     LinkWriter w;
@@ -195,6 +195,8 @@ std::vector<uint8_t> error_body(uint8_t code, const std::string& text, const std
         w.str(t::detail, detail);
     if (copy)
         w.flag(t::copy, true);
+    if (!held.empty())
+        w.str(t::heldGo, held);
     return w.data();
 }
 
@@ -860,6 +862,16 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
             w.u32(t::pkgGoMin, hello_.pkg_go_min);
         if (!hello_.pkg_armed.empty())
             w.str(t::pkgArmed, hello_.pkg_armed);
+        if (!hello_.pkg_prompt.empty())
+            w.str(t::pkgPrompt, hello_.pkg_prompt);
+        if (!hello_.pkg_went.version.empty()) {
+            namespace pw = proto::tag::PkgWent;
+            LinkWriter r;
+            r.str(pw::version, hello_.pkg_went.version)
+                .u32(pw::seq, hello_.pkg_went.seq)
+                .u8(pw::why, hello_.pkg_went.why);
+            w.rec(t::pkgWent, r);
+        }
     }
     send(c.type, proto::flagReply, c.seq, w.data(), now);
     open_ = true;
@@ -1078,9 +1090,10 @@ bool LinkSession::reply(const LinkCommand& c, const LinkWriter& body, int64_t no
 }
 
 bool LinkSession::fail(const LinkCommand& c, uint8_t code, const std::string& text, int64_t now,
-                       const std::vector<std::string>& refused, const char* detail, bool copy)
+                       const std::vector<std::string>& refused, const char* detail, bool copy,
+                       const std::string& held)
 {
-    return answer(c, proto::flagReply | proto::flagError, error_body(code, text, refused, detail, copy), now);
+    return answer(c, proto::flagReply | proto::flagError, error_body(code, text, refused, detail, copy, held), now);
 }
 
 void LinkSession::bye(uint8_t reason, int64_t now)

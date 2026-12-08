@@ -318,6 +318,8 @@ bool pl_statement(const std::string& path, FwImage& m, sig::PlStatement& st, std
     return true;
 }
 
+}
+
 std::string pl_store_version(const std::string& n)
 {
     std::string head = std::string("funeos-player/") + board::kName + "-player-", v;
@@ -326,6 +328,8 @@ std::string pl_store_version(const std::string& n)
     v = n.substr(head.size(), n.size() - head.size() - 5);
     return fw_name_ok(v) ? v : "";
 }
+
+namespace {
 
 bool pl_store_name(const std::string& n) { return !pl_store_version(n).empty(); }
 

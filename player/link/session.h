@@ -27,8 +27,15 @@ struct LinkAboutLine {
 
 LinkWriter link_about_rec(const LinkAboutLine& a);
 
+struct LinkPkgWent {
+    std::string version;
+    uint32_t seq = 0;
+    uint8_t why = 0;
+};
+
 struct LinkHello {
-    std::string board, version, image_build, image_version, pkg_armed;
+    std::string board, version, image_build, image_version, pkg_armed, pkg_prompt;
+    LinkPkgWent pkg_went;
     uint32_t pkg_min_seq = 0, pkg_go_min = 0;
     uint16_t screen_w = 0, screen_h = 0, backdrop_w = 0, backdrop_h = 0;
     uint32_t idle_ms = (uint32_t)proto::keepaliveIdleMs, busy_ms = (uint32_t)proto::keepaliveBusyMs;
@@ -143,7 +150,8 @@ public:
     void started(const LinkCommand& c, int64_t now);
     bool owes(const LinkCommand& c) const;
     bool fail(const LinkCommand& c, uint8_t code, const std::string& text, int64_t now,
-              const std::vector<std::string>& refused = {}, const char* detail = nullptr, bool copy = false);
+              const std::vector<std::string>& refused = {}, const char* detail = nullptr, bool copy = false,
+              const std::string& held = "");
     void bye(uint8_t reason, int64_t now);
     void abort_image(uint8_t code, int64_t now);
     void set_busy(bool busy, int64_t now);

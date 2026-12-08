@@ -674,6 +674,11 @@ bool Sys::pl_went(FwWent& w) const
     return w.build == fw_build_;
 }
 
+bool Sys::pl_mark(bool go, FwMark& k) const
+{
+    return fw_mark(read_mark(data_ + (go ? "/player.go" : "/player.armed")), k);
+}
+
 bool Sys::fw_hand(const FwImage& m, bool keep, std::string& line, bool quiet)
 {
     UptStamp now;

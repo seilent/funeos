@@ -106,6 +106,12 @@ public:
     virtual bool pl_locked() const { return false; }
     virtual bool pl_dev() const { return false; }
     virtual bool pl_go() const { return false; }
+    virtual bool pl_mark(bool go, FwMark& k) const
+    {
+        (void)go;
+        (void)k;
+        return false;
+    }
     virtual bool logs_copy(bool full)
     {
         (void)full;
@@ -200,6 +206,7 @@ public:
     bool pl_locked() const override { return s_.pl_locked(); }
     bool pl_dev() const override { return s_.pl_dev(); }
     bool pl_go() const override { return s_.pl_go(); }
+    bool pl_mark(bool go, FwMark& k) const override { return s_.pl_mark(go, k); }
     bool logs_copy(bool full) override { return s_.logs_copy(full); }
     bool logs_copying() const override { return s_.logs_copying(); }
     std::string run_note(const std::string& name) const override { return s_.run_note(name); }

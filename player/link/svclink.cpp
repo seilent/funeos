@@ -102,6 +102,8 @@ void LinkServer::hello(LinkHello& reply, uint64_t app_features)
         reply.pkg_min_seq = app_.link_pkg_min_seq();
         reply.pkg_go_min = app_.link_pkg_go_min();
         reply.pkg_armed = app_.link_pkg_armed();
+        reply.pkg_prompt = app_.link_pkg_prompt();
+        reply.pkg_went = app_.link_pkg_went();
     }
     if (svc_)
         reply.services = svc_->services();

@@ -642,10 +642,9 @@ public:
     bool link_battery_ok() const { return !sys_ || sys_->battery_ok(); }
     bool link_minor() const { return prefs().minor_updates; }
     uint32_t link_pkg_min_seq(bool refused = true) const { return sys_ ? sys_->pl_min_seq(refused) : 0; }
-    std::string link_pkg_armed() const
-    {
-        return go_.on ? go_.version : arm_.on && prefs().minor_updates ? arm_.version : "";
-    }
+    std::string link_pkg_armed() const;
+    std::string link_pkg_prompt() const;
+    LinkPkgWent link_pkg_went() const;
     bool link_go_pending() const { return go_.on && !go_waits(false); }
     uint32_t link_pkg_go_min() const
     {
@@ -2365,6 +2364,7 @@ private:
     void pl_went(const std::string& version, uint32_t seq, std::string w);
     void pl_fail(const std::string& version, uint32_t seq, const std::string& w, bool went = true);
     void pl_picked(const std::string& version, const std::string& w);
+    std::string pl_stored(bool go) const;
     void pl_drop(const std::string& name, bool copy);
     void go_drop(const std::string& name);
     void pl_toast(const std::string& title, const std::string& sub, int64_t now);
@@ -4461,6 +4461,7 @@ private:
     std::vector<FwChange> news_;
     int64_t quiet_from_ = 0, pl_toast_at_ = 0;
     bool pl_start_ = true, pl_prompt_due_ = false, pl_ok_ = false, quiet_hold_ = false, pl_dark_ = false;
+    bool pl_go_job_ = false, pl_arm_job_ = false;
     std::function<bool()> keepk_healthy_;
     Lyrics lyrics_;
     Dir lyr_dir_ = Dir::Ltr;

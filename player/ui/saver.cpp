@@ -13605,7 +13605,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
     }
     int cx = (j->ink.x0 + j->ink.x1) / 2;
     auto shift = [&](size_t k) {
-        return (small ? fx_round(fx_mul(fx_int(s.g[k].mid - cx), grow)) : 0) + dft + (spreading ? mv_spread_[k] : 0);
+        return (small ? fx_round(fx_mul(fx_int(s.g[k].mid - cx), grow)) : 0) + (spreading ? mv_spread_[k] : 0);
     };
     int64_t tick = std::max(1, ms(lay.flicker_ms));
     auto flick = [&](size_t k) {
@@ -13768,7 +13768,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
                         qd.add(wipe(strip(rb, 0)), zx, zy, zoom, gr, ga);
                 } else if ((size_t)u < j->hcell.size() && zoom == kOne) {
                     const Rect& c = j->hcell[(size_t)u];
-                    int sx = s.x + cb.x0 - j->pad + ox, sy = s.y + cb.y0 - j->pad + oy + dfy;
+                    int sx = s.x + cb.x0 - j->pad + ox + dft, sy = s.y + cb.y0 - j->pad + oy + dfy;
                     qd.add(wipe(c), sx - kMvCellDiv * c.x0, sy - kMvCellDiv * c.y0, fx_int(kMvCellDiv), gr,
                            ga * sa >> 8);
                 }
@@ -13817,7 +13817,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
                     return;
                 }
                 const Rect& c = j->cell[lv][(size_t)u];
-                int sx = s.x + cb.x0 - j->pad + ox, sy = s.y + cb.y0 - j->pad + oy + dfy;
+                int sx = s.x + cb.x0 - j->pad + ox + dft, sy = s.y + cb.y0 - j->pad + oy + dfy;
                 qd.add(c, sx - kMvCellDiv * c.x0, sy - kMvCellDiv * c.y0, fx_int(kMvCellDiv), gr, qa);
             };
             if (!pass) {

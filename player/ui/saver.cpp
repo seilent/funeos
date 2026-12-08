@@ -9514,9 +9514,9 @@ bool Saver::mv_glitch(const MvPlan& p, int i)
     return true;
 }
 
-Saver::MvPlan Saver::mv_plan(const Words& w, std::vector<int32_t>& wide64, std::vector<int>& rows,
-                             const std::vector<std::vector<MvPhrase>>& phrases, const std::vector<int>& pitch,
-                             const MvLook& look)
+Saver::MvPlan Saver::mv_plan(const Words& w, std::vector<int32_t>& wide64, const std::vector<int32_t>& wide0,
+                             std::vector<int>& rows, const std::vector<std::vector<MvPhrase>>& phrases,
+                             const std::vector<int>& pitch, const MvLook& look)
 {
     MvPlan p;
     p.look = &look;
@@ -9683,10 +9683,10 @@ Saver::MvPlan Saver::mv_plan(const Words& w, std::vector<int32_t>& wide64, std::
     p.dense = p.median > 0 && p.median < ms(tok::motion_mvDense);
     p.kana = mv_kana(w, p.lines);
     MvPlan t = p;
-    mv_deal(t, w, wide64);
-    if (!mv_split(p, t, w, wide64, rows, phrases, pitch))
+    mv_deal(t, w, wide0);
+    if (!mv_split(p, t, w, wide64, wide0, rows, phrases, pitch))
         return t;
-    mv_deal(p, *p.words, wide64);
+    mv_deal(p, *p.words, wide0);
     return p;
 }
 
@@ -9694,7 +9694,7 @@ void Saver::mv_deal(MvPlan& p, const Words& w, const std::vector<int32_t>& wide6
 {
     const MvLook& look = *p.look;
     int m = (int)p.lines.size();
-    int em = mv_px(tok::mvLyric, kMvF), over = 2 * mv_dim(tok::mvRuleOver),
+    int em = mv_px(tok::mvLyric, kOne), over = 2 * mv_dim(tok::mvRuleOver),
         step = std::max(1, em + fx_round(fx_mul(tok::mvVertTrack, fx_int(em))));
     int cap = (mv_fit(kPortraitH - 2 * px(tok::saverBottomMargin)) - over) / step;
     auto glyphs = [&](int k) {
@@ -10000,8 +10000,8 @@ void Saver::mv_deal(MvPlan& p, const Words& w, const std::vector<int32_t>& wide6
 }
 
 bool Saver::mv_split(MvPlan& p, const MvPlan& t, const Words& w, std::vector<int32_t>& wide64,
-                     std::vector<int>& rows, const std::vector<std::vector<MvPhrase>>& phrases,
-                     const std::vector<int>& pitch)
+                     const std::vector<int32_t>& wide0, std::vector<int>& rows,
+                     const std::vector<std::vector<MvPhrase>>& phrases, const std::vector<int>& pitch)
 {
     const MvLook& look = *p.look;
     for (const MvLine& l : p.lines) {
@@ -10128,7 +10128,7 @@ bool Saver::mv_split(MvPlan& p, const MvPlan& t, const Words& w, std::vector<int
             o.sung = last ? std::max<int64_t>(1, stop - starts[r]) : o.hold;
             o.gap = last && l.gap;
             o.piece = (uint8_t)r;
-            o.whole64 = wide64[(size_t)l.main];
+            o.whole64 = wide0[(size_t)l.main];
             if (r)
                 o.cut = o.entry = o.half = false;
             int32_t w64 = ph[b].x1 - ph[a].x0;
@@ -12632,7 +12632,8 @@ void Saver::mv_step(int64_t now)
         }
         std::shared_ptr<MvPlanJob> j = mv_wide_;
         int n = j->w ? j->w->lines() : 0;
-        TextStyle st{Weight::Light, mv_px(tok::mvLyric, kMvF), 0, Case::Mixed, false, j->kana};
+        TextStyle st{Weight::Light, mv_px(tok::mvLyric, kMvF), 0, Case::Mixed, false, j->kana},
+            s0{Weight::Light, mv_px(tok::mvLyric, kOne), 0, Case::Mixed, false, j->kana};
         int width = mv_fit(kPortraitW - 2 * px(tok::saverBottomMargin));
         if (!std::exchange(mv_wide_ran_, true))
             for (int64_t t0 = prof::mono_ns(); (int)j->wide64.size() < n && prof::mono_ns() - t0 < kMvWideNs;) {
@@ -12642,6 +12643,7 @@ void Saver::mv_step(int64_t now)
                 int32_t w64 = all.width64;
                 j->phrases.push_back(mv_phrases(t, all));
                 j->wide64.push_back(w64);
+                j->wide0.push_back(fonts_.run(s0, t, Dir::Auto).width64);
                 bool over = w64 > width * 64 && !mv_rows(st, t, width, rows) &&
                             std::any_of(rows.begin(), rows.end(),
                                         [&](const MvRow& r) { return r.run.width64 > width * 64; });
@@ -12666,7 +12668,7 @@ void Saver::mv_step(int64_t now)
                 [j] {
                     j->plan.look = j->look;
                     if (j->w) {
-                        j->plan = mv_plan(*j->w, j->wide64, j->rows, j->phrases, j->pitch, *j->look);
+                        j->plan = mv_plan(*j->w, j->wide64, j->wide0, j->rows, j->phrases, j->pitch, *j->look);
                         if (!j->plan.words)
                             j->plan.words = j->w;
                         const Words& v = *j->plan.words;

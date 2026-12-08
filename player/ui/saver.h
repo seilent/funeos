@@ -334,13 +334,13 @@ public:
         uint32_t b = 0, e = 0;
         int32_t x0 = 0, x1 = 0;
     };
-    static MvPlan mv_plan(const Words& w, std::vector<int32_t>& wide64, std::vector<int>& rows,
-                          const std::vector<std::vector<MvPhrase>>& phrases, const std::vector<int>& pitch,
-                          const MvLook& look);
+    static MvPlan mv_plan(const Words& w, std::vector<int32_t>& wide64, const std::vector<int32_t>& wide0,
+                          std::vector<int>& rows, const std::vector<std::vector<MvPhrase>>& phrases,
+                          const std::vector<int>& pitch, const MvLook& look);
     static void mv_deal(MvPlan& p, const Words& w, const std::vector<int32_t>& wide64);
     static bool mv_split(MvPlan& p, const MvPlan& t, const Words& w, std::vector<int32_t>& wide64,
-                         std::vector<int>& rows, const std::vector<std::vector<MvPhrase>>& phrases,
-                         const std::vector<int>& pitch);
+                         const std::vector<int32_t>& wide0, std::vector<int>& rows,
+                         const std::vector<std::vector<MvPhrase>>& phrases, const std::vector<int>& pitch);
     struct MvText {
         std::string_view text;
         const LrcWord* words = nullptr;
@@ -1277,7 +1277,7 @@ private:
     struct MvPlanJob {
         std::shared_ptr<const Words> w;
         const MvLook* look = nullptr;
-        std::vector<int32_t> wide64;
+        std::vector<int32_t> wide64, wide0;
         std::vector<int> rows, pitch;
         std::vector<std::vector<MvPhrase>> phrases;
         bool kana = false;

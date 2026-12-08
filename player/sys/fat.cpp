@@ -2866,17 +2866,20 @@ void ident(const uint8_t* s, FatVolume* v)
         v->has_serial = true;
         return;
     }
-    if (s[510] != 0x55 || s[511] != 0xAA || le16(s + 11) < 512 || !s[13])
+    uint32_t bps = le16(s + 11), spc = s[13];
+    bool mounts = le16(s + 14) && s[16] && (s[21] == 0xF0 || s[21] >= 0xF8) && bps >= 512 && bps <= 4096 &&
+                  !(bps & (bps - 1)) && spc && !(spc & (spc - 1));
+    if (s[510] == 0x55 && s[511] == 0xAA ? bps < 512 || !spc : !mounts)
         return;
     bool f32 = !le16(s + 22) && le32(s + 36);
     v->sectors = le16(s + 19) ? le16(s + 19) : le32(s + 32);
-    v->bps = le16(s + 11);
+    v->bps = bps;
     if (f32) {
         v->fs = "fat32";
     } else {
-        uint64_t root = ((uint64_t)le16(s + 17) * 32 + le16(s + 11) - 1) / le16(s + 11);
+        uint64_t root = ((uint64_t)le16(s + 17) * 32 + bps - 1) / bps;
         uint64_t meta = (uint64_t)le16(s + 14) + (uint64_t)s[16] * le16(s + 22) + root;
-        uint64_t clusters = v->sectors > meta ? (v->sectors - meta) / s[13] : 0;
+        uint64_t clusters = v->sectors > meta ? (v->sectors - meta) / spc : 0;
         v->fs = clusters < 4085 ? "fat12" : "fat16";
     }
     const uint8_t* ext = s + (f32 ? 66 : 38);

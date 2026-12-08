@@ -105,7 +105,7 @@ struct FatCheck {
     bool report() const;
 };
 
-FatCheck fat_check(FatReader& r, uint64_t size, FatAlloc& a, FatProgress* p = nullptr);
+FatCheck fat_check(FatReader& r, uint64_t size, FatAlloc& a, FatProgress* p = nullptr, int64_t bound_ms = 0);
 std::string fat_results(const FatCheck& c);
 bool fat_repairable(const std::string& results);
 

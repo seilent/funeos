@@ -165,8 +165,9 @@ struct Scan {
 
 class Checker {
 public:
-    Checker(FatReader& r, FatAlloc& a, FatCheck& c, Scan* scan = nullptr, FatProgress* prog = nullptr)
-        : r_(r), a_(a), c_(c), g_(c.g), scan_(scan), prog_(prog)
+    Checker(FatReader& r, FatAlloc& a, FatCheck& c, Scan* scan = nullptr, FatProgress* prog = nullptr,
+            int64_t until = 0)
+        : r_(r), a_(a), c_(c), g_(c.g), scan_(scan), prog_(prog), until_(until)
     {
     }
     ~Checker()
@@ -196,6 +197,8 @@ private:
     }
     bool read(uint64_t off, void* buf, size_t n)
     {
+        if (until_ && now_ms() >= until_)
+            return fail(kFatNotChecked, "time");
         int e = r_.read(off, buf, n);
         if (e == 0)
             return true;
@@ -241,6 +244,7 @@ private:
     int stop_ = 0;
     Scan* scan_;
     FatProgress* prog_;
+    int64_t until_;
     uint64_t reached_ = 0, charged_ = 0;
     bool blocked_ = false;
     Bits b_bits_;
@@ -1047,7 +1051,7 @@ void Checker::run()
         phase_l();
     if (!stop_ && scan_ && c_.lost && scan_->lost.n <= kFatFixClusters && scan_->heads.n <= kFatFixHeads)
         heads();
-    bool broken = c_.blocking() || c_.art_drop || c_.art_cut;
+    bool broken = c_.blocking() || ((c_.art_drop || c_.art_cut) && stop_ != kFatNotChecked);
     if (stop_)
         c_.exit = stop_ != kFatMismatch && broken ? kFatBlocking : stop_;
     else
@@ -2930,8 +2934,10 @@ bool FatCheck::report() const
     return lost || lost_chains || range_lost || long_chain || long_svc || long_art || size0_start;
 }
 
-FatCheck fat_check(FatReader& r, uint64_t size, FatAlloc& a, FatProgress* p)
+FatCheck fat_check(FatReader& r, uint64_t size, FatAlloc& a, FatProgress* p, int64_t bound_ms)
 {
+    int64_t now = now_ms();
+    int64_t until = bound_ms <= 0 ? 0 : bound_ms > INT64_MAX - now ? INT64_MAX : now + bound_ms;
     FatCheck c;
     uint8_t s[512];
     int e = r.read(0, s, 512);
@@ -2952,7 +2958,7 @@ FatCheck fat_check(FatReader& r, uint64_t size, FatAlloc& a, FatProgress* p)
         size_t limit = a.limit;
         if (a.limit == SIZE_MAX)
             a.limit = c.g.need();
-        Checker(r, a, c, nullptr, p).run();
+        Checker(r, a, c, nullptr, p, until).run();
         a.limit = limit;
     }
     c.heap_peak = a.peak;

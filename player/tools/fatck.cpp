@@ -24,7 +24,7 @@ uint64_t size_seam = 0;
 
 int usage()
 {
-    fprintf(stderr, "usage: funeos-fatck [--claim PATH] [--out FILE] [--progress FILE]\n"
+    fprintf(stderr, "usage: funeos-fatck [--claim PATH] [--out FILE] [--progress FILE] [--bound MS]\n"
                     "       funeos-fatck --repair --vol SERIAL:TOTAL [--start SECTOR] --log FILE --pend FILE\n"
                     "                    --side DIR [--claim PATH] [--out FILE] [--progress FILE] [--bound MS]\n"
                     "       funeos-fatck --probe PATH --record FILE [--pend FILE]\n"
@@ -350,7 +350,8 @@ int main(int argc, char** argv)
     if (!record.empty())
         return usage();
     if (fix != !vol.empty() || (fix && (log.empty() || pend.empty() || side.empty())) ||
-        (!fix && (!start.empty() || !pend.empty() || !log.empty() || !side.empty() || !bound.empty())))
+        (!fix && (!start.empty() || !pend.empty() || !log.empty() || !side.empty() ||
+                  (!bound.empty() && (int64_t)strtoull(bound.c_str(), nullptr, 10) < 0))))
         return usage();
     int f = 3;
     if (!claim.empty()) {
@@ -382,5 +383,6 @@ int main(int argc, char** argv)
     if (fd::fat_geom(s, size, &g, &why) == fd::kFatClean && fd::fat_limit(g.need()))
         stop(out, fd::kFatIo, "limit");
     fd::FatAlloc a;
-    finish(out, fd::fat_check(r, size, a, progress.empty() ? nullptr : &prog));
+    finish(out, fd::fat_check(r, size, a, progress.empty() ? nullptr : &prog,
+                              bound.empty() ? 0 : (int64_t)strtoull(bound.c_str(), nullptr, 10)));
 }

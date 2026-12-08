@@ -38,7 +38,7 @@ ratchet|direct|ui/app.cpp|App::np_show|1
 ratchet|direct|ui/app.cpp|App::rest_sync|1
 ratchet|direct|ui/app.cpp|App::vol_ops|1
 ratchet|gl|ui/app.cpp|*|621
-ratchet|gl|ui/app.h|*|51
+ratchet|gl|ui/app.h|*|50
 ratchet|gl|ui/glroles.h|*|58
 ratchet|gl|ui/nowplaying.h|*|3
 ratchet|gl|ui/settings.cpp|*|2
@@ -59,7 +59,7 @@ ratchet|owner|ui/app.cpp|App::Twins::evicted|5
 ratchet|owner|ui/app.cpp|App::Twins::key|9
 ratchet|owner|ui/app.cpp|App::Twins::op_key|10
 ratchet|owner|ui/app.cpp|App::Twins::page_twin|1
-ratchet|owner|ui/app.cpp|App::Twins::refused|4
+ratchet|owner|ui/app.cpp|App::Twins::refused|3
 ratchet|owner|ui/app.cpp|App::Twins::source|5
 ratchet|owner|ui/app.cpp|App::Twins::twin|6
 ratchet|owner|ui/app.cpp|App::Twins::unready|1
@@ -67,7 +67,6 @@ ratchet|paint|tools/gfxbench.cpp|zm_forms|1
 ratchet|paint|tools/zmscene.h|zm_t2_ops|2
 ratchet|paint|tools/zmscene.h|zm_t3_push_ops|2
 ratchet|paint|tools/zmscene.h|zm_t4_pop_ops|2
-ratchet|paint|ui/app.cpp|App::move_refused|1
 ratchet|paint|ui/app.cpp|App::np_snap_step|1
 ratchet|paint|ui/app.cpp|App::over_tail_ops|1
 ratchet|paint|ui/app.cpp|App::shot_np_snap_why|1
@@ -87,11 +86,8 @@ ratchet|retained|tools/generic.cpp|kLayerSet|1
 ratchet|retained|tools/gfxbench.cpp|ZmSrc|1
 ratchet|retained|tools/zmscene.h|ZmSceneSrc|1
 ratchet|retained|ui/app.cpp|App::HomeSrc::retained|1
-ratchet|retained|ui/app.cpp|App::MoveSrc::paint|1
-ratchet|retained|ui/app.cpp|App::MoveSrc::retained|1
 ratchet|retained|ui/app.cpp|App::OverSrc::paint|1
-ratchet|retained|ui/app.cpp|App::move_retained|1
-ratchet|retained|ui/app.h|App|7
+ratchet|retained|ui/app.h|App|4
 ratchet|retained|ui/frame.cpp|held_case|2
 ratchet|retained|ui/frame.h|FrameSources|2
 ratchet|retained|ui/frame.h|RetainedOps|1

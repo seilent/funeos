@@ -902,7 +902,7 @@ public:
     uint32_t behind_passes() const { return behind_passes_; }
     uint32_t behind_rows() const { return behind_rows_; }
     static constexpr uint16_t kMovePivRow = 1, kMoveLeaveGround = 2, kMoveGround = 3, kMoveLeave = 4,
-                              kMoveLeaveChrome = 5, kMoveHome = 6, kMoveArrive = 7, kMoveTile = 8, kMoveChrome = 9,
+                              kMoveArriveFill = 5, kMoveArrive = 7, kMoveTile = 8,
                               kMoveWord = 10, kMoveZoom = 11, kMoveLeaveWord = 12, kMoveFade = 13, kMoveLeaveLine = 15,
                               kMoveBand = op_ids(OpFamily::MoveBands).first,
                               kMoveLeaveBand = op_ids(OpFamily::MoveLeaveBands).first,
@@ -3014,7 +3014,6 @@ private:
     void move_drop_held();
     void draw_move(int64_t at, Presenter& p);
     void move_ops(Frame& f, int64_t at);
-    bool move_paint(const Op& o, Canvas& c);
     struct ChromeLook {
         PageId id = PageId::Hub;
         bool leave = false, album = false;
@@ -3025,7 +3024,6 @@ private:
     Chrome* chrome_look(bool leave, ChromeLook& l);
     void move_chrome_ops(Frame& f, bool leave, int& row_a);
     void move_home_ops(Frame& f);
-    Rect move_paint_bounds(const Op& o);
     bool move_retargetable();
     void move_retarget(int64_t now);
     void leave_read(const char* where, int64_t at);
@@ -3595,9 +3593,6 @@ private:
     bool np_page_focus_due() const;
     bool np_page_due() const;
     void np_page_step(Presenter& p);
-    bool move_retained(const Op& o, RetainedOps& out);
-    bool chrome_morph(const ChromeLook& l, const Chrome* ch) const;
-    int move_refused(const Op& o);
     void move_chrome_ahead(Presenter& p, int64_t& budget);
     int move_chrome_layers(bool leave, uint16_t* ls, int cap);
     int move_word(uint16_t id, int& k) const;
@@ -4956,10 +4951,6 @@ private:
         bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
         int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override;
         bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
-        bool paint(const Op& o, Canvas& c) const override;
-#ifdef FD_GL
-        bool retained(const Op& o, RetainedOps& out) const override;
-#endif
     };
     PageMove move_;
     MoveForms forms_ = MoveForms::board();

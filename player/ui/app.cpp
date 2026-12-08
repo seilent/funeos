@@ -29994,8 +29994,6 @@ int App::Twins::refused(const Op& o) const
 {
     App& a = *app;
     const FrameSources* s = a.gpu_show_src_;
-    if (s == &a.move_src_)
-        return a.move_refused(o);
     if (s == &a.np_rest_src_)
         return a.np_.np_refused(o);
     if (s != &a.home_src_ || o.kind != OpKind::Quad)
@@ -31896,8 +31894,6 @@ bool App::MoveSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
     return true;
 }
 
-bool App::MoveSrc::paint(const Op& o, Canvas& c) const { return app->move_paint(o, c); }
-
 bool App::MoveSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 {
     return id == kMvUnder && app->under_log_.span(v0, v1, r);
@@ -32957,52 +32953,6 @@ Rect texture_rect(Rect r)
     return r;
 }
 
-}
-
-bool App::MoveSrc::retained(const Op& o, RetainedOps& out) const { return app->move_retained(o, out); }
-
-bool App::move_retained(const Op& o, RetainedOps& out)
-{
-    if (np_move(move_.kind()))
-        return false;
-    if (o.kind != OpKind::Quad || o.id != kMoveArrive || !mv_.page_image)
-        return false;
-    if (o.a <= 0)
-        return true;
-    fx s = o.xf.scale > 0 ? o.xf.scale : kOne;
-    Rect d{fx_round(o.xf.x), fx_round(o.xf.y), fx_round(o.xf.x + fx_mul(s, fx_int(kPortraitW))),
-           fx_round(o.xf.y + fx_mul(s, fx_int(kPortraitH)))};
-    Op* fl = out.add(OpKind::Fill);
-    if (!fl)
-        return false;
-    fl->src = d.intersect(kScreen);
-    fl->rgb = o.rgb;
-    fl->a = 256;
-    fl->clip = o.clip;
-    Op* q = out.add(OpKind::Quad);
-    if (!q)
-        return false;
-    *q = o;
-    return true;
-}
-
-bool App::chrome_morph(const ChromeLook& l, const Chrome* ch) const
-{
-    return l.row_a > 0 || (ch && ch->moving(mv_.shown));
-}
-
-int App::move_refused(const Op& o)
-{
-    if (o.kind != OpKind::Paint || np_move(move_.kind()))
-        return 0;
-    if (o.id == kMoveHome)
-        return 1;
-    if (o.id != kMoveChrome && o.id != kMoveLeaveChrome)
-        return 0;
-    ChromeLook l;
-    Scope scope(page_fit(o.id == kMoveLeaveChrome ? mv_.from : mv_.to), "move");
-    Chrome* ch = chrome_look(o.id == kMoveLeaveChrome, l);
-    return chrome_morph(l, ch) ? 0 : 1;
 }
 
 void App::move_chrome_ahead(Presenter& p, int64_t& budget)
@@ -37486,6 +37436,17 @@ void App::move_ops(Frame& f, int64_t at)
                 o->blend = Blend::Copy;
                 o->rgb = palette(ui_scheme()).bg;
             }
+            if (m.page_image && o->a > 0)
+                if (Op* fl = f.add(OpKind::Fill, kMoveArriveFill)) {
+                    fx s = o->xf.scale > 0 ? o->xf.scale : kOne;
+                    Rect d{fx_round(o->xf.x), fx_round(o->xf.y), fx_round(o->xf.x + fx_mul(s, fx_int(kPortraitW))),
+                           fx_round(o->xf.y + fx_mul(s, fx_int(kPortraitH)))};
+                    fl->src = d.intersect(kScreen);
+                    fl->rgb = o->rgb;
+                    fl->a = 256;
+                    fl->clip = o->clip;
+                    std::rotate(f.ops + f.n - 2, f.ops + f.n - 1, f.ops + f.n);
+                }
         }
     }
     if (!m.thumb)
@@ -37640,99 +37601,6 @@ void App::move_ops(Frame& f, int64_t at)
     int keep = mv_.headrow.surface().h / kTurnBand * kTurnBand;
     if (head_clear(f, head_op + 1, f.n, keep))
         mv_.head_keep = keep;
-}
-
-Rect App::move_paint_bounds(const Op& o)
-{
-    const MoveCtx& m = mv_;
-    if (o.id == kMoveHome) {
-        Scope scope(Fit::Std, "home");
-        std::vector<Rec>& recs = paint_recs_;
-        home_recs(m.shown, recs);
-        int reach = px(tok::pressGlowDilate) + px(tok::pressGlow);
-        int dx = fx_round(move_.at(Part::Peek, Prop::X, m.shown));
-        Rect pk = peek_sprite_.r;
-        Rect b = watermark_rect().unite(home_ring_rect(home_view_px()));
-        b = b.unite(Rect{pk.x0 + dx, pk.y0, pk.x1 + dx, pk.y1});
-        for (const Rec& r : recs)
-            b = b.unite(r.r);
-        return b.grow(reach).intersect(kScreen);
-    }
-    ChromeLook l;
-    Scope scope(page_fit(o.id == kMoveLeaveChrome ? m.from : m.to), "move");
-    Chrome* ch = chrome_look(o.id == kMoveLeaveChrome, l);
-    int head = std_px(tok::pivotTop);
-    if (l.album)
-        return l.head.alpha > 0 ? Rect{0, 0, kPortraitW, head}.intersect(kScreen) : Rect{};
-    Rect b;
-    if (ch) {
-        if (!l.head.hidden)
-            b = Rect{0, l.head.dy, kPortraitW, l.head.dy + head};
-        int base = px(tok::page_pivotBaseline);
-        int pp = std::max(role::pivotActive.style().px, role::pivotInactive.style().px);
-        for (const ChromePart& p : l.piv)
-            if (!p.hidden)
-                b = b.unite(Rect{0, base + p.dy - 2 * pp, kPortraitW, base + p.dy + pp});
-    }
-    if (l.row_a > 0) {
-        int base = fx_round(m.row_y), rp = std::max(1, m.row_st.px);
-        b = b.unite(Rect{0, base - 2 * rp, kPortraitW, base + rp});
-    }
-    return b.intersect(kScreen);
-}
-
-bool App::move_paint(const Op& o, Canvas& c)
-{
-    prof::Scope pm(prof::MovePaint);
-    const MoveCtx& m = mv_;
-    const PageMove& v = move_;
-    int64_t at = m.shown;
-    if (o.id == kMoveHome) {
-        Scope scope(Fit::Std, "home");
-        std::vector<Rec>& recs = paint_recs_;
-        home_recs(at, recs);
-        fx ha = v.at(Part::Home, Prop::A, at), sa = v.at(Part::Sub, Prop::A, at);
-        bool word = !m.word.empty() && m.item >= 0;
-        for (size_t i = 0; i < recs.size(); i++) {
-            Rec& r = recs[i];
-            bool sel = word && (int)i == m.item;
-            fx a = ha;
-            if (sel)
-                a = m.to_home ? v.at(Part::Look, Prop::A, at) : (m.start_drawn ? kOne : 0);
-            r.a = alpha256(fx_mul(a, items_[i].alpha.at(at)));
-            r.v = alpha256(sel && m.to_home ? sa : fx_mul(ha, role::homeSubtitle.alpha));
-        }
-        int peek = alpha256(v.at(Part::Peek, Prop::A, at)), dx = fx_round(v.at(Part::Peek, Prop::X, at));
-        Rect pk = peek_sprite_.r;
-        peek_sprite_.r = Rect{pk.x0 + dx, pk.y0, pk.x1 + dx, pk.y1};
-        render_home(c, at, recs, true, alpha256(fx_mul(role::watermark.alpha, ha)), -1, peek, false,
-                    alpha256(fx_mul(ring_level(), ha)));
-        peek_sprite_.r = pk;
-        return true;
-    }
-    ChromeLook l;
-    Scope scope(page_fit(o.id == kMoveLeaveChrome ? m.from : m.to), "move");
-    Chrome* ch = chrome_look(o.id == kMoveLeaveChrome, l);
-    if (l.album) {
-        if (l.head.alpha > 0)
-            return draw_clipped(c, fonts_, role::albumHeader.std_style(), album_word(l.id),
-                                (std_to_px(tok::page_albumHeaderX) + 512) >> 10, std_px(tok::page_headerBaseline),
-                                alpha256(fx_mul(role::albumHeader.alpha, l.head.alpha)),
-                                {0, 0, kPortraitW, std_px(tok::pivotTop)}, {}, tok::color_pageHeader);
-        return true;
-    }
-    if (!ch)
-        return true;
-    ch->set_header_part(l.head);
-    for (int i = 0; i < ch->pivots(); i++)
-        ch->set_pivot_part(i, l.piv[(size_t)i]);
-    bool ok = ch->draw(c, fonts_, at);
-    ch->clear_parts();
-    if (l.row_a > 0)
-        ok = draw_clipped(c, fonts_, m.row_st, m.row_text, (m.row_x + 512) >> 10, fx_round(m.row_y), l.row_a,
-                          kScreen, {}, kWhite) &&
-             ok;
-    return ok;
 }
 
 Chrome* App::chrome_look(bool leave, ChromeLook& l)

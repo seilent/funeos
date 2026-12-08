@@ -519,6 +519,7 @@ App::App(Fonts& fonts, TileCache& tiles)
     np_rest_src_.np = &np_;
     pivot_src_.app = this;
     rest_src_.app = this;
+    sys_src_.app = this;
     home_src_.app = this;
 #ifdef FD_GL
     twins_.app = this;
@@ -9309,6 +9310,7 @@ void App::start_dark(int64_t now)
     off_ = true;
     off_at_ = sleep_from_ = now;
     black_pending_ = pl_dark_ = true;
+    black_held_ = black_posted_ = false;
     if (player_)
         player_->set_screen_off(true);
     log_info("funeos: screen off at start after a quiet install\n");
@@ -18327,31 +18329,67 @@ void App::render_form(Canvas& c, const char* header, const char* line)
 {
     c.set_clip(kScreen);
     page_ground(c, kScreen, ui_scheme());
-    Rect band{0, 0, kPortraitW, std_px(tok::headerBand)};
-    c.set_clip(band);
-    fonts_.draw(c, role::hubHeader.std_style(), header, (std_to_px(tok::hubEdge) + 512) >> 10,
-                std_px(tok::headerXHeightBottom), kWhite, alpha256(role::hubHeader.alpha));
-    c.set_clip(kScreen);
-    fonts_.draw(c, role::listCount.style(), line, to64(tok::hubEdge), px(tok::queueCountBaseline), kWhite,
-                alpha256(role::listCount.alpha));
+    form_head(c, header, 0, 0, 256);
+    form_line(c, line, 0, 0, 256);
 }
 
-void App::render_power(Canvas& c)
+bool App::form_head(Canvas& c, const char* header, int ox, int oy, int a)
 {
-    render_form(c, po_update_ ? "update" : "power", po_update_ ? "starting update" : "powering off");
+    Rect keep = c.clip();
+    c.set_clip(Rect{ox, oy, kPortraitW + ox, std_px(tok::headerBand) + oy}.intersect(keep));
+    bool done = fonts_.draw(c, role::hubHeader.std_style(), header, ((std_to_px(tok::hubEdge) + 512) >> 10) + ox * 64,
+                            std_px(tok::headerXHeightBottom) + oy, kWhite, alpha256(role::hubHeader.alpha) * a / 256);
+    c.set_clip(keep);
+    return done;
 }
+
+bool App::form_line(Canvas& c, const char* line, int ox, int oy, int a)
+{
+    return fonts_.draw(c, role::listCount.style(), line, to64(tok::hubEdge) + ox * 64, px(tok::queueCountBaseline) + oy,
+                       kWhite, alpha256(role::listCount.alpha) * a / 256);
+}
+
+const char* App::sys_header() const
+{
+    if (po_)
+        return po_update_ ? "update" : "power";
+    bool card = storage_form_ == StoreForm::Formatting || storage_form_ == StoreForm::WorkingCard ||
+                storage_form_ == StoreForm::Mounting;
+    return card ? "card" : "usb";
+}
+
+std::string App::sys_line() const
+{
+    if (po_)
+        return po_update_ ? "starting update" : "powering off";
+    if (storage_settled())
+        return "";
+    return storage_form_ == StoreForm::Mounting     ? mount_line()
+           : storage_form_ == StoreForm::Usb        ? "the host has the card"
+           : storage_form_ == StoreForm::Formatting ? "formatting"
+                                                    : "working";
+}
+
+bool App::storage_settled() const
+{
+    return (over_ == Over::Dialog || over_ == Over::Guard) && !over_moving_ && !over_closing_;
+}
+
+Rect App::sys_head_box() const { return {0, 0, kPortraitW, std_px(tok::headerBand)}; }
+
+Rect App::sys_line_box() const
+{
+    TextStyle ls = role::listCount.style();
+    int base = px(tok::queueCountBaseline);
+    return {0, base - fonts_.ink_ascent(ls.px) - 1, kPortraitW, base + fonts_.ink_descent(ls.px) + 1};
+}
+
+void App::render_power(Canvas& c) { render_form(c, sys_header(), sys_line().c_str()); }
 
 void App::render_storage(Canvas& c)
 {
-    bool card = storage_form_ == StoreForm::Formatting || storage_form_ == StoreForm::WorkingCard ||
-                storage_form_ == StoreForm::Mounting;
-    std::string line = storage_form_ == StoreForm::Mounting     ? mount_line()
-                       : storage_form_ == StoreForm::Usb        ? "the host has the card"
-                       : storage_form_ == StoreForm::Formatting ? "formatting"
-                                                                : "working";
-    bool settled = (over_ == Over::Dialog || over_ == Over::Guard) && !over_moving_ && !over_closing_;
-    render_form(c, card ? "card" : "usb", settled ? "" : line.c_str());
-    if (settled)
+    render_form(c, sys_header(), sys_line().c_str());
+    if (storage_settled())
         return;
     if (storage_form_ == StoreForm::Mounting) {
         draw_mount_band(c, now_, true);
@@ -18514,6 +18552,135 @@ Rect App::draw_mount_band(Canvas& c, int64_t now, bool whole)
 bool App::mount_due(int64_t now, bool pan) const
 {
     return mount_shown() && band_due(mount_band_, now, mount_fill(), mount_step(), pan);
+}
+
+namespace {
+
+constexpr uint16_t kSysOpGround = 8, kSysOpHead = 9, kSysOpLine = 10, kSysOpBlack = 11;
+
+}
+
+bool App::SysSrc::layer(uint16_t id, LayerRef& r) const
+{
+    if (id != kSysGround || !app->sys_ground_ver_)
+        return false;
+    r.s = app->sys_ground_.surface();
+    r.key = tok::key_layer;
+    r.fmt = LayerFmt::Opaque;
+    r.keyed = false;
+    r.gen = app->sys_ground_ver_;
+    r.bind = LayerBind::Still;
+    return true;
+}
+
+bool App::SysSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
+{
+    if (id != kSysGround)
+        return false;
+    rgb = blend_px(palette(ui_scheme()).bg, accent(ui_scheme()), gradient_a(row));
+    a = 256;
+    return true;
+}
+
+bool App::SysSrc::extent(uint16_t id, PaintedExt& e) const
+{
+    if (!app->po_ && !app->storage_)
+        return false;
+    if (id == kSysHead) {
+        e.r = app->sys_head_box();
+        e.version = app->sys_head_ver_;
+    } else if (id == kSysLine) {
+        e.r = app->sys_line_box();
+        e.version = app->sys_line_ver_;
+    } else {
+        return false;
+    }
+    e.bind = PaintedBind::Twin;
+    return true;
+}
+
+Painted App::SysSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const
+{
+    bool done = false;
+    if (id == kSysHead && v == app->sys_head_ver_ && (app->po_ || app->storage_))
+        done = app->form_head(c, app->sys_header(), ox, oy, a);
+    else if (id == kSysLine && v == app->sys_line_ver_ && (app->po_ || app->storage_))
+        done = app->form_line(c, app->sys_line().c_str(), ox, oy, a);
+    else
+        return Painted::Gone;
+    return done ? Painted::Done : Painted::Owed;
+}
+
+void App::sys_step()
+{
+    std::string head = sys_header(), line = sys_line();
+    uint64_t look = stamp_mix({(uint64_t)accent(ui_scheme()), (uint64_t)accent_off(), (uint64_t)scheme_gen()});
+    bool fresh = look != sys_look_;
+    sys_look_ = look;
+    if (fresh || head != sys_head_key_) {
+        sys_head_key_ = std::move(head);
+        sys_head_ver_++;
+    }
+    if (fresh || line != sys_line_key_) {
+        sys_line_key_ = std::move(line);
+        sys_line_ver_++;
+    }
+    if (fresh || !sys_ground_ver_) {
+        uint32_t bg = palette(ui_scheme()).bg, ac = accent(ui_scheme());
+        Canvas c(sys_ground_.surface());
+        for (int y = 0; y < kPortraitH; y++)
+            c.fill({0, y, 1, y + 1}, blend_px(bg, ac, gradient_a(y)));
+        sys_ground_ver_++;
+    }
+}
+
+void App::sys_ops(Frame& f)
+{
+    if (off_) {
+        f.reset(tok::color_black, "off", (int)phase_, (int)over_, kFrameFull);
+        if (Op* o = f.add(OpKind::Fill, kSysOpBlack)) {
+            o->src = kScreen;
+            o->rgb = tok::color_black;
+        }
+        return;
+    }
+    f.reset(palette(ui_scheme()).bg, "power", (int)phase_, (int)over_, page_full_ ? kFrameFull | kFrameRest : 0u);
+    sys_step();
+    if (Op* o = f.add(OpKind::Strip, kSysOpGround)) {
+        o->layer = kSysGround;
+        o->version = sys_ground_ver_;
+        o->src = kScreen;
+        o->a = 256;
+    }
+    if (Op* o = f.add(OpKind::Quad, kSysOpHead)) {
+        o->layer = kSysHead;
+        o->version = sys_head_ver_;
+        o->src = sys_head_box();
+    }
+    if (Op* o = f.add(OpKind::Quad, kSysOpLine)) {
+        o->layer = kSysLine;
+        o->version = sys_line_ver_;
+        o->src = sys_line_box();
+    }
+}
+
+fd::Shown App::sys_show(int64_t now, Presenter& p, Rect& d)
+{
+    Frame& f = backend_.next();
+    sys_ops(f);
+    FrameHooks hooks;
+    ShowOpts o;
+    o.commit = true;
+    o.nav = false;
+    o.extra = page_full_ ? kScreen : Rect{};
+    page_full_ = false;
+    fd::Shown s = show(f, sys_src_, p, now, hooks, o);
+    if (s == fd::Shown::Held && !o.extra.empty())
+        page_full_ = true;
+    if (s == fd::Shown::Cpu || s == fd::Shown::Gpu)
+        toast_tailed_ = true;
+    d = s == fd::Shown::Cpu ? f.damage : Rect{};
+    return s;
 }
 
 uint32_t App::ask_rescan()
@@ -22242,6 +22409,8 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::Healthy;
     if (!off_)
         return SleepBlock::ScreenOn;
+    if (black_posted_ || black_held_)
+        return SleepBlock::Wait;
     if (!menu && now - std::max(off_at_, sleep_from_) < kSleepAfterMs)
         return SleepBlock::Wait;
     if (playing && !lpa)
@@ -29365,6 +29534,7 @@ void App::screen_off(int64_t now)
     off_at_ = sleep_from_ = now;
     sleep_logged_ = false;
     black_pending_ = true;
+    black_held_ = black_posted_ = false;
     if (player_) {
         player_->save_now();
         player_->set_screen_off(true);
@@ -29431,8 +29601,10 @@ const char* App::animating_term(bool pan) const
     if (over_land_)
         return "over_land_";
 #endif
+    if (off_ && black_posted_)
+        return "off_ && black_posted_";
     if (off_)
-        return black_pending_ ? "off_: black_pending_" : nullptr;
+        return black_pending_ && !(black_held_ && backend_.holds_down()) ? "off_: black_pending_" : nullptr;
     if (po_ && over_ == Over::Volume)
         return (over_dirty_ || vol_.moving(now_) || !vol_.visible(now_))
                    ? "po_ && over_ == Over::Volume: over_dirty_ || vol_.moving(now_) || !..."
@@ -30059,6 +30231,8 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
 {
     if (id == kRestPage || id == kRestGround || layer_in(LayerBlock::Press, id))
         return &app.rest_src_;
+    if (layer_in(LayerBlock::Sys, id))
+        return &app.sys_src_;
     if (layer_in(LayerBlock::Home, id) || layer_in(LayerBlock::HomeItems, id) || layer_in(LayerBlock::QpPage, id) ||
         layer_in(LayerBlock::HomeParts, id))
         return &app.home_src_;
@@ -31279,7 +31453,7 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
     shows_++;
     o.seq = frame_seq_;
     o.tick = tick_ns_;
-    o.cpu = o.cpu || (nav_on() && !stack_.empty());
+    o.cpu = o.cpu || (nav_on() && !stack_.empty() && o.nav);
 #ifndef FD_ALSA
     if (shot_show_)
         shot_show_(f, AppSrc(*this, ops), o.cpu);
@@ -33212,7 +33386,7 @@ void App::gpu_pins()
     int n = 0;
     if (gpu_p_ && phase_ == Phase::Np && !move_.live() && stack_.size() <= 1)
         keys[n++] = (uint16_t)gl::MvB0;
-    backend_.pin(keys, n);
+    backend_.pin(keys, po_ ? 0 : n);
 }
 
 bool App::np_keys_owed() const
@@ -43016,14 +43190,17 @@ void App::frame_at(int64_t now, Presenter& p)
     if (!nav_was && !(phase_ == Phase::Np && strip_drawn_))
         nav_glyph_ = nav_custom();
     if (off_) {
-        if (black_pending_) {
-            p.begin_full();
-            Canvas c(p.draw_target());
-            c.fill(kScreen, tok::color_black);
-            p.present(kScreen);
-            backend_.direct(kScreen);
-            black_pending_ = false;
+        if (black_pending_ && !backend_.holds_down()) {
+            Rect d;
+            fd::Shown s = sys_show(now, p, d);
+            black_pending_ = s == fd::Shown::Held;
+            black_posted_ = s == fd::Shown::Gpu;
+            if (!d.empty())
+                p.present(d);
+        } else if (black_posted_) {
+            black_posted_ = !p.ready();
         }
+        black_held_ = black_pending_ && backend_.holds_down();
         return;
     }
     if (po_) {
@@ -43031,13 +43208,12 @@ void App::frame_at(int64_t now, Presenter& p)
             draw_overlay(now, p);
             return;
         }
-        gpu_cpu_tick();
-        if (page_full_) {
-            Canvas c(p.draw_target());
-            render_power(c);
-            page_full_ = full_ = front_dirty_ = false;
-            p.present(kScreen);
-            backend_.direct(kScreen);
+        if (page_full_ || backend_.due()) {
+            full_ = front_dirty_ = false;
+            Rect d;
+            sys_show(now, p, d);
+            if (!d.empty())
+                p.present(d);
         }
         return;
     }

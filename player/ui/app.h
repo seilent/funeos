@@ -269,6 +269,7 @@ enum class LayerBlock : uint8_t {
     HomeParts,
     Setup,
     Press,
+    Sys,
     Count
 };
 
@@ -276,7 +277,7 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
                                                             {80, 16},  {96, 16},  {112, 16}, {298, 15},
                                                             {313, 34}, {180, 8},  {188, 3},  {347, 3},
-                                                            {274, 11}};
+                                                            {274, 11}, {285, 8}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -325,6 +326,8 @@ template <class P, class = void> inline constexpr bool kRestFramed = false;
 template <class P> inline constexpr bool kRestFramed<P, std::void_t<decltype(P::kRestFrame)>> = P::kRestFrame;
 template <class P, class = void> inline constexpr bool kRestSynced = false;
 template <class P> inline constexpr bool kRestSynced<P, std::void_t<decltype(P::kRestSync)>> = P::kRestSync;
+static_assert(layer_in(LayerBlock::Sys, kSysHead) && layer_in(LayerBlock::Sys, kSysGround),
+              "the system screen layers sit in the Sys block");
 static_assert(layer_in(LayerBlock::Np, kNpBd0) && layer_in(LayerBlock::Np, kNpVar) &&
                   layer_in(LayerBlock::Tail, kTailNpTicks) && layer_in(LayerBlock::Tail, kTailNpStatus) &&
                   layer_in(LayerBlock::Tail, kTailNpShade),
@@ -1980,6 +1983,7 @@ public:
     int64_t last_input() const { return last_input_; }
     bool screen_on() const { return !off_; }
     int64_t screen_off_at() const { return off_at_; }
+    bool black_owed() const { return off_ && (black_pending_ || black_posted_); }
     void enter_power_off(bool update, int64_t now);
     bool power_shown() const { return po_; }
     bool power_update() const { return po_update_; }
@@ -2305,6 +2309,16 @@ private:
     bool open_leave(UsbLeave why, int64_t now);
     void show_note(SdNote n, int64_t now);
     void render_form(Canvas& c, const char* header, const char* line);
+    bool form_head(Canvas& c, const char* header, int ox, int oy, int a);
+    bool form_line(Canvas& c, const char* line, int ox, int oy, int a);
+    const char* sys_header() const;
+    std::string sys_line() const;
+    bool storage_settled() const;
+    Rect sys_head_box() const;
+    Rect sys_line_box() const;
+    void sys_step();
+    void sys_ops(Frame& f);
+    fd::Shown sys_show(int64_t now, Presenter& p, Rect& d);
     void render_storage(Canvas& c);
     std::string mount_line() const;
     BandStep mount_step() const;
@@ -4547,7 +4561,8 @@ private:
     bool toast_touch_ = false;
     fx toast_x_ = 0, toast_y_ = 0;
     int64_t toast_at_ = 0;
-    bool off_ = false, black_pending_ = false, led_ok_ = false, charge_ok_ = false, speed_ok_ = false;
+    bool off_ = false, black_pending_ = false, black_held_ = false, black_posted_ = false, led_ok_ = false,
+         charge_ok_ = false, speed_ok_ = false;
     Scheme scheme_want_ = Scheme::Dark;
     SleepFacts sleep_facts_;
     PreloadFacts pre_facts_;
@@ -5201,6 +5216,18 @@ private:
     };
     ToastSrc toast_src_;
     NpSrc np_rest_src_;
+    struct SysSrc : FrameSources {
+        App* app = nullptr;
+        bool layer(uint16_t id, LayerRef& r) const override;
+        bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
+        bool extent(uint16_t id, PaintedExt& e) const override;
+        Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
+    };
+    SysSrc sys_src_;
+    std::string sys_head_key_, sys_line_key_;
+    uint64_t sys_look_ = 0;
+    uint32_t sys_head_ver_ = 0, sys_line_ver_ = 0, sys_ground_ver_ = 0;
+    Buffer sys_ground_{1, kPortraitH};
     struct PivotSrc : FrameSources {
         App* app = nullptr;
         bool layer(uint16_t id, LayerRef& r) const override;

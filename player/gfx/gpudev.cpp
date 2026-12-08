@@ -298,6 +298,7 @@ void GpuDevice::gpu_service()
             for (const PoolBuf& b : pool_)
                 all = all && g.imported(b.id);
             gpu_up_ = all;
+            wake = wake || all;
         }
         bool screen = false;
         for (size_t li : lost) {

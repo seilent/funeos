@@ -40,8 +40,8 @@ ui/app.cpp|l.v = mip_view(b.surface(), nullptr, kScreen, tok::key_layer);|1
 ui/app.cpp|l.v = mip_view(s, nullptr, 0, 0, tok::key_layer);|1
 ui/app.cpp|np_source(now, true, tok::color_black, true);|1
 ui/app.cpp|colors.push_back(w == "off" ? kWhite : accent_for(atoi(w.c_str()), ui_scheme()));|1
-ui/app.cpp|std_px(tok::headerXHeightBottom), kWhite, alpha256(role::hubHeader.alpha));|1
-ui/app.cpp|fonts_.draw(c, role::listCount.style(), line, to64(tok::hubEdge), px(tok::queueCountBaseline), kWhite,|1
+ui/app.cpp|std_px(tok::headerXHeightBottom) + oy, kWhite, alpha256(role::hubHeader.alpha) * a / 256);|1
+ui/app.cpp|kWhite, alpha256(role::listCount.alpha) * a / 256);|1
 ui/app.cpp|fonts_.draw(c, is, "leave storage", to64(tok::hubEdge), base, kWhite, alpha256(sz().settingsItem.alpha));|1
 ui/app.cpp|kWhite, alpha256(role::listCount.alpha));|1
 ui/app.cpp|fonts_.draw(c, role::listCount.style(), "scanning", to64(tok::hubEdge), px(tok::page_countBaseline), kWhite,|1
@@ -62,10 +62,10 @@ ui/app.cpp|m.tile.mem.assign((size_t)grid * grid, LiveF::pack(tok::color_tile));
 ui/app.cpp|q->rgb = kWhite;|2
 ui/app.cpp|c.coverage(m, s.w, s.h, ox, oy, kWhite, a);|1
 ui/app.cpp|fill(kOverThumb, Rect{th.r.x0, th.r.y0 + l.dy, th.r.x1, th.r.y1 + l.dy}, kWhite,|1
-ui/app.cpp|o->rgb = tok::color_black;|2
+ui/app.cpp|o->rgb = tok::color_black;|3
 ui/app.cpp|c.blend(Rect{0, 0, w, h}, kWhite, alpha256(th.a));|1
 ui/app.cpp|Canvas(layer_[0].surface()).fill(kScreen, tok::color_black);|1
-ui/app.cpp|c.fill(kScreen, tok::color_black);|1
+ui/app.cpp|f.reset(tok::color_black, "off", (int)phase_, (int)over_, kFrameFull);|1
 ui/app.cpp|c.blend(Rect{0, px(NavBar::top()) + l.y, kPortraitW, kPortraitH + l.y}, tok::color_black,|1
 ui/app.cpp|if (!fonts_.draw(c, ss, items_[i].sub, to64(tok::homeTextX) + to64(tok::homeSubtitleX), base, kWhite,|1
 ui/appspage.cpp|draw_centered(c, glyphs_.ring(dot, stroke), tx + dot / 2, base - (cap + 1) / 2, kWhite, alpha256(tok::alpha_full));|1

@@ -47,7 +47,8 @@ struct Op {
     bool same(const Op& o) const;
 };
 
-constexpr uint32_t kFrameFull = 1, kFramePan = 2, kFrameFront = 4, kFrameFive = 8, kFrameParts = 16;
+constexpr uint32_t kFrameFull = 1, kFramePan = 2, kFrameFront = 4, kFrameFive = 8, kFrameParts = 16,
+                   kFrameRest = 32;
 
 struct DamageList {
     static constexpr int kMax = 16;

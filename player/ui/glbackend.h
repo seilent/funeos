@@ -111,7 +111,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160;
 
-inline constexpr std::array<GpuKeyDef, 50> kGpuIdDefs{{
+inline constexpr std::array<GpuKeyDef, 53> kGpuIdDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsSub, 1, false, GpuKind::Scratch},
@@ -137,6 +137,8 @@ inline constexpr std::array<GpuKeyDef, 50> kGpuIdDefs{{
     {kClsScreen, 1, false, GpuKind::Band},      {kClsScreen, 1, false, GpuKind::Band},
     {kClsScreen, 1, false, GpuKind::Band},      {kClsScreen, 1, false, GpuKind::Band},
     {kClsScreen, 1, false, GpuKind::Painted},   {kClsScreen, 1, false, GpuKind::Painted},
+    {kClsScreen, 2, false, GpuKind::Painted},   {kClsScreen, 2, false, GpuKind::Painted},
+    {kClsScreen, 1, false, GpuKind::Master},
 }};
 constexpr int kGpuIdKey0 = kGpuLastKey + 1, kGpuKeys = kGpuLastKey + (int)kGpuIdDefs.size();
 
@@ -299,6 +301,8 @@ constexpr std::array<int, kGpuClassesAll> gpu_class_counts()
 }
 
 inline constexpr std::array<int, kGpuClassesAll> kGpuClassCounts = gpu_class_counts();
+static_assert(kGpuClassCounts[(size_t)kClsScreen] >= kGpuProbeBufs + 7,
+              "the power off frame's id layers bind once the posted frame's keys drop");
 
 constexpr bool gpu_counts_hold()
 {
@@ -484,6 +488,7 @@ public:
     int64_t post_end(int64_t t0) const;
     bool gpu_off() const { return (p_ && p_->gpu_off()) || (twins_ && twins_->bad()); }
     bool gpu_ready() const { return p_ && p_->gpu_up(); }
+    bool holds_down() const { return board::kGlLoss == board::GlLoss::End && !(p_ && p_->gpu_up()); }
     void lost();
     FrameScratch& scratch() { return cpu_.scratch(); }
     const FrameScratch& scratch() const { return cpu_.scratch(); }
@@ -536,6 +541,7 @@ public:
     void warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n);
     void rest_step(int64_t spare);
     bool warm_owed() const;
+    bool warm_owed(WarmBy by) const;
     int64_t rest_spent() const { return ahead_used_ - rest_up_; }
     GpuStats stats() const;
     bool pan_fill(int s, const MipView& v, int avail, int budget, Rect hole);
@@ -691,7 +697,8 @@ private:
         int holds = 0;
         bool lost = false, moved = false;
         uint32_t run = 0, post = 0, first = 0;
-        bool post_stale = false, land = false, nostale_said = false, in_hold = false;
+        bool post_stale = false, land = false, nostale_said = false, in_hold = false, rest = false, waited = false,
+             rest_said = false;
         int posts = 0;
         int64_t lower = -1;
     };
@@ -763,10 +770,14 @@ private:
     void supersede(Rect r);
     bool open();
     bool resident(int key) const;
-    bool bind(int key, int tiers);
+    bool bind(int key, int tiers, bool quiet = false);
+    void say_short(int key);
     bool bind_packed(int key, int tiers);
     int claim(int cls, int tiers, int key);
-    bool make_room(int cls, int need, int tiers, int key);
+    bool make_room(int cls, int need, int tiers, int key, bool dry = false);
+    enum class Busy : uint8_t { Pool, Wait, Bound };
+    Busy busy_bind(int key);
+    bool set_owed(const WarmSet& w) const;
     int pack_of(int key) const;
     void evict(int key, int by = 0);
     void shrink();
@@ -882,7 +893,7 @@ private:
     uint32_t posted_seq_ = 0, frame_ = 0, pool_gen_ = 0;
     int64_t rest_up_ = 0;
     uint64_t warm_aside_ = 0;
-    bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false, warm_bind_ = false;
+    bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false, warm_bind_ = false, busy_now_ = false;
     mutable bool fmt_said_ = false;
     std::vector<std::pair<uint16_t, uint32_t>> id_ops_;
     uint16_t hold_ids_[16] = {};

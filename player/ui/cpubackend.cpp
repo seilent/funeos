@@ -279,6 +279,20 @@ bool CpuBackend::warm_owed() const
     return false;
 }
 
+bool CpuBackend::warm_owed(WarmBy by) const
+{
+    for (const WarmSet& s : sets_)
+        for (uint16_t id : s.ids) {
+            const FrameScratch::Window* w = sc_.window(id);
+            PaintedExt e;
+            if (s.by == by && w && w->warm &&
+                (window_owes(*w) ||
+                 (s.src->extent(id, e) && (e.version != w->version || e.epoch != w->epoch || e.opaque != w->opaque))))
+                return true;
+        }
+    return false;
+}
+
 bool CpuBackend::layer_whole(uint16_t layer, uint32_t version) const
 {
     const FrameScratch::Window* w = sc_.window(layer);

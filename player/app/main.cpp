@@ -15662,11 +15662,16 @@ int main(int argc, char** argv)
             prof::ev_open();
         }
         light.percent(app.prefs().brightness);
-        if (!app.screen_on() && lit && !app.animating()) {
+        if (!app.screen_on() && lit && !app.animating() && !app.black_owed()) {
             light.off();
             light_at = -1;
             p.sleep(true);
             lit = false;
+            dark = false;
+        } else if (!app.screen_on() && lit && !dark && app.black_owed()) {
+            light.off();
+            light_at = -1;
+            dark = true;
         } else if (app.screen_on() && !lit && !app.frame_held(now_ns() / 1000000)) {
             p.sleep(false);
 #ifdef FD_GL
@@ -15687,6 +15692,9 @@ int main(int argc, char** argv)
             }
             light_at = now_ns() / 1000000 + kLightDelayMs;
             lit = true;
+        } else if (app.screen_on() && lit && dark) {
+            light_at = now_ns() / 1000000 + kLightDelayMs;
+            dark = false;
         }
         if (light_at >= 0 && now_ns() / 1000000 >= light_at) {
             light.on();
@@ -15774,7 +15782,7 @@ int main(int argc, char** argv)
         close(link_dev);
         unlink((dirs.run + "/funeos-link.sock").c_str());
     }
-    pdown.exit(powered_off, lit, light_at);
+    pdown.exit(powered_off, lit && !dark, light_at);
     led.close(0);
     st.panel_end(p.pans());
     if (st.ring.live())

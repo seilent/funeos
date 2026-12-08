@@ -26,6 +26,7 @@ constexpr uint16_t kQpPage0 = 180, kQpPageIds = 8;
 constexpr uint16_t kLayerMenu = 1, kLayerQp = 2, kLayerMark = 3, kLayerPanRing = 4, kLayerHomeMark = 5,
                    kLayerHomeRing = 6, kLayerQpCut = 7, kLayerPeek = 8, kLayerGlow = 9, kLayerTileGlow = 11,
                    kLayerItem = 16, kLayerHomeHalo = 189, kLayerHomeDisc = 190;
+constexpr uint16_t kSysHead = 285, kSysLine = 286, kSysGround = 290;
 
 enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 
@@ -54,7 +55,7 @@ struct ShowOpts {
     bool commit = false;
     Rect extra;
     bool cpu_run_uploads = true;
-    bool cpu = false, land = false, cold = false, sole = false, hold_cpu = false;
+    bool cpu = false, land = false, cold = false, sole = false, hold_cpu = false, nav = true;
     uint32_t probe = 0;
     uint64_t seq = 0;
     int64_t lead = -1, tick = -1;
@@ -79,6 +80,7 @@ public:
     void warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n);
     void rest_step(int64_t spare);
     bool warm_owed() const;
+    bool warm_owed(WarmBy by) const;
     static constexpr int64_t rest_spent() { return 0; }
     bool layer_whole(uint16_t layer, uint32_t version) const;
     static constexpr bool pane_held(int, uint32_t, uint32_t) { return true; }
@@ -105,6 +107,7 @@ public:
     int warm_show(const Frame& f, const FrameSources& src, Surface to);
     static size_t lock_saver_code();
     static constexpr bool after() { return false; }
+    static constexpr bool holds_down() { return false; }
     void lost() {}
     FrameScratch& scratch() { return sc_; }
     const FrameScratch& scratch() const { return sc_; }

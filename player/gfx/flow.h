@@ -52,8 +52,15 @@ public:
     Flow& operator=(const Flow&) = delete;
 
     bool begin(const ItemRuns& r, const FlowLook& look, Arena& a, ReadVec<FlowPage>& index, std::function<void()> give);
+    bool reopen(const ItemRuns& r, const FlowLook& look, Arena& a, ReadVec<FlowPage>& index, uint32_t first,
+                uint32_t end, std::function<void()> give);
     FlowStep paginate();
     FlowStep lay(uint32_t page, FlowLaid& out);
+    void drop_lay()
+    {
+        lay_page_ = UINT32_MAX;
+        lay_out_ = nullptr;
+    }
     FlowStep paint(Canvas& c, const FlowLaid& l, int x, int y, uint32_t rgb, uint32_t& at);
     uint32_t first() const { return first_; }
     uint32_t pages() const { return index_ ? (done_ ? end_ : index_->n) - first_ : 0; }

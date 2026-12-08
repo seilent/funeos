@@ -95,6 +95,22 @@ bool Flow::begin(const ItemRuns& r, const FlowLook& look, Arena& a, ReadVec<Flow
     return true;
 }
 
+bool Flow::reopen(const ItemRuns& r, const FlowLook& look, Arena& a, ReadVec<FlowPage>& index, uint32_t first,
+                  uint32_t end, std::function<void()> give)
+{
+    if (!begin(r, look, a, index, std::move(give)))
+        return false;
+    if (first > end || end > index.n) {
+        part_ = ReadPart::Size;
+        done_ = true;
+        return false;
+    }
+    first_ = first;
+    end_ = end;
+    done_ = true;
+    return true;
+}
+
 uint32_t Flow::block_start(uint32_t i) const { return lead_ && i == 0 ? 0 : r_->block[i - (lead_ ? 1 : 0)].text; }
 
 uint32_t Flow::block_end(uint32_t i) const { return i + 1 < blocks() ? block_start(i + 1) : r_->text_n; }
@@ -762,7 +778,10 @@ FlowStep Flow::paint(Canvas& c, const FlowLaid& l, int x, int y, uint32_t rgb, u
     int64_t until = prof::mono_ns() + kWarmPassNs;
     while (at < l.n) {
         const FlowGlyph& q = l.g[at++];
-        fonts_.put_glyph(c, q.face, q.px, (int)q.gid, q.angle, x + q.x, y + q.y, rgb);
+        int reach = 2 * q.px + 2, gx = x + q.x, gy = y + q.y;
+        if (c.clip().intersect(Rect{gx - reach, gy - reach, gx + reach, gy + reach}).empty())
+            continue;
+        fonts_.put_glyph(c, q.face, q.px, (int)q.gid, q.angle, gx, gy, rgb);
         if (prof::mono_ns() >= until)
             return at < l.n ? FlowStep::More : FlowStep::Done;
     }

@@ -1860,7 +1860,7 @@ fix_card() {
     echo $blv 2> /dev/null > "$bl"
     rc=0
     bounded_for 90 "$r/usr/bin/funeos-fatck" --repair --claim "$r$part" --vol "$vol" --start "$start" \
-        --out "$d/fatfix.out" --log "$d/fatfix.log" --pend "$d/fatfix.pend" --side "$d" || rc=$?
+        --out "$d/fatfix.out" --log "$d/fatfix.log" --pend "$d/fatfix.pend" --side "$d" --bound 90000 || rc=$?
     say "card repair $part exit $rc"
     if [ "${1:-}" = cut ] && [ -n "$bleft" ]; then
         put "$d/fatfix.cut" "$vol" || say "card repair $part cut record not written"

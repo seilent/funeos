@@ -372,6 +372,7 @@ private:
     void mount_done(SdJob& j, const std::vector<std::pair<std::string, MountOpts>>& tries, bool need, bool ro_only,
                     bool wp);
     int repair_wanted(SdJob& j);
+    bool repair_due(const FatVolume& v) const;
     void read_volume();
     void repair_claimed(SdJob& j);
     void repair_poll();
@@ -434,6 +435,7 @@ private:
     int seen(const std::string& what) const;
     void see(const std::string& what);
     void check_note(SdNote n, bool always);
+    void artfix_end();
     bool orphan();
     void formatted(int code);
     bool capped(const std::string& cid, std::string* held) const;
@@ -498,7 +500,7 @@ private:
     bool fix_prog_ = false, fix_killed_ = false, fix_counted_ = false, ioend_pending_ = false;
     pid_t ioend_check_ = 0;
     FatVolume ioend_vol_;
-    bool reread_ = false, reread_need_ = false, reread_ro_ = false, rerun_ = false;
+    bool reread_ = false, reread_need_ = false, reread_ro_ = false, rerun_ = false, artfix_ = false;
     int64_t fix_until_ = 0;
     FatVolume fix_vol_;
     SdRun run_;

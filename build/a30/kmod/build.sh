@@ -160,6 +160,60 @@ PY
         sed -nE 's/^ *([0-9a-fA-F]{8,16} [A-Za-z] [^ ]+) *$/\1/p' > "$st/kallsyms" ||
         die "kallsyms-finder failed on $st/Image, $st/kallsyms.err"
     (( $(grep -c ' __ksymtab_' "$st/kallsyms") > 1000 )) || die "kallsyms-finder found too few exports in $st/Image"
+    python3 - "$st/Image" "$st/kallsyms" "$pins" <<'PY'
+import struct
+import sys
+
+img = open(sys.argv[1], "rb").read()
+syms = {"_text": [], "port_info_table": []}
+for line in open(sys.argv[2]):
+    f = line.split()
+    if len(f) == 3 and f[2] in syms:
+        syms[f[2]].append(int(f[0], 16))
+for n, a in syms.items():
+    if len(a) != 1:
+        sys.exit(f"build/a30/kmod/build.sh: {len(a)} kallsyms lines for {n}, want 1")
+base = syms["_text"][0]
+
+
+def off(a, n):
+    o = a - base
+    if o < 0 or o + n > len(img):
+        sys.exit(f"build/a30/kmod/build.sh: {a:08x} falls outside the Image")
+    return o
+
+
+want = {}
+for line in open(sys.argv[3]):
+    f = line.split()
+    if not f or f[0] != "port":
+        continue
+    if len(f) != 3 or not f[2].isdigit() or f[1] in want:
+        sys.exit(f"build/a30/kmod/build.sh: stock.txt line '{line.strip()}', want one 'port NAME SIZE' per name")
+    want[f[1]] = int(f[2])
+ports = {}
+e = syms["port_info_table"][0]
+while True:
+    o = off(e, 32)
+    p, = struct.unpack_from("<I", img, o)
+    if p == 0:
+        break
+    s = off(p, 1)
+    z = img.find(b"\0", s, s + 64)
+    name = img[s:z] if z > s else b""
+    if not name or not all(0x21 <= c < 0x7f for c in name):
+        sys.exit(f"build/a30/kmod/build.sh: the port_info_table entry at {e:08x} names no printable string within 64 bytes")
+    name = name.decode()
+    if name in ports:
+        sys.exit(f"build/a30/kmod/build.sh: port_info_table names {name} twice")
+    ports[name], = struct.unpack_from("<i", img, o + 12)
+    e += 32
+for n, z in want.items():
+    if ports.get(n) != z:
+        sys.exit(f"build/a30/kmod/build.sh: stock.txt pins port {n} at {z} bytes, port_info_table has {ports.get(n, 'no such port')}")
+rows = f"{' and '.join(f'{n} {z}' for n, z in want.items())} as the port rows pin" if want else "no port rows"
+print(f"build/a30/kmod/build.sh: port_info_table {len(ports)} ports, {rows}")
+PY
     while read -r k m sum; do
         [[ $k == module ]] || continue
         debugfs -R "dump /lib/modules/$m $st/modules/$m" "$sys" 2> /dev/null

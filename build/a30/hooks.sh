@@ -206,6 +206,8 @@ hook_kernel() {
             done
             [[ $(md5sum < "$km/stock/config" | cut -c1-32) == $(awk '$1 == "config" {print $3}' "$here/kmod/stock.txt") ]] ||
                 die "no $km/stock/config of the ZX300 2.02 kernel, run build/a30/fw.sh kmod"
+            [[ $(cut -d' ' -f1 "$km/stock/.src" 2> /dev/null) == $(md5sum < "$here/kmod/stock.txt" | cut -c1-32) ]] ||
+                die "the kmod stock stage did not run on this kmod/stock.txt, run build/a30/fw.sh kmod"
             [[ -f $stockfiles ]] || die "no $stockfiles"
             while read -r n m; do
                 [[ -n $n ]] || continue

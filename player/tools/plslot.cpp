@@ -98,10 +98,12 @@ int usage()
 {
     fprintf(stderr, "usage: funeos-plslot [--data DIR] list FILE...\n"
                     "       funeos-plslot [--data DIR] check FILE [--board BOARD --pin HEX]\n"
+                    "       funeos-plslot [--data DIR] check --back FILE\n"
+                    "       funeos-plslot [--data DIR] check --running FILE\n"
                     "       funeos-plslot [--data DIR] fit SIZE NEED\n"
                     "       funeos-plslot [--data DIR] pick\n"
-                    "       funeos-plslot [--data DIR] install [--quiet] [--card DIR] BOARD PATH VERSION SEQ "
-                    "SIZE MTIME NEED\n"
+                    "       funeos-plslot [--data DIR] install [--quiet | --back] [--card DIR] BOARD PATH VERSION "
+                    "SEQ SIZE MTIME NEED\n"
                     "       funeos-plslot [--data DIR] remove WHY\n"
                     "       funeos-plslot [--data DIR] clean\n");
     return kUsage;
@@ -614,6 +616,40 @@ std::string named(const PlStatement& st)
     return st.version + " " + std::to_string(st.seq) + " " + st.pin_version;
 }
 
+std::string raw_of(const PlStatement& st) { return st.body + std::string((const char*)st.sig, kSigLen); }
+
+bool allowed(const Unit& u, const PlStatement& st, const PrevLine& a)
+{
+    uint8_t h[kShaLen];
+    std::string raw = raw_of(st);
+    sha256(raw.data(), raw.size(), h);
+    return u.has_pin && u.has_seq && u.floor_ok && a.build == u.build && a.seq == st.seq &&
+           a.sha == hex(h, kShaLen) && st.seq > u.image_seq;
+}
+
+bool prev_allows(const Unit& u, const PlStatement& st)
+{
+    PrevLine p;
+    return prev_parse(line_of(data + "/player.prev"), p) && allowed(u, st, p);
+}
+
+bool back_allowed(const Unit& u, const PlStatement& st, std::string& line)
+{
+    PrevLine a, p;
+    if (!allow_parse(line_of(data + "/player.allow"), a) || !prev_parse(line_of(data + "/player.prev"), p) ||
+        a.build != p.build || a.seq != p.seq || a.sha != p.sha || !allowed(u, st, a))
+        return false;
+    line = allow_text(a) + "\n";
+    return true;
+}
+
+bool runs(const PlStatement& st)
+{
+    PlStatement now;
+    std::string raw;
+    return slot_read(now, raw) && raw == raw_of(st);
+}
+
 struct Scan {
     uint8_t sha[kShaLen] = {};
     int marks = 0;
@@ -733,8 +769,10 @@ int list(int argc, char** argv)
 
 int check(int argc, char** argv)
 {
-    if (argc != 3 && argc != 7)
+    bool back = argc == 4 && !strcmp(argv[2], "--back"), running = argc == 4 && !strcmp(argv[2], "--running");
+    if (argc != 3 && argc != 7 && !back && !running)
         return usage();
+    const char* file = back || running ? argv[3] : argv[2];
     Unit u;
     if (argc == 7) {
         if (strcmp(argv[3], "--board") || strcmp(argv[5], "--pin") || !*argv[4])
@@ -751,7 +789,7 @@ int check(int argc, char** argv)
     }
     struct stat fs;
     PlStatement st;
-    int fd = open_regular(argv[2], fs);
+    int fd = open_regular(file, fs);
     if (fd < 0)
         return done(kFile, word(kFile));
     std::string notes;
@@ -763,7 +801,7 @@ int check(int argc, char** argv)
     if (rc == kOk && kGlForm)
         rc = helper_check(fd, st, st.size + st.notes_size);
     close(fd);
-    if (rc == kOk)
+    if (rc == kOk && !(back ? prev_allows(u, st) : running && runs(st)))
         rc = seq_rc(u, st.seq);
     if (rc != kOk)
         return done(rc, word(rc));
@@ -1013,7 +1051,8 @@ int pick(int argc)
         return unread("seq");
     if (!u.floor_ok)
         return unread("floor");
-    if (seq_rc(u, st.seq) != kOk)
+    PrevLine a;
+    if (seq_rc(u, st.seq) != kOk && !(allow_parse(line_of(slot + "/allow"), a) && allowed(u, st, a)))
         return damaged("floor");
     if (u.trust.empty())
         return unread("trust");
@@ -1024,7 +1063,7 @@ struct Job {
     std::string board, path, version, card;
     uint32_t seq = 0;
     uint64_t size = 0, mtime = 0, need = 0;
-    bool quiet = false, card_arg = false;
+    bool quiet = false, back = false, card_arg = false;
 };
 
 int failed(int rc, const Job& j, const std::string& step)
@@ -1182,18 +1221,21 @@ int install_locked(const Job& j)
         if (!card_ok)
             return quit(kFile, j, "0");
     }
-    int dir = open(j.card.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    std::string from = !j.back                     ? j.card
+                       : fd::board::kPlayerKeepData ? data + "/player.back"
+                                                    : j.card + "/" + fd::kCardDir + "/player";
+    int dir = open(from.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     int in = dir < 0 ? -1 : open_regular(j.path, cs, dir);
     if (dir >= 0)
         close(dir);
     if (in < 0)
         return quit(kFile, j, "0");
     PlStatement st;
-    std::string notes;
+    std::string notes, allow;
     rc = (uint64_t)cs.st_size != j.size || (uint64_t)cs.st_mtime != j.mtime ? kChanged : statement(in, j.size, u, st);
     if (rc == kOk)
         rc = notes_check(in, st, notes);
-    if (rc == kOk)
+    if (rc == kOk && !(j.back && back_allowed(u, st, allow)))
         rc = seq_rc(u, st.seq);
     if (rc == kOk && (st.version != j.version || st.seq != j.seq))
         rc = kChanged;
@@ -1210,20 +1252,25 @@ int install_locked(const Job& j)
         close(in);
         return quit(kFile, j, "1");
     }
+    if (!allow.empty() && !rm_entry("player.allow")) {
+        close(in);
+        return failed(kFile, j, "1");
+    }
     info("install 1");
     idle_hold("1");
     PlStatement was;
     std::string old, next = data + "/player.prev.next";
-    bool had = slot_read(was, old), prev = had && was.seq < st.seq;
-    if (prev) {
+    bool had = slot_read(was, old), prev = had && was.seq < st.seq && allow.empty();
+    bool ok = allow.empty() || !had || left_add({hex(was.pin, kPinLen), was.version, was.seq});
+    if (ok && prev) {
         uint8_t h[kShaLen];
         sha256(old.data(), old.size(), h);
         std::string l = prev_text({u.build, was.version, hex(h, kShaLen), was.seq}) + "\n";
-        if (!rm_entry("player.prev.next.tmp") || !fd::write_atomic(next, l.data(), l.size(), next + ".tmp", 0600)) {
-            close(in);
-            return failed(kFile, j, "2");
-        }
-    } else if (!had && !rm_entry("player.prev")) {
+        ok = rm_entry("player.prev.next.tmp") && fd::write_atomic(next, l.data(), l.size(), next + ".tmp", 0600);
+    } else if (ok && !had && allow.empty()) {
+        ok = rm_entry("player.prev");
+    }
+    if (!ok) {
         close(in);
         return failed(kFile, j, "2");
     }
@@ -1305,6 +1352,8 @@ int install_locked(const Job& j)
         !fd::write_atomic(fresh + "/statement", raw.data(), raw.size(), fresh + "/statement.tmp", 0600) ||
         !fd::write_atomic(fresh + "/notes", notes.data(), notes.size(), fresh + "/notes.tmp", 0600) ||
         !fd::write_atomic(fresh + "/used", used.data(), used.size(), fresh + "/used.tmp", 0600) ||
+        (!allow.empty() &&
+         !fd::write_atomic(fresh + "/allow", allow.data(), allow.size(), fresh + "/allow.tmp", 0600)) ||
         !fd::fsync_dir(fresh))
         return failed(kFile, j, "6");
     info("install 6");
@@ -1341,8 +1390,10 @@ int install(int argc, char** argv)
     j.card = root + fd::board::kMount;
     int at = 2;
     for (; at < argc && argv[at][0] == '-'; at++) {
-        if (!strcmp(argv[at], "--quiet") && !j.quiet) {
+        if (!strcmp(argv[at], "--quiet") && !j.quiet && !j.back) {
             j.quiet = true;
+        } else if (!strcmp(argv[at], "--back") && !j.back && !j.quiet) {
+            j.back = true;
         } else if (!strcmp(argv[at], "--card") && at + 1 < argc && abs_ok(argv[at + 1])) {
             j.card = argv[++at];
             j.card_arg = true;
@@ -1358,7 +1409,8 @@ int install(int argc, char** argv)
     j.version = argv[4];
     if (j.board != fd::board::kName || !rel_path(j.path) || !version_ok(j.version) || !digits(argv[5], 10, seq) ||
         seq > 0xffffffffull || !digits(argv[6], 20, j.size) || !digits(argv[7], 20, j.mtime) ||
-        !digits(argv[8], 12, j.need))
+        !digits(argv[8], 12, j.need) ||
+        (j.back && j.path != pl_back_name(fd::board::kName, 1) && j.path != pl_back_name(fd::board::kName, 2)))
         return usage();
     j.seq = (uint32_t)seq;
     hold = line_of(data + "/dev/plhold");

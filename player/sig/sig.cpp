@@ -682,6 +682,11 @@ std::string pl_store_version(const std::string& name, const char* board)
     return version_ok(v) ? v : "";
 }
 
+std::string pl_back_name(const char* board, int n)
+{
+    return std::string(board) + "-player-back-" + std::to_string(n) + ".fnpl";
+}
+
 #ifndef _WIN32
 
 namespace {

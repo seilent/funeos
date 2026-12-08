@@ -253,7 +253,7 @@ int rescue_sheet(const SetSpec& s, int cur, std::vector<std::string>& items, std
     return mark;
 }
 
-static_assert(kPlslotIface == 3 && kDatafwIface == 1);
+static_assert(kPlslotIface == 4 && kDatafwIface == 1);
 
 bool rescue_toast(const std::string& id, const std::string& title, const VerbDone& d, std::string& line,
                   std::string& sub)
@@ -549,7 +549,7 @@ void unread_rows(FwList& L)
     }
 }
 
-static_assert(kHandoffIface == 2);
+static_assert(kHandoffIface == 3);
 
 bool rescue_hand(const RescueArgs& a, std::string& why)
 {
@@ -881,6 +881,7 @@ void Rescue::working(int64_t now)
     int64_t s = std::max<int64_t>(0, now - run_.started()) / 1000;
     const RescueRow* r = rescue_row(verb_id_.c_str());
     bool card = verb_id_ == "restoretar" || verb_id_ == "plinstall" ||
+                (verb_id_ == "plback" && !board::kPlayerKeepData) ||
                 (r && r->helper && strcmp(r->helper, kCardfw) == 0);
     std::string line = verb_id_ == "plbattery" ? "working"
                      : !run_.writing()         ? "reading the card"
@@ -1107,11 +1108,12 @@ void Rescue::hand_go(int64_t now)
     if (args_.entry == "player") {
         hand_ = false;
         std::string t = "fune " + args_.version;
-        const char* q = !view_.card ? "card" : !image_why_.empty() ? "rescue" : nullptr;
+        bool card = view_.card || (args_.back && board::kPlayerKeepData);
+        const char* q = !card ? "card" : !image_why_.empty() ? "rescue" : nullptr;
         if (args_.quiet && q) {
             quiet_mark(env_.run, args_, q);
             exit_ = kRescueStart;
-        } else if (!view_.card) {
+        } else if (!card) {
             refuse(t + " not installed", card_line(card_), now);
         } else if (!image_why_.empty()) {
             refuse(t + " not installed", image_why_, now);
@@ -1299,7 +1301,7 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
     case Job::Battery: {
         if (d.known && d.rc == 0 && !d.bound) {
             slot_was_ = slot_statement(env_.data);
-            if (verb(Job::Install, rescue_row(args_.quiet ? "plquiet" : "plinstall"),
+            if (verb(Job::Install, rescue_row(args_.quiet ? "plquiet" : args_.back ? "plback" : "plinstall"),
                      {args_.image, args_.version, args_.seq, args_.size, args_.mtime, args_.need}, title_, now))
                 return;
             if (!args_.quiet) {

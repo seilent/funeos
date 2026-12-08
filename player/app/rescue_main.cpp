@@ -50,7 +50,7 @@ int usage()
                     "       funeos-rescue --rescue firmware --known-good B\n"
                     "       funeos-rescue --rescue keepk --version V --seq S --size N --mtime T --build B --image P\n"
                     "       funeos-rescue --rescue player --version V --seq S --size N --mtime T --need N --image P "
-                    "[--quiet]\n"
+                    "[--quiet | --back]\n"
 #ifndef FD_ALSA
                     "       funeos-rescue --shot PATH PAGE\n"
 #endif
@@ -524,8 +524,10 @@ int main(int argc, char** argv)
             a.ums = true;
         else if (s == "--why" && !held && i + 1 < argc)
             a.why = argv[++i];
-        else if (s == "--quiet" && mode == "--rescue" && !a.quiet)
+        else if (s == "--quiet" && mode == "--rescue" && !a.quiet && !a.back)
             a.quiet = true;
+        else if (s == "--back" && mode == "--rescue" && !a.back && !a.quiet)
+            a.back = true;
         else if (mode == "--rescue" && a.entry.empty() && s.compare(0, 2, "--") != 0)
             a.entry = s;
         else if (std::string* f = mode == "--rescue" && i + 1 < argc ? hand_field(a, s) : nullptr; f && f->empty())
@@ -550,7 +552,7 @@ int main(int argc, char** argv)
     if (mode == "--shot" && argc == 4)
         return open_fonts(fonts) ? shot(fonts, argv[2], argv[3]) : 1;
 #endif
-    if (mode != "--rescue" || a.entry.empty() || (a.quiet && a.entry != "player"))
+    if (mode != "--rescue" || a.entry.empty() || ((a.quiet || a.back) && a.entry != "player"))
         return usage();
     if (!open_fonts(fonts))
         return 1;

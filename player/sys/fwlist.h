@@ -27,7 +27,7 @@ struct FwImage {
     int64_t size = -1, mtime = -1;
     bool older = false, test = false, id = false, cardfw = false, rescue = false;
     bool root = false, known = false, running = false, damaged = false, update = false, package = false;
-    bool lines_bad = false;
+    bool lines_bad = false, back = false;
 };
 
 struct FwRecord {

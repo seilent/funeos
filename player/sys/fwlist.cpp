@@ -548,7 +548,7 @@ std::string fw_keep_handoff(const FwImage& m)
            std::to_string(m.mtime) + " " + m.build + " " + m.name;
 }
 
-static_assert(kPlslotIface == 3);
+static_assert(kPlslotIface == 4);
 
 bool fw_pl_read(const std::string& line, FwImage& m)
 {
@@ -627,19 +627,22 @@ std::string fw_pl_why(const std::string& w, const std::string& pin)
                                                 : "the file did not read";
 }
 
-static_assert(kHandoffIface == 2);
+static_assert(kHandoffIface == 3);
 
 std::string fw_pl_handoff(const FwImage& m, uint64_t need, bool quiet)
 {
-    std::string head = quiet ? std::string(kHandoffQuiet) + " " : std::string("player ");
+    std::string head = m.back ? std::string(kHandoffBack) + " "
+                       : quiet  ? std::string(kHandoffQuiet) + " "
+                                : std::string("player ");
     return head + m.version + " " + std::to_string(m.seq) + " " + std::to_string(m.size) + " " +
            std::to_string(m.mtime) + " " + std::to_string(need) + " " + m.name;
 }
 
 bool fw_pl_install(const std::string& line)
 {
-    std::string quiet = std::string(kHandoffQuiet) + " ", player = "player ";
-    return line.compare(0, player.size(), player) == 0 || line.compare(0, quiet.size(), quiet) == 0;
+    std::string quiet = std::string(kHandoffQuiet) + " ", back = std::string(kHandoffBack) + " ", player = "player ";
+    return line.compare(0, player.size(), player) == 0 || line.compare(0, quiet.size(), quiet) == 0 ||
+           line.compare(0, back.size(), back) == 0;
 }
 
 std::vector<FwChange> fw_changes(const std::string& text)

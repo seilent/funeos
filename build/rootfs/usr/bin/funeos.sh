@@ -128,7 +128,7 @@ rmode=0
 resc=
 rwhy=
 dwhy=
-hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg= hneed= hq= rq=
+hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg= hneed= hq= hb= rq=
 pbin= pver= pline= pst=
 rums=0
 rlogo=0
@@ -1371,9 +1371,10 @@ plresult() {
 }
 
 plinstall() {
-    local l="$1" rc=0 h x m y w q= cdir= own=
+    local l="$1" rc=0 h x m y w q= b= cdir= own=
     case $l in
         "install "*) l="player ${l#install }" ;;
+        "back "*) b=1 ;;
         *) q=1 ;;
     esac
     if ! hand_read "$l"; then
@@ -1381,21 +1382,23 @@ plinstall() {
         [ -z "$q" ] || quiet_mark handoff "$1"
         return 0
     fi
-    while read -r x m y x; do
-        [ "$m" = "$asd" ] && cdir=$asd
-    done < "$r/proc/mounts"
-    if [ -z "$cdir" ] && [ -e "$r/dev/mmcblk1p1" ] && fmtpend mmcblk1; then
-        mkdir -p "$t/mnt-pkg"
-        for x in vfat exfat; do
-            [ -z "$cdir" ] && [ $hung = 0 ] &&
-                bounded "$r/bin/mount" -t $x -o ro,nodev,nosuid,noexec "$r/dev/mmcblk1p1" "$t/mnt-pkg" &&
-                cdir=$t/mnt-pkg own=1
-        done
-    fi
-    if [ -z "$cdir" ]; then
-        say "exit $status, fune $hver not installed, the card not read"
-        plresult card "$q" "$1"
-        return 0
+    if [ -z "$b" ] || [ ! -e "$r/etc/funeos/keepdata" ]; then
+        while read -r x m y x; do
+            [ "$m" = "$asd" ] && cdir=$asd
+        done < "$r/proc/mounts"
+        if [ -z "$cdir" ] && [ -e "$r/dev/mmcblk1p1" ] && fmtpend mmcblk1; then
+            mkdir -p "$t/mnt-pkg"
+            for x in vfat exfat; do
+                [ -z "$cdir" ] && [ $hung = 0 ] &&
+                    bounded "$r/bin/mount" -t $x -o ro,nodev,nosuid,noexec "$r/dev/mmcblk1p1" "$t/mnt-pkg" &&
+                    cdir=$t/mnt-pkg own=1
+            done
+        fi
+        if [ -z "$cdir" ]; then
+            say "exit $status, fune $hver not installed, the card not read"
+            plresult card "$q" "$1"
+            return 0
+        fi
     fi
     h=$hung
     bounded_for 10 sh "$r/usr/libexec/funeos-datafw" battery || rc=$?
@@ -1409,7 +1412,8 @@ plinstall() {
     pst=$(slot_id)
     echo $blv 2> /dev/null > "$bl"
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "installing fune $hver"
-    plslot 300 install ${q:+--quiet} --card "$cdir" "$board" "$himg" "$hver" "$hseq" "$hsize" "$hmt" "$hneed" || rc=$?
+    plslot 300 install ${q:+--quiet} ${b:+--back} ${cdir:+--card "$cdir"} "$board" "$himg" "$hver" "$hseq" "$hsize" \
+        "$hmt" "$hneed" || rc=$?
     [ -z "$own" ] || bounded "$r/bin/umount" "$t/mnt-pkg"
     slot_reset
     pst=
@@ -2762,7 +2766,7 @@ settle() {
 
 hand_read() {
     local l=$1 v p=
-    hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg= hneed= hq=
+    hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg= hneed= hq= hb=
     case $l in
         "firmware known-good "*)
             v=${l#firmware known-good }
@@ -2780,6 +2784,7 @@ hand_read() {
         "keepk "*) l=${l#keepk } ;;
         "player "*) l=${l#player } p=1 ;;
         "quiet "*) l=${l#quiet } p=1 hq=1 ;;
+        "back "*) l=${l#back } p=1 hb=1 ;;
         *) return 1 ;;
     esac
     case $l in *" "*" "*" "*" "*" "?*) ;; *) return 1 ;; esac
@@ -3318,10 +3323,11 @@ rpass() {
         set -- "$@" --version "$hver" --seq "$hseq" --size "$hsize" --mtime "$hmt" --need "$hneed" --image "$himg"
         [ -z "$hq" ] || set -- "$@" --quiet
         [ -z "$hq" ] || rq="quiet $hver $hseq"
+        [ -z "$hb" ] || set -- "$@" --back
     fi
     if [ "$e" = firmware ] || [ "$e" = keepk ] || [ "$e" = player ]; then
         resc=menu
-        hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg= hneed= hq=
+        hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg= hneed= hq= hb=
     fi
     [ -z "$rwhy" ] || set -- "$@" --why "$rwhy"
     [ -n "$pst" ] || ! data_up || pst=$(slot_id)
@@ -3703,7 +3709,7 @@ launch() {
                 continue
             fi
             case $fam:$hand in
-                "a105:install "* | "a105:quiet "*)
+                "a105:install "* | "a105:quiet "* | "a105:back "*)
                     put_n 0
                     plinstall "$hand"
                     continue

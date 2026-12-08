@@ -3405,7 +3405,7 @@ void ArtService::upd_recover()
         log_info("funeos: update part at full length checked and stored\n");
 }
 
-static_assert(kPlslotIface == 3);
+static_assert(kPlslotIface == 4);
 
 constexpr bool kPkgGl = board::kBackend == board::BackendKind::Gl;
 

@@ -4368,7 +4368,7 @@ void ArtService::lrc_job(LrcJob& j)
         d.flags.push_back({id, lrc_have(base, f.plain), f.source == LrcSource::Store ? (int)lrc_level(f.lines) : -1,
                            f.isrc, f.from, f.want});
         if (j.fetch && j.kind == LrcJob::Probe)
-            fetch_recs(key, (uint32_t)d.flags.size() - 1, d);
+            fetch_recs((uint8_t)FetchKind::Lyrics, key, (uint32_t)d.flags.size() - 1, d);
         if (j.fetch && j.kind == LrcJob::Probe && j.namer)
             j.namer->name(*s, t, d.flags.back());
         if (j.kind == LrcJob::Get) {
@@ -4376,6 +4376,8 @@ void ArtService::lrc_job(LrcJob& j)
             d.plain = std::move(f.plain);
         }
     }
+    for (size_t i = 0; j.fetch && j.kind == LrcJob::Probe && i < j.asks.size(); i++)
+        ask_state(j.asks[i], (uint32_t)(d.flags.size() + i), d);
     if ((j.kind == LrcJob::Put || j.kind == LrcJob::PutIfAbsent) && d.code == LrcCode::Ok)
         stat_card();
     note_fill();
@@ -4387,8 +4389,9 @@ void ArtService::lrc_job(LrcJob& j)
 bool ArtService::fetch_job(LrcJob& j, LrcDone& d)
 {
     const Snapshot* s = j.snap.get();
-    uint64_t key = s && !j.tracks.empty() ? track_store_key(*s, j.tracks[0]) : 0;
-    uint8_t lk = (uint8_t)FetchKind::Lyrics;
+    bool lyr = j.item == FetchKind::Lyrics;
+    uint64_t key = !lyr ? j.key : s && !j.tracks.empty() ? track_store_key(*s, j.tracks[0]) : 0;
+    uint8_t lk = (uint8_t)j.item;
     if (!key || !tabs_.on) {
         d.code = LrcCode::Busy;
         return false;
@@ -4407,7 +4410,7 @@ bool ArtService::fetch_job(LrcJob& j, LrcDone& d)
     bool ro = false;
     d.read = j.reader ? j.reader->read(j.status, j.data, text, ro) : FetchVerdict::Empty;
     std::string().swap(j.data);
-    if (d.read == FetchVerdict::Text) {
+    if (d.read == FetchVerdict::Text && lyr) {
         j.kind = d.kind = LrcJob::PutIfAbsent;
         j.text = std::move(text);
         j.ro = ro;
@@ -4419,11 +4422,10 @@ bool ArtService::fetch_job(LrcJob& j, LrcDone& d)
     return false;
 }
 
-void ArtService::fetch_recs(uint64_t key, uint32_t at, LrcDone& d)
+void ArtService::fetch_recs(uint8_t lk, uint64_t key, uint32_t at, LrcDone& d)
 {
     if (!tabs_.on)
         return;
-    uint8_t lk = (uint8_t)FetchKind::Lyrics;
     FetchRec m;
     if (tabs_.marks.get(lk, key, 0, m)) {
         d.recs.push_back(m);
@@ -4436,6 +4438,26 @@ void ArtService::fetch_recs(uint64_t key, uint32_t at, LrcDone& d)
             d.recs.push_back(r);
             d.of.push_back(at);
         }
+}
+
+void ArtService::ask_state(const FetchRec& a, uint32_t at, LrcDone& d)
+{
+    int8_t h = 0;
+    if (a.kind == (uint8_t)FetchKind::Cover) {
+        h = !cover_ix_.ready() ? -1 : cover_ix_.has(a.key) ? 1 : 0;
+    } else {
+        PushCode g = artists_ ? walk_gate() : PushCode::Failed;
+        int ub = g == PushCode::Ok ? store_.unit_block(a.key) : 0;
+        if (g != PushCode::Ok)
+            h = g == PushCode::Busy ? -1 : 1;
+        else if (store_.drawn(a.key).key || store_.source(a.key) || store_.blocked(a.key) || ub > 0)
+            h = 1;
+        else
+            h = ub < 0 ? -1 : 0;
+    }
+    d.holds.push_back(h);
+    if (!h)
+        fetch_recs(a.kind, a.key, at, d);
 }
 
 uint64_t ArtService::track_store_key(const Snapshot& s, uint32_t t)
@@ -5127,15 +5149,18 @@ void ArtService::import(const std::string& id, const std::string& ref, const std
 }
 
 void ArtService::import_unit(const std::string& source, const std::string& ref, const std::string& name,
-                             const std::string& credit, std::vector<uint8_t>&& bytes)
+                             const std::string& credit, const std::string& card, std::vector<uint8_t>&& bytes,
+                             std::vector<std::string> deny)
 {
     PushJob j;
     j.kind = PushJob::UnitImport;
     j.ref = ref;
+    j.card = card;
     j.head.name = name;
     j.head.source = source;
     j.head.credit = credit;
     j.bytes = std::move(bytes);
+    j.deny = std::move(deny);
     push(std::move(j));
 }
 
@@ -5198,10 +5223,23 @@ void ArtService::publish_blocks()
     blocked_ = std::move(b);
 }
 
+bool unit_fits(int w, int h, int bw, int bh)
+{
+    int64_t fw = std::min(bw, kUnitFloorW), fh = std::min(bh, kUnitFloorH);
+    if (w <= 0 || h <= 0 || fw <= 0 || fh <= 0)
+        return false;
+    bool wide = (int64_t)w * fh > (int64_t)h * fw;
+    int64_t cw = wide ? std::max<int64_t>(1, (int64_t)h * fw / fh) : w;
+    int64_t ch = wide ? h : std::max<int64_t>(1, (int64_t)w * fh / fw);
+    return cw >= fw && ch >= fh;
+}
+
 PushCode ArtService::import_job(PushJob& j)
 {
     imports_++;
     bool unit = j.kind == PushJob::UnitImport;
+    if (unit && !card_is(j.card))
+        return PushCode::Busy;
     if (unit && j.bytes.size() > kSrcMaxBytes)
         return PushCode::TooBig;
     auto clean = [](const std::string& s) {
@@ -5227,6 +5265,14 @@ PushCode ArtService::import_job(PushJob& j)
         !(unit ? unit_source(j.head.source) : svc_source(j.head.source)) ||
         !jpeg_info(j.bytes.data(), j.bytes.size(), w, h, progressive))
         return PushCode::BadValue;
+    if (unit && !unit_fits(w, h, bd_w_, bd_h_))
+        return PushCode::BadValue;
+    if (!j.deny.empty()) {
+        uint8_t sum[sig::kShaLen];
+        sig::sha256(j.bytes.data(), j.bytes.size(), sum);
+        if (std::find(j.deny.begin(), j.deny.end(), hex_of(sum, sizeof sum)) != j.deny.end())
+            return PushCode::BadValue;
+    }
     uint64_t key = artist_key(j.head.name);
     const ArtistEntry* src = store_.source(key);
     auto art = std::find_if(store_.entries().begin(), store_.entries().end(),

@@ -171,10 +171,15 @@ struct PushJob {
     uint32_t id = 0, push = 0, offset = 0, crc = 0;
     ImgHead head;
     std::vector<uint8_t> bytes;
-    std::string name, ref;
+    std::string name, ref, card;
     int64_t at = 0;
     bool hide = false;
+    std::vector<std::string> deny;
 };
+
+constexpr int kUnitFloorW = 360, kUnitFloorH = 480;
+
+bool unit_fits(int w, int h, int bw, int bh);
 
 struct ImportDone {
     std::string id, ref;
@@ -224,7 +229,8 @@ struct LrcJob {
     uint32_t raw = 0, crc = 0;
     bool doc = false, check = false, fetch = false, ro = false;
     FetchSrc src = FetchSrc::None;
-    uint64_t req = 0;
+    FetchKind item = FetchKind::Lyrics;
+    uint64_t req = 0, key = 0;
     int64_t at = 0, wall = 0;
     std::vector<FetchRec> asks, gives;
     std::shared_ptr<FetchReader> reader;
@@ -256,6 +262,7 @@ struct LrcDone {
     std::vector<uint32_t> of;
     uint32_t taken = 0;
     std::vector<uint32_t> hist;
+    std::vector<int8_t> holds;
     FetchVerdict read = FetchVerdict::More;
 };
 
@@ -571,7 +578,8 @@ public:
     void import(const std::string& id, const std::string& ref, const std::string& name, std::vector<uint8_t>&& bytes);
     bool take_import(ImportDone& out);
     void import_unit(const std::string& source, const std::string& ref, const std::string& name,
-                     const std::string& credit, std::vector<uint8_t>&& bytes);
+                     const std::string& credit, const std::string& card, std::vector<uint8_t>&& bytes,
+                     std::vector<std::string> deny = {});
     bool pushing() const { return pushing_.load(); }
     bool block_svc(const std::string& name);
     bool block_phone(const std::string& name, uint32_t crc);
@@ -812,7 +820,8 @@ private:
     void phone_del(uint64_t key, uint64_t was);
     void skip_job(const LrcJob& j, LrcDone& d);
     bool fetch_job(LrcJob& j, LrcDone& d);
-    void fetch_recs(uint64_t key, uint32_t at, LrcDone& d);
+    void fetch_recs(uint8_t kind, uint64_t key, uint32_t at, LrcDone& d);
+    void ask_state(const FetchRec& a, uint32_t at, LrcDone& d);
     bool store_room(StoreIndex& ix, StoreCut& c, uint64_t cap, uint64_t keep, uint64_t add, const Snapshot& s);
     bool stores_ready() const { return lrc_ix_.ready() && cover_ix_.ready() && !naming_; }
     LrcCode cover_put(LrcJob& j);

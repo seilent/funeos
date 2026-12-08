@@ -391,3 +391,5 @@ nav v1,r1,a105 navmoves-t7 np:{0+55}:navon:accentoff
 nav v1,r1,a105 navmoves-t8 t8:{0+55}:4:navon:accentoff
 nav v1,r1,a105 navmoves-t7-hub play-open:{0+55}:hub-row:navon:accentoff
 nav v1,r1,a105 navmoves-t7-artist play-open:{0+55}:artist-ring:navon:accentoff
+nav v1,r1,a105 navmoves-t7-album play-open:{0+55}:album-row:navon:accentoff
+nav v1,r1,a105 navmoves-t8-artist t8artist:{0+55}:navon:accentoff

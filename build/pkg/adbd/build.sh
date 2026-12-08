@@ -162,10 +162,10 @@ build() {
 }
 
 case $what in
-    a64 | mips) archs=("$what") ;;
-    all) archs=(a64 mips) ;;
+    a64 | mips | a32) archs=("$what") ;;
+    all) archs=(a64 mips a32) ;;
     src) archs=() ;;
-    *) echo "adbd/build.sh: $what, want a64, mips, all or src" >&2; exit 2 ;;
+    *) echo "adbd/build.sh: $what, want a64, mips, a32, all or src" >&2; exit 2 ;;
 esac
 todo=()
 for a in "${archs[@]}"; do

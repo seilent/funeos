@@ -8,8 +8,8 @@ wants=(/dev/usb-ffs/adb/ep0 /dev/android_adb /sbin/usb_adb_enable.sh shell: exec
 bads=("ADB server didn't ACK" "tcp:%d" "jdwp-control" "Using USB")
 case $arch in
     a64) wants+=(WINUSB) os="the WINUSB descriptor" ;;
-    mips) bads+=(WINUSB DeviceInterfaceGUID) os="no MS OS descriptor" ;;
-    *) echo "adbdcheck: arch $arch, want a64 or mips" >&2; exit 2 ;;
+    mips | a32) bads+=(WINUSB DeviceInterfaceGUID) os="no MS OS descriptor" ;;
+    *) echo "adbdcheck: arch $arch, want a64, mips or a32" >&2; exit 2 ;;
 esac
 s=$(strings -n 5 "$f")
 for want in "${wants[@]}"; do
@@ -18,4 +18,4 @@ done
 for bad in "${bads[@]}"; do
     ! grep -qF "$bad" <<<"$s" || { echo "adbdcheck: $f holds '$bad'" >&2; exit 1; }
 done
-echo "adbdcheck: $f usb functionfs only, $os, shell and exec services, no host server, no tcp or jdwp listener"
+echo "adbdcheck: $f usb only, $os, shell and exec services, no host server, no tcp or jdwp listener"

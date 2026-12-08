@@ -1,4 +1,4 @@
-#!/usr/libexec/funeos-bin/sh
+#!/bin/sh
 
 r=${FUNEOS_ROOT:-}
 dev=$r/emmc@contents
@@ -15,7 +15,7 @@ pendx=524271000ea04df9a1a4525a8bc5faa4
 finx=887c4643c8984de1ab5aab0eae216c78
 zero4m=b5cfa9d6c8febd618f91ac2843d50a1c
 zero512=bf619eac0cdf3f68d496ea9344137e8b
-PATH=$r/usr/libexec/funeos-bin
+PATH=$r/sbin:$r/usr/sbin:$r/bin:$r/usr/bin
 MKE2FS_CONFIG=$r/etc/mke2fs.conf
 export PATH MKE2FS_CONFIG
 umask 077

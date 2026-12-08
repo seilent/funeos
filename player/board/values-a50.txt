@@ -197,7 +197,6 @@ trait kChargeCurrent ""
 trait kChargeNormal 0
 trait kCardHost "mtk-msdc.1"
 trait kBlockDir "/dev/block"
-trait kHelperShell "/usr/libexec/funeos-bin/sh"
 trait kKeyOffBoundMs 10000
 trait kKernels {{gadget=AndroidUsb,gadget_path="/sys/class/android_usb/android0",gadget_lun="",gadget_inquiry="",card_present="",backlight="/sys/class/leds/lcd-backlight",fb_sleep=0,fb_wait=0,flip_marker="",panel_irq=""}}
 trait kUacFeedback 0
@@ -250,7 +249,7 @@ trait kMtp 0
 trait kMtpId 1010
 trait kDataMode 416
 trait kMtpUsbBuffer 16384
-trait kMkfs "/usr/libexec/funeos-bin/mkdosfs"
+trait kMkfs "/sbin/mkdosfs"
 trait kMkfsLabel "FUNEA50"
 trait kMkfsExcl 0
 trait kMkfsAlign 1

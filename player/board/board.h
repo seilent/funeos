@@ -50,7 +50,6 @@ constexpr long kGlBufKb = 0;
 constexpr SetupForm kSetupForm = SetupForm::None;
 constexpr const Kernel& kernel() { return kKernels[0]; }
 constexpr const char* kBlockDir = "/dev";
-constexpr const char* kHelperShell = "/bin/sh";
 }
 using namespace dflt;
 }

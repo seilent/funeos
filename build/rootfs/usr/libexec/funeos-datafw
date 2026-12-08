@@ -3,12 +3,7 @@
 r=${FUNEOS_ROOT:-}
 board=
 read -r board 2> /dev/null < "$r/etc/funeos/board"
-if [ -z "$r" ]; then
-    case $board in
-        a30 | a40 | a50) PATH=/usr/libexec/funeos-bin ;;
-        *) PATH=/sbin:/usr/sbin:/bin:/usr/bin ;;
-    esac
-fi
+[ -n "$r" ] || PATH=/sbin:/usr/sbin:/bin:/usr/bin
 pr=${FUNEOS_PROC:-/proc}
 dt=$r/data
 d=$dt/funeos

@@ -617,7 +617,7 @@ mt_down() {
     echo $blv 2> /dev/null > "$bl"
     say "power off"
     bounded_for 5 sync
-    "$r/system/bin/reboot" -p < /dev/null >> "$log" 2>&1
+    "$r/sbin/poweroff" -n -f < /dev/null >> "$log" 2>&1
     say "power off failed, exit $?"
 }
 

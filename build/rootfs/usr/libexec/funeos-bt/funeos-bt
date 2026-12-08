@@ -425,7 +425,7 @@ mt8590_modules() {
     local m e
     for m in bluetooth.ko rfcomm.ko hci_vhci.ko; do
         grep -q "^${m%.ko} " "$r/proc/modules" && continue
-        e=$("$r/system/bin/insmod" "$bin/$m" 2>&1) || failed "insmod $m: $e"
+        e=$("$r/sbin/insmod" "$bin/$m" 2>&1) || failed "insmod $m: $e"
         say "module ${m%.ko} loaded"
     done
     wait_for 2 vhci_up || failed "no $r/dev/vhci after hci_vhci"

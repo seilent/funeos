@@ -541,7 +541,7 @@ bool LogCopier::start(bool full)
         const char* helper = cardfw ? kCardfw : kDatafw;
         std::vector<std::string> argv = {kCardfw, "logs"};
         if (!cardfw)
-            argv = {board::kHelperShell, kDatafw, "logs", std::string(board::kMount) + "/funeos-logs"};
+            argv = {"/bin/sh", kDatafw, "logs", std::string(board::kMount) + "/funeos-logs"};
         if (full)
             argv.push_back("full");
         std::string out;

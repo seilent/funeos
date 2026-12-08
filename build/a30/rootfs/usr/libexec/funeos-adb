@@ -1,4 +1,4 @@
-#!/usr/libexec/funeos-bin/sh
+#!/bin/sh
 
 r=${FUNEOS_ROOT:-}
 g=$r/sys/class/android_usb/android0
@@ -44,9 +44,9 @@ wait_adbd() {
 on() {
     functions mass_storage,adb || return 1
     running && return 0
-    "$r/system/bin/setprop" ctl.start adbd
+    ( setsid "$r/usr/bin/adbd" < /dev/null > /dev/null 2>&1 3<&- & )
     wait_adbd up && return 0
-    say "adbd not running 5 s after ctl.start"
+    say "adbd not running 5 s after its start"
     return 1
 }
 
@@ -54,9 +54,9 @@ off() {
     local e=0
     functions mass_storage || e=1
     if running; then
-        "$r/system/bin/setprop" ctl.stop adbd
+        killall adbd
         if ! wait_adbd down; then
-            say "adbd still runs 5 s after ctl.stop"
+            say "adbd still runs 5 s after killall"
             e=1
         fi
     fi

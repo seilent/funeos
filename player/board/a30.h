@@ -78,7 +78,7 @@ constexpr const char* kCodecHardMute = "";
 #if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 constexpr const char* kCodecLoader = "";
 #else
-constexpr const char* kCodecLoader = "/sbin/funeos-sonydrv.sh";
+constexpr const char* kCodecLoader = "/etc/funeos/ownroot";
 #endif
 constexpr const char* kCodecSzcParam = "";
 constexpr int kCodecPcmMuteMs = 0, kCodecRampMuteMs = 0, kCodecDsdMuteMs = 0;
@@ -289,8 +289,7 @@ constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x4000;
 constexpr int kGlId = 1030;
 constexpr int kWebId = 0;
-constexpr char kMkfs[] = "/usr/libexec/funeos-bin/mkdosfs";
-constexpr const char* kHelperShell = "/usr/libexec/funeos-bin/sh";
+constexpr char kMkfs[] = "/sbin/mkdosfs";
 #if defined(FD_BOARD_A50)
 constexpr const char* kMkfsLabel = "FUNEA50";
 #elif defined(FD_BOARD_A40)

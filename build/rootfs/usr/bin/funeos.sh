@@ -3311,7 +3311,7 @@ launch() {
     fi
     lock_take || exit 0
     dlm_stop
-    [ $fam = mt8590 ] && [ -z "$r" ] && data_mt
+    [ $fam = mt8590 ] && [ -z "$r" ] && { gadget_mt; data_mt; }
     { [ -e "$t/funeos.touchoff" ] || [ $orphan = 1 ]; } && touch_pair
     wd_open
     rkey $b1

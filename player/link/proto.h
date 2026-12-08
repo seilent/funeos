@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "41"},
+    {"minor", "42"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -406,6 +406,8 @@ inline constexpr EnumValue kEnums[] = {
     {"PKG_WHY", 20, "rescue"},
     {"PKG_WHY", 21, "kept"},
     {"PKG_WHY", 22, "other"},
+    {"PKG_WHY", 23, "back"},
+    {"PKG_WHY", 24, "keep"},
     {"FETCH_KIND", 0, "lyrics"},
     {"FETCH_KIND", 1, "artist"},
     {"FETCH_KIND", 2, "cover"},
@@ -424,7 +426,7 @@ inline constexpr EnumValue kEnums[] = {
     {"PROV_BY", 3, "service"},
     {"PROV_BY", 4, "dev"},
 };
-inline constexpr int kEnumCount = 210;
+inline constexpr int kEnumCount = 212;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -1354,7 +1356,7 @@ inline constexpr int kTagCount = 824;
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 41;
+inline constexpr int64_t minor = 42;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1878,6 +1880,8 @@ inline constexpr uint8_t handoff = 19;
 inline constexpr uint8_t rescue = 20;
 inline constexpr uint8_t kept = 21;
 inline constexpr uint8_t other = 22;
+inline constexpr uint8_t back = 23;
+inline constexpr uint8_t keep = 24;
 }
 namespace FETCH_KIND {
 inline constexpr uint8_t lyrics = 0;

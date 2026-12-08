@@ -104,6 +104,11 @@ void LinkServer::hello(LinkHello& reply, uint64_t app_features)
         reply.pkg_armed = app_.link_pkg_armed();
         reply.pkg_prompt = app_.link_pkg_prompt();
         reply.pkg_went = app_.link_pkg_went();
+        if (!ticking_ || ticking_->s->app_minor() < kLinkBackMinor) {
+            namespace why = proto::val::PKG_WHY;
+            uint8_t& w = reply.pkg_went.why;
+            w = w == why::back ? why::kept : w == why::keep ? why::other : w;
+        }
     }
     if (svc_)
         reply.services = svc_->services();

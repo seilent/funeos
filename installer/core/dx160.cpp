@@ -1898,6 +1898,9 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
     }
     dx_.words = kDX160Restoring;
     dx_.done = dx_.said = dx_.total = 0;
+    std::vector<uint8_t> zero(std::max<uint64_t>(kBlank, part_len("misc", 0)), 0), m;
+    std::vector<std::string> todo;
+    std::vector<DxSource> src;
     const char* order[] = {"backup", "userdata", "misc", "resource", "boot"};
     for (const char* p : order) {
         if (last_of(j_, p) == std::string("write ") + p + " ok")
@@ -1914,21 +1917,20 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
             s.spans = differ;
             s.shas = dsha;
         } else if (part == kUserdata || part == "misc") {
-            std::vector<uint8_t> zero(part == kUserdata ? kBlank : part_len("misc", 0), 0), m;
-            if (part == "misc" && sum_of(reads, "misc " + std::to_string(zero.size())) == sum_of(st.saved, "misc"))
+            uint64_t n = part == kUserdata ? kBlank : part_len("misc", 0);
+            if (part == "misc" && sum_of(reads, "misc " + std::to_string(n)) == sum_of(st.saved, "misc"))
                 continue;
             std::string misc = path_join(st.dir, "misc.img");
-            if (part == "misc" && (!file_bytes(misc, 0, zero.size(), sum_of(st.saved, "misc"), m) || !zeros(m))) {
+            if (part == "misc" && (!file_bytes(misc, 0, n, sum_of(st.saved, "misc"), m) || !zeros(m))) {
                 note(kDX160MiscKept);
                 dx_.note += std::string(dx_.note.empty() ? "" : " ") + kDX160MiscKept;
                 continue;
             }
             if (part == kUserdata && zeros(head))
                 continue;
-            st.save = zero;
-            s.mem = &st.save;
-            s.sha = sha_of(zero.data(), zero.size());
-            s.spans = {{0, zero.size()}};
+            s.mem = &zero;
+            s.sha = sha_of(zero.data(), (size_t)n);
+            s.spans = {{0, n}};
         } else if (part == kResource) {
             if (image_res.empty() || image_res == cur)
                 continue;
@@ -1947,16 +1949,22 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
             s.spans = {{0, part_len(part, 0)}};
             s.shas = {s.sha};
         }
-        DxPut r = dx_put(rk, "write", part, s, why);
+        for (const auto& x : s.spans)
+            dx_.total += 2 * x.second;
+        todo.push_back(part);
+        src.push_back(s);
+    }
+    for (size_t i = 0; i < todo.size(); i++) {
+        DxPut r = dx_put(rk, "write", todo[i], src[i], why);
         if (r == DxPut::Ok)
             continue;
         if (r == DxPut::Cut)
             return reconnect();
         if (r == DxPut::Journal)
             return journal_failed();
-        io_.log.line("dx160 restore " + part + ": " + why);
+        io_.log.line("dx160 restore " + todo[i] + ": " + why);
         return told(Outcome::Failed, r == DxPut::Tries ? "tries" : "write",
-                    r == DxPut::Tries ? fill(kA30RestoreTries, {part, upper_first(io_.ui.restore_ibasso(true))})
+                    r == DxPut::Tries ? fill(kA30RestoreTries, {todo[i], upper_first(io_.ui.restore_ibasso(true))})
                                       : fill(kDX160RestoreStopped, {why, upper_first(io_.ui.restore_ibasso(true))}),
                     state_name());
     }

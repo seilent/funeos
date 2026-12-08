@@ -2923,6 +2923,16 @@ void BtCore::audio_soon(const BtDevice& d, int64_t now)
     run_start(Kind::Once, d.path, at, now);
 }
 
+void BtCore::allow_headset(const std::string& path)
+{
+    allowed_headset_ = path;
+    for (BtPcm& c : m_.pcms)
+        if (c.transport == "A2DP-source" && c.device == path) {
+            c.spent = false;
+            pcm_ready(c);
+        }
+}
+
 bool BtCore::saved_up() const
 {
     const std::string& h = allowed_headset_.empty() ? m_.last_headset : allowed_headset_;
@@ -3341,8 +3351,17 @@ void BtCore::refuse_stray(const std::string& device)
 
 bool BtCore::blocked(const BtPcm& c) const
 {
-    return c.transport == "A2DP-sink" && m_.role == BtRole::Receiver && !m_.last_phone.empty() &&
-           c.device != m_.last_phone;
+    if (c.transport == "A2DP-source")
+        return m_.role == BtRole::Headphones && !allowed_headset_.empty() && c.device != allowed_headset_ &&
+               saved_up();
+    if (c.transport != "A2DP-sink" || m_.role != BtRole::Receiver)
+        return false;
+    if (!m_.last_phone.empty())
+        return c.device != m_.last_phone;
+    for (const BtPcm& o : m_.pcms)
+        if (o.transport == "A2DP-sink" && o.opened && o.device != c.device)
+            return true;
+    return false;
 }
 
 void BtCore::arm(const std::string& path, bool busy, int64_t now)
@@ -3562,7 +3581,7 @@ void BtCore::connect(const std::string& path, int64_t now)
             src_unbook(o.path);
             call(kBluez, o.path, "org.bluez.Device1", "Disconnect");
         }
-    allowed_headset_ = path;
+    allow_headset(path);
     if (up)
         return;
     if (m_.connect_failed == path)
@@ -4086,7 +4105,7 @@ void BtCore::check_device(BtDevice& d, int64_t now)
     if (m_.role == BtRole::Headphones) {
         m_.last_headset = d.path;
         m_.last_headset_adapter = m_.address;
-        allowed_headset_ = d.path;
+        allow_headset(d.path);
         if (run_.active && run_.target != d.path)
             run_clear();
         if (search_resume_ != d.path)
@@ -4937,8 +4956,8 @@ void BtCore::pcm_ready(BtPcm& c)
         e.sink = sink;
         ev_.push_back(e);
     }
-    if (c.opened || c.released || !c.supported || !c.rate || (sink && !c.running) || (sink && sink_gated()) ||
-        blocked(c))
+    if (c.opened || c.released || c.spent || !c.supported || !c.rate || (sink && !c.running) ||
+        (sink && sink_gated()) || blocked(c))
         return;
     for (auto& o : opens_)
         if (o.second.first == c.path && o.second.second == c.seq)
@@ -4961,8 +4980,8 @@ void BtCore::pcm_ready(BtPcm& c)
 void BtCore::open_pcm(const std::string& path)
 {
     BtPcm* c = pcm(path);
-    if (!c || c->opened || !c->supported || (c->transport == "A2DP-sink" && sink_gated()) || blocked(*c) ||
-        (c->transport == "A2DP-source" && (!c->selected || src_selecting(c->device))))
+    if (!c || c->opened || c->spent || !c->supported || (c->transport == "A2DP-sink" && sink_gated()) ||
+        blocked(*c) || (c->transport == "A2DP-source" && (!c->selected || src_selecting(c->device))))
         return;
     for (auto& o : opens_)
         if (o.second.first == path && o.second.second == c->seq)
@@ -4981,11 +5000,12 @@ void BtCore::open_pcm(const std::string& path)
         opens_[id] = {path, c->seq};
 }
 
-void BtCore::release_pcm(const std::string& path, bool reopen)
+void BtCore::release_pcm(const std::string& path, bool reopen, bool spent)
 {
     if (BtPcm* c = pcm(path)) {
         c->opened = false;
         c->released = c->running && !reopen;
+        c->spent = c->spent || spent;
         if (reopen)
             pcm_ready(*c);
         dirty_ = true;

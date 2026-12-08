@@ -24,7 +24,7 @@ struct BtCommand {
     BtCodec codec = BtCodec::Auto;
     std::string path, value, pin, target;
     int n = 0, cap = 0, num = 0;
-    bool reopen = false;
+    bool reopen = false, spent = false;
     BtTrack track;
 };
 

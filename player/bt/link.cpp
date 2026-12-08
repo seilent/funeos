@@ -407,6 +407,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         break;
     case BtEvent::Opened:
         if (e.sink && engine_) {
+            if (!live_path_.empty() && live_path_ != e.path)
+                end_live(false, "another phone opened", now);
             if (live_ctl_ >= 0)
                 ::close(live_ctl_);
             live_ctl_ = e.ctl_fd;
@@ -446,6 +448,15 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             if (pipe_format(e.format, f)) {
                 bool again = e.path == reattach_path_ && route_->alt();
                 stale_loss_ = !held_ && !src_path_.empty() && pipe_->lost();
+                std::string old = src_path_.empty() ? reattach_path_ : src_path_;
+                bool swap = !old.empty() && old != e.path;
+                if (swap) {
+                    log_info("funeos: bluetooth send %s released at %lld ms, %s opened\n", old.c_str(), (long long)now,
+                             e.path.c_str());
+                    c.type = BtCommand::Release;
+                    c.path = old;
+                    bt_->post(c);
+                }
                 src_path_ = e.path;
                 src_device_ = phone_of(e.path);
                 reattach_path_.clear();
@@ -460,6 +471,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 if (wait && route_->alt() && !held_) {
                     held_ = true;
                     engine_->hold_output(true, fa::Hold::Link);
+                    if (swap)
+                        pipe_->detach();
                     kept_ = t;
                 } else {
                     pipe_->attach(t);
@@ -690,14 +703,14 @@ void BtLink::poll(int64_t now)
                 BtCommand c;
                 c.type = BtCommand::Release;
                 c.path = src_path_;
-                c.reopen = true;
+                c.reopen = n < kBtReopens;
+                c.spent = !c.reopen;
                 printf("funeos: bluetooth pipe lost at %lld ms, %s, %s\n", (long long)now, c.path.c_str(),
-                       n < kBtReopens ? "reopen" : "reopen limit");
+                       c.reopen ? "reopen" : "reopen limit");
                 hold_output(now, "pipe lost");
-                if (n < kBtReopens) {
+                if (c.reopen)
                     reopens_.emplace_back(c.path, now);
-                    bt_->post(c);
-                }
+                bt_->post(c);
             } else if ((player_ && player_->playing()) || engine_->live_owner())
                 engine_->resume();
             stale_loss_ = false;

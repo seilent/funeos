@@ -98,7 +98,7 @@ struct BtPcm {
     bool supported = false;
     int64_t appeared_at = 0;
     uint32_t seq = 0;
-    bool selected = false, opened = false, released = false, stray = false;
+    bool selected = false, opened = false, released = false, spent = false, stray = false;
     uint32_t ready_format = 0, ready_rate = 0, delay = 0;
     bool volume_ready = false;
 };
@@ -255,7 +255,7 @@ public:
     void player(const std::string& method, const std::string& path = "");
     void player_set(const std::string& prop, const std::string& value, const std::string& path = "");
     void open_pcm(const std::string& path);
-    void release_pcm(const std::string& path, bool reopen = false);
+    void release_pcm(const std::string& path, bool reopen = false, bool spent = false);
     void ready_pcm(const std::string& path);
     void client_delay(const std::string& path, uint32_t tenth_ms);
     void track(const BtTrack& t);
@@ -414,6 +414,7 @@ private:
     void audio_soon(const BtDevice& d, int64_t now);
     void headset_bond(BtDevice& d);
     bool saved_up() const;
+    void allow_headset(const std::string& path);
     void run_start(Kind k, const std::string& target, int64_t at, int64_t now);
     void run_clear();
     void run_fail();

@@ -308,7 +308,7 @@ void Bt::command(const BtCommand& c, int64_t now)
         core_.open_pcm(c.path);
         break;
     case BtCommand::Release:
-        core_.release_pcm(c.path, c.reopen);
+        core_.release_pcm(c.path, c.reopen, c.spent);
         break;
     case BtCommand::Ready:
         core_.ready_pcm(c.path);

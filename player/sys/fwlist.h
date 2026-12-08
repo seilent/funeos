@@ -15,6 +15,7 @@ constexpr int64_t kFwWalkMs = 3000;
 constexpr const char* kSettingsBack = "unknown settings go back to defaults";
 constexpr const char* kImageTest = "installs only if it has a recovery menu";
 constexpr const char* kNoRecordBody = "no known good copy to fall back to";
+constexpr const char* kNoWayBack = "no way back after this update";
 
 enum class FwClass : uint8_t { Signed, UnknownKey, Unsigned, Hidden, Unread };
 enum class FwHide : uint8_t { None, Old, NoCardfw, Board, NoForm, Disagree };
@@ -59,6 +60,7 @@ struct FwQuiet {
     std::string word, version;
     uint32_t seq = 0;
     bool mark = false;
+    std::string keep;
 };
 
 struct FwRefused {
@@ -115,7 +117,8 @@ std::string fw_line(const FwList& L, const FwLineCtx& c);
 std::string fw_handoff(const FwImage& m);
 std::string fw_keep_handoff(const FwImage& m);
 bool fw_pl_read(const std::string& line, FwImage& m);
-std::pair<std::string, std::string> fw_pl_result(const std::string& line, int battery_min);
+std::pair<std::string, std::string> fw_pl_result(const std::string& line, int battery_min, bool back = false,
+                                                 const std::string& left = "");
 void fw_packages(FwList& L, std::vector<FwImage> got);
 std::string fw_pl_why(const std::string& word, const std::string& pin);
 std::string fw_pl_handoff(const FwImage& m, uint64_t need, bool quiet = false);

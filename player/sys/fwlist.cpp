@@ -570,9 +570,12 @@ bool fw_pl_read(const std::string& line, FwImage& m)
     return true;
 }
 
-std::pair<std::string, std::string> fw_pl_result(const std::string& line, int battery_min)
+std::pair<std::string, std::string> fw_pl_result(const std::string& line, int battery_min, bool back,
+                                                 const std::string& left)
 {
     size_t c = line.find(": ");
+    if (c == std::string::npos && back && ends(line, " installed"))
+        return {line.substr(0, line.size() - 10) + " back", left.empty() ? "" : "fune " + left + " skipped"};
     if (c == std::string::npos)
         return {line, ends(line, " installed") ? "player updated" : ""};
     std::string w = line.substr(c + 2);

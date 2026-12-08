@@ -132,16 +132,37 @@ void Sys::start(int64_t now)
         }
     }
     if constexpr (board::kPlayerPkg) {
-        std::string res = data_ + "/player.result", line = read_mark(res);
+        std::string res = data_ + "/player.result", line = read_mark(res), keep = run_note("funeos.nokeep");
         ::unlink(res.c_str());
+        set_run_note("funeos.nokeep", "");
+        sig::WentLine w;
+        bool back = pl_went(w) && w.word == "back";
+        if (exists(data_ + "/player.allow")) {
+            if (back)
+                set_pl_went("");
+            back = false;
+            ::unlink((data_ + "/player.allow").c_str());
+            log_info("funeos: the go back did not install, player.allow removed\n");
+        }
+        FwMark k;
+        for (bool go : {true, false})
+            if (back && pl_mark(go, k) && k.seq == w.seq && sig::pl_store_version(k.name, board::kName) == w.version) {
+                set_pl_went("");
+                back = false;
+            }
         SysEvent q{SysEvent::PlEnded};
         if (!line.empty() && fw_quiet_line(line, q.quiet)) {
             log_info("funeos: quiet result %s\n", line.c_str());
+            if (q.quiet.word == "ok")
+                q.quiet.keep = keep;
             push(q);
         } else if (!line.empty()) {
             UptInfo info;
             FwQuiet p;
-            std::pair<std::string, std::string> t = fw_pl_result(line, update_battery_min());
+            sig::LeftLine left;
+            std::pair<std::string, std::string> t =
+                fw_pl_result(line, update_battery_min(), exists(data_ + "/player/allow"),
+                             pl_left(left) ? left.version : "");
             info.title = t.first;
             info.other = t.second;
             if (fw_pl_line(line, p)) {
@@ -555,7 +576,8 @@ bool Sys::fw_list()
 
 bool Sys::fw_check(const FwImage& m)
 {
-    if (card_changing() || card_run() || upt_.running())
+    bool card = !m.back || !board::kPlayerKeepData;
+    if ((card && (card_changing() || card_run())) || upt_.running())
         return false;
     return fw_.check(upt_root_, m, upt_floor_);
 }
@@ -682,6 +704,38 @@ bool Sys::pl_went(sig::WentLine& w) const
     return w.build == fw_build_;
 }
 
+bool Sys::pl_drop_marks(bool& any)
+{
+    bool ok = true;
+    any = false;
+    for (const char* n : {"/player.go", "/player.armed"}) {
+        bool gone = ::unlink((data_ + n).c_str()) == 0;
+        any = any || gone;
+        ok = (gone || errno == ENOENT) && ok;
+    }
+    return ok;
+}
+
+bool Sys::pl_prev(sig::PrevLine& p) const
+{
+    return sig::prev_parse(read_mark(data_ + "/player.prev"), p) && p.build == fw_build_;
+}
+
+bool Sys::pl_left(sig::LeftLine& l) const
+{
+    for (const sig::LeftLine& x : sig::left_parse(read_small(data_ + "/player.left"), nullptr))
+        if (x.build == fw_build_) {
+            l = x;
+            return true;
+        }
+    return false;
+}
+
+std::string Sys::pl_back_dir() const
+{
+    return fd::pl_back_dir(upt_root_, data_);
+}
+
 bool Sys::pl_mark(bool go, FwMark& k) const
 {
     return fw_mark(read_mark(data_ + (go ? "/player.go" : "/player.armed")), k);
@@ -694,9 +748,11 @@ bool Sys::fw_hand(const FwImage& m, bool keep, std::string& line, bool quiet)
         update_note(UpdateNote::Battery, "battery low at confirm");
         return false;
     }
-    if (sd_.state() == SdState::Exported || card_changing() || card_run() || poweroff_)
+    bool card = !m.back || !board::kPlayerKeepData;
+    if ((card && (sd_.state() == SdState::Exported || card_changing() || card_run())) || poweroff_)
         return false;
-    if (!m.known && (!upt_stamp(upt_root_ + "/" + m.name, now) || now.size != m.size || now.mtime != m.mtime)) {
+    std::string at = (m.back ? pl_back_dir() : upt_root_) + "/" + m.name;
+    if (!m.known && (!upt_stamp(at, now) || now.size != m.size || now.mtime != m.mtime)) {
         if (!m.package)
             update_note(UpdateNote::Bad, "file changed since the check");
         return false;

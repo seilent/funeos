@@ -81,6 +81,7 @@ struct PlDone {
 
 int pl_fit(uint64_t size, uint64_t need, const std::atomic<bool>* cancel = nullptr);
 PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel = nullptr);
+std::string pl_back_dir(const std::string& card, const std::string& data);
 
 class PlWorker {
 public:

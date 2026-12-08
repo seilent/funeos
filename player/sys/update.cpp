@@ -19,6 +19,7 @@
 #include "../bt/spawn.h"
 #include "../core/clock.h"
 #include "../core/ifaces.h"
+#include "../lib/cards.h"
 #include "../lib/md5.h"
 #include "../lib/util.h"
 #include "../sig/sig.h"
@@ -361,6 +362,11 @@ int pl_fit(uint64_t size, uint64_t need, const std::atomic<bool>* cancel)
     std::string out;
     bool cut = false;
     return spawn_for({kPlslot, "fit", std::to_string(size), std::to_string(need)}, kPlFitMs, cancel, out, cut);
+}
+
+std::string pl_back_dir(const std::string& card, const std::string& data)
+{
+    return board::kPlayerKeepData ? data + "/player.back" : card + "/" + kCardDir + "/player";
 }
 
 PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)

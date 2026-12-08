@@ -9514,7 +9514,7 @@ void App::pl_end(FwQuiet q, const std::string& name, const std::string& pin, int
     auto note = [&](const std::string& title, const std::string& sub) { pl_note(!go || pl_dark_, title, sub, now); };
     log_info("funeos: quiet end %s %s %u\n", w.empty() ? "with no result" : w.c_str(), q.version.c_str(), q.seq);
     if (w == "ok") {
-        note(t + " installed", "about > what's new");
+        note(t + " installed", q.keep.empty() ? "about > what's new" : kNoWayBack);
         pl_ok_ = pl_start_ = true;
         if (sys_)
             sys_->set_run_note("funeos.prune", "due");

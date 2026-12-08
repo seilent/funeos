@@ -103,6 +103,22 @@ public:
         (void)w;
         return false;
     }
+    virtual bool pl_drop_marks(bool& any)
+    {
+        any = false;
+        return false;
+    }
+    virtual bool pl_prev(sig::PrevLine& p) const
+    {
+        (void)p;
+        return false;
+    }
+    virtual bool pl_left(sig::LeftLine& l) const
+    {
+        (void)l;
+        return false;
+    }
+    virtual std::string pl_back_dir() const { return ""; }
     virtual bool pl_locked() const { return false; }
     virtual bool pl_dev() const { return false; }
     virtual bool pl_go() const { return false; }
@@ -205,6 +221,10 @@ public:
     bool pl_refused(FwRefused& r) const override { return s_.pl_refused(r); }
     bool set_pl_went(const std::string& line) override { return s_.set_pl_went(line); }
     bool pl_went(sig::WentLine& w) const override { return s_.pl_went(w); }
+    bool pl_drop_marks(bool& any) override { return s_.pl_drop_marks(any); }
+    bool pl_prev(sig::PrevLine& p) const override { return s_.pl_prev(p); }
+    bool pl_left(sig::LeftLine& l) const override { return s_.pl_left(l); }
+    std::string pl_back_dir() const override { return s_.pl_back_dir(); }
     bool pl_locked() const override { return s_.pl_locked(); }
     bool pl_dev() const override { return s_.pl_dev(); }
     bool pl_go() const override { return s_.pl_go(); }

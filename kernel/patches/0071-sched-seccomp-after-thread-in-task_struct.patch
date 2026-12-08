@@ -1,0 +1,37 @@
+From: seilent <github@seilent.net>
+Date: Tue, 8 Dec 2026 18:40:00 +0900
+Subject: [PATCH] sched: seccomp after thread in task_struct
+
+With CONFIG_SECCOMP, struct seccomp grows from 0 to 8 bytes. In its upstream
+place that moves every task_struct member after it, and the stock vendor
+modules, built against the stock layout, can reach some of those members
+through inlines such as pagefault_disable() and task_lock(). After thread,
+the last member, no member they reach moves and only the size of task_struct
+grows. thread_struct has a fixed size on MIPS.
+
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -1598,7 +1598,6 @@
+ 	kuid_t loginuid;
+ 	unsigned int sessionid;
+ #endif
+-	struct seccomp seccomp;
+ 
+ /* Thread group tracking */
+    	u32 parent_exec_id;
+@@ -1830,14 +1829,8 @@
+ 	unsigned long	task_state_change;
+ #endif
+ 	int pagefault_disabled;
+-/* CPU-specific state of this task */
+ 	struct thread_struct thread;
+-/*
+- * WARNING: on x86, 'thread_struct' contains a variable-sized
+- * structure.  It *MUST* be at the end of 'task_struct'.
+- *
+- * Do not put anything below here!
+- */
++	struct seccomp seccomp;
+ };
+ 
+ #ifdef CONFIG_ARCH_WANTS_DYNAMIC_TASK_STRUCT

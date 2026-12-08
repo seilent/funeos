@@ -147,6 +147,21 @@ struct OpsReader : FatReader {
     uint64_t base;
 };
 
+struct ErrnoReader : FatFdReader {
+    using FatFdReader::FatFdReader;
+    int read(uint64_t off, void* buf, size_t n) override
+    {
+        int e = FatFdReader::read(off, buf, n);
+        if (e && !err) {
+            err = e;
+            at = off;
+        }
+        return e;
+    }
+    int err = 0;
+    uint64_t at = 0;
+};
+
 void part_job(SysOps& ops, int fd, const std::string& sys, bool wide, SdJob& j)
 {
     uint64_t start = strtoull(read_small(sys + "/start").c_str(), nullptr, 10);
@@ -677,17 +692,33 @@ int RealOps::remount(const std::string& dst, unsigned long flags, const std::str
 
 int RealOps::volume(const std::string& part, FatVolume* v)
 {
+    auto failed = [&](const std::string& step, int e) {
+        std::string w = part + " volume read failed at " + step + ": " + strerror(e);
+        uint32_t k = crc32(w.data(), w.size()) | 1;
+        if (vol_fail_.exchange(k) != k)
+            fprintf(stderr, "funeos: sd %s\n", w.c_str());
+    };
     int f = ::open(part.c_str(), O_RDONLY | O_CLOEXEC);
-    if (f < 0)
+    if (f < 0) {
+        int e = errno;
+        failed("open", e);
         return kFatIo;
+    }
     uint64_t size = 0;
     struct stat st;
     int rc = fstat(f, &st) != 0 ? kFatIo
              : S_ISBLK(st.st_mode) ? (ioctl(f, BLKGETSIZE64, &size) == 0 ? kFatClean : kFatIo)
                                    : (size = (uint64_t)st.st_size, kFatClean);
     if (rc == kFatClean) {
-        FatFdReader r(f);
+        ErrnoReader r(f);
         rc = fat_volume(r, size, v);
+        if (r.err)
+            failed("read " + std::to_string(r.at), r.err);
+        else
+            vol_fail_ = 0;
+    } else {
+        int e = errno;
+        failed("size", e);
     }
     ::close(f);
     return rc;
@@ -707,6 +738,8 @@ int RealOps::backup_volume(const std::string& part, FatVolume* v)
     ::close(f);
     return rc;
 }
+
+void RealOps::volume_rearm() { vol_fail_ = 0; }
 
 int64_t RealOps::now_ms() { return clock_ms(CLOCK_MONOTONIC); }
 
@@ -2381,6 +2414,7 @@ void SdMachine::check()
     bool kick = kick_ || changed;
     kick_ = false;
     if (changed) {
+        ops_.volume_rearm();
         busy_logged_ = ro_noted_ = false;
         refused_.clear();
         made_.clear();

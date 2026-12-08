@@ -120,6 +120,7 @@ public:
     virtual int remount(const std::string& dst, unsigned long flags, const std::string& data) = 0;
     virtual int volume(const std::string& part, FatVolume* v) = 0;
     virtual int backup_volume(const std::string& part, FatVolume* v) = 0;
+    virtual void volume_rearm() = 0;
     virtual int64_t now_ms() = 0;
 };
 
@@ -154,7 +155,11 @@ public:
     int remount(const std::string& dst, unsigned long flags, const std::string& data) override;
     int volume(const std::string& part, FatVolume* v) override;
     int backup_volume(const std::string& part, FatVolume* v) override;
+    void volume_rearm() override;
     int64_t now_ms() override;
+
+private:
+    std::atomic<uint32_t> vol_fail_{0};
 };
 
 struct SdJob {

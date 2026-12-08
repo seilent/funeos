@@ -766,6 +766,8 @@ private:
     void warm_spans();
     void paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
                int64_t allowance = -1, bool ahead = false);
+    bool takes(int key, uint32_t layer, uint32_t version, bool band = false);
+    bool slot_ready(int key, uint32_t& done);
     void paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left, bool lead);
     static int band_rows(int w, int64_t left, int64_t budget);
     void paint_band(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);

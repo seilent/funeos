@@ -61,15 +61,34 @@ bool SlotTable::id_busy(uint32_t id, uint32_t done) const
     return false;
 }
 
-bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
-                      const SlotDamage* d, bool cells)
+int SlotTable::pick(const Slot& sl, uint32_t layer, uint32_t version, bool both, bool band, uint32_t done,
+                    bool cells) const
 {
-    if (!bound(slot) || slots_[slot - 1].pend >= 0)
-        return false;
-    Slot& sl = slots_[slot - 1];
     auto sampled = [&](const Rec& b) {
         return (b.last && (int32_t)(b.last - done) > 0) || (b.packed && id_busy(b.id, done));
     };
+    if (both)
+        return sampled(sl.b[0]) || (sl.n > 1 && sampled(sl.b[1])) ? -1 : 0;
+    if (band && sl.band >= 0 && sl.b[sl.band].layer == layer && sl.b[sl.band].version == version &&
+        !sl.b[sl.band].whole)
+        return sl.band;
+    for (int j = 0; j < sl.n; j++)
+        if ((j != sl.cur || sl.n == 1) && (!sampled(sl.b[j]) || (cells && sl.n == 1)))
+            return j;
+    return -1;
+}
+
+int SlotTable::target(int slot, uint32_t layer, uint32_t version, bool band, uint32_t done) const
+{
+    return writable(slot) ? pick(slots_[slot - 1], layer, version, false, band, done, false) : -1;
+}
+
+bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
+                      const SlotDamage* d, bool cells)
+{
+    if (!writable(slot))
+        return false;
+    Slot& sl = slots_[slot - 1];
     auto owed = [&](const Rec& b, bool& span, Rect* bs, int& nb, Rect& wait) {
         Rect all{0, 0, b.w, b.h}, r, base;
         uint32_t from = 0;
@@ -107,23 +126,10 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
             bs[nb++] = b.owed;
         return r.intersect(all).unite(b.owed);
     };
-    int k = -1;
-    if (both) {
-        if (sampled(sl.b[0]) || (sl.n > 1 && sampled(sl.b[1]))) {
-            skips_++;
-            return false;
-        }
-    } else {
-        if (band && sl.band >= 0 && sl.b[sl.band].layer == layer && sl.b[sl.band].version == version &&
-            !sl.b[sl.band].whole)
-            k = sl.band;
-        for (int j = 0; j < sl.n && k < 0; j++)
-            if ((j != sl.cur || sl.n == 1) && (!sampled(sl.b[j]) || (cells && sl.n == 1)))
-                k = j;
-        if (k < 0) {
-            skips_++;
-            return false;
-        }
+    int k = pick(sl, layer, version, both, band, done, cells);
+    if (k < 0) {
+        skips_++;
+        return false;
     }
     w = GpuWrite{};
     w.n = both ? sl.n : 1;

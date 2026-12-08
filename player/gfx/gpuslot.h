@@ -91,6 +91,8 @@ public:
     bool id_busy(uint32_t id, uint32_t done) const;
     bool write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
                const SlotDamage* d = nullptr, bool cells = false);
+    int target(int slot, uint32_t layer, uint32_t version, bool band, uint32_t done) const;
+    void skip(int slot) { skips_ += writable(slot); }
     void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, bool defer);
     void land();
     const uint32_t* now(int slot, int* stride, bool other, Rect* owed, uint32_t* version,
@@ -138,6 +140,8 @@ private:
         bool wspan[2] = {};
     };
 
+    bool writable(int slot) const { return bound(slot) && slots_[slot - 1].pend < 0; }
+    int pick(const Slot& sl, uint32_t layer, uint32_t version, bool both, bool band, uint32_t done, bool cells) const;
     void span_add(Rec& b, Rect r, int fold);
     void span_join(Rec& b, Rect r);
     void span_clear(Rec& b);

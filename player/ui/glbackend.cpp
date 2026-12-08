@@ -988,17 +988,34 @@ void GlBackend::warm_spans()
 bool GlBackend::write(int key, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band,
                       const SlotDamage* d, bool cells)
 {
-    uint32_t done = p_ ? p_->gpu_done_seq() : 0;
+    uint32_t done;
+    if (!slot_ready(key, done) || !table_.write(key, layer, version, both, w, band, done, d, cells))
+        return false;
+    w.fold = gpu_fold_rows(shape(key));
+    return true;
+}
+
+bool GlBackend::slot_ready(int key, uint32_t& done)
+{
+    done = p_ ? p_->gpu_done_seq() : 0;
     if (!up())
         return false;
     if (!bind(key, 2)) {
         paths_.warmmiss++;
         return false;
     }
-    if (!table_.write(key, layer, version, both, w, band, done, d, cells))
-        return false;
-    w.fold = gpu_fold_rows(shape(key));
     return true;
+}
+
+bool GlBackend::takes(int key, uint32_t layer, uint32_t version, bool band)
+{
+    uint32_t done;
+    if (!slot_ready(key, done))
+        return false;
+    if (table_.target(key, layer, version, band, done) >= 0)
+        return true;
+    table_.skip(key);
+    return false;
 }
 
 void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect* paid)
@@ -2034,7 +2051,7 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
         return;
     }
     int64_t room = (rest_paint_ || lead) && !joint_ && left > 0 ? std::max(left, bytes) : left;
-    if (room < bytes || (!lead && budget < up_bytes + (joint_ ? bytes : 0)))
+    if (room < bytes || (!lead && budget < up_bytes + (joint_ ? bytes : 0)) || !takes(key, id, e.version))
         return;
     int cls = gpu_key_def(key).cls;
     Layer& sc = scratch_[(size_t)cls];
@@ -2102,7 +2119,7 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         int y0 = done > 0 ? done - 1 : 0, y1 = std::min(y0 + n, h);
         int r0 = y0 ? y0 + 1 : 0, r1 = y1 == h ? h + 2 : y1 + 1;
         int64_t bytes = (int64_t)w * (y1 - y0) * (int64_t)sizeof(uint32_t), up_bytes = (int64_t)(w + 2) * (r1 - r0) * 4;
-        if (left < bytes || budget < up_bytes + (joint_ ? bytes : 0))
+        if (left < bytes || budget < up_bytes + (joint_ ? bytes : 0) || !takes(key, id, e.version, done > 0))
             return;
         Painted a = Painted::Gone;
         int64_t t0 = prof::mono_ns();

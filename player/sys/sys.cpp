@@ -571,7 +571,7 @@ bool Sys::fw_list()
 {
     if (card_changing() || card_run() || upt_.running())
         return false;
-    return fw_.list(upt_root_, upt_floor_, fw_build_, data_ + "/update");
+    return fw_.list(upt_root_, upt_floor_, left_seq(), fw_build_, data_ + "/update");
 }
 
 bool Sys::fw_check(const FwImage& m)
@@ -594,8 +594,10 @@ bool Sys::pl_job(PlJob j)
     j.image = fw_seq_;
     if (j.kind == PlJob::Arm || j.kind == PlJob::Drop)
         j.record = data_ + (j.go ? "/player.go" : "/player.armed");
-    if (j.kind == PlJob::Image)
+    if (j.kind == PlJob::Image) {
         j.seq = upt_floor_;
+        j.left = left_seq();
+    }
     if (j.kind == PlJob::Prune) {
         j.seq = sig::running_seq();
         FwRefused r;
@@ -732,6 +734,12 @@ bool Sys::pl_left(sig::LeftLine& l) const
             return true;
         }
     return false;
+}
+
+uint32_t Sys::left_seq() const
+{
+    sig::LeftLine l;
+    return pl_left(l) && l.seq > sig::running_seq() ? l.seq : 0;
 }
 
 std::string Sys::pl_back_dir() const

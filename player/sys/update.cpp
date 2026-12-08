@@ -678,7 +678,8 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
             m.word = "file";
             break;
         }
-        d.list = fw_list(j.card, board::kName, j.seq, j.build, [] { return clock_ms(CLOCK_MONOTONIC); }, cancel);
+        d.list =
+            fw_list(j.card, board::kName, j.seq, j.left, j.build, [] { return clock_ms(CLOCK_MONOTONIC); }, cancel);
         m = fw_identify(path, board::kName, j.seq);
         m.name = j.name;
         m.size = (int64_t)fs.st_size;
@@ -927,8 +928,8 @@ UptCheck fw_check(const std::string& path, uint32_t floor, FwImage& m, const std
     return r;
 }
 
-FwList fw_list(const std::string& card, const char* board, uint32_t floor, const std::string& running, FwClock now,
-               const std::atomic<bool>* cancel, const char* old_key, const std::string& data)
+FwList fw_list(const std::string& card, const char* board, uint32_t floor, uint32_t left, const std::string& running,
+               FwClock now, const std::atomic<bool>* cancel, const char* old_key, const std::string& data)
 {
     FwList L;
     if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
@@ -949,7 +950,7 @@ FwList fw_list(const std::string& card, const char* board, uint32_t floor, const
             L.recovery.mtime = (int64_t)st.st_mtime;
             L.recovery_row = true;
         }
-        fw_packages(L, pl_list(w, cancel, L));
+        fw_packages(L, pl_list(w, cancel, L), left);
         return L;
     }
     int64_t t0 = now();
@@ -977,7 +978,7 @@ FwList fw_list(const std::string& card, const char* board, uint32_t floor, const
     }
     fw_collect(L, got, kok ? &k : nullptr, running, ksize);
     if constexpr (board::kPlayerPkg)
-        fw_packages(L, pl_list(w, cancel, L));
+        fw_packages(L, pl_list(w, cancel, L), left);
     return L;
 }
 
@@ -1001,14 +1002,15 @@ bool FwLister::begin()
     return true;
 }
 
-bool FwLister::list(const std::string& card, uint32_t floor, const std::string& running, const std::string& data)
+bool FwLister::list(const std::string& card, uint32_t floor, uint32_t left, const std::string& running,
+                    const std::string& data)
 {
     if (!begin())
         return false;
     checking_ = false;
-    th_ = std::thread([this, card, floor, running, data] {
+    th_ = std::thread([this, card, floor, left, running, data] {
         lower_priority(10, true);
-        list_ = fw_list(card, board::kName, floor, running, [] { return clock_ms(CLOCK_MONOTONIC); }, &cancel_,
+        list_ = fw_list(card, board::kName, floor, left, running, [] { return clock_ms(CLOCK_MONOTONIC); }, &cancel_,
                         nullptr, data);
         checked_ = cancel_.load() ? UptCheck::Cancelled : UptCheck::Ok;
         done_ = true;

@@ -36,13 +36,15 @@ UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel = nu
                    UptInfo* info = nullptr, uint32_t floor = 0, const UpdEnv* env = nullptr);
 
 UptCheck fw_check(const std::string& path, uint32_t floor, FwImage& m, const std::atomic<bool>* cancel = nullptr);
-FwList fw_list(const std::string& card, const char* board, uint32_t floor, const std::string& running, FwClock now,
-               const std::atomic<bool>* cancel = nullptr, const char* old_key = nullptr, const std::string& data = "");
+FwList fw_list(const std::string& card, const char* board, uint32_t floor, uint32_t left, const std::string& running,
+               FwClock now, const std::atomic<bool>* cancel = nullptr, const char* old_key = nullptr,
+               const std::string& data = "");
 
 class FwLister {
 public:
     ~FwLister();
-    bool list(const std::string& card, uint32_t floor, const std::string& running, const std::string& data = "");
+    bool list(const std::string& card, uint32_t floor, uint32_t left, const std::string& running,
+              const std::string& data = "");
     bool check(const std::string& card, const FwImage& m, uint32_t floor, const std::string& data = "",
                uint64_t need = 0, bool writable = false, uint32_t image = 0);
     void cancel() { cancel_ = true; }
@@ -66,7 +68,7 @@ struct PlJob {
     enum Kind : uint8_t { Ready, Image, Quiet, Arm, Prune, Drop } kind = Ready;
     std::string card, name, sha, record, build, data;
     uint64_t need = 0;
-    uint32_t seq = 0;
+    uint32_t seq = 0, left = 0;
     bool copy = false, go = false, writable = false;
     uint32_t image = 0;
 };

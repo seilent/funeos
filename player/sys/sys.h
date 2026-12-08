@@ -247,6 +247,7 @@ private:
 
     bool charge_full() const { return charge_.done() && cable_ && cable(); }
     static bool exists(const std::string& p);
+    uint32_t left_seq() const;
     bool charge_cable();
     void hold(HoldKind k) override
     {

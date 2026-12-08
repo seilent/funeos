@@ -28,7 +28,7 @@ struct FwImage {
     int64_t size = -1, mtime = -1, kept_size = -1, kept_mtime = -1;
     bool older = false, test = false, id = false, cardfw = false, rescue = false;
     bool root = false, known = false, running = false, damaged = false, update = false, package = false;
-    bool lines_bad = false, back = false;
+    bool lines_bad = false, back = false, skipped = false;
 };
 
 struct FwRecord {
@@ -119,7 +119,7 @@ std::string fw_keep_handoff(const FwImage& m);
 bool fw_pl_read(const std::string& line, FwImage& m);
 std::pair<std::string, std::string> fw_pl_result(const std::string& line, int battery_min, bool back = false,
                                                  const std::string& left = "");
-void fw_packages(FwList& L, std::vector<FwImage> got);
+void fw_packages(FwList& L, std::vector<FwImage> got, uint32_t left = 0);
 std::string fw_pl_why(const std::string& word, const std::string& pin);
 std::string fw_pl_handoff(const FwImage& m, uint64_t need, bool quiet = false);
 bool fw_pl_install(const std::string& line);

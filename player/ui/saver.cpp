@@ -16173,9 +16173,11 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             return k < opposite && over == 0 && clean(cells, x, y);
         }) || pick([&](size_t, int x, int y, int64_t over) { return over == 0 && clean(cells, x, y); })
                       : pick([&](size_t, int x, int y, int64_t) { return apart(x) && clean(cells, x, y); });
-    placed = placed || pick([&](size_t, int x, int y, int64_t) { return clean(cells, x, y); });
+    if (!placed && !(couple && mate))
+        placed = pick([&](size_t, int x, int y, int64_t) { return clean(cells, x, y); });
     if (!placed && !spots.empty()) {
-        int lr = 2;
+        bool mate_on = mate && mv_off(l.pair) > l.ms;
+        int lr = 4;
         int64_t lo = 0, lv = 0;
         for (size_t k = 0; k < spots.size(); k++) {
             int x = fit(spots[k].first, px0, px1), y = fit(spots[k].second, py0, py1);
@@ -16185,7 +16187,9 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 on += area(self, f);
             for (const Rect& o : shown)
                 over += area(self, o);
-            int rule = k < opposite && (!couple || (mate ? over == 0 : corner(x, y))) ? 0 : 1;
+            int rule = couple && mate
+                           ? (over == 0 ? (k < opposite ? 0 : 1) : mate_on && area(self, mate->ink) > 0 ? 3 : 2)
+                           : k < opposite && (!couple || corner(x, y)) ? 0 : 1;
             if (rule < lr || (rule == lr && (on < lo || (on == lo && over < lv)))) {
                 lr = rule;
                 lo = on;

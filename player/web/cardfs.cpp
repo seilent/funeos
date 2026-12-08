@@ -35,6 +35,7 @@ constexpr long kExfatMagic = 0x2011BAB0;
 constexpr const char* kRootLocks[] = {"playlists", "eq", "backup", "funeos-backup", "funeos-logs", "funeos-player",
                                       "wifi.txt"};
 constexpr const char* kRootTails[] = {".upt", ".sig", ".k", ".push", ".fnpl"};
+constexpr const char* kRootHeads[] = {"v1.upt.", "r1.upt."};
 
 bool ends(const std::string& s, const char* tail)
 {
@@ -300,6 +301,9 @@ bool web_locked(const std::vector<std::string>& parts)
             return true;
     for (const char* t : kRootTails)
         if (ends(top, t))
+            return true;
+    for (const char* h : kRootHeads)
+        if (top.compare(0, strlen(h), h) == 0)
             return true;
     return top.find(".part.") != std::string::npos;
 }

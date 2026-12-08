@@ -4,6 +4,7 @@ export const VFAT_MAX = 4294967295;
 
 const ROOT_LOCKS = ['playlists', 'eq', 'backup', 'funeos-backup', 'funeos-logs', 'funeos-player', 'wifi.txt'];
 const ROOT_TAILS = ['.upt', '.sig', '.k', '.push', '.fnpl'];
+const ROOT_HEADS = ['v1.upt.', 'r1.upt.'];
 const JUNK = ['.ds_store', 'thumbs.db', 'desktop.ini'];
 const BAD = '"*:<>?\\|/';
 
@@ -51,7 +52,8 @@ export function locked(parts) {
   if (!parts.length)
     return false;
   const top = fold(parts[0]);
-  return ROOT_LOCKS.includes(top) || ROOT_TAILS.some((t) => top.endsWith(t)) || top.includes('.part.');
+  return ROOT_LOCKS.includes(top) || ROOT_TAILS.some((t) => top.endsWith(t)) || top.includes('.part.') ||
+    ROOT_HEADS.some((h) => top.startsWith(h));
 }
 
 export function pathWhy(path, vfat, size) {

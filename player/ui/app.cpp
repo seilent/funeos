@@ -11691,6 +11691,27 @@ void App::mv_tick(int64_t now)
         return;
     }
     uint64_t want = mv_key();
+    auto stored = [this] {
+        std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+        uint32_t t = player_ ? player_->track() : kNone;
+        uint32_t a = lib && t < lib->tracks() ? lib->track(t).album : kNone;
+        return lib && a < lib->albums() && !lib->album(a).art_kind && tiles_.album_source(a);
+    };
+    if (tiles_.gen() != mv_gen_) {
+        mv_gen_ = tiles_.gen();
+        if (stored() != mv_stored_) {
+            if (mv_asked_ == want) {
+                bd_src_->decode(DecodeAsk{DecodeFor::Mv});
+                mv_asked_ = 0;
+            }
+            if (mv_img_)
+                room_freed();
+            mv_img_.reset();
+            mv_map_.clear();
+            mv_fail_ = 0;
+            mv_img_set_ = false;
+        }
+    }
     auto keep = [this](bool on) {
         FrameScratch& sc = backend_.scratch();
         if (sc.mv_keep && !on)
@@ -11744,6 +11765,7 @@ void App::mv_tick(int64_t now)
         a.vh = h;
         a.need = need;
         mv_asked_ = want;
+        mv_stored_ = stored();
         mv_rushed_ = 0;
         mv_ask_ns_ = log_info_on() ? prof::mono_ns() : 0;
         mv_ask_key_ = want;
@@ -38037,7 +38059,7 @@ MoveKind App::albcol_push_kind(PageId from, PageId to, MoveCtx& req, int64_t now
 bool App::has_cover(uint32_t album) const
 {
     std::shared_ptr<const Snapshot> lib = hub_.library();
-    return lib && album < lib->albums() && lib->album(album).art_kind != 0;
+    return lib && album < lib->albums() && (lib->album(album).art_kind != 0 || tiles_.album_source(album));
 }
 
 MoveKind App::albcol_pop_kind(PageId from, PageId to, const StackEntry& e)

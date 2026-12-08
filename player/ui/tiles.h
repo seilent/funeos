@@ -114,6 +114,11 @@ public:
     const Image* peek(uint32_t album, int px);
     const Image* get_list(uint32_t album, int px, const void* pane, int64_t now, int rank, CoverTile* cover = nullptr);
     CoverTile album_cover(uint32_t album, int px, uint32_t* gen = nullptr);
+    bool album_source(uint32_t album)
+    {
+        ArtSource s;
+        return source(album, s);
+    }
     void ask(uint32_t album, int px, int rank);
     void keep(const void* pane, const char* name, int64_t now, int64_t offset, bool still);
     void leave(const void* pane);
@@ -305,6 +310,9 @@ private:
     std::string root_;
     std::unordered_map<uint32_t, ArtSource> sources_;
     std::unordered_map<uint32_t, TrackArt> tracks_;
+    std::vector<CoverNote> covers_;
+    std::unordered_multimap<uint64_t, uint32_t> cover_albums_;
+    std::string card_dir_;
     std::unordered_map<uint64_t, Entry> map_;
     std::unordered_map<uint64_t, Pending> pending_;
     std::unordered_map<const void*, Pane> panes_;

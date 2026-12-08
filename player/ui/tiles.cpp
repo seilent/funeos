@@ -6,6 +6,7 @@
 
 #include "../core/clock.h"
 #include "../core/log.h"
+#include "../lib/library.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -46,6 +47,11 @@ constexpr uint32_t track_sizes()
     return w;
 }
 
+std::vector<CoverNote>::iterator cover_at(std::vector<CoverNote>& v, uint64_t key)
+{
+    return std::lower_bound(v.begin(), v.end(), key, [](const CoverNote& n, uint64_t k) { return n.key < k; });
+}
+
 long long pct(std::vector<int64_t> v, int q)
 {
     if (v.empty())
@@ -79,6 +85,7 @@ void TileCache::set_library(std::shared_ptr<const Snapshot> s)
     if constexpr (board::kMem.ledger)
         publish(this, bytes_);
     sources_.clear();
+    cover_albums_.clear();
     tracks_.clear();
     pending_.clear();
     set_.clear();
@@ -104,6 +111,7 @@ void TileCache::reload()
     if constexpr (board::kMem.ledger)
         publish(this, bytes_);
     sources_.clear();
+    cover_albums_.clear();
     tracks_.clear();
     pending_.clear();
     set_.clear();
@@ -145,6 +153,20 @@ bool TileCache::source(uint32_t album, ArtSource& out)
             s.mtime = a.art_mtime;
             s.size = a.art_size;
             s.id = art_id(rel, a.art_off);
+        } else if (!a.art_kind && svc_ && !covers_.empty()) {
+            uint64_t k = album_key(*snap_, album);
+            cover_albums_.emplace(k, album);
+            auto c = cover_at(covers_, k);
+            if (c != covers_.end() && c->key == k) {
+                if (card_dir_.empty())
+                    card_dir_ = svc_->card_dir();
+                s.path = cover_store_path(card_dir_, k);
+                s.len = c->size;
+                s.kind = ArtKind::Jpeg;
+                s.mtime = c->mtime;
+                s.size = c->size;
+                s.id = store_art_id(s.path, s.mtime, s.size);
+            }
         }
     }
     sources_[album] = s;
@@ -767,6 +789,42 @@ bool TileCache::pump()
                      (long long)clock_ms(CLOCK_MONOTONIC));
         }
         any = any || !ahead;
+    }
+    std::vector<CoverNote> notes;
+    bool reset = false;
+    if (svc_->take_covers(notes, reset)) {
+        bool all = reset || covers_.empty();
+        if (reset)
+            covers_.clear();
+        for (const CoverNote& n : notes) {
+            auto c = cover_at(covers_, n.key);
+            bool had = c != covers_.end() && c->key == n.key;
+            if (had && !n.size)
+                covers_.erase(c);
+            else if (had)
+                *c = n;
+            else if (n.size)
+                covers_.insert(c, n);
+        }
+        bool dropped = false;
+        for (auto it = sources_.begin(); all && snap_ && it != sources_.end();) {
+            bool drop = it->first < snap_->albums() && !snap_->album(it->first).art_kind;
+            dropped = dropped || drop;
+            it = drop ? sources_.erase(it) : std::next(it);
+        }
+        for (size_t i = 0; !all && i < notes.size(); i++) {
+            auto r = cover_albums_.equal_range(notes[i].key);
+            for (auto it = r.first; it != r.second; ++it)
+                dropped = sources_.erase(it->second) > 0 || dropped;
+            cover_albums_.erase(r.first, r.second);
+        }
+        if (all)
+            cover_albums_.clear();
+        if (dropped) {
+            rev_++;
+            gen_++;
+            any = true;
+        }
     }
     if constexpr (board::kArtPreload)
         feed();

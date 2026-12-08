@@ -5624,8 +5624,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                             }});
             at += 50;
         } else if (album || artist) {
-            if (album)
-                knob(2400, 1);
+            knob(2400, 1);
             key(2600, Ev::KnobSelect);
             if (from == "artist-row") {
                 acts.push_back({3400, [&app](int t) { app.artist_page().switch_pivot(1, t); }});

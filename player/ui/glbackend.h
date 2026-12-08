@@ -110,8 +110,14 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160;
 
+inline constexpr std::array<GpuKeyDef, 0> kGpuIdDefs{};
+constexpr int kGpuIdKey0 = kGpuLastKey + 1, kGpuKeys = kGpuLastKey + (int)kGpuIdDefs.size();
+
 constexpr GpuKeyDef gpu_key_def(int key)
 {
+    if constexpr (!kGpuIdDefs.empty())
+        if (key >= kGpuIdKey0 && key <= kGpuKeys)
+            return kGpuIdDefs[(size_t)(key - kGpuIdKey0)];
     if constexpr (board::kGlUpSpans > 0) {
         if (key == kGpuNpFlatKey)
             return {kClsNpFlat, 2, false};
@@ -377,6 +383,7 @@ struct GlTwins {
 
 struct GlUps {
     int64_t ahead = 0, tick_ahead = 0, tick_prep = 0, hook = 0, budget = 0, paint = 0, twins = 0, miss_budget = 0;
+    int64_t warm = 0;
     uint32_t warmmiss = 0, skips = 0, bindhold = 0;
     int miss_key = 0, miss_rows = -1, miss_h = 0, glow_bound = -1;
 };
@@ -464,7 +471,7 @@ public:
     void uploads(const Frame& f, const FrameSources& src, Presenter& p, int64_t budget, FrameHooks& h);
     GlLowered lower(const Frame& f, const FrameSources& src, GlFrameCmd& c);
     bool upload(int key, GpuLayer& l, int64_t& budget, bool both = false, const SlotDamage* d = nullptr);
-    static constexpr int painted_key(uint16_t layer) { return gpu_painted_key(layer); }
+    int painted_key(uint16_t layer) const;
     void fit(GpuLayer& l, int key);
     GpuSlotSize shape(int key) const;
     bool up();
@@ -506,6 +513,10 @@ public:
     bool bound(int key) const { return open_ && table_.bound(key); }
     int buf_key(uint32_t id) const;
     void warm(Warm owner, const uint16_t* keys, int n);
+    void warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n);
+    void rest_step();
+    bool warm_owed() const;
+    int64_t rest_spent() const { return ahead_used_ - rest_up_; }
     GpuStats stats() const;
     bool pan_fill(int s, const MipView& v, int avail, int budget, Rect hole);
     bool pan_put(int s, const MipView& v, const Rect* rs, int n, bool both, Rect hole);
@@ -700,9 +711,17 @@ private:
         Layer px{0, 0};
         MipView v;
         GlPanTex t;
-        uint32_t ram = 0, want = 0, gen = 0, calls = 0;
+        uint32_t ram = 0, want = 0, gen = 0, calls = 0, wait_ver = 0;
+        bool waits = false;
         GpuBandList left, acc;
         DamageLog log;
+    };
+    struct WarmSet {
+        WarmBy by{};
+        Warm owner = Warm::Rest;
+        const FrameSources* src = nullptr;
+        std::vector<uint16_t> ids;
+        std::vector<uint32_t> miss;
     };
     struct PanHalf {
         bool whole[2] = {};
@@ -729,6 +748,16 @@ private:
     bool keep(int key) const;
     void demand(int cls, int key);
     void collect(const Frame& f, const FrameSources& src);
+    int id_key(uint16_t layer) const;
+    int id_ask(uint16_t layer, const FrameSources& src);
+    int id_make(uint16_t layer, GpuKind kind, int w, int h);
+    uint16_t layer_of(int key) const;
+    int set_key(uint16_t layer) const;
+    bool in_sets(uint16_t layer) const;
+    void union_keys(std::vector<uint16_t>& out) const;
+    int64_t warm_up(int64_t& budget);
+    void warm_rest();
+    void warm_spans();
     void paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
                int64_t allowance = -1, bool ahead = false);
     void paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left, bool lead);
@@ -808,8 +837,11 @@ private:
     Layer band_{0, 0};
     int demand_high_ = 0;
     int64_t paint_tick_ = kGpuPaintTick, painted_ = 0;
-    std::vector<uint16_t> cur_, posted_, warm_[3];
-    uint32_t posted_seq_ = 0, frame_ = 0;
+    std::vector<uint16_t> cur_, posted_, warm_[3], id_layers_;
+    std::vector<WarmSet> sets_;
+    uint32_t posted_seq_ = 0, frame_ = 0, pool_gen_ = 0;
+    int64_t rest_up_ = 0;
+    bool rest_due_ = false, no_key_ = false, src_said_ = false;
     GlPanTex pan_tex_[5];
     int pan_rows_[5] = {};
     uint32_t pan_ver_[5] = {};

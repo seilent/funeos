@@ -25427,6 +25427,7 @@ void App::tick_at(int64_t now)
     if (finger_)
         edge_arm(now);
     prep_tick();
+    backend_.rest_step();
     if constexpr (board::kTilePrewarm)
         if (!prewarmed_ && hub_.library() && page_settled() && !animating(false) && now - last_input_ >= kQuietMs) {
             prewarmed_ = true;

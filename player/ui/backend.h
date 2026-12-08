@@ -31,6 +31,8 @@ enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 
 enum class Warm : uint8_t { Rest, Press, Move };
 
+enum class WarmBy : uint8_t {};
+
 struct FrameHooks {
     virtual ~FrameHooks() = default;
     virtual void cpu() {}
@@ -69,6 +71,10 @@ public:
     static constexpr bool lands() { return false; }
 
     static constexpr void warm(Warm, const uint16_t*, int) {}
+    static constexpr void warm_layers(WarmBy, Warm, const FrameSources*, const uint16_t*, int) {}
+    static constexpr void rest_step() {}
+    static constexpr bool warm_owed() { return false; }
+    static constexpr int64_t rest_spent() { return 0; }
     static constexpr bool layer_whole(uint16_t, uint32_t) { return true; }
     static constexpr bool pane_held(int, uint32_t, uint32_t) { return true; }
     static constexpr bool page_twin(int) { return false; }

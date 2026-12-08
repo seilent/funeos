@@ -134,6 +134,8 @@ struct Frame {
 
 enum class LayerFmt : uint8_t { Opaque, Masked, Mip, Cover, Edges, Solid };
 
+enum class LayerBind : uint8_t { None, Still, Live };
+
 struct LayerRef {
     Surface s;
     const uint8_t* mask = nullptr;
@@ -148,6 +150,7 @@ struct LayerRef {
     int16_t mix = 256;
     const CoverRuns* runs = nullptr;
     bool dither = false, second = false, flat = false;
+    LayerBind bind = LayerBind::None;
 };
 
 struct InkCols {
@@ -204,11 +207,14 @@ struct RetainedOps {
     }
 };
 
+enum class PaintedBind : uint8_t { None, Whole, Band, Twin };
+
 struct PaintedExt {
     Rect r;
     uint32_t version = 0, gen = 0;
     bool copy = false;
     uint32_t epoch = 0;
+    PaintedBind bind = PaintedBind::None;
 };
 
 enum class Painted : uint8_t { Done, Owed, Gone };

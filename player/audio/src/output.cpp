@@ -1728,7 +1728,7 @@ void Engine::output_loop()
             } else if (info.format == OutFormat::S24) {
                 int32_t* o = reinterpret_cast<int32_t*>(outbuf_);
                 for (uint32_t i = 0; i < samples; i++)
-                    o[i] = sat((int64_t(w[i]) + 8) >> 4, -(1 << 23), (1 << 23) - 1);
+                    o[i] = std::clamp((w[i] >> 4) + ((w[i] >> 3) & 1), -(1 << 23), (1 << 23) - 1);
             } else {
                 int32_t* o = reinterpret_cast<int32_t*>(outbuf_);
                 for (uint32_t i = 0; i < samples; i++)

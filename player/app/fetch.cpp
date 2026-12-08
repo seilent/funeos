@@ -1,15 +1,20 @@
 #include "fetch.h"
 
 #include <algorithm>
+#include <cerrno>
+#include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <sys/eventfd.h>
 #include <unistd.h>
 
 #include "../core/log.h"
 #include "../core/rand.h"
 #include "../lib/index.h"
+#include "../lib/library.h"
 #include "../lib/persist.h"
 #include "../lib/playlog.h"
+#include "../lib/section.h"
 #include "../lib/util.h"
 #include "../link/library.h"
 #include "../link/proto.h"
@@ -84,7 +89,45 @@ bool fetch_wanted(LrcHave have, FetchSrc from)
     return have == LrcHave::None || (have == LrcHave::Plain && from != FetchSrc::None && from != FetchSrc::Hand);
 }
 
+uint64_t want_id(FetchKind k, uint64_t key) { return key * 4 + (uint64_t)k; }
+
+int art_at(FetchKind k) { return k == FetchKind::Cover ? 1 : 0; }
+
+constexpr const char* kArtCurs[] = {"/artist", "/cover"};
+
+int want_cap(FetchKind k)
+{
+    return k == FetchKind::Artist ? kFetchArtistAsks : k == FetchKind::Cover ? kFetchAlbumAsks : kFetchTrackAsks;
 }
+
+}
+
+JNum jnum(const std::string& t)
+{
+    JNum n;
+    n.on = true;
+    if (t.find_first_of(".eE") == std::string::npos) {
+        errno = 0;
+        long long x = strtoll(t.c_str(), nullptr, 10);
+        if (errno != ERANGE) {
+            n.l = x;
+            n.d = (double)x;
+            return n;
+        }
+    }
+    n.d = strtod(t.c_str(), nullptr);
+    if (std::isnan(n.d))
+        n.l = 0;
+    else if (n.d >= 9223372036854775807.0)
+        n.l = INT64_MAX;
+    else if (n.d <= -9223372036854775808.0)
+        n.l = INT64_MIN;
+    else
+        n.l = (int64_t)n.d;
+    return n;
+}
+
+bool status_ok(int status) { return status >= 200 && status <= 299; }
 
 FetchFacts fetch_facts(const App& app, const LinkServer& link, const NetService* net, const Sys* sys, int64_t now,
                        bool ring, bool playing)
@@ -113,6 +156,9 @@ FetchFacts fetch_facts(const App& app, const LinkServer& link, const NetService*
         }
     }
     f.phone_lyrics = link.window_linked(proto::feature::lyrics);
+    f.photos = app.prefs().fetch_art;
+    f.artist_photo = app.prefs().artist_photo;
+    f.phone_image = link.window_linked(proto::feature::image);
     return f;
 }
 
@@ -298,28 +344,44 @@ int64_t Fetch::pause_end(int64_t now) const
     return at;
 }
 
-bool Fetch::lyrics_src() const
+bool Fetch::kind_set(FetchKind k, const FetchFacts& f) const
 {
-    return std::any_of(srcs_.begin(), srcs_.end(), [](const auto& s) { return s->kind() == FetchKind::Lyrics; });
+    return k == FetchKind::Lyrics ? f.lyrics : f.photos && (k == FetchKind::Cover || f.artist_photo);
 }
 
-bool Fetch::wanted(const Probe& p) const { return fetch_wanted(p.have, p.from); }
+bool Fetch::kind_on(FetchKind k, const FetchFacts& f) const
+{
+    return kind_set(k, f) && std::any_of(srcs_.begin(), srcs_.end(), [k](const auto& s) { return s->kind() == k; });
+}
+
+bool Fetch::lib_on(FetchKind k, const FetchFacts& f) const
+{
+    if (!kind_on(k, f) || marks_full_)
+        return false;
+    if (k == FetchKind::Lyrics)
+        return !filled_;
+    return !f.phone_image && (k == FetchKind::Artist || !cover_filled_);
+}
+
+bool Fetch::wanted(const Want& w) const { return w.kind != FetchKind::Lyrics || fetch_wanted(w.p.have, w.p.from); }
 
 bool Fetch::able(const Want& w, uint8_t bit, const FetchFacts& f, int64_t now) const
 {
-    if (!w.probed || w.done || !card_ok_ || !lrc_ok_ || !f.lyrics || today_ < 0 || !wanted(w.p))
+    if (!w.probed || w.done || !card_ok_ || !lrc_ok_ || !kind_set(w.kind, f) || today_ < 0 || !wanted(w))
         return false;
-    bool play = bit == kTakePlay;
-    if (w.queue ? f.phone_lyrics : (play || filled_ || marks_full_))
+    if (w.roomless && w.room_gen == room_gen_)
         return false;
-    if (play && w.p.have != LrcHave::None && !w.marked)
+    bool play = bit == kTakePlay, lyr = w.kind == FetchKind::Lyrics;
+    if (w.queue ? (lyr ? f.phone_lyrics : w.kind == FetchKind::Artist && f.phone_image) : (play || !lib_on(w.kind, f)))
+        return false;
+    if (play && lyr && w.p.have != LrcHave::None && !w.marked)
         return false;
     if (!w.queue && bit == kTakeRide && f.s.battery < kScrobBattery && !f.power)
         return false;
     if (w.p.mark && fetch_mark_live(w.p.m, today_, !w.queue, play))
         return false;
     for (size_t i = w.src; i < srcs_.size(); i++) {
-        if (srcs_[i]->kind() != FetchKind::Lyrics)
+        if (srcs_[i]->kind() != w.kind)
             continue;
         if (!paused(srcs_[i]->src(), now))
             return true;
@@ -344,13 +406,23 @@ bool Fetch::any(uint8_t bit, const FetchFacts& f, int64_t now) const
 
 bool Fetch::sweeping(const FetchFacts& f, int64_t now) const
 {
-    if (!f.lyrics || !card_ok_ || today_ < 0 || !snap_ || lib_.size() >= kFetchProbe ||
-        (!probe_job_ && (sweep_end_ || filled_ || marks_full_)))
+    if (!card_ok_ || today_ < 0 || !snap_)
         return false;
-    for (const auto& s : srcs_)
-        if (s->kind() == FetchKind::Lyrics)
-            return !paused(s->src(), now);
+    for (FetchKind k : {FetchKind::Lyrics, FetchKind::Artist, FetchKind::Cover}) {
+        bool lyr = k == FetchKind::Lyrics;
+        if (!kind_on(k, f) || lib_count(k) >= kFetchProbe ||
+            (!probe_job_ && (!lib_on(k, f) || (lyr ? sweep_end_ : art_end_[art_at(k)]))))
+            continue;
+        auto s = std::find_if(srcs_.begin(), srcs_.end(), [k](const auto& x) { return x->kind() == k; });
+        if (s != srcs_.end() && !paused((*s)->src(), now))
+            return true;
+    }
     return false;
+}
+
+size_t Fetch::lib_count(FetchKind k) const
+{
+    return (size_t)std::count_if(lib_.begin(), lib_.end(), [k](const Want& w) { return w.kind == k; });
 }
 
 bool Fetch::admits(const Want& w, const FetchFacts& f, int64_t now) const
@@ -416,6 +488,22 @@ void Fetch::Names::name(const Snapshot& s, uint32_t t, const LrcFlag& f)
 
 FetchItem Fetch::item(const Want& w) const
 {
+    if (w.kind != FetchKind::Lyrics) {
+        FetchItem e;
+        e.kind = w.kind;
+        e.id = w.id;
+        e.ids = w.ids;
+        if (w.kind == FetchKind::Artist) {
+            e.artist = w.name;
+            e.mbid = w.mbid;
+        } else if (snap_ && w.album < snap_->albums()) {
+            const LibAlbum& a = snap_->album(w.album);
+            e.album = play_text(snap_->str(a.title));
+            e.artist = play_text(snap_->str(a.artist));
+            e.count = a.count;
+        }
+        return e;
+    }
     const std::shared_ptr<const FetchItem>& it = w.id == cur_id_ ? w.p.cur : w.p.other;
     if (it)
         return *it;
@@ -491,9 +579,74 @@ void Fetch::reset(const FetchFacts& f)
     hist_rev_ = 0;
     sweep_h_ = 0;
     sweep_end_ = false;
+    album_seen_.assign(snap_ ? snap_->albums() : 0, false);
+    artist_seen_.assign(snap_ ? snap_->artists() : 0, false);
+    probe_a_.clear();
+    for (int a = 0; a < 2; a++) {
+        art_h_[a] = 0;
+        art_i_[a] = 0;
+        art_end_[a] = false;
+    }
+    art_kinds_ = 0;
     probe_job_ = 0;
     hand_ = 0;
     want_gen_++;
+    resets_++;
+}
+
+std::vector<Fetch::Want> Fetch::art_wants(uint32_t t, uint8_t kinds, bool lib)
+{
+    std::vector<Want> out;
+    const Snapshot& s = *snap_;
+    const LibTrack& tr = s.track(t);
+    auto unseen = [lib](std::vector<bool>& seen, uint32_t i) {
+        if (!lib)
+            return true;
+        if (i >= seen.size() || seen[i])
+            return false;
+        seen[i] = true;
+        return true;
+    };
+    auto keep = [&](FetchKind k, uint64_t key) {
+        uint64_t id = want_id(k, key);
+        if (lib && find(id))
+            return false;
+        out.emplace_back();
+        Want& w = out.back();
+        w.kind = k;
+        w.key = key;
+        w.id = id;
+        w.track = t;
+        w.ids = std::make_shared<FetchIds>();
+        return true;
+    };
+    if ((kinds & 2) && tr.album < s.albums() && unseen(album_seen_, tr.album)) {
+        const LibAlbum& a = s.album(tr.album);
+        if (!a.art_kind && strcmp(s.str(a.title), kUnknownAlbum) != 0 &&
+            strcmp(s.str(a.artist), kUnknownArtist) != 0 && keep(FetchKind::Cover, album_key(s, tr.album)))
+            out.back().album = tr.album;
+    }
+    if (!(kinds & 1))
+        return out;
+    uint32_t end = s.track_artists_end(t);
+    std::vector<std::string> mbids;
+    bool ids = false;
+    for (uint32_t k = tr.artist_first; k < end; k++) {
+        uint32_t a = s.track_artist(k);
+        if (!unseen(artist_seen_, a))
+            continue;
+        std::string name = s.str(s.artist(a).name);
+        if (name.size() > kArtMetaBytes || trim(name).empty() || name == kUnknownArtist ||
+            !keep(FetchKind::Artist, artist_key(name)))
+            continue;
+        if (!ids)
+            mbids = link_mbids(s.str(tr.mbid), end - tr.artist_first);
+        ids = true;
+        size_t i = k - tr.artist_first;
+        out.back().mbid = i < mbids.size() ? mbids[i] : std::string();
+        out.back().name = std::move(name);
+    }
+    return out;
 }
 
 void Fetch::window(const FetchFacts& f)
@@ -513,10 +666,11 @@ void Fetch::window(const FetchFacts& f)
     win_t_ = ts;
     read_list();
     std::vector<Want> next;
-    for (uint32_t t : ts) {
-        if (!only(t))
-            continue;
-        uint64_t id = snap_->track(t).id;
+    auto put = [&](Want n) {
+        uint64_t id = n.id;
+        uint32_t t = n.track;
+        if (std::any_of(next.begin(), next.end(), [id](const Want& x) { return x.id == id; }))
+            return;
         auto w = std::find_if(win_.begin(), win_.end(), [id](const Want& x) { return x.id == id; });
         auto l = std::find_if(lib_.begin(), lib_.end(), [id](const Want& x) { return x.id == id; });
         if (w != win_.end()) {
@@ -526,20 +680,78 @@ void Fetch::window(const FetchFacts& f)
             next.push_back(std::move(*l));
             lib_.erase(l);
         } else {
-            Want n;
-            n.id = id;
-            n.track = t;
             next.push_back(std::move(n));
         }
         next.back().queue = true;
+        next.back().track = t;
+    };
+    for (uint32_t t : ts) {
+        if (!only(t))
+            continue;
+        Want n;
+        n.id = snap_->track(t).id;
+        n.track = t;
+        put(std::move(n));
+        for (Want& a : art_wants(t, 3, false))
+            put(std::move(a));
     }
-    for (Want& w : win_)
-        if (w.id && w.probed && !w.done && wanted(w.p)) {
+    for (Want& w : win_) {
+        bool lyr = w.kind == FetchKind::Lyrics;
+        bool missed = w.p.mark && fetch_mark_live(w.p.m, today_, true, false);
+        if (w.id && !w.done && (w.probed ? wanted(w) && (lyr || !missed) : !lyr)) {
             w.queue = false;
+            if (!w.probed)
+                w.asked = false;
             lib_.push_front(std::move(w));
         }
+    }
     win_ = std::move(next);
     want_gen_++;
+}
+
+void Fetch::ask(Want& w, const FetchFacts& f, std::vector<FetchRec>& asks)
+{
+    if (w.kind == FetchKind::Lyrics || w.probed || w.asked || w.done || now_ < w.ask_at ||
+        (f.phone_image && (w.kind == FetchKind::Artist || !w.queue)) || !kind_on(w.kind, f) ||
+        asks.size() >= kFetchProbe)
+        return;
+    w.asked = true;
+    FetchRec r;
+    r.kind = (uint8_t)w.kind;
+    r.key = w.key;
+    asks.push_back(r);
+    probe_a_.push_back(w.id);
+}
+
+void Fetch::art_sweep(const FetchFacts& f, uint8_t open, std::vector<FetchRec>& asks)
+{
+    for (FetchKind k : {FetchKind::Artist, FetchKind::Cover}) {
+        int a = art_at(k);
+        uint8_t bit = (uint8_t)(1 << a);
+        if (!(open & bit))
+            continue;
+        size_t n = 0, held = lib_count(k);
+        size_t& h = art_h_[a];
+        uint32_t& i = art_i_[a];
+        auto add = [&](uint32_t t) {
+            n++;
+            if (t >= snap_->tracks() || snap_->track(t).kind || !only(t))
+                return;
+            for (Want& w : art_wants(t, bit, true)) {
+                lib_.push_back(std::move(w));
+                ask(lib_.back(), f, asks);
+                held++;
+            }
+        };
+        while (n < kFetchWalk && asks.size() < kFetchProbe && held < kFetchProbe && h < hist_t_.size())
+            add(hist_t_[h++]);
+        while (n < kFetchWalk && asks.size() < kFetchProbe && held < kFetchProbe && i < snap_->music_tracks())
+            add(snap_->song_order(i++));
+        if (h >= hist_t_.size() && i >= snap_->music_tracks())
+            art_end_[a] = true;
+        curs_[card_ + kArtCurs[a]] = art_end_[a] ? 0 : i;
+        curs_dirty_ = true;
+    }
 }
 
 void Fetch::probe(int64_t now, const FetchFacts& f)
@@ -548,29 +760,52 @@ void Fetch::probe(int64_t now, const FetchFacts& f)
         probe_back_ = false;
         probe_at_ = now + kFetchPollMs;
     }
-    if (probe_job_ || now < probe_at_ || !snap_ || !o_.art || quiet_ || !f.s.radio_ok || !f.lyrics || !card_ok_ ||
-        today_ < 0 || !lyrics_src())
+    bool lyr = kind_on(FetchKind::Lyrics, f), art = kind_on(FetchKind::Artist, f) || kind_on(FetchKind::Cover, f);
+    if (probe_job_ || now < probe_at_ || !snap_ || !o_.art || quiet_ || !f.s.radio_ok || (!lyr && !art) ||
+        !card_ok_ || today_ < 0 || !o_.art->idle())
         return;
+    uint8_t kinds = 0, open = 0;
+    for (FetchKind k : {FetchKind::Artist, FetchKind::Cover}) {
+        int a = art_at(k);
+        uint8_t bit = (uint8_t)(1 << a);
+        if (!lib_on(k, f))
+            continue;
+        kinds |= bit;
+        if (!(art_kinds_ & bit)) {
+            auto it = curs_.find(card_ + kArtCurs[a]);
+            art_h_[a] = 0;
+            art_i_[a] = it != curs_.end() ? it->second : 0;
+            art_end_[a] = false;
+        }
+        if (!art_end_[a] && lib_count(k) < kFetchProbe)
+            open |= bit;
+    }
+    art_kinds_ = kinds;
     std::vector<uint32_t> ts;
-    if (!f.phone_lyrics)
-        for (const Want& w : win_)
-            if (!w.probed && !w.asked && w.track < probed_.size())
-                ts.push_back(w.track);
-    bool win = !ts.empty();
-    bool lib = !win && lib_.size() < kFetchProbe && !filled_ && !marks_full_ && !sweep_end_;
-    if ((!win && !lib) || !o_.art->idle())
-        return;
-    if (win)
+    std::vector<FetchRec> asks;
+    probe_a_.clear();
+    if (lyr && !f.phone_lyrics)
         for (Want& w : win_)
-            if (!w.probed)
+            if (w.kind == FetchKind::Lyrics && !w.probed && !w.asked && w.track < probed_.size()) {
                 w.asked = true;
-    bool hist = lib && f.history && hist_rev_ != f.history_rev;
+                ts.push_back(w.track);
+            }
+    for (Want& w : win_)
+        ask(w, f, asks);
+    for (Want& w : lib_)
+        ask(w, f, asks);
+    bool lt = ts.empty() && lib_on(FetchKind::Lyrics, f) && !sweep_end_ && lib_count(FetchKind::Lyrics) < kFetchProbe;
+    bool la = ts.empty() && asks.empty() && f.s.idle && open;
+    if (ts.empty() && asks.empty() && !lt && !la)
+        return;
+    bool hist = (lt || la) && f.history && hist_rev_ != f.history_rev;
     probe_h_ = sweep_h_;
     probe_i_ = sweep_i_;
-    lib_probe_ = lib && !hist;
+    lib_probe_ = lt && !hist;
     probe_hist_ = hist;
-    if (lib_probe_) {
+    if ((lt || la) && !hist)
         read_list();
+    if (lib_probe_) {
         auto add = [&](uint32_t t) {
             if (t < probed_.size() && !probed_[t] && !snap_->track(t).kind && only(t))
                 ts.push_back(t);
@@ -584,7 +819,9 @@ void Fetch::probe(int64_t now, const FetchFacts& f)
         curs_[card_] = sweep_end_ ? 0 : sweep_i_;
         curs_dirty_ = true;
     }
-    if (ts.empty() && !hist)
+    if (la && !hist)
+        art_sweep(f, open, asks);
+    if (ts.empty() && asks.empty() && !hist)
         return;
     for (uint32_t t : ts)
         probed_[t] = true;
@@ -594,6 +831,7 @@ void Fetch::probe(int64_t now, const FetchFacts& f)
     j.fetch = true;
     j.snap = snap_;
     j.tracks = ts;
+    j.asks = std::move(asks);
     j.card = card_;
     j.wall = wall_;
     if (hist) {
@@ -615,11 +853,16 @@ void Fetch::probe_done(const LrcDone& d)
         return;
     probe_job_ = 0;
     std::shared_ptr<Names> names = std::move(names_);
+    std::vector<uint64_t> asked = std::move(probe_a_);
+    probe_a_.clear();
     if (d.code == LrcCode::Busy || d.code == LrcCode::Stale) {
         for (uint32_t t : probe_t_)
             if (t < probed_.size())
                 probed_[t] = false;
         for (Want& w : win_)
+            if (!w.probed)
+                w.asked = false;
+        for (Want& w : lib_)
             if (!w.probed)
                 w.asked = false;
         probe_back_ = true;
@@ -634,7 +877,46 @@ void Fetch::probe_done(const LrcDone& d)
         hist_t_ = d.hist;
         hist_rev_ = probe_rev_;
         sweep_h_ = 0;
-        return;
+        for (int a = 0; a < 2; a++) {
+            art_h_[a] = 0;
+            art_end_[a] = false;
+        }
+    }
+    for (size_t i = 0; i < asked.size(); i++) {
+        Want* w = find(asked[i]);
+        if (!w || w->probed)
+            continue;
+        int8_t h = i < d.holds.size() ? d.holds[i] : (int8_t)-1;
+        if (h < 0) {
+            w->asked = false;
+            w->ask_at = now_ + w->ask_gap;
+            w->ask_gap = std::min(w->ask_gap * 2, kFetchAskMs);
+            continue;
+        }
+        w->ask_gap = kFetchPollMs;
+        if (h > 0) {
+            w->done = true;
+            continue;
+        }
+        Probe p;
+        uint32_t at = (uint32_t)(d.flags.size() + i);
+        for (size_t k = 0; k < d.recs.size() && k < d.of.size(); k++) {
+            if (d.of[k] != at)
+                continue;
+            if (d.recs[k].req) {
+                p.reqs.push_back(d.recs[k]);
+            } else {
+                p.mark = true;
+                p.m = d.recs[k];
+            }
+        }
+        if (!w->queue && p.mark && fetch_mark_live(p.m, today_, true, false)) {
+            w->done = true;
+            continue;
+        }
+        w->p = std::move(p);
+        w->probed = true;
+        want_gen_++;
     }
     for (size_t i = 0; i < d.flags.size(); i++) {
         const LrcFlag& fl = d.flags[i];
@@ -664,7 +946,7 @@ void Fetch::probe_done(const LrcDone& d)
             }
             continue;
         }
-        if (!wanted(p) || (p.mark && fetch_mark_live(p.m, today_, true, false)) || !snap_)
+        if (!fetch_wanted(p.have, p.from) || (p.mark && fetch_mark_live(p.m, today_, true, false)) || !snap_)
             continue;
         auto t = std::find_if(probe_t_.begin(), probe_t_.end(),
                               [&](uint32_t x) { return x < snap_->tracks() && snap_->track(x).id == fl.id; });
@@ -689,6 +971,8 @@ void Fetch::tick(int64_t now, const FetchFacts& f)
     if (today != today_)
         want_gen_++;
     today_ = today;
+    if (f.s.key != card_ || f.snap != snap_)
+        reset(f);
     for (;;) {
         NetDone d;
         {
@@ -700,12 +984,14 @@ void Fetch::tick(int64_t now, const FetchFacts& f)
         }
         got(now, d);
     }
-    if (f.s.key != card_ || f.snap != snap_)
-        reset(f);
+    bool was_ok = card_ok_, was_filled = filled_, was_cover = cover_filled_;
     card_ok_ = f.s.card && o_.art && !o_.art->fetch_stopped() && o_.art->fetch_room() == FetchRoom::Room;
     filled_ = !o_.art || o_.art->lrc_filled();
+    cover_filled_ = !o_.art || o_.art->cover_filled();
     marks_full_ = !o_.art || o_.art->marks_full();
     lrc_ok_ = o_.art && o_.art->lrc_ready();
+    if (card_ok_ != was_ok || filled_ != was_filled || cover_filled_ != was_cover)
+        room_gen_++;
     if (f.s.up && !up_) {
         up_at_ = now;
         for (Gate& g : gates_)
@@ -728,7 +1014,8 @@ void Fetch::tick(int64_t now, const FetchFacts& f)
 
 void Fetch::takes(int64_t now, const FetchFacts& f)
 {
-    if (req_.id && (quiet_ || !f.lyrics)) {
+    const Want* rw = req_.id ? find(req_.want) : nullptr;
+    if (req_.id && (quiet_ || (rw && !kind_set(rw->kind, f)))) {
         o_.net->cancel(req_.id);
         req_ = Req();
     }
@@ -785,14 +1072,16 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
         play_took_ = false;
     }
     bool live = f.playing || (mask_ & kTakePlay);
-    const Want* cw = live && !win_.empty() && cur && win_[0].id == cur ? &win_[0] : nullptr;
+    bool cw = live && cur && std::any_of(win_.begin(), win_.end(), [&](const Want& w) {
+                  return w.track == f.track && able(w, kTakePlay, f, now);
+              });
     if (mask_ & kTakePlay) {
         Take& t = take(kTakePlay);
         bool gone = no_link(kTakePlay, now, f), miss = !t.linked;
         if (f.s.bt_audio && t.brought) {
             clear_take(kTakePlay);
             play_took_ = false;
-        } else if (hard || !cw || !able(*cw, kTakePlay, f, now) || (board::kLpaSleep && f.lpa_drop) ||
+        } else if (hard || !cw || (board::kLpaSleep && f.lpa_drop) ||
                    (t.up_at >= 0 && now - t.up_at >= kFetchAskMs)) {
             clear_take(kTakePlay);
         } else if (gone) {
@@ -803,8 +1092,8 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
             wait_rule(kTakePlay, now, f);
         }
     } else if (!play_took_ && cw && !hard && !f.s.bt_audio && f.s.timed && !low &&
-               !(board::kLpaSleep && f.lpa_off) && (only_takes_ & kTakePlay) && able(*cw, kTakePlay, f, now) &&
-               cadence && retake_ok(kTakePlay, now, f)) {
+               !(board::kLpaSleep && f.lpa_off) && (only_takes_ & kTakePlay) && cadence &&
+               retake_ok(kTakePlay, now, f)) {
         set_take(kTakePlay, now, f);
         play_took_ = (mask_ & kTakePlay) != 0;
     }
@@ -848,12 +1137,16 @@ void Fetch::step(int64_t now, const FetchFacts& f)
         return;
     if (!o_.net->clock().tls_known() && (up_at_ < 0 || now - up_at_ < o_.net->sntp_wait_ms()))
         return;
+    bool push = o_.art->pushing();
+    auto ready = [&](Want& x) {
+        return admits(x, f, now) && (x.has_a || prepare(x, now)) && !(push && x.a.image && x.kind == FetchKind::Artist);
+    };
     Want* w = nullptr;
     for (Want& x : win_)
-        if (!w && admits(x, f, now) && (x.has_a || prepare(x, now)))
+        if (!w && ready(x))
             w = &x;
     for (Want& x : lib_)
-        if (!w && admits(x, f, now) && (x.has_a || prepare(x, now)))
+        if (!w && ready(x))
             w = &x;
     if (!w)
         return;
@@ -873,11 +1166,11 @@ bool Fetch::prepare(Want& w, int64_t now)
     for (size_t n = 0; n <= kFetchSkips + srcs_.size(); n++) {
         if (w.done)
             return false;
-        if (w.asks >= kFetchTrackAsks) {
+        if (w.asks >= want_cap(w.kind)) {
             end_want(w);
             return false;
         }
-        while (w.src < srcs_.size() && srcs_[w.src]->kind() != FetchKind::Lyrics)
+        while (w.src < srcs_.size() && srcs_[w.src]->kind() != w.kind)
             w.src++;
         if (w.src >= srcs_.size()) {
             end_want(w);
@@ -901,14 +1194,14 @@ bool Fetch::prepare(Want& w, int64_t now)
         if (a.req.url.rfind("http://", 0) == 0)
             a.req.url = "https://" + a.req.url.substr(7);
         Url u;
-        if (!url_parse(a.req.url, u) || !u.tls())
+        if (!url_parse(a.req.url, u) || !u.tls() || (!a.req.hosts.empty() && !url_in(u, a.req.hosts)))
             continue;
         uint64_t key = req_key(a.req);
         if (std::any_of(w.p.reqs.begin(), w.p.reqs.end(), [key](const FetchRec& r) { return r.req == key; }))
             continue;
         w.a = std::move(a);
         w.a_key = key;
-        w.a_host = u.host;
+        w.a_host = s.gate(u.host);
         w.a_left = s.tries();
         w.has_a = true;
         return true;
@@ -924,6 +1217,7 @@ void Fetch::submit(Want& w, int64_t now)
     r.prio = kPrioReport;
     r.max_idle_ms = kFetchConnIdleMs;
     auto sink = std::make_shared<Body>();
+    sink->raw = w.a.image && w.kind == FetchKind::Artist;
     std::shared_ptr<Inbox> box = box_;
     uint64_t id = o_.net->submit(std::move(r), sink, [box](const NetDone& d) {
         {
@@ -975,13 +1269,18 @@ void Fetch::got(int64_t now, NetDone& d)
             fail(*w, true, now);
         return;
     }
-    if (st == 401 || st == 403) {
+    if ((st == 401 || st == 403) && !w->a.image) {
         g.denied = now + kFetchDenyMs;
         fail(*w, false, now);
         return;
     }
     g.fails = 0;
-    read_job(*w, st, std::move(sink->text));
+    if (!w->a.image)
+        read_job(*w, st, std::move(sink->text));
+    else if (status_ok(st))
+        put_image(*w, *sink);
+    else
+        w->has_a = false;
 }
 
 bool Fetch::retry(Want& w, const FetchSource& s, const NetDone& d, int64_t now)
@@ -1008,7 +1307,10 @@ void Fetch::fail(Want& w, bool count, int64_t now)
         }
     }
     w.failed = true;
-    next_src(w);
+    if (w.a.image)
+        w.has_a = false;
+    else
+        next_src(w);
 }
 
 void Fetch::next_src(Want& w)
@@ -1016,7 +1318,7 @@ void Fetch::next_src(Want& w)
     w.has_a = false;
     w.chain.reset();
     w.src++;
-    while (w.src < srcs_.size() && srcs_[w.src]->kind() != FetchKind::Lyrics)
+    while (w.src < srcs_.size() && srcs_[w.src]->kind() != w.kind)
         w.src++;
     if (w.src >= srcs_.size())
         end_want(w);
@@ -1029,7 +1331,10 @@ void Fetch::read_job(Want& w, int status, std::string body)
     j.id = ++job_;
     j.fetch = true;
     j.snap = snap_;
-    j.tracks = {w.track};
+    if (w.kind == FetchKind::Lyrics)
+        j.tracks = {w.track};
+    j.item = w.kind;
+    j.key = w.key;
     j.card = card_;
     j.wall = wall_;
     j.reader = w.chain;
@@ -1041,7 +1346,38 @@ void Fetch::read_job(Want& w, int status, std::string body)
     req_.reading = true;
     req_.job = j.id;
     req_.want = w.id;
+    req_.gen = resets_;
     o_.art->lyrics(std::move(j));
+}
+
+void Fetch::put_image(Want& w, Body& body)
+{
+    FetchSrc src = srcs_[w.src]->src();
+    w.has_a = false;
+    req_.reading = true;
+    req_.want = w.id;
+    req_.gen = resets_;
+    if (w.kind == FetchKind::Cover) {
+        LrcJob j;
+        j.kind = LrcJob::CoverPut;
+        j.id = ++job_;
+        j.fetch = true;
+        j.snap = snap_;
+        j.album = w.album;
+        j.item = w.kind;
+        j.key = w.key;
+        j.card = card_;
+        j.wall = wall_;
+        j.data = std::move(body.text);
+        j.req = w.a_key;
+        j.src = src;
+        req_.job = j.id;
+        o_.art->lyrics(std::move(j));
+        return;
+    }
+    req_.import = true;
+    o_.art->import_unit(std::string("unit:") + fetch_src_name(src), std::to_string(w.id), w.name, w.a.credit, card_,
+                        std::move(body.bytes), w.a.deny);
 }
 
 void Fetch::lrc_done(const LrcDone& d)
@@ -1054,12 +1390,23 @@ void Fetch::lrc_done(const LrcDone& d)
     if (!req_.reading || d.id != req_.job)
         return;
     uint64_t wid = req_.want;
+    bool stale = req_.gen != resets_;
     req_ = Req();
-    Want* w = find(wid);
+    Want* w = stale ? nullptr : find(wid);
     if (!w)
         return;
     if (d.code == LrcCode::Busy || d.code == LrcCode::Stale) {
         w->done = true;
+        return;
+    }
+    if (d.kind == LrcJob::CoverPut) {
+        if (d.code == LrcCode::NoSpace) {
+            w->roomless = true;
+            w->room_gen = room_gen_;
+            w->chain.reset();
+        } else if (d.code != LrcCode::BadValue && d.code != LrcCode::TooBig) {
+            w->done = true;
+        }
         return;
     }
     if (d.read == FetchVerdict::Failed) {
@@ -1086,9 +1433,27 @@ void Fetch::lrc_done(const LrcDone& d)
     w->done = true;
 }
 
+void Fetch::import_done(const ImportDone& d)
+{
+    kick_ = true;
+    if (!req_.import || d.ref != std::to_string(req_.want))
+        return;
+    uint64_t wid = req_.want;
+    bool stale = req_.gen != resets_;
+    req_ = Req();
+    Want* w = stale ? nullptr : find(wid);
+    if (w && d.code == PushCode::Busy) {
+        w->roomless = true;
+        w->room_gen = room_gen_;
+        w->chain.reset();
+    } else if (w && d.code != PushCode::BadValue && d.code != PushCode::TooBig) {
+        w->done = true;
+    }
+}
+
 void Fetch::end_want(Want& w)
 {
-    if (!w.failed && !w.marked)
+    if (!w.failed && !w.marked && !w.roomless)
         mark(w);
     w.done = true;
     w.has_a = false;
@@ -1104,7 +1469,10 @@ void Fetch::mark(const Want& w)
     j.id = ++job_;
     j.fetch = true;
     j.snap = snap_;
-    j.tracks = {w.track};
+    if (w.kind == FetchKind::Lyrics)
+        j.tracks = {w.track};
+    j.item = w.kind;
+    j.key = w.key;
     j.card = card_;
     j.wall = wall_;
     o_.art->lyrics(std::move(j));

@@ -1,9 +1,7 @@
 #include "fetchlyrics.h"
 
 #include <algorithm>
-#include <cerrno>
 #include <cmath>
-#include <cstdlib>
 #include <map>
 #include <set>
 #include <utility>
@@ -33,40 +31,7 @@ constexpr int64_t kNeteaseNearMs = 5000, kNeteaseMatchMs = 3000, kNeteaseOk = 20
 constexpr int kNeteaseCap = 3;
 constexpr int kStatusNotFound = 404;
 
-struct JNum {
-    bool on = false;
-    int64_t l = 0;
-    double d = 0;
-};
-
-JNum jnum(const std::string& t)
-{
-    JNum n;
-    n.on = true;
-    if (t.find_first_of(".eE") == std::string::npos) {
-        errno = 0;
-        long long x = strtoll(t.c_str(), nullptr, 10);
-        if (errno != ERANGE) {
-            n.l = x;
-            n.d = (double)x;
-            return n;
-        }
-    }
-    n.d = strtod(t.c_str(), nullptr);
-    if (std::isnan(n.d))
-        n.l = 0;
-    else if (n.d >= 9223372036854775807.0)
-        n.l = INT64_MAX;
-    else if (n.d <= -9223372036854775808.0)
-        n.l = INT64_MIN;
-    else
-        n.l = (int64_t)n.d;
-    return n;
-}
-
 int64_t secs(uint32_t ms) { return ((int64_t)ms + 500) / 1000; }
-
-bool status_ok(int status) { return status >= 200 && status <= 299; }
 
 bool lyric_blank(const std::string& s) { return s.size() <= kLrcCap && uni_blank(s); }
 

@@ -31,7 +31,8 @@ constexpr int64_t kFetchAskMs = 60000;
 constexpr int64_t kFetchPowerMs = 30000;
 constexpr uint32_t kFetchAhead = 5;
 constexpr size_t kFetchProbe = 32;
-constexpr int kFetchTrackAsks = 15;
+constexpr int kFetchTrackAsks = 15, kFetchArtistAsks = 25, kFetchAlbumAsks = 10;
+constexpr size_t kFetchWalk = 512;
 constexpr int kFetchTries = 4;
 constexpr int64_t kFetchGapMs = 1000;
 constexpr int64_t kFetchBackoffMs = 2000;
@@ -46,22 +47,40 @@ constexpr int64_t kFetchSaveMs = 60000;
 constexpr size_t kFetchSkips = 8;
 constexpr const char* kFetchDir = "fetch";
 
+struct FetchIds {
+    std::string mbid, country, qid, discogs, group;
+    std::vector<std::string> images;
+};
+
 struct FetchItem {
     FetchKind kind = FetchKind::Lyrics;
     uint64_t id = 0;
-    std::string title, artist, album, isrc;
+    std::string title, artist, album, isrc, mbid;
     std::vector<std::string> artists;
-    uint32_t dur_ms = 0;
+    uint32_t dur_ms = 0, count = 0;
     bool split = false;
     std::string left, right, tails, device, core, clean_core;
     LyricClean clean;
     std::set<std::string> keys;
+    std::shared_ptr<FetchIds> ids;
 };
 
 struct FetchAsk {
     HttpRequest req;
     size_t parse = 0;
+    bool image = false;
+    std::string credit;
+    std::vector<std::string> deny;
 };
+
+struct JNum {
+    bool on = false;
+    int64_t l = 0;
+    double d = 0;
+};
+
+JNum jnum(const std::string& t);
+bool status_ok(int status);
 
 class FetchChain : public FetchReader {
 public:
@@ -80,6 +99,7 @@ public:
         (void)host;
         return kFetchGapMs;
     }
+    virtual std::string gate(const std::string& host) const { return host; }
     virtual std::shared_ptr<FetchChain> chain(const FetchItem& item) = 0;
 };
 
@@ -91,7 +111,7 @@ struct FetchFacts {
     const std::vector<uint64_t>* history = nullptr;
     uint32_t history_rev = 0;
     bool lyrics = false, screen = true, power = false, lpa_off = false, lpa_drop = false, phone_lyrics = false;
-    bool playing = false;
+    bool playing = false, photos = false, artist_photo = false, phone_image = false;
 };
 
 FetchFacts fetch_facts(const App& app, const LinkServer& link, const NetService* net, const Sys* sys, int64_t now,
@@ -125,6 +145,7 @@ public:
     bool wake_wants() const { return wake_wants_; }
     bool kicked() const { return kick_; }
     void lrc_done(const LrcDone& d);
+    void import_done(const ImportDone& d);
     void save_now(int64_t now) { save(now, true); }
 
 private:
@@ -135,8 +156,16 @@ private:
         ~Inbox();
     };
     struct Body : NetSink {
-        void put(const uint8_t* p, size_t n) override { text.append((const char*)p, n); }
+        void put(const uint8_t* p, size_t n) override
+        {
+            if (raw)
+                bytes.insert(bytes.end(), p, p + n);
+            else
+                text.append((const char*)p, n);
+        }
+        bool raw = false;
         std::string text;
+        std::vector<uint8_t> bytes;
     };
     struct Probe {
         LrcHave have = LrcHave::None;
@@ -148,16 +177,21 @@ private:
         std::shared_ptr<const FetchItem> cur, other;
     };
     struct Want {
-        uint64_t id = 0, a_key = 0;
-        uint32_t track = kNone;
+        uint64_t id = 0, a_key = 0, key = 0;
+        uint32_t track = kNone, album = kNone;
+        FetchKind kind = FetchKind::Lyrics;
         bool queue = false, probed = false, done = false, failed = false, has_a = false, marked = false;
         Probe p;
         size_t src = 0;
         std::shared_ptr<FetchChain> chain;
         FetchAsk a;
-        std::string a_host;
+        std::string a_host, name, mbid;
+        std::shared_ptr<FetchIds> ids;
         int asks = 0, a_left = 0;
         bool asked = false;
+        int64_t ask_at = -1, ask_gap = kFetchPollMs;
+        bool roomless = false;
+        uint32_t room_gen = 0;
     };
     struct Take {
         int64_t down = -1, up_at = -1, stuck = -1, retake = -1;
@@ -171,9 +205,9 @@ private:
     struct Names;
     struct Req {
         uint64_t id = 0, want = 0;
-        uint32_t job = 0;
+        uint32_t job = 0, gen = 0;
         std::shared_ptr<Body> sink;
-        bool reading = false;
+        bool reading = false, import = false;
     };
 
     Take& take(uint8_t bit);
@@ -184,18 +218,24 @@ private:
     bool retake_ok(uint8_t bit, int64_t now, const FetchFacts& f);
     bool paused(FetchSrc s, int64_t now) const;
     int64_t pause_end(int64_t now) const;
-    bool lyrics_src() const;
-    bool wanted(const Probe& p) const;
+    bool kind_set(FetchKind k, const FetchFacts& f) const;
+    bool kind_on(FetchKind k, const FetchFacts& f) const;
+    bool lib_on(FetchKind k, const FetchFacts& f) const;
+    bool wanted(const Want& w) const;
     bool able(const Want& w, uint8_t bit, const FetchFacts& f, int64_t now) const;
     bool any(uint8_t bit, const FetchFacts& f, int64_t now) const;
     bool sweeping(const FetchFacts& f, int64_t now) const;
+    size_t lib_count(FetchKind k) const;
     bool admits(const Want& w, const FetchFacts& f, int64_t now) const;
     Want* find(uint64_t id);
     FetchItem item(const Want& w) const;
     void read_list();
     bool only(uint32_t t) const;
     void reset(const FetchFacts& f);
+    std::vector<Want> art_wants(uint32_t t, uint8_t kinds, bool lib);
     void window(const FetchFacts& f);
+    void ask(Want& w, const FetchFacts& f, std::vector<FetchRec>& asks);
+    void art_sweep(const FetchFacts& f, uint8_t open, std::vector<FetchRec>& asks);
     void probe(int64_t now, const FetchFacts& f);
     void probe_done(const LrcDone& d);
     void takes(int64_t now, const FetchFacts& f);
@@ -207,6 +247,7 @@ private:
     void fail(Want& w, bool count, int64_t now);
     void next_src(Want& w);
     void read_job(Want& w, int status, std::string body);
+    void put_image(Want& w, Body& body);
     void end_want(Want& w);
     void mark(const Want& w);
     void save(int64_t now, bool force = false);
@@ -220,19 +261,23 @@ private:
     uint8_t mask_ = 0, only_takes_ = kTakesAll;
     bool quiet_ = false, form_ = false, wake_wants_ = false, kick_ = false, card_ok_ = false, filled_ = false;
     bool marks_full_ = false, play_took_ = false, only_on_ = false, up_ = false, sweep_end_ = false;
+    bool cover_filled_ = false, art_end_[2] = {};
+    uint32_t room_gen_ = 0;
     bool lib_probe_ = false, curs_dirty_ = false, probe_back_ = false, probe_hist_ = false, lrc_ok_ = false;
     std::string card_, only_text_;
     std::unordered_set<std::string> only_;
     std::shared_ptr<const Snapshot> snap_;
-    std::vector<bool> probed_;
+    std::vector<bool> probed_, album_seen_, artist_seen_;
     std::vector<Want> win_;
     std::deque<Want> lib_;
     std::vector<uint32_t> probe_t_, hist_t_, win_t_;
-    std::vector<uint64_t> slice_;
+    std::vector<uint64_t> slice_, probe_a_;
     uint32_t probe_job_ = 0, job_ = 0, want_gen_ = 0, hist_rev_ = 0, sweep_i_ = 0, probe_i_ = 0, probe_rev_ = 0;
     uint64_t cur_id_ = 0, hand_ = 0;
     int64_t probe_at_ = -1;
-    size_t sweep_h_ = 0, probe_h_ = 0;
+    size_t sweep_h_ = 0, probe_h_ = 0, art_h_[2] = {};
+    uint32_t art_i_[2] = {}, resets_ = 0;
+    uint8_t art_kinds_ = 0;
     int today_ = -1;
     int64_t wall_ = 0, up_at_ = -1, ring_from_ = -1, tail_ = -1, wake_at_ = -1, wake_ask_ = -1, power_at_ = -1;
     int64_t saved_at_ = 0, wait_at_ = -1, now_ = 0;

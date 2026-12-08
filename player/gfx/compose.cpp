@@ -3674,6 +3674,14 @@ void split_lane(uint16_t* d, const uint16_t* p, const uint16_t* q, const int* se
             x++;
         }
         if (seg[2]) {
+            for (; x + 3 < x1; x += 4) {
+                __builtin_prefetch(p + x + 16);
+                __builtin_prefetch(q + x + 16);
+                *(PixPair*)(d + x) =
+                    j.full(*(const PixPair*)(p + x), *(const PixPair*)(q + x), j.mx[x], j.mx[x + 1]);
+                *(PixPair*)(d + x + 2) =
+                    j.full(*(const PixPair*)(p + x + 2), *(const PixPair*)(q + x + 2), j.mx[x + 2], j.mx[x + 3]);
+            }
             for (; x + 1 < x1; x += 2)
                 *(PixPair*)(d + x) =
                     j.full(*(const PixPair*)(p + x), *(const PixPair*)(q + x), j.mx[x], j.mx[x + 1]);

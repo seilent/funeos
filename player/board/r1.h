@@ -286,6 +286,7 @@ constexpr bool kRecoveryCardRw = false;
 constexpr const char* kUpdateProduct = "";
 constexpr bool kPlayerPkg = true;
 constexpr const char* kPlayerFile = "r1-player.fnpl";
+constexpr bool kPlayerKeepData = false;
 constexpr const char* kDeviceName = "fune r1";
 constexpr const char* kUsbMaker = "fune";
 

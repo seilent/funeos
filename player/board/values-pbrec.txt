@@ -261,6 +261,7 @@ trait kUpdateProduct ""
 trait kDeviceName "fune pb"
 trait kPlayerPkg 0
 trait kPlayerFile ""
+trait kPlayerKeepData 0
 trait kUsbMaker "fune"
 trait kSetupDisk ""
 trait kGlId 1030

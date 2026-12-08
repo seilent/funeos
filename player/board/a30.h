@@ -324,6 +324,7 @@ constexpr bool kRecoveryCardRw = false;
 constexpr const char* kUpdateProduct = "";
 constexpr bool kPlayerPkg = false;
 constexpr const char* kPlayerFile = "";
+constexpr bool kPlayerKeepData = false;
 #if defined(FD_BOARD_A50)
 constexpr const char* kDeviceName = "fune a50";
 #elif defined(FD_BOARD_A40)

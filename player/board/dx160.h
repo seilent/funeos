@@ -275,6 +275,7 @@ constexpr bool kRecoveryCardRw = false;
 constexpr const char* kUpdateProduct = "";
 constexpr bool kPlayerPkg = false;
 constexpr const char* kPlayerFile = "";
+constexpr bool kPlayerKeepData = true;
 constexpr const char* kDeviceName = "fune dx160";
 constexpr const char* kUsbMaker = "fune";
 

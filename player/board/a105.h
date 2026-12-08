@@ -283,6 +283,7 @@ constexpr bool kRecoveryCardRw = false;
 constexpr const char* kUpdateProduct = "";
 constexpr bool kPlayerPkg = true;
 constexpr const char* kPlayerFile = "a105-player.fnpl";
+constexpr bool kPlayerKeepData = true;
 constexpr const char* kDeviceName = "fune a105";
 constexpr const char* kUsbMaker = "fune";
 

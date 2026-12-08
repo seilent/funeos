@@ -481,7 +481,7 @@ int values()
     FD_TRAIT(kMtpUsbBuffer) FD_TRAIT(kMkfs) FD_TRAIT(kMkfsLabel) FD_TRAIT(kMkfsExcl) FD_TRAIT(kMkfsAlign)
     FD_TRAIT(kFatClusterCap) FD_TRAIT(kFormatK) FD_TRAIT(kMkfsExfat) FD_TRAIT(kUpdateKind)
     FD_TRAIT(kUpdateFile) FD_TRAIT(kSignFile) FD_TRAIT(kUpdateOther) FD_TRAIT(kRecoveryNames) FD_TRAIT(kRecoveryCardRw)
-    FD_TRAIT(kUpdateProduct) FD_TRAIT(kDeviceName) FD_TRAIT(kPlayerPkg) FD_TRAIT(kPlayerFile)
+    FD_TRAIT(kUpdateProduct) FD_TRAIT(kDeviceName) FD_TRAIT(kPlayerPkg) FD_TRAIT(kPlayerFile) FD_TRAIT(kPlayerKeepData)
     FD_TRAIT(kUsbMaker) FD_TRAIT(kGpuCounts) FD_TRAIT(kGpuCountsTileGlow) FD_TRAIT(kSetupDisk) FD_TRAIT(kGlId)
     FD_TRAIT(kSetupForm)
     FD_TRAIT(kGlLibDir) FD_TRAIT(kGlLibs) FD_TRAIT(kGlVersion) FD_TRAIT(kGlOom) FD_TRAIT(kGlAsBaseKb)
@@ -563,6 +563,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     list("kRecoveryNames", board::kRecoveryNames);
     flag("kPlayerPkg", board::kPlayerPkg);
     text("kPlayerFile", board::kPlayerFile);
+    flag("kPlayerKeepData", board::kPlayerKeepData);
     flag("kLateStage", board::kLateStage);
     flag("kCpuBoost", board::kCpuBoost);
     text("kGpuFloorNode", board::kGpuFloorNode);

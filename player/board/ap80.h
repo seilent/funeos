@@ -287,6 +287,7 @@ constexpr bool kRecoveryCardRw = true;
 constexpr const char* kUpdateProduct = "name=ap80";
 constexpr bool kPlayerPkg = false;
 constexpr const char* kPlayerFile = "";
+constexpr bool kPlayerKeepData = false;
 constexpr const char* kDeviceName = "fune ap80";
 constexpr const char* kUsbMaker = "fune";
 

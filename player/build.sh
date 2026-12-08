@@ -542,6 +542,9 @@ formats_out() {
             printf '%s %s\n' "$n" "$v" >> "$out/formats.tmp"
         done
     fi
+    v=$("$repo/build/lib/trait.sh" "$board" kPlayerKeepData) && [[ -n $v ]] ||
+        { echo "build.sh: no kPlayerKeepData for $out/formats" >&2; exit 1; }
+    printf '%s %s\n' kPlayerKeepData "$v" >> "$out/formats.tmp"
     mapfile -t names < <(sed -nE 's/^constexpr [^ ]+ (k[A-Za-z0-9]+).*/\1/p' "$here/core/ifaces.h")
     for n in "${names[@]}"; do
         [[ $n == kIfaces ]] || grep -q "^$n " "$out/formats.tmp" ||

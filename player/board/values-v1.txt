@@ -267,6 +267,7 @@ trait kUpdateProduct ""
 trait kDeviceName "fune v1"
 trait kPlayerPkg 1
 trait kPlayerFile "v1-player.fnpl"
+trait kPlayerKeepData 0
 trait kUsbMaker "fune"
 trait kSetupForm None
 trait kGlBufKb 0

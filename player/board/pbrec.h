@@ -262,6 +262,7 @@ constexpr bool kRecoveryCardRw = false;
 constexpr const char* kUpdateProduct = "";
 constexpr bool kPlayerPkg = false;
 constexpr const char* kPlayerFile = "";
+constexpr bool kPlayerKeepData = false;
 constexpr const char* kDeviceName = "fune pb";
 constexpr const char* kRecBusybox = "/blockie/recovery/bin/busybox";
 constexpr const char* kUsbMaker = "fune";

@@ -304,6 +304,14 @@ player_files() {
             ;;
         *) die "rescue_form in $recipe is not power or logo" ;;
     esac
+    case $("$repo/build/lib/trait.sh" "$b" kPlayerKeepData) in
+        0) ;;
+        1)
+            : > "$g/etc/funeos/keepdata"
+            chmod 644 "$g/etc/funeos/keepdata"
+            ;;
+        *) die "no kPlayerKeepData in the $b board facts" ;;
+    esac
     install -m 664 "$o/datatable" "$g/etc/funeos/datatable"
     install -m 664 "$o/formats" "$g/etc/funeos/formats"
     md5sum < "$o/$arch/funeos" | cut -c1-32 > "$g/etc/funeos/build"
@@ -710,6 +718,11 @@ EOF
         die "id $web is used more than once in /etc/passwd or /etc/group"
     [[ $(sudo -n cat "$t/rn/etc/funeos/vfat.opts") == "$("$repo/build/lib/vfatopts.sh" "$b")" ]] ||
         die "vfat.opts differs from kVfatData"
+    case $("$repo/build/lib/trait.sh" "$b" kPlayerKeepData) in
+        0) ! sudo -n test -e "$t/rn/etc/funeos/keepdata" || die "etc/funeos/keepdata with kPlayerKeepData 0" ;;
+        1) sudo -n test -f "$t/rn/etc/funeos/keepdata" || die "kPlayerKeepData 1 with no etc/funeos/keepdata" ;;
+        *) die "no kPlayerKeepData in the $b board facts" ;;
+    esac
     [[ $(sudo -n cat "$t/rn/etc/funeos/seq") == "$(cat "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/seq")" ]] ||
         die "/etc/funeos/seq differs from the player build"
     [[ $(sudo -n cat "$t/rn/etc/funeos/datatable") == "$(cat "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/datatable")" ]] ||
@@ -1182,6 +1195,11 @@ stage_rootfs() {
     add 644 "$dir/testkey" etc/funeos/testkey player
     add 644 "$o/datatable" etc/funeos/datatable player
     add 644 "$o/formats" etc/funeos/formats player
+    case $("$repo/build/lib/trait.sh" "$b" kPlayerKeepData) in
+        0) ;;
+        1) text 644 etc/funeos/keepdata < /dev/null ;;
+        *) die "no kPlayerKeepData in the $b board facts" ;;
+    esac
     md5sum < "$o/$arch/funeos" | cut -c1-32 | text 644 etc/funeos/build
     ver=$(version_of "$o/$arch/funeos") || exit 1
     echo "$ver" | text 644 etc/funeos/version
@@ -1467,6 +1485,11 @@ EOF
     ((rc == 1)) || die "the mtd0 write helper's marker search failed"
     [[ $(cat "$t/rn/etc/funeos/board") == "$b" ]] || die "etc/funeos/board is not $b"
     cmp -s "$t/rn/etc/funeos/formats" "$o/formats" || die "etc/funeos/formats differs from the player build"
+    case $("$repo/build/lib/trait.sh" "$b" kPlayerKeepData) in
+        0) [[ ! -e $t/rn/etc/funeos/keepdata ]] || die "etc/funeos/keepdata with kPlayerKeepData 0" ;;
+        1) [[ -f $t/rn/etc/funeos/keepdata ]] || die "kPlayerKeepData 1 with no etc/funeos/keepdata" ;;
+        *) die "no kPlayerKeepData in the $b board facts" ;;
+    esac
     [[ $(cat "$t/rn/etc/funeos/build") == "$(md5sum < "$t/rn/usr/bin/funeos" | cut -c1-32)" ]] ||
         die "etc/funeos/build is not the md5 of usr/bin/funeos"
     f=$(tag_of "$t/rn/usr/bin/funeos")

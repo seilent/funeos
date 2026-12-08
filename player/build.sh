@@ -22,7 +22,7 @@ case $board in
         out=${FUNEOS_PLAYER_OUT:-$here/out}/pbrec stock_root= arch=a64 ;;
     dx160) net=1 board_flags=(-DFD_BOARD_DX160 -DFD_NET=1) bdw=1080 tokens=$here/ui/tokens-dx160.txt
         out=${FUNEOS_PLAYER_OUT:-$here/out}/dx160 stock_root= arch=a64 ;;
-    a30) net=0 board_flags=(-DFD_BOARD_A30 -DFD_NET=0) bdw=480 tokens=$here/ui/tokens-r1.txt
+    a30) net=1 board_flags=(-DFD_BOARD_A30 -DFD_NET=1) bdw=480 tokens=$here/ui/tokens-r1.txt
         out=${FUNEOS_PLAYER_OUT:-$here/out}/a30 stock_root= arch=a32 ;;
     a40) net=0 board_flags=(-DFD_BOARD_A40 -DFD_NET=0) bdw=480 tokens=$here/ui/tokens-r1.txt
         out=${FUNEOS_PLAYER_OUT:-$here/out}/a40 stock_root= arch=a32 ;;

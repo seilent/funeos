@@ -236,7 +236,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `/usr/libexec/funeos-wifi/udhcpc.script` (V1, R1, NW-A105, DX160, NW-A30 series) | Buildroot 2020.02.1 `package/busybox/udhcpc.script` | GPL-2.0-or-later |
 | `/etc/mke2fs.conf` (NW-A105, DX160, NW-A30 series) | e2fsprogs 1.47.1 `misc/mke2fs.conf.in`, trimmed | GPL-2.0-only |
 
-## CA Certificates (TempoTec V1, HiBy R1, Sony NW-A105 and iBasso DX160)
+## CA Certificates (TempoTec V1, HiBy R1, Sony NW-A105, iBasso DX160 and Sony NW-A30 Series)
 
 | Data | Version | License | Upstream | Source asset |
 |---|---|---|---|---|

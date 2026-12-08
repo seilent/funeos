@@ -140,7 +140,11 @@ constexpr bool kBootLogo = false;
 constexpr bool kRescue = false;
 constexpr int kRescueKey = -1;
 constexpr LogCopy kLogCopy = LogCopy::Datafw;
+#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 constexpr bool kHasWifi = false;
+#else
+constexpr bool kHasWifi = true;
+#endif
 constexpr bool kWifi24Only = false;
 constexpr int kWifiHelperMs = 20000;
 constexpr int kAicWifiHelperMs = kWifiHelperMs;

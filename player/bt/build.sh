@@ -580,7 +580,7 @@ key() {
 }
 
 check() {
-    local psm cover f
+    local psm cover f ctwait avctp
     if [[ -f $here/bluez/80-cover.patch ]]; then
         psm=$(grep -oE "^\+.*AVRCP_COVER_PSM[[:space:]]+0x[0-9a-fA-F]+" "$here/bluez/80-cover.patch" |
             grep -oE "0x[0-9a-fA-F]+$" || true)
@@ -592,6 +592,15 @@ check() {
             exit 1
         }
     fi
+    ctwait=$(grep -oE "^\+#define CONTROL_WAIT_MS[[:space:]]+[0-9]+" "$here/bluez/80-avctp-wait.patch" 2>/dev/null |
+        grep -oE "[0-9]+$" || true)
+    avctp=$(grep -oE "kBtAvctpWaitMs[[:space:]]*=[[:space:]]*[0-9]+" "$here/core.h" 2>/dev/null |
+        grep -oE "[0-9]+$" || true)
+    [[ -n $ctwait && $ctwait == "$avctp" ]] || {
+        echo "bt/build.sh: control wait ${ctwait:-none} ms in bluez/80-avctp-wait.patch," \
+            "kBtAvctpWaitMs ${avctp:-none} in core.h" >&2
+        exit 1
+    }
     [[ -f $out/stamp/out && $(cat "$out/stamp/out") == "$(key out)" ]] ||
         { echo "bt/build.sh: $out built from another tree, run player/bt/build.sh" >&2; exit 1; }
     [[ $bt_arch == mips ]] || return 0

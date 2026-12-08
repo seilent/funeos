@@ -5019,10 +5019,10 @@ void BtCore::apply_pcm(BtPcm& c, const BtProps& p, int64_t now)
 
 int64_t BtCore::window_end(const BtPcm& c) const
 {
-    int64_t end = c.appeared_at + kBtConnectWindowMs;
+    int64_t end = c.appeared_at + kBtConnectWindowMs + kBtAvctpWaitMs;
     for (auto& d : m_.devices)
-        if (d.path == c.device && d.avrcp && d.avrcp_at >= c.appeared_at && d.avrcp_at <= end)
-            end = d.avrcp_at + kBtConnectWindowMs;
+        if (d.path == c.device && d.avrcp && d.avrcp_at <= end)
+            end = std::max(d.avrcp_at, c.appeared_at) + kBtConnectWindowMs;
     return end;
 }
 

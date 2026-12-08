@@ -30,6 +30,7 @@ constexpr int64_t kBtGoneMs = 2000;
 constexpr int64_t kBtPairableRetryMs = 1000;
 constexpr int kBtRemoveTries = 3;
 constexpr int64_t kBtConnectWindowMs = 3000;
+constexpr int64_t kBtAvctpWaitMs = 3000;
 constexpr int64_t kBtVolumeGapMs = 100;
 constexpr int64_t kBtVolumeSettleMs = 1000;
 constexpr int64_t kBtSinkGapMs = 300;

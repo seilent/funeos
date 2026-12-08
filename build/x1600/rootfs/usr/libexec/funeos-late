@@ -8,6 +8,9 @@ card=hibysoundcard
 rows=
 radio=
 radio_pid=
+rjob=
+brc=
+bpid=
 zone=
 irc=0
 zrow=
@@ -84,18 +87,11 @@ sound() {
 }
 
 aic8800() {
-    local brd id up item ev x
-    read -r brd 2> /dev/null < "$r/etc/funeos/board"
-    [ "$brd" = r1 ] || return 0
-    id=
-    while read -r up item ev x; do
-        [ "$item" != socid ] || id=$ev
+    local up item s ev x id=
+    while read -r up item s ev x; do
+        [ "$item" != aic8800 ] || { soc=$s; id=$ev; }
     done 2> /dev/null < "$b"
-    case $id in
-        0x4a00) soc=X1600EN ;;
-        0x4900) soc=X1600HN ;;
-        *) return 0 ;;
-    esac
+    [ -n "$soc" ] || return 0
     echo "$soc $id AIC8800D40" > "$t/funeos.aic8800.tmp" && mv -f "$t/funeos.aic8800.tmp" "$t/funeos.aic8800" ||
         kmsg "funeos.aic8800 not written"
 }
@@ -123,6 +119,32 @@ radio_check() {
     else
         kmsg "Wi-Fi driver load failed, Bluetooth off"
     fi
+}
+
+radio_rc() {
+    local up f e v x
+    brc=
+    bpid=
+    while read -r up f e v x; do
+        [ "$f" = "$1" ] || continue
+        [ "$e" != end ] || brc=$v
+        [ "$e" != start ] || bpid=$v
+    done 2> /dev/null < "$b"
+    [ -n "$brc" ]
+}
+
+radio_boot() {
+    if radio_rc "$1"; then
+        rows="$rows$1 $brc
+"
+        radio_check "$1"
+        return 0
+    fi
+    rows="$rows$1 124
+"
+    radio=$1
+    radio_pid=$bpid
+    rjob=1
 }
 
 audio_row() {
@@ -171,9 +193,22 @@ audio_end() {
 
 radio_end() {
     local rc=0
-    wait "$radio_pid" || rc=$?
-    rec "$radio end $rc"
-    zone_say "$radio" $rc
+    if [ -z "$rjob" ]; then
+        wait "$radio_pid" || rc=$?
+        rec "$radio end $rc"
+        zone_say "$radio" $rc
+    else
+        while ! ended "$radio_pid"; do
+            sleep 0.5
+        done
+        if radio_rc "$radio"; then
+            rc=$brc
+        else
+            rc=1
+            kmsg "$radio ended with no end row"
+        fi
+        rjob=
+    fi
     radio_check "$radio"
     rows="$rows$radio-end $rc
 "
@@ -191,9 +226,12 @@ if cd "$r/module_driver"; then
     put funeos.audio "$aud"
     [ -n "$aud" ] || rec audio done
     while read -r stage f flag; do
+        if [ "$stage" = boot ] && [ "$flag" = radio ]; then
+            [ -n "$soc" ] || radio_boot "$f"
+            continue
+        fi
         [ "$stage" = late ] && [ "$flag" != audio ] || continue
         case $flag in
-            radio) [ -z "$soc" ] || continue ;;
             aicradio) [ -n "$soc" ] || continue; flag=radio ;;
         esac
         [ "$flag" != radio ] || zone_read "$f"

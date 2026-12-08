@@ -258,6 +258,7 @@ trait kUpdateKind V1Ota
 trait kUpdateFile "v1.upt"
 trait kUpdateOther "update.upt"
 trait kRecoveryNames {"v1.upt","update.upt"}
+trait kRecoveryCardRw 0
 trait kUpdateProduct ""
 trait kDeviceName "fune v1"
 trait kPlayerPkg 1

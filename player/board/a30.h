@@ -312,6 +312,7 @@ constexpr const char* kUpdateFile = "a30.upg";
 #endif
 constexpr const char* kUpdateOther = "";
 constexpr const char* kRecoveryNames[] = {""};
+constexpr bool kRecoveryCardRw = false;
 constexpr const char* kUpdateProduct = "";
 constexpr bool kPlayerPkg = false;
 constexpr const char* kPlayerFile = "";

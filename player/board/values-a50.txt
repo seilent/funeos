@@ -260,6 +260,7 @@ trait kUpdateKind None
 trait kUpdateFile "a50.upg"
 trait kUpdateOther ""
 trait kRecoveryNames {""}
+trait kRecoveryCardRw 0
 trait kUpdateProduct ""
 trait kDeviceName "fune a50"
 trait kPlayerPkg 0

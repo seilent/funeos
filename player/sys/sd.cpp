@@ -2055,7 +2055,7 @@ void SdMachine::abort()
     adopt_ = Adopt::None;
 }
 
-void SdMachine::power_release(int64_t bound, bool repair)
+void SdMachine::power_release(int64_t bound, bool repair, bool recovery)
 {
     if (!board::kSdManaged) {
         abandon();
@@ -2130,7 +2130,7 @@ void SdMachine::power_release(int64_t bound, bool repair)
         }
         if (done && !j->rc[0] && j->rc[1] == kFatClean && fat_key(j->vol) == fat_key(vol_)) {
             FatRecord was = fat_record(line);
-            std::string fp = j->vol.fp;
+            std::string fp = board::kRecoveryCardRw && recovery ? "" : j->vol.fp;
             rec(vol_, [&](FatRecord& r) { r.closed = fp; });
             std::string start = trim(read_small(p_.block + "/" + disk_ + "/" + disk_ + "p1/start"));
             if (repair && was.fix && !was.torn && was.fixfail < 2 && !start.empty()) {

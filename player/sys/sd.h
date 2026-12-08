@@ -307,7 +307,7 @@ public:
     void stop_check();
     void cancel();
     void abort();
-    void power_release(int64_t bound_ms, bool repair = false);
+    void power_release(int64_t bound_ms, bool repair = false, bool recovery = false);
     bool repairing() const { return fix_ > 0; }
     bool card_repairing() const { return fix_card_ && state_ == SdState::Mounting && mstep_ == Mstep::Repair; }
     std::string card_id() const;

@@ -257,6 +257,7 @@ constexpr UpdateKind kUpdateKind = UpdateKind::None;
 constexpr const char* kUpdateFile = "";
 constexpr const char* kUpdateOther = "";
 constexpr const char* kRecoveryNames[] = {""};
+constexpr bool kRecoveryCardRw = false;
 constexpr const char* kUpdateProduct = "";
 constexpr bool kPlayerPkg = false;
 constexpr const char* kPlayerFile = "";

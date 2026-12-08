@@ -13555,7 +13555,7 @@ int main(int argc, char** argv)
         if constexpr (board::kGlLoss != board::GlLoss::End)
             gl_write_down(paths().data, "/proc/sys/kernel/random/boot_id");
 #endif
-        sys->sd().power_release(3000, sys->power_repair());
+        sys->sd().power_release(3000, sys->power_repair(), sys->recovery_wanted());
         pdown.done();
         powered_off = true;
     };

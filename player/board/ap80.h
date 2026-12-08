@@ -279,6 +279,7 @@ constexpr const char* kUpdateFile = "update.upt";
 constexpr const char* kSignFile = "ap80.upt";
 constexpr const char* kUpdateOther = "ap80.upt";
 constexpr const char* kRecoveryNames[] = {"ap80.upt", "update.upt"};
+constexpr bool kRecoveryCardRw = true;
 constexpr const char* kUpdateProduct = "name=ap80";
 constexpr bool kPlayerPkg = false;
 constexpr const char* kPlayerFile = "";

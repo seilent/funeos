@@ -171,6 +171,13 @@ put() {
     esac && mv -f "$1.$$.tmp" "$1"
 }
 
+vol_reopen() {
+    rm -f "$d/fatcheck.vol.$$.tmp" && (umask 077 && sed "$1" "$d/fatcheck.vol" > "$d/fatcheck.vol.$$.tmp") && sync &&
+        mv -f "$d/fatcheck.vol.$$.tmp" "$d/fatcheck.vol" && sync && return 0
+    rm -f "$d/fatcheck.vol.$$.tmp"
+    return 1
+}
+
 nolog() {
     local l=$log
     log=/dev/null
@@ -1204,10 +1211,14 @@ recovery() {
             why="card $asd not remounted read only, recovery reset not written"
         elif ! bounded sync; then
             why="sync not done, recovery reset not written"
-        elif ! echo recovery 2> /dev/null > "$r/proc/jz/reset/reset"; then
-            why="recovery reset not written"
-        elif ! grep -qw boot "$r/proc/jz/reset/reset" 2> /dev/null; then
-            why="recovery reset returned"
+        else
+            [ $fam != ap80 ] || [ ! -e "$d/fatcheck.vol" ] || vol_reopen 's/ closed [^ ]*$//' ||
+                say "fatcheck.vol lines not reopened before recovery"
+            if ! echo recovery 2> /dev/null > "$r/proc/jz/reset/reset"; then
+                why="recovery reset not written"
+            elif ! grep -qw boot "$r/proc/jz/reset/reset" 2> /dev/null; then
+                why="recovery reset returned"
+            fi
         fi
     elif [ $fam != x1600 ]; then
         why="recovery reset not written"
@@ -3383,12 +3394,9 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
     if [ -n "$build" ] && [ "$p" != "$build" ]; then
         if [ ! -e "$d/fatcheck.vol" ]; then
             put "$d/fatcheck.build" "$build"
-        elif rm -f "$d/fatcheck.vol.$$.tmp" && (umask 077 &&
-            sed '/^[^ ]* [^ ]* partial /s/ closed [^ ]*$//' "$d/fatcheck.vol" > "$d/fatcheck.vol.$$.tmp") && sync &&
-            mv -f "$d/fatcheck.vol.$$.tmp" "$d/fatcheck.vol" && sync; then
+        elif vol_reopen '/^[^ ]* [^ ]* partial /s/ closed [^ ]*$//'; then
             put "$d/fatcheck.build" "$build"
         else
-            rm -f "$d/fatcheck.vol.$$.tmp"
             say "fatcheck.vol partial lines not reopened, retried at the next start"
         fi
     fi

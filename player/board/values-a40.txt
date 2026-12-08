@@ -260,6 +260,7 @@ trait kUpdateKind None
 trait kUpdateFile ""
 trait kUpdateOther ""
 trait kRecoveryNames {""}
+trait kRecoveryCardRw 0
 trait kUpdateProduct ""
 trait kDeviceName "fune a40"
 trait kPlayerPkg 0

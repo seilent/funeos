@@ -258,6 +258,7 @@ trait kUpdateKind A105Ab
 trait kUpdateFile "a105.upt"
 trait kUpdateOther "update.upt"
 trait kRecoveryNames {"a105.upt"}
+trait kRecoveryCardRw 0
 trait kUpdateProduct ""
 trait kDeviceName "fune a105"
 trait kPlayerPkg 1

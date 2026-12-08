@@ -153,8 +153,11 @@ Page ask_page(Ask a)
 
 Page answer_page(Ask a, const Journal& j, const std::string& want)
 {
-    if (a == Ask::Erase)
-        return !a30_run(j, want) ? Page::Unlock : a30_bound(j) ? Page::Writing : Page::Download;
+    if (a == Ask::Erase) {
+        if (a30_run(j, want))
+            return a30_bound(j) ? Page::Writing : Page::Download;
+        return dx160_run(j, want) ? Page::Writing : Page::Unlock;
+    }
     return a == Ask::Restore || a == Ask::Relock ? Page::Restoring : Page::Count;
 }
 

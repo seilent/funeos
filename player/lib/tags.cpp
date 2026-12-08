@@ -11,6 +11,7 @@
 #include <unistd.h>
 #include <unordered_map>
 
+#include "../audio/src/dsdrate.h"
 #include "index.h"
 #include "ogg.h"
 #include "util.h"
@@ -22,6 +23,7 @@ namespace {
 constexpr size_t kTextCap = 256 * 1024;
 constexpr size_t kChapIdCap = 64, kTocCap = 64, kChapHead = 1024;
 constexpr uint64_t kSyncScan = 64 * 1024;
+constexpr uint64_t kWvWalk = 4 * 1024 * 1024, kWvSub = 64 * 1024;
 
 const char* kGenres[] = {"Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop", "Jazz",
     "Metal", "New Age", "Oldies", "Other", "Pop", "R&B", "Rap", "Reggae", "Rock", "Techno", "Industrial", "Alternative",
@@ -2232,6 +2234,86 @@ bool ape(const Reader& r, Tags& t)
     return true;
 }
 
+bool wv(const Reader& r, Tags& t)
+{
+    static const uint32_t kRates[15] = {6000,  8000,  9600,  11025, 12000, 16000, 22050, 24000,
+                                        32000, 44100, 48000, 64000, 88200, 96000, 192000};
+    Fields f{r.lyrics};
+    int best = 0;
+    uint64_t start = 0;
+    for (int k = 0; k < 4; k++) {
+        uint64_t n = parse_id3v2(r, start, f, t, best);
+        if (!n)
+            break;
+        start += n;
+    }
+    uint8_t h[32];
+    uint64_t pos = start;
+    for (int k = 0;; k++) {
+        if (!r.get(pos, h, sizeof h) || memcmp(h, "wvpk", 4) != 0 || le32(h + 4) < 24)
+            return false;
+        uint16_t ver = le16(h + 8);
+        if (ver < 0x402 || ver > 0x410)
+            return false;
+        if (le32(h + 20))
+            break;
+        pos += (uint64_t)le32(h + 4) + 8;
+        if (k == 17 || pos - start > kWvWalk)
+            return false;
+    }
+    uint32_t flags = le32(h + 24), index = (flags >> 23) & 15, shift = 0;
+    uint64_t rate = index < 15 ? kRates[index] : 44100;
+    uint64_t n = std::min<uint64_t>(le32(h + 4) - 24, kWvSub);
+    n = std::min<uint64_t>(n, r.size - std::min<uint64_t>(r.size, pos + 32));
+    std::vector<uint8_t> b;
+    if (n && r.block(pos + 32, (size_t)n, b)) {
+        size_t i = 0;
+        while (i + 2 <= b.size()) {
+            uint8_t id = b[i];
+            size_t len = (size_t)b[i + 1] << 1;
+            i += 2;
+            if (id & 0x80) {
+                if (i + 2 > b.size())
+                    break;
+                len += (size_t)b[i] << 9 | (size_t)b[i + 1] << 17;
+                i += 2;
+            }
+            size_t data = (id & 0x40) && len ? len - 1 : len;
+            if ((id & 0x3f) == 0x27 && (data == 3 || data == 4) && i + data <= b.size())
+                rate = b[i] | (uint32_t)b[i + 1] << 8 | (uint32_t)b[i + 2] << 16 |
+                       (data == 4 ? (uint32_t)(b[i + 3] & 0x7f) << 24 : 0);
+            else if ((id & 0x3f) == 0x0e && data && i < b.size())
+                shift = b[i];
+            i += len;
+        }
+    }
+    uint64_t total = le32(h + 12) == UINT32_MAX ? 0 : le32(h + 12) + ((uint64_t)h[11] << 32) - h[11];
+    if (le32(h + 16) || h[10])
+        total = 0;
+    t.channels = flags & 4 ? 1 : 2;
+    uint64_t per = rate;
+    if (flags & 0x80000000u) {
+        per = shift <= 31 && rate << shift <= UINT32_MAX / 8 ? rate << shift : 0;
+        t.rate = per && fa::dsd_rate_ratio((uint32_t)(per << 3)) ? (uint32_t)(per << 3) : 0;
+        t.depth = 1;
+    } else {
+        int bits = (int)((flags & 3) + 1) * 8 - (int)((flags >> 13) & 31);
+        t.rate = (uint32_t)rate;
+        t.depth = (uint8_t)(bits > 1 ? bits : 0);
+    }
+    if (total && t.rate && per)
+        t.dur_ms = (uint32_t)(total * 1000 / per);
+    uint64_t end = r.size;
+    uint8_t tail[3];
+    if (r.size >= 128 && r.get(r.size - 128, tail, 3) && memcmp(tail, "TAG", 3) == 0)
+        end -= 128;
+    parse_apev2(r, end, f, t, best);
+    parse_id3v1(r, f);
+    t.codec = Codec::WavPack;
+    finish(f, t);
+    return true;
+}
+
 bool dsf(const Reader& r, Tags& t)
 {
     uint8_t h[80];
@@ -2336,6 +2418,8 @@ Format format_of(const char* name)
         return Format::Caf;
     if (strcasecmp(dot, "ape") == 0)
         return Format::Ape;
+    if (strcasecmp(dot, "wv") == 0)
+        return Format::WavPack;
     if (strcasecmp(dot, "dsf") == 0)
         return Format::Dsf;
     if (strcasecmp(dot, "dff") == 0)
@@ -2426,6 +2510,8 @@ bool parse(const Reader& r, Format fmt, Tags& t)
         return caf(r, t);
     case Format::Ape:
         return ape(r, t);
+    case Format::WavPack:
+        return wv(r, t);
     case Format::Dsf:
         return dsf(r, t);
     case Format::Dff:

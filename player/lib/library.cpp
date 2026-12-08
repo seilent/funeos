@@ -1401,8 +1401,8 @@ std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::stri
     Codec c = (Codec)t.codec;
     if ((c == Codec::Dsf || c == Codec::Dff) && t.rate >= 44100)
         put("dsd", "dsd" + std::to_string(t.rate / 44100));
-    else if ((c == Codec::Flac || c == Codec::Alac || c == Codec::Wav || c == Codec::Ape || c == Codec::Aiff ||
-              c == Codec::Caf) && t.depth)
+    else if (((c == Codec::Flac || c == Codec::Alac || c == Codec::Wav || c == Codec::Ape || c == Codec::Aiff ||
+               c == Codec::Caf) && t.depth) || (c == Codec::WavPack && t.depth > 1))
         put("bits", std::to_string(t.depth) + " bit");
     if (t.channels)
         put("channels", std::to_string(t.channels) + " ch");

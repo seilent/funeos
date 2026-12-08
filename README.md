@@ -34,7 +34,7 @@ Over Wi-Fi, in the Zune desktop's style: Settings > connect > WEB UI.
 
 ## Playback
 
-- FLAC, ALAC, AAC, MP3, Opus, Vorbis, WAV, AIFF, APE, DSF and DFF, gapless, up to 384 kHz (192 kHz on the NW-A105)
+- FLAC, ALAC, AAC, MP3, Opus, Vorbis, WAV, AIFF, APE, WavPack, DSF and DFF, gapless, up to 384 kHz (192 kHz on the NW-A105)
 - Parametric and graphic EQ, ReplayGain, crossfeed and crossfade
 - Bluetooth headphones over LDAC, aptX, AAC or SBC, and USB DAC on the V1 and R1
 - Audiobooks with chapters, resume and 0.75x to 2x

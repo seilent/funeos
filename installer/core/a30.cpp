@@ -52,7 +52,7 @@ constexpr uint64_t kIdleD0Ms = 300000;
 constexpr size_t kEbrMax = 64;
 constexpr int kTries = 2;
 const char* const kHeadParts[] = {"bootimg", "tee1", "tee2", "android"};
-const char* const kWriteOrder[] = {"android", "tee1", "tee2", "bootimg"};
+const char* const kWriteOrder[] = {"tee1", "tee2", "bootimg", "android"};
 const char* const kTwice[] = {"bootimg", "tee1", "tee2"};
 const char* const kSetFiles[] = {"android.windows", "backup.sha256", "before.sha256"};
 constexpr const char* kWindowed = "android";
@@ -2757,7 +2757,7 @@ Flow::Step Flow::a30_restore(Mtk& m)
     std::vector<std::string> todo;
     for (const char* p : kWriteOrder)
         if (sum_of(reads, std::string(p) + " " + std::to_string(set.row(p)->size)) != sum_of(st.saved, p))
-            todo.push_back(p);
+            todo.insert(todo.begin(), p);
     if (io_.ui.cancelled())
         return cancelled();
     st.words = kA30Restoring;

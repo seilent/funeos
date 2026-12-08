@@ -37,8 +37,8 @@ ratchet|direct|ui/app.cpp|App::frame_at|4
 ratchet|direct|ui/app.cpp|App::np_show|1
 ratchet|direct|ui/app.cpp|App::rest_sync|1
 ratchet|direct|ui/app.cpp|App::vol_ops|1
-ratchet|gl|ui/app.cpp|*|666
-ratchet|gl|ui/app.h|*|55
+ratchet|gl|ui/app.cpp|*|655
+ratchet|gl|ui/app.h|*|54
 ratchet|gl|ui/glroles.h|*|59
 ratchet|gl|ui/nowplaying.h|*|3
 ratchet|gl|ui/settings.cpp|*|2

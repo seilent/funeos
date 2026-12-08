@@ -110,7 +110,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160;
 
-inline constexpr std::array<GpuKeyDef, 23> kGpuIdDefs{{
+inline constexpr std::array<GpuKeyDef, 25> kGpuIdDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsSub, 1, false, GpuKind::Scratch},
@@ -122,7 +122,8 @@ inline constexpr std::array<GpuKeyDef, 23> kGpuIdDefs{{
     {kClsItem, 1, false, GpuKind::Scratch},     {kClsItem, 1, false, GpuKind::Scratch},
     {kClsItem, 1, false, GpuKind::Scratch},     {kClsItem, 1, false, GpuKind::Scratch},
     {kClsItem, 1, false, GpuKind::Scratch},     {kClsGlow, 1, false, GpuKind::Scratch},
-    {kClsGlow, 1, false, GpuKind::Scratch},
+    {kClsGlow, 1, false, GpuKind::Scratch},     {kClsScreen, 2, false, GpuKind::Painted},
+    {kClsStrip1, 1, false, GpuKind::Strip},
 }};
 constexpr int kGpuIdKey0 = kGpuLastKey + 1, kGpuKeys = kGpuLastKey + (int)kGpuIdDefs.size();
 
@@ -467,6 +468,7 @@ public:
     void scheme_end() { scheme_hold_ = scheme_held_ = false; }
     bool after() const { return p_ && p_->gpu_after(); }
     bool gpu_off() const { return (p_ && p_->gpu_off()) || (twins_ && twins_->bad()); }
+    bool gpu_ready() const { return p_ && p_->gpu_up(); }
     void lost();
     FrameScratch& scratch() { return cpu_.scratch(); }
     const FrameScratch& scratch() const { return cpu_.scratch(); }

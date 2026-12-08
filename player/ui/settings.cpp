@@ -2105,7 +2105,8 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
     const SRow& r = rows_[(size_t)i];
     int h = r.band, y = top + r.pad;
     fx mix = focus_mix(i, now);
-    fx ta = lit_.on(i, now) ? tok::alpha_full : fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
+    bool lit = !rest_ && lit_.on(i, now);
+    fx ta = lit ? tok::alpha_full : fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix);
     int right64 = to64(canvas_w() - tok::hubEdge);
     int clip_x = right64 >> 6;
@@ -2133,11 +2134,11 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
                           alpha256(sub_alpha(i, now)), clip, {}, kWhite) &&
              ok;
     }
-    if (glow_.key() == i && !lit_.on(i, now) && !glow_.live(now))
+    if (!rest_ && glow_.key() == i && !lit && !glow_.live(now))
         glow_.clear();
-    if (back_glow_.key() == i && !back_glow_.live(now))
+    if (!rest_ && back_glow_.key() == i && !back_glow_.live(now))
         back_glow_.clear();
-    PressGlow* glow = glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
+    PressGlow* glow = rest_ ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
     return (i == hide_row ||
             draw_settings_title(c, fonts_, role::pageRowTitle, r.lines, y, alpha256(ta), clip_x, h, glow, now)) &&
            ok;
@@ -2294,7 +2295,7 @@ void SettingsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
         retry_ = true;
     bool moving = motion_.active(now) || chrome_.moving(now);
     c.set_clip(content_rect());
-    if (motion_.active(now))
+    if (motion_.active(now) && !rest_)
         draw_motion(c, now);
     else
         draw_content(c, now);

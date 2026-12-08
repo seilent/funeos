@@ -291,15 +291,15 @@ static_assert(layer_in(LayerBlock::Tail, kTailToast) && layer_in(LayerBlock::Tai
 static_assert(layer_in(LayerBlock::Pivot, kPivHead) && layer_in(LayerBlock::Pivot, kPivGround) &&
                   layer_in(LayerBlock::Pivot, kPivArt),
               "the pivot switch layers sit in the Pivot block");
-#ifdef FD_GL
-constexpr uint16_t kRestTwin = 109, kRestGround = 110;
-static_assert(layer_in(LayerBlock::Pivot, kRestTwin) && layer_in(LayerBlock::Pivot, kRestGround) &&
-                  kRestTwin > kPivStripF,
+constexpr uint16_t kRestPage = 109, kRestGround = 110;
+static_assert(layer_in(LayerBlock::Pivot, kRestPage) && layer_in(LayerBlock::Pivot, kRestGround) &&
+                  kRestPage > kPivStripF,
               "the rest frame layers sit in the Pivot block past the pivot switch layers");
 void np_diff(const Surface& a, const uint8_t* am, const Surface& b, const uint8_t* bm, int boff, Rect rows,
              std::vector<Rect>& out);
 std::vector<Rect> diff_bands(const std::vector<Rect>& rs);
-#endif
+template <class P, class = void> inline constexpr bool kRestFramed = false;
+template <class P> inline constexpr bool kRestFramed<P, std::void_t<decltype(P::kRestFrame)>> = P::kRestFrame;
 static_assert(layer_in(LayerBlock::Np, kNpBd0) && layer_in(LayerBlock::Np, kNpVar) &&
                   layer_in(LayerBlock::Tail, kTailNpTicks) && layer_in(LayerBlock::Tail, kTailNpStatus) &&
                   layer_in(LayerBlock::Tail, kTailNpShade),
@@ -3466,7 +3466,6 @@ private:
     void gpu_move_bind(const Frame& f, Presenter& p);
     bool np_pane_early();
     void gpu_strip0();
-    bool gpu_land_skip(Presenter& p);
     bool move_source(const Op& o, GlSrc& s) const;
     bool home_source(const Op& o, uint16_t layer, GlSrc& s) const;
     bool gpu_rects(int role, GpuLayer& l, const MipView& v, const std::vector<Rect>& rs, int64_t& up);
@@ -5135,7 +5134,7 @@ private:
     uint32_t piv_lver_[2] = {}, piv_lgen_[2] = {}, piv_lseen_[2] = {};
 #ifdef FD_GL
     GpuLayer gpu_pane_a_, gpu_alb_art_;
-    bool over_cpu_ = false, over_land_ = false, over_landing_ = false;
+    bool over_cpu_ = false;
     uint64_t over_land_seq_ = 0;
     uint32_t over_tried_[2] = {~0u, ~0u};
     struct PivHooks : FrameHooks {
@@ -5179,23 +5178,104 @@ private:
     int64_t sync_retry_at_ = -1;
     int sync_retries_ = 0;
     int64_t band_spare() const;
-    static bool rest_page(PageId id);
     bool rest_sync_on() const;
     bool rest_sync_lag() const;
     void rest_sync(Presenter& p);
+    bool over_landing_ = false;
+#endif
+    bool over_land_ = false;
+    template <class F> bool with_rest_page(PageId id, F&& f)
+    {
+        auto go = [&](auto& pg) {
+            constexpr bool on = kRestFramed<std::decay_t<decltype(pg)>>;
+            if constexpr (on)
+                f(pg);
+            return on;
+        };
+        switch (id) {
+        case PageId::Hub:
+        case PageId::Search:
+        case PageId::Books:
+            return go(hub_at(id));
+        case PageId::Artist:
+            return go(artist_);
+        case PageId::Album:
+            return go(album_);
+        case PageId::AlbumCol:
+            return go(albcol_);
+        case PageId::Queue:
+            return go(queue_);
+        case PageId::Playlists:
+            return go(playlists_);
+        case PageId::History:
+            return go(history_);
+        case PageId::List:
+            return go(list_page_);
+        case PageId::Stream:
+            return go(stream_page_);
+        case PageId::Apps:
+            return go(apps_page_);
+        case PageId::Service:
+            return go(svc_page_);
+        case PageId::SvcArtist:
+            return go(svc_artist_);
+        case PageId::SvcAlbum:
+            return go(svc_album_);
+        case PageId::SvcLogin:
+            return go(svc_login_);
+        case PageId::Settings:
+            return go(settings_);
+        case PageId::Eq:
+            return go(eq_);
+        case PageId::Bt:
+            return go(bt_page_);
+        case PageId::UsbDac:
+            return go(usb_dac_page_);
+        case PageId::Led:
+            return go(led_page_);
+        case PageId::Web:
+            return go(web_page_);
+        case PageId::Wifi:
+            return go(wifi_page_);
+        case PageId::CompanionPair:
+            return go(pair_page_);
+        default:
+            return false;
+        }
+    }
+    bool rest_admits(PageId id) const;
     struct RestSrc : FrameSources {
         App* app = nullptr;
-        bool layer(uint16_t id, LayerRef& r) const override;
         bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
+        bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
+        int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override;
+        bool extent(uint16_t id, PaintedExt& e) const override;
+        Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
     };
     RestSrc rest_src_;
-    bool rest_flat_ = false, rest_due_ = false;
-    bool rest_busy(PageId id, int64_t now) const;
+    DamageLog rest_log_;
+    uint32_t rest_ver_ = 1, rest_shown_ = 0, rest_gen_ = 0;
+    PageId rest_id_ = PageId::Np;
+    size_t rest_depth_ = 0;
+    struct ArtStamp {
+        uint32_t rev = 0;
+        pos64 off = 0;
+        bool on = false;
+        std::vector<uint64_t> rows;
+    } rest_art_;
+    bool rest_flat_ = false, rest_due_ = false, rest_wait_ = false, rest_warm_on_ = false, rest_switch_ = false;
+    bool rest_switch_on_ = false;
+    uint32_t rest_ground_ver() const;
+    void rest_bump(Rect r, Rect also = {});
+    void rest_drew(Rect r);
+    void page_rest(int64_t now);
+    void rest_art();
+    bool rest_busy(PageId id, int64_t now);
     bool rest_stale() const;
     Thumb rest_thumb(PageId id, int64_t now);
-    void rest_ops(Frame& f, PageId id, int64_t now);
+    Thumb rest_ops(Frame& f, PageId id, int64_t now);
     bool rest_frame(int64_t now, Presenter& p, Rect& d);
-#endif
+    bool gpu_land_skip(Presenter& p);
     int64_t piv_lead_at_ = -1, piv_lead_from_ = -1;
     uint32_t piv_lead_run_ = 0;
     bool piv_lead_held_ = false;

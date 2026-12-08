@@ -32,7 +32,7 @@ enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 enum class Warm : uint8_t { Rest, Press, Move, Ahead };
 constexpr int kWarmOwners = (int)Warm::Ahead + 1;
 
-enum class WarmBy : uint8_t { HomeRest };
+enum class WarmBy : uint8_t { HomeRest, RestPage, RestSwitch };
 
 struct FrameHooks {
     virtual ~FrameHooks() = default;
@@ -72,6 +72,7 @@ public:
     static constexpr bool lands() { return false; }
     static constexpr bool land_skip(Presenter&, bool&) { return false; }
     static constexpr bool gpu_off() { return false; }
+    static constexpr bool gpu_ready() { return true; }
 
     static constexpr void warm(Warm, const uint16_t*, int) {}
     static constexpr void warm_layers(WarmBy, Warm, const FrameSources*, const uint16_t*, int) {}

@@ -142,6 +142,8 @@ bool ListView::slow() const
 
 fx ListView::row_alpha(int row, int64_t now, fx focused, fx other) const
 {
+    if (rest_)
+        return row == rest_row_ ? focused : other;
     if (row == row_)
         return fx_lerp(other, focused, alpha_in_.at(now));
     if (row == prev_row_)
@@ -593,7 +595,7 @@ PressGlow* ListView::glow(int row, int64_t now)
 {
     if (row >= 0)
         press_draw(row, 0, now);
-    if (glow_off_)
+    if (glow_off_ || rest_)
         return nullptr;
     for (PressGlow* g : {&glow_, &back_glow_}) {
         int k = g->key();

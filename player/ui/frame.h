@@ -242,7 +242,7 @@ enum class PaintedFmt : uint8_t { Premul, Cover };
 struct PaintedExt {
     Rect r;
     uint32_t version = 0, gen = 0;
-    bool copy = false, overlap = false;
+    bool copy = false, overlap = false, keyed = false;
     uint32_t epoch = 0;
     PaintedBind bind = PaintedBind::None;
     PaintedFmt fmt = PaintedFmt::Premul;

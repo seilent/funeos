@@ -94,6 +94,7 @@ class Player;
 class Hub {
 public:
     enum class Act { None, Back, Jump, Select, Query, Ring };
+    static constexpr bool kRestFrame = true;
 
     Hub(Fonts& f, TileCache& t, GlyphCache& g, HubSet set = HubSet::Music);
     ~Hub();
@@ -180,6 +181,12 @@ public:
     Thumb pivot_tick(int64_t now);
     PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
     void set_twin(bool on) { twin_ = on; }
+    void set_rest(bool on)
+    {
+        rest_ = on;
+        for (ListView& p : panes_)
+            p.set_rest(on);
+    }
     PivotMotion& pivot_motion() { return motion_; }
     Rect pane_area() const { return content_area(); }
     void to_top(int64_t now);
@@ -217,6 +224,11 @@ public:
     void invalidate() { dirty_ = true; }
     bool step(int64_t now);
     bool animating(int64_t now) const;
+    bool rest_busy(int64_t now) const
+    {
+        const ListView& pane = panes_[pivot_];
+        return animating(now) || !pane.presses().rest(now) || pane.glow_live(now);
+    }
     uint32_t animating_why(int64_t now) const;
     int64_t drawn_at() const { return drawn_at_; }
     bool idle(int64_t now) const;
@@ -406,7 +418,7 @@ private:
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0, grid_off_ = 0;
-    bool grid_up_ = false, bottom_said_ = false, twin_ = false;
+    bool grid_up_ = false, bottom_said_ = false, twin_ = false, rest_ = false;
     bool touch_content_ = false;
     fx touch_x_ = INT32_MIN / 2, touch_y_ = INT32_MIN / 2;
 };

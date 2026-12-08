@@ -89,6 +89,7 @@ std::string card_size_word(uint64_t mib);
 
 class SettingsPage {
 public:
+    static constexpr bool kRestFrame = true;
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         KeyboardTest, Wifi, Led, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
@@ -294,6 +295,7 @@ public:
     Thumb pivot_tick(int64_t now);
     PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
     void set_twin(bool on) { twin_ = on; }
+    void set_rest(bool on) { rest_ = on; }
     PivotMotion& pivot_motion() { return motion_; }
     Rect pane_area() const { return content_rect(); }
     int pivot() const { return pivot_; }
@@ -343,6 +345,10 @@ public:
     bool step(int64_t now);
     bool animating(int64_t now) const;
     bool stale(int64_t now) const { return animating(now) || animating(drawn_at_); }
+    bool rest_busy(int64_t now) const
+    {
+        return stale(now) || glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now);
+    }
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;
     bool still(int64_t now) const;
@@ -497,7 +503,7 @@ private:
     LitRow lit_;
     PressGlow glow_, back_glow_;
     bool key_glow_ = false;
-    bool dirty_ = true, retry_ = false, twin_ = false;
+    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     Thumb thumb_, from_thumb_;

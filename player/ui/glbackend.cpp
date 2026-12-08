@@ -2184,6 +2184,7 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
         prof::Scope pp(prof::Paint);
         Canvas c(sc);
         c.ground(sc.surface().rect(), tok::key_layer);
+        c.set_keyed(e.keyed);
         a = src.content(layer_of(key), e.version, c, -e.r.x0, -e.r.y0, 256);
     }
     int64_t t1 = prof::mono_ns();
@@ -2249,6 +2250,7 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
             Canvas c(band_);
             Rect lb{0, 0, w, y1 - y0};
             c.ground(lb, tok::key_layer);
+            c.set_keyed(e.keyed);
             c.set_clip(lb);
             a = src.content(layer, e.version, c, -e.r.x0, -(e.r.y0 + y0), 256);
         }
@@ -2330,6 +2332,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
                 Canvas c(r.px);
                 Rect lb{band.x0 - e.r.x0, band.y0 - e.r.y0, band.x1 - e.r.x0, band.y1 - e.r.y0};
                 c.ground(lb, tok::key_layer);
+                c.set_keyed(e.keyed);
                 c.set_clip(lb);
                 a = src.content(layer, r.want, c, -e.r.x0, -e.r.y0, 256);
             }

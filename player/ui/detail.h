@@ -221,6 +221,11 @@ public:
         retry_ = m.retry;
     }
     void set_twin(bool on) { twin_ = on; }
+    void set_rest(bool on)
+    {
+        rest_ = on;
+        pane().set_rest(on);
+    }
 
 protected:
     virtual void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) = 0;
@@ -259,7 +264,7 @@ protected:
     GlyphCache& glyphs_;
     std::shared_ptr<const Snapshot> snap_;
     std::string status_;
-    bool ready_ = false, dirty_ = true, retry_ = false, twin_ = false;
+    bool ready_ = false, dirty_ = true, retry_ = false, twin_ = false, rest_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     Thumb thumb_, from_thumb_;
@@ -273,6 +278,7 @@ protected:
 
 class ArtistPage : public DetailPage {
 public:
+    static constexpr bool kRestFrame = true;
     ArtistPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     const Chrome& chrome() const { return chrome_; }
@@ -297,6 +303,7 @@ public:
     {
         return DetailPage::in_motion(now) || motion_.active(now) || chrome_.moving(now);
     }
+    bool rest_busy(int64_t now) const { return animating(now) || motion_.active(now) || chrome_.moving(now); }
     int pivot() const { return pivot_; }
     bool rows_local() const override { return pivot_ == 1; }
     void set_pivot(int p);
@@ -650,6 +657,7 @@ public:
 
 class QueuePage : public DetailPage {
 public:
+    static constexpr bool kRestFrame = true;
     const Chrome& chrome() const { return chrome_; }
     QueuePage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
@@ -670,6 +678,10 @@ public:
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
     bool in_motion(int64_t now) const override { return DetailPage::in_motion(now) || chrome_.moving(now); }
+    bool rest_busy(int64_t now) const
+    {
+        return animating(now) || !pane().presses().rest(now) || pane().glow_live(now);
+    }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;

@@ -1479,7 +1479,7 @@ void Hub::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covere
         retry_ = true;
     c.set_clip(kScreen);
     bool moving = motion_.active(now) || chrome_.moving(now);
-    if (motion_.active(now))
+    if (motion_.active(now) && !rest_)
         draw_motion(c, now);
     else
         draw_content(c, now, hide_focus, covered);

@@ -26,6 +26,7 @@ private:
 
 class AlbumColPage : public DetailPage {
 public:
+    static constexpr bool kRestFrame = true;
     AlbumColPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     void start();
     void open(std::shared_ptr<const Snapshot> s, const Hub* hub, int section, int64_t now);
@@ -39,6 +40,10 @@ public:
     bool still(int64_t now) const override
     {
         return !list_.moving() && !list_.press_stale(now) && !list_.glow_live(now);
+    }
+    bool rest_busy(int64_t now) const
+    {
+        return animating(now) || !pane().presses().rest(now) || pane().glow_live(now);
     }
     void jump(int section, int64_t now);
     void sections(bool avail[kSectionCount]) const;

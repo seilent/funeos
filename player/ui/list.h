@@ -205,17 +205,17 @@ public:
     int ring_x = 0, ring_y = 0, ring_r = 0;
     fx press_draw(int row, int col, int64_t now)
     {
-        fx l = press_.look(item(row, col), now);
+        fx l = rest_ ? 0 : press_.look(item(row, col), now);
         slot(row).ring_lit = ring_down_ && row == down_row_ ? l : 0;
         return kOne;
     }
     fx press_scale(int row, int col, int64_t now) const { return press_.scale(item(row, col), now); }
     fx press_frame(int row, int col, int64_t now)
     {
-        fx l = press_.look(item(row, col), now);
+        fx l = rest_ ? 0 : press_.look(item(row, col), now);
         return press_.ring(item(row, col), now) > 0 ? l : 0;
     }
-    fx press_look(int row, int col, int64_t now) { return press_.look(item(row, col), now); }
+    fx press_look(int row, int col, int64_t now) { return rest_ ? 0 : press_.look(item(row, col), now); }
     bool press_stale(int64_t now) const;
     bool press_stale_row(int row, int64_t now) const { return press_.stale(item(row, 0), now); }
     int64_t press_due(int64_t now) const { return press_.due(now); }
@@ -234,6 +234,9 @@ public:
     }
     PressGlow* glow(int row, int64_t now);
     void set_glow_off(bool on) { glow_off_ = on; }
+    void set_rest(bool on) { rest_ = on; }
+    int rest_row() const { return rest_row_; }
+    void set_rest_row(int row) { rest_row_ = row; }
     void key_down(int64_t now);
     void key_up(int64_t now) { press_.key_up(now); }
     const PressSlots& presses() const { return press_; }
@@ -311,7 +314,8 @@ private:
     int fills_ = 0;
     PressSlots press_;
     PressGlow glow_, back_glow_;
-    bool glow_off_ = false;
+    bool glow_off_ = false, rest_ = false;
+    int rest_row_ = -1;
 };
 
 }

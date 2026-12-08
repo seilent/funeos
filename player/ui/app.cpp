@@ -31741,8 +31741,6 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
         a.backend_.upload(gl::MvB1, m, slack);
 }
 
-namespace {
-
 void np_diff(const Surface& a, const uint8_t* am, const Surface& b, const uint8_t* bm, int boff, Rect rows,
              std::vector<Rect>& out)
 {
@@ -31772,6 +31770,8 @@ void np_diff(const Surface& a, const uint8_t* am, const Surface& b, const uint8_
                 out.push_back(r);
     }
 }
+
+namespace {
 
 int64_t rect_cost(const Rect& r) { return (int64_t)(r.x1 - r.x0 + 2) * (r.y1 - r.y0 + 2) * 4; }
 
@@ -43558,8 +43558,6 @@ void App::over_warm()
         backend_.upload(gl::OvPage, l, budget, true, &d);
 }
 
-namespace {
-
 std::vector<Rect> diff_bands(const std::vector<Rect>& rs)
 {
     std::vector<Rect> bands;
@@ -43576,8 +43574,6 @@ std::vector<Rect> diff_bands(const std::vector<Rect>& rs)
         bands.assign(1, all);
     }
     return bands;
-}
-
 }
 
 void App::pane_take(const Surface& fresh)

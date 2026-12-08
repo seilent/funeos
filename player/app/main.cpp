@@ -3146,14 +3146,114 @@ int run_chargewait(Fonts& fonts)
 #endif
 
 template <class P> struct PageLoop {
+#ifdef FD_GL
+    struct Twins : GlTwins {
+        GlBackend* back = nullptr;
+        const SetupPage* setup = nullptr;
+        GpuLayer page, panel;
+        bool panel_on = false;
+
+        int key(uint16_t layer) const override
+        {
+            return layer == kSetupPage ? gl::OvPage : layer == kSetupPanel || layer == kSetupCover ? gl::OvPanel : 0;
+        }
+        int op_key(const Op& o) const override { return key(o.layer); }
+        bool bad() const override { return false; }
+        GpuLayer* twin(uint16_t layer) override
+        {
+            int k = key(layer);
+            return k == gl::OvPage ? &page : k == gl::OvPanel ? &panel : nullptr;
+        }
+        void bind(const Op& q)
+        {
+            int k = key(q.layer);
+            GpuLayer* l = twin(q.layer);
+            LayerRef r;
+            Rect at = q.src.intersect(kScreen);
+            if (!l || at.empty() || !setup->sources().layer(q.layer, r))
+                return;
+            MipView v = mip_view(r.s, nullptr, at, tok::key_layer);
+            bool same = l->painted && l->at.x0 == v.r.x0 && l->at.y0 == v.r.y0 && l->at.x1 == v.r.x1 &&
+                        l->at.y1 == v.r.y1;
+            l->sprite = nullptr;
+            l->v = v;
+            l->t = gl_pan_geom(v);
+            l->at = v.r;
+            if (!same) {
+                l->opaque = true;
+                l->gen++;
+                back->fit(*l, k);
+            }
+            l->ver = r.gen;
+            l->rows = l->t.h;
+            l->band = false;
+            l->stamp = 0;
+            panel_on = panel_on || k == gl::OvPanel;
+        }
+        bool source(const Op& o, GlSrc& s) const override
+        {
+            int k = key(o.layer);
+            const GpuLayer& l = k == gl::OvPage ? page : panel;
+            if (!k || o.kind != OpKind::Quad || !l.painted || l.over)
+                return false;
+            s = GlSrc{(uint32_t)k, 0, 0, l.t.w, l.t.h, l.t.x0, l.t.y0, l.t.w > 0 ? l.t.sw / l.t.w : 1,
+                      o.layer == kSetupCover ? GlFmt::CoverG : GlFmt::Opaque};
+            s.hold = !back->held(k, gpu_key((uint16_t)k, l), l.ver);
+            return true;
+        }
+        void evicted(uint16_t k) override
+        {
+            if (GpuLayer* l = k == gl::OvPage ? &page : k == gl::OvPanel ? &panel : nullptr)
+                l->rows = 0;
+        }
+    };
+    struct Hooks : FrameHooks {
+        Twins* t = nullptr;
+
+        void bind(const Frame& f, Presenter&) override
+        {
+            t->panel_on = false;
+            for (int i = 0; i < f.n; i++)
+                if (f.ops[i].kind == OpKind::Quad)
+                    t->bind(f.ops[i]);
+        }
+        void after(Presenter&, int64_t& budget) override
+        {
+            int64_t cap = std::min(budget, kGpuUpTick), was = cap;
+            bool held = true;
+            for (int pass = 0; pass < 2 && held && (pass == 0 || cap == was); pass++)
+                for (int k : {(int)gl::OvPage, (int)gl::OvPanel}) {
+                    GpuLayer& l = k == gl::OvPage ? t->page : t->panel;
+                    if (!l.painted || l.over || (k == gl::OvPanel && !t->panel_on))
+                        continue;
+                    GpuSpan sp{k == gl::OvPage ? &t->setup->page_log() : &t->setup->panel_log(), l.at,
+                               Rect{0, 0, l.t.w, l.t.h}};
+                    SlotDamage d = sp.damage();
+                    bool up = t->back->upload(k, l, cap, pass == 1, &d);
+                    held = held && (pass == 1 || up);
+                }
+            budget -= was - cap;
+        }
+    };
+    Twins twins;
+    Hooks hooks;
+#else
+    FrameHooks hooks;
+#endif
     std::string run, mark, name;
-    P p;
+    P& p;
+    bool probe = false;
+    Backend b;
+    Frame fr;
+    uint64_t seq = 0;
     Input in{KeyUse::Menu};
     Markers mk;
     std::thread worker;
     std::atomic<bool> done{false};
-    bool busy = false, quit = false, first = true, running = true;
+    bool busy = false, quit = false, first = true, running = true, lit = false;
     int sfd = -1, ep = -1, hfd = -1;
+
+    PageLoop(P& presenter, bool up_probe) : p(presenter), probe(up_probe) {}
 
     void watch(int fd)
     {
@@ -3168,13 +3268,11 @@ template <class P> struct PageLoop {
         name = what;
         sigset_t mask;
         sigemptyset(&mask);
-        for (int sig : {SIGTERM, SIGINT, SIGHUP, SIGUSR1, SIGCHLD})
+        for (int sig : {SIGTERM, SIGINT, SIGHUP, SIGUSR1, SIGUSR2, SIGCHLD})
             sigaddset(&mask, sig);
         sigprocmask(SIG_BLOCK, &mask, nullptr);
         sfd = signalfd(-1, &mask, SFD_CLOEXEC);
         set_ui_scheme(App::pref_scheme(Prefs{}));
-        if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
-            return false;
         in.open_all(false);
         mk.start(run, paths().dev + "/healthy_s", data + "/clean");
         ep = epoll_create1(EPOLL_CLOEXEC);
@@ -3213,12 +3311,41 @@ template <class P> struct PageLoop {
         for (int y = 0; y < kPortraitH; y++)
             std::copy_n(s.row(y), kPortraitW, rows.data() + (size_t)y * kPortraitW);
         write_atomic(run + "/funeos.fb", rows.data(), rows.size() * sizeof(Pix), "", 0600);
+#ifdef FD_GL
+        if (p.gpu_up())
+            log_info("funeos: %s dump is the cpu target, not the gpu frame on the panel\n", name.c_str());
+#endif
     }
 
     bool blind()
     {
         p.ready();
+#ifdef FD_GL
+        lit = lit || (board::kGlLoss == board::GlLoss::End && p.gpu_up() && p.gpu_stats().flips > 0);
+        return p.lost() || (board::kGlLoss == board::GlLoss::End && (!p.gpu_up() || !lit));
+#else
         return p.lost();
+#endif
+    }
+
+    bool gone() const
+    {
+#ifdef FD_GL
+        return p.lost() || (board::kGlLoss == board::GlLoss::End && crash::ended());
+#else
+        return p.lost();
+#endif
+    }
+
+    Shown show(SetupPage& page, int64_t nms)
+    {
+        p.begin_frame(now_ns(), -1);
+        Shown s = page.frame(nms, fr, b, p, hooks, ++seq);
+#ifdef FD_GL
+        b.rest(!page.animating(nms));
+#endif
+        p.flip();
+        return s;
     }
 
     template <class Act, class Settled> int loop(SetupPage& page, Act act, Settled settled)
@@ -3226,10 +3353,23 @@ template <class P> struct PageLoop {
         std::vector<Event> evs;
         int64_t drawn = -1;
         int dropped = 0;
+#ifdef FD_GL
+        twins.back = &b;
+        twins.setup = &page;
+        hooks.t = &twins;
+        if (!p.gpu_pool().empty())
+            b.attach(p, twins, App::gpu_classes(probe), gpu_class_bit(kClsScreen));
+#endif
+        auto owed = [&](int64_t at) { return page.animating(at) || b.due(); };
         while (running) {
             int64_t nms = now_ns() / 1000000;
-            int timeout = !p.lost() && page.animating(nms) ? p.frame_wait(nms, drawn) : busy ? 16 : -1;
-            for (int64_t at : {page.wake_at(nms), in.deadline()})
+            int timeout = !p.lost() && owed(nms) ? p.frame_wait(nms, drawn) : busy ? 16 : -1;
+            int64_t retry = -1;
+#ifdef FD_GL
+            if (int64_t gpu_at = p.gpu_retry_at(!owed(nms)); gpu_at >= 0)
+                retry = (gpu_at + 999999) / 1000000;
+#endif
+            for (int64_t at : {page.wake_at(nms), in.deadline(), retry})
                 if (at >= 0) {
                     int d = (int)std::clamp<int64_t>(at - nms, 0, 60000);
                     timeout = timeout < 0 ? d : std::min(timeout, d);
@@ -3285,27 +3425,34 @@ template <class P> struct PageLoop {
                 busy = false;
                 settled(nms);
             }
-            if (page.animating(nms) && p.claim()) {
-                page.frame(nms, p);
+#ifdef FD_GL
+            p.gpu_files();
+            p.gpu_retry(now_ns(), !owed(nms));
+#endif
+            if (owed(nms) && p.claim()) {
+                Shown s = show(page, nms);
                 drawn = nms;
-                if (first) {
+                if (first && (s == Shown::Gpu || s == Shown::Cpu)) {
                     mk.first_frame(nms);
                     first = false;
                 }
             }
-            if (!mark.empty() && (p.lost() || !page.animating(now_ns() / 1000000))) {
+            if (!mark.empty() && (blind() || !owed(now_ns() / 1000000))) {
                 write_atomic(run + "/" + mark, "", 0);
                 running = false;
             }
             if (quit && !busy)
                 running = false;
-            if (p.lost() && !busy)
+            if (gone() && !busy)
                 running = false;
         }
         if (worker.joinable())
             worker.join();
+#ifdef FD_GL
+        b.detach();
+#endif
         p.stop();
-        if (!p.lost())
+        if (!gone())
             return 0;
         fprintf(stderr, "funeos: %s ends with no screen, %d inputs dropped\n", name.c_str(), dropped);
         return 1;
@@ -3373,9 +3520,12 @@ int run_setup_shot(Fonts& fonts, const std::string& path, const std::string& scr
                 how.c_str());
         return 2;
     }
+    Backend b;
+    Frame fr;
+    FrameHooks h;
     for (int t = 0;; t = std::min(t + kStep, end)) {
         if (page.animating(t) || t >= end)
-            page.frame(t, p);
+            page.frame(t, fr, b, p, h);
         if (t >= end)
             break;
     }
@@ -3403,7 +3553,7 @@ std::string repair_gate(EmmcDev& disk, const DiskCheck& k)
     return setup_battery_ok() ? "" : battery_line();
 }
 
-int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
+int run_setup(Fonts& fonts, Presenter& p, bool up_probe, bool& restorable, std::string& disk_id)
 {
     std::string mode = env("FUNEOS_DATA_MODE", "normal"), run = paths().run;
     std::string data = paths().data, ask = run + "/funeos.restore";
@@ -3436,7 +3586,7 @@ int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
         disk_id = disk_guid(k);
         return -1;
     }
-    PageLoop<Presenter> lp;
+    PageLoop<Presenter> lp(p, up_probe);
     lp.run = run;
     if (!lp.open(data, "setup"))
         return 1;
@@ -3548,12 +3698,12 @@ int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
 }
 #endif
 
-template <class P> int run_format(Fonts& fonts)
+template <class P> int run_format(Fonts& fonts, P& p, bool up_probe)
 {
     if (env("FUNEOS_DATA_MODE", "normal") != "choice")
         return -1;
     std::string root = env("FUNEOS_ROOT", ""), line = env("FUNEOS_DATA_LINE", "not read");
-    PageLoop<P> lp;
+    PageLoop<P> lp(p, up_probe);
     lp.run = paths().run;
     std::string status = lp.run + "/funeos.setup";
     if (!lp.open(paths().data, "format page"))
@@ -11982,18 +12132,6 @@ int main(int argc, char** argv)
     if (!shot.empty())
         return run_shot(fonts, shot, env("FUNEOS_SHOT_SCREEN", "home"));
 #endif
-#ifdef FD_BOARD_A105
-    bool restorable = false;
-    std::string disk_id;
-    int setup = run_setup(fonts, restorable, disk_id);
-    if (setup >= 0)
-        return setup;
-#endif
-    if constexpr (board::kSetupForm == board::SetupForm::Format) {
-        int fmt = run_format<Presenter>(fonts);
-        if (fmt >= 0)
-            return fmt;
-    }
 
     sigset_t mask;
     sigemptyset(&mask);
@@ -12014,8 +12152,9 @@ int main(int argc, char** argv)
     if (!early && !p.open(env("FD_PRESENT", pace ? "warp+te" : "warp+kick"), env("FD_FB", "") != "mem"))
         return 1;
     int64_t at_fb = early ? at_open : clock_ms(CLOCK_BOOTTIME);
+    bool up_probe = false;
 #ifdef FD_GL
-    bool gpu_depth2 = false, up_probe = false, gpu_mem = false;
+    bool gpu_depth2 = false, gpu_mem = false;
     if constexpr (board::kGlLoss == board::GlLoss::End)
         gpu_mem = env("FD_FB", "") == "mem";
     if (!gpu_mem) {
@@ -12062,6 +12201,18 @@ int main(int argc, char** argv)
                 return 1;
     }
 #endif
+#ifdef FD_BOARD_A105
+    bool restorable = false;
+    std::string disk_id;
+    int setup = run_setup(fonts, p, up_probe, restorable, disk_id);
+    if (setup >= 0)
+        return setup;
+#endif
+    if constexpr (board::kSetupForm == board::SetupForm::Format) {
+        int fmt = run_format<Presenter>(fonts, p, up_probe);
+        if (fmt >= 0)
+            return fmt;
+    }
     Input in;
 #ifdef FD_BOARD_PB
     in.set_host_touch(HostPresenter::use_wayland(true));

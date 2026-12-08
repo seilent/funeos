@@ -51,7 +51,7 @@ twins=(source twin key refused unready mix_recipe page_twin op_key evicted)
 forms=(App::rest_ops App::rest_frame App::over_land_post App::np_pose_show)
 glboards=(board/a105.h board/dx160.h board/a30.h)
 allowset=(
-    'target ui/setuppage.cpp SetupPage::frame 2'
+    'target ui/setuppage.cpp SetupPage::frame 1'
     'target ui/recoverypage.cpp RecoveryPage::frame 3'
     'target ui/glbackend.cpp GlBackend::part_paint 1'
     'raster ui/glbackend.cpp GlBackend::part_paint 1'

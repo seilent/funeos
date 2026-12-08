@@ -25,7 +25,7 @@ allow|route|board/a105.h|NotUp|1
 allow|route|board/dx160.h|Part|1
 allow|target|ui/glbackend.cpp|GlBackend::part_paint|1
 allow|target|ui/recoverypage.cpp|RecoveryPage::frame|3
-allow|target|ui/setuppage.cpp|SetupPage::frame|2
+allow|target|ui/setuppage.cpp|SetupPage::frame|1
 ratchet|backend|ui/glroles.h|-|1
 ratchet|backend|ui/glroles.h|tail_most|1
 ratchet|direct|ui/app.cpp|App::draw_lock|2
@@ -43,6 +43,7 @@ ratchet|gl|ui/glroles.h|*|65
 ratchet|gl|ui/nowplaying.h|*|3
 ratchet|gl|ui/settings.cpp|*|2
 ratchet|gl|ui/settings.h|*|3
+ratchet|hooks|app/main.cpp|run_chargewait|2
 ratchet|hooks|ui/app.cpp|App::adjust_ops|1
 ratchet|hooks|ui/app.cpp|App::draw_home|3
 ratchet|hooks|ui/app.cpp|App::draw_pan|2

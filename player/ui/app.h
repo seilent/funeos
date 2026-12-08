@@ -200,6 +200,7 @@ enum class OpFamily : uint8_t {
     Mv,
     NpParts,
     MoveHead,
+    Setup,
     Count
 };
 
@@ -214,7 +215,7 @@ struct OpIds {
 inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},   {16, 64}, {1, 15},   {16, 12},
                                                        {28, 12},  {40, 40}, {80, 48},  {128, 32},
                                                        {160, 4},  {164, 16}, {180, 92}, {252, Frame::kOps},
-                                                       {252 + Frame::kOps, 1}};
+                                                       {252 + Frame::kOps, 1}, {253 + Frame::kOps, 5}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
                                         OpFamily::Adjust};
 inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands, OpFamily::MoveLeaveBands,
@@ -256,15 +257,19 @@ enum class LayerBlock : uint8_t {
     Mv,
     QpPage,
     HomeParts,
+    Setup,
     Count
 };
 
 inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},  {32, 32},  {64, 16},
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
                                                             {80, 16},  {96, 16},  {112, 16}, {298, 15},
-                                                            {313, 34}, {180, 8},  {188, 3}};
+                                                            {313, 34}, {180, 8},  {188, 3},  {347, 3}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
+
+constexpr uint16_t kSetupPage = layer_ids(LayerBlock::Setup).first, kSetupPanel = kSetupPage + 1,
+                   kSetupCover = kSetupPage + 2;
 
 constexpr bool layer_in(LayerBlock b, uint16_t id) { return layer_ids(b).has(id); }
 
@@ -291,6 +296,9 @@ constexpr uint16_t kRestTwin = 109, kRestGround = 110;
 static_assert(layer_in(LayerBlock::Pivot, kRestTwin) && layer_in(LayerBlock::Pivot, kRestGround) &&
                   kRestTwin > kPivStripF,
               "the rest frame layers sit in the Pivot block past the pivot switch layers");
+void np_diff(const Surface& a, const uint8_t* am, const Surface& b, const uint8_t* bm, int boff, Rect rows,
+             std::vector<Rect>& out);
+std::vector<Rect> diff_bands(const std::vector<Rect>& rs);
 #endif
 static_assert(layer_in(LayerBlock::Np, kNpBd0) && layer_in(LayerBlock::Np, kNpVar) &&
                   layer_in(LayerBlock::Tail, kTailNpTicks) && layer_in(LayerBlock::Tail, kTailNpStatus) &&

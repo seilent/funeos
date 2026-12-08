@@ -196,7 +196,9 @@ void LinkServer::bye(uint8_t reason, int64_t now)
              (p->cls == LinkClass::bt && p->s->app_minor() >= kLinkBtOffMinor))) {
             if (p->gen == phone_gen_)
                 phone_quiet_ = true;
-            p->s->bye(reason, now);
+            bool known = reason != proto::val::BYE_REASON::install ||
+                         (p->cls == LinkClass::bt && p->s->app_minor() >= kLinkInstallMinor);
+            p->s->bye(known ? reason : proto::val::BYE_REASON::shutdown, now);
         }
     poll(now);
     flush(now);

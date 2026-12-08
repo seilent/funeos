@@ -636,6 +636,12 @@ std::string fw_pl_handoff(const FwImage& m, uint64_t need, bool quiet)
            std::to_string(m.mtime) + " " + std::to_string(need) + " " + m.name;
 }
 
+bool fw_pl_install(const std::string& line)
+{
+    std::string quiet = std::string(kHandoffQuiet) + " ", player = "player ";
+    return line.compare(0, player.size(), player) == 0 || line.compare(0, quiet.size(), quiet) == 0;
+}
+
 std::vector<FwChange> fw_changes(const std::string& text)
 {
     std::vector<FwChange> out;

@@ -13389,7 +13389,7 @@ int main(int argc, char** argv)
 #endif
     std::map<std::string, uint32_t> multi;
     std::vector<Event> evs;
-    bool powered_off = false;
+    bool powered_off = false, installing = false;
     struct MainPanel : PowerPanel {
         Presenter& p;
         Backlight& light;
@@ -14638,6 +14638,7 @@ int main(int argc, char** argv)
 #endif
         if (running && !powered_off && !app.power_shown() && app.rescue_wanted()) {
             std::string hand = app.rescue_line().empty() ? "" : app.rescue_line() + "\n", mark = "/funeos.rescue";
+            bool install = fw_pl_install(hand);
             if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
                 mark = "/funeos.player";
                 if (hand.compare(0, 7, "player ") == 0)
@@ -14645,6 +14646,8 @@ int main(int argc, char** argv)
             }
             if (!write_atomic(dirs.run + mark, hand.data(), hand.size()))
                 fprintf(stderr, "funeos: %s%s not written\n", dirs.run.c_str(), mark.c_str());
+            else
+                installing = install;
             running = false;
         }
         if (running && !powered_off && !app.power_shown() && app.builtin_wanted()) {
@@ -15006,7 +15009,7 @@ int main(int argc, char** argv)
     if (web)
         web->shutdown(now_ns() / 1000000);
 #endif
-    companion.bye(proto::val::BYE_REASON::shutdown, now_ns() / 1000000);
+    companion.bye(installing ? proto::val::BYE_REASON::install : proto::val::BYE_REASON::shutdown, now_ns() / 1000000);
     if (link_dev >= 0) {
         close(link_dev);
         unlink((dirs.run + "/funeos-link.sock").c_str());

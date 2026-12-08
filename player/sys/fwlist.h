@@ -124,6 +124,7 @@ std::pair<std::string, std::string> fw_pl_result(const std::string& line, int ba
 void fw_packages(FwList& L, std::vector<FwImage> got);
 std::string fw_pl_why(const std::string& word, const std::string& pin);
 std::string fw_pl_handoff(const FwImage& m, uint64_t need, bool quiet = false);
+bool fw_pl_install(const std::string& line);
 std::vector<FwChange> fw_changes(const std::string& text);
 std::vector<FwChange> fw_changes_since(const std::string& text, const std::string& running);
 std::vector<FwChange> fw_news(const std::string& notes, const std::string& image, size_t most);

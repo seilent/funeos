@@ -4451,7 +4451,7 @@ LrcCode ArtService::unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, con
     std::string text = lrc_prov_line(j.src, j.ro) + body;
     struct stat st;
     uint64_t was = stat(path.c_str(), &st) == 0 ? (uint64_t)st.st_size : 0;
-    if (!lrc_room(key, text.size() > was ? text.size() - was : 0, s))
+    if (!store_room(lrc_ix_, lrc_cut_, lrc_cap(), key, text.size() > was ? text.size() - was : 0, s))
         return LrcCode::NoSpace;
     LrcCode c = lrc_store_write(card_dir_, rel, text, &was, nullptr);
     uint16_t day = (uint16_t)std::max(today_, 0);
@@ -4486,7 +4486,7 @@ void ArtService::phone_put(uint64_t key, uint64_t was, uint64_t now, uint32_t t,
     if (tabs_.kept.get(lk, key, 0, row))
         tabs_.kept.drop(lk, key, 0);
     if (lrc_ix_.ready())
-        lrc_room(key, 0, s);
+        store_room(lrc_ix_, lrc_cut_, lrc_cap(), key, 0, s);
 }
 
 void ArtService::phone_del(uint64_t key, uint64_t was)
@@ -4501,45 +4501,52 @@ void ArtService::phone_del(uint64_t key, uint64_t was)
         tabs_.reqs.put({key, row.req, lk, row.src, kReqRejected, 0, (uint16_t)today_}, today_);
 }
 
-bool ArtService::lrc_room(uint64_t keep, uint64_t add, const Snapshot& s)
+bool ArtService::store_room(StoreIndex& ix, StoreCut& c, uint64_t cap, uint64_t keep, uint64_t add, const Snapshot& s)
 {
-    uint64_t cap = lrc_cap();
-    while (lrc_ix_.bytes() + add > cap)
-        if (!evict_one(keep, s))
+    if (add > cap)
+        return false;
+    while (ix.bytes() + add > cap)
+        if (!evict_one(ix, c, keep, s))
             return false;
     return true;
 }
 
-bool ArtService::evict_one(uint64_t keep, const Snapshot& js)
+bool ArtService::evict_one(StoreIndex& ix, StoreCut& c, uint64_t keep, const Snapshot& js)
 {
     const Snapshot& s = plays_snap_ ? *plays_snap_ : js;
+    bool albums = c.kind == FetchKind::Cover;
+    uint32_t n = albums ? s.albums() : s.tracks();
     uint64_t key = 0;
-    while (named_ok_ && lrc_ix_.orphan(ev_at_, key)) {
-        if (key != keep && evict_key(key))
+    while (named_ok_ && ix.orphan(c.at, key)) {
+        if (key != keep && evict_key(ix, c.kind, key))
             return true;
-        ev_at_++;
+        c.at++;
     }
-    if (!hist_ok_) {
-        std::vector<uint32_t> at = play_tracks(s, plays_);
-        hist_sorted_.clear();
-        for (size_t i = 0; i < at.size(); i++)
+    if (!c.ok) {
+        std::vector<uint64_t> ids = plays_;
+        ids.push_back(playing_);
+        std::vector<uint32_t> at = play_tracks(s, ids);
+        auto ord = [&](uint32_t t) { return albums && t != kNone ? s.track(t).album : t; };
+        c.playing = ord(at.back());
+        c.hist.clear();
+        for (size_t i = 0; i + 1 < at.size(); i++)
             if (at[i] != kNone)
-                hist_sorted_.push_back({at[i], (uint32_t)i});
-        std::sort(hist_sorted_.begin(), hist_sorted_.end());
-        hist_ok_ = true;
+                c.hist.push_back({ord(at[i]), (uint32_t)i});
+        std::sort(c.hist.begin(), c.hist.end());
+        c.ok = true;
     }
-    auto pos = [this](uint32_t t) {
-        auto it = std::lower_bound(hist_sorted_.begin(), hist_sorted_.end(), std::make_pair(t, 0u));
-        return it != hist_sorted_.end() && it->first == t ? (int64_t)it->second : (int64_t)-1;
+    auto pos = [&c](uint32_t t) {
+        auto it = std::lower_bound(c.hist.begin(), c.hist.end(), std::make_pair(t, 0u));
+        return it != c.hist.end() && it->first == t ? (int64_t)it->second : (int64_t)-1;
     };
-    for (int64_t* cur : {&ev_t_, &ev_h_}) {
-        bool hist = cur == &ev_h_;
+    for (int64_t* cur : {&c.t, &c.h}) {
+        bool hist = cur == &c.h;
         while (*cur > 0) {
             int64_t best = -1;
             size_t bi = 0;
-            for (size_t i = 0; i < lrc_ix_.files(); i++) {
-                uint32_t t = lrc_ix_.track(i);
-                if (t >= s.tracks())
+            for (size_t i = 0; i < ix.files(); i++) {
+                uint32_t t = ix.track(i);
+                if (t >= n)
                     continue;
                 int64_t v = hist ? pos(t) : (int64_t)t;
                 if (v >= *cur || v <= best || (!hist && pos(t) >= 0))
@@ -4550,17 +4557,17 @@ bool ArtService::evict_one(uint64_t keep, const Snapshot& js)
             *cur = std::max<int64_t>(best, 0);
             if (best < 0)
                 break;
-            uint64_t k = lrc_ix_.key(bi);
-            if (k != keep && s.track(lrc_ix_.track(bi)).id != playing_ && evict_key(k))
+            uint64_t k = ix.key(bi);
+            if (k != keep && ix.track(bi) != c.playing && evict_key(ix, c.kind, k))
                 return true;
         }
     }
     return false;
 }
 
-bool ArtService::evict_key(uint64_t key)
+bool ArtService::evict_key(StoreIndex& ix, FetchKind kind, uint64_t key)
 {
-    std::string path = lrc_ix_.path(key);
+    std::string path = ix.path(key);
     struct stat st;
     uint64_t was = stat(path.c_str(), &st) == 0 ? (uint64_t)st.st_size : 0;
     if (unlink(path.c_str()) != 0 && errno != ENOENT) {
@@ -4568,15 +4575,15 @@ bool ArtService::evict_key(uint64_t key)
             fetch_ro_ = true;
         return false;
     }
-    lrc_ix_.remove(key, was);
-    uint8_t lk = (uint8_t)FetchKind::Lyrics;
+    ix.remove(key, was);
+    uint8_t k = (uint8_t)kind;
     FetchRec row, m;
-    if (!tabs_.kept.get(lk, key, 0, row))
+    if (!tabs_.kept.get(k, key, 0, row))
         return true;
-    tabs_.kept.drop(lk, key, 0);
-    bool had = tabs_.marks.get(lk, key, 0, m);
+    tabs_.kept.drop(k, key, 0);
+    bool had = tabs_.marks.get(k, key, 0, m);
     uint16_t day = had ? m.day : (uint16_t)std::max(today_, 0);
-    tabs_.marks.put({key, 0, lk, 0, (uint8_t)((had ? m.flags : 0) | kMarkEvicted), had ? m.step : (uint8_t)0, day},
+    tabs_.marks.put({key, 0, k, 0, (uint8_t)((had ? m.flags : 0) | kMarkEvicted), had ? m.step : (uint8_t)0, day},
                     today_);
     return true;
 }
@@ -4651,10 +4658,10 @@ void ArtService::take_plays()
         lrc_ix_.unname();
         note_fill();
     }
-    hist_ok_ = false;
-    ev_at_ = 0;
-    ev_t_ = plays_snap_ ? (int64_t)plays_snap_->tracks() : 0;
-    ev_h_ = (int64_t)plays_.size();
+    lrc_cut_.ok = false;
+    lrc_cut_.at = 0;
+    lrc_cut_.t = plays_snap_ ? (int64_t)plays_snap_->tracks() : 0;
+    lrc_cut_.h = (int64_t)plays_.size();
 }
 
 void ArtService::ix_step()

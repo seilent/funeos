@@ -689,6 +689,14 @@ private:
         uint32_t gen = 0;
         std::string root;
     };
+    struct StoreCut {
+        FetchKind kind = FetchKind::Lyrics;
+        size_t at = 0;
+        int64_t t = 0, h = 0;
+        uint32_t playing = ~0u;
+        bool ok = false;
+        std::vector<std::pair<uint32_t, uint32_t>> hist;
+    };
     void run();
     bool queue(const ArtSource& s, int px, const ArtSource* alt, bool first, bool pane);
     void sync_park(const Job& j);
@@ -791,9 +799,9 @@ private:
     void skip_job(const LrcJob& j, LrcDone& d);
     bool fetch_job(LrcJob& j, LrcDone& d);
     void fetch_recs(uint64_t key, uint32_t at, LrcDone& d);
-    bool lrc_room(uint64_t keep, uint64_t add, const Snapshot& s);
-    bool evict_one(uint64_t keep, const Snapshot& s);
-    bool evict_key(uint64_t key);
+    bool store_room(StoreIndex& ix, StoreCut& c, uint64_t cap, uint64_t keep, uint64_t add, const Snapshot& s);
+    bool evict_one(StoreIndex& ix, StoreCut& c, uint64_t keep, const Snapshot& s);
+    bool evict_key(StoreIndex& ix, FetchKind kind, uint64_t key);
     uint64_t track_store_key(const Snapshot& s, uint32_t t);
     bool card_is(const std::string& key);
     void take_plays();
@@ -947,14 +955,12 @@ private:
     int today_ = -1;
     std::string fetch_card_;
     std::atomic<bool> fetch_ro_{false}, lrc_filled_{false}, marks_full_{false}, lrc_ready_{false};
-    bool ix_due_ = true, naming_ = false, named_ok_ = false, hist_ok_ = false, plays_new_ = false;
+    bool ix_due_ = true, naming_ = false, named_ok_ = false, plays_new_ = false;
     uint32_t name_at_ = 0;
-    size_t ev_at_ = 0;
-    int64_t ev_t_ = 0, ev_h_ = 0;
+    StoreCut lrc_cut_;
     std::vector<uint64_t> plays_in_, plays_;
     uint64_t playing_in_ = 0, playing_ = 0;
     std::shared_ptr<const Snapshot> plays_snap_in_, plays_snap_;
-    std::vector<std::pair<uint32_t, uint32_t>> hist_sorted_;
     std::unordered_set<uint64_t> lrc_cut_ids_;
     std::atomic<uint32_t> lyric_jobs_{0}, lyric_done_{0};
     std::deque<UpdJob> upds_;

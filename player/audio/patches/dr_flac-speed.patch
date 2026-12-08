@@ -46,11 +46,10 @@
  #elif defined(__MRC__)
      return DRFLAC_TRUE;
  #else
-@@ -2764,6 +2775,15 @@
-                 );
+@@ -2765,6 +2776,15 @@
  
                  return r;
-+            }
+             }
 +        #elif defined(DRFLAC_MIPS_CLZ)
 +            {
 +                drflac_uint32 r;
@@ -59,6 +58,71 @@
 +                );
 +
 +                return r;
-             }
++            }
          #else
              if (x == 0) {
+                 return sizeof(x)*8;
+@@ -3646,7 +3666,6 @@
+ 
+ static drflac_bool32 drflac__decode_samples_with_residual__rice__scalar_zeroorder(drflac_bs* bs, drflac_uint32 bitsPerSample, drflac_uint32 count, drflac_uint8 riceParam, drflac_uint32 order, drflac_int32 shift, const drflac_int32* coefficients, drflac_int32* pSamplesOut)
+ {
+-    drflac_uint32 t[2] = {0x00000000, 0xFFFFFFFF};
+     drflac_uint32 zeroCountPart0;
+     drflac_uint32 riceParamPart0;
+     drflac_uint32 riceParamMask;
+@@ -3672,7 +3691,7 @@
+         /* Rice reconstruction. */
+         riceParamPart0 &= riceParamMask;
+         riceParamPart0 |= (zeroCountPart0 << riceParam);
+-        riceParamPart0  = (riceParamPart0 >> 1) ^ t[riceParamPart0 & 0x01];
++        riceParamPart0  = (riceParamPart0 >> 1) ^ -(riceParamPart0 & 0x01);
+ 
+         pSamplesOut[i] = riceParamPart0;
+ 
+@@ -3684,7 +3703,6 @@
+ 
+ static drflac_bool32 drflac__decode_samples_with_residual__rice__scalar(drflac_bs* bs, drflac_uint32 bitsPerSample, drflac_uint32 count, drflac_uint8 riceParam, drflac_uint32 lpcOrder, drflac_int32 lpcShift, drflac_uint32 lpcPrecision, const drflac_int32* coefficients, drflac_int32* pSamplesOut)
+ {
+-    drflac_uint32 t[2] = {0x00000000, 0xFFFFFFFF};
+     drflac_uint32 zeroCountPart0 = 0;
+     drflac_uint32 zeroCountPart1 = 0;
+     drflac_uint32 zeroCountPart2 = 0;
+@@ -3730,10 +3748,10 @@
+             riceParamPart2 |= (zeroCountPart2 << riceParam);
+             riceParamPart3 |= (zeroCountPart3 << riceParam);
+ 
+-            riceParamPart0  = (riceParamPart0 >> 1) ^ t[riceParamPart0 & 0x01];
+-            riceParamPart1  = (riceParamPart1 >> 1) ^ t[riceParamPart1 & 0x01];
+-            riceParamPart2  = (riceParamPart2 >> 1) ^ t[riceParamPart2 & 0x01];
+-            riceParamPart3  = (riceParamPart3 >> 1) ^ t[riceParamPart3 & 0x01];
++            riceParamPart0  = (riceParamPart0 >> 1) ^ -(riceParamPart0 & 0x01);
++            riceParamPart1  = (riceParamPart1 >> 1) ^ -(riceParamPart1 & 0x01);
++            riceParamPart2  = (riceParamPart2 >> 1) ^ -(riceParamPart2 & 0x01);
++            riceParamPart3  = (riceParamPart3 >> 1) ^ -(riceParamPart3 & 0x01);
+ 
+             pSamplesOut[0] = riceParamPart0 + drflac__calculate_prediction_64(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
+             pSamplesOut[1] = riceParamPart1 + drflac__calculate_prediction_64(lpcOrder, lpcShift, coefficients, pSamplesOut + 1);
+@@ -3761,10 +3779,10 @@
+             riceParamPart2 |= (zeroCountPart2 << riceParam);
+             riceParamPart3 |= (zeroCountPart3 << riceParam);
+ 
+-            riceParamPart0  = (riceParamPart0 >> 1) ^ t[riceParamPart0 & 0x01];
+-            riceParamPart1  = (riceParamPart1 >> 1) ^ t[riceParamPart1 & 0x01];
+-            riceParamPart2  = (riceParamPart2 >> 1) ^ t[riceParamPart2 & 0x01];
+-            riceParamPart3  = (riceParamPart3 >> 1) ^ t[riceParamPart3 & 0x01];
++            riceParamPart0  = (riceParamPart0 >> 1) ^ -(riceParamPart0 & 0x01);
++            riceParamPart1  = (riceParamPart1 >> 1) ^ -(riceParamPart1 & 0x01);
++            riceParamPart2  = (riceParamPart2 >> 1) ^ -(riceParamPart2 & 0x01);
++            riceParamPart3  = (riceParamPart3 >> 1) ^ -(riceParamPart3 & 0x01);
+ 
+             pSamplesOut[0] = riceParamPart0 + drflac__calculate_prediction_32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
+             pSamplesOut[1] = riceParamPart1 + drflac__calculate_prediction_32(lpcOrder, lpcShift, coefficients, pSamplesOut + 1);
+@@ -3785,7 +3803,7 @@
+         /* Rice reconstruction. */
+         riceParamPart0 &= riceParamMask;
+         riceParamPart0 |= (zeroCountPart0 << riceParam);
+-        riceParamPart0  = (riceParamPart0 >> 1) ^ t[riceParamPart0 & 0x01];
++        riceParamPart0  = (riceParamPart0 >> 1) ^ -(riceParamPart0 & 0x01);
+         /*riceParamPart0  = (riceParamPart0 >> 1) ^ (~(riceParamPart0 & 0x01) + 1);*/
+ 
+         /* Sample reconstruction. */

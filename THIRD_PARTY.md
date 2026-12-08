@@ -196,6 +196,12 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 |---|---|---|---|---|
 | `bluetooth.ko`, `rfcomm.ko`, `hci_vhci.ko`, patched (`build/a30/kmod/patches/bt/`: the local extended features read stops at page 1) | 3.10.26 | GPL-2.0-only | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/linux-kernel-3.10.26.tar.gz (Sony's NW-A57 kernel source, sha256 `3aef2bdcc4ecd43ab9fed0f038fa384e2515c58851573908dc8b1743febb1609`) | not attached |
 
+## Sony NW-A30 Series GNU C Library (`/lib`)
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| GNU C Library, Ubuntu's `libc6` armhf build, unchanged: `ld-2.23.so`, `libc-2.23.so`, `libdl-2.23.so`, `libpthread-2.23.so`, `libm-2.23.so`, `librt-2.23.so` | 2.23-0ubuntu11.3 | LGPL-2.1-or-later; some files under the other terms in `glibc.txt` | https://launchpad.net/ubuntu/+source/glibc/2.23-0ubuntu11.3 | `glibc_2.23.orig.tar.xz`, `glibc_2.23-0ubuntu11.3.debian.tar.xz` (fetched by `build/pkg/glibc.sh`) |
+
 ## Overlay Files
 
 | File | Derived from | License |
@@ -367,7 +373,8 @@ Each file in `/usr/share/doc/funeos/licenses/` is named after its component: `mu
 `libopenaptx-readme.txt`, `ldacBT.txt`, `libldac.txt`, `libldac-notice.txt`, `libldac-dec.txt`,
 `libldac-dec-notice.txt`, `umtprd.txt`, `mbedtls.txt`, `mtd-utils.txt`, `busybox.txt`, `linux.txt`, `android-tools.txt`,
 `mincrypt.txt`, `e2fsprogs.txt`, `wpa_supplicant.txt`, `libnl.txt`, `brcm_patchram_plus.txt`, `expat.txt`,
-`readline.txt`, `ncurses.txt`, `ca-certificates.txt`, `noto-cjk.txt`, `nanum.txt`, `chatthai.txt`, `qcacld.txt`.
+`readline.txt`, `ncurses.txt`, `ca-certificates.txt`, `noto-cjk.txt`, `nanum.txt`, `chatthai.txt`, `qcacld.txt`,
+`glibc.txt`.
 `unicode.txt` covers the Unicode data in the FriBidi and HarfBuzz tables. `linux.txt` covers the kernel, its modules and
 the AIC8800 modules. `qcacld.txt` is the qcacld-2.0 `NOTICE` and covers the NW-A105's `wlan.ko`.
 

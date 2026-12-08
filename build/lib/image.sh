@@ -953,6 +953,9 @@ stage_inputs() {
     bb=$(BOARD=$b FUNEOS_WORK=$repo/work "$repo/build/pkg/busybox.sh" "$arch")
     bb=${bb%/bin}
     e2fs=$("$repo/build/pkg/e2fsprogs.sh" "$arch")
+    if [[ $arch == a32 ]]; then
+        glibc=$(FUNEOS_PKG_ARCH=$arch "$repo/build/pkg/glibc.sh") || die "build/pkg/glibc.sh failed"
+    fi
     if package wifi; then
         wpa=$(FUNEOS_PKG_ARCH=$arch "$repo/build/pkg/wpa_supplicant.sh")
     fi
@@ -1106,6 +1109,15 @@ stage_rootfs() {
     add 755 "$e2fs/e2fsck" sbin/e2fsck e2fsprogs
     add 755 "$e2fs/mke2fs" sbin/mke2fs e2fsprogs
     add 644 "$e2fs/NOTICE" usr/share/doc/funeos/licenses/e2fsprogs.txt e2fsprogs
+    if [[ $arch == a32 ]]; then
+        while IFS= read -r p; do
+            if [[ -L $glibc/$p ]]; then
+                link "$p" "$(readlink "$glibc/$p")"
+            else
+                add "$( [[ -x $glibc/$p ]] && echo 755 || echo 644)" "$glibc/$p" "$p" glibc
+            fi
+        done < <(cd "$glibc" && find lib ! -type d | LC_ALL=C sort)
+    fi
     if package mtp; then
         add 755 "$mtp/$arch/umtprd" usr/bin/umtprd mtp
     fi
@@ -1168,6 +1180,9 @@ stage_rootfs() {
     fi
     if package bt; then
         lics+=("$bt/licenses")
+    fi
+    if [[ $arch == a32 ]]; then
+        lics+=("$glibc/licenses")
     fi
     for d in "${lics[@]}"; do
         compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"

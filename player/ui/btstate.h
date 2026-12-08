@@ -23,7 +23,7 @@ struct BtPhone {
 };
 
 struct PhoneArt {
-    uint32_t serial = 0;
+    uint32_t serial = 0, gen = 0;
     std::string address, handle;
     Image np, saver;
     std::vector<uint8_t> jpg;

@@ -6254,6 +6254,7 @@ private:
     uint32_t phone_forgets_ = 0;
     bool bt_core_seen_ = false;
     PhoneArt art_;
+    uint32_t art_gen_ = 0;
     std::string art_handle_, art_gave_;
     std::vector<std::string> art_none_;
     bool art_busy_ = false;

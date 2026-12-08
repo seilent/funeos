@@ -224,6 +224,7 @@ public:
         kSitePadPlain,
         kSitePadTitle,
         kSitePadRing,
+        kSiteLandKept,
         kSites
     };
     static constexpr const char* kSiteName[] = {"invalidate", "full_redraw", "next_changed", "sync", "track_changed",
@@ -245,7 +246,7 @@ public:
                                                 "favorite_changed", "step_backdrop", "step_end_idle",
                                                 "step_end_backdrop", "step_end_press", "step_end_glow",
                                                 "step_end_slide", "content_glow", "shot_album",
-                                                "pad_plain", "pad_title", "pad_ring"};
+                                                "pad_plain", "pad_title", "pad_ring", "land_kept"};
     static_assert(std::size(kSiteName) == kSites);
     void invalidate(const char* site, bool full = false)
     {
@@ -270,11 +271,16 @@ public:
     void cover_ready(const std::string& id, const std::string& ref);
     int art_slots(uint16_t* layer, uint32_t* ver, int cap) const;
     void status_step(int64_t now, bool first = false);
-    uint32_t status_ver() const { return status_ver_; }
+    uint32_t status_ver() const { return kept_.status ? kept_.status_ver : status_ver_; }
     int status_alpha() const { return status_a_; }
     bool interacting(int64_t now) const;
-    bool by_ops() const { return !variant_ && !lyrics_shown(); }
-    int text_ahead() const { return ahead_ ? text_slot_ ^ 1 : -1; }
+    bool by_ops() const { return !lyrics_shown(); }
+    int text_ahead() const { return kept_.text >= 0 ? text_slot_ : ahead_ ? text_slot_ ^ 1 : -1; }
+    int text_slot() const { return text_slot_; }
+    void set_keep(bool on);
+    bool kept() const { return kept_.text >= 0 || kept_.status; }
+    bool kept_moves() const { return kept_.text >= 0 && kept_.drop.art != text_art(); }
+    void land_kept(bool text, bool status);
     uint32_t rest_bd_ver() const { return rest_bd_ver_; }
     bool np_retained(const Op& o, RetainedOps& out) const;
     int np_refused(const Op& o) const;
@@ -943,6 +949,7 @@ private:
     int artist_drop(const Shown& t, int* lift = nullptr, int* down = nullptr, int* art = nullptr) const;
     int drop_of(const Shown& t, int& lift, int& down, int& art) const;
     int art_dy() const;
+    int text_art() const;
     fx art_du() const;
     const Shown& screen_text() const { return slide_held(slide_now_) ? held_ : shown_; }
     void fill_later(Shown& s) const;
@@ -1118,6 +1125,7 @@ private:
         }
     } status_seen_;
     StatusSeen status_live() const;
+    void status_seen_drawn();
     bool status_stale() const
     {
         return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_) || (wifi_glyph_ && *wifi_glyph_ != wifi_drawn_) ||
@@ -1267,6 +1275,7 @@ private:
         uint32_t track = kNone;
         uint64_t rev = 0;
         size_t queued = 0;
+        uint32_t art = 0;
         bool drawn = false, shown = false, ask = false, wait = false;
     };
     bool cover_due(const Cover& c) const;
@@ -1280,7 +1289,7 @@ private:
     };
     struct RestLook {
         fx back = 0, mark = 0;
-        bool mark_on = false;
+        bool mark_on = false, glyph = false;
         int n = 0, size = 0, ring_y = 0, art_y = 0;
         RingLook ring[3];
     };
@@ -1312,7 +1321,6 @@ private:
     std::string slot_key_[2];
     bool looked_ = false, ahead_ = false, glow_moved_ = false, quad_dim_ = kQuadDim;
     int glow_key_ = -1, status_a_ = 256;
-    fx paint_idle_ = -1;
     static constexpr int kCovers = 3;
     Cover cover_[kCovers];
     bool text_held_ = false, mark_on_ = false, covers_ahead_ = false;
@@ -1328,6 +1336,7 @@ private:
     mutable int drop_slot_ = 0;
     Drop drop_hold_;
     bool drop_held_ = false;
+    Drop drop_rec(const Shown& t) const;
     const Image* rest_bd_px_ = nullptr;
     uint32_t rest_bd_ver_ = 0;
     struct MixRec {
@@ -1347,6 +1356,19 @@ private:
     int text_slot_ = 0;
     bool rest_owed_ = true;
     int64_t rest_at_ = 0, slide_now_ = 0;
+    struct Kept {
+        int text = -1;
+        bool status = false;
+        uint32_t status_ver = 0;
+        Shown shown;
+        StatusSeen seen;
+        Drop drop;
+        Rect box;
+    } kept_;
+    Shown slot_text_;
+    Drop slot_drop_;
+    Rect slot_box_;
+    bool keep_ = false;
 };
 
 constexpr int np_strip_lines() { return std::max(np_lay().next_count, np_lay().next_nav_count); }

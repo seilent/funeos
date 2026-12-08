@@ -26676,6 +26676,13 @@ void App::tick_at(int64_t now)
     rt.pan = pan_moving_ || pan_drag_;
 #ifdef FD_GL
     np_.set_covers_ahead(ahead_on_ && phase_ == Phase::Np && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_);
+    np_.set_keep(np_ops_gate() && phase_ == Phase::Np);
+    if (np_.kept()) {
+        PaintedExt e;
+        uint16_t text = (uint16_t)(kNpText0 + np_.text_slot());
+        bool text_whole = np_.np_extent(text, e) && backend_.layer_whole(text, e.version);
+        np_.land_kept(text_whole, np_.np_extent(kTailNpStatus, e) && backend_.layer_whole(kTailNpStatus, e.version));
+    }
     bool hold_rest = !pan_moving_ && !pan_drag_ && (phase_ == Phase::Home || phase_ == Phase::HomeEnter) && !finger_ &&
                      !down_tick_ && undrawn_ >= 2 && backend_.holding() && !(input_waiting_ && input_waiting_());
     backend_.hold_tick(hold_rest ? gpu_rest_tick_ : 0);
@@ -27592,6 +27599,8 @@ int64_t App::wake_step() const
             take(last_input_ + kPreloadIdleMs);
 #ifdef FD_GL
     take(gpu_ahead_wake());
+    if (np_.kept())
+        take(now_ + 16);
 #endif
     take(tracker_.due(now_));
     take(rx_plays_.due(now_));
@@ -49845,6 +49854,7 @@ BtArtTarget App::art_target()
     art_busy_ = false;
     if (art_.serial) {
         art_ = PhoneArt();
+        art_.gen = ++art_gen_;
         np_.invalidate("art_target");
         lock_.art_changed();
     }
@@ -49947,6 +49957,7 @@ void App::phone_art(BtArtEvent e)
 {
     if (e.type == BtArtEvent::Opened) {
         art_ = PhoneArt();
+        art_.gen = ++art_gen_;
         art_.serial = e.serial;
         art_.address = e.address;
         art_handle_.clear();
@@ -49970,6 +49981,7 @@ void App::phone_art(BtArtEvent e)
         if (e.serial != art_.serial)
             return;
         art_ = PhoneArt();
+        art_.gen = ++art_gen_;
         art_handle_.clear();
         art_none_.clear();
         art_busy_ = false;
@@ -49989,6 +50001,7 @@ void App::phone_art(BtArtEvent e)
         art_.crc = e.crc;
         art_.w = e.w;
         art_.h = e.h;
+        art_.gen = ++art_gen_;
     }
     np_.invalidate("phone_art");
     lock_.art_changed();

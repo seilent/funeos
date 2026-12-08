@@ -2,6 +2,8 @@
 set -euo pipefail
 
 src=/src
+repo=$src
+b=ap80
 ovl=/work/overlay
 leb=126976
 max_lebs=480
@@ -12,6 +14,8 @@ die() {
     echo "fw: $*" >&2
     exit 1
 }
+
+. "$src/build/lib/identity.sh"
 
 kernel_for() {
     if [[ -n ${FUNEOS_AP80_KERNEL:-} && $2 == player ]]; then
@@ -235,6 +239,12 @@ cmd_verify() {
     (( lebs <= max_lebs )) || die "rootfs needs $lebs LEBs"
     if [[ $variant == stock ]]; then
         [[ $(wc -c < "$tmp/iso/SYSTEM.UBI") == $(wc -c < "$dir/iso/SYSTEM.UBI") ]] || die "stock rootfs size changed"
+    fi
+    if [[ $variant == player ]]; then
+        ubireader_extract_files -k -o "$tmp/rootfs" "$tmp/iso/SYSTEM.UBI" > "$tmp/extract.log" 2>&1
+        ! grep -v '^Extracting files to: ' "$tmp/extract.log" | grep -qiE 'error|warn|fail' ||
+            { cat "$tmp/extract.log" >&2; die "ubireader reported problems in the packed $variant rootfs"; }
+        font_check "$tmp/rootfs" "the packed $variant rootfs"
     fi
     echo "fw: verify ok $out ($variant, $lebs LEBs, rootfs md5 $r)"
 }

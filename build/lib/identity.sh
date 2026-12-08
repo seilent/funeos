@@ -104,3 +104,15 @@ font_check() {
     done < <("${run[@]}" find "$root" -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.ttc' \) -printf '%P\n' | LC_ALL=C sort)
     echo "fw-$b: every face in $2 has its license text"
 }
+
+stock_font_texts() {
+    local fl face lic p
+    fl=$("$repo/build/pkg/fontlic.sh" | tail -n 1) || die "build/pkg/fontlic.sh failed"
+    while read -r face lic; do
+        for p in $(cd "$1" && compgen -G "$face" || true); do
+            awk -v p="$p" '$0 == p || index(p, $0 "/") == 1 {f = 1} END {exit !f}' "$2" && continue
+            [[ -f $fl/licenses/${lic##*/} ]] || die "stock $p ships with no ${lic##*/} from build/pkg/fontlic.sh"
+            install -D -m 664 "$fl/licenses/${lic##*/}" "$3/$lic"
+        done
+    done < "$repo/build/lib/fontlic.txt"
+}

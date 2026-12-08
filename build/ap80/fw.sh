@@ -90,7 +90,6 @@ player_files() {
     changes_cut "$o" "$ver" "$dst/etc/funeos/changes"
     chmod 664 "$dst/etc/funeos/changes"
     player_faces "$dst" "the player overlay"
-    font_check "$dst" "the player overlay"
     local bt=${FUNEOS_BT_OUT:-$repo/player/bt/out}
     [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad ]] ||
         { echo "fw: no Bluetooth build in $bt/bin, run player/bt/build.sh" >&2; exit 1; }
@@ -102,6 +101,7 @@ player_files() {
         compgen -G "$d/*.txt" > /dev/null || { echo "fw: no license texts in $d" >&2; exit 1; }
         install -D -m 664 -t "$dst/usr/share/doc/funeos/licenses" "$d"/*.txt
     done
+    stock_font_texts "$work/stock/rootfs" "$repo/build/ap80/player.delete" "$dst"
 }
 
 update_name() {

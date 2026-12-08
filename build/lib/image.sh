@@ -242,7 +242,7 @@ cmd_unpack() {
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
     local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} adbd=${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}
-    local id web mtd bb ver fl face lic p rows k fonts
+    local id web mtd bb ver p rows k fonts
     face_set "$o/fonts"
     local falls=("${fallnames[@]%%:*}")
     for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "$o/formats" "${fonts[@]}" "$o/ca/ca.der" \
@@ -362,14 +362,7 @@ player_files() {
     done
     install -m 664 "$bb/LICENSE" "$g/usr/share/doc/funeos/licenses/busybox.txt"
     install -m 664 "$repo/kernel/COPYING" "$g/usr/share/doc/funeos/licenses/linux.txt"
-    fl=$("$repo/build/pkg/fontlic.sh" | tail -n 1) || die "build/pkg/fontlic.sh failed"
-    while read -r face lic; do
-        for p in $(cd "$u/rootfs" && compgen -G "$face" || true); do
-            awk -v p="$p" '$0 == p || index(p, $0 "/") == 1 {f = 1} END {exit !f}' "$repo/$(conf delete)" && continue
-            [[ -f $fl/licenses/${lic##*/} ]] || die "stock $p ships with no ${lic##*/} from build/pkg/fontlic.sh"
-            install -D -m 664 "$fl/licenses/${lic##*/}" "$g/$lic"
-        done
-    done < "$repo/build/lib/fontlic.txt"
+    stock_font_texts "$u/rootfs" "$repo/$(conf delete)" "$g"
     [[ -f $u/rootfs/$nvram ]] || die "no stock $nvram"
     install -D -m 664 "$u/rootfs/$nvram" "$g/$nvram"
     for f in "${coex[@]}"; do

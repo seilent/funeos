@@ -340,7 +340,7 @@ imports_check() {
         { echo "installer: $bin imports ${bad[*]}: not a KnownDLL, a UCRT set or one of: $*" >&2; return 1; }
 }
 
-core=(clock os log fastboot mtk rkusb adb adbkey release record stock slots journal lock awake unit gpt gates ops
+core=(clock os log fastboot mtk rkusb rsce adb adbkey release record stock slots journal lock awake unit gpt gates ops
     evidence backup fetch flow a30 restore report)
 
 trust=(-DFD_SIG_FWTEST)

@@ -74,6 +74,13 @@ pid_of() {
     echo "$p"
 }
 
+started() {
+    local p c
+    [ -r "$run/$1.pid" ] || return 1
+    read -r p c < "$run/$1.pid"
+    running "$p"
+}
+
 start() {
     local name=$1 out=$run/$1.log
     shift
@@ -467,7 +474,8 @@ failed() {
 
 bus_up() { [ -S "$sock" ]; }
 hci_up() { [ -d "$hci" ]; }
-stpbt_up() { hci_up || ! pid_of hciattach > /dev/null; }
+stpbt_up() { hci_up || ! started hciattach; }
+settled() { pid_of "$1" > /dev/null || ! started "$1"; }
 
 cmd_init() {
     take "$wait" || exit 1
@@ -520,7 +528,7 @@ cmd_init() {
     fi
     umask 077
     start bluetoothd "$bin/bluetoothd" -n -E -f "$run/main.conf" -P hostname,battery,deviceinfo,scanparam,gap,rap
-    sleep 0.2
+    wait_for 2 settled bluetoothd
     pid_of bluetoothd > /dev/null || failed "bluetoothd exited"
     if [ $fam = ap80 ]; then
         rotate "$run/btmgmt.log"
@@ -561,7 +569,7 @@ cmd_role() {
     [ $role = none ] && exit 0
     [ -e "$ok" ] && pid_of bluetoothd > /dev/null || { say "role $role refused, no stack"; exit 1; }
     start bluealsad "$bin/bluealsad" -p a2dp-$role "$@"
-    sleep 0.2
+    wait_for 2 settled bluealsad
     pid_of bluealsad > /dev/null || { say "bluealsad exited"; rm -f "$run/bluealsad.pid"; exit 1; }
     echo "$role $*" > "$run/bluealsad.role"
     exit 0

@@ -1171,7 +1171,7 @@ on_term() {
 }
 
 recovery() {
-    local a b c
+    local a b c rc=0 why=
     if [ $fam = mt8590 ]; then
         rm -rf "$lock"
         mt_off "no recovery menu"
@@ -1198,8 +1198,22 @@ recovery() {
         hold_say recovery "recovery held by dev/holdreboot at the reboot, boot mode set to recovery"
         return 2
     fi
-    if [ $fam != x1600 ] && ! echo recovery 2> /dev/null > "$r/proc/jz/reset/reset"; then
-        say "recovery reset not written"
+    if [ $fam != x1600 ] && [ -e "$r/proc/jz/reset/reset" ]; then
+        gate_ro || rc=$?
+        if [ $rc = 1 ]; then
+            why="card $asd not remounted read only, recovery reset not written"
+        elif ! bounded sync; then
+            why="sync not done, recovery reset not written"
+        elif ! echo recovery 2> /dev/null > "$r/proc/jz/reset/reset"; then
+            why="recovery reset not written"
+        elif ! grep -qw boot "$r/proc/jz/reset/reset" 2> /dev/null; then
+            why="recovery reset returned"
+        fi
+    elif [ $fam != x1600 ]; then
+        why="recovery reset not written"
+    fi
+    if [ -n "$why" ]; then
+        say "$why"
         echo $blv 2> /dev/null > "$bl"
         { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
@@ -1453,23 +1467,33 @@ gate_back() {
     gate_own=
 }
 
+gate_ro() {
+    local v= m x o= mo= i=
+    [ -r "$r/proc/mounts" ] || return 1
+    while :; do
+        v= mo=
+        while read -r x m x o x; do
+            [ "$m" = "$asd" ] && v=$asd && mo=$o
+        done < "$r/proc/mounts"
+        [ -n "$v" ] || return ${i:-2}
+        case ,$mo, in
+            *,ro,*) return 0 ;;
+        esac
+        [ -z "$i" ] || return 1
+        bounded "$r/bin/mount" -o remount,ro "$v" || return 1
+        gate_v=$v i=1
+    done
+}
+
 recovery_gate() {
-    local v= m x o= mo= dev n f rc seq=0
+    local v= x dev n f rc=0 seq=0
     mtp_strays
     read -r seq 2>/dev/null < "$r/etc/funeos/seq"
     case $seq in '' | *[!0-9]*) seq=0 ;; esac
-    while read -r x m x o x; do
-        [ "$m" = "$asd" ] && v=$asd && mo=$o
-    done < "$r/proc/mounts"
-    if [ -n "$v" ]; then
-        case ,$mo, in
-            *,ro,*) ;;
-            *)
-                bounded "$r/bin/mount" -o remount,ro "$v" ||
-                    { gate_msg "card $v not remounted read only" "card busy"; return 1; }
-                gate_v=$v
-                ;;
-        esac
+    gate_ro || rc=$?
+    [ $rc != 1 ] || { gate_msg "card $asd not remounted read only" "card busy"; return 1; }
+    if [ $rc = 0 ]; then
+        v=$asd
     else
         x=
         read -r x 2>/dev/null < "$g/f_mass_storage/lun/file"

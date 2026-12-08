@@ -139,6 +139,7 @@ volume0() {
 finish() {
     protect
     volume0
+    sync
     rm -rf "${tmp:?}"
     if [ "$wpbad" = 1 ]; then
         say "failed: write protect did not come back"
@@ -160,9 +161,18 @@ restore() {
         say "failed: $1; the 3.10 kernel is back in $n, reads $kmd5"
         exit 1
     fi
-    say "failed: $1; restore of $n did not read back, recovery reboot"
+    say "failed: $1; restore of $n did not read back, recovery reset"
     protect
-    echo recovery > "$r/proc/jz/reset/reset" && "$r/sbin/reboot"
+    sync
+    e=$("$r/bin/mount" -o remount,ro "$card" 2>&1) ||
+        { say "failed: $card not remounted read only, $e, no recovery reset"; exit 1; }
+    o=$(grep " $card " "$r/proc/mounts" | tail -n 1 | cut -d ' ' -f 4)
+    case ,$o, in
+        *,ro,*) ;;
+        *) say "failed: $card mounted '$o', not read only, no recovery reset"; exit 1 ;;
+    esac
+    echo recovery > "$r/proc/jz/reset/reset"
+    say "failed: recovery reset not taken, $n not restored, $card read only, funeOS stopped, hold previous at power on for recovery"
     exit 1
 }
 

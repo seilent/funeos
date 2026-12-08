@@ -1,0 +1,11 @@
+--- a/src/ba-rfcomm.c
++++ b/src/ba-rfcomm.c
+@@ -65,7 +65,7 @@
+ 	if (msg == NULL) {
+ 
+ 		ssize_t len;
+-		while ((len = read(fd, buffer, sizeof(reader->buffer))) == -1) {
++		while ((len = read(fd, buffer, sizeof(reader->buffer) - 1)) == -1) {
+ 			if (errno != EINTR)
+ 				return ERROR_SYSTEM(errno);
+ 		}

@@ -361,7 +361,7 @@ void LinkServer::pkg_cmd(Peer& p, LinkCommand& c, int64_t now)
     bool ref = !code && app_.link_pkg_refused(r);
     bool fix = j.go && ref && fw_fixable(r.word);
     if (!code)
-        j.min_seq = app_.link_pkg_min_seq(!fix);
+        j.min_seq = app_.link_pkg_min_seq(!fix && (app_.link_minor() || j.go));
     if (!code && c.type == m::PKG_BEGIN && (app_.link_minor() || j.go)) {
         j.minor = true;
         if (ref && !fix) {

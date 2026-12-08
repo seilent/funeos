@@ -3460,7 +3460,7 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
         d.pin_version = st.pin_version;
         return j.refused == "space" ? UpdCode::NoSpace : UpdCode::Signature;
     }
-    if (j.minor && st.seq < j.min_seq) {
+    if (st.seq < j.min_seq) {
         d.word = "older";
         return UpdCode::Older;
     }

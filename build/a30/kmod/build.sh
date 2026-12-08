@@ -190,9 +190,10 @@ fi
 grep -E '^kernel:' "$log" || true
 want=$(awk '$1 == "rebuilt" {print $2}' "$pins" | paste -sd,)
 free=$(awk '$1 == "rebuilt" && NF == 4 {print $2}' "$pins" | paste -sd,)
+load=$(awk '$1 == "load" {print $2}' "$pins" | paste -sd,)
 mapfile -t oot < <(awk -v d="$out/rebuilt" '$1 == "rebuilt" && NF == 4 {print d "/" $2}' "$pins")
 python3 "$here/modcheck.py" --stock "$st/modules" --rebuilt "$out/rebuilt" --exports "$st/kallsyms" --want "$want" \
-    --free "$free" "$out"/modules/*.ko "${oot[@]}" > "$out/check.txt" ||
+    --free "$free" --load "$load" "$out"/modules/*.ko "${oot[@]}" > "$out/check.txt" ||
     { cat "$out/check.txt"; die "module checks failed, $out/check.txt"; }
 cat "$out/check.txt"
 {

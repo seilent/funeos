@@ -156,6 +156,7 @@ def main():
     p.add_argument("--rebuilt", required=True)
     p.add_argument("--want", required=True)
     p.add_argument("--free", default="")
+    p.add_argument("--load", default="")
     p.add_argument("--exports", action="append", required=True)
     p.add_argument("ours", nargs="+")
     a = p.parse_args()
@@ -253,12 +254,32 @@ def main():
         print(f"imports: {k.name} {len(und)} names, {len(und) - len(miss) - len(weak)} resolved"
               + (f", weak unresolved {' '.join(weak)}" if weak else ""))
 
+    load = [n for n in a.load.split(",") if n]
+    shipped = {k.name: k for k in ours}
+    have = set(kernel)
+    for n in load:
+        k = shipped.get(n) or stock.get(n)
+        if k is None:
+            bad.append(f"load {n}: in no module set")
+            continue
+        und = sorted({s for s, weak in k.undefined() if not weak})
+        miss = [s for s in und if s not in have]
+        weak = sorted({s for s, w in k.undefined() if w and s not in have})
+        if miss:
+            bad.append(f"load {n} needs {len(miss)} names no export before it gives: {' '.join(miss)}")
+        print(f"load: {n} {len(und)} undefined, {'all resolved' if not miss else 'unresolved ' + ' '.join(miss)}"
+              + (f", weak unresolved {' '.join(weak)}" if weak else ""))
+        if "__ksymtab_strings" in k.index:
+            have |= set(k.strings("__ksymtab_strings"))
+
     for b in bad:
         print(f"FAIL: {b}")
     print(f"check: vermagic {'ok' if not any('vermagic' in b for b in bad) else 'FAIL'}")
     print(f"check: struct module {size} {'ok' if not any('struct module' in b for b in bad) else 'FAIL'}")
     print(f"check: rebuilt equal {len(equal)} of {len(rebuilt)}: {' '.join(equal) or 'none'}")
     print(f"check: imports {'ok' if not any('imports' in b for b in bad) else 'FAIL'} against {' '.join(a.exports)}")
+    lo = "ok" if not any(b.startswith("load ") for b in bad) else "FAIL"
+    print(f"check: load order {lo} over {len(load)} modules")
     sys.exit(1 if bad else 0)
 
 

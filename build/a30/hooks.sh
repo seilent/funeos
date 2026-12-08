@@ -410,7 +410,7 @@ hook_pack() {
 }
 
 hook_verify_extra() {
-    local g v l p s m n f h bad
+    local g v l p s m n f h lw lg bad
     [[ $(cat "$t/rn/etc/funeos/board") == a30 && $(cat "$t/rn/etc/funeos/trust") == "$(trust_class "$o")" &&
         $(cat "$t/rn/etc/funeos/testkey") == "$(testkey_mark "$o")" ]] ||
         die "etc/funeos board, trust and testkey are not a30 and the player build's class and marker"
@@ -567,12 +567,23 @@ for b in dict.fromkeys(bad):
 EOF
     ) || die "the NEEDED walk of system.img did not run"
     [[ -z $bad ]] || { echo "$bad" | head -20 >&2; die "a dynamic ELF in system.img needs a library or version the image does not hold"; }
+    lw=$(awk '$1 == "load" {print $2, $3}' "$here/kmod/stock.txt")
+    lg=$(
+        grep -o -E 'lib/modules/[A-Za-z0-9_.-]+\.ko' "$t/rn/etc/init.d/S10_a30_early" | sed 's|.*/||; s|$| S10_a30_early|'
+        awk '$1 == "load" && $3 == "wmt_loader" {print $2, $3}' "$here/kmod/stock.txt"
+        grep -o -E 'lib/modules/[A-Za-z0-9_.-]+\.ko' "$t/rn/etc/init.d/S12_a30_mods" | sed 's|.*/||; s|$| S12_a30_mods|'
+        sed -nE 's/^[[:space:]]*for m in ([a-z0-9_. ]+\.ko); do$/\1/p' "$t/rn/usr/libexec/funeos-bt/funeos-bt" |
+            tr ' ' '\n' | sed 's/$/ funeos-bt/'
+    )
+    [[ -n $lw && $lg == "$lw" ]] || die "build/a30/kmod/stock.txt load rows ($(paste -sd, <<< "$lw"))" \
+        "are not the image's insmod order ($(paste -sd, <<< "$lg"))"
     n=$(awk '$2 != "link" {n++} END {print n + 0}' "$stockfiles")
     echo "fw-$b: board a30, trust $(cat "$t/rn/etc/funeos/trust"), marker $(cat "$t/rn/etc/funeos/testkey")," \
         "$([[ $devroot == 1 ]] && echo "the dev root mark" || echo "no dev root mark"), kCodecLoader" \
         "$l empty, system/lib/modules a link to /lib/modules, S05adb the a30's with no adbon, usb_adb_enable.sh or usb-ffs," \
         "gl at $g, usr/bin/funeos-gl 0:0 755, libMali_linux.so md5 $v, $n stock files at their build/a30/stockfiles.txt" \
         "sha256, $(awk '{print $1, $2}' "$dir/oot.txt" | paste -sd, | sed 's/,/, /g') as oot.txt names," \
+        "the kmod/stock.txt load rows the insmod order of S10, wmt_loader, S12 and funeos-bt," \
         "no guarded script or firmware, every NEEDED and version of every dynamic ELF found in the image" \
         "(funeos-gl and libMali with LD_LIBRARY_PATH $("$repo/build/lib/trait.sh" "$b" kGlLibDir), the system/ files" \
         "with /system/lib)"

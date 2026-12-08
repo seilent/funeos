@@ -43,8 +43,11 @@ const char* const kIntro = "Installs funeOS on a Sony NW-A105, NW-A30 series or 
 const char* const kRerun = "select Retry";
 const char* const kStartOver = "select Cancel, then Retry";
 const char* const kOtherFolder = "select Cancel, then Use another backup folder, then Retry";
+const char* const kLoadFolder = "select Use another backup folder, then Retry";
+const char* const kRestoreIbasso = "choose Restore the player's own firmware, then Restore iBasso firmware (DX160)";
 const char* const kFromFolder = "Select Use funeOS from a folder, then Retry.";
 const char* const kShotFolder = "C:\\Users\\username\\funeOS backup\\0123456789abcdef";
+const char* const kShotDx160 = "C:\\Users\\username\\funeOS backup\\dx160-0123456789abcdef0123456789abcdef";
 const char* const kStopsAfter = "Stops after this step.";
 const char* const kNoWorker = "The installer could not start.";
 const char* const kDriverWait = "Waiting for the driver install to finish.";
@@ -216,7 +219,7 @@ public:
 
     std::string other_folder(bool stopped) override
     {
-        return stopped ? "select Use another backup folder, then Retry" : kOtherFolder;
+        return stopped ? kLoadFolder : kOtherFolder;
     }
 
     std::string release_folder() override { return kFromFolder; }
@@ -232,7 +235,7 @@ public:
 
     std::string restore_ibasso(bool again) override
     {
-        return again ? kRerun : "choose Restore the player's own firmware, then Restore iBasso firmware (DX160)";
+        return again ? kRerun : kRestoreIbasso;
     }
 
     std::string set_folder() override
@@ -1103,12 +1106,20 @@ bool shot_state(const std::string& name)
 {
     std::string hand = fill(kHandOff, {"run the installer again", ""});
     std::string folder = std::string(kFolderLine) + kShotFolder, handed = std::string(kStateHanded) + "\n" + folder;
+    std::string set = std::string(kShotDx160) + "\\stock-20261208-101500";
+    std::string copy = std::string(kShotDx160) + "\\20261208-101500\\internal";
+    std::string package = "\n" + fill(kDX160Package, {"oem42.inf"}), dx_folder = std::string(kFolderLine) + kShotDx160;
+    Choices dx, dx_all;
+    dx.dx160 = dx_all.dx160 = true;
+    dx.folder = dx_all.folder = kShotDx160;
+    dx_all.dx160_all = 25962217472ull;
     struct Shot {
         const char* name;
         Page page;
         Gate gate;
         std::string text, status;
-        bool a30 = false;
+        bool a30 = false, release = false, load = false;
+        Choices choice;
     } shots[] = {
         {"welcome", Page::Welcome, Gate::None, "", ""},
         {"prepare", Page::Prepare, Gate::Prepare, gate_text(Gate::Prepare), ""},
@@ -1136,7 +1147,51 @@ bool shot_state(const std::string& name)
         {"a30-done", Page::Done, Gate::None, fill(kA30StartedSony, {kShotFolder}),
          std::string(kA30StateSony) + "\n" + folder, true},
         {"a30-stop", Page::Stop, Gate::None, fill(kA30NoRelease, {kA30Board.file, kFromFolder}),
+         "Nothing on the player was changed.", true, true},
+        {"dx160-loader", Page::Connect, Gate::DX160Loader, gate_text(Gate::DX160Loader, {kNoAdbNote}), ""},
+        {"dx160-recovery", Page::Connect, Gate::Wait, kDX160Recovery, ""},
+        {"dx160-driver", Page::Checks, Gate::Driver, kDriverRk, ""},
+        {"dx160-driver-here", Page::Checks, Gate::Driver, kDriverRkHere, ""},
+        {"dx160-choices", Page::Choices, Gate::None, kDX160NoFiles, "", false, false, false, dx_all},
+        {"dx160-choices-nosize", Page::Choices, Gate::None, "", "", false, false, false, dx},
+        {"dx160-erase", Page::Erase, Gate::None, std::string(kDX160EraseAsk) + " " + ask_words(Ask::Erase), ""},
+        {"dx160-erase-nofiles", Page::Erase, Gate::None,
+         std::string(kDX160EraseNoFiles) + " " + ask_words(Ask::Erase), ""},
+        {"dx160-backing", Page::Writing, Gate::Wait, fill(kA30Copying, {"25962", "51924"}), ""},
+        {"dx160-checking", Page::Writing, Gate::Wait, fill(kA30Checking, {set}), ""},
+        {"dx160-writing-back", Page::Writing, Gate::Wait, fill(kA30WritingBack, {"167", "335"}), ""},
+        {"dx160-restore", Page::Confirm, Gate::None,
+         std::string(kDX160RestoreAsk) + " " + fill(kDX160CopyBack, {copy}), ""},
+        {"dx160-restore-other", Page::Confirm, Gate::None, fill(kDX160OtherSet, {"9f3a"}), ""},
+        {"dx160-restoring", Page::Restoring, Gate::Wait, fill(kDX160Restoring, {"25786", "51572"}), kDX160MiscKept},
+        {"dx160-done", Page::Done, Gate::None, std::string(kDX160FirstStart) + " " + kDX160MiscKept,
+         kA30StateFuneos + package + "\n" + dx_folder, true},
+        {"dx160-restored", Page::Done, Gate::None,
+         fill(kDX160Restored, {set}) + " " + kDX160AndroidStarts + " " + kDX160NoLogoBack + " " + kDX160MiscKept,
+         kDX160StateIbasso + package + "\n" + dx_folder, true},
+        {"dx160-stop-setbad", Page::Stop, Gate::None,
+         fill(kDX160SetBadCut, {set, "resource.img differs from what the installer read from the player"}),
+         kA30StateCut + package, true},
+        {"dx160-stop-save", Page::Stop, Gate::None, fill(kA30SaveFailed, {set + "\\userdata.windows", kLoadFolder}),
+         "Nothing on the player was changed.", true, false, true},
+        {"dx160-stop-root", Page::Stop, Gate::None, kDX160RootStop, "Nothing on the player was changed."},
+        {"dx160-stop-back", Page::Stop, Gate::None,
+         fill(kA30BackFailed, {"the player's resource read back differently", upper_first(kRestoreIbasso)}),
+         kA30StateCut, true},
+        {"dx160-stop-boot", Page::Stop, Gate::None, fill(kDX160BootBadCut, {"1.05.162"}), kA30StateCut, true},
+        {"dx160-stop-recovery", Page::Stop, Gate::None, fill(kDX160InRecovery, {upper_first(kRestoreIbasso)}),
+         kA30StateFuneos, true},
+        {"dx160-stop-cut", Page::Stop, Gate::None, fill(kDX160RestoreCut, {kRestoreIbasso}), kA30StateCut, true},
+        {"dx160-stop-framing", Page::Stop, Gate::None, fill(kDX160Framing, {"READ_LBA: CSW status other than 0 or 1"}),
+         kA30StateCut, true},
+        {"dx160-stop-release", Page::Stop, Gate::None, fill(kDX160CutRelease, {"v0.6.0"}), kA30StateCut, true,
+         true},
+        {"dx160-stop-read", Page::Stop, Gate::None,
+         fill(kDX160ReadCut, {"resource", "READ_LBA: the loader answered failed"}), kA30StateCut, true},
+        {"dx160-stop-maskrom", Page::Stop, Gate::None, kDX160Maskrom, "Nothing on the player was changed."},
+        {"dx160-stop-holds", Page::Stop, Gate::None, fill(kDX160Holds, {"iBasso's firmware"}),
          "Nothing on the player was changed.", true},
+        {"dx160-stop-logo", Page::Stop, Gate::None, kDX160Logo, "Nothing on the player was changed."},
     };
     for (const Shot& s : shots) {
         if (name != s.name)
@@ -1147,8 +1202,11 @@ bool shot_state(const std::string& name)
         st(s.page).gate = s.gate;
         st(s.page).status = g->stop_state = s.status;
         g->a30_end = s.a30;
-        g->show_release = s.a30 && s.page == Page::Stop;
-        g->choice.folder = kShotFolder;
+        g->show_release = s.release;
+        g->show_load = s.load;
+        g->choice = s.choice;
+        if (g->choice.folder.empty())
+            g->choice.folder = kShotFolder;
         return true;
     }
     return false;

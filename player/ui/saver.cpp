@@ -8536,6 +8536,11 @@ Saver::MvReach Saver::mv_travel(const MvLayout& lay, int p, int w, int h, int64_
             y0 = std::min(y0, lay.keys[k].dy);
             y1 = std::max(y1, lay.keys[k].dy);
         }
+        if (lay.key_up) {
+            fx up = y0;
+            y0 = std::min(y0, -y1);
+            y1 = std::max(y1, -up);
+        }
         r.l += em(-x0, p);
         r.r += em(x1, p);
         r.t += em(-y0, p);
@@ -14064,9 +14069,8 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
             if (!going && !pull && inb <= 0 && (scatter || small || lead || spreading)) {
                 int span = scatter ? fx_round(fx_mul(lay.offset_em, fx_int(g.px))) : 0;
                 fx rest = scatter ? kOne - curve(Curve::EaseOut, ratio(t, move)) : 0;
-                int ga = scatter && !(P && lay.sweep) ? (int)(la * std::clamp<int64_t>(t, 0, in) / in)
-                         : lead                  ? fx_mul(la, pop(g, t))
-                                                 : la;
+                int ia = lay.in_ms ? (int)(la * std::clamp<int64_t>(t, 0, in) / in) : la,
+                    ga = scatter && !(P && lay.sweep) ? ia : lead ? fx_mul(la, pop(g, t)) : la;
                 auto wipe = [&](Rect r) {
                     if (P && lay.sweep)
                         r.x1 = r.x0 + (int)((int64_t)(r.x1 - r.x0) * std::clamp<int64_t>(t, 0, in) / in);
@@ -14076,7 +14080,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
                 int oy = g.sy * fx_round(fx_mul(fx_int(span), rest)), kx = 0, ky = 0;
                 key_at(t, g.px, kx, ky);
                 ox += kx;
-                oy += ky;
+                oy += g.run >= 0 && g.run < lay.key_up ? -ky : ky;
                 fx zoom = lay.pop > kOne && !lay.pop_ms ? kOne + fx_mul(lay.pop - kOne, rest) : kOne;
                 if (pass) {
                     Rect sb = strip(box, 0);
@@ -14085,11 +14089,14 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
                     qd.add(wipe(sb), zx, zy, zoom, gr, ga);
                     if (!rb.empty())
                         qd.add(wipe(strip(rb, 0)), zx, zy, zoom, gr, ga);
-                } else if ((size_t)u < j->hcell.size() && zoom == kOne) {
+                } else if ((size_t)u < j->hcell.size()) {
                     const Rect& c = j->hcell[(size_t)u];
-                    int sx = s.x + cb.x0 - j->pad + ox + dft, sy = s.y + cb.y0 - j->pad + oy + dfy;
-                    qd.add(wipe(c), sx - kMvCellDiv * c.x0, sy - kMvCellDiv * c.y0, fx_int(kMvCellDiv), gr,
-                           ga * sa >> 8);
+                    Rect sb = strip(box, 0);
+                    int sx = s.x + cb.x0 - j->pad + ox + dft, sy = s.y + cb.y0 - j->pad + oy + dfy,
+                        hcx = tx + ox + (sb.x0 + sb.x1) / 2, hcy = ty + oy + (sb.y0 + sb.y1) / 2;
+                    qd.add(wipe(c), hcx + fx_round(fx_mul(zoom, fx_int(sx - kMvCellDiv * c.x0 - hcx))),
+                           hcy + fx_round(fx_mul(zoom, fx_int(sy - kMvCellDiv * c.y0 - hcy))),
+                           fx_mul(fx_int(kMvCellDiv), zoom), gr, ga * sa >> 8);
                 }
                 continue;
             }
@@ -14114,30 +14121,39 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
             }
             fx at0 = ratio(t0, move), pk = going ? fx_mul(at0, kOne - q) : at0, ease = curve(Curve::EaseOut, at0);
             int ox = dx, oy = 0;
+            fx bz = kOne;
             if (scatter || small || lead) {
                 pk = kOne - std::max(q, pull);
-                ease = scatter ? (fx)(kOne * std::clamp<int64_t>(t0, 0, in) / in) : small ? kOne : pop(g, t0);
+                fx ie = lay.in_ms ? (fx)(kOne * std::clamp<int64_t>(t0, 0, in) / in) : t0 >= 0 ? kOne : 0;
+                ease = scatter ? ie : small ? kOne : pop(g, t0);
                 int span = scatter ? fx_round(fx_mul(lay.offset_em, fx_int(g.px))) : 0;
                 fx rest = scatter ? kOne - curve(Curve::EaseOut, at0) : 0;
                 int kx = 0, ky = 0;
                 key_at(t0, g.px, kx, ky);
                 ox += g.sx * fx_round(fx_mul(fx_int(span), rest)) + kx;
-                oy = g.sy * fx_round(fx_mul(fx_int(span), rest)) + ky;
+                oy = g.sy * fx_round(fx_mul(fx_int(span), rest)) + (g.run >= 0 && g.run < lay.key_up ? -ky : ky);
+                if (scatter && lay.pop > kOne && !lay.pop_ms)
+                    bz = kOne + fx_mul(lay.pop - kOne, rest);
             }
+            Rect zb = strip(box, 0);
+            int zcx = tx + ox + (zb.x0 + zb.x1) / 2, zcy = ty + oy + (zb.y0 + zb.y1) / 2;
+            auto zx = [&](int x) { return zcx + fx_round(fx_mul(bz, fx_int(x - zcx))); };
+            auto zy = [&](int y) { return zcy + fx_round(fx_mul(bz, fx_int(y - zcy))); };
             int ga = fx_mul(la, ease);
             fx b = std::max(fx_mul(fx_int(kMvLevels - 1), kOne - pk), inb);
             int l0 = mode == 1 ? fx_round(b) : fx_floor(b), l1 = std::min(l0 + 1, kMvLevels - 1);
             fx fr = mode == 1 ? 0 : b - fx_int(l0);
             auto level = [&](int lv, int qa) {
                 if (lv <= 0 || (size_t)u >= j->cell[lv].size()) {
-                    qd.add(strip(box, 0), tx + ox, ty + oy, kOne, gr, qa);
+                    qd.add(strip(box, 0), zx(tx + ox), zy(ty + oy), bz, gr, qa);
                     if (!rb.empty())
-                        qd.add(strip(rb, 0), tx + ox, ty + oy, kOne, gr, qa);
+                        qd.add(strip(rb, 0), zx(tx + ox), zy(ty + oy), bz, gr, qa);
                     return;
                 }
                 const Rect& c = j->cell[lv][(size_t)u];
                 int sx = s.x + cb.x0 - j->pad + ox + dft, sy = s.y + cb.y0 - j->pad + oy + dfy;
-                qd.add(c, sx - kMvCellDiv * c.x0, sy - kMvCellDiv * c.y0, fx_int(kMvCellDiv), gr, qa);
+                qd.add(c, zx(sx - kMvCellDiv * c.x0), zy(sy - kMvCellDiv * c.y0), fx_mul(fx_int(kMvCellDiv), bz), gr,
+                       qa);
             };
             if (!pass) {
                 level(kMvLevels - 1, ga * sa >> 8);

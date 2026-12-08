@@ -115,7 +115,7 @@ struct MvLayout {
     uint8_t fill = 0;
     bool flow = false, ahead = false, share = false, rim = false;
     const MvKey* keys = nullptr;
-    uint8_t n_keys = 0, blink = 0;
+    uint8_t n_keys = 0, blink = 0, key_up = 0;
     bool kept = false;
     fx part_dx = 0, wrap = 0, piece_pitch = 0;
     const MvCount* count = nullptr;
@@ -291,6 +291,8 @@ constexpr bool mv_valid(const MvLook& k)
         for (uint8_t j = 1; j < l.n_keys; j++)
             if (l.keys[j].ms < l.keys[j - 1].ms)
                 return false;
+        if (l.key_up && !l.n_keys)
+            return false;
     }
     for (uint8_t d = 0; d < k.n_decks; d++) {
         const MvDeckSet& s = k.decks[d];

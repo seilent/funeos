@@ -33,6 +33,9 @@ constexpr fx kManuArcPath[][2] = {{mv_fr(-1.0), mv_fr(3.0)}, {mv_fr(-0.8), mv_fr
                                   {mv_fr(4.2), mv_fr(0.6)}};
 constexpr MvCurve kManuArc = {kManuArcPath, (uint8_t)std::size(kManuArcPath), mv_fr(0.012), mv_fr(60), mv_fr(0.01),
                               400, 1600, kManuLine, true};
+constexpr MvKey kManuSettle[] = {{0, mv_fr(-0.7), mv_fr(0.6)},     {33, mv_fr(-0.35), mv_fr(0.3)},
+                                 {100, mv_fr(-0.19), mv_fr(0.15)}, {233, mv_fr(-0.08), mv_fr(0.06)},
+                                 {400, mv_fr(-0.03), mv_fr(0.02)}, {650, 0, 0}};
 
 constexpr fx kManuSideRamp[][2] = {{mv_fr(0.02), mv_fr(0.25)}, {mv_fr(0.10), mv_fr(0.38)}, {mv_fr(0.15), mv_fr(0.45)},
                                    {mv_fr(0.25), kOne},        {mv_fr(0.76), kOne},        {mv_fr(0.84), mv_fr(0.6)},
@@ -151,14 +154,19 @@ constexpr std::array<MvLayout, 19> manu_layouts()
     col.box = manu_grid(mv_fr(1.5), mv_fr(0.62), mv_fr(3.0), mv_fr(5.5));
     col.flat = kManuPair;
     MvLayout& big = a[kManuBig] = manu_glow(
-        manu_big({MvPlace::Home, mv_fr(0.08), kHalf, mv_anchor(kMvLeft, kMvMid)}, tok::mvBigMax, fx_int(40), 3),
+        manu_big({MvPlace::Edge, mv_fr(0.08), kHalf, mv_anchor(kMvLeft, kMvMid)}, tok::mvBigMax, fx_int(40), 3),
         mv_fr(0.07), 200);
     big.latin_min = fx_int(30);
     big.kana = mv_fr(0.56);
     big.line_pitch = mv_fr(1.05);
-    big.offset_em = mv_fr(0.5);
-    big.in_ms = fx_int(125);
-    big.move_ms = fx_int(333);
+    big.wrap = mv_fr(1.8);
+    big.keys = kManuSettle;
+    big.n_keys = (uint8_t)std::size(kManuSettle);
+    big.key_up = 1;
+    big.pop = mv_fr(1.25);
+    big.in_ms = 0;
+    big.move_ms = fx_int(650);
+    big.apart = true;
     big.out_ms = fx_int(42);
     big.curve = &kManuArc;
     MvLayout& mid = a[kManuMid] =
@@ -338,6 +346,16 @@ constexpr MvEvent manu_end()
     return e;
 }
 
+constexpr MvEvent manu_pull()
+{
+    MvEvent e{MvEvKind::Blur, MvEvGroup::Ground, MvMark::LineStart};
+    e.dur_ms = 750;
+    e.role = MvRole::Chorus;
+    e.layout = kManuBig;
+    e.sharp = true;
+    return e;
+}
+
 constexpr MvEvent kManuEvents[] = {
     manu_dots(0),
     manu_dots(1),
@@ -347,7 +365,7 @@ constexpr MvEvent kManuEvents[] = {
     manu_bars(kManuEndRow, mv_fr(0.149), mv_fr(0.108), mv_fr(0.072)),
     manu_bars(kManuEndCol, mv_fr(0.149), mv_fr(0.108), mv_fr(0.072)),
     manu_bars(kManuMid, mv_fr(0.13), mv_fr(0.14), 0),
-    {MvEvKind::Blur, MvEvGroup::Ground, MvMark::LineStart, 0, 0, 750, 0, 0, 0, 0, MvRole::Chorus, 0, 0, kManuBig},
+    manu_pull(),
     {MvEvKind::Card, MvEvGroup::Over, MvMark::TrackStart},
     manu_flash(MvMark::Entry, 750, 0xffffff, MvRole::Count, kMvNone),
     manu_flash(MvMark::LineStart, 600, 0xffffff, MvRole::Count, kManuGiant),

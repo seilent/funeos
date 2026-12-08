@@ -44,6 +44,13 @@ usr/bin/bt_ldac
 usr/bin/bt_resume
 usr/bin/bt_suspend
 usr/lib/alsa-lib
+usr/lib/libasound.so
+usr/lib/libasound.so.2
+usr/lib/libasound.so.2.0.0
+usr/bin/aplay
+usr/bin/arecord
+usr/bin/ate
+etc/asound.conf
 usr/lib/libaac.so
 usr/lib/libbt-aptx-bridge.so
 usr/lib/libbt-tools.so

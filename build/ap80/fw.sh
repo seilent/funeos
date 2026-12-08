@@ -5,6 +5,7 @@ b=ap80
 arch=mips
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=${FUNEOS_WORK:-$repo/work}
+cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 epoch=${SOURCE_DATE_EPOCH:-${FUNEOS_BUILD_UTC:-$(git -C "$repo" log -1 --format=%ct 2> /dev/null || date +%s)}}
 [[ $epoch =~ ^[0-9]+$ ]] || { echo "fw: SOURCE_DATE_EPOCH $epoch, want seconds" >&2; exit 2; }
 image=funeos-fw:$(cat "$repo/build/lib/container/Containerfile" "$repo/build/lib/container/ubi-requirements.txt" "$repo/build/lib/container/sortdir.c" | sha256sum | cut -c1-12)
@@ -91,10 +92,12 @@ player_files() {
     chmod 664 "$dst/etc/funeos/changes"
     player_faces "$dst" "the player overlay"
     local bt=${FUNEOS_BT_OUT:-$repo/player/bt/out}
-    [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad ]] ||
+    [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad && -f $bt/bin/amixer && -f $bt/alsa/alsa.conf ]] ||
         { echo "fw: no Bluetooth build in $bt/bin, run player/bt/build.sh" >&2; exit 1; }
     FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
     install -D -m 775 -t "$dst/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
+    install -D -m 775 -t "$dst/usr/bin" "$bt/bin/amixer"
+    alsa_tree "$work/stock/rootfs" "$bt" build/ap80/alsa.txt build/ap80/player.delete "$dst"
     local lic=("$o/licenses" "$o/audio/licenses" "$bt/licenses") d
     rm -rf "$dst/usr/share/doc/funeos/licenses"
     for d in "${lic[@]}"; do
@@ -124,8 +127,10 @@ if [[ -n ${FUNEOS_AP80_KERNEL:-} ]]; then
 fi
 
 run() {
-    "${pm[@]}" run --rm --network none -e SOURCE_DATE_EPOCH="$epoch" -v "$repo:/src:ro" -v "$work:/work" "${kmount[@]}" "$image" \
-        bash /src/build/ap80/fw-in.sh "$@"
+    local c=()
+    [[ $1 != verify || $3 != player ]] || c=(-v "$cache:/cache:ro" -e FUNEOS_CACHE=/cache)
+    "${pm[@]}" run --rm --network none -e SOURCE_DATE_EPOCH="$epoch" -v "$repo:/src:ro" -v "$work:/work" "${kmount[@]}" "${c[@]}" \
+        "$image" bash /src/build/ap80/fw-in.sh "$@"
 }
 
 mkdir -p "$work/out"

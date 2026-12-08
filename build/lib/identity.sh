@@ -116,3 +116,15 @@ stock_font_texts() {
         done
     done < "$repo/build/lib/fontlic.txt"
 }
+
+alsa_tree() {
+    local rows k p
+    rows=$(python3 "$repo/build/lib/alsalist.py" "$1/usr/share/alsa" "$2/alsa") || die "build/lib/alsalist.py failed"
+    [[ $(grep -v '^delete ' <<< "$rows") == "$(cat "$repo/$3")" ]] ||
+        die "$3 is not what build/lib/alsalist.py lists for the stock and the bt out usr/share/alsa"
+    [[ $(sed -n 's/^delete //p' <<< "$rows") == "$(grep '^usr/share/alsa/' "$repo/$4")" ]] ||
+        die "$4 does not delete the usr/share/alsa paths build/lib/alsalist.py lists"
+    while read -r k p; do
+        install -D -m 664 "$2/alsa/${p#usr/share/alsa/}" "$5/$p"
+    done < "$repo/$3"
+}

@@ -242,7 +242,7 @@ cmd_unpack() {
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
     local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} adbd=${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}
-    local id web mtd bb ver p rows k fonts
+    local id web mtd bb ver fonts
     face_set "$o/fonts"
     local falls=("${fallnames[@]%%:*}")
     for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "$o/formats" "${fonts[@]}" "$o/ca/ca.der" \
@@ -324,14 +324,7 @@ player_files() {
         install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/$f"
     done
     install -D -m 775 -t "$g/usr/bin" "$bt/bin/amixer"
-    rows=$(python3 "$repo/build/lib/alsalist.py" "$u/rootfs/usr/share/alsa" "$bt/alsa") || die "build/lib/alsalist.py failed"
-    [[ $(grep -v '^delete ' <<< "$rows") == "$(cat "$repo/$(conf alsa)")" ]] ||
-        die "$(conf alsa) is not what build/lib/alsalist.py lists for the stock and the bt out usr/share/alsa"
-    [[ $(sed -n 's/^delete //p' <<< "$rows") == "$(grep '^usr/share/alsa/' "$repo/$(conf delete)")" ]] ||
-        die "$(conf delete) does not delete the usr/share/alsa paths build/lib/alsalist.py lists"
-    while read -r k p; do
-        install -D -m 664 "$bt/alsa/${p#usr/share/alsa/}" "$g/$p"
-    done < "$repo/$(conf alsa)"
+    alsa_tree "$u/rootfs" "$bt" "$(conf alsa)" "$(conf delete)" "$g"
     "$repo/build/lib/svcpack.sh" pack "$b" "$o" "$g"
     install -D -m 755 "$o/$arch/funeos-web" "$g/usr/libexec/funeos-web/funeos-web"
     web_list "$o/web"

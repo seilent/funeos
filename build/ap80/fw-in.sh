@@ -245,6 +245,8 @@ cmd_verify() {
         ! grep -v '^Extracting files to: ' "$tmp/extract.log" | grep -qiE 'error|warn|fail' ||
             { cat "$tmp/extract.log" >&2; die "ubireader reported problems in the packed $variant rootfs"; }
         font_check "$tmp/rootfs" "the packed $variant rootfs"
+        python3 "$src/build/lib/audiopath.py" "$b" "$tmp/rootfs" "$dir/$variant.overlay" "$dir/rootfs" ||
+            die "the audio path holds stock bytes"
     fi
     echo "fw: verify ok $out ($variant, $lebs LEBs, rootfs md5 $r)"
 }

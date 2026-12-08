@@ -8,7 +8,7 @@ import tarfile
 board, root, overlay_file, stock, *reports = sys.argv[1:]
 repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 cache = os.environ.get("FUNEOS_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "funeos")
-BOARDS = ("v1", "r1")
+BOARDS = ("v1", "r1", "ap80")
 WINDOW = 64
 DISTINCT = 8
 DROPPED = {".modinfo", "__ksymtab_strings", ".strtab", ".dynstr", ".symtab"}

@@ -385,6 +385,7 @@ eff49d0dd4ad6914822108c9051a1ffcbfd1d85515a996cbb86595f677cd9fdd v1,r1,r3proii u
 aafaca3e6b46d99f6570726ed014539303c8092e52099aef51b8593ccc47834d v1,r1,r3proii usr/lib/bluez/test/test-sap-server
 6605f1e47fc628b4d7151288e035e07b54adfb15f896e088f80b1c10704cca1b v1,r1,r3proii usr/lib/libaac.so
 0bdef71700da1be2c3e7525ab45df90cdb8265cb41e1354a0a3e5e6cc61f08b4 v1,r1,r3proii usr/lib/libasound.so.2.0.0
+3782723865531eceb615b55b611012fd376ecff739603fcb845102ae06de3506 ap80 usr/lib/libasound.so.2.0.0
 a7a6b73db7da98ed75ddfedf4a721585913f7f543ab3826259c442c365b7d9d9 v1,r1,r3proii usr/lib/libatomic.so.1.1.0
 f7cce47626035782aed277dffc161fe607dc784532b19c7d5a0f74a9d7b9c916 v1,r1,r3proii usr/lib/libatopology.so.2.0.0
 d9a1fb8496d3d7857312bddbfe25ba2129e20895bf56351e2ff3ca1ed3ee1208 v1,r1,r3proii usr/lib/libbluetooth.so.3.19.2

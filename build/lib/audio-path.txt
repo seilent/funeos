@@ -29,6 +29,10 @@ r1 usr/bin/amixer
 r1 usr/share/alsa/
 r1 usr/libexec/funeos-bt/bluealsad
 r1 usr/bin/funeos
+ap80 usr/bin/amixer
+ap80 usr/share/alsa/
+ap80 usr/libexec/funeos-bt/bluealsad
+ap80 usr/bin/funeos
 source v1 module_driver/soc_aic.ko
 source v1 module_driver/sa_sound_hbc3000.ko
 source v1 module_driver/codec_cs43198_dual.ko

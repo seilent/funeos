@@ -33,7 +33,6 @@ ratchet|direct|ui/app.cpp|App::draw_np_variant|1
 ratchet|direct|ui/app.cpp|App::draw_overlay|1
 ratchet|direct|ui/app.cpp|App::draw_page|2
 ratchet|direct|ui/app.cpp|App::draw_saver|1
-ratchet|direct|ui/app.cpp|App::frame_at|1
 ratchet|direct|ui/app.cpp|App::np_show|1
 ratchet|direct|ui/app.cpp|App::rest_sync|1
 ratchet|direct|ui/app.cpp|App::vol_ops|1
@@ -121,7 +120,7 @@ ratchet|target|ui/app.cpp|App::draw_np_variant|3
 ratchet|target|ui/app.cpp|App::draw_overlay|3
 ratchet|target|ui/app.cpp|App::draw_page|3
 ratchet|target|ui/app.cpp|App::draw_saver|4
-ratchet|target|ui/app.cpp|App::frame_at|7
+ratchet|target|ui/app.cpp|App::frame_at|5
 ratchet|target|ui/app.cpp|App::home_tails|1
 ratchet|target|ui/app.cpp|App::nav_tail|2
 ratchet|target|ui/app.cpp|App::open_copy|1

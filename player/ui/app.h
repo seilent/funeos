@@ -326,7 +326,8 @@ template <class P, class = void> inline constexpr bool kRestFramed = false;
 template <class P> inline constexpr bool kRestFramed<P, std::void_t<decltype(P::kRestFrame)>> = P::kRestFrame;
 template <class P, class = void> inline constexpr bool kRestSynced = false;
 template <class P> inline constexpr bool kRestSynced<P, std::void_t<decltype(P::kRestSync)>> = P::kRestSync;
-static_assert(layer_in(LayerBlock::Sys, kSysHead) && layer_in(LayerBlock::Sys, kSysGround),
+static_assert(layer_in(LayerBlock::Sys, kSysHead) && layer_in(LayerBlock::Sys, kSysLogo + 1) &&
+                  layer_in(LayerBlock::Sys, kSysGround),
               "the system screen layers sit in the Sys block");
 static_assert(layer_in(LayerBlock::Np, kNpBd0) && layer_in(LayerBlock::Np, kNpVar) &&
                   layer_in(LayerBlock::Tail, kTailNpTicks) && layer_in(LayerBlock::Tail, kTailNpStatus) &&
@@ -2457,6 +2458,8 @@ private:
     void apply_backup(const EqBackupRead& b, int64_t now);
     void boot_post(BootJob::Kind k, const std::string& path = "");
     void boot_poll(int64_t now);
+    bool boot_warm();
+    uint16_t boot_id(bool ready) const { return (uint16_t)(kSysLogo + (boot_slot_ ^ (ready ? 1 : 0))); }
     void apply_boot_logo(int was, int word);
     bool boot_event(const Event& e, int64_t now);
     void boot_end(bool keep, int64_t now);
@@ -5233,7 +5236,9 @@ private:
     SysSrc sys_src_;
     std::string sys_head_key_, sys_line_key_, sys_row_key_;
     uint64_t sys_look_ = 0;
-    uint32_t sys_head_ver_ = 0, sys_line_ver_ = 0, sys_row_ver_ = 0, sys_ground_ver_ = 0;
+    uint32_t sys_head_ver_ = 0, sys_line_ver_ = 0, sys_row_ver_ = 0, sys_ground_ver_ = 0, boot_ver_ = 0,
+             boot_ready_ver_ = 0, boot_seq_ = 0;
+    int boot_slot_ = 0;
     Buffer sys_ground_{1, kPortraitH};
     struct PivotSrc : FrameSources {
         App* app = nullptr;

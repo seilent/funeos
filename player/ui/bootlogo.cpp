@@ -72,6 +72,7 @@ void App::boot_poll(int64_t now)
                     toast_.show(now, bootlogo_reason(d.code), d.path);
             } else {
                 boot_ready_ = std::move(d.img);
+                boot_ready_ver_ = ++boot_seq_;
             }
             break;
         case BootJob::Keep:
@@ -102,13 +103,23 @@ void App::boot_poll(int64_t now)
         boot_pick_ = false;
         open_picture_sheet(now);
     }
-    if (boot_ready_.w && over_ == Over::None && page_settled() && !storage_ && !off_) {
+    if (boot_ready_.w && over_ == Over::None && page_settled() && !storage_ && !off_ && boot_warm()) {
         boot_preview_ = std::move(boot_ready_);
         boot_ready_ = Image{};
+        boot_ver_ = boot_ready_ver_;
+        boot_slot_ ^= 1;
+        backend_.warm_layers(WarmBy::BootLogo, fd::Warm::Rest, &sys_src_, nullptr, 0);
         full_redraw("boot_poll");
     }
     if (any)
         settings_.set_info(settings_info(), now);
+}
+
+bool App::boot_warm()
+{
+    uint16_t id = boot_id(true);
+    backend_.warm_layers(WarmBy::BootLogo, fd::Warm::Rest, &sys_src_, &id, 1);
+    return backend_.layer_whole(id, boot_ready_ver_) || !backend_.warm_owed(WarmBy::BootLogo);
 }
 
 void App::open_picture_sheet(int64_t now)
@@ -131,6 +142,7 @@ void App::boot_logo_pictures(std::vector<std::string> names, int64_t now)
 void App::boot_logo_preview(Image img, bool confirm, int64_t now)
 {
     boot_preview_ = std::move(img);
+    boot_ver_ = ++boot_seq_;
     full_redraw("boot_logo_preview");
     if (confirm)
         open_dialog(DialogKind::BootLogo, "use as boot logo?", {kYes, kNo}, 1, now);
@@ -174,6 +186,7 @@ void App::boot_end(bool keep, int64_t now)
     if (!boot_logo_shown() && !boot_ready_.w)
         return;
     boot_preview_ = boot_ready_ = Image{};
+    backend_.warm_layers(WarmBy::BootLogo, fd::Warm::Rest, &sys_src_, nullptr, 0);
     boot_post(keep ? BootJob::Keep : BootJob::Drop);
     settings_.set_info(settings_info(), now);
     full_redraw("boot_end");

@@ -18599,19 +18599,26 @@ bool App::mount_due(int64_t now, bool pan) const
 namespace {
 
 constexpr uint16_t kSysOpGround = 8, kSysOpHead = 9, kSysOpLine = 10, kSysOpBlack = 11, kSysOpToast = 12,
-                   kSysOpRow = 15;
+                   kSysOpRow = 15, kSysOpLogo = 16;
 
 }
 
 bool App::SysSrc::layer(uint16_t id, LayerRef& r) const
 {
-    if (id != kSysGround || !app->sys_ground_ver_)
+    bool ready = id == app->boot_id(true);
+    const Image& g = ready ? app->boot_ready_ : app->boot_preview_;
+    if (id == kSysGround && app->sys_ground_ver_) {
+        r.s = app->sys_ground_.surface();
+        r.gen = app->sys_ground_ver_;
+    } else if ((ready || id == app->boot_id(false)) && g.w) {
+        r.s = Surface{const_cast<decltype(r.s.px)>(g.mem.data()), g.w, g.w, g.h};
+        r.gen = ready ? app->boot_ready_ver_ : app->boot_ver_;
+    } else {
         return false;
-    r.s = app->sys_ground_.surface();
+    }
     r.key = tok::key_layer;
     r.fmt = LayerFmt::Opaque;
     r.keyed = false;
-    r.gen = app->sys_ground_ver_;
     r.bind = LayerBind::Still;
     return true;
 }
@@ -18699,6 +18706,16 @@ void App::sys_ops(Frame& f, int64_t now)
         if (Op* o = f.add(OpKind::Fill, kSysOpBlack)) {
             o->src = kScreen;
             o->rgb = tok::color_black;
+        }
+        return;
+    }
+    if (!po_ && !storage_) {
+        f.reset(palette(ui_scheme()).bg, "logo", (int)phase_, (int)over_, page_full_ ? kFrameFull : 0u);
+        if (Op* o = f.add(OpKind::Quad, kSysOpLogo)) {
+            o->layer = boot_id(false);
+            o->version = boot_ver_;
+            o->src = {0, 0, boot_preview_.w, boot_preview_.h};
+            o->blend = Blend::Copy;
         }
         return;
     }
@@ -43494,14 +43511,12 @@ void App::frame_at(int64_t now, Presenter& p)
         return;
     }
     if (boot_logo_shown() && !storage_) {
-        gpu_cpu_tick();
-        if (page_full_) {
-            p.begin_full();
-            Canvas c(p.draw_target());
-            c.blit(boot_preview_, 0, 0);
-            page_full_ = full_ = front_dirty_ = false;
-            p.present(kScreen);
-            backend_.direct(kScreen);
+        if (page_full_ || backend_.due()) {
+            full_ = front_dirty_ = false;
+            Rect d;
+            sys_show(now, p, d);
+            if (!d.empty())
+                p.present(d);
         }
         return;
     }

@@ -2965,14 +2965,14 @@ void SdMachine::pend_begin(const SdJob& j, const FatFmtLine& l)
         pend_end(false, false, std::string("open: ") + strerror(e));
         return;
     }
-    pid_t pid = ops_.spawn({kFatck, "--out", p_.fmt_out}, fd, true);
+    pid_t pid = ops_.spawn({kFatck, "--bound", std::to_string(kCheckMs), "--out", p_.fmt_out}, fd, true);
     ops_.drop(fd);
     if (pid <= 0) {
         pend_end(false, false, std::string("spawn ") + kFatck + " failed");
         return;
     }
     pend_ = pid;
-    pend_until_ = ops_.now_ms() + kCheckMs;
+    pend_until_ = ops_.now_ms() + kCheckMs + kCheckSlackMs;
     log_info("funeos: sd check %s after a format that did not finish, pid %d\n", part_.c_str(), (int)pid);
 }
 
@@ -3003,8 +3003,11 @@ void SdMachine::pend_poll()
     }
     if (ops_.now_ms() < pend_until_)
         return;
+    char s = proc_state(p_.proc + "/" + std::to_string(pend_));
     stop_pend();
-    pend_end(false, false, "check still running after " + std::to_string(kCheckMs / 1000) + " s, stopped");
+    pend_end(false, false,
+             "check still running " + std::to_string(kCheckSlackMs / 1000) + " s after its bound in state " + s +
+                 ", stopped");
 }
 
 void SdMachine::pend_end(bool pass, bool seen, const std::string& why)

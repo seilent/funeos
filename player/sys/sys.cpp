@@ -579,7 +579,7 @@ bool Sys::fw_check(const FwImage& m)
     bool card = !m.back || !board::kPlayerKeepData;
     if ((card && (card_changing() || card_run())) || upt_.running())
         return false;
-    return fw_.check(upt_root_, m, upt_floor_);
+    return fw_.check(upt_root_, m, upt_floor_, data_, cards_need(data_), kwritable_, fw_seq_);
 }
 
 bool Sys::pl_job(PlJob j)
@@ -589,6 +589,9 @@ bool Sys::pl_job(PlJob j)
     j.card = upt_root_;
     j.build = fw_build_;
     j.need = cards_need(data_);
+    j.data = data_;
+    j.writable = kwritable_;
+    j.image = fw_seq_;
     if (j.kind == PlJob::Arm || j.kind == PlJob::Drop)
         j.record = data_ + (j.go ? "/player.go" : "/player.armed");
     if (j.kind == PlJob::Image)

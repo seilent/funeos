@@ -43,7 +43,8 @@ class FwLister {
 public:
     ~FwLister();
     bool list(const std::string& card, uint32_t floor, const std::string& running, const std::string& data = "");
-    bool check(const std::string& card, const FwImage& m, uint32_t floor);
+    bool check(const std::string& card, const FwImage& m, uint32_t floor, const std::string& data = "",
+               uint64_t need = 0, bool writable = false, uint32_t image = 0);
     void cancel() { cancel_ = true; }
     void stop();
     bool running() const { return th_.joinable() && !done_.load(); }
@@ -63,10 +64,11 @@ private:
 
 struct PlJob {
     enum Kind : uint8_t { Ready, Image, Quiet, Arm, Prune, Drop } kind = Ready;
-    std::string card, name, sha, record, build;
+    std::string card, name, sha, record, build, data;
     uint64_t need = 0;
     uint32_t seq = 0;
-    bool copy = false, go = false;
+    bool copy = false, go = false, writable = false;
+    uint32_t image = 0;
 };
 
 struct PlDone {

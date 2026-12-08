@@ -21,11 +21,11 @@ enum class FwClass : uint8_t { Signed, UnknownKey, Unsigned, Hidden, Unread };
 enum class FwHide : uint8_t { None, Old, NoCardfw, Board, NoForm, Disagree };
 
 struct FwImage {
-    std::string path, name, version, build, key, title, folder, pin_version, word, changes;
+    std::string path, name, version, build, key, title, folder, pin_version, word, changes, kept, nokeep;
     FwClass cls = FwClass::Unread;
     FwHide hide = FwHide::None;
     uint32_t seq = 0;
-    int64_t size = -1, mtime = -1;
+    int64_t size = -1, mtime = -1, kept_size = -1, kept_mtime = -1;
     bool older = false, test = false, id = false, cardfw = false, rescue = false;
     bool root = false, known = false, running = false, damaged = false, update = false, package = false;
     bool lines_bad = false, back = false;

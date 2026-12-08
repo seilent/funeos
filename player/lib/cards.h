@@ -18,6 +18,7 @@ constexpr const char* kLegacySpot = "legacy.spot";
 constexpr const char* kArtSumFile = "art.sum";
 constexpr size_t kCardSample = 16, kCardSampleHits = 12;
 constexpr uint64_t kCardFloor = 4u << 20, kCardMargin = 2u << 20, kLauncherMargin = 576u << 10;
+constexpr uint64_t kUpdReserve = 64u << 20;
 constexpr const char* kWebCardfwLock = "/tmp/funeos-cardfw.lock";
 
 extern const char* const kCardFiles[13];

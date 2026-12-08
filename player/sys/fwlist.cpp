@@ -365,8 +365,12 @@ std::string fw_title(const FwImage& m)
 
 std::pair<std::string, std::string> fw_body(const FwImage& m, const std::string& k, bool record)
 {
+    if (m.package && !m.nokeep.empty())
+        return {kNoWayBack, m.nokeep};
     if (m.package)
-        return {"restarts the player, the firmware stays", "to go back: about > built in player"};
+        return {"restarts the player, the firmware stays",
+                m.kept.empty() ? "to go back: settings > system > about > built in player"
+                               : "to go back: settings > system > about > go back"};
     std::string v = m.title.empty() ? fw_shown(m.version, m.build, m.name) : m.title;
     bool sg = signed_row(m);
     std::string two = !sg || m.older || m.test || !m.id ? kSettingsBack : !m.rescue ? "to come back, hold volume up at power on" : "";
@@ -627,6 +631,7 @@ std::string fw_pl_why(const std::string& w, const std::string& pin)
            : w == "handoff" || w == "fit"       ? "the install did not start"
            : w == "rescue"                      ? rescue
            : w == "bound"                       ? "the check took too long"
+           : w == "keep"                        ? "the way back could not be saved"
                                                 : "the file did not read";
 }
 

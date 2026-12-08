@@ -687,6 +687,14 @@ std::string pl_back_name(const char* board, int n)
     return std::string(board) + "-player-back-" + std::to_string(n) + ".fnpl";
 }
 
+std::string pl_trailer(const std::string& statement)
+{
+    std::string t = statement;
+    for (int i = 0; i < 4; i++)
+        t += (char)((statement.size() >> (8 * i)) & 0xff);
+    return t + std::string(kPlEnd, kMagicLen);
+}
+
 #ifndef _WIN32
 
 namespace {

@@ -9,8 +9,10 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <mutex>
 #include <poll.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -238,7 +240,7 @@ std::vector<FwImage> pl_list(const FwWalk& w, const std::atomic<bool>* cancel, F
     return got;
 }
 
-UptCheck pl_check(const std::string& path, FwImage& m, const std::atomic<bool>* cancel)
+UptCheck pl_check(const std::string& path, FwImage& m, const std::atomic<bool>* cancel, const char* mode = nullptr)
 {
     struct stat st;
     if (lstat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || (int64_t)st.st_size != m.size ||
@@ -248,7 +250,11 @@ UptCheck pl_check(const std::string& path, FwImage& m, const std::atomic<bool>* 
     }
     std::string out;
     bool cut = false;
-    int rc = spawn_for({kPlslot, "check", path}, kPlCheckMs, cancel, out, cut);
+    std::vector<std::string> argv = {kPlslot, "check"};
+    if (mode)
+        argv.push_back(mode);
+    argv.push_back(path);
+    int rc = spawn_for(argv, kPlCheckMs, cancel, out, cut);
     if (cancel && cancel->load())
         return UptCheck::Cancelled;
     std::vector<std::string> ls = lines(out);
@@ -369,6 +375,274 @@ std::string pl_back_dir(const std::string& card, const std::string& data)
     return board::kPlayerKeepData ? data + "/player.back" : card + "/" + kCardDir + "/player";
 }
 
+namespace {
+
+constexpr size_t kStageBlock = 128u << 10;
+
+std::mutex stage_mu;
+
+UptCheck stage_fail(FwImage& m, const char* what, const std::string& path)
+{
+    fprintf(stderr, "funeos: the way back for fune %s not written, %s %s: %s\n", m.version.c_str(), what, path.c_str(),
+            strerror(errno));
+    m.word = "keep";
+    return UptCheck::Bad;
+}
+
+UptCheck no_keep(FwImage& m, const std::string& why, const std::string& log)
+{
+    fprintf(stderr, "funeos: no way back after fune %s, %s\n", m.version.c_str(), log.c_str());
+    m.nokeep = why;
+    return UptCheck::Ok;
+}
+
+bool sync_file(const std::string& path)
+{
+    int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    bool ok = fd >= 0 && fsync(fd) == 0;
+    if (fd >= 0)
+        ::close(fd);
+    return ok;
+}
+
+UptCheck kept(FwImage& m, const std::string& dir, const std::string& name)
+{
+    struct stat st;
+    if (lstat((dir + "/" + name).c_str(), &st) != 0)
+        return stage_fail(m, "stat", dir + "/" + name);
+    m.kept = name;
+    m.kept_size = (int64_t)st.st_size;
+    m.kept_mtime = (int64_t)st.st_mtime;
+    return UptCheck::Ok;
+}
+
+UptCheck write_part(const std::string& part, const std::vector<std::string>& files, const std::string& tail,
+                    FwImage& m, const std::atomic<bool>* cancel)
+{
+    int out = ::open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (out < 0)
+        return stage_fail(m, "open", part);
+    std::vector<uint8_t> buf(kStageBlock);
+    int64_t t0 = clock_ms(CLOCK_MONOTONIC);
+    uint64_t at = 0;
+    auto put = [&](const uint8_t* p, size_t n) {
+        while (n > 0) {
+            ssize_t w = pwrite_at(out, p, n, (off_t)at);
+            if (w < 0 && errno == EINTR)
+                continue;
+            if (w <= 0)
+                return false;
+            p += w;
+            at += (uint64_t)w;
+            n -= (size_t)w;
+        }
+        return true;
+    };
+    for (const std::string& f : files) {
+        int in = ::open(f.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (in < 0) {
+            ::close(out);
+            return stage_fail(m, "read", f);
+        }
+        for (;;) {
+            if ((cancel && cancel->load()) || clock_ms(CLOCK_MONOTONIC) - t0 > kPlCheckMs) {
+                ::close(in);
+                ::close(out);
+                if (cancel && cancel->load())
+                    return UptCheck::Cancelled;
+                m.word = "bound";
+                return UptCheck::Bad;
+            }
+            ssize_t n = read(in, buf.data(), buf.size());
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n < 0 || (n > 0 && !put(buf.data(), (size_t)n))) {
+                ::close(in);
+                ::close(out);
+                return stage_fail(m, n < 0 ? "read" : "write", n < 0 ? f : part);
+            }
+            if (n == 0)
+                break;
+        }
+        ::close(in);
+    }
+    if (!put((const uint8_t*)tail.data(), tail.size()) || fsync(out) != 0) {
+        ::close(out);
+        return stage_fail(m, "write", part);
+    }
+    if (::close(out) != 0)
+        return stage_fail(m, "write", part);
+    return UptCheck::Ok;
+}
+
+UptCheck part_in(const std::string& dir, const std::string& name, const std::string& sha, FwImage& m,
+                 const std::atomic<bool>* cancel)
+{
+    std::string part = dir + "/" + name + ".part", to = dir + "/" + name, psha;
+    FwImage p;
+    sig::PlStatement ps;
+    if (!pl_statement(part, p, ps, psha) || psha != sha) {
+        fprintf(stderr, "funeos: %s does not hold the running statement %s\n", part.c_str(), sha.c_str());
+        m.word = "keep";
+        return UptCheck::Bad;
+    }
+    UptCheck c = pl_check(part, p, cancel, "--running");
+    if (c == UptCheck::Cancelled)
+        return c;
+    if (c != UptCheck::Ok) {
+        fprintf(stderr, "funeos: %s did not check, %s\n", part.c_str(), p.word.c_str());
+        m.word = p.word == "bound" ? "bound" : "keep";
+        return UptCheck::Bad;
+    }
+    if ((::unlink(to.c_str()) != 0 && errno != ENOENT) || !fsync_dir(dir) || rename(part.c_str(), to.c_str()) != 0 ||
+        !fsync_dir(dir) || !sync_file(to))
+        return stage_fail(m, "rename", part);
+    return kept(m, dir, name);
+}
+
+UptCheck pl_stage(const std::string& card, const std::string& data, bool writable, uint64_t need, uint32_t image,
+                  const std::string& path, FwImage& m, const std::atomic<bool>* cancel)
+{
+    struct stat ls;
+    if (sig::running_seq() == image || (lstat((data + "/player").c_str(), &ls) != 0 && errno == ENOENT))
+        return UptCheck::Ok;
+    if (m.seq <= sig::running_seq())
+        return UptCheck::Ok;
+    std::string raw = read_small(data + "/player/statement");
+    sig::PlStatement run;
+    if (raw.empty() || !sig::parse_pl((const uint8_t*)raw.data(), raw.size(), run) ||
+        run.seq != sig::running_seq()) {
+        std::string log = data + "/player/statement does not read as the running player " +
+                          std::to_string(sig::running_seq());
+        if constexpr (!board::kPlayerKeepData)
+            return no_keep(m, "player update damaged", log);
+        fprintf(stderr, "funeos: the way back for fune %s not written, %s\n", m.version.c_str(), log.c_str());
+        m.word = "keep";
+        return UptCheck::Bad;
+    }
+    uint8_t h[sig::kShaLen];
+    sig::sha256(raw.data(), raw.size(), h);
+    std::string sha = fw_hex(h, sizeof h), dir = pl_back_dir(card, data), name[2], held[2], r = "fune " + run.version;
+    std::lock_guard<std::mutex> l(stage_mu);
+    sig::PrevLine p;
+    std::string pp = data + "/player.prev";
+    bool absent = lstat(pp.c_str(), &ls) != 0 && errno == ENOENT, prev = sig::prev_parse(read_mark(pp), p), gone[2];
+    int own = -1;
+    FwImage k[2];
+    for (int i = 0; i < 2; i++) {
+        name[i] = sig::pl_back_name(board::kName, i + 1);
+        gone[i] = lstat((dir + "/" + name[i]).c_str(), &ls) != 0 && errno == ENOENT;
+        sig::PlStatement s;
+        pl_statement(dir + "/" + name[i], k[i], s, held[i]);
+        if (held[i] == sha && own < 0)
+            own = i;
+    }
+    if (own >= 0) {
+        UptCheck c = pl_check(dir + "/" + name[own], k[own], cancel, "--running");
+        if (c == UptCheck::Ok)
+            return kept(m, dir, name[own]);
+        if (c == UptCheck::Cancelled)
+            return c;
+        if (k[own].word == "bound") {
+            m.word = "bound";
+            return UptCheck::Bad;
+        }
+        fprintf(stderr, "funeos: %s/%s did not check, %s, written again\n", dir.c_str(), name[own].c_str(),
+                k[own].word.c_str());
+    }
+    int at = own;
+    for (int i = 1; own < 0 && i >= 0; i--)
+        if (gone[i] || (!(held[i].empty() && k[i].word == "file") && (absent || (prev && held[i] != p.sha))))
+            at = i;
+    if (at < 0)
+        return no_keep(m, board::kPlayerKeepData ? "unit storage error" : "card error",
+                       "player.prev or a kept name in " + dir + " did not read, so none can be written over");
+    const std::string& to = name[at];
+    if constexpr (board::kPlayerKeepData) {
+        FwImage x;
+        sig::PlStatement xs;
+        std::string xsha;
+        if (!pl_statement(path, x, xs, xsha)) {
+            m.word = x.word.empty() ? "file" : x.word;
+            return UptCheck::Bad;
+        }
+        std::string tail = sig::pl_trailer(raw);
+        uint64_t copy = run.size + run.notes_size + run.helper_size + tail.size();
+        int rc = pl_fit(xs.size + xs.helper_size + copy, need, cancel);
+        if (cancel && cancel->load())
+            return UptCheck::Cancelled;
+        if (rc == 12)
+            return no_keep(m, "not enough room on the unit", "the unit holds no room for " + std::to_string(copy) +
+                                                                  " bytes beside the install");
+        if (rc != 0) {
+            m.word = "fit";
+            return UptCheck::Bad;
+        }
+        struct statvfs v {};
+        if (statvfs(data.c_str(), &v) != 0)
+            return stage_fail(m, "statvfs", data);
+        if ((uint64_t)v.f_bavail * v.f_frsize < copy + kUpdReserve)
+            return no_keep(m, "not enough room on the unit",
+                           "the unit holds " + std::to_string((uint64_t)v.f_bavail * v.f_frsize) +
+                               " bytes, the copy needs " + std::to_string(copy) + " and " +
+                               std::to_string(kUpdReserve) + " to spare");
+        std::vector<std::string> files = {data + "/player/funeos", data + "/player/notes"};
+        if (run.helper_size > 0)
+            files.push_back(data + "/player/funeos-gl");
+        if (!mkdirs(dir, 0700))
+            return stage_fail(m, "mkdir", dir);
+        UptCheck c = write_part(dir + "/" + to + ".part", files, tail, m, cancel);
+        return c == UptCheck::Ok ? part_in(dir, to, sha, m, cancel) : c;
+    } else {
+        if (!writable)
+            return no_keep(m, "card read only", "the card is mounted read only");
+        std::string store = card + "/funeos-player/" + board::kName + "-player-" + run.version + ".fnpl", from, fsha;
+        FwImage s;
+        sig::PlStatement st;
+        pl_statement(store, s, st, fsha);
+        if (fsha == sha) {
+            from = store;
+        } else {
+            FwWalk w =
+                fw_walk(card, board::kName, kFwEntries, kFwWalkMs, [] { return clock_ms(CLOCK_MONOTONIC); }, false);
+            for (const FwImage& c : w.packages) {
+                s = FwImage();
+                fsha.clear();
+                pl_statement(c.path, s, st, fsha);
+                if (fsha == sha) {
+                    from = c.path;
+                    break;
+                }
+            }
+        }
+        if (from.empty())
+            return no_keep(m, r + " is not on the card",
+                           "no file with statement " + sha + " in funeos-player or the card walk");
+        UptCheck c = pl_check(from, s, cancel, "--running");
+        if (c == UptCheck::Cancelled)
+            return c;
+        if (c != UptCheck::Ok && s.word == "bound") {
+            m.word = "bound";
+            return UptCheck::Bad;
+        }
+        if (c != UptCheck::Ok)
+            return no_keep(m, r + " on the card is damaged", from + " statement " + sha + " did not check, " + s.word);
+        struct statvfs v {};
+        if (statvfs(card.c_str(), &v) != 0)
+            return stage_fail(m, "statvfs", card);
+        if ((uint64_t)v.f_bavail * v.f_frsize < (uint64_t)s.size + kUpdReserve)
+            return no_keep(m, "card full", "the card holds " + std::to_string((uint64_t)v.f_bavail * v.f_frsize) +
+                                                " bytes, the copy needs " + std::to_string(s.size) + " and " +
+                                                std::to_string(kUpdReserve) + " to spare");
+        if (!mkdirs(dir))
+            return stage_fail(m, "mkdir", dir);
+        c = write_part(dir + "/" + to + ".part", {from}, "", m, cancel);
+        return c == UptCheck::Ok ? part_in(dir, to, sha, m, cancel) : c;
+    }
+}
+
+}
+
 PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
 {
     PlDone d;
@@ -395,7 +669,8 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
             m.word = "running";
             break;
         }
-        d.ok = pl_check(path, m, cancel) == UptCheck::Ok;
+        d.ok = pl_check(path, m, cancel) == UptCheck::Ok &&
+               pl_stage(j.card, j.data, j.writable, j.need, j.image, path, m, cancel) == UptCheck::Ok;
         break;
     case PlJob::Image: {
         struct stat fs;
@@ -433,7 +708,7 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
             m.word = "battery";
             break;
         }
-        d.ok = true;
+        d.ok = pl_stage(j.card, j.data, j.writable, j.need, j.image, path, m, cancel) == UptCheck::Ok;
         break;
     case PlJob::Arm: {
         FwMark k;
@@ -741,16 +1016,19 @@ bool FwLister::list(const std::string& card, uint32_t floor, const std::string& 
     return true;
 }
 
-bool FwLister::check(const std::string& card, const FwImage& m, uint32_t floor)
+bool FwLister::check(const std::string& card, const FwImage& m, uint32_t floor, const std::string& data,
+                     uint64_t need, bool writable, uint32_t image)
 {
     if (!begin())
         return false;
     checking_ = true;
     img_ = m;
-    th_ = std::thread([this, card, floor] {
+    th_ = std::thread([this, card, floor, data, need, writable, image] {
         lower_priority(10, true);
-        checked_ = img_.package ? pl_check(card + "/" + img_.name, img_, &cancel_)
-                                : fw_check(card + "/" + img_.name, floor, img_, &cancel_);
+        std::string path = card + "/" + img_.name;
+        checked_ = img_.package ? pl_check(path, img_, &cancel_) : fw_check(path, floor, img_, &cancel_);
+        if (img_.package && checked_ == UptCheck::Ok)
+            checked_ = pl_stage(card, data, writable, need, image, path, img_, &cancel_);
         done_ = true;
     });
     return true;

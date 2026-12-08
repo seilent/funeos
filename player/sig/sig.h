@@ -171,5 +171,6 @@ bool allow_parse(const std::string& line, PrevLine& p);
 std::string allow_text(const PrevLine& p);
 std::string pl_store_version(const std::string& name, const char* board);
 std::string pl_back_name(const char* board, int n);
+std::string pl_trailer(const std::string& statement);
 
 }

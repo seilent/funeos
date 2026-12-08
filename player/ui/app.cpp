@@ -9551,14 +9551,14 @@ void App::pl_end(FwQuiet q, const std::string& name, const std::string& pin, int
         }
         return;
     }
-    bool shown = go || fw_refusal(w);
+    bool shown = go || fw_refusal(w) || w == "keep";
     pl_fail(q.version, q.seq, w, own || go);
     if (shown)
         note(t + (w == "cut" ? " install cut off" : " not installed"),
              w == "cut" ? "" : fw_pl_why(w, pin.empty() ? "not for this firmware" : "for fune " + pin));
     if (own) {
         arm_ = PlArm{};
-        pl_drop(name, shown && w != "space" && w != "rescue");
+        pl_drop(name, shown && w != "space" && w != "rescue" && w != "keep");
     }
 }
 
@@ -9628,6 +9628,7 @@ void App::pl_done(const PlDone& d, int64_t now)
             }
             log_info("funeos: go handoff %s\n", line.c_str());
             sys_->set_run_note("funeos.go", go_.name + " " + go_.sha);
+            sys_->set_run_note("funeos.nokeep", m.nokeep);
             sys_->set_run_note("funeos.screen", off_ ? "dark" : "lit");
             kbd_.close();
             rescue_line_ = line;
@@ -9656,6 +9657,7 @@ void App::pl_done(const PlDone& d, int64_t now)
         }
         log_info("funeos: quiet handoff %s\n", line.c_str());
         sys_->set_run_note("funeos.handed", m.version + " " + std::to_string(m.seq));
+        sys_->set_run_note("funeos.nokeep", m.nokeep);
         kbd_.close();
         rescue_line_ = line;
         rescue_ = true;
@@ -17394,6 +17396,17 @@ void App::fw_go(bool keep, int64_t now)
 {
     std::string line;
     bool hand = sys_ && (board::kRescue || fw_pick_.package);
+    UptStamp ks;
+    if (hand && fw_pick_.package && !fw_pick_.kept.empty() &&
+        !(upt_stamp(sys_->pl_back_dir() + "/" + fw_pick_.kept, ks) && ks.size == fw_pick_.kept_size &&
+          ks.mtime == fw_pick_.kept_mtime)) {
+        fprintf(stderr, "funeos: %s changed since its check\n", fw_pick_.kept.c_str());
+        upd_hold_ = false;
+        if (fw_pick_.name == pl_prompt_.name && fw_pick_.seq == pl_prompt_.seq)
+            pl_fail(fw_pick_.version, fw_pick_.seq, "keep");
+        toast_.show(now, fw_pick_.title + " not installed", fw_pl_why("keep", ""));
+        return;
+    }
     if (!hand || !sys_->fw_hand(fw_pick_, keep, line)) {
         fprintf(stderr, "funeos: firmware handoff refused\n");
         upd_hold_ = false;

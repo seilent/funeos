@@ -628,7 +628,7 @@ void WifiPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     c.set_clip(kScreen);
     bool moving = motion_.active(now) || chrome_.moving(now);
     c.set_clip(content_rect());
-    if (motion_.active(now))
+    if (motion_.active(now) && !rest_)
         draw_motion(c, now);
     else
         draw_content(c, now, hide_focus);

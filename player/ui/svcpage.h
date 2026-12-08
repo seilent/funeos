@@ -75,6 +75,7 @@ public:
     enum class Mode : uint8_t { Hub, Artist, Album };
     enum class Want : uint8_t { None, Search, Artist, Album, Play, Shuffle, Add };
     static constexpr int kPivotsMax = 8;
+    static constexpr bool kRestFrame = true;
 
     SvcPage(Fonts& f, TileCache& t, GlyphCache& g, Mode m) : DetailPage(f, t, g), mode_(m) {}
     bool header_hit(fx x, fx y) const
@@ -222,6 +223,11 @@ public:
     bool idle(int64_t now) const override
     {
         return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now);
+    }
+    bool rest_busy(int64_t now) const
+    {
+        return animating(now) || motion_.active(now) || chrome_.moving(now) || !presses_rest(now) ||
+               pane().glow_live(now);
     }
 
 protected:

@@ -729,7 +729,7 @@ void HistoryPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, boo
     bool moving = motion_.active(now) || chrome_.moving(now);
     Rect area = content_rect();
     c.set_clip(area);
-    if (motion_.active(now))
+    if (motion_.active(now) && !rest_)
         draw_motion(c, now);
     else
         draw_content(c, now, hide_focus, covered);

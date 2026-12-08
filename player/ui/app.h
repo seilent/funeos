@@ -5443,6 +5443,22 @@ private:
     bool over_landing_ = false;
 #endif
     bool over_land_ = false;
+    struct WbRest {
+        static constexpr bool kRestFrame = true;
+        App& a;
+        bool rest_busy(int64_t now) const
+        {
+            (void)now;
+            return a.wb_dirty_;
+        }
+        Thumb rest_thumb(int64_t now)
+        {
+            (void)now;
+            return {};
+        }
+        void set_twin(bool on) { (void)on; }
+        void set_rest(bool on) { (void)on; }
+    };
     template <class F> bool with_rest_page(PageId id, F&& f)
     {
         auto go = [&](auto& pg) {
@@ -5498,6 +5514,10 @@ private:
             return go(wifi_page_);
         case PageId::CompanionPair:
             return go(pair_page_);
+        case PageId::Wb: {
+            WbRest w{*this};
+            return go(w);
+        }
         default:
             return false;
         }

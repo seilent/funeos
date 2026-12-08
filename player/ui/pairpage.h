@@ -42,6 +42,7 @@ class PairPage {
 public:
     const Chrome& chrome() const { return chrome_; }
     enum class Act { None, Back, Open };
+    static constexpr bool kRestFrame = true;
 
     PairPage(Fonts& f, GlyphCache& g) : fonts_(f), glyphs_(g) {}
     void start();
@@ -63,6 +64,14 @@ public:
     bool animating(int64_t now) const;
     bool in_motion(int64_t now) const;
     bool idle(int64_t now) const { return !touch_down_ && !chrome_.moving(now); }
+    bool rest_busy(int64_t now) const { return animating(now) || !press_.rest(now); }
+    Thumb rest_thumb(int64_t now)
+    {
+        (void)now;
+        return {};
+    }
+    void set_twin(bool on) { twin_ = on; }
+    void set_rest(bool on) { rest_ = on; }
     void hold_presses(int64_t now) { press_.hold(now); }
     bool presses_rest(int64_t now) const { return press_.rest(now); }
     void reset_presses() { press_.reset(); }
@@ -120,7 +129,7 @@ private:
     int64_t ring_pulse_ = -1000000, count_at_ = -1;
     std::string shown_count_, bound_;
     int drawn_secs_ = -1;
-    bool dirty_ = true, retry_ = false, touch_down_ = false;
+    bool dirty_ = true, retry_ = false, touch_down_ = false, twin_ = false, rest_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
 };
 

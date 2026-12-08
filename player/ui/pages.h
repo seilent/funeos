@@ -32,6 +32,7 @@ private:
 
 class PlaylistsPage : public DetailPage {
 public:
+    static constexpr bool kRestFrame = true;
     const Chrome& chrome() const { return chrome_; }
     PlaylistsPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     bool rows_local() const override { return true; }
@@ -54,6 +55,10 @@ public:
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
     bool in_motion(int64_t now) const override { return DetailPage::in_motion(now) || chrome_.moving(now); }
+    bool rest_busy(int64_t now) const
+    {
+        return animating(now) || !presses_rest(now) || list_.glow_live(now);
+    }
     bool on_now_playing() const { return list_.focus_row() == 0; }
     const Playlist* focused() const;
 
@@ -75,6 +80,7 @@ private:
 
 class ListPage : public DetailPage {
 public:
+    static constexpr bool kRestFrame = true;
     const Chrome& chrome() const { return chrome_; }
     ListPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     bool rows_local() const override { return true; }
@@ -95,6 +101,10 @@ public:
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
     bool in_motion(int64_t now) const override { return DetailPage::in_motion(now) || chrome_.moving(now); }
+    bool rest_busy(int64_t now) const
+    {
+        return animating(now) || !presses_rest(now) || list_.glow_live(now);
+    }
     bool row_target(uint32_t& row, uint32_t& track) const;
 
 protected:
@@ -135,6 +145,7 @@ public:
 
 class HistoryPage : public DetailPage {
 public:
+    static constexpr bool kRestFrame = true;
     HistoryPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     bool rows_local() const override { return true; }
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
@@ -180,6 +191,11 @@ public:
     bool held(int64_t now, HeldRows* out) const override
     {
         return DetailPage::held(now, out) && !motion_.active(now) && !chrome_.moving(now);
+    }
+    bool rest_busy(int64_t now) const
+    {
+        return animating(now) || motion_.active(now) || chrome_.moving(now) || !presses_rest(now) ||
+               pane().glow_live(now);
     }
     int pivot() const { return pivot_; }
     void set_pivot(int p);

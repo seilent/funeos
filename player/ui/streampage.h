@@ -26,6 +26,7 @@ public:
 
 class StreamPage : public DetailPage {
 public:
+    static constexpr bool kRestFrame = true;
     const Chrome& chrome() const { return chrome_; }
     StreamPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
@@ -42,6 +43,10 @@ public:
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
     bool in_motion(int64_t now) const override { return DetailPage::in_motion(now) || chrome_.moving(now); }
+    bool rest_busy(int64_t now) const
+    {
+        return animating(now) || !presses_rest(now) || list_.glow_live(now);
+    }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;

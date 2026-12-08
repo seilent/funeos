@@ -28391,11 +28391,12 @@ struct App::DrawMarks {
     PressGlow glow, back;
     DrawMark m;
     PageId id = PageId::Hub;
-    bool page, retry, owed, rescan, qp_retry;
+    bool page, retry, owed, rescan, wb, qp_retry;
 
     explicit DrawMarks(App& app)
         : a(app), was(Press::marks), glow(app.home_glow_), back(app.home_back_glow_), page(!app.stack_.empty()),
-          retry(app.retry_), owed(app.watermark_owed_), rescan(app.rescan_drawn_), qp_retry(app.qp_.retrying())
+          retry(app.retry_), owed(app.watermark_owed_), rescan(app.rescan_drawn_), wb(app.wb_dirty_),
+          qp_retry(app.qp_.retrying())
     {
         Press::marks = &presses;
         if (page) {
@@ -28415,6 +28416,7 @@ struct App::DrawMarks {
         a.retry_ = retry;
         a.watermark_owed_ = owed;
         a.rescan_drawn_ = rescan;
+        a.wb_dirty_ = wb;
         if (page) {
             a.page_mark(id, m, true);
         } else {
@@ -37380,6 +37382,8 @@ ListView* App::rest_list(PageId id)
 {
     if (EqPane* e = rest_pane(id))
         return &e->list();
+    if (id == PageId::Bt)
+        return bt_page_.rest_list();
     return list_view(id);
 }
 
@@ -46698,11 +46702,10 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv)
 bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
 {
     rest_wait_ = false;
-    bool on = backend_.gpu_ready() && !backend_.gpu_off() && !off_ && !po_ && !storage_ && phase_ == Phase::Page &&
-              !stack_.empty() && top() == rest_id_ && stack_.size() == rest_depth_ && rest_admits(top()) &&
-              over_ == Over::None && !over_land_ && !move_.live() &&
-              (press_from_ == PressFrom::None || press_from_ == PressFrom::Page) && !touch_down_ && !nav_on() &&
-              !lock_shown_ && !saver_.shown() && !kbd_.active() && !page_full_;
+    bool on = !off_ && !po_ && !storage_ && phase_ == Phase::Page && !stack_.empty() && top() == rest_id_ &&
+              stack_.size() == rest_depth_ && rest_admits(top()) && over_ == Over::None && !over_land_ &&
+              !move_.live() && (press_from_ == PressFrom::None || press_from_ == PressFrom::Page) && !touch_down_ &&
+              !nav_on() && !lock_shown_ && !saver_.shown() && !kbd_.active() && !page_full_;
     auto refuse = [&] {
         rest_due_ = press_short_ = false;
         press_warm(nullptr, 0);
@@ -46713,11 +46716,12 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     PageId id = top();
     bool owned = rest_prev_ && rest_shown_ == rest_prev_ && rest_ver_ == rest_prev_ + 1;
     bool press = press_due(id, now) || press_stale(), swap = owned && backend_.layer_whole(kRestPage, rest_ver_);
-    if (!page_fade(id)->fading(now) && !rest_due_ && !press && !swap)
+    const ThumbFade* fade = page_fade(id);
+    if (!(fade && fade->fading(now)) && !rest_due_ && !press && !swap)
         return refuse();
     DrawMark m;
     page_mark(id, m, false);
-    const ListView* v = list_view(id);
+    const ListView* v = id == PageId::Bt ? bt_page_.rest_list() : list_view(id);
     pos64 off = v ? v->offset() : id == PageId::Settings ? settings_.offset() : m.off;
     if (rest_busy(id, now) || rest_stale() || m.off != off || (rest_shown_ != rest_ver_ && !owned))
         return refuse();

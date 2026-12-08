@@ -510,6 +510,7 @@ struct AlbumQuads {
 
 class AlbumPage : public DetailPage {
 public:
+    static constexpr bool kRestFrame = true;
     AlbumPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     bool rows_local() const override { return true; }
     static constexpr fx kShrink = tok::tileL - tok::tileS;
@@ -528,6 +529,10 @@ public:
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
+    bool rest_busy(int64_t now) const
+    {
+        return animating(now) || !presses_rest(now) || list_.glow_live(now);
+    }
     uint32_t album() const { return album_; }
     uint64_t key() const { return key_; }
     bool book() const { return book_; }

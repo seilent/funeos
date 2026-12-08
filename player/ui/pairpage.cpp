@@ -303,7 +303,7 @@ void PairPage::draw_content(Canvas& c, int64_t now)
                     ? 360 * bt_seconds(m_, now) / (tok::bt_pairingS >> kFxBits)
                     : 0;
     if (!pairing_.draw(c, fonts_, glyphs_, bt_own_name(m_), "", hint(), sweep, pulse_scale(ring_pulse_, now),
-                       press_.look(now)))
+                       rest_ ? 0 : press_.look(now)))
         retry_ = true;
 }
 
@@ -311,7 +311,8 @@ void PairPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     (void)hide_focus;
     now_ = now;
-    refresh_count(now);
+    if (!twin_)
+        refresh_count(now);
     retry_ = false;
     c.set_clip(kScreen);
     page_ground(c, kScreen, ui_scheme());

@@ -91,6 +91,7 @@ public:
     {
         return press_dirty_ || glow_.moving(now) || back_glow_.moving(now) || lit_.on(lit_.row, now) != lit_drawn_;
     }
+    bool press_live(int64_t now) const { return glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now); }
     bool rest_busy(int64_t now, int64_t drawn_at) const;
     bool press_served(int64_t now) const;
     void mark(int64_t now);

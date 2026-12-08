@@ -1356,7 +1356,7 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
         draw_rings(c, now, hide_focus);
     }
     c.set_clip(content_rect());
-    if (motion_.active(now))
+    if (motion_.active(now) && !rest_)
         draw_motion(c, now);
     else
         draw_content(c, now, hide_focus, covered);

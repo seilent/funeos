@@ -26,6 +26,7 @@ public:
         EqImport, EqPick, EqExport, EqUpdate, EqReset
     };
     enum Pivot { Phone, Pairing, Headphones, Eq, Settings };
+    static constexpr bool kRestFrame = true;
     struct HRow {
         std::string path, name, state;
         bool connected = false, search = false, found = false, audio = false, connecting = false;
@@ -67,6 +68,17 @@ public:
     Thumb pivot_tick(int64_t now);
     PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
     void set_twin(bool on) { twin_ = on; }
+    void set_rest(bool on)
+    {
+        rest_ = on;
+        list_.set_rest(on);
+        phones_list_.set_rest(on);
+        eq_.set_rest(on);
+    }
+    ListView* rest_list()
+    {
+        return pivot_ == Phone ? &phones_list_ : pivot_ == Headphones ? &list_ : pivot_ == Eq ? &eq_.list() : nullptr;
+    }
     PivotMotion& pivot_motion() { return motion_; }
     Rect pane_area() const { return content_rect(); }
     void set_visible(bool v) { visible_ = v; }
@@ -80,6 +92,12 @@ public:
     bool step(int64_t now);
     bool animating(int64_t now) const;
     bool stale(int64_t now) const { return animating(now) || animating(drawn_at_); }
+    bool rest_busy(int64_t now) const
+    {
+        return stale(now) || !presses_rest(now) || glow_.live(now) || back_glow_.live(now) || phone_glow_.live(now) ||
+               list_.glow_live(now) || phones_list_.glow_live(now) || eq_.press_live(now);
+    }
+    Thumb rest_thumb(int64_t now) { return thumb(now); }
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;
     bool still(int64_t now) const;
@@ -255,7 +273,7 @@ private:
     BtWindow shown_window_ = BtWindow::None;
     bool shown_switching_ = false, shown_down_ = false, rows_changed_ = true, visible_ = false;
     std::string shown_name_;
-    bool dirty_ = true, retry_ = false, jack_first_ = false, no_output_ = false, twin_ = false;
+    bool dirty_ = true, retry_ = false, jack_first_ = false, no_output_ = false, twin_ = false, rest_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     Thumb thumb_, from_thumb_;

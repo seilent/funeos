@@ -733,7 +733,7 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
         Row r = phone_row(phone_);
         bool f = phone_focus_ == 1;
         fx a = f ? tok::type_listPrimary_alpha : tok::type_listPrimary_alphaDim;
-        PressGlow* glow = phone_glow_.follow(0, phone_press_.look(now), phone_press_.framed(now));
+        PressGlow* glow = rest_ ? nullptr : phone_glow_.follow(0, phone_press_.look(now), phone_press_.framed(now));
         ok = draw_list_row(c, fonts_, &glyphs_, r, px(row_top()), a, f && !hide_focus, glow, now) && ok;
     }
     ListView& l = phones_list_;
@@ -757,7 +757,7 @@ void BtPage::draw_pairing(Canvas& c, int64_t now)
 {
     int sweep = m_.window == BtWindow::Receiver ? 360 * bt_seconds(m_, now) / (tok::bt_pairingS >> kFxBits) : 0;
     if (!pairing_.draw(c, fonts_, glyphs_, bt_own_name(m_), pairing_state(now), hint(), sweep,
-                       pulse_scale(ring_pulse_, now), press_.look(now)))
+                       pulse_scale(ring_pulse_, now), rest_ ? 0 : press_.look(now)))
         retry_ = true;
 }
 
@@ -796,9 +796,9 @@ void BtPage::draw_settings(Canvas& c, int64_t now)
         int top = px(tok::page_contentTop + i * sz().settingsPitch);
         bool codec = i == n - 1;
         fx mix = i == f ? m : i == settings_prev_ ? kOne - m : 0;
+        PressGlow* g = rest_ ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
         if (!draw_settings_row(c, fonts_, role::pageRowTitle, codec ? "codec" : "bluetooth",
-                               codec ? codec_ : audio_ ? "on" : "off", top, mix, {}, false,
-                               glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr, now))
+                               codec ? codec_ : audio_ ? "on" : "off", top, mix, {}, false, g, now))
             retry_ = true;
     }
 }
@@ -905,7 +905,7 @@ void BtPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     c.set_clip(kScreen);
     bool moving = motion_.active(now) || chrome_.moving(now);
     c.set_clip(content_rect());
-    if (motion_.active(now))
+    if (motion_.active(now) && !rest_)
         draw_motion(c, now);
     else
         draw_content(c, now, hide_focus);

@@ -19,6 +19,7 @@ class WifiPage {
 public:
     enum class Act { None, Back, Keyboard, Security, Sheet };
     enum Pivot { Networks, Saved };
+    static constexpr bool kRestFrame = true;
     struct WRow {
         std::string ssid, state;
         WifiSec sec = WifiSec::Open;
@@ -60,6 +61,11 @@ public:
     Thumb pivot_tick(int64_t now);
     PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
     void set_twin(bool on) { twin_ = on; }
+    void set_rest(bool on)
+    {
+        rest_ = on;
+        list_.set_rest(on);
+    }
     PivotMotion& pivot_motion() { return motion_; }
     Rect pane_area() const { return content_rect(); }
     Act event(const Event& e, int64_t now);
@@ -68,6 +74,8 @@ public:
     Rect update(Canvas& c, int64_t now);
     bool step(int64_t now) { return list_.step(now); }
     bool animating(int64_t now) const;
+    bool rest_busy(int64_t now) const { return animating(now) || !list_.presses().rest(now) || list_.glow_live(now); }
+    Thumb rest_thumb(int64_t now) { return thumb(now); }
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;
     bool still(int64_t now) const;
@@ -162,7 +170,7 @@ private:
     int hid_ = 0;
     bool hid_here_ = false;
     bool hidden_ = false, scanned_ = false, scanning_ = false;
-    bool dirty_ = true, retry_ = false, twin_ = false;
+    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     Thumb thumb_, from_thumb_;

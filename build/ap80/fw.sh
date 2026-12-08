@@ -24,6 +24,7 @@ die() {
 }
 
 . "$repo/build/lib/identity.sh"
+. "$repo/build/sign/kinds.sh"
 
 variants() {
     echo stock
@@ -110,14 +111,15 @@ player_files() {
     stock_font_texts "$work/stock/rootfs" "$repo/build/ap80/player.delete" "$dst"
 }
 
-update_name() {
-    local n v
-    n=$("$repo/build/lib/trait.sh" ap80 kUpdateFile) && [[ $n =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*\.upt$ ]] ||
-        die "kUpdateFile '$n' in the ap80 board facts is not a NAME.upt file name"
+release_name() {
+    local v
+    kind_file "$repo" ap80 || die "build/lib/trait.sh reads no release file of ap80"
+    [[ $kf_name =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*\.upt$ ]] ||
+        die "the ap80 release file '$kf_name' of build/sign/kinds.sh is not a NAME.upt file name"
     for v in $(variants); do
-        [[ $n != "funeos-$v.upt" ]] || die "kUpdateFile $n is the $v variant's own file"
+        [[ $kf_name != "funeos-$v.upt" ]] || die "the ap80 release file $kf_name is the $v variant's own file"
     done
-    echo "$n"
+    echo "$kf_name"
 }
 
 kmount=()
@@ -152,8 +154,8 @@ case ${1:-} in
         [[ $2 == stock ]] || stage "$2"
         if [[ $2 == player ]]; then
             player_files
-            name=$(update_name) || exit 1
-            rm -f "$work/out/$name"
+            name=$(release_name) || exit 1
+            rm -f "$work/out/$name" "$work/out/$name.sig"
         fi
         run pack /work/stock "$2" "/work/out/funeos-$2.upt"
         ;;
@@ -166,8 +168,8 @@ case ${1:-} in
         "${pm[@]}" image exists "$image" || "${pm[@]}" build -q -t "$image" "$repo/build/lib/container" > /dev/null
         stage $(variants | grep -vx stock)
         player_files
-        name=$(update_name) || exit 1
-        rm -f "$work/out/$name"
+        name=$(release_name) || exit 1
+        rm -f "$work/out/$name" "$work/out/$name.sig"
         for v in $(variants); do
             run pack /work/stock "$v" "/work/out/funeos-$v.upt"
             run verify /work/stock "$v" "/work/out/funeos-$v.upt"

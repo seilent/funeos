@@ -196,6 +196,41 @@ PY
     fi
 }
 
+dx160_inc() {
+    local out=$1 k n s z more bad=
+    while read -r k n s z more; do
+        case $k in
+            layout) ;;
+            ibasso | '') continue ;;
+            *)
+                bad="$k $n $s $z $more"
+                break
+                ;;
+        esac
+        if [[ ! $n =~ ^[a-z_]+$ || ! $s =~ ^0x[0-9a-f]{1,8}$ || -n $more ]] ||
+            [[ $z != - && ! $z =~ ^0x[0-9a-f]{1,8}$ ]]; then
+            bad="$k $n $s $z $more"
+            break
+        fi
+        if [[ $z == - ]]; then
+            printf '{"%s", %s, 0, true},\n' "$n" "$s"
+        else
+            printf '{"%s", %s, %s, false},\n' "$n" "$s" "$z"
+        fi
+    done < "$repo/build/dx160/installer.txt" > "$out.$$"
+    if [[ -n $bad ]]; then
+        rm -f "$out.$$"
+        echo "installer: build/dx160/installer.txt row '$bad' is no layout <name> <start> <size or -> row" \
+            "and no ibasso row" >&2
+        return 1
+    fi
+    if cmp -s "$out.$$" "$out"; then
+        rm -f "$out.$$"
+    else
+        mv "$out.$$" "$out"
+    fi
+}
+
 gen() {
     local dir=$1
     mkdir -p "$dir/gen"
@@ -215,6 +250,7 @@ gen() {
     else
         mv "$dir/gen/a30.inc.$$" "$dir/gen/a30.inc"
     fi
+    dx160_inc "$dir/gen/dx160.inc"
     da_inc "$dir/gen/da.inc"
 }
 
@@ -278,8 +314,8 @@ imports_check() {
         { echo "installer: $bin imports ${bad[*]}: not a KnownDLL, a UCRT set or one of: $*" >&2; return 1; }
 }
 
-core=(clock os log fastboot mtk adb adbkey release record stock slots journal lock awake unit gpt gates ops evidence
-    backup fetch flow a30 restore report)
+core=(clock os log fastboot mtk rkusb adb adbkey release record stock slots journal lock awake unit gpt gates ops
+    evidence backup fetch flow a30 restore report)
 
 trust=(-DFD_SIG_FWTEST)
 kind=

@@ -100,14 +100,18 @@ void read_ifaces(libusb_device* dev, UsbDevice& u)
         f.cls = a.bInterfaceClass;
         f.sub = a.bInterfaceSubClass;
         f.proto = a.bInterfaceProtocol;
+        f.eps = a.bNumEndpoints;
         for (int e = 0; e < a.bNumEndpoints; e++) {
             const libusb_endpoint_descriptor& ep = a.endpoint[e];
             if ((ep.bmAttributes & 3) != LIBUSB_TRANSFER_TYPE_BULK)
                 continue;
-            if (ep.bEndpointAddress & LIBUSB_ENDPOINT_IN)
+            if (ep.bEndpointAddress & LIBUSB_ENDPOINT_IN) {
                 f.ep_in = ep.bEndpointAddress;
-            else
+                f.in_size = ep.wMaxPacketSize;
+            } else {
                 f.ep_out = ep.bEndpointAddress;
+                f.out_size = ep.wMaxPacketSize;
+            }
         }
         u.ifaces.push_back(f);
     }
@@ -140,6 +144,7 @@ public:
             u.pid = dd.idProduct;
             u.bcd = dd.bcdDevice;
             u.bcd_usb = dd.bcdUSB;
+            u.configs = dd.bNumConfigurations;
             read_ifaces(dev, u);
             u.serial_named = dd.iSerialNumber != 0;
             u.serial = kernel_string(u.id, "serial");

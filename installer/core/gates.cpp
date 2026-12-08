@@ -294,6 +294,9 @@ const char* const kDX160Lost = "The connection to the player was lost. Nothing w
                                "the installer again.";
 const char* const kDX160LostWriting = "The connection to the player was lost while writing. Connect it again, then run "
                                       "the installer again to finish or to restore iBasso's firmware.";
+const char* const kDX160Layout =
+    "This is not an iBasso DX160 in loader mode, or its storage layout is one the installer does not know.";
+const char* const kDX160Replug = "Disconnect the cable and connect it again, then run the installer again.";
 
 const char* gate_name(Gate g)
 {

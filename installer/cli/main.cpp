@@ -14,6 +14,7 @@
 #include "../core/os.h"
 #include "../core/release.h"
 #include "../core/report.h"
+#include "../core/rkusb.h"
 #include "../core/run.h"
 #include "../core/stock.h"
 #include "../core/unit.h"
@@ -291,7 +292,7 @@ bool known(const std::vector<std::string>& w)
     if (w[0] == "a30check")
         return w.size() == 2 && (w[1] == "hashes" || w[1] == "logs");
     return w.size() == 1 && (w[0] == "install" || w[0] == "backup" || w[0] == "status" || w[0] == "report" ||
-                             w[0] == "fbcheck");
+                             w[0] == "fbcheck" || w[0] == "dx160check");
 }
 
 struct Args {
@@ -376,6 +377,61 @@ int fbcheck(const std::string& data, const Args& args)
         return r.ok() ? 0 : 1;
     }
     return fail("no u-boot fastboot device with serial " + args.serial);
+}
+
+int dx160check(const std::string& data)
+{
+    Clock& clock = system_clock();
+    Log log(clock);
+    log.open(log_path(data, clock.unix_s(), ""));
+    std::string why;
+    std::unique_ptr<Transport> usb = usb_transport(why);
+    if (!usb)
+        return fail(why);
+    std::vector<UsbDevice> loaders;
+    for (const UsbDevice& d : usb->list())
+        if (unit_kind(d) == UnitKind::DX160Loader)
+            loaders.push_back(d);
+    if (loaders.size() != 1)
+        return fail(loaders.empty() ? "no DX160 in loader mode" : "more than one Rockchip loader is connected");
+    Rkusb rk(*usb, clock, log);
+    std::vector<uint8_t> parm;
+    RkError e = rk.open(loaders[0]);
+    if (e.ok()) {
+        printf("emmc: %llu sectors\n", (unsigned long long)rk.emmc());
+        e = rk.layout(parm);
+    }
+    if (e.ok())
+        printf("layout: ok, userdata from %u to %llu\n", rk.userdata().start, (unsigned long long)rk.end());
+    for (size_t i = 0; i < kRkResidues; i++) {
+        const RkResidue& r = rk.residues()[i];
+        if (!r.csws)
+            continue;
+        char line[160];
+        size_t n = (size_t)snprintf(line, sizeof line, "residue %s: %llu CSWs, %llu nonzero", r.op,
+                                    (unsigned long long)r.csws, (unsigned long long)r.nonzero);
+        if (r.nonzero && n < sizeof line)
+            snprintf(line + n, sizeof line - n, ", %u to %u", r.low, r.high);
+        log.say("dx160check %s", line);
+        printf("%s\n", line);
+    }
+    bool reset = e.ok() || (e.status == RkStatus::Layout && rk.parm());
+    RkError r = reset ? rk.reset() : RkError();
+    rk.close();
+    printf("rd 1: %s\n", !reset ? "not sent" : r.ok() ? "sent" : "failed");
+    fflush(stdout);
+    if (e.ok() && r.ok())
+        return 0;
+    bool guard = e.status == RkStatus::Interface || e.status == RkStatus::Layout;
+    bool unplug = rk.cut() || (!reset && e.status != RkStatus::Usb) || (reset && !r.ok());
+    std::string text = e.ok() ? "" : rk_error_text(e) + ".";
+    if (!r.ok())
+        text += (text.empty() ? "" : " ") + rk_error_text(r) + ".";
+    if (guard)
+        text += std::string(" ") + kDX160Layout;
+    if (unplug)
+        text += std::string(" ") + kDX160Replug;
+    return fail(text);
 }
 
 int report(const std::string& data, const Args& args)
@@ -502,6 +558,8 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return fail("fbcheck is for developer builds only");
     if (!args.words.empty() && args.words[0] == "a30check" && release_build())
         return fail("a30check is for developer builds only");
+    if (!args.words.empty() && args.words[0] == "dx160check" && release_build())
+        return fail("dx160check is for developer builds only");
     if (running_as_root())
         return fail("Do not run this as root. To let it open the player as your own user, run once: " + udev_command());
     if (running_elevated()) {
@@ -547,6 +605,8 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return report(data, args);
     if (args.words[0] == "fbcheck")
         return fbcheck(data, args);
+    if (args.words[0] == "dx160check")
+        return dx160check(data);
     return flow(data, args);
 }
 

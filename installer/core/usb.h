@@ -44,12 +44,14 @@ inline const char* usb_error_name(UsbError e)
 inline std::string usb_step_error(const char* step, UsbError e) { return std::string(step) + ": " + usb_error_name(e); }
 
 struct UsbIface {
-    uint8_t number = 0, cls = 0, sub = 0, proto = 0, ep_in = 0, ep_out = 0;
+    uint8_t number = 0, cls = 0, sub = 0, proto = 0, ep_in = 0, ep_out = 0, eps = 0;
+    uint16_t in_size = 0, out_size = 0;
 };
 
 struct UsbDevice {
     std::string id, serial, manufacturer, product, serial_error;
     uint16_t vid = 0, pid = 0, bcd = 0, bcd_usb = 0;
+    uint8_t configs = 0;
     UsbError access = UsbError::Ok;
     bool serial_named = true;
     std::vector<UsbIface> ifaces;

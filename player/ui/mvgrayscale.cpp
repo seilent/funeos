@@ -156,7 +156,6 @@ constexpr MvLook grayscale_look()
     k.blur[0] = mv_fr(0.012);
     k.blur[1] = mv_fr(0.03);
     k.join_sections = 2;
-    k.split_lines = 3;
     k.entry_at_marking = true;
     k.end_at_marking = true;
     k.no_last_verse = true;

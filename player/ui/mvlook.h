@@ -236,7 +236,7 @@ struct MvLook {
     uint8_t layers = 0, credits = kMvNone, lamp = kMvNone, header = kMvNone;
     fx blur[2] = {};
     uint8_t key_glyphs = 6, entry_glyphs = 0, join_sections = 0, call_glyphs = 5, intro_cap = 5;
-    uint8_t pre_end_glyphs = 0, tail_glyphs = 0, tail_call = 0, intro_lines = 0, split_lines = 0, entry_lines = 0;
+    uint8_t pre_end_glyphs = 0, tail_glyphs = 0, tail_call = 0, intro_lines = 0, entry_lines = 0;
     bool intro_over_chorus = false, last_span_chorus = false, no_last_verse = false, last_line_outro = false;
     bool entry_at_marking = false, pre_run = false, pre_end = false, post = false, gap_end = false, tail = false;
     bool end_at_marking = false, twin_entry = false;
@@ -382,8 +382,7 @@ int32_t mv_gap_ms(const MvLook& k);
 struct MvRoleLine {
     int64_t ms = 0;
     std::string key;
-    int glyphs = 0, lglyphs = 0;
-    bool read = true;
+    int lglyphs = 0;
     MvRole role = MvRole::Count;
     int run = 0, sec = 0, span = -1;
     bool forced = false;

@@ -6266,7 +6266,6 @@ void Saver::mv_runs(const Words& w, MvPlan& p)
         r.ms = l.ms;
         std::string norm = mv_norm(w.line(l.main));
         r.key = mv_chorus_key(mv_norm(norm, true));
-        r.glyphs = mv_units(mv_chorus_key(norm));
         r.lglyphs = mv_units(norm);
         of[i] = (int)in.size();
         in.push_back(std::move(r));

@@ -226,7 +226,7 @@ std::vector<std::vector<int>> mv_role_runs(MvRoleScan& rs)
     for (int i = 0; i < n; i++)
         if (keyed(i)) {
             int c = count[L[(size_t)i].key];
-            mark[(size_t)i] = L[(size_t)i].glyphs >= k.key_glyphs && c > 1;
+            mark[(size_t)i] = L[(size_t)i].lglyphs >= k.key_glyphs && c > 1;
         }
     int64_t g = rs.g = mv_gap_ms(k);
     std::vector<int64_t>& d = rs.d;
@@ -321,6 +321,104 @@ std::vector<std::vector<int>> mv_role_runs(MvRoleScan& rs)
     return runs;
 }
 
+struct MvKeyPair {
+    std::string_view a, b;
+    size_t from = 0, to = 0;
+};
+
+std::vector<MvKeyPair> mv_key_pairs(const MvRoleScan& rs, const std::vector<int>& p)
+{
+    std::vector<MvKeyPair> out;
+    size_t prev = p.size();
+    for (size_t x = 0; x < p.size(); x++) {
+        if (!rs.mark[(size_t)p[x]])
+            continue;
+        if (prev < p.size())
+            out.push_back({rs.L[(size_t)p[prev]].key, rs.L[(size_t)p[x]].key, prev, x});
+        prev = x;
+    }
+    return out;
+}
+
+std::vector<std::vector<int>> mv_role_restart(const MvRoleScan& rs, const std::vector<std::vector<int>>& parts)
+{
+    std::vector<std::vector<MvKeyPair>> pairs;
+    for (const std::vector<int>& u : parts)
+        pairs.push_back(mv_key_pairs(rs, u));
+    auto elsewhere = [&](size_t n, const MvKeyPair& q) {
+        for (size_t m = 0; m < pairs.size(); m++)
+            for (const MvKeyPair& o : pairs[m])
+                if (m != n && o.a == q.a && o.b == q.b)
+                    return true;
+        return false;
+    };
+    std::vector<std::vector<int>> out;
+    for (size_t n = 0; n < parts.size(); n++) {
+        const std::vector<int>& u = parts[n];
+        const std::vector<MvKeyPair>& own = pairs[n];
+        std::vector<std::string_view> keys;
+        if (!own.empty())
+            keys.push_back(own[0].a);
+        size_t start = 0;
+        for (size_t j = 0; j < own.size(); j++) {
+            if (keys.size() >= 2 && j + 1 < own.size() && own[j].b == keys[0] && own[j + 1].b == keys[1] &&
+                !elsewhere(n, own[j])) {
+                out.emplace_back(u.begin() + (std::ptrdiff_t)start, u.begin() + (std::ptrdiff_t)own[j].from + 1);
+                start = own[j].to;
+                keys.clear();
+            }
+            keys.push_back(own[j].b);
+        }
+        out.emplace_back(u.begin() + (std::ptrdiff_t)start, u.end());
+    }
+    out.erase(std::remove_if(out.begin(), out.end(), [](const std::vector<int>& p) { return p.empty(); }), out.end());
+    return out;
+}
+
+std::vector<std::vector<int>> mv_role_align(const MvRoleScan& rs, const std::vector<std::vector<int>>& parts)
+{
+    std::vector<std::vector<int>> pieces = mv_role_restart(rs, parts);
+    size_t np = pieces.size();
+    std::vector<std::vector<MvKeyPair>> pairs(np);
+    std::vector<size_t> lead(np, 0);
+    std::vector<int> first(np, -1);
+    for (size_t n = 0; n < np; n++) {
+        pairs[n] = mv_key_pairs(rs, pieces[n]);
+        for (size_t x = 0; x < pieces[n].size() && first[n] < 0; x++)
+            if (rs.mark[(size_t)pieces[n][x]]) {
+                first[n] = pieces[n][x];
+                lead[n] = x;
+            }
+    }
+    std::vector<std::vector<int>> out;
+    for (size_t n = 0; n < np; n++) {
+        const std::vector<int>& p = pieces[n];
+        size_t start = 0;
+        if (first[n] >= 0 && !rs.k.entry_at_marking) {
+            size_t fewest = SIZE_MAX;
+            for (size_t m = 0; m < np; m++)
+                if (m != n && first[m] >= 0 && rs.L[(size_t)first[m]].key == rs.L[(size_t)first[n]].key)
+                    fewest = std::min(fewest, lead[m]);
+            if (lead[n] > fewest)
+                start = lead[n];
+        }
+        for (const MvKeyPair& q : pairs[n]) {
+            size_t shortest = SIZE_MAX;
+            for (size_t m = 0; m < np; m++)
+                for (const MvKeyPair& o : pairs[m])
+                    if (m != n && o.a == q.a && o.b == q.b)
+                        shortest = std::min(shortest, o.to - o.from - 1);
+            if (q.to - q.from - 1 > shortest) {
+                out.emplace_back(p.begin() + (std::ptrdiff_t)start, p.begin() + (std::ptrdiff_t)q.from + 1);
+                start = q.to;
+            }
+        }
+        out.emplace_back(p.begin() + (std::ptrdiff_t)start, p.end());
+    }
+    out.erase(std::remove_if(out.begin(), out.end(), [](const std::vector<int>& p) { return p.empty(); }), out.end());
+    return out;
+}
+
 void mv_role_trim(MvRoleScan& rs, std::vector<std::vector<int>>& runs)
 {
     std::vector<MvRoleLine>& L = rs.L;
@@ -363,6 +461,7 @@ void mv_role_trim(MvRoleScan& rs, std::vector<std::vector<int>>& runs)
         if (!r.empty())
             trimmed.push_back(r);
     };
+    std::vector<std::vector<int>> parts;
     for (std::vector<int> r : runs) {
         std::sort(r.begin(), r.end());
         if (k.entry_at_marking) {
@@ -389,40 +488,11 @@ void mv_role_trim(MvRoleScan& rs, std::vector<std::vector<int>>& runs)
                                         [&](const std::vector<int>& p) { return !any_mark(p); }),
                          pieces.end());
         }
-        if (k.split_lines) {
-            std::vector<std::vector<int>> split;
-            for (const std::vector<int>& p : pieces) {
-                if (!any_mark(p)) {
-                    split.push_back(p);
-                    continue;
-                }
-                std::vector<int> cur, hold;
-                for (int i : p) {
-                    if (!mark[(size_t)i]) {
-                        hold.push_back(i);
-                        continue;
-                    }
-                    if ((int)hold.size() >= k.split_lines) {
-                        split.push_back(cur);
-                        cur.clear();
-                    } else {
-                        cur.insert(cur.end(), hold.begin(), hold.end());
-                    }
-                    hold.clear();
-                    cur.push_back(i);
-                }
-                if ((int)hold.size() < k.split_lines)
-                    cur.insert(cur.end(), hold.begin(), hold.end());
-                split.push_back(cur);
-            }
-            pieces.clear();
-            for (std::vector<int>& p : split)
-                if (!p.empty())
-                    pieces.push_back(std::move(p));
-        }
-        for (const std::vector<int>& p : pieces)
-            trim(p);
+        for (std::vector<int>& p : pieces)
+            parts.push_back(std::move(p));
     }
+    for (const std::vector<int>& p : mv_role_align(rs, parts))
+        trim(p);
     runs = std::move(trimmed);
     std::vector<char> took((size_t)n, 0);
     auto take = [&] {

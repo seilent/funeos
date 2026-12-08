@@ -290,7 +290,6 @@ constexpr MvLook hud_look()
     k.engine = true;
     k.slots = 4;
     k.key_glyphs = 5;
-    k.split_lines = 3;
     k.entry_at_marking = true;
     k.end_at_marking = true;
     k.no_last_verse = true;

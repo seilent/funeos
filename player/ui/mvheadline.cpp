@@ -303,7 +303,6 @@ constexpr MvLook headline_look()
     k.entry_glyphs = 2;
     k.entry_lines = 2;
     k.join_sections = 2;
-    k.split_lines = 3;
     k.end_at_marking = true;
     k.tail_call = 2;
     k.twin_entry = true;

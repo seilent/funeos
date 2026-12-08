@@ -130,7 +130,6 @@ constexpr MvLook poster_look()
     k.intro_gap_ms = 10000;
     k.intro_over_chorus = true;
     k.entry_glyphs = 5;
-    k.split_lines = 2;
     k.pre_run = true;
     k.pre_end = true;
     k.pre_span_ms = 10800;

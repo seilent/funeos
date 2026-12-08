@@ -25,6 +25,9 @@ public:
     uint64_t length() const { return length_; }
     virtual const std::string& error() const { return err_; }
     virtual uint64_t end_slack() const { return 0; }
+    virtual void fade_out() {}
+    virtual void fade_back() {}
+    virtual bool route(bool) { return true; }
     bool dsd() const { return dsd_; }
     void set_seek(SeekData* data, bool exact)
     {

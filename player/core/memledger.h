@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <unistd.h>
 
 #include "../board/board.h"
@@ -185,6 +186,29 @@ inline long available_kb(const char* meminfo, bool* estimate = nullptr)
     auto keep = [low](long v) { return v - (v / 2 < low ? v / 2 : low); };
     long avail = kb[1] - low + keep(kb[2] + kb[3]) + keep(kb[4]);
     return avail > 0 ? avail : 0;
+}
+
+inline bool anon_swap_kb(const std::string& proc, long* anon, long* swap)
+{
+    long size, resident, shared;
+    FILE* f = fopen((proc + "/statm").c_str(), "r");
+    if (!f)
+        return false;
+    int n = fscanf(f, "%ld %ld %ld", &size, &resident, &shared);
+    fclose(f);
+    if (n != 3 || resident < shared)
+        return false;
+    *anon = (resident - shared) * (sysconf(_SC_PAGESIZE) / 1024);
+    *swap = 0;
+    f = fopen((proc + "/status").c_str(), "r");
+    if (!f)
+        return false;
+    char line[256];
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, "VmSwap: %ld", swap) == 1)
+            break;
+    fclose(f);
+    return true;
 }
 
 inline void start_line(const char* meminfo)

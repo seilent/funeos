@@ -3,7 +3,9 @@
 #include <cstdio>
 #include <cstring>
 #include <vector>
+#include "../../core/memledger.h"
 #include "decoder.h"
+#include "eq.h"
 #include "wavpack.h"
 
 namespace fa {
@@ -19,8 +21,19 @@ constexpr uint32_t kWvCallsPerRead = 16;
 constexpr uint32_t kWvHeap = 16 * 1024;
 constexpr uint32_t kWvDsdTables = 66 * 1024;
 constexpr uint32_t kWvHead = 32;
+constexpr uint32_t kWvMaxTerms = 16;
+constexpr uint32_t kWvHighMode = 3;
 
-std::atomic<uint32_t> g_wv_need_kb{0};
+std::atomic<uint32_t> g_wv_need_kb{0}, g_wv_resident_kb{0};
+
+long wv_room(long own)
+{
+    long anon = 0, swap = 0, live = fd::mem::anon_swap_kb("/proc/self", &anon, &swap) ? anon + swap : 0;
+    const fd::board::MemPlay& play = fd::board::kMemPlay;
+    return fd::board::kMem.gate_total_kb -
+           std::max(live - long(g_wv_resident_kb.load()) - own, play.plateau_kb + play.excursion_kb) -
+           long(g_wv_need_kb.load());
+}
 
 uint32_t le16(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8; }
 uint32_t le32(const uint8_t* p) { return le16(p) | le16(p + 2) << 16; }
@@ -39,10 +52,13 @@ struct WvIo {
     uint32_t wn = 0;
     bool body = false, opening = false, latched = false, failed = false, cut = false, first = false;
     const char* why = nullptr;
-    uint32_t f_samples = 0, f_flags = 0;
-    uint64_t f_cap = 0;
+    uint32_t f_samples = 0, f_flags = 0, f_terms = kWvMaxTerms, f_mode = kWvHighMode;
+    uint64_t f_cap = 0, f_size = 0, blk = 0, need_fixed = 0, resident_fixed = 0;
     int64_t f_index = 0, b_index = 0;
-    uint32_t b_samples = 0, heads = 0;
+    uint32_t b_samples = 0, b_flags = 0, b_terms = kWvMaxTerms, b_mode = kWvHighMode, heads = 0, want = 0;
+    uint32_t need_kb = 0, resident_kb = 0;
+    bool audio = false, f_body = false, counted = false, grow = false;
+    char note[80] = {};
 
     bool refuse(const char* reason)
     {
@@ -50,10 +66,38 @@ struct WvIo {
         why = reason;
         return false;
     }
+    void resident(uint64_t bytes)
+    {
+        g_wv_resident_kb -= resident_kb;
+        resident_kb = uint32_t(bytes / 1024);
+        g_wv_resident_kb += resident_kb;
+    }
+    bool claim(uint64_t size)
+    {
+        uint32_t need = uint32_t((need_fixed + size + 1023) / 1024);
+        if (grow && need > need_kb) {
+            uint32_t more = need - need_kb;
+            g_wv_need_kb += more;
+            long room = wv_room(0) + long(need);
+            if (long(need) > room) {
+                g_wv_need_kb -= more;
+                snprintf(note, sizeof note, "wavpack needs %u kB, over the room of %ld kB", need, room);
+                return refuse(note);
+            }
+            need_kb = need;
+        }
+        blk = size;
+        if (counted)
+            resident(resident_fixed + size);
+        return true;
+    }
     bool pass(const uint8_t* h, int64_t last)
     {
         uint64_t size = uint64_t(le32(h + 4)) + 8;
         uint32_t samples = le32(h + 20), flags = le32(h + 24);
+        audio = false;
+        if (counted)
+            resident(resident_fixed);
         if (!samples) {
             if (!first && size > kWvMetaMax)
                 return refuse("wavpack metadata block over 1024 kB");
@@ -62,28 +106,78 @@ struct WvIo {
                 why = "wavpack block cap";
                 return false;
             }
-            return true;
+            return claim(size);
         }
         uint64_t cap = uint64_t(samples) * ((flags & MONO_FLAG) ? 1 : 2) * 4 + kWvSlack;
         if (samples > kWvMaxBlock || (first && samples > f_samples))
             return refuse("wavpack block over the hold");
+        if (first && ((flags ^ f_flags) & (DSD_FLAG | MONO_FLAG)))
+            return refuse("wavpack block format changed");
         if ((flags & (INITIAL_BLOCK | FINAL_BLOCK)) != (INITIAL_BLOCK | FINAL_BLOCK))
             return refuse("wavpack over 2 channels");
         if (flags & FLOAT_DATA)
             return refuse("wavpack is float pcm");
         if (size > cap || (first && size > f_cap))
             return refuse("wavpack block cap");
+        if (!claim(size))
+            return false;
         int64_t index = int64_t(le32(h + 16)) | int64_t(h[10]) << 32;
         if (!first) {
             first = true;
             f_samples = samples;
             f_flags = flags;
             f_cap = cap;
+            f_size = size;
             f_index = index;
+            f_body = true;
         }
         b_index = index - f_index;
         b_samples = samples;
+        b_flags = flags;
+        b_terms = kWvMaxTerms;
+        b_mode = kWvHighMode;
+        audio = true;
+        want = uint32_t(size - kWvHead);
         heads++;
+        return true;
+    }
+    bool scan(const uint8_t* d, uint32_t n, bool whole)
+    {
+        uint32_t terms = 0, mode = 0, i = 0;
+        bool dsd = false;
+        while (whole && i + 2 <= n) {
+            uint32_t id = d[i], len = uint32_t(d[i + 1]) << 1, hd = 2;
+            if (id & ID_LARGE) {
+                if (i + 4 > n)
+                    break;
+                len += uint32_t(d[i + 2]) << 9 | uint32_t(d[i + 3]) << 17;
+                hd = 4;
+            }
+            if (len > n - i - hd || ((id & ID_ODD_SIZE) && !len))
+                break;
+            uint32_t size = len - ((id & ID_ODD_SIZE) ? 1 : 0);
+            if ((id & ID_UNIQUE) == ID_DECORR_TERMS) {
+                terms = size;
+            } else if ((id & ID_UNIQUE) == ID_DSD_BLOCK) {
+                dsd = true;
+                if (size >= 2)
+                    mode = d[i + hd + 1];
+            }
+            i += hd + len;
+        }
+        if (dsd && !(b_flags & DSD_FLAG))
+            return refuse("wavpack dsd block in a pcm block");
+        if (!whole || i != n) {
+            terms = kWvMaxTerms;
+            mode = kWvHighMode;
+        }
+        b_terms = terms;
+        b_mode = mode;
+        if (f_body) {
+            f_terms = terms;
+            f_mode = mode;
+            f_body = false;
+        }
         return true;
     }
     void keep(const uint8_t* d, uint32_t n)
@@ -130,6 +224,10 @@ int32_t wv_read(void* id, void* data, int32_t bcount)
     if (body || got < bcount || bcount > int32_t(kWvHead)) {
         io->cut = io->cut || (body && got < bcount);
         io->wn = 0;
+        if (!body && got < bcount && bcount <= int32_t(kWvHead) && io->counted)
+            io->resident(io->resident_fixed);
+        if (body && io->audio && !io->scan(d, uint32_t(got), got == bcount && uint32_t(bcount) == io->want))
+            return int32_t(got) - 1;
         return int32_t(got);
     }
     uint32_t c = uint32_t(bcount);
@@ -192,7 +290,8 @@ public:
         core_.reset();
         if (wpc_)
             WavpackCloseFile(wpc_);
-        g_wv_need_kb -= need_kb_;
+        g_wv_need_kb -= io_.need_kb;
+        g_wv_resident_kb -= io_.resident_kb;
     }
     bool open(Source* src, std::string& err) override
     {
@@ -271,6 +370,7 @@ public:
                 err = "wavpack dsd length unknown";
                 return false;
             }
+            dsd_rate_ = uint32_t(rate);
             fb_ = ch_;
         } else {
             fmt_.rate = WavpackGetSampleRate(wpc_);
@@ -280,14 +380,29 @@ public:
             length_ = total_;
             fb_ = frame_bytes(fmt_);
         }
-        hold_.resize(size_t(block_) * fb_);
+        uint64_t hold = uint64_t(block_) * fb_;
+        io_.need_fixed = hold + kWvScratch + kWvHeap + (dsd_ ? kWvDsdTables : 0);
+        io_.resident_fixed = hold + kWvScratch;
+        long need = long((io_.f_cap + io_.need_fixed + 1023) / 1024);
+        io_.need_kb = uint32_t(need);
+        g_wv_need_kb += io_.need_kb;
+        long room = wv_room(long(io_.f_size / 1024)) + need;
+        if (need > room) {
+            g_wv_need_kb -= io_.need_kb;
+            io_.need_kb = 0;
+            err = "wavpack needs " + std::to_string(need) + " kB, over the room of " + std::to_string(room) + " kB";
+            return false;
+        }
+        hold_.resize(size_t(hold));
         scratch_.resize(kWvScratch / 4);
         step_ = uint32_t(scratch_.size() / ch_);
-        uint64_t need = io_.f_cap + hold_.size() + kWvScratch + kWvHeap + (dsd_ ? kWvDsdTables : 0);
-        need_kb_ = uint32_t((need + 1023) / 1024);
-        g_wv_need_kb += need_kb_;
+        io_.blk = io_.f_size;
+        io_.counted = true;
+        io_.resident(io_.resident_fixed + io_.blk);
+        terms_ = io_.f_terms;
+        mode_ = io_.f_mode;
         if (dsd_) {
-            core_ = make_dsd_stream(dop_, ch_, uint32_t(rate), total_);
+            core_ = make_dsd_stream(dop_, ch_, dsd_rate_, total_);
             if (!core_->open(&bytes_, err))
                 return false;
             fmt_ = core_->format();
@@ -321,6 +436,31 @@ public:
         return int64_t(done);
     }
     bool seek(uint64_t frame) override { return core_ ? !failed_ && core_->seek(frame) : to(frame); }
+    void fade_out() override
+    {
+        if (!io_.counted)
+            return;
+        uint32_t need = uint32_t((io_.need_fixed + io_.blk + 1023) / 1024);
+        if (need < io_.need_kb) {
+            g_wv_need_kb -= io_.need_kb - need;
+            io_.need_kb = need;
+        }
+        io_.grow = true;
+    }
+    void fade_back() override
+    {
+        if (!io_.grow)
+            return;
+        uint32_t need = uint32_t((io_.f_cap + io_.need_fixed + 1023) / 1024);
+        g_wv_need_kb += need - io_.need_kb;
+        io_.need_kb = need;
+        io_.grow = false;
+    }
+    bool route(bool pipe) override
+    {
+        pipe_ = pipe;
+        return fits();
+    }
 
 private:
     class Bytes : public Source {
@@ -348,6 +488,31 @@ private:
         fail(why);
         return -1;
     }
+    bool fits()
+    {
+        const fd::board::WvCost& w = fd::board::kWvCost;
+        if (failed_ || !w.line)
+            return !failed_;
+        double load;
+        if (dsd_) {
+            if (mode_ != 0 && mode_ != 1 && mode_ != kWvHighMode) {
+                err_ = "wavpack dsd mode " + std::to_string(mode_);
+                failed_ = true;
+                return false;
+            }
+            double at = double(dsd_rate_) / 2822400 * ch_, dec = w.dsd[mode_ == kWvHighMode ? 2 : mode_] * at;
+            load = (fmt_.pad & kDopFlag) ? w.dop * at + dec : eq_fixed(pipe_, fmt_.rate, dsd_class(fmt_)) + dec;
+        } else {
+            load = eq_fixed(pipe_, fmt_.rate, 0) + (w.base + w.term * terms_) * fmt_.rate / 1000 * ch_;
+        }
+        if (load <= w.line)
+            return true;
+        err_ = dsd_ ? "wavpack dsd mode " + std::to_string(mode_) + " at " + std::to_string(dsd_rate_)
+                    : "wavpack " + std::to_string(terms_) + " terms at " + std::to_string(fmt_.rate);
+        err_ += " Hz is outside the decode budget";
+        failed_ = true;
+        return false;
+    }
     bool to(uint64_t frame)
     {
         if (failed_ || frame >= total_)
@@ -357,8 +522,6 @@ private:
         if (!WavpackSeekSample64(wpc_, int64_t(frame - frame % block_)) || io_.latched)
             return fail(io_.latched ? io_.why : "wavpack seek");
         int64_t at = WavpackGetSampleIndex64(wpc_);
-        if (io_.heads != heads)
-            end_ = io_.b_index + io_.b_samples;
         if (at < 0 || uint64_t(at) > frame)
             return fail("wavpack seek");
         errors_ = WavpackGetNumErrors(wpc_);
@@ -366,6 +529,12 @@ private:
         skip_ = uint32_t(frame - uint64_t(at));
         eof_ = false;
         err_.clear();
+        if (io_.heads != heads) {
+            end_ = io_.b_index + io_.b_samples;
+            terms_ = io_.b_terms;
+            mode_ = io_.b_mode;
+            fits();
+        }
         return true;
     }
     int64_t take(void* dst, int64_t n)
@@ -434,6 +603,12 @@ private:
                 if (!start)
                     return drop("wavpack block skipped");
                 end_ = io_.b_index + io_.b_samples;
+                terms_ = io_.b_terms;
+                mode_ = io_.b_mode;
+                if (!fits()) {
+                    ok_ = cnt_ = head_ = 0;
+                    return -1;
+                }
             }
             if (!got) {
                 if (start && (io_.heads == heads || io_.cut)) {
@@ -490,9 +665,9 @@ private:
     int64_t end_ = 0, tell_ = 0;
     uint64_t total_ = 0;
     uint32_t block_ = 0, step_ = 0, ch_ = 1, fb_ = 1, ok_ = 0, cnt_ = 0, head_ = 0, skip_ = 0, calls_ = 0, errors_ = 0;
-    uint32_t need_kb_ = 0;
+    uint32_t terms_ = 0, mode_ = 0, dsd_rate_ = 0;
     int bps_ = 0;
-    bool failed_ = false, eof_ = false;
+    bool failed_ = false, eof_ = false, pipe_ = false;
 };
 
 }

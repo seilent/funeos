@@ -601,7 +601,7 @@ const EqRateRow* eq_row(const EqSet* set, uint32_t rate, bool correction)
     return nullptr;
 }
 
-int eq_budget(bool pipe, uint32_t rate, int dsd)
+double eq_fixed(bool pipe, uint32_t rate, int dsd)
 {
     const fd::board::EqCost& c = fd::board::kEqCost;
     const double at[5] = {44100, 96000, 192000, 352800, 384000};
@@ -614,8 +614,13 @@ int eq_budget(bool pipe, uint32_t rate, int dsd)
         return v[4] * rate / at[4];
     };
     double dec = dsd ? c.dsd[std::min(dsd, 4) - 1] * rate / kDsdOut441 : c.pcm * rate / 1000;
-    double fixed = dec + curve(c.out) + (pipe ? curve(c.pipe) + c.ldac : 0);
-    double room = c.budget - fixed;
+    return dec + curve(c.out) + (pipe ? curve(c.pipe) + c.ldac : 0);
+}
+
+int eq_budget(bool pipe, uint32_t rate, int dsd)
+{
+    const fd::board::EqCost& c = fd::board::kEqCost;
+    double room = c.budget - eq_fixed(pipe, rate, dsd);
     if (room <= 0)
         return 0;
     return std::min(kEqSetBands, int(room / (c.band * rate / 1000)));

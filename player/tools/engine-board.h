@@ -22,6 +22,7 @@ constexpr uint32_t kLpaBufferMs = 0, kLpaPeriodMs = 0, kLpaNoStepMs = 0;
 constexpr bool kLpaSleep = false;
 constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 1572864, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3937428,
                          791700, 56972};
+constexpr MemPlay kMemPlay{10784, 2800};
 constexpr bool kMixerReadback = false;
 constexpr bool kMixerStrict = false;
 constexpr int kNosFilter = -1;
@@ -41,5 +42,6 @@ constexpr bool kOutPace = false;
 constexpr uint32_t kStreamMoovKb = 2048;
 constexpr bool kUsbDac = true;
 constexpr int kVolumeIndexDb2[] = {-255};
+constexpr WvCost kWvCost{0, 0, {0, 0, 0}, 0, 0};
 
 }

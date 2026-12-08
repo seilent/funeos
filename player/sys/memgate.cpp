@@ -82,29 +82,6 @@ int PageIn::run(int cap)
     return got;
 }
 
-bool anon_swap_kb(const std::string& proc, long* anon, long* swap)
-{
-    long size, resident, shared;
-    FILE* f = fopen((proc + "/statm").c_str(), "r");
-    if (!f)
-        return false;
-    int n = fscanf(f, "%ld %ld %ld", &size, &resident, &shared);
-    fclose(f);
-    if (n != 3 || resident < shared)
-        return false;
-    *anon = (resident - shared) * (sysconf(_SC_PAGESIZE) / 1024);
-    *swap = 0;
-    f = fopen((proc + "/status").c_str(), "r");
-    if (!f)
-        return false;
-    char line[256];
-    while (fgets(line, sizeof line, f))
-        if (sscanf(line, "VmSwap: %ld", swap) == 1)
-            break;
-    fclose(f);
-    return true;
-}
-
 bool MemGate::tick(int64_t ms, bool healthy)
 {
     if (off_ || !healthy || ++beats_ % kEvery != 0)
@@ -113,7 +90,7 @@ bool MemGate::tick(int64_t ms, bool healthy)
         over_ = 0;
     last_ = ms;
     long anon = 0, swap = 0;
-    if (!anon_swap_kb(p_.proc, &anon, &swap)) {
+    if (!mem::anon_swap_kb(p_.proc, &anon, &swap)) {
         over_ = 0;
         return false;
     }

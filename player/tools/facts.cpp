@@ -364,6 +364,17 @@ std::string fmt(const board::EqCost& v)
            fmt(v.pipe) + ",ldac=" + fmt(v.ldac) + ",budget=" + fmt(v.budget) + "}";
 }
 
+std::string fmt(const board::WvCost& v)
+{
+    return "{base=" + fmt(v.base) + ",term=" + fmt(v.term) + ",dsd=" + fmt(v.dsd) + ",dop=" + fmt(v.dop) + ",line=" +
+           fmt(v.line) + "}";
+}
+
+std::string fmt(const board::MemPlay& v)
+{
+    return "{plateau_kb=" + fmt(v.plateau_kb) + ",excursion_kb=" + fmt(v.excursion_kb) + "}";
+}
+
 std::string fmt(const board::MemBudget& v)
 {
     return "{gate=" + fmt(v.gate) + ",gate_total_kb=" + fmt(v.gate_total_kb) + ",gate_net_kb=" + fmt(v.gate_net_kb) +
@@ -446,7 +457,8 @@ int values()
     FD_TRAIT(kWifi24Only) FD_TRAIT(kWifiHelperMs) FD_TRAIT(kAicWifiHelperMs) FD_TRAIT(kWebPeers) FD_TRAIT(kSleep)
     FD_TRAIT(kLateStage) FD_TRAIT(kLdacSink) FD_TRAIT(kNumidMute) FD_TRAIT(kNumidPort) FD_TRAIT(kNumidFilter)
     FD_TRAIT(kMixerStrict) FD_TRAIT(kMixerReadback) FD_TRAIT(kMuteByVolume) FD_TRAIT(kVolumeLaw)
-    FD_TRAIT(kVolumeIndexDb2) FD_TRAIT(kVolumeCurve) FD_TRAIT(kVolumeFloorDb2) FD_TRAIT(kEqCost) FD_TRAIT(kPcmCleared)
+    FD_TRAIT(kVolumeIndexDb2) FD_TRAIT(kVolumeCurve) FD_TRAIT(kVolumeFloorDb2) FD_TRAIT(kEqCost) FD_TRAIT(kWvCost)
+    FD_TRAIT(kPcmCleared)
     FD_TRAIT(kUsbCleared) FD_TRAIT(kAdbdKick) FD_TRAIT(kUsbDac) FD_TRAIT(kOutputPortPcm) FD_TRAIT(kOutputPortDop)
     FD_TRAIT(kOutputPortOff) FD_TRAIT(kOutputPortLine) FD_TRAIT(kOutputPortCoax) FD_TRAIT(kCoaxCard)
     FD_TRAIT(kCoaxDevice)
@@ -466,8 +478,8 @@ int values()
     FD_TRAIT(kKeyOffBoundMs)
     FD_TRAIT(kKernels) FD_TRAIT(kUacFeedback) FD_TRAIT(kSdManaged)
     FD_TRAIT(kUsbRole) FD_TRAIT(kUsbComposite) FD_TRAIT(kUsbMaxPowerByMode)
-    FD_TRAIT(kMem) FD_TRAIT(kArtAhead) FD_TRAIT(kAheadFloorKb) FD_TRAIT(kAheadSwitchKb) FD_TRAIT(kAheadMarginKb)
-    FD_TRAIT(kCmaKb)
+    FD_TRAIT(kMem) FD_TRAIT(kMemPlay) FD_TRAIT(kArtAhead) FD_TRAIT(kAheadFloorKb) FD_TRAIT(kAheadSwitchKb)
+    FD_TRAIT(kAheadMarginKb) FD_TRAIT(kCmaKb)
     FD_TRAIT(kArtAskedFirst) FD_TRAIT(kArtPreload) FD_TRAIT(kSaverGroundCut) FD_TRAIT(kBackdropRows) FD_TRAIT(kMixBands)
     FD_TRAIT(kGround5)
     FD_TRAIT(kFlatRuns) FD_TRAIT(kMoveGroundCut) FD_TRAIT(kGroundInked) FD_TRAIT(kFuseRows) FD_TRAIT(kKeyPressWords)

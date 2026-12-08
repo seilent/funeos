@@ -138,6 +138,7 @@ constexpr bool kVolumeCurve = true;
 constexpr int kVolumeFloorDb2 = -141;
 constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},
                           10.4, 60};
+constexpr WvCost kWvCost{0, 0, {0, 0, 0}, 0, 0};
 constexpr bool kPcmCleared = true;
 constexpr bool kUsbCleared = false;
 constexpr bool kAdbdKick = true;
@@ -204,6 +205,7 @@ constexpr bool kUsbMaxPowerByMode = false;
 constexpr bool kSdManaged = false;
 constexpr MemBudget kMem{GateMode::Total, 268288, 96256, true, 67108864, 9437184, 2359296, 32, 4194304, 1048576, 262144,
                          0, 3937428, 791700, 3008636};
+constexpr MemPlay kMemPlay{0, 0};
 constexpr bool kArtAhead = false;
 constexpr long kAheadFloorKb = 9728;
 constexpr long kAheadSwitchKb = 5888;

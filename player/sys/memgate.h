@@ -20,8 +20,6 @@ struct PageIn {
     bool done() const { return at >= bytes; }
 };
 
-bool anon_swap_kb(const std::string& proc, long* anon, long* swap);
-
 template <bool Ledger> struct GateModeSlot {
     static constexpr board::GateMode mode = board::kMem.gate;
     static constexpr long net_kb = board::kMem.gate_net_kb;

@@ -1709,6 +1709,7 @@ void Engine::decode_loop()
     bool x_used = false;
     ReadAhead* tail_ra = nullptr;
     std::unique_ptr<Decoder> tail;
+    bool route_seen = dac_route();
     uint32_t tail_gen = 0;
     uint64_t tail_frame = 0;
     int32_t tail_gain = kUnityGain;
@@ -2266,9 +2267,16 @@ void Engine::decode_loop()
                 o->close_all();
                 return false;
             }
+            if (!d->route(!next_dac())) {
+                fprintf(stderr, "funeos: fade %s: %s, no fade\n", e.path.c_str(), d->error().c_str());
+                d.reset();
+                o->close_all();
+                return false;
+            }
             src->set_waiter(&dwait);
         }
         if (!d) {
+            dec->fade_out();
             fd::crash::PathScope at(e.path.c_str());
             o = ra == &ra_ ? &xra_ : &ra_;
             x_used = true;
@@ -2277,11 +2285,18 @@ void Engine::decode_loop()
                 fade_sd = slot_for(o, e);
                 d = make_decoder(o->current(), err, dop_.load(), fade_sd, e.exact);
             }
+            if (d && !d->route(!next_dac())) {
+                err = d->error();
+                d.reset();
+            }
+            if (!d && !err.empty())
+                fprintf(stderr, "funeos: fade %s: %s, no fade\n", e.path.c_str(), err.c_str());
             if (d && e.begin_ms && !d->seek(uint64_t(e.begin_ms) * d->format().rate / 1000))
                 d.reset();
         }
         if (!d || d->dsd() || !joinable(d->format(), dec->format()) || range_len(*d, e) < 2 * len) {
             d.reset();
+            dec->fade_back();
             o->close_all();
             return false;
         }
@@ -2334,6 +2349,9 @@ void Engine::decode_loop()
             if (m == kReadAgain)
                 continue;
             if (m <= 0) {
+                if (m < 0)
+                    fprintf(stderr, "funeos: fade %s: %s, fade cut\n", tail_ra->current_path().c_str(),
+                            tail->error().empty() ? "read failed" : tail->error().c_str());
                 x_eof = ended = true;
                 break;
             }
@@ -2464,6 +2482,10 @@ void Engine::decode_loop()
             dec = primed  ? std::move(handed)
                   : reuse ? std::move(keep_dec)
                           : make_decoder(ra->current(), err, dop_.load(), sd, queue[i].exact);
+            if (dec && !dec->route(!next_dac())) {
+                err = dec->error();
+                dec.reset();
+            }
             dec_sd = sd;
             auto stop_here = [&]() {
                 if (dec && cs && cs->timed()) {
@@ -2782,6 +2804,13 @@ void Engine::decode_loop()
             int64_t now = mono_ns();
             hold_seen = h;
             hold_until = h ? now + int64_t(int32_t(h - uint32_t(now / 1000000))) * 1000000 : 0;
+        }
+        if (bool on = dac_route(); on != route_seen) {
+            route_seen = on;
+            if (dec)
+                dec->route(!on);
+            if (tail)
+                tail->route(!on);
         }
         if (pending.on && !dec && !held && !live_tok) {
             Pending pd = pending;

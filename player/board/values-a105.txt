@@ -142,6 +142,7 @@ trait kVolumeIndexDb2 {-255,-141,-139,-137,-135,-133,-131,-129,-127,-125,-123,-1
 trait kVolumeCurve 1
 trait kVolumeFloorDb2 -141
 trait kEqCost {band=0.0096,pcm=0.0317,dsd={21.93,28.62,42.46,60.83},out={2.6,4.3,7.4,9.7,10.6},pipe={2.76,4.82,10,15.69,19.96},ldac=10.4,budget=60}
+trait kWvCost {base=0,term=0,dsd={0,0,0},dop=0,line=0}
 trait kPcmCleared 1
 trait kUsbCleared 1
 trait kAdbdKick 1
@@ -208,6 +209,7 @@ trait kUsbRole ""
 trait kUsbComposite ""
 trait kUsbMaxPowerByMode 0
 trait kMem {gate=Total,gate_total_kb=692224,gate_net_kb=194560,ledger=1,tiles=403701760,glyphs=12582912,glyphs_scaled=3145728,search=32,search_bytes=6291456,read_ahead=1048576,read_chunk=262144,prefetch=403701760,art_source=3937428,bt_art_source=791700,ram_kb=3979432}
+trait kMemPlay {plateau_kb=0,excursion_kb=0}
 trait kArtAhead 0
 trait kAheadFloorKb 9728
 trait kAheadSwitchKb 5888

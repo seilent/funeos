@@ -13749,7 +13749,7 @@ int main(int argc, char** argv)
     app.set_ahead_gate(gate.gate_kb());
     auto mem = [&st](long& anon, long& avail) {
         long swap = 0;
-        if (!anon_swap_kb("/proc/self", &anon, &swap))
+        if (!mem::anon_swap_kb("/proc/self", &anon, &swap))
             return false;
         anon += swap - st.all.held_kb();
         avail = mem::available_kb("/proc/meminfo");

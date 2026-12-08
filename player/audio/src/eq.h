@@ -128,6 +128,7 @@ struct EqSet {
 
 EqSet* build_eq_set(const EqProfile* profile, const EqProfile* correction = nullptr);
 const EqRateRow* eq_row(const EqSet* set, uint32_t rate, bool correction = false);
+double eq_fixed(bool pipe, uint32_t rate, int dsd);
 int eq_budget(bool pipe, uint32_t rate, int dsd);
 int32_t db_to_q(double db);
 

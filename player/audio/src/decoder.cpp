@@ -237,6 +237,17 @@ public:
     }
     bool open(Source*, std::string&) override { return true; }
     const std::string& error() const override { return err_.empty() && in_ ? in_->error() : err_; }
+    bool route(bool pipe) override { return !in_ || in_->route(pipe); }
+    void fade_out() override
+    {
+        if (in_)
+            in_->fade_out();
+    }
+    void fade_back() override
+    {
+        if (in_)
+            in_->fade_back();
+    }
     int64_t read(void* dst, uint32_t frames) override
     {
         if (!in_)

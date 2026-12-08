@@ -142,6 +142,7 @@ trait kVolumeIndexDb2 {-255}
 trait kVolumeCurve 1
 trait kVolumeFloorDb2 -132
 trait kEqCost {band=0.0096,pcm=0.0317,dsd={21.93,28.62,42.46,60.83},out={2.6,4.3,7.4,9.7,10.6},pipe={2.76,4.82,10,15.69,19.96},ldac=10.4,budget=60}
+trait kWvCost {base=0,term=0,dsd={0,0,0},dop=0,line=0}
 trait kPcmCleared 1
 trait kUsbCleared 1
 trait kAdbdKick 1
@@ -208,6 +209,7 @@ trait kUsbRole "/sys/devices/platform/tcs1421/tcs1421_cfg"
 trait kUsbComposite ""
 trait kUsbMaxPowerByMode 0
 trait kMem {gate=Total,gate_total_kb=24576,gate_net_kb=0,ledger=0,tiles=1572864,glyphs=1048576,glyphs_scaled=262144,search=4,search_bytes=0,read_ahead=1048576,read_chunk=262144,prefetch=0,art_source=3937428,bt_art_source=791700,ram_kb=56972}
+trait kMemPlay {plateau_kb=10784,excursion_kb=2800}
 trait kArtAhead 1
 trait kAheadFloorKb 9728
 trait kAheadSwitchKb 5888

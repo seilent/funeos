@@ -153,6 +153,7 @@ constexpr bool kVolumeCurve = true;
 constexpr int kVolumeFloorDb2 = -141;
 constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},
                           10.4, 60};
+constexpr WvCost kWvCost{0, 0, {0, 0, 0}, 0, 0};
 constexpr bool kPcmCleared = true;
 constexpr bool kUsbCleared = true;
 constexpr bool kAdbdKick = true;
@@ -226,6 +227,7 @@ constexpr long kCmaKb = 819200;
 constexpr MemBudget kMem =
     ram_budget({GateMode::Total, 0, 194560, true, 0, 0, 0, 32, 0, 1048576, 262144, 0, 3937428, 791700, 3979432}, kCmaKb,
                long(kStreamPoolChunks) * 64 + 2 * long(kStreamMoovKb) + 9085);
+constexpr MemPlay kMemPlay{0, 0};
 constexpr bool kArtAhead = false;
 constexpr long kAheadFloorKb = 9728;
 constexpr long kAheadSwitchKb = 5888;

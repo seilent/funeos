@@ -19,6 +19,14 @@ struct EqCost {
     double band, pcm, dsd[4], out[5], pipe[5], ldac, budget;
 };
 
+struct WvCost {
+    double base, term, dsd[3], dop, line;
+};
+
+struct MemPlay {
+    long plateau_kb, excursion_kb;
+};
+
 struct LedPwm {
     int red = 0, blue = 0;
     bool breathe = false;

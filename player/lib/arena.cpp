@@ -125,6 +125,19 @@ void Arena::reset()
     charge(this, map_, 0);
 }
 
+void Arena::rewind(size_t to)
+{
+    if (!base_ || to >= used_ || (to & (kAlign - 1)))
+        return;
+    size_t keep = (to + 4095) & ~(size_t)4095, top = (used_ + 4095) & ~(size_t)4095;
+    show(base_ + to, keep - to);
+    memset(base_ + to, 0, keep - to);
+    hide(base_ + to, (keep > used_ ? keep : used_) - to);
+    bool given = keep >= top || madvise(base_ + keep, top - keep, MADV_DONTNEED) == 0;
+    used_ = to;
+    charge(this, map_, given ? used_ : top);
+}
+
 void Arena::bind() { g_arena = this; }
 
 void Arena::unbind() { g_arena = nullptr; }

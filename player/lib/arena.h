@@ -34,6 +34,7 @@ public:
     const void* base() const { return base_; }
     size_t mapped() const { return map_; }
     void reset();
+    void rewind(size_t to);
     void bind();
     static void unbind();
     static Arena* bound();

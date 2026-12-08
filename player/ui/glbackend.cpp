@@ -1701,6 +1701,36 @@ bool GlBackend::pair_held(int key, uint32_t version) const
     return want == ov;
 }
 
+void GlBackend::pin_view(uint16_t layer, uint32_t version)
+{
+    int key = painted_key(layer);
+    if (!open_ || !key || key >= (int)paint_.size() || !paint_[(size_t)key].known)
+        return;
+    PaintedExt e = paint_[(size_t)key].e;
+    uint32_t id = gpu_painted_id(key, e.gen);
+    if (!table_.pin(key, id, version))
+        return;
+    e.version = version;
+    int bins = 0;
+    const uint8_t* in = table_.held_src(key, id, version) ? nullptr : ink(key, bins);
+    held_pins_.push_back({key, e, std::vector<uint8_t>(in, in + bins)});
+}
+
+void GlBackend::unpin_view()
+{
+    for (const HoldRec& h : held_pins_)
+        table_.unpin(h.key);
+    held_pins_.clear();
+}
+
+const GlBackend::HoldRec* GlBackend::hold_of(int key, uint32_t version) const
+{
+    for (const HoldRec& h : held_pins_)
+        if (h.key == key && h.e.version == version)
+            return &h;
+    return nullptr;
+}
+
 void GlBackend::paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget, int64_t allowance)
 {
     static const Frame none{};
@@ -1891,7 +1921,7 @@ bool GlBackend::Src::source(const Op& o, GlSrc& s) const
             !(kind == GpuKind::Master ? gl->master_source(ik, o, s) : gl->strip_source(ik, o, s)))
             return false;
     }
-    int key = (int)(s.slot & ~kGpuBandSrc);
+    int key = (int)(s.slot & ~(kGpuBandSrc | kGpuHeldSrc));
     if (s.snap && snap_twin(key) != key)
         if (const GpuLayer* l = gl->twins_->twin(o.layer);
             l && gl->table_.held(snap_twin(key), gpu_key((uint16_t)key, *l), l->ver)) {
@@ -2231,11 +2261,16 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
         s.hold = true;
         return true;
     }
-    Rect v = r.e.r;
+    const HoldRec* h = hold_of(key, o.version);
+    const PaintedExt& e = h ? h->e : r.e;
+    Rect v = e.r;
     s = GlSrc{(uint32_t)key, 0, 0, v.x1 - v.x0 + 2, v.y1 - v.y0 + 2, (double)v.x0 - 1, (double)v.y0 - 1, 1,
-              r.e.fmt == PaintedFmt::Cover ? GlFmt::Cover : GlFmt::Premul};
-    uint32_t id = gpu_painted_id(key, r.e.gen);
-    if (!held(key, id, o.version)) {
+              e.fmt == PaintedFmt::Cover ? GlFmt::Cover : GlFmt::Premul};
+    uint32_t id = gpu_painted_id(key, e.gen);
+    bool via_pin = h && open_ && p_->gpu_up() && table_.held_src(key, id, o.version);
+    if (via_pin) {
+        s.slot |= kGpuHeldSrc;
+    } else if (!held(key, id, o.version)) {
         if (by_id && o.stand && held(key, id, o.stand) && stand_runs(key, o)) {
             stand_used_ = true;
         } else {
@@ -2244,9 +2279,15 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
         }
     }
     uint16_t layer = layer_of(key);
-    if (!s.stale && !s.hold &&
-        (layer == kNpRest || layer == kTailNpRest1 || layer == kNpText0 || layer == kNpText0 + 1 || layer == kNpGlow))
+    if (s.stale || s.hold ||
+        !(layer == kNpRest || layer == kTailNpRest1 || layer == kNpText0 || layer == kNpText0 + 1 || layer == kNpGlow))
+        return true;
+    if (via_pin) {
+        s.bins = (int)h->ink.size();
+        s.ink = s.bins ? h->ink.data() : nullptr;
+    } else {
         s.ink = ink(key, s.bins);
+    }
     return true;
 }
 
@@ -2684,7 +2725,7 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
 {
     const PaintedExt& e = r.e;
     uint32_t id = gpu_painted_id(key, e.gen);
-    if (held(key, id, e.version))
+    if (held(key, id, e.version) || (table_.pinned(key) && table_.bufs(key) == 1))
         return;
     int w = e.r.x1 - e.r.x0, h = e.r.y1 - e.r.y0;
     int64_t bytes = (int64_t)w * h * (int64_t)sizeof(uint32_t), up_bytes = (int64_t)(w + 2) * (h + 2) * 4;
@@ -3016,7 +3057,8 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
         bool other = now(key, &st, true, nullptr, nullptr, &l1) && l1 == id;
         r.both = r.both || (!cur && !other);
     }
-    if (!r.have || r.dirty || (!r.both && held(key, id, r.ram)))
+    bool fresh = r.have && held(key, id, r.ram);
+    if (!r.have || r.dirty || ((!r.both || table_.pinned(key)) && fresh))
         return;
     GpuSlotSize slot = shape(key);
     if (r.t.w > slot.w || r.t.h > slot.h)
@@ -3027,7 +3069,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
     GpuSpan ts{&r.log, all, Rect{0, 0, r.t.w, r.t.h}, true};
     SlotDamage sd = ts.damage();
     GpuWrite wr;
-    if (!write(key, id, r.ram, r.both, wr, true, &sd))
+    if (!write(key, id, r.ram, r.both && !fresh && rows(key, id, r.ram) < 0, wr, true, &sd))
         return;
     SpanRows sr = span_rows(wr, r.t.w, r.t.h, slot, warm_end_ < 0 ? budget : std::min(budget, chunk), urow, ts.cols);
     int64_t c0 = warm_end_ < 0 ? 0 : prof::mono_ns();
@@ -3043,7 +3085,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
         copy_b_ = std::max(up, urow);
     }
     wrote(key, sr.dirty(r.t.w), sr.done, up, &sr.paid);
-    if (sr.done)
+    if (sr.done && !table_.pinned(key) && (wr.n > 1 || fresh))
         r.both = false;
     if ((sr.done || warm_end_ < 0) &&
         (layer == kNpText0 || layer == kNpText0 + 1 || layer == kNpRest || layer == kTailNpRest1))
@@ -3146,12 +3188,12 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
             }
         }
         bool early = picks[j].up > 0 || fresh_glow || (lay == kTailNpTicks && due);
-        picks[j].rank = picks[j].key == lead                            ? -3
-                        : gpu_key_def(picks[j].key).nostale             ? -2
-                        : early                                         ? -1
-                        : owed_before || seen                           ? 0
-                        : !whole(picks[j].key, id)                      ? 1
-                                                                      : 2;
+        picks[j].rank = picks[j].key == lead                                          ? -3
+                        : gpu_key_def(picks[j].key).nostale && (due || picks[j].warm) ? -2
+                        : early                                                       ? -1
+                        : owed_before || seen                                         ? 0
+                        : !whole(picks[j].key, id)                                    ? 1
+                                                                                    : 2;
     }
     int64_t left = std::max(paint_tick_, allowance), start = budget, took = 0;
     auto meets = [&](int key) {
@@ -3830,7 +3872,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             Op q = f.ops[at];
             if (at == miss_.op)
                 q.layer = miss_.layer;
-            int slot = at == miss_.op ? (int)(miss_.slot & ~kGpuBandSrc) : 0;
+            int slot = at == miss_.op ? (int)(miss_.slot & ~(kGpuBandSrc | kGpuHeldSrc)) : 0;
             held_.key = slot > 0 && slot < (int)recs_.size() && gpu_key_def(slot).piece ? slot : chain_key(q);
         }
         paths_.hold++;
@@ -4049,11 +4091,12 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                     blended += a;
                 if (list)
                     log_info("funeos: gl draw %s %d %u: op %u key %d fmt %u blend %u alpha %u clip %d,%d,%d,%d "
-                             "kpx %lld%s%s\n",
+                             "kpx %lld%s%s%s\n",
                              run.label, run.posts - 1, d, (unsigned)g.op,
-                             g.op == GlOp::Fill ? 0 : (int)(g.src[0] & ~kGpuBandSrc), (unsigned)g.fmt,
+                             g.op == GlOp::Fill ? 0 : (int)(g.src[0] & ~(kGpuBandSrc | kGpuHeldSrc)), (unsigned)g.fmt,
                              (unsigned)g.blend, g.alpha, c.x0, c.y0, c.x1, c.y1, (long long)(a / 1000),
-                             blend ? " blended" : "", g.op != GlOp::Fill && (g.src[0] & kGpuBandSrc) ? " band 1" : "");
+                             blend ? " blended" : "", g.op != GlOp::Fill && (g.src[0] & kGpuBandSrc) ? " band 1" : "",
+                             g.op != GlOp::Fill && (g.src[0] & kGpuHeldSrc) ? " held 1" : "");
                 linear += g.filter == GlFilter::Linear;
                 fills += g.op == GlOp::Fill;
             }

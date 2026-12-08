@@ -296,6 +296,7 @@ struct FrameSources {
     virtual bool paint(const Op&, Canvas&) const { return false; }
     virtual bool retained(const Op&, RetainedOps&) const { return false; }
     virtual bool extent(uint16_t, PaintedExt&) const { return false; }
+    virtual bool extent_at(uint16_t id, uint32_t version, PaintedExt& e) const;
     virtual Painted content(uint16_t, uint32_t, Canvas&, int, int, int) const { return Painted::Gone; }
     virtual bool covers(uint16_t) const { return false; }
     virtual Painted cover(uint16_t, uint32_t, uint8_t*, int, Rect, int, int) const { return Painted::Gone; }

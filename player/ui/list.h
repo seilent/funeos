@@ -146,7 +146,8 @@ public:
     int64_t due(int64_t now) const { return key_ >= 0 && until_ > now ? until_ : -1; }
     size_t bytes() const { return mask_.rot.capacity(); }
     int reach() const { return px(dilate_) + px(blur_); }
-    bool draw(Canvas& c, Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z, int64_t now);
+    bool draw(Canvas& c, Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z, int64_t now,
+              int a = 256);
     bool raster(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip);
     bool prepare(Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z = {});
     bool paint(Canvas& c, Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z, int a);

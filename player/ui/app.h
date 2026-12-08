@@ -3588,6 +3588,7 @@ private:
         bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
         int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override;
         bool extent(uint16_t id, PaintedExt& e) const override;
+        bool extent_at(uint16_t id, uint32_t v, PaintedExt& e) const override;
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
         bool covers(uint16_t id) const override;
         Painted cover(uint16_t id, uint32_t v, uint8_t* rows, int stride, Rect clip, int ox, int oy) const override;

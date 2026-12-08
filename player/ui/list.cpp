@@ -769,14 +769,14 @@ bool PressGlow::build(Fonts& f, const std::vector<GlowText>& t, size_t n, Rect c
 }
 
 bool PressGlow::draw(Canvas& c, Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z,
-                     int64_t now)
+                     int64_t now, int a)
 {
     if (key_ < 0)
         return true;
     ended_ = ended(now);
     if (!n || ended_)
         return true;
-    return paint(c, f, t, n, clip, z, alpha256(fx_mul(alpha_, level_at(now))));
+    return paint(c, f, t, n, clip, z, alpha256(fx_mul(alpha_, level_at(now))) * a >> 8);
 }
 
 fx PressGlow::level_at(int64_t now) const

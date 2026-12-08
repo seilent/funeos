@@ -573,6 +573,8 @@ public:
     uint32_t layer_held(uint16_t layer) const;
     bool stand_stalled() const { return stand_on_ && stand_idle_ >= kStandTicks; }
     bool pair_held(int key, uint32_t version) const;
+    void pin_view(uint16_t layer, uint32_t version);
+    void unpin_view();
     bool pane_held(int key, uint32_t layer, uint32_t version) const { return held(key, layer, version); }
     bool page_twin(int page) const { return twins_ && twins_->page_twin(page); }
     static constexpr bool rest_warm() { return true; }
@@ -820,6 +822,11 @@ private:
         int64_t named = 0;
         bool whole = false;
     };
+    struct HoldRec {
+        int key = 0;
+        PaintedExt e;
+        std::vector<uint8_t> ink;
+    };
     Try attempt(Frame& f, const FrameSources& src, Presenter& p, FrameHooks& h, const ShowOpts& o, GlStale& stale);
     Shown run(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o,
               const GlPostParts& parts);
@@ -885,6 +892,7 @@ private:
     bool stand_runs(int key, const Op& o) const;
     void take_ext(PaintRec& r, const PaintedExt& e);
     void stand_reset();
+    const HoldRec* hold_of(int key, uint32_t version) const;
     bool master_source(int key, const Op& o, GlSrc& s) const;
     bool strip_source(int key, const Op& o, GlSrc& s) const;
     void master_fit(int key, const LayerRef& r, uint32_t version);
@@ -955,6 +963,7 @@ private:
     std::vector<PaintRec> paint_;
     std::vector<MasterRec> master_;
     std::vector<uint16_t> pins_;
+    std::vector<HoldRec> held_pins_;
     std::vector<GroupRec> groups_;
     std::vector<std::vector<uint8_t>> ink_;
     int cut_ = kGlCutAll;

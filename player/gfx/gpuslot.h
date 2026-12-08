@@ -21,7 +21,7 @@ constexpr int gpu_fold_rows(const GpuSlotSize& s) { return s.fold ? (s.h + s.fol
 
 constexpr int gpu_alloc_h(const GpuSlotSize& s) { return s.fold ? gpu_fold_rows(s) + 2 : s.h; }
 
-constexpr uint32_t kGpuBandSrc = 1u << 15;
+constexpr uint32_t kGpuBandSrc = 1u << 15, kGpuHeldSrc = 1u << 14;
 
 constexpr int kGpuBands = 9;
 
@@ -108,6 +108,10 @@ public:
     const uint32_t* now(int slot, int* stride, bool other, Rect* owed, uint32_t* version,
                         uint32_t* layer = nullptr, bool* whole = nullptr) const;
     bool held(int slot, uint32_t layer, uint32_t version) const;
+    bool pin(int slot, uint32_t layer, uint32_t version);
+    void unpin(int slot);
+    bool pinned(int slot) const { return bound(slot) && slots_[slot - 1].pin >= 0; }
+    bool held_src(int slot, uint32_t layer, uint32_t version) const;
     int64_t owed_px(int slot, uint32_t layer, uint32_t version, int rows) const;
     uint32_t buf_id(int slot, int j) const;
     bool buf_sampled(int slot, int j, uint32_t done) const;
@@ -144,7 +148,7 @@ private:
     };
     struct Slot {
         Rec b[2];
-        int n = 2, n0 = 2, cur = -1, writing = -1, band = -1, pend = -1;
+        int n = 2, n0 = 2, cur = -1, writing = -1, band = -1, pend = -1, pin = -1;
         bool both = false, on = false, named = false, wrange = false;
         uint32_t wlayer = 0, wversion = 0;
         Rect wbase[2], wwait[2];

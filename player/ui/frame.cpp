@@ -2304,7 +2304,7 @@ bool member_owed(const Frame& f, int k, const FrameSources& src, const FrameScra
     if (src.layer(o.layer, l))
         return false;
     PaintedExt e;
-    return !src.extent(o.layer, e) || e.version != o.version || sc.owed[(size_t)k];
+    return !src.extent_at(o.layer, o.version, e) || e.version != o.version || sc.owed[(size_t)k];
 }
 
 void draw_members(const Frame& f, int i, int end, Surface ls, Rect clip, const FrameSources& src, FrameScratch& sc,
@@ -2690,7 +2690,8 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             if (!src.layer(o.layer, lr)) {
                 prof::Scope pp(prof::FramePainted);
                 bool held = false;
-                Painted r = src.extent(o.layer, e) ? painted_quad(q, e, t, oc, src, sc, held) : Painted::Gone;
+                Painted r =
+                    src.extent_at(o.layer, o.version, e) ? painted_quad(q, e, t, oc, src, sc, held) : Painted::Gone;
                 ok = ok && r == Painted::Done &&
                      (held || sc.twin_ref || (e.overlap && q.a < 256) || px_translate(q.xf));
                 if (r == Painted::Owed)
@@ -3942,6 +3943,8 @@ Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src,
         sc.walks = std::make_unique<FrameWalks>();
     return damage_of(prev, next, src, sc.walks->prev, sc.walks->next, out);
 }
+
+bool FrameSources::extent_at(uint16_t id, uint32_t, PaintedExt& e) const { return extent(id, e); }
 
 void DamageLog::add(uint32_t from, uint32_t to, Rect r) { add(from, to, &r, 1); }
 

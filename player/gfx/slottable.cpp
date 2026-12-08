@@ -61,7 +61,7 @@ int SlotTable::shrink(int slot, uint32_t done)
     if (!bound(slot))
         return -1;
     Slot& sl = slots_[slot - 1];
-    if (sl.n != 2 || sl.n0 != 1 || sl.cur < 0 || sl.band >= 0 || sl.pend >= 0 || sl.writing >= 0)
+    if (sl.n != 2 || sl.n0 != 1 || sl.cur < 0 || sl.band >= 0 || sl.pend >= 0 || sl.writing >= 0 || sl.pin >= 0)
         return -1;
     int o = 1 - sl.cur;
     if (!sl.b[o].whole || buf_sampled(slot, o, done))
@@ -103,13 +103,14 @@ int SlotTable::pick(const Slot& sl, uint32_t layer, uint32_t version, bool both,
     auto sampled = [&](const Rec& b) {
         return (b.last && (int32_t)(b.last - done) > 0) || (b.packed && id_busy(b.id, done));
     };
+    bool held_buf = sl.pin >= 0;
     if (both)
         return sampled(sl.b[0]) || (sl.n > 1 && sampled(sl.b[1])) ? -1 : 0;
-    if (band && sl.band >= 0 && sl.b[sl.band].layer == layer && sl.b[sl.band].version == version &&
-        !sl.b[sl.band].whole)
+    if (band && sl.band >= 0 && sl.band != sl.pin && sl.b[sl.band].layer == layer &&
+        sl.b[sl.band].version == version && !sl.b[sl.band].whole)
         return sl.band;
     for (int j = 0; j < sl.n; j++)
-        if ((j != sl.cur || sl.n == 1) && (!sampled(sl.b[j]) || (cells && sl.n == 1)))
+        if (j != sl.pin && (j != sl.cur || sl.n == 1 || held_buf) && (!sampled(sl.b[j]) || (cells && sl.n == 1)))
             return j;
     return -1;
 }
@@ -162,6 +163,7 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
             bs[nb++] = b.owed;
         return r.intersect(all).unite(b.owed);
     };
+    both = both && sl.pin < 0;
     int k = pick(sl, layer, version, both, band, done, cells);
     if (k < 0) {
         skips_++;
@@ -342,10 +344,43 @@ const uint32_t* SlotTable::now(int slot, int* stride, bool other, Rect* owed, ui
 
 bool SlotTable::held(int slot, uint32_t layer, uint32_t version) const
 {
-    if (!layer || slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].cur < 0)
+    if (!layer || slot < 1 || slot > (int)slots_.size())
         return false;
-    const Rec& b = slots_[slot - 1].b[slots_[slot - 1].cur];
-    return b.whole && b.layer == layer && b.version == version;
+    const Slot& sl = slots_[slot - 1];
+    auto at = [&](int j) { return j >= 0 && sl.b[j].whole && sl.b[j].layer == layer && sl.b[j].version == version; };
+    return at(sl.cur) || at(sl.pin);
+}
+
+bool SlotTable::pin(int slot, uint32_t layer, uint32_t version)
+{
+    if (!layer || !bound(slot))
+        return false;
+    Slot& sl = slots_[slot - 1];
+    auto at = [&](int j) { return j >= 0 && sl.b[j].whole && sl.b[j].layer == layer && sl.b[j].version == version; };
+    sl.pin = at(sl.cur) ? sl.cur : -1;
+    for (int j = 0; j < sl.n && sl.pin < 0; j++)
+        if (at(j))
+            sl.pin = j;
+    return sl.pin >= 0;
+}
+
+void SlotTable::unpin(int slot)
+{
+    if (slot < 1 || slot > (int)slots_.size())
+        return;
+    Slot& sl = slots_[slot - 1];
+    if (sl.pin >= 0 && sl.pin != sl.cur && sl.cur >= 0 && !sl.b[sl.cur].whole && sl.b[sl.pin].whole)
+        sl.cur = sl.pin;
+    sl.pin = -1;
+}
+
+bool SlotTable::held_src(int slot, uint32_t layer, uint32_t version) const
+{
+    if (!layer || !pinned(slot))
+        return false;
+    const Slot& sl = slots_[slot - 1];
+    const Rec& b = sl.b[sl.pin];
+    return sl.pin != sl.cur && b.whole && b.layer == layer && b.version == version;
 }
 
 int64_t SlotTable::owed_px(int slot, uint32_t layer, uint32_t version, int rows) const
@@ -414,6 +449,7 @@ void SlotTable::drop(int slot, int j)
     b.layer = b.version = 0;
     b.rows = b.first = 0;
     sl.band = sl.band == j ? -1 : sl.band;
+    sl.pin = sl.pin == j ? -1 : sl.pin;
     if (sl.pend == j) {
         sl.pend = -1;
         sl.named = false;
@@ -462,10 +498,12 @@ bool SlotTable::resolve(GlFrameCmd& c)
     for (uint32_t d = 0; d < c.count; d++)
         for (int k = 0; k < gl_srcs(c.draws[d].op); k++) {
             uint32_t src = c.draws[d].src[k];
-            int sl = (int)(src & ~kGpuBandSrc);
+            int sl = (int)(src & ~(kGpuBandSrc | kGpuHeldSrc));
             if (sl < 1 || sl > (int)slots_.size())
                 return false;
-            int j = src & kGpuBandSrc ? slots_[sl - 1].band : slots_[sl - 1].cur;
+            int j = src & kGpuBandSrc   ? slots_[sl - 1].band
+                    : src & kGpuHeldSrc ? slots_[sl - 1].pin
+                                        : slots_[sl - 1].cur;
             if (j < 0)
                 return false;
             used_[d][k] = &slots_[sl - 1].b[j];

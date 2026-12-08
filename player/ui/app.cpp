@@ -30845,6 +30845,12 @@ bool App::AppSrc::extent(uint16_t id, PaintedExt& e) const
     return s && s->extent(id, e);
 }
 
+bool App::AppSrc::extent_at(uint16_t id, uint32_t v, PaintedExt& e) const
+{
+    const FrameSources* s = of(id);
+    return s && s->extent_at(id, v, e);
+}
+
 Painted App::AppSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const
 {
     const FrameSources* s = of(id);

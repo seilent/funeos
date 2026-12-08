@@ -225,6 +225,7 @@ public:
         kSitePadTitle,
         kSitePadRing,
         kSiteLandKept,
+        kSiteDropView,
         kSites
     };
     static constexpr const char* kSiteName[] = {"invalidate", "full_redraw", "next_changed", "sync", "track_changed",
@@ -246,7 +247,7 @@ public:
                                                 "favorite_changed", "step_backdrop", "step_end_idle",
                                                 "step_end_backdrop", "step_end_press", "step_end_glow",
                                                 "step_end_slide", "content_glow", "shot_album",
-                                                "pad_plain", "pad_title", "pad_ring", "land_kept"};
+                                                "pad_plain", "pad_title", "pad_ring", "land_kept", "drop_view"};
     static_assert(std::size(kSiteName) == kSites);
     void invalidate(const char* site, bool full = false)
     {
@@ -263,7 +264,7 @@ public:
 
     void render(Canvas& c, int64_t now, bool hide_focus, bool backdrop = true,
                 uint32_t under = palette(dark_scheme()).bg, NpParts parts = {}, Rect band = kScreen);
-    enum class OpsMode : uint8_t { Shown, Covered, Bare };
+    enum class OpsMode : uint8_t { Shown, Covered, Bare, Held, Ground };
     void step(int64_t now);
     void cover_ahead(int64_t now);
     void set_covers_ahead(bool on) { covers_ahead_ = on; }
@@ -310,9 +311,15 @@ public:
     int np_gap_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const;
     Rect status_rect() const;
     Rect status_box() const;
-    void ops(Frame& f, OpsMode m, uint16_t first) const;
+    void ops(Frame& f, OpsMode m, uint16_t first, int alpha = 256, bool glow = true) const;
     bool np_layer(uint16_t id, LayerRef& r) const;
     bool np_extent(uint16_t id, PaintedExt& e) const;
+    bool np_extent_at(uint16_t id, uint32_t v, PaintedExt& e) const;
+    static constexpr int kHeldLayers = 5;
+    void hold_view(bool glow);
+    void drop_view();
+    bool view_held() const { return held_view_.on; }
+    int held_layers(uint16_t* layer, uint32_t* ver, int cap) const;
     Painted np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
     void np_kept(uint16_t id, uint32_t v);
     void wake_bands(Rect* out) const;
@@ -976,7 +983,8 @@ private:
     }
     bool nout_at(int64_t now) const { return slide_held(now) ? held_nout_ : no_output_shown(); }
     Rect bar_rect() const;
-    void draw_rings(Canvas& c, int64_t now, bool hide_focus, bool rest = false);
+    struct RestLook;
+    void draw_rings(Canvas& c, int64_t now, bool hide_focus, const RestLook* rest = nullptr);
     void draw_status_bar(Canvas& c, int64_t now);
     PlayState status_play() const;
     void toggle_ring(int i, int64_t now);
@@ -1295,6 +1303,25 @@ private:
     };
     RestLook rest_look(int64_t now);
     int rest_damage(const RestLook& a, const RestLook& b, Rect* out) const;
+    struct Drop {
+        std::string artist, album, title, from;
+        fx ppu = 0;
+        int flags = -1, drop = 0, lift = 0, down = 0, art = 0;
+    };
+    struct HeldView {
+        bool on = false, variant = false;
+        int text_slot = 0, cover = -1, glow_key = -1, n = 0;
+        int64_t at = 0;
+        Shown shown;
+        Ticks ticks;
+        StatusSeen status;
+        RestLook rest;
+        Drop drop;
+        uint16_t id[kHeldLayers] = {};
+        PaintedExt ext[kHeldLayers];
+        std::vector<Op> ops;
+    } held_view_;
+    const HeldView* held_at(uint16_t id, uint32_t v) const;
     int rest_boxes(Rect* out) const;
     void rest_add(const Rect* parts, int n);
     void pend_step(int64_t now);
@@ -1327,11 +1354,6 @@ private:
     const Image* bd_px_[kBdFrames] = {};
     mutable std::weak_ptr<const Image> bd_ring_[kBdFrames - 1];
     mutable uint32_t bd_ring_ver_[kBdFrames - 1] = {};
-    struct Drop {
-        std::string artist, album, title, from;
-        fx ppu = 0;
-        int flags = -1, drop = 0, lift = 0, down = 0, art = 0;
-    };
     mutable Drop drops_[2];
     mutable int drop_slot_ = 0;
     Drop drop_hold_;
@@ -1398,6 +1420,7 @@ struct NpSrc : FrameSources {
     bool layer(uint16_t id, LayerRef& r) const override { return np && np->np_layer(id, r); }
     bool retained(const Op& o, RetainedOps& out) const override { return np && np->np_retained(o, out); }
     bool extent(uint16_t id, PaintedExt& e) const override { return np && np->np_extent(id, e); }
+    bool extent_at(uint16_t id, uint32_t v, PaintedExt& e) const override { return np && np->np_extent_at(id, v, e); }
     bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override
     {
         return np && (np->np_damage(id, v0, v1, r) || (kQuadDim && np->np_gap(id, v0, v1, r)));

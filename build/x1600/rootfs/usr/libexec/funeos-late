@@ -8,6 +8,9 @@ card=hibysoundcard
 rows=
 radio=
 radio_pid=
+zone=
+irc=0
+zrow=
 aud=
 aud_pid=
 left=
@@ -35,8 +38,9 @@ item() {
     hit=0
     bounded_run $late_s kmsg /dev/null stuck "$@" || rc=$?
     [ $hit = 0 ] || rc=124
+    irc=$rc
     rec "$name end $rc"
-    [ $rc = 0 ] || [ $hit = 1 ] || kmsg "$name rc $rc"
+    [ $rc = 0 ] || [ $hit = 1 ] || [ "$name" = "$zrow" ] || kmsg "$name rc $rc"
     rows="$rows$name $rc
 "
 }
@@ -94,6 +98,19 @@ aic8800() {
     esac
     echo "$soc $id AIC8800D40" > "$t/funeos.aic8800.tmp" && mv -f "$t/funeos.aic8800.tmp" "$t/funeos.aic8800" ||
         kmsg "funeos.aic8800 not written"
+}
+
+zone_read() {
+    local l
+    zrow=$1
+    zone=
+    while read -r l; do
+        zone="$zone${zone:+; }$l"
+    done 2> /dev/null < "$r/proc/buddyinfo"
+}
+
+zone_say() {
+    [ "$2" = 0 ] || kmsg "$1 rc $2, buddyinfo at the load's start: ${zone:-unread}"
 }
 
 radio_check() {
@@ -156,6 +173,7 @@ radio_end() {
     local rc=0
     wait "$radio_pid" || rc=$?
     rec "$radio end $rc"
+    zone_say "$radio" $rc
     radio_check "$radio"
     rows="$rows$radio-end $rc
 "
@@ -178,11 +196,13 @@ if cd "$r/module_driver"; then
             radio) [ -z "$soc" ] || continue ;;
             aicradio) [ -n "$soc" ] || continue; flag=radio ;;
         esac
+        [ "$flag" != radio ] || zone_read "$f"
         item "$f" nice -n 10 sh "$f"
         if [ "$flag" = radio ] && [ $hit = 1 ]; then
             radio=$f
             radio_pid=$bounded_pid
         elif [ "$flag" = radio ]; then
+            zone_say "$f" $irc
             radio_check "$f"
         fi
     done < "$r/etc/funeos/modules.order"

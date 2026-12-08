@@ -3264,8 +3264,9 @@ void SdMachine::check_end()
     bool dirty = false;
     static const char* const kFound[] = {"bad_bpb",    "media_both", "media_fat1",    "revisit",     "into_free",
                                          "through_bad", "short_chain", "start_range", "start0_size", "range_reached",
-                                         "depth",      "lost",       "lost_chains",   "range_lost",  "long_chain",
-                                         "long_svc",   "long_art",   "size0_start"};
+                                         "depth",      "art_drop",   "art_cut",       "lost",        "lost_chains",
+                                         "range_lost", "long_chain", "long_svc",      "long_art",    "size0_start",
+                                         "erased",     "erased_art"};
     for (size_t a = res.find('\n'); a != std::string::npos && a + 1 < res.size();) {
         size_t b = res.find('\n', a + 1);
         std::string line = res.substr(a + 1, (b == std::string::npos ? res.size() : b) - a - 1);

@@ -86,7 +86,7 @@ struct FatCheck {
     uint32_t free = 0, bad = 0, fat2_sectors = 0;
     bool fsinfo_sig = false, fsinfo_free = false, fsinfo_next = false, backup_boot = false, backup_fsinfo = false;
     uint32_t revisit = 0, into_free = 0, through_bad = 0, short_chain = 0, start_range = 0, start0_size = 0;
-    uint32_t range_reached = 0, depth = 0;
+    uint32_t range_reached = 0, depth = 0, art_drop = 0, art_cut = 0, erased = 0, erased_art = 0;
     bool bad_bpb = false, media_both = false, media_fat1 = false;
     uint32_t lost = 0, lost_chains = 0, range_lost = 0, long_chain = 0, long_svc = 0, long_art = 0, size0_start = 0;
     uint32_t range[64] = {};

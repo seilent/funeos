@@ -98,10 +98,17 @@ struct Buf {
 };
 
 struct Level {
-    uint32_t cluster, block, next;
-    bool scanned;
+    uint32_t cluster, block, next, zeros;
+    bool scanned, first;
     uint8_t place, sum, name, seen;
     uint8_t subs[kUnit / 32 / 8];
+};
+
+constexpr uint32_t kLfnMax = 20;
+
+struct Slot {
+    uint64_t off;
+    uint8_t e[32];
 };
 
 enum : uint8_t { kAtOther, kAtCard, kAtSvc, kAtArt };
@@ -126,8 +133,10 @@ struct List {
 
 struct Scan {
     List lost, mirror, heads, tail, into;
-    uint32_t ends[kFatFixHeads], from[kFatFixHeads], longs = 0;
+    uint32_t ends[kFatFixHeads], from[kFatFixHeads], slots = 0, longs = 0;
     uint32_t order[kFatFixHeads], orders = 0;
+    Slot del[kFatFixHeads * (kLfnMax + 1)];
+    uint32_t dels = 0;
     bool entry1 = false, lostdir = false, cycle = false;
     const char* veto = nullptr;
     bool make(FatAlloc& a)
@@ -143,7 +152,15 @@ struct Scan {
         tail.b.drop(a);
         into.b.drop(a);
     }
-    uint32_t cuts() const { return longs < kFatFixHeads ? longs : kFatFixHeads; }
+    uint32_t cuts() const { return slots < kFatFixHeads ? slots : kFatFixHeads; }
+    void end(uint32_t keep, uint32_t at)
+    {
+        if (slots < kFatFixHeads) {
+            ends[slots] = keep;
+            from[slots] = at;
+        }
+        slots++;
+    }
 };
 
 class Checker {
@@ -212,6 +229,7 @@ private:
     bool lost_at(uint32_t c) const;
     void file(uint32_t start, uint32_t size, uint8_t place);
     bool enter(uint32_t start, uint8_t place);
+    bool drop(const Level& l, uint32_t i, const uint8_t* e);
     bool load(const Level& l, uint32_t* n);
     bool scan(Level& l, uint32_t n);
     uint64_t unit_off(const Level& l) const;
@@ -462,12 +480,10 @@ void Checker::file(uint32_t start, uint32_t size, uint8_t place)
             c_.long_art++;
         else
             c_.long_svc++;
-        if (scan_ && scan_->longs < kFatFixHeads) {
-            scan_->ends[scan_->longs] = keep;
-            scan_->from[scan_->longs] = from;
-        }
-        if (scan_)
+        if (scan_) {
+            scan_->end(keep, from);
             scan_->longs++;
+        }
     }
 }
 
@@ -492,8 +508,9 @@ bool Checker::enter(uint32_t start, uint8_t place)
     }
     Level& l = stack_.p[++top_];
     l.cluster = start;
-    l.block = 0;
+    l.block = l.zeros = 0;
     l.scanned = false;
+    l.first = true;
     l.place = place;
     l.name = l.seen = 0;
     return true;
@@ -608,8 +625,13 @@ bool Checker::scan(Level& l, uint32_t n)
         memset(hit_[top_], 0, sizeof hit_[0]);
     if (top_ == 1)
         memset(art_hit_, 0, sizeof art_hit_);
+    bool live = false, wiped = false;
     for (uint32_t i = 0; i < n && !stop_; i++) {
         const uint8_t* e = unit_.p + (size_t)i * 32;
+        if (e[0] && e[0] != 0xE5) {
+            live = true;
+            wiped = wiped || e[11] == 0xFF;
+        }
         int k = !look ? 0 : top_ == 0 ? named(l, e, kCards, 1) : named(l, e, kTiers, 2);
         bool hit = k && !(l.seen >> (k - 1) & 1);
         if (k)
@@ -624,9 +646,61 @@ bool Checker::scan(Level& l, uint32_t n)
             file(entry_start(e, g_.bits), le32(e + 28), l.place);
         }
     }
+    bool zero = !live && l.cluster;
+    bool dots = n >= 2 && !memcmp(unit_.p, ".          ", 11) && !memcmp(unit_.p + 32, "..         ", 11);
+    for (size_t b = 0; zero && b < (size_t)n * 32; b++)
+        zero = !unit_.p[b];
+    uint32_t erased = wiped || (l.first && !dots);
+    if (!erased && zero) {
+        l.zeros++;
+    } else if (live) {
+        erased += l.zeros;
+        l.zeros = 0;
+    }
+    l.first = false;
+    if (l.place == kAtArt && top_ >= 3)
+        c_.erased_art += erased;
+    else
+        c_.erased += erased;
     l.scanned = true;
     l.next = 0;
     return !stop_;
+}
+
+bool Checker::drop(const Level& l, uint32_t i, const uint8_t* e)
+{
+    uint32_t back = i < kLfnMax ? i : kLfnMax, run = 0;
+    uint8_t got[(kLfnMax + 1) * 32];
+    const uint8_t* p = unit_.p + (size_t)(i - back) * 32;
+    uint64_t at = unit_off(l) + (uint64_t)(i - back) * 32;
+    if (held_ != top_) {
+        size_t m = ((size_t)back + 1) * 32;
+        if (!walked(m, false) || !read(at, got, m))
+            return false;
+        p = got;
+    }
+    uint8_t sum = alias_sum(e);
+    bool more = true;
+    for (uint32_t j = 1; j <= back && more; j++) {
+        const uint8_t* x = p + (size_t)(back - j) * 32;
+        if (x[11] != 0x0F || x[13] != sum || (x[0] & 0xBF) != j)
+            more = false;
+        else if (x[0] & 0x40)
+            run = j;
+        more = more && !run;
+    }
+    if (more && back == i) {
+        c_.into_free++;
+        return true;
+    }
+    if (scan_ && c_.art_drop < kFatFixHeads)
+        for (uint32_t j = 0; j <= run; j++) {
+            Slot& s = scan_->del[scan_->dels++];
+            s.off = at + (uint64_t)(back - j) * 32;
+            memcpy(s.e, j ? p + (size_t)(back - j) * 32 : e, 32);
+        }
+    c_.art_drop++;
+    return true;
 }
 
 void Checker::phase_d()
@@ -645,8 +719,8 @@ void Checker::phase_d()
     top_ = 0;
     Level& root = stack_.p[0];
     root.cluster = g_.bits == 32 ? g_.root_cluster : 0;
-    root.block = 0;
-    root.scanned = false;
+    root.block = root.zeros = 0;
+    root.scanned = root.first = false;
     root.place = kAtOther;
     root.name = root.seen = 0;
     reached_ = 0;
@@ -689,7 +763,15 @@ void Checker::phase_d()
                 place = top_ == 0 ? kAtCard : kAtSvc;
             else if (top_ == 1 && (art_hit_[i >> 3] >> (i & 7) & 1))
                 place = kAtArt;
-            enter(entry_start(e, g_.bits), place);
+            uint32_t s = entry_start(e, g_.bits), v = 1;
+            if (place == kAtArt && top_ >= 2 && s >= 2 && s < g_.max_cluster && !b_bits_.get(s) && !fat(s, &v))
+                return;
+            if (v == 0) {
+                if (!drop(l, i, e))
+                    return;
+                continue;
+            }
+            enter(s, place);
             continue;
         }
         l.scanned = false;
@@ -702,6 +784,18 @@ void Checker::phase_d()
         if (!step(&c, &end) || end) {
             if (stop_)
                 return;
+            top_--;
+            continue;
+        }
+        uint32_t v = 1;
+        if (l.place == kAtArt && top_ >= 3 && !fat(c, &v))
+            return;
+        if (v == 0) {
+            b_bits_.clear(c);
+            reached_--;
+            c_.art_cut++;
+            if (scan_)
+                scan_->end(l.cluster, scan_->tail.n);
             top_--;
             continue;
         }
@@ -953,10 +1047,11 @@ void Checker::run()
         phase_l();
     if (!stop_ && scan_ && c_.lost && scan_->lost.n <= kFatFixClusters && scan_->heads.n <= kFatFixHeads)
         heads();
+    bool broken = c_.blocking() || c_.art_drop || c_.art_cut;
     if (stop_)
-        c_.exit = stop_ != kFatMismatch && c_.blocking() ? kFatBlocking : stop_;
+        c_.exit = stop_ != kFatMismatch && broken ? kFatBlocking : stop_;
     else
-        c_.exit = c_.blocking() ? kFatBlocking : c_.report() ? kFatReport : kFatClean;
+        c_.exit = broken ? kFatBlocking : c_.report() ? kFatReport : kFatClean;
 }
 
 }
@@ -2210,7 +2305,7 @@ void Repair::repair(Checker& ck, Scan& scan)
     if (c_.long_chain || c_.size0_start || c_.backup_boot || c_.fsinfo_sig || c_.media_both || c_.media_fat1)
         return refuse("veto");
     if (scan.lost.n > kFatFixClusters || scan.lost.n + scan.mirror.n + scan.tail.n > kFatFixClusters ||
-        scan.heads.n > kFatFixHeads || scan.longs > kFatFixHeads)
+        scan.heads.n > kFatFixHeads || scan.slots > kFatFixHeads)
         return refuse("cap");
     if (scan.veto || scan.cycle)
         return refuse("veto");
@@ -2231,7 +2326,7 @@ void Repair::repair(Checker& ck, Scan& scan)
     targets_.insert(targets_.end(), scan.mirror.begin(), scan.mirror.end());
     targets_.insert(targets_.end(), scan.tail.begin(), scan.tail.end());
     std::sort(targets_.begin(), targets_.end());
-    ends_.assign(scan.ends, scan.ends + scan.longs);
+    ends_.assign(scan.ends, scan.ends + scan.slots);
     entry1_ = c_.dirty_fat1 || scan.entry1;
     int es = g.bits / 8;
     uint8_t e1[4] = {};
@@ -2802,6 +2897,8 @@ std::string fat_results(const FatCheck& c)
     n("start0_size", c.start0_size);
     n("range_reached", c.range_reached);
     n("depth", c.depth);
+    n("art_drop", c.art_drop);
+    n("art_cut", c.art_cut);
     n("lost", c.lost);
     n("lost_chains", c.lost_chains);
     n("range_lost", c.range_lost);
@@ -2809,6 +2906,8 @@ std::string fat_results(const FatCheck& c)
     n("long_svc", c.long_svc);
     n("long_art", c.long_art);
     n("size0_start", c.size0_start);
+    n("erased", c.erased);
+    n("erased_art", c.erased_art);
     n("fat2_sectors", c.fat2_sectors);
     n("fsinfo_sig", c.fsinfo_sig);
     n("fsinfo_free", c.fsinfo_free);

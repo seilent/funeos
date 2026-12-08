@@ -1699,15 +1699,14 @@ void Engine::output_loop()
             tb_block(w, frames);
             if (row) {
                 int32_t pre = row->preamp_q;
-                if (pre_cur >= 0 && pre_cur < pre)
+                bool ramp = pre_cur >= 0 && pre_cur < pre;
+                if (ramp)
                     gain_ramp(pre_cur, pre, w, frames, ch);
-                else if (pre != (1 << kCoefFrac))
-                    gain_run(pre, w, samples);
                 pre_cur = pre;
-                eq_run(*row, eqst, w, frames, ch);
+                eq_run(*row, eqst, w, frames, ch, ramp ? kUnityGain : pre);
             } else if (pre_cur >= 0 && !dop) {
-                if (pre_cur < (1 << kCoefFrac))
-                    gain_ramp(pre_cur, 1 << kCoefFrac, w, frames, ch);
+                if (pre_cur < kUnityGain)
+                    gain_ramp(pre_cur, kUnityGain, w, frames, ch);
                 pre_cur = -1;
             }
             wd_block(w, frames);

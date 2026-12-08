@@ -2028,10 +2028,13 @@ Painted painted_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, const Fr
     c.set_clip(Rect{s.x0 + ox, s.y0 + oy, s.x1 + ox, s.y1 + oy}.intersect(oc).intersect(t.clip));
     if (c.clip().empty())
         return Painted::Done;
-    if (!e.copy || !sc.copies)
+    if (!e.copy || !sc.copies) {
+        sc.inplace++;
         return src.content(q.layer, q.version, c, ox, oy, q.a);
+    }
     if (t.m || q.version != e.version) {
         sc.copy_direct++;
+        sc.inplace++;
         return src.content(q.layer, q.version, c, ox, oy, q.a);
     }
     Rect cr = c.clip();
@@ -2663,7 +2666,7 @@ size_t FrameScratch::bytes() const
     for (const Level& l : lv)
         n += l.px.capacity() * sizeof(Pix) + l.m.capacity();
     n += twin.px.capacity() * sizeof(Pix) + twin.m.capacity();
-    n += (copy_px.capacity() + copy_under.capacity()) * sizeof(Pix);
+    n += kept_bytes();
     n += held ? sizeof(HeldGroup) : 0;
     if (mip)
         n += mip->cols.capacity() * sizeof(MipCol) + mip->runs.capacity() * sizeof(MipRun) +
@@ -2685,6 +2688,8 @@ size_t FrameScratch::bytes() const
          (col_q.capacity() + col_y0.capacity() + col_y1.capacity()) * sizeof(int16_t);
     return n;
 }
+
+size_t FrameScratch::kept_bytes() const { return (copy_px.capacity() + copy_under.capacity()) * sizeof(Pix); }
 
 void FrameScratch::release()
 {

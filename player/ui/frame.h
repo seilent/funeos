@@ -365,7 +365,7 @@ struct FrameScratch {
     uint32_t scrim_ver = 0, scrim_gen = 0, scrim_seen_ver = 0, scrim_seen_gen = 0;
     bool scrim_used = false, pan_said = false;
     uint32_t row_builds = 0, turn_builds = 0, map_builds = 0, scrim_builds = 0, scrim_hits = 0, flat_builds = 0;
-    uint32_t copy_builds = 0, copy_refills = 0, copy_redraws = 0, copy_hits = 0, copy_direct = 0;
+    uint32_t copy_builds = 0, copy_refills = 0, copy_redraws = 0, copy_hits = 0, copy_direct = 0, inplace = 0;
     uint32_t scrim_rows_direct = 0, scrim_rows_built = 0, scrim_rows_copied = 0, scrim_runs = 0, scrim_spans = 0,
              scrim_gaps = 0;
     std::vector<Table> tables;
@@ -428,6 +428,7 @@ struct FrameScratch {
     FrameScratch();
     ~FrameScratch();
     size_t bytes() const;
+    size_t kept_bytes() const;
     void release();
     std::vector<size_t> shed();
     void take_back(const std::vector<size_t>& caps);

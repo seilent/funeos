@@ -14963,6 +14963,7 @@ int main(int argc, char** argv)
             }
             st.scrim(app.frame_scratch().scrim_spans, app.frame_scratch().scrim_gaps);
             st.ground(app.frame_scratch().ground_inked, app.frame_scratch().ground_of);
+            st.kept(app.frame_scratch().inplace, app.frame_scratch().kept_bytes());
             st.frame(ph, work, b, q, p.posted_seq(), p.pan_records(), log_info_on() ? (uint32_t)p.period_us() : 0,
                      app.np_shifts(), app.arrive_misses(), FrameRing::us_of(app.take_leave_band()), np_move,
                      app.none_ticks() != none0, input);

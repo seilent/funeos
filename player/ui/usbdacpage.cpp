@@ -301,13 +301,13 @@ void UsbDacPage::draw_settings(Canvas& c, int64_t now)
         fx f = i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
         int top = px(tok::page_contentTop + fx_mul(sz().settingsPitch, fx_int(i)));
         const SRow& r = rows_[(size_t)i];
-        if (glow_.key() == i && !lit_.on(i, now) && !glow_.live(now))
+        bool lit = !rest_ && lit_.on(i, now);
+        if (!rest_ && glow_.key() == i && !lit && !glow_.live(now))
             glow_.clear();
-        if (back_glow_.key() == i && !back_glow_.live(now))
+        if (!rest_ && back_glow_.key() == i && !back_glow_.live(now))
             back_glow_.clear();
-        PressGlow* g = glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
-        if (!draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, f, r.words, lit_.on(i, now), g,
-                               now))
+        PressGlow* g = rest_ ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
+        if (!draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, f, r.words, lit, g, now))
             retry_ = true;
     }
 }
@@ -399,7 +399,7 @@ void UsbDacPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     c.set_clip(kScreen);
     bool moving = motion_.active(now) || chrome_.moving(now);
     c.set_clip(content_rect());
-    if (motion_.active(now))
+    if (motion_.active(now) && !rest_)
         draw_motion(c, now);
     else
         draw_content(c, now, hide_focus);

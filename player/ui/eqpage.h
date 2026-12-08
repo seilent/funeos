@@ -16,6 +16,7 @@ class EqPage {
 public:
     enum class Act { None, Back, Changed, Delete, Rename, Band, BandAdded, Import, Pick, Export, Update, Reset };
     using ERow = EqPane::ERow;
+    static constexpr bool kRestFrame = true;
 
     explicit EqPage(Fonts& f) : fonts_(f), panes_{EqPane(f), EqPane(f)} {}
     void start();
@@ -47,6 +48,12 @@ public:
     Thumb pivot_tick(int64_t now);
     PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
     void set_twin(bool on) { twin_ = on; }
+    void set_rest(bool on)
+    {
+        rest_ = on;
+        for (EqPane& q : panes_)
+            q.set_rest(on);
+    }
     PivotMotion& pivot_motion() { return motion_; }
     Rect pane_area() const { return content_rect(); }
     void set_row_case(Case tc)
@@ -66,6 +73,11 @@ public:
     Rect update(Canvas& c, int64_t now);
     bool step(int64_t now) { return pane().step(now); }
     bool animating(int64_t now) const;
+    bool rest_busy(int64_t now) const
+    {
+        return animating(now) || motion_.active(now) || chrome().moving(now) || eq_pane().press_live(now);
+    }
+    Thumb rest_thumb(int64_t now) { return thumb(now); }
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;
     bool still(int64_t now) const;
@@ -120,7 +132,7 @@ private:
     Surface scratch_;
     EqPane panes_[kEqOutputs];
     int pivot_ = 0, from_pivot_ = 0;
-    bool dirty_ = true, retry_ = false, twin_ = false;
+    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     Thumb thumb_, from_thumb_;

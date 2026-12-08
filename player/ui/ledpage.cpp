@@ -101,13 +101,14 @@ bool LedPage::draw_content(Canvas& c, int64_t now)
     for (int i = list_.first_visible(); i <= list_.last_visible(); i++) {
         int top = list_.row_px(i);
         const LRow& r = rows_.v[(size_t)i];
-        if (glow_.key() == i && !lit_.on(i, now) && !glow_.live(now))
+        bool lit = !rest_ && lit_.on(i, now);
+        if (!rest_ && glow_.key() == i && !lit && !glow_.live(now))
             glow_.clear();
-        if (back_glow_.key() == i && !back_glow_.live(now))
+        if (!rest_ && back_glow_.key() == i && !back_glow_.live(now))
             back_glow_.clear();
-        PressGlow* g = glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
+        PressGlow* g = rest_ ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
         ok = draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, list_.row_alpha(i, now, kOne, 0),
-                               r.words, lit_.on(i, now), g, now, r.key == edit_, r.mixed) &&
+                               r.words, lit, g, now, r.key == edit_, r.mixed) &&
              ok;
     }
     return ok;
@@ -123,6 +124,7 @@ Thumb LedPage::thumb(int64_t now)
 void LedPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     (void)hide_focus;
+    bool was = retry_;
     retry_ = false;
     c.set_clip(kScreen);
     page_ground(c, kScreen, ui_scheme());
@@ -131,6 +133,11 @@ void LedPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     c.set_clip(content_rect());
     if (!draw_content(c, now))
         retry_ = true;
+    if (twin_) {
+        retry_ = was;
+        c.set_clip(kScreen);
+        return;
+    }
     thumb_ = thumb(now);
     draw_thumb(c, thumb_);
     c.set_clip(kScreen);

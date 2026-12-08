@@ -27,6 +27,7 @@ private:
 class AlbumColPage : public DetailPage {
 public:
     static constexpr bool kRestFrame = true;
+    static constexpr bool kRestSync = true;
     AlbumColPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     void start();
     void open(std::shared_ptr<const Snapshot> s, const Hub* hub, int section, int64_t now);

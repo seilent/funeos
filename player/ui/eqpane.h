@@ -87,6 +87,12 @@ public:
     void key_down(int64_t now);
     void key_up();
     int64_t press_due(int64_t now) const { return glow_.due(now); }
+    bool press_live(int64_t now) const { return glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now); }
+    void set_rest(bool on)
+    {
+        rest_ = on;
+        list_.set_rest(on);
+    }
     void to_top(int64_t now)
     {
         if (list_.to_top(now))
@@ -147,7 +153,7 @@ private:
     bool touch_list_ = false, touch_down_ = false;
     LitRow lit_;
     PressGlow glow_, back_glow_;
-    bool key_glow_ = false;
+    bool key_glow_ = false, rest_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
 };
 

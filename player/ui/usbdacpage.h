@@ -31,6 +31,7 @@ public:
         None, Back, EqChanged, EqDelete, EqRename, EqBand, EqBandAdded, EqImport, EqPick, EqExport, Gain, Feedback, Output, EqUpdate, EqReset
     };
     enum Pivot { Host, Eq, Settings };
+    static constexpr bool kRestFrame = true;
     struct SRow {
         Act act = Act::None;
         std::string title, value;
@@ -70,6 +71,11 @@ public:
     Thumb pivot_tick(int64_t now);
     PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
     void set_twin(bool on) { twin_ = on; }
+    void set_rest(bool on)
+    {
+        rest_ = on;
+        eq_.set_rest(on);
+    }
     PivotMotion& pivot_motion() { return motion_; }
     Rect pane_area() const { return content_rect(); }
     void open(int64_t now);
@@ -81,6 +87,11 @@ public:
     bool step(int64_t now);
     bool animating(int64_t now) const;
     bool stale(int64_t now) const { return animating(now) || animating(drawn_at_); }
+    bool rest_busy(int64_t now) const
+    {
+        return stale(now) || glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now) || eq_.press_live(now);
+    }
+    Thumb rest_thumb(int64_t now) { return thumb(now); }
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;
     bool still(int64_t now) const;
@@ -158,7 +169,7 @@ private:
     EqPane eq_;
     EqStore* eqs_ = nullptr;
     int eq_out_ = 0;
-    bool dirty_ = true, retry_ = false, twin_ = false;
+    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     Thumb thumb_, from_thumb_;

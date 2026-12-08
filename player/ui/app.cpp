@@ -33420,9 +33420,12 @@ int64_t App::band_spare() const { return std::max<int64_t>(period_ns_ - frame_ns
 
 bool App::rest_sync_on() const
 {
-    return phase_ == Phase::Page && !stack_.empty() && rest_admits(top()) && !nav_on() && !lock_shown_ &&
-           !saver_.shown() && !kbd_.active() && !po_ && !storage_ && !toast_.visible(now_) && twin_ready() &&
-           backend_.after();
+    if (phase_ != Phase::Page || stack_.empty())
+        return false;
+    bool sync = false;
+    const_cast<App&>(*this).with_rest_page(top(), [&](auto& pg) { sync = kRestSynced<std::decay_t<decltype(pg)>>; });
+    return sync && !nav_on() && !lock_shown_ && !saver_.shown() && !kbd_.active() && !po_ && !storage_ &&
+           !toast_.visible(now_) && twin_ready() && backend_.after();
 }
 
 bool App::rest_sync_lag() const { return (!sync_bands_ || now_ >= sync_retry_at_) && rest_sync_on(); }
@@ -35848,6 +35851,13 @@ void App::hide_row_word(PageId id, int row)
         settings_.hide_row = row;
     else if (ListView* v = list_view(id))
         v->hide_title = row;
+}
+
+ListView* App::rest_list(PageId id)
+{
+    if (id == PageId::UsbDac && usb_dac_page_.pivot() == UsbDacPage::Eq)
+        return &usb_dac_page_.eq_pane().list();
+    return list_view(id);
 }
 
 ListView* App::list_view(PageId id)
@@ -44339,7 +44349,7 @@ void App::page_rest(int64_t now)
         rest_art_ = {};
     }
     if (page) {
-        ListView* v = list_view(id);
+        ListView* v = rest_list(id);
         if (v && !v->focus_moving(now) && v->rest_row() != v->focus_row()) {
             Rect was = v->row_rect(v->rest_row(), 0);
             v->set_rest_row(v->focus_row());

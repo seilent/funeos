@@ -300,6 +300,8 @@ void np_diff(const Surface& a, const uint8_t* am, const Surface& b, const uint8_
 std::vector<Rect> diff_bands(const std::vector<Rect>& rs);
 template <class P, class = void> inline constexpr bool kRestFramed = false;
 template <class P> inline constexpr bool kRestFramed<P, std::void_t<decltype(P::kRestFrame)>> = P::kRestFrame;
+template <class P, class = void> inline constexpr bool kRestSynced = false;
+template <class P> inline constexpr bool kRestSynced<P, std::void_t<decltype(P::kRestSync)>> = P::kRestSync;
 static_assert(layer_in(LayerBlock::Np, kNpBd0) && layer_in(LayerBlock::Np, kNpVar) &&
                   layer_in(LayerBlock::Tail, kTailNpTicks) && layer_in(LayerBlock::Tail, kTailNpStatus) &&
                   layer_in(LayerBlock::Tail, kTailNpShade),
@@ -3081,6 +3083,7 @@ private:
     bool row_word(PageId id, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look);
     void hide_row_word(PageId id, int row);
     ListView* list_view(PageId id);
+    ListView* rest_list(PageId id);
     int list_top(PageId id, int y0);
     bool grid_page(PageId id);
     void band_rows();

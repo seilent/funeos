@@ -95,6 +95,7 @@ class Hub {
 public:
     enum class Act { None, Back, Jump, Select, Query, Ring };
     static constexpr bool kRestFrame = true;
+    static constexpr bool kRestSync = true;
 
     Hub(Fonts& f, TileCache& t, GlyphCache& g, HubSet set = HubSet::Music);
     ~Hub();

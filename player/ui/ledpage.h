@@ -15,6 +15,7 @@ class LedPage {
 public:
     enum class Act { None, Back, Pick };
     using Key = SettingsPage::Key;
+    static constexpr bool kRestFrame = true;
     struct LRow {
         Key key = Key::None;
         std::string title, value;
@@ -35,6 +36,18 @@ public:
     Rect update(Canvas& c, int64_t now);
     bool step(int64_t now) { return list_.step(now); }
     bool animating(int64_t now) const;
+    bool rest_busy(int64_t now) const
+    {
+        return animating(now) || chrome_.moving(now) || glow_.live(now) || back_glow_.live(now) ||
+               lit_.on(lit_.row, now);
+    }
+    Thumb rest_thumb(int64_t now) { return thumb(now); }
+    void set_twin(bool on) { twin_ = on; }
+    void set_rest(bool on)
+    {
+        rest_ = on;
+        list_.set_rest(on);
+    }
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;
     bool still(int64_t now) const;
@@ -88,7 +101,7 @@ private:
     Chrome chrome_;
     Rows rows_;
     ListView list_;
-    bool dirty_ = true, retry_ = false;
+    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     Thumb thumb_;

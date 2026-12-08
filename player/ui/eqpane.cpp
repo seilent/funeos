@@ -582,9 +582,10 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
         fx t = stage_at_ < 0 || now - stage_at_ >= d ? kOne : (fx)(std::max<int64_t>(0, now - stage_at_) * kOne / d);
         dim = other_stage(r) ? t : kOne - t;
     }
-    fx ta = lit_.on(i, now) ? tok::alpha_full
-                            : fx_lerp(fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix),
-                                      fx_lerp(tok::alpha_low, tok::alpha_high, mix), dim);
+    bool lit = !rest_ && lit_.on(i, now);
+    fx ta = lit ? tok::alpha_full
+                : fx_lerp(fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix),
+                          fx_lerp(tok::alpha_low, tok::alpha_high, mix), dim);
     int asc = fonts_.ascent(ts.px);
     int base = top + (h - asc - fonts_.descent(ts.px)) / 2 + asc;
     int x64 = to64(tok::hubEdge) + shift;
@@ -606,11 +607,11 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     int tpitch = tl.size() < 2 ? 0 : px(sz().settingsTitlePitch);
     int tbase = top + (h - asc - tpitch - fonts_.descent(ts.px)) / 2 + asc;
     bool ok = true;
-    if (glow_.key() == i && !lit_.on(i, now) && !glow_.live(now))
+    if (!rest_ && glow_.key() == i && !lit && !glow_.live(now))
         glow_.clear();
-    if (back_glow_.key() == i && !back_glow_.live(now))
+    if (!rest_ && back_glow_.key() == i && !back_glow_.live(now))
         back_glow_.clear();
-    if (PressGlow* g = glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr) {
+    if (PressGlow* g = rest_ ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr) {
         std::vector<GlowText> gt;
         for (size_t l = 0; l < tl.size(); l++)
             gt.push_back({ts, tl[l], x64, tbase + (int)l * tpitch});
@@ -646,7 +647,7 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
 bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     (void)hide_focus;
-    if (enter_at_ >= 0 && enter_of(enter_to_, now) >= kOne)
+    if (!rest_ && enter_at_ >= 0 && enter_of(enter_to_, now) >= kOne)
         enter_at_ = -1;
     int n = list_.model()->count();
     if (n == 0)

@@ -90,6 +90,7 @@ std::string card_size_word(uint64_t mib);
 class SettingsPage {
 public:
     static constexpr bool kRestFrame = true;
+    static constexpr bool kRestSync = true;
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         KeyboardTest, Wifi, Led, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,

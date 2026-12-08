@@ -111,7 +111,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160;
 
-inline constexpr std::array<GpuKeyDef, 53> kGpuIdDefs{{
+inline constexpr std::array<GpuKeyDef, 54> kGpuIdDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsSub, 1, false, GpuKind::Scratch},
@@ -138,7 +138,7 @@ inline constexpr std::array<GpuKeyDef, 53> kGpuIdDefs{{
     {kClsScreen, 1, false, GpuKind::Band},      {kClsScreen, 1, false, GpuKind::Band},
     {kClsScreen, 1, false, GpuKind::Painted},   {kClsScreen, 1, false, GpuKind::Painted},
     {kClsScreen, 2, false, GpuKind::Painted},   {kClsScreen, 2, false, GpuKind::Painted},
-    {kClsScreen, 1, false, GpuKind::Master},
+    {kClsScreen, 1, false, GpuKind::Master},    {kClsScreen, 2, false, GpuKind::Painted},
 }};
 constexpr int kGpuIdKey0 = kGpuLastKey + 1, kGpuKeys = kGpuLastKey + (int)kGpuIdDefs.size();
 
@@ -301,8 +301,8 @@ constexpr std::array<int, kGpuClassesAll> gpu_class_counts()
 }
 
 inline constexpr std::array<int, kGpuClassesAll> kGpuClassCounts = gpu_class_counts();
-static_assert(kGpuClassCounts[(size_t)kClsScreen] >= kGpuProbeBufs + 7,
-              "the power off frame's id layers bind once the posted frame's keys drop");
+static_assert(kGpuClassCounts[(size_t)kClsScreen] >= kGpuProbeBufs + 9,
+              "the storage frame's id layers bind once the posted frame's keys drop");
 
 constexpr bool gpu_counts_hold()
 {

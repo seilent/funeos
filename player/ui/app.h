@@ -2316,8 +2316,12 @@ private:
     bool storage_settled() const;
     Rect sys_head_box() const;
     Rect sys_line_box() const;
-    void sys_step();
-    void sys_ops(Frame& f);
+    bool sys_row_on() const;
+    Rect sys_row_box() const;
+    int storage_item_base() const;
+    bool storage_item(Canvas& c, int ox, int oy, int a);
+    void sys_step(int64_t now);
+    void sys_ops(Frame& f, int64_t now);
     fd::Shown sys_show(int64_t now, Presenter& p, Rect& d);
     void render_storage(Canvas& c);
     std::string mount_line() const;
@@ -2326,6 +2330,9 @@ private:
     Rect mount_bar(fx top) const;
     Rect mount_text_box(fx top) const;
     Rect draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandStep& s, fx top, bool whole);
+    static bool band_step(BusyBand& b, int64_t now, const BandStep& s);
+    void band_ops(Frame& f, BusyBand& b, int64_t now, int fill, fx top);
+    bool band_text(Canvas& c, const BusyBand& b, fx top, int ox, int oy, int a);
     bool band_due(const BusyBand& b, int64_t now, int fill, const BandStep& s, bool pan = true) const;
     static bool band_text_due(const BusyBand& b, int64_t now, const BandStep& s);
     static bool band_moving(const BusyBand& b, int fill) { return fill < 0 && b.fill < 0 && b.t0 >= 0; }
@@ -5224,9 +5231,9 @@ private:
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
     };
     SysSrc sys_src_;
-    std::string sys_head_key_, sys_line_key_;
+    std::string sys_head_key_, sys_line_key_, sys_row_key_;
     uint64_t sys_look_ = 0;
-    uint32_t sys_head_ver_ = 0, sys_line_ver_ = 0, sys_ground_ver_ = 0;
+    uint32_t sys_head_ver_ = 0, sys_line_ver_ = 0, sys_row_ver_ = 0, sys_ground_ver_ = 0;
     Buffer sys_ground_{1, kPortraitH};
     struct PivotSrc : FrameSources {
         App* app = nullptr;

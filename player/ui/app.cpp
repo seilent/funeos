@@ -18395,12 +18395,37 @@ void App::render_storage(Canvas& c)
         draw_mount_band(c, now_, true);
         return;
     }
-    if (storage_form_ != StoreForm::Usb)
-        return;
+    if (storage_form_ == StoreForm::Usb)
+        storage_item(c, 0, 0, 256);
+}
+
+int App::storage_item_base() const
+{
     TextStyle is = sz().settingsItem.style();
     int top = px(tok::contentTop), pitch = px(sz().settingsPitch);
-    int base = top + (pitch - fonts_.ascent(is.px) - fonts_.descent(is.px)) / 2 + fonts_.ascent(is.px);
-    fonts_.draw(c, is, "leave storage", to64(tok::hubEdge), base, kWhite, alpha256(sz().settingsItem.alpha));
+    return top + (pitch - fonts_.ascent(is.px) - fonts_.descent(is.px)) / 2 + fonts_.ascent(is.px);
+}
+
+bool App::storage_item(Canvas& c, int ox, int oy, int a)
+{
+    return fonts_.draw(c, sz().settingsItem.style(), "leave storage", to64(tok::hubEdge) + ox * 64,
+                       storage_item_base() + oy, kWhite, alpha256(sz().settingsItem.alpha) * a / 256);
+}
+
+bool App::sys_row_on() const
+{
+    return storage_ && !po_ && !storage_settled() &&
+           (storage_form_ == StoreForm::Mounting || storage_form_ == StoreForm::Usb);
+}
+
+Rect App::sys_row_box() const
+{
+    if (storage_form_ == StoreForm::Mounting)
+        return mount_text_box(tok::contentTop);
+    TextStyle is = sz().settingsItem.style();
+    int top = px(tok::contentTop), pitch = px(sz().settingsPitch), base = storage_item_base();
+    return {0, std::min(top, base - fonts_.ink_ascent(is.px) - 1), kPortraitW,
+            std::max(top + pitch, base + fonts_.ink_descent(is.px) + 1)};
 }
 
 std::string App::mount_line() const
@@ -18457,11 +18482,7 @@ int gradient_a(int y);
 Rect App::draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandStep& s, fx top, bool whole)
 {
     Rect bar = mount_bar(top), box = mount_text_box(top);
-    bool text = band_text_due(b, now, s);
-    if (text) {
-        b.step = s;
-        b.text_at = now + ms(tok::motion_progress);
-    }
+    bool text = band_step(b, now, s);
     if (whole || text)
         busy_surface(c, box);
     Frame& f = band_fr_;
@@ -18471,6 +18492,32 @@ Rect App::draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandSte
             o->layer = kBandStrip;
             o->src = bar;
         }
+    band_ops(f, b, now, fill, top);
+    c.set_clip(bar);
+    FrameScratch sc;
+    frame_draw(f, c, band_src_, sc);
+    Rect d = bar;
+    if (whole || text) {
+        c.set_clip(box);
+        band_text(c, b, top, 0, 0, 256);
+        d = d.unite(box);
+    }
+    c.set_clip(kScreen);
+    return d;
+}
+
+bool App::band_step(BusyBand& b, int64_t now, const BandStep& s)
+{
+    if (!band_text_due(b, now, s))
+        return false;
+    b.step = s;
+    b.text_at = now + ms(tok::motion_progress);
+    return true;
+}
+
+void App::band_ops(Frame& f, BusyBand& b, int64_t now, int fill, fx top)
+{
+    Rect bar = mount_bar(top);
     if (fill >= 0) {
         if (Op* o = f.add(OpKind::Fill, kOpBandTrack)) {
             o->src = bar;
@@ -18488,24 +18535,19 @@ Rect App::draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandSte
         band_src_.n = busy_dot_rects(bar, now - b.t0, band_src_.dots);
         if (Op* o = f.add(OpKind::Fill, kOpBandDots)) {
             o->layer = kBandDots;
+            o->version = (uint32_t)(now - b.t0);
             o->src = bar;
             o->rgb = accent(ui_scheme());
         }
     }
     b.fill = fill;
     band_src_.y0 = bar.y0;
-    c.set_clip(bar);
-    FrameScratch sc;
-    frame_draw(f, c, band_src_, sc);
-    Rect d = bar;
-    if (whole || text) {
-        c.set_clip(box);
-        fonts_.draw(c, role::listCount.style(), b.step.text.c_str(), to64(tok::hubEdge), px(top + tok::npTimeDrop),
-                    kWhite, alpha256(role::listCount.alpha));
-        d = d.unite(box);
-    }
-    c.set_clip(kScreen);
-    return d;
+}
+
+bool App::band_text(Canvas& c, const BusyBand& b, fx top, int ox, int oy, int a)
+{
+    return fonts_.draw(c, role::listCount.style(), b.step.text.c_str(), to64(tok::hubEdge) + ox * 64,
+                       px(top + tok::npTimeDrop) + oy, kWhite, alpha256(role::listCount.alpha) * a / 256);
 }
 
 bool App::BandSrc::rects(uint16_t id, const Rect*& out, int& count) const
@@ -18556,7 +18598,8 @@ bool App::mount_due(int64_t now, bool pan) const
 
 namespace {
 
-constexpr uint16_t kSysOpGround = 8, kSysOpHead = 9, kSysOpLine = 10, kSysOpBlack = 11;
+constexpr uint16_t kSysOpGround = 8, kSysOpHead = 9, kSysOpLine = 10, kSysOpBlack = 11, kSysOpToast = 12,
+                   kSysOpRow = 15;
 
 }
 
@@ -18592,6 +18635,10 @@ bool App::SysSrc::extent(uint16_t id, PaintedExt& e) const
     } else if (id == kSysLine) {
         e.r = app->sys_line_box();
         e.version = app->sys_line_ver_;
+    } else if (id == kSysRow && app->sys_row_on()) {
+        e.r = app->sys_row_box();
+        e.version = app->sys_row_ver_;
+        e.gen = (uint32_t)app->storage_form_;
     } else {
         return false;
     }
@@ -18606,12 +18653,16 @@ Painted App::SysSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy,
         done = app->form_head(c, app->sys_header(), ox, oy, a);
     else if (id == kSysLine && v == app->sys_line_ver_ && (app->po_ || app->storage_))
         done = app->form_line(c, app->sys_line().c_str(), ox, oy, a);
+    else if (id == kSysRow && v == app->sys_row_ver_ && app->sys_row_on())
+        done = app->storage_form_ == StoreForm::Mounting
+                   ? app->band_text(c, app->mount_band_, tok::contentTop, ox, oy, a)
+                   : app->storage_item(c, ox, oy, a);
     else
         return Painted::Gone;
     return done ? Painted::Done : Painted::Owed;
 }
 
-void App::sys_step()
+void App::sys_step(int64_t now)
 {
     std::string head = sys_header(), line = sys_line();
     uint64_t look = stamp_mix({(uint64_t)accent(ui_scheme()), (uint64_t)accent_off(), (uint64_t)scheme_gen()});
@@ -18625,6 +18676,13 @@ void App::sys_step()
         sys_line_key_ = std::move(line);
         sys_line_ver_++;
     }
+    if (mount_shown() && !storage_settled())
+        band_step(mount_band_, now, mount_step());
+    std::string row = std::to_string((int)storage_form_) + '\n' + (mount_shown() ? mount_band_.step.text : "");
+    if (fresh || row != sys_row_key_) {
+        sys_row_key_ = std::move(row);
+        sys_row_ver_++;
+    }
     if (fresh || !sys_ground_ver_) {
         uint32_t bg = palette(ui_scheme()).bg, ac = accent(ui_scheme());
         Canvas c(sys_ground_.surface());
@@ -18634,7 +18692,7 @@ void App::sys_step()
     }
 }
 
-void App::sys_ops(Frame& f)
+void App::sys_ops(Frame& f, int64_t now)
 {
     if (off_) {
         f.reset(tok::color_black, "off", (int)phase_, (int)over_, kFrameFull);
@@ -18644,8 +18702,10 @@ void App::sys_ops(Frame& f)
         }
         return;
     }
-    f.reset(palette(ui_scheme()).bg, "power", (int)phase_, (int)over_, page_full_ ? kFrameFull | kFrameRest : 0u);
-    sys_step();
+    bool moving = !po_ && ((mount_shown() && !storage_settled()) || toast_.moving(now));
+    f.reset(palette(ui_scheme()).bg, po_ ? "power" : "storage", (int)phase_, (int)over_,
+            page_full_ ? (moving ? kFrameFull : kFrameFull | kFrameRest) : 0u);
+    sys_step(now);
     if (Op* o = f.add(OpKind::Strip, kSysOpGround)) {
         o->layer = kSysGround;
         o->version = sys_ground_ver_;
@@ -18662,12 +18722,24 @@ void App::sys_ops(Frame& f)
         o->version = sys_line_ver_;
         o->src = sys_line_box();
     }
+    if (po_)
+        return;
+    if (mount_shown() && !storage_settled())
+        band_ops(f, mount_band_, now, mount_fill(), tok::contentTop);
+    if (sys_row_on())
+        if (Op* o = f.add(OpKind::Quad, kSysOpRow)) {
+            o->layer = kSysRow;
+            o->version = sys_row_ver_;
+            o->src = sys_row_box();
+        }
+    toast_step(now);
+    toast_ops(f, kSysOpToast, kSysOpToast + 1, kSysOpToast + 2);
 }
 
 fd::Shown App::sys_show(int64_t now, Presenter& p, Rect& d)
 {
     Frame& f = backend_.next();
-    sys_ops(f);
+    sys_ops(f, now);
     FrameHooks hooks;
     ShowOpts o;
     o.commit = true;
@@ -30233,6 +30305,8 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
         return &app.rest_src_;
     if (layer_in(LayerBlock::Sys, id))
         return &app.sys_src_;
+    if (layer_in(LayerBlock::Band, id))
+        return &app.band_src_;
     if (layer_in(LayerBlock::Home, id) || layer_in(LayerBlock::HomeItems, id) || layer_in(LayerBlock::QpPage, id) ||
         layer_in(LayerBlock::HomeParts, id))
         return &app.home_src_;
@@ -33386,7 +33460,7 @@ void App::gpu_pins()
     int n = 0;
     if (gpu_p_ && phase_ == Phase::Np && !move_.live() && stack_.size() <= 1)
         keys[n++] = (uint16_t)gl::MvB0;
-    backend_.pin(keys, po_ ? 0 : n);
+    backend_.pin(keys, po_ || storage_ ? 0 : n);
 }
 
 bool App::np_keys_owed() const
@@ -43485,18 +43559,8 @@ void App::frame_at(int64_t now, Presenter& p)
     }
     Rect d;
     if (storage_) {
-        gpu_cpu_tick();
-        if (page_full_) {
-            p.begin_full();
-            Canvas c(p.draw_target());
-            render_storage(c);
-            page_full_ = false;
-            d = kScreen;
-        } else if (mount_due(now)) {
-            Canvas c(p.draw_target());
-            d = draw_mount_band(c, now, false);
-        }
-        backend_.direct(d);
+        if (page_full_ || mount_due(now) || backend_.due())
+            sys_show(now, p, d);
         page = true;
     } else {
         if (move_.live()) {

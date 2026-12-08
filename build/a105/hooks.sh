@@ -89,7 +89,7 @@ hook_kernel() {
             [[ -f $bootb_src ]] || die "no slot b boot image $bootb_src, set FUNEOS_A105_BOOTB"
             have=$(md5sum < "$bootb_src" | cut -c1-32)
             [[ " $bootb_md5s " == *" $have "* ]] || die "$bootb_src md5 $have, not one of $bootb_md5s"
-            rm -f "$out/boot_b.img"
+            rm -f "$out/boot_b.img" "$outb/verified.txt"
             mkdir -p "$outb"
             python3 - "$bootb_src" "$dir/ramdisk-b.img" "$outb/boot_b.img" <<'EOF'
 import struct, sys
@@ -115,6 +115,7 @@ EOF
             ;;
         pack)
             local da=() db=() i dn dp dv
+            rm -f "$out/verified.txt"
             hook_kernel cma
             hook_kernel check
             stage_inputs
@@ -424,6 +425,7 @@ hook_pack() {
             ;;
         upt)
             local p seq ver sha md5 note tc c
+            rm -f "$out/verified.txt"
             for p in system boot dtbo dtbo-004 vbmeta; do
                 [[ -f $out/$p.img ]] || die "no $out/$p.img, run build/a105/fw.sh pack"
             done
@@ -554,8 +556,13 @@ EOF
             hook_pack self
             ;;
         summary)
-            sed 's/^/fw-a105:   /' "$out/md5.txt"
-            sed 's|  |  slot-b/|; s/^/fw-a105:   /' "$outb/md5.txt"
+            (cd "$out" && md5sum -c --quiet md5.txt && cp md5.txt verified.txt.tmp &&
+                mv -f verified.txt.tmp verified.txt) || die "verified.txt not written"
+            (cd "$outb" && md5sum -c --quiet md5.txt && cp md5.txt verified.txt.tmp &&
+                mv -f verified.txt.tmp verified.txt) || die "slot-b/verified.txt not written"
+            echo "fw-a105: verified.txt and slot-b/verified.txt, the images install.sh takes:"
+            sed 's/^/fw-a105:   /' "$out/verified.txt"
+            sed 's|  |  slot-b/|; s/^/fw-a105:   /' "$outb/verified.txt"
             ;;
         imglist)
             echo "$upt"

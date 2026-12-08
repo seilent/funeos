@@ -567,15 +567,16 @@ EOF
 
 check_images() {
     local f
-    for f in boot.img dtbo.img dtbo-004.img system.img vbmeta.img md5.txt; do
+    for f in boot.img dtbo.img dtbo-004.img system.img vbmeta.img; do
         [[ -f $images/$f ]] || die "no $images/$f, run build/a105/fw.sh all"
     done
+    [[ -f $images/verified.txt ]] || die "no $images/verified.txt, run build/a105/fw.sh verify"
     for f in boot.img dtbo.img system.img vbmeta.img; do
-        [[ -n $(listed "$images/md5.txt" "$f") ]] || die "$images/md5.txt has no $f"
+        [[ -n $(listed "$images/verified.txt" "$f") ]] || die "$images/verified.txt has no $f"
     done
-    (cd "$images" && md5sum -c --quiet md5.txt) || die "$images/md5.txt does not match the images"
+    (cd "$images" && md5sum -c --quiet verified.txt) || die "$images/verified.txt does not match the images"
     for f in boot.img dtbo.img system.img vbmeta.img; do
-        isum[$f]=$(listed "$images/md5.txt" "$f")
+        isum[$f]=$(listed "$images/verified.txt" "$f")
     done
     python3 - "$images/boot.img" <<'EOF' || die "$images/boot.img refused"
 import struct, sys
@@ -949,10 +950,13 @@ cmd_install() {
     head -c 512 /dev/zero > "$misc_zero"
     if [[ -n $bootb_proof ]]; then
         [[ -f $bimg ]] || die "no $bimg"
-        isum[boot_b.img]=$(listed "$images/slot-b/md5.txt" boot_b.img)
-        [[ -n ${isum[boot_b.img]} ]] || die "$images/slot-b/md5.txt has no boot_b.img"
-        (cd "$images/slot-b" && md5sum -c --quiet md5.txt) || die "$images/slot-b/md5.txt does not match $bimg"
-        [[ -z $(listed "$images/md5.txt" boot_b.img) ]] || die "$images/md5.txt lists boot_b.img, boot_b comes from slot-b only"
+        [[ -f $images/slot-b/verified.txt ]] || die "no $images/slot-b/verified.txt, run build/a105/fw.sh verify"
+        isum[boot_b.img]=$(listed "$images/slot-b/verified.txt" boot_b.img)
+        [[ -n ${isum[boot_b.img]} ]] || die "$images/slot-b/verified.txt has no boot_b.img"
+        (cd "$images/slot-b" && md5sum -c --quiet verified.txt) ||
+            die "$images/slot-b/verified.txt does not match $bimg"
+        [[ -z $(listed "$images/verified.txt" boot_b.img) ]] ||
+            die "$images/verified.txt lists boot_b.img, boot_b comes from slot-b only"
         [[ $(stat -c %s "$bimg") == "$bootb_bytes" ]] || die "$bimg is not $bootb_bytes bytes"
         proof="slot b ramdisk ${isum[boot_b.img]} proven on $serial"
         grep -qx "$proof" "$bootb_proof" || die "$bootb_proof has no line '$proof', boot_b stays as it is"

@@ -251,9 +251,18 @@ cmd_verify() {
     echo "fw: verify ok $out ($variant, $lebs LEBs, rootfs md5 $r)"
 }
 
+cmd_seq() {
+    local tmp
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' RETURN
+    isoinfo -i "$1" -x "/SYSTEM.UBI;1" > "$tmp/SYSTEM.UBI" && [[ -s $tmp/SYSTEM.UBI ]] || die "no SYSTEM.UBI in $2"
+    python3 "$src/build/ap80/fwnorm.py" seq "$tmp/SYSTEM.UBI" "$leb" "$2"
+}
+
 case ${1:-} in
     unpack) cmd_unpack "$2" "$3" ;;
     pack) cmd_pack "$2" "$3" "$4" ;;
     verify) cmd_verify "$2" "$3" "$4" ;;
-    *) die "usage: fw-in.sh unpack UPT DIR | pack DIR VARIANT OUT | verify DIR VARIANT OUT" ;;
+    seq) cmd_seq "$2" "$3" ;;
+    *) die "usage: fw-in.sh unpack UPT DIR | pack DIR VARIANT OUT | verify DIR VARIANT OUT | seq UPT NAME" ;;
 esac

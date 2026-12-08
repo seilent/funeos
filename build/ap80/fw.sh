@@ -56,7 +56,10 @@ usage: fw.sh image
        fw.sh pack VARIANT
        fw.sh verify VARIANT
        fw.sh all
+       fw.sh seq FILE
 Work tree: \$FUNEOS_WORK (default work/ in the repo). Variants: $(variants | tr '\n' ' ')
+seq FILE prints the seq in etc/funeos/seq of an ap80.upt's SYSTEM.UBI, 0 included, which build/sign/fw-sign.sh
+holds to the tag's; a file without it fails.
 EOF
     exit 2
 }
@@ -171,6 +174,12 @@ case ${1:-} in
         done
         cp "$work/out/funeos-player.upt" "$work/out/$name"
         echo "fw: $work/out/$name is funeos-player.upt"
+        ;;
+    seq)
+        [[ $# == 2 && -f $2 ]] || usage
+        "${pm[@]}" image exists "$image" || "${pm[@]}" build -q -t "$image" "$repo/build/lib/container" > /dev/null
+        "${pm[@]}" run --rm --network none -v "$repo:/src:ro" -v "$(realpath "$2"):/seq.upt:ro" "$image" \
+            bash /src/build/ap80/fw-in.sh seq /seq.upt "$2"
         ;;
     *)
         usage

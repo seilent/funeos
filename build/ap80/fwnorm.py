@@ -1,5 +1,7 @@
 import hashlib
 import os
+import re
+import stat
 import struct
 import sys
 import time
@@ -92,6 +94,27 @@ def mtimes(path, leb, root):
     print(f"fwnorm: {done} mtimes set under {root}")
 
 
+def seq(path, leb, name):
+    from ubireader.ubi_io import ubi_file
+    from ubireader.ubifs import ubifs, walk
+    from ubireader.ubifs.output import _process_reg_file
+
+    fs = ubifs(ubi_file(path, leb, 0, None))
+    inodes = {}
+    walk.index(fs, fs.master_node.root_lnum, fs.master_node.root_offs, inodes, [])
+    inum = 1
+    for part in ("etc", "funeos", "seq"):
+        inum = next((d.inum for d in inodes[inum].get("dent", []) if d.name == part), None)
+        if inum is None or inum not in inodes:
+            sys.exit(f"fwnorm: no etc/funeos/seq in {name}")
+    if not stat.S_ISREG(inodes[inum]["ino"].mode):
+        sys.exit(f"fwnorm: etc/funeos/seq in {name} is not a regular file")
+    text = _process_reg_file(fs, inodes[inum], "etc/funeos/seq").decode("ascii", "replace").strip()
+    if not re.fullmatch(r"0|[1-9][0-9]{0,9}", text):
+        sys.exit(f"fwnorm: etc/funeos/seq in {name} holds {text!r}, not a seq")
+    print(text)
+
+
 def iso(path, epoch):
     img = bytearray(open(path, "rb").read())
     pvd = 16 * 2048
@@ -122,5 +145,7 @@ elif len(sys.argv) == 5 and sys.argv[1] == "mtimes":
     mtimes(sys.argv[2], int(sys.argv[3]), sys.argv[4])
 elif len(sys.argv) == 4 and sys.argv[1] == "iso":
     iso(sys.argv[2], int(sys.argv[3]))
+elif len(sys.argv) == 5 and sys.argv[1] == "seq":
+    seq(sys.argv[2], int(sys.argv[3]), sys.argv[4])
 else:
-    sys.exit("usage: fwnorm.py ubifs IMAGE LEB INODES | mtimes IMAGE LEB ROOTFS | iso IMAGE EPOCH")
+    sys.exit("usage: fwnorm.py ubifs IMAGE LEB INODES | mtimes IMAGE LEB ROOTFS | iso IMAGE EPOCH | seq IMAGE LEB NAME")

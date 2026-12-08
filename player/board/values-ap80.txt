@@ -255,6 +255,7 @@ trait kFatClusterCap 33554432
 trait kFormatK 0
 trait kUpdateKind Ap80Iso
 trait kUpdateFile "update.upt"
+trait kSignFile "ap80.upt"
 trait kUpdateOther "ap80.upt"
 trait kRecoveryNames {"ap80.upt","update.upt"}
 trait kUpdateProduct "name=ap80"

@@ -274,6 +274,7 @@ constexpr uint32_t kFatClusterCap = 32u << 20;
 constexpr bool kFormatK = false;
 constexpr UpdateKind kUpdateKind = UpdateKind::Ap80Iso;
 constexpr const char* kUpdateFile = "update.upt";
+constexpr const char* kSignFile = "ap80.upt";
 constexpr const char* kUpdateOther = "ap80.upt";
 constexpr const char* kRecoveryNames[] = {"ap80.upt", "update.upt"};
 constexpr const char* kUpdateProduct = "name=ap80";

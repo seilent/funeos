@@ -2473,6 +2473,7 @@ private:
     void refuse_usb_dac(int64_t now);
     void leave_held(int64_t now);
     void leave_mode_page(PageId id);
+    void mode_pause(PageId id);
     void apply_lists(int64_t now);
     void show_lists(int64_t now);
     void lists_sub();
@@ -5628,7 +5629,7 @@ private:
     std::string bt_headset_;
     bool link_glyph_ = false;
     std::string link_name_;
-    bool force_scope_ = false, scope_sent_ = false, was_playing_ = false, output_sent_ = true;
+    bool force_scope_ = false, scope_sent_ = false, rx_hold_seen_ = false, was_playing_ = false, output_sent_ = true;
     BtPhone phone_, phone_view_, nudge_phone_;
     bool phone_track_ = false, flip_owed_ = false, flip_np_ = false, flip_hold_ = false;
     int64_t flip_at_ = -1, phone_out_at_ = -1;
@@ -5643,7 +5644,7 @@ private:
     };
     RxAsk rx_ask_;
     bool rx_held_ = false, rx_said_ = false;
-    uint32_t role_asks_ = 0, rx_posted_ = 0;
+    uint32_t role_asks_ = 0, rx_posted_ = 0, mode_starts_ = 0, web_mode_starts_ = 0;
     std::string rx_pick_;
     std::string toast_title_;
     uint32_t phone_forgets_ = 0;

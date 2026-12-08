@@ -15226,6 +15226,8 @@ void App::usb_dac_edge(int64_t now)
         return;
     usb_dac_sent_ = s;
     usb_dac_rise_ = s ? now : -1;
+    if (s)
+        mode_pause(PageId::UsbDac);
     prefs_rev_++;
     log_info("funeos: usb dac scope %s\n", s ? "in" : "out");
     if (sys_)
@@ -15391,6 +15393,7 @@ LinkResult App::web_card_work(bool run_open)
         return LinkResult(proto::err::busy, "playing");
     play_owed_ = 0;
     player_->pause();
+    web_mode_starts_ = mode_starts_;
     log_info("funeos: web card work paused the card player\n");
     return LinkResult();
 }
@@ -15406,13 +15409,15 @@ LinkResult App::web_play_gate(bool& paused)
         return LinkResult();
     play_owed_ = 0;
     player_->pause();
+    web_mode_starts_ = mode_starts_;
     paused = true;
     return LinkResult();
 }
 
 void App::web_play_resume(const char* why)
 {
-    if (!player_ || player_->will_play() || link_play_busy() || phone_.active || dac_held())
+    if (!player_ || player_->will_play() || link_play_busy() || phone_.active || dac_held() ||
+        (receiver_hold() && web_mode_starts_ != mode_starts_))
         return;
     log_info("funeos: %s, the card player resumes\n", why);
     player_->resume();
@@ -22622,6 +22627,18 @@ void App::leave_mode_page(PageId id)
 {
     (id == PageId::Bt ? bt_page_.eq_pane() : usb_dac_page_.eq_pane()).confirm();
     stack_remove(id);
+}
+
+void App::mode_pause(PageId id)
+{
+    mode_starts_++;
+    if (!player_)
+        return;
+    play_owed_ = 0;
+    if (!player_->will_play())
+        return;
+    player_->pause();
+    log_info("funeos: %s entry paused the card player\n", guard_title(id));
 }
 
 void App::user_back(int64_t now)
@@ -42011,6 +42028,10 @@ bool App::bt_scope() const
 
 void App::bt_scope_edge(int64_t now)
 {
+    bool rx = receiver_hold();
+    if (rx && !rx_hold_seen_)
+        mode_pause(PageId::Bt);
+    rx_hold_seen_ = rx;
     bool s = bt_scope();
     if (s == scope_sent_ || !bt_present_)
         return;
@@ -42102,8 +42123,6 @@ App::RxDo App::rx_ask_rows(bool take, LinkResult& r) const
         r = take ? LinkResult(proto::err::cancelled) : LinkResult(proto::err::refused, kLinkUsbDac);
     else if (bt_.window != BtWindow::None || bt_.pending != BtWindow::None || !bt_.bonding.empty() || bt_.switching)
         r = LinkResult(proto::err::busy);
-    else if (player_ && player_->playing())
-        r = LinkResult(proto::err::busy, kLinkPlaying);
     else if ((rx && a && a->path != rx_ask_.device) || ((rx || hp) && !bt_.up))
         r = LinkResult(proto::err::busy);
     else if (rx)
@@ -42175,6 +42194,7 @@ void App::rx_ask_end(const LinkResult& r)
 
 void App::rx_ask_pick(const std::string& device)
 {
+    mode_pause(PageId::Bt);
     const BtDevice* d = bt_device(bt_, device);
     if (d && bt_source(*d))
         bt_post(BtCommand::PhoneSelect, device);

@@ -46,6 +46,7 @@ struct HttpRequest {
     uint64_t body_cap = 512 * 1024;
     int redirects = 5;
     bool anchor = false, bootstrap = false, same_host = false;
+    std::vector<std::string> hosts;
 };
 
 struct NetConnect {

@@ -597,6 +597,10 @@ void NetService::commands()
                 finish(r, NetResult::BadReply, "not an https url");
                 break;
             }
+            if (!r->raw && !r->r.hosts.empty() && !url_in(r->u, r->r.hosts)) {
+                finish(r, NetResult::BadReply, "host not in the request's set");
+                break;
+            }
             bool method_ok = !r->r.method.empty() && r->r.method.size() <= 16;
             for (char ch : r->r.method)
                 method_ok = method_ok && ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
@@ -1175,6 +1179,10 @@ bool NetService::on_head(Req* r)
             }
             if (r->r.same_host && !same_origin(r->u, n)) {
                 finish(r, NetResult::BadReply, "redirect off the host refused");
+                return false;
+            }
+            if (!r->r.hosts.empty() && !url_in(n, r->r.hosts)) {
+                finish(r, NetResult::BadReply, "redirect off the host set refused");
                 return false;
             }
             if (r->r.body_read) {

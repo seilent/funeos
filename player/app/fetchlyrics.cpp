@@ -157,6 +157,7 @@ void LrclibChain::ask(const std::string& track, const std::string& artist, bool 
     if (dur)
         url += "&duration=" + std::to_string(secs(it_.dur_ms));
     ask_ = lyrics_ask(url, agent_);
+    ask_.req.hosts = {kLrclibHost};
     ready_ = true;
 }
 
@@ -461,6 +462,7 @@ NeteaseChain::NeteaseChain(const FetchItem& it, std::string agent) : it_(it), ag
 void NeteaseChain::post(const char* url, std::string body)
 {
     ask_ = lyrics_ask(url, agent_);
+    ask_.req.hosts = {kNeteaseHost};
     ask_.req.method = "POST";
     ask_.req.body = std::move(body);
     ask_.req.headers.emplace_back("Referer", kNeteaseReferer);

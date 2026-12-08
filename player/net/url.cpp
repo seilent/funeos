@@ -180,4 +180,15 @@ bool url_resolve(const Url& base, const std::string& ref, Url& out)
     return url_parse(base.scheme + "://" + base.authority() + t, out);
 }
 
+bool url_in(const Url& u, const std::vector<std::string>& hosts)
+{
+    if (!u.tls() || u.port != 443)
+        return false;
+    for (const std::string& h : hosts)
+        if (u.host == h || (h.size() > 1 && h[0] == '.' && u.host.size() > h.size() &&
+                            u.host.compare(u.host.size() - h.size(), h.size(), h) == 0))
+            return true;
+    return false;
+}
+
 }

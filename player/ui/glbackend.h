@@ -753,6 +753,7 @@ private:
     void demand(int cls, int key);
     void collect(const Frame& f, const FrameSources& src);
     int id_key(uint16_t layer) const;
+    bool id_maps(uint16_t layer, const FrameSources& src, PaintedExt& e, LayerRef& r, GpuKind& kind) const;
     int id_ask(uint16_t layer, const FrameSources& src);
     int id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs);
     int64_t id_owed() const;
@@ -852,7 +853,8 @@ private:
     std::vector<WarmSet> sets_;
     uint32_t posted_seq_ = 0, frame_ = 0, pool_gen_ = 0;
     int64_t rest_up_ = 0;
-    bool rest_due_ = false, no_key_ = false, src_said_ = false, fmt_said_ = false, in_run_ = false;
+    bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false;
+    mutable bool fmt_said_ = false;
     std::vector<std::pair<uint16_t, uint32_t>> id_ops_;
     GlPanTex pan_tex_[5];
     int pan_rows_[5] = {};

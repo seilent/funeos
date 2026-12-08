@@ -753,26 +753,40 @@ void GlBackend::union_keys(std::vector<uint16_t>& out) const
                 out.push_back((uint16_t)k);
 }
 
+bool GlBackend::id_maps(uint16_t layer, const FrameSources& src, PaintedExt& e, LayerRef& r, GpuKind& kind) const
+{
+    if (!layer)
+        return false;
+    if (src.extent(layer, e) && e.bind != PaintedBind::None && !e.r.empty()) {
+        kind = e.bind == PaintedBind::Whole  ? GpuKind::Scratch
+               : e.bind == PaintedBind::Band ? GpuKind::Band
+                                             : GpuKind::Painted;
+        return true;
+    }
+    if (!src.layer(layer, r) || r.bind == LayerBind::None || !r.s.px)
+        return false;
+    if (r.fmt != LayerFmt::Opaque && r.fmt != LayerFmt::Masked) {
+        if (!std::exchange(fmt_said_, true))
+            fprintf(stderr, "funeos: gl layer %u asks a bind in format %d\n", (unsigned)layer, (int)r.fmt);
+        return false;
+    }
+    kind = GpuKind::Master;
+    return true;
+}
+
 int GlBackend::id_ask(uint16_t layer, const FrameSources& src)
 {
     PaintedExt e;
     LayerRef r;
-    int k = 0;
-    if (layer && src.extent(layer, e) && e.bind != PaintedBind::None && !e.r.empty()) {
-        GpuKind kind = e.bind == PaintedBind::Whole  ? GpuKind::Scratch
-                       : e.bind == PaintedBind::Band ? GpuKind::Band
-                                                     : GpuKind::Painted;
-        k = id_make(layer, kind, e.r.x1 - e.r.x0 + 2, e.r.y1 - e.r.y0 + 2, 0);
-    } else if (layer && src.layer(layer, r) && r.bind != LayerBind::None && r.s.px) {
-        if (r.fmt != LayerFmt::Opaque && r.fmt != LayerFmt::Masked) {
-            if (!std::exchange(fmt_said_, true))
-                fprintf(stderr, "funeos: gl layer %u asks a bind in format %d\n", (unsigned)layer, (int)r.fmt);
-            return 0;
-        }
-        GlPanTex t = gl_pan_geom(mip_view(r.s, r.mask, r.s.rect(), tok::key_layer));
-        k = id_make(layer, GpuKind::Master, t.w, t.h, r.bind == LayerBind::Live ? 2 : 1);
-    } else {
+    GpuKind kind{};
+    if (!id_maps(layer, src, e, r, kind))
         return 0;
+    int k = 0;
+    if (kind == GpuKind::Master) {
+        GlPanTex t = gl_pan_geom(mip_view(r.s, r.mask, r.s.rect(), tok::key_layer));
+        k = id_make(layer, kind, t.w, t.h, r.bind == LayerBind::Live ? 2 : 1);
+    } else {
+        k = id_make(layer, kind, e.r.x1 - e.r.x0 + 2, e.r.y1 - e.r.y0 + 2, 0);
     }
     return k ? k : -1;
 }
@@ -889,9 +903,17 @@ bool GlBackend::warm_owed() const
         return false;
     for (const WarmSet& w : sets_)
         for (size_t i = 0; i < w.ids.size(); i++) {
-            int k = set_key(w.ids[i]);
-            if (!k || w.miss[i] == pool_gen_ + 1)
+            if (w.miss[i] == pool_gen_ + 1)
                 continue;
+            int k = set_key(w.ids[i]);
+            if (!k) {
+                PaintedExt e;
+                LayerRef r;
+                GpuKind kind{};
+                if (id_maps(w.ids[i], *w.src, e, r, kind))
+                    return true;
+                continue;
+            }
             if (!table_.bound(k))
                 return true;
             GpuKind kind = gpu_key_def(k).kind;
@@ -917,13 +939,21 @@ int64_t GlBackend::warm_up(int64_t& budget)
 {
     uint64_t sent = table_.upload();
     int64_t left = paint_tick_;
+    bool mapped = false;
     for (Warm owner : {Warm::Move, Warm::Press, Warm::Rest})
         for (WarmSet& w : sets_)
             for (size_t i = 0; w.owner == owner && i < w.ids.size() && budget > 0; i++) {
-                int k = set_key(w.ids[i]);
-                if (!k || w.miss[i] == pool_gen_ + 1)
+                if (w.miss[i] == pool_gen_ + 1)
                     continue;
-                if (!bind(k, 2)) {
+                int k = set_key(w.ids[i]);
+                if (!k || k >= kGpuIdKey0) {
+                    int a = id_ask(w.ids[i], *w.src);
+                    mapped = mapped || (a > 0 && a != k);
+                    k = a ? a : k;
+                }
+                if (!k)
+                    continue;
+                if (k < 0 || !bind(k, 2)) {
                     paths_.warmmiss++;
                     w.miss[i] = pool_gen_ + 1;
                     continue;
@@ -951,6 +981,8 @@ int64_t GlBackend::warm_up(int64_t& budget)
                 else
                     paint_twin(k, r, *w.src, budget, left);
             }
+    if (mapped)
+        warm_spans();
     return (int64_t)(table_.upload() - sent);
 }
 

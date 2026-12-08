@@ -47,6 +47,14 @@ std::string bucket(uint64_t key)
     return sub;
 }
 
+void add_key(std::vector<uint64_t>& keys, uint64_t key, size_t cap)
+{
+    keys.erase(std::remove(keys.begin(), keys.end(), key), keys.end());
+    keys.push_back(key);
+    while (keys.size() > cap)
+        keys.erase(keys.begin());
+}
+
 void put_str(std::vector<uint8_t>& b, const std::string& s)
 {
     b.push_back((uint8_t)(s.size() & 0xFF));
@@ -393,6 +401,8 @@ std::string cap_meta(const std::string& s)
 
 bool svc_source(std::string_view source) { return source.compare(0, 4, "svc:") == 0; }
 
+bool unit_source(std::string_view source) { return source.compare(0, 5, "unit:") == 0; }
+
 bool jpeg_frame(const uint8_t* b, size_t n, int& w, int& h)
 {
     bool progressive = false;
@@ -402,12 +412,14 @@ bool jpeg_frame(const uint8_t* b, size_t n, int& w, int& h)
 void ArtistStore::open(const std::string& art, int w, int h, uint32_t chunk, uint32_t max_bytes, uint32_t src_max,
                        ArtFs& fs)
 {
+    drop_held();
     art_ = art;
     fs_ = &fs;
     w_ = w;
     h_ = h;
     blocks_.clear();
-    blocks_loaded_ = false;
+    unit_blocks_.clear();
+    blocks_loaded_ = unit_loaded_ = unit_said_ = false;
     bans_.clear();
     bans_loaded_ = false;
     chunk_ = std::max<uint32_t>(1, chunk);
@@ -462,7 +474,8 @@ void ArtistStore::clear()
     origins_.clear();
     origins_dirty_ = origins_failed_ = index_dirty_ = index_failed_ = trusted_ = src_dirty_ = walk_failed_ = false;
     src_trusted_ = true;
-    blocks_loaded_ = bans_loaded_ = false;
+    blocks_loaded_ = bans_loaded_ = unit_loaded_ = unit_said_ = false;
+    drop_held();
     have_a_ = mtimes_stale_ = sum_ok_ = sum_due_ = false;
     pass_a_ = TreePass{};
     fresh_.clear();
@@ -555,41 +568,101 @@ uint64_t ArtistStore::svc_bytes() const
     return n;
 }
 
-void ArtistStore::load_blocks()
+void ArtistStore::load_blocks(bool unit)
 {
-    if (blocks_loaded_)
+    bool& loaded = unit ? unit_loaded_ : blocks_loaded_;
+    std::vector<uint64_t>& keys = unit ? unit_blocks_ : blocks_;
+    if (loaded)
         return;
-    blocks_loaded_ = true;
-    blocks_.clear();
+    keys.clear();
     std::vector<uint8_t> b;
-    if (!read_any(art_ + "/svcblock.bin", b, 6 + kSvcBlocks * 8) || b.size() < 6 || (b.size() - 6) % 8 ||
-        memcmp(b.data(), kArtBlockMagic, 6) != 0)
+    std::string path = art_ + (unit ? "/unitblock.bin" : "/svcblock.bin");
+    size_t cap = 6 + (unit ? kUnitBlocks : kSvcBlocks) * 8;
+    errno = 0;
+    bool got = read_any(path, b, cap);
+    int err = errno;
+    ArtStat st;
+    bool over = unit && !got && !err && stat_any(path, st) && st.size > cap;
+    if (unit && !got && err != ENOENT && !over) {
+        if (!unit_said_)
+            fprintf(stderr, "funeos: art %s not read: %s\n", path.c_str(), err ? strerror(err) : "shrank");
+        unit_said_ = true;
         return;
-    if (b.size() == 6)
+    }
+    loaded = true;
+    if (unit)
+        unit_said_ = false;
+    bool ours = got && b.size() >= 6 && (unit || (b.size() - 6) % 8 == 0) && memcmp(b.data(), kArtBlockMagic, 6) == 0;
+    size_t n = ours ? (b.size() - 6) / 8 : 0;
+    if (n) {
+        keys.resize(n);
+        memcpy(keys.data(), b.data() + 6, n * 8);
+    }
+    bool fault = unit && (over || (got && !(ours && (b.size() - 6) % 8 == 0)));
+    if (!unit || (!fault && unit_held_.empty()))
         return;
-    blocks_.resize((b.size() - 6) / 8);
-    memcpy(blocks_.data(), b.data() + 6, blocks_.size() * 8);
+    for (uint64_t k : unit_held_)
+        add_key(keys, k, kUnitBlocks);
+    unit_held_.clear();
+    if (fault) {
+        fprintf(stderr, "funeos: art %s %s, %zu blocks kept\n", path.c_str(),
+                over ? "over its cap" : ours ? "torn" : "not a block list", n);
+        bool aside =
+            fs_->replace(path, path + ".bad") || (errno == ENOENT && fs_->replace(path + ".old", path + ".bad"));
+        if (!aside && errno != ENOENT) {
+            fprintf(stderr, "funeos: art %s not set aside: %s\n", path.c_str(), strerror(errno));
+            return;
+        }
+    }
+    save_blocks(true);
 }
 
-void ArtistStore::save_blocks()
+void ArtistStore::save_blocks(bool unit)
 {
-    std::string path = art_ + "/svcblock.bin";
-    if (blocks_.empty()) {
+    const std::vector<uint64_t>& keys = unit ? unit_blocks_ : blocks_;
+    std::string path = art_ + (unit ? "/unitblock.bin" : "/svcblock.bin");
+    if (keys.empty()) {
         remove_file(path);
         return;
     }
     std::vector<uint8_t> b(kArtBlockMagic, kArtBlockMagic + 6);
-    b.resize(6 + blocks_.size() * 8);
-    memcpy(b.data() + 6, blocks_.data(), blocks_.size() * 8);
+    b.resize(6 + keys.size() * 8);
+    memcpy(b.data() + 6, keys.data(), keys.size() * 8);
     changes_.wrote(b.size());
     if (!fs_->mkdirs(art_) || !fs_->write_atomic(path, b.data(), b.size()))
         fprintf(stderr, "funeos: art %s not written\n", path.c_str());
+}
+
+void ArtistStore::drop_held()
+{
+    if (!unit_held_.empty())
+        fprintf(stderr, "funeos: art %s/unitblock.bin not read, %zu blocks dropped\n", art_.c_str(), unit_held_.size());
+    unit_held_.clear();
+}
+
+void ArtistStore::add_block(uint64_t key, bool unit)
+{
+    load_blocks(unit);
+    if (unit && !unit_loaded_) {
+        add_key(unit_held_, key, kUnitBlocks);
+        return;
+    }
+    add_key(unit ? unit_blocks_ : blocks_, key, unit ? kUnitBlocks : kSvcBlocks);
+    save_blocks(unit);
 }
 
 bool ArtistStore::blocked(uint64_t key)
 {
     load_blocks();
     return std::find(blocks_.begin(), blocks_.end(), key) != blocks_.end();
+}
+
+int ArtistStore::unit_block(uint64_t key)
+{
+    load_blocks(true);
+    if (!unit_loaded_)
+        return std::find(unit_held_.begin(), unit_held_.end(), key) != unit_held_.end() ? 1 : -1;
+    return std::find(unit_blocks_.begin(), unit_blocks_.end(), key) != unit_blocks_.end() ? 1 : 0;
 }
 
 const std::vector<uint64_t>& ArtistStore::blocks()
@@ -610,9 +683,9 @@ void ArtistStore::unblock(uint64_t key)
 
 bool ArtistStore::block(uint64_t key)
 {
-    load_blocks();
     auto it = find_key(entries_, key);
-    bool gone = it != entries_.end() && svc_source(it->source);
+    bool unit = it != entries_.end() && unit_source(it->source);
+    bool gone = it != entries_.end() && (unit || svc_source(it->source));
     if (gone) {
         std::string jpg = image_path(key);
         mark(false, key);
@@ -620,11 +693,7 @@ bool ArtistStore::block(uint64_t key)
         remove_file(jpg.substr(0, jpg.size() - 4) + ".inf");
         drop(key);
     }
-    blocks_.erase(std::remove(blocks_.begin(), blocks_.end(), key), blocks_.end());
-    blocks_.push_back(key);
-    while (blocks_.size() > kSvcBlocks)
-        blocks_.erase(blocks_.begin());
-    save_blocks();
+    add_block(key, unit);
     return gone;
 }
 
@@ -1982,6 +2051,8 @@ bool ArtistStore::remove(const std::string& name)
     bool had = false;
     auto it = find_key(entries_, key);
     if (it != entries_.end()) {
+        if (unit_source(it->source))
+            add_block(key, true);
         std::string jpg = image_path(key);
         mark(false, key);
         remove_file(jpg, false);

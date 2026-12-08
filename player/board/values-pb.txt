@@ -188,6 +188,7 @@ trait kAcOnline ""
 trait kUsbOnline "/sys/class/power_supply/mtk-master-charger/online"
 trait kAxpReg ""
 trait kAxpVoltage ""
+trait kExtNeedsCharging 0
 trait kCellVoltage ""
 trait kChargeCurrent ""
 trait kChargeNormal 0

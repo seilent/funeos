@@ -190,6 +190,7 @@ trait kAcOnline "/sys/class/power_supply/ac/online"
 trait kUsbOnline "/sys/class/power_supply/usb/online"
 trait kAxpReg ""
 trait kAxpVoltage ""
+trait kExtNeedsCharging 0
 trait kCellVoltage ""
 trait kChargeCurrent ""
 trait kChargeNormal 0

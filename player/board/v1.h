@@ -185,6 +185,7 @@ constexpr std::array<int8_t, 11> kLedDefaults{{0, 2, 3, 4, 8, 5, 1, 6, -1, -1, 7
 constexpr const char* kBatterySupply = "/sys/class/power_supply/battery";
 constexpr const char* kAcOnline = "/sys/class/power_supply/ac/online";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/usb/online";
+constexpr bool kExtNeedsCharging = false;
 constexpr const char* kAxpReg = "/sys/class/axp/axp_reg";
 constexpr int kKeyOffBoundMs = 18000;
 constexpr const char* kAxpVoltage = "/sys/module/axp2101/parameters/charge_voltage_limit";

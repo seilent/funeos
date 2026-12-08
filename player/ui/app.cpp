@@ -12489,7 +12489,8 @@ void App::np_pre_drop()
 bool App::mask_lend()
 {
     bool live = saver_.start_at() >= 0 || a1_ || exit_live();
-    if (!board::kSaverGroundCut || lent_mask_ || !live || !qp_cold() || !mask_take(content_, qpl_, false))
+    if (!board::kSaverGroundCut || lent_mask_ || !live || !qp_cold() || pan_moving_ || pan_drag_ ||
+        !mask_take(content_, qpl_, false))
         return false;
     content_gen_++;
     lent_mask_ = mask_of(content_);
@@ -13434,7 +13435,8 @@ void App::saver_start(int64_t now, bool local)
             np_.promote_next();
             a1_ = true;
             wait_wake_ = local && start_waits_wake(now);
-            if (!lent_mask_ && mask_size(content_) != 0 && qp_cold() && mask_take(content_, qpl_, true)) {
+            if (!lent_mask_ && !pan_moving_ && !pan_drag_ && mask_size(content_) != 0 && qp_cold() &&
+                mask_take(content_, qpl_, true)) {
                 lent_mask_ = mask_of(content_);
                 qpb_.ok = false;
                 qp_run_.stage = 0;

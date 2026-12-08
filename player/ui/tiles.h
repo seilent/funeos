@@ -22,7 +22,16 @@ using RemoteArt = std::function<bool(uint32_t track, std::string& id, std::strin
 enum class CoverTile { None, Wait, Ready };
 constexpr int kAheadRows = 2;
 constexpr size_t kPreloadWindow = 4;
-constexpr size_t kPreloadReserve = 7u << 20;
+constexpr size_t preload_screen()
+{
+    size_t n = 0;
+    for (int s : kThumbSizes)
+        if (s != std_px(kGridTile))
+            n += (size_t)(kPortraitW / s) * ((kPortraitH + s - 1) / s) *
+                 std::max(page_round((size_t)s * s * sizeof(Pix)), kOwnMapBytes);
+    return n;
+}
+constexpr size_t kPreloadReserve = preload_screen();
 constexpr fx kPlayingArt = 2 * kQpTile + tok::qpGutter;
 
 constexpr int nearest_thumb(int side)

@@ -209,6 +209,7 @@ trait kArtAhead 1
 trait kAheadFloorKb 9984
 trait kAheadSwitchKb 12800
 trait kAheadMarginKb 1024
+trait kCmaKb 0
 trait kArtAskedFirst 0
 trait kArtPreload 0
 trait kSaverGroundCut 0

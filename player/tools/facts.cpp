@@ -459,6 +459,7 @@ int values()
     FD_TRAIT(kKernels) FD_TRAIT(kUacFeedback) FD_TRAIT(kSdManaged)
     FD_TRAIT(kUsbRole) FD_TRAIT(kUsbComposite)
     FD_TRAIT(kMem) FD_TRAIT(kArtAhead) FD_TRAIT(kAheadFloorKb) FD_TRAIT(kAheadSwitchKb) FD_TRAIT(kAheadMarginKb)
+    FD_TRAIT(kCmaKb)
     FD_TRAIT(kArtAskedFirst) FD_TRAIT(kArtPreload) FD_TRAIT(kSaverGroundCut) FD_TRAIT(kBackdropRows) FD_TRAIT(kMixBands)
     FD_TRAIT(kGround5)
     FD_TRAIT(kFlatRuns) FD_TRAIT(kMoveGroundCut) FD_TRAIT(kGroundInked) FD_TRAIT(kFuseRows) FD_TRAIT(kKeyPressWords)
@@ -558,6 +559,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     flag("kRtGrant", board::kRtGrant);
     text("kJackKind", name(board::kJackKind));
     num("kMem.prefetch", static_cast<long long>(board::kMem.prefetch));
+    num("kCmaKb", board::kCmaKb);
     flag("kHosted", board::kHosted);
     flag("kHasWifi", board::kHasWifi);
     num("kWebPeers", board::kWebPeers);

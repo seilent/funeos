@@ -215,8 +215,12 @@ constexpr const char* kUsbRole = "";
 constexpr const char* kUsbComposite = "";
 constexpr SetupForm kSetupForm = SetupForm::Split;
 constexpr bool kSdManaged = true;
-constexpr MemBudget kMem{GateMode::Total, 268288, 96256, true, 134217728, 9437184, 2359296, 32, 4194304, 1048576, 262144,
-                         268435456, 3937428, 791700, 3979560};
+constexpr uint32_t kStreamPoolChunks = 512;
+constexpr uint32_t kStreamMoovKb = 16384;
+constexpr long kCmaKb = 819200;
+constexpr MemBudget kMem =
+    ram_budget({GateMode::Total, 0, 194560, true, 0, 0, 0, 32, 0, 1048576, 262144, 0, 3937428, 791700, 3979432}, kCmaKb,
+               long(kStreamPoolChunks) * 64 + 2 * long(kStreamMoovKb) + 9085);
 constexpr bool kArtAhead = false;
 constexpr long kAheadFloorKb = 9728;
 constexpr long kAheadSwitchKb = 5888;
@@ -245,8 +249,6 @@ constexpr uint32_t kPcmRateGaps[] = {12000, 16000, 24000, 32000, 64000};
 constexpr const char* kInternalCardId = "imxaudiocxd3778";
 constexpr bool kCompanionCleared = true;
 constexpr int kPhoneRingKb = 32768;
-constexpr uint32_t kStreamPoolChunks = 512;
-constexpr uint32_t kStreamMoovKb = 16384;
 constexpr uint32_t kPhoneNextChunks = 128;
 constexpr bool kPhoneWav = true;
 constexpr bool kExfatReadOnly = true;

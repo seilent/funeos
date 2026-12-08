@@ -115,6 +115,7 @@ EOF
             ;;
         pack)
             local da=() db=() i dn dp dv
+            hook_kernel cma
             hook_kernel check
             stage_inputs
             [[ -f $out/system.img ]] || die "no $out/system.img, run build/a105/fw.sh rootfs"
@@ -237,6 +238,7 @@ EOF
             ;;
         verify)
             local p n a m i dn dp dv faces f rd
+            hook_kernel cma
             [[ -f $outb/boot_b.img && -f $outb/md5.txt ]] || die "no $outb/boot_b.img, run build/a105/fw.sh all"
             (cd "$outb" && md5sum -c --quiet md5.txt) || die "slot-b/md5.txt does not match slot-b/boot_b.img"
             [[ $(awk '{print $2}' "$out/md5.txt") != *boot_b* ]] || die "md5.txt lists boot_b.img"
@@ -346,6 +348,23 @@ EOF
                 done
             done
             echo "fw-a105: usr/share/funeos/fonts in both recovery ramdisks holds the player's faces $faces"
+            ;;
+        cma)
+            local w= x kb have words=()
+            read -r -a words <<< "$cmdline"
+            for x in "${words[@]}"; do
+                [[ $x != cma=* ]] || w+=${w:+ }$x
+            done
+            [[ $w =~ ^cma=([0-9]+)([KMG])(@[^[:space:]]*)?$ ]] ||
+                die "the cmdline holds '${w:-no cma= word}', want one cma=<size>K, M or G word"
+            kb=$((10#${BASH_REMATCH[1]}))
+            case ${BASH_REMATCH[2]} in
+                M) kb=$((kb * 1024)) ;;
+                G) kb=$((kb * 1048576)) ;;
+            esac
+            have=$("$repo/build/lib/trait.sh" "$b" kCmaKb) || die "no kCmaKb in the $b board facts"
+            [[ $kb == "$have" ]] || die "the cmdline's $w is $kb kB of CMA, player/board/$b.h kCmaKb is $have"
+            echo "fw-$b: the cmdline's $w is the $have kB of kCmaKb"
             ;;
         name)
             echo "$(hook_kernel kv rev) $release"

@@ -210,6 +210,7 @@ constexpr bool kArtAhead = true;
 constexpr long kAheadFloorKb = 9728;
 constexpr long kAheadSwitchKb = 5888;
 constexpr long kAheadMarginKb = 1024;
+constexpr long kCmaKb = 0;
 constexpr bool kArtAskedFirst = false;
 constexpr bool kArtPreload = false;
 constexpr bool kSaverGroundCut = false;

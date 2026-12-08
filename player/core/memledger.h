@@ -187,16 +187,27 @@ inline long available_kb(const char* meminfo, bool* estimate = nullptr)
     return avail > 0 ? avail : 0;
 }
 
-inline void start_line(long mem_total_kb)
+inline void start_line(const char* meminfo)
 {
     const board::MemBudget& m = board::kMem;
+    const char* const keys[] = {"MemTotal:", "CmaTotal:"};
+    long kb[2] = {-1, -1}, u = m.ram_kb - board::kCmaKb;
+    meminfo_kbs(meminfo, keys, kb, board::kCmaKb > 0 ? 2 : 1);
     log_info("funeos: mem budget gate %s, total %ld kB, net %ld kB, tiles %zu, glyphs %zu and %zu, search %zu of %zu "
              "bytes, prefetch %zu, ram %ld kB, MemTotal %ld kB\n",
              m.gate == board::GateMode::Net ? "net" : "total", m.gate_total_kb, m.gate_net_kb, m.tiles, m.glyphs,
-             m.glyphs_scaled, m.search, m.search_bytes, m.prefetch, m.ram_kb, mem_total_kb);
-    if (mem_total_kb >= 0 && mem_total_kb < m.ram_kb)
-        fprintf(stderr, "funeos: mem MemTotal %ld kB under the %ld kB this board is sized for\n", mem_total_kb,
-                m.ram_kb);
+             m.glyphs_scaled, m.search, m.search_bytes, m.prefetch, m.ram_kb, kb[0]);
+    if (board::kCmaKb <= 0) {
+        if (kb[0] >= 0 && kb[0] < m.ram_kb)
+            fprintf(stderr, "funeos: mem MemTotal %ld kB under the %ld kB this board is sized for\n", kb[0], m.ram_kb);
+    } else if (kb[0] < 0 || kb[1] < 0) {
+        fprintf(stderr, "funeos: mem no %s in %s, this build is sized for %ld kB of MemTotal less CmaTotal\n",
+                kb[0] < 0 ? "MemTotal" : "CmaTotal", meminfo, u);
+    } else if (kb[0] - kb[1] < u) {
+        fprintf(stderr,
+                "funeos: mem MemTotal %ld kB less CmaTotal %ld kB is under the %ld kB this build is sized for\n",
+                kb[0], kb[1], u);
+    }
 }
 
 inline bool ten_s_beat() { return ++g_beats % 5 == 0; }

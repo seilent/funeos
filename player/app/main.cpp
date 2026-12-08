@@ -12247,7 +12247,7 @@ int main(int argc, char** argv)
     MemGate gate;
     gate.start({"/proc/self", paths().run, paths().dev}, board::kMem.gate_total_kb);
     if constexpr (board::kMem.ledger) {
-        mem::start_line(mem::meminfo_kb("/proc/meminfo", "MemTotal:"));
+        mem::start_line("/proc/meminfo");
         mem::g_fill = env("FUNEOS_FILLCAPS", "0") == "1";
     }
     bool mem_estimate = false;

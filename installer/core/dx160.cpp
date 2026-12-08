@@ -109,10 +109,8 @@ bool ext4_at(const uint8_t* sb) { return sb[0x38] == 0x53 && sb[0x39] == 0xef; }
 
 std::string sb_key(const uint8_t* sb)
 {
-    const uint8_t* u = sb + 0x68;
-    bool zero = std::all_of(u, u + kUuidLen, [](uint8_t b) { return b == 0; });
-    bool ones = std::all_of(u, u + kUuidLen, [](uint8_t b) { return b == 0xff; });
-    return !ext4_at(sb) || zero || ones ? "" : kDX160Prefix + hex(u, kUuidLen);
+    std::string u = ext4_uuid(sb);
+    return u.empty() ? "" : kDX160Prefix + u;
 }
 
 bool zeros(const std::vector<uint8_t>& b)
@@ -938,26 +936,11 @@ Flow::Step Flow::dx_enter(Adb& a, bool android)
         Step w;
         if (!unit_lock(a, w))
             return w;
-        std::string text, out, cmd = "umask 077; [ \"$(find /tmp/funeos -maxdepth 0 -type d -user 0 ! -perm /022 "
-                                     "2> /dev/null)\" = /tmp/funeos ] || { echo step nodir; exit 0; }; echo step "
-                                     "loader && echo loader > /tmp/funeos/funeos.rebootcmd && reboot || { rm -f "
-                                     "/tmp/funeos/funeos.rebootcmd; echo failed; }";
-        int rc = -1;
-        bool ran = a.exec(adb_wrap(cmd), [&](const uint8_t* p, size_t n) {
-            text.append((const char*)p, n);
-            return true;
-        }, kAdbMsgMs);
-        bool read = ran && adb_unwrap(text, out, rc), sent = false, failed = false, nodir = false;
-        for (const std::string& l : lines_of(read ? out : text)) {
-            sent = sent || trimmed(l) == "step loader";
-            failed = failed || trimmed(l) == "failed";
-            nodir = nodir || trimmed(l) == "step nodir";
-        }
-        io_.log.line(std::string("dx160 loader word: ") +
-                     (nodir ? "no root owned run dir" : failed ? "failed" : sent ? "sent" : "not sent"));
-        if (nodir || failed || !sent) {
+        std::string got = loader_word(a);
+        io_.log.line("dx160 loader word: " + got);
+        if (got != "sent") {
             unit_unlock(a);
-            if (nodir) {
+            if (got == "nodir") {
                 show(Gate::DX160Loader, {kNoAdbNote});
                 return again(kPollMs);
             }
@@ -997,12 +980,10 @@ Flow::Step Flow::dx_head_session(const Seen& s)
         RkError e = dx_read(rk, part_of("boot").start, part_of("boot").size, boot);
         if (!e.ok())
             return dx_close(rk, dx_rk_fail(rk, e, "boot"));
-        for (const DX160Head& h : dx_.rel.heads)
-            if (dx_.head == "unknown" && (h.kind == "ibasso" || h.kind == "funeos") &&
-                sha_of(boot.data(), (size_t)h.len) == h.sha) {
-                dx_.head = h.kind;
-                dx_.fw = h.fw;
-            }
+        if (const DX160Head* h = dx160_head_of(boot.data(), boot.size(), dx_.rel.heads)) {
+            dx_.head = h->kind;
+            dx_.fw = h->fw;
+        }
         io_.log.line("dx160 head session: boot reads as " + dx_.head + (dx_.head == "unknown" ? "" : " " + dx_.fw));
     }
     dx_.keyed = true;
@@ -1654,7 +1635,7 @@ bool Flow::dx_formatted(Rkusb& rk, bool& formatted, Step& w)
         w = dx_rk_fail(rk, disk.err, kUserdata);
         return false;
     }
-    if (!ext4_at(sb.data()) || hex(sb.data() + 0x68, kUuidLen) != uuid)
+    if (ext4_uuid(sb.data()) != uuid)
         return true;
     uint32_t ino = 0;
     bool ok = ext_open(x) && ext_find(x, 2, ".funeos-data", ino) && ino && ext_inode(x, ino, node) &&

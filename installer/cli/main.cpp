@@ -4,8 +4,10 @@
 #include <string>
 #include <vector>
 
+#include "../core/adb.h"
 #include "../core/adbkey.h"
 #include "../core/clock.h"
+#include "../core/ext4.h"
 #include "../core/fastboot.h"
 #include "../core/flow.h"
 #include "../core/lock.h"
@@ -296,7 +298,7 @@ bool known(const std::vector<std::string>& w)
 }
 
 struct Args {
-    std::string release_dir, feed, backup, gpt, dev_boot, serial;
+    std::string release_dir, feed, backup, gpt, dev_boot, serial, upt;
     std::vector<std::string> words;
 };
 
@@ -379,30 +381,158 @@ int fbcheck(const std::string& data, const Args& args)
     return fail("no u-boot fastboot device with serial " + args.serial);
 }
 
-int dx160check(const std::string& data)
+bool keep_bytes(void* arg, const uint8_t* p, size_t n)
+{
+    std::vector<uint8_t>& v = *(std::vector<uint8_t>*)arg;
+    v.insert(v.end(), p, p + n);
+    return true;
+}
+
+int upt_check(Log& log, const std::string& upt)
+{
+    size_t at = upt.find_last_of("/\\");
+    if (upt.substr(at == std::string::npos ? 0 : at + 1) != kDX160Board.file)
+        return fail(std::string("dx160check: --upt names no ") + kDX160Board.file);
+    DX160Release r;
+    std::string why = release_check(dir_of(upt), release_policy(), r);
+    if (!why.empty())
+        return fail("dx160check: " + why);
+    printf("release: %s seq %u %s, %s\n", r.version.c_str(), r.seq, r.test_signed ? "test signed" : "release signed",
+           r.sha_hex.c_str());
+    int bad = 0;
+    for (const DX160Head& h : r.heads) {
+        if (h.kind != "boot")
+            continue;
+        std::vector<uint8_t> img;
+        std::string w = dx160_boot(r, h, img);
+        std::string line = "boot " + h.fw + ": " + (w.empty() ? "ok" : w);
+        log.line("dx160check " + line);
+        printf("%s\n", line.c_str());
+        bad += !w.empty();
+    }
+    std::vector<uint8_t> logo;
+    std::string lw = entry_read(r, *r.entry("logo"), logo);
+    printf("logo: %s, %zu bytes\n", lw.empty() ? "ok" : lw.c_str(), logo.size());
+    return bad || !lw.empty() ? 1 : 0;
+}
+
+std::string dx160_entry(Transport& usb, Clock& clock, Log& log, const std::string& data)
+{
+    std::vector<UsbDevice> units;
+    for (const UsbDevice& d : usb.list()) {
+        UnitKind k = unit_kind(d);
+        if (k == UnitKind::DX160Android || (k == UnitKind::DX160Funeos && d.iface(0xff, 0x42, 0x01)))
+            units.push_back(d);
+    }
+    if (units.size() != 1)
+        return units.empty() ? "no DX160 in loader mode, nor in Android or funeOS with USB debugging on"
+                             : "more than one DX160 is connected";
+    bool android = unit_kind(units[0]) == UnitKind::DX160Android;
+    AdbKey key;
+    std::string why, line;
+    if (android && !key.load_or_make(path_join(data, "adbkey"), why))
+        return why;
+    Adb a(usb, clock, log);
+    UsbError e = a.open(units[0]);
+    if (e != UsbError::Ok)
+        return std::string("adb open: ") + usb_error_name(e);
+    AdbState st = a.connect(android ? &key : nullptr, 5000);
+    for (int i = 0; st == AdbState::NeedAllow && i < 60 && g_stop.load() == 0; i++) {
+        std::string fp = key.fingerprint();
+        if (!i)
+            printf("%s\n", gate_text(Gate::Allow, {fp.substr(fp.size() > 8 ? fp.size() - 8 : 0)}).c_str());
+        fflush(stdout);
+        st = a.wait_allow(1000);
+    }
+    if (st != AdbState::Connected) {
+        a.close();
+        return "adb did not connect (" + a.error() + ")";
+    }
+    std::vector<std::string> props;
+    bool read = !android || dx160_props(a, props);
+    std::string board = android ? "" : dx160_board(a);
+    if (!read || (android ? !dx160_model(props) : board != "dx160")) {
+        why = !read ? "Android did not answer (" + a.error() + ")"
+              : android ? "not an iBasso DX160 (" + props[0] + " " + props[1] + " " + props[2] + ")"
+                        : "not an iBasso DX160 (funeOS board " + board + ")";
+        a.close();
+        return why;
+    }
+    if (android) {
+        line = a.reboot_loader() ? "reboot:loader sent" : "reboot:loader: " + a.error();
+    } else {
+        std::string boot = sh_text(a, "cat /proc/sys/kernel/random/boot_id"), holder;
+        std::string owner = unit_lock_owner(random_hex(8), boot.empty() ? "unknown" : boot);
+        UnitLock l = unit_lock_take(a, owner, holder, &why);
+        if (l != UnitLock::Ours) {
+            a.close();
+            return l == UnitLock::Other ? "the unit lock is held by " + holder : "the unit lock: " + why;
+        }
+        std::string got = loader_word(a);
+        if (got != "sent")
+            unit_lock_release(a, owner);
+        line = "loader word " + got;
+    }
+    a.close();
+    log.line("dx160check entry: " + line);
+    printf("entry: %s\n", line.c_str());
+    fflush(stdout);
+    return line == "reboot:loader sent" || line == "loader word sent" ? "" : "no loader mode (" + line + ")";
+}
+
+int dx160check(const std::string& data, const Args& args)
 {
     Clock& clock = system_clock();
     Log log(clock);
     log.open(log_path(data, clock.unix_s(), ""));
+    if (!args.upt.empty())
+        return upt_check(log, args.upt);
     std::string why;
     std::unique_ptr<Transport> usb = usb_transport(why);
     if (!usb)
         return fail(why);
-    std::vector<UsbDevice> loaders;
-    for (const UsbDevice& d : usb->list())
-        if (unit_kind(d) == UnitKind::DX160Loader)
-            loaders.push_back(d);
+    auto listed = [&] {
+        std::vector<UsbDevice> v;
+        for (const UsbDevice& d : usb->list())
+            if (unit_kind(d) == UnitKind::DX160Loader)
+                v.push_back(d);
+        return v;
+    };
+    std::vector<UsbDevice> loaders = listed();
+    if (loaders.empty()) {
+        why = dx160_entry(*usb, clock, log, data);
+        if (!why.empty())
+            return fail(why);
+        for (int i = 0; i < 120 && loaders.empty() && g_stop.load() == 0; i++) {
+            clock.sleep_ms(500);
+            loaders = listed();
+        }
+    }
     if (loaders.size() != 1)
         return fail(loaders.empty() ? "no DX160 in loader mode" : "more than one Rockchip loader is connected");
     Rkusb rk(*usb, clock, log);
-    std::vector<uint8_t> parm;
+    std::vector<uint8_t> parm, sb, boot;
     RkError e = rk.open(loaders[0]);
     if (e.ok()) {
         printf("emmc: %llu sectors\n", (unsigned long long)rk.emmc());
         e = rk.layout(parm);
     }
+    bool laid = e.ok();
     if (e.ok())
         printf("layout: ok, userdata from %u to %llu\n", rk.userdata().start, (unsigned long long)rk.end());
+    if (e.ok())
+        e = rk.read(rk_part("metadata")->start + 2, 2, keep_bytes, &sb);
+    std::string key;
+    if (e.ok()) {
+        std::string u = ext4_uuid(sb.data());
+        key = u.empty() ? "" : kDX160Prefix + u;
+        printf("key: %s\n", key.empty() ? "none, the metadata superblock gives no UUID" : key.c_str());
+        e = rk.read(rk_part("boot")->start, rk_part("boot")->size, keep_bytes, &boot);
+    }
+    if (e.ok()) {
+        const DX160Head* h = dx160_head_of(boot.data(), boot.size(), dx160_stock());
+        printf("head: %s\n", h ? ("ibasso " + h->fw).c_str() : "unknown, no ibasso row of this installer");
+    }
     for (size_t i = 0; i < kRkResidues; i++) {
         const RkResidue& r = rk.residues()[i];
         if (!r.csws)
@@ -415,10 +545,17 @@ int dx160check(const std::string& data)
         log.say("dx160check %s", line);
         printf("%s\n", line);
     }
-    bool reset = e.ok() || (e.status == RkStatus::Layout && rk.parm());
+    std::string path = key.empty() ? "" : path_join(unit_dir(data, key), kJournalFile), bad;
+    Journal j;
+    bool held = !path.empty() && file_exists(path) &&
+                (is_link(path) || !j.open(path, bad, false) || journal_broken(j));
+    bool reset = !held && ((laid && !rk.cut()) || (e.status == RkStatus::Layout && rk.parm()));
     RkError r = reset ? rk.reset() : RkError();
     rk.close();
-    printf("rd 1: %s\n", !reset ? "not sent" : r.ok() ? "sent" : "failed");
+    printf("rd 1: %s\n", held    ? "not sent, the installer's record of this player holds a part being written"
+                         : !reset ? "not sent"
+                         : r.ok() ? "sent"
+                                  : "failed");
     fflush(stdout);
     if (e.ok() && r.ok())
         return 0;
@@ -535,6 +672,7 @@ int run(const std::vector<std::string>& argv, bool wizard)
                           : a == "--gpt"            ? &args.gpt
                           : a == "--dev-boot-stock" ? &args.dev_boot
                           : a == "--serial"         ? &args.serial
+                          : a == "--upt"            ? &args.upt
                                                     : nullptr;
         if (to && i + 1 < argv.size()) {
             *to = argv[++i];
@@ -560,6 +698,8 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return fail("a30check is for developer builds only");
     if (!args.words.empty() && args.words[0] == "dx160check" && release_build())
         return fail("dx160check is for developer builds only");
+    if (!args.upt.empty() && (args.words.empty() || args.words[0] != "dx160check"))
+        return fail("--upt is for dx160check only");
     if (running_as_root())
         return fail("Do not run this as root. To let it open the player as your own user, run once: " + udev_command());
     if (running_elevated()) {
@@ -606,7 +746,7 @@ int run(const std::vector<std::string>& argv, bool wizard)
     if (args.words[0] == "fbcheck")
         return fbcheck(data, args);
     if (args.words[0] == "dx160check")
-        return dx160check(data);
+        return dx160check(data, args);
     return flow(data, args);
 }
 

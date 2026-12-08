@@ -118,6 +118,29 @@ bool put_text(Adb& a, const std::string& path, const std::vector<std::string>& l
     return ran && rc == 0;
 }
 
+std::string loader_word(Adb& a)
+{
+    const char* cmd =
+        "umask 077; [ \"$(find /tmp/funeos -maxdepth 0 -type d -user 0 ! -perm /022 2> /dev/null)\" = /tmp/funeos ] || "
+        "{ echo step nodir; exit 0; }; echo step loader && echo loader > /tmp/funeos/funeos.rebootcmd && reboot || "
+        "{ rm -f /tmp/funeos/funeos.rebootcmd; echo failed; }";
+    std::string text, out, got = "not sent";
+    int rc = -1;
+    bool ran = a.exec(adb_wrap(cmd), [&](const uint8_t* p, size_t n) {
+        text.append((const char*)p, n);
+        return true;
+    }, kAdbMsgMs);
+    bool read = ran && adb_unwrap(text, out, rc);
+    for (const std::string& l : lines_of(read ? out : text)) {
+        std::string t = trimmed(l);
+        if (t == "step loader" && got == "not sent")
+            got = "sent";
+        if (t == "failed" || t == "step nodir")
+            got = t == "failed" ? "failed" : "nodir";
+    }
+    return got;
+}
+
 std::string fb_var(Fastboot& fb, const std::string& name, bool& ok)
 {
     FbReply r = fb.getvar(name);

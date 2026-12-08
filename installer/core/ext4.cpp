@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cstring>
 
+#include "release.h"
+#include "unit.h"
+
 namespace fd::inst {
 
 namespace {
@@ -71,6 +74,14 @@ bool ext_map(Ext4& x, const uint8_t* node, size_t room, int depth, std::string& 
     return true;
 }
 
+}
+
+std::string ext4_uuid(const uint8_t* sb)
+{
+    const uint8_t* u = sb + 0x68;
+    bool zero = std::all_of(u, u + kUuidLen, [](uint8_t b) { return b == 0; });
+    bool ones = std::all_of(u, u + kUuidLen, [](uint8_t b) { return b == 0xff; });
+    return sb[0x38] != 0x53 || sb[0x39] != 0xef || zero || ones ? "" : hex(u, kUuidLen);
 }
 
 bool ext_open(Ext4& x)

@@ -117,6 +117,7 @@ std::string entry_read(const Release& r, const UptEntry& e, std::vector<uint8_t>
 std::string dx160_heads(const std::string& text, uint64_t boots, std::vector<DX160Head>& out);
 std::string dx160_boot(const DX160Release& r, const DX160Head& b, std::vector<uint8_t>& out);
 std::string boot_rule(const uint8_t* d, size_t n);
+const DX160Head* dx160_head_of(const uint8_t* boot, size_t n, const std::vector<DX160Head>& rows);
 const std::vector<DX160Head>& dx160_stock();
 const char* dx160_data_uuid();
 int fw_cmp(const std::string& a, const std::string& b);

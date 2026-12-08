@@ -32,6 +32,7 @@ bool sh_ok(Adb& a, const std::string& cmd, uint64_t idle_ms = kAdbMsgMs);
 std::string sh_text(Adb& a, const std::string& cmd, uint64_t idle_ms = kAdbMsgMs);
 bool sh_cat(Adb& a, const std::string& path, std::string& out);
 bool put_text(Adb& a, const std::string& path, const std::vector<std::string>& lines, std::string* why = nullptr);
+std::string loader_word(Adb& a);
 
 struct SlotVars {
     bool ok = false;

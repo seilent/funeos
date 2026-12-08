@@ -527,6 +527,19 @@ std::string boot_rule(const uint8_t* d, size_t n)
     return ok && memcmp(id, d + 576, sizeof id) == 0 ? "" : "its Rockchip id does not match its header";
 }
 
+const DX160Head* dx160_head_of(const uint8_t* boot, size_t n, const std::vector<DX160Head>& rows)
+{
+    for (const DX160Head& h : rows) {
+        uint8_t sha[32];
+        if ((h.kind != "ibasso" && h.kind != "funeos") || h.len > n)
+            continue;
+        sig::sha256(boot, (size_t)h.len, sha);
+        if (hex(sha, sizeof sha) == h.sha)
+            return &h;
+    }
+    return nullptr;
+}
+
 const std::vector<DX160Head>& dx160_stock()
 {
     static const std::vector<DX160Head> rows = [] {

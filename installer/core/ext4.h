@@ -15,6 +15,7 @@ struct Ext4 {
     const char* why = nullptr;
 };
 
+std::string ext4_uuid(const uint8_t* sb);
 bool ext_open(Ext4& x);
 bool ext_inode(Ext4& x, uint32_t ino, std::vector<uint8_t>& out);
 bool ext_file(Ext4& x, const std::vector<uint8_t>& ino, uint64_t max, std::string& out);

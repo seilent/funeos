@@ -1216,11 +1216,11 @@ private:
         uint32_t gen = 0;
         std::vector<MvGlyph> g, mate;
         bool held = false;
-        int x = 0, y = 0, px = 0, rows = 0, lead = 0, colx = 0, top = 0, track = 0, least = 0;
+        int x = 0, y = 0, px = 0, rows = 0, lead = 0, colx = 0, top = 0, track = 0, least = 0, mate_px = 0;
         MvKind kind = MvKind::Small;
         bool vert = false, cut = false, picked = false, grouped = false, widen = false, legible = false;
         MvPick pick, lower;
-        Rect ink, glyphs;
+        Rect ink, glyphs, mate_at;
         int64_t reveal = 0, leave = -1, cut_e = 0, lag = 0, settle = 0, wait = 0, in_at = -1, in_pos = -1, lift = 0;
         uint32_t ground = 0;
         std::shared_ptr<const MvPlan> plan;
@@ -1248,7 +1248,7 @@ private:
         std::vector<MvSlot> turned;
         int8_t turn = 0, base = -1;
         mutable int8_t live = -1;
-        fx prof = kOne;
+        fx prof = kOne, mate_g = kOne;
         bool block = false;
         int bdx = 0, bdy = 0;
         uint32_t drawn = 0;

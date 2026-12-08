@@ -332,15 +332,31 @@ bool Fetch::paused(FetchSrc s, int64_t now) const
     return g.until > now || g.denied > now;
 }
 
+Fetch::Gate& Fetch::gate_of(const Want& w)
+{
+    return w.a_own != FetchSrc::None ? gates_[(size_t)w.a_own & 15] : host_gates_[w.a_host];
+}
+
+bool Fetch::held(const Want& w, int64_t now) const
+{
+    if (w.a_own != FetchSrc::None)
+        return paused(w.a_own, now);
+    auto it = host_gates_.find(w.a_host);
+    return it != host_gates_.end() && (it->second.until > now || it->second.denied > now);
+}
+
 int64_t Fetch::pause_end(int64_t now) const
 {
     int64_t at = -1;
-    for (const auto& s : srcs_) {
-        const Gate& g = gates_[(size_t)s->src() & 15];
+    auto add = [&](const Gate& g) {
         int64_t end = std::max(g.until, g.denied);
         if (end > now && (at < 0 || end < at))
             at = end;
-    }
+    };
+    for (const auto& s : srcs_)
+        add(gates_[(size_t)s->src() & 15]);
+    for (const auto& h : host_gates_)
+        add(h.second);
     return at;
 }
 
@@ -370,6 +386,8 @@ bool Fetch::able(const Want& w, uint8_t bit, const FetchFacts& f, int64_t now) c
     if (!w.probed || w.done || !card_ok_ || !lrc_ok_ || !kind_set(w.kind, f) || today_ < 0 || !wanted(w))
         return false;
     if (w.roomless && w.room_gen == room_gen_)
+        return false;
+    if (w.has_a && held(w, now))
         return false;
     bool play = bit == kTakePlay, lyr = w.kind == FetchKind::Lyrics;
     if (w.queue ? (lyr ? f.phone_lyrics : w.kind == FetchKind::Artist && f.phone_image) : (play || !lib_on(w.kind, f)))
@@ -996,6 +1014,8 @@ void Fetch::tick(int64_t now, const FetchFacts& f)
         up_at_ = now;
         for (Gate& g : gates_)
             g.fails = 0;
+        for (auto& h : host_gates_)
+            h.second.fails = 0;
     }
     up_ = f.s.up;
     if (mask_ && f.s.up && !f.s.ring && ring_from_ < 0)
@@ -1202,9 +1222,10 @@ bool Fetch::prepare(Want& w, int64_t now)
         w.a = std::move(a);
         w.a_key = key;
         w.a_host = s.gate(u.host);
+        w.a_own = s.owner(w.a_host);
         w.a_left = s.tries();
         w.has_a = true;
-        return true;
+        return !held(w, now);
     }
     return false;
 }
@@ -1252,7 +1273,7 @@ void Fetch::got(int64_t now, NetDone& d)
     if (!w || !w->has_a || d.result == NetResult::Cancelled || w->src >= srcs_.size())
         return;
     FetchSource& s = *srcs_[w->src];
-    Gate& g = gates_[(size_t)s.src() & 15];
+    Gate& g = gate_of(*w);
     int st = d.resp.status;
     if (d.over_cap) {
         w->has_a = false;
@@ -1300,7 +1321,7 @@ bool Fetch::retry(Want& w, const FetchSource& s, const NetDone& d, int64_t now)
 void Fetch::fail(Want& w, bool count, int64_t now)
 {
     if (w.src < srcs_.size()) {
-        Gate& g = gates_[(size_t)srcs_[w.src]->src() & 15];
+        Gate& g = gate_of(w);
         if (count && ++g.fails >= kFetchTrip) {
             g.fails = 0;
             g.until = now + kFetchTripMs;

@@ -102,6 +102,11 @@ public:
         return kFetchGapMs;
     }
     virtual std::string gate(const std::string& host) const { return host; }
+    virtual FetchSrc owner(const std::string& gate) const
+    {
+        (void)gate;
+        return src();
+    }
     virtual std::shared_ptr<FetchChain> chain(const FetchItem& item) = 0;
 };
 
@@ -187,6 +192,7 @@ private:
         size_t src = 0;
         std::shared_ptr<FetchChain> chain;
         FetchAsk a;
+        FetchSrc a_own = FetchSrc::None;
         std::string a_host, name, mbid;
         std::shared_ptr<FetchIds> ids;
         int asks = 0, a_left = 0;
@@ -219,6 +225,8 @@ private:
     void wait_rule(uint8_t bit, int64_t now, const FetchFacts& f);
     bool retake_ok(uint8_t bit, int64_t now, const FetchFacts& f);
     bool paused(FetchSrc s, int64_t now) const;
+    Gate& gate_of(const Want& w);
+    bool held(const Want& w, int64_t now) const;
     int64_t pause_end(int64_t now) const;
     bool kind_set(FetchKind k, const FetchFacts& f) const;
     bool kind_on(FetchKind k, const FetchFacts& f) const;
@@ -258,6 +266,7 @@ private:
     std::shared_ptr<Inbox> box_;
     std::vector<std::unique_ptr<FetchSource>> srcs_;
     Gate gates_[16];
+    std::unordered_map<std::string, Gate> host_gates_;
     std::unordered_map<std::string, int64_t> host_at_;
     Take takes_[5];
     uint8_t mask_ = 0, only_takes_ = kTakesAll;

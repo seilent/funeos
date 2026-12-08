@@ -20,6 +20,7 @@ constexpr const char* kDiscogsBase = "https://api.discogs.com";
 constexpr const char* kWikidataBase = "https://www.wikidata.org";
 constexpr const char* kCommonsBase = "https://commons.wikimedia.org";
 constexpr const char* kDeezerBase = "https://api.deezer.com";
+constexpr const char* kCaaBase = "https://coverartarchive.org";
 constexpr const char* kArtMail = "github@seilent.net";
 constexpr const char* kDeezerEmpty = "d41d8cd98f00b204e9800998ecf8427e";
 constexpr uint64_t kArtJsonCap = 512 * 1024;
@@ -33,16 +34,23 @@ constexpr size_t kArtRows = 256;
 constexpr int64_t kArtSide = 65535;
 constexpr int64_t kArtAspect = 2;
 constexpr int64_t kMbTop = 100;
+constexpr int64_t kCoverNear = 2;
 constexpr size_t kWikiFiles = 50;
 
 struct ArtGap {
     const char* gate;
     int64_t ms;
+    FetchSrc own;
 };
 
-constexpr ArtGap kArtGaps[] = {{"musicbrainz.org", 1000},   {"wikimedia", 300},      {"www.theaudiodb.com", 2000},
-                               {"r2.theaudiodb.com", 1000}, {"api.discogs.com", 2400}, {"i.discogs.com", 1000},
-                               {"api.deezer.com", 1000},    {"dzcdn", 1000}};
+constexpr ArtGap kArtGaps[] = {{"musicbrainz.org", 1000, FetchSrc::Musicbrainz},
+                               {"wikimedia", 300, FetchSrc::Wikimedia},
+                               {"www.theaudiodb.com", 2000, FetchSrc::Theaudiodb},
+                               {"r2.theaudiodb.com", 1000, FetchSrc::Theaudiodb},
+                               {"api.discogs.com", 2400, FetchSrc::Discogs},
+                               {"i.discogs.com", 1000, FetchSrc::Discogs},
+                               {"api.deezer.com", 1000, FetchSrc::Deezer},
+                               {"dzcdn", 1000, FetchSrc::Deezer}};
 
 constexpr const char* kWikiLangs[][2] = {
     {"JP", "ja"}, {"KR", "ko"}, {"CN", "zh"}, {"TW", "zh"}, {"HK", "zh"}, {"FR", "fr"}, {"DE", "de"},
@@ -52,12 +60,16 @@ constexpr const char* kWikiLangs[][2] = {
 
 constexpr const char* kWikiSkip[] = {"logo", "signature", "wordmark", "autograph"};
 
+constexpr const char* kEditionWords[] = {"deluxe",   "edition",     "remaster", "remastered",
+                                         "expanded", "anniversary", "bonus",    "special"};
+
 const std::vector<std::string> kMbHosts = {"musicbrainz.org"};
 const std::vector<std::string> kTadbHosts = {"www.theaudiodb.com", "r2.theaudiodb.com"};
 const std::vector<std::string> kDiscogsHosts = {"api.discogs.com", "i.discogs.com"};
 const std::vector<std::string> kWikiHosts = {"www.wikidata.org", "commons.wikimedia.org", "upload.wikimedia.org",
                                              ".wikipedia.org"};
 const std::vector<std::string> kDeezerHosts = {"api.deezer.com", ".dzcdn.net"};
+const std::vector<std::string> kCaaHosts = {"coverartarchive.org", "archive.org", ".archive.org"};
 const std::vector<std::string> kDeezerDeny = {"0d659e802c2d9c13e8cf4e0fab3f85b176173a649b60d9ddc03af2397fb43275",
                                               "bd8dae144dc585a7eb090e2071fe386bbe0df6ebcc47ee0d96d5ec5c23274530",
                                               "5caf39f825879e7982065e4402d7dde41be7ffcee984a0e1d273a7efb2b78f00"};
@@ -1050,6 +1062,358 @@ private:
     bool asked_ = false;
 };
 
+bool cover_artist(const std::string& a, const std::string& want)
+{
+    std::string k = lyric_artist_key(want);
+    return k.empty() ? names_fold(a) == names_fold(want) : lyric_artist_key(a) == k;
+}
+
+bool edition_tail(const std::string& s, size_t from, size_t to)
+{
+    std::string w;
+    for (size_t i = from; i <= to; i++) {
+        char c = i < to ? s[i] : ' ';
+        if (c >= 'A' && c <= 'Z')
+            c = (char)(c - 'A' + 'a');
+        if (c >= 'a' && c <= 'z') {
+            w += c;
+            continue;
+        }
+        if (std::any_of(std::begin(kEditionWords), std::end(kEditionWords), [&w](const char* x) { return w == x; }))
+            return true;
+        w.clear();
+    }
+    return false;
+}
+
+std::string cover_title(const std::string& title, const std::string& artist)
+{
+    std::string t = trim(title);
+    size_t end = t.size();
+    while (end > 0 && (t[end - 1] == ')' || t[end - 1] == ']')) {
+        char shut = t[end - 1], start = shut == ')' ? '(' : '[';
+        size_t at = std::string::npos, depth = 0;
+        for (size_t i = end; i-- > 0;) {
+            if (t[i] == shut) {
+                depth++;
+            } else if (t[i] == start && --depth == 0) {
+                at = i;
+                break;
+            }
+        }
+        if (at == std::string::npos || !edition_tail(t, at + 1, end - 1))
+            break;
+        size_t head = at;
+        while (head > 0 && (unsigned char)t[head - 1] <= ' ')
+            head--;
+        if (!head)
+            break;
+        end = head;
+    }
+    return lyric_fold(lyric_clean(t.substr(0, end), artist).title);
+}
+
+bool cover_match(const FetchItem& it, const std::string& artist, const std::string& title, int64_t count)
+{
+    std::string want = cover_title(it.album, it.artist);
+    if (want.empty() || !cover_artist(artist, it.artist) || cover_title(title, artist) != want)
+        return false;
+    if (count <= 0)
+        return true;
+    int64_t d = count - (int64_t)it.count;
+    return d <= kCoverNear && -d <= kCoverNear;
+}
+
+std::string deezer_term(std::string s)
+{
+    s.erase(std::remove(s.begin(), s.end(), '"'), s.end());
+    return trim(s);
+}
+
+class DeezerCoverChain : public ArtChain {
+public:
+    DeezerCoverChain(const FetchItem& it, const std::string& agent) : ArtChain(it, agent, kDeezerHosts) {}
+
+protected:
+    bool ask(FetchAsk& out) override
+    {
+        std::string artist = deezer_term(it_.artist), album = deezer_term(it_.album);
+        if (asked_ || album.empty() || artist.empty())
+            return false;
+        asked_ = true;
+        out = json(std::string(kDeezerBase) + "/search/album?q=" +
+                       api_enc("artist:\"" + artist + "\" album:\"" + album + "\""),
+                   kDeezerHosts);
+        return true;
+    }
+    void miss() override {}
+    FetchVerdict take(const std::string& body) override
+    {
+        RowsJson j("data", {"title", "nb_tracks", "artist.name", kArtBig ? "cover_xl" : "cover_big"});
+        if (!parse(j, body) || j.error)
+            return FetchVerdict::Failed;
+        if (j.rows.empty())
+            return FetchVerdict::Empty;
+        for (const JsonRow& r : j.rows)
+            if (cover_match(it_, r[2], r[0], r[1].empty() ? 0 : jnum(r[1]).l)) {
+                if (deezer_real(r[3], "cover"))
+                    cands_.push_back({r[3]});
+                break;
+            }
+        return cands_.empty() ? FetchVerdict::Rejected : FetchVerdict::More;
+    }
+
+private:
+    bool asked_ = false;
+};
+
+struct MbCredit {
+    std::string name, join;
+};
+
+struct MbGroup {
+    std::string id, title;
+    std::vector<MbCredit> credits;
+};
+
+class MbGroupJson : public ScrobJson {
+public:
+    MbGroupJson() : ScrobJson(kArtJsonCap + 1) {}
+    std::vector<MbGroup> groups;
+
+protected:
+    bool in_group() const { return path_.size() >= 3 && !arr_[0] && in(1, "release-groups") && arr_[1] && !arr_[2]; }
+    bool in_credit() const
+    {
+        return path_.size() == 5 && in_group() && path_[3] == "artist-credit" && arr_[3] && !arr_[4] && !groups.empty();
+    }
+    void open() override
+    {
+        if (path_.size() == 3 && in_group()) {
+            take_ = groups.size() < kArtRows;
+            if (take_)
+                groups.emplace_back();
+        } else if (in_credit()) {
+            credit_ = take_ && groups.back().credits.size() < kArtRows;
+            if (credit_)
+                groups.back().credits.emplace_back();
+        }
+    }
+    void value(JsonTok t, const std::string& text) override
+    {
+        if (t != JsonTok::String || !in_group() || groups.empty() || !take_)
+            return;
+        MbGroup& g = groups.back();
+        if (path_.size() == 3 && key_ == "id")
+            g.id = text;
+        else if (path_.size() == 3 && key_ == "title")
+            g.title = text;
+        else if (in_credit() && credit_ && !g.credits.empty() && key_ == "name")
+            g.credits.back().name = text;
+        else if (in_credit() && credit_ && !g.credits.empty() && key_ == "joinphrase")
+            g.credits.back().join = text;
+    }
+
+private:
+    bool take_ = false, credit_ = false;
+};
+
+class MbCoverChain : public ArtChain {
+public:
+    MbCoverChain(const FetchItem& it, const std::string& agent) : ArtChain(it, agent, kCaaHosts) {}
+
+protected:
+    bool ask(FetchAsk& out) override
+    {
+        if (asked_ || trim(it_.album).empty() || trim(it_.artist).empty())
+            return false;
+        asked_ = true;
+        std::string q =
+            "releasegroup:\"" + lucene(trim(it_.album)) + "\" AND artist:\"" + lucene(trim(it_.artist)) + "\"";
+        out = json(std::string(kMbBase) + "/release-group/?query=" + api_enc(q) + "&fmt=json&limit=10", kMbHosts);
+        return true;
+    }
+    void miss() override {}
+    FetchVerdict take(const std::string& body) override
+    {
+        MbGroupJson j;
+        if (!parse(j, body))
+            return FetchVerdict::Failed;
+        if (j.groups.empty())
+            return FetchVerdict::Empty;
+        for (const MbGroup& g : j.groups) {
+            std::string credit;
+            for (const MbCredit& c : g.credits)
+                credit += c.name + c.join;
+            if (!cover_match(it_, credit, g.title, 0))
+                continue;
+            it_.ids->group = mbid_of(g.id);
+            if (!it_.ids->group.empty())
+                cands_.push_back({std::string(kCaaBase) + "/release-group/" + it_.ids->group +
+                                  (kArtBig ? "/front-1200" : "/front-500")});
+            break;
+        }
+        return cands_.empty() ? FetchVerdict::Rejected : FetchVerdict::More;
+    }
+
+private:
+    bool asked_ = false;
+};
+
+class TadbCoverChain : public ArtChain {
+public:
+    TadbCoverChain(const FetchItem& it, const std::string& agent) : ArtChain(it, agent, kTadbHosts) {}
+
+protected:
+    bool ask(FetchAsk& out) override
+    {
+        if (asked_ || trim(it_.album).empty() || trim(it_.artist).empty())
+            return false;
+        asked_ = true;
+        out = json(std::string(kTadbBase) + "/searchalbum.php?s=" + api_enc(trim(it_.artist)) +
+                       "&a=" + api_enc(trim(it_.album)),
+                   kTadbHosts);
+        return true;
+    }
+    void miss() override {}
+    FetchVerdict take(const std::string& body) override
+    {
+        RowsJson j("album", {"strAlbum", "strArtist", "strAlbumThumb"});
+        if (!parse(j, body))
+            return FetchVerdict::Failed;
+        if (j.rows.empty())
+            return FetchVerdict::Empty;
+        for (const JsonRow& r : j.rows)
+            if (cover_match(it_, r[1], r[0], 0)) {
+                if (http_url(r[2]))
+                    cands_.push_back({r[2]});
+                break;
+            }
+        return cands_.empty() ? FetchVerdict::Rejected : FetchVerdict::More;
+    }
+
+private:
+    bool asked_ = false;
+};
+
+class DiscogsMasterJson : public ScrobJson {
+public:
+    DiscogsMasterJson() : ScrobJson(kArtJsonCap + 1) {}
+    std::string title, artist;
+    int64_t tracks = 0;
+    std::vector<std::pair<std::string, bool>> images;
+
+protected:
+    bool in_list(const char* list) const { return path_.size() == 3 && !arr_[0] && in(1, list) && arr_[1] && !arr_[2]; }
+    void open() override
+    {
+        if (in_list("tracklist")) {
+            track_ = true;
+        } else if (in_list("images")) {
+            take_ = images.size() < kArtRows;
+            if (take_)
+                images.emplace_back();
+        } else if (in_list("artists")) {
+            artists_++;
+        }
+    }
+    void close() override
+    {
+        if (in_list("tracklist") && track_)
+            tracks++;
+    }
+    void value(JsonTok t, const std::string& text) override
+    {
+        if (t != JsonTok::String)
+            return;
+        if (path_.size() == 1 && !arr_[0] && key_ == "title")
+            title = text;
+        else if (in_list("artists") && artists_ == 1 && key_ == "name")
+            artist = text;
+        else if (in_list("tracklist") && key_ == "type_")
+            track_ = text == "track";
+        else if (in_list("images") && take_ && !images.empty() && key_ == "uri")
+            images.back().first = text;
+        else if (in_list("images") && take_ && !images.empty() && key_ == "type")
+            images.back().second = text == "primary";
+    }
+
+private:
+    bool track_ = false, take_ = false;
+    int artists_ = 0;
+};
+
+std::string discogs_name(const std::string& s)
+{
+    size_t n = s.size();
+    if (n < 4 || s[n - 1] != ')')
+        return s;
+    size_t i = n - 1;
+    while (i > 0 && digit(s[i - 1]))
+        i--;
+    if (i == n - 1 || i < 2 || s[i - 1] != '(' || s[i - 2] != ' ')
+        return s;
+    return s.substr(0, i - 2);
+}
+
+class DiscogsCoverChain : public ArtChain {
+public:
+    DiscogsCoverChain(const FetchItem& it, const std::string& agent) : ArtChain(it, agent, kDiscogsHosts) {}
+
+protected:
+    enum class Step : uint8_t { Rels, Master, Done };
+    bool ask(FetchAsk& out) override
+    {
+        if (step_ == Step::Rels && !it_.ids->group.empty()) {
+            out = json(std::string(kMbBase) + "/release-group/" + it_.ids->group + "?inc=url-rels&fmt=json", kMbHosts);
+            return true;
+        }
+        if (step_ == Step::Master && !master_.empty()) {
+            out = json(std::string(kDiscogsBase) + "/masters/" + master_, kDiscogsHosts);
+            return true;
+        }
+        step_ = Step::Done;
+        return false;
+    }
+    void miss() override { step_ = Step::Done; }
+    FetchVerdict take(const std::string& body) override
+    {
+        if (step_ == Step::Rels) {
+            step_ = Step::Done;
+            MbRelJson j;
+            if (!parse(j, body))
+                return FetchVerdict::Failed;
+            for (const MbRel& r : j.rels)
+                if (!r.ended && r.type == "discogs" && master_.empty())
+                    master_ = id_after(r.url, "/master/");
+            if (master_.empty())
+                return FetchVerdict::Empty;
+            step_ = Step::Master;
+            return FetchVerdict::More;
+        }
+        step_ = Step::Done;
+        DiscogsMasterJson j;
+        if (!parse(j, body))
+            return FetchVerdict::Failed;
+        if (!cover_match(it_, discogs_name(j.artist), j.title, j.tracks))
+            return FetchVerdict::Rejected;
+        for (bool primary : {true, false}) {
+            auto i = std::find_if(j.images.begin(), j.images.end(), [primary](const std::pair<std::string, bool>& x) {
+                return http_url(x.first) && (x.second || !primary);
+            });
+            if (i != j.images.end()) {
+                cands_.push_back({i->first});
+                break;
+            }
+        }
+        return cands_.empty() ? FetchVerdict::Empty : FetchVerdict::More;
+    }
+
+private:
+    Step step_ = Step::Rels;
+    std::string master_;
+};
+
 template <class C> std::shared_ptr<FetchChain> make_chain(const FetchItem& it, const std::string& agent)
 {
     return std::make_shared<C>(it, agent);
@@ -1072,6 +1436,13 @@ public:
         return FetchSource::gap_ms(gate);
     }
     std::string gate(const std::string& host) const override { return art_gate(host); }
+    FetchSrc owner(const std::string& gate) const override
+    {
+        for (const ArtGap& g : kArtGaps)
+            if (gate == g.gate)
+                return g.own;
+        return FetchSrc::None;
+    }
     std::shared_ptr<FetchChain> chain(const FetchItem& item) override
     {
         return item.ids && item.kind == kind_ ? make_(item, agent_) : nullptr;
@@ -1098,6 +1469,10 @@ std::vector<std::unique_ptr<FetchSource>> fetch_art(const std::string& version)
     add(FetchSrc::Discogs, FetchKind::Artist, make_chain<DiscogsChain>);
     add(FetchSrc::Wikimedia, FetchKind::Artist, make_chain<WikiChain>);
     add(FetchSrc::Deezer, FetchKind::Artist, make_chain<DeezerChain>);
+    add(FetchSrc::Deezer, FetchKind::Cover, make_chain<DeezerCoverChain>);
+    add(FetchSrc::Musicbrainz, FetchKind::Cover, make_chain<MbCoverChain>);
+    add(FetchSrc::Theaudiodb, FetchKind::Cover, make_chain<TadbCoverChain>);
+    add(FetchSrc::Discogs, FetchKind::Cover, make_chain<DiscogsCoverChain>);
     return out;
 }
 

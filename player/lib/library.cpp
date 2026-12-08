@@ -1399,7 +1399,7 @@ std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::stri
     if (t.rate)
         put("rate", std::to_string(t.rate) + " hz");
     Codec c = (Codec)t.codec;
-    if ((c == Codec::Dsf || c == Codec::Dff) && t.rate >= 44100)
+    if ((c == Codec::Dsf || c == Codec::Dff || (c == Codec::WavPack && t.depth == 1)) && t.rate >= 44100)
         put("dsd", "dsd" + std::to_string(t.rate / 44100));
     else if (((c == Codec::Flac || c == Codec::Alac || c == Codec::Wav || c == Codec::Ape || c == Codec::Aiff ||
                c == Codec::Caf) && t.depth) || (c == Codec::WavPack && t.depth > 1))

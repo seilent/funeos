@@ -17,6 +17,7 @@ constexpr uint64_t kWvOpenMax = 4 * 1024 * 1024;
 constexpr uint32_t kWvScratch = 32 * 1024;
 constexpr uint32_t kWvCallsPerRead = 16;
 constexpr uint32_t kWvHeap = 16 * 1024;
+constexpr uint32_t kWvDsdTables = 66 * 1024;
 constexpr uint32_t kWvHead = 32;
 
 std::atomic<uint32_t> g_wv_need_kb{0};
@@ -185,9 +186,10 @@ WavpackStreamReader64 g_wv_reader = {wv_read, wv_write, wv_pos, wv_abs, wv_rel, 
 
 class WvDecoder : public Decoder {
 public:
-    explicit WvDecoder(int64_t at) : at_(at) {}
+    WvDecoder(bool dop, int64_t at) : dop_(dop), at_(at), bytes_(this) {}
     ~WvDecoder() override
     {
+        core_.reset();
         if (wpc_)
             WavpackCloseFile(wpc_);
         g_wv_need_kb -= need_kb_;
@@ -243,10 +245,6 @@ public:
             err = "wavpack is float pcm";
             return false;
         }
-        if (io_.f_flags & DSD_FLAG) {
-            err = "wavpack dsd";
-            return false;
-        }
         int ch = WavpackGetNumChannels(wpc_);
         if (ch < 1 || ch > 2) {
             err = "wavpack over 2 channels";
@@ -257,47 +255,102 @@ public:
             err = "wavpack bytes per sample " + std::to_string(bps_);
             return false;
         }
-        fmt_.rate = WavpackGetSampleRate(wpc_);
-        fmt_.channels = uint8_t(ch);
-        fmt_.bytes = bps_ <= 2 ? 2 : 4;
-        fmt_.bits = uint8_t(std::clamp(WavpackGetBitsPerSample(wpc_), 1, bps_ * 8));
+        ch_ = uint32_t(ch);
         int64_t total = WavpackGetNumSamples64(wpc_);
-        length_ = total > 0 ? uint64_t(total) : 0;
+        total_ = total > 0 ? uint64_t(total) : 0;
         block_ = io_.f_samples;
         end_ = block_;
-        hold_.resize(size_t(block_) * frame_bytes(fmt_));
+        dsd_ = io_.f_flags & DSD_FLAG;
+        uint64_t rate = uint64_t(WavpackGetSampleRate(wpc_)) * 8;
+        if (dsd_) {
+            if (rate > UINT32_MAX || !dsd_rate_ratio(uint32_t(rate))) {
+                err = "wavpack dsd rate " + std::to_string(rate);
+                return false;
+            }
+            if (!total_) {
+                err = "wavpack dsd length unknown";
+                return false;
+            }
+            fb_ = ch_;
+        } else {
+            fmt_.rate = WavpackGetSampleRate(wpc_);
+            fmt_.channels = uint8_t(ch);
+            fmt_.bytes = bps_ <= 2 ? 2 : 4;
+            fmt_.bits = uint8_t(std::clamp(WavpackGetBitsPerSample(wpc_), 1, bps_ * 8));
+            length_ = total_;
+            fb_ = frame_bytes(fmt_);
+        }
+        hold_.resize(size_t(block_) * fb_);
         scratch_.resize(kWvScratch / 4);
-        step_ = uint32_t(scratch_.size() / fmt_.channels);
-        uint64_t need = io_.f_cap + hold_.size() + kWvScratch + kWvHeap;
+        step_ = uint32_t(scratch_.size() / ch_);
+        uint64_t need = io_.f_cap + hold_.size() + kWvScratch + kWvHeap + (dsd_ ? kWvDsdTables : 0);
         need_kb_ = uint32_t((need + 1023) / 1024);
         g_wv_need_kb += need_kb_;
+        if (dsd_) {
+            core_ = make_dsd_stream(dop_, ch_, uint32_t(rate), total_);
+            if (!core_->open(&bytes_, err))
+                return false;
+            fmt_ = core_->format();
+            length_ = core_->length();
+        }
         return true;
     }
+    const std::string& error() const override { return err_.empty() && core_ ? core_->error() : err_; }
     int64_t read(void* dst, uint32_t frames) override
     {
         if (failed_)
             return -1;
+        if (core_)
+            return core_->read(dst, frames);
         uint32_t done = 0;
-        size_t fb = frame_bytes(fmt_);
         calls_ = 0;
         while (done < frames) {
             if (!ok_) {
-                int64_t r = fill();
+                int64_t r = fill(false);
                 if (r <= 0)
                     return done ? int64_t(done) : r;
                 continue;
             }
             uint32_t n = std::min(frames - done, ok_);
-            memcpy(static_cast<uint8_t*>(dst) + done * fb, hold_.data() + head_ * fb, n * fb);
+            memcpy(static_cast<uint8_t*>(dst) + size_t(done) * fb_, hold_.data() + size_t(head_) * fb_,
+                   size_t(n) * fb_);
             head_ += n;
             ok_ -= n;
             done += n;
         }
         return int64_t(done);
     }
-    bool seek(uint64_t frame) override
+    bool seek(uint64_t frame) override { return core_ ? !failed_ && core_->seek(frame) : to(frame); }
+
+private:
+    class Bytes : public Source {
+    public:
+        explicit Bytes(WvDecoder* d) : d_(d) {}
+        int64_t read(void* dst, int64_t n) override { return d_->take(dst, n); }
+        bool seek(int64_t pos) override { return d_->place(pos); }
+        int64_t tell() const override { return d_->tell_; }
+        int64_t size() const override { return int64_t(d_->total_ * d_->ch_); }
+        int64_t pread(void*, int64_t, int64_t) override { return -1; }
+
+    private:
+        WvDecoder* d_;
+    };
+
+    bool fail(const char* why)
     {
-        if (failed_ || frame >= length_)
+        err_ = why;
+        failed_ = true;
+        return false;
+    }
+    int64_t drop(const char* why)
+    {
+        ok_ = cnt_ = head_ = 0;
+        fail(why);
+        return -1;
+    }
+    bool to(uint64_t frame)
+    {
+        if (failed_ || frame >= total_)
             return false;
         uint32_t heads = io_.heads;
         io_.cut = false;
@@ -311,32 +364,57 @@ public:
         errors_ = WavpackGetNumErrors(wpc_);
         ok_ = cnt_ = head_ = 0;
         skip_ = uint32_t(frame - uint64_t(at));
+        eof_ = false;
         err_.clear();
         return true;
     }
-
-private:
-    bool fail(const char* why)
+    int64_t take(void* dst, int64_t n)
     {
-        err_ = why;
-        failed_ = true;
-        return false;
+        if (failed_)
+            return -1;
+        uint64_t want = uint64_t(std::max<int64_t>(n, 0)) / ch_, done = 0;
+        while (done < want && !eof_) {
+            if (!ok_) {
+                int64_t r = fill(true);
+                if (r < 0 && !done)
+                    return -1;
+                if (r <= 0)
+                    break;
+                continue;
+            }
+            uint32_t k = uint32_t(std::min<uint64_t>(want - done, ok_));
+            memcpy(static_cast<uint8_t*>(dst) + done * fb_, hold_.data() + size_t(head_) * fb_, size_t(k) * fb_);
+            head_ += k;
+            ok_ -= k;
+            done += k;
+        }
+        tell_ += int64_t(done * ch_);
+        return int64_t(done * ch_);
     }
-    int64_t drop(const char* why)
+    bool place(int64_t pos)
     {
-        ok_ = cnt_ = head_ = 0;
-        fail(why);
-        return -1;
+        if (failed_ || pos < 0 || pos % ch_)
+            return false;
+        if (pos == tell_)
+            return true;
+        if (uint64_t(pos) / ch_ >= total_) {
+            ok_ = cnt_ = head_ = 0;
+            eof_ = true;
+        } else if (!to(uint64_t(pos) / ch_)) {
+            return false;
+        }
+        tell_ = pos;
+        return true;
     }
-    int64_t fill()
+    int64_t fill(bool whole)
     {
         while (!failed_) {
             int64_t idx = WavpackGetSampleIndex64(wpc_);
             if (idx < 0)
                 return drop("wavpack block skipped");
-            if (length_ && uint64_t(idx) >= length_)
+            if (total_ && uint64_t(idx) >= total_)
                 return cnt_ ? drop("wavpack block skipped") : 0;
-            if (calls_ >= kWvCallsPerRead)
+            if (!whole && calls_ >= kWvCallsPerRead)
                 return kReadAgain;
             calls_++;
             bool start = idx >= end_;
@@ -381,15 +459,19 @@ private:
     }
     void store(uint32_t from, uint32_t n)
     {
-        size_t ch = fmt_.channels, count = size_t(n - from) * ch;
-        const int32_t* s = scratch_.data() + size_t(from) * ch;
-        if (fmt_.bytes == 2) {
-            int16_t* o = reinterpret_cast<int16_t*>(hold_.data()) + size_t(cnt_) * ch;
+        size_t count = size_t(n - from) * ch_;
+        const int32_t* s = scratch_.data() + size_t(from) * ch_;
+        if (dsd_) {
+            uint8_t* o = hold_.data() + size_t(cnt_) * ch_;
+            for (size_t i = 0; i < count; i++)
+                o[i] = uint8_t(s[i]);
+        } else if (fmt_.bytes == 2) {
+            int16_t* o = reinterpret_cast<int16_t*>(hold_.data()) + size_t(cnt_) * ch_;
             int sh = bps_ == 1 ? 8 : 0;
             for (size_t i = 0; i < count; i++)
                 o[i] = int16_t(uint32_t(s[i]) << sh);
         } else {
-            int32_t* o = reinterpret_cast<int32_t*>(hold_.data()) + size_t(cnt_) * ch;
+            int32_t* o = reinterpret_cast<int32_t*>(hold_.data()) + size_t(cnt_) * ch_;
             int sh = bps_ == 3 ? 8 : 0;
             for (size_t i = 0; i < count; i++)
                 o[i] = int32_t(uint32_t(s[i]) << sh);
@@ -397,22 +479,27 @@ private:
         cnt_ += n - from;
     }
 
+    bool dop_;
     int64_t at_;
     WvIo io_;
+    Bytes bytes_;
     WavpackContext* wpc_ = nullptr;
+    std::unique_ptr<Decoder> core_;
     std::vector<uint8_t> hold_;
     std::vector<int32_t> scratch_;
-    int64_t end_ = 0;
-    uint32_t block_ = 0, step_ = 0, ok_ = 0, cnt_ = 0, head_ = 0, skip_ = 0, calls_ = 0, errors_ = 0, need_kb_ = 0;
+    int64_t end_ = 0, tell_ = 0;
+    uint64_t total_ = 0;
+    uint32_t block_ = 0, step_ = 0, ch_ = 1, fb_ = 1, ok_ = 0, cnt_ = 0, head_ = 0, skip_ = 0, calls_ = 0, errors_ = 0;
+    uint32_t need_kb_ = 0;
     int bps_ = 0;
-    bool failed_ = false;
+    bool failed_ = false, eof_ = false;
 };
 
 }
 
 std::unique_ptr<Decoder> make_wavpack(bool dop, int64_t at)
 {
-    return std::unique_ptr<Decoder>(new WvDecoder(at));
+    return std::unique_ptr<Decoder>(new WvDecoder(dop, at));
 }
 
 }

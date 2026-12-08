@@ -62,13 +62,55 @@ static bool is_dsd(const uint8_t* h)
     return !memcmp(h, "DSD ", 4) || (!memcmp(h, "FRM8", 4) && !memcmp(h + 12, "DSD ", 4));
 }
 
+static uint32_t le32(const uint8_t* p)
+{
+    return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+}
+
+static int64_t past_id3(Source* src, uint8_t (&after)[10])
+{
+    int64_t at = 0;
+    for (int k = 0; k < 4 && !memcmp(after, "ID3", 3) && after[3] >= 2 && after[3] <= 4; k++) {
+        at += int64_t(after[6] & 0x7f) << 21 | int64_t(after[7] & 0x7f) << 14 | int64_t(after[8] & 0x7f) << 7 |
+              (after[9] & 0x7f);
+        at += 10 + ((after[5] & 0x10) ? 10 : 0);
+        if (src->pread(after, sizeof after, at) != int64_t(sizeof after))
+            break;
+    }
+    return at;
+}
+
+static bool wavpack_dsd(Source& src, int64_t at)
+{
+    uint8_t b[32];
+    int64_t pos = at;
+    for (int k = 0; k <= 17 && pos - at <= 4 * 1024 * 1024; k++) {
+        if (src.pread(b, sizeof b, pos) != int64_t(sizeof b) || memcmp(b, "wvpk", 4) || le32(b + 4) < 24)
+            return false;
+        if (le32(b + 20))
+            return le32(b + 24) & 0x80000000u;
+        pos += int64_t(le32(b + 4)) + 8;
+    }
+    return false;
+}
+
 static std::unique_ptr<Decoder> open_dsd(FileSource& src, bool dop)
 {
     uint8_t h[16] = {};
-    if (!src.ok() || src.pread(h, sizeof h, 0) != int64_t(sizeof h) || !is_dsd(h))
+    if (!src.ok() || src.pread(h, sizeof h, 0) != int64_t(sizeof h))
         return nullptr;
+    std::unique_ptr<Decoder> d;
+    if (is_dsd(h)) {
+        d = make_dsd(dop);
+    } else {
+        uint8_t after[10];
+        memcpy(after, h, sizeof after);
+        int64_t at = past_id3(&src, after);
+        if (memcmp(after, "wvpk", 4) || !wavpack_dsd(src, at))
+            return nullptr;
+        d = make_wavpack(dop, at);
+    }
     std::string err;
-    std::unique_ptr<Decoder> d = make_dsd(dop);
     return d->open(&src, err) ? std::move(d) : nullptr;
 }
 
@@ -103,14 +145,7 @@ static std::unique_ptr<Decoder> make_format(Source* src, std::string& err, bool 
     std::unique_ptr<Decoder> d;
     uint8_t after[10] = {};
     memcpy(after, h, sizeof after);
-    int64_t at = 0;
-    for (int k = 0; k < 4 && !memcmp(after, "ID3", 3) && after[3] >= 2 && after[3] <= 4; k++) {
-        at += int64_t(after[6] & 0x7f) << 21 | int64_t(after[7] & 0x7f) << 14 | int64_t(after[8] & 0x7f) << 7 |
-              (after[9] & 0x7f);
-        at += 10 + ((after[5] & 0x10) ? 10 : 0);
-        if (src->pread(after, sizeof after, at) != int64_t(sizeof after))
-            break;
-    }
+    int64_t at = past_id3(src, after);
     StreamSource* ss = dynamic_cast<StreamSource*>(src);
     Container c = Container::Flac;
     if (!memcmp(h, "MAC ", 4) || !memcmp(after, "MAC ", 4)) {

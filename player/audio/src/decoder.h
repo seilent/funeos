@@ -65,6 +65,7 @@ public:
 };
 
 std::unique_ptr<Decoder> make_dsd(bool dop = false, DsdProbe* probe = nullptr);
+std::unique_ptr<Decoder> make_dsd_stream(bool dop, uint32_t channels, uint32_t dsd_rate, uint64_t bytes);
 
 
 }

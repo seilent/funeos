@@ -41,9 +41,11 @@ A30_ROOTS = [p for p in STAGE_ROOTS if p not in ("sbin/usb_adb_enable.sh", "usr/
     "usr/libexec/funeos-adb", "usr/libexec/funeos-data", "sbin/tune2fs", "sbin/mdev", "sbin/insmod",
     "usr/libexec/funeos-bt/funeos-bt", "usr/libexec/funeos-bt/bluetoothd", "usr/libexec/funeos-bt/bluealsad",
     "usr/libexec/funeos-bt/funeos-stpbt", "usr/bin/btattach", "usr/bin/btmgmt", "usr/bin/dbus-daemon",
+    "usr/libexec/funeos-wifi/funeos-wifi", "usr/libexec/funeos-wifi/udhcpc.script", "usr/sbin/wpa_supplicant",
+    "sbin/rmmod", "sbin/ifconfig", "sbin/route", "sbin/udhcpc", "bin/mknod", "bin/nice", "bin/mktemp", "bin/touch",
 ]
 A30_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "mnt/", "run/")
-A30_MARKERS = DX160_MARKERS | {"usr/libexec/funeos-wifi/funeos-wifi"}
+A30_MARKERS = DX160_MARKERS
 
 
 OWN = {

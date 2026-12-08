@@ -33,7 +33,7 @@ namespace fd::inst {
 
 namespace {
 
-constexpr UINT kEventMsg = WM_APP + 1, kApplyMsg = WM_APP + 2, kShotMs = 1500;
+constexpr UINT kEventMsg = WM_APP + 1, kApplyMsg = WM_APP + 2, kShotMs = 1500, kListMs = 1000;
 constexpr UINT_PTR kShotTimer = 1;
 constexpr int kPages = (int)Page::Count;
 constexpr int kRelated = 4, kUnrelated = 7;
@@ -60,7 +60,7 @@ const int kTemplates[kPages] = {IDD_WELCOME, IDD_RELEASE,   IDD_CONNECT, IDD_PRE
                                 IDD_ERASE,   IDD_FILES,     IDD_UNLOCK,  IDD_RECOVERY, IDD_HANDOFF,  IDD_DONE,
                                 IDD_RESTORE, IDD_RESTORING, IDD_CONFIRM, IDD_STOP,     IDD_DOWNLOAD, IDD_WRITING};
 
-enum class Ev { Show, Note, Ask, Choose, End, Report, Driver };
+enum class Ev { Show, Note, Ask, Choose, End, Report, Driver, Boards };
 
 struct Event {
     Ev kind = Ev::Show;
@@ -68,8 +68,10 @@ struct Event {
     Gate gate = Gate::None;
     Ask ask = Ask::Erase;
     bool a30 = false;
+    LONG gen = 0;
     std::string text, extra;
     std::vector<std::string> notes;
+    std::vector<Board> boards;
     Choices choices;
     FlowResult result;
 };
@@ -103,6 +105,10 @@ struct App {
     ReportIn last;
     std::string last_log;
     bool have_last = false;
+    HANDLE lister = nullptr, list_ev = nullptr;
+    volatile LONG list_gen = 0;
+    std::string list_why;
+    std::vector<Board> boards;
 };
 
 App* g = nullptr;
@@ -293,8 +299,12 @@ private:
     bool driver_ok_ = true, loader_ = false, download_ = false, rk_ = false;
 };
 
-DWORD WINAPI work(void*)
+DWORD WINAPI work(void* lister)
 {
+    if (lister) {
+        WaitForSingleObject(lister, INFINITE);
+        CloseHandle(lister);
+    }
     Clock& clock = system_clock();
     Log log(clock);
     log.open(log_path(g->args.data, clock.unix_s(), ""));
@@ -405,7 +415,64 @@ DWORD WINAPI driver_work(void*)
     return 0;
 }
 
+struct Lister {
+    HANDLE before = nullptr;
+    LONG gen = 0;
+};
+
+DWORD WINAPI list_work(void* arg)
+{
+    std::unique_ptr<Lister> l((Lister*)arg);
+    if (l->before) {
+        WaitForSingleObject(l->before, INFINITE);
+        CloseHandle(l->before);
+    }
+    std::unique_ptr<Transport> usb;
+    std::string why;
+    for (DWORD ms = 0;
+         l->gen == g->list_gen && WaitForSingleObject(g->list_ev, ms) == WAIT_TIMEOUT && l->gen == g->list_gen;
+         ms = kListMs) {
+        if (!usb) {
+            why.clear();
+            usb = usb_transport(why);
+        }
+        Event* e = new Event;
+        e->kind = Ev::Boards;
+        e->gen = l->gen;
+        e->text = why;
+        for (const UsbDevice& d : usb ? usb->list() : std::vector<UsbDevice>())
+            for (Board b : {Board::A105, Board::A30, Board::DX160}) {
+                UnitSeen u = unit_seen(d, g->args.data, "", false, b, b == Board::A30);
+                if (e->text.empty())
+                    e->text = u.why;
+                if (u.sure && unit_board(u.kind) == b &&
+                    std::find(e->boards.begin(), e->boards.end(), b) == e->boards.end())
+                    e->boards.push_back(b);
+            }
+        post(e);
+    }
+    return 0;
+}
+
+void list_end()
+{
+    if (!g->lister)
+        return;
+    SetEvent(g->list_ev);
+    WaitForSingleObject(g->lister, INFINITE);
+    CloseHandle(g->lister);
+    g->lister = nullptr;
+}
+
 void set_text(HWND h, int id, const std::string& s) { SetDlgItemTextW(h, id, wide(s).c_str()); }
+
+void set_changed(HWND c, const std::string& s)
+{
+    std::wstring w = wide(s), t(GetWindowTextLengthW(c) + 1, L'\0');
+    t.resize(GetWindowTextW(c, &t[0], (int)t.size()));
+    if (t != w)
+        SetWindowTextW(c, w.c_str());
+}
 
 RECT child_rect(HWND h, HWND c)
 {
@@ -623,9 +690,12 @@ void start()
     LeaveCriticalSection(&g->lock);
     if (g->shot != Page::Count)
         return;
-    g->worker = CreateThread(nullptr, 0, work, nullptr, 0, nullptr);
-    if (g->worker)
+    SetEvent(g->list_ev);
+    g->worker = CreateThread(nullptr, 0, work, g->lister, 0, nullptr);
+    if (g->worker) {
+        g->lister = nullptr;
         return;
+    }
     Event* e = new Event;
     e->kind = Ev::End;
     e->result = {Outcome::Failed, "start", kNoWorker, "Nothing on the player was changed."};
@@ -722,6 +792,71 @@ void read_choices(HWND h)
     g->choice.parts = IsDlgButtonChecked(h, IDC_PARTS_ALL) == BST_CHECKED    ? PartSet::All
                       : IsDlgButtonChecked(h, IDC_PARTS_NONE) == BST_CHECKED ? PartSet::None
                                                                               : PartSet::Small;
+}
+
+void show_boards()
+{
+    HWND h = g->pages[(int)Page::Restore];
+    if (!h)
+        return;
+    struct Row {
+        int id;
+        Board board;
+    } rows[] = {{IDC_R1, Board::A105}, {IDC_R3, Board::A105}, {IDC_R4, Board::A30}, {IDC_R5, Board::DX160}};
+    HWND text = GetDlgItem(h, IDC_TEXT), why = GetDlgItem(h, IDC_STATUS), focus = GetFocus();
+    bool none = g->boards.empty(), error = none && !g->list_why.empty(), lost = focus == h;
+    set_changed(text, gate_text(Gate::Plug));
+    set_changed(why, g->list_why);
+    ShowWindow(text, none ? SW_SHOW : SW_HIDE);
+    ShowWindow(why, error ? SW_SHOW : SW_HIDE);
+    int top = 7, first = 0, checked = 0;
+    if (none)
+        top = put_row(h, text, top, text_rows(text), true) + kUnrelated;
+    if (error)
+        top = put_row(h, why, top, text_rows(why), true) + kUnrelated;
+    for (const Row& row : rows) {
+        HWND c = GetDlgItem(h, row.id);
+        bool on = none || std::find(g->boards.begin(), g->boards.end(), row.board) != g->boards.end();
+        ShowWindow(c, on ? SW_SHOW : SW_HIDE);
+        lost = lost || (!on && c == focus);
+        if (!on)
+            continue;
+        top = put_row(h, c, top, 10, false) + kRelated;
+        first = first ? first : row.id;
+        checked = IsDlgButtonChecked(h, row.id) == BST_CHECKED ? row.id : checked;
+    }
+    if (first && !checked) {
+        checked = first;
+        CheckRadioButton(h, IDC_R1, IDC_R5, checked);
+    }
+    for (const Row& row : rows) {
+        HWND c = GetDlgItem(h, row.id);
+        LONG s = GetWindowLongW(c, GWL_STYLE);
+        if (((s & WS_TABSTOP) != 0) != (row.id == checked))
+            SetWindowLongW(c, GWL_STYLE, s ^ WS_TABSTOP);
+    }
+    if (checked && lost)
+        SendMessageW(g->sheet, WM_NEXTDLGCTL, (WPARAM)GetDlgItem(h, checked), TRUE);
+}
+
+void list_start()
+{
+    if (g->shot == Page::Count) {
+        g->boards.clear();
+        g->list_why.clear();
+        Lister* l = new Lister;
+        l->before = g->lister;
+        l->gen = InterlockedIncrement(&g->list_gen);
+        ResetEvent(g->list_ev);
+        HANDLE t = CreateThread(nullptr, 0, list_work, l, 0, nullptr);
+        if (t) {
+            g->lister = t;
+        } else {
+            delete l;
+            g->list_why = kNoWorker;
+        }
+    }
+    show_boards();
 }
 
 void log_after_end()
@@ -843,6 +978,14 @@ void handle(const Event& e)
         if (!g->worker)
             log_after_end();
         apply(g->target);
+        buttons(g->shown);
+        break;
+    case Ev::Boards:
+        if (e.gen != g->list_gen || WaitForSingleObject(g->list_ev, 0) == WAIT_OBJECT_0)
+            break;
+        g->boards = e.boards;
+        g->list_why = e.text;
+        show_boards();
         buttons(g->shown);
         break;
     }
@@ -1013,6 +1156,10 @@ bool notify(HWND h, Page p, UINT code, LRESULT& r)
         g->shown = p;
         if (p == Page::Choices)
             fill_choices(h);
+        if (p == Page::Restore)
+            list_start();
+        else if (g->lister)
+            SetEvent(g->list_ev);
         apply(p);
         buttons(p);
         if (p == g->shot)
@@ -1120,6 +1267,7 @@ bool shot_state(const std::string& name)
         std::string text, status;
         bool a30 = false, release = false, load = false;
         Choices choice;
+        std::vector<Board> boards;
     } shots[] = {
         {"welcome", Page::Welcome, Gate::None, "", ""},
         {"prepare", Page::Prepare, Gate::Prepare, gate_text(Gate::Prepare), ""},
@@ -1138,6 +1286,10 @@ bool shot_state(const std::string& name)
         {"stop", Page::Stop, Gate::None, fill(kStopUpdateFirst, {"4.06.00"}) + " Then " + kRerun + ".",
          "Nothing on the player was changed."},
         {"restore", Page::Restore, Gate::None, "", ""},
+        {"restore-a105", Page::Restore, Gate::None, "", "", false, false, false, {}, {Board::A105}},
+        {"restore-a30", Page::Restore, Gate::None, "", "", false, false, false, {}, {Board::A30}},
+        {"restore-dx160", Page::Restore, Gate::None, "", "", false, false, false, {}, {Board::DX160}},
+        {"restore-a105-dx160", Page::Restore, Gate::None, "", "", false, false, false, {}, {Board::A105, Board::DX160}},
         {"download", Page::Download, Gate::A30Entry, gate_text(Gate::A30Entry), ""},
         {"download-funeos", Page::Download, Gate::A30Entry, kA30EntryFuneos, ""},
         {"download-driver", Page::Download, Gate::Driver, kDriverDownload, ""},
@@ -1205,6 +1357,7 @@ bool shot_state(const std::string& name)
         g->show_release = s.release;
         g->show_load = s.load;
         g->choice = s.choice;
+        g->boards = s.boards;
         if (g->choice.folder.empty())
             g->choice.folder = kShotFolder;
         return true;
@@ -1227,6 +1380,7 @@ int wizard_main(const WizardArgs& args)
     InitializeCriticalSection(&app.lock);
     app.answered = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     app.report_ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    app.list_ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     INITCOMMONCONTROLSEX icc = {sizeof icc, ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS | ICC_LINK_CLASS};
     InitCommonControlsEx(&icc);
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -1259,6 +1413,7 @@ int wizard_main(const WizardArgs& args)
     h.ppsp = psp;
     h.pfnCallback = sheet_proc;
     INT_PTR rc = app.sink ? PropertySheetW(&h) : -1;
+    list_end();
     for (HANDLE t : {app.worker, app.driver})
         if (t) {
             WaitForSingleObject(t, INFINITE);
@@ -1268,6 +1423,7 @@ int wizard_main(const WizardArgs& args)
         DestroyWindow(app.sink);
     CloseHandle(app.answered);
     CloseHandle(app.report_ev);
+    CloseHandle(app.list_ev);
     DeleteCriticalSection(&app.lock);
     if (SUCCEEDED(co))
         CoUninitialize();

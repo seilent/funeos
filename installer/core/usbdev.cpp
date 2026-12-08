@@ -1,5 +1,15 @@
 #include "usb.h"
 
+#include <algorithm>
+#include <cstdio>
+#include <iterator>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <setupapi.h>
+#include <initguid.h>
+#include <devpkey.h>
+#endif
 #include <libusb.h>
 
 #include "os.h"
@@ -62,6 +72,36 @@ std::string kernel_string(const std::string& id, const char* name)
     return "";
 #endif
 }
+
+#ifdef _WIN32
+std::string bus_desc(const libusb_device_descriptor& dd)
+{
+    char want[40];
+    snprintf(want, sizeof want, "usb\\vid_%04x&pid_%04x&rev_%04x", dd.idVendor, dd.idProduct, dd.bcdDevice);
+    HDEVINFO set = SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_PRESENT | DIGCF_ALLCLASSES);
+    if (set == INVALID_HANDLE_VALUE)
+        return "";
+    std::string out;
+    int hits = 0;
+    SP_DEVINFO_DATA d = {};
+    d.cbSize = sizeof d;
+    for (DWORD i = 0; hits < 2 && SetupDiEnumDeviceInfo(set, i, &d); i++) {
+        wchar_t ids[1024] = {}, desc[256] = {};
+        DEVPROPTYPE type = 0;
+        if (!SetupDiGetDeviceRegistryPropertyW(set, &d, SPDRP_HARDWAREID, nullptr, (BYTE*)ids,
+                                               sizeof ids - 2 * sizeof(wchar_t), nullptr) ||
+            lower(narrow(ids)) != want)
+            continue;
+        hits++;
+        if (SetupDiGetDevicePropertyW(set, &d, &DEVPKEY_Device_BusReportedDeviceDesc, &type, (BYTE*)desc,
+                                      sizeof desc - sizeof(wchar_t), nullptr, 0) &&
+            type == DEVPROP_TYPE_STRING)
+            out = narrow(desc);
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    return hits == 1 ? out : "";
+}
+#endif
 
 void read_string(libusb_device_handle* h, uint8_t index, std::string& s, std::string* why = nullptr)
 {
@@ -173,6 +213,11 @@ public:
                 if (u.serial_named && u.serial.empty())
                     u.serial_error = usb_step_error("open", u.access);
             }
+#ifdef _WIN32
+            const uint16_t* mtp = std::find(std::begin(kDX160MtpPids), std::end(kDX160MtpPids), dd.idProduct);
+            if (u.product.empty() && dd.idVendor == kRockVid && mtp != std::end(kDX160MtpPids))
+                u.product = bus_desc(dd);
+#endif
             out.push_back(u);
         }
         if (devs)

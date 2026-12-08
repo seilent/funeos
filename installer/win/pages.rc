@@ -88,6 +88,8 @@ END
 
 PAGE(IDD_RESTORE)
 BEGIN
+    LTEXT "", IDC_TEXT, 7, 7, 303, 16, SS_NOPREFIX
+    LTEXT "", IDC_STATUS, 7, 30, 303, 16, SS_NOPREFIX
     AUTORADIOBUTTON "Restore Android, erase funeOS (NW-A105)", IDC_R1, 7, 7, 303, 10, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "Restore Android, erase funeOS, relock bootloader (NW-A105)", IDC_R3, 7, 21, 303, 10
     AUTORADIOBUTTON "Restore Sony firmware (NW-A30 and NW-A50 series)", IDC_R4, 7, 35, 303, 10

@@ -732,7 +732,7 @@ Seen Flow::look()
         return s;
     }
     if (d.access == UsbError::NoDriver && k != UnitKind::StockMtp && k != UnitKind::StockRecovery &&
-        k != UnitKind::FuneosNoAdb && board != Board::A30) {
+        k != UnitKind::FuneosNoAdb && k != UnitKind::DX160Mtp && board != Board::A30) {
         s.state = "nodriver";
         s.dev = d;
         return s;

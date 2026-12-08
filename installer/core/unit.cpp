@@ -531,31 +531,43 @@ bool unit_serials(const std::string& data, std::vector<std::string>& out, std::s
     return false;
 }
 
+UnitSeen unit_seen(const UsbDevice& d, const std::string& data, const std::string& bound, bool loader_busy, Board run,
+                   bool download)
+{
+    UnitSeen u;
+    if (d.access == UsbError::NoDevice)
+        return u;
+    bool rock = run == Board::DX160 || run == Board::Any;
+    UnitKind k = unit_kind(d);
+    if (k == UnitKind::None && d.vid == kGoogleVid && d.pid == kRecoveryPid && known_serial(d, data, bound, u.why))
+        k = UnitKind::StockRecovery;
+    if (!u.why.empty() || k == UnitKind::None || (k == UnitKind::A30Download && !download) || (rock_loader(k) && !rock))
+        return u;
+    u.kind = k;
+    u.sure = !nothing_read(d) || a105_ids(d) || (run == Board::A30 && a30_ids(d)) ||
+             (rock && unit_board(k) == Board::DX160) || (k == UnitKind::Fastboot && loader_busy);
+    return u;
+}
+
 UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, const std::string& bound,
                    bool loader_busy, Board run, bool download)
 {
     UnitPick p;
     std::vector<UnitPick> units, sure;
-    bool a105 = false, a30 = false, rock = run == Board::DX160 || run == Board::Any;
+    bool a105 = false, a30 = false;
     for (const UsbDevice& d : list) {
-        if (d.access == UsbError::NoDevice)
-            continue;
-        UnitKind k = unit_kind(d);
-        std::string why;
-        if (k == UnitKind::None && d.vid == kGoogleVid && d.pid == kRecoveryPid && known_serial(d, data, bound, why))
-            k = UnitKind::StockRecovery;
-        if (!why.empty()) {
+        UnitSeen u = unit_seen(d, data, bound, loader_busy, run, download);
+        if (!u.why.empty()) {
             p.state = "units-unread";
-            p.why = why;
+            p.why = u.why;
             return p;
         }
-        if (k == UnitKind::None || (k == UnitKind::A30Download && !download) || (rock_loader(k) && !rock))
+        if (u.kind == UnitKind::None)
             continue;
-        a105 = a105 || unit_board(k) == Board::A105;
-        a30 = a30 || unit_board(k) == Board::A30;
-        units.push_back({"", d, k});
-        if (!nothing_read(d) || a105_ids(d) || (run == Board::A30 && a30_ids(d)) ||
-            (rock && unit_board(k) == Board::DX160) || (k == UnitKind::Fastboot && loader_busy))
+        a105 = a105 || unit_board(u.kind) == Board::A105;
+        a30 = a30 || unit_board(u.kind) == Board::A30;
+        units.push_back({"", d, u.kind});
+        if (u.sure)
             sure.push_back(units.back());
     }
     auto other = [&](const UnitPick& u) {
@@ -776,7 +788,7 @@ UnitStatus unit_status(StatusIo& io)
         return st;
     }
     if (d.access == UsbError::NoDriver && k != UnitKind::StockMtp && k != UnitKind::StockRecovery &&
-        k != UnitKind::FuneosNoAdb && unit_board(k) != Board::A30) {
+        k != UnitKind::FuneosNoAdb && k != UnitKind::DX160Mtp && unit_board(k) != Board::A30) {
         st.state = k == UnitKind::StockAdb         ? "stock-nodriver"
                    : k == UnitKind::Fastboot       ? "fastboot-nodriver"
                    : unit_board(k) == Board::DX160 ? "dx160-nodriver"

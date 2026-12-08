@@ -54,6 +54,12 @@ struct UnitPick {
     int others = 0;
 };
 
+struct UnitSeen {
+    UnitKind kind = UnitKind::None;
+    bool sure = false;
+    std::string why;
+};
+
 constexpr const char* kNoAdbNote = "On the player: Settings > connect > USB DEBUGGING: ON";
 const char* unit_kind_name(UnitKind k);
 UnitKind unit_kind(const UsbDevice& d);
@@ -61,6 +67,8 @@ std::string a30_series(const UsbDevice& d);
 Board unit_board(UnitKind k);
 bool stock_pid(uint16_t pid);
 bool serial_form(const std::string& s);
+UnitSeen unit_seen(const UsbDevice& d, const std::string& data, const std::string& bound, bool loader_busy, Board run,
+                   bool download = false);
 UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, const std::string& bound,
                    bool loader_busy, Board run, bool download = false);
 bool unit_serials(const std::string& data, std::vector<std::string>& out, std::string* why);

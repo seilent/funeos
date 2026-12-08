@@ -40,9 +40,10 @@ export class MiniGauge {
       say = sum + ', ' + (b.why || 'upload paused');
     this.app.shell.say('batch', say);
     if (b.card && b.card.total > 0) {
-      place(this.old, null, null, segment(b.card.total - b.card.free, b.card.total));
-      place(this.fresh, null, null, segment(t.bytes / 1048576, b.card.total));
       this.box.hidden = false;
+      const k = this.box.clientWidth ? this.box.clientWidth / W : 1;
+      place(this.old, null, null, Math.floor(segment(b.card.total - b.card.free, b.card.total) * k));
+      place(this.fresh, null, null, Math.floor(segment(t.bytes / 1048576, b.card.total) * k));
     } else {
       this.box.hidden = true;
     }

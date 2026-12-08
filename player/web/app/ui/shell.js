@@ -5,9 +5,12 @@ const IDLE_MS = 5000;
 const ESC_MS = 5000;
 const PIV_GAP = 11;
 const PIV_ARROWS = 30;
+const SUB_GAP = 13;
+const VIEW_GAP = 16;
+const VIEW_PAD = 16;
 
-export function pivotCut(words, box) {
-  const full = words.reduce((a, w) => a + w, 0) + PIV_GAP * Math.max(0, words.length - 1);
+export function pivotCut(words, box, gap = PIV_GAP) {
+  const full = words.reduce((a, w) => a + w, 0) + gap * Math.max(0, words.length - 1);
   const clip = full > box ? Math.max(0, box - PIV_ARROWS) : 0;
   return { clip, room: clip ? full - clip : 0 };
 }
@@ -31,6 +34,10 @@ export class Shell {
     this.pivNext.onclick = () => this.pivMove(1);
     add(this.pivots, this.pivBack, this.pivNext);
     this.views = document.getElementById('views');
+    this.cuts = [
+      this.cutter(this.subrow, this.pivots, 'subcut', 'sub', SUB_GAP, 0),
+      this.cutter(this.views, document.getElementById('top'), 'viewcut', 'view', VIEW_GAP, VIEW_PAD),
+    ];
     this.labelEl = document.getElementById('label');
     this.overlay = document.getElementById('overlay');
     this.pages = new Map();
@@ -42,6 +49,7 @@ export class Shell {
     this.look = themes.look();
     this.lookers = [];
     this.resizeT = 0;
+    themes.refit();
     addEventListener('resize', () => this.resized());
     themes.onScale(() => this.resized());
     themes.onLook((l) => this.relook(l));
@@ -51,6 +59,7 @@ export class Shell {
       this.key(e);
     });
     this.frame.addEventListener('mousemove', (e) => this.moved(e));
+    this.frame.addEventListener('pointerdown', () => this.wake());
     this.frame.addEventListener('focusin', () => this.wake());
     this.esc = el('div', 'escnote f-caps14', 'press esc to exit');
     this.frame.appendChild(this.esc);
@@ -72,6 +81,10 @@ export class Shell {
       return;
     this.resizeT = requestAnimationFrame(() => {
       this.resizeT = 0;
+      if (themes.refit() && this.cur) {
+        this.render(false);
+        return;
+      }
       this.cutPivots();
       const p = this.cur && this.pages.get(this.cur.page);
       if (p && p.resized)
@@ -121,7 +134,7 @@ export class Shell {
     }
     const prev = this.cur && this.pages.get(this.cur.page);
     if (prev && prev.leave)
-      prev.leave();
+      prev.leave(page);
     this.cur = { page, args };
     this.render(true);
   }
@@ -140,7 +153,7 @@ export class Shell {
     this.history.pop();
     const prev = this.cur && this.pages.get(this.cur.page);
     if (prev && prev.leave)
-      prev.leave();
+      prev.leave(h.page);
     this.cur = h;
     this.render(true);
   }
@@ -238,6 +251,39 @@ export class Shell {
       b.style.translate = -this.pivOff + 'px 0';
     this.pivBack.disabled = this.pivOff <= 0;
     this.pivNext.disabled = this.pivOff >= room;
+    for (const c of this.cuts)
+      this.cutRow(c);
+  }
+
+  cutter(row, host, cls, kind, gap, pad) {
+    const c = { row, host, cls, gap, pad, off: 0 };
+    c.back = el('button', 'pivarrow back ' + kind);
+    c.next = el('button', 'pivarrow next ' + kind);
+    c.back.setAttribute('aria-label', 'Scroll left');
+    c.next.setAttribute('aria-label', 'Scroll right');
+    c.back.appendChild(icon('pivback'));
+    c.next.appendChild(icon('pivnext'));
+    c.back.onclick = () => this.cutMove(c, 0);
+    c.next.onclick = () => this.cutMove(c, 1);
+    add(host, c.back, c.next);
+    return c;
+  }
+
+  cutRow(c) {
+    const kids = [...c.row.children];
+    const words = kids.map((b) => b.offsetWidth - c.pad);
+    const { clip, room } = themes.form() === 'phone' ? pivotCut(words, c.row.clientWidth, c.gap) : { clip: 0, room: 0 };
+    c.off = Math.min(c.off, room);
+    c.host.classList.toggle(c.cls, clip > 0);
+    for (const b of kids)
+      b.style.translate = c.off ? -c.off + 'px 0' : '';
+    c.back.disabled = c.off <= 0;
+    c.next.disabled = c.off >= room;
+  }
+
+  cutMove(c, end) {
+    c.off = end ? Infinity : 0;
+    this.cutRow(c);
   }
 
   pivMove(end) {

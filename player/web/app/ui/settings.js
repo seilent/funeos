@@ -253,39 +253,45 @@ export class Settings {
     const host = this.host;
     const group = this.sub(args);
     const panes = this.groups()[group];
-    const cur = panes.some(([k]) => k === args.pane) ? args.pane : (panes[0] || [])[0];
+    const phone = themes.form() === 'phone';
+    const cur = panes.some(([k]) => k === args.pane) ? args.pane : phone ? undefined : (panes[0] || [])[0];
+    const list = phone && !cur && panes.length > 0;
     const shown = group + ':' + (cur || '');
     const top = this.body && this.shown === shown ? this.body.scrollTop : 0;
     const a = globalThis.document.activeElement;
     const focus = a && host.contains(a) && a.dataset ? a.dataset.key : undefined;
     clear(host);
-    const nav = el('nav', 'snav');
-    for (const [k, label] of panes) {
-      const b = add(el('button', 'sitem f-b7' + (k === cur ? ' sel' : '')), el('span', 'w', label));
+    const nav = phone && !list ? null : el('nav', 'snav');
+    for (const [k, label] of nav ? panes : []) {
+      const b = add(el('button', 'sitem ' + (phone ? 'f-sb14' : 'f-b7') + (k === cur ? ' sel' : '')),
+        el('span', 'w', label));
       b.setAttribute('role', 'tab');
       b.dataset.key = 'nav:' + k;
-      b.onclick = () => this.app.shell.replace({ pane: k });
+      b.onclick = () => (phone ? this.app.shell.go('settings', { group, pane: k }) : this.app.shell.replace({ pane: k }));
       if (k === cur)
         b.appendChild(icon('arrow'));
       nav.appendChild(b);
     }
-    const body = el('div', 'sbody' + (shown !== this.shown ? ' change' : ''));
+    const body = list ? null : el('div', 'sbody' + (shown !== this.shown ? ' change' : ''));
     this.shown = shown;
     this.body = body;
-    add(host, nav, el('div', 'sdiv'), body, this.buttons());
-    scrollbar(host, nav, { beside: -9, step: ROW });
-    scrollbar(host, body, { beside: 0, step: ROW, line: true });
-    if (cur === 'theme')
-      this.theme(body);
-    else if (cur === 'general')
-      this.general(body);
-    else if (cur === 'eq')
-      this.eq(body);
-    else if (cur)
-      this.form(body, this.pivots.find((p) => p && p.name === cur));
-    else
-      body.appendChild(el('div', 'sval f-sb10', 'The device has not sent its settings yet.'));
-    body.scrollTop = top;
+    add(host, nav, phone ? null : el('div', 'sdiv'), body, this.buttons());
+    if (nav)
+      scrollbar(host, nav, { beside: -9, step: ROW });
+    if (body) {
+      scrollbar(host, body, { beside: 0, step: ROW, line: true });
+      if (cur === 'theme')
+        this.theme(body);
+      else if (cur === 'general')
+        this.general(body);
+      else if (cur === 'eq')
+        this.eq(body);
+      else if (cur)
+        this.form(body, this.pivots.find((p) => p && p.name === cur));
+      else
+        body.appendChild(el('div', 'sval f-sb10', 'The device has not sent its settings yet.'));
+      body.scrollTop = top;
+    }
     const again = focus && [...host.querySelectorAll('[data-key]')].find((x) => x.dataset.key === focus);
     if (again)
       again.focus();

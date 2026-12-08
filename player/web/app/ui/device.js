@@ -3,7 +3,8 @@ import * as card from '../card.js';
 import * as codec from '../codec.js';
 import { utf8 } from '../bytes.js';
 import { el, add, clear, place, icon } from './dom.js';
-import { ROW, keyed, scrollbar } from './list.js';
+import { ROW, keyed, scrollbar, pair } from './list.js';
+import * as themes from './themes.js';
 import { walk, picked, entries, TooMany } from '../upload/walk.js';
 import { plan, musicDir } from '../upload/plan.js';
 import { fold, join, split, pathWhy, nameWhy, locked, depthWhy } from '../upload/names.js';
@@ -590,6 +591,7 @@ export class Device {
         this.sel.delete(p);
     sync();
     const playing = app.view().track;
+    const phone = themes.form() === 'phone';
     const cols = [
       { w: 29, cls: 'pick', get: (r) => {
         const c = el('span', 'check' + (this.sel.has(join(dir, r.name)) ? ' on' : '') + (r.locked ? ' off' : ''));
@@ -598,10 +600,10 @@ export class Device {
         c.appendChild(box);
         return c;
       } },
-      { fill: true, label: 'name', bidi: true, get: (r) => r.name },
-      { w: 140, label: 'type', get: (r) => (r.dir ? 'Folder' : type(r.name)) },
+      { fill: true, label: 'name', bidi: true, cls: phone ? 'f-sb14' : undefined, get: (r) => r.name },
+      phone ? null : { w: 140, label: 'type', get: (r) => (r.dir ? 'Folder' : type(r.name)) },
       { w: 85, num: true, label: 'size', get: (r) => (r.dir ? '' : card.size(r.size)) },
-    ];
+    ].filter(Boolean);
     hold.appendChild(this.sheet(cols, got.rows.map((r) => {
       const path = join(dir, r.name);
       return {
@@ -1145,7 +1147,8 @@ export class Device {
         c.appendChild(box);
         return c;
       } },
-      { fill: true, label: 'original path', bidi: true, get: (r) => r.path || 'unknown' },
+      { fill: true, label: 'original path', bidi: true, cls: themes.form() === 'phone' ? 'f-sb14' : undefined,
+        get: (r) => r.path || 'unknown' },
       { w: 55, num: true, label: 'files', get: (r) => r.files || '' },
       { w: 85, num: true, label: 'size', get: (r) => card.size(r.size) },
       { w: 85, get: (r) => (r.path ? button('restore', () => this.restore([r])) : '') },
@@ -1246,7 +1249,9 @@ export class Device {
     const note = off ? el('span', 'note f-z9', off + ' of ' + p.queue.length + ' songs not playable in this browser') : null;
     add(tb, play, empty, sleep, note);
     dev.appendChild(tb);
-    const cols = [
+    const cols = themes.form() === 'phone' ? [
+      { fill: true, label: 'song', get: (r) => pair(r.name, m.off(r) ? r.why || 'not playable here' : r.artist || '') },
+    ] : [
       { w: 55, num: true, label: '#', get: (r, i) => i + 1 },
       { w: 180, label: 'song', bidi: true, get: (r) => r.name },
       { w: 130, label: 'artist', bidi: true, get: (r) => r.artist || '' },
@@ -1398,6 +1403,7 @@ export class Device {
       box.appendChild(el('div', 'note f-z9', b.dirsLeft === 1 ? '1 new folder stays on the card' :
         b.dirsLeft + ' new folders stay on the card'));
     const rows = el('div', 'uqrows');
+    const [big, small] = themes.form() === 'phone' ? ['f-sb14', 'f-caps8'] : ['f-sb10', 'f-z9'];
     for (const f of b.files) {
       const r = el('div', 'uqrow' + (f.state === 'cancelled' ? ' off' : ''));
       const pr = el('div', 'prog');
@@ -1408,11 +1414,11 @@ export class Device {
         acts.appendChild(link('cancel', () => u.cancel(f)));
       else if (f.state === 'failed' && f.file)
         acts.appendChild(link('retry', () => u.retry(f)));
-      const sz = el('span', 'sz f-z9');
+      const sz = el('span', 'sz ' + small);
       const what = this.word(f, b);
-      const nm = el('span', 'nm f-sb10', f.to);
+      const nm = el('span', 'nm ' + big, f.to);
       nm.dir = 'auto';
-      const st = el('span', 'st f-z9' + (f.state === 'failed' ? ' err' : ''), what);
+      const st = el('span', 'st ' + small + (f.state === 'failed' ? ' err' : ''), what);
       st.title = what;
       add(r, pr, nm, sz, st, acts);
       this.uqRows.set(f, { bar, sz });
@@ -1421,11 +1427,11 @@ export class Device {
     }
     for (const s of b.skipped) {
       const r = el('div', 'uqrow off');
-      const nm = el('span', 'nm f-sb10', s.path);
+      const nm = el('span', 'nm ' + big, s.path);
       nm.dir = 'auto';
-      const st = el('span', 'st f-z9', s.why ? 'skipped, ' + s.why : 'skipped');
+      const st = el('span', 'st ' + small, s.why ? 'skipped, ' + s.why : 'skipped');
       st.title = st.textContent;
-      add(r, el('span', 'pspace'), nm, el('span', 'sz f-z9', ''), st, el('span', 'acts'));
+      add(r, el('span', 'pspace'), nm, el('span', 'sz ' + small, ''), st, el('span', 'acts'));
       rows.appendChild(r);
     }
     box.appendChild(rows);

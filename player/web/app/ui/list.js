@@ -1,6 +1,7 @@
 import { el, add, place, icon, zoom } from './dom.js';
 
 export const ROW = 26;
+export const TALL = 55;
 const TRACK = 12;
 const THUMB_MIN = 29;
 const LINE = 10;
@@ -12,6 +13,16 @@ export function head(host, x, y, count, noun, sort) {
   add(h, el('span', 'n', (count === null ? '' : count + ' ') + word), sort ? el('span', 'sort', ' ' + sort) : null);
   host.appendChild(h);
   return h;
+}
+
+export function pair(title, sub) {
+  const p = el('div', 'pair');
+  for (const [cls, text] of [['tt f-sb14', title], ['ta f-caps8', sub]]) {
+    const d = el('div', cls, text);
+    d.dir = 'auto';
+    p.appendChild(d);
+  }
+  return p;
 }
 
 export function divider(host, x, y0, y1, kind) {

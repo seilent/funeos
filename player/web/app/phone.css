@@ -1,0 +1,117 @@
+.pivarrow.sub { top: 31px; }
+.pivarrow.view { top: 108px; }
+.pivarrow.view.back { right: 35px; }
+.pivarrow.view.next { right: 22px; }
+#pivots.cut .pivarrow.sub { display: none; }
+#pivots.subcut .pivarrow.sub, #top.viewcut .pivarrow.view { display: block; }
+#pivots.subcut #subrow, #top.viewcut #views { clip-path: inset(-10px 30px -10px 0); }
+
+:root[data-form="phone"] #scaler { min-width: 320px; }
+
+:root[data-form="phone"] #back:not(.np)::before { content: ""; position: absolute; left: -9px; right: -9px; top: -9px; bottom: 0; }
+:root[data-form="phone"] #pivots { right: 20px; }
+:root[data-form="phone"] #frame[data-page="collection"] #pivots, :root[data-form="phone"] #frame[data-page="device"] #pivots { right: 53px; }
+:root[data-form="phone"] #pivrow .piv::before { top: -9px; bottom: -4px; }
+:root[data-form="phone"] #pivrow .piv:first-child::before { top: 0; }
+:root[data-form="phone"] .pivrow.sub .tab, :root[data-form="phone"] #views .tab { transition: translate 0.1s linear; }
+:root[data-form="phone"] .pivrow.sub .tab::before { top: -4px; bottom: -5px; }
+:root[data-form="phone"] #frame:not([data-page="collection"]) .pivrow.sub .tab::before { bottom: -15px; }
+:root[data-form="phone"] .pivarrow::before { top: -15px; bottom: -5px; }
+:root[data-form="phone"] .pivarrow.sub::before { top: -5px; bottom: -6px; }
+:root[data-form="phone"] .pivarrow.view::before { top: -8px; bottom: -10px; }
+:root[data-form="phone"] #views { left: 37px; right: 20px; }
+:root[data-form="phone"] #links { left: auto; right: 20px; }
+:root[data-form="phone"] #links button { padding: 14px 8px; margin: -14px -8px; }
+:root[data-form="phone"] #links button:focus-visible { outline-offset: -13px; }
+:root[data-form="phone"] #links .set::after { top: 15px; }
+:root[data-form="phone"] #signin { display: none; }
+:root[data-form="phone"] #search { right: 20px; top: 46px; width: 25px; padding-left: 0; }
+:root[data-form="phone"] #search:not(.open) input, :root[data-form="phone"] #search:not(.open)::before { display: none; }
+:root[data-form="phone"] #search.open { left: 37px; width: auto; padding-left: 1px; }
+:root[data-form="phone"] #search .icon::before { content: ""; position: absolute; left: -4px; right: -10px; top: -12px; bottom: -5px; }
+
+:root[data-form="phone"] #bottom { height: 154px; }
+:root[data-form="phone"] #devicon, :root[data-form="phone"] #plicon { display: none; }
+:root[data-form="phone"] #player { left: 26px; top: 85px; max-width: calc(max(92px, 100% - 235px) - 13px); }
+:root[data-form="phone"] #player::before { top: -14px; bottom: -10px; right: -4px; }
+:root[data-form="phone"] #label { left: 26px; max-width: calc(max(92px, 100% - 235px) - 13px); }
+:root[data-form="phone"] #mgauge { left: 26px; width: min(220px, calc(max(92px, 100% - 235px) - 13px)); }
+:root[data-form="phone"] #mini, :root[data-form="phone"] #frame[data-page="nowplaying"] #mini { left: 26px; right: 20px; top: 8px; width: auto; }
+:root[data-form="phone"] #frame[data-page="nowplaying"] #mini .t { width: calc(100% - 3px); }
+:root[data-form="phone"] #frame[data-page="nowplaying"] #mini .sk { width: calc(100% - 5px); }
+:root[data-form="phone"] #mini .fav::before { content: ""; position: absolute; left: -2px; right: -12px; top: -12px; bottom: -3px; }
+:root[data-form="phone"] #transport { top: 64px; right: auto; left: max(92px, calc(100% - 235px)); }
+:root[data-form="phone"] #frame[data-page="nowplaying"] #transport { left: calc(100% - 235px); }
+:root[data-form="phone"] #transport > button::before { content: ""; position: absolute; }
+:root[data-form="phone"] #tp-list::before { left: -9px; right: 0; top: -9px; bottom: -9px; }
+:root[data-form="phone"] #tp-rep::before { left: 0; right: 0; top: -9px; bottom: -9px; }
+:root[data-form="phone"] #tp-shuf::before { left: 0; right: -3px; top: -9px; bottom: -9px; }
+:root[data-form="phone"] #tp-back::before { left: -3px; right: 0; top: -8px; bottom: -3px; }
+:root[data-form="phone"] #tp-play::before { left: 0; right: 0; top: -3px; bottom: -1px; }
+:root[data-form="phone"] #tp-fwd::before { left: 0; right: -4px; top: -8px; bottom: -3px; }
+:root[data-form="phone"] #tp-np::before { left: -4px; right: -12px; top: -12px; bottom: -5px; }
+:root[data-form="phone"] #tp-full::before { left: -2px; right: 0; top: -9px; bottom: -3px; }
+:root[data-form="phone"] #tp-exit::before { left: 0; right: -9px; top: -9px; bottom: -9px; }
+:root[data-form="phone"] #vol-mute::before { top: -3px; bottom: -8px; }
+:root[data-form="phone"] #vol-slider::after { top: -3px; bottom: -8px; }
+
+:root[data-form="phone"] .menu .item { min-height: 42px; }
+:root[data-form="phone"] .dlg, :root[data-form="phone"] .dlg.msg { width: calc(100% - 40px); min-width: 0; max-width: none; }
+:root[data-form="phone"] .dlg.msg { max-width: 560px; }
+:root[data-form="phone"] .dlg .edit { max-width: 100%; }
+:root[data-form="phone"] .wiz, :root[data-form="phone"] #frame[data-look="dark"] .wiz { width: 100%; margin: 0; padding: 65px 20px 0; }
+:root[data-form="phone"] .wiz.bare, :root[data-form="phone"] #frame[data-look="dark"] .wiz.bare { padding-top: 90px; }
+:root[data-form="phone"] .wiz .edit { min-width: 0; width: 328px; max-width: 100%; }
+
+:root[data-form="phone"] .vlist .lrow { height: 50px; padding: 1px 0 3px 6px; }
+:root[data-form="phone"] .vlist .lrow.ghead { height: 25px; padding: 0 0 0 6px; }
+:root[data-form="phone"] .lrow .t, :root[data-form="phone"] .pair div {
+  -webkit-mask-image: linear-gradient(to left, transparent, var(--mask) 16px); mask-image: linear-gradient(to left, transparent, var(--mask) 16px);
+}
+:root[data-form="phone"] :is(.lrow .t, .pair div):dir(rtl) {
+  -webkit-mask-image: linear-gradient(to right, transparent, var(--mask) 16px); mask-image: linear-gradient(to right, transparent, var(--mask) 16px);
+}
+.pair { flex: 1; min-width: 0; }
+.pair div { white-space: nowrap; overflow: hidden; }
+.pair .ta { margin-top: 4px; color: var(--text-soft); }
+.lrow.playing .pair .ta, .sheet .row.playing .pair .ta { color: var(--playing); }
+.lrow.off .pair .ta, .sheet .row.off .pair .ta { color: var(--text-off); }
+:root[data-form="phone"] .lrow:hover .fav:not(.on) { opacity: 0; }
+:root[data-form="phone"] .lrow .fav:not(.on) { pointer-events: none; }
+:root[data-form="phone"] .atile:hover .ov { visibility: hidden; }
+:root[data-form="phone"] .qtile.has:hover:not(:focus-visible) .lbl { opacity: 0; }
+:root[data-form="phone"] .newpl { left: 31px; bottom: 179px; }
+:root[data-form="phone"] .emptycoll { right: 20px; width: auto; }
+:root[data-form="phone"] .qhead { width: calc(100% - 78px); }
+:root[data-form="phone"] .qpstrip {
+  -webkit-mask-image: linear-gradient(transparent 80px, var(--mask) 90px, var(--mask) calc(100% - 164px), transparent calc(100% - 154px));
+  mask-image: linear-gradient(transparent 80px, var(--mask) 90px, var(--mask) calc(100% - 164px), transparent calc(100% - 154px));
+}
+:root[data-form="phone"] .qprow { top: clamp(-52px, calc(100% - 576px), 0px); transform-origin: 0 142px; }
+
+:root[data-form="phone"] .npart { left: 20px; bottom: 394px; }
+:root[data-form="phone"] .npart .art { width: 100%; height: 100%; }
+:root[data-form="phone"] .nptext, :root[data-form="phone"] .nptext.cut { left: 20px; right: 20px; bottom: 176px; }
+:root[data-form="phone"] .tracklist { bottom: 176px; width: min(310px, calc(100% - 40px)); }
+
+:root[data-form="phone"] .dev { right: 20px; bottom: 134px; }
+:root[data-form="phone"] .devhero { display: none; }
+:root[data-form="phone"] .devmain { padding-right: 0; }
+:root[data-form="phone"] .sheet .hin { padding-left: 6px; }
+:root[data-form="phone"] .sheet .row { height: 50px; padding: 1px 0 3px 6px; }
+:root[data-form="phone"] .sheet .rows { gap: 5px; }
+:root[data-form="phone"] .uqrows { max-height: 160px; gap: 5px; }
+:root[data-form="phone"] .uqrow {
+  height: 50px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-content: center; gap: 4px 6px; padding: 1px 0 3px 6px;
+}
+:root[data-form="phone"] .uqrow .prog, :root[data-form="phone"] .uqrow .pspace { display: none; }
+:root[data-form="phone"] .uqrow .nm { grid-column: 1 / 3; }
+:root[data-form="phone"] .uqrow .sz, :root[data-form="phone"] .uqrow .st { grid-row: 2; width: auto; text-align: left; }
+:root[data-form="phone"] .uqrow .acts { grid-column: 3; grid-row: 1 / 3; width: auto; }
+
+:root[data-form="phone"] .snav { left: 31px; right: 20px; width: auto; }
+:root[data-form="phone"] .sitem, :root[data-form="phone"] .sitem:last-child { flex: none; height: 50px; margin-bottom: 5px; padding: 1px 0 3px 6px; }
+:root[data-form="phone"] .sitem .w { padding-left: 0; }
+:root[data-form="phone"] .sbody { left: 31px; right: 20px; }
+:root[data-form="phone"] .sbtns { right: 20px; }
+:root[data-form="phone"] .slider { flex: 0 1 300px; min-width: 0; }

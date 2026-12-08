@@ -1,11 +1,16 @@
 import * as L from '../link.js';
 import { el, add, clear, place, icon, setIcon, noart } from './dom.js';
 import { vlist, scrollbar, keyed } from './list.js';
+import * as themes from './themes.js';
 
 const ART = 144;
+const FRAME = 154;
+const FRAME_TOP = 67;
+const FRAME_BOTTOM = 394;
 const ROW = 55;
 const ROW_H = 50;
 const PAGE = 100;
+const LIST_W = 310;
 const ROWS_W = 289;
 const BAR_X = 297;
 const BACKOFF = String(L.C.backoffMs).split(',').map(Number);
@@ -63,8 +68,15 @@ export class NowPlaying {
   }
 
   resized() {
-    if (this.on())
-      this.drawPanel(false, this.list ? this.list.scrollTop : undefined);
+    if (!this.on())
+      return;
+    this.fitArt();
+    this.drawPanel(false, this.list ? this.list.scrollTop : undefined);
+  }
+
+  fitArt() {
+    const w = themes.form() === 'phone' ? Math.min(FRAME, this.host.clientHeight - FRAME_BOTTOM - FRAME_TOP) : FRAME;
+    this.artFrame.style.width = this.artFrame.style.height = w < FRAME ? w + 'px' : '';
   }
 
   leave() {
@@ -136,6 +148,7 @@ export class NowPlaying {
     host.appendChild(el('div', 'npfade'));
     this.paneBox = el('div', 'nppanel');
     host.appendChild(this.paneBox);
+    this.fitArt();
     this.drawInfo(s);
     this.drawPanel(entering);
     clearInterval(this.sleepT);
@@ -257,16 +270,18 @@ export class NowPlaying {
       if (!body.isConnected)
         return;
       const h = body.clientHeight - 40;
+      const cut = LIST_W - body.clientWidth;
+      this.rowsW = ROWS_W - cut;
       if (this.panel === 'lyrics') {
         this.lyrH = h;
-        place(this.offBox, 4, 20, ROWS_W, ROW_H);
-        place(this.lyrBody, 4, 20, ROWS_W, h);
+        place(this.offBox, 4, 20, this.rowsW, ROW_H);
+        place(this.lyrBody, 4, 20, this.rowsW, h);
         this.lyrSync = scrollbar(body, this.lyrBody, { beside: BAR_X - 4 - ROWS_W, step: ROW, line: true });
         this.lyrics();
         return;
       }
       this.list = vlist(body, {
-        x: 4, y: 20, w: ROWS_W, h, pitch: ROW, cls: 'qlist', bar: BAR_X, line: true,
+        x: 4, y: 20, w: this.rowsW, h, pitch: ROW, cls: 'qlist', bar: BAR_X - cut, line: true,
         row: (i) => this.qrow(i),
       });
       this.list.resize(this.size());
@@ -549,7 +564,7 @@ export class NowPlaying {
     clear(box);
     const on = !!l && l.kind === 'synced';
     if (this.lyrH !== undefined)
-      place(this.lyrBody, 4, on ? 20 + ROW : 20, ROWS_W, on ? this.lyrH - ROW : this.lyrH);
+      place(this.lyrBody, 4, on ? 20 + ROW : 20, this.rowsW, on ? this.lyrH - ROW : this.lyrH);
     if (!on)
       return;
     const val = el('span', 'v f-caps8', 'offset ' + signed(l.want));

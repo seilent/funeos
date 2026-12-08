@@ -1,5 +1,6 @@
 import * as L from '../link.js';
 import { el, clear, place, icon, zoom } from './dom.js';
+import * as themes from './themes.js';
 
 const MAX = 6;
 const STEP = 300;
@@ -10,6 +11,10 @@ const PITCH = 88;
 const START = 14;
 const GAP = 34;
 const SHOW_MS = 1200;
+const PHONE_BAR = 154;
+const MASK_END = 90;
+const HEAD_TOP = 142;
+const TILES_END = 422;
 const MODULES = [
   ['pins', 'pins', 411, 'qp-empty', 'To add something to Quickplay, right-click it and select Pin to Quickplay.'],
   ['newAlbums', 'new', 439, 'qp-empty-new', 'Here\'s where you\'ll see things you\'ve added recently'],
@@ -220,10 +225,18 @@ export class Quickplay {
       this.load();
   }
 
+  fit() {
+    const h = this.host.clientHeight;
+    const k = themes.form() === 'phone' ? Math.min(1, (h - PHONE_BAR - MASK_END) / (TILES_END - HEAD_TOP)) : 1;
+    this.band.style.scale = k < 1 ? String(k) : '';
+    return k;
+  }
+
   scroll(to) {
-    const max = reach(this.host.clientWidth, this.end);
+    const k = this.fit();
+    const max = reach(this.host.clientWidth / k, this.end);
     this.off = Math.max(max ? -STEP : 0, Math.min(max, to));
-    this.band.style.translate = -this.off + 'px 0';
+    this.band.style.translate = -this.off * k + 'px 0';
   }
 
   reveal(t) {
@@ -233,7 +246,7 @@ export class Quickplay {
     this.strip.scrollLeft = 0;
     const x = parseFloat(m.style.left) + parseFloat(t.style.left);
     const w = parseFloat(t.style.width);
-    const seen = this.host.clientWidth;
+    const seen = this.host.clientWidth / this.fit();
     if (x < this.off)
       this.scroll(x - START);
     else if (x + w > this.off + seen)

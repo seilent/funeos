@@ -222,6 +222,17 @@ export class App {
     const q = document.getElementById('q');
     const go = form.querySelector('.icon');
     this.shell.onLook((l) => setIcon(go, 'search', l));
+    go.onclick = (e) => {
+      if (themes.form() !== 'phone' || form.classList.contains('open'))
+        return;
+      e.preventDefault();
+      form.classList.add('open');
+      q.focus();
+    };
+    q.addEventListener('blur', () => {
+      if (!q.value)
+        form.classList.remove('open');
+    });
     form.onsubmit = (e) => {
       e.preventDefault();
       const text = q.value.trim();

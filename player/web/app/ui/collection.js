@@ -1,6 +1,7 @@
 import * as L from '../link.js';
 import { el, add, clear, place, icon, noart } from './dom.js';
-import { ROW, head, divider, vlist, keyed } from './list.js';
+import { ROW, TALL, head, divider, vlist, keyed, pair } from './list.js';
+import * as themes from './themes.js';
 import { Pages } from '../lib.js';
 import { clock } from './transport.js';
 import * as card from '../card.js';
@@ -10,6 +11,7 @@ const VIEWS = [['artists', 'artists'], ['genres', 'genres'], ['albums', 'albums'
   ['playlists', 'playlists'], ['folders', 'folders']];
 const Y0 = 192;
 const BOTTOM = 115;
+const PHONE_BOTTOM = 179;
 const TABLE_BOTTOM = 145;
 const BASE_W = 1012;
 const ROOM = 42;
@@ -39,6 +41,7 @@ let SIDE = 0;
 let Y1 = 578;
 let H = Y1 - Y0;
 let TY1 = 548;
+let PHONE = false;
 const ROOT = { artist: null, genre: null, album: null, pl: null, folder: null };
 
 class Feed {
@@ -107,11 +110,23 @@ class Feed {
     }
     if (this.list)
       this.list.resize(this.count());
+    this.seat();
+  }
+
+  seat() {
+    if (!this.want || !this.list || !this.count())
+      return;
+    this.list.scrollTop = this.want;
+    this.want = 0;
   }
 
   drop() {
     this.p.drop();
   }
+}
+
+function rowCls() {
+  return PHONE ? 'lrow f-sb14' : 'lrow f-sb10';
 }
 
 function bidi(tag, cls, text) {
@@ -225,6 +240,8 @@ export class Collection {
     this.pivot = 'collection';
     this.feeds = [];
     this.old = new Map();
+    this.stack = new Map();
+    this.tops = new Map();
     this.host = null;
     this.music.on('snap', () => this.reload());
     this.music.on('lib', () => this.libMoved());
@@ -293,11 +310,18 @@ export class Collection {
     return !!this.host && !!c && c.page === 'collection';
   }
 
-  leave() {
+  leave(to) {
     this.moved = null;
     this.made = null;
     for (const f of this.feeds)
       f.drop();
+    if (to !== 'collection') {
+      for (const f of [...this.feeds, ...[...this.stack.values()].map((k) => k.f)])
+        this.tops.set(f.key, f.top || 0);
+      for (const k of this.stack.values())
+        k.f.drop();
+      this.stack = new Map();
+    }
     this.feeds = [];
     this.old = new Map();
     this.host = null;
@@ -336,6 +360,11 @@ export class Collection {
 
   feed(view, parent, group) {
     const key = view + '\n' + (parent || '') + '\n' + (group ? 'g' : '');
+    const kept = this.stack.get(key);
+    if (kept && !this.old.has(key)) {
+      this.stack.delete(key);
+      this.old.set(key, kept.f);
+    }
     let f = this.old.get(key);
     if (f && !f.p.stale && !f.p.error && f.snap === this.music.snap) {
       this.old.delete(key);
@@ -356,29 +385,40 @@ export class Collection {
 
   attach(f, list) {
     f.list = list;
+    f.want = f.top || (PHONE && this.tops.get(f.key)) || 0;
+    this.tops.delete(f.key);
     list.addEventListener('scroll', () => {
-      if (f.list === list)
-        f.top = list.scrollTop;
+      if (f.list !== list)
+        return;
+      f.top = list.scrollTop;
+      f.want = 0;
     });
     if (f.fresh && !this.entering)
       list.classList.add(list.classList.contains('grid') ? 'gal-in' : 'list-in');
     list.resize(f.count());
-    if (f.top)
-      list.scrollTop = f.top;
+    f.seat();
     return list;
   }
 
   fit(host, v) {
+    PHONE = themes.form() === 'phone';
     W = host.clientWidth;
-    Y1 = host.clientHeight - BOTTOM;
+    Y1 = host.clientHeight - (PHONE ? PHONE_BOTTOM : BOTTOM);
     H = Y1 - Y0;
     TY1 = host.clientHeight - TABLE_BOTTOM;
     [S1, S2, D] = shares(v, W);
-    P = starts(v, W);
+    P = PHONE ? [57, 57, 57] : starts(v, W);
     SIDE = Math.max(D - S2, NAME_MIN - NAME_W);
   }
 
+  pane(o) {
+    return PHONE ? { ...o, x: 31, w: W - 63, bar: W - 29, pitch: TALL, inner: undefined, hbar: null } : o;
+  }
+
   mid(o) {
+    if (PHONE)
+      return { x: 47, w: W - 76, bar: W - 29, ix: 10, top: 5, art: 86, gap: 20,
+        cols: Math.max(1, Math.floor((W - 76 - 10 + 20) / 106)), sub: (r) => r.artist || '', ...o };
     return { x: 260 + S1, w: 354 + S2 - S1, bar: 614 + S2, ix: 26, top: 5, cols: gridCols('artists', W), art: 86, gap: 20,
       sub: (r) => r.artist || '', ...o };
   }
@@ -399,9 +439,16 @@ export class Collection {
     this.emptied = null;
     this.jumper = null;
     this.plSongs = null;
+    for (const [k, kept] of this.stack)
+      if (kept.view !== v) {
+        kept.f.drop();
+        this.stack.delete(k);
+      }
     if (v !== 'search')
       host.appendChild(this.app.device.upnote());
-    if (v === 'artists')
+    if (PHONE)
+      this.stacked(host, args, v);
+    else if (v === 'artists')
       this.artists(host, args);
     else if (v === 'genres')
       this.genres(host, args);
@@ -422,7 +469,40 @@ export class Collection {
 
   pick(args) {
     this.made = null;
-    this.app.shell.replace(args);
+    if (!PHONE) {
+      this.app.shell.replace(args);
+      return;
+    }
+    const v = this.view(this.args());
+    for (const f of this.feeds) {
+      f.list = null;
+      f.ears = [];
+      this.stack.set(f.key, { f, view: v });
+    }
+    this.feeds = [];
+    this.app.shell.go('collection', Object.assign({}, this.args(), args));
+  }
+
+  stacked(host, args, v) {
+    if (args.album && (v === 'artists' || v === 'genres' || v === 'albums' || v === 'search'))
+      this.side(host, ...this.tracks(args));
+    else if (v === 'artists' && args.artist)
+      this.artistGrid(host, args, args.artist);
+    else if (v === 'genres' && args.genre)
+      this.genreGrid(host, args, args.genre, null);
+    else if (v === 'artists' || v === 'genres')
+      this.names(host, this.feed(v, ''), v, 'A-Z', null,
+        (r) => this.pick(v === 'artists' ? { artist: r.key, album: null } : { genre: r.key, album: null }));
+    else if (v === 'albums')
+      this.albumGrid(host, args, 57, this.mid({ sub: albumLine }));
+    else if (v === 'songs')
+      this.songs(host);
+    else if (v === 'playlists')
+      this.playlists(host, args);
+    else if (v === 'folders')
+      this.folders(host, args);
+    else if (v === 'search')
+      this.found(host, args);
   }
 
   jumps(f, list, go) {
@@ -536,15 +616,7 @@ export class Collection {
     this.names(host, this.feed('artists', ''), 'artists', 'A-Z', a,
       (r) => this.pick({ artist: a === r.key ? null : r.key, album: null }));
     if (a) {
-      const al = this.feed('artistAlbums', a, flat);
-      this.count(al, P[1], 'albums', 'by release year');
-      const one = al.items.length < 2;
-      al.ears.push(() => {
-        if (al.items.length && (al.items.length < 2) !== one)
-          this.reload();
-      });
-      const sub = (r) => (r.year ? String(r.year) : '');
-      this.grid(host, al, args, this.mid(one ? { ix: 26, top: 10, cols: 1, art: 159, framed: true, sub } : { sub }));
+      this.artistGrid(host, args, a);
       divider(host, 624 + S2, Y0, Y1);
       this.side(host, ...this.tracks(args, 'artistSongs', a, 'by album'));
       return;
@@ -552,6 +624,18 @@ export class Collection {
     this.albumGrid(host, args, P[1], this.mid());
     divider(host, 624 + S2, Y0, Y1);
     this.side(host, ...this.tracks(args, 'songs', '', 'A-Z'));
+  }
+
+  artistGrid(host, args, a) {
+    const al = this.feed('artistAlbums', a, flat);
+    this.count(al, P[1], 'albums', 'by release year');
+    const one = al.items.length < 2;
+    al.ears.push(() => {
+      if (al.items.length && (al.items.length < 2) !== one)
+        this.reload();
+    });
+    const sub = (r) => (r.year ? String(r.year) : '');
+    this.grid(host, al, args, this.mid(one ? { ix: 26, top: 10, cols: 1, art: 159, framed: true, sub } : { sub }));
   }
 
   genres(host, args) {
@@ -565,6 +649,12 @@ export class Collection {
       return;
     }
     const songs = this.feed('genres', g, flat);
+    this.genreGrid(host, args, g, songs);
+    divider(host, 624 + S2, Y0, Y1);
+    this.side(host, ...(args.album ? this.tracks(args) : [songs, 'A-Z']));
+  }
+
+  genreGrid(host, args, g, songs) {
     if (!this.noGenreAlbums) {
       const ga = this.feed('genreAlbums', g);
       ga.quiet = L.E.badValue;
@@ -576,28 +666,22 @@ export class Collection {
       });
       this.count(ga, P[1], 'albums', 'A-Z');
       this.grid(host, ga, args, this.mid());
-      divider(host, 624 + S2, Y0, Y1);
-      this.side(host, ...(args.album ? this.tracks(args) : [songs, 'A-Z']));
       return;
     }
+    const from = songs || this.feed('genres', g, flat);
     const albums = {
       items: [], list: null, ears: [], count: () => albums.items.length, row: (k) => (albums.items[k] || {}).r,
     };
     const h = head(host, P[1], 165, null, 'albums', 'A-Z');
-    songs.ears.push(() => {
-      albums.items = albumsOf(songs.p.rows);
+    from.ears.push(() => {
+      albums.items = albumsOf(from.p.rows);
       const n = albums.items.length;
       h.firstChild.textContent = n + ' ' + (n === 1 ? 'album' : 'albums');
       albums.list.resize(n);
       albums.list.repaint();
     });
     this.grid(host, albums, args, this.mid());
-    songs.update();
-    divider(host, 624 + S2, Y0, Y1);
-    if (args.album)
-      this.side(host, ...this.tracks(args));
-    else
-      this.side(host, songs, 'A-Z');
+    from.update();
   }
 
   albums(host, args) {
@@ -633,32 +717,119 @@ export class Collection {
 
   names(host, f, noun, sort, picked, click) {
     this.count(f, 57, noun, sort);
-    const songs = f.view === 'genres' ? 'genres' : 'artistSongs';
     const list = this.attach(f, vlist(host, {
-      x: 31, y: Y0, w: 215 + S1, h: H, bar: 249 + S1, cls: 'names',
-      row: (i) => {
-        const r = f.p.get(i);
-        const row = el('div', 'lrow f-sb10');
-        if (!r)
-          return row;
-        if (picked === r.key)
-          row.classList.add('sel');
-        row.appendChild(bidi('span', 't', r.name));
-        row.dataset.fk = noun + '\n' + r.key;
-        row.onclick = () => click(r);
-        row.ondblclick = () => this.music.play(songs, r.key, 0);
-        this.draggable(row, { view: songs, parent: r.key }, r.name);
-        row.oncontextmenu = (e) => this.app.menu.open(e, [
-          ['Play', () => this.music.play(songs, r.key, 0)],
-          ['Add to Now Playing', () => this.music.queue({ view: songs, parent: r.key })],
-          ['Add to playlist', () => this.music.addTo({ view: songs, parent: r.key })],
-          songs === 'artistSongs' ? ['Pin to Quickplay', () => this.music.pin('artist', r.key, true)] : null,
-        ]);
-        return keyed(row);
-      },
+      ...this.pane({ x: 31, y: Y0, w: 215 + S1, h: H, bar: 249 + S1 }), cls: 'names',
+      row: (i) => this.nameRow(f, f.p.get(i), noun, picked, click),
     }));
     this.jumps(f, list, this.rows(list));
-    divider(host, 259 + S1, Y0, Y1);
+    if (!PHONE)
+      divider(host, 259 + S1, Y0, Y1);
+  }
+
+  nameRow(f, r, noun, picked, click) {
+    const songs = f.view === 'genres' ? 'genres' : 'artistSongs';
+    const row = el('div', rowCls());
+    if (!r)
+      return row;
+    if (picked === r.key)
+      row.classList.add('sel');
+    row.appendChild(bidi('span', 't', r.name));
+    row.dataset.fk = noun + '\n' + r.key;
+    row.onclick = () => click(r);
+    row.ondblclick = () => this.music.play(songs, r.key, 0);
+    this.draggable(row, { view: songs, parent: r.key }, r.name);
+    row.oncontextmenu = (e) => this.app.menu.open(e, [
+      ['Play', () => this.music.play(songs, r.key, 0)],
+      ['Add to Now Playing', () => this.music.queue({ view: songs, parent: r.key })],
+      ['Add to playlist', () => this.music.addTo({ view: songs, parent: r.key })],
+      songs === 'artistSongs' ? ['Pin to Quickplay', () => this.music.pin('artist', r.key, true)] : null,
+    ]);
+    return keyed(row);
+  }
+
+  found(host, args) {
+    const q = args.q || '';
+    host.classList.add('results');
+    host.appendChild(add(el('div', 'qhead'), el('span', 'k', 'results for '), el('span', 'q', q)));
+    const parts = [this.feed('searchArtists', q), this.feed('searchAlbums', q), this.feed('searchSongs', q)];
+    const nouns = ['artists', 'albums', 'songs'];
+    let at = [0, 1, 2];
+    const list = vlist(host, {
+      ...this.pane({ y: Y0, h: H, line: true }), cls: 'side',
+      size: (i) => (at.includes(i) ? HEAD_ROW : TALL),
+      row: (i) => {
+        const k = at.filter((x) => x <= i).length - 1;
+        const f = parts[k];
+        const j = i - at[k] - 1;
+        if (j < 0) {
+          const n = f.total();
+          const g = el('div', 'lrow ghead f-z14');
+          g.appendChild(el('span', 't', (n === null || n === undefined ? '' : n + ' ') +
+            (n === 1 ? nouns[k].replace(/s$/, '') : nouns[k])));
+          return g;
+        }
+        if (k === 0)
+          return this.nameRow(f, f.p.get(j), 'artists', null,
+            (r) => this.app.shell.go('collection', { view: 'artists', artist: r.key }));
+        if (k === 1)
+          return this.albumRow(f.p.get(j), args);
+        return this.song(f, f.p.get(j), j, true);
+      },
+    });
+    const resize = list.resize;
+    list.resize = () => {
+      let from = 0;
+      at = parts.map((f) => {
+        const s = from;
+        from += 1 + f.count();
+        return s;
+      });
+      resize(parts.every((f) => f.total() === 0) ? 0 : from);
+    };
+    for (const f of parts)
+      f.list = list;
+    this.attach(parts[2], list);
+    const none = place(el('div', 'lrow none f-sb14', 'No results for ' + q), null, 0);
+    const blank = () => {
+      if (parts.every((f) => f.total() === 0))
+        list.appendChild(none);
+      else
+        none.remove();
+    };
+    for (const f of parts)
+      f.ears.push(blank);
+    blank();
+  }
+
+  albumRow(r, args) {
+    const row = el('div', 'lrow');
+    if (!r)
+      return row;
+    const key = r.key;
+    const off = r.codec !== undefined && this.music.off({ codec: r.codec });
+    if (off) {
+      row.classList.add('off');
+      row.title = 'not playable here';
+    }
+    row.appendChild(pair(r.name, r.artist || ''));
+    row.onclick = () => this.pick({ album: { key, name: r.name } });
+    row.ondblclick = off ? null : () => this.music.play('albumTracks', key, 0);
+    row.oncontextmenu = (e) => this.app.menu.open(e, this.albumItems(r, args, off));
+    this.draggable(row, { view: 'albumTracks', parent: key }, r.name);
+    row.dataset.fk = 'album\n' + key;
+    return keyed(row);
+  }
+
+  albumItems(r, args, off) {
+    const key = r.key;
+    return [
+      ['Play', off ? null : () => this.music.play('albumTracks', key, 0)],
+      ['Add to Now Playing', off ? null : () => this.music.queue({ view: 'albumTracks', parent: key })],
+      ['Add to playlist', () => this.music.addTo({ view: 'albumTracks', parent: key })],
+      ['Pin to Quickplay', () => this.music.pin('album', key, true)],
+      r.artist && r.artist !== args.artist ? ['Go to artist', () => this.goArtist(r.artist)] : null,
+      r.noDelete || r.count === undefined ? null : ['Move to trash', () => this.music.trash(r, true)],
+    ];
   }
 
   grid(host, f, args, o) {
@@ -730,14 +901,7 @@ export class Collection {
     add(t, el('div', 't f-sb8', r.name), el('div', 'a f-z8', o.sub(r)), add(place(el('div', 'ov'), null, null, o.art, o.art), play));
     t.onclick = () => this.pick({ album: args.album && args.album.key === key ? null : { key, name: r.name } });
     t.ondblclick = off ? null : () => this.music.play('albumTracks', key, 0);
-    t.oncontextmenu = (e) => this.app.menu.open(e, [
-      ['Play', off ? null : () => this.music.play('albumTracks', key, 0)],
-      ['Add to Now Playing', off ? null : () => this.music.queue({ view: 'albumTracks', parent: key })],
-      ['Add to playlist', () => this.music.addTo({ view: 'albumTracks', parent: key })],
-      ['Pin to Quickplay', () => this.music.pin('album', key, true)],
-      r.artist && r.artist !== args.artist ? ['Go to artist', () => this.goArtist(r.artist)] : null,
-      r.noDelete || r.count === undefined ? null : ['Move to trash', () => this.music.trash(r, true)],
-    ]);
+    t.oncontextmenu = (e) => this.app.menu.open(e, this.albumItems(r, args, off));
     this.draggable(t, { view: 'albumTracks', parent: key }, r.name);
     t.dataset.fk = 'album\n' + key;
     return keyed(t, go ? (keyName) => go(k, keyName) : null);
@@ -766,7 +930,7 @@ export class Collection {
   side(host, f, sort) {
     const x = P[P.length - 1];
     this.count(f, x, 'songs', sort);
-    if (W - 55 - x >= ICONS_MIN) {
+    if (!PHONE && W - 55 - x >= ICONS_MIN) {
       const hf = el('i', 'hicon hfav');
       hf.appendChild(icon('heart'));
       place(hf, (W - 55 - x === ICONS_MIN ? 902 : 898) + D);
@@ -774,15 +938,17 @@ export class Collection {
     }
     const w = 309 + D - S2;
     const inner = 309 + SIDE;
+    const pitch = PHONE ? TALL : ROW;
     this.watch(f);
     const list = this.attach(f, vlist(host, {
-      x: 632 + S2, y: Y0, w, h: H, bar: 947 + D, line: true, inner, hbar: inner > w ? { y: Y1 + 1, x1: 944 + D } : null, cls: 'side',
-      size: f.group ? (k) => (f.items[k] && f.items[k].h !== undefined ? HEAD_ROW : ROW) : null,
+      ...this.pane({ x: 632 + S2, y: Y0, w, h: H, bar: 947 + D, line: true, inner,
+        hbar: inner > w ? { y: Y1 + 1, x1: 944 + D } : null }),
+      cls: 'side', size: f.group ? (k) => (f.items[k] && f.items[k].h !== undefined ? HEAD_ROW : pitch) : null,
       row: (k) => {
         const it = f.item(k);
         if (it && it.h !== undefined) {
           const g = el('div', 'lrow ghead f-z14');
-          g.appendChild(place(bidi('span', 't side', it.h), null, null, NAME_W + SIDE));
+          g.appendChild(PHONE ? bidi('span', 't', it.h) : place(bidi('span', 't side', it.h), null, null, NAME_W + SIDE));
           return g;
         }
         return this.song(f, it ? it.r : undefined, it ? it.i : k, true, it && it.num);
@@ -793,7 +959,7 @@ export class Collection {
   }
 
   song(f, r, i, side, num) {
-    const row = el('div', 'lrow f-sb10');
+    const row = el('div', PHONE ? 'lrow' : 'lrow f-sb10');
     if (!r)
       return row;
     if (this.music.playing(r))
@@ -802,7 +968,10 @@ export class Collection {
       row.classList.add('sel');
     this.grey(row, r);
     this.draggable(row, { track: [r.first] }, r.name);
-    if (side) {
+    if (PHONE) {
+      row.dir = 'auto';
+      add(row, pair(r.name, r.artist || ''), this.heart(r));
+    } else if (side) {
       row.dir = 'auto';
       if (num) {
         row.classList.add('num');
@@ -925,6 +1094,15 @@ export class Collection {
   songs(host) {
     const f = this.feed('songs', '');
     this.watch(f);
+    if (PHONE) {
+      this.count(f, 57, 'songs', 'A-Z');
+      const rows = this.attach(f, vlist(host, {
+        ...this.pane({ y: Y0, h: H, line: true }), cls: 'side', row: (i) => this.song(f, f.p.get(i), i, true),
+      }));
+      this.jumps(f, rows, this.rows(rows));
+      f.update();
+      return;
+    }
     const over = tableScroll(31, SONGS_W, W) > 0;
     const end = over ? TY1 - HBAR : TY1;
     const clip = el('div', 'hclip');
@@ -983,9 +1161,13 @@ export class Collection {
   }
 
   playlists(host, args) {
+    const pl = args.pl || null;
+    if (PHONE && pl) {
+      this.plTable(host, pl, 57);
+      return;
+    }
     const lists = this.feed('playlists', '');
     lists.extra = 1;
-    const pl = args.pl || null;
     const none = () => lists.p.total === 0 && !this.music.favs.size;
     lists.ears.push(() => {
       if (none())
@@ -1001,9 +1183,14 @@ export class Collection {
     make.onclick = () => this.newList();
     host.appendChild(make);
     this.attach(lists, vlist(host, {
-      x: 31, y: Y0, w: 215 + S1, h: H - make.offsetHeight - LIST_GAP, bar: 249 + S1, cls: 'names',
+      ...this.pane({ x: 31, y: Y0, w: 215 + S1, h: H - make.offsetHeight - LIST_GAP, bar: 249 + S1 }), cls: 'names',
       row: (i) => (i === 0 ? this.favRow(pl) : this.listRow(lists.p.get(i - 1), pl)),
     }));
+    if (PHONE) {
+      if (none())
+        this.empty(host);
+      return;
+    }
     divider(host, 259 + S1, Y0, Y1);
     const x = 274 + S1;
     if (!pl) {
@@ -1015,6 +1202,12 @@ export class Collection {
         this.empty(host);
       return;
     }
+    this.plTable(host, pl, x);
+    if (none())
+      this.empty(host);
+  }
+
+  plTable(host, pl, x) {
     const songs = pl.fav ? this.feed('favorites', '') : this.feed('playlists', pl.key);
     songs.writable = pl.writable;
     this.plSongs = songs;
@@ -1022,12 +1215,10 @@ export class Collection {
       list: pl.fav ? FAV_LIST : pl.key, empty: 'This playlist is empty.',
       play: (i) => this.music.play(pl.fav ? 'favorites' : 'playlists', pl.fav ? '' : pl.key, i),
     });
-    if (none())
-      this.empty(host);
   }
 
   favRow(pl) {
-    const row = el('div', 'lrow f-sb10');
+    const row = el('div', rowCls());
     const on = !!(pl && pl.fav);
     if (on)
       row.classList.add('sel');
@@ -1048,7 +1239,7 @@ export class Collection {
   }
 
   listRow(r, pl) {
-    const row = el('div', 'lrow f-sb10');
+    const row = el('div', rowCls());
     if (!r)
       return row;
     if (pl && pl.key === r.key)
@@ -1091,6 +1282,14 @@ export class Collection {
   }
 
   table(host, songs, x, o) {
+    if (PHONE) {
+      this.count(songs, x, 'songs', '');
+      const list = this.attach(songs, vlist(host, {
+        ...this.pane({ y: Y0, h: H, line: true }), cls: 'side', row: (i) => this.song(songs, songs.p.get(i), i, true),
+      }));
+      this.blank(songs, list, o.empty);
+      return;
+    }
     const w = Math.min(PL_W, W - 67 - x);
     const over = tableScroll(x, PL_W, W) > 0;
     const end = over ? Y1 - HBAR : Y1;
@@ -1145,16 +1344,21 @@ export class Collection {
         return keyed(row);
       },
     }));
+    this.blank(songs, list, o.empty, empty);
+    list.addEventListener('scroll', () => place(pan, -x - list.scrollLeft));
+    host.appendChild(clip);
+  }
+
+  blank(f, list, text, made) {
+    const empty = made || el('div', 'empty f-z10', text);
     const blank = () => {
-      if (songs.p.total === 0)
+      if (f.p.total === 0)
         list.appendChild(empty);
       else
         empty.remove();
     };
-    songs.ears.push(blank);
+    f.ears.push(blank);
     blank();
-    list.addEventListener('scroll', () => place(pan, -x - list.scrollLeft));
-    host.appendChild(clip);
   }
 
   folders(host, args) {
@@ -1163,7 +1367,7 @@ export class Collection {
     kids.extra = dir ? 1 : 0;
     const h = head(host, 57, 165, null, 'folders', dir.split('/').join(' > '));
     h.classList.add('clip');
-    place(h, null, null, 189 + S1);
+    place(h, null, null, PHONE ? W - 77 : 189 + S1);
     const count = () => {
       if (!kids.ready)
         return;
@@ -1172,6 +1376,10 @@ export class Collection {
     };
     kids.ears.push(count);
     count();
+    if (PHONE) {
+      this.tree(host, kids, dir);
+      return;
+    }
     this.attach(kids, vlist(host, {
       x: 31, y: Y0, w: 215 + S1, h: H, bar: 249 + S1, cls: 'names',
       row: (i) => (dir && i === 0 ? this.upRow(dir) : this.folderRow(kids.items[i - kids.extra])),
@@ -1182,8 +1390,35 @@ export class Collection {
     });
   }
 
+  tree(host, kids, dir) {
+    const tracks = this.feed('folderTracks', dir);
+    const list = vlist(host, {
+      ...this.pane({ y: Y0, h: H, line: true }), cls: 'side',
+      row: (i) => {
+        const n = kids.count();
+        if (i < n)
+          return dir && i === 0 ? this.upRow(dir) : this.folderRow(kids.items[i - kids.extra]);
+        return this.song(tracks, tracks.p.get(i - n), i - n, true);
+      },
+    });
+    const resize = list.resize;
+    list.resize = () => resize(kids.count() + tracks.count());
+    kids.list = list;
+    this.attach(tracks, list);
+    const empty = el('div', 'empty f-z10', 'This folder is empty.');
+    const blank = () => {
+      if (kids.ready && kids.items.length === 0 && tracks.p.total === 0)
+        list.appendChild(empty);
+      else
+        empty.remove();
+    };
+    kids.ears.push(blank);
+    tracks.ears.push(blank);
+    blank();
+  }
+
   upRow(dir) {
-    const row = el('div', 'lrow f-sb10');
+    const row = el('div', rowCls());
     row.appendChild(el('span', 't', '..'));
     row.dataset.fk = 'folders\n..';
     const up = dir.slice(0, Math.max(0, dir.lastIndexOf('/')));
@@ -1192,7 +1427,7 @@ export class Collection {
   }
 
   folderRow(it) {
-    const row = el('div', 'lrow f-sb10');
+    const row = el('div', rowCls());
     const r = it && it.r;
     if (!r)
       return row;

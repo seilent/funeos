@@ -5,6 +5,7 @@ export const PICKS = ['system', 'dark', 'light'];
 export const SCALE_KEY = 'funeos-web/scale';
 export const SCALES = ['auto', '100', '125', '150', '175', '200'];
 const PROBE = 'funeos-web/probe';
+const PHONE_W = 734;
 
 let held = null;
 let heldScale = null;
@@ -113,4 +114,18 @@ export function setScale(p) {
 
 export function onScale(fn) {
   scaled.add(fn);
+}
+
+export function form() {
+  return globalThis.document.documentElement.getAttribute('data-form') === 'phone' ? 'phone' : 'desktop';
+}
+
+export function refit() {
+  const root = globalThis.document.documentElement;
+  const was = form();
+  if (globalThis.innerWidth * 100 / (Number(root.getAttribute('data-scale')) || 100) < PHONE_W)
+    root.setAttribute('data-form', 'phone');
+  else
+    root.removeAttribute('data-form');
+  return form() !== was;
 }

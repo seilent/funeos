@@ -1,8 +1,6 @@
 #!/bin/sh
 
 r=${FUNEOS_ROOT:-}
-dev=$r/emmc@contents
-sony=$r/emmc@usrdata
 out=$r/tmp/funeos-data
 w=$r/tmp/funeos-data.d
 bta=$w/btaddr
@@ -19,6 +17,20 @@ PATH=$r/sbin:$r/usr/sbin:$r/bin:$r/usr/bin
 MKE2FS_CONFIG=$r/etc/mke2fs.conf
 export PATH MKE2FS_CONFIG
 umask 077
+
+. "$r/usr/libexec/funeos-stage.sh"
+. "$r/usr/libexec/funeos-bounded.sh"
+
+part() {
+    local p
+    p=$(awk -v n="$1" '$1 == n {p = $5; c++} END {if (c == 1) print p}' "$r/proc/dumchar_info" 2> /dev/null)
+    case $p in
+        /dev/block/mmcblk*) echo "$r$p" ;;
+    esac
+}
+
+dev=$(part contents)
+sony=$(part usrdata)
 
 say() {
     echo "funeos-data: $*" 2> /dev/null > "$r/dev/kmsg"
@@ -243,16 +255,21 @@ format() {
     result formatted
 }
 
+fsck_feed() {
+    return 0
+}
+
+fsck_limit() {
+    say "e2fsck /dev/$1 still running after 120 s, killed"
+    kill -9 "$2"
+}
+
 check() {
-    local rc
-    e2fsck -p "$dev" < /dev/null > /dev/null 2>&1
-    rc=$?
-    if [ $rc -ge 4 ]; then
-        say "e2fsck exit $rc"
+    if ! fsck "${dev#"$r"/dev/}" 120; then
         result "choice check failed"
         return 1
     fi
-    if mount -t ext4 -o rw,noatime,nodev,nosuid "$dev" "$r/data"; then
+    if bounded_run 30 say /dev/null : mount -t ext4 -o rw,noatime,nodev,nosuid "$dev" "$r/data"; then
         result mounted
         return 0
     fi

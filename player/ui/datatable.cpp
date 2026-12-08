@@ -167,6 +167,7 @@ const std::vector<DataPath>& data_paths()
         {"cards/*/lyroff.bin", U},
         {"cards/*/playlists.bin", U},
         {"cards/*/books.bin", U},
+        {"cards/*/reads.bin", U},
         {"cards/*/through.txt", U},
         {"playlog.bin", U, true},
         {"playlog.bin.svc", U, true},

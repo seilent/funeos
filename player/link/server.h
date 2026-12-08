@@ -46,6 +46,7 @@ constexpr uint16_t kLinkInstallMinor = 39;
 static_assert(kLinkInstallMinor <= proto::minor);
 constexpr uint16_t kLinkErrMinor = 22;
 constexpr uint16_t kLinkFailedMinor = 22;
+constexpr uint16_t kLinkCopyMinor = 38;
 constexpr int64_t kLinkSvcMarginMs = 2000;
 constexpr uint32_t kLinkAppHoldRoom = (uint32_t)(kLinkReadBytes + 2 * proto::updChunk);
 constexpr size_t kLinkAppResultsMax = 16;

@@ -297,7 +297,7 @@ struct UpdJob {
     uint32_t id = 0, size = 0, offset = 0, min_seq = 0, refused_seq = 0;
     std::string md5, sha, sig, build, refused, name;
     std::vector<uint8_t> bytes;
-    bool pkg = false, minor = false, go = false;
+    bool pkg = false, minor = false, go = false, copy_ok = false;
 };
 
 struct UpdDone {

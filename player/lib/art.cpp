@@ -3390,7 +3390,7 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
     AppendKind a = append_.load();
     if (!here)
         unlink((base + ".new.part").c_str());
-    if (!here && a != AppendKind::Restart && copy_start(pkg_, want, hash, j.size, mount)) {
+    if (!here && a != AppendKind::Restart && j.copy_ok && copy_start(pkg_, want, hash, j.size, mount)) {
         pkg_.size = j.size;
         pkg_.len = 0;
         pkg_.sha = j.sha;

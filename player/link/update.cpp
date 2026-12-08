@@ -276,7 +276,7 @@ void LinkServer::update_done(UpdDone& d, int64_t now)
     if (card) {
         fail_card(*p, q.c, now);
     } else if (kept) {
-        p->s->fail(q.c, proto::err::busy, "preparing", now, {}, nullptr, true);
+        p->s->fail(q.c, proto::err::busy, "preparing", now, {}, nullptr, p->s->app_minor() >= kLinkCopyMinor);
     } else if (d.code != UpdCode::Ok) {
         uint8_t code = err_of(d.code, p->s->app_minor() >= kLinkErrMinor);
         p->s->fail(q.c, code, text_of(d.code, code), now);
@@ -356,6 +356,7 @@ void LinkServer::pkg_cmd(Peer& p, LinkCommand& c, int64_t now)
     j.size = (uint32_t)std::min<uint64_t>(c.body.u("size"), UINT32_MAX);
     j.build = hello_.image_build;
     j.go = c.body.u("go") != 0;
+    j.copy_ok = !j.go || p.s->app_minor() >= kLinkCopyMinor;
     FwRefused r;
     bool ref = !code && app_.link_pkg_refused(r);
     bool fix = j.go && ref && fw_fixable(r.word);
@@ -422,7 +423,7 @@ void LinkServer::pkg_done(UpdDone& d, int64_t now)
     if (card) {
         fail_card(*p, q.c, now);
     } else if (kept) {
-        p->s->fail(q.c, proto::err::busy, "preparing", now, {}, nullptr, true);
+        p->s->fail(q.c, proto::err::busy, "preparing", now, {}, nullptr, p->s->app_minor() >= kLinkCopyMinor);
     } else if (d.code != UpdCode::Ok) {
         uint8_t code = err_of(d.code, true);
         std::string why = text_of(d.code, code);

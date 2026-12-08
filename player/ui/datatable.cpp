@@ -200,6 +200,10 @@ const std::vector<DataPath>& data_paths()
         {"player.result", S},
         {"player.refused", S},
         {"player.went", S},
+        {"player.prev", S},
+        {"player.prev.next", S},
+        {"player.allow", S},
+        {"player.back/", S},
         {"player.armed", S},
         {"player.go", S},
         {"runs", T},
@@ -236,6 +240,7 @@ const std::vector<DataPath>& data_paths()
         {"setup/", K},
         {"model", K},
         {"player.floor", K},
+        {"player.left", K},
     };
     return paths;
 }

@@ -130,6 +130,7 @@ template <class F, class L>
 bool thumb_decode(const std::vector<uint8_t>& b, const ArtSource& s, int px, ImageT<F, L>& out);
 bool thumb_read(const std::string& root, int px, const ArtSource& s, Image& out);
 uint64_t art_id(const std::string& path, uint32_t off);
+uint64_t store_art_id(const std::string& path, int64_t mtime, int64_t size);
 
 enum class ArtPath : uint8_t { Decoded, Card, Page };
 
@@ -211,9 +212,9 @@ public:
 };
 
 struct LrcJob {
-    enum Kind : uint8_t { Put, Del, Probe, Get, PutIfAbsent, Skip, Read, Mark };
+    enum Kind : uint8_t { Put, Del, Probe, Get, PutIfAbsent, Skip, Read, Mark, CoverPut };
     Kind kind = Put;
-    uint32_t id = 0;
+    uint32_t id = 0, album = ~0u;
     std::shared_ptr<const Snapshot> snap;
     std::vector<uint32_t> tracks;
     std::vector<int32_t> offsets;
@@ -257,6 +258,11 @@ struct LrcDone {
 };
 
 enum class FetchRoom : uint8_t { Unknown, Full, Room };
+
+struct CoverNote {
+    uint64_t key = 0;
+    uint32_t size = 0, mtime = 0;
+};
 
 struct CardPut {
     std::string path;
@@ -516,6 +522,9 @@ public:
     bool lrc_filled() const { return lrc_filled_.load(); }
     bool marks_full() const { return marks_full_.load(); }
     bool lrc_ready() const { return lrc_ready_.load(); }
+    uint64_t cover_cap();
+    bool cover_filled() const { return cover_filled_.load(); }
+    bool take_covers(std::vector<CoverNote>& out, bool& reset);
     bool holding()
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -784,7 +793,7 @@ private:
     static bool lay_render_cut(void* p);
     void lay_job(LayAsk& a);
     void lay_post(LayDone d);
-    std::vector<ArtSource> track_sources(const Snapshot* s, uint32_t track, uint64_t* id);
+    std::vector<ArtSource> track_sources(const Snapshot* s, uint32_t track, uint64_t* id, bool store = false);
     PushCode walk_gate();
     void queue_render(uint64_t key);
     PushCode full_gate();
@@ -800,13 +809,17 @@ private:
     bool fetch_job(LrcJob& j, LrcDone& d);
     void fetch_recs(uint64_t key, uint32_t at, LrcDone& d);
     bool store_room(StoreIndex& ix, StoreCut& c, uint64_t cap, uint64_t keep, uint64_t add, const Snapshot& s);
+    bool stores_ready() const { return lrc_ix_.ready() && cover_ix_.ready() && !naming_; }
+    LrcCode cover_put(LrcJob& j);
+    void cover_note(uint64_t key, uint32_t size, uint32_t mtime);
+    void post_covers();
     bool evict_one(StoreIndex& ix, StoreCut& c, uint64_t keep, const Snapshot& s);
     bool evict_key(StoreIndex& ix, FetchKind kind, uint64_t key);
     uint64_t track_store_key(const Snapshot& s, uint32_t t);
     bool card_is(const std::string& key);
     void take_plays();
     void ix_step();
-    bool ix_work() const { return ix_due_ || lrc_ix_.walking() || naming_; }
+    bool ix_work() const { return ix_due_ || lrc_ix_.walking() || cover_ix_.walking() || naming_; }
     void fetch_close(bool flush);
     void note_fill();
     void get_job(GetJob& j);
@@ -951,13 +964,15 @@ private:
     std::deque<LrcDone> lrc_done_;
     FetchTabs tabs_;
     int64_t tabs_at_ = -1;
-    StoreIndex lrc_ix_;
+    StoreIndex lrc_ix_, cover_ix_;
     int today_ = -1;
     std::string fetch_card_;
-    std::atomic<bool> fetch_ro_{false}, lrc_filled_{false}, marks_full_{false}, lrc_ready_{false};
+    std::atomic<bool> fetch_ro_{false}, lrc_filled_{false}, marks_full_{false}, lrc_ready_{false}, cover_filled_{false};
     bool ix_due_ = true, naming_ = false, named_ok_ = false, plays_new_ = false;
     uint32_t name_at_ = 0;
-    StoreCut lrc_cut_;
+    StoreCut lrc_cut_, cover_cut_{FetchKind::Cover};
+    std::vector<CoverNote> cover_news_;
+    bool cover_reset_ = false;
     std::vector<uint64_t> plays_in_, plays_;
     uint64_t playing_in_ = 0, playing_ = 0;
     std::shared_ptr<const Snapshot> plays_snap_in_, plays_snap_;

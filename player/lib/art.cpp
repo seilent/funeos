@@ -34,6 +34,7 @@
 #include "index.h"
 #include "inflate.h"
 #include "jpegio.h"
+#include "library.h"
 #include "md5.h"
 #include "persist.h"
 #include "render.h"
@@ -1732,6 +1733,11 @@ ArtStatus ArtService::decode_bd(const std::vector<uint8_t>& b, Backdrop* img, Im
 
 uint64_t art_id(const std::string& path, uint32_t off) { return hash64(path + "|" + std::to_string(off)); }
 
+uint64_t store_art_id(const std::string& path, int64_t mtime, int64_t size)
+{
+    return hash64(path + "|" + std::to_string(mtime) + "|" + std::to_string(size));
+}
+
 std::string thumb_path(const std::string& root, int px, uint64_t id)
 {
     char name[64];
@@ -2329,6 +2335,9 @@ void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
                 if (!same) {
                     prune_due_ = false;
                     prune_ = ArtistKeys{};
+                    cover_news_.clear();
+                    cover_reset_ = true;
+                    wake();
                 }
             } else if (rerun_) {
                 reindex_ = artists_;
@@ -2353,6 +2362,11 @@ void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
                         store_.flush_index();
                     }
                     store_.close();
+                }
+                if (gone_) {
+                    cover_news_.clear();
+                    cover_reset_ = true;
+                    wake();
                 }
                 fetch_close(!gone_);
                 active_push_ = 0;
@@ -3981,7 +3995,7 @@ void ArtService::get_busy(const GetJob& j)
     get_done_.push_back(std::move(d));
 }
 
-std::vector<ArtSource> ArtService::track_sources(const Snapshot* s, uint32_t track, uint64_t* id)
+std::vector<ArtSource> ArtService::track_sources(const Snapshot* s, uint32_t track, uint64_t* id, bool store)
 {
     std::vector<ArtSource> srcs;
     if (!s || track >= s->tracks())
@@ -4017,6 +4031,17 @@ std::vector<ArtSource> ArtService::track_sources(const Snapshot* s, uint32_t tra
             a.size = al.art_size;
             if (srcs.empty() || a.path != srcs[0].path || a.off != srcs[0].off)
                 srcs.push_back(a);
+        }
+        uint64_t key = store && !al.art_kind ? album_key(*s, t.album) : 0;
+        uint32_t size = 0, mtime = 0;
+        if (key && cover_ix_.meta_of(key, size, mtime)) {
+            ArtSource a;
+            a.path = cover_store_path(card_dir_, key);
+            a.len = size;
+            a.kind = ArtKind::Jpeg;
+            a.mtime = mtime;
+            a.size = size;
+            srcs.push_back(a);
         }
     }
     return srcs;
@@ -4260,6 +4285,16 @@ void ArtService::lrc_job(LrcJob& j)
         lyric_done_++;
         return;
     }
+    if (j.kind == LrcJob::CoverPut) {
+        d.code = cover_put(j);
+        if (d.code == LrcCode::Ok)
+            stat_card();
+        note_fill();
+        std::lock_guard<std::mutex> l(mu_);
+        lrc_done_.push_back(std::move(d));
+        lyric_done_++;
+        return;
+    }
     LrcCode doc = LrcCode::Ok;
     if (j.doc) {
         std::string raw(j.raw, '\0');
@@ -4422,7 +4457,7 @@ LrcCode ArtService::unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, con
         return LrcCode::Stale;
     if (fetch_stopped() || tabs_.read_only())
         return LrcCode::ReadOnly;
-    if (!lrc_ix_.ready() || naming_)
+    if (!stores_ready())
         return LrcCode::Busy;
     if (fetch_room() != FetchRoom::Room)
         return LrcCode::NoSpace;
@@ -4501,6 +4536,86 @@ void ArtService::phone_del(uint64_t key, uint64_t was)
         tabs_.reqs.put({key, row.req, lk, row.src, kReqRejected, 0, (uint16_t)today_}, today_);
 }
 
+LrcCode ArtService::cover_put(LrcJob& j)
+{
+    const Snapshot* s = j.snap.get();
+    if (!card_is(j.card) || !tabs_.on)
+        return LrcCode::Stale;
+    if (!s || j.album >= s->albums() || j.data.empty())
+        return LrcCode::BadValue;
+    if (fetch_stopped() || tabs_.read_only())
+        return LrcCode::ReadOnly;
+    if (!stores_ready() || !arena_ready())
+        return LrcCode::Busy;
+    if (fetch_room() != FetchRoom::Room)
+        return LrcCode::NoSpace;
+    uint64_t key = album_key(*s, j.album), size = j.data.size();
+    if (s->album(j.album).art_kind || cover_ix_.has(key))
+        return LrcCode::Synced;
+    uint8_t ck = (uint8_t)FetchKind::Cover;
+    auto reject = [&] {
+        if (today_ >= 0)
+            tabs_.reqs.put({key, j.req, ck, (uint8_t)j.src, kReqRejected, 0, (uint16_t)today_}, today_);
+    };
+    if (size > kCoverMaxBytes) {
+        reject();
+        return LrcCode::TooBig;
+    }
+    JpegInfo info;
+    if (!jpeg_check((const uint8_t*)j.data.data(), j.data.size(), arena_, info)) {
+        reject();
+        return LrcCode::BadValue;
+    }
+    if (!store_room(cover_ix_, cover_cut_, cover_cap(), key, size, *s))
+        return LrcCode::NoSpace;
+    std::string path = cover_store_path(card_dir_, key);
+    uint32_t crc = info.crc;
+    errno = 0;
+    if (!mkdirs(dir_of(path)) || !write_atomic(path, j.data.data(), j.data.size(), path + ".part")) {
+        int err = errno;
+        unlink((path + ".part").c_str());
+        if (err == EROFS)
+            fetch_ro_ = true;
+        return err == EROFS ? LrcCode::ReadOnly : err == ENOSPC ? LrcCode::NoSpace : LrcCode::WriteError;
+    }
+    std::string().swap(j.data);
+    struct stat st;
+    timespec at[2] = {{time(nullptr) & ~(time_t)1, 0}, {}};
+    at[1] = at[0];
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    bool opened = fd >= 0 && futimens(fd, at) == 0 && fstat(fd, &st) == 0;
+    bool same = opened && jpeg_check(fd, 0, 0, arena_, info) && info.size == size && info.crc == crc;
+    if (fd >= 0)
+        ::close(fd);
+    if (!same) {
+        unlink(path.c_str());
+        return LrcCode::WriteError;
+    }
+    uint32_t mtime = (uint32_t)st.st_mtime;
+    cover_ix_.add(key, 0, size, j.album, mtime);
+    FetchRec got;
+    if (!tabs_.kept.put({key, j.req, ck, (uint8_t)j.src, 0, 0, (uint16_t)std::max(today_, 0)}, today_) &&
+        !tabs_.kept.get(ck, key, 0, got)) {
+        if (unlink(path.c_str()) == 0 || errno == ENOENT)
+            cover_ix_.remove(key, size);
+        else if (errno == EROFS)
+            fetch_ro_ = true;
+        return tabs_.read_only() ? LrcCode::ReadOnly : LrcCode::WriteError;
+    }
+    tabs_.marks.drop(ck, key, 0);
+    if (tabs_.read_only())
+        fetch_ro_ = true;
+    if (plays_snap_ && j.snap != plays_snap_) {
+        naming_ = true;
+        named_ok_ = false;
+        name_at_ = 0;
+        lrc_ix_.unname();
+        cover_ix_.unname();
+    }
+    cover_note(key, (uint32_t)size, mtime);
+    return LrcCode::Ok;
+}
+
 bool ArtService::store_room(StoreIndex& ix, StoreCut& c, uint64_t cap, uint64_t keep, uint64_t add, const Snapshot& s)
 {
     if (add > cap)
@@ -4569,13 +4684,24 @@ bool ArtService::evict_key(StoreIndex& ix, FetchKind kind, uint64_t key)
 {
     std::string path = ix.path(key);
     struct stat st;
-    uint64_t was = stat(path.c_str(), &st) == 0 ? (uint64_t)st.st_size : 0;
+    uint32_t size = 0, mtime = 0;
+    bool meta = ix.meta_of(key, size, mtime);
+    uint64_t was = meta ? size : (stat(path.c_str(), &st) == 0 ? (uint64_t)st.st_size : 0);
     if (unlink(path.c_str()) != 0 && errno != ENOENT) {
         if (errno == EROFS)
             fetch_ro_ = true;
         return false;
     }
     ix.remove(key, was);
+    if (kind == FetchKind::Cover) {
+        uint64_t id = store_art_id(path, mtime, size);
+        for (int px : kThumbSizes) {
+            std::string tp = thumb_path(root_, px, id);
+            if (unlink(tp.c_str()) == 0)
+                fsync_dir(dir_of(tp));
+        }
+        cover_note(key, 0, 0);
+    }
     uint8_t k = (uint8_t)kind;
     FetchRec row, m;
     if (!tabs_.kept.get(k, key, 0, row))
@@ -4652,16 +4778,20 @@ void ArtService::take_plays()
     }
     if (snap != plays_snap_) {
         plays_snap_ = std::move(snap);
-        naming_ = plays_snap_ && lrc_ix_.ready();
+        naming_ = plays_snap_ && lrc_ix_.ready() && cover_ix_.ready();
         named_ok_ = false;
         name_at_ = 0;
         lrc_ix_.unname();
+        cover_ix_.unname();
         note_fill();
     }
-    lrc_cut_.ok = false;
-    lrc_cut_.at = 0;
+    for (StoreCut* c : {&lrc_cut_, &cover_cut_}) {
+        c->ok = false;
+        c->at = 0;
+        c->h = (int64_t)plays_.size();
+    }
     lrc_cut_.t = plays_snap_ ? (int64_t)plays_snap_->tracks() : 0;
-    lrc_cut_.h = (int64_t)plays_.size();
+    cover_cut_.t = plays_snap_ ? (int64_t)plays_snap_->albums() : 0;
 }
 
 void ArtService::ix_step()
@@ -4672,21 +4802,29 @@ void ArtService::ix_step()
         fetch_ro_ = false;
         tabs_.close();
         lrc_ix_.start(lrc_store_dir(card_dir_), ".lrc");
+        cover_ix_.start(cover_store_dir(card_dir_), ".jpg", true);
         if (!card_dir_.empty())
             tabs_.open(card_dir_);
         naming_ = false;
-        named_ok_ = lrc_ix_.ready();
+        named_ok_ = lrc_ix_.ready() && cover_ix_.ready();
+        if (cover_ix_.ready())
+            post_covers();
         note_fill();
         return;
     }
-    if (lrc_ix_.walking()) {
-        if (!lrc_ix_.step(kStoreWalkStep))
+    if (lrc_ix_.walking() || cover_ix_.walking()) {
+        StoreIndex& ix = lrc_ix_.walking() ? lrc_ix_ : cover_ix_;
+        if (!ix.step(kStoreWalkStep)) {
+            if (&ix == &cover_ix_)
+                post_covers();
             note_fill();
-        if (!lrc_ix_.walking() && plays_snap_) {
+        }
+        if (!lrc_ix_.walking() && !cover_ix_.walking() && plays_snap_) {
             naming_ = true;
             named_ok_ = false;
             name_at_ = 0;
             lrc_ix_.unname();
+            cover_ix_.unname();
             note_fill();
         }
         return;
@@ -4694,10 +4832,15 @@ void ArtService::ix_step()
     if (!naming_ || !plays_snap_)
         return;
     const Snapshot& s = *plays_snap_;
-    for (uint32_t n = 0; n < kStoreWalkStep && name_at_ < s.tracks(); n++, name_at_++)
-        if (uint64_t k = track_store_key(s, name_at_))
+    uint32_t all = s.tracks() + s.albums();
+    for (uint32_t n = 0; n < kStoreWalkStep && name_at_ < all; n++, name_at_++)
+        if (name_at_ >= s.tracks()) {
+            uint32_t a = name_at_ - s.tracks();
+            if (!s.album(a).art_kind)
+                cover_ix_.name(album_key(s, a), a);
+        } else if (uint64_t k = track_store_key(s, name_at_))
             lrc_ix_.name(k, name_at_);
-    if (name_at_ >= s.tracks()) {
+    if (name_at_ >= all) {
         naming_ = false;
         named_ok_ = true;
         note_fill();
@@ -4708,7 +4851,8 @@ void ArtService::note_fill()
 {
     lrc_filled_ = lrc_ix_.ready() && lrc_ix_.bytes() * 100 >= lrc_cap() * (uint64_t)kFetchFillPct;
     marks_full_ = tabs_.on && tabs_.marks.full();
-    lrc_ready_ = tabs_.on && lrc_ix_.ready() && !naming_;
+    lrc_ready_ = tabs_.on && stores_ready();
+    cover_filled_ = cover_ix_.ready() && cover_ix_.bytes() * 100 >= cover_cap() * (uint64_t)kFetchFillPct;
 }
 
 void ArtService::fetch_close(bool flush)
@@ -4717,8 +4861,9 @@ void ArtService::fetch_close(bool flush)
         tabs_.flush(today_);
     tabs_.close();
     lrc_ix_.reset();
+    cover_ix_.reset();
     naming_ = named_ok_ = false;
-    lrc_filled_ = marks_full_ = lrc_ready_ = false;
+    lrc_filled_ = marks_full_ = lrc_ready_ = cover_filled_ = false;
     ix_due_ = true;
 }
 
@@ -4753,6 +4898,45 @@ uint64_t ArtService::lrc_cap()
 {
     std::lock_guard<std::mutex> l(mu_);
     return lrc_store_cap(card_known_ ? card_total_ : 0);
+}
+
+uint64_t ArtService::cover_cap()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return cover_store_cap(card_known_ ? card_total_ : 0);
+}
+
+void ArtService::cover_note(uint64_t key, uint32_t size, uint32_t mtime)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        cover_news_.push_back({key, size, mtime});
+    }
+    wake();
+}
+
+void ArtService::post_covers()
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        cover_news_.clear();
+        cover_reset_ = true;
+        for (size_t i = 0; cover_ix_.ready() && i < cover_ix_.files(); i++)
+            cover_news_.push_back({cover_ix_.key(i), cover_ix_.size(i), cover_ix_.mtime(i)});
+    }
+    wake();
+}
+
+bool ArtService::take_covers(std::vector<CoverNote>& out, bool& reset)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (cover_news_.empty() && !cover_reset_)
+        return false;
+    out.swap(cover_news_);
+    cover_news_.clear();
+    reset = cover_reset_;
+    cover_reset_ = false;
+    return true;
 }
 
 bool ArtService::take_file(FileRead& out)
@@ -5997,7 +6181,7 @@ void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
         sink.arena = &arena_;
         sink.poll = mv_lift;
         sink.ctx = &lift;
-        for (const ArtSource& s : track_sources(a.snap.get(), a.track, nullptr)) {
+        for (const ArtSource& s : track_sources(a.snap.get(), a.track, nullptr, true)) {
             int fd = ::open(s.path.c_str(), O_RDONLY | O_CLOEXEC);
             if (fd < 0 && errno == ENOENT)
                 continue;
@@ -7463,6 +7647,11 @@ void ArtService::run()
                     batch_left_ = std::make_shared<ArtFlushLeft>();
                 }
                 l.lock();
+                if (!release) {
+                    cover_news_.clear();
+                    cover_reset_ = true;
+                    wake();
+                }
                 if (cut)
                     rerun_ = true;
                 walk_rush_ = false;

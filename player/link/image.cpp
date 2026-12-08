@@ -341,6 +341,8 @@ void LinkServer::art_done(int64_t now)
             if (ld.kind != LrcJob::PutIfAbsent)
                 continue;
         }
+        if (ld.kind == LrcJob::CoverPut)
+            continue;
         lyrics_done(ld, now);
     }
     uint32_t started = 0;

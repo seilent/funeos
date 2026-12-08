@@ -37,6 +37,13 @@ uint64_t file_size(const std::string& path)
     return stat(path.c_str(), &st) == 0 ? (uint64_t)st.st_size : 0;
 }
 
+std::string store_file(uint64_t key, const std::string& suffix)
+{
+    char b[40];
+    snprintf(b, sizeof b, "/%02x/%016llx", (unsigned)(key & 0xFF), (unsigned long long)key);
+    return b + suffix;
+}
+
 }
 
 std::string lrc_store_dir(const std::string& dir) { return dir + "/lyrics"; }
@@ -45,10 +52,7 @@ uint64_t lrc_store_key(const std::string& rel) { return hash64(rel); }
 
 std::string lrc_store_path(const std::string& dir, const std::string& rel)
 {
-    uint64_t key = lrc_store_key(rel);
-    char b[40];
-    snprintf(b, sizeof b, "/%02x/%016llx.lrc", (unsigned)(key & 0xFF), (unsigned long long)key);
-    return lrc_store_dir(dir) + b;
+    return lrc_store_dir(dir) + store_file(lrc_store_key(rel), ".lrc");
 }
 
 uint64_t lrc_store_cap(uint32_t card_mib) { return std::max<uint64_t>(kLrcStoreCap, (uint64_t)card_mib << 10); }
@@ -148,6 +152,15 @@ void lrc_store_evict(const std::string& dir, uint64_t cap, const std::string& ke
     }
 }
 
+std::string cover_store_dir(const std::string& dir) { return dir + "/covers"; }
+
+std::string cover_store_path(const std::string& dir, uint64_t key)
+{
+    return cover_store_dir(dir) + store_file(key, ".jpg");
+}
+
+uint64_t cover_store_cap(uint32_t card_mib) { return std::max<uint64_t>(kCoverStoreCap, (uint64_t)card_mib << 10); }
+
 std::string lrc_prov_line(FetchSrc src, bool ro)
 {
     return std::string(kProv) + fetch_src_name(src) + (ro ? " ro" : "") + "]\n";
@@ -196,9 +209,10 @@ bool lrc_prov_strip(std::string& text)
     return cut;
 }
 
-void StoreIndex::start(const std::string& top, const char* suffix)
+void StoreIndex::start(const std::string& top, const char* suffix, bool meta)
 {
     reset();
+    meta_on_ = meta;
     root_ = top;
     suffix_ = suffix;
     top_ = opendir(top.c_str());
@@ -212,9 +226,11 @@ void StoreIndex::reset()
     root_.clear();
     keys_.clear();
     late_.clear();
+    meta_.clear();
+    late_meta_.clear();
     tracks_.clear();
     bytes_ = 0;
-    ready_ = false;
+    ready_ = meta_on_ = false;
 }
 
 void StoreIndex::stop()
@@ -252,17 +268,37 @@ bool StoreIndex::step(size_t n)
         if (fn.size() != 16 + suffix_.size() || fn.compare(16, suffix_.size(), suffix_) != 0 ||
             !hex_key(fn.data(), key) || std::find(late_.begin(), late_.end(), key) != late_.end())
             continue;
+        std::string p = sub_ + "/" + fn;
         struct stat st;
-        if (stat((sub_ + "/" + fn).c_str(), &st) != 0)
+        if (p != path(key) || stat(p.c_str(), &st) != 0 || st.st_size == 0)
             continue;
         keys_.push_back(key);
+        if (meta_on_)
+            meta_.push_back((uint64_t)st.st_size << 32 | (uint32_t)st.st_mtime);
         bytes_ += (uint64_t)st.st_size;
     }
     if (!top_ && !ready_) {
         keys_.insert(keys_.end(), late_.begin(), late_.end());
+        meta_.insert(meta_.end(), late_meta_.begin(), late_meta_.end());
         late_.clear();
-        std::sort(keys_.begin(), keys_.end());
-        keys_.erase(std::unique(keys_.begin(), keys_.end()), keys_.end());
+        late_meta_.clear();
+        if (meta_on_) {
+            std::vector<std::pair<uint64_t, uint64_t>> v(keys_.size());
+            for (size_t i = 0; i < v.size(); i++)
+                v[i] = {keys_[i], meta_[i]};
+            std::sort(v.begin(), v.end());
+            v.erase(std::unique(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first == b.first; }),
+                    v.end());
+            keys_.resize(v.size());
+            meta_.resize(v.size());
+            for (size_t i = 0; i < v.size(); i++) {
+                keys_[i] = v[i].first;
+                meta_[i] = v[i].second;
+            }
+        } else {
+            std::sort(keys_.begin(), keys_.end());
+            keys_.erase(std::unique(keys_.begin(), keys_.end()), keys_.end());
+        }
         tracks_.assign(keys_.size(), kStoreNoTrack);
         ready_ = true;
     }
@@ -284,23 +320,45 @@ bool StoreIndex::has(uint64_t key) const
     return at(key) != SIZE_MAX || std::find(late_.begin(), late_.end(), key) != late_.end();
 }
 
-void StoreIndex::add(uint64_t key, uint64_t was, uint64_t now, uint32_t track)
+bool StoreIndex::meta_of(uint64_t key, uint32_t& size, uint32_t& mtime) const
 {
-    bool late = !ready_ && std::find(late_.begin(), late_.end(), key) != late_.end();
+    if (!meta_on_)
+        return false;
+    size_t i = at(key);
+    auto it = i == SIZE_MAX ? std::find(late_.begin(), late_.end(), key) : late_.end();
+    if (i == SIZE_MAX && it == late_.end())
+        return false;
+    uint64_t m = i != SIZE_MAX ? meta_[i] : late_meta_[(size_t)(it - late_.begin())];
+    size = (uint32_t)(m >> 32);
+    mtime = (uint32_t)m;
+    return true;
+}
+
+void StoreIndex::add(uint64_t key, uint64_t was, uint64_t now, uint32_t track, uint32_t mtime)
+{
+    uint64_t m = (uint64_t)(uint32_t)now << 32 | mtime;
+    size_t l = ready_ ? late_.size() : (size_t)(std::find(late_.begin(), late_.end(), key) - late_.begin());
+    bool late = l < late_.size();
     size_t i = late ? SIZE_MAX : at(key);
     if (late || i != SIZE_MAX) {
         bytes_ = bytes_ + now - std::min(bytes_ + now, was);
         if (ready_)
             tracks_[i] = track;
+        if (meta_on_)
+            (late ? late_meta_[l] : meta_[i]) = m;
         return;
     }
     bytes_ += now;
     if (!ready_) {
         late_.push_back(key);
+        if (meta_on_)
+            late_meta_.push_back(m);
         return;
     }
     auto it = std::lower_bound(keys_.begin(), keys_.end(), key);
     tracks_.insert(tracks_.begin() + (it - keys_.begin()), track);
+    if (meta_on_)
+        meta_.insert(meta_.begin() + (it - keys_.begin()), m);
     keys_.insert(it, key);
 }
 
@@ -311,10 +369,14 @@ void StoreIndex::remove(uint64_t key, uint64_t bytes)
         keys_.erase(keys_.begin() + (std::ptrdiff_t)i);
         if (ready_)
             tracks_.erase(tracks_.begin() + (std::ptrdiff_t)i);
+        if (meta_on_)
+            meta_.erase(meta_.begin() + (std::ptrdiff_t)i);
     } else {
         auto it = std::find(late_.begin(), late_.end(), key);
         if (it == late_.end())
             return;
+        if (meta_on_)
+            late_meta_.erase(late_meta_.begin() + (it - late_.begin()));
         late_.erase(it);
     }
     bytes_ -= std::min(bytes_, bytes);
@@ -339,11 +401,6 @@ bool StoreIndex::orphan(size_t& from, uint64_t& key) const
     return false;
 }
 
-std::string StoreIndex::path(uint64_t key) const
-{
-    char b[40];
-    snprintf(b, sizeof b, "/%02x/%016llx", (unsigned)(key & 0xFF), (unsigned long long)key);
-    return root_ + b + suffix_;
-}
+std::string StoreIndex::path(uint64_t key) const { return root_ + store_file(key, suffix_); }
 
 }

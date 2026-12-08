@@ -5,3 +5,4 @@ glibc 2.23
 deb libc6 2.23-0ubuntu11.3 g/glibc/libc6_2.23-0ubuntu11.3_armhf.deb eaa2753c2ad57c293f2c74e5edcd8363f17ad5d6daa06017f0d7711f973dcaec
 deb libc6-dev 2.23-0ubuntu11.3 g/glibc/libc6-dev_2.23-0ubuntu11.3_armhf.deb ac50323a473234365ccec0713594936d93158f85ef80cef530e1bcebd3e8c870
 deb linux-libc-dev 4.4.0-210.242 l/linux/linux-libc-dev_4.4.0-210.242_armhf.deb 16a9c415755a7b888f979622e623581bef3f9ea24a3065eabd82609a1e7ab756
+deb libgcc1 1:6.0.1-0ubuntu1 g/gccgo-6/libgcc1_6.0.1-0ubuntu1_armhf.deb 01b0f7b51b694b2553c3f315f9aaa999722a4ecb3fa9387e31ed7361e9df5042

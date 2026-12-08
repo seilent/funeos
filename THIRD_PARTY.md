@@ -201,11 +201,12 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 |---|---|---|---|---|
 | `bluetooth.ko`, `rfcomm.ko`, `hci_vhci.ko`, patched (`build/a30/kmod/patches/bt/`: the local extended features read stops at page 1) | 3.10.26 | GPL-2.0-only | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/linux-kernel-3.10.26.tar.gz (Sony's NW-A57 kernel source, sha256 `3aef2bdcc4ecd43ab9fed0f038fa384e2515c58851573908dc8b1743febb1609`) | not attached |
 
-## Sony NW-A30 Series GNU C Library (`/lib`)
+## Sony NW-A30 Series GNU C Library and GCC Runtime (`/lib`)
 
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
 | GNU C Library, Ubuntu's `libc6` armhf build, unchanged: `ld-2.23.so`, `libc-2.23.so`, `libdl-2.23.so`, `libpthread-2.23.so`, `libm-2.23.so`, `librt-2.23.so` | 2.23-0ubuntu11.3 | LGPL-2.1-or-later; some files under the other terms in `glibc.txt` | https://launchpad.net/ubuntu/+source/glibc/2.23-0ubuntu11.3 | `glibc_2.23.orig.tar.xz`, `glibc_2.23-0ubuntu11.3.debian.tar.xz` (fetched by `build/pkg/glibc.sh`) |
+| GCC runtime library `libgcc_s.so.1`, Ubuntu's `libgcc1` armhf build, unchanged | 6.0.1-0ubuntu1 (source package `gccgo-6`) | GPL-3.0-or-later with the GCC Runtime Library Exception (`libgcc.txt`) | https://launchpad.net/ubuntu/+source/gccgo-6/6.0.1-0ubuntu1 | `gccgo-6_6.0.1.orig.tar.gz`, `gccgo-6_6.0.1-0ubuntu1.diff.gz`, `gccgo-6_6.0.1-0ubuntu1.dsc` (fetched by `build/pkg/glibc.sh`) |
 
 ## Overlay Files
 
@@ -219,7 +220,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `/etc/inittab` (V1, R1) | Buildroot 2020.02.1 `package/busybox/inittab` (Copyright (C) 2001 Erik Andersen) | GPL-2.0-or-later |
 | `/etc/mdev.conf` (V1, R1) | Buildroot 2020.02.1 `package/busybox/mdev.conf` | GPL-2.0-or-later |
 | `/usr/libexec/funeos-wifi/udhcpc.script` (V1, R1, NW-A105, DX160) | Buildroot 2020.02.1 `package/busybox/udhcpc.script` | GPL-2.0-or-later |
-| `/etc/mke2fs.conf` (NW-A105, DX160) | e2fsprogs 1.47.1 `misc/mke2fs.conf.in`, trimmed | GPL-2.0-only |
+| `/etc/mke2fs.conf` (NW-A105, DX160, NW-A30 series) | e2fsprogs 1.47.1 `misc/mke2fs.conf.in`, trimmed | GPL-2.0-only |
 
 ## CA Certificates (TempoTec V1, HiBy R1, Sony NW-A105 and iBasso DX160)
 
@@ -289,11 +290,22 @@ These parts of the images are not built here.
   with no source offer, `fw_bcm43455c0_ag.bin`, `nvram_ap6255.txt` and `BCM4345C0.hcd` for the AP6255,
   `fw_bcm43456c5_ag.bin`, `nvram_ap6256.txt` and `BCM4345C5.hcd` for the AP6256, the six firmware files with no license
   text
-- NW-A30 series: Sony's ZX300 2.02 kernel and TEE, as found, with no source offer
-- NW-A30 series: from Sony's NW-A50 1.02 system, the Arm Mali user driver `libMali_linux.so` and MediaTek's
-  connectivity tools `wmt_loader` and `6620_launcherA` with the libraries they need (`libcutils.so`,
-  `libglibc_bridge.so`, `liblog.so`), each as found, pinned by sha256 in `build/a30/stockfiles.txt`, with no source
-  offer
+- NW-A30 series: Sony's ZX300 2.02 kernel (3.10.26, GPL-2.0-only), its source Sony's NW-A57 kernel tarball
+  `linux-kernel-3.10.26.tar.gz` (the upstream of the Bluetooth modules above), and its TEE, as found, with no license
+  text
+- NW-A30 series: nine of the ZX300 2.02 kernel modules, as found, in `/lib/modules`, each license from its modinfo:
+  - `mtk_wmt_detect.ko` and `mtk_stp_wmt_soc.ko` (GPL) and `mtk_stp_bt_soc.ko` (Dual BSD/GPL), their source in the
+    same tarball (`drivers/misc/mediatek/common_detect/`, `drivers/misc/mediatek/conn_soc/common/`)
+  - `wm_key.ko`, `icx_carddet.ko` and `icx_usbconn.ko` (GPL): the tarball holds only their headers, source pending
+  - `icx_nvp_emmc.ko`, `cxd3778gf_dnc_core.ko` and `icx_usbscsi.ko` (Sony's, proprietary)
+- NW-A30 series: from Sony's NW-A50 1.02 system, in `/system`, each as found and pinned by sha256 in
+  `build/a30/stockfiles.txt`:
+  - `libcutils.so` and `liblog.so` (Apache-2.0) and `libglibc_bridge.so` (BSD-3-Clause), from The Android Open Source
+    Project, by Sony's notice in that system (`/system/etc/NOTICE.html.gz`)
+  - the Arm Mali user driver `libMali_linux.so`, MediaTek's connectivity tools `wmt_loader` and `6620_launcherA`, and
+    from its boot ramdisk `libc++.so.1.0` and `libcxxrt.so.1`: neither the files nor Sony's notice state a license
+  - the connectivity firmware (`WMT_SOC.cfg`, `ROMv2_lm_patch_1_0_hdr.bin`, `ROMv2_lm_patch_1_1_hdr.bin`) and the
+    codec tables `ov_1291.tbl` and `tc_1291.tbl`, with no license text
 
 ## Copyright Notices
 
@@ -384,7 +396,7 @@ Each file in `/usr/share/doc/funeos/licenses/` is named after its component: `mu
 `libldac-dec-notice.txt`, `umtprd.txt`, `mbedtls.txt`, `mtd-utils.txt`, `busybox.txt`, `linux.txt`, `android-tools.txt`,
 `mincrypt.txt`, `e2fsprogs.txt`, `wpa_supplicant.txt`, `libnl.txt`, `brcm_patchram_plus.txt`, `expat.txt`,
 `readline.txt`, `ncurses.txt`, `ca-certificates.txt`, `noto-cjk.txt`, `nanum.txt`, `chatthai.txt`, `qcacld.txt`,
-`glibc.txt`.
+`glibc.txt`, `libgcc.txt`.
 `unicode.txt` covers the Unicode data in the FriBidi and HarfBuzz tables. `linux.txt` covers the kernel, its modules and
 the AIC8800 modules. `qcacld.txt` is the qcacld-2.0 `NOTICE` and covers the NW-A105's `wlan.ko`.
 

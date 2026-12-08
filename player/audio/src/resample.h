@@ -55,6 +55,7 @@ private:
     void design(uint32_t phases, uint32_t taps, uint32_t rows, double fc);
     void compact();
     uint32_t produce(int32_t* out, uint32_t cap, uint32_t end);
+    uint32_t produce_half(int32_t* out, uint32_t cap, uint32_t end);
 
     int32_t* coef_ = nullptr;
     int32_t* buf_ = nullptr;

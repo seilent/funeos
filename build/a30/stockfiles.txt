@@ -1,0 +1,9 @@
+system/bin/wmt_loader a50-1.02:system/bin/wmt_loader d29c62e366c84f55717d285d599daf480ee3ac2dcd89c85284c07af30979c16d
+system/bin/6620_launcherA a50-1.02:system/bin/6620_launcherA 70c34b3eba52fc2b13b455e31f0e02d72937c58e02b66e34738ef0d9e28d0030
+system/lib/libMali_linux.so a50-1.02:system/lib/libMali_linux.so cbef162e52586057674bcaf1048e09912a7be023ee40826fa7a1fcf25fe33722
+system/lib/libEGL.so.1 link libMali_linux.so
+system/lib/libGLESv2.so.2 link libMali_linux.so
+system/lib/libGLESv2.so link libMali_linux.so
+system/lib/libcutils.so a50-1.02:system/lib/libcutils.so 002d7be9ef7bdad00f82693599bee6278c6513d13b0b9a0ca1a8a2ae08ab0dda
+system/lib/libglibc_bridge.so a50-1.02:system/lib/libglibc_bridge.so 5e0d6d2116029f967dcb17663ca5ef7a6cd9b0de6f8c46be9c963884cb9d0baf
+system/lib/liblog.so a50-1.02:system/lib/liblog.so 6f3aff09f2cb888a96df33f994b09fddee9fe7b0a2905a78b5e12266b81a2498

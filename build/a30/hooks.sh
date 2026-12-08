@@ -1,0 +1,438 @@
+declare -A dmg=([a50-1.02]=NW-A50_V1_02.dmg [a30-1.20]=NW-A30_V1_20.dmg [zx300-2.02]=NW-ZX300_V2_02.dmg)
+declare -A sonykey=([a50-1.02]=nw-a50 [a30-1.20]=nw-a30 [zx300-2.02]=nw-zx300)
+stockfiles=$here/stockfiles.txt
+btmods=(bluetooth.ko rfcomm.ko hci_vhci.ko)
+guarded=(optproc_for_boot.sh optproc_for_boot_1291.sh optproc_for_updater.sh optproc_for_updater_1291.sh
+    sony_tovis_updater.sh cxd3778gf_ucom_fwupdate.sh cxd3778gf_ucom_fwerase.sh nfc_cxd225x_updater.sh)
+blobs=('Sony_Tovis_*.bin' cxd3778gf_ucom_fw_00_16.bin cxd225x_firmware.bin cxd225x_config.txt)
+
+a30_pin() {
+    local want
+    want=$(awk -v i="$2" -v n="$3" '$1 == i && $2 == n {print $3, $4}' "$here/stock.txt")
+    [[ -n $want ]] || die "build/a30/stock.txt has no $2 $3 row"
+    [[ "$(stat -L -c %s "$1") $(sha256sum < "$1" | cut -c1-64)" == "$want" ]] ||
+        die "$1 is not $2 $3 by build/a30/stock.txt (size and sha256 $want)"
+}
+
+a30_tool() {
+    awk -v k="$1" '$1 == k {$1 = ""; print substr($0, 2)}' "$here/tools.txt"
+}
+
+a30_fetch() {
+    [[ -f $2 ]] && echo "$3  $2" | sha256sum -c --status && return 0
+    mkdir -p "$(dirname "$2")"
+    curl -sSfL --retry 4 --connect-timeout 30 --max-time 1800 -o "$2.part" "$1" || die "$1 not fetched"
+    echo "$3  $2.part" | sha256sum -c --status || { rm -f "$2.part"; die "sha256 mismatch for $1"; }
+    mv "$2.part" "$2"
+}
+
+a30_tool_url() {
+    local c=$HOME/.config/funeos/a30-tools.conf v
+    [[ -f $c && ! -L $c && -O $c ]] ||
+        die "no $c of this user: its '$1 <url>' line names the base URL of $1's sources"
+    (((8#$(stat -c %a "$c") & 8#022) == 0)) || die "$c is group or world writable"
+    v=$(awk -v k="$1" '$1 == k && NF == 2 {print $2; n++} END {exit n != 1}' "$c") ||
+        die "$c holds no single '$1 <url>' line"
+    [[ $v =~ ^https://[!-~]+$ ]] || die "$c: $1 $v is not an https URL"
+    echo "$v"
+}
+
+a30_tools() {
+    local ver url sha bin base= n s t
+    read -r ver url sha <<< "$(a30_tool 7zip)"
+    bin=$(a30_tool 7zzs)
+    z=$cache/7zip-$ver/7zzs
+    if [[ ! -f $z || $(sha256sum < "$z" | cut -c1-64) != "$bin" ]]; then
+        a30_fetch "$url" "$cache/${url##*/}" "$sha"
+        rm -rf "${cache:?}/7zip-$ver"
+        mkdir -p "$cache/7zip-$ver"
+        tar -C "$cache/7zip-$ver" -xJf "$cache/${url##*/}" 7zzs
+        [[ $(sha256sum < "$z" | cut -c1-64) == "$bin" ]] || die "$z is not sha256 $bin"
+    fi
+    s=$( (a30_tool upgtool; cat "$here/upgtool/mg_ossl.c") | sha256sum | cut -c1-16)
+    ut=$cache/upgtool-$s/upgtool
+    if [[ ! -x $ut ]]; then
+        t=$cache/upgtool-$s
+        rm -rf "${t:?}"
+        mkdir -p "$t"
+        while read -r n sha; do
+            if ! { [[ -f $cache/upgtool-src/$n ]] && echo "$sha  $cache/upgtool-src/$n" | sha256sum -c --status; }; then
+                [[ -n $base ]] || base=$(a30_tool_url upgtool) || exit 1
+                a30_fetch "$base/$n" "$cache/upgtool-src/$n" "$sha"
+            fi
+            cp "$cache/upgtool-src/$n" "$t/$n"
+        done <<< "$(a30_tool upgtool)"
+        cp "$here/upgtool/mg_ossl.c" "$t/mg_ossl.c"
+        (cd "$t" && gcc -O2 -std=c99 -Wall -Wno-deprecated-declarations -o upgtool.part upgtool.c upg.c misc.c \
+            keysig_search.c mg_ossl.c -lcrypto -lz -lpthread) > "$t/build.log" 2>&1 || die "upgtool build failed, $t/build.log"
+        mv "$t/upgtool.part" "$ut"
+    fi
+    e2fs_host
+}
+
+a30_clear() {
+    [[ ! -e $1 ]] || "${pm[@]}" unshare rm -rf "${1:?}" || die "$1 not removed"
+}
+
+a30_stamp() {
+    (awk -v i="$1" '$1 == i' "$here/stock.txt"; cat "$here/tools.txt" "$here/upgtool/mg_ossl.c" "$here/sysimg.py") |
+        sha256sum | cut -c1-64
+}
+
+a30_inputs() {
+    local s p
+    [[ -d $stock ]] || die "no stock dir $stock, link it to \$FUNEOS_STOCK_WORK/sony-a30"
+    s=$(realpath -e "$stock")
+    for p in "$u" "$dir" "$work/out"; do
+        ! within "$p" "$s" || die "$p is, holds or is inside the stock dir $s"
+        [[ $(realpath -m "$p") == "$p" ]] || die "$p is or sits under a link, write it by its own path"
+    done
+    for p in "$s" "$s"/*; do
+        [[ $(realpath -e "$p") != */a30-backup && $(realpath -e "$p") != */a30-backup/* ]] ||
+            die "the stock input $p is under an a30-backup dir"
+    done
+}
+
+a30_unpack() {
+    local id d f p
+    a30_inputs
+    a30_tools
+    for id in "${ups[@]}"; do
+        d=$u/$id
+        if [[ $(cat "$d/stamp" 2> /dev/null) == "$(a30_stamp "$id")" ]]; then
+            echo "fw-$b: $id unpacked in $d"
+            continue
+        fi
+        a30_clear "$d"
+        mkdir -p "$d/part"
+        f=$stock/${dmg[$id]}
+        [[ -f $f ]] || die "no $f"
+        a30_pin "$f" "$id" "${dmg[$id]}"
+        "$z" e -so "$f" "${dmg[$id]%.dmg}/.Data/Device/NW_WM_FW.UPG" > "$d/NW_WM_FW.UPG" 2> "$d/7z.log" ||
+            die "7zzs did not extract NW_WM_FW.UPG from $f, $d/7z.log"
+        a30_pin "$d/NW_WM_FW.UPG" "$id" NW_WM_FW.UPG
+        "$ut" -e -m "${sonykey[$id]}" -z 6 -o "$d/part/" "$d/NW_WM_FW.UPG" > "$d/upgtool.log" 2>&1 ||
+            die "upgtool did not decrypt $d/NW_WM_FW.UPG, $d/upgtool.log"
+        grep -q 'Signature: .* Ok' <(sed 's/\x1b\[[0-9;]*m//g' "$d/upgtool.log") ||
+            die "upgtool found no good signature on $d/NW_WM_FW.UPG, $d/upgtool.log"
+        for p in 2 5 6; do
+            a30_pin "$d/part/$p.bin" "$id" "$p.bin"
+        done
+        find "$d/part" -type f ! -name 2.bin ! -name 5.bin ! -name 6.bin -delete
+        "${pm[@]}" unshare python3 -I "$here/sysimg.py" tree "$e2h/debugfs" "$d/part/6.bin" "$d/system" ||
+            die "the system tree of $id did not unpack"
+        a30_stamp "$id" > "$d/stamp"
+        echo "fw-$b: unpacked $f to $d"
+    done
+}
+
+a30_unpacked() {
+    local id p
+    a30_inputs
+    for id in "${ups[@]}"; do
+        [[ $(cat "$u/$id/stamp" 2> /dev/null) == "$(a30_stamp "$id")" ]] ||
+            die "no unpack of $id for this stock.txt, tools.txt and sysimg.py in $u, run build/a30/fw.sh unpack"
+        for p in 2 5; do
+            a30_pin "$u/$id/part/$p.bin" "$id" "$p.bin"
+        done
+    done
+}
+
+a30_kmod() {
+    a30_unpacked
+    "$repo/build/a30/kmod/build.sh" "$u/$kern/part" || die "build/a30/kmod/build.sh $u/$kern/part failed"
+}
+
+a30_info() {
+    local img=${1:-$upg}
+    [[ -f $img ]] || die "info: no image $img"
+    python3 -I "$here/upg.py" info "$img" || die "info: $img does not parse"
+    echo "parts heads windows bootimg:bootimg tee:tee1,tee2 android:android"
+}
+
+a30_ramdisk_files() {
+    python3 -I - "$here" "$1" "$2" <<'EOF' || die "no ramdisk files cut from $1"
+import gzip, os, stat, sys
+sys.path.insert(0, sys.argv[1])
+import mkboot
+b = mkboot.parse_boot(open(sys.argv[2], "rb").read())
+ents, _ = mkboot.cpio_parse(gzip.decompress(mkboot.mtk_split(b["ramdisk"], b"ROOTFS")[1]))
+os.makedirs(sys.argv[3], mode=0o700)
+for e in ents[:-1]:
+    name, mode = e["name"], e["f"][1]
+    if name == "." or not stat.S_ISREG(mode):
+        continue
+    if name.startswith("/") or ".." in name.split("/"):
+        sys.exit("ramdisk entry name %s" % name)
+    p = os.path.join(sys.argv[3], name)
+    os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
+    with open(p, "wb") as f:
+        f.write(e["data"])
+    os.chmod(p, 0o755 if mode & 0o111 else 0o644)
+EOF
+}
+
+stock_src() {
+    local id=${1%%:*} p=${1#*:}
+    [[ $1 == *:* && " ${ups[*]} " == *" $id "* ]] || die "build/a30/stockfiles.txt source $1, want <unpacked id>:<path>"
+    case $p in
+        ramdisk/*) echo "$dir/rd-$id/${p#ramdisk/}" ;;
+        system/*) echo "$u/$id/$p" ;;
+        *) die "build/a30/stockfiles.txt source $1, want a system/ or ramdisk/ path" ;;
+    esac
+}
+
+hook_kernel() {
+    local op=$1
+    shift
+    case $op in
+        check)
+            local f n m
+            a30_unpacked
+            for f in "${btmods[@]}"; do
+                [[ -f $km/modules/$f ]] || die "no $km/modules/$f, run build/a30/fw.sh kmod"
+            done
+            [[ $(md5sum < "$km/stock/config" | cut -c1-32) == $(awk '$1 == "config" {print $3}' "$here/kmod/stock.txt") ]] ||
+                die "no $km/stock/config of the ZX300 2.02 kernel, run build/a30/fw.sh kmod"
+            [[ -f $stockfiles ]] || die "no $stockfiles"
+            while read -r n m; do
+                [[ -n $n ]] || continue
+                [[ $n =~ ^[a-z][A-Za-z0-9._/+-]*$ && $n != */ && $n != *//* && $n != *..* ]] ||
+                    die "build/a30/stockfiles.txt image path '$n', want a relative path"
+            done < <(awk '{print $1, $2}' "$stockfiles")
+            [[ -z $(awk '{print $1}' "$stockfiles" | sort | uniq -d) ]] || die "build/a30/stockfiles.txt names an image path twice"
+            ;;
+        inputs)
+            [[ -f $bt/bin/funeos-stpbt ]] || die "no $bt/bin/funeos-stpbt, run BOARD=a30 player/bt/build.sh"
+            ;;
+        dirs) ;;
+        files)
+            local p s m f id
+            for id in "${ups[@]}"; do
+                grep -q " $id:ramdisk/" "$stockfiles" || continue
+                rm -rf "${dir:?}/rd-$id"
+                a30_ramdisk_files "$u/$id/part/2.bin" "$dir/rd-$id"
+            done
+            while read -r p s m; do
+                if [[ $s == link ]]; then
+                    link "$p" "$m"
+                    continue
+                fi
+                f=$(stock_src "$s") || exit 1
+                [[ -f $f && ! -L $f ]] || die "no $f, the source of $p in build/a30/stockfiles.txt"
+                [[ $(sha256sum < "$f" | cut -c1-64) == "$m" ]] || die "$f is not sha256 $m, its build/a30/stockfiles.txt row"
+                add "$([[ -x $f ]] && echo 755 || echo 644)" "$f" "$p" stock
+            done < "$stockfiles"
+            add 755 "$bt/bin/funeos-stpbt" usr/libexec/funeos-bt/funeos-stpbt bt
+            for f in "${btmods[@]}"; do
+                add 644 "$km/modules/$f" "usr/libexec/funeos-bt/$f" kmod
+            done
+            echo "$b" | text 644 etc/funeos/board
+            ;;
+        name)
+            echo "$(awk '$1 == "banner" {print $4}' "$here/kmod/stock.txt"), Sony $kern"
+            ;;
+        imglist) ;;
+        *)
+            die "hook_kernel: no step $op"
+            ;;
+    esac
+}
+
+upt_facts() {
+    local class
+    class=$(trust_class "$o") || exit 1
+    seq=$(cat "$o/seq")
+    ver=$(version_of "$o/$arch/funeos") || exit 1
+    [[ $("$repo/build/sign/fwseq.sh" "$ver") == "$seq" ]] || die "$o/seq $seq is not the seq of version $ver"
+    ((seq == 0)) || [[ $class == release ]] || die "seq $seq with a $class build"
+    [[ -z $prev || -z $first ]] || die "FUNEOS_A30_FIRST and FUNEOS_A30_PREV both set: a first release has no previous ${upg##*/}"
+    if ((seq > 0)) && [[ -z $prev ]]; then
+        [[ $first == "$ver" ]] ||
+            die "seq $seq with no FUNEOS_A30_PREV: set it to the previous release's ${upg##*/}, or FUNEOS_A30_FIRST=$ver for the first release"
+        ! grep -q '^[^ ]* funeos ' "$here/heads-$b.txt" ||
+            die "FUNEOS_A30_FIRST is set and build/a30/heads-$b.txt holds a funeos row: set FUNEOS_A30_PREV to the previous ${upg##*/}"
+    fi
+}
+
+hook_pack() {
+    local seq ver
+    case $1 in
+        upt)
+            local f
+            for f in boot.img tz.img system.img; do
+                [[ -f $out/$f ]] || die "no $out/$f, run build/a30/fw.sh rootfs and pack"
+            done
+            upt_facts
+            rm -f "$upg"
+            python3 -I "$here/upg.py" pack "$magic" "$seq" "$out" "$upg" "$here/heads-$b.txt" "$ver" "${prev:--}" ||
+                die "${upg##*/} not written"
+            (cd "$out" && sha256sum boot.img tz.img system.img heads.txt windows.txt) > "$out/sums.txt"
+            sed -i '/^upg /d' "$out/build.txt" 2> /dev/null || true
+            echo "upg ${upg##*/} sha256 $(sha256sum < "$upg" | cut -c1-64) md5 $(md5sum < "$upg" | cut -c1-32)" >> "$out/build.txt"
+            echo "fw-$b: $upg $(stat -c %s "$upg") bytes, seq $seq, version $ver, unsigned until build/sign/fw-sign.sh signs a tagged release"
+            ;;
+        verify)
+            [[ -f $upg && -f $out/sums.txt ]] || die "no $upg or its sums, run build/a30/fw.sh upt"
+            (cd "$out" && sha256sum -c --quiet sums.txt) || die "$out/sums.txt does not match the images"
+            grep -qxF "upg ${upg##*/} sha256 $(sha256sum < "$upg" | cut -c1-64) md5 $(md5sum < "$upg" | cut -c1-32)" "$out/build.txt" ||
+                die "$out/build.txt has no line for these ${upg##*/} bytes"
+            upt_facts
+            python3 -I "$here/upg.py" check "$magic" "$seq" "$out" "$upg" "$here/heads-$b.txt" "$ver" "${prev:--}" \
+                "$sony=$u/$sony/part" || die "${upg##*/} check failed"
+            python3 -I "$here/table.py" "$here" "$b" || die "build/a30/installer.txt does not check against build/a30/heads-$b.txt"
+            ;;
+        summary)
+            (cd "$out" && sha256sum -c --quiet sums.txt && cp sums.txt verified.txt.tmp && mv -f verified.txt.tmp verified.txt) ||
+                die "verified.txt not written"
+            echo "fw-$b: verified.txt, the images of ${upg##*/}:"
+            sed "s/^/fw-$b:   /" "$out/verified.txt"
+            ;;
+        imglist)
+            echo "$upg"
+            ;;
+    esac
+}
+
+hook_verify_extra() {
+    local g v l p s m n f bad
+    [[ $(cat "$t/rn/etc/funeos/board") == a30 && $(cat "$t/rn/etc/funeos/trust") == "$(trust_class "$o")" &&
+        $(cat "$t/rn/etc/funeos/testkey") == "$(testkey_mark "$o")" ]] ||
+        die "etc/funeos board, trust and testkey are not a30 and the player build's class and marker"
+    l=$(sed -n 's/^trait kCodecLoader "\(.*\)"$/\1/p' "$repo/player/board/values-a30.txt")
+    [[ $l == /etc/funeos/* && -f $t/rn$l && ! -L $t/rn$l && ! -s $t/rn$l ]] &&
+        cmp -s "$t/rn$l" "$repo/build/a30/rootfs$l" || die "kCodecLoader ${l:-unread} is not an empty file of the a30 overlay in the image"
+    [[ -L $t/rn/system/lib/modules && $(readlink "$t/rn/system/lib/modules") == /lib/modules ]] ||
+        die "system/lib/modules is not a link to /lib/modules"
+    for p in usr/bin/adbon sbin/usb_adb_enable.sh dev/usb-ffs; do
+        [[ ! -e $t/rn/$p && ! -L $t/rn/$p ]] || die "$p is in the image, the a30's adb is funeos-adb on the android_usb gadget"
+    done
+    cmp -s "$t/rn/etc/init.d/S05adb" "$repo/build/a30/rootfs/etc/init.d/S05adb" ||
+        die "etc/init.d/S05adb is not build/a30/rootfs's"
+    g=$("$repo/build/lib/trait.sh" "$b" kGlId)
+    [[ -n $g ]] && grep -qx "gl:x:$g:$g:gl:/:/bin/false" "$t/rn/etc/passwd" && grep -qx "gl:x:$g:" "$t/rn/etc/group" ||
+        die "etc/passwd and etc/group hold no gl at kGlId ${g:-unread}"
+    grep -qx -- '-rwxr-xr-x 0/0 ./usr/bin/funeos-gl' "$t/list" || die "usr/bin/funeos-gl is not 0:0 755"
+    v=$("$repo/build/lib/trait.sh" "$b" kGlVersion)
+    p=$("$repo/build/lib/trait.sh" "$b" kGlLibDir)
+    [[ -n $v && -n $p && $(md5sum < "$t/rn$p/libMali_linux.so" | cut -c1-32) == "$v" ]] ||
+        die "$p/libMali_linux.so in the image is not md5 kGlVersion ${v:-unread}"
+    while read -r p s m; do
+        [[ $s == link ]] && continue
+        [[ $(sha256sum < "$t/rn/$p" | cut -c1-64) == "$m" ]] || die "$p in the image is not sha256 $m, its build/a30/stockfiles.txt row"
+    done < "$stockfiles"
+    for f in "${guarded[@]}" "${blobs[@]}"; do
+        p=$(find "$t/rn" -name "$f" -printf '/%P\n')
+        [[ -z $p ]] || die "${p%%$'\n'*} is in the image"
+    done
+    for f in "${guarded[@]}"; do
+        p=$(grep -rlIF -- "$f" "$t/rn" || true)
+        [[ -z $p ]] || die "${p%%$'\n'*} names $f"
+    done
+    bad=$(python3 - "$t/rn" "$("$repo/build/lib/trait.sh" "$b" kGlLibDir)" <<'EOF'
+import os, re, subprocess, sys
+root, gldir = sys.argv[1], sys.argv[2].strip("/")
+base = ["lib/arm-linux-gnueabihf", "usr/lib/arm-linux-gnueabihf", "lib", "usr/lib"]
+
+
+def inside(p):
+    q = os.path.realpath(os.path.join(root, p))
+    return q if q == os.path.realpath(root) or q.startswith(os.path.realpath(root) + os.sep) else None
+
+
+def read(p):
+    r = subprocess.run(["readelf", "-W", "-d", "-l", "-V", p], capture_output=True, text=True)
+    need, run, interp, defs, wants, part, cur = [], [], None, set(), [], None, None
+    for line in r.stdout.splitlines():
+        m = re.search(r"\(NEEDED\).*\[(.*)\]", line)
+        if m:
+            need.append(m.group(1))
+        m = re.search(r"\((RUNPATH|RPATH)\).*\[(.*)\]", line)
+        if m:
+            run += m.group(2).split(":")
+        m = re.search(r"Requesting program interpreter: (.*)\]", line)
+        if m:
+            interp = m.group(1)
+        if line.startswith("Version definition section"):
+            part = "d"
+        elif line.startswith("Version needs section"):
+            part = "n"
+        elif line.startswith("Version symbols section") or not line.strip():
+            part = None if line.startswith("Version symbols") else part
+        if part == "d" and "Rev:" in line:
+            m = re.search(r"Name: (\S+)", line)
+            if m:
+                defs.add(m.group(1))
+        elif part == "n":
+            m = re.search(r"File: (\S+)", line)
+            if m:
+                cur = m.group(1)
+            m = re.search(r"Name: (\S+)\s+Flags", line)
+            if m and cur:
+                wants.append((cur, m.group(1)))
+    return need, run, interp, defs, wants
+
+
+bad, info = [], {}
+
+
+def load(entry, env):
+    seen, order = {}, [entry]
+    while order:
+        rel = order.pop(0)
+        if rel not in info:
+            info[rel] = read(os.path.join(root, rel))
+        need, run, interp, defs, wants = info[rel]
+        for n in need:
+            if n in seen:
+                continue
+            dirs = [d.replace("$ORIGIN", os.path.dirname(rel)) for d in run] + env + base
+            if n == "ld-linux-armhf.so.3":
+                dirs = ["lib"]
+            hit = next((inside(os.path.join(d, n)) for d in dirs if inside(os.path.join(d, n)) and
+                        os.path.isfile(inside(os.path.join(d, n)))), None)
+            if hit is None:
+                bad.append(f"{entry}: {rel} needs {n}, found in none of {' '.join(dirs)}")
+                seen[n] = None
+                continue
+            seen[n] = os.path.relpath(hit, os.path.realpath(root))
+            order.append(seen[n])
+    for rel in list(dict.fromkeys([entry] + [v for v in seen.values() if v])):
+        for f, name in info[rel][4]:
+            got = seen.get(f)
+            if got and name not in info[got][3]:
+                bad.append(f"{entry}: {rel} wants {name} of {f}, which {got} does not define")
+
+
+for top, dirs, files in os.walk(root):
+    for n in files:
+        full = os.path.join(top, n)
+        rel = os.path.relpath(full, root)
+        if os.path.islink(full) or not os.path.isfile(full):
+            continue
+        with open(full, "rb") as f:
+            h = f.read(18)
+        if h[:4] != b"\x7fELF" or h[16] not in (2, 3):
+            continue
+        info[rel] = read(full)
+        need, run, interp = info[rel][:3]
+        if interp is None and not need:
+            continue
+        if interp is not None and interp != "/lib/ld-linux-armhf.so.3":
+            bad.append(f"{rel}: interpreter {interp}, want /lib/ld-linux-armhf.so.3")
+        env = [gldir] if rel in ("usr/bin/funeos-gl", gldir + "/libMali_linux.so") else \
+            ["system/lib"] if rel.startswith("system/") else []
+        load(rel, env)
+for b in dict.fromkeys(bad):
+    print(b)
+EOF
+    ) || die "the NEEDED walk of system.img did not run"
+    [[ -z $bad ]] || { echo "$bad" | head -20 >&2; die "a dynamic ELF in system.img needs a library or version the image does not hold"; }
+    n=$(awk '$2 != "link" {n++} END {print n + 0}' "$stockfiles")
+    echo "fw-$b: board a30, trust $(cat "$t/rn/etc/funeos/trust"), marker $(cat "$t/rn/etc/funeos/testkey"), kCodecLoader" \
+        "$l empty, system/lib/modules a link to /lib/modules, S05adb the a30's with no adbon, usb_adb_enable.sh or usb-ffs," \
+        "gl at $g, usr/bin/funeos-gl 0:0 755, libMali_linux.so md5 $v, $n stock files at their build/a30/stockfiles.txt" \
+        "sha256, no guarded script or firmware, every NEEDED and version of every dynamic ELF found in the image" \
+        "(funeos-gl and libMali with LD_LIBRARY_PATH $("$repo/build/lib/trait.sh" "$b" kGlLibDir), the system/ files" \
+        "with /system/lib)"
+}

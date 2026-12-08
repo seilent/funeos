@@ -37,7 +37,7 @@ epoch=${SOURCE_DATE_EPOCH:-${FUNEOS_BUILD_UTC:-$(git -C "$repo" log -1 --format=
 need arch base fs tools overlay
 arch=$(conf arch)
 read -r kind stock_md5 unpack <<< "$(conf base)"
-read -r fs comp block fsmax <<< "$(conf fs)"
+read -r fs comp block fsmax fill <<< "$(conf fs)"
 read -r -a tools <<< "$(conf tools)"
 if [[ $kind == stock ]]; then
     need ximax chunk delete alsa mtdtools nvram wpa_stock cywdhd exec pack rootroom
@@ -67,6 +67,7 @@ elif [[ $kind == stage ]]; then
     need dirs fonts system_fonts fallback
     [[ $fs == squashfs || ($fs == ext4 && $comp == none && $block == 4096) ]] ||
         die "$recipe fs is not squashfs or ext4 none 4096"
+    [[ -z $fill || ($fs == ext4 && $fill == fill) ]] || die "$recipe fs ends in $fill, want fill on an ext4 line or nothing"
     if [[ $fs == ext4 ]]; then
         need ext4_features
         read -r -a ext4feat <<< "$(conf ext4_features)"
@@ -974,7 +975,15 @@ stage_inputs() {
     for f in "${fallnames[@]}"; do
         fall+=("$o/fallback/${f%%:*}")
     done
-    want=("${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "$o/formats" "${fonts[@]}" "${sysfonts[@]}" "${fall[@]}")
+    toolpaths=()
+    for f in "${tools[@]}"; do
+        if [[ $arch == a32 && $f == funeos-gl ]]; then
+            toolpaths+=("$o/a32g/$f")
+        else
+            toolpaths+=("$o/$arch/$f")
+        fi
+    done
+    want=("${toolpaths[@]}" "$o/seq" "$o/datatable" "$o/formats" "${fonts[@]}" "${sysfonts[@]}" "${fall[@]}")
     if package ca; then
         want+=("$o/ca/ca.der" "$o/ca/ca.idx")
     fi
@@ -988,8 +997,8 @@ stage_inputs() {
         web_budget "$o"
     fi
     hooks_check "$o/$arch/funeos" "$o/$arch/funeos"
-    for f in "${tools[@]}"; do
-        size_check "$o/$arch/$f"
+    for f in "${toolpaths[@]}"; do
+        size_check "$f"
     done
     if package bt; then
         BOARD=$b FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
@@ -1082,14 +1091,14 @@ stage_rootfs() {
     add 755 "$bb/bin/busybox" bin/busybox busybox
     while read -r a; do
         p=${a#/}
-        [[ $p != bin/busybox && $p != sbin/mke2fs ]] || continue
+        [[ $p != bin/busybox && $p != sbin/mke2fs && ($arch != a32 || $p != sbin/tune2fs) ]] || continue
         link "$p" "$(echo "$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')bin/busybox"
     done < "$bb/busybox.links"
     for a in $(conf links); do
         link "${a%%:*}" "${a#*:}"
     done
-    for f in "${tools[@]}"; do
-        add 755 "$o/$arch/$f" "usr/bin/$f" player
+    for f in "${toolpaths[@]}"; do
+        add 755 "$f" "usr/bin/${f##*/}" player
     done
     if [[ -f $o/con && $(cat "$o/con") == 1 ]]; then
         [[ -f $o/$arch/funeos-con ]] || die "FUNEOS_CON=1 build with no $o/$arch/funeos-con"
@@ -1110,6 +1119,7 @@ stage_rootfs() {
     add 755 "$e2fs/mke2fs" sbin/mke2fs e2fsprogs
     add 644 "$e2fs/NOTICE" usr/share/doc/funeos/licenses/e2fsprogs.txt e2fsprogs
     if [[ $arch == a32 ]]; then
+        add 755 "$e2fs/tune2fs" sbin/tune2fs e2fsprogs
         while IFS= read -r p; do
             if [[ -L $glibc/$p ]]; then
                 link "$p" "$(readlink "$glibc/$p")"
@@ -1239,6 +1249,10 @@ stage_rootfs() {
     if [[ $fs == ext4 ]]; then
         n=$(($(du -s -B 4096 "$stage" | cut -f1) * 4096))
         size=$(((n * 6 / 5 + 4194303) / 4194304 * 4194304))
+        if [[ -n $fill ]]; then
+            (( size <= fsmax - 4096 )) || die "a $n byte stage plus 20 % does not fit the $fsmax byte partition less its stamp"
+            size=$((fsmax - 4096))
+        fi
         (( size <= fsmax - 4096 )) ||
             die "system.img $size bytes for a $n byte stage plus 20 %, the system partition holds $fsmax less the 4096 byte stamp"
         ext4_pack "$stage" "$dir/system.new" "$size" no yes

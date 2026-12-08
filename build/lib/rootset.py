@@ -37,6 +37,13 @@ DX160_ROOTS = STAGE_ROOTS + ["etc/init.d/S10_dx160_early", "usr/bin/funeos-early
                              "usr/libexec/funeos-bt/bluealsad", "usr/bin/brcm_patchram_plus", "usr/bin/dbus-daemon"]
 DX160_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "vendor/", "mnt/", "run/")
 DX160_MARKERS = STAGE_MARKERS | {"usr/bin/funeos-abrefill", "usr/bin/funeos-wdt"}
+A30_ROOTS = [p for p in STAGE_ROOTS if p not in ("sbin/usb_adb_enable.sh", "usr/bin/adbon")] + [
+    "usr/libexec/funeos-adb", "usr/libexec/funeos-data", "sbin/tune2fs", "sbin/mdev", "sbin/insmod",
+    "usr/libexec/funeos-bt/funeos-bt", "usr/libexec/funeos-bt/bluetoothd", "usr/libexec/funeos-bt/bluealsad",
+    "usr/libexec/funeos-bt/funeos-stpbt", "usr/bin/btattach", "usr/bin/btmgmt", "usr/bin/dbus-daemon",
+]
+A30_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "mnt/", "run/")
+A30_MARKERS = DX160_MARKERS | {"usr/libexec/funeos-wifi/funeos-wifi"}
 
 
 OWN = {
@@ -53,6 +60,15 @@ OWN = {
         "files": ["etc/inittab", "etc/funeos/board", "etc/funeos/testkey", "etc/passwd", "etc/group", "etc/shadow"],
         "links": {"system/vendor": "/vendor"},
         "dirs": ["dev", "proc", "sys", "tmp", "run", "data", "vendor", "system", "mnt/sd_0", "root"],
+    },
+    "a30": {
+        "machine": 40, "class": 1, "arch": "arm", "roots": A30_ROOTS, "runtime": A30_RUNTIME,
+        "markers": A30_MARKERS, "outside": A30_RUNTIME, "init": ("init", ["init"]), "flags": (),
+        "dynamic": ("lib/", "system/", "usr/bin/funeos-gl"),
+        "files": ["etc/inittab", "etc/funeos/board", "etc/funeos/testkey", "etc/funeos/ownroot", "etc/passwd",
+                  "etc/group", "etc/shadow"],
+        "links": {"system/lib/modules": "/lib/modules"},
+        "dirs": ["dev", "proc", "sys", "tmp", "run", "data", "system", "lib/modules", "mnt/sd_0", "root"],
     },
 }
 HELPERS = {
@@ -597,7 +613,7 @@ def own_rootfs(root, board, manifest):
             if m:
                 fragment(m.group(1), "etc/mdev.conf", None, SH_PATH, False)
         drain()
-    nelf = 0
+    nelf = ndyn = 0
     for base, dirs, files in os.walk(root):
         for n in dirs + files:
             q = os.path.join(base, n)
@@ -615,7 +631,9 @@ def own_rootfs(root, board, manifest):
             e = elf(q)
             if e is not None:
                 nelf += 1
-                if e != "static":
+                if e == "dynamic" and p.startswith(cfg.get("dynamic", ())):
+                    ndyn += 1
+                elif e != "static":
                     bad.append(f"{p}: {e}")
                 continue
             with open(q, "rb") as f:
@@ -632,8 +650,9 @@ def own_rootfs(root, board, manifest):
         for b in dict.fromkeys(bad):
             print(f"  {b}")
         return 1
-    print(f"rootset: {board}: {len(roots)} runtime paths executable, {nelf} ELF files static {cfg['arch']}, every link,"
-          " interpreter and named path in the image")
+    dyn = f", {ndyn} dynamic under {' '.join(cfg['dynamic'])}" if ndyn else ""
+    print(f"rootset: {board}: {len(roots)} runtime paths executable, {nelf - ndyn} ELF files static {cfg['arch']}{dyn},"
+          " every link, interpreter and named path in the image")
     return 0
 
 

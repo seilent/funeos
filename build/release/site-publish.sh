@@ -970,7 +970,8 @@ stage() {
             board_facts "$b" || die "board $b is not in $a/player/board/boards.txt"
             bf=$(board_factspath)
             [[ -f $bf ]] || continue
-            kind_file "$a" "$b" || die "$b has $bf with no kUpdateFile or kUpdateKind"
+            kind_file "$a" "$b" ||
+                die "$b has $bf and no release file in it: no kSignFile, or kUpdateFile and kUpdateKind"
             name=$kf_name
             [[ -n $name ]] || continue
             [[ ! -e $a/$kf_dir/$name ]] ||
@@ -993,7 +994,7 @@ stage() {
     ((join)) || above fw "" "$seq"
     for b in "${bs[@]}"; do
         board_facts "$b" 2> /dev/null || die "board $b is not in $a/player/board/boards.txt"
-        kind_file "$a" "$b" || die "no kUpdateFile and kUpdateKind for $b in $a"
+        kind_file "$a" "$b" || die "no release file for $b in $a: no kSignFile, or kUpdateFile and kUpdateKind"
         name=$kf_name kind=$kf_kind
         [[ $name =~ ^[a-z0-9]+\.upt$ ]] || die "$b updates by $kind $name, the site takes .upt images"
         ups+=" $name"
@@ -1248,7 +1249,7 @@ stage_player() {
         name=$b-player.fnpl
         [[ $("$a/build/lib/trait.sh" "$b" kPlayerPkg) == 1 && $("$a/build/lib/trait.sh" "$b" kPlayerFile) == "$name" ]] ||
             die "$b has no player package $name by kPlayerPkg and kPlayerFile in $a"
-        kind_file "$a" "$b" || die "no kUpdateKind for $b in $a"
+        kind_file "$a" "$b" || die "no release form for $b in $a: no kSignFile, or kUpdateFile and kUpdateKind"
         kind=$kf_kind
         r=$a/work/out/release
         for f in "$name" "$name.sig" "$name.sha256"; do

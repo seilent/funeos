@@ -1854,7 +1854,6 @@ motion.saverQLength 82.45 s
 motion.saverPairBudget 2.0 s
 motion.saverPass 1.0 s
 motion.saverTileTouch 1.5 s
-motion.saverOpenHold 1.0 s
 saverD1Join 593.5 u
 saverB4Period 481.2 u
 saverS4Period 1085.7 u

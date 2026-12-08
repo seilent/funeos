@@ -79,8 +79,6 @@ public:
     };
     struct Blocker {
         int lane = -1;
-        int keep = 0;
-        int64_t len64 = 0;
     };
     struct Break {
         int copy = 0, keep = 0, add = 0;
@@ -112,7 +110,9 @@ public:
     static constexpr int kCrossFrames = 15;
     static constexpr int kT16Floor = 12;
     static constexpr int64_t kPairSteps = 400000;
+    static constexpr double kSmallPart = 0.5;
     static constexpr int64_t kSkipSteps = 40000;
+    static constexpr int kChains = 7;
     static constexpr int64_t secs_ms(fx s) { return ((int64_t)s * 1000 + kHalf) >> kFxBits; }
     static constexpr int kPhases = board::kSaverPhases;
     static constexpr int64_t kLeadMs = 1500, kPageAheadMs = 1000;
@@ -574,16 +574,11 @@ public:
                     std::vector<std::pair<int64_t, int64_t>>& ks) const;
     int copy_glyphs(int i, int c, int& g0, int& g1) const;
     void glyph_quads(int i, int64_t now, std::vector<Quad>& out) const;
-    Blocker lane_blocker(int i) const { return has(i) ? ar_.lanes[(size_t)i].block : Blocker{}; }
     int cross_left() const { return ar_.cross_left; }
     const std::vector<Cross>& crosses() const { return ar_.crosses; }
     int pieces(int i) const;
     int pack_passes() const { return ar_.pack_passes; }
-    int cut_glyphs(int i) const { return has(i) ? ar_.lanes[(size_t)i].kept : -1; }
     Break lane_break(int i) const;
-    static bool kept_cp(uint32_t c);
-    int lane_pick_cut(int i, int most, int least) const;
-    bool lane_kept_letter(int i, int g0, int g1) const { return has(i) && kept_letter(ar_.lanes[(size_t)i], g0, g1); }
     bool lane_boundary(int i, int at, bool word) const
     {
         return has(i) && boundary(ar_.lanes[(size_t)i], ar_.lanes[(size_t)i].t.g, ar_.lanes[(size_t)i].t.cut, at, word);
@@ -592,12 +587,8 @@ public:
     bool lane_spans(int y, int k, Spans& out) const;
     bool try_break(int i, int copy, int keep, int add);
     void undo_break(int i);
-    int64_t cut_by(int i) const { return has(i) ? ar_.lanes[(size_t)i].cut_by : -1; }
-    bool cut_fell(int i) const { return has(i) && ar_.lanes[(size_t)i].cut_fell; }
     bool hold_capped(int i) const { return has(i) && ar_.lanes[(size_t)i].capped; }
     bool lane_unfit(int i) const { return has(i) && ar_.lanes[(size_t)i].unfit; }
-    bool lane_redone(int i) const { return has(i) && ar_.lanes[(size_t)i].redone; }
-    int lane_redo_cut(int i) const { return has(i) ? ar_.lanes[(size_t)i].redo_cut : -1; }
     int64_t lane_bound(int i) const { return has(i) ? bound(ar_.lanes[(size_t)i]) : -1; }
     bool words() const { return ar_.worded && !ar_.lanes.empty(); }
     int lane_word(int i, int part) const
@@ -614,28 +605,11 @@ public:
     int pieces_drawn(int i) const;
     void set_trim(bool on) { trim_ = on; }
     void set_cjk(bool on) { cjk_ = on; }
-    void set_time_keep(bool on) { time_keep_ = on; }
-    void set_give(bool on) { give_ = on; }
-    void set_cut(bool on) { cut_ = on; }
     static bool time_lane(const Spec& sp) { return sp.src == Src::Time && sp.src2 == Src::None; }
     void seams_to(Saver& o) const
     {
         o.trim_ = trim_;
         o.cjk_ = cjk_;
-        o.redo_ = redo_;
-        o.redo_keep_ = redo_keep_;
-        o.time_keep_ = time_keep_;
-        o.give_ = give_;
-        o.entry_ = entry_;
-        o.cut_ = cut_;
-    }
-    void set_entry_hold(bool on) { entry_ = on; }
-    static bool derived(int scene) { return scene == J || scene == L; }
-    bool lane_gave(int i) const { return has(i) && ar_.lanes[(size_t)i].gave; }
-    void set_redo(bool on, bool keep = true)
-    {
-        redo_ = on;
-        redo_keep_ = keep;
     }
     void render_lane(Canvas& c, int i, int64_t now, Rect r);
     int lane_alpha(int i, int64_t now) const { return has(i) ? alpha(ar_.lanes[(size_t)i], now) : 0; }
@@ -772,6 +746,10 @@ private:
         int cell = 0;
         bool ok = false;
     };
+    struct Head {
+        int64_t gen = -1;
+        double w = 0, r0 = 0, r1 = 0;
+    };
     struct Probe {
         bool capped = false, whoosh = false;
         double least = 1e18;
@@ -871,9 +849,9 @@ private:
         Pt rest, dir;
         int64_t t0 = 0, u0 = 0, umin = 0, umax = 0, out = 0;
         int period = 0, count = 0;
-        bool skip = false, first = false, took = false, art_wait = false, gone = false;
-        int64_t on_from = -1, asked_at = -1;
-        uint32_t asked_gen = 0;
+        bool skip = false, first = false, took = false, art_wait = false, gone = false, arranged = false;
+        int64_t on_from = -1, asked_at = -1, waited_at = -1;
+        uint32_t asked_gen = 0, lane_gen = 0;
         int behind = -1;
         std::shared_ptr<TileJob> job, swap;
         Pt drawn{kNoPen, kNoPen}, drawn_f{kNoPen, kNoPen};
@@ -881,20 +859,17 @@ private:
         Rect drawn_r;
         int64_t across = 0, ox = 0, oy = 0;
         bool half = false, two = false;
-        int ahead_cut = 0, kept = -1, grow = 0;
-        int64_t cut_by = -1;
-        bool cut_fell = false;
-        bool capped = false, unfit = false, probed = false, probe_hit = false;
+        int ahead_cut = 0, grow = 0;
+        bool capped = false, unfit = false, probed = false, probe_hit = false, cross_cap = false, cap_told = false;
         Span span[2];
         Blocker block;
         Verse w[2];
         bool pieced = false;
-        bool gave = false;
-        int brk_copy = 0, brk_keep = 0;
+        int brk_copy = 0, brk_keep = 0, brk_by = -1;
         int64_t brk_edge = 0, brk_start = 0;
-        bool redone = false, nofit = false;
-        int redo_cut = -1, nofit_by = -1;
-        uint8_t slots = 0, stuck = 0, rows = 0, bare = 0, spent = 0, late = 0, fresh = 0, caps = 0, said = 0;
+        bool nofit = false;
+        int nofit_by = -1;
+        uint8_t slots = 0, stuck = 0, rows = 0, bare = 0, small = 0, spent = 0, late = 0, fresh = 0, caps = 0, said = 0;
         int64_t walk = 0;
     };
     struct Arranged {
@@ -926,15 +901,12 @@ private:
         int64_t at = -1;
     };
     bool lead_match(const Lead& d, int64_t at, int64_t& from) const;
-    uint8_t seams() const
-    {
-        return (uint8_t)(trim_ | cjk_ << 1 | redo_ << 2 | redo_keep_ << 3 | time_keep_ << 4 | give_ << 5 | entry_ << 6 |
-                         cut_ << 7);
-    }
+    uint8_t seams() const { return (uint8_t)(trim_ | cjk_ << 1); }
     static size_t bytes_of(const Lane& l);
     struct Hit {
         int a = -1, b = -1, pa = 0, pb = 0, side = -1;
-        bool copies = false, ink = false, accent = false, met = false, key = false, unfit = false, design = false;
+        bool copies = false, ink = false, accent = false, small = false, met = false, key = false, unfit = false,
+             design = false;
         int frames = 0;
         int64_t first = 0, at = 0, last = -1;
         double area = -1, cur = -1, w = 0, h = 0, x = 0, y = 0;
@@ -1021,13 +993,13 @@ private:
     void cull(Lane& l);
     void reword(int64_t now);
     void arrange(int64_t from);
-    void open_cut(int64_t from);
     void pack(int64_t from);
     void walk(int64_t from);
     int64_t cap_top(const Lane& l) const;
     void ink_rel(const Lane& l, double& r0, double& r1) const;
     double pen_n(const Lane& l) const;
     double guard_room(const Lane& l, double b0, double b1, int dir) const;
+    int64_t cross_move(int y, int64_t from, const std::function<int64_t()>& at);
     bool strip(const Lane& y, const Lane& k, double y0, double y1, double k0, double k1, Need& v) const;
     int64_t near_hold(int y, const std::vector<Need>& v, int64_t cap, bool& capped);
     void say_short(int64_t from);
@@ -1038,25 +1010,33 @@ private:
     void tile_wait(int y, int64_t now);
     void note_pair(int y, int k, char kind, double v);
     bool apart_ok(int y, const Need& n, Probe* pr) const;
-    void path_of(const Lane& l, Path& p, bool bare = false) const;
+    void path_of(const Lane& l, Path& p, bool bare = false, double small = 0) const;
     static void order(Path& p);
-    std::shared_ptr<const Path> path_at(const Lane& l, bool bare = false) const;
-    bool ink_of(const Lane& l, const std::vector<G>& v, size_t k, bool bare, Box& b) const;
+    std::shared_ptr<const Path> path_at(const Lane& l, bool bare = false, double small = 0) const;
+    bool ink_of(const Lane& l, const std::vector<G>& v, size_t k, bool bare, double small, Box& b) const;
+    double small_of(const Lane& l, int k) const;
     const Bare& bare_of(const Lane& l, size_t k) const;
     Rect bare_box(const Lane& l, const std::vector<G>& v, size_t k) const;
+    Rect small_box(const Lane& l, size_t k, bool bare, double small) const;
     bool out_wait(int y, bool& capped);
     int64_t whoosh_hold(int y, const std::vector<Need>& v, int64_t cap, bool& capped);
     bool tile_gap(int y, int k, int64_t from, bool& capped);
+    bool self_gap(int y, const std::vector<Need>& v, bool& capped);
     Met pair_met(const Lane& y, const Path& py, const Path& pk, double under = -1e18) const;
     double cross_least(const Lane& y, const Path& py, const Lane& k, const Path& pk, double stop, int64_t& at,
                        bool& capped, int64_t lo = INT64_MIN) const;
     void schedule(int64_t from);
     bool hold(int y, std::vector<Need>& v, int64_t from, bool probe = false);
+    template <class F> auto chained(int c, F&& f)
+    {
+        int64_t s = pair_steps_;
+        auto r = f();
+        chain_[c] += pair_steps_ - s;
+        return r;
+    }
     int64_t settle(int y, const std::vector<Need>& v, int64_t cap, bool glyphs, Probe* pr = nullptr,
                    std::unordered_map<uint64_t, bool>* seen = nullptr, bool least = false);
-    int64_t cut_blocker(int y, const std::vector<Need>& v, int64_t cap, int64_t from, int least, bool search = false);
-    bool leads(int y, int skip) const;
-    Blocker blame(int y, const std::vector<Need>& v, int64_t by);
+    Blocker blame(int y, const std::vector<Need>& v);
     bool touches_ok(int y, const Need& n, Probe* pr = nullptr) const;
     std::vector<int64_t> verdict_key(int y, const Need& nd, bool window = true) const;
     bool base_touch(int y, const Need& n, Probe* pr = nullptr) const;
@@ -1074,22 +1054,18 @@ private:
     int64_t lane_copy_off(const Lane& l, int c) const;
     void lane_copy_glyphs(const Lane& l, int c, const std::vector<G>& v, size_t& g0, size_t& g1) const;
     void lane_copy_range(const Lane& l, int64_t t, int& c0, int& c1) const;
-    bool kept_letter(const Lane& l, int g0, int g1) const;
-    int pick_cut(const Lane& K, const std::vector<G>& full, int fcut, int most, int least) const;
     int64_t break_edge(const Lane& l, int copy, int keep) const;
     int64_t brk_add(const Lane& l) const;
-    void carry_break(Lane& l, int copy, int keep, int n0, int64_t edge, int64_t start);
-    bool time_kept(const Lane& l, int k0, int k1, int n = -1, int cut = -1) const;
+    void carry_break(Lane& l, int copy, int64_t edge, int64_t start);
     void glyph_span(const Lane& l, int k, int& x0, int& x1) const;
     void window(const Lane& l, int64_t& a, int64_t& b) const;
     void extent(const Lane& l, int c, double& e0, double& e1) const;
     int64_t reach(const Lane& l, double target, bool strict, bool whoosh = false) const;
     int64_t bound(const Lane& l) const;
+    int64_t hold_cap(const Lane& l, int64_t at) const;
     int64_t latest(const Lane& l) const;
     int anchor() const;
-    int clears(const Lane& k, double r0, double r1, double v0, double v1, int64_t by, int64_t& len64) const;
     bool boundary(const Lane& l, const std::vector<G>& g, int cut, int at, bool word) const;
-    void keep_glyphs(Lane& l, const std::vector<G>& g, int cut, const Span* base, int k0, int k1);
     void boxes(const Lane& l, int64_t t, int angle, int64_t ox, int64_t oy, std::vector<Box>& out,
                std::vector<Quad>& q) const;
     void quads_of(const Lane& l, int64_t now, std::vector<Quad>& out) const;
@@ -1502,6 +1478,7 @@ private:
     std::vector<PairLog> plog_;
     mutable uint32_t occupy_calls_ = 0, occupy_copies_ = 0;
     mutable int64_t pair_steps_ = 0, pair_cap_ = INT64_MAX;
+    int64_t chain_[kChains] = {};
     mutable std::vector<std::pair<std::vector<int64_t>, std::shared_ptr<const Path>>> paths_;
     std::vector<Held> window_;
     std::unordered_map<uint64_t, uint32_t> index_;
@@ -1524,12 +1501,13 @@ private:
     std::function<int64_t(int64_t)> pos_at_;
     std::function<bool()> run_;
     std::shared_ptr<const Words> want_words_;
-    bool trim_ = true, cjk_ = true, redo_ = true, redo_keep_ = true, time_keep_ = true, give_ = true, entry_ = true,
-         cut_ = true;
+    bool trim_ = true, cjk_ = true;
     mutable std::unordered_map<uint64_t, Rows> rows_;
-    mutable std::unordered_map<uint64_t, Box> glyph_inks_;
+    mutable std::unordered_map<uint64_t, Box> glyph_inks_, bodies_;
     mutable std::unordered_map<uint64_t, Cell> cells_;
     mutable std::unordered_map<uint64_t, Bare> bares_;
+    mutable std::vector<std::pair<int64_t, double>> smalls_;
+    mutable std::vector<Head> heads_;
     mutable std::map<std::vector<int64_t>, bool> verdicts_;
     bool probe_ = false;
     uint32_t lay_gen_ = 0;
@@ -1541,7 +1519,7 @@ private:
     int64_t early_at_ = -1;
     uint64_t early_id_ = 0;
     int early_scene_ = -1;
-    uint32_t art_gen_ = 0, tile_caps_ = 0, tile_nofits_ = 0, tile_noarts_ = 0, tile_behinds_ = 0;
+    uint32_t art_gen_ = 0, lane_gen_ = 0, tile_caps_ = 0, tile_nofits_ = 0, tile_noarts_ = 0, tile_behinds_ = 0;
     uint32_t seed_ = 1;
     int pin_ = -1, walk_at_ = 0;
     bool walk_ = false, warming_ = false, warmed_ = false;

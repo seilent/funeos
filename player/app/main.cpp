@@ -14605,6 +14605,8 @@ int main(int argc, char** argv)
                 while (art.take_import(imp))
                     if (svc && !imp.unit)
                         svc->art_imported(imp.id, imp.ref, imp.code);
+                    else if (fetch && imp.unit)
+                        fetch->import_done(imp);
 #endif
                 FileRead fr;
                 while (art.take_file(fr))

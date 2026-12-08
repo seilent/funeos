@@ -177,16 +177,22 @@ const char* refuse(jpeg_decompress_struct& c, int w, int h, int progressive_max 
     return nullptr;
 }
 
+constexpr int kJpegScans = 100;
+
 struct JStop {
     jpeg_progress_mgr pub;
     const RenderPoll* poll = nullptr;
-    volatile bool hit = false;
+    volatile bool hit = false, scans = false;
 };
 
 void j_poll(j_common_ptr c)
 {
     JStop* p = (JStop*)c->progress;
-    if (p->poll->cut(p->poll->ctx)) {
+    if (c->is_decompressor && ((j_decompress_ptr)c)->input_scan_number > kJpegScans) {
+        p->scans = true;
+        ERREXIT(c, JERR_OUT_OF_MEMORY);
+    }
+    if (p->poll->cut && p->poll->cut(p->poll->ctx)) {
         p->hit = true;
         ERREXIT(c, JERR_OUT_OF_MEMORY);
     }
@@ -588,14 +594,15 @@ Render render_in(const RenderIn& in, int w, int h, uint16_t focus_x, uint16_t fo
     if (setjmp(err.jump)) {
         bool stop = cut || prog.hit;
         res = stop ? Render::Cut : err.pub.msg_code == JERR_OUT_OF_MEMORY ? Render::Capped : Render::Failed;
+        if (prog.scans)
+            res = Render::Refused;
         if (why)
-            *why = stop ? "cut" : err.msg;
+            *why = prog.scans ? "too many scans" : stop ? "cut" : err.msg;
         out.clear();
     } else {
         jpeg_create_decompress(&c);
         created = true;
-        if (poll.cut)
-            c.progress = &prog.pub;
+        c.progress = &prog.pub;
         if (in.p)
             m_attach(c, mem, in.p, in.n);
         else

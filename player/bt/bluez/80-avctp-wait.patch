@@ -1,0 +1,187 @@
+--- a/plugins/policy.c
++++ b/plugins/policy.c
+@@ -14,6 +14,7 @@
+ 
+ #include <stdio.h>
+ #include <errno.h>
++#include <limits.h>
+ #include <unistd.h>
+ #include <time.h>
+ 
+@@ -31,10 +32,15 @@
+ #include "src/service.h"
+ #include "src/profile.h"
+ #include "src/btd.h"
++#include "src/textfile.h"
+ #include "src/shared/timeout.h"
+ #include "src/shared/util.h"
+ 
+ #define CONTROL_CONNECT_TIMEOUT 2
++#define CONTROL_WAIT_MS 3000
++#define CONTROL_OPENS "opens"
++#define CONTROL_ONCE "once"
++#define CONTROL_NEVER "never"
+ #define SOURCE_RETRY_TIMEOUT 2
+ #define SINK_RETRY_TIMEOUT SOURCE_RETRY_TIMEOUT
+ #define HS_RETRY_TIMEOUT SOURCE_RETRY_TIMEOUT
+@@ -88,6 +94,7 @@
+ 	uint8_t sink_retries;
+ 	unsigned int ct_timer;
+ 	uint8_t ct_retries;
++	bool ct_waited;
+ 	unsigned int tg_timer;
+ 	uint8_t tg_retries;
+ 	unsigned int hs_timer;
+@@ -157,6 +164,94 @@
+ 						data, NULL);
+ }
+ 
++static void control_file(struct btd_device *dev, char *name)
++{
++	char addr[18];
++
++	ba2str(device_get_address(dev), addr);
++	create_filename(name, PATH_MAX, "/%s/%s/control",
++			btd_adapter_get_storage_dir(device_get_adapter(dev)),
++			addr);
++}
++
++static bool control_is(struct btd_device *dev, const char *word)
++{
++	char name[PATH_MAX];
++	char *data;
++	bool same;
++
++	control_file(dev, name);
++	if (!g_file_get_contents(name, &data, NULL, NULL))
++		return false;
++
++	same = g_str_equal(data, word);
++	g_free(data);
++
++	return same;
++}
++
++static void control_mark(struct btd_device *dev, const char *word)
++{
++	GError *gerr = NULL;
++	char name[PATH_MAX];
++
++	if (!device_is_bonded(dev, BDADDR_BREDR) ||
++				control_is(dev, CONTROL_OPENS) ||
++				control_is(dev, word))
++		return;
++
++	control_file(dev, name);
++	if (!g_file_set_contents(name, word, -1, &gerr)) {
++		error("Unable to write %s: %s", name, gerr->message);
++		g_error_free(gerr);
++		return;
++	}
++
++	info("remote control link: marked %s", word);
++}
++
++static void control_missed(struct btd_device *dev)
++{
++	control_mark(dev, control_is(dev, CONTROL_ONCE) ? CONTROL_NEVER :
++								CONTROL_ONCE);
++}
++
++static void control_opened(struct btd_device *dev)
++{
++	struct btd_service *target;
++
++	target = btd_device_get_service(dev, AVRCP_TARGET_UUID);
++	if (target && btd_service_is_initiator(target))
++		return;
++
++	if (btd_device_get_service(dev, A2DP_SINK_UUID))
++		control_mark(dev, CONTROL_OPENS);
++}
++
++static bool policy_connect_ct_wait(gpointer user_data)
++{
++	struct policy_data *data = user_data;
++	struct btd_service *service;
++
++	data->ct_timer = 0;
++	data->ct_waited = true;
++
++	service = btd_device_get_service(data->dev, AVRCP_REMOTE_UUID);
++	if (service != NULL)
++		policy_connect(data, service);
++
++	return FALSE;
++}
++
++static void policy_set_ct_wait(struct policy_data *data)
++{
++	if (data->ct_timer > 0)
++		timeout_remove(data->ct_timer);
++
++	data->ct_timer = timeout_add(CONTROL_WAIT_MS, policy_connect_ct_wait,
++						data, NULL);
++}
++
+ static struct policy_data *find_data(struct btd_device *dev)
+ {
+ 	GSList *l;
+@@ -282,6 +377,7 @@
+ 		}
+ 		break;
+ 	case BTD_SERVICE_STATE_DISCONNECTED:
++		data->ct_waited = false;
+ 		if (old_state == BTD_SERVICE_STATE_CONNECTING) {
+ 			int err = btd_service_get_error(service);
+ 
+@@ -312,6 +408,8 @@
+ 			data->sink_timer = 0;
+ 		}
+ 		data->sink_retries = 0;
++		data->ct_retries = 0;
++		data->ct_waited = false;
+ 
+ 		/* Try connecting HSP/HFP if it is not connected */
+ 		hs = btd_device_get_service(dev, HFP_HS_UUID);
+@@ -321,10 +419,11 @@
+ 						BTD_SERVICE_STATE_CONNECTED)
+ 			policy_set_hs_timer(data);
+ 
+-		/* Check if service initiate the connection then proceed
+-		 * immediately otherwise set timer
+-		 */
+-		if (btd_service_is_initiator(service))
++		if (btd_service_get_state(controller) !=
++					BTD_SERVICE_STATE_CONNECTED &&
++				!control_is(dev, CONTROL_NEVER))
++			policy_set_ct_wait(data);
++		else if (btd_service_is_initiator(service))
+ 			policy_connect(data, controller);
+ 		else if (btd_service_get_state(controller) !=
+ 						BTD_SERVICE_STATE_CONNECTED)
+@@ -530,10 +629,12 @@
+ 		}
+ 		break;
+ 	case BTD_SERVICE_STATE_DISCONNECTED:
++		data->ct_waited = false;
+ 		if (old_state == BTD_SERVICE_STATE_CONNECTING) {
+ 			int err = btd_service_get_error(service);
+ 
+ 			if (err == -EAGAIN) {
++				control_opened(dev);
+ 				if (data->ct_retries < CT_RETRIES)
+ 					policy_set_ct_timer(data,
+ 							CT_RETRY_TIMEOUT);
+@@ -554,6 +655,11 @@
+ 			data->ct_timer = 0;
+ 		}
+ 		data->ct_retries = 0;
++		if (!btd_service_is_initiator(service))
++			control_opened(dev);
++		else if (data->ct_waited)
++			control_missed(dev);
++		data->ct_waited = false;
+ 		break;
+ 	case BTD_SERVICE_STATE_DISCONNECTING:
+ 		break;

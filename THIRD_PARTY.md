@@ -62,7 +62,7 @@ funeOS's own code, nothing more. Each image carries the license texts of its com
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
-## amixer (`/usr/bin/amixer`, TempoTec V1 and HiBy R1)
+## amixer (`/usr/bin/amixer`, TempoTec V1, HiBy R1 and Hidizs AP80)
 
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
@@ -187,7 +187,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `/etc/funeos-bt/system.d/bluetooth.conf` | BlueZ 5.87 `src/bluetooth.conf` | GPL-2.0-or-later |
 | `/etc/funeos-bt/main.conf.in` | BlueZ 5.87 `src/main.conf` | GPL-2.0-or-later |
 | `/etc/funeos-bt/system.d/org.bluealsa.conf` | bluez-alsa 5.0.0 `src/bluealsa.conf.in` | MIT |
-| `/usr/share/alsa/` (V1, R1) | alsa-lib 1.2.16.1 `src/conf/` | LGPL-2.1-or-later |
+| `/usr/share/alsa/` (V1, R1, AP80) | alsa-lib 1.2.16.1 `src/conf/` | LGPL-2.1-or-later |
 | `/etc/inittab` (V1, R1) | Buildroot 2020.02.1 `package/busybox/inittab` (Copyright (C) 2001 Erik Andersen) | GPL-2.0-or-later |
 | `/etc/mdev.conf` (V1, R1) | Buildroot 2020.02.1 `package/busybox/mdev.conf` | GPL-2.0-or-later |
 | `/usr/libexec/funeos-wifi/udhcpc.script` (V1, R1, NW-A105, DX160) | Buildroot 2020.02.1 `package/busybox/udhcpc.script` | GPL-2.0-or-later |

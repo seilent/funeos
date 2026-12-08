@@ -47099,7 +47099,7 @@ NavBar::Look App::nav_glyphs(int64_t now, int y)
 void App::paint_band(Canvas& c)
 {
     Rect b = NavBar::band();
-    if (top() == PageId::Artist || top() == PageId::Album || top() == PageId::AlbumCol)
+    if (!page_gradient(top()))
         c.fill(b, palette(ui_scheme()).bg);
     else
         page_ground(c, b, ui_scheme());

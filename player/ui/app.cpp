@@ -2457,6 +2457,8 @@ void App::pan_wait_drop(const char* why)
                 cut_starts_.push_back(h->e);
         }
         held_.erase(first, held_.end());
+        if (held_seg_ >= (int)pan_wait_.held)
+            held_seg_ = -1;
         if (touch) {
             held_drop_ = held_drop_ || finger_;
             cancel_touch();

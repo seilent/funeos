@@ -144,7 +144,7 @@ named() {
 }
 
 live() {
-    named "$1" funeos-cardfw
+    named "$1" funeos-cardfw funeos
 }
 
 sweep() {
@@ -744,8 +744,11 @@ cmd_kept() {
     [ $# = 2 ] && board_ok "$b" || usage
     rec_read "$c/$b.upt.k" "$b" 5 || return 1
     [ "$kbuild" != "$2" ] || return 1
-    m=$(md5of "$c/$b.upt") || return 1
-    [ "$m" = "$kmd5" ]
+    m=$(md5of "$c/$b.upt")
+    [ "$m" != "$kmd5" ] || return 0
+    [ "$(md5of "$c/$ktwin")" = "$kmd5" ] || return 1
+    say "twin $ktwin"
+    return 3
 }
 
 cmd_mark() {

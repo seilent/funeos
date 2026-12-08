@@ -41,6 +41,7 @@ bool card_same(const CardId& a, const CardId& b);
 std::string card_text(const CardId& c);
 bool card_parse(const std::string& text, CardId& c);
 int card_sample(const std::string& dir, const std::string& card_root);
+void cardfw_hold(bool on);
 uint64_t card_need(const std::string& dir, uint64_t floor, uint64_t margin);
 uint64_t cards_need(const std::string& data_dir);
 uint64_t slot_reserve(const std::string& data_dir, bool pkg);

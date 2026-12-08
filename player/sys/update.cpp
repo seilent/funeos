@@ -415,7 +415,7 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
         m.name = j.name;
         m.size = (int64_t)fs.st_size;
         m.mtime = (int64_t)fs.st_mtime;
-        m.root = true;
+        m.root = j.name == board::kUpdateFile;
         m.title = fw_shown(m.version, m.build, m.name);
         d.ok = m.cls != FwClass::Hidden && fw_check(path, j.seq, m, cancel) == UptCheck::Ok;
         break;

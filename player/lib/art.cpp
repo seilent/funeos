@@ -25,6 +25,7 @@
 #include "../core/jpeg.h"
 #include "../core/log.h"
 #include "../core/memledger.h"
+#include "../sys/fwid.h"
 #include "../sys/update.h"
 #include "bootlogo.h"
 #include "cards.h"
@@ -2601,36 +2602,11 @@ bool lower_hex32(const std::string& s)
     return s.size() == 32 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
 
-bool kept_record(const std::string& root)
+bool k_file(const std::string& root)
 {
-    const std::string bn = board::kName, pre = std::string(board::kUpdateFile) + ".", p = root + "/" + pre + "k";
+    const std::string bn = board::kName;
     struct stat st;
-    std::vector<uint8_t> b;
-    if ((bn != "v1" && bn != "r1") || lstat(p.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size >= 256 ||
-        !read_file(p, b, 255))
-        return false;
-    std::string t(b.begin(), b.end());
-    if (t.empty() || t.find('\n') != t.size() - 1)
-        return false;
-    t.pop_back();
-    std::vector<std::string> f;
-    for (size_t a = 0;;) {
-        size_t e = t.find(' ', a);
-        f.push_back(t.substr(a, e == std::string::npos ? e : e - a));
-        if (e == std::string::npos)
-            break;
-        a = e + 1;
-    }
-    if (f.size() != 5)
-        return false;
-    const std::string& twin = f[2];
-    if (twin.size() <= pre.size() + 4 || twin.compare(0, pre.size(), pre) != 0 ||
-        twin.compare(twin.size() - 4, 4, ".bak") != 0)
-        return false;
-    std::string mid = twin.substr(pre.size(), twin.size() - pre.size() - 4);
-    return f[0] == bn && lower_hex32(f[1]) && lower_hex32(f[3]) && lower_hex32(f[4]) &&
-           mid.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-") ==
-               std::string::npos;
+    return (bn == "v1" || bn == "r1") && lstat((root + "/" + board::kUpdateFile + ".k").c_str(), &st) == 0;
 }
 
 bool kernel_keeps_card()
@@ -2641,6 +2617,94 @@ bool kernel_keeps_card()
                std::string(b.begin(), b.end()).find("\tboot\t") != std::string::npos;
     }();
     return keep;
+}
+
+std::string sent_record(const std::string& root)
+{
+    return root + "/funeos-firmware/." + board::kName + ".sent";
+}
+
+bool sent_read(const std::string& root, std::string& name, std::string& md5)
+{
+    std::vector<uint8_t> b;
+    if (!read_file(sent_record(root), b, 255, O_NOFOLLOW | O_NONBLOCK))
+        return false;
+    std::string t(b.begin(), b.end()), pre = std::string(board::kName) + "-";
+    size_t sp = t.find(' ');
+    if (t.empty() || t.find('\n') != t.size() - 1 || sp == std::string::npos)
+        return false;
+    name = t.substr(0, sp);
+    md5 = t.substr(sp + 1, t.size() - sp - 2);
+    return name.size() > pre.size() + 4 && name.compare(0, pre.size(), pre) == 0 &&
+           name.compare(name.size() - 4, 4, ".upt") == 0 && fw_name_ok(name) && lower_hex32(md5);
+}
+
+void lock_rm(const std::string& dir)
+{
+    if (DIR* d = opendir(dir.c_str())) {
+        while (dirent* e = readdir(d))
+            if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0)
+                unlink((dir + "/" + e->d_name).c_str());
+        closedir(d);
+    }
+    rmdir(dir.c_str());
+}
+
+bool card_lock()
+{
+    std::string lk = kWebCardfwLock, me = std::to_string(getpid()), line = me + "\n";
+    for (int i = 0; i < 2; i++) {
+        if (mkdir(lk.c_str(), 0755) == 0) {
+            if (write_atomic(lk + "/pid", line.data(), line.size(), lk + "/pid." + me))
+                return true;
+            lock_rm(lk);
+            fprintf(stderr, "funeos: card writer lock not written\n");
+            return false;
+        }
+        if (errno != EEXIST)
+            return false;
+        std::string p = trim(read_small(lk + "/pid"));
+        struct stat st;
+        if (web_cardfw_held(lk) ||
+            (p.empty() && (lstat(lk.c_str(), &st) != 0 || (int64_t)st.st_mtime > (int64_t)time(nullptr) - 120)))
+            return false;
+        std::string s = lk + ".stale." + me;
+        if (rename(lk.c_str(), s.c_str()) != 0)
+            return false;
+        if (trim(read_small(s + "/pid")) != p) {
+            if (lstat(lk.c_str(), &st) != 0)
+                rename(s.c_str(), lk.c_str());
+            return false;
+        }
+        lock_rm(s);
+        fprintf(stderr, "funeos: stale card writer lock of %s removed\n", p.empty() ? "no pid" : p.c_str());
+    }
+    return false;
+}
+
+void card_unlock()
+{
+    std::string lk = kWebCardfwLock;
+    if (trim(read_small(lk + "/pid")) == std::to_string(getpid()))
+        lock_rm(lk);
+}
+
+bool cardfw_counts()
+{
+    static const bool counts = [] {
+        std::vector<uint8_t> b;
+        bool on = read_file("/usr/libexec/funeos-cardfw", b, 1u << 20, O_NOFOLLOW) &&
+                  std::string(b.begin(), b.end()).find("    named \"$1\" funeos-cardfw funeos\n") != std::string::npos;
+        if (!on)
+            fprintf(stderr, "funeos: cardfw does not count the player, sent images stored with no card writer lock\n");
+        return on;
+    }();
+    return counts;
+}
+
+bool same_file(const struct stat& a, const struct stat& b)
+{
+    return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size && a.st_mtime == b.st_mtime;
 }
 
 }
@@ -2655,7 +2719,74 @@ bool ArtService::upd_other() const
 
 bool ArtService::upd_kept() const
 {
-    return (upd_floor_.load() == 0 && kept_record(card_root_)) || kernel_keeps_card();
+    return kernel_keeps_card();
+}
+
+std::string ArtService::upd_dst(const std::string& version, const std::string& sig) const
+{
+    if (!k_file(card_root_))
+        return card_root_ + "/" + board::kUpdateFile;
+    std::string dir = card_root_ + "/funeos-firmware", name, sum;
+    std::string own = std::string(board::kName) + "-" + version + ".upt";
+    if (!fw_name_ok(own))
+        return "";
+    std::vector<uint8_t> held;
+    if (!sig.empty() && sent_read(card_root_, name, sum) &&
+        read_file(dir + "/" + name + ".sig", held, sig::kFwStatementMax, O_NOFOLLOW | O_NONBLOCK) &&
+        std::string(held.begin(), held.end()) == sig)
+        return dir + "/" + name;
+    return dir + "/" + own;
+}
+
+void ArtService::sent_clean()
+{
+    sent_due_ = false;
+    std::string name, sum, dir = card_root_ + "/funeos-firmware";
+    if (!board::kRescue || card_root_.empty())
+        return;
+    if (upd_hold_.load() || upd_.active || copy_.on) {
+        sent_due_ = true;
+        return;
+    }
+    if (!sent_read(card_root_, name, sum))
+        return;
+    static const std::string run = trim(read_small("/etc/funeos/build"));
+    std::string f = dir + "/" + name, got;
+    struct stat fs, now;
+    bool have = lstat(f.c_str(), &fs) == 0;
+    if (!have && errno != ENOENT) {
+        sent_due_ = true;
+        return;
+    }
+    if (have) {
+        FwImage m = fw_identify(f, board::kName, 0);
+        uint8_t sha[sig::kShaLen];
+        UpdCode r = m.id && !run.empty() && m.build == run ? upd_sums(f, got, sha) : UpdCode::BadValue;
+        if (r == UpdCode::Busy)
+            sent_due_ = true;
+        if (r != UpdCode::Ok || got != sum)
+            return;
+    }
+    bool lock = cardfw_counts();
+    if (lock && !card_lock()) {
+        sent_due_ = true;
+        return;
+    }
+    cardfw_hold(true);
+    bool same = have ? lstat(f.c_str(), &now) == 0 && same_file(fs, now)
+                     : lstat(f.c_str(), &now) != 0 && errno == ENOENT;
+    bool done = same &&
+                (!have || ((unlink((f + ".sig").c_str()) == 0 || errno == ENOENT) && fsync_dir(dir) &&
+                           unlink(f.c_str()) == 0 && fsync_dir(dir))) &&
+                unlink(sent_record(card_root_).c_str()) == 0 && fsync_dir(dir);
+    int err = errno;
+    cardfw_hold(false);
+    if (lock)
+        card_unlock();
+    if (done)
+        log_info("funeos: funeos-firmware/%s %s, its record removed\n", name.c_str(), have ? "runs, removed" : "gone");
+    else if (same)
+        fprintf(stderr, "funeos: funeos-firmware/%s not removed: %s\n", name.c_str(), strerror(err));
 }
 
 void ArtService::upd_spoil(Upd& u)
@@ -2917,7 +3048,9 @@ UpdCode ArtService::upd_begin(const UpdJob& j, UpdDone& d)
     }
     if (sig::check_seq(st, upd_floor_.load()) != sig::FwCheck::Ok)
         return UpdCode::Older;
-    std::string base = upd_dir() + "/" + board::kUpdateFile, dst = card_root_ + "/" + board::kUpdateFile;
+    std::string base = upd_dir() + "/" + board::kUpdateFile, dst = upd_dst(st.version, j.sig);
+    if (dst.empty())
+        return UpdCode::Signature;
     std::string part = base + ".part", inf = base + ".inf", sigp = base + ".sig.part";
     std::string want = std::to_string(j.size) + " " + j.md5 + " " + hash + "\n";
     std::vector<uint8_t> held;
@@ -3024,10 +3157,11 @@ UpdCode ArtService::upd_sums(const std::string& path, std::string& md5, uint8_t*
     return code;
 }
 
-UpdCode ArtService::upd_store(const std::string& sig)
+UpdCode ArtService::upd_store(const std::string& sig, const std::string& md5, std::string& dst)
 {
+    if (dst.empty())
+        return UpdCode::Signature;
     std::string base = upd_dir() + "/" + board::kUpdateFile, part = base + ".part";
-    std::string dst = card_root_ + "/" + board::kUpdateFile;
     errno = 0;
     int fd = ::open(part.c_str(), O_WRONLY | O_CLOEXEC);
     bool ok = fd >= 0 && fsync(fd) == 0;
@@ -3040,11 +3174,63 @@ UpdCode ArtService::upd_store(const std::string& sig)
     }
     if (ok && upd_hold_.load())
         return UpdCode::Busy;
-    ok = ok && write_atomic(dst + ".sig", sig.data(), sig.size());
-    if (ok && upd_hold_.load())
+    std::string dir = dir_of(dst), was, sum, old;
+    bool slot = dir != card_root_;
+    struct stat os, ds;
+    if (slot && sent_read(card_root_, was, sum) && lstat((dir + "/" + was).c_str(), &os) == 0 &&
+        S_ISREG(os.st_mode)) {
+        std::string got;
+        uint8_t sha[sig::kShaLen];
+        UpdCode r = upd_sums(dir + "/" + was, got, sha);
+        if (r == UpdCode::Busy)
+            return r;
+        if (r == UpdCode::Ok && got == sum)
+            old = dir + "/" + was;
+    }
+    bool lock = board::kRescue && cardfw_counts();
+    if (upd_hold_.load() || (lock && !card_lock()))
         return UpdCode::Busy;
+    if (!slot && k_file(card_root_)) {
+        if (lock)
+            card_unlock();
+        return UpdCode::Busy;
+    }
+    if (board::kRescue)
+        cardfw_hold(true);
+    if (slot && lstat(dir.c_str(), &ds) != 0) {
+        ok = (mkdir(dir.c_str(), 0755) == 0 || errno == EEXIST) && fsync_dir(card_root_);
+    } else if (slot && !S_ISDIR(ds.st_mode)) {
+        fprintf(stderr, "funeos: %s is not a folder, %s not stored\n", dir.c_str(), base_of(dst).c_str());
+        errno = ENOTDIR;
+        ok = false;
+    }
+    if (ok && !old.empty() && lstat(old.c_str(), &ds) == 0 && same_file(os, ds))
+        ok = (unlink((old + ".sig").c_str()) == 0 || errno == ENOENT) && fsync_dir(dir) && unlink(old.c_str()) == 0 &&
+             fsync_dir(dir);
+    auto taken = [&ds](const std::string& p) {
+        return lstat(p.c_str(), &ds) == 0 || lstat((p + ".sig").c_str(), &ds) == 0 ||
+               lstat((p + ".sig.bad").c_str(), &ds) == 0;
+    };
+    std::string stem = dst.substr(0, dst.size() - 4);
+    for (int n = 2; ok && slot && taken(dst); n++) {
+        if (n == 100) {
+            fprintf(stderr, "funeos: no free name for %s in funeos-firmware\n", base_of(stem).c_str());
+            ok = false;
+        }
+        dst = stem + "-" + std::to_string(n) + ".upt";
+    }
+    std::string line = base_of(dst) + " " + md5 + "\n", sigd = dst + ".sig";
+    ok = ok && (!slot || write_atomic(sent_record(card_root_), line.data(), line.size()));
+    ok = ok && (unlink(sigd.c_str()) == 0 || errno == ENOENT) && fsync_dir(dir);
     ok = ok && rename(part.c_str(), dst.c_str()) == 0;
+    if (ok && !fsync_dir(dir))
+        fprintf(stderr, "funeos: %s not synced\n", dir.c_str());
+    ok = ok && write_atomic(sigd, sig.data(), sig.size());
     UpdCode code = ok ? UpdCode::Ok : errno == EROFS ? UpdCode::ReadOnly : UpdCode::WriteError;
+    if (board::kRescue)
+        cardfw_hold(false);
+    if (lock)
+        card_unlock();
     if (ok) {
         unlink((base + ".inf").c_str());
         unlink((base + ".sig.part").c_str());
@@ -3091,12 +3277,13 @@ void ArtService::upd_recover()
                 sig::check_fw(st, board::kName, (uint64_t)st_part.st_size) == sig::FwCheck::Ok &&
                 (upd_verifies_++, sig::verify_fw(st) == sig::FwCheck::Ok) && memcmp(st.sha, sha, sizeof sha) == 0 &&
                 sig::check_seq(st, upd_floor_.load()) == sig::FwCheck::Ok;
-    if (!good) {
+    std::string dst = good ? upd_dst(st.version, "") : "";
+    if (dst.empty()) {
         fprintf(stderr, "funeos: update part at full length fails its check, dropped\n");
         upd_drop(upd_);
         return;
     }
-    if (upd_store(sig) == UpdCode::Ok)
+    if (upd_store(sig, md5, dst) == UpdCode::Ok)
         log_info("funeos: update part at full length checked and stored\n");
 }
 
@@ -3483,12 +3670,14 @@ void ArtService::upd_job(UpdJob& j)
             upd_spoil(upd_);
         } else if (!upd_.stored.empty()) {
             log_info("funeos: %s already stored, confirmed\n", upd_.stored.c_str());
-            d.name = board::kUpdateFile;
+            d.name = upd_.stored.substr(card_root_.size() + 1);
         } else {
-            d.code = upd_store(upd_.sig);
-            d.name = board::kUpdateFile;
-            if (d.code == UpdCode::Ok)
+            std::string dst = upd_dst(upd_.st.version, "");
+            d.code = upd_store(upd_.sig, upd_.md5, dst);
+            if (d.code == UpdCode::Ok) {
+                d.name = dst.substr(card_root_.size() + 1);
                 upd_.bad.clear();
+            }
         }
         upd_.active = false;
     }
@@ -7420,6 +7609,8 @@ void ArtService::run()
                 upd_sweep();
                 upd_recover();
             }
+            if (sweep || sent_due_)
+                sent_clean();
             stat_card();
         } else if (task == 7) {
             upd_job(uj);

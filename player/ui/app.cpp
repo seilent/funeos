@@ -9586,7 +9586,7 @@ void App::pl_done(const PlDone& d, int64_t now)
         break;
     case PlJob::Image:
         if (!d.ok) {
-            toast_.show(now, "update failed", std::string(board::kUpdateFile) + " did not check");
+            toast_.show(now, "update failed", base_of(m.name) + " did not check");
         } else if (m.lines_bad || fw_name(m.version, "", "") != m.version) {
             toast_.show(now, m.title + " not installed", "file damaged");
         } else if (d.list.k_bad) {

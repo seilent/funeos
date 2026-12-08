@@ -793,9 +793,11 @@ private:
     void upd_busy(const UpdJob& j);
     UpdCode upd_begin(const UpdJob& j, UpdDone& d);
     UpdCode upd_sums(const std::string& path, std::string& md5, uint8_t* sha);
-    UpdCode upd_store(const std::string& sig);
+    UpdCode upd_store(const std::string& sig, const std::string& md5, std::string& dst);
     bool upd_other() const;
     bool upd_kept() const;
+    std::string upd_dst(const std::string& version, const std::string& sig) const;
+    void sent_clean();
     void upd_recover();
     std::string upd_dir() const { return card_dir_ + "/update"; }
     void upd_sweep();
@@ -983,7 +985,7 @@ private:
     std::atomic<uint32_t> upd_mark_{0}, upd_ack_{0};
     void upd_acked(uint32_t mark);
     std::atomic<uint32_t> upd_floor_{sig::running_seq()}, upd_verifies_{0};
-    bool upd_sweep_ = true;
+    bool upd_sweep_ = true, sent_due_ = false;
     uint64_t upd_reserve_ = kUpdReserve;
     int64_t upd_free_ = -1;
     std::deque<GetJob> gets_;

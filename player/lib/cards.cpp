@@ -220,13 +220,24 @@ uint64_t card_floor(const std::string& data_dir, const std::string& dir, uint64_
     return card_need(dir, floor, margin) + slot_reserve(data_dir, pkg);
 }
 
+namespace {
+
+std::atomic<bool> cardfw_here{false};
+
+}
+
+void cardfw_hold(bool on) { cardfw_here = on; }
+
 bool web_cardfw_held(const std::string& lock, const std::string& proc)
 {
     struct stat st;
+    if (cardfw_here.load())
+        return true;
     if (lstat(lock.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
         return false;
     std::string pid = trim(read_small(lock + "/pid"));
-    if (pid.empty() || pid.find_first_not_of("0123456789") != std::string::npos)
+    if (pid.empty() || pid.find_first_not_of("0123456789") != std::string::npos ||
+        pid.find_first_not_of('0') == std::string::npos)
         return false;
     std::vector<uint8_t> raw;
     if (!read_file(proc + "/" + pid + "/cmdline", raw, 4096))
@@ -243,7 +254,7 @@ bool web_cardfw_held(const std::string& lock, const std::string& proc)
         at = b;
     }
     for (const std::string& w : words)
-        if (base_of(w) == "funeos-cardfw")
+        if (base_of(w) == "funeos-cardfw" || base_of(w) == "funeos")
             return true;
     return false;
 }

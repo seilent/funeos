@@ -113,6 +113,7 @@ mw=
 hbs=
 st=0
 kept=
+ktwin=
 dlm=
 rbin=$r/usr/bin/funeos-rescue
 rmode=0
@@ -1399,6 +1400,16 @@ fix_words() {
         echo "hold power for 12 s to restart"
         return 0
     fi
+    if [ -n "$ktwin" ]; then
+        echo "to reinstall, copy $ktwin"
+        if [ -e "$sd/$board.upt.sig" ]; then
+            echo "to $board.upt, delete $board.upt.sig"
+        else
+            echo "on the card to $board.upt"
+        fi
+        echo "then hold volume up at power on"
+        return 0
+    fi
     if [ $fam = dx160 ]; then
         echo "reinstall from a computer"
     elif [ $fam = a105 ]; then
@@ -1728,10 +1739,21 @@ cardfw_net() {
 }
 
 kept_k() {
-    local o=$t/funeos.cardfw.kept
+    local o=$t/funeos.cardfw.kept rc=0 l w n
+    ktwin=
     [ -f "$r/usr/libexec/funeos-cardfw" ] && [ -n "$build" ] || return 1
     true > "$o"
-    bounded_run 60 say "$o" : sh "$r/usr/libexec/funeos-cardfw" -c "$1" kept "$board" "$build" || return 1
+    bounded_run 60 say "$o" : sh "$r/usr/libexec/funeos-cardfw" -c "$1" kept "$board" "$build" || rc=$?
+    if [ $rc = 3 ]; then
+        while read -r l w n; do
+            [ "$l $w" = "cardfw: twin" ] || continue
+            case $n in "$board".upt.*.bak) ;; *) continue ;; esac
+            case ${n#"$board".upt.} in *[!A-Za-z0-9._+-]*) continue ;; esac
+            ktwin=$n
+        done < "$o"
+        return 1
+    fi
+    [ $rc = 0 ] || return 1
     kept=1
 }
 

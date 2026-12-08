@@ -87,7 +87,7 @@ struct FrameRec {
 static_assert(sizeof(FrameRec) == 16, "a frame record is 16 bytes");
 
 struct FrameShown {
-    uint16_t dt, w;
+    uint16_t dt, w, p;
 };
 
 struct FrameRun {
@@ -302,7 +302,7 @@ struct FrameRing {
         r.w_max = std::max(r.w_max, v);
     }
 
-    bool stamp(FrameRun& r, int64_t at, uint64_t w_us, bool rec)
+    bool stamp(FrameRun& r, int64_t at, uint64_t w_us, uint64_t p_us, bool rec)
     {
         if (r.shown_n == (uint32_t)FrameRun::kShown) {
             r.shown_drop++;
@@ -317,6 +317,7 @@ struct FrameRing {
         FrameShown& s = r.shown[r.shown_n++];
         s.dt = (uint16_t)std::min<int64_t>(a - r.shown_last, UINT16_MAX);
         s.w = (uint16_t)std::min<uint64_t>(w_us / 100, UINT16_MAX);
+        s.p = (uint16_t)std::min<uint64_t>(p_us / 100, UINT16_MAX);
         r.shown_last += s.dt;
         return true;
     }
@@ -437,11 +438,11 @@ struct FrameRing {
         } else if (!later) {
             f.flags |= kRecShown;
             w(r, f.work_us);
-            bool st = stamp(r, t1, f.work_us, false);
+            bool st = stamp(r, t1, f.work_us, 0, false);
             none_at(r, st, interval(r, &f, t1, idle_gen, none_gen, input));
             if (mv) {
                 w(*mv, f.work_us);
-                st = stamp(*mv, t1, f.work_us, false);
+                st = stamp(*mv, t1, f.work_us, 0, false);
                 none_at(*mv, st, interval(*mv, nullptr, t1, idle_gen, none_gen, input));
             }
         } else if (!held) {
@@ -493,10 +494,10 @@ struct FrameRing {
             f.post_us = us_of(post);
             f.flags |= kRecShown;
             w(r, (uint64_t)f.work_us + f.post_us);
-            bool st = stamp(r, d.end_ns, (uint64_t)f.work_us + f.post_us, true);
+            bool st = stamp(r, d.end_ns, (uint64_t)f.work_us + f.post_us, f.post_us, true);
             if (mv) {
                 w(*mv, (uint64_t)f.work_us + f.post_us);
-                bool mst = stamp(*mv, d.end_ns, (uint64_t)f.work_us + f.post_us, true);
+                bool mst = stamp(*mv, d.end_ns, (uint64_t)f.work_us + f.post_us, f.post_us, true);
                 none_at(*mv, mst, interval(*mv, nullptr, d.end_ns, e.idle, e.none, e.input));
             }
             if (r.last_end < 0 && begin_ms >= 0 && begin_ms != begin_seen && !strcmp(names[r.label], begin_label)) {
@@ -630,11 +631,11 @@ struct FrameRing {
         k = k < 0 ? 0 : (size_t)k >= n ? (int)n - 1 : k;
         uint32_t at = 0;
         for (uint32_t i = 0; i < r.shown_n; i++) {
-            uint32_t wt = r.shown[i].w;
+            uint32_t wt = r.shown[i].w, pt = r.shown[i].p;
             at += r.shown[i].dt;
             bool none = r.shown_none[i / 32] >> (i % 32) & 1;
-            int v = snprintf(b + k, n - (size_t)k, " +%u.%u w%u.%u%s", at / 10, at % 10, wt / 10, wt % 10,
-                             none ? " none" : "");
+            int v = snprintf(b + k, n - (size_t)k, " +%u.%u w%u.%u p%u.%u%s", at / 10, at % 10, wt / 10, wt % 10,
+                             pt / 10, pt % 10, none ? " none" : "");
             k += v < 0 ? 0 : (size_t)v >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : v;
         }
         return k;
@@ -670,7 +671,7 @@ struct FrameRing {
             else
                 log_info("%s\n", b);
             if (r.shown_n) {
-                char t[FrameRun::kShown * 24 + 160];
+                char t[FrameRun::kShown * 32 + 160];
                 times_line(r, t, sizeof t);
                 if (times_sink)
                     times_sink(t);

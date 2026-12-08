@@ -56,7 +56,8 @@ public:
     std::function<int(int, const char*, const char*, bool)> rename_at = rename_list;
     void set_batch_hook(std::function<void(const char*, const std::string&)> f) { batch_hook_ = std::move(f); }
     uint64_t call(std::function<void()> fn);
-    uint64_t call(const std::string& path, std::function<void()> fn, std::function<void()> failed);
+    uint64_t call(const std::string& path, std::function<void()> fn, std::function<void()> failed,
+                  bool gated = true);
     uint64_t write_new(const std::string& dir, const std::string& base, const std::string& ext, std::vector<uint8_t> data);
     uint64_t write_dir(const std::string& dir, const std::string& base, PersistFiles files);
     std::vector<PersistMade> take_made(const std::vector<uint64_t>& seqs);
@@ -78,7 +79,7 @@ public:
 private:
     struct Job {
         std::string path, tmp, keep, dir, base, ext;
-        bool unlink = false, made = false, tree = false;
+        bool unlink = false, made = false, tree = false, ungated = false;
         mode_t mode = 0644;
         std::function<void()> fn, failed;
         PersistFiles files;
@@ -126,7 +127,7 @@ private:
     std::atomic<pid_t> tid_{0};
 };
 
-void remove_tmp(const std::string& dir);
+bool remove_tmp(const std::string& dir);
 std::string write_new_file(const std::string& dir, const std::string& base, const std::string& ext,
                            const std::vector<uint8_t>& data, int& err);
 std::string commit_dir(const std::string& tmp, const std::string& base, int& err,

@@ -1551,6 +1551,18 @@ bool fat_tree_image(const std::string& path, const std::atomic<bool>* cancel, Tr
     return ok;
 }
 
+namespace {
+
+int device_miss(const std::string& root, const std::string& src)
+{
+    struct stat rs, ds;
+    if (stat(root.c_str(), &rs) != 0 || stat(src.c_str(), &ds) != 0)
+        return errno;
+    return S_ISBLK(ds.st_mode) && ds.st_rdev == rs.st_dev ? 0 : -1;
+}
+
+}
+
 bool fat_tree_mounted(const std::string& root, const std::string& src, const std::string& opts,
                       const std::atomic<bool>* cancel, TreePass& out, const FatTreeOpts& o)
 {
@@ -1579,9 +1591,7 @@ bool fat_tree_mounted(const std::string& root, const std::string& src, const std
         return false;
     }
     out.env = kept + "\n" + u.release + " " + u.version + "\n" + std::to_string(tz.tz_minuteswest);
-    struct stat rs, ds;
-    if (stat(root.c_str(), &rs) != 0 || stat(src.c_str(), &ds) != 0 || !S_ISBLK(ds.st_mode) ||
-        ds.st_rdev != rs.st_dev) {
+    if (device_miss(root, src)) {
         out.why = "device";
         return false;
     }
@@ -1611,6 +1621,38 @@ bool fat_tree_mounted(const std::string& root, const std::string& src, const std
     bool ok = fat_tree_fd(fd, size, cancel, out, o);
     close(fd);
     return ok;
+}
+
+bool fat_flush_mounted(const std::string& root, const std::string& src, int64_t* dev_ms, int64_t* sync_ms,
+                       std::string* why)
+{
+    if (int e = device_miss(root, src)) {
+        *why = e < 0 ? std::string("device: the root is on another device") : std::string("device: ") + strerror(e);
+        return false;
+    }
+    int64_t t0 = now_ms();
+    int fd = open(src.c_str(), O_RDONLY | O_CLOEXEC);
+    bool ok = fd >= 0 && fsync(fd) == 0;
+    int e = ok ? 0 : errno;
+    if (fd >= 0)
+        close(fd);
+    *dev_ms = now_ms() - t0;
+    if (!ok) {
+        *why = std::string("device: ") + strerror(e);
+        return false;
+    }
+    t0 = now_ms();
+    int dfd = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    ok = dfd >= 0 && syncfs(dfd) == 0;
+    e = ok ? 0 : errno;
+    if (dfd >= 0)
+        close(dfd);
+    *sync_ms = now_ms() - t0;
+    if (!ok) {
+        *why = std::string("syncfs: ") + strerror(e);
+        return false;
+    }
+    return true;
 }
 
 }

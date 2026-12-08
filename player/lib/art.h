@@ -431,6 +431,18 @@ struct DecodeDone {
     size_t arena_peak = 0;
 };
 
+struct ArtFlush {
+    int64_t dev_ms = 0, sync_ms = 0;
+    bool ran = false;
+    std::string why;
+};
+
+struct ArtFlushLeft {
+    std::atomic<bool> failed{false}, said{false};
+};
+
+using ArtFlushFn = std::function<bool(ArtFlush& out)>;
+
 long cover_need_kb(int w, int h);
 long ground_need_kb(int w, int h, bool frame);
 long mv_need_kb(int w, int h);
@@ -639,6 +651,7 @@ public:
         writer_ = writer_mark;
         dev_ = dev_dir;
     }
+    void set_card_flush(ArtFlushFn fn) { flush_ = std::move(fn); }
     bool card(uint32_t& free_mib, uint32_t& total_mib);
     long peak_anon_kb() const { return peak_anon_.load(); }
     void mem_regions(std::vector<MemRegion>& out);
@@ -816,6 +829,8 @@ private:
     void log_timing(int64_t now, bool all);
     void walk_line(bool done, size_t walked, size_t dirs, bool sum = false, bool failed = false);
     bool pass_a();
+    void batch_turn(bool idle = false);
+    void batch_flush();
 
     std::string root_, data_, card_root_, card_dir_, card_id_;
     uint32_t card_free_ = 0, card_total_ = 0;
@@ -1018,6 +1033,10 @@ private:
     TreePassFn pass_;
     std::string writer_, dev_, sum_path_, pass_why_;
     bool pass_due_ = false;
+    ArtFlushFn flush_;
+    ArtChanges batch_;
+    int64_t batch_at_ = 0;
+    std::shared_ptr<ArtFlushLeft> batch_left_ = std::make_shared<ArtFlushLeft>();
     std::atomic<uint32_t> gen_{0}, ack_{0}, mount_{0};
     std::atomic<pid_t> tid_{0};
     bool bd_raised_ = false;

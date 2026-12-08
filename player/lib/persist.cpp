@@ -669,12 +669,13 @@ uint64_t Persist::call(std::function<void()> fn)
     return push(std::move(j));
 }
 
-uint64_t Persist::call(const std::string& path, std::function<void()> fn, std::function<void()> failed)
+uint64_t Persist::call(const std::string& path, std::function<void()> fn, std::function<void()> failed, bool gated)
 {
     Job j;
     j.path = path;
     j.fn = std::move(fn);
     j.failed = std::move(failed);
+    j.ungated = !gated;
     return push(std::move(j));
 }
 
@@ -698,7 +699,7 @@ void Persist::run()
         bool ok = true;
         PersistMade made{j.seq, "", 0};
         if (j.fn && !j.path.empty()) {
-            bool gated = (bool)card_begin_;
+            bool gated = card_begin_ && !j.ungated;
             if (gated && !card_begin_()) {
                 ok = gated = false;
                 fprintf(stderr, "funeos: persist %s waited for the computer's card writes\n", j.path.c_str());
@@ -777,17 +778,19 @@ void Persist::run()
     }
 }
 
-void remove_tmp(const std::string& dir)
+bool remove_tmp(const std::string& dir)
 {
     DIR* d = opendir(dir.c_str());
     if (!d)
-        return;
+        return false;
+    bool any = false;
     while (dirent* e = readdir(d)) {
         size_t n = strlen(e->d_name);
-        if (n > 4 && strcmp(e->d_name + n - 4, ".tmp") == 0)
-            unlink((dir + "/" + e->d_name).c_str());
+        if (n > 4 && strcmp(e->d_name + n - 4, ".tmp") == 0 && unlink((dir + "/" + e->d_name).c_str()) == 0)
+            any = true;
     }
     closedir(d);
+    return any;
 }
 
 std::string write_new_file(const std::string& dir, const std::string& base, const std::string& ext,

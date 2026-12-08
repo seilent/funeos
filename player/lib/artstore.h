@@ -104,6 +104,17 @@ struct ArtOptions {
     std::function<bool(const std::string&)> card_mount;
 };
 
+struct ArtChanges {
+    uint32_t files = 0;
+    uint64_t bytes = 0;
+    void wrote(uint64_t n)
+    {
+        files++;
+        bytes += n;
+    }
+    bool any() const { return files || bytes; }
+};
+
 enum class Rebuild { Complete, Cut, Incomplete, Failed };
 enum class ArtWalk { Full, Partial, Confirmed };
 
@@ -196,6 +207,7 @@ public:
     const std::vector<uint64_t>& blocks();
     uint32_t drop_svc(const std::string& source);
     void fail_mkdirs(std::function<int(const std::string&)> f) { fail_mkdirs_ = std::move(f); }
+    void take_changes(ArtChanges& into);
 
 private:
     struct Part {
@@ -214,11 +226,13 @@ private:
     bool exists_any(const std::string& path);
     bool stat_any(const std::string& path, ArtStat& st);
     bool touch_any(const std::string& path, int64_t seconds);
-    void remove_file(const std::string& path);
+    void remove_file(const std::string& path, bool now = true);
+    void remove_dir(const std::string& path);
+    void sync_gone();
     int64_t file_mtime(const std::string& path);
     std::string shown_path(std::string path) const;
     Part* part(uint64_t key, bool full);
-    void drop_part(uint64_t key, bool full);
+    void drop_part(uint64_t key, bool full, bool now = true);
     bool make_dirs(const std::string& path);
     void load_blocks();
     void save_blocks();
@@ -286,6 +300,8 @@ private:
     bool bans_loaded_ = false, bans_bad_ = false;
     std::string error_;
     bool ours_ = false;
+    ArtChanges changes_;
+    std::string gone_;
 };
 
 }

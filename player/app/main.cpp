@@ -17,6 +17,7 @@
 #include <string>
 #include <poll.h>
 #include <sys/epoll.h>
+#include <sys/mount.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/signalfd.h>
@@ -102,7 +103,6 @@
 #include <fcntl.h>
 #include <mutex>
 #include <sys/eventfd.h>
-#include <sys/mount.h>
 
 #include "../bt/spawn.h"
 #include "../sys/a105update.h"
@@ -11909,6 +11909,16 @@ bool card_tree_pass(const std::string& root, const std::atomic<bool>* cancel, Tr
     return fat_tree_mounted(root, m.src, m.opts, cancel, out, o);
 }
 
+bool card_flush(const std::string& root, ArtFlush& out)
+{
+    MountLine m;
+    if (!find_mount(read_small("/proc/mounts"), root, &m) || (m.type != "vfat" && m.type != "exfat") ||
+        (mount_opts(m.opts).flags & MS_RDONLY))
+        return true;
+    out.ran = true;
+    return fat_flush_mounted(root, m.src, &out.dev_ms, &out.sync_ms, &out.why);
+}
+
 int run_scan(int argc, char** argv)
 {
     if (argc < 4) {
@@ -12489,6 +12499,7 @@ int main(int argc, char** argv)
             return card_tree_pass(root, cancel, out, std::move(o));
         };
         art.set_tree_pass(store_pass, so.writer_mark, dirs.dev);
+        art.set_card_flush([root = dirs.root](ArtFlush& out) { return card_flush(root, out); });
     }
     bool scan_now = env("FUNEOS_NO_SCAN", "0") == "0";
     card_up = sys && sys->sd_state() == SdState::Mounted;

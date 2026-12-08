@@ -56,6 +56,9 @@ bool jpeg_space(J_COLOR_SPACE s) { return kJpegSpaces >> s & 1u; }
 constexpr int64_t kWalkEveryNs = 200000000;
 constexpr int64_t kLateNs = 500000000;
 constexpr int64_t kSlowJobNs = 300000000;
+constexpr int64_t kArtBatchMs = 2000;
+constexpr uint64_t kArtBatchBytes = 1u << 20;
+constexpr uint32_t kArtBatchFiles = 64;
 constexpr size_t kThumbHead = 40;
 constexpr size_t kSrcBuf = 16 * 1024;
 constexpr uint32_t kTileBg = tok::color_tile;
@@ -1818,6 +1821,12 @@ void ArtService::stop()
         th_.join();
     if (sync_)
         flush_same();
+    if (flush_ && persist_) {
+        if (artists_)
+            store_.take_changes(batch_);
+        if (batch_at_ || batch_.any() || batch_left_->failed.load())
+            batch_flush();
+    }
     if (efd_ >= 0) {
         ::close(efd_);
         efd_ = -1;
@@ -5306,7 +5315,8 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
                     ::close(fd);
                     return Draw::Ok;
                 }
-                unlink(rp.c_str());
+                if (unlink(rp.c_str()) == 0)
+                    fsync_dir(dir_of(rp));
             }
         }
         RenderCtx ctx{this, key, want, dr.crc, dr.fx, dr.fy, first, 0, CutWhy::None};
@@ -6228,7 +6238,8 @@ ArtService::RowCode ArtService::photo_rows(const char* kind, uint64_t key, uint3
             ::close(fd);
             return code(r);
         }
-        unlink(rp.c_str());
+        if (unlink(rp.c_str()) == 0)
+            fsync_dir(dir_of(rp));
     }
     bool mem = bd_mem_e_.key == dr.key && bd_mem_e_.crc == dr.crc && bd_mem_e_.fx == dr.fx && bd_mem_e_.fy == dr.fy &&
                !bd_mem_.empty();
@@ -6636,7 +6647,8 @@ void ArtService::recover()
     unlink((data_ + "/art.inflight").c_str());
     unlink((data_ + "/art.suspect").c_str());
     unlink((data_ + "/art.crashed").c_str());
-    remove_tmp(root_ + "/tmp");
+    if (remove_tmp(root_ + "/tmp"))
+        fsync_dir(root_ + "/tmp");
 }
 
 bool ArtService::derive_row(const ArtSource& s, const Job& j, bool show, bool ahead, ArtPath path)
@@ -7072,11 +7084,13 @@ int ArtService::write_thumbs(const ArtSource& src, const Thumbs& th, bool skip, 
             continue;
         std::vector<uint8_t> enc = thumb_encode(src, th.px[i], th.mem[i]);
         std::string tmp = root_ + "/tmp/" + std::to_string(th.px[i]) + "-" + base_of(path) + ".tmp";
+        batch_.wrote(enc.size());
         if (persist_)
             persist_->write(path, std::move(enc), tmp);
         else
             write_atomic(path, enc.data(), enc.size(), tmp);
     }
+    batch_turn();
     return -1;
 }
 
@@ -7152,6 +7166,49 @@ bool ArtService::pass_a()
     return true;
 }
 
+void ArtService::batch_turn(bool idle)
+{
+    if (artists_)
+        store_.take_changes(batch_);
+    if (!flush_ || !persist_) {
+        batch_ = ArtChanges{};
+        return;
+    }
+    int64_t now = mono_ns();
+    if (!batch_at_ && batch_.any())
+        batch_at_ = now;
+    if (batch_at_ && !holding_.load() &&
+        (idle || now - batch_at_ >= kArtBatchMs * 1000000 || batch_.bytes >= kArtBatchBytes ||
+         batch_.files >= kArtBatchFiles))
+        batch_flush();
+}
+
+void ArtService::batch_flush()
+{
+    ArtFlushFn fn = flush_;
+    std::shared_ptr<ArtFlushLeft> left = batch_left_;
+    left->failed = false;
+    uint32_t files = batch_.files;
+    uint64_t bytes = batch_.bytes;
+    batch_ = ArtChanges{};
+    batch_at_ = 0;
+    auto job = [fn, left, files, bytes] {
+        ArtFlush f;
+        if (!fn(f)) {
+            left->failed = true;
+            if (!left->said.exchange(true))
+                fprintf(stderr, "funeos: art batch flush failed: %s\n", f.why.c_str());
+            return;
+        }
+        left->said = false;
+        if (f.ran)
+            log_info("funeos: art batch %u files %llu bytes, device %lld ms, syncfs %lld ms\n", files,
+                     (unsigned long long)bytes, (long long)f.dev_ms, (long long)f.sync_ms);
+    };
+    auto dropped = [left] { left->failed = true; };
+    persist_->call(root_, std::move(job), std::move(dropped), false);
+}
+
 void ArtService::run()
 {
     tid_ = self_tid();
@@ -7215,6 +7272,7 @@ void ArtService::run()
         ArtistKeys pk;
         if (hits_.n || misses_.n || fails_.n)
             log_timing(mono_ns(), false);
+        batch_turn();
         int64_t tabs_now = mono_ns();
         tabs_at_ = !tabs_.dirty() ? -1 : tabs_at_ < 0 ? tabs_now : tabs_at_;
         bool stale = tabs_at_ >= 0 && tabs_now - tabs_at_ >= kFetchFlushNs;
@@ -7222,7 +7280,7 @@ void ArtService::run()
         bool walking = artists_ && store_.walking();
         {
             std::unique_lock<std::mutex> l(mu_);
-            due = due || same_dirty_;
+            due = due || same_dirty_ || batch_at_ != 0;
             busy_ = false;
             fly_px_ = -1;
             fly_pre_ = fly_list_ = false;
@@ -7295,6 +7353,13 @@ void ArtService::run()
                     store_.close();
                 }
                 fetch_close(release);
+                if (!release) {
+                    if (artists_)
+                        store_.take_changes(batch_);
+                    batch_ = ArtChanges{};
+                    batch_at_ = 0;
+                    batch_left_ = std::make_shared<ArtFlushLeft>();
+                }
                 l.lock();
                 if (cut)
                     rerun_ = true;
@@ -7319,6 +7384,7 @@ void ArtService::run()
                     tabs_.flush(today_);
                 tabs_.squeeze(today_);
                 note_fill();
+                batch_turn(true);
                 continue;
             }
             auto blocked = [this] {

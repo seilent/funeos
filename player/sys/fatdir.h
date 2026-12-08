@@ -42,5 +42,7 @@ bool fat_tree_fd(int fd, uint64_t size, const std::atomic<bool>* cancel, TreePas
 bool fat_tree_image(const std::string& path, const std::atomic<bool>* cancel, TreePass& out, const FatTreeOpts& o = {});
 bool fat_tree_mounted(const std::string& root, const std::string& src, const std::string& opts,
                       const std::atomic<bool>* cancel, TreePass& out, const FatTreeOpts& o = {});
+bool fat_flush_mounted(const std::string& root, const std::string& src, int64_t* dev_ms, int64_t* sync_ms,
+                       std::string* why);
 
 }

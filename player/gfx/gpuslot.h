@@ -91,7 +91,8 @@ public:
     bool id_busy(uint32_t id, uint32_t done) const;
     bool write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
                const SlotDamage* d = nullptr, bool cells = false);
-    void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid);
+    void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, bool defer);
+    void land();
     const uint32_t* now(int slot, int* stride, bool other, Rect* owed, uint32_t* version,
                         uint32_t* layer = nullptr, bool* whole = nullptr) const;
     bool held(int slot, uint32_t layer, uint32_t version) const;
@@ -130,7 +131,7 @@ private:
     };
     struct Slot {
         Rec b[2];
-        int n = 2, cur = -1, writing = -1, band = -1;
+        int n = 2, cur = -1, writing = -1, band = -1, pend = -1;
         bool both = false, on = false;
         uint32_t wlayer = 0, wversion = 0;
         Rect wbase[2], wwait[2];

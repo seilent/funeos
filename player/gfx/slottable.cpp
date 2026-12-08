@@ -64,7 +64,7 @@ bool SlotTable::id_busy(uint32_t id, uint32_t done) const
 bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
                       const SlotDamage* d, bool cells)
 {
-    if (!bound(slot))
+    if (!bound(slot) || slots_[slot - 1].pend >= 0)
         return false;
     Slot& sl = slots_[slot - 1];
     auto sampled = [&](const Rec& b) {
@@ -141,7 +141,7 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
     return true;
 }
 
-void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid)
+void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, bool defer)
 {
     if (slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].writing < 0)
         return;
@@ -165,6 +165,8 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
             kept = false;
     guard_ += whole && !kept;
     whole = kept;
+    bool keep = whole && defer && !sl.both && sl.n == 2 && sl.cur >= 0 && sl.b[sl.cur].whole &&
+                sl.b[sl.cur].layer == sl.wlayer;
     for (int j = 0; j < sl.n; j++) {
         Rec& b = sl.b[j];
         if (sl.both || j == sl.writing) {
@@ -191,12 +193,23 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
         }
     }
     sl.band = whole || sl.both ? -1 : sl.writing;
-    if (whole)
+    if (keep)
+        sl.pend = sl.writing;
+    else if (whole)
         sl.cur = sl.both ? (sl.cur < 0 ? 0 : sl.cur) : sl.writing;
     else if (sl.both)
         sl.cur = -1;
     sl.writing = -1;
     sl.both = false;
+}
+
+void SlotTable::land()
+{
+    for (Slot& sl : slots_) {
+        if (sl.pend >= 0 && sl.b[sl.pend].whole)
+            sl.cur = sl.pend;
+        sl.pend = -1;
+    }
 }
 
 const uint32_t* SlotTable::now(int slot, int* stride, bool other, Rect* owed, uint32_t* version,

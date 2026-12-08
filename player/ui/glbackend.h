@@ -750,7 +750,9 @@ private:
     void collect(const Frame& f, const FrameSources& src);
     int id_key(uint16_t layer) const;
     int id_ask(uint16_t layer, const FrameSources& src);
-    int id_make(uint16_t layer, GpuKind kind, int w, int h);
+    int id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs);
+    int64_t id_owed() const;
+    int master_key(uint16_t layer) const;
     uint16_t layer_of(int key) const;
     int set_key(uint16_t layer) const;
     bool in_sets(uint16_t layer) const;
@@ -761,11 +763,14 @@ private:
     void paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
                int64_t allowance = -1, bool ahead = false);
     void paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left, bool lead);
+    static int band_rows(int w, int64_t left, int64_t budget);
     void paint_band(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
     void paint_twin(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
     bool painted_source(int key, const Op& o, GlSrc& s) const;
     bool master_source(int key, const Op& o, GlSrc& s) const;
     void master_fit(int key, const LayerRef& r, uint32_t version);
+    void master_sync(int key, const LayerRef& r, uint32_t version);
+    bool master_owes(int key, const FrameSources& src) const;
     bool upload_half(int key, MasterRec& m, int64_t& budget);
     bool mix_flatten(int key, MasterRec& m, uint32_t version);
     void masters(const Frame& f, const FrameSources& src, int64_t& budget);
@@ -841,7 +846,8 @@ private:
     std::vector<WarmSet> sets_;
     uint32_t posted_seq_ = 0, frame_ = 0, pool_gen_ = 0;
     int64_t rest_up_ = 0;
-    bool rest_due_ = false, no_key_ = false, src_said_ = false;
+    bool rest_due_ = false, no_key_ = false, src_said_ = false, fmt_said_ = false, in_run_ = false;
+    std::vector<std::pair<uint16_t, uint32_t>> id_ops_;
     GlPanTex pan_tex_[5];
     int pan_rows_[5] = {};
     uint32_t pan_ver_[5] = {};

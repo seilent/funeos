@@ -16,7 +16,7 @@ if [[ -n ${FUNEOS_SIGN_REVIEW:-} ]]; then
 fi
 [[ $# == 4 ]] || { echo "usage: fw-sign.sh TAG BOARD MIRROR_A MIRROR_B" >&2; exit 2; }
 tag=$1 board=$2 a=$(cd "$3" && pwd) b=$(cd "$4" && pwd)
-[[ $tag =~ ^v[0-9]+\.[0-9]+\.(0|[0-9]+\.[0-9]+)$ ]] || die "$tag is not an exact image tag vX.Y.0 or vX.Y.Z.N"
+[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "$tag is not an exact tag vX.Y.Z or vX.Y.Z.N"
 resign=${FUNEOS_SIGN_RESIGN:-}
 [[ -z $resign || $resign =~ ^[0-9a-f]{64}$ ]] || die "FUNEOS_SIGN_RESIGN $resign is not a .sig sha256"
 . "$repo/player/dev/boards.sh"
@@ -139,7 +139,8 @@ if [[ -f $pl ]]; then
     [[ $psum != none ]] || die "$pl has no backup host copy $host/signed-player.txt: push it there, then sign again"
     [[ ${psum:0:64} == "$(sha "$pl")" ]] || die "$pl is not its backup host copy $host/signed-player.txt;" \
         "compare them and copy the one that holds every signing over the other"
-    ! awk -v t="$tag" '$1 == t {f = 1} END {exit !f}' "$pl" || die "$pl names $tag: it is a player package tag"
+    ! awk -v t="$tag" '$1 == t {f = 1} END {exit !f}' "$pl" ||
+        die "$pl names $tag: it is a player update, and a board joins only an image version"
     pseq=$(awk -v b="$board" '$2 == b {s = $3} END {print s}' "$pl")
     [[ -z $pseq || $pseq =~ ^(0|[1-9][0-9]{0,9})$ ]] || die "bad $board line in $pl"
     [[ -z $pseq ]] || ((seq > pseq)) || die "seq $seq is not above the last signed $board player seq $pseq"

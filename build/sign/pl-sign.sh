@@ -58,7 +58,7 @@ traits() {
     rm -rf "${td:?}"
     td=''
 }
-[[ $pin =~ ^v[0-9]+\.[0-9]+\.(0|[0-9]+\.[0-9]+)$ ]] || die "$pin is not an exact image tag vX.Y.0 or vX.Y.Z.N"
+[[ $pin =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "$pin is not an exact tag vX.Y.Z or vX.Y.Z.N"
 pseq=$("$repo/build/sign/fwseq.sh" "$pin")
 [[ $pseq != 0 ]] || die "$pin gives no seq"
 pinrev=$(kind_board_rev "$gitdir" "$board" "$pin") || die "no refs/board/$board/$pin and no tag $pin in $gitdir (FUNEOS_SIGN_GIT)"
@@ -338,7 +338,7 @@ allow_read() {
         n=$((n + 1))
         bd= pv= tv= p= ps= bs= x=
         read -r bd pv tv p ps bs x <<< "$l"
-        [[ -z $x && $l == "$bd $pv $tv $p $ps $bs" && $bd =~ ^[a-z0-9]+$ && $pv =~ ^v[0-9]+\.[0-9]+\.(0|[0-9]+\.[0-9]+)$ &&
+        [[ -z $x && $l == "$bd $pv $tv $p $ps $bs" && $bd =~ ^[a-z0-9]+$ && $pv =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ &&
             $tv =~ ^v[0-9]+\.[0-9]+\.([1-9][0-9]*|[0-9]+\.[0-9]+)$ &&
             $p =~ ^[A-Za-z0-9_][A-Za-z0-9._+-]*(/[A-Za-z0-9_][A-Za-z0-9._+-]*)*$ && $ps =~ ^[0-9a-f]{64}$ && $bs =~ ^[0-9a-f]{64}$ ]] ||
             die "$allowf:$n is not a row of board, pin tag, tag, path, pin sha256 and build sha256"
@@ -619,19 +619,23 @@ if [[ -f $ledger ]]; then
     fi
     ledger_newest 4 6
 fi
-if [[ $tag =~ ^((v[0-9]+\.[0-9]+)\.([0-9]+))\.[0-9]+$ ]]; then
-    hb=${BASH_REMATCH[1]} hl=${BASH_REMATCH[2]} hz=${BASH_REMATCH[3]} lp=
+if [[ $tag =~ ^(v[0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$ ]]; then
+    hb=${BASH_REMATCH[1]} lp=
     [[ ! -f $ledger ]] || lp=$(awk -v b="$board" '$2 == b {t = $1} END {print t}' "$ledger")
     lb=$lp
     [[ ! $lp =~ ^(v[0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$ ]] || lb=${BASH_REMATCH[1]}
-    if ((hz > 0)); then
+    if [[ -f $ledger ]] && awk -v t="$hb" -v b="$board" '$1 == t && $2 == b {f = 1} END {exit !f}' "$ledger"; then
         [[ $lb == "$hb" ]] ||
             die "$tag is a hotfix of $hb, and the last $board package of $ledger is ${lp:-none}, not $hb or a hotfix of it"
-    else
-        [[ $lp != "$hl".* || $lb == "$hb" ]] ||
-            die "$tag is a hotfix of the image $hb, and $ledger holds the $board player update $lp of its line"
+    elif awk -v t="$hb" -v b="$board" '$1 == t && $2 == b {f = 1} END {exit !f}' "$sl"; then
+        hs=$("$repo/build/sign/fwseq.sh" "$hb") up=
+        [[ ! -f $ledger ]] || up=$(awk -v b="$board" -v h="$hb." -v s="$hs" '
+            $2 == b && $3 + 0 > s && index($1, h) != 1 {t = $1} END {print t}' "$ledger")
+        [[ -z $up ]] || die "$tag is a hotfix of the image $hb, and $ledger holds the $board player update $up above it"
         [[ $pin == "$hb" || $pin == "$hb".* ]] ||
             die "$tag is a hotfix of the image $hb, and its pin $pin is neither $hb nor a hotfix of it"
+    else
+        die "$tag is a hotfix of $hb, which neither $sl nor $ledger signs for $board"
     fi
 fi
 [[ -z $resign || -f $ledger ]] || die "FUNEOS_SIGN_RESIGN is set and there is no $ledger"

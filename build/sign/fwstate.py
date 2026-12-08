@@ -385,8 +385,8 @@ def plsign(a):
     v, p = re.fullmatch(form, a.version), re.fullmatch(form, a.pinver)
     if not v or not v[4] and v[3] == "0":
         fail(f"version {a.version!r}: want a player update vX.Y.Z with Z above 0 or a hotfix vX.Y.Z.N")
-    if not p or not p[4] and p[3] != "0":
-        fail(f"pin version {a.pinver!r}: want an image vX.Y.0 or vX.Y.Z.N")
+    if not p:
+        fail(f"pin version {a.pinver!r}: want vX.Y.Z or vX.Y.Z.N")
     n, q = fwseq(a.version), fwseq(a.pinver)
     if n == 0:
         fail(f"version {a.version} gives no seq")

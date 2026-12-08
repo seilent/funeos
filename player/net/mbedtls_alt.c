@@ -1,13 +1,13 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stddef.h>
-#include <sys/random.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "mbedtls/entropy.h"
 #include "mbedtls/platform_time.h"
 #include "entropy_poll.h"
+#include "randfill.h"
 
 #if FD_NET_TEST
 static int held;
@@ -23,7 +23,7 @@ static ssize_t take(unsigned char* out, size_t len)
         return -1;
     }
 #endif
-    return getrandom(out, len, GRND_NONBLOCK);
+    return fd_rand_fill(out, len);
 }
 
 int mbedtls_hardware_poll(void* data, unsigned char* out, size_t len, size_t* olen)

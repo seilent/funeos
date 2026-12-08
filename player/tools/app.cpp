@@ -26,6 +26,7 @@
 #include "../net/dns.h"
 #include "../net/http.h"
 #include "../net/net.h"
+#include "../net/randfill.h"
 #include "../net/tls.h"
 #include "../net/url.h"
 #include "../net/wifi.h"

@@ -1032,6 +1032,8 @@ compile() {
                 -I"$mbt_dir/library" -DFD_NET_TEST=0 "$@" -c "$c"
             mobj0+=("$dir/obj/mbt0_$m.o")
         done
+        pool object "$dir/obj/net_randfill.cpp.o" "$cxx" "${flags[@]}" "$@" -c "$here/net/randfill.cpp"
+        mobj0+=("$dir/obj/net_randfill.cpp.o")
         pool object "$dir/obj/net0_tls.cpp.o" "$cxx" "${flags[@]}" "${mflags[@]}" -DFD_NET_TEST=0 "$@" -c "$here/net/tls.cpp"
         nobj+=("$dir/obj/net0_tls.cpp.o")
     else

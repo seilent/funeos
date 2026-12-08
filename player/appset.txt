@@ -46,6 +46,8 @@ net/http.h
 net/mbedtls_alt.c
 net/net.cpp
 net/net.h
+net/randfill.cpp
+net/randfill.h
 net/sntp.cpp
 net/tls.cpp
 net/tls.h

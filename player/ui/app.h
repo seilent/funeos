@@ -204,6 +204,7 @@ enum class OpFamily : uint8_t {
     MoveHead,
     Setup,
     MoveChrome,
+    MoveHome,
     Count
 };
 
@@ -219,13 +220,14 @@ inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},   {16, 64}, {1, 
                                                        {28, 12},  {40, 40}, {80, 48},  {128, 32},
                                                        {160, 4},  {164, 16}, {180, 92}, {252, Frame::kOps},
                                                        {252 + Frame::kOps, 1}, {253 + Frame::kOps, 5},
-                                                       {258 + Frame::kOps, 2 * (Chrome::kMaxLabels + 2)}};
+                                                       {258 + Frame::kOps, 2 * (Chrome::kMaxLabels + 2)},
+                                                       {294 + Frame::kOps, 21}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
                                         OpFamily::Adjust};
 inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands, OpFamily::MoveLeaveBands,
                                         OpFamily::Np,       OpFamily::Overlay,   OpFamily::Hud,
                                         OpFamily::MoveRows, OpFamily::Adjust,    OpFamily::NpParts,
-                                        OpFamily::MoveHead, OpFamily::MoveChrome};
+                                        OpFamily::MoveHead, OpFamily::MoveChrome, OpFamily::MoveHome};
 inline constexpr OpFamily kMvOps[] = {OpFamily::Np, OpFamily::Mv};
 
 constexpr OpIds op_ids(OpFamily f) { return kOpIds[(int)f]; }
@@ -914,7 +916,8 @@ public:
                               kMoveNpParts = op_ids(OpFamily::NpParts).first,
                               kMoveHeader = op_ids(OpFamily::MoveHead).first,
                               kMoveLeaveParts = op_ids(OpFamily::MoveChrome).first,
-                              kMoveArriveParts = kMoveLeaveParts + Chrome::kMaxLabels + 2;
+                              kMoveArriveParts = kMoveLeaveParts + Chrome::kMaxLabels + 2,
+                              kMoveHomeParts = op_ids(OpFamily::MoveHome).first;
     static constexpr int kNpLeaveBands = 9;
     static_assert(kMoveNpLeave + kNpLeaveBands <= op_ids(OpFamily::Np).end(), "the T7 leave bands fit the np op block");
     static constexpr uint16_t kOverPage = op_ids(OpFamily::Overlay).first, kOverBand = kOverPage + 1,
@@ -3021,6 +3024,7 @@ private:
     };
     Chrome* chrome_look(bool leave, ChromeLook& l);
     void move_chrome_ops(Frame& f, bool leave, int& row_a);
+    void move_home_ops(Frame& f);
     Rect move_paint_bounds(const Op& o);
     bool move_retargetable();
     void move_retarget(int64_t now);
@@ -3592,7 +3596,6 @@ private:
     bool np_page_due() const;
     void np_page_step(Presenter& p);
     bool move_retained(const Op& o, RetainedOps& out);
-    bool move_home_ops(RetainedOps& out);
     bool chrome_morph(const ChromeLook& l, const Chrome* ch) const;
     int move_refused(const Op& o);
     void move_chrome_ahead(Presenter& p, int64_t& budget);

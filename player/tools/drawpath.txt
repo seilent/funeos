@@ -67,9 +67,7 @@ ratchet|paint|tools/gfxbench.cpp|zm_forms|1
 ratchet|paint|tools/zmscene.h|zm_t2_ops|2
 ratchet|paint|tools/zmscene.h|zm_t3_push_ops|2
 ratchet|paint|tools/zmscene.h|zm_t4_pop_ops|2
-ratchet|paint|ui/app.cpp|App::move_ops|1
 ratchet|paint|ui/app.cpp|App::move_refused|1
-ratchet|paint|ui/app.cpp|App::move_retained|1
 ratchet|paint|ui/app.cpp|App::np_snap_step|1
 ratchet|paint|ui/app.cpp|App::over_tail_ops|1
 ratchet|paint|ui/app.cpp|App::shot_np_snap_why|1
@@ -92,9 +90,8 @@ ratchet|retained|ui/app.cpp|App::HomeSrc::retained|1
 ratchet|retained|ui/app.cpp|App::MoveSrc::paint|1
 ratchet|retained|ui/app.cpp|App::MoveSrc::retained|1
 ratchet|retained|ui/app.cpp|App::OverSrc::paint|1
-ratchet|retained|ui/app.cpp|App::move_home_ops|1
 ratchet|retained|ui/app.cpp|App::move_retained|1
-ratchet|retained|ui/app.h|App|8
+ratchet|retained|ui/app.h|App|7
 ratchet|retained|ui/frame.cpp|held_case|2
 ratchet|retained|ui/frame.h|FrameSources|2
 ratchet|retained|ui/frame.h|RetainedOps|1

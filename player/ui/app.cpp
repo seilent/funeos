@@ -31642,6 +31642,10 @@ static_assert(layer_in(LayerBlock::Move, kMvLeave) && layer_in(LayerBlock::Move,
                   layer_in(LayerBlock::Move, kMvRowWord + 1),
               "the move layer ids sit in the Move block");
 static_assert(kNpStrips <= layer_ids(LayerBlock::NpStrip).count, "the now playing strip ids fit their block");
+static_assert(op_ids(OpFamily::MoveHome).count == 5 + layer_ids(LayerBlock::HomeItems).count,
+              "the move home ops hold the peek, the mark, the ring parts and every item layer");
+static_assert(2 * (sizeof kHomeOrder / sizeof kHomeOrder[0]) <= layer_ids(LayerBlock::HomeItems).count,
+              "every Home item name has its name and subtitle layers in the Home items block");
 
 bool np_layered(int part)
 {
@@ -32961,8 +32965,6 @@ bool App::move_retained(const Op& o, RetainedOps& out)
 {
     if (np_move(move_.kind()))
         return false;
-    if (o.kind == OpKind::Paint && o.id == kMoveHome)
-        return move_home_ops(out);
     if (o.kind != OpKind::Quad || o.id != kMoveArrive || !mv_.page_image)
         return false;
     if (o.a <= 0)
@@ -32981,74 +32983,6 @@ bool App::move_retained(const Op& o, RetainedOps& out)
     if (!q)
         return false;
     *q = o;
-    return true;
-}
-
-bool App::move_home_ops(RetainedOps& out)
-{
-    const MoveCtx& m = mv_;
-    const PageMove& v = move_;
-    int64_t at = m.shown;
-    Scope scope(Fit::Std, "home");
-    std::vector<Rec>& recs = paint_recs_;
-    home_recs(at, recs);
-    fx ha = v.at(Part::Home, Prop::A, at), sa = v.at(Part::Sub, Prop::A, at);
-    bool word = !m.word.empty() && m.item >= 0;
-    auto quad = [&](uint16_t layer, Rect src, Xform xf, int a, uint32_t version) {
-        Op* q = out.add(OpKind::Quad);
-        if (!q)
-            return false;
-        q->layer = layer;
-        q->rgb = kWhite;
-        q->src = src;
-        q->xf = xf;
-        q->a = a;
-        q->clip = kNoClip;
-        q->version = version;
-        return true;
-    };
-    int peek = alpha256(v.at(Part::Peek, Prop::A, at));
-    if (prefs().quickplay && peek > 0 && !peek_sprite_.px.empty()) {
-        Rect src;
-        home_peek_rect(qp_.panel(), peek_sprite_.r, src);
-        if (!quad(kLayerPeek, src, Xform::at(fx_int(fx_round(v.at(Part::Peek, Prop::X, at))), 0), peek, peek_ver_))
-            return false;
-    }
-    int view = home_view_px(), wa = alpha256(fx_mul(role::watermark.alpha, ha));
-    Rect wr = watermark_rect(), ws{wr.x0, wr.y0 - view, wr.x1, wr.y1 - view};
-    if (wa > 0 && !quad(kLayerHomeMark, ws, Xform::at(0, fx_int(view)), wa, mark_ver_))
-        return false;
-    int ra = alpha256(fx_mul(ring_level(), ha));
-    Rect rr = home_ring_rect(view);
-    if (ra > 0) {
-        Rect src{0, 0, rr.x1 - rr.x0, rr.y1 - rr.y0};
-        Xform xf = Xform::at(fx_int(rr.x0), fx_int(rr.y0));
-        fx lit = home_press_.lit(at);
-        if (lit > 0)
-            for (uint16_t id : {kLayerHomeHalo, kLayerHomeDisc})
-                if (!quad(id, src, xf, ring_part_a(id, lit, ra), 0))
-                    return false;
-        if (!quad(kLayerHomeRing, src, xf, ra, 0))
-            return false;
-    }
-    int frac = to64(kHome.text_x) & 63;
-    for (size_t i = 0; i < recs.size(); i++) {
-        const Rec& r = recs[i];
-        bool sel = word && (int)i == m.item;
-        fx a = ha;
-        if (sel)
-            a = m.to_home ? v.at(Part::Look, Prop::A, at) : (m.start_drawn ? kOne : 0);
-        int ia = alpha256(fx_mul(a, items_[i].alpha.at(at)));
-        int sv = alpha256(sel && m.to_home ? sa : fx_mul(ha, role::homeSubtitle.alpha));
-        Rect box = item_rect(items_[i], frac, 0);
-        Xform xf = Xform::at(fx_int(r.x64 >> 6), fx_int(r.base));
-        for (int part = 0; part < 2; part++) {
-            int al = part ? (*items_[i].sub ? sv : 0) : ia;
-            uint16_t layer = (uint16_t)(kLayerItem + 2 * i + (size_t)part);
-            if (al > 0 && (!layer_in(LayerBlock::HomeItems, layer) || !quad(layer, box, xf, al, item_ver_[i])))
-                return false;
-        }
-    }
     return true;
 }
 
@@ -37464,7 +37398,7 @@ void App::move_ops(Frame& f, int64_t at)
             place(o, kOne, fx_int(fx_round(v.at(Part::LeavePivots, Prop::X, at))) + m.leave_ox,
                   fx_int(fx_round(v.at(Part::LeavePivots, Prop::Y, at))) + m.leave_oy);
         }
-    int leave_at = !m.from_home && !m.turn && !m.leave_held ? f.n : -1, home_op = -1;
+    int leave_at = !m.from_home && !m.turn && !m.leave_held ? f.n : -1;
     Xform hx;
     if (m.turn) {
         int slide = fx_round(v.at(Part::HomeTurn, Prop::X, at));
@@ -37485,8 +37419,7 @@ void App::move_ops(Frame& f, int64_t at)
                 o->part = true;
             }
     }
-    if ((m.from_home || m.to_home) && f.add(OpKind::Paint, kMoveHome))
-        home_op = f.n - 1;
+    int home_at = m.from_home || m.to_home ? f.n : -1;
     int ta = m.turn && m.home_whole ? alpha256(v.at(Part::HomeTurn, Prop::A, at)) : 0;
     if (ta > 0)
         if (Op* o = f.add(OpKind::Quad, kMoveArrive)) {
@@ -37679,24 +37612,18 @@ void App::move_ops(Frame& f, int64_t at)
     };
     if (arrive_at >= 0)
         chrome(arrive_at, false);
+    if (home_at >= 0) {
+        int n0 = f.n;
+        move_home_ops(f);
+        std::rotate(f.ops + home_at, f.ops + n0, f.ops + f.n);
+        arrive_at += arrive_at >= 0 ? f.n - n0 : 0;
+    }
     if (leave_at >= 0) {
         int n = chrome(leave_at, true);
-        home_op += home_op >= 0 ? n : 0;
         arrive_at += arrive_at >= 0 ? n : 0;
     }
     if (f.over_cap && !std::exchange(mv_.cap_said, true))
         fprintf(stderr, "funeos: page move %u frame over the op cap, %d ops\n", mv_.seq, f.n);
-    bool word = !m.word.empty() && m.item >= 0;
-    if (board::kMoveGroundCut && !landscape() && home_op >= 0 && m.from_home && v.at(Part::Home, Prop::A, at) == 0 &&
-        alpha256(v.at(Part::Peek, Prop::A, at)) == 0 && !(word && m.start_drawn)) {
-        std::copy(f.ops + home_op + 1, f.ops + f.n, f.ops + home_op);
-        f.n--;
-        if (arrive_at > home_op)
-            arrive_at--;
-        home_op = -1;
-    }
-    if (home_op >= 0)
-        f.ops[home_op].src = f.ops[home_op].bounds = move_paint_bounds(f.ops[home_op]);
     int head_op = board::kMoveHeadRow && m.headrow_on ? arrive_at : -1;
     if (head_op < 0 || f.n >= Frame::kOps || !headrow_due(f, head_op))
         return;
@@ -37916,6 +37843,71 @@ void App::move_chrome_ops(Frame& f, bool leave, int& row_a)
         int k = strip_slot(l.id, *ch, act, travel, s->row);
         quad((uint16_t)(op + 1 + i), kPivStrips[k], piv_strip_[k].ver, s->strip, s->screen.x0 - s->strip.x0 + dx,
              s->screen.y0 - s->strip.y0 + p.dy, alpha256(fx_mul(ch->label_alpha(i, at), p.alpha)));
+    }
+}
+
+void App::move_home_ops(Frame& f)
+{
+    const MoveCtx& m = mv_;
+    const PageMove& v = move_;
+    int64_t at = m.shown;
+    Scope scope(Fit::Std, "home");
+    std::vector<Rec>& recs = paint_recs_;
+    home_recs(at, recs);
+    fx ha = v.at(Part::Home, Prop::A, at), sa = v.at(Part::Sub, Prop::A, at);
+    bool word = !m.word.empty() && m.item >= 0;
+    auto quad = [&](uint16_t id, uint16_t layer, Rect src, Xform xf, int a, uint32_t version) {
+        if (Op* q = f.add(OpKind::Quad, id)) {
+            q->layer = layer;
+            q->rgb = kWhite;
+            q->src = src;
+            q->xf = xf;
+            q->a = a;
+            q->clip = kNoClip;
+            q->version = version;
+        }
+    };
+    int peek = alpha256(v.at(Part::Peek, Prop::A, at));
+    if (prefs().quickplay && peek > 0 && !peek_sprite_.px.empty()) {
+        Rect src;
+        home_peek_rect(qp_.panel(), peek_sprite_.r, src);
+        quad(kMoveHomeParts, kLayerPeek, src, Xform::at(fx_int(fx_round(v.at(Part::Peek, Prop::X, at))), 0), peek,
+             peek_ver_);
+    }
+    int view = home_view_px(), wa = alpha256(fx_mul(role::watermark.alpha, ha));
+    Rect wr = watermark_rect(), ws{wr.x0, wr.y0 - view, wr.x1, wr.y1 - view};
+    if (wa > 0)
+        quad(kMoveHomeParts + 1, kLayerHomeMark, ws, Xform::at(0, fx_int(view)), wa, mark_ver_);
+    int ra = alpha256(fx_mul(ring_level(), ha));
+    Rect rr = home_ring_rect(view);
+    if (ra > 0) {
+        Rect src{0, 0, rr.x1 - rr.x0, rr.y1 - rr.y0};
+        Xform xf = Xform::at(fx_int(rr.x0), fx_int(rr.y0));
+        fx lit = home_press_.lit(at);
+        if (lit > 0) {
+            quad(kMoveHomeParts + 2, kLayerHomeHalo, src, xf, ring_part_a(kLayerHomeHalo, lit, ra), 0);
+            quad(kMoveHomeParts + 3, kLayerHomeDisc, src, xf, ring_part_a(kLayerHomeDisc, lit, ra), 0);
+        }
+        quad(kMoveHomeParts + 4, kLayerHomeRing, src, xf, ra, 0);
+    }
+    constexpr int kItemIds = layer_ids(LayerBlock::HomeItems).count;
+    int frac = to64(kHome.text_x) & 63;
+    for (size_t i = 0; i < recs.size() && (int)i < kItemIds / 2; i++) {
+        const Rec& r = recs[i];
+        bool sel = word && (int)i == m.item;
+        fx a = ha;
+        if (sel)
+            a = m.to_home ? v.at(Part::Look, Prop::A, at) : (m.start_drawn ? kOne : 0);
+        int ia = alpha256(fx_mul(a, items_[i].alpha.at(at)));
+        int sv = alpha256(sel && m.to_home ? sa : fx_mul(ha, role::homeSubtitle.alpha));
+        Rect box = item_rect(items_[i], frac, 0);
+        Xform xf = Xform::at(fx_int(r.x64 >> 6), fx_int(r.base));
+        for (int part = 0; part < 2; part++) {
+            int al = part ? (*items_[i].sub ? sv : 0) : ia;
+            uint16_t layer = (uint16_t)(kLayerItem + 2 * i + (size_t)part);
+            if (al > 0)
+                quad((uint16_t)(kMoveHomeParts + 5 + 2 * i + (size_t)part), layer, box, xf, al, item_ver_[i]);
+        }
     }
 }
 

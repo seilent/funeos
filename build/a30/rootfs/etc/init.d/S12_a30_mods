@@ -1,0 +1,36 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+
+say() {
+    echo "funeos-s12: $*" 2> /dev/null >> "$r/dev/kmsg"
+}
+
+nvp() {
+    local p
+    p=$(awk '$1 == "nvp" {p = $5; c++} END {if (c == 1) print p}' "$r/proc/dumchar_info" 2> /dev/null)
+    case $p in
+        /dev/block/mmcblk*) echo "$p" ;;
+    esac
+}
+
+start() {
+    local n
+    n=$(nvp)
+    if [ -n "$n" ]; then
+        "$r/sbin/insmod" "$r/lib/modules/icx_nvp_emmc.ko" storage_name="$n" || say "icx_nvp_emmc.ko not loaded"
+    else
+        say "no single nvp row in /proc/dumchar_info, icx_nvp_emmc.ko not loaded"
+    fi
+    "$r/sbin/insmod" "$r/lib/modules/wm_key.ko" eint_num_key_wake=6 || say "wm_key.ko not loaded"
+    "$r/sbin/insmod" "$r/lib/modules/cxd3778gf_dnc_core.ko" || say "cxd3778gf_dnc_core.ko not loaded"
+    "$r/sbin/insmod" "$r/lib/modules/icx_carddet.ko" || say "icx_carddet.ko not loaded"
+    "$r/sbin/insmod" "$r/lib/modules/icx_usbconn.ko" || say "icx_usbconn.ko not loaded"
+    "$r/sbin/insmod" "$r/lib/modules/icx_usbscsi.ko" || say "icx_usbscsi.ko not loaded"
+}
+
+case "$1" in
+    start) start 2> /dev/null ;;
+esac
+
+exit 0

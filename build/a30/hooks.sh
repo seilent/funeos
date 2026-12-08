@@ -209,7 +209,12 @@ hook_kernel() {
             [[ -z $(awk '{print $1}' "$stockfiles" | sort | uniq -d) ]] || die "build/a30/stockfiles.txt names an image path twice"
             ;;
         inputs)
+            local kb
             [[ -f $bt/bin/funeos-stpbt ]] || die "no $bt/bin/funeos-stpbt, run BOARD=a30 player/bt/build.sh"
+            kb=$(sed -n 's/^kGlBufKb=//p' "$o/board.facts")
+            [[ $kb =~ ^[0-9]+$ ]] || die "$o/board.facts has no kGlBufKb"
+            grep -qF "size=${kb}k,mode=0700 funeos-gl \"\$d\"" "$here/rootfs/etc/init.d/S10_a30_early" ||
+                die "build/a30/rootfs/etc/init.d/S10_a30_early does not mount /dev/funeos-gl at kGlBufKb ${kb}k"
             ;;
         dirs) ;;
         files)

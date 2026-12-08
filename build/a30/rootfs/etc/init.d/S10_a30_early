@@ -1,0 +1,56 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+
+say() {
+    echo "funeos-s10: $*" 2> /dev/null >> "$r/dev/kmsg"
+}
+
+wdk() {
+    if echo "1 10 30 0 1" 2> /dev/null > "$r/proc/wdk"; then
+        say "watchdog armed, interval 10 s, timeout 30 s"
+    else
+        say "watchdog not armed, /proc/wdk not written"
+    fi
+}
+
+bootmode() {
+    local m
+    read -r m 2> /dev/null < "$r/sys/class/BOOT/BOOT/boot/boot_mode"
+    [ -n "$m" ] || m=$(sed -n 's/.*MTK BOOT MODE : //p' "$r/proc/boot_mode" 2> /dev/null)
+    say "boot mode ${m:-unread}, booting as a normal boot"
+}
+
+gl() {
+    local d=$r/dev/funeos-gl
+    if { [ -d "$d" ] || mkdir -m 700 "$d"; } &&
+        "$r/bin/mount" -t tmpfs -o nosuid,nodev,noexec,size=160608k,mode=0700 funeos-gl "$d"; then
+        return 0
+    fi
+    say "no gl buffer tmpfs on /dev/funeos-gl"
+    return 1
+}
+
+wmt() {
+    if [ ! -c "$r/dev/stpwmt" ] && ! "$r/bin/mknod" -m 660 "$r/dev/stpwmt" c 190 0; then
+        say "/dev/stpwmt not made"
+    fi
+    "$r/sbin/insmod" "$r/lib/modules/mtk_wmt_detect.ko" || say "mtk_wmt_detect.ko not loaded"
+}
+
+start() {
+    wdk
+    echo /tmp/core 2> /dev/null > "$r/proc/sys/kernel/core_pattern" || say "core pattern not set"
+    echo 1220608 2> /dev/null > "$r/proc/sys/net/core/rmem_max" || say "rmem_max not set"
+    echo 2091152 2> /dev/null > "$r/proc/sys/net/core/wmem_max" || say "wmem_max not set"
+    bootmode
+    gl
+    "$r/usr/libexec/funeos-data" early < /dev/null > /dev/null 2>&1
+    wmt
+}
+
+case "$1" in
+    start) start 2> /dev/null ;;
+esac
+
+exit 0

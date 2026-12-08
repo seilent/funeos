@@ -1,0 +1,64 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+rec=$r/tmp/funeos-wmt
+log=$r/tmp/funeos-wmt.log
+LD_LIBRARY_PATH=$r/system/lib
+export LD_LIBRARY_PATH
+
+. "$r/usr/libexec/funeos-bounded.sh"
+
+say() {
+    echo "funeos-s11: $*" 2> /dev/null >> "$r/dev/kmsg"
+}
+
+loaded() {
+    grep -q "^$1 " "$r/proc/modules"
+}
+
+chardev() {
+    local i=0
+    until [ -c "$r/dev/$1" ] || [ $i -ge 25 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+    [ -c "$r/dev/$1" ] && return 0
+    say "no /dev/$1 after 5 s"
+    return 1
+}
+
+record() {
+    {
+        printf '%s\n' "$@"
+        sed 's/ .*//' "$r/proc/modules"
+    } > "$rec.tmp" && mv -f "$rec.tmp" "$rec" || say "$rec not written"
+}
+
+start() {
+    local rc=0 w p= m
+    if ! chardev wmtdetect; then
+        say "no /dev/wmtdetect, wmt stack not started"
+        record "loader not started, no /dev/wmtdetect"
+        return 0
+    fi
+    if ! true 2> /dev/null > "$log"; then
+        say "log $log not writable, no log"
+        log=/dev/null
+    fi
+    bounded_run 30 say "$log" : "$r/system/bin/wmt_loader" || rc=$?
+    w="exit $rc"
+    [ ! -e "$r/proc/$bounded_pid" ] || w="still running after 30 s"
+    for m in mtk_stp_wmt_soc mtk_stp_bt_soc; do
+        loaded $m || say "$m not loaded, wmt_loader $w"
+    done
+    chardev stpwmtA
+    setsid "$r/system/bin/6620_launcherA" -p "$r/system/etc/firmware/" < /dev/null > /dev/null 2>&1 &
+    p=$!
+    record "loader $w" "launcher pid $p"
+}
+
+case "$1" in
+    start) start 2> /dev/null ;;
+esac
+
+exit 0

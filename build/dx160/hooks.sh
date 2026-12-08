@@ -41,7 +41,8 @@ hook_kernel() {
             [[ -f $v.list && -f $v.list.sha256 ]] || die "no $v.list or $v.list.sha256, the sums of $v"
             (cd "${v%/*}" && sha256sum -c --quiet --strict "${v##*/}.list.sha256") > /dev/null ||
                 die "$v.list is not the one $v.list.sha256 sums"
-            cmp -s "$v.list" <(cd "$r" && find . -printf "%y %m %s %P\n" | LC_ALL=C sort -k4) ||
+            cmp -s "$v.list" <(cd "$r" && find . -type f -printf "%y %m %s %P\n" -o -printf "%y %m - %P\n" |
+                LC_ALL=C sort -k4) ||
                 die "$r is not the tree $v.list lists"
             echo "fw-dx160: the stock boots and $v ($r) match their sums"
             ;;

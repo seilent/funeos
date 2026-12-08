@@ -19,7 +19,25 @@
  #endif
  }
  #endif
-@@ -2685,6 +2690,8 @@
+@@ -2009,6 +2014,9 @@
+ 
+ static DRFLAC_INLINE drflac_uint16 drflac_crc16_cache(drflac_uint16 crc, drflac_cache_t data)
+ {
++#if defined(DR_FLAC_CRC16_LINE32) && !defined(DRFLAC_64BIT)
++    return DR_FLAC_CRC16_LINE32(crc, data);
++#else
+ #ifdef DRFLAC_64BIT
+     crc = drflac_crc16_byte(crc, (drflac_uint8)((data >> 56) & 0xFF));
+     crc = drflac_crc16_byte(crc, (drflac_uint8)((data >> 48) & 0xFF));
+@@ -2021,6 +2029,7 @@
+     crc = drflac_crc16_byte(crc, (drflac_uint8)((data >>  0) & 0xFF));
+ 
+     return crc;
++#endif
+ }
+ 
+ static DRFLAC_INLINE drflac_uint16 drflac_crc16_bytes(drflac_uint16 crc, drflac_cache_t data, drflac_uint32 byteCount)
+@@ -2685,6 +2694,8 @@
      /* Fast compile time check for ARM. */
  #if defined(DRFLAC_HAS_LZCNT_INTRINSIC) && defined(DRFLAC_ARM) && (defined(__ARM_ARCH) && __ARM_ARCH >= 5)
      return DRFLAC_TRUE;
@@ -28,7 +46,7 @@
  #elif defined(__MRC__)
      return DRFLAC_TRUE;
  #else
-@@ -2764,6 +2771,15 @@
+@@ -2764,6 +2775,15 @@
                  );
  
                  return r;

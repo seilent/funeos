@@ -2602,7 +2602,27 @@ public:
         if (started_)
             return;
         started_ = true;
-        std::thread([this] { loop(); }).detach();
+        kick_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+        std::thread([this] {
+            loop();
+            std::lock_guard<std::mutex> g(m_);
+            done_ = true;
+            idle_.notify_all();
+        }).detach();
+    }
+    void finish()
+    {
+        if (!started_)
+            return;
+        std::unique_lock<std::mutex> g(m_);
+        stop_ = true;
+        uint64_t one = 1;
+        if (kick_ >= 0 && write(kick_, &one, sizeof one) < 0)
+            perror("funeos: update page kick");
+        idle_.wait_for(g, std::chrono::milliseconds(1000), [this] { return parked_ || done_; });
+        g.unlock();
+        std::lock_guard<std::mutex> d(draw_);
+        quit_ = true;
     }
     void show(const UpdShow& s)
     {
@@ -2635,55 +2655,79 @@ private:
         for (;;) {
             UpdShow s;
             uint64_t n;
-            bool off, on;
+            bool off, on, stop;
             {
                 std::lock_guard<std::mutex> g(m_);
                 s = show_;
                 n = seq_;
                 off = sleep_;
                 on = wake_;
+                stop = stop_;
                 sleep_ = wake_ = false;
             }
-            int64_t nms = now_ns() / 1000000;
-            if (n != shown) {
-                show_update(page, s);
-                shown = n;
+            {
+                std::lock_guard<std::mutex> d(draw_);
+                if (quit_)
+                    park();
+                int64_t nms = now_ns() / 1000000;
+                if (n != shown) {
+                    show_update(page, s);
+                    shown = n;
+                }
+                if (off) {
+                    p.sleep(true);
+                    dimmed = true;
+                }
+                if (on && dimmed) {
+                    p.sleep(false);
+                    dimmed = false;
+                    show_update(page, s);
+                }
+                if (!dimmed && page.animating(nms) && p.claim()) {
+                    page.frame(nms, p);
+                    drawn = nms;
+                }
+                p.ready();
             }
-            if (off) {
-                p.sleep(true);
-                dimmed = true;
-            }
-            if (on && dimmed) {
-                p.sleep(false);
-                dimmed = false;
-                show_update(page, s);
-            }
-            if (!dimmed && page.animating(nms) && p.claim()) {
-                page.frame(nms, p);
-                drawn = nms;
-            }
-            p.ready();
             if (p.lost()) {
                 lost_ = true;
                 fprintf(stderr, "funeos: update page ends, the update goes on headless\n");
                 return;
             }
             int64_t t = now_ns() / 1000000;
-            pollfd f{p.event_fd(), POLLIN, 0};
-            if (poll(&f, f.fd >= 0 ? 1 : 0, !dimmed && page.animating(t) ? p.frame_wait(t, drawn) : 50) == 1) {
-                uint64_t x;
-                ssize_t r = read(f.fd, &x, sizeof x);
-                (void)r;
+            if (stop && (dimmed || !page.animating(t))) {
+                {
+                    std::lock_guard<std::mutex> g(m_);
+                    parked_ = true;
+                }
+                idle_.notify_all();
+                park();
             }
+            pollfd f[2] = {{p.event_fd(), POLLIN, 0}, {kick_, POLLIN, 0}};
+            if (poll(f, 2, !dimmed && page.animating(t) ? p.frame_wait(t, drawn) : 50) > 0)
+                for (const pollfd& x : f)
+                    if (x.revents & POLLIN) {
+                        uint64_t v;
+                        ssize_t r = read(x.fd, &v, sizeof v);
+                        (void)r;
+                    }
         }
     }
 
+    [[noreturn]] static void park()
+    {
+        for (;;)
+            pause();
+    }
+
     Fonts& fonts_;
-    std::mutex m_;
+    std::mutex m_, draw_;
+    std::condition_variable idle_;
     UpdShow show_;
     uint64_t seq_ = 0;
     UpdScreen screen_;
-    bool sleep_ = false, wake_ = false, started_ = false;
+    int kick_ = -1;
+    bool sleep_ = false, wake_ = false, started_ = false, stop_ = false, parked_ = false, done_ = false, quit_ = false;
     std::atomic<bool> up_{false}, lost_{false};
 };
 
@@ -2804,6 +2848,7 @@ UpdEnd recovery_update(Fonts& fonts, const UpdEnv& e, const std::string& run, in
         return false;
     };
     UpdEnd end = upd_run(e, h, &why);
+    page.finish();
     page_lost = page.lost();
     if (dropped > 0)
         fprintf(stderr, "funeos: recovery update dropped %d keys with no screen\n", dropped);

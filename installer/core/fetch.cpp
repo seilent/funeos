@@ -547,7 +547,7 @@ void sig_recheck(const std::string& data, const Feed& f, const Units& units, std
                                [&](const std::pair<std::string, std::string>& r) { return r.first == p.sha; });
         const Entry* e = nullptr;
         for (const Entry& x : f.all)
-            if (x.a105 && x.sha == p.sha)
+            if (x.image && x.a105 && x.sha == p.sha)
                 e = &x;
         std::string dir = release_folder(data, p.sha);
         if (at == out.refused.end() || !e || sha256_file(path_join(dir, kA105Board.sig)) == e->sig_sha)
@@ -649,7 +649,7 @@ void pins_wanted(const Feed& f, const Entry* latest, bool dev, const std::vector
             continue;
         const Entry* e = nullptr;
         for (const Entry& x : f.all)
-            if (x.a105 && x.sha == p.sha)
+            if (x.image && x.a105 && x.sha == p.sha)
                 e = &x;
         bool form = dev && !p.seq ? build_name(p.version) : p.seq && fwseq(p.version) == p.seq;
         if (!hex_form(p.sha, 64) || (!e && !form)) {

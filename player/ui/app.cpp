@@ -7838,6 +7838,7 @@ void App::pop_page(int64_t now, bool morph)
         settings_.end_pick(false, now);
     close_row_sheet(true, now);
     row_return_ = {};
+    format_asking_ = format_back_ = false;
     page_leave(top(), now);
     eq_.confirm();
     bt_page_.eq_pane().confirm();
@@ -10704,6 +10705,7 @@ void App::close_for_power_off(int64_t now)
     close_value_sheet(true, true, now);
     close_row_sheet(true, now);
     row_return_ = {};
+    format_asking_ = format_back_ = false;
     if (over_ == Over::PullDown)
         pull_.dismiss();
     over_ = Over::None;
@@ -11259,7 +11261,7 @@ void App::dialog_accept(int64_t now)
         if (!format_stale()) {
             if (player_)
                 player_->pause();
-            sys_->format(FormatFs::Fat32);
+            sys_->format(format_pick_);
         } else if (sys_ && sys_->card_out()) {
             show_note(SdNote::CardOut, now);
         }
@@ -16192,6 +16194,7 @@ void App::web_tick(int64_t now)
             close_value_sheet(true, true, now);
             close_row_sheet(true, now);
             row_return_ = {};
+            format_asking_ = format_back_ = false;
             if (over_ != Over::None) {
                 if (over_ == Over::Volume)
                     vol_.dismiss();
@@ -16619,14 +16622,14 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
             return;
         format_mounted_ = sys_->mounted();
         format_card_ = sys_->card_id();
-        if (sys_->format_too_large())
+        format_large_ = sys_->format_too_large();
+        format_pick_ = FormatFs::Fat32;
+        if (*board::kMkfsExfat)
+            open_format_sheet(format_large_ ? FormatFs::Exfat : sys_->card_fs(), now);
+        else if (format_large_)
             open_dialog(DialogKind::Format, "too large", {"keep card"}, 0, now);
         else
-            open_dialog(DialogKind::Format,
-                        format_mounted_           ? "format micro sd card?"
-                        : sys_->card_unfinished() ? "format not finished"
-                                                  : "the card did not mount",
-                        {"format card", "keep card"}, 1, now);
+            format_confirm(now);
         return;
     case SettingsPage::Act::CompanionPair:
         if (phase_ != Phase::Page || over_ != Over::None)
@@ -16981,6 +16984,12 @@ std::vector<App::RowItem> App::row_group()
         return out;
     }
 #endif
+    if (sheet_.format) {
+        if (!format_large_)
+            out.push_back({SettingsPage::Key::None, EqField::Type, "fat32", "", "fat32"});
+        out.push_back({SettingsPage::Key::None, EqField::Type, "exfat", "", "exfat"});
+        return out;
+    }
     if (sheet_.backups) {
         for (const EqBackup& b : eqs_.backups())
             out.push_back({SettingsPage::Key::None, EqField::Type, b.name.substr(backup_prefix_len(b.name)), "", b.name,
@@ -17233,6 +17242,25 @@ void App::open_import_sheet(int64_t now)
     begin_rows({}, now);
 }
 
+void App::open_format_sheet(FormatFs focus, int64_t now)
+{
+    if (!page_settled() || over_ != Over::None)
+        return;
+    sheet_ = SheetTarget{};
+    sheet_.format = true;
+    sheet_.title = "format card";
+    begin_rows({SettingsPage::Key::None, EqField::Type, "", "", focus == FormatFs::Exfat ? "exfat" : "fat32"}, now);
+}
+
+void App::format_confirm(int64_t now)
+{
+    open_dialog(DialogKind::Format,
+                format_mounted_           ? "format micro sd card?"
+                : sys_->card_unfinished() ? "format not finished"
+                                          : "the card did not mount",
+                {"format card", "keep card"}, 1, now);
+}
+
 void App::eq_sheet_act(EqPane::Act a, int64_t now)
 {
     EqPane* q = eq_pane();
@@ -17334,7 +17362,7 @@ void App::close_row_sheet(bool instant, int64_t now)
         eq_changed(now);
     bool draft = sheet_.lyrics && lyr_field_.editing();
     sheet_.row = sheet_.band = sheet_.import = sheet_.type = sheet_.choice = sheet_.backups = sheet_.lyrics =
-        sheet_.pictures = sheet_.playlists = sheet_.firmware = sheet_.led = false;
+        sheet_.pictures = sheet_.playlists = sheet_.firmware = sheet_.led = sheet_.format = false;
 #ifdef FD_BOARD_A105
     reboot_sheet_ = false;
 #endif
@@ -17441,6 +17469,12 @@ void App::row_accept(int64_t now)
     if (sheet_.backups) {
         close_row_sheet(false, now);
         backup_ask_ = it.path;
+        return;
+    }
+    if (sheet_.format) {
+        close_row_sheet(false, now);
+        format_pick_ = it.path == "exfat" ? FormatFs::Exfat : FormatFs::Fat32;
+        format_asking_ = true;
         return;
     }
     if (sheet_.firmware) {
@@ -17596,7 +17630,7 @@ void App::row_tap(int i, int64_t now)
 bool App::row_typed(int i) const
 {
     if (!rows_open() || sheet_.import || sheet_.backups || sheet_.pictures || sheet_.playlists || sheet_.type ||
-        sheet_.choice || sheet_.firmware || sheet_.led || i < 0 || i >= (int)row_items_.size() ||
+        sheet_.choice || sheet_.firmware || sheet_.led || sheet_.format || i < 0 || i >= (int)row_items_.size() ||
         row_items_[(size_t)i].line)
         return false;
     const RowItem& it = row_items_[(size_t)i];
@@ -21959,6 +21993,7 @@ void App::overlay_back(int64_t now)
     else if (over_ == Over::Dialog) {
         if (dialog_ == DialogKind::FwPick && fw_pick_.package)
             pl_went(fw_pick_.version, fw_pick_.seq, "kept");
+        format_back_ = dialog_ == DialogKind::Format && *board::kMkfsExfat;
         dialog_dismiss(now);
     } else if (over_ == Over::Sheet && sheet_.value)
         close_value_sheet(true, false, now);
@@ -25065,6 +25100,7 @@ void App::host_drop(int64_t now)
     close_value_sheet(true, true, now);
     close_row_sheet(true, now);
     row_return_ = {};
+    format_asking_ = format_back_ = false;
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
 }
@@ -25570,6 +25606,8 @@ void App::tick_at(int64_t now)
     if (over_ == Over::Dialog && dialog_ == DialogKind::WifiForget && !over_closing_ &&
         (!in_stack(PageId::Wifi) || wifi_page_.forget_held()))
         close_overlay(now);
+    if (!(sys_ && sys_->card_changing()) && over_ == Over::Sheet && sheet_.format && format_stale())
+        close_row_sheet(false, now);
     if (!(sys_ && sys_->card_changing()) && ((format_open() && format_stale()) || (check_open() && check_stale()) ||
                                               (rebuild_open() && rebuild_stale())))
         close_overlay(now);
@@ -26013,6 +26051,16 @@ void App::tick_at(int64_t now)
         backup_pick_ = std::move(backup_ask_);
         backup_ask_.clear();
         open_dialog(DialogKind::ImportSettings, "import settings?", {"import settings", "keep settings"}, 1, now);
+    }
+    if ((format_asking_ || format_back_) && !off_ && !po_ && over_ == Over::None && page_settled()) {
+        bool back = format_back_;
+        format_asking_ = format_back_ = false;
+        if (phase_ == Phase::Page && top() == PageId::Settings && !format_stale()) {
+            if (back)
+                open_format_sheet(format_pick_, now);
+            else
+                format_confirm(now);
+        }
     }
     if (builtin_ask_ && !off_ && !po_ && over_ == Over::None && page_settled()) {
         builtin_ask_ = false;
@@ -28698,6 +28746,7 @@ void App::screen_off(int64_t now)
         settings_.end_pick(false, now);
     close_row_sheet(true, now);
     row_return_ = {};
+    format_asking_ = format_back_ = false;
     if (over_ == Over::Volume) {
         vol_.dismiss();
         over_ = Over::None;
@@ -28872,8 +28921,8 @@ const char* App::animating_term(bool pan) const
         return "pending_usb_dac_ && over_ == Over::None && !storage_ && page_settled()";
     if (usb_dac_leave_ && phase_ == Phase::Page && top() == PageId::UsbDac)
         return "usb_dac_leave_ && phase_ == Phase::Page && top() == PageId::UsbDac";
-    if ((usb_pending_ || update_pending_ || row_return_.kind) && page_settled())
-        return "(usb_pending_ || update_pending_ || row_return_.kind) && page_settl...";
+    if ((usb_pending_ || update_pending_ || row_return_.kind || format_asking_ || format_back_) && page_settled())
+        return "(usb_pending_ || update_pending_ || row_return_.kind || format_aski...";
     if (apps_free() && apps_errors_.empty() && apps_waiting())
         return "apps_free() && apps_errors_.empty() && apps_waiting()";
     if (wake_.t0 >= 0)
@@ -41161,6 +41210,7 @@ void App::close_card_overlays(int64_t now)
     sheet_ = SheetTarget{};
     sheet_verbs_.clear();
     row_return_ = {};
+    format_asking_ = format_back_ = false;
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
     cancel_touch();
@@ -41658,6 +41708,7 @@ void App::frame_at(int64_t now, Presenter& p)
             close_value_sheet(true, true, now);
             close_row_sheet(true, now);
             row_return_ = {};
+            format_asking_ = format_back_ = false;
             boot_end(false, now);
             close_guard(now, false);
         }
@@ -45788,6 +45839,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
     close_value_sheet(true, true, now);
     close_row_sheet(true, now);
     row_return_ = {};
+    format_asking_ = format_back_ = false;
     if (over_ != Over::None) {
         if (over_ == Over::Volume)
             vol_.dismiss();

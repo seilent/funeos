@@ -520,6 +520,7 @@ struct ShotSys : SysLink {
     bool formattable() const override { return !exp && !fmt && !keep; }
     bool format_too_large() const override { return large; }
     bool card_unfinished() const override { return held; }
+    FormatFs card_fs() const override { return fs; }
     std::string card_id() const override { return "mmcblk0"; }
     bool formatting() const override { return fmt || keep; }
     int format(FormatFs) override { return 0; }
@@ -534,6 +535,7 @@ struct ShotSys : SysLink {
     bool fw_check(const FwImage&) override { return fw_checks; }
     bool checking = false, fmt = false, keep = false, large = false, card_check = false, rel = false, adb_down = false;
     bool held = false;
+    FormatFs fs = FormatFs::Fat32;
     bool fw_checks = false, logs = false;
     std::string fw_ver;
     SdThen rel_then = SdThen::Export;
@@ -6984,13 +6986,16 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 acts.push_back({0, [&](int) { shot_sys.unread = true; }});
             if (m == "large")
                 acts.push_back({0, [&](int) { shot_sys.large = true; }});
+            if (m == "sheetexfat")
+                acts.push_back({0, [&](int) { shot_sys.fs = FormatFs::Exfat; }});
             if (m == "unfinished")
                 acts.push_back({0, [&](int) { shot_sys.unread = shot_sys.held = true; }});
             tab(at, Ev::Next, false);
             at += 1000;
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::Format, t); }});
             at += 300;
-            if (m == "confirm" || m == "unread" || m == "large" || m == "unfinished")
+            if (m == "confirm" || m == "unread" || m == "large" || m == "unfinished" || m == "sheet" ||
+                m == "sheetexfat" || m == "sheetback")
                 key(at, Ev::KnobSelect);
             else if (m == "capped")
                 acts.push_back({at, [&app](int t) { app.sys_event({SysEvent::Toast, SdNote::FormatCapped}, t); }});
@@ -7008,6 +7013,16 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                     app.sys_event({SysEvent::Toast, m == "done" ? SdNote::Formatted : SdNote::FormatFailed},
                                                   t);
                                 }});
+            if (*board::kMkfsExfat && (m == "confirm" || m == "unread" || m == "unfinished")) {
+                key(at + 700, Ev::KnobSelect);
+                at += 700;
+            }
+            if (m == "sheetback") {
+                at = knob(at + 700, 1);
+                key(at + 200, Ev::KnobSelect);
+                key(at + 1700, Ev::KnobDouble);
+                at += 1700;
+            }
             if (refused) {
                 at += 700;
                 SdNote sn = m == "refused" ? SdNote::FormatUnitFull : SdNote::FormatUnitReadOnly;

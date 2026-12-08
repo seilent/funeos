@@ -2078,7 +2078,8 @@ private:
              choice = false, go_artist = false, backups = false, bt = false, lyrics = false, pictures = false, stream = false,
              svc = false, svc_value = false, svc_row = false, library = false, playlists = false, apps = false,
              album = false, np_keys = false, firmware = false, web = false, led = false, named = false, speed = false,
-             np_book = false, np_speed = false, np_variant = false, np_shuffle = false, np_repeat = false;
+             np_book = false, np_speed = false, np_variant = false, np_shuffle = false, np_repeat = false,
+             format = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -2352,7 +2353,7 @@ private:
             return true;
 #endif
         return sheet_.row || sheet_.band || sheet_.import || sheet_.choice || sheet_.backups || sheet_.lyrics ||
-               sheet_.pictures || sheet_.playlists || sheet_.firmware;
+               sheet_.pictures || sheet_.playlists || sheet_.firmware || sheet_.format;
     }
     std::vector<RowItem> row_group();
     int row_edit(const std::vector<RowItem>& items);
@@ -2389,6 +2390,8 @@ private:
     void open_band_sheet(int band, int out, EqField focus, int64_t now);
     void open_import_sheet(int64_t now);
     void open_backup_sheet(int64_t now);
+    void open_format_sheet(FormatFs focus, int64_t now);
+    void format_confirm(int64_t now);
     void export_settings(int64_t now);
     void copy_logs(bool full, int64_t now);
     void logs_done(const LogsDone& d, int64_t now);
@@ -5332,6 +5335,8 @@ private:
     bool check_play_ = false, upt_push_ = false, upt_pushed_ = false, upt_ready_ = false, line_seen_ = false;
     StoreForm storage_form_ = StoreForm::Usb;
     bool format_refocus_ = false;
+    FormatFs format_pick_ = FormatFs::Fat32;
+    bool format_large_ = false, format_asking_ = false, format_back_ = false;
     bool po_ = false, po_update_ = false;
     std::vector<SysEvent> po_held_, po_queue_;
     std::string format_card_;

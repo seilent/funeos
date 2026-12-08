@@ -851,6 +851,7 @@ constexpr size_t kLeaveOwes = 8;
 constexpr int kLeaveRetries = 3;
 constexpr int kMenuRects = 33;
 constexpr int kWholeDecays = 3;
+constexpr int64_t kNpVarWaitMs = 1000;
 #ifdef FD_GL
 constexpr int kGpuBandRows = 160, kGpuPostBands = 48;
 constexpr const char* kPanSlots[] = {"QpL0"};
@@ -1366,7 +1367,7 @@ bool App::sprite_due(int64_t now)
         return false;
     if (!off && (over_ != Over::None || (move_.live() && !t8) || pan_moving_ || pan_drag_ || finger_ || off_ ||
                  saver_.shown() || lock_shown_ || (!presses_rest(now) && !t8) ||
-                 (phase_ == Phase::Np && (np_in_motion(now) || np_.backdrop_stale(now)))))
+                 (phase_ == Phase::Np && (np_in_motion(now) || np_.backdrop_stale(now) || var_ask_at_ >= 0))))
         return false;
     if (!off && !next && now < prebuild_at()) {
         sprite_wake_ = prebuild_at();
@@ -4532,7 +4533,7 @@ void App::gpu_ahead(Presenter& p)
                 log_info("funeos: np rest paint %lld B, paint %.2f ms, copy %.2f ms, fading %d\n",
                          (long long)(backend_.painted() - painted), pn / 1e6, cn / 1e6, (int)np_.backdrop_fading(now_));
         }
-        if (np_.by_ops() && !np_pose_ && !off_)
+        if (np_.by_ops() && !np_pose_ && !off_ && var_at_ < 0 && keep_view_at_ < 0)
             np_snap_step();
         np_page_step(p);
         return;
@@ -8891,6 +8892,8 @@ void App::mv_follow(int64_t now)
         saver_go(now);
     } else if (!up && mv_session_) {
         if (lyrics_target() && !np_.lyrics_mode()) {
+            if (var_at_ >= 0 && !lyr_fade_)
+                land_np_fade();
             np_.set_lyrics_mode(true);
             np_.set_dim(np_.lyrics_shown(), 0);
         }
@@ -9106,9 +9109,10 @@ void App::land_np_fade()
 
 void App::end_np_fade()
 {
-    var_at_ = -1;
-    lyr_fade_ = false;
+    var_at_ = var_go_at_ = -1;
+    var_lyr_ = lyr_fade_ = false;
     lyr_back_at_ = -1;
+    np_drop_view();
     std::vector<uint8_t>().swap(var_alpha_);
     if (phase_ == Phase::Np)
         std::vector<uint8_t>().swap(np_alpha_);
@@ -26677,11 +26681,28 @@ void App::tick_at(int64_t now)
 #ifdef FD_GL
     np_.set_covers_ahead(ahead_on_ && phase_ == Phase::Np && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_);
     np_.set_keep(np_ops_gate() && phase_ == Phase::Np);
+    if (keep_view_at_ >= 0 &&
+        (!np_ops_gate() || phase_ != Phase::Np || !np_view_owed() || now - keep_view_at_ >= kNpVarWaitMs)) {
+        if (std::string ids; log_info_on() && np_view_owed(&ids)) {
+            if (now - keep_view_at_ >= kNpVarWaitMs)
+                log_info("funeos: np keep land cuts past its wait, keys owed:%s\n", ids.c_str());
+            else
+                log_info("funeos: np keep land ends at a phase change, keys owed:%s\n", ids.c_str());
+        }
+        np_drop_view();
+    }
     if (np_.kept()) {
         PaintedExt e;
         uint16_t text = (uint16_t)(kNpText0 + np_.text_slot());
         bool text_whole = np_.np_extent(text, e) && backend_.layer_whole(text, e.version);
-        np_.land_kept(text_whole, np_.np_extent(kTailNpStatus, e) && backend_.layer_whole(kTailNpStatus, e.version));
+        bool status_whole = np_.np_extent(kTailNpStatus, e) && backend_.layer_whole(kTailNpStatus, e.version);
+        if (!text_whole || !np_.kept_moves()) {
+            np_.land_kept(text_whole, status_whole);
+        } else if (var_at_ < 0 && !np_.view_held()) {
+            np_hold_view(true);
+            np_.step(now);
+            keep_view_at_ = now;
+        }
     }
     bool hold_rest = !pan_moving_ && !pan_drag_ && (phase_ == Phase::Home || phase_ == Phase::HomeEnter) && !finger_ &&
                      !down_tick_ && undrawn_ >= 2 && backend_.holding() && !(input_waiting_ && input_waiting_());
@@ -27446,9 +27467,10 @@ void App::tick_at(int64_t now)
     if (phone_track() != phone_track_)
         take_bt(bt_, now);
     if (!np_.variant_due())
-        var_exit_at_ = -1;
+        var_ask_at_ = -1;
     else if (!pan_moving_ && !pan_drag_)
         np_variant_switch(now);
+    np_fade_start(now);
     fonts_.set_copy_hold(copy_hold());
     if (std::exchange(qp_ask_, false))
         qp_request();
@@ -27599,7 +27621,7 @@ int64_t App::wake_step() const
             take(last_input_ + kPreloadIdleMs);
 #ifdef FD_GL
     take(gpu_ahead_wake());
-    if (np_.kept())
+    if (np_.kept() || keep_view_at_ >= 0)
         take(now_ + 16);
 #endif
     take(tracker_.due(now_));
@@ -27634,8 +27656,8 @@ int64_t App::wake_step() const
         take(std::max(now_ + 16, web_trash_at_ + kWebTrashStillMs));
     if ((flip_ready() && np_open_armed()) || rx_leave_due() || ((off_ || po_) && rx_ask_due()))
         take(now_ + 1);
-    if (np_variant_due() && var_exit_at_ < 0 && !pan_moving_ && !pan_drag_)
-        take(now_ + 1);
+    if (np_variant_due() && !pan_moving_ && !pan_drag_)
+        take(var_ask_at_ < 0 ? now_ + 1 : var_ask_at_ + kNpVarWaitMs);
     if (saver_blur_ground() && prefs().saver_mode != SaverMode::Off && !ground_asked_ &&
         ground_fail_ != ground_photo() && (ground_id_ != ground_photo() || ground_ref_.expired()))
         take(saver_from() + saver_after_ms_ - kSaverGroundLeadMs);
@@ -34039,10 +34061,7 @@ bool App::np_ops_owed() const
            (np_.np_extent(kTailNpTicks, e) && !backend_.layer_whole(kTailNpTicks, e.version));
 }
 
-bool App::np_exit_pend() const
-{
-    return lyr_exit_ || (np_.variant() && !np_.want_variant() && !np_.lyrics_mode());
-}
+bool App::np_exit_pend() const { return lyr_exit_; }
 
 bool App::np_exit_wait() const
 {
@@ -41755,7 +41774,13 @@ Rect App::np_show(int64_t now, Presenter& p)
     f.reset(palette(dark_scheme()).bg, "np", (int)Phase::Np, (int)Over::None, page_full_ ? kFrameFull : 0u);
     {
         prof::Scope po(prof::NpOps);
-        np_.ops(f, NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first);
+        uint16_t first = op_ids(OpFamily::Np).first;
+        if (keep_view_at_ >= 0) {
+            np_.ops(f, NowPlaying::OpsMode::Ground, first);
+            np_.ops(f, NowPlaying::OpsMode::Held, first);
+        } else {
+            np_.ops(f, NowPlaying::OpsMode::Shown, first);
+        }
     }
     toast_step(now);
     toast_ops(f, kOverToast, kOverToastQuad, kOverToastGlow);
@@ -41780,6 +41805,74 @@ Rect App::np_show(int64_t now, Presenter& p)
     fd::Shown sh = show(f, np_rest_src_, p, now, h, o);
     if (sh == fd::Shown::Held && !o.extra.empty())
         page_full_ = true;
+    if (sh == fd::Shown::None || sh == fd::Shown::Held)
+        return {};
+    toast_tailed_ = true;
+    return sh == fd::Shown::Cpu ? f.damage : Rect{};
+}
+
+Rect App::np_fade_show(int64_t now, Presenter& p)
+{
+    if (gpu_land_skip(p))
+        return {};
+    gpu_cpu_tick();
+    {
+        prof::Scope ps(prof::NpStep);
+        np_.step(now);
+    }
+    int out = ms(var_in_ ? tok::motion_nowPlayingFade : tok::motion_variantFade),
+        in = ms(var_in_ ? tok::motion_nowPlayingIn : tok::motion_variantFade);
+    bool waiting = var_go_at_ < 0;
+    int64_t e = waiting ? 0 : now - var_go_at_;
+    bool held = waiting || e < out;
+    if (!held && np_.view_held()) {
+        fonts_.begin_frame(-1);
+        np_drop_view();
+    }
+    int a = waiting ? 256
+            : held  ? 256 - alpha256(curve(var_in_ ? Curve::Pop : Curve::Decel, progress(e, out)))
+                    : alpha256(curve(var_in_ ? Curve::EaseIn : Curve::Decel, progress(e - out, in)));
+    PaintedExt glow;
+    bool glow_whole = !np_ops_gate() || !np_.np_extent(kNpGlow, glow) || backend_.layer_whole(kNpGlow, glow.version);
+    Frame& f = backend_.next();
+    f.reset(palette(dark_scheme()).bg, "np", (int)Phase::Np, (int)Over::None,
+            waiting && !page_full_ ? 0u : kFrameFull);
+    {
+        prof::Scope po(prof::NpOps);
+        uint16_t first = op_ids(OpFamily::Np).first;
+        np_.ops(f, NowPlaying::OpsMode::Ground, first);
+        if (held)
+            np_.ops(f, NowPlaying::OpsMode::Held, first, a);
+        else
+            np_.ops(f, NowPlaying::OpsMode::Bare, first, a, glow_whole);
+    }
+    toast_step(now);
+    toast_ops(f, kOverToast, kOverToastQuad, kOverToastGlow);
+    struct FadeHooks : FrameHooks {
+        const NowPlaying* np = nullptr;
+        int warm(uint16_t* out, int cap) override
+        {
+            uint16_t id[NowPlaying::kFadeKeys];
+            uint32_t ver[NowPlaying::kFadeKeys];
+            int n = 0;
+            for (int i = 0, k = np->fade_keys(id, ver, NowPlaying::kFadeKeys); i < k && n < cap; i++)
+                if (id[i] < kNpArt0 || id[i] >= kNpArt0 + kNpArts)
+                    out[n++] = id[i];
+            return n;
+        }
+    } h;
+    h.np = &np_;
+    ShowOpts o;
+    o.commit = true;
+    o.extra = page_full_ ? kScreen : Rect{};
+    page_full_ = false;
+    fd::Shown sh = show(f, np_rest_src_, p, now, h, o);
+    if (sh == fd::Shown::Held && !o.extra.empty())
+        page_full_ = true;
+    if (!waiting && e >= out + in) {
+        end_np_fade();
+        full_redraw("np_fade_show");
+    }
     if (sh == fd::Shown::None || sh == fd::Shown::Held)
         return {};
     toast_tailed_ = true;
@@ -44322,9 +44415,14 @@ void App::frame_at(int64_t now, Presenter& p)
             break;
         case Phase::Page:
         case Phase::Np:
-            if (phase_ == Phase::Np && var_at_ >= 0) {
+            if (phase_ == Phase::Np && var_at_ >= 0 && (var_lyr_ || lyr_fade_)) {
                 draw_np_variant(now, p);
                 return;
+            }
+            if (phase_ == Phase::Np && var_at_ >= 0) {
+                prof::Scope pp(prof::Page);
+                d = np_fade_show(now, p);
+                break;
             }
             {
                 prof::Scope pp(prof::Page);
@@ -49681,42 +49779,127 @@ void App::bt_model(const BtModel& m, int64_t now, bool pos_only)
     take_bt(m, now, pos_only);
 }
 
+bool App::np_fade_drawn() const
+{
+    return phase_ == Phase::Np && over_ == Over::None && !off_ && !lock_shown_ && !po_ && !saver_.visible(now_) &&
+           !storage_ && !boot_logo_shown() && !frames_hidden();
+}
+
 bool App::np_variant_due() const
 {
-    if (!np_.variant_due() || np_wait_)
+    if (!np_.variant_due() || np_wait_ || keep_view_at_ >= 0)
         return false;
     bool moving = move_.live() && (np_moving() || mv_.to == PageId::Np || mv_.from == PageId::Np);
-    bool fading = phase_ == Phase::Np && var_at_ >= 0 && over_ == Over::None && !off_ && !lock_shown_ && !po_ &&
-                  !saver_.visible(now_) && !storage_ && !boot_logo_shown() && !frames_hidden();
-    return !moving && !fading;
+    return !moving && !(var_at_ >= 0 && np_fade_drawn());
+}
+
+bool App::np_view_owed(std::string* ids) const
+{
+    if (!np_ops_gate())
+        return false;
+    uint16_t id[NowPlaying::kFadeKeys];
+    uint32_t ver[NowPlaying::kFadeKeys];
+    bool owed = false;
+    for (int i = 0, n = np_.fade_keys(id, ver, NowPlaying::kFadeKeys); i < n && (ids || !owed); i++) {
+        bool art = id[i] >= kNpArt0 && id[i] < kNpArt0 + kNpArts;
+        if (art ? backend_.master_whole(np_rest_src_, id[i], ver[i]) : backend_.layer_whole(id[i], ver[i]))
+            continue;
+        owed = true;
+        if (ids)
+            *ids += " " + std::to_string(id[i]);
+    }
+    return owed;
 }
 
 void App::np_variant_switch(int64_t now)
 {
     if (!np_variant_due())
         return;
-    if (np_.variant() && !np_.want_variant() && !np_.lyrics_mode() &&
-        np_exit_held(var_exit_at_ >= 0, var_exit_at_, now, "variant"))
-        return;
-    var_exit_at_ = -1;
-    if (phase_ == Phase::Np && over_ == Over::None && !off_ && !lock_shown_) {
-        fonts_.begin_frame(-1);
-        layer0_gen_++;
-        np_content(layer_[0], var_alpha_, now);
-        np_.set_variant(np_.want_variant(), now);
-        np_.set_dim(np_.lyrics_shown(), now, ms(tok::motion_nowPlayingFade), Curve::Pop);
-        menu_scratch();
-        np_content(layer_[1], np_alpha_, now);
-        fonts_.begin_frame(kGlyphCap);
-        var_in_ = np_.variant();
-        var_at_ = now;
-        lyr_fade_ = false;
-        lyr_back_at_ = -1;
-    } else {
-        np_.set_variant(np_.want_variant(), now);
-        if (phase_ != Phase::NpExit)
-            np_.set_dim(np_.lyrics_shown(), now);
+    if (var_at_ >= 0)
+        land_np_fade();
+    if (np_fade_drawn()) {
+        np_pose_end();
+        if (np_.lyrics_shown() || (np_.lyrics_mode() && !np_.want_variant())) {
+            var_ask_at_ = -1;
+            fonts_.begin_frame(-1);
+            layer0_gen_++;
+            np_content(layer_[0], var_alpha_, now);
+            np_.set_variant(np_.want_variant(), now);
+            np_.set_dim(np_.lyrics_shown(), now, ms(tok::motion_nowPlayingFade), Curve::Pop);
+            menu_scratch();
+            np_content(layer_[1], np_alpha_, now);
+            fonts_.begin_frame(kGlyphCap);
+            var_in_ = np_.variant();
+            var_lyr_ = true;
+            var_at_ = now;
+            lyr_fade_ = false;
+            lyr_back_at_ = -1;
+            return;
+        }
+        if (var_ask_at_ < 0)
+            var_ask_at_ = now;
+        bool owed = np_view_owed();
+        if (owed && now - var_ask_at_ < kNpVarWaitMs)
+            return;
+        var_ask_at_ = -1;
+        if (!owed) {
+            np_hold_view(false);
+            np_.set_variant(np_.want_variant(), now);
+            np_.step(now);
+            var_in_ = np_.variant();
+            var_lyr_ = false;
+            var_at_ = now;
+            var_go_at_ = -1;
+            lyr_fade_ = false;
+            lyr_back_at_ = -1;
+            np_fade_start(now);
+            return;
+        }
+        if (std::string ids; log_info_on() && np_view_owed(&ids))
+            log_info("funeos: np variant switch cuts past its wait, keys owed:%s\n", ids.c_str());
+        land_glyphs_ = true;
     }
+    var_ask_at_ = -1;
+    np_.set_variant(np_.want_variant(), now);
+    if (phase_ != Phase::NpExit)
+        np_.set_dim(np_.lyrics_shown(), now);
+}
+
+void App::np_fade_start(int64_t now)
+{
+    if (var_at_ < 0 || var_lyr_ || lyr_fade_ || var_go_at_ >= 0)
+        return;
+    if (!np_view_owed()) {
+        var_go_at_ = now;
+        np_.set_dim(np_.lyrics_shown(), now, ms(tok::motion_nowPlayingFade), Curve::Pop);
+        return;
+    }
+    if (now - var_at_ < kNpVarWaitMs)
+        return;
+    if (std::string ids; log_info_on() && np_view_owed(&ids))
+        log_info("funeos: np variant fade lands past its wait, keys owed:%s\n", ids.c_str());
+    land_glyphs_ = true;
+    land_np_fade();
+}
+
+void App::np_drop_view()
+{
+    keep_view_at_ = -1;
+    if (!np_.view_held())
+        return;
+    np_.drop_view();
+    backend_.unpin_view();
+}
+
+void App::np_hold_view(bool land)
+{
+    PaintedExt glow;
+    np_.hold_view(!np_ops_gate() || !np_.np_extent(kNpGlow, glow) || backend_.layer_whole(kNpGlow, glow.version),
+                  land);
+    uint16_t layer[NowPlaying::kHeldLayers];
+    uint32_t ver[NowPlaying::kHeldLayers];
+    for (int i = 0, n = np_.held_layers(layer, ver, NowPlaying::kHeldLayers); i < n; i++)
+        backend_.pin_view(layer[i], ver[i]);
 }
 
 void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
@@ -51003,29 +51186,26 @@ void App::draw_np_variant(int64_t now, Presenter& p)
     int64_t e = lyr_back_at_ < 0 ? now - var_at_ : 2 * lyr_back_at_ - var_at_ - now;
     p.begin_full();
     Surface dst = p.warp_target();
-    int cx = fx_round(kPortraitW * tok::motion_nowPlayingOriginX), cy = fx_round(kPortraitH * tok::motion_nowPlayingOriginY);
     Canvas dc(dst);
     np_.draw_backdrop(dc, now, kScreen);
     Surface from = layer_[0].surface(), to = layer_[1].surface();
     bool done;
     if (var_in_) {
         int out = ms(tok::motion_nowPlayingFade), in = ms(tok::motion_nowPlayingIn);
-        if (e < out) {
-            blend_scaled_premul(from, var_alpha_.data(), dst, kOne, cx, cy,
+        if (e < out)
+            blend_scaled_premul(from, var_alpha_.data(), dst, kOne, 0, 0,
                                 256 - alpha256(curve(Curve::Pop, progress(e, out))));
-        } else {
-            fx t = curve(Curve::EaseIn, progress(e - out, in));
-            blend_scaled_premul(to, np_alpha_.data(), dst, fx_lerp(tok::motion_nowPlayingScale, kOne, t), cx, cy,
-                                alpha256(t));
-        }
+        else
+            blend_scaled_premul(to, np_alpha_.data(), dst, kOne, 0, 0,
+                                alpha256(curve(Curve::EaseIn, progress(e - out, in))));
         done = e >= out + in;
     } else {
         int d = ms(tok::motion_variantFade);
         if (e < d)
-            blend_scaled_premul(from, var_alpha_.data(), dst, kOne, cx, cy,
+            blend_scaled_premul(from, var_alpha_.data(), dst, kOne, 0, 0,
                                 256 - alpha256(curve(Curve::Decel, progress(e, d))));
         else
-            blend_scaled_premul(to, np_alpha_.data(), dst, kOne, cx, cy,
+            blend_scaled_premul(to, np_alpha_.data(), dst, kOne, 0, 0,
                                 alpha256(curve(Curve::Decel, progress(e - d, d))));
         done = lyr_back_at_ < 0 ? e >= 2 * d : e <= 0;
     }

@@ -1774,7 +1774,8 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     ground_ = backdrop ? -1 : (int64_t)under;
     slide_step(now);
     bool sliding = drag_.live || drag_.d != 0 || slide_busy(), held = slide_held(now);
-    const Shown& t = kept_.text >= 0 ? kept_.shown : held ? held_ : shown_;
+    const HeldView* hv = held_view_.on && held_view_.land ? &held_view_ : nullptr;
+    const Shown& t = hv ? hv->shown : kept_.text >= 0 ? kept_.shown : held ? held_ : shown_;
     take_sites();
     seek_dirty_ = false;
     art_drawn_ = nullptr;
@@ -1785,7 +1786,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     c.set_clip(band);
     if (InkRecs* r = c.recs())
         r->clear(c.clip());
-    int side = std_px(tok::npArt), ax = px(tok::npArtX), ay = px(tok::npArtTop) + art_dy();
+    int side = std_px(tok::npArt), ax = px(tok::npArtX), ay = hv ? hv->rest.art_y : px(tok::npArtTop) + art_dy();
     const Image* phone_art =
         phone_shown() && art_ && art_->matches(phone_->address, shown_.img) && art_->np.w == side ? &art_->np : nullptr;
     bool art_cover =
@@ -1806,7 +1807,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     fx mark_press = press_[kMarkPress].draw(now);
     Rect text_clip{px(kLay.text_x), 0, px(kLay.text_right), kPortraitH};
     int top_dy = fx_round(to_px(parts.top_dy));
-    const Drop* d = kept_.text >= 0 ? &kept_.drop : nullptr;
+    const Drop* d = hv ? &hv->drop : kept_.text >= 0 ? &kept_.drop : nullptr;
     int lift = d ? d->lift : 0, down = d ? d->down : 0,
         drop = std::max(0, d ? d->drop : artist_drop(t, &lift, &down));
     if (variant_ || (!t.from.empty() && !lyrics_shown())) {
@@ -1843,7 +1844,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     int aa = parts.content;
     {
         Ink art(c, InkRole::Tile, kPartArt);
-        if (phone_shown() && !phone_art && aa > 0) {
+        if ((hv ? hv->rest.glyph : phone_shown() && !phone_art) && aa > 0) {
             draw_centered(c, glyphs_.glyph("bluetooth", px(tok::npBtGlyph)), ax + side / 2, ay + side / 2, kWhite, aa);
         } else if (aa > 0 && sliding) {
             int o = fx_round(to_px(slide_offset(now))), w = px(tok::canvasW);
@@ -1872,9 +1873,15 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
             }
         }
     }
-    if (held ? held_mark_ : mark_shown())
+    if (hv ? hv->rest.mark_on : held ? held_mark_ : mark_shown())
         draw_mark(c, ax, ay, side, mark_press);
-    draw_times(c, now);
+    if (hv) {
+        paint_ticks(c, hv->ticks, 0);
+        nout_drawn_ = nout_at(now);
+        next_tick_ = now + kTickMs;
+    } else {
+        draw_times(c, now);
+    }
     TextStyle ts = title_role().style();
     {
         Ink ink(c, InkRole::Plane, kPartTitle);
@@ -1894,8 +1901,8 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
             draw_text(c, nr.style(), i ? t.later[(size_t)i - 1] : t.next, next_x64, px(next_base(i)), next_a,
                       text_clip);
     }
-    draw_rings(c, now, hide_focus);
-    draw_status_bar(c, now);
+    draw_rings(c, now, hide_focus, hv ? &hv->rest : nullptr);
+    draw_status_bar(c, now, hv ? &hv->status : nullptr);
     if (!idle_fade_.done(now))
         mark(kSiteEndIdle);
     if (backdrop_fading(now))
@@ -2187,17 +2194,18 @@ PlayState NowPlaying::status_play() const
     return !player_ || player_->empty() ? PlayState::None : player_->playing() ? PlayState::Playing : PlayState::Paused;
 }
 
-void NowPlaying::draw_status_bar(Canvas& c, int64_t now)
+void NowPlaying::draw_status_bar(Canvas& c, int64_t now, const StatusSeen* st)
 {
     prof::Scope pn(prof::NpStatus);
-    PlayState ps = status_play();
-    int bat = battery_ ? *battery_ : -1;
-    bool bt = bt_glyph_ && *bt_glyph_;
-    bool link = link_glyph_ && *link_glyph_;
-    int wifi = wifi_glyph_ ? *wifi_glyph_ : -1;
-    clock_drawn_ = clock_ ? *clock_ : "";
-    percent_drawn_ = percent_ && *percent_;
-    volume_drawn_ = volume_ ? *volume_ : -1;
+    StatusSeen l = st ? *st : status_live();
+    PlayState ps = l.play;
+    int bat = l.battery;
+    bool bt = l.bt;
+    bool link = l.link;
+    int wifi = l.wifi;
+    clock_drawn_ = l.clock;
+    percent_drawn_ = l.percent;
+    volume_drawn_ = l.volume;
     int sa = (alpha256(idle_alpha(now)) * parts_.content >> 8) * parts_.status >> 8;
     Ink ink(c, InkRole::Plane, kPartStatus);
     if (!draw_status(c, fonts_, glyphs_, bat, ps, sa, bt, clock_drawn_, percent_drawn_, wifi, volume_drawn_, kNpStatus,
@@ -2244,7 +2252,8 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
         plain_thumb_ = t;
         return r;
     }
-    if (lyrics_shown() || (!seek_dirty_ && nout_at(now) == nout_drawn_ && (!ticking() || now < next_tick_)))
+    if (lyrics_shown() || (held_view_.on && held_view_.land) ||
+        (!seek_dirty_ && nout_at(now) == nout_drawn_ && (!ticking() || now < next_tick_)))
         return {};
     seek_dirty_ = false;
     TextStyle ts = time_role().style();
@@ -4156,12 +4165,32 @@ const NowPlaying::HeldView* NowPlaying::held_at(uint16_t id, uint32_t v) const
     return nullptr;
 }
 
-void NowPlaying::hold_view(bool glow)
+int NowPlaying::fade_keys(uint16_t* id, uint32_t* ver, int cap) const
+{
+    int n = 0;
+    auto add = [&](uint16_t i, uint32_t v) {
+        if (n < cap) {
+            id[n] = i;
+            ver[n++] = v;
+        }
+    };
+    add(rest_layer(), rest_ver_);
+    add((uint16_t)(kNpText0 + text_slot_), text_ver_[text_slot_]);
+    add(kTailNpTicks, ticks_ver_);
+    add(kTailNpStatus, status_ver_);
+    for (int j = 0; j < kCovers; j++)
+        if (cover_[j].drawn && cover_[j].shown && cover_img(j))
+            add((uint16_t)(kNpArt0 + j), cover_ver_[j]);
+    return n;
+}
+
+void NowPlaying::hold_view(bool glow, bool land)
 {
     Scope scope(Fit::Kept, "np");
     HeldView h;
     h.on = true;
     h.variant = variant_;
+    h.land = land;
     int slot = kept_.text >= 0 ? kept_.text : text_slot_;
     h.text_slot = slot;
     h.glow_key = glow ? title_glow_.key() : -1;

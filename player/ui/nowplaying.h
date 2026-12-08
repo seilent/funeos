@@ -315,8 +315,9 @@ public:
     bool np_layer(uint16_t id, LayerRef& r) const;
     bool np_extent(uint16_t id, PaintedExt& e) const;
     bool np_extent_at(uint16_t id, uint32_t v, PaintedExt& e) const;
-    static constexpr int kHeldLayers = 5;
-    void hold_view(bool glow);
+    static constexpr int kHeldLayers = 5, kFadeKeys = 5;
+    int fade_keys(uint16_t* id, uint32_t* ver, int cap) const;
+    void hold_view(bool glow, bool land);
     void drop_view();
     bool view_held() const { return held_view_.on; }
     int held_layers(uint16_t* layer, uint32_t* ver, int cap) const;
@@ -985,7 +986,8 @@ private:
     Rect bar_rect() const;
     struct RestLook;
     void draw_rings(Canvas& c, int64_t now, bool hide_focus, const RestLook* rest = nullptr);
-    void draw_status_bar(Canvas& c, int64_t now);
+    struct StatusSeen;
+    void draw_status_bar(Canvas& c, int64_t now, const StatusSeen* st = nullptr);
     PlayState status_play() const;
     void toggle_ring(int i, int64_t now);
     bool phone_shown() const { return variant_ && !web_src_ && phone_; }
@@ -1309,7 +1311,7 @@ private:
         int flags = -1, drop = 0, lift = 0, down = 0, art = 0;
     };
     struct HeldView {
-        bool on = false, variant = false;
+        bool on = false, variant = false, land = false;
         int text_slot = 0, cover = -1, glow_key = -1, n = 0;
         int64_t at = 0;
         Shown shown;

@@ -2280,6 +2280,7 @@ private:
     Rect draw_home(int64_t now, Presenter& p);
     Rect draw_page(int64_t now, Presenter& p);
     Rect np_show(int64_t now, Presenter& p);
+    Rect np_fade_show(int64_t now, Presenter& p);
     const HeldRows* page_rows(PageId id) const;
     void page_rows_rest(PageId id, int64_t now);
     void render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered);
@@ -3861,7 +3862,9 @@ private:
     void menu_scratch() { layer1_gen_++; }
     static constexpr bool np_exit_held(bool, int64_t&, int64_t, const char*) { return false; }
     static constexpr bool np_land_held(int64_t) { return false; }
+    static constexpr bool np_ops_gate() { return false; }
     static constexpr void np_pose_take() {}
+    static constexpr void np_pose_end() {}
     static constexpr void np_first_step(int64_t) {}
     using MoveHooks = HomeHooks;
 #endif
@@ -4271,8 +4274,13 @@ private:
     int64_t pair_leave_at(int64_t now) const;
     void pair_leave(int64_t now);
     void take_bt(const BtModel& m, int64_t now, bool pos_only = false);
+    bool np_fade_drawn() const;
     bool np_variant_due() const;
+    bool np_view_owed(std::string* ids = nullptr) const;
     void np_variant_switch(int64_t now);
+    void np_fade_start(int64_t now);
+    void np_drop_view();
+    void np_hold_view(bool land);
     void nav_apply(bool on);
     void draw_np_variant(int64_t now, Presenter& p);
     int eq_output() const { return bt_sending_ ? 1 : 0; }
@@ -6224,7 +6232,7 @@ private:
     uint64_t ahead_sent_ = 0;
 #endif
     uint32_t np_strip_renders_ = 0;
-    int64_t lyr_exit_at_ = -1, var_exit_at_ = -1;
+    int64_t lyr_exit_at_ = -1, var_ask_at_ = -1;
     std::vector<uint8_t> np_alpha_, var_alpha_;
     std::string bind_;
     int64_t bind_at_ = -1;
@@ -6298,8 +6306,8 @@ private:
     std::function<void(bool, int64_t)> play_then_, play_ask_then_;
     int64_t svc_verb_at_ = -1;
     std::string bt_sub_;
-    int64_t var_at_ = -1, lyr_back_at_ = -1;
-    bool var_in_ = false, lyr_fade_ = false;
+    int64_t var_at_ = -1, var_go_at_ = -1, lyr_back_at_ = -1, keep_view_at_ = -1;
+    bool var_in_ = false, var_lyr_ = false, lyr_fade_ = false;
     std::string sheet_bt_path_;
     bool vol_tab_[2] = {}, vol_held_[2] = {}, vol_guard_[2] = {};
     int nav_rep_ = 0, nav_rep_bit_ = 0;

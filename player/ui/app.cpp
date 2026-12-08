@@ -19922,7 +19922,7 @@ int App::secrets(Rect out[kSecrets]) const
     if ((over_ == Over::Keyboard || under) && kbd_.secret(r) &&
         (over_moving_ || over_ == Over::Keyboard || (lock_shown_ && lock_.drawn_offset() > 0)))
         out[n++] = over_moving_ ? kScreen : r;
-    if (pair_code_open() && pair_code_) {
+    if ((pair_code_open() && pair_code_) || (over_ == Over::Dialog && dialog_ == DialogKind::WebPair)) {
         Rect t = menu_.title_rect();
         out[n++] = over_moving_ ? kScreen : Rect{0, t.y0, kPortraitW, t.y1};
     }

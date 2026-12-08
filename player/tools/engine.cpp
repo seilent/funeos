@@ -39,6 +39,8 @@
 #include "../core/jpeg.h"
 #include "../core/log.h"
 #include "../core/memledger.h"
+#include "../core/plat.h"
+#include "../core/plat_linux.h"
 #include "../lib/arena.h"
 #include "../lib/artfs.h"
 #include "../lib/artkeys.h"

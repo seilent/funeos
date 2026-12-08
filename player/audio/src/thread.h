@@ -1,15 +1,15 @@
 #pragma once
 #include <cstdint>
-#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 #include "../../board/board.h"
+#include "../../core/plat.h"
 
 namespace fa {
 
 inline int thread_id()
 {
-    return int(syscall(SYS_gettid));
+    return int(fd::plat::self_tid());
 }
 
 inline void sleep_us(long us)

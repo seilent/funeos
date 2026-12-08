@@ -11,7 +11,6 @@
 #include <optional>
 #include <pthread.h>
 #include <sched.h>
-#include <sys/eventfd.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -178,8 +177,9 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
                 eq_budget_[o][r][c] = int8_t(eq_budget(EqOut(o) == EqOut::Pipe, kEqRateList[r], c));
     ring_.set_wakers(&out_w_, &dec_w_);
     live_ring_.set_wakers(&out_w_, &live_w_);
-    ev_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (!out_w_.ok() || !dec_w_.ok() || !mix_w_.ok() || !prime_w_.ok() || (kLiveThread && !live_w_.ok()) || ev_fd_ < 0)
+    ev_fd_ = fd::plat::wake_open();
+    if (!out_w_.ok() || !dec_w_.ok() || !mix_w_.ok() || !prime_w_.ok() || (kLiveThread && !live_w_.ok()) ||
+        !fd::plat::wake_ok(ev_fd_))
         fprintf(stderr, "funeos: engine eventfd: %s, the engine does not start\n", strerror(errno));
 }
 
@@ -206,8 +206,8 @@ Engine::~Engine()
     while (Mp3Index* x = take_index())
         delete x;
     cancel_start();
-    if (ev_fd_ >= 0)
-        close(ev_fd_);
+    if (fd::plat::wake_ok(ev_fd_))
+        fd::plat::wake_close(ev_fd_);
     delete[] work_;
     delete[] outbuf_;
     delete[] hist_;
@@ -262,7 +262,8 @@ bool Engine::start(int rt_priority)
         fprintf(stderr, "funeos: engine read ahead or crossfade buffer not allocated, the engine does not start\n");
         return false;
     }
-    if (!out_w_.ok() || !dec_w_.ok() || !mix_w_.ok() || !prime_w_.ok() || (kLiveThread && !live_w_.ok()) || ev_fd_ < 0)
+    if (!out_w_.ok() || !dec_w_.ok() || !mix_w_.ok() || !prime_w_.ok() || (kLiveThread && !live_w_.ok()) ||
+        !fd::plat::wake_ok(ev_fd_))
         return false;
     take_pre(false);
     if (!lock_image(true))
@@ -338,12 +339,12 @@ bool Engine::start(int rt_priority)
             return fail();
         }
         if (mix_started_)
-            pthread_setname_np(mix_thread_, "fd-mixer");
+            fd::plat::name_thread(mix_thread_, "fd-mixer");
         if (mix_started_ && rt_priority > kMixPriority) {
             sched_param sp{};
             sp.sched_priority = kMixPriority;
             int e = pthread_setschedparam(mix_thread_, SCHED_FIFO, &sp);
-            rt_clk_on_[1] = e == 0 && pthread_getcpuclockid(mix_thread_, &rt_clk_[1]) == 0;
+            rt_clk_on_[1] = e == 0 && fd::plat::cpu_clock(mix_thread_, &rt_clk_[1]) == 0;
             if (e && rt_required_) {
                 fprintf(stderr, "funeos: engine mixer thread SCHED_FIFO %d: %s, the engine does not start\n",
                         kMixPriority, strerror(e));
@@ -362,11 +363,11 @@ bool Engine::start(int rt_priority)
         return fail();
     }
     if (prime_started_)
-        pthread_setname_np(prime_thread_, "fd-prime");
+        fd::plat::name_thread(prime_thread_, "fd-prime");
     if (pthread_create(&dec_thread_, nullptr, decode_main, this) != 0)
         return fail();
     dec_made = true;
-    pthread_setname_np(dec_thread_, "fd-decode");
+    fd::plat::name_thread(dec_thread_, "fd-decode");
     if (int e = rt_required_ ? first(dec_first_) : 0) {
         fprintf(stderr, "funeos: engine decode nice -5: %s, the engine does not start\n", strerror(e));
         return fail();
@@ -377,7 +378,7 @@ bool Engine::start(int rt_priority)
             return fail();
         }
         live_made_ = true;
-        pthread_setname_np(live_thread_, "fd-live");
+        fd::plat::name_thread(live_thread_, "fd-live");
         if (int e = rt_required_ ? first(live_first_) : 0) {
             fprintf(stderr, "funeos: engine live nice -5: %s, the engine does not start\n", strerror(e));
             return fail();
@@ -422,12 +423,12 @@ bool Engine::start(int rt_priority)
     }
     out_made = true;
     pthread_attr_destroy(&attr);
-    pthread_setname_np(out_thread_, "fd-output");
+    fd::plat::name_thread(out_thread_, "fd-output");
     if (int e = rt_required_ ? first(out_stack_) : 0) {
         fprintf(stderr, "funeos: engine output stack lock 64 KiB: %s, the engine does not start\n", strerror(e));
         return fail();
     }
-    rt_clk_on_[0] = rt_ && pthread_getcpuclockid(out_thread_, &rt_clk_[0]) == 0;
+    rt_clk_on_[0] = rt_ && fd::plat::cpu_clock(out_thread_, &rt_clk_[0]) == 0;
     if (void (*fn)() = start_fn_.load())
         fn();
     started_ = true;
@@ -1223,8 +1224,9 @@ void* Engine::live_main(void* self)
 
 void Engine::prime_loop()
 {
+    fd::plat::enter_thread("fd-prime", fd::plat::Role::Prime);
     prime_tid_ = thread_id();
-    setpriority(PRIO_PROCESS, id_t(prime_tid_.load()), 10);
+    fd::plat::set_nice(prime_tid_.load(), 10);
     for (;;) {
         uint32_t id;
         std::shared_ptr<StreamSource> src;
@@ -1370,6 +1372,7 @@ void* Engine::mixer_main(void* self)
 
 void Engine::mixer_loop()
 {
+    fd::plat::enter_thread("fd-mixer", fd::plat::Role::Mixer);
     mix_tid_ = thread_id();
     int last = -1;
     bool gated = false;
@@ -1572,10 +1575,11 @@ void Engine::mixer_loop()
 
 void Engine::decode_loop()
 {
+    fd::plat::enter_thread("fd-decode", fd::plat::Role::Decode);
     dec_tid_ = thread_id();
     auto renice = [&](int n) {
         int (*fn)(int, int) = nice_fn_.load();
-        int e = fn ? fn(dec_tid_.load(), n) : setpriority(PRIO_PROCESS, id_t(dec_tid_.load()), n) == 0 ? 0 : errno;
+        int e = fn ? fn(dec_tid_.load(), n) : fd::plat::set_nice(dec_tid_.load(), n) == 0 ? 0 : errno;
         if (e == 0)
             dec_nice_.store(n, std::memory_order_relaxed);
         return e;
@@ -3190,9 +3194,10 @@ void Engine::decode_loop()
 
 void Engine::live_loop()
 {
+    fd::plat::enter_thread("fd-live", fd::plat::Role::Live);
     int tid = thread_id();
     int (*nf)(int, int) = nice_fn_.load();
-    live_first_.store(nf ? nf(tid, -5) : setpriority(PRIO_PROCESS, id_t(tid), -5) == 0 ? 0 : errno);
+    live_first_.store(nf ? nf(tid, -5) : fd::plat::set_nice(tid, -5) == 0 ? 0 : errno);
     int fd = -1;
     PcmFormat fmt{};
     uint32_t tok = 0, gen = 0, end_gen = 0, carry = 0, cap = 0, target = 0;

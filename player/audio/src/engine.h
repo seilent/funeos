@@ -480,7 +480,7 @@ public:
     uint32_t live_owner() const;
     void reroute();
     bool poll(EngineEvent& ev);
-    int event_fd() const { return ev_fd_; }
+    int event_fd() const { return fd::plat::wake_fd(ev_fd_); }
     WaitStats wait_stats(EngineThread t) const;
     static void set_wait_backstop_ms(uint32_t ms) { backstop_ms_ = ms; }
     static void set_refill_keep_ms(uint32_t ms) { keep_ms_ = ms; }
@@ -584,7 +584,7 @@ public:
         if (!started_ || (t == CpuMixer && !mix_started_))
             return false;
         pthread_t th = t == CpuDecode ? dec_thread_ : t == CpuOutput ? out_thread_ : mix_thread_;
-        return pthread_getcpuclockid(th, &id) == 0;
+        return fd::plat::cpu_clock(th, &id) == 0;
     }
     bool decode_nice(int& n) const
     {
@@ -693,11 +693,9 @@ private:
     void post(const EngineEvent& ev);
     void note_event()
     {
-        if (ev_fd_ < 0)
+        if (!fd::plat::wake_ok(ev_fd_))
             return;
-        uint64_t one = 1;
-        ssize_t n = write(ev_fd_, &one, sizeof one);
-        (void)n;
+        fd::plat::wake_signal(ev_fd_);
     }
     void free_retired();
     bool lock_image(bool lock);
@@ -708,7 +706,7 @@ private:
     Waker dec_w_;
     Waker mix_w_;
     Waker live_w_;
-    int ev_fd_ = -1;
+    fd::plat::WakeFd ev_fd_ = fd::plat::kNoWake;
     inline static std::atomic<uint32_t> backstop_ms_{0};
     inline static std::atomic<uint32_t> keep_ms_{0};
     inline static std::atomic<int (*)(int, int)> nice_fn_{nullptr};

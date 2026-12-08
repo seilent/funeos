@@ -23,6 +23,8 @@ core/json.cpp
 core/json.h
 core/log.cpp
 core/log.h
+core/plat.h
+core/plat_linux.h
 core/rand.h
 jobs.sh
 lib/fetchtab.h

@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "../core/plat.h"
 #include "folders.h"
 #include "artkeys.h"
 #include "cards.h"
@@ -140,7 +141,7 @@ public:
     const std::string& card_data_dir() const { return dir_; }
     bool held() const { return holding_.load() && ack_.load() == gen_.load(); }
     pid_t tid() const { return tid_.load(); }
-    int event_fd() const { return efd_; }
+    int event_fd() const { return plat::wake_fd(efd_); }
     std::shared_ptr<const Snapshot> take(std::vector<uint32_t>* newest = nullptr,
                                          std::shared_ptr<const Folders>* folders = nullptr,
                                          AlbumMoves* moves = nullptr,
@@ -227,7 +228,7 @@ private:
     std::atomic<uint32_t> gen_{0}, ack_{0};
     std::atomic<pid_t> tid_{0};
     bool boot_ = true;
-    int efd_ = -1;
+    plat::WakeFd efd_ = plat::kNoWake;
 };
 
 }

@@ -8,7 +8,6 @@
 #include <set>
 #include <sys/resource.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -454,7 +453,7 @@ std::string read_small(const std::string& path)
 
 int renameat_noreplace(int from_dir, const char* from, int to_dir, const char* to)
 {
-    return syscall(SYS_renameat2, from_dir, from, to_dir, to, kRenameNoReplace) == 0 ? 0 : -1;
+    return plat::rename_noreplace(from_dir, from, to_dir, to) == 0 ? 0 : -1;
 }
 
 std::string lock_pid(int dirfd, const std::string& path)
@@ -531,16 +530,17 @@ bool mkdirs(const std::string& path, mode_t mode)
     return mkdir(path.c_str(), mode) == 0 || errno == EEXIST;
 }
 
-pid_t self_tid() { return (pid_t)syscall(SYS_gettid); }
+pid_t self_tid() { return plat::self_tid(); }
 
 void lower_priority(int nice_value, bool io_idle)
 {
     pid_t tid = self_tid();
-    setpriority(PRIO_PROCESS, (id_t)tid, nice_value);
+    plat::set_nice(tid, nice_value);
     if (io_idle)
-        syscall(SYS_ioprio_set, 1, (int)tid, 3 << 13);
+        plat::set_io_idle(tid);
 }
 
+#ifdef FD_PROCFS
 namespace {
 
 bool status_kbs(const std::string& proc, long& anon, long& swap)
@@ -601,5 +601,8 @@ long anon_swap_kb(const std::string& proc)
         anon = statm_kb(proc);
     return anon < 0 ? -1 : anon + (swap > 0 ? swap : 0);
 }
+#else
+long anon_kb(const std::string&) { return plat::self_anon_kb(); }
+#endif
 
 }

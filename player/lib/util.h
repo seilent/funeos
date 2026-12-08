@@ -2,10 +2,10 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
-#include <sys/syscall.h>
 #include <sys/types.h>
 #include <unistd.h>
 #include <vector>
+#include "../core/plat.h"
 
 namespace fd {
 
@@ -75,19 +75,11 @@ bool fail_record(const std::string& path, const char* area, const std::string& w
 bool fsync_dir(const std::string& path);
 bool fsync_file(int dir, const std::string& name);
 
-inline ssize_t pwrite_at(int fd, const void* p, size_t n, off_t at)
-{
-#if defined(__aarch64__)
-    return syscall(SYS_pwrite64, (long)fd, p, n, (long)at);
-#else
-    return ::pwrite(fd, p, n, at);
-#endif
-}
+inline ssize_t pwrite_at(int fd, const void* p, size_t n, off_t at) { return plat::pwrite_at(fd, p, n, at); }
 
 bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap, int flags = 0);
 std::string read_small(const std::string& path);
 std::string lock_pid(int dirfd, const std::string& path);
-constexpr unsigned kRenameNoReplace = 1;
 int renameat_noreplace(int from_dir, const char* from, int to_dir, const char* to);
 std::string read_mark(const std::string& path);
 int read_or_tmp(const std::string& path, std::vector<uint8_t>& out, size_t cap);
@@ -100,6 +92,8 @@ bool mkdirs(const std::string& path, mode_t mode = 0755);
 void lower_priority(int nice_value, bool io_idle);
 pid_t self_tid();
 long anon_kb(const std::string& proc = "/proc/self");
+#ifdef FD_PROCFS
 long anon_swap_kb(const std::string& proc = "/proc/self");
+#endif
 
 }

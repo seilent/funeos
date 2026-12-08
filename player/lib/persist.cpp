@@ -10,9 +10,9 @@
 #include <pthread.h>
 #include <strings.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <unistd.h>
 
+#include "../core/plat.h"
 #include "m3u.h"
 #include "scan.h"
 #include "tags.h"
@@ -252,7 +252,7 @@ void Persist::start()
         return;
     quit_ = false;
     th_ = std::thread([this] { run(); });
-    pthread_setname_np(th_.native_handle(), "fd-persist");
+    plat::name_thread(th_.native_handle(), "fd-persist");
 }
 
 void Persist::stop()
@@ -274,7 +274,7 @@ void Persist::stop()
         th_.join();
 }
 
-bool Persist::cpu_clock(clockid_t& id) { return th_.joinable() && pthread_getcpuclockid(th_.native_handle(), &id) == 0; }
+bool Persist::cpu_clock(clockid_t& id) { return th_.joinable() && plat::cpu_clock(th_.native_handle(), &id) == 0; }
 
 bool Persist::under(const std::string& path) const
 {
@@ -693,6 +693,7 @@ uint64_t Persist::call(const std::string& path, std::function<void()> fn, std::f
 
 void Persist::run()
 {
+    plat::enter_thread("fd-persist", plat::Role::Persist);
     tid_ = self_tid();
     lower_priority(5, false);
     std::unique_lock<std::mutex> l(mu_);

@@ -322,6 +322,7 @@ bool Engine::mix_wait(uint32_t seq)
 
 void Engine::output_loop()
 {
+    fd::plat::enter_thread("fd-output", fd::plat::Role::Output);
     out_stack_.store(thread_setup(out_tid_));
     if (out_power_)
         mix_post(MixPower, 0);

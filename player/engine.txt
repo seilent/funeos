@@ -74,6 +74,8 @@ core/jpeg.h
 core/log.cpp
 core/log.h
 core/memledger.h
+core/plat.h
+core/plat_linux.h
 jobs.sh
 lib/arena.cpp
 lib/arena.h

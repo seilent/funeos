@@ -9,7 +9,6 @@
 #include <cstring>
 #include <iterator>
 #include <pthread.h>
-#include <sys/eventfd.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -85,12 +84,7 @@ bool load_eq_files(const std::string& dir, std::vector<std::string>& out)
     return true;
 }
 
-void signal_fd(int fd)
-{
-    uint64_t one = 1;
-    ssize_t r = write(fd, &one, sizeof one);
-    (void)r;
-}
+void signal_fd(plat::WakeFd fd) { plat::wake_signal(fd); }
 
 }
 
@@ -108,13 +102,13 @@ bool Library::start(const ScanOptions& o, Persist* persist, bool scan_now, bool 
         store_.keep_spot();
         store_.tidy();
     }
-    efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (efd_ < 0)
+    efd_ = plat::wake_open();
+    if (!plat::wake_ok(efd_))
         return false;
     want_ = confirm_ = scan_now;
     asked_ = scan_now ? 1 : 0;
     th_ = std::thread([this] { run(); });
-    pthread_setname_np(th_.native_handle(), "fd-library");
+    plat::name_thread(th_.native_handle(), "fd-library");
     return true;
 }
 
@@ -128,9 +122,9 @@ void Library::stop()
     cv_.notify_all();
     if (th_.joinable())
         th_.join();
-    if (efd_ >= 0) {
-        ::close(efd_);
-        efd_ = -1;
+    if (plat::wake_ok(efd_)) {
+        plat::wake_close(efd_);
+        efd_ = plat::kNoWake;
     }
 }
 
@@ -407,11 +401,8 @@ std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std
                                               std::shared_ptr<const KeyTable>* keys,
                                               std::shared_ptr<const AlbumArtistList>* artists)
 {
-    uint64_t v;
-    if (efd_ >= 0) {
-        ssize_t r = read(efd_, &v, sizeof v);
-        (void)r;
-    }
+    if (plat::wake_ok(efd_))
+        plat::wake_drain(plat::wake_fd(efd_));
     std::lock_guard<std::mutex> l(mu_);
     std::shared_ptr<const Snapshot> s;
     s.swap(ready_);
@@ -624,6 +615,7 @@ void Library::mount_card(const std::string& names, uint32_t gen, std::shared_ptr
 
 void Library::run()
 {
+    plat::enter_thread("fd-library", plat::Role::Library);
     tid_ = self_tid();
     boot_ = true;
     std::string err;

@@ -8,6 +8,8 @@ core/gesture.h
 core/log.cpp
 core/log.h
 core/memledger.h
+core/plat.h
+core/plat_linux.h
 core/press.h
 core/prof.h
 core/scroll.cpp

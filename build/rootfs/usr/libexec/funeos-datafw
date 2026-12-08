@@ -643,7 +643,8 @@ copy_logs() {
     done
     if real "$t/funeos-bt"; then
         mkdir "$p/funeos-bt" || return 1
-        for f in bluealsad.log bluealsad.log.1 bluetoothd.log bluetoothd.log.1 hciattach.log bus.log btmgmt.log; do
+        for f in bluealsad.log bluealsad.log.1 bluetoothd.log bluetoothd.log.1 psload.log hciattach.log bus.log \
+            btmgmt.log; do
             one "$t/funeos-bt/$f" "$p/funeos-bt/$f" "$c" || return 1
         done
     fi
@@ -658,7 +659,7 @@ copy_full() {
     local p=$1 c=524288 f k
     copy_logs "$p" "$c" || return 1
     if real "$t/funeos-bt"; then
-        for f in hciattach.log.1 bus.log.1 btmgmt.log.1; do
+        for f in psload.log.1 hciattach.log.1 bus.log.1 btmgmt.log.1; do
             one "$t/funeos-bt/$f" "$p/funeos-bt/$f" "$c" || return 1
         done
     fi
@@ -721,8 +722,8 @@ cmd_logs() {
     if [ -n "$f" ]; then
         free=$(df -k "$out" 2> /dev/null | awk 'NR == 2 {print $4}')
         case $free in '' | *[!0-9]*) say "card free space not read"; return 1 ;; esac
-        if [ "$free" -lt 24576 ]; then
-            say "card free ${free} KB, the logs need 24576 KB"
+        if [ "$free" -lt 25600 ]; then
+            say "card free ${free} KB, the logs need 25600 KB"
             return 1
         fi
         x=$(stamp "$out" "$board-full" "")

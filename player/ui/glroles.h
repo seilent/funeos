@@ -95,7 +95,6 @@ enum MoveKey : int {
     WordB,
     PivRow,
     Strip0,
-    Strip1,
     RowTail,
     ToastGlow,
     HudStatic,

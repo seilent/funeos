@@ -776,9 +776,10 @@ bool GlBackend::id_maps(uint16_t layer, const FrameSources& src, PaintedExt& e, 
     if (!layer)
         return false;
     if (src.extent(layer, e) && e.bind != PaintedBind::None && !e.r.empty()) {
-        kind = e.bind == PaintedBind::Whole  ? GpuKind::Scratch
-               : e.bind == PaintedBind::Band ? GpuKind::Band
-                                             : GpuKind::Painted;
+        kind = e.bind == PaintedBind::Whole   ? GpuKind::Scratch
+               : e.bind == PaintedBind::Band  ? GpuKind::Band
+               : e.bind == PaintedBind::Strip ? GpuKind::Strip
+                                              : GpuKind::Painted;
         return true;
     }
     if (!src.layer(layer, r) || r.bind == LayerBind::None || !r.s.px)
@@ -1166,6 +1167,8 @@ bool GlBackend::layer_whole(uint16_t layer, uint32_t version) const
             return false;
         return held(key, gpu_painted_id(key, paint_[(size_t)key].e.gen), version);
     }
+    if (int key = id_key(layer); key && gpu_key_def(key).kind == GpuKind::Strip)
+        return paint_[(size_t)key].known && held(key, gpu_painted_id(key, paint_[(size_t)key].e.gen), version);
     if (int key = master_key(layer); key >= kGpuIdKey0)
         return held(key, gpu_key((uint16_t)key, master_[(size_t)key].l), version);
     int key = twins_ ? twins_->key(layer) : 0;
@@ -1378,7 +1381,11 @@ bool GlBackend::Src::source(const Op& o, GlSrc& s) const
     int pk = gl->painted_key(o.layer), mk = pk ? 0 : gpu_master_key(o.layer);
     if (mk ? !gl->master_source(mk, o, s) : pk ? !gl->painted_source(pk, o, s) : !twins->source(o, s)) {
         int ik = pk || mk ? 0 : gl->id_key(o.layer);
-        if (!ik || gpu_key_def(ik).kind != GpuKind::Master || !gl->master_source(ik, o, s))
+        if (!ik)
+            return false;
+        GpuKind kind = gpu_key_def(ik).kind;
+        if ((kind != GpuKind::Master && kind != GpuKind::Strip) ||
+            !(kind == GpuKind::Master ? gl->master_source(ik, o, s) : gl->strip_source(ik, o, s)))
             return false;
     }
     int key = (int)(s.slot & ~kGpuBandSrc);
@@ -1808,6 +1815,18 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
     return true;
 }
 
+bool GlBackend::strip_source(int key, const Op& o, GlSrc& s) const
+{
+    if (key >= (int)paint_.size())
+        return false;
+    const PaintRec& r = paint_[(size_t)key];
+    s = GlSrc{(uint32_t)key, 1, 1, 1, r.e.r.y1 - r.e.r.y0, 0, 0, 1, GlFmt::Opaque};
+    s.move = true;
+    s.flat = r.flat;
+    s.hold = o.kind != OpKind::Strip || !r.known || !held(key, gpu_painted_id(key, r.e.gen), o.version);
+    return true;
+}
+
 bool GlBackend::master_source(int key, const Op& o, GlSrc& s) const
 {
     if (key >= (int)master_.size())
@@ -1987,6 +2006,55 @@ bool GlBackend::master_owes(int key, const FrameSources& src) const
         return src.layer(layer_of(key), r) && r.s.px && !m.l.over &&
                (!m.known || m.ver != r.gen || !held(key, gpu_key((uint16_t)key, m.l), m.l.ver));
     return m.known && m.l.painted && m.l.rows < m.l.t.h && src.layer(layer_of(key), r) && r.s.px == m.px;
+}
+
+void GlBackend::strips(const Frame& f, const FrameSources& src, int64_t& budget)
+{
+    if (!open_)
+        return;
+    for (int i = 0; i < f.n; i++) {
+        const Op& o = f.ops[i];
+        int k = o.kind == OpKind::Strip ? id_key(o.layer) : 0;
+        PaintedExt e;
+        if (!k || gpu_key_def(k).kind != GpuKind::Strip || !src.extent(o.layer, e) ||
+            e.bind != PaintedBind::Strip || e.r.empty() || e.version != o.version)
+            continue;
+        PaintRec& r = paint_[(size_t)k];
+        uint32_t id = gpu_painted_id(k, e.gen);
+        int rows = e.r.y1 - e.r.y0, h = rows + 2;
+        int64_t bytes = (int64_t)3 * h * (int64_t)sizeof(uint32_t);
+        if (held(k, id, e.version) || budget < bytes)
+            continue;
+        std::vector<uint32_t>& col = strip_col_;
+        col.resize((size_t)h);
+        bool answered = true, opaque = true, flat = true;
+        for (int y = 0; y < h && opaque; y++) {
+            uint32_t rgb = 0;
+            int a = 0;
+            answered = src.strip(o.layer, std::clamp(y - 1, 0, rows - 1), rgb, a);
+            opaque = answered && a >= 256;
+            col[(size_t)y] = 0xFF000000u | (rgb & 0xFFFFFF);
+            flat = flat && col[(size_t)y] == col[0];
+        }
+        if (!opaque) {
+            if (!std::exchange(r.said, true))
+                fprintf(stderr, "funeos: gl strip layer %u has a row %s\n", (unsigned)o.layer,
+                        answered ? "that is not opaque" : "its source does not answer");
+            continue;
+        }
+        GpuWrite w;
+        if (!write(k, id, e.version, false, w))
+            continue;
+        for (int j = 0; j < w.n; j++)
+            for (int y = 0; y < h; y++)
+                std::fill_n(w.px[j] + (size_t)y * w.stride, 3, col[(size_t)y]);
+        r.e = e;
+        r.known = true;
+        r.flat = flat ? (int)(col[0] & 0xFFFFFF) : -1;
+        int64_t up = (int64_t)w.n * bytes;
+        wrote(k, {0, 0, 3, h}, true, up);
+        budget -= up;
+    }
 }
 
 void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget)
@@ -2424,7 +2492,7 @@ void GlBackend::collect(const Frame& f, const FrameSources& src)
         frame_++;
     auto add = [&](const Op& o) {
         int k = chain_key(o);
-        if (o.kind == OpKind::Quad && (!k || k >= kGpuIdKey0)) {
+        if ((o.kind == OpKind::Quad || o.kind == OpKind::Strip) && (!k || k >= kGpuIdKey0)) {
             int a = id_ask(o.layer, src);
             no_key_ = no_key_ || a < 0;
             if (a)
@@ -2492,6 +2560,7 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     int64_t left = paint(f, src, warm, nw, budget);
     ups_.paint = ups_.budget - budget;
     masters(f, src, budget);
+    strips(f, src, budget);
     uint64_t sent = table_.upload();
     uint32_t misses = paths_.warmmiss, skips = table_.skips();
     for (int pass = 0; pass < 2 && budget > 0; pass++)

@@ -2010,14 +2010,17 @@ Painted painted_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, const Fr
     Rect s = q.src.intersect(e.r);
     if (s.empty() || q.a <= 0)
         return Painted::Done;
-    if (sc.twin_ref) {
+    bool composed = e.overlap && q.a < 256;
+    if (composed && sampled(q, s).intersect(oc).intersect(t.clip).intersect(t.s.rect()).empty())
+        return Painted::Done;
+    if (sc.twin_ref || composed) {
         int w = e.r.x1 - e.r.x0, h = e.r.y1 - e.r.y0;
-        sc.twin.px.assign((size_t)w * h, Pix{});
-        sc.twin.m.assign((size_t)w * h, 0);
-        Surface ts = surface_of(sc.twin.px.data(), w, h);
-        Canvas c(ts, sc.twin.m.data());
+        sc.quad.px.assign((size_t)w * h, Pix{});
+        sc.quad.m.assign((size_t)w * h, 0);
+        Surface ts = surface_of(sc.quad.px.data(), w, h);
+        Canvas c(ts, sc.quad.m.data());
         Painted r = src.content(q.layer, q.version, c, -e.r.x0, -e.r.y0, 256);
-        LayerRef lr{ts, sc.twin.m.data(), 0, LayerFmt::Masked, e.r.x0, e.r.y0};
+        LayerRef lr{ts, sc.quad.m.data(), 0, LayerFmt::Masked, e.r.x0, e.r.y0};
         Op p = q;
         p.src = s;
         quad_px(p, lr, t, oc, tone_of(p, sc));
@@ -2471,7 +2474,7 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             if (!src.layer(o.layer, lr)) {
                 prof::Scope pp(prof::FramePainted);
                 Painted r = src.extent(o.layer, e) ? painted_quad(q, e, t, oc, src, sc) : Painted::Gone;
-                ok = ok && r == Painted::Done && (sc.twin_ref || px_translate(q.xf));
+                ok = ok && r == Painted::Done && (sc.twin_ref || (e.overlap && q.a < 256) || px_translate(q.xf));
                 if (r == Painted::Owed)
                     sc.owed.set((size_t)i);
                 continue;
@@ -2666,6 +2669,7 @@ size_t FrameScratch::bytes() const
     for (const Level& l : lv)
         n += l.px.capacity() * sizeof(Pix) + l.m.capacity();
     n += twin.px.capacity() * sizeof(Pix) + twin.m.capacity();
+    n += quad.px.capacity() * sizeof(Pix) + quad.m.capacity();
     n += kept_bytes();
     n += held ? sizeof(HeldGroup) : 0;
     if (mip)
@@ -2699,6 +2703,8 @@ void FrameScratch::release()
     }
     std::vector<Pix>().swap(twin.px);
     std::vector<uint8_t>().swap(twin.m);
+    std::vector<Pix>().swap(quad.px);
+    std::vector<uint8_t>().swap(quad.m);
     std::vector<Pix>().swap(copy_px);
     std::vector<Pix>().swap(copy_under);
     copy_ok = copy_owing = false;
@@ -2750,6 +2756,8 @@ template <class F> void FrameScratch::each_vec(F&& f)
     }
     f(twin.px);
     f(twin.m);
+    f(quad.px);
+    f(quad.m);
     f(copy_px);
     f(copy_under);
     for (KeptRows& k : rows)

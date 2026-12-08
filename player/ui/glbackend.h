@@ -96,7 +96,7 @@ constexpr int kGpuNpMixFlatKey = gl::Keys + 5;
 constexpr int kGpuLastKey = board::kGlUpSpans > 0 ? kGpuNpMixFlatKey : kGpuGroupKey;
 constexpr int kGpuProbeBufs = 2;
 
-enum class GpuKind : uint8_t { Twin, Painted, Scratch, Group, Master, Band };
+enum class GpuKind : uint8_t { Twin, Painted, Scratch, Group, Master, Band, Strip };
 
 struct GpuKeyDef {
     int cls = 0, bufs = 2;
@@ -195,8 +195,6 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsPivRow, 2};
     case gl::Strip0:
         return {kClsStrip0, 2};
-    case gl::Strip1:
-        return {kClsStrip1, 2};
     case gl::RowTail:
         return {kClsRowTail, 2};
     case gl::HudStatic:
@@ -468,6 +466,7 @@ public:
     bool scheme_holding() const { return scheme_held_; }
     void scheme_end() { scheme_hold_ = scheme_held_ = false; }
     bool after() const { return p_ && p_->gpu_after(); }
+    bool gpu_off() const { return (p_ && p_->gpu_off()) || (twins_ && twins_->bad()); }
     void lost();
     FrameScratch& scratch() { return cpu_.scratch(); }
     const FrameScratch& scratch() const { return cpu_.scratch(); }
@@ -716,6 +715,7 @@ private:
         MipView v;
         GlPanTex t;
         uint32_t ram = 0, want = 0, gen = 0, calls = 0, wait_ver = 0;
+        int flat = -1;
         bool waits = false;
         GpuBandList left, acc;
         DamageLog log;
@@ -775,12 +775,14 @@ private:
     void paint_twin(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
     bool painted_source(int key, const Op& o, GlSrc& s) const;
     bool master_source(int key, const Op& o, GlSrc& s) const;
+    bool strip_source(int key, const Op& o, GlSrc& s) const;
     void master_fit(int key, const LayerRef& r, uint32_t version);
     void master_sync(int key, const LayerRef& r, uint32_t version);
     bool master_owes(int key, const FrameSources& src) const;
     bool upload_half(int key, MasterRec& m, int64_t& budget);
     bool mix_flatten(int key, MasterRec& m, uint32_t version);
     void masters(const Frame& f, const FrameSources& src, int64_t& budget);
+    void strips(const Frame& f, const FrameSources& src, int64_t& budget);
     bool group_source(const Frame& f, int i, int end, const FrameSources& fs, Rect area, GlGroup& g);
     void group_posted(uint32_t seq);
     void flats_lost();
@@ -862,7 +864,7 @@ private:
     uint32_t pan_ver_[5] = {};
     bool pan_bad_ = false, pan_want_[5] = {};
     PanHalf half_[2];
-    std::vector<uint32_t> flats_;
+    std::vector<uint32_t> flats_, strip_col_;
     int64_t part_put_ = 0, put_owed_ = 0;
     int64_t scratch_paint_ns_ = 0, scratch_copy_ns_ = 0;
     Src src_;

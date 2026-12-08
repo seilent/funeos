@@ -28262,6 +28262,8 @@ void App::mem_regions(std::vector<MemRegion>& out) const
     }
     mem_region(out, "scratch", sc.twin.px);
     mem_region(out, "scratch", sc.twin.m);
+    mem_region(out, "scratch", sc.quad.px);
+    mem_region(out, "scratch", sc.quad.m);
     mem_region(out, "scratch", sc.scrim);
     tiles_.mem_regions(out);
     for (const SearchIndex* x : {search_index_.get(), pending_search_.get()})

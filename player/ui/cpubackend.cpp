@@ -47,48 +47,22 @@ template <class P> uint32_t takes_of(const P& p)
 
 }
 
-Rect CpuBackend::diff(const Frame& f, const FrameSources& src, Rect extra)
+Rect CpuBackend::diff(Frame& f, const FrameSources& src, Rect extra)
 {
     prof::Scope pd(prof::FrameDiff);
     DamageList l;
     Rect d = frame_damage(base(), f, src, sc_, &l).unite(pend_).unite(extra);
     l.add(pend_);
     l.add(extra);
-    split(l);
+    f.parts = l;
     return d.intersect(kScreen);
-}
-
-void CpuBackend::split(DamageList& l)
-{
-    nparts_ = 0;
-    if (l.whole)
-        return;
-    Rect m[DamageList::kMax];
-    int n = 0;
-    for (int i = 0; i < l.n; i++) {
-        Rect u = l.r[i];
-        for (int j = 0; j < n;) {
-            if (u.y0 < m[j].y1 && m[j].y0 < u.y1) {
-                u = u.unite(m[j]);
-                m[j] = m[--n];
-                j = 0;
-            } else {
-                j++;
-            }
-        }
-        m[n++] = u;
-    }
-    if (n < 2 || n > kParts)
-        return;
-    for (int i = 0; i < n; i++)
-        parts_[i] = m[i];
-    nparts_ = n;
 }
 
 Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, bool sole)
 {
     bool part = !(f.flags & kFrameFull) && !f.damage.empty() && !whole(f.damage);
-    int n = (f.flags & kFrameParts) && !(f.flags & kFrameFull) && p.keeps_last() ? nparts_ : 0;
+    bool apart = (f.flags & kFrameParts) && !(f.flags & kFrameFull) && p.keeps_last() && !f.parts.whole;
+    int n = apart && f.parts.n > 1 ? f.parts.n : 0;
     if (!h.begin(f, p) && !n) {
         if (part || (f.flags & kFrameParts))
             p.begin_cover(f.damage);
@@ -114,7 +88,7 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int6
         std::bitset<Frame::kOps> owed;
         ok_ = true;
         for (int i = 0; i < n; i++) {
-            c.set_clip(parts_[i]);
+            c.set_clip(f.parts.r[i]);
             ok_ = frame_draw(f, c, src, sc_) && ok_;
             owed |= sc_.owed;
         }
@@ -134,7 +108,6 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int6
 
 void CpuBackend::shown(Frame& f, bool commit, Rect drawn)
 {
-    nparts_ = 0;
     Rect held = sc_.held_owed();
     due_ = sc_.owed.any() || !held.empty();
     if (!commit) {

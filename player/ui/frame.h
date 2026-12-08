@@ -49,6 +49,32 @@ struct Op {
 
 constexpr uint32_t kFrameFull = 1, kFramePan = 2, kFrameFront = 4, kFrameFive = 8, kFrameParts = 16;
 
+struct DamageList {
+    static constexpr int kMax = 16;
+    Rect r[kMax];
+    int n = 0;
+    bool whole = false;
+
+    void add(Rect b)
+    {
+        b = b.intersect(kScreen);
+        if (whole || b.empty())
+            return;
+        for (int i = 0; i < n; i++)
+            if (same_rect(b.intersect(r[i]), b))
+                return;
+        int k = 0;
+        for (int i = 0; i < n; i++)
+            if (!same_rect(r[i].intersect(b), r[i]))
+                r[k++] = r[i];
+        n = k;
+        if (n == kMax)
+            whole = true;
+        else
+            r[n++] = b;
+    }
+};
+
 struct Frame {
     static constexpr int kOps = 96, kHoms = 8;
     uint32_t ground = 0;
@@ -59,6 +85,7 @@ struct Frame {
     bool over_depth = false;
     int open = 0;
     Rect damage;
+    DamageList parts;
     const char* label = "";
     int phase = 0, over = 0;
     uint32_t flags = 0;
@@ -79,6 +106,7 @@ struct Frame {
         over_depth = o.over_depth;
         open = o.open;
         damage = o.damage;
+        parts = o.parts;
         label = o.label;
         phase = o.phase;
         over = o.over;
@@ -99,6 +127,7 @@ struct Frame {
         over_depth = false;
         open = 0;
         damage = {};
+        parts = {};
         label = l;
         phase = ph;
         over = ov;
@@ -207,13 +236,13 @@ struct RetainedOps {
     }
 };
 
-enum class PaintedBind : uint8_t { None, Whole, Band, Twin };
+enum class PaintedBind : uint8_t { None, Whole, Band, Twin, Strip };
 enum class PaintedFmt : uint8_t { Premul, Cover };
 
 struct PaintedExt {
     Rect r;
     uint32_t version = 0, gen = 0;
-    bool copy = false;
+    bool copy = false, overlap = false;
     uint32_t epoch = 0;
     PaintedBind bind = PaintedBind::None;
     PaintedFmt fmt = PaintedFmt::Premul;
@@ -412,7 +441,7 @@ struct FrameScratch {
     WarpTally warps;
     MapsTally maps;
     bool tally = false, zeros = false, split = true, prefetch = board::kWarpPrefetch, row_walk = board::kWarpRowWalk;
-    Level twin;
+    Level twin, quad;
     std::vector<Pix> copy_px, copy_under;
     bool twin_ref = false;
     CopyKey copy_key;
@@ -458,24 +487,6 @@ int ink_cols_leave(FrameScratch& sc, const LayerRef& l, int y0, int y1);
 bool ink_cols_leave_land(FrameScratch& sc, const LayerRef& l, uint32_t was, Rect r, const uint8_t* before = nullptr,
                          int* cols = nullptr);
 void ink_census(const LayerRef& l, Rect r, uint32_t* n);
-
-struct DamageList {
-    static constexpr int kMax = 16;
-    Rect r[kMax];
-    int n = 0;
-    bool whole = false;
-
-    void add(Rect b)
-    {
-        b = b.intersect(kScreen);
-        if (whole || b.empty())
-            return;
-        if (n == kMax)
-            whole = true;
-        else
-            r[n++] = b;
-    }
-};
 
 Rect op_bounds(const Op& o);
 int frame_group_end(const Frame& f, int i, int i1);

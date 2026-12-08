@@ -70,6 +70,8 @@ public:
     static constexpr bool kPanWarp = board::kMipPan && std::is_same_v<LiveF, X888>;
 
     static constexpr bool lands() { return false; }
+    static constexpr bool land_skip(Presenter&, bool&) { return false; }
+    static constexpr bool gpu_off() { return false; }
 
     static constexpr void warm(Warm, const uint16_t*, int) {}
     static constexpr void warm_layers(WarmBy, Warm, const FrameSources*, const uint16_t*, int) {}
@@ -83,7 +85,7 @@ public:
     Frame& next() { return fr_[fi_ ^ 1]; }
     const Frame& next() const { return fr_[fi_ ^ 1]; }
     const Frame& base() const { return fr_[fi_]; }
-    Rect diff(const Frame& f, const FrameSources& src, Rect extra);
+    Rect diff(Frame& f, const FrameSources& src, Rect extra);
     Rect cpu(const Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, bool sole = false);
     void shown(Frame& f, bool commit, Rect drawn);
     void direct(Rect r)
@@ -113,16 +115,11 @@ public:
     void lend(FramePlane level, FramePlane composite) { sc_.lend(level, composite); }
 
 private:
-    static constexpr int kParts = 4;
-    void split(DamageList& l);
-
     Frame fr_[2];
     int fi_ = 0;
     Rect pend_;
     FrameScratch sc_;
     bool ok_ = true, due_ = false;
-    Rect parts_[kParts];
-    int nparts_ = 0;
 };
 
 #ifdef FD_GL

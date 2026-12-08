@@ -12099,9 +12099,9 @@ size_t frame_dump(Presenter& p, App& app, const std::string& fb, const std::stri
             log_info("funeos: frame dump seq %u%s blacked\n", seq, after == seq ? "" : " torn");
     }
 #endif
-    Rect secret = kScreen;
-    if (trail || app.secret(secret))
-        Canvas(out).fill(secret, tok::color_black);
+    Rect secret[App::kSecrets] = {kScreen};
+    for (int k = 0, hid = trail ? 1 : app.secrets(secret); k < hid; k++)
+        Canvas(out).fill(secret[k], tok::color_black);
     size_t n = copy.pix.size() * sizeof(Pix);
     std::string line = state_line(app);
     bool ok = write_atomic(fb, copy.pix.data(), n, "", 0600);
@@ -13555,9 +13555,15 @@ int main(int argc, char** argv)
         md_px.resize((size_t)kPortraitW * kPortraitH);
         for (int y = 0; y < kPortraitH; y++)
             copy_px(&md_px[(size_t)y * kPortraitW], s.row(y), kPortraitW);
+        Rect secret[App::kSecrets];
+        for (int k = 0, hid = app.secrets(secret); k < hid; k++) {
+            Rect r = secret[k].intersect(kScreen);
+            for (int y = r.y0; y < r.y1; y++)
+                std::fill_n(md_px.begin() + (ptrdiff_t)((size_t)y * kPortraitW + r.x0), r.x1 - r.x0, tok::color_black);
+        }
         char name[16];
         snprintf(name, sizeof name, "/f%04d.raw", md_n);
-        if (!write_atomic(md_dir + name, md_px.data(), md_px.size() * sizeof(uint32_t))) {
+        if (!write_atomic(md_dir + name, md_px.data(), md_px.size() * sizeof(uint32_t), "", 0600)) {
             fprintf(stderr, "funeos: motiondump %s%s not written\n", md_dir.c_str(), name);
             md_n = kMotionDumpMax;
             return;
@@ -13921,9 +13927,9 @@ int main(int argc, char** argv)
                                 }
                                 if (got) {
                                     bool trail = after != seq || seq != p.posted_seq();
-                                    Rect secret = kScreen;
-                                    if (trail || app.secret(secret))
-                                        Canvas(so).fill(secret, tok::color_black);
+                                    Rect secret[App::kSecrets] = {kScreen};
+                                    for (int k = 0, hid = trail ? 1 : app.secrets(secret); k < hid; k++)
+                                        Canvas(so).fill(secret[k], tok::color_black);
                                     write_atomic(dirs.run + "/funeos.scan", scan.pix.data(),
                                                  scan.pix.size() * sizeof(Pix), "", 0600);
                                     log_info("funeos: scan dump seq %u %s%s%s in %lld ms\n", seq,

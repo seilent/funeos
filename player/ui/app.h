@@ -1897,7 +1897,8 @@ public:
     void close_overlay(int64_t now);
     void open_keyboard(KbRequest r, int64_t now);
     Keyboard& keyboard() { return kbd_; }
-    bool secret(Rect& r) const;
+    static constexpr int kSecrets = 2;
+    int secrets(Rect out[kSecrets]) const;
     bool password_up() const;
     bool pad_keyboard() const;
     void set_dev_keyboard(bool on) { dev_kbd_ = on; }

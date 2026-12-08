@@ -19914,14 +19914,19 @@ void App::open_keyboard(KbRequest r, int64_t now)
     kbd_.open(std::move(r));
 }
 
-bool App::secret(Rect& r) const
+int App::secrets(Rect out[kSecrets]) const
 {
+    int n = 0;
+    Rect r;
     bool under = (over_ == Over::Dialog || lock_shown_) && kbd_.active();
-    if ((over_ != Over::Keyboard && !under) || !kbd_.secret(r))
-        return false;
-    if (over_moving_)
-        r = kScreen;
-    return over_moving_ || over_ == Over::Keyboard || (lock_shown_ && lock_.drawn_offset() > 0);
+    if ((over_ == Over::Keyboard || under) && kbd_.secret(r) &&
+        (over_moving_ || over_ == Over::Keyboard || (lock_shown_ && lock_.drawn_offset() > 0)))
+        out[n++] = over_moving_ ? kScreen : r;
+    if (pair_code_open() && pair_code_) {
+        Rect t = menu_.title_rect();
+        out[n++] = over_moving_ ? kScreen : Rect{0, t.y0, kPortraitW, t.y1};
+    }
+    return n;
 }
 
 bool App::password_up() const

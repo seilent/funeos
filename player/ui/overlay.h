@@ -99,6 +99,7 @@ public:
     bool at_top() const { return first_ <= pin_; }
     void set_title_clip(bool on) { title_clip_ = on; }
     bool title_shown() const { return title_shown_; }
+    Rect title_rect() const { return title_rect_; }
     int shown() const { return shown_; }
     int pinned() const { return pin_; }
     fx row_pitch() const;

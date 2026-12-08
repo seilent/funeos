@@ -11259,7 +11259,7 @@ void App::dialog_accept(int64_t now)
         if (!format_stale()) {
             if (player_)
                 player_->pause();
-            sys_->format();
+            sys_->format(FormatFs::Fat32);
         } else if (sys_ && sys_->card_out()) {
             show_note(SdNote::CardOut, now);
         }

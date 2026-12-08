@@ -161,7 +161,8 @@ public:
     std::string card_id() const { return sd_.card_id(); }
     std::function<std::string()> card_cid() const { return sd_.card_cid(); }
     bool formatting() const { return sd_.state() == SdState::Formatting || kscreen_; }
-    int format();
+    int format(FormatFs fs);
+    FormatFs card_fs() const { return sd_.card_fs(); }
     bool card_keeping() const { return kphase_ != KPhase::None; }
     void set_keep_gate(bool safe, std::function<bool()> healthy)
     {
@@ -333,6 +334,7 @@ private:
     uint32_t fw_seq_ = 0;
     KKeeper keep_;
     KPhase kphase_ = KPhase::None;
+    FormatFs kfs_ = FormatFs::Fat32;
     std::string root_, kdir_, kcid_, kid_cid_;
     FatVolume kid_;
     bool kid_on_ = false, kwritable_ = false, kheld_ = false, kfresh_ = false, kbound_ = false, khold_ = false;

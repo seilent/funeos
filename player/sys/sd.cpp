@@ -33,6 +33,7 @@ namespace fd {
 namespace {
 
 constexpr const auto& kMkfs = board::kMkfs;
+constexpr const auto& kMkfsExfat = board::kMkfsExfat;
 constexpr char kFatck[] = "/usr/bin/funeos-fatck";
 constexpr int64_t kCheckMs = 120000, kRepairMs = 120000, kRunStallMs = 60000, kProgMs = 250;
 
@@ -127,7 +128,31 @@ uint32_t le32(const uint8_t* p)
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-bool made_here(const std::string& part)
+bool made_exfat(FatReader& r, const uint8_t* s, uint64_t size, const std::string& old)
+{
+    ExfatGeom x;
+    std::string why, label = board::kMkfsLabel;
+    char serial[12];
+    snprintf(serial, sizeof serial, "%08x", le32(s + 100));
+    if (!exfat_geom(s, size, &x, &why) || old == serial)
+        return false;
+    std::vector<uint8_t> c(x.csize());
+    if (r.read(x.cluster_off(x.root_cluster), c.data(), c.size()) || c[0] != 0x83 || (size_t)c[1] != label.size())
+        return false;
+    for (size_t i = 0; i < label.size(); i++)
+        if (c[2 + 2 * i] != (uint8_t)label[i] || c[3 + 2 * i])
+            return false;
+    bool bitmap = false, upcase = false;
+    for (size_t at = 0; at + 32 <= c.size() && c[at]; at += 32) {
+        if (c[at] == 0x85)
+            return false;
+        bitmap = bitmap || c[at] == 0x81;
+        upcase = upcase || c[at] == 0x82;
+    }
+    return bitmap && upcase;
+}
+
+bool made_here(const std::string& part, const std::string& old)
 {
     int fd = ::open(part.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
@@ -138,14 +163,19 @@ bool made_here(const std::string& part)
     uint8_t s[512], e[12];
     FatGeom g;
     FatFdReader r(fd);
-    bool ok = ioctl(fd, BLKGETSIZE64, &size) == 0 && !r.read(0, s, sizeof s) && !memcmp(s + 71, want.data(), 11) &&
-              fat_geom(s, size, &g, &why) == kFatClean && g.bits == 32 && g.root_cluster == 2 &&
-              !r.read(g.fat_off(0), e, sizeof e) && (le32(e) & 0x0FFFFFFFu) == (0x0FFFFF00u | g.media) &&
-              (le32(e + 4) & 0x0FFFFFFFu) == 0x0FFFFFFFu && (le32(e + 8) & 0x0FFFFFFFu) >= 0x0FFFFFF8u;
-    if (ok) {
-        std::vector<uint8_t> c(g.csize());
-        ok = !r.read(g.cluster_off(2), c.data(), c.size()) && !memcmp(c.data(), want.data(), 11) && c[11] == 0x08 &&
-             std::all_of(c.begin() + 32, c.end(), [](uint8_t b) { return b == 0; });
+    bool ok = ioctl(fd, BLKGETSIZE64, &size) == 0 && !r.read(0, s, sizeof s);
+    if (ok && !memcmp(s + 3, "EXFAT   ", 8)) {
+        ok = made_exfat(r, s, size, old);
+    } else {
+        ok = ok && !memcmp(s + 71, want.data(), 11) && fat_geom(s, size, &g, &why) == kFatClean && g.bits == 32 &&
+             g.root_cluster == 2 && !r.read(g.fat_off(0), e, sizeof e) &&
+             (le32(e) & 0x0FFFFFFFu) == (0x0FFFFF00u | g.media) && (le32(e + 4) & 0x0FFFFFFFu) == 0x0FFFFFFFu &&
+             (le32(e + 8) & 0x0FFFFFFFu) >= 0x0FFFFFF8u;
+        if (ok) {
+            std::vector<uint8_t> c(g.csize());
+            ok = !r.read(g.cluster_off(2), c.data(), c.size()) && !memcmp(c.data(), want.data(), 11) &&
+                 c[11] == 0x08 && std::all_of(c.begin() + 32, c.end(), [](uint8_t b) { return b == 0; });
+        }
     }
     ::close(fd);
     return ok;
@@ -661,7 +691,9 @@ bool RealOps::reap(pid_t pid, int* code)
         return false;
     if (r < 0 && errno == ECHILD) {
         std::string c = read_small("/proc/" + std::to_string(pid) + "/cmdline");
-        if (c.compare(0, sizeof kMkfs, kMkfs, sizeof kMkfs) == 0 || c.compare(0, sizeof kFatck, kFatck, sizeof kFatck) == 0)
+        if (c.compare(0, sizeof kMkfs, kMkfs, sizeof kMkfs) == 0 ||
+            c.compare(0, sizeof kFatck, kFatck, sizeof kFatck) == 0 ||
+            (*kMkfsExfat && c.compare(0, sizeof kMkfsExfat, kMkfsExfat, sizeof kMkfsExfat) == 0))
             return false;
     }
     *code = r == pid && WIFEXITED(st) ? WEXITSTATUS(st) : -1;
@@ -1384,14 +1416,23 @@ void SdMachine::read_volume()
     std::string part = part_, cid = p_.block + "/" + disk_ + "/device/cid";
     bool label = fmt_note_ == 2, made = fmt_note_ == 1;
     bool backup = !trim(read_small(p_.fix_pend)).empty();
+    std::string old = "-";
+    std::vector<FatFmtLine> lines;
+    int e = 0;
+    if (label && fat_fmt_read(p_.fmt_pend, &lines, &e)) {
+        std::string now_cid = trim(read_small(cid));
+        for (const FatFmtLine& l : lines)
+            if (l.cid == now_cid)
+                old = l.serial;
+    }
     io("volume",
-       [part, label, made, cid, backup](SysOps& ops, SdJob& j) {
+       [part, label, made, cid, backup, old](SysOps& ops, SdJob& j) {
            int f = made ? ops.flush(part) : 0;
            j.rc = {ops.volume(part, &j.vol), f};
            if (backup)
                ops.backup_volume(part, &j.vol2);
            j.cid = trim(read_small(cid));
-           j.ok = {label && made_here(part)};
+           j.ok = {label && made_here(part, old)};
        },
        [this](SdJob& j) { volume_done(j); });
 }
@@ -1746,6 +1787,7 @@ void SdMachine::format_over(bool ok)
     if (!fmt_live_)
         return;
     fmt_live_ = false;
+    fmt_fs_ = FormatFs::Fat32;
     hooks_.format_end(fmt_spawned_, ok);
 }
 
@@ -2583,6 +2625,8 @@ bool SdMachine::orphan()
     std::string cid = sp == std::string::npos ? "" : trim(s.substr(sp + 1));
     if (pid <= 0 || !is_mkfs(pid, "")) {
         pid = find_child(kMkfs, p_.dev + "/" + disk() + "p1");
+        if (pid <= 0 && *kMkfsExfat)
+            pid = find_child(kMkfsExfat, p_.dev + "/" + disk() + "p1");
         cid.clear();
     }
     if (pid > 0) {
@@ -2621,6 +2665,11 @@ bool SdMachine::capped(const std::string& cid, std::string* held) const
     return fat_fmt_read(p_.fmt_pend, &lines, &e) && fat_fmt_capped(lines, cid, held);
 }
 
+FormatFs SdMachine::card_fs() const
+{
+    return state_ == SdState::Mounted && ident_on_ && ident_.fs == "exfat" ? FormatFs::Exfat : FormatFs::Fat32;
+}
+
 bool SdMachine::format_capped() const
 {
     std::string held;
@@ -2633,11 +2682,12 @@ void SdMachine::capped_note(const std::string& held)
     hooks_.note(SdNote::FormatCapped);
 }
 
-int SdMachine::format()
+int SdMachine::format(FormatFs fs)
 {
     if (observe())
         return EPERM;
-    if (!formattable() || format_too_large())
+    bool ex = fs == FormatFs::Exfat;
+    if (!formattable() || (ex ? !*kMkfsExfat : format_too_large()))
         return EINVAL;
     std::string d = disk(), part = p_.dev + "/" + d + "p1", held;
     std::string cid = trim(read_small(p_.block + "/" + d + "/device/cid"));
@@ -2653,6 +2703,7 @@ int SdMachine::format()
     }
     fmt_live_ = true;
     fmt_spawned_ = false;
+    fmt_fs_ = fs;
     held_ = false;
     fmt_hcid_ = !cid.empty() && ident_cid_ == cid ? cid : "";
     fmt_hash_ = fmt_hcid_.empty() || ident_.hash.empty() ? "-" : ident_.hash;
@@ -2673,8 +2724,9 @@ int SdMachine::format_tail()
 {
     std::string d = disk(), part = p_.dev + "/" + d + "p1", held;
     std::string cid = trim(read_small(p_.block + "/" + d + "/device/cid"));
+    bool ex = fmt_fs_ == FormatFs::Exfat;
     int claim = -1;
-    int ce = ops_.claim(part, board::kMkfsExcl ? nullptr : &claim);
+    int ce = ops_.claim(part, board::kMkfsExcl || ex ? nullptr : &claim);
     if (ce) {
         fprintf(stderr, "funeos: sd format: claim %s: %s\n", part.c_str(), strerror(ce));
         format_over(false);
@@ -2690,12 +2742,12 @@ int SdMachine::format_tail()
         return EDQUOT;
     }
     std::vector<std::string> argv = {kMkfs, "-F", "32", "-n", board::kMkfsLabel, part};
-    if (board::kMkfsAlign) {
+    if (board::kMkfsAlign || ex) {
         uint64_t size = 0;
         std::string start;
         bool gone = !read_p1(p_.block, d, &size, &start);
-        unsigned spc = gone ? 0 : format_spc(size);
-        if (!spc) {
+        unsigned spc = gone || ex ? 0 : format_spc(size);
+        if (gone || (!ex && !spc)) {
             fprintf(stderr, "funeos: sd format: %s %s, not formatted\n", part.c_str(),
                     gone ? "gone" : "over the cluster cap");
             ops_.drop(claim);
@@ -2706,8 +2758,11 @@ int SdMachine::format_tail()
         }
         uint64_t au = strtoull(read_small(p_.block + "/" + d + "/device/preferred_erase_size").c_str(), nullptr, 10);
         uint64_t bound = au ? std::min<uint64_t>(au & -au, 64u << 20) : 4u << 20;
-        argv = {kMkfs, "-F", "32", "-s", std::to_string(spc), "-h", start, "-B", std::to_string(bound), "-n",
-                board::kMkfsLabel, part};
+        if (ex)
+            argv = {kMkfsExfat, "-K", "-C", "-b", std::to_string(bound), "-L", board::kMkfsLabel, part};
+        else
+            argv = {kMkfs, "-F", "32", "-s", std::to_string(spc), "-h", start, "-B", std::to_string(bound), "-n",
+                    board::kMkfsLabel, part};
     }
     int we = fmt_write(cid);
     if (we) {
@@ -2725,7 +2780,7 @@ int SdMachine::format_tail()
     ops_.drop(claim);
     fmt_spawned_ = pid > 0;
     if (pid <= 0) {
-        fprintf(stderr, "funeos: sd format: spawn %s failed\n", kMkfs);
+        fprintf(stderr, "funeos: sd format: spawn %s failed\n", argv[0].c_str());
         if (fmt_added_)
             fmt_drop(cid);
         format_over(false);

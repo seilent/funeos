@@ -522,7 +522,7 @@ struct ShotSys : SysLink {
     bool card_unfinished() const override { return held; }
     std::string card_id() const override { return "mmcblk0"; }
     bool formatting() const override { return fmt || keep; }
-    int format() override { return 0; }
+    int format(FormatFs) override { return 0; }
     bool card_keeping() const override { return keep; }
     bool card_checkable() const override { return !exp && !fmt && !keep && !card_check; }
     bool card_checking() const override { return card_check; }

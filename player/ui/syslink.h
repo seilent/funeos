@@ -137,7 +137,8 @@ public:
     virtual std::string card_id() const = 0;
     virtual std::function<std::string()> card_cid() const { return {}; }
     virtual bool formatting() const = 0;
-    virtual int format() = 0;
+    virtual int format(FormatFs fs) = 0;
+    virtual FormatFs card_fs() const { return FormatFs::Fat32; }
     virtual bool card_keeping() const { return false; }
     virtual bool card_checkable() const = 0;
     virtual bool card_checking() const = 0;
@@ -223,7 +224,8 @@ public:
     std::string card_id() const override { return s_.card_id(); }
     std::function<std::string()> card_cid() const override { return s_.card_cid(); }
     bool formatting() const override { return s_.formatting(); }
-    int format() override { return s_.format(); }
+    int format(FormatFs fs) override { return s_.format(fs); }
+    FormatFs card_fs() const override { return s_.card_fs(); }
     bool card_keeping() const override { return s_.card_keeping(); }
     bool card_checkable() const override { return s_.checkable(); }
     bool card_checking() const override { return s_.checking(); }

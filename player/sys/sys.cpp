@@ -266,7 +266,7 @@ void Sys::format_end(bool spawned, bool ok)
     keep_reset();
 }
 
-int Sys::format()
+int Sys::format(FormatFs fs)
 {
     next_ = 0;
     if constexpr (board::kFormatK) {
@@ -279,7 +279,8 @@ int Sys::format()
         return EAGAIN;
     }
     if constexpr (board::kFormatK) {
-        if (sd_.formattable() && !sd_.format_too_large() && !sd_.format_capped() && !fw_build_.empty()) {
+        if (sd_.formattable() && (fs == FormatFs::Exfat || !sd_.format_too_large()) && !sd_.format_capped() &&
+            !fw_build_.empty()) {
             std::string cid = trim(read_small(sd_.paths().block + "/" + sd_.disk() + "/device/cid"));
             bool mounted = sd_.state() == SdState::Mounted;
             if (fw_hex32(cid) && (mounted || kseed_held(kdir_, cid))) {
@@ -299,13 +300,14 @@ int Sys::format()
                 kheld_ = mounted;
                 keep_.start(j);
                 kphase_ = KPhase::Prep;
+                kfs_ = fs;
                 kcid_ = cid;
                 kscreen_ = true;
                 return 0;
             }
         }
     }
-    return sd_.format();
+    return sd_.format(fs);
 }
 
 void Sys::card_made(const FatVolume& v, const std::string& cid)
@@ -342,7 +344,7 @@ void Sys::prepped(const KDone& d)
     if (d.end == KEnd::Seed) {
         log_info("funeos: format K: seed of %s %s\n", d.twin.c_str(), d.fresh ? "written" : "kept");
         kphase_ = KPhase::Format;
-        int rc = sd_.format();
+        int rc = sd_.format(kfs_);
         if (rc != 0 && kphase_ == KPhase::Format) {
             keep_quit();
             if (rc != ENOENT && rc != EDQUOT)
@@ -354,7 +356,7 @@ void Sys::prepped(const KDone& d)
     if (d.end == KEnd::Neither) {
         if (!d.why.empty())
             fprintf(stderr, "funeos: format K: %s, no K after the format\n", d.why.c_str());
-        int rc = sd_.format();
+        int rc = sd_.format(kfs_);
         if (rc == EINVAL || rc == EPERM)
             note(SdNote::FormatFailed);
         return;

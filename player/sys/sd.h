@@ -21,6 +21,7 @@ namespace fd {
 
 enum class SdState { Mounted, Unmounted, CardOut, Exported, Formatting, Releasing, Mounting };
 enum class SdThen { Export, Format, Check };
+enum class FormatFs { Fat32, Exfat };
 enum class SdStep { Rmdir, LunWrite, LunClear, Mkdir, Poweroff };
 enum class SdNote {
     Busy,
@@ -294,11 +295,12 @@ public:
     bool pending() const { return state_ == SdState::Releasing || state_ == SdState::Mounting || io_.busy(); }
     void uevent(const Uevent& e);
     void retry();
-    int format();
+    int format(FormatFs fs);
     void child();
     bool formattable() const;
     bool format_too_large() const;
     bool format_capped() const;
+    FormatFs card_fs() const;
     bool checking() const { return check_ > 0; }
     bool checkable() const { return formattable() && !checking(); }
     int check_card();
@@ -410,7 +412,10 @@ private:
     DevMatch dev_match(const std::string& disk) const;
     bool is_child(pid_t pid, const char* bin, const std::string& part) const;
     pid_t find_child(const char* bin, const std::string& part) const;
-    bool is_mkfs(pid_t pid, const std::string& part) const { return is_child(pid, board::kMkfs, part); }
+    bool is_mkfs(pid_t pid, const std::string& part) const
+    {
+        return is_child(pid, board::kMkfs, part) || (*board::kMkfsExfat && is_child(pid, board::kMkfsExfat, part));
+    }
     bool wants_check(const std::string& disk, int vol_rc, const FatVolume& v);
     bool start_check(const std::string& part);
     void reap_checks();
@@ -482,6 +487,7 @@ private:
     int fmt_note_ = -1;
     bool fmt_type_ = false, fmt_wide_ = false, fmt_live_ = false, fmt_spawned_ = false;
     std::string fmt_cid_;
+    FormatFs fmt_fs_ = FormatFs::Fat32;
     std::string part_;
     FatVolume ident_;
     std::string ident_cid_;

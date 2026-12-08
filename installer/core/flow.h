@@ -42,9 +42,10 @@ const char* part_set_name(PartSet p);
 bool part_set_parse(const std::string& s, PartSet& p);
 
 struct Choices {
-    bool internal = true;
+    bool internal = true, dx160 = false;
     PartSet parts = PartSet::Small;
     std::string folder;
+    uint64_t dx160_all = 0;
 };
 
 class Ui {
@@ -108,6 +109,14 @@ struct A30Known {
 
 std::vector<A30Known> a30_known(const std::string& data);
 void a30_status(const std::string& data, UnitStatus& st);
+
+struct DX160Known {
+    std::string key, label, serial, bad;
+    bool cut = false, open = false;
+};
+
+std::vector<DX160Known> dx160_known(const std::string& data);
+void dx160_records(const std::string& data, UnitStatus& st);
 
 struct DxRun {
     DX160Release rel;

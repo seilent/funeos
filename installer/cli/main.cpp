@@ -105,6 +105,8 @@ public:
                     : dev_.compatible == kFastbootCompat ? (g_here ? kDriverCliLoaderHere : kDriverCliLoader)
                     : g_here                             ? kDriverCliHere
                                                          : kDriverCli;
+        if (g == Gate::Driver && dev_.vid == kRockVid && dev_.pid == kRockLoaderPid)
+            text_ = g_here ? kDriverCliRkHere : kDriverCliRk;
 #endif
         printf("%s%s%s%s\n", follows ? "" : "\n", name_.c_str(), name_.empty() ? "" : ": ", text_.c_str());
         if (g == Gate::A30Entry && cmd_ == "install" && !kept_on_) {
@@ -148,11 +150,19 @@ public:
         fflush(stdout);
         std::string a = read_line();
         c.internal = a.empty() || a == "y" || a == "Y" || a == "yes";
-        printf("Partition backup: 1 small: partition table, small partitions and Android's boot (about 0.23 GB, "
-               "default), 2 everything but the Android system funeOS replaces (about 4.6 GB), 3 none: ");
+        if (c.dx160) {
+            printf("Partition backup: 1 small: the player's firmware partitions (about 0.18 GB, default), "
+                   "2 everything: every partition, the internal storage as one image too");
+            if (c.dx160_all)
+                printf(" (about %.1f GB)", (double)c.dx160_all / 1e9);
+            printf(": ");
+        } else {
+            printf("Partition backup: 1 small: partition table, small partitions and Android's boot (about 0.23 GB, "
+                   "default), 2 everything but the Android system funeOS replaces (about 4.6 GB), 3 none: ");
+        }
         fflush(stdout);
         a = read_line();
-        c.parts = a == "2" ? PartSet::All : a == "3" ? PartSet::None : PartSet::Small;
+        c.parts = a == "2" ? PartSet::All : a == "3" && !c.dx160 ? PartSet::None : PartSet::Small;
         printf("Backup folder [%s]: ", c.folder.c_str());
         fflush(stdout);
         a = read_line();
@@ -252,10 +262,10 @@ int usage()
 {
 #ifdef _WIN32
     show("usage: funeos-install [--cli] [--release DIR] [--backup DIR] [--gpt FILE] install | backup | restore "
-         "android|fastboot|locked|sony | status | report");
+         "android|fastboot|locked|sony|ibasso | status | report");
 #else
     show("usage: funeos-install [--release DIR] [--backup DIR] [--gpt FILE] install | backup | restore "
-         "android|fastboot|locked|sony | status | report");
+         "android|fastboot|locked|sony|ibasso | status | report");
 #endif
     return 2;
 }
@@ -290,7 +300,8 @@ bool known(const std::vector<std::string>& w)
     if (w.empty())
         return false;
     if (w[0] == "restore")
-        return w.size() == 2 && (w[1] == "android" || w[1] == "fastboot" || w[1] == "locked" || w[1] == "sony");
+        return w.size() == 2 && (w[1] == "android" || w[1] == "fastboot" || w[1] == "locked" || w[1] == "sony" ||
+                                 w[1] == "ibasso");
     if (w[0] == "a30check")
         return w.size() == 2 && (w[1] == "hashes" || w[1] == "logs");
     return w.size() == 1 && (w[0] == "install" || w[0] == "backup" || w[0] == "status" || w[0] == "report" ||
@@ -330,6 +341,7 @@ int status(const std::string& data, const Args& args)
     std::string service = st.state == "a30-download" ? driver_service(kMtkVid, kMtkPid) : "";
 #endif
     a30_status(data, st);
+    dx160_records(data, st);
 #ifdef _WIN32
     if (!service.empty() && lower(service) != "winusb") {
         UsbDevice d;

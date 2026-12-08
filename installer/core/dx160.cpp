@@ -302,6 +302,54 @@ std::string versions(const std::vector<DX160Head>& rows)
 
 }
 
+std::vector<DX160Known> dx160_known(const std::string& data)
+{
+    std::vector<std::string> units;
+    std::vector<DX160Known> out;
+    if (!unit_serials(data, units, nullptr))
+        return out;
+    std::sort(units.begin(), units.end());
+    for (const std::string& n : units) {
+        std::string path = path_join(unit_dir(data, n), kJournalFile);
+        if (n.rfind(kDX160Prefix, 0) != 0 || !unit_key_ok(n) || !file_exists(path))
+            continue;
+        DX160Known k;
+        Journal j;
+        k.key = n;
+        if (is_link(path)) {
+            k.bad = "it is a link";
+        } else if (j.open(path, k.bad, false)) {
+            k.open = j.flow_open();
+            k.cut = journal_broken(j) || (k.open && j.has("write"));
+            k.serial = j.kept("serial");
+            std::string f = j.flow();
+            std::string run = f == "dx160-restore" ? "a restore of iBasso's firmware"
+                              : f == "dx160-update" ? "an update"
+                              : f.empty()           ? ""
+                                                    : "an install";
+            k.label = "iBasso DX160, storage ID ending " + n.substr(n.size() - 4) +
+                      (run.empty() ? ", nothing done yet" : ", last used for " + run) +
+                      (k.cut ? ", interrupted" : k.open ? ", unfinished" : "");
+        } else if (k.bad.empty()) {
+            k.bad = "it did not open";
+        }
+        out.push_back(k);
+    }
+    return out;
+}
+
+void dx160_records(const std::string& data, UnitStatus& st)
+{
+    bool dx = st.state.rfind(kDX160Prefix, 0) == 0;
+    for (const DX160Known& k : dx160_known(data)) {
+        bool tie = !st.usb_serial.empty() && k.serial == st.usb_serial;
+        if (dx && k.cut && (tie || st.state == "dx160-loader"))
+            st.state = "dx160-broken";
+        st.notes.push_back(k.key + ": " +
+                           (k.bad.empty() ? k.label : "the installer's record did not read (" + k.bad + ")"));
+    }
+}
+
 Flow::Step Flow::dx160_step(const Seen& s)
 {
     dx_.on = true;
@@ -363,32 +411,13 @@ bool Flow::dx_offer()
     if (dx_.offered || bound_ || !kind_.empty())
         return false;
     dx_.offered = true;
-    std::vector<std::string> units;
-    if (!unit_serials(io_.data, units, nullptr))
-        return false;
-    std::sort(units.begin(), units.end());
-    std::vector<std::pair<std::string, std::string>> known;
-    for (const std::string& n : units) {
-        std::string path = path_join(unit_dir(io_.data, n), kJournalFile), bad;
-        Journal j;
-        if (n.rfind(kDX160Prefix, 0) != 0 || !unit_key_ok(n) || !file_exists(path) || is_link(path) ||
-            !j.open(path, bad, false))
-            continue;
-        bool open = j.flow_open(), cut = journal_broken(j) || (open && j.has("write"));
-        if (want_ == "install" && !open && !cut)
-            continue;
-        std::string f = j.flow();
-        std::string run = f == "dx160-restore" ? "a restore of iBasso's firmware"
-                          : f == "dx160-update" ? "an update"
-                          : f.empty()           ? ""
-                                                : "an install";
-        known.push_back({n, "iBasso DX160, storage ID ending " + n.substr(n.size() - 4) +
-                                (run.empty() ? ", nothing done yet" : ", last used for " + run) +
-                                (cut ? ", interrupted" : open ? ", unfinished" : "")});
-    }
+    std::vector<DX160Known> known;
+    for (const DX160Known& k : dx160_known(io_.data))
+        if (k.bad.empty() && (want_ != "install" || k.open || k.cut))
+            known.push_back(k);
     for (size_t i = 0; i < known.size(); i++)
-        if (io_.ui.ask(i + 1 == known.size() ? Ask::LastUnit : Ask::Unit, fill(kDX160PickUnit, {known[i].second}))) {
-            dx_.expect = known[i].first;
+        if (io_.ui.ask(i + 1 == known.size() ? Ask::LastUnit : Ask::Unit, fill(kDX160PickUnit, {known[i].label}))) {
+            dx_.expect = known[i].key;
             io_.log.line("dx160 the run expects " + dx_.expect);
             return true;
         }
@@ -781,6 +810,13 @@ bool Flow::dx_asks(Adb* a, Step& w)
     if (install && ch.empty()) {
         Choices c;
         c.folder = folder_;
+        uint64_t emmc = 0;
+        c.dx160 = true;
+        if (fb_number(j_.kept("emmc"), emmc) && emmc) {
+            c.dx160_all = part_len(kUserdata, emmc);
+            for (const char* p : kStockParts)
+                c.dx160_all += part_len(p, 0);
+        }
         std::vector<std::string> notes;
         if (!android)
             notes.push_back(kDX160NoFiles);

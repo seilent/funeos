@@ -809,7 +809,12 @@ UnitStatus unit_status(StatusIo& io)
         st.notes.push_back(std::string(kNoAdbNote) + ".");
         break;
     case UnitKind::DX160Android:
-        dx160_status(io, d, st);
+        if (d.product == "DX160") {
+            dx160_status(io, d, st);
+        } else {
+            st.state = unit_kind_name(k);
+            st.notes.push_back("the USB product name does not read DX160, so status read nothing over adb");
+        }
         break;
     case UnitKind::A30Sony:
     case UnitKind::A30Funeos:

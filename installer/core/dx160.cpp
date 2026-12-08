@@ -1028,6 +1028,8 @@ Flow::Step Flow::dx_loader(const Seen& s)
         return dx_head_session(s);
     if (!dx_asks(nullptr, w))
         return w;
+    if (!j_.has("to_loader") && !j_.add("to_loader"))
+        return journal_failed();
     return dx_session(s);
 }
 

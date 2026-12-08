@@ -474,6 +474,15 @@ void DrmPresenter::drm_lost(const char* why)
     (void)n;
 }
 
+void DrmPresenter::drm_refused(int64_t now)
+{
+    if (now - refused_ns_ < kFlipBoundNs)
+        return;
+    char why[96];
+    snprintf(why, sizeof why, "no flip taken in %lld ms: %s", (long long)(kFlipBoundNs / 1000000), strerror(last_err_));
+    drm_lost(why);
+}
+
 bool DrmPresenter::drm_done(const drm_event_vblank& v)
 {
     int64_t t = (int64_t)v.tv_sec * 1000000000 + (int64_t)v.tv_usec * 1000;
@@ -546,6 +555,7 @@ int DrmPresenter::drm_page(int b, uint32_t seq)
         pend_seq_ = seq;
         flip_ns_ = t;
         last_err_ = 0;
+        refused_ns_ = -1;
         pans_++;
         if constexpr (kFlipFallback)
             stuck_ = false;
@@ -573,6 +583,12 @@ int DrmPresenter::drm_page(int b, uint32_t seq)
             fprintf(stderr, "funeos: drm flip: %s\n", strerror(e));
     }
     last_err_ = e;
+    if constexpr (!kFlipFallback) {
+        if (refused_ns_ < 0)
+            refused_ns_ = t;
+        else
+            drm_refused(t);
+    }
     return e;
 }
 
@@ -650,6 +666,9 @@ void DrmPresenter::drm_flip(int b)
 
 bool DrmPresenter::drm_expire()
 {
+    if constexpr (!kFlipFallback)
+        if (refused_ns_ >= 0 && !lost_)
+            drm_refused(mono_ns());
     if (!pending_ || lost_ || mono_ns() - flip_ns_ < kFlipBoundNs)
         return false;
     if constexpr (!kFlipFallback) {
@@ -1031,6 +1050,7 @@ void DrmPresenter::sleep(bool on)
     std::unique_lock<std::mutex> lk(mu_);
     if (on) {
         dark_ = true;
+        refused_ns_ = -1;
 #ifdef FD_GL
         gpu_sleep();
 #endif

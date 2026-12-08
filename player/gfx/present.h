@@ -581,6 +581,7 @@ private:
     static void* drm_entry(void* self);
     void drm_run();
     void drm_lost(const char* why);
+    void drm_refused(int64_t now);
     bool drm_done(const drm_event_vblank& e);
     void drm_scope(std::unique_lock<std::mutex>& lk);
     void drm_frame(Rect portrait, bool rows);
@@ -633,6 +634,7 @@ private:
     bool scope_ = false, held_ = false;
     int scope_buf_ = 0;
     int last_err_ = 0;
+    int64_t refused_ns_ = -1;
     ShowState show_;
     bool stuck_ = false;
     int stuck_buf_ = 0;

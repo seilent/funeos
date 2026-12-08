@@ -26,7 +26,7 @@ public:
         phone_ = p;
     }
     void set_track(uint32_t track, const std::string& title, const std::string& artist, const std::string& album_title,
-                   bool bluetooth);
+                   bool bluetooth, bool tile = true);
     void set_ground(const std::shared_ptr<const BdImage>& b);
     void set_clock(const std::string& c);
     void set_lyric(const std::string& line, Dir level, bool right, int64_t now);
@@ -96,7 +96,7 @@ private:
     std::weak_ptr<const BdImage> src_;
     bool src_set_ = false, src_held_ = false;
     uint32_t track_ = 0xFFFFFFFFu;
-    bool bluetooth_ = false;
+    bool bluetooth_ = false, tile_ = true;
     std::string title_, artist_, album_title_, clock_, clock_drawn_;
     Line line_[2];
     uint32_t line_ver_[2] = {};

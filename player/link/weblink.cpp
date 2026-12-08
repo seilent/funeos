@@ -436,6 +436,15 @@ void LinkServer::web_played(Peer& p, const LinkCommand& c)
     w.playing = s.playing;
     w.seen = s.boot_ms;
     w.pos_ms = s.pos_ms;
+    w.samples++;
+    if (c.body.has("shuffle"))
+        w.shuffle = c.body.u("shuffle") != 0;
+    if (c.body.has("repeat") && c.body.u("repeat") <= proto::val::REPEAT::one)
+        w.repeat = c.body.u("repeat") != proto::val::REPEAT::off;
+    if (c.body.has("volumePct") && c.body.u("volumePct") <= 100)
+        w.volume = (int)c.body.u("volumePct");
+    if (w.seek_to >= 0 && (s.seek || --w.seek_left <= 0))
+        w.seek_to = -1;
     if (w.frozen)
         return;
     w.heard = w.heard || s.playing;
@@ -537,16 +546,137 @@ void LinkServer::web_plays_dropped()
         }
 }
 
-std::string LinkServer::web_browser() const
+bool LinkServer::web_browser(std::string& label) const
 {
     int64_t now = clock_().boot;
     for (const WebPlay& w : plays_)
         for (const auto& p : peers_)
             if (web_live(w, now) && p->gen == w.gen && p->web) {
-                std::string label = web_label(*p);
-                return label.empty() ? p->web->ip : label;
+                label = web_label(*p);
+                return true;
             }
-    return std::string();
+    label.clear();
+    return false;
+}
+
+bool LinkServer::web_swap(int64_t now)
+{
+    if (!now_last_ || now - now_last_at_ >= kWebSwapMs)
+        return false;
+    auto open = [&](uint32_t gen) {
+        Peer* p = peer(gen);
+        return p && p->web && p->s->open() && !p->s->ending();
+    };
+    for (const WebPlay& x : plays_)
+        if (x.seen == 0 && open(x.gen))
+            return true;
+    for (const WebWait& x : web_waits_)
+        if (open(x.gen))
+            return true;
+    return false;
+}
+
+WebNow LinkServer::web_now()
+{
+    WebNow v;
+    uint32_t snap = snap_rev();
+    int64_t now = clock_().boot;
+    const WebPlay* w = nullptr;
+    for (const WebPlay& x : plays_)
+        if (x.seen > 0 && (web_live(x, now) || (!x.playing && now - x.seen < kWebPauseHoldMs)) &&
+            (!w || x.seen > w->seen))
+            w = &x;
+    if (!w) {
+        if (web_swap(now))
+            return *now_last_;
+        now_last_.reset();
+        return v;
+    }
+    v.gen = w->gen;
+    v.play = w->id;
+    v.track = w->track;
+    v.dur_ms = w->dur_ms;
+    v.samples = w->samples;
+    v.playing = w->playing;
+    v.shuffle = w->shuffle;
+    v.repeat = w->repeat;
+    v.volume = w->volume;
+    v.held = w->seek_to >= 0;
+    int64_t base = v.held ? w->seek_to : w->pos_ms, from = v.held ? w->seek_at : w->seen;
+    v.pos_ms = std::max<int64_t>(0, w->playing ? base + now - from : base);
+    if (w->dur_ms)
+        v.pos_ms = std::min<int64_t>(v.pos_ms, w->dur_ms);
+    for (const auto& p : peers_)
+        if (p->gen == w->gen && p->web) {
+            v.label = web_label(*p);
+        }
+    if (w->id != now_play_ || snap != now_snap_) {
+        std::shared_ptr<const Snapshot> s = app_.link_library();
+        now_play_ = w->id;
+        now_snap_ = snap;
+        now_index_ = s ? link_tracks(*s, {w->track})[0] : kNone;
+    }
+    v.index = now_index_;
+    if (!now_last_)
+        now_last_ = std::make_shared<WebNow>();
+    *now_last_ = v;
+    now_last_at_ = now;
+    return v;
+}
+
+void LinkServer::web_remote(const WebRemote& r, int64_t now)
+{
+    namespace t = proto::tag::WEB_REMOTE;
+    namespace tc = proto::val::TRANSPORT_CMD;
+    WebNow n = web_now();
+    Peer* p = n.play ? peer(n.gen) : nullptr;
+    if (!p || !p->web || !p->s->open() || p->s->ending())
+        return;
+    bool own = std::any_of(plays_.begin(), plays_.end(),
+                           [&](const WebPlay& x) { return x.gen == n.gen && (x.id == n.play || x.seen == 0); }) ||
+               std::any_of(web_waits_.begin(), web_waits_.end(), [&](const WebWait& x) { return x.gen == n.gen; });
+    if (!own)
+        return;
+    LinkWriter w;
+    w.u32(t::playId, n.play);
+    switch (r.cmd) {
+    case WebCmd::Toggle:
+        w.u8(t::cmd, tc::toggle);
+        break;
+    case WebCmd::Play:
+        w.u8(t::cmd, tc::play);
+        break;
+    case WebCmd::Pause:
+        w.u8(t::cmd, tc::pause);
+        break;
+    case WebCmd::Next:
+        w.u8(t::cmd, tc::next);
+        break;
+    case WebCmd::Prev:
+        w.u8(t::cmd, tc::prev);
+        break;
+    case WebCmd::Seek: {
+        auto it = std::find_if(plays_.begin(), plays_.end(),
+                               [&](const WebPlay& x) { return x.gen == n.gen && x.id == n.play; });
+        if (it == plays_.end())
+            return;
+        w.u8(t::cmd, tc::seek).u32(t::seekMs, r.seek_ms);
+        it->seek_to = r.seek_ms;
+        it->seek_at = clock_().boot;
+        it->seek_left = 2;
+        break;
+    }
+    case WebCmd::Shuffle:
+        w.u8(t::cmd, tc::shuffle).flag(t::on, r.on);
+        break;
+    case WebCmd::Repeat:
+        w.u8(t::cmd, tc::repeat).u8(t::repeat, r.on ? proto::val::REPEAT::all : proto::val::REPEAT::off);
+        break;
+    case WebCmd::Volume:
+        w.i32(t::volumeStep, r.step);
+        break;
+    }
+    p->s->push(proto::msg::WEB_REMOTE, w, now);
 }
 
 std::vector<WebChange> LinkServer::web_changes() const
@@ -614,7 +744,7 @@ LinkResult LinkServer::card_write(Peer& p, int64_t now, bool work)
     run_.last = now;
     std::string label = web_label(p);
     if (told_.insert(p.gen).second)
-        app_.web_changing(label, p.web->ip, now);
+        app_.web_changing(label, now);
     if (std::none_of(run_.sess.begin(), run_.sess.end(), [&](const RunSess& x) { return x.gen == p.gen; }))
         run_.sess.push_back({p.gen, label, p.web->ip});
     return LinkResult();

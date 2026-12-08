@@ -14,6 +14,7 @@ const GAIN_MB = 5100;
 const VOL_S = 0.05;
 const SEEK_MS = 500;
 const CUE_MS = 300;
+const VOL_STEP = 5;
 const ART = 144;
 const LIBRARY = ':library';
 const PICK = ':through';
@@ -83,6 +84,7 @@ export class Player {
     this.seekT = 0;
     this.cueT = 0;
     this.play = null;
+    this.lastId = 0;
     this.kept = null;
     this.metaRow = null;
     this.ears = new Set();
@@ -115,6 +117,7 @@ export class Player {
     this.audio = this.make();
     this.spare = this.make();
     app.on('STATE', (s) => this.state(s));
+    app.on('WEB_REMOTE', (b) => this.remote(b));
     app.on('SETTINGS', (b) => {
       this.rg = setting(b.text, 'replaygain');
       const mode = setting(b.text, 'playThrough');
@@ -668,8 +671,30 @@ export class Player {
     if (!this.play)
       return;
     this.sentAt = Date.now();
-    this.app.push('WEB_PLAYED', { playId: this.play.id, positionMs: this.position(), playing: !this.audio.paused, seek: !!seek });
+    this.app.push('WEB_PLAYED', { playId: this.play.id, positionMs: this.position(), playing: !this.audio.paused,
+      seek: !!seek, shuffle: !!this.shuffle, repeat: this.repeat === 'all' ? 'all' : 'off',
+      volumePct: Math.round(this.vol * 100) });
     this.meta();
+  }
+
+  remote(b) {
+    const mine = !!this.play && b.playId === this.play.id;
+    const swap = (!!this.asking || (!!this.play && !this.sentAt)) && b.playId === this.lastId;
+    if (!(mine || swap) || !this.app.browser())
+      return;
+    const t = this.app.transport;
+    if (b.cmd === 'shuffle')
+      t.send('shuffle', { on: !!b.on });
+    else if (b.cmd === 'repeat')
+      t.send('repeat', { repeat: b.repeat === 'all' ? 'all' : 'off' });
+    else if (b.cmd === 'seek')
+      t.send('seek', { seekMs: b.seekMs || 0 });
+    else if (b.cmd === 'toggle' || b.cmd === 'next' || b.cmd === 'prev')
+      t.send(b.cmd);
+    else if ((b.cmd === 'play' || b.cmd === 'pause') && this.audio.paused === (b.cmd === 'play'))
+      t.send('toggle');
+    else if (!b.cmd && b.volumeStep)
+      t.setVolume((t.st.volumePct || 0) + b.volumeStep * VOL_STEP);
   }
 
   refused(e) {
@@ -770,6 +795,7 @@ export class Player {
   end() {
     if (this.play) {
       this.app.push('WEB_PLAY_END', { playId: this.play.id });
+      this.lastId = this.play.id;
       this.play = null;
     }
     clearTimeout(this.seekT);
@@ -856,12 +882,14 @@ export class Player {
     this.at = r ? this.queue.indexOf(r) : -1;
     this.prefetch();
     this.changed();
+    this.sample(false);
   }
 
   setRepeat(v) {
     this.repeat = v === 'all' ? 'all' : 'off';
     this.prefetch();
     this.changed();
+    this.sample(false);
   }
 
   wake() {
@@ -1028,6 +1056,7 @@ export class Player {
     this.vol = Math.max(0, Math.min(1, pct / 100));
     if (this.gain)
       this.gain.gain.setTargetAtTime(this.vol * this.replay(), this.ctx.currentTime, VOL_S);
+    this.sample(false);
   }
 
   setSleep(v) {

@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "42"},
+    {"minor", "43"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -516,6 +516,7 @@ inline constexpr Msg kMsgs[] = {
     {"WEB_PLAY_END", 0x6b, "app", "push"},
     {"CARD_PLAN", 0x6c, "app", "req"},
     {"LIB_INDEX", 0x6d, "app", "req"},
+    {"WEB_REMOTE", 0x6e, "dev", "push"},
     {"PKG_BEGIN", 0x7b, "app", "req"},
     {"PKG_DATA", 0x7c, "app", "push"},
     {"PKG_END", 0x7d, "app", "req"},
@@ -523,7 +524,7 @@ inline constexpr Msg kMsgs[] = {
     {"LRC_DOC", 0x7f, "app", "req"},
     {"FETCH_SKIP", 0x80, "app", "req"},
 };
-inline constexpr int kMsgCount = 93;
+inline constexpr int kMsgCount = 94;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -1113,6 +1114,9 @@ inline constexpr Tag kTags[] = {
     {"WEB_PLAYED", 2, "positionMs", "u32", Kind::U32, false},
     {"WEB_PLAYED", 3, "playing", "bool", Kind::Bool, false},
     {"WEB_PLAYED", 4, "seek", "bool", Kind::Bool, false},
+    {"WEB_PLAYED", 5, "shuffle", "bool", Kind::Bool, false},
+    {"WEB_PLAYED", 6, "repeat", "REPEAT", Kind::Enum, false},
+    {"WEB_PLAYED", 7, "volumePct", "u8", Kind::U8, false},
     {"WEB_PLAY_END", 1, "playId", "u32", Kind::U32, false},
     {"CARD_PLAN", 1, "dir", "str", Kind::Str, false},
     {"CARD_PLAN", 2, "bytes", "u64", Kind::U64, false},
@@ -1131,6 +1135,12 @@ inline constexpr Tag kTags[] = {
     {"LIB_INDEX.reply", 2, "total", "u32", Kind::U32, false},
     {"LIB_INDEX.reply", 3, "libRev", "u32", Kind::U32, false},
     {"LIB_INDEX.reply", 4, "snapRev", "u32", Kind::U32, false},
+    {"WEB_REMOTE", 1, "playId", "u32", Kind::U32, false},
+    {"WEB_REMOTE", 2, "cmd", "TRANSPORT_CMD", Kind::Enum, false},
+    {"WEB_REMOTE", 3, "seekMs", "u32", Kind::U32, false},
+    {"WEB_REMOTE", 4, "on", "bool", Kind::Bool, false},
+    {"WEB_REMOTE", 5, "repeat", "REPEAT", Kind::Enum, false},
+    {"WEB_REMOTE", 6, "volumeStep", "i32", Kind::I32, false},
     {"PKG_BEGIN", 1, "board", "str", Kind::Str, false},
     {"PKG_BEGIN", 2, "size", "u32", Kind::U32, false},
     {"PKG_BEGIN", 3, "sha", "bytes", Kind::Bytes, false},
@@ -1351,12 +1361,12 @@ inline constexpr Tag kTags[] = {
     {"SkipRec", 6, "req", "u64", Kind::U64, false},
     {"SkipRec", 7, "ageS", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 824;
+inline constexpr int kTagCount = 833;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 42;
+inline constexpr int64_t minor = 43;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1609,6 +1619,7 @@ inline constexpr uint8_t WEB_PLAYED = 0x6a;
 inline constexpr uint8_t WEB_PLAY_END = 0x6b;
 inline constexpr uint8_t CARD_PLAN = 0x6c;
 inline constexpr uint8_t LIB_INDEX = 0x6d;
+inline constexpr uint8_t WEB_REMOTE = 0x6e;
 inline constexpr uint8_t PKG_BEGIN = 0x7b;
 inline constexpr uint8_t PKG_DATA = 0x7c;
 inline constexpr uint8_t PKG_END = 0x7d;
@@ -2743,6 +2754,9 @@ inline constexpr uint8_t playId = 1;
 inline constexpr uint8_t positionMs = 2;
 inline constexpr uint8_t playing = 3;
 inline constexpr uint8_t seek = 4;
+inline constexpr uint8_t shuffle = 5;
+inline constexpr uint8_t repeat = 6;
+inline constexpr uint8_t volumePct = 7;
 }
 namespace WEB_PLAY_END {
 inline constexpr uint8_t playId = 1;
@@ -2771,6 +2785,14 @@ inline constexpr uint8_t offset = 1;
 inline constexpr uint8_t total = 2;
 inline constexpr uint8_t libRev = 3;
 inline constexpr uint8_t snapRev = 4;
+}
+namespace WEB_REMOTE {
+inline constexpr uint8_t playId = 1;
+inline constexpr uint8_t cmd = 2;
+inline constexpr uint8_t seekMs = 3;
+inline constexpr uint8_t on = 4;
+inline constexpr uint8_t repeat = 5;
+inline constexpr uint8_t volumeStep = 6;
 }
 namespace PKG_BEGIN {
 inline constexpr uint8_t board = 1;

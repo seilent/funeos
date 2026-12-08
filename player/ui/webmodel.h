@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -7,6 +8,8 @@
 namespace fd {
 
 constexpr int64_t kWebIdleMs = 1800000;
+constexpr int64_t kWebPauseHoldMs = 30000;
+constexpr int64_t kWebSwapMs = 3000;
 constexpr int64_t kWebCapIdleMs = 60000;
 constexpr int64_t kWebTrashStillMs = 1000;
 constexpr int kWebLowBattery = 10;
@@ -62,6 +65,36 @@ struct WebTrash {
     }
 };
 
+struct WebNow {
+    uint32_t gen = 0, play = 0, index = 0xFFFFFFFFu, dur_ms = 0, samples = 0;
+    uint64_t track = 0;
+    int64_t pos_ms = 0, at = 0;
+    bool playing = false, shuffle = false, repeat = false, held = false;
+    int volume = -1;
+    std::string label;
+    std::string in_browser() const { return label.empty() ? "in browser" : "in browser " + label; }
+    int64_t position_ms(int64_t now) const
+    {
+        int64_t p = std::max<int64_t>(0, pos_ms + (playing ? now - at : 0));
+        return dur_ms ? std::min<int64_t>(p, dur_ms) : p;
+    }
+    bool operator==(const WebNow& o) const
+    {
+        return gen == o.gen && play == o.play && index == o.index && dur_ms == o.dur_ms && samples == o.samples &&
+               track == o.track && playing == o.playing && shuffle == o.shuffle && repeat == o.repeat &&
+               held == o.held && volume == o.volume && label == o.label;
+    }
+};
+
+enum class WebCmd { Toggle, Play, Pause, Next, Prev, Seek, Shuffle, Repeat, Volume };
+
+struct WebRemote {
+    WebCmd cmd = WebCmd::Toggle;
+    uint32_t seek_ms = 0;
+    bool on = false;
+    int32_t step = 0;
+};
+
 struct WebAnswer {
     bool ok = true;
     uint8_t code = 0;
@@ -70,7 +103,7 @@ struct WebAnswer {
 
 struct WebModel {
     std::string address, user, browser;
-    bool ready = false, running = false, armed = false, slowed = false, unsaved = false;
+    bool ready = false, running = false, armed = false, slowed = false, unsaved = false, browsing = false;
     int sessions = 0, tries = 0;
     int64_t wait = 0;
     std::vector<std::string> ips;
@@ -80,13 +113,14 @@ struct WebModel {
     std::vector<WebChange> changes;
     WebTrash trash;
     bool data_low = false, trashed = false;
+    WebNow now;
     bool operator==(const WebModel& o) const
     {
-        return address == o.address && user == o.user && browser == o.browser && ready == o.ready &&
-               running == o.running && armed == o.armed && slowed == o.slowed && unsaved == o.unsaved &&
-               sessions == o.sessions && tries == o.tries && wait == o.wait && ips == o.ips &&
+        return address == o.address && user == o.user && browser == o.browser && browsing == o.browsing &&
+               ready == o.ready && running == o.running && armed == o.armed && slowed == o.slowed &&
+               unsaved == o.unsaved && sessions == o.sessions && tries == o.tries && wait == o.wait && ips == o.ips &&
                browsers == o.browsers && ask == o.ask && used == o.used && changes == o.changes &&
-               trash == o.trash && data_low == o.data_low && trashed == o.trashed;
+               trash == o.trash && data_low == o.data_low && trashed == o.trashed && now == o.now;
     }
     bool operator!=(const WebModel& o) const { return !(*this == o); }
 };
@@ -103,6 +137,7 @@ public:
     virtual WebAnswer empty_trash(const std::vector<uint32_t>& ids, uint64_t card) = 0;
     virtual WebAnswer restore_all() = 0;
     virtual std::vector<uint32_t> trash_ids(WebTrash& sum) = 0;
+    virtual void remote(const WebRemote& r, int64_t now) = 0;
 };
 
 }

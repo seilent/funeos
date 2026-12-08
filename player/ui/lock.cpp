@@ -30,11 +30,12 @@ void LockPage::show(int64_t, bool whole)
 }
 
 void LockPage::set_track(uint32_t track, const std::string& title, const std::string& artist,
-                         const std::string& album_title, bool bluetooth)
+                         const std::string& album_title, bool bluetooth, bool tile)
 {
     if (track == track_ && title == title_ && artist == artist_ && album_title == album_title_ &&
-        bluetooth == bluetooth_)
+        bluetooth == bluetooth_ && tile == tile_)
         return;
+    tile_ = tile;
     track_ = track;
     title_ = title;
     artist_ = artist;
@@ -197,7 +198,7 @@ void LockPage::render(Canvas& c, int64_t now, Rect r, bool sheet)
             const Image* img = track_ != 0xFFFFFFFFu ? tiles_.track(track_, side) : nullptr;
             if (img) {
                 c.blit(*img, ax, ay);
-            } else {
+            } else if (tile_) {
                 c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);
                 owed = track_ != 0xFFFFFFFFu;
             }

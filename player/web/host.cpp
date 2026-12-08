@@ -529,7 +529,8 @@ WebModel WebHost::model()
     m.used = link_.web_used();
     m.changes = link_.web_changes();
     m.data_low = link_.web_data_low();
-    m.browser = link_.web_browser();
+    m.browsing = link_.web_browser(m.browser);
+    m.now = link_.web_now();
     m.trash = web_trash_of(link_.web_trash_head());
     m.trashed = link_.web_trashed();
     if (const WebAsk* k = link_.web_ask())
@@ -573,6 +574,11 @@ std::vector<uint32_t> WebHost::trash_ids(WebTrash& sum)
     WebTrashSum t = link_.web_trash();
     sum = web_trash_of(t);
     return t.ids;
+}
+
+void WebHost::remote(const WebRemote& r, int64_t now)
+{
+    link_.web_remote(r, now);
 }
 
 bool WebHost::stream_open(const std::string& id, int fd, uint64_t size, const std::string& ip,

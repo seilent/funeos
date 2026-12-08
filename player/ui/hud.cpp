@@ -1235,7 +1235,7 @@ void VolumeHud::build_line(int i, Fonts& f, const std::string& s)
 
 void VolumeHud::build_value(int i, Fonts& f, int value)
 {
-    std::string num = number_text(value);
+    std::string num = blank_ ? std::string() : number_text(value);
     TextStyle ns = number_style(f, num);
     int x64, base;
     number_place(f, ns, num, x64, base);

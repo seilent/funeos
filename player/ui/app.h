@@ -491,7 +491,11 @@ public:
     UsbDacPage& usb_dac_page() { return usb_dac_page_; }
     LedPage& led_page() { return led_page_; }
     LedPage& web_page() { return web_page_; }
-    void set_web(WebSend* s) { web_send_ = s; }
+    void set_web(WebSend* s)
+    {
+        web_send_ = s;
+        np_.set_web(&web_np_, s);
+    }
     void set_web_model(const WebModel& m, int64_t now);
     const WebModel& web_model() const { return web_m_; }
     WebWant web_want() const;
@@ -664,7 +668,7 @@ public:
     uint32_t web_relink(const std::vector<M3uMove>& moved, bool fold) { return pled_.relink(moved, fold); }
     std::vector<std::string> web_lists_held() const { return pled_.held(); }
     uint32_t web_drop(const std::vector<uint32_t>& tracks, const std::vector<std::string>& paths);
-    void web_changing(const std::string& label, const std::string& ip, int64_t now);
+    void web_changing(const std::string& label, int64_t now);
     void web_data_low(int64_t now);
     void web_lists_changed() { pled_.reread(); }
     const std::string& link_card_root() const { return root_; }
@@ -832,6 +836,8 @@ public:
     bool receiver_hold() const;
     bool phone_track() const;
     bool hold_phone() const;
+    bool web_track() const { return web_now_.play != 0 && !phone_.active && !dac_held(); }
+    bool web_known() const;
     void force_bt_scope(bool on) { force_scope_ = on; }
     bool play_held() const { return (bool)held_play_; }
     bool play_file(const std::string& path);
@@ -2674,6 +2680,7 @@ private:
     void mask_home();
     void content_mask_drop();
     bool saver_blur_ground() const;
+    bool saver_playing() const;
     bool ground_soon(int64_t now) const;
     void ground_tick(int64_t now, bool show = false);
     void saver_ground_feed(bool show = false);
@@ -3995,6 +4002,12 @@ private:
     std::string bt_name(const std::string& path) const;
     void phone_set(const std::string& prop, const std::string& value);
     bool phone_key(const Event& e);
+    void web_view(const WebNow& v, int64_t now);
+    void web_cmd(WebCmd c, uint32_t seek_ms, int64_t now);
+    void step_volume(int dir, int64_t now);
+    int vol_pct() const;
+    bool vol_playing() const;
+    uint32_t seen_track() const;
     bool pivot_key(const Event& e, int64_t now, bool loop = true);
     bool pivot_page(PageId id) const;
     const Chrome* page_chrome(PageId id) const;
@@ -5807,6 +5820,8 @@ private:
     LedPage web_page_;
     WebSend* web_send_ = nullptr;
     WebModel web_m_;
+    WebNow web_now_, web_np_;
+    int web_vol_want_ = -1, web_vol_from_ = 0;
     std::string np_browser_;
     std::vector<uint32_t> web_forget_;
     std::vector<std::string> web_values_;
@@ -6124,8 +6139,8 @@ private:
     SeekEdge seek_edge_ = SeekEdge::None;
     Skip seek_skip_ = Skip::Refused;
     static constexpr int kGlyphHoldBit = 16;
-    bool seek_open_ = false, seek_opened_ = false;
-    uint32_t seek_track_ = kNone, seek_key_ = 0, seek_own_ = 0;
+    bool seek_open_ = false, seek_opened_ = false, seek_web_ = false;
+    uint32_t seek_track_ = kNone, seek_key_ = 0, seek_own_ = 0, seek_play_ = 0;
     int64_t seek_followed_ = -1, seek_follow_at_ = -1, seek_caught_at_ = -1, seek_ask_at_ = -1, seek_landed_ms_ = -1, seek_open_ms_ = -1;
     int seek_follows_ = 0, seek_runins_ = 0;
     std::vector<uint64_t> link_served_;

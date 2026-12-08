@@ -122,6 +122,7 @@ int group_of(uint8_t type)
     case m::WEB_PLAY:
     case m::WEB_PLAYED:
     case m::WEB_PLAY_END:
+    case m::WEB_REMOTE:
         return proto::feature::web;
     case m::STORAGE_GET:
     case m::CARD_LIST:

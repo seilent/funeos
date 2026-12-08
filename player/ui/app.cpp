@@ -54,6 +54,8 @@ constexpr int64_t kQuietIdleMs = 30000;
 constexpr int64_t kSvcGuardMs = 1000;
 constexpr int64_t kSvcAskMs = 60000;
 constexpr int kVolUpPivot = -1;
+constexpr int kWebVolStep = 5;
+constexpr int64_t kWebMovedMs = 1000;
 constexpr const char* kOsName = "fune";
 constexpr const char* kHomeOrder[] = {"music",     "books",   "streaming", "bluetooth",
                                      "playlists", "history", "apps",      "settings"};
@@ -620,6 +622,7 @@ void App::start(int64_t now)
     np_.set_clock(&status_clock_, &status_percent_, &status_volume_);
     np_.set_phone(&phone_view_, bt_present_ ? &tap_ : nullptr);
     np_.set_browser(&np_browser_);
+    np_.set_web(&web_np_, web_send_);
     np_.set_art(&art_);
     np_.set_lyrics(&lyrics_);
     lock_.set_phone_art(&art_, &phone_);
@@ -4976,7 +4979,7 @@ void App::play_tile(int64_t now, bool knob)
                  (unsigned long long)(frame_seq_ - qp_req_seq_), qp_warm_, play_hold_.on);
     if (t && (t->section == kPlayingSection || qp_same(*t))) {
         leave_freeze(now);
-        if (!phone_track_ && player_ && !player_->empty() && !player_->will_play() && !dac_held())
+        if (!phone_track_ && !web_track() && player_ && !player_->empty() && !player_->will_play() && !dac_held())
             bar_transport(Ev::Play, now);
         open_now_playing(now, knob);
         return;
@@ -5293,7 +5296,7 @@ void App::row_veto()
 
 bool App::qp_same(const QpTile& t) const
 {
-    if (phone_track_ || !player_ || player_->empty())
+    if (phone_track_ || web_track() || !player_ || player_->empty())
         return false;
     uint32_t cur = player_->track();
     const Snapshot* lib = qp_lists_.snap.get();
@@ -11691,13 +11694,13 @@ bool App::saver_armed() const { return !saver_block(); }
 bool App::saver_mv_due() const
 {
     uint32_t t = player_ ? player_->track() : kNone;
-    return mv_session_ && lyrics_style() == LyricsStyle::MV && lyrics_on() && !phone_track_ && player_ &&
-           lyrics_.track == t && !lyrics_.pending && !lyr_hidden_ && !lyrics_.lines.empty();
+    return mv_session_ && lyrics_style() == LyricsStyle::MV && lyrics_on() && !phone_track_ && !web_track() &&
+           player_ && lyrics_.track == t && !lyrics_.pending && !lyr_hidden_ && !lyrics_.lines.empty();
 }
 
 bool App::mv_known() const
 {
-    return !mv_session_ || lyrics_style() != LyricsStyle::MV || phone_track_ || !player_ ||
+    return !mv_session_ || lyrics_style() != LyricsStyle::MV || phone_track_ || web_track() || !player_ ||
            (lyrics_.track == player_->track() && !lyrics_.pending);
 }
 
@@ -11874,13 +11877,18 @@ void App::mv_tick(int64_t now)
     }
 }
 
+bool App::saver_playing() const
+{
+    return player_ && (player_->playing() || phone_.active || (web_track() && web_now_.playing));
+}
+
 const char* App::saver_block() const
 {
     bool charge = prefs().saver_mode == SaverMode::Charge;
     bool usb_wait = !board::kHosted && prefs().usb_mode == UsbMode::Prompt && (usb_pending_ || now_ < usb_settle_at_);
     if (!player_)
         return "player";
-    if (!player_->playing() && !phone_.active)
+    if (!saver_playing())
         return "not playing";
     if (prefs().saver_mode == SaverMode::Off)
         return "mode off";
@@ -11998,7 +12006,7 @@ bool App::screen_hold(int64_t now) const { return lyrics_hold() || code_end(now)
 void App::saver_strings(std::string& title, std::string& artist, std::string& album) const
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
-    uint32_t t = player_ ? player_->track() : kNone;
+    uint32_t t = seen_track();
     if (phone_track_) {
         title = phone_view_.title;
         artist = phone_view_.artist;
@@ -12026,15 +12034,15 @@ void App::saver_strings(std::string& title, std::string& artist, std::string& al
 
 bool App::saver_lyr_held() const
 {
-    uint32_t t = player_ ? player_->track() : kNone;
+    uint32_t t = seen_track();
     return lyrics_.pending && lyrics_.track == t && saver_lyr_key_.track == t && saver_lyr_key_.on;
 }
 
 App::SaverLyrKey App::saver_lyr_want() const
 {
-    uint32_t t = player_ ? player_->track() : kNone;
-    bool on = saver_mv_due() || (prefs().saver_lyrics_scene && !phone_track_ && player_ && lyrics_.track == t &&
-                                 !lyrics_.pending && !lyr_hidden_);
+    uint32_t t = seen_track();
+    bool on = saver_mv_due() || (prefs().saver_lyrics_scene && !phone_track_ && !web_track() && player_ &&
+                                 lyrics_.track == t && !lyrics_.pending && !lyr_hidden_);
     int64_t dur = on && player_ ? player_->duration_ms() : 0;
     return {lyrics_.crc_full, t, lyrics_.offset_ms, lyr_texts_, on, lyr_hidden_, dur};
 }
@@ -12106,11 +12114,15 @@ int64_t App::saver_position() const
 {
     if (phone_track_)
         return phone_view_.position_at > 0 ? phone_view_.position_ms(now_) : -1;
+    if (web_track())
+        return web_now_.position_ms(now_);
     return player_ && !player_->empty() ? player_->position_ms() : -1;
 }
 
 bool App::saver_running() const
 {
+    if (web_track())
+        return web_now_.playing;
     return !phone_track_ && player_ && player_->playing() && !player_->position_held() && !player_->buffering();
 }
 
@@ -12173,13 +12185,13 @@ const Image* App::saver_thumb(SvcArtState* svc)
 {
     if (phone_track_)
         return art_.matches(phone_view_) ? &art_.np : nullptr;
-    return player_ ? tiles_.track(player_->track(), std_px(kNpArt), SvcArtPrio::Now, svc) : nullptr;
+    return player_ ? tiles_.track(seen_track(), std_px(kNpArt), SvcArtPrio::Now, svc) : nullptr;
 }
 
 Saver::Art App::saver_art()
 {
     Saver::Art a;
-    uint32_t t = player_ ? player_->track() : kNone;
+    uint32_t t = seen_track();
     a.id = stamp_mix({(uint64_t)phone_track_, phone_track_ ? hash64(phone_view_.img) : (uint64_t)t});
 #ifndef FD_ALSA
     if (now_ < shot_art_until_) {
@@ -12247,8 +12259,7 @@ uint32_t App::saver_art_gen() const
     uint64_t g = stamp_mix({tiles_.rev(), slot_key_, (uint64_t)tiles_.saver_failed(slot_key_), (uint64_t)art_.serial,
                             (uint64_t)phone_track_, (uint64_t)phone_view_.img.empty(), (uint64_t)phone_view_.psm,
                             (uint64_t)art_.matches(phone_view_), (uint64_t)(nudge_ == Nudge::Idle),
-                            (uint64_t)art_none_.size(), (uint64_t)art_gave_.empty(),
-                            (uint64_t)(player_ ? player_->track() : kNone)});
+                            (uint64_t)art_none_.size(), (uint64_t)art_gave_.empty(), (uint64_t)seen_track()});
 #ifndef FD_ALSA
     g = stamp_mix({g, (uint64_t)(now_ >= shot_art_until_)});
 #endif
@@ -12267,7 +12278,7 @@ uint64_t App::saver_slot_key(int64_t now)
         return art_.matches(phone_view_) && !art_.jpg.empty()
                    ? TileCache::saver_key(art_.serial, art_.handle, art_.crc)
                    : 0;
-    uint32_t t = player_->track();
+    uint32_t t = seen_track();
     if (t != slot_src_track_ || tiles_.gen() != slot_src_gen_ || (!slot_src_key_ && remote_track(t))) {
         slot_src_track_ = t;
         slot_src_gen_ = tiles_.gen();
@@ -12289,7 +12300,7 @@ void App::saver_slot_tick(int64_t now)
         slot_room_ = RoomWait{};
         slot_wait0_ = saver_.slot_waits();
     }
-    slot_track_ = key && !phone_track_ ? player_->track() : kNone;
+    slot_track_ = key && !phone_track_ ? seen_track() : kNone;
     if (!key)
         return;
     bool failed = tiles_.saver_failed(key);
@@ -12314,7 +12325,7 @@ void App::saver_slot_tick(int64_t now)
         slot_holds_ += !was && slot_room_.held;
         return;
     }
-    if (phone_track_ ? tiles_.saver_ask(key, art_.jpg) : tiles_.saver_ask(player_->track())) {
+    if (phone_track_ ? tiles_.saver_ask(key, art_.jpg) : tiles_.saver_ask(seen_track())) {
         slot_asks_++;
         slot_rushed_ = 0;
         slot_room_ = RoomWait{};
@@ -12347,10 +12358,10 @@ void App::saver_np(int64_t now)
     if (saver_.start_at() < 0 || (saver_.light_at() >= 0 && !np_restart_))
         return;
     bool art = phone_track_ ? phone_view_.img.empty() || art_.matches(phone_view_) : saver_thumb() != nullptr;
-    if (!art && !phone_track_ && player_ && !remote_track(player_->track())) {
+    if (!art && !phone_track_ && player_ && !remote_track(seen_track())) {
         const Image* tile = nullptr;
         uint64_t key = 0;
-        art = tiles_.cover(player_->track(), std_px(kNpArt), false, tile, key) == CoverTile::None;
+        art = tiles_.cover(seen_track(), std_px(kNpArt), false, tile, key) == CoverTile::None;
     }
     bool zoom = std::strcmp(tok::motion_npWakeZoom, "zoom") == 0;
     if (np_restart_) {
@@ -12595,9 +12606,10 @@ void App::vol_prep(int64_t now)
         adj_hud_.step(fonts_, glyphs_);
     if (!player_)
         return;
-    const int64_t key[] = {player_->shown_percent(),
-                           player_->volume(),
-                           player_->volume_step_pct(),
+    vol_.set_blank(web_track() && web_now_.volume < 0);
+    const int64_t key[] = {vol_pct(),
+                           web_track() ? -1 : player_->volume(),
+                           web_track() ? kWebVolStep : player_->volume_step_pct(),
                            (int64_t)player_->track() | (int64_t)player_->remote_rev() << 32,
                            phone_track_,
                            fonts_.faces_ready(),
@@ -12605,8 +12617,13 @@ void App::vol_prep(int64_t now)
     bool moved = !std::equal(std::begin(key), std::end(key), vol_key_);
     auto near = [&] {
         std::copy(std::begin(key), std::end(key), vol_key_);
-        vol_.set_near(player_->percent_after(-1), player_->percent_after(1), player_->percent_after(-2),
-                      player_->percent_after(2));
+        int p = vol_pct();
+        auto web = [&](int d) { return std::clamp(p + d * kWebVolStep, 0, 100); };
+        if (web_track())
+            vol_.set_near(web(-1), web(1), web(-2), web(2));
+        else
+            vol_.set_near(player_->percent_after(-1), player_->percent_after(1), player_->percent_after(-2),
+                          player_->percent_after(2));
     };
     if (vol_.visible(now)) {
         vol_owed_ = true;
@@ -12623,13 +12640,13 @@ void App::vol_prep(int64_t now)
     near();
     std::string artist, title;
     track_text(artist, title);
-    int pct = player_->shown_percent();
+    int pct = vol_pct();
     bool faces = fonts_.faces_ready();
-    vol_.set_step(player_->volume_step_pct());
+    vol_.set_step(web_track() ? kWebVolStep : player_->volume_step_pct());
     vol_retry_ = !vol_.prepared(pct, artist, title, faces);
     if (!vol_retry_)
         return;
-    vol_.prepare(fonts_, glyphs_, pct, phone_track_ ? phone_view_.playing() : player_->playing(), artist, title, now);
+    vol_.prepare(fonts_, glyphs_, pct, vol_playing(), artist, title, now);
     vol_retry_ = !vol_.prepared(pct, artist, title, faces);
 }
 
@@ -12650,7 +12667,7 @@ bool App::vol_track(int64_t now)
     prof::Scope pt(prof::VolText);
     std::string artist, title;
     track_text(artist, title);
-    return vol_.set_track(phone_track_ ? phone_view_.playing() : player_->playing(), artist, title, now);
+    return vol_.set_track(vol_playing(), artist, title, now);
 }
 
 static_assert(3 + VolumeHud::kParts <= op_ids(OpFamily::Hud).count,
@@ -12992,7 +13009,7 @@ bool App::np_mask_due(int64_t now) const
 
 uint64_t App::t16_key() const
 {
-    return (uint64_t)(player_ ? player_->track() : kNone) << 1 | (phone_track_ ? 1 : 0);
+    return (uint64_t)seen_track() << 1 | (phone_track_ || web_track() ? 1 : 0);
 }
 
 void App::t16_times(int64_t now)
@@ -14244,7 +14261,7 @@ uint64_t App::cover_lay_want()
         return 0;
     const Image* tile = nullptr;
     uint64_t key = 0;
-    if (tiles_.cover(player_->track(), std_px(tok::npArt), true, tile, key) != CoverTile::Ready)
+    if (tiles_.cover(seen_track(), std_px(tok::npArt), true, tile, key) != CoverTile::Ready)
         return 0;
     if (tile != cover_tile_ || key != cover_key_) {
         cover_tile_ = tile;
@@ -14338,9 +14355,9 @@ void App::lay_tick(int64_t now)
 bool App::ground_soon(int64_t now) const
 {
     bool charge = prefs().saver_mode == SaverMode::Charge;
-    return player_ && (player_->playing() || phone_.active) && prefs().saver_mode != SaverMode::Off &&
-           (!charge || (sys_ && sys_->powered())) && !off_ && !po_ && !storage_ && !lock_shown_ &&
-           phase_ == Phase::Np && now >= saver_from() + saver_after_ms_ - kSaverGroundLeadMs;
+    return saver_playing() && prefs().saver_mode != SaverMode::Off && (!charge || (sys_ && sys_->powered())) && !off_ &&
+           !po_ && !storage_ && !lock_shown_ && phase_ == Phase::Np &&
+           now >= saver_from() + saver_after_ms_ - kSaverGroundLeadMs;
 }
 
 void App::ground_tick(int64_t now, bool show)
@@ -14505,7 +14522,7 @@ void App::saver_collide(bool on, std::function<void(const char*)> sink)
 bool App::ground_current() const
 {
     std::shared_ptr<const BdImage> b = np_.backdrop_ref();
-    if (!b || bd_hold_ || !player_ || bd_track_ != player_->track())
+    if (!b || bd_hold_ || !player_ || bd_track_ != seen_track())
         return false;
     if (b == cover_img_)
         return cover_shown_ && cover_shown_ == cover_want_;
@@ -14570,7 +14587,7 @@ bool App::saver_event(const Event& e, int64_t now)
             return true;
         }
         if (player_)
-            player_->step_volume(vol_dir(e.kind), now);
+            step_volume(vol_dir(e.kind), now);
         open_volume(now);
         return true;
     case Ev::Prev:
@@ -14881,9 +14898,13 @@ void App::lock_end()
 void App::lock_text()
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
-    uint32_t t = player_ ? player_->track() : kNone;
+    uint32_t t = seen_track();
     if (phone_track_) {
         lock_.set_track(kNone, phone_view_.title, phone_view_.artist, "from " + phone_view_.name, true);
+    } else if (web_track()) {
+        bool known = t != kNone;
+        lock_.set_track(t, known ? lib->str(lib->track(t).title) : "", known ? lib->str(lib->track(t).artist) : "",
+                        web_now_.in_browser(), false, known);
     } else if (lib && t < lib->tracks()) {
         const LibTrack& tr = lib->track(t);
         lock_.set_track(t, lib->str(tr.title), lib->str(tr.artist),
@@ -14895,7 +14916,8 @@ void App::lock_text()
         lock_.set_track(kNone, "", "", "", false);
     }
     std::string line;
-    if (!phone_track_ && lib && t == lyrics_.track && !lyrics_.pending && !lyr_hidden_ && !lyrics_.lines.empty()) {
+    if (!phone_track_ && !web_track() && lib && t == lyrics_.track && !lyrics_.pending && !lyr_hidden_ &&
+        !lyrics_.lines.empty()) {
         int i = lrc_at(lyrics_.lines, player_->position_ms());
         if (i >= 0)
             line = lyrics_.lines[(size_t)i].text;
@@ -15068,8 +15090,8 @@ bool App::lock_event(const Event& e, int64_t now)
     case Ev::VolUp:
     case Ev::VolDown:
         if (player_) {
-            player_->step_volume(vol_dir(e.kind), now);
-            vol_.anchor(player_->shown_percent());
+            step_volume(vol_dir(e.kind), now);
+            vol_.anchor(vol_pct());
         }
         open_volume(now);
         return true;
@@ -15727,6 +15749,10 @@ void App::media_key(const Event& e, int64_t now)
         note_off_input(now);
         return;
     }
+    if (web_track()) {
+        web_cmd(e.kind == Ev::MediaPause ? WebCmd::Pause : WebCmd::Play, 0, now);
+        return;
+    }
     if (over_ == Over::Guard) {
         if (guard_page_ == PageId::UsbDac)
             return;
@@ -16100,7 +16126,7 @@ std::string App::web_card_value() const
     if (c.size() > 1)
         parts.push_back(count_label((uint32_t)c.size(), "browser", "browsers"));
     else if (c.size() == 1)
-        parts.push_back(c[0].label.empty() ? c[0].ip : c[0].label);
+        parts.push_back(c[0].label.empty() ? "in browser" : c[0].label);
     if (web_m_.trash.gone && web_card())
         parts.push_back(erasing_count(web_m_.trash.gone));
     if (web_m_.data_low)
@@ -16130,7 +16156,12 @@ void App::set_web_model(const WebModel& m, int64_t now)
         np_free_at_ = std::max(np_free_at_, now);
     if (m != web_m_)
         web_m_ = m;
-    std::string line = m.browser.empty() ? std::string() : "playing in browser " + m.browser;
+    if (!(m.now == web_now_))
+        web_view(m.now, now);
+    np_.set_web_track(web_track());
+    std::string line = !m.browsing        ? std::string()
+                       : m.browser.empty() ? "playing in browser"
+                                           : "playing in browser " + m.browser;
     if (line == np_browser_)
         return;
     np_browser_ = line;
@@ -16138,6 +16169,102 @@ void App::set_web_model(const WebModel& m, int64_t now)
         np_owed_ = true;
     else
         np_.from_changed();
+}
+
+void App::web_view(const WebNow& v, int64_t now)
+{
+    bool was = web_track(), track = v.play != web_now_.play || v.index != web_now_.index;
+    WebNow shown = v;
+    shown.samples = web_now_.samples;
+    int64_t drift = v.pos_ms - web_now_.position_ms(now);
+    bool moved = !(shown == web_now_) || drift >= kWebMovedMs || drift <= -kWebMovedMs;
+    if (web_vol_want_ >= 0 &&
+        (v.play != web_now_.play || v.volume == web_vol_want_ || v.volume < std::min(web_vol_from_, web_vol_want_) ||
+         v.volume > std::max(web_vol_from_, web_vol_want_)))
+        web_vol_want_ = -1;
+    web_now_ = v;
+    web_now_.at = now;
+    if (v.play)
+        web_np_ = web_now_;
+    np_.set_web_track(web_track());
+    if (!moved)
+        return;
+    if (was && web_track() && track)
+        saver_start(now, false);
+    if (np_.web_shown()) {
+        if (track && saver_.shown())
+            np_.sync(now);
+        else if (track)
+            np_changed(now);
+        else
+            np_.web_changed();
+    }
+    vol_owed_ = true;
+    if (over_ == Over::Volume && web_track()) {
+        std::string artist, title;
+        track_text(artist, title);
+        vol_.set_track(web_now_.playing, artist, title, now);
+        vol_.anchor(vol_pct());
+        over_dirty_ = true;
+    }
+}
+
+void App::web_cmd(WebCmd c, uint32_t seek_ms, int64_t now)
+{
+    if (!web_send_ || !web_track())
+        return;
+    WebRemote r;
+    r.cmd = c;
+    r.seek_ms = seek_ms;
+    web_send_->remote(r, now);
+}
+
+void App::step_volume(int dir, int64_t now)
+{
+    if (!web_track()) {
+        if (player_)
+            player_->step_volume(dir, now);
+        return;
+    }
+    if (web_now_.volume >= 0) {
+        if (web_vol_want_ < 0)
+            web_vol_from_ = web_now_.volume;
+        web_vol_want_ = std::clamp(vol_pct() + dir * kWebVolStep, 0, 100);
+    }
+    if (web_send_) {
+        WebRemote r;
+        r.cmd = WebCmd::Volume;
+        r.step = dir;
+        web_send_->remote(r, now);
+    }
+    over_dirty_ = true;
+}
+
+bool App::web_known() const
+{
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    return lib && web_now_.index < lib->tracks() && lib->track(web_now_.index).id == web_now_.track;
+}
+
+int App::vol_pct() const
+{
+    if (web_track())
+        return web_vol_want_ >= 0 ? web_vol_want_ : std::max(0, web_now_.volume);
+    return player_ ? player_->shown_percent() : 0;
+}
+
+bool App::vol_playing() const
+{
+    if (web_track())
+        return web_now_.playing;
+    return phone_track_ ? phone_view_.playing() : player_ && player_->playing();
+}
+
+uint32_t App::seen_track() const
+{
+    if (web_track())
+        return web_known() ? web_now_.index : kNone;
+    return player_ ? player_->track() : kNone;
 }
 
 std::string App::web_address() const
@@ -16219,26 +16346,19 @@ void App::web_toast(int64_t now)
     toast_.show(now, "web ui", web_cut(web_address(), "", fits));
 }
 
-void App::web_changing(const std::string& label, const std::string& ip, int64_t now)
+void App::web_changing(const std::string& label, int64_t now)
 {
     if (off_)
         return;
+    if (label.empty()) {
+        toast_.show(now, "web ui", "changing files");
+        return;
+    }
     Scope scope(Fit::Page, "web changing");
     TextStyle s = sz().toastTitle.style();
     int room64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
     auto fits = [&](const std::string& v) { return fonts_.width64(s, v.c_str()) <= room64; };
-    if (!label.empty()) {
-        toast_.show(now, "web ui", web_cut(label, " is changing files", fits));
-        return;
-    }
-    const std::string words = " is changing files";
-    std::string shown = ip;
-    for (size_t n = words.size(); n > 0 && shown == ip; n = words.rfind(' ', n - 1)) {
-        std::string t = n == words.size() ? words : words.substr(0, n) + "...";
-        if (fits(ip + t))
-            shown = ip + t;
-    }
-    toast_.show(now, "web ui", shown);
+    toast_.show(now, "web ui", web_cut(label, " is changing files", fits));
 }
 
 void App::web_data_low(int64_t now)
@@ -16274,7 +16394,7 @@ void App::web_rows()
         user + suffix,
         !web_m_.ready ? "not ready" : n ? std::to_string(n) + " remembered" : "none",
         (c ? std::to_string(c) + (c == 1 ? " browser" : " browsers") : "none") +
-            (web_m_.browser.empty() ? "" : ", playing in browser"),
+            (web_m_.browsing ? ", playing in browser" : ""),
         web_card_value(),
         web_trash_value()};
     if (values == web_values_)
@@ -16294,7 +16414,7 @@ void App::web_rows()
     row(K::WebBrowsers, "browsers", values[3], browsers);
     row(K::WebConnected, "connected", values[4], {"4 browsers, playing in browser"});
     std::string count = erasing_count(kWebFitCount);
-    std::vector<std::string> changes = {"none", "4 browsers, data low", "255.255.255.255, " + count + ", data low",
+    std::vector<std::string> changes = {"none", "4 browsers, data low", "in browser, " + count + ", data low",
                                         std::string((size_t)proto::webLabelMaxBytes, 'w') + ", " + count +
                                             ", data low"};
     std::string label = web_m_.changes.size() == 1 ? web_m_.changes[0].label : "";
@@ -16608,7 +16728,10 @@ void App::open_web_changes(int64_t now)
         mixed.push_back(own);
     };
     for (const WebChange& c : web_m_.changes) {
-        add(c.label.empty() ? c.ip : c.ip + " ", c.label, true);
+        if (c.label.empty())
+            add("in browser", "", false);
+        else
+            add("", c.label, true);
         if (!c.uploading.empty())
             add(row_upper("uploading "), c.uploading, true);
         if (c.uploaded)
@@ -19728,7 +19851,7 @@ bool App::art_sheet(SheetTarget& t)
     std::vector<std::string> names, mbids;
     std::string tagged;
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
-    uint32_t track = player_ ? player_->track() : kNone;
+    uint32_t track = seen_track();
     if (phone_track_) {
         names = split_artists({phone_view_.artist}, "");
         tagged = phone_view_.artist;
@@ -20044,7 +20167,7 @@ void App::cancel_touch()
 void App::volume_sync()
 {
     if (over_ == Over::Volume && player_)
-        vol_.anchor(player_->shown_percent());
+        vol_.anchor(vol_pct());
 }
 
 void App::touch_cut(int64_t now)
@@ -20402,7 +20525,8 @@ void App::seek_hold(const Event& e, int64_t now)
 
 bool App::vol_glyph_hold(int dir, int64_t now)
 {
-    if (!player_ || phone_track_ || in_stack(PageId::UsbDac) || player_->track() == kNone || player_->duration_ms() <= 0)
+    if (!player_ || phone_track_ || in_stack(PageId::UsbDac) ||
+        (web_track() ? !web_now_.dur_ms || !web_known() : player_->track() == kNone || player_->duration_ms() <= 0))
         return hold_phone();
     seek_start(dir, kGlyphHoldBit, now, now);
     over_dirty_ = true;
@@ -20412,12 +20536,14 @@ bool App::vol_glyph_hold(int dir, int64_t now)
 void App::seek_start(int dir, int hb, int64_t at, int64_t now)
 {
     play_owed_ = 0;
-    if (hold_phone() || !player_ || player_->empty() || dac_held() || !card_queue_ok())
+    bool web = web_track();
+    if (hold_phone() || !player_ || (web && !web_known()) ||
+        (!web && (player_->empty() || dac_held() || !card_queue_ok())))
         return;
     if (ramp_.on()) {
         ramp_.join(dir, at);
     } else {
-        int64_t dur = player_->duration_ms();
+        int64_t dur = web ? (int64_t)web_now_.dur_ms : player_->duration_ms();
         if (dir > 0 && dur <= 0)
             return;
         bool open = hb != kGlyphHoldBit && phase_ == Phase::Np && page_settled() && !np_moving() && var_at_ < 0 &&
@@ -20426,7 +20552,9 @@ void App::seek_start(int dir, int hb, int64_t at, int64_t now)
         seek_opened_ = open && over_ == Over::None;
         if (open)
             open_volume(now);
-        ramp_.start(dir, at, player_->position_ms(), dur);
+        ramp_.start(dir, at, web ? web_now_.position_ms(now) : player_->position_ms(), dur);
+        seek_web_ = web;
+        seek_play_ = web_now_.play;
         seek_edge_ = SeekEdge::None;
         seek_skip_ = Skip::Refused;
         seek_open_ = false;
@@ -20446,7 +20574,7 @@ void App::seek_tick(int64_t now)
     if (!ramp_.on())
         return;
     if (hold_phone() || !player_ || seek_edge_ == SeekEdge::End ||
-        (!ramp_.waiting() && player_->track() != seek_track_)) {
+        (seek_web_ ? web_now_.play != seek_play_ : !ramp_.waiting() && player_->track() != seek_track_)) {
         seek_end(false, now);
         return;
     }
@@ -20496,7 +20624,7 @@ void App::seek_tick(int64_t now)
     SeekRamp::Step st = due ? ramp_.step(now) : SeekRamp::Step::None;
     if (st == SeekRamp::Step::RunIn) {
         seek_runins_++;
-        if (!player_->has_next()) {
+        if (seek_web_ || !player_->has_next()) {
             ramp_.hold_edge();
         } else {
             bool paused = !player_->playing();
@@ -20525,7 +20653,7 @@ void App::seek_tick(int64_t now)
 
 void App::seek_follow(int64_t now)
 {
-    if (ramp_.waiting() || remote_track(player_->track()) || ramp_.target() == seek_followed_ ||
+    if (seek_web_ || ramp_.waiting() || remote_track(player_->track()) || ramp_.target() == seek_followed_ ||
         (seek_follow_at_ >= 0 && now - seek_follow_at_ < ms(tok::seekTickMs)) || player_->position_held())
         return;
     player_->seek_ms(ramp_.target());
@@ -20549,10 +20677,14 @@ void App::seek_edge(const PlayEdge& e)
 
 void App::seek_end(bool final, int64_t now)
 {
-    if (final && player_ && ramp_.target() != seek_followed_) {
+    if (final && seek_web_) {
+        web_cmd(WebCmd::Seek, (uint32_t)std::max<int64_t>(0, ramp_.target()), now);
+        seek_follows_++;
+    } else if (final && player_ && ramp_.target() != seek_followed_) {
         player_->seek_ms(ramp_.target());
         seek_follows_++;
     }
+    seek_web_ = false;
     log_info("funeos: seek hold %d steps %d follows %d landed %lld runin %d open %lld\n", ramp_.dir(), ramp_.steps(),
              seek_follows_, (long long)seek_landed_ms_, seek_runins_, (long long)seek_open_ms_);
     ramp_.stop();
@@ -22219,8 +22351,8 @@ void App::overlay_event(const Event& e, int64_t now)
         if (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw) {
             if (phase_ == Phase::Np)
                 np_.touched(now);
-            player_->step_volume(vol_dir(e.kind), now);
-            vol_.anchor(player_->shown_percent());
+            step_volume(vol_dir(e.kind), now);
+            vol_.anchor(vol_pct());
             open_volume(now);
         } else if (e.kind == Ev::KnobSelect) {
             vol_close(now);
@@ -22389,7 +22521,7 @@ void App::vol_touch(const Event& e, int64_t now)
     at.track = player_->track();
     at.dur = player_->duration_ms();
     at.ms = player_->position_ms();
-    at.on = !phone_track_ && !in_stack(PageId::UsbDac) && at.track != kNone && at.dur > 0;
+    at.on = !phone_track_ && !web_track() && !in_stack(PageId::UsbDac) && at.track != kNone && at.dur > 0;
     bool saver = e.kind == Ev::TouchDown && (saver_.shown() || lock_shown_);
     if (mini_ && e.kind == Ev::TouchDown && mini_close_hit(e)) {
         mini_down_ = true;
@@ -22414,9 +22546,9 @@ void App::vol_touch(const Event& e, int64_t now)
     }
     if (phase_ == Phase::Np)
         np_.touched(now);
-    vol_.set_step(player_->volume_step_pct());
+    vol_.set_step(web_track() ? kWebVolStep : player_->volume_step_pct());
     vol_.set_bottom_band(nav_on() || gestures_on());
-    switch (saver ? VolumeHud::Act::Pass : vol_.event(e, now, player_->shown_percent(), at)) {
+    switch (saver ? VolumeHud::Act::Pass : vol_.event(e, now, vol_pct(), at)) {
     case VolumeHud::Act::Pass:
         if (mini_) {
             mini_hide_ = true;
@@ -22428,11 +22560,11 @@ void App::vol_touch(const Event& e, int64_t now)
         event(e, now);
         break;
     case VolumeHud::Act::Plus:
-        player_->step_volume(1, now);
+        step_volume(1, now);
         open_volume(now);
         break;
     case VolumeHud::Act::Minus:
-        player_->step_volume(-1, now);
+        step_volume(-1, now);
         open_volume(now);
         break;
     case VolumeHud::Act::Prev:
@@ -22448,6 +22580,16 @@ void App::vol_touch(const Event& e, int64_t now)
         over_dirty_ = true;
         break;
     case VolumeHud::Act::Volume: {
+        if (web_track()) {
+            if (int d = (vol_.number() - vol_pct()) / kWebVolStep) {
+                step_volume(d, now);
+                vol_.took(vol_pct());
+                open_volume(now);
+            } else if (vol_.plate_moved()) {
+                over_dirty_ = true;
+            }
+            break;
+        }
         int was = player_->shown_percent();
         player_->set_number(vol_.number(), now);
         vol_.took(player_->shown_percent());
@@ -22530,7 +22672,7 @@ void App::transport(const Event& e, int64_t now)
         prof::Scope pt(prof::VolText);
         std::string artist, title;
         track_text(artist, title);
-        vol_.set_track(phone_track_ ? phone_view_.playing() : player_->playing(), artist, title, now);
+        vol_.set_track(vol_playing(), artist, title, now);
         over_dirty_ = true;
     }
 }
@@ -22866,7 +23008,8 @@ void App::open_np_keys(int64_t now)
 {
     if (phase_ != Phase::Np || !page_settled() || over_ != Over::None || !player_)
         return;
-    if (np_.variant() && !phone_view_.has_repeat && !phone_view_.has_shuffle)
+    bool web = np_.web_shown();
+    if (np_.variant() && !web && !phone_view_.has_repeat && !phone_view_.has_shuffle)
         return;
     std::vector<std::string> art;
     SheetTarget a;
@@ -22886,13 +23029,13 @@ void App::open_np_keys(int64_t now)
     sheet_.np_book = book;
     sheet_.np_speed = book && player_->stretches();
     sheet_.np_variant = np_.variant();
-    sheet_.np_shuffle = phone_view_.has_shuffle;
-    sheet_.np_repeat = phone_view_.has_repeat;
+    sheet_.np_shuffle = web || phone_view_.has_shuffle;
+    sheet_.np_repeat = web || phone_view_.has_repeat;
     if (!book) {
         sheet_verbs_.clear();
-        if (!np_.variant() || phone_view_.has_repeat)
+        if (!np_.variant() || sheet_.np_repeat)
             sheet_verbs_.push_back(std::string("repeat ") + np_.repeat_word());
-        if (!np_.variant() || phone_view_.has_shuffle)
+        if (!np_.variant() || sheet_.np_shuffle)
             sheet_verbs_.push_back(std::string("shuffle ") + np_.shuffle_word());
     } else if (player_->stretches()) {
         sheet_verbs_ = {std::string("speed ") + speed_face(player_->applied_speed())};
@@ -22908,6 +23051,8 @@ void App::open_np_keys(int64_t now)
         sheet_verbs_.insert(sheet_verbs_.end(), art.begin(), art.end());
         if (lyrics_sheet_can())
             sheet_verbs_.push_back("lyrics offset");
+    } else if (const char* fav = web ? np_.fav_verb() : nullptr) {
+        sheet_verbs_.push_back(fav);
     }
     np_.cancel_touch();
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, sheet_.named);
@@ -23595,7 +23740,7 @@ bool App::guard_player_key(const Event& e, int64_t now)
     case Ev::KnobCw:
     case Ev::KnobCcw:
         if (player_)
-            player_->step_volume(vol_dir(e.kind), now);
+            step_volume(vol_dir(e.kind), now);
         return true;
     default:
         return false;
@@ -24436,7 +24581,7 @@ void App::run_event(const Event& e, int64_t now)
                     (over_ == Over::Volume && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw));
         bool side = board::kPrevNextVol && (e.kind == Ev::Prev || e.kind == Ev::Next);
         if (player_ && step)
-            player_->step_volume(vol_dir(e.kind), now);
+            step_volume(vol_dir(e.kind), now);
         if (player_ && (step || side))
             open_volume(now);
         if (e.kind == Ev::TouchUp)
@@ -24775,7 +24920,7 @@ void App::handle(Event e, int64_t now)
         case Ev::VolUp:
         case Ev::VolDown:
             if (player_ && !locked)
-                player_->step_volume(vol_dir(e.kind), now);
+                step_volume(vol_dir(e.kind), now);
             break;
         case Ev::KnobSelect:
         case Ev::KnobDouble:
@@ -24894,8 +25039,8 @@ void App::handle(Event e, int64_t now)
             np_.cancel_touch();
             np_.clear_title_focus();
         }
-        player_->step_volume(e.kind == Ev::VolUp ? 1 : -1, now);
-        vol_.anchor(player_->shown_percent());
+        step_volume(e.kind == Ev::VolUp ? 1 : -1, now);
+        vol_.anchor(vol_pct());
         open_volume(now);
         return;
     case Ev::KnobDouble:
@@ -24955,7 +25100,7 @@ void App::handle(Event e, int64_t now)
         np_.cancel_touch();
         np_.clear_title_focus();
         if (player_)
-            player_->step_volume(vol_dir(e.kind), now);
+            step_volume(vol_dir(e.kind), now);
         open_volume(now);
         return;
     }
@@ -25625,8 +25770,8 @@ void App::warm_tick(int64_t now)
     } else {
         warm_pd_.clear();
     }
-    bool lyr = !phone_track_ && lyrics_.track == cur && !lyrics_.pending && !lyr_hidden_ && !lyrics_.lines.empty() &&
-               ((phase_ == Phase::Np && np_.lyrics_shown()) || lock_shown_);
+    bool lyr = !phone_track_ && !web_track() && lyrics_.track == cur && !lyrics_.pending && !lyr_hidden_ &&
+               !lyrics_.lines.empty() && ((phase_ == Phase::Np && np_.lyrics_shown()) || lock_shown_);
     if (lyr) {
         int line = lrc_at(lyrics_.lines, player_->position_ms());
         if (line != warm_line_ || lyrics_.track != warm_lyr_track_ || lyrics_.lines.size() != warm_lyr_n_) {
@@ -26686,7 +26831,7 @@ void App::tick_at(int64_t now)
         np_speed_ = speed;
         np_.invalidate("book_speed");
     }
-    if (over_ == Over::Volume && player_ && vol_.playing() != (phone_track_ ? phone_view_.playing() : player_->playing()))
+    if (over_ == Over::Volume && player_ && vol_.playing() != vol_playing())
         over_dirty_ = true;
     if (over_ == Over::Volume || mini_)
         if (int d = vol_.hold_due(now); d && !vol_glyph_hold(d, now))
@@ -26927,7 +27072,7 @@ void App::tick_at(int64_t now)
     }
     int64_t due = saver_from() + saver_after_ms_;
     if (due - now < saver_after_ms_ / 2 && saver_armed()) {
-        uint32_t track = player_->track();
+        uint32_t track = seen_track();
         if (saver_asked_ != due || saver_asked_track_ != track) {
             saver_asked_ = due;
             saver_asked_track_ = track;
@@ -27193,7 +27338,7 @@ void App::tick_at(int64_t now)
     usb_dac_edge(now);
     if (phone_track() != phone_track_)
         take_bt(bt_, now);
-    if (np_.want_variant() == np_.variant())
+    if (!np_.variant_due())
         var_exit_at_ = -1;
     else if (!pan_moving_ && !pan_drag_)
         np_variant_switch(now);
@@ -27250,7 +27395,9 @@ void App::status_refresh(int64_t now)
         status_clock_ = clock_text();
         turn_bump(TurnSite::Clock);
     }
-    int vol = prefs().status_volume && player_ && over_ != Over::Volume ? player_->shown_percent() : -1;
+    int vol = prefs().status_volume && player_ && over_ != Over::Volume && !(web_track() && web_now_.volume < 0)
+                  ? vol_pct()
+                  : -1;
     if (prefs().battery_percent != status_percent_ || vol != status_volume_)
         turn_bump(TurnSite::Percent);
     status_percent_ = prefs().battery_percent;
@@ -27583,7 +27730,7 @@ void App::backdrop_tick(int64_t now)
     bd_dirty_ = bd_src_->take_keys(bd_keys_) || bd_dirty_ || prefs().artist_photo != bd_on_;
     bd_on_ = prefs().artist_photo;
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
-    uint32_t t = player_ ? player_->track() : kNone;
+    uint32_t t = seen_track();
     const BtPhone& ph = phone_view_;
     TrackView sv;
     if (bd_on_ && !phone_track_ && player_ && remote_track(t) && prefs().streaming)
@@ -27857,7 +28004,7 @@ void App::show_cover(std::shared_ptr<BdImage> img, uint64_t id, int64_t now)
 void App::cover_tick(int64_t now)
 {
     bd_view_ = cover_view();
-    uint32_t t = player_ ? player_->track() : kNone;
+    uint32_t t = seen_track();
     const Image* tile = nullptr;
     uint64_t key = 0, want = 0;
     bool phone = phone_track();
@@ -28153,7 +28300,7 @@ void App::np_content(LayerBuf& b, std::vector<uint8_t>& alpha, int64_t now)
     });
 }
 
-bool App::np_track() const { return (player_ && !player_->empty()) || phone_track_; }
+bool App::np_track() const { return (player_ && !player_->empty()) || phone_track_ || web_track(); }
 
 bool App::rx_leave_due() const
 {
@@ -28440,7 +28587,7 @@ void App::open_now_playing(int64_t now, bool knob)
     }
     bool pend = np_pend_;
     lyr_quiet_ = !pend && player_ && !player_->will_play();
-    np_.set_variant(phone_track_ && !pend, now);
+    np_.set_variant((phone_track_ || web_track()) && !pend, now);
     np_.set_lyrics_mode(lyrics_target());
     np_.set_dim(np_.lyrics_shown(), now);
     if (!pend)
@@ -29124,6 +29271,13 @@ void App::track_text(std::string& artist, std::string& title) const
         title = phone_view_.title;
         return;
     }
+    if (web_track()) {
+        std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+        uint32_t t = seen_track();
+        artist = web_now_.in_browser();
+        title = lib && t < lib->tracks() ? lib->str(lib->track(t).title) : "";
+        return;
+    }
     TrackView v = player_->info(player_->track());
     if (v.valid) {
         artist = v.artist;
@@ -29171,7 +29325,7 @@ void App::open_volume(int64_t now)
         behind_again_ = false;
         behind_sec_ = np_sec();
     }
-    vol_.show(now, player_->shown_percent(), phone_track_ ? phone_view_.playing() : player_->playing(), artist, title);
+    vol_.show(now, vol_pct(), vol_playing(), artist, title);
     over_dirty_ = true;
 }
 
@@ -29195,7 +29349,7 @@ PullDown::Info App::pulldown_info(int64_t now) const
     i.brightness = prefs().brightness;
     i.dimmer = !steps.empty() && i.brightness > steps.front();
     i.brighter = !steps.empty() && i.brightness < steps.back();
-    i.playing = phone_track_ ? phone_view_.playing() : player_ && player_->playing();
+    i.playing = vol_playing();
     if (player_ && !receiver_idle())
         track_text(i.artist, i.title);
     i.np = np_target();
@@ -43672,8 +43826,9 @@ void App::frame_at(int64_t now, Presenter& p)
     }
     if (over_ == Over::Sheet && sheet_.np_keys && !over_closing_ && player_) {
         bool book = !np_.variant() && player_->book();
-        bool phone = np_.variant() &&
-                     (phone_view_.has_shuffle != sheet_.np_shuffle || phone_view_.has_repeat != sheet_.np_repeat);
+        bool web = np_.web_shown();
+        bool phone = np_.variant() && ((web || phone_view_.has_shuffle) != sheet_.np_shuffle ||
+                                       (web || phone_view_.has_repeat) != sheet_.np_repeat);
         if (book != sheet_.np_book || (book && player_->stretches() != sheet_.np_speed) ||
             np_.variant() != sheet_.np_variant || phone)
             close_overlay(now);
@@ -47951,6 +48106,10 @@ void App::key_pan(bool front, int64_t now)
 bool App::phone_key(const Event& e)
 {
     phone_swallow_ = false;
+    if (web_track() && (e.kind == Ev::Play || e.kind == Ev::Prev || e.kind == Ev::Next)) {
+        web_cmd(e.kind == Ev::Play ? WebCmd::Toggle : e.kind == Ev::Prev ? WebCmd::Prev : WebCmd::Next, 0, now_);
+        return true;
+    }
     switch (e.kind) {
     case Ev::PrevHold:
     case Ev::NextHold:
@@ -48064,7 +48223,7 @@ void App::bt_model(const BtModel& m, int64_t now, bool pos_only)
 
 bool App::np_variant_due() const
 {
-    if (np_.want_variant() == np_.variant() || np_wait_)
+    if (!np_.variant_due() || np_wait_)
         return false;
     bool moving = move_.live() && (np_moving() || mv_.to == PageId::Np || mv_.from == PageId::Np);
     bool fading = phase_ == Phase::Np && var_at_ >= 0 && over_ == Over::None && !off_ && !lock_shown_ && !po_ &&
@@ -49597,8 +49756,7 @@ unsigned App::nav_next_set() const
 
 const char* App::nav_custom() const
 {
-    bool playing = phone_track_ ? phone_view_.playing() : player_ && player_->playing();
-    return NavBar::glyph_of(prefs().nav_button, playing);
+    return NavBar::glyph_of(prefs().nav_button, vol_playing());
 }
 
 void App::nav_alpha(int64_t now, fx a[NavBar::kSlots]) const

@@ -136,6 +136,14 @@ public:
     int hit(fx x, fx y, fx k = kOne, fx size = kOne) const;
     Act event(const Event& in, int64_t now, int percent, const Pos& at);
     void set_step(int pct) { step_ = pct; }
+    void set_blank(bool on)
+    {
+        if (on == blank_)
+            return;
+        blank_ = on;
+        for (int i : {PNumber, PNumLo, PNumHi, PNumLo2, PNumHi2})
+            part_[i].value = -2;
+    }
     void set_bottom_band(bool on) { bottom_band_ = on; }
     void set_near(int below, int above, int below2, int above2)
     {
@@ -312,7 +320,7 @@ private:
     int64_t seek_to_ = 0;
     Pos at_;
     std::string readout_;
-    bool tilt_ = false, tilt_tap_ = false, built_ = false, plate_moved_ = false;
+    bool tilt_ = false, tilt_tap_ = false, built_ = false, plate_moved_ = false, blank_ = false;
     double rx_ = 0, ry_ = 0, frx_ = 0, fry_ = 0;
     int64_t up_at_ = -1, up_from_ = -1, tilt_down_ = -1, in_from_ = -1;
     fx tx_ = 0, ty_ = 0, drawn_tx_ = 0, drawn_ty_ = 0, drawn_k_ = 0, tilt_from_ = 0, tilt_lift_ = kOne;

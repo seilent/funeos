@@ -146,7 +146,22 @@ bool speed_step(uint64_t pct)
 NowPlaying::Shown NowPlaying::current() const
 {
     Shown s;
-    if (variant_ && phone_) {
+    if (web_shown()) {
+        std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+        uint32_t t = web_->index;
+        s.from = web_->in_browser();
+        if (!lib || t >= lib->tracks() || lib->track(t).id != web_->track)
+            return s;
+        const LibTrack& tr = lib->track(t);
+        s.track = t;
+        s.album = tr.album < lib->albums() ? tr.album : kNone;
+        s.dur = tr.dur_ms;
+        s.artist = lib->str(tr.artist);
+        s.album_title = s.album != kNone ? lib->str(lib->album(s.album).title) : "";
+        s.title = lib->str(tr.title);
+        return s;
+    }
+    if (phone_shown()) {
         uint32_t h = 2166136261u;
         for (const std::string* t : {&phone_->title, &phone_->artist, &phone_->album})
             for (unsigned char ch : *t + "\n")
@@ -219,7 +234,7 @@ void NowPlaying::note_next()
 bool NowPlaying::next_moved()
 {
     Scope scope(Fit::Kept, "np");
-    if (!player_ || (variant_ && phone_) ||
+    if (!player_ || variant_ ||
         (player_->queue_rev() == next_rev_ && player_->remote_rev() == next_remote_ &&
          (int)player_->repeat() == next_repeat_))
         return false;
@@ -1405,11 +1420,13 @@ void NowPlaying::mix_take(int64_t now)
 void NowPlaying::set_variant(bool v, int64_t now)
 {
     Scope scope(Fit::Kept, "np");
-    if (v == variant_)
+    if (v == variant_ && (!v || web_src_ == web_track_))
         return;
     variant_ = v;
-    if (v)
+    if (v) {
         lyrics_mode_ = false;
+        web_src_ = web_track_;
+    }
     for (Press& p : press_)
         p.reset();
     sync(now);
@@ -1418,11 +1435,12 @@ void NowPlaying::set_variant(bool v, int64_t now)
 NowPlaying::Ticks NowPlaying::ticks_at(int64_t now) const
 {
     Ticks k;
-    int64_t pos = variant_ && phone_ ? phone_->position_ms(now)
-                  : seeking_         ? seek_target()
-                  : key_seeking()    ? key_seek_->pos
-                  : player_          ? player_->position_ms()
-                                     : 0;
+    int64_t pos = phone_shown()   ? phone_->position_ms(now)
+                  : seeking_      ? seek_target()
+                  : key_seeking() ? key_seek_->pos
+                  : web_shown()   ? web_->position_ms(now)
+                  : player_       ? player_->position_ms()
+                                  : 0;
     int64_t dur = key_seeking() && !seeking_ ? key_seek_->dur : shown_.dur;
     bool held = held_times(now, pos, dur);
     bool nout = held ? held_nout_ : no_output_shown();
@@ -1561,13 +1579,17 @@ void NowPlaying::ring_states(bool* on, const char** names, bool* text) const
     names[0] = "shuffle";
     names[1] = player_ && player_->repeat() == fa::Repeat::One ? "repeatOne" : "repeat";
     names[2] = "heart";
-    if (variant_ && phone_) {
+    if (phone_shown()) {
         on[0] = false;
         on[1] = phone_->shuffle != "off";
         on[2] = phone_->repeat != "off";
         names[0] = phone_->playing() ? "pause" : "play";
         names[1] = "shuffle";
         names[2] = phone_->repeat == "singletrack" ? "repeatOne" : "repeat";
+    } else if (web_shown()) {
+        on[0] = web_->shuffle;
+        on[1] = web_->repeat;
+        names[1] = "repeat";
     }
 }
 
@@ -1591,7 +1613,7 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus, bool rest)
             continue;
         Ink ink(c, InkRole::Row, i ? kPartRings : kPartShuffle);
         bool focused = !hide_focus && knob_shown(now) && !title_focus_ && ring_ == i;
-        bool lit = variant_ && i == 0 ? focused : on[i];
+        bool lit = variant_ && !web_src_ && i == 0 ? focused : on[i];
         fx ra = fx_mul(rest ? rest_look_.ring[i].ra : idle, parts_.rings << 8);
         fx ga = fx_mul(lit ? tok::alpha_full : tok::alpha_mid, ra);
         int cx = px(kRingX[i]), stroke = px(focused ? tok::ringStrokeFocused : tok::npRingStroke);
@@ -1759,9 +1781,9 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         r->clear(c.clip());
     int side = std_px(tok::npArt), ax = px(tok::npArtX), ay = px(tok::npArtTop) + art_dy();
     const Image* phone_art =
-        variant_ && art_ && phone_ && art_->matches(phone_->address, shown_.img) && art_->np.w == side ? &art_->np
-                                                                                                        : nullptr;
-    bool art_cover = !lyrics_shown() && !sliding && parts.content >= 256 && (!variant_ || phone_art);
+        phone_shown() && art_ && art_->matches(phone_->address, shown_.img) && art_->np.w == side ? &art_->np : nullptr;
+    bool art_cover =
+        !lyrics_shown() && !sliding && parts.content >= 256 && (!phone_shown() || phone_art) && !art_blank();
     if (backdrop)
         draw_backdrop(c, now, band, art_cover ? Rect{ax, ay, ax + side, ay + side} : Rect{});
     else
@@ -1813,7 +1835,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     int aa = parts.content;
     {
         Ink art(c, InkRole::Tile, kPartArt);
-        if (variant_ && !phone_art && aa > 0) {
+        if (phone_shown() && !phone_art && aa > 0) {
             draw_centered(c, glyphs_.glyph("bluetooth", px(tok::npBtGlyph)), ax + side / 2, ay + side / 2, kWhite, aa);
         } else if (aa > 0 && sliding) {
             int o = fx_round(to_px(slide_offset(now))), w = px(tok::canvasW);
@@ -1826,8 +1848,8 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
                 if (drag_.prev != kNone)
                     draw_cover(c, drag_.prev, ax + o - w, ay, side, aa, false);
             }
-        } else if (aa > 0 && !art_skip_) {
-            const Image* img = variant_ ? phone_art : tiles_.track(shown_.track, side);
+        } else if (aa > 0 && !art_skip_ && !art_blank()) {
+            const Image* img = phone_shown() ? phone_art : tiles_.track(shown_.track, side);
             if (img) {
                 art_drawn_ = img;
                 art_a_ = art_in(now);
@@ -2141,10 +2163,12 @@ NowPlaying::StatusSeen NowPlaying::status_live() const
 
 PlayState NowPlaying::status_play() const
 {
-    if (variant_ && phone_)
+    if (phone_shown())
         return phone_->playing() ? PlayState::Playing : phone_->status == "paused" ? PlayState::Paused : PlayState::None;
     if (key_seeking())
         return key_seek_->dir > 0 ? PlayState::SeekForward : PlayState::SeekBack;
+    if (web_shown())
+        return web_->playing ? PlayState::Playing : PlayState::Paused;
     return !player_ || player_->empty() ? PlayState::None : player_->playing() ? PlayState::Playing : PlayState::Paused;
 }
 
@@ -2242,12 +2266,17 @@ uint64_t NowPlaying::content_key(bool lines) const
                     player_ && player_->repeat() == fa::Repeat::One,
                     heart_on(), heart_shown()})
         mix(on);
-    if (variant_ && phone_) {
+    if (phone_shown()) {
         text(phone_->shuffle);
         text(phone_->repeat);
         mix(phone_->playing());
         mix(phone_->has_shuffle);
         mix(phone_->has_repeat);
+    }
+    if (web_shown()) {
+        mix(web_->shuffle);
+        mix(web_->repeat);
+        mix(web_->playing);
     }
     mix((uint64_t)(int64_t)ring_);
     mix(book_rings());
@@ -2451,6 +2480,8 @@ void NowPlaying::land(int64_t now)
 bool NowPlaying::ticking() const
 {
     Scope scope(Fit::Kept, "np");
+    if (web_shown())
+        return web_->playing && web_->dur_ms > 0;
     if (variant_)
         return phone_ && phone_->playing() && phone_->duration > 0;
     return player_ && player_->playing() && !lyrics_shown();
@@ -2610,9 +2641,27 @@ void NowPlaying::reset_focus(int64_t now)
     mark(kSiteResetFocus);
 }
 
-void NowPlaying::toggle_ring(int i)
+void NowPlaying::web_send(WebCmd cmd, uint32_t seek_ms, bool on, int64_t now)
 {
-    if (variant_ && phone_) {
+    if (!web_send_ || !web_track_)
+        return;
+    WebRemote r;
+    r.cmd = cmd;
+    r.seek_ms = seek_ms;
+    r.on = on;
+    web_send_->remote(r, now);
+}
+
+void NowPlaying::toggle_ring(int i, int64_t now)
+{
+    if (web_shown()) {
+        if (i == 2 || !ring_shown(i))
+            return;
+        web_send(i == 0 ? WebCmd::Shuffle : WebCmd::Repeat, 0, i == 0 ? !web_->shuffle : !web_->repeat, now);
+        mark(kSiteToggleRing);
+        return;
+    }
+    if (phone_shown()) {
         if (!send_ || switching_ || !ring_shown(i))
             return;
         if (i == 0) {
@@ -2712,7 +2761,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
             mark(kSiteLyricsTap);
             return Act::Favorite;
         }
-        toggle_ring(i);
+        toggle_ring(i, now);
         return Act::None;
     }
     default:
@@ -2731,8 +2780,8 @@ bool NowPlaying::seek_band_hit(const Event& in) const
 {
     Scope scope(Fit::Kept, "np");
     Event e = scoped(in);
-    return !lyrics_shown() && !variant_ && player_ && shown_.track != kNone && shown_.dur > 0 && e.x >= kLay.seek_x0 &&
-           e.x < kLay.seek_x1 && e.y >= kLay.progress_y + art_du() && e.y < kLay.seek_bottom;
+    return !lyrics_shown() && (!variant_ || web_src_) && player_ && shown_.track != kNone && shown_.dur > 0 &&
+           e.x >= kLay.seek_x0 && e.x < kLay.seek_x1 && e.y >= kLay.progress_y + art_du() && e.y < kLay.seek_bottom;
 }
 
 bool NowPlaying::title_pressed() const
@@ -2766,12 +2815,14 @@ void NowPlaying::shuffle_key(int64_t now)
 {
     Scope scope(Fit::Kept, "np");
     touched(now);
-    toggle_ring(variant_ ? 1 : 0);
+    toggle_ring(variant_ && !web_src_ ? 1 : 0, now);
 }
 
 const char* NowPlaying::repeat_word() const
 {
-    if (variant_ && phone_)
+    if (web_shown())
+        return web_->repeat ? "all" : "off";
+    if (phone_shown())
         return phone_->repeat == "off" ? "off" : phone_->repeat == "singletrack" ? "one" : "all";
     fa::Repeat r = player_ ? player_->repeat() : fa::Repeat::Off;
     return r == fa::Repeat::All ? "all" : r == fa::Repeat::One ? "one" : "off";
@@ -2779,14 +2830,16 @@ const char* NowPlaying::repeat_word() const
 
 const char* NowPlaying::shuffle_word() const
 {
-    if (variant_ && phone_)
+    if (web_shown())
+        return web_->shuffle ? "on" : "off";
+    if (phone_shown())
         return phone_->shuffle == "off" ? "off" : "on";
     return player_ && player_->shuffle() ? "on" : "off";
 }
 
 const char* NowPlaying::fav_verb() const
 {
-    if (variant_ || !heart_shown())
+    if ((variant_ && !web_src_) || !heart_shown())
         return nullptr;
     return heart_on() ? "remove from favorites" : "add to favorites";
 }
@@ -2795,7 +2848,7 @@ void NowPlaying::repeat_key(int64_t now)
 {
     Scope scope(Fit::Kept, "np");
     touched(now);
-    toggle_ring(variant_ ? 2 : 1);
+    toggle_ring(variant_ && !web_src_ ? 2 : 1, now);
 }
 
 NowPlaying::Act NowPlaying::pad(PadKey k, int64_t now)
@@ -2848,9 +2901,9 @@ NowPlaying::Act NowPlaying::pad(PadKey k, int64_t now)
         knob_at_ = now;
         if (book_rings())
             return ring_ == 1 ? Act::Speed : ring_ == 0 ? Act::SkipBack : Act::SkipAhead;
-        if (ring_ == 2 && !variant_)
+        if (ring_ == 2 && (!variant_ || web_src_))
             return Act::Favorite;
-        toggle_ring(ring_);
+        toggle_ring(ring_, now);
         return Act::None;
     default:
         return Act::None;
@@ -2871,7 +2924,9 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
         seek_dirty_ = true;
         if (e.kind == Ev::TouchUp) {
             seeking_ = false;
-            if (player_ && player_->track() == seek_track_)
+            if (web_shown() && shown_.track == seek_track_)
+                web_send(WebCmd::Seek, (uint32_t)seek_target(), false, now);
+            else if (!web_shown() && player_ && player_->track() == seek_track_)
                 player_->seek_ms(seek_target());
         }
         return Act::None;
@@ -2979,11 +3034,11 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
                 mark(kSiteEventTap);
                 return i == 1 ? Act::Speed : i == 0 ? Act::SkipBack : Act::SkipAhead;
             }
-            if (i == 2 && !variant_) {
+            if (i == 2 && (!variant_ || web_src_)) {
                 mark(kSiteEventTap);
                 return Act::Favorite;
             }
-            toggle_ring(i);
+            toggle_ring(i, now);
             return Act::None;
         }
         if (x >= kLay.text_x && x < tok::canvasW - tok::edge && y >= kTitleTop && y < title_bottom())

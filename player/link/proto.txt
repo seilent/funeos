@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 42
+const minor 43
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -1042,6 +1042,9 @@ tag WEB_PLAYED 1 playId u32 one
 tag WEB_PLAYED 2 positionMs u32 one
 tag WEB_PLAYED 3 playing bool one
 tag WEB_PLAYED 4 seek bool one
+tag WEB_PLAYED 5 shuffle bool one
+tag WEB_PLAYED 6 repeat REPEAT one
+tag WEB_PLAYED 7 volumePct u8 one
 msg WEB_PLAY_END 0x6b app push
 tag WEB_PLAY_END 1 playId u32 one
 msg CARD_PLAN 0x6c app req
@@ -1063,6 +1066,13 @@ tag LIB_INDEX.reply 1 offset u32 one
 tag LIB_INDEX.reply 2 total u32 one
 tag LIB_INDEX.reply 3 libRev u32 one
 tag LIB_INDEX.reply 4 snapRev u32 one
+msg WEB_REMOTE 0x6e dev push
+tag WEB_REMOTE 1 playId u32 one
+tag WEB_REMOTE 2 cmd TRANSPORT_CMD one
+tag WEB_REMOTE 3 seekMs u32 one
+tag WEB_REMOTE 4 on bool one
+tag WEB_REMOTE 5 repeat REPEAT one
+tag WEB_REMOTE 6 volumeStep i32 one
 msg PKG_BEGIN 0x7b app req
 tag PKG_BEGIN 1 board str one
 tag PKG_BEGIN 2 size u32 one

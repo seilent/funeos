@@ -29,6 +29,7 @@
 #include "scrollbar.h"
 #include "size.h"
 #include "tiles.h"
+#include "webmodel.h"
 
 namespace fd {
 
@@ -731,7 +732,7 @@ public:
         }
         mark(kSiteShotText);
     }
-    uint32_t shown_track() const { return variant_ ? kNone : shown_.track; }
+    uint32_t shown_track() const { return variant_ && !web_src_ ? kNone : shown_.track; }
     const std::string& shown_next() const { return shown_.next; }
     const std::string& shown_later(int i) const { return shown_.later[(size_t)i]; }
     void shot_lyric_line(int line) { shot_line_ = line; }
@@ -779,6 +780,11 @@ public:
         fit_ring();
         invalidate("phone_changed");
     }
+    void web_changed()
+    {
+        fit_ring();
+        invalidate("web_changed");
+    }
     void set_phone(const BtPhone* p, BtSend* send)
     {
         phone_ = p;
@@ -787,8 +793,16 @@ public:
     void set_phone_track(bool on) { phone_track_ = on; }
     void set_switching(bool on) { switching_ = on; }
     void set_browser(const std::string* line) { browser_ = line; }
-    bool want_variant() const { return phone_ && phone_track_; }
+    void set_web(const WebNow* w, WebSend* send)
+    {
+        web_ = w;
+        web_send_ = send;
+    }
+    void set_web_track(bool on) { web_track_ = on; }
+    bool want_variant() const { return (phone_ && phone_track_) || (web_ && web_track_); }
+    bool variant_due() const { return want_variant() != variant_ || (variant_ && web_src_ != web_track_); }
     bool variant() const { return variant_; }
+    bool web_shown() const { return variant_ && web_src_ && web_; }
     void set_variant(bool v, int64_t now);
     void reset_focus(int64_t now);
     bool knob_shown(int64_t now) const;
@@ -950,13 +964,19 @@ private:
         return !variant_ && !seeking_ && !key_seeking() && player_ && player_->buffering() &&
                player_->playing();
     }
-    bool no_output_shown() const { return !seeking_ && !key_seeking() && player_ && player_->no_output(); }
+    bool no_output_shown() const
+    {
+        return !seeking_ && !key_seeking() && !web_shown() && player_ && player_->no_output();
+    }
     bool nout_at(int64_t now) const { return slide_held(now) ? held_nout_ : no_output_shown(); }
     Rect bar_rect() const;
     void draw_rings(Canvas& c, int64_t now, bool hide_focus, bool rest = false);
     void draw_status_bar(Canvas& c, int64_t now);
     PlayState status_play() const;
-    void toggle_ring(int i);
+    void toggle_ring(int i, int64_t now);
+    bool phone_shown() const { return variant_ && !web_src_ && phone_; }
+    bool art_blank() const { return web_shown() && shown_.track == kNone; }
+    void web_send(WebCmd cmd, uint32_t seek_ms, bool on, int64_t now);
     int ring_hit(fx x, fx y) const;
     void press_down(fx x, fx y, int64_t now);
     void release_presses(bool tap, int64_t now);
@@ -970,14 +990,14 @@ private:
     bool heart_on() const { return remote_track(shown_.track) ? svc_heart() == 1 : favs_ && favs_->has(shown_.track); }
     bool heart_shown() const
     {
-        return variant_ || (shown_.track != kNone && (!remote_track(shown_.track) || svc_heart() >= 0));
+        return (variant_ && !web_src_) || (shown_.track != kNone && (!remote_track(shown_.track) || svc_heart() >= 0));
     }
     bool book_rings() const { return !variant_ && shown_.book; }
     bool ring_shown(int i) const
     {
         if (book_rings())
             return i != 1 || shown_.stretch;
-        if (variant_ && phone_ && i)
+        if (phone_shown() && i)
             return i == 1 ? phone_->has_shuffle : phone_->has_repeat;
         return i < (heart_shown() ? 3 : 2);
     }
@@ -1078,7 +1098,7 @@ private:
     const int* wifi_glyph_ = nullptr;
     int wifi_drawn_ = -1;
     const KeySeek* key_seek_ = nullptr;
-    bool key_seeking() const { return key_seek_ && key_seek_->dir && !variant_; }
+    bool key_seeking() const { return key_seek_ && key_seek_->dir && (!variant_ || web_src_); }
     const std::string* clock_ = nullptr;
     const bool* percent_ = nullptr;
     const int* volume_ = nullptr;
@@ -1109,6 +1129,8 @@ private:
     }
     const BtPhone* phone_ = nullptr;
     const std::string* browser_ = nullptr;
+    const WebNow* web_ = nullptr;
+    WebSend* web_send_ = nullptr;
     const PhoneArt* art_ = nullptr;
     const Favorites* favs_ = nullptr;
     const int* svc_heart_ = nullptr;
@@ -1148,7 +1170,7 @@ private:
     std::vector<Form> forms_;
     fx col_bottom_ = 0;
     BtSend* send_ = nullptr;
-    bool phone_track_ = false, switching_ = false;
+    bool phone_track_ = false, switching_ = false, web_track_ = false, web_src_ = false;
     bool variant_ = false;
     bool dirty_ = true;
     std::array<uint64_t, 2> sites_{};

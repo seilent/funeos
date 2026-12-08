@@ -326,7 +326,15 @@ keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
     "${wifi_list[@]}" "${keys_list[@]}" holdlock:1000 holdlock:1000:menu)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(webui:500:row webui:500:erase webui:500:rise
     webui:500:forgetall webui:500:dropaccount webui:500:emptytrash webui:500:trashchanged webui:500:leave
-    webui:500:leave:no webui:500:pair webui:500:pairreset)
+    webui:500:leave:no webui:500:pair webui:500:pairreset webui:500:rownolabel webui:500:erasenolabel
+    webui:500:toastnolabel)
+[[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(webnp:1000 webnp:1000:paused webnp:1000:rings
+    webnp:1000:long webnp:1000:volume webnp:1000:fav webnp:1000:gone webnp:1000:noart webnp:1000:vol0
+    webnp:1000:vol100 webnp:1000:wide webnp:1000:saver webnp:1000:savergone webnp:1000:lock webnp:1000:lockgone
+    webnp:1000:locknolabel webnp:1000:nav webnp:1000:volpaused webnp:1000:volgone webnp:1000:volnone webnp:1000:seek
+    webnp:1000:statusvol webnp:1000:nolabel webnp:1000:volnolabel webnp:1000:linenolabel)
+[[ $board == v1 ]] && shot_list+=(webnp:1000:sheet)
+[[ $board == r1 || $board == a105 ]] && shot_list+=(webnp:1000:pull webnp:1000:pullnolabel)
 if [[ $board == a105 ]]; then
     a105_shots=()
     for sh in "${shot_list[@]}"; do

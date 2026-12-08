@@ -654,18 +654,19 @@ struct ShotWeb : WebSend {
         sum = trash;
         return ids;
     }
+    void remote(const WebRemote&, int64_t) override {}
     WebTrash trash;
     std::vector<uint32_t> ids;
 };
 
-WebModel shot_web(bool row, uint32_t gone)
+WebModel shot_web(bool row, uint32_t gone, bool named = true)
 {
     WebModel m;
     m.address = "192.0.2.20";
     m.ready = m.running = true;
     m.sessions = 1;
     WebChange c;
-    c.label = row ? "PixelEightProWorkProfileTabTwo01" : "Tab 2";
+    c.label = !named ? "" : row ? "PixelEightProWorkProfileTabTwo01" : "Tab 2";
     c.ip = "192.0.2.30";
     c.trashed = 3;
     m.changes = {c};
@@ -11568,11 +11569,12 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         end = 1000 + num(1, 500);
     } else if (kind == "webui") {
         std::string how = f.size() > 2 ? f[2] : "erase";
-        bool row = how == "row", rise = how == "rise";
+        bool named = how != "rownolabel" && how != "erasenolabel" && how != "toastnolabel";
+        bool row = how == "row" || how == "rownolabel", rise = how == "rise";
         bool ask = how == "forgetall" || how == "dropaccount" || how == "emptytrash" || how == "trashchanged" ||
                    how == "leave" || how == "pair" || how == "pairreset";
         uint32_t gone = row || ask ? 0 : rise ? 1 : 12;
-        WebModel wm = shot_web(row, gone);
+        WebModel wm = shot_web(row, gone, named);
         if (how == "forgetall")
             wm.browsers = {{1, "Tab 2"}, {2, "Tab 3"}};
         if (how == "dropaccount")
@@ -11624,6 +11626,9 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                 }});
                 at += 2000;
             }
+        } else if (how == "toastnolabel") {
+            acts.push_back({at, [&app](int t) { app.web_changing("", t); }});
+            at += 600;
         } else if (row) {
             acts.push_back({at, [&app](int t) { app.web_page().focus_on(SettingsPage::Key::WebChanges, t); }});
         } else {
@@ -11633,9 +11638,119 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                             }});
             at += rise ? 100 : 1200;
             for (int g = (int)gone - 1; g >= 0; g--, at += 100)
-                acts.push_back({at, [&app, g](int t) { app.set_web_model(shot_web(false, (uint32_t)g), t); }});
+                acts.push_back({at, [&app, g, named](int t) {
+                                    app.set_web_model(shot_web(false, (uint32_t)g, named), t);
+                                }});
         }
         end = at + num(1, 0);
+    } else if (kind == "webnp") {
+        std::string how = f.size() > 2 ? f[2] : "";
+        app.set_web(&shot_web_send);
+        uint32_t bare = kNone;
+        for (uint32_t k = 0; how == "noart" && snap && k < snap->tracks(); k++) {
+            const LibTrack& tr = snap->track(k);
+            if (!tr.art_kind && (tr.album >= snap->albums() || !snap->album(tr.album).art_kind) && tr.dur_ms > 1000 &&
+                (bare == kNone || tr.dur_ms > snap->track(bare).dur_ms))
+                bare = k;
+        }
+        if (how == "noart" && bare == kNone) {
+            fprintf(stderr, "funeos: shot webnp noart: no track without art longer than 1 s in the library\n");
+            return 1;
+        }
+        bool gone = how == "gone" || how == "savergone" || how == "lockgone" || how == "volgone";
+        bool paused = how == "paused" || how == "volpaused";
+        bool lock = how == "lock" || how == "lockgone" || how == "locknolabel";
+        bool unnamed = how == "nolabel" || how == "volnolabel" || how == "pullnolabel" || how == "locknolabel";
+        if (lock || how == "nav" || how == "statusvol") {
+            Prefs pr = shot_prefs.get();
+            pr.screen_lock = pr.screen_lock || lock;
+            if (how == "nav") {
+                pr.nav_bar = true;
+                pr.nav_button = NavButton::Play;
+            }
+            pr.status_volume = pr.status_volume || how == "statusvol";
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+        }
+        int at = now_playing(kAlbumPivot, 1) + 1000;
+        acts.push_back({at - 700, [&player](int) { player.pause(); }});
+        acts.push_back({at - 500, [&app, &favs, &player, &broken, how, bare, gone, paused, unnamed](int t) {
+                            WebModel m;
+                            m.address = "192.0.2.20";
+                            m.ready = m.running = true;
+                            m.sessions = 1;
+                            std::shared_ptr<const Snapshot> s = app.link_library();
+                            uint32_t c = player.track(), i = bare;
+                            for (uint32_t k = 0; i == kNone && s && c < s->tracks() && k < s->tracks(); k++) {
+                                const LibTrack& tr = s->track(k);
+                                if (tr.album != s->track(c).album &&
+                                    (tr.art_kind || (tr.album < s->albums() && s->album(tr.album).art_kind)))
+                                    i = k;
+                            }
+                            if (i == kNone) {
+                                fprintf(stderr, "funeos: shot webnp: no track with art outside the card's album\n");
+                                broken = true;
+                                return;
+                            }
+                            if (how == "line" || how == "linenolabel") {
+                                m.browsing = true;
+                                m.browser = how == "line" ? "Tab 2" : "";
+                            } else if (s && i < s->tracks()) {
+                                bool on = false;
+                                if (how == "fav" && !favs.has(i))
+                                    favs.toggle(i, on);
+                                m.now.gen = m.now.play = m.now.samples = 1;
+                                m.now.index = gone ? kNone : i;
+                                m.now.track = gone ? ~0ull : s->track(i).id;
+                                m.now.dur_ms = s->track(i).dur_ms;
+                                m.now.pos_ms = how == "noart" ? 0 : s->track(i).dur_ms / 3;
+                                m.now.playing = !paused;
+                                m.now.shuffle = m.now.repeat = how == "rings";
+                                m.now.volume = how == "vol0" ? 0 : how == "vol100" ? 100 : how == "volnone" ? -1 : 40;
+                                m.now.label = how == "long"   ? "PixelEightProWorkProfileTabTwo01"
+                                              : how == "wide" ? "WMWMWMWMWMWMWMWMWMWMWMWMWMWMWMWM"
+                                              : unnamed       ? ""
+                                                              : "Tab 2";
+                            }
+                            app.set_web_model(m, t);
+                        }});
+        if (how == "volume" || how == "vol100" || how == "volpaused" || how == "volgone" || how == "volnone" ||
+            how == "volnolabel")
+            key(at + 600, Ev::VolUp);
+        else if (how == "vol0")
+            key(at + 600, Ev::VolDown);
+        else if (how == "sheet")
+            key(at + 600, Ev::PlayHold);
+        else if (how == "seek")
+            key(at + 600, Ev::NextHold);
+        end = at + num(1, 1000);
+        if (how == "saver" || how == "savergone") {
+            end = at + (int)(tok::settings_saverStart >> kFxBits) * 1000 + (int)(tok::motion_saverFade >> kFxBits) +
+                  num(1, 1000);
+            acts.push_back({end - 10, [&app, &broken](int t) {
+                                if (!app.saver_shown()) {
+                                    fprintf(stderr, "funeos: webnp: no saver at %d\n", t);
+                                    broken = true;
+                                }
+                            }});
+        }
+        if (how == "nav")
+            acts.push_back({at + 300, [&app](int t) { app.close_now_playing(t); }});
+        if (lock) {
+            acts.push_back({at + 300, [&app](int t) { app.screen_off(t); }});
+            acts.push_back({at + 800, [&app](int t) { app.wake(t); }});
+            end = at + 800 + num(1, 1000);
+        }
+        if (how == "pull" || how == "pullnolabel") {
+            fx x = canvas_w() / 2;
+            const fx ys[] = {fx_int(8), fx_int(40), fx_int(90)};
+            for (int i = 0; i < 3; i++)
+                acts.push_back({at + 600 + i * 20, [&app, x, y = ys[i], i](int t) {
+                                    app.event({i ? Ev::TouchMove : Ev::TouchDown, t, x, y}, t);
+                                }});
+            acts.push_back({at + 660, [&app, x, y = ys[2]](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
+            end = at + 660 + num(1, 1000);
+        }
     } else if (kind == "wifi" && f.size() > 2 && f[2].compare(0, 3, "txt") == 0) {
         std::string how = f[2];
         app.set_wifi(&shot_wifi_send);
@@ -12139,7 +12254,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
-                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM|hometap:ITEM|hold:bt|hold:wifi|guard:bt], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|wrap|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT], wifi:MS[:STATE], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM|hometap:ITEM|hold:bt|hold:wifi|guard:bt], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|wrap|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT], wifi:MS[:STATE], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset|rownolabel|erasenolabel|toastnolabel], webnp:MS[:paused|rings|long|volume|fav|gone|noart|vol0|vol100|wide|saver|savergone|lock|lockgone|locknolabel|nav|volpaused|volgone|volnone|seek|statusvol|nolabel|volnolabel|line|linenolabel|sheet|pull|pullnolabel], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "

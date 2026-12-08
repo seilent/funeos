@@ -94,6 +94,8 @@ struct WebOpenJob;
 class WebStreams;
 enum class DelWhy : uint8_t;
 struct WebChange;
+struct WebNow;
+struct WebRemote;
 struct WebTrashSum;
 struct WebPart;
 struct WebPutReq;
@@ -233,15 +235,18 @@ struct LinkEq {
 };
 
 struct WebPlay {
-    uint32_t gen = 0, id = 0, play_gen = 0, dur_ms = 0, begin_ms = 0, end_ms = 0, carried = 0, carried_heard = 0;
+    uint32_t gen = 0, id = 0, play_gen = 0, dur_ms = 0, begin_ms = 0, end_ms = 0, carried = 0, carried_heard = 0,
+             samples = 0;
+    int volume = -1;
     int32_t gain_track = 0, gain_album = 0;
     uint64_t track = 0, size = 0, served = 0, file_ms = 0;
-    int64_t seen = 0, pos_ms = 0;
+    int64_t seen = 0, pos_ms = 0, seek_to = -1, seek_at = 0;
+    int seek_left = 0;
     std::string stream, rel, mime;
     PlayEntry text;
     PlayTracker tracker{true};
     std::vector<PlayEntry> owed;
-    bool playing = false, handoff = false, frozen = false, heard = false;
+    bool playing = false, handoff = false, frozen = false, heard = false, shuffle = false, repeat = false;
 };
 
 class LinkServer : public LinkHandler {
@@ -293,7 +298,9 @@ public:
     }
     void web_served(const std::string& id, uint64_t bytes);
     void web_plays_dropped();
-    std::string web_browser() const;
+    bool web_browser(std::string& label) const;
+    WebNow web_now();
+    void web_remote(const WebRemote& r, int64_t now);
     bool web_data_low() const { return data_low_; }
     LinkResult web_empty(const std::vector<uint32_t>& ids, uint64_t key);
     LinkResult web_restore_all();
@@ -470,6 +477,7 @@ private:
     void web_use(Peer& p, const LinkCommand& c, int64_t now);
     void web_bye(const std::function<bool(const Peer&)>& which, uint8_t reason, int64_t now);
     void web_poll(int64_t now);
+    bool web_swap(int64_t now);
     void web_wake(int64_t now);
     bool card_command(Peer& p, LinkCommand& c, int64_t now);
     uint8_t card_gate(const char*& text) const;
@@ -1047,7 +1055,9 @@ private:
     std::vector<WebPlay> plays_;
     std::vector<WebWait> web_waits_;
     std::vector<WebSwept> web_swept_;
-    uint32_t play_ids_ = 0;
+    uint32_t play_ids_ = 0, now_play_ = 0, now_snap_ = 0, now_index_ = 0xFFFFFFFFu;
+    std::shared_ptr<WebNow> now_last_;
+    int64_t now_last_at_ = 0;
     WebStreams* streams_ = nullptr;
     std::optional<uint64_t> sum_for_;
     bool drain_due_ = false, trashed_ = false, copy_wait_ = false;

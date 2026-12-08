@@ -85,6 +85,7 @@ bool link_comp_op(uint8_t type)
     case m::WEB_PLAY:
     case m::WEB_PLAYED:
     case m::WEB_PLAY_END:
+    case m::WEB_REMOTE:
         return false;
     default:
         return true;

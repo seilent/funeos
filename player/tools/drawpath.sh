@@ -48,7 +48,7 @@ rules=(
 )
 backend=(ui/backend.h ui/cpubackend.cpp ui/glbackend.h ui/glbackend.cpp ui/gllower.h ui/gllower.cpp ui/glroles.h)
 twins=(source twin key refused unready mix_recipe page_twin op_key evicted)
-forms=(App::rest_ops App::rest_frame App::over_land_post App::np_pose_show)
+forms=(App::over_land_post App::np_pose_show)
 glboards=(board/a105.h board/dx160.h board/a30.h)
 allowset=(
     'target ui/setuppage.cpp SetupPage::frame 1'

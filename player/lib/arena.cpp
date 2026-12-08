@@ -138,6 +138,25 @@ void Arena::rewind(size_t to)
     charge(this, map_, given ? used_ : top);
 }
 
+bool Arena::shift(size_t from, size_t to)
+{
+    if (!base_ || to >= from || from > used_ || ((from | to) & (kAlign - 1)))
+        return false;
+    size_t n = used_ - from, end = to + n;
+    show(base_ + to, used_ - to);
+    memmove(base_ + to, base_ + from, n);
+    for (size_t at = to; at < end;) {
+        size_t had, step;
+        memcpy(&had, base_ + at, sizeof had);
+        step = taken(had);
+        hide(base_ + at, kAlign);
+        hide(base_ + at + kAlign + had, step - kAlign - had);
+        at += step;
+    }
+    rewind(end);
+    return true;
+}
+
 void Arena::bind() { g_arena = this; }
 
 void Arena::unbind() { g_arena = nullptr; }

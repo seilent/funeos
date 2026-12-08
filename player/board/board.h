@@ -58,6 +58,8 @@ constexpr int kFrameOps = 96;
 constexpr long kGlBufKb = 0;
 constexpr SetupForm kSetupForm = SetupForm::None;
 constexpr bool kReader = false;
+constexpr long kReadArenaKb = 0;
+constexpr long kReadRunsKb = 0;
 constexpr const Kernel& kernel() { return kKernels[0]; }
 constexpr const char* kBlockDir = "/dev";
 constexpr bool kCardNodesMdev = false;

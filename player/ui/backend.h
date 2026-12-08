@@ -32,6 +32,7 @@ constexpr uint16_t kSetupPage = 347, kSetupPanel = 348;
 constexpr uint16_t kSetupOpPage = 253 + Frame::kOps, kSetupOpScrim = kSetupOpPage + 1, kSetupOpPanel = kSetupOpPage + 2,
                    kSetupOpToastScrim = kSetupOpPage + 3, kSetupOpToast = kSetupOpPage + 4;
 constexpr uint16_t kLockSheet = 293, kLockPage = 294, kLockLyric0 = 295;
+constexpr uint16_t kReadPage0 = 361, kReadPages = 3;
 
 enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 
@@ -43,7 +44,7 @@ constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest,
 
 enum class WarmBy : uint8_t {
     HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan, BootLogo, Lock, PageArrive, PageDrag,
-    OvPage, StyleRest, StyleMove
+    OvPage, StyleRest, StyleMove, Read
 };
 
 struct FrameHooks {
@@ -111,6 +112,7 @@ public:
 
     static constexpr void warm(Warm, const uint16_t*, int) {}
     void warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n);
+    static constexpr void drop_layers(const uint16_t*, int) {}
     void rest_step(const RestTick& tick);
     bool warm_owed() const;
     bool warm_owed(WarmBy by) const;

@@ -324,12 +324,16 @@ trait kAdbAtStart 1
 trait kHasHold 1
 trait kGetrandom 1
 trait kExecveat 1
+trait kReader 0
+trait kReadArenaKb 0
+trait kReadRunsKb 0
 macro FD_DRM 1
 macro FD_FB_ROTATED -
 macro FD_GL -
 macro FD_NET 0
 macro FD_PIX16 -
 macro FD_PREFETCH -
+macro FD_READER -
 type Pix 4
 type Presenter fd::DrmPresenter
 type Backend fd::CpuBackend
@@ -349,6 +353,7 @@ pred m500 1
 pred net 0
 pred panelgamma 0
 pred pkg 1
+pred reader 0
 pred rescue 0
 pred screenoffidle 0
 pred setup 0

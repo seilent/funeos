@@ -1,0 +1,1152 @@
+#include "reader.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <poll.h>
+#include <strings.h>
+#include <sys/eventfd.h>
+#include <sys/syscall.h>
+#include <type_traits>
+#include <unistd.h>
+
+#include "../core/clock.h"
+#include "../core/gesture.h"
+#include "../core/log.h"
+#include "../lib/util.h"
+#include "../read/text.h"
+#include "palette.h"
+#include "roles.h"
+#include "size.h"
+
+namespace fd {
+
+namespace {
+
+constexpr int kReadIoClass = 2, kReadIoLevel = 7, kReadThreadNice = 10;
+constexpr size_t kReadThreadStack = 256u << 10;
+constexpr int64_t kReadQuitMs = 1000;
+
+std::string status_field(const std::string& s, const char* name)
+{
+    size_t at = s.find(name);
+    if (at == std::string::npos)
+        return "-";
+    at += strlen(name);
+    size_t end = s.find('\n', at);
+    std::string v = s.substr(at, end == std::string::npos ? std::string::npos : end - at);
+    size_t a = v.find_first_not_of(" \t"), b = v.find_last_not_of(" \t");
+    return a == std::string::npos ? "-" : v.substr(a, b - a + 1);
+}
+
+std::string_view pool_str(const BookModel& m, const BlobStr& s) { return std::string_view(m.pool + s.off, s.len); }
+
+}
+
+BookReader::BookReader(ReadBase& base, std::string run_dir)
+    : base_(base), owner_(ReadRole::Open, base), space_(base.room), run_(std::move(run_dir))
+{
+}
+
+BookReader::~BookReader() { stop(); }
+
+bool BookReader::start()
+{
+    efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    req_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    return efd_ >= 0 && req_ >= 0;
+}
+
+bool BookReader::run()
+{
+    if (th_on_ || run_tried_)
+        return th_on_;
+    run_tried_ = true;
+#ifdef FD_ALSA
+    if (!run_.empty())
+        read_start(base_, run_);
+#endif
+    pthread_attr_t at;
+    if (efd_ >= 0 && req_ >= 0 && pthread_attr_init(&at) == 0) {
+        th_on_ =
+            pthread_attr_setstacksize(&at, kReadThreadStack) == 0 && pthread_create(&th_, &at, entry, this) == 0;
+        pthread_attr_destroy(&at);
+    }
+    if (th_on_)
+        pthread_setname_np(th_, "fd-read");
+    else
+        fprintf(stderr, "funeos: read: fd-read not started, no book opens this run\n");
+    return th_on_;
+}
+
+void BookReader::stop()
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        quit_ = true;
+        want_.gen = 0;
+    }
+    poke();
+    if (th_on_)
+        pthread_join(th_, nullptr);
+    th_on_ = false;
+    for (int* f : {&efd_, &req_})
+        if (*f >= 0) {
+            ::close(*f);
+            *f = -1;
+        }
+}
+
+uint32_t BookReader::open(const std::string& path, uint64_t size, int64_t mtime)
+{
+    uint32_t gen;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        gen = ++next_gen_ ? next_gen_ : ++next_gen_;
+        want_ = Want{};
+        want_.gen = gen;
+        want_.path = path;
+        want_.size = size;
+        want_.mtime = mtime;
+    }
+    poke();
+    return gen;
+}
+
+void BookReader::close(uint32_t gen)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (want_.gen != gen)
+            return;
+        want_.gen = 0;
+    }
+    poke();
+}
+
+void BookReader::load(uint32_t gen, uint32_t spine, uint32_t keep, bool shift)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (want_.gen != gen)
+            return;
+        want_.seq++;
+        want_.spine = spine;
+        want_.keep = keep;
+        want_.shift = shift;
+    }
+    poke();
+}
+
+bool BookReader::take(BookNews& out)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (news_.empty()) {
+        uint64_t v;
+        ssize_t n = ::read(efd_, &v, sizeof v);
+        (void)n;
+        return false;
+    }
+    out = news_.front();
+    news_.pop_front();
+    return true;
+}
+
+void BookReader::poke()
+{
+    uint64_t one = 1;
+    if (req_ >= 0) {
+        ssize_t n = ::write(req_, &one, sizeof one);
+        (void)n;
+    }
+}
+
+void BookReader::post(BookNews n)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    news_.push_back(n);
+    uint64_t one = 1;
+    ssize_t w = ::write(efd_, &one, sizeof one);
+    (void)w;
+}
+
+void* BookReader::entry(void* self)
+{
+    static_cast<BookReader*>(self)->loop();
+    return nullptr;
+}
+
+void BookReader::loop()
+{
+    lower_priority(kReadThreadNice, false);
+    syscall(SYS_ioprio_set, 1, (int)self_tid(), kReadIoClass << 13 | kReadIoLevel);
+    int64_t quit_at = -1;
+    for (;;) {
+        Want w;
+        bool quit;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            w = want_;
+            quit = quit_;
+        }
+        int64_t now = clock_ms(CLOCK_MONOTONIC);
+        if (quit && quit_at < 0)
+            quit_at = now;
+        if (gen_ && w.gen != gen_)
+            finish(now);
+        if (!gen_ && !quit && w.gen && w.gen != served_)
+            begin(w, now);
+        if (gen_ && !ending_)
+            serve(w, now);
+        if (quit && (!gen_ || now - quit_at >= kReadQuitMs))
+            return;
+        wait(now);
+    }
+}
+
+void BookReader::begin(const Want& w, int64_t now)
+{
+    gen_ = served_ = w.gen;
+    seq_ = w.seq;
+    key_ = hash64(w.path);
+    open_ = dead_ = ending_ = false;
+    need_open_ = false;
+    ReadWhy why;
+    ReadOpen o = read_book_open(w.path, w.size, w.mtime, book_, why);
+    if (o != ReadOpen::Ok) {
+        fail(o == ReadOpen::Refused ? ReadClass::Book : ReadClass::Run, "zip",
+             o == ReadOpen::Absent    ? "absent"
+             : o == ReadOpen::Changed ? "changed"
+             : o == ReadOpen::Refused ? read_why_name(why)
+                                      : "io");
+        return;
+    }
+    ReadClass c = owner_.spawn(book_, &space_, now);
+    if (c != ReadClass::None) {
+        fail(c, "helper", "spawn");
+        return;
+    }
+    spawn_ = owner_.spawns();
+    if (!space_.open()) {
+        fail(ReadClass::Run, "size", "arena");
+        return;
+    }
+    need_open_ = true;
+}
+
+void BookReader::serve(const Want& w, int64_t now)
+{
+    ReadResult r;
+    while (owner_.poll(now, r))
+        if (!dead_)
+            handle(r, now);
+    if (dead_ || !open_ || w.seq == seq_ || owner_.busy())
+        return;
+    if (w.shift && shifted_ != w.seq) {
+        shifted_ = w.seq;
+        shift();
+    }
+    if (!owner_.live()) {
+        ReadClass c = owner_.spawn(book_, &space_, now);
+        if (c != ReadClass::None) {
+            if (!owner_.room_held())
+                fail(c, "helper", "spawn");
+            return;
+        }
+        spawn_ = owner_.spawns();
+        need_open_ = true;
+        return;
+    }
+    if (!owner_.ready() || need_open_)
+        return;
+    seq_ = w.seq;
+    if (w.spine >= model_.spines) {
+        fail(ReadClass::Book, "opf", "spine");
+        return;
+    }
+    uint32_t keep = std::min({w.keep, depth_, kReadLoads - 1});
+    space_.arena()->rewind(keep ? stack_[keep - 1].end : mark_);
+    for (uint32_t i = keep; i < kReadLoads; i++)
+        stack_[i] = Held{};
+    depth_ = keep;
+    asked_spine_ = w.spine;
+    asked_keep_ = keep;
+    ask(ReadKind::Item, w.spine, now);
+}
+
+bool BookReader::ask(ReadKind kind, uint32_t index, int64_t now)
+{
+    if (owner_.ask(kind, index, owner_.payload_size(), now))
+        return true;
+    ReadResult r;
+    while (owner_.poll(now, r))
+        if (!dead_ && r.spawn == spawn_ && r.cls != ReadClass::None)
+            fail(r.cls, "helper", read_class_name(r.cls));
+    fail(ReadClass::Run, "helper", "ask");
+    return false;
+}
+
+void BookReader::handle(const ReadResult& r, int64_t now)
+{
+    if (r.spawn != spawn_)
+        return;
+    if (r.cls != ReadClass::None) {
+        bool refused = r.reply.status == (uint8_t)ReadStatus::Refused;
+        fail(r.cls, refused ? read_part_name((ReadPart)r.reply.part) : "helper",
+             refused ? read_why_name((ReadWhy)r.reply.why) : read_class_name(r.cls),
+             refused && r.reply.part == (uint8_t)ReadPart::Size &&
+                 (r.reply.why == (uint8_t)ReadWhy::Runs || r.reply.why == (uint8_t)ReadWhy::Big));
+        return;
+    }
+    if (r.kind == ReadKind::Ready) {
+        if (need_open_)
+            ask(ReadKind::Open, 0, now);
+        return;
+    }
+    if (r.kind == ReadKind::Open) {
+        need_open_ = false;
+        if (!open_ && opened(r)) {
+            BookNews n;
+            n.kind = BookNews::Kind::Opened;
+            n.gen = gen_;
+            post(n);
+        }
+        return;
+    }
+    if (r.kind == ReadKind::Item)
+        item(r);
+}
+
+bool BookReader::opened(const ReadResult& r)
+{
+    Arena& a = *space_.arena();
+    if (const char* bad = blob_open(owner_.payload(), r.reply, owner_.seq(), book_.size, a, model_)) {
+        owner_.fail();
+        fail(ReadClass::Book, "open", bad);
+        return false;
+    }
+    std::string_view ident = pool_str(model_, model_.meta->ident), title = pool_str(model_, model_.meta->title);
+    if (!ident.empty())
+        key_ = hash64_join(ident, '\n', title);
+    firsts_ = (uint32_t*)a.alloc((size_t)model_.spines * sizeof(uint32_t));
+    counts_ = (uint32_t*)a.alloc((size_t)model_.spines * sizeof(uint32_t));
+    bool ok = firsts_ && counts_ && index_.exact(a, kPagesMax);
+    for (FlowLaid& l : laid_)
+        ok = ok && flow_laid(a, l);
+    if (!ok || a.used() > kReadOpenTakes) {
+        fail(ReadClass::Run, "size", "arena");
+        return false;
+    }
+    std::fill(firsts_, firsts_ + model_.spines, kReadNone);
+    std::fill(counts_, counts_ + model_.spines, kReadNone);
+    mark_ = a.used();
+    depth_ = 0;
+    open_ = true;
+    log_info("funeos: read open: %u spine items, %u toc entries, title %016llx\n", model_.spines, model_.tocs,
+             (unsigned long long)hash64(title));
+    helper_note();
+    return true;
+}
+
+void BookReader::shift()
+{
+    size_t by = stack_[0].end - mark_;
+    if (depth_ < kReadLoads || !space_.arena()->shift(stack_[0].end, mark_)) {
+        depth_ = 0;
+        return;
+    }
+    auto down = [by](auto& p) {
+        if (p)
+            p = (std::remove_reference_t<decltype(p)>)((const char*)p - by);
+    };
+    ItemRuns& r = stack_[1].runs;
+    down(r.text);
+    down(r.pool);
+    down(r.style);
+    down(r.span);
+    down(r.block);
+    down(r.ruby);
+    down(r.pic);
+    down(r.anchor);
+    stack_[1].end -= by;
+    stack_[0] = stack_[1];
+    stack_[1] = Held{};
+    depth_ = 1;
+    BookNews n;
+    n.kind = BookNews::Kind::Moved;
+    n.gen = gen_;
+    n.spine = stack_[0].spine;
+    post(n);
+}
+
+void BookReader::item(const ReadResult& r)
+{
+    Arena& a = *space_.arena();
+    BookNews n;
+    n.gen = gen_;
+    n.spine = asked_spine_;
+    asked_spine_ = kReadNone;
+    if (Arena::taken(r.reply.length) > a.left()) {
+        if (!asked_keep_) {
+            fail(ReadClass::Run, "size", "arena");
+            return;
+        }
+        n.kind = BookNews::Kind::Room;
+        post(n);
+        return;
+    }
+    Held& h = stack_[depth_];
+    if (const char* bad = blob_item(owner_.payload(), r.reply, owner_.seq(), owner_.payload_size(), model_, n.spine, a,
+                                    h.runs)) {
+        owner_.fail();
+        fail(ReadClass::Book, "item", bad);
+        return;
+    }
+    h.spine = n.spine;
+    h.end = a.used();
+    n.kind = BookNews::Kind::Item;
+    n.at = depth_++;
+    post(n);
+}
+
+void BookReader::fail(ReadClass cls, const char* part, const char* why, bool large)
+{
+    if (dead_)
+        return;
+    dead_ = true;
+    if (cls == ReadClass::Book)
+        fprintf(stderr, "funeos: book %016llx: %s %s\n", (unsigned long long)key_, part, why);
+    else
+        log_info("funeos: book %016llx: busy, %s, %s %s\n", (unsigned long long)key_, read_class_name(cls), part, why);
+    owner_.end();
+    BookNews n;
+    n.gen = gen_;
+    n.cls = cls == ReadClass::Book ? cls : ReadClass::Run;
+    n.large = large && cls == ReadClass::Book;
+    post(n);
+}
+
+void BookReader::finish(int64_t now)
+{
+    if (!ending_) {
+        ending_ = true;
+        owner_.end();
+    }
+    ReadResult r;
+    while (owner_.poll(now, r)) {
+    }
+    if (owner_.live())
+        return;
+    read_book_close(book_);
+    space_.close();
+    model_ = BookModel{};
+    index_ = ReadVec<FlowPage>{};
+    for (FlowLaid& l : laid_)
+        l = FlowLaid{};
+    for (Held& h : stack_)
+        h = Held{};
+    firsts_ = counts_ = nullptr;
+    depth_ = 0;
+    mark_ = 0;
+    open_ = dead_ = need_open_ = ending_ = false;
+    gen_ = shifted_ = 0;
+}
+
+void BookReader::wait(int64_t now)
+{
+    pollfd fds[3];
+    nfds_t n = 0;
+    fds[n++] = pollfd{req_, POLLIN, 0};
+    if (owner_.ctl() >= 0)
+        fds[n++] = pollfd{owner_.ctl(), POLLIN, 0};
+    if (owner_.log() >= 0)
+        fds[n++] = pollfd{owner_.log(), POLLIN, 0};
+    int64_t at = owner_.next_at(now);
+    int timeout = at < 0 ? -1 : (int)std::clamp<int64_t>(at - now, 0, 60000);
+    if (::poll(fds, n, timeout) > 0 && (fds[0].revents & POLLIN)) {
+        uint64_t v;
+        ssize_t got = ::read(req_, &v, sizeof v);
+        (void)got;
+    }
+}
+
+void BookReader::helper_note()
+{
+    if (!log_info_on() || owner_.pid() <= 0)
+        return;
+    std::string s = read_small("/proc/" + std::to_string(owner_.pid()) + "/status");
+    log_info("funeos: read open helper %d: vmpeak %s, seccomp %s\n", (int)owner_.pid(),
+             status_field(s, "VmPeak:").c_str(), status_field(s, "Seccomp:").c_str());
+}
+
+void ReaderPage::open(const std::string& path, uint64_t size, int64_t mtime)
+{
+    close();
+    if (!src_)
+        return;
+    size_t slash = path.rfind('/');
+    std::string name = path.substr(slash == std::string::npos ? 0 : slash + 1);
+    if (name.size() > 5 && strcasecmp(name.c_str() + name.size() - 5, ".epub") == 0)
+        name.resize(name.size() - 5);
+    char shown[kShownMax];
+    title_.assign(shown, shown_cut(name.data(), name.size(), shown, sizeof shown));
+    bottom_ = px(content_bottom());
+    gen_ = src_->open(path, size, mtime);
+}
+
+void ReaderPage::close()
+{
+    if (src_ && gen_)
+        src_->close(gen_);
+    gen_ = 0;
+    opened_ = failed_ = jumping_ = chrome_ = dirty_ = touch_ = busy_ = stand_ = false;
+    roomy_ = true;
+    due_ = News::None;
+    for (uint32_t k = 0; k < kReadLoads; k++) {
+        flow_item_[k] = held_[k] = kReadNone;
+        flow_slot_[k] = -1;
+    }
+    depth_ = paged_ = rows_ = 0;
+    loading_ = moving_ = kReadNone;
+    for (Slot& s : slot_) {
+        uint32_t v = s.ver + 1;
+        s = Slot{};
+        s.ver = v;
+    }
+    pos_ = jump_ = Pos{};
+    shown_ = 0;
+    want_ = -1;
+    seek_item_ = kReadNone;
+}
+
+void ReaderPage::restart()
+{
+    uint32_t n = src_->model().spines, *counts = src_->counts(), *firsts = src_->firsts();
+    std::fill(counts, counts + n, kReadNone);
+    std::fill(firsts, firsts + n, kReadNone);
+    paged_ = next_linear(kReadNone);
+    for (uint32_t i = 0; i < n && i < paged_; i++)
+        counts[i] = firsts[i] = 0;
+    rows_ = 0;
+    for (uint32_t k = 0; k < kReadLoads; k++) {
+        flow_item_[k] = kReadNone;
+        flow_slot_[k] = -1;
+    }
+    pos_ = jump_ = Pos{};
+    want_ = -1;
+    jumping_ = false;
+    for (int s = 0; s < kReadSlots; s++)
+        if (!stand_ || s != shown_)
+            aim(s, false, Pos{});
+}
+
+void ReaderPage::set_bottom(int bottom)
+{
+    if (bottom == bottom_)
+        return;
+    bottom_ = bottom;
+    if (!opened_ || failed_)
+        return;
+    if (!stand_ && pos_.item != kReadNone) {
+        seek_item_ = pos_.item;
+        seek_text_ = src_->index()[src_->firsts()[pos_.item] + pos_.page].text;
+    }
+    if (!stand_ && slot_[shown_].laid) {
+        progress(shown_, stand_line_, sizeof stand_line_);
+        stand_ = true;
+    }
+    restart();
+    if (stand_)
+        want_ = (shown_ + 1) % kReadSlots;
+    dirty_ = true;
+}
+
+ReaderPage::News ReaderPage::news()
+{
+    BookNews n;
+    while (src_ && src_->take(n)) {
+        if (!gen_ || n.gen != gen_ || failed_)
+            continue;
+        switch (n.kind) {
+        case BookNews::Kind::Opened: {
+            opened_ = true;
+            const BookModel& m = src_->model();
+            if (m.meta->title.len)
+                title_.assign(m.pool + m.meta->title.off, m.meta->title.len);
+            head_.measure(fonts_, title_.c_str(), {});
+            rtl_known_ = m.meta->dir != (uint8_t)ReadDir::Default || m.meta->mode != (uint8_t)ReadMode::Unset;
+            rtl_ = flow_rtl((ReadDir)m.meta->dir, m.meta->mode == (uint8_t)ReadMode::Vertical);
+            restart();
+            if (paged_ == kReadNone)
+                refuse("opf", "spine");
+            break;
+        }
+        case BookNews::Kind::Item:
+            if (n.at < kReadLoads && n.spine == loading_) {
+                held_[n.at] = n.spine;
+                depth_ = n.at + 1;
+            }
+            loading_ = moving_ = kReadNone;
+            break;
+        case BookNews::Kind::Moved:
+            if (n.spine == moving_ && loading_ != kReadNone) {
+                held_[0] = n.spine;
+                depth_ = 1;
+            }
+            moving_ = kReadNone;
+            break;
+        case BookNews::Kind::Room:
+            roomy_ = false;
+            loading_ = moving_ = kReadNone;
+            break;
+        case BookNews::Kind::Failed:
+            failed_ = true;
+            due_ = n.cls != ReadClass::Book ? News::Busy : n.large ? News::TooLarge : News::Unreadable;
+            break;
+        }
+    }
+    News d = due_;
+    due_ = News::None;
+    return d;
+}
+
+bool ReaderPage::linear(uint32_t i) const { return src_->model().spine[i].linear != 0; }
+
+uint32_t ReaderPage::next_linear(uint32_t i) const
+{
+    uint32_t n = src_->model().spines;
+    for (uint32_t j = i == kReadNone ? 0 : i + 1; j < n; j++)
+        if (linear(j))
+            return j;
+    return kReadNone;
+}
+
+uint32_t ReaderPage::prev_linear(uint32_t i) const
+{
+    for (uint32_t j = i; j-- > 0;)
+        if (linear(j))
+            return j;
+    return kReadNone;
+}
+
+bool ReaderPage::holds(uint32_t item) const
+{
+    for (uint32_t k = 0; k < depth_; k++)
+        if (held_[k] == item)
+            return true;
+    return false;
+}
+
+uint32_t ReaderPage::known(uint32_t item, bool& all) const
+{
+    uint32_t c = src_->counts()[item];
+    all = c != kReadNone;
+    if (all)
+        return c;
+    for (uint32_t k = 0; k < depth_ && item == paged_; k++)
+        if (held_[k] == item && flow_item_[k] == item) {
+            uint32_t n = flow(k).pages();
+            return n ? n - 1 : 0;
+        }
+    return 0;
+}
+
+bool ReaderPage::first_page(Pos& out, uint32_t& need) const
+{
+    need = kReadNone;
+    for (uint32_t j = next_linear(kReadNone); j != kReadNone; j = next_linear(j)) {
+        bool all;
+        if (known(j, all)) {
+            out = Pos{j, 0};
+            return true;
+        }
+        if (!all) {
+            need = j;
+            return false;
+        }
+    }
+    return false;
+}
+
+bool ReaderPage::seek(Pos& out, uint32_t& need) const
+{
+    bool all;
+    uint32_t n = known(seek_item_, all);
+    need = paged_;
+    if (all && !n)
+        return first_page(out, need);
+    if (!all && (paged_ != seek_item_ || !n))
+        return false;
+    const ReadVec<FlowPage>& ix = src_->index();
+    uint32_t first = src_->firsts()[seek_item_], lo = 0, hi = all ? n : n + 1;
+    while (hi - lo > 1) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (ix[first + mid].text <= seek_text_)
+            lo = mid;
+        else
+            hi = mid;
+    }
+    if (!all && lo == n)
+        return false;
+    out = Pos{seek_item_, lo};
+    need = kReadNone;
+    return true;
+}
+
+bool ReaderPage::advance(Pos p, Pos& out, uint32_t& need) const
+{
+    need = kReadNone;
+    bool all;
+    if (p.page + 1 < known(p.item, all)) {
+        out = Pos{p.item, p.page + 1};
+        return true;
+    }
+    if (!all) {
+        need = p.item;
+        return false;
+    }
+    for (uint32_t j = next_linear(p.item); j != kReadNone; j = next_linear(j)) {
+        if (known(j, all)) {
+            out = Pos{j, 0};
+            return true;
+        }
+        if (!all) {
+            need = j;
+            return false;
+        }
+    }
+    return false;
+}
+
+bool ReaderPage::retreat(Pos p, Pos& out, uint32_t& need) const
+{
+    const uint32_t* counts = src_->counts();
+    need = kReadNone;
+    if (p.page > 0) {
+        out = Pos{p.item, p.page - 1};
+        return true;
+    }
+    for (uint32_t j = prev_linear(p.item); j != kReadNone; j = prev_linear(j)) {
+        if (counts[j] == kReadNone) {
+            need = j;
+            return false;
+        }
+        if (counts[j]) {
+            out = Pos{j, counts[j] - 1};
+            return true;
+        }
+    }
+    return false;
+}
+
+void ReaderPage::aim(int s, bool has, Pos p)
+{
+    Slot& sl = slot_[s];
+    if (!has)
+        p = Pos{};
+    if (sl.pos != p) {
+        sl.pos = p;
+        sl.laid = false;
+        sl.chrome = chrome_;
+        sl.base = ++sl.ver;
+        for (int& f : flow_slot_)
+            if (f == s)
+                f = -1;
+    } else if (sl.chrome != chrome_) {
+        sl.chrome = chrome_;
+        sl.ver++;
+    }
+}
+
+FlowLook ReaderPage::look_of(const ItemRuns& r) const
+{
+    FlowLook l;
+    l.w = kPortraitW - 2 * margin_;
+    l.h = bottom_ - 2 * margin_;
+    l.body = std_text_px(tok::readBody);
+    l.vertical = flow_vertical(r, (ReadMode)src_->model().meta->mode);
+    return l;
+}
+
+void ReaderPage::ask_load(uint32_t item)
+{
+    if (loading_ != kReadNone)
+        return;
+    bool low = depth_ > 0 && held_[0] == pos_.item && pos_.item != kReadNone;
+    bool high = roomy_ && !low && pos_.item != kReadNone && item != pos_.item && holds(pos_.item);
+    uint32_t keep = roomy_ && (low || high) ? 1 : 0;
+    for (uint32_t k = high ? 0 : keep; k < kReadLoads; k++) {
+        held_[k] = flow_item_[k] = kReadNone;
+        flow_slot_[k] = -1;
+    }
+    depth_ = high ? 0 : std::min(depth_, keep);
+    moving_ = high ? pos_.item : kReadNone;
+    loading_ = item;
+    src_->load(gen_, item, keep, high);
+}
+
+ReaderPage::Step ReaderPage::item_ready(uint32_t item)
+{
+    uint32_t k = kReadNone;
+    for (uint32_t i = 0; i < depth_; i++)
+        if (held_[i] == item)
+            k = i;
+    if (k == kReadNone) {
+        ask_load(item);
+        return Step::Wait;
+    }
+    if (flow_item_[k] == item)
+        return Step::Done;
+    uint32_t* counts = src_->counts();
+    uint32_t* firsts = src_->firsts();
+    Flow& f = flow(k);
+    const ItemRuns& r = src_->runs(k);
+    bool ok;
+    if (counts[item] != kReadNone) {
+        ok = f.reopen(r, look_of(r), src_->arena(), src_->index(), firsts[item], firsts[item] + counts[item], give_);
+    } else if (item == paged_) {
+        FlowLook look = look_of(r);
+        if (!rtl_known_ && r.text_n) {
+            rtl_ = look.vertical;
+            rtl_known_ = true;
+        }
+        src_->index().n = rows_;
+        ok = f.begin(r, look, src_->arena(), src_->index(), give_);
+        firsts[item] = rows_;
+    } else {
+        return Step::Wait;
+    }
+    if (!ok) {
+        refuse(read_part_name(f.part()), "layout", f.part() == ReadPart::Size);
+        return Step::Wait;
+    }
+    flow_item_[k] = item;
+    flow_slot_[k] = -1;
+    return Step::Done;
+}
+
+ReaderPage::Step ReaderPage::paginate()
+{
+    uint32_t item = paged_;
+    if (item == kReadNone)
+        return Step::Done;
+    Step ready = item_ready(item);
+    if (ready != Step::Done)
+        return ready;
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < depth_; i++)
+        if (held_[i] == item)
+            k = i;
+    uint32_t* counts = src_->counts();
+    uint32_t* firsts = src_->firsts();
+    Flow& f = flow(k);
+    FlowStep st = f.paginate();
+    if (st == FlowStep::More)
+        return Step::Need;
+    if (st == FlowStep::Refused) {
+        refuse(read_part_name(f.part()), "layout", f.part() == ReadPart::Size);
+        return Step::Wait;
+    }
+    firsts[item] = f.first();
+    counts[item] = f.pages();
+    rows_ = f.first() + f.pages();
+    uint32_t n = src_->model().spines;
+    for (paged_ = item + 1; paged_ < n && !linear(paged_); paged_++) {
+        counts[paged_] = 0;
+        firsts[paged_] = rows_;
+    }
+    if (paged_ >= n)
+        paged_ = kReadNone;
+    return Step::Need;
+}
+
+ReaderPage::Step ReaderPage::lay(int s)
+{
+    Slot& sl = slot_[s];
+    Step st = item_ready(sl.pos.item);
+    if (st != Step::Done)
+        return st;
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < depth_; i++)
+        if (held_[i] == sl.pos.item)
+            k = i;
+    Flow& f = flow(k);
+    if (sl.pos.item == paged_ && sl.pos.page >= f.pages())
+        return paginate();
+    if (flow_slot_[k] != s) {
+        f.drop_lay();
+        flow_slot_[k] = s;
+    }
+    FlowStep fs = f.lay(sl.pos.page, src_->laid(s));
+    if (fs == FlowStep::More)
+        return Step::Need;
+    flow_slot_[k] = -1;
+    if (fs == FlowStep::Refused) {
+        refuse(read_part_name(f.part()), "layout", f.part() == ReadPart::Size);
+        return Step::Wait;
+    }
+    sl.laid = true;
+    if (s == shown_)
+        dirty_ = true;
+    return Step::Need;
+}
+
+bool ReaderPage::work(bool idle)
+{
+    busy_ = false;
+    if (!opened_ || failed_)
+        return false;
+    uint32_t need = kReadNone;
+    if (pos_.item == kReadNone) {
+        Pos p;
+        if (!(seek_item_ != kReadNone ? seek(p, need) : first_page(p, need))) {
+            if (need == kReadNone) {
+                refuse("item", "pages");
+                return false;
+            }
+            busy_ = true;
+            return paginate() == Step::Need;
+        }
+        pos_ = p;
+        if (!stand_)
+            seek_item_ = kReadNone;
+    }
+    int nx = (shown_ + 1) % kReadSlots, pv = (shown_ + 2) % kReadSlots;
+    if (stand_) {
+        want_ = nx;
+        aim(nx, true, pos_);
+        aim(pv, false, Pos{});
+        if (slot_[nx].laid)
+            return false;
+        busy_ = true;
+        return lay(nx) == Step::Need;
+    }
+    Pos np, pp;
+    uint32_t need_n = kReadNone, need_p = kReadNone;
+    bool hn = advance(pos_, np, need_n), hp = retreat(pos_, pp, need_p);
+    if (jumping_) {
+        np = jump_;
+        hn = true;
+        need_n = kReadNone;
+    }
+    aim(shown_, true, pos_);
+    aim(nx, hn, np);
+    aim(pv, hp, pp);
+    if (want_ >= 0 && want_ != shown_ && slot_[want_].pos.item == kReadNone &&
+        (want_ == nx ? need_n : need_p) == kReadNone)
+        want_ = -1;
+    int first = want_ >= 0 && want_ != shown_ ? want_ : nx;
+    int order[kReadSlots] = {shown_, first, first == nx ? pv : nx};
+    for (int s : order) {
+        if (slot_[s].pos.item == kReadNone || slot_[s].laid)
+            continue;
+        busy_ = true;
+        return lay(s) == Step::Need;
+    }
+    for (uint32_t n : {need_n, need_p}) {
+        if (n == kReadNone || n != paged_)
+            continue;
+        busy_ = true;
+        return paginate() == Step::Need;
+    }
+    bool all;
+    uint32_t left = known(pos_.item, all), next = next_linear(pos_.item);
+    while (next != kReadNone && src_->counts()[next] == 0)
+        next = next_linear(next);
+    bool near = all && next != kReadNone && pos_.page + 2 >= left;
+    if (near && roomy_ && !holds(next)) {
+        busy_ = true;
+        ask_load(next);
+        return false;
+    }
+    if (paged_ == kReadNone || (near && !holds(paged_)) || (!roomy_ && !holds(paged_)))
+        return false;
+    busy_ = true;
+    if (!idle)
+        return false;
+    if (holds(paged_))
+        return paginate() == Step::Need;
+    ask_load(held_[0] == pos_.item ? paged_ : pos_.item);
+    return false;
+}
+
+bool ReaderPage::settled() const
+{
+    return !gen_ || failed_ || (opened_ && !busy_ && loading_ == kReadNone);
+}
+
+ReaderPage::Act ReaderPage::event(const Event& e, int64_t)
+{
+    switch (e.kind) {
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+        turn(e.kind == Ev::KnobCw ? 1 : -1);
+        return Act::None;
+    case Ev::TouchDown:
+        touch_ = true;
+        tx_ = e.x;
+        ty_ = e.y;
+        edge_ = edge_hit_;
+        return Act::None;
+    case Ev::TouchUp: {
+        if (!std::exchange(touch_, false))
+            return Act::None;
+        if (touch_tap(tx_, ty_, e.x, e.y)) {
+            if (chrome_ && head_.header_hit(tx_, ty_))
+                return Act::Back;
+            fx w = canvas_w();
+            if (tx_ >= w / 3 && tx_ < w - w / 3)
+                return Act::Chrome;
+            turn((tx_ < w / 3) == rtl_ ? 1 : -1);
+            return Act::None;
+        }
+        Swipe s = edge_ ? Swipe::None : swipe_of((int64_t)e.x - tx_, (int64_t)e.y - ty_);
+        if (s == Swipe::Left || s == Swipe::Right)
+            turn((s == Swipe::Right) == rtl_ ? 1 : -1);
+        return Act::None;
+    }
+    default:
+        return Act::None;
+    }
+}
+
+bool ReaderPage::turn(int dir)
+{
+    Pos p;
+    uint32_t need;
+    if (!ready() || want_ >= 0 || (!(dir > 0 ? advance(pos_, p, need) : retreat(pos_, p, need)) && need == kReadNone))
+        return false;
+    want_ = dir > 0 ? (shown_ + 1) % kReadSlots : (shown_ + 2) % kReadSlots;
+    return true;
+}
+
+void ReaderPage::start_over()
+{
+    Pos p;
+    uint32_t need;
+    if (!ready() || want_ >= 0 || !first_page(p, need) || p == pos_)
+        return;
+    jump_ = p;
+    jumping_ = true;
+    want_ = (shown_ + 1) % kReadSlots;
+}
+
+void ReaderPage::toggle_chrome()
+{
+    if (!ready() || stand_)
+        return;
+    chrome_ = !chrome_;
+    for (Slot& s : slot_)
+        if (s.chrome != chrome_) {
+            s.chrome = chrome_;
+            s.ver++;
+        }
+    if (want_ < 0)
+        want_ = shown_;
+}
+
+void ReaderPage::retry_chrome()
+{
+    for (Slot& s : slot_)
+        if (s.laid && s.chrome)
+            s.ver++;
+}
+
+void ReaderPage::apply(int s)
+{
+    if (s != want_)
+        return;
+    want_ = -1;
+    if (s == shown_)
+        return;
+    bool stood = std::exchange(stand_, false);
+    shown_ = s;
+    pos_ = slot_[s].pos;
+    jumping_ = false;
+    if (stood)
+        seek_item_ = kReadNone;
+    for (int k = 0; k < kReadSlots; k++)
+        if (k != shown_ && (stood || !aimed(k)))
+            aim(k, false, Pos{});
+}
+
+bool ReaderPage::aimed(int s) const
+{
+    const Slot& sl = slot_[s];
+    if (pos_.item == kReadNone)
+        return false;
+    if (stand_)
+        return s == want_ && s != shown_ && sl.pos == pos_;
+    bool next = s == (shown_ + 1) % kReadSlots;
+    if (s == shown_ || (next && jumping_))
+        return sl.pos == (s == shown_ ? pos_ : jump_);
+    Pos p;
+    uint32_t need;
+    return (next ? advance(pos_, p, need) : retreat(pos_, p, need)) && sl.pos == p;
+}
+
+bool ReaderPage::paint(Canvas& c, int s, int ox, int oy)
+{
+    if (!laid(s))
+        return true;
+    const FlowLaid& l = src_->laid(s);
+    uint32_t at = 0;
+    while (fa_.paint(c, l, ox + margin_, oy + margin_, kWhite, at) == FlowStep::More) {
+    }
+    return !slot_[s].chrome || chrome_lines(c, s, ox, oy);
+}
+
+bool ReaderPage::chrome_lines(Canvas& c, int s, int ox, int oy)
+{
+    uint32_t bg = palette(ui_scheme()).bg;
+    Rect b[2];
+    for (int i = 0, n = chrome_bands(b); i < n; i++)
+        c.fill(Rect{b[i].x0 + ox, b[i].y0 + oy, b[i].x1 + ox, b[i].y1 + oy}, bg);
+    bool head = head_.paint_header(c, fonts_, ox, oy, alpha256(head_.header_alpha()));
+    TextStyle ts = role::quickplayHint.std_style();
+    int base = bottom_ - std_px(tok::edge) - fonts_.descent(ts.px);
+    char line[32];
+    progress(s, line, sizeof line);
+    return fonts_.draw(c, ts, line, std64(tok::hubEdge) + ox * 64, base + oy, kWhite,
+                       alpha256(role::quickplayHint.alpha)) &&
+           head;
+}
+
+int ReaderPage::chrome_bands(Rect* out) const
+{
+    TextStyle ts = role::quickplayHint.std_style();
+    int edge = std_px(tok::edge), base = bottom_ - edge - fonts_.descent(ts.px);
+    out[0] = Chrome::header_band();
+    out[1] = Rect{0, base - fonts_.ascent(ts.px) - edge, kPortraitW, bottom_};
+    return 2;
+}
+
+void ReaderPage::progress(int s, char* out, size_t n) const
+{
+    const Slot& sl = slot_[s];
+    if (stand_ && s == shown_) {
+        snprintf(out, n, "%s", stand_line_);
+        return;
+    }
+    unsigned at = src_->firsts()[sl.pos.item] + sl.pos.page + 1;
+    if (paged_ == kReadNone)
+        snprintf(out, n, "%u / %u", at, (unsigned)rows_);
+    else
+        snprintf(out, n, "%u / ...", at);
+}
+
+void ReaderPage::refuse(const char* part, const char* why, bool run)
+{
+    if (failed_)
+        return;
+    if (run)
+        log_info("funeos: book %016llx: busy, %s, %s %s\n", (unsigned long long)src_->key(),
+                 read_class_name(ReadClass::Run), part, why);
+    else
+        fprintf(stderr, "funeos: book %016llx: %s %s\n", (unsigned long long)src_->key(), part, why);
+    failed_ = true;
+    due_ = run ? News::Busy : News::Unreadable;
+}
+
+}

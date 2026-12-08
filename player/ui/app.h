@@ -72,6 +72,7 @@
 #include "seekramp.h"
 #include "prefs.h"
 #include "quickplay.h"
+#include "reader.h"
 #include "rowdesc.h"
 #include "saver.h"
 #include "settings.h"
@@ -281,6 +282,7 @@ enum class LayerBlock : uint8_t {
     Sys,
     Lock,
     Style,
+    Read,
     Count
 };
 
@@ -288,7 +290,8 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
                                                             {80, 16},  {96, 16},  {112, 16}, {298, 15},
                                                             {313, 34}, {180, 8},  {188, 3},  {347, 2},
-                                                            {274, 11}, {285, 8},  {293, 4},  {349, 12}};
+                                                            {274, 11}, {285, 8},  {293, 4},  {349, 12},
+                                                            {kReadPage0, kReadPages}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -1339,6 +1342,10 @@ public:
         if (player_)
             player_->set_marks(m);
     }
+    void set_reader(BookReader* r) { read_.set_source(r); }
+    void read_book(const std::string& path, uint64_t size, int64_t mtime, int64_t now);
+    void read_news(int64_t now);
+    bool read_settled();
     void set_play_log(PlayLog* l) { playlog_ = l; }
     void set_card_log(CardLog* l) { cardlog_ = l; }
     void set_boot_clock(std::function<int64_t()> f) { boot_ = std::move(f); }
@@ -1718,6 +1725,7 @@ public:
         backend_.attach(*p, twins_, gpu_classes(up_probe_on_, kGpuClassCounts.data(), fold_on_),
                         gpu_class_bit(kClsScreen), up_probe_on_);
         home_warm_.clear();
+        read_warm_.clear();
         hud_atlas_say();
     }
     void shot_fold(bool on) { fold_on_ = on; }
@@ -2289,7 +2297,7 @@ private:
              svc = false, svc_value = false, svc_row = false, library = false, playlists = false, apps = false,
              album = false, np_keys = false, firmware = false, web = false, led = false, named = false, speed = false,
              np_book = false, np_speed = false, np_variant = false, np_shuffle = false, np_repeat = false,
-             format = false;
+             format = false, read = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -2587,6 +2595,23 @@ private:
     Rect update_wb(Canvas& c);
     void wb_event(const Event& e, int64_t now);
     void wb_set(int step, int64_t now);
+    void read_tick(int64_t now);
+    void read_end(int64_t now);
+    void read_release(int64_t now);
+    void read_warm(int64_t now);
+    bool read_whole(int slot) const;
+    uint32_t read_shown_ver() const;
+    bool read_ready(int slot) const;
+    bool read_frames() const;
+    bool read_frame(int64_t now, Presenter& p, Rect& d);
+    void read_event(const Event& e, int64_t now);
+    bool read_key(const Event& e, int64_t now);
+    void open_read_sheet(int64_t now);
+    void read_sheet_pick(int i, int64_t now);
+    bool render_read(Canvas& c);
+    Rect update_read(Canvas& c, int64_t now);
+    bool read_dots(int64_t now) const;
+    fx read_dots_top() const;
     void card_run_tick();
     bool run_waits() const
     {
@@ -4503,6 +4528,7 @@ private:
     void mode_leave(int64_t now);
     bool tab_context() const;
     bool nav_event(Event& e, int64_t now);
+    void nav_repeat(const Event& e, int64_t now);
     void vol_key(const Event& e, int64_t now);
     bool vol_release(int v);
     void side_key(const Event& e, int64_t now);
@@ -6384,6 +6410,23 @@ private:
     int64_t apps_ask_by_ = -1;
     SvcPage svc_page_, svc_artist_, svc_album_;
     SvcLoginPage svc_login_;
+    struct ReadSrc : FrameSources {
+        App* app = nullptr;
+        bool extent(uint16_t id, PaintedExt& e) const override;
+        int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override;
+        Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
+    };
+    ReaderPage read_;
+    ReadSrc read_src_;
+    BusyBand read_band_;
+    std::vector<uint16_t> read_warm_;
+    int read_seen_slot_ = -1, read_post_slot_ = -1, read_from_ = -1;
+    size_t read_depth_ = 0;
+    uint32_t read_seen_ver_ = 0, read_post_ver_ = 0;
+    int64_t read_wait_at_ = -1;
+    bool read_push_ = false, read_shown_ = false, read_due_ = false, read_wake_ = false, read_owed_ = false,
+         read_full_ = false, read_drew_ = false, read_drop_ = false;
+    ReaderPage::News read_toast_ = ReaderPage::News::None;
     SvcSend* svc_send_ = nullptr;
     SvcArt* svc_art_ = nullptr;
     const SvcHistory* svc_hist_ = nullptr;

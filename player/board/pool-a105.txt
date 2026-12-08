@@ -1,4 +1,4 @@
-class 0 722x1282 alloc 736x1282 bufs 17 buffer 3776512
+class 0 722x1282 alloc 736x1282 bufs 23 buffer 3776512
 class 1 554x1282 alloc 560x1282 bufs 3 buffer 2875392
 class 2 278x642 alloc 288x642 bufs 3 buffer 741376
 class 3 362x642 alloc 368x642 bufs 2 buffer 946176
@@ -35,4 +35,4 @@ class 33 722x1282 alloc 736x1282 bufs 1 buffer 3776512
 class 34 722x1839 alloc 736x1839 bufs 2 buffer 5414912
 class 35 525x525 alloc 528x134 bufs 4 buffer 286720
 targets 3 720x1280 buffer 3686400
-pool 156628 KiB bound 262144 KiB
+pool 178756 KiB bound 262144 KiB

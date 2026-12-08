@@ -35,6 +35,7 @@ public:
     size_t mapped() const { return map_; }
     void reset();
     void rewind(size_t to);
+    bool shift(size_t from, size_t to);
     void bind();
     static void unbind();
     static Arena* bound();

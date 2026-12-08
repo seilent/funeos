@@ -27,7 +27,7 @@ constexpr None kGlLibDir{}, kGlLibs{}, kGlVersion{}, kGlOom{}, kGlAsBaseKb{}, kG
     kGlLoss{}, kGlRoutes{}, kGlNeed{}, kGlExts{}, kGlFragHigh{}, kGlOwnCopy{}, kGlBoard{}, kGlLoader{}, kGlProcAddr{};
 constexpr None kFbPeriodNs{}, kFbLatchNs{};
 constexpr None kDataUuid{};
-constexpr None kReadArenaKb{}, kReadHelperKb{}, kReadRunsKb{}, kReadIdsFree{}, kReadOpenId{};
+constexpr None kReadHelperKb{}, kReadIdsFree{}, kReadOpenId{};
 #ifdef FD_FACTS_VALUES
 constexpr None kGlBufDir{}, kSignFile{};
 #else

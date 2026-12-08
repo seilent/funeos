@@ -164,13 +164,22 @@ inline constexpr std::array<GpuKeyDef, 3> kGpuStyleDefs{{
     {kClsStyMark, 1, false, GpuKind::Master},
     {kClsStyText, 2, false, GpuKind::Painted},
 }};
-constexpr size_t kGpuIdRows = kGpuBaseDefs.size() + (board::kStyleTail ? kGpuStyleDefs.size() : 0);
+inline constexpr std::array<GpuKeyDef, 3> kGpuReadDefs{{
+    {kClsScreen, 2, false, GpuKind::Painted},
+    {kClsScreen, 2, false, GpuKind::Painted},
+    {kClsScreen, 2, false, GpuKind::Painted},
+}};
+constexpr size_t kGpuStyleRows = board::kStyleTail ? kGpuStyleDefs.size() : 0;
+constexpr size_t kGpuReadRows = board::kReader ? kGpuReadDefs.size() : 0;
+constexpr size_t kGpuIdRows = kGpuBaseDefs.size() + kGpuStyleRows + kGpuReadRows;
 
 constexpr std::array<GpuKeyDef, kGpuIdRows> gpu_id_defs()
 {
     std::array<GpuKeyDef, kGpuIdRows> d{};
     for (size_t i = 0; i < kGpuIdRows; i++)
-        d[i] = i < kGpuBaseDefs.size() ? kGpuBaseDefs[i] : kGpuStyleDefs[i - kGpuBaseDefs.size()];
+        d[i] = i < kGpuBaseDefs.size()                   ? kGpuBaseDefs[i]
+               : i < kGpuBaseDefs.size() + kGpuStyleRows ? kGpuStyleDefs[i - kGpuBaseDefs.size()]
+                                                         : kGpuReadDefs[i - kGpuBaseDefs.size() - kGpuStyleRows];
     return d;
 }
 
@@ -673,6 +682,7 @@ public:
     int buf_key(uint32_t id) const;
     void warm(Warm owner, const uint16_t* keys, int n);
     void warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n);
+    void drop_layers(const uint16_t* ids, int n);
     void rest_step(const RestTick& tick);
     bool warm_owed() const;
     bool warm_owed(WarmBy by) const;
@@ -974,6 +984,7 @@ private:
     int sets_owed() const;
     void warm_spans();
     void span_ahead(const uint16_t* keys, int n, int64_t cap);
+    void drop_gone();
     int64_t paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
                   int64_t allowance = -1, bool ahead = false, int64_t room = 0, bool later = false);
     int64_t on_time_room(const Presenter& p) const;
@@ -1078,6 +1089,7 @@ private:
     }
     std::vector<uint16_t> cur_, posted_, warm_[kWarmOwners], id_layers_;
     std::vector<WarmSet> sets_;
+    std::vector<uint16_t> gone_;
     uint32_t posted_seq_ = 0, frame_ = 0, pool_gen_ = 0, stamp_ = 0;
     int64_t rest_up_ = 0, rest_at_ = -1;
     int rest_gate_ = 0;

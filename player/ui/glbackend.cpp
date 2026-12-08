@@ -24,8 +24,8 @@ constexpr int64_t kGpuBeginBytes = ((kGpuBeginMs * 1000000 + kFrameNs - 1) / kFr
 
 constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Jump", "Press",      "NpUnder", "NpAhead",
                                        "QpPages",  "Fan",      "BootLogo",   "Lock", "PageArrive", "PageDrag",
-                                       "OvPage",   "StyleRest", "StyleMove"};
-static_assert(std::size(kWarmByName) == (size_t)WarmBy::StyleMove + 1, "a log name for every warm set tag");
+                                       "OvPage",   "StyleRest", "StyleMove", "Read"};
+static_assert(std::size(kWarmByName) == (size_t)WarmBy::Read + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait"};
 
 void class_census(int cls, const std::vector<int>& of, const std::vector<int>& owner)
@@ -1031,6 +1031,7 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
             id_layers_[i] = 0;
     uint32_t done = p_ ? p_->gpu_done_seq() : 0;
     auto spare = [&](int k) { return !keep(k) && !(table_.bound(k) && table_.sampled(k, done)); };
+    gone_.erase(std::remove(gone_.begin(), gone_.end(), layer), gone_.end());
     int have = id_key(layer);
     if (have && fits(have))
         return have;
@@ -1350,6 +1351,36 @@ bool GlBackend::set_owed(const WarmSet& w) const
             return true;
     }
     return false;
+}
+
+void GlBackend::drop_layers(const uint16_t* ids, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (id_key(ids[i]) && std::find(gone_.begin(), gone_.end(), ids[i]) == gone_.end())
+            gone_.push_back(ids[i]);
+    drop_gone();
+}
+
+void GlBackend::drop_gone()
+{
+    uint32_t done = p_ ? p_->gpu_done_seq() : 0;
+    for (size_t i = 0; i < gone_.size();) {
+        uint16_t layer = gone_[i];
+        int k = id_key(layer);
+        if (k && (in_sets(layer) || keep(k) || (table_.bound(k) && table_.sampled(k, done)))) {
+            i++;
+            continue;
+        }
+        if (k) {
+            if (table_.bound(k))
+                evict(k);
+            id_layers_[(size_t)(k - kGpuIdKey0)] = 0;
+            paint_wipe(paint_[(size_t)k]);
+            paint_[(size_t)k] = PaintRec{};
+            master_[(size_t)k] = MasterRec{};
+        }
+        gone_.erase(gone_.begin() + (std::ptrdiff_t)i);
+    }
 }
 
 bool GlBackend::warm_owed() const
@@ -3461,6 +3492,7 @@ void GlBackend::collect(const Frame& f, const FrameSources& src)
             recs_[k].used = frame_;
     }
     pend_free();
+    drop_gone();
 }
 
 void GlBackend::pend_free()
@@ -4440,6 +4472,7 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
         s = run(f, src, p, now, h, o, parts);
         in_run_ = false;
         table_.land();
+        drop_gone();
         if (s == Shown::Gpu)
             said_n_ = 0;
     } else if (p_) {

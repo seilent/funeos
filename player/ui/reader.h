@@ -1,0 +1,227 @@
+#pragma once
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <pthread.h>
+#include <string>
+
+#include "../core/event.h"
+#include "../gfx/flow.h"
+#include "../read/owner.h"
+#include "rows.h"
+
+namespace fd {
+
+constexpr int kReadSlots = 3;
+constexpr uint32_t kReadLoads = 2;
+constexpr uint32_t kReadNone = 0xFFFFFFFFu;
+
+constexpr size_t kReadOpenTakes = Arena::taken(kOpenBlobMax) + Arena::taken(kPageIndexMax) +
+                                  (size_t)kReadSlots * Arena::taken((size_t)kPageGlyphs * sizeof(FlowGlyph)) +
+                                  2 * Arena::taken((size_t)kSpineMax * sizeof(uint32_t));
+
+static_assert(!board::kReader || ((size_t)board::kReadArenaKb << 10) >= kReadOpenTakes + Arena::taken(kRunsMax),
+              "the reader arena holds an open book at its caps and one item's runs");
+
+struct BookNews {
+    enum class Kind : uint8_t { Opened, Item, Moved, Room, Failed };
+    Kind kind = Kind::Failed;
+    uint32_t gen = 0, spine = kReadNone, at = 0;
+    ReadClass cls = ReadClass::None;
+    bool large = false;
+};
+
+class BookReader {
+public:
+    BookReader(ReadBase& base, std::string run_dir);
+    ~BookReader();
+    BookReader(const BookReader&) = delete;
+    BookReader& operator=(const BookReader&) = delete;
+
+    bool start();
+    bool run();
+    void stop();
+    int event_fd() const { return efd_; }
+    uint32_t open(const std::string& path, uint64_t size, int64_t mtime);
+    void close(uint32_t gen);
+    void load(uint32_t gen, uint32_t spine, uint32_t keep, bool shift);
+    bool take(BookNews& out);
+
+    const BookModel& model() const { return model_; }
+    const ItemRuns& runs(uint32_t at) const { return stack_[at].runs; }
+    ReadVec<FlowPage>& index() { return index_; }
+    FlowLaid& laid(int slot) { return laid_[slot]; }
+    uint32_t* firsts() { return firsts_; }
+    uint32_t* counts() { return counts_; }
+    Arena& arena() { return *space_.arena(); }
+    uint64_t key() const { return key_; }
+
+private:
+    struct Want {
+        uint32_t gen = 0, seq = 0, spine = kReadNone, keep = 0;
+        bool shift = false;
+        std::string path;
+        uint64_t size = 0;
+        int64_t mtime = 0;
+    };
+    struct Held {
+        uint32_t spine = kReadNone;
+        ItemRuns runs;
+        size_t end = 0;
+    };
+
+    static void* entry(void* self);
+    void loop();
+    void poke();
+    void post(BookNews n);
+    void begin(const Want& w, int64_t now);
+    void serve(const Want& w, int64_t now);
+    void handle(const ReadResult& r, int64_t now);
+    bool ask(ReadKind kind, uint32_t index, int64_t now);
+    bool opened(const ReadResult& r);
+    void shift();
+    void item(const ReadResult& r);
+    void fail(ReadClass cls, const char* part, const char* why, bool large = false);
+    void finish(int64_t now);
+    void wait(int64_t now);
+    void helper_note();
+
+    ReadBase& base_;
+    ReadOwner owner_;
+    ReadSpace space_;
+    ReadBook book_;
+    BookModel model_;
+    ReadVec<FlowPage> index_;
+    FlowLaid laid_[kReadSlots];
+    uint32_t* firsts_ = nullptr;
+    uint32_t* counts_ = nullptr;
+    Held stack_[kReadLoads];
+    uint32_t depth_ = 0;
+    size_t mark_ = 0;
+    uint64_t key_ = 0;
+    uint32_t gen_ = 0, served_ = 0, seq_ = 0, spawn_ = 0, asked_spine_ = kReadNone, asked_keep_ = 0, shifted_ = 0;
+    bool open_ = false, dead_ = false, need_open_ = false, ending_ = false;
+
+    std::mutex mu_;
+    Want want_;
+    uint32_t next_gen_ = 0;
+    std::deque<BookNews> news_;
+    bool quit_ = false;
+    int efd_ = -1, req_ = -1;
+    pthread_t th_{};
+    std::string run_;
+    bool th_on_ = false, run_tried_ = false;
+};
+
+class ReaderPage {
+public:
+    enum class Act : uint8_t { None, Back, Chrome };
+    enum class News : uint8_t { None, Unreadable, TooLarge, Busy };
+
+    static const char* word(News n)
+    {
+        return n == News::Unreadable ? "unreadable" : n == News::TooLarge ? "too large" : "busy";
+    }
+
+    explicit ReaderPage(Fonts& fonts) : fonts_(fonts), fa_(fonts), fb_(fonts)
+    {
+        margin_ = std_px(tok::readMargin);
+        head_.set_header_look(tok::page_headerX, role::pageHeader.alpha);
+    }
+    void set_source(BookReader* r) { src_ = r; }
+    void set_give(std::function<void()> g) { give_ = std::move(g); }
+    void set_edge_hit(bool hit) { edge_hit_ = hit; }
+    bool can_open() const { return src_ && src_->run(); }
+    void open(const std::string& path, uint64_t size, int64_t mtime);
+    void close();
+    void set_bottom(int bottom);
+    bool live() const { return gen_ != 0; }
+    bool ready() const { return opened_ && !failed_ && slot_[shown_].laid; }
+    News news();
+    bool work(bool idle);
+    bool settled() const;
+    bool slicing() const { return opened_ && !failed_ && busy_ && loading_ == kReadNone; }
+    bool loading() const { return loading_ != kReadNone; }
+    Act event(const Event& e, int64_t now);
+    void cancel_touch() { touch_ = false; }
+    bool touching() const { return touch_; }
+    bool turn(int dir);
+    void start_over();
+    void toggle_chrome();
+    int shown() const { return shown_; }
+    int want() const { return want_; }
+    int target() const { return want_ >= 0 && want_ != shown_ ? want_ : (shown_ + 1) % kReadSlots; }
+    void apply(int slot);
+    bool laid(int slot) const { return ready() && slot_[slot].laid; }
+    bool aimed(int slot) const;
+    uint32_t ver(int slot) const { return slot_[slot].ver; }
+    uint32_t base(int slot) const { return slot_[slot].base; }
+    void retry_chrome();
+    int chrome_bands(Rect* out) const;
+    bool paint(Canvas& c, int slot, int ox, int oy);
+    const std::string& title() const { return title_; }
+    bool dirty() const { return dirty_; }
+    void clean() { dirty_ = false; }
+    void invalidate() { dirty_ = true; }
+
+private:
+    struct Pos {
+        uint32_t item = kReadNone, page = 0;
+        bool operator==(const Pos& o) const { return item == o.item && page == o.page; }
+        bool operator!=(const Pos& o) const { return !(*this == o); }
+    };
+    struct Slot {
+        Pos pos;
+        bool laid = false, chrome = false;
+        uint32_t ver = 0, base = 0;
+    };
+    enum class Step : uint8_t { Done, Wait, Need };
+
+    Flow& flow(uint32_t k) { return k ? fb_ : fa_; }
+    const Flow& flow(uint32_t k) const { return k ? fb_ : fa_; }
+    bool holds(uint32_t item) const;
+    uint32_t known(uint32_t item, bool& all) const;
+    bool linear(uint32_t i) const;
+    uint32_t next_linear(uint32_t i) const;
+    uint32_t prev_linear(uint32_t i) const;
+    bool first_page(Pos& out, uint32_t& need) const;
+    bool seek(Pos& out, uint32_t& need) const;
+    void restart();
+    bool advance(Pos p, Pos& out, uint32_t& need) const;
+    bool retreat(Pos p, Pos& out, uint32_t& need) const;
+    void aim(int slot, bool has, Pos p);
+    Step item_ready(uint32_t item);
+    Step paginate();
+    Step lay(int slot);
+    void ask_load(uint32_t item);
+    void refuse(const char* part, const char* why, bool run = false);
+    bool chrome_lines(Canvas& c, int slot, int ox, int oy);
+    void progress(int slot, char* out, size_t n) const;
+    FlowLook look_of(const ItemRuns& r) const;
+
+    Fonts& fonts_;
+    BookReader* src_ = nullptr;
+    std::function<void()> give_;
+    Flow fa_, fb_;
+    uint32_t flow_item_[kReadLoads] = {kReadNone, kReadNone};
+    int flow_slot_[kReadLoads] = {-1, -1};
+    uint32_t held_[kReadLoads] = {kReadNone, kReadNone};
+    uint32_t depth_ = 0;
+    uint32_t gen_ = 0, paged_ = 0, rows_ = 0, loading_ = kReadNone, moving_ = kReadNone, seek_item_ = kReadNone;
+    uint32_t seek_text_ = 0;
+    bool opened_ = false, failed_ = false, roomy_ = true, rtl_ = false, rtl_known_ = false, chrome_ = false,
+         jumping_ = false;
+    bool dirty_ = false, touch_ = false, busy_ = false, edge_hit_ = false, edge_ = false, stand_ = false;
+    char stand_line_[32] = {};
+    News due_ = News::None;
+    Slot slot_[kReadSlots];
+    Pos pos_, jump_;
+    int shown_ = 0, want_ = -1;
+    fx tx_ = 0, ty_ = 0;
+    Chrome head_;
+    std::string title_;
+    int margin_ = 0, bottom_ = kPortraitH;
+};
+
+}

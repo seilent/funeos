@@ -260,6 +260,7 @@ lib read/text.cpp reader
 lib read/xhtml.cpp reader
 lib read/xml.cpp reader
 lib read/zip.cpp reader
+lib ui/reader.cpp reader
 con_helper con/exec.cpp
 con_helper con/helper.cpp
 web_srv web/srv/http.cpp

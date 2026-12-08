@@ -33,6 +33,7 @@ inline fx std_u(fx v) { return tl_ppu == tok::u ? v : fx_div(fx_int(fx_round(fx_
 inline fx to_std(fx v) { return (fx)((int64_t)v * tl_ppu / tok::u); }
 constexpr fx std_to_px(fx u) { return fx_mul(u, tok::u); }
 constexpr int std_px(fx u) { return fx_round(std_to_px(u)); }
+constexpr int std64(fx u) { return (std_to_px(u) + 512) >> 10; }
 constexpr int std_text_px(fx size_u)
 {
     fx p = std_to_px(size_u);

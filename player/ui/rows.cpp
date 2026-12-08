@@ -19,7 +19,6 @@ namespace {
 
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 int whole64(int v) { return (v + 32) & ~63; }
-constexpr int std64(fx u) { return (std_to_px(u) + 512) >> 10; }
 constexpr int kSeekInkDx = 2;
 const std::string kSearchHint = "search";
 

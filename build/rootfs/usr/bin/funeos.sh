@@ -253,6 +253,7 @@ gl_restart() {
         dx160)
             tell "gl helper stuck, syncfs and sysrq restart"
             bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data"
+            [ $h != 0 ] || bounded_for 5 "$r/usr/bin/funeos-syncfs" "$asd"
             hung=$h
             [ -w "$r/proc/sysrq-trigger" ] && echo b 2> /dev/null > "$r/proc/sysrq-trigger"
             say "sysrq restart not taken, the crash net goes on"

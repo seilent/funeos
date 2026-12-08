@@ -1351,7 +1351,7 @@ cmd_flash() {
     if [ -n "$nok" ]; then
         keeproot "$b" "$rel" || { say "$v not installed: $b.upt not kept"; return 1; }
     fi
-    for a in player player.new player.gone; do
+    for a in player player.new player.gone player.prev player.allow player.back; do
         [ -e "$d/$a" ] || [ -L "$d/$a" ] || continue
         rc=0
         w=$("$r/usr/bin/funeos-plslot" remove flash) || rc=$?

@@ -444,6 +444,104 @@ bool floor_raise(const std::string& build, uint32_t seq)
     return floor_write(lines);
 }
 
+bool left_read(std::vector<LeftLine>& out)
+{
+    std::string s;
+    std::vector<int> skipped;
+    out.clear();
+    if (read_reg(data + "/player.left", kFloorMax, s) < 0) {
+        note(std::string("player.left not read, ") + strerror(errno) + ", read as no lines");
+        return false;
+    }
+    out = left_parse(s, &skipped);
+    for (int n : skipped)
+        note("player.left line " + std::to_string(n) + " skipped");
+    return true;
+}
+
+bool left_write(const std::vector<LeftLine>& lines)
+{
+    std::string s = left_text(lines);
+    return rm_entry("player.left.tmp") &&
+           fd::write_atomic(data + "/player.left", s.data(), s.size(), data + "/player.left.tmp", 0600);
+}
+
+bool left_add(const LeftLine& l)
+{
+    std::vector<LeftLine> lines;
+    if (!left_read(lines) && !rm_entry("player.left"))
+        return false;
+    left_put(lines, l);
+    return left_write(lines);
+}
+
+bool left_clear(const std::string& build, uint32_t seq)
+{
+    std::vector<LeftLine> lines;
+    if (!left_read(lines))
+        return rm_entry("player.left");
+    auto it = std::find_if(lines.begin(), lines.end(), [&](const LeftLine& l) { return l.build == build; });
+    if (it == lines.end() || it->seq >= seq)
+        return true;
+    left_drop(lines, build);
+    return left_write(lines);
+}
+
+std::string hex(const uint8_t* p, size_t n)
+{
+    static const char* d = "0123456789abcdef";
+    std::string s;
+    for (size_t i = 0; i < n; i++) {
+        s += d[p[i] >> 4];
+        s += d[p[i] & 15];
+    }
+    return s;
+}
+
+bool slot_read(PlStatement& st, std::string& raw)
+{
+    return read_reg(slot + "/statement", kPlStatementMax, raw) > 0 &&
+           parse_pl((const uint8_t*)raw.data(), raw.size(), st) && version_ok(st.version);
+}
+
+bool went_put(const std::string& line)
+{
+    std::string s = line + "\n";
+    return rm_entry("player.went.tmp") &&
+           fd::write_atomic(data + "/player.went", s.data(), s.size(), data + "/player.went.tmp", 0600);
+}
+
+bool drop_sends()
+{
+    PlStatement st;
+    std::string raw, went;
+    bool have = slot_read(st, raw);
+    uint8_t pin[kPinLen];
+    std::string build = have ? hex(st.pin, kPinLen) : line_of(etc + "/build");
+    if (!have && !hex16(build, pin))
+        build.clear();
+    if (!have && !none(slot))
+        note(build.empty() ? "slot statement unread, no player.left or player.went line"
+                           : "slot statement unread, no player.left line");
+    uint32_t top = 0;
+    for (const char* r : {"player.armed", "player.go"}) {
+        std::vector<std::string> f = split_words(line_of(data + "/" + r).c_str());
+        uint32_t seq = 0;
+        std::string v = f.size() == 3 && seq_of(f[2], seq) && seq ? pl_store_version(f[0], fd::board::kName) : "";
+        if (!build.empty() && !v.empty() && seq >= top) {
+            went = went_text({build, v, "back", seq});
+            top = seq;
+        }
+    }
+    WentLine was;
+    if (!went.empty() && went_parse(line_of(data + "/player.went"), was) && was.build == build && was.word == "back" &&
+        was.seq > top)
+        went.clear();
+    if ((!went.empty() && !went_put(went)) || !rm_entry("player.go") || !rm_entry("player.armed"))
+        return false;
+    return !have || left_add({hex(st.pin, kPinLen), st.version, st.seq});
+}
+
 Unit unit()
 {
     Unit u;
@@ -751,6 +849,8 @@ int remove_locked(const std::string& why)
         return kFile;
     int dir = open(data.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     bool ok = dir >= 0 && rm_at(dir, "player.gone", ds.st_dev) && rm_at(dir, "player.new", ds.st_dev);
+    if (ok && (why == "user" || why == "rescue"))
+        ok = drop_sends();
     if (ok && fstatat(dir, "player", &ss, AT_SYMLINK_NOFOLLOW) == 0) {
         if (S_ISDIR(ss.st_mode)) {
             ino_t ino = 0;
@@ -782,21 +882,30 @@ int remove_verb(int argc, char** argv)
     std::vector<std::string> whys = split_words(fd::kRemoveWhys);
     if (argc != 3 || std::find(whys.begin(), whys.end(), argv[2]) == whys.end())
         return usage();
-    if (none(slot) && none(slot + ".new") && none(slot + ".gone"))
+    bool flash = !strcmp(argv[2], "flash"), empty = none(slot) && none(slot + ".new") && none(slot + ".gone");
+    bool recs = flash && !(none(data + "/player.prev") && none(data + "/player.allow") && none(data + "/player.back"));
+    if (empty && !recs)
         return done(kOk, "none");
     int rc = lock();
-    if (rc == kOk)
+    if (rc == kOk && recs && !(rm_entry("player.prev") && rm_entry("player.allow") && rm_entry("player.back")))
+        note("remove flash: player.prev, player.allow or player.back not removed");
+    if (rc == kOk && !empty)
         rc = remove_locked(argv[2]);
     unlock();
-    return rc == kOk ? done(kOk, "removed") : refuse(rc, std::string("remove ") + argv[2]);
+    return rc == kOk ? done(kOk, empty ? "none" : "removed") : refuse(rc, std::string("remove ") + argv[2]);
 }
 
 int clean_locked()
 {
     std::string job = data + "/player.job";
     bool ok = true;
-    for (const char* n : {"player.floor.tmp", "player.job.tmp", "player.result.tmp", "player.new", "player.gone"})
+    for (const char* n : {"player.floor.tmp", "player.job.tmp", "player.result.tmp", "player.left.tmp",
+                          "player.prev.next.tmp", "player.new", "player.gone"})
         ok = rm_entry(n) && ok;
+    std::string next = data + "/player.prev.next";
+    if (!none(next))
+        ok = (none(slot) ? rename(next.c_str(), (data + "/player.prev").c_str()) == 0 : rm_entry("player.prev.next")) &&
+             ok;
     if (!none(job)) {
         std::string j = line_of(job), v;
         uint32_t seq = 0;
@@ -814,7 +923,8 @@ int clean_locked()
                   parse_pl((const uint8_t*)b.data(), b.size(), st) && st.version == v;
         std::string build = line_of(etc + "/build");
         uint8_t pin[kPinLen];
-        if (in && !(hex16(build, pin) && (memcmp(st.pin, pin, kPinLen) != 0 || floor_raise(build, st.seq)))) {
+        if (in && !(hex16(build, pin) &&
+                    (memcmp(st.pin, pin, kPinLen) != 0 || (floor_raise(build, st.seq) && left_clear(build, st.seq))))) {
             note("floor not raised for " + v);
             return kFile;
         }
@@ -1102,8 +1212,25 @@ int install_locked(const Job& j)
     }
     info("install 1");
     idle_hold("1");
-    if (!none(slot) && (rename(slot.c_str(), gone.c_str()) != 0 || !fd::fsync_dir(data) || !rm_entry("player.gone") ||
-                        !fd::fsync_dir(data))) {
+    PlStatement was;
+    std::string old, next = data + "/player.prev.next";
+    bool had = slot_read(was, old), prev = had && was.seq < st.seq;
+    if (prev) {
+        uint8_t h[kShaLen];
+        sha256(old.data(), old.size(), h);
+        std::string l = prev_text({u.build, was.version, hex(h, kShaLen), was.seq}) + "\n";
+        if (!rm_entry("player.prev.next.tmp") || !fd::write_atomic(next, l.data(), l.size(), next + ".tmp", 0600)) {
+            close(in);
+            return failed(kFile, j, "2");
+        }
+    } else if (!had && !rm_entry("player.prev")) {
+        close(in);
+        return failed(kFile, j, "2");
+    }
+    if (!none(slot) &&
+        (rename(slot.c_str(), gone.c_str()) != 0 || !fd::fsync_dir(data) ||
+         (prev && rename(next.c_str(), (data + "/player.prev").c_str()) != 0) || !rm_entry("player.gone") ||
+         !fd::fsync_dir(data))) {
         close(in);
         return failed(kFile, j, "2");
     }
@@ -1187,7 +1314,7 @@ int install_locked(const Job& j)
     if (!fd::fsync_dir(data))
         return refuse(kFile, "install " + j.version + " step 7");
     info("install 7");
-    if (!floor_hold() || !floor_raise(u.build, st.seq))
+    if (!floor_hold() || !floor_raise(u.build, st.seq) || !left_clear(u.build, st.seq))
         return refuse(kFile, "install " + j.version + " step 8");
     info("install 8");
     idle_hold("8");

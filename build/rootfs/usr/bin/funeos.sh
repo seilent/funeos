@@ -1197,7 +1197,7 @@ recovery() {
         hold_say recovery "recovery held by dev/holdreboot"
         return 2
     fi
-    if slot player player.new player.gone && ! plslot 30 remove flash; then
+    if slot player player.new player.gone player.prev player.allow player.back && ! plslot 30 remove flash; then
         plfail "player update not removed${pline:+: $pline}" "player update not removed"
         return 1
     fi
@@ -2639,7 +2639,7 @@ data_setup() {
     [ "$dset" != "$d" ] || return 0
     dset=$d
     if data_stop && settle && mkdir -p "$d" &&
-        slot player.new player.gone player.job player.job.tmp player.result.tmp player.floor.tmp; then
+        slot player.new player.gone player.job player.job.tmp player.result.tmp player.floor.tmp player.prev.next; then
         rc=0
         plslot 30 clean || rc=$?
         [ $rc = 0 ] || say "funeos-plslot clean exit $rc${pline:+, $pline}, the start goes on"

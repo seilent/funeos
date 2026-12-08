@@ -39,8 +39,8 @@ inline constexpr const char* kA50Names[] = {"heads", "windows", "bootimg", "tee"
 inline constexpr uint64_t kA50Caps[] = {65536, 4096, 0x1000000, 0x500000, 0x32000000};
 inline constexpr UptBoard kA50Board = {"a50", "NW-A50", "a50.upg", "a50.upg.sig", "FNA050U1", nullptr,
                            std::size(kA50Names), kA50Names, kA50Caps, UINT64_MAX, kMinSeqA50};
-inline constexpr const char* kDX160Names[] = {"heads", "boots", "system"};
-inline constexpr uint64_t kDX160Caps[] = {65536, 134217728, 117440512};
+inline constexpr const char* kDX160Names[] = {"heads", "boots", "system", "logo"};
+inline constexpr uint64_t kDX160Caps[] = {65536, 134217728, 117440512, 16777216};
 inline constexpr UptBoard kDX160Board = {"dx160", "iBasso DX160", "dx160.upt", "dx160.upt.sig", "FND160U1", "FND160C1",
                              std::size(kDX160Names), kDX160Names, kDX160Caps, 256ull << 20, kMinSeqDX160};
 
@@ -81,7 +81,15 @@ struct A30Release : Release {
     bool whole = false;
 };
 
-struct DX160Release : Release {};
+struct DX160Head {
+    std::string kind, fw, sha, system_sha;
+    uint64_t seq = 0, off = 0, len = 0, system_len = 0;
+};
+
+struct DX160Release : Release {
+    std::vector<DX160Head> heads;
+    const DX160Head* row(const std::string& kind, const std::string& fw) const;
+};
 
 struct A105Set {
     A105Release latest;
@@ -105,5 +113,13 @@ std::string release_head(const std::string& dir, const UptBoard& b, A30Release& 
 std::string release_head(const std::string& dir, DX160Release& out);
 std::string release_seq_check(const Release& r, uint32_t unit_seq);
 std::string hex(const uint8_t* p, size_t n);
+std::string entry_read(const Release& r, const UptEntry& e, std::vector<uint8_t>& out);
+std::string dx160_heads(const std::string& text, uint64_t boots, std::vector<DX160Head>& out);
+std::string dx160_boot(const DX160Release& r, const DX160Head& b, std::vector<uint8_t>& out);
+std::string boot_rule(const uint8_t* d, size_t n);
+const std::vector<DX160Head>& dx160_stock();
+const char* dx160_data_uuid();
+int fw_cmp(const std::string& a, const std::string& b);
+bool fw_form(const std::string& v);
 
 }

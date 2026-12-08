@@ -12,7 +12,13 @@ namespace fd::inst {
 namespace {
 
 constexpr RkPart kTable[] = {
+#define FD_DX160_LAYOUT(n, s, z, g) {n, s, z, g},
+#define FD_DX160_IBASSO(f, n, s)
+#define FD_DX160_DATA_UUID(u)
 #include "dx160.inc"
+#undef FD_DX160_LAYOUT
+#undef FD_DX160_IBASSO
+#undef FD_DX160_DATA_UUID
 };
 constexpr size_t kTableLen = std::size(kTable);
 

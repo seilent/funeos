@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "gpt.h"
+#include "mbedtls/sha1.h"
 #include "os.h"
 #include "stock.h"
 
@@ -14,7 +15,34 @@ namespace {
 
 constexpr size_t kMagicLen = 8, kEntriesAt = 24, kCrcAt = kUptHead - 4;
 constexpr size_t kChunk = 1u << 20, kChangeAt = kMagicLen + 4, kChangeText = 40, kChangeRun = 3, kChangeVersions = 16;
-constexpr size_t kA105ChangeMax = 3672, kDX160ChangeMax = 3800;
+constexpr size_t kA105ChangeMax = 3672, kDX160ChangeMax = 3736;
+constexpr uint64_t kBootMax = 33554432, kBootPage = 2048;
+
+struct StockRow {
+    const char* fw;
+    uint64_t len;
+    const char* sha;
+};
+
+constexpr StockRow kStockRows[] = {
+#define FD_DX160_LAYOUT(n, s, z, g)
+#define FD_DX160_IBASSO(f, n, s) {f, n, s},
+#define FD_DX160_DATA_UUID(u)
+#include "dx160.inc"
+#undef FD_DX160_LAYOUT
+#undef FD_DX160_IBASSO
+#undef FD_DX160_DATA_UUID
+};
+
+constexpr const char* kDataUuid =
+#define FD_DX160_LAYOUT(n, s, z, g)
+#define FD_DX160_IBASSO(f, n, s)
+#define FD_DX160_DATA_UUID(u) u
+#include "dx160.inc"
+#undef FD_DX160_LAYOUT
+#undef FD_DX160_IBASSO
+#undef FD_DX160_DATA_UUID
+    ;
 
 constexpr size_t slot_at(const UptBoard& b) { return kEntriesAt + b.entries * kUptEntrySize + kUptRelease; }
 
@@ -98,6 +126,42 @@ bool change_block_ok(const uint8_t* p, size_t n, const char* magic)
     if (len == 0 || len > n - kChangeAt || !zero(p + kChangeAt + len, n - kChangeAt - len))
         return false;
     return change_lines_ok(std::string((const char*)p + kChangeAt, len));
+}
+
+std::vector<std::string> fields(const std::string& line)
+{
+    std::vector<std::string> w;
+    size_t at = 0;
+    for (size_t sp; (sp = line.find(' ', at)) != std::string::npos; at = sp + 1)
+        w.push_back(line.substr(at, sp - at));
+    w.push_back(line.substr(at));
+    return w;
+}
+
+bool dec(const std::string& s, uint64_t& v)
+{
+    if (s.empty() || s.size() > 10 || (s.size() > 1 && s[0] == '0') ||
+        s.find_first_not_of("0123456789") != std::string::npos)
+        return false;
+    v = 0;
+    for (char c : s)
+        v = v * 10 + (uint64_t)(c - '0');
+    return true;
+}
+
+bool length_ok(const std::string& s, uint64_t cap, uint64_t& v) { return dec(s, v) && v && v <= cap; }
+
+bool sha_ok(const std::string& s)
+{
+    return s.size() == 64 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+uint64_t paged(uint64_t n) { return (n + kBootPage - 1) / kBootPage * kBootPage; }
+
+std::string digits(const std::string& s)
+{
+    size_t at = s.find_first_not_of('0');
+    return at == std::string::npos ? "0" : s.substr(at);
 }
 
 }
@@ -314,7 +378,199 @@ std::string release_check(const std::string& dir, const ReleasePolicy& p, const 
 std::string release_check(const std::string& dir, const ReleasePolicy& p, DX160Release& out)
 {
     out = DX160Release();
-    return board_check(dir, p, kDX160Board, out);
+    std::string why = board_check(dir, p, kDX160Board, out);
+    if (!why.empty())
+        return why;
+    std::vector<uint8_t> text;
+    why = entry_read(out, *out.entry("heads"), text);
+    if (!why.empty())
+        return std::string(kDX160Board.file) + ": " + why;
+    why = dx160_heads(std::string(text.begin(), text.end()), out.entry("boots")->size, out.heads);
+    const UptEntry& sys = *out.entry("system");
+    for (const DX160Head& h : out.heads) {
+        const DX160Head* b = h.kind == "funeos" && h.seq == out.seq ? out.row("boot", h.fw) : nullptr;
+        if (why.empty() && b && (b->len != h.len || b->sha != h.sha || h.system_len != sys.size ||
+                                 h.system_sha != hex(sys.sha, sizeof sys.sha)))
+            why = "the funeos row of seq " + std::to_string(h.seq) + " and firmware " + h.fw +
+                  " is not this file's boot image and system";
+    }
+    if (why.empty())
+        return "";
+    out.heads.clear();
+    return std::string(kDX160Board.file) + ": heads: " + why;
+}
+
+const DX160Head* DX160Release::row(const std::string& kind, const std::string& fw) const
+{
+    for (const DX160Head& h : heads)
+        if (h.kind == kind && h.fw == fw)
+            return &h;
+    return nullptr;
+}
+
+std::string entry_read(const Release& r, const UptEntry& e, std::vector<uint8_t>& out)
+{
+    out.assign((size_t)e.size, 0);
+    FILE* f = open_file(r.upt, "rb");
+    bool ok = f && seek_file(f, e.off) && fread(out.data(), 1, out.size(), f) == out.size();
+    if (f)
+        fclose(f);
+    uint8_t sha[32];
+    sig::sha256(out.data(), out.size(), sha);
+    std::string why = !ok                                 ? "entry " + e.name + " did not read"
+                      : memcmp(sha, e.sha, sizeof sha) != 0 ? "entry " + e.name + " does not match its hash"
+                                                            : "";
+    if (!why.empty())
+        out.clear();
+    return why;
+}
+
+std::string dx160_heads(const std::string& text, uint64_t boots, std::vector<DX160Head>& out)
+{
+    out.clear();
+    if (text.empty() || text.back() != '\n')
+        return "the last line has no newline";
+    int stage = 0;
+    for (size_t at = 0, n = 1; at < text.size(); n++) {
+        size_t nl = text.find('\n', at);
+        std::vector<std::string> w = fields(text.substr(at, nl - at));
+        at = nl + 1;
+        DX160Head h;
+        h.kind = w[0];
+        int k = h.kind == "ibasso" ? 0 : h.kind == "boot" ? 1 : h.kind == "funeos" ? 2 : -1;
+        bool ok = k == 0 ? w.size() == 5 && fw_form(w[1]) && w[2] == "image" && length_ok(w[3], kBootMax, h.len) &&
+                               sha_ok(w[4])
+                  : k == 1 ? w.size() == 5 && fw_form(w[1]) && dec(w[2], h.off) && length_ok(w[3], kBootMax, h.len) &&
+                                 sha_ok(w[4])
+                  : k == 2 ? w.size() == 9 && dec(w[1], h.seq) && fw_form(w[2]) && w[3] == "boot" &&
+                                 length_ok(w[4], kBootMax, h.len) && sha_ok(w[5]) && w[6] == "system" &&
+                                 length_ok(w[7], kDX160Caps[2], h.system_len) && sha_ok(w[8])
+                           : false;
+        if (!ok || k < stage)
+            return "line " + std::to_string(n) + " is no ibasso, boot or funeos row in its place";
+        stage = k;
+        h.fw = w[k == 2 ? 2 : 1];
+        h.sha = w[k == 2 ? 5 : 4];
+        if (k == 2)
+            h.system_sha = w[8];
+        out.push_back(h);
+    }
+    std::vector<const DX160Head*> ib, bo, fu;
+    for (const DX160Head& h : out)
+        (h.kind == "ibasso" ? ib : h.kind == "boot" ? bo : fu).push_back(&h);
+    if (ib.empty() || bo.size() != ib.size())
+        return "the boot rows are not one per ibasso row";
+    uint64_t at = 0;
+    for (size_t i = 0; i < ib.size(); i++) {
+        for (size_t k = 0; k < i; k++)
+            if (ib[k]->fw == ib[i]->fw)
+                return "firmware " + ib[i]->fw + " has two ibasso rows";
+        if (bo[i]->fw != ib[i]->fw || bo[i]->off != at)
+            return "the boot row of " + bo[i]->fw + " is not in its ibasso row's place";
+        at += (bo[i]->len + kUptHead - 1) / kUptHead * kUptHead;
+    }
+    if (at != boots)
+        return "the boot rows cover " + std::to_string(at) + " bytes, the boots entry " + std::to_string(boots);
+    for (size_t i = 0; i < fu.size(); i++) {
+        bool known = false;
+        for (const DX160Head* b : ib)
+            known = known || b->fw == fu[i]->fw;
+        if (!known || (i && fu[i]->seq < fu[i - 1]->seq))
+            return "funeos row " + std::to_string(i + 1) + " names no ibasso firmware or falls in seq";
+        for (size_t k = 0; k < i; k++)
+            if (fu[k]->seq == fu[i]->seq && fu[k]->fw == fu[i]->fw)
+                return "funeos row " + std::to_string(i + 1) + " comes twice";
+    }
+    return "";
+}
+
+std::string dx160_boot(const DX160Release& r, const DX160Head& b, std::vector<uint8_t>& out)
+{
+    out.clear();
+    const UptEntry* e = r.entry("boots");
+    if (b.kind != "boot" || !e || b.off + b.len > e->size)
+        return "no boot row inside the boots entry";
+    out.assign((size_t)b.len, 0);
+    FILE* f = open_file(r.upt, "rb");
+    bool ok = f && seek_file(f, e->off + b.off) && fread(out.data(), 1, out.size(), f) == out.size();
+    if (f)
+        fclose(f);
+    uint8_t sha[32];
+    sig::sha256(out.data(), out.size(), sha);
+    std::string why = !ok                              ? "the image did not read"
+                      : hex(sha, sizeof sha) != b.sha ? "the image does not match its boot row"
+                                                      : boot_rule(out.data(), out.size());
+    if (!why.empty())
+        out.clear();
+    return why;
+}
+
+std::string boot_rule(const uint8_t* d, size_t n)
+{
+    if (n < kBootPage || n > kBootMax || memcmp(d, "ANDROID!", 8) != 0)
+        return "no Android boot image of at most 33554432 bytes";
+    uint32_t ks = le32(d + 8), rs = le32(d + 16), ss = le32(d + 24), ps = le32(d + 36);
+    if (ps != kBootPage || ks % 4 || rs % 4 || ss % 4)
+        return "page size " + std::to_string(ps) + " or a kernel, ramdisk or second size off a 4 byte word";
+    uint64_t ro = kBootPage + paged(ks), so = ro + paged(rs);
+    if (so + paged(ss) > n)
+        return "its header sizes end past the image";
+    uint8_t id[20];
+    mbedtls_sha1_context c;
+    mbedtls_sha1_init(&c);
+    bool ok = mbedtls_sha1_starts(&c) == 0 && mbedtls_sha1_update(&c, d + kBootPage, ks) == 0 &&
+              mbedtls_sha1_update(&c, d + 8, 4) == 0 && mbedtls_sha1_update(&c, d + ro, rs) == 0 &&
+              mbedtls_sha1_update(&c, d + 16, 4) == 0 && mbedtls_sha1_update(&c, d + so, ss) == 0 &&
+              mbedtls_sha1_update(&c, d + 24, 4) == 0 && mbedtls_sha1_update(&c, d + 32, 8) == 0 &&
+              mbedtls_sha1_update(&c, d + 40, 536) == 0 && mbedtls_sha1_finish(&c, id) == 0;
+    mbedtls_sha1_free(&c);
+    return ok && memcmp(id, d + 576, sizeof id) == 0 ? "" : "its Rockchip id does not match its header";
+}
+
+const std::vector<DX160Head>& dx160_stock()
+{
+    static const std::vector<DX160Head> rows = [] {
+        std::vector<DX160Head> v;
+        for (const StockRow& s : kStockRows) {
+            DX160Head h;
+            h.kind = "ibasso";
+            h.fw = s.fw;
+            h.len = s.len;
+            h.sha = s.sha;
+            v.push_back(h);
+        }
+        return v;
+    }();
+    return rows;
+}
+
+const char* dx160_data_uuid() { return kDataUuid; }
+
+bool fw_form(const std::string& v)
+{
+    bool dot = false;
+    for (size_t i = 0; i < v.size(); i++) {
+        if (v[i] == '.' && (!i || i + 1 == v.size() || v[i - 1] == '.'))
+            return false;
+        if (v[i] != '.' && (v[i] < '0' || v[i] > '9'))
+            return false;
+        dot = dot || v[i] == '.';
+    }
+    return dot;
+}
+
+int fw_cmp(const std::string& a, const std::string& b)
+{
+    for (size_t i = 0, k = 0; i < a.size() || k < b.size();) {
+        size_t ie = std::min(a.find('.', i), a.size()), ke = std::min(b.find('.', k), b.size());
+        std::string p = i < a.size() ? digits(a.substr(i, ie - i)) : "0";
+        std::string q = k < b.size() ? digits(b.substr(k, ke - k)) : "0";
+        if (p != q)
+            return p.size() != q.size() ? (p.size() < q.size() ? -1 : 1) : p < q ? -1 : 1;
+        i = ie + 1;
+        k = ke + 1;
+    }
+    return 0;
 }
 
 std::string release_head(const std::string& dir, const UptBoard& b, A30Release& out)

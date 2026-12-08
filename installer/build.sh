@@ -197,33 +197,59 @@ PY
 }
 
 dx160_inc() {
-    local out=$1 k n s z more bad=
+    local out=$1 k n s z more bad= dup= uuid po=${1%/*}/po fws=" "
+    FUNEOS_PLAYER_OUT=$po "$repo/build/lib/facts.sh" dx160 > /dev/null &&
+        uuid=$(FUNEOS_PLAYER_OUT=$po "$repo/build/lib/trait.sh" dx160 kDataUuid) ||
+        { echo "installer: no kDataUuid in the dx160 board facts (build/lib/trait.sh dx160 kDataUuid)" >&2; return 1; }
+    [[ $uuid =~ ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]] ||
+        { echo "installer: the dx160 kDataUuid '$uuid' is no lowercase random UUID" >&2; return 1; }
     while read -r k n s z more; do
         case $k in
-            layout) ;;
-            ibasso | '') continue ;;
+            layout)
+                if [[ ! $n =~ ^[a-z_]+$ || ! $s =~ ^0x[0-9a-f]{1,8}$ || -n $more ]] ||
+                    [[ $z != - && ! $z =~ ^0x[0-9a-f]{1,8}$ ]]; then
+                    bad="$k $n $s $z $more"
+                    break
+                fi
+                if [[ $z == - ]]; then
+                    printf 'FD_DX160_LAYOUT("%s", %s, 0, true)\n' "$n" "$s"
+                else
+                    printf 'FD_DX160_LAYOUT("%s", %s, %s, false)\n' "$n" "$s" "$z"
+                fi
+                ;;
+            ibasso)
+                if [[ ! $n =~ ^[0-9]+(\.[0-9]+)+$ || $s != image || ! $z =~ ^[1-9][0-9]{0,9}$ ]] ||
+                    ((z > 33554432)) || [[ ! $more =~ ^[0-9a-f]{64}$ ]]; then
+                    bad="$k $n $s $z $more"
+                    break
+                fi
+                if [[ $fws == *" $n "* ]]; then
+                    dup=$n
+                    break
+                fi
+                fws+="$n "
+                printf 'FD_DX160_IBASSO("%s", %s, "%s")\n' "$n" "$z" "$more"
+                ;;
+            '') ;;
             *)
                 bad="$k $n $s $z $more"
                 break
                 ;;
         esac
-        if [[ ! $n =~ ^[a-z_]+$ || ! $s =~ ^0x[0-9a-f]{1,8}$ || -n $more ]] ||
-            [[ $z != - && ! $z =~ ^0x[0-9a-f]{1,8}$ ]]; then
-            bad="$k $n $s $z $more"
-            break
-        fi
-        if [[ $z == - ]]; then
-            printf '{"%s", %s, 0, true},\n' "$n" "$s"
-        else
-            printf '{"%s", %s, %s, false},\n' "$n" "$s" "$z"
-        fi
     done < "$repo/build/dx160/installer.txt" > "$out.$$"
     if [[ -n $bad ]]; then
         rm -f "$out.$$"
         echo "installer: build/dx160/installer.txt row '$bad' is no layout <name> <start> <size or -> row" \
-            "and no ibasso row" >&2
+            "and no ibasso <fw> image <length> <sha256> row" >&2
         return 1
     fi
+    if [[ -n $dup || $fws == " " ]]; then
+        rm -f "$out.$$"
+        echo "installer: build/dx160/installer.txt has" \
+            "${dup:+two ibasso rows for firmware $dup}${dup:-no ibasso row}" >&2
+        return 1
+    fi
+    printf 'FD_DX160_DATA_UUID("%s")\n' "$uuid" >> "$out.$$"
     if cmp -s "$out.$$" "$out"; then
         rm -f "$out.$$"
     else

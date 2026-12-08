@@ -258,7 +258,7 @@ const char* rk_status_name(RkStatus s)
 
 std::string rk_error_text(const RkError& e)
 {
-    bool u = e.usb != UsbError::Ok;
+    bool u = e.status == RkStatus::Usb && e.usb != UsbError::Ok;
     char b[160];
     snprintf(b, sizeof b, "%s%s%s%s%s", e.step, *e.step ? ": " : "", rk_status_name(e.status), u ? " " : "",
              u ? usb_error_name(e.usb) : "");
@@ -267,7 +267,7 @@ std::string rk_error_text(const RkError& e)
 
 RkError Rkusb::fail(RkStatus s, const char* step, UsbError e)
 {
-    bool u = e != UsbError::Ok;
+    bool u = s == RkStatus::Usb && e != UsbError::Ok;
     log_.say("rkusb %s: %s%s%s", step, rk_status_name(s), u ? " " : "", u ? usb_error_name(e) : "");
     return {s, e, step};
 }

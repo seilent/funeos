@@ -3341,7 +3341,7 @@ template <class P> struct PageLoop {
         p.ready();
 #ifdef FD_GL
         lit = lit || (board::kGlLoss == board::GlLoss::End && p.gpu_up() && p.gpu_stats().flips > 0);
-        return p.lost() || (board::kGlLoss == board::GlLoss::End && (!p.gpu_up() || !lit));
+        return p.lost() || (board::kGlLoss == board::GlLoss::End && p.scan_on() && (!p.gpu_up() || !lit));
 #else
         return p.lost();
 #endif
@@ -13665,6 +13665,10 @@ int main(int argc, char** argv)
     uint32_t xruns_seen = 0;
 #ifdef FD_GL
     uint32_t gpu_lost_seen = 0;
+    bool gl_lit = false;
+#endif
+#if defined(FD_DRM) || defined(FD_GL)
+    int dropped = 0;
 #endif
     uint32_t late_seen[3] = {};
     uint32_t catchups_seen = 0;
@@ -14455,6 +14459,26 @@ int main(int argc, char** argv)
             }, [&gpt_again] { gpt_again = true; });
         }
 #endif
+#if defined(FD_DRM) || defined(FD_GL)
+        if (!evs.empty()) {
+            p.ready();
+            bool blind = p.lost();
+#ifdef FD_GL
+            if constexpr (board::kGlLoss == board::GlLoss::End || board::kPlayerPkg)
+                blind = blind || crash::ended();
+            if (board::kGlLoss == board::GlLoss::End && !gl_lit && p.gpu_up() && p.gpu_stats().flips > 0) {
+                gl_lit = true;
+                if (dropped > 0)
+                    app.touch_cut(nms);
+            }
+            blind = blind || (board::kGlLoss == board::GlLoss::End && p.scan_on() && (!p.gpu_up() || !gl_lit));
+#endif
+            if (blind) {
+                dropped += (int)evs.size();
+                evs.clear();
+            }
+        }
+#endif
         boost_keys(boost, evs, nms);
         bool input_pass = board::kBoostMotionOnly && !evs.empty();
         if constexpr (board::kBoostMovesOnly) {
@@ -15048,6 +15072,10 @@ int main(int argc, char** argv)
         if (st.ring.live())
             st.loop_end(now_ns());
     }
+#if defined(FD_DRM) || defined(FD_GL)
+    if (present_lost)
+        fprintf(stderr, "funeos: player ends with no screen, %d inputs dropped\n", dropped);
+#endif
     if (sys)
         sys->leave();
     if (sleep_run)

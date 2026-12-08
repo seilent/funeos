@@ -87,5 +87,31 @@ while read -r m; do
     arm-eabi-strip --strip-debug -o "$o/rebuilt/${m##*/}" "$m"
     n=$((n + 1))
 done < modules.order
+rm -rf "${o:?}/oot"
+while read -r k m t s; do
+    [[ $k == rebuilt && -n ${s:-} ]] || continue
+    d=$o/oot/${t%.tar.gz}
+    mkdir -p "$d"
+    tar --no-same-owner -xzf "/icx/$t" -C "$d"
+    pd=$a/patches/${t%.tar.gz}
+    if [[ -e $pd || -L $pd ]]; then
+        [[ -d $pd && ! -L $pd ]] || { echo "kernel: $pd is not a directory" >&2; exit 1; }
+        ps=()
+        while IFS= read -r -d '' p; do
+            [[ $p == *.patch && -f $p && ! -L $p ]] || { echo "kernel: $p is not a regular .patch file" >&2; exit 1; }
+            ps+=("$p")
+        done < <(find "$pd" -mindepth 1 -maxdepth 1 -print0 | sort -z)
+        ((${#ps[@]})) || { echo "kernel: $pd holds no patch" >&2; exit 1; }
+        for p in "${ps[@]}"; do
+            patch -d "$d" -p1 -F0 -N -t --no-backup-if-mismatch < "$p" ||
+                { echo "kernel: ${p##*/} does not apply clean to $t" >&2; exit 1; }
+        done
+    fi
+    echo "kernel: make M=oot/${t%.tar.gz} modules"
+    "${MK[@]}" -C "$src" M="$d" modules
+    [[ -f $d/$m ]] || { echo "kernel: $t built no $m" >&2; exit 1; }
+    arm-eabi-strip --strip-debug -o "$o/rebuilt/$m" "$d/$m"
+    n=$((n + 1))
+done < "$a/stock.txt"
 echo "kernel: $(ls "$o/modules" | paste -sd' '), $n shipped modules rebuilt: $(ls "$o/rebuilt" | paste -sd' ')"
 echo "kernel: ok"

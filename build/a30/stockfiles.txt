@@ -19,8 +19,5 @@ lib/modules/mtk_wmt_detect.ko zx300-2.02:system/lib/modules/mtk_wmt_detect.ko e4
 lib/modules/mtk_stp_wmt_soc.ko zx300-2.02:system/lib/modules/mtk_stp_wmt_soc.ko 2f46122c45be822036697a4ee777c548dd572b60739b88f9356284692ba7634c
 lib/modules/mtk_stp_bt_soc.ko zx300-2.02:system/lib/modules/mtk_stp_bt_soc.ko a932c99d9ee3723823e924379c27ce565eb423de2e95d5f908cbfefab7dd572d
 lib/modules/icx_nvp_emmc.ko zx300-2.02:system/lib/modules/icx_nvp_emmc.ko ce59b07d8d1676ef950d32c232fd364368e17b0f9ea4849edd6ca392a6afc87e
-lib/modules/wm_key.ko zx300-2.02:system/lib/modules/wm_key.ko a8fb6df5e9f0eb06f45cb81190dc2f610958225dc305535f5aa4f47af7438a6d
 lib/modules/cxd3778gf_dnc_core.ko zx300-2.02:system/lib/modules/cxd3778gf_dnc_core.ko 78d2b01b5fa26c7d1f19bf5a15c582796ad358393468740651a2176944170934
-lib/modules/icx_carddet.ko zx300-2.02:system/lib/modules/icx_carddet.ko 3b43264bc748c3a8f68c2b7cb338ac2517644d9ae9e102d605c3bfbde93f3430
-lib/modules/icx_usbconn.ko zx300-2.02:system/lib/modules/icx_usbconn.ko 008a6d2cad048677be5406369c5ae01688223e95666e63c03047bc4168a77091
 lib/modules/icx_usbscsi.ko zx300-2.02:system/lib/modules/icx_usbscsi.ko dd51ce577977502557378fe84ebe275b0efd610faaadb648a429d979d2708ca7

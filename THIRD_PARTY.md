@@ -195,11 +195,15 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | Vivante galcore GPU driver in Sony's tree, built in, with NXP linux-imx commits `791ea1313a06` and `51ee01ba9253` backported (patches 0002, 0003) | 6.2.4.p4.190076 | MIT or GPL-2.0-or-later, used under GPL-2.0-or-later | https://github.com/nxp-imx/linux-imx | `funeos-a105-kernel.tar.gz` |
 | `wlan.ko` (`/lib/modules/4.14.78-g69dd21e/`), Qualcomm qcacld-2.0 in Sony's tree (`drivers/net/wireless/qcacld-2.0_sony`), built in the same tree | 4.5.25.4.004 | ISC, parts under BSD style terms (`NOTICE`) | https://prodgpl.blob.core.windows.net/download/Audio/20211022/gpl_source.tgz | `funeos-a105-kernel.tar.gz` |
 
-## Sony NW-A30 Series Bluetooth Modules (`/usr/libexec/funeos-bt/`)
+## Sony NW-A30 Series Kernel (`a30.upg`)
 
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
-| `bluetooth.ko`, `rfcomm.ko`, `hci_vhci.ko`, patched (`build/a30/kmod/patches/bt/`: the local extended features read stops at page 1) | 3.10.26 | GPL-2.0-only | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/linux-kernel-3.10.26.tar.gz (Sony's NW-A57 kernel source, sha256 `3aef2bdcc4ecd43ab9fed0f038fa384e2515c58851573908dc8b1743febb1609`) | not attached |
+| Linux, Sony's ZX300 2.02 kernel, as found (the zImage in `boot.img`) | 3.10.26 | GPL-2.0-only | https://prodgpl.blob.core.windows.net/download/Audio/NW-ZX300/linux-kernel-3.10.26.tar.gz (Sony's NW-ZX300 kernel source) | `nw-zx300-linux-kernel-3.10.26.tar.gz` (sha256 `9ca98ce647656fdc3d8da3d5fdfb9353ac6d230f47e5ff962d244fe060a03442`) |
+| funeOS module build and patches (`build/a30/kmod/`: the Bluetooth and `wm_key` patches, the build scripts and the module checks), with the tarballs below the source of every module patched or rebuilt here | this repo | GPL-2.0-only | this repo | `funeos-a30-kmod.tar.gz` |
+| `bluetooth.ko`, `rfcomm.ko`, `hci_vhci.ko` (`/usr/libexec/funeos-bt/`), patched (`build/a30/kmod/patches/bt/`: the local extended features read stops at page 1) | 3.10.26 | GPL-2.0-only | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/linux-kernel-3.10.26.tar.gz (Sony's NW-A57 kernel source, the tree every module here is built in) | `nw-a57-linux-kernel-3.10.26.tar.gz` (sha256 `3aef2bdcc4ecd43ab9fed0f038fa384e2515c58851573908dc8b1743febb1609`), `funeos-a30-kmod.tar.gz` (`build/a30/kmod/`: the patches, the build scripts and the module checks) |
+| `mtk_wmt_detect.ko`, `mtk_stp_wmt_soc.ko`, `mtk_stp_bt_soc.ko` (`/lib/modules`), Sony's ZX300 2.02 modules, as found; the build rebuilds each from the NW-A57 kernel source and checks its code and data equal | 3.10.26 | GPL by modinfo, `mtk_stp_bt_soc.ko` Dual BSD/GPL | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/linux-kernel-3.10.26.tar.gz (`drivers/misc/mediatek/common_detect/`, `drivers/misc/mediatek/conn_soc/common/`) | `nw-a57-linux-kernel-3.10.26.tar.gz`, `funeos-a30-kmod.tar.gz` |
+| `wm_key.ko`, `icx_carddet.ko`, `icx_usbconn.ko` (`/lib/modules`), built out of tree from Sony's `icx_key`, `icx_carddet` and `icx_usbconn` sources against the NW-A57 kernel source, `wm_key.ko` patched (`build/a30/kmod/patches/icx_key/`: its probe marks each key channel's resume status unread, as Sony's ZX300 2.02 module does); Sony's ZX300 2.02 module ships where its bytes equal the build, the build's where they differ | 3.10.26 | GPL by modinfo | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/ (Sony's NW-A57 package set) | `icx_key.tar.gz` (sha256 `477e7e8cdfab2694b1613f5c2456a64ad89ee16277d80f03a67a746ddf262eba`), `icx_carddet.tar.gz` (sha256 `da297aa03a71e67c206050b01d192e3816284f16b077a001233a7ed35f6091eb`), `icx_usbconn.tar.gz` (sha256 `a6f33fbaf027cf5a714809b9e97897047077acc7f579c94cd8aff724e212e9ff`), `nw-a57-linux-kernel-3.10.26.tar.gz`, `funeos-a30-kmod.tar.gz` |
 
 ## Sony NW-A30 Series GNU C Library and GCC Runtime (`/lib`)
 
@@ -290,14 +294,10 @@ These parts of the images are not built here.
   with no source offer, `fw_bcm43455c0_ag.bin`, `nvram_ap6255.txt` and `BCM4345C0.hcd` for the AP6255,
   `fw_bcm43456c5_ag.bin`, `nvram_ap6256.txt` and `BCM4345C5.hcd` for the AP6256, the six firmware files with no license
   text
-- NW-A30 series: Sony's ZX300 2.02 kernel (3.10.26, GPL-2.0-only), its source Sony's NW-A57 kernel tarball
-  `linux-kernel-3.10.26.tar.gz` (the upstream of the Bluetooth modules above), and its TEE, as found, with no license
-  text
-- NW-A30 series: nine of the ZX300 2.02 kernel modules, as found, in `/lib/modules`, each license from its modinfo:
-  - `mtk_wmt_detect.ko` and `mtk_stp_wmt_soc.ko` (GPL) and `mtk_stp_bt_soc.ko` (Dual BSD/GPL), their source in the
-    same tarball (`drivers/misc/mediatek/common_detect/`, `drivers/misc/mediatek/conn_soc/common/`)
-  - `wm_key.ko`, `icx_carddet.ko` and `icx_usbconn.ko` (GPL): the tarball holds only their headers, source pending
-  - `icx_nvp_emmc.ko`, `cxd3778gf_dnc_core.ko` and `icx_usbscsi.ko` (Sony's, proprietary)
+- NW-A30 series: Sony's ZX300 2.02 kernel and its TEE, as found; the kernel and its GPL modules are listed with their
+  sources in Sony NW-A30 Series Kernel above, and the TEE has no license text
+- NW-A30 series: the ZX300 2.02 kernel modules `icx_nvp_emmc.ko`, `cxd3778gf_dnc_core.ko` and `icx_usbscsi.ko`, as
+  found, in `/lib/modules`, Sony's, proprietary by their modinfo
 - NW-A30 series: from Sony's NW-A50 1.02 system, in `/system`, each as found and pinned by sha256 in
   `build/a30/stockfiles.txt`:
   - `libcutils.so` and `liblog.so` (Apache-2.0) and `libglibc_bridge.so` (BSD-3-Clause), from The Android Open Source

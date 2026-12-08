@@ -1,6 +1,6 @@
 kcheck() {
-    awk '/^## / && / Kernel \(/ && !/`[^`]+\.upt`/ {
-            print "THIRD_PARTY.md:" NR ": a Kernel section heading with no backticked .upt name" > "/dev/stderr"
+    awk '/^## / && / Kernel \(/ && !/`[^`]+\.up[tg]`/ {
+            print "THIRD_PARTY.md:" NR ": a Kernel section heading with no backticked .upt or .upg name" > "/dev/stderr"
             f = 1
         }
         END {exit f}' "$1"
@@ -12,7 +12,7 @@ kasset() {
             k = / Kernel \(/
             w = 0
             h = k ? $0 : ""
-            while (match(h, /`[^`]+\.upt`/)) {
+            while (match(h, /`[^`]+\.up[tg]`/)) {
                 if (index(ups, " " substr(h, RSTART + 1, RLENGTH - 2) " "))
                     w = 1
                 h = substr(h, RSTART + RLENGTH)

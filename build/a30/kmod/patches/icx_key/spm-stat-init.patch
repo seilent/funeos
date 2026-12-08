@@ -1,0 +1,16 @@
+icx_key_probe marks each key channel's resume status unread (0xFFF) after it sets that channel's key bits, as the
+ZX300 2.02 wm_key.ko does; the NW-A57 source lacks the two stores. With the blank line after the loop the four
+__LINE__ values of the probe's error paths read 1096, 1107, 1114 and 1121, as in that module.
+
+--- a/wm_key.c
++++ b/wm_key.c
+@@ -1016,7 +1016,9 @@
+     for (i = 0; i < NUM_KEY_INDEX; i++) {
+       set_bit(icx_key_code[ch][i], icx_key_dev.dev->keybit);
+     }
++    icx_key_spm_stat.key_ad_sta[ch] = 0xFFF;
+   }
++
+   set_bit(KC_HOLD, icx_key_dev.dev->keybit);
+   set_bit(KC_NC, icx_key_dev.dev->keybit);
+   set_bit(KC_WAKEUP, icx_key_dev.dev->keybit);

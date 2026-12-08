@@ -155,6 +155,7 @@ def main():
     p.add_argument("--stock", required=True)
     p.add_argument("--rebuilt", required=True)
     p.add_argument("--want", required=True)
+    p.add_argument("--free", default="")
     p.add_argument("--exports", action="append", required=True)
     p.add_argument("ours", nargs="+")
     a = p.parse_args()
@@ -195,6 +196,7 @@ def main():
     got = sorted(r.name for r in rebuilt)
     if got != want:
         bad.append(f"rebuilt {' '.join(got) or 'none'}, stock.txt names {' '.join(want) or 'none'}")
+    free = {n for n in a.free.split(",") if n}
     equal = []
     for r in rebuilt:
         s = stock[r.name]
@@ -209,11 +211,16 @@ def main():
         src = (r.modinfo.get("srcversion"), s.modinfo.get("srcversion"))
         if src != (None, None):
             info.append(f"srcversion {'equal' if src[0] == src[1] else f'{src[0]} against {src[1]}'}")
-        if fails:
+        if not fails:
+            equal.append(r.name)
+        elif r.name not in free:
             for n, e in fails:
                 bad.append(f"rebuilt {r.name} {n}: {e}")
         else:
-            equal.append(r.name)
+            info += [f"{n} {e}" for n, e in fails]
+        same = r.data == s.data
+        info.append(f"bytes {'equal' if same else 'differ'}" + ("" if r.name not in free else
+                    f", {'Sony' if same else 'ours'} ships"))
         print(f"rebuilt {r.name}: {', '.join(names)} {'equal' if not fails else 'DIFFER'}; " + "; ".join(info))
 
     sets = []

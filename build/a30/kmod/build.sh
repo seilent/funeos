@@ -8,6 +8,11 @@ out=${FUNEOS_A30_KERNEL_OUT:-$repo-a30-kernel-out}
 gpl=${FUNEOS_A30_GPL:-$cache/sony/linux-kernel-3.10.26.tar.gz}
 gpl_url=https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/linux-kernel-3.10.26.tar.gz
 gpl_sha=3aef2bdcc4ecd43ab9fed0f038fa384e2515c58851573908dc8b1743febb1609
+icx=$cache/sony/icx
+icx_url=https://prodgpl.blob.core.windows.net/download/Audio/NW-A57
+zx=$cache/sony/zx300/linux-kernel-3.10.26.tar.gz
+zx_url=https://prodgpl.blob.core.windows.net/download/Audio/NW-ZX300/linux-kernel-3.10.26.tar.gz
+zx_sha=9ca98ce647656fdc3d8da3d5fdfb9353ac6d230f47e5ff962d244fe060a03442
 tc=$cache/arm-eabi-4.8
 tc_rev=26e93f6af47f7bd3a9beb5c102a5f45e19bfa38a
 tc_url=https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-eabi-4.8/+archive/$tc_rev.tar.gz
@@ -41,6 +46,48 @@ fetch() {
     mv "$dst.part.$$" "$dst"
 }
 
+sources() {
+    local k m t s
+    [[ -f $gpl ]] || fetch "$gpl_url" "$gpl"
+    id=$(stat -c '%s %Y' "$gpl")
+    if [[ ${1:-} == source ]]; then
+        echo "$gpl_sha  $gpl" | sha256sum -c --status || die "sha256 mismatch for $gpl"
+    elif [[ $(cat "$out/.gpl" 2> /dev/null) != "$id $gpl_sha" ]]; then
+        echo "$gpl_sha  $gpl" | sha256sum -c --status || die "sha256 mismatch for $gpl"
+        mkdir -p "$out"
+        echo "$id $gpl_sha" > "$out/.gpl"
+    fi
+    while read -r k m t s; do
+        [[ $k == rebuilt && -n ${s:-} ]] || continue
+        [[ $t =~ ^[a-z0-9_]+\.tar\.gz$ && $s =~ ^[0-9a-f]{64}$ ]] ||
+            die "$pins row 'rebuilt $m $t $s', want a tarball and its sha256"
+        if [[ ! -f $icx/$t ]] || ! echo "$s  $icx/$t" | sha256sum -c --status; then
+            fetch "$icx_url/$t" "$icx/$t"
+            echo "$s  $icx/$t" | sha256sum -c --status || die "sha256 mismatch for $icx/$t"
+        fi
+    done < "$pins"
+}
+
+if [[ ${1:-} == source ]]; then
+    (( $# == 2 )) && [[ -d $2 ]] || { echo "usage: build/a30/kmod/build.sh source DST" >&2; exit 2; }
+    sources source
+    cp "$gpl" "$2/nw-a57-linux-kernel-3.10.26.tar.gz"
+    if [[ ! -f $zx ]] || ! echo "$zx_sha  $zx" | sha256sum -c --status; then
+        fetch "$zx_url" "$zx"
+        echo "$zx_sha  $zx" | sha256sum -c --status || die "sha256 mismatch for $zx"
+    fi
+    cp "$zx" "$2/nw-zx300-linux-kernel-3.10.26.tar.gz"
+    mapfile -t ts < <(awk '$1 == "rebuilt" && NF == 4 {print $3}' "$pins")
+    for t in "${ts[@]}"; do
+        cp "$icx/$t" "$2/$t"
+    done
+    tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=go-w,a+rX --format=gnu --exclude=__pycache__ \
+        --exclude='*.pyc' -C "$here/.." -cf - kmod | gzip -n > "$2/funeos-a30-kmod.tar.gz"
+    (cd "$2" && sha256sum nw-zx300-linux-kernel-3.10.26.tar.gz nw-a57-linux-kernel-3.10.26.tar.gz "${ts[@]}" \
+        funeos-a30-kmod.tar.gz)
+    exit 0
+fi
+
 (( $# == 1 )) || { echo "usage: build/a30/kmod/build.sh PARTS (the dir of Sony's ZX300 2.02 update parts 2.bin and 6.bin)" >&2; exit 2; }
 boot=$1/2.bin
 sys=$1/6.bin
@@ -62,12 +109,7 @@ if [[ ! -d $tcd || $(content_sum "$tcd") != "$tc_sum" ]]; then
 fi
 echo "build/a30/kmod/build.sh: toolchain $tcd content $tc_sum"
 
-[[ -f $gpl ]] || fetch "$gpl_url" "$gpl"
-id=$(stat -c '%s %Y' "$gpl")
-if [[ $(cat "$out/.gpl" 2> /dev/null) != "$id $gpl_sha" ]]; then
-    echo "$gpl_sha  $gpl" | sha256sum -c --status || die "sha256 mismatch for $gpl"
-    echo "$id $gpl_sha" > "$out/.gpl"
-fi
+sources
 
 [[ $(md5sum < "$boot" | cut -c1-32) == "$(pin bootimg)" ]] || die "$boot is not md5 $(pin bootimg), the ZX300 2.02 bootimg"
 [[ $(md5sum < "$sys" | cut -c1-32) == "$(pin system)" ]] || die "$sys is not md5 $(pin system), the ZX300 2.02 system"
@@ -139,16 +181,19 @@ fi
 hash=$(cd "$here" && find . -type f ! -name '*.pyc' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-64)
 log=$out/build.log
 start=$(date +%s)
-if ! "${pm[@]}" run --rm -v "$here:/a30:ro" -v "$out:/out" -v "$gpl:/gpl.tar.gz:ro" -v "$tcd:/tc:ro" "$image" \
-    bash /a30/build-in.sh "$(nproc)" "$gpl_sha" > "$log" 2>&1; then
+if ! "${pm[@]}" run --rm -v "$here:/a30:ro" -v "$out:/out" -v "$gpl:/gpl.tar.gz:ro" -v "$icx:/icx:ro" \
+    -v "$tcd:/tc:ro" "$image" bash /a30/build-in.sh "$(nproc)" "$gpl_sha" > "$log" 2>&1; then
     grep -E '^kernel:' "$log" || true
     tail -n 30 "$log"
     die "build failed, log $log"
 fi
 grep -E '^kernel:' "$log" || true
 want=$(awk '$1 == "rebuilt" {print $2}' "$pins" | paste -sd,)
+free=$(awk '$1 == "rebuilt" && NF == 4 {print $2}' "$pins" | paste -sd,)
+mapfile -t oot < <(awk -v d="$out/rebuilt" '$1 == "rebuilt" && NF == 4 {print d "/" $2}' "$pins")
 python3 "$here/modcheck.py" --stock "$st/modules" --rebuilt "$out/rebuilt" --exports "$st/kallsyms" --want "$want" \
-    "$out"/modules/*.ko > "$out/check.txt" || { cat "$out/check.txt"; die "module checks failed, $out/check.txt"; }
+    --free "$free" "$out"/modules/*.ko "${oot[@]}" > "$out/check.txt" ||
+    { cat "$out/check.txt"; die "module checks failed, $out/check.txt"; }
 cat "$out/check.txt"
 {
     echo "tree $hash"
@@ -159,6 +204,10 @@ cat "$out/check.txt"
     sed 's/^/delta /' "$out/config-delta.txt"
     for f in "$out"/modules/*.ko; do
         echo "module ${f##*/} $(stat -c %s "$f") $(md5sum < "$f" | cut -c1-32)"
+    done
+    for f in "${oot[@]}"; do
+        echo "oot ${f##*/} $(stat -c %s "$f") $(md5sum < "$f" | cut -c1-32)" \
+            "$(cmp -s "$f" "$st/modules/${f##*/}" && echo "equal to Sony's" || echo "differs from Sony's")"
     done
     sed -n 's/^check: //p' "$out/check.txt"
     echo "time $(( $(date +%s) - start )) s"

@@ -2,6 +2,7 @@ declare -A dmg=([a50-1.02]=NW-A50_V1_02.dmg [a30-1.20]=NW-A30_V1_20.dmg [zx300-2
 declare -A sonykey=([a50-1.02]=nw-a50 [a30-1.20]=nw-a30 [zx300-2.02]=nw-zx300)
 stockfiles=$here/stockfiles.txt
 btmods=(bluetooth.ko rfcomm.ko hci_vhci.ko)
+mapfile -t oots < <(awk '$1 == "rebuilt" && NF == 4 {print $2}' "$here/kmod/stock.txt")
 guarded=(optproc_for_boot.sh optproc_for_boot_1291.sh optproc_for_updater.sh optproc_for_updater_1291.sh
     sony_tovis_updater.sh cxd3778gf_ucom_fwupdate.sh cxd3778gf_ucom_fwerase.sh nfc_cxd225x_updater.sh)
 blobs=('Sony_Tovis_*.bin' cxd3778gf_ucom_fw_00_16.bin cxd225x_firmware.bin cxd225x_config.txt)
@@ -198,6 +199,11 @@ hook_kernel() {
             for f in "${btmods[@]}"; do
                 [[ -f $km/modules/$f ]] || die "no $km/modules/$f, run build/a30/fw.sh kmod"
             done
+            for f in "${oots[@]}"; do
+                [[ -f $km/rebuilt/$f && $(md5sum < "$km/stock/modules/$f" | cut -c1-32) == \
+                    $(awk -v m="$f" '$1 == "module" && $2 == m {print $3}' "$here/kmod/stock.txt") ]] ||
+                    die "no $km/rebuilt/$f or no Sony $f at its kmod/stock.txt md5, run build/a30/fw.sh kmod"
+            done
             [[ $(md5sum < "$km/stock/config" | cut -c1-32) == $(awk '$1 == "config" {print $3}' "$here/kmod/stock.txt") ]] ||
                 die "no $km/stock/config of the ZX300 2.02 kernel, run build/a30/fw.sh kmod"
             [[ -f $stockfiles ]] || die "no $stockfiles"
@@ -239,6 +245,16 @@ hook_kernel() {
             for f in "${btmods[@]}"; do
                 add 644 "$km/modules/$f" "usr/libexec/funeos-bt/$f" kmod
             done
+            : > "$dir/oot.txt"
+            for f in "${oots[@]}"; do
+                if cmp -s "$km/rebuilt/$f" "$km/stock/modules/$f"; then
+                    add 644 "$km/stock/modules/$f" "lib/modules/$f" stock
+                    echo "$f sony $(md5sum < "$km/stock/modules/$f" | cut -c1-32)" >> "$dir/oot.txt"
+                else
+                    add 644 "$km/rebuilt/$f" "lib/modules/$f" kmod
+                    echo "$f ours $(md5sum < "$km/rebuilt/$f" | cut -c1-32)" >> "$dir/oot.txt"
+                fi
+            done
             echo "$b" | text 644 etc/funeos/board
             [[ $devroot == 0 ]] || echo funeos-devroot-image | text 644 etc/funeos/devroot
             ;;
@@ -279,6 +295,7 @@ hook_kernel() {
                 echo "release $(hook_kernel name)"
                 echo "ramdisk $(stat -c %s "$rd") bytes, $(wc -l < "$dir/ramdisk.files") entries"
                 echo "tee $tee 5.bin"
+                sed 's/^/module /' "$dir/oot.txt"
             } > "$out/build.txt"
             echo "fw-$b: packed $out, boot.img $n of $boot_max bytes:"
             sed "s/^/fw-$b:   /" "$out/build.txt"
@@ -393,7 +410,7 @@ hook_pack() {
 }
 
 hook_verify_extra() {
-    local g v l p s m n f bad
+    local g v l p s m n f h bad
     [[ $(cat "$t/rn/etc/funeos/board") == a30 && $(cat "$t/rn/etc/funeos/trust") == "$(trust_class "$o")" &&
         $(cat "$t/rn/etc/funeos/testkey") == "$(testkey_mark "$o")" ]] ||
         die "etc/funeos board, trust and testkey are not a30 and the player build's class and marker"
@@ -430,6 +447,19 @@ hook_verify_extra() {
         [[ $s == link ]] && continue
         [[ $(sha256sum < "$t/rn/$p" | cut -c1-64) == "$m" ]] || die "$p in the image is not sha256 $m, its build/a30/stockfiles.txt row"
     done < "$stockfiles"
+    for f in "${oots[@]}"; do
+        read -r p s m < <(awk -v n="$f" '$1 == n' "$dir/oot.txt") || true
+        h=$(md5sum < "$t/rn/lib/modules/$f" | cut -c1-32)
+        if [[ $s == sony ]]; then
+            [[ $h == "$m" && $h == $(awk -v k="$f" '$1 == "module" && $2 == k {print $3}' "$here/kmod/stock.txt") ]] &&
+                cmp -s "$t/rn/lib/modules/$f" "$km/rebuilt/$f" ||
+                die "lib/modules/$f in the image is not Sony's $f at its kmod/stock.txt md5 and equal to its rebuild"
+        else
+            [[ $s == ours && $h == "$m" && $h == $(md5sum < "$km/rebuilt/$f" | cut -c1-32) ]] &&
+                ! cmp -s "$km/rebuilt/$f" "$km/stock/modules/$f" ||
+                die "lib/modules/$f in the image is not the rebuild of $f where it differs from Sony's"
+        fi
+    done
     for f in "${guarded[@]}" "${blobs[@]}"; do
         p=$(find "$t/rn" -name "$f" -printf '/%P\n')
         [[ -z $p ]] || die "${p%%$'\n'*} is in the image"
@@ -542,7 +572,8 @@ EOF
         "$([[ $devroot == 1 ]] && echo "the dev root mark" || echo "no dev root mark"), kCodecLoader" \
         "$l empty, system/lib/modules a link to /lib/modules, S05adb the a30's with no adbon, usb_adb_enable.sh or usb-ffs," \
         "gl at $g, usr/bin/funeos-gl 0:0 755, libMali_linux.so md5 $v, $n stock files at their build/a30/stockfiles.txt" \
-        "sha256, no guarded script or firmware, every NEEDED and version of every dynamic ELF found in the image" \
+        "sha256, $(awk '{print $1, $2}' "$dir/oot.txt" | paste -sd, | sed 's/,/, /g') as oot.txt names," \
+        "no guarded script or firmware, every NEEDED and version of every dynamic ELF found in the image" \
         "(funeos-gl and libMali with LD_LIBRARY_PATH $("$repo/build/lib/trait.sh" "$b" kGlLibDir), the system/ files" \
         "with /system/lib)"
 }

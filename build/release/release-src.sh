@@ -84,7 +84,7 @@ named=
 [[ ! -f $repo/.funeos-release ]] || named=$(awk '$1 == "board" {$1 = ""; print substr($0, 2)}' "$repo/.funeos-release")
 [[ $named =~ ^([a-z0-9]+)?$ ]] || die "$repo/.funeos-release has a board line other than one board name"
 . "$repo/player/dev/boards.sh"
-kern=0 seen= ups= ksrcs=()
+kern=0 seen= ups= ksrcs=() kassets=()
 for b in $(board_names); do
     board_facts "$b" || die "player/board/boards.txt row $b"
     if [[ -n $named ]]; then
@@ -95,12 +95,13 @@ for b in $(board_names); do
         continue
     fi
     recipe=$repo/$board_image/image.conf
-    k= kt=
+    k= kt= ka=
     if [[ -f $recipe ]]; then
         ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$recipe" || kern=1
         k=$(awk '$1 == "ksrc" {$1 = ""; print substr($0, 2)}' "$recipe")
         [[ $k != *$'\n'* ]] || die "$recipe has more than one ksrc line"
         kt=$(awk '$1 == "ktree" {print $2}' "$recipe")
+        ka=$(awk '$1 == "kassets" {$1 = ""; print substr($0, 2)}' "$recipe")
     fi
     FUNEOS_PLAYER_OUT=$tmp/po "$repo/build/lib/facts.sh" "$b" || die "build/lib/facts.sh $b failed"
     FUNEOS_PLAYER_OUT=$tmp/po kind_file "$repo" "$b" || die "build/lib/trait.sh reads no release file of $b"
@@ -108,6 +109,9 @@ for b in $(board_names); do
     [[ -z $u ]] || kind_devroot "$repo/$kf_dir/$u"
     ups+=" $u"
     [[ -z $k ]] || ksrcs+=("$b ${u:--} ${kt:--} $k")
+    [[ -z $ka || ($ka =~ ^build/[a-z0-9/]+/build\.sh$ && -f $repo/$ka) ]] ||
+        die "$recipe has a kassets line other than one build/.../build.sh: $ka"
+    [[ -z $ka || " ${kassets[*]} " == *" $ka "* ]] || kassets+=("$ka")
 done
 [[ -z $named || -n $seen ]] || die "$repo/.funeos-release names $named, no row of player/board/boards.txt"
 if ((kern)); then
@@ -132,6 +136,9 @@ for k in "${ksrcs[@]}"; do
     "$repo/${s%/*}/build.sh" tree "$tmp/ksrc-$b" "$kin/$n" || die "${s%/*}/build.sh tree $kin/$n failed"
     "$repo/$s" "$tmp/ksrc-$b" "$dst" || die "$s failed"
     rm -rf "${tmp:?}/ksrc-$b"
+done
+for k in "${kassets[@]}"; do
+    "$repo/$k" source "$dst" || die "$k source failed"
 done
 
 "$repo/player/build.sh" source

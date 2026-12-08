@@ -19,3 +19,6 @@ rebuilt lcd.ko
 rebuilt mtk_stp_bt_soc.ko
 rebuilt mtk_stp_wmt_soc.ko
 rebuilt mtk_wmt_detect.ko
+rebuilt icx_carddet.ko icx_carddet.tar.gz da297aa03a71e67c206050b01d192e3816284f16b077a001233a7ed35f6091eb
+rebuilt icx_usbconn.ko icx_usbconn.tar.gz a6f33fbaf027cf5a714809b9e97897047077acc7f579c94cd8aff724e212e9ff
+rebuilt wm_key.ko icx_key.tar.gz 477e7e8cdfab2694b1613f5c2456a64ad89ee16277d80f03a67a746ddf262eba

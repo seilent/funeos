@@ -273,6 +273,7 @@ constexpr bool kMkfsExcl = true;
 constexpr bool kMkfsAlign = false;
 constexpr uint32_t kFatClusterCap = 32u << 20;
 constexpr bool kFormatK = false;
+constexpr char kMkfsExfat[] = "";
 constexpr UpdateKind kUpdateKind = UpdateKind::Ap80Iso;
 constexpr const char* kUpdateFile = "update.upt";
 constexpr const char* kSignFile = "ap80.upt";

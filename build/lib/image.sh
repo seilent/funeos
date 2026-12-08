@@ -243,7 +243,7 @@ cmd_unpack() {
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
     local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} adbd=${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}
-    local id web mtd bb ver fonts
+    local id web mtd exf x bb ver fonts
     face_set "$o/fonts"
     local falls=("${fallnames[@]%%:*}")
     for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "$o/formats" "${fonts[@]}" "$o/ca/ca.der" \
@@ -340,6 +340,12 @@ player_files() {
         [[ -f $u/rootfs/usr/sbin/$f ]] || die "no stock usr/sbin/$f"
         install -D -m 775 "$mtd/$f" "$g/usr/sbin/$f"
     done
+    x=$("$repo/build/lib/trait.sh" "$b" kMkfsExfat) || die "no kMkfsExfat in the $b board facts"
+    exf=
+    if [[ -n $x ]]; then
+        exf=$("$repo/build/pkg/exfatprogs.sh" | tail -n 1) || die "build/pkg/exfatprogs.sh failed"
+        install -D -m 775 "$exf/mkfs.exfat" "$g$x"
+    fi
     bb=$(BOARD=$b FUNEOS_BUSYBOX_STOCK=$u/rootfs/bin/busybox "$repo/build/pkg/busybox.sh" "$arch") ||
         die "build/pkg/busybox.sh $arch failed"
     bb=${bb%/bin}
@@ -350,7 +356,8 @@ player_files() {
     chmod 664 "$g/etc/passwd" "$g/etc/group"
     sudo -n awk -F: -v OFS=: '$2 == "" {$2 = "*"} {print}' "$u/rootfs/etc/shadow" > "$g/etc/shadow"
     chmod 600 "$g/etc/shadow"
-    for d in "$o/licenses" "$o/audio/$b/licenses" "$bt/licenses" "$mtp/licenses" "$adbd/licenses" "$mtd/licenses"; do
+    for d in "$o/licenses" "$o/audio/$b/licenses" "$bt/licenses" "$mtp/licenses" "$adbd/licenses" "$mtd/licenses" \
+        ${exf:+"$exf/licenses"}; do
         compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
         install -D -m 664 -t "$g/usr/share/doc/funeos/licenses" "$d"/*.txt
     done
@@ -542,7 +549,7 @@ launch_check() {
 }
 
 cmd_verify() {
-    local bad s92 p type mode from base want have got id web f mo inits bs reports rc
+    local bad s92 p type mode from base want have got id web f mo inits bs reports rc x
     t=$dir/verify
     [[ -f $out ]] || die "no $out, run build/$b/fw.sh pack"
     hook_kernel check
@@ -738,6 +745,13 @@ EOF
         ! sudo -n cmp -s "$t/rn/usr/sbin/$f" "$u/rootfs/usr/sbin/$f" || die "usr/sbin/$f is the stock one"
         echo "fw-$b: usr/sbin/$f mtd-utils $(sudo -n md5sum < "$t/rn/usr/sbin/$f" | cut -c1-32)"
     done
+    x=$("$repo/build/lib/trait.sh" "$b" kMkfsExfat) || die "no kMkfsExfat in the $b board facts"
+    if [[ -n $x ]]; then
+        sudo -n cmp -s "$t/rn$x" "$dir/gen$x" || die "${x#/} is not the build/pkg/exfatprogs.sh one"
+        echo "fw-$b: ${x#/} exfatprogs $(sudo -n md5sum < "$t/rn$x" | cut -c1-32)"
+    else
+        ! sudo -n test -e "$t/rn/usr/sbin/mkfs.exfat" || die "usr/sbin/mkfs.exfat in the image, kMkfsExfat is empty"
+    fi
     sudo -n cmp -s "$t/rn/bin/busybox" "$dir/gen/bin/busybox" || die "bin/busybox is not the build/pkg/busybox.sh one"
     ! sudo -n cmp -s "$t/rn/bin/busybox" "$u/rootfs/bin/busybox" || die "bin/busybox is the stock one"
     sudo -n python3 "$repo/build/lib/bblinks.py" "$t/rs" "$t/rn" || die "a stock busybox link does not reach an applet"

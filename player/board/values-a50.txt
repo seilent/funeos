@@ -255,6 +255,7 @@ trait kMkfsExcl 0
 trait kMkfsAlign 1
 trait kFatClusterCap 33554432
 trait kFormatK 0
+trait kMkfsExfat ""
 trait kUpdateKind None
 trait kUpdateFile "a50.upg"
 trait kUpdateOther ""

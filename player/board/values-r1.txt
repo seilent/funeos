@@ -253,6 +253,7 @@ trait kMkfsExcl 0
 trait kMkfsAlign 1
 trait kFatClusterCap 33554432
 trait kFormatK 1
+trait kMkfsExfat ""
 trait kUpdateKind V1Ota
 trait kUpdateFile "r1.upt"
 trait kUpdateOther "update.upt"

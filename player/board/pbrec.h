@@ -250,6 +250,7 @@ constexpr bool kMkfsExcl = false;
 constexpr bool kMkfsAlign = false;
 constexpr uint32_t kFatClusterCap = 32u << 20;
 constexpr bool kFormatK = false;
+constexpr char kMkfsExfat[] = "";
 constexpr UpdateKind kUpdateKind = UpdateKind::None;
 constexpr const char* kUpdateFile = "";
 constexpr const char* kUpdateOther = "";

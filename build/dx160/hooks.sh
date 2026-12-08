@@ -23,8 +23,10 @@ hook_kernel() {
         src)
             local l
             l=$(hook_kernel link "$1") || exit 1
-            realpath -e "$l" 2> /dev/null || die "no $l, the stock boot of firmware $1: run build/dx160/install.sh parts or" \
-                "set FUNEOS_DX160_PARTS for the dev unit's cut, FUNEOS_DX160_OTA for the dir of the OTA's boot.img"
+            realpath -e "$l" 2> /dev/null || die "no $l, the stock boot of firmware $1:" \
+                "point FUNEOS_DX160_PARTS at a dir with the dev unit's boot.img cut (build/dx160/install.sh parts" \
+                "writes it into $work/dx160-stock/dx160/parts) or FUNEOS_DX160_OTA at the dir of the OTA's boot.img," \
+                "each with its boot.img.sha256 beside it"
             ;;
         stock)
             local f p r v=${vendor%/}

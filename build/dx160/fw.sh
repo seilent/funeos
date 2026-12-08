@@ -29,8 +29,10 @@ usage: build/dx160/fw.sh rootfs
        build/dx160/fw.sh rows FW BOOT
        build/dx160/fw.sh seq FILE
 Firmware: each fw row set of build/dx160/kernel.txt is one accepted iBasso firmware. Its stock boot is
-\$FUNEOS_DX160_PARTS/boot.img (from parts: default \$FUNEOS_WORK/dx160/1.05.162, the dev unit's cut) or
-\$FUNEOS_DX160_OTA/boot.img (from ota: default \$FUNEOS_WORK/dx160/1.09.350, the OTA's boot), checked against its boot
+\$FUNEOS_DX160_PARTS/boot.img (from parts: default \$FUNEOS_WORK/dx160/1.05.162, the dev unit's
+cut, which build/dx160/install.sh parts writes into \$FUNEOS_WORK/dx160-stock/dx160/parts; the
+stock dir's dx160/1.05.162 links it beside its boot.img.sha256) or \$FUNEOS_DX160_OTA/boot.img
+(from ota: default \$FUNEOS_WORK/dx160/1.09.350, the OTA's boot), checked against its boot
 row; its kernel and second are cut from it and checked against their rows, and the second's patched rk-kernel.dtb
 against its dtb row. Stock vendor files: from \$FUNEOS_DX160_VENDOR (default \$FUNEOS_WORK/dx160/vendor, the OTA's
 vendor tree), each checked against its build/dx160/vendor.txt row and placed at its image path. Before its first step

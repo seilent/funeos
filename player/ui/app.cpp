@@ -9817,16 +9817,26 @@ void App::pl_tick(int64_t now)
 namespace {
 
 void note_rows(const std::vector<FwChange>& cs, std::vector<std::string>& lines, std::vector<bool>& gaps,
-               const std::string& shown = "")
+               std::vector<bool>& splits, const std::string& shown = "", bool package = false)
 {
+    static const std::initializer_list<std::pair<const char*, bool>> kinds = {FUNEOS_KINDS};
     for (const FwChange& c : cs) {
         if (!lines.empty() || c.version != shown) {
+            auto k = std::find_if(kinds.begin(), kinds.end(),
+                                  [&](const std::pair<const char*, bool>& p) { return c.version == p.first; });
             gaps.push_back(!lines.empty());
-            lines.push_back("fune " + c.version);
+            splits.push_back(true);
+            if (package || (k != kinds.end() && k->second))
+                lines.push_back("fune " + c.version + ", player update");
+            else if (k != kinds.end())
+                lines.push_back("fune " + c.version + ", firmware");
+            else
+                lines.push_back("fune " + c.version);
         }
         for (const std::string& l : c.lines) {
             lines.push_back(l);
             gaps.push_back(false);
+            splits.push_back(false);
         }
     }
 }
@@ -9836,18 +9846,18 @@ void note_rows(const std::vector<FwChange>& cs, std::vector<std::string>& lines,
 void App::fw_notes(const FwImage& m)
 {
     std::vector<std::string> lines;
-    std::vector<bool> gaps;
+    std::vector<bool> gaps, splits;
     if (m.package || (m.cls == FwClass::Signed && !m.damaged))
-        note_rows(fw_changes_since(m.changes, version_), lines, gaps, m.version);
+        note_rows(fw_changes_since(m.changes, version_), lines, gaps, splits, m.version, m.package);
     if (!lines.empty())
-        menu_.notes(std::move(lines), std::move(gaps));
+        menu_.notes(std::move(lines), std::move(gaps), std::move(splits));
 }
 
 void App::open_news(int64_t now)
 {
     std::vector<std::string> lines;
-    std::vector<bool> gaps;
-    note_rows(news_, lines, gaps);
+    std::vector<bool> gaps, splits;
+    note_rows(news_, lines, gaps, splits);
     sheet_ = SheetTarget{};
     sheet_.info = true;
     sheet_.title = "what's new";
@@ -9856,6 +9866,7 @@ void App::open_news(int64_t now)
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, true, -1, false);
     menu_.mixed_rows(std::vector<bool>(lines.size(), true));
     menu_.gap_rows(std::move(gaps));
+    menu_.split_rows(std::move(splits));
     over_closing_ = false;
     over_moving_ = over_dirty_ = true;
     over_start_ = now;

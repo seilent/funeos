@@ -63,10 +63,24 @@ version=${FUNEOS_VERSION:-dev}
 [[ $version =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "build.sh: FUNEOS_VERSION $version, want [A-Za-z0-9._+-]" >&2; exit 2; }
 ((lsmode)) || [[ ($board != a30 && $board != a40 && $board != a50) || $version == dev ]] ||
     { echo "build.sh: BOARD=$board builds only as dev, for no image or release, not FUNEOS_VERSION $version" >&2; exit 2; }
-rules=@rules art_rules=@artrules
+rules=@rules art_rules=@artrules kinds=@kinds
 if ((lsmode == 0)); then
     rules=$("$here/tools/rulesid.sh" "$here")
     art_rules=$("$here/tools/rulesid.sh" "$here" art)
+    [[ -f $repo/build/release/kinds.txt ]] || { echo "build.sh: no build/release/kinds.txt" >&2; exit 2; }
+    kinds=
+    declare -A kseen=()
+    mapfile -t krows < "$repo/build/release/kinds.txt"
+    for kn in "${!krows[@]}"; do
+        [[ ${krows[kn]} =~ ^([A-Za-z0-9_+][A-Za-z0-9._+-]{0,63})\ (image|player)$ && ${krows[kn]} != *..* ]] ||
+            { echo "build.sh: build/release/kinds.txt:$((kn + 1)): want <version> image or <version> player" >&2; exit 2; }
+        [[ -z ${kseen[${BASH_REMATCH[1]}]:-} ]] ||
+            { echo "build.sh: build/release/kinds.txt:$((kn + 1)): ${BASH_REMATCH[1]} twice" >&2; exit 2; }
+        kseen[${BASH_REMATCH[1]}]=1
+        kp=false
+        [[ ${BASH_REMATCH[2]} == image ]] || kp=true
+        kinds+="{\"${BASH_REMATCH[1]}\",$kp},"
+    done
 fi
 shots_on=${FUNEOS_SHOTS:-1}
 [[ $shots_on == 0 || $shots_on == 1 ]] || { echo "build.sh: FUNEOS_SHOTS $shots_on, want 0 or 1" >&2; exit 2; }
@@ -1037,6 +1051,7 @@ compile() {
         [[ $s == con/proto.cpp ]] && extra=("${sflags[@]}" -I"$out/sig")
         [[ $s == svc/floor.cpp ]] && extra=(-I"$out/sig")
         [[ $s == app/main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"" -DFUNEOS_SEQ=$seq)
+        [[ $s == ui/app.cpp ]] && extra=("-DFUNEOS_KINDS=$kinds")
         [[ $s == app/rescue_main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
         [[ $s == tools/gltest.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
         [[ $s == net/clock.cpp && -n $build_utc ]] && extra=("-DFUNEOS_BUILD_UTC=$build_utc")

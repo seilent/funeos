@@ -50,10 +50,11 @@ public:
     void path_rows(std::vector<bool> paths) { paths_ = std::move(paths); }
     void split_rows(std::vector<bool> splits) { splits_ = std::move(splits); }
     void gap_rows(std::vector<bool> gaps) { gaps_ = std::move(gaps); }
-    void notes(std::vector<std::string> lines, std::vector<bool> gaps)
+    void notes(std::vector<std::string> lines, std::vector<bool> gaps, std::vector<bool> splits = {})
     {
         notes_ = std::move(lines);
         note_gaps_ = std::move(gaps);
+        note_splits_ = std::move(splits);
         notes_first_ = notes_max_ = 0;
     }
     bool has_notes() const { return !notes_.empty(); }
@@ -146,7 +147,7 @@ private:
     int mixed_row_ = -1, lead_ = 0, mark_ = -1, edit_ = -1;
     bool cells_ = false;
     std::vector<std::string> values_;
-    std::vector<bool> mixed_, paths_, splits_, gaps_, note_gaps_;
+    std::vector<bool> mixed_, paths_, splits_, gaps_, note_gaps_, note_splits_;
     std::vector<std::string> wraps_, subs_, notes_;
     int notes_first_ = 0, notes_max_ = 0, notes_h_ = 0, fixed_h_ = 0;
     std::vector<uint32_t> swatches_;

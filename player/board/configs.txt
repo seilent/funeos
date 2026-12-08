@@ -178,7 +178,7 @@ v1-host o @out/host/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 v1-host o @out/host/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 v1-host o @out/host/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 v1-host o @out/host/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-v1-host o @out/host/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+v1-host o @out/host/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 v1-host o @out/host/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 v1-host o @out/host/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 v1-host o @out/host/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -689,7 +689,7 @@ v1-asan o @out/asan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 v1-asan o @out/asan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 v1-asan o @out/asan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 v1-asan o @out/asan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-v1-asan o @out/asan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+v1-asan o @out/asan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 v1-asan o @out/asan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 v1-asan o @out/asan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 v1-asan o @out/asan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -1038,7 +1038,7 @@ v1-tsan o @out/tsan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 v1-tsan o @out/tsan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 v1-tsan o @out/tsan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 v1-tsan o @out/tsan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-v1-tsan o @out/tsan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+v1-tsan o @out/tsan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 v1-tsan o @out/tsan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 v1-tsan o @out/tsan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 v1-tsan o @out/tsan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -1392,7 +1392,7 @@ v1-mips o @out/mips/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 v1-mips o @out/mips/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 v1-mips o @out/mips/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 v1-mips o @out/mips/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-v1-mips o @out/mips/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
+v1-mips o @out/mips/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -c @repo/player/ui/app.cpp
 v1-mips o @out/mips/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 v1-mips o @out/mips/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 v1-mips o @out/mips/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -1588,7 +1588,7 @@ v1-mips-rel o @out/mips/obj/app_main.cpp.o @cache/mips32el--musl--stable-2026.08
 v1-mips-rel o @out/mips/obj/app_rescue_main.cpp.o @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_V1 -DFD_NET=1 -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="v0.0.1" -c @repo/player/app/rescue_main.cpp
 v1-mips-testkey f @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_V1 -DFD_NET=1 -I@cache/src/mbedtls-3.6.7/include -iquote @repo/player/net -DMBEDTLS_CONFIG_FILE="funeos_net_mbedtls.h" -DFD_GCM_LARGE=1 -I@out/sig -DFD_NET_TEST=0 -DFUNEOS_SEQ=0 -DFD_SIG_TESTKEY -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include
 v1-mips-testkey o @out/mips/obj/sig0_sig.cpp.o = -c @repo/player/sig/sig.cpp
-v1-mips-hooks f @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_V1 -DFD_NET=1 -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFD_WEB_HOOKS
+v1-mips-hooks f @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_V1 -DFD_NET=1 -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS
 v1-mips-hooks o @out/mips/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
 v1-mips-hooks o @out/mips/obj/app_main.cpp.o @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_V1 -DFD_NET=1 -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="dev" -DFUNEOS_SEQ=0 -DFD_WEB_HOOKS -c @repo/player/app/main.cpp
 r1-facts f g++ -std=c++17 -Wall -Wextra -Werror=switch -DFD_BOARD_R1
@@ -1771,7 +1771,7 @@ r1-host o @out/host/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 r1-host o @out/host/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 r1-host o @out/host/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 r1-host o @out/host/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-r1-host o @out/host/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+r1-host o @out/host/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 r1-host o @out/host/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 r1-host o @out/host/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 r1-host o @out/host/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -2119,7 +2119,7 @@ r1-asan o @out/asan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 r1-asan o @out/asan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 r1-asan o @out/asan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 r1-asan o @out/asan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-r1-asan o @out/asan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+r1-asan o @out/asan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 r1-asan o @out/asan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 r1-asan o @out/asan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 r1-asan o @out/asan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -2467,7 +2467,7 @@ r1-tsan o @out/tsan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 r1-tsan o @out/tsan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 r1-tsan o @out/tsan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 r1-tsan o @out/tsan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-r1-tsan o @out/tsan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+r1-tsan o @out/tsan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 r1-tsan o @out/tsan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 r1-tsan o @out/tsan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 r1-tsan o @out/tsan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -2820,7 +2820,7 @@ r1-mips o @out/mips/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 r1-mips o @out/mips/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 r1-mips o @out/mips/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 r1-mips o @out/mips/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-r1-mips o @out/mips/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
+r1-mips o @out/mips/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -c @repo/player/ui/app.cpp
 r1-mips o @out/mips/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 r1-mips o @out/mips/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 r1-mips o @out/mips/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -3015,7 +3015,7 @@ r1-mips-rel o @out/mips/obj/app_main.cpp.o @cache/mips32el--musl--stable-2026.08
 r1-mips-rel o @out/mips/obj/app_rescue_main.cpp.o @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_R1 -DFD_NET=1 -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="v0.0.1" -c @repo/player/app/rescue_main.cpp
 r1-mips-testkey f @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_R1 -DFD_NET=1 -I@cache/src/mbedtls-3.6.7/include -iquote @repo/player/net -DMBEDTLS_CONFIG_FILE="funeos_net_mbedtls.h" -DFD_GCM_LARGE=1 -I@out/sig -DFD_NET_TEST=0 -DFUNEOS_SEQ=0 -DFD_SIG_TESTKEY -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include
 r1-mips-testkey o @out/mips/obj/sig0_sig.cpp.o = -c @repo/player/sig/sig.cpp
-r1-mips-hooks f @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_R1 -DFD_NET=1 -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFD_WEB_HOOKS
+r1-mips-hooks f @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_R1 -DFD_NET=1 -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS
 r1-mips-hooks o @out/mips/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
 r1-mips-hooks o @out/mips/obj/app_main.cpp.o @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_R1 -DFD_NET=1 -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="dev" -DFUNEOS_SEQ=0 -DFD_WEB_HOOKS -c @repo/player/app/main.cpp
 a105-facts f g++ -std=c++17 -Wall -Wextra -Werror=switch -DFD_BOARD_A105
@@ -3230,7 +3230,7 @@ a105-host o @out/host/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 a105-host o @out/host/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 a105-host o @out/host/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 a105-host o @out/host/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-a105-host o @out/host/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+a105-host o @out/host/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 a105-host o @out/host/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 a105-host o @out/host/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 a105-host o @out/host/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -3650,7 +3650,7 @@ a105-asan o @out/asan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 a105-asan o @out/asan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 a105-asan o @out/asan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 a105-asan o @out/asan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-a105-asan o @out/asan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+a105-asan o @out/asan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 a105-asan o @out/asan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 a105-asan o @out/asan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 a105-asan o @out/asan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -4070,7 +4070,7 @@ a105-tsan o @out/tsan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 a105-tsan o @out/tsan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 a105-tsan o @out/tsan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 a105-tsan o @out/tsan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-a105-tsan o @out/tsan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+a105-tsan o @out/tsan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 a105-tsan o @out/tsan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 a105-tsan o @out/tsan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 a105-tsan o @out/tsan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -4498,7 +4498,7 @@ a105-a64 o @out/a64/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 a105-a64 o @out/a64/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 a105-a64 o @out/a64/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 a105-a64 o @out/a64/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-a105-a64 o @out/a64/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
+a105-a64 o @out/a64/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -c @repo/player/ui/app.cpp
 a105-a64 o @out/a64/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 a105-a64 o @out/a64/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 a105-a64 o @out/a64/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -4739,7 +4739,7 @@ a105-a64-rel o @out/a64/obj/app_main.cpp.o @cache/aarch64--musl--stable-2026.08-
 a105-a64-rel o @out/a64/obj/tools_gltest.cpp.o @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A105 -DFD_NET=1 -I@out/gen -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="v0.0.1" -c @repo/player/tools/gltest.cpp
 a105-a64-testkey f @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A105 -DFD_NET=1 -I@out/gen -I@cache/src/mbedtls-3.6.7/include -iquote @repo/player/net -DMBEDTLS_CONFIG_FILE="funeos_net_mbedtls.h" -DFD_GCM_LARGE=1 -I@out/sig -DFD_NET_TEST=0 -DFUNEOS_SEQ=0 -DFD_SIG_TESTKEY -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include
 a105-a64-testkey o @out/a64/obj/sig0_sig.cpp.o = -c @repo/player/sig/sig.cpp
-a105-a64-hooks f @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A105 -DFD_NET=1 -I@out/gen -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFD_WEB_HOOKS
+a105-a64-hooks f @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A105 -DFD_NET=1 -I@out/gen -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS
 a105-a64-hooks o @out/a64/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
 a105-a64-hooks o @out/a64/obj/app_main.cpp.o @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A105 -DFD_NET=1 -I@out/gen -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="dev" -DFUNEOS_SEQ=0 -DFD_WEB_HOOKS -c @repo/player/app/main.cpp
 a105-a64-fwtest f @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A105 -DFD_NET=1 -I@out/gen -I@cache/src/mbedtls-3.6.7/include -iquote @repo/player/net -DMBEDTLS_CONFIG_FILE="funeos_net_mbedtls.h" -DFD_GCM_LARGE=1 -I@out/sig -DFD_NET_TEST=0 -DFUNEOS_SEQ=0 -DFD_SIG_FWTEST -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include
@@ -4937,7 +4937,7 @@ pb-host o @out/host/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 pb-host o @out/host/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 pb-host o @out/host/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 pb-host o @out/host/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-pb-host o @out/host/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+pb-host o @out/host/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 pb-host o @out/host/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 pb-host o @out/host/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 pb-host o @out/host/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -5250,7 +5250,7 @@ pb-asan o @out/asan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 pb-asan o @out/asan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 pb-asan o @out/asan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 pb-asan o @out/asan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-pb-asan o @out/asan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+pb-asan o @out/asan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 pb-asan o @out/asan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 pb-asan o @out/asan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 pb-asan o @out/asan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -5563,7 +5563,7 @@ pb-tsan o @out/tsan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 pb-tsan o @out/tsan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 pb-tsan o @out/tsan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 pb-tsan o @out/tsan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-pb-tsan o @out/tsan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+pb-tsan o @out/tsan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 pb-tsan o @out/tsan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 pb-tsan o @out/tsan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 pb-tsan o @out/tsan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -5881,7 +5881,7 @@ pb-a64g o @out/a64g/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 pb-a64g o @out/a64g/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 pb-a64g o @out/a64g/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 pb-a64g o @out/a64g/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-pb-a64g o @out/a64g/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
+pb-a64g o @out/a64g/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -c @repo/player/ui/app.cpp
 pb-a64g o @out/a64g/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 pb-a64g o @out/a64g/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 pb-a64g o @out/a64g/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -6014,7 +6014,7 @@ pb-a64g-rel o @out/a64g/obj/sig0_sig.cpp.o = -c @repo/player/sig/sig.cpp
 pb-a64g-rel o @out/a64g/obj/app_main.cpp.o @cache/aarch64--glibc--stable-2025.08-1/bin/aarch64-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_PB -DFD_NET=0 -I@cache/wl/wayland-1.23.1-xdg-1.41-wlr-1106a4a1-pt-1.41-expat-2.9.0 -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics --sysroot=@cache/fedora44-a64-d3adaa96ffb7fa98 -Wl,-rpath-link,@cache/fedora44-a64-d3adaa96ffb7fa98/usr/lib64 -static-libstdc++ -static-libgcc -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/include/dbus-1.0 -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="v0.0.1" -DFUNEOS_SEQ=1 -c @repo/player/app/main.cpp
 pb-a64g-testkey f @cache/aarch64--glibc--stable-2025.08-1/bin/aarch64-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_PB -DFD_NET=0 -I@cache/wl/wayland-1.23.1-xdg-1.41-wlr-1106a4a1-pt-1.41-expat-2.9.0 -I@cache/src/mbedtls-3.6.7/include -iquote @repo/player/sig -DMBEDTLS_CONFIG_FILE="mbedtls_sig_config.h" -I@out/sig -DFD_NET_TEST=0 -DFUNEOS_SEQ=0 -DFD_SIG_TESTKEY -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics --sysroot=@cache/fedora44-a64-d3adaa96ffb7fa98 -Wl,-rpath-link,@cache/fedora44-a64-d3adaa96ffb7fa98/usr/lib64 -static-libstdc++ -static-libgcc -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/include/dbus-1.0 -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/@lib/dbus-1.0/include
 pb-a64g-testkey o @out/a64g/obj/sig0_sig.cpp.o = -c @repo/player/sig/sig.cpp
-pb-a64g-hooks f @cache/aarch64--glibc--stable-2025.08-1/bin/aarch64-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_PB -DFD_NET=0 -I@cache/wl/wayland-1.23.1-xdg-1.41-wlr-1106a4a1-pt-1.41-expat-2.9.0 -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics --sysroot=@cache/fedora44-a64-d3adaa96ffb7fa98 -Wl,-rpath-link,@cache/fedora44-a64-d3adaa96ffb7fa98/usr/lib64 -static-libstdc++ -static-libgcc -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/include/dbus-1.0 -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/@lib/dbus-1.0/include -DFD_WEB_HOOKS
+pb-a64g-hooks f @cache/aarch64--glibc--stable-2025.08-1/bin/aarch64-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_PB -DFD_NET=0 -I@cache/wl/wayland-1.23.1-xdg-1.41-wlr-1106a4a1-pt-1.41-expat-2.9.0 -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics --sysroot=@cache/fedora44-a64-d3adaa96ffb7fa98 -Wl,-rpath-link,@cache/fedora44-a64-d3adaa96ffb7fa98/usr/lib64 -static-libstdc++ -static-libgcc -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/include/dbus-1.0 -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/@lib/dbus-1.0/include -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS
 pb-a64g-hooks o @out/a64g/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
 pb-a64g-hooks o @out/a64g/obj/app_main.cpp.o @cache/aarch64--glibc--stable-2025.08-1/bin/aarch64-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_PB -DFD_NET=0 -I@cache/wl/wayland-1.23.1-xdg-1.41-wlr-1106a4a1-pt-1.41-expat-2.9.0 -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics --sysroot=@cache/fedora44-a64-d3adaa96ffb7fa98 -Wl,-rpath-link,@cache/fedora44-a64-d3adaa96ffb7fa98/usr/lib64 -static-libstdc++ -static-libgcc -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/include/dbus-1.0 -I@cache/fedora44-a64-d3adaa96ffb7fa98/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="dev" -DFUNEOS_SEQ=0 -DFD_WEB_HOOKS -c @repo/player/app/main.cpp
 pbrec-facts f g++ -std=c++17 -Wall -Wextra -Werror=switch -DFD_BOARD_PBREC
@@ -6388,7 +6388,7 @@ dx160-host o @out/host/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 dx160-host o @out/host/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 dx160-host o @out/host/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 dx160-host o @out/host/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-dx160-host o @out/host/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+dx160-host o @out/host/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 dx160-host o @out/host/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 dx160-host o @out/host/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 dx160-host o @out/host/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -6756,7 +6756,7 @@ dx160-asan o @out/asan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 dx160-asan o @out/asan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 dx160-asan o @out/asan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 dx160-asan o @out/asan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-dx160-asan o @out/asan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+dx160-asan o @out/asan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 dx160-asan o @out/asan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 dx160-asan o @out/asan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 dx160-asan o @out/asan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -7124,7 +7124,7 @@ dx160-tsan o @out/tsan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 dx160-tsan o @out/tsan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 dx160-tsan o @out/tsan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 dx160-tsan o @out/tsan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-dx160-tsan o @out/tsan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+dx160-tsan o @out/tsan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 dx160-tsan o @out/tsan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 dx160-tsan o @out/tsan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 dx160-tsan o @out/tsan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -7498,7 +7498,7 @@ dx160-a64 o @out/a64/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 dx160-a64 o @out/a64/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 dx160-a64 o @out/a64/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 dx160-a64 o @out/a64/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-dx160-a64 o @out/a64/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
+dx160-a64 o @out/a64/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -c @repo/player/ui/app.cpp
 dx160-a64 o @out/a64/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 dx160-a64 o @out/a64/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 dx160-a64 o @out/a64/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -7714,7 +7714,7 @@ dx160-a64-rel o @out/a64/obj/app_main.cpp.o @cache/aarch64--musl--stable-2026.08
 dx160-a64-rel o @out/a64/obj/tools_gltest.cpp.o @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_DX160 -DFD_NET=1 -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="v0.0.1" -c @repo/player/tools/gltest.cpp
 dx160-a64-testkey f @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_DX160 -DFD_NET=1 -I@cache/src/mbedtls-3.6.7/include -iquote @repo/player/net -DMBEDTLS_CONFIG_FILE="funeos_net_mbedtls.h" -DFD_GCM_LARGE=1 -I@out/sig -DFD_NET_TEST=0 -DFUNEOS_SEQ=0 -DFD_SIG_TESTKEY -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include
 dx160-a64-testkey o @out/a64/obj/sig0_sig.cpp.o = -c @repo/player/sig/sig.cpp
-dx160-a64-hooks f @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_DX160 -DFD_NET=1 -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFD_WEB_HOOKS
+dx160-a64-hooks f @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_DX160 -DFD_NET=1 -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS
 dx160-a64-hooks o @out/a64/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
 dx160-a64-hooks o @out/a64/obj/app_main.cpp.o @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_DX160 -DFD_NET=1 -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="dev" -DFUNEOS_SEQ=0 -DFD_WEB_HOOKS -c @repo/player/app/main.cpp
 a30-facts f g++ -std=c++17 -Wall -Wextra -Werror=switch -DFD_BOARD_A30
@@ -7907,7 +7907,7 @@ a30-host o @out/host/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 a30-host o @out/host/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 a30-host o @out/host/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 a30-host o @out/host/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-a30-host o @out/host/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+a30-host o @out/host/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 a30-host o @out/host/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 a30-host o @out/host/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 a30-host o @out/host/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -8222,7 +8222,7 @@ a30-asan o @out/asan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 a30-asan o @out/asan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 a30-asan o @out/asan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 a30-asan o @out/asan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-a30-asan o @out/asan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+a30-asan o @out/asan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 a30-asan o @out/asan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 a30-asan o @out/asan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 a30-asan o @out/asan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -8537,7 +8537,7 @@ a30-tsan o @out/tsan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 a30-tsan o @out/tsan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 a30-tsan o @out/tsan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 a30-tsan o @out/tsan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-a30-tsan o @out/tsan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+a30-tsan o @out/tsan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 a30-tsan o @out/tsan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 a30-tsan o @out/tsan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 a30-tsan o @out/tsan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -8857,7 +8857,7 @@ a30-a32 o @out/a32/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 a30-a32 o @out/a32/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 a30-a32 o @out/a32/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 a30-a32 o @out/a32/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-a30-a32 o @out/a32/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
+a30-a32 o @out/a32/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -c @repo/player/ui/app.cpp
 a30-a32 o @out/a32/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 a30-a32 o @out/a32/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 a30-a32 o @out/a32/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -9000,7 +9000,7 @@ a30-a32-rel o @out/a32/obj/sig0_sig.cpp.o = -c @repo/player/sig/sig.cpp
 a30-a32-rel o @out/a32/obj/app_main.cpp.o @cache/armv7-eabihf--musl--stable-2026.08-1/bin/arm-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A30 -DFD_NET=0 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="v0.0.1" -DFUNEOS_SEQ=1 -c @repo/player/app/main.cpp
 a30-a32-testkey f @cache/armv7-eabihf--musl--stable-2026.08-1/bin/arm-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A30 -DFD_NET=0 -I@cache/src/mbedtls-3.6.7/include -iquote @repo/player/sig -DMBEDTLS_CONFIG_FILE="mbedtls_sig_config.h" -I@out/sig -DFD_NET_TEST=0 -DFUNEOS_SEQ=0 -DFD_SIG_TESTKEY -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include
 a30-a32-testkey o @out/a32/obj/sig0_sig.cpp.o = -c @repo/player/sig/sig.cpp
-a30-a32-hooks f @cache/armv7-eabihf--musl--stable-2026.08-1/bin/arm-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A30 -DFD_NET=0 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFD_WEB_HOOKS
+a30-a32-hooks f @cache/armv7-eabihf--musl--stable-2026.08-1/bin/arm-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A30 -DFD_NET=0 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS
 a30-a32-hooks o @out/a32/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
 a30-a32-hooks o @out/a32/obj/app_main.cpp.o @cache/armv7-eabihf--musl--stable-2026.08-1/bin/arm-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A30 -DFD_NET=0 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="dev" -DFUNEOS_SEQ=0 -DFD_WEB_HOOKS -c @repo/player/app/main.cpp
 a40-facts f g++ -std=c++17 -Wall -Wextra -Werror=switch -DFD_BOARD_A40
@@ -9193,7 +9193,7 @@ a40-host o @out/host/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 a40-host o @out/host/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 a40-host o @out/host/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 a40-host o @out/host/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-a40-host o @out/host/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+a40-host o @out/host/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 a40-host o @out/host/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 a40-host o @out/host/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 a40-host o @out/host/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -9508,7 +9508,7 @@ a40-asan o @out/asan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 a40-asan o @out/asan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 a40-asan o @out/asan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 a40-asan o @out/asan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-a40-asan o @out/asan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+a40-asan o @out/asan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 a40-asan o @out/asan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 a40-asan o @out/asan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 a40-asan o @out/asan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -9823,7 +9823,7 @@ a40-tsan o @out/tsan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 a40-tsan o @out/tsan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 a40-tsan o @out/tsan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 a40-tsan o @out/tsan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-a40-tsan o @out/tsan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+a40-tsan o @out/tsan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 a40-tsan o @out/tsan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 a40-tsan o @out/tsan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 a40-tsan o @out/tsan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -10143,7 +10143,7 @@ a40-a32 o @out/a32/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 a40-a32 o @out/a32/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 a40-a32 o @out/a32/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 a40-a32 o @out/a32/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-a40-a32 o @out/a32/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
+a40-a32 o @out/a32/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -c @repo/player/ui/app.cpp
 a40-a32 o @out/a32/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 a40-a32 o @out/a32/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 a40-a32 o @out/a32/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -10285,7 +10285,7 @@ a40-a32-rel o @out/a32/obj/sig0_sig.cpp.o = -c @repo/player/sig/sig.cpp
 a40-a32-rel o @out/a32/obj/app_main.cpp.o @cache/armv7-eabihf--musl--stable-2026.08-1/bin/arm-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A40 -DFD_NET=0 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="v0.0.1" -DFUNEOS_SEQ=1 -c @repo/player/app/main.cpp
 a40-a32-testkey f @cache/armv7-eabihf--musl--stable-2026.08-1/bin/arm-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A40 -DFD_NET=0 -I@cache/src/mbedtls-3.6.7/include -iquote @repo/player/sig -DMBEDTLS_CONFIG_FILE="mbedtls_sig_config.h" -I@out/sig -DFD_NET_TEST=0 -DFUNEOS_SEQ=0 -DFD_SIG_TESTKEY -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include
 a40-a32-testkey o @out/a32/obj/sig0_sig.cpp.o = -c @repo/player/sig/sig.cpp
-a40-a32-hooks f @cache/armv7-eabihf--musl--stable-2026.08-1/bin/arm-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A40 -DFD_NET=0 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFD_WEB_HOOKS
+a40-a32-hooks f @cache/armv7-eabihf--musl--stable-2026.08-1/bin/arm-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A40 -DFD_NET=0 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS
 a40-a32-hooks o @out/a32/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
 a40-a32-hooks o @out/a32/obj/app_main.cpp.o @cache/armv7-eabihf--musl--stable-2026.08-1/bin/arm-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A40 -DFD_NET=0 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="dev" -DFUNEOS_SEQ=0 -DFD_WEB_HOOKS -c @repo/player/app/main.cpp
 a50-facts f g++ -std=c++17 -Wall -Wextra -Werror=switch -DFD_BOARD_A50
@@ -10478,7 +10478,7 @@ a50-host o @out/host/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 a50-host o @out/host/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 a50-host o @out/host/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 a50-host o @out/host/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-a50-host o @out/host/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+a50-host o @out/host/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 a50-host o @out/host/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 a50-host o @out/host/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 a50-host o @out/host/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -10793,7 +10793,7 @@ a50-asan o @out/asan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 a50-asan o @out/asan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 a50-asan o @out/asan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 a50-asan o @out/asan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-a50-asan o @out/asan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+a50-asan o @out/asan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 a50-asan o @out/asan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 a50-asan o @out/asan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 a50-asan o @out/asan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -11108,7 +11108,7 @@ a50-tsan o @out/tsan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 a50-tsan o @out/tsan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 a50-tsan o @out/tsan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 a50-tsan o @out/tsan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-a50-tsan o @out/tsan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+a50-tsan o @out/tsan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 a50-tsan o @out/tsan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 a50-tsan o @out/tsan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 a50-tsan o @out/tsan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -11428,7 +11428,7 @@ a50-a32 o @out/a32/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 a50-a32 o @out/a32/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 a50-a32 o @out/a32/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 a50-a32 o @out/a32/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-a50-a32 o @out/a32/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
+a50-a32 o @out/a32/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -c @repo/player/ui/app.cpp
 a50-a32 o @out/a32/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 a50-a32 o @out/a32/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 a50-a32 o @out/a32/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -11570,7 +11570,7 @@ a50-a32-rel o @out/a32/obj/sig0_sig.cpp.o = -c @repo/player/sig/sig.cpp
 a50-a32-rel o @out/a32/obj/app_main.cpp.o @cache/armv7-eabihf--musl--stable-2026.08-1/bin/arm-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A50 -DFD_NET=0 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="v0.0.1" -DFUNEOS_SEQ=1 -c @repo/player/app/main.cpp
 a50-a32-testkey f @cache/armv7-eabihf--musl--stable-2026.08-1/bin/arm-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A50 -DFD_NET=0 -I@cache/src/mbedtls-3.6.7/include -iquote @repo/player/sig -DMBEDTLS_CONFIG_FILE="mbedtls_sig_config.h" -I@out/sig -DFD_NET_TEST=0 -DFUNEOS_SEQ=0 -DFD_SIG_TESTKEY -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include
 a50-a32-testkey o @out/a32/obj/sig0_sig.cpp.o = -c @repo/player/sig/sig.cpp
-a50-a32-hooks f @cache/armv7-eabihf--musl--stable-2026.08-1/bin/arm-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A50 -DFD_NET=0 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFD_WEB_HOOKS
+a50-a32-hooks f @cache/armv7-eabihf--musl--stable-2026.08-1/bin/arm-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A50 -DFD_NET=0 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS
 a50-a32-hooks o @out/a32/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
 a50-a32-hooks o @out/a32/obj/app_main.cpp.o @cache/armv7-eabihf--musl--stable-2026.08-1/bin/arm-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_A50 -DFD_NET=0 -mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="dev" -DFUNEOS_SEQ=0 -DFD_WEB_HOOKS -c @repo/player/app/main.cpp
 ap80-facts f g++ -std=c++17 -Wall -Wextra -Werror=switch
@@ -11763,7 +11763,7 @@ ap80-host o @out/host/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 ap80-host o @out/host/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 ap80-host o @out/host/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 ap80-host o @out/host/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-ap80-host o @out/host/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+ap80-host o @out/host/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 ap80-host o @out/host/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 ap80-host o @out/host/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 ap80-host o @out/host/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -12065,7 +12065,7 @@ ap80-asan o @out/asan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 ap80-asan o @out/asan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 ap80-asan o @out/asan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 ap80-asan o @out/asan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-ap80-asan o @out/asan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+ap80-asan o @out/asan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 ap80-asan o @out/asan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 ap80-asan o @out/asan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 ap80-asan o @out/asan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -12367,7 +12367,7 @@ ap80-tsan o @out/tsan/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 ap80-tsan o @out/tsan/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 ap80-tsan o @out/tsan/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 ap80-tsan o @out/tsan/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-ap80-tsan o @out/tsan/obj/ui_app.cpp.o = -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
+ap80-tsan o @out/tsan/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS -c @repo/player/ui/app.cpp
 ap80-tsan o @out/tsan/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 ap80-tsan o @out/tsan/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 ap80-tsan o @out/tsan/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -12674,7 +12674,7 @@ ap80-mips o @out/mips/obj/sys_usb.cpp.o = -c @repo/player/sys/usb.cpp
 ap80-mips o @out/mips/obj/ui_accent.cpp.o = -c @repo/player/ui/accent.cpp
 ap80-mips o @out/mips/obj/ui_palette.cpp.o = -c @repo/player/ui/palette.cpp
 ap80-mips o @out/mips/obj/ui_albcol.cpp.o = -c @repo/player/ui/albcol.cpp
-ap80-mips o @out/mips/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
+ap80-mips o @out/mips/obj/ui_app.cpp.o = -DFUNEOS_KINDS=@kinds -c @repo/player/ui/app.cpp
 ap80-mips o @out/mips/obj/ui_btpage.cpp.o = -c @repo/player/ui/btpage.cpp
 ap80-mips o @out/mips/obj/ui_btstate.cpp.o = -c @repo/player/ui/btstate.cpp
 ap80-mips o @out/mips/obj/ui_detail.cpp.o = -c @repo/player/ui/detail.cpp
@@ -12798,7 +12798,7 @@ ap80-mips-rel o @out/mips/obj/sig0_sig.cpp.o = -c @repo/player/sig/sig.cpp
 ap80-mips-rel o @out/mips/obj/app_main.cpp.o @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_NET=0 -DFD_MIP_X888 -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="v0.0.1" -DFUNEOS_SEQ=1 -c @repo/player/app/main.cpp
 ap80-mips-testkey f @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_NET=0 -DFD_MIP_X888 -I@cache/src/mbedtls-3.6.7/include -iquote @repo/player/sig -DMBEDTLS_CONFIG_FILE="mbedtls_sig_config.h" -I@out/sig -DFD_NET_TEST=0 -DFUNEOS_SEQ=0 -DFD_SIG_TESTKEY -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include
 ap80-mips-testkey o @out/mips/obj/sig0_sig.cpp.o = -c @repo/player/sig/sig.cpp
-ap80-mips-hooks f @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_NET=0 -DFD_MIP_X888 -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFD_WEB_HOOKS
+ap80-mips-hooks f @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_NET=0 -DFD_MIP_X888 -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_KINDS=@kinds -DFD_WEB_HOOKS
 ap80-mips-hooks o @out/mips/obj/ui_app.cpp.o = -c @repo/player/ui/app.cpp
 ap80-mips-hooks o @out/mips/obj/app_main.cpp.o @cache/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_NET=0 -DFD_MIP_X888 -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -DFUNEOS_VERSION="dev" -DFUNEOS_SEQ=0 -DFD_WEB_HOOKS -c @repo/player/app/main.cpp
 audio-v1-gen f g++ -std=c++17 -O2 -Wall -Wextra -I@repo/player/audio/src

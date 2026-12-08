@@ -1987,6 +1987,8 @@ public:
     bool black_owed() const { return off_ && (black_pending_ || black_posted_); }
     void enter_power_off(bool update, int64_t now);
     bool power_shown() const { return po_; }
+    bool power_owed() const { return po_ && over_ != Over::Volume && (page_full_ || backend_.due()); }
+    bool holds_down() const { return backend_.holds_down(); }
     bool power_update() const { return po_update_; }
     bool rt_heavy() const;
     void set_rt_give(std::function<void()> f) { rt_give_ = std::move(f); }

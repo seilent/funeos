@@ -14097,8 +14097,7 @@ int main(int argc, char** argv)
                 st.done(pd);
         }
     } panel(p, light, st);
-    PresenterScreen screen(p);
-    PowerDown pdown(mk, screen, panel);
+    PowerDown pdown(mk, p, panel);
     auto power_off = [&]() {
         printf("funeos: power off\n");
         p.flush();
@@ -15312,6 +15311,8 @@ int main(int argc, char** argv)
             while (sys->take(se))
                 app.sys_event(se, nms);
             if (sys->poweroff_wanted()) {
+                if (dark)
+                    lit = false;
                 pdown.enter(app, sys->recovery_wanted(), nms, lit, light_at);
                 power_off();
                 int64_t beat = -1;

@@ -102,14 +102,6 @@ ratchet|route|board/a105.h|Holds|1
 ratchet|route|board/a105.h|Lead|1
 ratchet|route|board/a105.h|Part|1
 ratchet|route|board/a105.h|Post|1
-ratchet|target|app/main.cpp|main|1
-ratchet|target|app/powerdown.cpp|PowerDown::enter|2
-ratchet|target|app/powerdown.cpp|PresenterScreen::begin_frame|1
-ratchet|target|app/powerdown.cpp|PresenterScreen::flush|1
-ratchet|target|app/powerdown.cpp|PresenterScreen::present|1
-ratchet|target|app/powerdown.cpp|PresenterScreen::seq|1
-ratchet|target|app/powerdown.cpp|PresenterScreen::target|1
-ratchet|target|app/powerdown.h|PresenterScreen|2
 ratchet|target|ui/app.cpp|App::HomeHooks::begin|1
 ratchet|target|ui/app.cpp|App::HomeHooks::draw|1
 ratchet|target|ui/app.cpp|App::adjust_ops|1

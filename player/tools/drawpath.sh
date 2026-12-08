@@ -34,8 +34,7 @@ rules=(
     'owner ui twins - (^|[^A-Za-z0-9_])(LayerBlock::|move_block\(|OpFamily::|kLayer[A-Z][A-Za-z0-9_]*([^A-Za-z0-9_]|$)|gl::[A-Z][A-Za-z0-9_]*([^A-Za-z0-9_]|$)|[a-z][a-z0-9_]*_src_([^A-Za-z0-9_]|$))'
     'owner ui notwins - (==|!=)[[:space:]]*&[A-Za-z0-9_.>-]*_src_([^A-Za-z0-9_]|$)|&[A-Za-z0-9_.>-]*_src_[[:space:]]*(==|!=)'
     'target uinocpu - - (\.|->)(draw_target|warp_target|turn_target|screen|last)\(\)|(\.|->)(present|present_warp|present_turn|begin_full|begin_cover)\('
-    'target app - - (\.|->)(draw_target|warp_target|turn_target)\(\)|(\.|->)(present|present_warp|present_turn|begin_full|begin_cover)\(|(^|[^A-Za-z0-9_])PresenterScreen([^A-Za-z0-9_]|$)'
-    'target powerdown - - (\.|->)target\(\)'
+    'target app - - (\.|->)(draw_target|warp_target|turn_target)\(\)|(\.|->)(present|present_warp|present_turn|begin_full|begin_cover)\('
     'direct uiapp - - (^|[^A-Za-z0-9_])backend_\.direct\('
     'hooks uiapp - - (^|[^A-Za-z0-9_])(begin|draw|part_from|part|bind)\(const Frame&[^)]*\)[^;{]*override([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])(gpu|after)\(Presenter&[^)]*\)[^;{]*override([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])cpu\(\)[^;{]*override([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])o\.(cpu|cold|hold_cpu|sole|cpu_run_uploads|probe)[[:space:]]*=([^=]|$)'
     'raster raster - - (^|[^A-Za-z0-9_])frame_draw(_ops)?\('
@@ -98,7 +97,7 @@ done
 for f in "${forms[@]}"; do
     need+=(ui/app.cpp$'\t'"$f")
 done
-need+=(app/powerdown.h$'\t'PresenterScreen ui/backend.h$'\t'ShowOpts ui/app.h$'\t''struct Twins'
+need+=(ui/backend.h$'\t'ShowOpts ui/app.h$'\t''struct Twins'
     ui/glroles.h$'\t''enum Key' ui/glroles.h$'\t''enum MoveKey')
 for a in "${allowset[@]}"; do
     read -r c f an n <<< "$a"
@@ -149,8 +148,6 @@ DP_TOP=$top DP_CATS="${cats[*]}" DP_RULES=$(printf '%s\n' "${rules[@]}") DP_BACK
             return (r in back)
         if (s == "app")
             return a
-        if (s == "powerdown")
-            return r == "app/powerdown.cpp"
         if (s == "uiapp")
             return u || a
         if (s == "raster")
@@ -400,7 +397,7 @@ DP_TOP=$top DP_CATS="${cats[*]}" DP_RULES=$(printf '%s\n' "${rules[@]}") DP_BACK
         nc = split(ENVIRON["DP_CATS"], cl, " ")
         for (i = 1; i <= nc; i++)
             iscat[cl[i]] = 1
-        split("walk ui uinocpu owner glroles backend app powerdown uiapp raster", f, " ")
+        split("walk ui uinocpu owner glroles backend app uiapp raster", f, " ")
         for (i in f)
             isset[f[i]] = 1
         split("- twins notwins forms roles", f, " ")

@@ -10802,8 +10802,9 @@ void App::close_for_power_off(int64_t now)
 
 void App::enter_power_off(bool update, int64_t now)
 {
+    bool fresh = !po_ || update != po_update_ || over_ != Over::None;
     po_update_ = update;
-    if (po_)
+    if (!fresh)
         return;
     now_ = now;
     close_for_power_off(now);
@@ -43299,7 +43300,7 @@ void App::frame_at(int64_t now, Presenter& p)
             draw_overlay(now, p);
             return;
         }
-        if (page_full_ || backend_.due()) {
+        if (power_owed()) {
             full_ = front_dirty_ = false;
             Rect d;
             sys_show(now, p, d);

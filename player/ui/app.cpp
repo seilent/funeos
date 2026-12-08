@@ -47224,7 +47224,7 @@ bool App::bar_touch(const Event& in, int64_t now, int& act)
         return false;
     if (e.kind == Ev::TouchMove) {
         if (bar_slot_ >= 0 && !touch_tap(bar_x_, bar_y_down_, e.x, e.y)) {
-            nav_.press.slop_cancel(now);
+            nav_.press.slop_cancel(now, true);
             bar_slot_ = -1;
         }
         return true;
@@ -47235,7 +47235,7 @@ bool App::bar_touch(const Event& in, int64_t now, int& act)
     if (slot < 0)
         return true;
     if (!touch_tap(bar_x_, bar_y_down_, e.x, e.y)) {
-        nav_.press.slop_cancel(now);
+        nav_.press.slop_cancel(now, true);
         return true;
     }
     if (!page_settled() || overlay_moving() || turns_ != bar_turns_) {

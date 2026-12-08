@@ -58,6 +58,13 @@ kind_prev() {
     ((rc == 0)) || die "$fwsig refuses $f at seq $ps, rc $rc"
     kp_env=${pl#* }=$f kp_rec="prev $f $(sha256sum < "$f" | cut -c1-64)"
 }
+kind_devroot() {
+    local rc=0
+    [[ -f $1 ]] || return 0
+    LC_ALL=C grep -q -a -F funeos-devroot-image "$1" || rc=$?
+    ((rc != 0)) || die "$1 carries the dev root mark funeos-devroot-image: a dev root image is never staged or released"
+    ((rc == 1)) || die "$1 not read for the dev root mark, grep exit $rc"
+}
 kind_prev_check() {
     local r=$1 img=$2 want have
     [[ -f $r && ! -L $r ]] || die "no $r, the record of the prev input $img was built from (release-build.sh writes it)"

@@ -32,6 +32,7 @@ img=$a/work/out/$name
 sa=$(sha256sum < "$img" | cut -c1-64)
 sb=$(sha256sum < "$b/work/out/$name" | cut -c1-64)
 [[ $sa == "$sb" ]] || die "the mirrors' images differ: $sa and $sb"
+kind_devroot "$img"
 st=("$repo/build/sign/fwstate.py")
 if ((kf_id)); then
     id=$(python3 "${st[@]}" id --image "$img") || die "no funeos.id in $img"

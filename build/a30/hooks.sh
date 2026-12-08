@@ -145,6 +145,12 @@ a30_kmod() {
 
 a30_info() {
     local img=${1:-$upg}
+    if (($# == 0)) && [[ $devroot == 1 ]]; then
+        [[ -f $out/build.txt && -f $out/verified.txt ]] || die "info: no $out/build.txt or verified.txt, run build/a30/fw.sh all"
+        echo "fw-$b: a dev root build, no ${upg##*/}"
+        cat "$out/build.txt" "$out/verified.txt"
+        return 0
+    fi
     [[ -f $img ]] || die "info: no image $img"
     python3 -I "$here/upg.py" info "$img" || die "info: $img does not parse"
     echo "parts heads windows bootimg:bootimg tee:tee1,tee2 android:android"
@@ -208,6 +214,7 @@ hook_kernel() {
         dirs) ;;
         files)
             local p s m f id
+            "$here/ext4check.sh" || die "build/a30/ext4check.sh refuses build/a30/rootfs/etc/mke2fs.conf"
             for id in "${ups[@]}"; do
                 grep -q " $id:ramdisk/" "$stockfiles" || continue
                 rm -rf "${dir:?}/rd-$id"
@@ -228,11 +235,83 @@ hook_kernel() {
                 add 644 "$km/modules/$f" "usr/libexec/funeos-bt/$f" kmod
             done
             echo "$b" | text 644 etc/funeos/board
+            [[ $devroot == 0 ]] || echo funeos-devroot-image | text 644 etc/funeos/devroot
+            ;;
+        ramdisk_rows)
+            local f g=$dir/rdgen
+            rm -rf "${g:?}"
+            mkdir -p "$g/etc/funeos"
+            echo "$b" > "$g/etc/funeos/board"
+            add 755 "$repo/build/a30/early/init" init a30
+            add 644 "$repo/build/stage/rootfs/usr/libexec/funeos-stage.sh" usr/libexec/funeos-stage.sh stage
+            add 644 "$g/etc/funeos/board" etc/funeos/board build
+            [[ $devroot == 0 ]] || add 644 "$repo/build/a30/early/devroot" usr/libexec/funeos-devroot.sh a30
+            add 755 "$o/$arch/funeos-fbmsg" usr/bin/funeos-fbmsg player
+            add 644 "$o/fonts/selawk.ttf" usr/share/funeos/fonts/selawk.ttf player
+            add 644 "$o/fonts/OFL.txt" usr/share/funeos/fonts/OFL.txt player
+            compgen -G "$o/licenses/*.txt" > /dev/null || die "no license texts in $o/licenses"
+            for f in "$o/licenses"/*.txt; do
+                add 644 "$f" "usr/share/doc/funeos/licenses/${f##*/}" license
+            done
+            ;;
+        pack)
+            local rd=$dir/ramdisk.img n
+            rm -f "$out/boot.img" "$out/tz.img" "$out/build.txt" "$out/sums.txt" "$out/verified.txt"
+            hook_kernel check
+            stage_inputs
+            [[ -f $out/system.img ]] || die "no $out/system.img, run build/a30/fw.sh rootfs"
+            stage_ramdisk "$dir/ramdisk.files" "$dir/rd"
+            python3 "$repo/build/lib/cpio.py" write "$dir/ramdisk.files" "$dir/rd" "$epoch" "$rd" || die "ramdisk.img: cpio.py write failed"
+            python3 -I "$here/mkboot.py" own "$u/$kern/part/2.bin" "$rd" "$out/boot.img" > "$dir/mkboot.log" ||
+                { cat "$dir/mkboot.log" >&2; die "mkboot.py own failed"; }
+            n=$(stat -c %s "$out/boot.img")
+            (( n <= boot_max )) || die "boot.img $n bytes, the bootimg partition holds $boot_max"
+            cp "$u/$tee/part/5.bin" "$out/tz.img"
+            {
+                sed 's/^/boot /' "$dir/mkboot.log"
+                echo "root $([[ $devroot == 1 ]] && echo "dev, funeos-root on Sony's system" || echo "the stamped android partition")"
+                echo "release $(hook_kernel name)"
+                echo "ramdisk $(stat -c %s "$rd") bytes, $(wc -l < "$dir/ramdisk.files") entries"
+                echo "tee $tee 5.bin"
+            } > "$out/build.txt"
+            echo "fw-$b: packed $out, boot.img $n of $boot_max bytes:"
+            sed "s/^/fw-$b:   /" "$out/build.txt"
+            ;;
+        verify)
+            local f p
+            [[ -f $out/boot.img && -f $out/tz.img && -f $out/build.txt && -f $dir/ramdisk.img ]] ||
+                die "no $out/boot.img, tz.img or build.txt, run build/a30/fw.sh pack"
+            rm -rf "${t:?}"
+            mkdir -p "$t"
+            python3 -I "$here/mkboot.py" check "$u/$kern/part/2.bin" "$dir/ramdisk.img" "$out/boot.img" "$boot_max" ||
+                die "boot.img check failed"
+            python3 "$repo/build/lib/cpio.py" check "$dir/ramdisk.files" "$out/boot.img" "$epoch" 40 || die "boot.img ramdisk check failed"
+            [[ $(sha256sum < "$out/tz.img" | cut -c1-64) == $(awk -v i="$tee" '$1 == i && $2 == "5.bin" {print $4}' "$here/stock.txt") ]] ||
+                die "tz.img is not $tee 5.bin"
+            ! grep -qE '^\./(usr/bin/adbd|etc/init\.d/S05adb|usr/bin/funeos) ' "$dir/ramdisk.files" ||
+                die "the ramdisk holds adbd, S05adb or the player"
+            for f in init usr/libexec/funeos-stage.sh etc/funeos/board usr/bin/funeos-fbmsg usr/share/funeos/fonts/selawk.ttf; do
+                grep -q "^\./$f f " "$dir/ramdisk.files" || die "no /$f in the ramdisk"
+            done
+            if [[ $devroot == 1 ]]; then
+                grep -q '^\./usr/libexec/funeos-devroot\.sh f ' "$dir/ramdisk.files" || die "a dev root build with no dev root ramdisk"
+            else
+                p=$(python3 "$repo/build/lib/cpio.py" find "$out/boot.img" funeos-root) || die "the boot.img ramdisk not read"
+                [[ -z $p ]] || die "${p%% *} in the boot.img ramdisk names the dev root funeos-root"
+            fi
+            p=$(python3 "$repo/build/lib/cpio.py" find "$out/boot.img" "${guarded[@]}") || die "the boot.img ramdisk not read"
+            p=${p%%$'\n'*}
+            [[ -z $p ]] || die "${p% *} in the boot.img ramdisk names ${p##* }"
+            echo "fw-$b: boot.img the ZX300 2.02 boot but ramdisk_size and id, its ramdisk our early stage" \
+                "($([[ $devroot == 1 ]] && echo "dev root" || echo "the stamped android partition")), no adbd, S05adb," \
+                "player, guarded script$([[ $devroot == 1 ]] || echo " or dev root"); tz.img $tee 5.bin"
             ;;
         name)
             echo "$(awk '$1 == "banner" {print $4}' "$here/kmod/stock.txt"), Sony $kern"
             ;;
-        imglist) ;;
+        imglist)
+            echo "$out/boot.img $out/tz.img $out/build.txt $out/verified.txt"
+            ;;
         *)
             die "hook_kernel: no step $op"
             ;;
@@ -263,6 +342,12 @@ hook_pack() {
             for f in boot.img tz.img system.img; do
                 [[ -f $out/$f ]] || die "no $out/$f, run build/a30/fw.sh rootfs and pack"
             done
+            if [[ $devroot == 1 ]]; then
+                rm -f "$upg"
+                (cd "$out" && sha256sum boot.img tz.img system.img) > "$out/sums.txt"
+                echo "fw-$b: no ${upg##*/} for a dev root build, its system.img would replace the system partition it binds"
+                return 0
+            fi
             upt_facts
             rm -f "$upg"
             python3 -I "$here/upg.py" pack "$magic" "$seq" "$out" "$upg" "$here/heads-$b.txt" "$ver" "${prev:--}" ||
@@ -273,6 +358,11 @@ hook_pack() {
             echo "fw-$b: $upg $(stat -c %s "$upg") bytes, seq $seq, version $ver, unsigned until build/sign/fw-sign.sh signs a tagged release"
             ;;
         verify)
+            if [[ $devroot == 1 ]]; then
+                [[ ! -e $upg && -f $out/sums.txt ]] || die "$upg beside a dev root build, or no $out/sums.txt"
+                (cd "$out" && sha256sum -c --quiet sums.txt) || die "$out/sums.txt does not match the images"
+                return 0
+            fi
             [[ -f $upg && -f $out/sums.txt ]] || die "no $upg or its sums, run build/a30/fw.sh upt"
             (cd "$out" && sha256sum -c --quiet sums.txt) || die "$out/sums.txt does not match the images"
             grep -qxF "upg ${upg##*/} sha256 $(sha256sum < "$upg" | cut -c1-64) md5 $(md5sum < "$upg" | cut -c1-32)" "$out/build.txt" ||
@@ -289,7 +379,7 @@ hook_pack() {
             sed "s/^/fw-$b:   /" "$out/verified.txt"
             ;;
         imglist)
-            echo "$upg"
+            [[ $devroot == 1 ]] || echo "$upg"
             ;;
     esac
 }
@@ -299,6 +389,16 @@ hook_verify_extra() {
     [[ $(cat "$t/rn/etc/funeos/board") == a30 && $(cat "$t/rn/etc/funeos/trust") == "$(trust_class "$o")" &&
         $(cat "$t/rn/etc/funeos/testkey") == "$(testkey_mark "$o")" ]] ||
         die "etc/funeos board, trust and testkey are not a30 and the player build's class and marker"
+    if [[ $devroot == 1 ]]; then
+        [[ -f $t/rn/etc/funeos/devroot && ! -L $t/rn/etc/funeos/devroot &&
+            $(cat "$t/rn/etc/funeos/devroot") == funeos-devroot-image ]] ||
+            die "a dev root build with no etc/funeos/devroot mark"
+    else
+        [[ ! -e $t/rn/etc/funeos/devroot && ! -L $t/rn/etc/funeos/devroot ]] ||
+            die "etc/funeos/devroot in a build with no dev root"
+        p=$(grep -rlF -- funeos-devroot-image "$t/rn" || true)
+        [[ -z $p ]] || die "${p%%$'\n'*} holds the dev root mark in a build with no dev root"
+    fi
     l=$(sed -n 's/^trait kCodecLoader "\(.*\)"$/\1/p' "$repo/player/board/values-a30.txt")
     [[ $l == /etc/funeos/* && -f $t/rn$l && ! -L $t/rn$l && ! -s $t/rn$l ]] &&
         cmp -s "$t/rn$l" "$repo/build/a30/rootfs$l" || die "kCodecLoader ${l:-unread} is not an empty file of the a30 overlay in the image"
@@ -429,7 +529,8 @@ EOF
     ) || die "the NEEDED walk of system.img did not run"
     [[ -z $bad ]] || { echo "$bad" | head -20 >&2; die "a dynamic ELF in system.img needs a library or version the image does not hold"; }
     n=$(awk '$2 != "link" {n++} END {print n + 0}' "$stockfiles")
-    echo "fw-$b: board a30, trust $(cat "$t/rn/etc/funeos/trust"), marker $(cat "$t/rn/etc/funeos/testkey"), kCodecLoader" \
+    echo "fw-$b: board a30, trust $(cat "$t/rn/etc/funeos/trust"), marker $(cat "$t/rn/etc/funeos/testkey")," \
+        "$([[ $devroot == 1 ]] && echo "the dev root mark" || echo "no dev root mark"), kCodecLoader" \
         "$l empty, system/lib/modules a link to /lib/modules, S05adb the a30's with no adbon, usb_adb_enable.sh or usb-ffs," \
         "gl at $g, usr/bin/funeos-gl 0:0 755, libMali_linux.so md5 $v, $n stock files at their build/a30/stockfiles.txt" \
         "sha256, no guarded script or firmware, every NEEDED and version of every dynamic ELF found in the image" \

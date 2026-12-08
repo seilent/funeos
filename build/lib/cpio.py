@@ -42,6 +42,8 @@ def read(img):
     d = open(img, "rb").read()
     ksz, rsz, page = struct.unpack_from("<I", d, 8)[0], struct.unpack_from("<I", d, 16)[0], struct.unpack_from("<I", d, 36)[0]
     at = page + -(-ksz // page) * page
+    if d[at:at + 4] == b"\x88\x16\x88\x58":
+        at, rsz = at + 512, rsz - 512
     blob = gzip.decompress(d[at:at + rsz])
     got, at = {}, 0
     while True:
@@ -62,7 +64,8 @@ def read(img):
     return got, rsz, len(blob)
 
 
-def check(manifest, img, epoch):
+def check(manifest, img, epoch, machine=183):
+    arch, cls = {183: ("aarch64", 2), 40: ("arm", 1)}[machine]
     got, rsz, size = read(img)
     want = rows(manifest)
     assert set(got) == set(want), f"entries differ: {sorted(set(got) ^ set(want))[:10]}"
@@ -77,10 +80,14 @@ def check(manifest, img, epoch):
             assert data == open(src, "rb").read(), f"{name}: content differs from {src}"
             if data[:4] == b"\x7fELF":
                 mach, = struct.unpack_from("<H", data, 18)
-                phoff, = struct.unpack_from("<Q", data, 32)
-                phsz, phn = struct.unpack_from("<HH", data, 54)
+                if data[4] == 2:
+                    phoff, = struct.unpack_from("<Q", data, 32)
+                    phsz, phn = struct.unpack_from("<HH", data, 54)
+                else:
+                    phoff, = struct.unpack_from("<I", data, 28)
+                    phsz, phn = struct.unpack_from("<HH", data, 42)
                 interp = any(struct.unpack_from("<I", data, phoff + i * phsz)[0] == 3 for i in range(phn))
-                assert data[4] == 2 and mach == 183 and not interp, f"{name}: not a static aarch64 ELF"
+                assert data[4] == cls and mach == machine and not interp, f"{name}: not a static {arch} ELF"
                 elf += 1
         elif t == "l":
             assert data.decode() == src, f"{name}: link to {data.decode()}, built {src}"
@@ -91,7 +98,7 @@ def check(manifest, img, epoch):
     assert want.get("bin/sh") == ("l", 0o777, "../bin/busybox"), "/bin/sh is not busybox"
     assert want.get("dev/console") == ("c", 0o600, "5:1"), "no /dev/console"
     print(f"cpio: {os.path.basename(img)} ramdisk gzip newc, {len(got)} entries as built (owner 0:0, mtime {epoch}, no setuid"
-          f" or setgid), {elf} static aarch64 ELF, /init a #!/bin/sh script, {rsz} bytes, {size} unpacked")
+          f" or setgid), {elf} static {arch} ELF, /init a #!/bin/sh script, {rsz} bytes, {size} unpacked")
 
 
 verb, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("", [])
@@ -100,8 +107,14 @@ if verb == "write" and len(args) == 4:
 elif verb == "read" and len(args) == 1:
     for name, (v, data) in sorted(read(args[0])[0].items()):
         print(f"{v[1]:o} {v[2]}:{v[3]} {v[5]} {v[6]} {name}")
-elif verb == "check" and len(args) == 3:
-    check(args[0], args[1], int(args[2]))
+elif verb == "find" and len(args) >= 2:
+    for name, (v, data) in sorted(read(args[0])[0].items()):
+        for t in args[1:]:
+            if t.encode() in data:
+                print(f"{name} {t}")
+elif verb == "check" and len(args) in (3, 4):
+    check(args[0], args[1], int(args[2]), *map(int, args[3:]))
 else:
-    print("usage: cpio.py write MANIFEST STAGE EPOCH OUT | read IMG | check MANIFEST IMG EPOCH", file=sys.stderr)
+    print("usage: cpio.py write MANIFEST STAGE EPOCH OUT | read IMG | find IMG TEXT... | check MANIFEST IMG EPOCH [MACHINE]",
+          file=sys.stderr)
     sys.exit(2)

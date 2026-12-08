@@ -105,6 +105,7 @@ for b in $(board_names); do
     FUNEOS_PLAYER_OUT=$tmp/po "$repo/build/lib/facts.sh" "$b" || die "build/lib/facts.sh $b failed"
     FUNEOS_PLAYER_OUT=$tmp/po kind_file "$repo" "$b" || die "build/lib/trait.sh reads no release file of $b"
     u=$kf_name
+    [[ -z $u ]] || kind_devroot "$repo/$kf_dir/$u"
     ups+=" $u"
     [[ -z $k ]] || ksrcs+=("$b ${u:--} ${kt:--} $k")
 done

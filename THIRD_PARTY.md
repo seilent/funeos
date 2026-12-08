@@ -289,6 +289,7 @@ These parts of the images are not built here.
   with no source offer, `fw_bcm43455c0_ag.bin`, `nvram_ap6255.txt` and `BCM4345C0.hcd` for the AP6255,
   `fw_bcm43456c5_ag.bin`, `nvram_ap6256.txt` and `BCM4345C5.hcd` for the AP6256, the six firmware files with no license
   text
+- NW-A30 series: Sony's ZX300 2.02 kernel and TEE, as found, with no source offer
 - NW-A30 series: from Sony's NW-A50 1.02 system, the Arm Mali user driver `libMali_linux.so` and MediaTek's
   connectivity tools `wmt_loader` and `6620_launcherA` with the libraries they need (`libcutils.so`,
   `libglibc_bridge.so`, `liblog.so`), each as found, pinned by sha256 in `build/a30/stockfiles.txt`, with no source

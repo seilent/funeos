@@ -1,0 +1,6 @@
+mkdir -p /sony
+mount -t ext4 -o ro,noload "$a" /sony || miss "$a not mounted at /sony"
+[ "$(cat /sony/funeos-root/etc/funeos/board 2> /dev/null)" = a30 ] && [ -x /sony/funeos-root/sbin/init ] ||
+    miss "$a holds no a30 tree at funeos-root"
+[ -f /sony/funeos-root/etc/funeos/devroot ] || miss "$a holds an a30 tree at funeos-root with no dev root mark"
+mount --bind /sony/funeos-root /root || miss "/sony/funeos-root not bound on /root"

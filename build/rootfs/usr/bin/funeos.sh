@@ -2128,6 +2128,7 @@ mtp_cut() {
 adb_want() {
     local v= m= f=$d/settings.ini
     [ $fam = a105 ] && [ "$amode" != normal ] && return 0
+    [ -f "$r/etc/funeos/devroot" ] && return 0
     if [ "$(find "$d" -maxdepth 0 -type d -user "$(id -u)" ! -perm /022 2> /dev/null)" = "$d" ] &&
         [ "$(find "$f" -maxdepth 0 -type f -user "$(id -u)" ! -perm /022 2> /dev/null)" = "$f" ]; then
         v=$(sed -n 's/^[[:space:]]*usbDebug[[:space:]]*=[[:space:]]*//p' "$f" 2> /dev/null | tail -n 1 | tr -d '\r' |

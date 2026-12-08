@@ -1004,6 +1004,7 @@ stage() {
         for f in "$r/$name" "$r/$name.sig" "$sumf"; do
             [[ -f $f && ! -L $f ]] || die "no $f"
         done
+        kind_devroot "$r/$name"
         fs=$(sha "$r/$name")
         ss=$(sha "$r/$name.sig")
         read -r h f < "$sumf" && [[ $(wc -l < "$sumf") == 1 && $h == "$fs" && ${f##*/} == "$name" ]] ||

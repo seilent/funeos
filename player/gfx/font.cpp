@@ -955,9 +955,12 @@ Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor, float sx, float 
             glyph_rows(f.info, block, g.w, g.h, rows, sc, sc, sx, ry, x0, y0, gid,
                        [](void* user, int y, int n) {
                            Put& p = *(Put*)user;
+                           int w = p.g.w, h = p.g.h;
+                           uint8_t* rot = p.g.rot.data();
+                           const uint8_t *src = p.block, *cv = p.cv;
                            for (int r = 0; r < n; r++)
-                               for (int x = 0; x < p.g.w; x++)
-                                   p.g.rot[LiveL::index(p.g.w, p.g.h, x, y + r)] = p.cv[p.block[(size_t)r * p.g.w + x]];
+                               for (int x = 0; x < w; x++)
+                                   rot[LiveL::index(w, h, x, y + r)] = cv[src[(size_t)r * w + x]];
                        },
                        &put);
         }

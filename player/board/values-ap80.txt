@@ -269,8 +269,8 @@ trait kQpPages 0
 trait kWebId 0
 trait kSwapKeys 1
 trait kFourthKey 0
-trait kAdbToggle 0
-trait kAdbScript ""
+trait kAdbToggle 1
+trait kAdbScript "/usr/libexec/funeos-adb"
 trait kHasHold 0
 trait kGetrandom 0
 macro FD_DRM -

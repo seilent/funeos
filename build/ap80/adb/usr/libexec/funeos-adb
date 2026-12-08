@@ -5,10 +5,84 @@ c=$r/sys/kernel/config
 g=$c/usb_gadget/funeos
 ffs=$r/dev/usb-ffs/adb
 t=$r/tmp/funeos
+au=$r/sys/class/android_usb/android0
 board=$(cat "$r/etc/funeos/board" 2> /dev/null)
 
 say() {
     echo "funeos-adb: $*" 2> /dev/null > "$r/dev/kmsg"
+}
+
+running() { [ -n "$(pidof adbserver.sh adbd)" ]; }
+
+functions() {
+    local f= l= w
+    read -r f 2> /dev/null < "$au/functions"
+    case ,$f, in
+        *,adb,*)
+            [ "$1" = on ] && return 0
+            w=$(printf ',%s,' "$f" | sed 's/,adb,/,/g; s/^,//; s/,$//')
+            [ -n "$w" ] || w=mass_storage
+            ;;
+        *)
+            [ "$1" = off ] && return 0
+            w=${f:-mass_storage},adb
+            ;;
+    esac
+    read -r l 2> /dev/null < "$au/f_mass_storage/lun/file"
+    if [ -n "$l" ]; then
+        say "functions $f kept, usb storage exported"
+        return 1
+    fi
+    if echo 0 2> /dev/null > "$au/enable" && echo "$w" 2> /dev/null > "$au/functions" &&
+        echo 1 2> /dev/null > "$au/enable"; then
+        say "functions $w"
+        return 0
+    fi
+    say "functions $w not written"
+    return 1
+}
+
+halt() {
+    local i=0
+    killall adbserver.sh 2> /dev/null
+    killall adbd 2> /dev/null
+    while running && [ $i -lt 10 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+    running || return 0
+    killall -9 adbserver.sh adbd 2> /dev/null
+    i=0
+    while running && [ $i -lt 10 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+    ! running
+}
+
+on() {
+    local i=0
+    functions on || return 1
+    [ -n "$(pidof adbserver.sh)" ] && return 0
+    echo -1000 2> /dev/null > "$r/proc/self/oom_score_adj"
+    ( setsid "$r/sbin/adbserver.sh" < /dev/null > /dev/null 2>&1 & )
+    while [ -z "$(pidof adbd)" ] && [ $i -lt 25 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+    [ -n "$(pidof adbd)" ] && return 0
+    say "adbd not running 5 s after adbserver.sh"
+    return 1
+}
+
+off() {
+    local e=0
+    functions off || e=1
+    if ! halt; then
+        say "adbd still runs 4 s after its kill"
+        e=1
+    fi
+    return $e
 }
 
 up_s() {
@@ -83,6 +157,14 @@ case "$1" in
         mkdir -p "$t"
         true > "$t/funeos-usb.armed"
         run
+        ;;
+    on | off)
+        if [ ! -d "$au" ]; then
+            say "$1: no android_usb gadget"
+            exit 1
+        fi
+        "$1"
+        exit $?
         ;;
 esac
 

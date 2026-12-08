@@ -5,7 +5,9 @@ r=${FUNEOS_ROOT:-}
 case "$1" in
   start)
     if [ -d "$r/sys/class/android_usb/android0" ]; then
-        "$r/etc/init.d/K90adb" start > /dev/null 2>&1 &
+        if [ ! -x "$r/usr/bin/funeos.sh" ] || [ "$(cat "$r/etc/funeos/testkey" 2> /dev/null)" = 1 ]; then
+            "$r/etc/init.d/K90adb" start > /dev/null 2>&1 &
+        fi
     elif grep -qw configfs "$r/proc/filesystems"; then
         ( setsid sh "$r/usr/libexec/funeos-adb" start < /dev/null > /dev/null 2>&1 & )
     fi

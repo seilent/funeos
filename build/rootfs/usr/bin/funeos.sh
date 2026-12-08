@@ -53,7 +53,7 @@ case $board in
         chost=mtk-msdc.1 blk=/dev/block
         bl=$r/sys/class/leds/lcd-backlight/brightness blv=89
         ;;
-    ap80) fam=ap80 bl=$r/sys/class/backlight/pwm-backlight.0/brightness blv=140 ;;
+    ap80) fam=ap80 bl=$r/sys/class/backlight/pwm-backlight.0/brightness blv=140 as=$r/usr/libexec/funeos-adb ;;
     *) fam=none ;;
 esac
 dname="fune ${board:-noboard}"
@@ -1135,8 +1135,7 @@ quit() {
     say "$1"
     gate_back
     wd_release
-    [ $fam != ap80 ] && [ $fam != mt8590 ] && gadget_v1
-    [ $fam = mt8590 ] && gadget_mt
+    gadget
     led=$r/sys/class/leds/sgm31324-leds/led_pattern
     [ -w "$led" ] && echo 0 2> /dev/null > "$led"
     if [ $board = r1 ]; then
@@ -2081,7 +2080,6 @@ mtp_cut() {
 
 adb_want() {
     local v= m= f=$d/settings.ini
-    [ $fam = ap80 ] && return 0
     [ $fam = a105 ] && [ "$amode" != normal ] && return 0
     if [ "$(find "$d" -maxdepth 0 -type d -user "$(id -u)" ! -perm /022 2> /dev/null)" = "$d" ] &&
         [ "$(find "$f" -maxdepth 0 -type f -user "$(id -u)" ! -perm /022 2> /dev/null)" = "$f" ]; then
@@ -2371,17 +2369,20 @@ gadget_mt() {
 }
 
 gadget() {
+    local fn=mass_storage,adb a=on
     [ $fam = mt8590 ] && { gadget_mt; return 0; }
     [ $fam != ap80 ] && { gadget_v1; return 0; }
     [ -w "$g/functions" ] || return 0
+    adb_want || { fn=mass_storage; a=off; }
     case $(cat "$g/functions") in
         *uac_sa*) ;;
-        *adb*) [ "$(cat "$g/enable" 2>/dev/null)" = 0 ] || return 0 ;;
+        *adb*) [ $a = off ] || [ "$(cat "$g/enable" 2>/dev/null)" = 0 ] || { adbs on; return 0; } ;;
+        *) [ $a = on ] || [ "$(cat "$g/enable" 2>/dev/null)" = 0 ] || { adbs off; return 0; } ;;
     esac
     echo 0 > "$g/enable"
     echo 18d1 > "$g/idVendor"
     echo d002 > "$g/idProduct"
-    echo mass_storage,adb > "$g/functions"
+    echo $fn > "$g/functions"
     echo 0 > "$g/bDeviceClass"
     echo 0 > "$g/bDeviceSubClass"
     echo 0 > "$g/bDeviceProtocol"
@@ -2390,6 +2391,7 @@ gadget() {
     [ -e "$g/f_mass_storage/inquiry_string" ] && printf 'fune    %-16s    ' "$dname" > "$g/f_mass_storage/inquiry_string"
     echo 1 > "$g/enable"
     say "gadget restored"
+    adbs $a
 }
 
 watch() {
@@ -3312,6 +3314,14 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
     if { [ $fam = x1600 ] || [ $fam = dx160 ]; } && [ $first = 1 ] && [ "$(num "$runs")" != 0 ] && ! crash_sign; then
         say "n $(num "$runs") from the last boot, no crash sign, n 0"
         put_n 0
+    fi
+    if [ $fam = ap80 ]; then
+        if adb_want; then
+            rec adb on
+        else
+            rec adb off
+        fi
+        gadget
     fi
     gpu_rest
     while :; do

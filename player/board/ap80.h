@@ -213,8 +213,8 @@ inline const Kernel& kernel()
 }
 
 constexpr const char* kCardHost = "";
-constexpr bool kAdbToggle = false;
-constexpr const char* kAdbScript = "";
+constexpr bool kAdbToggle = true;
+constexpr const char* kAdbScript = "/usr/libexec/funeos-adb";
 constexpr bool kUacFeedback = false;
 constexpr const char* kUsbRole = "";
 constexpr const char* kUsbComposite = "";

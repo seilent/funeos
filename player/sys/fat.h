@@ -8,7 +8,7 @@
 namespace fd {
 
 constexpr int kFatClean = 0, kFatBlocking = 2, kFatNotChecked = 3, kFatIo = 4, kFatProbeCheck = 5, kFatReport = 6,
-              kFatRepaired = 7, kFatMismatch = 8;
+              kFatRepaired = 7, kFatMismatch = 8, kFatUnfinished = 9;
 constexpr uint32_t kFatFixClusters = 8192, kFatFixHeads = 8, kFatFixSectors = 128, kFatPendLines = 4;
 constexpr size_t kFatLogRotate = 256 << 10, kFatLogCap = 2 << 20;
 constexpr size_t kFatRecordLines = 16;
@@ -171,7 +171,7 @@ struct FatVolume {
     uint32_t serial = 0, total = 0, bps = 0;
     bool dirty = false, has_serial = false;
     uint64_t sectors = 0;
-    std::string fp, fs, label;
+    std::string fp, fs, label, hash;
 };
 
 int fat_volume(FatReader& r, uint64_t size, FatVolume* v);
@@ -188,6 +188,20 @@ std::string fat_record_text(const FatRecord& r);
 int fat_probe(const FatVolume& v, const std::string& record, const std::string& pend = "");
 bool fat_pend_has(const std::string& pend, const FatVolume& v);
 std::string fat_pend_drop(const std::string& pend, const FatVolume& v, std::vector<uint64_t>* runs);
+
+struct FatFmtLine {
+    std::string cid, serial, hash, seen;
+};
+
+enum class FatFmtGate { None, Dropped, DropFailed, Held, Unread };
+
+std::string fat_fmt_hash(const uint8_t* sector0);
+std::vector<FatFmtLine> fat_fmt_lines(const std::string& text);
+bool fat_fmt_read(const std::string& path, std::vector<FatFmtLine>* lines, int* err);
+int fat_fmt_put(const std::string& path, const std::vector<FatFmtLine>& lines);
+bool fat_fmt_capped(const std::vector<FatFmtLine>& lines, const std::string& cid, std::string* held);
+FatFmtGate fat_fmt_gate(const std::string& path, const std::string& cid, const std::string& hash, FatFmtLine* line,
+                        int* err);
 std::string fat_vol(uint32_t serial, uint32_t total);
 std::string fat_key(const FatVolume& v);
 std::string fat_line(const std::string& record, const FatVolume& v);

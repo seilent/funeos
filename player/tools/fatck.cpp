@@ -28,7 +28,8 @@ int usage()
                     "       funeos-fatck --repair --vol SERIAL:TOTAL [--start SECTOR] --log FILE --pend FILE\n"
                     "                    --side DIR [--claim PATH] [--out FILE] [--progress FILE]\n"
                     "       funeos-fatck --probe PATH --record FILE [--pend FILE]\n"
-                    "       funeos-fatck --key PATH\n");
+                    "       funeos-fatck --key PATH\n"
+                    "       funeos-fatck --fmtpend FILE --dev PATH --cid CID\n");
     return 64;
 }
 
@@ -134,6 +135,35 @@ int key(const std::string& path)
     return 0;
 }
 
+int fmtpend(const std::string& path, const std::string& dev, const std::string& cid)
+{
+    int f = open(dev.c_str(), O_RDONLY | O_CLOEXEC);
+    if (f < 0)
+        return fd::kFatIo;
+    uint8_t s[512];
+    fd::FatFdReader r(f);
+    int e = r.read(0, s, sizeof s);
+    close(f);
+    if (e)
+        return fd::kFatIo;
+    fd::FatFmtLine line;
+    int err = 0;
+    switch (fd::fat_fmt_gate(path, cid, fd::fat_fmt_hash(s), &line, &err)) {
+    case fd::FatFmtGate::None:
+    case fd::FatFmtGate::Dropped:
+        return 0;
+    case fd::FatFmtGate::DropFailed:
+        fprintf(stderr, "funeos-fatck: %s: the line of %s not dropped: %s\n", path.c_str(), cid.c_str(), strerror(err));
+        return 0;
+    case fd::FatFmtGate::Held:
+        return fd::kFatUnfinished;
+    case fd::FatFmtGate::Unread:
+        fprintf(stderr, "funeos-fatck: %s not read: %s\n", path.c_str(), strerror(err));
+        return fd::kFatIo;
+    }
+    return fd::kFatIo;
+}
+
 bool read_only(int f)
 {
     int ro = 0;
@@ -204,7 +234,7 @@ bool read_only(int f)
 
 int main(int argc, char** argv)
 {
-    std::string claim, out, probe_path, record, vol, start, pend, log, side, progress, key_path;
+    std::string claim, out, probe_path, record, vol, start, pend, log, side, progress, key_path, fmt_path, dev, cid;
     bool fix = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -237,6 +267,12 @@ int main(int argc, char** argv)
             progress = v;
         else if (a == "--key")
             key_path = v;
+        else if (a == "--fmtpend")
+            fmt_path = v;
+        else if (a == "--dev")
+            dev = v;
+        else if (a == "--cid")
+            cid = v;
 #ifdef FD_FATCK_SIZE
         else if (a == "--size" && !v.empty() && v.size() < 20 && v.find_first_not_of("0123456789") == std::string::npos)
             size_seam = strtoull(v.c_str(), nullptr, 10);
@@ -244,6 +280,15 @@ int main(int argc, char** argv)
         else
             return usage();
     }
+    if (!fmt_path.empty()) {
+        if (dev.empty() || cid.empty() || fix || !key_path.empty() || !probe_path.empty() || !record.empty() ||
+            !claim.empty() || !out.empty() || !vol.empty() || !start.empty() || !pend.empty() || !log.empty() ||
+            !side.empty() || !progress.empty())
+            return usage();
+        return fmtpend(fmt_path, dev, cid);
+    }
+    if (!dev.empty() || !cid.empty())
+        return usage();
     if (!key_path.empty()) {
         if (fix || !probe_path.empty() || !record.empty() || !claim.empty() || !out.empty() || !vol.empty() ||
             !start.empty() || !pend.empty() || !log.empty() || !side.empty() || !progress.empty())

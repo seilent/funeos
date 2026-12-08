@@ -49,12 +49,12 @@ private:
     uint32_t seen_first_ = UINT32_MAX, seen_last_ = UINT32_MAX;
 };
 
-std::string svc_state_word(const SvcFeed& f);
+std::string svc_state_word(const SvcFeed& f, bool unfinished);
 
 class SvcRows : public ListModel {
 public:
     const SvcFeed* feed = nullptr;
-    bool grid = false, query_row = false, filtered = false, album = false;
+    bool grid = false, query_row = false, filtered = false, album = false, unfinished = false;
     std::string query, path;
     std::vector<uint32_t> pick;
     int lead() const { return query_row || !path.empty() ? 1 : 0; }
@@ -91,6 +91,13 @@ public:
     bool shown() const { return !id_.empty(); }
     bool wants_net() const { return shown() && !levels_.empty() && !feed().local(); }
     void retry_net();
+    void set_unfinished(bool on)
+    {
+        unfinished_ = on;
+        for (SvcRows& r : rows_)
+            r.unfinished = on;
+        invalidate();
+    }
     Mode mode() const { return mode_; }
     void tick(int64_t now, bool on_top = true);
     bool answer(const SvcPageReply& r, int64_t now);
@@ -264,7 +271,7 @@ private:
     ListView panes_[kPivotsMax];
     int pivot_ = 0, search_pivot_ = -1;
     RingRow rings_{kArtistRingGlyphs, kArtistRingX, 3, true, false};
-    bool was_on_ = true, key_held_ = false;
+    bool was_on_ = true, key_held_ = false, unfinished_ = false;
     int was_ring_ = -1;
     Want want_ = Want::None;
     SvcRow picked_;

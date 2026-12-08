@@ -519,6 +519,7 @@ struct ShotSys : SysLink {
     bool update_run() override { return true; }
     bool formattable() const override { return !exp && !fmt && !keep; }
     bool format_too_large() const override { return large; }
+    bool card_unfinished() const override { return held; }
     std::string card_id() const override { return "mmcblk0"; }
     bool formatting() const override { return fmt || keep; }
     int format() override { return 0; }
@@ -532,6 +533,7 @@ struct ShotSys : SysLink {
     std::string fw_version() const override { return fw_ver; }
     bool fw_check(const FwImage&) override { return fw_checks; }
     bool checking = false, fmt = false, keep = false, large = false, card_check = false, rel = false, adb_down = false;
+    bool held = false;
     bool fw_checks = false, logs = false;
     std::string fw_ver;
     SdThen rel_then = SdThen::Export;
@@ -4301,7 +4303,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
     bool nocard = kind == "nocard" || kind == "cardbad";
     std::string target = nocard && f.size() > 2 ? f[2] : "";
     bool empty_hub = kind == "hub" && f.size() > 3 && f[2] == "empty";
-    bool keep_lib = (!nocard || target == "queue") && !empty_hub;
+    bool held_hub = kind == "hub" && f.size() == 3 && f[2] == "unfinished";
+    bool keep_lib = (!nocard || target == "queue") && !empty_hub && !held_hub;
     bool boot = kind == "mount" && f.size() > 2 && f[2].compare(0, 4, "boot") == 0;
     bool many = kind == "bookpage" && f.size() > 2 && f[2] == "six";
     bool jump_books = kind == "jump" && f.size() > 2 && f[2] == "books";
@@ -6981,12 +6984,16 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 acts.push_back({0, [&](int) { shot_sys.unread = true; }});
             if (m == "large")
                 acts.push_back({0, [&](int) { shot_sys.large = true; }});
+            if (m == "unfinished")
+                acts.push_back({0, [&](int) { shot_sys.unread = shot_sys.held = true; }});
             tab(at, Ev::Next, false);
             at += 1000;
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::Format, t); }});
             at += 300;
-            if (m == "confirm" || m == "unread" || m == "large")
+            if (m == "confirm" || m == "unread" || m == "large" || m == "unfinished")
                 key(at, Ev::KnobSelect);
+            else if (m == "capped")
+                acts.push_back({at, [&app](int t) { app.sys_event({SysEvent::Toast, SdNote::FormatCapped}, t); }});
             else if (m == "screen")
                 acts.push_back({at, [&](int) { shot_sys.fmt = true; }});
             else if (m == "keep" || refused)
@@ -7994,10 +8001,14 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         }
         end = at + num(1, 500);
     } else if (kind == "hub") {
-        int pivot = f.size() > 1 ? pivot_of(empty_hub ? f[3] : f[1]) : kArtistPivot;
+        int pivot = held_hub ? kArtistPivot : f.size() > 1 ? pivot_of(empty_hub ? f[3] : f[1]) : kArtistPivot;
         if (pivot < 0) {
             fprintf(stderr, "funeos: hub pivot %s unknown\n", f[1].c_str());
             return 2;
+        }
+        if (held_hub) {
+            app.set_sys(&shot_sys);
+            shot_sys.unread = shot_sys.held = true;
         }
         lit = f.size() == 3 && f[2] == "play" && pivot != kSongPivot;
         enter_hub(pivot);
@@ -14654,7 +14665,7 @@ int main(int argc, char** argv)
             sys->tick(nms);
 #if FD_NET
             if (svc) {
-                svc->card_ready(sys->sd_state() == SdState::Mounted);
+                svc->card_ready(sys->sd_state() == SdState::Mounted, sys->card_unfinished());
                 bool up = net && net->link_up() && !net->netoff();
                 if (up != svc_link) {
                     svc_link = up;

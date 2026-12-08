@@ -1228,11 +1228,11 @@ std::vector<EqRow> eq_import_rows(const std::vector<EqImport>& imports, const st
     return out;
 }
 
-std::pair<std::string, std::string> eq_card_note(int err)
+std::pair<std::string, std::string> eq_card_note(int err, bool unfinished)
 {
     if (err == EROFS)
         return {"card read only", "check it on a computer"};
-    return {"card not available", ""};
+    return {unfinished ? "format not finished" : "card not available", ""};
 }
 
 std::string eq_export_base(const std::string& name)
@@ -2898,7 +2898,7 @@ bool EqStore::tick(int64_t now)
             for (const std::string& tail : {std::string(" ParametricEQ.txt"), std::string(".ini")})
                 if (n.size() > tail.size() && n.compare(n.size() - tail.size(), tail.size(), tail) == 0)
                     n.resize(n.size() - tail.size());
-            notes_.push_back(m.err ? eq_card_note(m.err) : std::make_pair(std::string("exported"), n));
+            notes_.push_back(m.err ? eq_card_note(m.err, unfinished_) : std::make_pair(std::string("exported"), n));
             made = made || !m.err;
             exported_.push_back(m);
         }

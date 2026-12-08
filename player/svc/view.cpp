@@ -35,7 +35,7 @@ std::string svc_run_word(const SvcInfo& i, bool needs_card, bool login)
     if (i.stopped)
         return "stopped";
     if (needs_card && !i.card)
-        return "no card";
+        return i.unfinished ? "format not finished" : "no card";
     if (i.signed_in == 1)
         return i.account.empty() ? "signed in" : i.account;
     return login ? "not signed in" : "";
@@ -62,7 +62,7 @@ std::string svc_app_word(const SvcInfo& i, const SvcListed& l)
     if (i.stopped)
         return "stopped";
     if (l.manifest.needs_card && !i.card)
-        return "no card";
+        return i.unfinished ? "format not finished" : "no card";
     return i.phase == SvcPhase::Hello || i.phase == SvcPhase::Ready ? "running" : "idle";
 }
 

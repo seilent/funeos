@@ -213,6 +213,7 @@ const std::vector<DataPath>& data_paths()
         {"fatcheck.vol", T},
         {"fatfix.*", T},
         {"kseed/", T},
+        {"format.pend", T},
         {"hang.log*", T},
         {"crash.log*", T},
         {"crash.rec", T},

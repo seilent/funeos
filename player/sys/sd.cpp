@@ -26,6 +26,7 @@
 #include "../core/log.h"
 #include "../lib/cards.h"
 #include "../lib/util.h"
+#include "fatdir.h"
 
 namespace fd {
 
@@ -101,19 +102,6 @@ bool exfat_ro(const std::string& type) { return board::kExfatReadOnly && type ==
 
 constexpr int64_t kReleaseMs = 10000, kMountWaitMs = 30000, kIoLateMs = 10000;
 
-bool board_label_of(const std::string& part)
-{
-    char buf[11] = {};
-    int fd = ::open(part.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
-        return false;
-    std::string want = board::kMkfsLabel;
-    want.resize(sizeof buf, ' ');
-    bool ok = pread(fd, buf, sizeof buf, 71) == (ssize_t)sizeof buf && memcmp(buf, want.data(), sizeof buf) == 0;
-    ::close(fd);
-    return ok;
-}
-
 bool numeric(const char* s)
 {
     if (!*s)
@@ -137,6 +125,30 @@ bool read_p1(const std::string& block, const std::string& d, uint64_t* size, std
 uint32_t le32(const uint8_t* p)
 {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+bool made_here(const std::string& part)
+{
+    int fd = ::open(part.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    std::string want = board::kMkfsLabel, why;
+    want.resize(11, ' ');
+    uint64_t size = 0;
+    uint8_t s[512], e[12];
+    FatGeom g;
+    FatFdReader r(fd);
+    bool ok = ioctl(fd, BLKGETSIZE64, &size) == 0 && !r.read(0, s, sizeof s) && !memcmp(s + 71, want.data(), 11) &&
+              fat_geom(s, size, &g, &why) == kFatClean && g.bits == 32 && g.root_cluster == 2 &&
+              !r.read(g.fat_off(0), e, sizeof e) && (le32(e) & 0x0FFFFFFFu) == (0x0FFFFF00u | g.media) &&
+              (le32(e + 4) & 0x0FFFFFFFu) == 0x0FFFFFFFu && (le32(e + 8) & 0x0FFFFFFFu) >= 0x0FFFFFF8u;
+    if (ok) {
+        std::vector<uint8_t> c(g.csize());
+        ok = !r.read(g.cluster_off(2), c.data(), c.size()) && !memcmp(c.data(), want.data(), 11) && c[11] == 0x08 &&
+             std::all_of(c.begin() + 32, c.end(), [](uint8_t b) { return b == 0; });
+    }
+    ::close(fd);
+    return ok;
 }
 
 struct OpsReader : FatReader {
@@ -318,6 +330,8 @@ SdPaths SdPaths::at(const std::string& root, const std::string& run_dir, const s
     p.fix_side = data_dir;
     p.run_off = data_dir + "/dev/nomountscreen";
     p.writer = data_dir + "/sd.writer";
+    p.fmt_pend = data_dir + "/format.pend";
+    p.fmt_out = run_dir + "/funeos.fmtpend.out";
     return p;
 }
 
@@ -928,11 +942,12 @@ void SdMachine::set(SdState s)
     if (s != SdState::Mounted)
         dir_key_.clear();
     if (s == SdState::Mounted) {
+        held_ = false;
         MountLine m;
         hooks_.card_writable(mounted(&m) && !(mount_opts(m.opts).flags & MS_RDONLY));
     }
     if (s == SdState::CardOut) {
-        pend_tried_ = io_failed_ = fmt_type_ = false;
+        pend_tried_ = io_failed_ = fmt_type_ = held_ = false;
         refused_.clear();
         made_.clear();
         reused_ = noted_ = busy_noted_ = false;
@@ -1193,6 +1208,7 @@ void SdMachine::begin_mount(Adopt a, RunTrigger t)
     d_at_ = 0;
     d_logged_ = d_wait_ = mount_logged_ = false;
     part_tries_ = 0;
+    pend_ok_ = false;
     set(SdState::Mounting);
     advance_mount();
 }
@@ -1226,6 +1242,10 @@ void SdMachine::advance_mount()
         return;
     if (mstep_ == Mstep::Repair) {
         repair_poll();
+        return;
+    }
+    if (mstep_ == Mstep::Pend) {
+        pend_poll();
         return;
     }
     if (mstep_ == Mstep::Node) {
@@ -1362,7 +1382,7 @@ void SdMachine::read_volume()
 {
     mstep_ = Mstep::Volume;
     std::string part = part_, cid = p_.block + "/" + disk_ + "/device/cid";
-    bool label = fmt_note_ == 2, made = board::kFormatK && fmt_note_ == 1;
+    bool label = fmt_note_ == 2, made = fmt_note_ == 1;
     bool backup = !trim(read_small(p_.fix_pend)).empty();
     io("volume",
        [part, label, made, cid, backup](SysOps& ops, SdJob& j) {
@@ -1371,7 +1391,7 @@ void SdMachine::read_volume()
            if (backup)
                ops.backup_volume(part, &j.vol2);
            j.cid = trim(read_small(cid));
-           j.ok = {label && board_label_of(part)};
+           j.ok = {label && made_here(part)};
        },
        [this](SdJob& j) { volume_done(j); });
 }
@@ -1390,6 +1410,18 @@ void SdMachine::volume_done(SdJob& j)
         mount_now(reread_need_, reread_ro_);
         return;
     }
+    if (fmt_note_ == 1 && j.rc[1]) {
+        fprintf(stderr, "funeos: sd format: flush %s: %s, %s kept\n", part_.c_str(), strerror(j.rc[1]),
+                p_.fmt_pend.c_str());
+        mount_failed_ = true;
+        ::rmdir(p_.mnt.c_str());
+        mount_exit(SdState::Unmounted);
+        return;
+    }
+    if (fmt_note_ == 1 || (fmt_note_ == 2 && j.ok[0]))
+        fmt_drop(j.cid);
+    if (!fmt_gate(j))
+        return;
     if (board::kFormatK && fmt_note_ == 1 && !j.rc[1] && !j.vol.fs.empty())
         hooks_.card_made(j.vol, j.cid);
     label_ok_ = j.ok[0];
@@ -1990,6 +2022,7 @@ void SdMachine::power_release(int64_t bound, bool repair)
     }
     stop_check();
     stop_fix();
+    stop_pend();
     abandon();
     ::unlink(p_.holders.c_str());
     int64_t start = clock_ms(CLOCK_MONOTONIC), end = start + bound, cap = end + 1000;
@@ -2091,6 +2124,7 @@ void SdMachine::pull()
     fmt_type_ = false;
     stop_check();
     stop_fix();
+    stop_pend();
     reread_ = false;
     ro_by_check_ = false;
     hold(HoldKind::Gone);
@@ -2580,13 +2614,37 @@ bool SdMachine::format_too_large() const
     return read_p1(p_.block, disk(), &size, &start) && !format_spc(size);
 }
 
+bool SdMachine::capped(const std::string& cid, std::string* held) const
+{
+    std::vector<FatFmtLine> lines;
+    int e = 0;
+    return fat_fmt_read(p_.fmt_pend, &lines, &e) && fat_fmt_capped(lines, cid, held);
+}
+
+bool SdMachine::format_capped() const
+{
+    std::string held;
+    return capped(trim(read_small(p_.block + "/" + disk() + "/device/cid")), &held);
+}
+
+void SdMachine::capped_note(const std::string& held)
+{
+    fprintf(stderr, "funeos: sd format: format.pend holds %s, the format is refused\n", held.c_str());
+    hooks_.note(SdNote::FormatCapped);
+}
+
 int SdMachine::format()
 {
     if (observe())
         return EPERM;
     if (!formattable() || format_too_large())
         return EINVAL;
-    std::string d = disk(), part = p_.dev + "/" + d + "p1";
+    std::string d = disk(), part = p_.dev + "/" + d + "p1", held;
+    std::string cid = trim(read_small(p_.block + "/" + d + "/device/cid"));
+    if (capped(cid, &held)) {
+        capped_note(held);
+        return EDQUOT;
+    }
     unsigned maj = 0, min = 0;
     if (!part_node(d, &maj, &min)) {
         fprintf(stderr, "funeos: sd format: no %s\n", part.c_str());
@@ -2595,6 +2653,13 @@ int SdMachine::format()
     }
     fmt_live_ = true;
     fmt_spawned_ = false;
+    held_ = false;
+    fmt_hcid_ = !cid.empty() && ident_cid_ == cid ? cid : "";
+    fmt_hash_ = fmt_hcid_.empty() || ident_.hash.empty() ? "-" : ident_.hash;
+    char serial[12] = "-";
+    if (state_ == SdState::Mounted && ident_on_ && !fmt_hcid_.empty() && ident_.has_serial)
+        snprintf(serial, sizeof serial, "%08x", ident_.serial);
+    fmt_serial_ = serial;
     if (state_ == SdState::Mounted) {
         begin_release(SdThen::Format);
         return 0;
@@ -2606,7 +2671,8 @@ int SdMachine::format()
 
 int SdMachine::format_tail()
 {
-    std::string d = disk(), part = p_.dev + "/" + d + "p1";
+    std::string d = disk(), part = p_.dev + "/" + d + "p1", held;
+    std::string cid = trim(read_small(p_.block + "/" + d + "/device/cid"));
     int claim = -1;
     int ce = ops_.claim(part, board::kMkfsExcl ? nullptr : &claim);
     if (ce) {
@@ -2615,6 +2681,13 @@ int SdMachine::format_tail()
         hooks_.note(ce == EBUSY ? SdNote::Busy : SdNote::FormatFailed);
         begin_mount(Adopt::None, RunTrigger::FormatEnd);
         return ce;
+    }
+    if (capped(cid, &held)) {
+        ops_.drop(claim);
+        format_over(false);
+        capped_note(held);
+        begin_mount(Adopt::None, RunTrigger::FormatEnd);
+        return EDQUOT;
     }
     std::vector<std::string> argv = {kMkfs, "-F", "32", "-n", board::kMkfsLabel, part};
     if (board::kMkfsAlign) {
@@ -2636,11 +2709,25 @@ int SdMachine::format_tail()
         argv = {kMkfs, "-F", "32", "-s", std::to_string(spc), "-h", start, "-B", std::to_string(bound), "-n",
                 board::kMkfsLabel, part};
     }
+    int we = fmt_write(cid);
+    if (we) {
+        fprintf(stderr, "funeos: sd format: %s not written: %s, the format is refused\n", p_.fmt_pend.c_str(),
+                strerror(we));
+        ops_.drop(claim);
+        format_over(false);
+        hooks_.note(we == ENOSPC  ? SdNote::FormatUnitFull
+                    : we == EROFS ? SdNote::FormatUnitReadOnly
+                                  : SdNote::FormatFailed);
+        begin_mount(Adopt::None, RunTrigger::FormatEnd);
+        return we;
+    }
     pid_t pid = ops_.spawn(argv, claim, true);
     ops_.drop(claim);
     fmt_spawned_ = pid > 0;
     if (pid <= 0) {
         fprintf(stderr, "funeos: sd format: spawn %s failed\n", kMkfs);
+        if (fmt_added_)
+            fmt_drop(cid);
         format_over(false);
         hooks_.note(SdNote::FormatFailed);
         begin_mount(Adopt::None, RunTrigger::FormatEnd);
@@ -2648,7 +2735,6 @@ int SdMachine::format_tail()
     }
     if (trim(read_small(p_.proc + "/" + std::to_string(pid) + "/oom_score_adj")) != "-1000")
         fprintf(stderr, "funeos: sd format: oom_score_adj of %d not set\n", (int)pid);
-    std::string cid = trim(read_small(p_.block + "/" + d + "/device/cid"));
     std::string text = std::to_string(pid) + " " + cid + "\n";
     if (!write_atomic(p_.marker, text.data(), text.size())) {
         fprintf(stderr, "funeos: sd format: marker %s not written, mkfs stopped\n", p_.marker.c_str());
@@ -2718,6 +2804,192 @@ void SdMachine::formatted(int code)
     left_ = true;
     set(SdState::Unmounted);
     begin_mount(Adopt::None, RunTrigger::FormatEnd);
+}
+
+int SdMachine::fmt_write(const std::string& cid)
+{
+    std::vector<FatFmtLine> lines;
+    int e = 0;
+    fmt_added_ = false;
+    if (cid.empty())
+        return 0;
+    if (!fat_fmt_read(p_.fmt_pend, &lines, &e))
+        return e;
+    for (const FatFmtLine& l : lines)
+        if (l.cid == cid)
+            return 0;
+    bool same = fmt_hcid_ == cid;
+    lines.push_back({cid, same ? fmt_serial_ : "-", same ? fmt_hash_ : "-", "-"});
+    e = fat_fmt_put(p_.fmt_pend, lines);
+    fmt_added_ = e == 0;
+    return e;
+}
+
+void SdMachine::fmt_drop(const std::string& cid)
+{
+    std::vector<FatFmtLine> lines;
+    int e = 0;
+    if (!fat_fmt_read(p_.fmt_pend, &lines, &e)) {
+        fprintf(stderr, "funeos: sd %s not read: %s\n", p_.fmt_pend.c_str(), strerror(e));
+        return;
+    }
+    auto it = std::find_if(lines.begin(), lines.end(), [&](const FatFmtLine& l) { return l.cid == cid; });
+    if (it == lines.end())
+        return;
+    lines.erase(it);
+    if ((e = fat_fmt_put(p_.fmt_pend, lines)))
+        fprintf(stderr, "funeos: sd %s: the line of %s not dropped: %s\n", p_.fmt_pend.c_str(), cid.c_str(),
+                strerror(e));
+}
+
+bool SdMachine::fmt_gate(SdJob& j)
+{
+    if (pend_ok_)
+        return true;
+    FatFmtLine l;
+    int e = 0;
+    switch (fat_fmt_gate(p_.fmt_pend, j.cid, j.vol.hash, &l, &e)) {
+    case FatFmtGate::None:
+        return true;
+    case FatFmtGate::Dropped:
+        log_info("funeos: sd %s sector 0 as before its format, the format.pend line dropped\n", part_.c_str());
+        return true;
+    case FatFmtGate::DropFailed:
+        fprintf(stderr, "funeos: sd %s: the line of %s not dropped: %s, mounted\n", p_.fmt_pend.c_str(),
+                j.cid.c_str(), strerror(e));
+        return true;
+    case FatFmtGate::Unread:
+        fprintf(stderr, "funeos: sd %s not read: %s, mounted\n", p_.fmt_pend.c_str(), strerror(e));
+        return true;
+    case FatFmtGate::Held:
+        break;
+    }
+    if (j.vol.hash.empty())
+        held_end("sector 0 not read");
+    else if (l.seen == j.vol.hash)
+        held_end("its check failed on this sector 0 before");
+    else
+        pend_begin(j, l);
+    return false;
+}
+
+void SdMachine::pend_begin(const SdJob& j, const FatFmtLine& l)
+{
+    pend_line_ = l;
+    pend_hash_ = j.vol.hash;
+    mstep_ = Mstep::Pend;
+    run_step(RunStep::Repair);
+    if (j.vol.fs == "exfat") {
+        std::string part = part_;
+        io("fmtpend",
+           [part](SysOps&, SdJob& r) {
+               int fd = ::open(part.c_str(), O_RDONLY | O_CLOEXEC);
+               uint64_t size = 0;
+               if (fd < 0 || ioctl(fd, BLKGETSIZE64, &size) != 0) {
+                   r.rc = {-1};
+                   r.text = std::string("open: ") + strerror(errno);
+               } else {
+                   r.rc = {exfat_roots_set(fd, size, &r.text)};
+               }
+               if (fd >= 0)
+                   ::close(fd);
+           },
+           [this](SdJob& r) {
+               if (state_ == SdState::Mounting && mstep_ == Mstep::Pend)
+                   pend_end(r.rc[0] == 0, r.rc[0] > 0, "exfat roots: " + r.text);
+           });
+        return;
+    }
+    ::unlink(p_.fmt_out.c_str());
+    int fd = -1;
+    int e = ops_.open_ro(part_, &fd);
+    if (e) {
+        pend_end(false, false, std::string("open: ") + strerror(e));
+        return;
+    }
+    pid_t pid = ops_.spawn({kFatck, "--out", p_.fmt_out}, fd, true);
+    ops_.drop(fd);
+    if (pid <= 0) {
+        pend_end(false, false, std::string("spawn ") + kFatck + " failed");
+        return;
+    }
+    pend_ = pid;
+    pend_until_ = ops_.now_ms() + kCheckMs;
+    log_info("funeos: sd check %s after a format that did not finish, pid %d\n", part_.c_str(), (int)pid);
+}
+
+void SdMachine::pend_poll()
+{
+    if (pend_ <= 0)
+        return;
+    int code = -1;
+    if (ops_.reap(pend_, &code)) {
+        pend_ = 0;
+        std::string res = read_small(p_.fmt_out), vol;
+        ::unlink(p_.fmt_out.c_str());
+        int cls = !res.empty() && res[0] >= '0' && res[0] <= '9' ? atoi(res.c_str()) : -1;
+        bool dirty = true;
+        for (size_t a = res.find('\n'); a != std::string::npos && a + 1 < res.size();) {
+            size_t b = res.find('\n', a + 1);
+            std::string line = res.substr(a + 1, (b == std::string::npos ? res.size() : b) - a - 1);
+            a = b;
+            if (line.compare(0, 6, "dirty ") == 0)
+                dirty = line != "dirty 0";
+            else if (line.compare(0, 4, "vol ") == 0)
+                vol = line.substr(4);
+        }
+        bool pass = cls == kFatClean && !dirty && vol.size() > 8 && vol.compare(0, 8, pend_line_.serial) != 0;
+        pend_end(pass, cls >= 0 && cls != kFatIo,
+                 "check class " + std::to_string(cls) + (dirty ? ", dirty" : "") + (vol.empty() ? "" : ", vol " + vol));
+        return;
+    }
+    if (ops_.now_ms() < pend_until_)
+        return;
+    stop_pend();
+    pend_end(false, false, "check still running after " + std::to_string(kCheckMs / 1000) + " s, stopped");
+}
+
+void SdMachine::pend_end(bool pass, bool seen, const std::string& why)
+{
+    if (pass) {
+        log_info("funeos: sd %s whole after a format that did not finish (%s)\n", part_.c_str(), why.c_str());
+        fmt_drop(pend_line_.cid);
+        pend_ok_ = true;
+        read_volume();
+        return;
+    }
+    std::vector<FatFmtLine> lines;
+    int e = 0;
+    if (seen && fat_fmt_read(p_.fmt_pend, &lines, &e)) {
+        for (FatFmtLine& l : lines)
+            if (l.cid == pend_line_.cid)
+                l.seen = pend_hash_;
+        if ((e = fat_fmt_put(p_.fmt_pend, lines)))
+            fprintf(stderr, "funeos: sd %s not rewritten: %s\n", p_.fmt_pend.c_str(), strerror(e));
+    }
+    held_end(why);
+}
+
+void SdMachine::stop_pend()
+{
+    if (pend_ <= 0)
+        return;
+    ops_.stop(pend_);
+    stopped_.push_back(pend_);
+    pend_ = 0;
+    ::unlink(p_.fmt_out.c_str());
+}
+
+void SdMachine::held_end(const std::string& why)
+{
+    fprintf(stderr, "funeos: sd %s not mounted, its format did not finish: %s\n", part_.c_str(), why.c_str());
+    bool note = run_.live;
+    held_ = true;
+    mount_failed_ = true;
+    ::rmdir(p_.mnt.c_str());
+    mount_exit(SdState::Unmounted);
+    if (note)
+        hooks_.note(SdNote::FormatUnfinished);
 }
 
 std::string SdMachine::card_id() const
@@ -3756,8 +4028,9 @@ void SdMachine::run_tick()
     if (!run_.live)
         return;
     if (run_.step == RunStep::Mount || run_.step == RunStep::Repair)
-        run_step(state_ == SdState::Mounting && mstep_ == Mstep::Repair ? RunStep::Repair : RunStep::Mount);
-    bool child = run_.step == RunStep::Repair && fix_ > 0;
+        run_step(state_ == SdState::Mounting && (mstep_ == Mstep::Repair || mstep_ == Mstep::Pend) ? RunStep::Repair
+                                                                                                   : RunStep::Mount);
+    bool child = run_.step == RunStep::Repair && (fix_ > 0 || pend_ > 0);
     if (child && fix_prog_ && now() - prog_at_ >= kProgMs) {
         prog_at_ = now();
         run_progress();

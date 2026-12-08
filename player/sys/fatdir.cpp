@@ -611,6 +611,44 @@ public:
         return true;
     }
 
+    int roots()
+    {
+        ExPending p{g_.root_cluster, ~0u, 0, 0, 0, 0, "", "", true, {}};
+        if (extent(p)) {
+            fail("root");
+            return 1;
+        }
+        uint64_t bmp = ~0ull;
+        for (uint64_t at = 0;; at += 32) {
+            int h = have(at + 32);
+            if (h == -2) {
+                fail_io(rerr_);
+                return -1;
+            }
+            if (h < 0)
+                return 1;
+            if (!h || !buf_[(size_t)at])
+                break;
+            if (buf_[(size_t)at] == 0x81 && !buf_[(size_t)at + 1] && bmp == ~0ull)
+                bmp = at;
+        }
+        if (!bitmap(bmp))
+            return out_.why.compare(0, 5, "read:") == 0 ? -1 : 1;
+        for (uint64_t at = 0; at + 32 <= buf_.size() && buf_[(size_t)at]; at += 32) {
+            uint8_t t = buf_[(size_t)at];
+            uint32_t c = le32(buf_.data() + at + 20);
+            if ((t != 0x81 && t != 0x82 && t != 0xC0) || c < 2)
+                continue;
+            if (!g_.in_heap(c)) {
+                fail("cluster");
+                return 1;
+            }
+            if (!bit(c))
+                return out_.why.compare(0, 5, "read:") == 0 ? -1 : 1;
+        }
+        return 0;
+    }
+
 private:
     void mark(TreeDir& d, const std::string& rel, bool way)
     {
@@ -1014,25 +1052,30 @@ private:
         return true;
     }
 
+    bool bit(uint32_t c)
+    {
+        uint64_t off = bmp_off_ + (c - 2) / 8;
+        uint64_t block = off & ~4095ull;
+        if (block != bmp_at_) {
+            size_t len = (size_t)std::min<uint64_t>(4096, bmp_off_ + bmp_len_ - block);
+            bmpb_.resize(len);
+            int e = r_.read(block, bmpb_.data(), len);
+            if (e)
+                return fail_io(e);
+            bmp_at_ = block;
+            if (!cap())
+                return false;
+        }
+        if (!(bmpb_[(size_t)(off - block)] >> ((c - 2) % 8) & 1))
+            return fail("bitmap");
+        return true;
+    }
+
     bool marked()
     {
-        for (uint64_t i = 0; i < count_; i++) {
-            uint32_t c = cluster(i);
-            uint64_t off = bmp_off_ + (c - 2) / 8;
-            uint64_t block = off & ~4095ull;
-            if (block != bmp_at_) {
-                size_t len = (size_t)std::min<uint64_t>(4096, bmp_off_ + bmp_len_ - block);
-                bmpb_.resize(len);
-                int e = r_.read(block, bmpb_.data(), len);
-                if (e)
-                    return fail_io(e);
-                bmp_at_ = block;
-                if (!cap())
-                    return false;
-            }
-            if (!(bmpb_[(size_t)(off - block)] >> ((c - 2) % 8) & 1))
-                return fail("bitmap");
-        }
+        for (uint64_t i = 0; i < count_; i++)
+            if (!bit(cluster(i)))
+                return false;
         return true;
     }
 
@@ -1470,6 +1513,26 @@ bool fat_tree_fd(int fd, uint64_t size, const std::atomic<bool>* cancel, TreePas
     if (!ok)
         out.dirs.clear();
     return ok;
+}
+
+int exfat_roots_set(int fd, uint64_t size, std::string* why)
+{
+    FatTreeOpts o;
+    TreePass out;
+    PassReader r(fd, o.drop_new, o);
+    uint8_t s[512];
+    ExfatGeom x;
+    int e = r.read(0, s, sizeof s);
+    if (e) {
+        *why = std::string("read: ") + strerror(e);
+        return -1;
+    }
+    if (!exfat_geom(s, size, &x, why))
+        return 1;
+    ExfatWalker w(r, x, size, 0, nullptr, o, out);
+    int rc = w.roots();
+    *why = out.why;
+    return rc;
 }
 
 bool fat_tree_image(const std::string& path, const std::atomic<bool>* cancel, TreePass& out, const FatTreeOpts& o)

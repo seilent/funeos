@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 40
+const minor 41
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -174,6 +174,7 @@ enum CARD 0 out
 enum CARD 1 error
 enum CARD 2 busy
 enum CARD 3 ready
+enum CARD 4 unfinished
 enum BYE_REASON 0 version
 enum BYE_REASON 1 replaced
 enum BYE_REASON 2 refused

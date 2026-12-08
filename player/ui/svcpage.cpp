@@ -210,7 +210,7 @@ bool SvcFeed::all_of(SvcRowKind k) const
     return true;
 }
 
-std::string svc_state_word(const SvcFeed& f)
+std::string svc_state_word(const SvcFeed& f, bool unfinished)
 {
     switch (f.err()) {
     case SvcPageErr::NoNetwork:
@@ -218,7 +218,7 @@ std::string svc_state_word(const SvcFeed& f)
     case SvcPageErr::Refused:
         return "refused";
     case SvcPageErr::NoCard:
-        return "no card";
+        return unfinished ? "format not finished" : "no card";
     case SvcPageErr::None:
         break;
     }
@@ -240,7 +240,7 @@ std::string SvcRows::status() const
 {
     if (!feed || (query_row && query.empty()))
         return "";
-    std::string w = svc_state_word(*feed);
+    std::string w = svc_state_word(*feed, unfinished);
     if (w.empty() && filtered && feed->known() && pick.empty())
         w = "nothing here";
     return w;
@@ -545,6 +545,7 @@ void SvcPage::open_hub(const SvcView& v, int64_t now, bool radio)
         bool s = (int)p == search_pivot_;
         levels_[p][0].feed.reset(s ? std::string() : nodes_[p], s, false, local[p]);
         rows_[p] = SvcRows();
+        rows_[p].unfinished = unfinished_;
         panes_[p] = ListView();
         bind((int)p, now, 0);
     }
@@ -569,6 +570,7 @@ void SvcPage::open_detail(const SvcView& v, const SvcRow& r, int64_t now)
     int n = mode_ == Mode::Artist ? 2 : 1;
     for (int p = 0; p < n; p++) {
         rows_[p] = SvcRows();
+        rows_[p].unfinished = unfinished_;
         rows_[p].filtered = mode_ == Mode::Artist;
         rows_[p].album = mode_ == Mode::Album;
         panes_[p] = ListView();
@@ -589,6 +591,7 @@ void SvcPage::close()
     levels_.clear();
     for (int p = 0; p < kPivotsMax; p++) {
         rows_[p] = SvcRows();
+        rows_[p].unfinished = unfinished_;
         panes_[p] = ListView();
     }
     pivot_ = 0;

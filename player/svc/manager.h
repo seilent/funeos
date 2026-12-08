@@ -259,7 +259,7 @@ struct SvcInfo {
     pid_t pid = 0;
     int uid = -1;
     bool stopped = false, refused = false, net_hold = false, touched = false, seen = false;
-    bool clearing = false, builtin = false, card = false;
+    bool clearing = false, builtin = false, card = false, unfinished = false;
     bool locked = false, removing = false;
     uint32_t downloads = 0, queued = 0;
     int starts = 0;
@@ -393,7 +393,7 @@ public:
     bool bulk() const { return bulk_; }
     bool starved(bool bulk) const;
     void set_debug(bool on);
-    void card_ready(bool mounted);
+    void card_ready(bool mounted, bool unfinished);
 
     const SvcManifest* manifest(const std::string& id) const;
     uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count, int64_t now,
@@ -827,6 +827,7 @@ private:
     int64_t mem_at_ = 0;
 
     bool holding_ = false, card_mounted_ = false, card_writable_ = false, card_masked_ = false, card_known_ = false;
+    bool card_unfinished_ = false;
     std::string card_dir_;
     uint64_t card_key_ = 0;
     uint64_t close_posted_ = 0, close_done_ = 0, hclose_posted_ = 0, hclose_done_ = 0;

@@ -1953,6 +1953,7 @@ SvcInfo SvcManager::info(const std::string& id) const
         }
     i.uid = uids_.get(id);
     i.card = card_ok();
+    i.unfinished = card_unfinished_;
     if (const Run* r = run_of(id)) {
         i.phase = r->phase;
         i.pid = r->pid;
@@ -2041,8 +2042,12 @@ void SvcManager::set_debug(bool on)
     push_envs();
 }
 
-void SvcManager::card_ready(bool mounted)
+void SvcManager::card_ready(bool mounted, bool unfinished)
 {
+    if (unfinished != card_unfinished_) {
+        card_unfinished_ = unfinished;
+        rev_++;
+    }
     if (mounted == card_mounted_)
         return;
     card_mounted_ = mounted;

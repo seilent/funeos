@@ -2903,6 +2903,7 @@ int fat_volume(FatReader& r, uint64_t size, FatVolume* v)
     std::string why;
     int rc = fat_geom(s, size, &g, &why);
     ident(s, v);
+    v->hash = fat_fmt_hash(s);
     if (!v->has_serial)
         v->serial = g.serial;
     v->total = g.total;
@@ -3329,6 +3330,86 @@ bool fat_pend_has(const std::string& pend, const FatVolume& v)
         if (p.vol == fat_vol(v.serial, v.total))
             return true;
     return !bad.empty();
+}
+
+std::string fat_fmt_hash(const uint8_t* sector0)
+{
+    uint8_t m[512];
+    memcpy(m, sector0, sizeof m);
+    if (!memcmp(m + 3, "EXFAT   ", 8)) {
+        m[106] = 0;
+        m[107] = 0;
+    } else if (!le16(m + 22) && le32(m + 36)) {
+        m[65] = 0;
+    } else {
+        m[37] = 0;
+    }
+    return fat_fingerprint(m, nullptr);
+}
+
+std::vector<FatFmtLine> fat_fmt_lines(const std::string& text)
+{
+    std::vector<FatFmtLine> out;
+    for (auto& l : lines_of(text, nullptr)) {
+        std::string t;
+        std::vector<std::string> w;
+        if (unseal(l, &t) && (w = words(t)).size() == 4)
+            out.push_back({w[0], w[1], w[2], w[3]});
+    }
+    return out;
+}
+
+bool fat_fmt_read(const std::string& path, std::vector<FatFmtLine>* lines, int* err)
+{
+    std::string text;
+    FatFileStore s;
+    int e = s.get(path, &text);
+    lines->clear();
+    if (e && e != ENOENT) {
+        *err = e;
+        return false;
+    }
+    *lines = fat_fmt_lines(text);
+    return true;
+}
+
+int fat_fmt_put(const std::string& path, const std::vector<FatFmtLine>& lines)
+{
+    std::string text;
+    for (auto& l : lines)
+        text += seal(l.cid + " " + l.serial + " " + l.hash + " " + l.seen);
+    errno = 0;
+    if (write_atomic(path, text.data(), text.size(), "", board::kDataMode))
+        return 0;
+    return errno ? errno : EIO;
+}
+
+bool fat_fmt_capped(const std::vector<FatFmtLine>& lines, const std::string& cid, std::string* held)
+{
+    held->clear();
+    for (auto& l : lines) {
+        if (l.cid == cid)
+            return false;
+        *held += (held->empty() ? "" : " ") + l.cid;
+    }
+    return lines.size() >= kFatPendLines;
+}
+
+FatFmtGate fat_fmt_gate(const std::string& path, const std::string& cid, const std::string& hash, FatFmtLine* line,
+                        int* err)
+{
+    std::vector<FatFmtLine> lines;
+    if (!fat_fmt_read(path, &lines, err))
+        return FatFmtGate::Unread;
+    auto it = std::find_if(lines.begin(), lines.end(), [&](const FatFmtLine& l) { return l.cid == cid; });
+    if (it == lines.end())
+        return FatFmtGate::None;
+    *line = *it;
+    if (hash.empty() || it->hash != hash)
+        return FatFmtGate::Held;
+    lines.erase(it);
+    *err = fat_fmt_put(path, lines);
+    return *err ? FatFmtGate::DropFailed : FatFmtGate::Dropped;
 }
 
 }

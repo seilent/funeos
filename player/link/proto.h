@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "40"},
+    {"minor", "41"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -228,6 +228,7 @@ inline constexpr EnumValue kEnums[] = {
     {"CARD", 1, "error"},
     {"CARD", 2, "busy"},
     {"CARD", 3, "ready"},
+    {"CARD", 4, "unfinished"},
     {"BYE_REASON", 0, "version"},
     {"BYE_REASON", 1, "replaced"},
     {"BYE_REASON", 2, "refused"},
@@ -423,7 +424,7 @@ inline constexpr EnumValue kEnums[] = {
     {"PROV_BY", 3, "service"},
     {"PROV_BY", 4, "dev"},
 };
-inline constexpr int kEnumCount = 209;
+inline constexpr int kEnumCount = 210;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -1353,7 +1354,7 @@ inline constexpr int kTagCount = 824;
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 40;
+inline constexpr int64_t minor = 41;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1637,6 +1638,7 @@ inline constexpr uint8_t out = 0;
 inline constexpr uint8_t error = 1;
 inline constexpr uint8_t busy = 2;
 inline constexpr uint8_t ready = 3;
+inline constexpr uint8_t unfinished = 4;
 }
 namespace BYE_REASON {
 inline constexpr uint8_t version = 0;

@@ -163,7 +163,7 @@ std::vector<EqFound> eq_found(const std::vector<std::string>& paths);
 std::vector<EqRow> eq_import_rows(const std::vector<EqImport>& imports, const std::vector<EqFound>& found,
                                   const std::vector<std::string>& paths, bool graphic);
 std::string eq_export_base(const std::string& name);
-std::pair<std::string, std::string> eq_card_note(int err);
+std::pair<std::string, std::string> eq_card_note(int err, bool unfinished);
 std::vector<EqBackup> eq_list_backups(const std::string& root, const std::atomic<bool>* cancel = nullptr);
 EqBackupRead eq_read_backup(const std::string& root, const std::string& name, const std::atomic<bool>* cancel = nullptr);
 
@@ -242,6 +242,7 @@ public:
                        EqRefusal* why = nullptr);
     bool renaming() const;
     std::vector<std::pair<std::string, std::string>> take_notes();
+    void set_card_unfinished(bool on) { unfinished_ = on; }
     const std::vector<EqGraphicSource>& graphics() const { return graphics_; }
     const std::vector<EqImport>& imports() const { return imports_; }
     const std::vector<EqRow>& import_list(bool graphic) const
@@ -450,6 +451,7 @@ private:
     mutable std::mutex mu_;
     std::condition_variable cv_;
     bool want_ = false, quit_ = false, card_ = false, have_ = false, busy_ = false, held_ = false, again_ = false;
+    bool unfinished_ = false;
     std::atomic<bool> cancel_{false}, holding_{false};
     std::atomic<uint32_t> gen_{0}, ack_{0};
     std::atomic<pid_t> tid_{0};

@@ -1364,7 +1364,7 @@ plinstall() {
     while read -r x m y x; do
         [ "$m" = "$asd" ] && cdir=$asd
     done < "$r/proc/mounts"
-    if [ -z "$cdir" ] && [ -e "$r/dev/mmcblk1p1" ]; then
+    if [ -z "$cdir" ] && [ -e "$r/dev/mmcblk1p1" ] && fmtpend mmcblk1; then
         mkdir -p "$t/mnt-pkg"
         for x in vfat exfat; do
             [ -z "$cdir" ] && [ $hung = 0 ] &&
@@ -1502,6 +1502,10 @@ recovery_gate() {
         dev=$r/dev/mmcblk0p1
         [ -e "$dev" ] || dev=$r/dev/mmcblk0
         [ -e "$dev" ] || { gate_msg "no card" "no card"; return 1; }
+        rc=0
+        [ "$dev" != "$r/dev/mmcblk0p1" ] || fmtpend mmcblk0 || rc=$?
+        [ $rc != 9 ] || { gate_msg "card $dev format not finished" "format not finished"; return 1; }
+        [ $rc = 0 ] || { gate_msg "card $dev format record not read" "card error"; return 1; }
         v=$t/funeos.recmnt
         mkdir -p "$v"
         bounded "$r/bin/mount" -o ro "$dev" "$v" ||
@@ -1872,6 +1876,20 @@ sd_strays() {
     fi
 }
 
+fmtpend() {
+    local cid= rc=0
+    [ -e "$d/format.pend" ] || return 0
+    read -r cid 2> /dev/null < "$r/sys/block/$1/device/cid"
+    [ -n "$cid" ] || return 0
+    bounded "$r/usr/bin/funeos-fatck" --fmtpend "$d/format.pend" --dev "$r/dev/${1}p1" --cid "$cid" || rc=$?
+    case $rc in
+        0) ;;
+        9) say "card ${1}p1 format not finished, left to funeos" ;;
+        *) say "card ${1}p1 format record not read, funeos-fatck --fmtpend exit $rc, left to funeos" ;;
+    esac
+    return $rc
+}
+
 card() {
     local dev m x c rc i
     [ -e "$t/funeos.mkfs" ] && return 0
@@ -1899,6 +1917,9 @@ card() {
             say "card $dev needs a check, left to funeos"
             return 0
         fi
+    fi
+    if [ "$dev" = "$r/dev/${c}p1" ] && ! fmtpend "$c"; then
+        return 0
     fi
     if [ "$1" = force ]; then
         i=0
@@ -2850,6 +2871,18 @@ rcard() {
         return 0
     fi
     sd_strays
+    rc=0
+    [ "$dev" != "$r/dev/mmcblk0p1" ] || fmtpend mmcblk0 || rc=$?
+    if [ $hung != 0 ]; then
+        rrec none card not responding
+        return 0
+    elif [ $rc = 9 ]; then
+        rrec none format not finished
+        return 0
+    elif [ $rc != 0 ]; then
+        rrec none card does not mount
+        return 0
+    fi
     x=
     read -r x 2> /dev/null < "$r/sys/block/mmcblk0/ro"
     if [ "$dev" = "$r/dev/mmcblk0p1" ] && [ "$x" != 1 ]; then

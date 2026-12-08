@@ -38,7 +38,9 @@ enum class SdNote {
     RepairBattery,
     MtpUnavailable,
     FormatUnitFull,
-    FormatUnitReadOnly
+    FormatUnitReadOnly,
+    FormatCapped,
+    FormatUnfinished
 };
 enum class DevMatch { Same, Different, Unknown };
 enum class RunTrigger { Insert, BootAdopt, BootMount, ExportEnd, FormatEnd, CheckCard, Kept, KnownGood };
@@ -65,7 +67,7 @@ struct SdPaths {
     std::string root, present, block, mounts, filesystems, proc, mnt, dev, lun, marker;
     std::string check_marker, check_out, check_seen, record, release, fail, holders, proven;
     std::string fix_marker, fix_out, fix_prog, fix_want, fix_fold, fix_log, fix_pend, fix_cut, fix_side;
-    std::string run_off, writer;
+    std::string run_off, writer, fmt_pend, fmt_out;
     std::string mnt_name = board::kMount;
     static SdPaths at(const std::string& root, const std::string& run_dir, const std::string& data_dir);
 };
@@ -296,6 +298,7 @@ public:
     void child();
     bool formattable() const;
     bool format_too_large() const;
+    bool format_capped() const;
     bool checking() const { return check_ > 0; }
     bool checkable() const { return formattable() && !checking(); }
     int check_card();
@@ -323,10 +326,11 @@ public:
     void keep_begin();
     void keep_end(const char* why);
     bool keeping() const { return keep_; }
+    bool card_unfinished() const { return held_; }
 
 private:
     enum class Phase { Hold, Flush, Tail, Lun };
-    enum class Mstep { Wait, Probe, Node, Volume, Repair, Mount, Tail, Drop };
+    enum class Mstep { Wait, Probe, Node, Volume, Repair, Mount, Tail, Drop, Pend };
     enum class Adopt { None, Boot, Check, Kept };
 
     bool observe();
@@ -427,6 +431,16 @@ private:
     void check_note(SdNote n, bool always);
     bool orphan();
     void formatted(int code);
+    bool capped(const std::string& cid, std::string* held) const;
+    void capped_note(const std::string& held);
+    int fmt_write(const std::string& cid);
+    void fmt_drop(const std::string& cid);
+    bool fmt_gate(SdJob& j);
+    void pend_begin(const SdJob& j, const FatFmtLine& l);
+    void pend_poll();
+    void pend_end(bool pass, bool seen, const std::string& why);
+    void stop_pend();
+    void held_end(const std::string& why);
 
     SdPaths p_;
     SysOps& ops_;
@@ -483,6 +497,11 @@ private:
     FatVolume fix_vol_;
     SdRun run_;
     bool keep_ = false;
+    pid_t pend_ = 0;
+    int64_t pend_until_ = 0;
+    FatFmtLine pend_line_;
+    std::string pend_hash_, fmt_hash_, fmt_serial_, fmt_hcid_;
+    bool held_ = false, pend_ok_ = false, fmt_added_ = false;
     uint32_t run_ids_ = 0;
     int64_t run_moved_ = 0, prog_at_ = 0;
 };

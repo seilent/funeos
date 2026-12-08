@@ -1598,6 +1598,12 @@ cmd_stopped() {
         gone "$c" || { say "card at $c not unmounted"; return 1; }
         say "card at $c unmounted"
     fi
+    if [ "$dev" = "$r/dev/mmcblk0p1" ] && [ -e "$d/format.pend" ]; then
+        x=
+        read -r x 2> /dev/null < "$r/sys/block/mmcblk0/device/cid"
+        [ -z "$x" ] || "$r/usr/bin/funeos-fatck" --fmtpend "$d/format.pend" --dev "$dev" --cid "$x" || rc=$?
+        [ $rc = 0 ] || { say "card format not finished, funeos-fatck --fmtpend exit $rc"; return 3; }
+    fi
     "$r/usr/bin/funeos-fatck" --probe "$dev" --record "$d/fatcheck.vol" --pend "$d/fatfix.pend" || rc=$?
     if [ $rc = 5 ]; then
         rc=0

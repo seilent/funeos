@@ -54,6 +54,10 @@ const char* note_name(SdNote n)
         return "formatting failed, unit storage full";
     case SdNote::FormatUnitReadOnly:
         return "formatting failed, unit storage read only";
+    case SdNote::FormatCapped:
+        return "formatting failed, too many formats not finished";
+    case SdNote::FormatUnfinished:
+        return "format not finished";
     }
     return "?";
 }
@@ -275,7 +279,7 @@ int Sys::format()
         return EAGAIN;
     }
     if constexpr (board::kFormatK) {
-        if (sd_.formattable() && !sd_.format_too_large() && !fw_build_.empty()) {
+        if (sd_.formattable() && !sd_.format_too_large() && !sd_.format_capped() && !fw_build_.empty()) {
             std::string cid = trim(read_small(sd_.paths().block + "/" + sd_.disk() + "/device/cid"));
             bool mounted = sd_.state() == SdState::Mounted;
             if (fw_hex32(cid) && (mounted || kseed_held(kdir_, cid))) {
@@ -341,7 +345,7 @@ void Sys::prepped(const KDone& d)
         int rc = sd_.format();
         if (rc != 0 && kphase_ == KPhase::Format) {
             keep_quit();
-            if (rc != ENOENT)
+            if (rc != ENOENT && rc != EDQUOT)
                 note(SdNote::FormatFailed);
         }
         return;

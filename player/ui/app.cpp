@@ -8578,7 +8578,7 @@ std::string App::card_status() const
 {
     if (!sys_ || sys_->mounted() || sys_->exported() || sys_->formatting() || sys_->card_changing())
         return "";
-    return sys_->card_out() ? "no card" : "card error";
+    return sys_->card_out() ? "no card" : sys_->card_unfinished() ? "format not finished" : "card error";
 }
 
 void App::card_gone(int64_t now)
@@ -11315,9 +11315,15 @@ void App::show_note(SdNote n, int64_t now)
         toast_.show(now, "usb", "mtp unavailable");
         return;
     }
-    if (n == SdNote::FormatUnitFull || n == SdNote::FormatUnitReadOnly) {
+    if (n == SdNote::FormatUnitFull || n == SdNote::FormatUnitReadOnly || n == SdNote::FormatCapped) {
         toast_.show(now, "formatting failed",
-                    n == SdNote::FormatUnitFull ? "unit storage full" : "unit storage read only");
+                    n == SdNote::FormatUnitFull       ? "unit storage full"
+                    : n == SdNote::FormatUnitReadOnly ? "unit storage read only"
+                                                      : "too many formats not finished");
+        return;
+    }
+    if (n == SdNote::FormatUnfinished) {
+        toast_.show(now, "format not finished", "format the card again");
         return;
     }
     int k = (int)n;
@@ -15487,6 +15493,8 @@ std::string App::web_trash_value() const
 {
     if (link_card_none())
         return "no card";
+    if (sys_ && sys_->card_unfinished())
+        return "format not finished";
     if (sys_ && sys_->formatting())
         return "card format";
     if (link_card_busy())
@@ -15716,7 +15724,8 @@ void App::web_rows()
     files.files = kWebFitCount;
     files.bytes = kWebFitBytes;
     row(K::WebTrash, "trash", values[6],
-        {"none", "no card", "card format", "not ready", trash_words(folders), trash_words(files) + ", " + count});
+        {"none", "no card", "format not finished", "card format", "not ready", trash_words(folders),
+         trash_words(files) + ", " + count});
     web_page_.set_rows(r, now_);
 }
 
@@ -16613,7 +16622,10 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         if (sys_->format_too_large())
             open_dialog(DialogKind::Format, "too large", {"keep card"}, 0, now);
         else
-            open_dialog(DialogKind::Format, format_mounted_ ? "format micro sd card?" : "the card did not mount",
+            open_dialog(DialogKind::Format,
+                        format_mounted_           ? "format micro sd card?"
+                        : sys_->card_unfinished() ? "format not finished"
+                                                  : "the card did not mount",
                         {"format card", "keep card"}, 1, now);
         return;
     case SettingsPage::Act::CompanionPair:
@@ -16911,7 +16923,7 @@ std::vector<App::RowItem> App::row_group()
     }
     if (sheet_.firmware) {
         FwLineCtx c;
-        c.card = card_mounted() ? "" : "no card";
+        c.card = card_mounted() ? "" : sys_->card_unfinished() ? "format not finished" : "no card";
         c.package = pkg_;
         c.running = sys_ && (pkg_ || !sys_->fw_version().empty()) ? fw_shown(sys_->fw_version(), sys_->fw_build(), "")
                                                                   : settings_info().version;
@@ -16949,7 +16961,8 @@ std::vector<App::RowItem> App::row_group()
     if (sheet_.playlists) {
         std::shared_ptr<const Snapshot> lib = hub_.library();
         if (!card_mounted())
-            out.push_back({SettingsPage::Key::None, EqField::Type, "no card", "", "", true});
+            out.push_back({SettingsPage::Key::None, EqField::Type,
+                           sys_->card_unfinished() ? "format not finished" : "no card", "", "", true});
         else if ((favs_ && !favs_->ready()) || !lib || !shown_lists_ || shown_lists_->stamp != lib->head().paths_stamp)
             out.push_back({SettingsPage::Key::None, EqField::Type, "loading", "", "", true});
         else {
@@ -17968,7 +17981,10 @@ uint32_t App::ask_rescan()
 void App::open_rescan(int64_t now)
 {
     if (!card_mounted()) {
-        show_note(sys_->card_out() ? SdNote::CardOut : SdNote::CardError, now);
+        show_note(sys_->card_out()          ? SdNote::CardOut
+                  : sys_->card_unfinished() ? SdNote::FormatUnfinished
+                                            : SdNote::CardError,
+                  now);
         return;
     }
     uint32_t n = scan_done_ >= scan_req_ ? ask_rescan() : scan_req_;
@@ -18039,7 +18055,10 @@ bool App::rebuild_hold(int64_t now)
         settings_.editing() || settings_.focus_key() != SettingsPage::Key::Rescan)
         return false;
     if (!card_mounted()) {
-        show_note(sys_->card_out() ? SdNote::CardOut : SdNote::CardError, now);
+        show_note(sys_->card_out()          ? SdNote::CardOut
+                  : sys_->card_unfinished() ? SdNote::FormatUnfinished
+                                            : SdNote::CardError,
+                  now);
         return true;
     }
     format_mounted_ = card_mounted();
@@ -18051,7 +18070,10 @@ bool App::rebuild_hold(int64_t now)
 void App::open_rebuild(int64_t now)
 {
     if (!card_mounted()) {
-        show_note(sys_->card_out() ? SdNote::CardOut : SdNote::CardError, now);
+        show_note(sys_->card_out()          ? SdNote::CardOut
+                  : sys_->card_unfinished() ? SdNote::FormatUnfinished
+                                            : SdNote::CardError,
+                  now);
         return;
     }
     uint32_t n = ask_rebuild();
@@ -25743,6 +25765,11 @@ void App::tick_at(int64_t now)
         qp_.set_status(status);
         qp_dirty();
         gone_pop_ = !status.empty();
+        bool unfinished = sys_ && sys_->card_unfinished();
+        svc_page_.set_unfinished(unfinished);
+        svc_artist_.set_unfinished(unfinished);
+        svc_album_.set_unfinished(unfinished);
+        eqs_.set_card_unfinished(unfinished);
     }
     bool mounted = !sys_ || sys_->mounted();
     if (fail_.mounted && !mounted)
@@ -25785,7 +25812,7 @@ void App::tick_at(int64_t now)
         for (const PersistMade& m : persist_->take_made({backup_seq_})) {
             backup_seq_ = 0;
             if (m.err) {
-                std::pair<std::string, std::string> n = eq_card_note(m.err);
+                std::pair<std::string, std::string> n = eq_card_note(m.err, sys_ && sys_->card_unfinished());
                 toast_.show(now, n.first, n.second);
             } else {
                 toast_.show(now, "settings exported", m.name);
@@ -26435,7 +26462,7 @@ void App::backdrop_tick(int64_t now)
                     ban.code == PushCode::Ok         ? "image blocked"
                     : ban.code == PushCode::NotFound ? "photo changed"
                     : ban.err == ENOSPC              ? "card full"
-                                                     : eq_card_note(ban.err).first,
+                                                     : eq_card_note(ban.err, sys_ && sys_->card_unfinished()).first,
                     ban.name);
     bd_dirty_ = bd_src_->take_keys(bd_keys_) || bd_dirty_ || prefs().artist_photo != bd_on_;
     bd_on_ = prefs().artist_photo;
@@ -46103,6 +46130,7 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
         bool busy = sys_->card_run() || sys_->exported() || sys_->formatting() || sys_->card_changing();
         s.card = sys_->card_out()                   ? c::out
                  : !card_cause                      ? c::ready
+                 : sys_->card_unfinished()          ? c::unfinished
                  : busy || card_status().empty()    ? c::busy
                                                     : c::error;
     }

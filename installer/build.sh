@@ -396,8 +396,11 @@ linux_build() {
     needed=$(readelf -d "$bin" 2> /dev/null | grep -c NEEDED || true)
     echo "installer: linux $bin $size bytes, $needed NEEDED, $(file -b "$bin")"
     ((needed == 0)) || { echo "installer: $bin has NEEDED entries" >&2; return 1; }
-    ((size < 2816 * 1024)) ||
-        { echo "installer: $bin is $size bytes, want under 2816 KiB with the MediaTek DA inside" >&2; return 1; }
+    ((size < 3168 * 1024)) || {
+        echo "installer: $bin is $size bytes, want under 3168 KiB (2882488 bytes with the MediaTek DA and the DX160" \
+            "client, 329664 for the DX160 flow by estimate, 31880 of margin)" >&2
+        return 1
+    }
     trust_check "$bin"
 }
 

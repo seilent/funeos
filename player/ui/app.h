@@ -2360,7 +2360,11 @@ private:
     void open_news(int64_t now);
     void pl_tick(int64_t now);
     void pl_done(const PlDone& d, int64_t now);
-    void pl_end(FwQuiet q, const std::string& name, const std::string& pin, int64_t now, bool go = false);
+    void pl_end(FwQuiet q, const std::string& name, const std::string& pin, int64_t now, bool go = false,
+                bool first = false);
+    void pl_went(const std::string& version, uint32_t seq, std::string w);
+    void pl_fail(const std::string& version, uint32_t seq, const std::string& w, bool went = true);
+    void pl_picked(const std::string& version, const std::string& w);
     void pl_drop(const std::string& name, bool copy);
     void go_drop(const std::string& name);
     void pl_toast(const std::string& title, const std::string& sub, int64_t now);

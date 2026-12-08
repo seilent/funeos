@@ -301,14 +301,16 @@ bool pl_statement(const std::string& path, FwImage& m, sig::PlStatement& st, std
     sig::PlCheck c =
         sig::pl_read(fd, (uint64_t)fs.st_size, board::kName, board::kBackend == board::BackendKind::Gl, st, elf);
     close(fd);
+    if (!st.body.empty()) {
+        std::string raw = st.body + std::string((const char*)st.sig, sizeof st.sig);
+        uint8_t h[sig::kShaLen];
+        sig::sha256(raw.data(), raw.size(), h);
+        sha = fw_hex(h, sizeof h);
+    }
     if (c != sig::PlCheck::Ok) {
         m.word = sig::pl_reason(c);
         return false;
     }
-    std::string raw = st.body + std::string((const char*)st.sig, sizeof st.sig);
-    uint8_t h[sig::kShaLen];
-    sig::sha256(raw.data(), raw.size(), h);
-    sha = fw_hex(h, sizeof h);
     m.version = st.version;
     m.seq = st.seq;
     m.pin_version = st.pin_version;
@@ -382,8 +384,16 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
     bool cut = false;
     switch (j.kind) {
     case PlJob::Ready:
-        if (!pl_statement(path, m, st, d.sha))
+        if (!pl_statement(path, m, st, d.sha)) {
+            if (!d.sha.empty() && d.sha != j.sha)
+                m.word = "changed";
             break;
+        }
+        if (d.sha != j.sha) {
+            m.word = "changed";
+            m.version = pl_store_version(m.name);
+            break;
+        }
         if (m.seq <= sig::running_seq()) {
             m.word = "running";
             break;
@@ -407,8 +417,11 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
         break;
     }
     case PlJob::Quiet:
-        if (!pl_statement(path, m, st, d.sha))
+        if (!pl_statement(path, m, st, d.sha)) {
+            if (!d.sha.empty() && d.sha != j.sha)
+                m.word = "changed";
             break;
+        }
         if (d.sha != j.sha) {
             m.word = "changed";
             break;
@@ -426,19 +439,18 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
         d.ok = true;
         break;
     case PlJob::Arm: {
-        std::string rec = read_mark(j.record);
-        size_t sp = rec.find(' ');
-        if (sp == std::string::npos) {
+        FwMark k;
+        if (!fw_mark(read_mark(j.record), k)) {
             m.word = "file";
             break;
         }
-        m.name = rec.substr(0, sp);
-        std::string want = rec.substr(sp + 1);
-        want = want.substr(0, want.find(' '));
+        m.name = k.name;
         path = j.card + "/" + m.name;
-        if (!pl_store_name(m.name) || !pl_statement(path, m, st, d.sha) || d.sha != want) {
-            if (m.word.empty())
+        if (!pl_store_name(m.name) || !pl_statement(path, m, st, d.sha) || d.sha != k.sha) {
+            if (m.word.empty() || (!d.sha.empty() && d.sha != k.sha))
                 m.word = "changed";
+            m.version = pl_store_version(m.name);
+            m.seq = k.seq;
             break;
         }
         d.matched = true;

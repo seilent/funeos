@@ -9246,6 +9246,9 @@ void App::link_update_ready(int64_t now, bool package, const std::string& name, 
         pl_jobs_.push_back(j);
         return;
     }
+    FwWent w;
+    if (sys_ && sys_->pl_went(w) && (w.version != version || w.seq != seq))
+        sys_->set_pl_went("");
     if (go) {
         if (seq <= sig::running_seq()) {
             log_info("funeos: %s runs already, no install\n", name.c_str());
@@ -9287,6 +9290,8 @@ void App::link_update_ready(int64_t now, bool package, const std::string& name, 
         return;
     }
     j.kind = PlJob::Ready;
+    j.sha = sha;
+    j.seq = seq;
     pl_jobs_.push_back(j);
 }
 
@@ -9389,7 +9394,55 @@ void App::minor_changed(bool on)
     pl_drop("", false);
 }
 
-void App::pl_end(FwQuiet q, const std::string& name, const std::string& pin, int64_t now, bool go)
+namespace {
+
+bool pkg_why(const std::string& w, uint8_t& v)
+{
+    const std::string n = w == "unsigned" ? "notSigned" : w;
+    for (const proto::EnumValue& e : proto::kEnums)
+        if (!strcmp(e.kind, "PKG_WHY") && n == e.name) {
+            v = (uint8_t)e.value;
+            return true;
+        }
+    return false;
+}
+
+}
+
+void App::pl_went(const std::string& version, uint32_t seq, std::string w)
+{
+    uint8_t v = 0;
+    if (!sys_ || version.empty() || !seq)
+        return;
+    if (!pkg_why(w, v)) {
+        log_info("funeos: player went %s, read as other\n", w.c_str());
+        w = "other";
+    }
+    sys_->set_pl_went(sys_->fw_build() + " " + std::to_string(seq) + " " + version + " " + w);
+}
+
+void App::pl_fail(const std::string& version, uint32_t seq, const std::string& w, bool went)
+{
+    FwWent was;
+    bool again = w == "cut" && sys_ && sys_->pl_went(was) && was.seq == seq && was.word == "cut";
+    if (fw_refusal(w) && (w != "cut" || again) && seq && sys_)
+        sys_->pl_refuse(sys_->fw_build() + " " + std::to_string(seq) + " " + w);
+    if (went)
+        pl_went(version, seq, w);
+}
+
+void App::pl_picked(const std::string& version, const std::string& w)
+{
+    std::string note = sys_ ? sys_->run_note("funeos.picked") : "";
+    if (note.empty())
+        return;
+    sys_->set_run_note("funeos.picked", "");
+    uint32_t seq = 0;
+    if (!w.empty() && fw_picked(note, version, seq))
+        pl_fail(version, seq, w);
+}
+
+void App::pl_end(FwQuiet q, const std::string& name, const std::string& pin, int64_t now, bool go, bool first)
 {
     const std::string& w = q.word;
     std::string t = "fune " + q.version;
@@ -9426,16 +9479,16 @@ void App::pl_end(FwQuiet q, const std::string& name, const std::string& pin, int
         else
             note(t + " not installed",
                  w == "busy" ? "another install was running" : fw_pl_why(w.empty() ? "rescue" : w, ""));
+        if (!first)
+            pl_fail(q.version, q.seq, w.empty() ? "rescue" : w, own || go);
         if (own) {
             arm_ = PlArm{};
             pl_drop(name, false);
         }
         return;
     }
-    bool refusal = fw_refusal(w);
-    bool shown = go || refusal || w == "signature" || w == "size" || w == "firmware" || w == "unsigned" || w == "cut";
-    if (refusal && q.seq && sys_)
-        sys_->pl_refuse(sys_->fw_build() + " " + std::to_string(q.seq) + " " + w);
+    bool shown = go || fw_refusal(w);
+    pl_fail(q.version, q.seq, w, own || go);
     if (shown)
         note(t + (w == "cut" ? " install cut off" : " not installed"),
              w == "cut" ? "" : fw_pl_why(w, pin.empty() ? "not for this firmware" : "for fune " + pin));
@@ -9464,6 +9517,7 @@ void App::pl_done(const PlDone& d, int64_t now)
         } else {
             std::string t = m.version.empty() ? std::string("player update") : "fune " + m.version;
             toast_.show(now, t + " not installed", fw_pl_why(m.word, "for fune " + m.pin_version));
+            pl_fail(m.version, d.job.seq, m.word.empty() ? "file" : m.word);
         }
         break;
     case PlJob::Image:
@@ -9492,6 +9546,7 @@ void App::pl_done(const PlDone& d, int64_t now)
             }
             if (w == "bound" || w == "fit") {
                 pl_note(off_, "fune " + go_.version + " not installed", fw_pl_why(w, ""), now);
+                pl_went(go_.version, go_.seq, w);
                 go_ = PlArm{};
                 break;
             }
@@ -9502,6 +9557,7 @@ void App::pl_done(const PlDone& d, int64_t now)
             }
             if (!w.empty()) {
                 pl_note(off_, "fune " + go_.version + " not installed", fw_pl_why(w, "for fune " + m.pin_version), now);
+                pl_fail(go_.version, go_.seq, w);
                 go_drop(go_.name);
                 go_ = PlArm{};
                 break;
@@ -9517,7 +9573,7 @@ void App::pl_done(const PlDone& d, int64_t now)
         if (!arm_.on || arm_.name != m.name || go_.on)
             break;
         if (!d.ok) {
-            pl_end({m.word.empty() ? "file" : m.word, m.version, m.seq, false}, m.name, m.pin_version, now);
+            pl_end({m.word.empty() ? "file" : m.word, arm_.version, arm_.seq, false}, m.name, m.pin_version, now);
             break;
         }
         arm_.version = m.version;
@@ -9573,11 +9629,13 @@ void App::pl_done(const PlDone& d, int64_t now)
                 mine = !sys_ || sys_->run_note("funeos.transient") == key;
                 if (sys_)
                     sys_->set_run_note("funeos.transient", key);
-                pl_end({"", m.version, m.seq, false}, m.name, m.pin_version, now, true);
+                pl_end({"", m.version, m.seq, false}, m.name, m.pin_version, now, true, !mine);
             }
             if (mine || !d.ok) {
                 if (mine || m.word != "bound")
                     go_drop(m.name);
+                if (!mine && m.word != "bound" && m.word != "ok")
+                    pl_went(m.version, m.seq, m.word);
                 break;
             }
             go_ = PlArm{};
@@ -9617,6 +9675,8 @@ void App::pl_done(const PlDone& d, int64_t now)
             pl_end({"", m.version, m.seq, false}, m.name, m.pin_version, now);
         if ((!d.ok && m.word != "bound") || (d.ok && go_.on))
             pl_drop(m.name, false);
+        if (!d.ok && !ended && m.word != "bound" && m.word != "ok")
+            pl_went(m.version, m.seq, m.word);
         break;
     }
     case PlJob::Prune:
@@ -11134,6 +11194,8 @@ void App::dialog_accept(int64_t now)
         }
     } else if ((item == "update firmware" || item == "update player") && dialog_ == DialogKind::FwPick) {
         fw_go(false, now);
+    } else if (item == "keep player" && dialog_ == DialogKind::FwPick) {
+        pl_went(fw_pick_.version, fw_pick_.seq, "kept");
     } else if (item == "keep as known good" && dialog_ == DialogKind::FwKeep) {
         fw_go(true, now);
     } else if (item == "use built in" && dialog_ == DialogKind::BuiltIn) {
@@ -11353,6 +11415,8 @@ void App::sys_event(const SysEvent& e, int64_t now)
             pl_ok_ = pl_start_ = true;
             sys_->set_run_note("funeos.prune", "due");
         }
+        if (board::kPlayerPkg && e.update == UpdateNote::Result)
+            pl_picked(e.upt.version, e.upt.why);
         if ((board::kUpdateKind == board::UpdateKind::A105Ab || board::kPlayerPkg) && e.update == UpdateNote::Result)
             toast_.show(now, e.upt.title.empty() ? "update failed" : e.upt.title, e.upt.other);
         else if (e.update == UpdateNote::Other)
@@ -17046,9 +17110,15 @@ void App::fw_go(bool keep, int64_t now)
                         "the file changed since it was picked");
         return;
     }
-    FwRefused refused;
-    if (fw_pick_.package && sys_->pl_refused(refused) && refused.seq == fw_pick_.seq)
-        sys_->pl_refuse("");
+    if (fw_pick_.package) {
+        FwRefused refused;
+        FwWent went;
+        if (sys_->pl_refused(refused) && refused.seq == fw_pick_.seq)
+            sys_->pl_refuse("");
+        if (sys_->pl_went(went) && went.version == fw_pick_.version && (went.word != "cut" || went.seq != fw_pick_.seq))
+            sys_->set_pl_went("");
+        sys_->set_run_note("funeos.picked", fw_pick_.version + " " + std::to_string(fw_pick_.seq));
+    }
     kbd_.close();
     rescue_line_ = line;
     rescue_ = true;
@@ -21841,9 +21911,11 @@ void App::overlay_back(int64_t now)
         vol_close(now);
     else if (over_ == Over::Keyboard)
         keyboard_act(kbd_.event({Ev::KnobDouble, now}, now), now);
-    else if (over_ == Over::Dialog)
+    else if (over_ == Over::Dialog) {
+        if (dialog_ == DialogKind::FwPick && fw_pick_.package)
+            pl_went(fw_pick_.version, fw_pick_.seq, "kept");
         dialog_dismiss(now);
-    else if (over_ == Over::Sheet && sheet_.value)
+    } else if (over_ == Over::Sheet && sheet_.value)
         close_value_sheet(true, false, now);
     else if (over_ == Over::Sheet && rows_open())
         row_back(now);

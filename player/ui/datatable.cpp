@@ -196,6 +196,7 @@ const std::vector<DataPath>& data_paths()
         {"player.job", S},
         {"player.result", S},
         {"player.refused", S},
+        {"player.went", S},
         {"player.armed", S},
         {"player.go", S},
         {"runs", T},

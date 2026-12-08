@@ -136,9 +136,14 @@ void Sys::start(int64_t now)
             push(q);
         } else if (!line.empty()) {
             UptInfo info;
+            FwQuiet p;
             std::pair<std::string, std::string> t = fw_pl_result(line, update_battery_min());
             info.title = t.first;
             info.other = t.second;
+            if (fw_pl_line(line, p)) {
+                info.version = p.version;
+                info.why = p.word;
+            }
             update_note(UpdateNote::Result, ("result " + line).c_str(), info);
         }
         std::string mark = run_ + "/funeos.quiet", got = read_mark(mark);
@@ -561,8 +566,11 @@ bool Sys::pl_job(PlJob j)
     if (j.kind == PlJob::Prune) {
         j.seq = sig::running_seq();
         FwRefused r;
+        FwWent w;
         if (pl_refused(r) && r.seq < j.seq)
             pl_refuse("");
+        if (pl_went(w) && w.seq < j.seq)
+            set_pl_went("");
     }
     return pl_.start(j);
 }
@@ -632,8 +640,38 @@ bool Sys::pl_refuse(const std::string& line)
     std::string p = data_ + "/player.refused";
     if (line.empty())
         return ::unlink(p.c_str()) == 0 || errno == ENOENT;
+    FwRefused was, r;
+    if (pl_refused(was) && fw_refused(line, r) && r.seq < was.seq && (fw_fixable(r.word) || !fw_fixable(was.word))) {
+        log_info("funeos: refusal %u %s kept over %u %s\n", was.seq, was.word.c_str(), r.seq, r.word.c_str());
+        return true;
+    }
     std::string t = line + "\n";
     return write_atomic(p, t.data(), t.size(), p + ".tmp", 0600);
+}
+
+bool Sys::set_pl_went(const std::string& line)
+{
+    std::string p = data_ + "/player.went";
+    if (line.empty())
+        return ::unlink(p.c_str()) == 0 || errno == ENOENT;
+    std::string t = line + "\n";
+    return write_atomic(p, t.data(), t.size(), p + ".tmp", 0600);
+}
+
+bool Sys::pl_went(FwWent& w) const
+{
+    std::string line = read_mark(data_ + "/player.went");
+    if (line.empty())
+        return false;
+    if (!fw_went(line, w)) {
+        if (line != went_bad_ && fw_plain(line))
+            log_info("funeos: player.went not read: %s\n", line.c_str());
+        else if (line != went_bad_)
+            log_info("funeos: player.went not read, %zu bytes\n", line.size());
+        went_bad_ = line;
+        return false;
+    }
+    return w.build == fw_build_;
 }
 
 bool Sys::fw_hand(const FwImage& m, bool keep, std::string& line, bool quiet)

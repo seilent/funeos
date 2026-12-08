@@ -93,6 +93,16 @@ public:
         (void)r;
         return false;
     }
+    virtual bool set_pl_went(const std::string& line)
+    {
+        (void)line;
+        return false;
+    }
+    virtual bool pl_went(FwWent& w) const
+    {
+        (void)w;
+        return false;
+    }
     virtual bool pl_locked() const { return false; }
     virtual bool pl_dev() const { return false; }
     virtual bool pl_go() const { return false; }
@@ -185,6 +195,8 @@ public:
     uint32_t pl_min_seq(bool refused) const override { return s_.pl_min_seq(refused); }
     bool pl_refuse(const std::string& line) override { return s_.pl_refuse(line); }
     bool pl_refused(FwRefused& r) const override { return s_.pl_refused(r); }
+    bool set_pl_went(const std::string& line) override { return s_.set_pl_went(line); }
+    bool pl_went(FwWent& w) const override { return s_.pl_went(w); }
     bool pl_locked() const override { return s_.pl_locked(); }
     bool pl_dev() const override { return s_.pl_dev(); }
     bool pl_go() const override { return s_.pl_go(); }

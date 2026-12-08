@@ -195,6 +195,8 @@ public:
     uint32_t pl_min_seq(bool refused = true) const;
     bool pl_refuse(const std::string& line);
     bool pl_refused(FwRefused& r) const;
+    bool set_pl_went(const std::string& line);
+    bool pl_went(FwWent& w) const;
     bool pl_locked() const { return exists(run_ + "/plslot.lock"); }
     bool pl_dev() const { return exists(data_ + "/dev/funeos"); }
     bool pl_go() const { return exists(data_ + "/player.go"); }
@@ -335,7 +337,7 @@ private:
     bool kscreen_ = false, ksafe_ = false;
     uint32_t ktried_ = 0xffffffffu;
     std::function<bool()> khealthy_;
-    mutable std::string refused_bad_;
+    mutable std::string refused_bad_, went_bad_;
     UptStamp upt_stamp_;
     UptInfo upt_info_;
     uint32_t upt_floor_ = sig::running_seq();

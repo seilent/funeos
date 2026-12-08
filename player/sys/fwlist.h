@@ -66,6 +66,16 @@ struct FwRefused {
     uint32_t seq = 0;
 };
 
+struct FwWent {
+    std::string build, version, word;
+    uint32_t seq = 0;
+};
+
+struct FwMark {
+    std::string name, sha;
+    uint32_t seq = 0;
+};
+
 struct FwLineCtx {
     std::string card, image, paged, running;
     bool k_damaged = false, package = false;
@@ -82,6 +92,11 @@ inline bool fw_name_ok(const std::string& s)
     if (s.empty() || s[0] == '.' || s[0] == '-' || s.find("..") != std::string::npos)
         return false;
     return std::all_of(s.begin(), s.end(), fw_name_char);
+}
+
+inline bool fw_plain(const std::string& s)
+{
+    return std::none_of(s.begin(), s.end(), [](char c) { return (unsigned char)c < 0x20 || c == 0x7f; });
 }
 
 std::string fw_name(const std::string& claim, const std::string& build, const std::string& md5);
@@ -113,9 +128,13 @@ std::vector<FwChange> fw_changes(const std::string& text);
 std::vector<FwChange> fw_changes_since(const std::string& text, const std::string& running);
 std::vector<FwChange> fw_news(const std::string& notes, const std::string& image, size_t most);
 bool fw_quiet_line(const std::string& line, FwQuiet& q);
+bool fw_pl_line(const std::string& line, FwQuiet& q);
 bool fw_quiet_mark(const std::string& text, FwQuiet& q);
 bool fw_refusal(const std::string& word);
 bool fw_fixable(const std::string& word);
 bool fw_refused(const std::string& line, FwRefused& r);
+bool fw_went(const std::string& line, FwWent& w);
+bool fw_picked(const std::string& note, const std::string& version, uint32_t& seq);
+bool fw_mark(const std::string& line, FwMark& k);
 
 }

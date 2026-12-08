@@ -26,11 +26,6 @@ bool ends(const std::string& s, const std::string& tail)
     return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
 }
 
-bool plain(const std::string& s)
-{
-    return std::none_of(s.begin(), s.end(), [](char c) { return (unsigned char)c < 0x20 || c == 0x7f; });
-}
-
 bool real_dir(const std::string& p)
 {
     struct stat st;
@@ -172,7 +167,7 @@ FwWalk fw_walk(const std::string& card, const char* board, int max_entries, int6
                 break;
             }
             std::string n = e->d_name;
-            if (n.empty() || n[0] == '.' || !plain(n))
+            if (n.empty() || n[0] == '.' || !fw_plain(n))
                 continue;
             std::string full = dirs[di] + "/" + n, ln = lower(n);
             if (top && real_dir(full)) {
@@ -227,7 +222,7 @@ bool fw_list_read(const std::string& line, FwImage& m)
 {
     std::string rest;
     std::vector<std::string> f = fields(line, 11, rest);
-    if (f.size() != 11 || rest.empty() || !plain(rest))
+    if (f.size() != 11 || rest.empty() || !fw_plain(rest))
         return false;
     static const char* cls[] = {"signed", "unknownkey", "unsigned", "hidden", "unread"};
     static const char* hide[] = {"none", "old", "nocardfw", "board", "noform", "disagree"};
@@ -560,7 +555,7 @@ bool fw_pl_read(const std::string& line, FwImage& m)
     std::string rest;
     std::vector<std::string> f = fields(line, 3, rest);
     if (f.empty()) {
-        if (line.empty() || !plain(line) || line.find(' ') != std::string::npos)
+        if (line.empty() || !fw_plain(line) || line.find(' ') != std::string::npos)
             return false;
         m.word = line;
         return true;
@@ -673,15 +668,17 @@ std::vector<FwChange> fw_news(const std::string& notes, const std::string& image
     return out;
 }
 
-bool fw_quiet_line(const std::string& line, FwQuiet& q)
+namespace {
+
+bool pl_result(const std::string& line, const std::string& head, std::string& v, std::string& w)
 {
-    const std::string head = std::string(kHandoffQuiet) + " fune ";
     if (line.compare(0, head.size(), head) != 0)
         return false;
     size_t sp = line.find(' ', head.size());
     if (sp == std::string::npos)
         return false;
-    std::string v = line.substr(head.size(), sp - head.size()), tail = line.substr(sp + 1), w;
+    v = line.substr(head.size(), sp - head.size());
+    std::string tail = line.substr(sp + 1);
     const std::string no = "not installed: ";
     if (tail == "installed")
         w = "ok";
@@ -689,9 +686,33 @@ bool fw_quiet_line(const std::string& line, FwQuiet& q)
         w = "cut";
     else if (tail.compare(0, no.size(), no) == 0)
         w = tail.substr(no.size());
-    if (!fw_name_ok(v) || w.empty() || !std::all_of(w.begin(), w.end(), [](char c) { return c >= 'a' && c <= 'z'; }))
+    else
+        return false;
+    return fw_name_ok(v);
+}
+
+bool word_ok(const std::string& w)
+{
+    return !w.empty() && std::all_of(w.begin(), w.end(), [](char c) { return c >= 'a' && c <= 'z'; });
+}
+
+}
+
+bool fw_quiet_line(const std::string& line, FwQuiet& q)
+{
+    std::string v, w;
+    if (!pl_result(line, std::string(kHandoffQuiet) + " fune ", v, w) || !word_ok(w))
         return false;
     q = FwQuiet{w, v, 0, false};
+    return true;
+}
+
+bool fw_pl_line(const std::string& line, FwQuiet& q)
+{
+    std::string v, w;
+    if (!pl_result(line, "fune ", v, w) || w == "ok")
+        return false;
+    q = FwQuiet{word_ok(w) ? w : "other", v, 0, false};
     return true;
 }
 
@@ -708,13 +729,20 @@ bool fw_quiet_mark(const std::string& text, FwQuiet& q)
 
 bool fw_refusal(const std::string& word)
 {
-    for (const char* w : {"space", "trust", "older", "pin", "board", "key", "handoff", "rescue"})
+    for (const char* w : {"space", "trust", "older", "pin", "board", "key", "handoff", "rescue", "unsigned",
+                          "signature", "size", "firmware", "cut"})
         if (word == w)
             return true;
     return false;
 }
 
-bool fw_fixable(const std::string& word) { return word == "space" || word == "handoff" || word == "rescue"; }
+bool fw_fixable(const std::string& word)
+{
+    for (const char* w : {"space", "handoff", "rescue", "unsigned", "signature", "size", "firmware", "cut"})
+        if (word == w)
+            return true;
+    return false;
+}
 
 bool fw_refused(const std::string& line, FwRefused& r)
 {
@@ -724,6 +752,40 @@ bool fw_refused(const std::string& line, FwRefused& r)
         !fw_refusal(rest))
         return false;
     r = FwRefused{f[0], rest, (uint32_t)strtoull(f[1].c_str(), nullptr, 10)};
+    return true;
+}
+
+bool fw_went(const std::string& line, FwWent& w)
+{
+    std::string rest;
+    std::vector<std::string> f = fields(line, 3, rest);
+    if (f.empty() || !fw_hex32(f[0]) || !digits(f[1], 10) || strtoull(f[1].c_str(), nullptr, 10) > 0xffffffffull ||
+        !fw_name_ok(f[2]) || !word_ok(rest))
+        return false;
+    w = FwWent{f[0], f[2], rest, (uint32_t)strtoull(f[1].c_str(), nullptr, 10)};
+    return true;
+}
+
+bool fw_picked(const std::string& note, const std::string& version, uint32_t& seq)
+{
+    std::string rest;
+    std::vector<std::string> f = fields(note, 1, rest);
+    if (f.empty() || f[0] != version || !digits(rest, 10) || strtoull(rest.c_str(), nullptr, 10) > 0xffffffffull)
+        return false;
+    seq = (uint32_t)strtoull(rest.c_str(), nullptr, 10);
+    return true;
+}
+
+bool fw_mark(const std::string& line, FwMark& k)
+{
+    std::string rest;
+    std::vector<std::string> f = fields(line, 1, rest);
+    size_t sp = rest.find(' '), to = sp == std::string::npos ? sp : rest.find(' ', sp + 1);
+    std::string sha = rest.substr(0, sp), seq = sp == std::string::npos ? "" : rest.substr(sp + 1, to - sp - 1);
+    if (f.empty() || f[0].empty() || sha.empty() ||
+        (!seq.empty() && (!digits(seq, 10) || strtoull(seq.c_str(), nullptr, 10) > 0xffffffffull)))
+        return false;
+    k = FwMark{f[0], sha, seq.empty() ? 0 : (uint32_t)strtoull(seq.c_str(), nullptr, 10)};
     return true;
 }
 

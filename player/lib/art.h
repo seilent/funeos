@@ -973,7 +973,7 @@ private:
     void part_back(Upd& u, uint32_t mount);
     std::string upd_base(const Upd& u) const;
     std::string upd_ck_path(const Upd& u) const { return data_ + (&u == &pkg_ ? "/pkg.ck" : "/upd.ck"); }
-    void upd_ck(Upd& u, int fd);
+    bool upd_ck(Upd& u, int fd);
     uint64_t card_room(uint64_t& reserve);
     bool copy_start(Upd& u, const std::string& want, const std::string& hash, uint32_t size, uint32_t mount);
     void copy_step();

@@ -716,7 +716,7 @@ void Fetch::window(const FetchFacts& f)
     for (Want& w : win_) {
         bool lyr = w.kind == FetchKind::Lyrics;
         bool missed = w.p.mark && fetch_mark_live(w.p.m, today_, true, false);
-        if (w.id && !w.done && (w.probed ? wanted(w) && (lyr || !missed) : !lyr)) {
+        if (w.id && !w.done && (w.probed ? wanted(w) && !missed : !lyr)) {
             w.queue = false;
             if (!w.probed)
                 w.asked = false;

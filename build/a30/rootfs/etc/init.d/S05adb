@@ -7,6 +7,10 @@ case "$1" in
     start)
         echo 1 2> /dev/null > "$r/sys/class/android_usb/android0/f_mass_storage/nluns" ||
             echo "funeos-s05: usb storage luns not set to 1" 2> /dev/null > "$r/dev/kmsg"
+        echo 500 2> /dev/null > "$r/sys/class/android_usb/android0/MaxPower" ||
+            echo "funeos-s05: usb max power not set to 500" 2> /dev/null > "$r/dev/kmsg"
+        echo 0 2> /dev/null > "$r/sys/class/android_usb/android0/SelfPowered" ||
+            echo "funeos-s05: usb self powered not cleared" 2> /dev/null > "$r/dev/kmsg"
         [ "$(cat "$r/etc/funeos/testkey" 2> /dev/null)" = 1 ] || [ -f "$r/etc/funeos/devroot" ] || exit 0
         "$a" on < /dev/null > /dev/null 2>&1
         ;;

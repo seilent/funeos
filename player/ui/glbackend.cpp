@@ -1795,7 +1795,7 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
     }
     Rect v = r.e.r;
     s = GlSrc{(uint32_t)key, 0, 0, v.x1 - v.x0 + 2, v.y1 - v.y0 + 2, (double)v.x0 - 1, (double)v.y0 - 1, 1,
-              GlFmt::Premul};
+              r.e.fmt == PaintedFmt::Cover ? GlFmt::Cover : GlFmt::Premul};
     uint32_t id = gpu_painted_id(key, r.e.gen);
     if (!held(key, id, o.version)) {
         s.stale = !by_id && !gpu_key_def(key).nostale && whole(key, id);

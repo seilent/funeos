@@ -208,6 +208,7 @@ struct RetainedOps {
 };
 
 enum class PaintedBind : uint8_t { None, Whole, Band, Twin };
+enum class PaintedFmt : uint8_t { Premul, Cover };
 
 struct PaintedExt {
     Rect r;
@@ -215,6 +216,7 @@ struct PaintedExt {
     bool copy = false;
     uint32_t epoch = 0;
     PaintedBind bind = PaintedBind::None;
+    PaintedFmt fmt = PaintedFmt::Premul;
 };
 
 enum class Painted : uint8_t { Done, Owed, Gone };

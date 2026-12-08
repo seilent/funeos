@@ -35,6 +35,14 @@ SECTIONS
         . = ALIGN(4096);
         __rt_end = .;
     }
+    .saverstart : ALIGN(4096)
+    {
+        __saverstart_start = .;
+        *(.saverstart.*)
+        *(.text*._ZN2fd10ground_runINS_4R565ENS_4RowsEEE*)
+        . = ALIGN(4096);
+        __saverstart_end = .;
+    }
 }
 INSERT BEFORE .text;
 SECTIONS

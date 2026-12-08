@@ -1,6 +1,16 @@
 #include "backend.h"
 
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <sys/mman.h>
+
 #include "../core/prof.h"
+
+extern "C" {
+extern char __saverstart_start[] __attribute__((weak));
+extern char __saverstart_end[] __attribute__((weak));
+}
 
 namespace fd {
 
@@ -160,6 +170,19 @@ int CpuBackend::warm_show(const Frame& f, const FrameSources& src, Surface to)
     }
     Canvas c(to);
     return frame_warm_paths(f, c, src, sc_, store);
+}
+
+size_t CpuBackend::lock_saver_code()
+{
+    if (!__saverstart_start || uintptr_t(__saverstart_end) <= uintptr_t(__saverstart_start))
+        return 0;
+    size_t n = uintptr_t(__saverstart_end) - uintptr_t(__saverstart_start);
+    if (mlock(__saverstart_start, n) == 0)
+        return n;
+    int e = errno;
+    munlock(__saverstart_start, n);
+    fprintf(stderr, "funeos: saver start text lock failed: %s\n", strerror(e));
+    return 0;
 }
 
 }

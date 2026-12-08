@@ -1376,6 +1376,7 @@ void Saver::own_ground(std::unique_ptr<Image> g)
     full_ = true;
 }
 
+[[gnu::section(".saverstart.ground_a")]]
 int Saver::ground_a(int64_t now) const
 {
     if (leg_ == GLeg::Landing) {
@@ -1430,6 +1431,7 @@ bool Saver::ground_moving(int64_t now) const
     return z >= 0 && now < z + ms(tok::motion_npWakeContentDelay) + ms(tok::motion_npWakeContent);
 }
 
+[[gnu::section(".saverstart.grounded")]]
 void Saver::grounded(int64_t now)
 {
     if (!std::exchange(stepped_, false))
@@ -1441,6 +1443,7 @@ void Saver::grounded(int64_t now)
     leg_at_ = content ? -1 : now;
 }
 
+[[gnu::section(".saverstart.lay_wanted")]]
 bool Saver::lay_wanted(int64_t now) const
 {
     if (mv_on_ || by_frame_ || by_whole_ || spare_ || lay_n_ > 0 || !visible(now) || src_.expired())
@@ -3977,10 +3980,13 @@ int Saver::draw(bool other)
     return n >= ar_.scene ? n + 1 : n;
 }
 
+[[gnu::section(".saverstart.scene_end")]]
 int64_t Saver::scene_end() const { return ar_.scene_at + secs_ms(length(ar_.scene)); }
 
+[[gnu::section(".saverstart.out_at")]]
 int64_t Saver::out_at() const { return hold_at_ < 0 ? kNever : hold_at_ + ms(tok::motion_saverNpHold); }
 
+[[gnu::section(".saverstart.next_at")]]
 int64_t Saver::next_at() const
 {
     if (start_at_ >= 0)
@@ -3988,6 +3994,7 @@ int64_t Saver::next_at() const
     return scene_end() + ms(tok::motion_saverWhoosh) + ar_.gap;
 }
 
+[[gnu::section(".saverstart.stage")]]
 Saver::Stage Saver::stage(int64_t now) const
 {
     if (start_at_ >= 0) {
@@ -4013,6 +4020,7 @@ Saver::Stage Saver::stage(int64_t now) const
     return Stage::Gap;
 }
 
+[[gnu::section(".saverstart.step")]]
 void Saver::step(int64_t now)
 {
     Scope scope(Fit::Kept, "saver");
@@ -4353,6 +4361,7 @@ NpParts Saver::np_parts(int64_t now) const
     return s == Stage::Out ? t16_parts(now - out_at()) : wake_parts(now - np_zoom());
 }
 
+[[gnu::section(".saverstart.np_zoom")]]
 int64_t Saver::np_zoom() const
 {
     if (start_at_ < 0)
@@ -4371,6 +4380,7 @@ void Saver::shot_scene(int scene, int64_t first_ink)
     full_ = true;
 }
 
+[[gnu::section(".saverstart.set_ground")]]
 void Saver::set_ground(const std::shared_ptr<const Backdrop>& b)
 {
     Scope scope(Fit::Kept, "saver");
@@ -4383,6 +4393,7 @@ void Saver::set_ground(const std::shared_ptr<const Backdrop>& b)
     by_frame_ = by_whole_ = false;
 }
 
+[[gnu::section(".saverstart.set_ground_shaded")]]
 void Saver::set_ground_shaded(const std::shared_ptr<const Image>& f)
 {
     Scope scope(Fit::Kept, "saver");
@@ -4395,6 +4406,7 @@ void Saver::set_ground_shaded(const std::shared_ptr<const Image>& f)
     by_frame_ = false;
 }
 
+[[gnu::section(".saverstart.set_ground_frame")]]
 void Saver::set_ground_frame(const std::shared_ptr<const Image>& f)
 {
     Scope scope(Fit::Kept, "saver");
@@ -4407,6 +4419,7 @@ void Saver::set_ground_frame(const std::shared_ptr<const Image>& f)
     by_whole_ = false;
 }
 
+[[gnu::section(".saverstart.lay")]]
 void Saver::lay()
 {
     lay_n_ = -1;
@@ -4441,6 +4454,7 @@ void Saver::lay()
     sharp_ = false;
 }
 
+[[gnu::section(".saverstart.lay_band")]]
 void Saver::lay_band(int64_t now)
 {
     if (by_whole_) {
@@ -4510,6 +4524,7 @@ void Saver::lay_band(int64_t now)
     grounded(now);
 }
 
+[[gnu::section(".saverstart.shaded")]]
 std::unique_ptr<Image> Saver::shaded(const std::shared_ptr<const Backdrop>& b, std::unique_ptr<Image> reuse)
 {
     if (!b)
@@ -5163,6 +5178,7 @@ void Saver::want(Lane& l, int64_t now)
     ask_phases(l);
 }
 
+[[gnu::section(".saverstart.ask")]]
 void Saver::ask(int64_t now)
 {
     Scope scope(Fit::Kept, "saver");
@@ -5281,6 +5297,7 @@ bool Saver::cut(const Image& src, int w, int h, int angle, Pt dir, bool slot, Im
     return true;
 }
 
+[[gnu::section(".saverstart.settle_tiles")]]
 void Saver::settle_tiles(int64_t now)
 {
     bool freed = false;
@@ -5401,6 +5418,7 @@ const Saver::TileJob* Saver::tile_of(const Lane& l)
     return l.job && l.job->done.load(std::memory_order_acquire) ? l.job.get() : nullptr;
 }
 
+[[gnu::section(".saverstart.prune")]]
 void Saver::prune(int64_t now)
 {
     for (const Lane& l : ar_.lanes)

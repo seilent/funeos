@@ -537,6 +537,8 @@ void App::start(int64_t now)
     now_ = now;
     last_input_ = now;
     input_by_ = "start";
+    if (size_t n = backend_.lock_saver_code())
+        log_info("funeos: saver start text locked, %zu KiB\n", n >> 10);
     if constexpr (!board::kMoveMaskResident)
         content_mask_drop();
     fonts_.input();
@@ -12663,6 +12665,7 @@ Xform zoom_xf(fx scale, fx cx, fx cy)
 
 }
 
+[[gnu::section(".saverstart.np_zoom_ops")]]
 void App::np_zoom_ops(Frame& f, const NpParts& q, int64_t e)
 {
     fx scale = Saver::t16_scale(e), lead = Saver::t16_page(e);
@@ -14160,6 +14163,7 @@ void App::saver_frame(Canvas& c, int64_t now, Rect r)
     saver_.drew(now);
 }
 
+[[gnu::section(".saverstart.draw_saver")]]
 void App::draw_saver(int64_t now, Presenter& p)
 {
     gpu_cpu_tick();

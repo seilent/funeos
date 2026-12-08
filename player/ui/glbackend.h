@@ -429,6 +429,7 @@ public:
     {
         return run_.path == GpuPath::Cpu ? cpu_.warm_show(f, src, to) : 0;
     }
+    static constexpr size_t lock_saver_code() { return 0; }
     void direct(Rect r)
     {
         cpu_.direct(r);

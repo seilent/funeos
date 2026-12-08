@@ -3329,6 +3329,7 @@ struct Mix565 {
           kr(((uint32_t)(k >> 11) * (uint32_t)k0 + 128) * 0x10001u)
     {
     }
+    [[gnu::section(".saverstart.mix_two")]]
     uint32_t two(uint32_t p, uint32_t q) const
     {
         auto lane = [&](int sh, uint32_t f, uint32_t k) {
@@ -3336,6 +3337,7 @@ struct Mix565 {
         };
         return lane(0, 0x001F001Fu, kb) | lane(5, 0x003F003Fu, kg) << 5 | lane(11, 0x001F001Fu, kr) << 11;
     }
+    [[gnu::section(".saverstart.mix_three")]]
     uint32_t three(uint32_t p, uint32_t q, uint32_t v) const
     {
         auto lane = [&](int sh, uint32_t f, uint32_t k) {
@@ -3416,7 +3418,9 @@ bool odd_pair(const uint16_t* d, const uint16_t* p, const uint16_t* q)
     return (((uintptr_t)d ^ (uintptr_t)p) | ((uintptr_t)d ^ (uintptr_t)q)) & 2;
 }
 
-template <bool Keyed> void run_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, Run565& rk)
+template <bool Keyed>
+[[gnu::section(".saverstart.run_seg")]]
+void run_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, Run565& rk)
 {
     Run565 k = rk;
     if (odd_pair(d + x, p + x, q + x)) {
@@ -3530,6 +3534,7 @@ void solid_span(const uint8_t* m, int a, int b, int& f0, int& f1)
     f1 = a;
 }
 
+[[gnu::section(".saverstart.split_seg")]]
 void split_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, Split5 k)
 {
     if (odd_pair(d + x, p + x, q + x)) {
@@ -3555,6 +3560,7 @@ void split_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1,
         d[x] = k.one(p[x], q[x]);
 }
 
+[[gnu::section(".saverstart.split_edge")]]
 void split_edge(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, SplitJoin j, MaskedPx<R565>& px)
 {
     if (x < x1 && ((uintptr_t)(d + x) & 2)) {
@@ -3598,6 +3604,7 @@ void split_join(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1
     split_edge(d, p, q, j1, x1, j, px);
 }
 
+[[gnu::section(".saverstart.run565")]]
 GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<R565, Rows>& g,
                       const GroundBandT<R565, Rows>* band)
 {

@@ -91,6 +91,12 @@ publish() {
     fi
 }
 ledger_open "6 8"
+kept=$(awk '$1 == "kept" && NF == 2 {print $2}' "$HOME/.config/funeos/site.conf" 2> /dev/null) || kept=
+kind_prev "$a/$board_image/image.conf" "$board" "$tag" "$seq" "$name" "$ledger" "$kept" "$fwsig"
+if [[ -n $kp_rec ]]; then
+    kind_prev_check "$a/work/out/$name.prev" "$img"
+    kind_prev_check "$b/work/out/$name.prev" "$b/work/out/$name"
+fi
 ((!firstsig)) || ! compgen -G "$review/*/sums-*.txt" > /dev/null ||
     die "no $ledger and no backup host copy, but $review holds sums-<board>.txt files: a release was signed; restore the ledger here and on the backup host from a backup"
 if [[ -f $ledger ]]; then

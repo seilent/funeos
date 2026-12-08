@@ -82,29 +82,6 @@ step() {
     echo "release-build: $*" | tee -a "$log"
     "$@" >> "$log" 2>&1 || die "$* failed, log $log"
 }
-prev_inputs() {
-    local b=$1 fv=$2 pp=$3 l v s sig f w rc=0
-    [[ -f $ledger ]] || die "no signing ledger $ledger, $b's prev inputs come from it"
-    l=$(awk -v b="$b" -v v="$version" '$2 == b && $1 != v' "$ledger" | tail -n 1)
-    if [[ -z $l ]]; then
-        pv=$fv=$version
-        echo "release-build: $b has no line before $version in $ledger: $pv, its first release" | tee -a "$log"
-        return 0
-    fi
-    read -r v _ s _ sig _ <<< "$l"
-    [[ $v =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ && $s =~ ^[0-9]+$ && $sig =~ ^[0-9a-f]{64}$ ]] ||
-        die "$ledger: bad $b line $l"
-    [[ -n $kept ]] || kept=$(awk '$1 == "kept" && NF == 2 {print $2}' "$siteconf" 2> /dev/null)
-    [[ $kept =~ ^/[A-Za-z0-9._/-]+$ ]] || die "no kept line in $siteconf, $b's previous release file is in the kept set"
-    f=$kept/fw/$v/pub/${files[$b]}
-    [[ -f $f && -f $f.sig ]] || die "no $f and $f.sig, the kept copy of $b's newest signed version $v"
-    [[ $(sha256sum < "$f.sig" | cut -c1-64) == "$sig" ]] || die "$f.sig is not the SIGSHA of $v $b in $ledger"
-    w=$repo/$board_outdir/host/funeos-fwsig
-    "$w" "$f" "$f.sig" "$s" > /dev/null || rc=$?
-    ((rc == 0)) || die "$w refuses $f at seq $s, rc $rc"
-    pv=$pp=$f
-    echo "release-build: $b $pv, $v seq $s" | tee -a "$log"
-}
 ((player || !kern)) || step kernel/fetch.sh
 v1ota=0
 for i in "${!boards[@]}"; do
@@ -130,8 +107,18 @@ for b in "${boards[@]}"; do
     step env BOARD="$b" player/build.sh "$board_arch"
     step env BOARD="$b" player/build.sh host
     if ((!player)) && [[ -n ${prevs[$b]} ]]; then
-        prev_inputs "$b" ${prevs[$b]}
-        step env "$pv" "$board_image/fw.sh" all
+        [[ -n $kept ]] || kept=$(awk '$1 == "kept" && NF == 2 {print $2}' "$siteconf" 2> /dev/null)
+        kind_prev "$repo/$board_image/image.conf" "$b" "$version" "$("$repo/build/sign/fwseq.sh" "$version")" \
+            "${files[$b]}" "$ledger" "$kept" "$repo/$board_outdir/host/funeos-fwsig"
+        echo "release-build: $b prev input: $kp_rec" | tee -a "$log"
+        if [[ -n $kp_env ]]; then
+            step env "$kp_env" "$board_image/fw.sh" all
+        else
+            step "$board_image/fw.sh" all
+        fi
+        rf=$repo/work/out/${files[$b]}
+        [[ -f $rf ]] || die "$board_image/fw.sh all left no $rf"
+        printf '%s %s\n' "$(sha256sum < "$rf" | cut -c1-64)" "$kp_rec" > "$rf.prev"
     elif ((!player)); then
         step "$board_image/fw.sh" all
     elif [[ $(awk '$1 == "base" {print $4}' "$board_image/image.conf") == scratch ]]; then

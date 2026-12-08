@@ -47,6 +47,7 @@ constexpr int64_t kTailWaitMs = 1000;
 constexpr size_t kIdxKept = 17;
 constexpr int64_t kStepBackMs = 5000;
 constexpr int64_t kStepAfterMs = 600000;
+constexpr int kGainCap = 1200;
 std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
 
 bool book_state(const fa::PlayState& st)
@@ -206,7 +207,8 @@ int replay_gain(const LibTrack& t, ReplayGain mode)
     int peak = album ? t.album_peak : t.track_peak;
     if (g == kNoGain)
         return 0;
-    return std::min(g, (int)std::floor(-2000.0 * std::log10((double)(peak ? peak : kPeakOne) / kPeakOne)));
+    int lim = (int)std::floor(-2000.0 * std::log10((double)(peak ? peak : kPeakOne) / kPeakOne));
+    return std::min({g, lim, kGainCap});
 }
 
 int replay_gain(const TrackView& t, ReplayGain mode)
@@ -219,7 +221,7 @@ int replay_gain(const TrackView& t, ReplayGain mode)
     if (g == kNoViewGain)
         return 0;
     int lim = peak ? (int)std::floor(-2000.0 * std::log10((double)peak / kViewPeakOne)) : 0;
-    return std::min<int>(g, lim);
+    return std::min<int>({g, lim, kGainCap});
 }
 
 int tube_offset(const LibTrack& t, ReplayGain mode)

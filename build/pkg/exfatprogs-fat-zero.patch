@@ -1,0 +1,17 @@
+--- a/mkfs/mkfs.c
++++ b/mkfs/mkfs.c
+@@ -373,6 +373,14 @@
+ 		goto free_fat_table_buff;
+ 	}
+ 
++	ret = exfat_write_zero(bd->dev_fd,
++		finfo.fat_byte_len - (clu + 1) * sizeof(__le32),
++		finfo.fat_byte_off + (clu + 1) * sizeof(__le32));
++	if (ret) {
++		exfat_err("fat zero out failed (errno : %d)\n", errno);
++		goto free_fat_table_buff;
++	}
++
+ 	finfo.used_clu_cnt = clu + 1 - EXFAT_FIRST_CLUSTER;
+ 	exfat_debug("Total used cluster count : %d\n", finfo.used_clu_cnt);
+ 

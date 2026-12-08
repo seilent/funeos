@@ -31635,10 +31635,11 @@ constexpr uint16_t kMvLeave = 32, kMvArrive = 33, kMvTile = 34, kMvStrip = 35, k
                    kMvWord = 40, kMvZoom = 42, kMvLeaveWord = 44, kMvFade = 46, kMvNpRing = 50, kMvNpTicks = 51,
                    kMvNpStatus = 52, kMvNpArt = 53, kMvNpLeave = 60, kMvNpArrive = 61, kMvUnder = 62,
                    kMvNpStrip = layer_ids(LayerBlock::NpStrip).first;
-constexpr uint16_t kMvHeadRow = 38;
+constexpr uint16_t kMvHeadRow = 38, kMvRowWord = 54;
 
 static_assert(layer_in(LayerBlock::Move, kMvLeave) && layer_in(LayerBlock::Move, kMvHeadRow) &&
-                  layer_in(LayerBlock::Move, kMvFade + 3) && layer_in(LayerBlock::Move, kMvUnder),
+                  layer_in(LayerBlock::Move, kMvFade + 3) && layer_in(LayerBlock::Move, kMvUnder) &&
+                  layer_in(LayerBlock::Move, kMvRowWord + 1),
               "the move layer ids sit in the Move block");
 static_assert(kNpStrips <= layer_ids(LayerBlock::NpStrip).count, "the now playing strip ids fit their block");
 
@@ -31663,6 +31664,21 @@ uint32_t np_class_parts(int cls)
 constexpr uint16_t kPivStrips[6] = {kPivStripA, kPivStripB, kPivStripC, kPivStripD, kPivStripE, kPivStripF};
 constexpr uint16_t kPivHeads[2] = {kPivHead, kPivHeadArrive};
 
+int floor64(int v) { return v >= 0 ? v / 64 : -((-v + 63) / 64); }
+
+int strip_reach(const Chrome& ch, int layout, int from)
+{
+    Scope scope(Fit::Page, "pivot");
+    return std::max(ch.strip_travel(layout, from), fx_round(to_px(tok::motion_pivotInX)) + 1);
+}
+
+int move_reach(const Chrome& ch, int layout, int from)
+{
+    Scope scope(Fit::Page, "pivot");
+    return std::max(strip_reach(ch, layout, from),
+                    ch.travel(from, layout) + fx_round(to_px(tok::motion_pivotInX)) + 1);
+}
+
 int piv_slot(uint16_t id)
 {
     for (int k = 0; k < 6; k++)
@@ -31682,7 +31698,12 @@ bool mode_on(const char* mode, const char* want) { return std::strcmp(mode, want
 fx fx_of64(int x64) { return (fx)((int64_t)x64 * 1024); }
 
 #ifdef FD_GL
-int word_group(uint16_t id) { return id >= kMvWord && id < kMvFade + 4 ? (id - kMvWord) / 2 : -1; }
+int word_group(uint16_t id)
+{
+    if (id == kMvRowWord || id == kMvRowWord + 1)
+        return 5;
+    return id >= kMvWord && id < kMvFade + 4 ? (id - kMvWord) / 2 : -1;
+}
 #endif
 
 std::string fold_word(std::string s)
@@ -31840,6 +31861,14 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
             return false;
         r.fmt = LayerFmt::Mip;
         r.mip = app->word_view(app->words_[(size_t)set].r[k]);
+        return true;
+    }
+    if (id == kMvRowWord || id == kMvRowWord + 1) {
+        int set = app->word_find(m.row_text, m.row_st, WordPath{});
+        if (set < 0 || !app->words_[(size_t)set].ready)
+            return false;
+        r.fmt = LayerFmt::Mip;
+        r.mip = app->word_view(app->words_[(size_t)set].r[id - kMvRowWord]);
         return true;
     }
     if (id >= kMvFade && id < kMvFade + 4) {
@@ -32159,7 +32188,7 @@ int App::MoveHooks::warm(uint16_t* ids, int cap)
     return n;
 }
 
-void App::MoveHooks::after(Presenter&, int64_t& budget)
+void App::MoveHooks::after(Presenter& p, int64_t& budget)
 {
     int64_t spare = a.shot_spare_ >= 0 ? a.shot_spare_ : std::max<int64_t>(0, a.period_ns_ - a.frame_ns_) / 2;
     if (a.move_.kind() == MoveKind::T7) {
@@ -32222,7 +32251,7 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
         if (m.painted && !m.over && m.rows < std::min(m.t.h, m.avail))
             a.backend_.upload(role, m, slack);
     }
-    a.move_chrome_ahead(slack);
+    a.move_chrome_ahead(p, slack);
     GpuLayer& m = a.gpu_mv_[gl::MvB1 - gl::MvB0];
     if (!later || !m.painted)
         return;
@@ -32911,8 +32940,6 @@ namespace {
 constexpr int kTwinBand = 160, kTwinBands = (kPortraitH + kTwinBand - 1) / kTwinBand, kTwinKeep = 4, kTwinDebtTries = 8;
 constexpr uint32_t kTwinAll = (1u << kTwinBands) - 1;
 
-int floor64(int v) { return v >= 0 ? v / 64 : -((-v + 63) / 64); }
-
 Rect texture_rect(Rect r)
 {
     if (r.x0 <= 0)
@@ -32936,8 +32963,6 @@ bool App::move_retained(const Op& o, RetainedOps& out)
         return false;
     if (o.kind == OpKind::Paint && o.id == kMoveHome)
         return move_home_ops(out);
-    if (o.kind == OpKind::Paint && (o.id == kMoveChrome || o.id == kMoveLeaveChrome))
-        return move_chrome_ops(o, out);
     if (o.kind != OpKind::Quad || o.id != kMoveArrive || !mv_.page_image)
         return false;
     if (o.a <= 0)
@@ -33027,64 +33052,6 @@ bool App::move_home_ops(RetainedOps& out)
     return true;
 }
 
-bool App::move_chrome_ops(const Op& o, RetainedOps& out)
-{
-    ChromeLook l;
-    Scope scope(page_fit(o.id == kMoveLeaveChrome ? mv_.from : mv_.to), "move");
-    Chrome* ch = chrome_look(o, l);
-    if (!ch && !l.album)
-        return true;
-    if (chrome_morph(l, ch))
-        return false;
-    auto quad = [&](uint16_t layer, uint32_t ver, Rect src, int x, int y, int a) {
-        Op* q = out.add(OpKind::Quad);
-        if (!q)
-            return false;
-        q->layer = layer;
-        q->src = src;
-        q->xf = Xform::at(fx_int(x), fx_int(y));
-        q->a = a;
-        q->clip = kScreen;
-        q->version = ver;
-        return true;
-    };
-    if (!l.head.hidden && l.head.alpha > 0) {
-        int h = head_slot(l.id);
-        fx look = l.album ? role::albumHeader.alpha : ch->header_look(mv_.shown);
-        if (h < 0 ||
-            !quad(kPivHeads[h], piv_head_[h].ver, Chrome::header_band(), 0, 0, alpha256(fx_mul(look, l.head.alpha))))
-            return false;
-    }
-    if (l.album)
-        return true;
-    int act = ch->active(), rest = ch->strip_travel(act, -1);
-    StripLabel ls[Chrome::kMaxLabels], all[Chrome::kMaxLabels];
-    int n = ch->strip_labels(act, rest, ls, Chrome::kMaxLabels), nf = -1;
-    for (size_t i = 0; i < l.piv.size(); i++) {
-        const ChromePart& p = l.piv[i];
-        if (p.hidden || p.alpha <= 0)
-            continue;
-        int dx = floor64(p.dx64);
-        const StripLabel* s = std::find_if(ls, ls + n, [&](const StripLabel& x) { return x.i == (int)i; });
-        if (s == ls + n) {
-            if (nf < 0)
-                nf = ch->strip_labels(act, kPortraitW, all, Chrome::kMaxLabels);
-            const StripLabel* w = std::find_if(all, all + nf, [&](const StripLabel& x) { return x.i == (int)i; });
-            if (w == all + nf ? std::abs(dx) >= kPortraitW
-                              : w->screen.x1 + dx > 0 && w->screen.x0 + dx < kPortraitW)
-                return false;
-            continue;
-        }
-        if (s->screen.x1 + dx <= 0 || s->screen.x0 + dx >= kPortraitW)
-            continue;
-        int k = strip_slot(l.id, *ch, act, rest, s->row);
-        if (!quad(kPivStrips[k], piv_strip_[k].ver, s->strip, s->screen.x0 - s->strip.x0 + dx,
-                  s->screen.y0 - s->strip.y0 + p.dy, alpha256(fx_mul(ch->label_alpha((int)i, mv_.shown), p.alpha))))
-            return false;
-    }
-    return true;
-}
-
 bool App::chrome_morph(const ChromeLook& l, const Chrome* ch) const
 {
     return l.row_a > 0 || (ch && ch->moving(mv_.shown));
@@ -33100,20 +33067,75 @@ int App::move_refused(const Op& o)
         return 0;
     ChromeLook l;
     Scope scope(page_fit(o.id == kMoveLeaveChrome ? mv_.from : mv_.to), "move");
-    Chrome* ch = chrome_look(o, l);
+    Chrome* ch = chrome_look(o.id == kMoveLeaveChrome, l);
     return chrome_morph(l, ch) ? 0 : 1;
 }
 
-void App::move_chrome_ahead(int64_t& budget)
+void App::move_chrome_ahead(Presenter& p, int64_t& budget)
 {
-    uint16_t ls[8];
+    uint16_t ls[12];
     int n = 0;
     if (!mv_.from_home && !mv_.turn && !mv_.leave_held)
-        n += chrome_layers(mv_.from, ls, 4);
+        n += move_chrome_layers(true, ls, 6);
     if (!mv_.to_home)
-        n += chrome_layers(mv_.to, ls + n, 4);
+        n += move_chrome_layers(false, ls + n, 6);
+    int strips = (int)std::count_if(ls, ls + n, [](uint16_t l) { return piv_slot(l) >= 0; });
+    if (strips > (int)std::size(kPivStrips) && !std::exchange(mv_.strips_said, true))
+        fprintf(stderr, "funeos: page move %u chrome needs %d strip slots of %d\n", mv_.seq, strips,
+                (int)std::size(kPivStrips));
     if (n && budget > 0)
         backend_.paint_ahead(pivot_src_, ls, n, budget);
+    int set = mv_.row_text.empty() ? -1 : word_find(mv_.row_text, mv_.row_st, WordPath{});
+    if (set < 0 || !words_[(size_t)set].ready || budget <= 0 ||
+        !(mv_.shown < mv_.morph_end || mv_.arrive_kind == MorphSide::Kind::Row))
+        return;
+    int busy = 0;
+    uint32_t keep = 0;
+    for (uint16_t id : {kMvWord, kMvZoom, kMvLeaveWord, kMvFade, (uint16_t)(kMvFade + 2)})
+        if (word_role_[word_group(id)]) {
+            busy++;
+            keep = twins_.twin(id)->stamp;
+        }
+    if (busy < 2 && !word_next_held_)
+        gpu_word_put(p, set, 0, keep, budget);
+}
+
+int App::move_chrome_layers(bool leave, uint16_t* ls, int cap)
+{
+    PageId id = leave ? mv_.from : mv_.to;
+    int h = head_slot(id), n = 0;
+    if (h < 0 || cap < 1)
+        return 0;
+    ls[n++] = kPivHeads[h];
+    Chrome* ch = album_header(id) ? nullptr : chrome_of(id);
+    if (!ch)
+        return n;
+    Scope scope(page_fit(id), "move");
+    int64_t end = move_.end_at();
+    Part pp = leave ? Part::LeavePivots : Part::Pivots;
+    int act = ch->active(), lo = 0, hi = 0, rest = strip_reach(*ch, act, -1);
+    int move = ch->moving(mv_.shown) ? move_reach(*ch, act, ch->from_active()) : rest;
+    for (int64_t t = mv_.shown;; t = std::min(t + 16, end)) {
+        int dx = fx_round(move_.at(pp, Prop::X, t)) + ch->strip_shift(t);
+        lo = std::min(lo, dx);
+        hi = std::max(hi, dx);
+        if (t >= end)
+            break;
+    }
+    StripLabel in[Chrome::kMaxLabels];
+    for (int travel : {move, rest}) {
+        int ni = ch->strip_labels(act, travel, in, Chrome::kMaxLabels);
+        for (int i = 0; i < ni && n < cap; i++) {
+            if (in[i].screen.x1 + hi <= 0 || in[i].screen.x0 + lo >= kPortraitW)
+                continue;
+            uint16_t l = kPivStrips[strip_slot(id, *ch, act, travel, in[i].row)];
+            if (std::find(ls, ls + n, l) == ls + n)
+                ls[n++] = l;
+        }
+        if (move == rest)
+            break;
+    }
+    return n;
 }
 
 uint32_t App::word_img(const WordSet& w, int k, int level, Rect cut)
@@ -33178,6 +33200,8 @@ Rect App::word_cut(int g, const WordSet::Raster& r, int k, int level) const
             if (t >= end)
                 break;
         }
+    } else if (g == 5) {
+        take(mv_.row_x, kOne);
     } else {
         const MoveCtx::Fade& fd = mv_.fade[g - 3];
         take(fd.x, fd.s);
@@ -33198,6 +33222,7 @@ int App::move_word(uint16_t id, int& k) const
     int set = g == 0   ? word_find(m.word, m.word_st, m.morph ? m.morph_path : WordPath{})
               : g == 1 ? word_find(m.zoom, m.zoom_st, m.zoom_path)
               : g == 2 ? word_find(m.leave_word, m.leave_word_st, m.leave_path)
+              : g == 5 ? word_find(m.row_text, m.row_st, WordPath{})
                        : word_find(m.fade[g - 3].text, m.fade[g - 3].st, m.fade[g - 3].path);
     return set >= 0 && words_[(size_t)set].ready ? set : -1;
 }
@@ -33209,9 +33234,9 @@ void App::gpu_words(const Frame& f)
         uint32_t img = 0;
         Rect cut;
     };
-    Use use[5];
+    Use use[6];
     int n = 0;
-    for (int i = 0; i < f.n && n < 5; i++) {
+    for (int i = 0; i < f.n && n < 6; i++) {
         const Op& o = f.ops[i];
         int g = o.kind == OpKind::Quad ? word_group(o.layer) : -1;
         if (g < 0 || std::any_of(use, use + n, [&](const Use& u) { return u.g == g; }))
@@ -33270,6 +33295,7 @@ void App::gpu_words(const Frame& f)
         if (u.role)
             bind(u.role, u);
     }
+    word_next_held_ = false;
     for (int i = 0; i < n; i++) {
         Use nx = use[i];
         if (!use[i].role || !word_next(nx.g, words_[(size_t)nx.set], nx.k, nx.level))
@@ -33285,6 +33311,7 @@ void App::gpu_words(const Frame& f)
             if (stamp(r2) == nx.img) {
                 warm = 0;
                 taken[r2 - gl::WordA] = true;
+                word_next_held_ = true;
                 break;
             }
             if (!warm && !taken[r2 - gl::WordA])
@@ -33292,6 +33319,7 @@ void App::gpu_words(const Frame& f)
         }
         if (warm) {
             taken[warm - gl::WordA] = true;
+            word_next_held_ = true;
             bind(warm, nx);
         }
     }
@@ -34490,8 +34518,10 @@ int App::word_want(const std::string& text, const TextStyle& st, uint32_t move, 
     return (int)words_.size() - 1;
 }
 
-bool App::word_build(WordSet& w)
+bool App::word_build(WordSet& w, bool now)
 {
+    if (w.ready)
+        return true;
     if (w.job) {
         if (!w.job->done.load(std::memory_order_acquire))
             return false;
@@ -34513,6 +34543,10 @@ bool App::word_build(WordSet& w)
                 g.got = true;
             } else if (fonts_.take_direct(g.face, r.px, (int)g.gid, g.r)) {
                 g.got = true;
+            } else if (now) {
+                fonts_.drop_direct(g.face, r.px, (int)g.gid);
+                g.r = fonts_.direct(g.face, r.px, (int)g.gid);
+                g.got = true;
             } else {
                 fonts_.ask_direct(g.face, r.px, (int)g.gid, 0, w.resident && !w.hold ? Need::Predicted : Need::Hold);
                 all = false;
@@ -34520,6 +34554,12 @@ bool App::word_build(WordSet& w)
         }
     if (!all)
         return false;
+    if (now) {
+        word_compose(w.r);
+        w.ready = true;
+        word_builds_++;
+        return true;
+    }
     auto job = std::make_shared<WordSet::Job>();
     for (int k = 0; k < 2; k++)
         job->r[k] = std::move(w.r[k]);
@@ -36658,6 +36698,8 @@ void App::move_start(MoveKind k, int64_t now)
                 m.hide_row = r.row;
                 Scope scope(page_fit(push ? to : from), "move");
                 m.row_bottom = fx_round(m.row_y) + std::max(1, fonts_.descent(m.row_st.px));
+                if (int i = word_want(m.row_text, m.row_st, id, false); i >= 0)
+                    word_build(words_[(size_t)i], true);
             }
             m.morph_path = path;
             word_want(m.word, m.word_st, id, false, m.morph_path);
@@ -37422,9 +37464,7 @@ void App::move_ops(Frame& f, int64_t at)
             place(o, kOne, fx_int(fx_round(v.at(Part::LeavePivots, Prop::X, at))) + m.leave_ox,
                   fx_int(fx_round(v.at(Part::LeavePivots, Prop::Y, at))) + m.leave_oy);
         }
-    int chrome_op = -1, home_op = -1, arrive_op = -1, head_op = -1;
-    if (!m.from_home && !m.turn && !m.leave_held && f.add(OpKind::Paint, kMoveLeaveChrome))
-        chrome_op = f.n - 1;
+    int leave_at = !m.from_home && !m.turn && !m.leave_held ? f.n : -1, home_op = -1;
     Xform hx;
     if (m.turn) {
         int slide = fx_round(v.at(Part::HomeTurn, Prop::X, at));
@@ -37526,14 +37566,7 @@ void App::move_ops(Frame& f, int64_t at)
             o->a = alpha256(pva);
             place(o, s, ox - fx_mul(ox, s) + v.at(Part::Pivots, Prop::X, at), oy - fx_mul(oy, s));
         }
-    if (!m.to_home)
-        if (Op* o = f.add(OpKind::Paint, kMoveChrome)) {
-            o->src = kScreen;
-            if (board::kGroundInked)
-                arrive_op = f.n - 1;
-            if (board::kMoveHeadRow && m.headrow_on)
-                head_op = f.n - 1;
-        }
+    int arrive_at = m.to_home ? -1 : f.n;
     mv_.word_drawn = mv_.start_drawn = mv_.leave_sprite = mv_.arrive_sprite = mv_.headrow_drawn = false;
     fx hext = fx_int(std_px(tok::pivotTop) - std_px(tok::page_headerBaseline));
     Sample word_sample = mode_on(tok::motion_wordSample, "linear") ? Sample::Linear : Sample::Nearest;
@@ -37635,20 +37668,36 @@ void App::move_ops(Frame& f, int64_t at)
                alpha256(fx_mul(header_alpha(m.to), v.at(Part::Zoom, Prop::A, at))), m.zoom_path,
                fx_round(y + fx_mul(hext, s)));
     }
+    auto chrome = [&](int pos, bool leave) {
+        int n0 = f.n, row_a = 0;
+        move_chrome_ops(f, leave, row_a);
+        if (row_a > 0)
+            sprite((uint16_t)((leave ? kMoveLeaveParts : kMoveArriveParts) + 1 + Chrome::kMaxLabels), kMvRowWord,
+                   m.row_text, m.row_st, kOne, m.row_x, fx_int(fx_round(m.row_y)), row_a, WordPath{}, kPortraitH);
+        std::rotate(f.ops + pos, f.ops + n0, f.ops + f.n);
+        return f.n - n0;
+    };
+    if (arrive_at >= 0)
+        chrome(arrive_at, false);
+    if (leave_at >= 0) {
+        int n = chrome(leave_at, true);
+        home_op += home_op >= 0 ? n : 0;
+        arrive_at += arrive_at >= 0 ? n : 0;
+    }
+    if (f.over_cap && !std::exchange(mv_.cap_said, true))
+        fprintf(stderr, "funeos: page move %u frame over the op cap, %d ops\n", mv_.seq, f.n);
     bool word = !m.word.empty() && m.item >= 0;
     if (board::kMoveGroundCut && !landscape() && home_op >= 0 && m.from_home && v.at(Part::Home, Prop::A, at) == 0 &&
         alpha256(v.at(Part::Peek, Prop::A, at)) == 0 && !(word && m.start_drawn)) {
         std::copy(f.ops + home_op + 1, f.ops + f.n, f.ops + home_op);
         f.n--;
-        if (arrive_op > home_op)
-            arrive_op--;
-        if (head_op > home_op)
-            head_op--;
+        if (arrive_at > home_op)
+            arrive_at--;
         home_op = -1;
     }
-    for (int i : {chrome_op, arrive_op, home_op})
-        if (i >= 0)
-            f.ops[i].src = f.ops[i].bounds = move_paint_bounds(f.ops[i]);
+    if (home_op >= 0)
+        f.ops[home_op].src = f.ops[home_op].bounds = move_paint_bounds(f.ops[home_op]);
+    int head_op = board::kMoveHeadRow && m.headrow_on ? arrive_at : -1;
     if (head_op < 0 || f.n >= Frame::kOps || !headrow_due(f, head_op))
         return;
     Op* o = f.add(OpKind::Quad, kMoveHeader);
@@ -37657,17 +37706,9 @@ void App::move_ops(Frame& f, int64_t at)
     o->covers = true;
     std::rotate(f.ops + head_op, f.ops + f.n - 1, f.ops + f.n);
     mv_.headrow_drawn = true;
-    Op& p = f.ops[head_op + 1];
-    ChromeLook l;
-    chrome_look(p, l);
-    bool shows = l.row_a > 0;
-    for (const ChromePart& c : l.piv)
-        shows = shows || !c.hidden;
-    if (!shows) {
+    if (head_op + 1 < f.n && f.ops[head_op + 1].id == kMoveArriveParts) {
         std::copy(f.ops + head_op + 2, f.ops + f.n, f.ops + head_op + 1);
         f.n--;
-    } else if (arrive_op >= 0) {
-        p.src = p.bounds = move_paint_bounds(p);
     }
     int keep = mv_.headrow.surface().h / kTurnBand * kTurnBand;
     if (head_clear(f, head_op + 1, f.n, keep))
@@ -37692,7 +37733,7 @@ Rect App::move_paint_bounds(const Op& o)
     }
     ChromeLook l;
     Scope scope(page_fit(o.id == kMoveLeaveChrome ? m.from : m.to), "move");
-    Chrome* ch = chrome_look(o, l);
+    Chrome* ch = chrome_look(o.id == kMoveLeaveChrome, l);
     int head = std_px(tok::pivotTop);
     if (l.album)
         return l.head.alpha > 0 ? Rect{0, 0, kPortraitW, head}.intersect(kScreen) : Rect{};
@@ -37744,7 +37785,7 @@ bool App::move_paint(const Op& o, Canvas& c)
     }
     ChromeLook l;
     Scope scope(page_fit(o.id == kMoveLeaveChrome ? m.from : m.to), "move");
-    Chrome* ch = chrome_look(o, l);
+    Chrome* ch = chrome_look(o.id == kMoveLeaveChrome, l);
     if (l.album) {
         if (l.head.alpha > 0)
             return draw_clipped(c, fonts_, role::albumHeader.std_style(), album_word(l.id),
@@ -37767,12 +37808,11 @@ bool App::move_paint(const Op& o, Canvas& c)
     return ok;
 }
 
-Chrome* App::chrome_look(const Op& o, ChromeLook& l)
+Chrome* App::chrome_look(bool leave, ChromeLook& l)
 {
     const MoveCtx& m = mv_;
     const PageMove& v = move_;
     int64_t at = m.shown;
-    bool leave = o.id == kMoveLeaveChrome;
     PageId id = leave ? m.from : m.to;
     MoveKind k = move_.kind();
     l = ChromeLook{};
@@ -37832,6 +37872,51 @@ Chrome* App::chrome_look(const Op& o, ChromeLook& l)
     if (m.morph && side == MorphSide::Kind::Row && (morphing ? !drawn : !leave))
         l.row_a = alpha256(fx_mul(m.row_look, morphing ? ma : v.at(Part::Content, Prop::A, at)));
     return ch;
+}
+
+void App::move_chrome_ops(Frame& f, bool leave, int& row_a)
+{
+    ChromeLook l;
+    Scope scope(page_fit(leave ? mv_.from : mv_.to), "move");
+    Chrome* ch = chrome_look(leave, l);
+    row_a = l.row_a;
+    if (!ch && !l.album)
+        return;
+    int64_t at = mv_.shown;
+    uint16_t op = leave ? kMoveLeaveParts : kMoveArriveParts;
+    auto quad = [&](uint16_t id, uint16_t layer, uint32_t ver, Rect src, int x, int y, int a) {
+        if (Op* q = f.add(OpKind::Quad, id)) {
+            q->layer = layer;
+            q->src = src;
+            q->xf = Xform::at(fx_int(x), fx_int(y));
+            q->a = a;
+            q->clip = kScreen;
+            q->version = ver;
+        }
+    };
+    if (!l.head.hidden && l.head.alpha > 0)
+        if (int h = head_slot(l.id); h >= 0) {
+            fx look = l.album ? role::albumHeader.alpha : ch->header_look(at);
+            quad(op, kPivHeads[h], piv_head_[h].ver, Chrome::header_band(), 0, 0, alpha256(fx_mul(look, l.head.alpha)));
+        }
+    if (l.album)
+        return;
+    int act = ch->active(), shift = ch->strip_shift(at);
+    int travel = ch->moving(at) ? move_reach(*ch, act, ch->from_active()) : strip_reach(*ch, act, -1);
+    StripLabel ls[Chrome::kMaxLabels];
+    int n = ch->strip_labels(act, travel, ls, Chrome::kMaxLabels);
+    for (int i = 0; i < (int)l.piv.size() && i < Chrome::kMaxLabels; i++) {
+        const ChromePart& p = l.piv[(size_t)i];
+        if (p.hidden || p.alpha <= 0)
+            continue;
+        int dx = floor64(p.dx64) + shift;
+        const StripLabel* s = std::find_if(ls, ls + n, [&](const StripLabel& x) { return x.i == i; });
+        if (s == ls + n || s->screen.x1 + dx <= 0 || s->screen.x0 + dx >= kPortraitW)
+            continue;
+        int k = strip_slot(l.id, *ch, act, travel, s->row);
+        quad((uint16_t)(op + 1 + i), kPivStrips[k], piv_strip_[k].ver, s->strip, s->screen.x0 - s->strip.x0 + dx,
+             s->screen.y0 - s->strip.y0 + p.dy, alpha256(fx_mul(ch->label_alpha(i, at), p.alpha)));
+    }
 }
 
 bool App::move_retargetable()
@@ -40138,7 +40223,8 @@ void App::draw_move(int64_t at, Presenter& p)
     }
     if (mv_.morph && at >= mv_.morph_end) {
         auto gone = [&](const WordSet& w) {
-            if (w.resident || w.move != mv_.seq || (w.text != mv_.word && w.text != mv_.leave_word))
+            if (w.resident || w.move != mv_.seq || (w.text != mv_.word && w.text != mv_.leave_word) ||
+                (w.text == mv_.row_text && w.st.px == mv_.row_st.px))
                 return false;
             word_drop(w);
             return true;
@@ -44145,7 +44231,7 @@ void App::pivot_lead(PageId id, int64_t now, ShowOpts& o)
         o.lead = piv_lead_from_;
         bool wait = piv_lead_held_, whole = true;
         if (!wait && ch && ch->moving(now)) {
-            int act = ch->active(), travel = ch->strip_travel(act, ch->from_active());
+            int act = ch->active(), travel = strip_reach(*ch, act, ch->from_active());
             for (int r = 0; r < ch->strip_rows(act, travel) && whole; r++) {
                 int k = strip_slot(id, *ch, act, travel, r);
                 whole = backend_.layer_whole(kPivStrips[k], piv_strip_[k].ver);
@@ -44536,7 +44622,7 @@ int App::pivot_target(PageId id, int target)
     const Chrome* ch = chrome_of(id);
     if (!ch || !pivot_scene(id) || target < 0 || target >= ch->pivots() || target == ch->active())
         return -1;
-    return strip_slot(id, *ch, target, ch->strip_travel(target, ch->active()), 0);
+    return strip_slot(id, *ch, target, strip_reach(*ch, target, ch->active()), 0);
 }
 
 void App::pivot_declare(PageId id, int target)
@@ -44545,7 +44631,7 @@ void App::pivot_declare(PageId id, int target)
     if (k < 0)
         return;
     const Chrome* ch = chrome_of(id);
-    int travel = ch->strip_travel(target, ch->active());
+    int travel = strip_reach(*ch, target, ch->active());
     uint16_t leave = 0;
     with_pivot_page(id, [&](auto& pg) { leave = pane_layer(pg.pivot_motion().out().px); });
     uint16_t keys[4] = {(uint16_t)kPivStripKeys[k]}, ls[2] = {kPivStrips[k]};
@@ -44582,7 +44668,7 @@ bool App::pivot_rest(int64_t& budget)
         for (int nb : {ch->active() + 1, ch->active() - 1}) {
             if (pivot_target(id, nb) < 0)
                 continue;
-            int travel = ch->strip_travel(nb, ch->active());
+            int travel = strip_reach(*ch, nb, ch->active());
             for (int r = 0; r < ch->strip_rows(nb, travel) && r < 2 && n < 7; r++)
                 if (int k = strip_slot(id, *ch, nb, travel, r); k != piv_rest_slot_)
                     ls[n++] = kPivStrips[k];
@@ -44610,8 +44696,8 @@ void App::pivot_ahead(int64_t& budget)
         return;
     bool pane = false;
     with_pivot_page(id, [&](auto& pg) { pane = pg.pivot_motion().switching(now_); });
-    int act = ch->active(), rest = ch->strip_travel(act, -1);
-    int move = ch->moving(now_) || pane ? ch->strip_travel(act, ch->from_active()) : rest;
+    int act = ch->active(), rest = strip_reach(*ch, act, -1);
+    int move = ch->moving(now_) || pane ? strip_reach(*ch, act, ch->from_active()) : rest;
     uint16_t ls[6];
     int n = 0;
     for (int travel : {move, rest})
@@ -44623,7 +44709,7 @@ void App::pivot_ahead(int64_t& budget)
             break;
         if (pivot_target(id, nb) < 0)
             continue;
-        int travel = ch->strip_travel(nb, act);
+        int travel = strip_reach(*ch, nb, act);
         for (int r = 0; r < ch->strip_rows(nb, travel) && r < 2 && n < 6; r++)
             ls[n++] = kPivStrips[strip_slot(id, *ch, nb, travel, r)];
     }
@@ -44680,7 +44766,7 @@ int App::chrome_layers(PageId id, uint16_t* ls, int cap)
     if (!ch)
         return n;
     Scope scope(page_fit(id), "pivot");
-    int act = ch->active(), travel = ch->strip_travel(act, -1), rows = ch->strip_rows(act, travel);
+    int act = ch->active(), travel = strip_reach(*ch, act, -1), rows = ch->strip_rows(act, travel);
     for (int r = 0; r < rows && n < cap; r++)
         ls[n++] = kPivStrips[strip_slot(id, *ch, act, travel, r)];
     return n;
@@ -45007,7 +45093,7 @@ void App::pivot_ops(Frame& f, PageId id, int64_t now)
             o->src = Chrome::header_band();
             o->a = alpha256(ch->header_look(now));
         }
-    int layout = ch->active(), travel = ch->strip_travel(layout, ch->moving(now) || pane ? ch->from_active() : -1);
+    int layout = ch->active(), travel = strip_reach(*ch, layout, ch->moving(now) || pane ? ch->from_active() : -1);
     int shift = ch->strip_shift(now);
     StripLabel ls[Chrome::kMaxLabels];
     int n = ch->strip_labels(layout, travel, ls, Chrome::kMaxLabels);
@@ -45428,7 +45514,7 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv)
             o->a = alpha256(ch ? ch->header_look(now) : role::albumHeader.alpha);
         }
     if (ch) {
-        int layout = ch->active(), travel = ch->strip_travel(layout, -1);
+        int layout = ch->active(), travel = strip_reach(*ch, layout, -1);
         StripLabel ls[Chrome::kMaxLabels];
         int n = ch->strip_labels(layout, travel, ls, Chrome::kMaxLabels);
         for (int i = 0; i < n; i++) {

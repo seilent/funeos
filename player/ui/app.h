@@ -203,6 +203,7 @@ enum class OpFamily : uint8_t {
     NpParts,
     MoveHead,
     Setup,
+    MoveChrome,
     Count
 };
 
@@ -217,13 +218,14 @@ struct OpIds {
 inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},   {16, 64}, {1, 15},   {16, 12},
                                                        {28, 12},  {40, 40}, {80, 48},  {128, 32},
                                                        {160, 4},  {164, 16}, {180, 92}, {252, Frame::kOps},
-                                                       {252 + Frame::kOps, 1}, {253 + Frame::kOps, 5}};
+                                                       {252 + Frame::kOps, 1}, {253 + Frame::kOps, 5},
+                                                       {258 + Frame::kOps, 2 * (Chrome::kMaxLabels + 2)}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
                                         OpFamily::Adjust};
 inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands, OpFamily::MoveLeaveBands,
                                         OpFamily::Np,       OpFamily::Overlay,   OpFamily::Hud,
                                         OpFamily::MoveRows, OpFamily::Adjust,    OpFamily::NpParts,
-                                        OpFamily::MoveHead};
+                                        OpFamily::MoveHead, OpFamily::MoveChrome};
 inline constexpr OpFamily kMvOps[] = {OpFamily::Np, OpFamily::Mv};
 
 constexpr OpIds op_ids(OpFamily f) { return kOpIds[(int)f]; }
@@ -910,7 +912,9 @@ public:
                               kMoveNpUnder = kMoveNpPeek + 4,
                               kMoveNpEnd = kMoveNpUnder + 16, kMoveNpLeave = kMoveNpEnd,
                               kMoveNpParts = op_ids(OpFamily::NpParts).first,
-                              kMoveHeader = op_ids(OpFamily::MoveHead).first;
+                              kMoveHeader = op_ids(OpFamily::MoveHead).first,
+                              kMoveLeaveParts = op_ids(OpFamily::MoveChrome).first,
+                              kMoveArriveParts = kMoveLeaveParts + Chrome::kMaxLabels + 2;
     static constexpr int kNpLeaveBands = 9;
     static_assert(kMoveNpLeave + kNpLeaveBands <= op_ids(OpFamily::Np).end(), "the T7 leave bands fit the np op block");
     static constexpr uint16_t kOverPage = op_ids(OpFamily::Overlay).first, kOverBand = kOverPage + 1,
@@ -1638,15 +1642,6 @@ public:
     bool shot_pane_a_held() const;
     DamageLog::Base shot_pane_base() const { return piv_log_[0].base; }
     void shot_pane_a_cold() { buf_gen(layer_[0])++; }
-    void shot_pivot_strips_drop(int keep = -1, bool forget = false)
-    {
-        for (int k = 0; k < 6; k++)
-            if (const Chrome* ch = piv_strip_[k].layout == keep ? chrome_of(piv_strip_[k].page) : nullptr;
-                !ch || piv_strip_[k].travel != ch->strip_travel(keep, -1)) {
-                piv_strip_[k] = PivStrip{};
-                piv_strip_gen_[k] += forget;
-            }
-    }
     bool shot_home_warm() const { return warmed_on_ && warmed_gen_ == leave_gen_; }
     void shot_open_queue(int64_t now) { open_queue(now); }
     Rect shot_pivrow_ink() const { return mv_.pivrow_ink; }
@@ -3024,7 +3019,8 @@ private:
         std::vector<ChromePart> piv;
         int row_a = 0;
     };
-    Chrome* chrome_look(const Op& o, ChromeLook& l);
+    Chrome* chrome_look(bool leave, ChromeLook& l);
+    void move_chrome_ops(Frame& f, bool leave, int& row_a);
     Rect move_paint_bounds(const Op& o);
     bool move_retargetable();
     void move_retarget(int64_t now);
@@ -3597,10 +3593,10 @@ private:
     void np_page_step(Presenter& p);
     bool move_retained(const Op& o, RetainedOps& out);
     bool move_home_ops(RetainedOps& out);
-    bool move_chrome_ops(const Op& o, RetainedOps& out);
     bool chrome_morph(const ChromeLook& l, const Chrome* ch) const;
     int move_refused(const Op& o);
-    void move_chrome_ahead(int64_t& budget);
+    void move_chrome_ahead(Presenter& p, int64_t& budget);
+    int move_chrome_layers(bool leave, uint16_t* ls, int cap);
     int move_word(uint16_t id, int& k) const;
     void gpu_words(const Frame& f);
     void gpu_bind_twin(GpuLayer& l);
@@ -4810,7 +4806,7 @@ private:
         bool leave_owed = false, arrive_ok = false, arrive_owed = false, arrive_on = false, taken = false;
         bool swapped = false, held = false, leave_held = false, whole = false, glyphs = false, pressed = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
         int64_t swapped_at = -1, shown = -1, t0 = 0, np_land_at = -1;
-        bool np_wait_said = false, np_land_said = false;
+        bool np_wait_said = false, np_land_said = false, cap_said = false, strips_said = false;
         std::string word, zoom, leave_word;
         TextStyle word_st, zoom_st, leave_word_st;
         bool morph = false, leave_sprite = false, arrive_sprite = false;
@@ -4991,7 +4987,7 @@ private:
     LayerBuf content_;
     InkRecs content_recs_;
     std::vector<WordSet> words_;
-    bool word_build(WordSet& w);
+    bool word_build(WordSet& w, bool now = false);
     const MipLayer* word_layer(int set, fx s, int& raster);
     const MipLayer* word_view(WordSet::Raster& r);
     uint32_t move_renders_ = 0, move_reglyphs_ = 0, move_slices_ = 0, word_builds_ = 0, move_seq_ = 0;
@@ -5142,7 +5138,8 @@ private:
     int twin_wait_frames_ = 0;
     bool twin_keep_on_ = true, twin_drop_one_ = false, twin_debt_hold_ = false;
     int twin_debt_tries_ = 0;
-    int word_role_[5] = {};
+    int word_role_[6] = {};
+    bool word_next_held_ = false;
     uint32_t word_run_ = 0;
     uint32_t peek_gen_ = 0;
     int64_t gpu_lead_ = 0;

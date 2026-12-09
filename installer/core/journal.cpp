@@ -51,25 +51,27 @@ std::string whole_lines(const std::string& text)
     return cut == std::string::npos ? "" : text.substr(0, cut + 1);
 }
 
-std::vector<std::string> file_lines(const std::string& path)
+bool file_lines(const std::string& path, std::vector<std::string>& out)
 {
     std::string text;
+    out.clear();
     if (!read_file(path, text))
-        return {};
-    return lines_of(text.compare(0, 3, "\xef\xbb\xbf") == 0 ? text.substr(3) : text);
+        return path_missing(path);
+    out = lines_of(text.compare(0, 3, "\xef\xbb\xbf") == 0 ? text.substr(3) : text);
+    return true;
 }
 
-bool names_other(const std::string& path, const std::string& key, const std::string& mine)
+bool names_other(const std::vector<std::string>& lines, const std::string& key, const std::string& mine)
 {
-    for (const std::string& l : file_lines(path))
+    for (const std::string& l : lines)
         if (head_word(l) == key && l.substr(std::min(l.size(), key.size() + 1)) != mine)
             return true;
     return false;
 }
 
-bool names_key(const std::string& path, const std::string& key)
+bool names_key(const std::vector<std::string>& lines, const std::string& key)
 {
-    for (const std::string& l : file_lines(path))
+    for (const std::string& l : lines)
         if (head_word(l) == key)
             return true;
     return false;
@@ -202,10 +204,13 @@ std::string default_folder(const std::string& serial)
 
 bool holds_other(const std::string& folder, const std::string& key)
 {
-    std::string unit = path_join(folder, "unit.txt");
+    std::vector<std::string> journal, parts, unit;
+    file_lines(path_join(folder, kJournalFile), journal);
+    file_lines(path_join(folder, "parts.txt"), parts);
+    if (!file_lines(path_join(folder, "unit.txt"), unit))
+        return true;
     bool a30 = key.rfind(kA30Prefix, 0) == 0;
-    return names_other(path_join(folder, kJournalFile), "unit", key) ||
-           names_other(path_join(folder, "parts.txt"), "serial", key) || names_other(unit, "key", key) ||
+    return names_other(journal, "unit", key) || names_other(parts, "serial", key) || names_other(unit, "key", key) ||
            (a30 ? names_other(unit, "cid", key.substr(strlen(kA30Prefix)))
                 : (names_key(unit, "cid") && !names_key(unit, "key")));
 }

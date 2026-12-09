@@ -317,6 +317,19 @@ bool file_exists(const std::string& path)
 #endif
 }
 
+bool path_missing(const std::string& path)
+{
+#ifdef _WIN32
+    if (GetFileAttributesW(wpath(path).c_str()) != INVALID_FILE_ATTRIBUTES)
+        return false;
+    DWORD e = GetLastError();
+    return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+#else
+    struct stat st;
+    return stat(path.c_str(), &st) != 0 && (errno == ENOENT || errno == ENOTDIR);
+#endif
+}
+
 bool file_size(const std::string& path, uint64_t& size)
 {
 #ifdef _WIN32

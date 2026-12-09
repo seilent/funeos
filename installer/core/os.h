@@ -16,6 +16,7 @@ std::string dir_of(const std::string& path);
 bool make_dirs(const std::string& path, bool owner_only = false, Found found = Found::Keep, bool* refused = nullptr);
 std::string modeless_folder();
 bool file_exists(const std::string& path);
+bool path_missing(const std::string& path);
 bool file_size(const std::string& path, uint64_t& size);
 bool read_file(const std::string& path, std::string& out);
 bool write_file(const std::string& path, const std::string& data, bool owner_only = false);

@@ -1,0 +1,33 @@
+From: Archie Pusaka <apusaka@chromium.org>
+Date: Wed, 11 Nov 2020 14:32:20 +0800
+Subject: [PATCH] Bluetooth: Enforce key size of 16 bytes on FIPS level
+
+l2cap_check_enc_key_size wants a 16 byte encryption key at the FIPS
+security level, BT_SECURITY_FIPS.
+
+CVE: none named by the source
+Upstream: 288c06973daae4637f25a0d1bdaf65fdbf8455f9
+Taken from: linux-cip linux-4.4.y-cip
+ 4e0174cd2a04a8c64047647ed41aa5d54bfcddf5 (v4.4-st75)
+Dropped: upstream's "On FIPS security level" comment
+Changes: the hunk's context lacks the comment block 0041 leaves out
+Needs: 0041
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -1350,8 +1350,13 @@ static void l2cap_request_info(struct l2cap_conn *conn)
+ 
+ static bool l2cap_check_enc_key_size(struct hci_conn *hcon)
+ {
++	int min_key_size = HCI_MIN_ENC_KEY_SIZE;
++
++	if (hcon->sec_level == BT_SECURITY_FIPS)
++		min_key_size = 16;
++
+ 	return (!test_bit(HCI_CONN_ENCRYPT, &hcon->flags) ||
+-		hcon->enc_key_size >= HCI_MIN_ENC_KEY_SIZE);
++		hcon->enc_key_size >= min_key_size);
+ }
+ 
+ static void l2cap_do_start(struct l2cap_chan *chan)

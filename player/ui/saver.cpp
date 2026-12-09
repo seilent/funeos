@@ -14733,29 +14733,31 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     int roomw = boxed ? std::min(width, mv_fit(frame.x1 - frame.x0)) : width;
     if (boxed)
         across = std::min(across, roomw);
-    if (!vert && !sub.empty() && look.engine) {
-        mv_rows(ss, sub, across, under, true);
-        if (under.size() > 2) {
-            under.resize(2);
-            under.back().run = mv_dots(ss, sub.substr(under.back().b), across, {}, &sub_kept);
-            sub_cut = true;
+    auto cut_sub = [&](int wide) {
+        sub_cut = false;
+        sub_kept = 0;
+        two_kept = UINT32_MAX;
+        if (!vert && !sub.empty() && look.engine) {
+            mv_rows(ss, sub, wide, under, true);
+            if (under.size() > 2) {
+                under.resize(2);
+                under.back().run = mv_dots(ss, sub.substr(under.back().b), wide, {}, &sub_kept);
+                sub_cut = true;
+            }
+        } else if (!vert && !sub.empty()) {
+            under.assign(1, MvRow{0, fonts_.run(ss, sub, Dir::Auto)});
+            if (under.back().run.width64 > (int64_t)wide * 64) {
+                under.back().run = mv_dots(ss, sub, wide, {}, &sub_kept);
+                sub_cut = true;
+            }
+            mv_rows(ss, sub, wide, two, true);
+            if (two.size() > 2) {
+                two.resize(2);
+                two.back().run = mv_dots(ss, sub.substr(two.back().b), wide, {}, &two_kept);
+            }
         }
-    } else if (!vert && !sub.empty()) {
-        under.push_back({0, fonts_.run(ss, sub, Dir::Auto)});
-        if (under.back().run.width64 > (int64_t)across * 64) {
-            under.back().run = mv_dots(ss, sub, across, {}, &sub_kept);
-            sub_cut = true;
-        }
-        mv_rows(ss, sub, across, two, true);
-        if (two.size() > 2) {
-            two.resize(2);
-            two.back().run = mv_dots(ss, sub.substr(two.back().b), across, {}, &two_kept);
-        }
-    }
-    uint32_t sub_text = (uint32_t)(vert ? vsub : sub_cut ? under.back().b + sub_kept : sub.size()),
-             two_text = two.empty() ? 0 : (uint32_t)(two_kept != UINT32_MAX ? two.back().b + two_kept : sub.size());
-    if (a.r0 && std::max(sub_text, two_text) < a.r0->text[1])
-        return false;
+    };
+    cut_sub(across);
     int room = span - (sub.empty() ? 0 : std::max<int>(1, (int)under.size()) * sp);
     if (boxed)
         room -= std::max(0, span - mv_fit(frame.y1 - frame.y0));
@@ -14981,6 +14983,12 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         }
     }
     if ((a.r0 || a.wz > 0) && !held)
+        return false;
+    if (!narrow)
+        cut_sub(roomw);
+    uint32_t sub_text = (uint32_t)(vert ? vsub : sub_cut ? under.back().b + sub_kept : sub.size()),
+             two_text = two.empty() ? 0 : (uint32_t)(two_kept != UINT32_MAX ? two.back().b + two_kept : sub.size());
+    if (a.r0 && std::max(sub_text, two_text) < a.r0->text[1])
         return false;
     if (!a.r0 && a.wz <= 0 && !vert && !held && short_at >= 0) {
         f.pin = short_at;

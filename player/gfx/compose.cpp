@@ -2727,7 +2727,7 @@ void homography_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, const Sur
             return 0;
         return at(x, y);
     };
-    size_t rs = layer.index(0, 1) - layer.index(0, 0);
+    size_t rs = layer.index(0, layer.y0 + 1) - layer.index(0, layer.y0);
     auto quad = [&](int si, int sj, uint32_t* q) {
         if constexpr (Green) {
             const T* r0 = layer.row(sj) + si;

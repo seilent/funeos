@@ -240,7 +240,7 @@ void CanvasT<F, L>::spans(const uint8_t* rows, int h, int x, int y, uint32_t rgb
             return;
     }
     T v = F::pack(rgb);
-    const ptrdiff_t step = (ptrdiff_t)s_.index(1, 0) - (ptrdiff_t)s_.index(0, 0);
+    const ptrdiff_t step = (ptrdiff_t)s_.index(1, clip_.y0) - (ptrdiff_t)s_.index(0, clip_.y0);
     glyph_mask(a, [&](auto store) {
         const uint8_t* run = rows + (size_t)h * 4;
         for (int r = 0; r < h; r++) {
@@ -270,17 +270,19 @@ void CanvasT<F, L>::blit_cov(const ImageT<F, L>& img, const uint8_t* cov, int x,
     if (pr.empty() || a <= 0 || !inks(pr))
         return;
     glyph_mask(a, [&](auto store) {
-        for (int py = pr.y0; py < pr.y1; py++)
+        for (int py = pr.y0; py < pr.y1; py++) {
+            size_t rb = s_.row_at(py);
             for (int px = pr.x0; px < pr.x1; px++) {
                 size_t k = img.index(px - x, py - y);
                 int c = cov[k];
                 if (!c)
                     continue;
-                size_t i = s_.index(px, py);
+                size_t i = rb + s_.col_at(px);
                 int aa = (c + 1) * a >> 8;
                 s_.px[i] = aa >= 256 ? img.mem[k] : F::blend(s_.px[i], img.mem[k], aa);
                 store(i, aa);
             }
+        }
     });
 }
 
@@ -293,12 +295,13 @@ template <class F, class L> void CanvasT<F, L>::blit_spans(const SpanTileT<F, L>
         for (int py = pr.y0; py < pr.y1; py++) {
             size_t ly = (size_t)(py - y);
             int x0 = std::max(pr.x0, x + (int)t.x0[ly]), x1 = std::min(pr.x1, x + (int)t.x1[ly]);
+            size_t rb = s_.row_at(py);
             for (int px = x0; px < x1; px++) {
                 size_t k = t.at[ly] + (size_t)(px - x - (int)t.x0[ly]);
                 int c = t.cov[k];
                 if (!c)
                     continue;
-                size_t i = s_.index(px, py);
+                size_t i = rb + s_.col_at(px);
                 int aa = (c + 1) * a >> 8;
                 s_.px[i] = aa >= 256 ? t.mem[k] : F::blend(s_.px[i], t.mem[k], aa);
                 store(i, aa);
@@ -313,7 +316,8 @@ void CanvasT<F, L>::blit_edges(const ImageT<F, L>& img, const uint8_t* edge, boo
     Rect pr = Rect{x, y, x + img.w, y + img.h}.intersect(clip_);
     if (pr.empty() || a <= 0 || !inks(pr))
         return;
-    for (int py = pr.y0; py < pr.y1; py++)
+    for (int py = pr.y0; py < pr.y1; py++) {
+        size_t rb = s_.row_at(py);
         for (int px = pr.x0; px < pr.x1; px++) {
             int lx = px - x, ly = py - y, c = 255;
             if (rows && (ly == 0 || ly == img.h - 1))
@@ -322,11 +326,12 @@ void CanvasT<F, L>::blit_edges(const ImageT<F, L>& img, const uint8_t* edge, boo
                 c = edge[(size_t)(lx ? img.h : 0) + (size_t)ly];
             if (!c)
                 continue;
-            size_t k = img.index(lx, ly), i = s_.index(px, py);
+            size_t k = img.index(lx, ly), i = rb + s_.col_at(px);
             int aa = (c + 1) * a >> 8;
             s_.px[i] = aa >= 256 ? img.mem[k] : F::blend(s_.px[i], img.mem[k], aa);
             cover(i, aa);
         }
+    }
 }
 
 template <class F, class L>
@@ -619,16 +624,18 @@ void CanvasT<F, L>::coverage_turn(const uint8_t* cov, int w, int h, int x, int y
         return;
     T v = F::pack(rgb);
     glyph_mask(a, [&](auto store) {
-        for (int py = pr.y0; py < pr.y1; py++)
+        for (int py = pr.y0; py < pr.y1; py++) {
+            size_t rb = s_.row_at(py);
             for (int px = pr.x0; px < pr.x1; px++) {
                 int c = cov[L::index(w, h, w - 1 - (py - y), px - x)];
                 if (!c)
                     continue;
-                size_t i = s_.index(px, py);
+                size_t i = rb + s_.col_at(px);
                 int aa = (c + 1) * a >> 8;
                 s_.px[i] = aa >= 256 ? v : F::blend(s_.px[i], v, aa);
                 store(i, aa);
             }
+        }
     });
 }
 
@@ -785,11 +792,12 @@ template <class F, class L> void CanvasT<F, L>::frame_aa(Rect64 r, Rect64 in, ui
         return;
     for (int y = o.y0; y < o.y1; y++) {
         int cy = span64(y * 64, r.y0, r.y1), iy = span64(y * 64, in.y0, in.y1);
+        size_t rb = s_.row_at(y);
         for (int x = o.x0; x < o.x1; x++) {
             int c = span64(x * 64, r.x0, r.x1) * cy - span64(x * 64, in.x0, in.x1) * iy;
             if (c <= 0)
                 continue;
-            size_t i = s_.index(x, y);
+            size_t i = rb + s_.col_at(x);
             T& d = s_.px[i];
             int aa = a * c >> 12;
             d = aa >= 256 ? v : F::blend(d, v, aa);
@@ -812,10 +820,16 @@ void CanvasT<F, L>::blit_bilinear(const ImageT<F, L>& img, Rect64 r, int a, ArtK
     Rect lo{0, 0, out.x1 - ox, out.y1 - oy};
     if (!keep || !key) {
         Rect in{part.x0 - ox, part.y0 - oy, part.x1 - ox, part.y1 - oy};
+        int rj = -1;
+        size_t rb = 0;
         bilinear_each(img, local, lo, in, [&](int i, int j, T v, int c) {
             if (!c)
                 return;
-            size_t si = s_.index(ox + i, oy + j);
+            if (j != rj) {
+                rj = j;
+                rb = s_.row_at(oy + j);
+            }
+            size_t si = rb + s_.col_at(ox + i);
             T& o = s_.px[si];
             int aa = (c + 1) * a >> 8;
             o = aa >= 256 ? v : F::blend(o, v, aa);
@@ -882,18 +896,20 @@ void CanvasT<F, L>::blit_bilinear(const ImageT<F, L>& img, Rect64 r, int a, ArtK
     }
     int kx = ox + k->x0, ky = oy + k->y0;
     Rect d = Rect{kx, ky, kx + k->ow, ky + k->oh}.intersect(clip_);
-    for (int y = d.y0; y < d.y1; y++)
+    for (int y = d.y0; y < d.y1; y++) {
+        size_t rb = s_.row_at(y);
         for (int x = d.x0; x < d.x1; x++) {
             size_t i = (size_t)(y - ky) * k->ow + (x - kx);
             int c = k->cov[i];
             if (!c)
                 continue;
-            size_t si = s_.index(x, y);
+            size_t si = rb + s_.col_at(x);
             T& o = s_.px[si];
             int aa = (c + 1) * a >> 8;
             o = aa >= 256 ? k->rgb[i] : F::blend(o, k->rgb[i], aa);
             cover(si, aa);
         }
+    }
 }
 
 template struct ImageT<X888, Rows>;

@@ -15,7 +15,6 @@ boot soc_msc.sh
 boot soc_adc.sh
 boot sa_sound_switch.sh
 boot cst8xx_touch.sh
-boot cywdhd.sh radio
 boot keyboard_adc.sh
 boot sa_earpods_adc.sh
 boot tcs1421.sh
@@ -23,4 +22,5 @@ late soc_aic.sh audio
 late sa_sound_hbc3000.sh audio
 late codec_cs43198_dual.sh audio
 late x1600_tempotec_v1_sound_card.sh audio
+late cywdhd.sh radio
 late leds_sgm31324_add.sh

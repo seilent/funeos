@@ -27,6 +27,7 @@ want=$(awk '$1 == "board" {$1 = ""; print substr($0, 2)}' "$f")
 "$repo/player/dev/mapkeep.sh" --store > /dev/null || die "no map store"
 [[ -z ${FUNEOS_R1_CODEC:-} ]] || die "FUNEOS_R1_CODEC '$FUNEOS_R1_CODEC' is for dev images only"
 [[ -z ${FUNEOS_V1_CODEC:-} ]] || die "FUNEOS_V1_CODEC '$FUNEOS_V1_CODEC' is for dev images only"
+[[ -z ${FUNEOS_AP80_KERNEL:-} ]] || die "FUNEOS_AP80_KERNEL '$FUNEOS_AP80_KERNEL' is for dev images only"
 [[ ${FUNEOS_A30_DEVROOT:-0} == 0 ]] || die "FUNEOS_A30_DEVROOT '$FUNEOS_A30_DEVROOT' builds a dev root image, not a release"
 stock=${FUNEOS_STOCK_WORK:?set FUNEOS_STOCK_WORK to the dir that holds the stock paths the recipes name}
 ledger=$HOME/keystores/ledger/signed.txt siteconf=$HOME/.config/funeos/site.conf kept=

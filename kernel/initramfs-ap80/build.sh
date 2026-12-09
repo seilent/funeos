@@ -93,7 +93,7 @@ fetch() {
 }
 
 stamp_of() {
-    (echo "$epoch"; "$cc" --version | head -n 1; echo "${cflags[*]}"; cat "$0" "$@") | sha256sum | cut -c1-16
+    (echo "$epoch"; "$cc" --version | sed -n 1p; echo "${cflags[*]}"; cat "$0" "$@") | sha256sum | cut -c1-16
 }
 
 fresh() {

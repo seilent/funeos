@@ -48,7 +48,7 @@ static const uint8_t le_sync_resp[4] = {0xac, 0xaf, 0xef, 0xee};
 static const uint8_t le_conf[4] = {0xad, 0xef, 0xac, 0xed};
 static const uint8_t le_conf_resp[4] = {0xde, 0xad, 0xd0, 0xd0};
 
-static int fd = -1, link_state = kUninit;
+static int fd = -1, link_state = kUninit, conf_early;
 static const char *dev, *step = "open";
 static int seq, ack, sent_open, ack_due;
 static long long deadline, next_send;
@@ -172,11 +172,15 @@ static void link_packet(const uint8_t *p, size_t n) {
         if (link_state == kUninit) {
             link_state = kInit;
             send_link(le_conf);
+            if (conf_early)
+                send_link(le_conf_resp);
             next_send = now_us() + kResendUs;
         }
     } else if (!memcmp(p, le_conf, 4)) {
         if (link_state != kUninit)
             send_link(le_conf_resp);
+        else
+            conf_early = 1;
     } else if (!memcmp(p, le_conf_resp, 4)) {
         if (link_state == kInit)
             link_state = kActive;

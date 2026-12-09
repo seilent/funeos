@@ -1,0 +1,41 @@
+From: seilent <github@seilent.net>
+Date: Thu, 10 Dec 2026 08:59:21 +0900
+Subject: [PATCH] Bluetooth: RFCOMM: Keep a channel pending on a security
+ confirm without authentication
+
+rfcomm_security_cfm leaves a DLC waiting for authentication
+(RFCOMM_AUTH_PENDING) above BT_SECURITY_LOW pending when a confirm with
+status 0 comes on a link that is not both authenticated and encrypted,
+so it keeps its flag and its timer and waits for the real outcome; a
+hold with no encryption to follow ends on the DLC's timer, 25 s, or 30 s
+for one we open on a session already up. Before, such a confirm accepted
+the DLC, as hci_conn_check_secure takes any level below
+BT_SECURITY_HIGH and reads the link's security level, which
+hci_encrypt_cfm raises to the pending one.
+
+CVE: none
+Upstream: none
+Taken from: none, our own fix
+Dropped: none
+Changes: our own fix, the RFCOMM side of 0078, as no upstream, 4.4.y or
+ CIP commit makes this check and no CNA record names it; it tests the
+ confirm's encrypt argument with HCI_CONN_AUTH as 0078 does, the
+ releases 0078 names come on an authenticated, encrypted link, and the
+ skip arm restarts nothing
+---
+diff --git a/net/bluetooth/rfcomm/core.c b/net/bluetooth/rfcomm/core.c
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -2178,6 +2178,12 @@ static void rfcomm_security_cfm(struct hci_conn *conn, u8 status, u8 encrypt)
+ 			}
+ 		}
+ 
++		if (!status &&
++		    (!encrypt || !test_bit(HCI_CONN_AUTH, &conn->flags)) &&
++		    d->sec_level > BT_SECURITY_LOW &&
++		    test_bit(RFCOMM_AUTH_PENDING, &d->flags))
++			continue;
++
+ 		if (!test_and_clear_bit(RFCOMM_AUTH_PENDING, &d->flags))
+ 			continue;
+ 

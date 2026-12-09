@@ -4,6 +4,7 @@
 
 namespace fd::board {
 
+constexpr bool kBtCleared = true;
 constexpr long kCmaKb = 0;
 constexpr int kCodecDsdMuteMs = 0;
 constexpr int kDataMode = 0644;
@@ -37,6 +38,7 @@ constexpr int kStartCostPct = 0;
 constexpr bool kStartPace = false;
 constexpr bool kOutPace = false;
 constexpr uint32_t kStreamMoovKb = 2048;
+constexpr bool kUsbDac = true;
 constexpr int kVolumeIndexDb2[] = {-255};
 
 }

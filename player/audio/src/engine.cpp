@@ -43,6 +43,7 @@ constexpr uint64_t kStallMarkMs = 300;
 constexpr uint64_t kUnstallMs = 5000;
 constexpr int64_t kPrimeHead = 64 * 1024;
 constexpr int64_t kGateSlack = 64 * 1024;
+constexpr bool kLiveThread = fd::board::kBtCleared || fd::board::kUsbDac;
 
 class FnWaiter : public StreamWaiter {
 public:
@@ -173,8 +174,9 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
             for (int c = 0; c < kDsdClasses; c++)
                 eq_budget_[o][r][c] = int8_t(eq_budget(EqOut(o) == EqOut::Pipe, kEqRateList[r], c));
     ring_.set_wakers(&out_w_, &dec_w_);
+    live_ring_.set_wakers(&out_w_, &live_w_);
     ev_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (!out_w_.ok() || !dec_w_.ok() || !mix_w_.ok() || !prime_w_.ok() || ev_fd_ < 0)
+    if (!out_w_.ok() || !dec_w_.ok() || !mix_w_.ok() || !prime_w_.ok() || (kLiveThread && !live_w_.ok()) || ev_fd_ < 0)
         fprintf(stderr, "funeos: engine eventfd: %s, the engine does not start\n", strerror(errno));
 }
 
@@ -221,7 +223,7 @@ bool Engine::lock_image(bool lock)
         lock_range(p, "rt", __rt_start, __rt_end);
     size_t rt = p.bytes;
     dl_iterate_phdr(lock_writable, &p);
-    lock_range(p, "ring", ring_.data(), ring_.data() + ring_.capacity());
+    lock_range(p, "ring", ring_.data(), size_t(ring_.capacity()));
     lock_range(p, "work", work_, work_ + kMaxBlock * 2);
     lock_range(p, "out", outbuf_, outbuf_ + kMaxBlock * 2 * 4);
     lock_range(p, "hist", hist_, hist_ + kHistFrames * 2 * 4);
@@ -229,6 +231,7 @@ bool Engine::lock_image(bool lock)
     lock_range(p, "stats", stats_, stats_ + kMaxStreams);
     lock_range(p, "live in", live_in_, live_in_ + kMaxBlock * 2);
     if (live_locked_) {
+        lock_range(p, "live ring", live_ring_.data(), live_ring_.capacity());
         lock_range(p, "live resampler", live_rs_.coef(), live_rs_.coef_bytes());
         lock_range(p, "live resampler", live_rs_.buf(), live_rs_.buf_bytes());
     }
@@ -256,7 +259,7 @@ bool Engine::start(int rt_priority)
         fprintf(stderr, "funeos: engine read ahead or crossfade buffer not allocated, the engine does not start\n");
         return false;
     }
-    if (!out_w_.ok() || !dec_w_.ok() || !mix_w_.ok() || !prime_w_.ok() || ev_fd_ < 0)
+    if (!out_w_.ok() || !dec_w_.ok() || !mix_w_.ok() || !prime_w_.ok() || (kLiveThread && !live_w_.ok()) || ev_fd_ < 0)
         return false;
     take_pre(false);
     if (!lock_image(true))
@@ -284,6 +287,11 @@ bool Engine::start(int rt_priority)
         if (dec_made) {
             dec_w_.wake_all();
             pthread_join(dec_thread_, nullptr);
+        }
+        if (live_made_) {
+            live_w_.wake_all();
+            pthread_join(live_thread_, nullptr);
+            live_made_ = false;
         }
         stop_prime();
         mix_quit_ = true;
@@ -342,6 +350,7 @@ bool Engine::start(int rt_priority)
     }
     dec_nice_.store(kNoNice, std::memory_order_relaxed);
     dec_first_.store(-1);
+    live_first_.store(-1);
     out_stack_.store(-1);
     int pe = pthread_create(&prime_thread_, nullptr, prime_main, this);
     prime_started_ = pe == 0;
@@ -358,6 +367,18 @@ bool Engine::start(int rt_priority)
     if (int e = rt_required_ ? first(dec_first_) : 0) {
         fprintf(stderr, "funeos: engine decode nice -5: %s, the engine does not start\n", strerror(e));
         return fail();
+    }
+    if constexpr (kLiveThread) {
+        if (int e = pthread_create(&live_thread_, nullptr, live_main, this)) {
+            fprintf(stderr, "funeos: engine live thread: %s, the engine does not start\n", strerror(e));
+            return fail();
+        }
+        live_made_ = true;
+        pthread_setname_np(live_thread_, "fd-live");
+        if (int e = rt_required_ ? first(live_first_) : 0) {
+            fprintf(stderr, "funeos: engine live nice -5: %s, the engine does not start\n", strerror(e));
+            return fail();
+        }
     }
     pthread_attr_t attr;
     pthread_attr_init(&attr);
@@ -457,8 +478,13 @@ void Engine::stop()
     quit_ = true;
     dec_w_.wake_all();
     out_w_.wake_all();
+    live_w_.wake_all();
     pthread_join(dec_thread_, nullptr);
     pthread_join(out_thread_, nullptr);
+    if (live_made_) {
+        pthread_join(live_thread_, nullptr);
+        live_made_ = false;
+    }
     stop_prime();
     mix_quit_ = true;
     if (mix_started_) {
@@ -577,6 +603,8 @@ uint32_t Engine::queued_ahead() const
 
 UiGate Engine::ui_rt_ok() const
 {
+    if (live_on_.load())
+        return UiGate::Floor;
     if (paused_.load())
         return UiGate::Ok;
     uint32_t done = start_done_.load(std::memory_order_acquire);
@@ -687,6 +715,10 @@ void Engine::reopen()
 
 uint32_t Engine::live(int fd, const PcmFormat& f, const LiveParams& p)
 {
+    if constexpr (!kLiveThread) {
+        ::close(fd);
+        return 0;
+    }
     if (!++live_seq_)
         ++live_seq_;
     live_pend_ = live_seq_;
@@ -933,7 +965,7 @@ bool Engine::poll(EngineEvent& ev)
         c.gen = rb[5];
         push_cmd(c);
     }
-    return events_dec_.pop(ev) || events_out_.pop(ev);
+    return events_dec_.pop(ev) || events_live_.pop(ev) || events_out_.pop(ev);
 }
 
 bool output_line(const EngineEvent& ev, char* out, size_t n)
@@ -1088,15 +1120,18 @@ PlayPos Engine::play_pos() const
 
 WaitStats Engine::wait_stats(EngineThread t) const
 {
-    return t == EngineThread::Output ? out_w_.stats() : t == EngineThread::Decode ? dec_w_.stats() : mix_w_.stats();
+    return t == EngineThread::Output   ? out_w_.stats()
+           : t == EngineThread::Decode ? dec_w_.stats()
+           : t == EngineThread::Mixer  ? mix_w_.stats()
+                                       : live_w_.stats();
 }
 
-int64_t Engine::room_backstop(uint32_t need, uint64_t rate) const
+int64_t Engine::room_backstop(const PcmRing& ring, uint32_t need, uint64_t rate) const
 {
     if (paused_.load() || out_hold_.load() || !rate)
         return second_backstop();
-    uint32_t cap = ring_.capacity();
-    uint32_t free_b = cap - std::min(cap, ring_.used_bytes());
+    uint32_t cap = ring.capacity();
+    uint32_t free_b = cap - std::min(cap, ring.used_bytes());
     uint64_t short_b = need > free_b ? need - free_b : 0;
     uint64_t left = cap > need ? cap - need : 0;
     int64_t to_need = int64_t(short_b * 1000000000ull / rate);
@@ -1174,6 +1209,12 @@ void* Engine::decode_main(void* self)
 void* Engine::prime_main(void* self)
 {
     static_cast<Engine*>(self)->prime_loop();
+    return nullptr;
+}
+
+void* Engine::live_main(void* self)
+{
+    static_cast<Engine*>(self)->live_loop();
     return nullptr;
 }
 
@@ -1596,6 +1637,7 @@ void Engine::decode_loop()
     int32_t gain_q = kUnityGain;
     int32_t tube_k = kTubeUntagged;
     uint32_t next_gen = 1;
+    uint32_t next_live = kLiveGen;
     uint32_t end_gen = 0;
     uint64_t frame = 0;
     Stretch stage;
@@ -1623,14 +1665,8 @@ void Engine::decode_loop()
     uint64_t held_frame = 0;
     uint32_t held_rate = 0;
     bool held_moved = false;
-    int live_fd = -1;
-    PcmFormat live_fmt{};
-    uint32_t live_carry = 0, live_cap = 0, live_target = 0;
-    bool live_pace = false;
-    bool live_end_pending = false;
-    uint32_t ended_token = 0;
-    LiveEnd ended_why = LiveEnd::None;
-    int ended_err = 0;
+    uint32_t live_tok = 0;
+    bool live_last = false;
     uint64_t ring_rate = 0;
     ReadAhead* ra = &ra_;
     bool x_used = false;
@@ -1704,8 +1740,11 @@ void Engine::decode_loop()
     auto drop = [&](uint32_t lo, uint32_t hi, bool flush, int value = 0, bool unquiet = false) {
         OutputCmd c{OutputCmd::Drop, lo, hi, flush, value};
         c.unquiet = unquiet;
-        if (flush)
+        if (flush) {
+            c.live_lo = kLiveGen;
+            c.live_hi = next_live;
             flush_sent_.store(flush_sent_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+        }
         bool pushed = false;
         while (!(pushed = dec_out_.push(c)) && !quit_)
             sleep_us(1000);
@@ -1717,7 +1756,7 @@ void Engine::decode_loop()
     auto idle_wait = [&]() { dec_w_.wait(WakeCmd, second_backstop(), cmd_ready); };
     auto room_wait = [&](uint32_t need, uint64_t rate, bool batch) {
         ring_.want_room(need);
-        int64_t until = room_backstop(need, rate);
+        int64_t until = room_backstop(ring_, need, rate);
         if (stalled)
             until = std::min(until, mono_ns() + stream_step_ns());
         dec_w_.wait(WakeCmd | WakeRoom, until,
@@ -1774,13 +1813,13 @@ void Engine::decode_loop()
         events_dec_.push(ev);
         note_event();
     };
-    auto live_ended = [&]() {
+    auto live_ended = [&](uint32_t token, LiveEnd why, int err) {
         EngineEvent ev;
         ev.type = EngineEvent::LiveEnded;
         ev.track = kLiveTrack;
-        ev.token = ended_token;
-        ev.delay = uint32_t(ended_why);
-        ev.ms = uint32_t(ended_err);
+        ev.token = token;
+        ev.delay = uint32_t(why);
+        ev.ms = uint32_t(err);
         events_dec_.push(ev);
         note_event();
     };
@@ -1909,6 +1948,7 @@ void Engine::decode_loop()
         dry = 0;
         end_pending = false;
         end_gen = 0;
+        live_last = false;
         stage.reset();
         stage_eof = false;
     };
@@ -1929,26 +1969,23 @@ void Engine::decode_loop()
                 best = h.gen;
         return best;
     };
-    auto end_live = [&](LiveEnd why, int err) {
-        if (live_fd < 0)
-            return;
-        live_fd_ = -1;
-        live_on_ = false;
-        ended_token = live_cur_.load();
-        ended_why = why;
-        ended_err = err;
-        live_cur_ = 0;
-        while (live_use_.load() == live_fd)
-            sleep_us(100);
-        ::close(live_fd);
-        live_fd = -1;
-        live_eof_ = true;
-        out_w_.wake(WakeCmd);
+    auto live_stop = [&](bool drain) {
+        uint32_t tok = std::exchange(live_tok, 0u);
+        if (!tok)
+            return 0u;
+        LiveCmd e{LiveCmd::End};
+        e.token = tok;
+        e.drain = drain;
+        while (!live_cmds_.push(e) && !quit_)
+            sleep_us(1000);
+        live_w_.wake(WakeCmd);
+        auto acked = [&]() { return quit_.load() || live_end_ack_.load(std::memory_order_acquire) == tok; };
+        while (!acked())
+            dec_w_.wait(WakeAck, second_backstop(), acked);
+        return live_gone_.load(std::memory_order_acquire) == tok ? 0u : tok;
     };
     auto start_live = [&](DecodeCmd& c) {
-        if (live_end_pending)
-            live_ended();
-        end_live(LiveEnd::Command, 0);
+        live_stop(false);
         dec.reset();
         free_sources();
         pending.on = false;
@@ -1957,151 +1994,66 @@ void Engine::decode_loop()
         pace.arm(false);
         if (held)
             held_track = UINT32_MAX;
-        live_fd = int(c.index);
-        fcntl(live_fd, F_SETFL, fcntl(live_fd, F_GETFL) | O_NONBLOCK);
-        live_fd_ = live_fd;
-        live_fmt = c.fmt;
-        live_carry = 0;
-        live_end_pending = false;
-        LiveServo sv;
-        sv.start(live_fmt.rate, c.live);
-        live_cap = sv.cap();
-        live_target = sv.prebuffer() + sv.band();
-        live_pace = (c.fmt.pad & kLivePaced) != 0;
-        live_fmt.pad = 0;
+        int fd = int(c.index);
         set_nice(-5);
         if (void (*fn)() = live_fn_.load())
             fn();
         live_drops_ = 0;
         live_splices_ = 0;
-        live_in_fb_ = uint32_t(live_fmt.channels) * live_fmt.bytes;
+        live_in_fb_ = uint32_t(c.fmt.channels) * c.fmt.bytes;
         live_fill_ = 0;
         live_pipe_ = 0;
         if (!live_locked_) {
             int64_t t0 = mono_ns();
             live_rs_.alloc();
+            live_ring_.alloc();
             LockPass p;
+            lock_range(p, "live ring", live_ring_.data(), live_ring_.capacity());
             lock_range(p, "live resampler", live_rs_.coef(), live_rs_.coef_bytes());
             lock_range(p, "live resampler", live_rs_.buf(), live_rs_.buf_bytes());
             live_locked_ = !p.err || (!rt_required_ && !p.null);
             if (!live_locked_) {
-                fprintf(stderr, "funeos: engine lock live resampler %zu KiB: %s, the live stream ends\n", p.size >> 10,
+                fprintf(stderr, "funeos: engine lock %s %zu KiB: %s, the live stream ends\n", p.what, p.size >> 10,
                         strerror(p.err));
-                live_cur_ = c.key;
-                end_live(LiveEnd::Lock, p.err);
+                ::close(fd);
+                live_eof_ = true;
+                out_w_.wake(WakeCmd);
                 uint32_t pend = c.key;
                 live_pend_.compare_exchange_strong(pend, 0);
-                live_ended();
+                live_ended(c.key, LiveEnd::Lock, p.err);
                 if (void (*fn)() = live_end_fn_.load())
                     fn();
                 return;
             }
             if (debug_.load(std::memory_order_relaxed))
-                fprintf(stderr, "funeos: live resampler reserved, locked %zu KiB in %lld us\n", p.bytes >> 10,
+                fprintf(stderr, "funeos: live ring and resampler reserved, locked %zu KiB in %lld us\n", p.bytes >> 10,
                         (long long)((mono_ns() - t0) / 1000));
         }
-        gen = next_gen++;
-        OutputCmd go{OutputCmd::Resume, gen, c.key, false, 0};
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+        live_fd_ = fd;
+        LiveCmd s{LiveCmd::Start};
+        s.fd = fd;
+        s.token = c.key;
+        s.gen = next_live++;
+        s.end_gen = next_live++;
+        s.fmt = c.fmt;
+        s.live = c.live;
+        OutputCmd go{OutputCmd::Resume, s.gen, c.key, false, 0};
         go.order = c.order;
         go.live = c.live;
         while (!dec_out_.push(go) && !quit_)
             sleep_us(1000);
         out_w_.wake(WakeCmd);
-        hist[hn++ % 32] = Hist{gen, kLiveTrack, kLiveTrack, 0, 0, kStretchUnity, false};
-        frame = 0;
         live_eof_ = false;
         live_cur_ = c.key;
         live_on_ = true;
+        while (!live_cmds_.push(s) && !quit_)
+            sleep_us(1000);
+        live_w_.wake(WakeCmd);
+        live_tok = c.key;
+        live_last = true;
         uint32_t pend = c.key;
         live_pend_.compare_exchange_strong(pend, 0);
-    };
-    auto live_pump = [&]() {
-        uint32_t in_fb = uint32_t(live_fmt.channels) * live_fmt.bytes;
-        uint32_t ring_bytes = live_fmt.bytes == 2 ? 2 : 4;
-        uint32_t ring_fb = uint32_t(live_fmt.channels) * ring_bytes;
-        uint32_t room = (kChunkBytes / ring_fb) * in_fb;
-        uint64_t rate = uint64_t(live_fmt.rate) * ring_fb;
-        if (live_pace) {
-            uint32_t have = live_frames(), used = ring_.used_bytes();
-            auto freed = [&](uint32_t frames) {
-                return ring_.capacity() - (used - std::min(used, frames * ring_fb)) + 1;
-            };
-            if (have >= live_target) {
-                room_wait(freed(have - live_target + 1), rate, batch_on());
-                return;
-            }
-            room = std::min(room, (live_cap - have) * in_fb);
-            if (room <= live_carry) {
-                room_wait(freed(1), rate, batch_on());
-                return;
-            }
-        }
-        auto ended = [&](LiveEnd why, int err) {
-            if (err)
-                fprintf(stderr, "funeos: live end, %s: %s\n", live_end_name(uint32_t(why)), strerror(err));
-            end_live(why, err);
-            live_end_pending = true;
-            if (void (*fn)() = live_end_fn_.load())
-                fn();
-        };
-        WaitEnd e = dec_w_.wait(WakeCmd, second_backstop(), cmd_ready, live_fd);
-        if (e == WaitEnd::FdError) {
-            short rev = dec_w_.revents();
-            int soerr = 0;
-            socklen_t sl = sizeof soerr;
-            if (!(rev & POLLNVAL) && getsockopt(live_fd, SOL_SOCKET, SO_ERROR, &soerr, &sl) == 0 && soerr) {
-                ended(LiveEnd::ReadError, soerr);
-                return;
-            }
-            fprintf(stderr, "funeos: live end, poll error: revents%s%s 0x%x\n", rev & POLLERR ? " POLLERR" : "",
-                    rev & POLLNVAL ? " POLLNVAL" : "", unsigned(rev));
-            ended(LiveEnd::PollError, 0);
-            return;
-        }
-        if (e != WaitEnd::Fd)
-            return;
-        int pending = 0;
-        if (ioctl(live_fd, FIONREAD, &pending) < 0) {
-            ended(LiveEnd::Fionread, errno);
-            return;
-        }
-        ssize_t n = ::read(live_fd, live_buf_ + live_carry, room - live_carry);
-        if (n < 0 && (errno == EAGAIN || errno == EINTR))
-            return;
-        if (n <= 0) {
-            ended(n < 0 ? LiveEnd::ReadError : LiveEnd::Eof, n < 0 ? errno : 0);
-            return;
-        }
-        live_pipe_ = pending > n ? uint32_t(pending - n) / in_fb : 0;
-        uint32_t total = live_carry + uint32_t(n), whole = total / in_fb;
-        live_carry = total % in_fb;
-        uint32_t fill = live_frames();
-        RecHeader* r = whole && (!live_pace || fill + whole <= live_cap) ? ring_.reserve(whole * ring_fb) : nullptr;
-        if (whole && !r) {
-            if (!live_drops_.fetch_add(whole) && !live_pace)
-                fprintf(stderr, "funeos: live ring full at %u frames, dropping reads\n", fill);
-            if (fill)
-                live_splices_.fetch_add(1);
-        } else if (r) {
-            live_to_ring(live_buf_, whole * live_fmt.channels, live_fmt.bytes, live_fmt.bits, rec_payload(r));
-            r->kind = REC_DATA;
-            r->gen = gen;
-            r->track = kLiveTrack;
-            r->fmt = PcmFormat{live_fmt.rate, live_fmt.channels, uint8_t(ring_bytes), live_fmt.bits,
-                               uint8_t(kLiveFlag | (live_pace ? kLivePaced : 0))};
-            r->frames = whole;
-            r->gain_q = kUnityGain;
-            r->tube = kTubeUntagged;
-            r->start_frame = frame;
-            r->stream = 0;
-            r->fresh = 0;
-            r->speed = kStretchUnity;
-            live_put_.store(live_put_.load(std::memory_order_relaxed) + whole, std::memory_order_release);
-            put(r);
-            frame += whole;
-        }
-        live_fill_ = live_frames();
-        memmove(live_buf_, live_buf_ + size_t(whole) * in_fb, live_carry);
     };
     auto joins = [&](uint32_t i) {
         return i + 1 < queue.size() && queue[i].end_ms && queue[i + 1].path == queue[i].path &&
@@ -2518,6 +2470,8 @@ void Engine::decode_loop()
     };
 
     while (!quit_) {
+        if (live_tok && live_gone_.load(std::memory_order_acquire) == live_tok)
+            live_tok = 0;
         DecodeCmd c;
         while (dec_cmds_.pop(c)) {
             dec_w_.worked();
@@ -2529,10 +2483,9 @@ void Engine::decode_loop()
                 continue;
             }
             if (c.type == DecodeCmd::LiveEnd) {
-                if (live_fd >= 0 && c.key == live_cur_.load()) {
-                    end_live(LiveEnd::Command, 0);
-                    live_end_pending = true;
-                }
+                uint32_t t = live_tok && c.key == live_tok ? live_stop(true) : 0;
+                if (t)
+                    live_ended(t, LiveEnd::Command, 0);
                 continue;
             }
             if (c.type == DecodeCmd::Quiet) {
@@ -2542,17 +2495,18 @@ void Engine::decode_loop()
             }
             if (c.type == DecodeCmd::Edit)
                 dry = 0;
-            if (live_fd >= 0 && c.type == DecodeCmd::Play) {
-                end_live(LiveEnd::Command, 0);
+            if (live_tok && c.type == DecodeCmd::Play) {
+                uint32_t t = live_stop(false);
                 flush_all(false, std::exchange(quieted, false));
-                live_ended();
+                if (t)
+                    live_ended(t, LiveEnd::Command, 0);
             }
-            if (live_fd >= 0 && c.type == DecodeCmd::Edit) {
+            if (live_tok && c.type == DecodeCmd::Edit) {
                 take(c);
                 cur = c.index;
                 continue;
             }
-            if (live_fd >= 0 && c.type == DecodeCmd::Extend) {
+            if (live_tok && c.type == DecodeCmd::Extend) {
                 append(c);
                 continue;
             }
@@ -2562,7 +2516,7 @@ void Engine::decode_loop()
                     PlayPos p = play_pos();
                     Hist* h = p.gen >= floor_gen ? find_hist(p.gen) : nullptr;
                     Hist* g = find_hist(gen);
-                    held_track = h ? h->track : dec || pending.on || parked ? cur : UINT32_MAX;
+                    held_track = h ? h->track : !live_last && (dec || pending.on || parked) ? cur : UINT32_MAX;
                     held_frame = h ? p.frame : dec && g ? g->at : 0;
                     held_rate = h ? h->rate : dec && g ? g->rate : 0;
                     if (pending.on) {
@@ -2576,7 +2530,7 @@ void Engine::decode_loop()
                     prime_drop();
                     pending.on = false;
                     reopen_cur = false;
-                    if (live_fd < 0)
+                    if (!live_tok)
                         flush_all();
                     ra_.close_all();
                     xra_.close_all();
@@ -2590,7 +2544,7 @@ void Engine::decode_loop()
                 if (held) {
                     held = false;
                     held_ = false;
-                    if (live_fd < 0 && held_track < queue.size())
+                    if (!live_tok && held_track < queue.size())
                         open_track(held_track, held_frame, held_rate, held_moved);
                 }
             } else if (held) {
@@ -2713,7 +2667,7 @@ void Engine::decode_loop()
                     end_pending = false;
                     open_track(cur, 0, 0, true);
                 }
-            } else if (c.type == DecodeCmd::Seek && c.gen && c.gen < floor_gen) {
+            } else if (c.type == DecodeCmd::Seek && (live_tok || (c.gen && c.gen < floor_gen))) {
                 skipped = true;
             } else if (c.type == DecodeCmd::Seek) {
                 stream_fails = 0;
@@ -2782,7 +2736,7 @@ void Engine::decode_loop()
             hold_seen = h;
             hold_until = h ? now + int64_t(int32_t(h - uint32_t(now / 1000000))) * 1000000 : 0;
         }
-        if (pending.on && !dec && !held && live_fd < 0) {
+        if (pending.on && !dec && !held && !live_tok) {
             Pending pd = pending;
             open_track(pd.i, pd.at, pd.rate, pd.announce);
             continue;
@@ -2817,28 +2771,9 @@ void Engine::decode_loop()
         cmd_done_.store(done, std::memory_order_release);
         read_kib_ = uint32_t((ra_.bytes_read() + xra_.bytes_read()) >> 10);
         read_calls_ = uint32_t(ra_.reads() + xra_.reads());
-        if (live_end_pending) {
-            RecHeader* r = ring_.reserve(0);
-            if (!r) {
-                room_wait(ring_.room_need(0), ring_rate, batch_on());
-                continue;
-            }
-            r->kind = REC_END;
-            r->gen = next_gen++;
-            r->track = kLiveTrack;
-            r->fmt = PcmFormat{};
-            r->frames = 0;
-            r->start_frame = 0;
-            r->stream = 0;
-            r->fresh = 0;
-            r->speed = kStretchUnity;
-            put(r);
-            live_end_pending = false;
-            live_ended();
-            continue;
-        }
-        if (live_fd >= 0) {
-            live_pump();
+        if (live_tok) {
+            dec_w_.wait(WakeCmd, second_backstop(),
+                        [&]() { return cmd_ready() || live_gone_.load(std::memory_order_acquire) == live_tok; });
             continue;
         }
         if (end_pending) {
@@ -3219,12 +3154,235 @@ void Engine::decode_loop()
         if (wrote)
             stream_fails = 0;
     }
-    end_live(LiveEnd::None, 0);
     drop_tail();
     prime_drop();
     keep_dec.reset();
     xra_.close_all();
     ra_.close_all();
+}
+
+void Engine::live_loop()
+{
+    int tid = thread_id();
+    int (*nf)(int, int) = nice_fn_.load();
+    live_first_.store(nf ? nf(tid, -5) : setpriority(PRIO_PROCESS, id_t(tid), -5) == 0 ? 0 : errno);
+    int fd = -1;
+    PcmFormat fmt{};
+    uint32_t tok = 0, gen = 0, end_gen = 0, carry = 0, cap = 0, target = 0;
+    uint64_t frame = 0, rate = 0;
+    bool pace = false, end_due = false, post_due = false;
+    LiveEnd why = LiveEnd::None;
+    int err = 0;
+    auto cmd_ready = [&]() { return !live_cmds_.empty() || quit_.load(); };
+    auto room_wait = [&](uint32_t need, bool batch) {
+        live_ring_.want_room(need);
+        live_w_.wait(WakeCmd | WakeRoom, room_backstop(live_ring_, need, rate),
+                     [&]() { return cmd_ready() || batch_on() != batch || live_ring_.has_room(need); });
+        live_ring_.want_room(0);
+    };
+    auto end_live = [&](LiveEnd w, int e) {
+        if (fd < 0)
+            return;
+        live_fd_ = -1;
+        live_on_ = false;
+        why = w;
+        err = e;
+        live_cur_ = 0;
+        while (live_use_.load() == fd)
+            sleep_us(100);
+        ::close(fd);
+        fd = -1;
+        live_eof_ = true;
+        out_w_.wake(WakeCmd);
+    };
+    auto post_end = [&]() {
+        EngineEvent ev;
+        ev.type = EngineEvent::LiveEnded;
+        ev.track = kLiveTrack;
+        ev.token = tok;
+        ev.delay = uint32_t(why);
+        ev.ms = uint32_t(err);
+        events_live_.push(ev);
+        note_event();
+        post_due = false;
+        live_gone_.store(tok, std::memory_order_release);
+        dec_w_.wake(WakeCmd);
+    };
+    auto ack = [&](uint32_t t) {
+        live_end_ack_.store(t, std::memory_order_release);
+        dec_w_.wake(WakeAck);
+    };
+    auto put_end = [&]() {
+        RecHeader* r = live_ring_.reserve(0);
+        if (!r)
+            return false;
+        r->kind = REC_END;
+        r->gen = end_gen;
+        r->track = kLiveTrack;
+        r->fmt = PcmFormat{};
+        r->frames = 0;
+        r->start_frame = 0;
+        r->stream = 0;
+        r->fresh = 0;
+        r->speed = kStretchUnity;
+        live_ring_.commit(r);
+        live_w_.worked();
+        end_due = false;
+        if (post_due)
+            post_end();
+        return true;
+    };
+    auto pump = [&]() {
+        uint32_t in_fb = uint32_t(fmt.channels) * fmt.bytes;
+        uint32_t ring_bytes = fmt.bytes == 2 ? 2 : 4;
+        uint32_t ring_fb = uint32_t(fmt.channels) * ring_bytes;
+        uint32_t room = (kChunkBytes / ring_fb) * in_fb;
+        if (pace) {
+            uint32_t have = live_frames(), used = live_ring_.used_bytes();
+            auto freed = [&](uint32_t frames) {
+                return live_ring_.capacity() - (used - std::min(used, frames * ring_fb)) + 1;
+            };
+            if (have >= target) {
+                room_wait(freed(have - target + 1), batch_on());
+                return;
+            }
+            room = std::min(room, (cap - have) * in_fb);
+            if (room <= carry) {
+                room_wait(freed(1), batch_on());
+                return;
+            }
+        }
+        auto ended = [&](LiveEnd w, int e) {
+            if (e)
+                fprintf(stderr, "funeos: live end, %s: %s\n", live_end_name(uint32_t(w)), strerror(e));
+            end_live(w, e);
+            end_due = post_due = true;
+            if (void (*fn)() = live_end_fn_.load())
+                fn();
+        };
+        WaitEnd e = live_w_.wait(WakeCmd, second_backstop(), cmd_ready, fd);
+        if (e == WaitEnd::FdError) {
+            short rev = live_w_.revents();
+            int soerr = 0;
+            socklen_t sl = sizeof soerr;
+            if (!(rev & POLLNVAL) && getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &sl) == 0 && soerr) {
+                ended(LiveEnd::ReadError, soerr);
+                return;
+            }
+            fprintf(stderr, "funeos: live end, poll error: revents%s%s 0x%x\n", rev & POLLERR ? " POLLERR" : "",
+                    rev & POLLNVAL ? " POLLNVAL" : "", unsigned(rev));
+            ended(LiveEnd::PollError, 0);
+            return;
+        }
+        if (e != WaitEnd::Fd)
+            return;
+        int pending = 0;
+        if (ioctl(fd, FIONREAD, &pending) < 0) {
+            ended(LiveEnd::Fionread, errno);
+            return;
+        }
+        ssize_t n = ::read(fd, live_buf_ + carry, room - carry);
+        if (n < 0 && (errno == EAGAIN || errno == EINTR))
+            return;
+        if (n <= 0) {
+            ended(n < 0 ? LiveEnd::ReadError : LiveEnd::Eof, n < 0 ? errno : 0);
+            return;
+        }
+        live_pipe_ = pending > n ? uint32_t(pending - n) / in_fb : 0;
+        uint32_t total = carry + uint32_t(n), whole = total / in_fb;
+        carry = total % in_fb;
+        uint32_t fill = live_frames();
+        RecHeader* r = whole && (!pace || fill + whole <= cap) ? live_ring_.reserve(whole * ring_fb) : nullptr;
+        if (whole && !r) {
+            if (!live_drops_.fetch_add(whole) && !pace)
+                fprintf(stderr, "funeos: live ring full at %u frames, dropping reads\n", fill);
+            if (fill)
+                live_splices_.fetch_add(1);
+        } else if (r) {
+            live_to_ring(live_buf_, whole * fmt.channels, fmt.bytes, fmt.bits, rec_payload(r));
+            r->kind = REC_DATA;
+            r->gen = gen;
+            r->track = kLiveTrack;
+            r->fmt = PcmFormat{fmt.rate, fmt.channels, uint8_t(ring_bytes), fmt.bits,
+                               uint8_t(kLiveFlag | (pace ? kLivePaced : 0))};
+            r->frames = whole;
+            r->gain_q = kUnityGain;
+            r->tube = kTubeUntagged;
+            r->start_frame = frame;
+            r->stream = 0;
+            r->fresh = 0;
+            r->speed = kStretchUnity;
+            live_put_.store(live_put_.load(std::memory_order_relaxed) + whole, std::memory_order_release);
+            live_ring_.commit(r);
+            live_w_.worked();
+            frame += whole;
+        }
+        live_fill_ = live_frames();
+        memmove(live_buf_, live_buf_ + size_t(whole) * in_fb, carry);
+    };
+
+    while (!quit_) {
+        LiveCmd c;
+        while (live_cmds_.pop(c)) {
+            live_w_.worked();
+            if (c.type == LiveCmd::Start) {
+                if (post_due)
+                    post_end();
+                end_due = false;
+                fd = c.fd;
+                fmt = c.fmt;
+                pace = (fmt.pad & kLivePaced) != 0;
+                fmt.pad = 0;
+                tok = c.token;
+                gen = c.gen;
+                end_gen = c.end_gen;
+                carry = 0;
+                frame = 0;
+                LiveServo sv;
+                sv.start(fmt.rate, c.live);
+                cap = sv.cap();
+                target = sv.prebuffer() + sv.band();
+                rate = uint64_t(fmt.rate) * fmt.channels * (fmt.bytes == 2 ? 2 : 4);
+                continue;
+            }
+            if (c.token == tok && fd >= 0) {
+                end_live(LiveEnd::Command, 0);
+                end_due = c.drain;
+            } else if (c.token == tok && !c.drain) {
+                end_due = false;
+                if (post_due)
+                    post_end();
+            }
+            if (c.drain && end_due && !put_end()) {
+                post_due = true;
+                live_gone_.store(c.token, std::memory_order_release);
+            }
+            ack(c.token);
+        }
+        if (end_due) {
+            if (!put_end()) {
+                if (post_due && live_gone_.load(std::memory_order_relaxed) != tok) {
+                    live_gone_.store(tok, std::memory_order_release);
+                    dec_w_.wake(WakeCmd);
+                }
+                room_wait(live_ring_.room_need(0), batch_on());
+            }
+            continue;
+        }
+        if (fd >= 0) {
+            pump();
+            continue;
+        }
+        live_w_.wait(WakeCmd, mono_ns() + int64_t(INT_MAX) * 1000000, cmd_ready);
+    }
+    end_live(LiveEnd::None, 0);
+    LiveCmd c;
+    while (live_cmds_.pop(c)) {
+        if (c.type != LiveCmd::Start)
+            continue;
+        fd = c.fd;
+        end_live(LiveEnd::None, 0);
+    }
 }
 
 }

@@ -328,50 +328,57 @@ void Engine::output_loop()
 
     struct Range {
         uint32_t lo, hi;
-    } drops[kMaxDrops];
-    uint32_t ndrops = 0;
-    auto dead = [&](uint32_t g) {
-        for (uint32_t i = 0; i < ndrops; i++)
-            if (g >= drops[i].lo && g < drops[i].hi)
+    } drops[kMaxDrops], live_drops[kMaxDrops];
+    uint32_t ndrops = 0, nlive = 0;
+    auto dead_in = [](const Range* d, uint32_t n, uint32_t g) {
+        for (uint32_t i = 0; i < n; i++)
+            if (g >= d[i].lo && g < d[i].hi)
                 return true;
         return false;
     };
+    auto dead = [&](uint32_t g) { return dead_in(drops, ndrops, g); };
+    auto live_dead = [&](uint32_t g) { return dead_in(live_drops, nlive, g); };
     auto unserved = [&]() -> uint32_t {
         uint32_t done = req_done_.load(std::memory_order_acquire);
         uint32_t seq = req_seq_.load(std::memory_order_relaxed);
         return int32_t(done - seq) < 0 ? seq : 0;
     };
-    auto add_drop = [&](uint32_t lo, uint32_t hi) {
+    auto add_range = [](Range* d, uint32_t& n, uint32_t lo, uint32_t hi) {
         if (lo >= hi)
             return;
         for (bool merged = true; merged;) {
             merged = false;
             uint32_t j = 0;
-            for (uint32_t i = 0; i < ndrops; i++) {
-                if (drops[i].lo <= hi && lo <= drops[i].hi) {
-                    lo = std::min(lo, drops[i].lo);
-                    hi = std::max(hi, drops[i].hi);
+            for (uint32_t i = 0; i < n; i++) {
+                if (d[i].lo <= hi && lo <= d[i].hi) {
+                    lo = std::min(lo, d[i].lo);
+                    hi = std::max(hi, d[i].hi);
                     merged = true;
                 } else {
-                    drops[j++] = drops[i];
+                    d[j++] = d[i];
                 }
             }
-            ndrops = j;
+            n = j;
         }
-        if (ndrops == kMaxDrops) {
-            drops[0].lo = std::min(drops[0].lo, drops[1].lo);
-            drops[0].hi = std::max(drops[0].hi, drops[1].hi);
-            memmove(&drops[1], &drops[2], sizeof(Range) * (kMaxDrops - 2));
-            ndrops--;
+        if (n == kMaxDrops) {
+            d[0].lo = std::min(d[0].lo, d[1].lo);
+            d[0].hi = std::max(d[0].hi, d[1].hi);
+            memmove(&d[1], &d[2], sizeof(Range) * (kMaxDrops - 2));
+            n--;
         }
-        drops[ndrops++] = Range{lo, hi};
+        d[n++] = Range{lo, hi};
     };
-    auto prune_drops = [&](uint32_t g) {
+    auto add_drop = [&](uint32_t lo, uint32_t hi) {
+        if (lo < kLiveGen)
+            add_range(drops, ndrops, lo, hi);
+    };
+    auto live_drop = [&](uint32_t lo, uint32_t hi) { add_range(live_drops, nlive, lo, hi); };
+    auto prune_range = [](Range* d, uint32_t& n, uint32_t g) {
         uint32_t j = 0;
-        for (uint32_t i = 0; i < ndrops; i++)
-            if (drops[i].hi > g)
-                drops[j++] = drops[i];
-        ndrops = j;
+        for (uint32_t i = 0; i < n; i++)
+            if (d[i].hi > g)
+                d[j++] = d[i];
+        n = j;
     };
 
     struct Bound {
@@ -445,7 +452,7 @@ void Engine::output_loop()
     uint32_t consumed = 0;
     bool one_start = false, start_two = false;
     uint32_t xr_base = 0;
-    WaitStats wait_base[3];
+    WaitStats wait_base[4];
     int64_t empty_ns = 0;
     int64_t drain_end = 0, reopen_from = 0;
     StartCost cost;
@@ -572,7 +579,9 @@ void Engine::output_loop()
 
     bool live = false, live_wait = false, live_paced = false, cap_logged = false, live_start = false, ramp_in = false;
     uint32_t live_tok = 0, tok_gen = 0, tok_val = 0, live_planned = 0;
-    uint32_t live_gen = 0, live_rate = 0, live_t = 0, live_cap = 0, splices_seen = 0;
+    uint32_t live_gen = 0, live_rate = 0, live_t = 0, live_cap = 0, splices_seen = 0, lane_gen = 0;
+    bool on_live = false;
+    auto lane = [&]() -> PcmRing& { return on_live ? live_ring_ : ring_; };
     uint64_t prime_to = 0, settle_to = 0, gap_from = 0;
     LiveGap gap{};
     LiveParams tok_lp{}, live_lp{};
@@ -952,8 +961,8 @@ void Engine::output_loop()
             return;
         cur_stat.frames = stat_frames;
         cur_stat.xruns = sink_->xruns() - xr_base;
-        const Waker* ws[3] = {&out_w_, &dec_w_, &mix_w_};
-        for (int i = 0; i < 3; i++) {
+        const Waker* ws[4] = {&out_w_, &dec_w_, &mix_w_, &live_w_};
+        for (int i = 0; i < 4; i++) {
             WaitStats w = ws[i]->stats();
             cur_stat.waits[i] = w.waits - wait_base[i].waits;
             cur_stat.timeouts[i] = w.timeouts - wait_base[i].timeouts;
@@ -2124,6 +2133,7 @@ void Engine::output_loop()
         wait_base[0] = out_w_.stats();
         wait_base[1] = dec_w_.stats();
         wait_base[2] = mix_w_.stats();
+        wait_base[3] = live_w_.stats();
         empty_ns = 0;
         cur_stat = StreamStat{};
         cur_stat.fmt = fmt;
@@ -2231,9 +2241,11 @@ void Engine::output_loop()
     auto took = [&](const RecHeader* h, uint32_t n) {
         if (h->kind != REC_DATA)
             return;
-        ring_took_.store(ring_took_.load(std::memory_order_relaxed) + n * frame_bytes(h->fmt), std::memory_order_release);
         if (h->fmt.pad & kLiveFlag)
             live_took_.store(live_took_.load(std::memory_order_relaxed) + n, std::memory_order_release);
+        else
+            ring_took_.store(ring_took_.load(std::memory_order_relaxed) + n * frame_bytes(h->fmt),
+                             std::memory_order_release);
     };
 
     auto live_pipe_now = [&]() {
@@ -2258,7 +2270,7 @@ void Engine::output_loop()
             keep += block + short_by;
             keep = keep > pipe + block + kRsServoTaps ? keep - pipe : block + kRsServoTaps;
         }
-        while (const RecHeader* h = ring_.peek()) {
+        while (const RecHeader* h = live_ring_.peek()) {
             if (h->kind != REC_DATA || h->gen != live_gen)
                 break;
             uint32_t have = live_frames();
@@ -2273,7 +2285,7 @@ void Engine::output_loop()
             }
             cut += left;
             took(h, left);
-            ring_.release();
+            live_ring_.release();
             consumed = 0;
         }
         live_rs_.reset();
@@ -2345,7 +2357,9 @@ void Engine::output_loop()
             ev.stream = perm_key;
             if (note)
                 post(ev);
-            if (!keep)
+            if (!keep && lv)
+                live_drop(r->gen, r->gen + 1);
+            else if (!keep)
                 add_drop(r->gen, r->gen + 1);
             if (park) {
                 paused = true;
@@ -2394,6 +2408,10 @@ void Engine::output_loop()
             dop_idle(block);
         live = lv;
         live_paced = (r->fmt.pad & kLivePaced) != 0;
+        if (live) {
+            first_due = true;
+            first_based = false;
+        }
         pace_arm();
         select_row();
         if (live && mixer_ && vol_target > 0) {
@@ -2606,7 +2624,7 @@ void Engine::output_loop()
         stuck_log(dl_now());
         if (live) {
             loss_post(LostStuck, false, live_tok);
-            add_drop(live_gen, live_gen + 1);
+            live_drop(live_gen, live_gen + 1);
             fill = 0;
             dac_close(false);
             forget_stream();
@@ -2734,7 +2752,7 @@ void Engine::output_loop()
             if (lf && !refused && sink_->own_dac())
                 loss_post(LostOpen, false, live_tok);
             if (lf)
-                add_drop(live_gen, live_gen + 1);
+                live_drop(live_gen, live_gen + 1);
             forget_stream();
             return;
         }
@@ -2776,6 +2794,17 @@ void Engine::output_loop()
 
     auto handle_drop = [&](const OutputCmd& c) {
         add_drop(c.lo, c.hi);
+        live_drop(c.live_lo, c.live_hi);
+        if (on_live && lane_gen >= c.live_lo && lane_gen < c.live_hi) {
+            while (const RecHeader* h = live_ring_.peek()) {
+                if (!live_dead(h->gen))
+                    break;
+                took(h, h->frames > consumed ? h->frames - consumed : 0);
+                live_ring_.release();
+                consumed = 0;
+            }
+            on_live = false;
+        }
         if (c.flush || c.value == DropKeep)
             perm_fails = 0;
         if (c.flush) {
@@ -3340,7 +3369,7 @@ void Engine::output_loop()
         }
         if (void (*fn)() = drain_fn_.load(std::memory_order_relaxed))
             fn();
-        const RecHeader* r = ring_.peek();
+        const RecHeader* r = lane().peek();
         bool got_cmd = false;
         while (dec_out_.pop(oc)) {
             out_w_.worked();
@@ -3359,6 +3388,17 @@ void Engine::output_loop()
                     live_trim_ = 0;
                     live_cap_trim_ = 0;
                     splices_seen = 0;
+                    while (const RecHeader* h = ring_.peek()) {
+                        prune_range(drops, ndrops, h->gen);
+                        if (!dead(h->gen))
+                            break;
+                        took(h, h->frames > consumed ? h->frames - consumed : 0);
+                        ring_.release();
+                        consumed = 0;
+                    }
+                    on_live = true;
+                    lane_gen = oc.lo;
+                    got_cmd = true;
                 }
                 continue;
             }
@@ -3398,7 +3438,7 @@ void Engine::output_loop()
             try_resume();
         }
         if (got_cmd)
-            r = ring_.peek();
+            r = lane().peek();
         if (jack_gone()) {
             if (open && sink_->dac())
                 sink_lost(jack_why());
@@ -3434,12 +3474,13 @@ void Engine::output_loop()
             continue;
         if (quiet && !open)
             pay_owed();
-        if (quiet && !open && !(r && dead(r->gen))) {
+        auto gone = [&]() { return on_live ? live_dead(r->gen) : dead(r->gen); };
+        if (quiet && !open && !(r && gone())) {
             sink_open_ = open;
             out_w_.wait(WakeCmd, second_backstop(), cmd_ready);
             continue;
         }
-        if (quiet && (!r || !quiet_left) && (!r || !dead(r->gen))) {
+        if (quiet && (!r || !quiet_left) && (!r || !gone())) {
             quiet_left = 0;
             fill = 0;
             stage_rs_.reset();
@@ -3487,7 +3528,7 @@ void Engine::output_loop()
                 sink_->waiting(Wait::Starve);
             int64_t held = dl_now();
             out_w_.wait(WakeCmd | WakeData, open ? backstop(period_ns()) : second_backstop(),
-                        [&]() { return cmd_ready() || ring_.has_data(); });
+                        [&]() { return cmd_ready() || lane().has_data(); });
             if (open) {
                 sink_->waiting(Wait::None);
                 empty_ns += mono_ns() - t0;
@@ -3496,11 +3537,14 @@ void Engine::output_loop()
             }
             continue;
         }
-        prune_drops(r->gen);
-        if (dead(r->gen)) {
+        if (on_live)
+            prune_range(live_drops, nlive, r->gen);
+        else
+            prune_range(drops, ndrops, r->gen);
+        if (gone()) {
             out_w_.worked();
             took(r, r->frames > consumed ? r->frames - consumed : 0);
-            ring_.release();
+            lane().release();
             consumed = 0;
             continue;
         }
@@ -3532,12 +3576,14 @@ void Engine::output_loop()
             }
             user_flush = false;
             bool live_end = r->track == kLiveTrack;
-            ring_.release();
+            lane().release();
             consumed = 0;
-            if (!live_end)
+            if (!live_end) {
                 post(ev);
-            else
+            } else {
                 live_from = 0;
+                on_live = false;
+            }
             continue;
         }
         bool want_live = (r->fmt.pad & kLiveFlag) != 0;
@@ -3663,7 +3709,9 @@ void Engine::output_loop()
                 continue;
             }
         }
-        if (r->gen != last_gen) {
+        if (want_live) {
+            at_start = false;
+        } else if (r->gen != last_gen) {
             if (nb == kMaxBounds) {
                 memmove(&bounds[0], &bounds[1], sizeof(Bound) * (kMaxBounds - 1));
                 nb--;
@@ -3731,7 +3779,7 @@ void Engine::output_loop()
             consumed += used;
             took(r, used);
             if (consumed >= r->frames) {
-                ring_.release();
+                live_ring_.release();
                 consumed = 0;
             }
             if (fill == block) {

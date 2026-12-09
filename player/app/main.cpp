@@ -14458,13 +14458,13 @@ int main(int argc, char** argv)
 #if defined(FD_DRM) || defined(FD_GL)
     int dropped = 0;
 #endif
-    uint32_t late_seen[3] = {};
+    uint32_t late_seen[4] = {};
     uint32_t catchups_seen = 0;
     uint32_t fullgen_seen = 0;
     uint32_t refills_seen = 0;
     uint32_t starts_seen = 0;
     size_t streams_seen = 0;
-    static const char* const kThreadNames[3] = {"output", "decode", "mixer"};
+    static const char* const kThreadNames[4] = {"output", "decode", "mixer", "live"};
     int volume_seen = -1;
     auto prof_on = [&] {
         prof::set(log_info_on());
@@ -14876,7 +14876,7 @@ int main(int argc, char** argv)
                     xruns_seen = engine->xruns();
                     printf("funeos: xruns %u\n", xruns_seen);
                 }
-                for (int t = 0; engine && t < 3; t++) {
+                for (int t = 0; engine && t < 4; t++) {
                     uint32_t late = engine->wait_stats(fa::EngineThread(t)).late;
                     if (late != late_seen[t]) {
                         late_seen[t] = late;
@@ -14917,9 +14917,9 @@ int main(int argc, char** argv)
                     for (; streams_seen < ss.size(); streams_seen++) {
                         const fa::StreamStat& s = ss[streams_seen];
                         log_info("funeos: stream %u Hz %.1f s closed, %u ms open with an empty ring, waits and timeouts "
-                                 "output %u %u decode %u %u mixer %u %u\n",
+                                 "output %u %u decode %u %u mixer %u %u live %u %u\n",
                                  s.fmt.rate, s.seconds, s.empty_ms, s.waits[0], s.timeouts[0], s.waits[1], s.timeouts[1],
-                                 s.waits[2], s.timeouts[2]);
+                                 s.waits[2], s.timeouts[2], s.waits[3], s.timeouts[3]);
                     }
                 }
                 if (player.volume() != volume_seen) {

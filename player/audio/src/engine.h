@@ -206,8 +206,8 @@ struct StreamStat {
     uint8_t tap[16] = {};
     bool tapped = false;
     uint32_t empty_ms = 0;
-    uint32_t waits[3] = {};
-    uint32_t timeouts[3] = {};
+    uint32_t waits[4] = {};
+    uint32_t timeouts[4] = {};
 };
 
 struct FullGenProbe {
@@ -355,7 +355,7 @@ enum class Hold : uint8_t { Link = 1, Sleep = 2 };
 enum class EqOut : uint8_t { Dac, Pipe };
 constexpr int kEqOuts = 2;
 
-enum class EngineThread : uint8_t { Output, Decode, Mixer };
+enum class EngineThread : uint8_t { Output, Decode, Mixer, Live };
 
 enum class UiGate : uint8_t { Ok, Floor, Queued, Opening, Restart };
 
@@ -371,6 +371,17 @@ struct OutputCmd {
     LiveParams live{};
     bool unquiet = false;
     int volume = -1;
+    uint32_t live_lo = 0, live_hi = 0;
+};
+
+struct LiveCmd {
+    enum Type : uint8_t { Start, End } type;
+    int fd = -1;
+    uint32_t token = 0;
+    uint32_t gen = 0, end_gen = 0;
+    PcmFormat fmt{};
+    LiveParams live{};
+    bool drain = false;
 };
 
 enum DropValue : int { DropTrack = 1, DropKeep = 2 };
@@ -642,7 +653,9 @@ private:
     static void* output_main(void* self);
     static void* mixer_main(void* self);
     static void* prime_main(void* self);
+    static void* live_main(void* self);
     void decode_loop();
+    void live_loop();
     void prime_loop();
     void stop_prime();
     void prime_post(uint32_t id, std::shared_ptr<StreamSource> src, uint32_t begin_ms, bool dop);
@@ -665,7 +678,7 @@ private:
     bool mixer_dre() const { return fd::board::kHasDre && mixer_ && mixer_->has_dre(); }
     static int64_t backstop(int64_t ns);
     static int64_t second_backstop();
-    int64_t room_backstop(uint32_t need, uint64_t rate) const;
+    int64_t room_backstop(const PcmRing& ring, uint32_t need, uint64_t rate) const;
     int64_t refill_keep(uint64_t rate, bool raised = true) const;
     uint32_t refill_mark(uint64_t rate, bool raised = true) const;
     uint32_t start_high(uint64_t rate, uint32_t speed = kStretchUnity) const;
@@ -693,6 +706,7 @@ private:
     Waker out_w_;
     Waker dec_w_;
     Waker mix_w_;
+    Waker live_w_;
     int ev_fd_ = -1;
     inline static std::atomic<uint32_t> backstop_ms_{0};
     inline static std::atomic<uint32_t> keep_ms_{0};
@@ -768,6 +782,7 @@ private:
     std::atomic<uint32_t> start_unit_us_{0};
     std::atomic<bool> start_up_{false};
     PcmRing ring_;
+    PcmRing live_ring_{1u << 20, false};
     ReadAhead ra_;
     ReadAhead xra_;
     SpscQueue<DecodeCmd, 32> dec_cmds_;
@@ -778,6 +793,8 @@ private:
     mutable std::mutex cost_mu_;
     StartCost last_cost_;
     SpscQueue<EngineEvent, 64> events_dec_;
+    SpscQueue<EngineEvent, 64> events_live_;
+    SpscQueue<LiveCmd, 8> live_cmds_;
     SpscQueue<LiveGap, 64> live_gaps_;
     SpscQueue<Mp3Index*, 16> built_;
     SpscQueue<EqSet*, 16> retired_;
@@ -794,7 +811,9 @@ private:
     pthread_t dec_thread_{};
     pthread_t out_thread_{};
     pthread_t mix_thread_{};
+    pthread_t live_thread_{};
     bool mix_started_ = false;
+    bool live_made_ = false;
     std::atomic<int> mix_want_{-1};
     std::atomic<int> filter_want_{-1};
     std::atomic<int> balance_want_{0};
@@ -878,6 +897,7 @@ private:
     static constexpr int kNoNice = INT32_MIN;
     std::atomic<int> dec_nice_{kNoNice};
     std::atomic<int> dec_first_{-1};
+    std::atomic<int> live_first_{-1};
     std::atomic<int> out_stack_{-1};
     std::atomic<uint32_t> xruns_{0};
     std::atomic<uint32_t> play_gen_{0};
@@ -939,6 +959,8 @@ private:
     std::atomic<int> live_fd_{-1};
     std::atomic<int> live_use_{-1};
     std::atomic<uint32_t> live_splices_{0};
+    std::atomic<uint32_t> live_end_ack_{0};
+    std::atomic<uint32_t> live_gone_{0};
     std::atomic<uint32_t> live_in_fb_{4};
     static_assert(std::atomic<int>::is_always_lock_free);
     uint32_t live_frames() const

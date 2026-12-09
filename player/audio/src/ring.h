@@ -63,11 +63,19 @@ static_assert(sizeof(RecHeader) <= 64, "record header fits the record alignment"
 template <typename W>
 class PcmRingT {
 public:
-    explicit PcmRingT(uint32_t capacity = 1u << 20) : cap_(capacity)
+    explicit PcmRingT(uint32_t capacity = 1u << 20, bool now = true) : cap_(capacity)
     {
+        if (now)
+            alloc();
+    }
+    void alloc()
+    {
+        if (buf_)
+            return;
         void* p = nullptr;
         buf_ = posix_memalign(&p, 64, cap_) == 0 ? static_cast<uint8_t*>(p) : nullptr;
-        memset(buf_, 0, cap_);
+        if (buf_)
+            memset(buf_, 0, cap_);
     }
     ~PcmRingT() { free(buf_); }
     PcmRingT(const PcmRingT&) = delete;
@@ -200,7 +208,7 @@ private:
         }
     }
 
-    uint8_t* buf_;
+    uint8_t* buf_ = nullptr;
     uint32_t cap_;
     W* data_w_ = nullptr;
     W* room_w_ = nullptr;

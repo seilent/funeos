@@ -2,16 +2,59 @@
 
 r=${FUNEOS_ROOT:-}
 p=$r/sys/bus/platform/drivers/ingenic,mmc/13450000.msc/present
+q=$r/sys/bus/platform/drivers/jzmmc_v1.2/jzmmc_v1.2.0/present
 sd=$r/mnt/sd_0
 
 say() {
     echo "funeos-card: $*" 2> /dev/null > "$r/dev/kmsg"
 }
 
+fmtpend() {
+    local cid= o=$r/tmp/funeos-card.fmtpend pid i=0 a b st x rc=0
+    [ -e "$r/data/funeos/format.pend" ] || return 0
+    read -r cid 2> /dev/null < "$r/sys/block/mmcblk0/device/cid"
+    [ -n "$cid" ] || return 0
+    "$r/usr/bin/funeos-fatck" --fmtpend "$r/data/funeos/format.pend" --dev "$1" --cid "$cid" < /dev/null > "$o" 2>&1 &
+    pid=$!
+    while read -r a b st x 2> /dev/null < "/proc/$pid/stat" && [ "$st" != Z ]; do
+        if [ $i -ge 50 ]; then
+            say "funeos-fatck --fmtpend on $1 still running after 10 s, left running, not mounted, left to funeos"
+            return 1
+        fi
+        sleep 0.2
+        i=$((i + 1))
+    done
+    wait "$pid" || rc=$?
+    [ ! -s "$o" ] || say "$(cat "$o")"
+    rm -f "$o"
+    case $rc in
+        0) ;;
+        9) say "$1 format not finished, not mounted, left to funeos" ;;
+        *) say "$1 format record not read, funeos-fatck --fmtpend exit $rc, not mounted, left to funeos" ;;
+    esac
+    return $rc
+}
+
+early() {
+    local x= i=0
+    read -r x 2> /dev/null < "$q"
+    if [ "$x" = Y ] && [ -e "$r/data/funeos/format.pend" ]; then
+        while [ ! -e "$r/dev/mmcblk0p1" ] && [ $i -lt 10 ]; do
+            sleep 0.2
+            i=$((i + 1))
+        done
+        [ -e "$r/dev/mmcblk0p1" ] || { say "no mmcblk0p1 within 2 s with format.pend present, card left to funeos"; return 0; }
+    fi
+    [ ! -e "$r/dev/mmcblk0p1" ] || fmtpend "$r/dev/mmcblk0p1" || return 0
+    rmdir "$sd"
+    sync
+    "$r/usr/bin/early_mount"
+}
+
 card() {
     local x= o= dev v e
     read -r x 2> /dev/null < "$p"
-    [ "$x" = Y ] || return 0
+    [ "$x" = Y ] || { early; return 0; }
     dev=$r/dev/mmcblk0p1
     [ -e "$dev" ] || dev=$r/dev/mmcblk0
     if [ ! -e "$dev" ]; then
@@ -24,6 +67,7 @@ card() {
     fi
     read -r o 2> /dev/null < "$r/etc/funeos/vfat.opts"
     [ -n "$o" ] || { say "no vfat.opts, $dev not mounted"; return 0; }
+    [ "$dev" != "$r/dev/mmcblk0p1" ] || fmtpend "$dev" || return 0
     mkdir -p "$sd"
     v=$(mount -t vfat -o "$o" "$dev" "$sd" 2>&1) && return 0
     e=$(mount -t exfat "$dev" "$sd" 2>&1) && return 0

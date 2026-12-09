@@ -177,8 +177,8 @@ cmd_pack() {
     [[ -z $bad ]] || die "setuid or setgid in the $variant stage: ${bad//$'\n'/ }"
     chown -R -h 1001:1001 "$stage"
     local xattrs
-    xattrs=$(getfattr -R -h -d -m - "$stage" 2>/dev/null | head -c 200 || true)
-    [[ -z $xattrs ]] || die "xattrs in staging tree: $xattrs"
+    xattrs=$(getfattr -R -h -d -m - "$stage" 2>/dev/null || true)
+    [[ -z $xattrs ]] || die "xattrs in staging tree: ${xattrs:0:200}"
     stage_times "$stage" "$dir/rootfs" "$dir/$variant.overlay"
 
     mkdir -p "$isodir"
@@ -262,7 +262,10 @@ cmd_verify() {
     fi
     if [[ $variant == player ]]; then
         ubireader_extract_files -k -o "$tmp/rootfs" "$tmp/iso/SYSTEM.UBI" > "$tmp/extract.log" 2>&1
-        ! grep -v '^Extracting files to: ' "$tmp/extract.log" | grep -qiE 'error|warn|fail' ||
+        local xl rc=0
+        xl=$(grep -v '^Extracting files to: ' "$tmp/extract.log") || rc=$?
+        ((rc <= 1)) || die "cannot read $tmp/extract.log"
+        ! grep -qiE 'error|warn|fail' <<< "$xl" ||
             { cat "$tmp/extract.log" >&2; die "ubireader reported problems in the packed $variant rootfs"; }
         font_check "$tmp/rootfs" "the packed $variant rootfs"
         mdevseq_check "$tmp/rootfs" "the packed $variant rootfs"

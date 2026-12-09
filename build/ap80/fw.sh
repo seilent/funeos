@@ -32,9 +32,10 @@ variants() {
 }
 
 stage() {
-    local s v f
+    local s v f names
+    names=$(printf '%s\n' "${sources[@]%%:*}")
     for v in "$@"; do
-        printf '%s\n' "${sources[@]%%:*}" | grep -qxF "$v" || { echo "fw: no variant $v, variants: $(variants | tr '\n' ' ')" >&2; exit 1; }
+        grep -qxF "$v" <<< "$names" || { echo "fw: no variant $v, variants: $(variants | tr '\n' ' ')" >&2; exit 1; }
         rm -rf "${ovl:?}/$v"
         mkdir -p "$ovl/$v"
         for s in "${sources[@]}"; do

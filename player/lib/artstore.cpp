@@ -1517,7 +1517,7 @@ bool ArtistStore::write_info(const ArtistEntry& e)
     mark(false, e.key);
     remove_file(info);
     changes_.wrote(ib.size());
-    return fs_->write_atomic(info, ib.data(), ib.size());
+    return fs_->write_atomic(info, ib.data(), ib.size()) && fs_->sync_file(info);
 }
 
 bool ArtistStore::write_made(const std::string& path, const std::string& b, const timespec& at)
@@ -1539,7 +1539,12 @@ bool ArtistStore::write_made(const std::string& path, const std::string& b, cons
         remove_file(tmp);
         return false;
     }
-    return fs_->sync_dir(dir_of(path));
+    bool dir = fs_->sync_dir(dir_of(path));
+    int err = errno;
+    bool synced = fs_->sync_file(path);
+    if (!dir)
+        errno = err;
+    return dir && synced;
 }
 
 bool ArtistStore::write_src_info(ArtistEntry& e, bool keep)
@@ -1828,17 +1833,22 @@ PushCode ArtistStore::end_source(Part& part, int64_t made)
     e.art_size = art != entries_.end() ? art->size : 0;
     e.aside = false;
     e.made = made >= kTouchFrom ? made : kUntimedMade;
-    remove_file(inf);
+    remove_file(inf, false);
+    remove_file(jpg);
     if (fsync(fd_) != 0 || !fs_->replace(part_path(key, true), jpg)) {
         int err = errno;
         close();
+        if (erase_key(sources_, key))
+            src_dirty_ = true;
         return err == ENOSPC ? PushCode::NoSpace : PushCode::WriteError;
     }
     errno = 0;
-    if (!write_src_info(e, false)) {
+    if (!fs_->sync_dir(dir_of(part_path(key, true))) || !fs_->sync_dir(dir_of(jpg)) || !fs_->sync_file(jpg) ||
+        !write_src_info(e, false)) {
         int err = errno;
         close();
-        remove_file(jpg);
+        remove_file(jpg, false);
+        remove_file(inf);
         parts_.erase(std::remove_if(parts_.begin(), parts_.end(),
                                     [&](const Part& q) { return q.key == key && q.head.full; }),
                      parts_.end());
@@ -1846,7 +1856,6 @@ PushCode ArtistStore::end_source(Part& part, int64_t made)
             src_dirty_ = true;
         return err == ENOSPC ? PushCode::NoSpace : PushCode::WriteError;
     }
-    fs_->sync_dir(dir_of(jpg));
     e.mtime = file_mtime(jpg);
     close();
     parts_.erase(
@@ -1908,24 +1917,29 @@ PushCode ArtistStore::end(uint32_t crc, int64_t made)
     e.wrong = head.wrong;
     e.crc = head.crc;
     e.size = head.total;
-    remove_file(info);
+    remove_file(info, false);
+    remove_file(jpg);
     if (fsync(fd_) != 0 || !fs_->replace(part_path(key, false), jpg)) {
         int err = errno;
         close();
+        if (erase_key(entries_, key))
+            index_dirty_ = true;
         return err == ENOSPC ? PushCode::NoSpace : PushCode::WriteError;
     }
     errno = 0;
-    if (!write_info(e)) {
+    if (!fs_->sync_dir(dir_of(part_path(key, false))) || !fs_->sync_dir(dir_of(jpg)) || !fs_->sync_file(jpg) ||
+        !write_info(e)) {
         int err = errno;
         close();
-        remove_file(jpg);
+        remove_file(jpg, false);
+        remove_file(info);
         parts_.erase(std::remove_if(parts_.begin(), parts_.end(),
                                     [&](const Part& q) { return q.key == key && !q.head.full; }),
                      parts_.end());
-        erase_key(entries_, key);
+        if (erase_key(entries_, key))
+            index_dirty_ = true;
         return err == ENOSPC ? PushCode::NoSpace : PushCode::WriteError;
     }
-    fs_->sync_dir(dir_of(jpg));
     e.mtime = file_mtime(jpg);
     close();
     parts_.erase(

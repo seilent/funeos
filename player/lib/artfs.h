@@ -31,6 +31,7 @@ public:
     virtual bool rmdir(const std::string& path) = 0;
     virtual bool mkdirs(const std::string& path) = 0;
     virtual bool sync_dir(const std::string& path) = 0;
+    virtual bool sync_file(const std::string& path) = 0;
     virtual int open_rw(const std::string& path, bool trunc) = 0;
     virtual int open_new(const std::string& path) = 0;
 };

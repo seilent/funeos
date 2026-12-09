@@ -74,6 +74,8 @@ public:
 
     bool sync_dir(const std::string& path) override { return fsync_dir(path); }
 
+    bool sync_file(const std::string& path) override { return fsync_file(AT_FDCWD, path); }
+
     int open_rw(const std::string& path, bool trunc) override
     {
         return ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | (trunc ? O_TRUNC : 0), 0644);

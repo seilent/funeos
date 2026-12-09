@@ -5005,7 +5005,7 @@ void ArtService::push_job(PushJob& j)
         }
         active_push_ = 0;
         d.code = store_.end(j.crc, made_now());
-        keys = d.code == PushCode::Ok;
+        keys = d.code == PushCode::Ok || d.code == PushCode::NoSpace || d.code == PushCode::WriteError;
         break;
     case PushJob::List:
         d.code = walk_gate();

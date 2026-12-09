@@ -1,0 +1,29 @@
+From: Jiale Yao <yaojiale02@163.com>
+Date: Wed, 22 Jul 2026 17:26:14 +0800
+Subject: [PATCH] Bluetooth: RFCOMM: validate skb length in rfcomm_recv_frame
+
+rfcomm_recv_frame drops a frame shorter than the RFCOMM header and its FCS
+before it reads the header.
+
+CVE: none named by the source
+Upstream: b230e5bf501c5edaf2eb0991cb862ac142031d4b
+Taken from: linux-cip linux-4.4.y-cip
+ d1e1b7b81711b7882ddb484da337f43a1f711f63 (v4.4-st81)
+Dropped: none
+Changes: none, the hunk at this tree's line numbers
+---
+diff --git a/net/bluetooth/rfcomm/core.c b/net/bluetooth/rfcomm/core.c
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -1713,6 +1713,11 @@ static struct rfcomm_session *rfcomm_recv_frame(struct rfcomm_session *s,
+ 		return s;
+ 	}
+ 
++	if (skb->len < sizeof(*hdr) + 1) {
++		kfree_skb(skb);
++		return s;
++	}
++
+ 	dlci = __get_dlci(hdr->addr);
+ 	type = __get_type(hdr->ctrl);
+ 

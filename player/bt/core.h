@@ -215,7 +215,7 @@ public:
     void on_agent(uint32_t token, const std::string& method, const std::string& device, const std::string& uuid,
                   uint32_t passkey = 0);
     void on_key(const std::string& address, bool stored, int64_t now);
-    void key_lost();
+    void key_lost(int64_t now);
     void on_profile(uint32_t token, const std::string& method, const std::string& device, int fd, int64_t now);
     void set_companion(bool on, const std::string& phone, int64_t now);
     void companion_pairing(bool open, int64_t now);
@@ -468,6 +468,8 @@ private:
     void bond_answer(bool yes, int64_t now);
     bool authorize(const std::string& device, const std::string& uuid);
     void key_unkept(BtDevice& d);
+    void key_forget(BtDevice& d, const char* why);
+    void clear_device(const std::string& path);
     void window_refused(BtWindow w);
     bool pend(const std::string& path) const;
     bool pend_set(const std::string& path, bool on);

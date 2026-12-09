@@ -161,6 +161,8 @@ void Bt::fast_connectable(bool on)
 
 bool Bt::key_watch(bool on)
 {
+    if (on && keys_)
+        return mgmt_.fd() >= 0;
     keys_ = on && o_.mgmt;
     reopened_ = false;
     if (keys_)
@@ -456,9 +458,9 @@ void Bt::loop()
                 reopened_ = true;
                 printf("funeos: bluetooth mgmt socket lost during the key watch, reopening\n");
                 if (!mgmt_.open())
-                    core_.key_lost();
+                    core_.key_lost(bt_now_ms());
             } else if (keys_) {
-                core_.key_lost();
+                core_.key_lost(bt_now_ms());
             }
         } else if (p[2].revents & POLLIN) {
             mgmt_in(bt_now_ms());

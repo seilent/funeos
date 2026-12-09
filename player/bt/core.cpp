@@ -677,6 +677,13 @@ void BtCore::open_companion(int64_t now)
     approved_.clear();
     m_.approved.clear();
     approved_at_ = -1;
+    if (!key_sync()) {
+        printf("funeos: bluetooth companion window refused, no key watch\n");
+        window_refused(BtWindow::Companion);
+        close_companion("");
+        key_sync();
+        return;
+    }
     agent_sync();
     pairable_sync();
     adapter_set("Discoverable", true);
@@ -1094,8 +1101,8 @@ void BtCore::agent_sync()
 
 bool BtCore::key_sync()
 {
-    bool on = m_.window == BtWindow::Receiver;
-    if (on == keys_)
+    bool on = m_.window != BtWindow::None || !m_.bonding.empty() || cpair_.open;
+    if (!on && !keys_)
         return true;
     keys_ = on;
     return port_.key_watch(on);
@@ -2423,10 +2430,12 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
     }
     auto rm = removes_.find(id);
     if (rm != removes_.end()) {
-        if (!r.ok)
+        if (!r.ok) {
+            printf("funeos: bluetooth remove %s failed: %s\n", bt_masked(rm->second).c_str(), r.error.c_str());
             removing_.erase(rm->second);
-        else
+        } else {
             bond_gone(rm->second);
+        }
         removes_.erase(rm);
         return;
     }
@@ -3489,6 +3498,8 @@ bool BtCore::blocked(const BtPcm& c) const
 {
     if (pend(c.device) || unkept_.count(c.device))
         return true;
+    if (removing_.count(c.device))
+        return true;
     if (c.transport == "A2DP-source")
         return m_.role == BtRole::Headphones && !allowed_headset_.empty() && c.device != allowed_headset_ &&
                saved_up();
@@ -3775,6 +3786,11 @@ void BtCore::forget(const std::string& path, const char* why)
         removing_.insert(path);
         keyless_.erase(path);
     }
+    clear_device(path);
+}
+
+void BtCore::clear_device(const std::string& path)
+{
     if (BtDevice* d = dev(path)) {
         d->rx = BtRx();
         rx_mem_.erase(d->address.empty() ? d->path : d->address);
@@ -3810,6 +3826,9 @@ void BtCore::forget(const std::string& path, const char* why)
         search_resume_.clear();
     if (m_.companion_phone == path)
         m_.companion_phone.clear();
+    if (held_bind_ == path)
+        drop_hold();
+    bonded_at_open_.erase(path);
     dirty_ = true;
 }
 
@@ -3866,6 +3885,13 @@ void BtCore::search(int64_t now)
     m_.window_end = now + kBtWindowMs;
     m_.pair_failed.clear();
     m_.connect_failed.clear();
+    if (!key_sync()) {
+        printf("funeos: bluetooth search window refused, no key watch\n");
+        window_refused(BtWindow::Source);
+        close_window();
+        key_sync();
+        return;
+    }
     agent_sync();
     pairable_sync();
     if (!m_.adapter.empty())
@@ -3879,7 +3905,7 @@ void BtCore::pair(const std::string& path, int64_t now)
         return;
     if (m_.window != BtWindow::Source)
         search(now);
-    if (!dev(path))
+    if (!dev(path) || (m_.window != BtWindow::Source && !sw_.active))
         return;
     m_.pair_target = path;
     m_.pair_failed.clear();
@@ -4077,10 +4103,40 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
 
 void BtCore::on_key(const std::string& address, bool stored, int64_t now)
 {
-    if (m_.window != BtWindow::Receiver)
+    if (m_.window == BtWindow::None && m_.bonding.empty() && !cpair_.open)
         return;
+    if (cpair_.open)
+        for (const BtConDevice& c : cons_)
+            if (c.address == address && c.paired && c.path != cpair_.held_dev && !removing_.count(c.path)) {
+                con_remove(c.path, "new key in console pair mode");
+                return;
+            }
     for (BtDevice& d : m_.devices) {
-        if (d.address != address || !d.paired || d.window_paired || d.path == m_.bonding || removing_.count(d.path))
+        if (d.address != address || !d.paired || d.path == m_.bonding || removing_.count(d.path))
+            continue;
+        if (m_.window == BtWindow::Source) {
+            bool target = d.path == m_.pair_target || pairing(d.path);
+            if (!target && stored)
+                key_forget(d, "new key in the search window");
+            else if (!target)
+                key_unkept(d);
+            return;
+        }
+        if (m_.window == BtWindow::Companion) {
+            if (d.path != approved_ && stored)
+                key_forget(d, "window not approved");
+            else if (d.path != approved_)
+                key_unkept(d);
+            return;
+        }
+        if (m_.window == BtWindow::None) {
+            if (stored)
+                key_forget(d, cpair_.open ? "new key in console pair mode" : "new key while bonding");
+            else
+                key_unkept(d);
+            return;
+        }
+        if (d.window_paired)
             continue;
         log_info("funeos: bluetooth new key for paired %s in the pairing window\n", bt_masked(address).c_str());
         if (!stored) {
@@ -4104,9 +4160,17 @@ void BtCore::key_unkept(BtDevice& d)
     e.type = BtEvent::PairFailed;
     e.path = d.path;
     e.value = "pairing refused";
-    e.window = m_.window;
+    e.window = m_.window == BtWindow::None ? BtWindow::Receiver : m_.window;
     ev_.push_back(e);
     dirty_ = true;
+}
+
+void BtCore::key_forget(BtDevice& d, const char* why)
+{
+    std::string path = d.path;
+    pend_set(path, true);
+    remove_device(path, why);
+    clear_device(path);
 }
 
 void BtCore::window_refused(BtWindow w)
@@ -4119,13 +4183,17 @@ void BtCore::window_refused(BtWindow w)
     dirty_ = true;
 }
 
-void BtCore::key_lost()
+void BtCore::key_lost(int64_t now)
 {
-    if (m_.window == BtWindow::None)
+    if (!keys_)
         return;
-    printf("funeos: bluetooth window closed, key watch lost\n");
-    window_refused(m_.window);
+    printf("funeos: bluetooth key watch lost, pairing ended\n");
+    if (m_.window != BtWindow::None)
+        window_refused(m_.window);
     close_window();
+    if (cpair_.open)
+        con_pair_close("key watch lost", now);
+    end_bonding();
     key_sync();
 }
 
@@ -4604,6 +4672,8 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
 {
     if (v.empty() || stray(c) || pend(c.device) || unkept_.count(c.device) ||
         (sink_gated() && c.transport == "A2DP-sink"))
+        return;
+    if (removing_.count(c.device))
         return;
     Write& w = writes_[c.path];
     bool first = !w.heard;
@@ -5890,7 +5960,7 @@ BtCore::ConClass BtCore::console_class(const std::string& device, std::string& a
     if (con_addr(device, addr) && con_dev(device)) {
         BtConDevice* d = con_dev(device);
         bool listed = con_listed(addr);
-        bool bonded = listed && d->bonded;
+        bool bonded = listed && d->bonded && !removing_.count(device);
         int err = 0;
         BondKey key = bonded ? code_key(device, err) : BondKey::None;
         cls = key == BondKey::Code ? ConClass::Ok : ConClass::Reject;
@@ -5922,6 +5992,12 @@ void BtCore::con_pair_open(int64_t now)
 {
     cpair_.open = true;
     cpair_.poll_at = now + 500;
+    if (!key_sync()) {
+        printf("funeos: console pair mode refused, no key watch\n");
+        con_pair_close("no key watch", now);
+        key_sync();
+        return;
+    }
     agent_sync();
     pairable_sync();
     adapter_set("Discoverable", true);

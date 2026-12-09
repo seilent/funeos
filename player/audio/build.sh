@@ -193,6 +193,11 @@ done
 tc_vars "$arch"
 export SOURCE_DATE_EPOCH=$repro_epoch
 repo=$(cd "$here/../.." && pwd)
+rout=
+if [[ $out == "$repo"/* ]]; then
+    rout=$(realpath -s -m --relative-to="$PWD" "$out")
+    [[ $rout == *[!./]* ]] || rout=
+fi
 
 compile() {
     local o=$1
@@ -477,7 +482,7 @@ lists_all() {
         for t in asan tsan "$arch"; do
             awk -v g="audio-$board-gen" '$1 != g' "$lsdir/$t"
         done
-    } | lsnorm "$out" @aout "$cache" @cache "$repo" @repo > "$lsdir/all"
+    } | lsnorm "$out" @aout "$cache" @cache "$repo" @repo ${rout:+"$rout" @rout} > "$lsdir/all"
     lsfold "$lsdir/all"
 }
 
@@ -505,7 +510,7 @@ if [[ $what == "$arch" || $what == all || $what == gen-dev ]]; then
         root=" --sysroot=$sysroot"
     fi
     build "$arch" "$bin/$tc_host-gcc" "$bin/$tc_host-g++" "$bin/$tc_host-strip" \
-        "${tc_cpu[*]} -ffile-prefix-map=$repo=. -ffile-prefix-map=$cache=cache -ffile-prefix-map=$out/$arch/gen/drflac=gen/drflac$root" "$tc_long"
+        "${tc_cpu[*]} -ffile-prefix-map=$repo=. -ffile-prefix-map=$cache=cache -ffile-prefix-map=$out/$arch/gen/drflac=gen/drflac${rout:+ -ffile-prefix-map=$rout/$arch/gen/drflac=gen/drflac}$root" "$tc_long"
 fi
 if [[ $what == host || $what == all || $what == gen ]]; then
     build host gcc g++ strip "" 8

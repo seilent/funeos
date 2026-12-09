@@ -1,0 +1,61 @@
+From: seilent <github@seilent.net>
+Date: Thu, 10 Dec 2026 07:33:07 +0900
+Subject: [PATCH] Bluetooth: Refuse a pairing the peer starts while not
+ bondable
+
+hci_io_capa_request_evt answers with our IO capability only when the
+adapter is bondable or when we started the pairing ourselves, with no IO
+capability from the peer yet; otherwise it sends the negative reply. A
+pairing the peer starts is refused while the adapter is not bondable,
+outside a pairing window, whatever bonding it asks for. Before, a peer
+that asked for no bonding was answered, and, on a link we opened, any
+pairing the peer started, so a peer that took the address of a bonded
+device could pair by Just Works, replace the stored key for the rest of
+that connection and pass as that device. Our own pairings and key
+upgrades are answered as before.
+
+CVE: none
+Upstream: none
+Taken from: none, our own fix
+Dropped: none
+Changes: our own fix, as no upstream, 4.4.y or CIP commit makes this check
+ and no CNA record names it (CVE-2024-27416, the only record on this
+ event, fixes an SSP feature flag). hci_io_capa_reply_evt caps the peer's
+ authentication requirement at general bonding MITM, so a reserved value
+ cannot read as 0xff; a reserved value reads as general bonding MITM where
+ the pairing is answered. remote_auth is 0xff at our IO Capability Request
+ only when we started the pairing, as the peer's IO Capability Response
+ sets it first and Simple Pairing Complete resets it;
+ HCI_CONN_AUTH_INITIATOR, which nothing clears, still keeps a security
+ request for an incoming channel on a link the peer opened refused while
+ not bondable. The "Allow pairing" comment above the test goes, as it no
+ longer holds
+---
+diff --git a/net/bluetooth/hci_event.c b/net/bluetooth/hci_event.c
+--- a/net/bluetooth/hci_event.c
++++ b/net/bluetooth/hci_event.c
+@@ -3968,12 +3968,9 @@ static void hci_io_capa_request_evt(struct hci_dev *hdev, struct sk_buff *skb)
+ 	if (!hci_dev_test_flag(hdev, HCI_MGMT))
+ 		goto unlock;
+ 
+-	/* Allow pairing if we're pairable, the initiators of the
+-	 * pairing or if the remote is not requesting bonding.
+-	 */
+ 	if (hci_dev_test_flag(hdev, HCI_BONDABLE) ||
+-	    test_bit(HCI_CONN_AUTH_INITIATOR, &conn->flags) ||
+-	    (conn->remote_auth & ~0x01) == HCI_AT_NO_BONDING) {
++	    (test_bit(HCI_CONN_AUTH_INITIATOR, &conn->flags) &&
++	     conn->remote_auth == 0xff)) {
+ 		struct hci_cp_io_capability_reply cp;
+ 
+ 		bacpy(&cp.bdaddr, &ev->bdaddr);
+@@ -4033,7 +4030,8 @@ static void hci_io_capa_reply_evt(struct hci_dev *hdev, struct sk_buff *skb)
+ 		goto unlock;
+ 
+ 	conn->remote_cap = ev->capability;
+-	conn->remote_auth = ev->authentication;
++	conn->remote_auth = min_t(u8, ev->authentication,
++				  HCI_AT_GENERAL_BONDING_MITM);
+ 
+ unlock:
+ 	hci_dev_unlock(hdev);

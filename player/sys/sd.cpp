@@ -138,7 +138,7 @@ std::string masked_opts(const std::string& opts)
 
 bool exfat_ro(const std::string& type) { return board::kExfatReadOnly && type == "exfat"; }
 
-constexpr int64_t kReleaseMs = 10000, kMountWaitMs = 30000, kIoLateMs = 10000;
+constexpr int64_t kReleaseMs = 10000, kMountWaitMs = 30000, kIoLateMs = 10000, kSeqWaitMs = 5000;
 
 bool numeric(const char* s)
 {
@@ -376,6 +376,8 @@ SdPaths SdPaths::at(const std::string& root, const std::string& run_dir, const s
     p.proc = root + "/proc";
     p.mnt = root + board::kMount;
     p.dev = root + board::kBlockDir;
+    p.uevent_seq = root + "/sys/kernel/uevent_seqnum";
+    p.mdev_seq = root + "/dev/mdev.seq";
     p.lun = root + board::kernel().gadget_lun;
     p.marker = run_dir + "/funeos.mkfs";
     p.check_marker = run_dir + "/funeos.fatck";
@@ -1317,6 +1319,10 @@ void SdMachine::advance_mount()
         pend_poll();
         return;
     }
+    if (mstep_ == Mstep::Seq) {
+        seq_poll();
+        return;
+    }
     if (mstep_ == Mstep::Node) {
         if (now() >= node_at_)
             node_ready();
@@ -1390,10 +1396,10 @@ void SdMachine::mount_prepare()
     part_ = p_.dev + "/" + d + "p1";
     mstep_ = Mstep::Probe;
     std::string node = p_.dev + "/" + d, cid = p_.block + "/" + d + "/device/cid", fcid = fmt_cid_;
-    std::string sys = p_.block + "/" + d + "/" + d + "p1";
+    std::string sys = p_.block + "/" + d + "/" + d + "p1", seqf = p_.uevent_seq;
     bool type = fmt && !fcid.empty() && !hw_ro() && hooks_.power_ok(), wide = fmt_wide_;
     io("probe",
-       [node, cid, fcid, sys, type, wide](SysOps& ops, SdJob& j) {
+       [node, cid, fcid, sys, seqf, type, wide](SysOps& ops, SdJob& j) {
            int fd = -1;
            if (type && !ops.claim(node, &fd)) {
                if (trim(read_small(cid)) == fcid)
@@ -1401,6 +1407,11 @@ void SdMachine::mount_prepare()
                ops.drop(fd);
            }
            j.rc = {ops.rereadpt(node)};
+           if (board::kCardNodesMdev) {
+               std::string s = trim(read_small(seqf));
+               if (numeric(s.c_str()))
+                   j.seq = (int64_t)strtoull(s.c_str(), nullptr, 10);
+           }
        },
        [this](SdJob& j) { probe_done(j); });
 }
@@ -1412,6 +1423,45 @@ void SdMachine::probe_done(SdJob& j)
         return;
     if (j.rc[0] && !busy_logged_)
         fprintf(stderr, "funeos: sd BLKRRPART %s: %s\n", disk_.c_str(), strerror(j.rc[0]));
+    if (!board::kCardNodesMdev) {
+        node_ready();
+        return;
+    }
+    if (j.seq < 0) {
+        if (!busy_logged_)
+            fprintf(stderr, "funeos: sd %s not read\n", p_.uevent_seq.c_str());
+        node_ready();
+        return;
+    }
+    mstep_ = Mstep::Seq;
+    seq_ = j.seq;
+    seq_at_ = now();
+}
+
+void SdMachine::seq_poll()
+{
+    if (access(p_.mdev_seq.c_str(), R_OK) != 0) {
+        if (!seq_missing_logged_) {
+            seq_missing_logged_ = true;
+            fprintf(stderr, "funeos: sd %s: %s\n", p_.mdev_seq.c_str(), strerror(errno));
+        }
+        node_ready();
+        return;
+    }
+    std::string t = trim(read_small(p_.mdev_seq));
+    int64_t waited = now() - seq_at_;
+    bool num = numeric(t.c_str());
+    if (num && (int64_t)strtoull(t.c_str(), nullptr, 10) > seq_) {
+        node_ready();
+        return;
+    }
+    if (waited < kSeqWaitMs)
+        return;
+    if (!busy_logged_) {
+        std::string held = t.empty() ? "nothing" : num ? t : std::to_string(t.size()) + " bytes";
+        fprintf(stderr, "funeos: sd %s holds %s after %lld ms, uevent seqnum %lld\n", p_.mdev_seq.c_str(),
+                held.c_str(), (long long)waited, (long long)seq_);
+    }
     node_ready();
 }
 

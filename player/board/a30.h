@@ -231,6 +231,7 @@ constexpr Kernel kKernels[] = {{Gadget::AndroidUsb, "/sys/class/android_usb/andr
                                 "/sys/class/leds/lcd-backlight", 0, 0, "", ""}};
 constexpr const char* kCardHost = "mtk-msdc.1";
 constexpr const char* kBlockDir = "/dev/block";
+constexpr bool kCardNodesMdev = true;
 constexpr bool kAdbToggle = true;
 constexpr const char* kAdbScript = "/usr/libexec/funeos-adb";
 constexpr bool kUacFeedback = false;

@@ -50,6 +50,7 @@ constexpr long kGlBufKb = 0;
 constexpr SetupForm kSetupForm = SetupForm::None;
 constexpr const Kernel& kernel() { return kKernels[0]; }
 constexpr const char* kBlockDir = "/dev";
+constexpr bool kCardNodesMdev = false;
 }
 using namespace dflt;
 }

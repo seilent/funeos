@@ -215,6 +215,7 @@ inline const Kernel& kernel()
 }
 
 constexpr const char* kCardHost = "";
+constexpr bool kCardNodesMdev = true;
 constexpr bool kAdbToggle = true;
 constexpr const char* kAdbScript = "/usr/libexec/funeos-adb";
 constexpr bool kUacFeedback = false;

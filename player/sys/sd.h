@@ -68,7 +68,7 @@ struct SdPaths {
     std::string root, present, block, mounts, filesystems, proc, mnt, dev, lun, marker;
     std::string check_marker, check_out, check_seen, record, release, fail, holders, proven;
     std::string fix_marker, fix_out, fix_prog, fix_want, fix_fold, fix_log, fix_pend, fix_cut, fix_side;
-    std::string run_off, writer, fmt_pend, fmt_out;
+    std::string run_off, writer, fmt_pend, fmt_out, uevent_seq, mdev_seq;
     std::string mnt_name = board::kMount;
     static SdPaths at(const std::string& root, const std::string& run_dir, const std::string& data_dir);
 };
@@ -174,6 +174,7 @@ struct SdJob {
     std::string text, cid;
     int fd = -1;
     int part_err = 0;
+    int64_t seq = -1;
     uint8_t part_was = 0, part_to = 0, part_got = 0;
     bool part_old = false, part_wrote = false;
     bool failed = false;
@@ -332,7 +333,7 @@ public:
 
 private:
     enum class Phase { Hold, Flush, Tail, Lun };
-    enum class Mstep { Wait, Probe, Node, Volume, Repair, Mount, Tail, Drop, Pend };
+    enum class Mstep { Wait, Probe, Seq, Node, Volume, Repair, Mount, Tail, Drop, Pend };
     enum class Adopt { None, Boot, Check, Kept };
 
     bool observe();
@@ -366,6 +367,7 @@ private:
     void advance_mount();
     void mount_prepare();
     void probe_done(SdJob& j);
+    void seq_poll();
     void node_ready();
     void volume_done(SdJob& j);
     void mount_now(bool need, bool ro_only);
@@ -484,7 +486,8 @@ private:
     Mstep mstep_ = Mstep::Wait;
     Adopt adopt_ = Adopt::None;
     pid_t boot_run_ = 0;
-    int64_t mount_at_ = 0, d_at_ = 0, node_at_ = 0;
+    int64_t mount_at_ = 0, d_at_ = 0, node_at_ = 0, seq_ = 0, seq_at_ = 0;
+    bool seq_missing_logged_ = false;
     bool d_logged_ = false, d_wait_ = false, mount_logged_ = false, label_ok_ = false, boot_end_ = false;
     int part_tries_ = 0;
     int fmt_note_ = -1;

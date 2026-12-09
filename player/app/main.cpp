@@ -8778,6 +8778,47 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             if (how == "artiststop")
                 pts.insert(pts.end(), 25, {70, 300});
             drag(at, 190, 300, pts);
+        } else if (how == "hubwrap") {
+            enter_hub(pivot_of("folders"));
+            drag(at, 190, 200, line(190, 200, 70, 200, 4));
+        } else if (how == "hubwrapback") {
+            enter_hub(kAlbumPivot);
+            drag(at, 50, 200, line(50, 200, 170, 200, 4));
+        } else if (how == "settingswrap" || how == "settingswrapback" || how == "edgeturn") {
+            if (how == "edgeturn")
+                gestures_on();
+            acts.push_back({1000, [&app](int t) { app.shot_open_page(PageId::Settings, t); }});
+            if (how != "settingswrapback")
+                acts.push_back({2400, [&app](int t) {
+                                    app.settings_page().switch_pivot((int)SettingsPage::Pivot::Count - 1, t);
+                                    app.settings_page().land();
+                                }});
+            if (how == "settingswrap") {
+                drag(at, 190, 200, line(190, 200, 70, 200, 4));
+            } else if (how == "settingswrapback") {
+                drag(at, 50, 200, line(50, 200, 170, 200, 4));
+            } else {
+                std::vector<std::pair<int, int>> pts;
+                for (int y : {210, 220, 230, 230, 230})
+                    pts.push_back({234, y});
+                for (int x : {230, 220, 200, 170, 140})
+                    pts.push_back({x, 230});
+                drag(at, 234, 200, pts);
+            }
+        } else if (how == "artistwrap") {
+            at = detail(kArtistPivot, "1") + 1200;
+            acts.push_back({at - 200, [&app](int) { app.artist_page().set_pivot(1); }});
+            drag(at, 190, 300, line(190, 300, 70, 300, 4));
+        } else if (how == "searchwrap") {
+            enter_hub(kArtistPivot);
+            acts.push_back({2600, [&app](int t) {
+                                app.shot_query("alpha");
+                                app.open_search(t);
+                            }});
+            key(4200, Ev::KnobDouble);
+            acts.push_back({4600, [&app](int) { app.search_hub().set_pivot(kSearchSongPivot); }});
+            at = 5000;
+            drag(at, 190, 200, line(190, 200, 70, 200, 4));
         }
         end = at + num(1, 0);
     } else if (kind == "t12") {
@@ -9637,10 +9678,16 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         if (kind == "t5") {
             int from = f.size() > 3 ? pivot_of(f[3]) : kAlbumPivot;
             enter_hub(from < 0 ? kAlbumPivot : from);
-            if (f.size() > 4)
-                at = std::max(at, move(2600, 4, [&app]() -> ListView& { return app.hub().pane(); },
-                                       [&app] { app.hub().invalidate(); }) + 1000);
-            acts.push_back({at, [&app, to](int t) { app.hub().switch_pivot(to < 0 ? kArtistPivot : to, t); }});
+            bool tap = false;
+            if (f.size() > 4) {
+                if (f[4] == "tap")
+                    tap = true;
+                else
+                    at = std::max(at, move(2600, 4, [&app]() -> ListView& { return app.hub().pane(); },
+                                           [&app] { app.hub().invalidate(); }) + 1000);
+            }
+            int dir = tap ? 1 : 0;
+            acts.push_back({at, [&app, to, dir](int t) { app.hub().switch_pivot(to < 0 ? kArtistPivot : to, t, dir); }});
         } else {
             at = detail(kArtistPivot, "1") + 1200;
             acts.push_back({at, [&app](int t) { app.artist_page().switch_pivot(1, t); }});
@@ -12035,6 +12082,13 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                     app.event({Ev::TouchUp, t, cx, cy}, t);
                             }});
             at += hold + 50;
+        } else if (how == "wrap") {
+            acts.push_back({at, [&app](int t) {
+                                app.usb_dac_page().switch_pivot(app.usb_dac_page().pivots() - 1, t);
+                                app.usb_dac_page().land();
+                            }});
+            at += 1000;
+            drag(at, 190, 200, line(190, 200, 70, 200, 4));
         } else if (how == "eq") {
             acts.push_back({at, [&app](int t) { app.usb_dac_page().switch_pivot(UsbDacPage::Eq, t); }});
             at += 1000;
@@ -12071,7 +12125,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
-                        "t5:MS[:PIVOT[:FROM[:N|@ROW]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|clipback[:right]|clipstop[:right]|edge|edger|np|nppair:@TITLE:@TITLE|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist|artiststop], scan:N[:PIVOT], "
+                        "t5:MS[:PIVOT[:FROM[:N|@ROW|tap]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|clipback[:right]|clipstop[:right]|edge|edger|np|nppair:@TITLE:@TITLE|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist|artiststop|hubwrap|hubwrapback|settingswrap|settingswrapback|artistwrap|searchwrap|edgeturn], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge], "
@@ -12081,7 +12135,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
-                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM|hometap:ITEM|hold:bt|hold:wifi|guard:bt], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT], wifi:MS[:STATE], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM|hometap:ITEM|hold:bt|hold:wifi|guard:bt], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|wrap|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT], wifi:MS[:STATE], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "

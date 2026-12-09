@@ -190,6 +190,14 @@ h1 a105 34-tilt-stills-a105 vol:300:tilt:208:206:accentoff vol:300:tilt:32:206:a
 h1 a105 34-tilt-up-a105 vol:300:tiltup:208:206:{0+22}:accentoff
 h1 a105 vol-plus-press-a105 vol:300:tiltup:120:96:{-50+25}:accentoff
 h1 a105 vol-minus-press-a105 vol:300:tiltup:120:309:{-50+25}:accentoff
+h1 v1,r1,a105 08-hub-wrap gswipe:{0+22}:hubwrap:accentoff
+h1 v1,r1,a105 08-hub-wrapback gswipe:{0+22}:hubwrapback:accentoff
+h1 v1,r1,a105 08-settings-wrap gswipe:{0+22}:settingswrap:accentoff
+h1 v1,r1,a105 08-settings-wrapback gswipe:{0+22}:settingswrapback:accentoff
+h1 v1,r1,a105 08-artist-wrap gswipe:{0+22}:artistwrap:accentoff
+h1 v1,r1 08-usbdac-wrap usbdac:{0+22}:wrap:accentoff
+h1 a105 08-search-wrap gswipe:{0+22}:searchwrap:accentoff
+h1 v1,r1,a105 08-edge-turn gswipe:{0+22}:edgeturn:accentoff
 h2 v1,r1,a105,pb 08-hub-pivot t5:{0+22}:accentoff
 h2 v1,r1,a105,pb 08-artist-pivot gswipe:{0+46}:artist:accentoff
 h2 v1,r1,a105,pb 27-t5-drag gswipe:{0+46}:hub:accentoff

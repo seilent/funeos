@@ -1,0 +1,35 @@
+From: Duoming Zhou <duoming@zju.edu.cn>
+Date: Thu, 2 May 2024 20:57:36 +0800
+Subject: [PATCH] Bluetooth: l2cap: fix null-ptr-deref in l2cap_chan_timeout
+
+l2cap_chan_timeout returns, and drops the reference its timer holds, when
+l2cap_chan_del has already cleared chan->conn.
+
+CVE: none named by the source
+Upstream: adf0398cee86643b8eacde95f17d073d022f782c, with its fix
+ 9dbd84990394c51f5cee1e8871bb5ff8af5ed939 ("Bluetooth: L2CAP: fix chan ref
+ leak in l2cap_chan_timeout() on !conn") folded in
+Taken from: linux-cip linux-4.4.y-cip
+ fca91fb714bc931054edf0c9c37864d88e85090c (v4.4-st53) and
+ b98d4f5d0de0ab47cc7add75c6eeb81e7590aca7 (v4.4-st79)
+Dropped: none
+Changes: the added lines are the two commits' together. The trailing
+ context is this tree's: CIP's has, after the mutex_lock line, the comment
+ that 4.4.y c998f2fde182 ("Bluetooth: Fix refcount use-after-free issue")
+ adds, which this tree does not carry.
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -411,6 +411,11 @@ static void l2cap_chan_timeout(struct work_struct *work)
+ 
+ 	BT_DBG("chan %p state %s", chan, state_to_string(chan->state));
+ 
++	if (!conn) {
++		l2cap_chan_put(chan);
++		return;
++	}
++
+ 	mutex_lock(&conn->chan_lock);
+ 	l2cap_chan_lock(chan);
+ 

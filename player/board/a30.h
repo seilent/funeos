@@ -34,7 +34,7 @@ constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
 constexpr bool kGetrandom = false;
 
-constexpr const char* kInputTouch = "himax-hx8526-icx";
+constexpr const char* kInputTouch[] = {"himax-hx8526-icx", nullptr};
 constexpr const char* kInputKeys = "icx_key";
 constexpr const char* kInputKeyDevs[] = {"mtk-kpd", "icx_key"};
 constexpr const char* kInputAdcKeys = "";

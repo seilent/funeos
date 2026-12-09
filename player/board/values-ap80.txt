@@ -17,7 +17,7 @@ trait kDisplay Fbdev
 trait kOutputW 360
 trait kOutputH 480
 trait kHosted 0
-trait kInputTouch "GT9XX"
+trait kInputTouch {"GT9XX"}
 trait kInputKeys "gpio-keys"
 trait kInputKeyDevs {"gpio-keys"}
 trait kInputAdcKeys ""

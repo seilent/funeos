@@ -17,7 +17,7 @@ trait kDisplay Drm
 trait kOutputW 960
 trait kOutputH 720
 trait kHosted 0
-trait kInputTouch "hyn_ts"
+trait kInputTouch {"hyn_ts"}
 trait kInputKeys ""
 trait kInputKeyDevs {"mtk-pmic-keys","mtk-kpd"}
 trait kInputAdcKeys ""

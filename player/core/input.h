@@ -174,6 +174,7 @@ private:
 Event pad_event(PadKey k, bool rep, int64_t ms);
 bool key_device(const char* name);
 bool pad_ids(const char* name, unsigned bus, unsigned vendor, unsigned product, const char* phys);
+bool touch_name_match(const char* name);
 TouchCal touch_cal(int x0, int x1, int y0, int y1);
 const char* touch_absinfo(PadIoctl io, int fd, input_absinfo& ax, input_absinfo& ay);
 const char* touch_seed(PadIoctl io, int fd, int& x, int& y);

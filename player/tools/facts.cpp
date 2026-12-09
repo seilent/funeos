@@ -168,7 +168,7 @@ void flag(const char* key, bool v)
 template <size_t N> void list(const char* key, const char* const (&v)[N])
 {
     std::string s;
-    for (size_t i = 0; i < N; i++) {
+    for (size_t i = 0; i < N && v[i]; i++) {
         if (strchr(v[i], ','))
             fail(key, "holds a comma");
         if (i)
@@ -337,7 +337,7 @@ template <class T, size_t N> std::string fmt(const std::array<T, N>& v);
 template <class T> std::string list(const T* v, size_t n)
 {
     std::string s = "{";
-    for (size_t i = 0; i < n; i++)
+    for (size_t i = 0; i < n && v[i]; i++)
         s += (i ? "," : "") + fmt(v[i]);
     return s + "}";
 }

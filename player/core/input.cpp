@@ -142,6 +142,14 @@ bool key_device(const char* name)
     return *board::kInputAdcKeys && !strcmp(name, board::kInputAdcKeys);
 }
 
+bool touch_name_match(const char* name)
+{
+    for (const char* const* p = board::kInputTouch; *p; p++)
+        if (strstr(name, *p))
+            return true;
+    return false;
+}
+
 TouchCal touch_cal(int x0, int x1, int y0, int y1)
 {
     return {x0, x1, y0, y1, false};
@@ -219,7 +227,7 @@ void Input::open_all(bool log_touch)
         int kind = DevOther;
         if (*board::kInputPad && pad_fd_ < 0 && pad_match(fd, p, name))
             kind = DevPad;
-        else if (*board::kInputTouch && strstr(name, board::kInputTouch) && !host_touch_on_)
+        else if (*board::kInputTouch[0] && touch_name_match(name) && !host_touch_on_)
             kind = DevTouch;
         else if (key_device(name))
             kind = DevKeys;

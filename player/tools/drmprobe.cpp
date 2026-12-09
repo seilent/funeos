@@ -109,7 +109,11 @@ int touch_open()
         if (f < 0)
             continue;
         char name[128] = {};
-        if (ioctl(f, EVIOCGNAME(sizeof name - 1), name) >= 0 && strcmp(name, board::kInputTouch) == 0) {
+        bool match = false;
+        if (ioctl(f, EVIOCGNAME(sizeof name - 1), name) >= 0)
+            for (const char* const* p = board::kInputTouch; *p && !match; p++)
+                match = strstr(name, *p) != nullptr;
+        if (match) {
             fd = f;
             break;
         }
@@ -146,7 +150,7 @@ int dpms(int cycles, int hold_ms, bool touch)
         return 1;
     int tfd = -1;
     if (touch && (tfd = touch_open()) < 0) {
-        fprintf(stderr, "drmprobe: no %s input device\n", board::kInputTouch);
+        fprintf(stderr, "drmprobe: no %s input device\n", board::kInputTouch[0]);
         return 1;
     }
     p.sleep(false);

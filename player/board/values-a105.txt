@@ -17,7 +17,7 @@ trait kDisplay Drm
 trait kOutputW 720
 trait kOutputH 1280
 trait kHosted 0
-trait kInputTouch "himax-touchscreen"
+trait kInputTouch {"himax-touchscreen"}
 trait kInputKeys "gpio-keys"
 trait kInputKeyDevs {"gpio-keys","30370000.snvs:snvs-powerkey"}
 trait kInputAdcKeys ""

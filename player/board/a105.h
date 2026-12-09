@@ -26,7 +26,7 @@ constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
 constexpr bool kGetrandom = true;
 
-constexpr const char* kInputTouch = "himax-touchscreen";
+constexpr const char* kInputTouch[] = {"himax-touchscreen", nullptr};
 constexpr const char* kInputKeys = "gpio-keys";
 constexpr const char* kInputKeyDevs[] = {"gpio-keys", "30370000.snvs:snvs-powerkey"};
 constexpr const char* kInputAdcKeys = "";

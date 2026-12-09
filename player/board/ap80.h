@@ -28,7 +28,7 @@ constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
 constexpr bool kGetrandom = false;
 
-constexpr const char* kInputTouch = "GT9XX";
+constexpr const char* kInputTouch[] = {"GT9XX", nullptr};
 constexpr const char* kInputKeys = "gpio-keys";
 constexpr const char* kInputKeyDevs[] = {"gpio-keys"};
 constexpr const char* kInputAdcKeys = "";

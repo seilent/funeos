@@ -51,7 +51,7 @@ int Scanner::scan()
             continue;
         char name[128] = "";
         io(fd, EVIOCGNAME(sizeof name - 1), name);
-        bool touch = *board::kInputTouch && strstr(name, board::kInputTouch), home = !strcmp(name, kHomeDev);
+        bool touch = *board::kInputTouch[0] && touch_name_match(name), home = !strcmp(name, kHomeDev);
         if (!touch && !home && !key_device(name)) {
             ::close(fd);
             continue;

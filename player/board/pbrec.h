@@ -26,7 +26,7 @@ constexpr int kOutputW = 960, kOutputH = 720;
 constexpr bool kHosted = false;
 constexpr bool kGetrandom = true;
 
-constexpr const char* kInputTouch = "hyn_ts";
+constexpr const char* kInputTouch[] = {"hyn_ts", nullptr};
 constexpr const char* kInputKeys = "";
 constexpr const char* kInputKeyDevs[] = {"mtk-pmic-keys", "mtk-kpd"};
 constexpr const char* kInputAdcKeys = "";

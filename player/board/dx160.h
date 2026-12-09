@@ -26,7 +26,7 @@ constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
 constexpr bool kGetrandom = true;
 
-constexpr const char* kInputTouch = "shtsc";
+constexpr const char* kInputTouch[] = {"shtsc", "synaptics_dsx", nullptr};
 constexpr const char* kInputKeys = "rk29-keypad";
 constexpr const char* kInputKeyDevs[] = {"rk29-keypad"};
 constexpr const char* kInputAdcKeys = "";

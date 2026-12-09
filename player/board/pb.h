@@ -25,7 +25,7 @@ constexpr int kOutputW = 960, kOutputH = 720;
 constexpr bool kHosted = true;
 constexpr bool kGetrandom = true;
 
-constexpr const char* kInputTouch = "hyn_ts";
+constexpr const char* kInputTouch[] = {"hyn_ts", nullptr};
 constexpr const char* kInputKeys = "";
 constexpr std::array<const char*, 0> kInputKeyDevs{};
 constexpr const char* kInputAdcKeys = "";

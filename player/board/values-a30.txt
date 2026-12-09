@@ -17,7 +17,7 @@ trait kDisplay Fbdev
 trait kOutputW 480
 trait kOutputH 800
 trait kHosted 0
-trait kInputTouch "himax-hx8526-icx"
+trait kInputTouch {"himax-hx8526-icx"}
 trait kFbPeriodNs 16442000
 trait kFbLatchNs 13420000
 trait kInputKeys "icx_key"

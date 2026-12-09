@@ -17,7 +17,7 @@ trait kDisplay Drm
 trait kOutputW 1080
 trait kOutputH 1920
 trait kHosted 0
-trait kInputTouch "shtsc"
+trait kInputTouch {"shtsc","synaptics_dsx"}
 trait kInputKeys "rk29-keypad"
 trait kInputKeyDevs {"rk29-keypad"}
 trait kInputAdcKeys ""

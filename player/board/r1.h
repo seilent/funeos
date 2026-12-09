@@ -25,7 +25,7 @@ constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
 constexpr bool kGetrandom = true;
 
-constexpr const char* kInputTouch = "hyn_ts";
+constexpr const char* kInputTouch[] = {"hyn_ts", nullptr};
 constexpr const char* kInputKeys = "md-gpio-keys";
 constexpr const char* kInputKeyDevs[] = {"md-gpio-keys"};
 constexpr const char* kInputAdcKeys = "jz adc keyboard";

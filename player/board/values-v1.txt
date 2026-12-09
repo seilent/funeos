@@ -17,7 +17,7 @@ trait kDisplay Fbdev
 trait kOutputW 240
 trait kOutputH 320
 trait kHosted 0
-trait kInputTouch "hyn_ts"
+trait kInputTouch {"hyn_ts"}
 trait kInputKeys "md-gpio-keys"
 trait kInputKeyDevs {"md-gpio-keys"}
 trait kInputAdcKeys "jz adc keyboard"

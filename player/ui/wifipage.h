@@ -93,7 +93,7 @@ public:
     void invalidate() { dirty_ = true; }
     void land();
     int pivot() const { return pivot_; }
-    void switch_pivot(int p, int64_t now);
+    void switch_pivot(int p, int64_t now, int dir = 0);
     bool starting() const { return !m_.up && !m_.lost; }
     const std::vector<WRow>& rows() const { return rows_.v; }
     int focus_row() const { return list_.focus_row(); }

@@ -113,7 +113,7 @@ public:
     bool sheet_row(SvcRow& out, int& item) const;
     int pivot() const { return pivot_; }
     int pivots() const { return chrome_.pivots(); }
-    void switch_pivot(int p, int64_t now);
+    void switch_pivot(int p, int64_t now, int dir = 0);
     void land()
     {
         motion_.end();

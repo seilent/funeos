@@ -1296,11 +1296,13 @@ void Hub::warm_playing(std::vector<WarmText>& out) const
 
 std::vector<int> Hub::warm_order() const
 {
+    int n = pivots();
     std::vector<int> order{pivot_};
-    for (int d = 1; d < pivots(); d++)
-        for (int p : {pivot_ - d, pivot_ + d})
-            if (p >= 0 && p < pivots())
-                order.push_back(p);
+    for (int d = 1; d <= (n - 1) / 2; d++)
+        for (int s : {-d, d})
+            order.push_back(((pivot_ + s) % n + n) % n);
+    if (n > 1 && n % 2 == 0)
+        order.push_back(((pivot_ + n / 2) % n + n) % n);
     return order;
 }
 
@@ -1343,9 +1345,12 @@ void Hub::to_top(int64_t now)
     dirty_ = true;
 }
 
-void Hub::switch_pivot(int p, int64_t now)
+void Hub::switch_pivot(int p, int64_t now, int dir)
 {
-    p = std::clamp(p, 0, pivots() - 1);
+    int n = pivots();
+    if (n <= 1)
+        return;
+    p = std::clamp(p, 0, n - 1);
     if (p == pivot_)
         return;
     carry_ = -1;
@@ -1361,12 +1366,13 @@ void Hub::switch_pivot(int p, int64_t now)
         leave(now);
     else
         from_thumb_ = thumb(now);
-    int dir = p > pivot_ ? 1 : -1;
+    if (dir == 0)
+        dir = loop_dir(pivot_, p, n);
     tiles_.leave(&panes_[pivot_]);
     panes_[pivot_].scroll().land();
     pivot_ = p;
     fade_.show(now);
-    chrome_.switch_to(p, now);
+    chrome_.switch_to(p, now, dir);
     motion_.begin(now, dir);
     dirty_ = true;
 }
@@ -1920,7 +1926,7 @@ Hub::Act Hub::event(const Event& e, int64_t now)
             if (pv == pivot_)
                 to_top(now);
             else
-                switch_pivot(pv, now);
+                switch_pivot(pv, now, 1);
             return Act::None;
         }
         if (chrome_.header_hit(x0, y0))

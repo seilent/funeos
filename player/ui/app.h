@@ -3938,10 +3938,10 @@ private:
     std::string bt_name(const std::string& path) const;
     void phone_set(const std::string& prop, const std::string& value);
     bool phone_key(const Event& e);
-    bool pivot_key(const Event& e, int64_t now);
+    bool pivot_key(const Event& e, int64_t now, bool loop = true);
     bool pivot_page(PageId id) const;
     const Chrome* page_chrome(PageId id) const;
-    bool switch_pivot_of(PageId id, int d, int64_t now);
+    bool switch_pivot_of(PageId id, int d, int64_t now, bool loop = true);
     template <class F> bool with_pivot_page(PageId id, F&& f)
     {
         switch (id) {
@@ -4117,7 +4117,7 @@ private:
     void vol_key(const Event& e, int64_t now);
     bool vol_release(int v);
     void side_key(const Event& e, int64_t now);
-    bool tab_tap(int up, int pivot, int64_t at, int64_t now);
+    bool tab_tap(int up, int pivot, int64_t at, int64_t now, bool loop = true);
     void apply_bt_prefs(int64_t now);
     void pair_confirm(const BtEvent& e, int64_t now);
     void pair_answer(bool yes);

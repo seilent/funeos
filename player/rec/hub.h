@@ -45,7 +45,7 @@ public:
     int tap_row(int item, int64_t now);
     int answer(bool yes, int64_t now);
     int item(int n, int64_t now);
-    bool switch_pivot(Pivot p, int64_t now);
+    bool switch_pivot(Pivot p, int64_t now, int dir = 0);
     void home(int64_t now);
     Form form() const { return form_; }
     const Progress& prog() const { return prog_; }

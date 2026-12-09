@@ -113,7 +113,7 @@ public:
     void invalidate() { dirty_ = true; }
     int pivot() const { return pivot_; }
     int pivots() const { return chrome_.pivots(); }
-    void switch_pivot(int p, int64_t now);
+    void switch_pivot(int p, int64_t now, int dir = 0);
     bool focus_on(Act a);
     Act focus_act() const;
     int focus_row() const { return focus_; }

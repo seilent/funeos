@@ -313,7 +313,7 @@ public:
     int pivot() const { return pivot_; }
     static int pivot_named(const std::string& name);
     static const char* pivot_name(int p);
-    void switch_pivot(int p, int64_t now);
+    void switch_pivot(int p, int64_t now, int dir = 0);
     void to_top(int64_t now);
     void land();
     const Prefs& prefs() const { return prefs_; }

@@ -317,7 +317,7 @@ public:
     bool rows_local() const override { return pivot_ == 1; }
     void set_pivot(int p);
     void restore(int pivot, pos64 off, int focus, int64_t now);
-    void switch_pivot(int p, int64_t now);
+    void switch_pivot(int p, int64_t now, int dir = 0);
     void land();
     void leave_tiles()
     {

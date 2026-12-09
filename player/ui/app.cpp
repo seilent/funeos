@@ -20736,7 +20736,7 @@ bool App::pad_event(Event& e, int64_t now)
         return !knob;
     if (tab && top() == PageId::Settings && settings_.editing()) {
         settings_.confirm(now);
-        tab_tap(d, d, e.ms, now);
+        tab_tap(d, d, e.ms, now, false);
         return true;
     }
     if ((k == PadKey::Left || k == PadKey::Right) && top() == PageId::Settings && settings_.editing()) {
@@ -24082,7 +24082,7 @@ bool App::vol_release(int v)
     return tap;
 }
 
-bool App::tab_tap(int up, int pivot, int64_t at, int64_t now)
+bool App::tab_tap(int up, int pivot, int64_t at, int64_t now, bool loop)
 {
     if (adjust_coarse()) {
         adjust_step(adj_side_, up, true, now);
@@ -24090,7 +24090,7 @@ bool App::tab_tap(int up, int pivot, int64_t at, int64_t now)
     }
     if (!tab_context())
         return false;
-    pivot_key({pivot < 0 ? Ev::Prev : Ev::Next, at}, now);
+    pivot_key({pivot < 0 ? Ev::Prev : Ev::Next, at}, now, loop);
     return true;
 }
 
@@ -24119,7 +24119,7 @@ bool App::nav_event(Event& e, int64_t now)
     }
     if (e.kind == Ev::PivotPrev || e.kind == Ev::PivotNext) {
         int d = e.kind == Ev::PivotNext ? 1 : -1;
-        tab_tap(d, d, e.ms, now);
+        tab_tap(d, d, e.ms, now, false);
         return true;
     }
     switch (e.kind) {
@@ -44088,7 +44088,7 @@ const Chrome* App::page_chrome(PageId id) const
     }
 }
 
-bool App::switch_pivot_of(PageId id, int d, int64_t now)
+bool App::switch_pivot_of(PageId id, int d, int64_t now, bool loop)
 {
     if (id == PageId::Bt && (bt_page_.switching() || bt_page_.starting()))
         return true;
@@ -44104,47 +44104,48 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now)
         with_pivot_page(id, [](auto& pg) { pg.pivot_motion().restamp(pg.pane_stamp()); });
     pdrag_ = false;
     cancel_touch();
+    auto step = [&](int at, int n) { return loop && n > 0 ? ((at + d) % n + n) % n : at + d; };
     switch (id) {
     case PageId::Hub:
     case PageId::Search:
     case PageId::Books:
-        hub_at(id).switch_pivot(hub_at(id).pivot() + d, now);
+        hub_at(id).switch_pivot(step(hub_at(id).pivot(), hub_at(id).pivots()), now, d);
         break;
     case PageId::Artist:
-        artist_.switch_pivot(artist_.pivot() + d, now);
+        artist_.switch_pivot(step(artist_.pivot(), 2), now, d);
         break;
     case PageId::History:
-        history_.switch_pivot(history_.pivot() + d, now);
+        history_.switch_pivot(step(history_.pivot(), 2), now, d);
         break;
     case PageId::Eq:
-        eq_.switch_pivot(eq_.pivot() + d, now);
+        eq_.switch_pivot(step(eq_.pivot(), eq_.pivots()), now, d);
         break;
     case PageId::Bt: {
         int was = bt_page_.pivot();
-        bt_page_.switch_pivot(was + d, now);
+        bt_page_.switch_pivot(step(was, bt_page_.pivots()), now, d);
         if (was != BtPage::Eq && bt_page_.pivot() == BtPage::Eq)
             eqs_.relist(card_mounted());
         break;
     }
     case PageId::UsbDac: {
         int was = usb_dac_page_.pivot();
-        usb_dac_page_.switch_pivot(was + d, now);
+        usb_dac_page_.switch_pivot(step(was, usb_dac_page_.pivots()), now, d);
         if (was != UsbDacPage::Eq && usb_dac_page_.pivot() == UsbDacPage::Eq)
             eqs_.relist(card_mounted());
         break;
     }
     case PageId::Settings:
-        settings_.switch_pivot(settings_.pivot() + d, now);
+        settings_.switch_pivot(step(settings_.pivot(), (int)SettingsPage::Pivot::Count), now, d);
         break;
     case PageId::Wifi:
         if (!wifi_page_.starting())
-            wifi_page_.switch_pivot(wifi_page_.pivot() + d, now);
+            wifi_page_.switch_pivot(step(wifi_page_.pivot(), WifiPage::Saved + 1), now, d);
         break;
     case PageId::Service:
-        svc_page_.switch_pivot(svc_page_.pivot() + d, now);
+        svc_page_.switch_pivot(step(svc_page_.pivot(), svc_page_.pivots()), now, d);
         break;
     case PageId::SvcArtist:
-        svc_artist_.switch_pivot(svc_artist_.pivot() + d, now);
+        svc_artist_.switch_pivot(step(svc_artist_.pivot(), 2), now, d);
         break;
     default:
         return false;
@@ -47156,7 +47157,7 @@ bool App::shot_album_lag() const
 }
 #endif
 
-bool App::pivot_key(const Event& e, int64_t now)
+bool App::pivot_key(const Event& e, int64_t now, bool loop)
 {
     if (board::kKeyMap == board::KeyMap::Icons || (e.kind != Ev::Prev && e.kind != Ev::Next) || over_ != Over::None ||
         storage_ || np_phase(shown_at(e.pressed()).phase))
@@ -47166,7 +47167,7 @@ bool App::pivot_key(const Event& e, int64_t now)
         home_pan(d, now);
         return true;
     }
-    return phase_ == Phase::Page && pivot_page(top()) && switch_pivot_of(top(), d, now);
+    return phase_ == Phase::Page && pivot_page(top()) && switch_pivot_of(top(), d, now, loop);
 }
 
 bool App::dac_held() const { return in_stack(PageId::UsbDac) || usb_dac_scope(); }
@@ -47405,54 +47406,40 @@ bool App::swipe_can_act(Swipe s) const
         return d > 0 ? qp_front_ : !qp_front_ && prefs().quickplay;
     if (phase_ != Phase::Page || !pivot_page(top()))
         return false;
-    int p = 0, n = 0;
+    int n = 0;
     switch (top()) {
     case PageId::Hub:
     case PageId::Search:
     case PageId::Books:
-        p = hub_at(top()).pivot();
         n = hub_at(top()).pivots();
         break;
     case PageId::Artist:
-        p = artist_.pivot();
-        n = 2;
-        break;
     case PageId::History:
-        p = history_.pivot();
+    case PageId::SvcArtist:
         n = 2;
         break;
     case PageId::Eq:
-        p = eq_.pivot();
         n = eq_.pivots();
         break;
     case PageId::Bt:
-        p = bt_page_.chrome().active();
         n = bt_page_.pivots();
         break;
     case PageId::UsbDac:
-        p = usb_dac_page_.pivot();
         n = usb_dac_page_.pivots();
         break;
     case PageId::Settings:
-        p = settings_.pivot();
         n = (int)SettingsPage::Pivot::Count;
         break;
     case PageId::Wifi:
-        p = wifi_page_.pivot();
         n = WifiPage::Saved + 1;
         break;
     case PageId::Service:
-        p = svc_page_.pivot();
         n = svc_page_.pivots();
-        break;
-    case PageId::SvcArtist:
-        p = svc_artist_.pivot();
-        n = 2;
         break;
     default:
         return false;
     }
-    return p + d >= 0 && p + d < n;
+    return n >= 2;
 }
 
 void App::swipe_act(Swipe s, int64_t now)

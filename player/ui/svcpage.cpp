@@ -731,9 +731,12 @@ void SvcPage::search(const std::string& query, int64_t now)
     bind(search_pivot_, now, 0);
 }
 
-void SvcPage::switch_pivot(int p, int64_t now)
+void SvcPage::switch_pivot(int p, int64_t now, int dir)
 {
-    p = std::clamp(p, 0, std::max(0, chrome_.pivots() - 1));
+    int n = chrome_.pivots();
+    if (n <= 1)
+        return;
+    p = std::clamp(p, 0, n - 1);
     if (p == pivot_ || mode_ == Mode::Album)
         return;
     bool ready = scratch_.px && motion_.prepared(pane_stamp());
@@ -742,9 +745,10 @@ void SvcPage::switch_pivot(int p, int64_t now)
     if (scratch_.px && !ready)
         leave(now);
     pane().scroll().land();
-    int dir = p > pivot_ ? 1 : -1;
+    if (dir == 0)
+        dir = loop_dir(pivot_, p, n);
     pivot_ = p;
-    chrome_.switch_to(p, now);
+    chrome_.switch_to(p, now, dir);
     if (scratch_.px)
         motion_.begin(now, dir);
     if (mode_ == Mode::Artist && rows_[p].count() == 0)
@@ -1504,7 +1508,7 @@ DetailPage::Act SvcPage::event(const Event& e, int64_t now)
         }
         int pv = chrome_.pivot_hit(touch_x_, touch_y_);
         if (pv >= 0) {
-            switch_pivot(pv, now);
+            switch_pivot(pv, now, 1);
             return Act::None;
         }
         if (chrome_.header_hit(touch_x_, touch_y_))

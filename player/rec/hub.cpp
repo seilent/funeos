@@ -644,7 +644,7 @@ void HubPage::cancel_touch()
         dirty_ = true;
 }
 
-bool HubPage::switch_pivot(Pivot p, int64_t now)
+bool HubPage::switch_pivot(Pivot p, int64_t now, int dir)
 {
     if (form_ != Form::Hub || over_ || paging(now) || !shown(p))
         return false;
@@ -657,7 +657,8 @@ bool HubPage::switch_pivot(Pivot p, int64_t now)
         leave(now);
     int from = (int)(std::find(shown_.begin(), shown_.end(), active_) - shown_.begin());
     int to = (int)(std::find(shown_.begin(), shown_.end(), p) - shown_.begin());
-    int dir = to > from ? 1 : -1;
+    if (dir == 0)
+        dir = loop_dir(from, to, (int)shown_.size());
     active_ = p;
     std::vector<int> l = shown_items(p);
     if (!l.empty()) {
@@ -668,7 +669,7 @@ bool HubPage::switch_pivot(Pivot p, int64_t now)
     }
     scroll_to_focus();
     cancel_touch();
-    chrome_.switch_to(to, now);
+    chrome_.switch_to(to, now, dir);
     motion_.begin(now, dir, carried);
     dirty_ = true;
     return true;
@@ -699,9 +700,10 @@ int HubPage::pivot_drag(const Event& e, int64_t now)
     }
     Swipe s = swipe_.up(e.x, e.y, e.ms, e.bare_lift);
     auto it = std::find(shown_.begin(), shown_.end(), active_);
-    int at = (int)(it - shown_.begin()) + (s == Swipe::Left ? 1 : -1);
-    bool turn = (s == Swipe::Left || s == Swipe::Right) && it != shown_.end() && at >= 0 && at < (int)shown_.size();
-    if (!turn || !switch_pivot(shown_[(size_t)at], now)) {
+    int sn = (int)shown_.size(), d = s == Swipe::Left ? 1 : -1;
+    int at = it != shown_.end() ? (int)((it - shown_.begin() + d + sn) % sn) : -1;
+    bool turn = (s == Swipe::Left || s == Swipe::Right) && at >= 0 && sn >= 2;
+    if (!turn || !switch_pivot(shown_[(size_t)at], now, d)) {
         motion_.release(now);
         cancel_touch();
     }
@@ -721,7 +723,7 @@ void HubPage::step_focus(int dir, int64_t now)
     if (it == shown_.end() || at < 0 || at >= (int)shown_.size())
         return;
     Pivot p = shown_[(size_t)at];
-    if (!switch_pivot(p, now))
+    if (!switch_pivot(p, now, dir))
         return;
     std::vector<int> in = shown_items(p);
     if (dir < 0 && !in.empty()) {
@@ -1027,11 +1029,12 @@ int HubPage::event(const Event& e, int64_t now)
         if (!tap) {
             if (page && edge == Gesture::Edge::Left && s == Swipe::Right) {
                 back(now);
-            } else if (!page && (s == Swipe::Left || s == Swipe::Right)) {
+            } else if (!page && (s == Swipe::Left || s == Swipe::Right) && shown_.size() >= 2) {
                 auto it = std::find(shown_.begin(), shown_.end(), active_);
-                int at = (int)(it - shown_.begin()) + (s == Swipe::Left ? 1 : -1);
-                if (it != shown_.end() && at >= 0 && at < (int)shown_.size())
-                    switch_pivot(shown_[(size_t)at], now);
+                int sn = (int)shown_.size(), d = s == Swipe::Left ? 1 : -1;
+                int at = it != shown_.end() ? (int)((it - shown_.begin() + d + sn) % sn) : -1;
+                if (at >= 0)
+                    switch_pivot(shown_[(size_t)at], now, d);
             }
             return -1;
         }
@@ -1073,7 +1076,7 @@ int HubPage::event(const Event& e, int64_t now)
             if (shown_[(size_t)pv] == active_ && !top.empty())
                 move_focus(top[0], now);
             else
-                switch_pivot(shown_[(size_t)pv], now);
+                switch_pivot(shown_[(size_t)pv], now, 1);
             return -1;
         }
         return activate(row_hit(down_x_, down_y_), now);

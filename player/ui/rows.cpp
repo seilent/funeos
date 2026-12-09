@@ -139,6 +139,12 @@ bool draw_clipped(Canvas& c, Fonts& f, const TextStyle& st, const std::string& s
     return ok;
 }
 
+int loop_dir(int from, int to, int n)
+{
+    int fwd = n > 0 ? ((to - from) % n + n) % n : 0;
+    return fwd <= n - fwd ? 1 : -1;
+}
+
 void Chrome::measure(Fonts& f, const char* word, std::vector<const char*> pivots)
 {
     word_ = word;

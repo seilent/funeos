@@ -20,6 +20,7 @@ namespace fd {
 
 bool draw_clipped(Canvas& c, Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,
                   const Zoom& z, uint32_t color);
+int loop_dir(int from, int to, int n);
 
 struct ChromePart {
     int dx64 = 0, dy = 0;

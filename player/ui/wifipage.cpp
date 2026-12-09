@@ -293,7 +293,7 @@ void WifiPage::cancel_touch()
     list_.cancel();
 }
 
-void WifiPage::switch_pivot(int p, int64_t now)
+void WifiPage::switch_pivot(int p, int64_t now, int dir)
 {
     p = std::clamp(p, (int)Networks, (int)Saved);
     if (p == pivot_)
@@ -316,13 +316,14 @@ void WifiPage::switch_pivot(int p, int64_t now)
         leave(now);
     else
         from_thumb_ = thumb(now);
-    int dir = p > pivot_ ? 1 : -1;
+    if (dir == 0)
+        dir = loop_dir(pivot_, p, Saved + 1);
     pivot_ = p;
     fade_.show(now);
     build(now);
     list_.set_focus(0, 0, now, false);
     list_.scroll().set(0);
-    chrome_.switch_to(p, now);
+    chrome_.switch_to(p, now, dir);
     motion_.begin(now, dir);
     dirty_ = true;
 }
@@ -752,7 +753,7 @@ WifiPage::Act WifiPage::event(const Event& e, int64_t now)
         if (pv == pivot_ && list_.to_top(now))
             dirty_ = true;
         else if (pv >= 0)
-            switch_pivot(pv, now);
+            switch_pivot(pv, now, 1);
         return Act::None;
     }
     default:

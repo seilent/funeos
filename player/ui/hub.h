@@ -162,7 +162,7 @@ public:
     std::vector<uint32_t> shot_art_albums();
 #endif
     bool letter_tile(int row, Rect& r);
-    void switch_pivot(int p, int64_t now);
+    void switch_pivot(int p, int64_t now, int dir = 0);
     void pivot_prepare(int64_t now);
     void keep_leave(int64_t now);
     void pivot_drop() { land(); }

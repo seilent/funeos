@@ -724,11 +724,11 @@ void SettingsPage::to_top(int64_t now)
     dirty_ = true;
 }
 
-void SettingsPage::switch_pivot(int p, int64_t now)
+void SettingsPage::switch_pivot(int p, int64_t now, int dir)
 {
     p = std::clamp(p, 0, (int)Pivot::Count - 1);
     if (p == kDropped)
-        p = std::clamp(p + (p > pivot_ ? 1 : -1), 0, (int)Pivot::Count - 1);
+        p = std::clamp(p + (dir != 0 ? dir : (p > pivot_ ? 1 : -1)), 0, (int)Pivot::Count - 1);
     if (p == pivot_)
         return;
     bool ready = scratch_.px && motion_.prepared(pane_stamp());
@@ -744,9 +744,10 @@ void SettingsPage::switch_pivot(int p, int64_t now)
         leave(now);
     else
         from_thumb_ = thumb(now);
-    int dir = p > pivot_ ? 1 : -1;
+    if (dir == 0)
+        dir = loop_dir(shown_of(pivot_), shown_of(p), chrome_.pivots());
     show_pivot(p, now);
-    chrome_.switch_to(shown_of(p), now);
+    chrome_.switch_to(shown_of(p), now, dir);
     motion_.begin(now, dir);
 }
 
@@ -2065,7 +2066,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
             if (pv == pivot_ && !live)
                 to_top(now);
             else if (pv >= 0)
-                switch_pivot(pv, now);
+                switch_pivot(pv, now, 1);
             return live ? Act::Changed : Act::None;
         }
         if (!focusable(down_row_))

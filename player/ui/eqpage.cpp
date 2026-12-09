@@ -62,9 +62,12 @@ void EqPage::land()
     dirty_ = true;
 }
 
-void EqPage::switch_pivot(int p, int64_t now)
+void EqPage::switch_pivot(int p, int64_t now, int dir)
 {
-    p = std::clamp(p, 0, pivots() - 1);
+    int n = pivots();
+    if (n <= 1)
+        return;
+    p = std::clamp(p, 0, n - 1);
     if (p == pivot_)
         return;
     bool ready = scratch_.px && motion_.prepared(pane_stamp());
@@ -82,10 +85,11 @@ void EqPage::switch_pivot(int p, int64_t now)
         leave(now);
     else
         from_thumb_ = thumb(now);
-    int dir = p > pivot_ ? 1 : -1;
+    if (dir == 0)
+        dir = loop_dir(pivot_, p, n);
     pivot_ = p;
     fade_.show(now);
-    chrome().switch_to(p, now);
+    chrome().switch_to(p, now, dir);
     motion_.begin(now, dir);
     dirty_ = true;
 }
@@ -304,7 +308,7 @@ EqPage::Act EqPage::event(const Event& e, int64_t now)
         if (pv == pivot_)
             q.to_top(now);
         else
-            switch_pivot(pv, now);
+            switch_pivot(pv, now, 1);
         return Act::None;
     }
     return chrome().header_hit(x, y) ? Act::Back : Act::None;

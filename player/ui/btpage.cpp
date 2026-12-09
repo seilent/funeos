@@ -470,9 +470,12 @@ void BtPage::to_top(int64_t now)
         dirty_ = true;
 }
 
-void BtPage::switch_pivot(int p, int64_t now)
+void BtPage::switch_pivot(int p, int64_t now, int dir)
 {
     if (board::kHosted)
+        return;
+    int n = pivots();
+    if (n <= 1)
         return;
     p = std::clamp(p, (int)Phone, (int)Settings);
     if (p == pivot_)
@@ -496,14 +499,15 @@ void BtPage::switch_pivot(int p, int64_t now)
         leave(now);
     else
         from_thumb_ = thumb(now);
-    int dir = p > pivot_ ? 1 : -1;
+    if (dir == 0)
+        dir = loop_dir(pivot_, p, n);
     pivot_ = p;
     fade_.show(now);
     if (p == Headphones) {
         list_.set_focus(0, 0, now, false);
         list_.scroll().set(0);
     }
-    chrome_.switch_to(p, now);
+    chrome_.switch_to(p, now, dir);
     motion_.begin(now, dir);
     dirty_ = true;
 }
@@ -1086,7 +1090,7 @@ BtPage::Act BtPage::eq_event(const Event& e, int64_t now)
     if (pv == pivot_ && !m_.switching && !starting())
         eq_.to_top(now);
     else if (pv >= 0 && !m_.switching && !starting())
-        switch_pivot(pv, now);
+        switch_pivot(pv, now, 1);
     return Act::None;
 }
 
@@ -1233,7 +1237,7 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             if (pv == pivot_)
                 to_top(now);
             else
-                switch_pivot(pv, now);
+                switch_pivot(pv, now, 1);
             return Act::None;
         }
         if (pivot_ == Phone) {

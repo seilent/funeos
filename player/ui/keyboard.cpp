@@ -439,8 +439,8 @@ void Keyboard::set_palette(const KbPalette* p)
 KbPalette Keyboard::colors() const
 {
     return pal_on_ ? pal_
-                   : KbPalette{tok::color_bgElevated, tok::color_tile, tok::color_tilePressed, kWhite, kWhite,
-                               tok::color_border, accent(ui_scheme()), kWhite};
+                   : KbPalette{tok::color_bgElevated, tok::color_tile, tok::color_tilePressed, kWhite, kWhite, kWhite,
+                               accent(ui_scheme()), kWhite};
 }
 
 void Keyboard::set_canvas(fx w, fx h)
@@ -1141,13 +1141,15 @@ void Keyboard::draw_field(Canvas& c, Fonts& f, bool bare)
     KbPalette p = colors();
     Rect field = px_rect(fk);
     int x0 = field.x0, x1 = field.x1, y0 = field.y0, y1 = field.y1;
-    border(c, field, px(tok::kb_fieldBorder), p.field, alpha256(tok::alpha_full));
+    search_box_frame(c, field, p.field);
     if (bare)
         return;
-    TextStyle ts = role::listPrimary.style();
+    Role tr = role::listPrimary;
+    tr.size = tok::kb_fieldText;
+    TextStyle ts = tr.style();
     ts.tcase = Case::Mixed;
-    int pad = px(tok::kb_fieldPad);
-    int box_top = px(fk.y + tok::kb_fieldPad), base = box_top + f.ascent(ts.px);
+    int pad = px(tok::searchBoxInset);
+    int box_top = y0 + (y1 - y0 - f.ascent(ts.px) - f.descent(ts.px)) / 2, base = box_top + f.ascent(ts.px);
     int right = x1 - pad;
     const char* word = password()                       ? (hidden_ ? "show" : "hide")
                        : number() && !req_.unit.empty() ? req_.unit.c_str()
@@ -1182,8 +1184,8 @@ void Keyboard::draw_field(Canvas& c, Fonts& f, bool bare)
     Rect clip{left, y0, right, y1};
     const std::string& hint = req_.hint.empty() ? req_.title : req_.hint;
     if (shown.empty())
-        draw_clipped(c, f, ts, hint, (left + cw + px(tok::qpGutter)) * 64, base, alpha256(tok::alpha_low), clip, {},
-                     p.dim);
+        draw_clipped(c, f, ts, hint, (left + cw + px(tok::qpGutter)) * 64, base, alpha256(tok::alpha_full), clip, {},
+                     p.key_text);
     else
         draw_clipped(c, f, ts, shown, x64, base, alpha256(tok::alpha_full), clip, {}, p.key_text);
     int cx = (x64 + w) / 64, box_bottom = box_top + f.ascent(ts.px) + f.descent(ts.px);

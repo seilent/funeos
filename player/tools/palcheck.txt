@@ -115,8 +115,8 @@ ui/hud.cpp|op->rgb = kWhite;|1
 ui/hud.cpp|c.blend(l.strip, tok::color_black, l.scrim);|1
 ui/hud.cpp|owed = !f.draw(c, rs, seek_left_.c_str(), lx - r.x0 * 64, base - r.y0, kWhite, 256);|1
 ui/hud.cpp|owed = !f.draw(c, rs, seek_right_.c_str(), rx - r.x0 * 64, base - r.y0, kWhite, 256) || owed;|1
-ui/keyboard.cpp|: KbPalette{tok::color_bgElevated, tok::color_tile, tok::color_tilePressed, kWhite, kWhite,|1
-ui/keyboard.cpp|tok::color_border, accent(ui_scheme()), kWhite};|1
+ui/keyboard.cpp|: KbPalette{tok::color_bgElevated, tok::color_tile, tok::color_tilePressed, kWhite, kWhite, kWhite,|1
+ui/keyboard.cpp|accent(ui_scheme()), kWhite};|1
 ui/keyboard.cpp|c.fill(r, kWhite);|1
 ui/keyboard.cpp|drawn = centered(c, f, *ts, t, r, kWhite, 256) && drawn;|1
 ui/keyboard.cpp|c.fill(e, kWhite);|1
@@ -206,7 +206,7 @@ ui/rows.cpp|ok = draw_clipped(c, f, ss, r.secondary, x64, sb, alpha256(sr.alpha)
 ui/rows.cpp|ok = draw_clipped(c, f, ss, r.album, x64 + r.album_x64, sb, alpha256(sr.alpha), sub, {}, kWhite) && ok;|1
 ui/rows.cpp|ok = f.draw(c, ts, r.primary.c_str(), x64, base, r.accent ? accent(ui_scheme()) : kWhite,|1
 ui/rows.cpp|kWhite) &&|1
-ui/rows.cpp|c.blend(in, kWhite, alpha256(tok::searchBoxFillAlpha));|1
+ui/rows.cpp|search_box_frame(c, in.grow(w), kWhite);|1
 ui/rows.cpp|return draw_clipped(c, f, t.st, t.s, t.x64, t.base, alpha256(alpha), clip, {}, kWhite) && ok;|1
 ui/rows.cpp|draw_centered(c, g.glyph(kWifiParts[i], size), cx, cy, kWhite,|1
 ui/rows.cpp|draw_centered(c, g.glyph(n, size, scale), cx, cy, kWhite, a);|1

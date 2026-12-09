@@ -908,13 +908,22 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     return ok;
 }
 
+void search_box_frame(Canvas& c, Rect box, uint32_t rgb)
+{
+    int w = px(tok::searchBoxBorder), a = alpha256(tok::searchBoxBorderAlpha);
+    Rect in = box.grow(-w);
+    c.blend(in, rgb, alpha256(tok::searchBoxFillAlpha));
+    for (Rect q : {Rect{box.x0, box.y0, box.x1, in.y0}, Rect{box.x0, in.y1, box.x1, box.y1},
+                   Rect{box.x0, in.y0, in.x0, in.y1}, Rect{in.x1, in.y0, box.x1, in.y1}})
+        c.blend(q, rgb, a);
+}
+
 bool draw_search_box(Canvas& c, Fonts& f, const std::string& query, int top, fx l, fx r, fx alpha, PressGlow* glow,
                      int64_t now)
 {
     int w = px(tok::searchBoxBorder);
     Rect in{px(l) + w, top + w, px(r) - w, top + px(tok::searchBoxH) - w};
-    c.blend(in, kWhite, alpha256(tok::searchBoxFillAlpha));
-    ring(c, in, w, alpha256(tok::searchBoxBorderAlpha));
+    search_box_frame(c, in.grow(w), kWhite);
     GlowText t;
     Rect clip;
     search_glow_text(f, query, top, l, r, t, clip);

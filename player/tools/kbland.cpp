@@ -328,7 +328,7 @@ int check(Fonts& fonts)
         return bad;
     }
     int gap = px64 - px(fx_int(240) - tok::edge - tok::kb_keyW) * 64;
-    int right = (px(fx_int(128)) - px(tok::kb_fieldPad)) * 64;
+    int right = (px(fx_int(128)) - px(tok::searchBoxInset)) * 64;
     for (bool on : {true, false}) {
         hide(kb, on);
         if (!word_at(kb, fonts, lx64, lw64) || lx64 + lw64 != right || lx64 - px(tl) * 64 < gap)

@@ -643,8 +643,7 @@ searchBoxBorderAlpha 0.19 alpha
 searchBoxFillAlpha 0.1 alpha
 kb.fieldTop 16 u
 kb.fieldH 37 u
-kb.fieldPad 10 u
-kb.fieldBorder 1 u
+kb.fieldText 24.3 u
 kb.cursorW 2 u
 kb.keyW 50.5 u
 kb.keyH 79.25 u

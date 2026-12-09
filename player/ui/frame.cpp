@@ -3843,10 +3843,10 @@ Rect damage_of(const Frame& prev, const Frame& next, const FrameSources& src, Wa
         out->n = 0;
         out->whole = false;
     }
+    constexpr uint32_t marks = kFrameFull | kFrameRest | kFrameEnd;
     if (prev.n == 0 || prev.ground != next.ground || (next.flags & kFrameFull) || prev.over_cap || next.over_cap ||
         prev.over_depth || next.over_depth || prev.phase != next.phase || prev.over != next.over ||
-        (prev.flags & ~kFrameFull) != (next.flags & ~kFrameFull) || frame_over_scratch(prev) ||
-        frame_over_scratch(next))
+        (prev.flags & ~marks) != (next.flags & ~marks) || frame_over_scratch(prev) || frame_over_scratch(next))
         return whole();
     if (!walk(prev, 0, prev.n, pws) || !walk(next, 0, next.n, nws))
         return whole();

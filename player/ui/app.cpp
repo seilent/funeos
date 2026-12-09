@@ -46790,7 +46790,7 @@ Thumb App::rest_thumb(PageId id, int64_t now)
 Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv)
 {
     uint32_t bg = palette(ui_scheme()).bg;
-    f.reset(bg, "rest", (int)phase_, (int)over_, kFrameParts);
+    f.reset(bg, "rest", (int)phase_, (int)over_, kFrameParts | kFrameRest);
     rest_flat_ = !page_gradient(id);
     if (!rest_flat_)
         if (Op* o = f.add(OpKind::Strip, 1)) {

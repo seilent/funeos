@@ -16,6 +16,9 @@ namespace {
 
 constexpr int ms_of(fx t) { return t >> kFxBits; }
 
+Buffer glow_buf(0, 0);
+Coverage glow_src, glow_dil;
+
 }
 
 void ListView::attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collapse)
@@ -689,18 +692,22 @@ bool PressGlow::build(Fonts& f, const std::vector<GlowText>& t, Rect clip, const
     }
     Rect zc = z.rect(clip);
     box = z.rect(box).grow(1).intersect(zc);
-    mask_ = Coverage{};
+    mask_.w = mask_.h = 0;
+    mask_.rot.clear();
     if (box.empty())
         return true;
     box = box.grow(d);
-    Buffer b(box.x1 - box.x0, box.y1 - box.y0);
+    Buffer& b = glow_buf;
+    b.w = box.x1 - box.x0;
+    b.h = box.y1 - box.y0;
+    b.pix.assign((size_t)b.w * b.h, Buffer::T{});
     Canvas bc(b.surface());
     bc.set_clip(Rect{zc.x0 - box.x0, zc.y0 - box.y0, zc.x1 - box.x0, zc.y1 - box.y0}.intersect(bc.clip()));
     Zoom bz{z.s, z.x64 - box.x0 * 64, z.y64 - box.y0 * 64};
     bool ok = true;
     for (const GlowText& l : t)
         ok = f.draw(bc, l.st, l.s.c_str(), l.x64 - box.x0 * 64, l.base - box.y0, kWhite, 256, bz) && ok;
-    Coverage src, dil;
+    Coverage &src = glow_src, &dil = glow_dil;
     src.w = b.w;
     src.h = b.h;
     src.rot.resize((size_t)src.w * src.h);

@@ -20,6 +20,11 @@ constexpr int kBoxDivMax = 31;
 
 std::atomic<uint32_t> div_passes{0};
 
+struct CoverScratch {
+    std::vector<uint8_t> a, b, line;
+};
+CoverScratch cover_scratch;
+
 const GlyphPath kGlyphs[] = {
     {"back", false, "M 28 16 L 5 16 M 14 7 L 5 16 L 14 25"},
     {"play", true, "M 9 5 L 27 16 L 9 27 Z"},
@@ -495,7 +500,9 @@ void glow_coverage(const Coverage& src, int grow, Coverage& out, int hole, int r
     out.rot.assign((size_t)std::max(0, w) * std::max(0, h), 0);
     if (src.w <= 0 || grow <= 0)
         return;
-    std::vector<uint8_t> a((size_t)w * h, 0), b((size_t)w * h, 0);
+    std::vector<uint8_t> &a = cover_scratch.a, &b = cover_scratch.b;
+    a.assign((size_t)w * h, 0);
+    b.assign((size_t)w * h, 0);
     for (int y = 0; y < src.h; y++)
         for (int x = 0; x < src.w; x++)
             a[(size_t)(y + grow) * w + x + grow] = src.rot[src.index(x, y)];
@@ -548,7 +555,10 @@ void dilate_coverage(const Coverage& src, int r, Coverage& out)
     if (src.w <= 0 || src.h <= 0 || r <= 0)
         return;
     int w = src.w, h = src.h, k = 2 * r + 1, lw = w + 2 * r, lh = h + 2 * r;
-    std::vector<uint8_t> a((size_t)w * h), b((size_t)w * h), line((size_t)lw, 0);
+    std::vector<uint8_t> &a = cover_scratch.a, &b = cover_scratch.b, &line = cover_scratch.line;
+    a.assign((size_t)w * h, 0);
+    b.assign((size_t)w * h, 0);
+    line.assign((size_t)lw, 0);
     uint8_t* p = line.data();
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++)

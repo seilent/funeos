@@ -32616,7 +32616,8 @@ void App::np_home_step(Presenter&)
 
 bool App::np_page_ready() const
 {
-    if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ || over_ != Over::None || off_ || move_.live() || stack_.empty())
+    if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ || over_ != Over::None || off_ || move_.live() || stack_.empty() ||
+        lock_shown_)
         return false;
     if (phase_ == Phase::Np)
         return np_over_page();
@@ -41448,13 +41449,15 @@ void App::jump_release()
 
 void App::jump_rest(int64_t now)
 {
-    if (jrest_on_ && over_ != Over::Jump && (off_ || phase_ != Phase::Page || stack_.empty() || top() != jrest_page_))
+    if (jrest_on_ && over_ != Over::Jump &&
+        (off_ || po_ || storage_ || phase_ != Phase::Page || stack_.empty() || top() != jrest_page_))
         jump_release();
     bool up = over_ == Over::Jump && !over_moving_ && !jump_.moving() && !jump_.dragging();
     bool closed = over_ == Over::None && jump_opens();
     const ThumbFade* fade = stack_.empty() ? nullptr : page_fade(top());
     if ((!up && !closed) || move_.live() || press_from_ != PressFrom::None || touch_down_ || nav_on() || lock_shown_ ||
-        saver_.shown() || kbd_.active() || animating(false) || (fade && fade->fading(now)) || backend_.rest_spent())
+        saver_.shown() || kbd_.active() || animating(false) || (fade && fade->fading(now)) || backend_.rest_spent() ||
+        po_ || storage_)
         return;
     if (closed)
         jump_coming(now);

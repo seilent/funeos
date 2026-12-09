@@ -358,6 +358,15 @@ struct GpuSpan {
     SlotDamage damage() const { return SlotDamage{this, span, bands, base}; }
 };
 
+struct MasterSpan {
+    const FrameSources* src = nullptr;
+    uint16_t layer = 0;
+    Rect at, slot;
+    static bool span(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect& out);
+    static int bands(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect* out, int cap);
+    SlotDamage damage() const { return SlotDamage{this, span, bands, nullptr}; }
+};
+
 struct GpuMix {
     uint16_t layer[kGlSrcs] = {};
     uint32_t ver[kGlSrcs] = {};

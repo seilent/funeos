@@ -1758,7 +1758,8 @@ void plan_run(const Frame& f, const FrameSources& src, const FrameScratch& sc, c
     pl.bound = n == 2 && sc.bound && std::is_same_v<LiveF, R565> &&
                keyed_cover(f.ops[first], pl.ql[0], full, f.ground) &&
                keyed_cover(f.ops[first + 1], pl.ql[1], full, f.ground);
-    if (!pl.bound)
+    bool one = n == 1 && sc.bound && std::is_same_v<LiveF, R565>;
+    if (!pl.bound && !one)
         return;
     fx keys[2][3] = {};
     int nk = 0;

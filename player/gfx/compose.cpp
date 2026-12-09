@@ -3714,6 +3714,7 @@ struct Lane565 {
     Join565 jn{Mix565(0, 0, 0, 0, 0), Mix565(0, 0, 0, 0, 0), 0, 0, 0, nullptr};
     SplitJoin sj{Split5{0}, Split5{0}, Mix565(0, 0, 0, 0, 0)};
     InkSegs ks;
+    PairMemo pm;
     int ya = 0, yb = 0, sy = -1;
 
     [[gnu::always_inline]] bool at(int y)
@@ -3735,6 +3736,26 @@ union LaneSlot {
     LaneSlot() {}
 };
 
+[[gnu::section(".saverstart.lay565")]]
+void lay565(uint16_t* d, Lane565& l)
+{
+    MaskedPx<R565>& px = l.jn.mp;
+    int a = std::clamp(l.b->a, 0, 256), lw = l.b->s.w;
+    for (int e = 0; e < l.ks.ns; e++) {
+        const int* s = l.ks.seg + 3 * e;
+        if (!s[2]) {
+            if (px.q)
+                span565<true>(d, l.jn.v, l.jn.m, l.jn.mx, 0, lw, s[0], s[1], px, l.pm);
+            else
+                span565<false>(d, l.jn.v, l.jn.m, l.jn.mx, 0, lw, s[0], s[1], px, l.pm);
+        } else if (px.q) {
+            solid565<1, false>(d, l.jn.v, l.jn.mx, 0, s[0], s[1], a, px.o5.a5);
+        } else {
+            solid565<0, false>(d, l.jn.v, l.jn.mx, 0, s[0], s[1], a, px.o5.a5);
+        }
+    }
+}
+
 [[gnu::section(".saverstart.run565")]]
 GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<R565, Rows>& g,
                       const GroundBandT<R565, Rows>* bands, int nb)
@@ -3742,21 +3763,11 @@ GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<
     GroundRunCount out;
     uint16_t key = pack565(g.key), ground = pack565(g.ground);
     int a1 = std::clamp(g.a[0], 0, 256), a2 = std::clamp(g.a[1], 0, 256), n = c.x1 - c.x0;
-    if (g.n == 1) {
-        Blend565 f1(ground, 256 - a1);
-        for (int y = c.y0; y < c.y1; y++) {
-            if (a1 >= 256)
-                copy_px(dst.row(y) + c.x0, g.s[0].row(y) + c.x0, n);
-            else
-                f1.span(dst.row(y) + c.x0, g.s[0].row(y) + c.x0, n);
-        }
-        return out;
-    }
     bool mixed = g.bound && a1 < 256, five = g.five && !g.keyed && g.bound && a1 >= 256 && a2 > 0 && a2 < 256;
     Run565 k(g.keyed ? key : kNoKey565, ground, a1, a2, mixed);
     int w1 = mixed ? run_w1(a1, a2) : 256 - a2, nl = 0, ord[kGroundLanes] = {};
     LaneSlot ln[kGroundLanes];
-    for (int i = 0; g.bound && i < nb && nl < kGroundLanes; i++) {
+    for (int i = 0; (g.bound || g.n == 1) && i < nb && nl < kGroundLanes; i++) {
         const GroundBandT<R565, Rows>& b = bands[i];
         int ba = std::clamp(b.a, 0, 256), wb = 8 * alpha5(ba), s = 256 - wb;
         Rect bc = b.clip.intersect(c), bs = b.src.intersect(b.s.rect());
@@ -3789,6 +3800,22 @@ GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<
             ord[o] = ord[o - 1];
         ord[o] = nl - 1;
         out.joined += (uint32_t)(yb - ya);
+    }
+    if (g.n == 1) {
+        Blend565 f1(ground, 256 - a1);
+        for (int y = c.y0; y < c.y1; y++) {
+            uint16_t* d = dst.row(y);
+            if (a1 >= 256)
+                copy_px(d + c.x0, g.s[0].row(y) + c.x0, n);
+            else
+                f1.span(d + c.x0, g.s[0].row(y) + c.x0, n);
+            for (int i = 0; i < nl; i++) {
+                Lane565& l = ln[ord[i]].l;
+                if (y >= l.ya && y < l.yb && l.at(y))
+                    lay565(d, l);
+            }
+        }
+        return out;
     }
     if (five) {
         Split5 f5{alpha5(a2)};

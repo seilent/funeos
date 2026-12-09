@@ -33,6 +33,9 @@ const char* const kKinds[] = {"internal", "gpt", "parts", "releases", "logs"};
 const char* const kShared[] = {"/sdcard/", "/storage/emulated/", "/data/media/"};
 const char* const kNvpMarks[] = {"nvp mid ", "nvp ser ", "nvp fpi "};
 const char* const kStockReads[] = {"read android ", "read bootimg ", "read tee1 ", "read tee2 "};
+const char* const kStockParts[] = {"bootloader", "boot", "dtbo", "vbmeta", "vendor", "system", "m4_os"};
+const char* const kUnitSums[] = {"parts done ", "internal done ", "gpt_written "};
+const char* const kChunkSums[] = {" sent ", " got ", " unit '"};
 #ifdef _WIN32
 const char* const kOwnWords[] = {"administrator", "default", "owner", "player", "public"};
 #else
@@ -58,6 +61,28 @@ bool is_sep(char c) { return c == '\\' || c == '/'; }
 bool bounded(const std::string& l, size_t at, size_t n)
 {
     return (!at || !word_char(l[at - 1])) && (at + n >= l.size() || !word_char(l[at + n]));
+}
+
+size_t stamp_end(const std::string& l)
+{
+    return l.size() > 21 && l[4] == '-' && l[10] == 'T' && l[19] == 'Z' && l[20] == ' ' ? 21 : 0;
+}
+
+bool stock_part(std::string_view n)
+{
+    for (const char* p : kStockParts) {
+        size_t k = strlen(p);
+        if (n.size() == k + 2 && n.compare(0, k, p) == 0 && n[k] == '_' && (n[k + 1] == 'a' || n[k + 1] == 'b'))
+            return true;
+    }
+    return false;
+}
+
+void mask_tail(std::string& l, size_t n, const char* mark)
+{
+    size_t at = l.rfind(' ') + 1;
+    if (l.size() - at == n && l.find_first_not_of("0123456789abcdef", at) == std::string::npos)
+        l.replace(at, n, mark);
 }
 
 size_t find_ci(const std::string& l, std::string_view low, size_t from)
@@ -135,14 +160,34 @@ std::string scrubbed(const std::string& line, const Scrub& s)
             if (e > b)
                 l.replace(b, e - b, "<nvp>");
         }
-    if (l.rfind("read ", 0) == 0) {
+    size_t s0 = stamp_end(l);
+    if (l.compare(s0, 5, "read ") == 0) {
         bool stock = false;
         for (const char* p : kStockReads)
-            stock = stock || l.rfind(p, 0) == 0;
-        size_t at = l.rfind(' ') + 1;
-        if (!stock && l.size() - at == 64 && l.find_first_not_of("0123456789abcdef", at) == std::string::npos)
-            l.replace(at, 64, "<sha256>");
+            stock = stock || l.compare(s0, strlen(p), p) == 0;
+        if (!stock)
+            mask_tail(l, 64, "<sha256>");
     }
+    if (l.rfind("item ", 0) == 0) {
+        size_t e = l.find(' ', 5);
+        if (e == std::string::npos || !stock_part(std::string_view(l).substr(5, e - 5)))
+            mask_tail(l, 32, "<md5>");
+    }
+    for (const char* p : kUnitSums)
+        if (l.compare(s0, strlen(p), p) == 0) {
+            mask_tail(l, 64, "<sha256>");
+            mask_tail(l, 32, "<md5>");
+        }
+    size_t bg = l.rfind(" begin ");
+    if (bg != std::string::npos && bg + 6 == l.rfind(' '))
+        mask_tail(l, 64, "<sha256>");
+    for (const char* m : kChunkSums)
+        for (size_t at = l.find(m); at != std::string::npos; at = l.find(m, at + 1)) {
+            size_t b = at + strlen(m);
+            if (b + 32 <= l.size() && bounded(l, b, 32) &&
+                l.find_first_not_of("0123456789abcdef", b) >= b + 32)
+                l.replace(b, 32, "<md5>");
+        }
 #ifdef _WIN32
     for (size_t at = find_ci(l, "\\users\\", 0); at != std::string::npos; at = find_ci(l, "\\users\\", at + 7)) {
         size_t b = at + 7, e = l.find('\\', b);
@@ -435,7 +480,7 @@ std::string write_log(const ReportIn& in, const std::string& dir, std::string& w
 
 std::string saved_line(const ReportIn& in, const std::string& path, const std::string& why)
 {
-    return "saved log: " + scrubbed(path.empty() ? why : path, scrub_of(in, ""));
+    return "saved log: " + scrubbed(path.empty() ? why : path.substr(path.find_last_of("\\/") + 1), scrub_of(in, ""));
 }
 
 ReportIn newest_log(const std::string& data, const std::string& version, size_t max_lines, Journal& j)

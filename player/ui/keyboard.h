@@ -30,12 +30,26 @@ struct KbPalette {
     uint32_t ground, key, key_pressed, key_text, dim, field, accent, pick_text;
 };
 
+struct KbFan {
+    struct Place {
+        fx x = 0, y = 0, side = 0;
+    };
+    fx down_x = 0, down_y = 0, row_y = 0;
+    fx x[4] = {};
+    KbDir dir[4] = {};
+    int n = 0;
+    Place place[2];
+    int8_t at[4] = {};
+    int8_t home = 0;
+};
+
 KbDir kb_dir(fx dx, fx dy);
 enum KbPage : int { KbLetters, KbKana, KbSymbols };
 
 uint32_t kb_char(int page, int digit, KbDir d);
 bool kb_find(uint32_t c, int& page, int& digit, KbDir& d);
 uint32_t kb_mark(uint32_t c);
+KbFan kb_fan(fx x, fx y, int n, fx w, fx bottom, bool cover);
 
 class Keyboard {
 public:

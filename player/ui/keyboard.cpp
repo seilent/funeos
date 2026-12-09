@@ -1,6 +1,7 @@
 #include "keyboard.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <iterator>
 
@@ -92,6 +93,162 @@ void centered(Canvas& c, Fonts& f, const TextStyle& ts, const std::string& s, Re
     c.set_clip(keep);
 }
 
+constexpr double kFanGrid = 2;
+
+struct FanSeg {
+    double ax, ay, bx, by;
+};
+
+struct FanBox {
+    double x0, y0, x1, y1;
+};
+
+struct FanSquare {
+    double side, x, y;
+};
+
+struct FanArea {
+    double w, b, cover;
+    const FanBox* cells;
+    int n;
+};
+
+double dbl(fx v) { return v / 65536.0; }
+
+fx fxd(double v) { return (fx)std::lround(v * 65536.0); }
+
+int cover_rows(const FanSeg& s, double c, int i, int rows)
+{
+    double xc = (i + 0.5) / kFanGrid, top = rows / kFanGrid;
+    auto disk = [&](double cx, double cy) {
+        double dx = xc - cx;
+        if (dx * dx < c * c)
+            top = std::min(top, cy - std::sqrt(c * c - dx * dx));
+    };
+    disk(s.ax, s.ay);
+    disk(s.bx, s.by);
+    double dx = s.bx - s.ax, dy = s.by - s.ay, len = std::hypot(dx, dy);
+    if (dx != 0) {
+        double nx = (dx > 0 ? dy : -dy) / len, ny = -std::fabs(dx) / len, x0 = s.ax + c * nx, x1 = s.bx + c * nx;
+        if (xc >= std::min(x0, x1) && xc <= std::max(x0, x1))
+            top = std::min(top, s.ay + c * ny + (xc - x0) * dy / dx);
+    }
+    int n = std::min(rows, (int)std::floor(kFanGrid * top + 0.5));
+    double lo = i / kFanGrid - c, hi = (i + 1) / kFanGrid + c, t0 = 0, t1 = 1;
+    if (dx != 0) {
+        t0 = std::max(0.0, std::min((lo - s.ax) / dx, (hi - s.ax) / dx));
+        t1 = std::min(1.0, std::max((lo - s.ax) / dx, (hi - s.ax) / dx));
+    } else if (s.ax < lo || s.ax >= hi) {
+        t0 = 1;
+        t1 = 0;
+    }
+    if (t0 <= t1)
+        n = std::min(n, (int)std::floor(kFanGrid * std::min(s.ay + t0 * dy, s.ay + t1 * dy)));
+    return std::max(n, 0);
+}
+
+int histo_side(const std::vector<int>& h)
+{
+    int n = (int)h.size(), best = 0;
+    std::vector<int> left(n), st;
+    for (int i = 0; i < n; i++) {
+        while (!st.empty() && h[st.back()] >= h[i])
+            st.pop_back();
+        left[i] = st.empty() ? -1 : st.back();
+        st.push_back(i);
+    }
+    st.clear();
+    for (int i = n - 1; i >= 0; i--) {
+        while (!st.empty() && h[st.back()] >= h[i])
+            st.pop_back();
+        int right = st.empty() ? n : st.back();
+        best = std::max(best, std::min(h[i], right - left[i] - 1));
+        st.push_back(i);
+    }
+    return best;
+}
+
+struct FanBest {
+    bool on = false;
+    double d = 0;
+    int y = 0, i = 0;
+};
+
+void fan_nearest(const std::vector<int>& h, int r0, int s, double kx, double ky, FanBest& best)
+{
+    int n = (int)h.size(), head = 0, tail = 0;
+    std::vector<int> q(n);
+    for (int j = 0; j < n; j++) {
+        while (tail > head && h[q[tail - 1]] >= h[j])
+            tail--;
+        q[tail++] = j;
+        int i = j - s + 1;
+        if (i < 0)
+            continue;
+        while (q[head] < i)
+            head++;
+        int m = h[q[head]];
+        if (m < s)
+            continue;
+        double cx = (i + s / 2.0) / kFanGrid, yt = kFanGrid * ky - s / 2.0;
+        for (int y : {(int)std::floor(yt), (int)std::floor(yt) + 1}) {
+            int yy = std::clamp(y, r0, r0 + m - s);
+            double cy = (yy + s / 2.0) / kFanGrid, d = (cx - kx) * (cx - kx) + (cy - ky) * (cy - ky);
+            if (!best.on || d < best.d || (d == best.d && (yy < best.y || (yy == best.y && i < best.i))))
+                best = {true, d, yy, i};
+        }
+    }
+}
+
+FanSquare free_square(const FanArea& a, const std::vector<FanSeg>& covers, const FanBox* shut, double kx, double ky)
+{
+    int gw = (int)std::ceil(a.w * kFanGrid), gh = (int)std::ceil(a.b * kFanGrid);
+    double g = dbl(tok::qpGutter);
+    std::vector<int> rows(gw, gh), top(gw), low(gw);
+    std::vector<uint8_t> boxed(gw, 0);
+    for (int i = 0; i < gw; i++)
+        for (const FanSeg& s : covers)
+            rows[i] = std::min(rows[i], cover_rows(s, a.cover, i, gh));
+    if (shut)
+        for (int i = std::max(0, (int)(kFanGrid * shut->x0)); i <= std::min(gw - 1, (int)(kFanGrid * shut->x1)); i++)
+            rows[i] = 0;
+    int b0 = gh, b1 = gh;
+    for (int k = 0; k < a.n; k++) {
+        const FanBox& c = a.cells[k];
+        b0 = (int)(kFanGrid * (c.y0 - g));
+        b1 = (int)(kFanGrid * (c.y1 + g));
+        for (int i = std::max(0, (int)(kFanGrid * (c.x0 - g))); i <= std::min(gw - 1, (int)(kFanGrid * (c.x1 + g)));
+             i++)
+            boxed[i] = 1;
+    }
+    b0 = std::max(b0, 0);
+    for (int i = 0; i < gw; i++) {
+        top[i] = boxed[i] ? std::min(rows[i], b0) : rows[i];
+        low[i] = std::max(0, rows[i] - b1 - 1);
+    }
+    int s = std::min(std::max(histo_side(top), histo_side(low)), (int)(kFanGrid * (2 * dbl(tok::kb_keyW) + g)));
+    FanBest best;
+    if (s > 0) {
+        fan_nearest(top, 0, s, kx, ky, best);
+        fan_nearest(low, b1 + 1, s, kx, ky, best);
+    }
+    if (!best.on)
+        return {0, kx, ky};
+    return {s / kFanGrid, (best.i + s / 2.0) / kFanGrid, (best.y + s / 2.0) / kFanGrid};
+}
+
+bool finger_on(double x, double y, const FanSquare& q, double b)
+{
+    double c = dbl(tok::kb_coverHalf + tok::qpGutter), h = q.side / 2, e = 1e-6;
+    double x0 = q.x - h, y0 = q.y - h, x1 = q.x + h, y1 = q.y + h;
+    double nx = std::clamp(x, x0, x1), ny = std::clamp(y, y0, y1);
+    if ((x - nx) * (x - nx) + (y - ny) * (y - ny) < c * c - e)
+        return true;
+    return x0 < x + c - e && x - c < x1 - e && y0 < b + dbl(tok::qpGutter) - e && y < y1 - e;
+}
+
+KbFan::Place place_of(const FanSquare& q) { return {fxd(q.x), fxd(q.y), fxd(q.side)}; }
+
 }
 
 KbDir kb_dir(fx dx, fx dy)
@@ -147,6 +304,73 @@ uint32_t kb_mark(uint32_t c)
             return p < end ? utf8_next(p, end) : head;
     }
     return c;
+}
+
+KbFan kb_fan(fx x, fx y, int n, fx w, fx bottom, bool cover)
+{
+    KbFan f;
+    f.down_x = x;
+    f.down_y = y;
+    f.n = n = std::clamp(n, 0, 4);
+    double kx = dbl(x), ky = dbl(y), hh = dbl(tok::kb_fieldH) / 2;
+    double reach = dbl(tok::kb_coverHalf + tok::qpGutter) + hh, row = std::max(ky - reach, hh);
+    double xs[4] = {};
+    for (int i = 0; i < n; i++)
+        xs[i] = kx + (i - (n - 1) / 2.0) * reach;
+    double slide = n ? std::max(0.0, hh - xs[0]) - std::max(0.0, xs[n - 1] - (dbl(w) - hh)) : 0;
+    FanBox cells[4] = {};
+    for (int i = 0; i < n; i++) {
+        xs[i] += slide;
+        cells[i] = {xs[i] - hh, row - hh, xs[i] + hh, row + hh};
+        f.x[i] = fxd(xs[i]);
+    }
+    f.row_y = fxd(row);
+    FanArea a{dbl(w), dbl(bottom), dbl(tok::kb_coverHalf + tok::qpGutter), cells, n};
+    std::vector<FanSeg> covers;
+    for (int i = 0; cover && i < n; i++) {
+        covers.push_back({kx, ky, xs[i], row});
+        if (i + 1 < n)
+            covers.push_back({xs[i], row, xs[i + 1], row});
+    }
+    FanSquare fixed = free_square(a, covers, nullptr, kx, ky);
+    f.place[0] = place_of(fixed);
+    fx cap = 2 * tok::kb_keyW + tok::qpGutter;
+    if (fx_mul(tok::vol_number, fxd(fixed.side)) >= fx_mul(tok::type_overlayNumber_size, cap))
+        return f;
+    f.place[0] = {};
+    FanSquare sides[2] = {};
+    bool used[2] = {};
+    for (int i = 0; i < n; i++) {
+        std::vector<FanSeg> held{{xs[i], row, xs[i], row}};
+        FanBox left{xs[i], 0, a.w, a.b}, right{0, 0, xs[i], a.b};
+        f.at[i] = free_square(a, held, &left, kx, ky).side > free_square(a, held, &right, kx, ky).side ? 0 : 1;
+        used[f.at[i]] = true;
+    }
+    for (int s = 0; s < 2; s++) {
+        if (!used[s])
+            continue;
+        std::vector<FanSeg> held;
+        double edge = s ? 0 : a.w;
+        for (int i = 0; i < n; i++)
+            if (f.at[i] == s) {
+                held.push_back({xs[i], row, xs[i], row});
+                edge = s ? std::max(edge, xs[i]) : std::min(edge, xs[i]);
+            }
+        FanBox shut = s ? FanBox{0, 0, edge, a.b} : FanBox{edge, 0, a.w, a.b};
+        sides[s] = free_square(a, held, &shut, kx, ky);
+        f.place[s] = place_of(sides[s]);
+    }
+    bool clear[2] = {used[0] && !finger_on(kx, ky, sides[0], a.b), used[1] && !finger_on(kx, ky, sides[1], a.b)};
+    bool any = clear[0] || clear[1];
+    double best = -1;
+    for (int s = 0; s < 2; s++) {
+        double d = std::hypot(sides[s].x - kx, sides[s].y - ky);
+        if (used[s] && (clear[s] || !any) && (best < 0 || d < best)) {
+            best = d;
+            f.home = (int8_t)s;
+        }
+    }
+    return f;
 }
 
 void Keyboard::open(KbRequest r)

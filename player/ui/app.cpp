@@ -15066,7 +15066,8 @@ bool App::saver_event(const Event& e, int64_t now)
             saver_touch_ = false;
         return true;
     }
-    if (saver_.shown() && over_ == Over::Volume && e.kind == Ev::TouchDown) {
+    if (saver_.shown() && over_ == Over::Volume &&
+        (e.kind == Ev::TouchDown || (mv_session_ && e.kind == Ev::PowerHoldShort))) {
         vol_.dismiss();
         over_ = Over::None;
         full_redraw("saver_event");
@@ -15130,7 +15131,7 @@ bool App::saver_event(const Event& e, int64_t now)
     case Ev::PowerHold:
     case Ev::PowerHoldShort:
         if (!mv_session_ || e.kind != Ev::PowerTap)
-            hide_saver(now, Hide::Fade);
+            hide_saver(now, mv_session_ && e.kind == Ev::PowerHoldShort ? Hide::Wake : Hide::Fade);
         return false;
     case Ev::Play:
     case Ev::PlayHold:
@@ -26801,13 +26802,19 @@ bool App::nav_event(Event& e, int64_t now)
             return false;
         if (phase_ != Phase::Np)
             return true;
-        hide_saver(now, Hide::Land);
+        if (!mv_session_)
+            hide_saver(now, Hide::Land);
         if (over_ == Over::Volume) {
             vol_.dismiss();
             over_ = Over::None;
             full_redraw("nav_event");
         }
-        np_back(now);
+        if (mv_session_) {
+            np_.touched(now);
+            mv_end(now);
+        } else {
+            np_back(now);
+        }
         return true;
     }
     if (board::kPrevNextVol && (e.kind == Ev::Prev || e.kind == Ev::Next || e.kind == Ev::PrevHold ||

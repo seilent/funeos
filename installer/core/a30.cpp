@@ -2606,35 +2606,21 @@ Flow::Step Flow::a30_restore(Mtk& m)
     for (const char* p : kWriteOrder)
         if (sum_of(reads, std::string(p) + " " + std::to_string(set.row(p)->size)) != sum_of(st.saved, p))
             todo.insert(todo.begin(), p);
+    std::vector<uint8_t> first;
+    if (!a30_read(m, contents.start, kSector, kContents, first, w))
+        return w;
+    bool keep = fat32_kept(first, cls.sectors);
+    if (keep)
+        io_.log.line("a30 contents holds a FAT32 of the class's " + std::to_string(cls.sectors) + " sectors and stays");
     if (io_.ui.cancelled())
         return cancelled();
     st.words = kA30Restoring;
     st.done = st.said = 0;
-    st.total = 2 * img.size();
+    st.total = keep ? 0 : 2 * (img.size() + 3 * kSector);
     for (const std::string& p : todo)
         st.total += 2 * set.row(p)->size;
-    std::vector<uint8_t> first;
-    for (size_t i = 0; i <= todo.size(); i++) {
+    for (size_t i = 0; i < todo.size() + (keep ? 0 : 1); i++) {
         std::string part = i < todo.size() ? todo[i] : kContents;
-        if (part == kContents) {
-            MtkError e = m.read(contents.start, kSector, [&](const uint8_t* p, size_t n) {
-                first.insert(first.end(), p, p + n);
-                return true;
-            });
-            if (!e.ok() && (mtk_cut(e) || lost())) {
-                io_.log.line("a30 read " + part + ": " + mtk_error_text(e));
-                return reconnect();
-            }
-            if (!e.ok())
-                return told(Outcome::Failed, "read",
-                            fill(kA30RestoreStopped, {mtk_error_text(e), upper_first(io_.ui.restore_sony(true))}),
-                            state_name());
-            if (fat32_kept(first, cls.sectors)) {
-                io_.log.line("a30 contents holds a FAT32 of the class's " + std::to_string(cls.sectors) +
-                             " sectors and stays");
-                break;
-            }
-        }
         for (;;) {
             A30Put r = a30_put(m, st, "write", part, part == kContents ? fat_source(img) : saved_source(set, st, part),
                                why);

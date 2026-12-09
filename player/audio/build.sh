@@ -32,9 +32,10 @@ fa_srcs=(eq eqfit source chunks decoder dec_dr dec_mp3 dec_mp4 dec_adts aac_fdk 
 [[ $board == dx160 ]] && fa_srcs+=(sysmixer)
 
 headers=(
-    "dr_flac.h 111144e778f55738db6851cb226015c419e00d04b916a09506d4856d9cff945c"
     "dr_wav.h 03e70c1a2d9787cd7ed3e966c075bea7bac6373f759db9cd7ca9ccdfc4ec4493"
 )
+drflac_rev=806ee9ada8
+drflac_sha=b8078eeb5d523502eb7964508cd7ec8450bc79d383bec90aa17fd9e2fefd9c24
 demac_rev=a6b7321d9f8b2ec4d4b810391d5eb377b25d850d
 demac_copying_sha=a45932c79317d15116eadbf1c9c6fc59117ec3c4621db3a876066defa723963b
 demac_files=(
@@ -115,6 +116,7 @@ unpack() {
 }
 
 demac=$cache/src/demac-$demac_rev
+drflac=$cache/inc/dr_flac-$drflac_rev
 mad_key=$(echo "$mad_deb_sha ${mad_patches[*]}" | sha256sum | cut -c1-12)
 mad=$cache/src/libmad-0.15.1b-$mad_key
 tinyalsa=$cache/src/tinyalsa-2.0.0
@@ -132,6 +134,8 @@ if ((lsmode == 0)); then
         read -r name sha <<<"$d"
         lib_fetch "$name" "$cache/inc/$name" "$sha"
     done
+    mkdir -p "$drflac"
+    lib_fetch "dr_flac.h-$drflac_rev" "$drflac/dr_flac.h" "$drflac_sha"
     mkdir -p "$demac"
     for d in "${demac_files[@]}"; do
         read -r name sha <<<"$d"
@@ -171,7 +175,7 @@ if ((lsmode == 0)); then
     cp "$opusfile/COPYING" "$lic/opusfile.txt"
     cp "$wavpack/COPYING" "$lic/wavpack.txt"
     [[ $board == pb ]] || cp "$tinyalsa/NOTICE" "$lic/tinyalsa.txt"
-    sed -n '/^This software is available as a choice/,$p' "$cache/inc/dr_flac.h" | sed '$d' > "$lic/dr_libs.txt"
+    sed -n '/^This software is available as a choice/,$p' "$drflac/dr_flac.h" | sed '$d' > "$lic/dr_libs.txt"
 fi
 
 mk_list() {
@@ -335,7 +339,7 @@ build() {
     local fgen=$out/$target/gen/drflac
     if ((lsmode == 0)); then
         mkdir -p "$fgen"
-        patch --fuzz=0 --batch --forward --no-backup-if-mismatch -s -r - -o "$fgen/dr_flac.h.tmp" "$cache/inc/dr_flac.h" \
+        patch --fuzz=0 --batch --forward --no-backup-if-mismatch -s -r - -o "$fgen/dr_flac.h.tmp" "$drflac/dr_flac.h" \
             < "$here/patches/dr_flac-speed.patch" || { echo "build.sh: dr_flac-speed.patch does not apply" >&2; exit 1; }
         cmp -s "$fgen/dr_flac.h.tmp" "$fgen/dr_flac.h" 2>/dev/null && rm "$fgen/dr_flac.h.tmp" ||
             mv "$fgen/dr_flac.h.tmp" "$fgen/dr_flac.h"

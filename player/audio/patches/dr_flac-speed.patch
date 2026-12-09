@@ -10,7 +10,7 @@
  /* End Architecture Detection */
  
  
-@@ -1737,6 +1740,8 @@
+@@ -1748,6 +1751,8 @@
  
  #if defined(DRFLAC_HAS_LZCNT_INTRINSIC) && defined(DRFLAC_ARM) && (defined(__ARM_ARCH) && __ARM_ARCH >= 5)
      drflac__gIsLZCNTSupported = DRFLAC_TRUE;
@@ -19,7 +19,7 @@
  #endif
  }
  #endif
-@@ -2009,6 +2014,9 @@
+@@ -2020,6 +2025,9 @@
  
  static DRFLAC_INLINE drflac_uint16 drflac_crc16_cache(drflac_uint16 crc, drflac_cache_t data)
  {
@@ -29,7 +29,7 @@
  #ifdef DRFLAC_64BIT
      crc = drflac_crc16_byte(crc, (drflac_uint8)((data >> 56) & 0xFF));
      crc = drflac_crc16_byte(crc, (drflac_uint8)((data >> 48) & 0xFF));
-@@ -2021,6 +2029,7 @@
+@@ -2032,6 +2040,7 @@
      crc = drflac_crc16_byte(crc, (drflac_uint8)((data >>  0) & 0xFF));
  
      return crc;
@@ -37,7 +37,7 @@
  }
  
  static DRFLAC_INLINE drflac_uint16 drflac_crc16_bytes(drflac_uint16 crc, drflac_cache_t data, drflac_uint32 byteCount)
-@@ -2685,6 +2694,8 @@
+@@ -2715,6 +2724,8 @@
      /* Fast compile time check for ARM. */
  #if defined(DRFLAC_HAS_LZCNT_INTRINSIC) && defined(DRFLAC_ARM) && (defined(__ARM_ARCH) && __ARM_ARCH >= 5)
      return DRFLAC_TRUE;
@@ -46,7 +46,7 @@
  #elif defined(__MRC__)
      return DRFLAC_TRUE;
  #else
-@@ -2765,6 +2776,15 @@
+@@ -2795,6 +2806,15 @@
  
                  return r;
              }
@@ -62,7 +62,7 @@
          #else
              if (x == 0) {
                  return sizeof(x)*8;
-@@ -3646,7 +3666,6 @@
+@@ -3675,7 +3695,6 @@
  
  static drflac_bool32 drflac__decode_samples_with_residual__rice__scalar_zeroorder(drflac_bs* bs, drflac_uint32 bitsPerSample, drflac_uint32 count, drflac_uint8 riceParam, drflac_uint32 order, drflac_int32 shift, const drflac_int32* coefficients, drflac_int32* pSamplesOut)
  {
@@ -70,7 +70,7 @@
      drflac_uint32 zeroCountPart0;
      drflac_uint32 riceParamPart0;
      drflac_uint32 riceParamMask;
-@@ -3672,7 +3691,7 @@
+@@ -3701,7 +3720,7 @@
          /* Rice reconstruction. */
          riceParamPart0 &= riceParamMask;
          riceParamPart0 |= (zeroCountPart0 << riceParam);
@@ -79,7 +79,7 @@
  
          pSamplesOut[i] = riceParamPart0;
  
-@@ -3682,9 +3701,53 @@
+@@ -3711,9 +3730,53 @@
      return DRFLAC_TRUE;
  }
  
@@ -117,10 +117,10 @@
 +        riceParamPart2  = (riceParamPart2 >> 1) ^ -(riceParamPart2 & 0x01);
 +        riceParamPart3  = (riceParamPart3 >> 1) ^ -(riceParamPart3 & 0x01);
 +
-+        pSamplesOut[0] = riceParamPart0 + drflac__calculate_prediction_64(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
-+        pSamplesOut[1] = riceParamPart1 + drflac__calculate_prediction_64(lpcOrder, lpcShift, coefficients, pSamplesOut + 1);
-+        pSamplesOut[2] = riceParamPart2 + drflac__calculate_prediction_64(lpcOrder, lpcShift, coefficients, pSamplesOut + 2);
-+        pSamplesOut[3] = riceParamPart3 + drflac__calculate_prediction_64(lpcOrder, lpcShift, coefficients, pSamplesOut + 3);
++        pSamplesOut[0] = riceParamPart0 + drflac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
++        pSamplesOut[1] = riceParamPart1 + drflac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 1);
++        pSamplesOut[2] = riceParamPart2 + drflac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 2);
++        pSamplesOut[3] = riceParamPart3 + drflac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 3);
 +
 +        pSamplesOut += 4;
 +    }
@@ -134,7 +134,7 @@
      drflac_uint32 zeroCountPart0 = 0;
      drflac_uint32 zeroCountPart1 = 0;
      drflac_uint32 zeroCountPart2 = 0;
-@@ -3708,40 +3771,28 @@
+@@ -3737,40 +3800,28 @@
      pSamplesOutEnd = pSamplesOut + (count & ~3);
  
      if (drflac__use_64_bit_prediction(bitsPerSample, lpcOrder, lpcPrecision)) {
@@ -149,13 +149,13 @@
 -                !drflac__read_rice_parts_x1(bs, riceParam, &zeroCountPart3, &riceParamPart3)) {
 -                return DRFLAC_FALSE;
 -            }
--
++        drflac_bool32 ok;
+ 
 -            riceParamPart0 &= riceParamMask;
 -            riceParamPart1 &= riceParamMask;
 -            riceParamPart2 &= riceParamMask;
 -            riceParamPart3 &= riceParamMask;
-+        drflac_bool32 ok;
- 
+-
 -            riceParamPart0 |= (zeroCountPart0 << riceParam);
 -            riceParamPart1 |= (zeroCountPart1 << riceParam);
 -            riceParamPart2 |= (zeroCountPart2 << riceParam);
@@ -166,10 +166,10 @@
 -            riceParamPart2  = (riceParamPart2 >> 1) ^ t[riceParamPart2 & 0x01];
 -            riceParamPart3  = (riceParamPart3 >> 1) ^ t[riceParamPart3 & 0x01];
 -
--            pSamplesOut[0] = riceParamPart0 + drflac__calculate_prediction_64(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
--            pSamplesOut[1] = riceParamPart1 + drflac__calculate_prediction_64(lpcOrder, lpcShift, coefficients, pSamplesOut + 1);
--            pSamplesOut[2] = riceParamPart2 + drflac__calculate_prediction_64(lpcOrder, lpcShift, coefficients, pSamplesOut + 2);
--            pSamplesOut[3] = riceParamPart3 + drflac__calculate_prediction_64(lpcOrder, lpcShift, coefficients, pSamplesOut + 3);
+-            pSamplesOut[0] = riceParamPart0 + drflac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
+-            pSamplesOut[1] = riceParamPart1 + drflac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 1);
+-            pSamplesOut[2] = riceParamPart2 + drflac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 2);
+-            pSamplesOut[3] = riceParamPart3 + drflac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 3);
 -
 -            pSamplesOut += 4;
 +        switch (lpcOrder) {
@@ -195,7 +195,7 @@
      } else {
          while (pSamplesOut < pSamplesOutEnd) {
              if (!drflac__read_rice_parts_x1(bs, riceParam, &zeroCountPart0, &riceParamPart0) ||
-@@ -3761,10 +3812,10 @@
+@@ -3790,10 +3841,10 @@
              riceParamPart2 |= (zeroCountPart2 << riceParam);
              riceParamPart3 |= (zeroCountPart3 << riceParam);
  
@@ -208,9 +208,9 @@
 +            riceParamPart2  = (riceParamPart2 >> 1) ^ -(riceParamPart2 & 0x01);
 +            riceParamPart3  = (riceParamPart3 >> 1) ^ -(riceParamPart3 & 0x01);
  
-             pSamplesOut[0] = riceParamPart0 + drflac__calculate_prediction_32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
-             pSamplesOut[1] = riceParamPart1 + drflac__calculate_prediction_32(lpcOrder, lpcShift, coefficients, pSamplesOut + 1);
-@@ -3785,7 +3836,7 @@
+             pSamplesOut[0] = riceParamPart0 + drflac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
+             pSamplesOut[1] = riceParamPart1 + drflac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 1);
+@@ -3814,7 +3865,7 @@
          /* Rice reconstruction. */
          riceParamPart0 &= riceParamMask;
          riceParamPart0 |= (zeroCountPart0 << riceParam);

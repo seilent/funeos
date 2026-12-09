@@ -167,6 +167,10 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
         skips_++;
         return false;
     }
+    if (sl.named) {
+        sl.pend = -1;
+        sl.named = false;
+    }
     w = GpuWrite{};
     w.n = both ? sl.n : 1;
     for (int j = 0; j < w.n; j++) {
@@ -183,7 +187,7 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
     return true;
 }
 
-void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, bool defer)
+void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, GpuDefer defer)
 {
     if (slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].writing < 0)
         return;
@@ -207,7 +211,7 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
             kept = false;
     guard_ += whole && !kept;
     whole = kept;
-    bool keep = whole && defer && !sl.both && sl.n == 2 && sl.cur >= 0 && sl.b[sl.cur].whole &&
+    bool keep = whole && defer != GpuDefer::None && !sl.both && sl.n == 2 && sl.cur >= 0 && sl.b[sl.cur].whole &&
                 sl.b[sl.cur].layer == sl.wlayer;
     for (int j = 0; j < sl.n; j++) {
         Rec& b = sl.b[j];
@@ -235,9 +239,10 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
         }
     }
     sl.band = whole || sl.both ? -1 : sl.writing;
-    if (keep)
+    if (keep) {
         sl.pend = sl.writing;
-    else if (whole)
+        sl.named = defer == GpuDefer::Named;
+    } else if (whole)
         sl.cur = sl.both ? (sl.cur < 0 ? 0 : sl.cur) : sl.writing;
     else if (sl.both)
         sl.cur = -1;
@@ -248,10 +253,68 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
 void SlotTable::land()
 {
     for (Slot& sl : slots_) {
+        if (sl.named)
+            continue;
         if (sl.pend >= 0 && sl.b[sl.pend].whole)
             sl.cur = sl.pend;
         sl.pend = -1;
     }
+}
+
+namespace {
+
+template <class B> bool spans_sent(const B& b)
+{
+    if constexpr (board::kGlUpSpans > 0)
+        return b.nsp == 0;
+    else
+        return true;
+}
+
+}
+
+bool SlotTable::writes(int slot, uint32_t& layer, uint32_t& version) const
+{
+    if (!bound(slot) || slots_[slot - 1].writing < 0)
+        return false;
+    layer = slots_[slot - 1].wlayer;
+    version = slots_[slot - 1].wversion;
+    return true;
+}
+
+bool SlotTable::pend_whole(int slot, uint32_t layer, uint32_t version) const
+{
+    if (!bound(slot))
+        return false;
+    const Slot& sl = slots_[slot - 1];
+    return sl.named && sl.pend >= 0 && sl.b[sl.pend].whole && sl.b[sl.pend].layer == layer &&
+           sl.b[sl.pend].version == version;
+}
+
+bool SlotTable::pend_held(int slot, uint32_t layer, uint32_t version) const
+{
+    return pend_whole(slot, layer, version) && spans_sent(slots_[slot - 1].b[slots_[slot - 1].pend]);
+}
+
+void SlotTable::land_pend(int slot, uint32_t layer, uint32_t version)
+{
+    if (!pend_held(slot, layer, version))
+        return;
+    Slot& sl = slots_[slot - 1];
+    sl.cur = sl.pend;
+    sl.pend = -1;
+    sl.named = false;
+}
+
+void SlotTable::land_named(int slot)
+{
+    if (!bound(slot) || !slots_[slot - 1].named)
+        return;
+    Slot& sl = slots_[slot - 1];
+    if (sl.b[sl.pend].whole)
+        sl.cur = sl.pend;
+    sl.pend = -1;
+    sl.named = false;
 }
 
 const uint32_t* SlotTable::now(int slot, int* stride, bool other, Rect* owed, uint32_t* version,
@@ -345,6 +408,10 @@ void SlotTable::drop(int slot, int j)
     b.layer = b.version = 0;
     b.rows = 0;
     sl.band = sl.band == j ? -1 : sl.band;
+    if (sl.pend == j) {
+        sl.pend = -1;
+        sl.named = false;
+    }
 }
 
 void SlotTable::ring(int slot, int j, int w, int h)

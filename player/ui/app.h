@@ -899,8 +899,9 @@ public:
                               kOverDeco = kOverPage + 8, kOverThumb = kOverPage + 8 + JumpGrid::kDecos,
                               kOverGridBand = kOverThumb + 1, kOverPanelBand = kOverGridBand + 3,
                               kOverToastQuad = kOverPanelBand + 3, kOverToastGlow = kOverPanelBand + 4,
-                              kOverSearch = kOverToastGlow + 1;
-    static_assert(op_ids(OpFamily::Overlay).has(kOverSearch), "the overlay ops fit the overlay op block");
+                              kOverSearch = kOverToastGlow + 1, kOverGridB = kOverSearch + 1,
+                              kOverGridBBand = kOverGridB + 1;
+    static_assert(op_ids(OpFamily::Overlay).has(kOverGridBBand + 2), "the overlay ops fit the overlay op block");
     static_assert(op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::Np)) &&
                       op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::Move)) &&
                       op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::MoveBands)) &&
@@ -936,7 +937,6 @@ public:
     int over_ms(Over k, bool closing) const;
     uint32_t overlay_renders() const { return over_renders_; }
     uint32_t overlay_preps() const { return over_preps_; }
-    uint32_t overlay_bands() const { return over_bands_; }
     uint32_t layer1_gen() const { return layer1_gen_; }
     void test_layer1_write() { menu_scratch(); }
     const FrameSources& over_sources() const { return over_src_; }
@@ -3170,14 +3170,40 @@ private:
     void pull_ops(Frame& f, const PullDown& pd, int64_t now);
     void over_tail_ops(Frame& f, bool toast, int64_t now);
     void over_show(Presenter& p, int64_t now, Rect clip = kScreen);
-    std::string jump_key(const bool* avail, int section, fx bottom) const;
     static std::string kb_key(const KbRequest& r, bool toast, fx bottom);
     KbRequest search_request() const;
     std::string search_open_word() const;
     void jump_prepare(int64_t now);
-    void jump_decos(int64_t now);
-    void jump_layer(int64_t now);
-    std::string jgrid_key() const;
+    void jump_decos(JumpGrid& g, int64_t now, bool warm);
+    struct JumpContentKey {
+        std::bitset<kSectionCount> has;
+        bool search = false;
+        fx bottom = 0, ppu = 0;
+        uint32_t scheme = 0;
+        bool operator==(const JumpContentKey& o) const
+        {
+            return has == o.has && search == o.search && bottom == o.bottom && ppu == o.ppu && scheme == o.scheme;
+        }
+    };
+    struct JumpPartsAt {
+        uint32_t ver = 0;
+        int n = 0;
+        int items[JumpGrid::kDecos] = {};
+    };
+    void jump_rest(int64_t now);
+    void jump_warm(bool again);
+    void jump_coming(int64_t now);
+    int64_t jump_wake() const;
+    bool jump_opens();
+    void jump_shown();
+    JumpContentKey jump_key_of(const JumpGrid& g) const;
+    JumpContentKey jump_key_of(const bool* avail, bool search) const;
+    void jump_take(const JumpGrid& g);
+    void jump_release();
+    bool jump_extent(uint16_t id, PaintedExt& e) const;
+    Painted jump_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
+    bool jump_held() const;
+    bool jump_trails() const;
     bool sheet_thumb(int64_t now, Rect panel);
     Rect jump_damage() const;
     void search_prepare(int64_t now);
@@ -4141,6 +4167,7 @@ private:
     bool touch_down_ = false;
     bool retry_ = false;
     bool framing_ = false, snap_owed_ = false, snap_hide_ = false, snap_covered_ = false, snap_chrome_ = true;
+    uint32_t snap_gen_ = 0;
     bool menu_owed_ = false;
     uint32_t snapshots_ = 0, warm_renders_ = 0;
     bool watermark_owed_ = false;
@@ -4192,17 +4219,28 @@ private:
         std::string key;
     };
     LayerPrep prep1_;
-    std::unique_ptr<LayerBuf> jdeco_[JumpGrid::kDecos];
     Rect jdeco_at_[JumpGrid::kDecos];
     int jdeco_n_ = 0;
-    std::unique_ptr<LayerBuf> jsearch_;
     Rect jsearch_at_;
+    JumpGrid jcontent_;
+    JumpContentKey jcontent_key_;
+    uint32_t jcontent_ver_ = 1, jcontent_gen_ = 0, jcontent_shown_ = 0, jcontent_last_ = 0;
+    int jcontent_at_ = 0, jcontent_tries_ = 0;
+    bool jcontent_owed_ = false;
+    int64_t jcontent_owed_at_ = -1;
+    std::unique_ptr<LayerBuf> jparts_, jcell_;
+    uint32_t jparts_ver_ = 1, jparts_shown_ = 0;
+    DamageLog jparts_log_;
+    JumpPartsAt jparts_at_[DamageLog::kDepth];
+    Rect jsearch_cell_;
+    Rect jdeco_drawn_[JumpGrid::kDecos + 1], jdeco_shown_[JumpGrid::kDecos + 1];
+    uint16_t jwarm_ids_[3] = {};
+    int jwarm_n_ = 0, jrest_focus_ = -1;
+    bool jrest_on_ = false;
+    PageId jrest_page_ = PageId::Hub;
     bool jfocus_ = false, sthumb_on_ = false, jsearch_lit_ = false;
     std::unique_ptr<LayerBuf> sthumb_;
     Rect sthumb_at_;
-    uint32_t jgrid_gen_ = 0, over_bands_ = 0;
-    int jgrid_px_ = 0;
-    std::string jgrid_key_;
     PullDown::Info pull_prep_;
     uint32_t over_renders_ = 0, over_preps_ = 0;
     PanelLook kb_from_, pull_drawn_;
@@ -4851,12 +4889,13 @@ private:
         bool layer(uint16_t id, LayerRef& r) const override;
         bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
         bool paint(const Op& o, Canvas& c) const override;
-        bool extent(uint16_t id, PaintedExt& e) const override { return app->toast_src_.extent(id, e); }
-        Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override
+        bool extent(uint16_t id, PaintedExt& e) const override
         {
-            return app->toast_src_.content(id, v, c, ox, oy, a);
+            return app->jump_extent(id, e) || app->toast_src_.extent(id, e);
         }
+        Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
         bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
+        int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override;
     };
     OverSrc over_src_;
     Frame over_fr_;
@@ -5146,7 +5185,7 @@ private:
     GpuLayer gpu_pane_a_, gpu_alb_art_;
     bool over_cpu_ = false;
     uint64_t over_land_seq_ = 0;
-    uint32_t over_tried_[2] = {~0u, ~0u};
+    uint32_t over_tried_[3] = {~0u, ~0u, ~0u};
     struct PivHooks : FrameHooks {
         App& a;
         uint16_t leave = 0;

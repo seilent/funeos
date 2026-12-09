@@ -77,6 +77,8 @@ template <int N> struct SlotTail {
 template <> struct SlotTail<0> {
 };
 
+enum class GpuDefer : uint8_t { None, Run, Named };
+
 class SlotTable : SlotTail<board::kGlUpSpans> {
 public:
     void open(const std::vector<int>& slot_bufs);
@@ -95,8 +97,14 @@ public:
                const SlotDamage* d = nullptr, bool cells = false);
     int target(int slot, uint32_t layer, uint32_t version, bool band, uint32_t done) const;
     void skip(int slot) { skips_ += writable(slot); }
-    void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, bool defer);
+    void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, GpuDefer defer);
     void land();
+    bool writes(int slot, uint32_t& layer, uint32_t& version) const;
+    bool named(int slot) const { return bound(slot) && slots_[slot - 1].named; }
+    bool pend_whole(int slot, uint32_t layer, uint32_t version) const;
+    bool pend_held(int slot, uint32_t layer, uint32_t version) const;
+    void land_pend(int slot, uint32_t layer, uint32_t version);
+    void land_named(int slot);
     const uint32_t* now(int slot, int* stride, bool other, Rect* owed, uint32_t* version,
                         uint32_t* layer = nullptr, bool* whole = nullptr) const;
     bool held(int slot, uint32_t layer, uint32_t version) const;
@@ -137,13 +145,16 @@ private:
     struct Slot {
         Rec b[2];
         int n = 2, n0 = 2, cur = -1, writing = -1, band = -1, pend = -1;
-        bool both = false, on = false;
+        bool both = false, on = false, named = false;
         uint32_t wlayer = 0, wversion = 0;
         Rect wbase[2], wwait[2];
         bool wspan[2] = {};
     };
 
-    bool writable(int slot) const { return bound(slot) && slots_[slot - 1].pend < 0; }
+    bool writable(int slot) const
+    {
+        return bound(slot) && (slots_[slot - 1].pend < 0 || slots_[slot - 1].named);
+    }
     int pick(const Slot& sl, uint32_t layer, uint32_t version, bool both, bool band, uint32_t done, bool cells) const;
     void span_add(Rec& b, Rect r, int fold);
     void span_join(Rec& b, Rect r);

@@ -2132,15 +2132,24 @@ Painted painted_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, const Fr
     if (composed && sampled(q, s).intersect(oc).intersect(t.clip).intersect(t.s.rect()).empty())
         return Painted::Done;
     if (sc.twin_ref || composed) {
-        int w = e.r.x1 - e.r.x0, h = e.r.y1 - e.r.y0;
+        Rect a = s;
+        if (px_translate(q.xf)) {
+            int ox = fx_round(q.xf.x), oy = fx_round(q.xf.y);
+            Rect v =
+                Rect{s.x0 + ox, s.y0 + oy, s.x1 + ox, s.y1 + oy}.intersect(oc).intersect(t.clip).intersect(t.s.rect());
+            if (v.empty())
+                return Painted::Done;
+            a = Rect{v.x0 - ox, v.y0 - oy, v.x1 - ox, v.y1 - oy};
+        }
+        int w = a.x1 - a.x0, h = a.y1 - a.y0;
         sc.quad.px.assign((size_t)w * h, Pix{});
         sc.quad.m.assign((size_t)w * h, 0);
         Surface ts = surface_of(sc.quad.px.data(), w, h);
         Canvas c(ts, sc.quad.m.data());
-        Painted r = src.content(q.layer, q.version, c, -e.r.x0, -e.r.y0, 256);
-        LayerRef lr{ts, sc.quad.m.data(), 0, LayerFmt::Masked, e.r.x0, e.r.y0};
+        Painted r = src.content(q.layer, q.version, c, -a.x0, -a.y0, 256);
+        LayerRef lr{ts, sc.quad.m.data(), 0, LayerFmt::Masked, a.x0, a.y0};
         Op p = q;
-        p.src = s;
+        p.src = a;
         quad_px(p, lr, t, oc, tone_of(p, sc));
         return r;
     }

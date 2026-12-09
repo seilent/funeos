@@ -219,7 +219,9 @@ public:
     bool step(int delta, int64_t now);
     bool pad(PadKey k, int64_t now);
     static constexpr int kDecos = 3;
-    Rect render(Canvas& c, Fonts& f, int64_t now, bool boxed = false);
+    void render_content(Canvas& c, Fonts& f, int64_t now, Rect band, int ox, int oy);
+    int content_px() const;
+    Rect deco_cell(int i) const;
     Thumb track_thumb(int64_t now, bool held = false);
     Rect thumb_rect() const { return bar_.r.unite(thumb_.r); }
     int decos(int out[kDecos]) const;
@@ -281,7 +283,7 @@ private:
     PressGlow glow_, back_glow_;
     Scroll scroll_{ScrollKind::Grid};
     Velocity vel_;
-    bool down_ = false, drag_ = false, caught_ = false, lifted_ = false, deco_ = false, boxed_ = false;
+    bool down_ = false, drag_ = false, caught_ = false, lifted_ = false, deco_ = false;
     int dx_ = 0, dy_ = 0;
     fx down_x_ = 0, down_y_ = 0;
     Thumb bar_, thumb_;

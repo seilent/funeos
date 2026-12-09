@@ -1087,8 +1087,10 @@ void GlBackend::rest_step(int64_t)
 
 void GlBackend::warm_rest()
 {
-    if (open_)
+    if (open_) {
+        pend_free();
         shrink();
+    }
     if (sets_.empty() || !up())
         return;
     int64_t budget = tick_ - ahead_used_;
@@ -1152,13 +1154,14 @@ void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect
     if constexpr (board::kGlUpSpans > 0)
         table_.spans(key, dirty, paid, gpu_fold_rows(shape(key)));
     GpuKind kind = gpu_key_def(key).kind;
-    bool defer = in_run_ && key >= kGpuIdKey0 && kind == GpuKind::Master;
-    if (whole && in_run_ && key >= kGpuIdKey0 && kind == GpuKind::Band) {
+    GpuDefer defer = in_run_ && key >= kGpuIdKey0 && kind == GpuKind::Master ? GpuDefer::Run : GpuDefer::None;
+    uint32_t wl = 0, wv = 0;
+    if (whole && key >= kGpuIdKey0 && kind == GpuKind::Band && !gpu_key_def(key).piece && keep(key) &&
+        table_.writes(key, wl, wv)) {
         auto op = std::find_if(id_ops_.begin(), id_ops_.end(),
                                [&](const std::pair<uint16_t, uint32_t>& o) { return o.first == key; });
-        uint32_t ver = 0;
-        int stride = 0;
-        defer = op != id_ops_.end() && table_.now(key, &stride, false, nullptr, &ver) && ver == op->second;
+        if (!in_run_ || op == id_ops_.end() || op->second != wv)
+            defer = GpuDefer::Named;
     }
     table_.wrote(key, dirty, whole, bytes, paid, defer);
     if (key <= 0 || key >= (int)ink_.size())
@@ -1246,7 +1249,8 @@ bool GlBackend::layer_whole(uint16_t layer, uint32_t version) const
     if (int key = painted_key(layer)) {
         if (key >= (int)paint_.size() || !paint_[(size_t)key].known)
             return false;
-        return held(key, gpu_painted_id(key, paint_[(size_t)key].e.gen), version);
+        uint32_t id = gpu_painted_id(key, paint_[(size_t)key].e.gen);
+        return held(key, id, version) || (open_ && p_->gpu_up() && table_.pend_held(key, id, version));
     }
     if (int key = id_key(layer); key && gpu_key_def(key).kind == GpuKind::Strip)
         return paint_[(size_t)key].known && held(key, gpu_painted_id(key, paint_[(size_t)key].e.gen), version);
@@ -2359,7 +2363,7 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
 {
     const PaintedExt& e = r.e;
     uint32_t id = gpu_painted_id(key, e.gen);
-    if (!r.known || e.r.empty() || held(key, id, e.version))
+    if (!r.known || e.r.empty() || held(key, id, e.version) || table_.pend_whole(key, id, e.version))
         return;
     int w = e.r.x1 - e.r.x0, h = e.r.y1 - e.r.y0;
     GpuSlotSize slot = shape(key);
@@ -2696,6 +2700,8 @@ void GlBackend::collect(const Frame& f, const FrameSources& src)
             auto seen = [&](const std::pair<uint16_t, uint32_t>& p) { return p.first == k; };
             if (k >= kGpuIdKey0 && std::none_of(id_ops_.begin(), id_ops_.end(), seen))
                 id_ops_.emplace_back((uint16_t)k, o.version);
+            if (k >= kGpuIdKey0 && gpu_key_def(k).kind == GpuKind::Band && paint_[(size_t)k].known)
+                table_.land_pend(k, gpu_painted_id(k, paint_[(size_t)k].e.gen), o.version);
         }
         if (k > 0 && std::find(cur_.begin(), cur_.end(), k) == cur_.end())
             cur_.push_back((uint16_t)k);
@@ -2714,6 +2720,14 @@ void GlBackend::collect(const Frame& f, const FrameSources& src)
     if (evict_)
         for (uint16_t k : cur_)
             recs_[k].used = frame_;
+    pend_free();
+}
+
+void GlBackend::pend_free()
+{
+    for (int k = kGpuIdKey0; k <= kGpuKeys; k++)
+        if (gpu_key_def(k).kind == GpuKind::Band && table_.named(k) && !keep(k))
+            table_.land_named(k);
 }
 
 void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, int64_t budget, int64_t cap,

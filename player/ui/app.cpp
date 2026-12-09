@@ -2912,7 +2912,7 @@ uint32_t App::warm_blocks(int64_t now, bool np, bool page, int64_t cost)
         b |= kWarmLyrics;
     if (np && var_at_ >= 0)
         b |= kWarmVariant;
-    if (over_ != Over::None || (Backend::kWarm && page && jgrid_gen_ == layer1_gen_ && !jgrid_key_.empty()))
+    if (over_ != Over::None)
         b |= kWarmOverlay;
     if (touch_held())
         b |= kWarmFinger;
@@ -10426,6 +10426,7 @@ void App::snapshot_page(int64_t now, bool hide_focus, bool covered, bool chrome)
     layer0_gen_++;
     buf_ground(layer_[0]) = palette(ui_scheme()).bg;
     render_snapshot(layer_[0].surface(), now, hide_focus, covered, chrome);
+    snap_gen_ = layer0_gen_;
 }
 
 void App::snapshot_state(int64_t now)
@@ -10543,6 +10544,7 @@ void App::begin_overlay(Over k, int64_t now)
 #ifdef FD_GL
     over_lead_at_ = now;
     over_land_ = false;
+    std::fill(std::begin(over_tried_), std::end(over_tried_), ~0u);
 #endif
     motion_begin(now);
     rise_seq_ = motion_seq_;
@@ -19684,10 +19686,19 @@ void App::open_jump(int64_t now)
     int section = col ? albcol_.focus_section() : hub_at(top()).focus_section();
     jump_.open(avail, section, top() != PageId::Books && !(col && albcol_.books()));
     begin_overlay(Over::Jump, now);
-    if (prep_take(Over::Jump, col ? std::string() : jump_key(avail, section, surface_bottom()))) {
-        jump_.track_thumb(now);
-        jump_decos(now);
+    jump_take(jump_);
+    {
+        Scope scope(Fit::Kept, "jump");
+        jcontent_at_ = jump_.pos_px();
     }
+    jcontent_shown_ = jcontent_ver_;
+    jparts_shown_ = jparts_ver_;
+    jrest_page_ = top();
+    jrest_focus_ = section;
+    jrest_on_ = true;
+    jump_.track_thumb(now);
+    jump_decos(jump_, now, false);
+    jump_warm(false);
 }
 
 void App::albcol_pick_letter(int section, int64_t now)
@@ -19777,7 +19788,8 @@ void App::close_overlay(int64_t now)
     }
     if (over_ == Over::Jump) {
         jump_.lift();
-        jump_decos(now);
+        jump_decos(jump_, now, false);
+        jrest_focus_ = -1;
         JumpLook l = over_moving_ ? jump_look(now - over_start_) : JumpLook{0, kOne, 0};
         jump_dy0_ = l.dy;
         jump_a0_ = l.alpha;
@@ -19797,6 +19809,8 @@ void App::close_overlay(int64_t now)
     }
     if (back_ms_ < 0 && (over_ == Over::Dialog || over_ == Over::Guard || (over_ == Over::Keyboard && !lift_owed_)))
         snapshot_page(now, false, false);
+    else if (layer0_gen_ != snap_gen_ && !(over_ == Over::Keyboard && lift_owed_))
+        snapshot_page(now, snap_hide_, snap_covered_, snap_chrome_);
 }
 
 bool App::overlay_settle(int64_t now)
@@ -24056,13 +24070,10 @@ void App::handle(Event e, int64_t now)
             break;
         }
         if (e.kind == Ev::TouchDown && phase_ == Phase::Page && hub_page(top())) {
-            if (hub_at(top()).letter_pressed()) {
+            if (hub_at(top()).letter_pressed())
                 jump_prepare(now);
-                if (prep1_.kind != Over::Jump)
-                    lend_menu();
-            } else if (hub_at(top()).query_pressed()) {
+            else if (hub_at(top()).query_pressed())
                 search_prepare(now);
-            }
         }
         if (e.kind == Ev::TouchUp)
             prep1_ = {};
@@ -25506,6 +25517,7 @@ void App::tick_at(int64_t now)
     if (knob_at_ >= 0 && now - knob_at_ >= ms(tok::motion_idle))
         knob_focus(now, false);
     words_rest(now);
+    jump_rest(now);
     if (pair_token_ && pair_kind_ == BtAsk::Pin && !pair_wait_ &&
         !(kbd_.active() && kbd_.request().target == KbTarget::BtPin))
         pair_answer(false);
@@ -26277,6 +26289,9 @@ int64_t App::wake_step() const
     if ((!warm_now_.empty() && fonts_.faces_ready()) || warm_due() ||
         (hold_at_ >= 0 && !hold_posted_ && fonts_.faces_ready()))
         take(now_ + 1);
+    take(jump_wake());
+    if (!off_ && backend_.warm_owed())
+        take(now_ + 16);
     if (leave_rest()) {
         if (!leave_kept() || !leave_.whole || !leave_.owed.empty())
             take(now_ + 16);
@@ -30652,7 +30667,7 @@ void App::lend_planes(const void* to)
     if (move_.live())
         frames_page_ = -1;
     menu_lent_ = menu_lent_ && page && menu_lend_ == layer1_gen_;
-    const bool on[3] = {over, (over && behind_ < 0) || rest, menu_lent_};
+    const bool on[3] = {over && over_ == Over::Jump && !over_closing_, (over && behind_ < 0) || rest, menu_lent_};
     FramePlane pl[3];
     for (int i = 0; i < 3; i++) {
         if (gens[i] != lend_seen_[i]) {
@@ -31629,6 +31644,51 @@ uint16_t App::pane_id(bool arrive) const
     return arrive ? kMvArrive : kMvLeave;
 }
 
+template <class Row> void diff_rows(Row row, int w, int half, Rect rows, std::vector<Rect>& out)
+{
+    for (int g = rows.y0; g < rows.y1; g += 16) {
+        Rect span[2] = {};
+        for (int y = g; y < std::min(g + 16, rows.y1); y++) {
+            const Pix *pa = nullptr, *pb = nullptr;
+            const uint8_t *ma = nullptr, *mb = nullptr;
+            row(y, pa, pb, ma, mb);
+            if (std::memcmp(pa, pb, (size_t)w * sizeof *pa) == 0 && (!ma || std::memcmp(ma, mb, (size_t)w) == 0))
+                continue;
+            for (int k = 0; k < 2; k++) {
+                int lo = -1, hi = -1;
+                for (int x = k ? half : 0; x < (k ? w : half); x++)
+                    if (pa[x] != pb[x] || (ma && ma[x] != mb[x])) {
+                        lo = lo < 0 ? x : lo;
+                        hi = x + 1;
+                    }
+                if (lo >= 0)
+                    span[k] = span[k].empty() ? Rect{lo, y, hi, y + 1} : span[k].unite(Rect{lo, y, hi, y + 1});
+            }
+        }
+        for (const Rect& r : span)
+            if (!r.empty())
+                out.push_back(r);
+    }
+}
+
+std::vector<Rect> diff_bands(const std::vector<Rect>& rs)
+{
+    std::vector<Rect> bands;
+    for (const Rect& r : rs) {
+        if (!bands.empty() && r.y0 <= bands.back().y1)
+            bands.back() = bands.back().unite(r);
+        else
+            bands.push_back(r);
+    }
+    if (bands.size() > 4) {
+        Rect all;
+        for (const Rect& b : bands)
+            all = all.empty() ? b : all.unite(b);
+        bands.assign(1, all);
+    }
+    return bands;
+}
+
 #ifdef FD_GL
 int App::move_role(uint16_t id) const
 {
@@ -31933,31 +31993,15 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
 void np_diff(const Surface& a, const uint8_t* am, const Surface& b, const uint8_t* bm, int boff, Rect rows,
              std::vector<Rect>& out)
 {
-    int w = kPortraitW, half = w / 2;
-    for (int g = rows.y0; g < rows.y1; g += 16) {
-        Rect span[2] = {};
-        for (int y = g; y < std::min(g + 16, rows.y1); y++) {
-            const auto* pa = a.row(y);
-            const auto* pb = b.row(y - boff);
-            const uint8_t* ma = am ? am + (size_t)y * w : nullptr;
-            const uint8_t* mb = bm ? bm + (size_t)(y - boff) * w : nullptr;
-            if (std::memcmp(pa, pb, (size_t)w * sizeof *pa) == 0 && (!ma || std::memcmp(ma, mb, (size_t)w) == 0))
-                continue;
-            for (int k = 0; k < 2; k++) {
-                int lo = -1, hi = -1;
-                for (int x = k ? half : 0; x < (k ? w : half); x++)
-                    if (pa[x] != pb[x] || (ma && ma[x] != mb[x])) {
-                        lo = lo < 0 ? x : lo;
-                        hi = x + 1;
-                    }
-                if (lo >= 0)
-                    span[k] = span[k].empty() ? Rect{lo, y, hi, y + 1} : span[k].unite(Rect{lo, y, hi, y + 1});
-            }
-        }
-        for (const Rect& r : span)
-            if (!r.empty())
-                out.push_back(r);
-    }
+    int w = kPortraitW;
+    diff_rows(
+        [&](int y, const Pix*& pa, const Pix*& pb, const uint8_t*& ma, const uint8_t*& mb) {
+            pa = a.row(y);
+            pb = b.row(y - boff);
+            ma = am ? am + (size_t)y * w : nullptr;
+            mb = bm ? bm + (size_t)(y - boff) * w : nullptr;
+        },
+        w, w / 2, rows, out);
 }
 
 namespace {
@@ -39981,8 +40025,8 @@ void App::overlay_layer(int64_t now)
     over_banded_ = false;
     if (over_ == Over::Jump) {
         if (over_dirty_) {
-            jump_layer(now);
-            over_whole();
+            jump_take(jump_);
+            jump_decos(jump_, now, false);
         }
         over_dirty_ = over_press_ = false;
         return;
@@ -40054,18 +40098,31 @@ Toast::Place App::toast_place(int64_t now) const
 
 namespace {
 
-constexpr uint16_t kOvPage = 64, kOvLayer = 65, kOvCover = 66, kOvGround = 67, kOvDeco = 68, kOvSearch = 71,
-                   kOvThumb = 72;
+constexpr uint16_t kOvPage = 64, kOvLayer = 65, kOvCover = 66, kOvGround = 67, kOvParts = 68, kOvThumb = 72,
+                   kOvGridA = 73, kOvGridB = 74;
 
-static_assert(layer_in(LayerBlock::Overlay, kOvPage) && layer_in(LayerBlock::Overlay, kOvThumb) &&
-                  kOvDeco + JumpGrid::kDecos <= kOvSearch && kOvSearch < kOvThumb,
+static_assert(layer_in(LayerBlock::Overlay, kOvPage) && layer_in(LayerBlock::Overlay, kOvGridB) && kOvParts < kOvThumb,
               "the overlay layer ids sit in the Overlay block");
 
 }
 
 bool App::OverSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 {
+    if (id == kOvParts)
+        return app->jparts_log_.span(v0, v1, r);
     return (id == kOvLayer || id == kOvCover) && app->over_log_.span(v0, v1, r);
+}
+
+int App::OverSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const
+{
+    return id == kOvParts ? app->jparts_log_.bands(v0, v1, out, cap, true) : -1;
+}
+
+Painted App::OverSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const
+{
+    if (id == kOvGridA || id == kOvGridB)
+        return app->jump_content(id, v, c, ox, oy, a);
+    return app->toast_src_.content(id, v, c, ox, oy, a);
 }
 
 bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
@@ -40098,29 +40155,16 @@ bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
         r.oy = app->sthumb_at_.y0;
         return true;
     }
-    if (id >= kOvDeco && id < kOvDeco + JumpGrid::kDecos) {
-        int k = id - kOvDeco;
-        if (k >= app->jdeco_n_ || !app->jdeco_[k] || app->jdeco_at_[k].empty())
+    if (id == kOvParts) {
+        if (!app->jparts_)
             return false;
-        LayerBuf& d = *app->jdeco_[k];
+        LayerBuf& d = *app->jparts_;
         r.s = d.surface();
         r.mask = mask_of(d);
         r.key = tok::key_layer;
         r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
-        r.ox = app->jdeco_at_[k].x0;
-        r.oy = app->jdeco_at_[k].y0;
-        return true;
-    }
-    if (id == kOvSearch) {
-        if (!app->jump_.search_row() || !app->jsearch_ || app->jsearch_at_.empty())
-            return false;
-        LayerBuf& d = *app->jsearch_;
-        r.s = d.surface();
-        r.mask = mask_of(d);
-        r.key = tok::key_layer;
-        r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
-        r.ox = app->jsearch_at_.x0;
-        r.oy = app->jsearch_at_.y0;
+        r.gen = app->jparts_ver_;
+        r.bind = LayerBind::Live;
         return true;
     }
     if (id != kOvLayer && id != kOvCover)
@@ -40253,7 +40297,10 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
             o->xf = xf;
             o->a = a;
             o->rest = rest;
-            o->version = layer == kOvLayer || layer == kOvCover ? over_ver_ : 0;
+            o->version = layer == kOvLayer || layer == kOvCover    ? over_ver_
+                         : layer == kOvGridA || layer == kOvGridB ? jcontent_shown_
+                         : layer == kOvParts                      ? jparts_shown_
+                                                                  : 0;
         }
         return o;
     };
@@ -40344,32 +40391,63 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         if (Op* q = quad(kOverPanel, kOvCover, layer_bounds_, xf, alpha256(o)))
             q->rgb = kWhite;
     } else {
+        jump_shown();
         JumpLook l = jump_look(e);
         int ga = alpha256(l.alpha), pa = alpha256(l.page);
-        Xform gx = Xform::at(0, fx_int(l.dy));
         bool row = jump_.search_row();
         Rect cut = row ? Rect{0, 0, kPortraitW, jump_.clip_px() + l.dy} : kScreen;
+        int pos = 0, at = jcontent_at_, h = kPortraitH, c = jcontent_.content_px();
+        {
+            Scope scope(Fit::Kept, "jump");
+            pos = jump_.pos_px();
+        }
+        Xform gx = Xform::at(0, fx_int(l.dy + at - pos));
+        Rect sa{0, pos - at, kPortraitW, h - at}, sb{0, h - at, kPortraitW, std::max(h, std::min(c, pos + h)) - at};
+        Rect cb = cut.intersect(Rect{0, h - pos + l.dy, kPortraitW, std::min(c, pos + h) - pos + l.dy});
+        for (Rect& d : jdeco_drawn_)
+            d = {};
         auto grid = [&] {
-            if (Op* o = quad(kOverPanel, kOvLayer, kScreen, gx, ga))
+            if (Op* o = quad(kOverPanel, kOvGridA, sa, gx, ga))
                 o->clip = cut;
+            if (Op* o = c > h ? quad(kOverGridB, kOvGridB, sb, gx, ga) : nullptr)
+                o->clip = cb;
+        };
+        const JumpPartsAt* ps = &jparts_at_[jparts_shown_ % DamageLog::kDepth];
+        if (ps->ver != jparts_shown_)
+            ps = &jparts_at_[jparts_ver_ % DamageLog::kDepth];
+        Rect dc = jump_.deco_cell(0);
+        int cw = dc.x1 - dc.x0;
+        auto part = [&](uint16_t id, Rect cell, Rect org, Rect r, int k) {
+            if (!jparts_ || r.empty())
+                return;
+            int sx = cell.x0 - org.x0, sy = cell.y0 - org.y0;
+            Rect src{r.x0 + sx, r.y0 + sy, r.x1 + sx, r.y1 + sy};
+            quad(id, kOvParts, src, Xform::at(fx_int(org.x0 - cell.x0), fx_int(org.y0 - cell.y0 + l.dy)), ga);
+            jdeco_drawn_[k] = Rect{r.x0, r.y0 + l.dy, r.x1, r.y1 + l.dy};
+        };
+        auto deco = [&](int k) {
+            int i = ps->items[k];
+            part((uint16_t)(kOverDeco + k), Rect{k * (cw + 1), 0, k * (cw + 1) + cw, dc.y1 - dc.y0}, jump_.deco_cell(i),
+                 jump_.deco_rect(i), k);
         };
         if (pa > 0)
             quad(kOverPage, kOvPage, kScreen, Xform{}, pa);
         if (!over_moving_) {
             grid();
-            for (int k = 0; k < jdeco_n_; k++)
-                if (!jdeco_at_[k].empty())
-                    quad((uint16_t)(kOverDeco + k), (uint16_t)(kOvDeco + k), jdeco_at_[k], gx, ga);
-        } else if (!over_closing_ && jfocus_ && jdeco_n_ > 0 && !jdeco_at_[0].empty()) {
-            const Rect& r = jdeco_at_[0];
-            around(kOverPanel, kOverGridBand, kOvLayer, kScreen, gx, ga, Rect{r.x0, r.y0 + l.dy, r.x1, r.y1 + l.dy},
-                   cut);
-            quad(kOverDeco, kOvDeco, r, gx, ga);
+            for (int k = 0; k < ps->n; k++)
+                deco(k);
+        } else if (!over_closing_ && jfocus_ && ps->n > 0 && !jump_.deco_rect(ps->items[0]).empty()) {
+            Rect r = jump_.deco_rect(ps->items[0]);
+            Rect hole{r.x0, r.y0 + l.dy, r.x1, r.y1 + l.dy};
+            around(kOverPanel, kOverGridBand, kOvGridA, sa, gx, ga, hole, cut);
+            if (c > h)
+                around(kOverGridB, kOverGridBBand, kOvGridB, sb, gx, ga, hole, cb);
+            deco(0);
         } else {
             grid();
         }
         if (row && !jsearch_at_.empty())
-            quad(kOverSearch, kOvSearch, jsearch_at_, gx, ga);
+            part(kOverSearch, jsearch_cell_, jump_.search_rect().grow(1), jsearch_at_, JumpGrid::kDecos);
         Thumb th = jump_.track_thumb(now, row && over_moving_ && !over_closing_);
         if (th.on())
             fill(kOverThumb, Rect{th.r.x0, th.r.y0 + l.dy, th.r.x1, th.r.y1 + l.dy}, kWhite,
@@ -40414,13 +40492,18 @@ void App::over_show(Presenter& p, int64_t now, Rect clip)
     o.cpu = gpu_force_;
     if (gpu) {
         over_bind(over_fr_);
-        int64_t need = std::min(over_owed(gl::OvPanel), panel_short(over_need_ - gpu_panel_.at.y0));
+        int64_t need =
+            over_panel_.empty() ? 0 : std::min(over_owed(gl::OvPanel), panel_short(over_need_ - gpu_panel_.at.y0));
         o.cold = !over_leading_ && over_owed(gl::OvPage) + need > kGpuUpTick;
     }
 #else
     HomeHooks h(*this);
 #endif
     fd::Shown shown = show(over_fr_, over_src_, p, now, h, o);
+    if (over_ == Over::Jump && shown != fd::Shown::Held) {
+        jcontent_last_ = jcontent_shown_;
+        std::copy(std::begin(jdeco_drawn_), std::end(jdeco_drawn_), jdeco_shown_);
+    }
     if (shown == fd::Shown::Cpu)
         p.present(over_fr_.damage.empty() ? kScreen : over_fr_.damage);
     else if (backend_.due())
@@ -40445,7 +40528,7 @@ App::GpuLayer* App::over_gpu(int role)
 bool App::over_lowers() const
 {
     return over_landing_ || over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard ||
-           over_ == Over::Keyboard;
+           over_ == Over::Keyboard || over_ == Over::Jump;
 }
 
 bool App::over_page_ok() const
@@ -40500,7 +40583,7 @@ void App::over_bind(const Frame& f)
         page = page || o.layer == kOvPage;
         panel = panel || o.layer == kOvLayer || o.layer == kOvCover;
     }
-    if (page) {
+    if (page || over_ != Over::None) {
         if (over_ != Over::None)
             ovpage_sync();
         ovpage_bind();
@@ -40542,7 +40625,8 @@ bool App::over_put(int64_t& budget)
     for (int pass = 0; pass < 2 && held && (pass == 0 || cap == was); pass++)
         for (int role : {(int)gl::OvPage, (int)gl::OvPanel}) {
             GpuLayer& l = *over_gpu(role);
-            if (!l.painted || l.over || (role == gl::OvPanel && (over_ == Over::None || !over_lowers())))
+            if (!l.painted || l.over ||
+                (role == gl::OvPanel && (over_ == Over::None || !over_lowers() || over_panel_.empty())))
                 continue;
             GpuSpan sp{role == gl::OvPage ? &ovpage_log_ : &over_log_, role == gl::OvPage ? kScreen : l.at,
                        Rect{0, 0, l.t.w, l.t.h}};
@@ -40558,7 +40642,8 @@ bool App::over_held() const
 {
     const GpuLayer& a = gpu_ovpage_;
     return a.painted && ovpage_current() && a.ver == ovpage_ver_ &&
-           backend_.held(gl::OvPage, gpu_key(gl::OvPage, a), a.ver) && panel_held();
+           backend_.held(gl::OvPage, gpu_key(gl::OvPage, a), a.ver) && (over_panel_.empty() || panel_held()) &&
+           (over_ != Over::Jump || jump_held());
 }
 
 bool App::over_both(int role) const
@@ -40635,12 +40720,16 @@ bool App::over_lead(int64_t now)
 
 bool App::over_lag() const
 {
+    bool panel = !over_panel_.empty();
     if (!over_lowers() || over_ == Over::None || over_moving_ || !gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ ||
-        off_ || menu_master_ || layer1_gen_ != over_gen_ || gpu_ovpage_.over || gpu_panel_.over ||
+        off_ || (panel && (menu_master_ || layer1_gen_ != over_gen_ || gpu_panel_.over)) || gpu_ovpage_.over ||
         (nav_on() && !stack_.empty()))
         return false;
-    return !over_held() || !over_both(gl::OvPage) || !over_both(gl::OvPanel) ||
-           (over_cpu_ && (over_tried_[0] != ovpage_ver_ || over_tried_[1] != over_ver_));
+    bool both = over_both(gl::OvPage) && (!panel || over_both(gl::OvPanel));
+    if (over_ == Over::Jump)
+        return !both || ((over_tried_[1] != jcontent_ver_ || over_tried_[2] != jparts_ver_) &&
+                         (jump_trails() || over_cpu_) && (over_held() || backend_.warm_owed()));
+    return !over_held() || !both || (over_cpu_ && (over_tried_[0] != ovpage_ver_ || over_tried_[1] != over_ver_));
 }
 
 void App::over_ahead()
@@ -40648,6 +40737,16 @@ void App::over_ahead()
     over_bind(over_fr_);
     int64_t budget = kGpuUpTick;
     over_put(budget);
+    if (over_ == Over::Jump) {
+        if (!over_held() || (over_tried_[1] == jcontent_ver_ && over_tried_[2] == jparts_ver_) ||
+            !(jump_trails() || over_cpu_))
+            return;
+        over_tried_[0] = ovpage_ver_;
+        over_tried_[1] = jcontent_ver_;
+        over_tried_[2] = jparts_ver_;
+        over_show_ = true;
+        return;
+    }
     if (!over_held() || !over_cpu_ || (over_tried_[0] == ovpage_ver_ && over_tried_[1] == over_ver_))
         return;
     over_tried_[0] = ovpage_ver_;
@@ -40713,14 +40812,6 @@ bool App::hud_land(int64_t now)
 }
 #endif
 
-std::string App::jump_key(const bool* avail, int section, fx bottom) const
-{
-    std::string k(avail, avail + kSectionCount);
-    k += std::to_string(section) + ":" + std::to_string(bottom) + ":" + std::to_string(jump_.offset()) + ":" +
-         std::to_string(ppu()) + ":" + std::to_string(scheme_gen()) + (jump_.search() ? "" : ":nosearch");
-    return k;
-}
-
 std::string App::kb_key(const KbRequest& r, bool toast, fx bottom)
 {
     return r.title + '\x1f' + r.initial + '\x1f' + r.hint + '\x1f' + r.extras + '\x1f' + r.unit + '\x1f' +
@@ -40751,38 +40842,12 @@ KbRequest App::search_request() const
 void App::jump_prepare(int64_t now)
 {
     prep1_ = {};
-    if constexpr (Backend::kWarm)
-        return;
     if (over_ != Over::None || phase_ != Phase::Page || !hub_page(top()) || storage_)
         return;
-    ensure_sprites(now);
-    bool avail[kSectionCount];
-    hub_at(top()).sections(avail);
-    int section = hub_at(top()).focus_section();
-    fx bottom = surface_bottom();
-    jump_.set_bottom(bottom, ppu());
-    jump_.open(avail, section, top() != PageId::Books);
-    uint32_t epoch = fonts_.owed_epoch();
-    {
-        prof::Scope pl(prof::Layer1);
-        fonts_.begin_frame(-1);
-        menu_scratch();
-        Canvas lc = layer_canvas(layer_[1]);
-        jump_.render(lc, fonts_, now);
-        fonts_.begin_frame(kGlyphCap);
-    }
-    over_preps_++;
-    if (fonts_.owed_epoch() != epoch) {
-        jgrid_key_.clear();
-        return;
-    }
-    jgrid_gen_ = layer1_gen_;
-    jgrid_key_ = jgrid_key();
-    {
-        Scope scope(Fit::Kept, "jump");
-        jgrid_px_ = jump_.pos_px();
-    }
-    prep1_ = {Over::Jump, layer1_gen_, jump_key(avail, section, bottom)};
+    menu_scratch();
+    lend_menu();
+    jump_coming(now);
+    jump_warm(true);
 }
 
 void App::search_prepare(int64_t now)
@@ -40841,64 +40906,218 @@ void App::pull_layer_prep(int64_t now)
         prep1_ = {Over::PullDown, layer1_gen_, ""};
 }
 
-std::string App::jgrid_key() const
+bool App::jump_opens()
 {
-    std::string k;
+    if (phase_ != Phase::Page || stack_.empty() || (!hub_page(top()) && top() != PageId::AlbumCol))
+        return false;
+    bool avail[kSectionCount] = {};
+    if (top() == PageId::AlbumCol)
+        albcol_.sections(avail);
+    else
+        hub_at(top()).sections(avail);
+    return std::any_of(avail, avail + kSectionCount, [](bool b) { return b; });
+}
+
+App::JumpContentKey App::jump_key_of(const JumpGrid& g) const
+{
+    bool avail[kSectionCount];
     for (int i = 0; i < kSectionCount; i++)
-        k += jump_.has(i) ? '1' : '0';
-    k += ":" + std::to_string(surface_bottom()) + ":" + std::to_string(ppu()) + ":" + std::to_string(scheme_gen()) +
-         (jump_.search() ? "" : ":nosearch");
+        avail[i] = g.has(i);
+    return jump_key_of(avail, g.search());
+}
+
+App::JumpContentKey App::jump_key_of(const bool* avail, bool search) const
+{
+    JumpContentKey k;
+    for (int i = 0; i < kSectionCount; i++)
+        k.has[(size_t)i] = avail[i];
+    k.search = search;
+    k.bottom = surface_bottom();
+    k.ppu = ppu();
+    k.scheme = scheme_gen();
     return k;
 }
 
-void App::jump_layer(int64_t now)
+void App::jump_take(const JumpGrid& g)
 {
-    prof::Scope pl(prof::Layer1);
-    std::string key = jgrid_key();
-    int to = 0;
+    JumpContentKey k = jump_key_of(g);
+    if (k == jcontent_key_)
+        return;
+    bool geom = k.search != jcontent_key_.search || k.bottom != jcontent_key_.bottom || k.ppu != jcontent_key_.ppu;
+    jcontent_ = g;
+    jcontent_key_ = k;
+    jcontent_ver_++;
+    jcontent_gen_ += geom;
+    jcontent_owed_ = false;
+    jcontent_tries_ = 0;
+    if (over_ == Over::Jump)
+        over_dirty_ = true;
+}
+
+void App::jump_coming(int64_t now)
+{
+    bool col = top() == PageId::AlbumCol;
+    bool avail[kSectionCount] = {};
+    if (col)
+        albcol_.sections(avail);
+    else
+        hub_at(top()).sections(avail);
+    int section = col ? albcol_.focus_section() : hub_at(top()).focus_section();
+    bool search = top() != PageId::Books && !(col && albcol_.books());
+    if (jrest_on_ && jrest_page_ == top() && jrest_focus_ == section && jump_key_of(avail, search) == jcontent_key_)
+        return;
+    JumpGrid g = jump_;
+    g.open(avail, section, search);
+    g.set_bottom(surface_bottom(), ppu());
+    jump_take(g);
     {
         Scope scope(Fit::Kept, "jump");
-        to = jump_.pos_px();
+        jcontent_at_ = g.pos_px();
     }
-    int d = to - jgrid_px_;
-    bool valid = jgrid_gen_ == layer1_gen_ && key == jgrid_key_;
-    if (valid && d == 0) {
-        jump_decos(now);
+    jump_decos(g, now, true);
+    jrest_page_ = top();
+    jrest_focus_ = section;
+    jrest_on_ = true;
+}
+
+void App::jump_warm(bool again)
+{
+    uint16_t ids[3];
+    int n = 0;
+    ids[n++] = kOvGridA;
+    if (jcontent_.content_px() > kPortraitH)
+        ids[n++] = kOvGridB;
+    ids[n++] = kOvParts;
+    if (!again && n == jwarm_n_ && std::equal(ids, ids + n, jwarm_ids_))
         return;
+    std::copy_n(ids, n, jwarm_ids_);
+    jwarm_n_ = n;
+    backend_.warm_layers(WarmBy::Jump, fd::Warm::Rest, &over_src_, ids, n);
+}
+
+void App::jump_release()
+{
+    jparts_.reset();
+    jcell_.reset();
+    jparts_ver_++;
+    jcontent_ver_++;
+    backend_.warm_layers(WarmBy::Jump, fd::Warm::Rest, &over_src_, nullptr, 0);
+    jwarm_n_ = 0;
+    jrest_on_ = false;
+    jrest_focus_ = -1;
+    jcontent_key_ = {};
+}
+
+void App::jump_rest(int64_t now)
+{
+    if (jrest_on_ && over_ != Over::Jump && (off_ || phase_ != Phase::Page || stack_.empty() || top() != jrest_page_))
+        jump_release();
+    bool up = over_ == Over::Jump && !over_moving_ && !jump_.moving() && !jump_.dragging();
+    bool closed = over_ == Over::None && jump_opens();
+    const ThumbFade* fade = stack_.empty() ? nullptr : page_fade(top());
+    if ((!up && !closed) || move_.live() || press_from_ != PressFrom::None || touch_down_ || nav_on() || lock_shown_ ||
+        saver_.shown() || kbd_.active() || animating(false) || (fade && fade->fading(now)) || backend_.rest_spent())
+        return;
+    if (closed)
+        jump_coming(now);
+    if (!jrest_on_)
+        return;
+    jump_warm(false);
+    if (jcontent_owed_ && jcontent_tries_ < kTwinRetries && now - jcontent_owed_at_ >= kQuietMs) {
+        jcontent_ver_++;
+        jcontent_tries_++;
+        jcontent_owed_ = false;
+        if (up)
+            over_dirty_ = true;
     }
-    bool band = valid && std::abs(d) < kPortraitH;
-    uint32_t epoch = fonts_.owed_epoch();
-    fonts_.begin_frame(-1);
-    menu_scratch();
-    {
-        Canvas lc = layer_canvas(layer_[1]);
-        if (band) {
-            Surface s = layer_[1].surface();
-            uint8_t* m = mask_of(layer_[1]);
-            int keep = kPortraitH - std::abs(d), from = d > 0 ? d : 0, at = d > 0 ? 0 : -d;
-            std::memmove(s.px + s.index(0, at), s.px + s.index(0, from), (size_t)keep * s.stride * sizeof(Pix));
-            if (m)
-                std::memmove(m + s.index(0, at), m + s.index(0, from), (size_t)keep * s.stride);
-            lc.set_clip(d > 0 ? Rect{0, keep, kPortraitW, kPortraitH} : Rect{0, 0, kPortraitW, -d});
-            over_bands_++;
-        } else {
-            over_renders_++;
+}
+
+int64_t App::jump_wake() const
+{
+    return jcontent_owed_ && jcontent_tries_ < kTwinRetries ? jcontent_owed_at_ + kQuietMs : -1;
+}
+
+void App::jump_shown()
+{
+    bool two = jcontent_.content_px() > kPortraitH;
+    auto both = [&](uint32_t v) {
+        return backend_.layer_whole(kOvGridA, v) && (!two || backend_.layer_whole(kOvGridB, v));
+    };
+    if (both(jcontent_ver_) || !both(jcontent_shown_))
+        jcontent_shown_ = jcontent_ver_;
+    const JumpPartsAt& cur = jparts_at_[jparts_ver_ % DamageLog::kDepth];
+    auto same = [&](uint32_t v) {
+        const JumpPartsAt& at = jparts_at_[v % DamageLog::kDepth];
+        return at.ver == v && at.n == cur.n && std::equal(at.items, at.items + at.n, cur.items);
+    };
+    uint32_t pick = jparts_ver_;
+    for (uint32_t v = jparts_ver_, k = 0; k < (uint32_t)DamageLog::kDepth; v--, k++) {
+        if (same(v) && backend_.layer_whole(kOvParts, v)) {
+            pick = v;
+            break;
         }
-        jump_.render(lc, fonts_, now);
+        if (v == jparts_shown_)
+            break;
     }
-    fonts_.begin_frame(kGlyphCap);
-    layer_bounds_ = kScreen;
-    jgrid_gen_ = layer1_gen_;
-    jgrid_px_ = to;
-    jgrid_key_ = fonts_.owed_epoch() == epoch ? std::move(key) : std::string();
-    jump_decos(now);
+    jparts_shown_ = pick;
+}
+
+bool App::jump_held() const
+{
+    return backend_.layer_whole(kOvGridA, jcontent_ver_) &&
+           (jcontent_.content_px() <= kPortraitH || backend_.layer_whole(kOvGridB, jcontent_ver_)) &&
+           backend_.layer_whole(kOvParts, jparts_ver_);
+}
+
+bool App::jump_trails() const { return jcontent_shown_ != jcontent_ver_ || jparts_shown_ != jparts_ver_; }
+
+bool App::jump_extent(uint16_t id, PaintedExt& e) const
+{
+    int h = kPortraitH, c = jcontent_.content_px(), at = jcontent_at_;
+    if ((id != kOvGridA && id != kOvGridB) || (id == kOvGridB && c <= h))
+        return false;
+    e.r = id == kOvGridA ? Rect{0, -at, kPortraitW, h - at} : Rect{0, h - at, kPortraitW, c - at};
+    e.version = jcontent_ver_;
+    e.gen = jcontent_gen_;
+    e.bind = PaintedBind::Band;
+    e.keyed = true;
+    e.overlap = true;
+    return true;
+}
+
+Painted App::jump_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a)
+{
+    if ((id != kOvGridA && id != kOvGridB) || v > jcontent_ver_ || a < 256)
+        return Painted::Gone;
+    int h = kPortraitH, at = jcontent_at_, top = id == kOvGridA ? 0 : h;
+    int end = id == kOvGridA ? h : jcontent_.content_px();
+    Rect cl = c.clip(), band{0, std::max(top, cl.y0 - oy + at), kPortraitW, std::min(end, cl.y1 - oy + at)};
+    if (band.empty())
+        return Painted::Done;
+    int64_t t0 = prof::mono_ns();
+    uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
+    bool owed = false;
+    {
+        Owed ow(fonts_, owed);
+        fonts_.begin_frame(-1);
+        jcontent_.render_content(c, fonts_, now_, band, ox, oy - at);
+        fonts_.begin_frame(kGlyphCap);
+    }
+    if (owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred) {
+        if (!jcontent_owed_)
+            jcontent_owed_at_ = now_;
+        jcontent_owed_ = true;
+    }
+    log_info("funeos: jump paint %c rows %d-%d v %u %lld us\n", id == kOvGridA ? 'a' : 'b', band.y0, band.y1, v,
+             (long long)((prof::mono_ns() - t0) / 1000));
+    return Painted::Done;
 }
 
 Rect App::jump_damage() const
 {
     Rect d = jump_.thumb_rect();
-    for (int k = 0; k < jdeco_n_; k++)
-        d = d.unite(jdeco_at_[k]);
+    for (int k = 0; k <= JumpGrid::kDecos; k++)
+        d = d.unite(jdeco_drawn_[k]).unite(jdeco_shown_[k]);
     if (jsearch_lit_ && jump_.search_row())
         d = d.unite(jsearch_at_);
     return d;
@@ -40930,40 +41149,80 @@ bool App::sheet_thumb(int64_t now, Rect panel)
     return true;
 }
 
-void App::jump_decos(int64_t now)
+void App::jump_decos(JumpGrid& g, int64_t now, bool warm)
 {
     int items[JumpGrid::kDecos];
     deco_dirty_ = false;
-    jdeco_n_ = jump_.decos(items);
-    jfocus_ = jdeco_n_ > 0 && !jump_.lifted() && items[0] == jump_.focus();
+    jdeco_n_ = g.decos(items);
+    jfocus_ = jdeco_n_ > 0 && !g.lifted() && items[0] == g.focus();
     bool open = over_ == Over::Jump && over_moving_ && !over_closing_;
+    Rect dc = g.deco_cell(0), so = g.search_row() ? g.search_rect().grow(1) : Rect{};
+    int cw = dc.x1 - dc.x0, ch = dc.y1 - dc.y0, sw = so.x1 - so.x0, sh = so.y1 - so.y0;
+    int aw = std::max(3 * cw + 2, sw), ah = ch + 1 + sh;
+    bool fresh = !jparts_ || jparts_->surface().w != aw || jparts_->surface().h != ah;
+    if (fresh)
+        jparts_ = std::make_unique<LayerBuf>(aw, ah);
+    if (!jcell_ || jcell_->surface().w != cw || jcell_->surface().h != ch)
+        jcell_ = std::make_unique<LayerBuf>(cw, ch);
+    LayerBuf& atlas = *jparts_;
+    Surface as = atlas.surface(), cs = jcell_->surface();
+    uint8_t *am = mask_of(atlas), *cm = mask_of(*jcell_);
+    Rect parts[DamageLog::kParts];
+    int np = 0;
     fonts_.begin_frame(-1);
     for (int k = 0; k < jdeco_n_; k++) {
-        Rect r = jump_.deco_rect(items[k]);
-        jdeco_at_[k] = r;
-        if (r.empty())
+        jdeco_at_[k] = g.deco_rect(items[k]);
+        if (jdeco_at_[k].empty())
             continue;
-        int w = r.x1 - r.x0, h = r.y1 - r.y0;
-        std::unique_ptr<LayerBuf>& l = jdeco_[k];
-        if (!l || l->surface().w < w || l->surface().h < h)
-            l = std::make_unique<LayerBuf>(w, h);
-        Canvas c = layer_canvas(*l);
-        c.set_clip(Rect{0, 0, w, h});
-        jump_.render_deco(c, fonts_, items[k], now, r.x0, r.y0, !(open && jfocus_ && k == 0));
+        Rect org = g.deco_cell(items[k]);
+        Canvas c = layer_canvas(*jcell_);
+        c.set_clip(Rect{0, 0, cw, ch});
+        g.render_deco(c, fonts_, items[k], now, org.x0, org.y0, !(k == 0 && jfocus_ && (warm || open)));
+        int ax = k * (cw + 1);
+        std::vector<Rect> rs;
+        diff_rows(
+            [&](int y, const Pix*& pa, const Pix*& pb, const uint8_t*& ma, const uint8_t*& mb) {
+                pa = cs.row(y);
+                pb = as.row(y) + ax;
+                ma = cm ? cm + (size_t)y * cs.w : nullptr;
+                mb = am ? am + (size_t)y * as.w + ax : nullptr;
+            },
+            cw, cw / 2, Rect{0, 0, cw, ch}, rs);
+        Rect part;
+        for (const Rect& b : diff_bands(rs)) {
+            for (int y = b.y0; y < b.y1; y++) {
+                std::copy_n(cs.row(y), cw, as.row(y) + ax);
+                if (cm && am)
+                    std::copy_n(cm + (size_t)y * cs.w, cw, am + (size_t)y * as.w + ax);
+            }
+            part = part.unite(Rect{ax, b.y0, ax + cw, b.y1});
+        }
+        if (!part.empty())
+            parts[np++] = part;
     }
-    Rect sr = jump_.search_row() ? jump_.search_rect().grow(1).intersect(kScreen) : Rect{};
-    bool lit = jump_.search_lit(now);
-    if (!sr.empty() && (lit || jsearch_lit_ || !same_rect(sr, jsearch_at_))) {
-        int w = sr.x1 - sr.x0, h = sr.y1 - sr.y0;
-        if (!jsearch_ || jsearch_->surface().w < w || jsearch_->surface().h < h)
-            jsearch_ = std::make_unique<LayerBuf>(w, h);
-        Canvas c = layer_canvas(*jsearch_);
-        c.set_clip(Rect{0, 0, w, h});
-        jump_.render_search(c, fonts_, now, sr.x0, sr.y0);
+    Rect sr = so.intersect(kScreen);
+    bool lit = g.search_lit(now);
+    jsearch_cell_ = g.search_row() ? Rect{0, ch + 1, sw, ch + 1 + sh} : Rect{};
+    if (!sr.empty() && (fresh || lit || jsearch_lit_ || !same_rect(sr, jsearch_at_))) {
+        Canvas c = layer_canvas(atlas);
+        c.set_clip(jsearch_cell_);
+        g.render_search(c, fonts_, now, so.x0 - jsearch_cell_.x0, so.y0 - jsearch_cell_.y0);
+        parts[np++] = jsearch_cell_;
         jsearch_at_ = sr;
         jsearch_lit_ = lit;
     }
     fonts_.begin_frame(kGlyphCap);
+    if (fresh || np) {
+        if (fresh)
+            jparts_log_.add(jparts_ver_, jparts_ver_ + 1, Rect{0, 0, aw, ah});
+        else
+            jparts_log_.add(jparts_ver_, jparts_ver_ + 1, parts, np);
+        jparts_ver_++;
+    }
+    JumpPartsAt& at = jparts_at_[jparts_ver_ % DamageLog::kDepth];
+    at.ver = jparts_ver_;
+    at.n = jdeco_n_;
+    std::copy_n(items, jdeco_n_, at.items);
 }
 
 bool App::prep_take(Over kind, const std::string& key)
@@ -41216,9 +41475,9 @@ void App::draw_overlay(int64_t now, Presenter& p)
         (deco_dirty_ || jump_.animating(now) || jump_.thumb_stale(now))) {
         Rect d = jump_damage();
         if (deco_dirty_ || jump_.animating(now))
-            jump_decos(now);
+            jump_decos(jump_, now, false);
         overlay_ops(over_fr_, now, kSettled, false, done);
-        d = d.unite(jump_damage());
+        d = jcontent_shown_ != jcontent_last_ ? kScreen : d.unite(jump_damage());
         if (bar_over() && !d.intersect(NavBar::band()).empty())
             d = d.unite(NavBar::band());
         over_show(p, now, d);
@@ -43714,24 +43973,6 @@ void App::over_warm()
     SlotDamage d = sp.damage();
     if (!l.over && budget > 0)
         backend_.upload(gl::OvPage, l, budget, true, &d);
-}
-
-std::vector<Rect> diff_bands(const std::vector<Rect>& rs)
-{
-    std::vector<Rect> bands;
-    for (const Rect& r : rs) {
-        if (!bands.empty() && r.y0 <= bands.back().y1)
-            bands.back() = bands.back().unite(r);
-        else
-            bands.push_back(r);
-    }
-    if (bands.size() > 4) {
-        Rect all;
-        for (const Rect& b : bands)
-            all = all.empty() ? b : all.unite(b);
-        bands.assign(1, all);
-    }
-    return bands;
 }
 
 void App::pane_take(const Surface& fresh)

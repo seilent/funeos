@@ -1,0 +1,30 @@
+From: Matias Karhumaa <matias.karhumaa@gmail.com>
+Date: Tue, 21 May 2019 13:07:22 +0300
+Subject: [PATCH] Bluetooth: Check state in l2cap_disconnect_rsp
+
+l2cap_disconnect_rsp acts only on a channel that is disconnecting. A
+response for any other channel deleted a live channel, whose CID could
+already be in use again.
+
+CVE: none named by the source
+Upstream: 28261da8a26f4915aa257d12d506c6ba179d961f
+Taken from: linux-4.4.y 2f2c6a264cfbb6c961e3cdd27af26329c69be97d (v4.4.187)
+Dropped: none
+Changes: none, the hunk at this tree's line numbers
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -4386,6 +4386,12 @@ static inline int l2cap_disconnect_rsp(struct l2cap_conn *conn,
+ 
+ 	l2cap_chan_lock(chan);
+ 
++	if (chan->state != BT_DISCONN) {
++		l2cap_chan_unlock(chan);
++		mutex_unlock(&conn->chan_lock);
++		return 0;
++	}
++
+ 	l2cap_chan_hold(chan);
+ 	l2cap_chan_del(chan, 0);
+ 

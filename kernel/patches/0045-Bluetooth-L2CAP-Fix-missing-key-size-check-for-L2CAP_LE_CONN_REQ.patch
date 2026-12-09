@@ -1,0 +1,34 @@
+From: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+Date: Fri, 13 Feb 2026 13:33:33 -0500
+Subject: [PATCH] Bluetooth: L2CAP: Fix missing key size check for
+ L2CAP_LE_CONN_REQ
+
+l2cap_le_connect_req answers a request on a link whose encryption key is
+too short for the listening channel's security level with
+L2CAP_CR_BAD_KEY_SIZE.
+
+CVE: none named by the source
+Upstream: 138d7eca445ef37a0333425d269ee59900ca1104
+Taken from: linux-cip linux-4.4.y-cip
+ 3b5767ddcc368b7057e9649c854980e44831a7d0 (v4.4-st75)
+Dropped: upstream's "Check if Key Size" comment
+Changes: it comes after 0044, in upstream's order: CIP has it before its
+ 7af8479d9eb4 backport, which adds the channel argument it calls with
+Needs: 0044
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -5530,6 +5530,12 @@ static int l2cap_le_connect_req(struct l2cap_conn *conn,
+ 		goto response_unlock;
+ 	}
+ 
++	if (!l2cap_check_enc_key_size(conn->hcon, pchan)) {
++		result = L2CAP_CR_BAD_KEY_SIZE;
++		chan = NULL;
++		goto response_unlock;
++	}
++
+ 	/* Check for valid dynamic CID range */
+ 	if (scid < L2CAP_CID_DYN_START || scid > L2CAP_CID_LE_DYN_END) {
+ 		result = L2CAP_CR_INVALID_SCID;

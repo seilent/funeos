@@ -1,0 +1,29 @@
+From: Samuel Moelius <sam.moelius@trailofbits.com>
+Date: Mon, 8 Jun 2026 23:57:05 +0000
+Subject: [PATCH] Bluetooth: L2CAP: validate connectionless PSM length
+
+l2cap_recv_frame drops a connectionless frame shorter than its 2 byte PSM
+before it reads the PSM.
+
+CVE: none named by the source
+Upstream: a40a5f922546b3bd7c094d882b29177db4f2abe0
+Taken from: linux-cip linux-4.4.y-cip
+ d0d03b171e472e2834e58615c2809b87ac3ab801 (v4.4-st81)
+Dropped: none
+Changes: none, the hunk at this tree's line numbers
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -7030,6 +7030,11 @@ static void l2cap_recv_frame(struct l2cap_conn *conn, struct sk_buff *skb)
+ 		break;
+ 
+ 	case L2CAP_CID_CONN_LESS:
++		if (skb->len < L2CAP_PSMLEN_SIZE) {
++			kfree_skb(skb);
++			break;
++		}
++
+ 		psm = get_unaligned((__le16 *) skb->data);
+ 		skb_pull(skb, L2CAP_PSMLEN_SIZE);
+ 		l2cap_conless_channel(conn, psm, skb);

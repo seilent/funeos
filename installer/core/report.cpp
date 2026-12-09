@@ -153,10 +153,16 @@ std::string scrubbed(const std::string& line, const Scrub& s)
         if (e > b && l.compare(b, e - b, "emulated") != 0 && l.compare(b, e - b, "self") != 0)
             l.replace(b, e - b, "<card>");
     }
-    for (const std::string& k : s.serials)
-        for (size_t at = find_ci(l, k, 0); at != std::string::npos; at = find_ci(l, k, at + 1))
-            if (k.size() >= 8 || bounded(l, at, k.size()))
-                l.replace(at, k.size(), std::string("player-").append(k, k.size() - 4, 4));
+    for (const std::string& k : s.serials) {
+        std::string m = std::string("player-").append(k, k.size() - 4, 4);
+        for (size_t at = find_ci(l, k, 0), next = 0; at != std::string::npos; at = find_ci(l, k, next)) {
+            next = at + 1;
+            if (k.size() >= 8 || bounded(l, at, k.size())) {
+                l.replace(at, k.size(), m);
+                next = at + m.size();
+            }
+        }
+    }
     for (const char* m : kNvpMarks)
         for (size_t at = l.find(m); at != std::string::npos; at = l.find(m, at + 1)) {
             size_t b = at + strlen(m), e = b;
@@ -347,6 +353,8 @@ Scrub scrub_of(const ReportIn& in, const std::string& head)
         if (!had && k.rfind(kA30Prefix, 0) == 0)
             keys.push_back(k.substr(strlen(kA30Prefix)));
     }
+    for (const std::string& d : logged_dirs(in, head, kSetLog, ""))
+        s.folders.push_back({d, "%BACKUP%"});
     s.folders.push_back({in.data, "%DATA%"});
     s.below = s.folders.size();
     for (const std::string& d : logged_dirs(in, head, kReleaseLog, in.release))
@@ -497,11 +505,20 @@ std::string log_text(const ReportIn& in)
     return out.append(tail, at, std::string::npos);
 }
 
-std::string write_log(const ReportIn& in, const std::string& dir, std::string& why)
+namespace {
+
+std::string log_name(const ReportIn& in)
 {
     std::string name = "funeOS installer log ";
     put(name, {utc_stamp(in.at), ".txt"});
-    std::string path = path_join(dir, name);
+    return name;
+}
+
+}
+
+std::string write_log(const ReportIn& in, const std::string& dir, std::string& why)
+{
+    std::string name = log_name(in), path = path_join(dir, name);
     if (dir.empty() || !write_file(path, log_text(in))) {
         why = "The log did not save (";
         put(why, {dir.empty() ? "its folder did not read" : path, dir.empty() ? "" : " did not write", ")."});
@@ -512,7 +529,12 @@ std::string write_log(const ReportIn& in, const std::string& dir, std::string& w
 
 std::string saved_line(const ReportIn& in, const std::string& path, const std::string& why)
 {
-    return "saved log: " + scrubbed(path.empty() ? why : path.substr(path.find_last_of("\\/") + 1), scrub_of(in, ""));
+    std::string name = log_name(in), what = why;
+    if (!path.empty())
+        what = path.substr(path.find_last_of("\\/") + 1);
+    else if (why.find(name) != std::string::npos)
+        what = name + " did not write";
+    return "saved log: " + scrubbed(what, scrub_of(in, ""));
 }
 
 ReportIn newest_log(const std::string& data, const std::string& version, size_t max_lines, Journal& j)
@@ -570,7 +592,7 @@ std::deque<std::string> unit_log(const std::string& data, const std::string& ser
             out.push_back(l);
             if (out.size() <= max_lines)
                 continue;
-            if (marked(out.front(), kReleaseLog))
+            if (marked(out.front(), kReleaseLog) || marked(out.front(), kSetLog))
                 kept.push_back(out.front());
             out.pop_front();
         }

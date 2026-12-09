@@ -12,6 +12,7 @@
 #include "mtk.h"
 #include "ops.h"
 #include "os.h"
+#include "report.h"
 
 namespace fd::inst {
 
@@ -1352,6 +1353,8 @@ bool Flow::a30_pre(Step& w)
     std::string key = io_.folder.empty() ? "" : kA30Prefix + lower(unit_value(io_.folder, "cid")), why;
     if (restore && !a30_tie_.key.empty() && !asked(j_, "restore")) {
         a30_other_ = unit_key_ok(key) && key != a30_tie_.key;
+        if (a30_other_)
+            io_.log.line(kSetLog + io_.folder, true);
         if (!a30_first_set(w))
             return false;
         if (a30_other_ && !asked(j_, "other_set")) {

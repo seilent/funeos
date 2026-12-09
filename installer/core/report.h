@@ -16,6 +16,7 @@ struct ReportIn {
 };
 
 constexpr const char* kReleaseLog = "release folder ";
+constexpr const char* kSetLog = "set folder ";
 
 std::string os_text();
 std::string tool_banner(const std::string& version);

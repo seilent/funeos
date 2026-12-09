@@ -74,6 +74,7 @@ trait kCodecRampMuteMs 0
 trait kCodecDsdMuteMs 0
 trait kPrepareAtWrite 0
 trait kCtlPort "output device"
+trait kCodecKernel "Linux version 3.10.26 (slave@azslave5h) (gcc version 4.8 (GCC) ) #1 SMP PREEMPT Wed Jul 31 16:24:44 JST 2019"
 trait kCodecTables {{"/system/usr/share/audio_dac/ov_1291.tbl","/proc/icx_audio_cxd3778gf_data/ovt",84950},{"/system/usr/share/audio_dac/tc_1291.tbl","/proc/icx_audio_cxd3778gf_data/tct",2888}}
 trait kCtlFilter ""
 trait kCtlDop ""

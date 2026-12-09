@@ -70,6 +70,7 @@ constexpr const char* kCodecSzcParam = "";
 constexpr int kCodecPcmMuteMs = 0, kCodecRampMuteMs = 0, kCodecDsdMuteMs = 0;
 constexpr bool kPrepareAtWrite = false;
 constexpr const char* kCtlPort = "";
+constexpr const char* kCodecKernel = "";
 constexpr CodecTable kCodecTables[] = {{"", "", 0}};
 constexpr const char* kCtlFilter = "";
 constexpr const char* kCtlDop = "";

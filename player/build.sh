@@ -49,6 +49,24 @@ if ((lsmode == 0)) && [[ $what != arch ]]; then
     glv=$("$repo/build/lib/trait.sh" "$board" kGlLoss 2>&1) || glrc=$?
     ((glrc <= 1)) || { echo "$glv" >&2; exit 1; }
     ((glrc)) || glpool=1
+    ckern=$("$repo/build/lib/trait.sh" "$board" kCodecKernel)
+    if [[ -n $ckern ]]; then
+        cpins=$(awk -v b="name=$board" '{n = 0; p = ""; for (i = 1; i <= NF; i++) {if ($i == b) n = 1; if ($i ~ /^kpins=/) p = substr($i, 7)}}
+            n {print p; exit}' "$here/board/boards.txt")
+        [[ -n $cpins ]] ||
+            { echo "build.sh: board $board pins kCodecKernel and has no kpins in player/board/boards.txt" >&2; exit 1; }
+        [[ -f $repo/$cpins ]] || { echo "build.sh: no $cpins, the kpins of board $board" >&2; exit 1; }
+        [[ $(sed -n 's/^banner //p' "$repo/$cpins") == "$ckern" ]] ||
+            { echo "build.sh: kCodecKernel of board $board is not the banner line of $cpins" >&2; exit 1; }
+        crows=$("$repo/build/lib/trait.sh" "$board" kCodecPorts)
+        IFS=, read -r -a cports <<< "$crows"
+        for cport in "${cports[@]}"; do
+            csize=$(awk -v p="${cport%%:*}" '$1 == "port" && $2 == p {print $3}' "$repo/$cpins")
+            [[ $csize =~ ^[0-9]+$ && $cport =~ ^[a-z0-9_]+:([0-9]+)$ ]] && ((10#${BASH_REMATCH[1]} == 10#$csize + 8)) ||
+                { echo "build.sh: board $board writes ${cport#*:} bytes to codec port ${cport%%:*}," \
+                    "want its $cpins size ${csize:-(no port line)} plus 8" >&2; exit 1; }
+        done
+    fi
 fi
 ((lsmode != 1)) || exec {lsfd}>&1 1>&2
 export BOARD=$board

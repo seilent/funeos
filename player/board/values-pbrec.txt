@@ -69,6 +69,7 @@ trait kCodecRampMuteMs 0
 trait kCodecDsdMuteMs 0
 trait kPrepareAtWrite 0
 trait kCtlPort ""
+trait kCodecKernel ""
 trait kCodecTables {{"","",0}}
 trait kCtlFilter ""
 trait kCtlDop ""

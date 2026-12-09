@@ -72,6 +72,7 @@ trait kCodecRampMuteMs 130
 trait kCodecDsdMuteMs 150
 trait kPrepareAtWrite 1
 trait kCtlPort "Output Port Switch"
+trait kCodecKernel ""
 trait kCodecTables {{"","",0}}
 trait kCtlFilter "Digital Filter"
 trait kCtlDop "DOP_EN"

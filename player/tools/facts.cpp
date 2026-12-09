@@ -426,8 +426,8 @@ int values()
     FD_TRAIT(kPcmName) FD_TRAIT(kCtlLeft) FD_TRAIT(kCtlRight) FD_TRAIT(kCtlBalanceL) FD_TRAIT(kCtlBalanceR)
     FD_TRAIT(kCodecSys) FD_TRAIT(kCodecPower) FD_TRAIT(kCodecGain) FD_TRAIT(kCodecHardMute) FD_TRAIT(kCodecLoader)
     FD_TRAIT(kCtlMute) FD_TRAIT(kCodecSzcParam) FD_TRAIT(kCodecPcmMuteMs) FD_TRAIT(kCodecRampMuteMs)
-    FD_TRAIT(kCodecDsdMuteMs) FD_TRAIT(kPrepareAtWrite) FD_TRAIT(kCtlPort) FD_TRAIT(kCodecTables) FD_TRAIT(kCtlFilter)
-    FD_TRAIT(kCtlDop)
+    FD_TRAIT(kCodecDsdMuteMs) FD_TRAIT(kPrepareAtWrite) FD_TRAIT(kCtlPort) FD_TRAIT(kCodecKernel)
+    FD_TRAIT(kCodecTables) FD_TRAIT(kCtlFilter) FD_TRAIT(kCtlDop)
     FD_TRAIT(kCtlDre) FD_TRAIT(kCtlNos) FD_TRAIT(kNosFilter) FD_TRAIT(kHasDre)
     FD_TRAIT(kCtlFullScale) FD_TRAIT(kHasFullScale) FD_TRAIT(kCtlRouteKept) FD_TRAIT(kGainDefault)
     FD_TRAIT(kPanNearMove) FD_TRAIT(kMipPan) FD_TRAIT(kWarpPrefetch) FD_TRAIT(kWarpRowWalk)
@@ -599,6 +599,14 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kCtlFullScale", board::kCtlFullScale);
     text("kCtlNos", board::kCtlNos);
     text("kCtlMute", board::kCtlMute);
+    text("kCodecKernel", board::kCodecKernel);
+    std::string ports;
+    for (const board::CodecTable& t : board::kCodecTables)
+        if (*t.file) {
+            const char* p = strrchr(t.port, '/');
+            ports += (ports.empty() ? "" : ",") + std::string(p ? p + 1 : t.port) + ":" + std::to_string(t.bytes);
+        }
+    text("kCodecPorts", ports.c_str());
     text("kRemoteSw", board::kRemoteSw);
     text("kBackend", name(board::kBackend));
     num("kGlId", board::kGlId);

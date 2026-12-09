@@ -71,6 +71,7 @@ constexpr const char* kCodecSzcParam = "/sys/module/codec_cs43131/parameters/pcm
 constexpr int kCodecPcmMuteMs = 20, kCodecRampMuteMs = 130, kCodecDsdMuteMs = 150;
 constexpr bool kPrepareAtWrite = true;
 constexpr const char* kCtlPort = "Output Port Switch";
+constexpr const char* kCodecKernel = "";
 constexpr CodecTable kCodecTables[] = {{"", "", 0}};
 constexpr const char* kCtlFilter = "Digital Filter";
 constexpr const char* kCtlDop = "DOP_EN";

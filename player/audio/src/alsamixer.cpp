@@ -43,8 +43,19 @@ bool AlsaMixer::open()
         closed_ = true;
         return false;
     }
+    bool pinned = *fd::board::kCodecKernel != '\0';
+    if (pinned) {
+        std::string k = first_line((table_root_ + "/proc/version").c_str());
+        if (k != fd::board::kCodecKernel) {
+            fprintf(stderr, "funeos: kernel \"%s\" is not the codec tables' kernel \"%s\", codec left closed\n",
+                    k.c_str(), fd::board::kCodecKernel);
+            closed_ = true;
+            return false;
+        }
+    }
     for (const fd::board::CodecTable& t : fd::board::kCodecTables)
-        if (*t.file && !load_codec_table((table_root_ + t.file).c_str(), (table_root_ + t.port).c_str(), t.bytes)) {
+        if (*t.file &&
+            !load_codec_table((table_root_ + t.file).c_str(), (table_root_ + t.port).c_str(), t.bytes, pinned)) {
             fprintf(stderr, "funeos: codec table %s%s not loaded, codec left closed\n", table_root_.c_str(), t.file);
             closed_ = true;
             return false;

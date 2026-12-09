@@ -27,6 +27,16 @@ h0 v1,r1,a105 07-artist-back t4:{0+55}:accentoff
 h1 v1,r1,a105 07-artist-back t4:{0+55}:accentoff
 h0 v1,r1,a105 15-np-page np:{0+55}:accentoff
 h1 v1,r1,a105,pb 15-np-page np:{0+55}:accentoff
+h0 v1,r1,a105 15-np-one npone:{0+55}:accentoff
+h1 v1,r1,a105 15-np-one npone:{0+55}:accentoff
+h0 v1,r1,a105 15-np-mark lyind:{0+55}:short:accentoff
+h1 v1,r1,a105 15-np-mark lyind:{0+55}:short:accentoff
+h0 v1,r1,a105 15-np-padfocus npopen:{1200+55}:home:padright:accentoff
+h1 v1,r1,a105 15-np-padfocus npopen:{1200+55}:home:padright:accentoff
+h0 v1,r1,a105 15-np-idle np:{4600+55}:saveroff:accentoff
+h1 v1,r1,a105 15-np-idle np:{4600+55}:saveroff:accentoff
+h0 v1,r1,a105 15-np-status lyind:1000:idle:saveroff:accentoff
+h1 v1,r1,a105 15-np-status lyind:1000:idle:saveroff:accentoff
 h0 v1,r1,a105 17-np-back-qp t8qp:{0+55}:accentoff
 h1 v1,r1,a105 17-np-back-qp t8qp:{0+55}:accentoff
 h0 v1,r1,a105 18-settings-home t4h:{0+55}:settings:accentoff

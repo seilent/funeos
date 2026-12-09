@@ -281,6 +281,9 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     std::string head = stem.substr(0, dash), tail = dash == std::string::npos ? "" : stem.substr(dash + 1);
     const RescueRow* ask = head == "confirm" ? rescue_row(tail.c_str()) : nullptr;
     std::string fwcase = head == "fwconfirm" ? tail : "";
+    bool k_unsigned = fwcase == "knownunsigned";
+    if (k_unsigned)
+        fwcase = "known";
     if (!fwcase.empty() || head == "install" || (ask && ask->page == RescuePage::Firmware))
         head = "firmware";
     const SetSpec* sheet = head == "sheet" ? rescueset_spec(tail) : nullptr;
@@ -377,13 +380,29 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             asked.cls = FwClass::UnknownKey;
         if (fwcase == "damaged")
             asked.damaged = true;
+        for (FwImage& m : fw.rows)
+            if (k_unsigned && m.known)
+                m.cls = FwClass::Unsigned;
     }
+    std::string target = ask && std::string(ask->id) == "restoretar" ? "backuptar"
+                         : ask                                       ? ask->id
+                         : fwcase == "known"                         ? "known"
+                         : fwcase == "stockold"                      ? "stock"
+                         : fwcase == "moveupdate"                    ? "updatemove"
+                         : !fwcase.empty()                           ? "imageyes"
+                                                                     : "";
     if (at == RescuePage::Firmware || at == RescuePage::Backups) {
         std::vector<RecoveryPage::Row> items;
         std::vector<std::string> paths;
+        int list_at = 0;
         if (at == RescuePage::Firmware) {
             bool kbad = fwcase.empty() && tail == "damaged";
             items = image_rows(fonts, fw, v, asked.path.empty() ? nullptr : &asked, kbad, paths);
+            for (int i = 0; i < (int)items.size(); i++)
+                if (!items[(size_t)i].asks.empty() && target == items[(size_t)i].id) {
+                    list_at = i / rescue_per_list();
+                    break;
+                }
             FwLineCtx c;
             c.card = v.card_rw                ? ""
                      : tail == "cardunknown" ? card_line({"none", kCardUnknown})
@@ -391,7 +410,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             c.image = unread ? unread : "";
             c.running = "v0.5.0";
             c.k_damaged = kbad;
-            c.paged = rescue_list_line((int)items.size(), 0);
+            c.paged = rescue_list_line((int)items.size(), list_at);
             line = fw_line(fw, c);
         } else {
             for (const char* n : {"v1-20261114-101500.tar", "v1-20261101-213000.tar"}) {
@@ -402,7 +421,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                 items.push_back(r);
             }
         }
-        rows = rescue_list(items, 0);
+        rows = rescue_list(items, list_at);
         for (const RecoveryPage::Row& r : rescue_rows(at, v)) {
             const RescueRow* t = rescue_row(r.id);
             if (t && t->kind == RescueKind::Back)
@@ -435,18 +454,15 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     page.menu(rescue_page_header(at), line, rows, focus);
     page.split_line(at == RescuePage::Firmware);
     if (tail == "confirm" || ask || !fwcase.empty()) {
-        std::string want = ask && std::string(ask->id) == "restoretar" ? "backuptar"
-                           : ask                                       ? ask->id
-                           : fwcase == "known"                         ? "known"
-                           : fwcase == "stockold"                      ? "stock"
-                           : fwcase == "moveupdate"                    ? "updatemove"
-                           : !fwcase.empty()                           ? "imageyes"
-                                                                       : "";
-        for (int i = 0; i < (int)rows.size(); i++)
-            if (!rows[(size_t)i].asks.empty() && (want.empty() || want == rows[(size_t)i].id)) {
-                page.tap_row(i, 0);
-                break;
-            }
+        int hit = -1;
+        for (int i = 0; i < (int)rows.size() && hit < 0; i++)
+            if (!rows[(size_t)i].asks.empty() && (target.empty() || target == rows[(size_t)i].id))
+                hit = i;
+        if (hit < 0) {
+            fprintf(stderr, "funeos-rescue: shot %s taps no row\n", name.c_str());
+            return 1;
+        }
+        page.tap_row(hit, 0);
     } else if (head == "working") {
         page.status_page("recovery", tail == "still" ? "still working 12 s" : "working",
                          {{"backup to card", "funeos/eq/custom.ini"}});

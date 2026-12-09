@@ -129,7 +129,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     bt:500:pairing:two:open:nocode:long
     bt:500:headphones:headphones:open:found:pairing:nobond:rejected bt:500:headphones:headphones:open:found:pairing:nobond:noanswer
     bt:500:pairing:two:open:nocode:yes:nobond:notsaved
-    bt:500:pairing:two:open:code:cancel:long
+    bt:500:pairing:two:open:code:long bt:500:pairing:two:open:code:cancel:long
     pledit:500:pick pledit:500:many pledit:500:new pledit:500:sheet pledit:500:delete plview:500 plview:500:play
     plview:500:sheet plview:500:fav plview:500:fav:play songdel:500 songdel:500:sheet songdel:500:long albumdel:500 albumdel:500:sheet props:500:flac props:500:mp3
     props:500:dsd
@@ -184,11 +184,11 @@ shot_list+=(vol:300:lines:marks vol:300:lines:markplain vol:300:lines:marklatin 
 [[ $board == v1 ]] && shot_list+=(settings:500:package:prompt:navon settings:500:package:rows:bottom
     settings:500:package:longrun:bottom settings:500:package:longrun:root settings:500:about:sysnews:navon)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package:prompt:turn settings:500:package:prompt16:back
-    settings:500:package:record settings:500:fwpick settings:500:fwkeep)
+    settings:500:package:record settings:500:fwpick settings:500:fwkeep settings:500:updated:2:long)
 [[ $board == a105 ]] && shot_list+=(settings:500:package settings:500:package:rows settings:500:package:rows:bottom
     settings:500:package:minor settings:500:package:empty settings:500:package:nocard settings:500:package:confirm
     settings:500:package:uptconfirm settings:500:package:uptpush settings:500:package:notice
-    settings:500:package:notice:turn)
+    settings:500:package:notice:turn settings:500:builtin)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bt:500:headphones:none)
 shot_list+=(btnp:1000:noshuffle:norepeat btnp:1000:noshuffle btnp:1000:norepeat)
 [[ $board == v1 ]] && shot_list+=(btnp:500:keys:noshuffle)
@@ -199,7 +199,8 @@ shot_list+=(btnp:1000:noshuffle:norepeat btnp:1000:noshuffle btnp:1000:norepeat)
     bookhist:1000:sheet:qpoff:end bookpage:1000:last bookpage:1000:rows:other bookhist:1000:sheet:pin
     bookpage:2500:six bookpage:1000:six:last)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookhome:full bookhome:full:off bookpage:1000:long:delsheet
-    bookpage:1000:long:delfile bookpage:1000:long:delbook songdel:1000:long:unread bookkeys:1000:long:speed)
+    bookpage:1000:long:delfile bookpage:1000:long:delfile:ask bookpage:1000:long:delbook songdel:1000:long:unread
+    bookkeys:1000:long:speed)
 [[ $board == v1 ]] && shot_list+=(album:2500:2:1)
 shot_list+=("${kb_list[@]}")
 accentoff_list=(settings:500:accent:accentoff settings:500:editkey:replaygain:1:accentoff hub:songs:9:play:accentoff
@@ -312,8 +313,8 @@ if [[ $board == a105 ]]; then
     a105_shots=()
     for sh in "${shot_list[@]}"; do
         [[ $sh == settings:500:editkey:offkeys || $sh == settings:500:offkeys || $sh == settings:500:editkey:remote ||
-            $sh == settings:500:updated:0 || $sh == settings:500:updated:3 || $sh == settings:500:updatefail:3 ]] ||
-            a105_shots+=("$sh")
+            $sh == settings:500:updated:0 || $sh == settings:500:updated:0:key || $sh == settings:500:updated:3 ||
+            $sh == settings:500:updatefail:3 ]] || a105_shots+=("$sh")
     done
     shot_list=("${a105_shots[@]}")
 fi
@@ -581,8 +582,11 @@ apps_shot() {
 bt_cleared=$("$repo/build/lib/trait.sh" "$board" kBtCleared) || { echo "build.sh: no kBtCleared for $board" >&2; exit 2; }
 has_wifi=$("$repo/build/lib/trait.sh" "$board" kHasWifi) || { echo "build.sh: no kHasWifi for $board" >&2; exit 2; }
 svc_board=$("$repo/build/lib/trait.sh" "$board" kSvcBoard) || { echo "build.sh: no kSvcBoard for $board" >&2; exit 2; }
+companion_cleared=$("$repo/build/lib/trait.sh" "$board" kCompanionCleared) ||
+    { echo "build.sh: no kCompanionCleared for $board" >&2; exit 2; }
 listed_shot() {
-    { [[ $bt_cleared == 1 ]] || ! bt_shot "$1"; } && { [[ $has_wifi == 1 && $svc_board != 0 ]] || ! apps_shot "$1"; }
+    { [[ $bt_cleared == 1 ]] || ! bt_shot "$1"; } && { [[ $has_wifi == 1 && $svc_board != 0 ]] || ! apps_shot "$1"; } &&
+        [[ $companion_cleared == 1 || $1 != btpair:* ]]
 }
 listed=()
 for sh in "${shot_list[@]}"; do

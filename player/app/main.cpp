@@ -6852,12 +6852,12 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 key(at + 300, Ev::KnobSelect);
             } else if (how == "updated") {
                 int n = num(3, 1);
-                bool unknown = f.size() > 4 && f[4] == "key";
-                acts.push_back({at + 300, [&app, n, unknown](int t) {
+                bool unknown = f.size() > 4 && f[4] == "key", wide = f.size() > 4 && f[4] == "long";
+                acts.push_back({at + 300, [&app, n, unknown, wide](int t) {
                                     SysEvent e{SysEvent::UpdateReady};
                                     e.upt.sign = (UptSign)n;
                                     e.upt.name = board::kUpdateFile;
-                                    e.upt.version = "v0.4.0";
+                                    e.upt.version = wide ? "v0.4.10.999" : "v0.4.0";
                                     if (unknown)
                                         e.upt.why = "statement key";
                                     app.sys_event(e, t);
@@ -7828,17 +7828,22 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                     if (g)
                                         st.step_gain(o, 0, 1, false, t);
                                     else
-                                        st.step_preamp(o, 1, false, t);
+                                        st.step_preamp(o, -1, false, t);
                                 }
                                 app.eq_page().invalidate();
                             }});
             at += 600;
             if (how == "updateconfirm") {
-                acts.push_back({at, [&app](int t) {
+                acts.push_back({at, [&app, &broken](int t) {
                                     EqPane& q = app.eq_page().eq_pane();
+                                    q.sync(t);
                                     for (int i = 0; i < (int)q.rows().size(); i++)
-                                        if (q.rows()[(size_t)i].kind == EqPane::ERow::UpdatePreset)
+                                        if (q.rows()[(size_t)i].kind == EqPane::ERow::UpdatePreset) {
                                             q.list().set_focus(i, 0, t, false);
+                                            return;
+                                        }
+                                    fprintf(stderr, "funeos: shot eq: no update preset row\n");
+                                    broken = true;
                                 }});
                 key(at + 20, Ev::KnobSelect);
                 at += 600;
@@ -7948,10 +7953,26 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             at = knob(at + 1800, how == "fav" ? 1 : 3);
             acts.push_back({at, [&](int t) { app.open_sheet(t); }});
             at += 600;
-            if (kind == "plview" || how == "delete") {
-                at = knob(at, kind == "plview" ? 4 : 5);
+            if (kind == "plview") {
+                at = knob(at, 4);
                 key(at, Ev::KnobSelect);
-                at += kind == "plview" ? 1800 : 0;
+                at += 1800;
+            } else if (how == "delete") {
+                acts.push_back({at, [&app](int t) {
+                                    const std::vector<std::string>& v = app.sheet_verbs();
+                                    size_t n = (size_t)(std::find(v.begin(), v.end(), "delete playlist") - v.begin());
+                                    if (n >= v.size())
+                                        return;
+                                    for (size_t i = 0; i < n; i++)
+                                        app.event({Ev::KnobCw, t}, t);
+                                    app.event({Ev::KnobSelect, t}, t);
+                                }});
+                acts.push_back({at + num(1, 500) - 50, [&app, &broken](int) {
+                                    if (!app.delete_open()) {
+                                        fprintf(stderr, "funeos: shot pledit: the delete confirm did not open\n");
+                                        broken = true;
+                                    }
+                                }});
             }
             if (kind == "plview" && how == "empty") {
                 acts.push_back({at, [&app](int t) {
@@ -9374,7 +9395,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         } else {
             key(at + 200, Ev::KnobSelect);
         }
-        bool sheet_del = flag("delsheet"), file_del = flag("delfile");
+        bool sheet_del = flag("delsheet"), file_del = flag("delfile"), file_ask = file_del && flag("ask");
         bool rows = flag("rows") || flag("last") || sheet_del || file_del;
         int row = flag("last") ? (int)chapters.size() - 1 : 1;
         int to = rows ? knob(at + 1300, row + 2) : book_del ? at + 800 : at + 200;
@@ -9384,19 +9405,23 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 acts.push_back({to + 300, [unread](int) { unread(); }});
             acts.push_back({to + 400, [&app](int t) { app.open_sheet(t); }});
             acts.push_back({to + 1000, pick_delete});
-            if (file_del)
+            if (file_del && !file_ask)
                 acts.push_back({to + 1800, accept_delete});
-            end = (file_del ? to + 1800 : to + 1000) + num(1, 1000);
-            acts.push_back({end - 50, [toast_check](int) { toast_check("file not deleted"); }});
+            end = (file_del && !file_ask ? to + 1800 : to + 1000) + num(1, 1000);
+            if (!file_ask)
+                acts.push_back({end - 50, [toast_check](int) { toast_check("file not deleted"); }});
         }
         std::string left = chapters.empty() ? "" : "-" + format_time((int64_t)snap->track(chapters[0]).dur_ms - 12000);
-        acts.push_back({end - 100, [&app, &broken, book, rows, row, other, left, book_del](int) {
+        acts.push_back({end - 100, [&app, &broken, book, rows, row, other, left, book_del, file_ask](int) {
                             ListView& l = app.album_page().pane();
                             Row spot;
                             if (rows && l.model() && l.model()->count() > 0)
                                 l.model()->fill(0, spot);
                             if (book_del && !app.delete_album_open()) {
                                 fprintf(stderr, "funeos: shot bookpage: the delete book confirm did not open\n");
+                                broken = true;
+                            } else if (file_ask && !app.delete_song_open()) {
+                                fprintf(stderr, "funeos: shot bookpage: the delete file confirm did not open\n");
                                 broken = true;
                             } else if (!book_del && (app.top() != PageId::Album || app.album_page().album() != book)) {
                                 fprintf(stderr, "funeos: shot bookpage: the book page did not open\n");
@@ -11394,6 +11419,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             if (how == "trashchanged") {
                 WebModel cm = wm;
                 cm.trash.entries = 2;
+                cm.trash.files = 3;
+                cm.trash.bytes = 300000;
                 cm.trash.gen = 2;
                 acts.push_back({at, [&app, &shot_web_send, cm](int t) {
                                     shot_web_send.trash = cm.trash;
@@ -11904,7 +11931,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge], "
-                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast], np[:MS[:N[:ring1]]], fav:MS[:tap|off|card], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six][:rows|:last|:delsheet|:delfile|:delbook][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|queue]], t9:MS[:N], "
+                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast], np[:MS[:N[:ring1]]], fav:MS[:tap|off|card], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six][:rows|:last|:delsheet|:delfile[:ask]|:delbook][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|queue]], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob|lift|ring][:padright][:ring][:photo], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet|navshuffle[:late][:back][:song][:photo], qpnp:MS[:glyph|:glyphctl][:photo], t8qp:MS[:photo], "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], "

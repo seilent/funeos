@@ -9878,8 +9878,12 @@ void App::fw_notes(const FwImage& m)
 {
     std::vector<std::string> lines;
     std::vector<bool> gaps, splits;
+    std::vector<FwChange> cs;
     if (m.package || (m.cls == FwClass::Signed && !m.damaged))
-        note_rows(fw_changes_since(m.changes, version_), lines, gaps, splits, m.version, m.package);
+        cs = fw_changes_since(m.changes, version_);
+    if (m.package && cs.empty())
+        cs.push_back({m.version, {}});
+    note_rows(cs, lines, gaps, splits, m.package ? "" : m.version, m.package);
     if (!lines.empty())
         menu_.notes(std::move(lines), std::move(gaps), std::move(splits));
 }
@@ -10678,13 +10682,13 @@ void App::lift_opener(int64_t now)
 }
 
 void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now, int lead,
-                      std::vector<std::string> wraps, std::vector<std::string> subs)
+                      std::vector<std::string> wraps, std::vector<std::string> subs, bool mixed_title)
 {
     land_saver();
     saver_touch_ = false;
     dialog_ = k;
     dialog_items_ = std::move(items);
-    menu_.open(Menu::Dialog, title, dialog_items_, now, false, lead ? 0 : -1, false, lead);
+    menu_.open(Menu::Dialog, title, dialog_items_, now, false, lead ? 0 : -1, mixed_title, lead);
     menu_.lead_parts(std::move(wraps), std::move(subs));
     menu_.list().set_focus(focus, 0, now, false);
     begin_overlay(Over::Dialog, now);
@@ -20929,13 +20933,13 @@ void App::accept_menu(int64_t now, bool knob)
                     if (std::find(files.begin(), files.end(), lib->track(t).path) == files.end())
                         files.push_back(lib->track(t).path);
                 std::string n = count_label((uint32_t)files.size(), "file", "files");
-                open_dialog(DialogKind::DeleteAlbum, "delete book?", {sheet_.title, n, kYes, kNo}, 3, now, 2);
+                open_dialog(DialogKind::DeleteAlbum, "delete book?", {sheet_.title, kYes, kNo}, 2, now, 1, {}, {n});
             } else if (verb == "delete" && sheet_.album) {
                 delete_key_ = sheet_.key;
                 delete_count_ = (uint32_t)sheet_.tracks.size();
                 delete_title_ = sheet_.title;
                 std::string n = delete_count_ == 1 ? "1 song" : std::to_string(delete_count_) + " songs";
-                open_dialog(DialogKind::DeleteAlbum, "delete album?", {sheet_.title, n, kYes, kNo}, 3, now, 2);
+                open_dialog(DialogKind::DeleteAlbum, "delete album?", {sheet_.title, kYes, kNo}, 2, now, 1, {}, {n});
             } else if (verb == "delete" && sheet_.book != kNone && lib && sheet_.index < lib->tracks() &&
                        sheet_.book < lib->albums()) {
                 PathRec rec;
@@ -20951,13 +20955,11 @@ void App::accept_menu(int64_t now, bool knob)
                 delete_track_ = sheet_.index;
                 delete_count_ = n;
                 delete_file_ = true;
-                std::vector<std::string> items = {rec.path.substr(rec.path.rfind('/') + 1)};
+                std::string name = rec.path.substr(rec.path.rfind('/') + 1);
+                std::vector<std::string> subs;
                 if (n > 1)
-                    items.push_back(count_label(n, "chapter", "chapters"));
-                items.push_back(kYes);
-                items.push_back(kNo);
-                int keep = (int)items.size() - 1;
-                open_dialog(DialogKind::DeleteSong, "delete file?", std::move(items), keep, now, keep - 1);
+                    subs.push_back(count_label(n, "chapter", "chapters"));
+                open_dialog(DialogKind::DeleteSong, "delete file?", {name, kYes, kNo}, 2, now, 1, {}, std::move(subs));
             } else if (verb == "delete") {
                 delete_track_ = sheet_.index;
                 open_dialog(DialogKind::DeleteSong, "delete song?", {sheet_.title, kYes, kNo}, 2, now, 1);
@@ -47867,7 +47869,15 @@ void App::open_pair_code(int64_t now)
         return;
     touch_cut(now);
     if (!pair_code_) {
-        pair_title_ = "pair this device?";
+        TextStyle ts = role::dialogTitle.std_style();
+        ts.tcase = Case::Mixed;
+        pair_title_ = "pair " + pair_name_ + "?";
+        if (!pair_name_.empty() &&
+            fonts_.width64(ts, pair_title_.c_str()) <= to64(canvas_w() - tok::edge) - to64(tok::edge)) {
+            open_dialog(DialogKind::PairCode, pair_title_.c_str(), {kYes, kNo}, 1, now, 0, {}, {}, true);
+            return;
+        }
+        pair_title_ = "pair new device?";
         svc_name_ask(DialogKind::PairCode, pair_title_.c_str(), pair_name_.empty() ? bt_address(pair_path_) : pair_name_,
                      kYes, kNo, now);
         return;

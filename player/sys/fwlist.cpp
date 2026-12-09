@@ -350,7 +350,7 @@ std::string fw_value(const FwImage& m)
 std::string fw_title(const FwImage& m)
 {
     if (m.package)
-        return "player " + m.version + "?";
+        return m.running ? "reinstall player update?" : "install player update?";
     if (m.known && !signed_row(m))
         return "install known good?";
     if (m.cls == FwClass::UnknownKey)

@@ -2259,7 +2259,8 @@ private:
     void detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob);
     void open_queue(int64_t now);
     void open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now,
-                     int lead = 0, std::vector<std::string> wraps = {}, std::vector<std::string> subs = {});
+                     int lead = 0, std::vector<std::string> wraps = {}, std::vector<std::string> subs = {},
+                     bool mixed_title = false);
     enum class DelOrigin : uint8_t { Sheet, Link };
     struct DelAsk {
         std::shared_ptr<const Snapshot> snap;

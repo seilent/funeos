@@ -15,6 +15,7 @@ namespace fd {
 struct Coverage;
 using HeldRows = std::vector<Rect>;
 void held_add(HeldRows& v, Rect r);
+void held_owe(HeldRows all, const HeldRows& drawn, Rect body, HeldRows& out);
 
 struct Cell {
     bool letter = false, accent = false;
@@ -126,6 +127,12 @@ public:
     }
     bool live(int64_t now) const { return moving(now) || (key_ >= 0 && until_ > now); }
     int alpha_at(fx lv, int64_t now) const { return key_ < 0 || ended(now) ? -1 : alpha256(fx_mul(alpha_, lv)); }
+    fx level_at(int64_t now) const;
+    void mark_end(int64_t now)
+    {
+        if (key_ >= 0)
+            ended_ = ended(now);
+    }
     int64_t due(int64_t now) const { return key_ >= 0 && until_ > now ? until_ : -1; }
     size_t bytes() const { return mask_.rot.capacity(); }
     int reach() const { return px(dilate_) + px(blur_); }

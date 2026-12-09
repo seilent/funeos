@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <functional>
 #include <initializer_list>
 #include <string>
 #include <vector>
@@ -301,13 +302,14 @@ struct SettingsParts {
     Rect band, title, value, sub, swatch, glow_clip;
     std::vector<GlowText> glow;
 };
+using LineBox = std::function<Rect(const GlowText&)>;
 int settings_value_text(Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
                         std::vector<GlowText>& t, bool split = true, int h = -1, bool edit = false,
                         bool editable = true, int title_lines = 1, bool mixed = false);
 Rect settings_title_at(Fonts& f, const Role& role, size_t lines, int top, int clip_x, int h, int& base, int& pitch);
 void settings_glow_text(Fonts& f, const Role& role, const std::vector<std::string>& lines, int top, int clip_x, int h,
                         int x64, std::vector<GlowText>& t, Rect& clip);
-Rect settings_text_box(Fonts& f, const std::vector<GlowText>& t, Rect clip);
+Rect settings_text_box(Fonts& f, const std::vector<GlowText>& t, Rect clip, const LineBox& box = {});
 SettingsParts settings_row_parts(Fonts& f, const Role& role, const std::string& title, const std::string& value,
                                  int top, int bottom,
                                  const std::vector<std::string>& words = {}, bool edit = false, bool mixed = false);

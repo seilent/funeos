@@ -1177,12 +1177,12 @@ bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vecto
     return ok;
 }
 
-Rect settings_text_box(Fonts& f, const std::vector<GlowText>& t, Rect clip)
+Rect settings_text_box(Fonts& f, const std::vector<GlowText>& t, Rect clip, const LineBox& box)
 {
-    Rect box;
+    Rect u;
     for (const GlowText& l : t)
-        box = box.unite(line_ink_box(f, l.st, l.s, l.x64, l.base));
-    return box.intersect(clip);
+        u = u.unite(box ? box(l) : line_ink_box(f, l.st, l.s, l.x64, l.base));
+    return u.intersect(clip);
 }
 
 SettingsParts settings_row_parts(Fonts& f, const Role& role, const std::string& title, const std::string& value,

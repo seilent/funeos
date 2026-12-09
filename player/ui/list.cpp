@@ -477,6 +477,11 @@ void ListView::owe_rows(HeldRows& drawn, Rect body, HeldRows& out, int64_t now) 
     HeldRows all = std::move(drawn);
     drawn.clear();
     touch_rows(drawn, now);
+    held_owe(std::move(all), drawn, body, out);
+}
+
+void held_owe(HeldRows all, const HeldRows& drawn, Rect body, HeldRows& out)
+{
     all.insert(all.end(), drawn.begin(), drawn.end());
     std::sort(all.begin(), all.end(), [](const Rect& a, const Rect& b) { return a.y0 < b.y0; });
     for (const Rect& r : all) {
@@ -654,18 +659,23 @@ bool PressGlow::draw(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect c
 {
     if (key_ < 0)
         return true;
-    int back = tok::motion_press >> kFxBits;
     ended_ = ended(now);
     if (t.empty() || ended_)
         return true;
-    int ms = tok::motion_pressGlow >> kFxBits;
+    return paint(c, f, t, clip, z, alpha256(fx_mul(alpha_, level_at(now))));
+}
+
+fx PressGlow::level_at(int64_t now) const
+{
+    int back = tok::motion_press >> kFxBits, ms = tok::motion_pressGlow >> kFxBits;
     auto rise = [&](int64_t when) {
         return curve(Curve::CubicOut, (fx)std::clamp<int64_t>((when - at_) * kOne / std::max(1, ms), 0, kOne));
     };
-    fx lv = level_ >= 0 ? level_ : rise(now);
-    if (level_ < 0 && fade_at_ >= 0)
-        lv = fx_lerp(rise(fade_at_), 0, (fx)std::clamp<int64_t>((now - fade_at_) * kOne / back, 0, kOne));
-    return paint(c, f, t, clip, z, alpha256(fx_mul(alpha_, lv)));
+    if (level_ >= 0)
+        return level_;
+    if (fade_at_ >= 0)
+        return fx_lerp(rise(fade_at_), 0, (fx)std::clamp<int64_t>((now - fade_at_) * kOne / back, 0, kOne));
+    return rise(now);
 }
 
 bool PressGlow::raster(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip)

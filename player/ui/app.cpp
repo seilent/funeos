@@ -40060,6 +40060,9 @@ void App::page_rows_rest(PageId id, int64_t now)
     case PageId::Playlists:
         playlists_.rows_rest(now);
         break;
+    case PageId::Settings:
+        settings_.rows_rest(now);
+        break;
     default:
         break;
     }
@@ -44736,41 +44739,53 @@ void App::page_rest(int64_t now)
         rest_art_ = {};
         if (ListView* v = rest_list(id))
             rest_look_ = {v->rest_row(), v->focus_row(), v->focus_col()};
+        else if (id == PageId::Settings)
+            rest_look_ = {settings_.rest_row(), settings_.focus_row(), 0};
     }
     if (page) {
-        ListView* v = rest_list(id);
-        RestLook to = v ? RestLook{v->focus_moving(now) ? v->rest_row() : v->focus_row(), v->focus_row(),
-                                   v->focus_col()}
-                        : rest_look_;
-        if (v && to != rest_look_) {
-            const RestLook at = rest_look_;
-            Rect parts[4];
-            int n = 0;
-            auto add = [&](Rect r) {
-                if (!(r = r.intersect(kScreen)).empty())
-                    parts[n++] = r;
-            };
-            auto alpha_row = [&](int r) {
-                int count = v->model() ? v->model()->count() : 0;
-                return r >= 0 && r < count &&
-                       (v->slot(r).kind == Row::Item || (hub_page(id) && hub_at(id).search_row(r)));
-            };
-            if (to.rest != at.rest && id != PageId::AlbumCol && (alpha_row(at.rest) || alpha_row(to.rest))) {
-                add(v->row_rect(at.rest, 0));
-                add(v->row_rect(to.rest, 0));
+        auto move = [&](auto* v) {
+            using V = std::remove_pointer_t<decltype(v)>;
+            RestLook to{v->focus_moving(now) ? v->rest_row() : v->focus_row(), v->focus_row(), v->focus_col()};
+            if (to != rest_look_) {
+                const RestLook at = rest_look_;
+                Rect parts[4];
+                int n = 0;
+                auto add = [&](Rect r) {
+                    if (!(r = r.intersect(kScreen)).empty())
+                        parts[n++] = r;
+                };
+                auto alpha_row = [&](int r) {
+                    if constexpr (std::is_same_v<V, ListView>) {
+                        int count = v->model() ? v->model()->count() : 0;
+                        return r >= 0 && r < count &&
+                               (v->slot(r).kind == Row::Item || (hub_page(id) && hub_at(id).search_row(r)));
+                    } else {
+                        return !v->row_rect(r, 0).empty();
+                    }
+                };
+                if (to.rest != at.rest && id != PageId::AlbumCol && (alpha_row(at.rest) || alpha_row(to.rest))) {
+                    add(v->row_rect(at.rest, 0));
+                    add(v->row_rect(to.rest, 0));
+                }
+                if constexpr (std::is_same_v<V, ListView>) {
+                    if (to.row != at.row || to.col != at.col) {
+                        add(rest_focus_box(id, *v, at.row, at.col));
+                        add(rest_focus_box(id, *v, to.row, to.col));
+                    }
+                }
+                v->set_rest_row(to.rest);
+                rest_look_ = to;
+                if (n) {
+                    rest_log_.add(rest_ver_, rest_ver_ + 1, parts, n);
+                    rest_prev_ = rest_ver_++;
+                    rest_prev_look_ = at;
+                }
             }
-            if (to.row != at.row || to.col != at.col) {
-                add(rest_focus_box(id, *v, at.row, at.col));
-                add(rest_focus_box(id, *v, to.row, to.col));
-            }
-            v->set_rest_row(to.rest);
-            rest_look_ = to;
-            if (n) {
-                rest_log_.add(rest_ver_, rest_ver_ + 1, parts, n);
-                rest_prev_ = rest_ver_++;
-                rest_prev_look_ = at;
-            }
-        }
+        };
+        if (ListView* v = rest_list(id))
+            move(v);
+        else if (id == PageId::Settings)
+            move(&settings_);
         if (id == PageId::Artist)
             rest_art();
     }
@@ -44884,15 +44899,21 @@ Painted App::RestSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
     return p.rest_render(o, pg, look, -1, false, hide);
 }
 
-Painted App::rest_render(Canvas& c, PageId pg, const RestLook& look, int step, bool up, int hide)
+Painted App::rest_render(Canvas& c, PageId pg, const RestLook& look, int step, bool up, int hide, bool lit)
 {
     ListView* l = rest_list(pg);
-    int was = l ? l->rest_row() : -1, hid = l ? l->hide_title : -1;
+    SettingsPage* s = pg == PageId::Settings ? &settings_ : nullptr;
+    int was = l ? l->rest_row() : s ? s->rest_row() : -1, hid = l ? l->hide_title : s ? s->hide_whole : -1;
     if (l) {
         l->set_rest_row(look.rest);
         l->set_rest_focus(look.row, look.col);
         l->set_rest_step(step, up);
         l->hide_title = hide;
+    }
+    if (s) {
+        s->set_rest_row(look.rest);
+        s->set_rest_step(step, up, lit);
+        s->hide_whole = hide;
     }
     bool owed = false;
     uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
@@ -44918,6 +44939,11 @@ Painted App::rest_render(Canvas& c, PageId pg, const RestLook& look, int step, b
         l->set_rest_focus(-1, 0);
         l->set_rest_step(-1, false);
         l->hide_title = hid;
+    }
+    if (s) {
+        s->set_rest_row(was);
+        s->set_rest_step(-1, false, false);
+        s->hide_whole = hid;
     }
     owed = owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
     return owed ? Painted::Owed : Painted::Done;
@@ -45064,6 +45090,8 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
             queue_.press_rows(now, owed);
         else if (id == PageId::AlbumCol)
             albcol_.press_rows(now, owed);
+        else if (id == PageId::Settings)
+            settings_.press_rows(now, owed);
         for (const Rect& r : owed)
             l.add(r);
         l.add(press_ring_was_);
@@ -45079,6 +45107,8 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         f.damage = f.damage.unite(l.r[i]);
     if (f.damage.empty()) {
         rest_due_ = false;
+        if (id == PageId::Settings)
+            settings_.rows_rest(now);
         return true;
     }
     FrameHooks hooks;
@@ -45118,6 +45148,7 @@ Rect App::press_body(PageId id)
     return hub_page(id)              ? Hub::content_area()
            : id == PageId::Queue    ? queue_.body()
            : id == PageId::AlbumCol ? albcol_.body()
+           : id == PageId::Settings ? settings_.body()
                                     : Rect{};
 }
 
@@ -45130,46 +45161,191 @@ Rect App::rest_focus_box(PageId id, ListView& v, int row, int col)
     return id == PageId::Queue ? Rect{} : v.row_rect(row, 0);
 }
 
-int App::press_rows_in(PageId id, int64_t now, int rest, int* rows)
+template <class V> int App::press_rows_in(V& v, int64_t now, int rest, int* rows)
 {
-    ListView* v = press_list(id);
-    if (!v)
-        return 0;
     int n = 0;
     auto add = [&](int r) {
         if (r >= 0 && std::find(rows, rows + n, r) == rows + n)
             rows[n++] = r;
     };
-    const PressSlots& ps = v->presses();
-    add(v->focus_row());
-    add(v->focus_moving(now) ? v->prev_row() : -1);
+    add(v.focus_row());
+    add(v.focus_moving(now) ? v.prev_row() : -1);
     add(rest);
-    add(v->glow_at(0).key());
-    add(v->glow_at(1).key());
-    add(v->ring_row());
-    add(ps.on.item < 0 ? -1 : ps.on.item / 4);
-    add(ps.back.item < 0 ? -1 : ps.back.item / 4);
+    add(v.glow_at(0).key());
+    add(v.glow_at(1).key());
+    if constexpr (std::is_same_v<V, ListView>) {
+        const PressSlots& ps = v.presses();
+        add(v.ring_row());
+        add(ps.on.item < 0 ? -1 : ps.on.item / 4);
+        add(ps.back.item < 0 ? -1 : ps.back.item / 4);
+    }
     return n;
 }
 
 bool App::press_due(PageId id, int64_t now)
 {
-    ListView* v = press_list(id);
-    if (!v)
-        return false;
-    DrawMark m;
-    page_mark(id, m, false);
-    return press_short_ || v->focus_moving(now) || v->focus_moving(m.at) || v->press_stale(now) ||
-           v->press_stale(m.at);
+    bool due = false;
+    auto go = [&](auto& v) {
+        DrawMark m;
+        page_mark(id, m, false);
+        due = press_short_ || v.focus_moving(now) || v.focus_moving(m.at) || v.press_stale(now) ||
+              v.press_stale(m.at);
+    };
+    if (id == PageId::Settings)
+        go(settings_);
+    else if (ListView* v = press_list(id))
+        go(*v);
+    return due;
 }
 
-bool App::press_parts(PageId id, int64_t now, uint32_t qv)
+namespace {
+
+int press_count(const ListView& v) { return v.model() ? v.model()->count() : 0; }
+
+int press_count(const SettingsPage& s) { return s.row_count(); }
+
+}
+
+bool App::press_step_row(PageId id, ListView& v, int r, int64_t now, const RestLook& named, Rect body, PressRow& pr)
+{
+    Rect band = v.row_rect(r, 0).intersect(body);
+    if (band.empty())
+        return false;
+    Hub* hub = hub_page(id) ? &hub_at(id) : nullptr;
+    Row& row = v.slot(r);
+    bool query = hub && hub->search_row(r);
+    if (!query && (row.kind != Row::Item || row.hide || (row.accent && row.ring)))
+        return false;
+    bool bold = hub && !query && row.bold;
+    pr.hi = bold ? tok::type_listPlaylist_alpha : tok::type_listPrimary_alpha;
+    pr.lo = bold ? tok::type_listPlaylist_alphaDim : tok::type_listPrimary_alphaDim;
+    pr.live = v.row_alpha(r, now, pr.hi, pr.lo);
+    pr.at = r == named.rest ? pr.hi : pr.lo;
+    if (alpha256(pr.live) == alpha256(pr.at) || pr.hi == pr.lo)
+        return false;
+    pr.up = pr.live > pr.at;
+    Rect box;
+    if (query) {
+        GlowText t;
+        Rect clip;
+        search_glow_text(fonts_, row.primary, v.row_px(r), v.box_l, v.box_r, t, clip);
+        Rect ink = press_ink_box(t);
+        box = Rect{0, ink.y0, kPortraitW, ink.y1};
+    } else {
+        GlowText t;
+        Rect clip = list_primary_run(fonts_, row, v.row_px(r), row.ring, 0, t);
+        box = press_ink_box(t).intersect(clip);
+    }
+    box = box.intersect(band);
+    pr.box = Rect{0, box.y0, kPortraitW, box.y1}.intersect(band);
+    if (pr.box.empty())
+        return false;
+    uint64_t art = hub ? hub->row_thumb_stamp(r) : 0;
+    pr.hide = !query;
+    pr.test = pr.strip[0] = box;
+    pr.strips = 1;
+    pr.slive[0] = pr.live;
+    pr.sat[0] = pr.at;
+    pr.what = stamp_mix({hash64(row.primary), hash64(row.secondary), art, (uint64_t)(row.ring && r == named.row)});
+    return true;
+}
+
+bool App::press_step_row(PageId, SettingsPage& s, int r, int64_t now, const RestLook& named, Rect body,
+                         PressRow& pr)
+{
+    const SettingsParts& p = press_set_parts(s, r);
+    Rect band = p.band.intersect(body);
+    if (band.empty())
+        return false;
+    bool rest = r == named.rest, lit = s.lit_on(r, now);
+    fx m = s.row_alpha(r, now, kOne, 0), at = rest ? kOne : 0;
+    fx tl = tok::type_settingsItem_alphaDim, th = tok::type_settingsItem_alpha;
+    fx vl = tok::settingsValueDim, vh = tok::settingsValueFocused;
+    if (alpha256(fx_lerp(tl, th, m)) == alpha256(fx_lerp(tl, th, at)) &&
+        alpha256(fx_lerp(vl, vh, m)) == alpha256(fx_lerp(vl, vh, at)) && (rest || !lit))
+        return false;
+    Rect value = p.swatch.empty() ? p.value : p.swatch;
+    pr.box = p.title.unite(value).unite(p.sub).intersect(band);
+    if (pr.box.empty())
+        return false;
+    pr.hi = kOne;
+    pr.live = m;
+    pr.at = at;
+    pr.up = m > at || (lit && !rest);
+    pr.test = pr.box;
+    pr.hide = true;
+    pr.lit = lit;
+    pr.title = p.title.intersect(band);
+    pr.ta = alpha256(lit ? tok::alpha_full : pr.up ? th : tl);
+    auto part = [&](Rect b, fx lo, fx hi) {
+        if ((b = b.intersect(band)).empty())
+            return;
+        pr.strip[pr.strips] = b;
+        pr.slive[pr.strips] = fx_lerp(lo, hi, m);
+        pr.sat[pr.strips++] = hi;
+    };
+    if (!lit)
+        part(p.title, tl, th);
+    part(p.sub, tok::type_settingsSub_alphaDim, tok::type_settingsSub_alpha);
+    part(value, vl, vh);
+    pr.what = s.row_stamp(r);
+    return true;
+}
+
+bool App::press_glow_row(PageId id, ListView& v, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a)
+{
+    PressGlow& gl = v.glow_at(g);
+    int r = gl.key(), top = v.row_px(r);
+    Row& row = v.slot(r);
+    a = gl.alpha_at(v.row_lit(r, now), now);
+    if (a <= 0 || v.row_rect(r, 0).empty())
+        return false;
+    GlowText l;
+    if (hub_page(id) && hub_at(id).search_row(r))
+        search_glow_text(fonts_, row.primary, top, v.box_l, v.box_r, l, clip);
+    else if (!list_glow_text(fonts_, row, top, row.ring, 0, l, clip))
+        return false;
+    t.assign(1, l);
+    return true;
+}
+
+bool App::press_glow_row(PageId, SettingsPage& s, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a)
+{
+    PressGlow& gl = s.glow_at(g);
+    int r = gl.key();
+    a = gl.alpha_at(gl.level_at(now), now);
+    if (a <= 0 || s.row_rect(r, 0).empty() || (g && s.glow_at(0).key() == r))
+        return false;
+    const SettingsParts& p = press_set_parts(s, r);
+    t = p.glow;
+    clip = p.glow_clip;
+    return !t.empty();
+}
+
+const SettingsParts& App::press_set_parts(SettingsPage& s, int r)
+{
+    int top = s.row_px(r);
+    SetParts* spare = nullptr;
+    for (SetParts& e : set_parts_) {
+        if (e.pass == parts_pass_ && e.row == r && e.top == top)
+            return e.p;
+        if (!spare && e.pass != parts_pass_)
+            spare = &e;
+    }
+    SetParts& e = spare ? *spare : set_parts_[0];
+    e.row = r;
+    e.top = top;
+    e.pass = parts_pass_;
+    s.row_parts(r, top, e.p, [this](const GlowText& l) { return press_ink_box(l); });
+    return e.p;
+}
+
+template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32_t qv)
 {
     PressPart* pp = press_part_;
     bool used[kPressParts] = {};
     press_short_ = false;
     press_ring_ = {};
-    ListView* v = press_list(id);
     auto end = [&](bool ok) {
         uint16_t ids[kPressParts];
         int n = 0;
@@ -45190,10 +45366,10 @@ bool App::press_parts(PageId id, int64_t now, uint32_t qv)
     Hub* hub = hub_page(id) ? &hub_at(id) : nullptr;
     Rect body = press_body(id);
     rest_flat_ = !page_gradient(id);
-    int count = v->model() ? v->model()->count() : 0;
+    int count = press_count(*v);
     const RestLook& named = qv == rest_ver_ ? rest_look_ : rest_prev_look_;
     int rest = named.rest;
-    int rows[8], n = id == PageId::AlbumCol ? 0 : press_rows_in(id, now, rest, rows);
+    int rows[8], n = id == PageId::AlbumCol ? 0 : press_rows_in(*v, now, rest, rows);
     auto take = [&](int lo, int hi, int row) {
         for (int k = lo; k < hi; k++)
             if (!used[k] && pp[k].row == row)
@@ -45219,78 +45395,52 @@ bool App::press_parts(PageId id, int64_t now, uint32_t qv)
     };
     uint64_t look = stamp_mix({(uint64_t)scheme_gen(), (uint64_t)(accent(ui_scheme()) & 0xFFFFFFu),
                                (uint64_t)accent_off(), (uint64_t)rest_gen_, (uint64_t)v->gen()});
+    auto weight = [](fx live, fx at) { return 256 - (int)(((int64_t)live * 256 + at / 2) / at); };
     for (int i = 0; i < n; i++) {
         int r = rows[i];
-        Rect band = v->row_rect(r, 0).intersect(body);
-        if (r >= count || band.empty())
+        PressRow pr;
+        if (r >= count || !press_step_row(id, *v, r, now, named, body, pr))
             continue;
-        Row& row = v->slot(r);
-        bool query = hub && hub->search_row(r);
-        if (!query && (row.kind != Row::Item || row.hide || (row.accent && row.ring)))
-            continue;
-        bool bold = hub && !query && row.bold;
-        fx hi = bold ? tok::type_listPlaylist_alpha : tok::type_listPrimary_alpha;
-        fx lo = bold ? tok::type_listPlaylist_alphaDim : tok::type_listPrimary_alphaDim;
-        fx live = v->row_alpha(r, now, hi, lo), at = r == rest ? hi : lo;
-        if (alpha256(live) == alpha256(at) || hi == lo)
-            continue;
-        bool up = live > at, strip = false;
-        Rect box;
-        if (query) {
-            GlowText t;
-            Rect clip;
-            search_glow_text(fonts_, row.primary, v->row_px(r), v->box_l, v->box_r, t, clip);
-            Rect ink = press_ink_box(t);
-            box = Rect{0, ink.y0, kPortraitW, ink.y1};
-        } else {
-            GlowText t;
-            Rect clip = list_primary_run(fonts_, row, v->row_px(r), row.ring, 0, t);
-            box = press_ink_box(t).intersect(clip);
-        }
-        box = box.intersect(band);
-        Rect rows_box = Rect{0, box.y0, kPortraitW, box.y1}.intersect(band);
-        if (rows_box.empty())
-            continue;
-        uint64_t art = hub ? hub->row_thumb_stamp(r) : 0;
-        if (!up && !query)
-            strip = press_hide(id, *v, r, box, art, named);
+        bool strip = !pr.up && pr.hide &&
+                     press_hide(id, r, pr.test, stamp_mix({(uint64_t)v->gen(), pr.what}), named);
         int k = take(kPressStepPart, kPressStepPart + kPressStepIds, r);
         if (k < 0)
             return end(false);
-        fx to = up ? hi : lo;
-        int a = strip ? 256 - (int)(((int64_t)live * 256 + at / 2) / at)
-                      : (int)(((int64_t)(live - at) * 256 + (to - at) / 2) / (to - at));
-        uint64_t key = stamp_mix({look, (uint64_t)r, (uint64_t)rows_box.y0, (uint64_t)rows_box.y1, (uint64_t)up,
-                                  (uint64_t)strip, hash64(row.primary), hash64(row.secondary), art,
-                                  (uint64_t)(row.ring && r == named.row)});
-        set(k, r, key, strip ? box : rows_box, std::clamp(a, 0, 256));
-        pp[k].up = up;
+        fx to = pr.up ? pr.hi : pr.lo;
+        int a = 0;
+        if (!strip)
+            a = (int)(((int64_t)(pr.live - pr.at) * 256 + (to - pr.at) / 2) / (to - pr.at));
+        else if (pr.strips)
+            a = weight(pr.slive[0], pr.sat[0]);
+        uint64_t key = stamp_mix({look, (uint64_t)r, (uint64_t)pr.box.x0, (uint64_t)pr.box.y0, (uint64_t)pr.box.x1,
+                                  (uint64_t)pr.box.y1, (uint64_t)pr.up, (uint64_t)strip, pr.what, (uint64_t)pr.ta});
+        set(k, r, key, strip ? pr.strip[0] : pr.box, std::clamp(a, 0, 256));
+        pp[k].up = pr.up;
         pp[k].layer = !strip;
         pp[k].look = named;
+        pp[k].lit = !strip && pr.lit;
+        pp[k].title = pp[k].lit && pr.up ? pr.title : Rect{};
+        for (int j = 0; j < 2; j++) {
+            bool on = strip && j + 1 < pr.strips;
+            pp[k].part[j] = on ? pr.strip[j + 1] : Rect{};
+            pp[k].part_a[j] = on ? std::clamp(weight(pr.slive[j + 1], pr.sat[j + 1]), 0, 256) : 0;
+        }
     }
     for (int g = 0; g < 2 && id != PageId::AlbumCol; g++) {
         PressGlow& gl = v->glow_at(g);
-        int r = gl.key();
-        if (r < 0 || r >= count)
-            continue;
-        Row& row = v->slot(r);
-        int top = v->row_px(r), a = gl.alpha_at(v->row_lit(r, now), now);
-        GlowText t;
+        int r = gl.key(), a = 0;
+        std::vector<GlowText> t;
         Rect clip;
-        if (a <= 0 || v->row_rect(r, 0).empty())
+        if (r < 0 || r >= count || !press_glow_row(id, *v, g, now, t, clip, a))
             continue;
-        if (hub && hub->search_row(r))
-            search_glow_text(fonts_, row.primary, top, v->box_l, v->box_r, t, clip);
-        else if (!list_glow_text(fonts_, row, top, row.ring, 0, t, clip))
-            continue;
-        gl.prepare(fonts_, {t}, clip);
+        gl.prepare(fonts_, t, clip);
         Rect hr = gl.rect(clip).intersect(body);
         int k = take(0, 2, r);
         if (hr.empty() || k < 0)
             continue;
         set(k, r, stamp_mix({look, gl.sig(), (uint64_t)r, (uint64_t)clip.x0, (uint64_t)clip.y0}), hr, a);
         pp[k].glow = g;
-        pp[k].t = t;
+        pp[k].t = std::move(t);
         pp[k].clip = clip;
         pp[k].layer = true;
         Rect tr = hub ? hub->thumbs_rect(r).intersect(body) : Rect{};
@@ -45302,71 +45452,81 @@ bool App::press_parts(PageId id, int64_t now, uint32_t qv)
             pp[o].layer = true;
         }
     }
-    int rr = v->ring_row();
-    fx lit = rr >= 0 && rr < count ? v->row_lit(rr, now) : 0;
-    bool col = id == PageId::AlbumCol && lit > 0 && v->slot(rr).cells[0].album != kNone;
-    if (col || (lit > 0 && hub && v->slot(rr).ring && v->slot(rr).kind == Row::Item)) {
-        if (!col && v->slot(rr).arc > 0)
-            return end(false);
-        RingAt at = col ? albcol_.ring_at(rr, rr == named.row)
-                        : list_ring_at(v->slot(rr), v->row_px(rr), rr == named.row);
-        at.clip = at.clip.intersect(body);
-        int in = at.d - 2 * at.stroke;
-        const Coverage& hc = glyphs_.halo(at.d, at.stroke, ring_halo(at.d), 0);
-        Rect parts[2] = {Rect{at.cx - hc.w / 2, at.cy - hc.h / 2, at.cx - hc.w / 2 + hc.w, at.cy - hc.h / 2 + hc.h},
-                         {}};
-        if (in > 0) {
-            const Coverage& dc = glyphs_.ring(in, in / 2);
-            parts[1] = Rect{at.cx - dc.w / 2, at.cy - dc.h / 2, at.cx - dc.w / 2 + dc.w, at.cy - dc.h / 2 + dc.h};
+    if constexpr (std::is_same_v<V, ListView>) {
+        int rr = v->ring_row();
+        fx lit = rr >= 0 && rr < count ? v->row_lit(rr, now) : 0;
+        bool col = id == PageId::AlbumCol && lit > 0 && v->slot(rr).cells[0].album != kNone;
+        if (col || (lit > 0 && hub && v->slot(rr).ring && v->slot(rr).kind == Row::Item)) {
+            if (!col && v->slot(rr).arc > 0)
+                return end(false);
+            RingAt at = col ? albcol_.ring_at(rr, rr == named.row)
+                            : list_ring_at(v->slot(rr), v->row_px(rr), rr == named.row);
+            at.clip = at.clip.intersect(body);
+            int in = at.d - 2 * at.stroke;
+            const Coverage& hc = glyphs_.halo(at.d, at.stroke, ring_halo(at.d), 0);
+            Rect parts[2] = {Rect{at.cx - hc.w / 2, at.cy - hc.h / 2, at.cx - hc.w / 2 + hc.w, at.cy - hc.h / 2 + hc.h},
+                             {}};
+            if (in > 0) {
+                const Coverage& dc = glyphs_.ring(in, in / 2);
+                parts[1] = Rect{at.cx - dc.w / 2, at.cy - dc.h / 2, at.cx - dc.w / 2 + dc.w, at.cy - dc.h / 2 + dc.h};
+            }
+            int alpha[2] = {alpha256(lit), alpha256(fx_mul(lit, tok::vol_discAlpha))};
+            for (int j = 0; j < 2; j++) {
+                Rect r = parts[j].intersect(at.clip);
+                if (r.empty() || alpha[j] <= 0)
+                    continue;
+                int k = kPressRingHalo - kPressHalo + j;
+                set(k, rr,
+                    stamp_mix({look, (uint64_t)rr, (uint64_t)at.d, (uint64_t)at.stroke, (uint64_t)at.cx,
+                               (uint64_t)at.cy, (uint64_t)j}),
+                    r, alpha[j]);
+                pp[k].ring = at;
+                pp[k].layer = true;
+                press_ring_ = press_ring_.unite(r);
+            }
         }
-        int alpha[2] = {alpha256(lit), alpha256(fx_mul(lit, tok::vol_discAlpha))};
-        for (int j = 0; j < 2; j++) {
-            Rect r = parts[j].intersect(at.clip);
-            if (r.empty() || alpha[j] <= 0)
+        const PressSlots& ps = v->presses();
+        bool holes = false;
+        for (const PressSlots::Slot* sl : {&ps.on, &ps.back}) {
+            int item = sl->item;
+            fx level = item >= 0 && ps.ring(item, now) > 0 ? ps.lit(item, now) : 0;
+            bool foc = item / 4 == named.row && item % 4 == named.col;
+            GlowRec g;
+            if (level <= 0 ||
+                !(hub ? hub->cell_glow(item / 4, item % 4, foc, level, g)
+                      : id == PageId::AlbumCol && item % 4 == 0 && albcol_.cell_glow(item / 4, foc, level, g)))
                 continue;
-            int k = kPressRingHalo - kPressHalo + j;
-            set(k, rr,
-                stamp_mix({look, (uint64_t)rr, (uint64_t)at.d, (uint64_t)at.stroke, (uint64_t)at.cx,
-                           (uint64_t)at.cy, (uint64_t)j}),
-                r, alpha[j]);
-            pp[k].ring = at;
+            if (!std::exchange(holes, true)) {
+                if (hub)
+                    hub->glow_holes(press_holes_);
+                else
+                    albcol_.glow_holes(press_holes_);
+            }
+            Rect r = g.r.grow(tile_glow_reach()).intersect(g.clip).intersect(kScreen);
+            int k = take(kPressCell - kPressHalo, kPressParts, item);
+            if (r.empty() || k < 0)
+                continue;
+            uint64_t held = 0;
+            for (const Rect& o : press_holes_)
+                if (!o.intersect(r).empty())
+                    held = stamp_mix({held, (uint64_t)o.x0, (uint64_t)o.y0, (uint64_t)o.x1, (uint64_t)o.y1});
+            set(k, item,
+                stamp_mix({look, (uint64_t)item, (uint64_t)g.r.x0, (uint64_t)g.r.y0, (uint64_t)g.r.x1, (uint64_t)g.r.y1,
+                           (uint64_t)g.src, (uint64_t)g.hole, (uint64_t)g.clip.y0, (uint64_t)g.clip.y1, held}),
+                r, alpha256(fx_mul(tok::tileGlowAlpha, level)));
+            pp[k].g = g;
             pp[k].layer = true;
-            press_ring_ = press_ring_.unite(r);
         }
-    }
-    const PressSlots& ps = v->presses();
-    bool holes = false;
-    for (const PressSlots::Slot* sl : {&ps.on, &ps.back}) {
-        int item = sl->item;
-        fx level = item >= 0 && ps.ring(item, now) > 0 ? ps.lit(item, now) : 0;
-        bool foc = item / 4 == named.row && item % 4 == named.col;
-        GlowRec g;
-        if (level <= 0 ||
-            !(hub ? hub->cell_glow(item / 4, item % 4, foc, level, g)
-                  : id == PageId::AlbumCol && item % 4 == 0 && albcol_.cell_glow(item / 4, foc, level, g)))
-            continue;
-        if (!std::exchange(holes, true)) {
-            if (hub)
-                hub->glow_holes(press_holes_);
-            else
-                albcol_.glow_holes(press_holes_);
-        }
-        Rect r = g.r.grow(tile_glow_reach()).intersect(g.clip).intersect(kScreen);
-        int k = take(kPressCell - kPressHalo, kPressParts, item);
-        if (r.empty() || k < 0)
-            continue;
-        uint64_t held = 0;
-        for (const Rect& o : press_holes_)
-            if (!o.intersect(r).empty())
-                held = stamp_mix({held, (uint64_t)o.x0, (uint64_t)o.y0, (uint64_t)o.x1, (uint64_t)o.y1});
-        set(k, item,
-            stamp_mix({look, (uint64_t)item, (uint64_t)g.r.x0, (uint64_t)g.r.y0, (uint64_t)g.r.x1, (uint64_t)g.r.y1,
-                       (uint64_t)g.src, (uint64_t)g.hole, (uint64_t)g.clip.y0, (uint64_t)g.clip.y1, held}),
-            r, alpha256(fx_mul(tok::tileGlowAlpha, level)));
-        pp[k].g = g;
-        pp[k].layer = true;
     }
     return end(true);
+}
+
+bool App::press_parts(PageId id, int64_t now, uint32_t qv)
+{
+    parts_pass_++;
+    if (id == PageId::Settings)
+        return press_parts_on(id, &settings_, now, qv);
+    return press_parts_on(id, press_list(id), now, qv);
 }
 
 void App::press_ops(Frame& f) const
@@ -45375,26 +45535,39 @@ void App::press_ops(Frame& f) const
     for (int k : kOrder) {
         const PressPart& q = press_part_[k];
         uint16_t id = (uint16_t)(kPressHalo + k);
-        if (q.row < 0 || q.a <= 0 || (q.layer && !backend_.layer_whole(id, q.ver)))
+        if (q.row < 0 || (q.layer && !backend_.layer_whole(id, q.ver)))
             continue;
         if (!q.layer) {
-            if (Op* o = f.add(OpKind::Strip, (uint16_t)(30 + k))) {
-                o->layer = kRestGround;
-                o->version = rest_ground_ver();
-                o->src = kScreen;
-                o->clip = q.r;
-                o->a = q.a;
-            }
+            Rect clip[3] = {q.r, q.part[0], q.part[1]};
+            int a[3] = {q.a, q.part_a[0], q.part_a[1]};
+            for (int j = 0; j < 3; j++)
+                if (a[j] > 0 && !clip[j].empty())
+                    if (Op* o = f.add(OpKind::Strip, (uint16_t)(30 + k + 10 * j))) {
+                        o->layer = kRestGround;
+                        o->version = rest_ground_ver();
+                        o->src = kScreen;
+                        o->clip = clip[j];
+                        o->a = a[j];
+                    }
             continue;
         }
-        if (Op* o = f.add(OpKind::Quad, (uint16_t)(20 + k))) {
-            o->layer = id;
-            o->version = q.ver;
-            o->src = q.r;
-            o->bounds = q.r;
-            o->a = q.a;
-            o->rgb = press_cover(id) ? kWhite : 0;
-        }
+        if (q.a > 0)
+            if (Op* o = f.add(OpKind::Quad, (uint16_t)(20 + k))) {
+                o->layer = id;
+                o->version = q.ver;
+                o->src = q.r;
+                o->bounds = q.r;
+                o->a = q.a;
+                o->rgb = press_cover(id) ? kWhite : 0;
+            }
+        if (!q.title.empty())
+            if (Op* o = f.add(OpKind::Quad, (uint16_t)(60 + k))) {
+                o->layer = id;
+                o->version = q.ver;
+                o->src = q.title;
+                o->bounds = q.title;
+                o->a = 256;
+            }
     }
 }
 
@@ -45423,14 +45596,13 @@ void App::press_warm(const uint16_t* ids, int n)
     backend_.warm_layers(WarmBy::Press, fd::Warm::Press, &rest_src_, press_warm_ids_, n);
 }
 
-bool App::press_hide(PageId id, ListView& v, int row, Rect box, uint64_t art, const RestLook& look)
+bool App::press_hide(PageId id, int row, Rect box, uint64_t what, const RestLook& look)
 {
     if (box.empty())
         return false;
     uint64_t key = stamp_mix({(uint64_t)row, (uint64_t)box.x0, (uint64_t)box.y0, (uint64_t)box.x1, (uint64_t)box.y1,
-                              (uint64_t)v.gen(), hash64(v.slot(row).primary), (uint64_t)scheme_gen(),
-                              (uint64_t)(accent(ui_scheme()) & 0xFFFFFFu), (uint64_t)accent_off(),
-                              (uint64_t)rest_gen_, art});
+                              what, (uint64_t)scheme_gen(), (uint64_t)(accent(ui_scheme()) & 0xFFFFFFu),
+                              (uint64_t)accent_off(), (uint64_t)rest_gen_});
     uint32_t owe = fonts_.owed_epoch();
     for (const HideTest& h : hide_tests_)
         if (h.key == key && (!h.owed || h.owe == owe))
@@ -45479,6 +45651,8 @@ void App::press_drew(PageId id, int64_t now)
     press_drawn_ = press_chrome_ ? press_chrome_->pressed() : Chrome::kNoPress;
     press_ring_was_ = press_ring_;
     ListView* v = press_list(id);
+    if (id == PageId::Settings)
+        settings_.rows_rest(now);
     if (!v)
         return;
     if (hub_page(id))
@@ -45487,7 +45661,7 @@ void App::press_drew(PageId id, int64_t now)
         albcol_.rows_rest(now);
     else
         queue_.rows_rest(now);
-    int rows[8], n = press_rows_in(id, now, v->rest_row(), rows);
+    int rows[8], n = press_rows_in(*v, now, v->rest_row(), rows);
     for (int i = 0; i < n; i++)
         v->glow(rows[i], now);
     const PressSlots& ps = v->presses();
@@ -45501,19 +45675,22 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
     int k = id - kPressHalo;
     PageId pg = stack_.empty() ? PageId::Np : top();
     ListView* l = press_list(pg);
-    if (k < 0 || k >= kPressParts || !l || press_part_[k].row < 0 || !press_part_[k].layer ||
+    bool set = pg == PageId::Settings;
+    if (k < 0 || k >= kPressParts || (!l && !set) || press_part_[k].row < 0 || !press_part_[k].layer ||
         v != press_part_[k].ver)
         return Painted::Gone;
     const PressPart& q = press_part_[k];
     Scope scope(page_fit(pg), "press");
     if (id < kPressStep) {
-        PressGlow& g = l->glow_at(q.glow);
+        PressGlow& g = set ? settings_.glow_at(q.glow) : l->glow_at(q.glow);
         if (g.key() != q.row)
             return Painted::Gone;
-        GlowText t = q.t;
-        t.x64 += 64 * ox;
-        t.base += oy;
-        return g.paint(c, fonts_, {t}, Rect{q.clip.x0 + ox, q.clip.y0 + oy, q.clip.x1 + ox, q.clip.y1 + oy}, {}, a)
+        std::vector<GlowText> t = q.t;
+        for (GlowText& line : t) {
+            line.x64 += 64 * ox;
+            line.base += oy;
+        }
+        return g.paint(c, fonts_, t, Rect{q.clip.x0 + ox, q.clip.y0 + oy, q.clip.x1 + ox, q.clip.y1 + oy}, {}, a)
                    ? Painted::Done
                    : Painted::Owed;
     }
@@ -45523,7 +45700,7 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
         Canvas o = oy ? origin_canvas(c, oy) : c;
         bool was = tiles_.muted();
         tiles_.mute(true);
-        Painted r = rest_render(o, pg, q.look, q.row, q.up, l->hide_title);
+        Painted r = rest_render(o, pg, q.look, q.row, q.up, l ? l->hide_title : -1, q.lit);
         tiles_.mute(was);
         return r;
     }

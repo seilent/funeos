@@ -297,6 +297,14 @@ public:
     PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
     void set_twin(bool on) { twin_ = on; }
     void set_rest(bool on) { rest_ = on; }
+    int rest_row() const { return rest_row_; }
+    void set_rest_row(int row) { rest_row_ = row; }
+    void set_rest_step(int row, bool up, bool lit)
+    {
+        step_row_ = row;
+        step_up_ = up;
+        step_lit_ = lit;
+    }
     PivotMotion& pivot_motion() { return motion_; }
     Rect pane_area() const { return content_rect(); }
     int pivot() const { return pivot_; }
@@ -346,10 +354,19 @@ public:
     bool step(int64_t now);
     bool animating(int64_t now) const;
     bool stale(int64_t now) const { return animating(now) || animating(drawn_at_); }
+    bool press_stale(int64_t now) const
+    {
+        return press_dirty_ || glow_.moving(now) || back_glow_.moving(now) ||
+               lit_.on(lit_.row, now) != lit_.on(lit_.row, drawn_at_);
+    }
     bool rest_busy(int64_t now) const
     {
-        return stale(now) || glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now);
+        bool press = press_stale(now) || focus_fading(now) || focus_fading(drawn_at_) || glow_.live(now) ||
+                     back_glow_.live(now) || lit_.on(lit_.row, now);
+        return dirty_ || retry_ || scroll_.moving() || drag_ || motion_.active(now) || motion_.active(drawn_at_) ||
+               chrome_.moving(now) || chrome_.moving(drawn_at_) || (press && !press_served(now));
     }
+    bool press_served(int64_t now) const;
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;
     bool still(int64_t now) const;
@@ -365,6 +382,21 @@ public:
     void invalidate() { dirty_ = true; }
     bool editing() const { return editing_; }
     int focus_row() const { return focus_; }
+    bool focus_moving(int64_t now) const { return focus_fading(now); }
+    int focus_col() const { return 0; }
+    int prev_row() const { return prev_focus_; }
+    PressGlow& glow_at(int k) { return k ? back_glow_ : glow_; }
+    bool lit_on(int row, int64_t now) const { return lit_.on(row, now); }
+    fx row_alpha(int row, int64_t now, fx focused, fx other) const
+    {
+        return fx_lerp(other, focused, focus_mix(row, now));
+    }
+    Rect row_rect(int i, int pad) const;
+    Rect body() const { return content_rect(); }
+    uint32_t gen() const { return layouts_; }
+    uint64_t row_stamp(int i) const;
+    void rows_rest(int64_t now);
+    void press_rows(int64_t now, HeldRows& out) const;
     Key key_at(int i) const { return i >= 0 && i < (int)rows_.size() ? rows_[(size_t)i].key : Key::None; }
     Key focus_key() const { return focusable(focus_) ? rows_[(size_t)focus_].key : Key::None; }
     bool focus_on(Key k, int64_t now, const std::string& svc = std::string());
@@ -392,7 +424,7 @@ public:
     const ThumbFade& thumb_fade() const { return fade_; }
     Thumb rest_thumb(int64_t now) { return thumb(now); }
     bool row_word(int i, std::string& text, TextStyle& st, fx& x, fx& base, fx& look) const;
-    void row_parts(int i, int top, SettingsParts& p) const;
+    void row_parts(int i, int top, SettingsParts& p, const LineBox& box = {}) const;
     const PressGlow& glow() const { return glow_; }
     int bands(int* y, int max) const;
     int touch_row(fx y) const;
@@ -457,6 +489,7 @@ private:
     void clamp_focus_to_view(int64_t now);
     int row_at(pos64 y) const;
     fx focus_mix(int row, int64_t now) const;
+    void touch_rows(HeldRows& out, int64_t now) const;
     void draw_content(Canvas& c, int64_t now);
     Thumb thumb(int64_t now);
     bool draw_row(Canvas& c, int i, int top, int64_t now);
@@ -505,7 +538,10 @@ private:
     LitRow lit_;
     PressGlow glow_, back_glow_;
     bool key_glow_ = false;
-    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false;
+    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false, press_dirty_ = false;
+    bool step_up_ = false, step_lit_ = false;
+    int rest_row_ = -1, step_row_ = -1;
+    HeldRows rows_drawn_;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     Thumb thumb_, from_thumb_;

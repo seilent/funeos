@@ -8,6 +8,7 @@
 #include "../audio/src/tube.h"
 #include "../audio/src/xfeed.h"
 #include "../board/board.h"
+#include "../lib/util.h"
 #include "../sys/wall.h"
 #include "accent.h"
 #include "roles.h"
@@ -806,6 +807,8 @@ fx SettingsPage::sub_alpha(int row, int64_t now) const
 
 fx SettingsPage::focus_mix(int row, int64_t now) const
 {
+    if (rest_)
+        return row == step_row_ ? (step_up_ ? kOne : 0) : row == rest_row_ ? kOne : 0;
     if (row == focus_)
         return alpha_in_.at(now);
     if (row == prev_focus_)
@@ -1948,14 +1951,14 @@ void SettingsPage::key_down(int64_t now)
     lit_.down(focus_, now);
     glow_.down(focus_, now);
     key_glow_ = true;
-    dirty_ = true;
+    press_dirty_ = true;
 }
 
 void SettingsPage::key_up()
 {
     key_glow_ = false;
     lit_.up();
-    dirty_ = glow_.off() || dirty_;
+    press_dirty_ = glow_.off() || press_dirty_;
 }
 
 void SettingsPage::cancel_touch()
@@ -1963,8 +1966,8 @@ void SettingsPage::cancel_touch()
     down_ = drag_ = touch_header_ = false;
     down_row_ = -1;
     lit_.up();
-    dirty_ = glow_.off() || dirty_;
-    dirty_ = back_glow_.off() || dirty_;
+    press_dirty_ = glow_.off() || press_dirty_;
+    press_dirty_ = back_glow_.off() || press_dirty_;
     key_glow_ = false;
     scroll_.end_drag();
 }
@@ -1998,7 +2001,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
                         ? row_at((pos64)(e.y - tok::page_contentTop) + scroll_.pos_in())
                         : -1;
         lit_.up();
-        dirty_ = glow_.off() || dirty_;
+        press_dirty_ = glow_.off() || press_dirty_;
         was_focus_ = -1;
         if (!editing_ && focusable(down_row_)) {
             int was = focus_;
@@ -2018,7 +2021,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
             clamp_focus_to_view(now);
         } else if (!touch_tap(down_x_, down_y_, e.x, e.y)) {
             lit_.up();
-            dirty_ = glow_.off() || dirty_;
+            press_dirty_ = glow_.off() || press_dirty_;
             int64_t dx = (int64_t)e.x - down_x_, dy = (int64_t)e.y - down_y_;
             if (editing_ || axis_of(dx, dy) == Axis::Horizontal) {
                 down_ = false;
@@ -2037,7 +2040,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         if (touch_tap(down_x_, down_y_, e.x, e.y))
             glow_.idle_up(now);
         else
-            dirty_ = glow_.off() || dirty_;
+            press_dirty_ = glow_.off() || press_dirty_;
         vel_.add(e.ms, e.y);
         if (drag_) {
             drag_ = false;
@@ -2086,7 +2089,7 @@ bool SettingsPage::step(int64_t now)
 
 bool SettingsPage::animating(int64_t now) const
 {
-    if (dirty_ || retry_ || scroll_.moving() || drag_ || motion_.active(now) || chrome_.moving(now) ||
+    if (dirty_ || press_dirty_ || retry_ || scroll_.moving() || drag_ || motion_.active(now) || chrome_.moving(now) ||
         glow_.moving(now) || back_glow_.moving(now))
         return true;
     if (!alpha_in_.done(now) || !alpha_out_.done(now))
@@ -2107,7 +2110,7 @@ bool SettingsPage::still(int64_t now) const
     return !scroll_.moving() && !animating(now) && !glow_.live(now) && !back_glow_.live(now);
 }
 
-void SettingsPage::row_parts(int i, int top, SettingsParts& p) const
+void SettingsPage::row_parts(int i, int top, SettingsParts& p, const LineBox& box) const
 {
     const SRow& r = rows_[(size_t)i];
     int h = r.band, y = top + r.pad;
@@ -2125,15 +2128,69 @@ void SettingsPage::row_parts(int i, int top, SettingsParts& p) const
         const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, r.lines);
         clip_x = settings_value_text(fonts_, role::pageRowTitle, wide, r.value, y, vt, true, h,
                                      editing_ && r.key == edit_key_, editable(r), (int)r.lines.size());
-        p.value = settings_text_box(fonts_, vt, p.band);
+        p.value = settings_text_box(fonts_, vt, p.band, box);
     }
     if (r.sub) {
         TextStyle ss = sz().settingsSub.style();
         p.sub = settings_text_box(fonts_, {{ss, r.sub, to64(tok::hubEdge), top + r.sub_y + fonts_.ascent(ss.px)}},
-                                  Rect{0, top, right64 >> 6, top + px(r.height)}.intersect(p.band));
+                                  Rect{0, top, right64 >> 6, top + px(r.height)}.intersect(p.band), box);
     }
     settings_glow_text(fonts_, role::pageRowTitle, r.lines, y, clip_x, h, to64(tok::hubEdge), p.glow, p.glow_clip);
-    p.title = settings_text_box(fonts_, p.glow, p.glow_clip);
+    p.title = settings_text_box(fonts_, p.glow, p.glow_clip, box);
+}
+
+Rect SettingsPage::row_rect(int i, int pad) const
+{
+    if (!focusable(i))
+        return {};
+    int top = row_px(i), h = px64((pos64)tops_[(size_t)i] + heights_[(size_t)i]) - px64(tops_[(size_t)i]);
+    return Rect{0, top - pad, kPortraitW, top + h + pad};
+}
+
+uint64_t SettingsPage::row_stamp(int i) const
+{
+    const SRow& r = rows_[(size_t)i];
+    return stamp_mix({hash64(r.title), hash64(r.value), r.sub ? hash64(r.sub) : 0, (uint64_t)r.swatch,
+                      (uint64_t)(editing_ && r.key == edit_key_), (uint64_t)layouts_});
+}
+
+bool SettingsPage::press_served(int64_t now) const
+{
+    if (editing_)
+        return false;
+    for (int r : {focus_, focus_fading(now) ? prev_focus_ : -1, rest_row_, glow_.key(), back_glow_.key(),
+                  lit_.on(lit_.row, now) ? lit_.row : -1})
+        if (r >= (int)rows_.size())
+            return false;
+    return true;
+}
+
+void SettingsPage::touch_rows(HeldRows& out, int64_t now) const
+{
+    int pad = std::max(glow_.reach(), back_glow_.reach());
+    for (int r : {focus_, focus_fading(now) ? prev_focus_ : -1, down_ ? down_row_ : -1, glow_.key(), back_glow_.key(),
+                  lit_.on(lit_.row, now) ? lit_.row : -1})
+        held_add(out, row_rect(r, pad));
+}
+
+void SettingsPage::rows_rest(int64_t now)
+{
+    press_dirty_ = false;
+    if (glow_.key() >= 0 && !lit_.on(glow_.key(), now) && !glow_.live(now))
+        glow_.clear();
+    if (back_glow_.key() >= 0 && !back_glow_.live(now))
+        back_glow_.clear();
+    glow_.mark_end(now);
+    back_glow_.mark_end(now);
+    rows_drawn_.clear();
+    touch_rows(rows_drawn_, now);
+}
+
+void SettingsPage::press_rows(int64_t now, HeldRows& out) const
+{
+    HeldRows drawn;
+    touch_rows(drawn, now);
+    held_owe(rows_drawn_, drawn, content_rect(), out);
 }
 
 bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
@@ -2143,7 +2200,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
     const SRow& r = rows_[(size_t)i];
     int h = r.band, y = top + r.pad;
     fx mix = focus_mix(i, now);
-    bool lit = !rest_ && lit_.on(i, now);
+    bool lit = rest_ ? i == step_row_ && step_lit_ : lit_.on(i, now);
     fx ta = lit ? tok::alpha_full : fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix);
     int right64 = to64(canvas_w() - tok::hubEdge);
@@ -2347,11 +2404,14 @@ void SettingsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     c.set_clip(kScreen);
     drawn_at_ = now;
     dirty_ = retry_ || moving;
+    press_dirty_ = false;
+    rows_drawn_.clear();
+    touch_rows(rows_drawn_, now);
 }
 
 Rect SettingsPage::update(Canvas& c, int64_t now)
 {
-    if (dirty_) {
+    if (dirty_ || press_dirty_) {
         render(c, now, 0, false);
         return kScreen;
     }

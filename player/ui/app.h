@@ -5334,14 +5334,22 @@ private:
     RestLook rest_look_, rest_prev_look_;
     struct PressPart {
         int row = -1, glow = 0, a = 0;
-        bool up = false, layer = false;
+        bool up = false, layer = false, lit = false;
         uint64_t key = 0;
         uint32_t ver = 0;
-        Rect r, clip;
-        GlowText t;
+        Rect r, clip, title, part[2];
+        int part_a[2] = {};
+        std::vector<GlowText> t;
         RingAt ring;
         GlowRec g;
         RestLook look;
+    };
+    struct PressRow {
+        Rect box, test, title, strip[3];
+        fx live = 0, at = 0, hi = 0, lo = 0, slive[3] = {}, sat[3] = {};
+        int strips = 0, ta = 0;
+        uint64_t what = 0;
+        bool up = false, hide = false, lit = false;
     };
     std::vector<Rect> press_holes_;
     PressPart press_part_[kPressParts];
@@ -5357,7 +5365,7 @@ private:
         Rect box;
         bool kept = false, whole = false;
     };
-    InkBox ink_boxes_[9];
+    InkBox ink_boxes_[40];
     int ink_next_ = 0;
     std::vector<Pix> hide_px_;
     std::vector<uint8_t> hide_m_;
@@ -5367,16 +5375,30 @@ private:
     Rect press_ring_was_, press_ring_;
     ListView* press_list(PageId id);
     Rect press_body(PageId id);
-    int press_rows_in(PageId id, int64_t now, int rest, int* rows);
+    template <class V> int press_rows_in(V& v, int64_t now, int rest, int* rows);
     bool press_due(PageId id, int64_t now);
     Rect press_ink_box(const GlowText& t);
     bool press_parts(PageId id, int64_t now, uint32_t qv);
+    template <class V> bool press_parts_on(PageId id, V* v, int64_t now, uint32_t qv);
+    bool press_step_row(PageId id, ListView& v, int r, int64_t now, const RestLook& named, Rect body, PressRow& pr);
+    bool press_step_row(PageId id, SettingsPage& s, int r, int64_t now, const RestLook& named, Rect body,
+                        PressRow& pr);
+    bool press_glow_row(PageId id, ListView& v, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a);
+    bool press_glow_row(PageId id, SettingsPage& s, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a);
+    const SettingsParts& press_set_parts(SettingsPage& s, int r);
+    struct SetParts {
+        int row = -1, top = 0;
+        uint32_t pass = 0;
+        SettingsParts p;
+    };
+    SetParts set_parts_[8];
+    uint32_t parts_pass_ = 0;
     void press_ops(Frame& f) const;
     void press_warm(const uint16_t* ids, int n);
-    bool press_hide(PageId id, ListView& v, int row, Rect box, uint64_t art, const RestLook& look);
+    bool press_hide(PageId id, int row, Rect box, uint64_t what, const RestLook& look);
     void press_drew(PageId id, int64_t now);
     Painted press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
-    Painted rest_render(Canvas& c, PageId pg, const RestLook& look, int step_row, bool up, int hide);
+    Painted rest_render(Canvas& c, PageId pg, const RestLook& look, int step, bool up, int hide, bool lit = false);
     Rect rest_focus_box(PageId id, ListView& v, int row, int col);
     uint32_t rest_ground_ver() const;
     void rest_bump(Rect r, Rect also = {});

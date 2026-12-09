@@ -422,9 +422,9 @@ linux_build() {
     needed=$(readelf -d "$bin" 2> /dev/null | grep -c NEEDED || true)
     echo "installer: linux $bin $size bytes, $needed NEEDED, $(file -b "$bin")"
     ((needed == 0)) || { echo "installer: $bin has NEEDED entries" >&2; return 1; }
-    ((size < 3216 * 1024)) || {
-        echo "installer: $bin is $size bytes, want under 3216 KiB (3267512 bytes before the backup path, 3275704" \
-            "with it, 17480 of margin)" >&2
+    ((size < 3256 * 1024)) || {
+        echo "installer: $bin is $size bytes, want under 3256 KiB (3292088 bytes before the read bounds, 3316664" \
+            "with them, 17480 of margin)" >&2
         return 1
     }
     trust_check "$bin"

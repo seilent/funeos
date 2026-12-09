@@ -237,12 +237,6 @@ std::string unit_line(const std::string& folder, const std::string& key)
     return v;
 }
 
-bool holds_other(const std::string& base, const std::string& key)
-{
-    return names_other(path_join(base, "unit.txt"), "key", key) ||
-           names_other(path_join(base, kJournalFile), "unit", key);
-}
-
 bool drop_set(const std::string& dir)
 {
     std::vector<std::string> files;
@@ -698,8 +692,8 @@ bool Flow::dx_bind(const Seen& s, Step& w)
         return false;
     }
     std::string k = want_ == "dx160-restore" && !io_.folder.empty() ? unit_line(io_.folder, "key") : "";
-    if (!a30_other_ && unit_key_ok(k) && k != dx_.key) {
-        a30_other_ = true;
+    if (!other_set_ && unit_key_ok(k) && k != dx_.key) {
+        other_set_ = true;
         io_.log.line(kSetLog + io_.folder, true);
     }
     if (!bound_ && !bind(dx_.key, w))

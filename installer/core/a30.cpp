@@ -1088,16 +1088,6 @@ std::string a30_label(const A30Known& k)
 
 }
 
-bool names_other(const std::string& path, const std::string& key, const std::string& mine)
-{
-    std::string text;
-    if (read_file(path, text))
-        for (const std::string& l : lines_of(text))
-            if (head_word(l) == key && l.substr(std::min(l.size(), key.size() + 1)) != mine)
-                return true;
-    return false;
-}
-
 std::vector<A30Known> a30_known(const std::string& data)
 {
     std::vector<A30Known> out;
@@ -1323,7 +1313,7 @@ bool Flow::a30_first_set(Step& w)
     if (!why.empty() || !set || (file_exists(path) && !j.open(path, bad, false)))
         return true;
     std::string from = !io_.folder.empty() ? io_.folder : a30_tie_.folder;
-    std::string sub = restore_sub(j, from, a30_other_);
+    std::string sub = restore_sub(j, from, other_set_);
     if (sub.empty()) {
         w = told(Outcome::Stopped, "no_set", fill(kA30NoSetFirst, {upper_first(io_.ui.set_folder())}),
                  state_name());
@@ -1352,12 +1342,12 @@ bool Flow::a30_pre(Step& w)
     bool finish = install && (a30_dark_ || a30_tie_.cut);
     std::string key = io_.folder.empty() ? "" : kA30Prefix + lower(unit_value(io_.folder, "cid")), why;
     if (restore && !a30_tie_.key.empty() && !asked(j_, "restore")) {
-        a30_other_ = unit_key_ok(key) && key != a30_tie_.key;
-        if (a30_other_)
+        other_set_ = unit_key_ok(key) && key != a30_tie_.key;
+        if (other_set_)
             io_.log.line(kSetLog + io_.folder, true);
         if (!a30_first_set(w))
             return false;
-        if (a30_other_ && !asked(j_, "other_set")) {
+        if (other_set_ && !asked(j_, "other_set")) {
             if (!io_.ui.ask(Ask::Restore, fill(kA30RestoreOther, {io_.folder}))) {
                 w = cancelled();
                 return false;
@@ -1587,8 +1577,7 @@ bool Flow::a30_labels(Step& w)
 bool Flow::a30_folder(Step& w)
 {
     std::string base = base_folder();
-    if (!names_other(path_join(base, kJournalFile), "unit", key_) &&
-        !names_other(path_join(base, "unit.txt"), "cid", key_.substr(strlen(kA30Prefix))))
+    if (!holds_other(base, key_))
         return true;
     io_.log.line(base + " holds the backup of another player");
     w = told(Outcome::Stopped, "folder", fill(kA30OtherFolder, {base, upper_first(io_.ui.other_folder(true))}),
@@ -2194,7 +2183,7 @@ bool Flow::a30_confirmed(Step& w)
     std::vector<std::string> want = {"battery"};
     if (kind_ == "a30-restore")
         want.push_back("restore");
-    if (kind_ == "a30-restore" && a30_other_)
+    if (kind_ == "a30-restore" && other_set_)
         want.push_back("other_set");
     for (const std::string& a : want) {
         if (asked(pending_, a))
@@ -2561,7 +2550,7 @@ Flow::Step Flow::a30_restore(Mtk& m)
     if (!a30_confirmed(w))
         return w;
     A30Stage st;
-    std::string from = a30_other_ ? io_.folder : folder_, sub = restore_sub(j_, from, a30_other_);
+    std::string from = other_set_ ? io_.folder : folder_, sub = restore_sub(j_, from, other_set_);
     if (sub.empty())
         return told(Outcome::Stopped, "no_set", fill(kA30NoSetFirst, {upper_first(io_.ui.set_folder())}),
                     state_name());

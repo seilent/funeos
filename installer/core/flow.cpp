@@ -15,6 +15,7 @@
 #include "ops.h"
 #include "os.h"
 #include "record.h"
+#include "report.h"
 
 namespace fd::inst {
 
@@ -1174,7 +1175,7 @@ bool Flow::bind(const std::string& key, Step& w)
         return false;
     }
     if (j_.lines().empty()) {
-        std::string from = !io_.folder.empty() && !a30_other_ ? io_.folder : default_folder(key), lwhy;
+        std::string from = !io_.folder.empty() && !other_set_ ? io_.folder : default_folder(key), lwhy;
         if (file_exists(path_join(from, kJournalFile))) {
             bool damaged = false;
             if (j_.load_copy(from, key, lwhy, &damaged)) {
@@ -1358,7 +1359,7 @@ void Flow::start_flow(const std::string& kind, const std::string& series)
 
 std::string Flow::base_folder() const
 {
-    return !io_.folder.empty() && !a30_other_ ? io_.folder : !j_.folder().empty() ? j_.folder() : default_folder(key_);
+    return !io_.folder.empty() && !other_set_ ? io_.folder : !j_.folder().empty() ? j_.folder() : default_folder(key_);
 }
 
 void Flow::settle()
@@ -1646,11 +1647,22 @@ Flow::Step Flow::dispatch(const Seen& s)
         }
         if (serial.empty())
             return fail(no_serial_text(s.dev));
+        bool restore = want_ == "r1" || want_ == "r2" || want_ == "r3" || want_ == "ra";
+        if (restore && !other_set_ && !io_.folder.empty() && holds_other(io_.folder, serial)) {
+            other_set_ = true;
+            io_.log.line(kSetLog + io_.folder, true);
+        }
         if (!bound_) {
             serial_ = serial;
             Step w;
             if (!bind(serial, w))
                 return w;
+        }
+        std::string base = base_folder();
+        if (!base.empty() && holds_other(base, key_)) {
+            io_.log.line(base + " holds the backup of another player");
+            return told(Outcome::Stopped, "folder",
+                        fill(kA30OtherFolder, {base, upper_first(io_.ui.other_folder(true))}), state_name());
         }
         Step w;
         if (!begin(s, fmode, w))
@@ -1789,6 +1801,10 @@ Flow::Step Flow::stock_step(const Seen& s)
         std::string chosen = c.folder.empty() ? "" : absolute_path(c.folder);
         if (!c.folder.empty() && chosen.empty())
             return stop("folder", fill(kFolderNoPath, {c.folder, upper_first(io_.ui.other_folder(true))}));
+        if (!chosen.empty() && holds_other(chosen, key_)) {
+            io_.log.line(chosen + " holds the backup of another player");
+            return stop("folder", fill(kFolderOther, {chosen, upper_first(io_.ui.other_folder(true))}));
+        }
         if (!chosen.empty() && chosen != absolute_path(folder_)) {
             folder_ = chosen;
             j_.set_folder(folder_);

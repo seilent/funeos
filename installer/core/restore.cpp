@@ -118,6 +118,8 @@ std::string Flow::gpt_source(std::string& data)
 {
     std::vector<std::string> paths = {path_join(path_join(unit_dir(io_.data, key_), "gpt"), "gpt-primary-34.img"),
                                       path_join(path_join(folder_, "gpt"), "gpt-primary-34.img")};
+    if (other_set_)
+        paths.push_back(path_join(path_join(io_.folder, "gpt"), "gpt-primary-34.img"));
     if (!io_.gpt_file.empty())
         paths.insert(paths.begin(), io_.gpt_file);
     for (const std::string& p : paths)
@@ -233,6 +235,7 @@ Flow::Step Flow::r2_fastboot(Fastboot& fb, const Orientation& o)
         return again();
     }
     std::string data, src = gpt_source(data);
+    bool other = other_set_ && src == path_join(path_join(io_.folder, "gpt"), "gpt-primary-34.img");
     if (src.empty())
         return stop("no_gpt", "This computer has no backup of the player's original partition table. Copy "
                               ".funeos/a105-gpt/gpt-primary-34.img from the player's microSD card, then start the "
@@ -248,6 +251,9 @@ Flow::Step Flow::r2_fastboot(Fastboot& fb, const Orientation& o)
         why = gpt_stock_check(t, *m);
     if (!m)
         why = "this installer has no data for this NW-A105 model";
+    if (!why.empty() && other)
+        return stop("gpt", "The partition table in " + src + " is from another player's backup. It is not an "
+                                                             "original table for this player's model (" + why + ").");
     if (!why.empty())
         return stop("gpt", "The partition table in " + src + " is not the player's original one (" + why + ").");
     if (fb_var(fb, "unlocked", ok) != "yes")
@@ -274,9 +280,11 @@ Flow::Step Flow::r2_fastboot(Fastboot& fb, const Orientation& o)
     if (!part_bytes(fb, "userdata", have) || (same ? have != ud_bytes : have > ud_bytes))
         return fb.tainted() ? fb_fault(fb)
                             : stop("gpt", "The player's data partition differs from the table in " + src + ".");
-    if (!io_.ui.ask(Ask::Restore, std::string("This puts back the player's original partition table. It erases "
-                                              "funeOS's data and Android's storage. ") +
-                                      kKeepConnected + " Go on?"))
+    std::string text = other ? "The backup in " + io_.folder + " is from another player. This puts its partition "
+                                                               "table on this player."
+                             : std::string("This puts back the player's original partition table.");
+    if (!io_.ui.ask(Ask::Restore, text + " It erases funeOS's data and Android's storage. " + kKeepConnected +
+                                      " Go on?"))
         return cancelled();
     wait_line(kKeepConnected);
     Step w;

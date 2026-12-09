@@ -24,6 +24,7 @@ std::string journal_shown(const std::string& text);
 bool journal_closes(const std::string& key);
 std::string unit_dir(const std::string& data, const std::string& serial);
 std::string default_folder(const std::string& serial);
+bool holds_other(const std::string& folder, const std::string& key);
 
 class Journal {
 public:

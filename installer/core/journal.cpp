@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstring>
 #include <sstream>
 #include <system_error>
 
 #include "backup.h"
 #include "log.h"
+#include "ops.h"
 #include "os.h"
 #include "unit.h"
 
@@ -47,6 +49,16 @@ std::string whole_lines(const std::string& text)
 {
     size_t cut = text.rfind('\n');
     return cut == std::string::npos ? "" : text.substr(0, cut + 1);
+}
+
+bool names_other(const std::string& path, const std::string& key, const std::string& mine)
+{
+    std::string text;
+    if (read_file(path, text))
+        for (const std::string& l : lines_of(text))
+            if (head_word(l) == key && l.substr(std::min(l.size(), key.size() + 1)) != mine)
+                return true;
+    return false;
 }
 
 }
@@ -172,6 +184,15 @@ std::string default_folder(const std::string& serial)
 #else
     return path_join(path_join(home_dir(), "funeos-backup"), serial);
 #endif
+}
+
+bool holds_other(const std::string& folder, const std::string& key)
+{
+    std::string unit = path_join(folder, "unit.txt");
+    bool a30 = key.rfind(kA30Prefix, 0) == 0;
+    return names_other(path_join(folder, kJournalFile), "unit", key) ||
+           names_other(path_join(folder, "parts.txt"), "serial", key) || names_other(unit, "key", key) ||
+           (a30 && names_other(unit, "cid", key.substr(strlen(kA30Prefix))));
 }
 
 int Journal::parse(const std::string& text, std::string& bad)
@@ -418,7 +439,9 @@ bool Journal::copy() const
         return false;
     bool refused = false;
     std::string why;
-    if (!make_dirs(folder_, true, folder_ == default_folder(unit_) ? Found::Own : Found::Keep, &refused))
+    if (holds_other(folder_, unit_))
+        why = "it holds the backup of another player";
+    else if (!make_dirs(folder_, true, folder_ == default_folder(unit_) ? Found::Own : Found::Keep, &refused))
         why = refused ? "cannot make the folder owner only" : "cannot make the folder";
     else if (!write_file(path_join(folder_, kJournalFile), text(), true))
         why = std::string("cannot write ") + kJournalFile;

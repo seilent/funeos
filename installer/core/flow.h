@@ -109,7 +109,6 @@ struct A30Known {
 
 std::vector<A30Known> a30_known(const std::string& data);
 void a30_status(const std::string& data, UnitStatus& st);
-bool names_other(const std::string& path, const std::string& key, const std::string& mine);
 
 struct DX160Known {
     std::string key, label, serial, bad;
@@ -453,7 +452,7 @@ private:
     FlowResult a30_done_;
     std::string a30_dir_, a30_inf_;
     bool a30_cuts_ = false, a30_dark_ = false, a30_ready_ = false, a30_armed_ = false, a30_mtk_ = false;
-    bool a30_other_ = false, a30_offered_ = false, a30_staged_ = false, a30_funeos_ = false;
+    bool a30_offered_ = false, a30_staged_ = false, a30_funeos_ = false;
     uint64_t a30_boot_at_ = 0, a30_access_at_ = 0, a30_driver_at_ = 0;
     DxRun dx_;
     int lost_at_ = 0;
@@ -463,7 +462,7 @@ private:
     Gate gate_ = Gate::None;
     UnitKind restore_kind_ = UnitKind::None;
     bool bound_ = false, seen_ = false, oem_wait_ = false, end_cleared_ = false, relock_checked_ = false;
-    bool r2_refused_ = false, r3_back_ = false, unlock_wait_ = false;
+    bool r2_refused_ = false, r3_back_ = false, unlock_wait_ = false, other_set_ = false;
     std::vector<std::string> reads_;
     std::string noserial_id_, fb_known_, restore_id_;
     uint64_t noserial_at_ = 0;

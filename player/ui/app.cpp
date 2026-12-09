@@ -3487,7 +3487,6 @@ void App::start_icons()
         icons_.push_back({"play", home / 2});
     }
     back_ring_icons(icons_);
-    status_icons(icons_);
     JumpGrid::icons(icons_);
     icon_press_at_ = icons_.size();
     std::vector<Icon> pressed;

@@ -1552,11 +1552,6 @@ void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, uint32_t ground, const 
     c.frame_aa(r, Rect64::of(t.grow(-bw), z), kWhite, ba);
 }
 
-Rect status_rect(const StatusBox& box)
-{
-    return {0, px(box.top), kPortraitW, px(box.top + box.height)};
-}
-
 bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, int a, bool bluetooth,
                  const std::string& clock, bool percent, int wifi, int volume, const StatusBox& box, bool phone)
 {

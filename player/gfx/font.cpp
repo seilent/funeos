@@ -659,6 +659,26 @@ uint64_t Fonts::drop_copy()
     return freed;
 }
 
+uint64_t Fonts::drop_old_copy(const std::string& image, const std::string& dir)
+{
+    std::string file = dir + "/" + base_of(image);
+    uint64_t freed = 0;
+    bool any = false;
+    for (const std::string& p : {file, file + ".src", file + ".tmp", file + ".src.tmp"}) {
+        struct stat st;
+        if (stat(p.c_str(), &st) != 0 || unlink(p.c_str()) != 0)
+            continue;
+        any = true;
+        freed += (uint64_t)st.st_size;
+    }
+    if (any) {
+        fsync_dir(dir);
+        fprintf(stderr, "funeos: font copy of an earlier build removed, %llu kB freed\n",
+                (unsigned long long)(freed >> 10));
+    }
+    return freed;
+}
+
 void Fonts::set_copy_need(std::function<uint64_t(const std::string& card)> f)
 {
     std::lock_guard<std::mutex> lk(copy_mu_);
@@ -702,7 +722,7 @@ bool Fonts::start_worker()
         return false;
     efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (efd_ < 0) {
-        fprintf(stderr, "funeos: font worker eventfd: %s\n", strerror(errno));
+        fprintf(stderr, "funeos: font worker not started: eventfd failed: %s\n", strerror(errno));
         return false;
     }
     th_ = std::thread([this, scratch = std::move(scratch)] {
@@ -1054,6 +1074,12 @@ GlyphRaster Fonts::direct(int fi, int px, int gid, int angle, int phase)
     return {g.w, g.h, g.xoff, g.yoff, std::move(g.rot), a != 0};
 }
 
+GlyphRaster Fonts::ink(int fi, int px, int gid)
+{
+    Glyph g = make(fi, px, gid, 1.0f);
+    return {g.w, g.h, g.xoff, g.yoff, std::move(g.rot), false};
+}
+
 bool Fonts::glyph_box(int fi, int px, int gid, Rect& box)
 {
     Face& f = face(fi);
@@ -1095,6 +1121,40 @@ bool Fonts::glyph_hbox(int fi, int px, int gid, int& x0, int& x1)
     return true;
 }
 
+bool Fonts::ink_box(int fi, int px, int gid, int angle, int phases, float& x0, float& y0, float& x1, float& y1)
+{
+    Face& f = face(fi);
+    if (f.state.load(std::memory_order_acquire) != 1 || f.upem_raw <= 0 || phases <= 0)
+        return false;
+    float sc = em_scale(f, px);
+    if (angle == 45 || angle == -45) {
+        int a = 0, b = 0, c = 0, d = 0;
+        if (!bounds(f, gid, a, b, c, d) || c <= a || d <= b)
+            return false;
+        float lift = han_on(f, px) ? (float)f.rise * f.upem_han / f.upem_raw : 0, e = 1.41421356f;
+        x0 = (float)a * sc - e;
+        x1 = (float)c * sc + e;
+        y0 = -((float)d + lift) * sc - e;
+        y1 = -((float)b + lift) * sc + e;
+        return true;
+    }
+    float ry = -(float)rise_at(f, px) / 64, wy = std::floor(ry);
+    x0 = y0 = 1e9f;
+    x1 = y1 = -1e9f;
+    for (int q = 0; q < phases; q++) {
+        float sx = (float)q / (float)phases;
+        int a = 0, b = 0, c = 0, d = 0;
+        bitmap_box(f, gid, sc, sc, sx, ry - wy, a, b, c, d);
+        if (c <= a || d <= b)
+            continue;
+        x0 = std::min(x0, (float)a - sx);
+        x1 = std::max(x1, (float)c - sx);
+        y0 = std::min(y0, (float)b + wy);
+        y1 = std::max(y1, (float)d + wy);
+    }
+    return x1 > x0 && y1 > y0;
+}
+
 bool Fonts::direct_key(uint64_t key)
 {
     int b = key_bucket(key);
@@ -1121,11 +1181,11 @@ uint32_t Fonts::ahead_cost(int kind, uint32_t px, uint32_t src) const
     return (uint32_t)std::clamp<int64_t>(((int64_t)r * px + (int64_t)q * src) / 1000000, 1, UINT32_MAX);
 }
 
-bool Fonts::ahead_take(int kind, uint32_t px, uint32_t src)
+bool Fonts::ahead_take(int kind, uint32_t px, uint32_t src, uint32_t n)
 {
     if (!th_.joinable() || !ahead_budget_)
         return true;
-    uint32_t c = ahead_cost(kind, px, src);
+    uint32_t c = ahead_cost(kind, px, src) * n;
     if (round_used_ > 0 && round_used_ + c > ahead_budget_) {
         ahead_held_++;
         return false;
@@ -1140,7 +1200,7 @@ void Fonts::ask_direct(int fi, int px, int gid, int angle, Need n, int phase)
         ask(key_of(direct_bucket(angle, phase), fi, px, gid), n, false, false, -1, -1);
 }
 
-Fonts::Fetch Fonts::ahead_fetch(int fi, int px, int gid, int angle, int phase, GlyphRaster& out)
+Fonts::Fetch Fonts::ahead_fetch(int fi, int px, int gid, int angle, int phase, GlyphRaster& out, bool paid)
 {
     if (!th_.joinable())
         return Fetch::Held;
@@ -1164,7 +1224,7 @@ Fonts::Fetch Fonts::ahead_fetch(int fi, int px, int gid, int angle, int phase, G
         cv_.notify_one();
     if (known)
         return Fetch::Asked;
-    if (!ahead_take(angle ? kAheadTurned : kAheadUpright))
+    if (!paid && !ahead_take(angle ? kAheadTurned : kAheadUpright))
         return Fetch::Held;
     push_job(key, Need::Predicted, false, false, -1, -1);
     cv_.notify_one();
@@ -1178,6 +1238,40 @@ bool Fonts::take_in(uint64_t key, int angle, GlyphRaster& out)
             Glyph& g = direct_done_[i].g;
             out = {g.w, g.h, g.xoff, g.yoff, std::move(g.rot), angle != 0};
             direct_done_.erase(direct_done_.begin() + (long)i);
+            return true;
+        }
+    return false;
+}
+
+uint64_t Fonts::direct_id(int fi, int px, int gid, int angle, int phase)
+{
+    return key_of(direct_bucket(angle, phase), fi, px, gid);
+}
+
+bool Fonts::direct_waiting(const std::vector<uint64_t>& keys) const
+{
+    if (!th_.joinable())
+        return false;
+    std::lock_guard<std::mutex> lk(mu_);
+    for (size_t k = keys.size(); k-- > 0;) {
+        if (busy_on_ && busy_.key == keys[k])
+            return true;
+        for (const Job& j : jobs_)
+            if (j.key == keys[k])
+                return true;
+    }
+    return false;
+}
+
+bool Fonts::direct_landed(int fi, int px, int gid, int angle, int phase, size_t& bytes) const
+{
+    if (!th_.joinable())
+        return false;
+    uint64_t key = key_of(direct_bucket(angle, phase), fi, px, gid);
+    std::lock_guard<std::mutex> lk(mu_);
+    for (const Done& d : direct_done_)
+        if (d.job.key == key) {
+            bytes += d.g.rot.capacity();
             return true;
         }
     return false;

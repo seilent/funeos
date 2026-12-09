@@ -71,10 +71,13 @@ h1 v1,r1,a105 53-t11 queue:{0+55}:accentoff
 h1 v1,r1,a105,pb 08-hub-pivot t5:{0+22}:accentoff
 h1 v1,r1,a105,pb 08-artist-pivot t5artist:{-80+46}:accentoff
 h1 v1,r1,a105,dx160,a30 08-artist-swipe gswipe:{-17+47}:artist:accentoff
+h1 v1,r1,a105,dx160,a30 08-artist-swipestop gswipe:{-17+47}:artiststop:accentoff
 h1 v1,r1,a105,pb,dx160,a30 27-t5-drag gswipe:{-17+47}:hub:accentoff
 h1 v1,r1,a105,pb,dx160,a30 27-t5-cancel gswipe:{-17+32}:cancel:accentoff
 h1 v1,r1,a105,dx160,a30 27-t5-clip gswipe:{-17+41}:clip:accentoff
 h1 v1,r1,a105,dx160,a30 27-t5-clipright gswipe:{-17+41}:clip:right:accentoff
+h1 v1,r1,a105,dx160,a30 27-t5-clipback gswipe:{-17+41}:clipback:accentoff
+h1 v1,r1,a105,dx160,a30 27-t5-clipstop gswipe:{-17+41}:clipstop:accentoff
 h1 v1,r1,a105 47-t6-open qp:{0+34}:full:0:play:accentoff
 h1 v1,r1,a105 47-t6-close qpx:{0+34}:full:0:play:accentoff
 h1 v1,r1,a105 47-t6-drag gswipe:{0+46}:follow:play:accentoff
@@ -393,3 +396,65 @@ nav v1,r1,a105 navmoves-t7-hub play-open:{0+55}:hub-row:navon:accentoff
 nav v1,r1,a105 navmoves-t7-artist play-open:{0+55}:artist-ring:navon:accentoff
 nav v1,r1,a105 navmoves-t7-album play-open:{0+55}:album-row:navon:accentoff
 nav v1,r1,a105 navmoves-t8-artist t8artist:{0+55}:navon:accentoff
+uc1 v1,r1,a105,dx160,a30 np cases:np:1000 cases:vol:300 lyoff:1000:edit:accent
+uc1 v1,r1,a105,dx160,a30 album cases:album:2500:@¡Le_garçon_à_Kölné,_où_mañana! cases:album:2500:@Ήρεμος_άνεμος_της_όχθης cases:album:2500:@Жёлтая_роща_и_ежи
+uc1 v1,r1,a105,dx160,a30 artist cases:artist:2500:@Älö_Bråøn_Łüsy cases:artist:2500:@Ξανθη_Ζωγραφου cases:artist:2500:@Варвара_Щёткина cases:artist:2500:@Варвара_Щёткина:@end cases:artist:2500:@Mara_Hollis
+uc1 v1,r1,a105,dx160,a30 hub cases:hub cases:hub:albums cases:hub:albums:@end cases:hub:songs cases:hub:songs:@end cases:hub:folders cases:t3c:2000
+uc1 v1,r1,a105,dx160,a30 tiles cases:qp:1000 cases:toast:2000 cases:props:500:Garçon-à-Kölné cases:pulldown:500 cases:eq:500:named
+uc1 v1,r1,a105,dx160,a30 saver saver:e:41485:cases:accentoff
+uc1 v1,r1,a105,dx160,a30 t7 cases:ringpress:{50+10}:album0:tap:series:accentoff
+uc1 v1,r1 artistmove cases:ringpress:{50+10}:artist0:tap:series:@Варвара_Щёткина:accentoff cases:t3aartist:{0+12}:@Варвара_Щёткина:accentoff
+uc1 v1,r1,a105 hint svcbrowse:500:logindonecases
+uc1 v1,r1,a105 home apps:500:homecases apps:500:pagecases apps:500:pushedcases
+uc1 v1,r1,a105 bt btnp:1000:cases btnp:1000:cases:notail btnp:1000:cases:art btnp:1000:cases:art:plain bt:500:phone:cases bt:500:pairing:cases
+uc1 v1,r1,a105 btt7 btnp:{0+48}:cases:cyralbum:art:accentoff
+uc1 v1,r1,a105,dx160,a30 npstack cases:np:1000:@Été
+uc1 v1,r1,a105,dx160,a30 npslide cases:gswipe:{-17+51}:nppair:@Kőré_ıyı_ÿöl_tiếng:@Neige:accentoff
+collide1 v1,r1,a105,dx160,a30 collide-check saver:m:50000:accent:collide saver:e:30000:acc:collide saver:e:30000:3em:collide
+collide1 v1,r1,a105,dx160,a30 collide-check saver:h:20000:3em:collide saver:a:40000:collide saver:d:45000:collide
+collide1 v1,r1,a105,dx160,a30 collide-check saver:s1:35000:qj:collide saver:r:20000:collide saver:n:25000:lylatin:collide
+collide1 v1,r1,a105,dx160,a30 collide-check saver:e:30000:acc:photo:collide saver:e:30000:acc:photo:light:collide
+collide1 v1,r1,a105,dx160,a30 collide-check saver:a:75700:collide saver:f:66100:collide
+collide1 v1,r1,a105,dx160,a30 collide-check saver:e:30000:accmark:collide saver:e:30000:accmark:photo:collide
+collide1 v1,r1,a105,dx160,a30 collide-check saver:e:30000:accmark:photo:light:collide
+collide1 v1 collide-check saver:e:18150:acc:collide
+collide1 r1 collide-check saver:e:17160:acc:collide
+collide v1,r1,a105,dx160,a30 sweep-a saver:a:75700:collide saver:a:75700:cjk:collide saver:a:75700:accent:collide saver:a:75700:qj:collide saver:a:75700:long:collide saver:a:75700:qm4:collide
+collide v1,r1,a105,dx160,a30 sweep-a saver:a:75700:3em:collide saver:a:75700:cjk3:collide saver:a:75700:acc:collide saver:a:75700:lylatin:collide saver:a:75700:lycjk:collide saver:a:75700:lyrtl:collide
+collide v1,r1,a105,dx160,a30 sweep-b saver:b:73800:collide saver:b:73800:cjk:collide saver:b:73800:accent:collide saver:b:73800:qj:collide saver:b:73800:long:collide saver:b:73800:qm4:collide
+collide v1,r1,a105,dx160,a30 sweep-b saver:b:73800:3em:collide saver:b:73800:cjk3:collide saver:b:73800:acc:collide saver:b:73800:lylatin:collide saver:b:73800:lycjk:collide saver:b:73800:lyrtl:collide
+collide v1,r1,a105,dx160,a30 sweep-d saver:d:66000:collide saver:d:66000:cjk:collide saver:d:66000:accent:collide saver:d:66000:qj:collide saver:d:66000:long:collide saver:d:66000:qm4:collide
+collide v1,r1,a105,dx160,a30 sweep-d saver:d:66000:3em:collide saver:d:66000:cjk3:collide saver:d:66000:acc:collide saver:d:66000:lylatin:collide saver:d:66000:lycjk:collide saver:d:66000:lyrtl:collide
+collide v1,r1,a105,dx160,a30 sweep-e saver:e:83000:collide saver:e:83000:cjk:collide saver:e:83000:accent:collide saver:e:83000:qj:collide saver:e:83000:long:collide saver:e:83000:qm4:collide
+collide v1,r1,a105,dx160,a30 sweep-e saver:e:83000:3em:collide saver:e:83000:cjk3:collide saver:e:83000:acc:collide saver:e:83000:lylatin:collide saver:e:83000:lycjk:collide saver:e:83000:lyrtl:collide
+collide v1,r1,a105,dx160,a30 sweep-f saver:f:66100:collide saver:f:66100:cjk:collide saver:f:66100:accent:collide saver:f:66100:qj:collide saver:f:66100:long:collide saver:f:66100:qm4:collide
+collide v1,r1,a105,dx160,a30 sweep-f saver:f:66100:3em:collide saver:f:66100:cjk3:collide saver:f:66100:acc:collide saver:f:66100:lylatin:collide saver:f:66100:lycjk:collide saver:f:66100:lyrtl:collide
+collide v1,r1,a105,dx160,a30 sweep-h saver:h:66400:collide saver:h:66400:cjk:collide saver:h:66400:accent:collide saver:h:66400:qj:collide saver:h:66400:long:collide saver:h:66400:qm4:collide
+collide v1,r1,a105,dx160,a30 sweep-h saver:h:66400:3em:collide saver:h:66400:cjk3:collide saver:h:66400:acc:collide saver:h:66400:lylatin:collide saver:h:66400:lycjk:collide saver:h:66400:lyrtl:collide
+collide v1,r1,a105,dx160,a30 sweep-s1 saver:s1:64800:collide saver:s1:64800:cjk:collide saver:s1:64800:accent:collide saver:s1:64800:qj:collide saver:s1:64800:long:collide saver:s1:64800:qm4:collide
+collide v1,r1,a105,dx160,a30 sweep-s1 saver:s1:64800:3em:collide saver:s1:64800:cjk3:collide saver:s1:64800:acc:collide saver:s1:64800:lylatin:collide saver:s1:64800:lycjk:collide saver:s1:64800:lyrtl:collide
+collide v1,r1,a105,dx160,a30 sweep-k saver:k:83400:collide saver:k:83400:cjk:collide saver:k:83400:accent:collide saver:k:83400:qj:collide saver:k:83400:long:collide saver:k:83400:qm4:collide
+collide v1,r1,a105,dx160,a30 sweep-k saver:k:83400:3em:collide saver:k:83400:cjk3:collide saver:k:83400:acc:collide saver:k:83400:lylatin:collide saver:k:83400:lycjk:collide saver:k:83400:lyrtl:collide
+collide v1,r1,a105,dx160,a30 sweep-p saver:p:66100:collide saver:p:66100:cjk:collide saver:p:66100:accent:collide saver:p:66100:qj:collide saver:p:66100:long:collide saver:p:66100:qm4:collide
+collide v1,r1,a105,dx160,a30 sweep-p saver:p:66100:3em:collide saver:p:66100:cjk3:collide saver:p:66100:acc:collide saver:p:66100:lylatin:collide saver:p:66100:lycjk:collide saver:p:66100:lyrtl:collide
+collide v1,r1,a105,dx160,a30 sweep-r saver:r:49200:collide saver:r:49200:cjk:collide saver:r:49200:accent:collide saver:r:49200:qj:collide saver:r:49200:long:collide saver:r:49200:qm4:collide
+collide v1,r1,a105,dx160,a30 sweep-r saver:r:49200:3em:collide saver:r:49200:cjk3:collide saver:r:49200:acc:collide saver:r:49200:lylatin:collide saver:r:49200:lycjk:collide saver:r:49200:lyrtl:collide
+collide v1,r1,a105,dx160,a30 sweep-j saver:j:66300:collide saver:j:66300:cjk:collide saver:j:66300:accent:collide saver:j:66300:qj:collide saver:j:66300:long:collide saver:j:66300:qm4:collide
+collide v1,r1,a105,dx160,a30 sweep-j saver:j:66300:3em:collide saver:j:66300:cjk3:collide saver:j:66300:acc:collide saver:j:66300:lylatin:collide saver:j:66300:lycjk:collide saver:j:66300:lyrtl:collide
+collide v1,r1,a105,dx160,a30 sweep-l saver:l:53300:collide saver:l:53300:cjk:collide saver:l:53300:accent:collide saver:l:53300:qj:collide saver:l:53300:long:collide saver:l:53300:qm4:collide
+collide v1,r1,a105,dx160,a30 sweep-l saver:l:53300:3em:collide saver:l:53300:cjk3:collide saver:l:53300:acc:collide saver:l:53300:lylatin:collide saver:l:53300:lycjk:collide saver:l:53300:lyrtl:collide
+collide v1,r1,a105,dx160,a30 sweep-m saver:m:74400:collide saver:m:74400:cjk:collide saver:m:74400:accent:collide saver:m:74400:qj:collide saver:m:74400:long:collide saver:m:74400:qm4:collide
+collide v1,r1,a105,dx160,a30 sweep-m saver:m:74400:3em:collide saver:m:74400:cjk3:collide saver:m:74400:acc:collide saver:m:74400:lylatin:collide saver:m:74400:lycjk:collide saver:m:74400:lyrtl:collide
+collide v1,r1,a105,dx160,a30 sweep-n saver:n:61400:collide saver:n:61400:cjk:collide saver:n:61400:accent:collide saver:n:61400:qj:collide saver:n:61400:long:collide saver:n:61400:qm4:collide
+collide v1,r1,a105,dx160,a30 sweep-n saver:n:61400:3em:collide saver:n:61400:cjk3:collide saver:n:61400:acc:collide saver:n:61400:lylatin:collide saver:n:61400:lycjk:collide saver:n:61400:lyrtl:collide
+collide v1,r1,a105,dx160,a30 sweep-q saver:q:82500:collide saver:q:82500:cjk:collide saver:q:82500:accent:collide saver:q:82500:qj:collide saver:q:82500:long:collide saver:q:82500:qm4:collide
+collide v1,r1,a105,dx160,a30 sweep-q saver:q:82500:3em:collide saver:q:82500:cjk3:collide saver:q:82500:acc:collide saver:q:82500:lylatin:collide saver:q:82500:lycjk:collide saver:q:82500:lyrtl:collide
+twoart-before v1 j-two-covers saver:j:34200:accentoff
+twoart-after v1,r1,a105 j-one-cover saver:j:20000:accentoff saver:j:35200:accentoff
+twoart-after v1,r1,a105 m-one-cover saver:m:18500:accentoff saver:m:35300:accentoff saver:m:50500:accentoff
+twoart-after v1,r1,a105 q-one-cover saver:q:21500:accentoff saver:q:43500:accentoff saver:q:58600:accentoff
+twoart-after v1 m-late-first saver:m:50500:art33500c:accentoff:collide saver:m:53000:art33500c:accentoff:collide
+saverstart v1,r1 t16-end-fill saver:283:photo:blur:accentoff saver:287:photo:blur:accentoff saver:288:photo:blur:accentoff saver:293:photo:blur:accentoff saver:300:photo:blur:accentoff
+saverstart v1,r1 t16-end-laid saver:283:accentoff saver:287:accentoff saver:288:accentoff saver:293:accentoff saver:300:accentoff
+saverstart v1,r1,a105 first-ground saver:{300+43}:photo:blur:accentoff
+saverstart v1,r1,a105 first-ink saver:{500+61}:accentoff

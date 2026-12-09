@@ -885,6 +885,9 @@ private:
     bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false, warm_bind_ = false;
     mutable bool fmt_said_ = false;
     std::vector<std::pair<uint16_t, uint32_t>> id_ops_;
+    uint16_t hold_ids_[16] = {};
+    uint32_t hold_vers_[16] = {};
+    int hold_rows_[16] = {}, hold_n_ = 0;
     GlPanTex pan_tex_[5];
     int pan_rows_[5] = {};
     uint32_t pan_ver_[5] = {};

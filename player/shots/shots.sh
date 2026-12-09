@@ -74,7 +74,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     history:500 history:500:3 history:500:3:play history:500:empty history:500:empty:new history:150:t5 history:500:new history:500:new:play history:500:sheet
     hub:500:empty:artists hub:500:empty:albums hub:500:empty:songs hub:500:empty:genres hub:500:empty:folders queue:500:empty
     plview:500:empty eq:500
-    eq:500:custom eq:500:pick eq:500:modepick eq:500:band eq:500:type eq:500:typestep eq:500:edit eq:500:file eq:150:t5 eq:500:graphic eq:500:gband
+    eq:500:custom eq:500:pick eq:500:modepick eq:500:band eq:500:type eq:500:typestep eq:500:edit eq:500:fieldedit eq:500:file eq:150:t5 eq:500:graphic eq:500:gband
     eq:500:gtop eq:500:gpreset eq:500:bands eq:500:addband eq:500:fullbands eq:500:save eq:500:saved eq:500:delete eq:500:kept eq:500:keptao eq:500:keptlist eq:500:gkept eq:500:full
     eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken eq:500:import eq:500:importfound eq:500:importing eq:500:imported
     eq:500:gimport eq:500:export eq:500:update eq:500:updatelong eq:500:updateconfirm eq:500:gupdate eq:500:reset eq:500:resetconfirm
@@ -184,7 +184,7 @@ shot_list+=(vol:300:lines:marks vol:300:lines:markplain vol:300:lines:marklatin 
 [[ $board == v1 ]] && shot_list+=(settings:500:package:prompt:navon settings:500:package:rows:bottom
     settings:500:package:longrun:bottom settings:500:package:longrun:root settings:500:about:sysnews:navon)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package:prompt:turn settings:500:package:prompt16:back
-    settings:500:package:record)
+    settings:500:package:record settings:500:fwpick settings:500:fwkeep)
 [[ $board == a105 ]] && shot_list+=(settings:500:package settings:500:package:rows settings:500:package:rows:bottom
     settings:500:package:minor settings:500:package:empty settings:500:package:nocard settings:500:package:confirm
     settings:500:package:uptconfirm settings:500:package:uptpush settings:500:package:notice
@@ -199,7 +199,7 @@ shot_list+=(btnp:1000:noshuffle:norepeat btnp:1000:noshuffle btnp:1000:norepeat)
     bookhist:1000:sheet:qpoff:end bookpage:1000:last bookpage:1000:rows:other bookhist:1000:sheet:pin
     bookpage:2500:six bookpage:1000:six:last)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookhome:full bookhome:full:off bookpage:1000:long:delsheet
-    bookpage:1000:long:delfile songdel:1000:long:unread bookkeys:1000:long:speed)
+    bookpage:1000:long:delfile bookpage:1000:long:delbook songdel:1000:long:unread bookkeys:1000:long:speed)
 [[ $board == v1 ]] && shot_list+=(album:2500:2:1)
 shot_list+=("${kb_list[@]}")
 accentoff_list=(settings:500:accent:accentoff settings:500:editkey:replaygain:1:accentoff hub:songs:9:play:accentoff
@@ -274,13 +274,15 @@ shot_list+=("${card_list[@]}")
 
 wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:500:list wifi:500:connecting wifi:500:wrong
     wifi:500:notconn wifi:500:noaddr wifi:500:disconnected wifi:500:other wifi:500:saved wifi:500:info wifi:500:sheet
-    wifi:500:forget wifi:500:unavailable wifi:500:failed wifi:500:kb wifi:500:security wifi:1000:np wifi:500:txt
-    wifi:500:txtone wifi:500:txtbad wifi:500:txtfail)
+    wifi:500:forget wifi:500:forgetask wifi:500:unavailable wifi:500:failed wifi:500:kb wifi:500:security wifi:1000:np
+    wifi:500:txt wifi:500:txtone wifi:500:txtbad wifi:500:txtfail)
 keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
+[[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(saver:r:20000 saver:h:20000 saver:e:30000:3em
+    saver:k:20000:3em saver:m:50000:qm4 saver:n:25000:3em saver:s1:35000:qj saver:q:60000)
 [[ $board == ap80 ]] && shot_list+=(settings:500:editkey:codec)
 [[ $board == pb ]] && shot_list+=(t3c:2000 lypad:1000:0 lypad:1000:1 lypad:1000:3 lypad:1000:end apps:500
     apps:500:longname ringpress:0:home:held:282:30 ringpress:0:home:held:286:30 ringpress:0:home:held:250:62
-    ringpress:0:home:held:250:65 apps:500:longnamecancel qpfocus:1000 qpctx:1000 saver:e:5000:cjk saver:e:14000
+    ringpress:0:home:held:250:65 qpfocus:1000 qpctx:1000 saver:e:5000:cjk saver:e:14000
     saver:e:40000 saver:d:20000 saver:d:45000 saver:j:22000 saver:j:35000 saver:l:16000 saver:l:32000
     mini:500:np:toast:@テスト盤 t9:1000:3 t9:1000:3:lynext mini:3290:np:toast:late mini:1084:np:hometap)
 [[ $board == pb ]] && shot_list+=(keep:500 keep:500:paused keep:500:long mini:500 mini:500:np mini:500:toast mini:500:np:toast
@@ -303,7 +305,9 @@ keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
 [[ $board == a105 ]] && shot_list+=(settings:500:focus:hold
     settings:500:editkey:hold settings:500:focus:swapkeys settings:500:editkey:swapkeys settings:500:about:gpuoff
     "${wifi_list[@]}" "${keys_list[@]}" holdlock:1000 holdlock:1000:menu)
-[[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(webui:500:row webui:500:erase webui:500:rise)
+[[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(webui:500:row webui:500:erase webui:500:rise
+    webui:500:forgetall webui:500:dropaccount webui:500:emptytrash webui:500:trashchanged webui:500:leave
+    webui:500:leave:no webui:500:pair webui:500:pairreset)
 if [[ $board == a105 ]]; then
     a105_shots=()
     for sh in "${shot_list[@]}"; do
@@ -390,7 +394,8 @@ lyslide_list=(lyslide:50:short lyslide:50:long4 lyslide:50:fromlong lyslide:50:f
     lyslide:50:oneto2 lyslide:50:line01 lyslide:50:twoto2 lyslide:50:first2 lyslide:50:partfit
     lyslide:50:netzero lyslide:50:cjk3 lyslide:50:emptyride lyslide:50:emptylast lyslide:400:short)
 lyoff_list=(lyoff:1000:sheet lyoff:1000:edit lyoff:1000:minus lyoff:1000:plus lyoff:500:kbd lyoff:500:refused
-    lyoff:1000:typed)
+    lyoff:1000:typed lyoff:1000:zero lyoff:1000:ends lyoff:1000:wide lyoff:1000:lows lyoff:500:kbdneg
+    lyoff:500:kbdempty)
 shot_list+=("${lymode_list[@]}" "${lydim_list[@]}" "${lyfade_list[@]}"
     "${lycue_list[@]}" "${lyslide_list[@]}" "${lyoff_list[@]}")
 lybg_list=(lybg:1000:bright lybg:1000:busy lybg:1000:text lybg:1000:small lybg:1000:artist lybg:1000:none

@@ -659,14 +659,22 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
     Rect clip{tx, top, right, top + px(tok::detailRow)};
     fx pitch = tok::detailTitlePitch;
     fx sub = tok::detailSubPitch;
+    std::vector<int> ys;
+    std::vector<GlyphRun> rs;
+    for (size_t i = 0; i < lines.size(); i++) {
+        ys.push_back(top + px(tok::detailTitleDrop + (fx)i * pitch));
+        rs.push_back(fonts_.run(ts, lines[i], Dir::Auto));
+    }
+    if (!lift_lines(fonts_, rs, ys, tx * 64, clip))
+        retry_ = true;
     PressGlow* glow = lit && !accent_off() ? nullptr : pane().glow(row, now);
     std::vector<GlowText> gt;
     for (size_t i = 0; glow && i < lines.size(); i++)
-        gt.push_back({ts, lines[i], tx * 64, top + px(tok::detailTitleDrop + (fx)i * pitch)});
+        gt.push_back({ts, lines[i], tx * 64, ys[i]});
     if (glow && !glow->draw(c, fonts_, gt, clip, {}, now))
         retry_ = true;
     for (size_t i = 0; i < lines.size(); i++)
-        if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, top + px(tok::detailTitleDrop + (fx)i * pitch),
+        if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, ys[i],
                           lit ? 256 : alpha256(al), clip, {}, lit ? accent(ui_scheme()) : kWhite))
             retry_ = true;
     if (a.year) {
@@ -692,15 +700,15 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cove
         rows_off_ = p.offset();
     bool down = pivot_ == 0 && !rows_up_ && p.moving();
     int first = p.first_visible(), last = p.last_visible();
+    AskRows asks = pivot_ == 0 ? p.asks(down, rows_up_, kAheadRows, kTileLAsk) : AskRows{};
     glows_.clear();
     glow_holes_.clear();
     for (int r = first; r <= last; r++) {
         int top = p.row_px(r);
         if (pivot_ == 0) {
             bool ring = r == p.ring_row();
-            draw_album_row(c, albums_.albums[r], top, r, now, focus_shown && r == p.focus_row(),
-                           down ? last - r : r - first, ring ? 0 : p.press_frame(r, 0, now), hidden_,
-                           ring ? p.press_look(r, 0, now) : 0);
+            draw_album_row(c, albums_.albums[r], top, r, now, focus_shown && r == p.focus_row(), asks.rank_of(r),
+                           ring ? 0 : p.press_frame(r, 0, now), hidden_, ring ? p.press_look(r, 0, now) : 0);
         } else {
             Row& row = p.slot(r);
             fx a = rings_.on ? tok::type_listPrimary_alphaDim
@@ -711,14 +719,12 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cove
         }
     }
     draw_press_glows(c, glows_, glow_holes_);
-    if (pivot_ == 0 && p.slow())
-        for (int i = 1; i <= kAheadRows; i++) {
-            int r = rows_up_ ? first - i : last + i;
-            if (r >= 0 && r < n)
-                tiles_.ask(albums_.albums[r], std_px(tok::tileL), last - first + i);
-        }
-    if (pivot_ == 0)
+    for (int i = 0; i < asks.n; i++)
+        tiles_.ask(albums_.albums[asks.row[i]], std_px(tok::tileL), asks.rank[i]);
+    if (pivot_ == 0) {
+        p.log_fling("artist albums");
         tiles_.keep(&p, "artist albums", now, p.offset(), !p.moving());
+    }
 }
 
 void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
@@ -758,11 +764,25 @@ void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool
     dirty_ = retry_ || moving;
 }
 
+Rect ArtistPage::name_band() const
+{
+    int np = role::detailName.style().px, nb = px(tok::detailNameBaseline) + std::max(0, name_dy());
+    return Rect{0, nb - fonts_.ascent(np) - 1, kPortraitW, nb + fonts_.descent(np) + 1}.intersect(kScreen);
+}
+
 bool ArtistPage::draw_name(Canvas& c, int dy)
 {
     std::string name = snap_ ? artist_name(*snap_, artist_) : "";
-    return draw_clipped(c, fonts_, role::detailName.style(), name, to64(tok::hubEdge), px(tok::detailNameBaseline) + dy,
-                        alpha256(role::detailName.alpha), {px(tok::hubEdge), 0, kPortraitW, kPortraitH}, {}, kWhite);
+    int d = name_dy();
+    bool ok = draw_clipped(c, fonts_, role::detailName.style(), name, to64(tok::hubEdge),
+                           px(tok::detailNameBaseline) + std::max(0, d) + dy, alpha256(role::detailName.alpha),
+                           {px(tok::hubEdge), 0, kPortraitW, kPortraitH}, {}, kWhite);
+    return ok && d >= 0;
+}
+
+int ArtistPage::name_dy(int* top) const
+{
+    return name_drop(fonts_, chrome_, snap_ ? artist_name(*snap_, artist_) : "", top);
 }
 
 void ArtistPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
@@ -795,8 +815,7 @@ int ArtistPage::block_bands(Rect* out, int cap) const
         if (n < cap && !r.empty())
             out[n++] = r;
     };
-    int np = role::detailName.style().px, nb = px(tok::detailNameBaseline);
-    put(Rect{0, nb - fonts_.ascent(np) - 1, kPortraitW, nb + fonts_.descent(np) + 1});
+    put(name_band().unite(name_prev_));
     put(ring_band());
     Scope scope(Fit::Std, "artist.block");
     int lp = role::detailLabel.style().px, lb = px(tok::detailLabelBaseline);
@@ -859,7 +878,9 @@ Rect ArtistPage::draw_press(Canvas& c, int64_t now)
 
 void ArtistPage::leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const
 {
-    detail_leave_bands(std_px(tok::detailRowsTop), pane(), rings_.on ? rings_.ring : -1, !rings_.on, r, p);
+    int top = -1;
+    name_dy(&top);
+    detail_leave_bands(std_px(tok::detailRowsTop), top, pane(), rings_.on ? rings_.ring : -1, !rings_.on, r, p);
 }
 
 Rect ArtistPage::act_press(Canvas& c, int64_t now)
@@ -1412,6 +1433,28 @@ void leave_band(Rect b, Part q, std::vector<Rect>& r, std::vector<Part>& p)
     p.push_back(q);
 }
 
+int pivot_ink_bottom(Fonts& f, const Chrome& ch)
+{
+    if (ch.pivots() == 0)
+        return std_px(tok::pivotTop);
+    int low = 0;
+    for (int i = 0; i < ch.pivots(); i++)
+        for (const Role* r : {&role::pivotActive, &role::pivotInactive}) {
+            int t = 0, b = 0;
+            if (!f.ink_rows(f.run(r->style(), ch.name(i), Dir::Auto), t, b))
+                return -1;
+            low = std::max(low, b);
+        }
+    return px(tok::page_pivotBaseline) + low;
+}
+
+}
+
+int name_drop(Fonts& f, const Chrome& ch, const std::string& name, int* top)
+{
+    return mark_drop(f, role::detailName.style(), name, to64(tok::hubEdge),
+                     {px(tok::hubEdge), 0, kPortraitW, kPortraitH}, px(tok::detailNameBaseline),
+                     pivot_ink_bottom(f, ch), top);
 }
 
 void album_leave_bands(Fonts& f, const char* artist, const char* album, Rect art, int rows, const ListView& list,
@@ -1434,12 +1477,12 @@ void album_leave_bands(Fonts& f, const char* artist, const char* album, Rect art
     leave_band({0, split, kPortraitW, kPortraitH}, Part::NpLRows, r, p);
 }
 
-void detail_leave_bands(int rows, const ListView& list, int press_ring, bool press_row, std::vector<Rect>& r,
-                        std::vector<Part>& p)
+void detail_leave_bands(int rows, int name_top, const ListView& list, int press_ring, bool press_row,
+                        std::vector<Rect>& r, std::vector<Part>& p)
 {
     int bottom = std::min(px(content_bottom()), kPortraitH), head = px(tok::pivotTop);
-    fx name_top = tok::detailNameBaseline - fx_mul(tok::capHeight, tok::type_detailName_size);
-    int name = px(name_top), ring = 0, top = 0, halo = 0, cx[3] = {};
+    fx cap_top = tok::detailNameBaseline - fx_mul(tok::capHeight, tok::type_detailName_size);
+    int name = name_top >= 0 ? name_top : px(cap_top), ring = 0, top = 0, halo = 0, cx[3] = {};
     {
         Scope scope(Fit::Std, "artist.block");
         ring = px(tok::detailBlockRing);

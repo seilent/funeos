@@ -1,7 +1,6 @@
 #include "hud.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
 
@@ -9,6 +8,7 @@
 #include "../core/gesture.h"
 #include "../core/log.h"
 #include "../gfx/compose.h"
+#include "../gfx/fontkey.h"
 #include "../gfx/xform.h"
 #include "navbar.h"
 #include "rows.h"
@@ -88,13 +88,6 @@ bool text(Canvas& c, Fonts& f, const Role& r, const std::string& s, int x64, int
     bool ok = c.clip().empty() || f.draw(c, r.style(), s.c_str(), x64, base, kWhite, a, z);
     c.set_clip(keep);
     return ok;
-}
-
-std::string upper(std::string s)
-{
-    for (char& ch : s)
-        ch = (char)std::toupper((unsigned char)ch);
-    return s;
 }
 
 Rect ascent_box(Fonts& f, const TextStyle& ns, const std::string& num, int x64, int base)
@@ -1653,12 +1646,12 @@ int VolumeHud::play_px()
     return p;
 }
 
-int VolumeHud::number_room64()
+int VolumeHud::number_room64() const
 {
-    return to64(tok::canvasW / 2 - tok::vol_plus * 3 / 8) - to64(tok::vol_numberX);
+    return part_[PPlus].r.x0 * 64 - to64(tok::vol_numberClear) - to64(tok::vol_numberX);
 }
 
-TextStyle VolumeHud::number_style(Fonts& f, const std::string& num)
+TextStyle VolumeHud::number_style(Fonts& f, const std::string& num) const
 {
     TextStyle ns = role::volNumber.style();
     int room = number_room64();
@@ -1733,19 +1726,23 @@ void AdjustHud::open(int64_t now, std::vector<Col> cols, const std::string& line
 {
     shown_ = true;
     dirty_ = true;
-    hide_at_ = -1;
+    hide_at_ = pop_at_[0] = pop_at_[1] = -1;
+    drawn_pop_[0] = drawn_pop_[1] = kOne;
     in_at_ = now;
     num_rect_[0] = num_rect_[1] = Rect{};
     cols_ = std::move(cols);
     line1_ = line1;
-    line2_ = upper(line2);
+    line2_ = fontkey::case_text(line2, Case::Upper);
 }
 
-void AdjustHud::set(std::vector<Col> cols, const std::string& line2)
+void AdjustHud::set(std::vector<Col> cols, const std::string& line2, int64_t now)
 {
+    for (size_t i = 0; i < cols.size() && i < 2; i++)
+        if (i >= cols_.size() || cols[i].num != cols_[i].num)
+            pop_at_[i] = now;
     dirty_ = dirty_ || cols != cols_;
     cols_ = std::move(cols);
-    line2_ = upper(line2);
+    line2_ = fontkey::case_text(line2, Case::Upper);
 }
 
 AdjustHud::Legs AdjustHud::legs(int64_t now) const
@@ -1774,13 +1771,26 @@ AdjustHud::Legs AdjustHud::legs(int64_t now) const
     return l;
 }
 
+fx AdjustHud::pop(int i, int64_t now) const
+{
+    if (pop_at_[i] < 0)
+        return kOne;
+    return fx_lerp(tok::motion_toggleScale, kOne,
+                   curve(Curve::BezierPop, progress(now - pop_at_[i], ms(tok::motion_toggle))));
+}
+
 bool AdjustHud::moving(int64_t now) const
 {
     if (!shown_)
         return false;
     if (hide_at_ >= 0)
         return now < hide_at_ + fade_ms();
-    return now < in_at_ + ms(tok::motion_volumeOpenEnd);
+    if (now < in_at_ + ms(tok::motion_volumeOpenEnd))
+        return true;
+    for (int i = 0; i < 2; i++)
+        if (pop(i, now) != drawn_pop_[i])
+            return true;
+    return false;
 }
 
 int AdjustHud::col_x(int i) const
@@ -1795,18 +1805,21 @@ int AdjustHud::hit(fx x, fx y) const
     int hx = px(x), hy = px(y);
     Scope scope(Fit::Kept, "adjust");
     int e = px(tok::adjustExit), r = px(tok::overlayRing) / 2;
-    if (hx < e && hy < e)
-        return Exit;
     for (int i = 0; i < (int)cols_.size() && i < 2; i++) {
         int cx = col_x(i);
         if (hx < cx - r || hx >= cx + r)
             continue;
         int py = px(tok::overlayPlusY), my = px(tok::overlayMinusY);
-        if (hy >= py - r && hy < py + r)
-            return cols_[(size_t)i].up ? Up0 + 2 * i : None;
+        if (hy >= py - r && hy < py + r) {
+            if (cols_[(size_t)i].up)
+                return Up0 + 2 * i;
+            break;
+        }
         if (hy >= my - r && hy < my + r)
             return cols_[(size_t)i].down ? Down0 + 2 * i : None;
     }
+    if (hx < e && hy < e)
+        return Exit;
     return None;
 }
 
@@ -1930,26 +1943,6 @@ bool AdjustHud::part(int i, Surface& s, const uint8_t*& mask, Rect& r) const
     return true;
 }
 
-void AdjustHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now)
-{
-    Scope scope(Fit::Kept, "adjust");
-    step(f, g);
-    Legs o = legs(now);
-    scrim(page, dst, tok::color_black, mul_a(o.scrim, tok::scrim_overlay_alpha));
-    Rect clip{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH};
-    fx dx = fx_int(fx_round(to_px(o.text_dx)));
-    for (int i = 0; i < kAdjParts; i++) {
-        const AdjPart& p = parts_[i];
-        int a = alpha_of(i, o);
-        if (p.r.empty() || a <= 0)
-            continue;
-        bool line = i == ALine1 || i == ALine2;
-        Surface s = cov_view(p.w, p.h);
-        coverage_rect(s, p.cov.data(), s.rect(), dst, line ? clip : dst.rect(), kOne, fx_int(p.r.x0) + (line ? dx : 0),
-                      fx_int(p.r.y0), kWhite, a);
-    }
-}
-
 void AdjustHud::ops(Frame& fr, int64_t now, uint16_t first) const
 {
     Scope scope(Fit::Kept, "adjust");
@@ -1972,6 +1965,15 @@ void AdjustHud::ops(Frame& fr, int64_t now, uint16_t first) const
             op->version = p.ver;
             op->src = p.r;
             op->xf = Xform::at(line ? dx : 0, 0);
+            if (i == ANum0 || i == ANum1) {
+                int c = i == ANum0 ? 0 : 1;
+                fx s = pop(c, now);
+                const Rect& nr = num_rect_[c];
+                drawn_pop_[c] = s;
+                op->xf.scale = s;
+                op->xf.x = fx_mul(kOne - s, (fx_int(nr.x0) + fx_int(nr.x1)) / 2);
+                op->xf.y = fx_mul(kOne - s, (fx_int(nr.y0) + fx_int(nr.y1)) / 2);
+            }
             op->a = a;
             op->rgb = kWhite;
             op->clip = line ? clip : kScreen;

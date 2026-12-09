@@ -94,7 +94,7 @@ enum class MorphKind : uint8_t { None, Pivot, Row };
 
 enum class NpForm : uint8_t { Page, Front, Ring };
 
-enum class NpLeave : uint8_t { Pane, Album, Detail };
+enum class NpLeave : uint8_t { Pane, Album, Detail, Bands };
 
 struct Leg {
     Part part = Part::Leave;
@@ -228,6 +228,7 @@ private:
     void np_group(int ink, const MoveEnds& e);
     void album_leave(const MoveEnds& e);
     void detail_leave(const MoveEnds& e);
+    void page_leave();
     void t8_legs(const MoveEnds& e);
     void turn_legs(const MoveEnds& e);
     void finish();

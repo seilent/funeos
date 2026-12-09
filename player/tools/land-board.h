@@ -21,6 +21,7 @@ constexpr int kNpStartMs = 120;
 constexpr int kMvGroundMax = kScreenH;
 constexpr bool kGlyphsAhead = false;
 constexpr bool kFontCopyLock = false;
+constexpr bool kFontDataCopy = true;
 constexpr size_t kRasterRange = 749568;
 constexpr size_t kRasterTouch = 204800;
 constexpr bool kHasWifi = false;

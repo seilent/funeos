@@ -281,9 +281,12 @@ void UsbDacPage::draw_host(Canvas& c, int64_t now)
 {
     Rect keep = c.clip();
     Rect clip{px(tok::hubEdge), px(tok::page_contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
+    int d = mark_drop(fonts_, role::npArtist.style(), name_, to64(tok::hubEdge), clip, px(kNameBase), clip.y0);
     c.set_clip(clip.intersect(keep));
-    bool ok = c.clip().empty() || fonts_.draw(c, role::npArtist.style(), name_.c_str(), to64(tok::hubEdge), px(kNameBase),
+    int base = px(kNameBase) + std::max(0, d);
+    bool ok = c.clip().empty() || fonts_.draw(c, role::npArtist.style(), name_.c_str(), to64(tok::hubEdge), base,
                                               kWhite, alpha256(role::npArtist.alpha));
+    ok = ok && d >= 0;
     c.set_clip(keep);
     ok = fonts_.draw(c, sz().listCount.style(), state_.c_str(), to64(tok::hubEdge), px(state_base()), kWhite,
                      alpha256(sz().listCount.alpha)) &&

@@ -185,8 +185,6 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
     int dot = fx_round(fx_mul(tok::capHeight, fx_int(role::detailTitle.style().px)));
     int cap = fx_round(fx_mul(tok::capHeight, fx_int(ts.px)));
     int stroke = std::max(1, dot * px(tok::ringStrokeFocused) / px(tok::rowPlayRing));
-    int base = top + px(tok::detailTitleDrop);
-    draw_centered(c, glyphs_.ring(dot, stroke), tx + dot / 2, base - (cap + 1) / 2, kWhite, alpha256(tok::alpha_full));
     int nx64 = (tx + dot) * 64 + fonts_.width64(ts, " "), right = px(canvas_w() - tok::hubEdge);
     std::vector<std::string> lines =
         wrap_lines(fonts_, ts, r.name, right * 64 - nx64, (size_t)(tok::detailTitleLines >> kFxBits));
@@ -194,15 +192,24 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
     Rect clip{tx, top, right, top + px(tok::detailRow)};
     fx pitch = tok::detailTitlePitch;
     fx subp = tok::detailSubPitch;
+    std::vector<int> ys;
+    std::vector<GlyphRun> rs;
+    for (size_t i = 0; i < lines.size(); i++) {
+        ys.push_back(top + px(tok::detailTitleDrop + (fx)i * pitch));
+        rs.push_back(fonts_.run(ts, lines[i], Dir::Auto));
+    }
+    if (!lift_lines(fonts_, rs, ys, nx64, clip))
+        retry_ = true;
+    int base = ys.empty() ? top + px(tok::detailTitleDrop) : ys[0];
+    draw_centered(c, glyphs_.ring(dot, stroke), tx + dot / 2, base - (cap + 1) / 2, kWhite, alpha256(tok::alpha_full));
     PressGlow* glow = list_.glow(row, now);
     std::vector<GlowText> gt;
     for (size_t i = 0; glow && i < lines.size(); i++)
-        gt.push_back({ts, lines[i], nx64, top + px(tok::detailTitleDrop + (fx)i * pitch)});
+        gt.push_back({ts, lines[i], nx64, ys[i]});
     if (glow && !glow->draw(c, fonts_, gt, clip, {}, now))
         retry_ = true;
     for (size_t i = 0; i < lines.size(); i++)
-        if (!draw_clipped(c, fonts_, ts, lines[i], nx64, top + px(tok::detailTitleDrop + (fx)i * pitch), alpha256(al),
-                          clip, {}, kWhite))
+        if (!draw_clipped(c, fonts_, ts, lines[i], nx64, ys[i], alpha256(al), clip, {}, kWhite))
             retry_ = true;
     if (r.word.empty())
         return;

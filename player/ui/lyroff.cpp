@@ -60,7 +60,11 @@ void LyricsOffsetField::set_external(int32_t ms)
     editing_ = false;
 }
 
-std::string LyricsOffsetField::text() const { return (value_ > 0 ? "+" : "") + std::to_string(value_) + " MS"; }
+std::string LyricsOffsetField::text() const
+{
+    std::string s = std::to_string(value_ < 0 ? -(int64_t)value_ : (int64_t)value_) + " MS";
+    return value_ > 0 ? s + " AHEAD" : value_ < 0 ? s + " BEHIND" : s;
+}
 
 std::string LyricsOffsetField::entry() const { return std::to_string(value_); }
 

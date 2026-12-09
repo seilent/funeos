@@ -18,8 +18,8 @@ static_assert(!board::kMem.ledger || thumb_pixels(kThumbMin) * sizeof(Pix) >= kO
               "every thumbnail image is page backed on ledger boards");
 static_assert(!board::kArtPreload || board::kMem.tiles > kPreloadReserve, "a preload board has a preload share");
 constexpr size_t kPreloadShare = board::kMem.tiles - kPreloadReserve;
-constexpr size_t kGridBytes = thumb_pixels(std_px(kGridTile)) * sizeof(Pix);
-constexpr size_t kGridCost = board::kMem.ledger ? page_round(kGridBytes) : kGridBytes + 64;
+constexpr size_t kGridCost = thumb_cost(std_px(kGridTile));
+constexpr size_t kRowCost = thumb_cost(std_px(tok::rowThumb));
 constexpr size_t kSlotBytes = (size_t)kSaverSlot * kSaverSlot * sizeof(Pix);
 constexpr size_t kSlotPages = board::kMem.ledger && kSlotBytes >= kOwnMapBytes ? page_round(kSlotBytes) : kSlotBytes;
 constexpr size_t kSlotCost = kSlotPages == kSlotBytes ? kSlotBytes + 64 : kSlotPages;
@@ -228,8 +228,14 @@ void TileCache::ask(uint32_t album, int px, int rank)
     if (mute_ || !source(album, s))
         return;
     uint64_t k = key(s, px);
-    if (!map_.count(k))
+    auto it = map_.find(k);
+    if (it == map_.end()) {
         asks_.push_back({k, s, px, rank});
+        return;
+    }
+    lru_.splice(lru_.begin(), lru_, it->second.lru);
+    it->second.seen = frame_;
+    it->second.ahead = false;
 }
 
 void TileCache::note(const void* pane, uint64_t k, int64_t now)
@@ -711,6 +717,7 @@ bool TileCache::pump()
             if (st != panes_.end())
                 st->second.stale++;
         }
+        const void* asker = it->second.pane;
         pending_.erase(it);
         auto ref = svc_refs_.find(r.id);
         if (ref != svc_refs_.end() && r.ok && svc_art_)
@@ -754,6 +761,11 @@ bool TileCache::pump()
         if constexpr (board::kMem.ledger)
             publish(this, bytes_);
         rev_++;
+        if (log_info_on()) {
+            auto st = panes_.find(asker);
+            log_info("funeos: tile land pane %s at %lld\n", st != panes_.end() ? st->second.name : "none",
+                     (long long)clock_ms(CLOCK_MONOTONIC));
+        }
         any = any || !ahead;
     }
     if constexpr (board::kArtPreload)
@@ -1149,7 +1161,7 @@ void TileCache::quiet(ArtResult& r)
         publish(this, bytes_);
 }
 
-void TileCache::set_preload(bool ok, uint32_t top, int gap_ms)
+void TileCache::set_preload(bool ok, bool idle, uint32_t top, int gap_ms)
 {
     ok = ok && svc_ && snap_ && svc_->running() && !svc_->holding();
     if (!ok) {
@@ -1165,11 +1177,12 @@ void TileCache::set_preload(bool ok, uint32_t top, int gap_ms)
                 break;
             }
     }
-    if (pre_on_ && gap_ms == pre_gap_)
+    if (pre_on_ && gap_ms == pre_gap_ && idle == pre_idle_)
         return;
     pre_on_ = true;
     pre_gap_ = gap_ms;
-    svc_->set_preload(true, gap_ms);
+    pre_idle_ = idle;
+    svc_->set_preload(true, gap_ms, idle);
     feed();
 }
 
@@ -1178,7 +1191,7 @@ void TileCache::stop_preload()
     pre_on_ = false;
     pre_gap_ = -1;
     if (svc_)
-        pre_i_ = std::min(pre_i_, svc_->set_preload(false, 0));
+        pre_i_ = std::min(pre_i_, svc_->set_preload(false, 0, false));
 }
 
 size_t TileCache::preloaded() const
@@ -1200,16 +1213,17 @@ void TileCache::feed()
     if (!pre_on_ || !svc_ || !snap_)
         return;
     uint32_t n = snap_->music_albums();
-    int tile = std_px(tok::gridTile);
     size_t q = svc_->preloads();
-    while (q < kPreloadWindow && pre_i_ < n) {
-        if (bytes_ + kGridCost > kPreloadShare) {
-            pre_i_ = n;
+    while (q < kPreloadWindow && pre_i_ < 2 * n) {
+        bool grid = pre_i_ < n;
+        if (bytes_ + (grid ? kGridCost : kRowCost) > kPreloadShare) {
+            pre_i_ = 2 * n;
             break;
         }
         uint32_t pos = pre_i_++;
+        int tile = grid ? std_px(kGridTile) : std_px(tok::rowThumb);
         ArtSource s;
-        if (!source(pre_album(pos), s))
+        if (!source(pre_album(pos % n), s))
             continue;
         uint64_t k = key(s, tile);
         if (map_.count(k) || pending_.count(k))
@@ -1221,7 +1235,7 @@ void TileCache::feed()
             break;
         }
     }
-    if (pre_i_ < n || q || pre_said_)
+    if (pre_i_ < 2 * n || q || pre_said_)
         return;
     pre_said_ = true;
     size_t bytes = 0;

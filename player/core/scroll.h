@@ -66,12 +66,14 @@ public:
     bool moving() const { return fling_ || anim_ || back_; }
     int64_t velocity() const { return v_; }
     pos64 target() const { return anim_ ? to_ : back_ ? end() : pos_; }
+    pos64 rest() const { return fling_ ? (glide_to_ < 0 ? 0 : glide_to_ > limit_ ? limit_ : glide_to_) : target(); }
 
 private:
     bool write(pos64 p);
     bool settle();
     bool ends() const;
     pos64 end() const { return pos_ < 0 ? 0 : limit_; }
+    pos64 glide_end() const;
 
     ScrollKind kind_;
     ScrollEdge edge_;
@@ -83,7 +85,7 @@ private:
     bool fling_ = false, anim_ = false, from_move_ = false;
     int64_t v_ = 0, last_ = 0;
     int coast_ms_ = 0, ease_ms_ = 0;
-    pos64 from_ = 0, to_ = 0;
+    pos64 from_ = 0, to_ = 0, glide_to_ = 0;
     int64_t anim_start_ = 0;
     int anim_ms_ = 0;
     Curve curve_ = Curve::Linear;

@@ -312,6 +312,11 @@ public:
     void np_kept(uint16_t id, uint32_t v);
     void wake_bands(Rect* out) const;
     void part_rects(Rect* out) const;
+    bool cover_shown() const;
+    bool hold_drop();
+    bool unhold_drop();
+    bool drop_held() const { return drop_held_; }
+    bool drop_ready() const { return drop_held_ && drop_hold_.drop >= 0; }
     void cut_rows(std::vector<Rect>& out) const;
     void lay_lyrics(Canvas& c, int64_t now);
     Rect art_rect() const;
@@ -915,6 +920,11 @@ private:
         }
     };
     Shown current() const;
+    int artist_drop(const Shown& t, int* lift = nullptr, int* down = nullptr, int* art = nullptr) const;
+    int drop_of(const Shown& t, int& lift, int& down, int& art) const;
+    int art_dy() const;
+    fx art_du() const;
+    const Shown& screen_text() const { return slide_held(slide_now_) ? held_ : shown_; }
     void fill_later(Shown& s) const;
     fx ring_y() const { return nav_ ? np_lay().ring_nav_y : np_lay().ring_y; }
     int next_lines() const { return nav_ ? np_lay().next_nav_count : np_lay().next_count; }
@@ -1012,11 +1022,11 @@ private:
     bool x888_shade(const Backdrop& b) const;
     struct Ticks {
         std::string left, rem;
-        int fill = 0;
+        int fill = 0, y = 0;
         bool on = false, wide = false;
         bool operator==(const Ticks& o) const
         {
-            return left == o.left && rem == o.rem && fill == o.fill && on == o.on && wide == o.wide;
+            return left == o.left && rem == o.rem && fill == o.fill && y == o.y && on == o.on && wide == o.wide;
         }
     };
     Ticks ticks_at(int64_t now) const;
@@ -1243,7 +1253,7 @@ private:
     struct RestLook {
         fx back = 0, mark = 0;
         bool mark_on = false;
-        int n = 0, size = 0, ring_y = 0;
+        int n = 0, size = 0, ring_y = 0, art_y = 0;
         RingLook ring[3];
     };
     RestLook rest_look(int64_t now);
@@ -1266,6 +1276,7 @@ private:
     uint32_t rest_next_ = 1, text_next_[2] = {1, 1};
     void ring_states(bool* on, const char** names, bool* text) const;
     std::string shown_key() const;
+    std::string drop_key(const Shown& t) const;
     RestLook rest_look_;
     DamageLog rest_log_, ticks_log_;
     uint32_t rest_mark_ = 0, ticks_mark_ = 0;
@@ -1280,6 +1291,15 @@ private:
     const Image* bd_px_[kBdFrames] = {};
     mutable std::weak_ptr<const Image> bd_ring_[kBdFrames - 1];
     mutable uint32_t bd_ring_ver_[kBdFrames - 1] = {};
+    struct Drop {
+        std::string artist, album, title, from;
+        fx ppu = 0;
+        int flags = -1, drop = 0, lift = 0, down = 0, art = 0;
+    };
+    mutable Drop drops_[2];
+    mutable int drop_slot_ = 0;
+    Drop drop_hold_;
+    bool drop_held_ = false;
     const Image* rest_bd_px_ = nullptr;
     uint32_t rest_bd_ver_ = 0;
     struct MixRec {
@@ -1298,7 +1318,7 @@ private:
     int shade_k_ = -1;
     int text_slot_ = 0;
     bool rest_owed_ = true;
-    int64_t rest_at_ = 0;
+    int64_t rest_at_ = 0, slide_now_ = 0;
 };
 
 constexpr int np_strip_lines() { return std::max(np_lay().next_count, np_lay().next_nav_count); }

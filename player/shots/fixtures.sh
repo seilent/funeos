@@ -68,7 +68,7 @@ magick -size 800x1200 gradient:'#000000-#ffffff' -rotate -90 -interlace none -qu
 magick -size 800x1200 gradient:'#000000-#ffffff' -interlace none -quality 95 img/port1200.jpg
 magick -size 400x300 xc:'#808080' -interlace none -quality 90 img/small400x300.jpg
 magick -size 200x300 xc:'#808080' -interlace none -quality 90 img/small200x300.jpg
-for s in 360x480 240x320 384x480 256x320 480x800 512x800 540x720 576x720 960x720 992x720 720x1280 768x1280; do
+for s in 360x480 240x320 384x480 256x320 480x800 512x800 540x720 576x720 960x720 992x720 720x1280 768x1280 1080x1920; do
     magick -seed 3 -size $s plasma:'#304060-#c09060' -blur 0x3 -sampling-factor 4:4:4 -interlace none -quality 90 \
         img/bd${s%x*}a.jpg
     magick -seed 11 -size $s plasma:'#602030-#40a0c0' -blur 0x3 -sampling-factor 4:4:4 -interlace none -quality 90 \

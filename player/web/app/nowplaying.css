@@ -97,8 +97,8 @@
   white-space: nowrap; overflow: hidden;
   -webkit-mask-image: linear-gradient(to left, transparent, var(--mask) 16px); mask-image: linear-gradient(to left, transparent, var(--mask) 16px);
 }
-.tlrow .tt { color: var(--text); }
-.tlrow .ta { margin-top: 4px; color: var(--text-soft); }
+.tlrow .tt, .lyoff .tt { color: var(--text); }
+.tlrow .ta, .lyoff .ta { margin-top: 4px; color: var(--text-soft); }
 .tlrow.playing .tt, .tlrow.playing .ta { color: var(--playing); }
 .tlrow.off { cursor: default; }
 .tlrow.off .tt, .tlrow.off .ta { color: var(--text-off); }

@@ -710,8 +710,11 @@ void BtPage::warm_phone(const BtPhone& p, std::vector<WarmText>& out) { warm_lis
 void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
 {
     Rect clip{px(tok::hubEdge), px(tok::page_contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
+    int d = mark_drop(fonts_, role::npArtist.style(), name_, to64(tok::hubEdge), clip, px(kNameBase), clip.y0);
     fx na = phone_focus_ == 0 ? role::npArtist.alpha : tok::type_listPrimary_alphaDim;
-    bool ok = text(c, role::npArtist.style(), name_, to64(tok::hubEdge), px(kNameBase), alpha256(na), clip);
+    bool ok = text(c, role::npArtist.style(), name_, to64(tok::hubEdge), px(kNameBase) + std::max(0, d), alpha256(na),
+                   clip) &&
+              d >= 0;
     bool bare = name_.empty() && phones_.v.empty() && !phone_.active;
     if (bare && (down_ || (!starting() && !m_.switching)))
         ok = text(c, role::quickplayHint.style(), !down_ ? "no devices" : hint(),

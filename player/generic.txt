@@ -23,6 +23,7 @@ gfx/compose.cpp
 gfx/compose.h
 gfx/font.cpp
 gfx/font.h
+gfx/fontcase.h
 gfx/fontkey.h
 gfx/glyph.cpp
 gfx/glyph.h

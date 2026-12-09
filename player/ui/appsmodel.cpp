@@ -1,7 +1,6 @@
 #include "appsmodel.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cstring>
 
 namespace fd {
@@ -16,9 +15,7 @@ std::string apps_home_sub(const std::vector<AppsRow>& rows, int max64,
     std::stable_sort(in.begin(), in.end(), [](const AppsRow* a, const AppsRow* b) { return a->order < b->order; });
     std::string out;
     for (const AppsRow* r : in) {
-        std::string n = r->name;
-        for (char& c : n)
-            c = (char)tolower((unsigned char)c);
+        const std::string& n = r->name;
         std::string more = out.empty() ? n : out + " " + n;
         if (!out.empty() && width64(more) > max64)
             break;

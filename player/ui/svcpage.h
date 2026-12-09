@@ -168,6 +168,8 @@ public:
     const SvcRows& rows() const { return rows_[pivot_]; }
     const std::string& header() const { return header_; }
     const std::string& title() const { return title_; }
+    Rect name_band() const;
+    void name_prev(Rect r) { name_prev_ = r; }
     bool shows_art(const std::string& id, const std::string& ref) const;
     bool on_rings() const { return rings_.on; }
     int ring() const { return rings_.ring; }
@@ -175,7 +177,9 @@ public:
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false) override;
     bool draw_name(Canvas& c, int dy);
+    int name_dy(int* top = nullptr) const;
     int block_bands(Rect* out, int cap) const;
+    Rect name_prev_{};
     Rect ring_band() const;
     Rect ring_area() const;
     bool block_draw(Canvas& c, bool focused);

@@ -134,6 +134,11 @@ enum Sec : uint8_t {
     SaverMv,
     SaverSlot,
     SaverT16,
+    SaverBegin,
+    SaverArrange,
+    SaverLaneLay,
+    SaverCompose,
+    SaverCollide,
     kSecs
 };
 
@@ -164,7 +169,9 @@ inline constexpr const char* kSecName[kSecs] = {"rest", "events", "page", "layer
                                                 "np_slice", "play_skip", "vol_text", "np_sync", "art_ask", "vol_step",
                                                 "row_build", "turn_build", "turn_reach", "flat_build", "ground_ink",
                                                 "saver_ground", "saver_snap", "saver_text", "saver_feed", "saver_lay",
-                                                "saver_scene", "saver_ask", "saver_mv", "saver_slot", "saver_t16"};
+                                                "saver_scene", "saver_ask", "saver_mv", "saver_slot", "saver_t16",
+                                                "saver_begin", "saver_arrange", "saver_lane_lay", "saver_compose",
+                                                "saver_collide"};
 inline constexpr const char* kSrcName[kSrcs] = {"input", "timer", "art", "library", "link", "bt"};
 
 struct Faults {

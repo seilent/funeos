@@ -13,6 +13,7 @@
 
 #include "../core/gesture.h"
 #include "../core/input.h"
+#include "../core/log.h"
 #include "../core/press.h"
 #include "../core/tween.h"
 #include "../gfx/canvas.h"
@@ -382,6 +383,8 @@ public:
     }
     bool step_flag() const { return step_flag_; }
     void saver_walk(bool on) { saver_.set_walk(on); }
+    void saver_collide(bool on, std::function<void(const char*)> sink = {});
+    bool saver_collide() const { return saver_.collide(); }
     bool step_clock() const { return step_on_; }
     int64_t time_now() const { return now_; }
     Rect menu_rect() const
@@ -521,7 +524,7 @@ public:
     LinkResult link_book(const LinkCommand& c, int64_t now);
     LinkSig link_sig(int64_t now, bool card_cause) const;
     std::vector<LinkAboutLine> link_about(bool live) const;
-    const std::string& link_apps_word() const { return apps_sub_; }
+    std::string link_apps_word() const;
     uint32_t link_sigs() const { return link_sigs_; }
     std::shared_ptr<const Snapshot> link_library() const;
     LinkQpSig link_qp_sig() const;
@@ -862,6 +865,9 @@ public:
         if (twin_on_)
             twin_owed_bands_ |= lost;
 #endif
+        if (log_info_on())
+            log_info("funeos: art ready hub invalidate at %lld, buffer gens layer0 %u content %u\n", (long long)now_,
+                     layer0_gen_, content_gen_);
         hub_.invalidate();
         search_hub_.invalidate();
         books_hub_.invalidate();
@@ -1212,6 +1218,11 @@ public:
     int64_t saver_after() const { return saver_after_ms_; }
     void shot_open_adjust(int64_t now) { open_adjust(Adj::Balance, now); }
     void shot_np_return_after(int64_t ms) { np_return_ms_ = ms; }
+    void shot_page_thumb(int64_t now)
+    {
+        if (ThumbFade* f = top_fade())
+            f->show(now);
+    }
     void shot_play_stays(bool on) { play_stays_ = on; }
     void shot_show_saver(int64_t now) { show_saver(now, (uint32_t)now, now); }
     void shot_saver_pin(int scene) { saver_.pin_next(scene); }
@@ -1373,6 +1384,13 @@ public:
     void shot_saver_title(std::string a) { shot_saver_title_ = std::move(a); }
     void shot_saver_artist(std::string a) { shot_saver_artist_ = std::move(a); }
     void shot_saver_album(std::string a) { shot_saver_album_ = std::move(a); }
+    void shot_saver_art(int64_t until, bool cut)
+    {
+        if (cut)
+            saver_.shot_tiles(until);
+        else
+            shot_art_until_ = until;
+    }
     bool shot_np_whole() const { return np_whole(); }
     int64_t shot_np_out_at() const { return np_out_at_; }
     void shot_backup_ask(std::string path) { backup_ask_ = std::move(path); }
@@ -1469,6 +1487,7 @@ public:
     void set_jack_detect(bool on) { jack_detect_ = on; }
     void cancel_touch();
     void touch_cut(int64_t now);
+    void touch_lost(int64_t now);
     Chrome* header_chrome(PageId id) { return chrome_of(id); }
     const Chrome* header_chrome(PageId id) const { return const_cast<App*>(this)->chrome_of(id); }
     void shot_page_paint(Canvas& c);
@@ -1780,7 +1799,7 @@ public:
         bool hold = false;
         uint32_t run = 0;
         PageId page = PageId::Hub;
-        int64_t at = -1;
+        int64_t at = -1, last = -1;
     };
     const T5Probe& t5_probe() const { return t5_probe_; }
     bool menu_sprite_ready() const { return !menu_stale_ && !menu_moved_; }
@@ -2559,6 +2578,7 @@ private:
     MvStyle mv_style_want();
     void mv_tick(int64_t now);
     void draw_mv(int64_t now, Presenter& p);
+    void mv_frame_ops(Frame& f, int64_t at, int a);
     bool np_open_armed() const;
     bool np_return_armed() const;
     bool flip_ready() const;
@@ -2575,6 +2595,7 @@ private:
     void home_drop(int64_t now);
     void draw_t16(int64_t now, Presenter& p);
     void t16_ops(Frame& f, int64_t at);
+    void t16_end(int64_t now);
     enum class Hide : uint8_t { Fade, Wake, Land };
     void hide_saver(int64_t now, Hide h);
     bool saver_undo();
@@ -2623,8 +2644,9 @@ private:
     int64_t saver_position_at(int64_t at) const;
     bool saver_running() const;
     std::shared_ptr<const Saver::Words> saver_words(int64_t dur) const;
-    const Image* saver_thumb();
+    const Image* saver_thumb(SvcArtState* svc = nullptr);
     Saver::Art saver_art();
+    uint32_t saver_art_gen() const;
     uint64_t saver_slot_key(int64_t now);
     void saver_slot_tick(int64_t now);
     void saver_swap_tick(int64_t now);
@@ -2633,10 +2655,13 @@ private:
     bool saver_event(const Event& e, int64_t now);
     bool saver_skip(const Event& e, int64_t now);
     void saver_frame(Canvas& c, int64_t now, Rect r);
+    void saver_fade_layer(int64_t now);
+    void saver_fade_ops(Frame& f, int64_t now, int64_t at);
     void draw_saver(int64_t now, Presenter& p);
     bool np_zooming(int64_t now) const;
     bool np_whole() const;
     void np_source(int64_t now, bool all, uint32_t ground, bool status = false);
+    bool np_rest_due(int64_t now) const;
     bool np_rest(int64_t now);
     void vol_behind(int64_t now);
     struct SaverSrc : FrameSources {
@@ -2687,6 +2712,8 @@ private:
     bool wake_input(const Event& e);
     bool exit_input(const Event& e);
     bool draw_wake(int64_t now, Presenter& p);
+    bool wake_prep(int64_t now);
+    void wake_frame_ops(Frame& f, int64_t now);
     void np_changed(int64_t now);
     bool np_sync_change() const;
     bool np_frozen() const { return phase_ == Phase::NpEnter && move_.live(); }
@@ -3021,11 +3048,18 @@ private:
     void np_strips_render(bool status);
     void np_ring_render();
     void page_bands(PageId id, std::vector<Rect>& r, std::vector<Part>& p);
+    struct NpCuts;
+    NpCuts np_cuts(bool t8);
+    template <class S> void cut_take(S& cs, std::vector<InkRec>& rs);
+    template <class S> static void cut_build(const S& cs, std::vector<InkRec>& rs, std::vector<Rect>& cuts);
+    template <class S> void cut_parts(S& cs, Rect band);
+    template <class S> bool cut_strips(S& cs, const std::vector<InkRec>& rs, const std::vector<Rect>& cuts, Rect band);
+    template <class S> void cut_owe(S& cs, Rect c, bool t8);
+    template <class S> void cuts_back(S& cs);
+    template <class S> void cuts_restore(S& cs);
+    template <class S> void cut_land_cols(S& cs, uint32_t was, int y0, int y1);
     void np_part_srcs(bool t8, Rect band = kScreen);
-    bool np_part_strips(bool t8, const std::vector<InkRec>& rs, const std::vector<Rect>& cuts, Rect band);
     void np_cut_draw(Canvas& cv, Rect c, bool t8);
-    void np_cut_owe(Rect c, bool t8);
-    void np_cuts_back();
     void np_cuts_restore();
     void np_land_cols(bool t8, uint32_t was, int y0, int y1);
     Xform np_role_xf(Xform xf, InkRole r) const;
@@ -4323,7 +4357,8 @@ private:
     Saver saver_;
     int64_t t16_at_ = -1;
     int64_t saver_after_ms_ = (int64_t)(tok::settings_saverStart >> kFxBits) * 1000;
-    int64_t saver_warm_ = -1;
+    int64_t saver_warm_ = -1, saver_asked_ = -1;
+    uint32_t saver_asked_track_ = kNone;
     int64_t np_return_ms_ = kNpReturnMs, np_free_at_ = -1;
     bool np_held_ = false;
     LockPage lock_;
@@ -4359,12 +4394,15 @@ private:
     std::pair<uint64_t, uint32_t> mv_pick_key_{0, kNone};
     bool mv_drawn_ = false;
     uint64_t ground_laid_ = 0;
+    const char* ground_word_ = "bg";
     SaverSrc saver_src_;
     Frame saver_fr_;
     int64_t np_out_at_ = -1, t16_prep_at_ = -1, saver_run_at_ = -1;
     uint64_t t16_prep_key_ = 0;
     uint32_t t16_layers_ = 0, saver_us0_ = 0, saver_sync0_ = 0, saver_tsync0_ = 0, saver_late0_ = 0;
     uint32_t saver_held0_ = 0, saver_thumb0_ = 0, saver_swap0_ = 0, t16_bd_gen_ = 0, layer1_gen_ = 0;
+    uint32_t saver_tcap0_ = 0, saver_tnofit0_ = 0, saver_tnoart0_ = 0, saver_tbehind0_ = 0;
+    uint64_t saver_lost_ = 0;
     uint32_t slot_asks_ = 0, slot_holds_ = 0, slot_fails_ = 0, swap_holds_ = 0, slot_track_ = kNone, slot_wait0_ = 0;
     uint64_t slot_key_ = 0, slot_fail_ = 0, slot_rushed_ = 0, slot_src_gen_ = 0, slot_src_key_ = 0;
     uint32_t slot_src_track_ = kNone;
@@ -4399,7 +4437,7 @@ private:
     bool start_cut_ = false;
     int saver_mode_seen_ = -1;
     bool saver_dropped_ = false;
-    int64_t saver_ask_at_ = -1, saver_logged_at_ = -1;
+    int64_t saver_ask_at_ = -1, saver_logged_at_ = -1, saver_drop_at_ = -1;
     const char* saver_block_seen_ = nullptr;
     const char* input_by_ = "start";
     int input_kind_ = -1, input_src_ = -1;
@@ -4434,6 +4472,7 @@ private:
     int64_t phone_start_at_ = -1000000;
 #ifndef FD_ALSA
     std::string shot_saver_title_, shot_saver_artist_, shot_saver_album_, shot_vol_artist_, shot_vol_title_;
+    int64_t shot_art_until_ = -1;
 #endif
     std::shared_ptr<const PlaylistSet> lists_, pending_lists_;
     std::string lists_sub_ = kListsNone;
@@ -4843,7 +4882,8 @@ private:
         NpLeave np_leave = NpLeave::Pane;
         int np_slice = 0, np_slices = 2, np_per = 1, np_hinge = 0, np_eye = 0, np_in_eye = 0, np_in_d = 1,
             np_paned = 1, np_d = 1, np_pd = 1, np_peye = 0, np_cx = 0, np_qp_hinge = 0, np_qp_d = 1, np_qp_eye = 0,
-            np_qp_cx = 0, np_peek_hinge = 0, np_peek_d = 1, np_peek_eye = 0;
+            np_qp_cx = 0, np_peek_hinge = 0, np_peek_d = 1, np_peek_eye = 0, np_heye = 0;
+        bool np_home_eye = false;
         Rect np_pane, np_col1, np_col2, np_src, np_pane_src, np_peek_r, np_music, np_ring, np_ticks, np_status,
             np_reach;
         Rect np_peek_cut[2];
@@ -4868,7 +4908,7 @@ private:
             Rect src;
             uint16_t layer = 0;
             InkRole role = InkRole::Plane;
-            uint8_t part = 0;
+            uint8_t part = 0, band = 0;
         };
         struct NpStrip {
             Rect at;
@@ -5184,6 +5224,7 @@ private:
         uint64_t block = 0, focus = 0;
         uint32_t gen = 0;
         bool on = false, focus_on = false;
+        Rect name{};
     };
     BlockMark blk_mark_[2];
     int64_t blk_retry_at_ = -1;
@@ -5730,7 +5771,7 @@ private:
     std::vector<std::string> page_ids_;
     int wifi_glyph_ = -1, wifi_txt_ = 0;
     uint32_t pair_token_ = 0, pair_passkey_ = 0;
-    bool pair_code_ = true, pair_ask_ring_ = false, pair_receiver_ = false, pair_source_ = false, pair_show_ = false;
+    bool pair_code_ = true, pair_ask_ring_ = false, pair_source_ = false, pair_show_ = false;
     BtAsk pair_kind_ = BtAsk::Code;
     std::string pair_name_, pair_watch_, pair_path_;
     bool pair_wait_ = false, pair_yes_ = false, pair_cancel_ = false;
@@ -5872,7 +5913,8 @@ private:
     uint32_t phone_forgets_ = 0;
     bool bt_core_seen_ = false;
     PhoneArt art_;
-    std::string art_handle_;
+    std::string art_handle_, art_gave_;
+    std::vector<std::string> art_none_;
     bool art_busy_ = false;
     int64_t phone_active_at_ = 0;
     bool stall_armed_ = true;

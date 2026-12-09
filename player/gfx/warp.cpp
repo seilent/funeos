@@ -94,40 +94,26 @@ struct EyeRun {
     uint32_t acc = 0;
 };
 
-EyeRun eye_run(int h, fx step, int eye)
+EyeRun eye_run(int h, fx step, int eye, int ty)
 {
     EyeRun r;
     int64_t e = ((int64_t)eye << kFxBits) + std::max<fx>(step, 0) / 2;
     if (step <= 0) {
         if (step == 0 && eye >= 0 && eye < h) {
-            r.n = h;
+            r.y0 = std::clamp(ty, 0, h);
+            r.n = std::max(0, h - std::abs(ty));
             r.acc = (uint32_t)e;
         }
         return r;
     }
-    int64_t up = std::min<int64_t>(eye, floor_div(e, step)), a0 = e - up * step, y0 = eye - up;
-    int64_t end = (int64_t)h << kFxBits;
-    if (a0 >= end || y0 >= h)
+    int64_t up = std::min<int64_t>((int64_t)eye + ty, floor_div(e, step)), a0 = e - up * step, y0 = eye - up;
+    int64_t end = (int64_t)h << kFxBits, lim = (int64_t)h - ty;
+    if (a0 >= end || y0 >= lim)
         return r;
-    r.y0 = (int)y0;
-    r.n = (int)std::min<int64_t>(h - y0, (end - 1 - a0) / step + 1);
+    r.y0 = (int)(y0 + ty);
+    r.n = (int)std::min<int64_t>(lim - y0, (end - 1 - a0) / step + 1);
     r.acc = (uint32_t)a0;
     return r;
-}
-
-EyeRun shift_run(EyeRun e, int h, fx step, int ty)
-{
-    if (e.n <= 0 || ty == 0)
-        return e;
-    int y0 = e.y0 + ty;
-    if (y0 < 0) {
-        e.acc += (uint32_t)((int64_t)-y0 * std::max<fx>(step, 0));
-        e.n += y0;
-        y0 = 0;
-    }
-    e.y0 = std::min(y0, h);
-    e.n = std::clamp(e.n, 0, h - e.y0);
-    return e;
 }
 
 int row_span(int w, int lw, fx step)
@@ -173,7 +159,7 @@ void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* r
             continue;
         }
         const WarpRow& r = rows[ri];
-        EyeRun e = r.src < 0 || a <= 0 ? EyeRun{} : shift_run(eye_run(h, r.step, eye), h, r.step, ty);
+        EyeRun e = r.src < 0 || a <= 0 ? EyeRun{} : eye_run(h, r.step, eye, ty);
         k.acc = e.acc;
         k.step = (uint32_t)r.step;
         k.y0 = e.y0;
@@ -384,7 +370,7 @@ void turn_cols(const WarpRow* rows, int w, int h, int eye, int ty, TurnCol* cols
         if (rows[ri].src < 0)
             continue;
         const WarpRow& r = rows[ri];
-        EyeRun e = shift_run(eye_run(h, r.step, eye), h, r.step, ty);
+        EyeRun e = eye_run(h, r.step, eye, ty);
         if (e.n <= 0)
             continue;
         k.src = (int16_t)(w - 1 - r.src);

@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <random>
 #include <string>
@@ -48,8 +49,9 @@ public:
         int pieces = 0;
         fx join = 0, period = 0, gap = 0, shift = 0, shift_t = 0, fade_t = 0, trail = 0;
         bool top = false, tail = false, even = false;
-        fx split = 0, roll = 0, touch = 0;
-        bool nominal = false;
+        fx split = 0, roll = 0;
+        bool nominal = false, cells = false, fixed = false, cap = false, spaced = false;
+        const char* id = "";
     };
     struct Quad {
         Pt p[4];
@@ -88,7 +90,9 @@ public:
     static constexpr int64_t kWordSlackMs = 250;
     static constexpr int64_t kGridMs = 16;
     static constexpr int kCrossFrames = 15;
-    static constexpr int kGlyphSteps = 640;
+    static constexpr int kT16Floor = 12;
+    static constexpr int64_t kPairSteps = 400000;
+    static constexpr int64_t kSkipSteps = 40000;
     static constexpr int64_t secs_ms(fx s) { return ((int64_t)s * 1000 + kHalf) >> kFxBits; }
     static constexpr int kPhases = board::kSaverPhases;
     static constexpr int64_t kLeadMs = 1500, kPageAheadMs = 1000;
@@ -108,6 +112,8 @@ public:
     }
     void drop_lead() { lead_.reset(); }
     size_t lead_bytes() const;
+    void say_warm(bool scene);
+    size_t warm_jobs() const { return warm_keys_.size(); }
     void hide(int64_t now);
     bool lit(int64_t now) const;
     int64_t hide_at() const { return hide_at_; }
@@ -122,6 +128,7 @@ public:
     void own_ground(std::unique_ptr<Image> g);
     int ground_a(int64_t now) const;
     int pair_f(int64_t now) const;
+    int first_f(int64_t now) const;
     void pair_a(int64_t now, int& a1, int& a2, int f = -1) const;
     bool paired() const { return (ground_ || whole_) && frame_; }
     bool ramped() const { return ramp_from_ && frame_; }
@@ -177,12 +184,21 @@ public:
     const Words* wanted_words() const { return want_words_.get(); }
     void set_position_at(std::function<int64_t(int64_t at)> f) { pos_at_ = std::move(f); }
     void set_running(std::function<bool()> f) { run_ = std::move(f); }
+    enum class Cover : uint8_t { Ready, Wait, None, Failed };
     struct Art {
         std::shared_ptr<const Image> full;
         const Image* thumb = nullptr;
         bool pending = false;
+        Cover cover = Cover::Wait;
+        uint64_t id = 0;
     };
     void set_art(std::function<Art()> f) { art_ = std::move(f); }
+    void set_art_gen(uint32_t g) { art_gen_ = g; }
+    void ask_art()
+    {
+        if (art_)
+            art_();
+    }
     uint32_t slot_waits() const { return slot_waits_; }
     uint32_t thumb_draws() const { return thumb_draws_; }
     uint32_t swaps() const { return swaps_; }
@@ -406,6 +422,7 @@ public:
     void skip(int64_t now, int64_t window);
     bool cut_pending() const { return cut_due_ >= 0; }
     int64_t key_until() const { return key_until_; }
+    int64_t skip_delay(int64_t now) const { return skip_end_ > now ? skip_end_ - now : 0; }
     void np_ready(int64_t now);
     bool np_shown(int64_t now) const;
     enum class Leg : uint8_t { Content, Back, Rings, Next, Lines };
@@ -429,6 +446,9 @@ public:
         walk_ = on;
         walk_at_ = 0;
     }
+    void set_collide(bool on, std::function<void(const char*, bool)> say = {},
+                     std::function<const char*()> ground = {});
+    bool collide() const { return collide_ != nullptr; }
     void step(int64_t now);
     void ask(int64_t now);
     void render(Canvas& c, int64_t now, Rect r = kScreen);
@@ -443,11 +463,13 @@ public:
     int scene() const { return ar_.scene; }
     int64_t scene_at() const { return ar_.scene_at; }
     int64_t scene_end() const;
+    int64_t whoosh_end() const;
     int64_t next_at() const;
     int64_t start_at() const { return start_at_; }
     int64_t light_at() const { return light_at_; }
     int64_t out_at() const;
     void shot_scene(int scene, int64_t first_ink);
+    void shot_tiles(int64_t until) { tile_hold_ = until; }
     int lanes() const { return (int)ar_.lanes.size(); }
     bool has(int i) const { return i >= 0 && i < (int)ar_.lanes.size(); }
     int64_t ask_from() const { return ask_from_; }
@@ -481,13 +503,8 @@ public:
     Blocker lane_blocker(int i) const { return has(i) ? ar_.lanes[(size_t)i].block : Blocker{}; }
     int cross_left() const { return ar_.cross_left; }
     const std::vector<Cross>& crosses() const { return ar_.crosses; }
-    int lane_foot64(int u, int d) const
-    {
-        return has(u) && has(d) ? band_foot(ar_.lanes[(size_t)u], ar_.lanes[(size_t)d]) : 0;
-    }
     int pieces(int i) const;
     int pack_passes() const { return ar_.pack_passes; }
-    int glyph_steps() const { return ar_.glyph_steps; }
     int cut_glyphs(int i) const { return has(i) ? ar_.lanes[(size_t)i].kept : -1; }
     Break lane_break(int i) const;
     static bool kept_cp(uint32_t c);
@@ -503,12 +520,6 @@ public:
     void undo_break(int i);
     int64_t cut_by(int i) const { return has(i) ? ar_.lanes[(size_t)i].cut_by : -1; }
     bool cut_fell(int i) const { return has(i) && ar_.lanes[(size_t)i].cut_fell; }
-    int64_t hold_region(int i) const { return has(i) ? ar_.lanes[(size_t)i].hold_region : -1; }
-    int64_t hold_glyph(int i) const { return has(i) ? ar_.lanes[(size_t)i].hold_glyph : -1; }
-    int64_t hold_contact(int i) const { return has(i) ? ar_.lanes[(size_t)i].contact : -1; }
-    double hold_p2_thick(int i) const { return has(i) ? ar_.lanes[(size_t)i].p2thick : 0; }
-    int64_t hold_p2_run(int i) const { return has(i) ? ar_.lanes[(size_t)i].p2run : 0; }
-    int64_t hold_p2_total(int i) const { return has(i) ? ar_.lanes[(size_t)i].p2total : 0; }
     bool hold_capped(int i) const { return has(i) && ar_.lanes[(size_t)i].capped; }
     bool lane_unfit(int i) const { return has(i) && ar_.lanes[(size_t)i].unfit; }
     bool lane_redone(int i) const { return has(i) && ar_.lanes[(size_t)i].redone; }
@@ -532,6 +543,7 @@ public:
     void set_time_keep(bool on) { time_keep_ = on; }
     void set_give(bool on) { give_ = on; }
     void set_cut(bool on) { cut_ = on; }
+    static bool time_lane(const Spec& sp) { return sp.src == Src::Time && sp.src2 == Src::None; }
     void seams_to(Saver& o) const
     {
         o.trim_ = trim_;
@@ -546,7 +558,6 @@ public:
     void set_entry_hold(bool on) { entry_ = on; }
     static bool derived(int scene) { return scene == J || scene == L; }
     bool lane_gave(int i) const { return has(i) && ar_.lanes[(size_t)i].gave; }
-    int arrange_most() const { return ar_.most; }
     void set_redo(bool on, bool keep = true)
     {
         redo_ = on;
@@ -569,6 +580,10 @@ public:
     void raster_views(std::vector<RasterView>& out) const;
     uint32_t tile_syncs() const { return tile_sync_; }
     uint32_t tile_lates() const { return tile_late_; }
+    uint32_t tile_caps() const { return tile_caps_; }
+    uint32_t tile_nofits() const { return tile_nofits_; }
+    uint32_t tile_noarts() const { return tile_noarts_; }
+    uint32_t tile_behinds() const { return tile_behinds_; }
     static uint32_t tile_drops() { return tile_drops_.load(); }
     bool phases_ready(int i, int64_t at);
     int pen(Layer l, int64_t now) const { return pen((int)l, now).x; }
@@ -579,6 +594,7 @@ public:
     size_t tile_bytes() const;
     void mem_regions(std::vector<MemRegion>& out) const;
     uint32_t sync_rasters() const { return sync_rasters_; }
+    uint32_t cell_misses() const { return cell_misses_; }
     uint32_t ground_builds() const { return builds_; }
     uint32_t time_lays() const { return time_lays_; }
     uint32_t occupy_calls() const { return occupy_calls_; }
@@ -633,18 +649,59 @@ private:
     struct Seg {
         int64_t a = 0, b = 0;
     };
+    struct PairLog {
+        int y = 0, k = 0;
+        char kind = 0;
+        double v = 0;
+    };
     struct Need {
         int k = 0, kind = 0;
         double ry0 = 0, ry1 = 0, rk0 = 0, rk1 = 0, ryv0 = 0, ryv1 = 0, rkv0 = 0, rkv1 = 0;
+        bool touch = false;
     };
     struct Box {
         double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
     };
+    struct Knot {
+        int64_t t = 0;
+        double p = 0;
+    };
+    struct Ink {
+        double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+        int64_t on = 0, off = 0;
+        int copy = 0;
+    };
+    struct Path {
+        std::vector<Knot> run;
+        std::vector<Ink> box, copy;
+        std::vector<uint32_t> up, down;
+        double v = 0, b0 = 0, b1 = 0;
+        int64_t out = 0;
+        int dir = 1;
+        bool live = false;
+    };
+    struct Met {
+        double hk = 1e18, kh = 1e18, sym = 1e18;
+        int64_t at = -1;
+        int low = -1;
+        bool capped = false;
+    };
+    struct Bare {
+        Rect box;
+        int face = -1;
+        uint32_t gid = 0;
+        bool mark = false;
+    };
+    struct Cell {
+        Box box;
+        int own[10] = {};
+        int cell = 0;
+        bool ok = false;
+    };
     struct Probe {
-        int64_t contact = -1, run = 0, total = 0;
-        double thick = 0;
-        int steps = 0, left = 0;
-        bool at0 = false, capped = false;
+        bool capped = false, whoosh = false;
+        double least = 1e18;
+        int64_t least_at = -1;
     };
     struct Charge {
         std::shared_ptr<std::atomic<uint32_t>> c;
@@ -682,12 +739,16 @@ private:
             n = m;
         }
     };
+    struct Rows {
+        int xoff = 0, yoff = 0;
+        std::vector<std::pair<int16_t, int16_t>> at;
+    };
     struct Held {
         uint16_t face = 0;
         uint32_t gid = 0;
         int px = 0, angle = 0;
         GlyphRaster r;
-        bool ready = false;
+        bool ready = false, posted = false;
         uint32_t mark = 0, asked = 0, took = 0;
         int phase = 0;
         Charge charge;
@@ -708,7 +769,7 @@ private:
         SpanTile span[kPhases];
         Charge charge;
         bool settled = false;
-        std::atomic<bool> done{false};
+        std::atomic<bool> done{false}, built{false};
     };
     struct Drop {
         int n = 0;
@@ -719,9 +780,11 @@ private:
         int line = -1;
         std::string s;
         bool shaped = false, led = false;
-        std::shared_ptr<const TextLayout> lay;
+        std::shared_ptr<const TextLayout> lay, plain;
         GlyphRun run;
         std::vector<Rect> box;
+        std::vector<int> cell;
+        int cell_w64 = 0;
         Rect lead;
         int lead64 = 0;
         Drop drop;
@@ -729,23 +792,25 @@ private:
     struct Lane {
         const Spec* spec = nullptr;
         Text t;
-        std::string time;
+        std::string time, ahead_time;
         std::vector<G> ahead;
         Pt rest, dir;
         int64_t t0 = 0, u0 = 0, umin = 0, umax = 0, out = 0;
         int period = 0, count = 0;
-        bool skip = false, first = false, took = false;
+        bool skip = false, first = false, took = false, art_wait = false, gone = false;
+        int64_t on_from = -1, asked_at = -1;
+        uint32_t asked_gen = 0;
+        int behind = -1;
         std::shared_ptr<TileJob> job, swap;
         Pt drawn{kNoPen, kNoPen}, drawn_f{kNoPen, kNoPen};
         int drawn_a = -1;
+        Rect drawn_r;
         int64_t across = 0, ox = 0, oy = 0;
         bool half = false, two = false;
         int ahead_cut = 0, kept = -1, grow = 0;
         int64_t cut_by = -1;
         bool cut_fell = false;
-        int64_t hold_region = -1, hold_glyph = -1, contact = -1, p2run = 0, p2total = 0;
-        double p2thick = 0;
-        bool capped = false, unfit = false;
+        bool capped = false, unfit = false, probed = false, probe_hit = false;
         Span span[2];
         Blocker block;
         Verse w[2];
@@ -753,13 +818,15 @@ private:
         bool gave = false;
         int brk_copy = 0, brk_keep = 0;
         int64_t brk_edge = 0, brk_start = 0;
-        bool redone = false;
-        int redo_cut = -1;
+        bool redone = false, nofit = false;
+        int redo_cut = -1, nofit_by = -1;
+        uint8_t slots = 0, stuck = 0, rows = 0, bare = 0, spent = 0, late = 0, fresh = 0, caps = 0, said = 0;
+        int64_t walk = 0;
     };
     struct Arranged {
         std::vector<Lane> lanes;
         std::vector<Cross> crosses;
-        int cross_left = 0, pack_passes = 0, glyph_steps = 0, redo_steps = 0, most = 0;
+        int cross_left = 0, pack_passes = 0;
         int64_t step_at = -1;
         std::string title, artist, album;
         bool bluetooth = false;
@@ -770,8 +837,8 @@ private:
         bool worded = false;
         std::mt19937 rng;
         int scene = E;
-        int64_t scene_at = 0, gap = 0;
-        bool latch_due = false;
+        int64_t scene_at = 0, gap = 0, wdelay = 0;
+        bool latch_due = false, gone = false;
         int64_t asked_at = -1, first_at = -1;
         int64_t read_p = -1, read_at = 0;
         bool read = false, read_run = false;
@@ -791,9 +858,75 @@ private:
                          cut_ << 7);
     }
     static size_t bytes_of(const Lane& l);
+    struct Hit {
+        int a = -1, b = -1, pa = 0, pb = 0, side = -1;
+        bool copies = false, ink = false, accent = false, met = false, key = false, unfit = false, design = false;
+        int frames = 0;
+        int64_t first = 0, at = 0, last = -1;
+        double area = -1, cur = -1, w = 0, h = 0, x = 0, y = 0;
+        Box box, ga, gb;
+        char wa[320] = {}, wb[320] = {};
+    };
+    struct Collide {
+        struct Run {
+            size_t s = 0, e = 0;
+            Box bb;
+        };
+        struct Mark {
+            int hit = -1, lane = -1;
+            Box box;
+            bool ink = false, accent = false;
+            Rect r;
+        };
+        struct Label {
+            Rect r;
+            bool shown = false;
+            char text[96] = {};
+        };
+        struct Near {
+            double least = -1;
+            int64_t at = 0;
+            bool wide = false;
+        };
+        static constexpr int kMarks = 128, kLabels = 4;
+        static constexpr double kNearReach = 32;
+        std::function<void(const char*, bool)> say;
+        std::function<const char*()> ground;
+        const char* laid = "bg";
+        int64_t last = -1;
+        int judged = 0, hit = 0, syncs = 0, missing = 0, wait = 0;
+        std::vector<Hit> hits;
+        std::vector<std::vector<Box>> box;
+        std::vector<std::vector<Quad>> quad;
+        std::vector<Box> kb, ia, ib, sa, sb;
+        std::vector<Quad> kq;
+        std::vector<Run> ga, gb;
+        std::vector<Near> near;
+        std::vector<uint8_t> rows;
+        std::vector<size_t> order;
+        Mark marks[kMarks];
+        Label labels[kLabels];
+        int nmarks = 0, lost = 0, nlabels = 0;
+        int64_t drawn = -1;
+    };
+    void collide_judge(int64_t now);
+    void collide_draw(Canvas& c, int64_t now);
+    void collide_box(Canvas& c, int angle, int64_t ox, int64_t oy, const Box& b, double grow, uint32_t rgb, int a,
+                     bool keep);
+    Rect collide_bar(int side, const Box& b) const;
+    void collide_frame();
+    void collide_drawn(const Lane& l, int64_t now, std::vector<Box>& b, std::vector<Quad>& q);
+    void collide_words(size_t i, const Quad& q, char* out, size_t n) const;
+    void collide_flush();
+    static void ink_map(const G& g, const Rows& r, const Box& b, double u0, double u1, double v0, double v1, int sx,
+                        int sy, double& x0, double& x1, double& y0, double& y1, int& j0, int& j1);
+    static bool ink_scan(const Rows& r, int j0, int j1, double x0, double x1);
     void lay(Lane& l);
     void reshape(Lane& l, int part);
+    bool pair_cells(const GlyphRun& pv, const GlyphRun& pp, const GlyphRun& run, uint32_t base, std::vector<int>& cell,
+                    int& w64);
     std::string src_text(const Lane& l, int part, const std::string& time) const;
+    const std::string& src_ref(const Lane& l, int part) const;
     int compose(const Lane& l, const std::string& time, Text& t);
     void place(Lane& l);
     void begin(int scene, int64_t at, bool first, int64_t now);
@@ -816,19 +949,53 @@ private:
     void arrange(int64_t from);
     void open_cut(int64_t from);
     void pack(int64_t from);
+    void walk(int64_t from);
+    int64_t cap_top(const Lane& l) const;
+    void ink_rel(const Lane& l, double& r0, double& r1) const;
+    double pen_n(const Lane& l) const;
+    double guard_room(const Lane& l, double b0, double b1, int dir) const;
+    bool strip(const Lane& y, const Lane& k, double y0, double y1, double k0, double k1, Need& v) const;
+    int64_t near_hold(int y, const std::vector<Need>& v, int64_t cap, bool& capped);
+    void say_short(int64_t from);
+    bool short_by(size_t i, size_t j, int64_t from) const;
+    bool nofit(size_t i, int64_t from, int& by) const;
+    bool keeps(size_t x, size_t z, int64_t ax, int64_t az, int64_t from) const;
+    int64_t skip_wait(int64_t now, int64_t cap);
+    void tile_wait(int y, int64_t now);
+    void note_pair(int y, int k, char kind, double v);
+    bool apart_ok(int y, const Need& n, Probe* pr) const;
+    void path_of(const Lane& l, Path& p, bool bare = false) const;
+    static void order(Path& p);
+    std::shared_ptr<const Path> path_at(const Lane& l, bool bare = false) const;
+    bool ink_of(const Lane& l, const std::vector<G>& v, size_t k, bool bare, Box& b) const;
+    const Bare& bare_of(const Lane& l, size_t k) const;
+    Rect bare_box(const Lane& l, const std::vector<G>& v, size_t k) const;
+    bool out_wait(int y, bool& capped);
+    int64_t whoosh_hold(int y, const std::vector<Need>& v, int64_t cap, bool& capped);
+    bool tile_gap(int y, int k, int64_t from, bool& capped);
+    Met pair_met(const Lane& y, const Path& py, const Path& pk, double under = -1e18) const;
+    double cross_least(const Lane& y, const Path& py, const Lane& k, const Path& pk, double stop, int64_t& at,
+                       bool& capped, int64_t lo = INT64_MIN) const;
     void schedule(int64_t from);
-    void hold(int y, const std::vector<Need>& v, int64_t from);
+    bool hold(int y, std::vector<Need>& v, int64_t from, bool probe = false);
     int64_t settle(int y, const std::vector<Need>& v, int64_t cap, bool glyphs, Probe* pr = nullptr,
-                   std::unordered_map<uint64_t, bool>* seen = nullptr);
+                   std::unordered_map<uint64_t, bool>* seen = nullptr, bool least = false);
     int64_t cut_blocker(int y, const std::vector<Need>& v, int64_t cap, int64_t from, int least, bool search = false);
     bool leads(int y, int skip) const;
     Blocker blame(int y, const std::vector<Need>& v, int64_t by);
     bool touches_ok(int y, const Need& n, Probe* pr = nullptr) const;
+    std::vector<int64_t> verdict_key(int y, const Need& nd, bool window = true) const;
+    bool base_touch(int y, const Need& n, Probe* pr = nullptr) const;
+    bool inked(const Lane& l, const Quad& q, const Box& b, double u0, double u1, double v0, double v1, int sx,
+               int sy) const;
+    const Rows& rows_of(const Lane& l, const G& g) const;
     void spans_of(int y, const Need& n, std::vector<Seg>& ys, std::vector<Seg>& ks) const;
+    static void clip_out(std::vector<Seg>& v, int64_t out);
+    double cross_gap(bool touch = false) const;
     bool region(const Lane& a, const Lane& b, Need& v) const;
     void runs_of(const Lane& l, int c, double v0, double v1, std::vector<std::pair<double, double>>& out) const;
-    void occupy(const Lane& l, double r0, double r1, double v0, double v1, std::vector<Seg>& out) const;
-    bool copy_occupy(const Lane& l, int c, double r0, double r1, double v0, double v1,
+    void occupy(const Lane& l, double r0, double r1, double v0, double v1, double gap, std::vector<Seg>& out) const;
+    bool copy_occupy(const Lane& l, int c, double r0, double r1, double v0, double v1, double gap,
                      std::vector<std::pair<double, double>>& runs, std::vector<Seg>& out) const;
     int64_t lane_copy_off(const Lane& l, int c) const;
     void lane_copy_glyphs(const Lane& l, int c, const std::vector<G>& v, size_t& g0, size_t& g1) const;
@@ -841,13 +1008,10 @@ private:
     bool time_kept(const Lane& l, int k0, int k1, int n = -1, int cut = -1) const;
     void glyph_span(const Lane& l, int k, int& x0, int& x1) const;
     void window(const Lane& l, int64_t& a, int64_t& b) const;
-    void ref_window(const Lane& l, int64_t& a, int64_t& b) const;
-    int band_foot(const Lane& u, const Lane& d) const;
     void extent(const Lane& l, int c, double& e0, double& e1) const;
-    int64_t reach(const Lane& l, double target, bool strict) const;
+    int64_t reach(const Lane& l, double target, bool strict, bool whoosh = false) const;
     int64_t bound(const Lane& l) const;
     int64_t latest(const Lane& l) const;
-    bool fast(const Lane& a, const Lane& b) const;
     int anchor() const;
     int clears(const Lane& k, double r0, double r1, double v0, double v1, int64_t by, int64_t& len64) const;
     bool boundary(const Lane& l, const std::vector<G>& g, int cut, int at, bool word) const;
@@ -857,6 +1021,7 @@ private:
     void quads_of(const Lane& l, int64_t now, std::vector<Quad>& out) const;
     void glyphs_of(const Lane& l, int c, const std::vector<G>& v, size_t& g0, size_t& g1) const;
     int draw(bool other);
+    int draw_on(std::mt19937& rng, bool other) const;
     void take_strings();
     void cut(int64_t now);
     void drop_window();
@@ -869,9 +1034,13 @@ private:
     int64_t along(const Lane& l, int64_t at) const;
     int64_t step_at(const Lane& l, int64_t now) const;
     int64_t lane_on(const Lane& l) const;
+    int64_t lane_off(const Lane& l) const;
+    bool on_path(const Lane& l, int64_t now) const;
     bool lane_in(const Lane& l, int64_t now) const;
     Pt pen_of(const Lane& l, int64_t now) const;
     Pt fine_of(const Lane& l, int64_t now) const;
+    Pt pen_on(const Lane& l, int64_t now) const;
+    Pt fine_on(const Lane& l, int64_t now) const;
     int code_of(const Lane& l, int j, bool& down) const;
     void ask_at(Lane& l, int64_t at);
     int alpha(const Lane& l, int64_t now) const;
@@ -883,16 +1052,19 @@ private:
     void reindex();
     Held* find(const Lane& l, const G& g, int code);
     const GlyphRaster* hold(const Lane& l, const G& g, bool sync, int code);
-    const GlyphRaster* hold(const Later& k, bool sync);
+    const GlyphRaster* hold(const Later& k, bool sync, bool post = true, bool paid = false);
     const GlyphRaster* held(const Lane& l, const G& g, int code, bool again);
     void fetch(Held& h, bool again);
-    void ask_phases(const Lane& l);
+    void ask_phases(const Lane& l, int64_t at);
+    void ask_whoosh(const Lane& l, int64_t a, int64_t b);
     void want_all(int64_t now);
-    const GlyphRaster* nearest(const Lane& l, const G& g, int j, bool sync, bool& down);
     void want(Lane& l, int64_t now);
     void prune(int64_t now);
-    bool make_tile(Lane& l);
-    std::shared_ptr<TileJob> post_tile(const Lane& l, const Image& src, std::shared_ptr<const Image> full);
+    Cover make_tile(Lane& l);
+    std::shared_ptr<TileJob> post_tile(const Spec& sp, const Image& src, std::shared_ptr<const Image> full);
+    bool held_for(size_t i) const;
+    int art_shown(size_t i, int64_t now) const;
+    void drop_tile(Lane& l);
     void settle_tiles(int64_t now);
     void clear_lanes();
     uint64_t swap_id(const Lane& l) const;
@@ -905,6 +1077,7 @@ private:
     void draw_ground(Canvas& c, Rect r, int64_t now);
     bool draw_lane(Canvas& c, Lane& l, Pt pen, Rect r, int64_t now);
     bool changed(int64_t now) const;
+    bool whooshing(int64_t now) const;
     struct MvGlyph {
         uint16_t face = 0;
         int16_t angle = 0;
@@ -1212,12 +1385,29 @@ private:
     bool want_bluetooth_ = false;
     Arranged ar_;
     std::unique_ptr<Lead> lead_;
+    int nofit_ = 0;
+    int64_t judge_lo_ = INT64_MIN, judge_hi_ = INT64_MAX;
+    bool rewalk_ = false, settled_ = false, closes_ = false;
+    std::vector<PairLog> plog_;
     mutable uint32_t occupy_calls_ = 0, occupy_copies_ = 0;
+    mutable int64_t pair_steps_ = 0, pair_cap_ = INT64_MAX;
+    mutable std::vector<std::pair<std::vector<int64_t>, std::shared_ptr<const Path>>> paths_;
     std::vector<Held> window_;
     std::unordered_map<uint64_t, uint32_t> index_;
-    uint32_t mark_ = 0, sync_rasters_ = 0, time_lays_ = 0, tile_sync_ = 0, tile_late_ = 0;
+    uint32_t mark_ = 0, sync_rasters_ = 0, cell_misses_ = 0, time_lays_ = 0, tile_sync_ = 0, tile_late_ = 0;
     std::vector<const G*> asks_;
-    std::vector<Later> later_;
+    struct Whoosh {
+        int64_t at = 0;
+        const Lane* l = nullptr;
+        const G* g = nullptr;
+        uint32_t n = 0;
+    };
+    std::vector<Whoosh> whooshes_;
+    std::vector<std::pair<int64_t, Later>> warm_;
+    std::vector<Later> warm_keys_;
+    std::vector<uint64_t> warm_ids_;
+    int64_t warm_ns_ = 0;
+    bool warm_open_ = false;
     static inline std::atomic<uint32_t> tile_drops_{0};
     std::function<int64_t()> pos_;
     std::function<int64_t(int64_t)> pos_at_;
@@ -1225,9 +1415,22 @@ private:
     std::shared_ptr<const Words> want_words_;
     bool trim_ = true, cjk_ = true, redo_ = true, redo_keep_ = true, time_keep_ = true, give_ = true, entry_ = true,
          cut_ = true;
+    mutable std::unordered_map<uint64_t, Rows> rows_;
+    mutable std::unordered_map<uint64_t, Box> glyph_inks_;
+    mutable std::unordered_map<uint64_t, Cell> cells_;
+    mutable std::unordered_map<uint64_t, Bare> bares_;
+    mutable std::map<std::vector<int64_t>, bool> verdicts_;
+    bool probe_ = false;
+    uint32_t lay_gen_ = 0;
     std::function<Art()> art_;
     uint32_t slot_waits_ = 0, thumb_draws_ = 0, swaps_ = 0;
     uint64_t swap_room_ = 0;
+    int64_t tile_hold_ = -1;
+    std::vector<std::pair<const Spec*, std::shared_ptr<TileJob>>> early_;
+    int64_t early_at_ = -1;
+    uint64_t early_id_ = 0;
+    int early_scene_ = -1;
+    uint32_t art_gen_ = 0, tile_caps_ = 0, tile_nofits_ = 0, tile_noarts_ = 0, tile_behinds_ = 0;
     uint32_t seed_ = 1;
     int pin_ = -1, walk_at_ = 0;
     bool walk_ = false, warming_ = false, warmed_ = false;
@@ -1235,7 +1438,8 @@ private:
     int64_t shown_at_ = -1, from_at_ = -1;
     fx from_scale_ = 0, from_page_ = 0;
     int64_t start_at_ = -1, ask_from_ = -1, ready_at_ = -1, light_at_ = -1, hold_at_ = -1, black_ = 0;
-    int64_t cut_due_ = -1, key_until_ = -1;
+    int64_t cut_due_ = -1, key_until_ = -1, skip_end_ = -1;
+    bool keyed_ = false;
     std::weak_ptr<const Backdrop> src_;
     std::weak_ptr<const void> latched_;
     std::weak_ptr<const Image> fsrc_, wsrc_;
@@ -1340,6 +1544,7 @@ private:
     std::function<void()> freed_;
     std::function<void()> room_;
     std::shared_ptr<std::atomic<uint32_t>> charge_;
+    std::unique_ptr<Collide> collide_;
 };
 
 }

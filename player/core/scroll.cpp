@@ -113,6 +113,25 @@ int64_t stop_of(ScrollKind k)
                                               : tok::flingStop);
 }
 
+int glide(const Tables& t, int64_t& v, int& coast, int& ease, int64_t span, pos64& d)
+{
+    if (coast > 0 || ease > 0) {
+        const Ms& m = coast > 0 ? kCoast : kEase.row[ease];
+        if (coast > 0)
+            coast--;
+        else
+            ease--;
+        int64_t s = abs64(v), sign = v < 0 ? -1 : 1;
+        d = sign * ((s * m.travel) >> kQ);
+        v = sign * ((s * m.keep) >> kQ);
+        return 1;
+    }
+    int dt = (int)std::min<int64_t>(span, kMaxStep);
+    d = (v * t.travel[dt]) >> kQ;
+    v = (v * t.keep[dt]) >> kQ;
+    return dt;
+}
+
 }
 
 void Velocity::add(int64_t ms, fx y)
@@ -354,13 +373,27 @@ void Scroll::release(int64_t now, int64_t v_finger)
     last_ = now;
     fling_ = true;
     tl_glide_at = now;
-    if (kind_ != ScrollKind::List)
-        return;
-    int n = 0;
-    for (int64_t s = abs64(v_), knee = std_u(tok::motion_listFlingKnee); s > knee; n++)
-        s = (s * kCoast.keep) >> kQ;
-    coast_ms_ = std::max(0, n - kEaseMs);
-    ease_ms_ = std::min(n, kEaseMs);
+    if (kind_ == ScrollKind::List) {
+        int n = 0;
+        for (int64_t s = abs64(v_), knee = std_u(tok::motion_listFlingKnee); s > knee; n++)
+            s = (s * kCoast.keep) >> kQ;
+        coast_ms_ = std::max(0, n - kEaseMs);
+        ease_ms_ = std::min(n, kEaseMs);
+    }
+    glide_to_ = glide_end();
+}
+
+pos64 Scroll::glide_end() const
+{
+    const Tables& t = tab(kind_);
+    int64_t v = v_, stop = stop_of(kind_);
+    int coast = coast_ms_, ease = ease_ms_;
+    pos64 p = pos_, d;
+    while (abs64(v) >= stop) {
+        glide(t, v, coast, ease, kMaxStep, d);
+        p += d;
+    }
+    return p;
 }
 
 void Scroll::release(int64_t now, const Velocity& v)
@@ -421,27 +454,12 @@ bool Scroll::step(int64_t now)
     last_ = now;
     from_move_ = false;
     while (span > 0) {
-        int dt = 1;
+        int64_t was = v_;
         pos64 d;
-        int64_t v;
-        if (coast_ms_ > 0 || ease_ms_ > 0) {
-            const Ms& m = coast_ms_ > 0 ? kCoast : kEase.row[ease_ms_];
-            if (coast_ms_ > 0)
-                coast_ms_--;
-            else
-                ease_ms_--;
-            int64_t s = abs64(v_), sign = v_ < 0 ? -1 : 1;
-            d = sign * ((s * m.travel) >> kQ);
-            v = sign * ((s * m.keep) >> kQ);
-        } else {
-            dt = (int)std::min<int64_t>(span, kMaxStep);
-            d = (v_ * t.travel[dt]) >> kQ;
-            v = (v_ * t.keep[dt]) >> kQ;
-        }
-        span -= dt;
+        span -= glide(t, v_, coast_ms_, ease_ms_, span, d);
         pos64 p = pos_ + d;
         if ((p < 0 || p > limit_) && ends()) {
-            pos64 lead = std::min<pos64>(abs64(v_) * kLead / 1000, std_u(tok::motion_overscrollCap));
+            pos64 lead = std::min<pos64>(abs64(was) * kLead / 1000, std_u(tok::motion_overscrollCap));
             pos_ = p < 0 ? -lead : limit_ + lead;
             fling_ = false;
             v_ = 0;
@@ -451,7 +469,6 @@ bool Scroll::step(int64_t now)
             return true;
         }
         bool inside = write(p);
-        v_ = v;
         if (!inside || abs64(v_) < stop_of(kind_)) {
             stop();
             tl_glide_at = kNoTime;

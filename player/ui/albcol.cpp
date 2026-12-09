@@ -264,22 +264,41 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
                                                 (size_t)(tok::albcolTitleLines >> kFxBits));
     int base = top + px(tok::albcolTitleTop + fx_mul(tok::capHeight, tok::type_albcolTitle_size));
     uint32_t color = cell.accent ? accent(ui_scheme()) : kWhite;
-    for (size_t i = 0; i < lines.size(); i++)
-        if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, base + px((fx)i * tok::albcolTitlePitch),
-                          alpha256(role::albcolTitle.alpha), clip, {}, color))
-            retry_ = true;
     int n = std::max<int>(1, (int)lines.size());
     int line = base + px((fx)(n - 1) * tok::albcolTitlePitch + tok::albcolArtistPitch);
+    const LibAlbum& a = snap_->album(cell.album);
+    TextStyle ks = role::sectionLabel.style();
+    int tail = tok::albcolTrackTail ? fonts_.descent(ks.px) : 0;
+    std::vector<std::string> tracks;
+    for (int y = line + px(tok::albcolTrackDrop); tracks.size() < a.count && y + tail <= top + side;
+         y += px(tok::albcolTrackPitch))
+        tracks.push_back(snap_->str(snap_->track(snap_->album_track(a.first + (uint32_t)tracks.size())).title));
+    std::vector<int> ys;
+    std::vector<GlyphRun> rs;
+    for (size_t i = 0; i < lines.size(); i++) {
+        ys.push_back(base + px((fx)i * tok::albcolTitlePitch));
+        rs.push_back(fonts_.run(ts, lines[i], Dir::Auto));
+    }
+    ys.push_back(line);
+    rs.push_back(fonts_.run(role::albcolArtist.style(), cell.sub, Dir::Auto));
+    for (size_t k = 0; k < tracks.size(); k++) {
+        ys.push_back(line + px(tok::albcolTrackDrop) + (int)k * px(tok::albcolTrackPitch));
+        rs.push_back(fonts_.run(ks, tracks[k], Dir::Auto));
+    }
+    if (!lift_lines(fonts_, rs, ys, tx * 64, clip))
+        retry_ = true;
+    for (size_t i = 0; i < lines.size(); i++)
+        if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, ys[i], alpha256(role::albcolTitle.alpha), clip, {}, color))
+            retry_ = true;
+    line = ys[lines.size()];
     int aa = alpha256(role::albcolArtist.alpha);
     if (!draw_clipped(c, fonts_, role::albcolArtist.style(), cell.sub, tx * 64, line, aa, clip, {}, kWhite))
         retry_ = true;
-    const LibAlbum& a = snap_->album(cell.album);
-    TextStyle ks = role::sectionLabel.style();
-    int y = line + px(tok::albcolTrackDrop), tail = tok::albcolTrackTail ? fonts_.descent(ks.px) : 0;
-    for (uint32_t k = 0; k < a.count && y + tail <= top + side; k++, y += px(tok::albcolTrackPitch))
-        if (!draw_clipped(c, fonts_, ks, snap_->str(snap_->track(snap_->album_track(a.first + k)).title), tx * 64, y,
-                          alpha256(role::sectionLabel.alpha), clip, {}, kWhite))
+    for (size_t k = 0; k < tracks.size(); k++) {
+        int y = ys[lines.size() + 1 + k];
+        if (!draw_clipped(c, fonts_, ks, tracks[k], tx * 64, y, alpha256(role::sectionLabel.alpha), clip, {}, kWhite))
             retry_ = true;
+    }
 }
 
 bool AlbumColPage::cell_glow(int row, bool focused, fx level, GlowRec& g)
@@ -353,6 +372,7 @@ void AlbumColPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
     int first = p.first_visible(), last = p.last_visible();
     top_key_ = rows_.key(first, 0);
     top_section_ = rows_.section(first);
+    AskRows asks = p.asks(false, false, kAheadRows, kTileLAsk);
     glows_.clear();
     glow_holes_.clear();
     for (int r = first; r <= last; r++) {
@@ -362,15 +382,15 @@ void AlbumColPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
         if (cell.letter)
             draw_letter(c, cell, row_top(r), focused, p.press_frame(r, 0, now));
         else
-            draw_entry(c, cell, row_top(r), r, now, focused, r - first);
+            draw_entry(c, cell, row_top(r), r, now, focused, asks.rank_of(r));
     }
     draw_press_glows(c, glows_, glow_holes_);
-    if (p.slow())
-        for (int i = 1; i <= kAheadRows; i++) {
-            uint32_t a = album_at(last + i);
-            if (a != kNone)
-                tiles_.ask(a, std_px(tok::tileL), last - first + i);
-        }
+    for (int i = 0; i < asks.n; i++) {
+        uint32_t a = album_at(asks.row[i]);
+        if (a != kNone)
+            tiles_.ask(a, std_px(tok::tileL), asks.rank[i]);
+    }
+    p.log_fling("albcol");
     tiles_.keep(&p, "albcol", now, p.offset(), !p.moving());
 }
 

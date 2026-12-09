@@ -2706,14 +2706,28 @@ void GlBackend::collect(const Frame& f, const FrameSources& src)
         if (k > 0 && std::find(cur_.begin(), cur_.end(), k) == cur_.end())
             cur_.push_back((uint16_t)k);
     };
+    auto note = [&](const Op& q) {
+        const GpuLayer* l = twins_->twin(q.layer);
+        if (l && hold_n_ < 16 && std::find(hold_ids_, hold_ids_ + hold_n_, q.layer) == hold_ids_ + hold_n_) {
+            hold_ids_[hold_n_] = q.layer;
+            hold_vers_[hold_n_] = q.version;
+            hold_rows_[hold_n_++] = l->rows;
+        }
+    };
+    bool said = log_info_on();
     RetainedOps ro;
     for (int i = 0; i < f.n; i++) {
         ro.n = 0;
         if (src.retained(f.ops[i], ro)) {
-            for (int k = 0; k < ro.n; k++)
+            for (int k = 0; k < ro.n; k++) {
+                if (said)
+                    note(ro.ops[k]);
                 add(ro.ops[k]);
+            }
         } else if (f.ops[i].kind == OpKind::Quad || f.ops[i].kind == OpKind::Strip ||
                    frame_group_keyed(f.ops[i])) {
+            if (said && f.ops[i].kind == OpKind::Quad)
+                note(f.ops[i]);
             add(f.ops[i]);
         }
     }
@@ -3576,11 +3590,24 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
     }
     Shown s = Shown::Cpu;
     cls_ = false;
+    bool said = log_info_on(), was = run_.in_hold;
+    if (said)
+        hold_n_ = 0;
     if (p_ == &p && !(o.probe && probe_none(f, p, o.probe))) {
         in_run_ = true;
         s = run(f, src, p, now, h, o);
         in_run_ = false;
         table_.land();
+    }
+    if (bool hold = s == Shown::Held && run_.in_hold; said && hold != was && s != Shown::None) {
+        log_info("funeos: gl hold %s %s at %lld: miss op %d id %u layer %u why %u\n", hold ? "start" : "end",
+                 run_.label, (long long)now, miss_.op, (unsigned)miss_.id, (unsigned)miss_.layer, (unsigned)miss_.why);
+        for (int k = 0; k < hold_n_; k++)
+            if (const GpuLayer* l = twins_->twin(hold_ids_[k]))
+                log_info("funeos: gl hold %s layer %u: op version %u, bound version %u rows %d of %d, %d before the "
+                         "frame\n",
+                         hold ? "start" : "end", (unsigned)hold_ids_[k], hold_vers_[k], l->ver, l->rows, l->t.h,
+                         hold_rows_[k]);
     }
     if (s == Shown::Held)
         return s;

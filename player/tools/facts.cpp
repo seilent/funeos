@@ -10,6 +10,7 @@
 #include <array>
 #include <type_traits>
 
+#include "../lib/thumbs.h"
 #include "../ui/backend.h"
 #include "../ui/tokens.h"
 #endif
@@ -430,8 +431,8 @@ int values()
     FD_TRAIT(kCtlFullScale) FD_TRAIT(kHasFullScale) FD_TRAIT(kCtlRouteKept) FD_TRAIT(kGainDefault)
     FD_TRAIT(kPanNearMove) FD_TRAIT(kScrollNearMove) FD_TRAIT(kMipPan) FD_TRAIT(kWarpPrefetch) FD_TRAIT(kWarpRowWalk)
     FD_TRAIT(kNpStartMs)
-    FD_TRAIT(kBackend) FD_TRAIT(kGlyphsAhead) FD_TRAIT(kFontCopyLock) FD_TRAIT(kRasterRange) FD_TRAIT(kRasterTouch)
-    FD_TRAIT(kCpuBoost) FD_TRAIT(kBoostMovesOnly)
+    FD_TRAIT(kBackend) FD_TRAIT(kGlyphsAhead) FD_TRAIT(kFontCopyLock) FD_TRAIT(kFontDataCopy) FD_TRAIT(kRasterRange)
+    FD_TRAIT(kRasterTouch) FD_TRAIT(kCpuBoost) FD_TRAIT(kBoostMovesOnly)
     FD_TRAIT(kBoostMotionOnly) FD_TRAIT(kBoostPolicies) FD_TRAIT(kBoostKhz)
     FD_TRAIT(kGpuFloorNode) FD_TRAIT(kGpuFloorHz) FD_TRAIT(kGpuFloorRestHz)
     FD_TRAIT(kRowsOut)
@@ -505,6 +506,10 @@ int values()
     printf("type Pix %zu\n", sizeof(Pix));
     printf("type Presenter %s\n", type_name<Presenter>().c_str());
     printf("type Backend %s\n", type_name<Backend>().c_str());
+    printf("thumbs");
+    for (int s : kThumbSizes)
+        printf(" %d", s);
+    printf("\n");
     for (const tok::Token& t : tok::kTokens)
         if (!strcmp(t.name, "u"))
             printf("tok %s %s\n", t.name, t.value);

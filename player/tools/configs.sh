@@ -5,17 +5,39 @@ export LC_ALL=C
 here=$(cd "$(dirname "$0")/.." && pwd)
 repo=$(cd "$here/.." && pwd)
 d=$here/board
-check=0 lists=0
+check=0 lists=0 keep=0
 for a in "$@"; do
     case $a in
         --check) check=1 ;;
         --lists) lists=1 ;;
-        *) echo "usage: configs.sh [--check] [--lists]" >&2; exit 2 ;;
+        --keep) keep=1 ;;
+        *) echo "usage: configs.sh [--check] [--lists] [--keep]" >&2; exit 2 ;;
     esac
 done
+mapfile -t boards < <(awk '{for (i = 1; i <= NF; i++) if ($i ~ /^name=/) print substr($i, 6)}' "$d/boards.txt")
+keep_h() {
+    local b img v sizes=()
+    for b in "${boards[@]}"; do
+        img=$(awk -v b="name=$b" '{n = 0; m = ""; for (i = 1; i <= NF; i++) {if ($i == b) n = 1; if ($i ~ /^image=/) m = substr($i, 7)}}
+            n {print m; exit}' "$d/boards.txt")
+        [[ -n $img ]] || { echo "configs.sh: board $b has no image in player/board/boards.txt" >&2; return 1; }
+        [[ $img != - ]] || continue
+        v=$(awk '$1 == "thumbs" {$1 = ""; print; exit}' "$1/values-$b.txt" 2> /dev/null) || v=
+        [[ -n $v ]] || { echo "configs.sh: $1/values-$b.txt has no thumbs line" >&2; return 1; }
+        read -r -a v <<< "$v"
+        sizes+=("${v[@]}")
+    done
+    ((${#sizes[@]})) || { echo "configs.sh: no player/board/boards.txt row has an image, so no thumbnail sizes" >&2; return 1; }
+    printf '#pragma once\n\nnamespace fd {\n\nconstexpr int kThumbKeep[] = {\n'
+    printf '%s\n' "${sizes[@]}" | sort -n -u | sed 's/^/    /; s/$/,/'
+    printf '};\n\n}\n'
+}
+if ((keep)); then
+    keep_h "$d"
+    exit
+fi
 t=$(mktemp -d "${TMPDIR:-/tmp}/configs.XXXXXX")
 trap 'rm -rf "${t:?}"' EXIT
-mapfile -t boards < <(awk '{for (i = 1; i <= NF; i++) if ($i ~ /^name=/) print substr($i, 6)}' "$d/boards.txt")
 for b in "${boards[@]}"; do
     ((lists == 0)) || break
     env BOARD="$b" "$here/build.sh" values > "$t/values-$b.txt" ||
@@ -25,6 +47,7 @@ for b in "${boards[@]}"; do
         echo "configs.sh: wrote player/board/values-$b.txt"
     fi
 done
+((lists)) || keep_h "$t" > "$t/thumbkeep.h"
 parts=()
 declare -A seen=() btseen=()
 for b in "${boards[@]}"; do
@@ -78,7 +101,7 @@ while read -r f; do
     bad=1
 done < <(cd "$repo" && find player installer \( -name out -o -name 'out-*' -o -name work -o -name __pycache__ \) -prune -o \
     -type f \( -name '*.c' -o -name '*.cc' -o -name '*.cpp' \) -print | sort)
-for f in configs.txt values-*.txt arch-*.txt; do
+for f in configs.txt values-*.txt arch-*.txt thumbkeep.h; do
     for g in "$t"/$f; do
         [[ -f $g ]] || continue
         g=${g##*/}

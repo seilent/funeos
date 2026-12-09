@@ -4,6 +4,7 @@
 
 #include "../core/curves.h"
 #include "../core/gesture.h"
+#include "../core/log.h"
 #include "../lib/util.h"
 #include "roles.h"
 #include "rows.h"
@@ -117,20 +118,21 @@ void ListView::reset_model(const ListModel* m, int64_t, uint64_t key)
     invalidate();
 }
 
-int ListView::first_visible() const
-{
-    return (int)std::max<pos64>(0, (scroll_.pos() - lift()) / pitch_);
-}
+int ListView::first_visible() const { return first_at(scroll_.pos()); }
+
+int ListView::first_at(pos64 off) const { return (int)std::max<pos64>(0, (off - lift_at(off)) / pitch_); }
 
 int ListView::first_drawn() const
 {
     return (int)std::max<pos64>(0, (scroll_.pos() - lift() - above_) / pitch_);
 }
 
-int ListView::last_visible() const
+int ListView::last_visible() const { return last_at(scroll_.pos()); }
+
+int ListView::last_at(pos64 off) const
 {
     int n = m_ ? m_->count() : 0;
-    pos64 end = scroll_.pos() + (bottom_ - top_);
+    pos64 end = off + (bottom_ - top_);
     return std::min(n - 1, (int)((end - 1) / pitch_));
 }
 
@@ -138,6 +140,54 @@ bool ListView::slow() const
 {
     int64_t v = scroll_.velocity();
     return (v < 0 ? -v : v) < (int64_t)(bottom_ - top_);
+}
+
+AskRows ListView::asks(bool bottom_first, bool above, int ahead, int budget) const
+{
+    AskRows a;
+    int n = m_ ? m_->count() : 0, first = first_visible(), last = last_visible();
+    if (last < first)
+        return a;
+    int room = budget - (last - first + 1);
+    auto add = [&](int r, int k) {
+        if (r < 0 || r >= n || room <= 0 || a.n == AskRows::kMax)
+            return false;
+        a.row[a.n] = r;
+        a.rank[a.n++] = k;
+        room--;
+        return true;
+    };
+    bool fling = scroll_.flinging(), down = fling ? scroll_.velocity() > 0 : bottom_first;
+    int lo = 1, hi = 0;
+    a.edge = down ? last : first;
+    if (fling) {
+        pos64 at = down ? std::max(scroll_.rest(), scroll_.pos()) : std::min(scroll_.rest(), scroll_.pos());
+        int rf = first_at(at), rl = last_at(at);
+        a.from = down ? rf : rl;
+        a.step = down ? 1 : -1;
+        a.lead = std::max(0, std::min(last, rl) - std::max(first, rf) + 1);
+        a.edge = down ? std::min(last, rf - 1) : std::max(first, rl + 1);
+        lo = down ? rf : rf - 1;
+        hi = down ? rl + 1 : rl;
+        for (int i = a.lead; i <= rl - rf + 1; i++)
+            add(a.from + a.step * i, a.lead + a.n);
+    }
+    a.base = a.lead + a.n;
+    int k = a.base + (last - first + 1) - a.lead;
+    if (slow())
+        for (int i = 1; i <= ahead; i++) {
+            int r = (fling ? !down : above) ? first - i : last + i;
+            if ((r < lo || r > hi) && add(r, k))
+                k++;
+        }
+    return a;
+}
+
+void ListView::log_fling(const char* name)
+{
+    if (landed_ >= 0 && log_info_on())
+        log_info("funeos: %s fling rest row %d landed %d%s\n", name, fling_rest_, landed_, grabbed_ ? " grabbed" : "");
+    landed_ = -1;
 }
 
 fx ListView::row_alpha(int row, int64_t now, fx focused, fx other) const
@@ -295,7 +345,12 @@ int ListView::col_at(fx x) const
 
 void ListView::press(fx x, fx y, int64_t at, int64_t now)
 {
+    bool flung = scroll_.flinging();
     bool caught = scroll_.grab(at);
+    if (flung) {
+        landed_ = first_visible();
+        grabbed_ = true;
+    }
     down_ = true;
     drag_ = false;
     down_x_ = x;
@@ -380,6 +435,9 @@ bool ListView::release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& t
     if (drag_) {
         drag_ = false;
         scroll_.release(now, vel_);
+        landed_ = -1;
+        if (scroll_.flinging())
+            fling_rest_ = first_at(scroll_.rest());
         return false;
     }
     int64_t dx = (int64_t)x - down_x_, dy = (int64_t)y - down_y_;
@@ -417,6 +475,10 @@ bool ListView::step(int64_t now)
     bool moved = scroll_.step(now);
     if (fl)
         focus_after_scroll(now);
+    if (fl && !scroll_.flinging()) {
+        landed_ = first_at(scroll_.target());
+        grabbed_ = false;
+    }
     return moved;
 }
 

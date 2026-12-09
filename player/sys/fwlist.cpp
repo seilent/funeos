@@ -350,17 +350,17 @@ std::string fw_value(const FwImage& m)
 std::string fw_title(const FwImage& m)
 {
     if (m.package)
-        return "player " + m.version;
-    std::string v = m.title.empty() ? fw_shown(m.version, m.build, m.name) : m.title;
+        return "player " + m.version + "?";
     if (m.known && !signed_row(m))
-        return "known good " + v;
+        return "install known good?";
     if (m.cls == FwClass::UnknownKey)
-        return "unknown key firmware";
+        return "unknown key firmware?";
     if (!signed_row(m))
-        return "unsigned firmware";
+        return "unsigned firmware?";
+    std::string v = m.title.empty() ? fw_shown(m.version, m.build, m.name) : m.title;
     if (m.running)
-        return "reinstall " + v;
-    return m.older ? "older " + v : m.test ? "test signed " + v : "update " + v;
+        return "reinstall " + v + "?";
+    return (m.older ? "older " + v : m.test ? "test signed " + v : "update " + v) + "?";
 }
 
 std::pair<std::string, std::string> fw_body(const FwImage& m, const std::string& k, bool record)

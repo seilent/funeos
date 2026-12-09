@@ -19,6 +19,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/compose.h"
 #include "../gfx/font.h"
+#include "../gfx/fontcase.h"
 #include "../gfx/fontkey.h"
 #include "../gfx/glyph.h"
 #include "../gfx/kernels.h"

@@ -187,6 +187,11 @@ public:
     static void planes_written();
     void prepare(uint64_t stamp);
     bool prepared(uint64_t stamp) const;
+    void restamp(uint64_t stamp)
+    {
+        if (out_ready_)
+            out_stamp_ = stamp;
+    }
     void drag(fx dx)
     {
         if (!drag_)
@@ -325,6 +330,10 @@ Zoom tile_zoom(Rect t, fx press);
 void draw_art_tile(Canvas& c, const Image* img, Rect t, int border, const Zoom& z);
 bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::string& name, Rect t, int border,
                    const Role& role = role::boxCaptionLib, int lines = tok::boxLines >> kFxBits);
+bool lift_lines(Fonts& f, const std::vector<GlyphRun>& runs, std::vector<int>& base, int x64, Rect clip,
+                bool rtl = false);
+int mark_drop(Fonts& f, const TextStyle& ts, const std::string& s, int x64, Rect clip, int base, int above,
+              int* top = nullptr);
 bool draw_box_tile(Canvas& c, Fonts& f, const Role& role, const std::string& name, Rect t, int lines);
 struct GlowRec {
     Rect r;

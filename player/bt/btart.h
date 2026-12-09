@@ -26,7 +26,7 @@ struct BtArtTarget {
 };
 
 struct BtArtEvent {
-    enum Type { Opened, Art, Closed } type = Opened;
+    enum Type { Opened, Art, Closed, GaveUp } type = Opened;
     uint32_t serial = 0;
     std::string address, handle;
     bool ok = false;

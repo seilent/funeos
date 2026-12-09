@@ -29,6 +29,7 @@
 #include "lrcstore.h"
 #include "remote.h"
 #include "tags.h"
+#include "thumbs.h"
 
 namespace fd {
 
@@ -38,12 +39,6 @@ struct PathRec;
 
 constexpr int kArtMaxWidth = 8192;
 constexpr uint64_t kCardPutMargin = 1 << 20;
-constexpr fx kQpTile = landscape() ? tok::qpTileLand : tok::qpTile;
-constexpr fx kNpArt = landscape() ? tok::npArtLand : tok::npArt;
-constexpr fx kGridTile = landscape() ? tok::gridTileLand : tok::gridTile;
-constexpr int kThumbSizes[] = {std_px(tok::tileL),    std_px(kQpTile),       std_px(kNpArt),
-                               std_px(tok::saverArt), std_px(tok::rowThumb), std_px(kGridTile)};
-constexpr int kThumbCount = (int)(sizeof kThumbSizes / sizeof kThumbSizes[0]);
 constexpr int kThumbMax = *std::max_element(std::begin(kThumbSizes), std::end(kThumbSizes));
 constexpr size_t thumb_pixels(int px)
 {
@@ -481,11 +476,16 @@ public:
     }
     void clear_requests();
     bool preload(const ArtSource& s, int px, uint64_t key, uint32_t gen, uint32_t pos);
-    uint32_t set_preload(bool on, int gap_ms);
+    uint32_t set_preload(bool on, int gap_ms, bool fill);
     size_t preloads()
     {
         std::lock_guard<std::mutex> l(mu_);
         return preloads_.size() + (fly_pre_ ? 1 : 0);
+    }
+    bool preload_missed()
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        return !pre_missed_.empty();
     }
     void hold(bool on, HoldKind kind = HoldKind::Release, bool left = true, bool same = false);
     void reindex();
@@ -814,6 +814,7 @@ private:
     void upd_recover();
     std::string upd_dir() const { return card_dir_ + "/update"; }
     void upd_sweep();
+    bool thumb_sweep_step();
     UpdCode pkg_begin(const UpdJob& j, UpdDone& d);
     UpdCode pkg_sums(const std::string& path, uint8_t* sha, uint8_t* elf, bool& tail);
     UpdCode pkg_store(UpdDone& d, uint32_t min_seq);
@@ -842,7 +843,7 @@ private:
     std::thread th_;
     std::mutex mu_;
     MonoCond cv_;
-    std::deque<Job> jobs_, kept_, fills_, preloads_;
+    std::deque<Job> jobs_, kept_, fills_, preloads_, pre_missed_;
     std::deque<ThumbWrite> thumb_writes_;
     Job first_{};
     bool first_on_ = false;
@@ -857,7 +858,7 @@ private:
     bool run_first_ = false, run_posted_ = false, ahead_off_ = false;
     uint64_t fly_id_ = 0;
     int fly_px_ = -1;
-    bool fly_pre_ = false, fly_list_ = false, preload_ok_ = false;
+    bool fly_pre_ = false, fly_list_ = false, preload_ok_ = false, pre_fill_ = false;
     std::atomic<bool> fly_stop_{false};
     int64_t pre_gap_ns_ = 0, pre_next_ = 0;
     std::deque<uint64_t> renders_;
@@ -1000,7 +1001,9 @@ private:
     std::atomic<uint32_t> upd_mark_{0}, upd_ack_{0};
     void upd_acked(uint32_t mark);
     std::atomic<uint32_t> upd_floor_{sig::running_seq()}, upd_verifies_{0};
-    bool upd_sweep_ = true, sent_due_ = false;
+    bool upd_sweep_ = true, sent_due_ = false, thumb_sweep_ = true;
+    int thumb_bucket_ = -1;
+    std::vector<std::string> thumb_stale_;
     uint64_t upd_reserve_ = kUpdReserve;
     int64_t upd_free_ = -1;
     std::deque<GetJob> gets_;

@@ -160,6 +160,17 @@ private:
     fx dilate_, blur_, alpha_;
 };
 
+struct AskRows {
+    static constexpr int kMax = 16;
+    int from = 0, step = 1, lead = 0, base = 0, edge = 0, n = 0;
+    int row[kMax] = {}, rank[kMax] = {};
+    int rank_of(int r) const
+    {
+        int k = (r - from) * step;
+        return k >= 0 && k < lead ? k : base + (r < edge ? edge - r : r - edge);
+    }
+};
+
 class ListView {
 public:
     void attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collapse = 0);
@@ -291,6 +302,8 @@ public:
     int first_drawn() const;
     int last_visible() const;
     bool slow() const;
+    AskRows asks(bool bottom_first, bool above, int ahead, int budget) const;
+    void log_fling(const char* name);
     fx row_alpha(int row, int64_t now, fx focused, fx other) const;
 
     Row& slot(int row);
@@ -310,6 +323,8 @@ public:
 
 private:
     pos64 lift_at(pos64 off) const { return std::clamp<pos64>(off, 0, collapse_); }
+    int first_at(pos64 off) const;
+    int last_at(pos64 off) const;
     void clamp_focus();
     void sync_limit();
     void focus_after_scroll(int64_t now);
@@ -330,6 +345,8 @@ private:
     int down_row_ = -1, down_col_ = 0;
     int was_row_ = -1, was_col_ = 0;
     bool ring_down_ = false;
+    int fling_rest_ = -1, landed_ = -1;
+    bool grabbed_ = false;
     Velocity vel_;
     std::vector<Row> slots_;
     uint32_t gen_ = 1;

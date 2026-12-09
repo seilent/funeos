@@ -3873,7 +3873,7 @@ void Player::save_state()
         frozen_.save = 0;
     }
     st.save = kept ? frozen_.save : ++save_;
-    if (cards_ && !card_.empty())
+    if (cards_ && !card_.empty() && !stashed_)
         persist_->write(card_ + "/" + kSpotFile, bytes(fa::encode_state(st)), "", board::kDataMode);
     legacy_on_ = legacy_on_ && access((dir_ + "/queue.bin").c_str(), F_OK) == 0;
     if (cards_ && legacy_on_) {

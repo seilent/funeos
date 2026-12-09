@@ -252,8 +252,8 @@ private:
     void seek_text_set(int64_t pos);
     void build_seek(Fonts& f);
     void revive(int64_t now);
-    static int number_room64();
-    static TextStyle number_style(Fonts& f, const std::string& num);
+    int number_room64() const;
+    TextStyle number_style(Fonts& f, const std::string& num) const;
     static void number_place(Fonts& f, const TextStyle& ns, const std::string& num, int& x64, int& base);
     static TextStyle label_style(int& base);
     static int text_right();
@@ -342,7 +342,7 @@ public:
     enum Part { AExit, APlus0, AMinus0, ALabel0, ANum0, APlus1, AMinus1, ALabel1, ANum1, ALine1, ALine2, kAdjParts };
 
     void open(int64_t now, std::vector<Col> cols, const std::string& line1, const std::string& line2);
-    void set(std::vector<Col> cols, const std::string& line2);
+    void set(std::vector<Col> cols, const std::string& line2, int64_t now);
     void hide(int64_t now)
     {
         if (hide_at_ < 0)
@@ -351,7 +351,8 @@ public:
     void drop()
     {
         shown_ = false;
-        hide_at_ = -1;
+        hide_at_ = pop_at_[0] = pop_at_[1] = -1;
+        drawn_pop_[0] = drawn_pop_[1] = kOne;
         dirty_ = true;
         for (AdjPart& p : parts_)
             p = AdjPart{};
@@ -368,7 +369,6 @@ public:
     const std::string& line2() const { return line2_; }
     void invalidate() { dirty_ = true; }
     void step(Fonts& f, GlyphCache& g);
-    void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now);
     void ops(Frame& fr, int64_t now, uint16_t first) const;
     bool part(int i, Surface& s, const uint8_t*& mask, Rect& r) const;
     uint32_t part_version(int i) const { return i >= 0 && i < kAdjParts ? parts_[i].ver : 0; }
@@ -387,12 +387,14 @@ private:
     };
     static int fade_ms();
     Legs legs(int64_t now) const;
+    fx pop(int i, int64_t now) const;
     int alpha_of(int i, const Legs& o) const;
     int col_x(int i) const;
     bool shown_ = false, dirty_ = true;
     std::vector<Col> cols_;
     std::string line1_, line2_;
-    int64_t in_at_ = 0, hide_at_ = -1;
+    int64_t in_at_ = 0, hide_at_ = -1, pop_at_[2] = {-1, -1};
+    mutable fx drawn_pop_[2] = {kOne, kOne};
     Rect num_rect_[2];
     AdjPart parts_[kAdjParts];
     uint32_t ver_seq_ = 0;
@@ -456,7 +458,7 @@ public:
     }
     void slop_cancel(int64_t now)
     {
-        press_.slop_cancel(now);
+        press_.slop_cancel(now, true);
         target_ = false;
     }
     void reset()

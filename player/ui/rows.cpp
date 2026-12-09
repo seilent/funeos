@@ -1251,6 +1251,38 @@ bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::s
     return ok;
 }
 
+bool lift_lines(Fonts& f, const std::vector<GlyphRun>& runs, std::vector<int>& base, int x64, Rect clip, bool rtl)
+{
+    for (size_t i = runs.size(); i > 1; i--) {
+        const GlyphRun &up = runs[i - 2], &lo = runs[i - 1];
+        int ut = 0, ub = 0, lt = 0, lb = 0, uh = 0, uhb = 0, lh = 0, lhb = 0;
+        if (!f.ink_rows(up, rtl ? x64 - up.width64 : x64, clip.x0, clip.x1, ut, ub) ||
+            !f.ink_rows(lo, rtl ? x64 - lo.width64 : x64, clip.x0, clip.x1, lt, lb) || !f.ho_band(up.st, uh, uhb) ||
+            !f.ho_band(lo.st, lh, lhb))
+            return false;
+        int gap = base[i - 1] + lt - base[i - 2] - ub;
+        int lift = lt < lh || ub > uhb ? std::max(0, fx_round(tok::markClearPx) - gap) : 0;
+        for (size_t k = 0; k + 1 < i; k++)
+            base[k] -= lift;
+    }
+    return true;
+}
+
+int mark_drop(Fonts& f, const TextStyle& ts, const std::string& s, int x64, Rect clip, int base, int above, int* top)
+{
+    int t = 0, b = 0, band = 0;
+    if (s.empty())
+        return 0;
+    if (above < 0 || !f.ink_rows(f.run(ts, s, Dir::Auto), x64, clip.x0, clip.x1, t, b) || !f.ho_band(ts, band, b))
+        return -1;
+    if (t >= band)
+        return 0;
+    int drop = std::max(0, fx_round(tok::markClearPx) - (base + t - above));
+    if (top)
+        *top = base + drop + t;
+    return drop;
+}
+
 bool draw_box_tile(Canvas& c, Fonts& f, const Role& role, const std::string& name, Rect t, int lines)
 {
     inset_ring(c, t, tok::boxInset, tok::boxLine, alpha256(tok::boxLineAlpha));
@@ -1275,11 +1307,16 @@ bool draw_box_tile(Canvas& c, Fonts& f, const Role& role, const std::string& nam
     c.set_clip(in.intersect(keep));
     bool ok = l->complete;
     fx pitch = (fx)((int64_t)tok::boxCaptionPitch * role.size / tok::type_boxCaptionLib_size);
-    for (size_t i = 0; i < rows.size(); i++) {
-        GlyphRun r = f.run(ts, *l, rows[i].first, i + 1 == rows.size() ? l->text.size() : rows[i].second);
-        int base = t.y1 - px(tok::boxInset + tok::boxCaptionBase + (fx)(rows.size() - 1 - i) * pitch);
-        ok = f.draw(c, r, rtl ? x64 - r.width64 : x64, base, kWhite, alpha256(role.alpha)) && ok;
+    size_t n = rows.size();
+    std::vector<GlyphRun> runs;
+    std::vector<int> base(n);
+    for (size_t i = 0; i < n; i++) {
+        runs.push_back(f.run(ts, *l, rows[i].first, i + 1 == n ? l->text.size() : rows[i].second));
+        base[i] = t.y1 - px(tok::boxInset + tok::boxCaptionBase + (fx)(n - 1 - i) * pitch);
     }
+    ok = lift_lines(f, runs, base, x64, in, rtl) && ok;
+    for (size_t i = 0; i < n; i++)
+        ok = f.draw(c, runs[i], rtl ? x64 - runs[i].width64 : x64, base[i], kWhite, alpha256(role.alpha)) && ok;
     c.set_clip(keep);
     return ok;
 }

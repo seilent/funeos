@@ -2,6 +2,7 @@
 #include "../lib/art.h"
 #include "../lib/bootlogo.h"
 #include "app.h"
+#include "switchwords.h"
 
 namespace fd {
 
@@ -132,7 +133,7 @@ void App::boot_logo_preview(Image img, bool confirm, int64_t now)
     boot_preview_ = std::move(img);
     full_redraw("boot_logo_preview");
     if (confirm)
-        open_dialog(DialogKind::BootLogo, "use as boot logo?", {"keep", "cancel"}, 0, now);
+        open_dialog(DialogKind::BootLogo, "use as boot logo?", {kYes, kNo}, 1, now);
 }
 
 bool App::boot_event(const Event& e, int64_t now)
@@ -151,7 +152,7 @@ bool App::boot_event(const Event& e, int64_t now)
         break;
     case Ev::Play:
     case Ev::KnobSelect:
-        open_dialog(DialogKind::BootLogo, "use as boot logo?", {"keep", "cancel"}, 0, now);
+        open_dialog(DialogKind::BootLogo, "use as boot logo?", {kYes, kNo}, 1, now);
         break;
     case Ev::PowerDouble:
     case Ev::PlayDouble:

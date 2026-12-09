@@ -53,6 +53,20 @@ inline size_t tile_cost(const Image& img)
     }
 }
 
+constexpr size_t thumb_cost(int px)
+{
+    size_t n = thumb_pixels(px) * sizeof(Pix);
+    return board::kMem.ledger && n >= kOwnMapBytes ? page_round(n) : n + 64;
+}
+
+constexpr int ask_budget(int px, int per_row)
+{
+    size_t held = thumb_cost(std_px(kNpArt)) * (board::kArtAhead ? 3 : 1) + thumb_cost(std_px(tok::saverArt));
+    return held >= board::kMem.tiles ? 0 : (int)((board::kMem.tiles - held) / (thumb_cost(px) * (size_t)per_row));
+}
+
+constexpr int kTileLAsk = ask_budget(std_px(tok::tileL), 1);
+
 constexpr size_t kMallocMapBytes = 131052;
 
 inline bool tile_maps(const Image& img)
@@ -200,9 +214,12 @@ public:
     bool saver_held() const { return slot_.held; }
     bool saver_failed(uint64_t key) const { return key && key == slot_.failed; }
     static long saver_need_kb();
-    void set_preload(bool ok, uint32_t top, int gap_ms);
+    void set_preload(bool ok, bool idle, uint32_t top, int gap_ms);
     void stop_preload();
-    bool preload_left() const { return svc_ && svc_->running() && snap_ && pre_i_ < snap_->albums(); }
+    bool preload_left() const
+    {
+        return svc_ && svc_->running() && snap_ && (pre_i_ < 2 * snap_->music_albums() || svc_->preload_missed());
+    }
     size_t preloaded() const;
     void mem_regions(std::vector<MemRegion>& out) const;
 
@@ -305,7 +322,7 @@ private:
     uint32_t draw_ = 0, pre_i_ = 0, pre_from_ = kNone, entry_gen_ = 0, probe_gen_ = 0;
     bool probe_ = false, probe_svc_ = false;
     int pre_gap_ = -1;
-    bool pre_on_ = false, pre_said_ = false;
+    bool pre_on_ = false, pre_said_ = false, pre_idle_ = false;
 #ifndef FD_ALSA
     std::vector<std::pair<uint32_t, int>>* list_ranks_ = nullptr;
 #endif

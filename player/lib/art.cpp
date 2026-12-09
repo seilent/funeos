@@ -1,6 +1,7 @@
 #include "art.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cmath>
 #include <csetjmp>
@@ -20,6 +21,7 @@
 #include "spng.h"
 
 #include "../board/board.h"
+#include "../board/thumbkeep.h"
 #include "../core/crashpath.h"
 #include "../core/ifaces.h"
 #include "../core/jpeg.h"
@@ -70,25 +72,57 @@ static_assert(kArtArena == 4234924 && kBtArtArena == 1089196, "art arenas");
     !defined(FD_BOARD_A30) && !defined(FD_BOARD_A40) && !defined(FD_BOARD_A50)
 static_assert(kArtArena == 4u << 20 && kBtArtArena == 1u << 20, "art arenas");
 #endif
+constexpr int kBoardThumbs[][kThumbCount] = {
+    {232, 148, 299, 112, 25, 130}, {116, 74, 92, 56, 13, 65},     {348, 222, 458, 168, 38, 195},
+    {232, 154, 336, 112, 25, 120}, {522, 333, 687, 252, 57, 293}, {174, 111, 114, 84, 19, 98},
+};
 #if defined(FD_BOARD_R1) || defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
-static_assert(kThumbSizes[0] == 232 && kThumbSizes[1] == 148 && kThumbSizes[4] == 25 && kThumbSizes[5] == 130,
-              "thumbnail sizes");
+constexpr int kOwnThumbs = 0;
 #elif defined(FD_BOARD_V1)
-static_assert(kThumbSizes[0] == 116 && kThumbSizes[1] == 74 && kThumbSizes[4] == 13 && kThumbSizes[5] == 65,
-              "thumbnail sizes");
+constexpr int kOwnThumbs = 1;
 #elif defined(FD_BOARD_A105)
-static_assert(kThumbSizes[0] == 348 && kThumbSizes[1] == 222 && kThumbSizes[4] == 38 && kThumbSizes[5] == 195,
-              "thumbnail sizes");
+constexpr int kOwnThumbs = 2;
 #elif defined(FD_BOARD_PB)
-static_assert(kThumbSizes[0] == 232 && kThumbSizes[1] == 154 && kThumbSizes[4] == 25 && kThumbSizes[5] == 120,
-              "thumbnail sizes");
+constexpr int kOwnThumbs = 3;
 #elif defined(FD_BOARD_DX160)
-static_assert(kThumbSizes[0] == 522 && kThumbSizes[1] == 333 && kThumbSizes[4] == 57 && kThumbSizes[5] == 293,
-              "thumbnail sizes");
+constexpr int kOwnThumbs = 4;
 #else
-static_assert(kThumbSizes[0] == 174 && kThumbSizes[1] == 111 && kThumbSizes[4] == 19 && kThumbSizes[5] == 98,
-              "thumbnail sizes");
+constexpr int kOwnThumbs = 5;
 #endif
+
+constexpr bool own_thumbs()
+{
+    for (int i = 0; i < kThumbCount; i++)
+        if (kBoardThumbs[kOwnThumbs][i] != kThumbSizes[i])
+            return false;
+    return true;
+}
+static_assert(own_thumbs(), "thumbnail sizes");
+
+bool live_size(int px)
+{
+    return std::find(std::begin(kThumbKeep), std::end(kThumbKeep), px) != std::end(kThumbKeep) ||
+           std::find(std::begin(kThumbSizes), std::end(kThumbSizes), px) != std::end(kThumbSizes);
+}
+
+bool stale_size_dir(const char* name)
+{
+    int px = 0, n = 0;
+    for (; name[n]; n++) {
+        if (name[n] < '0' || name[n] > '9' || n >= 5)
+            return false;
+        px = px * 10 + (name[n] - '0');
+    }
+    return n > 0 && !live_size(px);
+}
+
+bool thumb_file(const char* name)
+{
+    for (int i = 0; i < 16; i++)
+        if (!isxdigit((unsigned char)name[i]))
+            return false;
+    return strcmp(name + 16, ".raw") == 0;
+}
 
 int64_t mono_ns()
 {
@@ -2177,13 +2211,18 @@ bool ArtService::preload(const ArtSource& s, int px, uint64_t key, uint32_t gen,
     return true;
 }
 
-uint32_t ArtService::set_preload(bool on, int gap_ms)
+uint32_t ArtService::set_preload(bool on, int gap_ms, bool fill)
 {
     uint32_t back = ~0u;
     {
         std::lock_guard<std::mutex> l(mu_);
         pre_gap_ns_ = (int64_t)gap_ms * 1000000;
         preload_ok_ = on;
+        pre_fill_ = on && fill;
+        while (pre_fill_ && !pre_missed_.empty() && fills_.size() < kFillMax) {
+            fills_.push_back(std::move(pre_missed_.front()));
+            pre_missed_.pop_front();
+        }
         if (!on) {
             for (const Job& j : preloads_)
                 back = std::min(back, j.pos);
@@ -2295,12 +2334,13 @@ void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
                 reindex_ = artists_;
                 rerun_ = false;
             }
-            stat_due_ = upd_sweep_ = true;
+            stat_due_ = upd_sweep_ = thumb_sweep_ = true;
         } else {
             gen_++;
             mount_++;
             kept_.clear();
             fills_.clear();
+            pre_missed_.clear();
             thumb_writes_.clear();
             drop_ahead_locked();
             preloads_.clear();
@@ -2584,6 +2624,52 @@ void ArtService::upd_sweep()
         if (stat(ck.c_str(), &st) == 0 && std::min<int64_t>((int64_t)st.st_mtime, now) < now - kUpdStaleS)
             unlink(ck.c_str());
     }
+}
+
+bool ArtService::thumb_sweep_step()
+{
+    struct stat st;
+    if (thumb_bucket_ < 0) {
+        thumb_stale_.clear();
+        if (DIR* d = opendir(root_.c_str())) {
+            while (dirent* e = readdir(d))
+                if (stale_size_dir(e->d_name) && lstat((root_ + "/" + e->d_name).c_str(), &st) == 0 &&
+                    S_ISDIR(st.st_mode))
+                    thumb_stale_.push_back(e->d_name);
+            closedir(d);
+        }
+        thumb_bucket_ = 0;
+    }
+    if (thumb_stale_.empty()) {
+        thumb_bucket_ = -1;
+        return false;
+    }
+    std::string dir = root_ + "/" + thumb_stale_.back();
+    if (thumb_bucket_ > 0xFF) {
+        if (rmdir(dir.c_str()) == 0)
+            log_info("funeos: art %s px thumbnails removed\n", thumb_stale_.back().c_str());
+        else if (errno == ENOTEMPTY || errno == EEXIST)
+            fprintf(stderr, "funeos: art %s px dir kept, it holds other names\n", thumb_stale_.back().c_str());
+        thumb_stale_.pop_back();
+        thumb_bucket_ = 0;
+        return true;
+    }
+    char b[16];
+    snprintf(b, sizeof b, "%02x", (unsigned)thumb_bucket_++);
+    std::string sub = dir + "/" + b;
+    if (lstat(sub.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
+        return true;
+    std::vector<std::string> names;
+    if (DIR* d = opendir(sub.c_str())) {
+        while (dirent* e = readdir(d))
+            if (thumb_file(e->d_name))
+                names.push_back(e->d_name);
+        closedir(d);
+    }
+    for (const std::string& n : names)
+        unlink((sub + "/" + n).c_str());
+    rmdir(sub.c_str());
+    return true;
 }
 
 namespace {
@@ -6954,6 +7040,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         auto same = [&](const Job& k) { return k.src.id == j.src.id; };
         fills_.erase(std::remove_if(fills_.begin(), fills_.end(), same), fills_.end());
         kept_.erase(std::remove_if(kept_.begin(), kept_.end(), same), kept_.end());
+        pre_missed_.erase(std::remove_if(pre_missed_.begin(), pre_missed_.end(), same), pre_missed_.end());
         uint32_t rest = src.want & ~th.want & ((1u << kThumbCount) - 1);
         if (!writable && thumbs && gen == gen_.load()) {
             std::deque<Job>& q = writable_ ? fills_ : kept_;
@@ -7313,7 +7400,7 @@ void ArtService::run()
                        ((decodes() || !thumb_writes_.empty() || !reads_.empty() || pushes() || bd_keep_ ||
                          reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() || !upds_.empty() || !puts_.empty() ||
                          upd_sweep_ || copy_.on || ix_work() || plays_new_ ||
-                         (artists_ && store_.walking()) || (writable_ && sweep_due_)) &&
+                         (artists_ && store_.walking()) || (writable_ && (sweep_due_ || thumb_sweep_))) &&
                         !held_);
             };
             bool idle = false;
@@ -7373,6 +7460,7 @@ void ArtService::run()
                     rerun_ = true;
                 walk_rush_ = false;
                 active_push_ = 0;
+                thumb_bucket_ = -1;
                 ack_ = g;
                 continue;
             }
@@ -7546,12 +7634,18 @@ void ArtService::run()
                     j = std::move(fills_.front());
                     fills_.pop_front();
                     fill = true;
+                    if (pre_fill_ && !pre_missed_.empty()) {
+                        fills_.push_back(std::move(pre_missed_.front()));
+                        pre_missed_.pop_front();
+                    }
                 } else if (dec && writable_ && !renders_.empty()) {
                     rk = renders_.front();
                     renders_.pop_front();
                     low = 1;
                 } else if (writable_ && sweep_due_) {
                     low = 3;
+                } else if (writable_ && thumb_sweep_) {
+                    low = 2;
                 } else if (dec && preload_ok_ && !preloads_.empty() && now >= pre_next_) {
                     j = std::move(preloads_.front());
                     preloads_.pop_front();
@@ -7730,6 +7824,12 @@ void ArtService::run()
             sweep_due_ = more;
             continue;
         }
+        if (low == 2) {
+            bool more = thumb_sweep_step();
+            std::lock_guard<std::mutex> l(mu_);
+            thumb_sweep_ = more;
+            continue;
+        }
         if (low == 4) {
             copy_step();
             continue;
@@ -7737,8 +7837,15 @@ void ArtService::run()
         if (pre) {
             if (emptied)
                 wake();
-            try_hit(j.src, j, 0);
+            bool hit = try_hit(j.src, j, 0);
             std::lock_guard<std::mutex> l(mu_);
+            auto same = [&](const Job& f) { return f.src.id == j.src.id; };
+            bool direct = pre_fill_ && writable_ && (!board::kArtAskedFirst || screen_) && fills_.size() < kFillMax;
+            std::deque<Job>& q = direct ? fills_ : pre_missed_;
+            if (!hit && !held_ && j.src.thumbs && q.size() < kFillMax &&
+                std::none_of(fills_.begin(), fills_.end(), same) &&
+                std::none_of(pre_missed_.begin(), pre_missed_.end(), same))
+                q.push_back({j.src, j.px, j.alt});
             pre_next_ = mono_ns() + pre_gap_ns_;
             continue;
         }

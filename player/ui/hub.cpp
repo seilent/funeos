@@ -5,6 +5,7 @@
 #include <unordered_map>
 
 #include "../core/log.h"
+#include "../gfx/shape.h"
 #include "../lib/library.h"
 #include "../lib/util.h"
 #include "accent.h"
@@ -26,6 +27,7 @@ constexpr uint64_t kLabelKey = kQueryKey | 1;
 constexpr uint64_t kFolderKey = kLetterKey | (1ull << 61);
 constexpr GridLay kGrid = grid_lay();
 static_assert(kGridTile == kGrid.tile, "the albums grid thumbnail is the drawn tile");
+constexpr int kGridAsk = ask_budget(std_px(kGrid.tile), kGrid.cols);
 constexpr int kBandRank = 1 << 20;
 
 const char* kPivotNames[kPivots] = {"albums", "artists", "playlists", "songs", "genres", "folders"};
@@ -977,7 +979,7 @@ template <class F> void Hub::each_art(F&& f)
         Row& row = pane.slot(r);
         if (grid_row(r, grid)) {
             Scope scope(Fit::Std, "hub.grid");
-            int tile = std_px(tok::gridTile);
+            int tile = std_px(kGrid.tile);
             for (int i = 0; i < row.ncells; i++)
                 if (grid_art(row.cells[i], r >= first))
                     f(row.cells[i].album, tile);
@@ -1036,10 +1038,13 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         if (cell.accent)
             accent_bold(ts);
         int ta = cell.accent ? 256 : alpha256(focused ? tok::alpha_full : tok::type_gridCaption_alphaName);
-        draw_text(c, ts, cell.title, x * 64, top + tile + px(drop), ta, cap, {},
-                  cell.accent ? accent(ui_scheme()) : kWhite);
-        draw_text(c, cs, cell.sub, x * 64, top + tile + px(drop + pitch),
-                  alpha256(caption_role().alpha), cap, {}, kWhite);
+        std::vector<int> ys{top + tile + px(drop), top + tile + px(drop + pitch)};
+        if (!cell.sub.empty() &&
+            !lift_lines(fonts_, {fonts_.run(ts, cell.title, Dir::Auto), fonts_.run(cs, cell.sub, Dir::Auto)}, ys,
+                        x * 64, cap))
+            retry_ = true;
+        draw_text(c, ts, cell.title, x * 64, ys[0], ta, cap, {}, cell.accent ? accent(ui_scheme()) : kWhite);
+        draw_text(c, cs, cell.sub, x * 64, ys[1], alpha256(caption_role().alpha), cap, {}, kWhite);
     }
 }
 
@@ -1197,6 +1202,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
             grid_off_ = pane.offset();
         bool down = grid && !grid_up_ && pane.moving();
         int cols = (int)pane.cell_x.size();
+        AskRows asks = grid ? pane.asks(down, grid_up_, kAheadRows, kGridAsk) : AskRows{};
         int thumb_rank = 0, band_rank = kBandRank;
         glows_.clear();
         glow_holes_.clear();
@@ -1210,8 +1216,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
                     retry_ = true;
             } else if (grid_row(r, grid)) {
                 c.set_clip((top >= area.y0 ? edge : area).intersect(keep));
-                draw_grid_row(c, row, top, r, hide_focus, now,
-                              r < first ? -1 : (down ? last - r : r - first) * cols, hidden_);
+                draw_grid_row(c, row, top, r, hide_focus, now, r < first ? -1 : asks.rank_of(r) * cols, hidden_);
                 c.set_clip(area.intersect(keep));
             } else if (row.kind == Row::Label)
                 draw_text(c, label_role().style(), label_text(row.primary), to64(tok::hubEdge),
@@ -1230,19 +1235,17 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
                 draw_row_thumbs(c, row, top, now, r < first ? band_rank : thumb_rank, pane.press_draw(r, 0, now));
         }
         draw_press_glows(c, glows_, glow_holes_);
-        if (grid && pane.slow()) {
-            int tile = std_px(tok::gridTile), rank = (last - first + 1) * cols;
-            for (int i = 1; i <= kAheadRows; i++)
-                for (int col = 0; col < cols; col++) {
-                    Kind k;
-                    uint32_t album = kNone;
-                    if (models_[pivot_]->item(grid_up_ ? first - i : last + i, col, k, album) && k == Kind::Album)
-                        tiles_.ask(album, tile, rank + (i - 1) * cols + col);
-                }
-        }
+        for (int i = 0; i < asks.n; i++)
+            for (int col = 0; col < cols; col++) {
+                Kind k;
+                uint32_t album = kNone;
+                if (models_[pivot_]->item(asks.row[i], col, k, album) && k == Kind::Album)
+                    tiles_.ask(album, std_px(kGrid.tile), asks.rank[i] * cols + col);
+            }
         if (!grid && (thumb_rank > 0 || band_rank > kBandRank))
             tiles_.keep(&pane, kPivotNames[pivot_], now, pane.offset(), !pane.moving());
         if (grid) {
+            pane.log_fling(grid_name());
             tiles_.keep(&pane, grid_name(), now, pane.offset(), !pane.moving());
             if (last == n - 1 && !bottom_said_ && !twin_ && log_info_on()) {
                 bottom_said_ = true;
@@ -1789,7 +1792,7 @@ void Hub::prewarm(int64_t now)
     const ListView& pane = panes_[album_pivot()];
     if (!m || !m->count())
         return;
-    int tile = std_px(tok::gridTile), rank = 0, cols = (int)pane.cell_x.size();
+    int tile = std_px(kGrid.tile), rank = 0, cols = (int)pane.cell_x.size();
     for (int r = pane.first_visible(); r <= pane.last_visible(); r++)
         for (int c = 0; c < cols; c++) {
             Kind k;

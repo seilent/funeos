@@ -113,6 +113,7 @@ constexpr BackendKind kBackend = BackendKind::Gl;
 constexpr bool kRowsOut = false;
 constexpr bool kGlyphsAhead = true;
 constexpr bool kFontCopyLock = true;
+constexpr bool kFontDataCopy = true;
 constexpr size_t kRasterRange = 528384;
 constexpr size_t kRasterTouch = 159744;
 constexpr bool kCpuBoost = false;

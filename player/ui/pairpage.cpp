@@ -54,6 +54,8 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
                        const std::string& h, int sweep, fx scale, fx lit)
 {
     Rect clip{px(tok::hubEdge), px(tok::page_contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
+    int drop = mark_drop(fonts, role::npArtist.style(), name, to64(tok::hubEdge), clip, px(kPairNameBase), clip.y0);
+    int nb = px(kPairNameBase) + std::max(0, drop);
     auto text = [&](const TextStyle& st, const std::string& s, int x64, int base, int a) {
         Rect keep = c.clip();
         c.set_clip(clip.intersect(keep));
@@ -61,14 +63,14 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
         c.set_clip(keep);
         return ok;
     };
-    bool ok = text(role::npArtist.style(), name, to64(tok::hubEdge), px(kPairNameBase), alpha256(role::npArtist.alpha));
+    bool ok = text(role::npArtist.style(), name, to64(tok::hubEdge), nb, alpha256(role::npArtist.alpha)) && drop >= 0;
     if (!state.empty())
         ok = text(sz().listCount.style(), state, to64(tok::hubEdge), px(tok::page_contentTop + sz().btStateDrop),
                   alpha256(sz().listCount.alpha)) && ok;
     int base = px(tok::backRing), stroke = px(tok::ringStrokeFocused);
     int d = fx_round(base * scale);
     int cx = px(canvas_w() / 2), cy = px(kPairRingY);
-    int above = state.empty() ? px(kPairNameBase) + fonts.descent(role::npArtist.style().px)
+    int above = state.empty() ? nb + fonts.descent(role::npArtist.style().px)
                               : px(tok::page_contentTop + sz().btStateDrop) + fonts.descent(sz().listCount.style().px);
     TextStyle st = role::listCount.style();
     auto line_base = [&](size_t i) { return px(kPairHintBase + (fx)i * tok::qpHintPitch); };

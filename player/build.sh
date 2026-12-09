@@ -302,6 +302,13 @@ faces_check() {
         { echo "build.sh: a font pin moved, measure kHudInkTopMille and kHudInkBottomMille again" >&2; exit 1; }
 }
 
+case_check() {
+    local whl=$cache/fonttools-$ft_ver-py3-none-any.whl
+    fetch "$ft_url" "$whl" "$ft_sha"
+    env LC_ALL=C PYTHONPATH="$whl" python3 -s "$here/tools/fontcase.py" check "$fb_dir/gen.tab/unidata/UnicodeData.txt" \
+        "$out/fonts" "$fall" "$here/gfx/fontcase.h" > "$out/fontcase.txt"
+}
+
 korean_cut() {
     local src=$stock_root/usr/resource/fonts/Korean.ttf dst=$cache/Korean-cut.ttf part want
     local whl=$cache/fonttools-$ft_ver-py3-none-any.whl
@@ -401,6 +408,9 @@ tables_check() {
             "run player/tools/configs.sh --lists (no compile, any host)" >&2; exit 1; }
     cmp -s <("$repo/build/lib/values.sh" "$board" "${board_flags[@]}") "$here/board/values-$board.txt" ||
         { echo "build.sh: player/board/values-$board.txt is not what player/tools/facts.cpp prints," \
+            "run player/tools/configs.sh" >&2; exit 1; }
+    cmp -s <("$BASH" "$here/tools/configs.sh" --keep) "$here/board/thumbkeep.h" ||
+        { echo "build.sh: player/board/thumbkeep.h is not the thumbnail sizes of the boards.txt rows with an image," \
             "run player/tools/configs.sh" >&2; exit 1; }
     arch_check host
 }
@@ -599,6 +609,7 @@ deps() {
         fetch "$hangul_url" "$fall/Korean.ttf" "$hangul_sha"
     fi
     faces_check
+    case_check
     if [[ -z $stock_root ]]; then
         rm -rf "${out:?}/fallback"
         cp -a "$fall" "$out/fallback"
@@ -1961,6 +1972,37 @@ demo_props() {
     "$out/host/funeos" --scan "$out/demo-props/root" "$out/demo-props/data" "$out/demo-props" > /dev/null
 }
 
+demo_cases() {
+    rm -rf "${out:?}/demo-cases"
+    mkdir -p "$out/demo-cases/root"
+    local r=$out/demo-cases/root t dir no title artist album
+    local tracks=(
+        "Garçon-à-Kölné|01|Où ça brûle, señor, à Jönköpé|Älö Bråøn Łüsy|¡Le garçon à Kölné, où mañana!"
+        "Garçon-à-Kölné|02|Kőré ıyı ÿöl tiếng|Älö Bråøn Łüsy|¡Le garçon à Kölné, où mañana!"
+        "Ήρεμη-όχθη|01|Νέα ώρα|Ξανθη Ζωγραφου|Ήρεμος άνεμος της όχθης"
+        "Ήρεμη-όχθη|02|Ίσως ύμνος|Ξανθη Ζωγραφου|Ήρεμος άνεμος της όχθης"
+        "Жёлтая-роща|01|Ночная дрожь|Варвара Щёткина|Жёлтая роща и ежи"
+        "Жёлтая-роща|02|Ещё раз|Варвара Щёткина|Жёлтая роща и ежи"
+        "Peças-peûrs|01|Peûrs|Älö Bråøn Łüsy|Peças peûrs peças"
+        "Silent-harbor|01|Still water|Mara Hollis|Silent harbor"
+        "Щучья-ивняк|01|Щучья ивняк ёлка|Варвара Щёткина|Щучья ивняк ёлка"
+        "Щётка-щётки|01|Щётка щётки ёлка|Варвара Щёткина|Щётка щётки ёлка"
+        "Été|01|Neige|Québec|Été"
+    )
+    for t in "${tracks[@]}"; do
+        IFS='|' read -r dir no title artist album <<< "$t"
+        mkdir -p "$r/$dir"
+        ffmpeg -hide_banner -loglevel error -y -i "$out/fixtures/lib/broken/untagged.flac" -map_metadata -1 -c copy \
+            -metadata title="$title" -metadata artist="$artist" -metadata album="$album" -metadata track="${no#0}" \
+            "$r/$dir/$no.flac"
+    done
+    find "$r" -exec touch -h -d @1791640260 {} +
+    "$out/host/funeos" --scan "$r" "$out/demo-cases/data" "$out/demo-cases" > /dev/null
+    mkdir -p "$out/demo-cases/data/eq"
+    printf 'Preamp: -6.4 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70\nFilter 2: ON PK Fc 2400 Hz Gain -3.2 dB Q 1.41\n' \
+        > "$out/demo-cases/data/eq/Écouteurs à Zoë.txt"
+}
+
 shot() {
     local bin=$1 file=$2 screen=$3
     local bat=$out/demo/battery d=$out/demo
@@ -1970,6 +2012,7 @@ shot() {
     [[ $screen == lyind:*:white ]] && bdimg=white
     [[ $screen == lydim:*:white || $screen == lydim:*:hi ]] && bdimg=${screen##*:}
     [[ $screen == saver:*:dark* ]] && bdimg=dark
+    [[ $screen == saver:*:light* ]] && bdimg=hi
     local bd=$out/fixtures/img/bd${bdw}
     [[ $screen == props:* ]] && d=$out/demo-props
     [[ ($screen == lybg:* && $screen != lybg:*:tidal) || $screen == lydim:* || $screen == lyscene:lyplain* ]] &&
@@ -1978,6 +2021,7 @@ shot() {
     [[ $screen == big:* ]] && d=$out/demo-big screen=${screen#big:}
     [[ $screen == group:* ]] && d=$out/demo-group screen=${screen#group:}
     [[ $screen == cue:* ]] && d=$out/demo-cue screen=${screen#cue:}
+    [[ $screen == cases:* ]] && d=$out/demo-cases screen=${screen#cases:}
     local art=art
     [[ $screen == bd* || $screen == abl* || $screen == lydim* || $screen == lyfade* ]] && art=art-bd
     [[ $screen == lyind:*:white ]] && art=art-white
@@ -2057,6 +2101,10 @@ shots() {
     demo_big
     demo_cue
     demo_group
+    local k
+    for k in "${todo[@]}"; do
+        [[ ${k#*|} == cases:* ]] && { demo_cases; break; }
+    done
     rm -rf "$out/shots" "${out:?}"/tmp/mnt.*
     mkdir -p "$out/shots"
     local pooled=() failed=0 j file screen

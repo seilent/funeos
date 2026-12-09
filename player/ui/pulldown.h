@@ -56,7 +56,7 @@ public:
     void touch_down(int item, int64_t now) { press_.down(item, now); }
     void tap(int64_t now) { press_.tap(now); }
     void cancel(int64_t now) { press_.cancel(now); }
-    void slop_cancel(int64_t now) { press_.slop_cancel(now); }
+    void slop_cancel(int64_t now) { press_.slop_cancel(now, press_.on.item == Track); }
     void reset_presses() { press_.reset(); }
     bool pressing(int64_t now) const { return press_.stale(now); }
     int64_t press_due(int64_t now) const { return press_.due(now); }

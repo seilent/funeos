@@ -990,7 +990,9 @@ Rect SvcPage::content_rect() const { return {0, px(rows_top()), kPortraitW, px(c
 void SvcPage::leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const
 {
     if (mode_ == Mode::Artist) {
-        detail_leave_bands(px(rows_top()), pane(), rings_.on ? rings_.ring : -1, !rings_.on, r, p);
+        int top = -1;
+        name_dy(&top);
+        detail_leave_bands(px(rows_top()), top, pane(), rings_.on ? rings_.ring : -1, !rings_.on, r, p);
         return;
     }
     if (mode_ != Mode::Album)
@@ -1059,9 +1061,13 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
             g.clip = c.clip();
             glows_.push_back(g);
         }
-        if (!draw_clipped(c, fonts_, cs, cell.title, x * 64, top + tile + px(drop), ta, cap, {}, kWhite) ||
-            !draw_clipped(c, fonts_, cs, cell.sub, x * 64, top + tile + px(drop + pitch), alpha256(cr.alpha), cap, {},
-                          kWhite))
+        std::vector<int> ys{top + tile + px(drop), top + tile + px(drop + pitch)};
+        if (!cell.sub.empty() &&
+            !lift_lines(fonts_, {fonts_.run(cs, cell.title, Dir::Auto), fonts_.run(cs, cell.sub, Dir::Auto)}, ys,
+                        x * 64, cap))
+            retry_ = true;
+        if (!draw_clipped(c, fonts_, cs, cell.title, x * 64, ys[0], ta, cap, {}, kWhite) ||
+            !draw_clipped(c, fonts_, cs, cell.sub, x * 64, ys[1], alpha256(cr.alpha), cap, {}, kWhite))
             retry_ = true;
     }
 }
@@ -1096,15 +1102,22 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
     Rect clip{tx, top, kPortraitW, top + px(tok::detailRow)};
     fx pitch = tok::detailTitlePitch;
     fx sub = tok::detailSubPitch;
+    std::vector<int> ys;
+    std::vector<GlyphRun> rs;
+    for (size_t i = 0; i < lines.size(); i++) {
+        ys.push_back(top + px(tok::detailTitleDrop + (fx)i * pitch));
+        rs.push_back(fonts_.run(ts, lines[i], Dir::Auto));
+    }
+    if (!lift_lines(fonts_, rs, ys, tx * 64, clip))
+        retry_ = true;
     PressGlow* glow = pane().glow(row, now);
     std::vector<GlowText> gt;
     for (size_t i = 0; glow && i < lines.size(); i++)
-        gt.push_back({ts, lines[i], tx * 64, top + px(tok::detailTitleDrop + (fx)i * pitch)});
+        gt.push_back({ts, lines[i], tx * 64, ys[i]});
     if (glow && !glow->draw(c, fonts_, gt, clip, {}, now))
         retry_ = true;
     for (size_t i = 0; i < lines.size(); i++)
-        if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, top + px(tok::detailTitleDrop + (fx)i * pitch),
-                          alpha256(al), clip, {}, kWhite))
+        if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, ys[i], alpha256(al), clip, {}, kWhite))
             retry_ = true;
     if (!r->subtitle.empty()) {
         int n = std::max<int>(1, (int)lines.size());
@@ -1233,8 +1246,7 @@ int SvcPage::block_bands(Rect* out, int cap) const
 {
     if (mode_ != Mode::Artist || cap < 2)
         return 0;
-    int np = role::detailName.style().px, nb = px(tok::detailNameBaseline);
-    out[0] = Rect{0, nb - fonts_.ascent(np) - 1, kPortraitW, nb + fonts_.descent(np) + 1}.intersect(kScreen);
+    out[0] = name_band().unite(name_prev_).intersect(kScreen);
     out[1] = ring_band();
     return 2;
 }
@@ -1269,13 +1281,26 @@ uint64_t SvcPage::block_version() const
     return stamp_text(stamp_mix({(uint64_t)mode_, (uint64_t)ui_scheme()}), title_);
 }
 
+Rect SvcPage::name_band() const
+{
+    int np = role::detailName.style().px, nb = px(tok::detailNameBaseline) + std::max(0, name_dy());
+    return Rect{0, nb - fonts_.ascent(np) - 1, kPortraitW, nb + fonts_.descent(np) + 1}.intersect(kScreen);
+}
+
 bool SvcPage::draw_name(Canvas& c, int dy)
 {
     if (mode_ != Mode::Artist)
         return true;
-    return draw_clipped(c, fonts_, role::detailName.style(), title_, to64(tok::hubEdge),
-                        px(tok::detailNameBaseline) + dy, alpha256(role::detailName.alpha),
-                        {px(tok::hubEdge), 0, kPortraitW, kPortraitH}, {}, kWhite);
+    int d = name_dy();
+    bool ok = draw_clipped(c, fonts_, role::detailName.style(), title_, to64(tok::hubEdge),
+                           px(tok::detailNameBaseline) + std::max(0, d) + dy, alpha256(role::detailName.alpha),
+                           {px(tok::hubEdge), 0, kPortraitW, kPortraitH}, {}, kWhite);
+    return ok && d >= 0;
+}
+
+int SvcPage::name_dy(int* top) const
+{
+    return mode_ == Mode::Artist ? name_drop(fonts_, chrome_, title_, top) : 0;
 }
 
 void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)

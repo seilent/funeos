@@ -160,6 +160,15 @@ constexpr Key kT7PaneR[] = {{0, F(-2.96)}, {250, F(-68.29)}, {335, F(-85.93)}};
 constexpr Key kT7PaneX[] = {{0, 0}, {250, F(68.51)}, {326, F(84.7)}};
 constexpr Key kT7PanePX[] = {{0, F(-1.61)}, {250, F(-25.21)}, {293, F(-27.66)}};
 constexpr int kT7PaneFade = 245, kT7PaneGone = 336, kT7InkLead = 17;
+constexpr Key kT7HomeR[] = {{0, 0},           {17, F(-7.0)},   {33, F(-12.2)},  {50, F(-16.4)},  {67, F(-21.2)},
+                            {83, F(-26.0)},   {100, F(-30.7)}, {117, F(-35.5)}, {133, F(-40.3)}, {150, F(-45.1)},
+                            {167, F(-49.9)},  {200, F(-59.4)}, {233, F(-63.8)}, {283, F(-75.6)}, {300, F(-79.5)},
+                            {335, F(-85.93)}};
+constexpr fx kT7HomeHinge = F(2.1);
+constexpr Key kT7HomePeekX[] = {{0, 0},          {17, F(7.8)},   {50, F(14.6)},  {83, F(21.8)},
+                                {117, F(30.4)},  {150, F(34.3)}, {183, F(38.9)}, {217, F(42.6)},
+                                {233, F(44.9)},  {284, F(45.3)}, {300, F(47.2)}, {317, F(47.2)}};
+constexpr int kT7HomePeekCut = 334;
 constexpr Key kT7DetailHeadA[] = {{0, F(0.97)},  {17, F(0.95)}, {33, F(0.88)}, {50, F(0.85)},
                                   {67, F(0.78)}, {83, F(0.54)}, {100, 0}};
 constexpr Key kT7PeekX[] = {{0, 0},          {17, F(7.2)},   {33, F(19.8)},  {50, F(25.0)},  {67, F(29.6)},
@@ -179,6 +188,9 @@ constexpr Key kT7RingY[] = {{0, F(21.5)},   {67, F(16.8)},  {100, F(14.9)}, {117
                             {150, F(9.6)},  {167, F(7.8)},  {184, F(6.3)},  {200, F(5.0)},  {217, F(3.7)},
                             {234, F(2.8)},  {250, F(1.9)},  {267, F(1.3)},  {284, F(0.7)},  {317, F(0.4)},
                             {334, F(0.1)},  {367, 0}};
+constexpr Key kT7HomeRingX[] = {{0, F(-15)},    {33, F(7.0)},   {50, F(14.9)},  {83, F(25.4)},  {117, F(28.3)},
+                                {133, F(28.1)}, {150, F(26.4)}, {183, F(21.1)}, {233, F(14.9)}, {283, F(5.8)},
+                                {300, F(3.1)},  {333, F(0.7)},  {383, F(-0.5)}, {400, 0}};
 constexpr Key kT7RingS[] = {{67, F(0.89)}, {150, F(0.93)}, {367, F(1.0)}};
 constexpr Key kT7RingR[] = {{0, F(44)},       {84, F(44)},      {100, F(37.81)}, {117, F(33.90)},
                             {134, F(28.36)},  {150, F(23.07)},  {167, F(11.48)}, {184, 0}};
@@ -202,6 +214,17 @@ constexpr Key kT8Rows[] = {{50, F(0.19)},  {67, F(0.43)}, {83, F(0.52)}, {100, F
                            {117, F(0.75)}, {133, F(0.81)}, {250, F(1.0)}};
 constexpr Key kT8Header[] = {{67, F(0.33)}, {83, F(0.63)}, {100, F(0.89)}, {250, F(1.0)}};
 constexpr Key kT8Artist[] = {{50, F(0.19)}, {250, F(1.0)}};
+struct BandKeys {
+    Part p;
+    const Key* k;
+    int n;
+};
+constexpr BandKeys kT8Bands[] = {
+    {Part::NpUnder, kT8Head, nkeys(kT8Head)}, {Part::NpUHeader, kT8Header, nkeys(kT8Header)},
+    {Part::NpURow0, kT8Row0, nkeys(kT8Row0)}, {Part::NpURow1, kT8Row1, nkeys(kT8Row1)},
+    {Part::NpURow2, kT8Row2, nkeys(kT8Row2)}, {Part::NpURow3, kT8Row3, nkeys(kT8Row3)},
+    {Part::NpURows, kT8Rows, nkeys(kT8Rows)}, {Part::NpUArtist, kT8Artist, nkeys(kT8Artist)}};
+constexpr int kT8TurnEnd = kT8Turn[nkeys(kT8Turn) - 1].t;
 constexpr Key kT8PaneR[] = {{0, F(-63.93)}, {17, F(-60.01)}, {33, F(-54.33)}, {50, F(-48.58)}, {67, F(-42.83)},
                             {83, F(-37.27)}, {100, F(-32.93)}, {117, F(-28.40)}, {133, F(-24.70)}, {150, F(-20.79)},
                             {167, F(-17.41)}, {184, F(-14.15)}, {200, F(-11.64)}, {217, F(-10.78)}, {234, F(-9.83)},
@@ -659,8 +682,25 @@ int PageMove::np_ink(NpLeave l)
         return ms(tok::motion_t7AlbEnd) + ms(tok::motion_npDark);
     case NpLeave::Detail:
         return ms(tok::motion_t7DetailEnd) + ms(tok::motion_npDark);
+    case NpLeave::Bands:
+        return kT8TurnEnd + ms(tok::motion_npDark);
     default:
         return ms(tok::motion_t7PaneInk);
+    }
+}
+
+void PageMove::page_leave()
+{
+    auto mirror = [&](Part p, Prop q, const Key* k, int n) {
+        std::vector<Key> ks;
+        for (int i = n - 1; i >= 0; i--)
+            ks.push_back({kT8TurnEnd - k[i].t, k[i].v});
+        keys(p, q, ks.data(), (int)ks.size());
+    };
+    mirror(Part::NpUnder, Prop::R, kT8Turn, nkeys(kT8Turn));
+    for (const BandKeys& b : kT8Bands) {
+        mirror(b.p, Prop::A, b.k, b.n);
+        append(Leg{b.p, Prop::A, b.k[0].v, 0, kT8TurnEnd - b.k[0].t, 0, Curve::Linear});
     }
 }
 
@@ -733,35 +773,43 @@ void PageMove::np_group(int ink, const MoveEnds& e)
     hold(Prop::PX, fx_mul(tok::motion_t7HingeFrom, e.px_u), 0, tok::motion_t7HingeHold,
          fx_mul(tok::motion_t7HingeTo, e.px_u), tok::motion_t7HingeLand, Curve::EaseIn);
     fx lead = fd::curve(Curve::EaseOut, (fx)((int64_t)kT7InkLead * kOne / fade));
-    auto first = [&](Part p) {
-        step(p, Prop::A, 0, lead, ink);
-        append(Leg{p, Prop::A, lead, kOne, ink, fade - kT7InkLead, Curve::EaseOut});
+    auto first = [&](Part p, int at) {
+        step(p, Prop::A, 0, lead, at);
+        append(Leg{p, Prop::A, lead, kOne, at, fade - kT7InkLead, Curve::EaseOut});
     };
-    first(Part::NpIn);
+    first(Part::NpIn, ink);
     struct Ramp {
         Part p;
         int32_t start, land;
     };
-    const Ramp rs[] = {{Part::NpArtist, tok::motion_t7PartArtist, tok::motion_t7LandArtist},
+    bool home = e.np_form == NpForm::Ring;
+    const Ramp rs[] = {{Part::NpArtist, home ? tok::motion_t7HomeArtist : tok::motion_t7PartArtist,
+                        tok::motion_t7LandArtist},
                        {Part::NpAlbum, tok::motion_t7PartAlbum, tok::motion_t7LandAlbum},
                        {Part::NpTitle, tok::motion_t7PartTitle, tok::motion_t7LandTitle},
-                       {Part::NpRings, tok::motion_t7PartRings, tok::motion_t7LandRings},
+                       {Part::NpRings, home ? tok::motion_t7HomeRowStart : tok::motion_t7PartRings,
+                        tok::motion_t7LandRings},
                        {Part::NpTimeR, tok::motion_t7PartTimeR, tok::motion_t7LandTimeR},
                        {Part::NpBar, tok::motion_t7PartTimeR, tok::motion_t7LandTimeR},
-                       {Part::NpTimeL, tok::motion_t7PartTimeL, tok::motion_t7LandTimeL},
-                       {Part::NpShuffle, tok::motion_t7PartShuffle, tok::motion_t7LandShuffle},
+                       {Part::NpTimeL, home ? tok::motion_t7HomeTimeL : tok::motion_t7PartTimeL,
+                        tok::motion_t7LandTimeL},
+                       {Part::NpShuffle, home ? tok::motion_t7HomeRowStart : tok::motion_t7PartShuffle,
+                        tok::motion_t7LandShuffle},
                        {Part::NpNext, tok::motion_t7PartNext, tok::motion_t7LandNext}};
     for (const Ramp& r : rs)
         ramp(r.p, Prop::A, 0, kOne, ink + ms(r.start), ms(r.land) - ms(r.start), Curve::EaseOut);
-    step(Part::NpStatus, Prop::A, 0, kOne, ink + ms(tok::motion_t7Status));
+    step(Part::NpStatus, Prop::A, 0, kOne, ink + ms(home ? tok::motion_t7HomeStatus : tok::motion_t7Status));
     std::vector<Key> k;
-    px(kT7RingX, nkeys(kT7RingX), k);
+    if (home)
+        px(kT7HomeRingX, nkeys(kT7HomeRingX), k);
+    else
+        px(kT7RingX, nkeys(kT7RingX), k);
     keys(Part::NpRing, Prop::X, k.data(), (int)k.size(), Curve::Linear, ink);
     px(kT7RingY, nkeys(kT7RingY), k);
     keys(Part::NpRing, Prop::Y, k.data(), (int)k.size(), Curve::Linear, ink);
     keys(Part::NpRing, Prop::S, kT7RingS, nkeys(kT7RingS), Curve::Linear, ink);
     keys(Part::NpRing, Prop::R, kT7RingR, nkeys(kT7RingR), Curve::Linear, ink);
-    first(Part::NpRing);
+    first(Part::NpRing, e.np_form == NpForm::Front ? ink + ms(tok::motion_t7FrontRingStart) : ink);
     step(Part::NpPhoto, Prop::A, 0, kOne, ink + ms(tok::motion_t7Rest));
 }
 
@@ -824,16 +872,7 @@ void PageMove::t8_legs(const MoveEnds& e)
     } else {
         keys(Part::NpUnder, Prop::R, kT8Turn, nkeys(kT8Turn), Curve::Linear, in);
     }
-    struct Row {
-        Part p;
-        const Key* k;
-        int n;
-    };
-    const Row rows[] = {{Part::NpUnder, kT8Head, nkeys(kT8Head)}, {Part::NpUHeader, kT8Header, nkeys(kT8Header)},
-                        {Part::NpURow0, kT8Row0, nkeys(kT8Row0)}, {Part::NpURow1, kT8Row1, nkeys(kT8Row1)},
-                        {Part::NpURow2, kT8Row2, nkeys(kT8Row2)}, {Part::NpURow3, kT8Row3, nkeys(kT8Row3)},
-                        {Part::NpURows, kT8Rows, nkeys(kT8Rows)}, {Part::NpUArtist, kT8Artist, nkeys(kT8Artist)}};
-    for (const Row& r : rows) {
+    for (const BandKeys& r : kT8Bands) {
         step(r.p, Prop::A, 0, r.k[0].v, in + r.k[0].t);
         for (int i = 0; i + 1 < r.n; i++)
             append(Leg{r.p, Prop::A, r.k[i].v, r.k[i + 1].v, in + r.k[i].t, r.k[i + 1].t - r.k[i].t, Curve::Linear});
@@ -879,13 +918,30 @@ void PageMove::np_legs(MoveKind k, const MoveEnds& e)
         album_leave(e);
     else if (e.np_leave == NpLeave::Detail)
         detail_leave(e);
-    keys(Part::NpLeave, Prop::R, kT7PaneR, nkeys(kT7PaneR));
-    px(kT7PaneX, nkeys(kT7PaneX), ks);
-    keys(Part::NpLeave, Prop::X, ks.data(), (int)ks.size());
-    px(kT7PanePX, nkeys(kT7PanePX), ks);
-    keys(Part::NpLeave, Prop::PX, ks.data(), (int)ks.size());
-    ramp(Part::NpLeave, Prop::A, kOne, 0, kT7PaneFade, kT7PaneGone - kT7PaneFade, Curve::EaseIn);
-    append(Leg{Part::NpLeave, Prop::A, 0, 0, ms(tok::motion_t7PaneEnd), 0, Curve::Linear});
+    else if (e.np_leave == NpLeave::Bands)
+        page_leave();
+    if (e.np_form == NpForm::Ring) {
+        keys(Part::NpLeave, Prop::R, kT7HomeR, nkeys(kT7HomeR));
+        set(Part::NpLeave, Prop::PX, fx_mul(kT7HomeHinge, e.px_u));
+    } else {
+        keys(Part::NpLeave, Prop::R, kT7PaneR, nkeys(kT7PaneR));
+        px(kT7PaneX, nkeys(kT7PaneX), ks);
+        keys(Part::NpLeave, Prop::X, ks.data(), (int)ks.size());
+        px(kT7PanePX, nkeys(kT7PanePX), ks);
+        keys(Part::NpLeave, Prop::PX, ks.data(), (int)ks.size());
+    }
+    bool front = e.np_form == NpForm::Front;
+    int gone = front ? ms(tok::motion_t7FrontPaneEnd) : kT7PaneGone,
+        end = front ? ms(tok::motion_t7FrontPaneEnd) : ms(tok::motion_t7PaneEnd);
+    ramp(Part::NpLeave, Prop::A, kOne, 0, kT7PaneFade, gone - kT7PaneFade, Curve::EaseIn);
+    append(Leg{Part::NpLeave, Prop::A, 0, 0, end, 0, Curve::Linear});
+    if (e.np_form == NpForm::Ring) {
+        px(kT7HomePeekX, nkeys(kT7HomePeekX), ks);
+        keys(Part::NpPeek, Prop::X, ks.data(), (int)ks.size());
+        keys(Part::NpPeek, Prop::R, kT7HomeR, nkeys(kT7HomeR));
+        set(Part::NpPeek, Prop::A, kOne);
+        step(Part::NpPeek, Prop::A, kOne, 0, kT7HomePeekCut);
+    }
     if (e.np_form == NpForm::Front) {
         px(kT7PeekX, nkeys(kT7PeekX), ks);
         keys(Part::NpPeek, Prop::X, ks.data(), (int)ks.size());

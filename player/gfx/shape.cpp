@@ -272,16 +272,15 @@ std::shared_ptr<const TextLayout> Fonts::lay(const TextStyle& st, std::string_vi
     layouts_++;
     auto l = std::make_shared<TextLayout>();
     l->text.assign(s);
-    for (char& c : l->text)
-        c = (char)apply_case((unsigned char)c, st.tcase);
     l->para = bidi_para(l->text, d);
     l->para.cp.shrink_to_fit();
     l->para.at.shrink_to_fit();
     const BidiPara& p = l->para;
     size_t n = p.cp.size();
     auto pick = [&](size_t i, int& fi, int& gid) {
-        bool ok = ready ? resolve_ready(st.weight, p.cp[i], fi, gid, true, st.saver, st.serif)
-                        : resolve(st.weight, p.cp[i], fi, gid, true, st.saver, st.serif);
+        uint32_t c = apply_case(p.cp[i], st.tcase);
+        bool ok = ready ? resolve_ready(st.weight, c, fi, gid, true, st.saver, st.serif)
+                        : resolve(st.weight, c, fi, gid, true, st.saver, st.serif);
         if (!ok && (ready || band_))
             l->complete = false;
         return ok || (!ready && !band_);
@@ -520,17 +519,93 @@ GlyphRun Fonts::run(const TextStyle& st, std::string_view s, Dir d)
     return run(st, *l, 0, l->text.size());
 }
 
+bool Fonts::ink_rows(const GlyphRun& r, int& top, int& bottom)
+{
+    return ink_rows(r, 0, INT_MIN, INT_MAX, top, bottom);
+}
+
+bool Fonts::ink_row(int face, int px, int gid, InkRow& out)
+{
+    uint64_t key = key_of(0, face, px, gid);
+    InkRow& at = ink_rows_[(size_t)((key * 0x9E3779B97F4A7C15ull) >> 54)];
+    if (at.key != key) {
+        Rect b;
+        if (!glyph_box(face, px, gid, b))
+            return false;
+        at = b.empty() ? InkRow{key} : InkRow{key, (int16_t)b.x0, (int16_t)b.x1, (int16_t)b.y0, (int16_t)b.y1};
+    }
+    out = at;
+    return true;
+}
+
+bool Fonts::ink_rows(const GlyphRun& r, int x64, int x0, int x1, int& top, int& bottom)
+{
+    top = bottom = 0;
+    bool any = false;
+    for (const GlyphRun::G& g : r.g) {
+        InkRow at;
+        if (!ink_row(g.face, r.st.px, (int)g.gid, at))
+            return false;
+        int sx = (x64 + g.x64 + g.dx64 + 32) >> 6;
+        if (at.y0 == at.y1 || sx + at.x1 <= x0 || sx + at.x0 >= x1)
+            continue;
+        int dy = g.dy64 >> 6;
+        top = any ? std::min(top, at.y0 + dy) : at.y0 + dy;
+        bottom = any ? std::max(bottom, at.y1 + dy) : at.y1 + dy;
+        any = true;
+    }
+    return r.complete;
+}
+
+bool Fonts::ink_gap(const GlyphRun& up, int up64, int up_base, const GlyphRun& lo, int lo64, int lo_base, int x0,
+                    int x1, int& gap)
+{
+    for (const GlyphRun::G& u : up.g) {
+        InkRow a;
+        if (!ink_row(u.face, up.st.px, (int)u.gid, a))
+            return false;
+        int ux = (up64 + u.x64 + u.dx64 + 32) >> 6;
+        int u0 = std::max(x0, ux + a.x0), u1 = std::min(x1, ux + a.x1);
+        if (a.y0 == a.y1 || u0 >= u1)
+            continue;
+        int bottom = up_base + a.y1 + (u.dy64 >> 6);
+        for (const GlyphRun::G& l : lo.g) {
+            InkRow b;
+            if (!ink_row(l.face, lo.st.px, (int)l.gid, b))
+                return false;
+            int lx = (lo64 + l.x64 + l.dx64 + 32) >> 6;
+            if (b.y0 != b.y1 && lx + b.x1 > u0 && lx + b.x0 < u1)
+                gap = std::min(gap, lo_base + b.y0 + (l.dy64 >> 6) - bottom);
+        }
+    }
+    return up.complete && lo.complete;
+}
+
+bool Fonts::ho_band(const TextStyle& st, int& top, int& bottom)
+{
+    uint64_t key = ((uint64_t)st.px << 8) | ((uint64_t)st.weight << 4) | ((uint64_t)st.tcase << 2) |
+                   ((uint64_t)st.saver << 1) | (uint64_t)st.serif;
+    InkRow& at = ho_rows_[(size_t)((key * 0x9E3779B97F4A7C15ull) >> 59)];
+    if (at.key != key) {
+        int t = 0, b = 0;
+        if (!ink_rows(run(st, "HO", Dir::Ltr), t, b))
+            return false;
+        at = InkRow{key, 0, 0, (int16_t)t, (int16_t)b};
+    }
+    top = at.y0;
+    bottom = at.y1;
+    return true;
+}
+
 VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64, int pitch64)
 {
     VerticalLine v;
     v.st = st;
     std::string text(s);
-    for (char& c : text)
-        c = (char)apply_case((unsigned char)c, st.tcase);
     std::vector<uint32_t> cp, at;
     for (const char *p = text.data(), *e = p + text.size(); p < e;) {
         at.push_back((uint32_t)(p - text.data()));
-        cp.push_back(utf8_next(p, e));
+        cp.push_back(apply_case(utf8_next(p, e), st.tcase));
     }
     at.push_back((uint32_t)text.size());
     size_t n = cp.size();
@@ -689,7 +764,7 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
             if (at[m] == text.size())
                 flags |= HB_BUFFER_FLAG_EOT;
             hb_buffer_set_flags(hb_buf_, (hb_buffer_flags_t)flags);
-            hb_buffer_add_utf8(hb_buf_, text.data(), (int)text.size(), at[k], (int)(at[m] - at[k]));
+            hb_buffer_add_utf32(hb_buf_, cp.data(), (int)n, (unsigned)k, (int)(m - k));
             hb_shape(font, hb_buf_, kVertFeatures, (unsigned)std::size(kVertFeatures));
             if (!hb_buffer_allocation_successful(hb_buf_)) {
                 v.complete = false;
@@ -703,15 +778,16 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
                 unsigned r = q + 1;
                 while (r < gn && gi[r].cluster == cl)
                     r++;
-                size_t c = (size_t)(std::lower_bound(at.begin(), at.end(), cl) - at.begin());
-                size_t ce = r < gn ? (size_t)(std::lower_bound(at.begin(), at.end(), gi[r].cluster) - at.begin()) : m;
+                size_t c = cl;
+                size_t ce = r < gn ? gi[r].cluster : m;
                 ce = std::max(ce, c + 1);
                 int f = fis[c - i] >= 0 ? fis[c - i] : own, len = 0;
                 size_t g = v.g.size();
+                uint32_t b = at[c];
                 for (unsigned t = q; t < r; t++) {
                     uint32_t gid = gi[t].codepoint;
                     bool alt = gid != (uint32_t)gids[c - i];
-                    len = std::max(len, orient(cp[c]) == kUpOrTurn && !alt ? mark(f, gid, cl) : upright(f, gid, cl));
+                    len = std::max(len, orient(cp[c]) == kUpOrTurn && !alt ? mark(f, gid, b) : upright(f, gid, b));
                 }
                 unit(g, c, ce, len, false);
                 q = r;

@@ -282,8 +282,9 @@ struct BtArt::State {
     {
         if (session_ms() - opened_at >= o.steady_ms)
             tries = 0;
+        std::string address = cur.address;
         end_session(false, why);
-        schedule();
+        schedule(address);
     }
 
     void report(const char* fmt, ...) __attribute__((format(printf, 2, 3)))
@@ -296,7 +297,7 @@ struct BtArt::State {
         va_end(a);
     }
 
-    void schedule()
+    void schedule(const std::string& address)
     {
         if (tries < 3) {
             retry_at = now_ms() + o.retry_ms[tries];
@@ -304,6 +305,11 @@ struct BtArt::State {
         } else {
             retry_at = -1;
             report("funeos: btart gave up\n");
+            BtArtEvent e;
+            e.type = BtArtEvent::GaveUp;
+            e.serial = serial;
+            e.address = address;
+            post(std::move(e));
         }
         tries++;
     }
@@ -399,7 +405,7 @@ struct BtArt::State {
             }
         }
         if (r != Up)
-            schedule();
+            schedule(t.address);
     }
 
     const Cached* cached(const std::string& h) const

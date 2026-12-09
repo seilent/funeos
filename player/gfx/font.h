@@ -116,6 +116,7 @@ public:
     bool open_serif(const std::string& dir);
     void use_copy(const std::string& image, const std::string& dir, mode_t mode = 0644);
     uint64_t drop_copy();
+    static uint64_t drop_old_copy(const std::string& image, const std::string& dir);
     void set_copy_card(const std::string& dir);
     void set_copy_hold(bool hold);
     void set_copy_gap(int ms)
@@ -195,6 +196,11 @@ public:
     bool raster_box(const TextStyle& st, const char* utf8, int x64, int baseline, int from, Rect& box);
     bool line_box(const TextStyle& st, const char* utf8, int x64, int baseline, Rect& box);
     void ink_rows(const TextStyle& st, const char* utf8, int& top, int& bottom);
+    bool ink_rows(const GlyphRun& r, int& top, int& bottom);
+    bool ink_rows(const GlyphRun& r, int x64, int x0, int x1, int& top, int& bottom);
+    bool ink_gap(const GlyphRun& up, int up64, int up_base, const GlyphRun& lo, int lo64, int lo_base, int x0, int x1,
+                 int& gap);
+    bool ho_band(const TextStyle& st, int& top, int& bottom);
     bool draw(Canvas& c, const TextStyle& st, const char* utf8, int x64, int baseline, uint32_t rgb, int a256);
     bool draw(Canvas& c, const TextStyle& st, const char* utf8, int x64, int baseline, uint32_t rgb, int a256,
               const Zoom& z);
@@ -237,16 +243,21 @@ public:
     static constexpr int kAheadUpright = 0, kAheadTurned = 1, kAheadTile = 2, kAheadKinds = 3;
     enum class Fetch : uint8_t { Taken, Asked, Held };
     GlyphRaster direct(int face, int px, int gid, int angle = 0, int phase = 0);
+    GlyphRaster ink(int face, int px, int gid);
     bool glyph_box(int face, int px, int gid, Rect& box);
     bool glyph_vbox(int face, int px, int gid, int& y0, int& y1);
     bool glyph_hbox(int face, int px, int gid, int& x0, int& x1);
+    bool ink_box(int face, int px, int gid, int angle, int phases, float& x0, float& y0, float& x1, float& y1);
     void ask_direct(int face, int px, int gid, int angle = 0, Need n = Need::Predicted, int phase = 0);
-    Fetch ahead_fetch(int face, int px, int gid, int angle, int phase, GlyphRaster& out);
+    Fetch ahead_fetch(int face, int px, int gid, int angle, int phase, GlyphRaster& out, bool paid = false);
     bool take_direct(int face, int px, int gid, GlyphRaster& out, int angle = 0, int phase = 0);
+    bool direct_landed(int face, int px, int gid, int angle, int phase, size_t& bytes) const;
+    bool direct_waiting(const std::vector<uint64_t>& keys) const;
+    static uint64_t direct_id(int face, int px, int gid, int angle, int phase);
     void drop_direct(int face, int px, int gid, int angle = 0, int phase = 0);
     void post(std::function<void()> task);
     void boost();
-    bool ahead_take(int kind, uint32_t px = 0, uint32_t src = 0);
+    bool ahead_take(int kind, uint32_t px = 0, uint32_t src = 0, uint32_t n = 1);
     void post_ahead(std::function<bool()> task, uint32_t px, uint32_t src = 0);
     uint32_t tasks_run() const { return tasks_run_.load(); }
     uint32_t direct_rasters() const { return direct_rasters_; }
@@ -522,6 +533,14 @@ private:
     uint32_t hb_made_ = 0, layouts_ = 0;
     std::list<Layout> lru_;
     std::unordered_map<uint64_t, std::vector<std::list<Layout>::iterator>> lru_map_;
+    struct InkRow {
+        uint64_t key = ~0ull;
+        int16_t x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+    };
+    static constexpr size_t kInkRows = 1024, kHoRows = 32;
+    InkRow ink_rows_[kInkRows];
+    InkRow ho_rows_[kHoRows];
+    bool ink_row(int face, int px, int gid, InkRow& out);
     size_t lru_bytes_ = 0, lru_high_ = 0;
     std::vector<Put> run_puts_;
     std::vector<const Glyph*> run_glyphs_;

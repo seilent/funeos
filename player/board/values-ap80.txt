@@ -91,6 +91,7 @@ trait kNpStartMs 120
 trait kBackend Cpu
 trait kGlyphsAhead 0
 trait kFontCopyLock 0
+trait kFontDataCopy 1
 trait kRasterRange 102400
 trait kRasterTouch 94208
 trait kCpuBoost 0
@@ -287,6 +288,7 @@ macro FD_PREFETCH -
 type Pix 4
 type Presenter fd::RotPresenter
 type Backend fd::CpuBackend
+thumbs 174 111 114 84 19 98
 tok u 1.5
 pred ab 0
 pred bgal 0

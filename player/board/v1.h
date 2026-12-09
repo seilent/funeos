@@ -93,6 +93,7 @@ constexpr BackendKind kBackend = BackendKind::Cpu;
 constexpr bool kRowsOut = false;
 constexpr bool kGlyphsAhead = false;
 constexpr bool kFontCopyLock = false;
+constexpr bool kFontDataCopy = true;
 constexpr size_t kRasterRange = 274432;
 constexpr size_t kRasterTouch = 110592;
 constexpr bool kCpuBoost = true;

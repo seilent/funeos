@@ -288,6 +288,14 @@ void cut_phase(const ImageT<F, L>& from, int form, int w, int h, int angle, fx s
 template <class F, class L>
 void pack_spans(const ImageT<F, L>& img, const std::vector<uint8_t>& cov, SpanTileT<F, L>& out);
 
+struct Ink {
+    Canvas& c;
+    Canvas::RecState was;
+
+    Ink(Canvas& k, InkRole r, int part, int line = 0) : c(k), was(k.rec_state()) { c.set_rec(r, part, line); }
+    ~Ink() { c.set_rec_state(was); }
+};
+
 Rect mem_rect(Rect portrait);
 
 }

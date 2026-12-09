@@ -289,6 +289,8 @@ public:
     ArtistPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     const Chrome& chrome() const { return chrome_; }
+    Rect name_band() const;
+    void name_prev(Rect r) { name_prev_ = r; }
     void start();
     void open(std::shared_ptr<const Snapshot> s, uint32_t artist, int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
@@ -428,7 +430,9 @@ public:
     }
     bool album_art_rect(int row, Rect& r) const;
     bool draw_name(Canvas& c, int dy);
+    int name_dy(int* top = nullptr) const;
     int block_bands(Rect* out, int cap) const;
+    Rect name_prev_{};
     Rect ring_band() const;
     Rect ring_area() const;
     bool block_draw(Canvas& c, bool focused);
@@ -730,8 +734,9 @@ bool draw_album_header(Canvas& c, Fonts& f, const char* word = "albums", fx righ
 bool album_header_hit(Fonts& f, fx x, fx y, const char* word = "albums", fx right = tok::canvasW);
 void album_leave_bands(Fonts& f, const char* artist, const char* album, Rect art, int rows, const ListView& list,
                        std::vector<Rect>& r, std::vector<Part>& p);
-void detail_leave_bands(int rows, const ListView& list, int press_ring, bool press_row, std::vector<Rect>& r,
-                        std::vector<Part>& p);
+int name_drop(Fonts& f, const Chrome& ch, const std::string& name, int* top = nullptr);
+void detail_leave_bands(int rows, int name_top, const ListView& list, int press_ring, bool press_row,
+                        std::vector<Rect>& r, std::vector<Part>& p);
 int64_t act_press_at(const Press& p, int64_t now);
 Rect press_band_of(const std::vector<Rect>& r, const std::vector<Part>& p);
 

@@ -20,8 +20,8 @@ const STEP_MS = 100;
 const COARSE_MS = 1000;
 const OFFSET_MAX = L.C.lyrOffsetMaxMs;
 
-function signed(ms) {
-  return (ms > 0 ? '+' : '') + ms + ' ms';
+function way(ms) {
+  return Math.abs(ms) + ' ms' + (ms > 0 ? ' ahead' : ms < 0 ? ' behind' : '');
 }
 
 export class NowPlaying {
@@ -567,13 +567,13 @@ export class NowPlaying {
       place(this.lyrBody, 4, on ? 20 + ROW : 20, this.rowsW, on ? this.lyrH - ROW : this.lyrH);
     if (!on)
       return;
-    const val = el('span', 'v f-caps8', 'offset ' + signed(l.want));
+    const val = add(el('div', 'v'), el('div', 'tt f-sb14', 'offset'), el('div', 'ta f-caps8', way(l.want)));
     const step = (d) => (e) => this.shift(d * (e.shiftKey ? COARSE_MS : STEP_MS));
     const less = el('button', 'btn f-b7 press', '-');
-    less.setAttribute('aria-label', 'Offset ' + signed(-STEP_MS));
+    less.setAttribute('aria-label', 'Lyrics ' + STEP_MS + ' ms behind');
     less.onclick = step(-1);
     const more = el('button', 'btn f-b7 press', '+');
-    more.setAttribute('aria-label', 'Offset ' + signed(STEP_MS));
+    more.setAttribute('aria-label', 'Lyrics ' + STEP_MS + ' ms ahead');
     more.onclick = step(1);
     add(box, val, el('span', 'sp'), less, more);
   }

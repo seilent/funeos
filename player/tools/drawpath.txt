@@ -32,12 +32,12 @@ ratchet|direct|ui/app.cpp|App::draw_lock|2
 ratchet|direct|ui/app.cpp|App::draw_np_variant|1
 ratchet|direct|ui/app.cpp|App::draw_overlay|1
 ratchet|direct|ui/app.cpp|App::draw_page|2
-ratchet|direct|ui/app.cpp|App::draw_saver|2
+ratchet|direct|ui/app.cpp|App::draw_saver|1
 ratchet|direct|ui/app.cpp|App::frame_at|4
 ratchet|direct|ui/app.cpp|App::np_show|1
 ratchet|direct|ui/app.cpp|App::rest_sync|1
 ratchet|direct|ui/app.cpp|App::vol_ops|1
-ratchet|gl|ui/app.cpp|*|623
+ratchet|gl|ui/app.cpp|*|621
 ratchet|gl|ui/app.h|*|51
 ratchet|gl|ui/glroles.h|*|58
 ratchet|gl|ui/nowplaying.h|*|3
@@ -128,7 +128,7 @@ ratchet|target|ui/app.cpp|App::draw_move|2
 ratchet|target|ui/app.cpp|App::draw_np_variant|3
 ratchet|target|ui/app.cpp|App::draw_overlay|3
 ratchet|target|ui/app.cpp|App::draw_page|3
-ratchet|target|ui/app.cpp|App::draw_saver|7
+ratchet|target|ui/app.cpp|App::draw_saver|4
 ratchet|target|ui/app.cpp|App::frame_at|13
 ratchet|target|ui/app.cpp|App::home_tails|1
 ratchet|target|ui/app.cpp|App::nav_tail|2

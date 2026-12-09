@@ -104,7 +104,7 @@ struct Walk {
     std::function<void(int, int, const char*)> shoot;
     std::function<bool()> playing, will_play, book_queue;
     std::function<int()> percent;
-    bool live = false, acted = false, vol_open = false, more = false;
+    bool live = false, acted = false, vol_open = false, more = false, down = false;
     int at = -1, tries = 0, cycle = -1, vol_from = -1;
     int64_t hold_until = -1, busy_at = 0, calm_at = 0, acted_at = 0, until = -1, goal = 0, film_until = -1,
             film_left = 0;
@@ -307,7 +307,7 @@ struct Walk {
         skips.clear();
         cycle++;
         live = true;
-        vol_open = more = false;
+        vol_open = more = down = false;
         vol_from = -1;
         at = -1;
         busy_at = calm_at = now;
@@ -319,12 +319,14 @@ struct Walk {
     {
         if (!live)
             return;
-        bool held = drag.down || next_step < script.size();
+        bool held = drag.down || next_step < script.size(), lost = drag.down || down;
         script.resize(next_step);
         drag.drop();
-        if (held)
+        if (lost)
+            app.touch_lost(now);
+        else if (held)
             app.touch_cut(now);
-        live = more = false;
+        live = more = down = false;
         int no = at >= 0 && at < (int)lines.size() ? lines[(size_t)at].no : lines.empty() ? 0 : lines[0].no;
         fprintf(stderr, "funeos: walk stop, line %d: %s\n", no, why.c_str());
         put("stop " + std::to_string(no) + " " + why);

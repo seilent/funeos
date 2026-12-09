@@ -1,0 +1,43 @@
+hci_io_capa_request_evt answers with our IO capability only while the adapter is pairable; otherwise it sends the
+negative reply. A pairing the peer starts is refused outside a pairing window, whatever bonding it asks for. Before,
+a peer that asked for no bonding was answered, so a peer that took the address of a bonded device could pair by Just
+Works, replace the stored key for the rest of that connection and pass as that device. Our own pairings are answered
+as before, inside a pairing window.
+
+CVE: none
+Upstream: none
+Taken from: kernel/patches/0078-Bluetooth-Refuse-a-pairing-the-peer-starts-while-not-bondable.patch, in its final
+ form with the no bonding arm gone
+Dropped: none, as this tree has no comment above the test
+Changes: our own fix, as no upstream, 4.4.y or CIP commit makes this check and no CNA record names it
+ (CVE-2024-27416, the only record on this event, fixes an SSP feature flag). This tree tests HCI_PAIRABLE
+ (hci_event.c:3266) where 4.4 tests HCI_BONDABLE, and has no HCI_CONN_AUTH_INITIATOR arm. remote_auth starts 0xff
+ (hci_conn.c:375) and only the peer's IO Capability Response sets it (hci_event.c:3313), so at our IO Capability
+ Request for a pairing we start, the removed no bonding arm read 0xff and refused it while not pairable; it is
+ refused now as before. hci_io_capa_reply_evt caps the peer's authentication requirement at general bonding MITM
+ (:3313-3314), so a reserved value cannot read as the 0xff that hci_add_link_key's changed combination test takes
+ for a legacy pairing (hci_core.c:1760). hci_get_auth_req (hci_event.c:3232, :3242), the user confirm's MITM bit
+ (:3341) and hci_persistent_key (hci_core.c:1691, :1699) read a capped value as general bonding MITM.
+
+--- a/net/bluetooth/hci_event.c
++++ b/net/bluetooth/hci_event.c
+@@ -3263,8 +3263,7 @@
+ 	if (!test_bit(HCI_MGMT, &hdev->dev_flags))
+ 		goto unlock;
+ 
+-	if (test_bit(HCI_PAIRABLE, &hdev->dev_flags) ||
+-	    (conn->remote_auth & ~0x01) == HCI_AT_NO_BONDING) {
++	if (test_bit(HCI_PAIRABLE, &hdev->dev_flags)) {
+ 		struct hci_cp_io_capability_reply cp;
+ 
+ 		bacpy(&cp.bdaddr, &ev->bdaddr);
+@@ -3311,7 +3310,8 @@
+ 		goto unlock;
+ 
+ 	conn->remote_cap = ev->capability;
+-	conn->remote_auth = ev->authentication;
++	conn->remote_auth = min_t(u8, ev->authentication,
++				  HCI_AT_GENERAL_BONDING_MITM);
+ 	if (ev->oob_data)
+ 		set_bit(HCI_CONN_REMOTE_OOB, &conn->flags);
+ 

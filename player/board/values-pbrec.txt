@@ -110,6 +110,7 @@ trait kPressArriveHome 0
 trait kTilePrewarm 0
 trait kHasNav 0
 trait kScaleRow 0
+trait kQwerty 0
 trait kBackgroundRow 0
 trait kRtGrant 0
 trait kBootLogo 0

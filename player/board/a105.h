@@ -120,6 +120,7 @@ constexpr int kGpuCounts[] = {17, 2, 2, 2, 2, 11, 6, 9, 4, 2, 6, 2, 4, 2, 2, 2, 
 constexpr int kGpuCountsTileGlow = 4;
 constexpr bool kTilePrewarm = false;
 constexpr bool kHasNav = false;
+constexpr bool kQwerty = true;
 constexpr bool kScaleRow = false;
 constexpr bool kBackgroundRow = true;
 constexpr bool kBootLogo = false;

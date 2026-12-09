@@ -439,7 +439,7 @@ int values()
     FD_TRAIT(kMvSmooth) FD_TRAIT(kMvGroundMax)
     FD_TRAIT(kUiRt) FD_TRAIT(kOutPace) FD_TRAIT(kWordResident) FD_TRAIT(kWordColor) FD_TRAIT(kWordNamed)
     FD_TRAIT(kMoveMaskResident) FD_TRAIT(kPressArriveHome) FD_TRAIT(kTilePrewarm) FD_TRAIT(kHasNav) FD_TRAIT(kScaleRow)
-    FD_TRAIT(kBackgroundRow)
+    FD_TRAIT(kQwerty) FD_TRAIT(kBackgroundRow)
     FD_TRAIT(kRtGrant)
     FD_TRAIT(kBootLogo) FD_TRAIT(kRescue) FD_TRAIT(kRescueKey) FD_TRAIT(kLogCopy) FD_TRAIT(kHasWifi)
     FD_TRAIT(kWifi24Only) FD_TRAIT(kWifiHelperMs) FD_TRAIT(kAicWifiHelperMs) FD_TRAIT(kWebPeers) FD_TRAIT(kSleep)
@@ -581,6 +581,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     flag("kRescue", board::kRescue);
     text("kLogCopy", name(board::kLogCopy));
     flag("kBtCleared", board::kBtCleared);
+    flag("kQwerty", board::kQwerty);
     flag("kCompanionCleared", board::kCompanionCleared);
     text("kLedKind", name(board::kLedKind));
     flag("kAdbToggle", board::kAdbToggle);

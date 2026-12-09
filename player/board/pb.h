@@ -112,6 +112,7 @@ constexpr bool kMoveMaskResident = true;
 constexpr bool kPressArriveHome = false;
 constexpr bool kTilePrewarm = false;
 constexpr bool kHasNav = true;
+constexpr bool kQwerty = false;
 constexpr bool kScaleRow = true;
 constexpr bool kBackgroundRow = false;
 constexpr bool kBootLogo = false;

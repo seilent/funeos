@@ -74,6 +74,7 @@ public:
     void set_canvas(fx w, fx h);
     void set_live_done(bool on) { live_done_ = on; }
     void set_kana(bool on) { kana_on_ = on; }
+    void set_qwerty(bool on) { qwerty_on_ = on; }
     void set_palette(const KbPalette* p);
     bool active() const { return open_; }
     const KbRequest& request() const { return req_; }
@@ -135,7 +136,7 @@ public:
 private:
     fx bottom_ = tok::canvasH, lift_ = 0;
     fx canvas_w_ = tok::canvasW, canvas_h_ = tok::canvasH;
-    bool canvas_set_ = false, live_done_ = false, kana_on_ = true, pal_on_ = false;
+    bool canvas_set_ = false, live_done_ = false, kana_on_ = true, qwerty_on_ = false, pal_on_ = false;
     KbPalette pal_{};
     struct Grid {
         fx x, y, kw, kh;

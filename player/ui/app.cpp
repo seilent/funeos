@@ -509,6 +509,7 @@ App::App(Fonts& fonts, TileCache& tiles)
       svc_album_(fonts, tiles, glyphs_, SvcPage::Mode::Album), svc_login_(fonts, tiles, glyphs_)
 {
     hub_.set_genres(&genre_cache_);
+    kbd_.set_qwerty(board::kQwerty);
     qp_.set_art_room([this](size_t bytes) { return gate_room() >= (long)((bytes + 1023) / 1024); });
     qp_.set_art_fill(Backend::kArtKeep);
     move_src_.app = this;

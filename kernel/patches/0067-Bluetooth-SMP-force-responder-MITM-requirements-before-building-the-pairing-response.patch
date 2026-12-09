@@ -1,0 +1,31 @@
+From: Oleh Konko <security@1seal.org>
+Date: Tue, 31 Mar 2026 11:52:12 +0000
+Subject: [PATCH] Bluetooth: SMP: force responder MITM requirements before
+ building the pairing response
+
+smp_cmd_pairing_req sets the MITM bit in our pairing response, and in the
+requirements it pairs with, whenever our security level needs MITM, also
+when the initiator left the bit out.
+
+CVE: none named by the source
+Upstream: d05111bfe37bfd8bd4d2dfe6675d6bdeef43f7c7
+Taken from: linux-cip linux-4.4.y-cip
+ a610ec150f2db72f6483d8eb84b0778d65d6e8f5 (v4.4-st76)
+Dropped: upstream's "Force MITM bit" comment, and its rewording of the "If
+ we need MITM check that it can be achieved" comment, which stays as it was;
+ upstream's first hunk held only that rewording
+Changes: none beyond the dropped hunk, the hunk at this tree's line numbers
+---
+diff --git a/net/bluetooth/smp.c b/net/bluetooth/smp.c
+--- a/net/bluetooth/smp.c
++++ b/net/bluetooth/smp.c
+@@ -1796,6 +1796,9 @@ static u8 smp_cmd_pairing_req(struct l2cap_conn *conn, struct sk_buff *skb)
+ 					 req->io_capability);
+ 		if (method == JUST_WORKS || method == JUST_CFM)
+ 			return SMP_AUTH_REQUIREMENTS;
++
++		auth |= SMP_AUTH_MITM;
++		rsp.auth_req |= SMP_AUTH_MITM;
+ 	}
+ 
+ 	key_size = min(req->max_key_size, rsp.max_key_size);

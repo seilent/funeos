@@ -10,6 +10,10 @@ if [ "${FUNEOS_WIFI_DEV:-}" = 1 ]; then
     run=${FUNEOS_WIFI_RUN:-$run}
     RESOLV_CONF=${FUNEOS_WIFI_RESOLV:-$RESOLV_CONF}
 fi
+if [ "$(cat "$run/udhcpc.pid" 2> /dev/null)" != "$PPID" ]; then
+    echo "udhcpc $PPID is gone, $1 not run"
+    exit 0
+fi
 [ -e $RESOLV_CONF ] || touch $RESOLV_CONF
 [ -n "$broadcast" ] && BROADCAST="broadcast $broadcast"
 [ -n "$subnet" ] && NETMASK="netmask $subnet"
@@ -20,11 +24,36 @@ drop() {
     rm -f $TMPFILE
 }
 
+resolv_lock() {
+    n=0
+    while ! mkdir "$run/resolv.lock" 2> /dev/null; do
+        n=$((n + 1))
+        if [ $n -gt 10 ]; then
+            p=$(cat "$run/resolv.lock/pid" 2> /dev/null)
+            if [ -n "$p" ]; then
+                case $(tr '\0' ' ' 2> /dev/null < "/proc/$p/cmdline") in
+                    *funeos-wifi/funeos-wifi* | *"${0##*/}"*) return 1 ;;
+                esac
+            fi
+            rm -rf "$run/resolv.lock"
+            mkdir "$run/resolv.lock" 2> /dev/null || return 1
+            break
+        fi
+        sleep 0.2
+    done
+    echo $$ > "$run/resolv.lock/pid"
+}
+
 case "$1" in
     deconfig)
         "$r/sbin/ifconfig" $interface up
         "$r/sbin/ifconfig" $interface 0.0.0.0
-        drop
+        if resolv_lock; then
+            drop
+            rm -rf "$run/resolv.lock"
+        else
+            echo "resolver lock held, the $interface lines stay"
+        fi
         rm -f "$run/lease"
         ;;
 
@@ -37,6 +66,15 @@ case "$1" in
             for i in $router ; do
                 "$r/sbin/route" add default gw $i dev $interface
             done
+        fi
+        if ! resolv_lock; then
+            echo "resolver lock held, $1 of $interface not written"
+            exit 0
+        fi
+        if [ "$(cat "$run/udhcpc.pid" 2> /dev/null)" != "$PPID" ]; then
+            rm -rf "$run/resolv.lock"
+            echo "udhcpc $PPID is gone, $1 of $interface not written"
+            exit 0
         fi
         drop
         if [ -n "$search" ]; then
@@ -54,6 +92,7 @@ case "$1" in
             echo "dns $dns"
             if [ -f "$run/net" ]; then cat "$run/net"; fi
         } > "$run/lease.tmp" && mv -f "$run/lease.tmp" "$run/lease"
+        rm -rf "$run/resolv.lock"
         echo "lease $1 $ip"
         ;;
 esac

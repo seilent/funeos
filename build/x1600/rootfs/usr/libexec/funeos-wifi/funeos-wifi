@@ -90,6 +90,7 @@ cs() {
 
 unlock() {
     [ $own = 1 ] && [ "$(cat "$lock/pid" 2>/dev/null)" = $$ ] && rm -rf "$lock"
+    [ "$(cat "$run/resolv.lock/pid" 2>/dev/null)" = $$ ] && rm -rf "$run/resolv.lock"
     own=0
 }
 
@@ -351,13 +352,33 @@ reap() {
     done
 }
 
+resolv_take() {
+    local i p
+    for i in 1 2 3 4 5 6 7 8 9 10 11; do
+        if mkdir "$run/resolv.lock" 2> /dev/null; then
+            echo $$ > "$run/resolv.lock/pid"
+            return 0
+        fi
+        [ $i = 11 ] || sleep 0.2
+    done
+    p=$(cat "$run/resolv.lock/pid" 2> /dev/null)
+    named "$p" "${script##*/}" && kill -9 "$p" 2> /dev/null
+    say "resolver lock held by ${p:-none} past 2 s, taken over"
+    rm -rf "$run/resolv.lock"
+    mkdir "$run/resolv.lock" 2> /dev/null || return 1
+    echo $$ > "$run/resolv.lock/pid"
+    return 0
+}
+
 drop() {
     local t
-    [ -f "$resolv" ] || return 0
-    grep -q "# wlan0\$" "$resolv" || return 0
-    t=$run/resolv.$$.tmp
-    { grep -v "# wlan0\$" "$resolv" > "$t" || [ $? = 1 ]; } && [ -f "$t" ] && cat "$t" > "$resolv"
-    rm -f "$t"
+    resolv_take || { say "drop: resolver lock not taken, the wlan0 lines stay"; return 0; }
+    if [ -f "$resolv" ] && grep -q "# wlan0\$" "$resolv"; then
+        t=$run/resolv.$$.tmp
+        { grep -v "# wlan0\$" "$resolv" > "$t" || [ $? = 1 ]; } && [ -f "$t" ] && cat "$t" > "$resolv"
+        rm -f "$t"
+    fi
+    rm -rf "$run/resolv.lock"
 }
 
 cmd_up() {
@@ -399,8 +420,8 @@ cmd_up() {
 cmd_down() {
     take 2 kill || true
     reap udhcpc wpa_supplicant
-    rm -f "$run"/ctrl/wlan0 "$run"/funeos-* "$run/lease" "$run/net"
     drop
+    rm -f "$run"/ctrl/wlan0 "$run"/funeos-* "$run/lease" "$run/net"
     "$r/sbin/ifconfig" wlan0 0.0.0.0 down 2> /dev/null
     rf 0
     power down || say "down: power down failed"

@@ -129,6 +129,16 @@ void TileCache::reload()
         svc_->clear_requests();
 }
 
+uint64_t TileCache::art_key(uint32_t album)
+{
+    ArtSource s;
+    uint64_t key = 0;
+    if (source(album, s))
+        for (uint64_t v : {s.id, (uint64_t)s.mtime, (uint64_t)s.size})
+            key = (key ^ v) * 0x100000001b3ull;
+    return key;
+}
+
 bool TileCache::source(uint32_t album, ArtSource& out)
 {
     auto it = sources_.find(album);
@@ -486,7 +496,7 @@ bool TileCache::svc_ready(const std::string& id, const std::string& ref, int px,
     SvcArtFile f;
     probe_svc_ = probe_svc_ || probe_;
     SvcArtState st = !svc_art_ || ref.empty() ? SvcArtState::Missed
-                     : probe_                 ? svc_art_->peek(id, ref, f)
+                     : probe_ || quiet_       ? svc_art_->peek(id, ref, f)
                                               : svc_art_->cover(id, ref, prio, frame_, f);
     if (state)
         *state = st;
@@ -602,7 +612,7 @@ CoverTile TileCache::cover(uint32_t track, int px, bool ask, const Image*& tile,
         return CoverTile::Ready;
     bool wait = pending_.count(this->key(src, px)) ||
                 (album.kind != ArtKind::None && album_for(src, px) && pending_.count(this->key(album, px)));
-    return wait ? CoverTile::Wait : CoverTile::None;
+    return wait || (probe_ && map_.find(this->key(src, px)) == map_.end()) ? CoverTile::Wait : CoverTile::None;
 }
 
 bool TileCache::first(uint32_t track, int px)
@@ -640,6 +650,16 @@ const Image* TileCache::fetch(const ArtSource& s, int px, const ArtSource* alt, 
             return nullptr;
         probe_gen_ = it->second.gen;
         return &it->second.img;
+    }
+    if (quiet_) {
+        if (failed)
+            *failed = it != map_.end() && !it->second.ok;
+        if (it == map_.end() && svc_ && pending_.find(k) == pending_.end() &&
+            ahead_room((size_t)px * px * sizeof(Pix) + 64, false)) {
+            pending_[k] = {s, alt ? *alt : ArtSource(), true, px};
+            svc_->request(s, px, alt, false);
+        }
+        return it != map_.end() && it->second.ok ? &it->second.img : nullptr;
     }
     if (it != map_.end()) {
         lru_.splice(lru_.begin(), lru_, it->second.lru);

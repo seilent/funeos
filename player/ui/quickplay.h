@@ -79,12 +79,12 @@ struct QpRec {
     CoverTile cover = CoverTile::Wait;
     uint32_t gen = 0;
     int border = 0;
-    bool shown = false, near = false, ok = true;
+    bool shown = false, ok = true;
 
     bool same_rest(const QpRec& o) const
     {
         return r.x0 == o.r.x0 && r.y0 == o.r.y0 && r.x1 == o.r.x1 && r.y1 == o.r.y1 && img == o.img && pix == o.pix &&
-               gen == o.gen && cover == o.cover && border == o.border && shown == o.shown && near == o.near;
+               gen == o.gen && cover == o.cover && border == o.border && shown == o.shown;
     }
     bool same(const QpRec& o) const { return same_rest(o) && look == o.look && ring == o.ring; }
 };
@@ -123,6 +123,11 @@ public:
     }
     void render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses, int rows);
     uint64_t stamp(int64_t now, pos64 off, bool presses, int rows);
+    bool render_page(Canvas& c, int top);
+    uint64_t page_stamp(int top, int rows) const;
+    bool page_owes(int top, int rows);
+    void page_ask(int top, int rows);
+    int content_rows() const;
     Rect panel() const;
     int border_reach() const;
     bool step(int64_t now);
@@ -135,17 +140,13 @@ public:
     Rect press_damage() const;
     int frame_reach() const;
     bool retrying() const { return retry_; }
-    bool art_near() const { return art_near_; }
-    void set_marks(bool near, bool retry)
-    {
-        art_near_ = near;
-        retry_ = retry;
-    }
+    void set_marks(bool retry) { retry_ = retry; }
     void set_art_room(std::function<bool(size_t)> f) { art_room_ = std::move(f); }
     void art_room(long kb)
     {
         if (kb < 0) {
             free_art("room");
+            page_keep_ = ArtKeep<Canvas::T>();
             art_ok_ = false;
         } else if (art_asked_) {
             art_ok_ = art_keep_.key || (art_keep_.pend == art_asked_ && !art_keep_.marks.empty()) ||
@@ -156,6 +157,7 @@ public:
     size_t art_kept() const { return art_keep_.rgb.capacity() * sizeof(Canvas::T) + art_keep_.cov.capacity(); }
     size_t drop_stale_art();
     const ArtKeep<Canvas::T>& art_keep() const { return art_keep_; }
+    const ArtKeep<Canvas::T>& page_keep() const { return page_keep_; }
     void shot_art_keep(bool on) { art_on_ = on; }
     void cancel()
     {
@@ -251,15 +253,16 @@ private:
     int hit(fx x, fx y) const;
     pos64 content_limit() const;
     bool focus_span(pos64& top, pos64& bottom) const;
-    void draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest, uint32_t gen, fx level);
+    void draw_scaled(Canvas& c, const Image& img, Rect r, uint32_t gen, fx level);
+    void page_art(Canvas& c, const Image& img, Rect r, uint32_t gen);
     void draw_heads(Canvas& c, int view);
-    uint64_t stamp_at(int64_t now, int view, bool presses, int rows, pos64 off, bool near);
+    uint64_t stamp_at(int64_t now, int view, bool presses, int rows, pos64 off);
     bool art_tile(int i) const;
     GlowRec glow_of(int i, fx level) const;
     std::vector<GlowRec> glows_;
     std::vector<Rect> glow_holes_;
     void free_art(const char* why);
-    CoverTile art_of(const QpTile& t, int side, const Image*& img, uint64_t& key);
+    CoverTile art_of(const QpTile& t, int side, const Image*& img, uint64_t& key) const;
     bool holds(int64_t now, bool active, bool hide_focus, pos64 off, int rows) const;
     void look_up(int64_t now, bool active, bool hide_focus, pos64 off, bool presses, int rows);
     void layout();
@@ -286,11 +289,11 @@ private:
     bool down_ = false, drag_ = false;
     fx down_x_ = 0, down_y_ = 0;
     int down_tile_ = -1;
-    bool art_near_ = false, retry_ = false;
+    bool retry_ = false;
     PressSlots press_;
     std::vector<QpRec> recs_;
     uint32_t layout_gen_ = 0;
-    ArtKeep<Canvas::T> art_keep_;
+    ArtKeep<Canvas::T> art_keep_, page_keep_;
     std::function<bool(size_t)> art_room_;
     uint32_t art_asked_ = 0, art_pressed_ = 0;
     size_t art_need_ = 0;

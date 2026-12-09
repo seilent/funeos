@@ -83,7 +83,6 @@ trait kHasFullScale 1
 trait kCtlRouteKept ""
 trait kGainDefault 0
 trait kPanNearMove 1
-trait kScrollNearMove 1
 trait kMipPan 1
 trait kWarpPrefetch 0
 trait kWarpRowWalk 0
@@ -272,7 +271,6 @@ trait kUsbMaker "fune"
 trait kSetupForm None
 trait kGlBufKb 0
 trait kGlUpSpans 0
-trait kQpPages 0
 trait kWebId 1061
 trait kSwapKeys 0
 trait kFourthKey 1

@@ -459,7 +459,6 @@ void Quickplay::look_up(int64_t now, bool active, bool hide_focus, pos64 off, bo
                 q.gen = 0;
         }
         q.pix = q.img ? q.img->mem.data() : nullptr;
-        q.near = t.section == kPlayingSection && q.img && board::kScrollNearMove && scrolling();
     }
 }
 
@@ -485,7 +484,6 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
         look_up(now, active, hide_focus, off, presses, rows);
     }
     bool ok = true;
-    art_near_ = false;
     glows_.clear();
     glow_holes_.clear();
     for (int i = 0; !waiting_ && i < count(); i++) {
@@ -514,7 +512,7 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
             }
             {
                 prof::Scope ps(prof::PlayArt);
-                draw_scaled(c, *q.img, r, board::kScrollNearMove && scrolling(), q.gen, level);
+                draw_scaled(c, *q.img, r, q.gen, level);
             }
         } else {
             prof::Scope ps(prof::PlayBase);
@@ -532,7 +530,7 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
     c.set_clip(keep);
 }
 
-CoverTile Quickplay::art_of(const QpTile& t, int side, const Image*& img, uint64_t& key)
+CoverTile Quickplay::art_of(const QpTile& t, int side, const Image*& img, uint64_t& key) const
 {
     CoverTile cover = CoverTile::Wait;
     img = nullptr;
@@ -577,13 +575,139 @@ void Quickplay::draw_heads(Canvas& c, int view)
     }
 }
 
+bool Quickplay::render_page(Canvas& c, int top)
+{
+    Scope scope(Fit::Kept, "qp");
+    int view = -top;
+    Rect band = c.clip();
+    draw_heads(c, view);
+    bool ok = true;
+    for (int i = 0; !waiting_ && i < count(); i++) {
+        int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i)) + view;
+        if (y >= band.y1 || y + side <= band.y0)
+            continue;
+        const QpTile& t = tiles_v_[i];
+        Rect r{x, y, x + side, y + side};
+        const Image* img = nullptr;
+        uint64_t key = 0;
+        tiles_.probe_begin();
+        CoverTile cover = art_of(t, side, img, key);
+        uint32_t gen = tiles_.probe_end();
+        ok = ok && (img || cover == CoverTile::None);
+        if (t.section != kPlayingSection) {
+            prof::Scope ps(prof::QpTiles);
+            ok = draw_art_tile(c, fonts_, img, cover == CoverTile::None, t.title, r, 0, role::boxCaption,
+                               tok::boxLines >> kFxBits) &&
+                 ok;
+        } else if (img) {
+            {
+                prof::Scope ps(prof::PlayBase);
+                draw_art_tile(c, nullptr, r, 0, tile_zoom(r, kOne));
+            }
+            prof::Scope ps(prof::PlayArt);
+            page_art(c, *img, r, gen);
+        } else {
+            prof::Scope ps(prof::PlayBase);
+            ok = draw_art_tile(c, fonts_, nullptr, cover == CoverTile::None, t.title, r, 0, role::boxCaption,
+                               tok::boxLinesPlaying >> kFxBits) &&
+                 ok;
+        }
+    }
+    return ok;
+}
+
+void Quickplay::page_art(Canvas& c, const Image& img, Rect r, uint32_t gen)
+{
+    uint32_t key = art_on_ && art_fill_ ? gen : 0;
+    if (key && page_keep_.key != key && page_keep_.pend != key && art_room_ &&
+        !art_room_((size_t)(r.x1 - r.x0) * (r.y1 - r.y0) * (sizeof(Canvas::T) + 1)))
+        key = 0;
+    if (!key && (page_keep_.key || page_keep_.pend))
+        page_keep_ = ArtKeep<Canvas::T>();
+    c.blit_bilinear(img, Rect64{r.x0 * 64, r.y0 * 64, r.x1 * 64, r.y1 * 64}, 256, &page_keep_, key);
+}
+
+int Quickplay::content_rows() const
+{
+    Scope scope(Fit::Kept, "qp");
+    return px64(content_limit() + tok::canvasH);
+}
+
+uint64_t Quickplay::page_stamp(int top, int rows) const
+{
+    Scope scope(Fit::Kept, "qp");
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+    mix(layout_gen_);
+    for (int i = 0; !waiting_ && i < count(); i++) {
+        int side = std_px(tile_side(i)), y = px64((pos64)tile_top(i)) - top;
+        if (y >= rows || y + side <= 0)
+            continue;
+        const QpTile& t = tiles_v_[i];
+        const Image* img = nullptr;
+        uint64_t key = 0;
+        tiles_.probe_begin();
+        art_of(t, side, img, key);
+        tiles_.probe_end();
+        mix((uint64_t)i);
+        mix(key);
+        if (!key && !t.service.empty() && (t.svc || t.section == kPlayingSection)) {
+            for (unsigned char ch : t.service)
+                mix(ch);
+            mix(0x100);
+            for (unsigned char ch : t.art)
+                mix(ch);
+        } else if (!key && t.album != kNone) {
+            mix(tiles_.art_key(t.album));
+        }
+    }
+    if (playing_ && top < px64((pos64)(section_top(kPlayingSection) + kPlayingSpan))) {
+        mix(playing_);
+        mix(paused_);
+    }
+    return h ? h : 1;
+}
+
+void Quickplay::page_ask(int top, int rows)
+{
+    Scope scope(Fit::Kept, "qp");
+    tiles_.quiet_begin();
+    for (int i = 0; !waiting_ && i < count(); i++) {
+        int side = std_px(tile_side(i)), y = px64((pos64)tile_top(i)) - top;
+        if (y >= rows || y + side <= 0)
+            continue;
+        const Image* img = nullptr;
+        uint64_t key = 0;
+        art_of(tiles_v_[i], side, img, key);
+    }
+    tiles_.quiet_end();
+}
+
+bool Quickplay::page_owes(int top, int rows)
+{
+    Scope scope(Fit::Kept, "qp");
+    for (int i = 0; !waiting_ && i < count(); i++) {
+        int side = std_px(tile_side(i)), y = px64((pos64)tile_top(i)) - top;
+        if (y >= rows || y + side <= 0)
+            continue;
+        const Image* img = nullptr;
+        uint64_t key = 0;
+        tiles_.probe_begin();
+        CoverTile cover = art_of(tiles_v_[i], side, img, key);
+        tiles_.probe_end();
+        if (!img && cover != CoverTile::None)
+            return true;
+    }
+    return false;
+}
+
 uint64_t Quickplay::stamp(int64_t now, pos64 off, bool presses, int rows)
 {
     Scope scope(Fit::Kept, "qp");
-    return stamp_at(now, px64(-off), presses, rows, off, board::kScrollNearMove && scrolling());
+    return stamp_at(now, px64(-off), presses, rows, off);
 }
 
-uint64_t Quickplay::stamp_at(int64_t now, int view, bool presses, int rows, pos64 off, bool near)
+uint64_t Quickplay::stamp_at(int64_t now, int view, bool presses, int rows, pos64 off)
 {
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
@@ -602,7 +726,6 @@ uint64_t Quickplay::stamp_at(int64_t now, int view, bool presses, int rows, pos6
     for (const std::string& s : hint_)
         text(s);
     mix((uint64_t)off);
-    mix(near);
     int b = px(tok::focus_border);
     for (int i = 0; !waiting_ && i < count(); i++) {
         int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i)) + view;
@@ -634,15 +757,8 @@ uint64_t Quickplay::stamp_at(int64_t now, int view, bool presses, int rows, pos6
     return h ? h : 1;
 }
 
-void Quickplay::draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest, uint32_t gen, fx level)
+void Quickplay::draw_scaled(Canvas& c, const Image& img, Rect r, uint32_t gen, fx level)
 {
-    if (nearest) {
-        double k = (double)(r.x1 - r.x0) / img.w;
-        const double fit[9] = {k, 0, (double)r.x0, 0, k, (double)r.y0, 0, 0, 1};
-        image_homography(img, Rect{0, 0, img.w, img.h}, c.surface(), c.clip().intersect(r), fit, true);
-        art_near_ = true;
-        return;
-    }
     uint32_t key = 0;
     bool press = level > 0;
     if (art_on_ && art_fill_) {
@@ -673,8 +789,11 @@ void Quickplay::draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest, u
 
 size_t Quickplay::drop_stale_art()
 {
+    size_t n = page_drop(page_keep_.rgb.data(), page_keep_.rgb.capacity() * sizeof(Canvas::T)) +
+               page_drop(page_keep_.cov.data(), page_keep_.cov.capacity());
+    page_keep_.key = page_keep_.pend = 0;
     if (waiting_ || (!art_keep_.key && !art_keep_.pend))
-        return 0;
+        return n;
     for (int i = 0; i < count(); i++) {
         const QpTile& t = tiles_v_[i];
         if (t.section != kPlayingSection)
@@ -685,11 +804,11 @@ size_t Quickplay::drop_stale_art()
         art_of(t, std_px(tile_side(i)), img, key);
         uint32_t gen = tiles_.probe_end();
         if (img && gen && (gen == art_keep_.key || gen == art_keep_.pend))
-            return 0;
+            return n;
         break;
     }
-    size_t n = page_drop(art_keep_.rgb.data(), art_keep_.rgb.capacity() * sizeof(Canvas::T)) +
-               page_drop(art_keep_.cov.data(), art_keep_.cov.capacity());
+    n += page_drop(art_keep_.rgb.data(), art_keep_.rgb.capacity() * sizeof(Canvas::T)) +
+         page_drop(art_keep_.cov.data(), art_keep_.cov.capacity());
     art_keep_.key = art_keep_.pend = 0;
     return n;
 }
@@ -853,7 +972,7 @@ bool Quickplay::step(int64_t now)
     return moved;
 }
 
-bool Quickplay::others_moving() const { return scroll_.moving() || drag_ || retry_ || art_near_; }
+bool Quickplay::others_moving() const { return scroll_.moving() || drag_ || retry_; }
 
 bool Quickplay::tile_moving(int64_t now) const { return press_.stale(now); }
 

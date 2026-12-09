@@ -111,7 +111,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160;
 
-inline constexpr std::array<GpuKeyDef, 40> kGpuIdDefs{{
+inline constexpr std::array<GpuKeyDef, 48> kGpuIdDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsSub, 1, false, GpuKind::Scratch},
@@ -132,6 +132,10 @@ inline constexpr std::array<GpuKeyDef, 40> kGpuIdDefs{{
     {kClsGlow, 1, false, GpuKind::Scratch},     {kClsGlow, 1, false, GpuKind::Scratch},
     {kClsGlow, 1, false, GpuKind::Scratch},     {kClsTileGlow, 1, false, GpuKind::Scratch},
     {kClsTileGlow, 1, false, GpuKind::Scratch}, {kClsScreen, 2, false, GpuKind::Master},
+    {kClsScreen, 1, false, GpuKind::Band},      {kClsScreen, 1, false, GpuKind::Band},
+    {kClsScreen, 1, false, GpuKind::Band},      {kClsScreen, 1, false, GpuKind::Band},
+    {kClsScreen, 1, false, GpuKind::Band},      {kClsScreen, 1, false, GpuKind::Band},
+    {kClsScreen, 1, false, GpuKind::Band},      {kClsScreen, 1, false, GpuKind::Band},
 }};
 constexpr int kGpuIdKey0 = kGpuLastKey + 1, kGpuKeys = kGpuLastKey + (int)kGpuIdDefs.size();
 
@@ -146,8 +150,6 @@ constexpr GpuKeyDef gpu_key_def(int key)
         if (key == kGpuNpMixFlatKey)
             return {kClsNpMixFlat, 2, false, GpuKind::Master};
     }
-    if (key >= gl::QpPage0 && key < gl::QpPage0 + board::kQpPages)
-        return {kClsScreen, 1, false, GpuKind::Band, (uint16_t)(kQpPage0 + (key - gl::QpPage0))};
     if (key >= gl::NpBd0 && key <= gl::NpBd5)
         return {kClsScreen, 1, false, GpuKind::Master, (uint16_t)(kNpBd0 + (key - gl::NpBd0)), true};
     if (key == gl::NpMix)
@@ -325,10 +327,6 @@ static_assert(gpu_painted_key(kTailToast) == gl::Toast && gpu_painted_key(kTailT
                   gpu_painted_key(kTailNpStatus) == gl::NpBar && gpu_painted_key(kNpBd0) == 0 &&
                   gpu_painted_key(1) == 0,
               "the painted keys name their layers");
-static_assert(board::kQpPages == 0 || (gpu_painted_key(kQpPage0) == gl::QpPage0 &&
-                                       gpu_painted_key(kQpPage0 + board::kQpPages - 1) == gl::Keys &&
-                                       gpu_key_def(gl::Keys).kind == GpuKind::Band),
-              "the page keys are the last keys and name their page layers");
 static_assert(gpu_master_key(kNpBd0 + kNpBds - 1) == gl::NpBd5 && gpu_master_key(kNpArt0 + kNpArts - 1) == gl::NpArt2 &&
                   gpu_master_key(kNpRest) == 0 && gl::NpBd5 - gl::NpBd0 + 1 == kNpBds &&
                   gl::NpArt2 - gl::NpArt0 + 1 == kNpArts,

@@ -102,7 +102,6 @@ constexpr bool kHasFullScale = false;
 constexpr const char* kCtlRouteKept = "";
 constexpr int kGainDefault = 3;
 constexpr bool kPanNearMove = true;
-constexpr bool kScrollNearMove = true;
 constexpr bool kMipPan = true;
 constexpr bool kWarpPrefetch = false;
 constexpr bool kWarpRowWalk = false;
@@ -374,7 +373,6 @@ constexpr uint32_t kGlBoard = kGlBoardA30;
 #endif
 constexpr GlLoss kGlLoss = GlLoss::End;
 constexpr int kGlUpSpans = 384;
-constexpr int kQpPages = 4;
 constexpr bool kGlProcAddr = false;
 
 }

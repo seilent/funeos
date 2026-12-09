@@ -511,11 +511,10 @@ bool GlBackend::make_room(int cls, int need, int tiers, int key)
                 return true;
         return std::find(ids.begin(), ids.end(), k) != ids.end();
     };
-    auto free_key = [&](int k, int tier, bool yield = false) {
-        return k != key && table_.bound(k) && gpu_key_def(k).cls == cls && !resident(k) && !keep(k) &&
-               (yield || !pinned(k)) && !table_.sampled(k, done) &&
-               std::find(victims.begin(), victims.end(), k) == victims.end() && !(tier == 2 && warm(k)) &&
-               !(warm_bind_ && recs_[(size_t)k].used == frame_);
+    auto free_key = [&](int k, int tier) {
+        return k != key && table_.bound(k) && gpu_key_def(k).cls == cls && !resident(k) && !keep(k) && !pinned(k) &&
+               !table_.sampled(k, done) && std::find(victims.begin(), victims.end(), k) == victims.end() &&
+               !(tier == 2 && warm(k)) && !(warm_bind_ && recs_[(size_t)k].used == frame_);
     };
     for (int tier = 2; tier <= tiers && have < need; tier++)
         while (have < need) {
@@ -556,18 +555,10 @@ bool GlBackend::make_room(int cls, int need, int tiers, int key)
             victims.push_back(best);
             have += recs_[(size_t)best].n;
         }
-    for (size_t i = 0; tiers >= 3 && have < need && !pinned(key) && i < pins_.size(); i++)
-        if (gpu_key_def(pins_[i]).kind == GpuKind::Band && free_key(pins_[i], 3, true)) {
-            victims.push_back(pins_[i]);
-            have += recs_[(size_t)pins_[i]].n;
-        }
     if (have < need)
         return false;
-    for (int v : victims) {
-        if (pinned(v))
-            log_info("funeos: gl pin yield key %d to key %d\n", v, key);
+    for (int v : victims)
         evict(v, key);
-    }
     return true;
 }
 

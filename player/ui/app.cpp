@@ -1400,7 +1400,7 @@ void App::peek_slices(int64_t now, bool all)
             r.stage = 1;
             r.row = 0;
             r.sig = sig;
-            r.retry = r.near = false;
+            r.retry = false;
             if (peek_decays_)
                 r.ns[3] = peek_cost_was_;
             peek_decays_ = 0;
@@ -1433,7 +1433,6 @@ void App::peek_slices(int64_t now, bool all)
                     qp_layer_render(now, false, qp_.offset(), true, b);
                 }
                 r.retry = r.retry || qp_.retrying();
-                r.near = r.near || qp_.art_near();
                 r.row = b.y1;
                 if (r.row >= kPortraitH) {
                     level_start(qp1_, panel, peek_mask(qpl_) != nullptr, qp_key(peek_mask(qpl_)), r.done);
@@ -1449,7 +1448,7 @@ void App::peek_slices(int64_t now, bool all)
                     (all || whole || (r.row > 0 && r.row + rows >= peek_sprite_.r.y1 - peek_sprite_.r.y0))) {
                     r.stage = 1;
                     r.row = 0;
-                    r.retry = r.near = false;
+                    r.retry = false;
                     continue;
                 }
                 MipLayer l{mip_view(qpl_.surface(), peek_mask(qpl_), panel, qp_key(peek_mask(qpl_))), mip_view(qp1_)};
@@ -1468,7 +1467,7 @@ void App::peek_slices(int64_t now, bool all)
                 r.row = std::min(to, h);
                 r.rows = peek_side_on_ ? 0 : std::max(1, r.row);
                 if (r.row >= h) {
-                    qp_.set_marks(r.near, r.retry);
+                    qp_.set_marks(r.retry);
                     peek_stale_ = r.retry;
                     peek_sig_ = r.retry ? 0 : r.sig;
                     peek_tried_ = r.retry ? r.sig : 0;
@@ -4364,8 +4363,6 @@ int App::rest_keys(uint16_t* keys, int cap, Phase ph) const
             add(k);
         if (warmed_on_)
             add(gl::MvB0);
-        for (int k = 0; k < board::kQpPages; k++)
-            add(gl::QpPage0 + k);
     }
     for (int k = gl::HudStatic; k <= gl::AdjLines; k++)
         add(k);
@@ -4394,8 +4391,8 @@ void App::gpu_ahead(Presenter& p)
         nav_land();
         return;
     }
-    uint16_t keys[gl::TileGlow1 + 6 + board::kQpPages];
-    backend_.warm(fd::Warm::Rest, keys, rest_keys(keys, gl::TileGlow1 + 6 + board::kQpPages, phase_));
+    uint16_t keys[gl::TileGlow1 + 6];
+    backend_.warm(fd::Warm::Rest, keys, rest_keys(keys, gl::TileGlow1 + 6, phase_));
     if (over_lag()) {
         over_ahead();
         return;
@@ -14046,7 +14043,7 @@ bool App::qp_back()
             if (peek_run_.stage) {
                 peek_run_.stage = 1;
                 peek_run_.row = 0;
-                peek_run_.retry = peek_run_.near = false;
+                peek_run_.retry = false;
             }
         }
         if (lent_mask_ && phase_ == Phase::Home && !move_.live() && !saver_.visible(now_) && !np_mask_due(now_))
@@ -25992,6 +25989,7 @@ void App::tick_at(int64_t now)
         scheme_switch(scheme_want_);
     page_rest(now);
     np_under_warm();
+    qp_page_tick();
     rest_tick_ = !pan_moving_ && !pan_drag_ && !(animating() && !(rest_wait_ && !rest_busy(top(), now)));
 #ifdef FD_GL
     np_.set_covers_ahead(ahead_on_ && phase_ == Phase::Np && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_);
@@ -27743,12 +27741,11 @@ struct App::DrawMarks {
     PressGlow glow, back;
     DrawMark m;
     PageId id = PageId::Hub;
-    bool page, retry, owed, rescan, qp_near, qp_retry;
+    bool page, retry, owed, rescan, qp_retry;
 
     explicit DrawMarks(App& app)
         : a(app), was(Press::marks), glow(app.home_glow_), back(app.home_back_glow_), page(!app.stack_.empty()),
-          retry(app.retry_), owed(app.watermark_owed_), rescan(app.rescan_drawn_), qp_near(app.qp_.art_near()),
-          qp_retry(app.qp_.retrying())
+          retry(app.retry_), owed(app.watermark_owed_), rescan(app.rescan_drawn_), qp_retry(app.qp_.retrying())
     {
         Press::marks = &presses;
         if (page) {
@@ -27773,7 +27770,7 @@ struct App::DrawMarks {
         } else {
             a.home_glow_ = glow;
             a.home_back_glow_ = back;
-            a.qp_.set_marks(qp_near, qp_retry);
+            a.qp_.set_marks(qp_retry);
         }
     }
     DrawMarks(const DrawMarks&) = delete;
@@ -28808,6 +28805,10 @@ void App::mem_regions(std::vector<MemRegion>& out) const
     mem_region(out, std::string("qp.artkeep") + ktag, keep.rgb);
     mem_region(out, std::string("qp.artkeep.cov") + ktag, keep.cov);
     mem_region(out, "qp.artkeep.marks", keep.marks);
+    const ArtKeep<Canvas::T>& pk = qp_.page_keep();
+    mem_region(out, "qp.pagekeep", pk.rgb);
+    mem_region(out, "qp.pagekeep.cov", pk.cov);
+    mem_region(out, "qp.pagekeep.marks", pk.marks);
     mem_region(out, "np_alpha", np_alpha_);
     mem_region(out, "var_alpha", var_alpha_);
     if (const Image* m = np_.shot_mix())
@@ -30131,10 +30132,173 @@ bool App::HomeSrc::rects(uint16_t id, const Rect*& out, int& n) const
     return true;
 }
 
+bool App::qp_t8() const
+{
+    return phase_ == Phase::NpExit && move_.live() && move_.kind() == MoveKind::T8 && mv_.to_home && qp_front_;
+}
+
+int App::qp_view_top() const
+{
+    Scope scope(Fit::Kept, "qp");
+    return -px64(-qp_.offset());
+}
+
+int App::qp_pages() const { return (qp_.content_rows() + kPortraitH - 1) / kPortraitH; }
+
+int App::qp_page_rows(int p) const { return std::clamp(qp_.content_rows() - p * kPortraitH, 0, kPortraitH); }
+
+int App::qp_page_of(uint16_t id) const
+{
+    int b = qp_win_.base, p = b + ((id - kQpPage0 - b) % kQpPageIds + kQpPageIds) % kQpPageIds;
+    return layer_in(LayerBlock::QpPage, id) && p < qp_pages() ? p : -1;
+}
+
+uint32_t App::qp_page_ver(int p) const
+{
+    auto mix = [](uint64_t h, std::initializer_list<uint64_t> vs) {
+        for (uint64_t v : vs)
+            h = (h ^ v) * 1099511628211ull;
+        return h;
+    };
+    uint64_t base = mix(1469598103934665603ull,
+                        {(uint64_t)qp_gen_, (uint64_t)qp_.layout_gen(), (uint64_t)palette(ui_scheme()).bg}),
+             key = mix(base, {tiles_.rev(), tiles_.gen()});
+    if (key != qp_vers_key_) {
+        qp_vers_key_ = key;
+        qp_vers_.assign((size_t)std::max(qp_pages(), 0), 0);
+    }
+    if (p < 0 || p >= (int)qp_vers_.size())
+        return 0;
+    uint32_t& v = qp_vers_[(size_t)p];
+    if (!v) {
+        uint64_t stamp = qp_.page_stamp(p * kPortraitH, qp_page_rows(p)),
+                 redo = base == qp_redo_base_ && p < (int)qp_redo_.size() ? qp_redo_[(size_t)p] : 0,
+                 h = mix(base, {(uint64_t)p, stamp, redo});
+        v = (uint32_t)(h ^ h >> 32);
+        v = v ? v : 1;
+    }
+    return v;
+}
+
+int App::qp_page_wants(uint16_t* ids, int cap) const
+{
+    int pages = qp_pages(), n = 0, b = qp_win_.base, dir = qp_win_.dir;
+    if (pages <= 0)
+        return 0;
+    int top = qp_view_top(), first = std::clamp(top < 0 ? 0 : top / kPortraitH, 0, pages - 1),
+        last = std::clamp((top + kPortraitH - 1) / kPortraitH, first, pages - 1);
+    auto add = [&](int p) {
+        uint16_t id = (uint16_t)(kQpPage0 + p % kQpPageIds);
+        if (p >= b && p < std::min(b + (int)kQpPageIds, pages) && n < cap && std::find(ids, ids + n, id) == ids + n)
+            ids[n++] = id;
+    };
+    for (int p = dir > 0 ? first : last; p >= first && p <= last; p += dir)
+        add(p);
+    if (qp_.scrolling() && !qp_t8()) {
+        int end = 0;
+        {
+            Scope scope(Fit::Kept, "qp");
+            end = -px64(-qp_.scroll().rest());
+        }
+        int reach = dir > 0 ? (end + kPortraitH - 1) / kPortraitH + 1 : (end < 0 ? 0 : end / kPortraitH) - 1;
+        for (int p = dir > 0 ? last + 1 : first - 1; dir > 0 ? p <= reach : p >= reach; p += dir)
+            add(p);
+        add(dir > 0 ? first - 1 : last + 1);
+        return n;
+    }
+    for (int d = 1; d <= 2; d++) {
+        add(dir > 0 ? last + d : first - d);
+        add(dir > 0 ? first - d : last + d);
+    }
+    return n;
+}
+
+void App::qp_page_owe(int p)
+{
+    if (p < 0)
+        return;
+    if ((int)qp_owed_.size() <= p)
+        qp_owed_.resize((size_t)p + 1, 0);
+    qp_owed_[(size_t)p] = (uint8_t)(1 | (fonts_.faces_ready() ? 0 : 2));
+}
+
+void App::qp_page_tick()
+{
+    const Scroll& s = qp_.scroll();
+    int top = qp_view_top();
+    QpWin& w = qp_win_;
+    if (s.moving()) {
+        int64_t d = s.flinging() ? s.velocity() : (int64_t)(s.target() - qp_.offset());
+        w.dir = d < 0 ? -1 : d > 0 ? 1 : w.dir;
+        w.turn = top;
+    } else if (qp_.scrolling()) {
+        if ((top - w.turn) * w.dir > 0) {
+            w.turn = top;
+        } else if ((w.turn - top) * w.dir >= kPortraitH / 4) {
+            w.dir = -w.dir;
+            w.turn = top;
+        }
+    }
+    qp_window();
+    uint64_t base = 1469598103934665603ull;
+    for (uint64_t v : {(uint64_t)qp_gen_, (uint64_t)qp_.layout_gen(), (uint64_t)palette(ui_scheme()).bg})
+        base = (base ^ v) * 1099511628211ull;
+    if (base != qp_redo_base_) {
+        qp_redo_base_ = base;
+        qp_redo_.clear();
+        qp_owed_.clear();
+    }
+    for (int p = 0; p < (int)qp_owed_.size() && fonts_.faces_ready() && !fonts_.owes(); p++) {
+        if (!qp_owed_[(size_t)p] || qp_.page_owes(p * kPortraitH, qp_page_rows(p)))
+            continue;
+        if ((int)qp_redo_.size() <= p)
+            qp_redo_.resize((size_t)p + 1, 0);
+        qp_redo_[(size_t)p]++;
+        qp_owed_[(size_t)p] = 0;
+        qp_vers_key_ = 0;
+        log_info("funeos: qp page %d owed paints again, redo %u\n", p, qp_redo_[(size_t)p]);
+    }
+    bool on = phase_ == Phase::Home || qp_t8();
+    if (on || qp_warm_on_) {
+        uint16_t ids[kQpPageIds];
+        int n = on ? qp_page_wants(ids, kQpPageIds) : 0;
+        backend_.warm_layers(fd::WarmBy::QpPages, s.flinging() ? fd::Warm::Move : fd::Warm::Rest, &home_src_, ids, n);
+        bool asks = backend_.warm_owed() ||
+                    std::any_of(qp_owed_.begin(), qp_owed_.end(), [](uint8_t o) { return o != 0; });
+        for (int i = 0, asked = 0; asks && i < n && asked < 2; i++) {
+            int p = qp_page_of(ids[i]);
+            bool owed = p >= 0 && p < (int)qp_owed_.size() && qp_owed_[(size_t)p];
+            if (p < 0 || (!owed && backend_.layer_whole(ids[i], qp_page_ver(p))))
+                continue;
+            qp_.page_ask(p * kPortraitH, qp_page_rows(p));
+            asked++;
+        }
+    }
+    qp_warm_on_ = on;
+}
+
+void App::qp_window()
+{
+    int top = qp_view_top(), pages = qp_pages(),
+        first = std::clamp(top < 0 ? 0 : top / kPortraitH, 0, std::max(pages - 1, 0)),
+        last = std::clamp((top + kPortraitH - 1) / kPortraitH, first, std::max(pages - 1, 0));
+    qp_win_.base = std::clamp(qp_win_.dir > 0 ? first - 2 : last - 5, 0, std::max(0, pages - (int)kQpPageIds));
+}
+
 bool App::HomeSrc::extent(uint16_t id, PaintedExt& e) const
 {
     const App& a = *app;
     Scope scope(Fit::Std, "home");
+    if (layer_in(LayerBlock::QpPage, id)) {
+        int p = a.qp_page_of(id);
+        if (p < 0)
+            return false;
+        e.r = {0, 0, a.qp_.panel().x1, a.qp_page_rows(p)};
+        e.version = a.qp_page_ver(p);
+        e.gen = (uint32_t)p + 1;
+        e.bind = PaintedBind::Band;
+        return true;
+    }
     int view = a.home_view_px();
     e.bind = PaintedBind::Whole;
     if (id == kLayerPeek) {
@@ -30190,6 +30354,17 @@ Painted App::HomeSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
     PaintedExt e;
     if (!extent(id, e) || e.version != v)
         return Painted::Gone;
+    if (layer_in(LayerBlock::QpPage, id)) {
+        int pg = p.qp_page_of(id);
+        if (ox != 0)
+            return Painted::Gone;
+        c.ground(c.clip(), flat_ground(c, ui_scheme()));
+        uint32_t owe = p.fonts_.owed_epoch(), deferred = p.fonts_.deferrals();
+        if (!p.qp_.render_page(c, pg * kPortraitH - oy) || p.fonts_.owed_epoch() != owe ||
+            p.fonts_.deferrals() != deferred)
+            p.qp_page_owe(pg);
+        return Painted::Done;
+    }
     if (id == kLayerPeek) {
         p.draw_home_peek(c, p.drawn_at_, a, ox, oy);
         return Painted::Done;
@@ -31642,7 +31817,7 @@ void App::front_marks(int64_t now)
     pan_ring();
     qp_.look_ahead(now, true, false);
     qp_.presses_shown(now);
-    qp_.set_marks(false, false);
+    qp_.set_marks(false);
 }
 
 void App::front_snapped(int64_t at, const char* why, bool pixels)
@@ -33011,13 +33186,10 @@ void App::np_page_step(Presenter&)
 
 void App::gpu_pins()
 {
-    uint16_t keys[1 + board::kQpPages];
+    uint16_t keys[1];
     int n = 0;
-    bool t8 = phase_ == Phase::NpExit && move_.live() && move_.kind() == MoveKind::T8 && mv_.to_home && qp_front_;
     if (gpu_p_ && phase_ == Phase::Np && !move_.live() && stack_.size() <= 1)
         keys[n++] = (uint16_t)gl::MvB0;
-    for (int k = 0; gpu_p_ && (phase_ == Phase::Home || t8) && k < board::kQpPages; k++)
-        keys[n++] = (uint16_t)(gl::QpPage0 + k);
     backend_.pin(keys, n);
 }
 

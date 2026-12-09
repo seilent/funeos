@@ -329,9 +329,9 @@ static_assert(layer_in(LayerBlock::Np, kNpBd0) && layer_in(LayerBlock::Np, kNpVa
                   layer_in(LayerBlock::Tail, kTailNpTicks) && layer_in(LayerBlock::Tail, kTailNpStatus) &&
                   layer_in(LayerBlock::Tail, kTailNpShade),
               "the Now Playing layers sit in the Np block, its time and status layers in the Tail block");
-static_assert(layer_ids(LayerBlock::QpPage).first == kQpPage0 && layer_ids(LayerBlock::QpPage).count == kQpPageIds &&
-                  board::kQpPages <= kQpPageIds,
-              "the Quickplay page layers sit in the QpPage block, one per page key");
+static_assert(layer_ids(LayerBlock::QpPage).first == kQpPage0 &&
+                  layer_ids(LayerBlock::QpPage).count == kQpPageIds,
+              "the Quickplay page layers sit in the QpPage block");
 static_assert(layer_ids(LayerBlock::Hud).first == op_ids(OpFamily::Hud).first &&
                   layer_ids(LayerBlock::Hud).count == op_ids(OpFamily::Hud).count,
               "the HUD layers are the HUD op ids");
@@ -3412,6 +3412,19 @@ private:
         bool retained(const Op& o, RetainedOps& out) const override;
 #endif
     };
+    struct QpWin {
+        int base = 0, dir = 1, turn = 0;
+    };
+    bool qp_t8() const;
+    int qp_view_top() const;
+    int qp_pages() const;
+    int qp_page_rows(int p) const;
+    int qp_page_of(uint16_t id) const;
+    uint32_t qp_page_ver(int p) const;
+    int qp_page_wants(uint16_t* ids, int cap) const;
+    void qp_page_owe(int p);
+    void qp_page_tick();
+    void qp_window();
     struct AppSrc : FrameSources {
         const App& app;
         const FrameSources& ops;
@@ -5495,6 +5508,13 @@ private:
     int peek_drawn_ = -1, ring_drawn_ = -1;
     Sprite peek_sprite_, menu_sprite_, peek_side_;
     HomeSrc home_src_;
+    QpWin qp_win_;
+    mutable std::vector<uint32_t> qp_vers_;
+    mutable uint64_t qp_vers_key_ = 0;
+    std::vector<uint32_t> qp_redo_;
+    std::vector<uint8_t> qp_owed_;
+    uint64_t qp_redo_base_ = 0;
+    bool qp_warm_on_ = false;
     std::vector<Rec> paint_recs_;
     uint32_t peek_ver_ = 0, mark_ver_ = 0;
     std::vector<uint32_t> item_ver_;
@@ -5523,7 +5543,7 @@ private:
         int stage = 0, row = 0, done = 0, rows = 0;
         uint64_t sig = 0;
         uint32_t gen = 0;
-        bool retry = false, near = false, owed = false, kept = false;
+        bool retry = false, owed = false, kept = false;
         int64_t ns[4] = {};
     } peek_run_, menu_run_, qp_run_;
     struct WarmBands {

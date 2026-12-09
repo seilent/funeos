@@ -2029,6 +2029,8 @@ Pix* window_px(FrameScratch& sc, FrameScratch::Window& w)
 
 uint8_t* window_mask(FrameScratch& sc, FrameScratch::Window& w)
 {
+    if (w.opaque)
+        return nullptr;
     return w.place == FrameScratch::kOwnPlace ? w.m.data() : sc.lent[w.place].mask + w.at;
 }
 
@@ -2058,7 +2060,8 @@ bool window_move(FrameScratch& sc, FrameScratch::Window& w, Rect s)
         size_t width = (size_t)(w.r.x1 - w.r.x0), from = (size_t)(k0 - w.y0) * width, to = (size_t)(k0 - y0) * width;
         size_t n = (size_t)(k1 - k0) * width;
         std::memmove(window_px(sc, w) + to, window_px(sc, w) + from, n * sizeof(Pix));
-        std::memmove(window_mask(sc, w) + to, window_mask(sc, w) + from, n);
+        if (uint8_t* m = window_mask(sc, w))
+            std::memmove(m + to, m + from, n);
         sc.win_moved += (uint32_t)(k1 - k0);
         if (y0 < w.y0)
             g1 = k0;
@@ -2082,7 +2085,7 @@ bool window_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, Rect s, cons
     if (!sc.windows_on || !window_kind(e))
         return false;
     FrameScratch::Window* w = sc.window(q.layer);
-    if (w && (w->gen != e.gen || !same_rect(w->r, e.r))) {
+    if (w && (w->gen != e.gen || !same_rect(w->r, e.r) || w->opaque != e.opaque)) {
         sc.window_drop(q.layer);
         w = nullptr;
     }
@@ -2106,8 +2109,8 @@ bool window_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, Rect s, cons
         sc.window_drop(q.layer);
         return true;
     }
-    LayerRef lr{surface_of(window_px(sc, *w), w->r.x1 - w->r.x0, w->n), window_mask(sc, *w), 0, LayerFmt::Masked,
-                w->r.x0, w->y0};
+    LayerRef lr{surface_of(window_px(sc, *w), w->r.x1 - w->r.x0, w->n), window_mask(sc, *w), 0,
+                w->opaque ? LayerFmt::Opaque : LayerFmt::Masked, w->r.x0, w->y0};
     Op p = q;
     p.src = s;
     quad_px(p, lr, t, oc, tone_of(p, sc));
@@ -2790,23 +2793,25 @@ FrameScratch::Window* window_place(FrameScratch& sc, uint16_t layer, const Paint
     w.gen = e.gen;
     w.version = e.version;
     w.epoch = e.epoch;
+    w.opaque = e.opaque;
     w.y0 = w.p0 = y0;
     w.n = n;
     w.p1 = y0 + n;
     if (own) {
         w.place = FrameScratch::kOwnPlace;
         w.px.resize(need);
-        w.m.resize(need);
+        if (!e.opaque)
+            w.m.resize(need);
     } else {
         for (int p : {2, 0, 1}) {
             const FramePlane& l = sc.lent[p];
-            if (!l.px || !l.mask || sc.lent_used[p] || (frame && !sc.lent_ok[p]))
+            if (!l.px || (!l.mask && !e.opaque) || sc.lent_used[p] || (frame && !sc.lent_ok[p]))
                 continue;
             size_t end = 0;
             for (const FrameScratch::Window& o : sc.windows)
                 if (o.place == p)
                     end = std::max(end, o.at + (size_t)(o.r.x1 - o.r.x0) * (size_t)o.n);
-            if (end + need <= std::min(l.bytes / sizeof(Pix), l.mask_bytes)) {
+            if (end + need <= (e.opaque ? l.bytes / sizeof(Pix) : std::min(l.bytes / sizeof(Pix), l.mask_bytes))) {
                 w.place = p;
                 w.at = end;
                 break;
@@ -2838,9 +2843,12 @@ Painted window_paint(FrameScratch& sc, FrameScratch::Window& w, const FrameSourc
     int y1 = rows >= w.p1 - w.p0 ? w.p1 : w.p0 + rows, width = w.r.x1 - w.r.x0, done = y1 - w.p0;
     size_t off = (size_t)(w.p0 - w.y0) * (size_t)width, n = (size_t)done * (size_t)width;
     Pix* px = window_px(sc, w) + off;
-    uint8_t* m = window_mask(sc, w) + off;
+    uint8_t* m = window_mask(sc, w);
     std::fill_n(px, n, Pix{});
-    std::fill_n(m, n, 0);
+    if (m) {
+        m += off;
+        std::fill_n(m, n, 0);
+    }
     Surface ws = surface_of(px, width, done);
     Canvas c(ws, m);
     Painted r = src.content(w.layer, w.version, c, -w.r.x0, -w.p0, 256);

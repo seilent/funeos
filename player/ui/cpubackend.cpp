@@ -191,7 +191,7 @@ void CpuBackend::place(const WarmSet& s, uint16_t id)
         return o.owner == Warm::Press && std::find(o.ids.begin(), o.ids.end(), id) != o.ids.end();
     });
     int h = e.r.y1 - e.r.y0, n = press ? h : std::min(h, kPortraitH), y0 = std::clamp(0, e.r.y0, e.r.y1 - n);
-    if (w && (w->gen != e.gen || !same_rect(w->r, e.r) || w->n != n ||
+    if (w && (w->gen != e.gen || !same_rect(w->r, e.r) || w->n != n || w->opaque != e.opaque ||
               (w->place == FrameScratch::kOwnPlace) != e.resident)) {
         sc_.window_drop(id);
         w = nullptr;
@@ -201,13 +201,13 @@ void CpuBackend::place(const WarmSet& s, uint16_t id)
     size_t need = (size_t)(e.r.x1 - e.r.x0) * (size_t)n;
     for (int p : {2, 0, 1}) {
         const FramePlane& l = sc_.lent[p];
-        if (w || e.resident || !l.px || !l.mask || sc_.lent_used[p])
+        if (w || e.resident || !l.px || (!l.mask && !e.opaque) || sc_.lent_used[p])
             continue;
         size_t end = 0;
         for (const FrameScratch::Window& o : sc_.windows)
             if (o.place == p && o.warm)
                 end = std::max(end, o.at + (size_t)(o.r.x1 - o.r.x0) * (size_t)o.n);
-        if (end + need > std::min(l.bytes / sizeof(Pix), l.mask_bytes))
+        if (end + need > (e.opaque ? l.bytes / sizeof(Pix) : std::min(l.bytes / sizeof(Pix), l.mask_bytes)))
             continue;
         for (size_t i = sc_.windows.size(); i-- > 0;)
             if (sc_.windows[i].place == p && !sc_.windows[i].warm)
@@ -241,7 +241,7 @@ void CpuBackend::rest_step(int64_t spare)
                 PaintedExt e;
                 if (!w || !w->warm || !s.src->extent(id, e))
                     continue;
-                if (w->gen != e.gen || !same_rect(w->r, e.r)) {
+                if (w->gen != e.gen || !same_rect(w->r, e.r) || w->opaque != e.opaque) {
                     sc_.window_drop(id);
                     place(s, id);
                     if (!(w = sc_.window(id)))
@@ -272,7 +272,8 @@ bool CpuBackend::warm_owed() const
             const FrameScratch::Window* w = sc_.window(id);
             PaintedExt e;
             if (w && w->warm &&
-                (window_owes(*w) || (s.src->extent(id, e) && (e.version != w->version || e.epoch != w->epoch))))
+                (window_owes(*w) ||
+                 (s.src->extent(id, e) && (e.version != w->version || e.epoch != w->epoch || e.opaque != w->opaque))))
                 return true;
         }
     return false;
@@ -287,7 +288,7 @@ bool CpuBackend::layer_whole(uint16_t layer, uint32_t version) const
         return false;
     for (const WarmSet& s : sets_)
         if (PaintedExt e; std::find(s.ids.begin(), s.ids.end(), layer) != s.ids.end() && s.src->extent(layer, e))
-            return e.epoch == w->epoch;
+            return e.epoch == w->epoch && e.opaque == w->opaque;
     return true;
 }
 

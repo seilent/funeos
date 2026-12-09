@@ -87,10 +87,7 @@ public:
     bool step(int64_t now);
     bool animating(int64_t now) const;
     bool stale(int64_t now) const { return animating(now) || animating(drawn_at_); }
-    bool rest_busy(int64_t now) const
-    {
-        return stale(now) || glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now) || eq_.press_live(now);
-    }
+    bool rest_busy(int64_t now) const;
     Thumb rest_thumb(int64_t now) { return thumb(now); }
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;
@@ -139,6 +136,7 @@ public:
 private:
     void build(int64_t now);
     bool unavailable(int64_t now) const;
+    bool shell_busy(int64_t now) const;
     Act eq_event(const Event& e, int64_t now);
     void move_row(int to, int64_t now);
     int row_hit(fx x, fx y) const;

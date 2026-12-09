@@ -81,13 +81,41 @@ public:
     {
         touch_list_ = touch_down_ = false;
         lit_.up();
-        dirty_ = glow_.off() || dirty_;
+        press_dirty_ = glow_.off() || press_dirty_;
     }
     void cancel_touch();
     void key_down(int64_t now);
     void key_up();
     int64_t press_due(int64_t now) const { return glow_.due(now); }
-    bool press_live(int64_t now) const { return glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now); }
+    bool press_stale(int64_t now) const
+    {
+        return press_dirty_ || glow_.moving(now) || back_glow_.moving(now) || lit_.on(lit_.row, now) != lit_drawn_;
+    }
+    bool rest_busy(int64_t now, int64_t drawn_at) const;
+    bool press_served(int64_t now) const;
+    void mark(int64_t now);
+    int focus_row() const { return list_.focus_row(); }
+    bool focus_moving(int64_t now) const { return list_.focus_moving(now); }
+    int prev_row() const { return list_.prev_row(); }
+    PressGlow& glow_at(int k) { return k ? back_glow_ : glow_; }
+    bool lit_on(int row, int64_t now) const { return lit_.on(row, now); }
+    fx row_alpha(int row, int64_t now, fx focused, fx other) const { return list_.row_alpha(row, now, focused, other); }
+    Rect row_rect(int i, int pad) const { return list_.row_rect(i, pad); }
+    int row_px(int i) const { return list_.row_px(i); }
+    int row_count() const { return (int)rows_.v.size(); }
+    uint32_t gen() const { return list_.gen(); }
+    Rect body() const;
+    fx row_dim(int i, int64_t now) const;
+    uint64_t row_stamp(int i) const;
+    void row_parts(int i, int top, SettingsParts& p, const LineBox& box = {}) const;
+    void rows_rest(int64_t now);
+    void press_rows(int64_t now, HeldRows& out) const;
+    void set_rest_step(int row, bool lit, int hide)
+    {
+        step_row_ = row;
+        step_lit_ = lit;
+        hide_whole_ = hide;
+    }
     void set_rest(bool on)
     {
         rest_ = on;
@@ -98,8 +126,8 @@ public:
         if (list_.to_top(now))
             dirty_ = true;
     }
-    bool dirty() const { return dirty_; }
-    void drawn() { dirty_ = false; }
+    bool dirty() const { return dirty_ || press_dirty_; }
+    void drawn() { dirty_ = press_dirty_ = false; }
     bool editing() const { return editing_; }
     bool stale() const { return store_ && (store_->rev() != rev_ || store_->levels_rev() != levels_rev_); }
     const std::string& peak_line() const { return peak_line_; }
@@ -130,6 +158,17 @@ private:
     bool resize(bool add, int64_t now);
     bool enter_new(const std::vector<uint64_t>& was, int64_t now);
     bool draw_row(Canvas& c, int i, int top, int64_t now, bool focused);
+    struct Geo {
+        std::vector<std::string> tl;
+        TextStyle ts, vs;
+        std::string lines[2];
+        int x64 = 0, right64 = 0, tbase = 0, tpitch = 0, base = 0, slot_x = 0, h = 0;
+        int bases[2] = {};
+        Rect gc;
+    };
+    void geo(const ERow& r, int top, int shift, bool edit, Geo& g) const;
+    fx dim_of(const ERow& r, int64_t now) const;
+    void touch_rows(HeldRows& out, int64_t now) const;
 
     Fonts& fonts_;
     EqStore* store_ = nullptr;
@@ -153,7 +192,10 @@ private:
     bool touch_list_ = false, touch_down_ = false;
     LitRow lit_;
     PressGlow glow_, back_glow_;
-    bool key_glow_ = false, rest_ = false;
+    bool key_glow_ = false, rest_ = false, press_dirty_ = false, step_lit_ = false, lit_drawn_ = false;
+    bool stage_drawn_ = false;
+    int step_row_ = -1, hide_whole_ = -1;
+    HeldRows rows_drawn_;
     fx touch_x_ = 0, touch_y_ = 0;
 };
 

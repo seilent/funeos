@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "../lib/util.h"
 #include "accent.h"
 #include "size.h"
 
@@ -533,14 +534,14 @@ void EqPane::key_down(int64_t now)
     lit_.down(r, now);
     glow_.down(r, now);
     key_glow_ = true;
-    dirty_ = true;
+    press_dirty_ = true;
 }
 
 void EqPane::key_up()
 {
     key_glow_ = false;
     lit_.up();
-    dirty_ = glow_.off() || dirty_;
+    press_dirty_ = glow_.off() || press_dirty_;
 }
 
 void EqPane::cancel_touch()
@@ -548,8 +549,8 @@ void EqPane::cancel_touch()
     drop_touch();
     list_.cancel();
     lit_.up();
-    dirty_ = glow_.off() || dirty_;
-    dirty_ = back_glow_.off() || dirty_;
+    press_dirty_ = glow_.off() || press_dirty_;
+    press_dirty_ = back_glow_.off() || press_dirty_;
     key_glow_ = false;
 }
 
@@ -569,71 +570,94 @@ fx EqPane::enter_of(int row, int64_t now) const
     return curve(Curve::EaseOut, (fx)(e * kOne / d));
 }
 
+fx EqPane::dim_of(const ERow& r, int64_t now) const
+{
+    if (r.kind != ERow::EarStage && r.kind != ERow::UserStage)
+        return 0;
+    int d = ms_of(tok::motion_focusAlpha);
+    fx t = stage_at_ < 0 || now - stage_at_ >= d ? kOne : (fx)(std::max<int64_t>(0, now - stage_at_) * kOne / d);
+    return other_stage(r) ? t : kOne - t;
+}
+
+fx EqPane::row_dim(int i, int64_t now) const { return dim_of(rows_.v[(size_t)i], now); }
+
+void EqPane::geo(const ERow& r, int top, int shift, bool edit, Geo& g) const
+{
+    g.h = px(sz().settingsPitch);
+    g.ts = role::pageRowTitle.style();
+    int asc = fonts_.ascent(g.ts.px);
+    g.base = top + (g.h - asc - fonts_.descent(g.ts.px)) / 2 + asc;
+    g.x64 = to64(tok::hubEdge) + shift;
+    const std::string& v = r.value;
+    g.vs = sz().settingsValue.style();
+    if (edit)
+        accent_bold(g.vs);
+    g.right64 = to64(canvas_w() - tok::hubEdge) + shift;
+    g.tl = {r.title};
+    if (!v.empty() && v.find('\n') == std::string::npos &&
+        ((g.x64 + fonts_.width64(g.ts, r.title.c_str())) >> 6) + px(tok::eqValueGap) >
+            (g.right64 - fonts_.width64(g.vs, v.c_str())) >> 6) {
+        g.tl = settings_title_lines(fonts_, role::pageRowTitle, r.title, {v});
+        int wide64 = fonts_.width64(g.ts, settings_wide_line(fonts_, role::pageRowTitle, g.tl).c_str());
+        if (((g.x64 + wide64) >> 6) + px(tok::eqValueGap) > (g.right64 - fonts_.width64(g.vs, v.c_str())) >> 6)
+            g.tl = {r.title};
+    }
+    g.gc = settings_title_at(fonts_, role::pageRowTitle, g.tl.size(), top, kPortraitW, g.h, g.tbase, g.tpitch);
+    if (v.empty())
+        return;
+    const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, g.tl);
+    g.slot_x = ((g.x64 + fonts_.width64(g.ts, wide.c_str())) >> 6) + px(tok::eqValueGap);
+    size_t nl = v.find('\n');
+    g.lines[0] = v.substr(0, nl);
+    g.lines[1] = nl == std::string::npos ? "" : v.substr(nl + 1);
+    g.bases[0] = g.bases[1] = g.base;
+    if (nl != std::string::npos) {
+        int pitch = px(tok::saverAlbumPitch), vasc = fonts_.ascent(g.vs.px);
+        g.bases[0] = top + (g.h - vasc - pitch - fonts_.descent(g.vs.px)) / 2 + vasc;
+        g.bases[1] = g.bases[0] + pitch;
+    }
+}
+
 bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
 {
+    if (rest_ && i == hide_whole_)
+        return true;
     const ERow& r = rows_.v[(size_t)i];
     fx enter = enter_of(i, now);
     int shift = enter < kOne ? to64(fx_mul(kOne - enter, tok::motion_listChangeShift)) : 0;
-    int h = px(sz().settingsPitch);
-    TextStyle ts = role::pageRowTitle.style();
-    fx mix = list_.row_alpha(i, now, kOne, 0), dim = 0;
-    if (r.kind == ERow::EarStage || r.kind == ERow::UserStage) {
-        int d = ms_of(tok::motion_focusAlpha);
-        fx t = stage_at_ < 0 || now - stage_at_ >= d ? kOne : (fx)(std::max<int64_t>(0, now - stage_at_) * kOne / d);
-        dim = other_stage(r) ? t : kOne - t;
-    }
-    bool lit = !rest_ && lit_.on(i, now);
+    fx mix = list_.row_alpha(i, now, kOne, 0), dim = dim_of(r, now);
+    bool lit = rest_ ? i == step_row_ && step_lit_ : lit_.on(i, now);
     fx ta = lit ? tok::alpha_full
                 : fx_lerp(fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix),
                           fx_lerp(tok::alpha_low, tok::alpha_high, mix), dim);
-    int asc = fonts_.ascent(ts.px);
-    int base = top + (h - asc - fonts_.descent(ts.px)) / 2 + asc;
-    int x64 = to64(tok::hubEdge) + shift;
-    const std::string& v = r.value;
-    TextStyle vs = sz().settingsValue.style();
     bool edit = editing_ && focused;
-    if (edit)
-        accent_bold(vs);
-    int right64 = to64(canvas_w() - tok::hubEdge) + shift;
-    std::vector<std::string> tl{r.title};
-    if (!v.empty() && v.find('\n') == std::string::npos &&
-        ((x64 + fonts_.width64(ts, r.title.c_str())) >> 6) + px(tok::eqValueGap) >
-            (right64 - fonts_.width64(vs, v.c_str())) >> 6) {
-        tl = settings_title_lines(fonts_, role::pageRowTitle, r.title, {v});
-        int wide64 = fonts_.width64(ts, settings_wide_line(fonts_, role::pageRowTitle, tl).c_str());
-        if (((x64 + wide64) >> 6) + px(tok::eqValueGap) > (right64 - fonts_.width64(vs, v.c_str())) >> 6)
-            tl = {r.title};
-    }
-    int tbase = 0, tpitch = 0;
-    Rect gc = settings_title_at(fonts_, role::pageRowTitle, tl.size(), top, kPortraitW, h, tbase, tpitch);
+    Geo g;
+    geo(r, top, shift, edit, g);
+    const std::vector<std::string>& tl = g.tl;
+    const TextStyle& ts = g.ts;
+    const TextStyle& vs = g.vs;
+    int x64 = g.x64, right64 = g.right64, tbase = g.tbase, tpitch = g.tpitch, h = g.h;
+    Rect gc = g.gc;
     bool ok = true;
     if (!rest_ && glow_.key() == i && !lit && !glow_.live(now))
         glow_.clear();
     if (!rest_ && back_glow_.key() == i && !back_glow_.live(now))
         back_glow_.clear();
-    if (PressGlow* g = rest_ ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr) {
+    if (PressGlow* p = rest_ ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr) {
         std::vector<GlowText> gt;
         settings_glow_text(fonts_, role::pageRowTitle, tl, top, kPortraitW, h, x64, gt, gc);
-        ok = g->draw(c, fonts_, gt, gc, {}, now);
+        ok = p->draw(c, fonts_, gt, gc, {}, now);
     }
     for (size_t l = 0; l < tl.size(); l++)
         ok = fonts_.draw(c, ts, tl[l].c_str(), x64, tbase + (int)l * tpitch, kWhite, alpha256(fx_mul(ta, enter))) && ok;
-    if (v.empty())
+    if (r.value.empty())
         return ok;
-    const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, tl);
-    int slot_x = ((x64 + fonts_.width64(ts, wide.c_str())) >> 6) + px(tok::eqValueGap);
     fx va = fx_lerp(fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix), tok::settingsValueDim, dim);
     fx a = fx_mul(edit ? kOne : va, enter);
     Rect keep = c.clip();
-    c.set_clip(Rect{slot_x, top, kPortraitW, top + h}.intersect(keep));
-    size_t nl = v.find('\n');
-    std::string lines[2] = {v.substr(0, nl), nl == std::string::npos ? "" : v.substr(nl + 1)};
-    int bases[2] = {base, base};
-    if (nl != std::string::npos) {
-        int pitch = px(tok::saverAlbumPitch), vasc = fonts_.ascent(vs.px);
-        bases[0] = top + (h - vasc - pitch - fonts_.descent(vs.px)) / 2 + vasc;
-        bases[1] = bases[0] + pitch;
-    }
+    c.set_clip(Rect{g.slot_x, top, kPortraitW, top + h}.intersect(keep));
+    const std::string* lines = g.lines;
+    const int* bases = g.bases;
     for (int l = 0; l < 2 && !c.clip().empty(); l++)
         if (!lines[l].empty())
             ok = fonts_.draw(c, vs, lines[l].c_str(), right64 - fonts_.width64(vs, lines[l].c_str()), bases[l],
@@ -641,6 +665,69 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
                  ok;
     c.set_clip(keep);
     return ok;
+}
+
+void EqPane::row_parts(int i, int top, SettingsParts& p, const LineBox& box) const
+{
+    const ERow& r = rows_.v[(size_t)i];
+    Geo g;
+    geo(r, top, 0, false, g);
+    p = SettingsParts{};
+    p.band = Rect{0, top, kPortraitW, list_.row_px(i + 1)};
+    settings_glow_text(fonts_, role::pageRowTitle, g.tl, top, kPortraitW, g.h, g.x64, p.glow, p.glow_clip);
+    p.title = settings_text_box(fonts_, p.glow, p.glow_clip, box);
+    if (r.value.empty())
+        return;
+    std::vector<GlowText> vt;
+    for (int l = 0; l < 2; l++)
+        if (!g.lines[l].empty())
+            vt.push_back({g.vs, g.lines[l], g.right64 - fonts_.width64(g.vs, g.lines[l].c_str()), g.bases[l]});
+    p.value = settings_text_box(fonts_, vt, Rect{g.slot_x, top, kPortraitW, top + g.h}, box);
+}
+
+uint64_t EqPane::row_stamp(int i) const
+{
+    const ERow& r = rows_.v[(size_t)i];
+    return stamp_mix({hash64(r.title), hash64(r.value), (uint64_t)r.kind, (uint64_t)other_stage(r)});
+}
+
+Rect EqPane::body() const { return Rect{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
+
+void EqPane::touch_rows(HeldRows& out, int64_t now) const
+{
+    int pad = std::max(glow_.reach(), back_glow_.reach());
+    for (int r : {list_.focus_row(), list_.focus_moving(now) ? list_.prev_row() : -1, list_.pressed_row(),
+                  glow_.key(), back_glow_.key(), lit_.on(lit_.row, now) ? lit_.row : -1})
+        held_add(out, list_.row_rect(r, pad));
+}
+
+void EqPane::mark(int64_t now)
+{
+    lit_drawn_ = lit_.on(lit_.row, now);
+    stage_drawn_ = stage_at_ >= 0 && now - stage_at_ < ms_of(tok::motion_focusAlpha);
+    rows_drawn_.clear();
+    touch_rows(rows_drawn_, now);
+}
+
+void EqPane::rows_rest(int64_t now)
+{
+    press_dirty_ = false;
+    if (glow_.key() >= 0 && !lit_.on(glow_.key(), now) && !glow_.live(now))
+        glow_.clear();
+    if (back_glow_.key() >= 0 && !back_glow_.live(now))
+        back_glow_.clear();
+    glow_.mark_end(now);
+    back_glow_.mark_end(now);
+    lit_drawn_ = lit_.on(lit_.row, now);
+    rows_drawn_.clear();
+    touch_rows(rows_drawn_, now);
+}
+
+void EqPane::press_rows(int64_t now, HeldRows& out) const
+{
+    HeldRows drawn;
+    touch_rows(drawn, now);
+    held_owe(rows_drawn_, drawn, body(), out);
 }
 
 bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
@@ -660,7 +747,31 @@ bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
     return ok;
 }
 
-bool EqPane::animating(int64_t now, int64_t drawn_at) const { return dirty_ || in_motion(now, drawn_at); }
+bool EqPane::animating(int64_t now, int64_t drawn_at) const
+{
+    return dirty_ || press_dirty_ || in_motion(now, drawn_at);
+}
+
+bool EqPane::rest_busy(int64_t now, int64_t drawn_at) const
+{
+    bool press = press_stale(now) || list_.focus_moving(now) || list_.focus_moving(drawn_at) || glow_.live(now) ||
+                 back_glow_.live(now) || lit_.on(lit_.row, now);
+    return dirty_ || list_.moving() || (enter_at_ >= 0 && !enter_held_) ||
+           (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)) ||
+           (press && !press_served(now));
+}
+
+bool EqPane::press_served(int64_t now) const
+{
+    if (editing_ || enter_held_)
+        return false;
+    int n = (int)rows_.v.size();
+    for (int r : {list_.focus_row(), list_.focus_moving(now) ? list_.prev_row() : -1, glow_.key(), back_glow_.key(),
+                  lit_.on(lit_.row, now) ? lit_.row : -1})
+        if (r >= n)
+            return false;
+    return true;
+}
 
 bool EqPane::in_motion(int64_t now, int64_t drawn_at) const
 {
@@ -671,8 +782,9 @@ bool EqPane::in_motion(int64_t now, int64_t drawn_at) const
 
 bool EqPane::held(int64_t now, int64_t drawn_at, HeldRows& out) const
 {
-    if (dirty_ || list_.moving() || list_.pressed() || list_.press_stale(now) || list_.press_stale(drawn_at) ||
-        (enter_at_ >= 0 && !enter_held_) || (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)))
+    if (dirty_ || press_dirty_ || list_.moving() || list_.pressed() || list_.press_stale(now) ||
+        list_.press_stale(drawn_at) || (enter_at_ >= 0 && !enter_held_) ||
+        (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)))
         return false;
     list_.held_rows(out, now);
     for (const PressGlow* g : {&glow_, &back_glow_}) {
@@ -703,6 +815,7 @@ void EqPane::run_rows(int64_t now)
 
 EqPane::Act EqPane::event(const Event& e, int64_t now)
 {
+    dirty_ = dirty_ || stage_drawn_;
     stage_at_ = -1;
     switch (e.kind) {
     case Ev::KnobCw:
@@ -713,7 +826,7 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
             back_glow_.fade(now);
             glow_.down(list_.focus_row(), now);
             lit_.down(list_.focus_row(), now);
-            dirty_ = true;
+            press_dirty_ = true;
         }
         return Act::None;
     }
@@ -725,7 +838,7 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
         touch_y_ = e.y;
         touch_list_ = e.y >= tok::page_contentTop;
         lit_.up();
-        dirty_ = glow_.off() || dirty_;
+        press_dirty_ = glow_.off() || press_dirty_;
         if (touch_list_) {
             list_.press(e.x, e.y, e.ms, now);
             if (list_.pressed_row() >= 0) {
@@ -737,7 +850,7 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
     case Ev::TouchMove:
         if (!touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             lit_.up();
-            dirty_ = glow_.off() || dirty_;
+            press_dirty_ = glow_.off() || press_dirty_;
         }
         if (touch_list_)
             list_.move_touch(e.x, e.y, e.ms, now);
@@ -750,7 +863,7 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
         if (touch_tap(touch_x_, touch_y_, e.x, e.y))
             glow_.idle_up(now);
         else
-            dirty_ = glow_.off() || dirty_;
+            press_dirty_ = glow_.off() || press_dirty_;
         if (touch_list_) {
             touch_list_ = false;
             int row = -1, col = 0;

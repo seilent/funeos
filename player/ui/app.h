@@ -3227,6 +3227,7 @@ private:
     void hide_row_word(PageId id, int row);
     ListView* list_view(PageId id);
     ListView* rest_list(PageId id);
+    EqPane* rest_pane(PageId id);
     int list_top(PageId id, int y0);
     bool grid_page(PageId id);
     void band_rows();
@@ -5521,7 +5522,7 @@ private:
         fx live = 0, at = 0, hi = 0, lo = 0, slive[3] = {}, sat[3] = {};
         int strips = 0, ta = 0;
         uint64_t what = 0;
-        bool up = false, hide = false, lit = false;
+        bool up = false, hide = false, lit = false, tq = false;
     };
     std::vector<Rect> press_holes_;
     PressPart press_part_[kPressParts];
@@ -5557,7 +5558,9 @@ private:
                         PressRow& pr);
     bool press_glow_row(PageId id, ListView& v, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a);
     bool press_glow_row(PageId id, SettingsPage& s, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a);
-    const SettingsParts& press_set_parts(SettingsPage& s, int r);
+    bool press_step_row(PageId id, EqPane& e, int r, int64_t now, const RestLook& named, Rect body, PressRow& pr);
+    bool press_glow_row(PageId id, EqPane& e, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a);
+    template <class V> const SettingsParts& press_set_parts(V& s, int r);
     struct SetParts {
         int row = -1, top = 0;
         uint32_t pass = 0;

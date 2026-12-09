@@ -421,20 +421,35 @@ void UsbDacPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     drawn_off_ = list_offset();
     drawn_at_ = now;
     eq_.drawn();
+    if (pivot_ == Eq)
+        eq_.mark(now);
     dirty_ = retry_ || moving;
 }
 
-bool UsbDacPage::animating(int64_t now) const
+bool UsbDacPage::shell_busy(int64_t now) const
 {
     if (dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || glow_.moving(now) || back_glow_.moving(now))
         return true;
     if (unavailable(now) != shown_unavailable_)
         return true;
-    if (pivot_ == Settings && !mix_.done(now))
+    return pivot_ == Settings && !mix_.done(now);
+}
+
+bool UsbDacPage::animating(int64_t now) const
+{
+    if (shell_busy(now))
         return true;
     if (pivot_ == Eq)
         return eq_.animating(now, drawn_at_) || eq_.list().offset() != drawn_off_;
     return false;
+}
+
+bool UsbDacPage::rest_busy(int64_t now) const
+{
+    if (pivot_ != Eq)
+        return stale(now) || glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now);
+    return shell_busy(now) || shell_busy(drawn_at_) || glow_.live(now) || back_glow_.live(now) ||
+           lit_.on(lit_.row, now) || eq_.list().offset() != drawn_off_ || eq_.rest_busy(now, drawn_at_);
 }
 
 bool UsbDacPage::idle(int64_t now) const
@@ -489,6 +504,8 @@ Rect UsbDacPage::update(Canvas& c, int64_t now)
     page_ground(c, area, ui_scheme());
     draw_content(c, now, false);
     draw_thumb(c, t);
+    if (pivot_ == Eq)
+        eq_.mark(now);
     c.set_clip(keep);
     thumb_ = t;
     drawn_at_ = now;

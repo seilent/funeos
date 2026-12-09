@@ -146,7 +146,7 @@ struct BtEvent {
     uint32_t token = 0, passkey = 0;
     int pcm_fd = -1, ctl_fd = -1;
     uint32_t format = 0, rate = 0, channels = 0;
-    bool sink = false, code = false, headset = false, user = false, keyless = false;
+    bool sink = false, code = false, headset = false, user = false, keyless = false, replaces = false;
     BtWindow window = BtWindow::None;
     BtAsk ask = BtAsk::Code;
 };
@@ -192,6 +192,7 @@ public:
     virtual bool queued_scope(int& n) = 0;
     virtual bool queued_radio(int& n) = 0;
     virtual void fast_connectable(bool on) = 0;
+    virtual bool key_watch(bool on) = 0;
     virtual int con_probe(const std::string& addr, int channel) = 0;
     virtual bool reserve_pipe() = 0;
     virtual bool link_auth(const std::string& address, bool& listed) = 0;
@@ -212,6 +213,8 @@ public:
     void on_gone(const std::string& path, const std::string& reason, int64_t now);
     void on_agent(uint32_t token, const std::string& method, const std::string& device, const std::string& uuid,
                   uint32_t passkey = 0);
+    void on_key(const std::string& address, bool stored, int64_t now);
+    void key_lost();
     void on_profile(uint32_t token, const std::string& method, const std::string& device, int fd, int64_t now);
     void set_companion(bool on, const std::string& phone, int64_t now);
     void companion_pairing(bool open, int64_t now);
@@ -457,10 +460,13 @@ private:
     void end_bonding();
     const char* agent_cap() const;
     void agent_sync();
+    bool key_sync();
     bool asks(const BtDevice& d) const;
-    void ask_bond(BtDevice& d);
+    void ask_bond(BtDevice& d, bool replaces = false);
     void bond_answer(bool yes, int64_t now);
     bool authorize(const std::string& device, const std::string& uuid);
+    void key_unkept(BtDevice& d);
+    void window_refused(BtWindow w);
     bool pend(const std::string& path) const;
     bool pend_set(const std::string& path, bool on);
     void pend_sweep();
@@ -637,7 +643,7 @@ private:
     bool player_up_ = false;
     bool starting_ = false, exiting_ = false, stop_due_ = false, ready_due_ = false;
     uint32_t held_ = 0, ask_auth_ = 0, ask_seq_ = 0;
-    bool held_bond_ = false;
+    bool held_bond_ = false, keys_ = false;
     std::string ask_uuid_;
     BtWindow held_win_ = BtWindow::None;
     BtAsk held_ask_ = BtAsk::Code;
@@ -646,7 +652,7 @@ private:
     std::set<uint32_t> zero_ids_;
     std::string held_dev_, approved_, sink_check_, sink_prev_, held_bind_, approved_prev_, companion_gone_;
     int64_t approved_at_ = -1, bonding_end_ = -1, hold_until_ = -1;
-    std::set<std::string> bonded_at_open_, removing_, keyless_, key_once_, cut_;
+    std::set<std::string> bonded_at_open_, removing_, keyless_, key_once_, cut_, unkept_;
     std::map<uint32_t, std::string> removes_;
     int64_t start_at_ = 0, exit_at_ = 0, disconnect_until_ = -1, suspend_until_ = -1;
     bool headsets_ = false, headset_gone_ = false, listed_ = false;

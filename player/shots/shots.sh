@@ -129,10 +129,11 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     bt:500:pairing:two:open:code:yes:sink:bond:story bt:500:pairing:two:open:code:yes:sink:bond:hconn:story bt:500:pairing:two:open:code:yes:sink:bond:hlink:story
     bt:500:headphones:headphones:open:found:pairing:story bt:500:headphones:headphones:open:found:pairing:bond:story bt:500:headphones:headphones:open:found:pairing:bond:link:story
     bt:500:phone:two:codeneeded
-    bt:500:pairing:two:open:nocode:long
+    bt:500:pairing:two:open:nocode:long bt:500:pairing:two:open:nocode:replaces
     bt:500:headphones:headphones:open:found:pairing:nobond:rejected bt:500:headphones:headphones:open:found:pairing:nobond:noanswer
     bt:500:pairing:two:open:nocode:yes:nobond:notsaved
     bt:500:pairing:two:open:code:long bt:500:pairing:two:open:code:cancel:long
+    bt:500:pairing:two:open:unkept bt:500:pairing:two:nowatch
     pledit:500:pick pledit:500:many pledit:500:new pledit:500:sheet pledit:500:delete plview:500 plview:500:play
     plview:500:sheet plview:500:fav plview:500:fav:play songdel:500 songdel:500:sheet songdel:500:long albumdel:500 albumdel:500:sheet props:500:flac props:500:mp3
     props:500:dsd

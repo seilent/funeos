@@ -48606,6 +48606,12 @@ void App::bt_event(const BtEvent& e, int64_t now)
         pair_confirm(e, now);
         return;
     }
+    if (e.type == BtEvent::PairFailed && e.window != BtWindow::None) {
+        std::string who = e.window == BtWindow::Companion ? "phone app" : "bluetooth";
+        if (!off_)
+            toast_.show(now, e.path.empty() ? who : bt_name(e.path), e.value);
+        return;
+    }
     if (e.type == BtEvent::PairFailed)
         pair_yes_ = false;
     if ((e.type == BtEvent::Paired || e.type == BtEvent::PairFailed) && pair_show_ && e.path == pair_path_)
@@ -48755,6 +48761,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
     pair_show_ = e.ask == BtAsk::Show;
     pair_code_ = e.code || e.window != BtWindow::Receiver;
     pair_source_ = e.window == BtWindow::Source;
+    pair_replaces_ = e.replaces;
     pair_name_ = printable(e.value);
     pair_wait_ = true;
     if (off_)
@@ -48909,12 +48916,12 @@ void App::open_pair_code(int64_t now)
         TextStyle ts = role::dialogTitle.std_style();
         ts.tcase = Case::Mixed;
         pair_title_ = "pair " + pair_name_ + "?";
-        if (!pair_name_.empty() &&
+        if (!pair_replaces_ && !pair_name_.empty() &&
             fonts_.width64(ts, pair_title_.c_str()) <= to64(canvas_w() - tok::edge) - to64(tok::edge)) {
             open_dialog(DialogKind::PairCode, pair_title_.c_str(), {kYes, kNo}, 1, now, 0, {}, {}, true);
             return;
         }
-        pair_title_ = "pair new device?";
+        pair_title_ = pair_replaces_ ? "replace pairing?" : "pair new device?";
         svc_name_ask(DialogKind::PairCode, pair_title_.c_str(), pair_name_.empty() ? bt_address(pair_path_) : pair_name_,
                      kYes, kNo, now);
         return;

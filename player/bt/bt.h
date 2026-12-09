@@ -83,6 +83,8 @@ private:
     bool queued_radio(int& n) override;
     bool queued(BtCommand::Type t, int& n);
     void fast_connectable(bool on) override;
+    bool key_watch(bool on) override;
+    void mgmt_in(int64_t now);
     int con_probe(const std::string& addr, int channel) override { return con_probe_bind(addr, channel); }
     bool reserve_pipe() override { return !o_.reserve_pipe || o_.reserve_pipe(); }
     bool link_auth(const std::string& address, bool& listed) override { return bt_acl_auth(address, listed); }
@@ -102,7 +104,7 @@ private:
     std::deque<BtCommand> cmds_;
     std::deque<BtEvent> out_;
     BtModel model_;
-    bool fresh_ = false, pos_only_ = false, quit_ = false;
+    bool fresh_ = false, pos_only_ = false, quit_ = false, keys_ = false, reopened_ = false;
     int efd_ = -1, wake_ = -1;
     std::atomic<bool> blocks_{false}, playing_{false}, transport_{false}, down_{false};
     std::atomic<bool> con_working_{false}, con_busy_{false};

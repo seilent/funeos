@@ -1,6 +1,8 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace fd {
@@ -9,6 +11,7 @@ constexpr int64_t kBtMgmtWaitMs = 2000;
 
 std::vector<uint8_t> bt_mgmt_fast(bool on);
 int bt_mgmt_status(const uint8_t* p, size_t n);
+bool bt_mgmt_key(const uint8_t* p, size_t n, std::string& address, bool& stored);
 
 class BtMgmt {
 public:
@@ -18,7 +21,7 @@ public:
     void close();
     int fd() const { return fd_; }
     void want(bool on, int64_t now);
-    void read(int64_t now);
+    void read(int64_t now, std::vector<std::pair<std::string, bool>>& keys);
     bool waiting() const { return waiting_; }
 
 private:

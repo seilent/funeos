@@ -6,6 +6,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "../con/proto.h"
+
 namespace fd {
 
 namespace {
@@ -17,6 +19,8 @@ const uint16_t kChannelControl = 3;
 const uint16_t kOpFast = 0x0008;
 const uint16_t kEvComplete = 0x0001;
 const uint16_t kEvStatus = 0x0002;
+const uint16_t kEvNewLinkKey = 0x0009;
+const uint16_t kNewLinkKeyLen = 26;
 const uint16_t kIndex = 0;
 const int kStatusBusy = 0x0a;
 
@@ -43,6 +47,20 @@ int bt_mgmt_status(const uint8_t* p, size_t n)
     if ((ev != kEvComplete && ev != kEvStatus) || len < 3 || n < size_t(6 + len) || le16(p + 6) != kOpFast)
         return -1;
     return p[8];
+}
+
+bool bt_mgmt_key(const uint8_t* p, size_t n, std::string& address, bool& stored)
+{
+    if (n < size_t(6 + kNewLinkKeyLen))
+        return false;
+    uint16_t ev = le16(p), len = le16(p + 4);
+    if (ev != kEvNewLinkKey || le16(p + 2) != kIndex || len < kNewLinkKeyLen || n < size_t(6 + len))
+        return false;
+    char a[18];
+    snprintf(a, sizeof a, "%02X:%02X:%02X:%02X:%02X:%02X", p[12], p[11], p[10], p[9], p[8], p[7]);
+    address = a;
+    stored = p[6] != 0;
+    return true;
 }
 
 bool BtMgmt::open()
@@ -105,7 +123,7 @@ void BtMgmt::send(int64_t now)
     waiting_ = true;
 }
 
-void BtMgmt::read(int64_t now)
+void BtMgmt::read(int64_t now, std::vector<std::pair<std::string, bool>>& keys)
 {
     if (fd_ < 0)
         return;
@@ -114,6 +132,12 @@ void BtMgmt::read(int64_t now)
         ssize_t n = recv(fd_, b, sizeof b, MSG_DONTWAIT);
         if (n <= 0)
             break;
+        std::string a;
+        bool stored = false;
+        if (bt_mgmt_key(b, (size_t)n, a, stored)) {
+            keys.push_back({a, stored});
+            continue;
+        }
         int st = bt_mgmt_status(b, (size_t)n);
         if (st < 0 || !waiting_)
             continue;
@@ -133,6 +157,7 @@ void BtMgmt::read(int64_t now)
             retried_ = false;
         }
     }
+    con::wipe(b, sizeof b);
     if (waiting_ && now - sent_at_ >= kBtMgmtWaitMs) {
         waiting_ = retried_ = false;
         printf("funeos: bluetooth fast connectable %d no reply\n", sent_);

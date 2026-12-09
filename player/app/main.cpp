@@ -10937,6 +10937,16 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 acts.push_back({2600, [&app, hx, hy](int t) { app.event({Ev::TouchDown, t, hx, hy}, t); }});
                 end = 2600 + (int)(tok::input_keyHoldMs >> kFxBits) + ms;
             }
+            if (has(fl, "unkept") || has(fl, "nowatch")) {
+                BtEvent nf;
+                nf.type = BtEvent::PairFailed;
+                nf.window = BtWindow::Receiver;
+                if (has(fl, "unkept"))
+                    nf.path = bt_path("AA:BB:CC:00:00:02");
+                nf.value = has(fl, "unkept") ? "pairing refused" : "pairing unavailable";
+                acts.push_back({2600, [&app, nf](int t) { app.bt_event(nf, t); }});
+                end = 2600 + ms;
+            }
             if (has(fl, "code") || has(fl, "nocode") || has(fl, "refused")) {
                 BtEvent cf;
                 cf.type = BtEvent::Confirm;
@@ -10944,6 +10954,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 cf.passkey = has(fl, "nocode") ? 0 : 42719;
                 cf.code = !has(fl, "nocode");
                 cf.window = BtWindow::Receiver;
+                cf.replaces = has(fl, "replaces");
                 cf.path = bt_path("AA:BB:CC:00:00:02");
                 cf.value = has(fl, "story") ? story_peer("fune r1", "fune v1")
                            : has(fl, "long")  ? "An Extremely Long Phone Name That Keeps Going Past The Second Line Of The "

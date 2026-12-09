@@ -155,8 +155,29 @@ void Bt::fast_connectable(bool on)
     if (!mgmt_.open())
         return;
     mgmt_.want(on, bt_now_ms());
+    if (!mgmt_.waiting() && !keys_)
+        mgmt_.close();
+}
+
+bool Bt::key_watch(bool on)
+{
+    keys_ = on && o_.mgmt;
+    reopened_ = false;
+    if (keys_)
+        return mgmt_.open();
     if (!mgmt_.waiting())
         mgmt_.close();
+    return true;
+}
+
+void Bt::mgmt_in(int64_t now)
+{
+    std::vector<std::pair<std::string, bool>> keys;
+    mgmt_.read(now, keys);
+    if (!mgmt_.waiting() && !keys_)
+        mgmt_.close();
+    for (const auto& k : keys)
+        core_.on_key(k.first, k.second, now);
 }
 
 int Bt::run(const std::vector<std::string>& args, std::string* out)
@@ -185,6 +206,7 @@ int Bt::run(const std::vector<std::string>& args, std::string* out)
 
 void Bt::deliver(int64_t now)
 {
+    mgmt_in(now);
     BtInput in;
     while (dbus_.take(in)) {
         switch (in.type) {
@@ -430,10 +452,16 @@ void Bt::loop()
         drain(wake_);
         if (p[2].revents & (POLLERR | POLLHUP | POLLNVAL)) {
             mgmt_.close();
+            if (keys_ && !reopened_) {
+                reopened_ = true;
+                printf("funeos: bluetooth mgmt socket lost during the key watch, reopening\n");
+                if (!mgmt_.open())
+                    core_.key_lost();
+            } else if (keys_) {
+                core_.key_lost();
+            }
         } else if (p[2].revents & POLLIN) {
-            mgmt_.read(bt_now_ms());
-            if (!mgmt_.waiting())
-                mgmt_.close();
+            mgmt_in(bt_now_ms());
         }
         if (con_.status_fd() >= 0 && (p[3].revents & (POLLIN | POLLHUP | POLLERR)))
             con_.on_status(bt_now_ms());

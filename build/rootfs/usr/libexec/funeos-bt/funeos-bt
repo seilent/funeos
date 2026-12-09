@@ -45,6 +45,10 @@ rotate() {
     [ "${n:-0}" -gt 262144 ] && mv -f "$1" "$1.1"
 }
 
+masked() {
+    sed 's/[0-9A-Fa-f][0-9A-Fa-f]\(:[0-9A-Fa-f][0-9A-Fa-f]\)\{5\}/xx:xx:xx:xx:xx:xx/g'
+}
+
 say() {
     local up x
     read up x < /proc/uptime
@@ -87,7 +91,7 @@ start() {
     rotate "$out"
     "$@" 3>&- < /dev/null >> "$out" 2>&1 &
     echo "$! $*" > "$run/$name.pid"
-    say "start $name $! $*"
+    say "start $name $! $(printf '%s\n' "$*" | masked)"
 }
 
 unlock() {
@@ -302,10 +306,10 @@ bdaddr() {
         n=$(awk 'BEGIN { srand(); print 10240 + int(rand() * 4097) }')
         a=$(printf '4C:BC:98:B0:%02X:%02X' $((n / 256)) $((n % 256)))
         if { echo "$a" > "$f.new"; } 2> /dev/null && mv -f "$f.new" "$f" && sync; then
-            say "bd address $a written"
+            say "bd address written"
         else
             rm -f "$f.new"
-            say "bd address $a not stored"
+            say "bd address not stored"
         fi
     fi
     echo "$a"
@@ -378,7 +382,7 @@ mgmt() {
     done
     kill -9 $p 2> /dev/null && echo "btmgmt $1 killed after 2 s" >> "$run/btmgmt.out"
     wait $p 2> /dev/null
-    cat "$run/btmgmt.out" >> "$run/btmgmt.log"
+    masked < "$run/btmgmt.out" >> "$run/btmgmt.log"
 }
 
 controller_up() {
@@ -420,13 +424,13 @@ public_addr() {
         mgmt power on
         mgmt info
         if grep -qi "addr $a " "$run/btmgmt.out"; then
-            say "public address $a"
+            say "public address set"
             mgmt power off
             return 0
         fi
         sleep 0.5
     done
-    say "public address $a not applied, last: $(tail -n 1 "$run/btmgmt.out" 2> /dev/null)"
+    say "public address not applied, last: $(tail -n 1 "$run/btmgmt.out" 2> /dev/null | masked)"
     mgmt power off
 }
 
@@ -509,11 +513,11 @@ cmd_init() {
     esac
     if [ $fam = mt8590 ]; then
         wait_for 40 stpbt_up
-        pid_of hciattach > /dev/null || failed "funeos-stpbt exited: $(tail -n 1 "$run/hciattach.log" 2> /dev/null)"
+        pid_of hciattach > /dev/null || failed "funeos-stpbt exited: $(tail -n 1 "$run/hciattach.log" 2> /dev/null | masked)"
         hci_up || failed "no hci0"
     elif [ $fam = dx160 ]; then
         wait_for 10 stpbt_up
-        pid_of hciattach > /dev/null || failed "brcm_patchram_plus exited: $(tail -n 1 "$run/hciattach.log" 2> /dev/null)"
+        pid_of hciattach > /dev/null || failed "brcm_patchram_plus exited: $(tail -n 1 "$run/hciattach.log" 2> /dev/null | masked)"
         hci_up || failed "no hci0"
     else
         wait_for 10 hci_up || failed "no hci0"
@@ -532,8 +536,8 @@ cmd_init() {
     pid_of bluetoothd > /dev/null || failed "bluetoothd exited"
     if [ $fam = ap80 ]; then
         rotate "$run/btmgmt.log"
-        controller || failed "no controller, last: $(tail -n 1 "$run/btmgmt.out" 2> /dev/null)"
-        controller ssp_up || failed "no ssp, last: $(settings | grep . || tail -n 1 "$run/btmgmt.out" 2> /dev/null)"
+        controller || failed "no controller, last: $(tail -n 1 "$run/btmgmt.out" 2> /dev/null | masked)"
+        controller ssp_up || failed "no ssp, last: $({ settings | grep . || tail -n 1 "$run/btmgmt.out" 2> /dev/null; } | masked)"
         mgmt power off
         mgmt info
         say "power off, $(settings)"

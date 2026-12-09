@@ -187,7 +187,7 @@ mac() {
     local f=$r/sys/module/cywdhd/parameters/bcm_mac_address m
     [ -w "$f" ] && [ -z "$(cat "$f" 2>/dev/null)" ] || return 0
     m=$(tr -d ' \r\n' < "$r/usr/data/macaddr.txt" 2>/dev/null)
-    [ -n "$m" ] && echo "$m" > "$f" && say "mac $m"
+    [ -n "$m" ] && echo "$m" > "$f" && say "mac set"
 }
 
 sock() {

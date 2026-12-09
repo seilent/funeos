@@ -320,6 +320,10 @@ hook_kernel() {
             done
             [[ $(awk '$1 == "./etc/mdev.conf" && $2 == "f" {print $5}' "$dir/ramdisk.files") == "$repo/build/a30/rootfs/etc/mdev.conf" ]] ||
                 die "the ramdisk's etc/mdev.conf is not build/a30/rootfs/etc/mdev.conf, the rootfs's"
+            f=$(awk '$1 == "./init" && $2 == "f" {print $5}' "$dir/ramdisk.files")
+            awk '$0 == "true > /dev/mdev.seq" && !h {s = NR} $0 == "echo /sbin/mdev > /proc/sys/kernel/hotplug" {h = NR}
+                END {exit !(s && h)}' "$f" ||
+                die "the ramdisk's init sets /sbin/mdev as the hotplug helper with no empty /dev/mdev.seq made before it"
             if [[ $devroot == 1 ]]; then
                 grep -q '^\./usr/libexec/funeos-devroot\.sh f ' "$dir/ramdisk.files" || die "a dev root build with no dev root ramdisk"
             else

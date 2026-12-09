@@ -3806,19 +3806,32 @@ void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first) const
     Rect ar = art_rect();
     int rt = std::clamp(px(ring_y() - tok::npRing / 2 - tok::npRingStroke), ar.y1, kPortraitH);
     uint16_t text = (uint16_t)(kNpText0 + text_slot_), rest = rest_layer();
-    Rect tb = text_box(), text_up = Rect{0, 0, kPortraitW, ar.y1}.intersect(tb),
+    Rect boxes[DamageLog::kParts];
+    int nb = rest_boxes(boxes);
+    auto cover = [&](Rect band) {
+        Rect u;
+        for (int k = 0; k < nb; k++)
+            if (!boxes[k].intersect(band).empty())
+                u = u.unite(boxes[k]);
+        return u.intersect(band);
+    };
+    auto put = [&](uint16_t layer, uint32_t version, Rect src) -> Op* {
+        if (!src.empty())
+            return quad(layer, version, src);
+        id++;
+        return nullptr;
+    };
+    Rect cols{px(tok::npTextX), 0, px(tok::npTextRight), kPortraitH}, tb = text_box().intersect(cols);
+    Rect text_up = Rect{0, 0, kPortraitW, ar.y1}.intersect(tb),
          text_down = Rect{0, ar.y1, kPortraitW, kPortraitH}.intersect(tb);
-    Rect top{0, 0, kPortraitW, ar.y0}, st = status_box().intersect(top);
+    Rect top{0, 0, kPortraitW, ar.y0}, st = status_box().intersect(top), back = cover(top);
     if (status_a_ < 256 && !st.empty()) {
         const Rect parts[4] = {Rect{0, 0, kPortraitW, st.y0}, Rect{0, st.y0, st.x0, st.y1},
                                Rect{st.x1, st.y0, kPortraitW, st.y1}, Rect{0, st.y1, kPortraitW, ar.y0}};
         for (Rect r : parts)
-            if (r.empty())
-                id++;
-            else
-                quad(rest, rest_ver_, r);
+            put(rest, rest_ver_, r.intersect(back));
     } else {
-        quad(rest, rest_ver_, top);
+        put(rest, rest_ver_, back);
         id += 3;
     }
     if (text_up.empty())
@@ -3844,7 +3857,7 @@ void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first) const
             id++;
         }
     }
-    quad(rest, rest_ver_, Rect{0, ar.y0, kPortraitW, rt});
+    put(rest, rest_ver_, cover(Rect{0, ar.y0, kPortraitW, rt}));
     quad(kTailNpTicks, ticks_ver_, ticks_rect());
     if (title_glow_.key() >= 0)
         quad(kNpGlow, glow_ver_, glow_box());
@@ -3854,17 +3867,12 @@ void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first) const
         id++;
     else
         quad(text, text_ver_[text_slot_], text_down);
-    if (quad_dim_) {
-        int x0 = 0;
-        for (int i = 0; i < 3; i++) {
-            int x1 = i < 2 ? px((kRingX[i] + kRingX[i + 1]) / 2) : kPortraitW;
-            if (Op* o = quad(rest, rest_ver_, Rect{x0, rt, x1, kPortraitH}))
-                o->a = rest_look_.ring[i].qa;
-            x0 = x1;
-        }
-    } else {
-        quad(rest, rest_ver_, Rect{0, rt, kPortraitW, kPortraitH});
-        id += 2;
+    int x0 = 0;
+    for (int i = 0; i < 3; i++) {
+        int x1 = i < 2 ? px((kRingX[i] + kRingX[i + 1]) / 2) : kPortraitW;
+        if (Op* o = put(rest, rest_ver_, cover(Rect{x0, rt, x1, kPortraitH})))
+            o->a = quad_dim_ ? rest_look_.ring[i].qa : 256;
+        x0 = x1;
     }
     if (Op* o = quad(kTailNpStatus, status_ver_, status_box()))
         o->a = status_a_;

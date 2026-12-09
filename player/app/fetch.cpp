@@ -454,6 +454,12 @@ bool Fetch::lib_on(FetchKind k, const FetchFacts& f) const
 
 bool Fetch::wanted(const Want& w) const { return w.kind != FetchKind::Lyrics || fetch_wanted(w.p.have, w.p.from); }
 
+bool Fetch::unprobed(const Want& w, const FetchFacts& f) const
+{
+    return !w.done && !w.probed && kind_on(w.kind, f) &&
+           !(w.kind == FetchKind::Lyrics ? f.phone_lyrics : f.phone_image && (w.kind == FetchKind::Artist || !w.queue));
+}
+
 bool Fetch::able(const Want& w, uint8_t bit, const FetchFacts& f, int64_t now) const
 {
     if (!w.probed || w.done || !card_ok_ || !lrc_ok_ || !kind_set(w.kind, f) || today_ < 0 || !wanted(w) ||
@@ -881,9 +887,7 @@ void Fetch::window(const FetchFacts& f)
 
 void Fetch::ask(Want& w, const FetchFacts& f, std::vector<FetchRec>& asks)
 {
-    if (w.kind == FetchKind::Lyrics || w.probed || w.asked || w.done || now_ < w.ask_at ||
-        (f.phone_image && (w.kind == FetchKind::Artist || !w.queue)) || !kind_on(w.kind, f) ||
-        asks.size() >= kFetchProbe)
+    if (w.kind == FetchKind::Lyrics || !unprobed(w, f) || w.asked || now_ < w.ask_at || asks.size() >= kFetchProbe)
         return;
     w.asked = true;
     FetchRec r;
@@ -954,12 +958,11 @@ void Fetch::probe(int64_t now, const FetchFacts& f)
     std::vector<uint32_t> ts;
     std::vector<FetchRec> asks;
     probe_a_.clear();
-    if (lyr && !f.phone_lyrics)
-        for (Want& w : win_)
-            if (w.kind == FetchKind::Lyrics && !w.probed && !w.asked && w.track < probed_.size()) {
-                w.asked = true;
-                ts.push_back(w.track);
-            }
+    for (Want& w : win_)
+        if (w.kind == FetchKind::Lyrics && unprobed(w, f) && !w.asked && w.track < probed_.size()) {
+            w.asked = true;
+            ts.push_back(w.track);
+        }
     for (Want& w : win_)
         ask(w, f, asks);
     for (Want& w : lib_)
@@ -1263,6 +1266,7 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
     if (cur != cur_id_) {
         cur_id_ = cur;
         play_took_ = false;
+        play_check_ = true;
     }
     bool live = f.playing || (mask_ & kTakePlay);
     bool cw = live && cur && std::any_of(win_.begin(), win_.end(), [&](const Want& w) {
@@ -1271,14 +1275,25 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
     if (mask_ & kTakePlay) {
         Take& t = take(kTakePlay);
         bool gone = no_link(kTakePlay, now, f), miss = !t.linked;
+        bool pend = false, more = cw;
+        for (const Want& w : win_) {
+            bool wait = card_ok_ && today_ >= 0 && unprobed(w, f);
+            pend = pend || (wait && w.track == f.track);
+            more = more || wait || able(w, kTakePlay, f, now);
+        }
+        if (play_check_ && !pend) {
+            play_check_ = false;
+            more = more && cw;
+        }
+        bool empty = !more && !kept;
         if (f.s.bt_audio && t.brought) {
             clear_take(kTakePlay, "bt_audio", true);
             play_took_ = false;
-        } else if (hard || (!cw && !kept) || (board::kLpaSleep && f.lpa_drop) ||
+        } else if (hard || empty || (board::kLpaSleep && f.lpa_drop) ||
                    (t.up_at >= 0 && now - t.up_at >= kFetchAskMs)) {
             clear_take(kTakePlay,
                        hard                             ? "hard"
-                       : !cw && !kept                   ? "empty"
+                       : empty                          ? "empty"
                        : board::kLpaSleep && f.lpa_drop ? "lpa_drop"
                                                         : "time",
                        hard || (board::kLpaSleep && f.lpa_drop));
@@ -1294,6 +1309,7 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
                retake_ok(kTakePlay, now, f)) {
         set_take(kTakePlay, now, f);
         play_took_ = (mask_ & kTakePlay) != 0;
+        play_check_ = false;
     }
     power_at_ = !f.power ? -1 : power_at_ < 0 ? now : power_at_;
     if (mask_ & kTakeCharge) {

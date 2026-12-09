@@ -237,6 +237,7 @@ private:
     bool kind_on(FetchKind k, const FetchFacts& f) const;
     bool lib_on(FetchKind k, const FetchFacts& f) const;
     bool wanted(const Want& w) const;
+    bool unprobed(const Want& w, const FetchFacts& f) const;
     bool able(const Want& w, uint8_t bit, const FetchFacts& f, int64_t now) const;
     bool any(uint8_t bit, const FetchFacts& f, int64_t now) const;
     bool sweeping(const FetchFacts& f, int64_t now) const;
@@ -286,7 +287,7 @@ private:
     bool marks_full_ = false, play_took_ = false, only_on_ = false, up_ = false, sweep_end_ = false;
     bool cover_filled_ = false, art_end_[2] = {};
     uint32_t room_gen_ = 0;
-    bool linger_ = false, linger_brought_ = false, mem_short_ = false;
+    bool linger_ = false, linger_brought_ = false, mem_short_ = false, play_check_ = false;
     bool lib_probe_ = false, curs_dirty_ = false, probe_back_ = false, probe_hist_ = false, lrc_ok_ = false;
     std::string card_, only_text_;
     int64_t only_max_ = -1;

@@ -1,0 +1,29 @@
+From: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+Date: Mon, 31 Oct 2022 16:10:52 -0700
+Subject: [PATCH] Bluetooth: L2CAP: Fix attempting to access uninitialized
+ memory
+
+l2cap_parse_conf_req copies the peer's EFS values into the channel only
+when the peer sent an EFS option. Without one, efs is uninitialized stack
+memory.
+
+CVE: CVE-2022-42895
+Upstream: b1a2cd50c0357f243b7435a732b4e62ba3157a2e
+Taken from: linux-cip linux-4.4.y-cip
+ 999c973b65b745d77c4d68db019ab05e2312e33f (v4.4-st37)
+Dropped: none
+Changes: none, the hunks at this tree's line numbers
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -3473,7 +3473,8 @@ done:
+ 			l2cap_add_conf_opt(&ptr, L2CAP_CONF_RFC,
+ 					   sizeof(rfc), (unsigned long) &rfc, endptr - ptr);
+ 
+-			if (test_bit(FLAG_EFS_ENABLE, &chan->flags)) {
++			if (remote_efs &&
++			    test_bit(FLAG_EFS_ENABLE, &chan->flags)) {
+ 				chan->remote_id = efs.id;
+ 				chan->remote_stype = efs.stype;
+ 				chan->remote_msdu = le16_to_cpu(efs.msdu);

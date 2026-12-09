@@ -124,7 +124,7 @@ setup() {
     [[ $1 != a64 ]] || fl+=(-DADBD_MS_OS)
     ver= stamp=
     [[ -x $cc ]] || return 0
-    ver="$("$cc" --version | head -n 1) ${fl[*]} $SOURCE_DATE_EPOCH"
+    ver="$("$cc" --version | sed -n 1p) ${fl[*]} $SOURCE_DATE_EPOCH"
     stamp=$( (echo "$(srcstamp) $ver"; cat "$0" "$repo/build/lib/adbdcheck.sh") | md5sum | cut -c1-32)
 }
 

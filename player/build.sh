@@ -965,7 +965,7 @@ compile() {
     guard
     local gi=() ei=() af=() f
     if ((lsmode == 0)); then
-        ver=$("$cxx" --version | head -n 1)
+        ver=$("$cxx" --version | sed -n 1p)
         for f in "${flags[@]}" "$@"; do
             [[ $f == -I* ]] && gi+=("$f")
         done
@@ -1271,7 +1271,7 @@ generic_out() {
     lconf=$board-generic
     out_dir=$g
     if ((lsmode == 0)); then
-        ver=$(g++ --version | head -n 1)
+        ver=$(g++ --version | sed -n 1p)
         wl_gen
         mkdir -p "$g/obj" "$g/land/obj"
         stale "$g"
@@ -1343,7 +1343,7 @@ engine_out() {
     out_dir=$e
     if ((lsmode == 0)); then
         mapfile -t fa < "$h/fa.flags"
-        ver=$(g++ --version | head -n 1)
+        ver=$(g++ --version | sed -n 1p)
         mkdir -p "$e/obj"
         stale "$e"
     fi
@@ -1403,7 +1403,7 @@ app_out() {
     lconf=$board-app
     out_dir=$a
     if ((lsmode == 0)); then
-        ver=$(g++ --version | head -n 1)
+        ver=$(g++ --version | sed -n 1p)
         mkdir -p "$ob"
         stale "$a"
     fi
@@ -1537,7 +1537,7 @@ gl_a32g() {
         "${tc_cpu[@]}" --sysroot="$sysroot" -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache
         -isystem"$sysroot/usr/include/$ma" -B"$sysroot/usr/lib/$ma/")
     if ((lsmode == 0)); then
-        ver=$("$bin/$tc_host-g++" --version | head -n 1)
+        ver=$("$bin/$tc_host-g++" --version | sed -n 1p)
         mkdir -p "$d/obj"
         stale "$d"
     fi
@@ -1579,8 +1579,10 @@ rescue_guards() {
     grep -qE '/fa/|/tinyalsa/' "$d/funeos-rescue.map" && bad+=("the map names an audio object")
     text=$(strings -a "$f")
     grep -qF /dev/watchdog <<< "$text" && bad+=("$f names /dev/watchdog")
-    "$bin/$tc_host-readelf" -d "$f" | grep -q 'There is no dynamic section' || bad+=("$f has a dynamic section")
-    "$bin/$tc_host-readelf" -l "$f" | grep -q INTERP && bad+=("$f has an INTERP header")
+    text=$("$bin/$tc_host-readelf" -d "$f")
+    grep -q 'There is no dynamic section' <<< "$text" || bad+=("$f has a dynamic section")
+    text=$("$bin/$tc_host-readelf" -l "$f")
+    grep -q INTERP <<< "$text" && bad+=("$f has an INTERP header")
     if ((${#bad[@]})); then
         printf 'build.sh: rescue guard: %s\n' "${bad[@]}" >&2
         exit 1
@@ -1674,7 +1676,7 @@ svc_out() {
     lconf=$board-svc
     out_dir=$h
     if ((lsmode == 0)); then
-        ver=$(g++ --version | head -n 1)
+        ver=$(g++ --version | sed -n 1p)
         mkdir -p "$ob"
         stale "$h"
     fi
@@ -1749,7 +1751,7 @@ rec_compile() {
     out_dir=$dir
     guard
     if ((lsmode == 0)); then
-        ver=$("$cxx" --version | head -n 1)
+        ver=$("$cxx" --version | sed -n 1p)
         "$here/tools/generic.sh" "$here" "$out" -I"$stb_dir" -I"$cache/inc" -I"$qr_dir"
         "$here/tools/nocursor.sh" "$here" "$repo/installer" "$repo/build"
         "$here/tools/npsites.sh" "$here"
@@ -1830,8 +1832,10 @@ rec_guards() {
     text=$(strings -a "$f")
     grep -qF /dev/watchdog <<< "$text" && bad+=("$f names /dev/watchdog")
     grep -qE 'ld-linux|/vendor/|/usr/lib' <<< "$text" && bad+=("$f names ld-linux, /vendor/ or /usr/lib")
-    "$bin/$tc_host-readelf" -d "$f" | grep -q 'There is no dynamic section' || bad+=("$f has a dynamic section")
-    "$bin/$tc_host-readelf" -l "$f" | grep -q INTERP && bad+=("$f has an INTERP header")
+    text=$("$bin/$tc_host-readelf" -d "$f")
+    grep -q 'There is no dynamic section' <<< "$text" || bad+=("$f has a dynamic section")
+    text=$("$bin/$tc_host-readelf" -l "$f")
+    grep -q INTERP <<< "$text" && bad+=("$f has an INTERP header")
     if ((${#bad[@]})); then
         printf 'build.sh: pbrec guard: %s\n' "${bad[@]}" >&2
         exit 1
@@ -1911,7 +1915,7 @@ demo() {
     { printf '#EXTM3U\n'; (cd "$r" && find . -name '*.flac' | sort | sed -n 20,24p | sed 's|^\./|../|'); } \
         > "$r/Playlists/favorites.m3u8"
     local song
-    song=$(cd "$r" && find . -path '*/46 Leli 0/01 *.flac' | head -n 1)
+    song=$(cd "$r" && find . -path '*/46 Leli 0/01 *.flac' -print -quit)
     [[ -n $song ]] || { echo "build.sh: demo lyrics track missing" >&2; exit 1; }
     printf '[ti:demo]\n[00:00.00]Frost on the glade\n[00:05.00]Every wave sings once more\n[00:10.00]A lyric line long enough to run past the right edge\n' \
         > "$r/${song%.*}.lrc"

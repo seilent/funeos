@@ -232,6 +232,9 @@ public:
     void press_rows(int64_t now, HeldRows& out) const;
     Rect thumbs_rect(int row);
     void draw_thumbs(Canvas& c, int row, int ox, int oy);
+    bool cell_glow(int row, int col, bool focused, fx level, GlowRec& g);
+    void glow_holes(std::vector<Rect>& out);
+    Rect focus_box(int row, int col);
     uint32_t animating_why(int64_t now) const;
     int64_t drawn_at() const { return drawn_at_; }
     bool idle(int64_t now) const;

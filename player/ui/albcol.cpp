@@ -282,6 +282,68 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
             retry_ = true;
 }
 
+bool AlbumColPage::cell_glow(int row, bool focused, fx level, GlowRec& g)
+{
+    if (row < list_.first_visible() || row > list_.last_visible() || row >= rows_.count())
+        return false;
+    const Cell& cell = list_.slot(row).cells[0];
+    Scope scope(Fit::Std, "albcol");
+    int side = px(tok::tileL), top = row_top(row);
+    if (cell.letter) {
+        int tile = px(tok::albcolLetter);
+        g = {Rect{side - tile, top + side - tile, side, top + side}, 0,
+             px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder), level, content_rect()};
+        return true;
+    }
+    if (cell.album == hidden_ || row == list_.ring_row())
+        return false;
+    g = tile_glow(tiles_.peek(cell.album, side), tiles_.album_cover(cell.album, side) == CoverTile::None,
+                  Rect{0, top, side, top + side}, level);
+    g.clip = content_rect();
+    return true;
+}
+
+void AlbumColPage::glow_holes(std::vector<Rect>& out)
+{
+    out.clear();
+    Scope scope(Fit::Std, "albcol");
+    int side = px(tok::tileL);
+    for (int r = list_.first_visible(); r <= list_.last_visible() && r < rows_.count(); r++) {
+        const Cell& cell = list_.slot(r).cells[0];
+        if (!cell.letter && cell.album != hidden_ && tiles_.peek(cell.album, side))
+            out.push_back(Rect{0, row_top(r), side, row_top(r) + side});
+    }
+}
+
+RingAt AlbumColPage::ring_at(int row, bool focused)
+{
+    Scope scope(Fit::Std, "albcol");
+    RingAt at;
+    int side = px(tok::tileL), top = row_top(row);
+    at.d = px(tok::albcolRing);
+    at.cx = side - px(tok::albcolRingInset);
+    at.cy = top + px(tok::albcolRingDrop);
+    at.stroke = px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle);
+    at.clip = content_rect();
+    return at;
+}
+
+Rect AlbumColPage::focus_box(int row)
+{
+    if (row < 0 || row >= rows_.count())
+        return {};
+    const Cell& cell = list_.slot(row).cells[0];
+    Scope scope(Fit::Std, "albcol");
+    int side = px(tok::tileL), top = row_top(row);
+    if (cell.letter) {
+        int tile = px(tok::albcolLetter);
+        return Rect{side - tile, top + side - tile, side, top + side};
+    }
+    RingAt at = ring_at(row, true);
+    int h = at.d / 2 + px(tok::ringStrokeFocused) + 1;
+    return Rect{at.cx - h, at.cy - h, at.cx + h + 1, at.cy + h + 1}.intersect(content_rect());
+}
+
 void AlbumColPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
 {
     ListView& p = list_;

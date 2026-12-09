@@ -1548,24 +1548,8 @@ Rect Hub::update(Canvas& c, int64_t now)
 
 bool Hub::press_served(int64_t now)
 {
-    ListView& pane = panes_[pivot_];
-    int n = pane.model() ? pane.model()->count() : 0;
-    if (grid_pivot(pivot_) || !pane.cell_x.empty() || hub_status_shown() || scan_shown())
-        return false;
-    const PressSlots& ps = pane.presses();
-    if ((ps.on.item >= 0 && ps.on.item % 4) || (ps.back.item >= 0 && ps.back.item % 4))
-        return false;
-    bool moving = pane.focus_moving(now), ring = false;
-    int focus = pane.focus_row(), prev = moving ? pane.prev_row() : -1, rest = pane.rest_row();
-    for (int r : {focus, prev, rest, pane.glow_at(0).key(), pane.glow_at(1).key(), pane.ring_row(),
-                  ps.on.item < 0 ? -1 : ps.on.item / 4, ps.back.item < 0 ? -1 : ps.back.item / 4}) {
-        if (r < 0 || query_row(r))
-            continue;
-        if (r >= n || pane.slot(r).kind != Row::Item)
-            return false;
-        ring = ring || ((r == focus || r == prev || r == rest) && pane.slot(r).ring);
-    }
-    return !ring || (focus == rest && !moving);
+    (void)now;
+    return !hub_status_shown() && !scan_shown();
 }
 
 bool Hub::rest_busy(int64_t now)
@@ -1610,6 +1594,81 @@ void Hub::draw_thumbs(Canvas& c, int row, int ox, int oy)
             draw_art_tile(c, img, Rect{x + ox, y, x + ox + side, y + side}, 0, {});
     });
     c.set_clip(keep);
+}
+
+bool Hub::cell_glow(int row, int col, bool focused, fx level, GlowRec& g)
+{
+    ListView& pane = panes_[pivot_];
+    int n = pane.model() ? pane.model()->count() : 0;
+    if (!grid_row(row, grid_pivot(pivot_)) || row < pane.first_visible() || row >= n || col < 0)
+        return false;
+    const Row& r = pane.slot(row);
+    if (col >= r.ncells)
+        return false;
+    const Cell& cell = r.cells[col];
+    Scope scope(Fit::Std, "hub.grid");
+    int x = px(pane.cell_x[(size_t)col]), top = pane.row_px(row), tile = std_px(kGrid.tile);
+    Rect t{x, top, x + tile, top + tile}, area = content_area();
+    Rect clip = top >= area.y0 ? Rect{0, area.y0 - px(tok::focus_border), kPortraitW, px(content_bottom())} : area;
+    if (cell.letter) {
+        g = {t, 0, px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder), level, clip};
+        return true;
+    }
+    if (cell.album == hidden_)
+        return false;
+    bool art = grid_art(cell, true);
+    const Image* img = art ? tiles_.peek(cell.album, tile) : nullptr;
+    g = tile_glow(img, art && tiles_.album_cover(cell.album, tile) == CoverTile::None, t, level);
+    g.clip = clip;
+    return true;
+}
+
+void Hub::glow_holes(std::vector<Rect>& out)
+{
+    out.clear();
+    ListView& pane = panes_[pivot_];
+    int n = pane.model() && !scan_shown() ? pane.model()->count() : 0;
+    if (!grid_pivot(pivot_) || n <= 0)
+        return;
+    Scope scope(Fit::Std, "hub.grid");
+    int tile = std_px(kGrid.tile);
+    for (int r = pane.first_visible(); r <= pane.last_visible(); r++) {
+        if (!grid_row(r, true))
+            continue;
+        const Row& row = pane.slot(r);
+        int top = pane.row_px(r);
+        for (int i = 0; i < row.ncells; i++) {
+            const Cell& cell = row.cells[i];
+            int x = px(pane.cell_x[(size_t)i]);
+            if (!cell.letter && cell.album != hidden_ && grid_art(cell, true) && tiles_.peek(cell.album, tile))
+                out.push_back(Rect{x, top, x + tile, top + tile});
+        }
+    }
+}
+
+Rect Hub::focus_box(int row, int col)
+{
+    ListView& pane = panes_[pivot_];
+    int n = pane.model() ? pane.model()->count() : 0;
+    if (row < 0 || row >= n || query_row(row))
+        return {};
+    const Row& r = pane.slot(row);
+    int top = pane.row_px(row);
+    if (grid_row(row, grid_pivot(pivot_))) {
+        if (col < 0 || col >= r.ncells)
+            return {};
+        Scope scope(Fit::Std, "hub.grid");
+        int x = px(pane.cell_x[(size_t)col]), tile = std_px(kGrid.tile);
+        Rect t{x, top, x + tile, top + tile}, cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
+        return r.cells[col].letter ? t : t.grow(px(tok::focus_border)).unite(cap);
+    }
+    if (r.kind == Row::Divider)
+        return divider_tile(fonts_, r, top);
+    if (r.kind != Row::Item || !r.ring)
+        return {};
+    RingAt at = list_ring_at(r, top, true);
+    int s = px(tok::ringStrokeFocused), h = at.d / 2 + s + 1;
+    return Rect{at.cx - h, at.cy - h, at.cx + h + 1, at.cy + h + 1}.intersect(pane.row_rect(row, 0));
 }
 
 bool Hub::step(int64_t now)

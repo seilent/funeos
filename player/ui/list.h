@@ -163,9 +163,9 @@ public:
     uint64_t focus_key() const { return m_ && row_ < m_->count() ? m_->key(row_, col_) : 0; }
     const ListModel* model() const { return m_; }
 
-    int focus_row() const { return row_; }
+    int focus_row() const { return rest_ && rest_frow_ >= 0 ? rest_frow_ : row_; }
     int64_t focus_end() const { return alpha_in_.end(); }
-    int focus_col() const { return col_; }
+    int focus_col() const { return rest_ && rest_frow_ >= 0 ? rest_fcol_ : col_; }
     void set_focus(int row, int col, int64_t now, bool animate);
     bool move(int delta, int64_t now);
     bool move_row(int delta, int64_t now);
@@ -246,6 +246,11 @@ public:
         step_row_ = row;
         step_up_ = up;
     }
+    void set_rest_focus(int row, int col)
+    {
+        rest_frow_ = row;
+        rest_fcol_ = col;
+    }
     int prev_row() const { return prev_row_; }
     void key_down(int64_t now);
     void key_up(int64_t now) { press_.key_up(now); }
@@ -325,7 +330,7 @@ private:
     PressSlots press_;
     PressGlow glow_, back_glow_;
     bool glow_off_ = false, rest_ = false, step_up_ = false;
-    int rest_row_ = -1, step_row_ = -1;
+    int rest_row_ = -1, step_row_ = -1, rest_frow_ = -1, rest_fcol_ = 0;
 };
 
 }

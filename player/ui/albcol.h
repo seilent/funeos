@@ -40,12 +40,17 @@ public:
     const ListView& pane() const override { return list_; }
     bool still(int64_t now) const override
     {
-        return !list_.moving() && !list_.press_stale(now) && !list_.glow_live(now);
+        return !list_.moving() && !list_.press_stale(now) && !list_.glow_live(now) && !list_.focus_moving(now);
     }
     bool rest_busy(int64_t now) const
     {
-        return animating(now) || !pane().presses().rest(now) || pane().glow_live(now);
+        (void)now;
+        return dirty_ || retry_ || list_.scroll().moving() || list_.dragging() || !rows_due_.empty();
     }
+    bool cell_glow(int row, bool focused, fx level, GlowRec& g);
+    void glow_holes(std::vector<Rect>& out);
+    RingAt ring_at(int row, bool focused);
+    Rect focus_box(int row);
     void jump(int section, int64_t now);
     void sections(bool avail[kSectionCount]) const;
     int focus_section() const;

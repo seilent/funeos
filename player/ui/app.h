@@ -297,13 +297,17 @@ constexpr uint16_t kRestPage = 109, kRestGround = 110;
 static_assert(layer_in(LayerBlock::Pivot, kRestPage) && layer_in(LayerBlock::Pivot, kRestGround) &&
                   kRestPage > kPivStripF,
               "the rest frame layers sit in the Pivot block past the pivot switch layers");
-constexpr uint16_t kPressHalo = 274, kPressStep = 276, kPressRingHalo = 279, kPressRingDisc = 280, kPressOver = 281;
-constexpr int kPressStepIds = 3, kPressStepPart = kPressStep - kPressHalo, kPressParts = 9;
+constexpr uint16_t kPressHalo = 274, kPressStep = 276, kPressRingHalo = 279, kPressRingDisc = 280, kPressOver = 281,
+                   kPressCell = 283;
+constexpr int kPressStepIds = 3, kPressStepPart = kPressStep - kPressHalo, kPressParts = 11;
 static_assert(layer_ids(LayerBlock::Press).first == kPressHalo && kPressStep == kPressHalo + 2 &&
                   kPressRingHalo == kPressStep + kPressStepIds && kPressOver == kPressRingDisc + 1 &&
-                  layer_in(LayerBlock::Press, kPressHalo + kPressParts - 1),
-              "the press layers sit in the Press block: two halos, the steps, the ring parts, two over parts");
-constexpr bool press_cover(uint16_t id) { return id < kPressStep || (id >= kPressRingHalo && id < kPressOver); }
+                  kPressCell == kPressOver + 2 && layer_ids(LayerBlock::Press).count == kPressParts,
+              "the press layers fill the Press block: two halos, the steps, the ring parts, two over parts, two cells");
+constexpr bool press_cover(uint16_t id)
+{
+    return id < kPressStep || (id >= kPressRingHalo && id < kPressOver) || id >= kPressCell;
+}
 void np_diff(const Surface& a, const uint8_t* am, const Surface& b, const uint8_t* bm, int boff, Rect rows,
              std::vector<Rect>& out);
 std::vector<Rect> diff_bands(const std::vector<Rect>& rs);
@@ -5323,7 +5327,11 @@ private:
     bool rest_flat_ = false, rest_due_ = false, rest_wait_ = false, rest_warm_on_ = false, rest_switch_ = false;
     bool rest_switch_on_ = false;
     uint32_t rest_prev_ = 0;
-    int rest_prev_row_ = -1;
+    struct RestLook {
+        int rest = -1, row = -1, col = 0;
+        bool operator!=(const RestLook& o) const { return rest != o.rest || row != o.row || col != o.col; }
+    };
+    RestLook rest_look_, rest_prev_look_;
     struct PressPart {
         int row = -1, glow = 0, a = 0;
         bool up = false, layer = false;
@@ -5332,7 +5340,10 @@ private:
         Rect r, clip;
         GlowText t;
         RingAt ring;
+        GlowRec g;
+        RestLook look;
     };
+    std::vector<Rect> press_holes_;
     PressPart press_part_[kPressParts];
     struct HideTest {
         uint64_t key = 0;
@@ -5362,10 +5373,11 @@ private:
     bool press_parts(PageId id, int64_t now, uint32_t qv);
     void press_ops(Frame& f) const;
     void press_warm(const uint16_t* ids, int n);
-    bool press_hide(PageId id, ListView& v, int row, Rect box, uint64_t art);
+    bool press_hide(PageId id, ListView& v, int row, Rect box, uint64_t art, const RestLook& look);
     void press_drew(PageId id, int64_t now);
     Painted press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
-    Painted rest_render(Canvas& c, PageId pg, int rest_row, int step_row, bool up, int hide);
+    Painted rest_render(Canvas& c, PageId pg, const RestLook& look, int step_row, bool up, int hide);
+    Rect rest_focus_box(PageId id, ListView& v, int row, int col);
     uint32_t rest_ground_ver() const;
     void rest_bump(Rect r, Rect also = {});
     void rest_drew(Rect r);

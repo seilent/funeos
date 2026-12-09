@@ -892,7 +892,7 @@ int Usb::bind_set(UsbMode to, Owner own)
     const char* fn = fn_of(to, debug_);
     std::string g = p_.gadget, c = g + "/configs/c.1/", udc = udc_name();
     bool audio = to == UsbMode::Audio, store = fn && !audio, up = bound();
-    bool kick = own == Owner::Read ? kick_now() : own == Owner::Hook;
+    bool kick = own != Owner::Writer && kick_now();
     UsbMode was = current();
     int e = 0;
     fb_written_ = -1;

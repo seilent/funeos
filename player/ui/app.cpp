@@ -44364,15 +44364,15 @@ void App::page_rest(int64_t now)
     bool moving = false;
     with_pivot_page(id, [&](auto& pg) { moving = pg.pivot_motion().active(now); });
     const uint16_t ids[] = {kRestPage};
-    bool settled = page && !off_ && over_ == Over::None && !move_.live() && !touch_down_ && !lock_shown_ &&
-                   !kbd_.active() && !saver_.shown() && !moving;
+    bool settled = page && screen && over_ == Over::None && !move_.live() && !touch_down_ && !kbd_.active() &&
+                   !saver_.shown() && !moving;
     if (settled != rest_warm_on_) {
         rest_warm_on_ = settled;
         backend_.warm_layers(WarmBy::RestPage, fd::Warm::Rest, &rest_src_, ids, settled ? 1 : 0);
     }
     if (!page || backend_.layer_whole(kRestPage, rest_ver_))
         rest_switch_ = false;
-    bool sw = rest_switch_ && !moving;
+    bool sw = rest_switch_ && !moving && screen;
     if (sw != rest_switch_on_) {
         rest_switch_on_ = sw;
         backend_.warm_layers(WarmBy::RestSwitch, fd::Warm::Rest, &rest_src_, ids, sw ? 1 : 0);

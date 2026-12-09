@@ -84,6 +84,9 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     saver:4000:qj saver:a:5000 saver:b:5000 saver:d:5000 saver:e:5000 saver:f:5000 saver:h:5000 saver:s1:5000
     saver:k:5000 saver:p:5000 saver:r:5000 saver:j:5000 saver:l:5000 saver:m:5000 saver:n:5000 saver:q:5000
     saver:interlude:600 saver:interlude:3000 saver:gap
+    saver:a:4300:vol1000 saver:a:4300 saver:3900:vol100 saver:3900 saver:a:2600:vol1000:voltouch2500 saver:a:2600:voltouch2500
+    saver:a:2800:hide2000 saver:a:4300:vol1000:hide2000 saver:a:4300:home:vol1000 saver:200:home:vol100
+    saver:interlude:3000:vol2000
     saver:500:toast saver:500:dialog saver:500:phone saver:500:phone:long saver:500:phone:art bt:500:phone bt:500:phone:active bt:500:phone:active:ccw bt:500:phone:long:active
     bt:500:phone:nooutput bt:500:phone:active:nooutput bt:500:phone:long:active:nooutput
     bt:500:phone:active:codec:nooutput bt:500:phone:active:codec:ldac:nooutput

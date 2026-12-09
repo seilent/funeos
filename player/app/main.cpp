@@ -2263,7 +2263,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
         song = mvclip_song(latin, form, len);
     }
     bool bad = (!form.empty() && song.empty()) || secs <= 0;
-    int64_t touch = -1, key = -1;
+    int64_t touch = -1, key = -1, vol = -1;
     auto stamp = [&bad](const std::string& s, const char* name, int64_t& v) {
         size_t m = strlen(name);
         if (s.compare(0, m, name) != 0 || s.size() == m || s.find_first_not_of("0123456789", m) != std::string::npos)
@@ -2278,7 +2278,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     for (; n < f.size(); n++)
         if (f[n].compare(0, 6, "cover=") == 0 && pic.empty() && f[n].size() > 6 && f[n].find('/') == std::string::npos)
             pic = f[n].substr(6);
-        else if (!stamp(f[n], "touch=", touch) && !stamp(f[n], "key=", key))
+        else if (!stamp(f[n], "touch=", touch) && !stamp(f[n], "key=", key) && !stamp(f[n], "vol", vol))
             bad = true;
     bad = bad || (!pic.empty() && !look.empty());
     int64_t to = (int64_t)secs * 1000, end = to;
@@ -2293,8 +2293,8 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
             styles += std::string(!i ? "" : i + 1 < (int)MvStyle::Count ? ", " : " or ") + mv_style_word((MvStyle)i);
         fprintf(stderr,
                 "funeos: FUNEOS_SHOT_SCREEN mvclip[:SECONDS[:latin][:STYLE][:song:FORM[:flat|:peak]]"
-                "[:cover=FILE][:touch=MS|:key=MS]], STYLE %s, FORM plain, sub, long, ruby, longsub, longtag, blank, "
-                "dense, burst, sparse or lrc:PATH (a timed LRC file played for SECONDS), "
+                "[:cover=FILE][:touch=MS|:key=MS][:volMS]], STYLE %s, FORM plain, sub, long, ruby, longsub, longtag, "
+                "blank, dense, burst, sparse or lrc:PATH (a timed LRC file played for SECONDS), "
                 "FILE a picture in FUNEOS_SHOT_PICTURES as the folder art in place of flat or peak, MS with its wake "
                 "or fade inside SECONDS, FUNEOS_SHOT the frames dir\n",
                 styles.c_str());
@@ -2414,6 +2414,10 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
             player.play(std::vector<uint32_t>{0}, 0);
             app.shot_lyrics_load(l);
             app.open_now_playing(t);
+        }
+        if (vol >= 0 && from >= 0 && t >= from + vol) {
+            app.event({Ev::VolUp, t}, t);
+            vol = -1;
         }
         if (from >= 0 && t == from + kShowMs && !app.saver().mv()) {
             fprintf(stderr, "funeos: mvclip: lyrics mode did not show STATIC MV\n");
@@ -7413,6 +7417,28 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             int v = at + atoi(w.c_str() + 4);
             acts.push_back({v, [&app](int t) { app.event({Ev::Next, t}, t); }});
         }
+        for (size_t i = ms_at + 1; i < f.size(); i++) {
+            const std::string& w = f[i];
+            size_t k = w.compare(0, 8, "voltouch") == 0 ? 8
+                       : w.compare(0, 4, "hide") == 0  ? 4
+                       : w.compare(0, 3, "vol") == 0   ? 3
+                                                       : 0;
+            if (k == 0 || w.size() <= k || !std::all_of(w.begin() + (long)k, w.end(), ::isdigit))
+                continue;
+            int v = at + atoi(w.c_str() + k);
+            if (k == 8) {
+                std_tap(v, tok::canvasW / 2, tok::vol_ringY);
+            } else if (k == 4) {
+                Prefs pr = shot_prefs.get();
+                pr.saver_mode = SaverMode::Charge;
+                shot_prefs.set(pr, 0);
+                app.set_prefs(&shot_prefs);
+                app.set_powered(true);
+                acts.push_back({v, [&app](int) { app.set_powered(false); }});
+            } else {
+                acts.push_back({v, [&app](int t) { app.event({Ev::VolUp, t}, t); }});
+            }
+        }
         if (interlude) {
             acts.push_back({at + 1000, [&player, &broken](int) {
                                 uint32_t was = player.track();
@@ -11924,7 +11950,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:cancel], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold]|bgpick|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|format[:confirm|unread|screen|done|fail]|recovery|powermenu|suspend[:jackin]|reboot], "
-                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum][:nextMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
+                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT[:FROM[:N|@ROW]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|clipback[:right]|clipstop[:right]|edge|edger|np|nppair:@TITLE:@TITLE|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist|artiststop], scan:N[:PIVOT], "

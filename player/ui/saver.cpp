@@ -386,7 +386,7 @@ constexpr int kMvBands = tok::mvBands >> kFxBits;
 constexpr uint32_t kMvInk = kWhite;
 constexpr uint32_t kMvWhite = tok::color_mvWhite;
 constexpr uint32_t kMvShade = tok::color_black;
-constexpr int kMvCellDiv = 2, kMvTail = 3, kMvFxDiv = 4, kMvGrainDiv = 2, kMvUnits = 10, kMvPathSteps = 16;
+constexpr int kMvCellDiv = 2, kMvFxDiv = 4, kMvGrainDiv = 2, kMvUnits = 10, kMvPathSteps = 16;
 constexpr int64_t kMvPathMs = 100, kMvWideNs = 2000000;
 constexpr int kMvLegibleA = alpha256(tok::mvLegibleA);
 
@@ -16736,6 +16736,7 @@ struct MvQuads {
     uint16_t& op;
     uint16_t end, layer = 0;
     uint32_t& lost;
+    int tail;
     fx z = kOne;
     int zx = 0, zy = 0;
     const Rect* cut = nullptr;
@@ -16743,7 +16744,7 @@ struct MvQuads {
     uint32_t ink = 0, on = 0, shade = 0;
     bool split = false, smooth = false;
 
-    int room() const { return std::min<int>(end - op, Frame::kOps - f.n - kMvTail); }
+    int room() const { return std::min<int>(end - op, Frame::kOps - f.n - tail); }
     void add(Rect src, int x, int y, fx scale, uint32_t rgb, int a)
     {
         if (!cuts || (rgb != ink && rgb != shade) || a <= 0 || src.empty() || scale <= 0) {
@@ -16796,8 +16797,8 @@ struct MvQuads {
 }
 
 template <bool P>
-void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, int a, uint16_t& op,
-                         uint16_t end) const
+void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, int a, uint16_t& op, uint16_t end,
+                         int tail) const
 {
     const MvAtlas* j = s.job && s.job->done.load(std::memory_order_acquire) ? s.job.get() : nullptr;
     if (!j || j->cov.empty() || !s.plan || a <= 0 ||
@@ -16876,7 +16877,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
     uint32_t halo = glow ? lay.glow : s.pick.halo;
     int tx = s.x + j->ink.x0 - j->pad, ty = s.y + j->ink.y0 - j->pad;
     int slot = s.base >= 0 ? s.base : (int)(&s - (s.page >= 0 ? mv_page_ : mv_slot_));
-    MvQuads qd{f, op, end, (uint16_t)(s.page >= 0 ? kMvPage + slot : kMvLine + slot), mv_drop_};
+    MvQuads qd{f, op, end, (uint16_t)(s.page >= 0 ? kMvPage + slot : kMvLine + slot), mv_drop_, tail};
     auto strip = [&](const Rect& b, int band) {
         return Rect{b.x0 - j->ink.x0 + j->pad, b.y0 - j->ink.y0 + j->pad + band * j->lh,
                     b.x1 - j->ink.x0 + j->pad, b.y1 - j->ink.y0 + j->pad + band * j->lh};
@@ -17107,7 +17108,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         if (lay.wipe && !going && e < s.reveal)
             r = wiped(r);
         if (boxed && !r.empty() && (j->deco_at.empty() || j->star) && la > 0 && (going || e >= 0) && op < end &&
-            f.n < Frame::kOps - kMvTail)
+            f.n < Frame::kOps - tail)
             if (Op* o = f.add(OpKind::Fill, op++)) {
                 o->src = {zoom(r.x0, qd.zx), zoom(r.y0, qd.zy), zoom(r.x1, qd.zx), zoom(r.y1, qd.zy)};
                 o->rgb = s.box_rgb;
@@ -17139,7 +17140,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
     const MvSprites* sj =
         mv_sprites_ && mv_sprites_->done.load(std::memory_order_acquire) ? mv_sprites_.get() : nullptr;
     if (sj && s.star != kMvNone && sj->look == s.plan->look && (going || e >= 0)) {
-        MvQuads sq{f, op, end, kMvMask, mv_drop_};
+        MvQuads sq{f, op, end, kMvMask, mv_drop_, tail};
         sq.z = qd.z;
         sq.zx = qd.zx;
         sq.zy = qd.zy;
@@ -17563,24 +17564,24 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
     qd.add(strip(cg.box, 0), tx + dx, ty + dy, kOne, ink_of(cg.run), la);
 }
 
-void Saver::mv_line_ops(Frame& f, const MvSlot& s, int64_t pos, int64_t now, int a, uint16_t& op,
-                        uint16_t end) const
+void Saver::mv_line_ops(Frame& f, const MvSlot& s, int64_t pos, int64_t now, int a, uint16_t& op, uint16_t end,
+                        int tail) const
 {
     if (s.page >= 0) {
-        mv_line_draw<true>(f, s, pos, now, a, op, end);
+        mv_line_draw<true>(f, s, pos, now, a, op, end, tail);
         return;
     }
-    int room = std::min<int>(end - op, Frame::kOps - f.n - kMvTail), op0 = op;
-    mv_line_draw<false>(f, s, pos, now, a, op, end);
+    int room = std::min<int>(end - op, Frame::kOps - f.n - tail), op0 = op;
+    mv_line_draw<false>(f, s, pos, now, a, op, end, tail);
     if (op - op0 > s.ops_peak) {
         s.ops_peak = op - op0;
         s.ops_room = room;
     }
 }
 
-void Saver::mv_card_ops(Frame& f, int64_t pos, int64_t now, int a, uint16_t& op, uint16_t end) const
+void Saver::mv_card_ops(Frame& f, int64_t pos, int64_t now, int a, uint16_t& op, uint16_t end, int tail) const
 {
-    MvQuads qd{f, op, end, kMvCard, mv_drop_};
+    MvQuads qd{f, op, end, kMvCard, mv_drop_, tail};
     auto ground = [&](const MvSlot& c, const MvLook& look) {
         const MvGround* gd = nullptr;
         for (size_t x = 0; !c.grounds.empty() && mv_pages_ && mv_pages_->look == &look && x < mv_pages_->cues.size();
@@ -17644,7 +17645,7 @@ void Saver::mv_card_ops(Frame& f, int64_t pos, int64_t now, int a, uint16_t& op,
                     qd.add(at, b.x0 + dx - at.x0, b.y0 + dy - at.y0, kOne, c.box_rgb, ca);
                     continue;
                 }
-                if (op < end && f.n < Frame::kOps - kMvTail)
+                if (op < end && f.n < Frame::kOps - tail)
                     if (Op* o = f.add(OpKind::Fill, op++)) {
                         o->src = {b.x0 + dx, b.y0 + dy, b.x1 + dx, b.y1 + dy};
                         o->rgb = c.box_rgb;
@@ -17652,7 +17653,7 @@ void Saver::mv_card_ops(Frame& f, int64_t pos, int64_t now, int a, uint16_t& op,
                     }
             }
             for (const Rect& h : c.hairs)
-                if (op < end && f.n < Frame::kOps - kMvTail)
+                if (op < end && f.n < Frame::kOps - tail)
                     if (Op* o = f.add(OpKind::Fill, op++)) {
                         o->src = {h.x0 + dx, h.y0 + dy, h.x1 + dx, h.y1 + dy};
                         o->rgb = mv_ink(hl, up);
@@ -17663,7 +17664,7 @@ void Saver::mv_card_ops(Frame& f, int64_t pos, int64_t now, int a, uint16_t& op,
         uint32_t ink = look.credits == kMvNone ? up.ink : up.dark ? cl.rgb : cl.rgb_light;
         bool two = look.credits == kMvNone && (up.ink != low.ink || up.halo != low.halo || up.halo_a != low.halo_a);
         for (const Rect& b : c.boxes)
-            if (op < end && f.n < Frame::kOps - kMvTail)
+            if (op < end && f.n < Frame::kOps - tail)
                 if (Op* o = f.add(OpKind::Fill, op++)) {
                     o->src = b;
                     o->rgb = c.box_rgb;
@@ -17737,12 +17738,12 @@ void Saver::mv_fx_build(MvFx& j)
     cover_runs_build(j.grain_runs, j.grain.data(), j.gw, j.gh, j.gw);
 }
 
-void Saver::mv_fx_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end, uint8_t layers) const
+void Saver::mv_fx_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end, uint8_t layers, int tail) const
 {
     const MvFx* j = mv_fx_ && mv_fx_->done.load(std::memory_order_acquire) ? mv_fx_.get() : nullptr;
     if (!j || a <= 0 || !layers)
         return;
-    MvQuads qd{f, op, end, kMvLeak, mv_drop_};
+    MvQuads qd{f, op, end, kMvLeak, mv_drop_, tail};
     int64_t period = std::max<int64_t>(1, ms(tok::motion_mvLeak));
     fx deg = (fx)(pos % period * 360 * kOne / period);
     int lx = fx_round(fx_mul(tok::mvLeakX, fx_int(kPortraitW))) +
@@ -17912,7 +17913,8 @@ void Saver::mv_sprites_build(MvSprites& j)
     cover_runs_build(j.spot_runs, j.spot.data(), j.sw, j.sw, j.sw);
 }
 
-void Saver::mv_sprite_ops(Frame& f, int64_t pos, const MvEvent& e, int a, uint16_t& op, uint16_t end) const
+void Saver::mv_sprite_ops(Frame& f, int64_t pos, const MvEvent& e, int a, uint16_t& op, uint16_t end,
+                          int tail) const
 {
     const MvSprites* j = mv_sprites_ && mv_sprites_->done.load(std::memory_order_acquire) ? mv_sprites_.get() : nullptr;
     if (!j || !mv_plan_ || j->look != mv_plan_->look || e.sprite >= j->look->n_sprites)
@@ -17921,7 +17923,7 @@ void Saver::mv_sprite_ops(Frame& f, int64_t pos, const MvEvent& e, int a, uint16
     int turns = j->first[(size_t)e.sprite + 1] - j->first[e.sprite];
     uint32_t seed = (uint32_t)hash64(ar_.title, hash64(ar_.artist));
     double t = pos / 1000.0, v = px(sp.speed), fall = px(sp.fall), spin = sp.spin / 65536.0;
-    MvQuads qd{f, op, end, kMvMask, mv_fx_drop_};
+    MvQuads qd{f, op, end, kMvMask, mv_fx_drop_, tail};
     for (int i = 0; i < sp.count; i++) {
         uint32_t h = seed ^ ((uint32_t)(i + 1) * 0x9E3779B1u + (uint32_t)e.sprite * 0x85EBCA77u);
         h ^= h >> 15;
@@ -17941,8 +17943,8 @@ void Saver::mv_sprite_ops(Frame& f, int64_t pos, const MvEvent& e, int a, uint16
     }
 }
 
-void Saver::mv_pin_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op,
-                       uint16_t end) const
+void Saver::mv_pin_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op, uint16_t end,
+                       int tail) const
 {
     const MvSprites* j = mv_sprites_ && mv_sprites_->done.load(std::memory_order_acquire) ? mv_sprites_.get() : nullptr;
     if (!j || !mv_plan_ || j->look != mv_plan_->look || e.sprite >= j->look->n_sprites || !mv_pages_ || c.page < 0)
@@ -17956,19 +17958,19 @@ void Saver::mv_pin_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, 
     const Rect& cell = j->cell[(size_t)j->first[e.sprite]];
     int cx = fx_round(fx_mul(e.side, fx_int(kPortraitW))), cy = fx_round(fx_mul(e.top, fx_int(kPortraitH))) - dy;
     int x0 = cx - (cell.x1 - cell.x0) / 2, y0 = cy - (cell.y1 - cell.y0) / 2, lw = e.line ? std::max(1, px(e.line)) : 0;
-    if (lw && y0 > 0 && op < end && f.n < Frame::kOps - kMvTail)
+    if (lw && y0 > 0 && op < end && f.n < Frame::kOps - tail)
         if (Op* o = f.add(OpKind::Fill, op++)) {
             o->src = {cx - lw / 2, 0, cx - lw / 2 + lw, y0};
             o->rgb = e.rgb;
             o->a = std::min(a, 256);
         }
-    MvQuads qd{f, op, end, kMvMask, mv_fx_drop_};
+    MvQuads qd{f, op, end, kMvMask, mv_fx_drop_, tail};
     qd.add(cell, x0 - cell.x0, y0 - cell.y0, kOne, j->look->sprites[e.sprite].rgb,
            j->look->sprites[e.sprite].alpha * a >> 8);
 }
 
-void Saver::mv_prism_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op,
-                         uint16_t end) const
+void Saver::mv_prism_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op, uint16_t end,
+                         int tail) const
 {
     const MvSprites* j = mv_sprites_ && mv_sprites_->done.load(std::memory_order_acquire) ? mv_sprites_.get() : nullptr;
     if (!j || !mv_plan_ || j->look != mv_plan_->look || e.sprite >= j->look->n_sprites || !j->look->n_hues)
@@ -17979,12 +17981,12 @@ void Saver::mv_prism_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e
     int step = std::max(1, (int)std::lround((w - h * kMvArcSag) / 2)), span = w + (n - 1) * step;
     fx t = ratio(pos - c.from, std::max<int64_t>(1, c.fade - c.from));
     int x0 = -span + fx_round(fx_mul(fx_int(kPortraitW + span), t)), y0 = (kPortraitH - h) / 2;
-    MvQuads qd{f, op, end, kMvMask, mv_fx_drop_};
+    MvQuads qd{f, op, end, kMvMask, mv_fx_drop_, tail};
     for (int i = 0; i < n; i++)
         qd.add(cell, x0 + i * step - cell.x0, y0 - cell.y0, kOne, k.hues[i], fx_mul(a, e.a));
 }
 
-void Saver::mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, uint16_t end) const
+void Saver::mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, uint16_t end, int tail) const
 {
     if (!mv_plan_ || a <= 0)
         return;
@@ -18000,15 +18002,15 @@ void Saver::mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, 
                 int64_t fade = std::max<int64_t>(1, ms(tok::motion_mvOut)), edge = std::min(pos - c.from, c.fade - pos);
                 int ea = edge < fade && !e.cut ? (int)(a * edge / fade) : a;
                 if (e.kind == MvEvKind::Bars)
-                    mv_bars_ops(f, pos, c, e, ea, op, end);
+                    mv_bars_ops(f, pos, c, e, ea, op, end, tail);
                 else if (e.kind == MvEvKind::Wash)
-                    mv_fx_ops(f, pos, ea, op, end, 1);
+                    mv_fx_ops(f, pos, ea, op, end, 1, tail);
                 else if (e.kind == MvEvKind::Sprite)
-                    mv_pin_ops(f, pos, c, e, ea, op, end);
+                    mv_pin_ops(f, pos, c, e, ea, op, end, tail);
                 else if (e.kind == MvEvKind::Fill && (int)x != mv_folded_)
-                    mv_fill_ops(f, pos, c, e, a, op, end);
+                    mv_fill_ops(f, pos, c, e, a, op, end, tail);
                 else if (e.kind == MvEvKind::Spot)
-                    mv_spot_ops(f, pos, c, e, a, op, end);
+                    mv_spot_ops(f, pos, c, e, a, op, end, tail);
             }
         return;
     }
@@ -18039,7 +18041,7 @@ void Saver::mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, 
                             {in - d, y1 - w - d2, in + w + d2, y1 + d},
                             {x1 - w - d2, y1 - w - d2, x1 + d, y1 + d}};
         for (const Rect& r : rim)
-            if (ea > 0 && !r.empty() && op < end && f.n < Frame::kOps - kMvTail)
+            if (ea > 0 && !r.empty() && op < end && f.n < Frame::kOps - tail)
                 if (Op* o = f.add(OpKind::Fill, op++)) {
                     o->src = r;
                     o->rgb = e.rgb;
@@ -18055,13 +18057,13 @@ void Saver::mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, 
                 int64_t edge = std::min(pos - c.from, c.fade - pos);
                 int ea = edge < fade && !e.cut ? (int)(a * edge / fade) : a;
                 if (e.kind == MvEvKind::Sprite)
-                    mv_sprite_ops(f, pos, e, ea, op, end);
+                    mv_sprite_ops(f, pos, e, ea, op, end, tail);
                 else if (e.kind == MvEvKind::Wash)
-                    mv_fx_ops(f, pos, ea, op, end, 1);
+                    mv_fx_ops(f, pos, ea, op, end, 1, tail);
                 else if (e.kind == MvEvKind::Prism)
-                    mv_prism_ops(f, pos, c, e, ea, op, end);
+                    mv_prism_ops(f, pos, c, e, ea, op, end, tail);
                 else if (e.kind == MvEvKind::Bars)
-                    mv_bars_ops(f, pos, c, e, ea, op, end);
+                    mv_bars_ops(f, pos, c, e, ea, op, end, tail);
                 break;
             }
         return;
@@ -18071,17 +18073,17 @@ void Saver::mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, 
         if (pos >= c.to)
             continue;
         if (e.kind == MvEvKind::Spot) {
-            mv_spot_ops(f, pos, c, e, a, op, end);
+            mv_spot_ops(f, pos, c, e, a, op, end, tail);
             continue;
         }
-        int qa = mv_fill_ops(f, pos, c, e, a, op, end);
+        int qa = mv_fill_ops(f, pos, c, e, a, op, end, tail);
         if (qa <= 0)
             continue;
         const MvAtlas* j =
             mv_word_.job && mv_word_.job->done.load(std::memory_order_acquire) ? mv_word_.job.get() : nullptr;
         if (e.word == kMvNone || !j || j->cov.empty() || mv_word_cue_ != (int)p.ev_cue[x])
             continue;
-        MvQuads qd{f, op, end, kMvWord, mv_drop_};
+        MvQuads qd{f, op, end, kMvWord, mv_drop_, tail};
         int tx = mv_word_.x + j->ink.x0 - j->pad, ty = mv_word_.y + j->ink.y0 - j->pad;
         for (const MvGlyph& g : mv_word_.g)
             if (pos - c.from >= g.at)
@@ -18091,8 +18093,8 @@ void Saver::mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, 
     }
 }
 
-void Saver::mv_bars_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int ea, uint16_t& op,
-                        uint16_t end) const
+void Saver::mv_bars_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int ea, uint16_t& op, uint16_t end,
+                        int tail) const
 {
     fx grow = kOne;
     if (e.slide_ms > 0 && e.a > kOne)
@@ -18102,7 +18104,7 @@ void Saver::mv_bars_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e,
     int side = fx_round(fx_mul(e.side, fx_int(kPortraitW)));
     for (Rect r : {Rect{0, 0, kPortraitW, top}, Rect{0, kPortraitH - bot, kPortraitW, kPortraitH},
                    Rect{0, top, side, kPortraitH - bot}, Rect{kPortraitW - side, top, kPortraitW, kPortraitH - bot}})
-        if (!r.empty() && op < end && f.n < Frame::kOps - kMvTail)
+        if (!r.empty() && op < end && f.n < Frame::kOps - tail)
             if (Op* o = f.add(OpKind::Fill, op++)) {
                 o->src = r;
                 o->rgb = e.rgb;
@@ -18110,12 +18112,12 @@ void Saver::mv_bars_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e,
             }
 }
 
-int Saver::mv_fill_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op,
-                       uint16_t end) const
+int Saver::mv_fill_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op, uint16_t end,
+                       int tail) const
 {
     fx w = curve((Curve)e.curve, ratio(pos - c.from, c.fade - c.from));
     int qa = fx_mul(256, e.a + fx_mul(e.b - e.a, w)) * a >> 8;
-    if (qa <= 0 || op >= end || f.n >= Frame::kOps - kMvTail)
+    if (qa <= 0 || op >= end || f.n >= Frame::kOps - tail)
         return 0;
     if (Op* o = f.add(OpKind::Fill, op++)) {
         o->src = kScreen;
@@ -18125,8 +18127,8 @@ int Saver::mv_fill_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, 
     return qa;
 }
 
-void Saver::mv_spot_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op,
-                        uint16_t end) const
+void Saver::mv_spot_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op, uint16_t end,
+                        int tail) const
 {
     const MvSprites* j = mv_sprites_ && mv_sprites_->done.load(std::memory_order_acquire) ? mv_sprites_.get() : nullptr;
     if (!j || j->sw <= 0 || !mv_plan_ || j->look != mv_plan_->look || e.reach <= 0)
@@ -18135,7 +18137,7 @@ void Saver::mv_spot_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e,
     int qa = fx_mul(256, e.a + fx_mul(e.b - e.a, w)) * a >> 8, r = px(e.reach);
     int cx = fx_round(fx_mul(e.side + fx_mul(e.side_to - e.side, t), fx_int(kPortraitW))),
         cy = fx_round(fx_mul(e.top + fx_mul(e.top_to - e.top, t), fx_int(kPortraitH)));
-    MvQuads qd{f, op, end, kMvSpot, mv_fx_drop_};
+    MvQuads qd{f, op, end, kMvSpot, mv_fx_drop_, tail};
     qd.add({0, 0, j->sw, j->sw}, cx - r, cy - r, (fx)((int64_t)2 * r * kOne / j->sw), e.rgb, qa);
 }
 
@@ -18732,7 +18734,7 @@ int Saver::mv_open(const MvPlan& p, int64_t open, int64_t pos, int64_t landed, i
     return (int)(std::min(a, peak * on / 256) * in / 256);
 }
 
-void Saver::mv_rule_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end) const
+void Saver::mv_rule_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end, int tail) const
 {
     const MvRules* on = nullptr;
     for (const MvRules& r : mv_rules_)
@@ -18741,7 +18743,7 @@ void Saver::mv_rule_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end
             on = &r;
     if (!on || a <= 0 || mv_rule_cov_.empty())
         return;
-    MvQuads qd{f, op, end, kMvRule, mv_drop_};
+    MvQuads qd{f, op, end, kMvRule, mv_drop_, tail};
     for (const Rect& r : on->rule) {
         int y0 = std::max(0, r.y0), y1 = std::min(kPortraitH, r.y1);
         for (int x = r.x0; x < r.x1 && y0 < y1; x++)
@@ -18749,7 +18751,7 @@ void Saver::mv_rule_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end
     }
 }
 
-void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) const
+void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end, int tail) const
 {
     Scope scope(Fit::Kept, "saver");
     int64_t pos = mv_pos(now);
@@ -18757,7 +18759,7 @@ void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) cons
         return;
     const MvLook& look = mv_plan_ ? *mv_plan_->look : mv_look(mv_style_);
     uint16_t op0 = op;
-    mv_fx_ops(f, pos, a, op, end, look.layers);
+    mv_fx_ops(f, pos, a, op, end, look.layers, tail);
     const MvSlot* order[kMvSlots];
     for (int k = 0; k < kMvSlots; k++)
         order[k] = &mv_slot_[k];
@@ -18798,7 +18800,7 @@ void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) cons
     int on = mv_card_on(now),
         flash = mv_plan_ ? mv_open(*mv_plan_, open, pos, mv_walk_.landed, mv_card_in(now), on) * a >> 8 : 0;
     bool card = mv_plan_ && mv_open(*mv_plan_, open, pos, mv_walk_.landed, 256, on) > 0;
-    int room = std::min<int>(end - op, Frame::kOps - f.n - kMvTail), under = 0, over = flash > 0;
+    int room = std::min<int>(end - op, Frame::kOps - f.n - tail), under = 0, over = flash > 0;
     for (uint16_t e = 0; scratch && e < look.n_events; e++)
         (look.events[e].group == MvEvGroup::Under ? under : over) += field(e);
     if (scratch && !mv_scratch_)
@@ -18807,7 +18809,7 @@ void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) cons
     int n0 = t.n = f.n;
     uint16_t lop = op, from = op, cap = scratch ? (uint16_t)(op + std::max(0, room - under - over)) : end;
     for (const MvSlot* s : order)
-        mv_line_ops(t, *s, pos, now, a, lop, cap);
+        mv_line_ops(t, *s, pos, now, a, lop, cap, tail);
     for (const MvSlot& s : mv_page_)
         if (s.page >= 0) {
             const MvPage& g = s.pages->look->pages[s.pages->recs[(size_t)s.page].page];
@@ -18824,12 +18826,12 @@ void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) cons
                         s.live = (int8_t)v;
             }
             const MvSlot& d = s.live >= 0 ? s.turned[(size_t)s.live] : s;
-            mv_line_ops(t, d, pos, now, fade ? a * alpha256(ratio(in, g.in_ms)) >> 8 : a, lop, cap);
+            mv_line_ops(t, d, pos, now, fade ? a * alpha256(ratio(in, g.in_ms)) >> 8 : a, lop, cap, tail);
         }
-    mv_rule_ops(t, pos, a, lop, cap);
+    mv_rule_ops(t, pos, a, lop, cap, tail);
     cap = scratch ? (uint16_t)(op + std::max(0, room - under)) : end;
     auto white = [&] {
-        if (flash > 0 && lop < cap && t.n < Frame::kOps - kMvTail)
+        if (flash > 0 && lop < cap && t.n < Frame::kOps - tail)
             if (Op* o = t.add(OpKind::Fill, lop++)) {
                 o->src = kScreen;
                 o->rgb = kMvInk;
@@ -18869,9 +18871,9 @@ void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) cons
             if (!card)
                 white();
         } else if (ev.kind == MvEvKind::Card) {
-            mv_card_ops(t, pos, now, a, lop, cap);
+            mv_card_ops(t, pos, now, a, lop, cap, tail);
         } else if (!lifts(ev, e)) {
-            mv_cue_ops(t, pos, e, a, lop, cap);
+            mv_cue_ops(t, pos, e, a, lop, cap, tail);
         }
     }
     if (late)
@@ -18880,7 +18882,7 @@ void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) cons
     for (uint16_t e = 0; scratch && e < look.n_events; e++)
         if (look.events[e].group == MvEvGroup::Under) {
             under -= field(e);
-            mv_cue_ops(f, pos, e, a, op, (uint16_t)(from + std::max(0, room - used - under)));
+            mv_cue_ops(f, pos, e, a, op, (uint16_t)(from + std::max(0, room - used - under)), tail);
         }
     int u0 = f.n;
     for (int i = n0; scratch && i < t.n; i++) {
@@ -18891,7 +18893,7 @@ void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) cons
         mv_lift_ops(f, u0 + lat - n0, lift, grey);
     op = (uint16_t)(lop + (op - from));
     mv_ops_peak_ = std::max<int>(mv_ops_peak_, op - op0);
-    int left = std::min<int>(end - op, Frame::kOps - f.n - kMvTail);
+    int left = std::min<int>(end - op, Frame::kOps - f.n - tail);
     mv_ops_least_ = mv_ops_least_ < 0 ? left : std::min(mv_ops_least_, left);
 }
 

@@ -1583,28 +1583,37 @@ void VolumeHud::drawn(int64_t now)
     drawn_ty_ = ty_;
 }
 
-void VolumeHud::ops(Frame& fr, int64_t now, uint16_t first) const
+void VolumeHud::ops(Frame& fr, int64_t now, uint16_t first) const { part_ops(&fr, now, first); }
+
+int VolumeHud::op_count(int64_t now) const { return part_ops(nullptr, now, 0); }
+
+int VolumeHud::part_ops(Frame* fr, int64_t now, uint16_t first) const
 {
     Scope scope(Fit::Kept, "vol");
     Look l = look(now);
     fx k = tilt_k(now), pk = press_k(now);
     const Hom* hom = nullptr;
-    if (k != 0) {
+    if (k != 0 && fr) {
         double h[9];
         plate(k, h);
-        hom = fr.homography(h);
+        hom = fr->homography(h);
     }
-    if (Op* o = fr.add(OpKind::Fill, (uint16_t)(first + 1))) {
-        o->src = kScreen;
-        o->rgb = tok::color_black;
-        o->a = mul_a(l.scrim, tok::scrim_overlay_alpha);
-    }
+    int n = 1;
+    if (fr)
+        if (Op* o = fr->add(OpKind::Fill, (uint16_t)(first + 1))) {
+            o->src = kScreen;
+            o->rgb = tok::color_black;
+            o->a = mul_a(l.scrim, tok::scrim_overlay_alpha);
+        }
     auto quad = [&](int i, int a, Xform xf, Sample sm, Rect clip) {
         const PartBuf& p = part_[i];
         if (p.r.empty() || a <= 0)
             return;
+        n++;
+        if (!fr)
+            return;
         uint16_t id = (uint16_t)(first + 2 + (i == PPause ? PPlay : i));
-        if (Op* o = fr.add(OpKind::Quad, id)) {
+        if (Op* o = fr->add(OpKind::Quad, id)) {
             o->layer = id;
             o->version = p.ver;
             o->src = p.r;
@@ -1627,6 +1636,7 @@ void VolumeHud::ops(Frame& fr, int64_t now, uint16_t first) const
     quad(PExit, part_alpha(PExit, l, pk), Xform{}, Sample::Nearest, kScreen);
     Rect clip = line_clip(l);
     each_line(l, [&](int i, int a, fx dx) { quad(i, a, Xform::at(dx, 0), Sample::Nearest, clip); });
+    return n;
 }
 
 int VolumeHud::pause_px()

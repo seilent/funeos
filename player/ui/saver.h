@@ -216,6 +216,7 @@ public:
                               kMvPages = kMvPageMax, kMvSpot = kMvPage + kMvPages, kMvGreyBlur = kMvSpot + 1,
                               kMvEnd = 347;
     static_assert(kMvGreyBlur + 1 < kMvEnd, "the mv layer ids end at 346");
+    static constexpr int kMvTail = 3;
     static constexpr int kMvLevels = (tok::mvBlurLevels >> kFxBits) > 2 ? tok::mvBlurLevels >> kFxBits : 2;
     static constexpr double kMvArcSag = 0.0635, kMvRuby = 0.23, kMvRubyAxis = 0.63;
     enum class MvKind : uint8_t { Vert, Lead, Big, Small };
@@ -407,7 +408,7 @@ public:
     void mv_mix_step(int64_t now, int a = 256);
     uint16_t mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, int a = 256) const;
     uint16_t mv_open_ops(Frame& f, int64_t now, uint16_t op, uint16_t end) const;
-    void mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end) const;
+    void mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end, int tail) const;
     void mv_lift_ops(Frame& f, int n, int w, int grey) const;
     void mv_rest_ops(Frame& f, int64_t now, int64_t t0, uint16_t op) const;
     bool mv_layer(uint16_t id, LayerRef& r) const;
@@ -1199,7 +1200,7 @@ private:
     void mv_glyph_reach(Weight wt, bool serif, int cls, int p, int& up, int& dn);
     std::vector<uint8_t> mv_rule_cov_;
     CoverRuns mv_rule_runs_;
-    void mv_rule_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end) const;
+    void mv_rule_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end, int tail) const;
     struct MvPlanJob {
         std::shared_ptr<const Words> w;
         const MvLook* look = nullptr;
@@ -1243,11 +1244,11 @@ private:
     void mv_sprites_start(const MvLook& k);
     static void mv_sprite_cells(const MvLook& k, MvSprites& j);
     static void mv_sprites_build(MvSprites& j);
-    void mv_sprite_ops(Frame& f, int64_t pos, const MvEvent& e, int a, uint16_t& op, uint16_t end) const;
-    void mv_pin_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op,
-                    uint16_t end) const;
-    void mv_prism_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op,
-                      uint16_t end) const;
+    void mv_sprite_ops(Frame& f, int64_t pos, const MvEvent& e, int a, uint16_t& op, uint16_t end, int tail) const;
+    void mv_pin_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op, uint16_t end,
+                    int tail) const;
+    void mv_prism_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op, uint16_t end,
+                      int tail) const;
     void mv_blur_start(const MvLook& k);
     static void mv_blur_build(MvBlur& j);
     struct MvFx {
@@ -1346,10 +1347,12 @@ private:
     void mv_want_pages(int64_t now, int64_t pos);
     MvTime mv_time(const MvSlot& s) const;
     static int64_t mv_age(const MvSlot& s, const MvTime& tm, int64_t pos, int64_t now);
-    void mv_bars_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int ea, uint16_t& op,
-                     uint16_t end) const;
-    int mv_fill_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op, uint16_t end) const;
-    void mv_spot_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op, uint16_t end) const;
+    void mv_bars_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int ea, uint16_t& op, uint16_t end,
+                     int tail) const;
+    int mv_fill_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op, uint16_t end,
+                    int tail) const;
+    void mv_spot_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op, uint16_t end,
+                     int tail) const;
     bool mv_paging(int64_t pos) const;
     uint8_t mv_card_phase(int64_t pos) const;
     int64_t mv_card_ms() const;
@@ -1367,12 +1370,14 @@ private:
     int mv_take_of(const std::shared_ptr<const MvPlan>& p, int64_t ms) const;
     bool mv_same_shot(const std::shared_ptr<const MvPlan>& p, int a, int b) const;
     int64_t mv_rule_end(const MvRules& r) const;
-    void mv_line_ops(Frame& f, const MvSlot& s, int64_t pos, int64_t now, int a, uint16_t& op, uint16_t end) const;
+    void mv_line_ops(Frame& f, const MvSlot& s, int64_t pos, int64_t now, int a, uint16_t& op, uint16_t end,
+                     int tail) const;
     template <bool P>
-    void mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, int a, uint16_t& op, uint16_t end) const;
-    void mv_card_ops(Frame& f, int64_t pos, int64_t now, int a, uint16_t& op, uint16_t end) const;
-    void mv_fx_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end, uint8_t layers) const;
-    void mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, uint16_t end) const;
+    void mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, int a, uint16_t& op, uint16_t end,
+                      int tail) const;
+    void mv_card_ops(Frame& f, int64_t pos, int64_t now, int a, uint16_t& op, uint16_t end, int tail) const;
+    void mv_fx_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end, uint8_t layers, int tail) const;
+    void mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, uint16_t end, int tail) const;
     static void mv_fx_build(MvFx& j);
     Xform mv_rest() const;
     static void mv_build(MvAtlas& j);

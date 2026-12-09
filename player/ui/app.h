@@ -231,6 +231,7 @@ inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands,
                                         OpFamily::MoveRows, OpFamily::Adjust,    OpFamily::NpParts,
                                         OpFamily::MoveHead, OpFamily::MoveChrome, OpFamily::MoveHome};
 inline constexpr OpFamily kMvOps[] = {OpFamily::Np, OpFamily::Mv};
+inline constexpr OpFamily kVolMvOps[] = {OpFamily::Np, OpFamily::Mv, OpFamily::Hud};
 
 constexpr OpIds op_ids(OpFamily f) { return kOpIds[(int)f]; }
 
@@ -246,8 +247,9 @@ template <size_t N> constexpr bool op_ids_apart(const OpFamily (&fs)[N])
     return true;
 }
 
-static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps) && op_ids_apart(kMvOps),
+static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps) && op_ids_apart(kMvOps) && op_ids_apart(kVolMvOps),
               "the op id blocks of one frame do not overlap and each fits the op cap");
+static_assert(Saver::kMvTail + 1 + VolumeHud::kParts < Frame::kOps, "the volume overlay ops leave the mv ground room");
 
 enum class LayerBlock : uint8_t {
     Home,
@@ -465,7 +467,7 @@ public:
         bool layer(uint16_t id, LayerRef& r) const override;
         bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
     };
-    void vol_frame(Frame& f, int64_t now, bool track = true);
+    bool vol_frame(Frame& f, int64_t now, bool track, int64_t at);
     void adjust_frame(Frame& f, int64_t now);
     HudSrc hud_src(bool adjust) const
     {
@@ -1849,6 +1851,12 @@ public:
     }
     bool saver_shown() const { return saver_.shown(); }
     bool wake_live() const { return wake_.t0 >= 0; }
+    bool saver_behind() const
+    {
+        return over_ == Over::Volume && !mini_ && (saver_.visible(now_) || wake_.t0 >= 0) && !po_ && !storage_ &&
+               !kbd_.active() && !boot_logo_shown();
+    }
+    bool mv_behind() const { return saver_behind() && wake_.t0 < 0 && saver_.mv(); }
     uint32_t np_src_slices() const { return np_src_slices_; }
     Surface np_source_layer() { return content_.surface(); }
     void shot_saver_frame(Canvas& c, int64_t now) { saver_frame(c, now, kScreen); }
@@ -2585,7 +2593,7 @@ private:
     MvStyle mv_style_want();
     void mv_tick(int64_t now);
     void draw_mv(int64_t now, Presenter& p);
-    void mv_frame_ops(Frame& f, int64_t at, int a);
+    void mv_frame_ops(Frame& f, int64_t at, int a, int tail);
     bool np_open_armed() const;
     bool np_return_armed() const;
     bool flip_ready() const;
@@ -2601,7 +2609,7 @@ private:
     void layer0_back(const char* who);
     void home_drop(int64_t now);
     void draw_t16(int64_t now, Presenter& p);
-    void t16_ops(Frame& f, int64_t at);
+    void t16_ops(Frame& f, int64_t at, const char* label = "t16");
     void t16_end(int64_t now);
     enum class Hide : uint8_t { Fade, Wake, Land };
     void hide_saver(int64_t now, Hide h);
@@ -2671,6 +2679,10 @@ private:
     bool np_rest_due(int64_t now) const;
     bool np_rest(int64_t now);
     void vol_behind(int64_t now);
+    void vol_saver(int64_t now);
+    void behind_wrote(Rect r);
+    void vol_mv_end();
+    bool vol_base(Frame& f, int64_t now, int64_t at, uint16_t first);
     struct SaverSrc : FrameSources {
         App* app = nullptr;
         bool layer(uint16_t id, LayerRef& r) const override;
@@ -4436,6 +4448,9 @@ private:
     uint32_t behind_passes_ = 0, behind_rows_ = 0;
     DamageLog behind_log_;
     bool behind_again_ = false;
+    bool vol_cap_said_ = false;
+    bool vol_mv_open_ = false;
+    uint32_t vol_mv_drops_ = 0;
     uint32_t starts_seen_ = 0, start_key_ = kNone;
     bool start_cut_ = false;
     int saver_mode_seen_ = -1;

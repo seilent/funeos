@@ -9,7 +9,7 @@ namespace fd {
 inline std::string stats_label(App& app, int64_t now)
 {
     if (app.overlay() == Over::Volume)
-        return "vol";
+        return app.mv_behind() ? "vol-mv" : app.saver_behind() ? "vol-saver" : "vol";
     if (app.overlay() == Over::PullDown)
         return "pd";
     if (app.overlay() != Over::None) {

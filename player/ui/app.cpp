@@ -10547,7 +10547,7 @@ void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool
     if (saver_.shown() && !under && saver_.mv()) {
         Frame f;
         f.reset(palette(dark_scheme()).bg, "mv", (int)phase_, (int)over_, kFrameFull);
-        saver_.mv_ops(f, now, 256, saver_.mv_ground_ops(f, now, kMvOp, kMvOpEnd), kMvOpEnd);
+        saver_.mv_ops(f, now, 256, saver_.mv_ground_ops(f, now, kMvOp, kMvOpEnd), kMvOpEnd, Saver::kMvTail);
         saver_np_draw(c, f);
         saver_.invalidate();
         return;
@@ -12419,6 +12419,10 @@ void App::np_source(int64_t now, bool all, uint32_t ground, bool status)
 
 void App::vol_behind(int64_t now)
 {
+    if (saver_behind()) {
+        vol_saver(now);
+        return;
+    }
     if (!np_behind()) {
         behind_ = -1;
         behind_again_ = false;
@@ -12443,18 +12447,7 @@ void App::vol_behind(int64_t now)
         Rect r = np_.update(c, now);
         fonts_.begin_frame(kGlyphCap);
         if (!r.empty()) {
-            behind_log_.add(layer0_gen_, layer0_gen_ + 1, r);
-            layer0_gen_++;
-#ifdef FD_GL
-            if (Rect b = r.intersect(kScreen); ovpage_synced_ && ovpage_seen_ + 1 == layer0_gen_) {
-                Surface from = layer_[0].surface(), to = ovpage_.surface();
-                for (int y = b.y0; y < b.y1; y++)
-                    std::copy(from.row(y) + b.x0, from.row(y) + b.x1, to.row(y) + b.x0);
-                ovpage_log_.add(ovpage_ver_, ovpage_ver_ + 1, b);
-                ovpage_ver_++;
-                ovpage_seen_ = layer0_gen_;
-            }
-#endif
+            behind_wrote(r);
             behind_rows_ += (uint32_t)(r.y1 - r.y0);
             behind_passes_++;
             over_dirty_ = true;
@@ -12501,6 +12494,97 @@ void App::vol_behind(int64_t now)
     behind_ = behind_again_ ? 0 : -1;
     behind_again_ = false;
     over_dirty_ = true;
+}
+
+void App::vol_saver(int64_t now)
+{
+    if (wake_.t0 >= 0) {
+        wake_prep(now);
+        over_dirty_ = true;
+        return;
+    }
+    if (saver_.mv()) {
+        saver_.step(now);
+        if (saver_.stale(now, false) || saver_.moving(now))
+            over_dirty_ = true;
+        return;
+    }
+    t16_end(now);
+    if (saver_.moving(now)) {
+        if (!saver_.shown() || t16_at_ < 0)
+            saver_fade_layer(now);
+        over_dirty_ = true;
+        return;
+    }
+    saver_.step(now);
+    Saver::Stage st = saver_.stage(now);
+    if (st == Saver::Stage::Black ||
+        (saver_.np_shown(now) && (st == Saver::Stage::Out || np_zooming(now) || np_rest_due(now)))) {
+        if (st != Saver::Stage::Black || saver_.stale(now, false))
+            over_dirty_ = true;
+        return;
+    }
+    Rect r = saver_np_stale(now) ? kScreen : saver_.damage(now);
+    if (r.empty())
+        return;
+    Canvas c(layer_[0].surface());
+    layer0_back("the saver under the volume overlay");
+    saver_frame(c, now, r);
+    behind_wrote(r);
+    if (board::kSaverDropBehind)
+        layer0_show_gen_ = layer0_gen_;
+    over_dirty_ = true;
+}
+
+void App::behind_wrote(Rect r)
+{
+    behind_log_.add(layer0_gen_, layer0_gen_ + 1, r);
+    layer0_gen_++;
+#ifdef FD_GL
+    if (Rect b = r.intersect(kScreen); ovpage_synced_ && ovpage_seen_ + 1 == layer0_gen_) {
+        Surface from = layer_[0].surface(), to = ovpage_.surface();
+        for (int y = b.y0; y < b.y1; y++)
+            std::copy(from.row(y) + b.x0, from.row(y) + b.x1, to.row(y) + b.x0);
+        ovpage_log_.add(ovpage_ver_, ovpage_ver_ + 1, b);
+        ovpage_ver_++;
+        ovpage_seen_ = layer0_gen_;
+    }
+#endif
+}
+
+void App::vol_mv_end()
+{
+    if (std::exchange(vol_mv_open_, false))
+        log_info("funeos: vol mv drops %u\n", saver_.mv_drops() - vol_mv_drops_);
+}
+
+bool App::vol_base(Frame& f, int64_t now, int64_t at, uint16_t first)
+{
+    uint32_t bg = palette(dark_scheme()).bg;
+    if (saver_behind() && wake_.t0 >= 0) {
+        f.reset(bg, "vol-wake", (int)phase_, (int)over_, kFrameFull);
+        f.damage = kScreen;
+        wake_frame_ops(f, now);
+    } else if (mv_behind()) {
+        int a = saver_.moving(now) ? alpha256(saver_.progress(now)) : 256;
+        f.reset(bg, "vol-mv", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
+        f.damage = kScreen;
+        mv_frame_ops(f, at, a, Saver::kMvTail + vol_.op_count(now));
+        return true;
+    } else if (saver_behind() && saver_.moving(now) && saver_.shown() && t16_at_ >= 0) {
+        if (t16_bd_ && !t16_bd_live())
+            t16_backdrop(now);
+        t16_ops(f, at, "vol-t16");
+    } else if (saver_behind() && saver_.moving(now)) {
+        f.reset(bg, "vol-fade", (int)phase_, (int)over_, kFrameFull);
+        f.damage = kScreen;
+        saver_fade_ops(f, now, at);
+    } else if (saver_behind() && saver_np_ops(f, now)) {
+        return true;
+    } else {
+        hud_page(f, "vol", first);
+    }
+    return false;
 }
 
 void App::vol_prep(int64_t now)
@@ -12572,7 +12656,7 @@ static_assert(3 + VolumeHud::kParts <= op_ids(OpFamily::Hud).count,
 static_assert(2 + AdjustHud::kAdjParts <= op_ids(OpFamily::Adjust).count,
               "the adjust overlay parts fit the adjust op ids");
 
-void App::vol_frame(Frame& f, int64_t now, bool track)
+bool App::vol_frame(Frame& f, int64_t now, bool track, int64_t at)
 {
     if (track)
         vol_track(now);
@@ -12582,11 +12666,11 @@ void App::vol_frame(Frame& f, int64_t now, bool track)
         vol_.step(fonts_, glyphs_, now);
     }
     uint16_t first = op_ids(OpFamily::Hud).first;
-    hud_page(f, "vol", first);
+    bool drew = vol_base(f, now, at, first);
     vol_.ops(f, now, first);
     vol_.drawn(now);
-    if (mini_ || !np_behind())
-        return;
+    if (mini_ || !np_behind() || saver_behind())
+        return drew;
     np_.status_step(now);
     if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + 2 + VolumeHud::kParts))) {
         o->layer = kTailNpStatus;
@@ -12594,6 +12678,7 @@ void App::vol_frame(Frame& f, int64_t now, bool track)
         o->src = np_.status_box();
         o->a = np_.status_alpha();
     }
+    return drew;
 }
 
 void App::adjust_frame(Frame& f, int64_t now)
@@ -13357,7 +13442,7 @@ bool App::saver_np_ops(Frame& f, int64_t now)
 bool App::np_rest_due(int64_t now) const
 {
     int64_t z = saver_.np_zoom();
-    return !move_.live() && over_ != Over::Volume &&
+    return !move_.live() && (over_ != Over::Volume || saver_behind()) &&
            std::strcmp(tok::motion_npWakeZoom, "zoom") == 0 && z >= 0 &&
            now >= std::max(z, saver_.from_scale() > 0 ? saver_.from_at() : (int64_t)-1) + ms(tok::motion_npWake);
 }
@@ -13579,12 +13664,12 @@ void App::draw_t16(int64_t now, Presenter& p)
     saver_show(saver_fr_, p, now);
 }
 
-void App::t16_ops(Frame& f, int64_t at)
+void App::t16_ops(Frame& f, int64_t at, const char* label)
 {
     int64_t e = at - t16_at_;
     NpParts parts = Saver::t16_parts(e);
     bool blur = saver_blur_t16(parts);
-    f.reset(palette(dark_scheme()).bg, "t16", (int)phase_, (int)over_,
+    f.reset(palette(dark_scheme()).bg, label, (int)phase_, (int)over_,
             kFrameFull | (board::kGround5 && e < ms(tok::motion_saverFade) ? kFrameFive : 0));
     f.damage = kScreen;
     if (blur) {
@@ -14668,13 +14753,13 @@ void App::draw_mv(int64_t now, Presenter& p)
     Frame& f = saver_fr_;
     f.reset(palette(dark_scheme()).bg, "mv", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
     f.damage = kScreen;
-    mv_frame_ops(f, p.show_at(now), a);
+    mv_frame_ops(f, p.show_at(now), a, Saver::kMvTail);
     saver_tail(f, now);
     saver_show(f, p, now);
     saver_.drew(now);
 }
 
-void App::mv_frame_ops(Frame& f, int64_t at, int a)
+void App::mv_frame_ops(Frame& f, int64_t at, int a, int tail)
 {
     saver_.mv_mix_step(at, a);
     uint16_t op = saver_.mv_ground_ops(f, at, kMvOp, kMvOpEnd, a), ground = op;
@@ -14693,7 +14778,7 @@ void App::mv_frame_ops(Frame& f, int64_t at, int a)
             o->a = 256 - a;
         }
     if (!card)
-        saver_.mv_ops(f, at, a, op, kMvOpEnd);
+        saver_.mv_ops(f, at, a, op, kMvOpEnd, tail);
 }
 
 void App::lock_show(int64_t now)
@@ -25497,7 +25582,8 @@ void App::fonts_ready()
                 under_wrote(under_buf(), NavBar::band());
             }
         }
-    } else if (snap_owed_ && (over_ != Over::None || phase_ == Phase::NpEnter || phase_ == Phase::NpExit)) {
+    } else if (snap_owed_ && (over_ != Over::None || phase_ == Phase::NpEnter || phase_ == Phase::NpExit) &&
+               !(saver_behind() && saver_.shown())) {
         snapshot_page(now_, snap_hide_, snap_covered_, snap_chrome_);
         if (over_ == Over::None && mv_.np_nav && (phase_ == Phase::NpEnter || phase_ == Phase::NpExit))
             np_leave_nav(phase_ == Phase::NpEnter ? mv_.from : mv_.to, mv_.np_nav_look);
@@ -25655,6 +25741,8 @@ void App::full_redraw(const char* site)
     eq_.invalidate();
     bt_page_.invalidate();
     usb_dac_page_.invalidate();
+    if (saver_.visible(now_))
+        saver_.invalidate();
 }
 
 Scheme App::pref_scheme(const Prefs& p)
@@ -25886,6 +25974,8 @@ void App::tick_at(int64_t now)
     tick_ns_ = prof::mono_ns();
     if (undrawn_ && !animating())
         undrawn_ = 0;
+    if (over_ != Over::Volume)
+        vol_mv_end();
     pane_seen(now);
     if (kJackOutputRow && off_ && player_ && player_->line_asked()) {
         wake(now);
@@ -26824,9 +26914,9 @@ int64_t App::wake_step() const
     if (usb_settle_at_ > now_ && prefs().saver_mode == SaverMode::Charge)
         take(usb_settle_at_);
     if (saver_.shown() && !off_) {
-        if (over_ == Over::None && !saver_.stale(now_))
+        if ((over_ == Over::None || saver_behind()) && !saver_.stale(now_))
             take(saver_.wake_at(now_));
-        else if (over_ != Over::None)
+        else if (over_ != Over::None && !saver_behind())
             take(saver_.event_at(now_));
         if (saver_.np_shown(now_))
             take(np_.wake_at(pos_seen_, pos_seen_at_, now_));
@@ -28605,7 +28695,13 @@ void App::open_volume(int64_t now)
         status_volume_ = -1;
         over_closing_ = false;
         over_start_ = now;
-        snapshot_page(now, false, false);
+        if (!saver_behind() || wake_.t0 >= 0)
+            snapshot_page(now, false, false);
+        else if (!saver_.moving(now))
+            saver_.invalidate();
+        vol_mv_end();
+        vol_mv_drops_ = saver_.mv_drops();
+        vol_cap_said_ = false;
         behind_log_.clear();
         behind_ = -1;
         behind_again_ = false;
@@ -29347,6 +29443,8 @@ const char* App::animating_term(bool pan) const
     if (over_ == Over::Volume)
         return (over_dirty_ || vol_.moving(now_) || !vol_.visible(now_) ||
                ((behind_ >= 0 || np_.dirty() || np_sec() != behind_sec_) && np_behind() && !np_.in_motion(now_)) ||
+               (saver_behind() &&
+                (wake_.t0 >= 0 || saver_.moving(now_) || saver_.stale(now_, pan) || saver_np_stale(now_))) ||
                (mini_ && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_) || mini_press_.stale(now_))))
                    ? "over_ == Over::Volume: over_dirty_ || vol_.moving(now_) || !vol_.vi..."
                    : nullptr;
@@ -41953,6 +42051,7 @@ void App::vol_ops(int64_t now, Presenter& p)
         return;
     }
     vol_behind(now);
+    vol_mv_open_ = vol_mv_open_ || mv_behind();
     if (vol_track(now))
         over_dirty_ = true;
     bool toast = mini_ && (toast_.moving(now) || toast_drawn_ != toast_.visible(now) || mini_press_.stale(now));
@@ -41960,7 +42059,11 @@ void App::vol_ops(int64_t now, Presenter& p)
         return;
     fonts_.begin_frame(-1);
     if (!mini_) {
-        vol_frame(over_fr_, now, false);
+        bool drew = vol_frame(over_fr_, now, false, p.show_at(now));
+        if (over_fr_.over_cap && !vol_cap_said_) {
+            vol_cap_said_ = true;
+            fprintf(stderr, "funeos: vol frame over cap: %d ops (%s)\n", over_fr_.n, over_fr_.label);
+        }
         HudHooks h(*this, false);
         ShowOpts o;
         o.commit = true;
@@ -41973,6 +42076,8 @@ void App::vol_ops(int64_t now, Presenter& p)
         }
 #endif
         fd::Shown shown = show(over_fr_, hud_src(false), p, now, h, o);
+        if (drew)
+            saver_.drew(now);
         if (shown == fd::Shown::Cpu)
             p.present(over_fr_.damage);
         none_ticks_ += shown == fd::Shown::None;
@@ -41983,7 +42088,7 @@ void App::vol_ops(int64_t now, Presenter& p)
     p.begin_full();
     layer0_gen_++;
     Canvas(layer_[0].surface()).fill(kScreen, tok::color_black);
-    vol_frame(over_fr_, now, false);
+    vol_frame(over_fr_, now, false, p.show_at(now));
     {
         Canvas c(p.draw_target());
         HudSrc src = hud_src(false);

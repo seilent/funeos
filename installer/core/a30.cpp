@@ -2691,7 +2691,7 @@ FlowResult Flow::a30_check(const std::string& what)
             io_.log.line("a30check one 1 MiB read at 0");
             ok = a30_read(m, 0, kMtkReadPacket, "first 1 MiB", one, w);
             if (ok)
-                wait_line("Idle in download mode for 5 minutes before the next read.");
+                wait_line("Waiting 5 minutes in download mode before the next read.");
             for (uint64_t t = 0; ok && t < kIdleD0Ms / 1000; t++) {
                 if (io_.ui.cancelled()) {
                     w = cancelled();

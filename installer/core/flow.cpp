@@ -32,7 +32,8 @@ constexpr int64_t kUnlockWaitS = (int64_t)(kFbUnlockMs / 1000) + 300;
 constexpr uint64_t kToFastbootMs = 60000, kGoneMs = 15000, kGoneStepMs = 500, kFaultGoneMs = 10000, kFbGoneMs = 2000;
 constexpr int kUnreadMax = 3, kLostMax = 10, kBootsMax = 4;
 constexpr const char* kHardware = "icx1293";
-constexpr const char* kNoChoice = "No backup choice is saved on this computer, so the Small partition backup runs.";
+constexpr const char* kNoChoice =
+    "No backup choice is saved on this computer, so the installer uses the Small partition backup.";
 constexpr const char* kReadingInternal = "Reading the player's internal storage.";
 constexpr const char* kRestoringAndroid =
     "The player may be restoring Android. Keep the cable in. Once it shows Android or funeOS, ";
@@ -590,8 +591,9 @@ std::string Flow::state_name() const
     bool back = j_.has("gpt_written") || (kind_ == "r3" && (r3_back_ || j_.has("vbmeta_zero")));
     if (kind_ == "r1" || kind_ == "r2" || kind_ == "r3")
         return j_.has("done") || j_.has("full_stock_restored") ? "Android runs on the player."
-               : j_.has("locked")                             ? "The bootloader is locked again. Android starts."
-               : back                                         ? "The original partition table is back. Android starts."
+               : j_.has("locked")                             ? "The bootloader is locked again. Android is starting."
+               : back
+                   ? "The original partition table is back. Android is starting."
                : kind_ == "r1" && j_.has("restore_asked")     ? kRestoringAndroid + rerun_word() + "."
                : kind_ == "r3" && j_.has("end_written")
                    ? kRestoringLocked + rerun_word() + ". If it shows its bootloader or Android, " +
@@ -613,7 +615,7 @@ std::string Flow::state_name() const
     if (refused && left)
         return "The bootloader is still locked. Android is unchanged.";
     if (j_.has("to_fastboot"))
-        return left ? "Nothing on the player was changed. Android starts."
+        return left ? "Nothing on the player was changed. Android is starting."
                     : "The player is in its bootloader. Android is unchanged.";
     return "Nothing on the player was changed.";
 }
@@ -928,7 +930,7 @@ Flow::Step Flow::session_lost(const Seen& s, bool restore)
         std::string who = s.kind == UnitKind::Funeos     ? "funeOS"
                           : s.kind == UnitKind::Fastboot ? "The player's bootloader"
                                                          : "Android";
-        wait_line(who + " reconnects its USB." + tail);
+        wait_line(who + " is reconnecting its USB." + tail);
         return again();
     }
     if (unread_ + 1 < kUnreadMax) {
@@ -1120,7 +1122,7 @@ bool Flow::seen_outside(Step& w, Adb* a)
     bool armed = a && rel_ && sh_cat(*a, "/proc/cmdline", cmdline) &&
                  !cmdline_has(cmdline, "skip_initramfs") &&
                  rec_mine(rec_view(*a), Orientation::funeos_on(cmdline_value(cmdline, "androidboot.slot_suffix")));
-    w = fail(text + (armed ? " The player waits in its recovery menu; " + rerun_word() + "."
+    w = fail(text + (armed ? " The player is waiting in its recovery menu; " + rerun_word() + "."
                            : " " + upper_first(rerun_word()) + "."));
     return false;
 }
@@ -1519,8 +1521,8 @@ Flow::Step Flow::setup_told(Adb& a)
         return told(Outcome::Stopped, "setup",
                     "The player's setup stopped (" + st + "). " + io_.ui.restore_android() + " or " + rerun_word() +
                         ".",
-                    "funeOS sets up on the player.");
-    return told(Outcome::Done, "setup", kSettingUp, "funeOS sets up on the player.");
+                    "funeOS is on the player. Its setup did not finish.");
+    return told(Outcome::Done, "setup", kSettingUp, "funeOS is setting up on the player.");
 }
 
 std::string Flow::unix_text() { return std::to_string(io_.clock.unix_s()); }
@@ -2250,9 +2252,9 @@ Flow::Step Flow::bounce_step(Fastboot& fb, const Orientation& o)
     io_.log.line("went back: " + cause);
     std::string text = fill(kStopWentBack, {upper_first(rerun_word())});
     if (j_.has("again") || again_used())
-        text = std::string(kStopWentBackAgain) + (f_active ? " The player waits in its bootloader." : "");
+        text = std::string(kStopWentBackAgain) + (f_active ? " The player is waiting in its bootloader." : "");
     else if (f_active)
-        text = "funeOS did not start, and the player waits in its bootloader. " + upper_first(rerun_word()) + ".";
+        text = "funeOS did not start, and the player is waiting in its bootloader. " + upper_first(rerun_word()) + ".";
     if (s_active) {
         none_line("");
         fb.reboot();
@@ -2338,7 +2340,7 @@ Flow::Step Flow::unlock(Fastboot& fb, const Orientation& o)
     if (ability == 0) {
         oem_trip_ = true;
         oem_wait_ = true;
-        note("The player's bootloader does not allow the unlock yet. The player restarts into Android.");
+        note("The player's bootloader does not allow the unlock yet. The player is restarting into Android.");
         none_line("");
         fb.reboot();
         fb.close();
@@ -2459,7 +2461,7 @@ Flow::Step Flow::flash_f(Fastboot& fb, const Orientation& o)
             return stop("fallback", cause);
         io_.log.line(cause);
         std::string stay = loader_end(fb);
-        std::string then = "Android starts. Once it has started, ";
+        std::string then = "Android is starting. Once it has started, ";
         if (j_.has("unlock_start"))
             then = "Android was reset. " + std::string(kWipePrompt) + " Finish its setup screens, then ";
         return stop("fallback", "funeOS was not written. Android on this player is not ready to be the system to go "

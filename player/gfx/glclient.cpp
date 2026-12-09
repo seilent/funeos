@@ -11,6 +11,7 @@
 #include <set>
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -140,6 +141,33 @@ const char* gl_fault_name(GlFault f)
         return "hung";
     case GlFault::Bad:
         return "bad reply";
+    }
+    return "?";
+}
+
+const char* gl_refuse_name(GlRefuse r)
+{
+    switch (r) {
+    case GlRefuse::None:
+        return "taken";
+    case GlRefuse::NotUp:
+        return "not up";
+    case GlRefuse::Full:
+        return "in flight full";
+    case GlRefuse::Known:
+        return "a known seq";
+    case GlRefuse::Bad:
+        return "frame refused";
+    case GlRefuse::Spans:
+        return "spans refused";
+    case GlRefuse::NoTail:
+        return "no tail";
+    case GlRefuse::Pend:
+        return "pend not on flash";
+    case GlRefuse::Again:
+        return "send EAGAIN";
+    case GlRefuse::Send:
+        return "send error";
     }
     return "?";
 }
@@ -628,7 +656,7 @@ bool GlClient::start()
     return true;
 }
 
-bool GlClient::send(const void* m, size_t n, int fd)
+GlRefuse GlClient::send(const void* m, size_t n, int fd)
 {
     iovec io{const_cast<void*>(m), n};
     msghdr h{};
@@ -649,12 +677,27 @@ bool GlClient::send(const void* m, size_t n, int fd)
         r = cfg_.sock_send(sock_, &h, MSG_DONTWAIT | MSG_NOSIGNAL);
     while (r < 0 && errno == EINTR);
     if (r == (ssize_t)n)
-        return true;
-    if (r < 0)
-        send_errno_ = errno;
-    if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
-        fail(GlFault::Exit, std::string("send: ") + strerror(errno));
-    return false;
+        return GlRefuse::None;
+    return sent_why();
+}
+
+GlRefuse GlClient::sent_why()
+{
+    send_errno_ = errno;
+    if (errno == EAGAIN || errno == EWOULDBLOCK)
+        return GlRefuse::Again;
+    fail(GlFault::Exit, std::string("send: ") + strerror(errno));
+    return GlRefuse::Send;
+}
+
+void GlClient::send_room(int& buf, int& queued) const
+{
+    socklen_t l = sizeof buf;
+    buf = queued = -1;
+    if (getsockopt(sock_, SOL_SOCKET, SO_SNDBUF, &buf, &l) < 0)
+        buf = -1;
+    if (ioctl(sock_, TIOCOUTQ, &queued) < 0)
+        queued = -1;
 }
 
 void GlClient::fail(GlFault f, const std::string& why)
@@ -1007,7 +1050,7 @@ bool GlClient::import(uint32_t id, int dmabuf, uint32_t w, uint32_t h, uint32_t 
     m.pitch = pitch;
     m.fourcc = fourcc;
     m.role = role;
-    if (!send(&m, sizeof m, dmabuf))
+    if (send(&m, sizeof m, dmabuf) != GlRefuse::None)
         return false;
     Imp& i = imps_[id];
     i.role = role;
@@ -1030,17 +1073,21 @@ bool GlClient::forget(uint32_t id)
         return false;
     gp::Forget m;
     m.id = id;
-    if (!send(&m, sizeof m))
+    if (send(&m, sizeof m) != GlRefuse::None)
         return false;
     it->second.forgetting = true;
     it->second.deadline = now() + cfg_.ack_ns;
     return true;
 }
 
-bool GlClient::frame(uint32_t seq, const GlFrameCmd& cmd)
+GlRefuse GlClient::frame(uint32_t seq, const GlFrameCmd& cmd)
 {
-    if (state_ != GlState::Up || frames_.size() >= kGlInFlight || find(seq))
-        return false;
+    if (state_ != GlState::Up)
+        return GlRefuse::NotUp;
+    if (frames_.size() >= kGlInFlight)
+        return GlRefuse::Full;
+    if (find(seq))
+        return GlRefuse::Known;
     auto info_of = [&](uint32_t id) {
         if (!imported(id))
             return gp::BufInfo{};
@@ -1052,31 +1099,45 @@ bool GlClient::frame(uint32_t seq, const GlFrameCmd& cmd)
     f.cmd = cmd;
     size_t n = gp::frame_bytes(cmd.count);
     if (cmd.count > kGlMaxDraws || !gp::frame_ok(f, n, info_of))
-        return false;
+        return GlRefuse::Bad;
     int64_t t = now();
     {
-        std::unique_lock<std::mutex> l(wmu_);
+        std::lock_guard<std::mutex> l(wmu_);
         busy_at_ = t;
         if constexpr (board::kGlLoss != board::GlLoss::End) {
-            if (!pend_on_) {
-                pend_on_ = true;
-                pend_flush_ = true;
-                want_locked(1, "");
-            }
+            if (!pend_on_ || (pend_flush_ && (want_pend_ >= 0 || wbusy_)))
+                return GlRefuse::Pend;
+            pend_flush_ = false;
         }
-        if (pend_flush_ && !wcv_.wait_for(l, std::chrono::nanoseconds(cfg_.pend_wait_ns),
-                                          [this] { return want_pend_ < 0 && !wbusy_; }))
+    }
+    GlRefuse r = GlRefuse::None;
+    if constexpr (board::kGlUpSpans > 0)
+        r = send_spans(&f, n);
+    else
+        r = send(&f, n);
+    if (r != GlRefuse::None)
+        return r;
+    track(seq, t);
+    return GlRefuse::None;
+}
+
+bool GlClient::pend_ready()
+{
+    if constexpr (board::kGlLoss == board::GlLoss::End) {
+        return true;
+    } else {
+        std::lock_guard<std::mutex> l(wmu_);
+        busy_at_ = now();
+        if (!pend_on_) {
+            pend_on_ = true;
+            pend_flush_ = true;
+            want_locked(1, "");
+        }
+        if (pend_flush_ && (want_pend_ >= 0 || wbusy_))
             return false;
         pend_flush_ = false;
+        return true;
     }
-    if constexpr (board::kGlUpSpans > 0) {
-        if (!send_spans(&f, n))
-            return false;
-    } else if (!send(&f, n)) {
-        return false;
-    }
-    track(seq, t);
-    return true;
 }
 
 void GlClient::track(uint32_t seq, int64_t t)

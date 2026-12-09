@@ -134,6 +134,7 @@ protected:
     uint32_t* gpu_win_px(int b) const;
     int gpu_win_dump(int i) const;
     void gpu_win_mark(GlFrameCmd* c, uint32_t seq);
+    int gpu_in_flight() const;
 
 private:
     enum class GState { Free, Gpu, Ready, Flipping, Shown };
@@ -159,6 +160,7 @@ private:
     void gpu_retire();
     void gpu_lost(const GlClient& g);
     void gpu_off_say(const char* fault, const std::string& why);
+    void gpu_refused(const GlClient& g, uint32_t seq, const GlFrameCmd& c, GlRefuse why);
     bool gpu_mark(const GlClient& g, const char* word);
     void gpu_spans_open();
     void gpu_spans_post();

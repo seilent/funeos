@@ -26,6 +26,7 @@ constexpr size_t kGlSockNeed = kGlInFlight * 2 * glproto::kMsgMax + kGlSockBurst
 enum class GlState { Off, Starting, Up, Gone };
 
 enum class GlFault { None, Refused, Init, Exit, Hung, Bad };
+enum class GlRefuse { None, NotUp, Full, Known, Bad, Spans, NoTail, Pend, Again, Send };
 
 struct GlConfig {
     std::string exe, libs = board::kGlLibDir, data_dir, run_dir, boot_id = "/proc/sys/kernel/random/boot_id", version;
@@ -38,7 +39,6 @@ struct GlConfig {
     int64_t init_ns = 2000000000, ack_ns = 500000000, late_ns = board::kGlLateNs, hung_ns = board::kGlHungNs;
     int64_t reap_ns = board::kGlReapNs, quiet_ns = 35000000000, decay_ns = 3600000000000, init_reap_ns = 30000000000;
     uint64_t decay_frames = 3600;
-    int64_t pend_wait_ns = 200000000;
     int64_t (*clock)() = nullptr;
     pid_t (*reap)(pid_t, int*) = nullptr;
     ssize_t (*sock_send)(int, const msghdr*, int) = nullptr;
@@ -79,8 +79,11 @@ public:
     bool import(uint32_t id, int dmabuf, uint32_t w, uint32_t h, uint32_t pitch, uint32_t fourcc, glproto::Role role);
     bool imported(uint32_t id) const;
     bool forget(uint32_t id);
-    bool frame(uint32_t seq, const GlFrameCmd& cmd);
-    bool spans(uint32_t seq);
+    GlRefuse frame(uint32_t seq, const GlFrameCmd& cmd);
+    GlRefuse spans(uint32_t seq);
+    bool pend_ready();
+    size_t queued_frames() const { return frames_.size(); }
+    void send_room(int& buf, int& queued) const;
     void set_tail(const glproto::Spans* t);
     bool complete(uint32_t seq) const;
     int fence(uint32_t seq) const;
@@ -137,8 +140,9 @@ private:
     void writer();
     void read_all();
     void on_msg(const unsigned char* m, ssize_t n, int fd);
-    bool send(const void* m, size_t n, int fd = -1);
-    bool send_spans(const void* head, size_t n);
+    GlRefuse send(const void* m, size_t n, int fd = -1);
+    GlRefuse send_spans(const void* head, size_t n);
+    GlRefuse sent_why();
     void track(uint32_t seq, int64_t t);
     void close_fences();
     const Pend* find(uint32_t seq) const;
@@ -175,6 +179,7 @@ private:
 };
 
 const char* gl_fault_name(GlFault f);
+const char* gl_refuse_name(GlRefuse r);
 int gl_read_count(const std::string& path);
 bool gl_execs(mode_t mode, uid_t fu, gid_t fg, uid_t uid, gid_t gid);
 bool gl_write_count(const std::string& path, int v);

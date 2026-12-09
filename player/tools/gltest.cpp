@@ -217,6 +217,17 @@ int import_probe(const GlConfig& c, int dfd)
     return 0;
 }
 
+GlRefuse send_frame(GlClient& g, uint32_t seq, const GlFrameCmd& f)
+{
+    if constexpr (board::kGlLoss != board::GlLoss::End)
+        for (int64_t a = now_ns(); !g.pend_ready() && now_ns() - a < 2000000000;)
+            usleep(1000);
+    GlRefuse r = g.frame(seq, f);
+    if (r != GlRefuse::None)
+        printf("RESULT gltest frame %u refused: %s\n", (unsigned)seq, gl_refuse_name(r));
+    return r;
+}
+
 void reap(GlClient& g, int64_t ns)
 {
     int64_t t0 = now_ns();
@@ -304,7 +315,7 @@ int rgb565_case(const GlConfig& c, int dfd)
                 gl_rect(d.m, 0, 0, kW, kH, kW, kH);
                 uint32_t seq = (uint32_t)i + 1;
                 int64_t a = now_ns();
-                if (!g.frame(seq, f)) {
+                if (send_frame(g, seq, f) != GlRefuse::None) {
                     ok = false;
                     break;
                 }
@@ -419,12 +430,12 @@ int rebind_case(const GlConfig& c, int dfd)
             int sb = r & 1, wb = sb ^ 1;
             int seen[2] = {ver[0], ver[1]};
             uint32_t s[3] = {seq + 1, seq + 2, seq + 3};
-            bool sent = g.frame(s[0], draw(1, sb * kBand, (sb + 1) * kBand, r == 0)) &&
-                        g.frame(s[1], draw(2, sb * kBand, (sb + 1) * kBand, false));
+            bool sent = send_frame(g, s[0], draw(1, sb * kBand, (sb + 1) * kBand, r == 0)) == GlRefuse::None &&
+                        send_frame(g, s[1], draw(2, sb * kBand, (sb + 1) * kBand, false)) == GlRefuse::None;
             g.pump(0);
             raced += sent && !g.complete(s[0]) && !g.complete(s[1]);
             fill(wb, r + 1);
-            sent = sent && g.frame(s[2], draw(3, 0, kH, true));
+            sent = sent && send_frame(g, s[2], draw(3, 0, kH, true)) == GlRefuse::None;
             seq += 3;
             if (!sent) {
                 lost = 1;
@@ -746,7 +757,7 @@ int probe_case(const GlConfig& c, int dfd, bool linear, const int (&len)[2])
                 }
             }
             uint32_t q = seq + 1;
-            if (!g.frame(q, f)) {
+            if (send_frame(g, q, f) != GlRefuse::None) {
                 ok = false;
                 break;
             }
@@ -820,7 +831,8 @@ int blend_case(const GlConfig& c, int dfd, const std::string& scratch)
              g.import(1, t.fd, kW, kH, t.pitch, DRM_FORMAT_XRGB8888, gp::Role::Target) &&
              g.import(2, d.fd, kN, kN, d.pitch, DRM_FORMAT_XRGB8888, gp::Role::Layer) &&
              g.import(3, l.fd, kN, 1, l.pitch, DRM_FORMAT_ARGB8888, gp::Role::Layer) && g.wait_acks() &&
-             g.imported(1) && g.imported(2) && g.imported(3) && g.frame(1, f);
+             g.imported(1) && g.imported(2) && g.imported(3) &&
+             send_frame(g, 1, f) == GlRefuse::None;
         while (ok && g.state() == GlState::Up && !g.complete(1))
             g.pump(1000);
         ok = ok && g.complete(1);
@@ -963,7 +975,7 @@ int scene_case(const GlConfig& c, int dfd, const std::string& from, const std::s
                     for (uint32_t k = 0; k < cmd.count; k++)
                         cmd.draws[k].dirty = (1u << gl_srcs(cmd.draws[k].op)) - 1;
                     uint32_t s = ++seq;
-                    if (!g.frame(s, cmd))
+                    if (send_frame(g, s, cmd) != GlRefuse::None)
                         return nullptr;
                     while (g.state() == GlState::Up && !g.complete(s))
                         g.pump(1000);
@@ -1109,7 +1121,7 @@ int scene_time(const GlConfig& c, int dfd, const std::string& from, const std::s
                                                        : cmd.draws[d].dirty;
                         uint32_t q = ++seq;
                         int64_t a = now_ns();
-                        if (!g.frame(q, cmd))
+                        if (send_frame(g, q, cmd) != GlRefuse::None)
                             err = "frame " + std::to_string(q) + " not sent: " + g.why();
                         else
                             flight.push_back({q, a});
@@ -1316,7 +1328,7 @@ int main(int argc, char** argv)
             }
             uint32_t seq = (uint32_t)i + 1;
             int64_t a = now_ns();
-            if (!g.frame(seq, f)) {
+            if (send_frame(g, seq, f) != GlRefuse::None) {
                 printf("RESULT gltest frame %d not sent state %d\n", i, (int)g.state());
                 bad = 1;
                 break;
@@ -1382,7 +1394,7 @@ int main(int argc, char** argv)
         f.target = 1;
         f.ground = ground;
         f.damage = GlRect{0, 0, kW, kH};
-        g.frame(100000, f);
+        send_frame(g, 100000, f);
         int64_t k0 = now_ns();
         kill(pid, SIGKILL);
         while (g.state() != GlState::Gone && now_ns() - k0 < 2000000000)

@@ -310,7 +310,7 @@ const gp::Spans& SlotTable::tail() const { return tail_; }
 
 void GlClient::set_tail(const gp::Spans* t) { tail_ = t; }
 
-bool GlClient::send_spans(const void* head, size_t n)
+GlRefuse GlClient::send_spans(const void* head, size_t n)
 {
     static const uint32_t none = 0;
     const void* t = tail_ ? (const void*)tail_ : (const void*)&none;
@@ -323,7 +323,7 @@ bool GlClient::send_spans(const void* head, size_t n)
         return gp::BufInfo{i.role, i.w, i.h};
     };
     if (k > (uint32_t)board::kGlUpSpans || !gp::spans_ok((const unsigned char*)t, tn, info_of))
-        return false;
+        return GlRefuse::Spans;
     iovec io[2] = {{const_cast<void*>(head), n}, {const_cast<void*>(t), tn}};
     msghdr h{};
     h.msg_iov = io;
@@ -333,24 +333,26 @@ bool GlClient::send_spans(const void* head, size_t n)
         r = cfg_.sock_send(sock_, &h, MSG_DONTWAIT | MSG_NOSIGNAL);
     while (r < 0 && errno == EINTR);
     if (r == (ssize_t)(n + tn))
-        return true;
-    if (r < 0)
-        send_errno_ = errno;
-    if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
-        fail(GlFault::Exit, std::string("send: ") + strerror(errno));
-    return false;
+        return GlRefuse::None;
+    return sent_why();
 }
 
-bool GlClient::spans(uint32_t seq)
+GlRefuse GlClient::spans(uint32_t seq)
 {
-    if (state_ != GlState::Up || frames_.size() >= kGlInFlight || find(seq) || !tail_ || !tail_->n)
-        return false;
+    if (state_ != GlState::Up)
+        return GlRefuse::NotUp;
+    if (frames_.size() >= kGlInFlight)
+        return GlRefuse::Full;
+    if (find(seq))
+        return GlRefuse::Known;
+    if (!tail_ || !tail_->n)
+        return GlRefuse::NoTail;
     gp::SpanMsg m;
     m.seq = seq;
-    if (!send_spans(&m, sizeof m))
-        return false;
+    if (GlRefuse r = send_spans(&m, sizeof m); r != GlRefuse::None)
+        return r;
     track(seq, now());
-    return true;
+    return GlRefuse::None;
 }
 
 void GpuDevice::gpu_spans_open()

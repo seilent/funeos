@@ -204,6 +204,8 @@ void FbGlPresenter::win_close()
 
 bool FbGlPresenter::claimable() const
 {
+    if (gpu_in_flight() + 1 > (int)kGlInFlight)
+        return false;
     if (!gpu_deep())
         return !gpu_busy();
     return gpu_claimable(false, 0);
@@ -721,7 +723,7 @@ GpuPost GpuDevice::gpu_win_post(int b, Rect rows, Rect own, uint32_t seq, int& t
     for (int k = 0; k < ntgt() && i < 0 && gpu_queued() < 2; k++)
         if (gst_[k] == GState::Free)
             i = k;
-    if (i < 0) {
+    if (i < 0 || gpu_in_flight() + 1 > (int)kGlInFlight || !gl_->pend_ready()) {
         gstats_.skips++;
         return GpuPost::Skip;
     }

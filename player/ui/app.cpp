@@ -18582,8 +18582,6 @@ bool App::frame_held(int64_t now)
     }
     if (turn_.at >= 0)
         return true;
-    if (gpu_force_)
-        return false;
     if (held_at(now))
         return true;
     if (first_draw_ < 0 || !sys_ || !sys_->card_run())
@@ -29126,8 +29124,6 @@ bool App::link_at_rest() const
 
 const char* App::animating_term(bool pan) const
 {
-    if (gpu_force_)
-        return "gpu_force_";
     if (backend_.due())
         return "backend_.due()";
     if (held_due_)
@@ -30823,7 +30819,7 @@ bool App::gpu_land_skip(Presenter& p)
 
 void App::gpu_lost()
 {
-    gpu_force_ = over_dirty_ = true;
+    over_dirty_ = true;
 #ifdef FD_GL
     np_band_drop();
     GpuLayer& n = gpu_mv_[gl::Np - gl::MvB0];
@@ -40930,9 +40926,8 @@ void App::over_show(Presenter& p, int64_t now, Rect clip)
 #ifdef FD_GL
     OverHooks lowers(*this);
     HomeHooks home(*this);
-    bool gpu = over_lowers() && !gpu_force_ && !(nav_on() && !stack_.empty());
+    bool gpu = over_lowers() && !(nav_on() && !stack_.empty());
     FrameHooks& h = gpu ? static_cast<FrameHooks&>(lowers) : home;
-    o.cpu = gpu_force_;
     if (gpu) {
         over_bind(over_fr_);
         int64_t need =
@@ -42338,7 +42333,6 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
 #endif
         frame_at(t, p);
         frame_ns_ = prof::mono_ns() - f0;
-        gpu_force_ = false;
         still_tick(p);
 #ifdef FD_GL
         down_tick_ = down_tick_ && !backend_.framed() && backend_.directs() == directs;
@@ -42358,7 +42352,6 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
 #endif
     frame_at(t, p);
     frame_ns_ = prof::mono_ns() - f0;
-    gpu_force_ = false;
     still_tick(p);
 #ifdef FD_GL
     step_frames_[step_n_ % 4] = {p.posted_seq(), t};
@@ -43993,7 +43986,7 @@ uint32_t App::twin_why() const
            (uint32_t)!(phase_ == Phase::Page && !stack_.empty() && top() != PageId::Np) << 1 |
            (uint32_t)(over_ != Over::None) << 2 | (uint32_t)move_.live() << 3 |
            (uint32_t)(press_from_ != PressFrom::None) << 4 | (uint32_t)animating(false) << 5 |
-           (uint32_t)gpu_force_ << 6 | (uint32_t)backend_.due() << 7 | (uint32_t)held_due_ << 8 |
+           (uint32_t)backend_.due() << 7 | (uint32_t)held_due_ << 8 |
            (uint32_t)page_full_ << 9 | (uint32_t)(phase_ == Phase::Page && press_stale()) << 10 |
            (phase_ == Phase::Page && !stack_.empty() && hub_page(top()) ? hub_at(top()).animating_why(now_) << 11 : 0u);
 }

@@ -5151,7 +5151,7 @@ private:
     std::vector<std::unique_ptr<std::string>> shot_subs_;
 #endif
 #endif
-    bool toast_tailed_ = false, cpu_ok_ = true, gpu_force_ = false;
+    bool toast_tailed_ = false, cpu_ok_ = true;
     struct ToastSrc : FrameSources {
         App* app = nullptr;
         bool extent(uint16_t id, PaintedExt& e) const override;

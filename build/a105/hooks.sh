@@ -473,8 +473,9 @@ EOF
                 note=", unsigned"
                 if [[ $tc != release ]]; then
                     note=", test signed"
-                    ver=
-                    [[ -f $repo/.funeos-release ]] && ver=$(awk '$1 == "version" {print $2}' "$repo/.funeos-release")
+                    p=$(awk '$1 == "./etc/funeos/version" && $2 == "f" {print $5}' "$dir/a105.files")
+                    [[ -n $p && -f $p ]] || die "a105.files: no etc/funeos/version"
+                    ver=$(cat "$p")
                     [[ ! ${ver%%-*} =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ||
                         $("$repo/build/sign/fwseq.sh" "${ver%%-*}") != 0 ]] || ver=
                     python3 "$repo/build/sign/fwstate.py" test-key --seed funeos-fw-test-1 --out "$dir/fw-test.pem"

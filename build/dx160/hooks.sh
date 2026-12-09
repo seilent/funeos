@@ -400,8 +400,7 @@ hook_pack() {
                     [[ $tc == testkey && ${FUNEOS_SIG_TESTKEY:-} == 1 ]] ||
                         die "a seq 0 build of class $tc: the dx160 builds class release, or class testkey with FUNEOS_SIG_TESTKEY=1"
                     note=", test signed"
-                    v=
-                    [[ -f $repo/.funeos-release ]] && v=$(awk '$1 == "version" {print $2}' "$repo/.funeos-release")
+                    v=$ver
                     [[ ! ${v%%-*} =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ||
                         $("$repo/build/sign/fwseq.sh" "${v%%-*}") != 0 ]] || v=
                     python3 "$repo/build/sign/fwstate.py" test-key --seed funeos-fw-test-1 --out "$dir/fw-test.pem"

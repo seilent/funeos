@@ -386,6 +386,8 @@ Flow::Step Flow::dx_none(const Seen& s)
 {
     if (dx_.boot_at)
         return dx_boot(s);
+    if (gate_ == Gate::Reconnect)
+        return again(kPollMs);
     if (dx_.left_at) {
         dx_.gone = true;
         bool loader = dx_.depart == "loader";
@@ -589,6 +591,10 @@ Flow::Step Flow::dx_android(const Seen& s)
     if (!dx_.props && !dx_props(a, s, w))
         return w;
     std::string uid = sh_text(a, "id -u");
+    if (!uid.empty()) {
+        unread_ = 0;
+        unanswered_ = 0;
+    }
     uint64_t t = io_.clock.now_ms() + 1;
     if (!dx_.keyed && uid != "0") {
         if (dx_.root && window) {
@@ -607,6 +613,7 @@ Flow::Step Flow::dx_android(const Seen& s)
         a.close();
         dx_.root = true;
         dx_.left_at = t;
+        gate_ = Gate::None;
         dx_.depart = "root";
         wait_line(kDX160Restarts);
         return again(kPollMs);
@@ -632,6 +639,7 @@ Flow::Step Flow::dx_android(const Seen& s)
             a.close();
             dx_.unroot = true;
             dx_.left_at = t;
+            gate_ = Gate::None;
             dx_.depart = "unroot";
             wait_line(kDX160Restarts);
             return again(kPollMs);
@@ -657,8 +665,16 @@ Flow::Step Flow::dx_funeos(const Seen& s)
     if (!adb_up(s, a, w, false))
         return w;
     std::string seq = sh_text(a, "cat /etc/funeos/seq");
+    if (!seq.empty()) {
+        unread_ = 0;
+        unanswered_ = 0;
+    }
     if (!dx_.keyed) {
         std::string board = dx160_board(a);
+        if (!board.empty()) {
+            unread_ = 0;
+            unanswered_ = 0;
+        }
         reads_.push_back("dx160 funeos board " + board + " seq " + seq);
         if (board != "dx160") {
             show(Gate::NotDX160);
@@ -1040,6 +1056,7 @@ Flow::Step Flow::dx_enter(Adb& a, bool android)
         a.reboot_loader();
     }
     dx_.left_at = io_.clock.now_ms() + 1;
+    gate_ = Gate::None;
     dx_.depart = "loader";
     dx_.gone = false;
     wait_line(kToLoader);

@@ -436,6 +436,8 @@ Flow::Step Flow::reconnect()
     if (b == Board::DX160 && dx_.left_at && io_.clock.now_ms() + 1 - dx_.left_at < kDX160WindowMs)
         return again(kSlowMs);
     if (b == Board::A30 || b == Board::DX160) {
+        if (gate_ == Gate::Reconnect)
+            return again(kSlowMs);
         io_.log.line("the connection to the player was lost in this step");
         Step s;
         s.kind = 2;

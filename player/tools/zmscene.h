@@ -683,6 +683,7 @@ inline void zm_wake_ops(Frame& f, int64_t e, ZmWakeForm form)
             o->xf = zm_wake_xf(b, e);
             o->a = a;
             o->part = true;
+            o->join = b == 2;
         }
     }
 }

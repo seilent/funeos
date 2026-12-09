@@ -42,6 +42,6 @@ constexpr bool kOutPace = false;
 constexpr uint32_t kStreamMoovKb = 2048;
 constexpr bool kUsbDac = true;
 constexpr int kVolumeIndexDb2[] = {-255};
-constexpr WvCost kWvCost{0, 0, {0, 0, 0}, 0, 0};
+constexpr WvCost kWvCost{-0.0014, 0.0047, {1.49, 7.85, 29.40}, 3.19, 58};
 
 }

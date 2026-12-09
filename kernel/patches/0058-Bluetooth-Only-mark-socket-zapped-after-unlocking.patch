@@ -1,0 +1,37 @@
+From: Abhishek Pandit-Subedi <abhishekpandit@chromium.org>
+Date: Fri, 11 Sep 2020 15:33:18 -0700
+Subject: [PATCH] Bluetooth: Only mark socket zapped after unlocking
+
+l2cap_sock_teardown_cb marks the socket zapped only after its cleanup and
+release_sock, so a racing l2cap_sock_release cannot free it first.
+
+CVE: none named by the source
+Upstream: 20ae4089d0afeb24e9ceb026b996bfa55c983cc2
+Taken from: linux-4.4.y d1a172f3d4c7e6168cad1af6973adb165b46a0ab (v4.4.241)
+Dropped: upstream's "Only zap after cleanup" comment
+Changes: none, the hunks at this tree's line numbers
+---
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -1330,8 +1330,6 @@ static void l2cap_sock_teardown_cb(struct l2cap_chan *chan, int err)
+ 
+ 	parent = bt_sk(sk)->parent;
+ 
+-	sock_set_flag(sk, SOCK_ZAPPED);
+-
+ 	switch (chan->state) {
+ 	case BT_OPEN:
+ 	case BT_BOUND:
+@@ -1358,8 +1356,10 @@ static void l2cap_sock_teardown_cb(struct l2cap_chan *chan, int err)
+ 
+ 		break;
+ 	}
+-
+ 	release_sock(sk);
++
++	sock_set_flag(sk, SOCK_ZAPPED);
++
+ }
+ 
+ static void l2cap_sock_state_change_cb(struct l2cap_chan *chan, int state,

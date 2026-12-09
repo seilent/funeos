@@ -673,16 +673,6 @@ bool drop_set(const std::string& dir)
     return remove_dir(dir);
 }
 
-bool names_other(const std::string& path, const std::string& key, const std::string& mine)
-{
-    std::string text;
-    if (read_file(path, text))
-        for (const std::string& l : lines_of(text))
-            if (head_word(l) == key && l.substr(std::min(l.size(), key.size() + 1)) != mine)
-                return true;
-    return false;
-}
-
 bool mtk_cut(const MtkError& e)
 {
     return e.status == MtkStatus::Timeout || e.status == MtkStatus::Usb || e.status == MtkStatus::Short ||
@@ -1096,6 +1086,16 @@ std::string a30_label(const A30Known& k)
            (k.cut ? ", interrupted" : k.open ? ", unfinished" : "");
 }
 
+}
+
+bool names_other(const std::string& path, const std::string& key, const std::string& mine)
+{
+    std::string text;
+    if (read_file(path, text))
+        for (const std::string& l : lines_of(text))
+            if (head_word(l) == key && l.substr(std::min(l.size(), key.size() + 1)) != mine)
+                return true;
+    return false;
 }
 
 std::vector<A30Known> a30_known(const std::string& data)

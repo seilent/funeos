@@ -10,6 +10,7 @@
 #include "flow.h"
 #include "ops.h"
 #include "os.h"
+#include "report.h"
 #include "rkusb.h"
 #include "rsce.h"
 
@@ -234,6 +235,12 @@ std::string unit_line(const std::string& folder, const std::string& key)
             if (head_word(l) == key && l.size() > key.size() + 1)
                 v = l.substr(key.size() + 1);
     return v;
+}
+
+bool holds_other(const std::string& base, const std::string& key)
+{
+    return names_other(path_join(base, "unit.txt"), "key", key) ||
+           names_other(path_join(base, kJournalFile), "unit", key);
 }
 
 bool drop_set(const std::string& dir)
@@ -690,8 +697,20 @@ bool Flow::dx_bind(const Seen& s, Step& w)
         w = told(Outcome::Stopped, "other_unit", kDX160OtherUnit, state_name());
         return false;
     }
+    std::string k = want_ == "dx160-restore" && !io_.folder.empty() ? unit_line(io_.folder, "key") : "";
+    if (!a30_other_ && unit_key_ok(k) && k != dx_.key) {
+        a30_other_ = true;
+        io_.log.line(kSetLog + io_.folder, true);
+    }
     if (!bound_ && !bind(dx_.key, w))
         return false;
+    std::string base = base_folder();
+    if (!base.empty() && holds_other(base, key_)) {
+        io_.log.line("dx160 " + base + " holds the backup of another player");
+        w = told(Outcome::Stopped, "folder", fill(kA30OtherFolder, {base, upper_first(io_.ui.other_folder(true))}),
+                 state_name());
+        return false;
+    }
     if (!begin(s, "", w))
         return false;
     if (!j_.add("run", run_id_ + " " + unix_text())) {
@@ -827,6 +846,11 @@ bool Flow::dx_asks(Adb* a, Step& w)
         std::string chosen = c.folder.empty() ? "" : absolute_path(c.folder);
         if (!c.folder.empty() && chosen.empty()) {
             w = dx_exit(stop("folder", fill(kFolderNoPath, {c.folder, upper_first(io_.ui.other_folder(true))})));
+            return false;
+        }
+        if (!chosen.empty() && holds_other(chosen, key_)) {
+            io_.log.line("dx160 " + chosen + " holds the backup of another player");
+            w = dx_exit(stop("folder", fill(kA30OtherFolder, {chosen, upper_first(io_.ui.other_folder(true))})));
             return false;
         }
         if (!chosen.empty() && chosen != absolute_path(folder_)) {
@@ -1297,17 +1321,21 @@ void Flow::dx_cleanup()
     if (base.empty() || !list_dir(base, items))
         return;
     for (const std::string& n : items) {
-        std::string dir = path_join(base, n);
-        bool named = false;
+        std::string dir = path_join(base, n), full = absolute_path(dir);
+        bool made = false, named = false;
         for (const auto& l : j_.lines()) {
             std::string d;
+            made = made || (l.first == "sub" && !full.empty() && absolute_path(l.second) == full);
             named = named || ((l.first == "stock" || l.first == "before") && set_parse(l.second, d) &&
                               d.substr(d.find_last_of("\\/") + 1) == n);
         }
         if (!sub_form(n) || named || is_link(dir))
             continue;
-        io_.log.line(drop_set(dir) ? "dx160 removed the unsaved set " + dir
-                                   : "dx160 the unsaved set " + dir + " stays: it holds other files");
+        if (!made)
+            io_.log.line("dx160 the set " + dir + " stays: this player's journal did not make it");
+        else
+            io_.log.line(drop_set(dir) ? "dx160 removed the unsaved set " + dir
+                                       : "dx160 the unsaved set " + dir + " stays: it holds other files");
     }
 }
 
@@ -1440,6 +1468,8 @@ Flow::Step Flow::dx_work(Rkusb& rk)
     std::string dir = path_join(base, sub);
     if (file_exists(dir))
         return told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {dir, io_.ui.other_folder(true)}), state_name());
+    if (!j_.add("sub", dir))
+        return journal_failed();
     Sums sums, seen;
     Step w;
     if (!dx_save(rk, dir, parts, update ? "before.sha256" : "stock.sha256", sums, w))

@@ -109,6 +109,7 @@ struct A30Known {
 
 std::vector<A30Known> a30_known(const std::string& data);
 void a30_status(const std::string& data, UnitStatus& st);
+bool names_other(const std::string& path, const std::string& key, const std::string& mine);
 
 struct DX160Known {
     std::string key, label, serial, bad;

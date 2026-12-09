@@ -29605,11 +29605,13 @@ bool App::HomeSrc::extent(uint16_t id, PaintedExt& e) const
         Rect r = a.watermark_rect();
         e.r = Rect{r.x0, r.y0 - view, r.x1, r.y1 - view};
         e.version = a.mark_ver_;
+        e.fmt = PaintedFmt::Cover;
         return true;
     }
     if (id == kLayerHomeHalo || id == kLayerHomeDisc || id == kLayerHomeRing) {
         Rect r = home_ring_rect(view);
         e.r = Rect{0, 0, r.x1 - r.x0, r.y1 - r.y0};
+        e.fmt = PaintedFmt::Cover;
         return true;
     }
     int x1 = kPortraitW - (to64(kHome.text_x) >> 6), ny = -item_pen_y(role::homeItem);

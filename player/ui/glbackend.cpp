@@ -843,20 +843,20 @@ int GlBackend::id_ask(uint16_t layer, const FrameSources& src)
     int k = 0;
     if (kind == GpuKind::Master) {
         GlPanTex t = gl_pan_geom(mip_view(r.s, r.mask, r.s.rect(), tok::key_layer));
-        k = id_make(layer, kind, t.w, t.h, r.bind == LayerBind::Live ? 2 : 1);
+        k = id_make(layer, kind, t.w, t.h, r.bind == LayerBind::Live ? 2 : 1, false);
     } else {
-        k = id_make(layer, kind, e.r.x1 - e.r.x0 + 2, e.r.y1 - e.r.y0 + 2, 0);
+        k = id_make(layer, kind, e.r.x1 - e.r.x0 + 2, e.r.y1 - e.r.y0 + 2, 0, e.fmt == PaintedFmt::Cover);
     }
     return k ? k : -1;
 }
 
-int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs)
+int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover)
 {
     uint32_t done = p_ ? p_->gpu_done_seq() : 0;
     auto fits = [&](int k) {
         GpuSlotSize s = shape(k);
         GpuKeyDef d = gpu_key_def(k);
-        return d.kind == kind && (!bufs || d.bufs == bufs) && s.w >= w && s.h >= h;
+        return d.kind == kind && (!bufs || d.bufs == bufs) && s.w >= w && s.h >= h && (cover || !s.fold);
     };
     auto spare = [&](int k) { return !keep(k) && !(table_.bound(k) && table_.sampled(k, done)); };
     int have = id_key(layer);

@@ -773,7 +773,7 @@ private:
     int id_key(uint16_t layer) const;
     bool id_maps(uint16_t layer, const FrameSources& src, PaintedExt& e, LayerRef& r, GpuKind& kind) const;
     int id_ask(uint16_t layer, const FrameSources& src);
-    int id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs);
+    int id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover);
     int64_t id_owed() const;
     int master_key(uint16_t layer) const;
     uint16_t layer_of(int key) const;

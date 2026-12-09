@@ -1,0 +1,34 @@
+From: Hyunwoo Kim <imv4bel@gmail.com>
+Date: Fri, 20 Mar 2026 20:23:10 +0900
+Subject: [PATCH] Bluetooth: L2CAP: Fix ERTM re-init and zero pdu_len infinite
+ loop
+
+l2cap_segment_sdu returns -EINVAL when the PDU length it can use is 0. A
+peer that set a maximum PDU size of 0 in its configuration made the
+segmentation loop of every send on that ERTM or streaming channel run
+without end, allocating until memory ran out.
+
+CVE: CVE-2026-31498; the kernel CNA record names 25f420a0d4cf as its fix
+Upstream: 25f420a0d4cfd61d3d23ec4b9c56d9f443d91377
+Taken from: linux-cip linux-4.4.y-cip
+ f2fdc2f27143a49e00b0ee3a304ae9b6d2e1df97 (v4.4-st76), its first hunk
+Dropped: the l2cap_config_req hunk, which skips l2cap_ertm_init on a
+ connected channel: this tree's l2cap_config_req refuses a connected
+ channel at its state check, as it takes no reconfiguration (4.4.y
+ 4ad03ff6f6 is not taken)
+Changes: none beyond the dropped hunk, the hunk at this tree's line
+ numbers
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -2364,6 +2364,9 @@ static int l2cap_segment_sdu(struct l2cap_chan *chan,
+ 	/* Remote device may have requested smaller PDUs */
+ 	pdu_len = min_t(size_t, pdu_len, chan->remote_mps);
+ 
++	if (!pdu_len)
++		return -EINVAL;
++
+ 	if (len <= pdu_len) {
+ 		sar = L2CAP_SAR_UNSEGMENTED;
+ 		sdu_len = 0;

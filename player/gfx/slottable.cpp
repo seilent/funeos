@@ -120,7 +120,7 @@ int SlotTable::target(int slot, uint32_t layer, uint32_t version, bool band, uin
 }
 
 bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
-                      const SlotDamage* d, bool cells)
+                      const SlotDamage* d, bool cells, bool range)
 {
     if (!writable(slot))
         return false;
@@ -182,6 +182,7 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
     sl.writing = both ? 0 : k;
     sl.cur = sl.n == 1 ? -1 : sl.cur;
     sl.both = both;
+    sl.wrange = range;
     sl.wlayer = layer;
     sl.wversion = version;
     return true;
@@ -205,7 +206,7 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
         return o;
     };
     bool kept = whole;
-    for (int j = 0; j < sl.n && kept; j++)
+    for (int j = 0; j < sl.n && kept && !sl.wrange; j++)
         if ((sl.both || j == sl.writing) &&
             (!minus(sl.wbase[j], paid ? *paid : dirty).empty() || !minus(sl.wwait[j], dirty).empty()))
             kept = false;
@@ -218,8 +219,12 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
         if (sl.both || j == sl.writing) {
             bool same = b.layer == sl.wlayer && b.version == sl.wversion;
             Rect left = minus(sl.wbase[j], paid ? *paid : dirty), wait = minus(sl.wwait[j], dirty);
+            bool joined = same && dirty.y0 <= b.rows && dirty.y1 >= b.first;
+            b.first = whole || !sl.wrange ? 0 : joined ? std::min(b.first, dirty.y0) : dirty.y0;
             if (whole)
                 b.rows = b.h;
+            else if (sl.wrange)
+                b.rows = joined ? std::max(b.rows, dirty.y1) : dirty.y1;
             else if (!same && sl.wspan[j])
                 b.rows = left.empty() ? b.h : left.y0;
             else if (!same)
@@ -247,7 +252,7 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
     else if (sl.both)
         sl.cur = -1;
     sl.writing = -1;
-    sl.both = false;
+    sl.both = sl.wrange = false;
 }
 
 void SlotTable::land()
@@ -395,6 +400,7 @@ void SlotTable::flat(int slot, int j, uint32_t seq, uint32_t layer, uint32_t ver
     b.layer = layer;
     b.version = version;
     b.rows = b.h;
+    b.first = 0;
     b.owed = b.wait = {};
 }
 
@@ -406,7 +412,7 @@ void SlotTable::drop(int slot, int j)
     Rec& b = sl.b[j];
     b.whole = false;
     b.layer = b.version = 0;
-    b.rows = 0;
+    b.rows = b.first = 0;
     sl.band = sl.band == j ? -1 : sl.band;
     if (sl.pend == j) {
         sl.pend = -1;
@@ -439,11 +445,13 @@ bool SlotTable::whole(int slot, uint32_t layer) const
     return b.whole && b.layer == layer;
 }
 
-int SlotTable::rows(int slot, uint32_t layer, uint32_t version) const
+int SlotTable::rows(int slot, uint32_t layer, uint32_t version, int* first) const
 {
     if (!layer || slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].band < 0)
         return -1;
     const Rec& b = slots_[slot - 1].b[slots_[slot - 1].band];
+    if (first)
+        *first = b.first;
     return b.layer == layer && b.version == version && !b.whole ? b.rows : -1;
 }
 

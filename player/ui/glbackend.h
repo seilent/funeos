@@ -111,7 +111,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160;
 
-inline constexpr std::array<GpuKeyDef, 60> kGpuIdDefs{{
+inline constexpr std::array<GpuKeyDef, 63> kGpuIdDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsSub, 1, false, GpuKind::Scratch},
@@ -142,6 +142,9 @@ inline constexpr std::array<GpuKeyDef, 60> kGpuIdDefs{{
     {kClsScreen, 1, false, GpuKind::Master},    {kClsScreen, 1, false, GpuKind::Master},
     {kClsScreen, 2, false, GpuKind::Master},    {kClsScreen, 2, false, GpuKind::Master},
     {kClsScreen, 1, false, GpuKind::Scratch},   {kClsScreen, 1, false, GpuKind::Scratch},
+    {kClsScreen, 1, false, GpuKind::Band, 0, false, false, true},
+    {kClsScreen, 1, false, GpuKind::Band, 0, false, false, true},
+    {kClsScreen, 1, false, GpuKind::Band, 0, false, false, true},
 }};
 constexpr int kGpuIdKey0 = kGpuLastKey + 1, kGpuKeys = kGpuLastKey + (int)kGpuIdDefs.size();
 
@@ -553,7 +556,7 @@ public:
     bool pinned(int key) const { return std::find(pins_.begin(), pins_.end(), (uint16_t)key) != pins_.end(); }
     bool masters_owed(const FrameSources& src) const;
     bool master_whole(const FrameSources& src, uint16_t layer, uint32_t version) const;
-    int rows(int key, uint32_t layer, uint32_t version) const;
+    int rows(int key, uint32_t layer, uint32_t version, int* first = nullptr) const;
     bool bound(int key) const { return open_ && table_.bound(key); }
     int buf_key(uint32_t id) const;
     void warm(Warm owner, const uint16_t* keys, int n);
@@ -726,6 +729,7 @@ private:
         const GlTwins* twins = nullptr;
         GlBackend* gl = nullptr;
         bool source(const Op& o, GlSrc& s) const override;
+        int pieces(const Op& o, GlSrc* out, int cap) const override;
         bool group(const Frame& f, int i, int end, const FrameSources& fs, Rect area, GlGroup& g) const override;
         int cut() const override { return gl->cut_; }
     };
@@ -760,8 +764,9 @@ private:
         Layer px{0, 0};
         MipView v;
         GlPanTex t;
-        uint32_t ram = 0, want = 0, gen = 0, calls = 0, wait_ver = 0, nogrow = 0;
-        int flat = -1;
+        uint32_t ram = 0, want = 0, gen = 0, calls = 0, wait_ver = 0, nogrow = 0, pgen = 0, lgen = 0;
+        int flat = -1, band = -1;
+        Rect reach, view;
         bool waits = false;
         GpuBandList left, acc;
         DamageLog log;
@@ -811,6 +816,11 @@ private:
     bool id_maps(uint16_t layer, const FrameSources& src, PaintedExt& e, LayerRef& r, GpuKind& kind) const;
     int id_ask(uint16_t layer, const FrameSources& src);
     int id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover);
+    int piece_keys(uint16_t layer, int* keys) const;
+    int piece_make(uint16_t layer, int w);
+    bool piece_ext(int key, const PaintedExt& e, Rect view);
+    bool pieces_whole(const int* keys, int n, uint32_t version) const;
+    int64_t piece_owed(int key, uint32_t version) const;
     int64_t id_owed() const;
     int master_key(uint16_t layer) const;
     uint16_t layer_of(int key) const;
@@ -833,7 +843,7 @@ private:
     static int band_rows(int w, int64_t left, int64_t budget);
     bool grows(int key, uint32_t layer, uint32_t version) const;
     void grow(int key, uint32_t layer, uint32_t version);
-    void paint_band(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
+    void paint_band(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left, bool view = false);
     void paint_twin(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
     bool painted_source(int key, const Op& o, GlSrc& s) const;
     bool master_source(int key, const Op& o, GlSrc& s) const;

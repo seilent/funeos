@@ -6,14 +6,14 @@
 
 namespace fd {
 
-constexpr int kGlInkRows = 16, kGlCutMix = 1, kGlCutBands = 2, kGlCutAll = 3;
+constexpr int kGlInkRows = 16, kGlCutMix = 1, kGlCutBands = 2, kGlCutAll = 3, kGlPieces = 4;
 
 struct GlSrc {
     uint32_t slot = 0;
     int tx = 0, ty = 0, w = 0, h = 0;
     double x0 = 0, y0 = 0, step = 1;
     GlFmt fmt = GlFmt::Premul;
-    int rows = -1, fold = 0, flat = -1, bins = 0;
+    int rows = -1, first = 0, fold = 0, flat = -1, bins = 0;
     const uint8_t* ink = nullptr;
     bool stale = false, hold = false, move = false, snap = false;
 };
@@ -29,6 +29,7 @@ struct GlGroup {
 struct GlSources {
     virtual ~GlSources() = default;
     virtual bool source(const Op& o, GlSrc& s) const = 0;
+    virtual int pieces(const Op&, GlSrc*, int) const { return 0; }
     virtual bool group(const Frame&, int, int, const FrameSources&, Rect, GlGroup&) const { return false; }
     virtual int cut() const { return 0; }
 };
@@ -67,6 +68,7 @@ struct GlMiss {
     uint16_t id = 0, layer = 0;
     uint8_t why = 0;
     int paint = -1;
+    uint32_t slot = 0;
 };
 
 GlRect gl_sub(const Op& o, const GlSrc& s);

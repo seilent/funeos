@@ -87,6 +87,8 @@ unsigned leftovers(const std::string& path);
 std::string dir_of(const std::string& path);
 std::string base_of(const std::string& path);
 constexpr mode_t dir_mode(mode_t file) { return file | ((file & 0444) >> 2); }
+constexpr int fdiv(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+constexpr int wrap(int a, int b) { return (a % b + b) % b; }
 bool mkdirs(const std::string& path, mode_t mode = 0755);
 
 void lower_priority(int nice_value, bool io_idle);

@@ -209,6 +209,7 @@ struct Lower {
     int cuts = 0;
     bool cut_used = false;
     int strip_at = -1;
+    const GlSrc* piece = nullptr;
 
     Rect target() const { return {0, 0, (int)tw, (int)th}; }
 
@@ -771,8 +772,26 @@ struct Lower {
             if (std::all_of(qf, qf + 9, [](double v) { return v == 0; }))
                 return;
         }
-        GlSrc src;
-        if (!s.source(o, src)) {
+        GlSrc src, ps[kGlPieces];
+        int np = !piece && o.kind == OpKind::Quad ? s.pieces(o, ps, kGlPieces) : 0;
+        if (np > 0) {
+            double pw[9];
+            mat3_mul(gm, qf, pw);
+            for (int k = 0; k < np && r == GlLowered::Ok; k++) {
+                int bx = (int)ps[k].x0 + 1, by = (int)ps[k].y0 + 1;
+                Op v = o;
+                v.src = o.src.intersect({bx, by, bx + ps[k].w - 2, by + ps[k].h - 2});
+                if (v.src.empty())
+                    continue;
+                piece = &ps[k];
+                leaf(from, at, v, gm, dx, dy, ga, clip, sclip.intersect(mapped(pw, v.src, true)));
+                piece = nullptr;
+            }
+            return;
+        }
+        if (piece) {
+            src = *piece;
+        } else if (!s.source(o, src)) {
             if constexpr (kGlPartLayer)
                 if (flat && part(*flat, at, o, dc.intersect(extent(*flat, o, gm, dx, dy)), 3))
                     return;
@@ -785,6 +804,7 @@ struct Lower {
         }
         if (src.hold) {
             fail(GlLowered::Hold, from, o, 4);
+            miss.slot = src.slot;
             return;
         }
         if (src.stale)
@@ -814,17 +834,20 @@ struct Lower {
             if (sub.x1 <= sub.x0 || sub.y1 <= sub.y0)
                 return;
             mat3_mul(gm, qf, fw);
-            int need = sub.y1;
+            int need = sub.y1, need0 = sub.y0;
             if (src.rows >= 0 && fw[1] == 0 && fw[3] == 0 && fw[6] == 0 && fw[7] == 0 && fw[8] == 1 && fw[4] > 0) {
-                Op v = o;
+                Op v = o, u = o;
                 v.src.y1 = std::min(o.src.y1, (int)std::ceil((dc.y1 - fw[5]) / fw[4] - 1e-9));
                 need = v.src.y1 > v.src.y0 ? gl_sub(v, src).y1 : sub.y0;
+                u.src.y0 = std::max(o.src.y0, (int)std::floor((dc.y0 - fw[5]) / fw[4] + 1e-9));
+                need0 = u.src.y1 > u.src.y0 ? gl_sub(u, src).y0 : need;
             }
-            if (src.rows >= 0 && need > src.ty + src.rows) {
+            if (src.rows >= 0 && (need > src.ty + src.rows || need0 < src.ty + src.first)) {
                 if constexpr (kGlPartLayer)
                     if (flat && part(*flat, at, o, dc.intersect(extent(*flat, o, gm, dx, dy)), 5))
                         return;
                 fail(GlLowered::Hold, from, o, 5);
+                miss.slot = src.slot;
                 return;
             }
             if (kernel)

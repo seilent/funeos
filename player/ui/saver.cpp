@@ -115,10 +115,6 @@ int along64(int angle, int u, int v)
     return (int)(((int64_t)(ex + sy * ey) * kR * 64 + kHalf) >> kFxBits);
 }
 
-int fdiv(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
-
-int wrap(int a, int b) { return (a % b + b) % b; }
-
 int64_t uniform(std::mt19937& rng, fx lo, fx hi)
 {
     return std::uniform_int_distribution<int64_t>(ms(lo), ms(hi))(rng);

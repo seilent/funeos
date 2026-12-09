@@ -94,7 +94,7 @@ public:
     bool sampled(int slot, uint32_t done) const;
     bool id_busy(uint32_t id, uint32_t done) const;
     bool write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
-               const SlotDamage* d = nullptr, bool cells = false);
+               const SlotDamage* d = nullptr, bool cells = false, bool range = false);
     int target(int slot, uint32_t layer, uint32_t version, bool band, uint32_t done) const;
     void skip(int slot) { skips_ += writable(slot); }
     void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, GpuDefer defer);
@@ -116,7 +116,7 @@ public:
     void drop(int slot, int j);
     void ring(int slot, int j, int w, int h);
     bool whole(int slot, uint32_t layer) const;
-    int rows(int slot, uint32_t layer, uint32_t version) const;
+    int rows(int slot, uint32_t layer, uint32_t version, int* first = nullptr) const;
     bool resolve(GlFrameCmd& c);
     void commit(uint32_t seq, GlFrameCmd& c);
     void redirty(const uint32_t* ids, size_t n);
@@ -139,13 +139,13 @@ private:
         uint32_t last = 0;
         bool dirty = false, whole = false;
         uint32_t layer = 0, version = 0;
-        int rows = 0;
+        int rows = 0, first = 0;
         Rect owed, wait;
     };
     struct Slot {
         Rec b[2];
         int n = 2, n0 = 2, cur = -1, writing = -1, band = -1, pend = -1;
-        bool both = false, on = false, named = false;
+        bool both = false, on = false, named = false, wrange = false;
         uint32_t wlayer = 0, wversion = 0;
         Rect wbase[2], wwait[2];
         bool wspan[2] = {};

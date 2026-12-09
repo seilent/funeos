@@ -1,6 +1,9 @@
 s/[0-9A-Fa-f][0-9A-Fa-f]\(:[0-9A-Fa-f][0-9A-Fa-f]\)\{5\}/xx:xx:xx:xx:xx:xx/g
 s/xx:xx:xx:xx:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]/xx:xx:xx:xx:xx:xx/g
 s/[0-9A-Fa-f][0-9A-Fa-f]\(_[0-9A-Fa-f][0-9A-Fa-f]\)\{5\}/xx_xx_xx_xx_xx_xx/g
+s/xx_xx_xx_xx_[0-9A-Fa-f][0-9A-Fa-f]_[0-9A-Fa-f][0-9A-Fa-f]/xx_xx_xx_xx_xx_xx/g
+s/phone:xxxxxxxx[0-9A-Fa-f]\{4\}/phone:xxxxxxxxxxxx/g
+s/eq-ear\/xxxxxxxx[0-9A-Fa-f]\{4\}/eq-ear\/xxxxxxxxxxxx/g
 s/\([Ss][Ss][Ii][Dd] "\).*"/\1xx"/
 s/\(ssid <\).*>/\1xx>/
 s/\(SSID is \).*/\1xx/

@@ -1,0 +1,54 @@
+From: seilent <github@seilent.net>
+Date: Thu, 10 Dec 2026 08:32:47 +0900
+Subject: [PATCH] Bluetooth: L2CAP: Keep a channel pending on a security
+ confirm without authentication
+
+l2cap_security_cfm leaves a channel in BT_CONNECT or BT_CONNECT2 above
+BT_SECURITY_LOW pending when a confirm with status 0 comes on a link that
+is not both authenticated and encrypted, so the channel waits for the
+real outcome; a hold with no encryption to follow ends on the channel's
+timer, by default 40 s. An Encryption Change with status 0 and
+encryption off confirms with no encrypted link behind it; before, such a
+confirm let a channel waiting for security send its connection request,
+take its deferred accept or be accepted, as l2cap_check_enc_key_size
+passes an unencrypted link.
+
+CVE: none
+Upstream: none
+Taken from: none, our own fix
+Dropped: none
+Changes: our own fix, as no upstream, 4.4.y or CIP commit makes this
+ check and no CNA record names it. The test reads the confirm's encrypt
+ argument, which carries the link's HCI_CONN_ENCRYPT at every status 0
+ confirm, with HCI_CONN_AUTH. 0082 (4.4.y cbb6274d5b, upstream
+ 8746f135bb01, "Bluetooth: Disconnect if E0 is used for Level 4") turns
+ this Encryption Change into an authentication failure on an SSP link
+ through hci_conn_check_link_mode; this patch, with 0079 for RFCOMM, also
+ closes legacy links, a link that authenticated before, as HCI_CONN_AUTH
+ stays set when encryption goes off, and a BT_SECURITY_HIGH wait on a link
+ that was encrypted. Every legitimate release above BT_SECURITY_LOW comes
+ on an authenticated, encrypted link: an Encryption Change with
+ encryption on, the key size read after it, an Authentication Complete on
+ a link already encrypted and an LE key refresh; an Authentication
+ Complete on a link still to encrypt releases nothing, and the Encryption
+ Change after it releases the channel. The skip arm restarts nothing
+Needs: 0077 for the deferred accept it guards; it applies without it
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -7550,6 +7550,14 @@ static void l2cap_security_cfm(struct hci_conn *hcon, u8 status, u8 encrypt)
+ 			continue;
+ 		}
+ 
++		if (!status &&
++		    (!encrypt || !test_bit(HCI_CONN_AUTH, &hcon->flags)) &&
++		    chan->sec_level > BT_SECURITY_LOW &&
++		    (chan->state == BT_CONNECT || chan->state == BT_CONNECT2)) {
++			l2cap_chan_unlock(chan);
++			continue;
++		}
++
+ 		if (chan->state == BT_CONNECT) {
+ 			if (!status && l2cap_check_enc_key_size(hcon, chan))
+ 				l2cap_start_connection(chan);

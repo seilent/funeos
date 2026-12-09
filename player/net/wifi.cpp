@@ -85,9 +85,9 @@ bool same(const WifiModel& a, const WifiModel& b)
         return true;
     };
     return a.up == b.up && a.starting == b.starting && a.lost == b.lost && a.connected == b.connected &&
-           a.no_address == b.no_address && a.scan == b.scan && a.nets == b.nets && nets(a.saved, b.saved) &&
-           a.saved_count == b.saved_count && a.current == b.current && a.freq == b.freq && a.signal == b.signal &&
-           a.ssid == b.ssid && a.ip == b.ip && a.join == b.join && a.join_ssid == b.join_ssid &&
+           a.no_address == b.no_address && a.only24 == b.only24 && a.scan == b.scan && a.nets == b.nets &&
+           nets(a.saved, b.saved) && a.saved_count == b.saved_count && a.current == b.current && a.freq == b.freq &&
+           a.signal == b.signal && a.ssid == b.ssid && a.ip == b.ip && a.join == b.join && a.join_ssid == b.join_ssid &&
            a.join_sec == b.join_sec && a.join_seq == b.join_seq && a.txt_seq == b.txt_seq;
 }
 
@@ -418,6 +418,7 @@ bool Wifi::attach()
     pong_by_ = 0;
     ping_at_ = wifi_now_ms() + o_.ping_ms;
     line("attached");
+    m_.only24 = request("GET_CAPABILITY freq", r) && wpa_only_24(r);
     resync();
     if (scan_wanted_)
         scan();

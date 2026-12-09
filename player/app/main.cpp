@@ -678,6 +678,7 @@ WifiModel shot_wifi(const std::string& how)
     WifiModel m;
     m.lost = how == "unavailable";
     m.up = how != "starting" && !m.lost;
+    m.only24 = board::kWifi24Only;
     m.scan = how == "scanning" ? WifiScan::Scanning : how == "failed" ? WifiScan::Failed : WifiScan::Idle;
     if (!m.up || how == "scanning" || how == "none" || how == "failed") {
         m.saved_count = 3;

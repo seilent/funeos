@@ -191,8 +191,8 @@ std::string WifiPage::scan_state() const
     if (m_.scan == WifiScan::Failed)
         return "scan failed";
     if (scanned_ && m_.nets.empty())
-        return board::kWifi24Only ? "no 2.4 ghz networks" : "no networks";
-    return board::kWifi24Only ? "2.4 ghz networks" : "";
+        return m_.only24 ? "no 2.4 ghz networks" : "no networks";
+    return m_.only24 ? "2.4 ghz networks" : "";
 }
 
 std::string WifiPage::state_of(const WifiNet& n) const

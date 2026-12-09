@@ -33,6 +33,7 @@ bool wpa_unescape(const std::string& in, std::string& out);
 std::string wpa_kv(const std::string& reply, const char* key);
 bool wpa_bss(const std::string& reply, WpaBss& out);
 std::vector<WpaNet> wpa_networks(const std::string& reply);
+bool wpa_only_24(const std::string& reply);
 WpaEvent wpa_event(const std::string& line);
 WifiSec wpa_security(const std::string& flags);
 bool wpa_hidden(const std::string& ssid);

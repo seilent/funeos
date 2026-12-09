@@ -28,7 +28,7 @@ struct WifiNet {
 };
 
 struct WifiModel {
-    bool up = false, starting = false, lost = false, connected = false, no_address = false;
+    bool up = false, starting = false, lost = false, connected = false, no_address = false, only24 = false;
     WifiScan scan = WifiScan::Idle;
     std::vector<WifiNet> nets;
     std::vector<WpaNet> saved;

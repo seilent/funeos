@@ -202,6 +202,20 @@ std::vector<WpaNet> wpa_networks(const std::string& reply)
     return out;
 }
 
+bool wpa_only_24(const std::string& reply)
+{
+    int n = 0;
+    for (const std::string& line : fields(reply, '\n')) {
+        std::vector<std::string> f = fields(line, ' ');
+        if (f.size() < 5 || !f[0].empty() || !number(f[1]) || f[2] != "=" || !number(f[3]) || f[4] != "MHz")
+            continue;
+        if (atoi(f[3].c_str()) >= 2500)
+            return false;
+        n++;
+    }
+    return n > 0;
+}
+
 WpaEvent wpa_event(const std::string& line)
 {
     WpaEvent e;

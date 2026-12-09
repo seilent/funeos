@@ -136,7 +136,7 @@ bool made_exfat(FatReader& r, const uint8_t* s, uint64_t size, const std::string
     snprintf(serial, sizeof serial, "%08x", le32(s + 100));
     if (!exfat_geom(s, size, &x, &why) || old == serial)
         return false;
-    std::vector<uint8_t> c(x.csize());
+    std::vector<uint8_t> c(std::min<size_t>(x.csize(), 4096));
     if (r.read(x.cluster_off(x.root_cluster), c.data(), c.size()) || c[0] != 0x83 || (size_t)c[1] != label.size())
         return false;
     for (size_t i = 0; i < label.size(); i++)

@@ -1,0 +1,33 @@
+From: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+Date: Wed, 10 Mar 2021 14:13:08 -0800
+Subject: [PATCH] Bluetooth: SMP: Fail if remote and local public keys are
+ identical
+
+smp_cmd_public_key fails the pairing when the peer's public key equals our
+own, unless the debug key is in use. A peer could reflect our key during a
+Secure Connections pairing.
+
+CVE: CVE-2020-26558; the Debian security tracker names 6d19628f539f as its
+ fix
+Upstream: 6d19628f539fccf899298ff02ee4c73e4bf6df3f
+Taken from: linux-4.4.y 75523bbfb0eaead670c97fbcf096ca2ab556f0c0 (v4.4.270)
+Dropped: upstream's "Check if remote and local public keys are the same"
+ comment
+Changes: none, the hunk at this tree's line numbers
+---
+diff --git a/net/bluetooth/smp.c b/net/bluetooth/smp.c
+--- a/net/bluetooth/smp.c
++++ b/net/bluetooth/smp.c
+@@ -2614,6 +2614,12 @@ static int smp_cmd_public_key(struct l2cap_conn *conn, struct sk_buff *skb)
+ 	if (skb->len < sizeof(*key))
+ 		return SMP_INVALID_PARAMS;
+ 
++	if (!test_bit(SMP_FLAG_DEBUG_KEY, &smp->flags) &&
++	    !crypto_memneq(key, smp->local_pk, 64)) {
++		bt_dev_err(hdev, "Remote and local public keys are identical");
++		return SMP_UNSPECIFIED;
++	}
++
+ 	memcpy(smp->remote_pk, key, 64);
+ 
+ 	if (test_bit(SMP_FLAG_REMOTE_OOB, &smp->flags)) {

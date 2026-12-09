@@ -2558,7 +2558,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
         song = mvclip_song(latin, form, len);
     }
     bool bad = (!form.empty() && song.empty()) || secs <= 0;
-    int64_t touch = -1, key = -1, vol = -1;
+    int64_t touch = -1, key = -1, vol = -1, back = -1;
     auto stamp = [&bad](const std::string& s, const char* name, int64_t& v) {
         size_t m = strlen(name);
         if (s.compare(0, m, name) != 0 || s.size() == m || s.find_first_not_of("0123456789", m) != std::string::npos)
@@ -2573,31 +2573,34 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     for (; n < f.size(); n++)
         if (f[n].compare(0, 6, "cover=") == 0 && pic.empty() && f[n].size() > 6 && f[n].find('/') == std::string::npos)
             pic = f[n].substr(6);
-        else if (!stamp(f[n], "touch=", touch) && !stamp(f[n], "key=", key) && !stamp(f[n], "vol", vol))
+        else if (!stamp(f[n], "touch=", touch) && !stamp(f[n], "key=", key) && !stamp(f[n], "vol", vol) &&
+                 !stamp(f[n], "back=", back))
             bad = true;
     bad = bad || (!pic.empty() && !look.empty());
     int64_t to = (int64_t)secs * 1000, end = to;
-    bad = bad || touch > to || key > to;
+    bad = bad || touch > to || key > to || back > to;
     if (!bad && touch >= 0)
         end = touch + 50 + (tok::motion_npWake >> kFxBits);
     if (!bad && key >= 0)
-        end = key + (tok::motion_saverFade >> kFxBits);
-    if (bad || (touch >= 0 && key >= 0) || end > to) {
+        end = key + 50 + (tok::motion_npWake >> kFxBits);
+    if (!bad && back >= 0)
+        end = back + (tok::motion_npWake >> kFxBits);
+    if (bad || (touch >= 0) + (key >= 0) + (back >= 0) > 1 || end > to) {
         std::string styles;
         for (int i = 0; i < (int)MvStyle::Count; i++)
             styles += std::string(!i ? "" : i + 1 < (int)MvStyle::Count ? ", " : " or ") + mv_style_word((MvStyle)i);
         fprintf(stderr,
                 "funeos: FUNEOS_SHOT_SCREEN mvclip[:SECONDS[:latin][:STYLE][:song:FORM[:flat|:peak]]"
-                "[:cover=FILE][:touch=MS|:key=MS][:volMS]], STYLE %s, FORM plain, sub, long, ruby, longsub, longtag, "
-                "blank, dense, burst, sparse or lrc:PATH (a timed LRC file played for SECONDS), "
+                "[:cover=FILE][:touch=MS|:key=MS|:back=MS][:volMS]], STYLE %s, FORM plain, sub, long, ruby, longsub, "
+                "longtag, blank, dense, burst, sparse or lrc:PATH (a timed LRC file played for SECONDS), "
                 "FILE a picture in FUNEOS_SHOT_PICTURES as the folder art in place of flat or peak, MS with its wake "
-                "or fade inside SECONDS, FUNEOS_SHOT the frames dir\n",
+                "inside SECONDS, FUNEOS_SHOT the frames dir\n",
                 styles.c_str());
         return 2;
     }
-    if ((touch >= 0 && touch < kShowMs) || (key >= 0 && key < kShowMs)) {
-        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN mvclip touch=MS or key=MS from 2000, once lyrics mode shows "
-                        "STATIC MV\n");
+    if ((touch >= 0 && touch < kShowMs) || (key >= 0 && key < kShowMs) || (back >= 0 && back < kShowMs)) {
+        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN mvclip touch=MS, key=MS or back=MS from 2000, once lyrics mode "
+                        "shows STATIC MV\n");
         return 2;
     }
     ShotScratch scratch("mvclip");
@@ -2696,10 +2699,10 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     app.set_artist_list(album_artist_list(snap));
     Lyrics l;
     l.lines = lrc_parse((const uint8_t*)lrc.data(), lrc.size(), &l.plain);
-    int64_t from = -1, k0 = -1;
+    int64_t from = -1, k0 = -1, press = -1;
     int idx = 0;
     uint64_t first = 0;
-    bool moved = false, ground = false, down = false, up = false, keyed = false;
+    bool moved = false, ground = false, down = false, up = false, lifted = false, backed = false;
     fx cx = fx_int(kPortraitW / 2), cy = fx_int(kPortraitH / 2);
     for (int64_t k = 0; from < 0 || t <= from + end; t = ++k * 1000 / 60) {
         app.drain(t);
@@ -2726,9 +2729,17 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
             app.event({Ev::TouchUp, t, cx, cy}, t);
             up = true;
         }
-        if (from >= 0 && key >= 0 && !keyed && t - from >= key) {
-            app.shot_toggle_lyrics(t);
-            keyed = true;
+        if (from >= 0 && key >= 0 && press < 0 && t - from >= key) {
+            press = t - (tok::input_knobHoldMs >> kFxBits);
+            app.event({Ev::PowerHoldShort, t, 0, 0, Src::Board, false, -1, false, press}, t);
+        }
+        if (press >= 0 && !lifted && t - from >= key + 50) {
+            app.event({Ev::PowerHoldShortEnd, t, 0, 0, Src::Board, false, -1, false, press}, t);
+            lifted = true;
+        }
+        if (from >= 0 && back >= 0 && !backed && t - from >= back) {
+            app.event({Ev::PowerDouble, t}, t);
+            backed = true;
         }
         if (fonts.pump())
             app.fonts_ready();

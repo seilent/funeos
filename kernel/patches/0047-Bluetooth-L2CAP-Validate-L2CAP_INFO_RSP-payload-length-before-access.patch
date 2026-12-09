@@ -1,0 +1,39 @@
+From: Lukas Johannes Möller <research@johannes-moeller.dev>
+Date: Tue, 10 Mar 2026 21:59:47 +0000
+Subject: [PATCH] Bluetooth: L2CAP: Validate L2CAP_INFO_RSP payload length
+ before access
+
+l2cap_information_rsp reads the feature mask and the fixed channel mask
+only when the response carries them. A short response made it read past
+the command.
+
+CVE: none named by the source
+Upstream: dd815e6e3918dc75a49aaabac36e4f024d675101
+Taken from: linux-cip linux-4.4.y-cip
+ c68b8cf43a23f4c14f2a420e0a7e0a8ac29fd7df (v4.4-st76)
+Dropped: none
+Changes: none, the hunks at this tree's line numbers
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -4489,7 +4489,8 @@ static inline int l2cap_information_rsp(struct l2cap_conn *conn,
+ 
+ 	switch (type) {
+ 	case L2CAP_IT_FEAT_MASK:
+-		conn->feat_mask = get_unaligned_le32(rsp->data);
++		if (cmd_len >= sizeof(*rsp) + sizeof(u32))
++			conn->feat_mask = get_unaligned_le32(rsp->data);
+ 
+ 		if (conn->feat_mask & L2CAP_FEAT_FIXED_CHAN) {
+ 			struct l2cap_info_req req;
+@@ -4508,7 +4509,8 @@ static inline int l2cap_information_rsp(struct l2cap_conn *conn,
+ 		break;
+ 
+ 	case L2CAP_IT_FIXED_CHAN:
+-		conn->remote_fixed_chan = rsp->data[0];
++		if (cmd_len >= sizeof(*rsp) + sizeof(rsp->data[0]))
++			conn->remote_fixed_chan = rsp->data[0];
+ 		conn->info_state |= L2CAP_INFO_FEAT_MASK_REQ_DONE;
+ 		conn->info_ident = 0;
+ 

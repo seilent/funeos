@@ -242,7 +242,7 @@ enum class PaintedFmt : uint8_t { Premul, Cover };
 struct PaintedExt {
     Rect r;
     uint32_t version = 0, gen = 0;
-    bool copy = false, overlap = false, keyed = false;
+    bool copy = false, overlap = false, keyed = false, hold = false, resident = false;
     uint32_t epoch = 0;
     PaintedBind bind = PaintedBind::None;
     PaintedFmt fmt = PaintedFmt::Premul;
@@ -295,6 +295,8 @@ struct FramePlane {
     void* px = nullptr;
     size_t bytes = 0;
     uint32_t gen = 0;
+    uint8_t* mask = nullptr;
+    size_t mask_bytes = 0;
 };
 
 struct GroupTuple {
@@ -373,6 +375,17 @@ struct FrameScratch {
         Xform xf;
         int w = 0, h = 0, x0 = 0, x1 = 0;
     };
+    struct Window {
+        uint16_t layer = 0;
+        int place = -1;
+        bool warm = false, shown = false;
+        uint32_t version = 0, gen = 0, epoch = 0, used = 0, drawn = 0;
+        Rect r;
+        int y0 = 0, n = 0, p0 = 0, p1 = 0, o0 = 0, o1 = 0, tries = 0, gain = 0;
+        size_t at = 0;
+        std::vector<Pix> px;
+        std::vector<uint8_t> m;
+    };
     struct Inked {
         std::vector<int16_t> x0, x1;
         const void* px = nullptr;
@@ -382,6 +395,7 @@ struct FrameScratch {
         bool ok = false;
     };
     static constexpr size_t kTables = 4, kStale = 64, kKeptRows = 4, kKeptTurns = 16;
+    static constexpr int kPlanes = 3, kOwnPlace = kPlanes;
     Level lv[kFrameDepth];
     KeptRows rows[kKeptRows];
     KeptTurn turns[kKeptTurns];
@@ -448,8 +462,11 @@ struct FrameScratch {
     bool copy_ok = false, copy_owing = false;
     std::bitset<Frame::kOps> owed;
     std::unique_ptr<HeldGroup> held;
-    FramePlane lent[2];
-    bool lent_ok[2] = {}, lent_written[2] = {};
+    FramePlane lent[kPlanes], comp_last;
+    bool lent_ok[kPlanes] = {}, lent_written[kPlanes] = {}, lent_used[kPlanes] = {}, lent_refused[kPlanes] = {};
+    std::vector<Window> windows;
+    bool windows_on = true;
+    uint32_t win_frame = 0, win_held = 0, win_moved = 0, win_gained = 0, win_repainted = 0, win_dropped = 0;
     uint32_t held_serial = 0, held_builds = 0, held_updates = 0, held_unlent = 0, held_refused = 0, held_unheld = 0,
              held_ground_rows = 0, held_stale = 0, held_check = 0;
     uint32_t held_rebuilds[4] = {};
@@ -467,9 +484,14 @@ struct FrameScratch {
     void drop_scrim();
     void drop_flat();
     void drop_mv();
-    void lend(FramePlane level, FramePlane composite);
+    bool lend(FramePlane level, FramePlane composite, FramePlane menu = {});
     Rect held_owed() const;
-    void take_written(bool& level, bool& composite);
+    void take_written(bool& level, bool& composite, bool& menu);
+    Window* window(uint16_t layer);
+    const Window* window(uint16_t layer) const;
+    void window_drop(uint16_t layer);
+    void windows_yield(int place);
+    size_t window_bytes() const;
 };
 
 const FrameInk* table_of(FrameScratch& sc, const LayerRef& l);
@@ -509,5 +531,12 @@ Rect frame_group_damage(const GroupCopy& held, const Frame& next, int ni, int ne
 extern bool frame_group_hash_force;
 #endif
 void frame_mark_owed(Frame& f, const std::bitset<Frame::kOps>& owed);
+bool window_kind(const PaintedExt& e);
+FrameScratch::Window* window_place(FrameScratch& sc, uint16_t layer, const PaintedExt& e, int y0, int n, bool own,
+                                   bool frame);
+Painted window_paint(FrameScratch& sc, FrameScratch::Window& w, const FrameSources& src, uint32_t version,
+                     uint32_t epoch, int rows);
+bool window_retry(FrameScratch::Window& w);
+bool window_owes(const FrameScratch::Window& w);
 
 }

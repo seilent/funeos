@@ -2808,6 +2808,10 @@ private:
     bool np_commit_due(int64_t now) const;
     bool postpone_now() const;
     int64_t period_ms() const { return (period_ns_ + 999999) / 1000000; }
+    int64_t band_spare() const;
+    void lend_planes(const void* to = nullptr);
+    void lend_back();
+    void lend_menu();
     bool post_shown() const { return pres_ && pres_->pan_records() && int32_t(pan_seq_ - post_seq_) >= 0; }
     void np_bind_tick(int64_t now);
     bool np_ready() const;
@@ -4647,7 +4651,9 @@ private:
     };
     PressOpen press_;
     uint32_t layer0_gen_ = 0, content_gen_ = 0, tail_gen_ = 0, layer0_show_gen_ = 0, layer0_out_gen_ = 0;
-    bool layer0_out_ = false;
+    uint32_t lend_gen_[3] = {}, lend_seen_[3] = {}, menu_lend_ = 0;
+    bool layer0_out_ = false, menu_lent_ = false, rest_tick_ = false;
+    int frames_page_ = -1;
     int64_t home_show_ = -1, home_ask_ = -1;
     uint32_t layer0_ground_ = tok::key_layer, content_ground_ = tok::key_layer;
     bool movecheck_ = false, warptally_ = false, postpone_ = true, npartheld_ = false;
@@ -5181,7 +5187,6 @@ private:
     uint32_t sync_bands_ = 0, sync_shows_ = 0;
     int64_t sync_retry_at_ = -1;
     int sync_retries_ = 0;
-    int64_t band_spare() const;
     bool rest_sync_on() const;
     bool rest_sync_lag() const;
     void rest_sync(Presenter& p);

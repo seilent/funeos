@@ -183,13 +183,9 @@ public:
     Rect last_band() const { return last_band_; }
     uint32_t out_ser() const { return out_ser_; }
     bool split() const { return out_.px != in_.px; }
-    void prepare(uint64_t stamp)
-    {
-        out_ready_ = true;
-        out_stamp_ = stamp;
-        wrote(false);
-    }
-    bool prepared(uint64_t stamp) const { return out_ready_ && out_stamp_ == stamp; }
+    static void planes_written();
+    void prepare(uint64_t stamp);
+    bool prepared(uint64_t stamp) const;
     void drag(fx dx)
     {
         if (!drag_)
@@ -268,7 +264,7 @@ private:
     int dir_ = 1, in_done_ = 0;
     fx off_ = 0, from_ = 0;
     uint64_t out_stamp_ = 0, in_stamp_ = 0;
-    uint32_t in_ser_ = 0, out_ser_ = 0, run_ = 0;
+    uint32_t in_ser_ = 0, out_ser_ = 0, run_ = 0, out_planes_ = 0;
     mutable uint32_t band_rows_ = 0, ground_rows_ = 0, extent_scans_ = 0;
     bool drag_ = false, in_ready_ = false, in_final_ = false, out_ready_ = false, plain_ = false;
 };

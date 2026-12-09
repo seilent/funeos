@@ -31,6 +31,7 @@ enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 
 enum class Warm : uint8_t { Rest, Press, Move, Ahead };
 constexpr int kWarmOwners = (int)Warm::Ahead + 1;
+constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest};
 
 enum class WarmBy : uint8_t { HomeRest, RestPage, RestSwitch };
 
@@ -75,11 +76,11 @@ public:
     static constexpr bool gpu_ready() { return true; }
 
     static constexpr void warm(Warm, const uint16_t*, int) {}
-    static constexpr void warm_layers(WarmBy, Warm, const FrameSources*, const uint16_t*, int) {}
-    static constexpr void rest_step() {}
-    static constexpr bool warm_owed() { return false; }
+    void warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n);
+    void rest_step(int64_t spare);
+    bool warm_owed() const;
     static constexpr int64_t rest_spent() { return 0; }
-    static constexpr bool layer_whole(uint16_t, uint32_t) { return true; }
+    bool layer_whole(uint16_t layer, uint32_t version) const;
     static constexpr bool pane_held(int, uint32_t, uint32_t) { return true; }
     static constexpr bool page_twin(int) { return false; }
     static constexpr bool rest_warm() { return false; }
@@ -113,14 +114,30 @@ public:
     static constexpr void scheme_hold() {}
     static constexpr bool scheme_holding() { return false; }
     static constexpr void scheme_end() {}
-    void lend(FramePlane level, FramePlane composite) { sc_.lend(level, composite); }
+    void lend(FramePlane level, FramePlane composite, FramePlane menu = {})
+    {
+        if (sc_.lend(level, composite, menu))
+            place();
+    }
+    void hold_windows(bool on);
 
 private:
+    struct WarmSet {
+        WarmBy by = WarmBy::HomeRest;
+        Warm owner = Warm::Rest;
+        const FrameSources* src = nullptr;
+        std::vector<uint16_t> ids;
+    };
+    void place();
+    void place(const WarmSet& s, uint16_t id);
+    void shed_own();
+    std::vector<WarmSet> sets_;
     Frame fr_[2];
     int fi_ = 0;
     Rect pend_;
     FrameScratch sc_;
-    bool ok_ = true, due_ = false;
+    int64_t band_ns_ = 0;
+    bool ok_ = true, due_ = false, src_said_ = false;
 };
 
 #ifdef FD_GL

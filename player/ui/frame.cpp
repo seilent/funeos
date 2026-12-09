@@ -1,8 +1,10 @@
 #include "frame.h"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <type_traits>
 
 #include "../core/curves.h"
@@ -983,6 +985,10 @@ bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt
     FrameScratch::ScrimKey k{l.s.px, 0, 0, n.rgb, n.a};
     size_t area = (size_t)t.s.w * t.s.h;
     bool lent = sc.lent_ok[1] && sc.lent[1].bytes >= area * sizeof(Pix);
+    if (lent) {
+        sc.windows_yield(1);
+        sc.lent_used[1] = true;
+    }
     const void* store = lent ? sc.lent[1].px : nullptr;
     if (!lent && sc.scrim.size() == area)
         store = sc.scrim.data();
@@ -2005,11 +2011,123 @@ template <class S, class Fn> void rect_rows(const S& s, Rect r, Fn fn)
         fn(s.row(y) + r.x0, r.x1 - r.x0);
 }
 
-Painted painted_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, const FrameSources& src, FrameScratch& sc)
+constexpr int kWindowTries = 3;
+
+void owe_rows(FrameScratch::Window& w, int y0, int y1)
+{
+    if (y0 >= y1)
+        return;
+    bool owed = w.p0 < w.p1;
+    w.p0 = owed ? std::min(w.p0, y0) : y0;
+    w.p1 = owed ? std::max(w.p1, y1) : y1;
+}
+
+Pix* window_px(FrameScratch& sc, FrameScratch::Window& w)
+{
+    return w.place == FrameScratch::kOwnPlace ? w.px.data() : static_cast<Pix*>(sc.lent[w.place].px) + w.at;
+}
+
+uint8_t* window_mask(FrameScratch& sc, FrameScratch::Window& w)
+{
+    return w.place == FrameScratch::kOwnPlace ? w.m.data() : sc.lent[w.place].mask + w.at;
+}
+
+void window_wrote(FrameScratch& sc, const FrameScratch::Window& w)
+{
+    if (w.place != FrameScratch::kOwnPlace)
+        sc.lent_written[w.place] = true;
+}
+
+void plane_take(FrameScratch& sc, int p)
+{
+    if (p == 0 && sc.held)
+        sc.held->copy.valid = false;
+    if (p == 1 && sc.held)
+        sc.held->comp_valid = false;
+    if (p == 1 && sc.scrim_store && sc.scrim_store == sc.lent[1].px)
+        sc.scrim_held = sc.scrim_seen = FrameScratch::ScrimKey{};
+}
+
+bool window_move(FrameScratch& sc, FrameScratch::Window& w, Rect s)
+{
+    if (s.y1 - s.y0 > w.n)
+        return false;
+    int y0 = std::clamp(s.y0 < w.y0 ? s.y0 : s.y1 - w.n, w.r.y0, w.r.y1 - w.n);
+    int k0 = std::max(y0, w.y0), k1 = std::min(y0, w.y0) + w.n, g0 = y0, g1 = y0 + w.n;
+    if (k0 < k1) {
+        size_t width = (size_t)(w.r.x1 - w.r.x0), from = (size_t)(k0 - w.y0) * width, to = (size_t)(k0 - y0) * width;
+        size_t n = (size_t)(k1 - k0) * width;
+        std::memmove(window_px(sc, w) + to, window_px(sc, w) + from, n * sizeof(Pix));
+        std::memmove(window_mask(sc, w) + to, window_mask(sc, w) + from, n);
+        sc.win_moved += (uint32_t)(k1 - k0);
+        if (y0 < w.y0)
+            g1 = k0;
+        else
+            g0 = k1;
+    }
+    int p0 = std::max(w.p0, k0), p1 = std::min(w.p1, k1), o0 = std::max(w.o0, k0), o1 = std::min(w.o1, k1);
+    w.p0 = p0 < p1 ? std::min(p0, g0) : g0;
+    w.p1 = p0 < p1 ? std::max(p1, g1) : g1;
+    w.o0 = o0 < o1 ? o0 : 0;
+    w.o1 = o0 < o1 ? o1 : 0;
+    w.gain += g1 - g0;
+    w.y0 = y0;
+    window_wrote(sc, w);
+    return true;
+}
+
+bool window_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, Rect s, const FrameSources& src, FrameScratch& sc,
+                 Painted& out)
+{
+    if (!sc.windows_on || !window_kind(e))
+        return false;
+    FrameScratch::Window* w = sc.window(q.layer);
+    if (w && (w->gen != e.gen || !same_rect(w->r, e.r))) {
+        sc.window_drop(q.layer);
+        w = nullptr;
+    }
+    if (!w) {
+        int n = std::min(e.r.y1 - e.r.y0, kPortraitH);
+        int y0 = std::clamp(s.y0, e.r.y0, e.r.y1 - n);
+        if (s.y1 - s.y0 > n || !(w = window_place(sc, q.layer, e, y0, n, false, true)))
+            return false;
+        w->version = q.version;
+    }
+    w->used = sc.win_frame;
+    out = Painted::Done;
+    if (sampled(q, s).intersect(oc).intersect(t.clip).intersect(t.s.rect()).empty())
+        return true;
+    if ((s.y0 < w->y0 || s.y1 > w->y0 + w->n) && !window_move(sc, *w, s))
+        return false;
+    owe_rows(*w, w->o0, w->o1);
+    w->o0 = w->o1 = 0;
+    out = window_paint(sc, *w, src, q.version, e.epoch, INT_MAX);
+    if (out == Painted::Gone) {
+        sc.window_drop(q.layer);
+        return true;
+    }
+    LayerRef lr{surface_of(window_px(sc, *w), w->r.x1 - w->r.x0, w->n), window_mask(sc, *w), 0, LayerFmt::Masked,
+                w->r.x0, w->y0};
+    Op p = q;
+    p.src = s;
+    quad_px(p, lr, t, oc, tone_of(p, sc));
+    if (w->drawn != sc.win_frame) {
+        w->drawn = sc.win_frame;
+        sc.win_held++;
+    }
+    return true;
+}
+
+Painted painted_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, const FrameSources& src, FrameScratch& sc,
+                     bool& held)
 {
     Rect s = q.src.intersect(e.r);
     if (s.empty() || q.a <= 0)
         return Painted::Done;
+    if (Painted w = Painted::Done; window_quad(q, e, t, oc, s, src, sc, w)) {
+        held = true;
+        return w;
+    }
     bool composed = e.overlap && q.a < 256;
     if (composed && sampled(q, s).intersect(oc).intersect(t.clip).intersect(t.s.rect()).empty())
         return Painted::Done;
@@ -2177,6 +2295,8 @@ int held_page(const Frame& f, int i, int end, Tgt& t, Rect oc, const FrameSource
     if (!sc.held)
         sc.held = std::make_unique<HeldGroup>();
     HeldGroup& h = *sc.held;
+    sc.windows_yield(0);
+    sc.lent_used[0] = true;
     Surface ls = surface_of(static_cast<Pix*>(sc.lent[0].px), kPortraitW, kPortraitH);
     Rect area = frame_group_area(f, i, end);
     bool moved = h.level.px != sc.lent[0].px || h.level.gen != sc.lent[0].gen;
@@ -2238,6 +2358,10 @@ int held_page(const Frame& f, int i, int end, Tgt& t, Rect oc, const FrameSource
             return end + 1;
         size_t px_n = (size_t)kPortraitW * kPortraitH;
         bool lent = sc.lent_ok[1] && sc.lent[1].bytes >= plane_need();
+        if (lent) {
+            sc.windows_yield(1);
+            sc.lent_used[1] = true;
+        }
         if (!lent && sc.scrim.size() != px_n)
             sc.scrim.resize(px_n);
         Pix* store = lent ? static_cast<Pix*>(sc.lent[1].px) : sc.scrim.data();
@@ -2473,8 +2597,10 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             q.xf.y += dy;
             if (!src.layer(o.layer, lr)) {
                 prof::Scope pp(prof::FramePainted);
-                Painted r = src.extent(o.layer, e) ? painted_quad(q, e, t, oc, src, sc) : Painted::Gone;
-                ok = ok && r == Painted::Done && (sc.twin_ref || (e.overlap && q.a < 256) || px_translate(q.xf));
+                bool held = false;
+                Painted r = src.extent(o.layer, e) ? painted_quad(q, e, t, oc, src, sc, held) : Painted::Gone;
+                ok = ok && r == Painted::Done &&
+                     (held || sc.twin_ref || (e.overlap && q.a < 256) || px_translate(q.xf));
                 if (r == Painted::Owed)
                     sc.owed.set((size_t)i);
                 continue;
@@ -2640,6 +2766,108 @@ void owned_ground(const Frame& f, Tgt& t, const Plan& pl, const FrameScratch& sc
 
 }
 
+bool window_kind(const PaintedExt& e) { return e.bind == PaintedBind::Band || e.hold || e.resident; }
+
+FrameScratch::Window* window_place(FrameScratch& sc, uint16_t layer, const PaintedExt& e, int y0, int n, bool own,
+                                   bool frame)
+{
+    int width = e.r.x1 - e.r.x0;
+    if (width <= 0 || n <= 0 || sc.window(layer))
+        return nullptr;
+    size_t need = (size_t)width * (size_t)n;
+    FrameScratch::Window w;
+    w.layer = layer;
+    w.r = e.r;
+    w.gen = e.gen;
+    w.version = e.version;
+    w.epoch = e.epoch;
+    w.y0 = w.p0 = y0;
+    w.n = n;
+    w.p1 = y0 + n;
+    if (own) {
+        w.place = FrameScratch::kOwnPlace;
+        w.px.resize(need);
+        w.m.resize(need);
+    } else {
+        for (int p : {2, 0, 1}) {
+            const FramePlane& l = sc.lent[p];
+            if (!l.px || !l.mask || sc.lent_used[p] || (frame && !sc.lent_ok[p]))
+                continue;
+            size_t end = 0;
+            for (const FrameScratch::Window& o : sc.windows)
+                if (o.place == p)
+                    end = std::max(end, o.at + (size_t)(o.r.x1 - o.r.x0) * (size_t)o.n);
+            if (end + need <= std::min(l.bytes / sizeof(Pix), l.mask_bytes)) {
+                w.place = p;
+                w.at = end;
+                break;
+            }
+        }
+        if (w.place < 0)
+            return nullptr;
+        plane_take(sc, w.place);
+    }
+    sc.windows.push_back(std::move(w));
+    return &sc.windows.back();
+}
+
+Painted window_paint(FrameScratch& sc, FrameScratch::Window& w, const FrameSources& src, uint32_t version,
+                     uint32_t epoch, int rows)
+{
+    if (version != w.version || epoch != w.epoch) {
+        Rect d;
+        int end = w.y0 + w.n;
+        bool known = epoch == w.epoch && src.damage(w.layer, w.version, version, d);
+        owe_rows(w, known ? std::max(d.y0, w.y0) : w.y0, known ? std::min(d.y1, end) : end);
+        owe_rows(w, w.o0, w.o1);
+        w.o0 = w.o1 = w.tries = 0;
+        w.version = version;
+        w.epoch = epoch;
+    }
+    if (w.p0 >= w.p1)
+        return Painted::Done;
+    int y1 = rows >= w.p1 - w.p0 ? w.p1 : w.p0 + rows, width = w.r.x1 - w.r.x0, done = y1 - w.p0;
+    size_t off = (size_t)(w.p0 - w.y0) * (size_t)width, n = (size_t)done * (size_t)width;
+    Pix* px = window_px(sc, w) + off;
+    uint8_t* m = window_mask(sc, w) + off;
+    std::fill_n(px, n, Pix{});
+    std::fill_n(m, n, 0);
+    Surface ws = surface_of(px, width, done);
+    Canvas c(ws, m);
+    Painted r = src.content(w.layer, w.version, c, -w.r.x0, -w.p0, 256);
+    int g = std::min(done, w.gain);
+    w.gain -= g;
+    sc.win_gained += (uint32_t)g;
+    sc.win_repainted += (uint32_t)(done - g);
+    if (r == Painted::Owed) {
+        bool owed = w.o0 < w.o1;
+        w.o0 = owed ? std::min(w.o0, w.p0) : w.p0;
+        w.o1 = owed ? std::max(w.o1, y1) : y1;
+    } else if (r == Painted::Done && w.o0 < w.o1) {
+        if (w.p0 <= w.o0 && y1 > w.o0)
+            w.o0 = std::min(y1, w.o1);
+        else if (w.p0 < w.o1 && y1 >= w.o1)
+            w.o1 = w.p0;
+        if (w.o0 >= w.o1)
+            w.o0 = w.o1 = 0;
+    }
+    w.p0 = y1;
+    window_wrote(sc, w);
+    return r;
+}
+
+bool window_retry(FrameScratch::Window& w)
+{
+    if (w.o0 >= w.o1 || w.tries >= kWindowTries)
+        return false;
+    owe_rows(w, w.o0, w.o1);
+    w.o0 = w.o1 = 0;
+    w.tries++;
+    return true;
+}
+
+bool window_owes(const FrameScratch::Window& w) { return w.p0 < w.p1 || (w.o0 < w.o1 && w.tries < kWindowTries); }
+
 bool Op::same(const Op& o) const
 {
     return kind == o.kind && id == o.id && layer == o.layer && same_rect(src, o.src) && same_rect(bounds, o.bounds) &&
@@ -2670,7 +2898,7 @@ size_t FrameScratch::bytes() const
         n += l.px.capacity() * sizeof(Pix) + l.m.capacity();
     n += twin.px.capacity() * sizeof(Pix) + twin.m.capacity();
     n += quad.px.capacity() * sizeof(Pix) + quad.m.capacity();
-    n += kept_bytes();
+    n += kept_bytes() + window_bytes();
     n += held ? sizeof(HeldGroup) : 0;
     if (mip)
         n += mip->cols.capacity() * sizeof(MipCol) + mip->runs.capacity() * sizeof(MipRun) +
@@ -2708,6 +2936,8 @@ void FrameScratch::release()
     std::vector<Pix>().swap(copy_px);
     std::vector<Pix>().swap(copy_under);
     copy_ok = copy_owing = false;
+    win_dropped += (uint32_t)windows.size();
+    std::vector<Window>().swap(windows);
     held.reset();
     for (KeptRows& k : rows)
         k = {};
@@ -3404,10 +3634,12 @@ void FrameScratch::drop_mv()
         mv_rows->drop();
 }
 
-void FrameScratch::lend(FramePlane level, FramePlane composite)
+bool FrameScratch::lend(FramePlane level, FramePlane composite, FramePlane menu)
 {
-    bool on = level.px || composite.px, start = on && !lent[0].px && !lent[1].px;
+    const FramePlane in[kPlanes] = {level, composite, menu};
+    bool on = level.px || composite.px, start = level.px && !lent[0].px, moved = false;
     bool comp_moved = lent[1].px != composite.px || lent[1].gen != composite.gen;
+    bool comp_new = composite.px && (comp_last.px != composite.px || comp_last.gen != composite.gen);
     if (held && held->copy.valid && (held->level.px != level.px || held->level.gen != level.gen)) {
         held_rebuilds[0]++;
         held->copy.valid = false;
@@ -3415,10 +3647,18 @@ void FrameScratch::lend(FramePlane level, FramePlane composite)
     }
     if (held && comp_moved)
         held->comp_valid = false;
-    if (comp_moved && scrim_store && scrim_store == lent[1].px)
+    if (comp_new && scrim_store && scrim_store == comp_last.px)
         scrim_held = scrim_seen = ScrimKey{};
-    lent[0] = level;
-    lent[1] = composite;
+    if (composite.px)
+        comp_last = composite;
+    for (int p = 0; p < kPlanes; p++)
+        if (lent[p].px != in[p].px || lent[p].gen != in[p].gen || lent[p].bytes != in[p].bytes ||
+            lent[p].mask != in[p].mask || lent[p].mask_bytes != in[p].mask_bytes) {
+            windows_yield(p);
+            lent_used[p] = lent_refused[p] = false;
+            lent[p] = in[p];
+            moved = true;
+        }
     if (!on)
         held.reset();
     if (start)
@@ -3426,15 +3666,58 @@ void FrameScratch::lend(FramePlane level, FramePlane composite)
             std::vector<Pix>().swap(l.px);
             std::vector<uint8_t>().swap(l.m);
         }
+    return moved;
 }
 
 Rect FrameScratch::held_owed() const { return held && held->copy.valid ? held->owed : Rect{}; }
 
-void FrameScratch::take_written(bool& level, bool& composite)
+void FrameScratch::take_written(bool& level, bool& composite, bool& menu)
 {
     level = lent_written[0];
     composite = lent_written[1];
-    lent_written[0] = lent_written[1] = false;
+    menu = lent_written[2];
+    lent_written[0] = lent_written[1] = lent_written[2] = false;
+}
+
+FrameScratch::Window* FrameScratch::window(uint16_t layer)
+{
+    for (Window& w : windows)
+        if (w.layer == layer)
+            return &w;
+    return nullptr;
+}
+
+const FrameScratch::Window* FrameScratch::window(uint16_t layer) const
+{
+    for (const Window& w : windows)
+        if (w.layer == layer)
+            return &w;
+    return nullptr;
+}
+
+void FrameScratch::window_drop(uint16_t layer)
+{
+    auto at = std::find_if(windows.begin(), windows.end(), [&](const Window& w) { return w.layer == layer; });
+    if (at == windows.end())
+        return;
+    windows.erase(at);
+    win_dropped++;
+}
+
+void FrameScratch::windows_yield(int place)
+{
+    size_t n = windows.size();
+    windows.erase(std::remove_if(windows.begin(), windows.end(), [&](const Window& w) { return w.place == place; }),
+                  windows.end());
+    win_dropped += (uint32_t)(n - windows.size());
+}
+
+size_t FrameScratch::window_bytes() const
+{
+    size_t n = windows.capacity() * sizeof(Window);
+    for (const Window& w : windows)
+        n += w.px.capacity() * sizeof(Pix) + w.m.capacity();
+    return n;
 }
 
 namespace {
@@ -3632,22 +3915,36 @@ bool overlaps(const void* a, size_t an, const void* b, size_t bn)
 
 void lend_check(const Frame& f, const FrameSources& src, FrameScratch& sc)
 {
-    for (int p = 0; p < 2; p++)
+    bool any = false;
+    for (int p = 0; p < FrameScratch::kPlanes; p++) {
         sc.lent_ok[p] = sc.lent[p].px && sc.lent[p].bytes > 0;
-    if (!sc.lent_ok[0] && !sc.lent_ok[1])
+        sc.lent_used[p] = false;
+        any = any || sc.lent_ok[p];
+    }
+    if (!any)
         return;
     for (int i = 0; i < f.n; i++) {
         LayerRef l;
         if (f.ops[i].kind != OpKind::Quad || !src.layer(f.ops[i].layer, l) || !l.s.px || l.s.w <= 0 || l.s.h <= 0)
             continue;
         size_t px_bytes = (l.s.index(l.s.w - 1, l.s.h - 1) + 1) * sizeof(Pix), m_bytes = (size_t)l.s.w * l.s.h;
-        for (int p = 0; p < 2; p++)
-            if (sc.lent_ok[p] && (overlaps(l.s.px, px_bytes, sc.lent[p].px, sc.lent[p].bytes) ||
-                                  overlaps(l.mask, m_bytes, sc.lent[p].px, sc.lent[p].bytes))) {
+        for (int p = 0; p < FrameScratch::kPlanes; p++) {
+            const FramePlane& pl = sc.lent[p];
+            bool hit = overlaps(l.s.px, px_bytes, pl.px, pl.bytes) || overlaps(l.mask, m_bytes, pl.px, pl.bytes) ||
+                       overlaps(l.s.px, px_bytes, pl.mask, pl.mask_bytes) ||
+                       overlaps(l.mask, m_bytes, pl.mask, pl.mask_bytes);
+            if (sc.lent_ok[p] && hit) {
                 sc.lent_ok[p] = false;
-                sc.held_refused++;
+                sc.lent_used[p] = true;
+                if (!sc.lent_refused[p])
+                    sc.held_refused++;
+                sc.lent_refused[p] = true;
             }
+        }
     }
+    for (int p = 0; p < FrameScratch::kPlanes; p++)
+        if (sc.lent_used[p])
+            sc.windows_yield(p);
 }
 
 }

@@ -1,5 +1,6 @@
 #include "backend.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -15,6 +16,8 @@ extern char __saverstart_end[] __attribute__((weak));
 namespace fd {
 
 namespace {
+
+constexpr int kWindowBand = 160;
 
 bool whole(Rect r)
 {
@@ -71,6 +74,7 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int6
     }
     h.cpu();
     sc_.owed.reset();
+    sc_.win_frame++;
     Rect drawn;
     if (h.draw(f, p, now, drawn))
         return drawn;
@@ -108,6 +112,10 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int6
 
 void CpuBackend::shown(Frame& f, bool commit, Rect drawn)
 {
+    if (commit)
+        for (FrameScratch::Window& w : sc_.windows)
+            w.shown = w.used == sc_.win_frame;
+    shed_own();
     Rect held = sc_.held_owed();
     due_ = sc_.owed.any() || !held.empty();
     if (!commit) {
@@ -132,6 +140,164 @@ Shown CpuBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t 
     }
     shown(f, o.commit, cpu(f, src, p, now, h, o.sole));
     return Shown::Cpu;
+}
+
+void CpuBackend::warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n)
+{
+    auto at = std::find_if(sets_.begin(), sets_.end(), [&](const WarmSet& w) { return w.by == by; });
+    if (n <= 0) {
+        if (at != sets_.end()) {
+            sets_.erase(at);
+            place();
+        }
+        return;
+    }
+    if (!src) {
+        if (!std::exchange(src_said_, true))
+            fprintf(stderr, "funeos: cpu warm set %d has no source\n", (int)by);
+        return;
+    }
+    if (at != sets_.end() && at->owner == owner && at->src == src && at->ids.size() == (size_t)n &&
+        std::equal(at->ids.begin(), at->ids.end(), ids))
+        return;
+    if (at == sets_.end())
+        at = sets_.insert(sets_.end(), WarmSet{by});
+    at->owner = owner;
+    at->src = src;
+    at->ids.assign(ids, ids + n);
+    place();
+}
+
+void CpuBackend::place()
+{
+    if (!sc_.windows_on)
+        return;
+    for (FrameScratch::Window& w : sc_.windows)
+        w.warm = false;
+    for (Warm owner : kWarmOrder)
+        for (const WarmSet& s : sets_)
+            for (size_t i = 0; s.owner == owner && i < s.ids.size(); i++)
+                place(s, s.ids[i]);
+    shed_own();
+}
+
+void CpuBackend::place(const WarmSet& s, uint16_t id)
+{
+    FrameScratch::Window* w = sc_.window(id);
+    PaintedExt e;
+    if ((w && w->warm) || !s.src->extent(id, e) || e.r.empty() || !window_kind(e))
+        return;
+    bool press = std::any_of(sets_.begin(), sets_.end(), [&](const WarmSet& o) {
+        return o.owner == Warm::Press && std::find(o.ids.begin(), o.ids.end(), id) != o.ids.end();
+    });
+    int h = e.r.y1 - e.r.y0, n = press ? h : std::min(h, kPortraitH), y0 = std::clamp(0, e.r.y0, e.r.y1 - n);
+    if (w && (w->gen != e.gen || !same_rect(w->r, e.r) || w->n != n ||
+              (w->place == FrameScratch::kOwnPlace) != e.resident)) {
+        sc_.window_drop(id);
+        w = nullptr;
+    }
+    if (!w)
+        w = window_place(sc_, id, e, y0, n, e.resident, false);
+    size_t need = (size_t)(e.r.x1 - e.r.x0) * (size_t)n;
+    for (int p : {2, 0, 1}) {
+        const FramePlane& l = sc_.lent[p];
+        if (w || e.resident || !l.px || !l.mask || sc_.lent_used[p])
+            continue;
+        size_t end = 0;
+        for (const FrameScratch::Window& o : sc_.windows)
+            if (o.place == p && o.warm)
+                end = std::max(end, o.at + (size_t)(o.r.x1 - o.r.x0) * (size_t)o.n);
+        if (end + need > std::min(l.bytes / sizeof(Pix), l.mask_bytes))
+            continue;
+        for (size_t i = sc_.windows.size(); i-- > 0;)
+            if (sc_.windows[i].place == p && !sc_.windows[i].warm)
+                sc_.window_drop(sc_.windows[i].layer);
+        w = window_place(sc_, id, e, y0, n, false, false);
+    }
+    if (w)
+        w->warm = true;
+}
+
+void CpuBackend::shed_own()
+{
+    for (size_t i = sc_.windows.size(); i-- > 0;) {
+        const FrameScratch::Window& w = sc_.windows[i];
+        if (w.place == FrameScratch::kOwnPlace && !w.warm && !w.shown)
+            sc_.window_drop(w.layer);
+    }
+}
+
+void CpuBackend::rest_step(int64_t spare)
+{
+    if (spare <= 0 || sc_.windows.empty())
+        return;
+    int64_t t0 = prof::mono_ns();
+    bool first = true;
+    for (Warm owner : kWarmOrder)
+        for (const WarmSet& s : sets_)
+            for (size_t i = 0; s.owner == owner && i < s.ids.size(); i++) {
+                uint16_t id = s.ids[i];
+                FrameScratch::Window* w = sc_.window(id);
+                PaintedExt e;
+                if (!w || !w->warm || !s.src->extent(id, e))
+                    continue;
+                if (w->gen != e.gen || !same_rect(w->r, e.r)) {
+                    sc_.window_drop(id);
+                    place(s, id);
+                    if (!(w = sc_.window(id)))
+                        continue;
+                }
+                for (bool retried = false;;) {
+                    if (w->version == e.version && w->epoch == e.epoch && w->p0 >= w->p1) {
+                        if (retried || !window_retry(*w))
+                            break;
+                        retried = true;
+                    }
+                    int64_t t = prof::mono_ns();
+                    if (!std::exchange(first, false) && t - t0 + band_ns_ > spare)
+                        return;
+                    if (window_paint(sc_, *w, *s.src, e.version, e.epoch, kWindowBand) == Painted::Gone) {
+                        sc_.window_drop(id);
+                        break;
+                    }
+                    band_ns_ = prof::mono_ns() - t;
+                }
+            }
+}
+
+bool CpuBackend::warm_owed() const
+{
+    for (const WarmSet& s : sets_)
+        for (uint16_t id : s.ids) {
+            const FrameScratch::Window* w = sc_.window(id);
+            PaintedExt e;
+            if (w && w->warm &&
+                (window_owes(*w) || (s.src->extent(id, e) && (e.version != w->version || e.epoch != w->epoch))))
+                return true;
+        }
+    return false;
+}
+
+bool CpuBackend::layer_whole(uint16_t layer, uint32_t version) const
+{
+    const FrameScratch::Window* w = sc_.window(layer);
+    if (!w || !w->warm || w->shown)
+        return true;
+    if (w->version != version || window_owes(*w))
+        return false;
+    for (const WarmSet& s : sets_)
+        if (PaintedExt e; std::find(s.ids.begin(), s.ids.end(), layer) != s.ids.end() && s.src->extent(layer, e))
+            return e.epoch == w->epoch;
+    return true;
+}
+
+void CpuBackend::hold_windows(bool on)
+{
+    sc_.windows_on = on;
+    if (on)
+        return;
+    sc_.win_dropped += (uint32_t)sc_.windows.size();
+    sc_.windows.clear();
 }
 
 int CpuBackend::warm_show(const Frame& f, const FrameSources& src, Surface to)

@@ -88,7 +88,7 @@ int bands_of(int64_t ns)
     return ns > 0 ? (int)std::max<int64_t>(1, (out + ns - 1) / ns) : 1;
 }
 
-uint32_t g_pane_ser = 0, g_pane_run = 0;
+uint32_t g_pane_ser = 0, g_pane_run = 0, g_planes_written = 0;
 bool g_pane_room = true;
 int g_pane_bands = bands_of(16666667);
 
@@ -462,6 +462,21 @@ void PivotMotion::set_views(Surface in, Surface out)
 }
 
 void PivotMotion::set_period(int64_t ns) { g_pane_bands = bands_of(ns); }
+
+void PivotMotion::planes_written() { g_planes_written++; }
+
+void PivotMotion::prepare(uint64_t stamp)
+{
+    out_ready_ = true;
+    out_stamp_ = stamp;
+    out_planes_ = g_planes_written;
+    wrote(false);
+}
+
+bool PivotMotion::prepared(uint64_t stamp) const
+{
+    return out_ready_ && out_stamp_ == stamp && out_planes_ == g_planes_written;
+}
 
 int PivotMotion::bands() { return g_pane_bands; }
 

@@ -381,6 +381,12 @@ template <class B> size_t mask_size(const B& l)
         return 0;
 }
 
+template <class B> FramePlane plane_of(B& l, uint32_t gen)
+{
+    Surface s = l.surface();
+    return FramePlane{s.px, (s.index(s.w - 1, s.h - 1) + 1) * sizeof(*s.px), gen, mask_of(l), mask_size(l)};
+}
+
 template <class B> int ink_top(B& l, int n)
 {
     Surface s = l.surface();
@@ -12591,8 +12597,8 @@ void App::mask_home()
     if (!lent_mask_)
         return;
     if (mask_of(content_) == lent_mask_) {
-        mask_back(content_, qpl_);
         content_gen_++;
+        mask_back(content_, qpl_);
     } else {
         mask_own(qpl_);
     }
@@ -12602,11 +12608,11 @@ void App::mask_home()
 
 void App::content_mask_drop()
 {
+    content_gen_++;
     if (lent_mask_)
         mask_home();
     else
         mask_drop(content_);
-    content_gen_++;
 }
 
 void App::saver_run_line(int64_t now)
@@ -13036,7 +13042,9 @@ bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
 
 void App::saver_np_draw(Canvas& c, const Frame& f)
 {
+    lend_planes(c.surface().px);
     frame_draw(f, c, saver_src_, backend_.scratch());
+    lend_back();
 }
 
 bool App::draw_wake(int64_t now, Presenter& p)
@@ -24025,6 +24033,8 @@ void App::handle(Event e, int64_t now)
         row_warm_up_ = true;
     if (!touch && phase_ == Phase::Page && !stack_.empty() && top() == pdrag_id_)
         pivot_unlock();
+    if (phase_ == Phase::Page && e.kind == Ev::TouchUp && !stack_.empty() && with_pivot_page(top(), [](auto&) {}))
+        lend_planes(content_.surface().px);
     if (phase_ == Phase::Page && hub_page(top())) {
         switch (hub_at(top()).event(e, now)) {
         case Hub::Act::Back:
@@ -24046,10 +24056,13 @@ void App::handle(Event e, int64_t now)
             break;
         }
         if (e.kind == Ev::TouchDown && phase_ == Phase::Page && hub_page(top())) {
-            if (hub_at(top()).letter_pressed())
+            if (hub_at(top()).letter_pressed()) {
                 jump_prepare(now);
-            else if (hub_at(top()).query_pressed())
+                if (prep1_.kind != Over::Jump)
+                    lend_menu();
+            } else if (hub_at(top()).query_pressed()) {
                 search_prepare(now);
+            }
         }
         if (e.kind == Ev::TouchUp)
             prep1_ = {};
@@ -25428,6 +25441,7 @@ void App::tick_at(int64_t now)
         !lock_shown_ && !kbd_.active() && !po_ && !storage_)
         scheme_switch(scheme_want_);
     page_rest(now);
+    rest_tick_ = !pan_moving_ && !pan_drag_ && !(animating() && !(rest_wait_ && !rest_busy(top(), now)));
 #ifdef FD_GL
     np_.set_covers_ahead(ahead_on_ && phase_ == Phase::Np && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_);
     bool hold_rest = !pan_moving_ && !pan_drag_ && (phase_ == Phase::Home || phase_ == Phase::HomeEnter) && !finger_ &&
@@ -25436,7 +25450,7 @@ void App::tick_at(int64_t now)
     hold_take_ = hold_rest ? std::min(backend_.twins_owed(), gpu_rest_tick_) : 0;
     if (!pan_moving_ && !pan_drag_) {
         bool up = gpu_p_ && gpu_p_->gpu_up(), moving = animating();
-        backend_.tick(moving && !(rest_wait_ && !rest_busy(top(), now)));
+        backend_.tick(!rest_tick_);
         if (pivot_hold_lag()) {
             uint64_t sent = backend_.stats().upload;
             int64_t budget = backend_.tick_budget() - hold_take_ - backend_.ahead_used();
@@ -25500,7 +25514,9 @@ void App::tick_at(int64_t now)
     prep_tick();
     home_rest_warm();
     fonts_.begin_frame(kGlyphCap);
-    backend_.rest_step();
+    lend_planes();
+    backend_.rest_step(rest_tick_ ? band_spare() : 0);
+    lend_back();
     if constexpr (board::kTilePrewarm)
         if (!prewarmed_ && hub_.library() && page_settled() && !animating(false) && now - last_input_ >= kQuietMs) {
             prewarmed_ = true;
@@ -30567,7 +30583,11 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
 #ifdef FD_GL
     gpu_show_src_ = &ops;
 #endif
+    lend_planes();
     fd::Shown s = backend_.show(f, AppSrc(*this, ops), p, now, h, o);
+    lend_back();
+    if (phase_ == Phase::Page && !stack_.empty() && over_ == Over::None && !move_.live())
+        frames_page_ = (int)top();
 #ifdef FD_GL
     gpu_show_src_ = nullptr;
     auto say_held = [&](const char* label, const GlHeld& hd, int ticks) {
@@ -30613,6 +30633,68 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
 #endif
     shown_gpu_ = s == fd::Shown::Gpu;
     return s;
+}
+
+void App::lend_planes(const void* to)
+{
+    LayerBuf* bufs[3] = {&layer_[0], &content_, &layer_[1]};
+    const uint32_t gens[3] = {layer0_gen_, content_gen_, layer1_gen_};
+    bool page = phase_ == Phase::Page && !stack_.empty() && !move_.live(), over = over_ != Over::None && !move_.live();
+    bool rest = page && over_ == Over::None && frames_page_ == (int)top() && !nav_on() && !saver_.shown() &&
+                !lock_shown_ && !off_ && !po_ && !storage_ && !press_.on &&
+                !(pane_mark_[1].on && pane_mark_[1].gen == content_gen_) &&
+                !((blk_mark_[1].on || blk_mark_[1].focus_on) && blk_mark_[1].gen == content_gen_);
+    if (rest)
+        with_pivot_page(top(), [&](auto& pg) {
+            const PivotMotion& m = pg.pivot_motion();
+            rest = !m.prepared(pg.pane_stamp()) && !m.active(now_);
+        });
+    if (move_.live())
+        frames_page_ = -1;
+    menu_lent_ = menu_lent_ && page && menu_lend_ == layer1_gen_;
+    const bool on[3] = {over, (over && behind_ < 0) || rest, menu_lent_};
+    FramePlane pl[3];
+    for (int i = 0; i < 3; i++) {
+        if (gens[i] != lend_seen_[i]) {
+            lend_seen_[i] = gens[i];
+            lend_gen_[i]++;
+        }
+        if (on[i] && bufs[i]->surface().px != to)
+            pl[i] = plane_of(*bufs[i], lend_gen_[i]);
+    }
+    backend_.lend(pl[0], pl[1], pl[2]);
+}
+
+void App::lend_back()
+{
+    bool w[3];
+    backend_.scratch().take_written(w[0], w[1], w[2]);
+    if (w[0]) {
+        layer0_gen_++;
+        lend_seen_[0]++;
+        if (&qp_layer() == &layer_[0])
+            qp_dirty();
+    }
+    if (w[1]) {
+        pane_bump(content_);
+        np_src_ = 0;
+        lend_seen_[1]++;
+    }
+    if (w[0] || w[1])
+        PivotMotion::planes_written();
+    if (w[2]) {
+        uint32_t g = layer1_gen_;
+        menu_scratch();
+        if (menu_lend_ == g)
+            menu_lend_ = layer1_gen_;
+        lend_seen_[2]++;
+    }
+}
+
+void App::lend_menu()
+{
+    menu_lent_ = true;
+    menu_lend_ = layer1_gen_;
 }
 
 void App::item_versions()
@@ -32599,12 +32681,19 @@ bool App::np_rest_lag() const
 }
 #endif
 
+namespace {
+
+constexpr int kTwinRetries = 3;
+
+}
+
+int64_t App::band_spare() const { return std::max<int64_t>(period_ns_ - frame_ns_, period_ns_ / 4) / 2; }
+
 #ifdef FD_GL
 namespace {
 
 constexpr int kTwinBand = 160, kTwinBands = (kPortraitH + kTwinBand - 1) / kTwinBand, kTwinKeep = 4, kTwinDebtTries = 8;
 constexpr uint32_t kTwinAll = (1u << kTwinBands) - 1;
-constexpr int kTwinRetries = 3;
 constexpr int kFocusCols = 256;
 
 int floor64(int v) { return v >= 0 ? v / 64 : -((-v + 63) / 64); }
@@ -33415,8 +33504,6 @@ bool App::twin_owing() const
     return l.painted && l.stamp == twin_stamp() && backend_.now(gl::MvB0, &stride, true, &debt, &ver, &layer) &&
            !debt.empty() && ver == l.ver && layer == gpu_key(gl::MvB0, l);
 }
-
-int64_t App::band_spare() const { return std::max<int64_t>(period_ns_ - frame_ns_, period_ns_ / 4) / 2; }
 
 bool App::rest_sync_on() const
 {
@@ -36138,8 +36225,8 @@ void App::move_start(MoveKind k, int64_t now)
             !(press_.taken && mask_size(content_) != 0)) {
             prof::Scope pm(prof::MoveMask);
             int64_t at = prof::mono_ns();
-            mask_alloc(content_);
             content_gen_++;
+            mask_alloc(content_);
             mask_ns_ = prof::mono_ns() - at;
         }
     {
@@ -39595,7 +39682,9 @@ void App::draw_move(int64_t at, Presenter& p)
 #if defined(FD_GL) && !defined(FD_ALSA)
     if (shot_land_ && o.land) {
         Canvas c(shot_land_->surface());
+        lend_planes();
         frame_draw(move_fr_, c, AppSrc(*this, move_src_), backend_.scratch());
+        lend_back();
     }
 #endif
     fd::Shown shown = fd::Shown::None;
@@ -39751,6 +39840,7 @@ Rect App::draw_page(int64_t now, Presenter& p)
         render_page(top(), c, now, false, false, false);
         page_rows_rest(top(), now);
         page_full_ = false;
+        frames_page_ = -1;
         backend_.direct(kScreen);
         rest_drew(kScreen);
         return kScreen;
@@ -39785,6 +39875,8 @@ Rect App::draw_page(int64_t now, Presenter& p)
             page_full_ = true;
     }
     d = d.unite(pr);
+    if (!d.empty())
+        frames_page_ = -1;
     backend_.direct(d);
     rest_drew(d);
     return d;
@@ -41001,7 +41093,9 @@ void App::vol_ops(int64_t now, Presenter& p)
     {
         Canvas c(p.draw_target());
         HudSrc src = hud_src(false);
+        lend_planes();
         cpu_ok_ = frame_draw(over_fr_, c, src, backend_.scratch());
+        lend_back();
     }
     mini_caption(p.draw_target(), now);
     toast_drawn_ = toast_.visible(now);
@@ -42939,6 +43033,8 @@ int App::block_need(PageId id, int k)
 
 bool App::block_write(PageId id, int k, int what)
 {
+    if (k)
+        lend_planes(content_.surface().px);
     bool done = false;
     LayerBuf& b = k ? content_ : layer_[0];
     BlockMark& m = blk_mark_[k];
@@ -43200,6 +43296,7 @@ void App::drop_unpress()
 
 void App::pivot_settle(PageId id, int64_t now)
 {
+    lend_planes(content_.surface().px);
 #ifdef FD_GL
     piv_log_[0].base = {};
 #endif
@@ -43685,7 +43782,9 @@ void App::panel_take(int64_t now)
 void App::shot_move_cpu(const Surface& dst)
 {
     Canvas c(dst);
+    lend_planes();
     frame_draw(move_fr_, c, AppSrc(*this, move_src_), backend_.scratch());
+    lend_back();
 }
 #endif
 

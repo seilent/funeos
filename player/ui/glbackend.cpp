@@ -75,8 +75,6 @@ StallClock& stall_clock()
     return c;
 }
 
-constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest};
-
 constexpr bool warm_order_once()
 {
     for (int o = 0; o < kWarmOwners; o++) {
@@ -1055,7 +1053,7 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
     return (int64_t)(table_.upload() - sent);
 }
 
-void GlBackend::rest_step()
+void GlBackend::rest_step(int64_t)
 {
     if (std::exchange(rest_due_, false))
         warm_rest();

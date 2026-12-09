@@ -411,7 +411,7 @@ public:
     static constexpr bool kWarm = true;
     static constexpr bool kArtKeep = false;
 
-    GlBackend() = default;
+    GlBackend() { cpu_.hold_windows(false); }
     GlBackend(const GlBackend&) = delete;
     GlBackend& operator=(const GlBackend&) = delete;
     ~GlBackend();
@@ -452,12 +452,12 @@ public:
     uint32_t directs() const { return directs_; }
     uint32_t table_skips() const { return table_.skips(); }
     uint64_t table_upload() const { return table_.upload(); }
-    void lend(FramePlane level, FramePlane composite)
+    void lend(FramePlane level, FramePlane composite, FramePlane menu = {})
     {
         if (run_.path == GpuPath::Cpu)
-            cpu_.lend(level, composite);
+            cpu_.lend(level, composite, menu);
         else
-            cpu_.lend({}, {});
+            cpu_.lend({}, {}, {});
     }
     void full_redraw() { cpu_.full_redraw(); }
     void scheme_hold()
@@ -521,7 +521,7 @@ public:
     int buf_key(uint32_t id) const;
     void warm(Warm owner, const uint16_t* keys, int n);
     void warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n);
-    void rest_step();
+    void rest_step(int64_t spare);
     bool warm_owed() const;
     int64_t rest_spent() const { return ahead_used_ - rest_up_; }
     GpuStats stats() const;

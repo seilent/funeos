@@ -90,6 +90,10 @@ struct FrameShown {
     uint16_t dt, w, p;
 };
 
+struct WinTally {
+    uint32_t held, moved, gained, repainted, dropped;
+};
+
 struct FrameRun {
     static constexpr int kBins = 501, kShown = 192;
     uint8_t label, state, path, base, motion, shown_src;
@@ -98,6 +102,7 @@ struct FrameRun {
     uint32_t work_max, iv_max, w_max, late, late20, late_run, late_now, idle, idle_max, last_idle;
     uint32_t held, hold_run, hold_now, gpuf, cpuf, to_cpu, to_gpu, stale, mixed, shift, fault, begin50, arrivemiss;
     uint32_t leave_max, warmmiss, none, last_none, spans, gaps, inked, inked_of, inplace, cpu_hold;
+    WinTally win;
     uint32_t why[kWhys];
 #ifdef FD_GL
     GpuTick cls;
@@ -330,7 +335,7 @@ struct FrameRing {
 
     void take(FrameRun& r, const FrameRec& f, uint32_t t, uint32_t period_us, uint8_t flags, bool held,
               uint32_t misses, uint32_t leave_us, uint32_t warmmiss, uint32_t spans, uint32_t gaps, uint32_t inked,
-              uint32_t inked_of, uint32_t inplace, uint32_t cpu_hold)
+              uint32_t inked_of, uint32_t inplace, uint32_t cpu_hold, const WinTally& tally)
     {
         r.n++;
         r.last_tick = t;
@@ -362,6 +367,11 @@ struct FrameRing {
         r.inked_of += inked_of;
         r.inplace += inplace;
         r.cpu_hold = std::max(r.cpu_hold, cpu_hold);
+        r.win.held += tally.held;
+        r.win.moved += tally.moved;
+        r.win.gained += tally.gained;
+        r.win.repainted += tally.repainted;
+        r.win.dropped += tally.dropped;
     }
 
     FrameRun* motion_of(const Seq& e)
@@ -375,7 +385,8 @@ struct FrameRing {
     void frame(const char* k, int64_t work, int64_t t1, uint32_t from, uint32_t to, bool later, uint32_t period_us,
                uint8_t flags, uint8_t why, uint32_t misses = 0, uint32_t leave_us = 0, uint8_t motion = kMoveNone,
                uint32_t warmmiss = 0, uint32_t spans = 0, uint32_t gaps = 0, uint32_t inked = 0, uint32_t inked_of = 0,
-               uint32_t inplace = 0, uint32_t cpu_hold = 0, bool none = false, int64_t input = -1)
+               uint32_t inplace = 0, uint32_t cpu_hold = 0, const WinTally& tally = {}, bool none = false,
+               int64_t input = -1)
     {
         start();
         int id = intern(k);
@@ -416,10 +427,10 @@ struct FrameRing {
         f.why = (uint8_t)((reason < kWhys ? reason : 0) | (why & kWhyBegin50) |
                           (mv ? (motion << kWhyMoveShift) & kWhyMoveMask : 0));
         take(r, f, t, period_us, flags, held, misses, leave_us, warmmiss, spans, gaps, inked, inked_of, inplace,
-             cpu_hold);
+             cpu_hold, tally);
         if (mv)
             take(*mv, f, t, period_us, flags, held, misses, leave_us, warmmiss, spans, gaps, inked, inked_of, inplace,
-                 cpu_hold);
+                 cpu_hold, tally);
 #ifdef FD_GL
         add_cls(r, cls);
         if (mv)
@@ -619,6 +630,11 @@ struct FrameRing {
             int hn = snprintf(b + k, n - (size_t)k, ", inplace %u, cpu hold %u B", r.inplace, r.cpu_hold);
             k += hn < 0 ? 0 : (size_t)hn >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : hn;
         }
+        if (r.win.held || r.win.moved || r.win.gained || r.win.repainted || r.win.dropped) {
+            int wn = snprintf(b + k, n - (size_t)k, ", window held %u, moved %u, gained %u, repainted %u, dropped %u",
+                              r.win.held, r.win.moved, r.win.gained, r.win.repainted, r.win.dropped);
+            k += wn < 0 ? 0 : (size_t)wn >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : wn;
+        }
         if (budget_us) {
             int v = snprintf(b + k, n - (size_t)k, ", %s", pass(r) ? "pass" : "fail");
             k += v < 0 ? 0 : (size_t)v >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : v;
@@ -760,6 +776,7 @@ struct Stats {
     uint8_t tick_flags = 0, tick_why = 0;
     uint32_t tick_warmmiss = 0, tick_spans = 0, tick_gaps = 0, spans_seen = 0, gaps_seen = 0;
     uint32_t tick_inked = 0, tick_inked_of = 0, tick_inplace = 0, inplace_seen = 0, tick_cpu_hold = 0;
+    WinTally tick_win = {}, win_seen = {};
     uint64_t inked_seen = 0, inked_of_seen = 0;
 
     ~Stats()
@@ -925,11 +942,20 @@ struct Stats {
         inked_of_seen = of;
     }
 
-    void kept(uint32_t inplace, size_t bytes)
+    void kept(uint32_t inplace, size_t bytes, const WinTally& win)
     {
         tick_inplace += inplace >= inplace_seen ? inplace - inplace_seen : inplace;
         inplace_seen = inplace;
         tick_cpu_hold = (uint32_t)std::min<size_t>(bytes, UINT32_MAX);
+        auto add = [](uint32_t& tick, uint32_t& seen, uint32_t now) {
+            tick += now >= seen ? now - seen : now;
+            seen = now;
+        };
+        add(tick_win.held, win_seen.held, win.held);
+        add(tick_win.moved, win_seen.moved, win.moved);
+        add(tick_win.gained, win_seen.gained, win.gained);
+        add(tick_win.repainted, win_seen.repainted, win.repainted);
+        add(tick_win.dropped, win_seen.dropped, win.dropped);
     }
 
     void frame(const std::string& k, int64_t work, int64_t t1, uint32_t from, uint32_t to, bool later,
@@ -942,6 +968,7 @@ struct Stats {
         misses_seen = misses;
         uint32_t warm = tick_warmmiss, spans = tick_spans, gaps = tick_gaps;
         uint32_t inked = tick_inked, inked_of = tick_inked_of, inplace = tick_inplace, cpu_hold = tick_cpu_hold;
+        WinTally win = std::exchange(tick_win, WinTally{});
         tick_flags = tick_why = 0;
         tick_warmmiss = tick_spans = tick_gaps = tick_inked = tick_inked_of = tick_inplace = tick_cpu_hold = 0;
 #ifdef FD_GL
@@ -951,7 +978,7 @@ struct Stats {
         idled = false;
         if (log_info_on())
             ring.frame(k.c_str(), work, t1, from, to, later, period_us, flags, why, missed, leave_us, motion, warm, spans,
-                       gaps, inked, inked_of, inplace, cpu_hold, none, input);
+                       gaps, inked, inked_of, inplace, cpu_hold, win, none, input);
     }
 
     bool owed() const { return !idled && active(); }

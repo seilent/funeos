@@ -96,7 +96,6 @@ public:
     const std::string& why() const { return why_; }
     pid_t pid() const { return pid_; }
     bool reaped() const { return reaped_; }
-    bool terminal() const { return terminal_; }
     bool was_up() const { return was_up_; }
     const char* mark() const { return mark_; }
     const GlConfig& config() const { return cfg_; }
@@ -151,7 +150,7 @@ private:
     int sock_ = -1, send_errno_ = 0;
     pid_t pid_ = -1;
     bool reaped_ = true, hung_written_ = false, pend_on_ = false, pend_flush_ = false, decayed_ = false,
-         fence_named_ = false, terminal_ = false, was_up_ = false;
+         fence_named_ = false, was_up_ = false;
     const char* mark_ = nullptr;
     uint32_t caps_ = 0;
     int64_t init_at_ = 0, started_at_ = 0, reap_until_ = 0, reap_win_ = 0;

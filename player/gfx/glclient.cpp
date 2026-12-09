@@ -621,7 +621,6 @@ bool GlClient::start()
     caps_ = 0;
     send_errno_ = 0;
     fault_ = GlFault::None;
-    terminal_ = false;
     why_.clear();
     started_at_ = t;
     init_at_ = t + cfg_.init_ns;
@@ -721,10 +720,8 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
         if (type != gp::kHello || n < (ssize_t)(offsetof(gp::Hello, proto) + sizeof proto) || fd >= 0)
             return bad("no HELLO first");
         memcpy(&proto, m + offsetof(gp::Hello, proto), sizeof proto);
-        if (proto != gp::kProto) {
-            terminal_ = true;
+        if (proto != gp::kProto)
             return fail(GlFault::Init, "proto " + std::to_string(proto) + ", want " + std::to_string(gp::kProto));
-        }
         if (n != (ssize_t)sizeof(gp::Hello))
             return bad("HELLO size");
         gp::Hello h;
@@ -733,11 +730,9 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
         for (char* c = h.why; *c; c++)
             if ((unsigned char)*c < 0x20 || (unsigned char)*c > 0x7e)
                 *c = '?';
-        if (h.board != board::kGlBoard) {
-            terminal_ = true;
+        if (h.board != board::kGlBoard)
             return fail(GlFault::Init,
                         "board " + std::to_string(h.board) + ", want " + std::to_string(board::kGlBoard));
-        }
         if (h.err)
             return fail(GlFault::Init, "helper " + std::to_string(h.err) + ": " + h.why);
         if ((h.caps & gp::kCapNeed) != gp::kCapNeed)

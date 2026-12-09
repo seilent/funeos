@@ -20,15 +20,22 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
             crash::end("gl end: no scanout");
             return;
         }
-    if (!s.scan_on() || gl_)
+    if (gl_)
         return;
+    if (!s.scan_on()) {
+        gpu_off_ = "no scanout";
+        gpu_offed_.store(true, std::memory_order_release);
+        log_info("funeos: gl off, the cpu draws: start: %s\n", gpu_off_.c_str());
+        return;
+    }
     if (nogpu) {
         if constexpr (board::kGlLoss == board::GlLoss::End) {
             crash::end("gl end: dev/nogpu is set");
             return;
         }
         gpu_off_ = "dev/nogpu";
-        log_info("funeos: gl off: dev/nogpu\n");
+        gpu_offed_.store(true, std::memory_order_release);
+        log_info("funeos: gl off, the cpu draws: start: %s\n", gpu_off_.c_str());
         return;
     }
     if constexpr (board::kGlLoss == board::GlLoss::End) {
@@ -114,10 +121,9 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
         gpu_off_ = g ? g->why() : "no gpu buffers";
         if constexpr (board::kGlLoss == board::GlLoss::End)
             crash::end("gl end: " + gpu_off_);
-        if (g)
-            gpu_mark(*g, g->mark());
-        if (!ok)
-            fprintf(stderr, "funeos: gl off: no gpu buffers\n");
+        gpu_offed_.store(true, std::memory_order_release);
+        if (!g || !gpu_mark(*g, g->mark()))
+            gpu_off_say("start", gpu_off_);
         for (GpuBuf& b : gbuf_)
             alloc_.free(b);
         for (PoolBuf& b : pool_)
@@ -438,12 +444,15 @@ void GpuDevice::gpu_lost(const GlClient& g)
     gpu_keep_ = gpu_keep_ || gpu_kept(g);
     gpu_retire();
     gpu_bump();
-    if constexpr (board::kGlLoss != board::GlLoss::End) {
-        if (marked || g.fault() != GlFault::Init)
-            return;
-        if (g.terminal())
-            fprintf(stderr, "funeos: gl helper proto mismatch, CPU for the session\n");
-    }
+    if (!marked)
+        gpu_off_say(gl_fault_name(g.fault()), g.why());
+}
+
+void GpuDevice::gpu_off_say(const char* fault, const std::string& why)
+{
+    if constexpr (board::kGlLoss != board::GlLoss::End)
+        if (!std::exchange(gpu_off_said_, true))
+            fprintf(stderr, "funeos: gl off, the cpu draws: %s: %s\n", fault, why.c_str());
 }
 
 void GpuDevice::gpu_retire()
@@ -451,6 +460,7 @@ void GpuDevice::gpu_retire()
     Presenter& s = static_cast<Presenter&>(*this);
     gpu_gone_ = true;
     gpu_up_ = false;
+    gpu_offed_.store(true, std::memory_order_release);
     mail_.clear();
     if constexpr (board::kGlUpSpans > 0)
         gpu_spans_drop();
@@ -728,13 +738,7 @@ void GpuDevice::gpu_resync()
     gafter_ = false;
 }
 
-bool GpuDevice::gpu_off() const
-{
-    auto lk = static_cast<const Presenter&>(*this).scan_lock();
-    if (!gl_)
-        return !gpu_off_.empty();
-    return gpu_gone_ && !gpu_up_;
-}
+bool GpuDevice::gpu_off() const { return gpu_offed_.load(std::memory_order_acquire); }
 
 GpuStats GpuDevice::gpu_stats() const
 {

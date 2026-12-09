@@ -337,8 +337,13 @@ template <class T, size_t N> std::string fmt(const std::array<T, N>& v);
 template <class T> std::string list(const T* v, size_t n)
 {
     std::string s = "{";
-    for (size_t i = 0; i < n && v[i]; i++)
+    for (size_t i = 0; i < n; i++) {
+        if constexpr (std::is_pointer_v<T>) {
+            if (!v[i])
+                break;
+        }
         s += (i ? "," : "") + fmt(v[i]);
+    }
     return s + "}";
 }
 

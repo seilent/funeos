@@ -812,6 +812,13 @@ public:
                 return false;
         return true;
     }
+    void settle_presses()
+    {
+        for (Press& p : press_) {
+            p.drop();
+            p.draw(p.end());
+        }
+    }
     const Press& press(int i) const { return press_[i]; }
     int64_t press_due(int64_t now) const;
     static constexpr int kBackPress = 3;

@@ -8002,6 +8002,8 @@ void App::settle_phase()
         peek_land_at_ = now_;
     if (phase_ == Phase::Np)
         np_.touched(now_);
+    else
+        np_.settle_presses();
     motion_end(now_);
     full_redraw("settle_phase");
 }
@@ -29007,6 +29009,7 @@ void App::screen_off(int64_t now)
     np_.end_slide();
     cancel_touch();
     reset_presses();
+    np_.settle_presses();
     land_saver();
     saver_touch_ = false;
     lock_armed_ = lock_on();
@@ -42520,6 +42523,7 @@ void App::frame_at(int64_t now, Presenter& p)
             format_asking_ = format_back_ = false;
             boot_end(false, now);
             close_guard(now, false);
+            np_.settle_presses();
         }
         if (wanted && over_ == Over::PullDown) {
             pull_.dismiss();

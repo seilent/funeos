@@ -1,0 +1,128 @@
+From: SeungJu Cheon <suunj1331@gmail.com>
+Date: Mon, 25 May 2026 20:04:43 +0900
+Subject: [PATCH] Bluetooth: RFCOMM: validate skb length in MCC handlers
+
+rfcomm_recv_mcc and the PN, RPN, RLS and MSC handlers it calls check that
+the frame holds the structure they read before they read it, and they
+return -EILSEQ otherwise; a 1 byte RPN request reads only its DLCI. A
+short multiplexer command on DLCI 0 made them read past the frame, and a
+PN reply sent some of those bytes back to the peer.
+
+CVE: CVE-2026-53254; the kernel CNA record names 23882b828c3c as its fix
+Upstream: 23882b828c3c8c51d0c946446a396b10abb3b16b
+Taken from: mainline 23882b828c3c; 4.4.y and CIP up to v4.4.302-cip116
+ carry no backport (CIP d1e1b7b81711, which the fetch's map pairs with it,
+ is b230e5bf501c, this series' 0052)
+Dropped: none
+Changes: skb->len checks in place of skb_pull_data, which this tree lacks:
+ each handler checks the length and reads the frame in place, as nothing
+ reads the skb after them, and rfcomm_recv_mcc keeps its skb_pull(skb, 2)
+ after the check; the BT_DBG line upstream moves in rfcomm_recv_rpn keeps
+ this tree's continuation indent
+---
+diff --git a/net/bluetooth/rfcomm/core.c b/net/bluetooth/rfcomm/core.c
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -1399,8 +1399,12 @@ static int rfcomm_recv_pn(struct rfcomm_session *s, int cr, struct sk_buff *skb)
+ {
+ 	struct rfcomm_pn *pn = (void *) skb->data;
+ 	struct rfcomm_dlc *d;
+-	u8 dlci = pn->dlci;
++	u8 dlci;
+ 
++	if (skb->len < sizeof(*pn))
++		return -EILSEQ;
++
++	dlci = pn->dlci;
+ 	BT_DBG("session %p state %ld dlci %d", s, s->state, dlci);
+ 
+ 	if (!dlci)
+@@ -1450,7 +1454,7 @@ static int rfcomm_recv_pn(struct rfcomm_session *s, int cr, struct sk_buff *skb)
+ static int rfcomm_recv_rpn(struct rfcomm_session *s, int cr, int len, struct sk_buff *skb)
+ {
+ 	struct rfcomm_rpn *rpn = (void *) skb->data;
+-	u8 dlci = __get_dlci(rpn->dlci);
++	u8 dlci;
+ 
+ 	u8 bit_rate  = 0;
+ 	u8 data_bits = 0;
+@@ -1461,15 +1465,15 @@ static int rfcomm_recv_rpn(struct rfcomm_session *s, int cr, int len, struct sk_buff *skb)
+ 	u8 xoff_char = 0;
+ 	u16 rpn_mask = RFCOMM_RPN_PM_ALL;
+ 
+-	BT_DBG("dlci %d cr %d len 0x%x bitr 0x%x line 0x%x flow 0x%x xonc 0x%x xoffc 0x%x pm 0x%x",
+-		dlci, cr, len, rpn->bit_rate, rpn->line_settings, rpn->flow_ctrl,
+-		rpn->xon_char, rpn->xoff_char, rpn->param_mask);
++	if (len == 1) {
++		if (skb->len < 1)
++			return -EILSEQ;
+ 
+-	if (!cr)
+-		return 0;
++		dlci = __get_dlci(rpn->dlci);
++
++		if (!cr)
++			return 0;
+ 
+-	if (len == 1) {
+-		/* This is a request, return default (according to ETSI TS 07.10) settings */
+ 		bit_rate  = RFCOMM_RPN_BR_9600;
+ 		data_bits = RFCOMM_RPN_DATA_8;
+ 		stop_bits = RFCOMM_RPN_STOP_1;
+@@ -1480,6 +1484,18 @@ static int rfcomm_recv_rpn(struct rfcomm_session *s, int cr, int len, struct sk_buff *skb)
+ 		goto rpn_out;
+ 	}
+ 
++	if (skb->len < sizeof(*rpn))
++		return -EILSEQ;
++
++	dlci = __get_dlci(rpn->dlci);
++
++	BT_DBG("dlci %d cr %d len 0x%x bitr 0x%x line 0x%x flow 0x%x xonc 0x%x xoffc 0x%x pm 0x%x",
++		dlci, cr, len, rpn->bit_rate, rpn->line_settings, rpn->flow_ctrl,
++		rpn->xon_char, rpn->xoff_char, rpn->param_mask);
++
++	if (!cr)
++		return 0;
++
+ 	/* Check for sane values, ignore/accept bit_rate, 8 bits, 1 stop bit,
+ 	 * no parity, no flow control lines, normal XON/XOFF chars */
+ 
+@@ -1556,8 +1572,12 @@ rpn_out:
+ static int rfcomm_recv_rls(struct rfcomm_session *s, int cr, struct sk_buff *skb)
+ {
+ 	struct rfcomm_rls *rls = (void *) skb->data;
+-	u8 dlci = __get_dlci(rls->dlci);
++	u8 dlci;
++
++	if (skb->len < sizeof(*rls))
++		return -EILSEQ;
+ 
++	dlci = __get_dlci(rls->dlci);
+ 	BT_DBG("dlci %d cr %d status 0x%x", dlci, cr, rls->status);
+ 
+ 	if (!cr)
+@@ -1576,8 +1596,12 @@ static int rfcomm_recv_msc(struct rfcomm_session *s, int cr, struct sk_buff *skb)
+ {
+ 	struct rfcomm_msc *msc = (void *) skb->data;
+ 	struct rfcomm_dlc *d;
+-	u8 dlci = __get_dlci(msc->dlci);
++	u8 dlci;
+ 
++	if (skb->len < sizeof(*msc))
++		return -EILSEQ;
++
++	dlci = __get_dlci(msc->dlci);
+ 	BT_DBG("dlci %d cr %d v24 0x%x", dlci, cr, msc->v24_sig);
+ 
+ 	d = rfcomm_dlc_get(s, dlci);
+@@ -1613,6 +1637,9 @@ static int rfcomm_recv_mcc(struct rfcomm_session *s, struct sk_buff *skb)
+ 	struct rfcomm_mcc *mcc = (void *) skb->data;
+ 	u8 type, cr, len;
+ 
++	if (skb->len < sizeof(*mcc))
++		return -EILSEQ;
++
+ 	cr   = __test_cr(mcc->type);
+ 	type = __get_mcc_type(mcc->type);
+ 	len  = __get_mcc_len(mcc->len);

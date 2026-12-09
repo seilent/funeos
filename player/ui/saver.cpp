@@ -9564,22 +9564,26 @@ Saver::MvPlan Saver::mv_plan(const Words& w, std::vector<int32_t>& wide64, const
             spans.push_back(s);
     }
     p.gaps = std::move(spans);
-    std::vector<std::string> key((size_t)m);
-    for (int i = 0; i < m; i++)
-        if (!p.lines[(size_t)i].blank)
-            key[(size_t)i] = mv_norm(w.line(p.lines[(size_t)i].main));
-    int run = std::max(2, tok::mvChorusRun >> kFxBits);
-    std::vector<int> id((size_t)m, -1), by, other((size_t)m, m), mark((size_t)m + 1, 0);
+    std::vector<int> at;
     for (int i = 0; i < m && look.exact_repeat; i++)
+        if (!p.lines[(size_t)i].blank)
+            at.push_back(i);
+    int u = (int)at.size();
+    std::vector<std::string> key((size_t)u);
+    for (int i = 0; i < u; i++)
+        key[(size_t)i] = mv_norm(w.line(p.lines[(size_t)at[(size_t)i]].main));
+    int run = std::max(2, tok::mvChorusRun >> kFxBits);
+    std::vector<int> id((size_t)u, -1), by, other((size_t)u, u), mark((size_t)u + 1, 0);
+    for (int i = 0; i < u; i++)
         if (!key[(size_t)i].empty())
             by.push_back(i);
     std::sort(by.begin(), by.end(), [&](int x, int y) { return key[(size_t)x] < key[(size_t)y]; });
     for (size_t x = 0; x < by.size(); x++)
         id[(size_t)by[x]] = x && key[(size_t)by[x]] == key[(size_t)by[x - 1]] ? id[(size_t)by[x - 1]] : (int)x;
-    for (int i = m - 2; i >= 0; i--)
+    for (int i = u - 2; i >= 0; i--)
         other[(size_t)i] = id[(size_t)i + 1] != id[(size_t)i] ? i + 1 : other[(size_t)i + 1];
-    for (int d = 1; d < m && look.exact_repeat; d++)
-        for (int i = m - 1 - d, same = 0; i >= 0; i--) {
+    for (int d = 1; d < u; d++)
+        for (int i = u - 1 - d, same = 0; i >= 0; i--) {
             same = id[(size_t)i] >= 0 && id[(size_t)i] == id[(size_t)(i + d)] ? same + 1 : 0;
             int len = std::min(same, d);
             if (len < run || other[(size_t)i] >= i + len)
@@ -9589,9 +9593,10 @@ Saver::MvPlan Saver::mv_plan(const Words& w, std::vector<int32_t>& wide64, const
             mark[(size_t)(i + d)]++;
             mark[(size_t)(i + d + len)]--;
         }
-    for (int i = 0, on = 0; i < m; i++) {
+    for (int i = 0, on = 0; i < u; i++) {
         on += mark[(size_t)i];
-        p.lines[(size_t)i].chorus = p.lines[(size_t)i].chorus || on > 0;
+        MvLine& l = p.lines[(size_t)at[(size_t)i]];
+        l.chorus = l.chorus || on > 0;
     }
     if (!look.exact_repeat)
         mv_runs(w, p);

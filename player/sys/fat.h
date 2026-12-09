@@ -9,7 +9,8 @@ namespace fd {
 
 constexpr int kFatClean = 0, kFatBlocking = 2, kFatNotChecked = 3, kFatIo = 4, kFatProbeCheck = 5, kFatReport = 6,
               kFatRepaired = 7, kFatMismatch = 8, kFatUnfinished = 9;
-constexpr uint32_t kFatFixClusters = 8192, kFatFixHeads = 8, kFatFixSectors = 128, kFatPendLines = 4;
+constexpr uint32_t kFatFixClusters = 8192, kFatFixHeads = 8, kFatFixFew = 128, kFatFixSectors = 128, kFatPendLines = 4;
+static_assert(kFatFixHeads <= kFatFixFew && kFatFixFew <= kFatFixClusters, "head caps are ordered");
 constexpr size_t kFatLogRotate = 256 << 10, kFatLogCap = 2 << 20;
 constexpr size_t kFatRecordLines = 16;
 

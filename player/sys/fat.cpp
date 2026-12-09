@@ -141,7 +141,7 @@ struct Scan {
     const char* veto = nullptr;
     bool make(FatAlloc& a)
     {
-        return lost.make(a, kFatFixClusters) && mirror.make(a, kFatFixClusters) && heads.make(a, kFatFixHeads) &&
+        return lost.make(a, kFatFixClusters) && mirror.make(a, kFatFixClusters) && heads.make(a, kFatFixFew) &&
                tail.make(a, kFatFixClusters) && into.make(a, kFatFixClusters);
     }
     void drop(FatAlloc& a)
@@ -1049,7 +1049,8 @@ void Checker::run()
         order();
     if (!stop_)
         phase_l();
-    if (!stop_ && scan_ && c_.lost && scan_->lost.n <= kFatFixClusters && scan_->heads.n <= kFatFixHeads)
+    if (!stop_ && scan_ && c_.lost && scan_->lost.n <= kFatFixClusters &&
+        (scan_->heads.n <= kFatFixHeads || scan_->lost.n <= kFatFixFew))
         heads();
     bool broken = c_.blocking() || ((c_.art_drop || c_.art_cut) && stop_ != kFatNotChecked);
     if (stop_)
@@ -2342,7 +2343,7 @@ void Repair::repair(Checker& ck, Scan& scan)
         return refuse("veto");
     if (art ? scan.tail.n > kFatFixClusters || scan.slots > kFatFixHeads || c_.art_drop > kFatFixHeads
             : scan.lost.n > kFatFixClusters || scan.lost.n + scan.mirror.n + scan.tail.n > kFatFixClusters ||
-                  scan.heads.n > kFatFixHeads || scan.slots > kFatFixHeads)
+                  (scan.heads.n > kFatFixHeads && scan.lost.n > kFatFixFew) || scan.slots > kFatFixHeads)
         return refuse("cap");
     if (scan.veto || scan.cycle || (!art && scan.knot))
         return refuse("veto");

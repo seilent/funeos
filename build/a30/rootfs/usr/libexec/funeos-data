@@ -195,11 +195,53 @@ mount_held() {
     held=1
 }
 
+wifimac() {
+    local b=${sony##*/}
+    if [ -z "$b" ] || ! cat "$r/sys/block/${b%p*}/device/cid" 2> /dev/null > "$r/dev/urandom"; then
+        say "wifi address draw: no emmc cid mixed"
+    fi
+    dd if="$r/dev/urandom" bs=1 count=1 2> /dev/null | od -An -tu1 | awk '{printf "%c", $1 - $1 % 4 + 2}'
+    dd if="$r/dev/urandom" bs=1 count=5 2> /dev/null
+    return 0
+}
+
+wifivalid() {
+    local n a
+    n=$(wc -c 2> /dev/null < "$1")
+    [ -n "$n" ] && [ "$n" -ge 512 ] && [ "$n" -le 514 ] || return 1
+    a=$(hex "$1" 4 6)
+    [ ${#a} = 12 ] || return 1
+    case $a in
+        000000000000 | ?[13579bdf]*) return 1 ;;
+    esac
+    return 0
+}
+
+wifiwant() {
+    if [ -z "$1" ]; then
+        cat "$g" 2> /dev/null
+        return 0
+    fi
+    dd if="$g" bs=1 count=4 2> /dev/null
+    wifimac
+    dd if="$g" bs=1 skip=10 2> /dev/null
+    return 0
+}
+
 wifirec() {
-    local d=$r/data/nvram/APCFG/APRDEB f g n h k held=
+    local d=$r/data/nvram/APCFG/APRDEB f g n m h k u t mac= held=
     f=$d/WIFI
     g=$old/nvram/APCFG/APRDEB/WIFI
-    if [ ! -f "$r/usr/libexec/funeos-wifi/funeos-wifi" ] || [ -e "$f" ] || [ -L "$f" ]; then
+    [ -f "$r/usr/libexec/funeos-wifi/funeos-wifi" ] || return 0
+    if [ -L "$r/data/nvram" ] || [ -L "$r/data/nvram/APCFG" ] || [ -L "$d" ]; then
+        say "wifi record left as found: a dir of /data/nvram/APCFG/APRDEB is a link"
+        return 0
+    fi
+    if [ -L "$f" ] || { [ -e "$f" ] && [ ! -f "$f" ]; }; then
+        say "wifi record at $f is not a regular file, left as found"
+        return 0
+    fi
+    if [ -f "$f" ] && wifivalid "$f"; then
         return 0
     fi
     mkdir -p "$old" || { say "wifi record not read: $old not made"; return 0; }
@@ -222,23 +264,47 @@ wifirec() {
         n=$(wc -c 2> /dev/null < "$g")
         if [ -z "$n" ] || [ "$n" -lt 512 ] || [ "$n" -gt 514 ]; then
             say "wifi record not carried: WIFI ${n:-unread} bytes, want 512 to 514"
-        elif ! mkdir -p "$d" || ! rm -f "$f.tmp" || ! cp "$g" "$f.tmp" || ! chmod 600 "$f.tmp"; then
-            rm -f "$f.tmp"
-            say "wifi record not copied to $d"
         else
-            sync
-            h=$(md5sum < "$g")
-            k=$(md5sum < "$f.tmp")
-            if [ -z "${h%% *}" ] || [ "${h%% *}" != "${k%% *}" ]; then
+            wifivalid "$g" || mac=1
+            if ! mkdir -p "$d" || ! rm -f "$f.tmp" || ! wifiwant "$mac" > "$f.tmp" || ! chmod 600 "$f.tmp"; then
                 rm -f "$f.tmp"
-                say "wifi record copy does not read back as usrdata's, removed"
-            elif ! mv -f "$f.tmp" "$f"; then
-                rm -f "$f.tmp"
-                say "wifi record not moved to $f"
-            elif ! sync; then
-                say "wifi record moved to $f, its sync failed"
+                say "wifi record not made in $d"
             else
-                say "wifi record carried to $f, $n bytes"
+                m=$(wc -c 2> /dev/null < "$f.tmp")
+                if [ -z "$m" ] || [ "$m" -ne "$n" ]; then
+                    rm -f "$f.tmp"
+                    say "wifi record made with ${m:-unread} bytes, want $n, removed"
+                else
+                    sync
+                    h=$(md5sum < "$f.tmp")
+                    if [ -n "$mac" ]; then
+                        u=$({ dd if="$g" bs=1 count=4; dd if="$g" bs=1 skip=10; } 2> /dev/null | md5sum)
+                        t=$({ dd if="$f.tmp" bs=1 count=4; dd if="$f.tmp" bs=1 skip=10; } 2> /dev/null | md5sum)
+                        wifivalid "$f.tmp" || t=
+                    else
+                        u=$(md5sum < "$g")
+                        t=$h
+                    fi
+                    if [ -z "${h%% *}" ] || [ -z "${u%% *}" ] || [ "${u%% *}" != "${t%% *}" ]; then
+                        rm -f "$f.tmp"
+                        say "wifi record made in $d does not read back as wanted, removed"
+                    elif ! mv -f "$f.tmp" "$f"; then
+                        rm -f "$f.tmp"
+                        say "wifi record not moved to $f"
+                    elif ! sync; then
+                        say "wifi record moved to $f, its sync failed"
+                    else
+                        k=$(md5sum < "$f")
+                        if [ "${h%% *}" != "${k%% *}" ]; then
+                            rm -f "$f"
+                            say "wifi record at $f does not read back as written, removed"
+                        elif [ -n "$mac" ]; then
+                            say "wifi record written to $f, $n bytes, with a random local address"
+                        else
+                            say "wifi record written to $f, $n bytes"
+                        fi
+                    fi
+                fi
             fi
         fi
     fi

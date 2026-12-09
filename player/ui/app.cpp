@@ -510,11 +510,11 @@ App::App(Fonts& fonts, TileCache& tiles)
     toast_src_.app = this;
     np_rest_src_.np = &np_;
     pivot_src_.app = this;
+    rest_src_.app = this;
     home_src_.app = this;
 #ifdef FD_GL
     twins_.app = this;
     backend_.set_twins(twins_);
-    rest_src_.app = this;
 #endif
     items_ = {{"music", "albums artists playlists songs genres"}};
     if (board::kBtCleared)

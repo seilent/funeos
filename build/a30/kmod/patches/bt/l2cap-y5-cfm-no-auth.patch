@@ -1,0 +1,40 @@
+l2cap_security_cfm leaves a channel in BT_CONNECT or BT_CONNECT2 above BT_SECURITY_LOW pending on a status 0 confirm
+when the link has no authentication, so the channel waits for the outcome of its own security procedure. Before, an
+Encryption Change with status 0 and encryption off, or an Encryption Key Refresh Complete with status 0, raised while
+a deferred child waited for its authentication, released that child with no security run, and it stayed up after the
+authentication failed.
+
+CVE: none
+Upstream: none
+Taken from: none, our own fix
+Dropped: none
+Changes: our own fix, as no upstream, 4.4.y or CIP commit makes this check; this tree tests HCI_LM_AUTH in
+ hcon->link_mode (l2cap_core.c:6770) where 4.4 tests HCI_CONN_AUTH. Every status 0 confirm of a real security run
+ sets HCI_LM_AUTH first: an Encryption Change with encryption on (hci_event.c:2113-2114), an Authentication Complete
+ success (:2012), a legacy re-authentication, which sets nothing (:2008-2010) but whose confirm hci_auth_cfm holds
+ back while encryption is pending (hci_core.h:959) until the Encryption Change sets it, and a Key Refresh on an
+ encrypted link. LE's SMP confirms come through the same Encryption Change; LE is off on this unit. The two events it
+ stops are an Encryption Change with encryption off (hci_event.c:2117, :2120, :2155) and a Key Refresh Complete
+ (:3200-3203, :3218) on a link with no authentication. A skipped channel goes on as before on its next confirm: a
+ success with authentication starts the connection (l2cap_core.c:6790) or defers or configures the child (:6806,
+ :6808), a failure sets the disconnect timer (:6792) or answers SEC_BLOCK and disconnects (:6813-6815), and with
+ neither the channel timer (40 s, l2cap_sock.c:1254; armed at l2cap_core.c:1915 and :3907) closes it.
+Needs: l2cap-y4-defer-pend.patch for its effect: without it accept hands out a deferred child before any confirm,
+ so holding back its defer changes nothing; this patch applies without it
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -6766,6 +6766,13 @@
+ 			continue;
+ 		}
+ 
++		if (!status && chan->sec_level > BT_SECURITY_LOW &&
++		    !(hcon->link_mode & HCI_LM_AUTH) &&
++		    (chan->state == BT_CONNECT || chan->state == BT_CONNECT2)) {
++			l2cap_chan_unlock(chan);
++			continue;
++		}
++
+ 		if (!status && (chan->state == BT_CONNECTED ||
+ 				chan->state == BT_CONFIG)) {
+ 			struct sock *sk = chan->sk;

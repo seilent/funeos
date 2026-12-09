@@ -174,7 +174,7 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
     for (int o = 0; o < kEqOuts; o++)
         for (int r = 0; r < kEqRates; r++)
             for (int c = 0; c < kDsdClasses; c++)
-                eq_budget_[o][r][c] = int8_t(eq_budget(EqOut(o) == EqOut::Pipe, kEqRateList[r], c));
+                eq_budget_[o][r][c] = int8_t(eq_budget(EqOut(o) == EqOut::Pipe, kEqRateList[r], c, 0));
     ring_.set_wakers(&out_w_, &dec_w_);
     live_ring_.set_wakers(&out_w_, &live_w_);
     ev_fd_ = fd::plat::wake_open();
@@ -1801,6 +1801,21 @@ void Engine::decode_loop()
                     [&]() { return cmd_ready() || batch_on() != batch || ring_.has_room(need); });
         ring_.want_room(0);
     };
+    double eqb_load = -1;
+    uint32_t eqb_rate = 0;
+    int eqb_cls = 0;
+    int8_t eqb[kEqOuts] = {};
+    auto set_eqb = [&](RecHeader* r, double load) {
+        int cls = dsd_class(r->fmt);
+        if (load != eqb_load || r->fmt.rate != eqb_rate || cls != eqb_cls) {
+            eqb_load = load;
+            eqb_rate = r->fmt.rate;
+            eqb_cls = cls;
+            for (int o = 0; o < kEqOuts; o++)
+                eqb[o] = load > 0 ? int8_t(eq_budget(EqOut(o) == EqOut::Pipe, eqb_rate, eqb_cls, load)) : -1;
+        }
+        memcpy(r->eqb, eqb, sizeof eqb);
+    };
     auto put = [&](RecHeader* r) {
         if (r->frames) {
             uint64_t rb = uint64_t(r->fmt.rate) * frame_bytes(r->fmt);
@@ -1879,6 +1894,7 @@ void Engine::decode_loop()
         r->track = stall_key;
         r->fmt = PcmFormat{};
         r->frames = 0;
+        memset(r->eqb, -1, sizeof r->eqb);
         r->start_frame = 0;
         r->stream = 0;
         r->fresh = 0;
@@ -2865,6 +2881,7 @@ void Engine::decode_loop()
             r->track = key_of(cur);
             r->fmt = PcmFormat{};
             r->frames = 0;
+            memset(r->eqb, -1, sizeof r->eqb);
             r->start_frame = 0;
             r->stream = 0;
             r->fresh = 0;
@@ -3131,6 +3148,7 @@ void Engine::decode_loop()
                 r->frames = m;
                 r->gain_q = gain_q;
                 r->tube = tube_k;
+                set_eqb(r, dec->eq_load());
                 r->start_frame = at;
                 r->stream = gen_stream;
                 r->fresh = gen_fresh;
@@ -3199,6 +3217,7 @@ void Engine::decode_loop()
                 r->frames = m;
                 r->gain_q = kXfadeGain;
                 r->tube = std::min(tail_tube, tube_k);
+                set_eqb(r, dec->eq_load());
                 r->start_frame = frame;
                 r->stream = gen_stream;
                 r->fresh = gen_fresh;
@@ -3219,6 +3238,7 @@ void Engine::decode_loop()
         r->frames = uint32_t(n);
         r->gain_q = mixed ? kXfadeGain : gain_q;
         r->tube = mixed ? std::min(tail_tube, tube_k) : tube_k;
+        set_eqb(r, dec->eq_load());
         r->start_frame = frame;
         r->stream = gen_stream;
         r->fresh = gen_fresh;
@@ -3302,6 +3322,7 @@ void Engine::live_loop()
         r->track = kLiveTrack;
         r->fmt = PcmFormat{};
         r->frames = 0;
+        memset(r->eqb, -1, sizeof r->eqb);
         r->start_frame = 0;
         r->stream = 0;
         r->fresh = 0;
@@ -3389,6 +3410,7 @@ void Engine::live_loop()
             r->frames = whole;
             r->gain_q = kUnityGain;
             r->tube = kTubeUntagged;
+            memset(r->eqb, -1, sizeof r->eqb);
             r->start_frame = frame;
             r->stream = 0;
             r->fresh = 0;

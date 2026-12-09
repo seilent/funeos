@@ -461,6 +461,7 @@ public:
         pipe_ = pipe;
         return fits();
     }
+    double eq_load() const override { return eq_load_; }
 
 private:
     class Bytes : public Source {
@@ -502,8 +503,11 @@ private:
             }
             double at = double(dsd_rate_) / 2822400 * ch_, dec = w.dsd[mode_ == kWvHighMode ? 2 : mode_] * at;
             load = (fmt_.pad & kDopFlag) ? w.dop * at + dec : eq_fixed(pipe_, fmt_.rate, dsd_class(fmt_)) + dec;
+            eq_load_ = (fmt_.pad & kDopFlag) ? 0 : std::max(eq_load_, dec);
         } else {
             load = eq_fixed(pipe_, fmt_.rate, 0) + (w.base + w.term * terms_) * fmt_.rate / 1000 * ch_;
+            tmax_ = std::max(tmax_, terms_);
+            eq_load_ = std::max(0.0, (w.base + w.term * tmax_) * fmt_.rate / 1000 * ch_);
         }
         if (load <= w.line)
             return true;
@@ -665,7 +669,8 @@ private:
     int64_t end_ = 0, tell_ = 0;
     uint64_t total_ = 0;
     uint32_t block_ = 0, step_ = 0, ch_ = 1, fb_ = 1, ok_ = 0, cnt_ = 0, head_ = 0, skip_ = 0, calls_ = 0, errors_ = 0;
-    uint32_t terms_ = 0, mode_ = 0, dsd_rate_ = 0;
+    uint32_t terms_ = 0, tmax_ = 0, mode_ = 0, dsd_rate_ = 0;
+    double eq_load_ = 0;
     int bps_ = 0;
     bool failed_ = false, eof_ = false, pipe_ = false;
 };

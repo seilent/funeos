@@ -617,10 +617,10 @@ double eq_fixed(bool pipe, uint32_t rate, int dsd)
     return dec + curve(c.out) + (pipe ? curve(c.pipe) + c.ldac : 0);
 }
 
-int eq_budget(bool pipe, uint32_t rate, int dsd)
+int eq_budget(bool pipe, uint32_t rate, int dsd, double load)
 {
     const fd::board::EqCost& c = fd::board::kEqCost;
-    double room = c.budget - eq_fixed(pipe, rate, dsd);
+    double room = c.budget - eq_fixed(pipe, rate, dsd) - load;
     if (room <= 0)
         return 0;
     return std::min(kEqSetBands, int(room / (c.band * rate / 1000)));

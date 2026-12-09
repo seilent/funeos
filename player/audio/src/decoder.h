@@ -28,6 +28,7 @@ public:
     virtual void fade_out() {}
     virtual void fade_back() {}
     virtual bool route(bool) { return true; }
+    virtual double eq_load() const { return 0; }
     bool dsd() const { return dsd_; }
     void set_seek(SeekData* data, bool exact)
     {

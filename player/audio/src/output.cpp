@@ -642,6 +642,8 @@ void Engine::output_loop()
     EqSet* eqs[kEqOuts] = {};
     EqSet* eq = nullptr;
     const EqRateRow* row = nullptr;
+    int8_t rec_eqb[kEqOuts];
+    memset(rec_eqb, -1, sizeof rec_eqb);
     EqState eqst;
     eq_reset(eqst);
     uint32_t eq_slots = 0;
@@ -778,7 +780,7 @@ void Engine::output_loop()
         pos_seq_.store(s + 2, std::memory_order_release);
     };
 
-    auto pcm_row = [&](const EqSet* set, int out, uint32_t rate, uint32_t in_rate, int cls,
+    auto pcm_row = [&](const EqSet* set, int out, uint32_t rate, uint32_t in_rate, int cls, int eqb,
                        uint32_t& cap) -> const EqRateRow* {
         const EqRateRow* r = set && set->active ? eq_row(set, rate) : nullptr;
         cap = 0;
@@ -788,6 +790,8 @@ void Engine::output_loop()
         while (i < kEqRates && kEqRateList[i] != in_rate)
             i++;
         int budget = i < kEqRates ? eq_budget_[out][i][cls] : 0;
+        if (eqb >= 0)
+            budget = std::min(budget, eqb);
         if (int(r->count) <= budget)
             return r;
         r = eq_row(set, rate, true);
@@ -802,7 +806,7 @@ void Engine::output_loop()
     auto dop_trim = [&](const PcmFormat& f) {
         uint32_t k = f.rate / 176400, cap = 0;
         const EqSet* set = eqs[int(EqOut::Dac)];
-        const EqRateRow* r = pcm_row(set, int(EqOut::Dac), 352800, 352800, k == 4 ? 3 : int(k), cap);
+        const EqRateRow* r = pcm_row(set, int(EqOut::Dac), 352800, 352800, k == 4 ? 3 : int(k), -1, cap);
         return r ? std::max(0, int((cap & 3) == 1 ? set->correction_loud_n : set->loud_n)) : 0;
     };
     auto store_trim = [&](const PcmFormat& f) {
@@ -818,7 +822,7 @@ void Engine::output_loop()
         int out = int(open && !sink_->dac() ? EqOut::Pipe : EqOut::Dac);
         eq = eqs[out];
         uint32_t cap = 0;
-        row = open && !dop ? pcm_row(eq, out, orate, fmt.rate, dsd_class(fmt), cap) : nullptr;
+        row = open && !dop ? pcm_row(eq, out, orate, fmt.rate, dsd_class(fmt), rec_eqb[out], cap) : nullptr;
         if (open)
             store_trim(fmt);
         if (open && !dop)
@@ -2421,6 +2425,7 @@ void Engine::output_loop()
         end_keep();
         info = si;
         fmt = r->fmt;
+        memcpy(rec_eqb, r->eqb, sizeof rec_eqb);
         orate = fmt.rate / ratio;
         stage_rs_.setup(fmt.rate, orate);
         if (ratio > 1 && debug_.load(std::memory_order_relaxed))
@@ -3665,6 +3670,7 @@ void Engine::output_loop()
                              std::max<uint32_t>(2, r->fmt.channels) == info.channels;
             if (!dop && !(r->fmt.pad & kDopFlag) && (kept_rate || sink_->retune(o, si))) {
                 fmt = r->fmt;
+                memcpy(rec_eqb, r->eqb, sizeof rec_eqb);
                 ratio = next;
                 orate = o.rate;
                 stage_rs_.setup(fmt.rate, orate);
@@ -3739,6 +3745,13 @@ void Engine::output_loop()
                 continue;
             if (!dec_out_.empty() || unserved())
                 continue;
+        }
+        bool eqb_moved = false;
+        for (int o = 0; o < kEqOuts; o++)
+            eqb_moved |= rec_eqb[o] != r->eqb[o];
+        if (eqb_moved) {
+            memcpy(rec_eqb, r->eqb, sizeof rec_eqb);
+            select_row();
         }
         if (r->gen != last_gen && lng && nb == kMaxBounds) {
             advance_to(lp_est());

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include "eq.h"
 #include "format.h"
 #include "waker.h"
 
@@ -52,6 +53,7 @@ struct RecHeader {
     uint32_t frames;
     int32_t gain_q;
     int32_t tube;
+    int8_t eqb[kEqOuts];
     uint64_t start_frame;
     uint32_t stream;
     uint8_t fresh;
@@ -59,6 +61,7 @@ struct RecHeader {
 };
 
 static_assert(sizeof(RecHeader) <= 64, "record header fits the record alignment");
+static_assert(sizeof(RecHeader) == 56, "eqb sits in the record header padding");
 
 template <typename W>
 class PcmRingT {

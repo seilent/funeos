@@ -352,9 +352,6 @@ struct DecodeCmd {
 
 enum class Hold : uint8_t { Link = 1, Sleep = 2 };
 
-enum class EqOut : uint8_t { Dac, Pipe };
-constexpr int kEqOuts = 2;
-
 enum class EngineThread : uint8_t { Output, Decode, Mixer, Live };
 
 enum class UiGate : uint8_t { Ok, Floor, Queued, Opening, Restart };

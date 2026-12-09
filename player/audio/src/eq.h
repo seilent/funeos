@@ -17,6 +17,9 @@ constexpr int32_t kUnityGain = 1 << kCoefFrac;
 
 enum class BandType : uint8_t { Off, Peak, LowShelf, HighShelf, MatchedPeak };
 
+enum class EqOut : uint8_t { Dac, Pipe };
+constexpr int kEqOuts = 2;
+
 struct EqBand {
     BandType type = BandType::Off;
     double freq = 1000;
@@ -129,7 +132,7 @@ struct EqSet {
 EqSet* build_eq_set(const EqProfile* profile, const EqProfile* correction = nullptr);
 const EqRateRow* eq_row(const EqSet* set, uint32_t rate, bool correction = false);
 double eq_fixed(bool pipe, uint32_t rate, int dsd);
-int eq_budget(bool pipe, uint32_t rate, int dsd);
+int eq_budget(bool pipe, uint32_t rate, int dsd, double load);
 int32_t db_to_q(double db);
 
 constexpr int kEqCapDsdShift = 28;

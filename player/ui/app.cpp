@@ -37386,6 +37386,11 @@ ListView* App::rest_list(PageId id)
     return list_view(id);
 }
 
+UsbDacPage* App::rest_usb(PageId id)
+{
+    return id == PageId::UsbDac && usb_dac_page_.pivot() == UsbDacPage::Settings ? &usb_dac_page_ : nullptr;
+}
+
 EqPane* App::rest_pane(PageId id)
 {
     if (id == PageId::Eq)
@@ -41605,8 +41610,7 @@ void App::page_rows_rest(PageId id, int64_t now)
         settings_.rows_rest(now);
         break;
     default:
-        if (EqPane* e = rest_pane(id))
-            e->rows_rest(now);
+        with_row_page(id, [&](auto& v) { v.rows_rest(now); });
         break;
     }
 }
@@ -46395,6 +46399,8 @@ void App::page_rest(int64_t now)
             rest_look_ = {v->rest_row(), v->focus_row(), v->focus_col()};
         else if (id == PageId::Settings)
             rest_look_ = {settings_.rest_row(), settings_.focus_row(), 0};
+        else if (UsbDacPage* u = rest_usb(id))
+            rest_look_ = {u->rest_row(), u->focus_row(), 0};
     }
     if (page) {
         auto move = [&](auto* v) {
@@ -46440,6 +46446,8 @@ void App::page_rest(int64_t now)
             move(v);
         else if (id == PageId::Settings)
             move(&settings_);
+        else if (UsbDacPage* u = rest_usb(id))
+            move(u);
         if (id == PageId::Artist)
             rest_art();
     }
@@ -46557,8 +46565,9 @@ Painted App::rest_render(Canvas& c, PageId pg, const RestLook& look, int step, b
 {
     ListView* l = rest_list(pg);
     SettingsPage* s = pg == PageId::Settings ? &settings_ : nullptr;
-    EqPane* e = rest_pane(pg);
-    int was = l ? l->rest_row() : s ? s->rest_row() : -1, hid = l ? l->hide_title : s ? s->hide_whole : -1;
+    UsbDacPage* u = rest_usb(pg);
+    int was = l ? l->rest_row() : s ? s->rest_row() : u ? u->rest_row() : -1,
+        hid = l ? l->hide_title : s ? s->hide_whole : -1;
     if (l) {
         l->set_rest_row(look.rest);
         l->set_rest_focus(look.row, look.col);
@@ -46570,8 +46579,9 @@ Painted App::rest_render(Canvas& c, PageId pg, const RestLook& look, int step, b
         s->set_rest_step(step, up, lit);
         s->hide_whole = hide;
     }
-    if (e)
-        e->set_rest_step(step, lit, hide);
+    if (u)
+        u->set_rest_row(look.rest);
+    with_row_page(pg, [&](auto& v) { v.set_rest_step(step, up, lit, hide); });
     bool owed = false;
     uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
     {
@@ -46602,8 +46612,9 @@ Painted App::rest_render(Canvas& c, PageId pg, const RestLook& look, int step, b
         s->set_rest_step(-1, false, false);
         s->hide_whole = hid;
     }
-    if (e)
-        e->set_rest_step(-1, false, -1);
+    if (u)
+        u->set_rest_row(was);
+    with_row_page(pg, [&](auto& v) { v.set_rest_step(-1, false, false, -1); });
     owed = owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
     return owed ? Painted::Owed : Painted::Done;
 }
@@ -46751,8 +46762,8 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
             albcol_.press_rows(now, owed);
         else if (id == PageId::Settings)
             settings_.press_rows(now, owed);
-        else if (EqPane* e = rest_pane(id))
-            e->press_rows(now, owed);
+        else
+            with_row_page(id, [&](auto& rp) { rp.press_rows(now, owed); });
         for (const Rect& r : owed)
             l.add(r);
         l.add(press_ring_was_);
@@ -46770,8 +46781,8 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         rest_due_ = false;
         if (id == PageId::Settings)
             settings_.rows_rest(now);
-        else if (EqPane* e = rest_pane(id))
-            e->rows_rest(now);
+        else
+            with_row_page(id, [&](auto& rp) { rp.rows_rest(now); });
         return true;
     }
     FrameHooks hooks;
@@ -46808,8 +46819,9 @@ ListView* App::press_list(PageId id)
 
 Rect App::press_body(PageId id)
 {
-    if (EqPane* e = rest_pane(id))
-        return e->body();
+    Rect b;
+    if (with_row_page(id, [&](auto& v) { b = v.body(); }))
+        return b;
     return hub_page(id)              ? Hub::content_area()
            : id == PageId::Queue    ? queue_.body()
            : id == PageId::AlbumCol ? albcol_.body()
@@ -46858,10 +46870,10 @@ bool App::press_due(PageId id, int64_t now)
     };
     if (id == PageId::Settings)
         go(settings_);
-    else if (EqPane* e = rest_pane(id))
-        go(*e);
-    else if (ListView* v = press_list(id))
-        go(*v);
+    else if (!with_row_page(id, go)) {
+        if (ListView* v = press_list(id))
+            go(*v);
+    }
     return due;
 }
 
@@ -46872,6 +46884,10 @@ int press_count(const ListView& v) { return v.model() ? v.model()->count() : 0; 
 int press_count(const SettingsPage& s) { return s.row_count(); }
 
 int press_count(const EqPane& e) { return e.row_count(); }
+
+int press_count(const LedPage& e) { return e.row_count(); }
+
+int press_count(const UsbDacPage& e) { return e.row_count(); }
 
 }
 
@@ -46961,10 +46977,13 @@ bool App::press_step_row(PageId, SettingsPage& s, int r, int64_t now, const Rest
     return true;
 }
 
-bool App::press_step_row(PageId, EqPane& e, int r, int64_t now, const RestLook& named, Rect body, PressRow& pr)
+template <class V>
+bool App::press_step_row(PageId, V& e, int r, int64_t now, const RestLook& named, Rect body, PressRow& pr)
 {
     bool rest = r == named.rest, lit = e.lit_on(r, now);
-    fx m = e.row_alpha(r, now, kOne, 0), at = rest ? kOne : 0, dim = e.row_dim(r, now);
+    fx m = e.row_alpha(r, now, kOne, 0), at = rest ? kOne : 0, dim = 0;
+    if constexpr (std::is_same_v<V, EqPane>)
+        dim = e.row_dim(r, now);
     auto title = [&](fx x) {
         return fx_lerp(fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, x),
                        fx_lerp(tok::alpha_low, tok::alpha_high, x), dim);
@@ -47006,7 +47025,8 @@ bool App::press_step_row(PageId, EqPane& e, int r, int64_t now, const RestLook& 
     return true;
 }
 
-bool App::press_glow_row(PageId, EqPane& e, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a)
+template <class V>
+bool App::press_glow_row(PageId, V& e, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a)
 {
     PressGlow& gl = e.glow_at(g);
     int r = gl.key();
@@ -47253,9 +47273,9 @@ bool App::press_parts(PageId id, int64_t now, uint32_t qv)
     parts_pass_++;
     if (id == PageId::Settings)
         return press_parts_on(id, &settings_, now, qv);
-    if (EqPane* e = rest_pane(id))
-        return press_parts_on(id, e, now, qv);
-    return press_parts_on(id, press_list(id), now, qv);
+    bool ok = false;
+    bool done = with_row_page(id, [&](auto& v) { ok = press_parts_on(id, &v, now, qv); });
+    return done ? ok : press_parts_on(id, press_list(id), now, qv);
 }
 
 void App::press_ops(Frame& f) const
@@ -47382,8 +47402,8 @@ void App::press_drew(PageId id, int64_t now)
     ListView* v = press_list(id);
     if (id == PageId::Settings)
         settings_.rows_rest(now);
-    else if (EqPane* e = rest_pane(id))
-        e->rows_rest(now);
+    else
+        with_row_page(id, [&](auto& r) { r.rows_rest(now); });
     if (!v)
         return;
     if (hub_page(id))
@@ -47406,15 +47426,17 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
     int k = id - kPressHalo;
     PageId pg = stack_.empty() ? PageId::Np : top();
     ListView* l = press_list(pg);
-    EqPane* e = rest_pane(pg);
+    bool rows = with_row_page(pg, [](auto&) {});
     bool set = pg == PageId::Settings;
-    if (k < 0 || k >= kPressParts || (!l && !set && !e) || press_part_[k].row < 0 || !press_part_[k].layer ||
+    if (k < 0 || k >= kPressParts || (!l && !set && !rows) || press_part_[k].row < 0 || !press_part_[k].layer ||
         v != press_part_[k].ver)
         return Painted::Gone;
     const PressPart& q = press_part_[k];
     Scope scope(page_fit(pg), "press");
     if (id < kPressStep) {
-        PressGlow& g = e ? e->glow_at(q.glow) : set ? settings_.glow_at(q.glow) : l->glow_at(q.glow);
+        PressGlow* row_glow = nullptr;
+        with_row_page(pg, [&](auto& r) { row_glow = &r.glow_at(q.glow); });
+        PressGlow& g = row_glow ? *row_glow : set ? settings_.glow_at(q.glow) : l->glow_at(q.glow);
         if (g.key() != q.row)
             return Painted::Gone;
         std::vector<GlowText> t = q.t;

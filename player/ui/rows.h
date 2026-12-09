@@ -320,7 +320,8 @@ void settings_glow_text(Fonts& f, const Role& role, const std::vector<std::strin
 Rect settings_text_box(Fonts& f, const std::vector<GlowText>& t, Rect clip, const LineBox& box = {});
 SettingsParts settings_row_parts(Fonts& f, const Role& role, const std::string& title, const std::string& value,
                                  int top, int bottom,
-                                 const std::vector<std::string>& words = {}, bool edit = false, bool mixed = false);
+                                 const std::vector<std::string>& words = {}, bool edit = false, bool mixed = false,
+                                 const LineBox& box = {});
 bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value,
                          int top, uint32_t rgb, int a256, int& clip_x, bool split = true, int h = -1,
                          bool edit = false, bool editable = true, int title_lines = 1, bool mixed = false);

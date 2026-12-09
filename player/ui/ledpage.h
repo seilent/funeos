@@ -36,10 +36,33 @@ public:
     Rect update(Canvas& c, int64_t now);
     bool step(int64_t now) { return list_.step(now); }
     bool animating(int64_t now) const;
-    bool rest_busy(int64_t now) const
+    bool rest_busy(int64_t now) const;
+    bool press_stale(int64_t now) const
     {
-        return animating(now) || chrome_.moving(now) || glow_.live(now) || back_glow_.live(now) ||
-               lit_.on(lit_.row, now);
+        return press_dirty_ || glow_.moving(now) || back_glow_.moving(now) || lit_.on(lit_.row, now) != lit_drawn_;
+    }
+    bool press_served(int64_t now) const;
+    int focus_row() const { return list_.focus_row(); }
+    bool focus_moving(int64_t now) const { return list_.focus_moving(now); }
+    int prev_row() const { return list_.prev_row(); }
+    PressGlow& glow_at(int k) { return k ? back_glow_ : glow_; }
+    bool lit_on(int row, int64_t now) const { return lit_.on(row, now); }
+    fx row_alpha(int row, int64_t now, fx focused, fx other) const { return list_.row_alpha(row, now, focused, other); }
+    Rect row_rect(int i, int pad) const { return list_.row_rect(i, pad); }
+    int row_px(int i) const { return list_.row_px(i); }
+    int row_count() const { return rows_.count(); }
+    uint32_t gen() const { return list_.gen(); }
+    Rect body() const { return content_rect(); }
+    uint64_t row_stamp(int i) const;
+    void row_parts(int i, int top, SettingsParts& p, const LineBox& box = {}) const;
+    void rows_rest(int64_t now);
+    void press_rows(int64_t now, HeldRows& out) const;
+    void mark(int64_t now);
+    void set_rest_step(int row, bool, bool lit, int hide)
+    {
+        step_row_ = row;
+        step_lit_ = lit;
+        hide_whole_ = hide;
     }
     Thumb rest_thumb(int64_t now) { return thumb(now); }
     void set_twin(bool on) { twin_ = on; }
@@ -93,6 +116,7 @@ private:
     };
 
     bool draw_content(Canvas& c, int64_t now);
+    void touch_rows(HeldRows& out, int64_t now) const;
     Rect content_rect() const;
     Thumb thumb(int64_t now);
 
@@ -101,7 +125,10 @@ private:
     Chrome chrome_;
     Rows rows_;
     ListView list_;
-    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false;
+    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false, press_dirty_ = false, step_lit_ = false;
+    bool lit_drawn_ = false;
+    int step_row_ = -1, hide_whole_ = -1;
+    HeldRows rows_drawn_;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     Thumb thumb_;

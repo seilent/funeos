@@ -88,6 +88,39 @@ public:
     bool animating(int64_t now) const;
     bool stale(int64_t now) const { return animating(now) || animating(drawn_at_); }
     bool rest_busy(int64_t now) const;
+    bool press_stale(int64_t now) const
+    {
+        return press_dirty_ || glow_.moving(now) || back_glow_.moving(now) || lit_.on(lit_.row, now) != lit_drawn_;
+    }
+    bool press_served(int64_t now) const;
+    bool focus_moving(int64_t now) const { return focus_fading(now); }
+    int focus_col() const { return 0; }
+    int prev_row() const { return prev_focus_; }
+    int rest_row() const { return rest_row_; }
+    void set_rest_row(int row) { rest_row_ = row; }
+    PressGlow& glow_at(int k) { return k ? back_glow_ : glow_; }
+    bool lit_on(int row, int64_t now) const { return lit_.on(row, now); }
+    fx row_alpha(int row, int64_t now, fx focused, fx other) const
+    {
+        return fx_lerp(other, focused, focus_mix(row, now));
+    }
+    Rect row_rect(int i, int pad) const;
+    int row_px(int i) const;
+    int row_count() const { return (int)rows_.size(); }
+    uint32_t gen() const { return rev_; }
+    Rect body() const { return content_rect(); }
+    uint64_t row_stamp(int i) const;
+    void row_parts(int i, int top, SettingsParts& p, const LineBox& box = {}) const;
+    void rows_rest(int64_t now);
+    void press_rows(int64_t now, HeldRows& out) const;
+    void mark(int64_t now);
+    void set_rest_step(int row, bool up, bool lit, int hide)
+    {
+        step_row_ = row;
+        step_up_ = up;
+        step_lit_ = lit;
+        hide_whole_ = hide;
+    }
     Thumb rest_thumb(int64_t now) { return thumb(now); }
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;
@@ -137,6 +170,9 @@ private:
     void build(int64_t now);
     bool unavailable(int64_t now) const;
     bool shell_busy(int64_t now) const;
+    bool press_busy(int64_t now) const;
+    fx focus_mix(int row, int64_t now) const;
+    void touch_rows(HeldRows& out, int64_t now) const;
     Act eq_event(const Event& e, int64_t now);
     void move_row(int to, int64_t now);
     int row_hit(fx x, fx y) const;
@@ -167,7 +203,10 @@ private:
     EqPane eq_;
     EqStore* eqs_ = nullptr;
     int eq_out_ = 0;
-    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false;
+    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false, press_dirty_ = false;
+    bool step_up_ = false, step_lit_ = false, lit_drawn_ = false;
+    int rest_row_ = -1, step_row_ = -1, hide_whole_ = -1;
+    HeldRows rows_drawn_;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     Thumb thumb_, from_thumb_;

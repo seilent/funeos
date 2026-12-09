@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "../lib/util.h"
 #include "accent.h"
 #include "roles.h"
 #include "size.h"
@@ -73,14 +74,14 @@ void LedPage::key_down(int64_t now)
     lit_.down(r, now);
     glow_.down(r, now);
     key_glow_ = true;
-    dirty_ = true;
+    press_dirty_ = true;
 }
 
 void LedPage::key_up()
 {
     key_glow_ = false;
     lit_.up();
-    dirty_ = glow_.off() || dirty_;
+    press_dirty_ = glow_.off() || press_dirty_;
 }
 
 void LedPage::cancel_touch()
@@ -88,8 +89,8 @@ void LedPage::cancel_touch()
     touch_list_ = touch_down_ = false;
     list_.cancel();
     lit_.up();
-    dirty_ = glow_.off() || dirty_;
-    dirty_ = back_glow_.off() || dirty_;
+    press_dirty_ = glow_.off() || press_dirty_;
+    press_dirty_ = back_glow_.off() || press_dirty_;
     key_glow_ = false;
 }
 
@@ -100,8 +101,10 @@ bool LedPage::draw_content(Canvas& c, int64_t now)
     bool ok = true;
     for (int i = list_.first_visible(); i <= list_.last_visible(); i++) {
         int top = list_.row_px(i);
+        if (rest_ && i == hide_whole_)
+            continue;
         const LRow& r = rows_.v[(size_t)i];
-        bool lit = !rest_ && lit_.on(i, now);
+        bool lit = rest_ ? i == step_row_ && step_lit_ : lit_.on(i, now);
         if (!rest_ && glow_.key() == i && !lit && !glow_.live(now))
             glow_.clear();
         if (!rest_ && back_glow_.key() == i && !back_glow_.live(now))
@@ -143,13 +146,84 @@ void LedPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     c.set_clip(kScreen);
     drawn_off_ = list_.offset();
     drawn_at_ = now;
+    mark(now);
+    press_dirty_ = false;
     dirty_ = retry_ || chrome_.moving(now);
 }
 
 bool LedPage::animating(int64_t now) const
 {
-    return dirty_ || retry_ || list_.animating(now) || list_.animating(drawn_at_) || list_.dragging() ||
-           glow_.moving(now) || back_glow_.moving(now);
+    return dirty_ || press_dirty_ || retry_ || list_.animating(now) || list_.animating(drawn_at_) ||
+           list_.dragging() || glow_.moving(now) || back_glow_.moving(now);
+}
+
+bool LedPage::rest_busy(int64_t now) const
+{
+    bool press = press_stale(now) || list_.focus_moving(now) || list_.focus_moving(drawn_at_) || glow_.live(now) ||
+                 back_glow_.live(now) || lit_.on(lit_.row, now);
+    return dirty_ || retry_ || list_.moving() || chrome_.moving(now) || (press && !press_served(now));
+}
+
+bool LedPage::press_served(int64_t now) const
+{
+    if (edit_ != Key::None)
+        return false;
+    int n = rows_.count();
+    for (int r : {list_.focus_row(), list_.focus_moving(now) ? list_.prev_row() : -1, glow_.key(), back_glow_.key(),
+                  lit_.on(lit_.row, now) ? lit_.row : -1})
+        if (r >= n)
+            return false;
+    return true;
+}
+
+uint64_t LedPage::row_stamp(int i) const
+{
+    const LRow& r = rows_.v[(size_t)i];
+    uint64_t h = stamp_mix({hash64(r.title), hash64(r.value), (uint64_t)r.key, (uint64_t)r.mixed});
+    for (const std::string& w : r.words)
+        h = stamp_mix({h, hash64(w)});
+    return h;
+}
+
+void LedPage::row_parts(int i, int top, SettingsParts& p, const LineBox& box) const
+{
+    const LRow& r = rows_.v[(size_t)i];
+    p = settings_row_parts(fonts_, role::pageRowTitle, r.title, r.value, top, list_.row_px(i + 1), r.words, false,
+                           r.mixed, box);
+}
+
+void LedPage::touch_rows(HeldRows& out, int64_t now) const
+{
+    int pad = std::max(glow_.reach(), back_glow_.reach());
+    for (int r : {list_.focus_row(), list_.focus_moving(now) ? list_.prev_row() : -1, list_.pressed_row(),
+                  glow_.key(), back_glow_.key(), lit_.on(lit_.row, now) ? lit_.row : -1})
+        held_add(out, list_.row_rect(r, pad));
+}
+
+void LedPage::mark(int64_t now)
+{
+    lit_drawn_ = lit_.on(lit_.row, now);
+    rows_drawn_.clear();
+    touch_rows(rows_drawn_, now);
+}
+
+void LedPage::rows_rest(int64_t now)
+{
+    press_dirty_ = false;
+    if (glow_.key() >= 0 && !lit_.on(glow_.key(), now) && !glow_.live(now))
+        glow_.clear();
+    if (back_glow_.key() >= 0 && !back_glow_.live(now))
+        back_glow_.clear();
+    glow_.mark_end(now);
+    back_glow_.mark_end(now);
+    mark(now);
+}
+
+void LedPage::press_rows(int64_t now, HeldRows& out) const
+{
+    HeldRows drawn;
+    touch_rows(drawn, now);
+    held_owe(rows_drawn_, drawn, content_rect(), out);
 }
 
 bool LedPage::idle(int64_t now) const
@@ -173,8 +247,8 @@ bool LedPage::held(int64_t now, HeldRows* out) const
 {
     if (!out)
         return still(now);
-    if (dirty_ || retry_ || chrome_.moving(now) || list_.moving() || list_.pressed() || list_.press_stale(now) ||
-        list_.press_stale(drawn_at_))
+    if (dirty_ || press_dirty_ || retry_ || chrome_.moving(now) || list_.moving() || list_.pressed() ||
+        list_.press_stale(now) || list_.press_stale(drawn_at_))
         return false;
     list_.held_rows(*out, now);
     for (const PressGlow* g : {&glow_, &back_glow_}) {
@@ -190,7 +264,7 @@ bool LedPage::held(int64_t now, HeldRows* out) const
 
 Rect LedPage::update(Canvas& c, int64_t now)
 {
-    if (dirty_) {
+    if (dirty_ || press_dirty_) {
         render(c, now, 0, false);
         return kScreen;
     }
@@ -206,6 +280,8 @@ Rect LedPage::update(Canvas& c, int64_t now)
     if (!draw_content(c, now))
         retry_ = true;
     draw_thumb(c, t);
+    if (content)
+        mark(now);
     c.set_clip(keep);
     thumb_ = t;
     drawn_at_ = now;
@@ -224,7 +300,7 @@ LedPage::Act LedPage::event(const Event& e, int64_t now)
             back_glow_.fade(now);
             glow_.down(list_.focus_row(), now);
             lit_.down(list_.focus_row(), now);
-            dirty_ = true;
+            press_dirty_ = true;
         }
         return Act::None;
     case Ev::KnobSelect:
@@ -235,7 +311,7 @@ LedPage::Act LedPage::event(const Event& e, int64_t now)
         touch_y_ = e.y;
         touch_list_ = e.y >= tok::page_contentTop;
         lit_.up();
-        dirty_ = glow_.off() || dirty_;
+        press_dirty_ = glow_.off() || press_dirty_;
         if (touch_list_) {
             list_.press(e.x, e.y, e.ms, now);
             if (list_.pressed_row() >= 0) {
@@ -249,7 +325,7 @@ LedPage::Act LedPage::event(const Event& e, int64_t now)
             return Act::None;
         if (!touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             lit_.up();
-            dirty_ = glow_.off() || dirty_;
+            press_dirty_ = glow_.off() || press_dirty_;
         }
         if (touch_list_)
             list_.move_touch(e.x, e.y, e.ms, now);
@@ -262,7 +338,7 @@ LedPage::Act LedPage::event(const Event& e, int64_t now)
         if (touch_tap(touch_x_, touch_y_, e.x, e.y))
             glow_.idle_up(now);
         else
-            dirty_ = glow_.off() || dirty_;
+            press_dirty_ = glow_.off() || press_dirty_;
         if (touch_list_) {
             touch_list_ = false;
             int row = -1, col = 0;

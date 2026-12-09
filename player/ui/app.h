@@ -3228,6 +3228,31 @@ private:
     ListView* list_view(PageId id);
     ListView* rest_list(PageId id);
     EqPane* rest_pane(PageId id);
+    UsbDacPage* rest_usb(PageId id);
+    template <class F> bool with_row_page(PageId id, F&& f)
+    {
+        switch (id) {
+        case PageId::Eq:
+            f(eq_.eq_pane());
+            return true;
+        case PageId::Led:
+            f(led_page_);
+            return true;
+        case PageId::Web:
+            f(web_page_);
+            return true;
+        case PageId::UsbDac:
+            if (usb_dac_page_.pivot() == UsbDacPage::Eq)
+                f(usb_dac_page_.eq_pane());
+            else if (usb_dac_page_.pivot() == UsbDacPage::Settings)
+                f(usb_dac_page_);
+            else
+                return false;
+            return true;
+        default:
+            return false;
+        }
+    }
     int list_top(PageId id, int y0);
     bool grid_page(PageId id);
     void band_rows();
@@ -5558,8 +5583,10 @@ private:
                         PressRow& pr);
     bool press_glow_row(PageId id, ListView& v, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a);
     bool press_glow_row(PageId id, SettingsPage& s, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a);
-    bool press_step_row(PageId id, EqPane& e, int r, int64_t now, const RestLook& named, Rect body, PressRow& pr);
-    bool press_glow_row(PageId id, EqPane& e, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a);
+    template <class V>
+    bool press_step_row(PageId id, V& e, int r, int64_t now, const RestLook& named, Rect body, PressRow& pr);
+    template <class V>
+    bool press_glow_row(PageId id, V& e, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a);
     template <class V> const SettingsParts& press_set_parts(V& s, int r);
     struct SetParts {
         int row = -1, top = 0;

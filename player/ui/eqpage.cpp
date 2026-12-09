@@ -274,7 +274,8 @@ Rect EqPage::update(Canvas& c, int64_t now)
     if (!eq_pane().draw_content(c, now, false))
         retry_ = true;
     draw_thumb(c, t);
-    eq_pane().mark(now);
+    if (content)
+        eq_pane().mark(now);
     c.set_clip(keep);
     thumb_ = t;
     drawn_at_ = now;

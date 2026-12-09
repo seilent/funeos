@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "../board/board.h"
+#include "../lib/util.h"
 #include "accent.h"
 #include "roles.h"
 #include "size.h"
@@ -149,7 +150,7 @@ void UsbDacPage::move_row(int to, int64_t now)
     prev_focus_ = focus_;
     focus_ = to;
     mix_.run(now, 0, kOne, ms_of(tok::motion_focusAlpha), Curve::Linear);
-    dirty_ = true;
+    press_dirty_ = true;
     if (key_glow_ && glow_.key() >= 0 && glow_.key() != to) {
         std::swap(glow_, back_glow_);
         back_glow_.fade(now);
@@ -185,14 +186,14 @@ void UsbDacPage::key_down(int64_t now)
     lit_.down(focus_, now);
     glow_.down(focus_, now);
     key_glow_ = true;
-    dirty_ = true;
+    press_dirty_ = true;
 }
 
 void UsbDacPage::key_up()
 {
     key_glow_ = false;
     lit_.up();
-    dirty_ = glow_.off() || dirty_;
+    press_dirty_ = glow_.off() || press_dirty_;
     eq_.key_up();
 }
 
@@ -200,8 +201,8 @@ void UsbDacPage::cancel_touch()
 {
     touch_down_ = false;
     lit_.up();
-    dirty_ = glow_.off() || dirty_;
-    dirty_ = back_glow_.off() || dirty_;
+    press_dirty_ = glow_.off() || press_dirty_;
+    press_dirty_ = back_glow_.off() || press_dirty_;
     key_glow_ = false;
     eq_.cancel_touch();
 }
@@ -303,12 +304,13 @@ void UsbDacPage::draw_settings(Canvas& c, int64_t now)
 {
     if (rows_.empty())
         return;
-    fx m = mix_.at(now);
     for (int i = 0; i < (int)rows_.size(); i++) {
-        fx f = i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
-        int top = px(tok::page_contentTop + fx_mul(sz().settingsPitch, fx_int(i)));
+        if (rest_ && i == hide_whole_)
+            continue;
+        fx f = focus_mix(i, now);
+        int top = row_px(i);
         const SRow& r = rows_[(size_t)i];
-        bool lit = !rest_ && lit_.on(i, now);
+        bool lit = rest_ ? i == step_row_ && step_lit_ : lit_.on(i, now);
         if (!rest_ && glow_.key() == i && !lit && !glow_.live(now))
             glow_.clear();
         if (!rest_ && back_glow_.key() == i && !back_glow_.live(now))
@@ -423,21 +425,25 @@ void UsbDacPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     eq_.drawn();
     if (pivot_ == Eq)
         eq_.mark(now);
+    else if (pivot_ == Settings)
+        mark(now);
+    press_dirty_ = false;
     dirty_ = retry_ || moving;
 }
 
 bool UsbDacPage::shell_busy(int64_t now) const
 {
-    if (dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || glow_.moving(now) || back_glow_.moving(now))
-        return true;
-    if (unavailable(now) != shown_unavailable_)
-        return true;
-    return pivot_ == Settings && !mix_.done(now);
+    return dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || unavailable(now) != shown_unavailable_;
+}
+
+bool UsbDacPage::press_busy(int64_t now) const
+{
+    return press_dirty_ || glow_.moving(now) || back_glow_.moving(now) || (pivot_ == Settings && !mix_.done(now));
 }
 
 bool UsbDacPage::animating(int64_t now) const
 {
-    if (shell_busy(now))
+    if (shell_busy(now) || press_busy(now))
         return true;
     if (pivot_ == Eq)
         return eq_.animating(now, drawn_at_) || eq_.list().offset() != drawn_off_;
@@ -446,10 +452,92 @@ bool UsbDacPage::animating(int64_t now) const
 
 bool UsbDacPage::rest_busy(int64_t now) const
 {
-    if (pivot_ != Eq)
+    if (pivot_ == Eq)
+        return shell_busy(now) || shell_busy(drawn_at_) || press_busy(now) || press_busy(drawn_at_) ||
+               glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now) ||
+               eq_.list().offset() != drawn_off_ || eq_.rest_busy(now, drawn_at_);
+    if (pivot_ == Host)
         return stale(now) || glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now);
-    return shell_busy(now) || shell_busy(drawn_at_) || glow_.live(now) || back_glow_.live(now) ||
-           lit_.on(lit_.row, now) || eq_.list().offset() != drawn_off_ || eq_.rest_busy(now, drawn_at_);
+    bool press = press_stale(now) || focus_fading(now) || focus_fading(drawn_at_) || glow_.live(now) ||
+                 back_glow_.live(now) || lit_.on(lit_.row, now);
+    return shell_busy(now) || shell_busy(drawn_at_) || (press && !press_served(now));
+}
+
+bool UsbDacPage::press_served(int64_t now) const
+{
+    int n = (int)rows_.size();
+    for (int r : {focus_, focus_fading(now) ? prev_focus_ : -1, rest_row_, glow_.key(), back_glow_.key(),
+                  lit_.on(lit_.row, now) ? lit_.row : -1})
+        if (r >= n)
+            return false;
+    return true;
+}
+
+fx UsbDacPage::focus_mix(int row, int64_t now) const
+{
+    if (rest_)
+        return row == step_row_ ? (step_up_ ? kOne : 0) : row == rest_row_ ? kOne : 0;
+    fx m = mix_.at(now);
+    return row == focus_ ? m : row == prev_focus_ ? kOne - m : 0;
+}
+
+int UsbDacPage::row_px(int i) const { return px(tok::page_contentTop + fx_mul(sz().settingsPitch, fx_int(i))); }
+
+Rect UsbDacPage::row_rect(int i, int pad) const
+{
+    if (i < 0 || i >= (int)rows_.size())
+        return {};
+    return Rect{0, row_px(i) - pad, kPortraitW, row_px(i + 1) + pad}.intersect(kScreen);
+}
+
+uint64_t UsbDacPage::row_stamp(int i) const
+{
+    const SRow& r = rows_[(size_t)i];
+    uint64_t h = stamp_mix({hash64(r.title), hash64(r.value), (uint64_t)r.act});
+    for (const std::string& w : r.words)
+        h = stamp_mix({h, hash64(w)});
+    return h;
+}
+
+void UsbDacPage::row_parts(int i, int top, SettingsParts& p, const LineBox& box) const
+{
+    const SRow& r = rows_[(size_t)i];
+    p = settings_row_parts(fonts_, role::pageRowTitle, r.title, r.value, top, row_px(i + 1), r.words, false, false,
+                           box);
+}
+
+void UsbDacPage::touch_rows(HeldRows& out, int64_t now) const
+{
+    int pad = std::max(glow_.reach(), back_glow_.reach());
+    for (int r : {focus_, focus_fading(now) ? prev_focus_ : -1, glow_.key(), back_glow_.key(),
+                  lit_.on(lit_.row, now) ? lit_.row : -1})
+        held_add(out, row_rect(r, pad));
+}
+
+void UsbDacPage::mark(int64_t now)
+{
+    lit_drawn_ = lit_.on(lit_.row, now);
+    rows_drawn_.clear();
+    touch_rows(rows_drawn_, now);
+}
+
+void UsbDacPage::rows_rest(int64_t now)
+{
+    press_dirty_ = false;
+    if (glow_.key() >= 0 && !lit_.on(glow_.key(), now) && !glow_.live(now))
+        glow_.clear();
+    if (back_glow_.key() >= 0 && !back_glow_.live(now))
+        back_glow_.clear();
+    glow_.mark_end(now);
+    back_glow_.mark_end(now);
+    mark(now);
+}
+
+void UsbDacPage::press_rows(int64_t now, HeldRows& out) const
+{
+    HeldRows drawn;
+    touch_rows(drawn, now);
+    held_owe(rows_drawn_, drawn, content_rect(), out);
 }
 
 bool UsbDacPage::idle(int64_t now) const
@@ -489,7 +577,7 @@ Rect UsbDacPage::update(Canvas& c, int64_t now)
 {
     if (unavailable(now) != shown_unavailable_)
         build(now);
-    if (dirty_ || motion_.active(now) || chrome_.moving(now) || (pivot_ == Eq && eq_.dirty())) {
+    if (dirty_ || press_dirty_ || motion_.active(now) || chrome_.moving(now) || (pivot_ == Eq && eq_.dirty())) {
         render(c, now, 0, false);
         return kScreen;
     }
@@ -504,8 +592,10 @@ Rect UsbDacPage::update(Canvas& c, int64_t now)
     page_ground(c, area, ui_scheme());
     draw_content(c, now, false);
     draw_thumb(c, t);
-    if (pivot_ == Eq)
+    if (content && pivot_ == Eq)
         eq_.mark(now);
+    else if (content && pivot_ == Settings)
+        mark(now);
     c.set_clip(keep);
     thumb_ = t;
     drawn_at_ = now;
@@ -564,7 +654,7 @@ UsbDacPage::Act UsbDacPage::event(const Event& e, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         lit_.up();
-        dirty_ = glow_.off() || dirty_;
+        press_dirty_ = glow_.off() || press_dirty_;
         was_focus_ = -1;
         if (pivot_ == Settings) {
             int r = row_hit(e.x, e.y);
@@ -583,7 +673,7 @@ UsbDacPage::Act UsbDacPage::event(const Event& e, int64_t now)
     case Ev::TouchMove:
         if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             lit_.up();
-            dirty_ = glow_.off() || dirty_;
+            press_dirty_ = glow_.off() || press_dirty_;
         }
         return Act::None;
     case Ev::TouchUp: {
@@ -592,7 +682,7 @@ UsbDacPage::Act UsbDacPage::event(const Event& e, int64_t now)
         touch_down_ = false;
         lit_.up();
         if (!touch_tap(touch_x_, touch_y_, e.x, e.y)) {
-            dirty_ = glow_.off() || dirty_;
+            press_dirty_ = glow_.off() || press_dirty_;
             return Act::None;
         }
         glow_.idle_up(now);

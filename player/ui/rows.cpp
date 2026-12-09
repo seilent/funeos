@@ -1253,7 +1253,8 @@ Rect settings_text_box(Fonts& f, const std::vector<GlowText>& t, Rect clip, cons
 }
 
 SettingsParts settings_row_parts(Fonts& f, const Role& role, const std::string& title, const std::string& value,
-                                 int top, int bottom, const std::vector<std::string>& words, bool edit, bool mixed)
+                                 int top, int bottom, const std::vector<std::string>& words, bool edit, bool mixed,
+                                 const LineBox& box)
 {
     std::vector<std::string> lines = settings_row_lines(f, role, title, value, words, mixed);
     std::vector<GlowText> vt;
@@ -1261,9 +1262,9 @@ SettingsParts settings_row_parts(Fonts& f, const Role& role, const std::string& 
     int clip_x = settings_value_text(f, role, settings_wide_line(f, role, lines), value, top, vt, true, -1, edit, true,
                                      (int)lines.size(), mixed);
     p.band = Rect{0, top, kPortraitW, bottom};
-    p.value = settings_text_box(f, vt, p.band);
+    p.value = settings_text_box(f, vt, p.band, box);
     settings_glow_text(f, role, lines, top, clip_x, -1, to64(tok::hubEdge), p.glow, p.glow_clip);
-    p.title = settings_text_box(f, p.glow, p.glow_clip);
+    p.title = settings_text_box(f, p.glow, p.glow_clip, box);
     return p;
 }
 

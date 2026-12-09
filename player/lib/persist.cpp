@@ -262,6 +262,14 @@ void Persist::stop()
     {
         std::lock_guard<std::mutex> l(mu_);
         quit_ = true;
+        for (auto it = q_.begin(); it != q_.end();) {
+            if (!it->fn && !it->made && !it->unlink && it->form == WriteForm::Fresh) {
+                fail(*it);
+                it = q_.erase(it);
+            } else {
+                ++it;
+            }
+        }
     }
     cv_.notify_all();
     if (th_.joinable())

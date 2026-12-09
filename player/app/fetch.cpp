@@ -112,6 +112,22 @@ const char* kind_name(FetchKind k)
     return k == FetchKind::Artist ? "artist" : k == FetchKind::Cover ? "cover" : "lyrics";
 }
 
+std::string idle_names(uint8_t m)
+{
+    static const std::pair<uint8_t, const char*> names[] = {
+        {kIdleInput, "input"}, {kIdleFinger, "finger"}, {kIdleSettle, "settle"}, {kIdleOver, "over"},
+        {kIdleHome, "home"},   {kIdlePage, "page"},     {kIdleNp, "np"},         {kIdleSaver, "saver"}};
+    std::string s;
+    for (const auto& n : names) {
+        if (!(m & n.first))
+            continue;
+        if (!s.empty())
+            s += ',';
+        s += n.second;
+    }
+    return s.empty() ? "none" : s;
+}
+
 bool fetch_wanted(LrcHave have, FetchSrc from)
 {
     return have == LrcHave::None || (have == LrcHave::Plain && from != FetchSrc::None && from != FetchSrc::Hand);
@@ -281,7 +297,7 @@ void Fetch::set_take(uint8_t bit, int64_t now, const FetchFacts& f)
     log_info("funeos: fetch take %s\n", take_name(bit));
 }
 
-void Fetch::clear_take(uint8_t bit)
+void Fetch::clear_take(uint8_t bit, const char* why)
 {
     if (!(mask_ & bit))
         return;
@@ -297,6 +313,7 @@ void Fetch::clear_take(uint8_t bit)
         o_.raise(0);
     if (!mask_)
         ring_from_ = -1;
+    log_info("funeos: fetch end %s %s\n", take_name(bit), why);
     log_info("funeos: fetch take %s ends\n", take_name(bit));
 }
 
@@ -318,17 +335,31 @@ bool Fetch::no_link(uint8_t bit, int64_t now, const FetchFacts& f)
 void Fetch::wait_rule(uint8_t bit, int64_t now, const FetchFacts& f)
 {
     Take& t = take(bit);
+    auto say = [&](const char* what) {
+        if (log_info_on())
+            log_info("funeos: fetch wait %s %s idle %d any %d terms %s\n", take_name(bit), what, f.s.idle,
+                     any(bit, f, now), idle_names(f.s.idle_terms).c_str());
+    };
     if (req_.id || req_.reading || !f.s.up || (f.s.idle && any(bit, f, now))) {
+        if (t.stuck >= 0)
+            say("reset");
         t.stuck = -1;
         return;
     }
     if (t.stuck < 0) {
         t.stuck = now;
+        t.terms = f.s.idle_terms;
+        say("start");
         return;
+    }
+    if (f.s.idle_terms != t.terms) {
+        t.terms = f.s.idle_terms;
+        say("terms");
     }
     if (now - t.stuck < kFetchWaitMs)
         return;
-    clear_take(bit);
+    say("clear");
+    clear_take(bit, "wait");
     t.waited = true;
     t.wait_screen = f.screen;
     t.wait_gen = want_gen_;
@@ -1157,15 +1188,15 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
     if (mask_ & kTakeRide) {
         Want* hand = find(hand_);
         if (hard || f.s.sleep)
-            clear_take(kTakeRide);
+            clear_take(kTakeRide, hard ? "hard" : "sleep");
         else if (others && (busy || any(kTakeRide, f, now)))
             tail_ = -1;
         else if (others)
-            clear_take(kTakeRide);
+            clear_take(kTakeRide, "empty");
         else if (tail_ < 0)
             tail_ = now + kFetchTailMs;
         else if (now >= tail_ || (!busy && !(hand && able(*hand, kTakeRide, f, now))))
-            clear_take(kTakeRide);
+            clear_take(kTakeRide, now >= tail_ ? "tail" : "hand");
     } else if (others && !hard && !f.s.sleep && (only_takes_ & kTakeRide) && any(kTakeRide, f, now)) {
         set_take(kTakeRide, now, f);
     }
@@ -1189,10 +1220,16 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
                         const Want* w = find(id);
                         return w && able(*w, kTakeWake, f, now);
                     });
-        if ((quiet_ && !form_) || f.s.storage || f.s.netoff || !f.s.radio_ok || f.s.sleep || !left ||
-            (f.s.bt_audio && take(kTakeWake).brought) || now - wake_at_ >= kFetchWakeMs ||
-            (!f.s.idle_long && !busy) || gone)
-            clear_take(kTakeWake);
+        const char* why = (quiet_ && !form_) || f.s.storage || f.s.netoff || !f.s.radio_ok ? "hard"
+                          : f.s.sleep                                                      ? "sleep"
+                          : !left                                                          ? "empty"
+                          : f.s.bt_audio && take(kTakeWake).brought                        ? "bt_audio"
+                          : now - wake_at_ >= kFetchWakeMs                                 ? "time"
+                          : !f.s.idle_long && !busy                                        ? "idle_long"
+                          : gone                                                           ? "no_link"
+                                                                                           : nullptr;
+        if (why)
+            clear_take(kTakeWake, why);
         else if (!form_)
             wait_rule(kTakeWake, now, f);
     }
@@ -1209,13 +1246,16 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
         Take& t = take(kTakePlay);
         bool gone = no_link(kTakePlay, now, f), miss = !t.linked;
         if (f.s.bt_audio && t.brought) {
-            clear_take(kTakePlay);
+            clear_take(kTakePlay, "bt_audio");
             play_took_ = false;
         } else if (hard || (!cw && !kept) || (board::kLpaSleep && f.lpa_drop) ||
                    (t.up_at >= 0 && now - t.up_at >= kFetchAskMs)) {
-            clear_take(kTakePlay);
+            clear_take(kTakePlay, hard                             ? "hard"
+                                  : !cw && !kept                   ? "empty"
+                                  : board::kLpaSleep && f.lpa_drop ? "lpa_drop"
+                                                                   : "time");
         } else if (gone) {
-            clear_take(kTakePlay);
+            clear_take(kTakePlay, "no_link");
             if (miss && o_.scrob)
                 o_.scrob->radio_missed();
         } else {
@@ -1231,8 +1271,9 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
     if (mask_ & kTakeCharge) {
         Take& t = take(kTakeCharge);
         bool gone = no_link(kTakeCharge, now, f), miss = !t.linked;
+        bool empty = f.power && !hard && !any(kTakeCharge, f, now) && !kept;
         if (!f.power) {
-            clear_take(kTakeCharge);
+            clear_take(kTakeCharge, "power");
             Want* w = find(req_.want);
             if (req_.id && (!w || !admits(*w, f, now))) {
                 o_.net->cancel(req_.id);
@@ -1240,10 +1281,10 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
             }
             if (o_.scrob)
                 o_.scrob->radio_missed();
-        } else if (hard || (!any(kTakeCharge, f, now) && !kept) || (f.s.bt_audio && t.brought)) {
-            clear_take(kTakeCharge);
+        } else if (hard || empty || (f.s.bt_audio && t.brought)) {
+            clear_take(kTakeCharge, hard ? "hard" : empty ? "empty" : "bt_audio");
         } else if (gone) {
-            clear_take(kTakeCharge);
+            clear_take(kTakeCharge, "no_link");
             if (miss && o_.scrob)
                 o_.scrob->radio_missed();
         } else {

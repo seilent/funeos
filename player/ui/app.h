@@ -87,6 +87,8 @@ enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter
 enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin, AlbumCol, Apps, Led, Web, Books, Wb };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard, Adjust };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
+constexpr uint8_t kIdleInput = 1, kIdleFinger = 2, kIdleSettle = 4, kIdleOver = 8, kIdleHome = 16, kIdlePage = 32,
+                  kIdleNp = 64, kIdleSaver = 128;
 
 struct WordPath {
     fx x0 = 0, s0 = kOne, x1 = 0, s1 = kOne;
@@ -514,6 +516,7 @@ public:
     bool wifi_busy() const { return wifi_page_.model().up || wifi_page_.model().starting; }
     bool wifi_held() const { return wifi_held_; }
     bool scrob_idle(int64_t now, int64_t quiet_ms) const;
+    uint8_t scrob_idle_terms(int64_t now, int64_t quiet_ms, bool all) const;
     void set_scrob_parked(uint8_t bits, int64_t now);
     static bool wall_known(int64_t wall);
     int wifi_glyph() const { return wifi_glyph_; }

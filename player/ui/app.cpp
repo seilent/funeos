@@ -6668,12 +6668,24 @@ bool App::radio_possible() const
 
 bool App::wall_known(int64_t wall) { return wall_year_ok(wall); }
 
-bool App::scrob_idle(int64_t now, int64_t quiet_ms) const
+bool App::scrob_idle(int64_t now, int64_t quiet_ms) const { return scrob_idle_terms(now, quiet_ms, false) == 0; }
+
+uint8_t App::scrob_idle_terms(int64_t now, int64_t quiet_ms, bool all) const
 {
     if (off_)
-        return true;
-    return now - last_input_ >= quiet_ms && !finger_ && page_settled() && !over_moving_ && !home_moving(now) &&
-           !(phase_ == Phase::Page && !page_idle(top(), now)) && !np_.in_motion(now) && !saver_.visible(now);
+        return 0;
+    uint8_t m = 0;
+    auto busy = [&](bool on, uint8_t bit) {
+        if (on)
+            m |= bit;
+        return on && !all;
+    };
+    if (busy(now - last_input_ < quiet_ms, kIdleInput) || busy(finger_, kIdleFinger) ||
+        busy(!page_settled(), kIdleSettle) || busy(over_moving_, kIdleOver) || busy(home_moving(now), kIdleHome) ||
+        busy(phase_ == Phase::Page && !page_idle(top(), now), kIdlePage) || busy(np_.in_motion(now), kIdleNp))
+        return m;
+    busy(saver_.visible(now), kIdleSaver);
+    return m;
 }
 
 void App::page_hold_tick(int64_t now)

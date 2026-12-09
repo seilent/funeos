@@ -126,6 +126,8 @@ ScrobFacts scrob_facts(const App& app, const LinkServer& link, const NetService*
     f.radio_ok = app.radio_possible();
     f.storage = app.storage_shown();
     f.idle = app.scrob_idle(now, kScrobIdleMs);
+    if (!f.idle && log_info_on())
+        f.idle_terms = app.scrob_idle_terms(now, kScrobIdleMs, true);
     f.idle_long = app.scrob_idle(now, kScrobBringupIdleMs);
     f.mtp = sys && sys->usb_mtp_up();
     const SleepFacts& sf = app.sleep_facts();

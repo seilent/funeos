@@ -207,6 +207,7 @@ private:
         int64_t down = -1, up_at = -1, stuck = -1, retake = -1;
         bool linked = false, waited = false, wait_screen = false, brought = false;
         uint32_t wait_gen = 0;
+        uint8_t terms = 0;
     };
     struct Gate {
         int fails = 0;
@@ -222,7 +223,7 @@ private:
 
     Take& take(uint8_t bit);
     void set_take(uint8_t bit, int64_t now, const FetchFacts& f);
-    void clear_take(uint8_t bit);
+    void clear_take(uint8_t bit, const char* why);
     bool no_link(uint8_t bit, int64_t now, const FetchFacts& f);
     void wait_rule(uint8_t bit, int64_t now, const FetchFacts& f);
     bool retake_ok(uint8_t bit, int64_t now, const FetchFacts& f);

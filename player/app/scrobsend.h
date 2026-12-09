@@ -62,6 +62,7 @@ struct ScrobFacts {
     bool defer = false, reader = false, card_peer = false;
     bool up = false, radio_busy = false, netoff = false, radio_ok = false, storage = false;
     bool idle = false, idle_long = false, mtp = false, sleep = false, ring = true, bt_audio = false, fetch = false;
+    uint8_t idle_terms = 0;
     int battery = -1;
 };
 

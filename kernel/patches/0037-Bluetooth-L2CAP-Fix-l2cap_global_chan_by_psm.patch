@@ -1,0 +1,26 @@
+From: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+Date: Mon, 31 Oct 2022 16:10:33 -0700
+Subject: [PATCH] Bluetooth: L2CAP: Fix l2cap_global_chan_by_psm
+
+l2cap_global_chan_by_psm skips fixed channels, which no PSM is meant to
+reach.
+
+CVE: none of its own, upstream sent it with the CVE-2022-42896 fix (0036)
+Upstream: f937b758a188d6fd328a81367087eddbb2fce50f
+Taken from: linux-cip linux-4.4.y-cip
+ b33c67cedef3dd112f7cde909306bf217571194a (v4.4-st37)
+Dropped: none
+Changes: none, the hunk at this tree's line numbers
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -1754,7 +1754,7 @@ static struct l2cap_chan *l2cap_global_chan_by_psm(int state, __le16 psm,
+ 		if (link_type == LE_LINK && c->src_type == BDADDR_BREDR)
+ 			continue;
+ 
+-		if (c->psm == psm) {
++		if (c->chan_type != L2CAP_CHAN_FIXED && c->psm == psm) {
+ 			int src_match, dst_match;
+ 			int src_any, dst_any;
+ 

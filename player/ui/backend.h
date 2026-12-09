@@ -33,7 +33,7 @@ enum class Warm : uint8_t { Rest, Press, Move, Ahead };
 constexpr int kWarmOwners = (int)Warm::Ahead + 1;
 constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest};
 
-enum class WarmBy : uint8_t { HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages };
+enum class WarmBy : uint8_t { HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan };
 
 struct FrameHooks {
     virtual ~FrameHooks() = default;

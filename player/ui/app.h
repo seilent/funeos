@@ -932,8 +932,9 @@ public:
                               kOverGridBand = kOverThumb + 1, kOverPanelBand = kOverGridBand + 3,
                               kOverToastQuad = kOverPanelBand + 3, kOverToastGlow = kOverPanelBand + 4,
                               kOverSearch = kOverToastGlow + 1, kOverGridB = kOverSearch + 1,
-                              kOverGridBBand = kOverGridB + 1;
-    static_assert(op_ids(OpFamily::Overlay).has(kOverGridBBand + 2), "the overlay ops fit the overlay op block");
+                              kOverGridBBand = kOverGridB + 1, kOverFan = kOverGridBBand + 3;
+    static_assert(op_ids(OpFamily::Overlay).has(kOverFan + Keyboard::kFanOps - 1),
+                  "the overlay ops fit the overlay op block");
     static_assert(op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::Np)) &&
                       op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::Move)) &&
                       op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::MoveBands)) &&
@@ -3000,6 +3001,8 @@ private:
 #endif
     void prep_tick();
     void home_rest_warm();
+    void kbd_warm();
+    void kbd_snap(Canvas& c, int64_t now);
     void press_zoom_tick(int64_t spare);
     void press_home_tick(bool clock, int64_t t0, int64_t budget);
     void press_start(int64_t now);
@@ -3231,6 +3234,11 @@ private:
     JumpLook jump_look(int64_t e) const;
     PanelLook kb_look(int64_t e) const;
     void overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done);
+    bool kbd_owed(int64_t now) const
+    {
+        return over_ == Over::Keyboard && (kbd_.fan_moving(now) || kbd_.fan_look(now).on != kbd_fan_ ||
+                                           kbd_.fan_owed() || kbd_.fan_behind());
+    }
     void pull_ops(Frame& f, const PullDown& pd, int64_t now);
     void over_tail_ops(Frame& f, bool toast, int64_t now);
     void over_show(Presenter& p, int64_t now, Rect clip = kScreen);
@@ -4318,6 +4326,7 @@ private:
     Menu menu_;
     JumpGrid jump_;
     Keyboard kbd_;
+    bool kbd_fan_ = false, kbd_warmed_ = false;
     bool dev_kbd_ = false;
     Rect layer_bounds_;
     std::shared_ptr<const Snapshot> pending_;
@@ -4969,10 +4978,7 @@ private:
         bool layer(uint16_t id, LayerRef& r) const override;
         bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
         bool paint(const Op& o, Canvas& c) const override;
-        bool extent(uint16_t id, PaintedExt& e) const override
-        {
-            return app->jump_extent(id, e) || app->toast_src_.extent(id, e);
-        }
+        bool extent(uint16_t id, PaintedExt& e) const override;
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
         bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
         int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override;

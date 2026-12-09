@@ -10528,6 +10528,7 @@ void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool
     }
     if (kbd_.active()) {
         kbd_.render(c, fonts_, hide_focus);
+        kbd_snap(c, now);
         return;
     }
     if (saver_.shown() && !under && saver_.mv()) {
@@ -26050,6 +26051,7 @@ void App::tick_at(int64_t now)
         edge_arm(now);
     prep_tick();
     home_rest_warm();
+    kbd_warm();
     fonts_.begin_frame(kGlyphCap);
     lend_planes();
     backend_.rest_step(rest_tick_ ? band_spare() : 0);
@@ -29472,7 +29474,7 @@ const char* App::animating_term(bool pan) const
         return "(storage_ && storage_form() != storage_form_) || (check_play_ && sy...";
     if (over_ != Over::None)
         return (over_moving_ || over_dirty_ || over_show_ || over_press_ || (over_ == Over::Jump && deco_dirty_) ||
-               menu_moving(now_) || over_thumb_fading(now_) ||
+               menu_moving(now_) || over_thumb_fading(now_) || kbd_owed(now_) ||
                (over_ == Over::Sheet && sheet_.lyrics && phase_ == Phase::Np && np_.animating(now_)) ||
                (bar_over() && look_due(now_)))
                    ? "over_ != Over::None: over_moving_ || over_dirty_ || over_show_ || o..."
@@ -29609,7 +29611,7 @@ const char* App::motion_term() const
         return "pulldown";
     if (over_ == Over::Adjust && adj_hud_.moving(now_))
         return "adjust";
-    if (over_ != Over::None && (over_moving_ || menu_moving(now_) || over_thumb_fading(now_)))
+    if (over_ != Over::None && (over_moving_ || menu_moving(now_) || over_thumb_fading(now_) || kbd_owed(now_)))
         return "overlay";
     if (bar_over() && nav_moving(now_))
         return "nav bar";
@@ -40994,7 +40996,7 @@ Rect App::over_render(LayerBuf& b, int64_t now)
 {
     Canvas lc = layer_canvas(b);
     if (over_ == Over::Keyboard) {
-        kbd_.render(lc, fonts_, false, toast_.visible(now));
+        kbd_.render_layer(lc, fonts_, toast_.visible(now));
         return kScreen;
     }
     return menu_.render(lc, fonts_, now, false);
@@ -41012,10 +41014,13 @@ Toast::Place App::toast_place(int64_t now) const
 namespace {
 
 constexpr uint16_t kOvPage = 64, kOvLayer = 65, kOvCover = 66, kOvGround = 67, kOvParts = 68, kOvThumb = 72,
-                   kOvGridA = 73, kOvGridB = 74;
+                   kOvGridA = 73, kOvGridB = 74, kOvFan = 75, kOvRing = 76;
 
-static_assert(layer_in(LayerBlock::Overlay, kOvPage) && layer_in(LayerBlock::Overlay, kOvGridB) && kOvParts < kOvThumb,
+static_assert(layer_in(LayerBlock::Overlay, kOvPage) && layer_in(LayerBlock::Overlay, kOvRing) &&
+                  kOvParts < kOvThumb && kOvGridB < kOvFan && kOvFan + 1 == kOvRing,
               "the overlay layer ids sit in the Overlay block");
+
+int fan_sheet(uint16_t id) { return id == kOvFan || id == kOvRing ? id - kOvFan : -1; }
 
 }
 
@@ -41028,14 +41033,64 @@ bool App::OverSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 
 int App::OverSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const
 {
-    return id == kOvParts ? app->jparts_log_.bands(v0, v1, out, cap, true) : -1;
+    if (id == kOvParts)
+        return app->jparts_log_.bands(v0, v1, out, cap, true);
+    int k = fan_sheet(id);
+    return k >= 0 ? app->kbd_.fan_damage(k, v0, v1, out, cap) : -1;
+}
+
+bool App::OverSrc::extent(uint16_t id, PaintedExt& e) const
+{
+    int k = fan_sheet(id);
+    if (k < 0)
+        return app->jump_extent(id, e) || app->toast_src_.extent(id, e);
+    if (!app->kbd_.fan_cov(k))
+        return false;
+    Surface v = Keyboard::fan_view(k);
+    e.r = {0, 0, v.w, v.h};
+    e.version = app->kbd_.fan_seq(k);
+    e.bind = PaintedBind::Twin;
+    e.fmt = PaintedFmt::Cover;
+    return true;
 }
 
 Painted App::OverSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const
 {
     if (id == kOvGridA || id == kOvGridB)
         return app->jump_content(id, v, c, ox, oy, a);
-    return app->toast_src_.content(id, v, c, ox, oy, a);
+    int k = fan_sheet(id);
+    if (k < 0)
+        return app->toast_src_.content(id, v, c, ox, oy, a);
+    const uint8_t* m = app->kbd_.fan_cov(k);
+    if (!m || v != app->kbd_.fan_seq(k))
+        return Painted::Gone;
+    Surface s = Keyboard::fan_view(k);
+    c.coverage(m, s.w, s.h, ox, oy, kWhite, a);
+    return Painted::Done;
+}
+
+void App::kbd_warm()
+{
+    bool on = over_ == Over::Keyboard;
+    if (!on && !kbd_warmed_)
+        return;
+    kbd_warmed_ = on;
+    const uint16_t ids[] = {kOvFan, kOvRing};
+    fd::Warm owner = kbd_.fan_ahead() ? fd::Warm::Ahead : fd::Warm::Rest;
+    backend_.warm_layers(WarmBy::Fan, owner, &over_src_, ids, on ? 1 + kbd_.fan_ringed() : 0);
+}
+
+void App::kbd_snap(Canvas& c, int64_t now)
+{
+    KbFanLook l = kbd_.fan_look(now);
+    if (!l.on)
+        return;
+    kbd_.fan_prep(fonts_);
+    l.ground = kOne;
+    Frame f;
+    f.reset(kbd_.ground(), "kbd", (int)phase_, (int)over_, kFrameFull);
+    kbd_.fan_ops(f, l, kOverFan, kOvFan, kOvRing);
+    frame_draw(f, c, over_src_, backend_.scratch());
 }
 
 bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
@@ -41079,6 +41134,14 @@ bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
         r.gen = app->jparts_ver_;
         r.bind = LayerBind::Live;
         return true;
+    }
+    if (int k = fan_sheet(id); k >= 0) {
+        r.s = Keyboard::fan_view(k);
+        r.mask = app->kbd_.fan_cov(k);
+        r.gen = app->kbd_.fan_seq(k);
+        r.fmt = LayerFmt::Cover;
+        r.keyed = false;
+        return r.mask != nullptr;
     }
     if (id != kOvLayer && id != kOvCover)
         return false;
@@ -41194,6 +41257,14 @@ void App::over_tail_ops(Frame& f, bool toast, int64_t now)
 
 void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
 {
+    if (over_ == Over::Keyboard && kbd_.fan_look(now).on != kbd_fan_) {
+        kbd_fan_ = !kbd_fan_;
+        over_dirty_ = true;
+    }
+    if (over_ == Over::Keyboard && kbd_.fan())
+        over_dirty_ = false;
+    if (over_ == Over::Keyboard && (kbd_.fan_behind() || kbd_.fan_owed()))
+        kbd_.fan_prep(fonts_);
     overlay_layer(now);
     if (over_ == Over::Sheet && swap_at_ == over_start_ && menu_.panel_h() != swap_h_)
         over_risen_ = over_start_;
@@ -41285,7 +41356,10 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         Rect kr{0, 0, kPortraitW, std::min(b, kPortraitH - kdy)};
         over_panel_ = Rect{0, 0, kPortraitW, b};
         over_need_ = kr.empty() ? 0 : kr.y1;
-        quad(kOverPanel, kOvLayer, Rect{0, 0, kPortraitW, b}, Xform::at(0, fx_int(kdy)), alpha256(l.alpha));
+        if (kbd_fan_)
+            fill(kOverPanel, Rect{0, 0, kPortraitW, b}, kbd_.ground(), 256);
+        else
+            quad(kOverPanel, kOvLayer, Rect{0, 0, kPortraitW, b}, Xform::at(0, fx_int(kdy)), alpha256(l.alpha));
     } else if (over_ == Over::Dialog || over_ == Over::Guard) {
         bool back = over_closing_ && back_ms_ >= 0;
         fx t = progress(e, back ? ms(tok::motion_dialogHide) : dur);
@@ -41367,6 +41441,8 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
                  alpha256(fx_mul(th.a, l.alpha)));
     }
     over_tail_ops(f, toast, now);
+    if (over_ == Over::Keyboard && kbd_fan_)
+        kbd_.fan_ops(f, kbd_.fan_look(now), kOverFan, kOvFan, kOvRing);
 }
 
 void App::pull_ops(Frame& f, const PullDown& pd, int64_t now)
@@ -42425,7 +42501,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
         over_show(p, now, d);
         return;
     }
-    if (over_dirty_ || over_show_ || over_press_ || toast || menu_moving(now)) {
+    if (over_dirty_ || over_show_ || over_press_ || toast || menu_moving(now) || kbd_owed(now)) {
         if (toasted) {
             if (dlg)
                 hold_drawn_ = up;

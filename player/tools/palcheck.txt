@@ -60,6 +60,7 @@ ui/app.cpp|mip_build(r.cov.data(), (size_t)r.w, area, kWhite, r.l1);|1
 ui/app.cpp|r.layer = {mip_cover(r.cov.data(), (size_t)r.w, area, kWhite, &r.b0), mip_view(r.l1)};|1
 ui/app.cpp|m.tile.mem.assign((size_t)grid * grid, LiveF::pack(tok::color_tile));|1
 ui/app.cpp|q->rgb = kWhite;|2
+ui/app.cpp|c.coverage(m, s.w, s.h, ox, oy, kWhite, a);|1
 ui/app.cpp|fill(kOverThumb, Rect{th.r.x0, th.r.y0 + l.dy, th.r.x1, th.r.y1 + l.dy}, kWhite,|1
 ui/app.cpp|o->rgb = tok::color_black;|2
 ui/app.cpp|c.blend(Rect{0, 0, w, h}, kWhite, alpha256(th.a));|1

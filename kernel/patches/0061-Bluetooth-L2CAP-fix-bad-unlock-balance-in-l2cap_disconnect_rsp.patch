@@ -1,0 +1,27 @@
+From: Min Li <lm0963hack@gmail.com>
+Date: Mon, 17 Apr 2023 10:27:54 +0800
+Subject: [PATCH] Bluetooth: L2CAP: fix "bad unlock balance" in
+ l2cap_disconnect_rsp
+
+l2cap_disconnect_rsp no longer unlocks conn->chan_lock, which it does not
+hold, when the lookup finds no channel.
+
+CVE: none named by the source
+Upstream: 25e97f7b1866e6b8503be349eeea44bb52d661ce
+Taken from: linux-cip linux-4.4.y-cip
+ 56e18c51b6cedad27b25a52bb5d4da27e597a819 (v4.4-st41)
+Dropped: none
+Changes: none, the hunk at this tree's line numbers
+Needs: 0060
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -4399,7 +4399,6 @@ static inline int l2cap_disconnect_rsp(struct l2cap_conn *conn,
+ 
+ 	chan = l2cap_get_chan_by_scid(conn, scid);
+ 	if (!chan) {
+-		mutex_unlock(&conn->chan_lock);
+ 		return 0;
+ 	}
+ 

@@ -76,6 +76,20 @@ constexpr int64_t kLinkIndexGapMs = 16;
 constexpr size_t kLinkNameBytes = 64;
 
 enum class LinkClass : uint8_t { bt, dev, web };
+
+inline LogBy link_by(LinkClass c)
+{
+    switch (c) {
+    case LinkClass::bt:
+        return LogBy::Phone;
+    case LinkClass::dev:
+        return LogBy::Dev;
+    case LinkClass::web:
+        return LogBy::Web;
+    }
+    return LogBy::Unknown;
+}
+
 enum class LinkSlot : uint8_t { None, Rest, Saver };
 
 class App;

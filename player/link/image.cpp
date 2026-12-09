@@ -114,7 +114,7 @@ void LinkServer::image(Peer& p, LinkCommand& c, int64_t now)
     }
     PushJob j;
     j.id = ++req_;
-    j.by = p.cls == LinkClass::dev ? LogBy::Dev : p.cls == LinkClass::bt ? LogBy::Phone : LogBy::Unit;
+    j.by = link_by(p.cls);
     switch (c.type) {
     case m::IMG_BEGIN:
         if (!c.body.has("name") || !c.body.has("total") || !c.body.has("crc") || !c.body.has("kind")) {

@@ -126,7 +126,7 @@ void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
     LrcJob j;
     j.kind = put ? LrcJob::Put : LrcJob::Del;
     j.id = ++req_;
-    j.by = p.cls == LinkClass::dev ? LogBy::Dev : p.cls == LinkClass::bt ? LogBy::Phone : LogBy::Unit;
+    j.by = link_by(p.cls);
     j.snap = snap;
     j.tracks.push_back(t);
     if (doc) {
@@ -658,9 +658,7 @@ void LinkServer::lyr_offset(Peer& p, LinkCommand& c, int64_t now)
         return;
     }
     if (set)
-        app_.set_lyric_offset(
-            t, (int32_t)ms, true, now,
-            p.cls == LinkClass::dev ? LogBy::Dev : p.cls == LinkClass::bt ? LogBy::Phone : LogBy::Unit);
+        app_.set_lyric_offset(t, (int32_t)ms, true, now, link_by(p.cls));
     LinkWriter w;
     if (int32_t v = app_.lyric_offset(snap->track(t).id))
         w.i32(proto::tag::LYR_OFFSET_reply::ms, v);

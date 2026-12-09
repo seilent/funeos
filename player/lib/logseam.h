@@ -28,7 +28,7 @@ enum class LogKind : uint8_t {
     PlRow
 };
 
-enum class LogBy : uint8_t { Unknown, Phone, Unit, Service, Dev };
+enum class LogBy : uint8_t { Unknown, Phone, Unit, Service, Dev, Web };
 enum class LogState : uint8_t { Ok, Pending, Full, NotReady };
 enum class LogPut : uint8_t { Stored, Older, Held, Bad, Full, NotReady };
 

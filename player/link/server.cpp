@@ -1913,7 +1913,7 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
     LinkResult res;
     uint64_t made = 0;
     bool web = p.cls == LinkClass::web;
-    LogBy by = p.cls == LinkClass::dev ? LogBy::Dev : p.cls == LinkClass::bt ? LogBy::Phone : LogBy::Unit;
+    LogBy by = link_by(p.cls);
     app_.eq_store().set_by(by);
     if (!p.refused && c.type == m::SET)
         code = c.body.has("text") ? app_.link_set(c.body.str("text"), kept, refused, now, web, rich(p), by)
@@ -2567,9 +2567,8 @@ LinkResult LinkServer::qp_pin(Peer& p, const LinkCommand& c, int64_t now)
     uint32_t cur = snap_rev();
     log_info("funeos: companion QP_PIN kind %u on %u snapRev %lld of %u\n", (unsigned)c.body.u("kind"),
              (unsigned)c.body.u("on"), snap == UINT64_MAX ? -1ll : (long long)snap, cur);
-    LinkResult r =
-        app_.link_pin((uint8_t)c.body.u("kind"), c.body.str("key"), c.body.u("on") != 0, snap == cur, pages_bit(p),
-                      p.cls == LinkClass::dev ? LogBy::Dev : p.cls == LinkClass::bt ? LogBy::Phone : LogBy::Unit);
+    LinkResult r = app_.link_pin((uint8_t)c.body.u("kind"), c.body.str("key"), c.body.u("on") != 0, snap == cur,
+                                 pages_bit(p), link_by(p.cls));
     if (r.code)
         return r;
     LinkWriter w;

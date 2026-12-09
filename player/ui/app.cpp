@@ -26830,6 +26830,8 @@ void App::tick_at(int64_t now)
         warm_pass(warm_idle_, true);
     } else if (icon_due() && quiet)
         icon_step();
+    else if (np_touch_due() && quiet)
+        np_touch();
     peek_swap(now, false);
     fonts_.set_copy_hold(copy_hold());
     fonts_ui(now);
@@ -27559,7 +27561,7 @@ int64_t App::wake_step() const
     if (lock_warm_due_ && !black_pending_)
         take(now_ + 1);
     take(sprite_wake_);
-    if (icon_due() || warm_idle_due() || ahead_wait_)
+    if (icon_due() || warm_idle_due() || ahead_wait_ || np_touch_due())
         take(std::max(now_ + 16, last_input_ + kPrebuildMs));
     if (ahead_due_ >= 0)
         take(ahead_due_);
@@ -34078,6 +34080,23 @@ bool App::np_land_held(int64_t at)
 bool App::np_ops_gate() const
 {
     return gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && np_.by_ops() && !(nav_on() && !stack_.empty());
+}
+
+bool App::np_touch_due() const
+{
+    return !np_touched_ && pane_diffs() && !animating(false) && fonts_.faces_ready();
+}
+
+void App::np_touch()
+{
+    np_touched_ = true;
+    for (uint16_t id : kNpRestLayers) {
+        PaintedExt e;
+        bool text = id == kNpText0 || id == kNpText0 + 1;
+        if (!np_.np_extent(id, e) && !(text && np_.np_extent((uint16_t)(kNpText0 + (id == kNpText0)), e)))
+            e.r = id == kNpGlow ? np_.glow_box() : Rect{};
+        backend_.touch(np_rest_src_, id, e);
+    }
 }
 
 bool App::np_land_gate() const

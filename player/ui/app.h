@@ -3765,6 +3765,8 @@ private:
     bool np_exit_wait() const;
     bool np_exit_held(bool pend, int64_t& asked, int64_t now, const char* what);
     bool np_ops_gate() const;
+    bool np_touch_due() const;
+    void np_touch();
     bool nav_ready();
     void nav_land();
     int64_t ahead_left(uint64_t sent) const;
@@ -3853,6 +3855,8 @@ private:
     void gpu_ahead(Presenter& p);
     void menu_scratch();
 #else
+    static constexpr bool np_touch_due() { return false; }
+    static constexpr void np_touch() {}
     void menu_scratch() { layer1_gen_++; }
     static constexpr bool np_exit_held(bool, int64_t&, int64_t, const char*) { return false; }
     static constexpr bool np_land_held(int64_t) { return false; }
@@ -6214,7 +6218,7 @@ private:
     int held_key_ = 0, held_ticks_ = 0;
     GlHeld held_last_;
     const char* held_label_ = "";
-    bool held_owed_ = false;
+    bool held_owed_ = false, np_touched_ = false;
     int64_t ahead_cap_ = -1, ahead_painted_ = 0, hold_take_ = 0;
     uint64_t ahead_sent_ = 0;
 #endif

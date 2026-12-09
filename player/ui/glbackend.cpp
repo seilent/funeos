@@ -755,6 +755,25 @@ bool GlBackend::sampled(int key) const
     return true;
 }
 
+void GlBackend::touch(const FrameSources& src, uint16_t layer, const PaintedExt& e)
+{
+    int key = painted_key(layer);
+    if (!open_ || !key || key >= (int)paint_.size() || e.r.empty())
+        return;
+    int w = e.r.x1 - e.r.x0, h = e.r.y1 - e.r.y0;
+    PaintRec& r = paint_[(size_t)key];
+    GpuKind kind = gpu_key_def(key).kind;
+    if (kind == GpuKind::Scratch) {
+        Layer& sc = scratch_[(size_t)gpu_key_def(key).cls];
+        if (sc.buf.w != w || sc.buf.h != h)
+            sc = Layer(w, h);
+    } else if (kind == GpuKind::Painted && !r.known && r.dw() == 0) {
+        int64_t budget = 0, left = 0;
+        r.e = e;
+        paint_twin(key, r, src, budget, left);
+    }
+}
+
 void GlBackend::pin(const uint16_t* keys, int n)
 {
     if (pins_.size() == (size_t)n && std::equal(pins_.begin(), pins_.end(), keys))

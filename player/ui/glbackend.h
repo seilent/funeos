@@ -585,6 +585,7 @@ public:
     void masters_ahead(const FrameSources& src, int64_t& budget);
     void master_ink(int key);
     void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget, bool both = false);
+    void touch(const FrameSources& src, uint16_t layer, const PaintedExt& e);
     void pin(const uint16_t* keys, int n);
     bool span_post();
     void pack_near(int key) { pack_hint_ = key; }

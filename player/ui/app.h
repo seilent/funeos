@@ -3408,9 +3408,6 @@ private:
         bool rects(uint16_t id, const Rect*& out, int& n) const override;
         bool extent(uint16_t id, PaintedExt& e) const override;
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
-#ifdef FD_GL
-        bool retained(const Op& o, RetainedOps& out) const override;
-#endif
     };
     struct QpWin {
         int base = 0, dir = 1, turn = 0;
@@ -3425,6 +3422,7 @@ private:
     void qp_page_owe(int p);
     void qp_page_tick();
     void qp_window();
+    int qp_front_pages(int* pages, uint32_t* vers, bool* waits = nullptr) const;
     struct AppSrc : FrameSources {
         const App& app;
         const FrameSources& ops;
@@ -3664,9 +3662,7 @@ private:
     int64_t gpu_ahead_room() const;
     void gpu_tile_glows(int64_t now);
     bool tile_glow_rest_shape(int& item, GlowRec& g, std::vector<Rect>& holes) const;
-    uint64_t tile_glow_key(const GlowRec& g, const std::vector<Rect>& holes) const;
     void tile_glow_paint(int gi, int item, const GlowRec& g, const std::vector<Rect>& holes, uint64_t key);
-    int tile_glow_slot(int item, int other, int used) const;
     bool tile_glow_owed() const;
     bool qp_panel_owed() const;
     bool gpu_tile_glow_rest();
@@ -3696,9 +3692,6 @@ private:
     int gpu_rest_rows(int s) const;
     bool gpu_rest_ready(int s, bool l0 = true) const;
     bool gpu_rest_held(int s) const;
-    bool qp_front_ready() const;
-    enum class QpForm : uint8_t { None, Rest, Moving };
-    QpForm qp_form() const;
     bool ring_rest_owed() const;
     bool menu_l0_now() const;
     bool pan_ring_rest();
@@ -5081,7 +5074,6 @@ private:
     bool gpu_bad_ = false, gpu_live_ = false, menu_master_ = true, shot_gpu_off_ = false, up_probe_on_ = false;
     bool fold_on_ = true;
     const FrameSources* gpu_show_src_ = nullptr;
-    QpForm qp_form_ = QpForm::None;
     struct UpProbe {
         int64_t render_ns = 0, upload_ns = 0, bytes = 0;
     };
@@ -5095,7 +5087,6 @@ private:
     uint32_t gpu_mark_ver_ = 0;
     bool gpu_mark_set_ = false;
     GpuLayer gpu_tile_glow_[2], gpu_panel_, gpu_ovpage_;
-    mutable std::vector<Rect> tile_holes_;
     std::vector<Rect> tile_at_;
     uint64_t tile_glow_sig_[2] = {};
     GpuLayer gpu_mv_[(int)gl::RowTail - (int)gl::TileGlow1];
@@ -5515,6 +5506,12 @@ private:
     std::vector<uint8_t> qp_owed_;
     uint64_t qp_redo_base_ = 0;
     bool qp_warm_on_ = false;
+    struct QpDrawn {
+        int page = -1;
+        uint32_t ver = 0;
+    } qp_drawn_[kQpPageIds];
+    bool qp_pending_ = false;
+    mutable std::vector<Rect> tile_holes_;
     std::vector<Rec> paint_recs_;
     uint32_t peek_ver_ = 0, mark_ver_ = 0;
     std::vector<uint32_t> item_ver_;

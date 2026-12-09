@@ -4114,17 +4114,6 @@ bool App::gpu_rest_held(int s) const
     return backend_.pan_rows(s) >= gpu_rest_rows(s) && backend_.held(s + 1, (uint32_t)s + 1, backend_.pan_version(s));
 }
 
-bool App::qp_front_ready() const
-{
-    bool rest = qp_ready(false) && qp_.pan_view().focus < 0 && qp_.visible_pos() == qp_.offset();
-    return (qp_ready(true) || rest) && gpu_rest_held(0);
-}
-
-App::QpForm App::qp_form() const
-{
-    return gpu_p_ && !qp_.scrolling() && qp_front_ready() ? QpForm::Rest : QpForm::None;
-}
-
 bool App::ring_rest_owed() const
 {
     return pan_ring_on_ &&
@@ -26065,6 +26054,15 @@ void App::tick_at(int64_t now)
     lend_planes();
     backend_.rest_step(rest_tick_ ? band_spare() : 0);
     lend_back();
+    if (phase_ != Phase::Home || !qp_front_ || pan_moving_ || pan_drag_ || off_ || saver_shown() || lock_shown_ ||
+        over_ != Over::None) {
+        qp_pending_ = false;
+    } else if (qp_pending_) {
+        int pages[2] = {};
+        uint32_t vers[2] = {};
+        for (int i = 0, n = qp_front_pages(pages, vers); i < n; i++)
+            front_dirty_ = front_dirty_ || qp_drawn_[(size_t)(pages[i] % kQpPageIds)].ver != vers[i];
+    }
     if constexpr (board::kTilePrewarm)
         if (!prewarmed_ && hub_.library() && page_settled() && !animating(false) && now - last_input_ >= kQuietMs) {
             prewarmed_ = true;
@@ -29988,8 +29986,31 @@ Rect App::draw_home(int64_t now, Presenter& p)
 namespace {
 
 constexpr uint16_t kOpPeek = 1, kOpMark = 2, kOpCut = 3, kOpRing = 4, kOpMenu = 5, kOpQp = 6, kOpCutFill = 7,
-                   kOpHome = 8, kOpHalo = 9, kOpToast = 10, kOpTileGlow = 13, kOpDisc = 15, kOpItem = 16, kOpGlow = 50;
+                   kOpHome = 8, kOpHalo = 9, kOpToast = 10, kOpTileGlow = 13, kOpDisc = 15, kOpItem = 16,
+                   kOpQpPage = 34, kOpGlow = 50;
 constexpr int kHomeRects = 40;
+
+static_assert(kOpQpPage >= kOpItem + layer_ids(LayerBlock::HomeItems).count && kOpQpPage + 2 * kQpPageIds <= kOpGlow &&
+                  op_ids(OpFamily::HomeItems).has(kOpQpPage) &&
+                  op_ids(OpFamily::HomeItems).has(kOpQpPage + 2 * kQpPageIds - 1),
+              "the Quickplay page ops sit in the HomeItems op block between the items and the glows");
+
+Rect moved_by(Rect r, int dy) { return {r.x0, r.y0 + dy, r.x1, r.y1 + dy}; }
+
+Rect tile_glow_box(const GlowRec& g) { return g.r.grow(tile_glow_reach()); }
+
+uint64_t tile_glow_key(const GlowRec& g, const std::vector<Rect>& holes)
+{
+    Rect box = tile_glow_box(g);
+    int sig[6] = {g.r.x0, g.r.y0, g.r.x1, g.r.y1, g.src, g.hole};
+    uint64_t key = hash64(std::string_view((const char*)sig, sizeof sig));
+    for (const Rect& o : holes)
+        if (!o.intersect(box).empty()) {
+            int q[4] = {o.x0, o.y0, o.x1, o.y1};
+            key = hash64(std::string_view((const char*)q, sizeof q), key);
+        }
+    return key;
+}
 
 static_assert(kOpToast + 2 < kOpItem && op_ids(OpFamily::Home).has(kOpToast + 2),
               "the Home toast fill, text and glow ops sit in the Home op block below the items");
@@ -30285,6 +30306,28 @@ void App::qp_window()
     qp_win_.base = std::clamp(qp_win_.dir > 0 ? first - 2 : last - 5, 0, std::max(0, pages - (int)kQpPageIds));
 }
 
+int App::qp_front_pages(int* pages, uint32_t* vers, bool* waits) const
+{
+    int np = qp_pages(), n = 0;
+    if (waits)
+        *waits = false;
+    if (np <= 0)
+        return 0;
+    int top = qp_view_top(), first = std::clamp(top < 0 ? 0 : top / kPortraitH, 0, np - 1),
+        last = std::clamp((top + kPortraitH - 1) / kPortraitH, first, np - 1);
+    for (int p = first; p <= last && n < 2; p++, n++) {
+        const QpDrawn& d = qp_drawn_[(size_t)(p % kQpPageIds)];
+        uint16_t id = (uint16_t)(kQpPage0 + p % kQpPageIds);
+        uint32_t cur = qp_page_ver(p), old = d.page == p ? d.ver : 0;
+        bool back = old && old != cur && !backend_.layer_whole(id, cur) && backend_.layer_whole(id, old);
+        pages[n] = p;
+        vers[n] = back ? old : cur;
+        if (waits)
+            *waits = *waits || back;
+    }
+    return n;
+}
+
 bool App::HomeSrc::extent(uint16_t id, PaintedExt& e) const
 {
     const App& a = *app;
@@ -30397,56 +30440,6 @@ Painted App::HomeSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
 }
 
 #ifdef FD_GL
-bool App::HomeSrc::retained(const Op& o, RetainedOps& out) const
-{
-    const App& a = *app;
-    auto quad = [&](uint16_t layer, const GpuLayer& l, Xform xf, int alpha, Rect clip) {
-        Op* q = out.add(OpKind::Quad);
-        if (!q)
-            return false;
-        q->layer = layer;
-        q->rgb = kWhite;
-        q->src = l.at;
-        q->xf = xf;
-        q->a = alpha;
-        q->clip = clip;
-        q->version = l.ver;
-        return true;
-    };
-    if (o.id == kOpQp && o.layer == 0) {
-        if (a.qp_form_ != QpForm::Rest)
-            return false;
-        Rect panel = a.qp_.panel(), menu = projected_bounds(kScreen, menu_projection(kOne)).intersect(kScreen);
-        int split = std::clamp(menu.empty() ? panel.x1 : menu.x0, panel.x0, panel.x1);
-        for (int k = 0; k < 2; k++) {
-            Rect c = o.clip.intersect(k ? Rect{split, 0, kPortraitW, kPortraitH} : Rect{0, 0, split, kPortraitH});
-            if (c.empty())
-                continue;
-            Op* q = out.add(OpKind::Quad);
-            if (!q)
-                return false;
-            q->layer = kLayerQp;
-            q->src = panel;
-            q->xf = Xform::of(qp_projection(kOne));
-            q->a = 256;
-            q->sample = Sample::Nearest;
-            q->blend = k ? Blend::Over : Blend::Ground;
-            q->clip = c;
-            q->version = a.backend_.pan_version(0);
-        }
-        for (int g = 0; g < 2; g++) {
-            const GpuLayer& gw = a.gpu_tile_glow_[g];
-            if (!gw.painted || gw.zoom <= 0)
-                continue;
-            if (!quad((uint16_t)(kLayerTileGlow + g), gw, Xform::of(qp_projection(kOne)),
-                      alpha256(fx_mul(tok::tileGlowAlpha, gw.zoom)), o.clip))
-                return false;
-        }
-        return true;
-    }
-    return false;
-}
-
 bool App::Twins::source(const Op& o, GlSrc& s) const
 {
     if (layer_in(LayerBlock::Home, o.layer) || layer_in(LayerBlock::HomeItems, o.layer))
@@ -30498,10 +30491,6 @@ int App::Twins::refused(const Op& o) const
     const FrameSources* s = a.gpu_show_src_;
     if (s == &a.np_rest_src_)
         return a.np_.np_refused(o);
-    if (s != &a.home_src_ || o.kind != OpKind::Quad)
-        return 0;
-    if (o.id == kOpQp && o.layer == 0)
-        return a.qp_form_ == QpForm::None && !a.qp_.pressed_tile() && !a.qp_.tile_moving(a.now_) ? 1 : 0;
     return 0;
 }
 
@@ -30510,8 +30499,6 @@ bool App::Twins::unready(const Op& o) const
     const App& a = *app;
     if (a.gpu_show_src_ != &a.home_src_ || o.kind != OpKind::Quad)
         return false;
-    if (o.layer == 0)
-        return o.id == kOpQp && a.qp_form_ == QpForm::None;
     int s = home_pan_slot(o.layer, o.level);
     return s >= 0 && a.backend_.pan_tex(s).w <= 0;
 }
@@ -31010,6 +30997,8 @@ bool App::home_source(const Op& o, uint16_t layer, GlSrc& s) const
         if (!l->painted || l->over || !a.gpu_p_)
             return false;
         s = GlSrc{(uint32_t)role, 0, 0, l->t.w, l->t.h, l->t.x0, l->t.y0, 1, GlFmt::Premul};
+        if (layer == kLayerTileGlow || layer == kLayerTileGlow + 1)
+            s.y0 -= a.qp_view_top();
         uint32_t key = gpu_key((uint16_t)role, *l);
         if (!a.backend_.held(role, key, l->ver)) {
             s.stale = a.backend_.whole(role, key);
@@ -31125,7 +31114,7 @@ void App::pan_glow_ops(Frame& f)
             return;
         o->layer = (uint16_t)(kLayerTileGlow + g);
         o->rgb = kWhite;
-        o->src = l.at;
+        o->src = moved_by(l.at, -qp_view_top());
         o->xf = xf;
         o->a = alpha256(fx_mul(tok::tileGlowAlpha, l.zoom)) * a >> 8;
         o->clip = clip;
@@ -31137,44 +31126,24 @@ void App::gpu_tile_glows(int64_t now)
 {
     Scope scope(Fit::Kept, "qp");
     const PressSlots& ps = qp_.presses();
-    int items[2] = {ps.on.item, ps.back.item}, used = -1;
-    for (GpuLayer& l : gpu_tile_glow_)
-        if (l.key != items[0] && l.key != items[1])
-            l.zoom = 0;
-    for (int item : items) {
+    int items[2] = {ps.on.item, ps.back.item}, top = qp_view_top();
+    for (int gi = 0; gi < 2; gi++) {
+        int item = items[gi];
+        GpuLayer& l = gpu_tile_glow_[gi];
         tile_holes_.clear();
         GlowRec g = item >= 0 ? qp_.glow_rec(item, now, tile_holes_) : GlowRec{};
-        int gi = -1;
-        for (int k = 0; k < 2; k++)
-            if (gpu_tile_glow_[k].painted && gpu_tile_glow_[k].key == item)
-                gi = k;
         if (g.level <= 0 || g.r.empty()) {
-            if (gi >= 0)
-                gpu_tile_glow_[gi].zoom = 0;
+            l.zoom = 0;
             continue;
         }
-        if (gi < 0)
-            gi = tile_glow_slot(item, item == items[0] ? items[1] : items[0], used);
-        used = gi;
-        GpuLayer& l = gpu_tile_glow_[gi];
+        g.r = moved_by(g.r, top);
+        for (Rect& o : tile_holes_)
+            o = moved_by(o, top);
         uint64_t key = tile_glow_key(g, tile_holes_);
         if (!l.painted || l.owed || l.key != item || tile_glow_sig_[gi] != key)
             tile_glow_paint(gi, item, g, tile_holes_, key);
         l.zoom = l.at.empty() ? 0 : g.level;
     }
-}
-
-uint64_t App::tile_glow_key(const GlowRec& g, const std::vector<Rect>& holes) const
-{
-    Rect box = g.r.grow(tile_glow_reach());
-    int sig[6] = {g.r.x0, g.r.y0, g.r.x1, g.r.y1, g.src, g.hole};
-    uint64_t key = hash64(std::string_view((const char*)sig, sizeof sig));
-    for (const Rect& o : holes)
-        if (!o.intersect(box).empty()) {
-            int q[4] = {o.x0, o.y0, o.x1, o.y1};
-            key = hash64(std::string_view((const char*)q, sizeof q), key);
-        }
-    return key;
 }
 
 void App::tile_glow_paint(int gi, int item, const GlowRec& g, const std::vector<Rect>& holes, uint64_t key)
@@ -31204,16 +31173,6 @@ void App::tile_glow_paint(int gi, int item, const GlowRec& g, const std::vector<
     l.owed = false;
 }
 
-int App::tile_glow_slot(int item, int other, int used) const
-{
-    const QpTile* t = qp_.tile(item);
-    int want = t && t->section == kPlayingSection ? 0 : 1, taken = used;
-    for (int k = 0; k < 2; k++)
-        if (other >= 0 && gpu_tile_glow_[k].painted && gpu_tile_glow_[k].key == other)
-            taken = k;
-    return want == taken ? 1 - want : want;
-}
-
 bool App::tile_glow_rest_shape(int& item, GlowRec& g, std::vector<Rect>& holes) const
 {
     item = -1;
@@ -31225,6 +31184,10 @@ bool App::tile_glow_rest_shape(int& item, GlowRec& g, std::vector<Rect>& holes) 
     if (item < 0)
         return false;
     g = qp_.glow_at_rest(item, holes);
+    int top = qp_view_top();
+    g.r = moved_by(g.r, top);
+    for (Rect& o : holes)
+        o = moved_by(o, top);
     return !g.r.empty();
 }
 
@@ -31745,8 +31708,9 @@ void App::front_ops(Frame& f, Rect damage)
         }
     Rect rb = projected_bounds(rr, menu_projection(kOne)).intersect(kScreen);
     cut_rects_.clear();
+    const std::vector<QpRec>& recs = qp_.look_ahead(now_, true, false);
     if (pan_cut_on_ && !rb.empty())
-        for (const QpRec& q : qp_.look_ahead(now_, true, false))
+        for (const QpRec& q : recs)
             if (Rect d = q.r.intersect(rb); q.shown && !d.empty())
                 cut_rects_.push_back(d);
     if (!cut_rects_.empty())
@@ -31755,11 +31719,54 @@ void App::front_ops(Frame& f, Rect damage)
             o->rgb = palette(ui_scheme()).bg;
             o->src = rb;
         }
-#ifdef FD_GL
-    qp_form_ = qp_form();
-#endif
-    if (Op* o = f.add(OpKind::Quad, kOpQp))
-        o->bounds = kScreen;
+    int pages[2] = {};
+    uint32_t vers[2] = {};
+    qp_window();
+    int n = qp_front_pages(pages, vers, &qp_pending_), top = qp_view_top();
+    Rect panel = qp_.panel(), menu = projected_bounds(kScreen, menu_projection(kOne)).intersect(kScreen);
+    int split = std::clamp(menu.empty() ? panel.x1 : menu.x0, panel.x0, panel.x1);
+    for (int i = 0; i < n; i++) {
+        int p = pages[i], k = p % kQpPageIds, y0 = p * kPortraitH - top, h0 = qp_page_rows(p);
+        Rect rows = Rect{0, y0, kPortraitW, y0 + h0}.intersect(kScreen),
+             shown{0, std::max(0, -y0), panel.x1, std::min(h0, kPortraitH - y0)};
+        Xform xf = Xform::of(qp_projection(kOne));
+        xf.y += fx_int(y0);
+        for (int h = 0; h < 2; h++) {
+            Rect c = rows.intersect(h ? Rect{split, 0, kPortraitW, kPortraitH} : Rect{0, 0, split, kPortraitH});
+            Op* q = c.empty() ? nullptr : f.add(OpKind::Quad, (uint16_t)(kOpQpPage + 2 * k + h));
+            if (!q)
+                continue;
+            q->layer = (uint16_t)(kQpPage0 + k);
+            q->src = shown;
+            q->xf = xf;
+            q->a = 256;
+            q->sample = Sample::Nearest;
+            q->blend = h ? Blend::Over : Blend::Ground;
+            q->clip = c;
+            q->version = vers[i];
+        }
+        qp_drawn_[(size_t)k] = {p, vers[i]};
+    }
+    Scope qs(Fit::Kept, "qp");
+    const PressSlots& ps = qp_.presses();
+    int items[2] = {ps.on.item, ps.back.item};
+    for (int g = 0; g < 2; g++) {
+        tile_holes_.clear();
+        GlowRec r = items[g] >= 0 ? qp_.glow_rec(items[g], now_, tile_holes_) : GlowRec{};
+        Op* o = r.level <= 0 || r.r.empty() ? nullptr : f.add(OpKind::Quad, (uint16_t)(kOpTileGlow + g));
+        if (!o)
+            continue;
+        o->layer = (uint16_t)(kLayerTileGlow + g);
+        o->rgb = kWhite;
+        o->src = tile_glow_box(r);
+        o->xf = Xform::of(qp_projection(kOne));
+        o->a = alpha256(fx_mul(tok::tileGlowAlpha, r.level));
+        r.r = moved_by(r.r, top);
+        for (Rect& h : tile_holes_)
+            h = moved_by(h, top);
+        uint64_t key = tile_glow_key(r, tile_holes_);
+        o->version = (uint32_t)(key ^ key >> 32);
+    }
 }
 
 Rect App::front_damage(int64_t now)
@@ -32112,8 +32119,10 @@ bool App::HomeHooks::draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn
 #ifdef FD_GL
 int App::HomeHooks::part_from(const Frame& f)
 {
-    const Op* q = f.phase == (int)Phase::Home && (f.flags & kFrameFront) ? op_of(f, kOpQp) : nullptr;
-    return q ? (int)(q - f.ops) : Frame::kOps;
+    for (int i = 0; f.phase == (int)Phase::Home && (f.flags & kFrameFront) && i < f.n; i++)
+        if (f.ops[i].id >= kOpQpPage && f.ops[i].id < kOpQpPage + 2 * kQpPageIds)
+            return i;
+    return Frame::kOps;
 }
 
 bool App::HomeHooks::part(const Frame& f, Canvas& c, int64_t now, Rect r, int end)

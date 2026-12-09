@@ -288,7 +288,7 @@ bool BtCore::trust_want(const BtDevice& d) const
 {
     if (!trust_phones() || bt_sink_only(d) || pend(d.path))
         return false;
-    return d.path == m_.last_phone || (d.window_paired && d.path == m_.bonding);
+    return d.bonded && (d.path == m_.last_phone || (d.window_paired && d.path == m_.bonding));
 }
 
 bool BtCore::trust_targeted() const
@@ -1143,7 +1143,7 @@ void BtCore::bond_answer(bool yes, int64_t now)
     m_.window = BtWindow::None;
     m_.pair_target.clear();
     dirty_ = true;
-    if (d && !d->trusted) {
+    if (d && d->bonded && !d->trusted) {
         trust_.calls[set(kBluez, path, "org.bluez.Device1", "Trusted", BtArg::var(true))] = {path, true};
         m_.trust_writes++;
     }
@@ -1162,8 +1162,9 @@ bool BtCore::authorize(const std::string& device, const std::string& uuid)
     bool other = (!m_.last_phone.empty() && device != m_.last_phone && audio_up(m_.last_phone)) ||
                  (!handoff_.old.empty() && device == handoff_.old);
     bool gone = removing_.count(device) != 0 || pend(device);
+    bool bonded = d && d->bonded;
     bool who = !gone && (m_.role == BtRole::Receiver
-                             ? !none_role() && !other && !(d && bt_sink_only(*d))
+                             ? !none_role() && !other && bonded && !bt_sink_only(*d)
                              : !device.empty() && (saved || device == m_.pair_target ||
                                                    (m_.output_bt && d && d->paired && has(d->uuids, kBtSinkUuid) &&
                                                     !candidate(*d) && !saved_up())));
@@ -1185,6 +1186,8 @@ bool BtCore::authorize(const std::string& device, const std::string& uuid)
             why = "handed off";
         else if (other)
             why = "another phone has audio";
+        else if (!bonded)
+            why = "not paired here";
         printf("funeos: bluetooth service %.8s from %s refused, %s\n", uuid.c_str(),
                d && !d->address.empty() ? d->address.c_str() : device.c_str(), why);
     }

@@ -514,7 +514,7 @@ void BtCore::policy_done(int64_t now)
         after_retarget(now);
         return;
     }
-    adapter_set("Pairable", false);
+    pairable_sync();
     profile(m_.companion);
     power_call_ = set(kBluez, m_.adapter, "org.bluez.Adapter1", "Powered", BtArg::var(true));
     if (!player_up_) {
@@ -678,7 +678,7 @@ void BtCore::open_companion(int64_t now)
     m_.approved.clear();
     approved_at_ = -1;
     agent_sync();
-    adapter_set("Pairable", true);
+    pairable_sync();
     adapter_set("Discoverable", true);
     log_info("funeos: bluetooth companion window open\n");
     dirty_ = true;
@@ -710,8 +710,7 @@ void BtCore::close_companion(const std::string& keep, bool live)
         return;
     agent_sync();
     adapter_set("Discoverable", false);
-    if (m_.bonding.empty())
-        adapter_set("Pairable", false);
+    pairable_sync();
     for (auto& d : m_.devices)
         if (d.connected && !candidate(d) && d.path != keep && d.path != m_.bonding) {
             src_unbook(d.path);
@@ -1069,8 +1068,7 @@ void BtCore::end_bonding()
         refuse_held();
     m_.bonding.clear();
     bonding_end_ = -1;
-    if (m_.window == BtWindow::None)
-        adapter_set("Pairable", false);
+    pairable_sync();
     dirty_ = true;
 }
 
@@ -1538,6 +1536,14 @@ void BtCore::adapter_set(const char* name, bool v)
         set(kBluez, m_.adapter, "org.bluez.Adapter1", name, BtArg::var(v));
 }
 
+void BtCore::pairable_sync()
+{
+    bool want = m_.window != BtWindow::None || !m_.bonding.empty() || cpair_.open;
+    if (hosted_ || m_.adapter.empty() || m_.pairable == want || pairable_call_)
+        return;
+    pairable_call_ = set(kBluez, m_.adapter, "org.bluez.Adapter1", "Pairable", BtArg::var(want));
+}
+
 std::vector<std::string> BtCore::role_args(BtRole r) const
 {
     std::vector<std::string> a = {"role"};
@@ -1662,7 +1668,9 @@ void BtCore::drop_stack(bool lost, const char* end)
     admin_ = applied_ = none_ = bals_window_ = bals_restore_ = rx_run_ = false;
     applied_trust_.clear();
     applied_list_.clear();
-    profile_call_ = power_call_ = 0;
+    profile_call_ = power_call_ = pairable_call_ = 0;
+    pairable_retry_ = -1;
+    pairable_again_ = false;
     if (m_.profile) {
         m_.profile = false;
         BtEvent e;
@@ -1888,6 +1896,7 @@ void BtCore::begin_exit(int64_t now)
     m_.bonding.clear();
     bonding_end_ = -1;
     m_.pair_target.clear();
+    pairable_sync();
     for (auto& d : m_.devices)
         if (d.window_paired && !d.source_paired) {
             d.window_paired = false;
@@ -2018,6 +2027,7 @@ void BtCore::on_added(const std::string& path, const std::string& iface, const B
         flag(p, "Discovering", m_.discovering);
         strs(p, "UUIDs", m_.uuids);
         adapter_deadline_ = -1;
+        pairable_sync();
         if (!adapter_seen_) {
             adapter_seen_ = true;
             pend_sweep();
@@ -2287,6 +2297,7 @@ void BtCore::on_changed(const std::string& path, const std::string& iface, const
             switch_uuids(now);
         if (m_.window == BtWindow::Receiver && was_disc && !m_.discoverable)
             close_window();
+        pairable_sync();
         return;
     }
     if (iface == "org.bluez.Device1") {
@@ -2417,6 +2428,17 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
         else
             bond_gone(rm->second);
         removes_.erase(rm);
+        return;
+    }
+    if (id && id == pairable_call_) {
+        pairable_call_ = 0;
+        if (!r.ok && r.error == "org.bluez.Error.Busy")
+            log_info("funeos: bluetooth Pairable write busy\n");
+        else if (!r.ok)
+            printf("funeos: bluetooth Pairable write refused: %s\n", r.error.c_str());
+        if (!r.ok && !pairable_again_)
+            pairable_retry_ = now + kBtPairableRetryMs;
+        pairable_again_ = false;
         return;
     }
     if (id && id == power_call_) {
@@ -3819,7 +3841,7 @@ void BtCore::open_pairing(int64_t now)
         return;
     }
     agent_sync();
-    adapter_set("Pairable", true);
+    pairable_sync();
     adapter_set("Discoverable", true);
     dirty_ = true;
 }
@@ -3845,7 +3867,7 @@ void BtCore::search(int64_t now)
     m_.pair_failed.clear();
     m_.connect_failed.clear();
     agent_sync();
-    adapter_set("Pairable", true);
+    pairable_sync();
     if (!m_.adapter.empty())
         call(kBluez, m_.adapter, "org.bluez.Adapter1", "StartDiscovery");
     dirty_ = true;
@@ -3911,11 +3933,10 @@ void BtCore::close_window()
         call(kBluez, m_.adapter, "org.bluez.Adapter1", "StopDiscovery");
     else
         adapter_set("Discoverable", false);
-    if (m_.bonding.empty())
-        adapter_set("Pairable", false);
     m_.window = BtWindow::None;
     m_.pair_target.clear();
     agent_sync();
+    pairable_sync();
     dirty_ = true;
 }
 
@@ -5344,6 +5365,12 @@ void BtCore::tick(int64_t now)
     if (suspended_)
         return;
     held_tick(now);
+    if (pairable_retry_ >= 0 && now >= pairable_retry_) {
+        pairable_retry_ = -1;
+        pairable_again_ = true;
+        pairable_sync();
+        pairable_again_ = pairable_call_ != 0;
+    }
     if (companion_gone_at_ >= 0 && now >= companion_gone_at_) {
         if (m_.companion_phone == companion_gone_ && !dev(companion_gone_) && !m_.adapter.empty()) {
             m_.companion_phone.clear();
@@ -5508,6 +5535,7 @@ int64_t BtCore::next_at() const
     min(redo_at_);
     min(adapter_deadline_);
     min(companion_gone_at_);
+    min(pairable_retry_);
     if (pol_.phase != 0)
         min(pol_.deadline);
     if (sw_.active)
@@ -5895,7 +5923,7 @@ void BtCore::con_pair_open(int64_t now)
     cpair_.open = true;
     cpair_.poll_at = now + 500;
     agent_sync();
-    adapter_set("Pairable", true);
+    pairable_sync();
     adapter_set("Discoverable", true);
     con_resort(now);
     log_info("funeos: console pair mode open\n");
@@ -5913,8 +5941,7 @@ void BtCore::con_pair_close(const char* why, int64_t now)
     agent_sync();
     unlink(con_paths().pair().c_str());
     adapter_set("Discoverable", false);
-    if (m_.bonding.empty() && m_.window == BtWindow::None)
-        adapter_set("Pairable", false);
+    pairable_sync();
     log_info("funeos: console pair mode closed (%s)\n", why);
     con_resort(now);
     dirty_ = true;

@@ -27,6 +27,7 @@ constexpr int64_t kBtSwitchMs = 5000;
 constexpr int64_t kBtResolveMs = 10000;
 constexpr int64_t kBtAdapterMs = 10000;
 constexpr int64_t kBtGoneMs = 2000;
+constexpr int64_t kBtPairableRetryMs = 1000;
 constexpr int64_t kBtConnectWindowMs = 3000;
 constexpr int64_t kBtVolumeGapMs = 100;
 constexpr int64_t kBtVolumeSettleMs = 1000;
@@ -406,6 +407,7 @@ private:
     uint32_t set(const std::string& dest, const std::string& path, const std::string& iface, const std::string& name,
                  const BtArg& v);
     void adapter_set(const char* name, bool v);
+    void pairable_sync();
     void bring_up(int64_t now);
     void role_setup(int64_t now);
     bool query_matches(const std::string& out) const;
@@ -605,7 +607,9 @@ private:
     Handoff handoff_;
     std::map<uint32_t, std::string> drops_, strays_;
     std::vector<std::string> applied_list_;
-    uint32_t profile_call_ = 0, power_call_ = 0;
+    uint32_t profile_call_ = 0, power_call_ = 0, pairable_call_ = 0;
+    int64_t pairable_retry_ = -1;
+    bool pairable_again_ = false;
     std::deque<int64_t> conns_;
     std::map<std::string, Write> writes_;
     std::map<std::string, RxMem> rx_mem_;

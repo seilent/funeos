@@ -9,43 +9,64 @@ say() {
     echo "funeos-card: $*" 2> /dev/null > "$r/dev/kmsg"
 }
 
-fmtpend() {
-    local cid= o=$r/tmp/funeos-card.fmtpend pid i=0 a b st x rc=0
-    [ -e "$r/data/funeos/format.pend" ] || return 0
-    read -r cid 2> /dev/null < "$r/sys/block/mmcblk0/device/cid"
-    [ -n "$cid" ] || return 0
-    "$r/usr/bin/funeos-fatck" --fmtpend "$r/data/funeos/format.pend" --dev "$1" --cid "$cid" < /dev/null > "$o" 2>&1 &
+bound() {
+    local w=$1 o=$r/tmp/funeos-card.out pid i=0 a b st x
+    shift
+    brc=0
+    "$@" < /dev/null > "$o" 2>&1 &
     pid=$!
     while read -r a b st x 2> /dev/null < "/proc/$pid/stat" && [ "$st" != Z ]; do
         if [ $i -ge 50 ]; then
-            say "funeos-fatck --fmtpend on $1 still running after 10 s, left running, not mounted, left to funeos"
+            say "$w still running after 10 s, left running, not mounted, left to funeos"
             return 1
         fi
         sleep 0.2
         i=$((i + 1))
     done
-    wait "$pid" || rc=$?
+    wait "$pid" || brc=$?
     [ ! -s "$o" ] || say "$(cat "$o")"
     rm -f "$o"
-    case $rc in
+}
+
+probe() {
+    local x=
+    read -r x 2> /dev/null < "$r/sys/block/mmcblk0/ro"
+    [ "$x" != 1 ] || return 0
+    bound "funeos-fatck --probe on $1" "$r/usr/bin/funeos-fatck" --probe "$1" --record "$r/data/funeos/fatcheck.vol" \
+        --pend "$r/data/funeos/fatfix.pend" || return 1
+    [ "$brc" != 5 ] || { say "$1 needs a check, not mounted, left to funeos"; return 1; }
+}
+
+fmtpend() {
+    local cid=
+    [ -e "$r/data/funeos/format.pend" ] || return 0
+    read -r cid 2> /dev/null < "$r/sys/block/mmcblk0/device/cid"
+    [ -n "$cid" ] || return 0
+    bound "funeos-fatck --fmtpend on $1" "$r/usr/bin/funeos-fatck" --fmtpend "$r/data/funeos/format.pend" --dev "$1" \
+        --cid "$cid" || return 1
+    case $brc in
         0) ;;
         9) say "$1 format not finished, not mounted, left to funeos" ;;
-        *) say "$1 format record not read, funeos-fatck --fmtpend exit $rc, not mounted, left to funeos" ;;
+        *) say "$1 format record not read, funeos-fatck --fmtpend exit $brc, not mounted, left to funeos" ;;
     esac
-    return $rc
+    return $brc
 }
 
 early() {
     local x= i=0
     read -r x 2> /dev/null < "$q"
-    if [ "$x" = Y ] && [ -e "$r/data/funeos/format.pend" ]; then
+    if [ "$x" = Y ]; then
         while [ ! -e "$r/dev/mmcblk0p1" ] && [ $i -lt 10 ]; do
             sleep 0.2
             i=$((i + 1))
         done
-        [ -e "$r/dev/mmcblk0p1" ] || { say "no mmcblk0p1 within 2 s with format.pend present, card left to funeos"; return 0; }
     fi
-    [ ! -e "$r/dev/mmcblk0p1" ] || fmtpend "$r/dev/mmcblk0p1" || return 0
+    if [ -e "$r/dev/mmcblk0p1" ]; then
+        { probe "$r/dev/mmcblk0p1" && fmtpend "$r/dev/mmcblk0p1"; } || return 0
+    elif [ "$x" = Y ] && [ -e "$r/data/funeos/format.pend" ]; then
+        say "no mmcblk0p1 within 2 s with format.pend present, card left to funeos"
+        return 0
+    fi
     rmdir "$sd"
     sync
     "$r/usr/bin/early_mount"
@@ -67,7 +88,7 @@ card() {
     fi
     read -r o 2> /dev/null < "$r/etc/funeos/vfat.opts"
     [ -n "$o" ] || { say "no vfat.opts, $dev not mounted"; return 0; }
-    [ "$dev" != "$r/dev/mmcblk0p1" ] || fmtpend "$dev" || return 0
+    [ "$dev" != "$r/dev/mmcblk0p1" ] || { probe "$dev" && fmtpend "$dev"; } || return 0
     mkdir -p "$sd"
     v=$(mount -t vfat -o "$o" "$dev" "$sd" 2>&1) && return 0
     e=$(mount -t exfat "$dev" "$sd" 2>&1) && return 0

@@ -5,8 +5,10 @@ Subject: [PATCH] Bluetooth: L2CAP: Fix u8 overflow
 l2cap_config_req stops counting configuration responses at
 L2CAP_CONF_MAX_CONF_RSP. The u8 count wrapped around after 255 requests.
 
-CVE: CVE-2022-45934; the CVE record names mainline ae4569813a6e, and Ubuntu's
- tracker lists it with bcd70260ef56, this fix
+CVE: CVE-2022-45934 and CVE-2022-48947; the CVE-2022-45934 record names
+ mainline ae4569813a6e, and Ubuntu's tracker lists it with bcd70260ef56,
+ this fix; the kernel CNA record of CVE-2022-48947 names bcd70260ef56 as
+ its fix
 Upstream: bcd70260ef56e0aee8a4fc6cd214a419900b0765
 Taken from: linux-cip linux-4.4.y-cip
  ecd0e9a0f8e8b66882251c3f14c8dcd52b7bc5b3 (v4.4-st37)

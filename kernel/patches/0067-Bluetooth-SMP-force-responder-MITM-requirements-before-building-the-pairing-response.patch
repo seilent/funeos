@@ -7,7 +7,7 @@ smp_cmd_pairing_req sets the MITM bit in our pairing response, and in the
 requirements it pairs with, whenever our security level needs MITM, also
 when the initiator left the bit out.
 
-CVE: none named by the source
+CVE: CVE-2026-43334; the kernel CNA record names d05111bfe37b as its fix
 Upstream: d05111bfe37bfd8bd4d2dfe6675d6bdeef43f7c7
 Taken from: linux-cip linux-4.4.y-cip
  a610ec150f2db72f6483d8eb84b0778d65d6e8f5 (v4.4-st76)

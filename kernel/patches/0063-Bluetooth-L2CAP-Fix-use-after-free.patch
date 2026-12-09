@@ -5,7 +5,7 @@ Subject: [PATCH] Bluetooth: L2CAP: Fix use-after-free
 l2cap_le_command_rej takes a reference on the channel before it locks and
 deletes it, and skips a channel whose count already reached 0.
 
-CVE: none named by the source
+CVE: CVE-2023-53305; the kernel CNA record names f752a0b334bb as its fix
 Upstream: f752a0b334bb95fe9b42ecb511e0864e2768046f
 Taken from: linux-cip linux-4.4.y-cip
  a2aec4c772bc9168cb88c0a5a757ef1035155f12 (v4.4-st45)

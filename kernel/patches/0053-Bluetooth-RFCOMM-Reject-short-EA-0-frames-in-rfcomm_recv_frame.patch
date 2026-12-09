@@ -6,7 +6,7 @@ Subject: [PATCH] Bluetooth: RFCOMM: Reject short EA=0 frames in
 rfcomm_recv_frame also drops a frame with a 2 byte length field that is
 shorter than that longer header and its FCS.
 
-CVE: none named by the source
+CVE: CVE-2026-98600; the kernel CNA record names 6d91041bb38b as its fix
 Upstream: 6d91041bb38b97e2feb625123cc0529d7b83a0e1
 Taken from: linux-cip linux-4.4.y-cip
  f7de265db80003affede20b26fb7395579b87ce2 (v4.4-st81)

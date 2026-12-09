@@ -7,7 +7,7 @@ l2cap_le_connect_req answers a request on a link whose encryption key is
 too short for the listening channel's security level with
 L2CAP_CR_BAD_KEY_SIZE.
 
-CVE: none named by the source
+CVE: CVE-2026-43134; the kernel CNA record names 138d7eca445e as its fix
 Upstream: 138d7eca445ef37a0333425d269ee59900ca1104
 Taken from: linux-cip linux-4.4.y-cip
  3b5767ddcc368b7057e9649c854980e44831a7d0 (v4.4-st75)

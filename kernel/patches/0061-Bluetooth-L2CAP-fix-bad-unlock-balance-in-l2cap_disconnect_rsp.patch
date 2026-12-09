@@ -6,7 +6,7 @@ Subject: [PATCH] Bluetooth: L2CAP: fix "bad unlock balance" in
 l2cap_disconnect_rsp no longer unlocks conn->chan_lock, which it does not
 hold, when the lookup finds no channel.
 
-CVE: none named by the source
+CVE: CVE-2023-53297; the kernel CNA record names 25e97f7b1866 as its fix
 Upstream: 25e97f7b1866e6b8503be349eeea44bb52d661ce
 Taken from: linux-cip linux-4.4.y-cip
  56e18c51b6cedad27b25a52bb5d4da27e597a819 (v4.4-st41)

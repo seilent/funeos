@@ -7,7 +7,7 @@ l2cap_connect answers an incoming connection request on a link whose
 encryption key is too short with L2CAP_CR_SEC_BLOCK, as it does for a link
 that is not secure enough. SDP stays reachable.
 
-CVE: none named by the source
+CVE: CVE-2025-39889; the kernel CNA record names 522e9ed157e3 as its fix
 Upstream: 522e9ed157e3c21b4dd623c79967f72c21e45b78
 Taken from: linux-cip linux-4.4.y-cip
  4d41ec44b9161513711324b26cfd6dc68d7d155b (v4.4-st75)

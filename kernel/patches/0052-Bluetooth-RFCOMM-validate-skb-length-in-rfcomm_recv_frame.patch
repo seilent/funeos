@@ -5,7 +5,7 @@ Subject: [PATCH] Bluetooth: RFCOMM: validate skb length in rfcomm_recv_frame
 rfcomm_recv_frame drops a frame shorter than the RFCOMM header and its FCS
 before it reads the header.
 
-CVE: none named by the source
+CVE: CVE-2026-93783; the kernel CNA record names b230e5bf501c as its fix
 Upstream: b230e5bf501c5edaf2eb0991cb862ac142031d4b
 Taken from: linux-cip linux-4.4.y-cip
  d1e1b7b81711b7882ddb484da337f43a1f711f63 (v4.4-st81)

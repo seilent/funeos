@@ -7,7 +7,7 @@ smp_random marks the STK of a legacy pairing it answers as authenticated
 only when the pairing used MITM (SMP_FLAG_MITM_AUTH), not from the security
 level the service asked for.
 
-CVE: none named by the source
+CVE: CVE-2026-31773; the kernel CNA record names 20756fec2f01 as its fix
 Upstream: 20756fec2f0108cb88e815941f1ffff88dc286fe
 Taken from: linux-cip linux-4.4.y-cip
  9505183adbbd98dfda48f862fb245db6bcb46431 (v4.4-st76)

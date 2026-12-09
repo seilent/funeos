@@ -5,7 +5,7 @@ Subject: [PATCH] Bluetooth: L2CAP: Fix user-after-free
 l2cap_connect_create_rsp takes a reference on the channel before it locks
 it, and skips a channel whose count already reached 0.
 
-CVE: none named by the source
+CVE: CVE-2022-50386; the kernel CNA record names 35fcbc4243aa as its fix
 Upstream: 35fcbc4243aad7e7d020b7c1dfb14bb888b20a4f
 Taken from: linux-cip linux-4.4.y-cip
  bfaf5fa3f338f8293b977fe562bd1d059a1da130 (v4.4-st37)

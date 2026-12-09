@@ -5,7 +5,8 @@ Subject: [PATCH] Bluetooth: l2cap: fix null-ptr-deref in l2cap_chan_timeout
 l2cap_chan_timeout returns, and drops the reference its timer holds, when
 l2cap_chan_del has already cleared chan->conn.
 
-CVE: none named by the source
+CVE: CVE-2024-27399 and CVE-2026-63948; the kernel CNA records name
+ adf0398cee86 and its folded fix 9dbd84990394 as their fixes
 Upstream: adf0398cee86643b8eacde95f17d073d022f782c, with its fix
  9dbd84990394c51f5cee1e8871bb5ff8af5ed939 ("Bluetooth: L2CAP: fix chan ref
  leak in l2cap_chan_timeout() on !conn") folded in

@@ -7,7 +7,7 @@ l2cap_information_rsp reads the feature mask and the fixed channel mask
 only when the response carries them. A short response made it read past
 the command.
 
-CVE: none named by the source
+CVE: CVE-2026-31393; the kernel CNA record names dd815e6e3918 as its fix
 Upstream: dd815e6e3918dc75a49aaabac36e4f024d675101
 Taken from: linux-cip linux-4.4.y-cip
  c68b8cf43a23f4c14f2a420e0a7e0a8ac29fd7df (v4.4-st76)

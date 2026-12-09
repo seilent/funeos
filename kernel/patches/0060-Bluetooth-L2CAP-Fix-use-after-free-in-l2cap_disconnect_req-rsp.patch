@@ -9,7 +9,7 @@ count is not 0, and hold conn->chan_lock only around l2cap_chan_del. A
 disconnect request or response could use a channel whose last reference
 was going.
 
-CVE: none named by the source
+CVE: CVE-2023-53827; the kernel CNA record names a2a9339e1c9d as its fix
 Upstream: a2a9339e1c9deb7e1e079e12e27a0265aea8421a
 Taken from: linux-cip linux-4.4.y-cip
  bf858012816fadfaf2ea8e4c2dac3952f680df8c (v4.4-st40)

@@ -602,6 +602,37 @@ bool Keyboard::center(int code, fx& x, fx& y) const
     return false;
 }
 
+bool Keyboard::key_of(uint32_t c, int& page, int& code, KbDir& d) const
+{
+    if (!qwerty())
+        return kb_find(c, page, code, d);
+    uint32_t low = c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c;
+    d = KbDir::Tap;
+    for (int pg : {KbLetters, KbSymbols, KbSymbols2})
+        for (const char* row : kQRows[qwerty_set(pg)])
+            if (low > ' ' && low < 0x7F && strchr(row, (int)low)) {
+                page = pg;
+                code = kChar + (int)low;
+                return true;
+            }
+    return kb_find(c, page, code, d) && page == KbKana;
+}
+
+int Keyboard::page_key(int from, int to, int& next) const
+{
+    bool q = qwerty();
+    if (q && from == KbLetters && to == KbKana) {
+        next = KbKana;
+        return Kana;
+    }
+    if (q && from != KbLetters && from != KbKana && to != KbLetters && to != KbKana) {
+        next = to;
+        return SymPage;
+    }
+    next = !q ? (from + 1) % 3 : from == KbLetters ? KbSymbols : KbLetters;
+    return Symbols;
+}
+
 bool Keyboard::focus_on(int code)
 {
     Scope scope(Fit::Kept, "kbd");

@@ -4513,22 +4513,27 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         }});
         return at + 60;
     };
+    auto page_to = [&](int at, int& page, int want) {
+        for (int n = 0; page != want && n < 3; n++) {
+            int next = page;
+            at = flick(at, kb.page_key(page, want, next), KbDir::Tap, true);
+            page = next;
+        }
+        return at;
+    };
     auto type = [&](int at, const std::string& s) {
         int page = KbLetters, last = -1;
-        auto to = [&](int want) {
-            for (; page != want; page = (page + 1) % 3)
-                at = flick(at, Keyboard::Symbols, KbDir::Tap, true);
-        };
+        auto to = [&](int want) { at = page_to(at, page, want); };
         for (char c : s) {
             int want = 0;
-            int digit = 0;
+            int code = 0;
             KbDir d = KbDir::Tap;
             if (c == ' ') {
                 at = flick(at, Keyboard::Space, KbDir::Tap, true);
                 last = -1;
                 continue;
             }
-            if (!kb_find((unsigned char)c, want, digit, d))
+            if (!kb.key_of((unsigned char)c, want, code, d))
                 continue;
             if (want != page)
                 last = -1;
@@ -4537,10 +4542,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 at = flick(at, Keyboard::Shift, KbDir::Tap, true);
                 last = -1;
             }
-            if (d == KbDir::Tap && digit == last)
+            if (d == KbDir::Tap && code == last && code <= 9)
                 at += (int)(tok::input_knobDoubleMs >> kFxBits) + 60;
-            at = flick(at, digit, d, true);
-            last = d == KbDir::Tap ? digit : -1;
+            at = flick(at, code, d, true);
+            last = d == KbDir::Tap ? code : -1;
         }
         to(KbLetters);
         return at;
@@ -11321,9 +11326,15 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             end = at + ms;
         } else {
             KbRequest r;
-            r.title = pass ? "network key" : "keyboard test";
-            r.kind = pass ? KbKind::Password : KbKind::Text;
+            bool pin = how == "pinlong";
+            r.title = how == "passlong" ? "Apartment 4B Guest Network 5 GHz"
+                      : pin             ? "pin for Quillfen Buds X2 (5C)"
+                      : pass            ? "network key"
+                                        : "keyboard test";
+            r.kind = pass ? KbKind::Password : pin ? KbKind::Number : KbKind::Text;
             r.min = pass ? 8 : 1;
+            if (pin)
+                r.max = 16;
             if (how == "refused")
                 r.validate = [](const std::string& s) { return s == "taken" ? std::string("name taken") : std::string(); };
             acts.push_back({1000, [&app, r](int t) { app.open_keyboard(r, t); }});
@@ -11341,11 +11352,11 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 at = flick(at, Keyboard::Shift, KbDir::Tap, true);
             if (how == "lock")
                 at = flick(at, Keyboard::Shift, KbDir::Tap, true);
-            if (how == "symbols" || how == "sympetal" || how == "kana" || how == "kanapetal")
-                at = flick(at, Keyboard::Symbols, KbDir::Tap, true);
-            if (how == "symbols" || how == "sympetal")
-                at = flick(at, Keyboard::Symbols, KbDir::Tap, true);
+            int pg = KbLetters;
+            if (how == "symbols" || how == "sympetal" || how == "sym2")
+                at = page_to(at, pg, how == "sym2" ? KbSymbols2 : KbSymbols);
             if (how == "kana" || how == "kanapetal") {
+                at = page_to(at, pg, KbKana);
                 at = flick(at, 8, KbDir::Down, true);
                 at = flick(at, 1, KbDir::Tap, true);
                 at = flick(at, 3, KbDir::Down, true);
@@ -11362,11 +11373,108 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                            : KbDir::Tap;
                 at = flick(at, digit, d, false);
             }
+            if (how == "press" && fl.size() > 1) {
+                int want = KbLetters, code = 0;
+                KbDir d = KbDir::Tap;
+                if (kb.key_of(fl[1] == "at" ? '@' : (unsigned char)fl[1][0], want, code, d)) {
+                    at = page_to(at, pg, want);
+                    at = flick(at, code, d, false);
+                }
+            }
             if (how == "knob" || how == "knobpetal")
                 at = knob(at, 4);
+            if (how == "knobrow2")
+                at = knob(at, 10);
             if (how == "knobpetal") {
                 key(at, Ev::KnobSelect);
                 at = knob(at + 120, 2);
+            }
+            if (how == "path") {
+                if (kb.qwerty())
+                    at = page_to(at, pg, KbKana);
+                std::string pk = fl.size() > 1 ? fl[1] : "7";
+                std::string pc = fl.size() > 2 ? fl[2] : "row";
+                int kc = atoi(pk.c_str());
+                auto spot = [&kb](int c, KbDir d, bool far, fx& x, fx& y) {
+                    if (!kb.fan_point(c, d, x, y))
+                        return false;
+                    if (far) {
+                        x = std::min(x + fx_int(58) + kHalf, canvas_w() - kOne);
+                        y = std::min(y + fx_int(6412) / 100, canvas_h() - kOne);
+                    }
+                    return true;
+                };
+                auto ev = [&](int dt, Ev k, int c, KbDir d, bool far) {
+                    acts.push_back({at + dt, [&app, spot, k, c, d, far](int t) {
+                                        fx x, y;
+                                        if (spot(c, d, far, x, y))
+                                            app.event(std_event({k, t, x, y}), t);
+                                    }});
+                };
+                auto mv = [&](int dt, KbDir a, KbDir d, bool far) {
+                    for (int i = 1; i <= 9; i++) {
+                        double s = i / 9.0, e = s * (2 - s);
+                        acts.push_back({at + dt + i * 150 / 9, [&app, spot, kc, a, d, far, e](int t) {
+                                            fx x0, y0, x1, y1;
+                                            if (!spot(kc, a, false, x0, y0) || !spot(kc, d, far, x1, y1))
+                                                return;
+                                            fx x = x0 + (fx)((x1 - x0) * e), y = y0 + (fx)((y1 - y0) * e);
+                                            app.event(std_event({Ev::TouchMove, t, x, y}), t);
+                                        }});
+                    }
+                };
+                struct Leg {
+                    int dt;
+                    KbDir d;
+                    bool far;
+                };
+                std::vector<Leg> legs;
+                if (pc == "row")
+                    legs = {{300, KbDir::Left, false}, {1050, KbDir::Up, false}, {1700, KbDir::Right, false},
+                            {2350, KbDir::Down, false}, {3000, KbDir::Left, false}, {3750, KbDir::Left, false}};
+                else if (pc == "back")
+                    legs = {{300, KbDir::Left, false}, {850, KbDir::Tap, false}, {1500, KbDir::Tap, false}};
+                else if (pc == "far")
+                    legs = {{300, KbDir::Down, false}, {850, KbDir::Down, true}, {1500, KbDir::Down, true}};
+                else if (pc == "swap")
+                    legs = {{300, KbDir::Up, false}, {700, KbDir::Down, false}, {1050, KbDir::Down, false}};
+                else if (pc == "c")
+                    legs = {{300, KbDir::Up, false}, {1050, KbDir::Up, false}};
+                if (pk == "shift9") {
+                    ev(0, Ev::TouchDown, Keyboard::Shift, KbDir::Tap, false);
+                    ev(150, Ev::TouchUp, Keyboard::Shift, KbDir::Tap, false);
+                    ev(550, Ev::TouchDown, 9, KbDir::Tap, false);
+                    ev(700, Ev::TouchUp, 9, KbDir::Tap, false);
+                    at += 700;
+                } else if (!legs.empty()) {
+                    ev(0, Ev::TouchDown, kc, KbDir::Tap, false);
+                    KbDir from = KbDir::Tap;
+                    for (size_t i = 0; i + 1 < legs.size(); i++) {
+                        mv(legs[i].dt, from, legs[i].d, legs[i].far);
+                        from = legs[i].d;
+                    }
+                    ev(legs.back().dt, Ev::TouchUp, kc, legs.back().d, legs.back().far);
+                    at += legs.back().dt;
+                }
+            }
+            if (how == "cycle") {
+                if (kb.qwerty())
+                    at = page_to(at, pg, KbKana);
+                int kc = 2;
+                for (int tap = 0; tap < 3; tap++) {
+                    int t0 = at + tap * 350;
+                    acts.push_back({t0, [&app, &kb, kc](int t) {
+                                        fx x, y;
+                                        if (kb.center(kc, x, y))
+                                            app.event(std_event({Ev::TouchDown, t, x, y}), t);
+                                    }});
+                    acts.push_back({t0 + 150, [&app, &kb, kc](int t) {
+                                        fx x, y;
+                                        if (kb.center(kc, x, y))
+                                            app.event(std_event({Ev::TouchUp, t, x, y}), t);
+                                    }});
+                }
+                at += 2 * 350 + 150;
             }
             if (how == "discard" || how == "paircode" || how == "usb" || how == "refused")
                 at = type(at, how == "refused" ? "taken" : "draft");
@@ -11562,7 +11670,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                         int digit = 0;
                                         KbDir d = KbDir::Tap;
                                         fx x, y, o = fx_int(40);
-                                        if (!kb_find((unsigned char)ch, page, digit, d) || !kb.center(digit, x, y))
+                                        if (!kb.key_of((unsigned char)ch, page, digit, d) || !kb.center(digit, x, y))
                                             return;
                                         fx dx = d == KbDir::Left ? -o : d == KbDir::Right ? o : 0;
                                         fx dy = d == KbDir::Up ? -o : d == KbDir::Down ? o : 0;

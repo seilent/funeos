@@ -150,11 +150,26 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
 [[ $board == v1 ]] && shot_list+=(settings:500:format:sheet settings:500:format:sheetexfat
     settings:1500:format:sheetback)
 
-kb_list=(kb:500:empty kb:500:text kb:500:long kb:500:pass kb:500:passhidden kb:500:passshort kb:500:shift kb:500:lock
+kb_list=(kb:500:empty kb:500:text kb:500:long kb:500:pass kb:500:passhidden kb:500:passshort kb:500:passlong kb:500:pinlong
+    kb:500:shift kb:500:lock
     kb:500:symbols kb:500:sympetal kb:500:kana kb:500:kanapetal kb:500:petal:7:tap kb:500:petal:7:left kb:500:petal:7:up kb:500:petal:7:right
     kb:500:petal:7:down kb:500:petal:1:up kb:500:petal:3:left kb:500:petal:9:right kb:500:knob kb:500:knobpetal
     kb:500:discard kb:500:paircode kb:500:usb kb:500:refused kb:500:row kb:500:devecho kb:500:petal:7:left:lime
-    kb:500:petal:7:left:yellow kb:500:lock:lime)
+    kb:500:petal:7:left:yellow kb:500:lock:lime
+    kb:500:path:7:row kb:500:path:8:back kb:500:path:0:far kb:500:path:1:swap kb:500:path:2:c
+    kb:500:path:shift9 kb:300:cycle kb:500:cycle)
+kb_shade=kb:500:petal:7:left
+qwerty=$("$repo/build/lib/trait.sh" "$board" kQwerty) || { echo "build.sh: no kQwerty for $board" >&2; exit 2; }
+if [[ $qwerty == 1 ]]; then
+    kb_shade=kb:500:press:q
+    kb_list=(kb:500:empty kb:500:text kb:500:long kb:500:pass kb:500:passhidden kb:500:passshort kb:500:passlong
+        kb:500:pinlong kb:500:shift kb:500:lock kb:500:lock:lime kb:500:symbols kb:500:sym2 kb:500:kana kb:500:kanapetal
+        kb:500:knob kb:500:knobrow2 kb:500:discard kb:500:paircode kb:500:usb kb:500:refused kb:500:row kb:500:devecho
+        kb:500:press:q kb:500:press:p kb:500:press:a kb:500:press:l kb:500:press:z kb:500:press:m kb:500:press:at
+        kb:500:press:q:lime
+        kb:500:path:7:row kb:500:path:7:back kb:500:path:9:far kb:500:path:1:swap kb:500:path:2:c
+        kb:300:cycle kb:500:cycle)
+fi
 [[ $board == r1 ]] && shot_list+=(settings:500:editkey:priority:navon settings:500:editkey:replaygain:navon
     settings:500:editkey:resume:navon settings:500:editkey:saver:navon settings:500:editkey:offkeys:navon
     settings:500:editkey:gain:navon settings:500:editkey:chargespeed:navon)
@@ -207,13 +222,13 @@ shot_list+=(btnp:1000:noshuffle:norepeat btnp:1000:noshuffle btnp:1000:norepeat)
 [[ $board == v1 ]] && shot_list+=(album:2500:2:1)
 shot_list+=("${kb_list[@]}")
 accentoff_list=(settings:500:accent:accentoff settings:500:editkey:replaygain:1:accentoff hub:songs:9:play:accentoff
-    hub:albums:play:accentoff album:2500:2:2:play:accentoff kb:500:petal:7:left:accentoff bt:500:pairing:open:accentoff
+    hub:albums:play:accentoff album:2500:2:2:play:accentoff "$kb_shade:accentoff" bt:500:pairing:open:accentoff
     btpair:500:open:accentoff hub:songs:@夢に見せる:play:up:accentoff)
 shot_list+=("${accentoff_list[@]}")
 black_list=()
 for sh in settings:1200:pivot:display settings:500:editkey:background home qp:1000 hub album:2500 np npartist:1000 \
     lymode:1000:short saver:4000 saver:4000:photo lock:500 usbdialog:500 kb:500:text bt:500:phone t5:450 t8:150:4 \
-    t3:450 t4:200 sheet:500:album storage:500:working rescan:500 lock:500:bare kb:500:petal:7:left \
+    t3:450 t4:200 sheet:500:album storage:500:working rescan:500 lock:500:bare "$kb_shade" \
     svcbrowse:500:login bd:0 t4h:2500 sheet:500:qp saver:4000:home saver:4000:photo:dark t8qp:300 t8qp:1500; do
     black_list+=("$sh:black" "$sh:black:accentoff")
 done

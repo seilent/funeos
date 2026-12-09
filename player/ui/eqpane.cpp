@@ -604,8 +604,8 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
         if (((x64 + wide64) >> 6) + px(tok::eqValueGap) > (right64 - fonts_.width64(vs, v.c_str())) >> 6)
             tl = {r.title};
     }
-    int tpitch = tl.size() < 2 ? 0 : px(sz().settingsTitlePitch);
-    int tbase = top + (h - asc - tpitch - fonts_.descent(ts.px)) / 2 + asc;
+    int tbase = 0, tpitch = 0;
+    Rect gc = settings_title_at(fonts_, role::pageRowTitle, tl.size(), top, kPortraitW, h, tbase, tpitch);
     bool ok = true;
     if (!rest_ && glow_.key() == i && !lit && !glow_.live(now))
         glow_.clear();
@@ -613,9 +613,8 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
         back_glow_.clear();
     if (PressGlow* g = rest_ ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr) {
         std::vector<GlowText> gt;
-        for (size_t l = 0; l < tl.size(); l++)
-            gt.push_back({ts, tl[l], x64, tbase + (int)l * tpitch});
-        ok = g->draw(c, fonts_, gt, {0, top, kPortraitW, top + h}, {}, now);
+        settings_glow_text(fonts_, role::pageRowTitle, tl, top, kPortraitW, h, x64, gt, gc);
+        ok = g->draw(c, fonts_, gt, gc, {}, now);
     }
     for (size_t l = 0; l < tl.size(); l++)
         ok = fonts_.draw(c, ts, tl[l].c_str(), x64, tbase + (int)l * tpitch, kWhite, alpha256(fx_mul(ta, enter))) && ok;

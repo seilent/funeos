@@ -392,10 +392,11 @@ public:
     const ThumbFade& thumb_fade() const { return fade_; }
     Thumb rest_thumb(int64_t now) { return thumb(now); }
     bool row_word(int i, std::string& text, TextStyle& st, fx& x, fx& base, fx& look) const;
+    void row_parts(int i, int top, SettingsParts& p) const;
     const PressGlow& glow() const { return glow_; }
     int bands(int* y, int max) const;
     int touch_row(fx y) const;
-    int hide_row = -1;
+    int hide_row = -1, hide_whole = -1;
     DrawMark draw_mark() const { return {thumb_, fade_, drawn_at_, 0, drawn_off_, -1, dirty_, retry_}; }
     void set_draw_mark(const DrawMark& m)
     {

@@ -297,6 +297,20 @@ std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const 
                                               const std::vector<std::string>& values, bool editable = true,
                                               bool mixed = false);
 const std::string& settings_wide_line(Fonts& f, const Role& role, const std::vector<std::string>& lines);
+struct SettingsParts {
+    Rect band, title, value, sub, swatch, glow_clip;
+    std::vector<GlowText> glow;
+};
+int settings_value_text(Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
+                        std::vector<GlowText>& t, bool split = true, int h = -1, bool edit = false,
+                        bool editable = true, int title_lines = 1, bool mixed = false);
+Rect settings_title_at(Fonts& f, const Role& role, size_t lines, int top, int clip_x, int h, int& base, int& pitch);
+void settings_glow_text(Fonts& f, const Role& role, const std::vector<std::string>& lines, int top, int clip_x, int h,
+                        int x64, std::vector<GlowText>& t, Rect& clip);
+Rect settings_text_box(Fonts& f, const std::vector<GlowText>& t, Rect clip);
+SettingsParts settings_row_parts(Fonts& f, const Role& role, const std::string& title, const std::string& value,
+                                 int top, int bottom,
+                                 const std::vector<std::string>& words = {}, bool edit = false, bool mixed = false);
 bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value,
                          int top, uint32_t rgb, int a256, int& clip_x, bool split = true, int h = -1,
                          bool edit = false, bool editable = true, int title_lines = 1, bool mixed = false);

@@ -120,6 +120,13 @@ int days_in(int year, int mon)
 
 int wrap(int v, int lo, int hi) { return v < lo ? hi : v > hi ? lo : v; }
 
+Rect swatch_box(int y, int h)
+{
+    int s = px(tok::settingsSwatch);
+    int sx = (to64(canvas_w() - tok::hubEdge) >> 6) - s, sy = y + (h - s) / 2;
+    return Rect{sx, sy, sx + s, sy + s};
+}
+
 }
 
 const char* SettingsPage::pivot_name(int p) { return kPivotNames[p]; }
@@ -2100,8 +2107,39 @@ bool SettingsPage::still(int64_t now) const
     return !scroll_.moving() && !animating(now) && !glow_.live(now) && !back_glow_.live(now);
 }
 
+void SettingsPage::row_parts(int i, int top, SettingsParts& p) const
+{
+    const SRow& r = rows_[(size_t)i];
+    int h = r.band, y = top + r.pad;
+    int right64 = to64(canvas_w() - tok::hubEdge);
+    int clip_x = right64 >> 6;
+    p = SettingsParts{};
+    int row_h = px64((pos64)tops_[(size_t)i] + heights_[(size_t)i]) - px64(tops_[(size_t)i]);
+    p.band = Rect{0, top, kPortraitW, top + row_h};
+    if (r.swatch) {
+        Rect s = swatch_box(y, h);
+        p.swatch = s.intersect(p.band);
+        clip_x = s.x0 - px(tok::gutter);
+    } else if (!r.value.empty()) {
+        std::vector<GlowText> vt;
+        const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, r.lines);
+        clip_x = settings_value_text(fonts_, role::pageRowTitle, wide, r.value, y, vt, true, h,
+                                     editing_ && r.key == edit_key_, editable(r), (int)r.lines.size());
+        p.value = settings_text_box(fonts_, vt, p.band);
+    }
+    if (r.sub) {
+        TextStyle ss = sz().settingsSub.style();
+        p.sub = settings_text_box(fonts_, {{ss, r.sub, to64(tok::hubEdge), top + r.sub_y + fonts_.ascent(ss.px)}},
+                                  Rect{0, top, right64 >> 6, top + px(r.height)}.intersect(p.band));
+    }
+    settings_glow_text(fonts_, role::pageRowTitle, r.lines, y, clip_x, h, to64(tok::hubEdge), p.glow, p.glow_clip);
+    p.title = settings_text_box(fonts_, p.glow, p.glow_clip);
+}
+
 bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
 {
+    if (i == hide_whole)
+        return true;
     const SRow& r = rows_[(size_t)i];
     int h = r.band, y = top + r.pad;
     fx mix = focus_mix(i, now);
@@ -2112,10 +2150,9 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
     int clip_x = right64 >> 6;
     bool ok = true;
     if (r.swatch) {
-        int s = px(tok::settingsSwatch);
-        int sx = (right64 >> 6) - s, sy = y + (h - s) / 2;
-        c.blend({sx, sy, sx + s, sy + s}, accent(ui_scheme()), alpha256(fx_div(va, tok::settingsValueFocused)));
-        clip_x = sx - px(tok::gutter);
+        Rect s = swatch_box(y, h);
+        c.blend(s, accent(ui_scheme()), alpha256(fx_div(va, tok::settingsValueFocused)));
+        clip_x = s.x0 - px(tok::gutter);
     } else {
         const std::string& v = r.value;
         if (!v.empty()) {

@@ -1653,8 +1653,6 @@ Flow::Step Flow::a30_session(Mtk& m)
     std::string sub = utc_stamp(io_.clock.unix_s()), dir = path_join(folder_, sub);
     if (file_exists(dir))
         return told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {dir, io_.ui.other_folder(true)}), state_name());
-    if (!j_.add("sub", dir))
-        return journal_failed();
     Sums sums;
     if (!a30_save(m, dir, parts, update ? "before.sha256" : "backup.sha256", sums, w))
         return w;
@@ -1889,8 +1887,13 @@ bool Flow::a30_save(Mtk& m, const std::string& dir, const std::vector<std::strin
         said = t;
         wait_line(fill(kA30Copying, {std::to_string(done / kMb), std::to_string(total / kMb)}));
     };
-    if (!make_dirs(dir, true)) {
+    if (!make_dirs(dir, true, Found::Fresh)) {
         w = told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {dir, io_.ui.other_folder(true)}), state_name());
+        return false;
+    }
+    if (!j_.add("sub", dir)) {
+        drop_set(dir);
+        w = journal_failed();
         return false;
     }
     progress(0);

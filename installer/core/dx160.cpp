@@ -701,12 +701,12 @@ Flow::Step Flow::dx_funeos(const Seen& s)
 bool Flow::dx_bind(const Seen& s, Step& w)
 {
     if (bound_ && dx_.key != key_) {
-        io_.log.line("dx160 the player reads key " + dx_.key + ", not this run's " + key_);
+        io_.log.line("dx160 key " + dx_.key + " read, not this run's " + key_);
         w = told(Outcome::Stopped, "other_unit", kDX160OtherUnit, state_name());
         return false;
     }
     if (!dx_.expect.empty() && dx_.key != dx_.expect) {
-        io_.log.line("dx160 the player reads key " + dx_.key + ", the run expects " + dx_.expect);
+        io_.log.line("dx160 key " + dx_.key + " read, the run expects " + dx_.expect);
         w = told(Outcome::Stopped, "other_unit", kDX160OtherChosen, state_name());
         return false;
     }
@@ -1159,7 +1159,7 @@ bool Flow::dx_open(Rkusb& rk, const Seen& s, Step& w)
     }
     if (!want.empty() && key != want) {
         dx_.reset = false;
-        io_.log.line("dx160 the player in loader mode reads key " + key + ", not " + want);
+        io_.log.line("dx160 key " + key + " read in loader mode, not " + want);
         w = told(Outcome::Stopped, "other_unit", bound_ ? kDX160OtherUnit : kDX160OtherChosen, state_name());
         return false;
     }
@@ -1393,8 +1393,15 @@ bool Flow::dx_save(Rkusb& rk, const std::string& dir, const std::vector<std::str
         w = told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {path, io_.ui.other_folder(true)}), state_name());
         return false;
     };
-    if (!make_dirs(dir, true))
-        return failed(dir);
+    if (!make_dirs(dir, true, Found::Fresh)) {
+        w = told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {dir, io_.ui.other_folder(true)}), state_name());
+        return false;
+    }
+    if (!j_.add("sub", dir)) {
+        drop_set(dir);
+        w = journal_failed();
+        return false;
+    }
     for (const std::string& p : parts) {
         if (io_.ui.cancelled()) {
             drop_set(dir);
@@ -1484,8 +1491,6 @@ Flow::Step Flow::dx_work(Rkusb& rk)
     std::string dir = path_join(base, sub);
     if (file_exists(dir))
         return told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {dir, io_.ui.other_folder(true)}), state_name());
-    if (!j_.add("sub", dir))
-        return journal_failed();
     Sums sums, seen;
     Step w;
     if (!dx_save(rk, dir, parts, update ? "before.sha256" : "stock.sha256", sums, w))

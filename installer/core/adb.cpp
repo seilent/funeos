@@ -6,7 +6,7 @@ namespace fd::inst {
 
 namespace {
 
-constexpr size_t kSyncHead = 8, kDentSize = 20, kSyncPathMax = 1024;
+constexpr size_t kSyncHead = 8, kDentSize = 20, kSyncPathMax = 1024, kReplyMax = 4096;
 
 uint32_t le32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -260,9 +260,11 @@ bool Adb::stream_open(const std::string& service)
     o.data += '\0';
     if (!put(o))
         return false;
+    uint64_t end = c_.now_ms() + kAdbMsgMs;
     for (;;) {
         AdbMsg m;
-        if (!get(m, kAdbMsgMs))
+        uint64_t now = c_.now_ms();
+        if (now >= end || !get(m, end - now))
             return fail("no answer to " + service);
         if (m.cmd == kAdbCnxn) {
             restarted_ = true;
@@ -426,10 +428,19 @@ std::string Adb::reply(const char* service)
     log_.line(std::string("adb > ") + service);
     std::string text;
     bool ok = stream_open(service);
+    uint64_t end = c_.now_ms() + kAdbMsgMs;
     while (ok) {
-        text += rx_;
+        text.append(rx_, 0, kReplyMax + 1 - text.size());
         rx_.clear();
-        ok = !closed_ && pump(kAdbCloseMs);
+        uint64_t now = c_.now_ms();
+        if (text.size() > kReplyMax) {
+            text.resize(kReplyMax);
+            ok = fail("a reply of over " + std::to_string(kReplyMax) + " bytes to " + service);
+        } else if (now >= end) {
+            ok = fail("the reply to " + std::string(service) + " did not end in " + std::to_string(kAdbMsgMs) + " ms");
+        } else {
+            ok = !closed_ && pump(std::min(kAdbCloseMs, end - now));
+        }
     }
     stream_ = false;
     log_.line(std::string("adb < ") + service + " " + text);

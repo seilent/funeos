@@ -475,7 +475,8 @@ bool Journal::load_copy(const std::string& folder, const std::string& key, std::
         return false;
     }
     if (key.empty() || copy.kept("unit") != key) {
-        why = "the journal in " + folder + " is for the player " + copy.kept("unit") + ", not " + key;
+        why = "the journal in " + folder +
+              (copy.kept("unit").empty() ? std::string(" names no player") : " is for another player, not " + key);
         return false;
     }
     if (!make_dirs(dir_of(path_)) || !write_file(path_, keep, true)) {

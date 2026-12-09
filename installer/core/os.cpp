@@ -1,5 +1,6 @@
 #include "os.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -258,10 +259,10 @@ bool make_dirs(const std::string& path, bool owner_only, Found found, bool* refu
     ok = !owner_only || sd;
 #endif
     for (size_t at = start; ok && at <= path.size(); at++) {
-        if (at < path.size() && !is_sep(path[at]))
+        if ((at < path.size() && !is_sep(path[at])) || is_sep(path[at - 1]))
             continue;
         std::string part = path.substr(0, at);
-        bool last = at + 1 >= path.size();
+        bool last = std::all_of(path.begin() + at, path.end(), is_sep);
 #ifdef _WIN32
         if (part.back() == ':' || part.size() <= root)
             continue;
@@ -269,7 +270,7 @@ bool make_dirs(const std::string& path, bool owner_only, Found found, bool* refu
         if (CreateDirectoryW(w.c_str(), sd ? &sa : nullptr)) {
             if (sd && last)
                 modeless(part);
-        } else if (GetLastError() != ERROR_ALREADY_EXISTS) {
+        } else if (GetLastError() != ERROR_ALREADY_EXISTS || (last && found == Found::Fresh)) {
             ok = false;
         } else if (sd && last && found != Found::Keep) {
             ok = owner_dir(part, sd, found == Found::Own);
@@ -281,7 +282,7 @@ bool make_dirs(const std::string& path, bool owner_only, Found found, bool* refu
             if (ok && owner_only && last)
                 modeless(part);
         } else {
-            ok = errno == EEXIST;
+            ok = errno == EEXIST && !(last && found == Found::Fresh);
             if (ok && owner_only && last && found != Found::Keep && chmod(part.c_str(), 0700) != 0) {
                 ok = found == Found::Own && errno == EPERM && modeless(part);
                 denied = !ok;

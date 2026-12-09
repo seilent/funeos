@@ -8,7 +8,7 @@
 
 namespace fd::inst {
 
-enum class Found { Keep, Own, Strict };
+enum class Found { Keep, Own, Strict, Fresh };
 
 std::string data_dir();
 std::string path_join(const std::string& a, const std::string& b);

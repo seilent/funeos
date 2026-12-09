@@ -1,0 +1,81 @@
+From: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+Date: Wed, 7 May 2025 15:00:30 -0400
+Subject: [PATCH] Bluetooth: L2CAP: Fix not checking l2cap_chan security
+ level
+
+l2cap_check_enc_key_size takes the security level from the L2CAP channel,
+not from the link. An incoming request can ask for a higher level than the
+one the link was encrypted at.
+
+CVE: none named by the source
+Upstream: 7af8479d9eb4319b4ba7b47a8c4d2c55af1c31e1
+Taken from: linux-cip linux-4.4.y-cip
+ 11172c13ed52edd0676086c689d4b9a6fb9c2cd1 (v4.4-st75)
+Dropped: none
+Changes: the context lacks the comments 0041 and 0042 leave out, so the
+ first two upstream hunks are one here
+Needs: 0043
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -1348,11 +1348,12 @@ static void l2cap_request_info(struct l2cap_conn *conn)
+ 		       sizeof(req), &req);
+ }
+ 
+-static bool l2cap_check_enc_key_size(struct hci_conn *hcon)
++static bool l2cap_check_enc_key_size(struct hci_conn *hcon,
++				     struct l2cap_chan *chan)
+ {
+ 	int min_key_size = HCI_MIN_ENC_KEY_SIZE;
+ 
+-	if (hcon->sec_level == BT_SECURITY_FIPS)
++	if (chan->sec_level == BT_SECURITY_FIPS)
+ 		min_key_size = 16;
+ 
+ 	return (!test_bit(HCI_CONN_ENCRYPT, &hcon->flags) ||
+@@ -1380,7 +1381,7 @@ static void l2cap_do_start(struct l2cap_chan *chan)
+ 	    !__l2cap_no_conn_pending(chan))
+ 		return;
+ 
+-	if (l2cap_check_enc_key_size(conn->hcon))
++	if (l2cap_check_enc_key_size(conn->hcon, chan))
+ 		l2cap_start_connection(chan);
+ 	else
+ 		__set_chan_timer(chan, L2CAP_DISC_TIMEOUT);
+@@ -1462,7 +1463,7 @@ static void l2cap_conn_start(struct l2cap_conn *conn)
+ 				continue;
+ 			}
+ 
+-			if (l2cap_check_enc_key_size(conn->hcon))
++			if (l2cap_check_enc_key_size(conn->hcon, chan))
+ 				l2cap_start_connection(chan);
+ 			else
+ 				l2cap_chan_close(chan, ECONNREFUSED);
+@@ -3849,7 +3850,7 @@ static struct l2cap_chan *l2cap_connect(struct l2cap_conn *conn,
+ 	/* Check if the ACL is secure enough (if not SDP) */
+ 	if (psm != cpu_to_le16(L2CAP_PSM_SDP) &&
+ 	    (!hci_conn_check_link_mode(conn->hcon) ||
+-	    !l2cap_check_enc_key_size(conn->hcon))) {
++	    !l2cap_check_enc_key_size(conn->hcon, pchan))) {
+ 		conn->disc_reason = HCI_ERROR_AUTH_FAILURE;
+ 		result = L2CAP_CR_SEC_BLOCK;
+ 		goto response;
+@@ -7490,7 +7491,7 @@ static void l2cap_security_cfm(struct hci_conn *hcon, u8 status, u8 encrypt)
+ 		}
+ 
+ 		if (chan->state == BT_CONNECT) {
+-			if (!status && l2cap_check_enc_key_size(hcon))
++			if (!status && l2cap_check_enc_key_size(hcon, chan))
+ 				l2cap_start_connection(chan);
+ 			else
+ 				__set_chan_timer(chan, L2CAP_DISC_TIMEOUT);
+@@ -7499,7 +7500,7 @@ static void l2cap_security_cfm(struct hci_conn *hcon, u8 status, u8 encrypt)
+ 			struct l2cap_conn_rsp rsp;
+ 			__u16 res, stat;
+ 
+-			if (!status && l2cap_check_enc_key_size(hcon)) {
++			if (!status && l2cap_check_enc_key_size(hcon, chan)) {
+ 				if (test_bit(FLAG_DEFER_SETUP, &chan->flags)) {
+ 					res = L2CAP_CR_PEND;
+ 					stat = L2CAP_CS_AUTHOR_PEND;

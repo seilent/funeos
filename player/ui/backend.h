@@ -31,6 +31,8 @@ constexpr uint16_t kLockSheet = 293, kLockPage = 294, kLockLyric0 = 295;
 
 enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 
+enum class Land : uint8_t { None, End, Whole };
+
 enum class Warm : uint8_t { Rest, Press, Move, Ahead };
 constexpr int kWarmOwners = (int)Warm::Ahead + 1;
 constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest};
@@ -81,7 +83,7 @@ public:
     static constexpr bool kPanWarp = board::kMipPan && std::is_same_v<LiveF, X888>;
 
     static constexpr bool lands() { return false; }
-    static constexpr bool land_skip(Presenter&, bool&) { return false; }
+    static constexpr bool land_skip(Presenter&, Land&) { return false; }
     static constexpr bool gpu_off() { return false; }
     static constexpr bool gpu_ready() { return true; }
 

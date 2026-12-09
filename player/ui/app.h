@@ -4275,6 +4275,7 @@ private:
     int64_t now_ = 0;
     bool full_ = true;
     bool page_full_ = true;
+    bool target_stale_ = false, end_shown_ = false;
     bool background_ = false, mini_ = false, mini_hide_ = false, mini_close_ = false, mini_down_ = false;
     fx mini_x_ = 0, mini_y_ = 0;
     fx layer_k_ = kOne;

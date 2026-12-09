@@ -3236,9 +3236,9 @@ void GlBackend::count(Try r)
     }
 }
 
-bool GlBackend::land_skip(Presenter& p, bool& ended)
+bool GlBackend::land_skip(Presenter& p, Land& land)
 {
-    ended = false;
+    land = Land::None;
     Run& run = run_;
     if (p_ != &p || !run.run || !run.post || run.path != GpuPath::Gpu)
         return false;
@@ -3248,11 +3248,12 @@ bool GlBackend::land_skip(Presenter& p, bool& ended)
         return true;
     owed_ = {};
     run.post = 0;
-    ended = true;
     if (l == GpuLand::Gone) {
+        land = Land::Whole;
         paths_.paint++;
         return false;
     }
+    land = run.end_posted ? Land::End : Land::Whole;
     return true;
 }
 
@@ -3707,6 +3708,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             }
             run.post_stale = stale.any();
             run.land = o.land;
+            run.end_posted = (f.flags & kFrameEnd) != 0;
             gl_mark_stale(f, stale);
             paths_.stale += stale.any();
             due_ = stale.any();

@@ -8014,13 +8014,15 @@ void App::settle_phase()
     else
         np_.settle_presses();
     motion_end(now_);
-    bool kept = !move_.live() && rest_bound();
+    bool kept = !move_.live() && rest_bound(), full = page_full_, end = std::exchange(end_shown_, false);
     DrawMark m;
     if (kept)
         page_mark(top(), m, false);
     full_redraw("settle_phase");
     if (kept)
         page_mark(top(), m, true);
+    if (end)
+        page_full_ = full;
 }
 
 void App::stack_root(PageId id)
@@ -31941,9 +31943,9 @@ bool App::gpu_tile_glow_rest()
 
 bool App::gpu_land_skip(Presenter& p)
 {
-    bool ended = false;
-    bool skip = backend_.land_skip(p, ended);
-    if (ended)
+    fd::Land land = fd::Land::None;
+    bool skip = backend_.land_skip(p, land);
+    if (land == fd::Land::Whole)
         page_full_ = true;
     return skip;
 }
@@ -34898,6 +34900,7 @@ void App::rest_sync(Presenter& p)
     page_mark(id, m, false);
     gpu_cpu_tick();
     page_mark(id, m, true);
+    target_stale_ = false;
     backend_.direct(kScreen);
     p.gpu_resync();
 }
@@ -41352,6 +41355,8 @@ void App::draw_move(int64_t at, Presenter& p)
     MoveHooks h(*this);
     ShowOpts o;
     o.land = !np_wait_ && wall >= move_.end_at() && !np_land_held(wall);
+    if (o.land && phase_ == Phase::PageEnter && !mv_.np)
+        move_fr_.flags |= kFrameEnd;
 #if defined(FD_GL) && !defined(FD_ALSA)
     if (shot_land_ && o.land) {
         Canvas c(shot_land_->surface());
@@ -41438,8 +41443,10 @@ void App::draw_move(int64_t at, Presenter& p)
         log_info("%s%s\n", b, j < move_fr_.n ? " cut" : "");
     }
     fs.tally = fs.zeros = false;
+    end_shown_ = (move_fr_.flags & kFrameEnd) && shown == fd::Shown::Gpu && rest_admits(top());
+    target_stale_ = target_stale_ || end_shown_;
     full_ = true;
-    page_full_ = true;
+    page_full_ = !end_shown_;
 }
 
 Rect App::draw_page(int64_t now, Presenter& p)
@@ -41482,6 +41489,7 @@ Rect App::draw_page(int64_t now, Presenter& p)
     if (fresh)
         twin_owed_bands_ = kTwinAll;
 #endif
+    bool stale = target_stale_ && !page_full_ && !rest_take(top(), now).empty();
     int part = press_chrome_ ? press_chrome_->pressed() : Chrome::kNoPress;
     bool press = false;
     Rect pr;
@@ -41499,11 +41507,11 @@ Rect App::draw_page(int64_t now, Presenter& p)
         press_drawn_c_ = press_chrome_;
         press_drawn_ = part;
     }
-    if (page_full_)
+    if (page_full_ || stale)
         p.begin_full();
     Canvas c(p.draw_target());
-    if (page_full_) {
-        const char* why = press ? "press" : "flag";
+    if (page_full_ || stale) {
+        const char* why = press ? "press" : page_full_ ? "flag" : "stale";
         if (part >= 0)
             log_info("funeos: page full %s pivot %d\n", why, part);
         else
@@ -41512,7 +41520,7 @@ Rect App::draw_page(int64_t now, Presenter& p)
             hub_at(top()).step(now);
         render_page(top(), c, now, false, false, false);
         page_rows_rest(top(), now);
-        page_full_ = false;
+        page_full_ = target_stale_ = false;
         frames_page_ = -1;
         backend_.direct(kScreen);
         rest_drew(kScreen);

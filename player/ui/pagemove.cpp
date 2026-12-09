@@ -431,6 +431,27 @@ void PageMove::land(Part p)
     clear(p);
 }
 
+void PageMove::pivrow_span(const MoveEnds& e, int w, int& left, int& right)
+{
+    left = 0;
+    right = w;
+    PageMove moves[2];
+    moves[0].t2_pivots(e);
+    moves[1].t3_pivots(e);
+    fx fw = fx_int(w);
+    for (const PageMove& m : moves)
+        for (const Leg& l : m.legs_) {
+            if (l.part != Part::Pivots || (l.prop != Prop::S && l.prop != Prop::X))
+                continue;
+            for (int64_t t : {(int64_t)l.delay, l.end()}) {
+                fx s = m.at(Part::Pivots, Prop::S, t), ox = m.at(Part::Pivots, Prop::PX, t);
+                fx x = m.at(Part::Pivots, Prop::X, t);
+                right = std::max(right, fx_floor(ox + fx_div(fw - x - ox, s)) + 2);
+                left = std::min(left, fx_floor(ox - fx_div(x + ox, s)) - 2);
+            }
+        }
+}
+
 void PageMove::add(const Leg& l)
 {
     erase(l.part, l.prop);
@@ -1269,15 +1290,34 @@ void PageMove::pivot_push(const MoveEnds& e, const MoveForms& f)
         keys(Part::Tile, Prop::Y, y.data(), (int)y.size());
         set(Part::Tile, Prop::A, kOne);
     }
-    if (e.pivots) {
-        keys(Part::Pivots, Prop::S, kT3PivRow, nkeys(kT3PivRow));
-        step(Part::Pivots, Prop::A, 0, kT3PivRowA0, kT3PivRowIn);
-        append(Leg{Part::Pivots, Prop::A, kT3PivRowA0, kOne, kT3PivRowIn, kT3PivRowLand - kT3PivRowIn, Curve::Linear});
-        set(Part::Pivots, Prop::PX, fx_mul(kT3PivRowX, e.sw));
-        set(Part::Pivots, Prop::PY, fx_mul(kT3PivRowY, e.sh));
-    }
+    if (e.pivots)
+        t3_pivots(e);
     step(Part::Content, Prop::A, 0, kOne, kT3PivContent);
     set(Part::Content, Prop::S, kOne);
+}
+
+void PageMove::t3_pivots(const MoveEnds& e)
+{
+    keys(Part::Pivots, Prop::S, kT3PivRow, nkeys(kT3PivRow));
+    step(Part::Pivots, Prop::A, 0, kT3PivRowA0, kT3PivRowIn);
+    append(Leg{Part::Pivots, Prop::A, kT3PivRowA0, kOne, kT3PivRowIn, kT3PivRowLand - kT3PivRowIn, Curve::Linear});
+    set(Part::Pivots, Prop::PX, fx_mul(kT3PivRowX, e.sw));
+    set(Part::Pivots, Prop::PY, fx_mul(kT3PivRowY, e.sh));
+}
+
+void PageMove::t2_pivots(const MoveEnds& e)
+{
+    std::vector<Key> x;
+    for (const Key& key : kT2PivX)
+        x.push_back({key.t, fx_mul(key.v, e.px_u)});
+    keys(Part::Pivots, Prop::S, kT2PivS, nkeys(kT2PivS));
+    keys(Part::Pivots, Prop::X, x.data(), (int)x.size());
+    step(Part::Pivots, Prop::A, 0, kT2PivA[0].v, kT2PivA[0].t);
+    for (int i = 0; i + 1 < nkeys(kT2PivA); i++)
+        append(Leg{Part::Pivots, Prop::A, kT2PivA[i].v, kT2PivA[i + 1].v, kT2PivA[i].t,
+                   kT2PivA[i + 1].t - kT2PivA[i].t, Curve::Linear});
+    set(Part::Pivots, Prop::PX, fx_mul(tok::motion_t2PivotX, e.px_u));
+    set(Part::Pivots, Prop::PY, fx_mul(tok::motion_t2PivotY, e.px_u));
 }
 
 void PageMove::row_pop(const MoveEnds& e, const MoveForms& f)
@@ -1488,17 +1528,7 @@ void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms&
         tie(Part::Header);
         tie(Part::Face);
         if (e.pivots && f.chrome_slide) {
-            std::vector<Key> x;
-            for (const Key& key : kT2PivX)
-                x.push_back({key.t, fx_mul(key.v, e.px_u)});
-            keys(Part::Pivots, Prop::S, kT2PivS, nkeys(kT2PivS));
-            keys(Part::Pivots, Prop::X, x.data(), (int)x.size());
-            step(Part::Pivots, Prop::A, 0, kT2PivA[0].v, kT2PivA[0].t);
-            for (int i = 0; i + 1 < nkeys(kT2PivA); i++)
-                append(Leg{Part::Pivots, Prop::A, kT2PivA[i].v, kT2PivA[i + 1].v, kT2PivA[i].t,
-                           kT2PivA[i + 1].t - kT2PivA[i].t, Curve::Linear});
-            set(Part::Pivots, Prop::PX, fx_mul(tok::motion_t2PivotX, e.px_u));
-            set(Part::Pivots, Prop::PY, fx_mul(tok::motion_t2PivotY, e.px_u));
+            t2_pivots(e);
         } else if (e.pivots) {
             step(Part::Pivots, Prop::A, 0, kOne, kT2PivA[nkeys(kT2PivA) - 1].t);
         }

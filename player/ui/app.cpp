@@ -4066,7 +4066,15 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
         s[kClsTileGlow] = {side, side};
         s[kClsTileGlow].fold = fold ? 4 : 0;
     }
-    s[kClsPivRow] = {unit(1104), unit(124)};
+    {
+        MoveEnds e;
+        e.px_u = ppu();
+        e.sw = fx_int(kPortraitW);
+        e.sh = fx_int(kPortraitH);
+        int left = 0, right = 0;
+        PageMove::pivrow_span(e, kPortraitW, left, right);
+        s[kClsPivRow] = {right - left + 2, unit(124)};
+    }
     s[kClsStrip0] = {3, gl::kScreenSlotH};
     s[kClsStrip1] = {3, gl::kScreenSlotH};
     s[kClsRowTail] = {gl::kScreenSlotW, gl::kTailRows + 2};
@@ -32290,6 +32298,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.mask = p.mask.data();
         r.key = m.pivrow_ground;
         r.fmt = LayerFmt::Masked;
+        r.ox = m.pivrow_left;
         r.oy = m.pivrow_y;
         return true;
     }
@@ -32561,8 +32570,10 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
             Surface ps = mv_.pivrow.surface();
             Rect ink = mv_.pivrow_ink.empty() ? ps.rect() : mv_.pivrow_ink;
             l.v = mip_view(ps, mv_.pivrow.mask.data(), ps.rect(), mv_.pivrow_ground);
+            l.v.ox = mv_.pivrow_left;
             l.v.oy = mv_.pivrow_y;
-            l.v.r = l.v.src = Rect{ink.x0, mv_.pivrow_y + ink.y0, ink.x1, mv_.pivrow_y + ink.y1};
+            l.v.r = l.v.src = Rect{ink.x0 + mv_.pivrow_left, mv_.pivrow_y + ink.y0,
+                                   ink.x1 + mv_.pivrow_left, mv_.pivrow_y + ink.y1};
             stamp = pivrow_gen_;
         } else if (role == gl::RowTail) {
             if (!mv_.tail_on || mv_.tail.buf.pix.empty()) {
@@ -36251,10 +36262,11 @@ void App::band_leave(MoveCtx& m)
         m.leave_bar_x = std::clamp(px(canvas_w() - tok::scrollbar_width), 0, kPortraitW);
 }
 
-void App::pivrow_render(PageId id, int w)
+void App::pivrow_render(PageId id, int left, int right)
 {
     MoveCtx& m = mv_;
     m.pivrow_on = false;
+    m.pivrow_left = left;
     Chrome* ch = chrome_of(id);
     if (!ch || ch->pivots() == 0)
         return;
@@ -36262,6 +36274,7 @@ void App::pivrow_render(PageId id, int w)
     int y0 = px(tok::pivotTop), y1 = px(tok::page_contentTop);
     if (y1 <= y0)
         return;
+    int w = right - left;
     m.pivrow = Layer(w, y1 - y0);
     m.pivrow_y = y0;
 #ifdef FD_GL
@@ -36275,17 +36288,19 @@ void App::pivrow_render(PageId id, int w)
     ChromePart hidden;
     hidden.hidden = true;
     ch->set_header_part(hidden);
+    int dx64 = -left * 64;
     for (int i = 0; i < ch->pivots(); i++) {
         ChromePart p;
         p.dy = -y0;
+        p.dx64 = dx64;
         ch->set_pivot_part(i, p);
     }
     fonts_.begin_frame(-1);
     m.pivrow_on = ch->draw(c, fonts_, now_);
     if (id == PageId::Artist)
-        m.pivrow_on = artist_.draw_name(c, -y0) && m.pivrow_on;
+        m.pivrow_on = artist_.draw_name(c, -y0, -left) && m.pivrow_on;
     else if (id == PageId::SvcArtist)
-        m.pivrow_on = svc_artist_.draw_name(c, -y0) && m.pivrow_on;
+        m.pivrow_on = svc_artist_.draw_name(c, -y0, -left) && m.pivrow_on;
     fonts_.begin_frame(kGlyphCap);
     ch->clear_parts();
 #ifdef FD_GL
@@ -37168,12 +37183,9 @@ void App::move_start(MoveKind k, int64_t now)
     move_.start(k, now, e, f);
     kstep("start");
     if ((k == MoveKind::T2 || k == MoveKind::T3) && e.pivots && move_.has(Part::Pivots, Prop::S)) {
-        fx w = fx_int(kPortraitW), reach = w;
-        for (int64_t t = now + move_.leg(Part::Pivots, Prop::S)->delay; t <= move_.part_end(Part::Pivots); t += 16) {
-            fx s = move_.at(Part::Pivots, Prop::S, t), ox = move_.at(Part::Pivots, Prop::PX, t);
-            reach = std::max(reach, ox + fx_div(w - move_.at(Part::Pivots, Prop::X, t) - ox, s));
-        }
-        pivrow_render(to, fx_floor(reach) + 2);
+        int left = 0, right = 0;
+        PageMove::pivrow_span(e, kPortraitW, left, right);
+        pivrow_render(to, left, right);
     }
     if constexpr (board::kMoveHeadRow)
         if (!to_home && !np_move(k) && (m.rows || !m.arrive_line.empty() || (from_home && grid_page(to))))
@@ -37968,7 +37980,8 @@ void App::move_ops(Frame& f, int64_t at)
             fx s = v.at(Part::Pivots, Prop::S, at), ox = v.at(Part::Pivots, Prop::PX, at);
             fx oy = v.at(Part::Pivots, Prop::PY, at);
             o->layer = kMvPivRow;
-            o->src = Rect{0, m.pivrow_y, mv_.pivrow.surface().w, m.pivrow_y + mv_.pivrow.surface().h};
+            o->src = Rect{m.pivrow_left, m.pivrow_y, m.pivrow_left + mv_.pivrow.surface().w,
+                          m.pivrow_y + mv_.pivrow.surface().h};
             o->a = alpha256(pva);
             place(o, s, ox - fx_mul(ox, s) + v.at(Part::Pivots, Prop::X, at), oy - fx_mul(oy, s));
         }

@@ -176,7 +176,7 @@ public:
     bool rings_rest(int64_t now) const { return rings_.rest(now); }
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false) override;
-    bool draw_name(Canvas& c, int dy);
+    bool draw_name(Canvas& c, int dy, int dx = 0);
     int name_dy(int* top = nullptr) const;
     int block_bands(Rect* out, int cap) const;
     Rect name_prev_{};

@@ -1287,14 +1287,14 @@ Rect SvcPage::name_band() const
     return Rect{0, nb - fonts_.ascent(np) - 1, kPortraitW, nb + fonts_.descent(np) + 1}.intersect(kScreen);
 }
 
-bool SvcPage::draw_name(Canvas& c, int dy)
+bool SvcPage::draw_name(Canvas& c, int dy, int dx)
 {
     if (mode_ != Mode::Artist)
         return true;
     int d = name_dy();
-    bool ok = draw_clipped(c, fonts_, role::detailName.style(), title_, to64(tok::hubEdge),
+    bool ok = draw_clipped(c, fonts_, role::detailName.style(), title_, to64(tok::hubEdge) + dx * 64,
                            px(tok::detailNameBaseline) + std::max(0, d) + dy, alpha256(role::detailName.alpha),
-                           {px(tok::hubEdge), 0, kPortraitW, kPortraitH}, {}, kWhite);
+                           {px(tok::hubEdge) + dx, 0, kPortraitW + dx, kPortraitH}, {}, kWhite);
     return ok && d >= 0;
 }
 

@@ -3025,7 +3025,7 @@ private:
     void prep_drop();
     bool press_held();
     int slices_of(PageId to) const;
-    void pivrow_render(PageId id, int w = kPortraitW);
+    void pivrow_render(PageId id, int left, int right);
     void headrow_render(PageId id);
     bool headrow_due(const Frame& f, int n);
     bool head_clear(const Frame& f, int i0, int i1, int h);
@@ -4863,7 +4863,7 @@ private:
         Layer pivrow{0, 0};
         Rect pivrow_ink;
         uint32_t pivrow_ground = tok::key_layer;
-        int pivrow_y = 0;
+        int pivrow_y = 0, pivrow_left = 0;
         bool pivrow_on = false;
         Buffer headrow{0, 0};
         uint32_t headrow_ground = 0;

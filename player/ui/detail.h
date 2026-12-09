@@ -429,7 +429,7 @@ public:
         return pivot_ == 0 && row >= 0 && row < (int)albums_.albums.size() ? albums_.albums[(size_t)row] : kNone;
     }
     bool album_art_rect(int row, Rect& r) const;
-    bool draw_name(Canvas& c, int dy);
+    bool draw_name(Canvas& c, int dy, int dx = 0);
     int name_dy(int* top = nullptr) const;
     int block_bands(Rect* out, int cap) const;
     Rect name_prev_{};

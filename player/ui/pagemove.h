@@ -212,6 +212,7 @@ public:
     void pivot(Part p, fx x, fx y, int at);
     void clear(Part p);
     void land(Part p);
+    static void pivrow_span(const MoveEnds& e, int w, int& left, int& right);
     const std::vector<Leg>& legs() const { return legs_; }
 
 private:
@@ -238,6 +239,8 @@ private:
     void tile_back(const MoveEnds& e);
     void row_push(const MoveEnds& e, const MoveForms& f);
     void pivot_push(const MoveEnds& e, const MoveForms& f);
+    void t2_pivots(const MoveEnds& e);
+    void t3_pivots(const MoveEnds& e);
     void row_pop(const MoveEnds& e, const MoveForms& f);
     void pivot_pop(const MoveEnds& e, const MoveForms& f);
     void rows_out(const MoveEnds& e, bool home);

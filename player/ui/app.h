@@ -5293,8 +5293,8 @@ private:
     bool album_bind_art();
     bool album_rest(int64_t& budget);
     bool album_lag() const;
-    int pivot_target(PageId id, int target);
-    void pivot_declare(PageId id, int target);
+    int pivot_target(PageId id, int target, int fslot);
+    void pivot_declare(PageId id, int target, int fslot);
     bool pivot_rest(int64_t& budget);
     void pivot_ahead(int64_t& budget);
     bool chrome_ready() const;

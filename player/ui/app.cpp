@@ -32190,17 +32190,17 @@ constexpr uint16_t kPivHeads[2] = {kPivHead, kPivHeadArrive};
 
 int floor64(int v) { return v >= 0 ? v / 64 : -((-v + 63) / 64); }
 
-int strip_reach(const Chrome& ch, int layout, int from)
+int strip_reach(const Chrome& ch, int layout, int fslot)
 {
     Scope scope(Fit::Page, "pivot");
-    return std::max(ch.strip_travel(layout, from), fx_round(to_px(tok::motion_pivotInX)) + 1);
+    return std::max(ch.strip_travel_at(layout, fslot), fx_round(to_px(tok::motion_pivotInX)) + 1);
 }
 
-int move_reach(const Chrome& ch, int layout, int from)
+int move_reach(const Chrome& ch, int layout, int fslot)
 {
     Scope scope(Fit::Page, "pivot");
-    return std::max(strip_reach(ch, layout, from),
-                    ch.travel(from, layout) + fx_round(to_px(tok::motion_pivotInX)) + 1);
+    return std::max(strip_reach(ch, layout, fslot),
+                    ch.travel_at(layout, fslot) + fx_round(to_px(tok::motion_pivotInX)) + 1);
 }
 
 int piv_slot(uint16_t id)
@@ -33520,8 +33520,8 @@ int App::move_chrome_layers(bool leave, uint16_t* ls, int cap)
     Scope scope(page_fit(id), "move");
     int64_t end = move_.end_at();
     Part pp = leave ? Part::LeavePivots : Part::Pivots;
-    int act = ch->active(), lo = 0, hi = 0, rest = strip_reach(*ch, act, -1);
-    int move = ch->moving(mv_.shown) ? move_reach(*ch, act, ch->from_active()) : rest;
+    int act = ch->active(), lo = 0, hi = 0, rest = strip_reach(*ch, act, 0);
+    int move = ch->moving(mv_.shown) ? move_reach(*ch, act, ch->from_slot()) : rest;
     for (int64_t t = mv_.shown;; t = std::min(t + 16, end)) {
         int dx = fx_round(move_.at(pp, Prop::X, t)) + ch->strip_shift(t);
         lo = std::min(lo, dx);
@@ -38222,20 +38222,22 @@ void App::move_chrome_ops(Frame& f, bool leave, int& row_a)
     if (l.album)
         return;
     int act = ch->active(), shift = ch->strip_shift(at);
-    int travel = ch->moving(at) ? move_reach(*ch, act, ch->from_active()) : strip_reach(*ch, act, -1);
+    int travel = ch->moving(at) ? move_reach(*ch, act, ch->from_slot()) : strip_reach(*ch, act, 0);
     StripLabel ls[Chrome::kMaxLabels];
     int n = ch->strip_labels(act, travel, ls, Chrome::kMaxLabels);
-    for (int i = 0; i < (int)l.piv.size() && i < Chrome::kMaxLabels; i++) {
-        const ChromePart& p = l.piv[(size_t)i];
+    for (int j = 0; j < n; j++) {
+        const StripLabel& s = ls[j];
+        if (s.i >= (int)l.piv.size())
+            continue;
+        const ChromePart& p = l.piv[(size_t)s.i];
         if (p.hidden || p.alpha <= 0)
             continue;
         int dx = floor64(p.dx64) + shift;
-        const StripLabel* s = std::find_if(ls, ls + n, [&](const StripLabel& x) { return x.i == i; });
-        if (s == ls + n || s->screen.x1 + dx <= 0 || s->screen.x0 + dx >= kPortraitW)
+        if (s.screen.x1 + dx <= 0 || s.screen.x0 + dx >= kPortraitW)
             continue;
-        int k = strip_slot(l.id, *ch, act, travel, s->row);
-        quad((uint16_t)(op + 1 + i), kPivStrips[k], piv_strip_[k].ver, s->strip, s->screen.x0 - s->strip.x0 + dx,
-             s->screen.y0 - s->strip.y0 + p.dy, alpha256(fx_mul(ch->label_alpha(i, at), p.alpha)));
+        int k = strip_slot(l.id, *ch, act, travel, s.row);
+        quad((uint16_t)(op + 1 + j), kPivStrips[k], piv_strip_[k].ver, s.strip, s.screen.x0 - s.strip.x0 + dx,
+             s.screen.y0 - s.strip.y0 + p.dy, alpha256(fx_mul(ch->label_alpha(s.i, at), p.alpha)));
     }
 }
 
@@ -44168,7 +44170,7 @@ void App::pivot_tap_down(const Event& e, int64_t now)
         with_pivot_page(id, [&](auto& pg) { pg.pivot_prepare(now); });
         pane_check(id, &leave);
 #ifdef FD_GL
-        pivot_declare(id, pv);
+        pivot_declare(id, pv, ch->from_slot_for(pv, 1));
 #endif
     }
 }
@@ -44203,7 +44205,7 @@ void App::pivot_follow(const Event& e, int64_t now)
     pane_check(pdrag_id_, &leave);
 #ifdef FD_GL
     if (const Chrome* ch = chrome_of(pdrag_id_); ch && dx != 0)
-        pivot_declare(pdrag_id_, ch->active() + (dx < 0 ? 1 : -1));
+        pivot_declare(pdrag_id_, ch->step(dx < 0 ? 1 : -1), dx < 0 ? -1 : 1);
 #endif
     if (Swipe s = swipe_.commit_at(e.x, e.y); swipe_can_act(s))
         swipe_act(s, now);
@@ -44696,7 +44698,7 @@ void App::pivot_lead(PageId id, int64_t now, ShowOpts& o)
         o.lead = piv_lead_from_;
         bool wait = piv_lead_held_, whole = true;
         if (!wait && ch && ch->moving(now)) {
-            int act = ch->active(), travel = strip_reach(*ch, act, ch->from_active());
+            int act = ch->active(), travel = strip_reach(*ch, act, ch->from_slot());
             for (int r = 0; r < ch->strip_rows(act, travel) && whole; r++) {
                 int k = strip_slot(id, *ch, act, travel, r);
                 whole = backend_.layer_whole(kPivStrips[k], piv_strip_[k].ver);
@@ -45082,21 +45084,21 @@ int App::PivHooks::land(uint16_t* keys, int cap)
     return n;
 }
 
-int App::pivot_target(PageId id, int target)
+int App::pivot_target(PageId id, int target, int fslot)
 {
     const Chrome* ch = chrome_of(id);
     if (!ch || !pivot_scene(id) || target < 0 || target >= ch->pivots() || target == ch->active())
         return -1;
-    return strip_slot(id, *ch, target, strip_reach(*ch, target, ch->active()), 0);
+    return strip_slot(id, *ch, target, strip_reach(*ch, target, fslot), 0);
 }
 
-void App::pivot_declare(PageId id, int target)
+void App::pivot_declare(PageId id, int target, int fslot)
 {
-    int k = pivot_target(id, target);
+    int k = pivot_target(id, target, fslot);
     if (k < 0)
         return;
     const Chrome* ch = chrome_of(id);
-    int travel = strip_reach(*ch, target, ch->active());
+    int travel = strip_reach(*ch, target, fslot);
     uint16_t leave = 0;
     with_pivot_page(id, [&](auto& pg) { leave = pane_layer(pg.pivot_motion().out().px); });
     uint16_t keys[4] = {(uint16_t)kPivStripKeys[k]}, ls[2] = {kPivStrips[k]};
@@ -45129,15 +45131,19 @@ bool App::pivot_rest(int64_t& budget)
     piv_rest_head_ = piv_head(ls[0]);
     if (n > 1)
         piv_rest_slot_ = piv_slot(ls[1]);
-    if (const Chrome* ch = chrome_of(id); ch && pivot_scene(id))
-        for (int nb : {ch->active() + 1, ch->active() - 1}) {
-            if (pivot_target(id, nb) < 0)
+    if (const Chrome* ch = chrome_of(id); ch && pivot_scene(id)) {
+        int nbs[] = {ch->step(1), ch->step(-1)};
+        int fslots[] = {-1, 1};
+        int nnb = nbs[0] == nbs[1] ? 1 : 2;
+        for (int j = 0; j < nnb; j++) {
+            if (pivot_target(id, nbs[j], fslots[j]) < 0)
                 continue;
-            int travel = strip_reach(*ch, nb, ch->active());
-            for (int r = 0; r < ch->strip_rows(nb, travel) && r < 2 && n < 7; r++)
-                if (int k = strip_slot(id, *ch, nb, travel, r); k != piv_rest_slot_)
+            int travel = strip_reach(*ch, nbs[j], fslots[j]);
+            for (int r = 0; r < ch->strip_rows(nbs[j], travel) && r < 2 && n < 7; r++)
+                if (int k = strip_slot(id, *ch, nbs[j], travel, r); k != piv_rest_slot_)
                     ls[n++] = kPivStrips[k];
         }
+    }
     backend_.paint_ahead(pivot_src_, ls, n, budget);
     const Chrome* ch = album_header(id) ? nullptr : chrome_of(id);
     chrome_rest_ = ChromeRest{id, ch ? ch->active() : -1, n, {}, {}};
@@ -45161,22 +45167,25 @@ void App::pivot_ahead(int64_t& budget)
         return;
     bool pane = false;
     with_pivot_page(id, [&](auto& pg) { pane = pg.pivot_motion().switching(now_); });
-    int act = ch->active(), rest = strip_reach(*ch, act, -1);
-    int move = ch->moving(now_) || pane ? strip_reach(*ch, act, ch->from_active()) : rest;
+    int act = ch->active(), rest = strip_reach(*ch, act, 0);
+    int move = ch->moving(now_) || pane ? strip_reach(*ch, act, ch->from_slot()) : rest;
     uint16_t ls[6];
     int n = 0;
     for (int travel : {move, rest})
         for (int r = 0; r < ch->strip_rows(act, travel) && n < 6; r++)
             if (uint16_t l = kPivStrips[strip_slot(id, *ch, act, travel, r)]; std::find(ls, ls + n, l) == ls + n)
                 ls[n++] = l;
-    for (int nb : {act + 1, act - 1}) {
+    int nbs[] = {ch->step(1), ch->step(-1)};
+    int fslots[] = {-1, 1};
+    int nnb = nbs[0] == nbs[1] ? 1 : 2;
+    for (int j = 0; j < nnb; j++) {
         if (move != rest)
             break;
-        if (pivot_target(id, nb) < 0)
+        if (pivot_target(id, nbs[j], fslots[j]) < 0)
             continue;
-        int travel = strip_reach(*ch, nb, act);
-        for (int r = 0; r < ch->strip_rows(nb, travel) && r < 2 && n < 6; r++)
-            ls[n++] = kPivStrips[strip_slot(id, *ch, nb, travel, r)];
+        int travel = strip_reach(*ch, nbs[j], fslots[j]);
+        for (int r = 0; r < ch->strip_rows(nbs[j], travel) && r < 2 && n < 6; r++)
+            ls[n++] = kPivStrips[strip_slot(id, *ch, nbs[j], travel, r)];
     }
     backend_.paint_ahead(pivot_src_, ls, n, budget);
 }
@@ -45231,7 +45240,7 @@ int App::chrome_layers(PageId id, uint16_t* ls, int cap)
     if (!ch)
         return n;
     Scope scope(page_fit(id), "pivot");
-    int act = ch->active(), travel = strip_reach(*ch, act, -1), rows = ch->strip_rows(act, travel);
+    int act = ch->active(), travel = strip_reach(*ch, act, 0), rows = ch->strip_rows(act, travel);
     for (int r = 0; r < rows && n < cap; r++)
         ls[n++] = kPivStrips[strip_slot(id, *ch, act, travel, r)];
     return n;
@@ -45558,7 +45567,7 @@ void App::pivot_ops(Frame& f, PageId id, int64_t now)
             o->src = Chrome::header_band();
             o->a = alpha256(ch->header_look(now));
         }
-    int layout = ch->active(), travel = strip_reach(*ch, layout, ch->moving(now) || pane ? ch->from_active() : -1);
+    int layout = ch->active(), travel = strip_reach(*ch, layout, ch->moving(now) || pane ? ch->from_slot() : 0);
     int shift = ch->strip_shift(now);
     StripLabel ls[Chrome::kMaxLabels];
     int n = ch->strip_labels(layout, travel, ls, Chrome::kMaxLabels);
@@ -45979,7 +45988,7 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv)
             o->a = alpha256(ch ? ch->header_look(now) : role::albumHeader.alpha);
         }
     if (ch) {
-        int layout = ch->active(), travel = strip_reach(*ch, layout, -1);
+        int layout = ch->active(), travel = strip_reach(*ch, layout, 0);
         StripLabel ls[Chrome::kMaxLabels];
         int n = ch->strip_labels(layout, travel, ls, Chrome::kMaxLabels);
         for (int i = 0; i < n; i++) {

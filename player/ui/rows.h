@@ -110,14 +110,12 @@ public:
     static Rect header_band() { return Rect{0, 0, kPortraitW, std_px(tok::pivotTop)}; }
     static int strip_h_max();
     int strip_shift(int64_t now) const { return shift64(now) >> 6; }
-    int travel(int from, int to) const;
-    int strip_travel(int layout, int from) const;
+    int travel_at(int layout, int from_slot) const;
     int strip_travel_at(int layout, int from_slot) const;
     fx label_alpha(int i, int64_t now) const;
     fx header_look(int64_t now) const { return lit(kHeader, now) ? tok::alpha_full : header_alpha_; }
     uint64_t strip_stamp(int layout, int travel) const;
     uint64_t header_stamp() const;
-    int from_active() const { return from_active_; }
     int from_slot() const { return from_slot_; }
 
 private:
@@ -130,8 +128,6 @@ private:
     int band_[2][2] = {};
     fx gap(int k) const { return gap(k, active_); }
     fx gap(int k, int act) const;
-    int pos64(int i) const { return pos64(i, active_); }
-    int pos64(int i, int act) const;
     fx label_on(int i, int64_t now) const;
     int shift64(int64_t now) const;
     int std_pos64(int i) const;

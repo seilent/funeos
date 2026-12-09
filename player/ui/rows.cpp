@@ -184,15 +184,6 @@ fx Chrome::gap(int k, int act) const
     return k == act - 1 ? tok::pivotLeadGap : k == act ? tok::pivotActiveGap : tok::pivotGap;
 }
 
-int Chrome::pos64(int i, int act) const
-{
-    int x = 0;
-    for (int k = 0; k < i; k++)
-        x += k == act - 1 ? w64_[0][k] + to64(gap(k, act))
-                          : ink_[k == act][k].second + to64(gap(k, act)) - ink_[k + 1 == act][k + 1].first;
-    return x;
-}
-
 int Chrome::slot_gap64(int slot, int act) const
 {
     int n = pivots();
@@ -339,16 +330,11 @@ fx Chrome::label_alpha(int i, int64_t now) const
                        : fx_lerp(role::pivotInactive.alpha, role::pivotActive.alpha, label_on(i, now));
 }
 
-int Chrome::travel(int from, int to) const
+int Chrome::travel_at(int layout, int fslot) const
 {
-    if (from < 0 || to < 0 || from >= pivots() || to >= pivots())
+    if (pivots() <= 1 || fslot == 0)
         return 0;
-    return (std::abs(pos64(to, to) - pos64(from, to)) + 63) >> 6;
-}
-
-int Chrome::strip_travel(int layout, int from) const
-{
-    return std::max({travel(layout - 1, layout), travel(layout + 1, layout), travel(from, layout)});
+    return (std::abs(slot_pos64(fslot, layout)) + 63) >> 6;
 }
 
 int Chrome::strip_travel_at(int layout, int fslot) const
@@ -358,9 +344,8 @@ int Chrome::strip_travel_at(int layout, int fslot) const
         return 0;
     int t1 = (std::abs(slot_pos64(-1, layout)) + 63) >> 6;
     int t2 = (std::abs(slot_pos64(1, layout)) + 63) >> 6;
-    int t3 = fslot != 0 ? (std::abs(slot_pos64(fslot, layout)) + 63) >> 6 : 0;
-    int floor = px(tok::motion_pivotInX);
-    return std::max({t1, t2, t3, floor});
+    int t3 = travel_at(layout, fslot);
+    return std::max({t1, t2, t3});
 }
 
 int Chrome::strip_h_max()

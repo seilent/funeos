@@ -130,6 +130,7 @@ constexpr int kT4PivWordOut = 183;
 constexpr Key kT4PivPivotsA[] = {{17, F(1.0)},  {33, F(0.63)}, {50, F(0.55)}, {67, F(0.43)},
                                  {83, F(0.26)}, {100, F(0.15)}, {117, 0}};
 constexpr fx kT4PivPivotsDx = F(19.9), kT4PivPivotsDy = F(26.5);
+static_assert(kT4PivPivotsDx <= tok::motion_pivotInX, "pivot part X within the strip travel floor");
 constexpr int kT4PivPivotsMove = 50;
 constexpr Key kT4PivZoomA[] = {{183, F(0.25)}, {200, F(0.34)}, {217, F(0.43)}, {233, F(0.53)},
                                {250, F(0.65)}, {267, F(0.76)}, {283, F(0.92)}, {300, F(1.0)}};

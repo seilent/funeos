@@ -110,5 +110,4 @@ BEGIN
     PUSHBUTTON "Save log", IDC_SAVE, 61, 85, 50, 14
     PUSHBUTTON "Use another backup folder", IDC_LOAD, 115, 85, 193, 14, NOT WS_VISIBLE
     PUSHBUTTON "Use funeOS from a folder", IDC_RELEASE, 115, 85, 193, 14, NOT WS_VISIBLE
-    REPORT_LINK
 END

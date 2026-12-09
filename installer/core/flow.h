@@ -354,7 +354,8 @@ private:
     bool a30_hashes(Mtk& m, std::string& done, Step& w);
     bool a30_logs(Mtk& m, std::string& done, Step& w);
     bool a30_read(Mtk& m, uint64_t at, uint64_t n, const std::string& what, std::vector<uint8_t>& out, Step& w);
-    Step a30_read_failed(const MtkError& e, const std::string& what, const std::string& dir = "");
+    Step a30_read_failed(const MtkError& e, const std::string& what, const std::string& area,
+                         const std::string& dir = "");
     bool a30_save(Mtk& m, const std::string& dir, const std::vector<std::string>& parts, const std::string& list,
                   std::vector<std::pair<std::string, std::string>>& sums, Step& w);
     std::string a30_kept(const std::vector<std::pair<std::string, std::string>>& sums) const;

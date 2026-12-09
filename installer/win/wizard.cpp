@@ -45,6 +45,9 @@ const char* const kStartOver = "select Cancel, then Retry";
 const char* const kOtherFolder = "select Cancel, then Use another backup folder, then Retry";
 const char* const kLoadFolder = "select Use another backup folder, then Retry";
 const char* const kRestoreIbasso = "choose Restore the player's own firmware, then Restore iBasso firmware (DX160)";
+const char* const kRestoreSony =
+    "choose Restore the player's own firmware, then Restore Sony firmware (NW-A30 and NW-A50 series)";
+const char* const kInstallFuneos = "choose Install funeOS";
 const char* const kFromFolder = "Select Use funeOS from a folder, then Retry.";
 const char* const kShotFolder = "C:\\Users\\username\\funeOS backup\\0123456789abcdef";
 const char* const kShotDx160 = "C:\\Users\\username\\funeOS backup\\dx160-0123456789abcdef0123456789abcdef";
@@ -235,13 +238,11 @@ public:
 
     std::string release_folder() override { return kFromFolder; }
 
-    std::string install_funeos() override { return "choose Install funeOS"; }
+    std::string install_funeos() override { return kInstallFuneos; }
 
     std::string restore_sony(bool again) override
     {
-        return again ? kRerun
-                     : "choose Restore the player's own firmware, then Restore Sony firmware (NW-A30 and NW-A50 "
-                       "series)";
+        return again ? kRerun : kRestoreSony;
     }
 
     std::string restore_ibasso(bool again) override
@@ -1287,6 +1288,7 @@ bool shot_state(const std::string& name)
     std::string hand = fill(kHandOff, {"run the installer again", ""});
     std::string folder = std::string(kFolderLine) + kShotFolder, handed = std::string(kStateHanded) + "\n" + folder;
     std::string set = std::string(kShotDx160) + "\\stock-20261208-101500";
+    std::string a30_set = std::string(kShotFolder) + "\\20261208-101500", off = std::string(" ") + kA30Off;
     std::string copy = std::string(kShotDx160) + "\\20261208-101500\\internal";
     std::string package = "\n" + fill(kDX160Package, {"oem42.inf"}), dx_folder = std::string(kFolderLine) + kShotDx160;
     Choices dx, dx_all;
@@ -1329,10 +1331,46 @@ bool shot_state(const std::string& name)
         {"writing", Page::Writing, Gate::Wait, fill(kA30Writing, {"420", "861"}), ""},
         {"a30-erase", Page::Erase, Gate::None, std::string(kA30EraseAsk) + " " + ask_words(Ask::Erase), ""},
         {"a30-restore", Page::Confirm, Gate::None, fill(kA30RestoreOther, {kShotFolder}), ""},
-        {"a30-done", Page::Done, Gate::None, fill(kA30StartedSony, {kShotFolder}),
+        {"a30-done", Page::Done, Gate::None, fill(kA30StartedSony, {a30_set}),
          std::string(kA30StateSony) + "\n" + folder, true},
-        {"a30-stop", Page::Stop, Gate::None, fill(kA30NoRelease, {kA30Board.file, kFromFolder}),
+        {"a30-stop", Page::Stop, Gate::None, fill(kA30NoRelease, {kA30Board.file, kFromFolder}) + off,
          "Nothing on the player was changed.", true, true},
+        {"a30-installed", Page::Writing, Gate::Wait, std::string(kA30Installed) + " " + kA30CableIn, ""},
+        {"a30-restored", Page::Restoring, Gate::Wait, fill(kA30Restored, {a30_set}) + " " + kA30CableIn, ""},
+        {"a30-stop-read", Page::Stop, Gate::None, fill(kA30ReadFailed, {"firmware", "the read: status error"}) + off,
+         "Nothing on the player was changed.", true},
+        {"a30-stop-read-cut", Page::Stop, Gate::None,
+         fill(kA30ReadCut, {"firmware", "the read: status error"}) + off, kA30StateCut, true},
+        {"a30-stop-restore-read", Page::Stop, Gate::None,
+         fill(kA30RestoreRead, {"firmware", "the read: status error", upper_first(kRerun)}) + off,
+         "Nothing on the player was changed.", true},
+        {"a30-stop-twice", Page::Stop, Gate::None, kA30ReadTwice + off, "Nothing on the player was changed.", true},
+        {"a30-stop-tries", Page::Stop, Gate::None, fill(kA30TriesOut, {upper_first(kRestoreSony)}) + off,
+         kA30StateCut, true},
+        {"a30-stop-restore-tries", Page::Stop, Gate::None, fill(kA30RestoreTries, {upper_first(kRerun)}) + off,
+         kA30StateCut, true},
+        {"a30-stop-write", Page::Stop, Gate::None,
+         fill(kA30WriteNone, {"the installer has no checked place in the player's storage for this write"}) + off,
+         "Nothing on the player was changed.", true},
+        {"a30-stop-layout", Page::Stop, Gate::None,
+         fill(kA30WriteStopped, {"the player's storage layout no longer reads as it did at the start"}) + off,
+         kA30StateCut, true},
+        {"a30-stop-rolled-back", Page::Stop, Gate::None,
+         fill(kA30RolledBack, {"part of the player's storage read back differently"}) + " " +
+             fill(kA30Erased, {kRestoreSony}) + off,
+         kA30StateBack, true},
+        {"a30-stop-setbad", Page::Stop, Gate::None,
+         fill(kA30SetBad, {a30_set, "the backup.sha256 in that folder has no complete entry for tee1.img"}) + off,
+         "Nothing on the player was changed.", true},
+        {"a30-stop-setbad-cut", Page::Stop, Gate::None,
+         fill(kA30SetBadCut, {a30_set, "the tee1.img in that folder differs from what the installer read from the "
+                                       "player"}) +
+             off,
+         kA30StateCut, true},
+        {"a30-stop-norecord-cut", Page::Stop, Gate::None, fill(kA30NoRecordCut, {kRestoreSony, kInstallFuneos}) + off,
+         kA30StateCut, true},
+        {"a30-stop-notstarted", Page::Stop, Gate::None, fill(kA30NotStarted, {kRestoreSony, kInstallFuneos}),
+         kA30StateFuneos, true},
         {"dx160-loader", Page::Connect, Gate::DX160Loader,
          gate_text(Gate::DX160Loader, {kDX160PlayHold, kDX160EitherAdb}), ""},
         {"dx160-loader-android", Page::Connect, Gate::DX160Loader,
@@ -1361,8 +1399,13 @@ bool shot_state(const std::string& name)
          fill(kDX160Restored, {set}) + " " + kDX160AndroidStarts + " " + kDX160NoLogoBack + " " + kDX160MiscKept,
          kDX160StateIbasso + package + "\n" + dx_folder, true},
         {"dx160-stop-setbad", Page::Stop, Gate::None,
-         fill(kDX160SetBadCut, {set, "resource.img differs from what the installer read from the player"}),
+         fill(kDX160SetBadCut, {set, "the resource.img in that folder differs from what the installer read from the "
+                                     "player"}),
          kA30StateCut + package, true},
+        {"dx160-stop-resource", Page::Stop, Gate::None, fill(kDX160LogoOther, {kRestoreIbasso, kInstallFuneos}),
+         kA30StateCut, true},
+        {"dx160-stop-norecord", Page::Stop, Gate::None, fill(kDX160NoRecordCut, {kRestoreIbasso, kInstallFuneos}),
+         kA30StateCut, true},
         {"dx160-stop-save", Page::Stop, Gate::None, fill(kA30SaveFailed, {set + "\\userdata.windows", kLoadFolder}),
          "Nothing on the player was changed.", true, false, true},
         {"dx160-stop-root", Page::Stop, Gate::None, kDX160RootStop, "Nothing on the player was changed."},

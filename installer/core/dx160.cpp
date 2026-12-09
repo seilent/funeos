@@ -1360,20 +1360,20 @@ std::string Flow::dx_rehash(DxStage& st, const std::vector<std::string>& parts) 
     std::string text;
     st.saved.clear();
     if (is_link(st.dir) || !read_file(path_join(st.dir, st.list), text))
-        return st.list + " did not read";
+        return "the " + st.list + " in that folder did not read";
     for (const std::string& p : parts) {
         uint64_t n = 0;
         std::string sha = list_sha(text, p + ".img", n), read;
         if (sha.empty() || n != part_len(p, 0))
-            return st.list + " has no whole row for " + p + ".img";
+            return "the " + st.list + " in that folder has no complete entry for " + p + ".img";
         if (sha256_file(path_join(st.dir, p + ".img")) != sha)
-            return p + ".img does not read as " + st.list + " says";
+            return "the " + p + ".img in that folder does not match " + st.list;
         since_flow(j_, [&](const std::string& k, const std::string& v) {
             if (k == "read" && head_word(v) == p)
                 read = v;
         });
         if (!read.empty() && read != p + " " + std::to_string(n) + " " + sha)
-            return p + ".img differs from what the installer read from the player";
+            return "the " + p + ".img in that folder differs from what the installer read from the player";
         st.saved.push_back({p, sha});
     }
     return "";
@@ -1541,9 +1541,18 @@ bool Flow::dx_stage(DxStage& st, Step& w)
     bool update = j_.flow() == "dx160-update";
     st.dir = dx_set_dir(update ? "before" : "stock");
     st.list = update ? "before.sha256" : "stock.sha256";
+    if (st.dir.empty()) {
+        std::string held;
+        for (const auto& l : j_.lines())
+            if (l.first == (update ? "before" : "stock"))
+                held += " '" + journal_shown(l.second) + "'";
+        io_.log.line("dx160 the installer's record names no backup:" + (held.empty() ? std::string(" no line") : held));
+        w = told(Outcome::Stopped, "rehash",
+                 fill(kDX160NoRecordCut, {io_.ui.restore_ibasso(false), io_.ui.install_funeos()}), state_name());
+        return false;
+    }
     wait_line(fill(kA30Checking, {st.dir}));
-    std::string why = st.dir.empty() ? "the installer's record names no backup"
-                                     : dx_rehash(st, update ? names(kBeforeParts) : names(kStockParts));
+    std::string why = dx_rehash(st, update ? names(kBeforeParts) : names(kStockParts));
     if (!why.empty()) {
         io_.log.line("dx160 the saved copy " + st.dir + ": " + why);
         w = told(Outcome::Stopped, "rehash", fill(flow_wrote() ? kDX160SetBadCut : kA30SetBad, {st.dir, why}),
@@ -1573,7 +1582,7 @@ bool Flow::dx_stage(DxStage& st, Step& w)
     pad(st.system);
     std::string res = path_join(st.dir, "resource.img");
     if (!file_bytes(res, 0, part_len(kResource, 0), sum_of(st.saved, kResource), st.save)) {
-        why = "resource.img changed since it was checked";
+        why = "the resource.img in that folder changed since it was checked";
         w = told(Outcome::Stopped, "rehash", fill(flow_wrote() ? kDX160SetBadCut : kA30SetBad, {st.dir, why}),
                  state_name());
         return false;
@@ -1591,8 +1600,9 @@ bool Flow::dx_stage(DxStage& st, Step& w)
     std::string begun = begin_sha(j_, kResource), sha = sha_of(st.patch.data(), st.patch.size());
     io_.log.line("dx160 resource patch " + sha);
     if (!begun.empty() && begun != sha) {
-        w = told(Outcome::Stopped, "rehash",
-                 fill(kDX160SetBadCut, {st.dir, "its resource patch is not the one written"}), state_name());
+        io_.log.line("dx160 the resource patch begun is " + begun);
+        w = told(Outcome::Stopped, "other_logo",
+                 fill(kDX160LogoOther, {io_.ui.restore_ibasso(false), io_.ui.install_funeos()}), state_name());
         return false;
     }
     return true;
@@ -1870,8 +1880,8 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
         }
         if (!ok || at != image || !image || image % kSector) {
             io_.log.line("dx160 the saved userdata image's window list does not read");
-            return told(Outcome::Stopped, "rehash", fill(kA30SetBad, {st.dir, "userdata.windows does not match"}),
-                        state_name());
+            why = "the userdata.windows in that folder does not match the rest of the backup";
+            return told(Outcome::Stopped, "rehash", fill(kA30SetBad, {st.dir, why}), state_name());
         }
         if (image > room)
             return stop("no_set", kDX160SetTooBig);

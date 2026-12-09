@@ -21,7 +21,7 @@ struct A30Source {
         uint64_t off = 0, len = 0;
         std::string sha;
     };
-    std::string sha;
+    std::string sha, path;
     uint64_t size = 0, room = 0;
     std::vector<Window> windows;
     std::function<bool(size_t, std::vector<uint8_t>&)> load;
@@ -734,28 +734,31 @@ bool file_part(const std::string& path, uint64_t at, uint64_t n, const std::stri
     return ok && hex(h, sizeof h) == sha;
 }
 
-std::string set_check(const std::string& dir, const std::string& list, const ModelSet& s, A30Stage& st)
+std::string set_check(const std::string& dir, const std::string& list, const ModelSet& s, A30Stage& st, Log& log)
 {
     std::string text, sha, rows;
     uint64_t n = 0;
     st.saved.clear();
     if (is_link(dir) || !read_file(path_join(dir, list), text))
-        return list + " did not read";
+        return "the " + list + " in that folder did not read";
     for (const std::string& p : s.stock) {
         if (!list_row(text, p + ".img", sha, n) || n != s.row(p)->size)
-            return list + " has no whole row for " + p + ".img";
+            return "the " + list + " in that folder has no complete entry for " + p + ".img";
         if (sha256_file(path_join(dir, p + ".img")) != sha)
-            return p + ".img does not read as " + list + " says";
+            return "the " + p + ".img in that folder does not match " + list;
         st.saved.push_back({p, sha});
     }
     if (!list_row(text, kWindows, sha, n) || !read_file(path_join(dir, kWindows), rows) || rows.size() != n)
-        return list + " has no whole row for " + kWindows;
+        return "the " + list + " in that folder has no complete entry for " + kWindows;
     uint8_t h[32];
     sig::sha256(rows.data(), rows.size(), h);
     if (hex(h, sizeof h) != sha)
-        return std::string(kWindows) + " does not read as " + list + " says";
+        return std::string("the ") + kWindows + " in that folder does not match " + list;
     std::string why = windows_parse(rows, s.row(kWindowed)->size, st.saved_windows);
-    return why.empty() ? "" : std::string(kWindows) + ": " + why;
+    if (why.empty())
+        return "";
+    log.line("a30 " + path_join(dir, kWindows) + ": " + why);
+    return std::string("the ") + kWindows + " in that folder does not match the rest of the backup";
 }
 
 std::string read_check(const Journal& j, const ModelSet& s, const A30Stage& st)
@@ -772,7 +775,7 @@ std::string read_check(const Journal& j, const ModelSet& s, const A30Stage& st)
         return "";
     for (const auto& x : st.saved)
         if (sum_of(reads, x.first + " " + std::to_string(s.row(x.first)->size)) != x.second)
-            return x.first + ".img differs from what the installer read from the player";
+            return "the " + x.first + ".img in that folder differs from what the installer read from the player";
     return "";
 }
 
@@ -875,7 +878,7 @@ uint64_t save_need(const ModelSet& set, const std::vector<std::string>& parts)
     return need;
 }
 
-std::string restore_check(const Journal& j, const ModelSet& set, A30Stage& st, const HeadRow*& row)
+std::string restore_check(const Journal& j, const ModelSet& set, A30Stage& st, const HeadRow*& row, Log& log)
 {
     uint64_t floor = 0;
     for (const auto& l : j.lines())
@@ -883,7 +886,7 @@ std::string restore_check(const Journal& j, const ModelSet& set, A30Stage& st, c
             if (set.heads[i].kind == "sony" && set.heads[i].row == l.second)
                 floor = std::max(floor, set.heads[i].seq);
     row = nullptr;
-    std::string bad = set_check(st.dir, "backup.sha256", set, st);
+    std::string bad = set_check(st.dir, "backup.sha256", set, st, log);
     if (!bad.empty())
         return bad;
     Sums seen;
@@ -902,15 +905,15 @@ std::string target_of(const ModelSet& s, const SizeClass& c, const std::vector<u
     const LayoutRow* r = s.row(part);
     Chain ch = chain_read(head);
     if (!r || r->pn < 2 || !ch.bad.empty())
-        return "no checked row for " + part;
+        return "the installer has no checked place in the player's storage for this write";
     auto e = std::find_if(ch.entries.begin(), ch.entries.end(), [&](const Entry& y) { return y.pn == r->pn; });
     if (e == ch.entries.end() || e->start != r->start || (r->sized && e->size != r->size))
-        return "the player's " + part + " is not where the table puts it";
+        return "part of the player's storage is not where the installer's data puts it";
     uint64_t room = r->sized ? r->size : src.room, n = (x.len + kSector - 1) / kSector * kSector;
     if (!r->sized && (room > c.sectors * kSector || r->start > ua || room > ua - r->start))
-        return "the player's " + part + " write runs past its span";
+        return "a write runs past the room for it in the player's storage";
     if (r->start < kMtkPartBase || x.off % kSector || !n || x.off > room || n > room - x.off)
-        return "a window of the player's " + part + " runs past its row";
+        return "part of a write runs past the room for it in the player's storage";
     out.targets = {{part, r->start + x.off, n}};
     return "";
 }
@@ -989,6 +992,7 @@ A30Source release_source(const ModelSet& s, const A30Stage& st, const std::strin
     const UptEntry* e = st.r->entry(entry);
     src.sha = hex(e->sha, sizeof e->sha);
     src.size = e->size;
+    src.path = st.r->upt;
     if (entry == kWindowed) {
         src.windows = st.windows;
         std::string path = st.r->upt;
@@ -1017,6 +1021,7 @@ A30Source saved_source(const ModelSet& s, const A30Stage& st, const std::string&
     src.windows = part == kWindowed ? st.saved_windows : std::vector<Window>{{0, src.size, src.sha}};
     std::string path = path_join(st.dir, part + ".img");
     std::vector<Window> wins = src.windows;
+    src.path = path;
     src.load = [path, wins](size_t k, std::vector<uint8_t>& out) {
         return file_part(path, wins[k].off, wins[k].len, wins[k].sha, out);
     };
@@ -1323,7 +1328,7 @@ bool Flow::a30_first_set(Step& w)
     const HeadRow* row = nullptr;
     st.dir = path_join(from, sub);
     wait_line(fill(kA30Checking, {st.dir}));
-    why = restore_check(j, *set, st, row);
+    why = restore_check(j, *set, st, row, io_.log);
     if (row)
         return true;
     io_.log.line("a30 " + st.dir + " is no restore set: " + why);
@@ -1851,21 +1856,21 @@ bool Flow::a30_read(Mtk& m, uint64_t at, uint64_t n, const std::string& what, st
     });
     if (e.ok())
         return true;
-    w = a30_read_failed(e, what);
+    w = a30_read_failed(e, what, "storage");
     return false;
 }
 
-Flow::Step Flow::a30_read_failed(const MtkError& e, const std::string& what, const std::string& dir)
+Flow::Step Flow::a30_read_failed(const MtkError& e, const std::string& what, const std::string& area,
+                                 const std::string& dir)
 {
-    if (mtk_cut(e) || lost()) {
-        io_.log.line("a30 read " + what + ": " + mtk_error_text(e));
+    io_.log.line("a30 read " + what + ": " + mtk_error_text(e));
+    if (mtk_cut(e) || lost())
         return reconnect();
-    }
     if (!dir.empty() && !drop_set(dir))
         io_.log.line("the unsaved set " + dir + " stays for the next run");
     const char* words = kind_ == "a30-restore" ? kA30RestoreRead : flow_wrote() ? kA30ReadCut : kA30ReadFailed;
     return told(Outcome::Stopped, "read",
-                fill(words, {what, mtk_error_text(e), upper_first(io_.ui.restore_sony(true))}), state_name());
+                fill(words, {area, mtk_error_text(e), upper_first(io_.ui.restore_sony(true))}), state_name());
 }
 
 bool Flow::a30_save(Mtk& m, const std::string& dir, const std::vector<std::string>& parts, const std::string& list,
@@ -1913,7 +1918,7 @@ bool Flow::a30_save(Mtk& m, const std::string& dir, const std::vector<std::strin
         if (!e.ok() || !flushed || !file_size(part, have) || have != r.size || !rename_file(part, img)) {
             remove_file(part);
             w = !e.ok() && s.ok
-                    ? a30_read_failed(e, p, dir)
+                    ? a30_read_failed(e, p, "firmware", dir)
                     : told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {img, io_.ui.other_folder(true)}),
                            state_name());
             return false;
@@ -1926,14 +1931,14 @@ bool Flow::a30_save(Mtk& m, const std::string& dir, const std::vector<std::strin
                 return second.add(d, n);
             });
             if (!e.ok()) {
-                w = a30_read_failed(e, p, dir);
+                w = a30_read_failed(e, p, "firmware", dir);
                 return false;
             }
             if (second.end() != sha) {
                 io_.log.line("a30 " + p + " read differently twice");
                 if (!drop_set(dir))
                     io_.log.line("the unsaved set " + dir + " stays for the next run");
-                w = told(Outcome::Stopped, "read_twice", fill(kA30ReadTwice, {p}), state_name());
+                w = told(Outcome::Stopped, "read_twice", kA30ReadTwice, state_name());
                 return false;
             }
         }
@@ -2206,6 +2211,12 @@ bool Flow::a30_stage(A30Stage& st, const std::string& sub, const std::string& li
     if (!a30_confirmed(w))
         return false;
     st.dir = path_join(folder_, sub);
+    if (!stamp_form(sub)) {
+        io_.log.line("a30 the installer's record names no backup: '" + journal_shown(sub) + "'");
+        w = told(Outcome::Stopped, "rehash",
+                 fill(kA30NoRecordCut, {io_.ui.restore_sony(false), io_.ui.install_funeos()}), state_name());
+        return false;
+    }
     wait_line(fill(kA30Checking, {st.dir}));
     auto bad = [&](const std::string& cause) {
         io_.log.line("a30 the saved copy " + st.dir + ": " + cause);
@@ -2215,7 +2226,7 @@ bool Flow::a30_stage(A30Stage& st, const std::string& sub, const std::string& li
     };
     bool update = j_.flow() == "a30-update";
     Sums seen;
-    why = stamp_form(sub) ? set_check(st.dir, list, set, st) : "the installer's record names no backup";
+    why = set_check(st.dir, list, set, st, io_.log);
     if (why.empty())
         why = read_check(j_, set, st);
     if (why.empty() && !update && !heads_row(set.heads, "sony", set, st.dir, st.saved, seen))
@@ -2284,7 +2295,7 @@ A30Put Flow::a30_put(Mtk& m, A30Stage& st, const std::string& step, const std::s
             tries++;
     }
     if (tries >= kTries) {
-        why = "writing the player's " + part + " failed " + std::to_string(kTries) + " times";
+        why = "writing part of the player's storage failed " + std::to_string(kTries) + " times";
         return A30Put::Tries;
     }
     if (!j_.add("try", part + " " + std::to_string(tries + 1) + " " + step))
@@ -2298,7 +2309,7 @@ A30Put Flow::a30_put(Mtk& m, A30Stage& st, const std::string& step, const std::s
     std::vector<uint8_t> buf;
     for (size_t k = 0; k < src.windows.size(); k++) {
         if (!src.load(k, buf) || buf.size() != src.windows[k].len) {
-            why = "the data for the player's " + part + " changed since it was checked";
+            why = src.path + " changed since it was checked";
             return A30Put::Failed;
         }
         if (!k && !j_.add(step, part + " begin " + src.sha))
@@ -2318,7 +2329,7 @@ A30Put Flow::a30_put(Mtk& m, A30Stage& st, const std::string& step, const std::s
                 return true;
             });
             if (e.ok() && !same) {
-                why = "the player's " + part + " read back differently";
+                why = "part of the player's storage read back differently";
                 if (step == "rollback" && !j_.add("rollback", part + " differ"))
                     return A30Put::Journal;
                 return A30Put::Failed;
@@ -2349,7 +2360,8 @@ bool Flow::a30_layout_same(Mtk& m, Step& w)
         w = reconnect();
         return false;
     }
-    std::string why = !e.ok() ? mtk_error_text(e) : "the partition table reads differently";
+    std::string why =
+        !e.ok() ? mtk_error_text(e) : "the player's storage layout no longer reads as it did at the start";
     if (e.ok() && a30_head_.size() >= kSector && std::equal(b.begin(), b.end(), a30_head_.begin()))
         return true;
     io_.log.line("a30 the partition table after a write error: " + why);
@@ -2381,7 +2393,7 @@ Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string
         bool blanked = std::find(back.begin(), back.end(), kContents) != back.end();
         back.erase(std::remove(back.begin(), back.end(), std::string(kContents)), back.end());
         if (r == A30Put::Tries && !blanked)
-            return told(Outcome::Stopped, "tries", fill(kA30TriesOut, {p, upper_first(io_.ui.restore_sony(false))}),
+            return told(Outcome::Stopped, "tries", fill(kA30TriesOut, {upper_first(io_.ui.restore_sony(false))}),
                         state_name());
         if (back.empty())
             return told(Outcome::Failed, "write", fill(kA30WriteNone, {why}), state_name());
@@ -2473,7 +2485,7 @@ bool Flow::a30_sums(Mtk& m, A30Stage& st, const std::string& part, std::vector<u
         return true;
     });
     if (!e.ok()) {
-        w = a30_read_failed(e, part);
+        w = a30_read_failed(e, part, "firmware");
         return false;
     }
     for (size_t i = 0; i < at.size(); i++) {
@@ -2557,7 +2569,7 @@ Flow::Step Flow::a30_restore(Mtk& m)
     st.dir = path_join(from, sub);
     wait_line(fill(kA30Checking, {st.dir}));
     const HeadRow* row = nullptr;
-    why = restore_check(j_, set, st, row);
+    why = restore_check(j_, set, st, row, io_.log);
     if (!row) {
         io_.log.line("a30 " + st.dir + " is no restore set: " + why);
         return told(Outcome::Stopped, "no_set",
@@ -2632,7 +2644,7 @@ Flow::Step Flow::a30_restore(Mtk& m)
             io_.log.line("a30 restore " + part + ": " + why);
             if (r == A30Put::Tries)
                 return told(Outcome::Failed, "tries",
-                            fill(kA30RestoreTries, {part, upper_first(io_.ui.restore_sony(true))}), state_name());
+                            fill(kA30RestoreTries, {upper_first(io_.ui.restore_sony(true))}), state_name());
             if (!a30_layout_same(m, w))
                 return w;
         }
@@ -2729,13 +2741,13 @@ bool Flow::a30_hashes(Mtk& m, std::string& done, Step& w)
         }
         const LayoutRow& row = *set.row(p);
         sig::Sha256 h;
-        wait_line("Reading " + p + ".");
+        wait_line("Reading the player's firmware.");
         MtkError e = m.read(row.start, row.size, [&](const uint8_t* b, size_t n) {
             h.add(b, n);
             return true;
         });
         if (!e.ok()) {
-            w = a30_read_failed(e, p);
+            w = a30_read_failed(e, p, "firmware");
             return false;
         }
         uint8_t d[32];
@@ -2772,7 +2784,7 @@ bool Flow::a30_logs(Mtk& m, std::string& done, Step& w)
             files.push_back({name, text});
     }
     if (!ok && !disk.err.ok()) {
-        w = a30_read_failed(disk.err, "internal storage");
+        w = a30_read_failed(disk.err, "internal storage", "internal storage");
         return false;
     }
     if (!ok) {

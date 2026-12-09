@@ -42,6 +42,40 @@ const char* const kMarks[] = {"あぁ", "いぃ", "うぅゔ", "えぇ", "おぉ
                               "しじ", "すず", "せぜ", "そぞ", "ただ", "ちぢ", "つっづ", "てで", "とど", "はばぱ", "ひびぴ",
                               "ふぶぷ", "へべぺ", "ほぼぽ", "やゃ", "ゆゅ", "よょ", "わゎ"};
 
+constexpr int kChar = 0x100;
+
+struct QSlot {
+    int code, row, at, span;
+};
+
+const char* const kQRows[3][3] = {{"qwertyuiop", "asdfghjkl", "zxcvbnm"},
+                                  {"1234567890", ".,?!@-_/\"", "#$%&'()"},
+                                  {"1234567890", "*+:;<=>[\\", "]^`{|}~"}};
+const QSlot kQRow4[] = {{Keyboard::Symbols, 3, 0, 4}, {Keyboard::Cancel, 3, 4, 4}, {Keyboard::Space, 3, 8, 8},
+                        {Keyboard::Done, 3, 16, 4}};
+const QSlot kQRow4Kana[] = {{Keyboard::Symbols, 3, 0, 3}, {Keyboard::Kana, 3, 3, 3}, {Keyboard::Cancel, 3, 6, 4},
+                            {Keyboard::Space, 3, 10, 6}, {Keyboard::Done, 3, 16, 4}};
+
+int qwerty_set(int page) { return page == KbSymbols ? 1 : page == KbSymbols2 ? 2 : 0; }
+
+std::vector<QSlot> qwerty_slots(int page, bool kana)
+{
+    int q = qwerty_set(page);
+    std::vector<QSlot> out;
+    for (int r = 0; r < 3; r++)
+        for (int i = 0; kQRows[q][r][i]; i++) {
+            if (r == 2 && i == 0)
+                out.push_back({q ? Keyboard::SymPage : Keyboard::Shift, 2, 0, 3});
+            out.push_back({kChar + (unsigned char)kQRows[q][r][i], r, (r ? 2 * r - 1 : 0) + 2 * i, 2});
+        }
+    out.push_back({Keyboard::Delete, 2, 17, 3});
+    if (kana)
+        out.insert(out.end(), std::begin(kQRow4Kana), std::end(kQRow4Kana));
+    else
+        out.insert(out.end(), std::begin(kQRow4), std::end(kQRow4));
+    return out;
+}
+
 bool letter(uint32_t c) { return c >= 'a' && c <= 'z'; }
 
 uint32_t first(const char* s)
@@ -397,13 +431,20 @@ void Keyboard::open(KbRequest r)
     page_ = KbLetters;
     shift_ = 0;
     shift_at_ = -1;
+    reorder(kNoKey);
+    cancel_touch();
+}
+
+void Keyboard::reorder(int code)
+{
+    qwerty_rows();
     order_.clear();
     if (password())
         order_.push_back(Toggle);
     for (const Key& k : keys())
         order_.push_back(k.code);
     focus_ = password() ? 1 : 0;
-    cancel_touch();
+    focus_on(code);
 }
 
 void Keyboard::close(bool held)
@@ -449,6 +490,7 @@ void Keyboard::set_canvas(fx w, fx h)
     canvas_h_ = h;
     bottom_ = h;
     canvas_set_ = true;
+    qwerty_rows();
 }
 
 void Keyboard::cancel_touch()
@@ -481,6 +523,8 @@ std::vector<Keyboard::Key> Keyboard::keys() const
 {
     Scope scope(Fit::Kept, "kbd");
     std::vector<Key> out;
+    if (qwerty() && !kana())
+        return std::vector<Key>(qkeys_, qkeys_ + qkeys_n_);
     Grid g = grid();
     for (const Slot& sl : slots_of(number(), req_.extras)) {
         fx x = g.x + sl.col * (g.kw + tok::qpGutter);
@@ -489,6 +533,20 @@ std::vector<Keyboard::Key> Keyboard::keys() const
                        sl.rows * g.kh + (sl.rows - 1) * tok::qpGutter});
     }
     return out;
+}
+
+void Keyboard::qwerty_rows()
+{
+    qkeys_n_ = 0;
+    if (!qwerty_on_ || land() || kana())
+        return;
+    fx gap = tok::qpGutter, top = bottom_ - tok::kb_qPanelH;
+    auto x = [&](int h) { return h * (canvas_w_ + gap) / 20; };
+    auto y = [&](int r) { return top + r * (tok::kb_qPanelH + gap) / 4; };
+    for (const QSlot& s : qwerty_slots(page_, !page_pair()))
+        if (qkeys_n_ < kQKeys)
+            qkeys_[qkeys_n_++] = {s.code, x(s.at), y(s.row), x(s.at + s.span) - gap - x(s.at),
+                                  y(s.row + 1) - gap - y(s.row)};
 }
 
 Keyboard::Grid Keyboard::land_grid(fx bottom) const
@@ -501,6 +559,9 @@ Keyboard::Grid Keyboard::grid() const
 {
     if (land())
         return land_grid(bottom_);
+    if (qwerty())
+        return {0, bottom_ - tok::kb_qPanelH, (canvas_w_ - 3 * tok::qpGutter) / 4,
+                (tok::kb_qPanelH + tok::qpGutter) / 4 - tok::qpGutter};
     return {tok::edge, tok::kb_top - lift_, tok::kb_keyW,
             std::min<fx>(tok::kb_keyH, (bottom_ + lift_ - tok::edge - tok::kb_top - 3 * tok::qpGutter) / 4)};
 }
@@ -548,9 +609,17 @@ bool Keyboard::focus_on(int code)
 
 int Keyboard::hit(fx x, fx y) const
 {
-    for (const Key& k : keys())
-        if (inside(k, x, y))
-            return k.code;
+    fx m = qwerty() ? tok::qpGutter / 2 : 0;
+    auto cell = [&](const Key& k) { return inside({k.code, k.x - m, k.y - m, k.w + 2 * m, k.h + 2 * m}, x, y); };
+    if (qwerty() && !kana()) {
+        for (int i = 0; i < qkeys_n_; i++)
+            if (cell(qkeys_[i]))
+                return qkeys_[i].code;
+    } else {
+        for (const Key& k : keys())
+            if (cell(k))
+                return k.code;
+    }
     if (password() && inside(toggle_key(), x, y))
         return Toggle;
     return kNoKey;
@@ -843,7 +912,21 @@ Keyboard::Act Keyboard::press(int code, int64_t now)
         }
         return Act::Redraw;
     case Symbols:
+        if (qwerty()) {
+            int from = page_;
+            page_ = page_ == KbLetters ? KbSymbols : KbLetters;
+            reorder(from == KbKana ? Kana : Symbols);
+            return Act::Redraw;
+        }
         page_ = page_pair() ? (page_ == KbLetters ? KbSymbols : KbLetters) : (page_ + 1) % 3;
+        return Act::Redraw;
+    case SymPage:
+        page_ = page_ == KbSymbols ? KbSymbols2 : KbSymbols;
+        reorder(SymPage);
+        return Act::Redraw;
+    case Kana:
+        page_ = KbKana;
+        reorder(Symbols);
         return Act::Redraw;
     case Delete:
         erase();
@@ -878,6 +961,10 @@ Keyboard::Act Keyboard::press(int code, int64_t now)
     default:
         if (number() && code >= 0 && code <= 9) {
             type((uint32_t)('0' + code));
+            return Act::Redraw;
+        }
+        if (code >= kChar) {
+            type((uint32_t)(code - kChar));
             return Act::Redraw;
         }
         return Act::None;
@@ -1093,6 +1180,16 @@ std::string Keyboard::label(int code) const
         }
         return out;
     }
+    if (code >= kChar) {
+        uint32_t c = (uint32_t)(code - kChar);
+        return std::string(1, (char)(shift_ && letter(c) ? c - 'a' + 'A' : c));
+    }
+    if (code == Kana)
+        return "かな";
+    if (code == SymPage)
+        return page_ == KbSymbols ? "#+=" : "123";
+    if (code == Symbols && qwerty())
+        return page_ == KbLetters ? "123" : "abc";
     return code == Shift && kana() ? "゛゜小"
            : code == Shift         ? (shift_ ? "SHIFT" : "shift")
            : code == Symbols       ? (page_ == KbLetters ? (page_pair() ? "#+=" : "かな") : page_ == KbKana ? "#+=" : "abc")
@@ -1112,8 +1209,10 @@ void Keyboard::draw_key(Canvas& c, Fonts& f, const Key& k, bool bare)
     c.fill(r, down_ == k.code || locked ? p.key_pressed : p.key);
     if (bare)
         return;
-    TextStyle ls = role::listPrimary.style();
-    ls.tcase = Case::Mixed;
+    bool word = qwerty() && k.code >= Shift && k.code < kChar;
+    TextStyle ls = word ? role::listCount.style() : role::listPrimary.style();
+    if (!word)
+        ls.tcase = Case::Mixed;
     if (locked)
         accent_bold(ls);
     int a = alpha256(tok::alpha_full);
@@ -1418,6 +1517,7 @@ void Keyboard::set_bottom(fx b, fx at)
     Scope scope(Fit::Kept, "kbd");
     bottom_ = u_from(b, at);
     lift_ = std::max<fx>(0, tok::canvasH - inset - bottom_);
+    qwerty_rows();
 }
 
 bool Keyboard::secret(Rect& r) const

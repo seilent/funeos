@@ -52,7 +52,7 @@ struct KbFanLook {
 };
 
 KbDir kb_dir(fx dx, fx dy);
-enum KbPage : int { KbLetters, KbKana, KbSymbols };
+enum KbPage : int { KbLetters, KbKana, KbSymbols, KbSymbols2 };
 
 uint32_t kb_char(int page, int digit, KbDir d);
 bool kb_find(uint32_t c, int& page, int& digit, KbDir& d);
@@ -62,7 +62,7 @@ KbFan kb_fan(fx x, fx y, int n, fx w, fx bottom, bool cover);
 class Keyboard {
 public:
     enum class Act { None, Redraw, Done, Back, Refused };
-    enum Code : int { Shift = 10, Symbols, Delete, Space, Done, Cancel, Toggle, Minus, Point };
+    enum Code : int { Shift = 10, Symbols, Delete, Space, Done, Cancel, Toggle, Minus, Point, Kana, SymPage };
     struct Key {
         int code;
         fx x, y, w, h;
@@ -161,6 +161,7 @@ private:
     bool password() const { return req_.kind == KbKind::Password; }
     bool number() const { return req_.kind == KbKind::Number; }
     bool land() const { return canvas_w_ > canvas_h_; }
+    bool qwerty() const { return qwerty_on_ && !land() && !number(); }
     Grid grid() const;
     Grid land_grid(fx bottom) const;
     Key field_key() const;
@@ -175,6 +176,8 @@ private:
     Act press(int code, int64_t now);
     Act accept(int64_t now);
     Act step_focus(KbPad k);
+    void reorder(int code);
+    void qwerty_rows();
     const KbFan& layout_for(int code, fx x, fx y, bool cover);
     void open_fan(Fan by, int64_t now);
     int near_pick(fx x, fx y) const;
@@ -199,6 +202,9 @@ private:
     int64_t shift_at_ = -1;
     std::vector<int> order_;
     int focus_ = 0;
+    static constexpr int kQKeys = 33;
+    Key qkeys_[kQKeys] = {};
+    int qkeys_n_ = 0;
     Fan fan_ = FanOff;
     int fan_code_ = -1, pick_ = -1;
     uint32_t fan_ch_[4] = {}, fan_tap_ = 0;

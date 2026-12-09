@@ -191,6 +191,62 @@ btaddr() {
     return 0
 }
 
+mount_held() {
+    held=1
+}
+
+wifirec() {
+    local d=$r/data/nvram/APCFG/APRDEB f g n h k held=
+    f=$d/WIFI
+    g=$old/nvram/APCFG/APRDEB/WIFI
+    if [ ! -f "$r/usr/libexec/funeos-wifi/funeos-wifi" ] || [ -e "$f" ] || [ -L "$f" ]; then
+        return 0
+    fi
+    mkdir -p "$old" || { say "wifi record not read: $old not made"; return 0; }
+    if ! bounded_run 30 say /dev/null mount_held mount -t ext4 -o ro,noload,nodev,nosuid,noexec "$sony" "$old"; then
+        if [ -n "$held" ]; then
+            say "wifi record not read: the usrdata mount still runs, $old left in place"
+        else
+            say "wifi record not read: usrdata not mounted read only"
+            rmdir "$old"
+        fi
+        return 0
+    fi
+    if [ -L "$old/nvram" ] || [ -L "$old/nvram/APCFG" ] || [ -L "$old/nvram/APCFG/APRDEB" ]; then
+        say "wifi record not carried: a dir of usrdata's nvram/APCFG/APRDEB is a link"
+    elif [ -L "$g" ] || { [ -e "$g" ] && [ ! -f "$g" ]; }; then
+        say "wifi record not carried: usrdata's WIFI is not a regular file"
+    elif [ ! -f "$g" ]; then
+        say "wifi record not carried: usrdata holds none"
+    else
+        n=$(wc -c 2> /dev/null < "$g")
+        if [ -z "$n" ] || [ "$n" -lt 512 ] || [ "$n" -gt 514 ]; then
+            say "wifi record not carried: WIFI ${n:-unread} bytes, want 512 to 514"
+        elif ! mkdir -p "$d" || ! rm -f "$f.tmp" || ! cp "$g" "$f.tmp" || ! chmod 600 "$f.tmp"; then
+            rm -f "$f.tmp"
+            say "wifi record not copied to $d"
+        else
+            sync
+            h=$(md5sum < "$g")
+            k=$(md5sum < "$f.tmp")
+            if [ -z "${h%% *}" ] || [ "${h%% *}" != "${k%% *}" ]; then
+                rm -f "$f.tmp"
+                say "wifi record copy does not read back as usrdata's, removed"
+            elif ! mv -f "$f.tmp" "$f"; then
+                rm -f "$f.tmp"
+                say "wifi record not moved to $f"
+            elif ! sync; then
+                say "wifi record moved to $f, its sync failed"
+            else
+                say "wifi record carried to $f, $n bytes"
+            fi
+        fi
+    fi
+    umount "$old" || say "usrdata not unmounted from $old"
+    rmdir "$old"
+    return 0
+}
+
 carry() {
     local p
     for p in "$r"/data/* "$r"/data/.[!.]* "$r"/data/..?*; do
@@ -252,6 +308,7 @@ format() {
         failed "mount of ext4 $fin on /data failed"
         return 1
     fi
+    wifirec
     result formatted
 }
 
@@ -270,6 +327,7 @@ check() {
         return 1
     fi
     if bounded_run 30 say /dev/null : mount -t ext4 -o rw,noatime,nodev,nosuid "$dev" "$r/data"; then
+        wifirec
         result mounted
         return 0
     fi

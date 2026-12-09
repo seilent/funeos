@@ -1,0 +1,30 @@
+From: Frédéric Danis <frederic.danis@collabora.com>
+Date: Wed, 9 Apr 2025 10:53:06 +0200
+Subject: [PATCH] Bluetooth: l2cap: Check encryption key size on incoming
+ connection
+
+l2cap_connect answers an incoming connection request on a link whose
+encryption key is too short with L2CAP_CR_SEC_BLOCK, as it does for a link
+that is not secure enough. SDP stays reachable.
+
+CVE: none named by the source
+Upstream: 522e9ed157e3c21b4dd623c79967f72c21e45b78
+Taken from: linux-cip linux-4.4.y-cip
+ 4d41ec44b9161513711324b26cfd6dc68d7d155b (v4.4-st75)
+Dropped: none
+Changes: none, the hunk at this tree's line numbers
+Needs: 0042
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -3848,7 +3848,8 @@ static struct l2cap_chan *l2cap_connect(struct l2cap_conn *conn,
+ 
+ 	/* Check if the ACL is secure enough (if not SDP) */
+ 	if (psm != cpu_to_le16(L2CAP_PSM_SDP) &&
+-	    !hci_conn_check_link_mode(conn->hcon)) {
++	    (!hci_conn_check_link_mode(conn->hcon) ||
++	    !l2cap_check_enc_key_size(conn->hcon))) {
+ 		conn->disc_reason = HCI_ERROR_AUTH_FAILURE;
+ 		result = L2CAP_CR_SEC_BLOCK;
+ 		goto response;

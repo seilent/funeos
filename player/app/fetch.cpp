@@ -354,7 +354,7 @@ void Fetch::wait_rule(uint8_t bit, int64_t now, const FetchFacts& f)
             log_info("funeos: fetch wait %s %s idle %d any %d terms %s\n", take_name(bit), what, f.s.idle,
                      any(bit, f, now), idle_names(f.s.idle_terms).c_str());
     };
-    if (req_.id || req_.reading || !f.s.up || (f.s.idle && any(bit, f, now))) {
+    if (req_.id || req_.reading || !f.s.up || (f.s.idle && !mem_short_ && any(bit, f, now))) {
         if (t.stuck >= 0)
             say("reset");
         t.stuck = -1;
@@ -1329,6 +1329,7 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
 void Fetch::step(int64_t now, const FetchFacts& f)
 {
     wait_at_ = -1;
+    mem_short_ = false;
     if (!mask_ || req_.id || req_.reading || quiet_ || !f.s.up || !o_.net || !o_.net->up() || o_.net->down() ||
         !o_.art || !o_.art->lrc_ready() || !f.s.idle)
         return;
@@ -1362,8 +1363,10 @@ void Fetch::step(int64_t now, const FetchFacts& f)
         return;
     }
     long need = (long)((w->a.req.body_cap + (uint64_t)kFetchTlsBytes + w->a.parse) >> 10) + 1;
-    if (o_.room && o_.room() < need)
+    if (o_.room && o_.room() < need) {
+        mem_short_ = true;
         return;
+    }
     if (bounded())
         return;
     uint8_t take = admits(*w, f, now);

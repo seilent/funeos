@@ -85,7 +85,7 @@ public:
     bool gpu_after() const;
     void gpu_resync();
     void gpu_files();
-    GpuPost gpu_present(const GlFrameCmd& cmd, uint32_t& seq);
+    GpuPost gpu_present(const GlFrameCmd& cmd, GlPostParts& parts, uint32_t& seq);
     GpuPost gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_t& seq);
     GpuPost gpu_spans_only(uint32_t& seq);
     void gpu_part(const Rect* parts, const Rect* painted, int n);
@@ -188,7 +188,13 @@ private:
     uint32_t gpost_n_ = 0, gidx_[3] = {}, tlast_[3] = {};
     bool tfull_[3] = {true, true, true}, gframe_[3] = {};
     int depth_ = 1;
-    Rect thist_[8];
+    struct GpuHist {
+        Rect r, parts[4];
+        int n = 0;
+    };
+    GpuHist thist_[8];
+    GlFrameCmd gsplit_;
+    void gpu_split(GlFrameCmd& c, GlPostParts& parts, const Rect* up, int un);
     int64_t gpost_[3] = {}, gready_[3] = {}, gdone_at_[3] = {}, gsent_at_[3] = {}, flip_gpu_ns_ = -1;
     int64_t flip_ready_ns_ = -1, flip_post_ns_ = -1, flip_done_ns_ = -1, flip_sent_ns_ = -1;
     uint32_t flip_seq_ = 0;

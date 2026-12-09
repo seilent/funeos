@@ -65,6 +65,17 @@ struct GlFrameCmd {
     GlDraw draws[kGlMaxDraws];
 };
 
+struct GlPostParts {
+    GlRect in[4];
+    int n = 0;
+    bool covers = false;
+    GlRect out[4];
+    int posted = 0;
+    GlRect united;
+    int target = -1;
+    int64_t ground = 0;
+};
+
 constexpr int gl_srcs(GlOp op)
 {
     return op == GlOp::Fill ? 0 : op == GlOp::Mix ? 3 : op == GlOp::StripMix ? 2 : 1;

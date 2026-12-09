@@ -27,6 +27,34 @@ Rect Rect::intersect(const Rect& o) const
     return r;
 }
 
+int row_merge(const Rect* in, int n, Rect* out, int cap)
+{
+    Rect v[36];
+    if (n > 36)
+        return -1;
+    int m = 0;
+    for (int i = 0; i < n; i++)
+        if (!in[i].empty())
+            v[m++] = in[i];
+    for (int i = 0; i < m;) {
+        int j = i + 1;
+        while (j < m && !(v[i].y0 < v[j].y1 && v[j].y0 < v[i].y1))
+            j++;
+        if (j == m) {
+            i++;
+            continue;
+        }
+        v[i] = v[i].unite(v[j]);
+        std::copy(v + j + 1, v + m, v + j);
+        m--;
+        i = 0;
+    }
+    if (m > cap)
+        return -1;
+    std::copy(v, v + m, out);
+    return m;
+}
+
 Rect mem_rect(Rect p) { return SurfaceT<X888, Rot>{}.mem_rect(p); }
 
 void InkRecs::clear(Rect r)

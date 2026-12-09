@@ -502,7 +502,7 @@ void GpuDevice::gpu_retire_lost()
     gpu_retire();
 }
 
-GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, uint32_t& seq)
+GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, GlPostParts& parts, uint32_t& seq)
 {
     Presenter& s = static_cast<Presenter&>(*this);
     seq = 0;
@@ -548,22 +548,41 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, uint32_t& seq)
     if constexpr (Presenter::kScanCopy)
         if (!gpu_part_mask(&c))
             return GpuPost::Unready;
+    Rect own{cmd.damage.x0, cmd.damage.y0, cmd.damage.x1, cmd.damage.y1}, sc = own;
+    uint32_t idx = gpost_n_ + 1;
+    bool whole = tfull_[i] || idx - tlast_[i] > 8;
+    Rect pr[8 * 4 + 4];
+    int pn = 0;
+    if (!whole)
+        for (uint32_t j = tlast_[i] + 1; j < idx; j++) {
+            const GpuHist& e = thist_[j % 8];
+            sc = sc.unite(e.r);
+            for (int k = 0; k < e.n; k++)
+                pr[pn++] = e.parts[k];
+        }
+    sc = whole ? kScreen : sc.intersect(kScreen);
+    GpuHist own_hist{own, {}, 0};
+    for (int k = 0; k < parts.n; k++)
+        own_hist.parts[own_hist.n++] = pr[pn++] = Rect{parts.in[k].x0, parts.in[k].y0, parts.in[k].x1, parts.in[k].y1};
+    if (!own_hist.n)
+        own_hist.parts[own_hist.n++] = own;
+    Rect up[4];
+    int un = whole || !parts.n ? -1 : row_merge(pr, pn, up, 4);
+    parts.posted = 0;
+    parts.ground = 0;
+    parts.united = GlRect{sc.x0, sc.y0, sc.x1, sc.y1};
+    parts.target = i;
+    if (un >= 2)
+        gpu_split(c, parts, up, un);
     if (!table_->resolve(c))
         return GpuPost::Unready;
     if (!gl_->pend_ready()) {
         gstats_.skips++;
         return GpuPost::Skip;
     }
-    Rect own{cmd.damage.x0, cmd.damage.y0, cmd.damage.x1, cmd.damage.y1}, sc = own;
-    uint32_t idx = ++gpost_n_;
-    if (tfull_[i] || idx - tlast_[i] > 8)
-        sc = kScreen;
-    else
-        for (uint32_t j = tlast_[i] + 1; j < idx; j++)
-            sc = sc.unite(thist_[j % 8]);
-    sc = sc.intersect(kScreen);
-    c.damage = GlRect{sc.x0, sc.y0, sc.x1, sc.y1};
-    thist_[idx % 8] = own;
+    ++gpost_n_;
+    c.damage = parts.united;
+    thist_[idx % 8] = own_hist;
     gidx_[i] = idx;
     seq = s.scan_screen_seq();
     gpu_seq_ = seq;
@@ -686,6 +705,58 @@ int GpuDevice::gpu_in_flight() const
     for (int i = 0; i < ntgt(); i++)
         busy += gst_[i] == GState::Gpu;
     return busy;
+}
+
+void GpuDevice::gpu_split(GlFrameCmd& c, GlPostParts& parts, const Rect* up, int un)
+{
+    Rect all = Rect{parts.united.x0, parts.united.y0, parts.united.x1, parts.united.y1};
+    uint32_t need = parts.covers ? 0 : (uint32_t)un;
+    for (uint32_t d = 0; d < c.count; d++) {
+        const GlDraw& g = c.draws[d];
+        Rect cl = Rect{g.clip.x0, g.clip.y0, g.clip.x1, g.clip.y1}.intersect(all);
+        int met = 0;
+        bool inside = cl.empty();
+        for (int k = 0; k < un; k++)
+            if (!cl.intersect(up[k]).empty()) {
+                met++;
+                inside = inside || same_rect(cl.intersect(up[k]), cl);
+            }
+        if (g.op == GlOp::Mix && (g.mode & kGlMixHalf) && !inside)
+            return;
+        if (g.op == GlOp::Fill && g.src[0] == kGpuPartMark && met > 1)
+            return;
+        need += (uint32_t)met;
+    }
+    if (need > kGlMaxDraws)
+        return;
+    gsplit_.count = c.count;
+    std::copy(c.draws, c.draws + c.count, gsplit_.draws);
+    uint32_t n = 0;
+    for (int k = 0; k < un; k++) {
+        const Rect& p = up[k];
+        if (!parts.covers) {
+            GlDraw& f = c.draws[n++];
+            f = GlDraw{};
+            f.op = GlOp::Fill;
+            f.color = 0xFF000000u | (c.ground & 0xFFFFFFu);
+            f.clip = GlRect{p.x0, p.y0, p.x1, p.y1};
+            gl_rect(f.m, (float)p.x0, (float)p.y0, (float)(p.x1 - p.x0), (float)(p.y1 - p.y0), kPortraitW, kPortraitH);
+            parts.ground += (int64_t)(p.x1 - p.x0) * (p.y1 - p.y0);
+        }
+        for (uint32_t d = 0; d < gsplit_.count; d++) {
+            const GlDraw& g = gsplit_.draws[d];
+            Rect cl = Rect{g.clip.x0, g.clip.y0, g.clip.x1, g.clip.y1}.intersect(p);
+            if (cl.empty())
+                continue;
+            GlDraw& o = c.draws[n++];
+            o = g;
+            o.clip = GlRect{cl.x0, cl.y0, cl.x1, cl.y1};
+        }
+        parts.out[k] = GlRect{p.x0, p.y0, p.x1, p.y1};
+    }
+    c.count = n;
+    c.flags |= kGlCmdNoClear;
+    parts.posted = un;
 }
 
 uint32_t GpuDevice::gpu_posted_seq() const

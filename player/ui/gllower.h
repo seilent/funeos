@@ -71,6 +71,7 @@ struct GlMiss {
 
 GlRect gl_sub(const Op& o, const GlSrc& s);
 bool gl_padded(const Op& o, const GlSrc& s);
+bool gl_solid_covers(const GlFrameCmd& c, Rect area, float tw, float th);
 void gl_quad(const double* fwd, const GlSrc& s, const GlRect& sub, float* m, float tw = kPortraitW,
              float th = kPortraitH);
 GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out,

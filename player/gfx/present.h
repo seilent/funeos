@@ -670,6 +670,7 @@ constexpr bool kGpuSet =
     std::is_same_v<decltype(std::declval<P&>().gpu_resync()), void> &&
     std::is_same_v<decltype(std::declval<P&>().gpu_files()), void> &&
     std::is_same_v<decltype(std::declval<P&>().gpu_present(std::declval<const GlFrameCmd&>(),
+                                                           std::declval<GlPostParts&>(),
                                                            std::declval<uint32_t&>())),
                    GpuPost> &&
     std::is_same_v<decltype(std::declval<P&>().gpu_flatten(std::declval<const GlFrameCmd&>(), 0, 0,

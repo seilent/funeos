@@ -28,6 +28,7 @@ struct Rect {
 };
 
 inline bool same_rect(Rect a, Rect b) { return a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1; }
+int row_merge(const Rect* in, int n, Rect* out, int cap);
 
 constexpr Rect kScreen{0, 0, kPortraitW, kPortraitH};
 

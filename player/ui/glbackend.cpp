@@ -3208,7 +3208,8 @@ int64_t GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& 
     return px;
 }
 
-Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o)
+Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o,
+                     const GlPostParts& parts)
 {
     bool full = false;
     Run& run = run_;
@@ -3426,12 +3427,22 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         if constexpr (kGlPartLayer)
             part_px = part_paint(flat_, f, src, p, now, h);
         uint32_t seq = 0;
-        GpuPost r = p.gpu_present(cmd_, seq);
+        GlPostParts pp = parts;
+        if (!same_rect(Rect{cmd_.damage.x0, cmd_.damage.y0, cmd_.damage.x1, cmd_.damage.y1}, f.damage))
+            pp.n = 0;
+        pp.covers = pp.n && gl_solid_covers(cmd_, kScreen, kPortraitW, kPortraitH);
+        GpuPost r = p.gpu_present(cmd_, pp, seq);
         int64_t lower_ns = prof::mono_ns() - lower_at_;
         if constexpr (kGlPartLayer)
             p.gpu_part_end();
         if (r == GpuPost::Posted && log_info_on()) {
-            int64_t px = 0, blended = 0;
+            int64_t px = 0, blended = 0, drawn = 0;
+            Rect in[4] = {}, united{pp.united.x0, pp.united.y0, pp.united.x1, pp.united.y1};
+            int ins = pp.posted ? pp.posted : 1;
+            for (int k = 0; k < pp.posted; k++)
+                in[k] = Rect{pp.out[k].x0, pp.out[k].y0, pp.out[k].x1, pp.out[k].y1};
+            if (!pp.posted)
+                in[0] = united;
             uint32_t linear = 0, fills = 0;
             bool list = run.posts++ % 8 == 0 || (f.flags & kFramePan);
             for (uint32_t d = 0; d < cmd_.count; d++) {
@@ -3452,6 +3463,9 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                     c = c.intersect(Rect{(int)x0, (int)y0, (int)x1 + 1, (int)y1 + 1});
                 int64_t a = c.empty() ? 0 : (int64_t)(c.x1 - c.x0) * (c.y1 - c.y0);
                 px += a;
+                for (int k = 0; k < ins; k++)
+                    if (Rect q = c.intersect(in[k]); !q.empty())
+                        drawn += (int64_t)(q.x1 - q.x0) * (q.y1 - q.y0);
                 bool solid = g.op == GlOp::Fill ? (g.color >> 24) == 255 : g.fmt == GlFmt::Opaque;
                 bool blend = g.blend == GlBlend::Over && (g.alpha < kGlAlphaOne || !solid);
                 if (blend)
@@ -3465,8 +3479,10 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                 linear += g.filter == GlFilter::Linear;
                 fills += g.op == GlOp::Fill;
             }
-            log_info("funeos: gl frame %s: %u draws, %lld kpx, %lld kpx blended, %u linear, %u fills\n", run.label,
-                     cmd_.count, (long long)(px / 1000), (long long)(blended / 1000), linear, fills);
+            log_info("funeos: gl frame %s: %u draws, %lld kpx, %lld kpx blended, %u linear, %u fills, %d parts, "
+                     "%lld kpx drawn, %lld kpx ground, target %d\n",
+                     run.label, cmd_.count, (long long)(px / 1000), (long long)(blended / 1000), linear, fills,
+                     pp.posted, (long long)(drawn / 1000), (long long)(pp.ground / 1000), pp.target);
         }
         if (r == GpuPost::Posted) {
             if (part_px >= 0) {
@@ -3583,10 +3599,15 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
 {
     scheme_held_ = false;
     show_tick_ = o.tick;
+    GlPostParts parts;
     if (o.commit) {
         f.damage = cpu_.diff(f, src, o.extra);
         if (f.damage.empty() && !due_)
             return Shown::None;
+        Rect m[4];
+        int n = (f.flags & kFrameFull) || f.parts.whole ? -1 : row_merge(f.parts.r, f.parts.n, m, 4);
+        for (int k = 0; k < n && n >= 2; k++)
+            parts.in[parts.n++] = GlRect{m[k].x0, m[k].y0, m[k].x1, m[k].y1};
     }
     Shown s = Shown::Cpu;
     cls_ = false;
@@ -3595,7 +3616,7 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
         hold_n_ = 0;
     if (p_ == &p && !(o.probe && probe_none(f, p, o.probe))) {
         in_run_ = true;
-        s = run(f, src, p, now, h, o);
+        s = run(f, src, p, now, h, o, parts);
         in_run_ = false;
         table_.land();
     }

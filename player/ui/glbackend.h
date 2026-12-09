@@ -752,7 +752,8 @@ private:
         Rect owe[2], hole;
     };
     Try attempt(Frame& f, const FrameSources& src, Presenter& p, FrameHooks& h, const ShowOpts& o, GlStale& stale);
-    Shown run(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o);
+    Shown run(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o,
+              const GlPostParts& parts);
     bool probe_none(const Frame& f, Presenter& p, uint32_t epoch);
     void count(Try r);
     void tally(Cls c, GpuFail r = kGpuFails);

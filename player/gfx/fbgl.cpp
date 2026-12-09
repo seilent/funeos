@@ -745,10 +745,10 @@ GpuPost GpuDevice::gpu_win_post(int b, Rect rows, Rect own, uint32_t seq, int& t
         sc = kScreen;
     else
         for (uint32_t j = tlast_[i] + 1; j < idx; j++)
-            sc = sc.unite(thist_[j % 8]);
+            sc = sc.unite(thist_[j % 8].r);
     sc = sc.intersect(kScreen);
     c.damage = GlRect{sc.x0, sc.y0, sc.x1, sc.y1};
-    thist_[idx % 8] = own;
+    thist_[idx % 8] = GpuHist{own, {own}, 1};
     gidx_[i] = idx;
     gst_[i] = GState::Gpu;
     gseq_[i] = seq;

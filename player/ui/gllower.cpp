@@ -171,7 +171,9 @@ bool covered(Rect d, const std::vector<Rect>& rs)
     return true;
 }
 
-void no_clear(GlFrameCmd& c, float tw, float th)
+}
+
+bool gl_solid_covers(const GlFrameCmd& c, Rect area, float tw, float th)
 {
     std::vector<Rect> rs;
     for (uint32_t i = 0; i < c.count; i++) {
@@ -184,7 +186,14 @@ void no_clear(GlFrameCmd& c, float tw, float th)
             break;
         rs.push_back(r.intersect(rect_of(g.clip)));
     }
-    if (!rs.empty() && covered(rect_of(c.damage), rs))
+    return !rs.empty() && covered(area, rs);
+}
+
+namespace {
+
+void no_clear(GlFrameCmd& c, float tw, float th)
+{
+    if (gl_solid_covers(c, rect_of(c.damage), tw, th))
         c.flags |= kGlCmdNoClear;
 }
 

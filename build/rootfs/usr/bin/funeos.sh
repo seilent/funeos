@@ -94,6 +94,8 @@ case $gpt in ''|*[!0-9]*) gpd= ;; esac
 child=
 devsaid=0
 dok=1
+dset=
+adbk=
 pendsaid=0
 holdsaid=
 holdbad=
@@ -2173,9 +2175,10 @@ adb_want() {
         v=$(sed -n 's/^[[:space:]]*usbDebug[[:space:]]*=[[:space:]]*//p' "$f" 2> /dev/null | tail -n 1 | tr -d '\r' |
             sed 's/[[:space:]]*$//')
     fi
+    [ -n "$v" ] || [ "$d" != "$t/data" ] || v=$adbk
     case $v in
-        on) return 0 ;;
-        off) return 1 ;;
+        on) adbk=on; return 0 ;;
+        off) adbk=off; return 1 ;;
     esac
     read -r m 2> /dev/null < "$r/etc/funeos/testkey"
     [ "$m" = 1 ]
@@ -2633,6 +2636,8 @@ data_on() {
 
 data_setup() {
     local p dm rc glh glg
+    [ "$dset" != "$d" ] || return 0
+    dset=$d
     if data_stop && settle && mkdir -p "$d" &&
         slot player.new player.gone player.job player.job.tmp player.result.tmp player.floor.tmp; then
         rc=0
@@ -2695,7 +2700,10 @@ data_here() {
     [ $fam = mt8590 ] && [ -z "$r" ] || return 0
     if ! data_pick; then
         if [ -e "$p" ] || [ -L "$p" ]; then
-            mv -f "$p" "$p.bad.$$" 2> /dev/null && m=1
+            if mv -f "$p" "$p.bad.$$" 2> /dev/null; then
+                m=1
+                [ -L "$p.bad.$$" ] || chmod 700 "$p.bad.$$" 2> /dev/null
+            fi
         fi
         mkdir -m 700 "$p" 2> /dev/null
         if ! data_pick; then
@@ -2709,7 +2717,7 @@ data_here() {
     fi
     [ "$d" = "$o" ] && return 0
     say "data dir $d"
-    [ "$o" != "$p" ] || data_setup
+    data_setup
 }
 
 data_mt() {

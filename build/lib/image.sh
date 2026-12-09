@@ -1010,6 +1010,7 @@ stage_inputs() {
     if package web; then
         web_budget "$o"
     fi
+    release_keys "$o"
     hooks_check "$o/$arch/funeos" "$o/$arch/funeos"
     for f in "${toolpaths[@]}"; do
         size_check "$f"

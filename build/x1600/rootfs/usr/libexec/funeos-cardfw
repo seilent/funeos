@@ -495,12 +495,12 @@ cmd_droptwin() {
     hex32 "$m" || { say "md5 $m refused"; return 1; }
     suffix_ok "$n" "$m" || { say "$n does not end in the md5 $m, kept"; return 1; }
     for k in "$@"; do
-        [ "$k" != "$n" ] || { say "$n named as found, kept"; return 1; }
+        [ "$(lower "$k")" != "$(lower "$n")" ] || { say "$n named as found, kept"; return 1; }
     done
     writable || return 1
     rec_read "$c/$b.upt.k" "$b" 5 || { say "no K record for $b, $n kept"; return 1; }
     line=$kline
-    [ "$n" != "$ktwin" ] || { say "$n is K, kept"; return 1; }
+    [ "$(lower "$n")" != "$(lower "$ktwin")" ] || { say "$n is K, kept"; return 1; }
     u=$(md5of "$c/$b.upt")
     [ "$u" != "$m" ] || { say "$b.upt reads md5 $m, $n kept"; return 1; }
     got=$(md5of "$c/$n")
@@ -675,7 +675,7 @@ cmd_place() {
             rec_read "$c/$b.upt.k" "$b" 5 || { say "no K record for $b, X not placed"; return 1; }
             cur=$(md5of "$c/$b.upt")
             [ "$cur" = "$kmd5" ] || { say "$b.upt md5 ${cur:-missing} is not the record's $kmd5, X not placed"; return 1; }
-            [ "$n" != "$ktwin" ] || { say "$n is K, X not placed"; return 1; }
+            [ "$(lower "$n")" != "$(lower "$ktwin")" ] || { say "$n is K, X not placed"; return 1; }
             x=$(md5of "$c/$n")
             [ "$x" = "$m" ] || { say "$n md5 ${x:-missing}, want $m"; return 1; }
             put_image "$b" "$n" "$m" || return 1
@@ -841,7 +841,8 @@ pick_clean() {
     [ -f "$f" ] && [ ! -L "$f" ] || return 0
     lock || return 0
     read -r n p 2> /dev/null < "$f"
-    if twin_ok "$kb" "$n" && [ "$n" != "$ktwin" ] && [ -f "$c/$n" ] && [ ! -L "$c/$n" ]; then
+    if twin_ok "$kb" "$n" && [ "$(lower "$n")" != "$(lower "$ktwin")" ] &&
+        [ -f "$c/$n" ] && [ ! -L "$c/$n" ]; then
         if p=$(card_rel "$p") && case $p in */*/*) false ;; esac && [ ! -e "$c/$p" ] && [ ! -L "$c/$p" ] && [ -d "$(dirname "$c/$p")" ] &&
             [ ! -L "$(dirname "$c/$p")" ] && mv "$c/$n" "$c/$p" && sync; then
             say "picked twin $n back to $p"

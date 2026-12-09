@@ -51,13 +51,27 @@ std::string whole_lines(const std::string& text)
     return cut == std::string::npos ? "" : text.substr(0, cut + 1);
 }
 
-bool names_other(const std::string& path, const std::string& key, const std::string& mine)
+std::vector<std::string> file_lines(const std::string& path)
 {
     std::string text;
-    if (read_file(path, text))
-        for (const std::string& l : lines_of(text))
-            if (head_word(l) == key && l.substr(std::min(l.size(), key.size() + 1)) != mine)
-                return true;
+    if (!read_file(path, text))
+        return {};
+    return lines_of(text.compare(0, 3, "\xef\xbb\xbf") == 0 ? text.substr(3) : text);
+}
+
+bool names_other(const std::string& path, const std::string& key, const std::string& mine)
+{
+    for (const std::string& l : file_lines(path))
+        if (head_word(l) == key && l.substr(std::min(l.size(), key.size() + 1)) != mine)
+            return true;
+    return false;
+}
+
+bool names_key(const std::string& path, const std::string& key)
+{
+    for (const std::string& l : file_lines(path))
+        if (head_word(l) == key)
+            return true;
     return false;
 }
 
@@ -192,7 +206,8 @@ bool holds_other(const std::string& folder, const std::string& key)
     bool a30 = key.rfind(kA30Prefix, 0) == 0;
     return names_other(path_join(folder, kJournalFile), "unit", key) ||
            names_other(path_join(folder, "parts.txt"), "serial", key) || names_other(unit, "key", key) ||
-           (a30 && names_other(unit, "cid", key.substr(strlen(kA30Prefix))));
+           (a30 ? names_other(unit, "cid", key.substr(strlen(kA30Prefix)))
+                : (names_key(unit, "cid") && !names_key(unit, "key")));
 }
 
 int Journal::parse(const std::string& text, std::string& bad)

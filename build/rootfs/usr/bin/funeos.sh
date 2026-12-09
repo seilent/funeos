@@ -4,22 +4,27 @@ r=${FUNEOS_ROOT:-}
 pr=${FUNEOS_PROC:-/proc}
 sp=${FUNEOS_SVC_PROC:-$pr}
 t=$r/tmp/funeos
-d=$r/data/funeos
 lock=$t/funeos.launcher.lock
 tick=$t/funeos.tick
 log=$t/funeos.log
 boot=$r/tmp/funeos-boot
 late_s=30
-runs=$d/runs
-gls=$d/glstuck
-glb=$d/glstuck.boot
-holdf=$d/dev/holdreboot
 glp=$t/funeos-gl.pid
 dlmp=$t/funeos-dlm.pid
-net=$d/crashnet
 crashes=$t/funeos.crashes
 hmax=226304
 memx=$t/funeos.memexits
+
+data_paths() {
+    d=$1
+    runs=$d/runs
+    gls=$d/glstuck
+    glb=$d/glstuck.boot
+    holdf=$d/dev/holdreboot
+    net=$d/crashnet
+}
+
+data_paths "$r/data/funeos"
 g=$r/sys/class/android_usb/android0
 k=$r/sys/kernel/config/usb_gadget/adb_demo
 sd=$r/usr/data/mnt/sd_0
@@ -88,6 +93,7 @@ case $gpd in /sys/class/devfreq/*/* | /sys/class/devfreq/.*) gpd= ;; /sys/class/
 case $gpt in ''|*[!0-9]*) gpd= ;; esac
 child=
 devsaid=0
+dok=1
 pendsaid=0
 holdsaid=
 holdbad=
@@ -192,6 +198,7 @@ down_mark() {
 }
 
 put_n() {
+    [ $dok = 1 ] || return 1
     [ "$(num "$runs")" = "$1" ] && [ -e "$runs" ] && return 0
     new600 "$runs.$$.tmp" "$1${build:+ $build}" && sync && mv -f "$runs.$$.tmp" "$runs" && sync
 }
@@ -2624,6 +2631,87 @@ data_on() {
     return 1
 }
 
+data_setup() {
+    local p dm rc glh glg
+    if data_stop && settle && mkdir -p "$d" &&
+        slot player.new player.gone player.job player.job.tmp player.result.tmp player.floor.tmp; then
+        rc=0
+        plslot 30 clean || rc=$?
+        [ $rc = 0 ] || say "funeos-plslot clean exit $rc${pline:+, $pline}, the start goes on"
+    fi
+    dm=go-w
+    if [ $fam != ap80 ]; then
+        dm=go-w,o-rwx
+        [ -L "$d" ] || chmod go-rw "$d" 2> /dev/null
+    else
+        chmod go-w "$d" 2> /dev/null
+    fi
+    [ -L "$d/dev" ] || chmod go-w "$d/dev" 2> /dev/null
+    if devbad; then
+        if [ -L "$d" ] || [ -L "$d/dev" ]; then
+            devrefused ", not removed"
+        elif rm -rf "$d/dev/funeos" 2> /dev/null && [ ! -e "$d/dev/funeos" ] && [ ! -L "$d/dev/funeos" ]; then
+            devrefused ", removed"
+        else
+            devrefused ", not removed"
+        fi
+    fi
+    for p in "$d"/* "$d"/.[!.]* "$d"/..?*; do
+        case $p in "$d"/sdmnt-stray.* | "$d"/svc | "$d"/dev) continue ;; esac
+        [ -L "$p" ] || chmod -R $dm "$p" 2> /dev/null
+    done
+    if [ -e "$d/dev" ] && [ ! -L "$d/dev" ]; then
+        chmod $dm "$d/dev" 2> /dev/null
+        for p in "$d"/dev/* "$d"/dev/.[!.]* "$d"/dev/..?*; do
+            [ "$p" = "$d/dev/svc" ] || [ -L "$p" ] || [ ! -e "$p" ] || chmod -R $dm "$p" 2> /dev/null
+        done
+    fi
+    glh=$d/dev/funeos-gl
+    if [ -e "$r/usr/bin/funeos-gl" ] && [ -f "$glh" ] && [ ! -L "$glh" ] &&
+        [ "$(find "$d" "$d/dev" -maxdepth 0 -type d -user "$(id -u)" ! -perm /022 2> /dev/null)" = "$d
+$d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$glh" ]; then
+        glg=$(sed -n 's/^gl:[^:]*:\([0-9][0-9]*\):.*/\1/p' "$r/etc/group" 2> /dev/null)
+        if [ -n "$glg" ] && [ "$(find "$glh" -maxdepth 0 -perm 750 -group "$glg" 2> /dev/null)" != "$glh" ] &&
+            chown "$(id -u):$glg" "$glh" 2> /dev/null && chmod 750 "$glh" 2> /dev/null; then
+            say "dev gl helper group set"
+        fi
+    fi
+}
+
+data_pick() {
+    local p=$t/data
+    dok=1
+    data_paths "$r/data/funeos"
+    [ $fam = mt8590 ] && [ -z "$r" ] && ! data_on || return 0
+    data_paths "$p"
+    if [ -L "$p" ] || [ ! -d "$p" ] || [ -z "$(find "$p" -maxdepth 0 -user 0 ! -perm /077 2> /dev/null)" ]; then
+        dok=0
+        return 1
+    fi
+}
+
+data_here() {
+    local p=$t/data o=$d m=
+    [ $fam = mt8590 ] && [ -z "$r" ] || return 0
+    if ! data_pick; then
+        if [ -e "$p" ] || [ -L "$p" ]; then
+            mv -f "$p" "$p.bad.$$" 2> /dev/null && m=1
+        fi
+        mkdir -m 700 "$p" 2> /dev/null
+        if ! data_pick; then
+            tell "data dir $p not usable, not started"
+            echo $blv 2> /dev/null > "$bl"
+            bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "start failed" \
+                "internal storage not ready"
+            quit "data dir $p not usable"
+        fi
+        [ -z "$m" ] || say "data dir $p was not a private directory, moved to $p.bad.$$"
+    fi
+    [ "$d" = "$o" ] && return 0
+    say "data dir $d"
+    [ "$o" != "$p" ] || data_setup
+}
+
 data_mt() {
     local s= w= h=$hung
     data_on && return 0
@@ -3257,7 +3345,7 @@ cmd_rcard() {
 }
 
 launch() {
-    local n c mx mode bin arg p u dm first=0 why scr b1=0 hand
+    local n c mx mode bin arg p u first=0 why scr b1=0 hand
     cd /
     umask 022
     echo 1 2> /dev/null > "$r/proc/sys/fs/protected_symlinks"
@@ -3312,52 +3400,11 @@ launch() {
     lock_take || exit 0
     dlm_stop
     [ $fam = mt8590 ] && [ -z "$r" ] && { gadget_mt; data_mt; }
+    data_here
     { [ -e "$t/funeos.touchoff" ] || [ $orphan = 1 ]; } && touch_pair
     wd_open
     rkey $b1
-    if data_stop && settle && mkdir -p "$d" &&
-        slot player.new player.gone player.job player.job.tmp player.result.tmp player.floor.tmp; then
-        rc=0
-        plslot 30 clean || rc=$?
-        [ $rc = 0 ] || say "funeos-plslot clean exit $rc${pline:+, $pline}, the start goes on"
-    fi
-    dm=go-w
-    if [ $fam != ap80 ]; then
-        dm=go-w,o-rwx
-        [ -L "$d" ] || chmod go-rw "$d" 2> /dev/null
-    else
-        chmod go-w "$d" 2> /dev/null
-    fi
-    [ -L "$d/dev" ] || chmod go-w "$d/dev" 2> /dev/null
-    if devbad; then
-        if [ -L "$d" ] || [ -L "$d/dev" ]; then
-            devrefused ", not removed"
-        elif rm -rf "$d/dev/funeos" 2> /dev/null && [ ! -e "$d/dev/funeos" ] && [ ! -L "$d/dev/funeos" ]; then
-            devrefused ", removed"
-        else
-            devrefused ", not removed"
-        fi
-    fi
-    for p in "$d"/* "$d"/.[!.]* "$d"/..?*; do
-        case $p in "$d"/sdmnt-stray.* | "$d"/svc | "$d"/dev) continue ;; esac
-        [ -L "$p" ] || chmod -R $dm "$p" 2> /dev/null
-    done
-    if [ -e "$d/dev" ] && [ ! -L "$d/dev" ]; then
-        chmod $dm "$d/dev" 2> /dev/null
-        for p in "$d"/dev/* "$d"/dev/.[!.]* "$d"/dev/..?*; do
-            [ "$p" = "$d/dev/svc" ] || [ -L "$p" ] || [ ! -e "$p" ] || chmod -R $dm "$p" 2> /dev/null
-        done
-    fi
-    glh=$d/dev/funeos-gl
-    if [ -e "$r/usr/bin/funeos-gl" ] && [ -f "$glh" ] && [ ! -L "$glh" ] &&
-        [ "$(find "$d" "$d/dev" -maxdepth 0 -type d -user "$(id -u)" ! -perm /022 2> /dev/null)" = "$d
-$d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$glh" ]; then
-        glg=$(sed -n 's/^gl:[^:]*:\([0-9][0-9]*\):.*/\1/p' "$r/etc/group" 2> /dev/null)
-        if [ -n "$glg" ] && [ "$(find "$glh" -maxdepth 0 -perm 750 -group "$glg" 2> /dev/null)" != "$glh" ] &&
-            chown "$(id -u):$glg" "$glh" 2> /dev/null && chmod 750 "$glh" 2> /dev/null; then
-            say "dev gl helper group set"
-        fi
-    fi
+    data_setup
     if [ $fam = x1600 ]; then
         for p in wpa_supplicant.conf wifi_network.txt user.ini; do
             [ -f "$r/usr/data/$p" ] && [ ! -L "$r/usr/data/$p" ] && chmod 600 "$r/usr/data/$p"
@@ -3412,6 +3459,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
     fi
     gpu_rest
     while :; do
+        data_here
         if [ -e "$lock/stop" ]; then
             [ $rums = 0 ] || lun_clear
             quit stopped
@@ -3542,10 +3590,12 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
                 esac
                 export FUNEOS_DATA_MODE FUNEOS_BOOT_MODE
             fi
-            if [ $fam = mt8590 ] && [ -z "$r" ] && ! data_on; then
+            if [ "$d" = "$t/data" ]; then
                 FUNEOS_DATA_MODE=choice
                 read -r s FUNEOS_DATA_LINE 2> /dev/null < "$r/tmp/funeos-data"
-                export FUNEOS_DATA_MODE FUNEOS_DATA_LINE
+                FUNEOS_DATA_DIR=$d
+                FUNEOS_DEV_DIR=$d/dev
+                export FUNEOS_DATA_MODE FUNEOS_DATA_LINE FUNEOS_DATA_DIR FUNEOS_DEV_DIR
             fi
             exec "$bin" $arg
         ) 3>&- < /dev/null >> "$log" 2>&1 &
@@ -3804,9 +3854,9 @@ cmd_shutdown() {
 
 case ${1:-} in
     '') launch ;;
-    restart) cmd_restart ;;
+    restart) data_pick; cmd_restart ;;
     stop) cmd_stop ;;
-    shutdown) cmd_shutdown ;;
+    shutdown) data_pick; cmd_shutdown ;;
     rcard) cmd_rcard ;;
     dlm) shift; cmd_dlm "$@" ;;
     *) echo "usage: funeos.sh [restart|stop|shutdown|rcard]" >&2; exit 2 ;;

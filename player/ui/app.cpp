@@ -10708,7 +10708,7 @@ void App::begin_overlay(Over k, int64_t now)
     jump_pick_ = -1;
     over_dirty_ = true;
     lift_open_ = k == Over::Sheet && (sheet_.value || sheet_.choice || sheet_.eq);
-    lifting_ = lift_owed_ = false;
+    lifting_ = lift_owed_ = lift_ops_ = false;
     lift_band_ = {};
     snapshot_page(now, k == Over::Dialog || k == Over::Guard,
                   k == Over::Sheet || k == Over::Dialog || k == Over::Guard || k == Over::Keyboard);
@@ -21003,7 +21003,7 @@ bool App::overlay_settle(int64_t now)
                     backend_.after() && pane_diffs() && !frames_hidden() && !toast_.visible(now);
 #endif
         over_ = Over::None;
-        over_closing_ = rise_tag_ = lift_owed_ = hold_drawn_ = false;
+        over_closing_ = rise_tag_ = lift_owed_ = hold_drawn_ = lift_ops_ = false;
         lift_band_ = {};
         if (kbd && !kbd_.active() && kbd_.secret_text()) {
             kbd_.wipe();
@@ -21036,6 +21036,10 @@ bool App::overlay_settle(int64_t now)
         motion_end(now);
         return false;
     }
+    if (std::exchange(lift_ops_, false)) {
+        snapshot_page(now, false, over_ == Over::Sheet);
+        fonts_.begin_frame(kGlyphCap);
+    }
     if ((storage_ || (phase_ == Phase::Page && top() == PageId::Rescan)) &&
         (over_ == Over::Dialog || over_ == Over::Guard)) {
         snapshot_page(now, snap_hide_, snap_covered_, snap_chrome_);
@@ -21058,7 +21062,7 @@ void App::overlay_land(int64_t now)
         lift_opener(now);
     if (lifting_ && lift_ && !over_closing_) {
         lift_->grab(now);
-        lifting_ = false;
+        lifting_ = lift_ops_ = false;
         snapshot_page(now, false, over_ == Over::Sheet);
         fonts_.begin_frame(kGlyphCap);
     }
@@ -41773,7 +41777,8 @@ bool App::OverSrc::extent(uint16_t id, PaintedExt& e) const
 {
     int k = fan_sheet(id);
     if (k < 0)
-        return app->jump_extent(id, e) || app->toast_src_.extent(id, e);
+        return app->jump_extent(id, e) || app->toast_src_.extent(id, e) ||
+               ((id == kPageList || id == kRestGround) && app->rest_src_.extent(id, e));
     if (!app->kbd_.fan_cov(k))
         return false;
     Surface v = Keyboard::fan_view(k);
@@ -41790,7 +41795,8 @@ Painted App::OverSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
         return app->jump_content(id, v, c, ox, oy, a);
     int k = fan_sheet(id);
     if (k < 0)
-        return app->toast_src_.content(id, v, c, ox, oy, a);
+        return id == kPageList ? app->rest_src_.content(id, v, c, ox, oy, a)
+                               : app->toast_src_.content(id, v, c, ox, oy, a);
     const uint8_t* m = app->kbd_.fan_cov(k);
     if (!m || v != app->kbd_.fan_seq(k))
         return Painted::Gone;
@@ -41886,6 +41892,8 @@ bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
 
 bool App::OverSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
 {
+    if (id == kRestGround)
+        return app->rest_src_.strip(id, row, rgb, a);
     if (id != kOvGround || row < 0 || row >= kPortraitH)
         return false;
     rgb = LiveF::unpack(app->lift_ground_.surface().at(0, row));
@@ -42059,7 +42067,29 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
     if (over_ == Over::Sheet) {
         SheetLook l = over_closing_ ? sheet_out(e, sheet_from_) : sheet_look(e);
         int h = menu_.panel_h(), dy = fx_round(fx_mul(kOne - l.rise, fx_int(h))), a = alpha256(l.alpha);
-        quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
+        ListGeom g;
+        if (lift_ops_ && list_geom(top(), g)) {
+            around(kOverPage, kOverLiftBand, kOvPage, kScreen, Xform{}, 256, g.r, kScreen);
+            if (!page_gradient(top()))
+                fill(kOverLiftGround, g.r, palette(ui_scheme()).bg, 256);
+            else if (Op* o = f.add(OpKind::Strip, kOverLiftGround)) {
+                o->layer = kRestGround;
+                o->version = rest_ground_ver();
+                o->src = kScreen;
+                o->clip = g.r;
+                o->a = 256;
+                o->rest = rest;
+            }
+            if (Op* o = quad(kOverLift, kPageList, Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view},
+                             Xform::at(0, fx_int(g.view)), 256)) {
+                o->version = list_ver_;
+                o->clip = g.r;
+            }
+            if (Thumb t = rest_thumb(top(), now); t.on())
+                fill(kOverLiftThumb, t.r, kWhite, alpha256(t.a));
+        } else {
+            quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
+        }
         lifted();
         fill(kOverScrim, kScreen, under, alpha256(fx_mul(l.scrim, tok::motion_sheetScrim)));
         Rect pr{0, b - h, kPortraitW, b}, vis{pr.x0, pr.y0, pr.x1, std::min(pr.y1, kPortraitH - dy)};
@@ -43147,6 +43177,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
     }
     bool done = false;
     if (over_moving_) {
+        uint32_t snaps = snapshots_;
         if (lift_open_ && !over_closing_)
             lift_opener(now);
         if (lifting_ && lift_ && over_closing_) {
@@ -43168,13 +43199,19 @@ void App::draw_overlay(int64_t now, Presenter& p)
             }
             lift_owed_ = false;
         }
+        bool ops = lift_list(now);
         if (lifting_ && lift_) {
             lifting_ = lift_->step(now) && lift_->moving();
-            if (!over_closing_) {
+            if (!over_closing_ && !ops) {
                 snapshot_page(now, false, over_ == Over::Sheet);
                 fonts_.begin_frame(kGlyphCap);
             }
         }
+        if (lift_ops_ && !ops && snapshots_ == snaps) {
+            snapshot_page(now, false, over_ == Over::Sheet);
+            fonts_.begin_frame(kGlyphCap);
+        }
+        lift_ops_ = ops;
 #ifdef FD_GL
         over_leading_ = over_lead(now);
 #endif
@@ -46852,12 +46889,17 @@ Rect App::rest_take(PageId id, int64_t now)
 
 bool App::rest_screen() const { return !off_ && !po_ && !storage_ && !lock_shown_ && !boot_logo_shown(); }
 
-bool App::page_gate() const
+bool App::page_on() const
 {
     return !off_ && !po_ && !storage_ && phase_ == Phase::Page && !stack_.empty() && top() == rest_id_ &&
-           stack_.size() == rest_depth_ && rest_admits(top()) && over_ == Over::None && !over_land_ &&
-           !move_.live() && (press_from_ == PressFrom::None || press_from_ == PressFrom::Page) && !nav_on() &&
-           !lock_shown_ && !saver_.shown() && !kbd_.active();
+           stack_.size() == rest_depth_ && rest_admits(top()) && !move_.live() && !nav_on() && !lock_shown_ &&
+           !saver_.shown() && !kbd_.active();
+}
+
+bool App::page_gate() const
+{
+    return page_on() && over_ == Over::None && !over_land_ &&
+           (press_from_ == PressFrom::None || press_from_ == PressFrom::Page);
 }
 
 bool App::rest_gate() const { return page_gate() && !touch_down_; }
@@ -47832,6 +47874,20 @@ bool App::list_busy(PageId id, int64_t now)
             lit = pg.list_lit(now);
     });
     return busy || lit || (ch && ch->moving(now)) || (v && (v->glow_live(now) || !v->presses().rest(now)));
+}
+
+bool App::lift_list(int64_t now)
+{
+    if (!page_on() || over_ != Over::Sheet || over_closing_ || !lift_ || press_stale() || rest_stale())
+        return false;
+    PageId id = top();
+    ListView* l = id == PageId::Settings ? nullptr : rest_list(id);
+    const Scroll* s = id == PageId::Settings ? &settings_.scroll() : l ? &l->scroll() : nullptr;
+    ListGeom g;
+    bool still = !l || (!l->focus_moving(now) && l->focus_row() == rest_look_.row &&
+                        l->focus_row() == rest_look_.rest && l->focus_col() == rest_look_.col);
+    return lift_ == s && still && list_geom(id, g) && !list_busy(id, now) && list_steps(id, now, g, false) &&
+           backend_.layer_whole(kPageList, list_ver_);
 }
 
 bool App::list_draws(int64_t now)

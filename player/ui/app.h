@@ -969,9 +969,10 @@ public:
                               kOverGridBand = kOverThumb + 1, kOverPanelBand = kOverGridBand + 3,
                               kOverToastQuad = kOverPanelBand + 3, kOverToastGlow = kOverPanelBand + 4,
                               kOverSearch = kOverToastGlow + 1, kOverGridB = kOverSearch + 1,
-                              kOverGridBBand = kOverGridB + 1, kOverFan = kOverGridBBand + 3;
-    static_assert(op_ids(OpFamily::Overlay).has(kOverFan + Keyboard::kFanOps - 1),
-                  "the overlay ops fit the overlay op block");
+                              kOverGridBBand = kOverGridB + 1, kOverFan = kOverGridBBand + 3,
+                              kOverLiftBand = kOverFan + Keyboard::kFanOps, kOverLiftGround = kOverLiftBand + 3,
+                              kOverLift = kOverLiftGround + 1, kOverLiftThumb = kOverLift + 1;
+    static_assert(op_ids(OpFamily::Overlay).has(kOverLiftThumb), "the overlay ops fit the overlay op block");
     static_assert(op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::Np)) &&
                       op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::Move)) &&
                       op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::MoveBands)) &&
@@ -4442,7 +4443,7 @@ private:
     uint32_t over_renders_ = 0, over_preps_ = 0;
     PanelLook kb_from_, pull_drawn_;
     SheetLook sheet_from_;
-    bool lift_open_ = false, lifting_ = false, lift_owed_ = false;
+    bool lift_open_ = false, lifting_ = false, lift_owed_ = false, lift_ops_ = false;
     Rect lift_band_{};
     Buffer lift_ground_{1, kPortraitH};
     Scroll* lift_ = nullptr;
@@ -5679,6 +5680,7 @@ private:
     bool rest_change(PageId id, int64_t now);
     Rect rest_take(PageId id, int64_t now);
     bool rest_stale() const;
+    bool page_on() const;
     bool page_gate() const;
     bool rest_gate() const;
     bool rest_screen() const;
@@ -5696,6 +5698,7 @@ private:
     bool list_moving(PageId id);
     bool list_busy(PageId id, int64_t now);
     bool list_draws(int64_t now);
+    bool lift_list(int64_t now);
     Painted list_content(uint32_t v, Canvas& c, int oy);
     Painted list_render(Canvas& c, int oy, const RestLook& look, int step, fx mix, int hide);
     struct ListStep {

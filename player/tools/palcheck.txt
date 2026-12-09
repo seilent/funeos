@@ -63,6 +63,7 @@ ui/app.cpp|m.tile.mem.assign((size_t)grid * grid, LiveF::pack(tok::color_tile));
 ui/app.cpp|q->rgb = kWhite;|2
 ui/app.cpp|c.coverage(m, s.w, s.h, ox, oy, kWhite, a);|1
 ui/app.cpp|fill(kOverThumb, Rect{th.r.x0, th.r.y0 + l.dy, th.r.x1, th.r.y1 + l.dy}, kWhite,|1
+ui/app.cpp|fill(kOverLiftThumb, t.r, kWhite, alpha256(t.a));|1
 ui/app.cpp|o->rgb = tok::color_black;|3
 ui/app.cpp|c.blend(Rect{0, 0, w, h}, kWhite, alpha256(th.a));|1
 ui/app.cpp|Canvas(layer_[0].surface()).fill(kScreen, tok::color_black);|1

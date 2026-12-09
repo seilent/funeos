@@ -1,0 +1,26 @@
+An information response sets the feature mask or the fixed channel mask only when it carries that many octets
+(CVE-2026-31393), a backport of upstream commit dd815e6e3918dc75a49aaabac36e4f024d675101, "Bluetooth: L2CAP: Validate
+L2CAP_INFO_RSP payload length before access". This tree names the fixed channel field fixed_chan_mask.
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -4474,7 +4474,8 @@
+ 
+ 	switch (type) {
+ 	case L2CAP_IT_FEAT_MASK:
+-		conn->feat_mask = get_unaligned_le32(rsp->data);
++		if (cmd_len >= sizeof(*rsp) + sizeof(u32))
++			conn->feat_mask = get_unaligned_le32(rsp->data);
+ 
+ 		if (conn->feat_mask & L2CAP_FEAT_FIXED_CHAN) {
+ 			struct l2cap_info_req req;
+@@ -4493,7 +4494,8 @@
+ 		break;
+ 
+ 	case L2CAP_IT_FIXED_CHAN:
+-		conn->fixed_chan_mask = rsp->data[0];
++		if (cmd_len >= sizeof(*rsp) + sizeof(rsp->data[0]))
++			conn->fixed_chan_mask = rsp->data[0];
+ 		conn->info_state |= L2CAP_INFO_FEAT_MASK_REQ_DONE;
+ 		conn->info_ident = 0;
+ 

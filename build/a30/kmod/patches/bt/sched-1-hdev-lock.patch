@@ -1,0 +1,48 @@
+The ACL and LE schedulers hold hdev->lock while they pick a channel and send from it, so hci_chan_del, which runs under
+that lock or on the receive work that the transmit work is serialized with, cannot free a channel a scheduler is using
+(CVE-2026-98735).
+Beside l2cap-x8-smp-timeout.patch, which keeps the SMP timeout from freeing the connection off the lock, this closes
+the close path: Bluetooth turned off or funeos-bt stopped while a stream sends, when a send after the close flushed the
+transmit work queued it again. A backport of upstream commit f4845ab191a4f686a5da481fbba90ed73bb693b0, "Bluetooth:
+hci_core: Serialize ACL scheduling with channel deletion". The timeout checks stay outside the lock, as upstream keeps
+them. This tree's block based ACL scheduler, used only by AMP controllers, has no upstream form and stays as it is,
+and the SCO schedulers stay as upstream leaves them.
+
+--- a/net/bluetooth/hci_core.c
++++ b/net/bluetooth/hci_core.c
+@@ -3090,6 +3090,8 @@
+ 
+ 	__check_timeout(hdev, cnt);
+ 
++	hci_dev_lock(hdev);
++
+ 	while (hdev->acl_cnt &&
+ 	       (chan = hci_chan_sent(hdev, ACL_LINK, &quote))) {
+ 		u32 priority = (skb_peek(&chan->data_q))->priority;
+@@ -3117,6 +3119,8 @@
+ 
+ 	if (cnt != hdev->acl_cnt)
+ 		hci_prio_recalculate(hdev, ACL_LINK);
++
++	hci_dev_unlock(hdev);
+ }
+ 
+ static void hci_sched_acl_blk(struct hci_dev *hdev)
+@@ -3263,6 +3267,8 @@
+ 			hci_link_tx_to(hdev, LE_LINK);
+ 	}
+ 
++	hci_dev_lock(hdev);
++
+ 	cnt = hdev->le_pkts ? hdev->le_cnt : hdev->acl_cnt;
+ 	tmp = cnt;
+ 	while (cnt && (chan = hci_chan_sent(hdev, LE_LINK, &quote))) {
+@@ -3293,6 +3299,8 @@
+ 
+ 	if (cnt != tmp)
+ 		hci_prio_recalculate(hdev, LE_LINK);
++
++	hci_dev_unlock(hdev);
+ }
+ 
+ static void hci_tx_work(struct work_struct *work)

@@ -1,0 +1,22 @@
+An encrypted BR/EDR link whose key size is not known yet holds hci_conn_security's answer, so the upper layers wait
+for the key size read (CVE-2019-9506), the hci_conn_security part of upstream commit
+693cd8ce3f882524a5d06f7800dd8492411877b3, "Bluetooth: Fix regression with minimum encryption key size alignment".
+Upstream comments left out: "Ensure that the encryption key size has been read, otherwise stall the upper layer
+responses." and "Nothing else needed, all requirements are met".
+
+--- a/net/bluetooth/hci_conn.c
++++ b/net/bluetooth/hci_conn.c
+@@ -738,8 +738,12 @@
+ 		return 0;
+ 
+ encrypt:
+-	if (conn->link_mode & HCI_LM_ENCRYPT)
++	if (conn->link_mode & HCI_LM_ENCRYPT) {
++		if (!conn->enc_key_size)
++			return 0;
++
+ 		return 1;
++	}
+ 
+ 	hci_conn_encrypt(conn);
+ 	return 0;

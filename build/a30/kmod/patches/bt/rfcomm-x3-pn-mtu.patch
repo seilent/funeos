@@ -1,0 +1,16 @@
+A PN frame with MTU 0 leaves the DLC at the default RFCOMM MTU (CVE-2026-90088), a backport of upstream commit
+44c98fd082eafd49d55a8a4077ff488175b2fe24, "Bluetooth: RFCOMM: Validate MTU in rfcomm_apply_pn() to prevent infinite
+loop". Upstream comment left out: "MTU 0 causes an infinite loop when fragmenting in sendmsg".
+
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -1333,6 +1333,9 @@
+ 
+ 	d->mtu = __le16_to_cpu(pn->mtu);
+ 
++	if (!d->mtu)
++		d->mtu = RFCOMM_DEFAULT_MTU;
++
+ 	if (cr && d->mtu > s->mtu)
+ 		d->mtu = s->mtu;
+ 

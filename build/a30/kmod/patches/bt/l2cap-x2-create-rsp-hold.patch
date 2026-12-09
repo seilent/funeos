@@ -1,0 +1,29 @@
+l2cap_connect_create_rsp takes a reference on the channel it found unless the channel is already being freed, and
+drops it after the unlock, so a response that deletes the channel works on a live one (CVE-2022-50386). A backport of
+upstream commit 35fcbc4243aad7e7d020b7c1dfb14bb888b20a4f, "Bluetooth: L2CAP: Fix user-after-free", in the form of its
+stable backport 843fc4e386dd84b806a7f07fb062d8c3a44e5364. The put sits at this tree's done label, which the state and
+ident check above it also jumps to.
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -4002,6 +4002,12 @@
+ 		}
+ 	}
+ 
++	chan = l2cap_chan_hold_unless_zero(chan);
++	if (!chan) {
++		err = -EBADSLT;
++		goto unlock;
++	}
++
+ 	err = 0;
+ 
+ 	l2cap_chan_lock(chan);
+@@ -4035,6 +4041,7 @@
+ 
+ done:
+ 	l2cap_chan_unlock(chan);
++	l2cap_chan_put(chan);
+ 
+ unlock:
+ 	mutex_unlock(&conn->chan_lock);

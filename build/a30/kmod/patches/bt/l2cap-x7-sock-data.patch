@@ -1,0 +1,41 @@
+The socket's destructor clears the channel's data pointer, and the close and teardown callbacks of a channel that
+outlives its socket return when it is NULL (CVE-2021-3752, Red Hat's record). This tree's chan->sk, which upstream no
+longer has and l2cap_core.c reads directly, stays as it is; l2cap-y3-connect-zapped.patch closes the connect window
+that left such a channel on a connection. A backport of upstream commit 1bff51ea59a9afb67d2dd78518ab0582a54a472c,
+"Bluetooth: fix use-after-free error in lock_sock_nested()", in the form of its 4.4.y backport
+88aed7d67197d155260f09078835290adfa1debd.
+
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -1019,6 +1019,9 @@
+ {
+ 	struct sock *sk = chan->data;
+ 
++	if (!sk)
++		return;
++
+ 	l2cap_sock_kill(sk);
+ }
+ 
+@@ -1027,6 +1030,9 @@
+ 	struct sock *sk = chan->data;
+ 	struct sock *parent;
+ 
++	if (!sk)
++		return;
++
+ 	lock_sock(sk);
+ 
+ 	parent = bt_sk(sk)->parent;
+@@ -1135,8 +1141,10 @@
+ {
+ 	BT_DBG("sk %p", sk);
+ 
+-	if (l2cap_pi(sk)->chan)
++	if (l2cap_pi(sk)->chan) {
++		l2cap_pi(sk)->chan->data = NULL;
+ 		l2cap_chan_put(l2cap_pi(sk)->chan);
++	}
+ 	if (l2cap_pi(sk)->rx_busy_skb) {
+ 		kfree_skb(l2cap_pi(sk)->rx_busy_skb);
+ 		l2cap_pi(sk)->rx_busy_skb = NULL;

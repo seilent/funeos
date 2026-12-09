@@ -1,0 +1,48 @@
+A BR/EDR signalling packet over the 48 octet signalling MTU is rejected with MTU exceeded and dropped
+(CVE-2026-53208), a backport of upstream commit dd214733544427587a95f66dbf3adff072568990, "Bluetooth: L2CAP:
+reject BR/EDR signaling packets over MTUsig". This tree's l2cap_sig_channel serves the LE signalling channel too,
+so the test is for ACL links only, after the raw socket copy. Upstream comments left out: the define's "BR/EDR
+signaling MTU" and the comment above the test on the specification's MTUsig and Linux's reply.
+
+--- a/include/net/bluetooth/l2cap.h
++++ b/include/net/bluetooth/l2cap.h
+@@ -32,6 +32,7 @@
+ /* L2CAP defaults */
+ #define L2CAP_DEFAULT_MTU		672
+ #define L2CAP_DEFAULT_MIN_MTU		48
++#define L2CAP_SIG_MTU			48
+ #define L2CAP_DEFAULT_FLUSH_TO		0xFFFF
+ #define L2CAP_EFS_DEFAULT_FLUSH_TO	0xFFFFFFFF
+ #define L2CAP_DEFAULT_TX_WINDOW		63
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -5414,6 +5414,15 @@
+ 	}
+ }
+ 
++static inline void l2cap_sig_send_mtu_rej(struct l2cap_conn *conn, u8 ident)
++{
++	struct l2cap_cmd_rej_mtu rej;
++
++	rej.reason = cpu_to_le16(L2CAP_REJ_MTU_EXCEEDED);
++	rej.max_mtu = cpu_to_le16(L2CAP_SIG_MTU);
++	l2cap_send_cmd(conn, ident, L2CAP_COMMAND_REJ, sizeof(rej), &rej);
++}
++
+ static inline void l2cap_sig_channel(struct l2cap_conn *conn,
+ 				     struct sk_buff *skb)
+ {
+@@ -5424,6 +5433,13 @@
+ 
+ 	l2cap_raw_recv(conn, skb);
+ 
++	if (conn->hcon->type == ACL_LINK && len > L2CAP_SIG_MTU) {
++		BT_DBG("signaling packet exceeds MTU: %d > %u", len, L2CAP_SIG_MTU);
++		l2cap_sig_send_mtu_rej(conn, data[1]);
++		kfree_skb(skb);
++		return;
++	}
++
+ 	while (len >= L2CAP_CMD_HDR_SIZE) {
+ 		u16 cmd_len;
+ 		memcpy(&cmd, data, L2CAP_CMD_HDR_SIZE);

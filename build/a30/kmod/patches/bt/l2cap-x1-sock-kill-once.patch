@@ -1,0 +1,158 @@
+A channel's socket is killed once: l2cap_sock_release and the listener cleanup kill it under the channel lock with a
+reference held, the disconnect request and response, the channel timeout and l2cap_conn_del close it before they
+unlock the channel, and the socket is marked zapped only after its teardown. A backport of upstream commits
+6c08fc896b60893c5d673764b0668015d76df462, "Bluetooth: Fix refcount use-after-free issue",
+2a154903cec20fb64ff4d7d617ca53c16f8fd53a, "Bluetooth: prefetch channel before killing sock", and
+20ae4089d0afeb24e9ceb026b996bfa55c983cc2, "Bluetooth: Only mark socket zapped after unlocking", in the form of their
+stable backports fdb32d05d20c663bc33002a144787629b788ed82, 599387e4bec0367edb8c8b1428064ecdd417a794 and
+c6bd0d0d5f149ff1ca041b6fdfdfd66f318d2b3e. In l2cap_disconnect_req the hold moves above this tree's lock_sock and
+sk_shutdown block, which stays where it is. No CVE id is known for them.
+Upstream comments left out: "__set_chan_timer() calls l2cap_chan_hold(chan) while scheduling this work. No need to
+call l2cap_chan_hold(chan) here again." in l2cap_chan_timeout, the rewrite of l2cap_sock_kill's "Must be called on
+unlocked socket." to "Must be called on unlocked socket, with l2cap channel lock.", and "Only zap after cleanup to
+avoid use after free race" in l2cap_sock_teardown_cb; this tree's comments stay as they are.
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -450,12 +450,12 @@
+ 
+ 	l2cap_chan_close(chan, reason);
+ 
+-	l2cap_chan_unlock(chan);
+-
+ 	chan->ops->close(chan);
+-	mutex_unlock(&conn->chan_lock);
+ 
++	l2cap_chan_unlock(chan);
+ 	l2cap_chan_put(chan);
++
++	mutex_unlock(&conn->chan_lock);
+ }
+ 
+ struct l2cap_chan *l2cap_chan_create(void)
+@@ -1609,9 +1609,9 @@
+ 
+ 		l2cap_chan_del(chan, err);
+ 
+-		l2cap_chan_unlock(chan);
+-
+ 		chan->ops->close(chan);
++
++		l2cap_chan_unlock(chan);
+ 		l2cap_chan_put(chan);
+ 	}
+ 
+@@ -4332,6 +4332,7 @@
+ 		return 0;
+ 	}
+ 
++	l2cap_chan_hold(chan);
+ 	l2cap_chan_lock(chan);
+ 
+ 	sk = chan->sk;
+@@ -4344,12 +4345,11 @@
+ 	sk->sk_shutdown = SHUTDOWN_MASK;
+ 	release_sock(sk);
+ 
+-	l2cap_chan_hold(chan);
+ 	l2cap_chan_del(chan, ECONNRESET);
+ 
+-	l2cap_chan_unlock(chan);
+-
+ 	chan->ops->close(chan);
++
++	l2cap_chan_unlock(chan);
+ 	l2cap_chan_put(chan);
+ 
+ 	mutex_unlock(&conn->chan_lock);
+@@ -4381,20 +4381,21 @@
+ 		return 0;
+ 	}
+ 
++	l2cap_chan_hold(chan);
+ 	l2cap_chan_lock(chan);
+ 
+ 	if (chan->state != BT_DISCONN) {
+ 		l2cap_chan_unlock(chan);
++		l2cap_chan_put(chan);
+ 		mutex_unlock(&conn->chan_lock);
+ 		return 0;
+ 	}
+ 
+-	l2cap_chan_hold(chan);
+ 	l2cap_chan_del(chan, 0);
+ 
+-	l2cap_chan_unlock(chan);
+-
+ 	chan->ops->close(chan);
++
++	l2cap_chan_unlock(chan);
+ 	l2cap_chan_put(chan);
+ 
+ 	mutex_unlock(&conn->chan_lock);
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -908,6 +908,7 @@
+ {
+ 	struct sock *sk = sock->sk;
+ 	int err;
++	struct l2cap_chan *chan;
+ 
+ 	BT_DBG("sock %p, sk %p", sock, sk);
+ 
+@@ -917,9 +918,17 @@
+ 	bt_sock_unlink(&l2cap_sk_list, sk);
+ 
+ 	err = l2cap_sock_shutdown(sock, 2);
++	chan = l2cap_pi(sk)->chan;
++
++	l2cap_chan_hold(chan);
++	l2cap_chan_lock(chan);
+ 
+ 	sock_orphan(sk);
+ 	l2cap_sock_kill(sk);
++
++	l2cap_chan_unlock(chan);
++	l2cap_chan_put(chan);
++
+ 	return err;
+ }
+ 
+@@ -933,12 +942,15 @@
+ 	while ((sk = bt_accept_dequeue(parent, NULL))) {
+ 		struct l2cap_chan *chan = l2cap_pi(sk)->chan;
+ 
++		l2cap_chan_hold(chan);
+ 		l2cap_chan_lock(chan);
++
+ 		__clear_chan_timer(chan);
+ 		l2cap_chan_close(chan, ECONNRESET);
+-		l2cap_chan_unlock(chan);
+-
+ 		l2cap_sock_kill(sk);
++
++		l2cap_chan_unlock(chan);
++		l2cap_chan_put(chan);
+ 	}
+ }
+ 
+@@ -1018,8 +1030,6 @@
+ 
+ 	parent = bt_sk(sk)->parent;
+ 
+-	sock_set_flag(sk, SOCK_ZAPPED);
+-
+ 	switch (chan->state) {
+ 	case BT_OPEN:
+ 	case BT_BOUND:
+@@ -1046,8 +1056,9 @@
+ 
+ 		break;
+ 	}
+-
+ 	release_sock(sk);
++
++	sock_set_flag(sk, SOCK_ZAPPED);
+ }
+ 
+ static void l2cap_sock_state_change_cb(struct l2cap_chan *chan, int state)

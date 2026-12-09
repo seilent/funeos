@@ -1,0 +1,19 @@
+The channel timer returns at once, dropping the reference its scheduling took, when the channel has no connection
+left (CVE-2024-27399), a backport of upstream commit adf0398cee86643b8eacde95f17d073d022f782c, "Bluetooth: l2cap: fix
+null-ptr-deref in l2cap_chan_timeout", with its follow-up for CVE-2026-63948,
+9dbd84990394c51f5cee1e8871bb5ff8af5ed939, "Bluetooth: L2CAP: fix chan ref leak in l2cap_chan_timeout() on !conn".
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -432,6 +432,11 @@
+ 
+ 	BT_DBG("chan %p state %s", chan, state_to_string(chan->state));
+ 
++	if (!conn) {
++		l2cap_chan_put(chan);
++		return;
++	}
++
+ 	mutex_lock(&conn->chan_lock);
+ 	l2cap_chan_lock(chan);
+ 

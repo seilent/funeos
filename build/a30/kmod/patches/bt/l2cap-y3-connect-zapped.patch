@@ -1,0 +1,43 @@
+l2cap_chan_connect adds the channel under conn->chan_lock and the channel lock in one section, and refuses with
+-EBADFD a socket that a shutdown() zapped while the channel lock was dropped. close() could otherwise free that socket
+at once and leave its channel on the connection's list, where a peer's Connection Response then locked the freed
+socket. The second add test of l2cap-y1-chan-add-once.patch moves into the same section. The locks are taken in the
+order l2cap_conn_del and l2cap_sock_shutdown take them: hci_dev_lock, conn->chan_lock, the channel lock. A local
+change with no upstream twin, for CVE-2021-3752 (Red Hat's record), the window 1bff51ea59a9 left open on this tree,
+and for this tree's form of CVE-2025-38473.
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -1887,18 +1887,29 @@
+ 			goto done;
+ 	}
+ 
++	l2cap_chan_unlock(chan);
++	mutex_lock(&conn->chan_lock);
++	l2cap_chan_lock(chan);
++
+ 	if (chan->conn || test_bit(FLAG_DEL, &chan->flags)) {
++		mutex_unlock(&conn->chan_lock);
+ 		hci_conn_drop(hcon);
+ 		err = -EBUSY;
+ 		goto done;
+ 	}
+ 
++	if (sock_flag(sk, SOCK_ZAPPED)) {
++		mutex_unlock(&conn->chan_lock);
++		hci_conn_drop(hcon);
++		err = -EBADFD;
++		goto done;
++	}
++
+ 	/* Update source addr of the socket */
+ 	bacpy(src, conn->src);
+ 
+-	l2cap_chan_unlock(chan);
+-	l2cap_chan_add(conn, chan);
+-	l2cap_chan_lock(chan);
++	__l2cap_chan_add(conn, chan);
++	mutex_unlock(&conn->chan_lock);
+ 
+ 	l2cap_state_change(chan, BT_CONNECT);
+ 	__set_chan_timer(chan, sk->sk_sndtimeo);

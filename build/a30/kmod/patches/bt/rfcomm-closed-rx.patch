@@ -1,0 +1,14 @@
+RFCOMM frames left on a closed L2CAP socket are dropped, not parsed (CVE-2024-26903), a backport of upstream
+commit 2535b848fa0f42ddff3e5255cf5e742c9b77bb26, "Bluetooth: rfcomm: Fix null-ptr-deref in rfcomm_check_security".
+
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -1856,7 +1856,7 @@
+ 	/* Get data directly from socket receive queue without copying it. */
+ 	while ((skb = skb_dequeue(&sk->sk_receive_queue))) {
+ 		skb_orphan(skb);
+-		if (!skb_linearize(skb))
++		if (!skb_linearize(skb) && sk->sk_state != BT_CLOSED)
+ 			s = rfcomm_recv_frame(s, skb);
+ 		else
+ 			kfree_skb(skb);

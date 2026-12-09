@@ -1,0 +1,20 @@
+Each skb the socket allocates for sending is refused once the channel left BT_CONNECTED while the channel lock
+was dropped for the allocation (CVE-2023-54214), a backport of upstream commit
+df5703348813235874d851934e957c3723d71644, "Bluetooth: L2CAP: Fix potential user-after-free". This tree's
+l2cap_chan_send has only the segmenting recheck of the three upstream removes; it stays, with its comment, as the
+new test covers the same state. Upstream comment left out: the comment above the new test.
+
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -1070,6 +1070,11 @@
+ 	if (!skb)
+ 		return ERR_PTR(err);
+ 
++	if (chan->state != BT_CONNECTED) {
++		kfree_skb(skb);
++		return ERR_PTR(-ENOTCONN);
++	}
++
+ 	return skb;
+ }
+ 

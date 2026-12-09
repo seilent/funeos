@@ -1,0 +1,65 @@
+A Command Status error for HCI Read Encryption Key Size fails the waiting connect or encrypt confirm with the
+controller's status, sets the key size to 0, clears the encryption and drops the security level to low, as a failed
+read in the command complete handler of hci-knob-1-read-enc-key-size.patch does (CVE-2019-9506). A local change for
+this tree: its hci_cmd_status_evt has no case for the command, so the confirm never came. The connection is found by
+the handle of the sent command, as hci_cs_set_conn_encrypt finds it.
+
+--- a/net/bluetooth/hci_event.c
++++ b/net/bluetooth/hci_event.c
+@@ -1640,6 +1640,45 @@
+ 	amp_write_remote_assoc(hdev, cp->phy_handle);
+ }
+ 
++static void hci_cs_read_enc_key_size(struct hci_dev *hdev, u8 status)
++{
++	struct hci_cp_read_enc_key_size *cp;
++	struct hci_conn *conn;
++
++	BT_DBG("%s status 0x%2.2x", hdev->name, status);
++
++	if (!status)
++		return;
++
++	cp = hci_sent_cmd_data(hdev, HCI_OP_READ_ENC_KEY_SIZE);
++	if (!cp)
++		return;
++
++	hci_dev_lock(hdev);
++
++	conn = hci_conn_hash_lookup_handle(hdev, __le16_to_cpu(cp->handle));
++	if (!conn)
++		goto unlock;
++
++	BT_ERR("%s failed to read key size for handle %u", hdev->name,
++	       __le16_to_cpu(cp->handle));
++	conn->enc_key_size = 0;
++	conn->link_mode &= ~HCI_LM_ENCRYPT;
++
++	if (conn->state == BT_CONFIG) {
++		hci_proto_connect_cfm(conn, status);
++		hci_conn_drop(conn);
++	} else {
++		hci_encrypt_cfm(conn, status, 0x00);
++	}
++
++	if (conn->sec_level > BT_SECURITY_LOW)
++		conn->sec_level = BT_SECURITY_LOW;
++
++unlock:
++	hci_dev_unlock(hdev);
++}
++
+ static void hci_inquiry_complete_evt(struct hci_dev *hdev, struct sk_buff *skb)
+ {
+ 	__u8 status = *((__u8 *) skb->data);
+@@ -2500,6 +2539,10 @@
+ 		hci_cs_accept_phylink(hdev, ev->status);
+ 		break;
+ 
++	case HCI_OP_READ_ENC_KEY_SIZE:
++		hci_cs_read_enc_key_size(hdev, ev->status);
++		break;
++
+ 	default:
+ 		BT_DBG("%s opcode 0x%4.4x", hdev->name, opcode);
+ 		break;

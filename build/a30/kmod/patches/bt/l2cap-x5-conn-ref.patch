@@ -1,0 +1,186 @@
+A channel holds a reference on its L2CAP connection from __l2cap_chan_add until the channel is freed, and
+l2cap_chan_del marks it FLAG_DEL instead of clearing chan->conn, so l2cap_chan_timeout no longer waits on the
+chan_lock of a connection l2cap_conn_del has freed (CVE-2026-64434). A backport of upstream commit
+b66774b48dd98f07254951f74ea6f513efe7ff8b, "Bluetooth: L2CAP: Fix UAF in channel timeout by holding conn ref", in the
+form of its CIP 4.4 backport 0ed1742564bc8df6ce5a0dc34b2252f1d6b8b4f9. This tree already has the connection kref,
+and its l2cap_conn_get returns nothing, so __l2cap_chan_add takes the reference on a line of its own. Beyond the CIP
+diff, every test here that read a NULL chan->conn as a deleted channel also tests FLAG_DEL: the loop of
+__l2cap_wait_ack, l2cap_send_disconn_req, the BT_SECURITY getsockopt and setsockopt and the BT_FLUSHABLE setsockopt.
+l2cap_chan_send gets the test of the CIP form at its top, where this tree had none. A channel that was never added
+keeps chan->conn NULL and drops no reference when it is freed. A leaked channel reference now also holds its
+connection and that connection's hci_conn. The record dates the bug from 8c8e620467a7, which this tree does not
+have; the timer race is here, on every channel timer this tree arms.
+
+--- a/include/net/bluetooth/l2cap.h
++++ b/include/net/bluetooth/l2cap.h
+@@ -650,6 +650,7 @@
+ 	FLAG_FLUSHABLE,
+ 	FLAG_EXT_CTRL,
+ 	FLAG_EFS_ENABLE,
++	FLAG_DEL,
+ };
+ 
+ enum {
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -432,7 +432,7 @@
+ 
+ 	BT_DBG("chan %p state %s", chan, state_to_string(chan->state));
+ 
+-	if (!conn) {
++	if (!conn || test_bit(FLAG_DEL, &chan->flags)) {
+ 		l2cap_chan_put(chan);
+ 		return;
+ 	}
+@@ -440,6 +440,9 @@
+ 	mutex_lock(&conn->chan_lock);
+ 	l2cap_chan_lock(chan);
+ 
++	if (test_bit(FLAG_DEL, &chan->flags))
++		goto unlock;
++
+ 	if (chan->state == BT_CONNECTED || chan->state == BT_CONFIG)
+ 		reason = ECONNREFUSED;
+ 	else if (chan->state == BT_CONNECT &&
+@@ -452,10 +455,11 @@
+ 
+ 	chan->ops->close(chan);
+ 
++unlock:
+ 	l2cap_chan_unlock(chan);
+-	l2cap_chan_put(chan);
+ 
+ 	mutex_unlock(&conn->chan_lock);
++	l2cap_chan_put(chan);
+ }
+ 
+ struct l2cap_chan *l2cap_chan_create(void)
+@@ -496,6 +500,9 @@
+ 	list_del(&chan->global_l);
+ 	write_unlock(&chan_list_lock);
+ 
++	if (chan->conn)
++		l2cap_conn_put(chan->conn);
++
+ 	kfree(chan);
+ }
+ 
+@@ -543,6 +550,7 @@
+ 	conn->disc_reason = HCI_ERROR_REMOTE_USER_TERM;
+ 
+ 	chan->conn = conn;
++	l2cap_conn_get(conn);
+ 
+ 	switch (chan->chan_type) {
+ 	case L2CAP_CHAN_CONN_ORIENTED:
+@@ -606,15 +614,13 @@
+ 
+ 	BT_DBG("chan %p, conn %p, err %d", chan, conn, err);
+ 
+-	if (conn) {
++	if (conn && !test_and_set_bit(FLAG_DEL, &chan->flags)) {
+ 		struct amp_mgr *mgr = conn->hcon->amp_mgr;
+ 		/* Delete from channel list */
+ 		list_del(&chan->list);
+ 
+ 		l2cap_chan_put(chan);
+ 
+-		chan->conn = NULL;
+-
+ 		if (chan->chan_type != L2CAP_CHAN_CONN_FIX_A2MP)
+ 			hci_conn_drop(conn->hcon);
+ 
+@@ -1240,7 +1246,7 @@
+ 	struct l2cap_conn *conn = chan->conn;
+ 	struct l2cap_disconn_req req;
+ 
+-	if (!conn)
++	if (!conn || test_bit(FLAG_DEL, &chan->flags))
+ 		return;
+ 
+ 	if (chan->mode == L2CAP_MODE_ERTM && chan->state == BT_CONNECTED) {
+@@ -1917,7 +1923,8 @@
+ 
+ 	add_wait_queue(sk_sleep(sk), &wait);
+ 	set_current_state(TASK_INTERRUPTIBLE);
+-	while (chan->unacked_frames > 0 && chan->conn) {
++	while (chan->unacked_frames > 0 && chan->conn &&
++	       !test_bit(FLAG_DEL, &chan->flags)) {
+ 		if (!timeo)
+ 			timeo = HZ/5;
+ 
+@@ -1949,7 +1956,7 @@
+ 
+ 	l2cap_chan_lock(chan);
+ 
+-	if (!chan->conn) {
++	if (!chan->conn || test_bit(FLAG_DEL, &chan->flags)) {
+ 		l2cap_chan_unlock(chan);
+ 		l2cap_chan_put(chan);
+ 		return;
+@@ -1970,7 +1977,7 @@
+ 
+ 	l2cap_chan_lock(chan);
+ 
+-	if (!chan->conn) {
++	if (!chan->conn || test_bit(FLAG_DEL, &chan->flags)) {
+ 		l2cap_chan_unlock(chan);
+ 		l2cap_chan_put(chan);
+ 		return;
+@@ -2508,6 +2515,9 @@
+ 	int err;
+ 	struct sk_buff_head seg_queue;
+ 
++	if (!chan->conn || test_bit(FLAG_DEL, &chan->flags))
++		return -ENOTCONN;
++
+ 	/* Connectionless channel */
+ 	if (chan->chan_type == L2CAP_CHAN_CONN_LESS) {
+ 		skb = l2cap_create_connless_pdu(chan, msg, len, priority);
+@@ -3075,12 +3085,16 @@
+ 
+ 	l2cap_chan_lock(chan);
+ 
++	if (test_bit(FLAG_DEL, &chan->flags))
++		goto unlock;
++
+ 	frames_to_ack = __seq_offset(chan, chan->buffer_seq,
+ 				     chan->last_acked_seq);
+ 
+ 	if (frames_to_ack)
+ 		l2cap_send_rr_or_rnr(chan, 0);
+ 
++unlock:
+ 	l2cap_chan_unlock(chan);
+ 	l2cap_chan_put(chan);
+ }
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -395,7 +395,7 @@
+ 		}
+ 
+ 		memset(&sec, 0, sizeof(sec));
+-		if (chan->conn) {
++		if (chan->conn && !test_bit(FLAG_DEL, &chan->flags)) {
+ 			sec.level = chan->conn->hcon->sec_level;
+ 
+ 			if (sk->sk_state == BT_CONNECTED)
+@@ -624,7 +624,7 @@
+ 
+ 		chan->sec_level = sec.level;
+ 
+-		if (!chan->conn)
++		if (!chan->conn || test_bit(FLAG_DEL, &chan->flags))
+ 			break;
+ 
+ 		conn = chan->conn;
+@@ -686,7 +686,8 @@
+ 			struct l2cap_conn *conn = chan->conn;
+ 			/* proceed further only when we have l2cap_conn and
+ 			   No Flush support in the LM */
+-			if (!conn || !lmp_no_flush_capable(conn->hcon->hdev)) {
++			if (!conn || test_bit(FLAG_DEL, &chan->flags) ||
++			    !lmp_no_flush_capable(conn->hcon->hdev)) {
+ 				err = -EINVAL;
+ 				break;
+ 			}

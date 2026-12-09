@@ -1,0 +1,22 @@
+The SMP pairing timeout disconnects the link while a pairing is pending. The connection and its SMP context are then
+freed by the disconnection complete event on the HCI receive work, which cancels the timer first. The timeout used to
+free both itself on the system workqueue, with no hdev lock, while the HCI transmit and receive work could still use
+them (CVE-2026-98735). A local change for this tree: upstream's f4845ab191a4 guards the scheduler, not this free. It
+takes the approach of upstream commit 1e91c29eb60c031f4297d1a58125d0bd37691348, "Bluetooth: Use hci_disconnect for
+immediate disconnection from SMP", with that commit's HCI_ERROR_REMOTE_USER_TERM reason for the timeout.
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -1645,10 +1645,8 @@
+ 
+ 	BT_DBG("conn %p", conn);
+ 
+-	if (test_and_clear_bit(HCI_CONN_LE_SMP_PEND, &conn->hcon->flags)) {
+-		smp_chan_destroy(conn);
+-		l2cap_conn_del(conn->hcon, ETIMEDOUT);
+-	}
++	if (test_bit(HCI_CONN_LE_SMP_PEND, &conn->hcon->flags))
++		hci_disconnect(conn->hcon, HCI_ERROR_REMOTE_USER_TERM);
+ }
+ 
+ static struct l2cap_conn *l2cap_conn_add(struct hci_conn *hcon)

@@ -1,0 +1,16 @@
+A configuration response cannot change the mode of a connected channel (CVE-2026-99806), a backport of upstream
+commit c1398cf11b31a94c27ed810ba69515e0df5ce379, "Bluetooth: L2CAP: Reject mode changes on connected channels". Upstream
+comment left out: "A connected channel cannot change its mode, as the new mode would not be initialized.".
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -3630,7 +3630,8 @@
+ 		}
+ 	}
+ 
+-	if (chan->mode == L2CAP_MODE_BASIC && chan->mode != rfc.mode)
++	if (chan->mode != rfc.mode &&
++	    (chan->mode == L2CAP_MODE_BASIC || chan->state == BT_CONNECTED))
+ 		return -ECONNREFUSED;
+ 
+ 	chan->mode = rfc.mode;

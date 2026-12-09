@@ -1,0 +1,81 @@
+Each SMP command handler checks the frame holds its whole PDU before it reads it, and fails the pairing with
+SMP_UNSPECIFIED when it does not, a backport of upstream commit c46b98bea5691c0ed99da85cf0cb87bc146468e9, "Bluetooth:
+Fix missing PDU length checks for SMP". This tree's smp_cmd_security_req has no master role test (86ca9eac31d0 came
+later), so its check sits after the debug line. No CVE id is known for it.
+
+--- a/net/bluetooth/smp.c
++++ b/net/bluetooth/smp.c
+@@ -576,6 +576,9 @@
+ 
+ 	BT_DBG("conn %p", conn);
+ 
++	if (skb->len < sizeof(*req))
++		return SMP_UNSPECIFIED;
++
+ 	if (conn->hcon->link_mode & HCI_LM_MASTER)
+ 		return SMP_CMD_NOTSUPP;
+ 
+@@ -630,6 +633,9 @@
+ 
+ 	BT_DBG("conn %p", conn);
+ 
++	if (skb->len < sizeof(*rsp))
++		return SMP_UNSPECIFIED;
++
+ 	if (!(conn->hcon->link_mode & HCI_LM_MASTER))
+ 		return SMP_CMD_NOTSUPP;
+ 
+@@ -676,6 +682,9 @@
+ 
+ 	BT_DBG("conn %p %s", conn, conn->hcon->out ? "master" : "slave");
+ 
++	if (skb->len < sizeof(smp->pcnf))
++		return SMP_UNSPECIFIED;
++
+ 	memcpy(smp->pcnf, skb->data, sizeof(smp->pcnf));
+ 	skb_pull(skb, sizeof(smp->pcnf));
+ 
+@@ -701,6 +710,9 @@
+ 
+ 	BT_DBG("conn %p", conn);
+ 
++	if (skb->len < sizeof(smp->rrnd))
++		return SMP_UNSPECIFIED;
++
+ 	swap128(skb->data, smp->rrnd);
+ 	skb_pull(skb, sizeof(smp->rrnd));
+ 
+@@ -739,6 +751,9 @@
+ 
+ 	BT_DBG("conn %p", conn);
+ 
++	if (skb->len < sizeof(*rp))
++		return SMP_UNSPECIFIED;
++
+ 	hcon->pending_sec_level = authreq_to_seclevel(rp->auth_req);
+ 
+ 	if (smp_ltk_encrypt(conn, hcon->pending_sec_level))
+@@ -817,6 +832,11 @@
+ 	struct smp_cmd_encrypt_info *rp = (void *) skb->data;
+ 	struct smp_chan *smp = conn->smp_chan;
+ 
++	BT_DBG("conn %p", conn);
++
++	if (skb->len < sizeof(*rp))
++		return SMP_UNSPECIFIED;
++
+ 	skb_pull(skb, sizeof(*rp));
+ 
+ 	memcpy(smp->tk, rp->ltk, sizeof(smp->tk));
+@@ -832,6 +852,11 @@
+ 	struct hci_conn *hcon = conn->hcon;
+ 	u8 authenticated;
+ 
++	BT_DBG("conn %p", conn);
++
++	if (skb->len < sizeof(*rp))
++		return SMP_UNSPECIFIED;
++
+ 	skb_pull(skb, sizeof(*rp));
+ 
+ 	hci_dev_lock(hdev);

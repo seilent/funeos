@@ -1,0 +1,21 @@
+A frame completed from fragments is handed to l2cap_recv_frame after conn->rx_skb is cleared, so the receive path owns
+it alone. An SMP error on such a frame freed it in smp_sig_channel, the l2cap_conn_del that followed freed
+conn->rx_skb again, and l2cap_recv_acldata then wrote to the connection that l2cap_conn_del may have freed: any LE
+peer could cause it with no pairing. A backport of upstream commit c4e5bafa661126b7b42459ad32d4c2cc589ef8fb,
+"Bluetooth: Fix potential double-frees of L2CAP skbs". Upstream comment left out: its rewrite of "Complete frame
+received" to add "l2cap_recv_frame takes ownership of the skb so set the global rx_skb pointer to NULL first."; this
+tree's comment stays as it is. No CVE id is known for it.
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -6917,8 +6917,9 @@
+ 
+ 		if (!conn->rx_len) {
+ 			/* Complete frame received */
+-			l2cap_recv_frame(conn, conn->rx_skb);
++			struct sk_buff *rx_skb = conn->rx_skb;
+ 			conn->rx_skb = NULL;
++			l2cap_recv_frame(conn, rx_skb);
+ 		}
+ 		break;
+ 	}

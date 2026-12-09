@@ -1,0 +1,31 @@
+The RFCOMM security callback holds rfcomm_mutex while it looks up the session and walks its DLCs, so krfcommd cannot
+free them under it (CVE-2026-89569), a backport of upstream commit 759c185d0bbdb131357408f50b8735e04ed3caff,
+"Bluetooth: RFCOMM: serialize security confirmation handling". It needs rfcomm-y1-hci-cb-list-mutex.patch and
+rfcomm-y3-connect-unlocked.patch.
+
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -2117,9 +2117,13 @@
+ 
+ 	BT_DBG("conn %p status 0x%02x encrypt 0x%02x", conn, status, encrypt);
+ 
++	rfcomm_lock();
++
+ 	s = rfcomm_session_get(&conn->hdev->bdaddr, &conn->dst);
+-	if (!s)
++	if (!s) {
++		rfcomm_unlock();
+ 		return;
++	}
+ 
+ 	list_for_each_safe(p, n, &s->dlcs) {
+ 		d = list_entry(p, struct rfcomm_dlc, list);
+@@ -2152,6 +2156,8 @@
+ 			set_bit(RFCOMM_AUTH_REJECT, &d->flags);
+ 	}
+ 
++	rfcomm_unlock();
++
+ 	rfcomm_schedule();
+ }
+ 

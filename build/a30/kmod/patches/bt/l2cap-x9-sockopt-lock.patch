@@ -1,0 +1,89 @@
+The four sockopt functions take the channel lock before lock_sock and drop it after release_sock. l2cap_conn_del sets
+FLAG_DEL under the channel lock before the hci_conn is deleted, so a FLAG_DEL test can no longer pass and then reach a
+deleted hci_conn and its hci_dev (CVE-2026-90093). A backport of upstream commit
+ca2c4c26498643f421d35ffe258fafbd3ed461c3, "Bluetooth: L2CAP: access chan->conn safely in get/setsockopt". The FLAG_DEL
+tests of the BT_SECURITY options and BT_FLUSHABLE came in l2cap-x5-conn-ref.patch and stay inline there, in place of
+upstream's l2cap_chan_conn helper. L2CAP_CONNINFO gets the same test here, and this tree has no BT_PHY. This tree takes
+the channel lock before lock_sock everywhere, as l2cap_sock_shutdown does, and no option takes the channel lock again.
+Upstream comment left out: the one in l2cap_chan_conn, "l2cap_conn_del() sets FLAG_DEL while holding chan->lock before
+conn->hcon is deleted. If not set and conn is non-NULL, conn->hcon remains alive during this chan->lock critical
+section."
+
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -291,6 +291,7 @@
+ 	if (get_user(len, optlen))
+ 		return -EFAULT;
+ 
++	l2cap_chan_lock(chan);
+ 	lock_sock(sk);
+ 
+ 	switch (optname) {
+@@ -345,6 +346,11 @@
+ 			break;
+ 		}
+ 
++		if (!chan->conn || test_bit(FLAG_DEL, &chan->flags)) {
++			err = -ENOTCONN;
++			break;
++		}
++
+ 		memset(&cinfo, 0, sizeof(cinfo));
+ 		cinfo.hci_handle = chan->conn->hcon->handle;
+ 		memcpy(cinfo.dev_class, chan->conn->hcon->dev_class, 3);
+@@ -361,6 +367,7 @@
+ 	}
+ 
+ 	release_sock(sk);
++	l2cap_chan_unlock(chan);
+ 	return err;
+ }
+ 
+@@ -384,6 +391,7 @@
+ 	if (get_user(len, optlen))
+ 		return -EFAULT;
+ 
++	l2cap_chan_lock(chan);
+ 	lock_sock(sk);
+ 
+ 	switch (optname) {
+@@ -460,6 +468,7 @@
+ 	}
+ 
+ 	release_sock(sk);
++	l2cap_chan_unlock(chan);
+ 	return err;
+ }
+ 
+@@ -490,6 +499,7 @@
+ 
+ 	BT_DBG("sk %p", sk);
+ 
++	l2cap_chan_lock(chan);
+ 	lock_sock(sk);
+ 
+ 	switch (optname) {
+@@ -576,6 +586,7 @@
+ 	}
+ 
+ 	release_sock(sk);
++	l2cap_chan_unlock(chan);
+ 	return err;
+ }
+ 
+@@ -598,6 +609,7 @@
+ 	if (level != SOL_BLUETOOTH)
+ 		return -ENOPROTOOPT;
+ 
++	l2cap_chan_lock(chan);
+ 	lock_sock(sk);
+ 
+ 	switch (optname) {
+@@ -756,6 +768,7 @@
+ 	}
+ 
+ 	release_sock(sk);
++	l2cap_chan_unlock(chan);
+ 	return err;
+ }
+ 

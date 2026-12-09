@@ -1,0 +1,30 @@
+A successful connection response whose destination CID is outside the dynamic range is refused, and one whose CID is
+already in use on the connection leaves the channel as it is, a backport of upstream commit
+75767213f3d9b97f63694d02260b6a49a2271876, "Bluetooth: L2CAP: Add missing checks for invalid DCID", in the form of its
+stable backport 95aa99824c6cbb942ed1503ea00d58740c0d0012. No CVE id is known for it.
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -3983,6 +3983,10 @@
+ 	result = __le16_to_cpu(rsp->result);
+ 	status = __le16_to_cpu(rsp->status);
+ 
++	if (result == L2CAP_CR_SUCCESS && (dcid < L2CAP_CID_DYN_START ||
++					   dcid > L2CAP_CID_DYN_END))
++		return -EPROTO;
++
+ 	BT_DBG("dcid 0x%4.4x scid 0x%4.4x result 0x%2.2x status 0x%2.2x",
+ 	       dcid, scid, result, status);
+ 
+@@ -4017,6 +4021,11 @@
+ 
+ 	switch (result) {
+ 	case L2CAP_CR_SUCCESS:
++		if (__l2cap_get_chan_by_dcid(conn, dcid)) {
++			err = -EBADSLT;
++			break;
++		}
++
+ 		l2cap_state_change(chan, BT_CONFIG);
+ 		chan->ident = 0;
+ 		chan->dcid = dcid;

@@ -1,0 +1,64 @@
+L2CAP starts or accepts a channel on an encrypted link only when its key is at least HCI_MIN_ENC_KEY_SIZE octets,
+at l2cap_do_start, l2cap_conn_start and l2cap_security_cfm (CVE-2019-9506), the L2CAP part of upstream commit
+693cd8ce3f882524a5d06f7800dd8492411877b3, "Bluetooth: Fix regression with minimum encryption key size alignment",
+with the test of eca94432934fe5f141d084f2e36ee2c0e614cc04, "Bluetooth: Fix faulty expression for minimum encryption
+key size check". This tree marks encryption in link_mode, so the test reads HCI_LM_ENCRYPT. Upstream comment left
+out: the comment above l2cap_check_enc_key_size.
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -1152,6 +1152,12 @@
+ 	}
+ }
+ 
++static bool l2cap_check_enc_key_size(struct hci_conn *hcon)
++{
++	return (!(hcon->link_mode & HCI_LM_ENCRYPT) ||
++		hcon->enc_key_size >= HCI_MIN_ENC_KEY_SIZE);
++}
++
+ static void l2cap_do_start(struct l2cap_chan *chan)
+ {
+ 	struct l2cap_conn *conn = chan->conn;
+@@ -1167,7 +1173,10 @@
+ 
+ 		if (l2cap_chan_check_security(chan) &&
+ 		    __l2cap_no_conn_pending(chan)) {
+-			l2cap_start_connection(chan);
++			if (l2cap_check_enc_key_size(conn->hcon))
++				l2cap_start_connection(chan);
++			else
++				__set_chan_timer(chan, L2CAP_DISC_TIMEOUT);
+ 		}
+ 	} else {
+ 		struct l2cap_info_req req;
+@@ -1264,7 +1273,10 @@
+ 				continue;
+ 			}
+ 
+-			l2cap_start_connection(chan);
++			if (l2cap_check_enc_key_size(conn->hcon))
++				l2cap_start_connection(chan);
++			else
++				l2cap_chan_close(chan, ECONNREFUSED);
+ 
+ 		} else if (chan->state == BT_CONNECT2) {
+ 			struct l2cap_conn_rsp rsp;
+@@ -6627,7 +6639,7 @@
+ 		}
+ 
+ 		if (chan->state == BT_CONNECT) {
+-			if (!status) {
++			if (!status && l2cap_check_enc_key_size(hcon)) {
+ 				l2cap_start_connection(chan);
+ 			} else {
+ 				__set_chan_timer(chan, L2CAP_DISC_TIMEOUT);
+@@ -6639,7 +6651,7 @@
+ 
+ 			lock_sock(sk);
+ 
+-			if (!status) {
++			if (!status && l2cap_check_enc_key_size(hcon)) {
+ 				if (test_bit(BT_SK_DEFER_SETUP,
+ 					     &bt_sk(sk)->flags)) {
+ 					res = L2CAP_CR_PEND;

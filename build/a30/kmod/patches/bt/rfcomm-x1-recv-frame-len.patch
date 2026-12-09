@@ -1,0 +1,21 @@
+rfcomm_recv_frame drops a frame too short for its header, its length octet and FCS (CVE-2026-93783), a backport of
+upstream commit b230e5bf501c5edaf2eb0991cb862ac142031d4b, "Bluetooth: RFCOMM: validate skb length in
+rfcomm_recv_frame", with the test of its follow-up for CVE-2026-98600, 6d91041bb38b97e2feb625123cc0529d7b83a0e1,
+"Bluetooth: RFCOMM: Reject short EA=0 frames in rfcomm_recv_frame()", which extends the same hunk to the two octet
+length form.
+
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -1657,6 +1657,12 @@
+ 		return s;
+ 	}
+ 
++	if (skb->len < sizeof(*hdr) + 1 ||
++	    (!__test_ea(hdr->len) && skb->len < sizeof(*hdr) + 2)) {
++		kfree_skb(skb);
++		return s;
++	}
++
+ 	dlci = __get_dlci(hdr->addr);
+ 	type = __get_type(hdr->ctrl);
+ 

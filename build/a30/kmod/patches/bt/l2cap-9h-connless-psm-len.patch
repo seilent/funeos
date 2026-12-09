@@ -1,0 +1,17 @@
+A connectionless frame shorter than its PSM is dropped (CVE-2026-97408), a backport of upstream commit
+a40a5f922546b3bd7c094d882b29177db4f2abe0, "Bluetooth: L2CAP: validate connectionless PSM length".
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -6534,6 +6534,11 @@
+ 		break;
+ 
+ 	case L2CAP_CID_CONN_LESS:
++		if (skb->len < L2CAP_PSMLEN_SIZE) {
++			kfree_skb(skb);
++			break;
++		}
++
+ 		psm = get_unaligned((__le16 *) skb->data);
+ 		skb_pull(skb, L2CAP_PSMLEN_SIZE);
+ 		l2cap_conless_channel(conn, psm, skb);

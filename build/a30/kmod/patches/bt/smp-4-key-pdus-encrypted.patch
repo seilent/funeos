@@ -1,0 +1,90 @@
+Encryption Information and Master Identification are taken only when the unit asked for the peer's keys: on an
+encrypted link, as the initiator, with the encryption key in both sides' responder key distribution, and Master
+Identification only after Encryption Information. Our own keys are sent only on an encrypted link, and as the
+initiator the unit waits for the responder's keys only when both sides' distribution holds them. A peer could
+otherwise send both key PDUs after its own Pairing Request with no confirm, random or encryption, or after a Just Works
+pairing, which needs no user step and no pairable mode: its key was stored as a bond for its address over any key held
+for it, and a Master Identification with no Encryption Information stored the pairing's own TK as that key. While the
+unit was pairable it also got our own LTK over the unencrypted link. Keys are distributed only after the link is
+encrypted, and this tree asks only the responder for keys, so a pairing that follows the protocol is not affected. A
+key PDU that does not fit is dropped, as upstream drops an SMP PDU it does not expect. A local change for this tree,
+in place of upstream commit b28b4943660f4e36f118b751ec606c103ba6b1cc, "Bluetooth: Add strict checks for allowed SMP
+PDUs", which is not a small change here. No CVE id is known for it.
+
+--- a/include/net/bluetooth/smp.h
++++ b/include/net/bluetooth/smp.h
+@@ -118,6 +118,7 @@
+ #define SMP_FLAG_TK_VALID	1
+ #define SMP_FLAG_CFM_PENDING	2
+ #define SMP_FLAG_MITM_AUTH	3
++#define SMP_FLAG_ENC_INFO	4
+ 
+ struct smp_chan {
+ 	struct l2cap_conn *conn;
+--- a/net/bluetooth/smp.c
++++ b/net/bluetooth/smp.c
+@@ -831,15 +831,22 @@
+ {
+ 	struct smp_cmd_encrypt_info *rp = (void *) skb->data;
+ 	struct smp_chan *smp = conn->smp_chan;
++	struct smp_cmd_pairing *req = (void *) &smp->preq[1];
++	struct smp_cmd_pairing *rsp = (void *) &smp->prsp[1];
+ 
+ 	BT_DBG("conn %p", conn);
+ 
+ 	if (skb->len < sizeof(*rp))
+ 		return SMP_UNSPECIFIED;
+ 
++	if (!(conn->hcon->link_mode & HCI_LM_ENCRYPT) || !conn->hcon->out ||
++	    !(req->resp_key_dist & rsp->resp_key_dist & SMP_DIST_ENC_KEY))
++		return 0;
++
+ 	skb_pull(skb, sizeof(*rp));
+ 
+ 	memcpy(smp->tk, rp->ltk, sizeof(smp->tk));
++	set_bit(SMP_FLAG_ENC_INFO, &smp->smp_flags);
+ 
+ 	return 0;
+ }
+@@ -848,6 +855,8 @@
+ {
+ 	struct smp_cmd_master_ident *rp = (void *) skb->data;
+ 	struct smp_chan *smp = conn->smp_chan;
++	struct smp_cmd_pairing *req = (void *) &smp->preq[1];
++	struct smp_cmd_pairing *rsp = (void *) &smp->prsp[1];
+ 	struct hci_dev *hdev = conn->hcon->hdev;
+ 	struct hci_conn *hcon = conn->hcon;
+ 	u8 authenticated;
+@@ -857,6 +866,11 @@
+ 	if (skb->len < sizeof(*rp))
+ 		return SMP_UNSPECIFIED;
+ 
++	if (!(conn->hcon->link_mode & HCI_LM_ENCRYPT) || !conn->hcon->out ||
++	    !(req->resp_key_dist & rsp->resp_key_dist & SMP_DIST_ENC_KEY) ||
++	    !test_and_clear_bit(SMP_FLAG_ENC_INFO, &smp->smp_flags))
++		return 0;
++
+ 	skb_pull(skb, sizeof(*rp));
+ 
+ 	hci_dev_lock(hdev);
+@@ -977,14 +991,17 @@
+ 	if (!test_bit(HCI_CONN_LE_SMP_PEND, &conn->hcon->flags))
+ 		return 0;
+ 
++	if (!(conn->hcon->link_mode & HCI_LM_ENCRYPT))
++		return 0;
++
+ 	rsp = (void *) &smp->prsp[1];
++	req = (void *) &smp->preq[1];
+ 
+ 	/* The responder sends its keys first */
+-	if (!force && conn->hcon->out && (rsp->resp_key_dist & 0x07))
++	if (!force && conn->hcon->out &&
++	    (req->resp_key_dist & rsp->resp_key_dist & 0x07))
+ 		return 0;
+ 
+-	req = (void *) &smp->preq[1];
+-
+ 	if (conn->hcon->out) {
+ 		keydist = &rsp->init_key_dist;
+ 		*keydist &= req->init_key_dist;

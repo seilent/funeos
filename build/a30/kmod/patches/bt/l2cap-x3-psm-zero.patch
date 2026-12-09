@@ -1,0 +1,18 @@
+The PSM lookup skips channels with PSM 0, so a connection request or a connectionless frame for PSM 0 finds no
+channel bound by CID, a backport of upstream commit f937b758a188d6fd328a81367087eddbb2fce50f, "Bluetooth: L2CAP: Fix
+l2cap_global_chan_by_psm", in the form of its stable backport a6d2597e41043be4804b4c7b3dfd5ff76b001ed2. This tree has
+no L2CAP_CHAN_FIXED: a socket bound by CID keeps PSM 0, and a socket bound by PSM gets a nonzero one, so the test is
+on the PSM. The test also keeps a connectionless frame for PSM 0 off an A2MP channel, which has PSM 0 and no socket,
+so the lookup no longer reads bt_sk(NULL)->src for it. No CVE id is known for it.
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -1743,7 +1743,7 @@
+ 		if (state && c->state != state)
+ 			continue;
+ 
+-		if (c->psm == psm) {
++		if (c->psm && c->psm == psm) {
+ 			int src_match, dst_match;
+ 			int src_any, dst_any;
+ 

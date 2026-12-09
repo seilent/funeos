@@ -1,0 +1,15 @@
+The A2MP channel made for an incoming frame takes the reference that l2cap_data_channel drops at its end, a
+backport of upstream commit 0d0e2d032811280b927650ff3c15fe5020e82533, "Bluetooth: L2CAP: fix use-after-free in
+l2cap_conn_del()", in the form of its 4.9.y backport db4a0783ed78beb2ebaa32f5f785bfd79c580689. Its CVE id is not in
+the kernel CNA records read for this set.
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -6348,6 +6348,7 @@
+ 				return;
+ 			}
+ 
++			l2cap_chan_hold(chan);
+ 			l2cap_chan_lock(chan);
+ 		} else {
+ 			BT_DBG("unknown cid 0x%4.4x", cid);

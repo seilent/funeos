@@ -1,0 +1,46 @@
+A link key notification with an all-zero key stores no key, and its connection is disconnected with
+HCI_ERROR_AUTH_FAILURE (CVE-2020-26555), a backport of upstream commit 33155c4aae5260475def6f7438e4e35564f4f3ba,
+"Bluetooth: hci_event: Ignore NULL link key", in the memcmp form of its stable backport
+589d288c5f92baccbaad3d33e62f5ac41889b5a8. This tree has no ZERO_KEY, so the patch defines it as mainline's
+hci_event.c does. This tree's handler also stores a key with no connection, so the test comes before the connection
+check and covers both.
+Upstream comment left out: "Ignore NULL link key against CVE-2020-26555".
+
+--- a/net/bluetooth/hci_event.c
++++ b/net/bluetooth/hci_event.c
+@@ -32,6 +32,9 @@
+ #include <net/bluetooth/a2mp.h>
+ #include <net/bluetooth/amp.h>
+ 
++#define ZERO_KEY "\x00\x00\x00\x00\x00\x00\x00\x00" \
++		 "\x00\x00\x00\x00\x00\x00\x00\x00"
++
+ /* Handle HCI Event packets */
+ 
+ static void hci_cc_inquiry_cancel(struct hci_dev *hdev, struct sk_buff *skb)
+@@ -2865,6 +2868,17 @@
+ 	hci_dev_lock(hdev);
+ 
+ 	conn = hci_conn_hash_lookup_ba(hdev, ACL_LINK, &ev->bdaddr);
++
++	if (!memcmp(ev->link_key, ZERO_KEY, HCI_LINK_KEY_SIZE)) {
++		BT_DBG("%s ignore NULL link key for %pMR", hdev->name,
++		       &ev->bdaddr);
++		if (conn) {
++			hci_disconnect(conn, HCI_ERROR_AUTH_FAILURE);
++			hci_conn_drop(conn);
++		}
++		goto unlock;
++	}
++
+ 	if (conn) {
+ 		hci_conn_hold(conn);
+ 		conn->disc_timeout = HCI_DISCONN_TIMEOUT;
+@@ -2880,6 +2894,7 @@
+ 		hci_add_link_key(hdev, conn, 1, &ev->bdaddr, ev->link_key,
+ 				 ev->key_type, pin_len);
+ 
++unlock:
+ 	hci_dev_unlock(hdev);
+ }
+ 

@@ -1,0 +1,42 @@
+A remote MPS of 0 no longer loops l2cap_segment_sdu, and a configuration request on a connected channel does not
+initialize ERTM again (CVE-2026-31498), a backport of upstream commit 25f420a0d4cfd61d3d23ec4b9c56d9f443d91377,
+"Bluetooth: L2CAP: Fix ERTM re-init and zero pdu_len infinite loop". The ERTM re-init half guards a path this tree
+never reaches: l2cap_config_req refuses every state but BT_CONFIG and BT_CONNECT2 before it, as 96298f640104 is not
+in this tree. The zero pdu_len test is the half that matters here.
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -2460,6 +2460,9 @@
+ 	/* Remote device may have requested smaller PDUs */
+ 	pdu_len = min_t(size_t, pdu_len, chan->remote_mps);
+ 
++	if (!pdu_len)
++		return -EINVAL;
++
+ 	if (len <= pdu_len) {
+ 		sar = L2CAP_SAR_UNSEGMENTED;
+ 		sdu_len = 0;
+@@ -4142,14 +4145,16 @@
+ 	if (test_bit(CONF_INPUT_DONE, &chan->conf_state)) {
+ 		set_default_fcs(chan);
+ 
+-		if (chan->mode == L2CAP_MODE_ERTM ||
+-		    chan->mode == L2CAP_MODE_STREAMING)
+-			err = l2cap_ertm_init(chan);
++		if (chan->state != BT_CONNECTED) {
++			if (chan->mode == L2CAP_MODE_ERTM ||
++			    chan->mode == L2CAP_MODE_STREAMING)
++				err = l2cap_ertm_init(chan);
+ 
+-		if (err < 0)
+-			l2cap_send_disconn_req(chan, -err);
+-		else
+-			l2cap_chan_ready(chan);
++			if (err < 0)
++				l2cap_send_disconn_req(chan, -err);
++			else
++				l2cap_chan_ready(chan);
++		}
+ 
+ 		goto unlock;
+ 	}

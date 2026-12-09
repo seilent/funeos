@@ -1,0 +1,18 @@
+A frame for an RFCOMM DLC with no socket is freed (CVE-2026-99010), a backport of upstream commit
+9d1afbf60ed53c5b051cd124153e0ae3078c8b93, "Bluetooth: RFCOMM: free the skb when the DLC has no owner".
+
+--- a/net/bluetooth/rfcomm/sock.c
++++ b/net/bluetooth/rfcomm/sock.c
+@@ -49,8 +49,11 @@
+ static void rfcomm_sk_data_ready(struct rfcomm_dlc *d, struct sk_buff *skb)
+ {
+ 	struct sock *sk = d->owner;
+-	if (!sk)
++
++	if (!sk) {
++		kfree_skb(skb);
+ 		return;
++	}
+ 
+ 	atomic_add(skb->len, &sk->sk_rmem_alloc);
+ 	skb_queue_tail(&sk->sk_receive_queue, skb);

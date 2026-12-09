@@ -1,0 +1,25 @@
+SMP is handled only on an LE link: a frame on CID 6 over a BR/EDR link is dropped. Its reply used to arm a security
+timer that a BR/EDR connection never sets up, so one frame from any peer with an ACL link hit a kernel BUG. A backport
+of upstream commit 7b9899dbcf432b188f3cc22bd1ad9e8050c496fc, "Bluetooth: SMP packets are only valid on LE
+connections", with the return value of 3432711f49c31c8f21f8a9beb0b3d4b2c7bc9dc2, "Bluetooth: Ignore SMP data on non-LE
+links", so the frame is dropped and the link stays up. No CVE id is known for them.
+
+--- a/net/bluetooth/smp.c
++++ b/net/bluetooth/smp.c
+@@ -847,10 +847,16 @@
+ 
+ int smp_sig_channel(struct l2cap_conn *conn, struct sk_buff *skb)
+ {
++	struct hci_conn *hcon = conn->hcon;
+ 	__u8 code = skb->data[0];
+ 	__u8 reason;
+ 	int err = 0;
+ 
++	if (hcon->type != LE_LINK) {
++		kfree_skb(skb);
++		return 0;
++	}
++
+ 	if (!test_bit(HCI_LE_ENABLED, &conn->hcon->hdev->dev_flags)) {
+ 		err = -ENOTSUPP;
+ 		reason = SMP_PAIRING_NOTSUPP;

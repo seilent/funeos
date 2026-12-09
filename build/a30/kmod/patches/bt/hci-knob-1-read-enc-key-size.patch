@@ -1,0 +1,144 @@
+The BR/EDR encryption key size is read from the controller at each encryption change of an ACL link, and the
+connect or encrypt confirm waits for the reply; a key under 7 octets fails the confirm (CVE-2019-9506, KNOB). A
+backport of upstream commit 821f37666815c9f3a7a4d195ce9184ad4d084942, "Bluetooth: Read encryption key size for
+BR/EDR connections", in this tree's command complete form (its hci_req_run_skb came in 4.3), with the behaviour of
+the later upstream commits: 32b50729d91f0b59336851bf765b9423add00710, "Bluetooth: don't assume key size is 16 when
+the command fails" (a failed read gives 0), and 04a342cc49a8522e99c9b3346371c329d841dcd2, "Bluetooth: Add more enc
+key size check" (a size under HCI_MIN_ENC_KEY_SIZE fails the confirm with HCI_ERROR_AUTH_FAILURE and clears the
+encryption), plus mainline's current forms for a command that could not be sent (the minimum size, and the confirm
+goes on) and for a failure (the security level drops to low). A controller that does not list the command keeps the
+assumed 16 of 821f37666815. HCI_MIN_ENC_KEY_SIZE comes from d5bb334a8e171b262e48f378bd2096c0ea458265. This tree has no
+HCI_CONN_AES_CCM, so an encrypted link confirms 0x01. Upstream comments left out: "Min encryption key size to match
+with SMP", "Try reading the encryption key size for encrypted ACL links", "Only send HCI_Read_Encryption_Key_Size if
+the controller really supports it. If it doesn't, assume the default size (16).", the failed read comment of
+32b50729d91f and the slave role comment of 04a342cc49a8.
+
+--- a/include/net/bluetooth/hci.h
++++ b/include/net/bluetooth/hci.h
+@@ -913,6 +913,16 @@
+ 	#define PAGE_SCAN_TYPE_STANDARD		0x00
+ 	#define PAGE_SCAN_TYPE_INTERLACED	0x01
+ 
++#define HCI_OP_READ_ENC_KEY_SIZE	0x1408
++struct hci_cp_read_enc_key_size {
++	__le16   handle;
++} __packed;
++struct hci_rp_read_enc_key_size {
++	__u8     status;
++	__le16   handle;
++	__u8     key_size;
++} __packed;
++
+ #define HCI_OP_READ_LOCAL_AMP_INFO	0x1409
+ struct hci_rp_read_local_amp_info {
+ 	__u8     status;
+--- a/include/net/bluetooth/hci_core.h
++++ b/include/net/bluetooth/hci_core.h
+@@ -30,6 +30,8 @@
+ /* HCI priority */
+ #define HCI_PRIO_MAX	7
+ 
++#define HCI_MIN_ENC_KEY_SIZE		7
++
+ /* HCI Core structures */
+ struct inquiry_data {
+ 	bdaddr_t	bdaddr;
+--- a/net/bluetooth/hci_event.c
++++ b/net/bluetooth/hci_event.c
+@@ -676,6 +676,58 @@
+ 	       hdev->block_cnt, hdev->block_len);
+ }
+ 
++static void hci_cc_read_enc_key_size(struct hci_dev *hdev, struct sk_buff *skb)
++{
++	struct hci_rp_read_enc_key_size *rp = (void *) skb->data;
++	struct hci_conn *conn;
++	u8 status;
++
++	BT_DBG("%s status 0x%2.2x", hdev->name, rp->status);
++
++	if (skb->len < sizeof(*rp)) {
++		BT_ERR("%s invalid HCI Read Encryption Key Size response",
++		       hdev->name);
++		return;
++	}
++
++	hci_dev_lock(hdev);
++
++	conn = hci_conn_hash_lookup_handle(hdev, __le16_to_cpu(rp->handle));
++	if (!conn)
++		goto unlock;
++
++	status = rp->status;
++	if (status) {
++		BT_ERR("%s failed to read key size for handle %u", hdev->name,
++		       __le16_to_cpu(rp->handle));
++		conn->enc_key_size = 0;
++	} else {
++		conn->enc_key_size = rp->key_size;
++		if (conn->enc_key_size < HCI_MIN_ENC_KEY_SIZE)
++			status = HCI_ERROR_AUTH_FAILURE;
++	}
++
++	if (status)
++		conn->link_mode &= ~HCI_LM_ENCRYPT;
++
++	if (conn->state == BT_CONFIG) {
++		if (!status)
++			conn->state = BT_CONNECTED;
++
++		hci_proto_connect_cfm(conn, status);
++		hci_conn_drop(conn);
++	} else {
++		hci_encrypt_cfm(conn, status,
++				(conn->link_mode & HCI_LM_ENCRYPT) ? 0x01 : 0x00);
++	}
++
++	if (status && conn->sec_level > BT_SECURITY_LOW)
++		conn->sec_level = BT_SECURITY_LOW;
++
++unlock:
++	hci_dev_unlock(hdev);
++}
++
+ static void hci_cc_read_local_amp_info(struct hci_dev *hdev,
+ 				       struct sk_buff *skb)
+ {
+@@ -2031,6 +2083,26 @@
+ 			goto unlock;
+ 		}
+ 
++		if (!ev->status && ev->encrypt && conn->type == ACL_LINK) {
++			struct hci_cp_read_enc_key_size cp;
++
++			if (!(hdev->commands[20] & 0x10)) {
++				conn->enc_key_size = HCI_LINK_KEY_SIZE;
++				goto notify;
++			}
++
++			cp.handle = cpu_to_le16(conn->handle);
++			if (hci_send_cmd(hdev, HCI_OP_READ_ENC_KEY_SIZE,
++					 sizeof(cp), &cp)) {
++				BT_ERR("Sending HCI Read Encryption Key Size failed");
++				conn->enc_key_size = HCI_MIN_ENC_KEY_SIZE;
++				goto notify;
++			}
++
++			goto unlock;
++		}
++
++notify:
+ 		if (conn->state == BT_CONFIG) {
+ 			if (!ev->status)
+ 				conn->state = BT_CONNECTED;
+@@ -2257,6 +2329,10 @@
+ 		hci_cc_read_flow_control_mode(hdev, skb);
+ 		break;
+ 
++	case HCI_OP_READ_ENC_KEY_SIZE:
++		hci_cc_read_enc_key_size(hdev, skb);
++		break;
++
+ 	case HCI_OP_READ_LOCAL_AMP_INFO:
+ 		hci_cc_read_local_amp_info(hdev, skb);
+ 		break;

@@ -231,9 +231,9 @@ Fetch::~Fetch()
 {
     if (req_.id && o_.net)
         o_.net->cancel(req_.id);
-    if (mask_ && o_.net)
+    if ((mask_ || linger_) && o_.net)
         o_.net->hold(kNetHoldFetch, false);
-    if (mask_ && o_.raise)
+    if ((mask_ || linger_) && o_.raise)
         o_.raise(0);
 }
 
@@ -281,15 +281,18 @@ void Fetch::set_take(uint8_t bit, int64_t now, const FetchFacts& f)
         }
         if (o_.raise)
             o_.raise(kScrobRingMs);
+        linger_brought_ = false;
     }
     if ((bit == kTakePlay || bit == kTakeCharge) && !f.s.up && o_.scrob)
         o_.scrob->radio_took(f.s.wall);
     mask_ |= bit;
+    linger_ = false;
     Take& t = take(bit);
     t.down = f.s.up ? -1 : now;
     t.up_at = f.s.up ? now : -1;
     t.linked = f.s.up;
     t.brought = !f.s.up;
+    linger_brought_ = linger_brought_ || t.brought;
     t.stuck = -1;
     t.waited = false;
     if (bit == kTakeRide)
@@ -297,7 +300,7 @@ void Fetch::set_take(uint8_t bit, int64_t now, const FetchFacts& f)
     log_info("funeos: fetch take %s\n", take_name(bit));
 }
 
-void Fetch::clear_take(uint8_t bit, const char* why)
+void Fetch::clear_take(uint8_t bit, const char* why, bool cut)
 {
     if (!(mask_ & bit))
         return;
@@ -307,14 +310,25 @@ void Fetch::clear_take(uint8_t bit, const char* why)
         tail_ = -1;
     if (bit == kTakeWake)
         slice_.clear();
-    if (!mask_ && o_.net)
-        o_.net->hold(kNetHoldFetch, false);
-    if (!mask_ && o_.raise)
-        o_.raise(0);
-    if (!mask_)
-        ring_from_ = -1;
+    if (!mask_ && req_.id && cut && o_.net) {
+        o_.net->cancel(req_.id);
+        req_ = Req();
+    }
+    if (!mask_ && req_.id)
+        linger_ = true;
+    else if (!mask_)
+        unhold();
     log_info("funeos: fetch end %s %s\n", take_name(bit), why);
     log_info("funeos: fetch take %s ends\n", take_name(bit));
+}
+
+void Fetch::unhold()
+{
+    if (o_.net)
+        o_.net->hold(kNetHoldFetch, false);
+    if (o_.raise)
+        o_.raise(0);
+    ring_from_ = -1;
 }
 
 bool Fetch::no_link(uint8_t bit, int64_t now, const FetchFacts& f)
@@ -359,7 +373,7 @@ void Fetch::wait_rule(uint8_t bit, int64_t now, const FetchFacts& f)
     if (now - t.stuck < kFetchWaitMs)
         return;
     say("clear");
-    clear_take(bit, "wait");
+    clear_take(bit, "wait", false);
     t.waited = true;
     t.wait_screen = f.screen;
     t.wait_gen = want_gen_;
@@ -1140,6 +1154,10 @@ void Fetch::tick(int64_t now, const FetchFacts& f)
         }
         got(now, d);
     }
+    if (linger_ && !req_.id) {
+        linger_ = false;
+        unhold();
+    }
     bool was_ok = card_ok_, was_filled = filled_, was_cover = cover_filled_;
     card_ok_ = f.s.card && o_.art && !o_.art->fetch_stopped() && o_.art->fetch_room() == FetchRoom::Room;
     filled_ = !o_.art || o_.art->lrc_filled();
@@ -1179,6 +1197,12 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
         o_.net->cancel(req_.id);
         req_ = Req();
     }
+    if (linger_ && req_.id && (f.s.sleep || (f.s.bt_audio && linger_brought_) || (board::kLpaSleep && f.lpa_drop))) {
+        o_.net->cancel(req_.id);
+        req_ = Req();
+        linger_ = false;
+        unhold();
+    }
     bool kept = bounded() && req_.id;
     bool hard = quiet_ || f.s.storage || f.s.netoff || !f.s.radio_ok;
     bool busy = req_.id || req_.reading;
@@ -1188,15 +1212,15 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
     if (mask_ & kTakeRide) {
         Want* hand = find(hand_);
         if (hard || f.s.sleep)
-            clear_take(kTakeRide, hard ? "hard" : "sleep");
+            clear_take(kTakeRide, hard ? "hard" : "sleep", true);
         else if (others && (busy || any(kTakeRide, f, now)))
             tail_ = -1;
         else if (others)
-            clear_take(kTakeRide, "empty");
+            clear_take(kTakeRide, "empty", false);
         else if (tail_ < 0)
             tail_ = now + kFetchTailMs;
         else if (now >= tail_ || (!busy && !(hand && able(*hand, kTakeRide, f, now))))
-            clear_take(kTakeRide, now >= tail_ ? "tail" : "hand");
+            clear_take(kTakeRide, now >= tail_ ? "tail" : "hand", false);
     } else if (others && !hard && !f.s.sleep && (only_takes_ & kTakeRide) && any(kTakeRide, f, now)) {
         set_take(kTakeRide, now, f);
     }
@@ -1216,6 +1240,8 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
     }
     if (mask_ & kTakeWake) {
         bool gone = no_link(kTakeWake, now, f);
+        bool cut = (quiet_ && !form_) || f.s.storage || f.s.netoff || !f.s.radio_ok || f.s.sleep ||
+                   (f.s.bt_audio && take(kTakeWake).brought);
         bool left = form_ || kept || std::any_of(slice_.begin(), slice_.end(), [&](uint64_t id) {
                         const Want* w = find(id);
                         return w && able(*w, kTakeWake, f, now);
@@ -1229,7 +1255,7 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
                           : gone                                                           ? "no_link"
                                                                                            : nullptr;
         if (why)
-            clear_take(kTakeWake, why);
+            clear_take(kTakeWake, why, cut);
         else if (!form_)
             wait_rule(kTakeWake, now, f);
     }
@@ -1246,16 +1272,18 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
         Take& t = take(kTakePlay);
         bool gone = no_link(kTakePlay, now, f), miss = !t.linked;
         if (f.s.bt_audio && t.brought) {
-            clear_take(kTakePlay, "bt_audio");
+            clear_take(kTakePlay, "bt_audio", true);
             play_took_ = false;
         } else if (hard || (!cw && !kept) || (board::kLpaSleep && f.lpa_drop) ||
                    (t.up_at >= 0 && now - t.up_at >= kFetchAskMs)) {
-            clear_take(kTakePlay, hard                             ? "hard"
-                                  : !cw && !kept                   ? "empty"
-                                  : board::kLpaSleep && f.lpa_drop ? "lpa_drop"
-                                                                   : "time");
+            clear_take(kTakePlay,
+                       hard                             ? "hard"
+                       : !cw && !kept                   ? "empty"
+                       : board::kLpaSleep && f.lpa_drop ? "lpa_drop"
+                                                        : "time",
+                       hard || (board::kLpaSleep && f.lpa_drop));
         } else if (gone) {
-            clear_take(kTakePlay, "no_link");
+            clear_take(kTakePlay, "no_link", false);
             if (miss && o_.scrob)
                 o_.scrob->radio_missed();
         } else {
@@ -1273,7 +1301,7 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
         bool gone = no_link(kTakeCharge, now, f), miss = !t.linked;
         bool empty = f.power && !hard && !any(kTakeCharge, f, now) && !kept;
         if (!f.power) {
-            clear_take(kTakeCharge, "power");
+            clear_take(kTakeCharge, "power", true);
             Want* w = find(req_.want);
             if (req_.id && (!w || !admits(*w, f, now))) {
                 o_.net->cancel(req_.id);
@@ -1282,9 +1310,9 @@ void Fetch::takes(int64_t now, const FetchFacts& f)
             if (o_.scrob)
                 o_.scrob->radio_missed();
         } else if (hard || empty || (f.s.bt_audio && t.brought)) {
-            clear_take(kTakeCharge, hard ? "hard" : empty ? "empty" : "bt_audio");
+            clear_take(kTakeCharge, hard ? "hard" : empty ? "empty" : "bt_audio", hard || (f.s.bt_audio && t.brought));
         } else if (gone) {
-            clear_take(kTakeCharge, "no_link");
+            clear_take(kTakeCharge, "no_link", false);
             if (miss && o_.scrob)
                 o_.scrob->radio_missed();
         } else {
@@ -1406,6 +1434,7 @@ void Fetch::submit(Want& w, int64_t now, uint8_t take)
     r.cls = NetClass::Art;
     r.prio = kPrioReport;
     r.max_idle_ms = kFetchConnIdleMs;
+    r.total_ms = kFetchTotalMs;
     r.log_hops = true;
     r.no_resend = only_on_ && only_max_ >= 0;
     if (r.no_resend)
@@ -1456,7 +1485,8 @@ void Fetch::got(int64_t now, NetDone& d)
     uint64_t wid = req_.want;
     req_ = Req();
     Want* w = find(wid);
-    if (!w || !w->has_a || d.result == NetResult::Cancelled || w->src >= srcs_.size())
+    if (!w || !w->has_a || d.result == NetResult::Cancelled || d.result == NetResult::NoNetwork ||
+        w->src >= srcs_.size())
         return;
     FetchSource& s = *srcs_[w->src];
     Gate& g = gate_of(*w);
@@ -1692,7 +1722,7 @@ int64_t Fetch::due(int64_t now) const
         if (t > now && (w < 0 || t < w))
             w = t;
     };
-    if (mask_)
+    if (mask_ || linger_)
         at_most(now + kFetchPollMs);
     at_most(wait_at_);
     at_most(probe_at_);

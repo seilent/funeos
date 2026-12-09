@@ -43,6 +43,7 @@ constexpr int kFetchTrip = 3;
 constexpr int64_t kFetchTripMs = 15 * 60000;
 constexpr int64_t kFetchDenyMs = 24 * 3600000LL;
 constexpr int kFetchConnIdleMs = 3000;
+constexpr int kFetchTotalMs = 60000;
 constexpr long kFetchTlsBytes = 29711;
 constexpr int64_t kFetchPollMs = 1000;
 constexpr int64_t kFetchSaveMs = 60000;
@@ -223,7 +224,8 @@ private:
 
     Take& take(uint8_t bit);
     void set_take(uint8_t bit, int64_t now, const FetchFacts& f);
-    void clear_take(uint8_t bit, const char* why);
+    void clear_take(uint8_t bit, const char* why, bool cut);
+    void unhold();
     bool no_link(uint8_t bit, int64_t now, const FetchFacts& f);
     void wait_rule(uint8_t bit, int64_t now, const FetchFacts& f);
     bool retake_ok(uint8_t bit, int64_t now, const FetchFacts& f);
@@ -284,6 +286,7 @@ private:
     bool marks_full_ = false, play_took_ = false, only_on_ = false, up_ = false, sweep_end_ = false;
     bool cover_filled_ = false, art_end_[2] = {};
     uint32_t room_gen_ = 0;
+    bool linger_ = false, linger_brought_ = false;
     bool lib_probe_ = false, curs_dirty_ = false, probe_back_ = false, probe_hist_ = false, lrc_ok_ = false;
     std::string card_, only_text_;
     int64_t only_max_ = -1;

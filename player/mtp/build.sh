@@ -69,7 +69,7 @@ build() {
     local obj=$out/obj/$target ver s o objs=()
     read -r -a fl <<<"$flags"
     read -r -a lf <<<"$ldflags"
-    ver="$("$cc" --version | head -n 1) $flags $SOURCE_DATE_EPOCH"
+    ver="$("$cc" --version | sed -n 1p) $flags $SOURCE_DATE_EPOCH"
     mkdir -p "$out/$target"
     for s in "$src"/src/*.c "$src"/src/mtp_operations/*.c; do
         o=$obj/$(basename "${s%.c}").o

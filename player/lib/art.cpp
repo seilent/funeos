@@ -31,6 +31,7 @@
 #include "../sys/update.h"
 #include "bootlogo.h"
 #include "cards.h"
+#include "chglog.h"
 #include "index.h"
 #include "inflate.h"
 #include "jpegio.h"
@@ -64,6 +65,29 @@ constexpr uint64_t kArtBatchBytes = 1u << 20;
 constexpr uint32_t kArtBatchFiles = 64;
 constexpr size_t kThumbHead = 40;
 constexpr size_t kSrcBuf = 16 * 1024;
+
+uint64_t block_key(uint64_t artist, uint32_t crc, uint32_t size)
+{
+    char b[16];
+    for (int i = 0; i < 8; i++)
+        b[i] = (char)(artist >> (8 * i));
+    for (int i = 0; i < 4; i++) {
+        b[8 + i] = (char)(crc >> (8 * i));
+        b[12 + i] = (char)(size >> (8 * i));
+    }
+    return hash64(std::string_view(b, sizeof b));
+}
+
+std::string block_value(uint32_t crc, uint32_t size, uint8_t tier)
+{
+    std::string v(9, '\0');
+    for (int i = 0; i < 4; i++) {
+        v[i] = (char)(crc >> (8 * i));
+        v[4 + i] = (char)(size >> (8 * i));
+    }
+    v[8] = (char)tier;
+    return v;
+}
 constexpr uint32_t kTileBg = tok::color_tile;
 constexpr size_t kFillMax = 64;
 constexpr size_t kThumbWriteMax = 2;
@@ -2331,6 +2355,7 @@ void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
             if (left) {
                 reindex_ = artists_;
                 clear_ = artists_ && !same;
+                store_old_ = store_old_ || !same;
                 rerun_ = incomplete_logged_ = false;
                 if (!same) {
                     prune_due_ = false;
@@ -4337,6 +4362,11 @@ void ArtService::lrc_job(LrcJob& j)
     if (j.kind == LrcJob::Put)
         lrc_prov_strip(j.text);
     const Snapshot* s = j.snap.get();
+    LogProv lprov;
+    lprov.by_kind = j.by;
+    lprov.by = j.install;
+    lprov.source = j.source;
+    lprov.credit = j.credit;
     if (j.fetch && j.kind == LrcJob::Probe && s && !j.ids.empty())
         for (uint32_t t : play_tracks(*s, j.ids))
             if (t != kNone)
@@ -4383,10 +4413,23 @@ void ArtService::lrc_job(LrcJob& j)
             d.code = lrc_store_write(card_dir_, rel, j.text, &was, nullptr, &landed);
             if (d.code == LrcCode::Ok || landed)
                 phone_put(key, was, j.text.size(), t, *s);
+            if ((d.code == LrcCode::Ok || landed) && !d.same)
+                lrc_put(rel, j.text, lprov);
         } else if (j.kind == LrcJob::Del && d.code == LrcCode::Ok) {
             d.code = lrc_store_del(card_dir_, rel, &was);
             if (d.code == LrcCode::Ok)
                 phone_del(key, was);
+            uint64_t card = log_ ? log_->card() : 0;
+            LogRec cur;
+            LogEntry le;
+            if (d.code == LrcCode::Ok && card &&
+                (was || (log_->find(card, LogKind::Lyric, key, cur) && !cur.tomb && log_parse(cur.entry, le) &&
+                         !(le.item.flags & kLogGone)))) {
+                LogItem it;
+                it.flags = kLogGone;
+                it.name = rel;
+                log_->change(card, LogKind::Lyric, key, it, lprov);
+            }
         } else if (j.kind == LrcJob::PutIfAbsent) {
             d.code = unit_put(j, *s, t, pr);
         }
@@ -4543,16 +4586,19 @@ LrcCode ArtService::unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, con
     bool landed = false;
     LrcCode c = lrc_store_write(card_dir_, rel, text, &was, nullptr, &landed);
     uint16_t day = (uint16_t)std::max(today_, 0);
-    if (c == LrcCode::Ok || landed)
+    bool logged = c == LrcCode::Ok || landed;
+    if (logged)
         lrc_ix_.add(key, was, text.size(), t);
     if (c == LrcCode::Ok) {
         FetchRec got;
         if (!tabs_.kept.put({key, j.req, lk, (uint8_t)j.src, (uint8_t)(j.ro ? kKeptRo : 0), 0, day}, today_) &&
             !tabs_.kept.get(lk, key, 0, got)) {
-            if (unlink(path.c_str()) == 0 || errno == ENOENT)
+            if (unlink(path.c_str()) == 0 || errno == ENOENT) {
                 lrc_ix_.remove(key, text.size());
-            else if (errno == EROFS)
+                logged = false;
+            } else if (errno == EROFS) {
                 fetch_ro_ = true;
+            }
             c = tabs_.read_only() ? LrcCode::ReadOnly : LrcCode::WriteError;
         } else {
             tabs_.marks.drop(lk, key, 0);
@@ -4568,6 +4614,12 @@ LrcCode ArtService::unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, con
         tabs_.reqs.put({key, j.req, lk, (uint8_t)j.src, kReqRejected, 0, day}, today_);
     } else if (c == LrcCode::ReadOnly) {
         fetch_ro_ = true;
+    }
+    if (logged) {
+        LogProv pv;
+        pv.by_kind = LogBy::Service;
+        pv.source = fetch_src_name(j.src);
+        lrc_put(rel, text, pv);
     }
     if (tabs_.read_only())
         fetch_ro_ = true;
@@ -4767,6 +4819,8 @@ bool ArtService::evict_key(StoreIndex& ix, FetchKind kind, uint64_t key)
         }
         cover_note(key, 0, 0);
     }
+    if (uint64_t card = kind == FetchKind::Lyrics && log_ ? log_->card() : 0)
+        log_->here(card, LogKind::Lyric, key, false);
     uint8_t k = (uint8_t)kind;
     FetchRec row, m;
     if (!tabs_.kept.get(k, key, 0, row))
@@ -4862,6 +4916,48 @@ void ArtService::take_plays()
 void ArtService::ix_step()
 {
     take_plays();
+    std::vector<LrcMove> moves;
+    if (!ix_due_) {
+        std::lock_guard<std::mutex> l(mu_);
+        moves.swap(lrc_moves_);
+    }
+    uint64_t card = log_ ? log_->card() : 0;
+    bool moved = false;
+    for (const LrcMove& m : moves) {
+        uint64_t ok = lrc_store_key(m.from), nk = lrc_store_key(m.to);
+        std::string from = lrc_store_path(card_dir_, m.from), to = lrc_store_path(card_dir_, m.to);
+        struct stat st, nst;
+        if (!card || m.card != card || card_dir_.empty() || lstat(from.c_str(), &st) != 0 ||
+            lstat(to.c_str(), &nst) == 0 || errno != ENOENT || !mkdirs(dir_of(to)) ||
+            ::rename(from.c_str(), to.c_str()) != 0)
+            continue;
+        if (!fsync_file(AT_FDCWD, to))
+            fprintf(stderr, "funeos: lyric %s moved, not synced: %s\n", m.to.c_str(), strerror(errno));
+        if (!fsync_dir(dir_of(to)))
+            fprintf(stderr, "funeos: %s not synced\n", dir_of(to).c_str());
+        if (!fsync_dir(dir_of(from)))
+            fprintf(stderr, "funeos: %s not synced\n", dir_of(from).c_str());
+        uint64_t n = (uint64_t)st.st_size;
+        uint8_t lk = (uint8_t)FetchKind::Lyrics;
+        FetchRec row;
+        lrc_ix_.remove(ok, n);
+        lrc_ix_.add(nk, 0, n, kStoreNoTrack);
+        if (tabs_.on && tabs_.kept.get(lk, ok, 0, row)) {
+            tabs_.kept.drop(lk, ok, 0);
+            row.key = nk;
+            tabs_.kept.put(row, today_);
+        }
+        log_->rekey(card, LogKind::Lyric, ok, nk, m.to);
+        moved = true;
+    }
+    if (moved && plays_snap_ && lrc_ix_.ready() && cover_ix_.ready()) {
+        naming_ = true;
+        named_ok_ = false;
+        name_at_ = 0;
+        lrc_ix_.unname();
+        cover_ix_.unname();
+        note_fill();
+    }
     if (ix_due_) {
         ix_due_ = false;
         fetch_ro_ = false;
@@ -4909,6 +5005,7 @@ void ArtService::ix_step()
         naming_ = false;
         named_ok_ = true;
         note_fill();
+        lrc_finds();
     }
 }
 
@@ -5125,7 +5222,9 @@ void ArtService::prune_job(ArtistKeys k)
 {
     size_t m = store_.entries().size(), left = k.left.size();
     uint64_t bytes = 0;
-    uint32_t n = store_.prune(std::move(k.keep), k.old, k.left, bytes);
+    std::vector<uint64_t> gone;
+    uint32_t n = store_.prune(std::move(k.keep), k.old, k.left, bytes, &gone);
+    log_away(gone);
     log_info("funeos: art prune %u of %zu images, %llu kB, %zu left\n", n, m, (unsigned long long)(bytes / 1024), left);
     if (!n)
         return;
@@ -5361,6 +5460,336 @@ PushCode ArtService::import_job(PushJob& j)
     return c;
 }
 
+const ArtistEntry* ArtService::art_entry(uint64_t key) const
+{
+    const std::vector<ArtistEntry>& v = store_.entries();
+    auto it = std::lower_bound(v.begin(), v.end(), key, [](const ArtistEntry& e, uint64_t k) { return e.key < k; });
+    return it != v.end() && it->key == key ? &*it : nullptr;
+}
+
+LogItem ArtService::photo_item(const ArtistEntry& e, bool src)
+{
+    LogItem it;
+    it.name = e.name;
+    it.size = e.size;
+    it.crc = e.crc;
+    it.mtime = e.mtime;
+    std::string& v = it.value;
+    auto put16 = [&v](uint32_t n) {
+        v.push_back((char)(n & 0xFF));
+        v.push_back((char)(n >> 8 & 0xFF));
+    };
+    v.push_back((char)store_.origin(e.key));
+    v.push_back(e.wrong ? 1 : 0);
+    put16((uint32_t)e.mbid.size());
+    v += e.mbid;
+    if (src) {
+        put16(e.fx);
+        put16(e.fy);
+    }
+    return it;
+}
+
+void ArtService::log_photo(uint64_t key, const LogProv& prov)
+{
+    uint64_t card = log_ ? log_->card() : 0;
+    if (!card)
+        return;
+    for (bool src : {false, true}) {
+        LogKind kind = src ? LogKind::Source : LogKind::Artist;
+        const ArtistEntry* e = src ? store_.source(key) : art_entry(key);
+        LogRec cur;
+        LogEntry le;
+        bool live = log_->find(card, kind, key, cur) && !cur.tomb && log_parse(cur.entry, le) &&
+                    !(le.item.flags & kLogGone);
+        LogProv pv = prov;
+        LogItem it;
+        if (e) {
+            it = photo_item(*e, src);
+            if (live && le.item.size == it.size && le.item.crc == it.crc && le.item.name == it.name &&
+                le.item.value == it.value && le.prov.source == e->source && le.prov.credit == e->credit)
+                continue;
+            pv.source = e->source;
+            pv.credit = e->credit;
+        } else if (live) {
+            it.flags = kLogGone;
+            it.name = le.item.name;
+        } else {
+            continue;
+        }
+        log_->change(card, kind, key, it, pv);
+    }
+}
+
+void ArtService::log_away(const std::vector<uint64_t>& keys)
+{
+    uint64_t card = log_ ? log_->card() : 0;
+    for (uint64_t key : keys) {
+        if (card && !art_entry(key))
+            log_->here(card, LogKind::Artist, key, false);
+        if (card && !store_.source(key))
+            log_->here(card, LogKind::Source, key, false);
+    }
+}
+
+void ArtService::log_bans(const std::string& name, const std::vector<ArtBan>& added,
+                          const std::vector<ArtBan>& dropped)
+{
+    uint64_t card = log_ ? log_->card() : 0;
+    if (!card)
+        return;
+    LogProv pv;
+    pv.by_kind = LogBy::Unit;
+    for (const ArtBan& b : added) {
+        LogItem it;
+        it.name = name;
+        it.size = b.size;
+        it.crc = b.crc;
+        it.value = block_value(b.crc, b.size, b.tier);
+        log_->change(card, LogKind::ArtBlock, block_key(b.key, b.crc, b.size), it, pv);
+    }
+    for (const ArtBan& b : dropped)
+        log_->here(card, LogKind::ArtBlock, block_key(b.key, b.crc, b.size), false);
+}
+
+void ArtService::photo_finds()
+{
+    uint64_t card = log_ ? log_->card() : 0;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (store_old_ || held_)
+            return;
+    }
+    if (card && log_->playing()) {
+        finds_owed_ = true;
+        return;
+    }
+    if (!card || !log_->findable(card) || !store_.settled() || store_.walking())
+        return;
+    finds_at_ = log_->opened();
+    bool clean = true;
+    auto note = [&clean](LogPut p) {
+        if (p == LogPut::Full || p == LogPut::NotReady)
+            clean = false;
+    };
+    auto same = [](const LogRec& x, const LogItem& it, const ArtistEntry& e) {
+        LogEntry le;
+        return !x.tomb && log_parse(x.entry, le) && !(le.item.flags & kLogGone) && le.item.size == it.size &&
+               le.item.crc == it.crc && le.item.name == it.name && le.item.value == it.value &&
+               le.prov.source == e.source && le.prov.credit == e.credit;
+    };
+    for (bool src : {false, true}) {
+        LogKind kind = src ? LogKind::Source : LogKind::Artist;
+        const std::vector<ArtistEntry>& have = src ? store_.sources() : store_.entries();
+        auto at_of = [&](const ArtistEntry& e) -> int64_t {
+            if (src)
+                return e.made >= kTouchFrom ? e.made * 1000 : 0;
+            std::string jpg = store_.image_path(e.key);
+            struct stat st;
+            return stat((jpg.substr(0, jpg.size() - 4) + ".inf").c_str(), &st) == 0 ? (int64_t)st.st_mtime * 1000 : 0;
+        };
+        std::vector<uint64_t> logged;
+        bool ok = log_->scan(card, kind, [&](const LogRec& x) {
+            logged.push_back(x.key);
+            auto it = std::lower_bound(have.begin(), have.end(), x.key,
+                                       [](const ArtistEntry& e, uint64_t k) { return e.key < k; });
+            LogItem item;
+            LogProv pv;
+            if (it != have.end() && it->key == x.key) {
+                item = photo_item(*it, src);
+                if (same(x, item, *it)) {
+                    if (!x.here)
+                        log_->here(card, kind, x.key, true);
+                    return true;
+                }
+                pv.source = it->source;
+                pv.credit = it->credit;
+                pv.at = at_of(*it);
+            } else {
+                item.flags = kLogGone;
+            }
+            note(log_->found(card, kind, x.key, item, pv, &x));
+            return true;
+        });
+        if (!ok)
+            return;
+        std::sort(logged.begin(), logged.end());
+        for (const ArtistEntry& e : have) {
+            if (std::binary_search(logged.begin(), logged.end(), e.key))
+                continue;
+            LogItem item = photo_item(e, src);
+            item.flags = log_->seeding(kind) ? kLogSeed : kLogFound;
+            LogProv pv;
+            pv.source = e.source;
+            pv.credit = e.credit;
+            pv.at = at_of(e);
+            note(log_->change(card, kind, e.key, item, pv));
+        }
+        if (clean)
+            log_->walked(kind);
+        clean = true;
+    }
+    std::vector<ArtBan> bans = store_.bans();
+    std::vector<std::pair<uint64_t, size_t>> keys;
+    for (size_t i = 0; i < bans.size(); i++)
+        keys.push_back({block_key(bans[i].key, bans[i].crc, bans[i].size), i});
+    std::sort(keys.begin(), keys.end());
+    auto ban_of = [&keys](uint64_t k) {
+        auto it = std::lower_bound(keys.begin(), keys.end(), std::make_pair(k, (size_t)0));
+        return it != keys.end() && it->first == k;
+    };
+    auto put_ban = [&](uint64_t k, const ArtBan& b, std::string name, uint8_t tier) {
+        LogItem it;
+        it.name = std::move(name);
+        it.size = b.size;
+        it.crc = b.crc;
+        it.value = block_value(b.crc, b.size, tier);
+        it.flags = log_->seeding(LogKind::ArtBlock) ? kLogSeed : kLogFound;
+        note(log_->change(card, LogKind::ArtBlock, k, it, LogProv{}));
+    };
+    std::vector<uint64_t> logged;
+    bool ok = log_->scan(card, LogKind::ArtBlock, [&](const LogRec& x) {
+        if (!x.tomb)
+            logged.push_back(x.key);
+        LogEntry e;
+        bool live = !x.tomb && log_parse(x.entry, e) && !(e.item.flags & kLogGone), has = ban_of(x.key);
+        if (live && x.here != has) {
+            log_->here(card, LogKind::ArtBlock, x.key, has);
+        } else if (!live && has && !x.tomb) {
+            auto it = std::lower_bound(keys.begin(), keys.end(), std::make_pair(x.key, (size_t)0));
+            const ArtBan& b = bans[it->second];
+            uint8_t tier = e.item.value.size() >= 9 ? (uint8_t)e.item.value[8] : 0;
+            put_ban(x.key, b, e.item.name, tier);
+        }
+        return true;
+    });
+    if (!ok)
+        return;
+    std::sort(logged.begin(), logged.end());
+    for (const auto& k : keys) {
+        if (std::binary_search(logged.begin(), logged.end(), k.first))
+            continue;
+        const ArtBan& b = bans[k.second];
+        LogRec cur;
+        LogEntry e;
+        uint8_t tier = 0;
+        std::string name;
+        if (log_->find(card, LogKind::Source, b.key, cur) && !cur.tomb && log_parse(cur.entry, e)) {
+            name = e.item.name;
+            tier = e.item.crc == b.crc && e.item.size == b.size ? 1 : 0;
+        }
+        if (name.empty() && log_->find(card, LogKind::Artist, b.key, cur) && !cur.tomb && log_parse(cur.entry, e))
+            name = e.item.name;
+        if (!name.empty())
+            put_ban(k.first, b, name, tier);
+    }
+    if (clean)
+        log_->walked(LogKind::ArtBlock);
+}
+
+void ArtService::lrc_put(const std::string& rel, const std::string& text, const LogProv& prov)
+{
+    uint64_t card = log_ ? log_->card() : 0;
+    if (!card)
+        return;
+    LogItem it;
+    it.name = rel;
+    it.size = text.size();
+    it.crc = crc32(text.data(), text.size());
+    struct stat st;
+    if (stat(lrc_store_path(card_dir_, rel).c_str(), &st) == 0)
+        it.mtime = st.st_mtime;
+    log_->change(card, LogKind::Lyric, lrc_store_key(rel), it, prov);
+}
+
+void ArtService::lrc_finds()
+{
+    uint64_t card = log_ ? log_->card() : 0;
+    if (card && plays_snap_ && lrc_ix_.ready() && log_->playing()) {
+        finds_owed_ = true;
+        return;
+    }
+    if (!card || !plays_snap_ || !lrc_ix_.ready() || !log_->findable(card))
+        return;
+    lfinds_at_ = log_->opened();
+    const Snapshot& s = *plays_snap_;
+    bool clean = true;
+    auto put = [&](uint64_t k, const std::string& rel, const LogItem* was, bool logged) {
+        std::vector<uint8_t> b;
+        struct stat st;
+        std::string path = lrc_ix_.path(k);
+        if (rel.empty())
+            return;
+        if (stat(path.c_str(), &st) != 0 || !read_file(path, b, kLrcCap)) {
+            clean = false;
+            return;
+        }
+        if (was && was->size == b.size() && was->crc == crc32(b.data(), b.size()))
+            return;
+        LogItem it;
+        it.name = rel;
+        it.size = b.size();
+        it.crc = crc32(b.data(), b.size());
+        it.mtime = st.st_mtime;
+        it.flags = !logged && log_->seeding(LogKind::Lyric) ? kLogSeed : kLogFound;
+        LogProv pv;
+        pv.at = (int64_t)st.st_mtime * 1000;
+        LogPut r = log_->change(card, LogKind::Lyric, k, it, pv);
+        if (r == LogPut::Full || r == LogPut::NotReady)
+            clean = false;
+    };
+    std::vector<uint64_t> logged;
+    bool ok = log_->scan(card, LogKind::Lyric, [&](const LogRec& x) {
+        if (!x.tomb)
+            logged.push_back(x.key);
+        LogEntry e;
+        bool live = !x.tomb && log_parse(x.entry, e) && !(e.item.flags & kLogGone), has = lrc_ix_.has(x.key);
+        if (live && x.here != has)
+            log_->here(card, LogKind::Lyric, x.key, has);
+        if (live && has && lrc_ix_.size_of(x.key) != e.item.size)
+            put(x.key, e.item.name, &e.item, true);
+        else if (!live && has && !x.tomb)
+            put(x.key, e.item.name, nullptr, true);
+        return true;
+    });
+    if (!ok)
+        return;
+    std::sort(logged.begin(), logged.end());
+    PathRec pr;
+    for (size_t i = 0; i < lrc_ix_.files(); i++) {
+        uint64_t k = lrc_ix_.key(i);
+        uint32_t t = lrc_ix_.track(i);
+        if (std::binary_search(logged.begin(), logged.end(), k) || t >= s.tracks() || !s.path(t, pr))
+            continue;
+        put(k, track_key(pr.path, track_sub(s.track(t))), nullptr, false);
+    }
+    if (clean)
+        log_->walked(LogKind::Lyric);
+}
+
+void ArtService::lrc_moved(uint64_t card, const std::vector<std::pair<std::string, std::string>>& moves)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        for (const auto& m : moves)
+            lrc_moves_.push_back({card, m.first, m.second});
+    }
+    cv_.notify_one();
+}
+
+void ArtService::wake_finds()
+{
+    uint32_t open = log_ ? log_->opened() : 0;
+    bool fresh = woke_open_.exchange(open) != open;
+    if (!fresh && !finds_owed_.exchange(false))
+        return;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        finds_due_ = true;
+    }
+    cv_.notify_one();
+}
+
 void ArtService::push_job(PushJob& j)
 {
     PushDone d;
@@ -5370,6 +5799,11 @@ void ArtService::push_job(PushJob& j)
     BanDone ban;
     bool post = true, keys = false;
     PushGate gate = [this] { return full_gate(); };
+    LogProv prov;
+    prov.by_kind = j.by;
+    prov.by = j.install;
+    LogProv here;
+    here.by_kind = LogBy::Unit;
     switch (j.kind) {
     case PushJob::Begin: {
         d.code = j.head.full ? walk_gate() : PushCode::Ok;
@@ -5381,6 +5815,12 @@ void ArtService::push_job(PushJob& j)
         ArtistEntry was = store_.drawn(key);
         d.code = store_.begin(j.head, d.offset, d.crc, &gate);
         active_push_ = d.code == PushCode::Ok && d.offset < j.head.total ? j.push : 0;
+        if (active_push_) {
+            push_prov_ = prov;
+            push_name_ = j.head.name;
+        } else if (d.code == PushCode::Ok) {
+            log_photo(key, prov);
+        }
         ArtistEntry now = store_.drawn(key);
         keys = d.code == PushCode::Ok &&
                (now.crc != was.crc || now.full != was.full || now.fx != was.fx || now.fy != was.fy);
@@ -5419,6 +5859,8 @@ void ArtService::push_job(PushJob& j)
         active_push_ = 0;
         d.code = store_.end(j.crc, made_now());
         keys = d.code == PushCode::Ok || d.code == PushCode::NoSpace || d.code == PushCode::WriteError;
+        if (keys)
+            log_photo(artist_key(push_name_), push_prov_);
         break;
     case PushJob::List:
         d.code = walk_gate();
@@ -5443,6 +5885,8 @@ void ArtService::push_job(PushJob& j)
             break;
         }
         keys = store_.remove(j.name);
+        if (keys)
+            log_photo(key, prov);
         std::lock_guard<std::mutex> l(mu_);
         renders_.erase(std::remove(renders_.begin(), renders_.end(), key), renders_.end());
         break;
@@ -5460,6 +5904,8 @@ void ArtService::push_job(PushJob& j)
         d.code = store_.tag(j.name, j.head.origin) ? PushCode::Ok : PushCode::NotFound;
         if (store_.origin(key) != had)
             art_rev_++;
+        if (d.code == PushCode::Ok)
+            log_photo(key, prov);
         break;
     }
     case PushJob::Import:
@@ -5467,7 +5913,12 @@ void ArtService::push_job(PushJob& j)
         post = false;
         bool unit = j.kind == PushJob::UnitImport;
         ImportDone done{unit ? j.head.source : j.head.source.substr(4), j.ref, import_job(j), unit};
-        keys = done.code == PushCode::Ok;
+        keys = done.code == PushCode::Ok || done.code == PushCode::NoSpace || done.code == PushCode::WriteError;
+        if (keys) {
+            LogProv svc;
+            svc.by_kind = LogBy::Service;
+            log_photo(artist_key(j.head.name), svc);
+        }
         std::lock_guard<std::mutex> l(mu_);
         import_done_.push_back(std::move(done));
         break;
@@ -5476,23 +5927,33 @@ void ArtService::push_job(PushJob& j)
         post = false;
         uint64_t key = artist_key(j.name);
         keys = store_.block(key);
+        if (keys)
+            log_photo(key, here);
         publish_blocks();
         std::lock_guard<std::mutex> l(mu_);
         renders_.erase(std::remove(renders_.begin(), renders_.end(), key), renders_.end());
         break;
     }
-    case PushJob::SvcClear:
+    case PushJob::SvcClear: {
         post = false;
-        keys = store_.drop_svc(j.head.source) > 0;
+        std::vector<uint64_t> gone;
+        keys = store_.drop_svc(j.head.source, &gone) > 0;
+        log_away(gone);
         publish_blocks();
         break;
+    }
     case PushJob::Ban: {
         post = false;
-        PushCode c = store_.ban(j.name, j.crc);
+        std::vector<ArtBan> added, dropped;
+        PushCode c = store_.ban(j.name, j.crc, &added, &dropped);
         int err = c == PushCode::WriteError ? errno : 0;
         ban = {j.name, c, err};
         keys = c == PushCode::Ok;
         uint64_t key = artist_key(j.name);
+        if (keys) {
+            log_photo(key, here);
+            log_bans(j.name, added, dropped);
+        }
         std::lock_guard<std::mutex> l(mu_);
         if (keys)
             renders_.erase(std::remove(renders_.begin(), renders_.end(), key), renders_.end());
@@ -7730,7 +8191,7 @@ void ArtService::run()
                        (boot_file() && !decode_hold_.load()) ||
                        ((decodes() || !thumb_writes_.empty() || !reads_.empty() || pushes() || bd_keep_ ||
                          reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() || !upds_.empty() || !puts_.empty() ||
-                         upd_sweep_ || copy_.on || ix_work() || plays_new_ ||
+                         upd_sweep_ || copy_.on || ix_work() || plays_new_ || finds_due_ ||
                          (artists_ && store_.walking()) || (writable_ && (sweep_due_ || thumb_sweep_))) &&
                         !held_);
             };
@@ -7860,6 +8321,7 @@ void ArtService::run()
                 clear = clear_;
                 clear_ = false;
                 unsettled_ = false;
+                store_old_ = false;
                 task = 1;
             } else if (walking && (!tiles || rush) && (walk_rush_ || !others || work_ns_ >= kWalkEveryNs)) {
                 task = 10;
@@ -7870,6 +8332,9 @@ void ArtService::run()
                 task = 9;
             } else if ((ix_work() || plays_new_) && !held_ && !tiles && (!others || work_ns_ >= kWalkEveryNs)) {
                 task = 21;
+            } else if (finds_due_ && !held_) {
+                finds_due_ = false;
+                task = 22;
             } else if (stat_due_ || upd_sweep_) {
                 sweep = upd_sweep_;
                 stat_due_ = upd_sweep_ = false;
@@ -8076,6 +8541,7 @@ void ArtService::run()
                     if (store_.walk_moved())
                         art_rev_++;
                     publish_keys();
+                    photo_finds();
                     if (opts_.on_walk)
                         opts_.on_walk();
                 } else {
@@ -8126,6 +8592,10 @@ void ArtService::run()
         } else if (task == 21) {
             work_ns_ = 0;
             ix_step();
+        } else if (task == 22) {
+            photo_finds();
+            if (named_ok_ && !naming_)
+                lrc_finds();
         } else if (task == 6) {
             wake();
             get_job(gj);
@@ -8136,6 +8606,10 @@ void ArtService::run()
         } else if (task == 12) {
             run_write(tw);
         }
+        if (task && log_ && log_->opened() != finds_at_)
+            photo_finds();
+        if (task && log_ && log_->opened() != lfinds_at_ && named_ok_ && !naming_)
+            lrc_finds();
         if (task) {
             settled_wake();
             continue;

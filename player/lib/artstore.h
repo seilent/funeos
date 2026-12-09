@@ -130,6 +130,12 @@ bool parse_info(const std::vector<uint8_t>& b, ArtistEntry& e, bool src = false)
 
 using PushGate = std::function<PushCode()>;
 
+struct ArtBan {
+    uint64_t key = 0;
+    uint32_t crc = 0, size = 0;
+    uint8_t tier = 0;
+};
+
 class ArtistStore {
 public:
     ~ArtistStore() { close(); }
@@ -143,7 +149,9 @@ public:
     PushCode data(uint32_t offset, const uint8_t* p, size_t n);
     PushCode end(uint32_t crc, int64_t made = 0);
     bool remove(const std::string& name);
-    PushCode ban(const std::string& name, uint32_t crc);
+    PushCode ban(const std::string& name, uint32_t crc, std::vector<ArtBan>* added = nullptr,
+                 std::vector<ArtBan>* dropped = nullptr);
+    std::vector<ArtBan> bans();
     bool tag(const std::string& name, uint8_t bits);
     uint8_t origin(uint64_t key) const;
     std::vector<ArtistEntry> listed() const;
@@ -161,7 +169,7 @@ public:
     const std::vector<ArtistEntry>& sources() const { return sources_; }
     uint64_t src_bytes() const;
     uint32_t prune(std::vector<uint64_t> keep, const std::vector<uint64_t>& old, const std::vector<uint64_t>& left,
-                   uint64_t& bytes);
+                   uint64_t& bytes, std::vector<uint64_t>* gone = nullptr);
     bool origins_dirty() const { return origins_dirty_; }
     bool origins_due() const { return origins_dirty_ && !origins_failed_; }
     bool flush_origins();
@@ -207,7 +215,7 @@ public:
     bool blocked(uint64_t key);
     int unit_block(uint64_t key);
     const std::vector<uint64_t>& blocks();
-    uint32_t drop_svc(const std::string& source);
+    uint32_t drop_svc(const std::string& source, std::vector<uint64_t>* gone = nullptr);
     void fail_mkdirs(std::function<int(const std::string&)> f) { fail_mkdirs_ = std::move(f); }
     void take_changes(ArtChanges& into);
 

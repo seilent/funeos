@@ -1554,6 +1554,7 @@ bool shot_push(ArtService& art, const std::string& name, const std::vector<uint8
     uint32_t chunk = (uint32_t)(proto::maxPayload - proto::imgDataReserve);
     PushJob b;
     b.kind = PushJob::Begin;
+    b.by = LogBy::Dev;
     b.push = ++push;
     b.head.name = name;
     b.head.wrong = wrong;
@@ -13191,6 +13192,11 @@ int main(int argc, char** argv)
         if (!mount_watch.out())
             watch_library();
     ident.wire(library, persist, dirs.data, &net_clock);
+    art.set_log(&ident.log());
+    ident.log().lrc_moved = [&art](uint64_t card, const std::vector<std::pair<std::string, std::string>>& m) {
+        art.lrc_moved(card, m);
+    };
+    ident.log().log_ready = [&art] { art.wake_finds(); };
     if constexpr (board::kRescue)
         library.on_scanned = [&mk] { mk.scanned(); };
     if (library.start(so, &persist, scan_now, sys_on))

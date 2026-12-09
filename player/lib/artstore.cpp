@@ -728,7 +728,8 @@ bool ArtistStore::banned(uint64_t key, uint32_t crc, uint32_t size)
                        [&](const Ban& b) { return b.key == key && b.crc == crc && b.size == size; });
 }
 
-PushCode ArtistStore::ban(const std::string& name, uint32_t crc)
+PushCode ArtistStore::ban(const std::string& name, uint32_t crc, std::vector<ArtBan>* added,
+                         std::vector<ArtBan>* dropped)
 {
     uint64_t key = artist_key(name);
     auto art = find_key(entries_, key);
@@ -737,19 +738,23 @@ PushCode ArtistStore::ban(const std::string& name, uint32_t crc)
         return PushCode::NotFound;
     load_bans();
     std::vector<Ban> was = bans_;
-    auto add = [&](const ArtistEntry& e) {
+    std::vector<ArtBan> in, out;
+    auto add = [&](const ArtistEntry& e, uint8_t tier) {
         Ban n{key, e.crc, e.size};
         bans_.erase(std::remove_if(bans_.begin(), bans_.end(),
                                    [&](const Ban& b) { return b.key == n.key && b.crc == n.crc && b.size == n.size; }),
                     bans_.end());
         bans_.push_back(n);
+        in.push_back({key, e.crc, e.size, tier});
     };
     if (art != entries_.end())
-        add(*art);
+        add(*art, 0);
     if (src != sources_.end())
-        add(*src);
-    while (bans_.size() > kPhoneBlocks)
+        add(*src, 1);
+    while (bans_.size() > kPhoneBlocks) {
+        out.push_back({bans_.front().key, bans_.front().crc, bans_.front().size, 0});
         bans_.erase(bans_.begin());
+    }
     std::string path = art_ + "/phoneblock.bin";
     std::vector<uint8_t> b(kArtPhoneBlockMagic, kArtPhoneBlockMagic + 6);
     b.resize(6 + bans_.size() * sizeof(Ban));
@@ -775,16 +780,31 @@ PushCode ArtistStore::ban(const std::string& name, uint32_t crc)
     if (!ok)
         fprintf(stderr, "funeos: fsync %s: %s\n", art_.c_str(), strerror(errno));
     remove(name);
+    if (added)
+        *added = std::move(in);
+    if (dropped)
+        *dropped = std::move(out);
     return PushCode::Ok;
 }
 
-uint32_t ArtistStore::drop_svc(const std::string& source)
+std::vector<ArtBan> ArtistStore::bans()
+{
+    load_bans();
+    std::vector<ArtBan> v;
+    for (const Ban& b : bans_)
+        v.push_back({b.key, b.crc, b.size, 0});
+    return v;
+}
+
+uint32_t ArtistStore::drop_svc(const std::string& source, std::vector<uint64_t>* gone)
 {
     std::vector<uint64_t> keys;
     for (const ArtistEntry& e : entries_)
         if (e.source == source)
             keys.push_back(e.key);
     std::sort(keys.begin(), keys.end(), [](uint64_t a, uint64_t b) { return bucket(a) < bucket(b); });
+    if (gone)
+        *gone = keys;
     for (uint64_t key : keys) {
         std::string jpg = image_path(key);
         mark(false, key);
@@ -1490,7 +1510,7 @@ bool ArtistStore::tag(const std::string& name, uint8_t bits)
 }
 
 uint32_t ArtistStore::prune(std::vector<uint64_t> keep, const std::vector<uint64_t>& old,
-                           const std::vector<uint64_t>& left, uint64_t& bytes)
+                           const std::vector<uint64_t>& left, uint64_t& bytes, std::vector<uint64_t>* gone)
 {
     uint32_t n = 0;
     bytes = 0;
@@ -1507,10 +1527,10 @@ uint32_t ArtistStore::prune(std::vector<uint64_t> keep, const std::vector<uint64
         const std::string& name = art != entries_.end() ? art->name : src->name;
         uint8_t bits = origin(key);
         bool kept = std::binary_search(keep.begin(), keep.end(), key);
-        bool gone = !trim(name).empty() && !kept &&
-                    ((bits == kOriginLibrary && std::binary_search(left.begin(), left.end(), key)) ||
-                     (!bits && std::binary_search(old.begin(), old.end(), key)));
-        if (!gone)
+        bool pruned = !trim(name).empty() && !kept &&
+                      ((bits == kOriginLibrary && std::binary_search(left.begin(), left.end(), key)) ||
+                       (!bits && std::binary_search(old.begin(), old.end(), key)));
+        if (!pruned)
             continue;
         if (art != entries_.end()) {
             std::string jpg = image_path(key);
@@ -1527,6 +1547,8 @@ uint32_t ArtistStore::prune(std::vector<uint64_t> keep, const std::vector<uint64
         }
         drop_renders(key);
         drop_origin(key);
+        if (gone)
+            gone->push_back(key);
         n++;
     }
     return n;

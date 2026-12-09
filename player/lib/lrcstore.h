@@ -56,6 +56,7 @@ public:
     uint64_t bytes() const { return bytes_; }
     size_t files() const { return keys_.size(); }
     bool has(uint64_t key) const;
+    uint64_t size_of(uint64_t key) const;
     bool meta_of(uint64_t key, uint32_t& size, uint32_t& mtime) const;
     void add(uint64_t key, uint64_t was, uint64_t now, uint32_t track, uint32_t mtime = 0);
     void remove(uint64_t key, uint64_t bytes);
@@ -75,7 +76,7 @@ private:
     DIR* top_ = nullptr;
     DIR* dir_ = nullptr;
     std::vector<uint64_t> keys_, late_, meta_, late_meta_;
-    std::vector<uint32_t> tracks_;
+    std::vector<uint32_t> tracks_, sizes_, late_sizes_;
     uint64_t bytes_ = 0;
     bool ready_ = false, meta_on_ = false;
 };

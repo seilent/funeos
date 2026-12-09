@@ -126,6 +126,7 @@ void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
     LrcJob j;
     j.kind = put ? LrcJob::Put : LrcJob::Del;
     j.id = ++req_;
+    j.by = p.cls == LinkClass::dev ? LogBy::Dev : p.cls == LinkClass::bt ? LogBy::Phone : LogBy::Unit;
     j.snap = snap;
     j.tracks.push_back(t);
     if (doc) {

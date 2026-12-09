@@ -232,6 +232,8 @@ void StoreIndex::reset()
     meta_.clear();
     late_meta_.clear();
     tracks_.clear();
+    sizes_.clear();
+    late_sizes_.clear();
     bytes_ = 0;
     ready_ = meta_on_ = false;
 }
@@ -276,32 +278,34 @@ bool StoreIndex::step(size_t n)
         if (p != path(key) || stat(p.c_str(), &st) != 0 || st.st_size == 0)
             continue;
         keys_.push_back(key);
+        sizes_.push_back((uint32_t)st.st_size);
         if (meta_on_)
             meta_.push_back((uint64_t)st.st_size << 32 | (uint32_t)st.st_mtime);
         bytes_ += (uint64_t)st.st_size;
     }
     if (!top_ && !ready_) {
         keys_.insert(keys_.end(), late_.begin(), late_.end());
+        sizes_.insert(sizes_.end(), late_sizes_.begin(), late_sizes_.end());
         meta_.insert(meta_.end(), late_meta_.begin(), late_meta_.end());
         late_.clear();
+        late_sizes_.clear();
         late_meta_.clear();
-        if (meta_on_) {
-            std::vector<std::pair<uint64_t, uint64_t>> v(keys_.size());
-            for (size_t i = 0; i < v.size(); i++)
-                v[i] = {keys_[i], meta_[i]};
-            std::sort(v.begin(), v.end());
-            v.erase(std::unique(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first == b.first; }),
-                    v.end());
-            keys_.resize(v.size());
-            meta_.resize(v.size());
-            for (size_t i = 0; i < v.size(); i++) {
-                keys_[i] = v[i].first;
-                meta_[i] = v[i].second;
+        std::vector<size_t> o(keys_.size());
+        for (size_t i = 0; i < o.size(); i++)
+            o[i] = i;
+        std::stable_sort(o.begin(), o.end(), [this](size_t a, size_t b) { return keys_[a] < keys_[b]; });
+        std::vector<uint64_t> k, m;
+        std::vector<uint32_t> z;
+        for (size_t i : o)
+            if (k.empty() || k.back() != keys_[i]) {
+                k.push_back(keys_[i]);
+                z.push_back(sizes_[i]);
+                if (meta_on_)
+                    m.push_back(meta_[i]);
             }
-        } else {
-            std::sort(keys_.begin(), keys_.end());
-            keys_.erase(std::unique(keys_.begin(), keys_.end()), keys_.end());
-        }
+        keys_.swap(k);
+        sizes_.swap(z);
+        meta_.swap(m);
         tracks_.assign(keys_.size(), kStoreNoTrack);
         ready_ = true;
     }
@@ -321,6 +325,15 @@ size_t StoreIndex::at(uint64_t key) const
 bool StoreIndex::has(uint64_t key) const
 {
     return at(key) != SIZE_MAX || std::find(late_.begin(), late_.end(), key) != late_.end();
+}
+
+uint64_t StoreIndex::size_of(uint64_t key) const
+{
+    size_t i = at(key);
+    if (i != SIZE_MAX)
+        return sizes_[i];
+    auto it = std::find(late_.begin(), late_.end(), key);
+    return it == late_.end() ? UINT64_MAX : late_sizes_[(size_t)(it - late_.begin())];
 }
 
 bool StoreIndex::meta_of(uint64_t key, uint32_t& size, uint32_t& mtime) const
@@ -345,6 +358,7 @@ void StoreIndex::add(uint64_t key, uint64_t was, uint64_t now, uint32_t track, u
     size_t i = late ? SIZE_MAX : at(key);
     if (late || i != SIZE_MAX) {
         bytes_ = bytes_ + now - std::min(bytes_ + now, was);
+        (late ? late_sizes_[l] : sizes_[i]) = (uint32_t)now;
         if (ready_)
             tracks_[i] = track;
         if (meta_on_)
@@ -354,12 +368,15 @@ void StoreIndex::add(uint64_t key, uint64_t was, uint64_t now, uint32_t track, u
     bytes_ += now;
     if (!ready_) {
         late_.push_back(key);
+        late_sizes_.push_back((uint32_t)now);
         if (meta_on_)
             late_meta_.push_back(m);
         return;
     }
     auto it = std::lower_bound(keys_.begin(), keys_.end(), key);
-    tracks_.insert(tracks_.begin() + (it - keys_.begin()), track);
+    size_t p = (size_t)(it - keys_.begin());
+    tracks_.insert(tracks_.begin() + (std::ptrdiff_t)p, track);
+    sizes_.insert(sizes_.begin() + (std::ptrdiff_t)p, (uint32_t)now);
     if (meta_on_)
         meta_.insert(meta_.begin() + (it - keys_.begin()), m);
     keys_.insert(it, key);
@@ -370,6 +387,7 @@ void StoreIndex::remove(uint64_t key, uint64_t bytes)
     size_t i = at(key);
     if (i != SIZE_MAX) {
         keys_.erase(keys_.begin() + (std::ptrdiff_t)i);
+        sizes_.erase(sizes_.begin() + (std::ptrdiff_t)i);
         if (ready_)
             tracks_.erase(tracks_.begin() + (std::ptrdiff_t)i);
         if (meta_on_)
@@ -378,6 +396,7 @@ void StoreIndex::remove(uint64_t key, uint64_t bytes)
         auto it = std::find(late_.begin(), late_.end(), key);
         if (it == late_.end())
             return;
+        late_sizes_.erase(late_sizes_.begin() + (it - late_.begin()));
         if (meta_on_)
             late_meta_.erase(late_meta_.begin() + (it - late_.begin()));
         late_.erase(it);

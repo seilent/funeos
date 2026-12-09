@@ -26,6 +26,7 @@
 #include "cards.h"
 #include "memres.h"
 #include "hold.h"
+#include "logseam.h"
 #include "lrc.h"
 #include "lrcstore.h"
 #include "remote.h"
@@ -34,6 +35,7 @@
 
 namespace fd {
 
+class ChgLog;
 class Persist;
 class Snapshot;
 struct PathRec;
@@ -176,6 +178,8 @@ struct PushJob {
     int64_t at = 0;
     bool hide = false;
     std::vector<std::string> deny;
+    LogBy by = LogBy::Phone;
+    uint64_t install = 0;
 };
 
 constexpr int kUnitFloorW = 360, kUnitFloorH = 480;
@@ -238,6 +242,9 @@ struct LrcJob {
     std::shared_ptr<FetchNamer> namer;
     int status = 0;
     std::vector<uint64_t> ids;
+    LogBy by = LogBy::Phone;
+    uint64_t install = 0;
+    std::string source, credit;
 };
 
 struct LrcFlag {
@@ -668,6 +675,9 @@ public:
     std::string card_dir();
     void card_stat();
     void set_card_id(const std::string& id, const std::string& sum = "");
+    void set_log(ChgLog* l) { log_ = l; }
+    void lrc_moved(uint64_t card, const std::vector<std::pair<std::string, std::string>>& moves);
+    void wake_finds();
     void set_tree_pass(TreePassFn fn, const std::string& writer_mark, const std::string& dev_dir)
     {
         pass_ = std::move(fn);
@@ -680,6 +690,10 @@ public:
     void mem_regions(std::vector<MemRegion>& out);
 
 private:
+    struct LrcMove {
+        uint64_t card = 0;
+        std::string from, to;
+    };
     struct Job {
         ArtSource src;
         int px;
@@ -754,6 +768,14 @@ private:
     void post(ArtResult r);
     void wake();
     void push_job(PushJob& j);
+    LogItem photo_item(const ArtistEntry& e, bool src);
+    const ArtistEntry* art_entry(uint64_t key) const;
+    void log_photo(uint64_t key, const LogProv& prov);
+    void log_away(const std::vector<uint64_t>& keys);
+    void log_bans(const std::string& name, const std::vector<ArtBan>& added, const std::vector<ArtBan>& dropped);
+    void photo_finds();
+    void lrc_finds();
+    void lrc_put(const std::string& rel, const std::string& text, const LogProv& prov);
     PushCode import_job(PushJob& j);
     void prune_job(ArtistKeys k);
     void push_busy(const PushJob& j);
@@ -834,7 +856,10 @@ private:
     bool card_is(const std::string& key);
     void take_plays();
     void ix_step();
-    bool ix_work() const { return ix_due_ || lrc_ix_.walking() || cover_ix_.walking() || naming_; }
+    bool ix_work() const
+    {
+        return ix_due_ || lrc_ix_.walking() || cover_ix_.walking() || naming_ || !lrc_moves_.empty();
+    }
     void fetch_close(bool flush);
     void note_fill();
     void get_job(GetJob& j);
@@ -930,6 +955,14 @@ private:
     std::unordered_map<uint64_t, Same> same_;
     bool same_dirty_ = false;
     ArtistStore store_;
+    ChgLog* log_ = nullptr;
+    LogProv push_prov_;
+    std::string push_name_;
+    uint32_t finds_at_ = 0, lfinds_at_ = 0;
+    bool finds_due_ = false, store_old_ = false;
+    std::atomic<bool> finds_owed_{false};
+    std::atomic<uint32_t> woke_open_{0};
+    std::vector<LrcMove> lrc_moves_;
     std::deque<PushJob> pushes_;
     ArtistKeys prune_;
     std::deque<PushDone> push_done_;

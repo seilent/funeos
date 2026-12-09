@@ -833,11 +833,18 @@ UnitStatus unit_status(StatusIo& io)
     case UnitKind::A30Download:
     case UnitKind::A50Sony:
     case UnitKind::A50Funeos:
-    case UnitKind::DX160Mtp:
-    case UnitKind::DX160Funeos:
     case UnitKind::DX160Loader:
     case UnitKind::DX160Maskrom:
         st.state = unit_kind_name(k);
+        break;
+    case UnitKind::DX160Mtp:
+        st.state = unit_kind_name(k);
+        st.notes.push_back(std::string("Turn on USB debugging. ") + kDX160AndroidAdb + ".");
+        break;
+    case UnitKind::DX160Funeos:
+        st.state = unit_kind_name(k);
+        if (!d.iface(0xff, 0x42, 0x01))
+            st.notes.push_back(std::string(kNoAdbNote) + ".");
         break;
     case UnitKind::None:
         break;

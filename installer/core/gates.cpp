@@ -60,9 +60,7 @@ const Row kRows[] = {
     {Gate::A30Entry, "G_A30_ENTRY",
      "Unplug the player. Hold Power about 10 s until it turns off. Then hold Play and Volume Down, connect the cable "
      "and keep holding until this page moves on."},
-    {Gate::DX160Loader, "G_DX160_LOADER",
-     "Turn the player off. Hold Play, connect the cable, and keep holding Play until this page moves on.\nOr turn on "
-     "USB debugging. {0}."},
+    {Gate::DX160Loader, "G_DX160_LOADER", "{0}\nOr turn on USB debugging. {1}."},
     {Gate::NotDX160, "G_NOT_DX160", "This is not an iBasso DX160."},
     {Gate::Wait, "", "{0}"},
 };
@@ -87,6 +85,8 @@ const char* const kDriverRk =
 const char* const kDX160Package = "The loader mode driver just installed ({0}) also serves other Rockchip devices in "
                                   "loader mode, and Windows keeps it and its certificate. To remove it: Device "
                                   "Manager, or pnputil /delete-driver {0} /uninstall from an administrator's prompt.";
+const char* const kDX160PlayHold =
+    "Turn the player off. Hold Play, connect the cable, and keep holding Play until this page moves on.";
 const char* const kUnlocking = "Unlocking the bootloader, about 2 minutes. Keep the cable in. If the screen is off, "
                                "press the power key. If the player asks to confirm, confirm it.";
 const char* const kBusyNoSerial = "The player is busy erasing its storage. Leave it connected.";
@@ -313,6 +313,11 @@ const char* const kDX160Replug = "Disconnect the cable and connect it again, the
 const char* const kDX160Recovery = "If the player shows Android's recovery menu, choose Reboot system now there. To "
                                    "install without Android, turn it off and use loader mode by hand.";
 const char* const kDX160Restarts = "Android is restarting its USB.";
+const char* const kDX160AndroidAdb = "It is in Android's Developer options. If Developer options is not in Settings, "
+                                     "open About in Settings and tap Build number 7 times first";
+const char* const kDX160EitherAdb = "In funeOS: Settings > connect > USB DEBUGGING: ON. In Android, it is in "
+                                    "Developer options. If Developer options is not in Settings, open About in "
+                                    "Settings and tap Build number 7 times first";
 const char* const kDX160NotLoader = "The player did not restart into loader mode. Nothing was written.";
 const char* const kDX160RootStop =
     "This player's Android did not give the installer a root shell. Nothing was written. To install without copying "

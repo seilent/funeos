@@ -378,7 +378,7 @@ Flow::Step Flow::dx160_step(const Seen& s)
         return dx_funeos(s);
     if (loader)
         return dx_loader(s);
-    show(Gate::DX160Loader, {kNoAdbNote});
+    show(Gate::DX160Loader, {kDX160PlayHold, s.kind == UnitKind::DX160Mtp ? kDX160AndroidAdb : kNoAdbNote});
     return again();
 }
 
@@ -405,7 +405,7 @@ Flow::Step Flow::dx_none(const Seen& s)
             return again();
     }
     dx_offer();
-    show(s.others ? Gate::OtherBoard : Gate::DX160Loader, {kNoAdbNote});
+    show(s.others ? Gate::OtherBoard : Gate::DX160Loader, {kDX160PlayHold, kDX160EitherAdb});
     return again();
 }
 
@@ -1045,7 +1045,7 @@ Flow::Step Flow::dx_enter(Adb& a, bool android)
         if (got != "sent") {
             unit_unlock(a);
             if (got == "nodir") {
-                show(Gate::DX160Loader, {kNoAdbNote});
+                present(Gate::DX160Loader, kDX160PlayHold);
                 return again(kPollMs);
             }
             return stop("to_loader", kDX160NotLoader);

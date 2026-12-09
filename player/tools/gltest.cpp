@@ -464,38 +464,6 @@ int rebind_case(const GlConfig& c, int dfd)
     return ok ? 0 : 2;
 }
 
-int retry_case(GlConfig c)
-{
-    std::string mark = "/tmp/funeos-gltest-late-" + std::to_string(getpid());
-    unlink(mark.c_str());
-    c.writer = true;
-    c.env.push_back("FUNEOS_GL_SIM_LATE=" + mark);
-    GlClient g(c);
-    int64_t t0 = now_ns();
-    bool first = g.start() && g.wait_up();
-    GlFault f0 = g.fault();
-    printf("RESULT gltest retry first start up %d fault %d '%s' after %.3f ms\n", first, (int)f0, g.why().c_str(),
-           (now_ns() - t0) / 1e6);
-    reap(g, 35000000000);
-    bool prep = g.retry_prep();
-    int64_t a = now_ns();
-    g.flush_files();
-    int64_t b = now_ns();
-    while (prep && !g.retry_ready() && now_ns() - b < 5000000000)
-        usleep(1000);
-    int64_t s0 = now_ns();
-    bool again = prep && g.retry() && g.wait_up();
-    int64_t s1 = now_ns();
-    printf("RESULT gltest retry prep %d, flush_files %.3f ms with the retry's writes queued, retry to hello %.3f ms, "
-           "up %d fault %d '%s'\n",
-           prep, (b - a) / 1e6, (s1 - s0) / 1e6, again, (int)g.fault(), g.why().c_str());
-    g.stop();
-    unlink(mark.c_str());
-    bool ok = !first && f0 == GlFault::Init && prep && again;
-    printf("RESULT gltest retry %s\n", ok ? "refused once, then accepted" : "fail");
-    return ok ? 0 : 2;
-}
-
 void gl_tasks(const char* when)
 {
     DIR* d = opendir("/proc");
@@ -1173,8 +1141,7 @@ int main(int argc, char** argv)
     std::string exe = "/usr/bin/funeos-gl";
     int frames = 500, depth = 0, dirty = 0, repeat = 1, probe = 0, plen[2] = {1442, 2562};
     std::vector<std::string> env;
-    bool root = false, imports = false, proto1 = false, retry = false, scene = false, rgb565 = false, rebind = false,
-         usage = false;
+    bool root = false, imports = false, proto1 = false, scene = false, rgb565 = false, rebind = false, usage = false;
     std::string from, dump_fam, dump_dir;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--exe") && i + 1 < argc)
@@ -1187,8 +1154,6 @@ int main(int argc, char** argv)
             imports = true;
         else if (!strcmp(argv[i], "--proto1"))
             proto1 = true;
-        else if (!strcmp(argv[i], "--retry"))
-            retry = true;
         else if (!strcmp(argv[i], "--rgb565"))
             rgb565 = true;
         else if (!strcmp(argv[i], "--rebind"))
@@ -1228,7 +1193,7 @@ int main(int argc, char** argv)
         (!dump_fam.empty() && (!scene || depth)) || (repeat > 1 && !depth) || (probe && scene) ||
         (!probe && (plen[0] != 1442 || plen[1] != 2562))) {
         fprintf(stderr,
-                "usage: %s [--exe PATH] [--frames N] [--root] [--imports | --proto1 | --retry | --rgb565 | --rebind "
+                "usage: %s [--exe PATH] [--frames N] [--root] [--imports | --proto1 | --rgb565 | --rebind "
                 "| --probe nearest|linear [--long X,Y] | --probe blend | --scene --set PATH [--depth 1|2 "
                 "[--dirty kept|all] "
                 "[--repeat N] | --dump FAMILY DIR]] [--env FUNEOS_GL_K=V]...\n",
@@ -1255,11 +1220,10 @@ int main(int argc, char** argv)
         c.uid = c.gid = 0;
     if (imports)
         return dfd < 0 ? 2 : import_probe(c, dfd);
-    if (proto1 || retry || rgb565 || rebind || scene || probe) {
+    if (proto1 || rgb565 || rebind || scene || probe) {
         int rc = probe == 3 ? blend_case(c, dfd, scratch)
                  : probe    ? probe_case(c, dfd, probe == 2, plen)
                  : proto1 ? proto1_case(c)
-                 : retry  ? retry_case(c)
                  : rgb565 ? rgb565_case(c, dfd)
                  : rebind ? rebind_case(c, dfd)
                  : depth  ? scene_time(c, dfd, from, scratch, depth, dirty != 2, repeat)

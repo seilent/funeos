@@ -3437,12 +3437,7 @@ template <class P> struct PageLoop {
         while (running) {
             int64_t nms = now_ns() / 1000000;
             int timeout = !p.lost() && owed(nms) ? p.frame_wait(nms, drawn) : busy ? 16 : -1;
-            int64_t retry = -1;
-#ifdef FD_GL
-            if (int64_t gpu_at = p.gpu_retry_at(!owed(nms)); gpu_at >= 0)
-                retry = (gpu_at + 999999) / 1000000;
-#endif
-            for (int64_t at : {page.wake_at(nms), in.deadline(), retry})
+            for (int64_t at : {page.wake_at(nms), in.deadline()})
                 if (at >= 0) {
                     int d = (int)std::clamp<int64_t>(at - nms, 0, 60000);
                     timeout = timeout < 0 ? d : std::min(timeout, d);
@@ -3498,7 +3493,6 @@ template <class P> struct PageLoop {
             }
 #ifdef FD_GL
             p.gpu_files();
-            p.gpu_retry(now_ns(), !owed(nms));
 #endif
             if (owed(nms) && p.claim()) {
                 Shown s = show(page, nms);
@@ -13860,11 +13854,6 @@ int main(int argc, char** argv)
             limit(app.wake_at());
         if (host_power)
             limit(host_power->due());
-#ifdef FD_GL
-        int64_t gpu_at = p.gpu_retry_at(!app.animating());
-        if (gpu_at >= 0)
-            limit((gpu_at + 999999) / 1000000);
-#endif
         if (light_at >= 0)
             limit(light_at);
         if (sys)
@@ -15111,7 +15100,6 @@ int main(int argc, char** argv)
         }
 #ifdef FD_GL
         p.gpu_files();
-        p.gpu_retry(now_ns(), !app.animating());
 #endif
         PanDone pd;
         while (p.take_done(pd)) {

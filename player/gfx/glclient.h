@@ -38,8 +38,7 @@ struct GlConfig {
     int64_t init_ns = 2000000000, ack_ns = 500000000, late_ns = board::kGlLateNs, hung_ns = board::kGlHungNs;
     int64_t reap_ns = board::kGlReapNs, quiet_ns = 35000000000, decay_ns = 3600000000000, init_reap_ns = 30000000000;
     uint64_t decay_frames = 3600;
-    std::vector<int64_t> retry_ns{board::kGlRetryNs.begin(), board::kGlRetryNs.end()};
-    int64_t retry_wait_ns = 5000000000, pend_wait_ns = 200000000;
+    int64_t pend_wait_ns = 200000000;
     int64_t (*clock)() = nullptr;
     pid_t (*reap)(pid_t, int*) = nullptr;
     ssize_t (*sock_send)(int, const msghdr*, int) = nullptr;
@@ -66,10 +65,7 @@ public:
     GlClient(const GlClient&) = delete;
     GlClient& operator=(const GlClient&) = delete;
 
-    bool start(bool pend_written = false);
-    bool retry_prep();
-    bool retry_ready();
-    bool retry();
+    bool start();
     void stop();
     void abort(GlFault f, const std::string& why) { fail(f, why); }
     void service();
@@ -100,7 +96,6 @@ public:
     const std::string& why() const { return why_; }
     pid_t pid() const { return pid_; }
     bool reaped() const { return reaped_; }
-    bool hung() const { return hung_written_; }
     bool terminal() const { return terminal_; }
     bool was_up() const { return was_up_; }
     const char* mark() const { return mark_; }
@@ -160,7 +155,6 @@ private:
     const char* mark_ = nullptr;
     uint32_t caps_ = 0;
     int64_t init_at_ = 0, started_at_ = 0, reap_until_ = 0, reap_win_ = 0;
-    bool prepped_ = false;
     uint64_t done_base_ = 0;
     std::atomic<bool> count_due_{false}, hung_due_{false}, pend_drop_{false}, live_{false};
     std::atomic<int> inflight_{0};

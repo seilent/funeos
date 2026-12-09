@@ -1041,7 +1041,7 @@ struct Stats {
     void gpu(const std::string& k, const GpuStats& g, int fails, bool cpu, const GpuPaths& a)
     {
         bool fault = fails_last >= 0 && ((g.gone && !gl_last.gone) || g.exits != gl_last.exits ||
-                                         g.hung != gl_last.hung || g.retries != gl_last.retries || fails != fails_last);
+                                         g.hung != gl_last.hung || fails != fails_last);
         if (active()) {
             PhaseStats& s = at(k);
             if (fails_last >= 0) {

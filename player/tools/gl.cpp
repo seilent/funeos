@@ -1904,15 +1904,6 @@ int main()
     if (!bd || std::to_string(fd::board::kGlBoard) != bd)
         init_fail(gp::kErrSetup, "FUNEOS_GL_BOARD %s, want %u", bd ? bd : "unset", fd::board::kGlBoard);
     gl_preflight();
-    if (const char* m = getenv("FUNEOS_GL_SIM_LATE")) {
-        int f = open(m, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-        if (f >= 0) {
-            close(f);
-            say("gpusim: late start, no HELLO");
-            for (;;)
-                poll(nullptr, 0, -1);
-        }
-    }
     static Gpu g;
     up(g);
     gp::Hello h;

@@ -35,8 +35,7 @@ struct GpuWrite {
 
 struct GpuStats {
     bool up = false, gone = false;
-    uint32_t frames = 0, wins = 0, flips = 0, drops = 0, skips = 0, late = 0, hung = 0, exits = 0, retries = 0,
-             caps = 0, flats = 0;
+    uint32_t frames = 0, wins = 0, flips = 0, drops = 0, skips = 0, late = 0, hung = 0, exits = 0, caps = 0, flats = 0;
     uint64_t upload = 0;
     uint32_t mixed = 0, guard = 0;
     int fences = 0, ready = 0, import_errno = 0;

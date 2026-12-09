@@ -669,8 +669,6 @@ constexpr bool kGpuSet =
     std::is_same_v<decltype(std::declval<const P&>().gpu_after()), bool> &&
     std::is_same_v<decltype(std::declval<P&>().gpu_resync()), void> &&
     std::is_same_v<decltype(std::declval<P&>().gpu_files()), void> &&
-    std::is_same_v<decltype(std::declval<P&>().gpu_retry(int64_t{}, true)), void> &&
-    std::is_same_v<decltype(std::declval<const P&>().gpu_retry_at(true)), int64_t> &&
     std::is_same_v<decltype(std::declval<P&>().gpu_present(std::declval<const GlFrameCmd&>(),
                                                            std::declval<uint32_t&>())),
                    GpuPost> &&
@@ -752,8 +750,6 @@ namespace fd {
 inline bool GpuDevice::gpu_poll(std::vector<pollfd>& f, int64_t& d)
 {
     GlClient* g = glp_.load(std::memory_order_acquire);
-    if (g && gpu_park_.load(std::memory_order_acquire))
-        g = nullptr;
     if (!g)
         return false;
     g->poll_fds(f);

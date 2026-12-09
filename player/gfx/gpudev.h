@@ -85,8 +85,6 @@ public:
     bool gpu_after() const;
     void gpu_resync();
     void gpu_files();
-    void gpu_retry(int64_t now, bool idle);
-    int64_t gpu_retry_at(bool idle) const;
     GpuPost gpu_present(const GlFrameCmd& cmd, uint32_t& seq);
     GpuPost gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_t& seq);
     GpuPost gpu_spans_only(uint32_t& seq);
@@ -207,9 +205,6 @@ private:
     std::atomic<bool> gpu_up_{false};
     std::atomic<uint32_t> lost_gen_{0};
     bool gpu_gone_ = false, gpu_imported_ = false, gpu_keep_ = false;
-    int64_t gpu_retry_at_ = -1;
-    bool gpu_retry_wait_ = false, gpu_prepped_ = false;
-    std::atomic<bool> gpu_park_{false};
     GpuStats gstats_;
     uint32_t gpu_seq_ = 0, flat_seq_ = 0;
     bool gscope_ = false, gafter_ = false, mixed_said_ = false;

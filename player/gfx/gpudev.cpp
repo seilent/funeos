@@ -350,17 +350,6 @@ void GpuDevice::gpu_service()
         if (s.scan_waiter())
             wake = true;
         s.scan_notify();
-        if (board::kGlLoss != board::GlLoss::End && gpu_retry_wait_ && !gpu_park_.load(std::memory_order_relaxed)) {
-            if (g.hung()) {
-                gpu_retry_wait_ = false;
-                fprintf(stderr, "funeos: gl no retry, the helper was not reaped\n");
-            } else if (g.reaped() || g.pid() <= 0) {
-                gpu_retry_wait_ = false;
-                gpu_retry_at_ = now_ns() + g.config().retry_ns[gstats_.retries];
-                gpu_park_.store(true, std::memory_order_release);
-                wake = true;
-            }
-        }
     }
     if (wake)
         s.scan_event();
@@ -454,71 +443,6 @@ void GpuDevice::gpu_lost(const GlClient& g)
             return;
         if (g.terminal())
             fprintf(stderr, "funeos: gl helper proto mismatch, CPU for the session\n");
-        else if (gstats_.retries < g.config().retry_ns.size())
-            gpu_retry_wait_ = true;
-        else
-            fprintf(stderr, "funeos: gl gave up after %u retries, CPU for the session\n", gstats_.retries);
-    }
-}
-
-void GpuDevice::gpu_retry(int64_t now, bool idle)
-{
-    if constexpr (board::kGlLoss != board::GlLoss::End) {
-        Presenter& s = static_cast<Presenter&>(*this);
-        {
-            auto lk = s.scan_lock();
-            if (!gl_ || gpu_retry_at_ < 0 || now < gpu_retry_at_)
-                return;
-            if (!gpu_prepped_ && !idle && now < gpu_retry_at_ + gl_->config().retry_wait_ns)
-                return;
-        }
-        size_t of = gl_->config().retry_ns.size();
-        if (!gpu_prepped_) {
-            if (!gl_->retry_prep()) {
-                auto lk = s.scan_lock();
-                gpu_retry_at_ = -1;
-                fprintf(stderr, "funeos: gl retry %u of %zu not possible: %s, CPU for the session\n",
-                        gstats_.retries + 1, of, gl_->why().c_str());
-                return;
-            }
-            auto lk = s.scan_lock();
-            gpu_prepped_ = true;
-        }
-        if (!gl_->retry_ready())
-            return;
-        uint32_t n = 0;
-        {
-            auto lk = s.scan_lock();
-            gpu_retry_at_ = -1;
-            gpu_prepped_ = false;
-            n = ++gstats_.retries;
-        }
-        if (!gl_->retry()) {
-            fprintf(stderr, "funeos: gl retry %u of %zu refused: %s, CPU for the session\n", n, of, gl_->why().c_str());
-            return;
-        }
-        fprintf(stderr, "funeos: gl retry %u of %zu after a failed start, helper %d\n", n, of, (int)gl_->pid());
-        {
-            auto lk = s.scan_lock();
-            gpu_gone_ = false;
-            gpu_imported_ = false;
-        }
-        gpu_park_.store(false, std::memory_order_release);
-        s.scan_wake();
-    }
-}
-
-int64_t GpuDevice::gpu_retry_at(bool idle) const
-{
-    if constexpr (board::kGlLoss == board::GlLoss::End) {
-        return -1;
-    } else {
-        auto lk = static_cast<const Presenter&>(*this).scan_lock();
-        if (gpu_retry_at_ < 0 || !gl_)
-            return -1;
-        if (gpu_prepped_)
-            return now_ns() + 2000000;
-        return idle ? gpu_retry_at_ : gpu_retry_at_ + gl_->config().retry_wait_ns;
     }
 }
 
@@ -809,7 +733,7 @@ bool GpuDevice::gpu_off() const
     auto lk = static_cast<const Presenter&>(*this).scan_lock();
     if (!gl_)
         return !gpu_off_.empty();
-    return gpu_gone_ && !gpu_up_ && !gpu_retry_wait_ && gpu_retry_at_ < 0;
+    return gpu_gone_ && !gpu_up_;
 }
 
 GpuStats GpuDevice::gpu_stats() const

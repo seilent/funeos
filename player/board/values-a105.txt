@@ -293,7 +293,6 @@ trait kGpuPaintTick 552960
 trait kGpuBeginMs 50
 trait kGpuHolds 3
 trait kGpuPoolKb 163840
-trait kGlRetryNs {10000000000,20000000000,40000000000}
 trait kGlRoutes {CpuFrame,CpuSession,CpuRun,CpuRun,CpuFrame,CpuRun,CpuFrame,LastWhole}
 trait kGlLoss Cpu
 trait kGlNeed 3

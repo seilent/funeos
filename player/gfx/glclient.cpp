@@ -442,7 +442,7 @@ void GlClient::flush_files()
     wcv_.wait(l, [this] { return want_pend_ < 0 && want_fail_.empty() && !wbusy_; });
 }
 
-bool GlClient::start(bool pend_written)
+bool GlClient::start()
 {
     if (state_ != GlState::Off)
         return false;
@@ -479,7 +479,7 @@ bool GlClient::start(bool pend_written)
             unlink(hang_path().c_str());
             touched = true;
         }
-        if (!pend_written && exists(pend_path())) {
+        if (exists(pend_path())) {
             std::string id = first_line(pend_path());
             std::string why = id == boot ? "" : id == hang_boot ? "a hang its gpu.hang holds" : exempt(id);
             if (id != boot && why.empty()) {
@@ -544,9 +544,7 @@ bool GlClient::start(bool pend_written)
         return refuse(sz);
     }
     if constexpr (board::kGlLoss != board::GlLoss::End) {
-        if (pend_written) {
-            pend_on_ = true;
-        } else if (!write_pend()) {
+        if (!write_pend()) {
             std::string e = strerror(errno);
             ::close(exe);
             ::close(log);
@@ -629,45 +627,6 @@ bool GlClient::start(bool pend_written)
     init_at_ = t + cfg_.init_ns;
     state_ = GlState::Starting;
     return true;
-}
-
-bool GlClient::retry_prep()
-{
-    if constexpr (board::kGlLoss == board::GlLoss::End) {
-        return false;
-    } else {
-        if (state_ != GlState::Gone || fault_ != GlFault::Init || terminal_ || sock_ >= 0 || (pid_ > 0 && !reaped_))
-            return false;
-        files();
-        {
-            std::unique_lock<std::mutex> l(wmu_);
-            pend_on_ = true;
-            want_locked(1, "");
-        }
-        prepped_ = true;
-        return true;
-    }
-}
-
-bool GlClient::retry_ready()
-{
-    if (!cfg_.writer)
-        return true;
-    std::lock_guard<std::mutex> l(wmu_);
-    return want_pend_ < 0 && want_fail_.empty() && !wbusy_;
-}
-
-bool GlClient::retry()
-{
-    if (!prepped_)
-        return false;
-    prepped_ = false;
-    state_ = GlState::Off;
-    if (start(true))
-        return true;
-    pend_drop_ = true;
-    files();
-    return false;
 }
 
 bool GlClient::send(const void* m, size_t n, int fd)

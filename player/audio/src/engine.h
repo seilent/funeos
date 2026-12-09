@@ -441,6 +441,10 @@ public:
     void set_balance(int half_db);
     void set_jack(bool in);
     void set_jack(JackRead r);
+    bool jack_in() const
+    {
+        return !jack_out_.load(std::memory_order_acquire) && !jack_grace_.load(std::memory_order_acquire);
+    }
     void set_run_ahead_ms(uint32_t ms) { run_ahead_ms_ = ms; }
     void set_eq(EqSet* set, EqOut out = EqOut::Dac);
     void gate_dac_eq(bool on);

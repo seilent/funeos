@@ -231,6 +231,7 @@ void BtLink::end_live(bool pause_phone, const char* why, int64_t now, bool reope
     live_path_.clear();
     sent_delay_ = UINT32_MAX;
     gap_at_ = -1;
+    jack_park_ = -1;
 }
 
 bool BtLink::pcm_running(const std::string& path) const
@@ -666,6 +667,8 @@ int64_t BtLink::next_at(int64_t now) const
     take(reattach_until_);
     take(abs_hold_until_);
     take(retry_at_);
+    if (jack_park_ >= 0)
+        take(jack_park_ + kBtJackParkMs);
     if (route_wait_ >= 0 && player_->eq_ready_for(int(fa::EqOut::Pipe), pcm_address(src_path_)))
         take(now);
     if (abs_pending_ && !src_path_.empty() && pipe_)
@@ -714,9 +717,11 @@ void BtLink::poll(int64_t now)
             } else if ((player_ && player_->playing()) || engine_->live_owner())
                 engine_->resume();
             stale_loss_ = false;
-        } else if (((w & 0xff) == fa::LostStuck || (w & 0xff) == fa::LostOpen) && !live_path_.empty() &&
-                   engine_->loss_token() == live_token_) {
-            const char* why = (w & 0xff) == fa::LostStuck ? "output stuck" : "output open failed";
+        } else if (((w & 0xff) == fa::LostStuck || (w & 0xff) == fa::LostOpen || (w & 0xff) == fa::LostAhead) &&
+                   !live_path_.empty() && engine_->loss_token() == live_token_) {
+            const char* why = (w & 0xff) == fa::LostStuck  ? "output stuck"
+                              : (w & 0xff) == fa::LostOpen ? "output open failed"
+                                                           : "output ran ahead";
             std::string phone = phone_of(live_path_);
             bool spent = phone == lost_.phone;
             lost_ = PhoneNote{phone, status_of(phone), false};
@@ -727,7 +732,23 @@ void BtLink::poll(int64_t now)
                        "plays and pauses, or reconnects\n",
                        (long long)now, why);
             }
+        } else if (board::kPcmNeedsJack && ((w & 0xff) == fa::LostJackOut || (w & 0xff) == fa::LostJackUnknown) &&
+                   !live_path_.empty() && engine_->loss_token() == live_token_) {
+            jack_park_ = now;
+            jack_word_ = w;
+            printf("funeos: bluetooth receive parked at %lld ms, %s, waits %lld ms for the jack\n", (long long)now,
+                   fa::lost_why_name(w & 0xff), (long long)kBtJackParkMs);
         }
+    }
+    if (jack_park_ >= 0 &&
+        (live_path_.empty() || engine_->loss_word() != jack_word_ || engine_->live_owner() != live_token_))
+        jack_park_ = -1;
+    if (jack_park_ >= 0 && engine_->jack_in() && !(player_ && player_->live_taken(live_token_))) {
+        jack_park_ = -1;
+        log_info("funeos: bluetooth receive resumed at %lld ms, jack in\n", (long long)now);
+        engine_->resume();
+    } else if (jack_park_ >= 0 && now - jack_park_ >= kBtJackParkMs) {
+        end_live(true, "output parked with no jack", now, false, true);
     }
     if (route_wait_ >= 0 && src_path_.empty())
         drop_wait();

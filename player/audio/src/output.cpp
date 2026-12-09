@@ -2597,8 +2597,8 @@ void Engine::output_loop()
             loss_post(why, true, tok);
     };
 
-    auto sink_lost = [&](uint32_t why) {
-        uint32_t tok = live ? live_tok : 0;
+    auto sink_lost = [&](uint32_t why, const RecHeader* at = nullptr) {
+        uint32_t tok = at ? ((at->fmt.pad & kLiveFlag) && at->gen == tok_gen ? tok_val : 0) : live ? live_tok : 0;
         do_pause(false);
         loss_post(why, true, tok);
     };
@@ -3625,7 +3625,7 @@ void Engine::output_loop()
                 out_w_.wait_deadline(WakeCmd, jack_wait_until, jack_ready);
                 continue;
             }
-            sink_lost(jack_why());
+            sink_lost(jack_why(), r);
             continue;
         }
         jack_wait_until = 0;

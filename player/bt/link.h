@@ -37,6 +37,7 @@ constexpr int kBtAbsHoldSteps = 24;
 constexpr int64_t kBtAbsPollMs = 250;
 constexpr int kBtReopens = 3;
 constexpr int64_t kBtReopenWindowMs = 30000;
+constexpr int64_t kBtJackParkMs = 30000;
 constexpr int64_t kBtBusyRetryMs[] = {100, 300, 1000};
 constexpr int64_t kBtGapWindowMs = 10000;
 constexpr int64_t kBtSeekCheckMs = 500;
@@ -118,6 +119,8 @@ private:
     std::string refused_;
     fa::PipeTarget kept_;
     int64_t reattach_until_ = -1, abs_hold_until_ = -1, paused_at_ = -1, retry_at_ = -1, route_wait_ = -1, gap_at_ = -1;
+    int64_t jack_park_ = -1;
+    uint32_t jack_word_ = 0;
     int retries_ = 0;
     std::vector<std::pair<std::string, int64_t>> reopens_;
     bool abs_pending_ = false, held_ = false, stale_loss_ = false;

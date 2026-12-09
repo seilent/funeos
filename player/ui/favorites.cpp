@@ -48,6 +48,7 @@ void Favorites::loaded(int status, const std::vector<uint8_t>& raw, unsigned lef
     }
     failed_ = false;
     d_.doc = status > 0 ? m3u_parse(raw, d_.dir, root_) : M3u{};
+    list_logged(*logged_, m3u_rows(d_.doc));
     ready_ = true;
     adopted_ = status == 2;
     if (persist_ && status == 2)
@@ -65,9 +66,13 @@ uint64_t Favorites::save()
 {
     if (!persist_)
         return 0;
-    uint64_t seq = persist_->write(file(), m3u_bytes(d_.doc), adopted_ ? file() + ".new" : "", 0644,
-                                   WriteForm::Synced);
+    std::vector<uint8_t> bytes = m3u_bytes(d_.doc);
+    uint32_t crc = crc32(bytes.data(), bytes.size());
+    uint64_t size = bytes.size();
+    uint64_t seq = persist_->write(file(), std::move(bytes), adopted_ ? file() + ".new" : "", 0644, WriteForm::Synced);
     waits_.add(seq, kFavoritesFile);
+    std::vector<std::string> rows = m3u_rows(d_.doc);
+    log_list(persist_, log_, file(), kFavoritesFile, logged_, std::move(rows), false, "", crc, size);
     return seq;
 }
 

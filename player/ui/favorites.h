@@ -11,11 +11,13 @@
 namespace fd {
 
 class ArtService;
+class ChgLog;
 class Persist;
 
 class Favorites {
 public:
     void attach(Persist* p, const std::string& root, const std::string& data_dir);
+    void set_log(ChgLog* l) { log_ = l; }
     void attach_card(const std::string& dir)
     {
         data_ = dir;
@@ -52,12 +54,14 @@ private:
     uint64_t save();
 
     Persist* persist_ = nullptr;
+    ChgLog* log_ = nullptr;
     ArtService* art_ = nullptr;
     std::string root_, data_;
     std::shared_ptr<const Snapshot> snap_;
     std::vector<std::string> not_read_;
     ListDoc d_;
     std::vector<uint32_t> sorted_;
+    std::shared_ptr<ListLog> logged_ = std::make_shared<ListLog>();
     ListWaits waits_;
     bool ready_ = false, failed_ = false, adopted_ = false;
     int waiting_ = 0;

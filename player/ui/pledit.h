@@ -12,11 +12,22 @@
 
 namespace fd {
 
+class ChgLog;
 class Persist;
 
 constexpr size_t kListReadMax = 1048576;
 
+struct ListLog {
+    std::mutex mu;
+    std::vector<std::string> rows;
+    uint32_t queued = 0;
+};
+
 size_t m3u_size(const M3u& m);
+void list_logged(ListLog& st, std::vector<std::string> rows);
+void log_list(Persist* p, ChgLog* log, const std::string& path, const std::string& list, std::shared_ptr<ListLog> st,
+              std::vector<std::string> now, bool gone, const std::string& from = "", uint32_t crc = 0,
+              uint64_t size = 0);
 size_t list_add_bytes(const ListDoc& d, const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique);
 
 struct ListWait {
@@ -61,6 +72,7 @@ class PlaylistEdits {
 public:
     void attach(Persist* p, const std::string& root, const std::string& data_dir);
     void attach_card(const std::string& dir);
+    void set_log(ChgLog* l) { log_ = l; }
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
     void reread();
     uint32_t relink(const std::vector<M3uMove>& moved, bool fold);
@@ -94,6 +106,7 @@ private:
         ListDoc d;
         bool adopted = false, gone = false, dirty = false;
         uint64_t moving = 0;
+        std::shared_ptr<ListLog> logged = std::make_shared<ListLog>();
     };
     struct Move {
         uint64_t seq = 0;
@@ -109,6 +122,7 @@ private:
     void settle(Edit& e);
 
     Persist* persist_ = nullptr;
+    ChgLog* log_ = nullptr;
     std::string root_, data_;
     std::shared_ptr<const Snapshot> snap_;
     std::vector<std::string> not_read_;

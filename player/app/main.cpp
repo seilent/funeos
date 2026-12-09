@@ -13638,6 +13638,7 @@ int main(int argc, char** argv)
     }
     Favorites favs;
     favs.attach(&persist, dirs.root, dirs.data);
+    favs.set_log(&ident.log());
     if (sys)
         favs.attach_card("");
     app.set_favorites(&favs);
@@ -13678,6 +13679,7 @@ int main(int argc, char** argv)
     app.eq_store().attach(&persist, dirs.data, dirs.root);
     rd.eq = &app.eq_store();
     app.playlist_edits().attach(&persist, dirs.root, dirs.data);
+    app.playlist_edits().set_log(&ident.log());
     if (sys)
         app.playlist_edits().attach_card("");
     rd.edits = &app.playlist_edits();

@@ -10,6 +10,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include "../lib/chglog.h"
 #include "../lib/persist.h"
 #include "../lib/section.h"
 #include "../lib/util.h"
@@ -46,6 +47,73 @@ bool playlist_name_ok(const std::string& n)
              stem[3] <= '9');
 }
 
+}
+
+void list_logged(ListLog& st, std::vector<std::string> rows)
+{
+    std::lock_guard<std::mutex> l(st.mu);
+    if (!st.queued)
+        st.rows = std::move(rows);
+}
+
+void log_list(Persist* p, ChgLog* log, const std::string& path, const std::string& list, std::shared_ptr<ListLog> st,
+              std::vector<std::string> now, bool gone, const std::string& from, uint32_t crc, uint64_t size)
+{
+    uint64_t card = log ? log->card() : 0;
+    if (!card || !p || !st)
+        return;
+    {
+        std::lock_guard<std::mutex> l(st->mu);
+        st->queued++;
+    }
+    p->call(
+        path,
+        [log, card, path, list, st, now = std::move(now), gone, from, crc, size]() mutable {
+            auto done = [&st](const std::vector<std::string>* took) {
+                std::lock_guard<std::mutex> l(st->mu);
+                st->queued--;
+                if (took)
+                    st->rows = *took;
+            };
+            struct stat fs;
+            std::vector<uint8_t> b;
+            if ((from.empty() && gone && (lstat(path.c_str(), &fs) == 0 || errno != ENOENT)) ||
+                (from.empty() && !gone &&
+                 (!read_file(path, b, size + 1) || b.size() != size || crc32(b.data(), b.size()) != crc))) {
+                done(nullptr);
+                return;
+            }
+            std::vector<std::string> was;
+            {
+                std::lock_guard<std::mutex> l(st->mu);
+                if (from.empty() || gone)
+                    was = st->rows;
+                else
+                    now = st->rows;
+            }
+            LogProv pv;
+            pv.by_kind = LogBy::Unit;
+            uint64_t key = hash64(list);
+            LogRec cur;
+            LogEntry e;
+            bool live = log->find(card, LogKind::Playlist, key, cur) && !cur.tomb && log_parse(cur.entry, e) &&
+                        !(e.item.flags & kLogGone);
+            bool ok = true;
+            if (gone == live || !from.empty()) {
+                LogItem it;
+                it.name = list;
+                it.flags = (uint8_t)((gone ? kLogGone : 0) | (from.empty() ? 0 : kLogMoved));
+                it.moved = from.empty() ? 0 : hash64(from);
+                LogPut r = log->change(card, LogKind::Playlist, key, it, pv);
+                ok = r == LogPut::Stored || r == LogPut::Older;
+            }
+            ok = log->rows(card, list, was, now, pv) && ok;
+            done(ok && from.empty() ? &now : nullptr);
+        },
+        [st] {
+            std::lock_guard<std::mutex> l(st->mu);
+            st->queued--;
+        });
 }
 
 size_t m3u_size(const M3u& m)
@@ -263,6 +331,7 @@ bool PlaylistEdits::fill(Edit& e)
     e.adopted = status == 2;
     e.d.doc = status > 0 ? m3u_parse(raw, e.d.dir, root_) : M3u{};
     e.d.resolve(snap_.get(), data_, not_read_);
+    list_logged(*e.logged, m3u_rows(e.d.doc));
     return true;
 }
 
@@ -292,9 +361,14 @@ uint64_t PlaylistEdits::save(Edit& e)
     if (!persist_ || e.moving)
         return 0;
     std::string file = root_ + "/" + e.d.list.source;
-    uint64_t seq = persist_->write(file, m3u_bytes(e.d.doc), e.adopted ? file + ".new" : "", 0644,
+    std::vector<uint8_t> bytes = m3u_bytes(e.d.doc);
+    uint32_t crc = crc32(bytes.data(), bytes.size());
+    uint64_t size = bytes.size();
+    uint64_t seq = persist_->write(file, std::move(bytes), e.adopted ? file + ".new" : "", 0644,
                                    WriteForm::Synced);
     waits_.add(seq, m3u_fold(e.d.list.source));
+    std::vector<std::string> rows = m3u_rows(e.d.doc);
+    log_list(persist_, log_, file, e.d.list.source, e.logged, std::move(rows), false, "", crc, size);
     if (e.adopted) {
         persist_->remove(file + ".tmp", file);
         persist_->remove(file + ".new", file);
@@ -417,6 +491,9 @@ bool PlaylistEdits::drop(const std::string& source, bool unlink_file)
     rev_++;
     if (!e.moving && unlink_file)
         unlink(e);
+    if (!e.moving) {
+        log_list(persist_, log_, root_ + "/" + source, e.d.list.source, e.logged, {}, true);
+    }
     return true;
 }
 
@@ -462,10 +539,12 @@ void PlaylistEdits::unlink(const Edit& e)
 void PlaylistEdits::settle(Edit& e)
 {
     bool dirty = std::exchange(e.dirty, false);
-    if (e.gone)
+    if (e.gone) {
         unlink(e);
-    else if (dirty)
+        log_list(persist_, log_, root_ + "/" + e.d.list.source, e.d.list.source, e.logged, {}, true);
+    } else if (dirty) {
         save(e);
+    }
 }
 
 std::string PlaylistEdits::rename_refusal(const PlaylistSet* shown, const std::string& source,
@@ -558,6 +637,8 @@ std::vector<PlRenamed> PlaylistEdits::take_renamed()
             d.adopted = b.at == MoveAt::Tmp;
             if (left != at)
                 waits_.rekey(left, at);
+            log_list(persist_, log_, root_ + "/" + m.from, m.from, d.logged, {}, true, m.from);
+            log_list(persist_, log_, root_ + "/" + m.to, m.to, d.logged, {}, false, m.from);
             settle(d);
         } else {
             Edit back = std::move(d);

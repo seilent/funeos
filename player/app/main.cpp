@@ -13191,6 +13191,10 @@ int main(int argc, char** argv)
     if constexpr (board::kHosted)
         if (!mount_watch.out())
             watch_library();
+    ident.log().unit_ready = [&ident, data = dirs.data] {
+        eq_finds(ident.log(), data);
+        settings_finds(ident.log(), data + "/settings.ini");
+    };
     ident.wire(library, persist, dirs.data, &net_clock);
     art.set_log(&ident.log());
     ident.log().lrc_moved = [&art](uint64_t card, const std::vector<std::pair<std::string, std::string>>& m) {
@@ -13348,6 +13352,7 @@ int main(int argc, char** argv)
         rd.hold_engine();
     Marks marks;
     marks.attach(&persist, dirs.data);
+    marks.set_log(&ident.log());
     if (sys)
         marks.attach_card("");
     else
@@ -13677,6 +13682,7 @@ int main(int argc, char** argv)
     if (host_power)
         app.set_powered(host_power->powered());
     app.eq_store().attach(&persist, dirs.data, dirs.root);
+    app.eq_store().set_log(&ident.log());
     rd.eq = &app.eq_store();
     app.playlist_edits().attach(&persist, dirs.root, dirs.data);
     app.playlist_edits().set_log(&ident.log());
@@ -13841,6 +13847,7 @@ int main(int argc, char** argv)
         app.set_mount_seq([&library] { return library.mount_seq(); });
     }
     app.set_persist(&persist);
+    app.set_log(&ident.log());
     app.set_play_log(&playlog);
     app.set_card_log(&cardlog);
     app.set_clock([] { return (int64_t)time(nullptr); },

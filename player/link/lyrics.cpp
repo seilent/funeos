@@ -347,7 +347,7 @@ void LinkServer::lyrics_done(LrcDone& d, int64_t now)
         if (std::shared_ptr<const Snapshot> snap = app_.link_snapshot()) {
             uint32_t t = link_tracks(*snap, {d.asked[0]})[0];
             if (t != kNone)
-                app_.set_lyric_offset(t, 0, true, now);
+                app_.set_lyric_offset(t, 0, true, now, d.by);
         }
     if (lyr_rev_ == snap_rev()) {
         if (d.code == LrcCode::Ok)
@@ -658,7 +658,9 @@ void LinkServer::lyr_offset(Peer& p, LinkCommand& c, int64_t now)
         return;
     }
     if (set)
-        app_.set_lyric_offset(t, (int32_t)ms, true, now);
+        app_.set_lyric_offset(
+            t, (int32_t)ms, true, now,
+            p.cls == LinkClass::dev ? LogBy::Dev : p.cls == LinkClass::bt ? LogBy::Phone : LogBy::Unit);
     LinkWriter w;
     if (int32_t v = app_.lyric_offset(snap->track(t).id))
         w.i32(proto::tag::LYR_OFFSET_reply::ms, v);

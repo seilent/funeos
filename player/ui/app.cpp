@@ -21,6 +21,7 @@
 #include "../core/rand.h"
 #include "../gfx/png.h"
 #include "../gfx/wrap.h"
+#include "../lib/chglog.h"
 #include "../lib/library.h"
 #include "../lib/persist.h"
 #include "../lib/playlists.h"
@@ -8713,7 +8714,7 @@ uint64_t App::lyrics_id() const
     return lib && lyrics_.track < lib->tracks() ? lib->track(lyrics_.track).id : 0;
 }
 
-void App::set_lyric_offset(uint32_t t, int32_t ms, bool link, int64_t now)
+void App::set_lyric_offset(uint32_t t, int32_t ms, bool link, int64_t now, LogBy by)
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     if (!marks_ || !lib || t >= lib->tracks())
@@ -8724,7 +8725,7 @@ void App::set_lyric_offset(uint32_t t, int32_t ms, bool link, int64_t now)
         lyr_field_.set_external(ms);
         over_dirty_ = true;
     }
-    bool changed = marks_->set_lyric_offset(id, ms, !link);
+    bool changed = marks_->set_lyric_offset(id, ms, !link, by);
     if (!changed && !draft)
         return;
     if (changed && link)
@@ -15454,13 +15455,35 @@ void App::eq_changed(int64_t now)
         p.eq_on[o] = eqs_.on(o);
     }
     if (p != prefs()) {
-        apply_prefs(p, now);
+        apply_prefs(p, now, eqs_.by());
         settings_.set_prefs(p, now);
     }
     apply_eq();
 }
 
-void App::apply_prefs(const Prefs& in, int64_t now)
+void App::log_prefs(const Prefs& was, const Prefs& now, LogBy by)
+{
+    if (!log_ || !persist_)
+        return;
+    ChgLog* log = log_;
+    std::string data = eqs_.data_dir();
+    persist_->call([log, was, now, by, data] {
+        std::map<std::string, std::string> a = ini_map(prefs_text(was)), b = ini_map(prefs_text(now));
+        LogProv pv;
+        pv.by_kind = by;
+        for (const auto& kv : b) {
+            auto o = a.find(kv.first);
+            if (!sync_setting(kv.first) || (o != a.end() && o->second == kv.second))
+                continue;
+            LogItem it;
+            it.name = kv.first;
+            it.value = sync_value(kv.first, kv.second, data);
+            log->change(0, LogKind::Setting, hash64(kv.first), it, pv);
+        }
+    });
+}
+
+void App::apply_prefs(const Prefs& in, int64_t now, LogBy by)
 {
     Prefs p = in;
     if (p.usb_mode == UsbMode::Audio)
@@ -15480,6 +15503,8 @@ void App::apply_prefs(const Prefs& in, int64_t now)
         newest_jack_ = !bt_sending_ && !bt_holding_;
     if (p != prefs())
         prefs_rev_++;
+    if (p != prefs() && by != kPrefsApplied)
+        log_prefs(prefs(), p, by);
     if (cardlog_ && p.companion_phone != prefs().companion_phone)
         cardlog_->set_comp(0);
     if (prefs_)
@@ -15678,7 +15703,7 @@ void App::debug_tick(int64_t now)
         fprintf(stderr, "funeos: usb debug off not saved\n");
         Prefs p = prefs();
         p.usb_debug = true;
-        apply_prefs(p, now);
+        apply_prefs(p, now, kPrefsApplied);
         settings_.set_prefs(p, now);
         return;
     }
@@ -43355,6 +43380,7 @@ void App::apply_library(int64_t now)
     lib_card_ = sys_ ? sys_->card_id() : "";
     lib_ready_ = !pending_card_.gen || pending_card_.indexed;
     if (marks_) {
+        marks_->set_library(pending_);
         marks_->move_albums(pending_moves_);
         marks_->move_ids(pending_ids_);
         if (!pending_card_.gen || pending_card_.scanned)
@@ -43384,7 +43410,7 @@ void App::apply_library(int64_t now)
     rebuild_quickplay();
     if (marks_ && hub_.library()->tracks() > 0 && (!pending_card_.gen || pending_card_.scanned))
         for (Pin pin : unpinned(was.get()))
-            marks_->pin(pin.kind, pin.key, false);
+            marks_->drop_pin(pin.kind, pin.key);
     page_full_ = true;
     if (!delete_exits_.empty())
         delete_exits(now);

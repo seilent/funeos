@@ -10,11 +10,13 @@
 #include <dirent.h>
 #include <iterator>
 #include <pthread.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <unordered_set>
 
 #include "../board/board.h"
 #include "../core/log.h"
+#include "../lib/chglog.h"
 #include "../lib/persist.h"
 #include "../lib/scan.h"
 #include "../lib/util.h"
@@ -24,6 +26,8 @@
 namespace fd {
 
 namespace {
+
+bool eq_logged(const std::string& rel) { return rel != "eqear.ini" && rel.compare(0, 7, "eq-ear/") != 0; }
 
 bool refuse(EqRefusal* why, EqRefusal r)
 {
@@ -622,6 +626,127 @@ bool eq_parse_graphic(const std::string& text, int out[fa::kEqStageBands])
     return true;
 }
 
+uint64_t EqStore::put_file(const std::string& path, std::vector<uint8_t> b, LogBy by)
+{
+    uint64_t size = b.size();
+    uint32_t crc = crc32(b.data(), b.size());
+    uint64_t seq = persist_->write(path, std::move(b), "", board::kDataMode);
+    log_file(path, false, size, crc, by);
+    return seq;
+}
+
+uint64_t EqStore::drop_file(const std::string& path, const std::string& keep, LogBy by)
+{
+    uint64_t seq = persist_->remove(path, keep);
+    log_file(path, true, 0, 0, by);
+    return seq;
+}
+
+void EqStore::log_file(const std::string& path, bool gone, uint64_t size, uint32_t crc, LogBy by)
+{
+    if (!log_ || path.compare(0, dir_.size() + 1, dir_ + "/") != 0 || !eq_logged(path.substr(dir_.size() + 1)))
+        return;
+    LogItem it;
+    it.name = path.substr(dir_.size() + 1);
+    it.flags = gone ? kLogGone : 0;
+    it.size = size;
+    it.crc = crc;
+    LogKind kind = it.name.compare(0, 3, "eq/") == 0 ? LogKind::Preset : LogKind::EqFile;
+    ChgLog* log = log_;
+    persist_->call(path, [log, kind, it, path, by, gone] {
+        struct stat st;
+        std::vector<uint8_t> b;
+        if (gone) {
+            LogRec cur;
+            LogEntry e;
+            if (lstat(path.c_str(), &st) == 0 || errno != ENOENT || !log->find(0, kind, hash64(it.name), cur) ||
+                cur.tomb || !log_parse(cur.entry, e) || (e.item.flags & kLogGone))
+                return;
+        } else if (!read_file(path, b, it.size + 1) || b.size() != it.size || crc32(b.data(), b.size()) != it.crc) {
+            return;
+        }
+        LogProv pv;
+        pv.by_kind = by;
+        log->change(0, kind, hash64(it.name), it, pv);
+    }, {});
+}
+
+void eq_finds(ChgLog& log, const std::string& data_dir)
+{
+    std::vector<std::pair<LogKind, std::string>> files;
+    bool listed[2] = {true, true}, compared[2] = {true, true};
+    auto at = [](LogKind kind) { return kind == LogKind::Preset ? 0 : 1; };
+    auto list = [&](LogKind kind, const std::string& rel, bool top) {
+        DIR* d = opendir((data_dir + (rel.empty() ? "" : "/" + rel)).c_str());
+        if (!d) {
+            if (errno != ENOENT)
+                listed[at(kind)] = false;
+            return;
+        }
+        errno = 0;
+        while (dirent* e = readdir(d)) {
+            std::string n = e->d_name;
+            bool ini = n.size() > 4 && n.compare(n.size() - 4, 4, ".ini") == 0;
+            bool txt = n.size() > 4 && n.compare(n.size() - 4, 4, ".txt") == 0;
+            std::string r = rel.empty() ? n : rel + "/" + n;
+            bool want = top ? n.compare(0, 2, "eq") == 0 && ini : ini || (txt && kind == LogKind::Preset);
+            if (n[0] == '.' || !want || !eq_logged(r))
+                continue;
+            files.push_back({kind, r});
+            errno = 0;
+        }
+        if (errno)
+            listed[at(kind)] = false;
+        closedir(d);
+    };
+    list(LogKind::EqFile, "", true);
+    list(LogKind::Preset, "eq", false);
+    list(LogKind::Preset, "eq/graphic", false);
+    std::unordered_set<uint64_t> seen;
+    for (const auto& f : files) {
+        std::vector<uint8_t> b;
+        struct stat st;
+        std::string path = data_dir + "/" + f.second;
+        seen.insert(hash64(f.second));
+        if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || !read_file(path, b, 1u << 20)) {
+            compared[at(f.first)] = false;
+            continue;
+        }
+        LogItem it;
+        it.name = f.second;
+        it.size = b.size();
+        it.crc = crc32(b.data(), b.size());
+        it.mtime = st.st_mtime;
+        LogProv pv;
+        pv.at = (int64_t)st.st_mtime * 1000;
+        LogPut r = log.found(0, f.first, hash64(f.second), it, pv);
+        if (r == LogPut::Full || r == LogPut::NotReady)
+            compared[at(f.first)] = false;
+    }
+    for (LogKind kind : {LogKind::Preset, LogKind::EqFile}) {
+        if (!listed[at(kind)])
+            continue;
+        std::vector<LogRec> gone;
+        bool ok = log.scan(0, kind, [&](const LogRec& x) {
+            LogEntry e;
+            struct stat st;
+            if (!seen.count(x.key) && !x.tomb && log_parse(x.entry, e) && !(e.item.flags & kLogGone) &&
+                eq_logged(e.item.name) && lstat((data_dir + "/" + e.item.name).c_str(), &st) != 0 && errno == ENOENT)
+                gone.push_back(x);
+            return true;
+        });
+        LogItem it;
+        it.flags = kLogGone;
+        for (const LogRec& x : gone) {
+            LogPut r = log.found(0, kind, x.key, it, LogProv{}, &x);
+            if (r == LogPut::Full || r == LogPut::NotReady)
+                compared[at(kind)] = false;
+        }
+        if (ok && compared[at(kind)])
+            log.walked(kind);
+    }
+}
+
 void EqStore::attach(Persist* p, const std::string& data_dir, const std::string& root)
 {
     persist_ = p;
@@ -779,10 +904,8 @@ void EqStore::apply_ear(const std::string& name, const EqEar& e, int64_t now)
             bt_default_ = e;
             if (persist_) {
                 std::string a = eq_custom_text(e.custom), b = eq_graphic_text(e.gains);
-                persist_->write(dir_ + "/eq-ear-bluetooth.ini", std::vector<uint8_t>(a.begin(), a.end()), "",
-                                board::kDataMode);
-                persist_->write(dir_ + "/eq-graphic-ear-bluetooth.ini", std::vector<uint8_t>(b.begin(), b.end()), "",
-                                board::kDataMode);
+                put_file(dir_ + "/eq-ear-bluetooth.ini", std::vector<uint8_t>(a.begin(), a.end()));
+                put_file(dir_ + "/eq-graphic-ear-bluetooth.ini", std::vector<uint8_t>(b.begin(), b.end()));
             }
             if (following(bt))
                 put_ear(bt, e);
@@ -794,15 +917,14 @@ void EqStore::apply_ear(const std::string& name, const EqEar& e, int64_t now)
         owns_[name] = e;
         if (persist_) {
             std::string a = eq_custom_text(e.custom), b = eq_graphic_text(e.gains);
-            persist_->write(dir_ + "/eq-ear/" + name + ".ini", std::vector<uint8_t>(a.begin(), a.end()), "",
-                            board::kDataMode);
-            persist_->write(dir_ + "/eq-ear/" + name + "-graphic.ini", std::vector<uint8_t>(b.begin(), b.end()), "",
-                            board::kDataMode);
+            put_file(dir_ + "/eq-ear/" + name + ".ini", std::vector<uint8_t>(a.begin(), a.end()));
+            put_file(dir_ + "/eq-ear/" + name + "-graphic.ini", std::vector<uint8_t>(b.begin(), b.end()));
         }
     }
     if (slot >= 0) {
         put_ear(slot, e);
         dirty_[slot] = gdirty_[slot] = true;
+        dirty_by_[slot] = gdirty_by_[slot] = by_;
         changed_[slot] = gchanged_[slot] = now;
     }
     ear_changed(now);
@@ -891,13 +1013,13 @@ void EqStore::save_slot(int out)
         park(out, false, store_path(out), false);
     } else if (dirty_[out] && persist_) {
         std::string t = eq_custom_text(custom_[out]);
-        persist_->write(store_path(out), std::vector<uint8_t>(t.begin(), t.end()), "", board::kDataMode);
+        put_file(store_path(out), std::vector<uint8_t>(t.begin(), t.end()));
     }
     if (gdirty_[out] && persist_ && (keep_seq(out, true) || stashed(out, true))) {
         park(out, true, graphic_path(out), false);
     } else if (gdirty_[out] && persist_) {
         std::string t = eq_graphic_text(gains_[out]);
-        persist_->write(graphic_path(out), std::vector<uint8_t>(t.begin(), t.end()), "", board::kDataMode);
+        put_file(graphic_path(out), std::vector<uint8_t>(t.begin(), t.end()));
     }
     dirty_[out] = gdirty_[out] = false;
 }
@@ -936,6 +1058,7 @@ void EqStore::touch(int out, int64_t now)
     follow_ = false;
     ear_changed(now);
     dirty_[out] = gdirty_[out] = true;
+    dirty_by_[out] = gdirty_by_[out] = by_;
     changed_[out] = gchanged_[out] = now;
 }
 
@@ -950,7 +1073,7 @@ void EqStore::unfork(int64_t now)
         if (keep_seq(bt, g))
             park(bt, g, path, true);
         else
-            persist_->remove(path, dir_ + "/eq-ear");
+            drop_file(path, dir_ + "/eq-ear");
     }
     follow_ = true;
     put_ear(bt, bt_default_);
@@ -972,8 +1095,8 @@ void EqStore::forget_headset(const std::string& addr, int64_t now)
     unpark(dir_ + "/eq-ear/" + id + ".ini");
     unpark(dir_ + "/eq-ear/" + id + "-graphic.ini");
     if (persist_) {
-        persist_->remove(dir_ + "/eq-ear/" + id + ".ini", dir_ + "/eq-ear");
-        persist_->remove(dir_ + "/eq-ear/" + id + "-graphic.ini", dir_ + "/eq-ear");
+        drop_file(dir_ + "/eq-ear/" + id + ".ini", dir_ + "/eq-ear");
+        drop_file(dir_ + "/eq-ear/" + id + "-graphic.ini", dir_ + "/eq-ear");
     }
     ear_changed(now);
     rev_++;
@@ -1954,7 +2077,7 @@ void EqStore::store_preset(int out, bool g, const std::string& path, const std::
     auto was = pending_.find(path);
     if (was != pending_.end() && was->second.save)
         e.prior = std::make_shared<const Pending>(was->second);
-    e.seq = persist_ ? persist_->write(path, std::vector<uint8_t>(text.begin(), text.end()), "", board::kDataMode) : 0;
+    e.seq = persist_ ? put_file(path, std::vector<uint8_t>(text.begin(), text.end())) : 0;
     pending_[path] = e;
     merge();
     if (out < 0) {
@@ -2057,7 +2180,8 @@ bool EqStore::delete_preset(const std::string& path, int64_t now, EqRefusal* why
     auto was = pending_.find(path);
     if (was != pending_.end() && was->second.save)
         p.prior = std::make_shared<const Pending>(was->second);
-    p.seq = persist_ ? persist_->remove(path, g ? dir_ + "/eq/graphic" : dir_ + "/eq") : 0;
+    p.by = by_;
+    p.seq = persist_ ? drop_file(path, g ? dir_ + "/eq/graphic" : dir_ + "/eq") : 0;
     pending_[path] = p;
     merge();
     for (int o = 0; o < kEqSlots; o++) {
@@ -2324,8 +2448,9 @@ bool EqStore::rename_preset(const std::string& path, const std::string& name, in
     auto prev = pending_.find(to);
     if (prev != pending_.end() && prev->second.save)
         n.prior = std::make_shared<const Pending>(prev->second);
-    n.seq = persist_ ? persist_->write(to, std::vector<uint8_t>(text.begin(), text.end()), "", board::kDataMode) : 0;
+    n.seq = persist_ ? put_file(to, std::vector<uint8_t>(text.begin(), text.end())) : 0;
     old.wait = persist_ ? n.seq : 0;
+    old.by = by_;
     old.seq = persist_ ? UINT64_MAX : 0;
     pending_[to] = n;
     pending_[path] = old;
@@ -2392,6 +2517,7 @@ void EqStore::changed(int out, bool store, int64_t now)
         ear_changed(now);
     if (store) {
         dirty_[out] = true;
+        dirty_by_[out] = by_;
         changed_[out] = now;
     }
 }
@@ -2512,6 +2638,7 @@ void EqStore::undo_fork(int out, bool g, const EqProfileI& p, const int gains[fa
         gorigin_[out] = origin;
         stale_[out] = true;
         gdirty_[out] = true;
+        gdirty_by_[out] = by_;
         gchanged_[out] = now;
         changed(out, false, now);
     } else {
@@ -2825,6 +2952,7 @@ bool EqStore::set_gain(int out, int band, int gain10, int64_t now)
     stale_[out] = true;
     changed(out, false, now);
     gdirty_[out] = true;
+    gdirty_by_[out] = by_;
     gchanged_[out] = now;
     return true;
 }
@@ -2866,6 +2994,7 @@ void EqStore::restore(int out, const EqSnap& s, int64_t now)
     changed(out, peq, now);
     if (geq) {
         gdirty_[out] = true;
+        gdirty_by_[out] = by_;
         gchanged_[out] = now;
     }
 }
@@ -2975,6 +3104,7 @@ bool EqStore::tick(int64_t now)
                 put_ear(p.keep_slot, p.keep_ear);
                 (p.graphic ? gorigin_ : origin_)[p.keep_slot] = p.keep_origin;
                 dirty_[p.keep_slot] = gdirty_[p.keep_slot] = true;
+                dirty_by_[p.keep_slot] = gdirty_by_[p.keep_slot] = p.by;
                 changed_[p.keep_slot] = gchanged_[p.keep_slot] = now;
                 ear_changed(now);
             }
@@ -3026,7 +3156,7 @@ bool EqStore::tick(int64_t now)
     }
     for (auto& e : pending_) {
         if (e.second.wait && e.second.wait < below) {
-            e.second.seq = persist_->remove(e.first, e.second.graphic ? dir_ + "/eq/graphic" : dir_ + "/eq");
+            e.second.seq = drop_file(e.first, e.second.graphic ? dir_ + "/eq/graphic" : dir_ + "/eq", e.second.by);
             e.second.wait = 0;
         }
         if (e.second.keep_slot >= 0 && (!persist_ || e.second.seq < below))
@@ -3037,7 +3167,7 @@ bool EqStore::tick(int64_t now)
         wrote = true;
         if (persist_) {
             std::string t = ear_text();
-            persist_->write(dir_ + "/eqear.ini", std::vector<uint8_t>(t.begin(), t.end()), "", board::kDataMode);
+            put_file(dir_ + "/eqear.ini", std::vector<uint8_t>(t.begin(), t.end()));
         }
     }
     for (auto h = parked_.begin(); h != parked_.end();) {
@@ -3054,9 +3184,9 @@ bool EqStore::tick(int64_t now)
         if (!newer && persist_) {
             wrote = true;
             if (h->unlink)
-                persist_->remove(h->path, h->keep);
+                drop_file(h->path, h->keep);
             else
-                persist_->write(h->path, h->data, "", board::kDataMode);
+                put_file(h->path, h->data);
         }
         h = parked_.erase(h);
     }
@@ -3066,7 +3196,7 @@ bool EqStore::tick(int64_t now)
             wrote = true;
             if (persist_) {
                 std::string s = eq_custom_text(custom_[o]);
-                persist_->write(store_path(o), std::vector<uint8_t>(s.begin(), s.end()), "", board::kDataMode);
+                put_file(store_path(o), std::vector<uint8_t>(s.begin(), s.end()), dirty_by_[o]);
             }
         }
         if (gdirty_[o] && now - gchanged_[o] >= kDelay && !store_held(o, true)) {
@@ -3074,7 +3204,7 @@ bool EqStore::tick(int64_t now)
             wrote = true;
             if (persist_) {
                 std::string s = eq_graphic_text(gains_[o]);
-                persist_->write(graphic_path(o), std::vector<uint8_t>(s.begin(), s.end()), "", board::kDataMode);
+                put_file(graphic_path(o), std::vector<uint8_t>(s.begin(), s.end()), gdirty_by_[o]);
             }
         }
     }

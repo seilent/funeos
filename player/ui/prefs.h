@@ -58,6 +58,19 @@ bool usb_debug_default();
 void set_usb_debug_marker(const std::string& path);
 bool settings_trusted(const std::string& dir);
 constexpr const char* kRetiredKeys[] = {"autoNowPlaying", "scrobbleCard", "size"};
+constexpr const char* kSyncKeys[] = {"volumeStep", "crossfeed", "tube", "stereoWidth", "replaygain", "crossfade",
+                                     "playThrough", "resume", "accentHue", "accentOff", "clock", "batteryPercent",
+                                     "statusVolume", "saverMode", "screenLock", "saverLyricsScene", "saverBlur",
+                                     "quickplay", "artistPhoto", "navBar", "navOrder", "navButton", "screenOffSeconds",
+                                     "idleShutdownMinutes", "screenOffKeys", "lockKnob", "inlineRemote"};
+constexpr const char* kSyncExtra[] = {"eqModeHeadphones", "eqModeBluetooth", "eqOnHeadphones", "eqOnBluetooth",
+                                      "eqHeadphones", "eqBluetooth", "eqGraphicHeadphones", "eqGraphicBluetooth"};
+
+class ChgLog;
+
+bool sync_setting(const std::string& key);
+std::string sync_value(const std::string& key, const std::string& value, const std::string& data_dir);
+void settings_finds(ChgLog& log, const std::string& path);
 
 struct Prefs {
     OutputPriority output_priority = OutputPriority::Headphones;

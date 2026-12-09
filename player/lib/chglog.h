@@ -106,6 +106,7 @@ public:
 
     std::function<void(uint64_t, const std::vector<std::pair<std::string, std::string>>&)> lrc_moved;
     std::function<void()> log_ready;
+    std::function<void()> unit_ready;
 
 private:
     using ScopeRef = std::shared_ptr<ChgScope>;

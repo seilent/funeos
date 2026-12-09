@@ -8,6 +8,7 @@
 
 namespace fd {
 
+class ChgLog;
 class Persist;
 
 enum class Kind : uint8_t { Song, Album, Artist };
@@ -37,22 +38,28 @@ uint64_t artist_key(const Snapshot& s, uint32_t artist);
 uint32_t artist_of_key(const Snapshot& s, const AlbumArtistList* l, uint64_t key);
 uint64_t mark_key(const Snapshot& s, Kind k, uint32_t index);
 uint64_t book_name(const Snapshot& s, uint32_t album);
+std::string mark_name(const Snapshot& s, Kind k, uint64_t key);
+std::string book_value(const Snapshot& s, const BookSpot& b, uint32_t album = kNone);
 
 class Marks {
 public:
     void attach(Persist* p, const std::string& dir);
     void attach_card(const std::string& dir);
+    void set_log(ChgLog* l) { log_ = l; }
+    void set_library(std::shared_ptr<const Snapshot> s) { snap_ = std::move(s); }
+    void set_synced(LogKind kind, bool on);
     void load();
     void played(uint64_t track_id);
     bool pinned(Kind k, uint64_t key) const;
-    void pin(Kind k, uint64_t key, bool on);
-    void pin_book(uint64_t key, uint64_t name, bool on);
+    void pin(Kind k, uint64_t key, bool on, LogBy by = LogBy::Unit);
+    void drop_pin(Kind k, uint64_t key);
+    void pin_book(uint64_t key, uint64_t name, bool on, LogBy by = LogBy::Unit);
     void repin_books(const Snapshot& s, size_t cap);
     void move_albums(const AlbumMoves& moves);
     void move_ids(const IdMoves& moves);
     void rekey_books(const Snapshot& s, const Snapshot* was = nullptr, const std::vector<std::string>& not_read = {});
     const BookSpot* book(uint64_t key) const;
-    void set_book(BookSpot b, uint32_t save);
+    void set_book(BookSpot b, uint32_t save, LogBy by = LogBy::Unit);
     const std::vector<BookSpot>& books() const { return books_; }
     uint32_t books_save() const { return books_save_; }
     uint8_t kept_repeat() const { return books_repeat_; }
@@ -61,7 +68,7 @@ public:
     bool books_unread() const { return books_unread_; }
     void clear();
     int32_t lyric_offset(uint64_t id) const;
-    bool set_lyric_offset(uint64_t id, int32_t ms, bool save = true);
+    bool set_lyric_offset(uint64_t id, int32_t ms, bool save = true, LogBy by = LogBy::Unit);
     const std::string& through() const { return through_; }
     void set_through(const std::string& source);
     void flush();
@@ -80,8 +87,15 @@ private:
     void load_books();
     void save_books();
     BookSpot* find_book(uint64_t key);
+    void log_pin(Kind k, uint64_t key, bool on, LogBy by = LogBy::Unit);
+    void log_offset(uint64_t id, int32_t ms, LogBy by = LogBy::Unit);
+    void log_book(const BookSpot& b, LogBy by = LogBy::Unit);
+    void log_played(uint64_t id);
 
     Persist* persist_ = nullptr;
+    ChgLog* log_ = nullptr;
+    std::shared_ptr<const Snapshot> snap_;
+    bool sync_books_ = false, sync_history_ = false;
     std::string dir_;
     std::vector<uint64_t> history_;
     std::vector<Pin> pins_;
@@ -92,6 +106,7 @@ private:
     uint8_t books_repeat_ = 0;
     uint64_t rekey_seen_ = 0;
     bool off_dirty_ = false, books_ro_ = false, books_unread_ = false;
+    std::vector<std::pair<uint64_t, LogBy>> off_owed_;
 };
 
 }

@@ -266,6 +266,7 @@ struct LrcDone {
     std::vector<LrcLine> lines;
     std::vector<std::string> plain;
     bool same = false, fetch = false;
+    LogBy by = LogBy::Unit;
     std::vector<FetchRec> recs;
     std::vector<uint32_t> of;
     uint32_t taken = 0;

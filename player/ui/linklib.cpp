@@ -372,7 +372,7 @@ void App::link_qp_item(bool svc, uint32_t i, LinkWriter& w, const KeyTable* keys
         w.str(q::artist, artist);
 }
 
-LinkResult App::link_pin(uint8_t kind, const std::string& key, bool on, bool same_snap, bool keyed)
+LinkResult App::link_pin(uint8_t kind, const std::string& key, bool on, bool same_snap, bool keyed, LogBy by)
 {
     namespace k = proto::val::QP_KIND;
     std::shared_ptr<const Snapshot> s = link_library();
@@ -397,9 +397,9 @@ LinkResult App::link_pin(uint8_t kind, const std::string& key, bool on, bool sam
     if (on && !marks_->pinned(mk, mkey) && marks_->pins().size() >= kQpPinMax)
         return LinkResult(proto::err::noSpace);
     if (books_on() && mk == Kind::Album && s->book_album(index))
-        marks_->pin_book(mkey, book_name(*s, index), on);
+        marks_->pin_book(mkey, book_name(*s, index), on, by);
     else
-        marks_->pin(mk, mkey, on);
+        marks_->pin(mk, mkey, on, by);
     return LinkResult();
 }
 

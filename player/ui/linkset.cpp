@@ -263,7 +263,8 @@ void App::link_cancel(int64_t now)
 }
 
 uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>& extra, std::vector<std::string>& kept,
-                         std::vector<std::string>& refused, int64_t now, bool apply, bool import, bool web)
+                         std::vector<std::string>& refused, int64_t now, bool apply, bool import, bool web,
+                         LogBy by)
 {
     kept.clear();
     refused.clear();
@@ -374,14 +375,14 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         power_on_keep(merged, cur);
     gain_raise(merged, cur);
     if (apply && merged != cur) {
-        apply_prefs(merged, now);
+        apply_prefs(merged, now, by);
         settings_.set_prefs(merged, now);
     }
     return 0;
 }
 
 uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
-                      int64_t now, bool web, bool rich)
+                      int64_t now, bool web, bool rich, LogBy by)
 {
     link_cancel(now);
     std::vector<std::string> extra;
@@ -395,7 +396,7 @@ uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, s
         }
     if (rich && board::kPlayerPkg)
         extra.push_back(minor_updates_row().id);
-    uint8_t r = merge_prefs(text, extra, kept, refused, now, true, false, web);
+    uint8_t r = merge_prefs(text, extra, kept, refused, now, true, false, web, by);
     if (!r)
         log_info("funeos: companion SET %zu kept, %zu refused\n", kept.size(), refused.size());
     return r;

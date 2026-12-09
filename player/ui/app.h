@@ -163,6 +163,7 @@ constexpr int64_t kPageHoldTailMs = 30000;
 constexpr int64_t kPageHoldGiveUpMs = 45000;
 constexpr int64_t kJackSettleMs = 500;
 constexpr int64_t kLyrOffsetSaveMs = 1000;
+constexpr LogBy kPrefsApplied = LogBy::Unknown;
 constexpr const char* kFavsUnreadable = "favorites not readable";
 constexpr const char* kFavsUnchanged = "favorites not changed";
 constexpr const char* kQueueUnchanged = "queue not changed";
@@ -587,7 +588,8 @@ public:
     LinkResult link_play_service(const std::string& service, uint64_t key, int64_t now, uint32_t* token = nullptr);
     uint8_t link_qp_page(bool svc, LinkQpHead& h, bool full = false);
     void link_qp_item(bool svc, uint32_t i, LinkWriter& w, const KeyTable* keys = nullptr, bool full = false) const;
-    LinkResult link_pin(uint8_t kind, const std::string& key, bool on, bool same_snap, bool keyed = false);
+    LinkResult link_pin(uint8_t kind, const std::string& key, bool on, bool same_snap, bool keyed = false,
+                        LogBy by = LogBy::Unit);
     LinkResult link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now,
                           const std::string& origin = {});
     bool link_queue_item(uint32_t slot, LinkQueueItem& out) const;
@@ -613,10 +615,10 @@ public:
     void link_live(const std::string& device, bool quiet, int64_t now);
     void link_cancel(int64_t now);
     uint8_t link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
-                     int64_t now, bool web = false, bool rich = false);
+                     int64_t now, bool web = false, bool rich = false, LogBy by = LogBy::Unit);
     uint8_t merge_prefs(const std::string& text, const std::vector<std::string>& extra, std::vector<std::string>& kept,
                         std::vector<std::string>& refused, int64_t now, bool apply = true, bool import = false,
-                        bool web = false);
+                        bool web = false, LogBy by = LogBy::Unit);
     bool boot_logo_shown() const { return boot_preview_.w > 0; }
     bool boot_logo_valid() const { return boot_valid_; }
     void boot_logo_preview(Image img, bool confirm, int64_t now);
@@ -764,7 +766,7 @@ public:
     bool shot_qp_ready(bool active) const { return qp_ready(active); }
     void shot_apply_prefs(const Prefs& p, int64_t now)
     {
-        apply_prefs(p, now);
+        apply_prefs(p, now, kPrefsApplied);
         settings_.set_prefs(p, now);
     }
     bool shot_peek_stale() const { return peek_stale_; }
@@ -1229,7 +1231,7 @@ public:
     bool lyrics_hidden() const { return lyr_hidden_; }
     uint32_t lyrics_texts() const { return lyr_texts_; }
     int32_t lyric_offset(uint64_t id) const;
-    void set_lyric_offset(uint32_t t, int32_t ms, bool link, int64_t now);
+    void set_lyric_offset(uint32_t t, int32_t ms, bool link, int64_t now, LogBy by = LogBy::Unit);
     enum class LyricsForm : uint8_t { Normal, Text, Mv, Zune };
     bool lyrics_key() const;
     bool lyrics_hold() const;
@@ -1743,6 +1745,7 @@ public:
     void set_boot_target(std::function<std::string(BootTarget)> f) { boot_target_ = std::move(f); }
 #endif
     void set_persist(Persist* p) { persist_ = p; }
+    void set_log(ChgLog* l) { log_ = l; }
     void sys_event(const SysEvent& e, int64_t now);
     bool storage_shown() const { return storage_; }
     bool usb_dialog_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Usb; }
@@ -2499,7 +2502,8 @@ private:
     void open_choice_sheet(int64_t now);
     void choice_close(bool keep, int64_t now);
     bool clock_busy() const;
-    void apply_prefs(const Prefs& p, int64_t now);
+    void apply_prefs(const Prefs& p, int64_t now, LogBy by = LogBy::Unit);
+    void log_prefs(const Prefs& was, const Prefs& now, LogBy by);
     void player_prefs(const Prefs& p);
     bool usb_mode_to(UsbMode m, int64_t now);
     void usb_debug_changed(bool on);
@@ -5771,6 +5775,7 @@ private:
     void boot_pick(BootTarget t, const std::string& label, int64_t now);
 #endif
     Persist* persist_ = nullptr;
+    ChgLog* log_ = nullptr;
     mutable std::weak_ptr<const Snapshot> span_lib_;
     mutable std::vector<uint8_t> span_;
     uint32_t delete_track_ = kNone, delete_count_ = 0, delete_gen_ = 0;

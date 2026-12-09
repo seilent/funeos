@@ -1971,6 +1971,8 @@ void ChgLog::open_io(const ScopeRef& s)
             log_ready();
         std::lock_guard<std::mutex> l(mu_);
         kick();
+    } else if (unit_ready && persist_) {
+        persist_->call(unit_ready);
     }
     if (!pd.epoch) {
         seen(s);

@@ -12,12 +12,16 @@
 #include <vector>
 
 #include "../audio/src/eq.h"
+#include "../lib/logseam.h"
 #include "tokens.h"
 
 namespace fd {
 
+class ChgLog;
 class Persist;
 struct PersistMade;
+
+void eq_finds(ChgLog& log, const std::string& data_dir);
 
 constexpr int kEqOutputs = 2;
 constexpr int kEqSlots = 2 * kEqOutputs;
@@ -172,6 +176,10 @@ public:
     EqStore();
     ~EqStore();
     void attach(Persist* p, const std::string& data_dir, const std::string& root);
+    void set_log(ChgLog* l) { log_ = l; }
+    void set_by(LogBy by) { by_ = by; }
+    LogBy by() const { return by_; }
+    const std::string& data_dir() const { return dir_; }
     void load(const std::string keys[kEqOutputs], const bool graphic[kEqOutputs] = nullptr,
               const std::string presets[kEqOutputs] = nullptr, const bool on[kEqOutputs] = nullptr);
     bool on(int out) const { return on_[out]; }
@@ -316,6 +324,7 @@ private:
         bool save = false, graphic = false;
         int kept = 0, saver = -1, mode = -1;
         uint64_t seq = 0, wait = 0;
+        LogBy by = LogBy::Unit;
         std::string name, from, to, back;
         EqProfileI profile;
         int gains[fa::kEqStageBands] = {};
@@ -387,7 +396,14 @@ private:
     const EqFound* found_entry(const std::string& path) const;
     bool rows(std::unique_lock<std::mutex>& l, std::shared_ptr<const std::vector<EqImport>> imports);
 
+    uint64_t put_file(const std::string& path, std::vector<uint8_t> b) { return put_file(path, std::move(b), by_); }
+    uint64_t put_file(const std::string& path, std::vector<uint8_t> b, LogBy by);
+    uint64_t drop_file(const std::string& path, const std::string& keep) { return drop_file(path, keep, by_); }
+    uint64_t drop_file(const std::string& path, const std::string& keep, LogBy by);
+    void log_file(const std::string& path, bool gone, uint64_t size, uint32_t crc, LogBy by);
+
     Persist* persist_ = nullptr;
+    ChgLog* log_ = nullptr;
     std::string dir_, root_;
     std::string keys_[kEqSlots] = {"off", "off", "off", "off"};
     std::string origin_[kEqSlots], gorigin_[kEqSlots];
@@ -438,6 +454,7 @@ private:
     std::vector<PersistMade> exported_;
     bool full_noted_ = false;
     bool dirty_[kEqSlots] = {};
+    LogBy by_ = LogBy::Unit, dirty_by_[kEqSlots] = {}, gdirty_by_[kEqSlots] = {};
     int64_t changed_[kEqSlots] = {};
     uint32_t forks_[kEqSlots] = {};
     std::vector<Stash> stash_;

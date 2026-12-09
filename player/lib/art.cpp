@@ -4314,6 +4314,7 @@ void ArtService::lrc_job(LrcJob& j)
     LrcDone d;
     d.kind = j.kind;
     d.id = j.id;
+    d.by = j.by;
     d.fetch = j.fetch;
     if (ix_due_)
         ix_step();

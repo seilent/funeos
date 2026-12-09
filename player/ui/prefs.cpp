@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "../board/board.h"
+#include "../lib/chglog.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
 #include "../link/proto.h"
@@ -555,6 +556,43 @@ std::map<std::string, std::string> ini_map(const std::string& text)
             m[line.substr(0, eq)] = line.substr(eq + 1);
     }
     return m;
+}
+
+bool sync_setting(const std::string& key)
+{
+    for (const char* k : kSyncKeys)
+        if (key == k)
+            return true;
+    for (const char* k : kSyncExtra)
+        if (key == k)
+            return true;
+    return false;
+}
+
+std::string sync_value(const std::string& key, const std::string& value, const std::string& data_dir)
+{
+    bool path = key == "eqHeadphones" || key == "eqBluetooth" || key == "eqGraphicHeadphones" ||
+                key == "eqGraphicBluetooth";
+    return path && value.compare(0, data_dir.size() + 1, data_dir + "/") == 0 ? value.substr(data_dir.size() + 1)
+                                                                             : value;
+}
+
+void settings_finds(ChgLog& log, const std::string& path)
+{
+    std::vector<uint8_t> b;
+    if (!read_file(path, b, 1u << 20))
+        return;
+    std::string data = dir_of(path);
+    LogProv pv;
+    for (const auto& kv : ini_map(std::string(b.begin(), b.end()))) {
+        if (!sync_setting(kv.first))
+            continue;
+        LogItem it;
+        it.name = kv.first;
+        it.value = sync_value(kv.first, kv.second, data);
+        log.found(0, LogKind::Setting, hash64(kv.first), it, pv);
+    }
+    log.walked(LogKind::Setting);
 }
 
 bool fit_audio(Prefs& p, const PrefsRead& read)

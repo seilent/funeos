@@ -665,7 +665,7 @@ bt_lists() {
 }
 
 collect() {
-    local st=$T/bin/$H-strip bin=$out/bin sd=$out/sd f
+    local st=$T/bin/$H-strip bin=$out/bin sd=$out/sd f ph
     rm -rf "${bin:?}" "${sd:?}"
     mkdir -p "$bin" "$sd"
     "$st" -o "$bin/bluetoothd" "$out/stage/bluez/usr/libexec/bluetooth/bluetoothd"
@@ -737,7 +737,8 @@ collect() {
     strings "$sd/bluetoothctl" | grep -x /usr/share/terminfo > /dev/null ||
         { echo "bt/build.sh: bluetoothctl terminfo dir is not /usr/share/terminfo" >&2; exit 1; }
     if [[ $bt_arch == mips ]]; then
-        ! "$T/bin/$H-readelf" -lW "$bin/amixer" | grep -qE "^ +(INTERP|DYNAMIC) " ||
+        ph=$("$T/bin/$H-readelf" -lW "$bin/amixer") || { echo "bt/build.sh: readelf of amixer failed" >&2; exit 1; }
+        ! grep -qE "^ +(INTERP|DYNAMIC) " <<< "$ph" ||
             { echo "bt/build.sh: amixer has a PT_INTERP or PT_DYNAMIC header" >&2; exit 1; }
         [[ -f $out/alsa/alsa.conf ]] || { echo "bt/build.sh: no alsa-lib configuration in $out/alsa" >&2; exit 1; }
     fi

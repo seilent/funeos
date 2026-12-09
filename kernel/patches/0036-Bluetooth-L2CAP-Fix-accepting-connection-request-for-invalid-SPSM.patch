@@ -1,0 +1,35 @@
+From: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+Date: Mon, 31 Oct 2022 16:10:32 -0700
+Subject: [PATCH] Bluetooth: L2CAP: Fix accepting connection request for
+ invalid SPSM
+
+l2cap_le_connect_req answers an LE credit based connection request whose
+SPSM is 0 or above 0x00ff with L2CAP_CR_BAD_PSM, before it looks for a
+listening channel. The enhanced credit based half of the upstream change
+has no code in this tree.
+
+CVE: CVE-2022-42896
+Upstream: 711f8c3fb3db61897080468586b970c87c61d9e4
+Taken from: linux-cip linux-4.4.y-cip
+ a3bda98deafe2784b009009ed9fa8c354c1be904 (v4.4-st37)
+Dropped: upstream's comment citing the Bluetooth Core Specification SPSM
+ table
+Changes: none, the hunk at this tree's line numbers
+Needs: 0035
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -5456,6 +5456,12 @@ static int l2cap_le_connect_req(struct l2cap_conn *conn,
+ 	BT_DBG("psm 0x%2.2x scid 0x%4.4x mtu %u mps %u", __le16_to_cpu(psm),
+ 	       scid, mtu, mps);
+ 
++	if (!psm || __le16_to_cpu(psm) > L2CAP_PSM_LE_DYN_END) {
++		result = L2CAP_CR_BAD_PSM;
++		chan = NULL;
++		goto response;
++	}
++
+ 	/* Check if we have socket listening on psm */
+ 	pchan = l2cap_global_chan_by_psm(BT_LISTEN, psm, &conn->hcon->src,
+ 					 &conn->hcon->dst, LE_LINK);

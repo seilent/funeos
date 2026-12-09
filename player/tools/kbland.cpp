@@ -117,6 +117,30 @@ void paint(Keyboard& kb, Toast& toast, Fonts& fonts, Buffer& b)
     fonts.begin_frame(-1);
     bool shown = toast.visible(kToastAt);
     kb.render(c, fonts, false, shown);
+    if (kb.fan()) {
+        struct Src : FrameSources {
+            const Keyboard* kb = nullptr;
+            bool layer(uint16_t id, LayerRef& r) const override
+            {
+                int k = id - 1;
+                if (k < 0 || k > 1 || !kb->fan_cov(k))
+                    return false;
+                r.s = Keyboard::fan_view(k);
+                r.mask = kb->fan_cov(k);
+                r.fmt = LayerFmt::Cover;
+                r.keyed = false;
+                return true;
+            }
+        } src;
+        kb.fan_prep(fonts);
+        src.kb = &kb;
+        Frame fr;
+        fr.reset(kb.ground(), "kbd", 0, 0, 0);
+        kb.fan_ops(fr, kb.fan_look(kToastAt), 1, 1, 2);
+        FrameScratch scratch;
+        c.set_clip(kScreen);
+        frame_draw_ops(fr, 0, fr.n, c, src, scratch);
+    }
     if (shown)
         toast.draw(c, fonts, kToastAt);
 }
@@ -157,6 +181,19 @@ bool kana_key(const Keyboard& kb, const std::string& state)
 }
 
 bool in_canvas(fx x, fx y, fx w, fx h) { return x >= 0 && y >= 0 && x + w <= kW && y + h <= kH; }
+
+bool fan_in(const Keyboard& kb)
+{
+    const KbFan& f = kb.fan_layout();
+    fx h = tok::kb_fieldH / 2;
+    bool in = true;
+    for (int i = 0; kb.fan() && i < f.n; i++) {
+        const KbFan::Place& p = f.place[f.at[i]];
+        in = in && in_canvas(f.x[i] - h, f.row_y - h, 2 * h, 2 * h) &&
+             in_canvas(p.x - p.side / 2, p.y - p.side / 2, p.side, p.side);
+    }
+    return in;
+}
 
 uint32_t rgb(Buffer& b, int x, int y) { return LiveF::unpack(b.surface().at(x, y)) & 0xFFFFFF; }
 
@@ -230,8 +267,7 @@ int check(Fonts& fonts)
         bool in = true;
         for (const Keyboard::Key& k : kb.keys())
             in = in && in_canvas(k.x, k.y, k.w, k.h);
-        for (const Keyboard::Cell& c : kb.petal_cells())
-            in = in && in_canvas(c.k.x, c.k.y, c.k.w, c.k.h);
+        in = in && fan_in(kb);
         if (!in)
             fail(std::string(st) + " lays out past 480 x 360 u");
         std::string name = st;
@@ -277,9 +313,8 @@ int check(Fonts& fonts)
     for (int code = 0; code <= 9; code++) {
         kb.focus_on(code);
         kb.pad(KbPad::Accept, false, 0);
-        for (const Keyboard::Cell& c : kb.petal_cells())
-            if (!in_canvas(c.k.x, c.k.y, c.k.w, c.k.h))
-                fail("the key " + std::to_string(code) + " petal leaves the canvas");
+        if (!kb.fan() || !fan_in(kb))
+            fail("the key " + std::to_string(code) + " fan leaves the canvas");
         kb.pad(KbPad::Back, false, 0);
     }
     Keyboard port;

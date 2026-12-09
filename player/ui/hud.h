@@ -17,6 +17,8 @@ namespace fd {
 
 constexpr int kHudInkTopMille = 1322, kHudInkBottomMille = 549;
 
+Surface cov_view(int w, int h);
+
 struct VolLay {
     fx ring_y, minus_y, text_bottom;
 };

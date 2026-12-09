@@ -35,6 +35,8 @@ std::string seek_text(int64_t t, int64_t dur)
 
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 
+}
+
 Surface cov_view(int w, int h)
 {
     Surface s;
@@ -44,6 +46,8 @@ Surface cov_view(int w, int h)
     s.stride = w;
     return s;
 }
+
+namespace {
 
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 

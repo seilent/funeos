@@ -8,6 +8,7 @@
 #include "../core/fx.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
+#include "frame.h"
 
 namespace fd {
 
@@ -41,6 +42,13 @@ struct KbFan {
     Place place[2];
     int8_t at[4] = {};
     int8_t home = 0;
+};
+
+struct KbFanLook {
+    fx ground = 0, parts = 0, k = 0, size = 0, pop = 0;
+    double rx = 0, ry = 0;
+    int pick = -1, place = 0;
+    bool tap = false, rest = false, on = false;
 };
 
 KbDir kb_dir(fx dx, fx dy);
@@ -78,26 +86,47 @@ public:
     Act event(const Event& e, int64_t now);
     Act pad(KbPad k, bool repeat, int64_t now);
     bool tick(int64_t now);
-    int64_t wake_at() const { return rep_at_; }
+    int64_t wake_at() const
+    {
+        int64_t p = pend_code_ >= 0 && !pend_held_ ? pend_until_ : -1;
+        return p < 0 || (rep_at_ >= 0 && rep_at_ < p) ? rep_at_ : p;
+    }
     void cancel_touch();
     void render(Canvas& c, Fonts& f, bool under = false, bool toast = false);
+    void render_layer(Canvas& c, Fonts& f, bool toast);
+    void fan_ops(Frame& fr, const KbFanLook& l, uint16_t first, uint16_t layer, uint16_t rings) const;
+    static Rect fan_slot(int i);
+    uint32_t fan_seq(int k) const { return fan_seq_[k]; }
+    int fan_damage(int k, uint32_t v0, uint32_t v1, Rect* out, int cap) const
+    {
+        return fan_log_[k].bands(v0, v1, out, cap, true);
+    }
+    void fan_prep(Fonts& f) { fan_paint(f); }
+    bool fan_owed() const { return fan_owed_; }
+    bool fan_behind() const { return fan_serial_ && sheet_.serial != fan_serial_; }
+    bool fan_ringed() const;
+    const uint8_t* fan_cov(int k) const { return fan_cov_[k].empty() ? nullptr : fan_cov_[k].data(); }
+    static Surface fan_view(int k);
+    uint32_t ground() const { return colors().ground; }
+    static constexpr int kFanOps = 16, kFanRing = 10, kFanParts = 12;
     bool secret(Rect& r) const;
     bool secret_text() const { return password() || req_.target == KbTarget::BtPin; }
 
-    struct Cell {
-        Key k;
-        uint32_t ch;
-        KbDir d;
-    };
     std::vector<Key> keys() const;
     void set_bottom(fx b, fx at);
-    std::vector<Cell> petal_cells() const;
     bool center(int code, fx& x, fx& y) const;
     int focus_code() const { return focus_ >= 0 && focus_ < (int)order_.size() ? order_[(size_t)focus_] : -1; }
     bool focus_on(int code);
-    bool petal() const { return petal_ != PetalOff; }
-    KbDir pick() const { return pick_; }
-    int petal_code() const { return petal_code_; }
+    bool fan() const { return fan_ == FanTouch || fan_ == FanKnob; }
+    bool fan_ahead() const
+    {
+        int code = focus_code();
+        return fan_ == FanArmed || (driven_ && fan_ == FanOff && code >= 0 && code <= 9 && !number());
+    }
+    const KbFan& fan_layout() const { return lay_; }
+    bool fan_point(int code, KbDir d, fx& x, fx& y) const;
+    KbFanLook fan_look(int64_t now) const;
+    bool fan_moving(int64_t now) const;
     int shift() const { return shift_; }
     bool symbols() const { return page_ == KbSymbols; }
     int page() const { return page_; }
@@ -111,7 +140,22 @@ private:
     struct Grid {
         fx x, y, kw, kh;
     };
-    enum Petal { PetalOff, PetalTouch, PetalKnob };
+    enum Fan { FanOff, FanArmed, FanTouch, FanKnob };
+    struct FanCache {
+        KbFan lay;
+        fx w = 0, b = 0;
+        bool cover = false, on = false;
+    };
+    struct FanSprite {
+        Rect box;
+        double cx = 0, cy = 0;
+    };
+    struct FanSheet {
+        FanSprite square, small[4], big[5], ring[2];
+        bool ringed = false;
+        int q = 0;
+        uint32_t serial = 0;
+    };
     std::string label(int code) const;
     bool password() const { return req_.kind == KbKind::Password; }
     bool number() const { return req_.kind == KbKind::Number; }
@@ -129,13 +173,22 @@ private:
     void erase();
     Act press(int code, int64_t now);
     Act accept(int64_t now);
-    Act commit();
     Act step_focus(KbPad k);
-    Act pick_side(KbDir d);
-    void step_pick(int d);
+    const KbFan& layout_for(int code, fx x, fx y, bool cover);
+    void open_fan(Fan by, int64_t now);
+    int near_pick(fx x, fx y) const;
+    bool set_pick(int i, int64_t now);
+    void pose_at(int64_t now, double& rx, double& ry) const;
+    bool closing(int64_t now) const;
+    Act end_fan(bool typed, int64_t now);
+    Act step_fan(int d, int64_t now);
+    void cycle(int code, int64_t now);
+    bool commit_pending();
+    void drop_touch();
     void draw_key(Canvas& c, Fonts& f, const Key& k, bool bare);
     void draw_field(Canvas& c, Fonts& f, bool bare);
-    void draw_petal(Canvas& c, Fonts& f, const std::vector<Cell>& cells);
+    void fan_paint(Fonts& f);
+    void prepare_fan(int code, fx x, fx y, bool cover);
 
     KbRequest req_;
     std::string text_, refusal_, word_;
@@ -145,9 +198,29 @@ private:
     int64_t shift_at_ = -1;
     std::vector<int> order_;
     int focus_ = 0;
-    Petal petal_ = PetalOff;
-    int petal_code_ = -1;
-    KbDir pick_ = KbDir::Tap;
+    Fan fan_ = FanOff;
+    int fan_code_ = -1, pick_ = -1;
+    uint32_t fan_ch_[4] = {}, fan_tap_ = 0;
+    KbFan lay_;
+    FanCache cache_[3][10];
+    struct Tilt {
+        double rx0 = 0, ry0 = 0, rx1 = 0, ry1 = 0;
+        int64_t at = -1;
+        bool in = true;
+    };
+    Tilt tilt_;
+    int64_t fan_at_ = -1, pop_at_ = -1, close_at_ = -1;
+    int pend_code_ = -1;
+    KbDir pend_d_ = KbDir::Tap;
+    bool pend_upper_ = false, pend_held_ = false;
+    int64_t pend_until_ = -1;
+    FanSheet sheet_;
+    std::vector<uint8_t> fan_cov_[2], fan_tmp_;
+    Buffer fan_px_{1, 1};
+    Rect fan_box_[kFanParts];
+    DamageLog fan_log_[2];
+    uint32_t fan_seq_[2] = {}, fan_serial_ = 0;
+    bool knob_ = false, prep_cover_ = false, prep_ring_ = false, driven_ = false, close_blank_ = false, fan_owed_ = false;
     int down_ = -2;
     fx down_x_ = 0, down_y_ = 0;
     int64_t rep_at_ = -1;

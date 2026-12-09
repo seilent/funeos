@@ -4498,21 +4498,23 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
     Keyboard& kb = app.keyboard();
     auto flick = [&](int at, int code, KbDir d, bool up) {
         acts.push_back({at, [&app, &kb, code, d, up](int t) {
-                            fx x, y, o = fx_int(40);
+                            fx x, y, tx, ty;
                             if (!kb.center(code, x, y))
                                 return;
-                            fx dx = d == KbDir::Left ? -o : d == KbDir::Right ? o : 0;
-                            fx dy = d == KbDir::Up ? -o : d == KbDir::Down ? o : 0;
+                            if (!kb.fan_point(code, d, tx, ty)) {
+                                tx = x;
+                                ty = y;
+                            }
                             app.event(std_event({Ev::TouchDown, t, x, y}), t);
-                            if (dx || dy)
-                                app.event(std_event({Ev::TouchMove, t, x + dx, y + dy}), t);
+                            if (tx != x || ty != y)
+                                app.event(std_event({Ev::TouchMove, t, tx, ty}), t);
                             if (up)
-                                app.event(std_event({Ev::TouchUp, t, x + dx, y + dy}), t);
+                                app.event(std_event({Ev::TouchUp, t, tx, ty}), t);
                         }});
         return at + 60;
     };
     auto type = [&](int at, const std::string& s) {
-        int page = KbLetters;
+        int page = KbLetters, last = -1;
         auto to = [&](int want) {
             for (; page != want; page = (page + 1) % 3)
                 at = flick(at, Keyboard::Symbols, KbDir::Tap, true);
@@ -4523,14 +4525,22 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             KbDir d = KbDir::Tap;
             if (c == ' ') {
                 at = flick(at, Keyboard::Space, KbDir::Tap, true);
+                last = -1;
                 continue;
             }
             if (!kb_find((unsigned char)c, want, digit, d))
                 continue;
+            if (want != page)
+                last = -1;
             to(want);
-            if (c >= 'A' && c <= 'Z')
+            if (c >= 'A' && c <= 'Z') {
                 at = flick(at, Keyboard::Shift, KbDir::Tap, true);
+                last = -1;
+            }
+            if (d == KbDir::Tap && digit == last)
+                at += (int)(tok::input_knobDoubleMs >> kFxBits) + 60;
             at = flick(at, digit, d, true);
+            last = d == KbDir::Tap ? digit : -1;
         }
         to(KbLetters);
         return at;

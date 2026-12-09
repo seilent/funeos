@@ -1004,6 +1004,7 @@ private:
         fx prof = kOne;
         bool block = false;
         int bdx = 0, bdy = 0;
+        uint32_t drawn = 0;
         MvReach reach;
     };
     struct MvRules {

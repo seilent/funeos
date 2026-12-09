@@ -3512,7 +3512,7 @@ bool fat_repairable(const std::string& results)
     if (cls != kFatClean && cls != kFatReport && cls != kFatBlocking)
         return false;
     bool trig = false, art = false, two = false;
-    uint64_t drops = 0, cuts = 0;
+    uint64_t drops = 0, cuts = 0, lost = 0, chains = 0;
     static const char* const kNo[] = {"why",       "bad_bpb",     "media_both", "media_fat1", "long_chain",
                                       "size0_start", "backup_boot", "fsinfo_sig"};
     static const char* const kOut[] = {"revisit",     "into_free",     "through_bad", "short_chain", "start_range",
@@ -3533,11 +3533,16 @@ bool fat_repairable(const std::string& results)
         uint64_t v = w.size() == 2 ? strtoull(w[1].c_str(), nullptr, 10) : 0;
         if (w[0] == "art_drop")
             drops = v;
+        else if (w[0] == "lost")
+            lost = v;
+        else if (w[0] == "lost_chains")
+            chains = v;
         else if (w[0] == "art_cut" || w[0] == "long_art")
             cuts += v;
     }
     art = art && drops <= kFatFixHeads && cuts <= kFatFixHeads;
-    return two && (art || (cls != kFatBlocking && trig));
+    bool within = lost <= kFatFixClusters && (chains <= kFatFixHeads || lost <= kFatFixFew);
+    return two && (art || (cls != kFatBlocking && trig && within));
 }
 
 std::string fat_vol(uint32_t serial, uint32_t total) { return hex32(serial) + ":" + num(total); }

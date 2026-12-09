@@ -1,0 +1,49 @@
+From: "Lee, Chun-Yi" <jlee@suse.com>
+Date: Sun, 1 Oct 2023 16:59:58 +0800
+Subject: [PATCH] Bluetooth: Reject connection with the device which has same
+ BD_ADDR
+
+An ACL connection to or from a device that uses this adapter's own BD_ADDR
+is refused.
+
+CVE: CVE-2020-26555, with 0055
+Upstream: 1ffc6f8cc33268731fcf9629fc4438f6db1191fc
+Taken from: linux-cip linux-4.4.y-cip
+ 4bf7ca858987c96ade40321fed343d28adb44baa (v4.4-st46)
+Dropped: upstream's two comments naming the CVE
+Changes: none, the hunks at this tree's line numbers
+---
+diff --git a/net/bluetooth/hci_conn.c b/net/bluetooth/hci_conn.c
+--- a/net/bluetooth/hci_conn.c
++++ b/net/bluetooth/hci_conn.c
+@@ -1082,6 +1082,12 @@ struct hci_conn *hci_connect_acl(struct hci_dev *hdev, bdaddr_t *dst,
+ 		return ERR_PTR(-EOPNOTSUPP);
+ 	}
+ 
++	if (!bacmp(&hdev->bdaddr, dst)) {
++		bt_dev_dbg(hdev, "Reject connection with same BD_ADDR %pMR\n",
++			   dst);
++		return ERR_PTR(-ECONNREFUSED);
++	}
++
+ 	acl = hci_conn_hash_lookup_ba(hdev, ACL_LINK, dst);
+ 	if (!acl) {
+ 		acl = hci_conn_add(hdev, ACL_LINK, dst, HCI_ROLE_MASTER);
+diff --git a/net/bluetooth/hci_event.c b/net/bluetooth/hci_event.c
+--- a/net/bluetooth/hci_event.c
++++ b/net/bluetooth/hci_event.c
+@@ -2229,6 +2229,14 @@ static void hci_conn_request_evt(struct hci_dev *hdev, struct sk_buff *skb)
+ 	BT_DBG("%s bdaddr %pMR type 0x%x", hdev->name, &ev->bdaddr,
+ 	       ev->link_type);
+ 
++	if (!bacmp(&hdev->bdaddr, &ev->bdaddr))
++	{
++		bt_dev_dbg(hdev, "Reject connection with same BD_ADDR %pMR\n",
++			   &ev->bdaddr);
++		hci_reject_conn(hdev, &ev->bdaddr);
++		return;
++	}
++
+ 	mask |= hci_proto_connect_ind(hdev, &ev->bdaddr, ev->link_type,
+ 				      &flags);
+ 

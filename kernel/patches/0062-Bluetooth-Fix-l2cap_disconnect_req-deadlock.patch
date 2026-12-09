@@ -1,0 +1,39 @@
+From: Ying Hsu <yinghsu@chromium.org>
+Date: Wed, 31 May 2023 03:44:56 +0000
+Subject: [PATCH] Bluetooth: Fix l2cap_disconnect_req deadlock
+
+l2cap_disconnect_req and l2cap_disconnect_rsp unlock the channel before
+they take conn->chan_lock and lock it again after, keeping the conn->chan_lock
+then chan->lock order the other paths use.
+
+CVE: none named by the source
+Upstream: 02c5ea5246a44d6ffde0fddebfc1d56188052976
+Taken from: linux-cip linux-4.4.y-cip
+ 00735332323bd6baced6658825206708fef0b87d (v4.4-st42)
+Dropped: none
+Changes: none, the hunks at this tree's line numbers
+Needs: 0060
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -4369,7 +4369,9 @@ static inline int l2cap_disconnect_req(struct l2cap_conn *conn,
+ 
+ 	chan->ops->set_shutdown(chan);
+ 
++	l2cap_chan_unlock(chan);
+ 	mutex_lock(&conn->chan_lock);
++	l2cap_chan_lock(chan);
+ 	l2cap_chan_del(chan, ECONNRESET);
+ 	mutex_unlock(&conn->chan_lock);
+ 
+@@ -4408,7 +4410,9 @@ static inline int l2cap_disconnect_rsp(struct l2cap_conn *conn,
+ 		return 0;
+ 	}
+ 
++	l2cap_chan_unlock(chan);
+ 	mutex_lock(&conn->chan_lock);
++	l2cap_chan_lock(chan);
+ 	l2cap_chan_del(chan, 0);
+ 	mutex_unlock(&conn->chan_lock);
+ 

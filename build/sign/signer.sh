@@ -75,7 +75,11 @@ mirrors() {
 }
 tag_kind() {
     local f=$a/build/release/kinds.txt k
-    [[ -e $f ]] || return 0
+    if [[ ! -e $f ]]; then
+        (($("$repo/build/sign/fwseq.sh" "$tag") <= $("$repo/build/sign/fwseq.sh" v0.5.3.1))) ||
+            die "$f is missing: every tag after v0.5.3.1 names its kind there"
+        return 0
+    fi
     k=$(awk -v t="$tag " 'index($0, t) == 1 {print substr($0, length(t) + 1)}' "$f") || die "cannot read $f"
     [[ -n $k ]] || die "$f has no line for $tag"
     [[ $k == "$1" || -z ${2:-} || ($k != image && $k != player) ]] || die "$f names $tag: $2"

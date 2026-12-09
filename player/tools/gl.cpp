@@ -970,7 +970,15 @@ fd::GlRect mix_region(const Gpu& g, const fd::GlRect& r)
                       std::min(ih, (r.y1 + 1) / 2 + 1)};
 }
 
-void mix_upscale(Gpu& g, const GlDraw& d, const fd::GlRect& r)
+fd::GlRect quad_rect(const GlDraw& d, float w, float h)
+{
+    float x0 = (d.m[12] + 1) * w / 2, x1 = (d.m[12] + d.m[0] + 1) * w / 2;
+    float y0 = (d.m[13] + 1) * h / 2, y1 = (d.m[13] + d.m[5] + 1) * h / 2;
+    return fd::GlRect{(int)std::floor(std::min(x0, x1)), (int)std::floor(std::min(y0, y1)),
+                      (int)std::ceil(std::max(x0, x1)), (int)std::ceil(std::max(y0, y1))};
+}
+
+void mix_upscale(Gpu& g, const GlDraw& d)
 {
     const Prog& p = g.tex;
     use(g, p);
@@ -989,7 +997,7 @@ void mix_upscale(Gpu& g, const GlDraw& d, const fd::GlRect& r)
         e[ax][1] = (at + sc + 1) * size / 4 + 1;
     }
     float w = (float)h.w, hh = (float)h.h;
-    fd::GlRect c = mix_region(g, r);
+    fd::GlRect c = mix_region(g, quad_rect(d, g.vw, g.vh));
     g.gl.Uniform4f(p.st0, e[0][0] / w, e[1][0] / hh, (e[0][1] - e[0][0]) / w, (e[1][1] - e[1][0]) / hh);
     g.gl.Uniform4f(p.c0, (c.x0 + 0.5f) / w, (c.y0 + 0.5f) / hh, (c.x1 - 0.5f) / w, (c.y1 - 0.5f) / hh);
     blend(g, on);
@@ -1791,7 +1799,9 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         if (!mixed)
             mix_target(g, t);
         mixed = true;
-        scissor(g, mix_region(g, r));
+        fd::GlRect m = mix_region(g, r), q = mix_region(g, quad_rect(d, (float)t.w, (float)t.h));
+        scissor(g, fd::GlRect{std::max(m.x0 - 1, q.x0), std::max(m.y0 - 1, q.y0), std::min(m.x1 + 1, q.x1),
+                              std::min(m.y1 + 1, q.y1)});
         draw_mix(g, d, true);
     }
     draw_timed(g, 0, at);
@@ -1813,7 +1823,7 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
             continue;
         scissor(g, r);
         if (d.op == GlOp::Mix && (d.mode & fd::kGlMixHalf))
-            mix_upscale(g, d, r);
+            mix_upscale(g, d);
         else if (d.op == GlOp::Mix)
             draw_mix(g, d, false);
         else

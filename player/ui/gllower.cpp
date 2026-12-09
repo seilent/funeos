@@ -182,9 +182,8 @@ bool gl_solid_covers(const GlFrameCmd& c, Rect area, float tw, float th)
                                                 (g.op == GlOp::Quad && g.fmt == GlFmt::Opaque) ||
                                                 (g.op == GlOp::Fill && (g.color >> 24) == 255));
         Rect r;
-        if (!solid || !screen_rect(g.m, tw, th, r))
-            break;
-        rs.push_back(r.intersect(rect_of(g.clip)));
+        if (solid && screen_rect(g.m, tw, th, r))
+            rs.push_back(r.intersect(rect_of(g.clip)));
     }
     return !rs.empty() && covered(area, rs);
 }
@@ -558,18 +557,8 @@ struct Lower {
         used = at - i;
         Rect area = shifted(b.clip, dx, dy).intersect(clip).intersect(rr).intersect(target());
         std::vector<Rect> parts{area};
-        while (at < i1 && f.ops[at].kind == OpKind::End)
-            at++;
-        if (at < i1) {
-            const Op& o = f.ops[at];
-            bool solid = (o.kind == OpKind::Fill && o.a >= 256 && !o.layer) ||
-                         (o.kind == OpKind::Quad && o.blend == Blend::Copy && o.a >= 256 && o.xf.plain());
-            Rect hole = shifted(o.src, dx, dy).intersect(shifted(o.clip, dx, dy)).intersect(area);
-            if (solid && !hole.empty()) {
-                parts = {Rect{area.x0, area.y0, area.x1, hole.y0}, Rect{area.x0, hole.y0, hole.x0, hole.y1},
-                         Rect{hole.x1, hole.y0, area.x1, hole.y1}, Rect{area.x0, hole.y1, area.x1, area.y1}};
-            }
-        }
+        if (Rect hole = solid_hole(at, i1, dx, dy, area); !hole.empty())
+            parts = around(area, hole);
         for (const Rect& p : parts) {
             if (p.empty())
                 continue;
@@ -597,6 +586,49 @@ struct Lower {
             rect_matrix(gm, rr, g->m, tw, th);
         }
         return used;
+    }
+
+    bool solid_op(const Op& o) const
+    {
+        if (o.kind == OpKind::Fill)
+            return o.a >= 256 && !o.layer;
+        GlSrc q;
+        return o.kind == OpKind::Quad && o.blend == Blend::Copy && o.a >= 256 && o.xf.plain() && o.xf.x == 0 &&
+               o.xf.y == 0 && o.gain == 256 && !o.lift && !o.post_a && s.source(o, q) && q.fmt == GlFmt::Opaque;
+    }
+
+    Rect solid_hole(int at, int i1, fx dx, fx dy, Rect area) const
+    {
+        for (; at < i1; at++) {
+            const Op& o = f.ops[at];
+            if (o.kind == OpKind::Group) {
+                at = frame_group_end(f, at, i1);
+                continue;
+            }
+            if (o.kind == OpKind::End || !solid_op(o))
+                continue;
+            Rect hole = shifted(o.src, dx, dy).intersect(shifted(o.clip, dx, dy)).intersect(area);
+            if (!hole.empty())
+                return hole;
+        }
+        return {};
+    }
+
+    static std::vector<Rect> around(Rect area, Rect hole)
+    {
+        return {Rect{area.x0, area.y0, area.x1, hole.y0}, Rect{area.x0, hole.y0, hole.x0, hole.y1},
+                Rect{hole.x1, hole.y0, area.x1, hole.y1}, Rect{area.x0, hole.y1, area.x1, area.y1}};
+    }
+
+    bool fuses(int at, int i1, const Op& q) const
+    {
+        while (at < i1 && f.ops[at].kind == OpKind::End)
+            at++;
+        if (at >= i1)
+            return false;
+        const Op& o = f.ops[at];
+        bool dim = (o.kind == OpKind::Fill && !o.layer) || (o.kind == OpKind::Strip && o.a >= 256);
+        return dim && same(o.src, q.src) && same(o.clip, q.clip);
     }
 
     void range(int i0, int i1, const double* gm, fx dx, fx dy, int ga, Rect clip, Rect sclip)
@@ -662,6 +694,21 @@ struct Lower {
             if (o.kind == OpKind::Quad)
                 while (i + 1 < i1 && joins(f.ops[i + 1], o))
                     o.src = o.src.unite(f.ops[++i].src);
+            bool lone = (cuts & kGlCutMix) && gm == kId && ga == (int)kGlAlphaOne && o.kind == OpKind::Quad &&
+                        solid_op(o);
+            if (lone && !fuses(i + 1, i1, o)) {
+                Rect area = shifted(o.src, dx, dy).intersect(shifted(o.clip, dx, dy)).intersect(clip);
+                if (Rect hole = solid_hole(i + 1, i1, dx, dy, area); !hole.empty()) {
+                    int pieces = 0;
+                    for (const Rect& p : around(area, hole))
+                        if (!p.empty()) {
+                            leaf(from, i, o, gm, dx, dy, ga, clip.intersect(p), sclip);
+                            pieces++;
+                        }
+                    cut_used = cut_used || pieces > 1;
+                    continue;
+                }
+            }
             leaf(from, i, o, gm, dx, dy, ga, clip, sclip);
         }
     }

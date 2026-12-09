@@ -312,7 +312,7 @@ constexpr int64_t kGpuBeginMs = 50;
 constexpr int kGpuHolds = 3;
 constexpr long kGpuPoolKb = 163840;
 constexpr GlLoss kGlLoss = GlLoss::Cpu;
-constexpr GlRoute kGlRoutes[] = {GlRoute::CpuFrame, GlRoute::CpuSession, GlRoute::CpuRun, GlRoute::CpuRun,
+constexpr GlRoute kGlRoutes[] = {GlRoute::CpuSession, GlRoute::CpuSession, GlRoute::CpuRun, GlRoute::CpuRun,
                                  GlRoute::CpuFrame, GlRoute::CpuRun, GlRoute::CpuFrame, GlRoute::LastWhole};
 constexpr uint32_t kGlNeed = 3;
 constexpr const char* kGlExts[] = {"EGL_EXT_image_dma_buf_import", "EGL_KHR_surfaceless_context", "EGL_KHR_fence_sync",

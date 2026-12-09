@@ -296,7 +296,7 @@ trait kGpuPaintTick 552960
 trait kGpuBeginMs 50
 trait kGpuHolds 3
 trait kGpuPoolKb 163840
-trait kGlRoutes {CpuFrame,CpuSession,CpuRun,CpuRun,CpuFrame,CpuRun,CpuFrame,LastWhole}
+trait kGlRoutes {CpuSession,CpuSession,CpuRun,CpuRun,CpuFrame,CpuRun,CpuFrame,LastWhole}
 trait kGlLoss Cpu
 trait kGlNeed 3
 trait kGlExts {"EGL_EXT_image_dma_buf_import","EGL_KHR_surfaceless_context","EGL_KHR_fence_sync","EGL_ANDROID_native_fence_sync"}

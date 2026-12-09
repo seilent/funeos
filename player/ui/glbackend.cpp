@@ -1275,8 +1275,8 @@ bool GlBackend::whole(int key, uint32_t layer) const { return open_ && p_->gpu_u
 
 bool GlBackend::layer_whole(uint16_t layer, uint32_t version) const
 {
-    if constexpr (gl_route(board::GlKey::NotUp) == board::GlRoute::CpuFrame)
-        if (!open_ || !p_->gpu_up())
+    if constexpr (gl_route(board::GlKey::NotUp) == board::GlRoute::CpuSession)
+        if (!open_ || (!p_->gpu_up() && p_->gpu_off()))
             return true;
     if (int key = painted_key(layer)) {
         if (key >= (int)paint_.size() || !paint_[(size_t)key].known)
@@ -3188,7 +3188,7 @@ bool GlBackend::probe_none(const Frame& f, Presenter& p, uint32_t epoch)
             say_cpu(f, Try::Slot);
         }
     } else if (probe_none_) {
-        if constexpr (board::kGlLoss == board::GlLoss::End)
+        if (gl_route(board::GlKey::NotUp) != board::GlRoute::CpuSession || !p.gpu_off())
             return false;
         tally(p.gpu_up() ? Cls::Failed : Cls::Down, kFailTwins);
     }
@@ -3271,11 +3271,13 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     GlStale stale;
     why_ = 0;
     miss_ = GlMiss{};
+    static_assert(gl_route(board::GlKey::NotUp) == board::GlRoute::Held ||
+                      gl_route(board::GlKey::NotUp) == board::GlRoute::CpuSession,
+                  "a frame holds while the helper starts and draws on the cpu once the gpu is off for the player");
     static_assert(board::kGlLoss != board::GlLoss::Cpu ||
-                      (gl_route(board::GlKey::NotUp) == board::GlRoute::CpuFrame &&
-                       gl_route(board::GlKey::Lost) == board::GlRoute::CpuSession &&
+                      (gl_route(board::GlKey::Lost) == board::GlRoute::CpuSession &&
                        gl_route(board::GlKey::Part) == board::GlRoute::CpuFrame),
-                  "the not up and direct moves have cpu arms only");
+                  "the loss and direct moves have cpu arms only");
     static_assert(board::kGlLoss != board::GlLoss::End ||
                       (gl_route(board::GlKey::NotUp) == board::GlRoute::Held &&
                        gl_route(board::GlKey::Lost) == board::GlRoute::End &&
@@ -3370,12 +3372,10 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
 #endif
     if (!up)
         tally(bad && p.gpu_up() ? Cls::Failed : Cls::Down, kFailTwins);
-    if constexpr (board::kGlLoss == board::GlLoss::End) {
-        if (bad && p.gpu_up())
-            return end(kGpuFailName[kFailTwins]);
-        if (!up || crash::ended())
-            return held();
-    }
+    if (bad && p.gpu_up())
+        return end(kGpuFailName[kFailTwins]);
+    if (crash::ended() || (!up && (gl_route(board::GlKey::NotUp) != board::GlRoute::CpuSession || !p.gpu_off())))
+        return held();
     scheme_hold_ = scheme_hold_ && up && run.path != GpuPath::Cpu;
     scheme_held_ = scheme_hold_ && (t == Try::Hold || t == Try::Stale);
     if (scheme_held_ && ++scheme_ticks_ > 15) {

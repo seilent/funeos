@@ -150,6 +150,14 @@ constexpr int64_t kLightDelayMs = 100;
 static_assert(kLightDelayMs * 1000000 >= 2 * kFrameNs, "the backlight comes on two panel frames after the wake pan");
 constexpr int kStep = 16;
 constexpr size_t kLogCap = 256 * 1024;
+
+template <class P> bool scan_lit(P& p)
+{
+    uint32_t seq = 0;
+    auto lk = p.scan_lock();
+    p.scan_front(&seq);
+    return seq != 0;
+}
 constexpr size_t kNewest = (size_t)(tok::history_rows >> kFxBits);
 constexpr int64_t kShotWall = 1791726660;
 constexpr int64_t kShotOldWall = 1530590760;
@@ -3431,8 +3439,8 @@ template <class P> struct PageLoop {
     {
         p.ready();
 #ifdef FD_GL
-        lit = lit || (board::kGlLoss == board::GlLoss::End && p.gpu_up() && p.gpu_stats().flips > 0);
-        return p.lost() || (board::kGlLoss == board::GlLoss::End && p.scan_on() && (!p.gpu_up() || !lit));
+        lit = lit || scan_lit(p);
+        return p.lost() || (p.scan_on() && !p.gpu_off() && (!p.gpu_up() || !lit));
 #else
         return p.lost();
 #endif
@@ -3441,7 +3449,7 @@ template <class P> struct PageLoop {
     bool gone() const
     {
 #ifdef FD_GL
-        return p.lost() || (board::kGlLoss == board::GlLoss::End && crash::ended());
+        return p.lost() || crash::ended();
 #else
         return p.lost();
 #endif
@@ -15271,14 +15279,13 @@ int main(int argc, char** argv)
             p.ready();
             bool blind = p.lost();
 #ifdef FD_GL
-            if constexpr (board::kGlLoss == board::GlLoss::End || board::kPlayerPkg)
-                blind = blind || crash::ended();
-            if (board::kGlLoss == board::GlLoss::End && !gl_lit && p.gpu_up() && p.gpu_stats().flips > 0) {
+            blind = blind || crash::ended();
+            if (!gl_lit && scan_lit(p)) {
                 gl_lit = true;
                 if (dropped > 0)
                     app.touch_cut(nms);
             }
-            blind = blind || (board::kGlLoss == board::GlLoss::End && p.scan_on() && (!p.gpu_up() || !gl_lit));
+            blind = blind || (p.scan_on() && !p.gpu_off() && (!p.gpu_up() || !gl_lit));
 #endif
             if (blind) {
                 for (const Event& e : evs)

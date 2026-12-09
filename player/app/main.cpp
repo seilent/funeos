@@ -13353,10 +13353,12 @@ int main(int argc, char** argv)
     Marks marks;
     marks.attach(&persist, dirs.data);
     marks.set_log(&ident.log());
-    if (sys)
+    if (sys) {
+        marks.set_card_root(dirs.root);
         marks.attach_card("");
-    else
+    } else {
         marks.load();
+    }
     PlayLog playlog;
     playlog.attach(&persist, dirs.data + "/" + kPlayLogFile);
     playlog.load();

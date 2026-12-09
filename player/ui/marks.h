@@ -1,5 +1,9 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -46,7 +50,13 @@ public:
     void attach(Persist* p, const std::string& dir);
     void attach_card(const std::string& dir);
     void set_log(ChgLog* l) { log_ = l; }
-    void set_library(std::shared_ptr<const Snapshot> s) { snap_ = std::move(s); }
+    void set_card_root(const std::string& root) { root_ = root; }
+    void set_library(std::shared_ptr<const Snapshot> s)
+    {
+        snap_ = std::move(s);
+        maybe_finds();
+    }
+    void poll();
     void set_synced(LogKind kind, bool on);
     void load();
     void played(uint64_t track_id);
@@ -87,6 +97,30 @@ private:
     void load_books();
     void save_books();
     BookSpot* find_book(uint64_t key);
+    std::vector<uint8_t> pins_bytes() const;
+    std::vector<uint8_t> offsets_bytes() const;
+    std::vector<uint8_t> books_bytes() const;
+    struct CardRead {
+        uint64_t card = 0;
+        uint32_t gen = 0;
+        bool ro = false, has[3] = {};
+        int got[3] = {};
+        uint32_t crc[3] = {};
+        std::vector<uint8_t> bytes[3];
+        std::vector<BookSpot> books;
+        uint32_t save = 0;
+        uint8_t repeat = 0, books_at = 0;
+    };
+    struct CardBox {
+        std::mutex mu;
+        std::shared_ptr<CardRead> read;
+    };
+
+    void card_put(size_t i, const std::vector<uint8_t>& b);
+    void merge_card();
+    void merge_apply(const CardRead& r);
+    void maybe_finds();
+    void marks_finds();
     void log_pin(Kind k, uint64_t key, bool on, LogBy by = LogBy::Unit);
     void log_offset(uint64_t id, int32_t ms, LogBy by = LogBy::Unit);
     void log_book(const BookSpot& b, LogBy by = LogBy::Unit);
@@ -95,6 +129,15 @@ private:
     Persist* persist_ = nullptr;
     ChgLog* log_ = nullptr;
     std::shared_ptr<const Snapshot> snap_;
+    std::string root_;
+    bool card_keep_[3] = {true, true, true};
+    uint64_t card_ = 0;
+    uint32_t card_gen_ = 0, finds_at_ = 0;
+    bool unit_only_ = false, finds_due_ = false, finds_wait_ = false;
+    bool unit_ok_[3] = {}, reading_ = false, replaying_ = false;
+    std::vector<std::function<void()>> verbs_;
+    std::shared_ptr<CardBox> box_ = std::make_shared<CardBox>();
+    std::shared_ptr<std::atomic<int>> finds_ran_;
     bool sync_books_ = false, sync_history_ = false;
     std::string dir_;
     std::vector<uint64_t> history_;

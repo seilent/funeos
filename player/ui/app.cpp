@@ -26906,6 +26906,8 @@ void App::tick_at(int64_t now)
         if (marks_)
             marks_->flush();
     }
+    if (marks_)
+        marks_->poll();
     if (over_ == Over::PullDown) {
         PullDown::Info i = pulldown_info(now);
         const PullDown::Info& o = pull_.info();
@@ -43353,6 +43355,8 @@ void App::apply_library(int64_t now)
         albcol_.release(now);
     }
     bool marks_load = false;
+    if (marks_)
+        marks_->set_library(pending_);
     if (pending_card_.gen && (pending_card_.dir != card_dir_ || pending_card_.adopted)) {
         del_guard_.clear();
         del_fresh_.clear();
@@ -43380,7 +43384,6 @@ void App::apply_library(int64_t now)
     lib_card_ = sys_ ? sys_->card_id() : "";
     lib_ready_ = !pending_card_.gen || pending_card_.indexed;
     if (marks_) {
-        marks_->set_library(pending_);
         marks_->move_albums(pending_moves_);
         marks_->move_ids(pending_ids_);
         if (!pending_card_.gen || pending_card_.scanned)

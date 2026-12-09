@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 #include "../board/board.h"
@@ -178,6 +179,83 @@ bool unframe(const std::vector<uint8_t>& in, const char* magic, size_t rec, uint
     return true;
 }
 
+constexpr const char* kMarksDir = "marks";
+constexpr const char* kMarksSeen = "chglog.marks";
+constexpr char kMarksSeenMagic[6] = {'F', 'D', 'C', 'L', 'M', '1'};
+constexpr size_t kMarkKinds = 3, kMarksSeenBytes = 6 + kMarkKinds * 5 + 4;
+const char* const kMarkFiles[kMarkKinds] = {"pins.bin", "lyroff.bin", kBooksFile};
+constexpr size_t kMarkCaps[kMarkKinds] = {1u << 20, 16 + kOffCap * 12, kBooksMax};
+
+struct MarksSeen {
+    bool has[kMarkKinds] = {};
+    uint32_t crc[kMarkKinds] = {};
+};
+
+bool parse_pins(const std::vector<uint8_t>& in, std::vector<Pin>& out)
+{
+    uint32_t n;
+    const uint8_t* body;
+    out.clear();
+    if (!unframe(in, kPinsMagic, 9, n, body))
+        return false;
+    for (uint32_t i = 0; i < n; i++) {
+        Pin p;
+        p.kind = (Kind)body[i * 9];
+        memcpy(&p.key, body + i * 9 + 1, 8);
+        if (p.kind <= Kind::Artist)
+            out.push_back(p);
+    }
+    return true;
+}
+
+bool parse_offsets(const std::vector<uint8_t>& in, std::vector<std::pair<uint64_t, int32_t>>& out)
+{
+    uint32_t n;
+    const uint8_t* body;
+    out.clear();
+    if (!unframe(in, kLyrOffMagic, 12, n, body))
+        return false;
+    for (uint32_t i = 0; i < n; i++) {
+        std::pair<uint64_t, int32_t> e;
+        memcpy(&e.first, body + i * 12, 8);
+        memcpy(&e.second, body + i * 12 + 8, 4);
+        out.push_back(e);
+    }
+    return true;
+}
+
+MarksSeen seen_read(const std::string& path)
+{
+    MarksSeen m;
+    std::vector<uint8_t> b;
+    uint32_t crc = 0;
+    if (read_file(path, b, 4096) && b.size() == kMarksSeenBytes)
+        memcpy(&crc, b.data() + b.size() - 4, 4);
+    if (b.size() != kMarksSeenBytes || memcmp(b.data(), kMarksSeenMagic, 6) != 0 ||
+        crc != crc32(b.data(), b.size() - 4))
+        return m;
+    for (size_t i = 0; i < kMarkKinds; i++) {
+        m.has[i] = b[6 + i * 5] != 0;
+        memcpy(&m.crc[i], b.data() + 7 + i * 5, 4);
+    }
+    return m;
+}
+
+void seen_put(const std::string& path, size_t i, uint32_t crc)
+{
+    MarksSeen m = seen_read(path);
+    m.has[i] = true;
+    m.crc[i] = crc;
+    std::vector<uint8_t> b(kMarksSeenMagic, kMarksSeenMagic + 6);
+    for (size_t k = 0; k < kMarkKinds; k++) {
+        b.push_back(m.has[k] ? 1 : 0);
+        put(b, m.crc[k]);
+    }
+    put(b, crc32(b.data(), b.size()));
+    if (!write_atomic(path, b.data(), b.size(), "", board::kDataMode))
+        fprintf(stderr, "funeos: marks: %s not written: %s\n", path.c_str(), strerror(errno ? errno : EIO));
+}
+
 }
 
 uint64_t artist_key(const Snapshot& s, uint32_t artist) { return hash64(artist_name(s, artist)); }
@@ -264,8 +342,12 @@ void Marks::attach(Persist* p, const std::string& dir)
 
 void Marks::attach_card(const std::string& dir)
 {
+    off_owed_.clear();
+    unit_only_ = true;
     flush();
+    unit_only_ = false;
     dir_ = dir;
+    card_ = log_ ? log_->card() : 0;
     load();
 }
 
@@ -285,24 +367,8 @@ void Marks::load()
         if (n)
             memcpy(history_.data(), body, (size_t)n * 8);
     }
-    if (!dir_.empty() && read_file(dir_ + "/pins.bin", in, 1u << 20) && unframe(in, kPinsMagic, 9, n, body)) {
-        for (uint32_t i = 0; i < n; i++) {
-            Pin p;
-            p.kind = (Kind)body[i * 9];
-            memcpy(&p.key, body + i * 9 + 1, 8);
-            if (p.kind <= Kind::Artist)
-                pins_.push_back(p);
-        }
-    }
-    if (!dir_.empty() && read_file(dir_ + "/lyroff.bin", in, 16 + kOffCap * 12) &&
-        unframe(in, kLyrOffMagic, 12, n, body)) {
-        for (uint32_t i = 0; i < n; i++) {
-            std::pair<uint64_t, int32_t> e;
-            memcpy(&e.first, body + i * 12, 8);
-            memcpy(&e.second, body + i * 12 + 8, 4);
-            offsets_.push_back(e);
-        }
-    }
+    unit_ok_[0] = !dir_.empty() && read_file(dir_ + "/pins.bin", in, kMarkCaps[0]) && parse_pins(in, pins_);
+    unit_ok_[1] = !dir_.empty() && read_file(dir_ + "/lyroff.bin", in, kMarkCaps[1]) && parse_offsets(in, offsets_);
     if (!dir_.empty() && read_file(dir_ + "/" + kThroughFile, in, 4096)) {
         through_.assign(in.begin(), in.end());
         size_t end = through_.find_first_of("\r\n");
@@ -310,6 +376,7 @@ void Marks::load()
             through_.resize(end);
     }
     load_books();
+    merge_card();
     rev_++;
     off_rev_++;
 }
@@ -360,6 +427,8 @@ const BookSpot* Marks::book(uint64_t key) const { return const_cast<Marks*>(this
 
 void Marks::set_book(BookSpot b, uint32_t save, LogBy by)
 {
+    if (reading_ && !replaying_)
+        verbs_.push_back([this, b, save] { set_book(b, save); });
     b.seq = save;
     books_save_ = std::max(books_save_, save);
     if (BookSpot* was = find_book(b.key)) {
@@ -412,6 +481,11 @@ void Marks::pin_book(uint64_t key, uint64_t name, bool on, LogBy by)
     uint8_t f = (uint8_t)(on ? b->flags | kBookPinned : b->flags & ~kBookPinned);
     if (f == b->flags)
         return;
+    if (reading_ && !replaying_)
+        verbs_.push_back([this, key, on] {
+            if (BookSpot* x = find_book(key))
+                x->flags = (uint8_t)(on ? x->flags | kBookPinned : x->flags & ~kBookPinned);
+        });
     b->flags = f;
     save_books();
     log_book(*b, by);
@@ -574,6 +648,8 @@ bool Marks::pinned(Kind k, uint64_t key) const { return std::find(pins_.begin(),
 
 void Marks::pin(Kind k, uint64_t key, bool on, LogBy by)
 {
+    if (reading_ && !replaying_)
+        verbs_.push_back([this, k, key, on] { pin(k, key, on); });
     auto it = std::find(pins_.begin(), pins_.end(), Pin{k, key});
     if (on == (it != pins_.end()))
         return;
@@ -703,6 +779,8 @@ int32_t Marks::lyric_offset(uint64_t id) const
 
 bool Marks::set_lyric_offset(uint64_t id, int32_t ms, bool save, LogBy by)
 {
+    if (reading_ && !replaying_)
+        verbs_.push_back([this, id, ms] { set_lyric_offset(id, ms); });
     auto it = std::find_if(offsets_.begin(), offsets_.end(), [id](const auto& e) { return e.first == id; });
     if (it == offsets_.end() ? ms == 0 : it->second == ms)
         return false;
@@ -729,7 +807,7 @@ bool Marks::set_lyric_offset(uint64_t id, int32_t ms, bool save, LogBy by)
 
 void Marks::log_pin(Kind k, uint64_t key, bool on, LogBy by)
 {
-    uint64_t card = log_ ? log_->card() : 0;
+    uint64_t card = log_ && !replaying_ ? log_->card() : 0;
     if (!card || !persist_ || !snap_)
         return;
     ChgLog* log = log_;
@@ -750,7 +828,7 @@ void Marks::log_pin(Kind k, uint64_t key, bool on, LogBy by)
 
 void Marks::log_offset(uint64_t id, int32_t ms, LogBy by)
 {
-    uint64_t card = log_ ? log_->card() : 0;
+    uint64_t card = log_ && !replaying_ ? log_->card() : 0;
     if (!card || !persist_ || !snap_)
         return;
     ChgLog* log = log_;
@@ -772,7 +850,7 @@ void Marks::log_offset(uint64_t id, int32_t ms, LogBy by)
 
 void Marks::log_book(const BookSpot& b, LogBy by)
 {
-    uint64_t card = log_ ? log_->card() : 0;
+    uint64_t card = log_ && !replaying_ ? log_->card() : 0;
     if (!sync_books_ || !card || !persist_ || !snap_)
         return;
     ChgLog* log = log_;
@@ -884,35 +962,392 @@ void Marks::save_history()
     persist_->write(dir_ + "/history.bin", frame(kHistMagic, (uint32_t)history_.size(), body), "", board::kDataMode);
 }
 
-void Marks::save_pins()
+std::vector<uint8_t> Marks::pins_bytes() const
 {
-    if (!persist_ || dir_.empty())
-        return;
     std::vector<uint8_t> body;
     for (const Pin& p : pins_) {
         body.push_back((uint8_t)p.kind);
         put(body, p.key);
     }
-    persist_->write(dir_ + "/pins.bin", frame(kPinsMagic, (uint32_t)pins_.size(), body), "", board::kDataMode);
+    return frame(kPinsMagic, (uint32_t)pins_.size(), body);
 }
 
-void Marks::save_offsets()
+std::vector<uint8_t> Marks::offsets_bytes() const
 {
-    off_dirty_ = false;
-    if (!persist_ || dir_.empty())
-        return;
     std::vector<uint8_t> body;
     for (const auto& e : offsets_) {
         put(body, e.first);
         put(body, e.second);
     }
-    persist_->write(dir_ + "/lyroff.bin", frame(kLyrOffMagic, (uint32_t)offsets_.size(), body), "", board::kDataMode);
+    return frame(kLyrOffMagic, (uint32_t)offsets_.size(), body);
 }
 
-void Marks::save_books()
+void Marks::save_pins()
 {
-    if (!persist_ || dir_.empty() || books_ro_)
+    if (!persist_ || dir_.empty() || replaying_)
         return;
+    unit_ok_[0] = true;
+    std::vector<uint8_t> b = pins_bytes();
+    card_put(0, b);
+    persist_->write(dir_ + "/" + kMarkFiles[0], std::move(b), "", board::kDataMode);
+}
+
+void Marks::save_offsets()
+{
+    if (replaying_)
+        return;
+    off_dirty_ = false;
+    if (!persist_ || dir_.empty())
+        return;
+    unit_ok_[1] = true;
+    std::vector<uint8_t> b = offsets_bytes();
+    card_put(1, b);
+    persist_->write(dir_ + "/" + kMarkFiles[1], std::move(b), "", board::kDataMode);
+}
+
+void Marks::card_put(size_t i, const std::vector<uint8_t>& b)
+{
+    if (!persist_ || root_.empty() || dir_.empty() || unit_only_ || card_keep_[i] || !card_ || !unit_ok_[i])
+        return;
+    std::string path = root_ + "/" + kCardDir + "/" + kMarksDir + "/" + kMarkFiles[i], seen = dir_ + "/" + kMarksSeen;
+    ChgLog* log = log_;
+    uint64_t card = card_;
+    persist_->call(
+        path,
+        [path, seen, i, b, log, card] {
+            if (!log || log->card() != card || access(dir_of(dir_of(path)).c_str(), F_OK) != 0)
+                return;
+            errno = 0;
+            if (mkdirs(dir_of(path)) && write_atomic(path, b.data(), b.size(), "", 0644, WriteForm::Synced))
+                seen_put(seen, i, crc32(b.data(), b.size()));
+            else if (errno != EROFS)
+                fprintf(stderr, "funeos: marks: %s not written: %s\n", path.c_str(), strerror(errno ? errno : EIO));
+        },
+        {});
+}
+
+void Marks::merge_card()
+{
+    for (bool& k : card_keep_)
+        k = true;
+    finds_due_ = finds_wait_ = false;
+    finds_ran_.reset();
+    card_gen_++;
+    verbs_.clear();
+    reading_ = false;
+    if (root_.empty() || dir_.empty() || !persist_ || !card_)
+        return;
+    reading_ = true;
+    auto r = std::make_shared<CardRead>();
+    r->card = card_;
+    r->gen = card_gen_;
+    std::string cdir = root_ + "/" + kCardDir + "/" + kMarksDir, seen = dir_ + "/" + kMarksSeen;
+    ChgLog* log = log_;
+    persist_->call(
+        cdir + "/" + kMarkFiles[0],
+        [r, cdir, seen, log, box = box_] {
+            struct statvfs vs;
+            r->ro = statvfs(dir_of(dir_of(cdir)).c_str(), &vs) == 0 && (vs.f_flag & ST_RDONLY);
+            if (!log || log->card() != r->card) {
+                r->card = 0;
+            } else if (!r->ro) {
+                MarksSeen m = seen_read(seen);
+                for (size_t i = 0; i < kMarkKinds; i++) {
+                    r->has[i] = m.has[i];
+                    r->crc[i] = m.crc[i];
+                    std::string path = cdir + "/" + kMarkFiles[i];
+                    struct stat st;
+                    if (stat(path.c_str(), &st) == 0 && (uint64_t)st.st_size > kMarkCaps[i])
+                        continue;
+                    errno = 0;
+                    bool got = read_file(path, r->bytes[i], kMarkCaps[i]);
+                    r->got[i] = got ? 1 : errno == ENOENT || errno == ENOTDIR ? 0 : -1;
+                }
+                int err = 0;
+                r->books_at = (uint8_t)(r->got[2] > 0
+                                            ? read_books(cdir + "/" + kBooksFile, r->books, r->save, r->repeat, err)
+                                            : BooksAt::Absent);
+            }
+            std::lock_guard<std::mutex> l(box->mu);
+            box->read = r;
+        },
+        [r, box = box_] {
+            r->card = 0;
+            std::lock_guard<std::mutex> l(box->mu);
+            box->read = r;
+        });
+}
+
+void Marks::poll()
+{
+    std::shared_ptr<CardRead> r;
+    {
+        std::lock_guard<std::mutex> l(box_->mu);
+        r.swap(box_->read);
+    }
+    if (r && r->gen == card_gen_)
+        merge_apply(*r);
+    maybe_finds();
+}
+
+void Marks::merge_apply(const CardRead& r)
+{
+    std::vector<std::function<void()>> verbs;
+    verbs.swap(verbs_);
+    reading_ = false;
+    if (!r.card || r.card != card_ || r.ro)
+        return;
+    std::string cdir = root_ + "/" + kCardDir + "/" + kMarksDir, seen = dir_ + "/" + kMarksSeen;
+    std::vector<uint8_t> ub[kMarkKinds] = {pins_bytes(), offsets_bytes(), books_bytes()};
+    const std::vector<uint8_t>* cb = r.bytes;
+    int got[kMarkKinds];
+    bool card_moved[kMarkKinds], unit_moved[kMarkKinds];
+    for (size_t i = 0; i < kMarkKinds; i++) {
+        got[i] = r.got[i];
+        card_keep_[i] = got[i] < 0;
+        card_moved[i] = !r.has[i] || r.crc[i] != crc32(cb[i].data(), cb[i].size());
+        unit_moved[i] = !r.has[i] || r.crc[i] != crc32(ub[i].data(), ub[i].size());
+        if (got[i] < 0)
+            fprintf(stderr, "funeos: marks: %s/%s not read, the card copy is left as it is\n", cdir.c_str(),
+                    kMarkFiles[i]);
+    }
+    auto newer = [&](size_t i, const char* magic) {
+        return cb[i].size() >= 8 && memcmp(cb[i].data(), magic, 6) == 0 && cb[i][6] != (uint8_t)magic[6];
+    };
+    std::vector<Pin> pins;
+    if (got[0] > 0 && parse_pins(cb[0], pins)) {
+        if (!unit_ok_[0]) {
+            card_moved[0] = true;
+            unit_moved[0] = false;
+        }
+        if (card_moved[0] && unit_moved[0])
+            for (const Pin& p : pins_)
+                if (std::find(pins.begin(), pins.end(), p) == pins.end()) {
+                    pins.push_back(p);
+                    log_pin(p.kind, p.key, true);
+                }
+        if (card_moved[0])
+            pins_.swap(pins);
+    } else if (got[0] > 0 && newer(0, kPinsMagic)) {
+        card_keep_[0] = true;
+    } else if (got[0] > 0) {
+        got[0] = 0;
+    }
+    std::vector<std::pair<uint64_t, int32_t>> offs;
+    if (got[1] > 0 && parse_offsets(cb[1], offs)) {
+        if (!unit_ok_[1]) {
+            card_moved[1] = true;
+            unit_moved[1] = false;
+        }
+        if (card_moved[1] && unit_moved[1])
+            for (const auto& e : offsets_)
+                if (std::none_of(offs.begin(), offs.end(), [&e](const auto& o) { return o.first == e.first; })) {
+                    offs.push_back(e);
+                    log_offset(e.first, e.second);
+                }
+        if (card_moved[1])
+            offsets_.swap(offs);
+    } else if (got[1] > 0 && newer(1, kLyrOffMagic)) {
+        card_keep_[1] = true;
+    } else if (got[1] > 0) {
+        got[1] = 0;
+    }
+    BooksAt at = (BooksAt)r.books_at;
+    if (at == BooksAt::Newer || at == BooksAt::Unread)
+        card_keep_[2] = true;
+    if (at == BooksAt::Ok && !unit_ok_[2]) {
+        card_moved[2] = true;
+        unit_moved[2] = false;
+    }
+    if (at == BooksAt::Ok && card_moved[2]) {
+        std::vector<BookSpot> books = r.books;
+        for (const BookSpot& u : unit_moved[2] && !books_unread_ ? books_ : std::vector<BookSpot>()) {
+            auto c = std::lower_bound(books.begin(), books.end(), u.key,
+                                      [](const BookSpot& x, uint64_t k) { return x.key < k; });
+            if (c != books.end() && c->key == u.key && (!u.paused || (c->paused && u.paused <= c->paused)))
+                continue;
+            if (c != books.end() && c->key == u.key)
+                *c = u;
+            else
+                books.insert(c, u);
+            log_book(u);
+        }
+        books_.swap(books);
+        books_save_ = std::max(books_save_, r.save);
+        books_repeat_ = r.repeat;
+    } else if (at == BooksAt::Bad) {
+        got[2] = 0;
+    }
+    replaying_ = true;
+    for (const auto& f : verbs)
+        f();
+    replaying_ = false;
+    for (size_t i = 0; i < kMarkKinds; i++)
+        if (got[i] > 0 && card_moved[i] && !unit_moved[i] && (i != 2 || at == BooksAt::Ok))
+            unit_ok_[i] = true;
+    std::vector<uint8_t> now[kMarkKinds] = {pins_bytes(), offsets_bytes(), books_bytes()};
+    ChgLog* log = log_;
+    uint64_t card = card_;
+    for (size_t i = 0; i < kMarkKinds; i++) {
+        bool empty = now[i].size() <= 16 || (i == 2 && books_.empty() && !books_repeat_);
+        if (now[i] != ub[i] && (i != 2 || !books_ro_))
+            persist_->write(dir_ + "/" + kMarkFiles[i], now[i], "", board::kDataMode);
+        if (card_keep_[i] || (got[i] <= 0 && empty))
+            continue;
+        if (got[i] <= 0 || now[i] != cb[i])
+            card_put(i, now[i]);
+        else if (card_moved[i])
+            persist_->call(cdir + "/" + kMarkFiles[i],
+                           [seen, i, c = crc32(cb[i].data(), cb[i].size()), log, card] {
+                               if (log && log->card() == card)
+                                   seen_put(seen, i, c);
+                           },
+                           {});
+    }
+    rev_++;
+    off_rev_++;
+    finds_due_ = true;
+}
+
+void Marks::maybe_finds()
+{
+    if (finds_ran_) {
+        int v = finds_ran_->load();
+        if (!v)
+            return;
+        finds_ran_.reset();
+        if (v == 1)
+            finds_due_ = false;
+        else
+            finds_wait_ = true;
+    }
+    if (!finds_due_ || !snap_ || !snap_->tracks() || !log_ || (finds_wait_ && log_->opened() == finds_at_))
+        return;
+    if (log_->card() != card_)
+        return;
+    finds_wait_ = false;
+    marks_finds();
+}
+
+void Marks::marks_finds()
+{
+    ChgLog* log = log_;
+    uint64_t card = card_;
+    std::shared_ptr<const Snapshot> s = snap_;
+    std::vector<Pin> pins = pins_;
+    std::vector<std::pair<uint64_t, int32_t>> offsets = offsets_;
+    std::vector<BookSpot> books = sync_books_ ? books_ : std::vector<BookSpot>();
+    bool with_books = sync_books_;
+    auto ran = std::make_shared<std::atomic<int>>(0);
+    finds_ran_ = ran;
+    finds_at_ = log_->opened();
+    persist_->call([log, s, card, pins, offsets, books, with_books, ran] {
+        if (!log->findable(card)) {
+            ran->store(2);
+            return;
+        }
+        std::unordered_map<uint64_t, uint32_t> albums;
+        for (uint32_t a = 0; a < s->albums(); a++)
+            albums.emplace(album_key(*s, a), a);
+        auto name_of = [&](Kind k, uint64_t key) {
+            if (k != Kind::Album)
+                return mark_name(*s, k, key);
+            auto it = albums.find(key);
+            return it == albums.end() ? std::string() : album_name(*s, it->second);
+        };
+        LogProv pv;
+        auto pass = [&](LogKind kind, std::vector<std::pair<uint64_t, LogItem>> want) {
+            bool clean = true;
+            auto note = [&clean](LogPut p) {
+                if (p == LogPut::Full || p == LogPut::NotReady)
+                    clean = false;
+            };
+            std::unordered_map<uint64_t, size_t> at;
+            for (size_t i = 0; i < want.size(); i++)
+                at[want[i].first] = i;
+            std::vector<uint8_t> seen(want.size(), 0);
+            std::vector<LogRec> left;
+            std::vector<Kind> kinds;
+            std::vector<std::string> names;
+            bool ok = log->scan(card, kind, [&](const LogRec& x) {
+                auto it = at.find(x.key);
+                if (it != at.end()) {
+                    seen[it->second] = 1;
+                    note(log->found(card, kind, x.key, want[it->second].second, pv, &x));
+                    return true;
+                }
+                LogEntry e;
+                if (kind == LogKind::Pin && !x.tomb && log_parse(x.entry, e) && !(e.item.flags & kLogGone) &&
+                    e.item.value.size() == 1) {
+                    left.push_back(x);
+                    kinds.push_back((Kind)e.item.value[0]);
+                    names.push_back(e.item.name);
+                }
+                return true;
+            });
+            std::vector<std::string> songs;
+            for (size_t i = 0; i < left.size(); i++)
+                if (kinds[i] == Kind::Song)
+                    songs.push_back(names[i]);
+            std::vector<uint64_t> ids = songs.empty() ? std::vector<uint64_t>() : track_of(*s, songs);
+            LogItem gone;
+            gone.flags = kLogGone;
+            for (size_t i = 0, j = 0; ok && i < left.size(); i++) {
+                bool named = kinds[i] == Kind::Song ? ids[j++] != 0 : !name_of(kinds[i], hash64(names[i])).empty();
+                if (named)
+                    note(log->found(card, kind, left[i].key, gone, pv, &left[i]));
+            }
+            for (size_t i = 0; ok && i < want.size(); i++)
+                if (!seen[i])
+                    note(log->found(card, kind, want[i].first, want[i].second, pv));
+            if (ok && clean)
+                log->walked(kind);
+        };
+        std::vector<std::pair<uint64_t, LogItem>> want;
+        for (const Pin& p : pins) {
+            std::string name = name_of(p.kind, p.key);
+            if (name.empty())
+                continue;
+            LogItem it;
+            it.name = name;
+            it.value = std::string(1, (char)p.kind);
+            want.push_back({hash64(name), it});
+        }
+        pass(LogKind::Pin, std::move(want));
+        want.clear();
+        std::vector<uint64_t> ids;
+        for (const auto& e : offsets)
+            ids.push_back(e.first);
+        std::vector<std::string> names = path_of(*s, ids);
+        for (size_t i = 0; i < offsets.size(); i++) {
+            if (names[i].empty())
+                continue;
+            LogItem it;
+            it.name = names[i];
+            it.value = le_text(offsets[i].second);
+            want.push_back({hash64(names[i]), it});
+        }
+        pass(LogKind::Offset, std::move(want));
+        if (with_books) {
+            want.clear();
+            for (const BookSpot& b : books) {
+                auto it = albums.find(b.key);
+                std::string name = it == albums.end() ? std::string() : album_name(*s, it->second);
+                if (name.empty())
+                    continue;
+                LogItem li;
+                li.name = name;
+                li.value = book_value(*s, b, it->second);
+                want.push_back({hash64(name), li});
+            }
+            pass(LogKind::Book, std::move(want));
+        }
+        ran->store(1);
+    });
+}
+
+std::vector<uint8_t> Marks::books_bytes() const
+{
     std::vector<uint8_t> out(kBooksMagic, kBooksMagic + 8);
     put(out, kBooksVersion);
     put(out, (uint32_t)books_.size());
@@ -933,7 +1368,17 @@ void Marks::save_books()
         put(out, b.seq);
     }
     put(out, crc32(out.data(), out.size()));
-    persist_->write(dir_ + "/" + kBooksFile, std::move(out), "", board::kDataMode);
+    return out;
+}
+
+void Marks::save_books()
+{
+    if (!persist_ || dir_.empty() || books_ro_ || replaying_)
+        return;
+    unit_ok_[2] = true;
+    std::vector<uint8_t> b = books_bytes();
+    card_put(2, b);
+    persist_->write(dir_ + "/" + kBooksFile, std::move(b), "", board::kDataMode);
 }
 
 void Marks::set_through(const std::string& source)

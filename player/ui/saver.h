@@ -241,7 +241,7 @@ public:
     static constexpr double kMvArcSag = 0.0635, kMvRuby = 0.23;
     enum class MvKind : uint8_t { Vert, Lead, Big, Small };
     struct MvLine {
-        int64_t ms = 0, show = 0, hold = 0, sung = 0, reveal = 0, last = 0;
+        int64_t ms = 0, show = 0, hold = 0, sung = 0, reveal = 0, last = 0, still_to = INT64_MIN;
         int main = -1, sub = -1, tr = -1, ruby = -1, pair = -1, tall = 0, low = 0, units = 0, whole64 = 0;
         Rect home, mirror;
         MvKind kind = MvKind::Small;

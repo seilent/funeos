@@ -10508,6 +10508,11 @@ void Saver::mv_cues(MvPlan& p)
         if (c.to == p.end)
             c.to = kNever;
     }
+    for (const MvCue& c : p.cues)
+        if (k.events[c.ev].still)
+            for (MvLine& l : p.lines)
+                if (l.chorus && l.show >= c.from && l.show < c.fade)
+                    l.still_to = std::max(l.still_to, c.fade);
     std::stable_sort(p.cues.begin(), p.cues.end(), [](const MvCue& a, const MvCue& b) { return a.from < b.from; });
     p.ev_at.assign((size_t)k.n_events + 1, 0);
     for (const MvCue& c : p.cues)
@@ -19320,7 +19325,8 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
     std::optional<MvLayout> entry;
     const MvLayout& lay = s.bare >= 0 ? entry.emplace(mv_entry(*s.plan->look, own, true)) : own;
     bool scatter = lay.offset_em > 0 || lay.fade || lay.wipe || lay.n_keys > 0 || (P && lay.sweep),
-         small = s.kind == MvKind::Small && !scatter, lead = s.kind == MvKind::Lead;
+         small = s.kind == MvKind::Small && !scatter, lead = s.kind == MvKind::Lead,
+         calm = !P && tm.show + s.lag + s.wait < s.plan->lines[(size_t)s.phrase].still_to;
     int64_t step = std::max<int64_t>(1, ms(lay.in_ms));
     int64_t move = ms(lay.move_ms), in = std::max<int64_t>(1, ms(lay.in_ms)), left = off - tm.show - s.lag - s.wait;
     left = std::max(left, e - std::max<int64_t>(0, pos - off));
@@ -19393,7 +19399,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
     };
     auto key_at = [&](int64_t t, int em, int& kx, int& ky) {
         kx = ky = 0;
-        if (!lay.n_keys)
+        if (!lay.n_keys || calm)
             return;
         int i = 0;
         while (i + 1 < lay.n_keys && lay.keys[i + 1].ms <= t)
@@ -19969,7 +19975,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
                 key_at(t, g.px, kx, ky);
                 ox += kx;
                 oy += g.run >= 0 && g.run < lay.key_up ? -ky : ky;
-                fx zoom = lay.pop > kOne && !lay.pop_ms ? kOne + fx_mul(lay.pop - kOne, rest) : kOne;
+                fx zoom = lay.pop > kOne && !lay.pop_ms && !calm ? kOne + fx_mul(lay.pop - kOne, rest) : kOne;
                 if (pass) {
                     Rect sb = strip(box, 0);
                     int zx = tx + ox - fx_round(fx_mul(zoom - kOne, fx_int((sb.x0 + sb.x1) / 2))),
@@ -20020,7 +20026,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
                 key_at(t0, g.px, kx, ky);
                 ox += g.sx * fx_round(fx_mul(fx_int(span), rest)) + kx;
                 oy = g.sy * fx_round(fx_mul(fx_int(span), rest)) + (g.run >= 0 && g.run < lay.key_up ? -ky : ky);
-                if (scatter && lay.pop > kOne && !lay.pop_ms)
+                if (scatter && lay.pop > kOne && !lay.pop_ms && !calm)
                     bz = kOne + fx_mul(lay.pop - kOne, rest);
             }
             Rect zb = strip(box, 0);

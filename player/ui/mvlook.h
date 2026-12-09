@@ -157,7 +157,7 @@ struct MvEvent {
     uint8_t word = kMvNone;
     uint16_t hides = 0;
     fx side_to = 0, top_to = 0, reach = 0;
-    bool lead = false;
+    bool lead = false, still = false;
     int32_t last_ms = 0;
     uint8_t held = kMvNone;
     bool pre_span = false;
@@ -544,7 +544,8 @@ constexpr bool mv_valid(const MvLook& k)
         if (!id(v.layout) || !id(v.word) ||
             ((v.kind == MvEvKind::Sprite || v.kind == MvEvKind::Prism) && v.sprite >= k.n_sprites) ||
             (k.n_pages < 16 && (v.hides >> k.n_pages) != 0) || (v.lead && v.at != MvMark::Entry) ||
-            v.last_ms < 0 || (v.last_ms && !v.lead) || !id(v.held) || (v.held != kMvNone && !v.last_ms))
+            v.last_ms < 0 || (v.last_ms && !v.lead) || !id(v.held) || (v.held != kMvNone && !v.last_ms) ||
+            (v.still && (v.dur_ms <= 0 || v.at != MvMark::Entry)))
             return false;
     }
     if (k.n_pages > 16 || (k.n_pages && !k.pages) || (k.n_frame && !k.frame))

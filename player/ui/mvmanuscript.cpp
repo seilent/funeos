@@ -308,6 +308,7 @@ constexpr MvEvent manu_flash(MvMark at, int32_t dur_ms, uint32_t rgb, MvRole rol
     e.rgb = rgb;
     e.role = role;
     e.layout = layout;
+    e.still = at == MvMark::Entry;
     return e;
 }
 

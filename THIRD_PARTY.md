@@ -308,14 +308,15 @@ These parts of the images are not built here.
   sources in Sony NW-A30 Series Kernel above, and the TEE has no license text
 - NW-A30 series: the ZX300 2.02 kernel modules `icx_nvp_emmc.ko`, `cxd3778gf_dnc_core.ko` and `icx_usbscsi.ko`, as
   found, in `/lib/modules`, Sony's, proprietary by their modinfo
-- NW-A30 series: from Sony's NW-A50 1.02 system, in `/system`, each as found and pinned by sha256 in
-  `build/a30/stockfiles.txt`:
+- NW-A30 series: from Sony's NW-A50 1.02 system, in `/system` but the Wi-Fi power table in `/etc`, each as found and
+  pinned by sha256 in `build/a30/stockfiles.txt`:
   - `libcutils.so` and `liblog.so` (Apache-2.0) and `libglibc_bridge.so` (BSD-3-Clause), from The Android Open Source
     Project, by Sony's notice in that system (`/system/etc/NOTICE.html.gz`)
   - the Arm Mali user driver `libMali_linux.so`, MediaTek's connectivity tools `wmt_loader` and `6620_launcherA`, and
     from its boot ramdisk `libc++.so.1.0` and `libcxxrt.so.1`: neither the files nor Sony's notice state a license
   - the connectivity firmware (`WMT_SOC.cfg`, `ROMv2_lm_patch_1_0_hdr.bin`, `ROMv2_lm_patch_1_1_hdr.bin`), the Wi-Fi
-    firmware `WIFI_RAM_CODE_8590` and the codec tables `ov_1291.tbl` and `tc_1291.tbl`, with no license text
+    firmware `WIFI_RAM_CODE_8590`, MediaTek's Wi-Fi power table `MT6625L_SingleSKU_000.dat` and the codec tables
+    `ov_1291.tbl` and `tc_1291.tbl`, with no license text
 
 ## Copyright Notices
 

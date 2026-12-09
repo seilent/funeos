@@ -1,0 +1,29 @@
+From: Hui Peng <benquike@gmail.com>
+Date: Sat, 19 Sep 2026 11:25:14 +0000
+Subject: [PATCH] Bluetooth: RFCOMM: Reject short EA=0 frames in
+ rfcomm_recv_frame()
+
+rfcomm_recv_frame also drops a frame with a 2 byte length field that is
+shorter than that longer header and its FCS.
+
+CVE: none named by the source
+Upstream: 6d91041bb38b97e2feb625123cc0529d7b83a0e1
+Taken from: linux-cip linux-4.4.y-cip
+ f7de265db80003affede20b26fb7395579b87ce2 (v4.4-st81)
+Dropped: none
+Changes: none, the hunk at this tree's line numbers
+Needs: 0052
+---
+diff --git a/net/bluetooth/rfcomm/core.c b/net/bluetooth/rfcomm/core.c
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -1713,7 +1713,8 @@ static struct rfcomm_session *rfcomm_recv_frame(struct rfcomm_session *s,
+ 		return s;
+ 	}
+ 
+-	if (skb->len < sizeof(*hdr) + 1) {
++	if (skb->len < sizeof(*hdr) + 1 ||
++	    (!__test_ea(hdr->len) && skb->len < sizeof(*hdr) + 2)) {
+ 		kfree_skb(skb);
+ 		return s;
+ 	}

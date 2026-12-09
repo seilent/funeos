@@ -258,13 +258,15 @@ enum class LayerBlock : uint8_t {
     QpPage,
     HomeParts,
     Setup,
+    Press,
     Count
 };
 
 inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},  {32, 32},  {64, 16},
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
                                                             {80, 16},  {96, 16},  {112, 16}, {298, 15},
-                                                            {313, 34}, {180, 8},  {188, 3},  {347, 3}};
+                                                            {313, 34}, {180, 8},  {188, 3},  {347, 3},
+                                                            {274, 11}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -295,6 +297,13 @@ constexpr uint16_t kRestPage = 109, kRestGround = 110;
 static_assert(layer_in(LayerBlock::Pivot, kRestPage) && layer_in(LayerBlock::Pivot, kRestGround) &&
                   kRestPage > kPivStripF,
               "the rest frame layers sit in the Pivot block past the pivot switch layers");
+constexpr uint16_t kPressHalo = 274, kPressStep = 276, kPressRingHalo = 279, kPressRingDisc = 280, kPressOver = 281;
+constexpr int kPressStepIds = 3, kPressStepPart = kPressStep - kPressHalo, kPressParts = 9;
+static_assert(layer_ids(LayerBlock::Press).first == kPressHalo && kPressStep == kPressHalo + 2 &&
+                  kPressRingHalo == kPressStep + kPressStepIds && kPressOver == kPressRingDisc + 1 &&
+                  layer_in(LayerBlock::Press, kPressHalo + kPressParts - 1),
+              "the press layers sit in the Press block: two halos, the steps, the ring parts, two over parts");
+constexpr bool press_cover(uint16_t id) { return id < kPressStep || (id >= kPressRingHalo && id < kPressOver); }
 void np_diff(const Surface& a, const uint8_t* am, const Surface& b, const uint8_t* bm, int boff, Rect rows,
              std::vector<Rect>& out);
 std::vector<Rect> diff_bands(const std::vector<Rect>& rs);
@@ -5313,6 +5322,50 @@ private:
     } rest_art_;
     bool rest_flat_ = false, rest_due_ = false, rest_wait_ = false, rest_warm_on_ = false, rest_switch_ = false;
     bool rest_switch_on_ = false;
+    uint32_t rest_prev_ = 0;
+    int rest_prev_row_ = -1;
+    struct PressPart {
+        int row = -1, glow = 0, a = 0;
+        bool up = false, layer = false;
+        uint64_t key = 0;
+        uint32_t ver = 0;
+        Rect r, clip;
+        GlowText t;
+        RingAt ring;
+    };
+    PressPart press_part_[kPressParts];
+    struct HideTest {
+        uint64_t key = 0;
+        bool strip = false, owed = false;
+        uint32_t owe = 0;
+    };
+    HideTest hide_tests_[4];
+    int hide_next_ = 0;
+    struct InkBox {
+        uint64_t key = 0;
+        Rect box;
+        bool kept = false, whole = false;
+    };
+    InkBox ink_boxes_[9];
+    int ink_next_ = 0;
+    std::vector<Pix> hide_px_;
+    std::vector<uint8_t> hide_m_;
+    uint16_t press_warm_ids_[kPressParts] = {};
+    int press_warm_n_ = 0;
+    bool press_short_ = false;
+    Rect press_ring_was_, press_ring_;
+    ListView* press_list(PageId id);
+    Rect press_body(PageId id);
+    int press_rows_in(PageId id, int64_t now, int rest, int* rows);
+    bool press_due(PageId id, int64_t now);
+    Rect press_ink_box(const GlowText& t);
+    bool press_parts(PageId id, int64_t now, uint32_t qv);
+    void press_ops(Frame& f) const;
+    void press_warm(const uint16_t* ids, int n);
+    bool press_hide(PageId id, ListView& v, int row, Rect box, uint64_t art);
+    void press_drew(PageId id, int64_t now);
+    Painted press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
+    Painted rest_render(Canvas& c, PageId pg, int rest_row, int step_row, bool up, int hide);
     uint32_t rest_ground_ver() const;
     void rest_bump(Rect r, Rect also = {});
     void rest_drew(Rect r);
@@ -5321,7 +5374,7 @@ private:
     bool rest_busy(PageId id, int64_t now);
     bool rest_stale() const;
     Thumb rest_thumb(PageId id, int64_t now);
-    Thumb rest_ops(Frame& f, PageId id, int64_t now);
+    Thumb rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv);
     bool rest_frame(int64_t now, Presenter& p, Rect& d);
     bool gpu_land_skip(Presenter& p);
     int64_t piv_lead_at_ = -1, piv_lead_from_ = -1;

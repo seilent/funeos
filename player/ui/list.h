@@ -131,8 +131,10 @@ public:
     int reach() const { return px(dilate_) + px(blur_); }
     bool draw(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z, int64_t now);
     bool raster(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip);
+    bool prepare(Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z = {});
     bool paint(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z, int a);
     Rect rect(Rect clip) const;
+    uint64_t sig() const { return sig_; }
 
 private:
     bool build(Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z);
@@ -233,10 +235,18 @@ public:
         back_glow_.clear();
     }
     PressGlow* glow(int row, int64_t now);
+    PressGlow& glow_at(int k) { return k ? back_glow_ : glow_; }
+    fx row_lit(int row, int64_t now) const { return press_.lit(item(row, 0), now); }
     void set_glow_off(bool on) { glow_off_ = on; }
     void set_rest(bool on) { rest_ = on; }
     int rest_row() const { return rest_row_; }
     void set_rest_row(int row) { rest_row_ = row; }
+    void set_rest_step(int row, bool up)
+    {
+        step_row_ = row;
+        step_up_ = up;
+    }
+    int prev_row() const { return prev_row_; }
     void key_down(int64_t now);
     void key_up(int64_t now) { press_.key_up(now); }
     const PressSlots& presses() const { return press_; }
@@ -314,8 +324,8 @@ private:
     int fills_ = 0;
     PressSlots press_;
     PressGlow glow_, back_glow_;
-    bool glow_off_ = false, rest_ = false;
-    int rest_row_ = -1;
+    bool glow_off_ = false, rest_ = false, step_up_ = false;
+    int rest_row_ = -1, step_row_ = -1;
 };
 
 }

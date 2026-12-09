@@ -275,6 +275,15 @@ int list_row_base(Fonts& f, const Row& r, int top, const TextStyle& name);
 int row_thumbs_top(const Row& r, int top);
 int row_thumbs_x(Fonts& f, const Row& r);
 Rect divider_tile(Fonts& f, const Row& r, int top, int* w64 = nullptr);
+struct RingAt {
+    int d = 0, stroke = 0, cx = 0, cy = 0;
+    Rect clip;
+};
+RingAt list_ring_at(const Row& r, int top, bool focused, int left = 0);
+Rect list_primary_run(Fonts& f, const Row& r, int top, bool ring, int left, GlowText& t);
+bool list_glow_text(Fonts& f, const Row& r, int top, bool ring, int left, GlowText& t, Rect& clip);
+Rect line_ink_box(Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, bool* whole = nullptr);
+void search_glow_text(Fonts& f, const std::string& q, int top, fx l, fx r, GlowText& t, Rect& clip);
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx primary_alpha, bool focused = false,
                    PressGlow* glow = nullptr, int64_t now = 0, bool focus_shown = false, int left = 0);
 bool draw_search_box(Canvas& c, Fonts& f, const std::string& q, int top, fx l, fx r, fx a, PressGlow* g, int64_t now);

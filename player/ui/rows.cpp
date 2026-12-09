@@ -738,6 +738,53 @@ Rect divider_tile(Fonts& f, const Row& r, int top, int* w64)
     return {x, y, x + std::max(d, (w + 63) / 64 + 2 * px(tok::letterInsetX)), y + d};
 }
 
+RingAt list_ring_at(const Row& r, int top, bool focused, int left)
+{
+    RingAt at;
+    int h = px(r.collection ? tok::rowCollection : r.song ? tok::rowSong : sz().rowHeight);
+    at.d = px(r.collection ? tok::rowPlayRing : sz().rowRing);
+    at.cx = px(tok::hubEdge) + at.d / 2;
+    at.cy = r.collection ? top + at.d / 2 : top + h / 2;
+    at.stroke = px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle);
+    at.clip = Rect{left, top, kPortraitW, top + h}.grow(ring_halo(at.d));
+    return at;
+}
+
+Rect list_primary_run(Fonts& f, const Row& r, int top, bool ring, int left, GlowText& t)
+{
+    int h = px(r.collection ? tok::rowCollection : r.song ? tok::rowSong : sz().rowHeight);
+    int right = px(canvas_w() - tok::hubEdge), primary_right = right;
+    t.st = primary_role(r).style();
+    t.base = list_row_base(f, r, top, t.st);
+    t.x64 = row_title_x64(f, r, ring) + left * 64;
+    if (!r.trailing.empty())
+        primary_right = ((right * 64 - f.width64(count_role().style(), r.trailing.c_str())) >> 6) - px(tok::gutter);
+    if (r.accent)
+        accent_bold(t.st);
+    t.s = r.primary;
+    return Rect{t.x64 >> 6, top, primary_right, top + h};
+}
+
+bool list_glow_text(Fonts& f, const Row& r, int top, bool ring, int left, GlowText& t, Rect& clip)
+{
+    if (r.kind != Row::Item || r.hide || (r.accent && !accent_off()))
+        return false;
+    clip = list_primary_run(f, r, top, ring, left, t);
+    return true;
+}
+
+Rect line_ink_box(Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, bool* whole)
+{
+    Rect box{x64 >> 6, base - f.ascent(st.px), (x64 + f.width64(st, s.c_str()) + 63) >> 6, base + f.descent(st.px)};
+    Rect ink;
+    bool inked = f.line_box(st, s.c_str(), x64, base, ink);
+    if (inked)
+        box = box.unite(ink);
+    if (whole)
+        *whole = inked;
+    return box;
+}
+
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha, bool focused,
                    PressGlow* glow, int64_t now, bool focus_shown, int left)
 {
@@ -761,14 +808,12 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     int base = list_row_base(f, r, top, ps);
     int x64 = row_title_x64(f, r, r.ring && g) + left * 64;
     if (r.ring && g) {
-        int d = px(r.collection ? tok::rowPlayRing : sz().rowRing);
-        int cx = px(tok::hubEdge) + d / 2;
-        int cy = r.collection ? top + d / 2 : top + h / 2;
+        RingAt at = list_ring_at(r, top, focused, left);
+        int d = at.d, cx = at.cx, cy = at.cy, stroke = at.stroke;
         bool lit = r.ring_toggle ? r.ring_on : focused;
         int a = alpha256(lit ? tok::alpha_full : tok::alpha_mid);
-        int stroke = px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle);
         Rect keep = c.clip();
-        c.set_clip((r.ring_lit > 0 ? band.grow(ring_halo(d)) : band).intersect(keep));
+        c.set_clip((r.ring_lit > 0 ? at.clip : band).intersect(keep));
         draw_ring_press(c, *g, d, stroke, cx, cy, r.ring_lit);
         if (r.ring_scale != kOne) {
             Coverage rc, gc;
@@ -818,8 +863,10 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     TextStyle ts = ps;
     if (r.accent)
         accent_bold(ts);
-    if (glow && !r.hide && (!r.accent || accent_off()))
-        ok = glow->draw(c, f, {{ts, r.primary, x64, base}}, clip, {}, now) && ok;
+    GlowText gt;
+    Rect gc;
+    if (glow && list_glow_text(f, r, top, r.ring && g, left, gt, gc))
+        ok = glow->draw(c, f, {gt}, gc, {}, now) && ok;
     c.set_clip(clip.intersect(keep));
     if (!c.clip().empty() && !r.hide)
         ok = f.draw(c, ts, r.primary.c_str(), x64, base, r.accent ? accent(ui_scheme()) : kWhite,
@@ -860,13 +907,22 @@ bool draw_search_box(Canvas& c, Fonts& f, const std::string& query, int top, fx 
     Rect in{px(l) + w, top + w, px(r) - w, top + px(tok::searchBoxH) - w};
     c.blend(in, kWhite, alpha256(tok::searchBoxFillAlpha));
     ring(c, in, w, alpha256(tok::searchBoxBorderAlpha));
-    TextStyle st = search_box_role(query).style();
-    const std::string& s = query.empty() ? kSearchHint : query;
-    int x64 = to64(tok::hubEdge);
-    int base = in.y1 - px(tok::searchBoxDescentGap) - f.descent(sz().listPrimary.style().px);
-    Rect clip{in.x0, in.y0, px(r - (tok::hubEdge - l)), in.y1};
-    bool ok = !glow || glow->draw(c, f, {{st, s, x64, base}}, clip, {}, now);
-    return draw_clipped(c, f, st, s, x64, base, alpha256(alpha), clip, {}, kWhite) && ok;
+    GlowText t;
+    Rect clip;
+    search_glow_text(f, query, top, l, r, t, clip);
+    bool ok = !glow || glow->draw(c, f, {t}, clip, {}, now);
+    return draw_clipped(c, f, t.st, t.s, t.x64, t.base, alpha256(alpha), clip, {}, kWhite) && ok;
+}
+
+void search_glow_text(Fonts& f, const std::string& query, int top, fx l, fx r, GlowText& t, Rect& clip)
+{
+    int w = px(tok::searchBoxBorder);
+    Rect in{px(l) + w, top + w, px(r) - w, top + px(tok::searchBoxH) - w};
+    t.st = search_box_role(query).style();
+    t.s = query.empty() ? kSearchHint : query;
+    t.x64 = to64(tok::hubEdge);
+    t.base = in.y1 - px(tok::searchBoxDescentGap) - f.descent(sz().listPrimary.style().px);
+    clip = Rect{in.x0, in.y0, px(r - (tok::hubEdge - l)), in.y1};
 }
 
 void warm_search_box(const std::string& query, std::vector<WarmText>& out)

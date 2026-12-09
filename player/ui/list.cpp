@@ -143,7 +143,7 @@ bool ListView::slow() const
 fx ListView::row_alpha(int row, int64_t now, fx focused, fx other) const
 {
     if (rest_)
-        return row == rest_row_ ? focused : other;
+        return row == step_row_ ? (step_up_ ? focused : other) : row == rest_row_ ? focused : other;
     if (row == row_)
         return fx_lerp(other, focused, alpha_in_.at(now));
     if (row == prev_row_)
@@ -675,13 +675,13 @@ bool PressGlow::raster(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect
 
 Rect PressGlow::rect(Rect clip) const
 {
-    int pad = reach();
+    int pad = reach(), x = clip.x0 + ox_, y = clip.y0 + oy_;
     if (mask_.w <= 0)
         return {};
-    return Rect{x_, y_, x_ + mask_.w, y_ + mask_.h}.intersect(Rect{clip.x0 - pad, clip.y0, clip.x1, clip.y1});
+    return Rect{x, y, x + mask_.w, y + mask_.h}.intersect(Rect{clip.x0 - pad, clip.y0, clip.x1, clip.y1});
 }
 
-bool PressGlow::paint(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z, int a)
+bool PressGlow::prepare(Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z)
 {
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
@@ -693,12 +693,17 @@ bool PressGlow::paint(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect 
     for (int v : {clip.x1 - clip.x0, clip.y1 - clip.y0, z.s, zx, zy})
         mix((uint64_t)(uint32_t)v);
     h |= 1;
-    bool ok = true;
-    if (h != sig_) {
-        uint32_t owed = f.owed_epoch();
-        ok = build(f, t, clip, z);
-        sig_ = ok && f.owed_epoch() == owed ? h : 0;
-    }
+    if (h == sig_)
+        return true;
+    uint32_t owed = f.owed_epoch();
+    bool ok = build(f, t, clip, z);
+    sig_ = ok && f.owed_epoch() == owed ? h : 0;
+    return ok;
+}
+
+bool PressGlow::paint(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z, int a)
+{
+    bool ok = prepare(f, t, clip, z);
     x_ = clip.x0 + ox_;
     y_ = clip.y0 + oy_;
     if (mask_.w <= 0)

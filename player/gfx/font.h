@@ -162,6 +162,12 @@ public:
         press_budget_ = raster_cap < 0 ? -1 : kPressGlyphCap;
     }
     int budget() const { return budget_; }
+    int press_budget() const { return press_budget_; }
+    void set_budget(int raster_cap, int press_cap)
+    {
+        budget_ = raster_cap;
+        press_budget_ = press_cap;
+    }
     uint32_t deferrals() const { return deferrals_; }
     void set_band(bool on) { band_ = on && th_.joinable(); }
 #ifndef FD_ALSA
@@ -187,6 +193,7 @@ public:
     int width64(const TextStyle& st, const char* utf8);
     void ink64(const TextStyle& st, const char* utf8, int& left64, int& right64);
     bool raster_box(const TextStyle& st, const char* utf8, int x64, int baseline, int from, Rect& box);
+    bool line_box(const TextStyle& st, const char* utf8, int x64, int baseline, Rect& box);
     void ink_rows(const TextStyle& st, const char* utf8, int& top, int& bottom);
     bool draw(Canvas& c, const TextStyle& st, const char* utf8, int x64, int baseline, uint32_t rgb, int a256);
     bool draw(Canvas& c, const TextStyle& st, const char* utf8, int x64, int baseline, uint32_t rgb, int a256,

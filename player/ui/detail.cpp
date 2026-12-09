@@ -2067,6 +2067,20 @@ void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cover
     }
 }
 
+bool QueuePage::press_served(int64_t now)
+{
+    ListView& p = pane();
+    int n = p.model() ? p.model()->count() : 0;
+    const PressSlots& ps = p.presses();
+    if ((ps.on.item >= 0 && ps.on.item % 4) || (ps.back.item >= 0 && ps.back.item % 4))
+        return false;
+    for (int r : {p.focus_row(), p.focus_moving(now) ? p.prev_row() : -1, p.rest_row(), p.glow_at(0).key(),
+                  p.glow_at(1).key(), ps.on.item < 0 ? -1 : ps.on.item / 4, ps.back.item < 0 ? -1 : ps.back.item / 4})
+        if (r >= 0 && (r >= n || p.slot(r).kind != Row::Item))
+            return false;
+    return status_.empty();
+}
+
 void QueuePage::draw_count(Canvas& c)
 {
     if (!status_.empty() || (ready_ && rows_.count() == 0))

@@ -1114,6 +1114,20 @@ uint64_t Hub::thumb_stamp()
     return h;
 }
 
+uint64_t Hub::row_thumb_stamp(int row)
+{
+    ListView& pane = panes_[pivot_];
+    Row& r = pane.slot(row);
+    uint64_t h = hidden_;
+    if (thumbs_row(r, grid_pivot(pivot_)))
+        each_row_thumb(r, [&](uint32_t album, int, int side) {
+            uint32_t gen = 0;
+            CoverTile cover = tiles_.album_cover(album, side, &gen);
+            h = stamp_mix({h, album, (uint64_t)cover, gen});
+        });
+    return h;
+}
+
 #ifndef FD_ALSA
 std::vector<uint32_t> Hub::shot_art_albums()
 {
@@ -1530,6 +1544,72 @@ Rect Hub::update(Canvas& c, int64_t now)
     drawn_at_ = now;
     drawn_off_ = pane.offset();
     return area;
+}
+
+bool Hub::press_served(int64_t now)
+{
+    ListView& pane = panes_[pivot_];
+    int n = pane.model() ? pane.model()->count() : 0;
+    if (grid_pivot(pivot_) || !pane.cell_x.empty() || hub_status_shown() || scan_shown())
+        return false;
+    const PressSlots& ps = pane.presses();
+    if ((ps.on.item >= 0 && ps.on.item % 4) || (ps.back.item >= 0 && ps.back.item % 4))
+        return false;
+    bool moving = pane.focus_moving(now), ring = false;
+    int focus = pane.focus_row(), prev = moving ? pane.prev_row() : -1, rest = pane.rest_row();
+    for (int r : {focus, prev, rest, pane.glow_at(0).key(), pane.glow_at(1).key(), pane.ring_row(),
+                  ps.on.item < 0 ? -1 : ps.on.item / 4, ps.back.item < 0 ? -1 : ps.back.item / 4}) {
+        if (r < 0 || query_row(r))
+            continue;
+        if (r >= n || pane.slot(r).kind != Row::Item)
+            return false;
+        ring = ring || ((r == focus || r == prev || r == rest) && pane.slot(r).ring);
+    }
+    return !ring || (focus == rest && !moving);
+}
+
+bool Hub::rest_busy(int64_t now)
+{
+    const ListView& pane = panes_[pivot_];
+    bool press = pane.focus_moving(now) || pane.focus_moving(drawn_at_) || pane.press_stale(now) ||
+                 pane.press_stale(drawn_at_) || !pane.presses().rest(now) || pane.glow_live(now);
+    return dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || pane.scroll().moving() ||
+           pane.dragging() || (press && !press_served(now));
+}
+
+void Hub::press_rows(int64_t now, HeldRows& out) const
+{
+    Rect body{0, px(clip_top()) - px(tok::focus_border), kPortraitW, px(content_bottom())};
+    HeldRows drawn = rows_drawn_;
+    panes_[pivot_].owe_rows(drawn, body, out, now);
+}
+
+Rect Hub::thumbs_rect(int row)
+{
+    ListView& pane = panes_[pivot_];
+    Row& r = pane.slot(row);
+    Rect u{};
+    if (!thumbs_row(r, grid_pivot(pivot_)))
+        return u;
+    int y = row_thumbs_top(r, pane.row_px(row));
+    each_row_thumb(r, [&](uint32_t, int x, int side) { u = u.unite(Rect{x, y, x + side, y + side}); });
+    return u.intersect(content_area());
+}
+
+void Hub::draw_thumbs(Canvas& c, int row, int ox, int oy)
+{
+    ListView& pane = panes_[pivot_];
+    Row& r = pane.slot(row);
+    if (!thumbs_row(r, grid_pivot(pivot_)))
+        return;
+    Rect a = content_area(), keep = c.clip();
+    c.set_clip(Rect{a.x0 + ox, a.y0 + oy, a.x1 + ox, a.y1 + oy}.intersect(keep));
+    int y = row_thumbs_top(r, pane.row_px(row)) + oy;
+    each_row_thumb(r, [&](uint32_t album, int x, int side) {
+        if (const Image* img = album != hidden_ ? tiles_.peek(album, side) : nullptr)
+            draw_art_tile(c, img, Rect{x + ox, y, x + ox + side, y + side}, 0, {});
+    });
+    c.set_clip(keep);
 }
 
 bool Hub::step(int64_t now)

@@ -148,6 +148,12 @@ public:
         rows_drawn_.clear();
         pane().touch_rows(rows_drawn_, now);
     }
+    Rect body() const { return content_rect(); }
+    void press_rows(int64_t now, HeldRows& out) const
+    {
+        HeldRows drawn = rows_drawn_;
+        pane().owe_rows(drawn, content_rect(), out, now);
+    }
     void invalidate() { dirty_ = true; }
     void to_top(int64_t now)
     {
@@ -680,10 +686,15 @@ public:
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
     bool in_motion(int64_t now) const override { return DetailPage::in_motion(now) || chrome_.moving(now); }
-    bool rest_busy(int64_t now) const
+    bool rest_busy(int64_t now)
     {
-        return animating(now) || !pane().presses().rest(now) || pane().glow_live(now);
+        const ListView& p = pane();
+        bool press = p.focus_moving(now) || p.focus_moving(drawn_at_) || p.press_stale(now) ||
+                     p.press_stale(drawn_at_) || !p.presses().rest(now) || p.glow_live(now);
+        return dirty_ || retry_ || p.scroll().moving() || p.dragging() || !rows_due_.empty() ||
+               (press && !press_served(now));
     }
+    bool press_served(int64_t now);
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;

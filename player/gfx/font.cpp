@@ -1577,6 +1577,26 @@ bool Fonts::raster_box(const TextStyle& st, const char* s, int x64, int baseline
     return true;
 }
 
+bool Fonts::line_box(const TextStyle& st, const char* s, int x64, int baseline, Rect& box)
+{
+    if (!runs_ || printable(s) || bidi_plain(s, Dir::Auto))
+        return raster_box(st, s, x64, baseline, 0, box);
+    GlyphRun r = run(st, s, Dir::Auto);
+    if (r.is_plain)
+        return raster_box(r.st, r.plain.c_str(), x64, baseline, 0, box);
+    box = {};
+    for (const GlyphRun::G& g : r.g) {
+        Rect gb;
+        if (!glyph_box(g.face, st.px, (int)g.gid, gb))
+            return false;
+        if (gb.empty())
+            continue;
+        int sx = (x64 + g.x64 + g.dx64 + 32) >> 6, gy = baseline + (g.dy64 >> 6);
+        box = box.unite(Rect{sx + gb.x0, gy + gb.y0, sx + gb.x1, gy + gb.y1});
+    }
+    return true;
+}
+
 void Fonts::ink_rows(const TextStyle& st, const char* s, int& top, int& bottom)
 {
     top = -ascent(st.px);

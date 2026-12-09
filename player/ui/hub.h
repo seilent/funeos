@@ -157,6 +157,7 @@ public:
     static Rect content_area();
     bool row_thumb(int row, Rect& r, uint32_t& album);
     uint64_t thumb_stamp();
+    uint64_t row_thumb_stamp(int row);
 #ifndef FD_ALSA
     std::vector<uint32_t> shot_art_albums();
 #endif
@@ -225,11 +226,12 @@ public:
     void invalidate() { dirty_ = true; }
     bool step(int64_t now);
     bool animating(int64_t now) const;
-    bool rest_busy(int64_t now) const
-    {
-        const ListView& pane = panes_[pivot_];
-        return animating(now) || !pane.presses().rest(now) || pane.glow_live(now);
-    }
+    bool rest_busy(int64_t now);
+    bool press_served(int64_t now);
+    bool search_row(int r) const { return query_row(r); }
+    void press_rows(int64_t now, HeldRows& out) const;
+    Rect thumbs_rect(int row);
+    void draw_thumbs(Canvas& c, int row, int ox, int oy);
     uint32_t animating_why(int64_t now) const;
     int64_t drawn_at() const { return drawn_at_; }
     bool idle(int64_t now) const;

@@ -2139,7 +2139,7 @@ Painted painted_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, const Fr
                 Rect{s.x0 + ox, s.y0 + oy, s.x1 + ox, s.y1 + oy}.intersect(oc).intersect(t.clip).intersect(t.s.rect());
             if (v.empty())
                 return Painted::Done;
-            a = Rect{v.x0 - ox, v.y0 - oy, v.x1 - ox, v.y1 - oy};
+            a = Rect{composed ? s.x0 : v.x0 - ox, v.y0 - oy, composed ? s.x1 : v.x1 - ox, v.y1 - oy};
         }
         int w = a.x1 - a.x0, h = a.y1 - a.y0;
         sc.quad.px.assign((size_t)w * h, Pix{});

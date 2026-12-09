@@ -523,8 +523,9 @@ static void __cs43131_latch_fs(struct cs43131_priv *c)
 
 static int __cs43131_dre(struct cs43131_priv *c, int en)
 {
-	int ret = cs43131_i2c_write(CS43131_PUP_KEY, 0x99);
+	int ret, restore;
 
+	ret = cs43131_i2c_write(CS43131_PUP_KEY, 0x99);
 	if (en) {
 		ret = ret ?: cs43131_i2c_write(CS43131_DRE_EN, 1);
 		ret = ret ?: cs43131_i2c_write(CS43131_PUP_KEY, 0x00);
@@ -533,7 +534,8 @@ static int __cs43131_dre(struct cs43131_priv *c, int en)
 	} else {
 		ret = ret ?: cs43131_i2c_write(CS43131_DRE_EN, 0);
 	}
-	ret = ret ?: cs43131_i2c_write(CS43131_PUP_KEY, 0x00);
+	restore = cs43131_i2c_write(CS43131_PUP_KEY, 0x00);
+	ret = ret ?: restore;
 	codec_rec_wrote(&c->dre, ret, cs43131_now());
 	return ret;
 }

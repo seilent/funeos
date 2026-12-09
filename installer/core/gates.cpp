@@ -107,6 +107,9 @@ const char* const kCardSpace =
     "The microSD card in the player needs {0} MB free (now {1} MB). Free space on it, then {2}.";
 const char* const kCardCopying = "Copying funeOS to the player's microSD card: {0} of {1} MB.";
 const char* const kFilesCopying = "Backing up the player's internal storage: {0} of {1} MB.";
+const char* const kInternalFull = "The player's internal storage holds more files than the installer can back up. "
+                                  "Copy your files to this computer yourself. Then {0}, and choose not to back up the "
+                                  "internal storage.";
 const char* const kPartsCopying = "Backing up the player's partitions: {0} %. Leave the player on its waiting screen.";
 const char* const kCardNotCopied = "The funeOS files did not copy to the microSD card ({0}). {1}";
 const char* const kCardNoWrite = "The player cannot write to its microSD card. {0}";

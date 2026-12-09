@@ -35,6 +35,6 @@ struct StockCheck {
     std::vector<std::string> reads;
 };
 
-StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, bool with_system);
+StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, bool with_system, const Stop& stop);
 
 }

@@ -286,7 +286,7 @@ public:
             return UsbError::NoDevice;
         int done = 0;
         int r = libusb_bulk_transfer(h_, ep, (unsigned char*)data, (int)cap, &done, timeout_ms);
-        if (r == 0)
+        if (r == 0 || r == LIBUSB_ERROR_TIMEOUT)
             got = (size_t)done;
         return err(r);
     }

@@ -35,7 +35,8 @@ struct DeviceFile {
     uint64_t size = 0;
 };
 
-bool walk_tree(Adb& a, const std::string& root, std::vector<DeviceFile>& out, std::string& why);
+bool walk_tree(Adb& a, const std::string& root, std::vector<DeviceFile>& out, std::string& why, bool& full,
+               const Stop& stop);
 uint64_t total_bytes(const std::vector<DeviceFile>& files);
 
 struct BackupIo {

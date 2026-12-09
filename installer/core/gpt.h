@@ -9,7 +9,7 @@
 namespace fd::inst {
 
 constexpr uint32_t kSector = 512, kGptEntries = 128, kGptEntrySize = 128;
-constexpr uint64_t kGptPrimarySectors = 34, kGptBackupSectors = 33;
+constexpr uint64_t kGptPrimarySectors = 34, kGptBackupSectors = 33, kRecordSectors = 134;
 
 uint32_t crc32(const void* data, size_t n);
 

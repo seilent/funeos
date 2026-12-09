@@ -221,9 +221,11 @@ Board kind_board(const std::string& kind)
     return Board::Any;
 }
 
-Sink into(std::string& to)
+Sink into(std::string& to, size_t cap)
 {
-    return [&to](const uint8_t* p, size_t n) {
+    return [&to, cap](const uint8_t* p, size_t n) {
+        if (n > cap - to.size())
+            return false;
         to.append((const char*)p, n);
         return true;
     };
@@ -1461,8 +1463,9 @@ Flow::Step Flow::rec_later(Adb& a)
         bool split = false;
         std::string why;
         if (!live_split(a, split, why))
-            return told(Outcome::Failed, "error", "The player's partition table did not read (" + why + ").",
-                        state_name());
+            return io_.ui.cancelled() ? cancelled()
+                                      : told(Outcome::Failed, "error",
+                                             "The player's partition table did not read (" + why + ").", state_name());
         if (!v.record && split) {
             show(Gate::RecMenu);
             return again();
@@ -1826,11 +1829,9 @@ Flow::Step Flow::stock_step(const Seen& s)
     if (!choices_parse(ch, internal, parts))
         return fail(choices_damaged(ch, j_), "journal");
     if (internal && !walked_ && !j_.has("internal")) {
-        std::string why;
         wait_line(kReadingInternal);
-        if (!walk_tree(a, kSdcard, walk_, why))
-            return fail("The installer could not list the player's internal storage (" + why + ").");
-        walked_ = true;
+        if (!walk_internal(a, w))
+            return w;
     }
     if (!j_.has("space")) {
         const StockModel* r = rows();
@@ -1863,12 +1864,29 @@ Flow::Step Flow::stock_step(const Seen& s)
     return again();
 }
 
-Flow::Step Flow::copy_internal(Adb& a)
+bool Flow::walk_internal(Adb& a, Step& w)
 {
     std::string why;
-    if (!walked_ && !walk_tree(a, kSdcard, walk_, why))
-        return fail("The installer could not list the player's internal storage (" + why + ").");
+    bool full = false;
+    if (!walked_ && !walk_tree(a, kSdcard, walk_, why, full, [&] { return io_.ui.cancelled(); })) {
+        if (full)
+            io_.log.line("internal storage: " + why);
+        w = io_.ui.cancelled() ? cancelled()
+            : full             ? stop("internal_full", fill(kInternalFull, {rerun_word()}))
+                               : fail("The installer could not list the player's internal storage (" + why + ").");
+        return false;
+    }
+    if (!walked_ && !why.empty())
+        io_.log.line("internal storage: " + why);
     walked_ = true;
+    return true;
+}
+
+Flow::Step Flow::copy_internal(Adb& a)
+{
+    Step w;
+    if (!walk_internal(a, w))
+        return w;
     uint64_t total = total_bytes(walk_), said = io_.clock.now_ms() + 1;
     auto copied_line = [&](uint64_t n) {
         uint64_t all = std::max(total, n);
@@ -1969,11 +1987,10 @@ Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
         j_.add("space", "ok");
         j_.add("internal", "skip");
     } else if (!walked_) {
-        std::string why;
+        Step w;
         wait_line(kReadingInternal);
-        if (!walk_tree(a, kSdcard, walk_, why))
-            return fail("The installer could not list the player's internal storage (" + why + ").");
-        walked_ = true;
+        if (!walk_internal(a, w))
+            return w;
     }
     j_.add("preflight", "done");
     return now();
@@ -2001,6 +2018,8 @@ Flow::Step Flow::card_step(Adb& a, bool funeos)
     std::string why = card_files(a, dir);
     if (lost())
         return reconnect();
+    if (!why.empty() && io_.ui.cancelled())
+        return cancelled();
     if (why.empty()) {
         if (gate_ == Gate::CardFile)
             gate_ = Gate::None;
@@ -2150,11 +2169,17 @@ std::string Flow::card_files(Adb& a, const std::string& dir)
             break;
         }
         sig::Sha256 h;
+        uint64_t took = 0;
+        bool over = false;
         if (!a.recv(path, [&](const uint8_t* p, size_t n) {
+                over = n > sizes[i] - took;
+                if (over)
+                    return false;
+                took += n;
                 h.add(p, n);
                 return true;
-            })) {
-            why = path + ": " + a.error();
+            }, adb_rate_ms(kAdbMsgMs, sizes[i]), [&] { return io_.ui.cancelled(); })) {
+            why = over ? path + " is not this release's" : path + ": " + a.error();
             break;
         }
         uint8_t got[32];
@@ -2740,7 +2765,8 @@ Flow::Step Flow::to_fastboot(Adb& a)
                            " && echo step bootloader && funeos-abrefill bootloader 2>&1 && reboot";
     std::string text;
     int rc = -1;
-    bool ran = a.exec(adb_wrap(cmd), into(text), kAdbMsgMs), read = ran && adb_unwrap(text, out, rc);
+    bool ran = a.exec(adb_wrap(cmd), into(text, kAdbTextMax), kAdbMsgMs, "", kAdbTextMs),
+         read = ran && adb_unwrap(text, out, rc);
     std::string step, after;
     for (const std::string& l : lines_of(read ? out : text)) {
         std::string t = trimmed(l);
@@ -2951,7 +2977,7 @@ Flow::Step Flow::past_handoff(Adb& a, const Orientation& o, const std::string& m
 bool Flow::gl_up(Adb& a, Step& w)
 {
     std::string out, got[2];
-    std::string cmd = "echo p; pidof funeos-gl; echo f; grep -E 'funeos: gl (init failed|off)' " +
+    std::string cmd = "echo p; pidof funeos-gl; echo f; grep -m 1 -E 'funeos: gl (init failed|off)' " +
                       run_file("funeos.log");
     int rc = -1;
     size_t k = 0;
@@ -3069,7 +3095,7 @@ bool Flow::live_split(Adb& a, bool& split, std::string& why)
 {
     std::string gpt;
     GptTable t;
-    if (!a.exec(dump_disk_cmd(0, kGptPrimarySectors * kSector), into(gpt), kDumpIdleMs)) {
+    if (!dump_to(a, dump_disk_cmd(0, kGptPrimarySectors * kSector), kGptPrimarySectors * kSector, gpt)) {
         why = a.error();
         return false;
     }
@@ -3128,7 +3154,7 @@ Flow::Step Flow::rec_dispatch(Adb& a, const Orientation& f)
     bool split = false;
     std::string why;
     if (!v.record && !live_split(a, split, why))
-        return fail("The player's partition table did not read (" + why + ").");
+        return io_.ui.cancelled() ? cancelled() : fail("The player's partition table did not read (" + why + ").");
     if (!v.record && split) {
         hand(f);
         none_line(kAfterWrites);
@@ -3187,12 +3213,16 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
         wait_line("Backing up the player's partition table.");
         std::string why, from = save_gpt(a, why);
         if (from.empty())
-            return fail("The player's original partition table did not copy to this computer (" + why + ").");
+            return io_.ui.cancelled()
+                       ? cancelled()
+                       : fail("The player's original partition table did not copy to this computer (" + why + ").");
         j_.add("gpt_saved", from);
     }
     if (j_.get("readback") != "ok") {
         wait_line("Checking what was written.");
         Readback b = readback(a, o);
+        if (io_.ui.cancelled())
+            return cancelled();
         if (b.upt)
             return fail("a105.upt changed since it was checked.");
         if (!b.unread.empty())
@@ -3213,9 +3243,11 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
     }
     if (!j_.has("stock_checked")) {
         wait_line("Checking Android on the player.");
-        StockCheck c = check_stock_slot(a, *m, o, false);
+        StockCheck c = check_stock_slot(a, *m, o, false, [&] { return io_.ui.cancelled(); });
         for (const std::string& l : c.reads)
             io_.log.line("stock read " + l);
+        if (io_.ui.cancelled())
+            return cancelled();
         if (!c.read_ok) {
             io_.log.line("stock read failed " + c.why);
             return fail(fill(kAndroidUnread, {io_.ui.retry(want_ == "install")}));
@@ -3236,9 +3268,11 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
     }
     if (!j_.has("bootloader_F")) {
         const std::string keys[2] = {"bootloader_F", "bootloader_S"};
-        std::string lines[2] = {loader_line(a, o.f_part("bootloader")), loader_line(a, o.s_part("bootloader"))};
+        std::string lines[2] = {loader_line(a, *m, o.f_part("bootloader")), loader_line(a, *m, o.s_part("bootloader"))};
         if (lost())
             return reconnect();
+        if (io_.ui.cancelled())
+            return cancelled();
         for (int i = 0; i < 2; i++) {
             std::string line = lines[i].empty() ? "unread" : lines[i];
             reads_.push_back(keys[i] + " " + line);
@@ -3325,7 +3359,7 @@ std::string Flow::save_gpt(Adb& a, std::string& why)
         why = "the disk size reads '" + trimmed(size) + "', exit " + std::to_string(rc);
         return "";
     }
-    if (!a.exec(dump_disk_cmd(0, kGptPrimarySectors * kSector), into(primary), kDumpIdleMs)) {
+    if (!dump_to(a, dump_disk_cmd(0, kGptPrimarySectors * kSector), kGptPrimarySectors * kSector, primary)) {
         why = "the primary table: " + a.error();
         return "";
     }
@@ -3353,8 +3387,8 @@ std::string Flow::save_gpt(Adb& a, std::string& why)
             for (int i = 0; i < 2 && why.empty(); i++) {
                 std::string md5, name = kGptNames[i];
                 uint64_t bytes = 0;
-                if (!a.exec("funeos-abrefill setup-gpt " + name + " " + kDumpMd5 + " 2>/dev/null", into(*to[i]),
-                            kDumpIdleMs)) {
+                if (!dump_to(a, "funeos-abrefill setup-gpt " + name + " " + kDumpMd5 + " 2>/dev/null",
+                             (i ? kGptBackupSectors : kGptPrimarySectors) * kSector, *to[i])) {
                     why = "setup-gpt " + name + ": " + a.error();
                     break;
                 }
@@ -3369,8 +3403,8 @@ std::string Flow::save_gpt(Adb& a, std::string& why)
                 return "";
             from = "player";
         }
-    } else if (!a.exec(dump_disk_cmd((n - kGptBackupSectors) * kSector, kGptBackupSectors * kSector), into(backup),
-                       kDumpIdleMs)) {
+    } else if (!dump_to(a, dump_disk_cmd((n - kGptBackupSectors) * kSector, kGptBackupSectors * kSector),
+                        kGptBackupSectors * kSector, backup)) {
         why = "the backup table: " + a.error();
         return "";
     }
@@ -3404,10 +3438,17 @@ bool Flow::keep_gpt(const std::vector<std::pair<std::string, std::string>>& file
     return true;
 }
 
-std::string Flow::loader_line(Adb& a, const std::string& part)
+bool Flow::dump_to(Adb& a, const std::string& cmd, uint64_t bytes, std::string& out)
 {
+    return a.exec(cmd, into(out, bytes), kDumpIdleMs, "", adb_rate_ms(kDumpIdleMs, bytes),
+                  [&] { return io_.ui.cancelled(); });
+}
+
+std::string Flow::loader_line(Adb& a, const StockModel& m, const std::string& part)
+{
+    const StockPart* p = m.part(part);
     std::string data;
-    if (!a.exec(dump_cmd(part), into(data), kDumpIdleMs))
+    if (!p || !dump_to(a, dump_cmd(part), p->size * kSector, data))
         return "";
     size_t at = data.find("U-Boot 2018.03"), end = at;
     if (at == std::string::npos)
@@ -3443,9 +3484,11 @@ Flow::Step Flow::parts_run(Adb& a, const Orientation& o, PartSet set)
     if (ended())
         return skipped();
     std::string gpt;
-    bool ok = a.exec(dump_disk_cmd(0, kGptPrimarySectors * kSector), into(gpt), kDumpIdleMs);
+    bool ok = dump_to(a, dump_disk_cmd(0, kGptPrimarySectors * kSector), kGptPrimarySectors * kSector, gpt);
     GptTable t;
     std::string why = ok ? gpt_parse(gpt, t) : a.error();
+    if (!ok && io_.ui.cancelled())
+        return cancelled();
     if (!why.empty())
         return fail("The player's partition table did not read (" + why + ").");
     uint64_t n = 0, b0 = 0, b1 = 0;
@@ -3497,13 +3540,15 @@ bool Flow::pull_gpt(Adb& a, std::string& why)
 {
     why.clear();
     std::string data[3];
+    const uint64_t sectors[3] = {kGptPrimarySectors, kGptBackupSectors, kRecordSectors};
     if (!a.sync_start()) {
         why = "sync: " + a.error();
         return false;
     }
     for (int i = 0; i < 3 && why.empty(); i++) {
         std::string path = std::string(kSetupDir) + "/" + kGptNames[i];
-        if (!a.recv(path, into(data[i])))
+        if (!a.recv(path, into(data[i], sectors[i] * kSector), adb_rate_ms(kAdbMsgMs, sectors[i] * kSector),
+                    [&] { return io_.ui.cancelled(); }))
             why = path + ": " + a.error();
     }
     a.sync_end();
@@ -3538,7 +3583,8 @@ Flow::Readback Flow::readback(Adb& a, const Orientation& o)
         if (b.upt)
             return b;
         b.want = md5_of(data);
-        if (!unit_md5(a, w.part, w.e->size, b.got, kMd5BigMs, &b.unread) || b.got != b.want)
+        if (!unit_md5(a, w.part, w.e->size, b.got, kMd5BigMs, [&] { return io_.ui.cancelled(); }, &b.unread) ||
+            b.got != b.want)
             return b;
     }
     return Readback();
@@ -3571,9 +3617,11 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
         return stop("rows", "This installer has no data for this NW-A105 model.");
     if (!j_.has("stock_checked")) {
         wait_line("Checking Android on the player.");
-        StockCheck c = check_stock_slot(a, *m, o, false);
+        StockCheck c = check_stock_slot(a, *m, o, false, [&] { return io_.ui.cancelled(); });
         for (const std::string& l : c.reads)
             io_.log.line("stock read " + l);
+        if (io_.ui.cancelled())
+            return cancelled();
         if (!c.read_ok) {
             io_.log.line("stock read failed " + c.why);
             return fail(fill(kAndroidUnread, {io_.ui.retry(want_ == "install")}));
@@ -3654,7 +3702,10 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
         if (!j_.has("gpt_pulled")) {
             std::string why;
             if (!pull_gpt(a, why))
-                return fail("The player's original partition table did not copy to this computer (" + why + ").");
+                return io_.ui.cancelled()
+                           ? cancelled()
+                           : fail("The player's original partition table did not copy to this computer (" + why +
+                                  ").");
             j_.add("gpt_pulled");
         }
         return parts_step(a, o, PartSet::All);

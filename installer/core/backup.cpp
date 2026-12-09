@@ -237,32 +237,73 @@ std::string LocalNames::local(const std::string& rel)
     return out;
 }
 
-bool walk_tree(Adb& a, const std::string& root, std::vector<DeviceFile>& out, std::string& why)
+bool walk_tree(Adb& a, const std::string& root, std::vector<DeviceFile>& out, std::string& why, bool& full,
+               const Stop& stop)
 {
     out.clear();
+    full = false;
     if (!a.sync_start()) {
         why = a.error();
         return false;
     }
     std::vector<std::string> dirs = {root};
+    uint64_t sums = 0;
     while (!dirs.empty()) {
         std::string d = dirs.back();
         dirs.pop_back();
         std::vector<SyncEnt> ents;
-        if (!a.list(d, ents)) {
+        if (stop && stop()) {
+            why = "cancelled";
+            return false;
+        }
+        if (!a.list(d, ents, &full, stop)) {
             why = a.error();
             return false;
         }
         for (const SyncEnt& e : ents) {
             uint32_t kind = e.mode & 0170000;
+            sums += 37 + d.size() + e.name.size();
+            if (sums > kSumsMax) {
+                full = true;
+                why = "its list is over " + std::to_string(kSumsMax) + " bytes";
+                return false;
+            }
+            std::string path = d + "/" + e.name;
             if (kind == 0040000)
-                dirs.push_back(d + "/" + e.name);
+                dirs.push_back(path);
             else if (kind == 0100000)
-                out.push_back({d + "/" + e.name, e.size});
+                out.push_back({path, e.size});
         }
     }
     a.sync_end();
     std::sort(out.begin(), out.end(), [](const DeviceFile& x, const DeviceFile& y) { return x.path < y.path; });
+    std::string big;
+    int rc = -1;
+    if (!a.run("find " + root + "/ -type f -size +8388607 -exec stat -c '%s %n' {} + 2>/dev/null", big, rc, kFindIdleMs,
+               kSumsMax, 0, stop)) {
+        why = a.error();
+        return false;
+    }
+    if (rc != 0)
+        why = "the search for files of 4 GiB or more ended with exit " + std::to_string(rc);
+    if (rc >= 2 && big.empty()) {
+        why += " and no output";
+        return false;
+    }
+    std::map<std::string, size_t> at;
+    for (size_t i = 0; i < out.size(); i++)
+        at[out[i].path] = i;
+    for (const std::string& l : lines_of(big)) {
+        size_t sp = l.find(' ');
+        uint64_t n = 0;
+        auto it = sp == std::string::npos ? at.end() : at.find(one_slash(l.substr(sp + 1)));
+        if (it == at.end() || sp == 0 || l.find_first_not_of("0123456789") != sp || !fb_number(l.substr(0, sp), n) ||
+            (n & 0xffffffffull) != out[it->second].size) {
+            why = "the size of a large file does not read ('" + l + "')";
+            return false;
+        }
+        out[it->second].size = n;
+    }
     return true;
 }
 
@@ -321,8 +362,7 @@ InternalResult backup_internal(BackupIo& io, const std::vector<DeviceFile>& file
         std::string full = path_join(dir, local[i]);
         auto d = done.find(f.path);
         uint64_t kept = 0;
-        if (d != done.end() && fb_number(d->second[1], kept) && (kept & 0xffffffffull) == f.size &&
-            fresh_file(full, kept)) {
+        if (d != done.end() && fb_number(d->second[1], kept) && kept == f.size && fresh_file(full, kept)) {
             copied += kept;
             continue;
         }
@@ -339,13 +379,20 @@ InternalResult backup_internal(BackupIo& io, const std::vector<DeviceFile>& file
             io.adb.sync_end();
             return r;
         }
-        bool ok = io.adb.recv(f.path, [&](const uint8_t* p, size_t n) { return s.add(p, n); });
+        bool ok = io.adb.recv(
+            f.path, [&](const uint8_t* p, size_t n) { return n <= f.size - s.n && s.add(p, n); },
+            adb_rate_ms(kAdbMsgMs, f.size), io.stop);
         bool flushed = flush_file(s.f) && s.ok;
         fclose(s.f);
-        if (!ok || !flushed || (s.n & 0xffffffffull) != f.size) {
+        if (!ok || !flushed || s.n != f.size) {
             remove_file(full + ".part");
             if (!flushed) {
                 r.why = "cannot write " + full;
+                return r;
+            }
+            if (!ok && io.stop()) {
+                r.stopped = true;
+                io.adb.sync_end();
                 return r;
             }
             if (!ok && !io.adb.sync_start()) {
@@ -372,7 +419,9 @@ InternalResult backup_internal(BackupIo& io, const std::vector<DeviceFile>& file
     io.adb.sync_end();
     std::string sums, out;
     int rc = -1;
-    if (!io.adb.run(std::string("find ") + kSdcard + "/ -type f -exec md5sum {} + 2>/dev/null", sums, rc, kFindIdleMs)) {
+    if (!io.adb.run(std::string("find ") + kSdcard + "/ -type f -exec md5sum {} + 2>/dev/null", sums, rc, kFindIdleMs,
+                    kSumsMax, 0, io.stop)) {
+        r.stopped = io.stop();
         r.why = io.adb.error();
         return r;
     }
@@ -518,7 +567,15 @@ PartsResult backup_parts(BackupIo& io, const std::vector<PartItem>& items, const
             std::string cmd = chunked ? dump_disk_cmd(it.offset + at, len) : dump_cmd(it.name);
             s.part = Md5();
             uint64_t before = s.n;
-            bool ran = io.adb.exec(cmd, [&](const uint8_t* p, size_t n) { return s.add(p, n); }, kDumpIdleMs);
+            bool ran = io.adb.exec(
+                cmd, [&](const uint8_t* p, size_t n) { return s.n - before + n <= len && s.add(p, n); }, kDumpIdleMs,
+                "", adb_rate_ms(kDumpIdleMs, len), io.stop);
+            if (!ran && io.stop()) {
+                fclose(s.f);
+                remove_file(img + ".part");
+                r.end = PartsEnd::Stopped;
+                return r;
+            }
             std::string err = ran ? "" : io.adb.error(), got_md5, sum = sh_text(io.adb, std::string("cat ") + kDumpMd5);
             uint64_t unit_bytes = 0, here = s.n - before;
             bool parsed = parse_sum(sum, got_md5, unit_bytes);

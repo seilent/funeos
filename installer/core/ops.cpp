@@ -127,9 +127,11 @@ std::string loader_word(Adb& a)
     std::string text, out, got = "not sent";
     int rc = -1;
     bool ran = a.exec(adb_wrap(cmd), [&](const uint8_t* p, size_t n) {
+        if (n > kAdbTextMax - text.size())
+            return false;
         text.append((const char*)p, n);
         return true;
-    }, kAdbMsgMs);
+    }, kAdbMsgMs, "", kAdbTextMs);
     bool read = ran && adb_unwrap(text, out, rc);
     for (const std::string& l : lines_of(read ? out : text)) {
         std::string t = trimmed(l);
@@ -210,12 +212,13 @@ bool parse_sum(const std::string& line, std::string& md5, uint64_t& bytes)
     return true;
 }
 
-bool unit_md5(Adb& a, const std::string& name, uint64_t bytes, std::string& md5, uint64_t idle_ms, std::string* why)
+bool unit_md5(Adb& a, const std::string& name, uint64_t bytes, std::string& md5, uint64_t idle_ms, const Stop& stop,
+              std::string* why)
 {
     std::string out, e;
     int rc = -1;
     uint64_t got = 0;
-    bool ran = a.run(md5_cmd(name, bytes), out, rc, idle_ms);
+    bool ran = a.run(md5_cmd(name, bytes), out, rc, idle_ms, kAdbTextMax, 0, stop);
     std::string text = trimmed(out), head = text.substr(0, text.find('\n'));
     if (!ran)
         e = a.error();

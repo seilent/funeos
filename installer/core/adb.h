@@ -15,11 +15,15 @@ constexpr uint32_t kAdbCnxn = 0x4e584e43, kAdbAuth = 0x48545541, kAdbOpen = 0x4e
                    kAdbClse = 0x45534c43, kAdbWrte = 0x45545257;
 constexpr uint32_t kAdbVersion = 0x01000001, kAdbVersionOld = 0x01000000, kAdbHostMax = 256 * 1024;
 constexpr uint32_t kAuthToken = 1, kAuthSignature = 2, kAuthKey = 3;
-constexpr size_t kAdbHeader = 24, kAdbPayloadMax = 1024 * 1024, kSyncDataMax = 64 * 1024;
-constexpr uint64_t kAdbMsgMs = 10000, kAdbCloseMs = 1000;
+constexpr size_t kAdbHeader = 24, kAdbPayloadMax = 1024 * 1024, kSyncDataMax = 64 * 1024, kAdbTextMax = 4096;
+constexpr size_t kSumsMax = 64ull << 20;
+constexpr uint64_t kAdbMsgMs = 10000, kAdbCloseMs = 1000, kAdbTextMs = 60000, kAdbFloorRate = 400000;
 
 using Sink = std::function<bool(const uint8_t*, size_t)>;
 using Source = std::function<bool(std::string&)>;
+using Stop = std::function<bool()>;
+
+constexpr uint64_t adb_rate_ms(uint64_t idle_ms, uint64_t bytes) { return idle_ms + bytes * 1000 / kAdbFloorRate; }
 
 struct AdbMsg {
     uint32_t cmd = 0, arg0 = 0, arg1 = 0;
@@ -57,8 +61,10 @@ public:
     bool timed_out() const { return timed_out_; }
     bool restarted() const { return restarted_; }
     const std::string& open_step() const { return open_step_; }
-    bool exec(const std::string& cmd, const Sink& sink, uint64_t idle_ms);
-    bool run(const std::string& cmd, std::string& out, int& rc, uint64_t idle_ms = kAdbMsgMs);
+    bool exec(const std::string& cmd, const Sink& sink, uint64_t idle_ms, const std::string& refused = "",
+              uint64_t limit_ms = 0, const Stop& stop = nullptr);
+    bool run(const std::string& cmd, std::string& out, int& rc, uint64_t idle_ms = kAdbMsgMs,
+             size_t cap = kAdbTextMax, uint64_t limit_ms = kAdbTextMs, const Stop& stop = nullptr);
     bool reboot_bootloader();
     std::string root();
     std::string unroot();
@@ -66,8 +72,8 @@ public:
     bool sync_start();
     void sync_end();
     bool stat(const std::string& path, SyncStat& st);
-    bool list(const std::string& path, std::vector<SyncEnt>& out);
-    bool recv(const std::string& path, const Sink& sink);
+    bool list(const std::string& path, std::vector<SyncEnt>& out, bool* full = nullptr, const Stop& stop = nullptr);
+    bool recv(const std::string& path, const Sink& sink, uint64_t limit_ms = 0, const Stop& stop = nullptr);
     bool send(const std::string& path, uint32_t mode, uint32_t mtime, const Source& src);
     bool send_text(const std::string& path, uint32_t mode, uint32_t mtime, const std::string& data);
 
@@ -80,11 +86,12 @@ private:
     bool once(const char* service);
     std::string reply(const char* service);
     bool pump(uint64_t timeout_ms);
+    bool pump_until(uint64_t end, const Stop& stop = nullptr);
     bool stream_write(const std::string& data);
-    bool stream_read(std::string& out, size_t n);
+    bool stream_read(std::string& out, size_t n, const Stop& stop = nullptr);
     void stream_close();
     bool sync_put(const char* id, const std::string& data);
-    bool sync_head(std::string& id, uint32_t& len);
+    bool sync_head(std::string& id, uint32_t& len, const Stop& stop = nullptr);
 
     Transport& t_;
     Clock& c_;

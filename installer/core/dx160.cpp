@@ -82,12 +82,14 @@ template <class F> RkError rk_each(Rkusb& rk, uint64_t lba, uint64_t n, F& f)
     return rk.read(lba, n, [](void* a, const uint8_t* p, size_t k) { return (*(F*)a)(p, k); }, &f);
 }
 
-bool od_read(Adb& a, const std::string& dd, size_t n, std::vector<uint8_t>& out)
+bool od_read(Adb& a, const std::string& dd, size_t n, std::vector<uint8_t>& out, const Stop& stop)
 {
     std::string text;
     int rc = -1;
     out.clear();
-    if (!sh(a, dd + " 2>/dev/null | od -An -v -tx1", text, rc, kDumpIdleMs) || rc != 0)
+    if (!a.run(dd + " 2>/dev/null | od -An -v -tx1", text, rc, kDumpIdleMs, n * 8 + 64,
+               adb_rate_ms(kDumpIdleMs, n * 8 + 64), stop) ||
+        rc != 0)
         return false;
     int hi = -1;
     for (char c : text) {
@@ -515,11 +517,12 @@ std::string Flow::dx_head(Adb& a, bool& refused)
     std::string dev = (dx_.android ? "/dev/block/" : "/dev/") + name;
     uint64_t span = part_len(kResource, 0), head = 0;
     std::vector<uint8_t> b;
-    if (!od_read(a, "dd if=" + dev + " bs=512 count=1", kSector, b))
+    Stop quit = [&] { return io_.ui.cancelled(); };
+    if (!od_read(a, "dd if=" + dev + " bs=512 count=1", kSector, b, quit))
         return "its first block did not read";
     Rsce r;
     std::string why = rsce_head(b.data(), b.size(), span, head);
-    if (why.empty() && !od_read(a, "dd if=" + dev + " bs=512 count=" + std::to_string(head / kSector), head, b))
+    if (why.empty() && !od_read(a, "dd if=" + dev + " bs=512 count=" + std::to_string(head / kSector), head, b, quit))
         return "its entry table did not read";
     if (why.empty())
         why = rsce_read(b.data(), b.size(), span, r);
@@ -528,7 +531,8 @@ std::string Flow::dx_head(Adb& a, bool& refused)
     std::vector<uint8_t> at[2];
     for (size_t i = 0; i < 2 && why.empty(); i++) {
         const RsceEntry& e = r.entries[i ? r.kernel : r.logo];
-        if (!od_read(a, "dd if=" + dev + " bs=512 skip=" + std::to_string(e.at / kSector) + " count=1", kSector, at[i]))
+        if (!od_read(a, "dd if=" + dev + " bs=512 skip=" + std::to_string(e.at / kSector) + " count=1", kSector, at[i],
+                     quit))
             return e.name + " did not read";
     }
     if (why.empty())
@@ -549,9 +553,11 @@ bool Flow::dx_reads(Adb& a, Step& w)
                                                                                                        : "";
     };
     std::vector<uint8_t> b;
+    Stop quit = [&] { return io_.ui.cancelled(); };
     std::string meta = dev("metadata"), cache = dev("cache");
-    dx_.key = !meta.empty() && od_read(a, "dd if=" + meta + " bs=1024 skip=1 count=1", 1024, b) ? sb_key(b.data()) : "";
-    if (!cache.empty() && od_read(a, "dd if=" + cache + " bs=1 skip=1128 count=16", 16, b))
+    dx_.key =
+        !meta.empty() && od_read(a, "dd if=" + meta + " bs=1024 skip=1 count=1", 1024, b, quit) ? sb_key(b.data()) : "";
+    if (!cache.empty() && od_read(a, "dd if=" + cache + " bs=1 skip=1128 count=16", 16, b, quit))
         dx_.cache = hex(b.data(), b.size());
     uint64_t n = 0;
     if (fb_number(sh_text(a, "cat /sys/block/mmcblk1/size"), n))
@@ -568,6 +574,10 @@ bool Flow::dx_reads(Adb& a, Step& w)
     std::string why = dx_.why.empty() && want_ == "install" ? dx_head(a, refused) : "";
     if (refused)
         dx_.why = kDX160Logo;
+    if (io_.ui.cancelled()) {
+        w = cancelled();
+        return false;
+    }
     if (!why.empty())
         io_.log.line("dx160 resource " + why + (refused ? "" : "; the loader session reads it"));
     reads_.push_back("dx160 key " + (dx_.key.empty() ? std::string("unread") : dx_.key) + " emmc " +
@@ -889,11 +899,8 @@ bool Flow::dx_asks(Adb* a, Step& w)
         std::string why;
         if (install && internal && !walked_) {
             wait_line("Reading the player's internal storage.");
-            if (!walk_tree(*a, kSdcard, walk_, why)) {
-                w = fail("The installer could not list the player's internal storage (" + why + ").");
+            if (!walk_internal(*a, w))
                 return false;
-            }
-            walked_ = true;
         }
         uint64_t need = kSpaceSpare + (internal ? total_bytes(walk_) : 0), emmc = 0;
         fb_number(j_.kept("emmc"), emmc);

@@ -6,7 +6,8 @@ namespace fd::inst {
 
 namespace {
 
-constexpr size_t kSyncHead = 8, kDentSize = 20, kSyncPathMax = 1024, kReplyMax = 4096;
+constexpr size_t kSyncHead = 8, kDentSize = 20, kSyncPathMax = 1024;
+constexpr uint64_t kSliceMs = 1000;
 
 uint32_t le32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -139,6 +140,8 @@ bool Adb::get(AdbMsg& m, uint64_t timeout_ms)
     uint8_t h[kAdbHeader];
     size_t got = 0;
     UsbError e = t_.bulk_in(in_, h, sizeof h, got, (unsigned)std::max<uint64_t>(1, std::min<uint64_t>(timeout_ms, 0x7fffffff)));
+    if (e == UsbError::Timeout && got == kAdbHeader)
+        e = UsbError::Ok;
     if (e == UsbError::Timeout) {
         timed_out_ = true;
         err_ = "no answer";
@@ -294,6 +297,8 @@ bool Adb::pump(uint64_t timeout_ms)
     if (m.arg1 != local_)
         return true;
     if (m.cmd == kAdbWrte) {
+        if (rx_.size() >= kSyncDataMax)
+            return fail("over " + std::to_string(kSyncDataMax) + " unread bytes from the player");
         rx_ += m.data;
         AdbMsg ok;
         ok.cmd = kAdbOkay;
@@ -308,9 +313,30 @@ bool Adb::pump(uint64_t timeout_ms)
     return true;
 }
 
+bool Adb::pump_until(uint64_t end, const Stop& stop)
+{
+    for (;;) {
+        uint64_t now = c_.now_ms();
+        if (now >= end) {
+            timed_out_ = true;
+            err_ = "no answer";
+            return false;
+        }
+        if (!stop)
+            return pump(end - now);
+        if (stop())
+            return true;
+        if (pump(std::min(end - now, kSliceMs)))
+            return true;
+        if (!timed_out_)
+            return false;
+    }
+}
+
 bool Adb::stream_write(const std::string& data)
 {
     size_t cap = std::max<size_t>(maxdata_, 1);
+    uint64_t end = c_.now_ms() + kAdbMsgMs;
     for (size_t at = 0; at < data.size();) {
         if (closed_)
             return fail("stream closed by the unit");
@@ -325,20 +351,24 @@ bool Adb::stream_write(const std::string& data)
         while (!acked_) {
             if (closed_)
                 return fail("stream closed by the unit");
-            if (!pump(kAdbMsgMs))
+            if (!pump_until(end))
                 return false;
         }
+        end = c_.now_ms() + kAdbMsgMs;
         at += w.data.size();
     }
     return true;
 }
 
-bool Adb::stream_read(std::string& out, size_t n)
+bool Adb::stream_read(std::string& out, size_t n, const Stop& stop)
 {
+    uint64_t end = c_.now_ms() + kAdbMsgMs;
     while (rx_.size() < n) {
         if (closed_)
             return fail("stream closed by the unit");
-        if (!pump(kAdbMsgMs))
+        if (stop && stop())
+            return fail("cancelled");
+        if (!pump_until(end, stop))
             return false;
     }
     out = rx_.substr(0, n);
@@ -348,6 +378,7 @@ bool Adb::stream_read(std::string& out, size_t n)
 
 void Adb::stream_close()
 {
+    rx_.clear();
     if (!stream_)
         return;
     stream_ = false;
@@ -364,31 +395,43 @@ void Adb::stream_close()
         uint64_t now = c_.now_ms();
         if (closed_ || now >= end || !pump(end - now))
             break;
+        rx_.clear();
     }
     closed_ = true;
 }
 
-bool Adb::exec(const std::string& cmd, const Sink& sink, uint64_t idle_ms)
+bool Adb::exec(const std::string& cmd, const Sink& sink, uint64_t idle_ms, const std::string& refused,
+               uint64_t limit_ms, const Stop& stop)
 {
     log_.line("adb > exec:" + cmd);
     if (!stream_open("exec:" + cmd))
         return false;
     size_t total = 0;
+    uint64_t now = c_.now_ms(), idle = now + idle_ms, end = limit_ms ? now + limit_ms : UINT64_MAX;
     for (;;) {
-        if (!rx_.empty()) {
+        bool halt = stop && stop();
+        if (halt || !rx_.empty()) {
             total += rx_.size();
-            bool ok = sink((const uint8_t*)rx_.data(), rx_.size());
+            bool ok = !halt && sink((const uint8_t*)rx_.data(), rx_.size());
             rx_.clear();
             if (!ok) {
+                err_.clear();
                 stream_close();
-                return fail("output refused after " + std::to_string(total) + " bytes");
+                if (!err_.empty() && !timed_out_)
+                    return false;
+                return fail(halt               ? "cancelled"
+                            : refused.empty() ? "output refused after " + std::to_string(total) + " bytes"
+                                              : refused);
             }
+            idle = c_.now_ms() + idle_ms;
         }
         if (closed_)
             break;
-        if (!pump(idle_ms)) {
+        uint64_t until = std::min(idle, end);
+        if (!pump_until(until, stop)) {
             stream_ = false;
-            return false;
+            return timed_out_ && until == end ? fail("the command did not end in " + std::to_string(limit_ms) + " ms")
+                                              : false;
         }
     }
     stream_ = false;
@@ -396,15 +439,19 @@ bool Adb::exec(const std::string& cmd, const Sink& sink, uint64_t idle_ms)
     return true;
 }
 
-bool Adb::run(const std::string& cmd, std::string& out, int& rc, uint64_t idle_ms)
+bool Adb::run(const std::string& cmd, std::string& out, int& rc, uint64_t idle_ms, size_t cap, uint64_t limit_ms,
+              const Stop& stop)
 {
     std::string text;
     out.clear();
     rc = -1;
     bool ok = exec(adb_wrap(cmd), [&](const uint8_t* p, size_t n) {
+        if (n > cap - text.size())
+            return false;
         text.append((const char*)p, n);
         return true;
-    }, idle_ms);
+    }, idle_ms, "an answer of over " + std::to_string(cap) + " bytes to " + cmd.substr(0, cmd.find(' ')), limit_ms,
+                   stop);
     if (!ok)
         return false;
     if (!adb_unwrap(text, out, rc))
@@ -430,12 +477,12 @@ std::string Adb::reply(const char* service)
     bool ok = stream_open(service);
     uint64_t end = c_.now_ms() + kAdbMsgMs;
     while (ok) {
-        text.append(rx_, 0, kReplyMax + 1 - text.size());
+        text.append(rx_, 0, kAdbTextMax + 1 - text.size());
         rx_.clear();
         uint64_t now = c_.now_ms();
-        if (text.size() > kReplyMax) {
-            text.resize(kReplyMax);
-            ok = fail("a reply of over " + std::to_string(kReplyMax) + " bytes to " + service);
+        if (text.size() > kAdbTextMax) {
+            text.resize(kAdbTextMax);
+            ok = fail("a reply of over " + std::to_string(kAdbTextMax) + " bytes to " + service);
         } else if (now >= end) {
             ok = fail("the reply to " + std::string(service) + " did not end in " + std::to_string(kAdbMsgMs) + " ms");
         } else {
@@ -461,6 +508,7 @@ bool Adb::sync_start()
 
 void Adb::sync_end()
 {
+    rx_.clear();
     if (stream_ && !closed_)
         sync_put("QUIT", "");
     stream_close();
@@ -474,10 +522,10 @@ bool Adb::sync_put(const char* id, const std::string& data)
     return stream_write(m);
 }
 
-bool Adb::sync_head(std::string& id, uint32_t& len)
+bool Adb::sync_head(std::string& id, uint32_t& len, const Stop& stop)
 {
     std::string h;
-    if (!stream_read(h, kSyncHead))
+    if (!stream_read(h, kSyncHead, stop))
         return false;
     id = h.substr(0, 4);
     len = le32((const uint8_t*)h.data() + 4);
@@ -501,16 +549,18 @@ bool Adb::stat(const std::string& path, SyncStat& st)
     return true;
 }
 
-bool Adb::list(const std::string& path, std::vector<SyncEnt>& out)
+bool Adb::list(const std::string& path, std::vector<SyncEnt>& out, bool* full, const Stop& stop)
 {
     out.clear();
+    if (full)
+        *full = false;
     if (!stream_ || path.size() > kSyncPathMax)
         return fail("list " + path + ": no sync stream");
     if (!sync_put("LIST", path))
         return false;
-    for (;;) {
+    for (uint64_t wire = 0;;) {
         std::string d;
-        if (!stream_read(d, kDentSize))
+        if (!stream_read(d, kDentSize, stop))
             return false;
         const uint8_t* p = (const uint8_t*)d.data();
         if (d.compare(0, 4, "DONE") == 0)
@@ -520,33 +570,44 @@ bool Adb::list(const std::string& path, std::vector<SyncEnt>& out)
         uint32_t len = le32(p + 16);
         if (len == 0 || len > kSyncPathMax)
             return fail("list " + path + ": name of " + std::to_string(len) + " bytes");
+        wire += kDentSize + len;
+        if (wire > kSumsMax) {
+            if (full)
+                *full = true;
+            return fail("list " + path + ": over " + std::to_string(kSumsMax) + " bytes of entries");
+        }
         SyncEnt e;
         e.mode = le32(p + 4);
         e.size = le32(p + 8);
         e.mtime = le32(p + 12);
-        if (!stream_read(e.name, len))
+        if (!stream_read(e.name, len, stop))
             return false;
         if (e.name != "." && e.name != "..")
             out.push_back(e);
     }
 }
 
-bool Adb::recv(const std::string& path, const Sink& sink)
+bool Adb::recv(const std::string& path, const Sink& sink, uint64_t limit_ms, const Stop& stop)
 {
     if (!stream_ || path.size() > kSyncPathMax)
         return fail("recv " + path + ": no sync stream");
     if (!sync_put("RECV", path))
         return false;
+    uint64_t end = limit_ms ? c_.now_ms() + limit_ms : UINT64_MAX;
     for (;;) {
         std::string id, data;
         uint32_t len = 0;
-        if (!sync_head(id, len))
+        if (stop && stop())
+            return fail("recv " + path + ": cancelled");
+        if (c_.now_ms() >= end)
+            return fail("recv " + path + ": did not end in " + std::to_string(limit_ms) + " ms");
+        if (!sync_head(id, len, stop))
             return false;
         if (id == "DONE")
             return true;
-        if (len > kSyncDataMax)
+        if (len > kSyncDataMax || (id == "DATA" && len == 0))
             return fail("recv " + path + ": chunk of " + std::to_string(len) + " bytes");
-        if (!stream_read(data, len))
+        if (!stream_read(data, len, stop))
             return false;
         if (id == "FAIL")
             return fail("recv " + path + ": " + data);

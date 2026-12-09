@@ -316,7 +316,8 @@ private:
     Step recovery_run(Adb& a, const Orientation& o);
     std::string save_gpt(Adb& a, std::string& why);
     bool keep_gpt(const std::vector<std::pair<std::string, std::string>>& files, std::string& why);
-    std::string loader_line(Adb& a, const std::string& part);
+    bool dump_to(Adb& a, const std::string& cmd, uint64_t bytes, std::string& out);
+    std::string loader_line(Adb& a, const StockModel& m, const std::string& part);
     Step parts_step(Adb& a, const Orientation& o, PartSet set);
     Step reinstall(Adb& a, const Orientation& o);
     bool crash_net(Adb& a, Step& w);
@@ -381,6 +382,7 @@ private:
     std::string a30_state() const;
 
     Step copy_internal(Adb& a);
+    bool walk_internal(Adb& a, Step& w);
 
     Step dx160_step(const Seen& s);
     Step dx_none(const Seen& s);

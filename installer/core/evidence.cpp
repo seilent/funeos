@@ -59,13 +59,13 @@ std::string part_why(const RelockLines& g, const std::string& p)
 }
 
 void relock_form(Adb& a, const StockModel& m, const Orientation& o, const std::vector<std::string>& parts,
-                 StockCheck& c)
+                 StockCheck& c, const Stop& stop)
 {
     std::string cmd = "funeos-abrefill avbcheck relock", out;
     for (const std::string& p : parts)
         cmd += " " + p;
     int rc = -1;
-    bool ran = sh(a, cmd + " 2>&1", out, rc, kMd5BigMs);
+    bool ran = a.run(cmd + " 2>&1", out, rc, kMd5BigMs, kAdbTextMax, 0, stop);
     std::vector<std::string> avb;
     for (const std::string& l : lines_of(out))
         if (l.rfind("avb ", 0) == 0) {
@@ -237,12 +237,12 @@ std::string stock_fallback(const SlotVars& s, bool stock_seen, bool stock_verifi
     return "";
 }
 
-StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, bool with_system)
+StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, bool with_system, const Stop& stop)
 {
     StockCheck c;
     std::string v, m4, vwhy, mwhy;
-    bool vr = unit_md5(a, o.s_part("vendor"), kVendorBytes, v, kMd5BigMs, &vwhy);
-    bool mr = unit_md5(a, o.s_part("m4_os"), kM4osBytes, m4, kAdbMsgMs, &mwhy);
+    bool vr = unit_md5(a, o.s_part("vendor"), kVendorBytes, v, kMd5BigMs, stop, &vwhy);
+    bool mr = unit_md5(a, o.s_part("m4_os"), kM4osBytes, m4, kAdbMsgMs, stop, &mwhy);
     c.read_ok = vr && mr;
     if (vr)
         c.reads.push_back(o.s_part("vendor") + " " + v + ", row " + m.vendor.md5);
@@ -256,8 +256,8 @@ StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, b
     if (c.read_ok && !vendor_ok && !with_system) {
         std::string out, want = "avb model " + m.id + " slot " + o.s_slot();
         int rc = -1, models = 0;
-        bool ran = sh(a, "funeos-abrefill avbcheck 2>&1", out, rc, kMd5BigMs), said = false, named = false,
-             passed = false;
+        bool ran = a.run("funeos-abrefill avbcheck 2>&1", out, rc, kMd5BigMs, kAdbTextMax, 0, stop), said = false,
+             named = false, passed = false;
         if (!ran) {
             c.read_ok = false;
             c.why = "funeos-abrefill avbcheck: " + a.error();
@@ -286,7 +286,7 @@ StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, b
         if (r.name == "system" && !with_system)
             continue;
         std::string got, why;
-        bool ok = r.name == "vendor" ? vr : unit_md5(a, o.s_part(r.name), r.bytes, got, kMd5BigMs, &why);
+        bool ok = r.name == "vendor" ? vr : unit_md5(a, o.s_part(r.name), r.bytes, got, kMd5BigMs, stop, &why);
         if (r.name == "vendor")
             got = v;
         else if (ok)
@@ -307,7 +307,7 @@ StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, b
     }
     if (c.read_ok && c.mismatch.empty() && !differ.empty()) {
         if (by_vbmeta)
-            relock_form(a, m, o, differ, c);
+            relock_form(a, m, o, differ, c, stop);
         else
             c.mismatch = differ[0];
     }

@@ -406,9 +406,11 @@ Flow::Step Flow::r3_funeos(Adb& a, const Orientation& o)
     if (!relock_checked_) {
         wait_line("Checking Android on the player. This takes a few minutes.");
         std::string boot = sh_text(a, "cat /proc/sys/kernel/random/boot_id");
-        StockCheck c = check_stock_slot(a, *m, o, true);
+        StockCheck c = check_stock_slot(a, *m, o, true, [&] { return io_.ui.cancelled(); });
         for (const std::string& l : c.reads)
             io_.log.line("stock read " + l);
+        if (io_.ui.cancelled())
+            return cancelled();
         if (!c.read_ok)
             io_.log.line("stock read failed " + c.why);
         if (boot.empty())

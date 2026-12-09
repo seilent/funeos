@@ -746,7 +746,7 @@ ModelRead model_read(Adb& a)
         m.cause = "vendor not mounted";
         return m;
     }
-    m.model = prop_value(shell(a, "cat /vendor/build.prop"), "ro.product.vendor.name");
+    m.model = prop_value(shell(a, "grep '^ro.product.vendor.name=' /vendor/build.prop"), "ro.product.vendor.name");
     if (m.model.empty())
         m.cause = "vendor names no model";
     return m;

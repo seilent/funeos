@@ -1406,6 +1406,12 @@ bool shot_state(const std::string& name)
          kA30StateCut, true},
         {"dx160-stop-norecord", Page::Stop, Gate::None, fill(kDX160NoRecordCut, {kRestoreIbasso, kInstallFuneos}),
          kA30StateCut, true},
+        {"stop-internal-full", Page::Stop, Gate::None, fill(kInternalFull, {kRerun}),
+         "Nothing on the player was changed."},
+        {"stop-internal-find", Page::Stop, Gate::None,
+         "The installer could not list the player's internal storage (the search for files of 4 GiB or more ended "
+         "with exit 127 and no output).",
+         "Nothing on the player was changed."},
         {"dx160-stop-save", Page::Stop, Gate::None, fill(kA30SaveFailed, {set + "\\userdata.windows", kLoadFolder}),
          "Nothing on the player was changed.", true, false, true},
         {"dx160-stop-root", Page::Stop, Gate::None, kDX160RootStop, "Nothing on the player was changed."},

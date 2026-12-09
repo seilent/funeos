@@ -306,9 +306,9 @@ static_assert(layer_in(LayerBlock::Tail, kTailToast) && layer_in(LayerBlock::Tai
 static_assert(layer_in(LayerBlock::Pivot, kPivHead) && layer_in(LayerBlock::Pivot, kPivGround) &&
                   layer_in(LayerBlock::Pivot, kPivArt),
               "the pivot switch layers sit in the Pivot block");
-constexpr uint16_t kRestPage = 109, kRestGround = 110;
+constexpr uint16_t kRestPage = 109, kRestGround = 110, kPageList = 111;
 static_assert(layer_in(LayerBlock::Pivot, kRestPage) && layer_in(LayerBlock::Pivot, kRestGround) &&
-                  kRestPage > kPivStripF,
+                  layer_in(LayerBlock::Pivot, kPageList) && kRestPage > kPivStripF,
               "the rest frame layers sit in the Pivot block past the pivot switch layers");
 constexpr uint16_t kPressHalo = 274, kPressStep = 276, kPressRingHalo = 279, kPressRingDisc = 280, kPressOver = 281,
                    kPressCell = 283;
@@ -331,6 +331,15 @@ template <class P> inline constexpr bool kRestSynced<P, std::void_t<decltype(P::
 static_assert(layer_in(LayerBlock::Sys, kSysHead) && layer_in(LayerBlock::Sys, kSysLogo + 1) &&
                   layer_in(LayerBlock::Sys, kSysGround),
               "the system screen layers sit in the Sys block");
+template <class P, class = void> inline constexpr bool kListPaged = false;
+template <class P>
+inline constexpr bool kListPaged<P, std::void_t<decltype(std::declval<const P&>().list_clip())>> = true;
+template <class P, class = void> inline constexpr bool kListLive = false;
+template <class P>
+inline constexpr bool kListLive<P, std::void_t<decltype(std::declval<P&>().list_live(int64_t{}))>> = true;
+template <class P, class = void> inline constexpr bool kListLit = false;
+template <class P>
+inline constexpr bool kListLit<P, std::void_t<decltype(std::declval<const P&>().list_lit(int64_t{}))>> = true;
 static_assert(layer_in(LayerBlock::Np, kNpBd0) && layer_in(LayerBlock::Np, kNpVar) &&
                   layer_in(LayerBlock::Tail, kTailNpTicks) && layer_in(LayerBlock::Tail, kTailNpStatus) &&
                   layer_in(LayerBlock::Tail, kTailNpShade),
@@ -5537,6 +5546,18 @@ private:
             return false;
         }
     }
+    template <class F> bool with_list_page(PageId id, F&& f)
+    {
+        bool on = false;
+        if (id != PageId::Album)
+            with_rest_page(id, [&](auto& pg) {
+                if constexpr (kListPaged<std::decay_t<decltype(pg)>>) {
+                    on = true;
+                    f(pg);
+                }
+            });
+        return on;
+    }
     bool rest_admits(PageId id) const;
     struct RestSrc : FrameSources {
         App* app = nullptr;
@@ -5576,6 +5597,11 @@ private:
         RingAt ring;
         GlowRec g;
         RestLook look;
+        int step = -1, fade = -1;
+        fx mix = 0;
+        bool list = false;
+        uint32_t drawn = 0, seq = 0;
+        uint64_t base = 0;
     };
     struct PressRow {
         Rect box, test, title, strip[3];
@@ -5639,7 +5665,7 @@ private:
                         int64_t at = -1);
     Rect rest_focus_box(PageId id, ListView& v, int row, int col);
     uint32_t rest_ground_ver() const;
-    void rest_bump(Rect r, Rect also = {});
+    void rest_bump(Rect r, Rect also = {}, bool list = true);
     void rest_drew(Rect r);
     void page_rest(int64_t now);
     void rest_bind(PageId id, size_t depth, uint64_t key);
@@ -5653,13 +5679,51 @@ private:
     bool rest_change(PageId id, int64_t now);
     Rect rest_take(PageId id, int64_t now);
     bool rest_stale() const;
+    bool page_gate() const;
     bool rest_gate() const;
     bool rest_screen() const;
     bool rest_draws(int64_t now);
     bool rest_toast(int64_t now) const { return toast_.moving(now) || toast_drawn_ != toast_.visible(now); }
     Thumb rest_thumb(PageId id, int64_t now);
-    Thumb rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv);
+    struct ListGeom {
+        Rect r;
+        int top = 0, view = 0, lead = 0;
+    };
+    Thumb rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeom* list = nullptr, bool still = true);
     bool rest_frame(int64_t now, Presenter& p, Rect& d);
+    bool list_geom(PageId id, ListGeom& g);
+    pos64 list_offset(PageId id);
+    bool list_moving(PageId id);
+    bool list_busy(PageId id, int64_t now);
+    bool list_draws(int64_t now);
+    Painted list_content(uint32_t v, Canvas& c, int oy);
+    Painted list_render(Canvas& c, int oy, const RestLook& look, int step, fx mix, int hide);
+    struct ListStep {
+        int kind = 0, k = -1, a = 0;
+        Rect clip;
+    };
+    std::vector<ListStep> list_steps_;
+    int list_sfocus_ = -1;
+    uint64_t list_step_stamp_ = 0;
+    Rect list_step_rect_;
+    bool list_steps(PageId id, int64_t now, const ListGeom& g, bool build);
+    bool list_scan(PageId id, int64_t now, const ListGeom& g, bool build);
+    int list_pure(PageId id, ListView& v, int row, Rect box, const RestLook& look, bool test);
+    int list_layer(int row, Rect rows, Rect box, int view, const RestLook& look, int step, fx mix, uint64_t key,
+                   uint64_t base, bool* used, int fade);
+    int list_newest(int row, uint64_t base) const;
+    bool list_frame(int64_t now, Presenter& p, Rect& d);
+    void list_settle(bool same, int64_t now);
+    void list_bump(const Rect* parts, int n);
+    void list_take(PageId id, int64_t now);
+    uint32_t list_ver_ = 1, list_rest_ver_ = 0, list_run_ver_ = 0;
+    RestLook list_look_;
+    uint32_t list_seq_ = 0;
+    int64_t list_check_at_ = -1;
+    PageId list_check_id_ = PageId::Np;
+    bool list_check_ = false;
+    bool list_run_ = false, list_wait_ = false, list_cpu_ = false, list_drag_on_ = false, list_owe_ = false;
+    bool list_due_ = false;
     bool gpu_land_skip(Presenter& p);
     int64_t piv_lead_at_ = -1, piv_lead_from_ = -1;
     uint32_t piv_lead_run_ = 0;

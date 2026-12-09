@@ -38,7 +38,7 @@ constexpr int kWarmOwners = (int)Warm::Ahead + 1;
 constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest};
 
 enum class WarmBy : uint8_t {
-    HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan, BootLogo, Lock, PageArrive
+    HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan, BootLogo, Lock, PageArrive, PageDrag
 };
 
 struct FrameHooks {
@@ -103,9 +103,11 @@ public:
     Rect diff(Frame& f, const FrameSources& src, Rect extra);
     Rect cpu(const Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, bool sole = false);
     void shown(Frame& f, bool commit, Rect drawn);
+    void owe(Frame& f) const;
     void direct(Rect r)
     {
         pend_ = pend_.unite(r);
+        owed_ = {};
         due_ = false;
     }
     void full_redraw()
@@ -148,7 +150,7 @@ private:
     std::vector<WarmSet> sets_;
     Frame fr_[2];
     int fi_ = 0;
-    Rect pend_;
+    Rect pend_, owed_;
     FrameScratch sc_;
     int64_t band_ns_ = 0;
     bool ok_ = true, due_ = false, src_said_ = false;

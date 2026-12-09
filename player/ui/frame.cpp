@@ -824,7 +824,7 @@ const ColSpan* cover_of(const Frame& f, int i, const Op& q, const LayerRef& l, c
             continue;
         }
         LayerRef lj;
-        if (o.kind != OpKind::Quad || !src.layer(o.layer, lj) || !cover_op(o, lj, t))
+        if (o.over_of || o.kind != OpKind::Quad || !src.layer(o.layer, lj) || !cover_op(o, lj, t))
             continue;
         Rect s = o.src.intersect(Rect{lj.ox, lj.oy, lj.ox + lj.s.w, lj.oy + lj.s.h});
         Rect c = o.clip.intersect(kScreen).intersect(tc);
@@ -921,9 +921,10 @@ bool scrim_fits(const Frame& f, const Op& q, const LayerRef& l, const Op& n, con
                 fx dy, Rect& r)
 {
     Rect have{0, 0, l.s.w, l.s.h};
-    if (t.m || toned(q) || n.kind != OpKind::Fill || n.layer || !opaque_fmt(l.fmt) || !q.xf.plain() || q.xf.swivel ||
-        q.xf.x || q.xf.y || q.a < 256 || q.sample != Sample::Nearest || l.ox || l.oy || l.s.w != t.s.w ||
-        l.s.h != t.s.h || (l.fmt == LayerFmt::Opaque && l.keyed && LiveF::pack(l.key) != LiveF::pack(f.ground)) ||
+    if (t.m || toned(q) || n.kind != OpKind::Fill || n.layer || n.over_of || !opaque_fmt(l.fmt) || !q.xf.plain() ||
+        q.xf.swivel || q.xf.x || q.xf.y || q.a < 256 || q.sample != Sample::Nearest || l.ox || l.oy ||
+        l.s.w != t.s.w || l.s.h != t.s.h ||
+        (l.fmt == LayerFmt::Opaque && l.keyed && LiveF::pack(l.key) != LiveF::pack(f.ground)) ||
         !same_rect(q.src.intersect(have), have) || !same_rect(oc, nc))
         return false;
     r = oc.intersect(t.clip).intersect(t.s.rect());
@@ -1259,7 +1260,7 @@ void plan_turn(const Frame& f, const Tgt& t, const FrameSources& src, FrameScrat
         const Op& o = f.ops[first + n];
         LayerRef l;
         bool whole = (o.xf.x & (kOne - 1)) == 0 && (o.xf.y & (kOne - 1)) == 0;
-        if (o.kind != OpKind::Quad || !o.part || o.a < 256 || o.sample != Sample::Nearest || o.xf != xf ||
+        if (o.over_of || o.kind != OpKind::Quad || !o.part || o.a < 256 || o.sample != Sample::Nearest || o.xf != xf ||
             xf.angle == 0 || xf.swivel || xf.hom || xf.d <= 0 || !xf.front() || xf.scale != kOne || !whole ||
             t.s.w != kPortraitW || t.s.h != kPortraitH || !src.layer(o.layer, l) || l.fmt != LayerFmt::Opaque)
             break;
@@ -1833,7 +1834,7 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
     bool top[Frame::kOps];
     for (int i = 0, d = 0; i < f.n; i++) {
         OpKind k = f.ops[i].kind;
-        top[i] = d == 0 && k != OpKind::End;
+        top[i] = d == 0 && k != OpKind::End && !f.ops[i].over_of;
         d += k == OpKind::Group ? 1 : k == OpKind::End && d > 0 ? -1 : 0;
     }
     const Op& o0 = f.ops[first];
@@ -2383,8 +2384,8 @@ int held_page(const Frame& f, int i, int end, Tgt& t, Rect oc, const FrameSource
     };
     const Op* n = end + 1 < f.n ? &f.ops[end + 1] : nullptr;
     Rect nc = n ? n->clip.intersect(kScreen) : Rect{};
-    bool scrim_op = n && n->kind == OpKind::Fill && !n->layer && same_rect(nc, g.clip.intersect(kScreen)) &&
-                    same_rect(n->src.intersect(r), r);
+    bool scrim_op = n && n->kind == OpKind::Fill && !n->layer && !n->over_of &&
+                    same_rect(nc, g.clip.intersect(kScreen)) && same_rect(n->src.intersect(r), r);
     if (scrim_op) {
         sc.scrim_used = true;
         if (r.empty())
@@ -2450,7 +2451,9 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
 {
     for (int i = i0; i < i1; i++) {
         const Op& o = f.ops[i];
-        if (o.kind == OpKind::End)
+        if (o.kind == OpKind::Group && o.over_of)
+            i = frame_group_end(f, i, i1);
+        if (o.kind == OpKind::End || o.over_of)
             continue;
         if (pl && i == pl->pan.menu) {
             pan_draw(f, pl->pan, t, sc);
@@ -2717,7 +2720,7 @@ void ground_rows(const Frame& f, Canvas& c, const FrameSources& src, const Plan&
             depth++;
         else if (o.kind == OpKind::End)
             depth -= depth > 0;
-        else if (depth == 0 && o.kind == OpKind::Strip && o.a >= 256) {
+        else if (depth == 0 && o.kind == OpKind::Strip && o.a >= 256 && !o.over_of) {
             Rect p = o.src.intersect(o.clip).intersect(kScreen).intersect(clip);
             if (!p.empty() && p.x0 <= clip.x0 && p.x1 >= clip.x1)
                 strips[n++] = i;
@@ -2799,7 +2802,7 @@ void owned_ground(const Frame& f, Tgt& t, const Plan& pl, const FrameScratch& sc
 
 }
 
-bool window_kind(const PaintedExt& e) { return e.bind == PaintedBind::Band || e.hold || e.resident; }
+bool window_kind(const PaintedExt& e) { return !e.nowindow && (e.bind == PaintedBind::Band || e.hold || e.resident); }
 
 FrameScratch::Window* window_place(FrameScratch& sc, uint16_t layer, const PaintedExt& e, int y0, int n, bool own,
                                    bool frame)
@@ -2912,7 +2915,7 @@ bool Op::same(const Op& o) const
            xf == o.xf && a == o.a && same_rect(clip, o.clip) && sample == o.sample && blend == o.blend &&
            rgb == o.rgb && gain == o.gain && lift == o.lift && post_a == o.post_a && post_v == o.post_v &&
            frozen == o.frozen && part == o.part && rest == o.rest && join == o.join && copy == o.copy &&
-           covers == o.covers && level == o.level && area == o.area;
+           covers == o.covers && level == o.level && area == o.area && over_of == o.over_of;
 }
 
 Rect op_bounds(const Op& o) { return o.bounds.empty() ? geom(o) : o.bounds; }
@@ -4218,6 +4221,8 @@ void hash_op(Fnv& h, const Op& o, bool member, int depth)
     h.put(o.level);
     if (o.area)
         h.put(o.area);
+    if (o.over_of)
+        h.put(o.over_of);
     h.put(member ? o.version : 0u);
     h.put(depth);
 }

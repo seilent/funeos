@@ -35,6 +35,7 @@ struct Op {
     Blend blend = Blend::Over;
     uint32_t rgb = 0;
     int gain = 256, lift = 0, post_a = 0, post_v = 0;
+    uint16_t over_of = 0;
     bool frozen = false;
     bool part = false;
     bool rest = false;
@@ -245,6 +246,7 @@ struct PaintedExt {
     Rect r;
     uint32_t version = 0, gen = 0;
     bool copy = false, overlap = false, keyed = false, opaque = false, hold = false, resident = false;
+    bool nowindow = false, pieces = false;
     uint32_t epoch = 0;
     PaintedBind bind = PaintedBind::None;
     PaintedFmt fmt = PaintedFmt::Premul;

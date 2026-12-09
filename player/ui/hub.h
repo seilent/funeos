@@ -345,9 +345,20 @@ public:
     bool grid_tile(Rect& r, uint32_t& album, fx& press, int64_t now);
     void hide_tile(uint32_t album) { hidden_ = album; }
     void prewarm(int64_t now);
+    void list_paint(Canvas& c, int64_t now) { draw_content(c, now, false, false); }
+    Rect list_clip() const
+    {
+        Rect a = content_area();
+        a.y0 -= px(tok::focus_border);
+        return a;
+    }
+    void list_live(int64_t now);
+    bool cell_rects(int row, int col, Rect& tile, Rect& title);
 
 private:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered);
+    void tile_tail(const AskRows& asks, bool grid, bool rows, int64_t now);
+    void grid_bottom(int last, int n);
     void draw_motion(Canvas& c, int64_t now);
     void pivot_band(int64_t now);
     void leave(int64_t now);
@@ -368,7 +379,7 @@ private:
     static bool thumbs_row(const Row& r, bool grid) { return !grid && r.kind == Row::Item && r.thumbs; }
     static bool grid_art(const Cell& c, bool ranked) { return ranked && !c.letter && c.album != kNone; }
     template <class F> void each_row_thumb(const Row& r, F&& f);
-    template <class F> void each_art(F&& f);
+    template <class F> void each_art(F&& f, const AskRows& asks = {});
     std::string label_text(const std::string& path);
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,
                    const Zoom& z, uint32_t color);

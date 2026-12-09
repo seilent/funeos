@@ -54,6 +54,8 @@ public:
         for (EqPane& q : panes_)
             q.set_rest(on);
     }
+    void list_paint(Canvas& c, int64_t now) { eq_pane().draw_content(c, now, false); }
+    Rect list_clip() const { return content_rect(); }
     PivotMotion& pivot_motion() { return motion_; }
     Rect pane_area() const { return content_rect(); }
     void set_row_case(Case tc)
@@ -82,6 +84,7 @@ public:
         (void)now;
         return dirty_ || retry_ || eq_pane().content_dirty();
     }
+    bool list_lit(int64_t now) const { return eq_pane().press_live(now); }
     Thumb rest_thumb(int64_t now) { return thumb(now); }
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;

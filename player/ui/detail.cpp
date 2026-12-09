@@ -724,12 +724,42 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cove
         }
     }
     draw_press_glows(c, glows_, glow_holes_);
+    if (pivot_ == 0)
+        tile_tail(asks, now);
+}
+
+void ArtistPage::tile_tail(const AskRows& asks, int64_t now)
+{
+    ListView& p = pane();
     for (int i = 0; i < asks.n; i++)
         tiles_.ask(albums_.albums[asks.row[i]], std_px(tok::tileL), asks.rank[i]);
-    if (pivot_ == 0) {
-        p.log_fling("artist albums");
-        tiles_.keep(&p, "artist albums", now, p.offset(), !p.moving());
+    p.log_fling("artist albums");
+    tiles_.keep(&p, "artist albums", now, p.offset(), !p.moving());
+}
+
+void ArtistPage::list_live(int64_t now)
+{
+    art_cells_.clear();
+    ListView& p = pane();
+    int n = p.model() ? p.model()->count() : 0;
+    if (n == 0 || pivot_ != 0)
+        return;
+    if (p.offset() != rows_off_)
+        rows_up_ = p.offset() < rows_off_;
+    rows_off_ = p.offset();
+    bool down = !rows_up_ && p.moving();
+    int first = p.first_visible(), last = p.last_visible();
+    AskRows asks = p.asks(down, rows_up_, kAheadRows, kTileLAsk);
+    for (int r = first; r <= last; r++) {
+        uint32_t album = albums_.albums[r];
+        int top = p.row_px(r);
+        Scope scope(Fit::Std, "artist.albums");
+        int side = std_px(tok::tileL), x = px(tok::hubEdge + kArtist.list_x);
+        tiles_.get_list(album, side, &panes_[0], now, asks.rank_of(r));
+        if (album != hidden_)
+            art_cells_.push_back({Rect{x, top, x + side, top + side}, side, album, {}});
     }
+    tile_tail(asks, now);
 }
 
 void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)

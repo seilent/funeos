@@ -79,6 +79,14 @@ public:
     {
         return pivot_ == Phone ? &phones_list_ : pivot_ == Headphones ? &list_ : pivot_ == Eq ? &eq_.list() : nullptr;
     }
+    void list_paint(Canvas& c, int64_t now) { draw_content(c, now, false); }
+    Rect list_clip() const
+    {
+        Rect r = content_rect();
+        if (pivot_ == Phone)
+            r.y0 = px(phones_top());
+        return r;
+    }
     PivotMotion& pivot_motion() { return motion_; }
     Rect pane_area() const { return content_rect(); }
     void set_visible(bool v) { visible_ = v; }
@@ -97,6 +105,10 @@ public:
         return in_motion(now) || in_motion(drawn_at_) || !presses_rest(now) || glow_.live(now) ||
                back_glow_.live(now) || phone_glow_.live(now) || list_.glow_live(now) || phones_list_.glow_live(now) ||
                eq_.press_live(now);
+    }
+    bool list_lit(int64_t now) const
+    {
+        return glow_.live(now) || back_glow_.live(now) || phone_glow_.live(now) || eq_.press_live(now);
     }
     bool content_due(int64_t now) const
     {

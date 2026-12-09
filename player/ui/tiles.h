@@ -141,6 +141,7 @@ public:
     void next_frame() { frame_++; }
     void mute(bool on) { mute_ = on; }
     bool muted() const { return mute_; }
+    uint32_t waits() const { return waits_; }
     void shown(bool full)
     {
         if (!full)
@@ -331,6 +332,7 @@ private:
     bool ahead_room(size_t cost, bool evict);
     void drop(std::unordered_map<uint64_t, Entry>::iterator it);
     uint64_t key(const ArtSource& s, int px) const;
+    const Entry* svc_entry(const std::string& id, const std::string& ref, int px, SvcArtState& st);
     bool album_for(const ArtSource& s, int px) const;
     const Image* fetch(const ArtSource& s, int px, const ArtSource* alt = nullptr, bool* failed = nullptr);
     void note(const void* pane, uint64_t k, int64_t now);
@@ -367,7 +369,7 @@ private:
     uint64_t first_key_ = 0;
     int first_px_ = 0;
     bool asking_ = false, first_done_ = false, mute_ = false;
-    uint32_t draw_ = 0, pre_i_ = 0, pre_from_ = kNone, entry_gen_ = 0, probe_gen_ = 0;
+    uint32_t draw_ = 0, pre_i_ = 0, pre_from_ = kNone, entry_gen_ = 0, probe_gen_ = 0, waits_ = 0;
     bool probe_ = false, probe_svc_ = false, quiet_ = false;
     int pre_gap_ = -1;
     bool pre_on_ = false, pre_said_ = false, pre_idle_ = false;

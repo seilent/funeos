@@ -66,6 +66,8 @@ public:
         rest_ = on;
         list_.set_rest(on);
     }
+    void list_paint(Canvas& c, int64_t now) { draw_content(c, now, false); }
+    Rect list_clip() const { return content_rect(); }
     PivotMotion& pivot_motion() { return motion_; }
     Rect pane_area() const { return content_rect(); }
     Act event(const Event& e, int64_t now);

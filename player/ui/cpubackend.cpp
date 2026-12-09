@@ -118,6 +118,14 @@ void CpuBackend::shown(Frame& f, bool commit, Rect drawn)
     shed_own();
     Rect held = sc_.held_owed();
     due_ = sc_.owed.any() || !held.empty();
+    owed_ = {};
+    for (int i = 0; i < f.n; i++)
+        if (sc_.owed[(size_t)i]) {
+            const Op& o = f.ops[i];
+            Rect b = (o.kind == OpKind::Quad ? op_bounds(o) : o.src).intersect(o.clip).intersect(kScreen);
+            if (!b.empty())
+                owed_ = owed_.empty() ? b : owed_.unite(b);
+        }
     if (!commit) {
         pend_ = pend_.unite(drawn).unite(held);
         sc_.owed.reset();
@@ -137,9 +145,19 @@ Shown CpuBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t 
         f.damage = diff(f, src, o.extra);
         if (f.damage.empty())
             return Shown::None;
+    } else {
+        owe(f);
     }
     shown(f, o.commit, cpu(f, src, p, now, h, o.sole));
     return Shown::Cpu;
+}
+
+void CpuBackend::owe(Frame& f) const
+{
+    if (!(f.flags & kFrameParts) || owed_.empty())
+        return;
+    f.parts.add(owed_);
+    f.damage = f.damage.empty() ? owed_ : f.damage.unite(owed_);
 }
 
 void CpuBackend::warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n)

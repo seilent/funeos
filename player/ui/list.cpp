@@ -121,16 +121,19 @@ void ListView::reset_model(const ListModel* m, int64_t, uint64_t key)
     invalidate();
 }
 
-int ListView::first_visible() const { return first_at(scroll_.pos()); }
+int ListView::first_visible() const
+{
+    return paint_ ? (int)std::max<pos64>(0, (paint_lo_ - lift()) / pitch_) : first_at(scroll_.pos());
+}
 
 int ListView::first_at(pos64 off) const { return (int)std::max<pos64>(0, (off - lift_at(off)) / pitch_); }
 
 int ListView::first_drawn() const
 {
-    return (int)std::max<pos64>(0, (scroll_.pos() - lift() - above_) / pitch_);
+    return (int)std::max<pos64>(0, ((paint_ ? paint_lo_ : scroll_.pos()) - lift() - above_) / pitch_);
 }
 
-int ListView::last_visible() const { return last_at(scroll_.pos()); }
+int ListView::last_visible() const { return last_at(paint_ ? paint_hi_ - (bottom_ - top_) : scroll_.pos()); }
 
 int ListView::last_at(pos64 off) const
 {
@@ -196,7 +199,7 @@ void ListView::log_fling(const char* name)
 fx ListView::row_alpha(int row, int64_t now, fx focused, fx other) const
 {
     if (rest_)
-        return row == step_row_ ? (step_up_ ? focused : other) : row == rest_row_ ? focused : other;
+        return row == step_row_ ? fx_lerp(other, focused, step_t_) : row == rest_row_ ? focused : other;
     if (row == row_)
         return fx_lerp(other, focused, alpha_in_.at(now));
     if (row == prev_row_)

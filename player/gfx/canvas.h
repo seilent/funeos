@@ -197,6 +197,8 @@ public:
     }
     bool keyed() const { return keyed_; }
     uint32_t key_ground() const { return key_ground_; }
+    void set_bare(bool on) { bare_ = on; }
+    bool bare() const { return bare_; }
     void set_recs(InkRecs* r) { recs_ = r; }
     InkRecs* recs() const { return recs_; }
     void set_rec(InkRole role, int part, int line = 0)
@@ -263,7 +265,7 @@ private:
     uint8_t* mask_ = nullptr;
     Rect bound_ = kScreen;
     Rect clip_ = kScreen;
-    bool keyed_ = false;
+    bool keyed_ = false, bare_ = false;
     uint32_t key_ground_ = tok::key_layer;
     InkRecs* recs_ = nullptr;
     InkRec rec_;

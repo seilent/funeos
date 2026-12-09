@@ -22,9 +22,9 @@ static_assert(std::size(board::kGlRoutes) == (size_t)board::GlKey::Stale + 1, "a
 
 constexpr int64_t kGpuBeginBytes = ((kGpuBeginMs * 1000000 + kFrameNs - 1) / kFrameNs + 1) * kGpuUpTick;
 
-constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Jump",     "Press", "NpUnder",
-                                       "NpAhead",  "QpPages",  "Fan",        "BootLogo", "Lock",  "PageArrive"};
-static_assert(std::size(kWarmByName) == (size_t)WarmBy::PageArrive + 1, "a log name for every warm set tag");
+constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Jump", "Press",      "NpUnder", "NpAhead",
+                                       "QpPages",  "Fan",      "BootLogo",   "Lock", "PageArrive", "PageDrag"};
+static_assert(std::size(kWarmByName) == (size_t)WarmBy::PageDrag + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait"};
 
 void class_census(int cls, const std::vector<int>& of, const std::vector<int>& owner)
@@ -889,14 +889,14 @@ int GlBackend::id_ask(uint16_t layer, const FrameSources& src)
     int k = 0;
     if (kind == GpuKind::Master) {
         GlPanTex t = gl_pan_geom(mip_view(r.s, r.mask, r.s.rect(), tok::key_layer));
-        k = id_make(layer, kind, t.w, t.h, r.bind == LayerBind::Live ? 2 : 1, false);
+        k = id_make(layer, kind, t.w, t.h, r.bind == LayerBind::Live ? 2 : 1, false, false);
     } else {
-        k = id_make(layer, kind, e.r.x1 - e.r.x0 + 2, e.r.y1 - e.r.y0 + 2, 0, e.fmt == PaintedFmt::Cover);
+        k = id_make(layer, kind, e.r.x1 - e.r.x0 + 2, e.r.y1 - e.r.y0 + 2, 0, e.fmt == PaintedFmt::Cover, e.pieces);
     }
     return k ? k : -1;
 }
 
-int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover)
+int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover, bool pieces)
 {
     auto fits = [&](int k) {
         GpuSlotSize s = shape(k);
@@ -906,7 +906,7 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
     };
     if (kind == GpuKind::Band) {
         bool one = false;
-        for (int k = kGpuIdKey0; k <= kGpuKeys && !one; k++)
+        for (int k = kGpuIdKey0; k <= kGpuKeys && !pieces && !one; k++)
             one = fits(k);
         if (!one)
             return piece_make(layer, w);
@@ -4112,6 +4112,8 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
     }
     Rect drawn = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage;
     if (s == Shown::Cpu) {
+        if (!o.commit)
+            cpu_.owe(f);
         drawn = cpu_.cpu(f, src, p, now, h, o.sole);
         posted_.clear();
         posted_seq_ = 0;

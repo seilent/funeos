@@ -242,8 +242,10 @@ const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64
         list_ranks_->push_back({album, rank});
 #endif
     if (mute_) {
+        CoverTile t = album_cover(album, px);
         if (cover)
-            *cover = album_cover(album, px);
+            *cover = t;
+        waits_ += t == CoverTile::Wait;
         return peek(album, px);
     }
     if (cover)
@@ -271,22 +273,29 @@ const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64
     return it != map_.end() && it->second.ok ? &it->second.img : nullptr;
 }
 
-CoverTile TileCache::service_cover(const std::string& id, const std::string& ref, int px, uint32_t* gen)
+const TileCache::Entry* TileCache::svc_entry(const std::string& id, const std::string& ref, int px, SvcArtState& st)
 {
     SvcArtFile f;
-    SvcArtState st = !svc_art_ || ref.empty() ? SvcArtState::Missed : svc_art_->peek(id, ref, f);
-    if (gen)
-        *gen = 0;
+    st = !svc_art_ || ref.empty() ? SvcArtState::Missed : svc_art_->peek(id, ref, f);
     if (st != SvcArtState::Ready)
-        return st == SvcArtState::Missed ? CoverTile::None : CoverTile::Wait;
+        return nullptr;
     ArtSource s;
     s.id = svc_art_id(id, ref);
     s.mtime = f.mtime;
     s.size = f.size;
     auto it = map_.find(key(s, px));
+    return it == map_.end() ? nullptr : &it->second;
+}
+
+CoverTile TileCache::service_cover(const std::string& id, const std::string& ref, int px, uint32_t* gen)
+{
+    SvcArtState st = SvcArtState::Missed;
+    const Entry* e = svc_entry(id, ref, px, st);
     if (gen)
-        *gen = it == map_.end() ? 0 : it->second.gen;
-    return it == map_.end() ? CoverTile::Wait : it->second.ok ? CoverTile::Ready : CoverTile::None;
+        *gen = e ? e->gen : 0;
+    if (st != SvcArtState::Ready)
+        return st == SvcArtState::Missed ? CoverTile::None : CoverTile::Wait;
+    return !e ? CoverTile::Wait : e->ok ? CoverTile::Ready : CoverTile::None;
 }
 
 CoverTile TileCache::album_cover(uint32_t album, int px, uint32_t* gen)
@@ -584,6 +593,16 @@ bool TileCache::svc_ready(const std::string& id, const std::string& ref, int px,
 
 const Image* TileCache::service(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, CoverTile* cover)
 {
+    if (mute_) {
+        SvcArtState st = SvcArtState::Missed;
+        const Entry* e = svc_entry(id, ref, px, st);
+        const Image* img = e && e->ok ? &e->img : nullptr;
+        CoverTile t = img ? CoverTile::Ready : st == SvcArtState::Missed || e ? CoverTile::None : CoverTile::Wait;
+        if (cover)
+            *cover = t;
+        waits_ += t == CoverTile::Wait;
+        return img;
+    }
     ArtSource s;
     SvcArtState st = SvcArtState::Missed;
     bool failed = false;

@@ -26677,6 +26677,8 @@ void App::tick_at(int64_t now)
     qp_page_tick();
     if (rest_draws(now) && rest_change(top(), now))
         rest_bump(rest_take(top(), now));
+    else if (list_run_ && list_draws(now) && rest_change(top(), now))
+        list_take(top(), now);
     rest_tick_ = !pan_moving_ && !pan_drag_ && !(animating() && !(rest_wait_ && !rest_busy(top(), now)));
     RestTick rt;
     rt.now = now;
@@ -41455,6 +41457,8 @@ Rect App::draw_page(int64_t now, Presenter& p)
         return {};
     if (Rect rd; rest_frame(now, p, rd))
         return rd;
+    if (Rect sd; list_frame(now, p, sd))
+        return sd;
 #ifdef FD_GL
     if (Rect ld; over_land_ && over_land_post(now, p, ld))
         return ld;
@@ -44010,7 +44014,7 @@ void App::frame_at(int64_t now, Presenter& p)
             toast_owed_ = toast_.visible(now) ? toast_.rect() : Rect{};
             if (toast_drawn_)
                 toast_owed_ = toast_owed_.unite(toast_drawn_rect_);
-        } else if (!rest_draws(now)) {
+        } else if (!rest_draws(now) && !list_draws(now)) {
             full_ = true;
             page_full_ = true;
         }
@@ -46367,7 +46371,7 @@ uint32_t App::rest_ground_ver() const
     return (uint32_t)(h >> 32) | 1u << 31;
 }
 
-void App::rest_bump(Rect r, Rect also)
+void App::rest_bump(Rect r, Rect also, bool list)
 {
     Rect parts[2] = {r.intersect(kScreen), also.intersect(kScreen)};
     int n = parts[0].empty() ? 0 : 1;
@@ -46379,6 +46383,44 @@ void App::rest_bump(Rect r, Rect also)
     rest_ver_++;
     rest_prev_ = 0;
     rest_at_ = now_;
+    if (list)
+        list_bump(parts, n);
+}
+
+void App::list_bump(const Rect* parts, int n)
+{
+    ListGeom g;
+    if (!rest_bound() || !list_geom(rest_id_, g))
+        return;
+    for (int i = 0; i < n; i++)
+        if (!parts[i].intersect(g.r).empty()) {
+            if (list_run_)
+                list_owe_ = true;
+            else
+                list_ver_++;
+            return;
+        }
+}
+
+void App::list_take(PageId id, int64_t now)
+{
+    ListGeom g;
+    DrawMark was, m;
+    page_mark(id, was, false);
+    Rect r = rest_take(id, now).intersect(kScreen);
+    page_mark(id, m, false);
+    m.thumb = was.thumb;
+    m.fade = was.fade;
+    m.at = was.at;
+    m.off = was.off;
+    page_mark(id, m, true);
+    if (r.empty() || !list_geom(id, g))
+        return;
+    const Rect& l = g.r;
+    list_owe_ = list_owe_ || !r.intersect(l).empty();
+    rest_bump(Rect{r.x0, r.y0, r.x1, std::min(r.y1, l.y0)}, Rect{r.x0, std::max(r.y0, l.y1), r.x1, r.y1}, false);
+    rest_bump(Rect{r.x0, std::max(r.y0, l.y0), std::min(r.x1, l.x0), std::min(r.y1, l.y1)},
+              Rect{std::max(r.x0, l.x1), std::max(r.y0, l.y0), r.x1, std::min(r.y1, l.y1)}, false);
 }
 
 void App::rest_drew(Rect r)
@@ -46451,9 +46493,13 @@ void App::page_rest(int64_t now)
     bool page = phase_ == Phase::Page && !stack_.empty() && rest_admits(id);
     if (rest_arrive_ && !move_.live())
         rest_arrive_ = false;
+    if (list_run_ && !(page && rest_owns(id) && list_moving(id)))
+        list_settle(page && rest_owns(id) && page_key(id) == rest_key_, now);
     if (page && (id != rest_id_ || stack_.size() != rest_depth_ || page_key(id) != rest_key_))
         rest_bind(id, stack_.size(), page_key(id));
-    if (page) {
+    if (list_wait_ && (!page || backend_.layer_whole(kRestPage, rest_ver_)))
+        list_wait_ = false;
+    if (page && !list_run_) {
         auto move = [&](auto* v) {
             using V = std::remove_pointer_t<decltype(v)>;
             RestLook to{v->focus_moving(now) ? v->rest_row() : v->focus_row(), v->focus_row(), v->focus_col()};
@@ -46490,6 +46536,7 @@ void App::page_rest(int64_t now)
                     rest_log_.add(rest_ver_, rest_ver_ + 1, parts, n);
                     rest_prev_ = rest_ver_++;
                     rest_prev_look_ = at;
+                    list_bump(parts, n);
                 }
             }
         };
@@ -46510,20 +46557,45 @@ void App::page_rest(int64_t now)
     }
     bool moving = false;
     with_pivot_page(id, [&](auto& pg) { moving = pg.pivot_motion().active(now); });
-    const uint16_t ids[] = {kRestPage};
+    const uint16_t ids[] = {kPageList, kRestPage};
     bool settled = page && screen && over_ == Over::None && !move_.live() && !touch_down_ && !kbd_.active() &&
                    !saver_.shown() && !moving;
     if (settled != rest_warm_on_) {
         rest_warm_on_ = settled;
-        backend_.warm_layers(WarmBy::RestPage, fd::Warm::Rest, &rest_src_, ids, settled ? 1 : 0);
+        backend_.warm_layers(WarmBy::RestPage, fd::Warm::Rest, &rest_src_, ids, settled ? 2 : 0);
+    }
+    bool drag = page && screen && touch_down_ && over_ == Over::None && !move_.live() && !kbd_.active() &&
+                !saver_.shown();
+    if (drag != list_drag_on_) {
+        list_drag_on_ = drag;
+        backend_.warm_layers(WarmBy::PageDrag, fd::Warm::Press, &rest_src_, ids, drag ? 2 : 0);
     }
     if (!page || backend_.layer_whole(kRestPage, rest_ver_))
         rest_switch_ = false;
     bool sw = rest_switch_ && !moving && screen;
     if (sw != rest_switch_on_) {
         rest_switch_on_ = sw;
-        backend_.warm_layers(WarmBy::RestSwitch, fd::Warm::Rest, &rest_src_, ids, sw ? 1 : 0);
+        backend_.warm_layers(WarmBy::RestSwitch, fd::Warm::Rest, &rest_src_, ids + 1, sw ? 1 : 0);
     }
+}
+
+void App::list_settle(bool same, int64_t now)
+{
+    list_run_ = false;
+    const RestLook at = rest_look_;
+    if (ListView* v = same ? rest_list(rest_id_) : nullptr) {
+        rest_look_ = {v->focus_moving(now) ? v->rest_row() : v->focus_row(), v->focus_row(), v->focus_col()};
+        v->set_rest_row(rest_look_.rest);
+    }
+    uint32_t shown = rest_shown_;
+    rest_bump(kScreen, {}, std::exchange(list_owe_, false) || rest_look_ != at);
+    if (same && list_cpu_) {
+        rest_shown_ = rest_ver_;
+    } else if (same && shown + 1 == rest_ver_) {
+        rest_prev_ = shown;
+        rest_prev_look_ = list_look_;
+    }
+    list_wait_ = same;
 }
 
 void App::rest_bind(PageId id, size_t depth, uint64_t key)
@@ -46533,7 +46605,8 @@ void App::rest_bind(PageId id, size_t depth, uint64_t key)
     rest_key_ = key;
     rest_gen_ = ++rest_gens_;
     rest_log_.clear();
-    rest_bump(kScreen);
+    rest_bump(kScreen, {}, false);
+    list_ver_++;
     rest_art_ = {};
     if (ListView* v = rest_list(id))
         rest_look_ = {v->rest_row(), v->focus_row(), v->focus_col()};
@@ -46545,7 +46618,7 @@ void App::rest_bind(PageId id, size_t depth, uint64_t key)
 
 void App::rest_arrive(PageId id, int64_t now)
 {
-    const uint16_t ids[] = {kRestPage};
+    const uint16_t ids[] = {kPageList, kRestPage};
     bool on = rest_admits(id) && rest_screen();
     size_t depth = phase_ == Phase::HomeExit ? 1
                    : popping_                ? stack_.size() - 1
@@ -46558,7 +46631,7 @@ void App::rest_arrive(PageId id, int64_t now)
         rest_art(id);
     }
     rest_arrive_ = on;
-    backend_.warm_layers(WarmBy::PageArrive, fd::Warm::Ahead, &rest_src_, ids, on ? 1 : 0);
+    backend_.warm_layers(WarmBy::PageArrive, fd::Warm::Ahead, &rest_src_, ids, on ? 2 : 0);
 }
 
 bool App::rest_bound() const
@@ -46600,12 +46673,26 @@ bool App::RestSrc::extent(uint16_t id, PaintedExt& e) const
         e.bind = PaintedBind::Whole;
         e.overlap = id >= kPressStep && id < kPressStep + kPressStepIds;
         e.fmt = press_cover(id) ? PaintedFmt::Cover : PaintedFmt::Premul;
+        e.keyed = a.press_part_[k].list;
         return !e.r.empty();
     }
     if (id == kRestGround) {
         e.r = Rect{0, 0, 1, kPortraitH};
         e.version = a.rest_ground_ver();
         e.bind = PaintedBind::Strip;
+        return true;
+    }
+    if (id == kPageList) {
+        ListGeom g;
+        if (!a.rest_bound() || !app->list_geom(a.rest_id_, g))
+            return false;
+        e.r = Rect{0, g.r.y0 - g.view - g.lead, kPortraitW, g.r.y1 - g.view + g.lead};
+        e.version = a.list_ver_;
+        e.gen = a.rest_gen_;
+        e.bind = PaintedBind::Band;
+        e.keyed = true;
+        e.nowindow = true;
+        e.pieces = true;
         return true;
     }
     if (id != kRestPage || !a.rest_bound())
@@ -46620,14 +46707,15 @@ bool App::RestSrc::extent(uint16_t id, PaintedExt& e) const
 
 namespace {
 
-Canvas origin_canvas(const Canvas& c, int oy)
+Canvas origin_canvas(const Canvas& c, int ox, int oy)
 {
     Surface s = c.surface();
+    s.x0 -= ox;
     s.y0 -= oy;
     Canvas o(s, c.mask());
     o.set_keyed(c.keyed(), c.key_ground());
     Rect cl = c.clip();
-    o.set_bound(Rect{cl.x0, cl.y0 - oy, cl.x1, cl.y1 - oy});
+    o.set_bound(Rect{cl.x0 - ox, cl.y0 - oy, cl.x1 - ox, cl.y1 - oy});
     return o;
 }
 
@@ -46638,6 +46726,8 @@ Painted App::RestSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
     App& p = *app;
     if (layer_in(LayerBlock::Press, id))
         return p.press_content(id, v, c, ox, oy, a);
+    if (id == kPageList)
+        return ox || a < 256 ? Painted::Gone : p.list_content(v, c, oy);
     PaintedExt e;
     if (id != kRestPage || !extent(id, e) || ox || a < 256)
         return Painted::Gone;
@@ -46650,7 +46740,7 @@ Painted App::RestSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
     p.albcol_hide_clear();
     p.hide_row_word(pg, -1);
     const RestLook& look = prev ? p.rest_prev_look_ : p.rest_look_;
-    Canvas o = oy ? origin_canvas(c, oy) : c;
+    Canvas o = oy ? origin_canvas(c, 0, oy) : c;
     Painted r = p.rest_render(o, pg, look, -1, false, -1, false, p.rest_at_);
     p.hide_row_word(pg, hid);
     if (p.move_.live())
@@ -46736,7 +46826,7 @@ bool App::rest_moving(PageId id, int64_t now)
         return true;
     DrawMark m;
     page_mark(id, m, false);
-    const ListView* v = id == PageId::Bt ? bt_page_.rest_list() : list_view(id);
+    const ListView* v = rest_list(id);
     pos64 off = v ? v->offset() : id == PageId::Settings ? settings_.offset() : m.off;
     return m.off != off;
 }
@@ -46762,15 +46852,17 @@ Rect App::rest_take(PageId id, int64_t now)
 
 bool App::rest_screen() const { return !off_ && !po_ && !storage_ && !lock_shown_ && !boot_logo_shown(); }
 
-bool App::rest_gate() const
+bool App::page_gate() const
 {
     return !off_ && !po_ && !storage_ && phase_ == Phase::Page && !stack_.empty() && top() == rest_id_ &&
            stack_.size() == rest_depth_ && rest_admits(top()) && over_ == Over::None && !over_land_ &&
-           !move_.live() && (press_from_ == PressFrom::None || press_from_ == PressFrom::Page) && !touch_down_ &&
-           !nav_on() && !lock_shown_ && !saver_.shown() && !kbd_.active();
+           !move_.live() && (press_from_ == PressFrom::None || press_from_ == PressFrom::Page) && !nav_on() &&
+           !lock_shown_ && !saver_.shown() && !kbd_.active();
 }
 
-bool App::rest_draws(int64_t now) { return rest_gate() && !rest_moving(top(), now); }
+bool App::rest_gate() const { return page_gate() && !touch_down_; }
+
+bool App::rest_draws(int64_t now) { return rest_gate() && !list_wait_ && !rest_moving(top(), now); }
 
 bool App::rest_stale() const
 {
@@ -46787,10 +46879,10 @@ Thumb App::rest_thumb(PageId id, int64_t now)
     return t;
 }
 
-Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv)
+Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeom* list, bool still)
 {
     uint32_t bg = palette(ui_scheme()).bg;
-    f.reset(bg, "rest", (int)phase_, (int)over_, kFrameParts | kFrameRest);
+    f.reset(bg, list ? "list" : "rest", (int)phase_, (int)over_, kFrameParts | (still ? kFrameRest : 0u));
     rest_flat_ = !page_gradient(id);
     if (!rest_flat_)
         if (Op* o = f.add(OpKind::Strip, 1)) {
@@ -46799,13 +46891,59 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv)
             o->src = kScreen;
             o->a = 256;
         }
-    if (Op* o = f.add(OpKind::Quad, 16)) {
-        o->layer = kRestPage;
-        o->version = qv;
-        o->src = kScreen;
-        o->a = 256;
+    if (!list) {
+        if (Op* o = f.add(OpKind::Quad, 16)) {
+            o->layer = kRestPage;
+            o->version = qv;
+            o->src = kScreen;
+            o->a = 256;
+        }
+    } else {
+        const Rect& l = list->r;
+        Rect parts[] = {{0, 0, kPortraitW, l.y0}, {0, l.y1, kPortraitW, kPortraitH}, {0, l.y0, l.x0, l.y1},
+                        {l.x1, l.y0, kPortraitW, l.y1}};
+        for (int i = 0; i < 4; i++)
+            if (!parts[i].empty())
+                if (Op* o = f.add(OpKind::Quad, (uint16_t)(16 + i))) {
+                    o->layer = kRestPage;
+                    o->version = qv;
+                    o->src = parts[i];
+                    o->a = 256;
+                }
+        if (Op* o = f.add(OpKind::Quad, 20)) {
+            o->layer = kPageList;
+            o->version = list_run_ver_;
+            o->src = Rect{l.x0, l.y0 - list->view, l.x1, l.y1 - list->view};
+            o->xf = Xform::at(0, fx_int(list->view));
+            o->clip = l;
+            o->a = 256;
+        }
+        for (size_t i = 0; i < list_steps_.size() && i < 24; i++) {
+            const ListStep& s = list_steps_[i];
+            Op* o = f.add(s.kind == 2 ? OpKind::Quad : s.kind == 0 && !rest_flat_ ? OpKind::Strip : OpKind::Fill,
+                          (uint16_t)(60 + i));
+            if (!o)
+                break;
+            o->clip = s.clip;
+            o->a = s.a;
+            o->over_of = kPageList;
+            if (s.kind == 2) {
+                o->layer = (uint16_t)(kPressHalo + s.k);
+                o->version = press_part_[s.k].ver;
+                o->src = Rect{s.clip.x0, s.clip.y0 - list->view, s.clip.x1, s.clip.y1 - list->view};
+                o->xf = Xform::at(0, fx_int(list->view));
+            } else if (o->kind == OpKind::Strip) {
+                o->layer = kRestGround;
+                o->version = rest_ground_ver();
+                o->src = kScreen;
+            } else {
+                o->src = s.clip;
+                o->rgb = s.kind == 1 ? kWhite : bg;
+            }
+        }
     }
-    press_ops(f);
+    if (!list)
+        press_ops(f);
     Thumb t = rest_thumb(id, now);
     Chrome* ch = album_header(id) ? nullptr : chrome_of(id);
     if (int h = head_slot(id); h >= 0)
@@ -46848,22 +46986,26 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
 {
     rest_wait_ = false;
     auto refuse = [&] {
-        rest_due_ = press_short_ = false;
-        press_warm(nullptr, 0);
+        rest_due_ = false;
+        if (!list_draws(now)) {
+            press_short_ = false;
+            press_warm(nullptr, 0);
+        }
         return false;
     };
     if (!rest_draws(now))
         return refuse();
     PageId id = top();
-    bool owned = rest_prev_ && rest_shown_ == rest_prev_ && rest_ver_ == rest_prev_ + 1;
-    bool press = press_due(id, now) || press_stale(), swap = owned && backend_.layer_whole(kRestPage, rest_ver_);
+    bool press = press_due(id, now) || press_stale();
     const ThumbFade* fade = page_fade(id);
-    bool change = rest_change(id, now), toast = rest_toast(now);
+    bool change = rest_change(id, now);
+    if (change)
+        rest_bump(rest_take(id, now));
+    bool owned = rest_prev_ && rest_shown_ == rest_prev_ && rest_ver_ == rest_prev_ + 1;
+    bool swap = owned && backend_.layer_whole(kRestPage, rest_ver_), toast = rest_toast(now);
     if (!(fade && fade->fading(now)) && !rest_due_ && !page_full_ && !change && !toast && !press && !swap &&
         rest_shown_ == rest_ver_)
         return refuse();
-    if (change)
-        rest_bump(rest_take(id, now));
     d = {};
     uint32_t qv = backend_.layer_whole(kRestPage, rest_ver_)             ? rest_ver_
                   : owned && backend_.layer_whole(kRestPage, rest_prev_) ? rest_prev_
@@ -47285,10 +47427,11 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
         q.row = row;
         q.a = a;
         q.r = r;
-        if (q.key != key) {
+        if (q.key != key || q.list) {
             q.key = key;
             q.ver++;
         }
+        q.list = false;
     };
     uint64_t look = stamp_mix({(uint64_t)scheme_gen(), (uint64_t)(accent(ui_scheme()) & 0xFFFFFFu),
                                (uint64_t)accent_off(), (uint64_t)rest_gen_, (uint64_t)v->gen()});
@@ -47575,13 +47718,23 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
 {
     int k = id - kPressHalo;
     PageId pg = stack_.empty() ? PageId::Np : top();
-    ListView* l = press_list(pg);
-    bool rows = with_row_page(pg, [](auto&) {});
-    bool set = pg == PageId::Settings;
+    bool list = k >= 0 && k < kPressParts && press_part_[k].list;
+    ListView* l = list ? rest_list(pg) : press_list(pg);
+    bool set = !list && pg == PageId::Settings;
+    bool rows = !list && with_row_page(pg, [](auto&) {});
     if (k < 0 || k >= kPressParts || (!l && !set && !rows) || press_part_[k].row < 0 || !press_part_[k].layer ||
         v != press_part_[k].ver)
         return Painted::Gone;
     const PressPart& q = press_part_[k];
+    if (q.list) {
+        if (a < 256)
+            return Painted::Gone;
+        press_part_[k].drawn = q.ver;
+        if (!q.clip.empty())
+            list_pure(pg, *l, q.row, q.clip, q.look, true);
+        Canvas o = ox ? origin_canvas(c, ox, 0) : c;
+        return list_render(o, oy, q.look, q.step, q.mix, -1);
+    }
     Scope scope(page_fit(pg), "press");
     if (id < kPressStep) {
         PressGlow* row_glow = nullptr;
@@ -47601,7 +47754,7 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
     if (id < kPressRingHalo) {
         if (ox || a < 256)
             return Painted::Gone;
-        Canvas o = oy ? origin_canvas(c, oy) : c;
+        Canvas o = oy ? origin_canvas(c, 0, oy) : c;
         bool was = tiles_.muted();
         tiles_.mute(true);
         Painted r = rest_render(o, pg, q.look, q.row, q.up, l ? l->hide_title : -1, q.lit);
@@ -47633,6 +47786,524 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
         return Painted::Gone;
     hub_at(pg).draw_thumbs(c, q.row, ox, oy);
     return Painted::Done;
+}
+
+bool App::list_geom(PageId id, ListGeom& g)
+{
+    Scope scope(page_fit(id), "list");
+    ListView* v = id == PageId::Settings ? nullptr : rest_list(id);
+    if (id != PageId::Settings && (!v || !v->model()))
+        return false;
+    if (!with_list_page(id, [&](auto& pg) { g.r = pg.list_clip(); }) || g.r.empty())
+        return false;
+    g.top = v ? std::max(g.r.y0, px(v->top() - v->above())) : g.r.y0;
+    g.view = v ? v->view_px() : settings_.view_px();
+    g.lead = px(tok::flingCap / 30);
+    return true;
+}
+
+pos64 App::list_offset(PageId id)
+{
+    if (id == PageId::Settings)
+        return settings_.offset();
+    ListView* v = rest_list(id);
+    return v ? v->offset() : 0;
+}
+
+bool App::list_moving(PageId id)
+{
+    ListView* v = id == PageId::Settings ? nullptr : rest_list(id);
+    if (id == PageId::Settings ? settings_.scroll().moving() || settings_.dragging() : v && v->moving())
+        return true;
+    DrawMark m;
+    page_mark(id, m, false);
+    return (v || id == PageId::Settings) && m.off != list_offset(id);
+}
+
+bool App::list_busy(PageId id, int64_t now)
+{
+    bool busy = false;
+    with_pivot_page(id, [&](auto& pg) { busy = pg.pivot_motion().active(now); });
+    const Chrome* ch = album_header(id) ? nullptr : chrome_of(id);
+    const ListView* v = id == PageId::Settings ? nullptr : rest_list(id);
+    bool lit = false;
+    with_list_page(id, [&](auto& pg) {
+        if constexpr (kListLit<std::decay_t<decltype(pg)>>)
+            lit = pg.list_lit(now);
+    });
+    return busy || lit || (ch && ch->moving(now)) || (v && (v->glow_live(now) || !v->presses().rest(now)));
+}
+
+bool App::list_draws(int64_t now)
+{
+    if (!page_gate() || press_stale())
+        return false;
+    PageId id = top();
+    ListGeom g;
+    if (!list_geom(id, g) || list_busy(id, now) || !list_steps(id, now, g, false))
+        return false;
+    return list_moving(id) || (list_wait_ && !touch_down_);
+}
+
+namespace {
+
+pos64 pos_of_px(int y) { return (pos64)y * ((pos64)1 << 32) / ppu(); }
+
+}
+
+Painted App::list_content(uint32_t v, Canvas& c, int oy)
+{
+    return v == list_ver_ ? list_render(c, oy, rest_look_, -1, 0, -1) : Painted::Gone;
+}
+
+Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx mix, int hide)
+{
+    ListGeom g;
+    if (!rest_bound() || !list_geom(rest_id_, g))
+        return Painted::Gone;
+    PageId pg = rest_id_;
+    Scope scope(page_fit(pg), "list");
+    Rect cl = c.clip();
+    int dy = cl.y0 >= g.r.y0 && cl.y1 <= g.r.y1 ? 0 : g.top - cl.y0, view = oy + dy;
+    bool live = !dy && view == g.view;
+    ListView* lv = pg == PageId::Settings ? nullptr : rest_list(pg);
+    int was = lv ? lv->rest_row() : -1;
+    ListView* hv = pg == PageId::Settings ? nullptr : list_view(pg);
+    int hid = pg == PageId::Settings ? settings_.hide_row : hv ? hv->hide_title : -1;
+    bool owed = false;
+    uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals(), waits = tiles_.waits();
+    {
+        DrawMarks keep(*this, true, pg, true);
+        Owed ow(fonts_, owed);
+        Canvas b = dy ? origin_canvas(c, 0, -dy) : c;
+        b.set_bound(b.clip());
+        b.set_bare(true);
+        int budget = fonts_.budget(), press = fonts_.press_budget();
+        if (!live) {
+            fonts_.begin_frame(list_run_ || move_.live() ? kWarmGlyphs : -1);
+            fonts_.set_need(Need::Predicted);
+            pos64 lo = pos_of_px(cl.y0 - oy - 1), hi = pos_of_px(cl.y1 - oy + px(tok::focus_border) + 1);
+            if (lv)
+                lv->set_paint(view, lo, hi);
+            else
+                settings_.set_paint(view, lo, hi);
+            if (lv && dy) {
+                lv->set_rest_row(look.rest);
+                lv->set_rest_focus(look.row, look.col);
+                lv->set_rest_mix(step, mix);
+            }
+        }
+        albcol_hide_clear();
+        hide_row_word(pg, hide);
+        tiles_.mute(true);
+        with_rest_page(pg, [&](auto& q) {
+            q.set_twin(true);
+            q.set_rest(dy != 0);
+        });
+        with_list_page(pg, [&](auto& q) { q.list_paint(b, live ? now_ : rest_at_); });
+        with_rest_page(pg, [](auto& q) {
+            q.set_rest(false);
+            q.set_twin(false);
+        });
+        tiles_.mute(false);
+        hide_row_word(pg, hid);
+        if (move_.live())
+            albcol_hide(pg);
+        if (!live) {
+            if (lv) {
+                lv->end_paint();
+                lv->set_rest_row(was);
+                lv->set_rest_focus(-1, 0);
+                lv->set_rest_step(-1, false);
+            } else {
+                settings_.end_paint();
+            }
+            fonts_.set_need(Need::Visible);
+            fonts_.set_budget(budget, press);
+        }
+    }
+    if (!live && tiles_.waits() != waits)
+        list_owe_ = true;
+    owed = owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
+    return owed ? Painted::Owed : Painted::Done;
+}
+
+int App::list_pure(PageId id, ListView& v, int row, Rect box, const RestLook& look, bool test)
+{
+    ListGeom g;
+    if (box.empty() || !list_geom(id, g))
+        return 0;
+    int top = v.row_px(row) - g.view;
+    uint64_t key = stamp_mix({(uint64_t)row, (uint64_t)box.x0, (uint64_t)box.x1, (uint64_t)(int64_t)(box.y0 - top),
+                              (uint64_t)(int64_t)(box.y1 - top), (uint64_t)v.gen(), hash64(v.slot(row).primary),
+                              (uint64_t)scheme_gen(), (uint64_t)(accent(ui_scheme()) & 0xFFFFFFu),
+                              (uint64_t)accent_off(), (uint64_t)rest_gen_, (uint64_t)(row == look.rest), list_ver_});
+    uint32_t owe = fonts_.owed_epoch();
+    for (const HideTest& h : hide_tests_)
+        if (h.key == key && (!h.owed || h.owe == owe))
+            return h.strip;
+    if (!test)
+        return -1;
+    int w = kPortraitW, h = box.y1 - box.y0;
+    hide_px_.assign((size_t)w * h, Pix{});
+    hide_m_.assign((size_t)w * h, 0);
+    Surface s;
+    s.px = hide_px_.data();
+    s.w = w;
+    s.h = h;
+    s.stride = w;
+    Canvas c(s, hide_m_.data());
+    c.ground(Rect{0, 0, w, h}, tok::key_layer);
+    c.set_keyed(true);
+    Painted r = Painted::Gone;
+    {
+        prof::Scope pp(prof::Paint);
+        bool was = tiles_.muted();
+        tiles_.mute(true);
+        r = list_render(c, -box.y0, look, -1, 0, row);
+        tiles_.mute(was);
+    }
+    bool pure = r == Painted::Done;
+    Pix k = LiveF::pack(tok::key_layer);
+    for (int y = 0; y < h && pure; y++)
+        for (int x = box.x0; x < box.x1 && pure; x++)
+            pure = s.at(x, y) == k;
+    hide_tests_[hide_next_] = {key, pure, r != Painted::Done, owe};
+    hide_next_ = (hide_next_ + 1) % (int)(sizeof hide_tests_ / sizeof hide_tests_[0]);
+    return pure;
+}
+
+int App::list_newest(int row, uint64_t base) const
+{
+    int best = -1;
+    for (int i = kPressStepPart; i < kPressStepPart + kPressStepIds; i++) {
+        const PressPart& p = press_part_[i];
+        if (p.list && p.fade == row && p.base == base && backend_.layer_whole((uint16_t)(kPressHalo + i), p.ver) &&
+            (best < 0 || p.seq > press_part_[best].seq))
+            best = i;
+    }
+    return best;
+}
+
+int App::list_layer(int row, Rect rows, Rect box, int view, const RestLook& look, int step, fx mix, uint64_t key,
+                    uint64_t base, bool* used, int fade)
+{
+    int k = -1;
+    for (int i = kPressStepPart; i < kPressStepPart + kPressStepIds && k < 0; i++)
+        if (!used[i] && press_part_[i].list && press_part_[i].key == key)
+            k = i;
+    int mine = fade >= 0 ? list_newest(fade, base) : -1;
+    bool behind = true;
+    for (int i = kPressStepPart; i < kPressStepPart + kPressStepIds && fade >= 0; i++) {
+        const PressPart& p = press_part_[i];
+        if (p.list && p.fade >= 0 && p.fade != fade && p.base == base && list_newest(p.fade, base) == i &&
+            mine >= 0 && p.seq < press_part_[mine].seq)
+            behind = false;
+    }
+    for (int i = kPressStepPart; i < kPressStepPart + kPressStepIds && k < 0; i++)
+        if (!used[i] && (!press_part_[i].list || press_part_[i].fade < 0 || press_part_[i].base != base))
+            k = i;
+    if (k < 0 && (fade < 0 || behind))
+        for (int i = kPressStepPart; i < kPressStepPart + kPressStepIds; i++) {
+            const PressPart& p = press_part_[i];
+            bool kept = fade >= 0 && p.fade >= 0 && p.base == base && list_newest(p.fade, base) == i;
+            if (!used[i] && !kept && (k < 0 || p.seq < press_part_[k].seq))
+                k = i;
+        }
+    if (k < 0)
+        return -1;
+    PressPart& q = press_part_[k];
+    used[k] = true;
+    if (q.key != key || !q.list) {
+        q.key = key;
+        q.ver++;
+        q.seq = ++list_seq_;
+    }
+    q.base = base;
+    q.row = row;
+    q.list = q.layer = true;
+    q.look = look;
+    q.step = step;
+    q.mix = mix;
+    q.up = mix > 0;
+    q.fade = fade;
+    q.a = 256;
+    q.r = Rect{rows.x0, rows.y0 - view, rows.x1, rows.y1 - view};
+    q.clip = box;
+    return k;
+}
+
+bool App::list_steps(PageId id, int64_t now, const ListGeom& g, bool build)
+{
+    if (build || list_check_at_ != now || list_check_id_ != id) {
+        list_check_ = list_scan(id, now, g, build);
+        list_check_at_ = now;
+        list_check_id_ = id;
+    }
+    return list_check_;
+}
+
+bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
+{
+    if (build)
+        list_steps_.clear();
+    if (id == PageId::Settings) {
+        if (!list_run_)
+            list_sfocus_ = settings_.focus_row();
+        return !settings_.focus_moving(now) && settings_.focus_row() == list_sfocus_;
+    }
+    ListView* v = rest_list(id);
+    if (!v || !v->model())
+        return true;
+    const RestLook& look = list_run_ || list_wait_ ? list_look_ : rest_look_;
+    RestLook live{v->focus_row(), v->focus_row(), v->focus_col()};
+    bool alpha = id != PageId::AlbumCol, fading = v->focus_moving(now);
+    bool moved = live.row != look.row || live.col != look.col || (alpha && look.rest != live.row) || fading;
+    Hub* hub = hub_page(id) ? &hub_at(id) : nullptr;
+    bool pair = hub || id == PageId::Queue;
+    Scope scope(page_fit(id), "list");
+    int count = v->model()->count(), rows[4] = {live.row, fading ? v->prev_row() : -1, look.rest, look.row};
+    int b = px(tok::focus_border), layers = 0;
+    bool used[kPressParts] = {};
+    uint64_t base = stamp_mix({(uint64_t)scheme_gen(), (uint64_t)(accent(ui_scheme()) & 0xFFFFFFu),
+                               (uint64_t)accent_off(), (uint64_t)rest_gen_, (uint64_t)v->gen(), list_ver_});
+    auto layer = [&](int r, Rect rows_r, Rect clip, const RestLook& lk, int step, fx mix, int a, Rect box, int fade) {
+        if (!build)
+            return ++layers <= kPressStepIds;
+        int top = v->row_px(r);
+        uint64_t key = stamp_mix({base, (uint64_t)r, (uint64_t)(int64_t)rows_r.x0, (uint64_t)(int64_t)rows_r.x1,
+                                  (uint64_t)(int64_t)(rows_r.y0 - top), (uint64_t)(int64_t)(rows_r.y1 - top),
+                                  (uint64_t)lk.rest, (uint64_t)lk.row, (uint64_t)lk.col, (uint64_t)step,
+                                  (uint64_t)(uint32_t)mix});
+        int k = list_layer(r, rows_r, box, g.view, lk, step, mix, key, base, used, fade);
+        if (k < 0 && fade < 0)
+            return false;
+        bool whole = k >= 0 && backend_.layer_whole((uint16_t)(kPressHalo + k), press_part_[k].ver);
+        if (!whole && fade >= 0) {
+            int p = list_newest(fade, base);
+            if (p >= 0 && p != k && !used[p]) {
+                used[p] = true;
+                press_part_[p].row = fade;
+                list_steps_.push_back({0, -1, 256, clip});
+                list_steps_.push_back({2, p, a, clip});
+            }
+            return true;
+        }
+        PressPart& q = press_part_[k];
+        if (whole && clip.empty() && q.drawn == q.ver)
+            q.ver++;
+        else if (whole && !clip.empty()) {
+            list_steps_.push_back({0, -1, 256, clip});
+            list_steps_.push_back({2, k, a, clip});
+        }
+        return true;
+    };
+    for (int i = 0; i < 4 && moved; i++) {
+        int r = rows[i];
+        if (r < 0 || r >= count || std::find(rows, rows + i, r) != rows + i)
+            continue;
+        Rect band = v->row_rect(r, 0).intersect(g.r);
+        if (band.empty())
+            continue;
+        Row& row = v->slot(r);
+        bool lf = r == look.row, nf = r == live.row, fade = fading && (nf || r == v->prev_row());
+        bool search = hub && hub->search_row(r), item = row.kind == Row::Item && !row.ring;
+        if (row.kind == Row::Item && (row.hide || (row.accent && row.ring)))
+            continue;
+        if (hub && row.kind == Row::Grid && (lf || nf) && !(lf && nf && look.col == live.col)) {
+            Rect t[2], line[2];
+            bool cells = (!lf || hub->cell_rects(r, look.col, t[0], line[0])) &&
+                         (!nf || hub->cell_rects(r, live.col, t[1], line[1]));
+            if (cells) {
+                Rect title;
+                for (int on = 0; on < 2; on++) {
+                    if (!(on ? nf : lf))
+                        continue;
+                    title = title.empty() ? line[on] : title.unite(line[on]);
+                    Rect clip = t[on].y0 >= Hub::content_area().y0 ? g.r : Hub::content_area().intersect(g.r);
+                    for (Rect q : {Rect{t[on].x0 - b, t[on].y0 - b, t[on].x1 + b, t[on].y0},
+                                   Rect{t[on].x0 - b, t[on].y0, t[on].x0, t[on].y1},
+                                   Rect{t[on].x1, t[on].y0, t[on].x1 + b, t[on].y1}})
+                        if (build && !q.intersect(clip).empty())
+                            list_steps_.push_back({on ? 1 : 0, -1, 256, q.intersect(clip)});
+                }
+                Rect rows_r = title.intersect(g.r);
+                if (!rows_r.empty() && !layer(r, rows_r, rows_r, live, -1, 0, 256, {}, -1))
+                    return false;
+                continue;
+            }
+        }
+        if (fade && (!(pair && item) || search))
+            return false;
+        if (fade) {
+            bool bold = hub && row.bold;
+            fx hi = bold ? tok::type_listPlaylist_alpha : tok::type_listPrimary_alpha;
+            fx lo = bold ? tok::type_listPlaylist_alphaDim : tok::type_listPrimary_alphaDim;
+            fx at = r == look.rest ? hi : lo, liv = v->row_alpha(r, now, hi, lo);
+            if (alpha256(liv) == alpha256(at) || hi == lo)
+                continue;
+            GlowText gt;
+            Rect clip = list_primary_run(fonts_, row, v->row_px(r), row.ring, 0, gt);
+            Rect box = press_ink_box(gt).intersect(clip).intersect(band);
+            if (box.empty())
+                continue;
+            bool up = liv > at;
+            Rect rows_r{g.r.x0, box.y0, g.r.x1, box.y1};
+            if (alpha256(liv) == alpha256(up ? hi : lo)) {
+                if (!layer(r, rows_r, rows_r, look, r, up ? kOne : 0, 256, {}, -1))
+                    return false;
+                continue;
+            }
+            Rect bl{box.x0, box.y0 - g.view, box.x1, box.y1 - g.view};
+            int pure = list_pure(id, *v, r, bl, look, false);
+            if (!pure) {
+                if (!layer(r, box, box, live, r, fx_div(liv - lo, hi - lo), 256, {}, r))
+                    return false;
+            } else if (pure < 0) {
+                if (!layer(r, rows_r, {}, look, r, kOne, 0, bl, -1))
+                    return false;
+            } else if (!up) {
+                if (build)
+                    list_steps_.push_back({0, -1, 256 - (int)(((int64_t)liv * 256 + at / 2) / at), box});
+            } else if (!layer(r, rows_r, box, look, r, kOne, (int)(((int64_t)liv * 256 + hi / 2) / hi), {}, -1)) {
+                return false;
+            }
+            continue;
+        }
+        bool lit = alpha && (row.kind == Row::Item || search) && (r == look.rest) != nf;
+        if (!lit && lf == nf && !(nf && look.col != live.col))
+            continue;
+        Rect rb = row.kind == Row::Grid ? Rect{band.x0, band.y0 - b, band.x1, band.y1 + b}.intersect(g.r) : band;
+        Rect rows_r{g.r.x0, rb.y0, g.r.x1, rb.y1};
+        if (!layer(r, rows_r, rows_r, live, -1, 0, 256, {}, -1))
+            return false;
+    }
+    Rect area = Hub::content_area(), strip = Rect{g.r.x0, g.r.y0, g.r.x1, area.y0}.intersect(g.r);
+    if (build && hub && !strip.empty()) {
+        list_steps_.push_back({0, -1, 256, strip});
+        Rect t, line;
+        if (hub->cell_rects(live.row, live.col, t, line) && t.y0 >= area.y0)
+            for (Rect q : {Rect{t.x0 - b, t.y0 - b, t.x1 + b, t.y0}, Rect{t.x0 - b, t.y0, t.x0, t.y1},
+                           Rect{t.x1, t.y0, t.x1 + b, t.y1}})
+                if (!q.intersect(strip).empty())
+                    list_steps_.push_back({1, -1, 256, q.intersect(strip)});
+    }
+    if (build) {
+        uint16_t ids[kPressParts];
+        int n = 0;
+        for (int k = 0; k < kPressParts; k++)
+            if (!used[k])
+                press_part_[k].row = -1;
+            else
+                ids[n++] = (uint16_t)(kPressHalo + k);
+        press_warm(ids, n);
+    }
+    return true;
+}
+
+bool App::list_frame(int64_t now, Presenter& p, Rect& d)
+{
+    if (!list_draws(now))
+        return false;
+    PageId id = top();
+    ListGeom g;
+    bool run = false;
+    pos64 off = 0;
+    {
+        Scope scope(page_fit(id), "list");
+        pivot_book(id, now);
+        with_list_page(id, [&](auto& pg) { pg.step(now); });
+        run = list_moving(id);
+        off = list_offset(id);
+    }
+    if (!list_geom(id, g) || !list_steps(id, now, g, true))
+        return false;
+    d = {};
+    DrawMark m;
+    page_mark(id, m, false);
+    Thumb t = rest_thumb(id, now);
+    Rect steps;
+    uint64_t stamp = 0;
+    for (const ListStep& s : list_steps_) {
+        steps = steps.unite(s.clip);
+        stamp = stamp_mix({stamp, (uint64_t)s.kind, (uint64_t)s.a, (uint64_t)(int64_t)s.clip.x0,
+                           (uint64_t)(int64_t)s.clip.y0, (uint64_t)(int64_t)s.clip.x1, (uint64_t)(int64_t)s.clip.y1,
+                           s.k < 0 ? 0 : press_part_[s.k].ver});
+    }
+    bool stepped = stamp != list_step_stamp_;
+    if (run) {
+        list_run_ = true;
+        bool owned = rest_prev_ && rest_shown_ == rest_prev_ && rest_ver_ == rest_prev_ + 1;
+        list_rest_ver_ = backend_.layer_whole(kRestPage, rest_ver_)             ? rest_ver_
+                         : owned && backend_.layer_whole(kRestPage, rest_prev_) ? rest_prev_
+                                                                                : rest_ver_;
+        list_run_ver_ = list_ver_;
+        list_look_ = rest_look_;
+    }
+    bool moved = m.off != off || list_due_, full = page_full_, toast = rest_toast(now);
+    if (!moved && !stepped && !rest_due_ && !full && t == m.thumb && !toast && list_rest_ver_ == rest_shown_)
+        return true;
+    if (m.off != off) {
+        Scope scope(page_fit(id), "list");
+        with_list_page(id, [&](auto& pg) {
+            if constexpr (kListLive<std::decay_t<decltype(pg)>>)
+                pg.list_live(now);
+        });
+    }
+    page_owe_.clear();
+    Frame& f = backend_.next();
+    {
+        Scope scope(page_fit(id), "rest_ops");
+        t = rest_ops(f, id, now, list_rest_ver_, &g, !run);
+    }
+    if (full)
+        f.flags |= kFrameFull;
+    DamageList& l = f.parts;
+    Rect owed[DamageList::kMax];
+    int n = rest_shown_ == list_rest_ver_ ? 0 : rest_log_.bands(rest_shown_, list_rest_ver_, owed, DamageList::kMax);
+    if (rest_due_ || full || n < 0)
+        l.add(kScreen);
+    for (int i = 0; i < n; i++)
+        l.add(owed[i]);
+    if (moved)
+        l.add(g.r);
+    if (stepped)
+        l.add(steps.unite(list_step_rect_));
+    if (t != m.thumb)
+        l.add(thumb_column(t, m.thumb));
+    if (toast)
+        l.add((toast_.visible(now) ? toast_.rect() : Rect{}).unite(toast_drawn_ ? toast_drawn_rect_ : Rect{}));
+    for (int i = 0; i < l.n; i++)
+        f.damage = f.damage.unite(l.r[i]);
+    if (f.damage.empty())
+        return true;
+    FrameHooks hooks;
+    fd::Shown s = show(f, rest_src_, p, now, hooks);
+    rest_due_ = s != fd::Shown::Cpu && backend_.due();
+    list_due_ = s == fd::Shown::Cpu && backend_.due();
+    if (s != fd::Shown::Cpu && s != fd::Shown::Gpu)
+        return true;
+    if (full)
+        page_full_ = false;
+    list_cpu_ = s == fd::Shown::Cpu && !list_due_;
+    rest_shown_ = list_rest_ver_;
+    list_step_stamp_ = stamp;
+    list_step_rect_ = steps;
+    toast_tailed_ = true;
+    if (toast_on_)
+        toast_drawn_rect_ = toast_.rect();
+    for (int i = 0; i < l.n; i++) {
+        leave_owe(l.r[i], now, true);
+        held_add(page_owe_, l.r[i]);
+    }
+    leave_.shown_at = now;
+    page_mark(id, m, false);
+    m.thumb = t;
+    m.at = now;
+    m.off = off;
+    page_mark(id, m, true);
+    d = s == fd::Shown::Cpu ? f.damage : Rect{};
+    return true;
 }
 
 namespace {

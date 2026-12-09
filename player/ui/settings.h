@@ -308,6 +308,17 @@ public:
         step_up_ = up;
         step_lit_ = lit;
     }
+    void set_paint(int view, pos64 lo, pos64 hi)
+    {
+        paint_ = true;
+        paint_view_ = view;
+        paint_lo_ = lo;
+        paint_hi_ = hi;
+    }
+    void end_paint() { paint_ = false; }
+    void list_paint(Canvas& c, int64_t now) { draw_content(c, now); }
+    Rect list_clip() const { return content_rect(); }
+    bool dragging() const { return drag_; }
     PivotMotion& pivot_motion() { return motion_; }
     Rect pane_area() const { return content_rect(); }
     int pivot() const { return pivot_; }
@@ -369,6 +380,7 @@ public:
         return scroll_.moving() || drag_ || motion_.active(now) || motion_.active(drawn_at_) || chrome_.moving(now) ||
                chrome_.moving(drawn_at_) || (press && !press_served(now));
     }
+    bool list_lit(int64_t now) const { return glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now); }
     bool content_due(int64_t now) const
     {
         (void)now;
@@ -428,7 +440,7 @@ public:
     const std::string& value_of(Key k, const std::string& svc = std::string()) const;
     const std::string& service() const { return service_; }
     pos64 offset() const { return scroll_.pos(); }
-    int view_px() const { return px64((pos64)tok::page_contentTop - scroll_.pos()); }
+    int view_px() const { return paint_ ? paint_view_ : px64((pos64)tok::page_contentTop - scroll_.pos()); }
     int row_px(int i) const { return px64(tops_[(size_t)i]) + view_px(); }
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
@@ -549,12 +561,13 @@ private:
     LitRow lit_;
     PressGlow glow_, back_glow_;
     bool key_glow_ = false;
-    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false, press_dirty_ = false;
+    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false, press_dirty_ = false, paint_ = false;
     bool step_up_ = false, step_lit_ = false, scope_ = false;
     int rest_row_ = -1, step_row_ = -1;
     HeldRows rows_drawn_, rows_due_;
     int64_t drawn_at_ = -1;
-    pos64 drawn_off_ = 0;
+    pos64 drawn_off_ = 0, paint_lo_ = 0, paint_hi_ = 0;
+    int paint_view_ = 0;
     Thumb thumb_, from_thumb_;
     ThumbFade fade_;
 };

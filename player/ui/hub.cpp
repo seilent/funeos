@@ -968,23 +968,35 @@ template <class F> void Hub::each_row_thumb(const Row& r, F&& f)
     }
 }
 
-template <class F> void Hub::each_art(F&& f)
+template <class F> void Hub::each_art(F&& f, const AskRows& asks)
 {
     ListView& pane = panes_[pivot_];
     if (hub_status_shown() || !pane.model() || scan_shown() || pane.model()->count() <= 0)
         return;
     bool grid = grid_pivot(pivot_);
-    int first = pane.first_visible();
-    for (int r = pane.first_drawn(); r <= pane.last_visible(); r++) {
+    int first = pane.first_visible(), last = pane.last_visible(), cols = (int)pane.cell_x.size();
+    int thumb_rank = 0, band_rank = kBandRank;
+    for (int r = pane.first_drawn(); r <= last; r++) {
+        int top = pane.row_px(r);
         Row& row = pane.slot(r);
+        if (query_row(r))
+            continue;
         if (grid_row(r, grid)) {
-            Scope scope(Fit::Std, "hub.grid");
-            int tile = std_px(kGrid.tile);
-            for (int i = 0; i < row.ncells; i++)
-                if (grid_art(row.cells[i], r >= first))
-                    f(row.cells[i].album, tile);
-        } else if (thumbs_row(row, grid)) {
-            each_row_thumb(row, [&](uint32_t album, int, int side) { f(album, side); });
+            int rank = r < first ? -1 : asks.rank_of(r) * cols;
+            for (int i = 0; i < row.ncells; i++) {
+                if (!grid_art(row.cells[i], r >= first))
+                    continue;
+                int x = px(pane.cell_x[i]);
+                Scope scope(Fit::Std, "hub.grid");
+                int tile = std_px(kGrid.tile);
+                f(row.cells[i].album, tile, Rect{x, top, x + tile, top + tile}, rank + i, false);
+            }
+        } else if (row.kind != Row::Label && thumbs_row(row, grid)) {
+            int& rank = r < first ? band_rank : thumb_rank;
+            int y = row_thumbs_top(row, top);
+            each_row_thumb(row, [&](uint32_t album, int x, int side) {
+                f(album, side, Rect{x, y, x + side, y + side}, rank++, true);
+            });
         }
     }
 }
@@ -1113,7 +1125,7 @@ bool Hub::row_thumb(int row, Rect& r, uint32_t& album)
 uint64_t Hub::thumb_stamp()
 {
     uint64_t h = stamp_mix({(uint64_t)pivot_, hidden_});
-    each_art([&](uint32_t album, int px) {
+    each_art([&](uint32_t album, int px, Rect, int, bool) {
         uint32_t gen = 0;
         CoverTile cover = tiles_.album_cover(album, px, &gen);
         h = stamp_mix({h, album, (uint64_t)cover, gen});
@@ -1139,7 +1151,7 @@ uint64_t Hub::row_thumb_stamp(int row)
 std::vector<uint32_t> Hub::shot_art_albums()
 {
     std::vector<uint32_t> out;
-    each_art([&](uint32_t album, int) { out.push_back(album); });
+    each_art([&](uint32_t album, int, Rect, int, bool) { out.push_back(album); });
     return out;
 }
 #endif
@@ -1241,23 +1253,9 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
                 draw_row_thumbs(c, row, top, now, r < first ? band_rank : thumb_rank, pane.press_draw(r, 0, now));
         }
         draw_press_glows(c, glows_, glow_holes_);
-        for (int i = 0; i < asks.n; i++)
-            for (int col = 0; col < cols; col++) {
-                Kind k;
-                uint32_t album = kNone;
-                if (models_[pivot_]->item(asks.row[i], col, k, album) && k == Kind::Album)
-                    tiles_.ask(album, std_px(kGrid.tile), asks.rank[i] * cols + col);
-            }
-        if (!grid && (thumb_rank > 0 || band_rank > kBandRank))
-            tiles_.keep(&pane, kPivotNames[pivot_], now, pane.offset(), !pane.moving());
-        if (grid) {
-            pane.log_fling(grid_name());
-            tiles_.keep(&pane, grid_name(), now, pane.offset(), !pane.moving());
-            if (last == n - 1 && !bottom_said_ && !twin_ && log_info_on()) {
-                bottom_said_ = true;
-                log_info("funeos: %s grid bottom row %d shown\n", grid_name(), last);
-            }
-        }
+        tile_tail(asks, grid, thumb_rank > 0 || band_rank > kBandRank, now);
+        if (grid && !twin_)
+            grid_bottom(last, n);
         if (set_ == HubSet::Search && hits_ && !static_cast<const QueryModel*>(pane.model())->hits()) {
             std::string word = std::string("no ") + chrome_.name(pivot_) + " found";
             draw_text(c, role::quickplayHint.style(), word, to64(tok::hubEdge),
@@ -1266,6 +1264,76 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
         }
     }
     c.set_clip(keep);
+}
+
+void Hub::tile_tail(const AskRows& asks, bool grid, bool rows, int64_t now)
+{
+    ListView& pane = panes_[pivot_];
+    int cols = (int)pane.cell_x.size();
+    for (int i = 0; i < asks.n; i++)
+        for (int col = 0; col < cols; col++) {
+            Kind k;
+            uint32_t album = kNone;
+            if (models_[pivot_]->item(asks.row[i], col, k, album) && k == Kind::Album)
+                tiles_.ask(album, std_px(kGrid.tile), asks.rank[i] * cols + col);
+        }
+    if (grid) {
+        pane.log_fling(grid_name());
+        tiles_.keep(&pane, grid_name(), now, pane.offset(), !pane.moving());
+    } else if (rows)
+        tiles_.keep(&pane, kPivotNames[pivot_], now, pane.offset(), !pane.moving());
+}
+
+void Hub::grid_bottom(int last, int n)
+{
+    if (last != n - 1 || bottom_said_ || !log_info_on())
+        return;
+    bottom_said_ = true;
+    log_info("funeos: %s grid bottom row %d shown\n", grid_name(), last);
+}
+
+bool Hub::cell_rects(int row, int col, Rect& tile, Rect& title)
+{
+    ListView& pane = panes_[pivot_];
+    int n = pane.model() ? pane.model()->count() : 0;
+    if (!grid_pivot(pivot_) || row < 0 || row >= n || query_row(row))
+        return false;
+    const Row& r = pane.slot(row);
+    if (col < 0 || col >= r.ncells || r.cells[col].letter)
+        return false;
+    int top = pane.row_px(row), x = px(pane.cell_x[(size_t)col]);
+    Scope scope(Fit::Std, "hub.grid");
+    int side = std_px(kGrid.tile), base = top + side + px(tok::tileCaptionDrop);
+    tile = Rect{x, top, x + side, top + side};
+    title = Rect{0, top + side, kPortraitW, base + fonts_.descent(caption_role().style().px)};
+    return true;
+}
+
+void Hub::list_live(int64_t now)
+{
+    art_cells_.clear();
+    ListView& pane = panes_[pivot_];
+    int n = pane.model() && !scan_shown() && !hub_status_shown() ? pane.model()->count() : 0;
+    if (n <= 0)
+        return;
+    bool grid = grid_pivot(pivot_), thumbs = false;
+    if (grid && pane.offset() != grid_off_)
+        grid_up_ = pane.offset() < grid_off_;
+    if (grid)
+        grid_off_ = pane.offset();
+    bool down = grid && !grid_up_ && pane.moving();
+    AskRows asks = grid ? pane.asks(down, grid_up_, kAheadRows, kGridAsk) : AskRows{};
+    each_art(
+        [&](uint32_t album, int side, Rect at, int rank, bool thumb) {
+            tiles_.get_list(album, side, &pane, now, rank);
+            thumbs = thumbs || thumb;
+            if (album != hidden_)
+                art_cells_.push_back({at, side, album, {}});
+        },
+        asks);
+    tile_tail(asks, grid, thumbs, now);
+    if (grid)
+        grid_bottom(pane.last_visible(), n);
 }
 
 void Hub::warm_track(const std::string& title, const std::string& artist, const std::string& album,

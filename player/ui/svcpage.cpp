@@ -1203,17 +1203,56 @@ bool SvcPage::shows_art(const std::string& id, const std::string& ref) const
     return false;
 }
 
+void SvcPage::art_head()
+{
+    art_cells_.clear();
+    int ax = px(tok::albumArtX), ay = px(tok::albumArtTop), side = std_px(tok::tileL);
+    if (mode_ == Mode::Album)
+        art_cells_.push_back({Rect{ax, ay, ax + side, ay + side}, side, 0xFFFFFFFFu, art_});
+}
+
 void SvcPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
 {
-    if (!twin_) {
-        art_cells_.clear();
-        int ax = px(tok::albumArtX), ay = px(tok::albumArtTop), side = std_px(tok::tileL);
-        if (mode_ == Mode::Album)
-            art_cells_.push_back({Rect{ax, ay, ax + side, ay + side}, side, 0xFFFFFFFFu, art_});
-    }
+    if (!twin_)
+        art_head();
     if (mode_ == Mode::Hub)
         page_ground(c, content_rect(), ui_scheme());
     draw_rows(c, now, hide_focus);
+}
+
+void SvcPage::list_live(int64_t now)
+{
+    (void)now;
+    art_head();
+    ListView& p = pane();
+    if (!p.model() || p.model()->count() == 0)
+        return;
+    const SvcRows& m = rows_[pivot_];
+    for (int r = p.first_visible(); r <= p.last_visible(); r++) {
+        int top = p.row_px(r);
+        Row& row = p.slot(r);
+        if (row.kind == Row::Grid) {
+            for (int i = 0; i < row.ncells; i++) {
+                int x = px(p.cell_x[(size_t)i]);
+                Scope scope(Fit::Std, "svc.grid");
+                int tile = std_px(tok::gridTile), item = m.item(r, i);
+                const SvcRow* sr = item >= 0 ? feed().row((uint32_t)item) : nullptr;
+                if (!sr)
+                    continue;
+                tiles_.service(id_, sr->art, tile, SvcArtPrio::Tile);
+                art_cells_.push_back({Rect{x, top, x + tile, top + tile}, tile, 0xFFFFFFFFu, sr->art});
+            }
+        } else if (row.kind != Row::Label && mode_ == Mode::Artist && pivot_ == 0) {
+            int item = m.item(r, 0);
+            const SvcRow* sr = item >= 0 ? feed().row((uint32_t)item) : nullptr;
+            if (!sr)
+                continue;
+            Scope scope(Fit::Std, "svc.albums");
+            int side = std_px(tok::tileL), x = px(tok::hubEdge);
+            tiles_.service(id_, sr->art, side, SvcArtPrio::Tile);
+            art_cells_.push_back({Rect{x, top, x + side, top + side}, side, 0xFFFFFFFFu, sr->art});
+        }
+    }
 }
 
 void SvcPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)

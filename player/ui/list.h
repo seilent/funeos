@@ -266,10 +266,11 @@ public:
     void set_rest(bool on) { rest_ = on; }
     int rest_row() const { return rest_row_; }
     void set_rest_row(int row) { rest_row_ = row; }
-    void set_rest_step(int row, bool up)
+    void set_rest_step(int row, bool up) { set_rest_mix(row, up ? kOne : 0); }
+    void set_rest_mix(int row, fx t)
     {
         step_row_ = row;
-        step_up_ = up;
+        step_t_ = t;
     }
     void set_rest_focus(int row, int col)
     {
@@ -292,7 +293,16 @@ public:
     void touch_rows(HeldRows& out, int64_t now) const;
     void owe_rows(HeldRows& drawn, Rect body, HeldRows& out, int64_t now) const;
     pos64 offset() const { return scroll_.pos(); }
-    int view_px() const { return px64((pos64)top_ - scroll_.pos()); }
+    int view_px() const { return paint_ ? paint_view_ : px64((pos64)top_ - scroll_.pos()); }
+    void set_paint(int view, pos64 lo, pos64 hi)
+    {
+        paint_ = true;
+        paint_view_ = view;
+        paint_lo_ = lo;
+        paint_hi_ = hi;
+    }
+    void end_paint() { paint_ = false; }
+    bool painting() const { return paint_; }
     int row_px(int row) const { return px64((pos64)row * pitch_) + view_px(); }
     uint32_t gen() const { return gen_; }
     pos64 lift() const { return lift_at(scroll_.pos()); }
@@ -360,8 +370,10 @@ private:
     int fills_ = 0;
     PressSlots press_;
     PressGlow glow_, back_glow_;
-    bool glow_off_ = false, rest_ = false, step_up_ = false;
-    int rest_row_ = -1, step_row_ = -1, rest_frow_ = -1, rest_fcol_ = 0;
+    bool glow_off_ = false, rest_ = false, paint_ = false;
+    fx step_t_ = 0;
+    int rest_row_ = -1, step_row_ = -1, rest_frow_ = -1, rest_fcol_ = 0, paint_view_ = 0;
+    pos64 paint_lo_ = 0, paint_hi_ = 0;
 };
 
 }

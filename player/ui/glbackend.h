@@ -815,7 +815,7 @@ private:
     int id_key(uint16_t layer) const;
     bool id_maps(uint16_t layer, const FrameSources& src, PaintedExt& e, LayerRef& r, GpuKind& kind) const;
     int id_ask(uint16_t layer, const FrameSources& src);
-    int id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover);
+    int id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover, bool pieces);
     int piece_keys(uint16_t layer, int* keys) const;
     int piece_make(uint16_t layer, int w);
     bool piece_ext(int key, const PaintedExt& e, Rect view);

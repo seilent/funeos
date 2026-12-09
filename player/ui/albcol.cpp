@@ -374,8 +374,10 @@ void AlbumColPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
     if (n == 0)
         return;
     int first = p.first_visible(), last = p.last_visible();
-    top_key_ = rows_.key(first, 0);
-    top_section_ = rows_.section(first);
+    if (!p.painting()) {
+        top_key_ = rows_.key(first, 0);
+        top_section_ = rows_.section(first);
+    }
     AskRows asks = p.asks(false, false, kAheadRows, kTileLAsk);
     glows_.clear();
     glow_holes_.clear();
@@ -389,13 +391,41 @@ void AlbumColPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
             draw_entry(c, cell, row_top(r), r, now, focused, asks.rank_of(r));
     }
     draw_press_glows(c, glows_, glow_holes_);
+    tile_tail(asks, now);
+}
+
+void AlbumColPage::tile_tail(const AskRows& asks, int64_t now)
+{
     for (int i = 0; i < asks.n; i++) {
         uint32_t a = album_at(asks.row[i]);
         if (a != kNone)
             tiles_.ask(a, std_px(tok::tileL), asks.rank[i]);
     }
-    p.log_fling("albcol");
-    tiles_.keep(&p, "albcol", now, p.offset(), !p.moving());
+    list_.log_fling("albcol");
+    tiles_.keep(&list_, "albcol", now, list_.offset(), !list_.moving());
+}
+
+void AlbumColPage::list_live(int64_t now)
+{
+    art_cells_.clear();
+    if (rows_.count() == 0)
+        return;
+    int first = list_.first_visible(), last = list_.last_visible();
+    top_key_ = rows_.key(first, 0);
+    top_section_ = rows_.section(first);
+    AskRows asks = list_.asks(false, false, kAheadRows, kTileLAsk);
+    for (int r = first; r <= last; r++) {
+        const Cell& cell = list_.slot(r).cells[0];
+        if (cell.letter)
+            continue;
+        int top = row_top(r);
+        Scope scope(Fit::Std, "albcol");
+        int side = px(tok::tileL);
+        tiles_.get_list(cell.album, side, &list_, now, asks.rank_of(r));
+        if (cell.album != hidden_)
+            art_cells_.push_back({Rect{0, top, side, top + side}, side, cell.album, {}});
+    }
+    tile_tail(asks, now);
 }
 
 void AlbumColPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)

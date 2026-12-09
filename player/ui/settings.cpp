@@ -2341,10 +2341,10 @@ void SettingsPage::draw_content(Canvas& c, int64_t now)
     page_ground(c, content_rect(), ui_scheme());
     if (rows_.empty())
         return;
-    pos64 off = scroll_.pos();
+    pos64 off = paint_ ? paint_lo_ : scroll_.pos(), end = paint_ ? paint_hi_ - off : view();
     for (int i = 0; i < (int)rows_.size(); i++) {
         pos64 y = (pos64)tops_[(size_t)i] - off;
-        if (y + heights_[(size_t)i] <= 0 || y >= view())
+        if (y + heights_[(size_t)i] <= 0 || y >= end)
             continue;
         if (!draw_row(c, i, row_px(i), now))
             retry_ = true;

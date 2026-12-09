@@ -63,6 +63,7 @@ public:
     bool books() const { return books_; }
     const char* word() const { return books_ ? "books" : "albums"; }
     void hide_album(uint32_t album) { hidden_ = album; }
+    void list_live(int64_t now) override;
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;
@@ -76,6 +77,7 @@ private:
     std::vector<Rect> glow_holes_;
     void draw_entry(Canvas& c, const Cell& cell, int top, int row, int64_t now, bool focused, int rank);
     void place(int row, int64_t now);
+    void tile_tail(const AskRows& asks, int64_t now);
 
     AlbumColRows rows_;
     ListView list_;

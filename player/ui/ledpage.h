@@ -64,6 +64,7 @@ public:
         step_lit_ = lit;
         hide_whole_ = hide;
     }
+    bool list_lit(int64_t now) const { return glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now); }
     bool content_due(int64_t now) const
     {
         (void)now;
@@ -76,6 +77,8 @@ public:
         rest_ = on;
         list_.set_rest(on);
     }
+    void list_paint(Canvas& c, int64_t now) { draw_content(c, now); }
+    Rect list_clip() const { return content_rect(); }
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;
     bool still(int64_t now) const;

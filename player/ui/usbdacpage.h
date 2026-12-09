@@ -76,6 +76,8 @@ public:
         rest_ = on;
         eq_.set_rest(on);
     }
+    void list_paint(Canvas& c, int64_t now) { draw_content(c, now, false); }
+    Rect list_clip() const { return content_rect(); }
     PivotMotion& pivot_motion() { return motion_; }
     Rect pane_area() const { return content_rect(); }
     void open(int64_t now);
@@ -120,6 +122,10 @@ public:
         step_up_ = up;
         step_lit_ = lit;
         hide_whole_ = hide;
+    }
+    bool list_lit(int64_t now) const
+    {
+        return glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now) || eq_.press_live(now);
     }
     bool content_due(int64_t now) const
     {

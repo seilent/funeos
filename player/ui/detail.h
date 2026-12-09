@@ -242,6 +242,9 @@ public:
         rest_ = on;
         pane().set_rest(on);
     }
+    void list_paint(Canvas& c, int64_t now) { draw_content(c, now, false, false); }
+    Rect list_clip() const { return content_rect(); }
+    virtual void list_live(int64_t now) { (void)now; }
 
 protected:
     virtual void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) = 0;
@@ -453,6 +456,7 @@ public:
     }
     void leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const override;
     Rect act_press(Canvas& c, int64_t now) override;
+    void list_live(int64_t now) override;
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;
@@ -462,6 +466,7 @@ protected:
 
 private:
     void load(uint32_t artist);
+    void tile_tail(const AskRows& asks, int64_t now);
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     void block_rings(Canvas& c, int dy, bool focused);
     void draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank, fx frame,

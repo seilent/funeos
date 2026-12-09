@@ -224,12 +224,14 @@ public:
     {
         return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now);
     }
+    void list_live(int64_t now) override;
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;
     Rect content_rect() const override;
     Rect draw_press(Canvas& c, int64_t now) override;
     fx rows_top() const;
+    void art_head();
 
 private:
     struct Level {

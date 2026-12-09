@@ -38,6 +38,8 @@ void set_accent_off(bool off) { g_off = off; }
 
 void page_ground(Canvas& c, Rect r, Scheme s, int oy)
 {
+    if (c.bare() && s == ui_scheme())
+        return;
     c.vgradient(r, palette(s).bg, accent(s), g_off ? 0 : alpha256(tok::pageSurface_alphaTop), 0, oy, kPortraitH + oy);
 }
 

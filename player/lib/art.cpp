@@ -4525,6 +4525,13 @@ LrcCode ArtService::unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, con
             c = tabs_.read_only() ? LrcCode::ReadOnly : LrcCode::WriteError;
         } else {
             tabs_.marks.drop(lk, key, 0);
+            if (plays_snap_ && j.snap != plays_snap_) {
+                naming_ = true;
+                named_ok_ = false;
+                name_at_ = 0;
+                lrc_ix_.unname();
+                cover_ix_.unname();
+            }
         }
     } else if (c == LrcCode::TooBig && today_ >= 0) {
         tabs_.reqs.put({key, j.req, lk, (uint8_t)j.src, kReqRejected, 0, day}, today_);

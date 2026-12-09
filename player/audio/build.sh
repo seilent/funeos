@@ -243,7 +243,7 @@ tubegen() {
     local g=$out/gen ver
     lconf=audio-$board-gen
     if ((lsmode == 0)); then
-        ver=$(g++ --version | head -n 1)
+        ver=$(g++ --version | sed -n 1p)
         mkdir -p "$g/obj"
     fi
     object "$g/obj/tubegen.o" g++ -std=c++17 -O2 -Wall -Wextra -I"$here/src" -c "$here/tools/tubegen.cpp"
@@ -413,7 +413,7 @@ build() {
 
     [[ $what != gen && $what != gen-dev ]] || return 0
     local item c src o flags ver
-    ((lsmode)) || ver="$("$cxx" --version | head -n 1) $("$cc" --version | head -n 1) sde=$SOURCE_DATE_EPOCH"
+    ((lsmode)) || ver="$("$cxx" --version | sed -n 1p) $("$cc" --version | sed -n 1p) sde=$SOURCE_DATE_EPOCH"
     for item in "${list[@]}"; do
         IFS='|' read -r c src o flags <<<"$item"
         read -r -a fl <<<"$flags"

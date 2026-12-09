@@ -32,7 +32,7 @@ std::string lrc_store_path(const std::string& dir, const std::string& rel);
 uint64_t lrc_store_key(const std::string& rel);
 uint64_t lrc_store_cap(uint32_t card_mib);
 LrcCode lrc_store_write(const std::string& dir, const std::string& rel, const std::string& text, uint64_t* was,
-                        uint64_t* now);
+                        uint64_t* now, bool* landed = nullptr);
 LrcCode lrc_store_put(const std::string& dir, const std::string& rel, const std::string& text, uint64_t cap,
                       int64_t now_s);
 LrcCode lrc_store_del(const std::string& dir, const std::string& rel, uint64_t* was = nullptr);

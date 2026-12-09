@@ -4333,7 +4333,7 @@ void ArtService::lrc_job(LrcJob& j)
             continue;
         }
         std::string rel = track_key(pr.path, track_sub(tr));
-        uint64_t key = lrc_store_key(rel), was = 0, now = 0;
+        uint64_t key = lrc_store_key(rel), was = 0;
         LyricsFound f;
         auto cut = [&f, &tr](int64_t ms) {
             std::vector<LrcLine> l = lyrics_shift(f.lines, ms);
@@ -4351,9 +4351,10 @@ void ArtService::lrc_job(LrcJob& j)
             d.same = read_file(lrc_store_path(card_dir_, rel), had, kLrcCap) && had.size() == j.text.size() &&
                      std::equal(had.begin(), had.end(), j.text.begin(),
                                 [](uint8_t a, char b) { return a == (uint8_t)b; });
-            d.code = lrc_store_write(card_dir_, rel, j.text, &was, &now);
-            if (d.code == LrcCode::Ok)
-                phone_put(key, was, now, t, *s);
+            bool landed = false;
+            d.code = lrc_store_write(card_dir_, rel, j.text, &was, nullptr, &landed);
+            if (d.code == LrcCode::Ok || landed)
+                phone_put(key, was, j.text.size(), t, *s);
         } else if (j.kind == LrcJob::Del && d.code == LrcCode::Ok) {
             d.code = lrc_store_del(card_dir_, rel, &was);
             if (d.code == LrcCode::Ok)
@@ -4511,10 +4512,12 @@ LrcCode ArtService::unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, con
     uint64_t was = stat(path.c_str(), &st) == 0 ? (uint64_t)st.st_size : 0;
     if (!store_room(lrc_ix_, lrc_cut_, lrc_cap(), key, text.size() > was ? text.size() - was : 0, s))
         return LrcCode::NoSpace;
-    LrcCode c = lrc_store_write(card_dir_, rel, text, &was, nullptr);
+    bool landed = false;
+    LrcCode c = lrc_store_write(card_dir_, rel, text, &was, nullptr, &landed);
     uint16_t day = (uint16_t)std::max(today_, 0);
-    if (c == LrcCode::Ok) {
+    if (c == LrcCode::Ok || landed)
         lrc_ix_.add(key, was, text.size(), t);
+    if (c == LrcCode::Ok) {
         FetchRec got;
         if (!tabs_.kept.put({key, j.req, lk, (uint8_t)j.src, (uint8_t)(j.ro ? kKeptRo : 0), 0, day}, today_) &&
             !tabs_.kept.get(lk, key, 0, got)) {
@@ -4601,9 +4604,13 @@ LrcCode ArtService::cover_put(LrcJob& j)
     std::string path = cover_store_path(card_dir_, key);
     uint32_t crc = info.crc;
     errno = 0;
-    if (!mkdirs(dir_of(path)) || !write_atomic(path, j.data.data(), j.data.size(), path + ".part")) {
+    bool landed = false;
+    if (!mkdirs(dir_of(path)) ||
+        !write_atomic(path, j.data.data(), j.data.size(), path + ".part", 0644, WriteForm::Replace, &landed)) {
         int err = errno;
         unlink((path + ".part").c_str());
+        if (landed && unlink(path.c_str()) == 0)
+            fsync_dir(dir_of(path));
         if (err == EROFS)
             fetch_ro_ = true;
         return err == EROFS ? LrcCode::ReadOnly : err == ENOSPC ? LrcCode::NoSpace : LrcCode::WriteError;

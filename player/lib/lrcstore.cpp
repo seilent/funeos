@@ -58,8 +58,10 @@ std::string lrc_store_path(const std::string& dir, const std::string& rel)
 uint64_t lrc_store_cap(uint32_t card_mib) { return std::max<uint64_t>(kLrcStoreCap, (uint64_t)card_mib << 10); }
 
 LrcCode lrc_store_write(const std::string& dir, const std::string& rel, const std::string& text, uint64_t* was,
-                        uint64_t* now)
+                        uint64_t* now, bool* landed)
 {
+    if (landed)
+        *landed = false;
     std::vector<std::string> plain;
     bool cut = false;
     std::vector<LrcLine> lines = lrc_parse((const uint8_t*)text.data(), text.size(), &plain, &cut);
@@ -79,7 +81,8 @@ LrcCode lrc_store_write(const std::string& dir, const std::string& rel, const st
     if (was)
         *was = file_size(path);
     errno = 0;
-    if (!mkdirs(dir_of(path)) || !write_atomic(path, text.data(), text.size(), path + ".part")) {
+    if (!mkdirs(dir_of(path)) ||
+        !write_atomic(path, text.data(), text.size(), path + ".part", 0644, WriteForm::Replace, landed)) {
         int err = errno;
         unlink((path + ".part").c_str());
         return err == EROFS ? LrcCode::ReadOnly : err == ENOSPC ? LrcCode::NoSpace : LrcCode::WriteError;

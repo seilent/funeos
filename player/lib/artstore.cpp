@@ -763,13 +763,17 @@ PushCode ArtistStore::ban(const std::string& name, uint32_t crc)
     }
     bans_bad_ = false;
     changes_.wrote(b.size());
-    if (!fs_->write_atomic(path, b.data(), b.size())) {
+    bool landed = false;
+    bool ok = fs_->write_atomic(path, b.data(), b.size(), 0644, WriteForm::Replace, &landed);
+    if (!ok && !landed) {
         int err = errno;
         bans_ = std::move(was);
         fprintf(stderr, "funeos: art %s not written\n", path.c_str());
         errno = err;
         return PushCode::WriteError;
     }
+    if (!ok)
+        fprintf(stderr, "funeos: fsync %s: %s\n", art_.c_str(), strerror(errno));
     remove(name);
     return PushCode::Ok;
 }
@@ -1475,7 +1479,9 @@ bool ArtistStore::tag(const std::string& name, uint8_t bits)
     if (src != sources_.end() && (src->origin | bits) != src->origin) {
         ArtistEntry n = *src;
         n.origin |= bits & (kOriginLibrary | kOriginPhone);
-        if (write_src_info(n, true)) {
+        bool landed = false;
+        write_src_info(n, true, &landed);
+        if (landed) {
             *src = n;
             src_dirty_ = true;
         }
@@ -1579,18 +1585,34 @@ bool ArtistStore::cut(Part& p, uint32_t len)
     return true;
 }
 
-bool ArtistStore::write_info(const ArtistEntry& e)
+bool ArtistStore::write_info(const ArtistEntry& e, bool* landed)
 {
+    if (landed)
+        *landed = false;
     std::string jpg = image_path(e.key), info = jpg.substr(0, jpg.size() - 4) + ".inf";
     std::string ib = info_bytes(e);
     mark(false, e.key);
     remove_file(info);
     changes_.wrote(ib.size());
-    return fs_->write_atomic(info, ib.data(), ib.size()) && fs_->sync_file(info);
+    bool put = false;
+    bool dir = fs_->write_atomic(info, ib.data(), ib.size(), 0644, WriteForm::Replace, &put);
+    if (!put)
+        return false;
+    if (landed)
+        *landed = true;
+    if (!dir) {
+        int err = errno;
+        fprintf(stderr, "funeos: fsync %s: %s\n", dir_of(info).c_str(), strerror(err));
+        errno = err;
+        return false;
+    }
+    return fs_->sync_file(info);
 }
 
-bool ArtistStore::write_made(const std::string& path, const std::string& b, const timespec& at)
+bool ArtistStore::write_made(const std::string& path, const std::string& b, const timespec& at, bool* landed)
 {
+    if (landed)
+        *landed = false;
     std::string tmp = path + ".tmp";
     remove_file(tmp);
     changes_.wrote(b.size());
@@ -1608,16 +1630,22 @@ bool ArtistStore::write_made(const std::string& path, const std::string& b, cons
         remove_file(tmp);
         return false;
     }
+    if (landed)
+        *landed = true;
     bool dir = fs_->sync_dir(dir_of(path));
     int err = errno;
     bool synced = fs_->sync_file(path);
-    if (!dir)
+    if (!dir) {
+        fprintf(stderr, "funeos: fsync %s: %s\n", dir_of(path).c_str(), strerror(err));
         errno = err;
+    }
     return dir && synced;
 }
 
-bool ArtistStore::write_src_info(ArtistEntry& e, bool keep)
+bool ArtistStore::write_src_info(ArtistEntry& e, bool keep, bool* landed)
 {
+    if (landed)
+        *landed = false;
     std::string jpg = source_path(e.key), info = jpg.substr(0, jpg.size() - 4) + ".inf";
     std::string ib = info_bytes(e, true);
     mark(true, e.key);
@@ -1628,7 +1656,7 @@ bool ArtistStore::write_src_info(ArtistEntry& e, bool keep)
     else if (keep && errno != ENOENT && errno != EOVERFLOW)
         return false;
     e.made = (int64_t)at.tv_sec;
-    return write_made(info, ib, at);
+    return write_made(info, ib, at, landed);
 }
 
 void ArtistStore::set_aside(uint64_t key)
@@ -1641,7 +1669,9 @@ void ArtistStore::set_aside(uint64_t key)
     n.aside = true;
     n.art_crc = art != entries_.end() ? art->crc : 0;
     n.art_size = art != entries_.end() ? art->size : 0;
-    if (write_src_info(n, true)) {
+    bool landed = false;
+    write_src_info(n, true, &landed);
+    if (landed) {
         *src = n;
         src_dirty_ = true;
     }
@@ -1688,7 +1718,9 @@ PushCode ArtistStore::begin(const ImgHead& in, uint32_t& offset, uint32_t& prefi
             n.wrong = h.wrong;
             n.source = h.source;
             n.credit = h.credit;
-            if (write_info(n)) {
+            bool landed = false;
+            write_info(n, &landed);
+            if (landed) {
                 *art = n;
                 index_dirty_ = true;
             }
@@ -1711,7 +1743,10 @@ PushCode ArtistStore::begin(const ImgHead& in, uint32_t& offset, uint32_t& prefi
         n.aside = false;
         bool changed = !same_meta(*src, h) || n.fx != src->fx || n.fy != src->fy || n.origin != src->origin ||
                        n.art_crc != src->art_crc || n.art_size != src->art_size || src->aside;
-        if (changed && write_src_info(n, true)) {
+        bool landed = false;
+        if (changed)
+            write_src_info(n, true, &landed);
+        if (landed) {
             bool focus = n.fx != src->fx || n.fy != src->fy;
             *src = n;
             src_dirty_ = true;

@@ -280,8 +280,10 @@ bool fsync_file(int dir, const std::string& name)
 }
 
 bool write_atomic(const std::string& path, const std::vector<Segment>& segs, const std::string& tmp_path, mode_t mode,
-                  WriteForm form)
+                  WriteForm form, bool* landed)
 {
+    if (landed)
+        *landed = false;
     bool fresh = form == WriteForm::Fresh;
     std::string tmp = tmp_path.empty() ? path + ".tmp" : tmp_path;
     struct stat ls;
@@ -329,6 +331,8 @@ bool write_atomic(const std::string& path, const std::vector<Segment>& segs, con
         errno = e;
         return false;
     }
+    if (landed)
+        *landed = true;
     bool synced = form != WriteForm::Synced || fsync_file(AT_FDCWD, path);
     int e = errno;
     bool dir_ok = (fresh && !had) || fsync_dir(dir_of(path));
@@ -338,9 +342,9 @@ bool write_atomic(const std::string& path, const std::vector<Segment>& segs, con
 }
 
 bool write_atomic(const std::string& path, const void* data, size_t n, const std::string& tmp_path, mode_t mode,
-                  WriteForm form)
+                  WriteForm form, bool* landed)
 {
-    return write_atomic(path, std::vector<Segment>{{data, n}}, tmp_path, mode, form);
+    return write_atomic(path, std::vector<Segment>{{data, n}}, tmp_path, mode, form, landed);
 }
 
 bool fail_record(const std::string& path, const char* area, const std::string& what)

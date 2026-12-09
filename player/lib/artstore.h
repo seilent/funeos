@@ -245,9 +245,9 @@ private:
     void load_bans();
     bool banned(uint64_t key, uint32_t crc, uint32_t size);
     bool cut(Part& p, uint32_t len);
-    bool write_info(const ArtistEntry& e);
-    bool write_made(const std::string& path, const std::string& b, const timespec& at);
-    bool write_src_info(ArtistEntry& e, bool keep);
+    bool write_info(const ArtistEntry& e, bool* landed = nullptr);
+    bool write_made(const std::string& path, const std::string& b, const timespec& at, bool* landed = nullptr);
+    bool write_src_info(ArtistEntry& e, bool keep, bool* landed = nullptr);
     PushCode end_source(Part& p, int64_t made);
     PushCode sof_scan(Part& p);
     void set_aside(uint64_t key);

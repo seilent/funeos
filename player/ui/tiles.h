@@ -21,6 +21,9 @@ namespace fd {
 using RemoteArt = std::function<bool(uint32_t track, std::string& id, std::string& ref)>;
 enum class CoverTile { None, Wait, Ready };
 constexpr int kAheadRows = 2;
+constexpr size_t kPendingSlots =
+    (size_t)(kPortraitW / std_px(kGridTile)) *
+    (2 * (2 * (size_t)((kPortraitH + std_px(kGridTile) - 1) / std_px(kGridTile)) + 1 + kAheadRows) + 2 * kAheadRows);
 constexpr size_t kPreloadWindow = 4;
 constexpr size_t preload_screen()
 {
@@ -97,6 +100,7 @@ template <> struct TileSlot<true> {
 
 class TileCache : TileSlot<board::kMem.ledger> {
 public:
+    TileCache();
     void set_service(ArtService* s, const std::string& root)
     {
         svc_ = s;
@@ -115,11 +119,7 @@ public:
     const Image* peek(uint32_t album, int px);
     const Image* get_list(uint32_t album, int px, const void* pane, int64_t now, int rank, CoverTile* cover = nullptr);
     CoverTile album_cover(uint32_t album, int px, uint32_t* gen = nullptr);
-    bool album_source(uint32_t album)
-    {
-        ArtSource s;
-        return source(album, s);
-    }
+    bool album_source(uint32_t album) { return source(album) != nullptr; }
     void ask(uint32_t album, int px, int rank);
     void keep(const void* pane, const char* name, int64_t now, int64_t offset, bool still);
     void leave(const void* pane);
@@ -249,9 +249,44 @@ private:
         uint32_t drawn = 0;
         bool in = true;
     };
+    struct Pendings {
+        std::vector<uint64_t> keys;
+        std::vector<Pending> slots;
+        size_t n = 0;
+
+        Pendings()
+        {
+            keys.reserve(kPendingSlots);
+            slots.reserve(kPendingSlots);
+        }
+        size_t size() const { return n; }
+        bool empty() const { return n == 0; }
+        Pending& operator[](size_t i) { return slots[i]; }
+        const Pending* begin() const { return slots.data(); }
+        const Pending* end() const { return slots.data() + n; }
+        uint64_t key(size_t i) const { return keys[i]; }
+        size_t find(uint64_t k) const
+        {
+            size_t i = 0;
+            while (i < n && keys[i] != k)
+                i++;
+            return i;
+        }
+        bool count(uint64_t k) const { return find(k) < n; }
+        Pending& add(uint64_t k, const ArtSource& src, const ArtSource* alt, bool ahead, int px,
+                     const void* pane = nullptr);
+        void erase(size_t i)
+        {
+            if (i != --n) {
+                std::swap(keys[i], keys[n]);
+                std::swap(slots[i], slots[n]);
+            }
+        }
+        void clear() { n = 0; }
+    };
     struct Ask {
         uint64_t k;
-        ArtSource src;
+        uint32_t album, seq;
         int px, rank;
     };
     struct Cell {
@@ -285,7 +320,7 @@ private:
     void slot_send();
     bool slot_settle();
     void slot_reset();
-    bool source(uint32_t album, ArtSource& out);
+    const ArtSource* source(uint32_t album);
     bool svc_ready(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, ArtSource& out,
                    SvcArtState* state = nullptr);
     const TrackArt* track_art(uint32_t track);
@@ -317,9 +352,10 @@ private:
     std::unordered_multimap<uint64_t, uint32_t> cover_albums_;
     std::string card_dir_;
     std::unordered_map<uint64_t, Entry> map_;
-    std::unordered_map<uint64_t, Pending> pending_;
+    Pendings pending_;
     std::unordered_map<const void*, Pane> panes_;
     std::vector<Ask> asks_;
+    std::vector<std::pair<const ArtSource*, int>> reqs_;
     std::list<uint64_t> lru_;
     std::vector<uint64_t> pins_, set_;
     size_t bytes_ = 0, room_charge_ = 0;

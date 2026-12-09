@@ -1984,16 +1984,16 @@ void ArtService::sync_park(const Job& j)
     sync_held_.push_back(j);
 }
 
-void ArtService::request(const std::vector<std::pair<ArtSource, int>>& asks)
+void ArtService::request(const std::pair<const ArtSource*, int>* asks, size_t n)
 {
     if (sync_) {
-        for (const auto& a : asks) {
+        for (const auto* a = asks; a != asks + n; a++) {
             bool go;
             {
                 std::lock_guard<std::mutex> l(mu_);
-                go = queue(a.first, a.second, nullptr, false, true);
+                go = queue(*a->first, a->second, nullptr, false, true);
             }
-            Job j{a.first, a.second, ArtSource()};
+            Job j{*a->first, a->second, ArtSource()};
             j.pane = j.list = true;
             if (go && sync_hold_)
                 sync_park(j);
@@ -2005,8 +2005,8 @@ void ArtService::request(const std::vector<std::pair<ArtSource, int>>& asks)
     bool go = false;
     {
         std::lock_guard<std::mutex> l(mu_);
-        for (const auto& a : asks)
-            go = queue(a.first, a.second, nullptr, false, true) || go;
+        for (const auto* a = asks; a != asks + n; a++)
+            go = queue(*a->first, a->second, nullptr, false, true) || go;
     }
     if (go)
         cv_.notify_one();

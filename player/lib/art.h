@@ -478,7 +478,7 @@ public:
     void stop();
     bool cpu_clock(clockid_t& id);
     void request(const ArtSource& s, int px, const ArtSource* alt = nullptr, bool first = false);
-    void request(const std::vector<std::pair<ArtSource, int>>& asks);
+    void request(const std::pair<const ArtSource*, int>* asks, size_t n);
     bool cancel(uint64_t id, int px);
     void promote(uint64_t id, int px);
     void drop(uint64_t id, int px);

@@ -4,6 +4,7 @@
 #include <cstring>
 #include <string_view>
 
+#include "index.h"
 #include "tags.h"
 #include "util.h"
 
@@ -154,6 +155,15 @@ M3u m3u_parse(const std::vector<uint8_t>& raw, const std::string& dir, const std
     }
     flush();
     return m;
+}
+
+std::vector<std::string> m3u_rows(const M3u& m)
+{
+    std::vector<std::string> out;
+    for (const M3uItem& it : m.items)
+        if (it.entry && !it.rel.empty())
+            out.push_back(track_key(it.rel, it.cue));
+    return out;
 }
 
 std::vector<uint8_t> m3u_bytes(const M3u& m)

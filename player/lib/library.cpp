@@ -11,6 +11,7 @@
 #include <pthread.h>
 #include <sys/eventfd.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include <unordered_map>
 
@@ -748,6 +749,10 @@ void Library::run()
         moves.swap(st.moves);
         IdMoves ids;
         ids.swap(st.ids);
+        LogDiff diff;
+        diff.moves.swap(st.moved);
+        diff.side.swap(st.side);
+        diff.walked.swap(st.walked);
         std::string of = so.partial ? " of " + std::to_string(so.touched.size()) + " paths" : "";
         std::string raw = st.raw_why.empty() ? ""
                           : st.raw_failed
@@ -801,6 +806,7 @@ void Library::run()
             std::lock_guard<std::mutex> l(mu_);
             now_card = gen == card_gen_;
             quitting = quit_;
+            diff.card = now_card ? mseq_.card.id : 0;
             fresh = fresh && now_card;
             last_ = st;
             if (now_card && (st.status == ScanStatus::Done || st.raw_defect)) {
@@ -877,6 +883,20 @@ void Library::run()
         }
         if (done)
             log_info("funeos: scan artist keys %zu kept, %zu left, %zu old in %lld ms\n", kept, left, old, keys_ms);
+        if (done && now_card && !quitting && st.error != "cancelled" && diff.card && log_seam.reconcile) {
+            struct statvfs v;
+            diff.now = next;
+            diff.before = cur;
+            diff.status = st.status;
+            diff.read_only = statvfs(o_.root.c_str(), &v) == 0 && (v.f_flag & ST_RDONLY);
+            diff.partial = so.partial;
+            diff.side_lrc = st.side_lrc;
+            diff.lrc_all = st.lrc_all;
+            diff.lrc_dirs = st.lrc_dirs;
+            diff.tracks = next->tracks();
+            diff.playlists = st.playlists;
+            log_seam.reconcile(diff);
+        }
         if (fresh)
             cur = next;
         if (fresh || (done && now_card))

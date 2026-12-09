@@ -22,6 +22,7 @@ struct ChgScope;
 constexpr const char* kLogDir = "log";
 constexpr const char* kLogPend = "chglog.pend";
 constexpr const char* kLogSeen = "chglog.seen";
+constexpr const char* kLogOwed = "chglog.owed";
 constexpr uint8_t kLogKinds = 14;
 constexpr size_t kLogEntryMax = 6144, kLogNameMax = 1024, kLogMetaMax = 256, kLogValueMax = 4096;
 
@@ -57,6 +58,12 @@ bool log_parse(const std::vector<uint8_t>& b, LogEntry& e);
 bool log_key(LogKind kind, const std::string& name, const std::string& value, uint64_t& key);
 std::vector<std::string> path_of(const Snapshot& s, const std::vector<uint64_t>& ids);
 std::vector<uint64_t> track_of(const Snapshot& s, const std::vector<std::string>& keys);
+constexpr size_t kBookHead = 51;
+std::string book_join(const std::string& head, const std::string& file);
+bool book_split(const std::string& value, std::string& head, std::string& file);
+std::string album_name(const Snapshot& s, uint32_t album);
+std::string row_value(const std::string& row, uint32_t n, uint64_t anchor);
+uint64_t row_key(const std::string& list, const std::string& row, uint32_t n);
 
 class ChgLog {
 public:
@@ -76,6 +83,7 @@ public:
     LogPut apply(uint64_t card, const std::vector<uint8_t>& entry);
     void here(uint64_t card, LogKind kind, uint64_t key, bool on);
     bool find(uint64_t card, LogKind kind, uint64_t key, LogRec& out);
+    bool rekey(uint64_t card, LogKind kind, uint64_t from, uint64_t to, const std::string& name);
     bool seeding(LogKind kind);
     void walked(LogKind kind);
     bool info(uint64_t card, LogInfo& out);
@@ -83,9 +91,25 @@ public:
               bool& more);
     bool page_pend(uint64_t card, uint64_t epoch, uint64_t after, size_t count, std::vector<LogRec>& out, bool& more);
     bool ahead(uint64_t origin);
+    uint64_t card() const;
+    bool findable(uint64_t card);
+    uint32_t opened() const { return opened_.load(); }
+    bool playing() const { return audible_.load(); }
+    bool scan(uint64_t card, LogKind kind, const std::function<bool(const LogRec&)>& fn);
+    int scan_from(uint64_t card, LogKind kind, uint64_t after, bool first,
+                  const std::function<bool(const LogRec&)>& fn);
+    LogPut found(uint64_t card, LogKind kind, uint64_t key, const LogItem& item, const LogProv& prov,
+                 const LogRec* have = nullptr);
+    bool rows(uint64_t card, const std::string& list, const std::vector<std::string>& was,
+              const std::vector<std::string>& now, const LogProv& prov);
+    void reconcile(const LogDiff& d);
+
+    std::function<void(uint64_t, const std::vector<std::pair<std::string, std::string>>&)> lrc_moved;
+    std::function<void()> log_ready;
 
 private:
     using ScopeRef = std::shared_ptr<ChgScope>;
+    struct Recon;
 
     ScopeRef scope(uint64_t card, uint8_t kind) const;
     void enter(const ChgScope& s);
@@ -108,6 +132,15 @@ private:
     LogPut store(const ScopeRef& s, const uint8_t* e, size_t n, uint8_t on, bool here_only, bool held);
     LogPut pend_put(const ScopeRef& s, const uint8_t* e, size_t n, uint8_t on, bool here_only);
     uint64_t top(const ChgScope& s) const;
+    int lookup(uint64_t card, LogKind kind, uint64_t key, LogRec& out);
+    void kick();
+    void recon_job(const std::shared_ptr<Recon>& r);
+    bool recon_step(Recon& r);
+    void recon_moves(Recon& r);
+    bool recon_lists(Recon& r);
+    void recon_end(Recon& r);
+    bool inherits(LogKind kind);
+    void owed_put(const Recon& r, bool pending);
 
     Ident& ident_;
     Persist* persist_ = nullptr;
@@ -118,6 +151,9 @@ private:
     std::vector<pid_t> in_;
     std::atomic<bool> hold_{false}, audible_{false};
     std::atomic<pid_t> tid_{0};
+    std::atomic<uint32_t> opened_{0};
+    std::shared_ptr<Recon> recon_, recon_next_;
+    std::atomic<bool> recon_queued_{false};
     bool wired_ = false;
     int refused_ = 0;
     uint64_t refused_card_ = 0;

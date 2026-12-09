@@ -192,6 +192,7 @@ void Ident::wire(Library& lib, Persist& p, const std::string& data_dir, const Ne
     };
     lib.log_seam.here = [this](uint64_t card, LogKind k, uint64_t key, bool on) { log_.here(card, k, key, on); };
     lib.log_seam.apply = [this](uint64_t card, const std::vector<uint8_t>& e) { return log_.apply(card, e); };
+    lib.log_seam.reconcile = [this](const LogDiff& d) { log_.reconcile(d); };
     std::function<StampIn()> in;
     if (clock)
         in = [clock] {

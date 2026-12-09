@@ -690,6 +690,7 @@ private:
     void read_splits();
     void list_splits();
     void write_splits(Persist* persist);
+    void move_rule(const Snapshot& next, std::vector<uint32_t>& new_of);
     void album_moves(const Snapshot& next, const std::vector<uint32_t>& new_of);
     void id_moves(const Snapshot& next, const std::vector<uint32_t>& new_of);
     uint32_t album_of(uint32_t title, uint32_t artist, uint32_t scope);
@@ -1685,6 +1686,9 @@ void Scan::eq_file(const std::string& rel, const std::string& name, int kind)
 
 bool Scan::walk()
 {
+    st_.side_lrc = !use_cap_;
+    st_.lrc_all = use_cap_ && !o_.partial;
+    st_.lrc_dirs = use_cap_ && o_.partial ? touched_ : std::vector<std::string>();
     std::vector<std::pair<std::string, uint32_t>> stack{{"", kNone}};
     std::vector<TreeEnt> ents;
     std::vector<const TreeEnt*> files, cues;
@@ -1725,6 +1729,7 @@ bool Scan::walk()
             continue;
         }
         st_.dirs++;
+        st_.walked.push_back(rel);
         for (const TreeEnt& t : ents) {
             if (t.res.cls == TreeErr::Ok)
                 continue;
@@ -1757,9 +1762,12 @@ bool Scan::walk()
                     art.mtime = t.mtime;
                     art.size = t.size;
                 }
+                bool cue = n.size() > 4 && strcasecmp(n.c_str() + n.size() - 4, ".cue") == 0;
+                if (cue || (n.size() > 4 && strcasecmp(n.c_str() + n.size() - 4, ".lrc") == 0))
+                    st_.side.push_back({rel.empty() ? n : rel + "/" + n, t.size, t.mtime});
                 if (format_of(n.c_str()) != Format::None)
                     files.push_back(&t);
-                else if (n.size() > 4 && strcasecmp(n.c_str() + n.size() - 4, ".cue") == 0)
+                else if (cue)
                     cues.push_back(&t);
                 else if (is_playlist(n.c_str()))
                     st_.playlists.push_back(rel.empty() ? n : rel + "/" + n);
@@ -2062,6 +2070,83 @@ bool Scan::unchanged() const
     return true;
 }
 
+void Scan::move_rule(const Snapshot& next, std::vector<uint32_t>& new_of)
+{
+    if (!old_ || new_of.size() != old_->tracks())
+        return;
+    struct File {
+        std::string path;
+        int64_t size = 0, mtime = 0;
+        std::vector<uint32_t> tracks;
+        bool paired = false;
+    };
+    auto group = [](const Snapshot& s, const std::vector<uint32_t>& tracks) {
+        std::vector<File> out;
+        std::unordered_map<std::string, size_t> at;
+        PathRec pr;
+        for (uint32_t t : tracks) {
+            if (!s.path(t, pr) || pr.size <= 0)
+                continue;
+            auto it = at.find(pr.path);
+            if (it == at.end()) {
+                at.emplace(pr.path, out.size());
+                out.push_back({pr.path, pr.size, pr.mtime, {t}});
+            } else {
+                out[it->second].tracks.push_back(t);
+            }
+        }
+        return out;
+    };
+    std::vector<uint8_t> taken(next.tracks(), 0);
+    std::vector<uint32_t> gone_t, added_t;
+    for (uint32_t j = 0; j < new_of.size(); j++)
+        if (new_of[j] == kNone)
+            gone_t.push_back(j);
+        else if ((new_of[j] & ~kReparsed) < taken.size())
+            taken[new_of[j] & ~kReparsed] = 1;
+    if (gone_t.empty())
+        return;
+    for (uint32_t i = 0; i < next.tracks(); i++)
+        if (!taken[i])
+            added_t.push_back(i);
+    if (added_t.empty())
+        return;
+    std::vector<File> gone = group(*old_, gone_t), added = group(next, added_t);
+    auto key = [](const File& f, bool base) {
+        return std::to_string(f.size) + ":" + std::to_string(f.mtime) + ":" + (base ? base_of(f.path) : dir_of(f.path));
+    };
+    for (bool base : {true, false}) {
+        std::unordered_map<std::string, std::pair<int, size_t>> from, to;
+        for (size_t g = 0; g < gone.size(); g++)
+            if (!gone[g].paired) {
+                auto& c = from[key(gone[g], base)];
+                c.first++;
+                c.second = g;
+            }
+        for (size_t a = 0; a < added.size(); a++)
+            if (!added[a].paired) {
+                auto& c = to[key(added[a], base)];
+                c.first++;
+                c.second = a;
+            }
+        for (const auto& f : from) {
+            auto t = to.find(f.first);
+            if (f.second.first != 1 || t == to.end() || t->second.first != 1)
+                continue;
+            File& g = gone[f.second.second];
+            File& a = added[t->second.second];
+            g.paired = a.paired = true;
+            for (uint32_t j : g.tracks)
+                for (uint32_t i : a.tracks)
+                    if (track_sub(old_->track(j)) == track_sub(next.track(i))) {
+                        new_of[j] = i | kReparsed;
+                        st_.moved.push_back({old_->track(j).id, next.track(i).id});
+                        break;
+                    }
+        }
+    }
+}
+
 void Scan::album_moves(const Snapshot& next, const std::vector<uint32_t>& new_of)
 {
     if (!old_ || new_of.size() != old_->tracks())
@@ -2361,6 +2446,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     staged(stages_.splits, [&] { write_splits(persist); });
     close_window(snap->head().paths_stamp, persist);
     staged(stages_.write, [&] {
+        move_rule(*snap, new_of);
         album_moves(*snap, new_of);
         id_moves(*snap, new_of);
     });

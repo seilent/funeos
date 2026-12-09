@@ -42,6 +42,7 @@ public:
     Edge edge() const { return edge_; }
     bool turned() const { return turned_; }
     fx origin_x() const { return x0_; }
+    fx last_x() const { return last_.x; }
     Swipe commit_at(fx x, fx y) const;
     void keep() { kept_ = true; }
 

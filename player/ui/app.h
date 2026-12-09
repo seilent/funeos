@@ -2990,6 +2990,7 @@ private:
     void move_leave();
     bool leave_twin_kept(PageId id, bool fit, int hide, uint32_t thumb);
     void edge_arm(int64_t now);
+    bool edge_back_way(fx x) const;
     void home_press_words(int item, PageId to, int64_t now);
     void move_prepare(int item, int row, int64_t now);
 #ifdef FD_GL

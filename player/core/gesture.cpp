@@ -108,7 +108,6 @@ bool Gesture::turn(fx x, fx y)
     state_ = State::Horizontal;
     x0_ = ax_;
     y0_ = ay_;
-    edge_ = Edge::None;
     turned_ = true;
     return true;
 }

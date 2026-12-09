@@ -36487,7 +36487,7 @@ bool App::press_held()
     case PressFrom::Edge:
         return over_ == Over::None && phase_ == Phase::Page && !stack_.empty() && top() == prep_page_ && finger_ &&
                swipe_.state() == Gesture::State::Horizontal && swipe_.edge() != Gesture::Edge::None &&
-               !swipe_.turned() && !swipe_took_ && !pdrag_;
+               (!swipe_.turned() || edge_back_way(swipe_.last_x())) && !swipe_took_ && !pdrag_;
     case PressFrom::Page:
         break;
     }
@@ -47255,7 +47255,7 @@ void App::swipe_watch(const Event& in, int64_t now)
                      (qp_front_ ? e.x < swipe_x_ : e.x > swipe_x_))
                 pan_begin(e.x, now);
         }
-        if (swipe_.turned() && !swipe_took_ && swipe_can_act(swipe_.commit_at(e.x, e.y)))
+        if (swipe_.turned() && !swipe_took_ && !edge_back_way(e.x) && swipe_can_act(swipe_.commit_at(e.x, e.y)))
             swipe_take(e.x, now);
         if (phase_ == Phase::Page)
             pivot_follow(e, now);
@@ -47304,8 +47304,9 @@ void App::swipe_watch(const Event& in, int64_t now)
 void App::edge_arm(int64_t now)
 {
     if (!edge_on_ || phase_ != Phase::Page || stack_.empty() || over_ != Over::None || move_.live() ||
-        swipe_.state() != Gesture::State::Horizontal || swipe_.edge() == Gesture::Edge::None || swipe_.turned() ||
-        swipe_took_ || pdrag_ || press_from_ == PressFrom::Edge)
+        swipe_.state() != Gesture::State::Horizontal || swipe_.edge() == Gesture::Edge::None ||
+        (swipe_.turned() && !edge_back_way(swipe_.last_x())) || swipe_took_ || pdrag_ ||
+        press_from_ == PressFrom::Edge)
         return;
     if (press_from_ == PressFrom::Page && press_held())
         return;
@@ -47339,6 +47340,12 @@ void App::edge_arm(int64_t now)
     gpu_move_prep(top(), -1, now);
 }
 
+bool App::edge_back_way(fx x) const
+{
+    return (swipe_.edge() == Gesture::Edge::Left && x > swipe_.origin_x()) ||
+           (swipe_.edge() == Gesture::Edge::Right && x < swipe_.origin_x());
+}
+
 bool App::swipe_same() const
 {
     return over_ == Over::None && !saver_touch_ && page_settled() && phase_ == swipe_phase_ &&
@@ -47361,7 +47368,7 @@ void App::swipe_lift(const Event& in, int64_t now)
     bool turned = false;
     fx lift = 0;
     if (!e.bare_lift || swipe_took_ || !swipe_same() || !swipe_ok() ||
-        !swipe_can_act(swipe_.lift_commit(e.x, e.y, e.ms, true, turned, lift)) || !turned)
+        !swipe_can_act(swipe_.lift_commit(e.x, e.y, e.ms, true, turned, lift)) || !turned || edge_back_way(lift))
         return;
     now_ = now;
     swipe_take(lift, now);

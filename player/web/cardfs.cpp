@@ -2128,11 +2128,11 @@ void OpRun::lists(int root)
             std::vector<uint8_t> out = m3u_bytes(m);
             if (write_atomic(path, out.data(), out.size(), "", 0644, WriteForm::Synced)) {
                 job.lists++;
-                job.changed.push_back(path);
             } else {
-                fprintf(stderr, "funeos: web playlist %s not rewritten: %s\n", source.c_str(), strerror(errno));
+                fprintf(stderr, "funeos: web playlist %s not saved: %s\n", source.c_str(), strerror(errno));
                 job.failed++;
             }
+            job.changed.push_back(path);
         }
     }
 }

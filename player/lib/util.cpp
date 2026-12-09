@@ -293,9 +293,12 @@ bool write_atomic(const std::string& path, const std::vector<Segment>& segs, con
         errno = e;
         return false;
     }
-    if (form == WriteForm::Synced)
-        fsync_file(AT_FDCWD, path);
-    return (fresh && !had) || fsync_dir(dir_of(path));
+    bool synced = form != WriteForm::Synced || fsync_file(AT_FDCWD, path);
+    int e = errno;
+    bool dir_ok = (fresh && !had) || fsync_dir(dir_of(path));
+    if (!synced)
+        errno = e;
+    return synced && dir_ok;
 }
 
 bool write_atomic(const std::string& path, const void* data, size_t n, const std::string& tmp_path, mode_t mode,

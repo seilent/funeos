@@ -1,0 +1,31 @@
+From: Siwei Zhang <oss@fourdim.xyz>
+Date: Tue, 13 Oct 2026 11:36:33 -0400
+Subject: [PATCH] Bluetooth: L2CAP: Reject mode changes on connected channels
+
+l2cap_parse_conf_rsp refuses a configuration response whose RFC option
+asks a connected channel for another mode. A peer could switch a
+connected streaming channel to ERTM with no l2cap_ertm_init, so the ERTM
+sequence lists were never allocated, and the next out of sequence
+I-frame wrote through the NULL srej_list.
+
+CVE: CVE-2026-99806; the kernel CNA record names c1398cf11b31 as its fix
+Upstream: c1398cf11b31a94c27ed810ba69515e0df5ce379
+Taken from: mainline c1398cf11b31; 4.4.y and CIP up to v4.4.302-cip116
+ carry no backport
+Dropped: upstream's "A connected channel cannot change its mode" comment
+Changes: none beyond the dropped comment, the hunk at this tree's line
+ numbers
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -3655,7 +3655,8 @@ static int l2cap_parse_conf_rsp(struct l2cap_chan *chan, void *rsp, int len,
+ 		}
+ 	}
+ 
+-	if (chan->mode == L2CAP_MODE_BASIC && chan->mode != rfc.mode)
++	if (chan->mode != rfc.mode &&
++	    (chan->mode == L2CAP_MODE_BASIC || chan->state == BT_CONNECTED))
+ 		return -ECONNREFUSED;
+ 
+ 	chan->mode = rfc.mode;

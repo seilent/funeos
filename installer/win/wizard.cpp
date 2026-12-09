@@ -132,26 +132,31 @@ std::string want_of(const std::string& mode)
                               : "install";
 }
 
-ReportIn report_in(const Flow& f, const Log& log, const std::string& outcome)
+std::string funeos_folder() { return !g->release_dir.empty() ? g->release_dir : g->args.release_dir; }
+
+ReportIn report_in(const Flow& f, const Log& log, const std::string& outcome, const std::string& release)
 {
-    return run_report(f, log, g->args.data, g->args.version, outcome);
+    ReportIn in = run_report(f, log, g->args.data, g->args.version, outcome);
+    in.release = release;
+    return in;
 }
 
-ReportIn start_in(const Log& log, const std::string& outcome)
+ReportIn start_in(const Log& log, const std::string& outcome, const std::string& release)
 {
     ReportIn in;
     in.version = g->args.version;
     in.folder = !g->folder.empty() ? g->folder : g->args.folder;
+    in.release = release;
     in.data = g->args.data;
     in.outcome = outcome;
-    in.log = log.tail();
+    in.log = log.lines();
     in.at = system_clock().unix_s();
     return in;
 }
 
 class WizardUi : public Ui {
 public:
-    WizardUi(const std::string& want, Log& log) : want_(want), log_(log) {}
+    WizardUi(const std::string& want, Log& log, const std::string& rel) : want_(want), log_(log), release_(rel) {}
 
     void attach(const Flow* f) { flow_ = f; }
 
@@ -286,7 +291,7 @@ private:
             return;
         Event* e = new Event;
         e->kind = Ev::Report;
-        ReportIn in = flow_ ? report_in(*flow_, log_, "running") : start_in(log_, "running");
+        ReportIn in = flow_ ? report_in(*flow_, log_, "running", release_) : start_in(log_, "running", release_);
         e->text = write_log(in, desktop_dir(), e->extra);
         log_.line(saved_line(in, e->text, e->extra));
         post(e);
@@ -294,6 +299,7 @@ private:
 
     std::string want_;
     Log& log_;
+    std::string release_;
     const Flow* flow_ = nullptr;
     Journal empty_;
     bool driver_ok_ = true, loader_ = false, download_ = false, rk_ = false;
@@ -311,12 +317,14 @@ DWORD WINAPI work(void* lister)
     log.line(g->args.token);
     log.line(tool_banner(g->args.version));
     bool install = g->mode == "install";
-    WizardUi ui(want_of(g->mode), log);
+    ReleaseIn rel;
+    rel.dir = funeos_folder();
+    if (!rel.dir.empty())
+        log.line(kReleaseLog + rel.dir, true);
+    WizardUi ui(want_of(g->mode), log, rel.dir);
     Event* end = new Event;
     end->kind = Ev::End;
     RunEnv env;
-    ReleaseIn rel;
-    rel.dir = !g->release_dir.empty() ? g->release_dir : g->args.release_dir;
     if (!g->args.feed.empty())
         rel.feed = g->args.feed;
     rel.version = g->args.version;
@@ -338,7 +346,7 @@ DWORD WINAPI work(void* lister)
                        : release ? "start_release"
                                  : "start",
                        why, "Nothing on the player was changed."};
-        g->last = start_in(log, std::string(outcome_name(end->result.outcome)) + " " + end->result.code);
+        g->last = start_in(log, std::string(outcome_name(end->result.outcome)) + " " + end->result.code, rel.dir);
         g->last.reads = env.a105.lines;
         for (const auto& r : env.a105.refused)
             g->last.reads.push_back("refused " + r.first + ": " + r.second);
@@ -383,7 +391,7 @@ DWORD WINAPI work(void* lister)
     ui.attach(&f);
     FlowResult r = install ? f.install() : f.restore(g->mode);
     env.awake.stop();
-    ReportIn in = report_in(f, log, std::string(outcome_name(r.outcome)) + " " + r.code);
+    ReportIn in = report_in(f, log, std::string(outcome_name(r.outcome)) + " " + r.code, rel.dir);
     end->result = r;
     end->extra = f.folder();
     end->a30 = f.journal().flow().rfind(kA30Prefix, 0) == 0 || f.journal().flow().rfind(kDX160Prefix, 0) == 0;
@@ -754,8 +762,10 @@ void save_log()
         return;
     Journal j;
     ReportIn in = g->have_last ? g->last : newest_log(g->args.data, g->args.version, kRunReportLines, j);
-    if (!g->have_last)
+    if (!g->have_last) {
         in.folder = !g->folder.empty() ? g->folder : !g->args.folder.empty() ? g->args.folder : in.folder;
+        in.release = funeos_folder();
+    }
     in.at = system_clock().unix_s();
     std::string why, path = write_log(in, desktop_dir(), why);
     Log log(system_clock());

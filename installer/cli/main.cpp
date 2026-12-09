@@ -594,6 +594,7 @@ int report(const std::string& data, const Args& args)
     ReportIn in = newest_log(data, FUNEOS_INSTALL_VERSION, kRunReportLines, j);
     if (!args.backup.empty())
         in.folder = args.backup;
+    in.release = args.release_dir;
     std::string why, path = write_log(in, current_dir(), why);
     Log log(system_clock());
     if (log.open(log_path(data, in.at, in.serial)))
@@ -618,6 +619,8 @@ int flow(const std::string& data, const Args& args)
     ConsoleUi ui(clock, log, args.words[0] + (args.words.size() > 1 ? " " + args.words[1] : ""));
     ReleaseIn rel;
     rel.dir = args.release_dir;
+    if (!rel.dir.empty())
+        log.line(kReleaseLog + rel.dir, true);
     if (!args.feed.empty())
         rel.feed = args.feed;
     rel.version = FUNEOS_INSTALL_VERSION;

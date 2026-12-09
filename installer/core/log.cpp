@@ -1,5 +1,6 @@
 #include "log.h"
 
+#include <algorithm>
 #include <cstdarg>
 
 #include "journal.h"
@@ -25,15 +26,17 @@ bool Log::open(const std::string& path)
     if (!f_)
         return false;
     path_ = path;
-    for (const std::string& l : tail_)
+    for (const std::string& l : lines())
         fprintf(f_, "%s\n", l.c_str());
     fflush(f_);
     return true;
 }
 
-void Log::line(const std::string& text)
+void Log::line(const std::string& text, bool kept)
 {
     std::string l = clean_text(utc_text(clock_.unix_s()) + " " + text, " ", "");
+    if (kept)
+        kept_.push_back(l);
     tail_.push_back(l);
     if (tail_.size() > kLogTail)
         tail_.pop_front();
@@ -41,6 +44,16 @@ void Log::line(const std::string& text)
         fprintf(f_, "%s\n", l.c_str());
         fflush(f_);
     }
+}
+
+std::deque<std::string> Log::lines() const
+{
+    std::deque<std::string> out;
+    for (const std::string& l : kept_)
+        if (std::find(tail_.begin(), tail_.end(), l) == tail_.end())
+            out.push_back(l);
+    out.insert(out.end(), tail_.begin(), tail_.end());
+    return out;
 }
 
 void Log::say(const char* fmt, ...)

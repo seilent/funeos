@@ -8,12 +8,14 @@
 namespace fd::inst {
 
 struct ReportIn {
-    std::string version, serial, folder, chosen, data, outcome;
+    std::string version, serial, folder, chosen, data, outcome, release;
     const Journal* journal = nullptr;
     std::deque<std::string> log;
     std::vector<std::string> reads;
     int64_t at = 0;
 };
+
+constexpr const char* kReleaseLog = "release folder ";
 
 std::string os_text();
 std::string tool_banner(const std::string& version);

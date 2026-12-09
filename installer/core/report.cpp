@@ -68,6 +68,8 @@ size_t stamp_end(const std::string& l)
     return l.size() > 21 && l[4] == '-' && l[10] == 'T' && l[19] == 'Z' && l[20] == ' ' ? 21 : 0;
 }
 
+bool marked(const std::string& l, const char* key) { return l.compare(stamp_end(l), strlen(key), key) == 0; }
+
 bool stock_part(std::string_view n)
 {
     for (const char* p : kStockParts) {
@@ -108,8 +110,9 @@ std::string cleaned(const std::string& s) { return clean_text(s, kFffd, "\t"); }
 
 void put_folder(std::string& l, const std::pair<std::string, std::string>& f, bool below)
 {
-    for (size_t at = find_ci(l, f.first, 0); at != std::string::npos; at = find_ci(l, f.first, at + 1)) {
+    for (size_t at = find_ci(l, f.first, 0), next = 0; at != std::string::npos; at = find_ci(l, f.first, next)) {
         size_t after = at + f.first.size();
+        next = at + 1;
         if (at && word_char(l[at - 1]))
             continue;
         if (below && after + 1 < l.size() && is_sep(l[after]) && l[after + 1] != ' ' && l[after + 1] != '"' &&
@@ -123,8 +126,10 @@ void put_folder(std::string& l, const std::pair<std::string, std::string>& f, bo
             std::string mark = "<";
             put(mark, {kind, kind.empty() ? "" : " ", "file>"});
             l.replace(at, end - at, mark);
+            next = at + mark.size();
         } else if (after >= l.size() || !(word_char(l[after]) || l[after] == '_' || l[after] == '-')) {
             l.replace(at, f.first.size(), f.second);
+            next = at + f.second.size();
         }
     }
 }
@@ -291,6 +296,27 @@ void serial_words(const std::string& l, std::vector<std::string>& keys)
 #endif
 }
 
+std::vector<std::string> logged_dirs(const ReportIn& in, const std::string& head, const char* key, std::string seed)
+{
+    std::vector<std::string> dirs;
+    auto take = [&dirs](std::string d) {
+        while (!d.empty() && is_sep(d.back()))
+            d.pop_back();
+        if (d.find_first_of("\\/") != std::string::npos && std::find(dirs.begin(), dirs.end(), d) == dirs.end())
+            dirs.push_back(d);
+    };
+    auto scan = [&](const std::string& l) {
+        if (marked(l, key))
+            take(l.substr(stamp_end(l) + strlen(key)));
+    };
+    take(seed);
+    for (const std::string& l : lines_of(head))
+        scan(l);
+    for (const std::string& l : in.log)
+        scan(l);
+    return dirs;
+}
+
 Scrub scrub_of(const ReportIn& in, const std::string& head)
 {
     Scrub s;
@@ -323,6 +349,8 @@ Scrub scrub_of(const ReportIn& in, const std::string& head)
     }
     s.folders.push_back({in.data, "%DATA%"});
     s.below = s.folders.size();
+    for (const std::string& d : logged_dirs(in, head, kReleaseLog, in.release))
+        s.folders.push_back({d, "%RELEASE%"});
     std::string home = home_dir(), name;
     while (!home.empty() && is_sep(home.back()))
         home.pop_back();
@@ -354,9 +382,13 @@ Scrub scrub_of(const ReportIn& in, const std::string& head)
         for (std::string* f : {&a, &b})
             while (!f->empty() && is_sep(f->back()))
                 f->pop_back();
-        forms.push_back({a, s.folders[i].second});
-        if (b != a)
-            forms.push_back({b, s.folders[i].second});
+        for (const std::string* f : {&a, &b}) {
+            bool had = false;
+            for (const auto& x : forms)
+                had = had || x.first == *f;
+            if (!had)
+                forms.push_back({*f, s.folders[i].second});
+        }
         if (i + 1 == s.below)
             below = forms.size();
     }
@@ -520,7 +552,7 @@ ReportIn newest_log(const std::string& data, const std::string& version, size_t 
 
 std::deque<std::string> unit_log(const std::string& data, const std::string& serial, size_t max_lines)
 {
-    std::deque<std::string> out;
+    std::deque<std::string> out, kept;
     std::string dir = path_join(data, "logs"), tail = "-" + serial + ".log";
     std::vector<std::string> names, all;
     std::string why;
@@ -536,10 +568,14 @@ std::deque<std::string> unit_log(const std::string& data, const std::string& ser
             continue;
         for (const std::string& l : lines_of(text)) {
             out.push_back(l);
-            if (out.size() > max_lines)
-                out.pop_front();
+            if (out.size() <= max_lines)
+                continue;
+            if (marked(out.front(), kReleaseLog))
+                kept.push_back(out.front());
+            out.pop_front();
         }
     }
+    out.insert(out.begin(), kept.begin(), kept.end());
     return out;
 }
 

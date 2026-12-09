@@ -123,7 +123,7 @@ ReportIn run_report(const Flow& f, const Log& log, const std::string& data, cons
     in.data = data;
     in.outcome = outcome;
     in.journal = &f.journal();
-    in.log = f.key().empty() ? log.tail() : unit_log(data, f.key(), kRunReportLines);
+    in.log = f.key().empty() ? log.lines() : unit_log(data, f.key(), kRunReportLines);
     in.reads = f.reads();
     in.at = system_clock().unix_s();
     return in;

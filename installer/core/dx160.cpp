@@ -1315,13 +1315,24 @@ void Flow::dx_tick(uint64_t n)
 
 bool Flow::dx_unit(Step& w)
 {
-    std::string text = "key " + key_ + "\n", dir = dx_set_dir("stock"), base = j_.folder();
+    const char* const keys[] = {"serial", "cid", "cache", "layout", "set"};
+    std::string text = "key " + key_ + "\n", dir = dx_set_dir("stock"), base = j_.folder(), old;
     std::string path = path_join(base, "unit.txt");
-    for (const char* k : {"serial", "cid", "cache", "layout"})
-        if (!j_.kept(k).empty())
-            text += std::string(k) + " " + j_.kept(k) + "\n";
-    if (!dir.empty() && !base.empty() && absolute_path(dir_of(dir)) == absolute_path(base))
-        text += "set " + dir.substr(dir_of(dir).size() + 1) + "\n";
+    std::vector<std::string> v;
+    for (size_t i = 0; i + 1 < std::size(keys); i++)
+        v.push_back(j_.kept(keys[i]));
+    bool here = !dir.empty() && !base.empty() && absolute_path(dir_of(dir)) == absolute_path(base);
+    v.push_back(here ? dir.substr(dir_of(dir).size() + 1) : "");
+    if (read_file(path, old))
+        for (const std::string& l : lines_of(old)) {
+            std::string k = head_word(l), val = l.size() > k.size() ? l.substr(k.size() + 1) : "";
+            for (size_t i = 0; i < v.size(); i++)
+                if (k == keys[i] && v[i].empty())
+                    v[i] = val;
+        }
+    for (size_t i = 0; i < v.size(); i++)
+        if (!v[i].empty())
+            text += std::string(keys[i]) + " " + v[i] + "\n";
     bool refused = false;
     if (!base.empty() && make_dirs(base, true, base == default_folder(key_) ? Found::Own : Found::Keep, &refused) &&
         write_file(path, text, true))

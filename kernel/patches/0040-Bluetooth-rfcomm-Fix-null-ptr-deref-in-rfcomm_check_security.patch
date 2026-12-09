@@ -1,0 +1,28 @@
+From: Yuxuan Hu <20373622@buaa.edu.cn>
+Date: Wed, 3 Jan 2024 17:10:43 +0800
+Subject: [PATCH] Bluetooth: rfcomm: Fix null-ptr-deref in
+ rfcomm_check_security
+
+rfcomm_process_rx passes a received frame to rfcomm_recv_frame only while
+the session socket is not closed. A frame handled after the L2CAP link went
+down reached rfcomm_check_security with no connection.
+
+CVE: CVE-2024-26903
+Upstream: 2535b848fa0f42ddff3e5255cf5e742c9b77bb26
+Taken from: linux-cip linux-4.4.y-cip
+ 7e4e21f7b33e0c5bdcd99a981826cccaaf465456 (v4.4-st51)
+Dropped: none
+Changes: none, the hunk at this tree's line numbers
+---
+diff --git a/net/bluetooth/rfcomm/core.c b/net/bluetooth/rfcomm/core.c
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -1912,7 +1912,7 @@ static struct rfcomm_session *rfcomm_process_rx(struct rfcomm_session *s)
+ 	/* Get data directly from socket receive queue without copying it. */
+ 	while ((skb = skb_dequeue(&sk->sk_receive_queue))) {
+ 		skb_orphan(skb);
+-		if (!skb_linearize(skb)) {
++		if (!skb_linearize(skb) && sk->sk_state != BT_CLOSED) {
+ 			s = rfcomm_recv_frame(s, skb);
+ 			if (!s)
+ 				break;

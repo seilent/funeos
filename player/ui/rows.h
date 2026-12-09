@@ -41,9 +41,12 @@ public:
     void set_active(int i)
     {
         active_ = from_active_ = i;
+        from_slot_ = 0;
         at_ = -1000000;
     }
-    void switch_to(int i, int64_t now);
+    void switch_to(int i, int64_t now, int dir = 0);
+    int from_slot_for(int i, int dir) const;
+    int step(int d) const;
     bool moving(int64_t now) const;
     void land() { at_ = -1000000; }
     void shift(int64_t d) { at_ += d; }
@@ -106,14 +109,16 @@ public:
     bool paint_header(Canvas& c, Fonts& f, int ox, int oy, int a) const;
     static Rect header_band() { return Rect{0, 0, kPortraitW, std_px(tok::pivotTop)}; }
     static int strip_h_max();
-    int strip_shift(int64_t now) const { return (row64(now) - rest_row64()) >> 6; }
+    int strip_shift(int64_t now) const { return shift64(now) >> 6; }
     int travel(int from, int to) const;
     int strip_travel(int layout, int from) const;
+    int strip_travel_at(int layout, int from_slot) const;
     fx label_alpha(int i, int64_t now) const;
     fx header_look(int64_t now) const { return lit(kHeader, now) ? tok::alpha_full : header_alpha_; }
     uint64_t strip_stamp(int layout, int travel) const;
     uint64_t header_stamp() const;
     int from_active() const { return from_active_; }
+    int from_slot() const { return from_slot_; }
 
 private:
     std::string word_;
@@ -127,10 +132,8 @@ private:
     fx gap(int k, int act) const;
     int pos64(int i) const { return pos64(i, active_); }
     int pos64(int i, int act) const;
-    int rest_row64() const { return rest_row64(active_); }
-    int rest_row64(int act) const;
     fx label_on(int i, int64_t now) const;
-    int row64(int64_t now) const;
+    int shift64(int64_t now) const;
     int std_pos64(int i) const;
     int std_row64(int64_t now) const;
     int header_x64(int std_row) const;
@@ -140,7 +143,9 @@ private:
     Case case_ = role::pageHeader.tcase;
     Weight weight_ = role::pageHeader.weight;
     fx header_x_ = tok::page_headerX, header_alpha_ = role::pageHeader.alpha;
-    int active_ = 0, from_active_ = 0;
+    int slot_gap64(int slot, int act) const;
+    int slot_pos64(int slot, int act) const;
+    int active_ = 0, from_active_ = 0, from_slot_ = 0;
     int64_t at_ = -1000000, press_at_ = -1000000;
     int press_ = kNoPress;
     bool up_ = false;

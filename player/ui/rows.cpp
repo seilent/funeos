@@ -193,20 +193,54 @@ int Chrome::pos64(int i, int act) const
     return x;
 }
 
-int Chrome::rest_row64(int act) const { return to64(tok::hubEdge) - pos64(act, act); }
+int Chrome::slot_gap64(int slot, int act) const
+{
+    int n = pivots();
+    if (n <= 1)
+        return 0;
+    auto label = [&](int s) { return (size_t)(((act + s) % n + n) % n); };
+    if (slot == -1)
+        return w64_[0][label(-1)] + to64(tok::pivotLeadGap);
+    int on = slot == 0 ? 1 : 0;
+    return ink_[on][label(slot)].second + to64(on ? tok::pivotActiveGap : tok::pivotGap) -
+           ink_[0][label(slot + 1)].first;
+}
 
-int Chrome::pivot_x64(int i) const { return rest_row64() + pos64(i); }
+int Chrome::slot_pos64(int slot, int act) const
+{
+    int x = 0;
+    for (int s = 0; s < slot; s++)
+        x += slot_gap64(s, act);
+    for (int s = slot; s < 0; s++)
+        x -= slot_gap64(s, act);
+    return x;
+}
+
+int Chrome::step(int d) const
+{
+    int n = pivots();
+    if (n <= 1)
+        return active_;
+    return ((active_ + d) % n + n) % n;
+}
+
+int Chrome::pivot_x64(int i) const
+{
+    int n = pivots();
+    int slot = n > 1 ? ((i - active_) % n + n) % n : 0;
+    return to64(tok::hubEdge) + slot_pos64(slot, active_);
+}
 
 bool Chrome::moving(int64_t now) const { return now - at_ < (tok::motion_pivotStrip >> kFxBits); }
 
-int Chrome::row64(int64_t now) const
+int Chrome::shift64(int64_t now) const
 {
     int dur = tok::motion_pivotStrip >> kFxBits;
     int64_t e = now - at_;
     if (e >= dur || e < 0)
-        return rest_row64();
+        return 0;
     fx p = kOne - curve(Curve::ExpOut6, (fx)(e * kOne / dur));
-    return rest_row64() + whole64((int)(((int64_t)(pos64(active_) - pos64(from_active_)) * p) >> kFxBits));
+    return whole64((int)(((int64_t)(-slot_pos64(from_slot_, active_)) * p) >> kFxBits));
 }
 
 int Chrome::std_pos64(int i) const
@@ -235,20 +269,29 @@ int Chrome::header_x64(int std_row) const
     return std64(header_x_) + (int)(((int64_t)(std_row - edge) * tok::motion_pivotHeaderParallax) >> kFxBits);
 }
 
-void Chrome::switch_to(int i, int64_t now)
+void Chrome::switch_to(int i, int64_t now, int dir)
 {
     if (i == active_)
         return;
     from_active_ = active_;
+    from_slot_ = from_slot_for(i, dir);
     active_ = i;
     at_ = now;
+}
+
+int Chrome::from_slot_for(int i, int dir) const
+{
+    int n = pivots();
+    if (n <= 1 || dir == 0)
+        return active_ - i;
+    int k = (((dir > 0 ? i - active_ : active_ - i) % n) + n) % n;
+    return dir > 0 ? -k : k;
 }
 
 bool Chrome::draw(Canvas& c, Fonts& f, int64_t now) const
 {
     bool ok = true;
     Rect keep = c.clip();
-    int row = row64(now);
     if (!header_part_.hidden) {
         int hy = header_part_.dy;
         c.set_clip(Rect{0, hy, kPortraitW, hy + std_px(tok::pivotTop)}.intersect(keep));
@@ -260,14 +303,22 @@ bool Chrome::draw(Canvas& c, Fonts& f, int64_t now) const
              ok;
         c.set_clip(keep);
     }
-    for (int i = 0; i < pivots(); i++) {
+    int np = pivots(), row = to64(tok::hubEdge) + shift64(now);
+    for (int s = -(np - 1), sx = row + slot_pos64(s, active_); s < np; sx += slot_gap64(s, active_), s++) {
+        int i = ((active_ + s) % np + np) % np;
         const ChromePart& part = pivot_parts_[(size_t)i];
         if (part.hidden)
             continue;
-        const Role& r = i == active_ ? role::pivotActive : role::pivotInactive;
+        int on = s == 0 ? 1 : 0;
+        const Role& r = on ? role::pivotActive : role::pivotInactive;
+        int x64 = sx + part.dx64;
+        int x0 = (x64 + ink_[on][(size_t)i].first) >> 6;
+        int x1 = (x64 + ink_[on][(size_t)i].second + 63) >> 6;
+        if (x1 <= keep.x0 || x0 >= keep.x1)
+            continue;
         fx la = fx_mul(label_alpha(i, now), part.alpha);
         uint32_t rgb = blend_px(tok::color_pivotInactive, kWhite, alpha256(label_on(i, now)));
-        ok = f.draw(c, r.style(), names_[i], row + pos64(i) + part.dx64, px(tok::page_pivotBaseline) + part.dy, rgb,
+        ok = f.draw(c, r.style(), names_[(size_t)i], x64, px(tok::page_pivotBaseline) + part.dy, rgb,
                     alpha256(la)) &&
              ok;
     }
@@ -300,6 +351,18 @@ int Chrome::strip_travel(int layout, int from) const
     return std::max({travel(layout - 1, layout), travel(layout + 1, layout), travel(from, layout)});
 }
 
+int Chrome::strip_travel_at(int layout, int fslot) const
+{
+    int n = pivots();
+    if (n <= 1)
+        return 0;
+    int t1 = (std::abs(slot_pos64(-1, layout)) + 63) >> 6;
+    int t2 = (std::abs(slot_pos64(1, layout)) + 63) >> 6;
+    int t3 = fslot != 0 ? (std::abs(slot_pos64(fslot, layout)) + 63) >> 6 : 0;
+    int floor = px(tok::motion_pivotInX);
+    return std::max({t1, t2, t3, floor});
+}
+
 int Chrome::strip_h_max()
 {
     int p = 0;
@@ -312,9 +375,12 @@ int Chrome::strip_labels(int layout, int travel, StripLabel* out, int cap) const
 {
     static_assert(tok::motion_pivotLabel == 0 && tok::motion_pivotHeaderParallax == 0,
                   "a strip holds one style a label and the header holds its pen through a switch");
-    int n = 0, x = 0, row = 0, base = px(tok::page_pivotBaseline);
-    for (int i = 0; i < pivots() && n < cap; i++) {
-        int k = i == layout ? 1 : 0, x64 = rest_row64(layout) + pos64(i, layout);
+    int np = pivots(), count = 0, x = 0, row = 0, base = px(tok::page_pivotBaseline);
+    int edge = to64(tok::hubEdge);
+    for (int s = -(np - 1), x64 = edge + slot_pos64(s, layout); s < np && count < cap;
+         x64 += slot_gap64(s, layout), s++) {
+        int i = ((layout + s) % np + np) % np;
+        int k = s == 0 ? 1 : 0;
         Rect sc{((x64 + ink_[k][(size_t)i].first) >> 6) - 1, base - band_[k][0],
                 ((x64 + ink_[k][(size_t)i].second + 63) >> 6) + 1, base + band_[k][1]};
         if (sc.x1 <= -travel || sc.x0 >= kPortraitW + travel)
@@ -324,7 +390,7 @@ int Chrome::strip_labels(int layout, int travel, StripLabel* out, int cap) const
             row++;
             x = 0;
         }
-        StripLabel& l = out[n++];
+        StripLabel& l = out[count++];
         l.i = i;
         l.row = row;
         l.x64 = x64;
@@ -333,7 +399,7 @@ int Chrome::strip_labels(int layout, int travel, StripLabel* out, int cap) const
         l.strip = Rect{x, 0, x + w, sc.y1 - sc.y0};
         x += w + 2;
     }
-    return n;
+    return count;
 }
 
 int Chrome::strip_rows(int layout, int travel) const

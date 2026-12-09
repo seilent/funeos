@@ -14512,9 +14512,13 @@ int main(int argc, char** argv)
                     struct stat st;
                     if (stat(at.c_str(), &st) != 0) {
                         if (errno == ENOENT)
-                            persist.write(at, std::move(f.second));
+                            persist.write(at, std::move(f.second), "", 0644, WriteForm::Synced);
                         else
                             fprintf(stderr, "funeos: %s did not read: %s\n", at.c_str(), strerror(errno));
+                        continue;
+                    }
+                    if (st.st_size == 0) {
+                        persist.write(at, std::move(f.second), "", 0644, WriteForm::Synced);
                         continue;
                     }
                     if ((size_t)st.st_size == f.second.size()) {
@@ -14529,7 +14533,7 @@ int main(int argc, char** argv)
                             continue;
                     }
                     if (f.first == kSetupFiles[2])
-                        persist.write(at, std::move(f.second));
+                        persist.write(at, std::move(f.second), "", 0644, WriteForm::Synced);
                     else
                         kept += (kept.empty() ? "" : ", ") + f.first;
                 }

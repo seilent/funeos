@@ -411,6 +411,7 @@ private:
     bool part_node(const std::string& disk, unsigned* maj, unsigned* min) const;
     bool mount_dev(unsigned* maj, unsigned* min) const;
     DevMatch dev_match(const std::string& disk) const;
+    bool is_child_as(pid_t pid, const char* bin, const std::string& want, const std::string& part) const;
     bool is_child(pid_t pid, const char* bin, const std::string& part) const;
     pid_t find_child(const char* bin, const std::string& part) const;
     bool is_mkfs(pid_t pid, const std::string& part) const

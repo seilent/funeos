@@ -48,6 +48,43 @@ std::string link_of(const std::string& p)
     return std::string(buf, (size_t)n);
 }
 
+std::string at_text(int dir, const char* name, size_t cap)
+{
+    int fd = ::openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        return "";
+    std::string out(cap, '\0');
+    ssize_t n = ::read(fd, &out[0], cap);
+    ::close(fd);
+    out.resize(n > 0 ? (size_t)n : 0);
+    return out;
+}
+
+std::string real_of(const char* bin)
+{
+    char* real = realpath(bin, nullptr);
+    std::string out = real ? real : "";
+    free(real);
+    return out;
+}
+
+std::string proc_cmdline(const std::string& proc, pid_t pid, const std::string& want)
+{
+    if (pid <= 0 || want.empty())
+        return "";
+    int dir = ::open((proc + "/" + std::to_string(pid)).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir < 0)
+        return "";
+    std::string out;
+    char exe[4096];
+    ssize_t n = ::readlinkat(dir, "exe", exe, sizeof exe - 1);
+    if (n > 0 && std::string(exe, (size_t)n) == want &&
+        ("\n" + at_text(dir, "status", 4096)).find("\nUid:\t0\t0\t0\t0\n") != std::string::npos)
+        out = at_text(dir, "cmdline", 65536);
+    ::close(dir);
+    return out;
+}
+
 std::string dev_path(const std::string& name) { return std::string(board::kBlockDir) + "/" + name; }
 
 bool on_card_host(const std::string& block, const std::string& name)
@@ -2594,11 +2631,9 @@ void SdMachine::retry()
     check();
 }
 
-bool SdMachine::is_child(pid_t pid, const char* bin, const std::string& part) const
+bool SdMachine::is_child_as(pid_t pid, const char* bin, const std::string& want, const std::string& part) const
 {
-    if (pid <= 0)
-        return false;
-    std::string c = read_small(p_.proc + "/" + std::to_string(pid) + "/cmdline");
+    std::string c = proc_cmdline(p_.proc, pid, want);
     if (c.compare(0, strlen(bin) + 1, bin, strlen(bin) + 1) != 0)
         return false;
     if (strcmp(bin, kFatck) == 0 && c.find(std::string("\0--repair\0", 10)) != std::string::npos)
@@ -2606,12 +2641,18 @@ bool SdMachine::is_child(pid_t pid, const char* bin, const std::string& part) co
     return part.empty() || c.find(std::string(1, '\0') + part + std::string(1, '\0')) != std::string::npos;
 }
 
+bool SdMachine::is_child(pid_t pid, const char* bin, const std::string& part) const
+{
+    return is_child_as(pid, bin, real_of(bin), part);
+}
+
 pid_t SdMachine::find_child(const char* bin, const std::string& part) const
 {
     pid_t hit = 0;
+    std::string want = real_of(bin);
     if (DIR* d = opendir(p_.proc.c_str())) {
         while (dirent* e = readdir(d))
-            if (numeric(e->d_name) && is_child((pid_t)atoi(e->d_name), bin, part)) {
+            if (numeric(e->d_name) && is_child_as((pid_t)atoi(e->d_name), bin, want, part)) {
                 hit = (pid_t)atoi(e->d_name);
                 break;
             }
@@ -3605,9 +3646,7 @@ bool SdMachine::pend_has(const FatVolume& v) const
 
 bool SdMachine::fix_child(pid_t pid) const
 {
-    if (pid <= 0)
-        return false;
-    std::string c = read_small(p_.proc + "/" + std::to_string(pid) + "/cmdline");
+    std::string c = proc_cmdline(p_.proc, pid, real_of(kFatck));
     return c.compare(0, sizeof kFatck, kFatck, sizeof kFatck) == 0 &&
            c.find(std::string("\0--repair\0", 10)) != std::string::npos;
 }

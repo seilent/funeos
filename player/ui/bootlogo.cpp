@@ -148,7 +148,7 @@ bool App::boot_event(const Event& e, int64_t now)
         break;
     case Ev::TouchUp:
         if (std::exchange(boot_down_, false))
-            open_dialog(DialogKind::BootLogo, "use as boot logo?", {"keep", "cancel"}, 0, now);
+            open_dialog(DialogKind::BootLogo, "use as boot logo?", {kYes, kNo}, 1, now);
         break;
     case Ev::Play:
     case Ev::KnobSelect:

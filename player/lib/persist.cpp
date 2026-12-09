@@ -184,8 +184,6 @@ dev_t fs_dev(const std::string& path)
     return 0;
 }
 
-constexpr unsigned kNoReplace = 1;
-
 bool same_inode(const struct stat& a, const struct stat& b) { return a.st_dev == b.st_dev && a.st_ino == b.st_ino; }
 
 }
@@ -212,7 +210,7 @@ int rename_list(int dir, const char* from, const char* to, bool noreplace)
 {
     if (!noreplace)
         return ::renameat(dir, from, dir, to);
-    if (syscall(SYS_renameat2, dir, from, dir, to, kNoReplace) == 0)
+    if (renameat_noreplace(dir, from, dir, to) == 0)
         return 0;
     return errno == EINVAL || errno == ENOSYS || errno == EOPNOTSUPP ? rename_excl(dir, from, to) : -1;
 }

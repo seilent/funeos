@@ -12423,6 +12423,10 @@ int main(int argc, char** argv)
     static RealOps ops;
     std::unique_ptr<Sys> sys;
     if (sys_on) {
+        if (int cardfw_run = cardfw_run_open(); cardfw_run >= 0) {
+            cardfw_lock_sweep(cardfw_run);
+            ::close(cardfw_run);
+        }
         sys = std::make_unique<Sys>(env("FUNEOS_SYS_ROOT", ""), dirs.run, dev_dir, dirs.data, ops, rd);
         if (!sys->sd().io().ok()) {
             fprintf(stderr, "funeos: sd io thread not started: %s\n", sys->sd().io().error().c_str());

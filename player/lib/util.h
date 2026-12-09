@@ -48,6 +48,9 @@ inline ssize_t pwrite_at(int fd, const void* p, size_t n, off_t at)
 
 bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap, int flags = 0);
 std::string read_small(const std::string& path);
+std::string lock_pid(int dirfd, const std::string& path);
+constexpr unsigned kRenameNoReplace = 1;
+int renameat_noreplace(int from_dir, const char* from, int to_dir, const char* to);
 std::string read_mark(const std::string& path);
 int read_or_tmp(const std::string& path, std::vector<uint8_t>& out, size_t cap);
 unsigned leftovers(const std::string& path);

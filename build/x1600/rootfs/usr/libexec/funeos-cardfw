@@ -163,39 +163,100 @@ sweep() {
 
 unlock() {
     [ $locked = 1 ] || return 0
-    [ "$(cat "$lk/pid" 2> /dev/null)" = $$ ] && rm -rf "${lk:?}"
+    [ "$(lockpid "$lk")" = $$ ] && rm -rf "${lk:?}"
     locked=0
+}
+
+rootdir() {
+    [ -d "$1" ] && [ ! -L "$1" ] && [ "$(find "$1" -maxdepth 0 -type d -user 0 2> /dev/null)" = "$1" ]
+}
+
+lock_clear() {
+    local f=$1 a
+    [ -e "$f" ] || [ -L "$f" ] || return 0
+    if [ -L "$f" ] || [ ! -d "$f" ]; then
+        rm -f "$f" && say "lock ${f##*/} was not a directory, removed"
+        return
+    fi
+    rootdir "$f" && return 0
+    rootdir "$t" || { say "run dir $t missing, lock ${f##*/} not cleared"; return 1; }
+    a=$t/${f##*/}.foreign.$$
+    mv "$f" "$a" 2> /dev/null || { say "lock ${f##*/} is not owned by root, not moved to ${a##*/}"; return 1; }
+    say "lock ${f##*/} was not owned by root, moved to ${a##*/}"
+}
+
+lockpid() {
+    [ ! -L "$1" ] && (cd "$1" 2> /dev/null && [ "$(find . -maxdepth 0 -type d -user 0 2> /dev/null)" = . ] &&
+        [ -f pid ] && [ ! -L pid ] && head -c 24 pid) 2> /dev/null
+}
+
+gate() {
+    local g=$t/${lk##*/}.gate um i=0
+    rootdir "$t" || { say "run dir $t missing, lock ${lk##*/} not taken"; return 1; }
+    um=$(umask)
+    umask 077
+    command exec 8> "$g" || { umask "$um"; say "lock gate ${g##*/} not opened"; return 1; }
+    umask "$um"
+    while ! flock -n 8; do
+        i=$((i + 1))
+        [ $i -lt 5 ] || { command exec 8>&-; say "lock gate ${g##*/} busy"; return 1; }
+        sleep 1
+    done
+}
+
+ungate() {
+    command exec 8>&-
 }
 
 lock() {
     local i=0 p q s
     [ $locked = 0 ] || return 0
     while :; do
+        gate || return 1
+        lock_clear "$lk" || { ungate; return 1; }
         if mkdir "$lk" 2> /dev/null; then
             if echo $$ > "$lk/pid.$$" && mv -f "$lk/pid.$$" "$lk/pid"; then
                 locked=1
+                ungate
                 sweep
                 return 0
             fi
             rm -rf "${lk:?}"
+            ungate
             say "card writer lock not written"
             return 1
         fi
-        p=$(cat "$lk/pid" 2> /dev/null)
+        if ! rootdir "$lk"; then
+            ungate
+            i=$((i + 1))
+            [ $i -lt "$wait_s" ] || { say "card writer lock not owned by root"; return 1; }
+            continue
+        fi
+        p=$(lockpid "$lk")
         if [ -z "$p" ] && [ -z "$(find "$lk" -maxdepth 0 -mmin +1 2> /dev/null)" ]; then
             [ -z "$(find "$lk" -maxdepth 0 -mmin -0 2> /dev/null)" ] || touch -c "$lk" 2> /dev/null
         elif ! live "$p"; then
-            s=$lk.stale.$$
+            s=$t/${lk##*/}.stale.$$.$i
             if mv "$lk" "$s" 2> /dev/null; then
-                q=$(cat "$s/pid" 2> /dev/null)
+                q=$(lockpid "$s")
                 if [ "$q" = "$p" ]; then
+                    if ! rootdir "$s"; then
+                        mv "$s" "$t/${lk##*/}.foreign.$$.s" 2> /dev/null
+                        ungate
+                        say "stale lock ${lk##*/} is not owned by root, moved aside"
+                        return 1
+                    fi
                     rm -rf "${s:?}"
-                    say "stale card writer lock of ${p:-no pid} removed"
+                    case $p in
+                        '' | *[!0-9]*) say "stale card writer lock of no pid removed" ;;
+                        *) say "stale card writer lock of $p removed" ;;
+                    esac
                     continue
                 fi
                 [ -e "$lk" ] || mv "$s" "$lk"
             fi
         fi
+        ungate
         if [ $i -ge "$wait_s" ]; then
             say "card writer lock held by ${p:-no pid}"
             return 1
@@ -1909,9 +1970,12 @@ unit_light() {
     else
         echo "marker none"
     fi
-    x=$(cat "$lk/pid" 2> /dev/null)
-    if [ ! -d "$lk" ]; then
+    x=
+    ! rootdir "$lk" || x=$(lockpid "$lk")
+    if [ ! -e "$lk" ] && [ ! -L "$lk" ]; then
         echo "cardlock none"
+    elif ! rootdir "$lk"; then
+        echo "cardlock foreign"
     elif live "$x"; then
         echo "cardlock $x"
     else

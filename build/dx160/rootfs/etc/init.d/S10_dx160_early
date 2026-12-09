@@ -183,6 +183,7 @@ pstore() {
 }
 
 start() {
+    mkdir -m 755 "$r/tmp/funeos" 2> /dev/null
     bounded_run 10 say /dev/null : "$r/sbin/hwclock" -s -u
     data
     pstore

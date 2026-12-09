@@ -57,9 +57,28 @@ live() {
     return 1
 }
 
-lock() {
-    local p q s
+rootdir() {
+    [ -d "$1" ] && [ ! -L "$1" ] && [ "$(find "$1" -maxdepth 0 -type d -user 0 2> /dev/null)" = "$1" ]
+}
+
+lock_clear() {
+    local f=$1 a
+    [ -e "$f" ] || [ -L "$f" ] || return 0
+    if [ -L "$f" ] || [ ! -d "$f" ]; then
+        rm -f "$f" && say "lock ${f##*/} was not a directory, removed"
+        return
+    fi
+    rootdir "$f" && return 0
+    rootdir "$t" || { say "run dir $t missing, lock ${f##*/} not cleared"; return 1; }
+    a=$t/${f##*/}.foreign.$$
+    mv "$f" "$a" 2> /dev/null || { say "lock ${f##*/} is not owned by root, not moved to ${a##*/}"; return 1; }
+    say "lock ${f##*/} was not owned by root, moved to ${a##*/}"
+}
+
+lock_gated() {
+    local p q s n=0
     [ $locked = 0 ] || return 0
+    lock_clear "$lk" || return 1
     while true; do
         if mkdir "$lk" 2> /dev/null; then
             if echo $$ > "$lk/pid.$$" && mv -f "$lk/pid.$$" "$lk/pid"; then
@@ -70,7 +89,13 @@ lock() {
             say "data dir lock not written"
             return 1
         fi
-        p=$(cat "$lk/pid" 2> /dev/null)
+        if ! rootdir "$lk"; then
+            lock_clear "$lk" || return 1
+            n=$((n + 1))
+            [ $n -lt 30 ] || { say "data dir lock not owned by root"; return 1; }
+            continue
+        fi
+        p=$(lockpid "$lk")
         if [ -z "$p" ] && [ -z "$(find "$lk" -maxdepth 0 -mmin +1 2> /dev/null)" ]; then
             [ -z "$(find "$lk" -maxdepth 0 -mmin -0 2> /dev/null)" ] || touch -c "$lk" 2> /dev/null
             say "data dir busy"
@@ -80,22 +105,59 @@ lock() {
             say "data dir busy, held by $p"
             return 1
         fi
-        s=$lk.stale.$$
+        s=$t/${lk##*/}.stale.$$.$n
         mv "$lk" "$s" 2> /dev/null || { say "data dir busy"; return 1; }
-        q=$(cat "$s/pid" 2> /dev/null)
+        q=$(lockpid "$s")
         if [ "$q" != "$p" ]; then
             none "$lk" && mv "$s" "$lk"
             say "data dir busy"
             return 1
         fi
+        if ! rootdir "$s"; then
+            mv "$s" "$t/${lk##*/}.foreign.$$.s" 2> /dev/null
+            say "stale lock ${lk##*/} is not owned by root, moved aside"
+            return 1
+        fi
         rm -rf "${s:?}"
-        say "stale data dir lock of ${p:-no pid} removed"
+        case $p in
+            '' | *[!0-9]*) say "stale data dir lock of no pid removed" ;;
+            *) say "stale data dir lock of $p removed" ;;
+        esac
     done
+}
+
+lockpid() {
+    [ ! -L "$1" ] && (cd "$1" 2> /dev/null && [ "$(find . -maxdepth 0 -type d -user 0 2> /dev/null)" = . ] &&
+        [ -f pid ] && [ ! -L pid ] && head -c 24 pid) 2> /dev/null
+}
+
+gate() {
+    local g=$t/${lk##*/}.gate um i=0
+    rootdir "$t" || { say "run dir $t missing, lock ${lk##*/} not taken"; return 1; }
+    um=$(umask)
+    umask 077
+    command exec 8> "$g" || { umask "$um"; say "lock gate ${g##*/} not opened"; return 1; }
+    umask "$um"
+    while ! flock -n 8; do
+        i=$((i + 1))
+        [ $i -lt 5 ] || { command exec 8>&-; say "lock gate ${g##*/} busy"; return 1; }
+        sleep 1
+    done
+}
+
+lock() {
+    local rc
+    [ $locked = 0 ] || return 0
+    gate || return 1
+    lock_gated
+    rc=$?
+    command exec 8>&-
+    return $rc
 }
 
 unlock() {
     [ $locked = 1 ] || return 0
-    [ "$(cat "$lk/pid" 2> /dev/null)" = $$ ] && rm -rf "${lk:?}"
+    [ "$(lockpid "$lk")" = $$ ] && rm -rf "${lk:?}"
     locked=0
 }
 

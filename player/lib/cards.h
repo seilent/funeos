@@ -47,6 +47,16 @@ uint64_t cards_need(const std::string& data_dir);
 uint64_t slot_reserve(const std::string& data_dir, bool pkg);
 uint64_t card_floor(const std::string& data_dir, const std::string& dir, uint64_t floor, uint64_t margin, bool pkg);
 bool web_cardfw_held(const std::string& lock = kWebCardfwLock, const std::string& proc = "/proc");
+std::string cardfw_run_dir();
+int cardfw_run_open();
+std::string cardfw_aside_name(const std::string& lock, const char* kind);
+int cardfw_lock_gate(int run, const std::string& lock);
+bool cardfw_lock_rm(int dirfd, const std::string& name, bool own);
+bool cardfw_lock_gone(int dirfd, const std::string& name);
+bool cardfw_lock_root(const std::string& lock);
+bool cardfw_put_back(int run, const std::string& aside, const std::string& lock);
+bool cardfw_lock_clear(const std::string& lock, int run);
+void cardfw_lock_sweep(int run);
 
 class CardStore {
 public:

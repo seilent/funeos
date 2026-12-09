@@ -2648,54 +2648,62 @@ bool sent_read(const std::string& root, std::string& name, std::string& md5)
            name.compare(name.size() - 4, 4, ".upt") == 0 && fw_name_ok(name) && lower_hex32(md5);
 }
 
-void lock_rm(const std::string& dir)
+bool card_lock_gated(const std::string& lk, int run)
 {
-    if (DIR* d = opendir(dir.c_str())) {
-        while (dirent* e = readdir(d))
-            if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0)
-                unlink((dir + "/" + e->d_name).c_str());
-        closedir(d);
-    }
-    rmdir(dir.c_str());
-}
-
-bool card_lock()
-{
-    std::string lk = kWebCardfwLock, me = std::to_string(getpid()), line = me + "\n";
-    for (int i = 0; i < 2; i++) {
+    std::string me = std::to_string(getpid()), line = me + "\n";
+    for (int i = 0; i < 4; i++) {
+        if (!cardfw_lock_clear(lk, run))
+            return false;
         if (mkdir(lk.c_str(), 0755) == 0) {
             if (write_atomic(lk + "/pid", line.data(), line.size(), lk + "/pid." + me))
                 return true;
-            lock_rm(lk);
+            cardfw_lock_rm(AT_FDCWD, lk, true);
             fprintf(stderr, "funeos: card writer lock not written\n");
             return false;
         }
         if (errno != EEXIST)
             return false;
-        std::string p = trim(read_small(lk + "/pid"));
+        if (!cardfw_lock_root(lk))
+            continue;
+        std::string p = lock_pid(AT_FDCWD, lk);
         struct stat st;
         if (web_cardfw_held(lk) ||
             (p.empty() && (lstat(lk.c_str(), &st) != 0 || (int64_t)st.st_mtime > (int64_t)time(nullptr) - 120)))
             return false;
-        std::string s = lk + ".stale." + me;
-        if (rename(lk.c_str(), s.c_str()) != 0)
+        std::string s = cardfw_aside_name(lk, "stale");
+        if (renameat(AT_FDCWD, lk.c_str(), run, s.c_str()) != 0)
             return false;
-        if (trim(read_small(s + "/pid")) != p) {
-            if (lstat(lk.c_str(), &st) != 0)
-                rename(s.c_str(), lk.c_str());
+        if (lock_pid(run, s) != p) {
+            cardfw_put_back(run, s, lk);
             return false;
         }
-        lock_rm(s);
-        fprintf(stderr, "funeos: stale card writer lock of %s removed\n", p.empty() ? "no pid" : p.c_str());
+        bool gone = cardfw_lock_gone(run, s);
+        bool digits = !p.empty() && p.find_first_not_of("0123456789") == std::string::npos;
+        fprintf(stderr, "funeos: stale card writer lock of %s %s\n", digits ? p.c_str() : "no pid",
+                gone ? "removed" : "moved aside");
     }
     return false;
+}
+
+bool card_lock()
+{
+    std::string lk = kWebCardfwLock;
+    int run = cardfw_run_open();
+    if (run < 0)
+        return false;
+    int gate = cardfw_lock_gate(run, lk);
+    bool ok = gate >= 0 && card_lock_gated(lk, run);
+    if (gate >= 0)
+        ::close(gate);
+    ::close(run);
+    return ok;
 }
 
 void card_unlock()
 {
     std::string lk = kWebCardfwLock;
-    if (trim(read_small(lk + "/pid")) == std::to_string(getpid()))
-        lock_rm(lk);
+    if (lock_pid(AT_FDCWD, lk) == std::to_string(getpid()))
+        cardfw_lock_rm(AT_FDCWD, lk, true);
 }
 
 bool cardfw_counts()

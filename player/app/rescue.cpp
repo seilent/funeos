@@ -445,9 +445,12 @@ DataState read_data(const RescueEnv& e, pid_t own_group)
         if (w.size() >= 2 && w[1] == e.data_mount)
             s.mounted = true;
     }
-    std::string lk = e.root + "/tmp/funeos-datafw.lock", pid = trim(read_small(lk + "/pid"));
+    std::string lk = e.root + "/tmp/funeos-datafw.lock", pid;
     struct stat ls {};
-    if (pid.empty() && lstat(lk.c_str(), &ls) == 0 && S_ISDIR(ls.st_mode)) {
+    bool lk_dir = lstat(lk.c_str(), &ls) == 0 && S_ISDIR(ls.st_mode) && ls.st_uid == 0;
+    if (lk_dir)
+        pid = lock_pid(AT_FDCWD, lk);
+    if (pid.empty() && lk_dir) {
         time_t now = time(nullptr);
         if (ls.st_mtime > now || now - ls.st_mtime < 120)
             s.held = true;

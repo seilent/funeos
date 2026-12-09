@@ -412,6 +412,32 @@ std::string read_small(const std::string& path)
     return s;
 }
 
+int renameat_noreplace(int from_dir, const char* from, int to_dir, const char* to)
+{
+    return syscall(SYS_renameat2, from_dir, from, to_dir, to, kRenameNoReplace) == 0 ? 0 : -1;
+}
+
+std::string lock_pid(int dirfd, const std::string& path)
+{
+    int d = ::openat(dirfd, path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (d < 0)
+        return "";
+    struct stat st;
+    std::string out;
+    if (fstat(d, &st) == 0 && st.st_uid == 0) {
+        int f = ::openat(d, "pid", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        if (f >= 0) {
+            char buf[24];
+            ssize_t n = fstat(f, &st) == 0 && S_ISREG(st.st_mode) ? read(f, buf, sizeof buf) : -1;
+            if (n > 0)
+                out = trim(std::string(buf, (size_t)n));
+            ::close(f);
+        }
+    }
+    ::close(d);
+    return out;
+}
+
 std::string read_mark(const std::string& path)
 {
     struct stat st;

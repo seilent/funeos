@@ -27,6 +27,8 @@ constexpr size_t kSlotCost = kSlotPages == kSlotBytes ? kSlotBytes + 64 : kSlotP
 
 inline void publish(const TileCache* t, size_t bytes) { mem::set(t, mem::Class::Tiles, board::kMem.tiles, bytes); }
 
+uint64_t svc_art_id(const std::string& id, const std::string& ref) { return hash64("svc\n" + id + "\n" + ref); }
+
 inline void drawn(int got)
 {
     if (got > 0) {
@@ -267,6 +269,24 @@ const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64
     if (cover)
         *cover = it == map_.end() ? CoverTile::Wait : it->second.ok ? CoverTile::Ready : CoverTile::None;
     return it != map_.end() && it->second.ok ? &it->second.img : nullptr;
+}
+
+CoverTile TileCache::service_cover(const std::string& id, const std::string& ref, int px, uint32_t* gen)
+{
+    SvcArtFile f;
+    SvcArtState st = !svc_art_ || ref.empty() ? SvcArtState::Missed : svc_art_->peek(id, ref, f);
+    if (gen)
+        *gen = 0;
+    if (st != SvcArtState::Ready)
+        return st == SvcArtState::Missed ? CoverTile::None : CoverTile::Wait;
+    ArtSource s;
+    s.id = svc_art_id(id, ref);
+    s.mtime = f.mtime;
+    s.size = f.size;
+    auto it = map_.find(key(s, px));
+    if (gen)
+        *gen = it == map_.end() ? 0 : it->second.gen;
+    return it == map_.end() ? CoverTile::Wait : it->second.ok ? CoverTile::Ready : CoverTile::None;
 }
 
 CoverTile TileCache::album_cover(uint32_t album, int px, uint32_t* gen)
@@ -538,7 +558,7 @@ bool TileCache::svc_ready(const std::string& id, const std::string& ref, int px,
     if (st != SvcArtState::Ready)
         return false;
     out = ArtSource();
-    out.id = hash64("svc\n" + id + "\n" + ref);
+    out.id = svc_art_id(id, ref);
     out.path = f.path;
     out.kind = ArtKind::Jpeg;
     out.mtime = f.mtime;

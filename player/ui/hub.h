@@ -227,6 +227,7 @@ public:
     bool step(int64_t now);
     bool animating(int64_t now) const;
     bool rest_busy(int64_t now);
+    bool content_due(int64_t now) const { return dirty_ || retry_ || scan_stale(now); }
     bool press_served(int64_t now);
     bool search_row(int r) const { return query_row(r); }
     void press_rows(int64_t now, HeldRows& out) const;
@@ -236,6 +237,7 @@ public:
     void glow_holes(std::vector<Rect>& out);
     Rect focus_box(int row, int col);
     uint32_t animating_why(int64_t now) const;
+    ArtCells& art_cells() { return art_cells_; }
     int64_t drawn_at() const { return drawn_at_; }
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;
@@ -341,12 +343,7 @@ public:
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const;
     bool target(Kind& k, uint32_t& index) const;
     bool grid_tile(Rect& r, uint32_t& album, fx& press, int64_t now);
-    void hide_tile(uint32_t album)
-    {
-        if (album != hidden_)
-            dirty_ = true;
-        hidden_ = album;
-    }
+    void hide_tile(uint32_t album) { hidden_ = album; }
     void prewarm(int64_t now);
 
 private:
@@ -360,6 +357,7 @@ private:
                        uint32_t hidden);
     std::vector<GlowRec> glows_;
     std::vector<Rect> glow_holes_;
+    ArtCells art_cells_;
     bool grid_pivot(int p) const { return p == album_pivot(); }
     const char* grid_name() const
     {

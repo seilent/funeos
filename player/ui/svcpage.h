@@ -224,11 +224,6 @@ public:
     {
         return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now);
     }
-    bool rest_busy(int64_t now) const
-    {
-        return animating(now) || motion_.active(now) || chrome_.moving(now) || !presses_rest(now) ||
-               pane().glow_live(now);
-    }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;

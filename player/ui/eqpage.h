@@ -75,7 +75,12 @@ public:
     bool animating(int64_t now) const;
     bool rest_busy(int64_t now) const
     {
-        return dirty_ || retry_ || motion_.active(now) || chrome().moving(now) || eq_pane().rest_busy(now, drawn_at_);
+        return motion_.active(now) || chrome().moving(now) || eq_pane().rest_busy(now, drawn_at_);
+    }
+    bool content_due(int64_t now) const
+    {
+        (void)now;
+        return dirty_ || retry_ || eq_pane().content_dirty();
     }
     Thumb rest_thumb(int64_t now) { return thumb(now); }
     bool idle(int64_t now) const;

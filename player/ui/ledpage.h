@@ -64,6 +64,11 @@ public:
         step_lit_ = lit;
         hide_whole_ = hide;
     }
+    bool content_due(int64_t now) const
+    {
+        (void)now;
+        return dirty_ || retry_;
+    }
     Thumb rest_thumb(int64_t now) { return thumb(now); }
     void set_twin(bool on) { twin_ = on; }
     void set_rest(bool on)

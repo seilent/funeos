@@ -556,6 +556,9 @@ std::vector<SettingsPage::Shown> SettingsPage::listed(const Prefs& p, const Sett
 
 void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
 {
+    std::vector<SRow> was_rows = scope_ ? rows_ : std::vector<SRow>();
+    std::vector<fx> was_tops = scope_ ? tops_ : std::vector<fx>();
+    int was_row = focus_;
     was_focus_ = -1;
     layouts_++;
     std::vector<SRow> out = listed_rows();
@@ -616,7 +619,18 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         else
             end_edit(false, now);
     }
-    dirty_ = true;
+    auto same = [](const SRow& a, const SRow& b) {
+        return a.key == b.key && a.title == b.title && a.value == b.value && a.read_only == b.read_only &&
+               a.swatch == b.swatch && a.words == b.words && a.lines == b.lines && a.svc == b.svc && a.sub == b.sub &&
+               a.pad == b.pad && a.band == b.band && a.sub_y == b.sub_y && a.height == b.height;
+    };
+    if (!scope_ || dirty_ || rows_.size() != was_rows.size() || tops_ != was_tops) {
+        dirty_ = true;
+        return;
+    }
+    for (size_t i = 0; i < rows_.size(); i++)
+        if (!same(rows_[i], was_rows[i]) || (focus_ != was_row && ((int)i == focus_ || (int)i == was_row)))
+            held_add(rows_due_, band_rect((int)i));
 }
 
 pos64 SettingsPage::overflow() const
@@ -1992,7 +2006,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         return Act::None;
     }
     case Ev::KnobSelect:
-        return activate(now);
+        return act_on(focus_, now);
     case Ev::TouchDown: {
         bool caught = scroll_.grab(e.ms);
         down_ = true;
@@ -2072,11 +2086,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         if (!focusable(down_row_))
             return Act::None;
         ensure_visible(now);
-        bool was = editing_;
-        Act a = activate(now);
-        if (a != Act::None || editing_ != was)
-            dirty_ = glow_.off() || dirty_;
-        return a;
+        return act_on(down_row_, now);
     }
     default:
         return Act::None;
@@ -2148,8 +2158,38 @@ Rect SettingsPage::row_rect(int i, int pad) const
 {
     if (!focusable(i))
         return {};
+    Rect b = band_rect(i);
+    return Rect{b.x0, b.y0 - pad, b.x1, b.y1 + pad};
+}
+
+Rect SettingsPage::band_rect(int i) const
+{
+    if (i < 0 || i >= (int)rows_.size())
+        return {};
     int top = row_px(i), h = px64((pos64)tops_[(size_t)i] + heights_[(size_t)i]) - px64(tops_[(size_t)i]);
-    return Rect{0, top - pad, kPortraitW, top + h + pad};
+    return Rect{0, top, kPortraitW, top + h};
+}
+
+Rect SettingsPage::content_dirt() const
+{
+    if (dirty_)
+        return kScreen;
+    Rect body = content_rect(), r = retry_ ? body : Rect{};
+    for (Rect q : rows_due_)
+        if (!(q = q.intersect(body)).empty())
+            r = r.empty() ? q : r.unite(q);
+    return r;
+}
+
+SettingsPage::Act SettingsPage::act_on(int row, int64_t now)
+{
+    bool was = editing_;
+    scope_ = !dirty_;
+    Act a = activate(now);
+    scope_ = false;
+    if (a != Act::None || editing_ != was)
+        held_add(rows_due_, band_rect(row));
+    return a;
 }
 
 uint64_t SettingsPage::row_stamp(int i) const
@@ -2417,15 +2457,20 @@ void SettingsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 Rect SettingsPage::update(Canvas& c, int64_t now)
 {
     if (dirty_ || press_dirty_) {
+        rows_due_.clear();
         render(c, now, 0, false);
         return kScreen;
     }
     bool content = animating(now) || animating(drawn_at_) || scroll_.pos() != drawn_off_;
     Thumb t = thumb(now);
-    if (!content && t == thumb_)
+    if (!content && t == thumb_ && rows_due_.empty())
         return {};
     retry_ = false;
-    Rect area = content ? content_rect() : thumb_column(t, thumb_).intersect(content_rect());
+    Rect area = content ? content_rect() : t != thumb_ ? thumb_column(t, thumb_).intersect(content_rect()) : Rect{};
+    for (const Rect& q : rows_due_)
+        if (Rect r = q.intersect(content_rect()); !r.empty())
+            area = area.empty() ? r : area.unite(r);
+    rows_due_.clear();
     Rect keep = c.clip();
     c.set_clip(area);
     draw_content(c, now);

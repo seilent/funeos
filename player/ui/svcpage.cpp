@@ -1050,6 +1050,8 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
         const SvcRow* sr = item >= 0 ? feed().row((uint32_t)item) : nullptr;
         CoverTile cover = CoverTile::Wait;
         const Image* img = sr ? tiles_.service(id_, sr->art, tile, SvcArtPrio::Tile, &cover) : nullptr;
+        if (sr && !twin_)
+            art_cells_.push_back({t, tile, 0xFFFFFFFFu, sr->art});
         fx drop = tok::tileCaptionDrop;
         fx pitch = tok::tileCaptionPitch;
         Rect cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
@@ -1083,6 +1085,8 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
     Rect art{x, top, x + side, top + side};
     CoverTile cover = CoverTile::Wait;
     const Image* img = r ? tiles_.service(id_, r->art, side, SvcArtPrio::Tile, &cover) : nullptr;
+    if (r && !twin_)
+        art_cells_.push_back({art, side, 0xFFFFFFFFu, r->art});
     if (!draw_art_tile(c, fonts_, img, r && cover == CoverTile::None, r ? r->title : std::string(), art, 0,
                        role::boxCaptionLib, tok::boxLines >> kFxBits))
         retry_ = true;
@@ -1201,6 +1205,12 @@ bool SvcPage::shows_art(const std::string& id, const std::string& ref) const
 
 void SvcPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
 {
+    if (!twin_) {
+        art_cells_.clear();
+        int ax = px(tok::albumArtX), ay = px(tok::albumArtTop), side = std_px(tok::tileL);
+        if (mode_ == Mode::Album)
+            art_cells_.push_back({Rect{ax, ay, ax + side, ay + side}, side, 0xFFFFFFFFu, art_});
+    }
     if (mode_ == Mode::Hub)
         page_ground(c, content_rect(), ui_scheme());
     draw_rows(c, now, hide_focus);

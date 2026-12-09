@@ -42,10 +42,6 @@ public:
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
     bool in_motion(int64_t now) const override { return DetailPage::in_motion(now) || chrome_.moving(now); }
-    bool rest_busy(int64_t now) const
-    {
-        return animating(now) || !presses_rest(now) || list_.glow_live(now);
-    }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;

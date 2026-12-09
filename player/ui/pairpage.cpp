@@ -163,7 +163,7 @@ void PairPage::start()
 
 void PairPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
 {
-    std::string was = count();
+    std::string was = word_of(count()), said = hint();
     now_ = now;
     lost_ = lost;
     bool shut = m_.window == BtWindow::Companion && m.window != BtWindow::Companion;
@@ -174,7 +174,7 @@ void PairPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
         press_.reset();
     if (shut && m_.companion_phone.empty())
         paired_ = connected_ = false;
-    if (count() != was || bt_seconds(m_, now) != drawn_secs_)
+    if (word_of(count()) != was || hint() != said)
         dirty_ = true;
     refresh_count(now);
 }
@@ -184,10 +184,12 @@ void PairPage::refresh_count(int64_t now)
     std::string v = count();
     if (v == shown_count_)
         return;
-    if (word_of(v) != word_of(shown_count_) && !shown_count_.empty())
-        count_at_ = now;
+    if (word_of(v) != word_of(shown_count_)) {
+        if (!shown_count_.empty())
+            count_at_ = now;
+        dirty_ = true;
+    }
     shown_count_ = v;
-    dirty_ = true;
 }
 
 void PairPage::open(int64_t now, bool ask)
@@ -327,12 +329,27 @@ void PairPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     dirty_ = retry_ || chrome_.moving(now);
 }
 
+Rect PairPage::count_rect() const
+{
+    TextStyle st = role::listCount.style();
+    int base = px(tok::page_countBaseline);
+    return {0, base - fonts_.ascent(st.px), kPortraitW, base + fonts_.descent(st.px)};
+}
+
 Rect PairPage::update(Canvas& c, int64_t now)
 {
     if (!dirty_ && !animating(now))
         return {};
+    if (dirty_ || retry_ || in_motion(now) || in_motion(now_) || word_of(count()) != word_of(shown_count_)) {
+        render(c, now, 0, false);
+        return kScreen;
+    }
+    Rect area = count_rect().unite(pairing_.ring_rect()), bound = c.bound(), keep = c.clip();
+    c.set_bound(area.intersect(bound));
     render(c, now, 0, false);
-    return kScreen;
+    c.set_bound(bound);
+    c.set_clip(keep);
+    return area;
 }
 
 bool PairPage::animating(int64_t now) const
@@ -340,6 +357,11 @@ bool PairPage::animating(int64_t now) const
     if (dirty_ || retry_ || chrome_.moving(now) || now - ring_pulse_ < ms_of(tok::motion_pulse_t4) || press_.stale(now))
         return true;
     return m_.window != BtWindow::None && bt_seconds(m_, now) != drawn_secs_;
+}
+
+bool PairPage::content_due(int64_t now) const
+{
+    return dirty_ || retry_ || (m_.window != BtWindow::None && bt_seconds(m_, now) != drawn_secs_);
 }
 
 bool PairPage::in_motion(int64_t now) const

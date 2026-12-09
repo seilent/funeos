@@ -21,9 +21,9 @@ static_assert(std::size(board::kGlRoutes) == (size_t)board::GlKey::Stale + 1, "a
 
 constexpr int64_t kGpuBeginBytes = ((kGpuBeginMs * 1000000 + kFrameNs - 1) / kFrameNs + 1) * kGpuUpTick;
 
-constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Jump",     "Press",   "NpUnder",
-                                       "NpAhead",  "QpPages",  "Fan",        "BootLogo", "Lock"};
-static_assert(std::size(kWarmByName) == (size_t)WarmBy::Lock + 1, "a log name for every warm set tag");
+constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Jump",     "Press", "NpUnder",
+                                       "NpAhead",  "QpPages",  "Fan",        "BootLogo", "Lock",  "PageArrive"};
+static_assert(std::size(kWarmByName) == (size_t)WarmBy::PageArrive + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait"};
 
 void class_census(int cls, const std::vector<int>& of, const std::vector<int>& owner)

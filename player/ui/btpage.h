@@ -94,8 +94,14 @@ public:
     bool stale(int64_t now) const { return animating(now) || animating(drawn_at_); }
     bool rest_busy(int64_t now) const
     {
-        return stale(now) || !presses_rest(now) || glow_.live(now) || back_glow_.live(now) || phone_glow_.live(now) ||
-               list_.glow_live(now) || phones_list_.glow_live(now) || eq_.press_live(now);
+        return in_motion(now) || in_motion(drawn_at_) || !presses_rest(now) || glow_.live(now) ||
+               back_glow_.live(now) || phone_glow_.live(now) || list_.glow_live(now) || phones_list_.glow_live(now) ||
+               eq_.press_live(now);
+    }
+    bool content_due(int64_t now) const
+    {
+        return dirty_ || retry_ || (pivot_ == Eq && eq_.content_dirty()) ||
+               (pivot_ != Eq && m_.window != BtWindow::None && bt_seconds(m_, now) != drawn_secs_);
     }
     Thumb rest_thumb(int64_t now) { return thumb(now); }
     bool idle(int64_t now) const;
@@ -243,6 +249,7 @@ private:
     Thumb thumb(int64_t now);
     bool text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
     Rect content_rect() const;
+    Rect seconds_rect() const;
 
     Fonts& fonts_;
     GlyphCache& glyphs_;

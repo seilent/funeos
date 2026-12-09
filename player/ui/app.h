@@ -893,18 +893,27 @@ public:
         if (twin_on_)
             twin_owed_bands_ |= lost;
 #endif
-        if (log_info_on())
-            log_info("funeos: art ready hub invalidate at %lld, buffer gens layer0 %u content %u\n", (long long)now_,
-                     layer0_gen_, content_gen_);
-        hub_.invalidate();
-        search_hub_.invalidate();
-        books_hub_.invalidate();
+        if (!rest_owns(PageId::Hub)) {
+            if (log_info_on())
+                log_info("funeos: art ready hub invalidate at %lld, buffer gens layer0 %u content %u\n",
+                         (long long)now_, layer0_gen_, content_gen_);
+            hub_.invalidate();
+        }
+        if (!rest_owns(PageId::Search))
+            search_hub_.invalidate();
+        if (!rest_owns(PageId::Books))
+            books_hub_.invalidate();
         np_.invalidate("art_ready");
-        artist_.invalidate();
-        album_.invalidate();
-        svc_page_.invalidate();
-        svc_artist_.invalidate();
-        svc_album_.invalidate();
+        if (!rest_owns(PageId::Artist))
+            artist_.invalidate();
+        if (!rest_owns(PageId::Album))
+            album_.invalidate();
+        if (!rest_owns(PageId::Service))
+            svc_page_.invalidate();
+        if (!rest_owns(PageId::SvcArtist))
+            svc_artist_.invalidate();
+        if (!rest_owns(PageId::SvcAlbum))
+            svc_album_.invalidate();
         qp_dirty();
         lock_.art_ready();
         lock_under_ = lock_under_ || lock_shown_;
@@ -5446,10 +5455,15 @@ private:
     struct WbRest {
         static constexpr bool kRestFrame = true;
         App& a;
-        bool rest_busy(int64_t now) const
+        bool content_due(int64_t now) const
         {
             (void)now;
             return a.wb_dirty_;
+        }
+        bool rest_busy(int64_t now) const
+        {
+            (void)now;
+            return false;
         }
         Thumb rest_thumb(int64_t now)
         {
@@ -5533,17 +5547,17 @@ private:
     };
     RestSrc rest_src_;
     DamageLog rest_log_;
-    uint32_t rest_ver_ = 1, rest_shown_ = 0, rest_gen_ = 0;
+    uint32_t rest_ver_ = 1, rest_shown_ = 0, rest_gen_ = 0, rest_gens_ = 0;
     PageId rest_id_ = PageId::Np;
     size_t rest_depth_ = 0;
+    uint64_t rest_key_ = 0;
+    int64_t rest_at_ = 0;
     struct ArtStamp {
-        uint32_t rev = 0;
-        pos64 off = 0;
         bool on = false;
-        std::vector<uint64_t> rows;
+        std::vector<std::pair<uint64_t, uint64_t>> cells, was;
     } rest_art_;
     bool rest_flat_ = false, rest_due_ = false, rest_wait_ = false, rest_warm_on_ = false, rest_switch_ = false;
-    bool rest_switch_on_ = false;
+    bool rest_switch_on_ = false, rest_arrive_ = false;
     uint32_t rest_prev_ = 0;
     struct RestLook {
         int rest = -1, row = -1, col = 0;
@@ -5620,15 +5634,28 @@ private:
     bool press_hide(PageId id, int row, Rect box, uint64_t what, const RestLook& look);
     void press_drew(PageId id, int64_t now);
     Painted press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
-    Painted rest_render(Canvas& c, PageId pg, const RestLook& look, int step, bool up, int hide, bool lit = false);
+    Painted rest_render(Canvas& c, PageId pg, const RestLook& look, int step, bool up, int hide, bool lit = false,
+                        int64_t at = -1);
     Rect rest_focus_box(PageId id, ListView& v, int row, int col);
     uint32_t rest_ground_ver() const;
     void rest_bump(Rect r, Rect also = {});
     void rest_drew(Rect r);
     void page_rest(int64_t now);
-    void rest_art();
+    void rest_bind(PageId id, size_t depth, uint64_t key);
+    void rest_arrive(PageId id, int64_t now);
+    bool rest_bound() const;
+    void rest_art(PageId id);
+    ArtCells* page_art(PageId id);
+    bool rest_owns(PageId id) const;
     bool rest_busy(PageId id, int64_t now);
+    bool rest_moving(PageId id, int64_t now);
+    bool rest_change(PageId id, int64_t now);
+    Rect rest_take(PageId id, int64_t now);
     bool rest_stale() const;
+    bool rest_gate() const;
+    bool rest_screen() const;
+    bool rest_draws(int64_t now);
+    bool rest_toast(int64_t now) const { return toast_.moving(now) || toast_drawn_ != toast_.visible(now); }
     Thumb rest_thumb(PageId id, int64_t now);
     Thumb rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv);
     bool rest_frame(int64_t now, Presenter& p, Rect& d);

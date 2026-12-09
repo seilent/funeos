@@ -74,7 +74,15 @@ public:
     Rect update(Canvas& c, int64_t now);
     bool step(int64_t now) { return list_.step(now); }
     bool animating(int64_t now) const;
-    bool rest_busy(int64_t now) const { return animating(now) || !list_.presses().rest(now) || list_.glow_live(now); }
+    bool rest_busy(int64_t now) const
+    {
+        return in_motion(now) || in_motion(drawn_at_) || !list_.presses().rest(now) || list_.glow_live(now);
+    }
+    bool content_due(int64_t now) const
+    {
+        (void)now;
+        return dirty_ || retry_;
+    }
     Thumb rest_thumb(int64_t now) { return thumb(now); }
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;

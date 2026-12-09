@@ -128,6 +128,7 @@ public:
             dirty_ = true;
     }
     bool dirty() const { return dirty_ || press_dirty_; }
+    bool content_dirty() const { return dirty_; }
     void drawn() { dirty_ = press_dirty_ = false; }
     bool editing() const { return editing_; }
     bool stale() const { return store_ && (store_->rev() != rev_ || store_->levels_rev() != levels_rev_); }

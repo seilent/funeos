@@ -237,6 +237,8 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
     Rect art{0, top, side, top + side};
     CoverTile cover = CoverTile::Wait;
     const Image* img = tiles_.get_list(cell.album, side, &list_, now, rank, &cover);
+    if (cell.album != hidden_ && !twin_)
+        art_cells_.push_back({art, side, cell.album, {}});
     bool lit = row == list_.ring_row();
     fx frame = lit ? 0 : list_.press_frame(row, 0, now);
     if (cell.album != hidden_) {
@@ -365,6 +367,8 @@ Rect AlbumColPage::focus_box(int row)
 
 void AlbumColPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
 {
+    if (!twin_)
+        art_cells_.clear();
     ListView& p = list_;
     int n = rows_.count();
     if (n == 0)

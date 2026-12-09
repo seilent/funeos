@@ -1019,6 +1019,8 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         CoverTile cover = CoverTile::Wait;
         const Image* img =
             grid_art(cell, rank >= 0) ? tiles_.get_list(cell.album, tile, &pane, now, rank + i, &cover) : nullptr;
+        if (rank >= 0 && cell.album != hidden && grid_art(cell, true) && !twin_)
+            art_cells_.push_back({t, tile, cell.album, {}});
         if (rank >= 0 && cell.album != hidden) {
             if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t, focused ? px(tok::focus_border) : 0,
                                role::boxCaptionLib, tok::boxLines >> kFxBits))
@@ -1161,6 +1163,8 @@ void Hub::draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& ra
     ListView& pane = panes_[pivot_];
     each_row_thumb(r, [&](uint32_t album, int x, int side) {
         const Image* img = tiles_.get_list(album, side, &pane, now, rank++);
+        if (album != hidden_ && !twin_)
+            art_cells_.push_back({Rect{x, y, x + side, y + side}, side, album, {}});
         if (img && album != hidden_)
             draw_art_tile(c, img, Rect{x, y, x + side, y + side}, 0, z);
     });
@@ -1168,6 +1172,8 @@ void Hub::draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& ra
 
 void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
+    if (!twin_)
+        art_cells_.clear();
     Rect area = content_area();
     Rect edge{0, area.y0 - px(tok::focus_border), kPortraitW, px(content_bottom())};
     Rect keep = c.clip();
@@ -1566,8 +1572,8 @@ bool Hub::rest_busy(int64_t now)
     const ListView& pane = panes_[pivot_];
     bool press = pane.focus_moving(now) || pane.focus_moving(drawn_at_) || pane.press_stale(now) ||
                  pane.press_stale(drawn_at_) || !pane.presses().rest(now) || pane.glow_live(now);
-    return dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || pane.scroll().moving() ||
-           pane.dragging() || (press && !press_served(now));
+    return motion_.active(now) || chrome_.moving(now) || pane.scroll().moving() || pane.dragging() ||
+           (press && !press_served(now));
 }
 
 void Hub::press_rows(int64_t now, HeldRows& out) const

@@ -14,6 +14,13 @@ namespace fd {
 
 struct Coverage;
 using HeldRows = std::vector<Rect>;
+struct ArtCell {
+    Rect r;
+    int px = 0;
+    uint32_t album = 0xFFFFFFFFu;
+    std::string ref;
+};
+using ArtCells = std::vector<ArtCell>;
 void held_add(HeldRows& v, Rect r);
 void held_owe(HeldRows all, const HeldRows& drawn, Rect body, HeldRows& out);
 

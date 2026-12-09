@@ -120,6 +120,7 @@ public:
     const Image* get_list(uint32_t album, int px, const void* pane, int64_t now, int rank, CoverTile* cover = nullptr);
     CoverTile album_cover(uint32_t album, int px, uint32_t* gen = nullptr);
     bool album_source(uint32_t album) { return source(album) != nullptr; }
+    CoverTile service_cover(const std::string& id, const std::string& ref, int px, uint32_t* gen = nullptr);
     void ask(uint32_t album, int px, int rank);
     void keep(const void* pane, const char* name, int64_t now, int64_t offset, bool still);
     void leave(const void* pane);

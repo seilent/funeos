@@ -366,9 +366,15 @@ public:
     {
         bool press = press_stale(now) || focus_fading(now) || focus_fading(drawn_at_) || glow_.live(now) ||
                      back_glow_.live(now) || lit_.on(lit_.row, now);
-        return dirty_ || retry_ || scroll_.moving() || drag_ || motion_.active(now) || motion_.active(drawn_at_) ||
-               chrome_.moving(now) || chrome_.moving(drawn_at_) || (press && !press_served(now));
+        return scroll_.moving() || drag_ || motion_.active(now) || motion_.active(drawn_at_) || chrome_.moving(now) ||
+               chrome_.moving(drawn_at_) || (press && !press_served(now));
     }
+    bool content_due(int64_t now) const
+    {
+        (void)now;
+        return dirty_ || retry_ || !rows_due_.empty();
+    }
+    Rect content_dirt() const;
     bool press_served(int64_t now) const;
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;
@@ -395,6 +401,7 @@ public:
         return fx_lerp(other, focused, focus_mix(row, now));
     }
     Rect row_rect(int i, int pad) const;
+    Rect band_rect(int i) const;
     Rect body() const { return content_rect(); }
     uint32_t gen() const { return layouts_; }
     uint64_t row_stamp(int i) const;
@@ -480,6 +487,7 @@ private:
     void begin_edit(int64_t now, Key k = Key::None);
     void end_edit(bool revert, int64_t now);
     Act activate(int64_t now);
+    Act act_on(int row, int64_t now);
     std::vector<int> codes(Key k) const;
     int get(Key k, const Prefs& p) const;
     void put(Key k, Prefs& p, int v) const;
@@ -542,9 +550,9 @@ private:
     PressGlow glow_, back_glow_;
     bool key_glow_ = false;
     bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false, press_dirty_ = false;
-    bool step_up_ = false, step_lit_ = false;
+    bool step_up_ = false, step_lit_ = false, scope_ = false;
     int rest_row_ = -1, step_row_ = -1;
-    HeldRows rows_drawn_;
+    HeldRows rows_drawn_, rows_due_;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     Thumb thumb_, from_thumb_;

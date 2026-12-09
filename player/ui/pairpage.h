@@ -64,7 +64,8 @@ public:
     bool animating(int64_t now) const;
     bool in_motion(int64_t now) const;
     bool idle(int64_t now) const { return !touch_down_ && !chrome_.moving(now); }
-    bool rest_busy(int64_t now) const { return animating(now) || !press_.rest(now); }
+    bool rest_busy(int64_t now) const { return in_motion(now) || in_motion(now_) || !press_.rest(now); }
+    bool content_due(int64_t now) const;
     Thumb rest_thumb(int64_t now)
     {
         (void)now;
@@ -116,6 +117,7 @@ private:
     void draw_count(Canvas& c);
     void draw_content(Canvas& c, int64_t now);
     Rect content_rect() const;
+    Rect count_rect() const;
 
     Fonts& fonts_;
     GlyphCache& glyphs_;

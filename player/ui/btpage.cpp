@@ -121,7 +121,7 @@ void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
         land_pivot(Phone, now);
     bool shown = phone_.title == was.title && phone_.artist == was.artist && phone_.active == was.active &&
                  phone_.connected == was.connected && m_.window == shown_window_ && m_.switching == shown_switching_ &&
-                 down_ == shown_down_ && bt_seconds(m_, now) == drawn_secs_;
+                 down_ == shown_down_;
     shown_window_ = m_.window;
     shown_switching_ = m_.switching;
     shown_down_ = down_;
@@ -1053,8 +1053,12 @@ Rect BtPage::update(Canvas& c, int64_t now)
     Thumb t = thumb(now);
     if (!content && t == thumb_)
         return {};
+    bool secs = content && !retry_ && !in_motion(now) && !in_motion(drawn_at_) && m_.window != BtWindow::None &&
+                bt_seconds(m_, now) != drawn_secs_;
     retry_ = false;
     Rect area = content ? content_rect() : thumb_column(t, thumb_).intersect(content_rect());
+    if (secs)
+        area = seconds_rect().unite(t == thumb_ ? Rect{} : thumb_column(t, thumb_).intersect(content_rect()));
     Rect keep = c.clip();
     c.set_clip(area);
     page_ground(c, area, ui_scheme());
@@ -1066,6 +1070,21 @@ Rect BtPage::update(Canvas& c, int64_t now)
     drawn_off_ = list_offset();
     dirty_ = retry_;
     return area;
+}
+
+Rect BtPage::seconds_rect() const
+{
+    if (pivot_ == Pairing) {
+        TextStyle st = sz().listCount.style();
+        int base = px(tok::page_contentTop + sz().btStateDrop);
+        Rect state{0, base - fonts_.ascent(st.px), kPortraitW, base + fonts_.descent(st.px)};
+        return state.unite(pairing_.ring_rect());
+    }
+    Rect r;
+    for (int i = list_.first_visible(); pivot_ == Headphones && i <= list_.last_visible() && i < rows_.count(); i++)
+        if (rows_.v[(size_t)i].search)
+            r = r.unite(list_.row_rect(i, 0));
+    return r;
 }
 
 BtPage::Act BtPage::eq_event(const Event& e, int64_t now)

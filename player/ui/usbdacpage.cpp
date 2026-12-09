@@ -433,8 +433,10 @@ void UsbDacPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 
 bool UsbDacPage::shell_busy(int64_t now) const
 {
-    return dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || unavailable(now) != shown_unavailable_;
+    return dirty_ || retry_ || shell_moving(now) || unavailable(now) != shown_unavailable_;
 }
+
+bool UsbDacPage::shell_moving(int64_t now) const { return motion_.active(now) || chrome_.moving(now); }
 
 bool UsbDacPage::press_busy(int64_t now) const
 {
@@ -453,14 +455,15 @@ bool UsbDacPage::animating(int64_t now) const
 bool UsbDacPage::rest_busy(int64_t now) const
 {
     if (pivot_ == Eq)
-        return shell_busy(now) || shell_busy(drawn_at_) || press_busy(now) || press_busy(drawn_at_) ||
+        return shell_moving(now) || shell_moving(drawn_at_) || press_busy(now) || press_busy(drawn_at_) ||
                glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now) ||
                eq_.list().offset() != drawn_off_ || eq_.rest_busy(now, drawn_at_);
     if (pivot_ == Host)
-        return stale(now) || glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now);
+        return in_motion(now) || in_motion(drawn_at_) || glow_.live(now) || back_glow_.live(now) ||
+               lit_.on(lit_.row, now);
     bool press = press_stale(now) || focus_fading(now) || focus_fading(drawn_at_) || glow_.live(now) ||
                  back_glow_.live(now) || lit_.on(lit_.row, now);
-    return shell_busy(now) || shell_busy(drawn_at_) || (press && !press_served(now));
+    return shell_moving(now) || shell_moving(drawn_at_) || (press && !press_served(now));
 }
 
 bool UsbDacPage::press_served(int64_t now) const

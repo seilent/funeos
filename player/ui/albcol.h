@@ -45,7 +45,7 @@ public:
     bool rest_busy(int64_t now) const
     {
         (void)now;
-        return dirty_ || retry_ || list_.scroll().moving() || list_.dragging() || !rows_due_.empty();
+        return list_.scroll().moving() || list_.dragging();
     }
     bool cell_glow(int row, bool focused, fx level, GlowRec& g);
     void glow_holes(std::vector<Rect>& out);
@@ -62,12 +62,7 @@ public:
     bool header_hit(fx x, fx y) const { return album_header_hit(fonts_, x, y, word()); }
     bool books() const { return books_; }
     const char* word() const { return books_ ? "books" : "albums"; }
-    void hide_album(uint32_t album)
-    {
-        if (album != hidden_)
-            dirty_ = true;
-        hidden_ = album;
-    }
+    void hide_album(uint32_t album) { hidden_ = album; }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;

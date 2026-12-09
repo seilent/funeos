@@ -215,7 +215,17 @@ public:
     virtual void reset_presses() { pane().reset_presses(); }
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
+    bool rest_busy(int64_t now) const
+    {
+        return in_motion(now) || in_motion(drawn_at_) || !presses_rest(now) || pane().glow_live(now);
+    }
+    bool content_due(int64_t now) const
+    {
+        (void)now;
+        return dirty_ || retry_ || !rows_due_.empty();
+    }
     Thumb rest_thumb(int64_t now) { return thumb(now); }
+    ArtCells& art_cells() { return art_cells_; }
     DrawMark draw_mark() const { return {thumb_, fade_, drawn_at_, 0, drawn_off_, -1, dirty_, retry_}; }
     void set_draw_mark(const DrawMark& m)
     {
@@ -276,6 +286,7 @@ protected:
     Thumb thumb_, from_thumb_;
     ThumbFade fade_;
     HeldRows rows_drawn_, rows_owed_, rows_due_;
+    ArtCells art_cells_;
     bool rows_drew_ = false;
     bool touch_list_ = false, touch_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
@@ -312,7 +323,6 @@ public:
     {
         return DetailPage::in_motion(now) || motion_.active(now) || chrome_.moving(now);
     }
-    bool rest_busy(int64_t now) const { return animating(now) || motion_.active(now) || chrome_.moving(now); }
     int pivot() const { return pivot_; }
     bool rows_local() const override { return pivot_ == 1; }
     void set_pivot(int p);
@@ -418,8 +428,6 @@ public:
     bool row_target(Kind& k, uint32_t& index) const;
     void hide_tile(uint32_t album, bool ring = false)
     {
-        if (album != hidden_ || ring != hidden_ring_)
-            dirty_ = true;
         hidden_ = album;
         hidden_ring_ = ring;
     }
@@ -529,10 +537,6 @@ public:
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
-    bool rest_busy(int64_t now) const
-    {
-        return animating(now) || !presses_rest(now) || list_.glow_live(now);
-    }
     uint32_t album() const { return album_; }
     uint64_t key() const { return key_; }
     bool book() const { return book_; }
@@ -700,8 +704,7 @@ public:
         const ListView& p = pane();
         bool press = p.focus_moving(now) || p.focus_moving(drawn_at_) || p.press_stale(now) ||
                      p.press_stale(drawn_at_) || !p.presses().rest(now) || p.glow_live(now);
-        return dirty_ || retry_ || p.scroll().moving() || p.dragging() || !rows_due_.empty() ||
-               (press && !press_served(now));
+        return p.scroll().moving() || p.dragging() || (press && !press_served(now));
     }
     bool press_served(int64_t now);
 

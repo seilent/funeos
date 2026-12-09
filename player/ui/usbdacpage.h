@@ -121,6 +121,10 @@ public:
         step_lit_ = lit;
         hide_whole_ = hide;
     }
+    bool content_due(int64_t now) const
+    {
+        return dirty_ || retry_ || unavailable(now) != shown_unavailable_ || (pivot_ == Eq && eq_.content_dirty());
+    }
     Thumb rest_thumb(int64_t now) { return thumb(now); }
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;
@@ -170,6 +174,7 @@ private:
     void build(int64_t now);
     bool unavailable(int64_t now) const;
     bool shell_busy(int64_t now) const;
+    bool shell_moving(int64_t now) const;
     bool press_busy(int64_t now) const;
     fx focus_mix(int row, int64_t now) const;
     void touch_rows(HeldRows& out, int64_t now) const;

@@ -635,6 +635,8 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
     const LibAlbum& a = snap_->album(album);
     CoverTile cover = CoverTile::Wait;
     const Image* img = tiles_.get_list(album, side, &panes_[0], now, rank, &cover);
+    if (album != hidden && !twin_)
+        art_cells_.push_back({art, side, album, {}});
     if (album != hidden) {
         if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, snap_->str(a.title), art, 0, role::boxCaptionLib,
                            tok::boxLines >> kFxBits))
@@ -689,6 +691,8 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
 
 void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
+    if (!twin_)
+        art_cells_.clear();
     ListView& p = pane();
     int n = p.model() ? p.model()->count() : 0;
     if (n == 0)
@@ -1384,6 +1388,9 @@ void AlbumPage::draw_art(Canvas& c)
     const Image* img = art_tile(shown);
     if (!shown)
         return;
+    if (!twin_ && snap_ && album_ < snap_->albums())
+        for (int s : {std_px(kGridTile), std_px(tok::tileL)})
+            art_cells_.push_back({Rect{ax, ay, ax + side, ay + side}, s, album_, {}});
     Rect keep = c.clip();
     c.set_clip(Rect{ax, ay, ax + side, ay + side}.intersect(keep));
     if (!img)
@@ -1817,6 +1824,8 @@ DetailPage::Act AlbumPage::ring_act()
 
 void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
+    if (!twin_)
+        art_cells_.clear();
     {
         prof::Scope ps(prof::AlbHeader);
         if (!bare_ && !draw_album_header(c, fonts_, word()))

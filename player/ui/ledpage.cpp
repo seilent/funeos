@@ -161,7 +161,7 @@ bool LedPage::rest_busy(int64_t now) const
 {
     bool press = press_stale(now) || list_.focus_moving(now) || list_.focus_moving(drawn_at_) || glow_.live(now) ||
                  back_glow_.live(now) || lit_.on(lit_.row, now);
-    return dirty_ || retry_ || list_.moving() || chrome_.moving(now) || (press && !press_served(now));
+    return list_.moving() || chrome_.moving(now) || (press && !press_served(now));
 }
 
 bool LedPage::press_served(int64_t now) const

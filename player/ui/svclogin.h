@@ -54,10 +54,6 @@ public:
     bool in_motion(int64_t now) const override { return DetailPage::in_motion(now) || chrome_.moving(now); }
     void tick(int64_t now);
     bool idle(int64_t now) const override { return DetailPage::idle(now) && !chrome_.moving(now); }
-    bool rest_busy(int64_t now) const
-    {
-        return animating(now) || !presses_rest(now) || list_.glow_live(now);
-    }
     DrawMark draw_mark() const
     {
         DrawMark m = DetailPage::draw_mark();

@@ -756,9 +756,8 @@ bool EqPane::rest_busy(int64_t now, int64_t drawn_at) const
 {
     bool press = press_stale(now) || list_.focus_moving(now) || list_.focus_moving(drawn_at) || glow_.live(now) ||
                  back_glow_.live(now) || lit_.on(lit_.row, now);
-    return dirty_ || list_.moving() || (enter_at_ >= 0 && !enter_held_) ||
-           (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)) ||
-           (press && !press_served(now));
+    return list_.moving() || (enter_at_ >= 0 && !enter_held_) ||
+           (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)) || (press && !press_served(now));
 }
 
 bool EqPane::press_served(int64_t now) const

@@ -1367,7 +1367,7 @@ bool shot_state(const std::string& name)
          "Nothing on the player was changed.", true, false, true},
         {"dx160-stop-root", Page::Stop, Gate::None, kDX160RootStop, "Nothing on the player was changed."},
         {"dx160-stop-back", Page::Stop, Gate::None,
-         fill(kA30BackFailed, {"the player's resource read back differently", upper_first(kRestoreIbasso)}),
+         fill(kA30BackFailed, {"part of the player's storage read back differently", upper_first(kRestoreIbasso)}),
          kA30StateCut, true},
         {"dx160-stop-boot", Page::Stop, Gate::None, fill(kDX160BootBadCut, {"1.05.162"}), kA30StateCut, true},
         {"dx160-stop-recovery", Page::Stop, Gate::None, fill(kDX160InRecovery, {upper_first(kRestoreIbasso)}),
@@ -1378,11 +1378,16 @@ bool shot_state(const std::string& name)
         {"dx160-stop-release", Page::Stop, Gate::None, fill(kDX160CutRelease, {"v0.6.0"}), kA30StateCut, true,
          true},
         {"dx160-stop-read", Page::Stop, Gate::None,
-         fill(kDX160ReadCut, {"resource", "READ_LBA: the loader answered failed"}), kA30StateCut, true},
+         fill(kDX160ReadCut, {"READ_LBA: the player answered failed"}), kA30StateCut, true},
         {"dx160-stop-maskrom", Page::Stop, Gate::None, kDX160Maskrom, "Nothing on the player was changed."},
         {"dx160-stop-holds", Page::Stop, Gate::None, fill(kDX160Holds, {"iBasso's firmware"}),
          "Nothing on the player was changed.", true},
         {"dx160-stop-logo", Page::Stop, Gate::None, kDX160Logo, "Nothing on the player was changed."},
+        {"dx160-stop-chosen", Page::Stop, Gate::None, kDX160OtherChosen, "Nothing on the player was changed."},
+        {"dx160-stop-boot-update", Page::Stop, Gate::None, fill(kDX160BootBadOverCut, {"1.05.162"}), kA30StateCut,
+         true},
+        {"dx160-stop-bigset", Page::Stop, Gate::None, kDX160SetTooBig, "Nothing on the player was changed.", true,
+         false, true},
     };
     for (const Shot& s : shots) {
         if (name != s.name)

@@ -360,9 +360,10 @@ Flow::Step Flow::dx160_step(const Seen& s)
     if (dx_.left_at && dx_.depart == "loader" && !loader) {
         if (dx_.gone || io_.clock.now_ms() + 1 - dx_.left_at >= kDX160WindowMs) {
             dx_.left_at = 0;
-            return told(Outcome::Failed, "to_loader", kDX160NotLoader, state_name());
+            return told(Outcome::Failed, "to_loader", flow_wrote() ? kDX160NotLoaderCut : kDX160NotLoader,
+                        state_name());
         }
-        wait_line(kToLoader);
+        wait_line(kDX160ToLoader);
         return again(kPollMs);
     }
     if (loader)
@@ -392,12 +393,12 @@ Flow::Step Flow::dx_none(const Seen& s)
         dx_.gone = true;
         bool loader = dx_.depart == "loader";
         if (io_.clock.now_ms() + 1 - dx_.left_at < kDX160WindowMs) {
-            wait_line(loader ? kToLoader : kDX160Restarts);
+            wait_line(loader ? kDX160ToLoader : kDX160Restarts);
             return again(kPollMs);
         }
         dx_.left_at = 0;
-        return told(Outcome::Failed, loader ? "to_loader" : "lost", loader ? kDX160NotLoader : kDX160Lost,
-                    state_name());
+        const char* text = !loader ? kDX160Lost : flow_wrote() ? kDX160NotLoaderCut : kDX160NotLoader;
+        return told(Outcome::Failed, loader ? "to_loader" : "lost", text, state_name());
     }
     if (dx_.on && !bound_) {
         dx_.on = false;
@@ -706,7 +707,7 @@ bool Flow::dx_bind(const Seen& s, Step& w)
     }
     if (!dx_.expect.empty() && dx_.key != dx_.expect) {
         io_.log.line("dx160 the player reads key " + dx_.key + ", the run expects " + dx_.expect);
-        w = told(Outcome::Stopped, "other_unit", kDX160OtherUnit, state_name());
+        w = told(Outcome::Stopped, "other_unit", kDX160OtherChosen, state_name());
         return false;
     }
     std::string k = want_ == "dx160-restore" && !io_.folder.empty() ? unit_line(io_.folder, "key") : "";
@@ -1048,7 +1049,7 @@ Flow::Step Flow::dx_enter(Adb& a, bool android)
                 present(Gate::DX160Loader, kDX160PlayHold);
                 return again(kPollMs);
             }
-            return stop("to_loader", kDX160NotLoader);
+            return stop("to_loader", flow_wrote() ? kDX160NotLoaderCut : kDX160NotLoader);
         }
         lock_owner_.clear();
         a.close();
@@ -1059,7 +1060,7 @@ Flow::Step Flow::dx_enter(Adb& a, bool android)
     gate_ = Gate::None;
     dx_.depart = "loader";
     dx_.gone = false;
-    wait_line(kToLoader);
+    wait_line(kDX160ToLoader);
     return again();
 }
 
@@ -1159,7 +1160,7 @@ bool Flow::dx_open(Rkusb& rk, const Seen& s, Step& w)
     if (!want.empty() && key != want) {
         dx_.reset = false;
         io_.log.line("dx160 the player in loader mode reads key " + key + ", not " + want);
-        w = told(Outcome::Stopped, "other_unit", kDX160OtherUnit, state_name());
+        w = told(Outcome::Stopped, "other_unit", bound_ ? kDX160OtherUnit : kDX160OtherChosen, state_name());
         return false;
     }
     dx_.key = key;
@@ -1180,7 +1181,8 @@ Flow::Step Flow::dx_rk_fail(Rkusb& rk, const RkError& e, const std::string& what
         return cancelled();
     if (rk.cut())
         return told(Outcome::Failed, "lost", fill(kDX160Framing, {rk_error_text(e)}), state_name());
-    return told(Outcome::Stopped, "read", fill(flow_wrote() ? kDX160ReadCut : kA30ReadFailed, {what, rk_error_text(e)}),
+    io_.log.line("dx160 the player's " + what + " did not read: " + rk_error_text(e));
+    return told(Outcome::Stopped, "read", fill(flow_wrote() ? kDX160ReadCut : kDX160ReadFailed, {rk_error_text(e)}),
                 state_name());
 }
 
@@ -1417,7 +1419,7 @@ bool Flow::dx_save(Rkusb& rk, const std::string& dir, const std::vector<std::str
                 drop_set(dir);
                 if (e.ok())
                     io_.log.line("dx160 " + p + " read differently twice at byte " + std::to_string(at));
-                w = e.ok() ? told(Outcome::Stopped, "read_twice", fill(kA30ReadTwice, {p}), state_name())
+                w = e.ok() ? told(Outcome::Stopped, "read_twice", kDX160ReadTwice, state_name())
                            : dx_rk_fail(rk, e, p);
                 return false;
             }
@@ -1557,7 +1559,9 @@ bool Flow::dx_stage(DxStage& st, Step& w)
     why = b ? dx160_boot(dx_.rel, *b, st.boot) : "no boot row";
     if (!why.empty()) {
         io_.log.line("dx160 boot image for " + fw + ": " + why);
-        w = dx_stop("boot_image", fill(flow_wrote() ? kDX160BootBadCut : kDX160BootBad, {fw}));
+        const char* bad = update ? (flow_wrote() ? kDX160BootBadOverCut : kDX160BootBadOver)
+                                 : (flow_wrote() ? kDX160BootBadCut : kDX160BootBad);
+        w = dx_stop("boot_image", fill(bad, {fw}));
         return false;
     }
     why = entry_read(dx_.rel, *dx_.rel.entry("system"), st.system);
@@ -1598,7 +1602,7 @@ DxPut Flow::dx_put(Rkusb& rk, const std::string& step, const std::string& part, 
 {
     int tries = tries_of(j_, part);
     if (tries >= kTries) {
-        why = "writing the player's " + part + " failed " + std::to_string(kTries) + " times";
+        why = "writing part of the player's storage failed " + std::to_string(kTries) + " times";
         return DxPut::Tries;
     }
     if (!j_.add("try", part + " " + std::to_string(tries + 1)))
@@ -1608,7 +1612,7 @@ DxPut Flow::dx_put(Rkusb& rk, const std::string& step, const std::string& part, 
     for (size_t k = 0; k < src.spans.size(); k++) {
         uint64_t off = src.spans[k].first, len = src.spans[k].second;
         if (!src.mem && !file_bytes(src.path, off, len, src.shas[k], buf)) {
-            why = "the saved copy of the player's " + part + " changed since it was checked";
+            why = "part of the backup changed since it was checked";
             return DxPut::Failed;
         }
         const uint8_t* d = src.mem ? src.mem->data() + off : buf.data();
@@ -1621,7 +1625,7 @@ DxPut Flow::dx_put(Rkusb& rk, const std::string& step, const std::string& part, 
         }
         if (e.ok() && memcmp(back.data(), d, (size_t)len) == 0)
             continue;
-        why = e.ok() ? "the player's " + part + " read back differently" : rk_error_text(e);
+        why = e.ok() ? "part of the player's storage read back differently" : rk_error_text(e);
         if (!e.ok() && (rk.cut() || lost())) {
             io_.log.line("dx160 " + step + " " + part + ": " + why);
             return DxPut::Cut;
@@ -1672,7 +1676,7 @@ Flow::Step Flow::dx_forward(Rkusb& rk, DxStage& st, const std::vector<std::strin
         back.erase(std::remove(back.begin(), back.end(), std::string(kUserdata)), back.end());
         back.erase(std::remove(back.begin(), back.end(), std::string("misc")), back.end());
         if (r == DxPut::Tries && back.empty())
-            return told(Outcome::Stopped, "tries", fill(kA30TriesOut, {p, upper_first(io_.ui.restore_ibasso(false))}),
+            return told(Outcome::Stopped, "tries", fill(kDX160TriesOut, {upper_first(io_.ui.restore_ibasso(false))}),
                         state_name());
         if (back.empty())
             return told(Outcome::Failed, "write", fill(kA30WriteNone, {why}), state_name());
@@ -1814,9 +1818,11 @@ Flow::Step Flow::dx_resume(Rkusb& rk)
         return stop("rolled_back", kDX160AsItWas);
     std::vector<uint8_t> m;
     std::string img = path_join(st.dir, "misc.img");
-    if (misc && (!file_bytes(img, 0, part_len("misc", 0), sum_of(st.saved, "misc"), m) || !zeros(m))) {
-        note(kDX160MiscKept);
-        dx_.note = kDX160MiscKept;
+    bool read = misc && file_bytes(img, 0, part_len("misc", 0), sum_of(st.saved, "misc"), m);
+    if (misc && (!read || !zeros(m))) {
+        const char* kept = read ? kDX160MiscKept : kDX160MiscUnread;
+        note(kept);
+        dx_.note = kept;
         misc = false;
     }
     if (formatted && !j_.add("formatted", kUserdata))
@@ -1868,7 +1874,7 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
                         state_name());
         }
         if (image > room)
-            return stop("no_set", kDX160NoSet);
+            return stop("no_set", kDX160SetTooBig);
     }
     if (!j_.add("rehash", "ok"))
         return journal_failed();
@@ -1973,9 +1979,11 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
             if (part == "misc" && sum_of(reads, "misc " + std::to_string(n)) == sum_of(st.saved, "misc"))
                 continue;
             std::string misc = path_join(st.dir, "misc.img");
-            if (part == "misc" && (!file_bytes(misc, 0, n, sum_of(st.saved, "misc"), m) || !zeros(m))) {
-                note(kDX160MiscKept);
-                dx_.note += std::string(dx_.note.empty() ? "" : " ") + kDX160MiscKept;
+            bool read = part == "misc" && file_bytes(misc, 0, n, sum_of(st.saved, "misc"), m);
+            if (part == "misc" && (!read || !zeros(m))) {
+                const char* kept = read ? kDX160MiscKept : kDX160MiscUnread;
+                note(kept);
+                dx_.note += std::string(dx_.note.empty() ? "" : " ") + kept;
                 continue;
             }
             if (part == kUserdata && zeros(head))
@@ -2016,7 +2024,7 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
             return journal_failed();
         io_.log.line("dx160 restore " + todo[i] + ": " + why);
         return told(Outcome::Failed, r == DxPut::Tries ? "tries" : "write",
-                    r == DxPut::Tries ? fill(kA30RestoreTries, {todo[i], upper_first(io_.ui.restore_ibasso(true))})
+                    r == DxPut::Tries ? fill(kDX160RestoreTries, {upper_first(io_.ui.restore_ibasso(true))})
                                       : fill(kDX160RestoreStopped, {why, upper_first(io_.ui.restore_ibasso(true))}),
                     state_name());
     }

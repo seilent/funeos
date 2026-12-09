@@ -239,7 +239,7 @@ const char* rk_status_name(RkStatus s)
     case RkStatus::Status:
         return "CSW status other than 0 or 1";
     case RkStatus::Failed:
-        return "the loader answered failed";
+        return "the player answered failed";
     case RkStatus::Layout:
         return "layout of another form";
     case RkStatus::NotReady:

@@ -357,7 +357,7 @@ private:
         char phase = 'A';
         int step = 0, busy = 0;
         uint32_t call = 0;
-        int64_t lost_at = 0, at = -1, audio_by = -1, held_at = -1;
+        int64_t lost_at = 0, at = -1, audio_by = -1, held_at = -1, yield_at = -1;
     };
     struct RxMem {
         std::set<std::string> refused;
@@ -423,7 +423,7 @@ private:
     void run_send();
     void run_reply(const BtReply& r, int64_t now);
     void run_gap(int64_t now, bool slow);
-    void run_quiet(int64_t now);
+    void run_quiet(int64_t now, bool clash = false);
     void run_done();
     void run_check();
     bool phone_run(Origin o, int64_t now, bool a2dp = false);

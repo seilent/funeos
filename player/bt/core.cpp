@@ -50,6 +50,7 @@ const int64_t kRunGaps[] = {1000, 2000, 4000, 8000};
 const int64_t kRunB = 30000, kRunBJitter = 5000, kRunBEnd = 300000;
 const int64_t kRunC = 120000, kRunCJitter = 20000, kRunEnd = 900000;
 const int kRunBoot = 5, kRunBusy = 3, kRunBond = 3;
+const int64_t kRunYield = 20000;
 const int kKeyAuthP192 = 5, kKeyAuthP256 = 8;
 const char* const kAvrcpTarget = "0000110c-0000-1000-8000-00805f9b34fb";
 const char* const kAvrcpController = "0000110e-0000-1000-8000-00805f9b34fb";
@@ -3241,7 +3242,7 @@ void BtCore::run_reply(const BtReply& r, int64_t now)
         if (msg == "br-connection-page-timeout" || msg == "br-connection-timeout" || msg == "br-connection-unknown")
             run_gap(now, false);
         else
-            run_quiet(now);
+            run_quiet(now, e == "org.bluez.Error.Failed" && msg == "br-connection-create-socket");
         return;
     }
     printf("funeos: bluetooth reconnect %s %c%d %s %s\n", addr, run_.phase, run_.step + 1, e.c_str(), msg.c_str());
@@ -3316,7 +3317,7 @@ void BtCore::run_gap(int64_t now, bool slow)
     set_connecting();
 }
 
-void BtCore::run_quiet(int64_t now)
+void BtCore::run_quiet(int64_t now, bool clash)
 {
     run_.audio_by = -1;
     if (run_.kind != Kind::Phone) {
@@ -3325,14 +3326,25 @@ void BtCore::run_quiet(int64_t now)
     }
     const BtDevice* d = dev(run_.target);
     std::string addr = d && !d->address.empty() ? d->address : run_.target;
-    if (!run_.a2dp && !run_.tried && d && !audio_up("") && !learned(run_.target)) {
+    if (clash && d && d->connected && run_.yield_at < 0) {
+        run_.yield_at = now;
+        run_.tried = false;
+        run_.audio_by = now + kRunYield;
+        log_info("funeos: bluetooth reconnect %s a2dp failed with the link up, waiting %lld ms for the phone\n",
+                 addr.c_str(), (long long)kRunYield);
+        set_connecting();
+        return;
+    }
+    bool off = run_.yield_at >= 0 && (!d || !d->connected);
+    if (!off && !run_.a2dp && !run_.tried && d && !audio_up("") && !learned(run_.target)) {
         log_info("funeos: bluetooth reconnect %s no a2dp from the phone in %lld ms, connecting a2dp\n", addr.c_str(),
                  (long long)kBtAudioWaitMs);
         run_.a2dp = run_.tried = true;
         run_send();
         return;
     }
-    printf("funeos: bluetooth reconnect %s no a2dp in %lld ms, oui %s\n", addr.c_str(), (long long)kBtAudioWaitMs,
+    printf("funeos: bluetooth reconnect %s no a2dp in %lld ms, oui %s\n", addr.c_str(),
+           (long long)(run_.yield_at >= 0 ? now - run_.yield_at : kBtAudioWaitMs),
            d ? d->address.substr(0, 8).c_str() : "");
     if (!d || !candidate(*d)) {
         src_unbook(run_.target);

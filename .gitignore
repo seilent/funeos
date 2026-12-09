@@ -8,6 +8,7 @@ player/bt/out-pb/
 player/mtp/out/
 build/pkg/out/
 build/pkg/adbd/out/
+build/pkg/out-a32/
 build/pkg/out-a64/
 installer/out/
 /out/

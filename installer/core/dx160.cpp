@@ -753,7 +753,8 @@ bool Flow::dx_bind(const Seen& s, Step& w)
         w = journal_failed();
         return false;
     }
-    dx_unit();
+    if (!dx_unit(w))
+        return false;
     dx_.bound = true;
     return true;
 }
@@ -1312,18 +1313,29 @@ void Flow::dx_tick(uint64_t n)
     wait_line(fill(dx_.words, {std::to_string(dx_.done / kMb), std::to_string(std::max(dx_.done, dx_.total) / kMb)}));
 }
 
-void Flow::dx_unit()
+bool Flow::dx_unit(Step& w)
 {
     std::string text = "key " + key_ + "\n", dir = dx_set_dir("stock"), base = j_.folder();
+    std::string path = path_join(base, "unit.txt");
     for (const char* k : {"serial", "cid", "cache", "layout"})
         if (!j_.kept(k).empty())
             text += std::string(k) + " " + j_.kept(k) + "\n";
     if (!dir.empty() && !base.empty() && absolute_path(dir_of(dir)) == absolute_path(base))
         text += "set " + dir.substr(dir_of(dir).size() + 1) + "\n";
     bool refused = false;
-    if (base.empty() || !make_dirs(base, true, base == default_folder(key_) ? Found::Own : Found::Keep, &refused) ||
-        !write_file(path_join(base, "unit.txt"), text, true))
-        io_.log.line("dx160 cannot write " + path_join(base, "unit.txt") + (refused ? " (owner only refused)" : ""));
+    if (!base.empty() && make_dirs(base, true, base == default_folder(key_) ? Found::Own : Found::Keep, &refused) &&
+        write_file(path, text, true))
+        return true;
+    io_.log.line("dx160 cannot write " + path + (refused ? " (owner only refused)" : ""));
+    if (kind_ == "dx160-restore")
+        return true;
+    std::string other = io_.ui.other_folder(true);
+    bool wrote = flow_wrote();
+    w = told(Outcome::Stopped, "folder",
+             refused ? fill(wrote ? kFolderSaveDenied : kA30SaveDenied, {path, upper_first(other)})
+                     : fill(wrote ? kFolderSaveFailed : kA30SaveFailed, {path, other}),
+             state_name());
+    return false;
 }
 
 std::string Flow::dx_set_dir(const std::string& key) const
@@ -1541,7 +1553,8 @@ Flow::Step Flow::dx_work(Rkusb& rk)
         return w;
     if (!update && st.patch == st.save && !j_.add("stock", "resource fune"))
         return journal_failed();
-    dx_unit();
+    if (!dx_unit(w))
+        return w;
     std::vector<std::string> todo(std::begin(kWrites), std::end(kWrites));
     if (st.patch == st.save)
         todo.pop_back();

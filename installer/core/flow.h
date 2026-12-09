@@ -425,7 +425,7 @@ private:
     DxPut dx_put(Rkusb& rk, const std::string& step, const std::string& part, const DxSource& src, std::string& why);
     void dx_tick(uint64_t n);
     void dx_label(const std::string& key, const std::string& value);
-    void dx_unit();
+    bool dx_unit(Step& w);
     void dx_cleanup();
     void dx_leave();
     bool dx_offer();

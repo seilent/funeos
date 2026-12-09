@@ -44358,7 +44358,8 @@ void App::page_rest(int64_t now)
         if (id == PageId::Artist)
             rest_art();
     }
-    if (!page)
+    bool screen = !off_ && !po_ && !storage_ && !lock_shown_ && !boot_logo_shown();
+    if (!page || !screen || saver_.shown() || over_ != Over::None || move_.live() || kbd_.active() || nav_on())
         rest_wait_ = false;
     bool moving = false;
     with_pivot_page(id, [&](auto& pg) { moving = pg.pivot_motion().active(now); });

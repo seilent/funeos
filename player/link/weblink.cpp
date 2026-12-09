@@ -776,6 +776,7 @@ bool LinkServer::card_command(Peer& p, LinkCommand& c, int64_t now)
     }
     CardWait w;
     w.gen = p.gen;
+    w.by = link_by(p.cls);
     w.c = c;
     w.c.body = LinkBody();
     const char* text = nullptr;
@@ -878,7 +879,7 @@ void LinkServer::card_done(CardWait& cw, int64_t now)
     if (cur)
         run_.last = now;
     drain_due_ = drain_due_ || job.more;
-    uint32_t lists = job.lists + (job.moved.empty() ? 0 : app_.web_relink(job.moved, job.fold));
+    uint32_t lists = job.lists + (job.moved.empty() ? 0 : app_.web_relink(job.moved, job.fold, cw.by));
     std::vector<uint32_t> tracks = job.drop_tracks;
     if (c.type == m::LIB_DELETE && job.count)
         tracks.insert(tracks.end(), cw.tracks.begin(), cw.tracks.end());
@@ -991,7 +992,9 @@ bool LinkServer::web_trash(Peer& p, LinkCommand& c, int64_t now)
     bool dry = dry_held() || (!run_.open && app_.web_card_playing());
     if (LinkResult g = card_write(p, now, !dry); g.code)
         return fail(g);
-    if (LinkResult r = (dry || c.type == m::LIB_DELETE) ? LinkResult() : app_.web_list_drop(source, now); r.code)
+    if (LinkResult r =
+            (dry || c.type == m::LIB_DELETE) ? LinkResult() : app_.web_list_drop(source, now, link_by(p.cls));
+        r.code)
         return fail(r);
     CardWait w;
     q.op = proto::val::CARD_OP_KIND::trash;
@@ -1002,6 +1005,7 @@ bool LinkServer::web_trash(Peer& p, LinkCommand& c, int64_t now)
     q.snap = app_.link_library();
     q.dry = dry;
     w.gen = p.gen;
+    w.by = link_by(p.cls);
     w.run = dry ? 0 : run_.id;
     w.op = q.op;
     w.source = source;
@@ -1031,7 +1035,7 @@ bool LinkServer::card_dry(CardWait& w, int64_t now)
         LinkResult g = (w.c.type != m::CARD_OP && card_cause()) ? LinkResult(proto::err::busy, kCardUnavailable)
                                                                 : card_write(*p, now, false);
         if (!g.code && w.c.type == m::PL_EDIT) {
-            g = app_.web_list_drop(w.source, now);
+            g = app_.web_list_drop(w.source, now, link_by(p->cls));
             w.unlisted = !g.code;
         }
         bool playing = app_.web_card_playing();

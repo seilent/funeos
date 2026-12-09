@@ -991,6 +991,7 @@ private:
         uint32_t gen = 0, run = 0, seen = 0;
         uint8_t op = 0;
         bool unlisted = false;
+        LogBy by = LogBy::Unknown;
         LinkCommand c;
         std::shared_ptr<WebCardJob> job;
         std::shared_ptr<WebOpReq> dry;

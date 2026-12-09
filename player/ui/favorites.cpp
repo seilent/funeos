@@ -52,7 +52,7 @@ void Favorites::loaded(int status, const std::vector<uint8_t>& raw, unsigned lef
     ready_ = true;
     adopted_ = status == 2;
     if (persist_ && status == 2)
-        save();
+        save(LogBy::Unit);
     if (persist_ && status > 0) {
         if (left & 1)
             persist_->remove(file() + ".tmp", file());
@@ -62,7 +62,7 @@ void Favorites::loaded(int status, const std::vector<uint8_t>& raw, unsigned lef
     resolve();
 }
 
-uint64_t Favorites::save()
+uint64_t Favorites::save(LogBy by)
 {
     if (!persist_)
         return 0;
@@ -72,7 +72,7 @@ uint64_t Favorites::save()
     uint64_t seq = persist_->write(file(), std::move(bytes), adopted_ ? file() + ".new" : "", 0644, WriteForm::Synced);
     waits_.add(seq, kFavoritesFile);
     std::vector<std::string> rows = m3u_rows(d_.doc);
-    log_list(persist_, log_, file(), kFavoritesFile, logged_, std::move(rows), false, "", crc, size);
+    log_list(persist_, log_, file(), kFavoritesFile, logged_, std::move(rows), false, by, "", crc, size);
     return seq;
 }
 
@@ -111,7 +111,7 @@ void Favorites::index()
 
 bool Favorites::has(uint32_t track) const { return std::binary_search(sorted_.begin(), sorted_.end(), track); }
 
-bool Favorites::toggle(uint32_t track, bool& on)
+bool Favorites::toggle(uint32_t track, bool& on, LogBy by)
 {
     PathRec rec;
     if (!ready() || !snap_ || track >= snap_->tracks() || !snap_->path(track, rec))
@@ -128,48 +128,48 @@ bool Favorites::toggle(uint32_t track, bool& on)
             }
     }
     d_.index();
-    save();
+    save(by);
     index();
     return true;
 }
 
-bool Favorites::add(const std::vector<uint32_t>& tracks, int& added)
+bool Favorites::add(const std::vector<uint32_t>& tracks, int& added, LogBy by)
 {
     if (!ready() || !snap_)
         return false;
     added = d_.add(*snap_, tracks, true, true);
     if (added) {
-        save();
+        save(by);
         index();
     }
     return true;
 }
 
-bool Favorites::remove_row(size_t row, uint32_t track)
+bool Favorites::remove_row(size_t row, uint32_t track, LogBy by)
 {
     if (!ready() || !d_.remove_row(row, track))
         return false;
-    save();
+    save(by);
     index();
     return true;
 }
 
-long Favorites::move_row(size_t row, uint32_t track, int d)
+long Favorites::move_row(size_t row, uint32_t track, int d, LogBy by)
 {
     long to = ready() ? d_.move_row(row, track, d) : -1;
     if (to < 0)
         return -1;
-    save();
+    save(by);
     index();
     return to;
 }
 
-long Favorites::move_to(size_t row, uint32_t track, size_t to)
+long Favorites::move_to(size_t row, uint32_t track, size_t to, LogBy by)
 {
     long at = ready() ? d_.move_to(row, track, to) : -1;
     if (at < 0)
         return -1;
-    save();
+    save(by);
     index();
     return at;
 }

@@ -660,7 +660,7 @@ LinkResult list_result(ListEdit w)
 
 }
 
-LinkResult App::link_list_edit(LinkListEdit& e, int64_t now)
+LinkResult App::link_list_edit(LinkListEdit& e, int64_t now, LogBy by)
 {
     namespace op = proto::val::PL_OP;
     now = step_time(now);
@@ -674,11 +674,11 @@ LinkResult App::link_list_edit(LinkListEdit& e, int64_t now)
     int added = 0;
     long to = 0;
     if (e.op == op::add || e.op == op::create)
-        w = list_add(e.op == op::create ? std::string() : src, e.tracks, kListReadMax, e.name, added);
+        w = list_add(e.op == op::create ? std::string() : src, e.tracks, kListReadMax, e.name, added, by);
     else if (e.op == op::remove || e.op == op::move)
-        w = list_row(src, e.row, e.track, e.op == op::move ? e.step : 0, true, to, e.op == op::move ? e.dest : -1);
+        w = list_row(src, e.row, e.track, e.op == op::move ? e.step : 0, true, to, by, e.op == op::move ? e.dest : -1);
     else if (e.op == op::drop)
-        w = list_drop(src);
+        w = list_drop(src, by);
     if (pled_.rev() != pled_rev_)
         show_lists(now);
     if (w == ListEdit::Ok && e.op == op::create && shown_lists_)
@@ -690,10 +690,10 @@ LinkResult App::link_list_edit(LinkListEdit& e, int64_t now)
     return list_result(w);
 }
 
-LinkResult App::web_list_drop(const std::string& source, int64_t now)
+LinkResult App::web_list_drop(const std::string& source, int64_t now, LogBy by)
 {
     ListEdit w = list_check("");
-    if (w == ListEdit::Ok && !pled_.drop(source, false))
+    if (w == ListEdit::Ok && !pled_.drop(source, by, false))
         w = ListEdit::Failed;
     if (pled_.rev() != pled_rev_)
         show_lists(now);
@@ -707,7 +707,7 @@ void App::web_list_gone(const std::string& source)
 }
 
 LinkResult App::link_list_rename(const std::string& source, const std::string& name, std::string& to, bool& moving,
-                                 int64_t now)
+                                 int64_t now, LogBy by)
 {
     now = step_time(now);
     moving = false;
@@ -736,7 +736,7 @@ LinkResult App::link_list_rename(const std::string& source, const std::string& n
     idle_from_ = std::max(idle_from_, now);
     std::string id = sys_ ? sys_->card_id() : "", was = shown->name;
     std::function<std::string()> cid = sys_ ? sys_->card_cid() : nullptr;
-    if (pled_.rename(source, name, [id, cid] { return !cid || cid() == id; }, to) < 0)
+    if (pled_.rename(source, name, [id, cid] { return !cid || cid() == id; }, to, by) < 0)
         return LinkResult(proto::err::busy, "playlist not readable");
     link_ren_to_ = to;
     link_ren_done_ = link_ren_ok_ = false;
@@ -784,7 +784,7 @@ uint8_t App::link_track_info(uint64_t id, std::vector<std::string>& lines, std::
     return 0;
 }
 
-LinkResult App::link_action(const LinkCommand& c, int64_t now)
+LinkResult App::link_action(const LinkCommand& c, int64_t now, LogBy by)
 {
     now = step_time(now);
     namespace a = proto::val::ACTION_CMD;
@@ -834,7 +834,7 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now)
         }
         bool on = false;
         list_stamp();
-        if (!favs_->toggle(t, on))
+        if (!favs_->toggle(t, on, by))
             return LinkResult{proto::err::busy, kCardUnavailable};
         if (t == np_.shown_track())
             np_.favorite_changed();

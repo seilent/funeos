@@ -57,7 +57,7 @@ void list_logged(ListLog& st, std::vector<std::string> rows)
 }
 
 void log_list(Persist* p, ChgLog* log, const std::string& path, const std::string& list, std::shared_ptr<ListLog> st,
-              std::vector<std::string> now, bool gone, const std::string& from, uint32_t crc, uint64_t size)
+              std::vector<std::string> now, bool gone, LogBy by, const std::string& from, uint32_t crc, uint64_t size)
 {
     uint64_t card = log ? log->card() : 0;
     if (!card || !p || !st)
@@ -68,7 +68,7 @@ void log_list(Persist* p, ChgLog* log, const std::string& path, const std::strin
     }
     p->call(
         path,
-        [log, card, path, list, st, now = std::move(now), gone, from, crc, size]() mutable {
+        [log, card, path, list, st, now = std::move(now), gone, by, from, crc, size]() mutable {
             auto done = [&st](const std::vector<std::string>* took) {
                 std::lock_guard<std::mutex> l(st->mu);
                 st->queued--;
@@ -92,7 +92,7 @@ void log_list(Persist* p, ChgLog* log, const std::string& path, const std::strin
                     now = st->rows;
             }
             LogProv pv;
-            pv.by_kind = LogBy::Unit;
+            pv.by_kind = by;
             uint64_t key = hash64(list);
             LogRec cur;
             LogEntry e;
@@ -353,9 +353,10 @@ PlaylistEdits::Edit* PlaylistEdits::load(const std::string& source)
     return &(edits_[m3u_fold(source)] = std::move(e));
 }
 
-uint64_t PlaylistEdits::save(Edit& e)
+uint64_t PlaylistEdits::save(Edit& e, LogBy by)
 {
     rev_++;
+    e.by = by;
     if (e.moving)
         e.dirty = true;
     if (!persist_ || e.moving)
@@ -368,7 +369,7 @@ uint64_t PlaylistEdits::save(Edit& e)
                                    WriteForm::Synced);
     waits_.add(seq, m3u_fold(e.d.list.source));
     std::vector<std::string> rows = m3u_rows(e.d.doc);
-    log_list(persist_, log_, file, e.d.list.source, e.logged, std::move(rows), false, "", crc, size);
+    log_list(persist_, log_, file, e.d.list.source, e.logged, std::move(rows), false, by, "", crc, size);
     if (e.adopted) {
         persist_->remove(file + ".tmp", file);
         persist_->remove(file + ".new", file);
@@ -402,18 +403,18 @@ size_t PlaylistEdits::add_bytes(const std::string& source, const std::vector<uin
     return e ? list_add_bytes(e->d, *snap_, tracks, false, false) : 0;
 }
 
-int PlaylistEdits::add(const std::string& source, const std::vector<uint32_t>& tracks)
+int PlaylistEdits::add(const std::string& source, const std::vector<uint32_t>& tracks, LogBy by)
 {
     Edit* e = snap_ ? load(source) : nullptr;
     if (!e)
         return -1;
     int n = e->d.add(*snap_, tracks, false, false);
     if (n)
-        save(*e);
+        save(*e, by);
     return n;
 }
 
-int PlaylistEdits::create(const PlaylistSet* shown, const std::vector<uint32_t>& tracks, std::string& name)
+int PlaylistEdits::create(const PlaylistSet* shown, const std::vector<uint32_t>& tracks, std::string& name, LogBy by)
 {
     if (!snap_)
         return -1;
@@ -443,42 +444,42 @@ int PlaylistEdits::create(const PlaylistSet* shown, const std::vector<uint32_t>&
         else if ((added = e.d.add(*snap_, tracks, false, false)) <= 0)
             return -1;
         name = nm;
-        save(edits_[m3u_fold(source)] = std::move(e));
+        save(edits_[m3u_fold(source)] = std::move(e), by);
         return added;
     }
     return -2;
 }
 
-bool PlaylistEdits::remove_row(const std::string& source, size_t row, uint32_t track)
+bool PlaylistEdits::remove_row(const std::string& source, size_t row, uint32_t track, LogBy by)
 {
     Edit* e = load(source);
     if (!e || !e->d.remove_row(row, track))
         return false;
-    save(*e);
+    save(*e, by);
     return true;
 }
 
-long PlaylistEdits::move_row(const std::string& source, size_t row, uint32_t track, int d)
+long PlaylistEdits::move_row(const std::string& source, size_t row, uint32_t track, int d, LogBy by)
 {
     Edit* e = load(source);
     long to = e ? e->d.move_row(row, track, d) : -1;
     if (to < 0)
         return -1;
-    save(*e);
+    save(*e, by);
     return to;
 }
 
-long PlaylistEdits::move_to(const std::string& source, size_t row, uint32_t track, size_t to)
+long PlaylistEdits::move_to(const std::string& source, size_t row, uint32_t track, size_t to, LogBy by)
 {
     Edit* e = load(source);
     long at = e ? e->d.move_to(row, track, to) : -1;
     if (at < 0)
         return -1;
-    save(*e);
+    save(*e, by);
     return at;
 }
 
-bool PlaylistEdits::drop(const std::string& source, bool unlink_file)
+bool PlaylistEdits::drop(const std::string& source, LogBy by, bool unlink_file)
 {
     if (!writable_list(source))
         return false;
@@ -486,24 +487,25 @@ bool PlaylistEdits::drop(const std::string& source, bool unlink_file)
     if (e.d.list.source.empty())
         init(e, source);
     e.gone = true;
+    e.by = by;
     e.d.doc = M3u{};
     e.d.index();
     rev_++;
     if (!e.moving && unlink_file)
         unlink(e);
     if (!e.moving) {
-        log_list(persist_, log_, root_ + "/" + source, e.d.list.source, e.logged, {}, true);
+        log_list(persist_, log_, root_ + "/" + source, e.d.list.source, e.logged, {}, true, by);
     }
     return true;
 }
 
-uint32_t PlaylistEdits::relink(const std::vector<M3uMove>& moved, bool fold)
+uint32_t PlaylistEdits::relink(const std::vector<M3uMove>& moved, bool fold, LogBy by)
 {
     uint32_t n = 0;
     for (auto& e : edits_)
         if (!e.second.gone && m3u_relink(e.second.d.doc, e.second.d.dir, moved, fold)) {
             e.second.d.resolve(snap_.get(), data_, not_read_);
-            save(e.second);
+            save(e.second, by);
             n++;
         }
     return n;
@@ -541,9 +543,9 @@ void PlaylistEdits::settle(Edit& e)
     bool dirty = std::exchange(e.dirty, false);
     if (e.gone) {
         unlink(e);
-        log_list(persist_, log_, root_ + "/" + e.d.list.source, e.d.list.source, e.logged, {}, true);
+        log_list(persist_, log_, root_ + "/" + e.d.list.source, e.d.list.source, e.logged, {}, true, e.by);
     } else if (dirty) {
-        save(e);
+        save(e, e.by);
     }
 }
 
@@ -570,7 +572,7 @@ std::string PlaylistEdits::rename_refusal(const PlaylistSet* shown, const std::s
 }
 
 int PlaylistEdits::rename(const std::string& source, const std::string& name, std::function<bool()> card,
-                          std::string& to)
+                          std::string& to, LogBy by)
 {
     Edit* e = persist_ ? load(source) : nullptr;
     if (!e || e->moving)
@@ -578,7 +580,7 @@ int PlaylistEdits::rename(const std::string& source, const std::string& name, st
     std::string from = e->d.list.source, base = base_of(from);
     to = from.substr(0, from.size() - base.size()) + name + base.substr(base.rfind('.'));
     Edit moved = std::move(*e);
-    Move m{0, card_, from, to, moved.d.list.name, moved.adopted};
+    Move m{0, card_, from, to, moved.d.list.name, moved.adopted, by};
     moved.adopted = false;
     moved.d.list.source = to;
     moved.d.list.name = name;
@@ -637,8 +639,8 @@ std::vector<PlRenamed> PlaylistEdits::take_renamed()
             d.adopted = b.at == MoveAt::Tmp;
             if (left != at)
                 waits_.rekey(left, at);
-            log_list(persist_, log_, root_ + "/" + m.from, m.from, d.logged, {}, true, m.from);
-            log_list(persist_, log_, root_ + "/" + m.to, m.to, d.logged, {}, false, m.from);
+            log_list(persist_, log_, root_ + "/" + m.from, m.from, d.logged, {}, true, m.by, m.from);
+            log_list(persist_, log_, root_ + "/" + m.to, m.to, d.logged, {}, false, m.by, m.from);
             settle(d);
         } else {
             Edit back = std::move(d);

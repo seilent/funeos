@@ -594,7 +594,7 @@ public:
                           const std::string& origin = {});
     bool link_queue_item(uint32_t slot, LinkQueueItem& out) const;
     void link_queue_served(uint32_t from, uint32_t to);
-    LinkResult link_action(const LinkCommand& c, int64_t now);
+    LinkResult link_action(const LinkCommand& c, int64_t now, LogBy by);
     bool link_at_rest() const;
     bool link_scan_found(uint32_t& found) const;
     bool link_scan_any(uint32_t& found) const;
@@ -605,9 +605,9 @@ public:
     std::string link_folder(const std::shared_ptr<const Snapshot>& lib, uint32_t t) const;
     void link_lists_current(int64_t now);
     LinkResult link_favs_ready();
-    LinkResult link_list_edit(LinkListEdit& e, int64_t now);
+    LinkResult link_list_edit(LinkListEdit& e, int64_t now, LogBy by);
     LinkResult link_list_rename(const std::string& source, const std::string& name, std::string& to, bool& moving,
-                                int64_t now);
+                                int64_t now, LogBy by);
     bool link_renamed(const std::string& to, bool& ok);
     uint8_t link_track_info(uint64_t id, std::vector<std::string>& lines, std::vector<std::string>& keys,
                             uint32_t& path_row, uint32_t& genre_row) const;
@@ -667,7 +667,10 @@ public:
     void web_play_log(PlayEntry& e, int64_t boot) { write_play(e, boot, false); }
     std::vector<std::string> web_busy() const;
     std::vector<uint32_t> web_queue() const;
-    uint32_t web_relink(const std::vector<M3uMove>& moved, bool fold) { return pled_.relink(moved, fold); }
+    uint32_t web_relink(const std::vector<M3uMove>& moved, bool fold, LogBy by)
+    {
+        return pled_.relink(moved, fold, by);
+    }
     std::vector<std::string> web_lists_held() const { return pled_.held(); }
     uint32_t web_drop(const std::vector<uint32_t>& tracks, const std::vector<std::string>& paths);
     void web_changing(const std::string& label, int64_t now);
@@ -676,7 +679,7 @@ public:
     const std::string& link_card_root() const { return root_; }
     DelWhy link_trash(const std::shared_ptr<const Snapshot>& snap, bool album, uint32_t index, uint32_t count,
                       std::vector<uint32_t>& tracks, std::vector<std::string>& rel);
-    LinkResult web_list_drop(const std::string& source, int64_t now);
+    LinkResult web_list_drop(const std::string& source, int64_t now, LogBy by);
     void web_list_gone(const std::string& source);
     void web_trash_note(const char* what, uint8_t code, const std::string& text, int64_t now);
     std::string dev_name() const { return prefs().dev_name.empty() ? board::kDeviceName : prefs().dev_name; }
@@ -2572,10 +2575,10 @@ private:
     ListEdit card_write_check() const;
     ListEdit list_check(const std::string& src);
     ListEdit list_add(const std::string& src, const std::vector<uint32_t>& tracks, size_t cap, std::string& name,
-                      int& added);
-    ListEdit list_row(const std::string& src, size_t row, uint32_t track, int d, bool exact, long& to,
+                      int& added, LogBy by);
+    ListEdit list_row(const std::string& src, size_t row, uint32_t track, int d, bool exact, long& to, LogBy by,
                       long dest = -1);
-    ListEdit list_drop(const std::string& src);
+    ListEdit list_drop(const std::string& src, LogBy by);
     bool list_refused(ListEdit w, const std::string& name, int64_t now);
     void run_pick(int i, int64_t now);
     void run_entry_verb(const std::string& verb, int64_t now);

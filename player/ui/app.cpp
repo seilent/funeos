@@ -10001,7 +10001,7 @@ void App::toggle_favorite(int64_t now)
     }
     if (!storage_ && (!sys_ || sys_->mounted()))
         list_stamp();
-    if (storage_ || (sys_ && !sys_->mounted()) || !favs_->toggle(t, on)) {
+    if (storage_ || (sys_ && !sys_->mounted()) || !favs_->toggle(t, on, LogBy::Unit)) {
         toast_.show(now, kCardUnavailable, "");
         return;
     }
@@ -10927,7 +10927,7 @@ void App::run_list_rename(const std::string& name, int64_t now)
     }
     std::string id = list_rename_card_;
     std::function<std::string()> cid = sys_ ? sys_->card_cid() : nullptr;
-    if (pled_.rename(from, name, [id, cid] { return !cid || cid() == id; }, to) < 0) {
+    if (pled_.rename(from, name, [id, cid] { return !cid || cid() == id; }, to, LogBy::Unit) < 0) {
         toast_.show(now, "playlist not readable", was);
         return;
     }
@@ -11262,7 +11262,7 @@ void App::dialog_accept(int64_t now)
         return;
     }
     if (dialog_ == DialogKind::Delete) {
-        if (item == kYes && !list_refused(list_drop(sheet_.source), "", now))
+        if (item == kYes && !list_refused(list_drop(sheet_.source, LogBy::Unit), "", now))
             show_lists(now);
         return;
     }
@@ -22258,7 +22258,7 @@ ListEdit App::list_check(const std::string& src)
 }
 
 ListEdit App::list_add(const std::string& src, const std::vector<uint32_t>& tracks, size_t cap, std::string& name,
-                       int& added)
+                       int& added, LogBy by)
 {
     added = 0;
     ListEdit w = list_check(src);
@@ -22267,21 +22267,22 @@ ListEdit App::list_add(const std::string& src, const std::vector<uint32_t>& trac
     if (src.empty()) {
         if (cap && pled_.add_bytes("", tracks) > cap)
             return ListEdit::TooBig;
-        added = pled_.create(shown_lists_.get(), tracks, name);
+        added = pled_.create(shown_lists_.get(), tracks, name, by);
         return added == -1 ? ListEdit::NoSongs : added < 0 ? ListEdit::Failed : ListEdit::Ok;
     }
     if (favs_ && src == favs_->list().source) {
         if (cap && favs_->bytes() + favs_->add_bytes(tracks) > cap)
             return ListEdit::TooBig;
-        return favs_->add(tracks, added) ? ListEdit::Ok : ListEdit::Card;
+        return favs_->add(tracks, added, by) ? ListEdit::Ok : ListEdit::Card;
     }
     if (cap && pled_.bytes(src) + pled_.add_bytes(src, tracks) > cap)
         return ListEdit::TooBig;
-    added = pled_.add(src, tracks);
+    added = pled_.add(src, tracks, by);
     return added < 0 ? ListEdit::Failed : ListEdit::Ok;
 }
 
-ListEdit App::list_row(const std::string& src, size_t row, uint32_t track, int d, bool exact, long& to, long dest)
+ListEdit App::list_row(const std::string& src, size_t row, uint32_t track, int d, bool exact, long& to, LogBy by,
+                       long dest)
 {
     ListEdit w = list_check(src);
     if (w != ListEdit::Ok)
@@ -22299,19 +22300,19 @@ ListEdit App::list_row(const std::string& src, size_t row, uint32_t track, int d
         return ListEdit::Ok;
     }
     if (dest >= 0)
-        to = fav ? favs_->move_to(row, track, (size_t)dest) : pled_.move_to(src, row, track, (size_t)dest);
+        to = fav ? favs_->move_to(row, track, (size_t)dest, by) : pled_.move_to(src, row, track, (size_t)dest, by);
     else
-        to = d ? (fav ? favs_->move_row(row, track, d) : pled_.move_row(src, row, track, d))
-               : ((fav ? favs_->remove_row(row, track) : pled_.remove_row(src, row, track)) ? 0 : -1);
+        to = d ? (fav ? favs_->move_row(row, track, d, by) : pled_.move_row(src, row, track, d, by))
+               : ((fav ? favs_->remove_row(row, track, by) : pled_.remove_row(src, row, track, by)) ? 0 : -1);
     return to < 0 ? ListEdit::Failed : ListEdit::Ok;
 }
 
-ListEdit App::list_drop(const std::string& src)
+ListEdit App::list_drop(const std::string& src, LogBy by)
 {
     ListEdit w = list_check("");
     if (w != ListEdit::Ok)
         return w;
-    if (!pled_.drop(src))
+    if (!pled_.drop(src, by))
         return ListEdit::Failed;
     if (player_)
         player_->clear_origin(src);
@@ -22341,7 +22342,7 @@ void App::run_pick(int i, int64_t now)
         tracks = {tracks[sheet_.start]};
     std::string name = sheet_verbs_[(size_t)i];
     int n = 0;
-    if (list_refused(list_add(pick_sources_[(size_t)i], tracks, 0, name, n), name, now))
+    if (list_refused(list_add(pick_sources_[(size_t)i], tracks, 0, name, n, LogBy::Unit), name, now))
         return;
     show_lists(now);
     toast_.show(now, "added to " + name, sheet_.title);
@@ -22353,7 +22354,8 @@ void App::run_entry_verb(const std::string& verb, int64_t now)
     if (verb != "remove" && !d)
         return;
     long to = 0;
-    if (list_refused(list_row(sheet_.source, sheet_.slot, sheet_.index, d, false, to), list_page_.name(), now))
+    if (list_refused(list_row(sheet_.source, sheet_.slot, sheet_.index, d, false, to, LogBy::Unit), list_page_.name(),
+                     now))
         return;
     show_lists(now);
     ListView& l = list_page_.pane();

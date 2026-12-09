@@ -2131,7 +2131,7 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     } else if (c.body.has("service") || c.body.has("serviceKey"))
         r = svc_favorite(p, c, now);
     else
-        r = app_.link_action(c, now);
+        r = app_.link_action(c, now, link_by(p.cls));
     bool replied = r.code == kReplied;
     if (replied)
         r.code = 0;
@@ -2837,7 +2837,7 @@ LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
             return LinkResult(proto::err::busy, "rename waiting");
         std::string to;
         bool moving = false;
-        if (LinkResult r = app_.link_list_rename(q.source, q.name, to, moving, now); r.code)
+        if (LinkResult r = app_.link_list_rename(q.source, q.name, to, moving, now, link_by(p.cls)); r.code)
             return r;
         if (moving) {
             ren_.gen = p.gen;
@@ -2853,7 +2853,7 @@ LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
         std::shared_ptr<const Snapshot> s = app_.link_library();
         e.track = s ? link_tracks(*s, {q.track})[0] : kNone;
     }
-    if (LinkResult r = app_.link_list_edit(e, now); r.code)
+    if (LinkResult r = app_.link_list_edit(e, now, link_by(p.cls)); r.code)
         return r;
     if (add)
         w.u32(t::added, e.added).str(t::name, e.name);

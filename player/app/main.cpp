@@ -7980,7 +7980,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 acts.push_back({900, [&app](int) {
                     std::string name;
                     for (int i = 0; i < 6; i++)
-                        app.playlist_edits().create(nullptr, {(uint32_t)i}, name);
+                        app.playlist_edits().create(nullptr, {(uint32_t)i}, name, LogBy::Unit);
                 }});
             enter_hub(pivot_of("songs"));
             at = knob(2600, 3) + 200;
@@ -11699,7 +11699,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                             } else if (s && i < s->tracks()) {
                                 bool on = false;
                                 if (how == "fav" && !favs.has(i))
-                                    favs.toggle(i, on);
+                                    favs.toggle(i, on, LogBy::Unit);
                                 m.now.gen = m.now.play = m.now.samples = 1;
                                 m.now.index = gone ? kNone : i;
                                 m.now.track = gone ? ~0ull : s->track(i).id;

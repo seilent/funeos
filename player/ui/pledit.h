@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "../lib/logseam.h"
 #include "../lib/playlists.h"
 
 namespace fd {
@@ -26,7 +27,7 @@ struct ListLog {
 size_t m3u_size(const M3u& m);
 void list_logged(ListLog& st, std::vector<std::string> rows);
 void log_list(Persist* p, ChgLog* log, const std::string& path, const std::string& list, std::shared_ptr<ListLog> st,
-              std::vector<std::string> now, bool gone, const std::string& from = "", uint32_t crc = 0,
+              std::vector<std::string> now, bool gone, LogBy by, const std::string& from = "", uint32_t crc = 0,
               uint64_t size = 0);
 size_t list_add_bytes(const ListDoc& d, const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique);
 
@@ -75,7 +76,7 @@ public:
     void set_log(ChgLog* l) { log_ = l; }
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
     void reread();
-    uint32_t relink(const std::vector<M3uMove>& moved, bool fold);
+    uint32_t relink(const std::vector<M3uMove>& moved, bool fold, LogBy by);
     std::vector<std::string> held() const;
     uint32_t rev() const { return rev_; }
     std::shared_ptr<const PlaylistSet> merge(const std::shared_ptr<const PlaylistSet>& scanned) const;
@@ -83,19 +84,20 @@ public:
     const Playlist* list(const std::string& source);
     size_t bytes(const std::string& source);
     size_t add_bytes(const std::string& source, const std::vector<uint32_t>& tracks);
-    int add(const std::string& source, const std::vector<uint32_t>& tracks);
-    int create(const PlaylistSet* shown, const std::vector<uint32_t>& tracks, std::string& name);
-    bool remove_row(const std::string& source, size_t row, uint32_t track);
-    long move_row(const std::string& source, size_t row, uint32_t track, int d);
-    long move_to(const std::string& source, size_t row, uint32_t track, size_t to);
-    bool drop(const std::string& source, bool unlink_file = true);
+    int add(const std::string& source, const std::vector<uint32_t>& tracks, LogBy by);
+    int create(const PlaylistSet* shown, const std::vector<uint32_t>& tracks, std::string& name, LogBy by);
+    bool remove_row(const std::string& source, size_t row, uint32_t track, LogBy by);
+    long move_row(const std::string& source, size_t row, uint32_t track, int d, LogBy by);
+    long move_to(const std::string& source, size_t row, uint32_t track, size_t to, LogBy by);
+    bool drop(const std::string& source, LogBy by, bool unlink_file = true);
     void set_card(const std::string& id, uint32_t gen) { waits_.set_card(id, gen); }
     void poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok);
     bool pending() const { return waits_.pending(); }
     bool wake(bool drain) const { return waits_.wake(drain); }
     ListWaits& waits() { return waits_; }
     std::string rename_refusal(const PlaylistSet* shown, const std::string& source, const std::string& name) const;
-    int rename(const std::string& source, const std::string& name, std::function<bool()> card, std::string& to);
+    int rename(const std::string& source, const std::string& name, std::function<bool()> card, std::string& to,
+               LogBy by);
     bool renaming() const { return !moves_.empty(); }
     bool renaming(const std::string& source) const;
     std::vector<std::string> moving() const;
@@ -106,6 +108,7 @@ private:
         ListDoc d;
         bool adopted = false, gone = false, dirty = false;
         uint64_t moving = 0;
+        LogBy by = LogBy::Unknown;
         std::shared_ptr<ListLog> logged = std::make_shared<ListLog>();
     };
     struct Move {
@@ -113,11 +116,12 @@ private:
         uint32_t card = 0;
         std::string from, to, name;
         bool adopted = false;
+        LogBy by = LogBy::Unknown;
     };
     void init(Edit& e, const std::string& source) const;
     Edit* load(const std::string& source);
     bool fill(Edit& e);
-    uint64_t save(Edit& e);
+    uint64_t save(Edit& e, LogBy by);
     void unlink(const Edit& e);
     void settle(Edit& e);
 

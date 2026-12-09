@@ -2231,11 +2231,6 @@ want() {
     exit 4
 }
 
-hang_now() {
-    want "$(sed -n 1p "$D/gpu.hang" 2> /dev/null)" "$(cat "$BI")" "$1 gpu.hang boot id"
-    want "$(num "$(sed -n 2p "$D/gpu.hang" 2> /dev/null)")" "$(gfail)" "$1 gpu.hang count"
-}
-
 lost_check() {
     nap 3000
     want "$(pidof funeos)" "$pp" "$1 player pid"
@@ -2243,7 +2238,7 @@ lost_check() {
     since "$lg" | grep -a "funeos: gl " > "$R/$1.gl"
     sed 's/^/  /' "$R/$1.gl"
     grep -aq "$3" "$R/$1.gl" || { say "WALK_STOP $1: no '$3' in the log"; exit 4; }
-    want "$(gfail)" $(($4 + 1)) "$1 gpufail count"
+    want "$(gfail)" "$4" "$1 gpufail count"
     say "WALK_KILL $1: $(gpu_state | tr '\n' ';')"
 }
 
@@ -2310,8 +2305,7 @@ kill_route() {
     say "WALK_KILL at rest: kill -$KS the helper $(pidof funeos-gl), gpufail $f0"
     kill -"$KS" "$(pidof funeos-gl)"
     lost_check kill-rest kill "gl helper exit" "$f0"
-    hang_now kill-rest
-    [ ! -e "$T/gpuhung" ] || { say "WALK_STOP kill-rest: gpuhung is set after a helper exit"; exit 4; }
+    [ -e "$T/gpuhung" ] || { say "WALK_STOP kill-rest: no gpuhung after the helper exit"; exit 4; }
     home_at kill-hub top
     tap 400 "$(row music)"
     shot kill-hub hub
@@ -2321,6 +2315,10 @@ kill_route() {
     shot kill-pivot hub none $((p + 1))
     swipe 14 700 434 700 12 35
     shot kill-home home
+    if [ -e "$S/hung.absent" ] && ! pidof funeos-gl > /dev/null; then
+        rm -f "${T:?}/gpuhung"
+        say "WALK_GPU_RESET gpuhung the kill set is removed before the restart, the helper is gone"
+    fi
     say "WALK_KILL restart, the boot's fresh start"
     f1=$(gfail)
     lg=$(logsize)
@@ -2344,7 +2342,7 @@ kill_route() {
     kit swrfd14
     wait $kp
     lost_check kill-pan kill "gl helper exit" "$f2"
-    hang_now kill-pan
+    [ -e "$T/gpuhung" ] || { say "WALK_STOP kill-pan: no gpuhung after the helper exit"; exit 4; }
     grep -Eq ', lost [1-9]|, lost,|, fault [1-9]' "$R/$(printf '%02d' $n)-swrfd14.frames" || say "WALK_NOTE kill-pan: no lost mark on the pan's frames line"
     if [ -f "$ref" ] && [ -f "$R/$(printf '%02d' $n)-swrfd14.fb" ]; then
         dif=$(cmp -l "$ref" "$R/$(printf '%02d' $n)-swrfd14.fb" 2> /dev/null | wc -l)
@@ -2401,7 +2399,6 @@ sim_route() {
     say "WALK_SIM hang in pan $hp: $(since "$lg" | grep -a "gl hung: frame" | tail -n 1)"
     lost_check sim-hang hang "gl hung" "$f0"
     [ -e "$T/gpuhung" ] || { say "WALK_STOP sim-hang: no gpuhung after the hang"; exit 4; }
-    hang_now sim-hang
     [ "${hp#* }" = in ] && kit swlfd14
     say "WALK_SIM 70 s for the launcher"
     i=0

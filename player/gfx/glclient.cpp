@@ -322,16 +322,6 @@ bool GlClient::refuse(const std::string& why, const char* mark)
     return false;
 }
 
-void GlClient::count_fail()
-{
-    std::lock_guard<std::mutex> l(wmu_);
-    if (counted_)
-        return;
-    counted_ = true;
-    target_ = fail_n_ + 1;
-    count_due_ = true;
-}
-
 int GlClient::fails() const
 {
     std::string s = first_line(fail_path());
@@ -361,21 +351,6 @@ std::string GlClient::exempt(const std::string& id) const
     }
 }
 
-void GlClient::write_hang()
-{
-    if constexpr (board::kGlLoss != board::GlLoss::End) {
-        count_fail();
-        int n;
-        {
-            std::lock_guard<std::mutex> l(wmu_);
-            n = target_;
-        }
-        std::string s = pend_id_ + count_line(n);
-        if (!write_atomic(hang_path(), s.data(), s.size(), "", board::kDataMode))
-            fprintf(stderr, "funeos: gl %s not written: %s\n", hang_path().c_str(), strerror(errno));
-    }
-}
-
 bool GlClient::write_pend()
 {
     if (!write_atomic(pend_path(), pend_id_.data(), pend_id_.size(), "", board::kDataMode))
@@ -391,8 +366,6 @@ void GlClient::files()
         std::unique_lock<std::mutex> l(wmu_);
         int pend = -1;
         std::string fail;
-        if (count_due_.exchange(false))
-            fail = count_line(fail_n_ = target_);
         if (pend_drop_.exchange(false) && pend_on_) {
             pend = 0;
             pend_on_ = false;
@@ -487,29 +460,13 @@ bool GlClient::start()
         int fails = this->fails();
         std::string boot = pend_id_.substr(0, pend_id_.size() - 1);
         bool touched = false;
-        std::vector<std::string> hang = lines_of(hang_path());
-        std::string hang_boot;
-        if (!hang.empty() && hang[0] != boot) {
-            hang_boot = hang[0];
-            std::string c = hang.size() > 1 ? hang[1] : "";
-            size_t sp = c.find(' ');
-            int n = atoi(c.c_str());
-            if (!cfg_.version.empty() && (sp == std::string::npos || c.substr(sp + 1) != cfg_.version)) {
-                log_info("funeos: gl %s of an earlier boot is from another version, not counted\n",
-                         hang_path().c_str());
-            } else if (n > fails) {
-                fails = n;
-                std::string s = count_line(fails);
-                if (!write_atomic(fail_path(), s.data(), s.size(), "", board::kDataMode))
-                    return refuse(fail_path() + " not written: " + strerror(errno));
-                fprintf(stderr, "funeos: gl %s of an earlier boot counted, gpufail %d\n", hang_path().c_str(), fails);
-            }
+        if (exists(hang_path())) {
             unlink(hang_path().c_str());
             touched = true;
         }
         if (exists(pend_path())) {
             std::string id = first_line(pend_path());
-            std::string why = id == boot ? "" : id == hang_boot ? "a hang its gpu.hang holds" : exempt(id);
+            std::string why = id == boot ? "" : exempt(id);
             if (id != boot && why.empty()) {
                 fails++;
                 std::string s = count_line(fails);
@@ -637,10 +594,6 @@ bool GlClient::start()
         }
     }
     hung_written_ = decayed_ = false;
-    {
-        std::lock_guard<std::mutex> l(wmu_);
-        counted_ = false;
-    }
     first_done_ = -1;
     clean_ = 0;
     busy_at_ = t;
@@ -709,21 +662,22 @@ void GlClient::fail(GlFault f, const std::string& why)
     fault_ = f;
     why_ = why;
     fprintf(stderr, "funeos: gl %s%s: %s\n", gl_fault_name(f), init ? " at start" : "", why.c_str());
-    live_ = false;
     if (f == GlFault::Hung) {
         stats_.hung++;
         hung_written_ = true;
-        write_hang();
-        std::string one = "1\n";
-        write_atomic(hung_path(), one.data(), one.size());
     } else if (f == GlFault::Exit) {
         stats_.exits++;
-        write_hang();
     } else if (f == GlFault::Bad) {
         stats_.bad++;
-        write_hang();
     }
-    pend_drop_ = true;
+    if (f == GlFault::Hung || (board::kGlLoss != board::GlLoss::End && f != GlFault::Refused))
+        mark_hung();
+    sever(f == GlFault::Init ? cfg_.init_reap_ns : cfg_.reap_ns);
+}
+
+void GlClient::sever(int64_t reap)
+{
+    live_ = false;
     close_fences();
     frames_.clear();
     inflight_ = 0;
@@ -734,8 +688,15 @@ void GlClient::fail(GlFault f, const std::string& why)
     }
     if (pid_ > 0 && !reaped_)
         ::kill(pid_, SIGKILL);
-    reap_win_ = f == GlFault::Init ? cfg_.init_reap_ns : cfg_.reap_ns;
+    reap_win_ = reap;
     reap_until_ = now() + reap_win_;
+}
+
+void GlClient::mark_hung()
+{
+    std::string one = "1\n";
+    if (!write_atomic(hung_path(), one.data(), one.size()))
+        fprintf(stderr, "funeos: gl: %s not written, the next start takes the gpu\n", hung_path().c_str());
 }
 
 void GlClient::close_fences()
@@ -942,6 +903,8 @@ void GlClient::service()
         int st = 0;
         if (cfg_.reap(pid_, &st) == pid_) {
             reaped_ = true;
+            if (state_ == GlState::Gone)
+                pend_drop_ = true;
             if constexpr (board::kGlLoss == board::GlLoss::End)
                 unlink((cfg_.run_dir + "/funeos-gl.pid").c_str());
             log_info("funeos: gl helper %d reaped, exit %d signal %d\n", (int)pid_,
@@ -952,12 +915,9 @@ void GlClient::service()
             }
         } else if (t >= reap_until_ && !hung_written_) {
             hung_written_ = true;
-            write_hang();
             ::kill(pid_, SIGKILL);
-            pend_drop_ = true;
             stats_.hung++;
-            std::string one = "1\n";
-            write_atomic(hung_path(), one.data(), one.size());
+            mark_hung();
             fprintf(stderr, "funeos: gl helper %d not reaped in %lld ms, GPU off for the boot\n", (int)pid_,
                     (long long)(reap_win_ / 1000000));
         }
@@ -1202,8 +1162,10 @@ void GlClient::release(uint32_t seq)
 
 void GlClient::stop()
 {
-    if (state_ == GlState::Starting)
-        fail(GlFault::Init, "stopped before HELLO");
+    if (state_ == GlState::Starting) {
+        state_ = GlState::Gone;
+        sever(cfg_.init_reap_ns);
+    }
     if (state_ == GlState::Up) {
         while (state_ == GlState::Up &&
                std::any_of(frames_.begin(), frames_.end(), [](const Pend& p) { return !(p.done && p.signaled); }))

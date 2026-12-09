@@ -1395,6 +1395,7 @@ int main(int argc, char** argv)
         f.ground = ground;
         f.damage = GlRect{0, 0, kW, kH};
         send_frame(g, 100000, f);
+        int f0 = gl_read_count(scratch + "/gpufail");
         int64_t k0 = now_ns();
         kill(pid, SIGKILL);
         while (g.state() != GlState::Gone && now_ns() - k0 < 2000000000)
@@ -1407,7 +1408,8 @@ int main(int argc, char** argv)
         int fails = gl_read_count(scratch + "/gpufail");
         printf("RESULT gltest kill: state %d fault %d '%s' reaped %d after %.3f ms gpufail %d gpuhung %d\n",
                (int)g.state(), (int)g.fault(), g.why().c_str(), g.reaped(), (now_ns() - k0) / 1e6, fails, hung);
-        bad |= g.fault() != GlFault::Exit || !g.reaped() || fails != 1 || hung;
+        bad |= g.fault() != GlFault::Exit || !g.reaped() || fails != f0 ||
+               hung != (board::kGlLoss != board::GlLoss::End);
         bool again = g.start();
         printf("RESULT gltest no respawn after the exit: %s\n", again ? "fail" : "ok");
         bad |= again;

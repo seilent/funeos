@@ -130,10 +130,10 @@ private:
     int64_t now() const;
     bool refuse(const std::string& why, const char* mark = "helper");
     void fail(GlFault f, const std::string& why);
-    void count_fail();
+    void sever(int64_t reap);
+    void mark_hung();
     bool write_pend();
     std::string exempt(const std::string& id) const;
-    void write_hang();
     void want_locked(int pend, std::string fail);
     std::string count_line(int n) const;
     void apply(int pend, const std::string& fail);
@@ -159,7 +159,7 @@ private:
     uint32_t caps_ = 0;
     int64_t init_at_ = 0, started_at_ = 0, reap_until_ = 0, reap_win_ = 0;
     uint64_t done_base_ = 0;
-    std::atomic<bool> count_due_{false}, hung_due_{false}, pend_drop_{false}, live_{false};
+    std::atomic<bool> pend_drop_{false}, live_{false};
     std::atomic<int> inflight_{0};
     std::atomic<int64_t> busy_at_{0}, first_done_{-1};
     std::atomic<uint32_t> clean_{0};
@@ -173,9 +173,9 @@ private:
     std::thread wr_;
     std::mutex wmu_;
     std::condition_variable wcv_;
-    int want_pend_ = -1, target_ = 0;
+    int want_pend_ = -1;
     std::string want_fail_;
-    bool wbusy_ = false, wquit_ = false, counted_ = false;
+    bool wbusy_ = false, wquit_ = false;
 };
 
 const char* gl_fault_name(GlFault f);

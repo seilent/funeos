@@ -25,7 +25,7 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
     if (!s.scan_on()) {
         gpu_off_ = "no scanout";
         gpu_offed_.store(true, std::memory_order_release);
-        log_info("funeos: gl off, the cpu draws: start: %s\n", gpu_off_.c_str());
+        log_info("funeos: gl off for the boot, the cpu draws: start: %s\n", gpu_off_.c_str());
         return;
     }
     if (nogpu) {
@@ -35,7 +35,7 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
         }
         gpu_off_ = "dev/nogpu";
         gpu_offed_.store(true, std::memory_order_release);
-        log_info("funeos: gl off, the cpu draws: start: %s\n", gpu_off_.c_str());
+        log_info("funeos: gl off for the boot, the cpu draws: start: %s\n", gpu_off_.c_str());
         return;
     }
     if constexpr (board::kGlLoss == board::GlLoss::End) {
@@ -469,7 +469,7 @@ void GpuDevice::gpu_off_say(const char* fault, const std::string& why)
 {
     if constexpr (board::kGlLoss != board::GlLoss::End)
         if (!std::exchange(gpu_off_said_, true))
-            fprintf(stderr, "funeos: gl off, the cpu draws: %s: %s\n", fault, why.c_str());
+            fprintf(stderr, "funeos: gl off for the boot, the cpu draws: %s: %s\n", fault, why.c_str());
 }
 
 void GpuDevice::gpu_retire()

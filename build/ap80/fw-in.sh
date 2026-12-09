@@ -130,6 +130,25 @@ stage_times() {
     done
 }
 
+mdevseq_check() {
+    local d=$1/etc/init.d h s first rc=0
+    [[ -d $d ]] || die "$2 has no etc/init.d"
+    h=$(cd "$d" && grep -l -E '/sbin/mdev[[:space:]]*>[[:space:]]*/proc/sys/kernel/hotplug' S??*) || rc=$?
+    ((rc <= 1)) || die "etc/init.d of $2 was not read for the hotplug helper, grep rc $rc"
+    [[ -n $h ]] || die "no init script in etc/init.d of $2 sets /sbin/mdev as the hotplug helper"
+    [[ $h != *$'\n'* ]] ||
+        die "more than one init script in etc/init.d of $2 sets /sbin/mdev as the hotplug helper: ${h//$'\n'/ }"
+    rc=0
+    s=$(cd "$d" && grep -l -E '^[[:space:]]*\[ -e "\$r/dev/mdev\.seq" \] \|\| true > "\$r/dev/mdev\.seq"' S??*) || rc=$?
+    ((rc <= 1)) || die "etc/init.d of $2 was not read for /dev/mdev.seq, grep rc $rc"
+    [[ -n $s ]] || die "no init script in etc/init.d of $2 makes /dev/mdev.seq"
+    [[ $s != *$'\n'* ]] || die "more than one init script in etc/init.d of $2 makes /dev/mdev.seq: ${s//$'\n'/ }"
+    [[ -x $d/$s ]] || die "$s in etc/init.d of $2 makes /dev/mdev.seq but is not executable"
+    first=$(printf '%s\n' "$h" "$s" | LC_ALL=C sort | sed -n 1p)
+    [[ $first == "$s" && $s != "$h" ]] ||
+        die "$s in etc/init.d of $2 makes /dev/mdev.seq after $h sets /sbin/mdev as the hotplug helper"
+}
+
 cmd_pack() {
     local dir=$1 variant=$2 out=$3
     [[ ${SOURCE_DATE_EPOCH:-} =~ ^[0-9]+$ ]] || die "SOURCE_DATE_EPOCH ${SOURCE_DATE_EPOCH:-unset}, want seconds"
@@ -152,6 +171,7 @@ cmd_pack() {
     if [[ $variant != stock && -f $ovl/$variant.delete ]]; then
         delete_paths "$stage" "$ovl/$variant.delete" "$dir/$variant.overlay" "$dir/$variant.deleted"
     fi
+    [[ $variant != player ]] || mdevseq_check "$stage" "the $variant stage"
     local bad
     bad=$(find "$stage" -perm /6000 -printf '/%P\n')
     [[ -z $bad ]] || die "setuid or setgid in the $variant stage: ${bad//$'\n'/ }"
@@ -245,6 +265,7 @@ cmd_verify() {
         ! grep -v '^Extracting files to: ' "$tmp/extract.log" | grep -qiE 'error|warn|fail' ||
             { cat "$tmp/extract.log" >&2; die "ubireader reported problems in the packed $variant rootfs"; }
         font_check "$tmp/rootfs" "the packed $variant rootfs"
+        mdevseq_check "$tmp/rootfs" "the packed $variant rootfs"
         python3 "$src/build/lib/audiopath.py" "$b" "$tmp/rootfs" "$dir/$variant.overlay" "$dir/rootfs" ||
             die "the audio path holds stock bytes"
     fi

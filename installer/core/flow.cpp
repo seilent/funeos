@@ -917,6 +917,7 @@ bool Flow::adb_ours(Adb& a, const Seen& s, Step& w, std::string* got)
 
 Flow::Step Flow::session_lost(const Seen& s, bool restore)
 {
+    usb_.close();
     std::string tail = restore ? std::string(" ") + kDarkScreen : std::string();
     std::string what = restore ? ": adb did not connect, " : ": serial unread, ";
     if (++unanswered_ < kLostMax) {
@@ -1425,6 +1426,7 @@ Flow::Step Flow::fb_later(const Seen& s)
         gate_ = Gate::None;
     none_line(kAfterWrites);
     fb.reboot();
+    fb.close();
     return again();
 }
 
@@ -2191,6 +2193,7 @@ Flow::Step Flow::fastboot_step(const Seen& s)
         (j_.later("card_drop", "card") && !journal_wrote_funeos(j_))) {
         none_line("");
         fb.reboot();
+        fb.close();
         return again();
     }
     Orientation o = recorded();
@@ -2208,6 +2211,7 @@ Flow::Step Flow::fastboot_step(const Seen& s)
         j_.add("unlock_done", unix_text());
     if (!o.valid()) {
         fb.reboot();
+        fb.close();
         return again();
     }
     if (!flash_done())
@@ -2216,6 +2220,7 @@ Flow::Step Flow::fastboot_step(const Seen& s)
         return bounce_step(fb, o);
     none_line(kAfterWrites);
     fb.reboot();
+    fb.close();
     return again();
 }
 
@@ -2249,6 +2254,7 @@ Flow::Step Flow::bounce_step(Fastboot& fb, const Orientation& o)
     if (s_active) {
         none_line("");
         fb.reboot();
+        fb.close();
     }
     return stop("went_back", text);
 }
@@ -2288,6 +2294,7 @@ Flow::Step Flow::unlock(Fastboot& fb, const Orientation& o)
 {
     if (!o.valid()) {
         fb.reboot();
+        fb.close();
         return again();
     }
     if (!j_.has("f_state") && !j_.has("again")) {
@@ -2332,6 +2339,7 @@ Flow::Step Flow::unlock(Fastboot& fb, const Orientation& o)
         note("The player's bootloader does not allow the unlock yet. The player restarts into Android.");
         none_line("");
         fb.reboot();
+        fb.close();
         return again();
     }
     wait_line(kUnlocking);
@@ -2487,6 +2495,7 @@ Flow::Step Flow::flash_f(Fastboot& fb, const Orientation& o)
         j_.add("funeos_kept");
     none_line(kAfterWrites);
     fb.reboot();
+    fb.close();
     j_.add("flash_F", "done " + rel.sha_hex);
     j_.copy();
     return again();
@@ -2742,6 +2751,7 @@ Flow::Step Flow::to_fastboot(Adb& a)
         loader_boot_ = lock_boot_;
         loader_at_ = io_.clock.now_ms() + 1;
         lock_owner_.clear();
+        a.close();
         io_.log.line(read ? std::string("to_fastboot sent (rc 0)") : "to_fastboot sent (step bootloader, the run cut)");
         none_line(kToLoader);
         return again();

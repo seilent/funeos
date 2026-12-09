@@ -203,6 +203,7 @@ Flow::Step Flow::r2_step(const Seen& s)
         j_.add("r2_reboot", unix_text());
         none_line(kAfterWrites);
         fb.reboot();
+        fb.close();
         return again();
     }
     return r2_fastboot(fb, o);
@@ -232,6 +233,7 @@ Flow::Step Flow::r2_fastboot(Fastboot& fb, const Orientation& o)
         }
         none_line(std::string(kWipePrompt) + " " + kDarkScreen);
         fb.reboot();
+        fb.close();
         return again();
     }
     std::string data, src = gpt_source(data);
@@ -349,6 +351,7 @@ Flow::Step Flow::r3_step(const Seen& s)
             gate_ = Gate::None;
         if (!o.valid()) {
             fb.reboot();
+            fb.close();
             return again();
         }
         return r3_fastboot(fb, o);
@@ -478,14 +481,17 @@ Flow::Step Flow::r3_fastboot(Fastboot& fb, const Orientation& o)
             return w;
         j_.add("dev_boot", unix_text());
         fb.reboot();
+        fb.close();
         return again();
     }
     if (j_.has("locked")) {
         fb.reboot();
+        fb.close();
         return again();
     }
     if (!j_.has("end_written")) {
         fb.reboot();
+        fb.close();
         return again();
     }
     uint64_t kept = 0;
@@ -494,6 +500,7 @@ Flow::Step Flow::r3_fastboot(Fastboot& fb, const Orientation& o)
         return fb_fault(fb);
     if (split) {
         fb.reboot();
+        fb.close();
         return again();
     }
     r3_back_ = true;
@@ -502,6 +509,7 @@ Flow::Step Flow::r3_fastboot(Fastboot& fb, const Orientation& o)
         j_.add("locked", unix_text());
         none_line(std::string(kWipePrompt) + " " + kDarkScreen);
         fb.reboot();
+        fb.close();
         return again();
     }
     if (fb.tainted())
@@ -561,6 +569,7 @@ Flow::Step Flow::r3_fastboot(Fastboot& fb, const Orientation& o)
     j_.add("locked", unix_text());
     none_line(std::string(kWipePrompt) + " " + kDarkScreen);
     fb.reboot();
+    fb.close();
     return again();
 }
 
@@ -590,6 +599,7 @@ Flow::Step Flow::lock_wait(Fastboot& fb, const Seen& s)
     j_.add("locked", unix_text());
     none_line(std::string(kWipePrompt) + " " + kDarkScreen);
     fb.reboot();
+    fb.close();
     return again();
 }
 

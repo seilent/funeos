@@ -604,6 +604,7 @@ Flow::Step Flow::dx_android(const Seen& s)
         std::string r = a.root();
         if (!r.empty() && r.find("restarting") == std::string::npos)
             return told(Outcome::Stopped, "root", kDX160RootStop, state_name());
+        a.close();
         dx_.root = true;
         dx_.left_at = t;
         dx_.depart = "root";
@@ -628,6 +629,7 @@ Flow::Step Flow::dx_android(const Seen& s)
         if (!plain && (dx_.unroot || (!r.empty() && r.find("restarting") == std::string::npos)))
             return told(Outcome::Stopped, "root", kDX160KeptRoot, state_name());
         if (!plain) {
+            a.close();
             dx_.unroot = true;
             dx_.left_at = t;
             dx_.depart = "unroot";
@@ -1033,6 +1035,7 @@ Flow::Step Flow::dx_enter(Adb& a, bool android)
             return stop("to_loader", kDX160NotLoader);
         }
         lock_owner_.clear();
+        a.close();
     } else {
         a.reboot_loader();
     }

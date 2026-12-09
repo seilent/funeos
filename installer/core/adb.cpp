@@ -415,7 +415,7 @@ bool Adb::once(const char* service)
 {
     log_.line(std::string("adb > ") + service);
     bool ok = stream_open(service);
-    stream_ = false;
+    close();
     return ok;
 }
 

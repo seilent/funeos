@@ -1424,6 +1424,7 @@ bool Fetch::prepare(Want& w, int64_t now)
         w.a_host = s.gate(u.host);
         w.a_own = s.owner(w.a_host);
         w.a_left = s.tries();
+        w.asks++;
         w.has_a = true;
         return !held(w, now);
     }
@@ -1469,8 +1470,6 @@ void Fetch::submit(Want& w, int64_t now, uint8_t take)
     }
     int64_t& at = host_at_[w.a_host];
     at = std::max(at, now + s.gap_ms(w.a_host));
-    if (w.a_left == s.tries())
-        w.asks++;
     hand_ = w.id;
 }
 

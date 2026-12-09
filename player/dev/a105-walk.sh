@@ -68,6 +68,8 @@ DONEFD=""
 wtq=""
 L=0
 gl0=0
+xi=""
+xl=""
 dm=0
 keepfb=1
 mdmade=0
@@ -1341,6 +1343,7 @@ fin() {
     trap ':' INT TERM HUP
     release
     wt_flush
+    case " $VR " in *" stop "*) parts_end ;; esac
     [ "$mode" = walk ] && [ $saved = 1 ] && pidof funeos > /dev/null && memline end
     dm_off
     [ $dm = 1 ] && umount /sys/kernel/debug && dm=0
@@ -1479,6 +1482,7 @@ send() {
     nap "$((g))"
     printf "${4:-$GU}" >&3
     read -r t2 rest < /proc/uptime
+    xi=$t2
     tdown=0
     wtq="$wtq|s;$3;$1;$2;$nm;$t0;${t1:-0};$t2"
 }
@@ -1595,6 +1599,7 @@ key() {
     nap "$((${3:-60}))"
     printf "$kr" >&"$1"
     read -r t2 rest < /proc/uptime
+    xi=$t2
     held=""
     wtq="$wtq|k;key $2;${3:-60};0;0;$t0;0;$t2"
 }
@@ -1688,12 +1693,74 @@ stnow() {
     st=$(cat "$T/funeos.state" 2> /dev/null)
 }
 
+parts_read() {
+    awk '
+    /funeos: gl frame / && / parts, / && / target [0-9]+$/ {
+        t = $NF
+        p = $0
+        sub(/ parts, .*$/, "", p)
+        sub(/^.* /, "", p)
+        all++
+        if (p + 0 >= 2) {
+            n++
+            cov[t]++
+        }
+    }
+    END {
+        s = ""
+        for (i = 0; i < 64; i++)
+            if ((i "") in cov)
+                s = s " " i ":" cov[i ""]
+        print n + 0 "|" all + 0 "|" s
+    }'
+}
+
+parts_wait() {
+    if [ "$xb" = 0 ]; then
+        xv=skipped
+        return 0
+    fi
+    while :; do
+        xr=$(since "$xw" | parts_read)
+        xn=${xr%%|*}
+        xp=${xr#*|}
+        xp=${xp%%|*}
+        upms
+        if [ "$xn" -gt 0 ]; then
+            xv="met, $xn split posts, $((um - xa)) ms after the input"
+            return 0
+        fi
+        if [ "$xp" -ge "$xb" ] || [ $((um - xa)) -ge 15000 ]; then
+            xv=none
+            [ "$xp" -gt 0 ] && xv="short, $xp posts, none split"
+            return 0
+        fi
+        nap 250
+    done
+}
+
+parts_end() {
+    [ -n "$xl" ] || return 0
+    xr=$(since "$xl" | parts_read)
+    xs=${xr##*|}
+    xl=""
+    say "WALK_PARTS targets:${xs:- none}"
+    return 0
+}
+
 shot() {
     name=$1 page=$2 over=${3:-none} pivot=${4:--} screen=${5:-on} settle=${6:-${WALK_SETTLE_MS:-2000}} saver=${7:-off}
+    xb=${8:-10}
     n=$((n + 1))
     k=$n
     [ $n -lt 10 ] && k=0$n
+    upms
+    xa=$um
+    [ -n "$xi" ] && xa=$((${xi%.*}${xi#*.} * 10))
+    xi=""
     nap "$((settle))"
+    xw=$(logsize)
+    parts_wait
     cpusnap "$R/$k-$name.cpu"
     guard
     wt_flush
@@ -1702,6 +1769,7 @@ shot() {
     echo "$st" > "$R/$k-$name.state"
     frames "$R/$k-$name.prof" "$R/$k-$name.log" > "$R/$k-$name.frames"
     say "STEP $k $name: $st"
+    say "WALK_PARTS $k $name: parts wait: $xv"
     sed 's/^/  /' "$R/$k-$name.frames"
     fault "$k-$name" "$R/$k-$name.frames" "$R/$k-$name.log"
     pid_is "$name"
@@ -2473,9 +2541,9 @@ motion_route() {
         played t7-home
         pcm_closed
         tap 271 651
-        shot f10-open nowplaying volume - on 700
+        shot f10-open nowplaying volume - on 700 off 0
         slide 120 450 30 8
-        shot f10-slide nowplaying volume - on 700
+        shot f10-slide nowplaying volume - on 700 off 0
         pcm_closed
         nap 3000
         shot f10-gone nowplaying
@@ -2497,11 +2565,11 @@ motion_route() {
         pcm_closed
         upms
         [ $((ta + 10000 - um)) -gt 0 ] && nap "$((ta + 10000 - um))"
-        shot t7-back-idle queue
+        shot t7-back-idle queue none - on "" off 0
         noplay t7-back-idle
         upms
         [ $((ta + 21000 - um)) -gt 0 ] && nap "$((ta + 21000 - um))"
-        shot t7-back-np nowplaying
+        shot t7-back-np nowplaying none - on "" off 0
         noplay t7-back-np
         pcm_closed
         np_home t8-qp
@@ -2558,7 +2626,7 @@ motion_route() {
     gpu_wait
     wake
     home_from_np saver-start
-    shot saver-start home
+    shot saver-start home none - on "" off 0
     lg=$(logsize)
     key 4 164 60
     wait_log "$lg" "funeos: playing$" 10 || { say "WALK_STOP saver-play: no 'funeos: playing' line after the play key"; exit 4; }
@@ -2583,7 +2651,7 @@ motion_route() {
         stnow
         wp=home
         case " $st " in *" page nowplaying "*) wp=nowplaying ;; esac
-        shot saver-wake $wp none - on 0
+        shot saver-wake $wp none - on 0 off 0
         sn=$(since "$sl" | grep -ac "funeos: saver scene ")
         since "$sl" | grep -a "funeos: saver scene " | sed 's/^/  /'
         if [ "$sn" = 0 ]; then
@@ -2805,6 +2873,9 @@ npopen_route() {
     shot t8-home home
     qp_is t8-home rest
     played t8-home
+    cancel 400 "$(row music)"
+    shot home-press home
+    qp_is home-press rest
     home_at t2-hub top
     lg=$(logsize)
     tap 400 "$(row music)"
@@ -2839,11 +2910,11 @@ npopen_route() {
     pcm_closed
     upms
     [ $((ta + 10000 - um)) -gt 0 ] && nap "$((ta + 10000 - um))"
-    shot t7-back-idle queue
+    shot t7-back-idle queue none - on "" off 0
     played t7-back-idle
     upms
     [ $((ta + 21000 - um)) -gt 0 ] && nap "$((ta + 21000 - um))"
-    shot t7-back-np nowplaying
+    shot t7-back-np nowplaying none - on "" off 0
     played t7-back-np
     pcm_closed
     np_home t8-qp
@@ -3290,6 +3361,7 @@ alb_to() {
 
 alb_up() {
     printf "$GU" >&3
+    read -r xi rest < /proc/uptime
     tdown=0
 }
 
@@ -3355,6 +3427,7 @@ alb_press() {
     upms
     [ $((pa + 300 - um)) -gt 0 ] && nap "$((pa + 300 - um))"
     printf "$GU" >&3
+    read -r xi rest < /proc/uptime
     tdown=0
     upms
     pu=$((um - pa))
@@ -4658,6 +4731,7 @@ fi
 volume0 || { say "WALK_STOP $D/state.json does not hold volume 0 after the write"; exit 5; }
 walk_settings
 gl0=$(logsize)
+xl=$gl0
 start_player || { say "WALK_STOP funeos not up after the start"; exit 5; }
 for f in $LOGS; do
     [ -e "$D/$f" ] && md5sum "$D/$f" | sed "s| .*| $f|" >> "$S/freshmd5"
@@ -4705,4 +4779,5 @@ tileglow) tileglow_route ;;
 books) books_route ;;
 *) walk ;;
 esac
+parts_end
 say "WALK_END $n steps"

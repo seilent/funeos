@@ -114,6 +114,7 @@ struct StackEntry {
     uint64_t key = 0;
     int view_pivot = 0, view_focus = -1;
     pos64 view_off = 0;
+    uint32_t serial = 0;
 };
 
 struct BandStep {
@@ -1083,7 +1084,6 @@ public:
     uint32_t content_gen() const { return content_gen_; }
 #ifdef FD_GL
     uint32_t leave_gen() const { return leave_gen_; }
-    bool shot_np_under_kept() const { return np_under_kept_; }
 #else
     uint32_t leave_gen() const { return layer0_gen_; }
 #endif
@@ -1559,24 +1559,10 @@ public:
     void shot_gpu_wedge(int frames) { backend_.wedge(frames); }
     void shot_album_fault(int rule) { shot_alb_fault_ = rule; }
     void shot_gpu_tick(int64_t bytes) { backend_.set_tick_budget(bytes); }
-    bool shot_np_page_on() const { return np_page_on_; }
     void shot_move_spare(int64_t ns) { shot_spare_ = ns; }
-    bool shot_np_page_lag() const { return np_page_lag(); }
-    bool shot_np_page_warm() const { return np_page_warm_; }
-    bool shot_np_page_held()
-    {
-        const GpuLayer& l = gpu_mv_[gl::Under - gl::MvB0];
-        return np_page_on_ && !stack_.empty() && np_page_stamp_ == np_page_key(top()) && !np_page_due() &&
-               np_under_owed_.empty() && l.painted && l.stamp == np_page_fit() && l.rows >= l.t.h;
-    }
     uint32_t shot_prep_rev(PageId id) { return prep_stamp(id).rev; }
-    bool shot_np_key_playing(PageId id) { return np_page_key(id).warm.playing; }
-    uint32_t shot_np_page_renders() const { return np_page_renders_; }
-    void shot_under_stamp(uint32_t s) { gpu_mv_[gl::Under - gl::MvB0].stamp = s; }
-    void shot_page_thumb(int64_t now);
     std::vector<int> shot_twin_press(PageId id, int row);
     std::vector<int> shot_press_bands(PageId id, int row);
-    int shot_np_page_thumb() const { return np_page_thumb_; }
     Surface shot_layer0() { return layer_[0].surface(); }
     void shot_page_oracle(const Surface& dst, int64_t now)
     {
@@ -2831,7 +2817,7 @@ private:
     void np_cut();
     void np_release(int64_t at);
     void np_return(int64_t now);
-    void album_spot(int64_t now, bool under);
+    void album_spot(int64_t now);
     void turn_reverse(int64_t now);
     void page_leave(PageId id, int64_t now);
     void replay(int64_t now);
@@ -3072,6 +3058,18 @@ private:
     void move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole, bool bare = true, bool glyphs = false);
     uint32_t& buf_gen(LayerBuf& b);
     uint32_t& buf_ground(LayerBuf& b);
+    LayerBuf& under_buf() { return np_page_on_ ? np_page_ : layer_[0]; }
+    uint32_t ver_of(const LayerBuf& b) const
+    {
+        return &b == &np_page_ ? np_page_gen_ | 1u << 31 : layer0_gen_ & ~(1u << 31);
+    }
+    uint32_t under_ver() { return ver_of(under_buf()); }
+    void under_wrote(LayerBuf& b, Rect r);
+    uint32_t under_named();
+    const StackEntry* np_served() const;
+    void np_page_paint(PageId id, Rect r, int64_t at);
+    bool np_over_page() const;
+    void np_under_warm();
     uint32_t buf_key(LayerBuf& b, const uint8_t* mask);
     Canvas np_canvas();
     void move_table(LayerBuf& b, uint32_t was, Rect band);
@@ -3270,6 +3268,7 @@ private:
     NavBar::Look nav_glyphs(int64_t now, int y);
     void nav_paint(Canvas& c, PageId id, const NavBar::Look& l, int oy);
     void np_leave_nav(PageId id, const NavBar::Look& l);
+    void nav_rest_look(NavBar::Look& l, PageId id) const;
     void np_t8_nav();
     void draw_nav(Canvas& c, int64_t now);
     Rect nav_tail(Presenter& p, Rect d, int64_t now, bool was);
@@ -3518,7 +3517,6 @@ private:
     bool gpu_rects(int role, GpuLayer& l, const MipView& v, const std::vector<Rect>& rs, int64_t& up);
     bool np_delta(int role, uint32_t stamp, const Surface& cpu, const uint8_t* cm, Surface twin, uint8_t* tm,
                   uint32_t key, std::vector<Rect>& owed, Rect area = kScreen);
-    void under_owe(Rect band);
     static uint32_t np_snap_stamp(uint32_t ver, bool bare = false)
     {
         return (ver & 0x0FFFFFFFu) << 4 | 4u << 1 | (bare ? 0u : 1u);
@@ -4662,12 +4660,12 @@ private:
     };
     PrepStamp prep_stamp(PageId id);
     int thumb_key(PageId id) const;
-#ifdef FD_GL
     PrepStamp np_page_key(PageId id);
-    uint32_t np_page_fit() const;
-    void np_page_say(bool warm, bool key, bool rest, int64_t now);
-    void np_rest_note(bool lag, bool run, int64_t now);
-    void np_rest_step(const char* step, int64_t ns, int64_t n);
+    static bool np_page_mute(PageId id);
+    bool np_page_holds(const StackEntry& e, bool whole);
+#ifdef FD_GL
+    void np_page_land(PageId id);
+    void np_page_focus(PageId id, int64_t at);
     PrepStamp twin_key(PageId id);
     void twin_key_note(const char* at, const PrepStamp& k);
 #endif
@@ -4916,6 +4914,8 @@ private:
     struct MoveSrc : FrameSources {
         App* app = nullptr;
         bool layer(uint16_t id, LayerRef& r) const override;
+        bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
+        int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override;
         bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
         bool paint(const Op& o, Canvas& c) const override;
 #ifdef FD_GL
@@ -4989,11 +4989,17 @@ private:
     uint32_t np_art_gen_ = 0, band_d0_ = 0, band_def_[kBandKinds] = {};
     int band_kind_ = BandNp;
     bool art_layer_on_ = true, art_mask_ = false;
-#ifdef FD_GL
-    Layer np_under_{0, 0};
-    PrepStamp np_under_stamp_;
-    Rect np_under_band_;
-#endif
+    struct UnderKey {
+        uint32_t serial = 0;
+        PrepStamp stamp;
+    };
+    LayerBuf np_page_{1, 1};
+    UnderKey np_page_held_;
+    Rect np_page_band_, np_page_glyph_;
+    int64_t np_page_retry_at_ = -1;
+    DamageLog under_log_;
+    bool np_page_on_ = false, np_under_on_ = false, np_ahead_ = false, np_ahead_on_ = false;
+    uint32_t np_page_gen_ = 0, np_page_ground_ = tok::key_layer, entry_serial_ = 0, under_base_ = 0, under_shown_ = 0;
 #ifdef FD_GL
     Presenter* gpu_p_ = nullptr;
     std::vector<std::pair<int, Rect>> gpu_focus_;
@@ -5024,20 +5030,14 @@ private:
     HudPut hud_put_[4];
     mutable uint32_t hud_used_[4] = {};
     uint64_t shot_hud_seq_ = 0;
-    LayerBuf leave_twin_, np_page_;
-    std::vector<Rect> np_under_owed_;
-    PrepStamp np_page_stamp_, np_rest_key_;
-    bool np_page_on_ = false, np_page_warm_ = false, np_rest_on_ = false;
-    int np_page_focus_ = -1, np_page_thumb_ = -1, np_rest_skip_ = -2;
-    uint32_t np_page_renders_ = 0;
-    int64_t np_key_at_ = -1;
+    LayerBuf leave_twin_;
+    int np_page_focus_ = -1, np_page_thumb_ = -1;
     uint32_t leave_gen_ = 0, tile_gen_ = 0, pivrow_gen_ = 0, chrome_gen_ = 0;
     uint32_t leave_twin_ground_ = tok::key_layer;
     Buffer* shot_land_ = nullptr;
     int64_t shot_spare_ = -1;
     int word_cut_w_ = 0, word_whole_w_ = 0;
-    uint32_t under_gen_ = 0, ring_gen_ = 0, ticks_gen_ = 0, status_gen_ = 0, np_strip_gen_ = 0;
-    bool np_under_kept_ = false;
+    uint32_t ring_gen_ = 0, ticks_gen_ = 0, status_gen_ = 0, np_strip_gen_ = 0;
     std::unique_ptr<Frame> np_snap_fr_;
     mutable std::unique_ptr<Frame> np_ops_fr_, np_bare_fr_;
     mutable int64_t np_ops_at_ = -1;

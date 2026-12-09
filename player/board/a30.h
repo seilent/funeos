@@ -348,7 +348,7 @@ constexpr int64_t kGpuPaintRate = 0;
 constexpr int64_t kGpuPaintTick = 552960;
 constexpr int64_t kGpuBeginMs = 50;
 constexpr int kGpuHolds = 3;
-constexpr int kGpuCounts[] = {16, 2, 2, 2, 2, 11, 6, 9, 4, 2, 6, 2, 4, 2, 2, 2, 4, 4, 2, 2, 2, 2, 2, 2, 0, 1, 1, 1, 1,
+constexpr int kGpuCounts[] = {17, 2, 2, 2, 2, 11, 6, 9, 4, 2, 6, 2, 4, 2, 2, 2, 4, 4, 2, 2, 2, 2, 2, 2, 0, 1, 1, 1, 1,
                                3, 2, 1, 2, 2, 2, 2, 2};
 constexpr int kGpuCountsTileGlow = 4;
 constexpr long kGpuPoolKb = 159584;

@@ -91,7 +91,6 @@ enum MoveKey : int {
     MvB0 = TileGlow1 + 1,
     MvB1,
     Np,
-    Under,
     NpRing,
     NpTicks,
     NpStatus,

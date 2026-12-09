@@ -111,7 +111,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160;
 
-inline constexpr std::array<GpuKeyDef, 39> kGpuIdDefs{{
+inline constexpr std::array<GpuKeyDef, 40> kGpuIdDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsSub, 1, false, GpuKind::Scratch},
@@ -131,7 +131,7 @@ inline constexpr std::array<GpuKeyDef, 39> kGpuIdDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsGlow, 1, false, GpuKind::Scratch},
     {kClsGlow, 1, false, GpuKind::Scratch},     {kClsGlow, 1, false, GpuKind::Scratch},
     {kClsGlow, 1, false, GpuKind::Scratch},     {kClsTileGlow, 1, false, GpuKind::Scratch},
-    {kClsTileGlow, 1, false, GpuKind::Scratch},
+    {kClsTileGlow, 1, false, GpuKind::Scratch}, {kClsScreen, 2, false, GpuKind::Master},
 }};
 constexpr int kGpuIdKey0 = kGpuLastKey + 1, kGpuKeys = kGpuLastKey + (int)kGpuIdDefs.size();
 
@@ -168,8 +168,6 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsScreen, 2};
     case gl::Np:
         return {kClsNpSnap, board::kGlUpSpans > 0 ? 2 : 1};
-    case gl::Under:
-        return {kClsScreen, 1};
     case gl::MenuL1:
         return {kClsHalf, 2};
     case gl::PanRing:

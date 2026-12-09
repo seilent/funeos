@@ -1605,8 +1605,10 @@ Flow::Step Flow::a30_session(Mtk& m)
     bool denied = false;
     auto unsaved = [&] {
         std::string other = io_.ui.other_folder(true);
+        bool wrote = flow_wrote();
         return told(Outcome::Stopped, "folder",
-                    denied ? fill(kA30SaveDenied, {unit, upper_first(other)}) : fill(kA30SaveFailed, {unit, other}),
+                    denied ? fill(wrote ? kFolderSaveDenied : kA30SaveDenied, {unit, upper_first(other)})
+                           : fill(wrote ? kFolderSaveFailed : kA30SaveFailed, {unit, other}),
                     state_name());
     };
     if (!a30_unit(&denied))

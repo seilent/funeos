@@ -595,7 +595,8 @@ check() {
     [[ -f $out/stamp/out && $(cat "$out/stamp/out") == "$(key out)" ]] ||
         { echo "bt/build.sh: $out built from another tree, run player/bt/build.sh" >&2; exit 1; }
     [[ $bt_arch == mips ]] || return 0
-    for f in bin/dbus-daemon bin/hciattach bin/funeos-psload licenses-ap80/expat.txt; do
+    for f in bin/dbus-daemon bin/hciattach bin/funeos-psload bin/btmgmt licenses-ap80/expat.txt \
+        licenses-ap80/readline.txt licenses-ap80/ncurses.txt; do
         [[ -f $out/$f ]] || { echo "bt/build.sh: no $out/$f, run player/bt/build.sh" >&2; exit 1; }
     done
 }
@@ -682,9 +683,7 @@ collect() {
         "$st" -o "$bin/amixer" "$B/alsa-utils/amixer/amixer"
         cp -a "$P/usr/share/alsa" "$out/alsa"
     fi
-    if [[ $bt_arch == a64 || $bt_arch == a32 ]]; then
-        "$st" -o "$bin/btmgmt" "$B/bluez/tools/btmgmt"
-    fi
+    "$st" -o "$bin/btmgmt" "$B/bluez/tools/btmgmt"
     "$st" -o "$bin/dbus-daemon" "$P/usr/bin/dbus-daemon"
     local lic=$out/licenses
     rm -rf "$lic" "${out:?}/licenses-ap80"
@@ -711,6 +710,8 @@ collect() {
         cp "$S/alsa-utils-1.2.16/COPYING" "$lic/alsa-utils.txt"
         mkdir -p "$out/licenses-ap80"
         cp "$S/expat-2.9.0/COPYING" "$out/licenses-ap80/expat.txt"
+        cp "$S/readline-8.3/COPYING" "$out/licenses-ap80/readline.txt"
+        cp "$S/ncurses-6.6/COPYING" "$out/licenses-ap80/ncurses.txt"
     fi
     if [[ $bt_arch == a64 || $bt_arch == a32 ]]; then
         cp "$S/expat-2.9.0/COPYING" "$lic/expat.txt"

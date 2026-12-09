@@ -97,12 +97,12 @@ player_files() {
     player_faces "$dst" "the player overlay"
     local bt=${FUNEOS_BT_OUT:-$repo/player/bt/out}
     [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad && -f $bt/bin/amixer && -f $bt/alsa/alsa.conf &&
-        -f $bt/bin/dbus-daemon && -f $bt/bin/hciattach && -f $bt/bin/funeos-psload ]] ||
+        -f $bt/bin/dbus-daemon && -f $bt/bin/hciattach && -f $bt/bin/funeos-psload && -f $bt/bin/btmgmt ]] ||
         { echo "fw: no Bluetooth build in $bt/bin, run player/bt/build.sh" >&2; exit 1; }
     FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
     install -D -m 775 -t "$dst/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad" "$bt/bin/hciattach" \
         "$bt/bin/funeos-psload"
-    install -D -m 775 -t "$dst/usr/bin" "$bt/bin/amixer" "$bt/bin/dbus-daemon"
+    install -D -m 775 -t "$dst/usr/bin" "$bt/bin/amixer" "$bt/bin/dbus-daemon" "$bt/bin/btmgmt"
     alsa_tree "$work/stock/rootfs" "$bt" build/ap80/alsa.txt build/ap80/player.delete "$dst"
     local lic=("$o/licenses" "$o/audio/licenses" "$bt/licenses" "$bt/licenses-ap80") d
     rm -rf "$dst/usr/share/doc/funeos/licenses"

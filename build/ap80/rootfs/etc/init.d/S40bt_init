@@ -9,7 +9,7 @@ case "$1" in
         ( setsid sh "$fb" init < /dev/null > /dev/null 2>&1 & )
         ;;
     stop)
-        if [ -e "$r/tmp/funeos/funeos-bt.ok" ]; then
+        if [ -e "$r/tmp/funeos/funeos-bt.ok" ] || [ -d "$r/tmp/funeos/funeos-bt.lock" ]; then
             FUNEOS_BT_WAIT=1 sh "$fb" stop < /dev/null > /dev/null 2>&1
         fi
         ;;

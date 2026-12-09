@@ -382,11 +382,23 @@ controller_up() {
 controller() {
     local t0
     t0=$(cs)
-    until controller_up; do
+    until "${1:-controller_up}"; do
         [ $(($(cs) - t0)) -ge 1500 ] && return 1
         sleep 0.2
     done
     return 0
+}
+
+settings() {
+    sed -n 's/^[[:space:]]*\(current settings:.*\)/\1/p' "$run/btmgmt.out"
+}
+
+ssp_up() {
+    mgmt info
+    case "$(settings) " in
+        *" ssp "*) return 0 ;;
+    esac
+    return 1
 }
 
 public_addr() {
@@ -465,7 +477,7 @@ cmd_init() {
     fi
     [ $fam = mt8590 ] || rf_ok || exit 1
     [ -z "$aic" ] || [ -n "$rfkill" ] || { say "no aic8800_btlpm rfkill"; exit 1; }
-    true > "$ok" || failed "$ok not written"
+    [ $fam = ap80 ] || true > "$ok" || failed "$ok not written"
     mkdir -p "$run" "$(dirname "$sock")"
     down || failed "funeos-stpbt still closing /dev/stpbt"
     rm -f "$run/bluealsad.role"
@@ -510,6 +522,15 @@ cmd_init() {
     start bluetoothd "$bin/bluetoothd" -n -E -f "$run/main.conf" -P hostname,battery,deviceinfo,scanparam,gap,rap
     sleep 0.2
     pid_of bluetoothd > /dev/null || failed "bluetoothd exited"
+    if [ $fam = ap80 ]; then
+        rotate "$run/btmgmt.log"
+        controller || failed "no controller, last: $(tail -n 1 "$run/btmgmt.out" 2> /dev/null)"
+        controller ssp_up || failed "no ssp, last: $(settings | grep . || tail -n 1 "$run/btmgmt.out" 2> /dev/null)"
+        mgmt power off
+        mgmt info
+        say "power off, $(settings)"
+        true > "$ok" || failed "$ok not written"
+    fi
     say "init done"
     exit 0
 }

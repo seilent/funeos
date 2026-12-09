@@ -1100,7 +1100,7 @@ on_req() {
 }
 
 bt_stop() {
-    [ -e "$t/funeos-bt.ok" ] || return 0
+    [ -e "$t/funeos-bt.ok" ] || [ -d "$t/funeos-bt.lock" ] || return 0
     (
         FUNEOS_BT_WAIT=1
         export FUNEOS_BT_WAIT

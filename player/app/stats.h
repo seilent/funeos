@@ -20,6 +20,7 @@
 #include "../core/prof.h"
 #include "../gfx/pagealloc.h"
 #include "../gfx/present.h"
+#include "../ui/frame.h"
 #ifdef FD_GL
 #include "../ui/glroles.h"
 #endif
@@ -723,6 +724,18 @@ struct ProfStats {
     uint32_t calls[2][prof::kSecs] = {};
     std::vector<int> src_us[prof::kSrcs + 1];
     std::vector<int> ev_us, cpu_us, csw;
+
+    template <class F> void samples(ProfStats& o, F&& f)
+    {
+        for (int ph = 0; ph < 2; ph++)
+            for (int s = 0; s < prof::kSecs; s++)
+                f(sec_us[ph][s], o.sec_us[ph][s]);
+        for (int s = 0; s <= prof::kSrcs; s++)
+            f(src_us[s], o.src_us[s]);
+        f(ev_us, o.ev_us);
+        f(cpu_us, o.cpu_us);
+        f(csw, o.csw);
+    }
 };
 
 struct PhaseStats {
@@ -750,10 +763,31 @@ struct PhaseStats {
     long path_early = 0;
     int64_t gate_ns = 0, late_path_ns = 0;
     ProfStats pr;
+
+    void reset()
+    {
+        PhaseStats n;
+        auto keep = [](std::vector<int>& v, std::vector<int>& to) {
+            v.clear();
+            v.swap(to);
+        };
+        for (std::vector<int> PhaseStats::*m : {&PhaseStats::work_us, &PhaseStats::gap_us, &PhaseStats::wait_us,
+                                                 &PhaseStats::write_us, &PhaseStats::pan_us, &PhaseStats::sync_us,
+                                                 &PhaseStats::wake_us})
+            keep(this->*m, n.*m);
+#ifdef FD_GL
+        for (std::vector<int> PhaseStats::*m :
+             {&PhaseStats::gpu_us, &PhaseStats::ready_us, &PhaseStats::begin_us, &PhaseStats::flip_us})
+            keep(this->*m, n.*m);
+#endif
+        pr.samples(n.pr, keep);
+        *this = std::move(n);
+    }
 };
 
 struct Stats {
-    static constexpr int64_t kGapNs = 100000000, kLateNs = 20833000;
+    static constexpr int64_t kGapNs = 100000000, kLateNs = 20833000, kLogNs = 1000000000;
+    static constexpr size_t kLogSamples = (size_t)((kLogNs + kFrameNs - 1) / kFrameNs + 1);
     static constexpr uint32_t kSeqLabels = 32;
 
     bool on = false;
@@ -793,7 +827,15 @@ struct Stats {
             if (e.first == k)
                 return e.second;
         ph.push_back({k, PhaseStats{}});
-        return ph.back().second;
+        PhaseStats& s = ph.back().second;
+        for (std::vector<int>* v : {&s.work_us, &s.wait_us, &s.gap_us, &s.write_us, &s.pan_us, &s.pr.ev_us,
+                                    &s.pr.cpu_us, &s.pr.csw})
+            v->reserve(kLogSamples);
+#ifdef FD_GL
+        for (std::vector<int>* v : {&s.gpu_us, &s.ready_us, &s.begin_us, &s.flip_us})
+            v->reserve(kLogSamples);
+#endif
+        return s;
     }
 
     void gap(PhaseStats& s, const std::string& k, int64_t end, uint32_t gen, int64_t input, int64_t& prev_end,
@@ -1769,9 +1811,13 @@ struct Stats {
         if (grun.end >= 0 && now - grun.end >= kGapNs)
             gpu_run_say();
 #endif
-        if (on || log_from < 0 || now - log_from < 1000000000)
+        if (on || log_from < 0 || now - log_from < kLogNs)
             return;
         for (auto& e : ph) {
+            if (e.second.work_us.empty()) {
+                e.second.reset();
+                continue;
+            }
             std::string l = "funeos: frames " + e.first + ": " + head(e.second);
             auto part = [&](const char* what, const std::vector<int>& v, const std::string& extra) {
                 if (!v.empty())
@@ -1795,8 +1841,8 @@ struct Stats {
             log_info("%s\n", l.c_str());
             if (!e.second.pr.ev_us.empty())
                 log_info("funeos: prof %s: %s\n", e.first.c_str(), prof_line(e.second.pr, prof::coarse()).c_str());
+            e.second.reset();
         }
-        ph.clear();
         log_from = -1;
     }
 

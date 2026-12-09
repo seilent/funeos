@@ -7,7 +7,7 @@ reference, and l2cap_sock_close_cb and l2cap_sock_teardown_cb return when
 the channel has no socket. A channel timer or a disconnect handler could
 otherwise tear down or kill a socket that a release had already freed.
 
-CVE: CVE-2021-3752; Ubuntu's tracker lists 1bff51ea59a9 among its fixes
+CVE: CVE-2021-3752; Ubuntu's tracker names 1bff51ea59a9 as its fix
 Upstream: 1bff51ea59a9afb67d2dd78518ab0582a54a472c
 Taken from: linux-4.4.y 88aed7d67197d155260f09078835290adfa1debd (v4.4.293)
 Dropped: none

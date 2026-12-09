@@ -1,0 +1,32 @@
+From: "Lee, Chun-Yi" <jlee@suse.com>
+Date: Sun, 1 Oct 2023 16:59:31 +0800
+Subject: [PATCH] Bluetooth: hci_event: Ignore NULL link key
+
+A Link Key Notification with an all zero key disconnects the link with an
+authentication failure, and the key is not stored.
+
+CVE: CVE-2020-26555, with 0054
+Upstream: 33155c4aae5260475def6f7438e4e35564f4f3ba
+Taken from: linux-cip linux-4.4.y-cip
+ dda82290189a562b76807675612082a5cc026d32 (v4.4-st46)
+Dropped: upstream's comment naming the CVE
+Changes: none, the hunk at this tree's line numbers
+---
+diff --git a/net/bluetooth/hci_event.c b/net/bluetooth/hci_event.c
+--- a/net/bluetooth/hci_event.c
++++ b/net/bluetooth/hci_event.c
+@@ -3496,6 +3496,14 @@ static void hci_link_key_notify_evt(struct hci_dev *hdev, struct sk_buff *skb)
+ 	if (!conn)
+ 		goto unlock;
+ 
++	if (!memcmp(ev->link_key, ZERO_KEY, HCI_LINK_KEY_SIZE)) {
++		bt_dev_dbg(hdev, "Ignore NULL link key (ZERO KEY) for %pMR",
++			   &ev->bdaddr);
++		hci_disconnect(conn, HCI_ERROR_AUTH_FAILURE);
++		hci_conn_drop(conn);
++		goto unlock;
++	}
++
+ 	hci_conn_hold(conn);
+ 	conn->disc_timeout = HCI_DISCONN_TIMEOUT;
+ 	hci_conn_drop(conn);

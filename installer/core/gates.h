@@ -120,6 +120,8 @@ extern const char* const kA30SpaceFirst;
 extern const char* const kA30RoomFirst;
 extern const char* const kFolderNoPath;
 extern const char* const kFolderOther;
+extern const char* const kFolderSaveFailed;
+extern const char* const kFolderSaveDenied;
 extern const char* const kA30NoSetFirst;
 extern const char* const kA30SetBadFirst;
 extern const char* const kA30BootDownload;

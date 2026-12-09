@@ -1385,6 +1385,28 @@ void Flow::settle()
     io_.log.line("flow " + kind_ + " for " + key_);
 }
 
+bool Flow::a105_unit(Step& w)
+{
+    std::vector<std::string> dirs = {j_.folder()};
+    if (folder_ != j_.folder())
+        dirs.push_back(folder_);
+    for (const std::string& d : dirs) {
+        bool refused = false;
+        std::string path = path_join(d, "unit.txt"), text = "key " + key_ + "\n", have;
+        if (d.empty() || (read_file(path, have) && have == text))
+            continue;
+        if (make_dirs(d, true, d == default_folder(key_) ? Found::Own : Found::Keep, &refused) &&
+            write_file(path, text, true))
+            continue;
+        io_.log.line("cannot write " + path + (refused ? " (owner only refused)" : ""));
+        std::string other = io_.ui.other_folder(true);
+        w = fail(refused ? fill(kFolderSaveDenied, {path, upper_first(other)}) : fill(kFolderSaveFailed, {path, other}),
+                 "folder");
+        return false;
+    }
+    return true;
+}
+
 bool Flow::again_used() const
 {
     return rel_ && head_word(j_.kept("install_again")) == rel_->sha_hex;
@@ -1846,6 +1868,8 @@ Flow::Step Flow::stock_step(const Seen& s)
                         "folder");
         j_.add("space", "ok");
     }
+    if (!a105_unit(w))
+        return w;
     if (internal && !j_.has("internal")) {
         Step c = copy_internal(a);
         if (c.kind != 1)
@@ -3296,7 +3320,10 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
         } else if (file_exists(path_join(folder_, "parts.txt"))) {
             j_.add("parts", "kept");
         } else {
-            Step w = parts_run(a, o, set);
+            Step w;
+            if (!a105_unit(w))
+                return w;
+            w = parts_run(a, o, set);
             if (w.kind != 1)
                 return w;
         }
@@ -3699,6 +3726,9 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
     if (!j_.has("choices"))
         j_.add("choices", "off all");
     if (!j_.has("parts") && !file_exists(path_join(folder_, "parts.txt"))) {
+        Step w;
+        if (!a105_unit(w))
+            return w;
         if (!j_.has("gpt_pulled")) {
             std::string why;
             if (!pull_gpt(a, why))

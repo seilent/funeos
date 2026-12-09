@@ -217,6 +217,7 @@ private:
     void start_flow(const std::string& kind, const std::string& series = "");
     std::string base_folder() const;
     void settle();
+    bool a105_unit(Step& w);
     bool again_used() const;
     Step unstarted(const Seen& s, const std::string& mode);
     Step fb_later(const Seen& s);

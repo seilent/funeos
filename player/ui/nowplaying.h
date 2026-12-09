@@ -569,6 +569,7 @@ public:
     bool backdrop_dimmed(int64_t now) const { return backdrop(now).dim > 0; }
     int64_t backdrop_at() const { return bd_fade_at_; }
     bool backdrop_deferred() const { return bd_deferred_; }
+    bool backdrop_stale(int64_t now) const;
     bool backdrop_fading(int64_t now) const
     {
         now = bd_now(now);
@@ -1039,7 +1040,6 @@ private:
     void wrap_plain();
     void draw_plain(Canvas& c, int64_t now);
     Backdrop backdrop(int64_t now) const;
-    bool backdrop_stale(int64_t now) const;
     void paint_backdrop(Canvas& c, const Backdrop& b, Rect r);
     void log_form(const char* form);
     BackdropProgram backdrop_program(const Backdrop& b) const;

@@ -1365,7 +1365,8 @@ bool App::sprite_due(int64_t now)
     if (off && !home)
         return false;
     if (!off && (over_ != Over::None || (move_.live() && !t8) || pan_moving_ || pan_drag_ || finger_ || off_ ||
-                 saver_.shown() || lock_shown_ || (!presses_rest(now) && !t8)))
+                 saver_.shown() || lock_shown_ || (!presses_rest(now) && !t8) ||
+                 (phase_ == Phase::Np && (np_in_motion(now) || np_.backdrop_stale(now)))))
         return false;
     if (!off && !next && now < prebuild_at()) {
         sprite_wake_ = prebuild_at();

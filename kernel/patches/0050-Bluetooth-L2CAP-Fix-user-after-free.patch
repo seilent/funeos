@@ -1,0 +1,39 @@
+From: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+Date: Thu, 29 Sep 2022 13:27:13 -0700
+Subject: [PATCH] Bluetooth: L2CAP: Fix user-after-free
+
+l2cap_connect_create_rsp takes a reference on the channel before it locks
+it, and skips a channel whose count already reached 0.
+
+CVE: none named by the source
+Upstream: 35fcbc4243aad7e7d020b7c1dfb14bb888b20a4f
+Taken from: linux-cip linux-4.4.y-cip
+ bfaf5fa3f338f8293b977fe562bd1d059a1da130 (v4.4-st37)
+Dropped: none
+Changes: none, the hunks at this tree's line numbers
+Needs: 0039
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -4029,6 +4029,12 @@ static int l2cap_connect_create_rsp(struct l2cap_conn *conn,
+ 		}
+ 	}
+ 
++	chan = l2cap_chan_hold_unless_zero(chan);
++	if (!chan) {
++		err = -EBADSLT;
++		goto unlock;
++	}
++
+ 	err = 0;
+ 
+ 	l2cap_chan_lock(chan);
+@@ -4058,6 +4064,7 @@ static int l2cap_connect_create_rsp(struct l2cap_conn *conn,
+ 	}
+ 
+ 	l2cap_chan_unlock(chan);
++	l2cap_chan_put(chan);
+ 
+ unlock:
+ 	mutex_unlock(&conn->chan_lock);

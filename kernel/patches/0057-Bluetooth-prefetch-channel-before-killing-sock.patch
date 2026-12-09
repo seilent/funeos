@@ -1,0 +1,46 @@
+From: Hillf Danton <hdanton@sina.com>
+Date: Wed, 5 Feb 2020 10:31:59 +0800
+Subject: [PATCH] Bluetooth: prefetch channel before killing sock
+
+l2cap_sock_release reads the socket's channel once, before l2cap_sock_kill
+can free the socket, and unlocks and puts that channel.
+
+CVE: none named by the source
+Upstream: 2a154903cec20fb64ff4d7d617ca53c16f8fd53a
+Taken from: linux-4.4.y 0594ec1ddb5fc1e224e29211fcec261d17dc9860 (v4.4.238)
+Dropped: none
+Changes: none, the hunks at this tree's line numbers
+Needs: 0056
+---
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -1189,6 +1189,7 @@ static int l2cap_sock_release(struct socket *sock)
+ {
+ 	struct sock *sk = sock->sk;
+ 	int err;
++	struct l2cap_chan *chan;
+ 
+ 	BT_DBG("sock %p, sk %p", sock, sk);
+ 
+@@ -1198,15 +1199,16 @@ static int l2cap_sock_release(struct socket *sock)
+ 	bt_sock_unlink(&l2cap_sk_list, sk);
+ 
+ 	err = l2cap_sock_shutdown(sock, 2);
++	chan = l2cap_pi(sk)->chan;
+ 
+-	l2cap_chan_hold(l2cap_pi(sk)->chan);
+-	l2cap_chan_lock(l2cap_pi(sk)->chan);
++	l2cap_chan_hold(chan);
++	l2cap_chan_lock(chan);
+ 
+ 	sock_orphan(sk);
+ 	l2cap_sock_kill(sk);
+ 
+-	l2cap_chan_unlock(l2cap_pi(sk)->chan);
+-	l2cap_chan_put(l2cap_pi(sk)->chan);
++	l2cap_chan_unlock(chan);
++	l2cap_chan_put(chan);
+ 
+ 	return err;
+ }

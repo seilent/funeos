@@ -108,7 +108,8 @@ struct FatCheck {
 
 FatCheck fat_check(FatReader& r, uint64_t size, FatAlloc& a, FatProgress* p = nullptr, int64_t bound_ms = 0);
 std::string fat_results(const FatCheck& c);
-bool fat_repairable(const std::string& results);
+bool fat_repairable(const std::string& results, bool* few = nullptr);
+std::string fat_rerun_state(int cls, bool dirty, const std::string& crc);
 
 struct FatWriter {
     virtual ~FatWriter() = default;

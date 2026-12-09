@@ -3304,10 +3304,14 @@ void SdMachine::check_end(char stopped)
     }
     FatRecord was = fat_record(record_line());
     bool fixed = was.cls == "fixed";
-    bool art = cls == kFatBlocking && fat_repairable(res);
-    bool fix = (cls == kFatClean || cls == kFatReport || art) && fat_repairable(res) && !was.torn && was.fixfail < 2 &&
-               (was.veto.empty() || was.veto_crc != crc);
-    auto mark = [this, fix, crc](const char* c) {
+    bool few = false, repairable = fat_repairable(res, &few);
+    bool art = cls == kFatBlocking && repairable;
+    std::string state = fat_rerun_state(cls, dirty, crc);
+    bool stale = was.veto == "cap" && !crc.empty() && was.veto_crc == crc && (cls == kFatClean || cls == kFatReport) &&
+                 repairable && few && was.rerun != state;
+    bool fix = (cls == kFatClean || cls == kFatReport || art) && repairable && !was.torn && was.fixfail < 2 &&
+               (was.veto.empty() || was.veto_crc != crc || stale);
+    auto mark = [this, fix, crc, stale, state](const char* c) {
         if (!have_vol_)
             return;
         rec(vol_, [&](FatRecord& r) {
@@ -3320,11 +3324,14 @@ void SdMachine::check_end(char stopped)
             r.fix = fix;
             if (!r.veto.empty() && !crc.empty() && r.veto_crc != crc)
                 r.veto = r.veto_crc = "";
+            if (stale && r.veto == "cap" && r.veto_crc == crc) {
+                r.veto = r.veto_crc = "";
+                r.rerun = state;
+            }
         });
     };
     if ((cls == kFatClean || cls == kFatReport) && have_vol_ && pend_has(vol_)) {
         bool clean = cls == kFatClean && !dirty;
-        std::string state = (crc.empty() ? "-" : crc) + (clean ? "/c" : "/d");
         if (was.fixfail >= 2 && was.veto == "spent" && ((!crc.empty() && crc != was.veto_crc) || clean)) {
             if (was.rerun != state) {
                 log_info("funeos: sd repair runs once more for this card state\n");
@@ -3826,6 +3833,7 @@ int SdMachine::fold(const std::string& res, const FatVolume& v, bool* ro_only, b
     bool refused = cls == kFatBlocking && art &&
                    (why == "veto" || why == "cap" || why == "lostdir" || why == "onefat" || why == "budget");
     bool veto = (why == "veto" || why == "lostdir" || why == "cap" || refused) && !crc.empty(), pending = pend_has(v);
+    std::string state = fat_rerun_state(cls, dirty, crc);
     rec(v, [&](FatRecord& r) {
         bool had = r.fix;
         r.closed.clear();
@@ -3835,6 +3843,8 @@ int SdMachine::fold(const std::string& res, const FatVolume& v, bool* ro_only, b
         if (veto) {
             r.veto = why;
             r.veto_crc = crc;
+            if (why == "cap")
+                r.rerun = state;
         }
         switch (cls) {
         case kFatClean:
@@ -3849,6 +3859,8 @@ int SdMachine::fold(const std::string& res, const FatVolume& v, bool* ro_only, b
             if (veto) {
                 r.veto = why;
                 r.veto_crc = crc;
+                if (why == "cap")
+                    r.rerun = state;
             }
             return;
         case kFatReport:

@@ -3504,7 +3504,7 @@ FatCheck fat_repair(FatReader& r, FatWriter& w, FatStore& s, uint64_t size, FatA
     return c;
 }
 
-bool fat_repairable(const std::string& results)
+bool fat_repairable(const std::string& results, bool* few)
 {
     if (results.empty() || results[0] < '0' || results[0] > '9')
         return false;
@@ -3542,7 +3542,14 @@ bool fat_repairable(const std::string& results)
     }
     art = art && drops <= kFatFixHeads && cuts <= kFatFixHeads;
     bool within = lost <= kFatFixClusters && (chains <= kFatFixHeads || lost <= kFatFixFew);
+    if (few)
+        *few = chains > kFatFixHeads && lost <= kFatFixFew;
     return two && (art || (cls != kFatBlocking && trig && within));
+}
+
+std::string fat_rerun_state(int cls, bool dirty, const std::string& crc)
+{
+    return (crc.empty() ? "-" : crc) + (cls == kFatClean && !dirty ? "/c" : "/d");
 }
 
 std::string fat_vol(uint32_t serial, uint32_t total) { return hex32(serial) + ":" + num(total); }

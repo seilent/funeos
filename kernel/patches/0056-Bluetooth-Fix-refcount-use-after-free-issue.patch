@@ -1,0 +1,138 @@
+From: Manish Mandlik <mmandlik@google.com>
+Date: Tue, 28 Jan 2020 10:54:14 -0800
+Subject: [PATCH] Bluetooth: Fix refcount use-after-free issue
+
+l2cap_chan_timeout, l2cap_conn_del, l2cap_disconnect_req and
+l2cap_disconnect_rsp call chan->ops->close with the channel still locked
+and drop their reference after it, and l2cap_sock_release and
+l2cap_sock_cleanup_listen kill the socket while holding and locking its
+channel. A socket release could free the channel while a channel timer
+closed it.
+
+CVE: none named by the source
+Upstream: 6c08fc896b60893c5d673764b0668015d76df462
+Taken from: linux-4.4.y c998f2fde1824c6122c0d72811851e99ec5d139f (v4.4.238)
+Dropped: upstream's only change at the top of l2cap_chan_timeout, the
+ "__set_chan_timer() calls l2cap_chan_hold(chan)" comment, and its rewording
+ of the l2cap_sock_kill comment, which stays as it was
+Changes: none beyond the dropped lines, the hunks at this tree's line
+ numbers; the dropped comment's hunk no longer matches here, as 0051 sits in
+ its context
+Needs: 0046
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -429,12 +429,12 @@ static void l2cap_chan_timeout(struct work_struct *work)
+ 
+ 	l2cap_chan_close(chan, reason);
+ 
+-	l2cap_chan_unlock(chan);
+-
+ 	chan->ops->close(chan);
+-	mutex_unlock(&conn->chan_lock);
+ 
++	l2cap_chan_unlock(chan);
+ 	l2cap_chan_put(chan);
++
++	mutex_unlock(&conn->chan_lock);
+ }
+ 
+ struct l2cap_chan *l2cap_chan_create(void)
+@@ -1735,9 +1735,9 @@ static void l2cap_conn_del(struct hci_conn *hcon, int err)
+ 
+ 		l2cap_chan_del(chan, err);
+ 
+-		l2cap_chan_unlock(chan);
+-
+ 		chan->ops->close(chan);
++
++		l2cap_chan_unlock(chan);
+ 		l2cap_chan_put(chan);
+ 	}
+ 
+@@ -4366,6 +4366,7 @@ static inline int l2cap_disconnect_req(struct l2cap_conn *conn,
+ 		return 0;
+ 	}
+ 
++	l2cap_chan_hold(chan);
+ 	l2cap_chan_lock(chan);
+ 
+ 	rsp.dcid = cpu_to_le16(chan->scid);
+@@ -4374,12 +4375,11 @@ static inline int l2cap_disconnect_req(struct l2cap_conn *conn,
+ 
+ 	chan->ops->set_shutdown(chan);
+ 
+-	l2cap_chan_hold(chan);
+ 	l2cap_chan_del(chan, ECONNRESET);
+ 
+-	l2cap_chan_unlock(chan);
+-
+ 	chan->ops->close(chan);
++
++	l2cap_chan_unlock(chan);
+ 	l2cap_chan_put(chan);
+ 
+ 	mutex_unlock(&conn->chan_lock);
+@@ -4411,20 +4411,21 @@ static inline int l2cap_disconnect_rsp(struct l2cap_conn *conn,
+ 		return 0;
+ 	}
+ 
++	l2cap_chan_hold(chan);
+ 	l2cap_chan_lock(chan);
+ 
+ 	if (chan->state != BT_DISCONN) {
+ 		l2cap_chan_unlock(chan);
++		l2cap_chan_put(chan);
+ 		mutex_unlock(&conn->chan_lock);
+ 		return 0;
+ 	}
+ 
+-	l2cap_chan_hold(chan);
+ 	l2cap_chan_del(chan, 0);
+ 
+-	l2cap_chan_unlock(chan);
+-
+ 	chan->ops->close(chan);
++
++	l2cap_chan_unlock(chan);
+ 	l2cap_chan_put(chan);
+ 
+ 	mutex_unlock(&conn->chan_lock);
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -1199,8 +1199,15 @@ static int l2cap_sock_release(struct socket *sock)
+ 
+ 	err = l2cap_sock_shutdown(sock, 2);
+ 
++	l2cap_chan_hold(l2cap_pi(sk)->chan);
++	l2cap_chan_lock(l2cap_pi(sk)->chan);
++
+ 	sock_orphan(sk);
+ 	l2cap_sock_kill(sk);
++
++	l2cap_chan_unlock(l2cap_pi(sk)->chan);
++	l2cap_chan_put(l2cap_pi(sk)->chan);
++
+ 	return err;
+ }
+ 
+@@ -1218,12 +1225,15 @@ static void l2cap_sock_cleanup_listen(struct sock *parent)
+ 		BT_DBG("child chan %p state %s", chan,
+ 		       state_to_string(chan->state));
+ 
++		l2cap_chan_hold(chan);
+ 		l2cap_chan_lock(chan);
++
+ 		__clear_chan_timer(chan);
+ 		l2cap_chan_close(chan, ECONNRESET);
+-		l2cap_chan_unlock(chan);
+-
+ 		l2cap_sock_kill(sk);
++
++		l2cap_chan_unlock(chan);
++		l2cap_chan_put(chan);
+ 	}
+ }
+ 

@@ -195,6 +195,7 @@ const char* const kA30RestoreOther = "The backup in {0} is from another player. 
 const char* const kA30SpaceFirst =
     "The backup needs {0} GB free on {1} (now {2} GB). Free space on that drive, or {3}.";
 const char* const kA30RoomFirst = "The free space on {0} did not read ({1}). Nothing was written. {2}.";
+const char* const kFolderNoPath = "The installer cannot turn {0} into a full path. {1}.";
 const char* const kA30NoSetFirst =
     "No complete backup of this player's Sony firmware was found. Nothing was written. {0}.";
 const char* const kA30SetBadFirst = "The backup in {0} cannot restore this player ({1}). Nothing was written. {2}.";

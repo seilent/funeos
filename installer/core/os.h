@@ -30,6 +30,7 @@ bool flush_file(FILE* f);
 bool free_space(const std::string& dir, uint64_t& out, std::string* why = nullptr);
 std::string home_dir();
 std::string current_dir();
+std::string absolute_path(const std::string& path);
 bool list_dir(const std::string& dir, std::vector<std::string>& out, std::string* why = nullptr);
 FILE* open_file(const std::string& path, const char* mode);
 FILE* open_owner(const std::string& path);

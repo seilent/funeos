@@ -165,7 +165,9 @@ public:
         c.parts = a == "2" ? PartSet::All : a == "3" && !c.dx160 ? PartSet::None : PartSet::Small;
         printf("Backup folder [%s]: ", c.folder.c_str());
         fflush(stdout);
-        a = read_line();
+        a = trimmed(read_line());
+        if (a.size() >= 2 && (a[0] == '"' || a[0] == '\'') && a.back() == a[0])
+            a = a.substr(1, a.size() - 2);
         if (!a.empty())
             c.folder = a;
         return true;
@@ -699,6 +701,8 @@ int run(const std::vector<std::string>& argv, bool wizard)
             *to = argv[++i];
             if (to == &args.release_dir && to->empty())
                 return fail("--release names no folder.");
+            if (to == &args.backup && to->empty())
+                return fail("--backup names no folder.");
             if (to == &args.feed && to->empty())
                 return fail("--feed names no address.");
             continue;
@@ -721,6 +725,11 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return fail("dx160check is for developer builds only");
     if (!args.upt.empty() && (args.words.empty() || args.words[0] != "dx160check"))
         return fail("--upt is for dx160check only");
+    if (!args.backup.empty()) {
+        args.backup = absolute_path(args.backup);
+        if (args.backup.empty())
+            return fail("--backup names a folder the installer cannot turn into a full path.");
+    }
     if (running_as_root())
         return fail("Do not run this as root. To let it open the player as your own user, run once: " + udev_command());
     if (running_elevated()) {

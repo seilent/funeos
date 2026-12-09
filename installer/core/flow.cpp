@@ -1786,8 +1786,11 @@ Flow::Step Flow::stock_step(const Seen& s)
         if (c.parts == PartSet::None &&
             !io_.ui.ask(Ask::NoParts, "No partition backup is made, only the partition table."))
             return now();
-        if (!c.folder.empty() && c.folder != folder_) {
-            folder_ = c.folder;
+        std::string chosen = c.folder.empty() ? "" : absolute_path(c.folder);
+        if (!c.folder.empty() && chosen.empty())
+            return stop("folder", fill(kFolderNoPath, {c.folder, upper_first(io_.ui.other_folder(true))}));
+        if (!chosen.empty() && chosen != absolute_path(folder_)) {
+            folder_ = chosen;
             j_.set_folder(folder_);
         }
         if (file_exists(path_join(folder_, "internal.txt")) || file_exists(path_join(folder_, "parts.txt"))) {

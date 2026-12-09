@@ -116,6 +116,7 @@ extern const char* const kA30RestoreAsk;
 extern const char* const kA30RestoreOther;
 extern const char* const kA30SpaceFirst;
 extern const char* const kA30RoomFirst;
+extern const char* const kFolderNoPath;
 extern const char* const kA30NoSetFirst;
 extern const char* const kA30SetBadFirst;
 extern const char* const kA30BootDownload;

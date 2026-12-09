@@ -824,8 +824,13 @@ bool Flow::dx_asks(Adb* a, Step& w)
             w = dx_exit(cancelled());
             return false;
         }
-        if (!c.folder.empty() && c.folder != folder_) {
-            folder_ = c.folder;
+        std::string chosen = c.folder.empty() ? "" : absolute_path(c.folder);
+        if (!c.folder.empty() && chosen.empty()) {
+            w = dx_exit(stop("folder", fill(kFolderNoPath, {c.folder, upper_first(io_.ui.other_folder(true))})));
+            return false;
+        }
+        if (!chosen.empty() && chosen != absolute_path(folder_)) {
+            folder_ = chosen;
             j_.set_folder(folder_);
         }
         if (file_exists(path_join(folder_, "internal.txt"))) {
@@ -1266,7 +1271,7 @@ void Flow::dx_unit()
     for (const char* k : {"serial", "cid", "cache", "layout"})
         if (!j_.kept(k).empty())
             text += std::string(k) + " " + j_.kept(k) + "\n";
-    if (!dir.empty() && dir_of(dir) == base)
+    if (!dir.empty() && !base.empty() && absolute_path(dir_of(dir)) == absolute_path(base))
         text += "set " + dir.substr(dir_of(dir).size() + 1) + "\n";
     bool refused = false;
     if (base.empty() || !make_dirs(base, true, base == default_folder(key_) ? Found::Own : Found::Keep, &refused) ||
@@ -1296,7 +1301,8 @@ void Flow::dx_cleanup()
         bool named = false;
         for (const auto& l : j_.lines()) {
             std::string d;
-            named = named || ((l.first == "stock" || l.first == "before") && set_parse(l.second, d) && d == dir);
+            named = named || ((l.first == "stock" || l.first == "before") && set_parse(l.second, d) &&
+                              d.substr(d.find_last_of("\\/") + 1) == n);
         }
         if (!sub_form(n) || named || is_link(dir))
             continue;

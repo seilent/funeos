@@ -650,6 +650,42 @@ std::string current_dir()
     return out;
 }
 
+std::string absolute_path(const std::string& path)
+{
+#ifdef _WIN32
+    std::string p = full_path(path);
+    while (p.size() > root_len(p) && is_sep(p.back()))
+        p.pop_back();
+    return p;
+#else
+    std::string p = path, out;
+    if (p == "~" || p.rfind("~/", 0) == 0) {
+        std::string home = home_dir();
+        if (home.empty())
+            return "";
+        p = home + p.substr(1);
+    }
+    if (p.empty())
+        return "";
+    if (p[0] != '/') {
+        std::string dir = current_dir();
+        if (dir.empty())
+            return "";
+        p = path_join(dir, p);
+    }
+    for (size_t at = 0; at < p.size();) {
+        size_t end = p.find('/', at);
+        if (end == std::string::npos)
+            end = p.size();
+        std::string seg = p.substr(at, end - at);
+        if (!seg.empty() && seg != ".")
+            out += "/" + seg;
+        at = end + 1;
+    }
+    return out.empty() ? "/" : out;
+#endif
+}
+
 #ifdef _WIN32
 std::string desktop_dir()
 {

@@ -43,7 +43,7 @@ Output: \$FUNEOS_INSTALLER_OUT (default installer/out). The last line is "instal
 EOF
 }
 
-pin() { sed -n "s/^$1=//p" "$repo/player/pins.sh" | head -n 1; }
+pin() { sed -n "/^$1=/{s///p;q;}" "$repo/player/pins.sh"; }
 
 mbt_ver=$(pin mbt_ver)
 mbt_url=$(pin mbt_url)
@@ -282,7 +282,7 @@ gen() {
 
 libusb() {
     local dir=$1 host=$2 cc=$3
-    local stamp="$usb_ver $usb_sha $("$cc" --version | head -n 1) $*"
+    local stamp="$usb_ver $usb_sha $("$cc" --version | sed -n 1p) $*"
     [[ -f $dir/libusb/lib/libusb-1.0.a && $(cat "$dir/libusb/stamp" 2> /dev/null) == "$stamp" ]] && return
     rm -rf "${dir:?}/libusb" "${dir:?}/libusb-build"
     mkdir -p "$dir/libusb-build"
@@ -302,7 +302,7 @@ libwdi() {
         -ffile-prefix-map="$dir/src"=libwdi -I"$src")
     local stamp="$wdi_ver $wdi_sha $(sha256sum < "$here/patches/libwdi-winusb-inbox.patch" | cut -c1-64)"
     stamp+=" ${config[*]} ${flags[*]}"
-    stamp+=" $("$mingw-gcc" --version | head -n 1) $(gcc --version | head -n 1)"
+    stamp+=" $("$mingw-gcc" --version | sed -n 1p) $(gcc --version | sed -n 1p)"
     [[ -f $dir/libwdi.a && $(cat "$dir/stamp" 2> /dev/null) == "$stamp" ]] && return
     rm -rf "${dir:?}"
     mkdir -p "$src" "$dir/include"
@@ -354,7 +354,7 @@ objects() {
         -ffile-prefix-map="$repo"=. -I"$dir/gen" -DFUNEOS_SEQ=0 "${trust[@]}" "${mflags[@]}" "$@")
     local c s o
     if ((lsmode == 0)); then
-        ver="$("$cxx" --version | head -n 1) $("$cc" --version | head -n 1)"
+        ver="$("$cxx" --version | sed -n 1p) $("$cc" --version | sed -n 1p)"
         mkdir -p "$dir/obj"
     fi
     objs=() fobjs=()

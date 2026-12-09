@@ -1670,6 +1670,12 @@ void Fetch::lrc_done(const LrcDone& d)
         w->marked = true;
         return;
     }
+    if (d.code == LrcCode::NoSpace) {
+        w->roomless = true;
+        w->room_gen = room_gen_;
+        w->chain.reset();
+        return;
+    }
     w->done = true;
 }
 

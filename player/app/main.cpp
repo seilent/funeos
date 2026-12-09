@@ -9346,10 +9346,17 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             end = at + num(1, 1000);
         } else {
             std::string opt = kind == "t8" && f.size() > 3 ? f[3] : "";
+            auto ring_log = [&](int when, const char* what) {
+                acts.push_back({when, [&app, what](int t) {
+                                    fx a = app.now_playing().test_idle_alpha(t);
+                                    fprintf(stderr, "funeos: t8: %s ring alpha %d per mille at %d ms\n", what,
+                                            (int)((int64_t)a * 1000 / kOne), t);
+                                }});
+            };
             if (opt == "pause") {
                 key(at + 1000, Ev::Play);
                 at += 1000;
-            } else if (opt == "next" || opt == "nextfade") {
+            } else if (opt == "next" || opt == "nextfade" || opt == "nextlive") {
                 uint32_t ta = kNone, tb = kNone;
                 if (!two_tracks("t8", ta, tb))
                     broken = true;
@@ -9366,10 +9373,22 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                     if (tb != kNone)
                                         player.play({ta, tb}, 0);
                                 }});
-                push_second(at + 3500, tb);
-                int next = at + 4500, gap = opt == "next" ? (int)(tok::motion_backdropFade >> kFxBits) + 100 : 1000;
+                bool live = opt == "nextlive";
+                push_second(at + (live ? 1500 : 3500), tb);
+                int next = at + (live ? 2000 : 4500);
+                int gap = opt == "nextfade" ? 1000 : (int)(tok::motion_backdropFade >> kFxBits) + 100;
                 key(next, Ev::Next);
+                if (live)
+                    ring_log(next + gap - 1, "nextlive");
                 at = next + gap - 1000;
+            } else if (opt == "touchback") {
+                int down = at + (int)((tok::motion_idle + tok::motion_idleFade) >> kFxBits) + 1000;
+                ring_log(down - 1, "touchback down");
+                std_ev(down, Ev::TouchDown, fx_int(10), fx_int(10));
+                ring_log(down + 199, "touchback");
+                ring_log(down + 350, "touchback leave");
+                std_ev(down + 200, Ev::TouchUp, fx_int(10), fx_int(10));
+                at = down + 200 - 1000;
             } else if (opt == "queue") {
                 int back = 1500, up = at + 1250;
                 up += (kStep - (up + back) % kStep) % kStep;
@@ -9388,7 +9407,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                 }});
                 acts.push_back({at + 500, [&app](int) { app.shot_np_return_after(kNpReturnMs); }});
             }
-            key(at + 1000, kind == "t8" ? Ev::PlayDouble : Ev::Next);
+            if (opt != "touchback")
+                key(at + 1000, kind == "t8" ? Ev::PlayDouble : Ev::Next);
 #ifndef FD_ALSA
             if (kind == "t9" && f.size() > 3 && f[3] == "lynext")
                 acts.push_back({at + 1450, [&app](int) { app.shot_lyrics(scene_lyric("lylatin"), false); }});
@@ -12308,7 +12328,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge], "
-                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast], np[:MS[:N[:ring1]]], fav:MS[:tap|off|card], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six][:rows|:last|:delsheet|:delfile[:ask]|:delbook][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|queue]], t9:MS[:N], "
+                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast], np[:MS[:N[:ring1]]], fav:MS[:tap|off|card], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six][:rows|:last|:delsheet|:delfile[:ask]|:delbook][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob|lift|ring][:padright][:ring][:photo], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet|navshuffle[:late][:back][:song][:photo], qpnp:MS[:glyph|:glyphctl][:photo], t8qp:MS[:photo], "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], "

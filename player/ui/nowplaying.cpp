@@ -2462,10 +2462,6 @@ void NowPlaying::land(int64_t now)
 {
     ops_gen_++;
     Scope scope(Fit::Kept, "np");
-    if (!idle_fade_.done(now)) {
-        idle_fade_.set(idle_fade_.to);
-        mark(kSiteLandIdle);
-    }
     if (slide_at_ >= 0) {
         slide_at_ = -1;
         mark(kSiteLandSlide);

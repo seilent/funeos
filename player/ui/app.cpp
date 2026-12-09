@@ -8458,6 +8458,7 @@ void App::np_return(int64_t now)
     strip_.drop();
     snapshot_state(now);
     np_.hold_lines(false, now);
+    np_.touched(now);
     np_.set_lyrics_mode(false);
     lyr_quiet_ = false;
     leave_restart();
@@ -9170,6 +9171,7 @@ void App::np_back(int64_t now)
 {
     if (phase_ != Phase::Np || over_ != Over::None)
         return;
+    np_.touched(now);
     LyricsForm f = lyrics_form();
     if (mv_session_ && (f == LyricsForm::Mv || f == LyricsForm::Zune) && !np_.lyrics_mode()) {
         mv_end(now);
@@ -29230,6 +29232,7 @@ void App::close_now_playing(int64_t now)
     snapshot_state(now);
     np_.hold_dim(now);
     np_.hold_lines(false, now);
+    np_.touched(now);
     np_.land(now);
     np_mask(true);
     fonts_.begin_frame(-1);

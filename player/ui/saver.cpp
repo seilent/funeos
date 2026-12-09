@@ -786,9 +786,9 @@ double mv_on(const Saver::MvPick& p, const Saver::MvPick& on)
 
 bool mv_light(uint32_t c) { return 116 * mv_lab_f(mv_y_of(c)) - 16 >= tok::mvDarkL / 65536.0; }
 
-bool mv_legible(const MvLayout& lay, uint32_t ink, int px)
+bool mv_legible(const MvLayout& lay, uint32_t ink, int px, fx g)
 {
-    if (mv_backed(lay) || px > mv_px(tok::mvLegible, kMvF))
+    if (mv_backed(lay) || px > mv_px(tok::mvLegible, g))
         return false;
     return lay.glow && ink == lay.rgb_light ? mv_light(lay.glow) : !lay.halo && !lay.glow;
 }
@@ -11010,7 +11010,8 @@ bool Saver::mv_take_pick(MvSlot& s)
     uint8_t id = !look ? kMvNone : !card || look->n_frame ? s.layout : look->header;
     const MvLayout* lay = id != kMvNone ? &mv_layout(*look, id) : nullptr;
     uint32_t ink = lay ? mv_ink(*lay, s.pick) : 0;
-    s.legible = lay && look->engine && mv_legible(*lay, ink, card || s.page >= 0 ? s.px : s.least);
+    s.legible = lay && look->engine &&
+                (card || s.page >= 0 ? mv_legible(*lay, ink, s.px, kMvF) : mv_legible(*lay, ink, s.least, s.prof));
     if (lay && !card && lay->glow && !s.legible && ink == lay->rgb_light) {
         s.pick.ring0 = 0;
         s.pick.ring1 = std::max(1.0, lay->glow_em / 65536.0 * s.px);

@@ -1114,7 +1114,7 @@ void swivel_motion565(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Row
         const SwivelCol& k = cols[y];
         int n = k.src >= 0 && a > 0 ? row_span(dst.w, layer.w, k.w) : 0;
         const uint16_t* l = n ? layer.row(k.src) : nullptr;
-        const uint8_t* m = n && mask ? mask + layer.index(0, k.src) : nullptr;
+        const uint8_t* m = n && mask ? mask + layer.row_at(k.src) : nullptr;
         int32_t acc = kHalf, step = k.w;
         int x = 0;
         bool pairs = (((uintptr_t)s ^ (uintptr_t)d) & 2) == 0;
@@ -1190,7 +1190,7 @@ void swivel_into(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const 
             const SwivelCol& k = cols[y];
             int n = k.src >= 0 && a > 0 ? row_span(dst.w, layer.w, k.w) : 0;
             const T* l = n ? layer.row(k.src) : nullptr;
-            const uint8_t* m = n && mask ? mask + layer.index(0, k.src) : nullptr;
+            const uint8_t* m = n && mask ? mask + layer.row_at(k.src) : nullptr;
             int32_t acc = kHalf, step = k.w;
             auto tap = [&](int x) -> T {
                 int sx = acc >> kFxBits;

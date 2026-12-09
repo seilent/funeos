@@ -55,20 +55,20 @@ template <class F> struct SurfaceT<F, Rot> {
     T* px = nullptr;
     int stride = kPortraitH;
     int w = kPortraitW, h = kPortraitH;
-    int y0 = 0;
+    int x0 = 0, y0 = 0;
 
-    Rect rect() const { return {0, y0, w, y0 + h}; }
+    Rect rect() const { return {x0, y0, x0 + w, y0 + h}; }
     T* mem_row(int r) const { return px + (size_t)r * stride; }
     Rect mem_rect(Rect p) const
     {
         p = p.intersect(rect());
         if (p.empty())
             return {};
-        return {p.y0 - y0, w - p.x1, p.y1 - y0, w - p.x0};
+        return {p.y0 - y0, w - (p.x1 - x0), p.y1 - y0, w - (p.x0 - x0)};
     }
-    size_t index(int x, int y) const { return (size_t)(w - 1 - x) * stride + (size_t)(y - y0); }
+    size_t index(int x, int y) const { return (size_t)(w - 1 - (x - x0)) * stride + (size_t)(y - y0); }
     size_t row_at(int y) const { return (size_t)(y - y0); }
-    size_t col_at(int x) const { return (size_t)(w - 1 - x) * stride; }
+    size_t col_at(int x) const { return (size_t)(w - 1 - (x - x0)) * stride; }
     T& at(int x, int y) const { return px[index(x, y)]; }
 };
 
@@ -77,13 +77,13 @@ template <class F> struct SurfaceT<F, Rows> {
     T* px = nullptr;
     int stride = kPortraitW;
     int w = kPortraitW, h = kPortraitH;
-    int y0 = 0;
+    int x0 = 0, y0 = 0;
 
-    Rect rect() const { return {0, y0, w, y0 + h}; }
+    Rect rect() const { return {x0, y0, x0 + w, y0 + h}; }
     T* row(int y) const { return px + (size_t)(y - y0) * stride; }
-    size_t index(int x, int y) const { return (size_t)(y - y0) * stride + x; }
+    size_t index(int x, int y) const { return (size_t)(y - y0) * stride + (size_t)(x - x0); }
     size_t row_at(int y) const { return (size_t)(y - y0) * stride; }
-    size_t col_at(int x) const { return (size_t)x; }
+    size_t col_at(int x) const { return (size_t)(x - x0); }
     T& at(int x, int y) const { return px[index(x, y)]; }
 };
 

@@ -205,7 +205,7 @@ void coverage_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, const Surfa
         if (sy < p.y0 || sy >= p.y1)
             continue;
         const T* s = layer.row(sy);
-        const uint8_t* m = mask ? mask + layer.index(0, sy) : nullptr;
+        const uint8_t* m = mask ? mask + layer.row_at(sy) : nullptr;
         T* row = dst.row(y);
         for (int x = d.x0; x < d.x1; x++) {
             int sc = src_x[x];
@@ -243,7 +243,7 @@ void blend_scaled_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, const S
         if (sy < 0 || sy >= layer.h)
             continue;
         const T* s = layer.row(sy);
-        const uint8_t* m = mask ? mask + layer.index(0, sy) : nullptr;
+        const uint8_t* m = mask ? mask + layer.row_at(sy) : nullptr;
         T* row = dst.row(y);
         for (int x = 0; x < dst.w; x++) {
             int sc = src_x[x];
@@ -623,7 +623,7 @@ void masked_rows(const SurfaceT<F, Rows>& layer, const uint8_t* mask, const Surf
     for (int y = ya; y < yb; y++) {
         int j = sy[y];
         const T* l = layer.row(j);
-        const uint8_t* m = mask + layer.index(0, j);
+        const uint8_t* m = mask + layer.row_at(j);
         T* d = dst.row(y);
         if (j != last) {
             last = j;
@@ -731,7 +731,7 @@ void rect_run(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F
     }
     auto run = [&](auto px) {
         for (int y = ya; y < yb; y++) {
-            const T* l = layer.px + layer.index(0, sy[y]);
+            const T* l = layer.px + layer.row_at(sy[y]);
             T* d = dst.row(y);
             if constexpr (std::is_same_v<F, R565>)
                 pair_span(d, xa, xb, [&](int x) { return px(d[x], l, sx[x]); });
@@ -1159,7 +1159,7 @@ void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const
         R.clear();
         held[b] = j;
         const T* p = layer.row(j);
-        const uint8_t* m = mask ? mask + layer.index(0, j) : nullptr;
+        const uint8_t* m = mask ? mask + layer.row_at(j) : nullptr;
         auto put = [&](int e0, int e1) {
             for (int e = e0; e < e1; e++)
                 S[e - s0] = (solid || (m ? m[e] != 0 : p[e] != key)) ? Ln::spread(p[e]) : kw;
@@ -1244,8 +1244,8 @@ void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const
             continue;
         }
         const W *S0 = hs[b0], *S1 = hs[b1];
-        const uint8_t* m0 = mask ? mask + layer.index(0, j0) + s0 : nullptr;
-        const uint8_t* m1 = mask ? mask + layer.index(0, j1) + s0 : nullptr;
+        const uint8_t* m0 = mask ? mask + layer.row_at(j0) + s0 : nullptr;
+        const uint8_t* m1 = mask ? mask + layer.row_at(j1) + s0 : nullptr;
         size_t nu = U->size();
         const int* u = U->data();
         if (solid)
@@ -1364,7 +1364,7 @@ bool fuse_impl(const RowSet<F, L>& under, const RowSet<F, L>& over, const Surfac
                     emit(tr[i].x0, tr[i].x1, tr[i].m, tr[i].v);
             } else if (a0 < a1) {
                 int* g = sc.cols.data();
-                int n = ink_groups<T>(nullptr, r.mask + r.s.index(0, j), T{}, a0, a1, r.s.w, g);
+                int n = ink_groups<T>(nullptr, r.mask + r.s.row_at(j), T{}, a0, a1, r.s.w, g);
                 for (int i = 0; i < n; i++)
                     emit(g[2 * i], g[2 * i + 1], 0, T{});
             }
@@ -1382,8 +1382,8 @@ bool fuse_impl(const RowSet<F, L>& under, const RowSet<F, L>& over, const Surfac
         int nu = (int)sc.join.size() / 2, no = (int)sc.segs.size() / 4, iu = 0, io = 0;
         const T* lu = ju >= 0 ? under.s.row(ju) : nullptr;
         const T* lo = jo >= 0 ? over.s.row(jo) : nullptr;
-        const uint8_t* mu = ju >= 0 ? under.mask + under.s.index(0, ju) : nullptr;
-        const uint8_t* mo = jo >= 0 ? over.mask + over.s.index(0, jo) : nullptr;
+        const uint8_t* mu = ju >= 0 ? under.mask + under.s.row_at(ju) : nullptr;
+        const uint8_t* mo = jo >= 0 ? over.mask + over.s.row_at(jo) : nullptr;
         for (int x = clip.x0; x < clip.x1;) {
             while (iu < nu && U[2 * iu + 1] <= x)
                 iu++;
@@ -1645,7 +1645,7 @@ template <class F, class L>
 void cover_soft(typename F::T* d, const SurfaceT<F, L>& s, const uint8_t* mask, const int* f, int n, const int* fy,
                 const CoverPx<F>& px, const uint8_t* th)
 {
-    size_t a0 = s.index(0, fy[0]), a1 = s.index(0, fy[1]);
+    size_t a0 = s.row_at(fy[0]), a1 = s.row_at(fy[1]);
     const typename F::T *l0 = mask ? nullptr : s.px + a0, *l1 = mask ? nullptr : s.px + a1;
     const uint8_t *m0 = mask ? mask + a0 : nullptr, *m1 = mask ? mask + a1 : nullptr;
     int wy = fy[2];
@@ -1749,7 +1749,7 @@ void cover_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const 
             lo[e - e0] = x - xa;
         }
     for (int y = ya; y < yb; y++) {
-        size_t at = layer.index(0, sy[y]);
+        size_t at = layer.row_at(sy[y]);
         bool fresh = y == ya || sy[y] != sy[y - 1];
         if (scan) {
             if (fresh)
@@ -1850,7 +1850,7 @@ void mix_premul_motion(const SurfaceT<R565, Rows>& under, const SurfaceT<R565, R
         if (!on)
             continue;
         const uint16_t* l = layer.row(sy);
-        const uint8_t* m = alpha + layer.index(0, sy);
+        const uint8_t* m = alpha + layer.row_at(sy);
         int e0 = std::min(x0 + (int)((uintptr_t)(d + x0) >> 1 & 1), x1), e1 = e0 + ((x1 - e0) & ~1);
         auto single = [&](int x) {
             int sc = src_x[x], mm = m[sc];
@@ -1919,7 +1919,7 @@ void premul565(const SurfaceT<R565, Rows>* under, const SurfaceT<R565, Rows>* ov
         if (!on)
             continue;
         const uint16_t* s = layer.row(sy);
-        const uint8_t* al = alpha + layer.index(0, sy);
+        const uint8_t* al = alpha + layer.row_at(sy);
         for (int x = x0; x < x1; x++) {
             uint16_t p;
             if constexpr (Mode == 4)
@@ -1952,7 +1952,7 @@ void premul565(const SurfaceT<R565, Rows>* under, const SurfaceT<R565, Rows>* ov
     for (int y = 0; y < h; y++) {
         uint16_t* d = dst.row(y);
         const uint16_t* s = layer.row(y);
-        const uint8_t* al = alpha + layer.index(0, y);
+        const uint8_t* al = alpha + layer.row_at(y);
         int x = 0;
         while (x < w) {
             if (!((uintptr_t)(al + x) & 3) && x + 4 <= w && !*(const PixPair*)(al + x)) {
@@ -2030,7 +2030,7 @@ void premul_impl(const SurfaceT<F, L>* under, const SurfaceT<F, L>* over, int mi
                 if (!on)
                     continue;
                 const T* s = layer.row(sy);
-                const uint8_t* al = alpha + layer.index(0, sy);
+                const uint8_t* al = alpha + layer.row_at(sy);
                 for (int x = x0; x < x1; x++) {
                     T p = u ? mx(u[x], o[x]) : row[x];
                     int sc = src_x[x], m = al[sc];
@@ -2100,7 +2100,7 @@ void scrim_scaled_x10(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Row
         if (!on)
             continue;
         const uint16_t* l = layer.row(sy);
-        const uint8_t* m = mask + layer.index(0, sy);
+        const uint8_t* m = mask + layer.row_at(sy);
         for (int x = x0; x < x1; x++) {
             int sc = src_x[x], mm = m[sc];
             uint16_t p = Mode == 2 ? v : s[x];
@@ -2130,7 +2130,7 @@ void scrim_scaled_p5(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows
             continue;
         }
         const uint16_t* l = layer.row(sy);
-        const uint8_t* m = mask + layer.index(0, sy);
+        const uint8_t* m = mask + layer.row_at(sy);
         for (int x = 0; x < x0; x++)
             d[x] = lerp565(s[x], v, sk);
         int e0 = x1, e1 = x1;
@@ -2225,7 +2225,7 @@ void scrim_scaled_impl(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, 
                 continue;
             }
             const uint16_t* l = layer.row(sy);
-            const uint8_t* m = mask + layer.index(0, sy);
+            const uint8_t* m = mask + layer.row_at(sy);
             auto one = [&](uint16_t p, int x) {
                 int sc = src_x[x], mm = m[sc];
                 return !mm ? sp(p) : mm >= 255 ? full(p, l[sc]) : edge(p, l[sc], mm);
@@ -2720,7 +2720,7 @@ void homography_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, const Sur
         if constexpr (Green)
             return green(layer.row(y)[x]);
         else
-            return mask[layer.index(x, y)];
+            return mask[layer.row_at(y) + x];
     };
     auto tap = [&](int x, int y) -> uint32_t {
         if (x < p.x0 || x >= p.x1 || y < p.y0 || y >= p.y1)
@@ -2737,7 +2737,7 @@ void homography_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, const Sur
             q[2] = green(r1[0]);
             q[3] = green(r1[1]);
         } else {
-            const uint8_t* m0 = mask + layer.index(si, sj);
+            const uint8_t* m0 = mask + layer.row_at(sj) + si;
             q[0] = m0[0];
             q[1] = m0[1];
             q[2] = m0[rs];
@@ -3242,7 +3242,7 @@ void ink_rows_build(InkRowsT<F, L>& t, const SurfaceT<F, L>& layer, const uint8_
         if (t.first[(size_t)j] >= 0)
             continue;
         const T* p = layer.row(j);
-        const uint8_t* m = mask ? mask + layer.index(0, j) : nullptr;
+        const uint8_t* m = mask ? mask + layer.row_at(j) : nullptr;
         auto mk = [&](int x) { return m ? (int)m[x] : p[x] != k ? 255 : 0; };
         auto ink = [&](int x0, int x1) {
             if (x0 >= x1)
@@ -3654,7 +3654,7 @@ GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<
             }
             int sy = band->map_y[y];
             sj.v = band->s.row(sy);
-            sj.m = band->mask + band->s.index(0, sy);
+            sj.m = band->mask + band->s.row_at(sy);
             if (sy != sy0) {
                 solid_span(sj.m, bs.x0, bs.x1, f0, f1);
                 sy0 = sy;
@@ -3681,7 +3681,7 @@ GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<
             }
             int sy = band->map_y[y];
             b.v = band->s.row(sy);
-            b.m = band->mask + band->s.index(0, sy);
+            b.m = band->mask + band->s.row_at(sy);
             run_seg<kd>(d, p, q, c.x0, xa, k);
             join_seg<kd>(d, p, q, xa, xb, k, b);
             run_seg<kd>(d, p, q, xb, c.x1, k);
@@ -5157,7 +5157,7 @@ template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, 
         }
         if (!o.copy) {
             CoverPx<F> px{o.v, o.a, o.motion, o.dither};
-            size_t at = o.s.index(0, j);
+            size_t at = o.s.row_at(j);
             const T* l = o.mask ? nullptr : o.s.px + at;
             const uint8_t* m = o.mask ? o.mask + at : nullptr;
             int16_t* tab = c.tabs.data() + o.tab;
@@ -5314,7 +5314,7 @@ void precompose_premul(const SurfaceT<F, L>& under, const SurfaceT<F, L>& layer,
     for (int y = b.y0; y < b.y1; y++) {
         const T* u = under.row(y);
         const T* l = layer.row(y);
-        const uint8_t* al = alpha + layer.index(0, y);
+        const uint8_t* al = alpha + layer.row_at(y);
         T* d = dst.row(y);
         auto px = [&](int x) -> T {
             int m = al[x];
@@ -5493,7 +5493,7 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
     if (!g) {
         for (int y = b.y0; y < b.y1; y++) {
             const T* s = layer.row(y) + x0 - dx;
-            T* d = dst.row(y) + x0;
+            T* d = dst.row(y) + x0 - dst.x0;
             if (a >= 256)
                 kern::copy_lines(d, s, x1 - x0);
             else
@@ -5512,7 +5512,7 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
                     continue;
             }
             const T* s = layer.row(y) + lo - dx;
-            T* d = dst.row(y) + lo;
+            T* d = dst.row(y) + lo - dst.x0;
             if (a >= 256)
                 kern::copy_lines(d, s, hi - lo);
             else

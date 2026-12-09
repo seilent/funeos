@@ -356,7 +356,7 @@ drop() {
     [ -f "$resolv" ] || return 0
     grep -q "# wlan0\$" "$resolv" || return 0
     t=$run/resolv.$$.tmp
-    grep -v "# wlan0\$" "$resolv" > "$t" && cat "$t" > "$resolv"
+    { grep -v "# wlan0\$" "$resolv" > "$t" || [ $? = 1 ]; } && [ -f "$t" ] && cat "$t" > "$resolv"
     rm -f "$t"
 }
 

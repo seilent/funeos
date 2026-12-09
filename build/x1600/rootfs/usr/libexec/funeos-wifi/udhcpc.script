@@ -16,7 +16,7 @@ fi
 
 drop() {
     TMPFILE=$(mktemp) || return 0
-    grep -vE "# $interface\$" $RESOLV_CONF > $TMPFILE && cat $TMPFILE > $RESOLV_CONF
+    { grep -vE "# $interface\$" $RESOLV_CONF > $TMPFILE || [ $? = 1 ]; } && cat $TMPFILE > $RESOLV_CONF
     rm -f $TMPFILE
 }
 

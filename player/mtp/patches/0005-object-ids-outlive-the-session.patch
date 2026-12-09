@@ -1,0 +1,1432 @@
+--- a/inc/fs_handles_db.h
++++ b/inc/fs_handles_db.h
+@@ -85,6 +85,8 @@
+ 
+ 	fs_entry_pool_block *pool_head;                  // Memory pool for fs_entry allocation to improve memory handling performance
+ 	uint32_t pool_free_count;
++	fs_entry *free_list;
++	uint32_t reserve_end;
+ } fs_handles_db;
+ 
+ 
+@@ -96,8 +98,12 @@
+ }filefoundinfo;
+ 
+ 
++int fs_reserve_open(const char * path);
++uint32_t fs_boot_word(void);
+ fs_handles_db * init_fs_db(void * mtp_ctx);
+ void deinit_fs_db(fs_handles_db * fsh);
++void fs_retire(fs_handles_db * db, fs_entry * entry);
++void fs_free_store(fs_handles_db * db, uint32_t storage_id);
+ int scan_and_add_folder(fs_handles_db * db, char * base, uint32_t parent, uint32_t storage_id);
+ fs_entry * init_search_handle(fs_handles_db * db, uint32_t parent, uint32_t storage_id);
+ fs_entry * get_next_child_handle(fs_handles_db * db);
+--- a/inc/mtp.h
++++ b/inc/mtp.h
+@@ -99,6 +99,7 @@
+ {
+ 	uint32_t session_id;
+ 	int session_seq;
++	int session_open;
+ 
+ 	mtp_usb_cfg usb_cfg;
+ 
+@@ -176,6 +177,9 @@
+ 
+ int mtp_push_event(mtp_ctx * ctx, uint32_t event, int nbparams, uint32_t * parameters );
+ 
++#define SESSION_IS_OPEN(ctx) __atomic_load_n(&(ctx)->session_open, __ATOMIC_SEQ_CST)
++#define SESSION_SET(ctx, v) __atomic_store_n(&(ctx)->session_open, (v), __ATOMIC_SEQ_CST)
++
+ void mtp_deinit_responder(mtp_ctx * ctx);
+ 
+ int build_response(mtp_ctx * ctx, uint32_t tx_id, uint16_t type, uint16_t status, void * buffer, int maxsize, void * datain,int size);
+--- a/src/fs_handles_db.c
++++ b/src/fs_handles_db.c
+@@ -227,6 +227,119 @@
+ 	return 0;
+ }
+ 
++#define RESERVE_BLOCK 65536
++#define RESERVE_REC 9
++#define HANDLE_LIMIT 0xFFFFFFFEu
++
++static int reserve_fd = -1;
++static uint32_t reserve_base = 1;
++static uint32_t boot_word = 0;
++
++static int reserve_write(uint32_t end)
++{
++	char rec[RESERVE_REC + 1];
++
++	snprintf(rec, sizeof(rec), "%08x\n", end);
++	if( pwrite(reserve_fd, rec, RESERVE_REC, 0) != RESERVE_REC )
++	{
++		PRINT_ERROR("id reserve write failed: %s", strerror(errno));
++		return -1;
++	}
++
++	return 0;
++}
++
++static uint32_t reserve_next_end(uint32_t from)
++{
++	uint64_t end;
++
++	end = (uint64_t)from + RESERVE_BLOCK;
++	if( end > HANDLE_LIMIT )
++		end = HANDLE_LIMIT;
++
++	return (uint32_t)end;
++}
++
++int fs_reserve_open(const char * path)
++{
++	char rec[RESERVE_REC + 2];
++	char id[64];
++	ssize_t n;
++	uint32_t base;
++	int i;
++	int fd;
++
++	reserve_fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
++	if( reserve_fd < 0 )
++	{
++		PRINT_ERROR("id reserve %s: %s", path, strerror(errno));
++		return -1;
++	}
++
++	n = pread(reserve_fd, rec, sizeof(rec), 0);
++	if( n < 0 )
++	{
++		PRINT_ERROR("id reserve %s read: %s", path, strerror(errno));
++		return -1;
++	}
++
++	base = 1;
++	if( n )
++	{
++		if( n != RESERVE_REC || rec[RESERVE_REC - 1] != '\n' )
++		{
++			PRINT_ERROR("id reserve %s is not a record", path);
++			return -1;
++		}
++
++		base = 0;
++		for( i = 0; i < RESERVE_REC - 1; i++ )
++		{
++			if( rec[i] >= '0' && rec[i] <= '9' )
++				base = (base << 4) | (uint32_t)(rec[i] - '0');
++			else if( rec[i] >= 'a' && rec[i] <= 'f' )
++				base = (base << 4) | (uint32_t)(rec[i] - 'a' + 10);
++			else
++			{
++				PRINT_ERROR("id reserve %s is not a record", path);
++				return -1;
++			}
++		}
++
++		if( base < 1 || base >= HANDLE_LIMIT )
++		{
++			PRINT_ERROR("id reserve %s holds %08x", path, base);
++			return -1;
++		}
++	}
++
++	reserve_base = base;
++
++	fd = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC);
++	n = -1;
++	if( fd >= 0 )
++	{
++		n = read(fd, id, sizeof(id));
++		close(fd);
++	}
++
++	if( n > 0 )
++	{
++		boot_word = 2166136261u;
++		for( i = 0; i < n; i++ )
++			boot_word = (boot_word ^ (unsigned char)id[i]) * 16777619u;
++	}
++	else
++		PRINT_ERROR("boot id not readable, PUOID carries no boot word");
++
++	return 0;
++}
++
++uint32_t fs_boot_word(void)
++{
++	return boot_word;
++}
++
+ fs_handles_db * init_fs_db(void * mtp_ctx)
+ {
+ 	fs_handles_db * db;
+@@ -237,13 +350,217 @@
+ 	if( db )
+ 	{
+ 		memset(db,0,sizeof(fs_handles_db));
+-		db->next_handle = 0x00000001;
++		db->next_handle = reserve_base;
++		db->reserve_end = reserve_fd >= 0 ? reserve_base : HANDLE_LIMIT;
+ 		db->mtp_ctx = mtp_ctx;
+ 	}
+ 
+ 	return db;
+ }
+ 
++static void hash_remove(hash_node * node, fs_entry * entry)
++{
++	uint32_t i;
++
++	for( i = 0; i < node->size; i++ )
++	{
++		if( node->entries[i] == entry )
++		{
++			node->entries[i] = node->entries[node->size - 1];
++			node->size--;
++			return;
++		}
++	}
++}
++
++static void list_unlink(fs_handles_db * db, fs_entry * entry)
++{
++	fs_entry ** link;
++
++	for( link = &db->entry_list; *link; link = &(*link)->next )
++	{
++		if( *link == entry )
++		{
++			*link = entry->next;
++			return;
++		}
++	}
++}
++
++static void entry_release(fs_handles_db * db, fs_entry * entry)
++{
++	entry->flags |= ENTRY_IS_DELETED;
++
++	if( entry->watch_descriptor != -1 )
++	{
++		inotify_handler_rmwatch( db->mtp_ctx, entry->watch_descriptor );
++		entry->watch_descriptor = -1;
++	}
++
++	if( entry->file_descriptor > 0 )
++		close(entry->file_descriptor);
++	entry->file_descriptor = -1;
++
++	hash_remove(&db->hash_table_by_name[hash_function_name(entry->name) % HASH_TABLE_SIZE], entry);
++	hash_remove(&db->hash_table_by_handle[hash_function_handle(entry->handle) % HASH_TABLE_SIZE], entry);
++
++	free(entry->name);
++	entry->name = NULL;
++
++	entry->next = db->free_list;
++	db->free_list = entry;
++}
++
++static fs_entry * find_by_handle(fs_handles_db * db, uint32_t handle)
++{
++	hash_node * node;
++	uint32_t i;
++
++	node = &db->hash_table_by_handle[hash_function_handle(handle) % HASH_TABLE_SIZE];
++	for( i = 0; i < node->size; i++ )
++	{
++		if( node->entries[i]->handle == handle )
++			return node->entries[i];
++	}
++
++	return NULL;
++}
++
++static int under_entry(fs_handles_db * db, fs_entry * entry, uint32_t top)
++{
++	fs_entry * parent;
++	uint32_t handle;
++
++	handle = entry->parent;
++	while( handle && handle != 0xFFFFFFFF )
++	{
++		if( handle < top )
++			return 0;
++
++		if( handle == top )
++			return 1;
++
++		parent = find_by_handle(db, handle);
++		if( !parent )
++			return 0;
++
++		handle = parent->parent;
++	}
++
++	return 0;
++}
++
++void fs_retire(fs_handles_db * db, fs_entry * entry)
++{
++	fs_entry * prev;
++	fs_entry * cur;
++	fs_entry * next;
++	uint32_t top;
++	int last;
++
++	if( !db || !entry )
++		return;
++
++	if( !(entry->flags & ENTRY_IS_DIR) )
++	{
++		list_unlink(db, entry);
++		entry_release(db, entry);
++		return;
++	}
++
++	top = entry->handle;
++	prev = NULL;
++	cur = db->entry_list;
++	while( cur )
++	{
++		next = cur->next;
++		last = ( cur == entry );
++
++		if( last || under_entry(db, cur, top) )
++		{
++			if( prev )
++				prev->next = next;
++			else
++				db->entry_list = next;
++
++			entry_release(db, cur);
++		}
++		else
++			prev = cur;
++
++		if( last )
++			break;
++
++		cur = next;
++	}
++}
++
++void fs_free_store(fs_handles_db * db, uint32_t storage_id)
++{
++	fs_entry * prev;
++	fs_entry * cur;
++	fs_entry * next;
++
++	prev = NULL;
++	cur = db->entry_list;
++	while( cur )
++	{
++		next = cur->next;
++
++		if( cur->storage_id == storage_id )
++		{
++			if( prev )
++				prev->next = next;
++			else
++				db->entry_list = next;
++
++			entry_release(db, cur);
++		}
++		else
++			prev = cur;
++
++		cur = next;
++	}
++}
++
++static fs_entry * take_slot(fs_handles_db * db, int * from_free)
++{
++	fs_entry * entry;
++
++	if( db->free_list )
++	{
++		entry = db->free_list;
++		db->free_list = entry->next;
++		*from_free = 1;
++
++		return entry;
++	}
++
++	if( db->pool_free_count == 0 )
++	{
++		if( !allocate_pool_block(db) )
++			return NULL;
++	}
++
++	*from_free = 0;
++
++	return &db->pool_head->entries[--db->pool_free_count];
++}
++
++static void give_slot(fs_handles_db * db, fs_entry * entry, int from_free)
++{
++	memset(entry, 0, sizeof(fs_entry));
++
++	if( from_free )
++	{
++		entry->flags = ENTRY_IS_DELETED;
++		entry->next = db->free_list;
++		db->free_list = entry;
++	}
++	else
++		db->pool_free_count++;
++}
++
+ void deinit_fs_db(fs_handles_db * fsh)
+ {
+ 	if (fsh)
+@@ -298,16 +615,31 @@
+ fs_entry * alloc_entry(fs_handles_db * db, filefoundinfo *fileinfo, uint32_t parent, uint32_t storage_id)
+ {
+ 	fs_entry * entry;
++	uint32_t end;
++	int from_free;
+ 
+-	if (db->pool_free_count == 0)
++	if( db->next_handle >= db->reserve_end )
+ 	{
+-		if (!allocate_pool_block(db))
++		if( reserve_fd < 0 || db->reserve_end >= HANDLE_LIMIT )
+ 		{
++			PRINT_ERROR("object ids exhausted");
+ 			return NULL;
+ 		}
++
++		end = reserve_next_end(db->reserve_end);
++		if( reserve_write(end) )
++			return NULL;
++
++		db->reserve_end = end;
++	}
++
++	entry = take_slot(db, &from_free);
++	if( !entry )
++	{
++		PRINT_ERROR("object table allocation failed");
++		return NULL;
+ 	}
+ 
+-	entry = &db->pool_head->entries[--db->pool_free_count];
+ 	memset(entry, 0, sizeof(fs_entry));
+ 
+ 	entry->handle = db->next_handle;
+@@ -318,8 +650,7 @@
+ 	entry->name = strdup(fileinfo->filename);
+ 	if( !entry->name )
+ 	{
+-		memset(entry, 0, sizeof(fs_entry));
+-		db->pool_free_count++;
++		give_slot(db, entry, from_free);
+ 		db->next_handle--;
+ 
+ 		return NULL;
+@@ -347,19 +678,17 @@
+ fs_entry * alloc_root_entry(fs_handles_db * db, uint32_t storage_id)
+ {
+ 	fs_entry * entry;
++	int from_free;
+ 
+ 	if (!db)
+ 		return NULL;
+ 
+-	if (db->pool_free_count == 0)
++	entry = take_slot(db, &from_free);
++	if (!entry)
+ 	{
+-		if (!allocate_pool_block(db))
+-		{
+-			return NULL;
+-		}
++		return NULL;
+ 	}
+ 
+-	entry = &db->pool_head->entries[--db->pool_free_count];
+ 	memset(entry, 0, sizeof(fs_entry));
+ 
+ 	entry->handle = 0x00000000;
+@@ -369,6 +698,7 @@
+ 	entry->name = strdup("/");
+ 	if (!entry->name)
+ 	{
++		give_slot(db, entry, from_free);
+ 		return NULL;
+ 	}
+ 
+@@ -413,6 +743,7 @@
+ 	char * path;
+ 	DIR* dir;
+ 	int ret;
++	int failed = 0;
+ 	filefoundinfo fileinfo;
+ 	struct stat64 entrystat;
+ 
+@@ -432,7 +763,12 @@
+ 			if( strcmp(fileinfo.filename,"..") && strcmp(fileinfo.filename,".") && \
+ 				(((mtp_ctx *)db->mtp_ctx)->usb_cfg.show_hidden_files || fileinfo.filename[0] != '.') )
+ 			{
+-				add_entry(db, &fileinfo, parent, storage_id);
++				entry = search_entry(db, &fileinfo, parent, storage_id);
++				if( entry && ((entry->flags & ENTRY_IS_DIR) != 0) != (fileinfo.isdirectory != 0) )
++					fs_retire(db, entry);
++
++				if( !add_entry(db, &fileinfo, parent, storage_id) )
++					failed = 1;
+ 			}
+ 
+ 		}while(fs_find_next_file(dir, base, &fileinfo));
+@@ -454,12 +790,7 @@
+ 				if(ret)
+ 				{
+ 					PRINT_DEBUG("scan_and_add_folder : discard entry %s - stat error", path);
+-					entry->flags |= ENTRY_IS_DELETED;
+-					if( entry->watch_descriptor != -1 )
+-					{
+-						inotify_handler_rmwatch( db->mtp_ctx, entry->watch_descriptor );
+-						entry->watch_descriptor = -1;
+-					}
++					fs_retire(db, entry);
+ 				}
+ 				else
+ 				{
+@@ -471,6 +802,9 @@
+ 		}
+ 	}while(entry);
+ 
++	if(failed)
++		return -2;
++
+ 	if(dir)
+ 		return 0;
+ 	else
+@@ -570,6 +904,8 @@
+ 		if( curentry->parent && ( curentry->parent != 0xFFFFFFFF ) )
+ 		{
+ 			curentry = get_entry_by_handle(db, curentry->parent);
++			if( !curentry )
++				return NULL;
+ 		}
+ 		else
+ 		{
+--- a/src/funeos_chan.c
++++ b/src/funeos_chan.c
+@@ -55,6 +55,7 @@
+ static int card_ro;
+ static int gate_ro;
+ static int part_pending;
++static int announced;
+ static char part_path[MAX_CFG_STRING_SIZE + 1];
+ 
+ static int64_t now_ms(void)
+@@ -273,9 +274,6 @@
+ {
+ 	uint32_t id;
+ 
+-	if( !ctx->fs_db )
+-		return;
+-
+ 	id = ctx->storages[0].storage_id;
+ 	mtp_push_event(ctx, event, 1, &id);
+ }
+@@ -354,6 +352,7 @@
+ 	mtp_storage * st;
+ 	uint32_t ev;
+ 	int store;
++	int again;
+ 
+ 	st = &ctx->storages[0];
+ 
+@@ -371,6 +370,7 @@
+ 		fn_chan_line("part");
+ 	}
+ 
++	again = 0;
+ 	store = want_store;
+ 	want_store = -1;
+ 	ev = MTP_EVENT_STORE_REMOVED;
+@@ -384,7 +384,12 @@
+ 		if( !(__atomic_load_n(&st->flags, __ATOMIC_SEQ_CST) & UMTP_STORAGE_NOTMOUNTED) )
+ 			ev = MTP_EVENT_STORAGE_INFO_CHANGED;
+ 		else
++		{
+ 			ev = MTP_EVENT_STORE_ADDED;
++			again = announced;
++			fn_part_drop(ctx);
++			umount_store(ctx, 0, 0);
++		}
+ 
+ 		__atomic_store_n(&card_ro, want_ro, __ATOMIC_SEQ_CST);
+ 		apply_ro(ctx);
+@@ -398,7 +403,11 @@
+ 		return;
+ 
+ 	fn_chan_line(store ? "mounted" : "unmounted");
++	if( again )
++		push_store(ctx, MTP_EVENT_STORE_REMOVED);
++
+ 	push_store(ctx, ev);
++	announced = ev != MTP_EVENT_STORE_REMOVED;
+ }
+ 
+ static void * chan_main(void * arg)
+--- a/src/funeos_ops.c
++++ b/src/funeos_ops.c
+@@ -30,12 +30,7 @@
+ 	if( !entry )
+ 		return;
+ 
+-	entry->flags |= ENTRY_IS_DELETED;
+-	if( entry->watch_descriptor != -1 )
+-	{
+-		inotify_handler_rmwatch( ctx, entry->watch_descriptor );
+-		entry->watch_descriptor = -1;
+-	}
++	fs_retire(ctx->fs_db, entry);
+ }
+ 
+ char * fn_entry_path(mtp_ctx * ctx, fs_entry * entry)
+--- a/src/inotify.c
++++ b/src/inotify.c
+@@ -67,7 +67,13 @@
+ 
+ 				if( !deleted )
+ 				{
+-					fs_entry_stat( tmp_path, fileinfo );
++					if( !fs_entry_stat( tmp_path, fileinfo ) )
++					{
++						free( tmp_path );
++						free( path );
++
++						return 0;
++					}
+ 				}
+ 				else
+ 				{
+@@ -79,6 +85,7 @@
+ 				}
+ 
+ 				free( tmp_path );
++				free( path );
+ 
+ 				return 1;
+ 			}
+@@ -94,18 +101,92 @@
+ 	return NULL;
+ }
+ 
++#define INOTIFY_MAX_HANDLES 64
++
++#define INOTIFY_KIND_ADDED 0
++#define INOTIFY_KIND_CHANGED 1
++#define INOTIFY_KIND_REMOVED 2
++
++static int inotify_apply(mtp_ctx * ctx, const struct inotify_event * event, int kind, uint32_t * handles)
++{
++	fs_entry * entry;
++	fs_entry * found;
++	filefoundinfo fileinfo;
++	int count;
++
++	if ( pthread_mutex_lock( &ctx->inotify_mutex ) )
++	{
++		PRINT_ERROR( "inotify_thread - pthread_mutex_lock failure !");
++		return -1;
++	}
++
++	memset( &fileinfo, 0, sizeof(fileinfo) );
++	count = 0;
++	entry = NULL;
++	do
++	{
++		entry = get_entry_by_wd( ctx->fs_db, event->wd, entry );
++		if ( get_file_info( ctx, event, entry, &fileinfo, kind != INOTIFY_KIND_ADDED ) )
++		{
++			found = search_entry( ctx->fs_db, &fileinfo, entry->handle, entry->storage_id );
++
++			if( kind == INOTIFY_KIND_ADDED )
++			{
++				if( !found )
++					found = add_entry( ctx->fs_db, &fileinfo, entry->handle, entry->storage_id );
++				else
++					found = NULL;
++			}
++
++			if( found )
++			{
++				if( count < INOTIFY_MAX_HANDLES )
++					handles[count++] = found->handle;
++				else
++					PRINT_WARN( "inotify_thread : event list full, handle 0x%.8X not reported", found->handle );
++
++				if( kind == INOTIFY_KIND_REMOVED )
++					fs_retire( ctx->fs_db, found );
++			}
++		}
++		else
++		{
++			PRINT_DEBUG( "inotify_thread : Watch point descriptor not found in the db ! (Descriptor 0x%.8X)", event->wd );
++		}
++
++		if( entry )
++			entry = entry->next;
++	}while( entry );
++
++	if ( pthread_mutex_unlock( &ctx->inotify_mutex ) )
++	{
++		PRINT_ERROR( "inotify_thread - pthread_mutex_unlock failure !");
++		return -1;
++	}
++
++	return count;
++}
++
++static int inotify_report(mtp_ctx * ctx, const struct inotify_event * event, int kind, uint32_t code)
++{
++	uint32_t handles[INOTIFY_MAX_HANDLES];
++	int count;
++	int i;
++
++	count = inotify_apply( ctx, event, kind, handles );
++	if( count < 0 )
++		return -1;
++
++	for( i = 0; i < count; i++ )
++		mtp_push_event( ctx, code, 1, &handles[i] );
++
++	return 0;
++}
++
+ static void* inotify_thread(void* arg)
+ {
+ 	mtp_ctx * ctx;
+ 	int i, length;
+-	int send_event_flag;
+-	fs_entry * entry;
+-	fs_entry * deleted_entry;
+-	fs_entry * modified_entry;
+-	fs_entry * new_entry;
+-	fs_entry * old_entry;
+-	filefoundinfo fileinfo;
+-	uint32_t handle[3];
+ 	char inotify_buffer[INOTIFY_RD_BUF_SIZE] __attribute__ ((aligned(__alignof__(struct inotify_event))));
+ 	const struct inotify_event *event;
+ 	struct sigaction sa;
+@@ -148,173 +229,20 @@
+ 				{
+ 					if ( ( event->mask & IN_CREATE ) || ( event->mask & IN_MOVED_TO ) )
+ 					{
+-						entry = NULL;
+-						do
+-						{
+-							send_event_flag = 0;
+-
+-							if ( pthread_mutex_lock( &ctx->inotify_mutex ) )
+-							{
+-								PRINT_ERROR( "inotify_thread - pthread_mutex_lock failure !");
+-								return NULL;
+-							}
+-
+-							entry = get_entry_by_wd( ctx->fs_db, event->wd, entry );
+-							if ( get_file_info( ctx, event, entry, &fileinfo, 0 ) )
+-							{
+-								old_entry = search_entry(ctx->fs_db, &fileinfo, entry->handle, entry->storage_id);
+-								if( !old_entry )
+-								{
+-									// If the entry is not in the db, add it and trigger an MTP_EVENT_OBJECT_ADDED event
+-									new_entry = add_entry( ctx->fs_db, &fileinfo, entry->handle, entry->storage_id );
+-									if( new_entry )
+-									{
+-										// Send an "ObjectAdded" (0x4002) MTP event message with the entry handle.
+-										handle[0] = new_entry->handle;
+-										send_event_flag = 1;
+-
+-										PRINT_DEBUG( "inotify_thread (IN_CREATE): Entry %s created (Handle 0x%.8X)", event->name, new_entry->handle );
+-									}
+-									else
+-									{
+-										PRINT_DEBUG( "inotify_thread (IN_CREATE): Entry %s creation failure !", event->name );
+-									}
+-								}
+-								else
+-								{
+-									PRINT_DEBUG( "inotify_thread (IN_CREATE): Entry %s already in the db ! (Handle 0x%.8X)", event->name, old_entry->handle );
+-								}
+-							}
+-							else
+-							{
+-								PRINT_DEBUG( "inotify_thread (IN_CREATE): Watch point descriptor not found in the db ! (Descriptor 0x%.8X)", event->wd );
+-							}
+-
+-							if(entry)
+-							{
+-								entry = entry->next;
+-							}
+-
+-							if ( pthread_mutex_unlock( &ctx->inotify_mutex ) )
+-							{
+-								PRINT_ERROR( "inotify_thread - pthread_mutex_unlock failure !");
+-								return NULL;
+-							}
+-
+-							if( send_event_flag )
+-							{
+-								mtp_push_event( ctx, MTP_EVENT_OBJECT_ADDED, 1, (uint32_t *)&handle );
+-							}
+-
+-						}while(entry);
++						if ( inotify_report( ctx, event, INOTIFY_KIND_ADDED, MTP_EVENT_OBJECT_ADDED ) )
++							return NULL;
+ 					}
+ 
+ 					if ( event->mask & IN_MODIFY )
+ 					{
+-						entry = NULL;
+-
+-						do
+-						{
+-							send_event_flag = 0;
+-
+-							if ( pthread_mutex_lock( &ctx->inotify_mutex ) )
+-							{
+-								PRINT_ERROR( "inotify_thread - pthread_mutex_lock failure !");
+-								return NULL;
+-							}
+-
+-							entry = get_entry_by_wd( ctx->fs_db, event->wd, entry );
+-							if ( get_file_info( ctx, event, entry, &fileinfo, 1 ) )
+-							{
+-								modified_entry = search_entry(ctx->fs_db, &fileinfo, entry->handle, entry->storage_id);
+-								if( modified_entry )
+-								{
+-									// Send an "ObjectInfoChanged" (0x4007) MTP event message with the entry handle.
+-									handle[0] = modified_entry->handle;
+-									send_event_flag = 1;
+-
+-									PRINT_DEBUG( "inotify_thread (IN_MODIFY): Entry %s modified (Handle 0x%.8X)", event->name, modified_entry->handle);
+-								}
+-							}
+-							else
+-							{
+-								PRINT_DEBUG( "inotify_thread (IN_MODIFY): Watch point descriptor not found in the db ! (Descriptor 0x%.8X)", event->wd );
+-							}
+-
+-							if(entry)
+-							{
+-								entry = entry->next;
+-							}
+-
+-							if ( pthread_mutex_unlock( &ctx->inotify_mutex ) )
+-							{
+-								PRINT_ERROR( "inotify_thread - pthread_mutex_unlock failure !");
+-								return NULL;
+-							}
+-
+-							if( send_event_flag )
+-							{
+-								mtp_push_event( ctx, MTP_EVENT_OBJECT_INFO_CHANGED, 1, (uint32_t *)&handle );
+-							}
+-
+-						}while(entry);
++						if ( inotify_report( ctx, event, INOTIFY_KIND_CHANGED, MTP_EVENT_OBJECT_INFO_CHANGED ) )
++							return NULL;
+ 					}
+ 
+ 					if ( ( event->mask & IN_DELETE ) || ( event->mask & IN_MOVED_FROM ) )
+ 					{
+-						entry = NULL;
+-
+-						do
+-						{
+-							send_event_flag = 0;
+-
+-							if ( pthread_mutex_lock( &ctx->inotify_mutex ) )
+-							{
+-								PRINT_ERROR( "inotify_thread - pthread_mutex_lock failure !");
+-								return NULL;
+-							}
+-
+-							entry = get_entry_by_wd( ctx->fs_db, event->wd, entry );
+-							if ( get_file_info( ctx, event, entry, &fileinfo, 1 ) )
+-							{
+-								deleted_entry = search_entry(ctx->fs_db, &fileinfo, entry->handle, entry->storage_id);
+-								if( deleted_entry )
+-								{
+-									deleted_entry->flags |= ENTRY_IS_DELETED;
+-									if( deleted_entry->watch_descriptor != -1 )
+-									{
+-										inotify_handler_rmwatch( ctx, deleted_entry->watch_descriptor );
+-										deleted_entry->watch_descriptor = -1;
+-									}
+-
+-									// Send an "ObjectRemoved" (0x4003) MTP event message with the entry handle.
+-									handle[0] = deleted_entry->handle;
+-									send_event_flag = 1;
+-
+-									PRINT_DEBUG( "inotify_thread (IN_DELETE): Entry %s deleted (Handle 0x%.8X)", event->name, deleted_entry->handle);
+-								}
+-							}
+-							else
+-							{
+-								PRINT_DEBUG( "inotify_thread (IN_DELETE): Watch point descriptor not found in the db ! (Descriptor 0x%.8X)", event->wd );
+-							}
+-
+-							if(entry)
+-							{
+-								entry = entry->next;
+-							}
+-
+-							if ( pthread_mutex_unlock( &ctx->inotify_mutex ) )
+-							{
+-								PRINT_ERROR( "inotify_thread - pthread_mutex_unlock failure !");
+-								return NULL;
+-							}
+-
+-							if( send_event_flag )
+-							{
+-								mtp_push_event( ctx, MTP_EVENT_OBJECT_REMOVED, 1, (uint32_t *)&handle );
+-							}
+-						}while(entry);
++						if ( inotify_report( ctx, event, INOTIFY_KIND_REMOVED, MTP_EVENT_OBJECT_REMOVED ) )
++							return NULL;
+ 					}
+ 				}
+ 
+--- a/src/mtp.c
++++ b/src/mtp.c
+@@ -774,6 +774,9 @@
+ 	int size;
+ 	int ret;
+ 
++	if( !SESSION_IS_OPEN(ctx) )
++		return 0;
++
+ 	size = build_event_dataset( ctx, event_buffer, sizeof(event_buffer), event , ctx->session_id, 0x00000000, nbparams, parameters);
+ 	if(size < 0)
+ 		return -1;
+--- a/src/mtp_operations/mtp_op_begineditobject.c
++++ b/src/mtp_operations/mtp_op_begineditobject.c
+@@ -40,7 +40,7 @@
+ 	uint32_t handle;
+ 	uint32_t response_code;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+--- a/src/mtp_operations/mtp_op_closesession.c
++++ b/src/mtp_operations/mtp_op_closesession.c
+@@ -39,7 +39,7 @@
+ 
+ uint32_t mtp_op_CloseSession(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int * size,uint32_t * ret_params, int * ret_params_size)
+ {
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+@@ -47,9 +47,7 @@
+ 
+ 	fn_part_drop(ctx);
+ 
+-	deinit_fs_db(ctx->fs_db);
+-
+-	ctx->fs_db = 0;
++	SESSION_SET(ctx, 0);
+ 
+ 	pthread_mutex_unlock( &ctx->inotify_mutex );
+ 
+--- a/src/mtp_operations/mtp_op_deleteobject.c
++++ b/src/mtp_operations/mtp_op_deleteobject.c
+@@ -42,7 +42,7 @@
+ 	uint32_t handle;
+ 	fs_entry * entry;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+--- a/src/mtp_operations/mtp_op_endeditobject.c
++++ b/src/mtp_operations/mtp_op_endeditobject.c
+@@ -40,7 +40,7 @@
+ 	uint32_t handle;
+ 	uint32_t response_code;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+--- a/src/mtp_operations/mtp_op_getdevicepropdesc.c
++++ b/src/mtp_operations/mtp_op_getdevicepropdesc.c
+@@ -45,7 +45,7 @@
+ 	uint32_t response_code;
+ 	int sz,tmp_sz;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+--- a/src/mtp_operations/mtp_op_getdevicepropvalue.c
++++ b/src/mtp_operations/mtp_op_getdevicepropvalue.c
+@@ -42,7 +42,7 @@
+ 	uint32_t response_code,prop_code;
+ 	int sz,tmp_sz;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+--- a/src/mtp_operations/mtp_op_getobject.c
++++ b/src/mtp_operations/mtp_op_getobject.c
+@@ -45,7 +45,7 @@
+ 	fs_entry * entry;
+ 	mtp_size actualsize;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+--- a/src/mtp_operations/mtp_op_getobjecthandles.c
++++ b/src/mtp_operations/mtp_op_getobjecthandles.c
+@@ -50,7 +50,7 @@
+ 	char * tmp_str;
+ 	int sz,ret;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+@@ -87,6 +87,13 @@
+ 			tmp_str = build_full_path(ctx->fs_db, mtp_get_storage_root(ctx, entry->storage_id), entry);
+ 			full_path = tmp_str;
+ 		}
++
++		if(!full_path)
++		{
++			pthread_mutex_unlock( &ctx->inotify_mutex );
++
++			return MTP_RESPONSE_INVALID_OBJECT_HANDLE;
++		}
+ 	}
+ 	else
+ 	{
+@@ -115,7 +122,7 @@
+ 
+ 			pthread_mutex_unlock( &ctx->inotify_mutex );
+ 
+-			return MTP_RESPONSE_ACCESS_DENIED;
++			return ret == -2 ? MTP_RESPONSE_GENERAL_ERROR : MTP_RESPONSE_ACCESS_DENIED;
+ 		}
+ 
+ 		init_search_handle(ctx->fs_db, parent_handle, storageid);
+--- a/src/mtp_operations/mtp_op_getobjectinfo.c
++++ b/src/mtp_operations/mtp_op_getobjectinfo.c
+@@ -45,7 +45,7 @@
+ 	int sz,tmp_sz;
+ 	fs_entry * entry;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+--- a/src/mtp_operations/mtp_op_getobjectpropdesc.c
++++ b/src/mtp_operations/mtp_op_getobjectpropdesc.c
+@@ -46,7 +46,7 @@
+ 	uint32_t property_id;
+ 	int sz,tmp_sz;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+--- a/src/mtp_operations/mtp_op_getobjectproplist.c
++++ b/src/mtp_operations/mtp_op_getobjectproplist.c
+@@ -48,7 +48,7 @@
+ 	uint32_t depth;
+ 	int sz,tmp_sz;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+--- a/src/mtp_operations/mtp_op_getobjectpropssupported.c
++++ b/src/mtp_operations/mtp_op_getobjectpropssupported.c
+@@ -42,7 +42,7 @@
+ 	uint32_t format_id;
+ 	int sz,tmp_sz;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	format_id = peek(mtp_packet_hdr, sizeof(MTP_PACKET_HEADER), 4); // Get param 1 - format
+--- a/src/mtp_operations/mtp_op_getobjectpropvalue.c
++++ b/src/mtp_operations/mtp_op_getobjectpropvalue.c
+@@ -46,7 +46,7 @@
+ 	fs_entry * entry;
+ 	int sz,tmp_sz;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+--- a/src/mtp_operations/mtp_op_getobjectreferences.c
++++ b/src/mtp_operations/mtp_op_getobjectreferences.c
+@@ -43,7 +43,7 @@
+ 	fs_entry * entry;
+ 	int sz;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+--- a/src/mtp_operations/mtp_op_getpartialobject.c
++++ b/src/mtp_operations/mtp_op_getpartialobject.c
+@@ -49,7 +49,7 @@
+ 	uint64_t offset64;
+ 	uint32_t maxraw;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+--- a/src/mtp_operations/mtp_op_getstorageids.c
++++ b/src/mtp_operations/mtp_op_getstorageids.c
+@@ -41,7 +41,7 @@
+ {
+ 	int ofs,i,cnt;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	ofs = build_response(ctx, mtp_packet_hdr->tx_id, MTP_CONTAINER_TYPE_DATA, mtp_packet_hdr->code, ctx->wrbuffer, ctx->usb_wr_buffer_max_size, 0,0);
+--- a/src/mtp_operations/mtp_op_getstorageinfo.c
++++ b/src/mtp_operations/mtp_op_getstorageinfo.c
+@@ -43,7 +43,7 @@
+ 	int ofs,tmp_ofs;
+ 	uint32_t storageid;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	storageid = peek(mtp_packet_hdr, sizeof(MTP_PACKET_HEADER) + 0, 4); // Get param 1 - Storage ID
+--- a/src/mtp_operations/mtp_op_opensession.c
++++ b/src/mtp_operations/mtp_op_opensession.c
+@@ -38,7 +38,6 @@
+ 
+ uint32_t mtp_op_OpenSession(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int * size,uint32_t * ret_params, int * ret_params_size)
+ {
+-	int i;
+ 	uint32_t id;
+ 	int seq;
+ 
+@@ -51,10 +50,10 @@
+ 
+ 	seq = __atomic_load_n(&((usb_gadget *)ctx->usb_ctx)->enable_seq, __ATOMIC_SEQ_CST);
+ 
+-	if(ctx->fs_db && ctx->session_seq != seq)
++	if(SESSION_IS_OPEN(ctx) && ctx->session_seq != seq)
+ 		ffs_drop_session();
+ 
+-	if(ctx->fs_db)
++	if(SESSION_IS_OPEN(ctx))
+ 	{
+ 		ret_params[0] = ctx->session_id;
+ 		*ret_params_size = 1;
+@@ -64,26 +63,7 @@
+ 	ctx->session_id = id;
+ 	ctx->session_seq = seq;
+ 
+-	ctx->fs_db = init_fs_db(ctx);
+-	if( !ctx->fs_db )
+-	{
+-		PRINT_DEBUG("Open session - init fs db failure");
+-		return MTP_RESPONSE_GENERAL_ERROR;
+-	}
+-
+-	i = 0;
+-	while( (i < MAX_STORAGE_NB) && ctx->storages[i].root_path)
+-	{
+-		if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+-			return MTP_RESPONSE_GENERAL_ERROR;
+-
+-		if( !(ctx->storages[i].flags & UMTP_STORAGE_NOTMOUNTED) )
+-			alloc_root_entry(ctx->fs_db, ctx->storages[i].storage_id);
+-
+-		pthread_mutex_unlock( &ctx->inotify_mutex );
+-
+-		i++;
+-	}
++	SESSION_SET(ctx, 1);
+ 
+ 	PRINT_DEBUG("Open session - ID 0x%.8x",ctx->session_id);
+ 
+--- a/src/mtp_operations/mtp_op_sendobject.c
++++ b/src/mtp_operations/mtp_op_sendobject.c
+@@ -80,7 +80,7 @@
+ 	int sz;
+ 	mtp_size written;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+--- a/src/mtp_operations/mtp_op_sendobjectinfo.c
++++ b/src/mtp_operations/mtp_op_sendobjectinfo.c
+@@ -45,7 +45,7 @@
+ 	uint32_t new_handle;
+ 	int sz;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+--- a/src/mtp_operations/mtp_op_setobjectpropvalue.c
++++ b/src/mtp_operations/mtp_op_setobjectpropvalue.c
+@@ -40,7 +40,7 @@
+ {
+ 	uint32_t response_code;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	switch(mtp_packet_hdr->operation)
+--- a/src/mtp_operations/mtp_ops_helpers.c
++++ b/src/mtp_operations/mtp_ops_helpers.c
+@@ -223,14 +223,7 @@
+ 				ret = fs_remove_tree( path );
+ 
+ 				if(!ret)
+-				{
+-					entry->flags |= ENTRY_IS_DELETED;
+-					if( entry->watch_descriptor != -1 )
+-					{
+-						inotify_handler_rmwatch( ctx, entry->watch_descriptor );
+-						entry->watch_descriptor = -1;
+-					}
+-				}
++					fs_retire(ctx->fs_db, entry);
+ 				else
+ 					scan_and_add_folder(ctx->fs_db, path, handle, entry->storage_id); // partially deleted ? update/sync the db.
+ 			}
+@@ -238,14 +231,7 @@
+ 			{
+ 				ret = remove(path);
+ 				if(!ret)
+-				{
+-					entry->flags |= ENTRY_IS_DELETED;
+-					if( entry->watch_descriptor != -1 )
+-					{
+-						inotify_handler_rmwatch( ctx, entry->watch_descriptor );
+-						entry->watch_descriptor = -1;
+-					}
+-				}
++					fs_retire(ctx->fs_db, entry);
+ 			}
+ 
+ 			fn_event("del", path);
+@@ -259,27 +245,11 @@
+ 
+ int umount_store(mtp_ctx * ctx, int store_index, int update_flag)
+ {
+-	fs_entry * entry;
+-
+ 	if(store_index >= 0 && store_index < MAX_STORAGE_NB )
+ 	{
+ 		if( ctx->storages[store_index].root_path )
+ 		{
+-			entry = NULL;
+-			do
+-			{
+-				entry = get_entry_by_storageid( ctx->fs_db, ctx->storages[store_index].storage_id, entry );
+-				if(entry)
+-				{
+-					entry->flags |= ENTRY_IS_DELETED;
+-					if( entry->watch_descriptor != -1 )
+-					{
+-						inotify_handler_rmwatch( ctx, entry->watch_descriptor );
+-						entry->watch_descriptor = -1;
+-					}
+-					entry = entry->next;
+-				}
+-			}while(entry);
++			fs_free_store(ctx->fs_db, ctx->storages[store_index].storage_id);
+ 
+ 			if( update_flag )
+ 				ctx->storages[store_index].flags |= UMTP_STORAGE_NOTMOUNTED;
+@@ -295,7 +265,7 @@
+ 	{
+ 		if( ctx->storages[store_index].root_path )
+ 		{
+-			if( ctx->storages[store_index].flags & UMTP_STORAGE_NOTMOUNTED )
++			if( !get_entry_by_handle_and_storageid(ctx->fs_db, 0, ctx->storages[store_index].storage_id) )
+ 			{
+ 				alloc_root_entry(ctx->fs_db, ctx->storages[store_index].storage_id);
+ 			}
+--- a/src/mtp_operations/mtp_op_truncateobject.c
++++ b/src/mtp_operations/mtp_op_truncateobject.c
+@@ -45,7 +45,7 @@
+ 	fs_entry * entry;
+ 	char * full_path;
+ 
+-	if(!ctx->fs_db)
++	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
+ 	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+--- a/src/mtp_properties.c
++++ b/src/mtp_properties.c
+@@ -634,7 +634,7 @@
+ 				ofs = poke32(buffer, ofs, maxsize, entry->handle);
+ 				ofs = poke32(buffer, ofs, maxsize, entry->parent);
+ 				ofs = poke32(buffer, ofs, maxsize, entry->storage_id);
+-				ofs = poke32(buffer, ofs, maxsize, 0x00000000);
++				ofs = poke32(buffer, ofs, maxsize, fs_boot_word());
+ 			break;
+ 
+ 			default:
+--- a/src/umtprd.c
++++ b/src/umtprd.c
+@@ -33,6 +33,7 @@
+ #include <sys/prctl.h>
+ #include <sys/file.h>
+ #include <errno.h>
++#include <limits.h>
+ #include <unistd.h>
+ 
+ #ifdef SYSTEMD_NOTIFY
+@@ -48,6 +49,7 @@
+ #include "logs_out.h"
+ 
+ #include "msgqueue.h"
++#include "mtp_ops_helpers.h"
+ 
+ #include "default_cfg.h"
+ 
+@@ -94,6 +96,7 @@
+ 	usb_gadget * usb_ctx;
+ 	int retcode = 0;
+ 	int loop_continue = 0;
++	int i;
+ 
+ 	mtp_context = mtp_init_responder();
+ 	if(!mtp_context)
+@@ -103,6 +106,20 @@
+ 
+ 	mtp_load_config_file(mtp_context, conffile);
+ 
++	mtp_context->fs_db = init_fs_db(mtp_context);
++	if(!mtp_context->fs_db)
++	{
++		PRINT_ERROR("object table failed");
++		mtp_deinit_responder(mtp_context);
++		return -1;
++	}
++
++	for(i = 0; i < MAX_STORAGE_NB && mtp_context->storages[i].root_path; i++)
++	{
++		if(!(mtp_context->storages[i].flags & UMTP_STORAGE_NOTMOUNTED))
++			mount_store(mtp_context, i, 0);
++	}
++
+ 	if( fn_chan_start(mtp_context) )
+ 	{
+ 		PRINT_ERROR("channel start failed");
+@@ -147,11 +164,8 @@
+ 
+ 		PRINT_MSG("uMTP Responder : Disconnected");
+ 
+-		if(mtp_context->fs_db)
+-		{
+-			deinit_fs_db(mtp_context->fs_db);
+-			mtp_context->fs_db = 0;
+-		}
++		if(SESSION_IS_OPEN(mtp_context))
++			ffs_drop_session();
+ 	}while(loop_continue);
+ 
+ 	mtp_deinit_responder(mtp_context);
+@@ -172,6 +186,9 @@
+ 	int already_running = 0;
+ 	unsigned long uid = 0, gid = 0;
+ 	int drop = 0;
++	const char *reserve_conf = NULL;
++	char reserve_path[PATH_MAX];
++	char *slash;
+ 	char *end;
+ 	int i;
+ 
+@@ -181,6 +198,10 @@
+ 		{
+ 			fn_chan_set(atoi(argv[i + 1]));
+ 		}
++		else if( !strcmp(argv[i], PARAMETER_CONF) )
++		{
++			reserve_conf = argv[i + 1];
++		}
+ 		else if( !strcmp(argv[i], PARAMETER_USER) )
+ 		{
+ 			uid = strtoul(argv[i + 1], &end, 10);
+@@ -195,6 +216,26 @@
+ 		return 1;
+ 	}
+ 
++	if( fn_chan() >= 0 )
++	{
++		if( !reserve_conf || snprintf(reserve_path, sizeof(reserve_path), "%s", reserve_conf) >= (int)sizeof(reserve_path) )
++		{
++			PRINT_ERROR("-fd needs -conf");
++			return 1;
++		}
++
++		slash = strrchr(reserve_path, '/');
++		if( !slash || (size_t)(slash - reserve_path) + sizeof("/ids") > sizeof(reserve_path) )
++		{
++			PRINT_ERROR("-conf needs a path");
++			return 1;
++		}
++
++		strcpy(slash, "/ids");
++		if( fs_reserve_open(reserve_path) )
++			return 1;
++	}
++
+ 	if( drop && fn_drop((uid_t)uid, (gid_t)gid) )
+ 	{
+ 		PRINT_ERROR("privilege drop to %lu:%lu failed: %s", uid, gid, strerror(errno));
+--- a/src/usb_gadget.c
++++ b/src/usb_gadget.c
+@@ -735,8 +735,7 @@
+ 	if ( !pthread_mutex_lock( &mtp_context->inotify_mutex ) )
+ 	{
+ 		fn_part_drop(mtp_context);
+-		deinit_fs_db(mtp_context->fs_db);
+-		mtp_context->fs_db = 0;
++		SESSION_SET(mtp_context, 0);
+ 		if ( pthread_mutex_unlock( &mtp_context->inotify_mutex ) )
+ 		{
+ 			PRINT_ERROR("ffs_drop_session : Mutex unlock error !");

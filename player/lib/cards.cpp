@@ -285,7 +285,7 @@ void CardStore::keep_spot()
         spot_.assign(b.begin(), b.end());
     if (!spot_.empty() && !exists(kept) &&
         (!mkdirs(root_, dir_mode(board::kDataMode)) ||
-         !write_atomic(kept, spot_.data(), spot_.size(), "", board::kDataMode, WriteForm::Synced)))
+         !write_atomic(kept, spot_.data(), spot_.size(), "", board::kDataMode)))
         fprintf(stderr, "funeos: cards: %s not written\n", kept.c_str());
 }
 
@@ -329,7 +329,7 @@ bool CardStore::claim(const std::string& dir, CardId& c)
     c.used = used + 1;
     std::string text = card_text(c);
     if (!mkdirs(dir, dir_mode(board::kDataMode)) ||
-        !write_atomic(dir + "/" + kCardIdFile, text.data(), text.size(), "", board::kDataMode, WriteForm::Synced)) {
+        !write_atomic(dir + "/" + kCardIdFile, text.data(), text.size(), "", board::kDataMode)) {
         fprintf(stderr, "funeos: cards: %s/%s not written\n", dir.c_str(), kCardIdFile);
         return false;
     }
@@ -340,7 +340,7 @@ bool CardStore::move_in(const std::string& from, const std::string& to, bool spo
 {
     bool moved = false;
     if (spot && exists(from + "/queue.bin") && !exists(from + "/" + kSpotFile) && !spot_.empty())
-        write_atomic(to + "/" + kSpotFile, spot_.data(), spot_.size(), "", board::kDataMode, WriteForm::Synced);
+        write_atomic(to + "/" + kSpotFile, spot_.data(), spot_.size(), "", board::kDataMode);
     if (spot && exists(from + "/" + kLibFile) && !exists(from + "/queue.bin")) {
         ::unlink((to + "/queue.bin").c_str());
         ::unlink((to + "/" + kSpotFile).c_str());
@@ -405,7 +405,7 @@ bool CardStore::adopt(const std::string& dir, const CardId& c, const std::string
             return move_in(from, dir, spot);
         std::string t = dir + ".tmp", text = card_text(c);
         if (!mkdirs(t, dir_mode(board::kDataMode)) ||
-            !write_atomic(t + "/" + kCardIdFile, text.data(), text.size(), "", board::kDataMode, WriteForm::Synced))
+            !write_atomic(t + "/" + kCardIdFile, text.data(), text.size(), "", board::kDataMode))
             return false;
         bool moved = move_in(from, t, spot);
         if (::rename(t.c_str(), dir.c_str()) != 0) {

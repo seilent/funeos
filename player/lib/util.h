@@ -35,6 +35,7 @@ bool write_atomic(const std::string& path, const std::vector<Segment>& segs, con
                   mode_t mode = 0644, WriteForm form = WriteForm::Replace);
 bool fail_record(const std::string& path, const char* area, const std::string& what);
 bool fsync_dir(const std::string& path);
+bool fsync_file(int dir, const std::string& name);
 
 inline ssize_t pwrite_at(int fd, const void* p, size_t n, off_t at)
 {

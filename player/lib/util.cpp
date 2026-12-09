@@ -225,6 +225,24 @@ bool fsync_dir(const std::string& dir)
     return ok;
 }
 
+bool fsync_file(int dir, const std::string& name)
+{
+    int fd = ::openat(dir, name.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        int e = errno;
+        fprintf(stderr, "funeos: fsync %s: %s\n", name.c_str(), strerror(e));
+        errno = e;
+        return false;
+    }
+    bool ok = fsync(fd) == 0;
+    int e = errno;
+    if (!ok)
+        fprintf(stderr, "funeos: fsync %s: %s\n", name.c_str(), strerror(e));
+    ::close(fd);
+    errno = e;
+    return ok;
+}
+
 bool write_atomic(const std::string& path, const std::vector<Segment>& segs, const std::string& tmp_path, mode_t mode,
                   WriteForm form)
 {
@@ -275,17 +293,8 @@ bool write_atomic(const std::string& path, const std::vector<Segment>& segs, con
         errno = e;
         return false;
     }
-    if (form == WriteForm::Synced) {
-        int sfd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-        if (sfd < 0) {
-            fprintf(stderr, "funeos: fsync %s: %s\n", path.c_str(), strerror(errno));
-        } else if (fsync(sfd) != 0) {
-            fprintf(stderr, "funeos: fsync %s: %s\n", path.c_str(), strerror(errno));
-            ::close(sfd);
-        } else {
-            ::close(sfd);
-        }
-    }
+    if (form == WriteForm::Synced)
+        fsync_file(AT_FDCWD, path);
     return (fresh && !had) || fsync_dir(dir_of(path));
 }
 

@@ -11,6 +11,7 @@
 
 #include "cards.h"
 #include "chglog.h"
+#include "util.h"
 
 namespace fd {
 
@@ -70,11 +71,12 @@ public:
 
     std::function<StampIn()> input;
     std::function<bool(uint64_t&)> random;
-    std::function<bool(const std::string&, const std::vector<uint8_t>&, mode_t)> write;
+    std::function<bool(const std::string&, const std::vector<uint8_t>&, mode_t, WriteForm)> write;
 
 private:
     StampIn read_input() const;
-    bool put(const std::string& path, const std::vector<uint8_t>& b, mode_t mode) const;
+    bool put(const std::string& path, const std::vector<uint8_t>& b, mode_t mode,
+             WriteForm form = WriteForm::Replace) const;
     bool raise(uint64_t hlc);
     CardIdState put_card(const std::string& dir, const CardPlan& plan) const;
     void run(bool had);

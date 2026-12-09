@@ -148,9 +148,9 @@ int64_t Ident::now_ms() const
     return in.ms >= 0 && (uint64_t)in.ms <= kHlcMaxMs ? in.ms : 0;
 }
 
-bool Ident::put(const std::string& path, const std::vector<uint8_t>& b, mode_t mode) const
+bool Ident::put(const std::string& path, const std::vector<uint8_t>& b, mode_t mode, WriteForm form) const
 {
-    return write ? write(path, b, mode) : write_atomic(path, b.data(), b.size(), "", mode);
+    return write ? write(path, b, mode, form) : write_atomic(path, b.data(), b.size(), "", mode, form);
 }
 
 Ident::~Ident()
@@ -462,7 +462,7 @@ CardIdState Ident::put_card(const std::string& dir, const CardPlan& plan) const
         return CardIdState::IoError;
     }
     errno = 0;
-    if (mkdirs(dir) && put(path, plan.bytes, 0644))
+    if (mkdirs(dir) && put(path, plan.bytes, 0644, WriteForm::Synced))
         return CardIdState::Pinned;
     int e = errno;
     if (e == EROFS || e == ENOSPC)

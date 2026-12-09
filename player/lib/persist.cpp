@@ -601,11 +601,13 @@ int Persist::run_move(const std::string& root, const std::string& from, const st
         ::close(fd);
         return err;
     }
+    fsync_file(fd, tmp);
     fsync(fd);
     at = MoveAt::Tmp;
     if (wrote_)
         wrote_(dir + "/" + tmp);
     if (rename_at(fd, tmp.c_str(), name.c_str(), true) == 0) {
+        fsync_file(fd, name);
         fsync(fd);
         at = MoveAt::New;
         if (wrote_)
@@ -613,6 +615,7 @@ int Persist::run_move(const std::string& root, const std::string& from, const st
     } else {
         err = errno;
         if (rename_at(fd, tmp.c_str(), src.c_str(), true) == 0) {
+            fsync_file(fd, src);
             fsync(fd);
             at = MoveAt::Old;
             if (wrote_)

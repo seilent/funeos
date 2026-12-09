@@ -2126,7 +2126,7 @@ void OpRun::lists(int root)
             if (!m3u_relink(m, t.name, job.moved, job.fold))
                 continue;
             std::vector<uint8_t> out = m3u_bytes(m);
-            if (write_atomic(path, out.data(), out.size())) {
+            if (write_atomic(path, out.data(), out.size(), "", 0644, WriteForm::Synced)) {
                 job.lists++;
                 job.changed.push_back(path);
             } else {

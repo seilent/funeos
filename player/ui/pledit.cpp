@@ -292,7 +292,8 @@ uint64_t PlaylistEdits::save(Edit& e)
     if (!persist_ || e.moving)
         return 0;
     std::string file = root_ + "/" + e.d.list.source;
-    uint64_t seq = persist_->write(file, m3u_bytes(e.d.doc), e.adopted ? file + ".new" : "");
+    uint64_t seq = persist_->write(file, m3u_bytes(e.d.doc), e.adopted ? file + ".new" : "", 0644,
+                                   WriteForm::Synced);
     waits_.add(seq, m3u_fold(e.d.list.source));
     if (e.adopted) {
         persist_->remove(file + ".tmp", file);

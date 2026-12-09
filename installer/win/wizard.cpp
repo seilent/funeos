@@ -508,7 +508,7 @@ int text_rows(HWND c)
     return (int)std::max<LONG>((r.bottom + line - 1) / line, 1) * 8;
 }
 
-std::wstring fit_paths(HWND c, const std::string& text)
+std::wstring fit_paths(HWND c, const std::string& text, bool row)
 {
     RECT r = {};
     GetClientRect(c, &r);
@@ -518,12 +518,33 @@ std::wstring fit_paths(HWND c, const std::string& text)
     std::wstring out;
     for (const std::string& l : lines_of(text)) {
         std::wstring w = wide(l);
-        if (w.find(L'\\') != std::wstring::npos) {
-            int n = (int)w.size();
-            w.append(4, L'\0');
-            RECT fit = {0, 0, r.right, r.bottom};
-            DrawTextW(mem, &w[0], n, &fit, DT_PATH_ELLIPSIS | DT_MODIFYSTRING | DT_SINGLELINE | DT_NOPREFIX);
-            w.resize(w.find(L'\0'));
+        for (size_t b = w.find(L'\\'); b != std::wstring::npos; b = w.find(L'\\', b)) {
+            size_t a = w.rfind(L' ', b), k = w.find(L":\\", b);
+            size_t next = k == std::wstring::npos ? k : w.rfind(L' ', k);
+            size_t z = w.rfind(L'\\', next == std::wstring::npos || next < b ? std::wstring::npos : next);
+            size_t e = std::min(w.find(L' ', z), w.size());
+            a = a == std::wstring::npos ? 0 : a + 1;
+            bool clip = row;
+            for (size_t i = a, j = a; !clip && i < e; i = j + 1) {
+                j = std::min(w.find(L' ', i), e);
+                SIZE run = {};
+                GetTextExtentPoint32W(mem, w.c_str() + i, (int)(j - i), &run);
+                clip = run.cx > r.right;
+            }
+            b = e;
+            if (!clip)
+                continue;
+            std::wstring path = w.substr(a, e - a), least = L"...\\" + w.substr(z + 1, e - z - 1);
+            SIZE lead = {}, last = {};
+            GetTextExtentPoint32W(mem, w.c_str(), (int)a, &lead);
+            GetTextExtentPoint32W(mem, least.c_str(), (int)least.size(), &last);
+            int n = (int)path.size();
+            path.append(4, L'\0');
+            RECT fit = {0, 0, lead.cx + last.cx <= r.right ? r.right - lead.cx : r.right, r.bottom};
+            DrawTextW(mem, &path[0], n, &fit, DT_PATH_ELLIPSIS | DT_MODIFYSTRING | DT_SINGLELINE | DT_NOPREFIX);
+            path.resize(path.find(L'\0'));
+            w = w.substr(0, a) + path + w.substr(e);
+            b = a + path.size();
         }
         out += w + L"\n";
     }
@@ -590,7 +611,9 @@ void apply(Page p)
     if (!h || !event_page(p))
         return;
     const PageState& s = st(p);
-    set_text(h, IDC_TEXT, s.text);
+    HWND text = GetDlgItem(h, IDC_TEXT);
+    if (text)
+        SetWindowTextW(text, fit_paths(text, s.text, false).c_str());
     set_text(h, IDC_AWAKE, kKeepAwake);
     HWND d = GetDlgItem(h, IDC_DRIVER);
     if (d) {
@@ -628,7 +651,7 @@ void apply(Page p)
                         : g->driver_busy && s.gate == Gate::Driver ? kDriverRuns
                                                                    : s.status;
         bool fit = pic && SendMessageW(pic, STM_GETIMAGE, IMAGE_BITMAP, 0);
-        SetWindowTextW(status, (fit ? fit_paths(status, t) : wide(t)).c_str());
+        SetWindowTextW(status, fit_paths(status, t, fit).c_str());
     }
     place_rows(h, pic);
 }

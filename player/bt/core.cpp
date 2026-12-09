@@ -840,6 +840,8 @@ void BtCore::remove_device(const std::string& path, const char* why)
     }
     removing_.insert(path);
     keyless_.erase(path);
+    key_once_.erase(path);
+    cut_.erase(path);
     trust_drop(path);
     dirty_ = true;
 }
@@ -849,6 +851,23 @@ void BtCore::key_missing(const std::string& path, bool user)
     const BtDevice* d = dev(path);
     if (hosted_ || !d || !d->paired || removing_.count(path) || refused("forget"))
         return;
+    bool listed = false;
+    bool auth = port_.link_auth(d->address, listed);
+    bool asked = user;
+    const char* count = user ? "counted twice, forgetting" : "not counted (automatic)";
+    if (user && cut_.count(path)) {
+        count = "not counted (our disconnect)";
+        user = false;
+    } else if (user && auth) {
+        count = "not counted (authenticated link)";
+        user = false;
+    } else if (user && key_once_.insert(path).second) {
+        count = "counted once, bond kept";
+        user = false;
+    }
+    printf("funeos: bluetooth key missing %s, acl %s, auth %s, %s\n",
+           bt_masked(d->address.empty() ? path.c_str() : d->address.c_str()).c_str(), listed ? "up" : "down",
+           auth ? "on" : "off", count);
     BtEvent e;
     e.type = BtEvent::KeyMissing;
     e.path = path;
@@ -857,7 +876,8 @@ void BtCore::key_missing(const std::string& path, bool user)
     ev_.push_back(e);
     if (!user) {
         m_.connect_failed = path;
-        m_.connect_fails++;
+        if (!asked)
+            m_.connect_fails++;
         dirty_ = true;
         return;
     }
@@ -1428,13 +1448,19 @@ uint32_t BtCore::call(const std::string& dest, const std::string& path, const st
         log_info("funeos: bluetooth hosted: %s %s not sent\n", iface.c_str(), method.c_str());
         return 0;
     }
+    bool dev1 = iface == "org.bluez.Device1";
+    if (dev1 && (method == "Connect" || method == "ConnectProfile"))
+        cut_.erase(path);
     BtCall c;
     c.dest = dest;
     c.path = path;
     c.iface = iface;
     c.method = method;
     c.args = std::move(args);
-    return port_.call(c);
+    uint32_t id = port_.call(c);
+    if (id && dev1 && method == "Disconnect")
+        cut_.insert(path);
+    return id;
 }
 
 bool BtCore::hosted_call(const std::string& dest, const std::string& path, const std::string& iface,
@@ -1592,6 +1618,7 @@ void BtCore::drop_stack(bool lost, const char* end)
     fast_until_ = -1;
     connects_.clear();
     disconnects_.clear();
+    cut_.clear();
     relink_.clear();
     m_.dropping.clear();
     m_.connect_target.clear();
@@ -2139,6 +2166,8 @@ void BtCore::on_removed(const std::string& path, const std::string& iface, int64
         return;
     }
     if (iface == "org.bluez.Device1") {
+        key_once_.erase(path);
+        cut_.erase(path);
         if (con_dev(path)) {
             removing_.erase(path);
             con_connect_clear(now, "removed");
@@ -2483,6 +2512,8 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
         std::string path = cn->second;
         bool key = !r.ok && r.message == "br-connection-key-missing";
         connects_.erase(cn);
+        if (r.ok)
+            key_once_.erase(path);
         if (key)
             key_missing(path, true);
         set_connecting();
@@ -3212,6 +3243,8 @@ void BtCore::run_send()
 void BtCore::run_reply(const BtReply& r, int64_t now)
 {
     run_.call = 0;
+    if (r.ok)
+        key_once_.erase(run_.target);
     bool event = run_.event;
     run_.event = false;
     bool user = run_.user || (run_.kind == Kind::Phone && run_.origin == Origin::Tap);
@@ -3369,6 +3402,7 @@ void BtCore::run_done()
     const char* addr = d && !d->address.empty() ? d->address.c_str() : run_.target.c_str();
     log_info("funeos: bluetooth reconnect %s done at %c%d\n", bt_masked(addr).c_str(), run_.phase, run_.step + 1);
     unknown_acl_ = 0;
+    key_once_.erase(run_.target);
     run_clear();
 }
 
@@ -3727,6 +3761,8 @@ void BtCore::forget(const std::string& path, const char* why)
         allowed_headset_.clear();
     m_.pin_needed.erase(path);
     m_.dropping.erase(path);
+    key_once_.erase(path);
+    cut_.erase(path);
     if (run_.target == path)
         run_clear();
     if (search_resume_ == path)
@@ -4050,6 +4086,8 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
             end_bonding();
         }
     }
+    if (!fresh && d.paired != was_paired)
+        key_once_.erase(d.path);
     if (d.paired && !was_paired) {
         m_.pin_needed.erase(d.path);
         source_ended(d.path, now);
@@ -5057,6 +5095,7 @@ void BtCore::pcm_ready(BtPcm& c)
             return;
     if (!sink && (!c.selected || src_selecting(c.device)))
         return;
+    key_once_.erase(c.device);
     BtEvent e;
     e.type = BtEvent::Ready;
     e.path = c.path;

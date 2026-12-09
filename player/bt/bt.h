@@ -10,6 +10,7 @@
 #include "conctl.h"
 #include "core.h"
 #include "dbus.h"
+#include "l2cap.h"
 #include "mgmt.h"
 
 namespace fd {
@@ -84,6 +85,7 @@ private:
     void fast_connectable(bool on) override;
     int con_probe(const std::string& addr, int channel) override { return con_probe_bind(addr, channel); }
     bool reserve_pipe() override { return !o_.reserve_pipe || o_.reserve_pipe(); }
+    bool link_auth(const std::string& address, bool& listed) override { return bt_acl_auth(address, listed); }
     void loop();
     void deliver(int64_t now);
     void command(const BtCommand& c, int64_t now);

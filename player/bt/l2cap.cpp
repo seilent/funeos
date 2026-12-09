@@ -28,6 +28,7 @@ const uint16_t kMtu = 32767;
 const uint16_t kChannelRaw = 0;
 const uint8_t kAclLink = 1;
 const uint16_t kConnected = 1;
+const uint32_t kLinkAuth = 0x0002;
 const unsigned long kGetConnInfo = _IOR('H', 213, int);
 
 struct __attribute__((packed)) Bdaddr {
@@ -87,6 +88,28 @@ int fail(int s, L2capInfo& info, int e)
     return -1;
 }
 
+bool acl_info(const std::string& address, ConnInfo& out)
+{
+    ConnInfoReq req = {};
+    if (!bt_bdaddr(address, req.bdaddr.b))
+        return false;
+    req.type = kAclLink;
+    int s = socket(kAfBluetooth, SOCK_RAW | SOCK_CLOEXEC, kProtoHci);
+    if (s < 0)
+        return false;
+    SockaddrHci a = {};
+    a.family = kAfBluetooth;
+    a.dev = 0;
+    a.channel = kChannelRaw;
+    bool up = bind(s, (sockaddr*)&a, sizeof a) == 0 && ioctl(s, kGetConnInfo, &req) == 0;
+    close(s);
+    if (!up || memcmp(req.info[0].bdaddr.b, req.bdaddr.b, 6) || req.info[0].type != kAclLink ||
+        req.info[0].state != kConnected)
+        return false;
+    out = req.info[0];
+    return true;
+}
+
 }
 
 bool bt_bdaddr(const std::string& s, uint8_t out[6])
@@ -103,21 +126,15 @@ bool bt_bdaddr(const std::string& s, uint8_t out[6])
 
 bool bt_acl_up(const std::string& address)
 {
-    ConnInfoReq req = {};
-    if (!bt_bdaddr(address, req.bdaddr.b))
-        return false;
-    req.type = kAclLink;
-    int s = socket(kAfBluetooth, SOCK_RAW | SOCK_CLOEXEC, kProtoHci);
-    if (s < 0)
-        return false;
-    SockaddrHci a = {};
-    a.family = kAfBluetooth;
-    a.dev = 0;
-    a.channel = kChannelRaw;
-    bool up = bind(s, (sockaddr*)&a, sizeof a) == 0 && ioctl(s, kGetConnInfo, &req) == 0;
-    close(s);
-    return up && !memcmp(req.info[0].bdaddr.b, req.bdaddr.b, 6) && req.info[0].type == kAclLink &&
-           req.info[0].state == kConnected;
+    ConnInfo c = {};
+    return acl_info(address, c);
+}
+
+bool bt_acl_auth(const std::string& address, bool& listed)
+{
+    ConnInfo c = {};
+    listed = acl_info(address, c);
+    return listed && (c.link_mode & kLinkAuth);
 }
 
 int bt_l2cap_connect(const std::string& address, uint16_t psm, bool ertm, int timeout_ms, L2capInfo& info, int stop)

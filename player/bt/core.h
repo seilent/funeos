@@ -194,6 +194,7 @@ public:
     virtual void fast_connectable(bool on) = 0;
     virtual int con_probe(const std::string& addr, int channel) = 0;
     virtual bool reserve_pipe() = 0;
+    virtual bool link_auth(const std::string& address, bool& listed) = 0;
 };
 
 class BtCore {
@@ -645,7 +646,7 @@ private:
     std::set<uint32_t> zero_ids_;
     std::string held_dev_, approved_, sink_check_, sink_prev_, held_bind_, approved_prev_, companion_gone_;
     int64_t approved_at_ = -1, bonding_end_ = -1, hold_until_ = -1;
-    std::set<std::string> bonded_at_open_, removing_, keyless_;
+    std::set<std::string> bonded_at_open_, removing_, keyless_, key_once_, cut_;
     std::map<uint32_t, std::string> removes_;
     int64_t start_at_ = 0, exit_at_ = 0, disconnect_until_ = -1, suspend_until_ = -1;
     bool headsets_ = false, headset_gone_ = false, listed_ = false;

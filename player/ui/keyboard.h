@@ -178,6 +178,7 @@ private:
     Act step_focus(KbPad k);
     void reorder(int code);
     void qwerty_rows();
+    Act qwerty_step(KbPad k);
     const KbFan& layout_for(int code, fx x, fx y, bool cover);
     void open_fan(Fan by, int64_t now);
     int near_pick(fx x, fx y) const;
@@ -191,6 +192,8 @@ private:
     void drop_touch();
     void draw_key(Canvas& c, Fonts& f, const Key& k, bool bare);
     void draw_field(Canvas& c, Fonts& f, bool bare);
+    bool press_cell(Key& cell) const;
+    void draw_press(Canvas& c, Fonts& f);
     void fan_paint(Fonts& f);
     void prepare_fan(int code, fx x, fx y, bool cover);
 

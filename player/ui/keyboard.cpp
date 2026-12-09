@@ -21,7 +21,7 @@ namespace {
 
 constexpr int ms(fx t) { return t >> kFxBits; }
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
-constexpr int kNoKey = -2;
+constexpr int kNoKey = -2, kSlid = -3;
 
 struct Slot {
     int code, col, row, rows, cols = 1;
@@ -286,6 +286,17 @@ bool finger_on(double x, double y, const FanSquare& q, double b)
 
 KbFan::Place place_of(const FanSquare& q) { return {fxd(q.x), fxd(q.y), fxd(q.side)}; }
 
+double fan_row(double kx, double ky, int n, double w, double* xs)
+{
+    double hh = dbl(tok::kb_fieldH) / 2, reach = dbl(tok::kb_coverHalf + tok::qpGutter) + hh;
+    for (int i = 0; i < n; i++)
+        xs[i] = kx + (i - (n - 1) / 2.0) * reach;
+    double slide = n ? std::max(0.0, hh - xs[0]) - std::max(0.0, xs[n - 1] - (w - hh)) : 0;
+    for (int i = 0; i < n; i++)
+        xs[i] += slide;
+    return std::max(ky - reach, hh);
+}
+
 }
 
 KbDir kb_dir(fx dx, fx dy)
@@ -350,14 +361,9 @@ KbFan kb_fan(fx x, fx y, int n, fx w, fx bottom, bool cover)
     f.down_y = y;
     f.n = n = std::clamp(n, 0, 4);
     double kx = dbl(x), ky = dbl(y), hh = dbl(tok::kb_fieldH) / 2;
-    double reach = dbl(tok::kb_coverHalf + tok::qpGutter) + hh, row = std::max(ky - reach, hh);
-    double xs[4] = {};
-    for (int i = 0; i < n; i++)
-        xs[i] = kx + (i - (n - 1) / 2.0) * reach;
-    double slide = n ? std::max(0.0, hh - xs[0]) - std::max(0.0, xs[n - 1] - (dbl(w) - hh)) : 0;
+    double xs[4] = {}, row = fan_row(kx, ky, n, dbl(w), xs);
     FanBox cells[4] = {};
     for (int i = 0; i < n; i++) {
-        xs[i] += slide;
         cells[i] = {xs[i] - hh, row - hh, xs[i] + hh, row + hh};
         f.x[i] = fxd(xs[i]);
     }
@@ -1024,6 +1030,14 @@ Keyboard::Act Keyboard::event(const Event& in, int64_t now)
         bool off = kb_dir(e.x - down_x_, e.y - down_y_) != KbDir::Tap;
         if (down_ == Delete && off)
             rep_at_ = -1;
+        if (down_ >= kChar || down_ == kSlid) {
+            int code = hit(e.x, e.y), to = code >= kChar ? code : kSlid;
+            if (to == down_)
+                return Act::None;
+            down_ = to;
+            focus_on(to);
+            return Act::Redraw;
+        }
         if (fan_ == FanArmed && off) {
             commit_pending();
             open_fan(FanTouch, now);
@@ -1059,7 +1073,7 @@ Keyboard::Act Keyboard::event(const Event& in, int64_t now)
         }
         if (code < 0)
             return Act::None;
-        if (!tap || (code == Delete && repeated))
+        if ((!tap && code < kChar) || (code == Delete && repeated))
             return Act::Redraw;
         Act a = press(code, now);
         return a == Act::None ? Act::Redraw : a;
@@ -1122,8 +1136,44 @@ Keyboard::Act Keyboard::pad(KbPad k, bool repeat, int64_t now)
     return a == Act::None ? was : a;
 }
 
+Keyboard::Act Keyboard::qwerty_step(KbPad k)
+{
+    int code = focus_code();
+    Key at = toggle_key();
+    for (int i = 0; i < qkeys_n_; i++)
+        if (qkeys_[i].code == code)
+            at = qkeys_[i];
+    if (at.code != code || (code == Toggle && k != KbPad::Down))
+        return Act::None;
+    bool up = k == KbPad::Up, down = k == KbPad::Down;
+    fx row = at.y, ax = at.x + at.w / 2;
+    for (int i = 0; i < qkeys_n_; i++) {
+        fx y = qkeys_[i].y;
+        if ((up && y < at.y && (row == at.y || y > row)) || (down && y > at.y && (row == at.y || y < row)))
+            row = y;
+    }
+    if (row == at.y && (up || down))
+        return up && password() && focus_on(Toggle) ? Act::Redraw : Act::None;
+    int to = -1;
+    fx near = 0;
+    for (int i = 0; i < qkeys_n_; i++) {
+        const Key& q = qkeys_[i];
+        fx d = std::max(q.x + q.w / 2 - ax, ax - q.x - q.w / 2);
+        bool take = k == KbPad::Left    ? q.x < at.x && (to < 0 || q.x > qkeys_[to].x)
+                    : k == KbPad::Right ? q.x > at.x && (to < 0 || q.x < qkeys_[to].x)
+                                        : to < 0 || d < near;
+        if (q.y == row && q.code != code && take) {
+            to = i;
+            near = d;
+        }
+    }
+    return to >= 0 && focus_on(qkeys_[to].code) ? Act::Redraw : Act::None;
+}
+
 Keyboard::Act Keyboard::step_focus(KbPad k)
 {
+    if (qwerty() && !kana())
+        return qwerty_step(k);
     int code = focus_code();
     if (code == Toggle) {
         int to = land() ? (k == KbPad::Right || k == KbPad::Down ? 1 : kNoKey) : (k == KbPad::Down ? Delete : kNoKey);
@@ -1295,6 +1345,39 @@ void Keyboard::draw_field(Canvas& c, Fonts& f, bool bare)
     }
     c.fill({cx, box_top, cx + cw, box_bottom}, p.accent);
     std::fill(dots.begin(), dots.end(), '\0');
+}
+
+bool Keyboard::press_cell(Key& cell) const
+{
+    if (down_ < kChar)
+        return false;
+    for (int i = 0; i < qkeys_n_; i++)
+        if (const Key& k = qkeys_[i]; k.code == down_) {
+            double x[1];
+            fx hh = tok::kb_fieldH / 2;
+            fx y = fxd(fan_row(dbl(k.x + k.w / 2), dbl(k.y - tok::qpGutter / 2), 1, dbl(canvas_w_), x));
+            cell = {down_, fxd(x[0]) - hh, y - hh, tok::kb_fieldH, tok::kb_fieldH};
+            return true;
+        }
+    return false;
+}
+
+void Keyboard::draw_press(Canvas& c, Fonts& f)
+{
+    Key cell{};
+    if (!press_cell(cell))
+        return;
+    KbPalette p = colors();
+    fx g = tok::qpGutter;
+    Rect r = px_rect(cell);
+    c.fill(px_rect({cell.code, cell.x - g, cell.y - g, cell.w + 2 * g, cell.h + 2 * g}), p.ground);
+    bool ring = fan_ringed();
+    c.fill(r, ring ? palette(ui_scheme()).bg : p.accent);
+    if (ring)
+        border(c, r, px(tok::letterTileBorderFocused), p.key_text, alpha256(tok::alpha_full));
+    TextStyle gs = role::letterGlyph.style();
+    gs.tcase = Case::Mixed;
+    centered(c, f, gs, label(down_), r, p.pick_text, alpha256(tok::alpha_full));
 }
 
 Rect Keyboard::fan_slot(int i)
@@ -1509,6 +1592,8 @@ void Keyboard::render(Canvas& c, Fonts& f, bool under, bool toast)
     draw_field(c, f, under || toast);
     for (const Key& k : keys())
         draw_key(c, f, k, under);
+    if (!under)
+        draw_press(c, f);
 }
 
 void Keyboard::set_bottom(fx b, fx at)
@@ -1523,9 +1608,13 @@ void Keyboard::set_bottom(fx b, fx at)
 bool Keyboard::secret(Rect& r) const
 {
     Scope scope(Fit::Kept, "kbd");
-    if (!secret_text() || (hidden_ && pend_code_ < 0))
+    Key cell{};
+    bool pressed = secret_text() && press_cell(cell), field = secret_text() && (!hidden_ || pend_code_ >= 0);
+    if (!pressed && !field)
         return false;
-    r = px_rect(field_key());
+    r = field ? px_rect(field_key()) : px_rect(cell);
+    if (pressed && field)
+        r = r.unite(px_rect(cell));
     return true;
 }
 

@@ -11987,7 +11987,7 @@ int run_scan(int argc, char** argv)
                rss_kb(), hwm_kb());
         PlaylistSet set = build_playlists(*s, o.data_dir, o.root, st.playlists, nullptr, st.not_read);
         std::vector<uint8_t> b = playlists_bytes(set);
-        if (!write_atomic(o.data_dir + "/" + kPlaylistsFile, b.data(), b.size(), "", board::kDataMode))
+        if (!write_atomic(o.data_dir + "/" + kPlaylistsFile, b.data(), b.size(), "", board::kDataMode, WriteForm::Synced))
             return 1;
         printf("SCAN pass %d: %zu playlists\n", pass + 1, set.lists.size());
         std::string eq;

@@ -275,6 +275,17 @@ bool write_atomic(const std::string& path, const std::vector<Segment>& segs, con
         errno = e;
         return false;
     }
+    if (form == WriteForm::Synced) {
+        int sfd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+        if (sfd < 0) {
+            fprintf(stderr, "funeos: fsync %s: %s\n", path.c_str(), strerror(errno));
+        } else if (fsync(sfd) != 0) {
+            fprintf(stderr, "funeos: fsync %s: %s\n", path.c_str(), strerror(errno));
+            ::close(sfd);
+        } else {
+            ::close(sfd);
+        }
+    }
     return (fresh && !had) || fsync_dir(dir_of(path));
 }
 

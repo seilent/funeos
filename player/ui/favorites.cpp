@@ -65,7 +65,8 @@ uint64_t Favorites::save()
 {
     if (!persist_)
         return 0;
-    uint64_t seq = persist_->write(file(), m3u_bytes(d_.doc), adopted_ ? file() + ".new" : "");
+    uint64_t seq = persist_->write(file(), m3u_bytes(d_.doc), adopted_ ? file() + ".new" : "", 0644,
+                                   WriteForm::Synced);
     waits_.add(seq, kFavoritesFile);
     return seq;
 }

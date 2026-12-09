@@ -542,7 +542,7 @@ void PhoneHub::fail(PhoneSeg& s, uint8_t code, int64_t now)
     s.code = code;
     stat_.failed++;
     namespace e = proto::err;
-    fprintf(stderr, "funeos: phone %s failed, error %u\n", s.path.c_str(), code);
+    fprintf(stderr, "funeos: phone %s failed, error %u\n", bt_masked(s.path).c_str(), code);
     if (code == e::notFound)
         toast("phone file gone");
     else if (code == e::staleRev)
@@ -1036,7 +1036,7 @@ bool PhoneHub::reply(PhonePort* port, const LinkRead& r, int64_t now)
         s.wake_locked();
     }
     if (close) {
-        fprintf(stderr, "funeos: phone %s read timed out %d times\n", s.path.c_str(), kPhoneTries + 1);
+        fprintf(stderr, "funeos: phone %s read timed out %d times\n", bt_masked(s.path).c_str(), kPhoneTries + 1);
         stat_.closes++;
         port->close("stream timeout");
     }

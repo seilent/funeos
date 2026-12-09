@@ -9,6 +9,7 @@
 
 #include "../core/input.h"
 #include "../core/log.h"
+#include "../lib/util.h"
 #include "../ui/player.h"
 #include "bt.h"
 
@@ -366,7 +367,8 @@ void BtLink::on_model(const BtModel& m, int64_t now)
             refused_.clear();
         } else if (status_of(phone) == "playing") {
             if (live_path_.empty()) {
-                log_info("funeos: bluetooth receive replay at %lld ms, %s\n", (long long)now, refused_.c_str());
+                log_info("funeos: bluetooth receive replay at %lld ms, %s\n", (long long)now,
+                         bt_masked(refused_).c_str());
                 BtCommand c;
                 c.type = BtCommand::Ready;
                 c.path = refused_;
@@ -385,7 +387,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         if (!engine_)
             break;
         if (e.sink && !hold_.phone.empty() && phone_of(e.path) == hold_.phone) {
-            log_info("funeos: bluetooth receive refused at %lld ms, %s, output held\n", (long long)now, e.path.c_str());
+            log_info("funeos: bluetooth receive refused at %lld ms, %s, output held\n", (long long)now,
+                     bt_masked(e.path).c_str());
             refused_ = e.path;
             break;
         }
@@ -431,8 +434,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 player_->line_live();
             live_token_ = engine_->live(e.pcm_fd, pcm_format(e.format, e.rate, e.channels), lp);
             last_volume_ = last_sent_ = -1;
-            log_info("funeos: bluetooth receive %s, format 0x%04x, %u Hz at %lld ms\n", e.path.c_str(), e.format, e.rate,
-                   (long long)now);
+            log_info("funeos: bluetooth receive %s, format 0x%04x, %u Hz at %lld ms\n", bt_masked(e.path).c_str(),
+                     e.format, e.rate, (long long)now);
             break;
         }
         if (!e.sink && wired_) {
@@ -452,8 +455,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 std::string old = src_path_.empty() ? reattach_path_ : src_path_;
                 bool swap = !old.empty() && old != e.path;
                 if (swap) {
-                    log_info("funeos: bluetooth send %s released at %lld ms, %s opened\n", old.c_str(), (long long)now,
-                             e.path.c_str());
+                    log_info("funeos: bluetooth send %s released at %lld ms, %s opened\n", bt_masked(old).c_str(),
+                             (long long)now, bt_masked(e.path).c_str());
                     c.type = BtCommand::Release;
                     c.path = old;
                     bt_->post(c);
@@ -485,8 +488,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 else
                     attach_route(now, nullptr);
                 last_volume_ = last_sent_ = -1;
-                log_info("funeos: bluetooth send %s, format 0x%04x, %u Hz%s\n", e.path.c_str(), e.format, e.rate,
-                       again ? ", reattached" : "");
+                log_info("funeos: bluetooth send %s, format 0x%04x, %u Hz%s\n", bt_masked(e.path).c_str(), e.format,
+                         e.rate, again ? ", reattached" : "");
                 break;
             }
         }
@@ -497,11 +500,12 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         if (e.path == reopen_path_ && e.value == "org.freedesktop.DBus.Error.LimitsExceeded" &&
             retries_ < int(std::size(kBtBusyRetryMs))) {
             retry_at_ = now + kBtBusyRetryMs[retries_++];
-            log_info("funeos: bluetooth open busy at %lld ms, %s, retry at %lld ms\n", (long long)now, e.path.c_str(),
-                     (long long)retry_at_);
+            log_info("funeos: bluetooth open busy at %lld ms, %s, retry at %lld ms\n", (long long)now,
+                     bt_masked(e.path).c_str(), (long long)retry_at_);
             break;
         }
-        printf("funeos: bluetooth open failed at %lld ms, %s: %s\n", (long long)now, e.path.c_str(), e.value.c_str());
+        printf("funeos: bluetooth open failed at %lld ms, %s: %s\n", (long long)now, bt_masked(e.path).c_str(),
+               e.value.c_str());
         if (e.path == reopen_path_) {
             reopen_path_.clear();
             retry_at_ = -1;
@@ -708,7 +712,7 @@ void BtLink::poll(int64_t now)
                 c.path = src_path_;
                 c.reopen = n < kBtReopens;
                 c.spent = !c.reopen;
-                printf("funeos: bluetooth pipe lost at %lld ms, %s, %s\n", (long long)now, c.path.c_str(),
+                printf("funeos: bluetooth pipe lost at %lld ms, %s, %s\n", (long long)now, bt_masked(c.path).c_str(),
                        c.reopen ? "reopen" : "reopen limit");
                 hold_output(now, "pipe lost");
                 if (c.reopen)

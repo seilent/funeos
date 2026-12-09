@@ -12,6 +12,7 @@
 
 #include "../con/proto.h"
 #include "../core/fds.h"
+#include "../lib/util.h"
 
 namespace fd {
 
@@ -151,7 +152,7 @@ void ConCtl::note_mac(int64_t now)
 
 void ConCtl::refuse(int sock, const std::string& addr, const char* reason)
 {
-    printf("funeos: console connect from %s refused, %s\n", addr.empty() ? "?" : addr.c_str(), reason);
+    printf("funeos: console connect from %s refused, %s\n", addr.empty() ? "?" : bt_masked(addr).c_str(), reason);
     con::Frame f;
     f.type = con::Err;
     f.body = reason;
@@ -164,18 +165,19 @@ void ConCtl::refuse(int sock, const std::string& addr, const char* reason)
 
 void ConCtl::denied(const std::string& addr, const char* reason, int64_t now)
 {
-    const char* who = addr.empty() ? "?" : addr.c_str();
+    std::string who = addr.empty() ? "?" : bt_masked(addr);
     auto it = deny_.find(addr);
     if (it == deny_.end()) {
-        printf("funeos: console connect from %s refused, %s\n", who, reason);
+        printf("funeos: console connect from %s refused, %s\n", who.c_str(), reason);
         deny_[addr] = {0, now};
     } else if (now - it->second.second < kConRateMs) {
         it->second.first++;
     } else {
         if (it->second.first > 0)
-            printf("funeos: console connect from %s refused, %s (%d suppressed)\n", who, reason, it->second.first);
+            printf("funeos: console connect from %s refused, %s (%d suppressed)\n", who.c_str(), reason,
+                   it->second.first);
         else
-            printf("funeos: console connect from %s refused, %s\n", who, reason);
+            printf("funeos: console connect from %s refused, %s\n", who.c_str(), reason);
         it->second = {0, now};
     }
     for (auto p = deny_.begin(); p != deny_.end();) {
@@ -242,7 +244,7 @@ void ConCtl::accept(int sock, const std::string& addr, int64_t now)
     byte_ = running_ = done_ = false;
     spawn_at_ = now;
     run_at_ = exit_at_ = -1;
-    printf("funeos: console connect from %s\n", addr.c_str());
+    printf("funeos: console connect from %s\n", bt_masked(addr).c_str());
 }
 
 void ConCtl::on_status(int64_t now)
@@ -297,11 +299,11 @@ void ConCtl::reap_child(int64_t now)
     bool sig = WIFSIGNALED(st);
     int code = sig ? WTERMSIG(st) : WIFEXITED(st) ? WEXITSTATUS(st) : 0;
     if (!byte_ && (sig || code))
-        printf("funeos: console helper for %s ended before it started, %s %d\n", addr_.c_str(),
+        printf("funeos: console helper for %s ended before it started, %s %d\n", bt_masked(addr_).c_str(),
                sig ? "signal" : "exit", code);
     if (dev_ && !done_)
-        printf("funeos: console dev helper for %s ended without D, %s %d\n", addr_.c_str(), sig ? "signal" : "exit",
-               code);
+        printf("funeos: console dev helper for %s ended without D, %s %d\n", bt_masked(addr_).c_str(),
+               sig ? "signal" : "exit", code);
     pid_ = -1;
     exit_at_ = now;
     running_ = false;

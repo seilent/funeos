@@ -30,6 +30,36 @@ std::string pct_decode(std::string_view s);
 std::string trim(std::string_view s);
 bool uuid_ok(std::string_view s);
 
+inline std::string bt_masked(std::string_view s)
+{
+    std::string out(s);
+    auto hex = [&out](size_t i) {
+        char c = i < out.size() ? out[i] : 0;
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    };
+    for (size_t i = 0; i + 17 <= out.size(); i++) {
+        char sep = out[i + 2];
+        bool hit = (sep == ':' || sep == '_') && !(i && hex(i - 1)) &&
+                   !(i > 2 && out[i - 1] == sep && hex(i - 2) && hex(i - 3)) && !hex(i + 17) &&
+                   !(i + 18 < out.size() && out[i + 17] == sep && hex(i + 18) && hex(i + 19));
+        for (size_t k = 0; hit && k < 17; k++)
+            hit = k % 3 == 2 ? out[i + k] == sep : hex(i + k);
+        for (size_t k = 0; hit && k < 11; k++)
+            if (k % 3 != 2)
+                out[i + k] = 'x';
+    }
+    for (std::string_view p : {std::string_view("phone:"), std::string_view("eq-ear/")})
+        for (size_t at = out.find(p); at != std::string::npos; at = out.find(p, at + p.size())) {
+            size_t i = at + p.size();
+            bool hit = !hex(i + 12);
+            for (size_t k = 0; hit && k < 12; k++)
+                hit = hex(i + k);
+            for (size_t k = 0; hit && k < 8; k++)
+                out[i + k] = 'x';
+        }
+    return out;
+}
+
 struct Segment {
     const void* p;
     size_t n;

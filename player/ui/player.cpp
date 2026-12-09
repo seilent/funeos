@@ -3319,7 +3319,7 @@ void Player::drain()
         } else if (ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed) {
             int row = q_.row_of_key(ev.track);
             fprintf(stderr, "funeos: %s failed: %s\n", ev.type == fa::EngineEvent::ReadFailed ? "read" : "decode",
-                    row < 0 ? "?" : q_.path((uint32_t)row).c_str());
+                    row < 0 ? "?" : bt_masked(q_.path((uint32_t)row)).c_str());
             if (row >= 0 && failed)
                 count_fail((uint32_t)row);
         } else if (ev.type == fa::EngineEvent::Buffering) {
@@ -3341,7 +3341,7 @@ void Player::drain()
             buffering_ = false;
             int row = q_.row_of_key(ev.track);
             fprintf(stderr, "funeos: stream failed twice, parked at %s\n",
-                    row < 0 ? "?" : q_.path((uint32_t)row).c_str());
+                    row < 0 ? "?" : bt_masked(q_.path((uint32_t)row)).c_str());
             if (session_.postponed()) {
                 post_due_ = true;
             } else {
@@ -3353,7 +3353,7 @@ void Player::drain()
                 start_failed_ = true;
             int row = ev.gen ? q_.row_of_key(ev.track) : -1;
             fprintf(stderr, "funeos: open failed%s: %s\n", ev.fmt.pad & fa::kDopFlag ? " (dop)" : "",
-                    ev.track == fa::kLiveTrack ? "live" : row < 0 ? "?" : q_.path((uint32_t)row).c_str());
+                    ev.track == fa::kLiveTrack ? "live" : row < 0 ? "?" : bt_masked(q_.path((uint32_t)row)).c_str());
             if (row >= 0 && failed)
                 count_fail((uint32_t)row);
         }
@@ -3496,7 +3496,7 @@ bool Player::tick(int64_t now)
     }
     fa::Session::Status st = eng_ ? session_.status() : shown_;
     if (changed && !q_.empty())
-        log_info("funeos: track %u of %u: %s\n", q_.current_slot() + 1, q_.count(), path().c_str());
+        log_info("funeos: track %u of %u: %s\n", q_.current_slot() + 1, q_.count(), bt_masked(path()).c_str());
     if (st != last_status_)
         log_info("funeos: %s\n", st == fa::Session::Status::Playing ? "playing" : st == fa::Session::Status::Paused ? "paused" : "stopped");
     bool hit = eng_ && !restored && st == fa::Session::Status::Stopped &&

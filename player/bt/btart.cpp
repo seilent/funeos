@@ -244,7 +244,7 @@ struct BtArt::State {
         if (!bt_bounded(timer, ms, [this] { o.port->close(fd); }))
             printf("funeos: btart timer: %s\n", strerror(errno));
         else if (now_ms() - t0 >= ms)
-            printf("funeos: btart close bound %d ms, %s\n", ms, fd_addr.c_str());
+            printf("funeos: btart close bound %d ms, %s\n", ms, bt_masked(fd_addr).c_str());
         fd = -1;
     }
 

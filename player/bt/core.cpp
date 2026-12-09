@@ -15,6 +15,7 @@
 #include "../board/board.h"
 #include "../con/proto.h"
 #include "../core/log.h"
+#include "../lib/util.h"
 #include "../link/proto.h"
 #include "../ui/player.h"
 
@@ -355,7 +356,7 @@ void BtCore::trust_reply(uint32_t id, const BtReply& r, int64_t now)
         int n = ++trust_.fails[w.first];
         bool give = n > (int)std::size(kTrustRetry);
         printf("funeos: bluetooth trust %s failed %s, left as is%s\n",
-               d && !d->address.empty() ? d->address.c_str() : w.first.c_str(), r.error.c_str(),
+               bt_masked(d && !d->address.empty() ? d->address.c_str() : w.first.c_str()).c_str(), r.error.c_str(),
                give ? ", given up" : "");
         if (give) {
             trust_.given.insert(w.first);
@@ -831,7 +832,8 @@ bool BtCore::kept(const std::string& path) const
 void BtCore::remove_device(const std::string& path, const char* why)
 {
     const BtDevice* f = dev(path);
-    printf("funeos: bluetooth forget %s (%s)\n", f && !f->address.empty() ? f->address.c_str() : path.c_str(), why);
+    printf("funeos: bluetooth forget %s (%s)\n",
+           bt_masked(f && !f->address.empty() ? f->address.c_str() : path.c_str()).c_str(), why);
     if (f && !m_.adapter.empty()) {
         if (uint32_t id = call(kBluez, m_.adapter, "org.bluez.Adapter1", "RemoveDevice", {BtArg::path(path)}))
             removes_[id] = path;
@@ -1023,9 +1025,9 @@ void BtCore::pair_pin(uint32_t token, const std::string& pin, int64_t now)
     const BtDevice* d = dev(held_dev_);
     const char* at = d && !d->address.empty() ? d->address.c_str() : held_dev_.c_str();
     if (ok)
-        log_info("funeos: bluetooth pin answered for %s\n", at);
+        log_info("funeos: bluetooth pin answered for %s\n", bt_masked(at).c_str());
     else
-        printf("funeos: bluetooth pin for %s refused, not 1 to 16 digits\n", at);
+        printf("funeos: bluetooth pin for %s refused, not 1 to 16 digits\n", bt_masked(at).c_str());
     held_reset();
     source_end(now);
     dirty_ = true;
@@ -1107,7 +1109,7 @@ void BtCore::ask_bond(BtDevice& d)
     e.window = BtWindow::Receiver;
     ev_.push_back(e);
     log_info("funeos: bluetooth pairing from %s waits for the answer\n",
-             d.address.empty() ? d.path.c_str() : d.address.c_str());
+             bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str());
     dirty_ = true;
 }
 
@@ -1117,7 +1119,8 @@ void BtCore::bond_answer(bool yes, int64_t now)
     uint32_t auth = ask_auth_;
     held_reset();
     BtDevice* d = dev(path);
-    log_info("funeos: bluetooth pairing from %s %s\n", d && !d->address.empty() ? d->address.c_str() : path.c_str(),
+    log_info("funeos: bluetooth pairing from %s %s\n",
+             bt_masked(d && !d->address.empty() ? d->address.c_str() : path.c_str()).c_str(),
              yes ? "accepted" : "refused");
     if (!yes) {
         if (auth)
@@ -1189,7 +1192,7 @@ bool BtCore::authorize(const std::string& device, const std::string& uuid)
         else if (!bonded)
             why = "not paired here";
         printf("funeos: bluetooth service %.8s from %s refused, %s\n", uuid.c_str(),
-               d && !d->address.empty() ? d->address.c_str() : device.c_str(), why);
+               bt_masked(d && !d->address.empty() ? d->address.c_str() : device.c_str()).c_str(), why);
     }
     return ok;
 }
@@ -1308,8 +1311,8 @@ void BtCore::on_profile(uint32_t token, const std::string& method, const std::st
     port_.profile_reply(token, ok);
     if (!ok) {
         std::string why = !rate ? ", rate" : d && !code ? ", " + key_why(key, kerr) : "";
-        printf("funeos: companion connection from %s refused%s\n", d && !d->address.empty() ? d->address.c_str() : device.c_str(),
-               why.c_str());
+        printf("funeos: companion connection from %s refused%s\n",
+               bt_masked(d && !d->address.empty() ? d->address.c_str() : device.c_str()).c_str(), why.c_str());
         if (fd >= 0)
             ::close(fd);
         bool nokey = d && d->paired && key == BondKey::None;
@@ -1608,7 +1611,7 @@ void BtCore::drop_stack(bool lost, const char* end)
     strays_.clear();
     if (const BtDevice* h = held_bind_.empty() ? nullptr : dev(held_bind_))
         log_info("funeos: bluetooth held bond %s dropped with the stack\n",
-                 h->address.empty() ? h->path.c_str() : h->address.c_str());
+                 bt_masked(h->address.empty() ? h->path.c_str() : h->address.c_str()).c_str());
     drop_hold();
     sink_check_.clear();
     sink_prev_.clear();
@@ -2322,7 +2325,7 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
     if (id && id == agent_call_) {
         agent_call_ = 0;
         if (!r.ok) {
-            printf("funeos: bluetooth agent refused, %s %s\n", r.error.c_str(), r.message.c_str());
+            printf("funeos: bluetooth agent refused, %s %s\n", r.error.c_str(), bt_masked(r.message).c_str());
             agent_on_ = false;
             agent_cap_.clear();
         }
@@ -2347,8 +2350,8 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
         if (!r.ok && r.error != "org.bluez.Error.NotConnected") {
             const BtDevice* d = dev(sr->second);
             printf("funeos: bluetooth source stream refusal %s failed, %s %s\n",
-                   d && !d->address.empty() ? d->address.c_str() : sr->second.c_str(), r.error.c_str(),
-                   r.message.c_str());
+                   bt_masked(d && !d->address.empty() ? d->address.c_str() : sr->second.c_str()).c_str(),
+                   r.error.c_str(), bt_masked(r.message).c_str());
         }
         strays_.erase(sr);
         return;
@@ -2414,8 +2417,8 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
             w.second.arm = false;
             bool again = !r.ok && !w.second.retried && w.second.pending < 0 && w.second.sent >= 0;
             if (!r.ok && r.error != w.second.failed)
-                printf("funeos: bluetooth volume write %d to %s failed, %s%s\n", w.second.sent, w.first.c_str(),
-                       r.error.c_str(), again ? ", sent again" : "");
+                printf("funeos: bluetooth volume write %d to %s failed, %s%s\n", w.second.sent,
+                       bt_masked(w.first).c_str(), r.error.c_str(), again ? ", sent again" : "");
             w.second.failed = r.ok ? std::string() : r.error;
             if (again) {
                 w.second.pending = w.second.sent;
@@ -2471,8 +2474,8 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
         if (!r.ok && !busy && !(hosted_ && !dev(cn->second))) {
             const BtDevice* d = dev(cn->second);
             printf("funeos: bluetooth connect %s failed, %s %s\n",
-                   d && !d->address.empty() ? d->address.c_str() : cn->second.c_str(), r.error.c_str(),
-                   r.message.c_str());
+                   bt_masked(d && !d->address.empty() ? d->address.c_str() : cn->second.c_str()).c_str(),
+                   r.error.c_str(), bt_masked(r.message).c_str());
             m_.connect_failed = cn->second;
             m_.connect_fails++;
             dirty_ = true;
@@ -2511,7 +2514,7 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
         bool state = r.error == "org.bluez.Error.InProgress" || r.error == "org.bluez.Error.AlreadyExists" ||
                      r.error == "org.bluez.Error.AlreadyConnected" || !dev(path);
         if (hosted_ && !r.ok && state) {
-            log_info("funeos: bluetooth pair %s: %s\n", path.c_str(), r.error.c_str());
+            log_info("funeos: bluetooth pair %s: %s\n", bt_masked(path).c_str(), r.error.c_str());
             return;
         }
         if (!r.ok) {
@@ -2520,7 +2523,7 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
                 m_.window_end = std::max(m_.window_end, now + kBtWindowMs);
                 const BtDevice* d = dev(path);
                 log_info("funeos: bluetooth pair %s needs a pin\n",
-                         d && !d->address.empty() ? d->address.c_str() : path.c_str());
+                         bt_masked(d && !d->address.empty() ? d->address.c_str() : path.c_str()).c_str());
             }
             if (m_.pair_target == path)
                 m_.pair_target.clear();
@@ -2550,13 +2553,13 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
             src_mem(*d).fails.erase(s.codec);
         if (!r.ok && !s.codec.empty()) {
             const char* addr = d && !d->address.empty() ? d->address.c_str() : s.device.c_str();
-            printf("funeos: bluetooth codec %s refused by %s: %s%s%s\n", s.codec.c_str(), addr, r.error.c_str(),
-                   r.message.empty() ? "" : ", ", r.message.c_str());
+            printf("funeos: bluetooth codec %s refused by %s: %s%s%s\n", s.codec.c_str(), bt_masked(addr).c_str(),
+                   r.error.c_str(), r.message.empty() ? "" : ", ", bt_masked(r.message).c_str());
             bool quiet = r.error == "org.freedesktop.DBus.Error.NoReply" ||
                          r.error == "org.freedesktop.DBus.Error.UnknownMethod";
             SrcMem* mem = d ? &src_mem(*d) : nullptr;
             if (mem && (!quiet || ++mem->fails[s.codec] >= 2) && mem->refused.insert(s.codec).second) {
-                printf("funeos: bluetooth codec %s %s refused\n", addr, s.codec.c_str());
+                printf("funeos: bluetooth codec %s %s refused\n", bt_masked(addr).c_str(), s.codec.c_str());
                 BtEvent e;
                 e.type = BtEvent::CodecRefused;
                 e.path = s.device;
@@ -2578,7 +2581,7 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
         if (stale) {
             for (int f : r.fds)
                 ::close(f);
-            log_info("funeos: bluetooth open reply for a removed pcm %s dropped\n", e.path.c_str());
+            log_info("funeos: bluetooth open reply for a removed pcm %s dropped\n", bt_masked(e.path).c_str());
             return;
         }
         bool shut = c && c->transport == "A2DP-sink" && sink_gated();
@@ -2794,8 +2797,8 @@ void BtCore::run_boot(int64_t now)
         m_.last_headset_adapter == m_.address && (!d || (!d->paired && !d->bonded && !d->connected)) &&
         m_.window == BtWindow::None && m_.pending == BtWindow::None && m_.bonding.empty() && pairs_.empty() &&
         kept_ == Kept::None) {
-        log_info("funeos: bluetooth saved headset %s has no bond for adapter %s, cleared\n",
-                 d && !d->address.empty() ? d->address.c_str() : m_.last_headset.c_str(), m_.address.c_str());
+        log_info("funeos: bluetooth saved headset %s has no bond for this adapter, cleared\n",
+                 bt_masked(d && !d->address.empty() ? d->address.c_str() : m_.last_headset.c_str()).c_str());
         m_.last_headset.clear();
         m_.last_headset_adapter.clear();
         dirty_ = true;
@@ -2864,8 +2867,8 @@ void BtCore::set_connecting()
 void BtCore::on_gone(const std::string& path, const std::string& reason, int64_t now)
 {
     const BtDevice* d = dev(path);
-    log_info("funeos: bluetooth %s disconnected, %s\n", d && !d->address.empty() ? d->address.c_str() : path.c_str(),
-             reason.c_str());
+    log_info("funeos: bluetooth %s disconnected, %s\n",
+             bt_masked(d && !d->address.empty() ? d->address.c_str() : path.c_str()).c_str(), reason.c_str());
     if (BtDevice* g = dev(path))
         rx_lost(*g, now);
     if (reason != "org.bluez.Reason.Timeout" && reason != "org.bluez.Reason.Unknown")
@@ -2957,7 +2960,8 @@ void BtCore::audio_soon(const BtDevice& d, int64_t now)
     if (waiting && run_.at >= 0 && run_.at < at)
         at = run_.at;
     log_info("funeos: bluetooth %s connected with no audio at %lld ms, connecting audio in %lld ms\n",
-             d.address.empty() ? d.path.c_str() : d.address.c_str(), (long long)now, (long long)(at - now));
+             bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str(), (long long)now,
+             (long long)(at - now));
     if (waiting) {
         run_.at = at;
         return;
@@ -3098,7 +3102,8 @@ void BtCore::phone_select(const std::string& path, int64_t now)
         handoff_.target = p;
         handoff_.stage = 1;
         handoff_.until = now + kBtHandoffMs;
-        log_info("funeos: bluetooth phone handoff from %s\n", o && !o->address.empty() ? o->address.c_str() : old.c_str());
+        log_info("funeos: bluetooth phone handoff from %s\n",
+                 bt_masked(o && !o->address.empty() ? o->address.c_str() : old.c_str()).c_str());
         if (o && candidate(*o))
             handoff_.call = call(kBluez, old, "org.bluez.Device1", "DisconnectProfile", {BtArg::str(kBtSourceUuid)});
         else
@@ -3156,7 +3161,7 @@ void BtCore::handoff_tick(int64_t now)
             return;
         }
         printf("funeos: bluetooth phone handoff from %s timed out, it still streams\n",
-               o && !o->address.empty() ? o->address.c_str() : handoff_.old.c_str());
+               bt_masked(o && !o->address.empty() ? o->address.c_str() : handoff_.old.c_str()).c_str());
         std::string t = handoff_.target;
         handoff_ = Handoff();
         if (o)
@@ -3240,7 +3245,8 @@ void BtCore::run_reply(const BtReply& r, int64_t now)
         return;
     }
     if (run_.a2dp && msg != "br-connection-key-missing") {
-        printf("funeos: bluetooth reconnect %s a2dp %s %s\n", addr, e.c_str(), msg.c_str());
+        printf("funeos: bluetooth reconnect %s a2dp %s %s\n", bt_masked(addr).c_str(), e.c_str(),
+               bt_masked(msg).c_str());
         run_.a2dp = false;
         if (msg == "br-connection-page-timeout" || msg == "br-connection-timeout" || msg == "br-connection-unknown")
             run_gap(now, false);
@@ -3248,7 +3254,8 @@ void BtCore::run_reply(const BtReply& r, int64_t now)
             run_quiet(now, e == "org.bluez.Error.Failed" && msg == "br-connection-create-socket");
         return;
     }
-    printf("funeos: bluetooth reconnect %s %c%d %s %s\n", addr, run_.phase, run_.step + 1, e.c_str(), msg.c_str());
+    printf("funeos: bluetooth reconnect %s %c%d %s %s\n", bt_masked(addr).c_str(), run_.phase, run_.step + 1, e.c_str(),
+           bt_masked(msg).c_str());
     bool stop = e == "org.bluez.Error.ProfileUnavailable" || e == "org.bluez.Error.NotReady" ||
                 msg == "br-connection-key-missing" || msg == "br-connection-adapter-not-powered";
     bool slow = msg == "br-connection-refused" || msg == "br-connection-aborted-by-remote";
@@ -3272,7 +3279,7 @@ void BtCore::run_reply(const BtReply& r, int64_t now)
     }
     if (unknown) {
         if (run_.acl && ++unknown_acl_ == kRunBond)
-            printf("funeos: bluetooth reconnect %s likely lost bond\n", addr);
+            printf("funeos: bluetooth reconnect %s likely lost bond\n", bt_masked(addr).c_str());
     } else {
         unknown_acl_ = 0;
     }
@@ -3334,21 +3341,20 @@ void BtCore::run_quiet(int64_t now, bool clash)
         run_.tried = false;
         run_.audio_by = now + kRunYield;
         log_info("funeos: bluetooth reconnect %s a2dp failed with the link up, waiting %lld ms for the phone\n",
-                 addr.c_str(), (long long)kRunYield);
+                 bt_masked(addr).c_str(), (long long)kRunYield);
         set_connecting();
         return;
     }
     bool off = run_.yield_at >= 0 && (!d || !d->connected);
     if (!off && !run_.a2dp && !run_.tried && d && !audio_up("") && !learned(run_.target)) {
-        log_info("funeos: bluetooth reconnect %s no a2dp from the phone in %lld ms, connecting a2dp\n", addr.c_str(),
-                 (long long)kBtAudioWaitMs);
+        log_info("funeos: bluetooth reconnect %s no a2dp from the phone in %lld ms, connecting a2dp\n",
+                 bt_masked(addr).c_str(), (long long)kBtAudioWaitMs);
         run_.a2dp = run_.tried = true;
         run_send();
         return;
     }
-    printf("funeos: bluetooth reconnect %s no a2dp in %lld ms, oui %s\n", addr.c_str(),
-           (long long)(run_.yield_at >= 0 ? now - run_.yield_at : kBtAudioWaitMs),
-           d ? d->address.substr(0, 8).c_str() : "");
+    printf("funeos: bluetooth reconnect %s no a2dp in %lld ms\n", bt_masked(addr).c_str(),
+           (long long)(run_.yield_at >= 0 ? now - run_.yield_at : kBtAudioWaitMs));
     if (!d || !candidate(*d)) {
         src_unbook(run_.target);
         call(kBluez, run_.target, "org.bluez.Device1", "Disconnect");
@@ -3361,7 +3367,7 @@ void BtCore::run_done()
 {
     const BtDevice* d = dev(run_.target);
     const char* addr = d && !d->address.empty() ? d->address.c_str() : run_.target.c_str();
-    log_info("funeos: bluetooth reconnect %s done at %c%d\n", addr, run_.phase, run_.step + 1);
+    log_info("funeos: bluetooth reconnect %s done at %c%d\n", bt_masked(addr).c_str(), run_.phase, run_.step + 1);
     unknown_acl_ = 0;
     run_clear();
 }
@@ -3385,7 +3391,7 @@ void BtCore::sink_up(const BtPcm& c)
         for (const BtPcm& o : m_.pcms)
             if (old || (o.transport == "A2DP-sink" && o.device != c.device && audio_up(o.device))) {
                 printf("funeos: bluetooth phone %s audio refused, another phone streams\n",
-                       d->address.empty() ? d->path.c_str() : d->address.c_str());
+                       bt_masked(d->address.empty() ? d->path.c_str() : d->address.c_str()).c_str());
                 call(kBluez, c.device, "org.bluez.Device1", "DisconnectProfile", {BtArg::str(kBtSourceUuid)});
                 return;
             }
@@ -3402,7 +3408,7 @@ void BtCore::refuse_stray(const std::string& device)
     if (!d)
         return;
     printf("funeos: bluetooth source stream on the receiver page refused %s\n",
-           d->address.empty() ? d->path.c_str() : d->address.c_str());
+           bt_masked(d->address.empty() ? d->path.c_str() : d->address.c_str()).c_str());
     strays_[call(kBluez, d->path, "org.bluez.Device1", "DisconnectProfile", {BtArg::str(kBtSinkUuid)})] = d->path;
 }
 
@@ -3503,7 +3509,7 @@ void BtCore::phone_waits(int64_t now)
     watch_ = Watch();
     const BtDevice* d = dev(p);
     printf("funeos: bluetooth phone %s suspended a device opened stream after %lld ms, waiting for the phone\n",
-           d && !d->address.empty() ? d->address.c_str() : p.c_str(), (long long)ran);
+           bt_masked(d && !d->address.empty() ? d->address.c_str() : p.c_str()).c_str(), (long long)ran);
     if (d && candidate(*d))
         call(kBluez, p, "org.bluez.Device1", "DisconnectProfile", {BtArg::str(kBtSourceUuid)});
     else if (d)
@@ -3686,7 +3692,8 @@ void BtCore::forget(const std::string& path, const char* why)
     if (refused("forget"))
         return;
     const BtDevice* f = dev(path);
-    printf("funeos: bluetooth forget %s (%s)\n", f && !f->address.empty() ? f->address.c_str() : path.c_str(), why);
+    printf("funeos: bluetooth forget %s (%s)\n",
+           bt_masked(f && !f->address.empty() ? f->address.c_str() : path.c_str()).c_str(), why);
     if (f && !m_.adapter.empty()) {
         if (uint32_t id = call(kBluez, m_.adapter, "org.bluez.Adapter1", "RemoveDevice", {BtArg::path(path)}))
             removes_[id] = path;
@@ -3861,7 +3868,7 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
             if (held_) {
                 const BtDevice* d = dev(held_dev_);
                 printf("funeos: bluetooth confirm from %s cancelled before the answer\n",
-                       d && !d->address.empty() ? d->address.c_str() : held_dev_.c_str());
+                       bt_masked(d && !d->address.empty() ? d->address.c_str() : held_dev_.c_str()).c_str());
             }
             BtEvent e;
             e.type = BtEvent::ConfirmEnd;
@@ -3916,7 +3923,7 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
         e.window = receiver ? BtWindow::Receiver : m_.window;
         ev_.push_back(e);
         log_info("funeos: bluetooth %s confirm %06u from %s\n", receiver ? "pairing" : "companion", passkey,
-                 d && !d->address.empty() ? d->address.c_str() : device.c_str());
+                 bt_masked(d && !d->address.empty() ? d->address.c_str() : device.c_str()).c_str());
         dirty_ = true;
         return;
     }
@@ -3952,9 +3959,9 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
         e.window = BtWindow::Source;
         ev_.push_back(e);
         if (pin)
-            log_info("funeos: bluetooth search pin request from %s\n", at);
+            log_info("funeos: bluetooth search pin request from %s\n", bt_masked(at).c_str());
         else
-            log_info("funeos: bluetooth search confirm %06u from %s\n", passkey, at);
+            log_info("funeos: bluetooth search confirm %06u from %s\n", passkey, bt_masked(at).c_str());
         dirty_ = true;
         return;
     }
@@ -3975,12 +3982,12 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
         e.ask = BtAsk::Show;
         e.window = BtWindow::Source;
         ev_.push_back(e);
-        log_info("funeos: bluetooth search code shown for %s\n", at);
+        log_info("funeos: bluetooth search code shown for %s\n", bt_masked(at).c_str());
         dirty_ = true;
         return;
     }
     if (method == "RequestPasskey" || method == "DisplayPinCode")
-        printf("funeos: bluetooth agent %s from %s refused\n", method.c_str(), at);
+        printf("funeos: bluetooth agent %s from %s refused\n", method.c_str(), bt_masked(at).c_str());
     port_.agent_reply(token, false, "");
 }
 
@@ -4088,7 +4095,8 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
                 m_.companion_phone = sink_prev_;
                 const BtDevice* pd = dev(sink_prev_);
                 const char* to = pd && !pd->address.empty() ? pd->address.c_str() : sink_prev_.c_str();
-                printf("funeos: bluetooth companion phone restored to %s\n", sink_prev_.empty() ? "none" : to);
+                printf("funeos: bluetooth companion phone restored to %s\n",
+                       sink_prev_.empty() ? "none" : bt_masked(to).c_str());
             }
             sink_prev_.clear();
             headset_bond(d);
@@ -4213,7 +4221,7 @@ void BtCore::headset_bond(BtDevice& d)
     e.headset = true;
     ev_.push_back(e);
     log_info("funeos: bluetooth headphones %s bonded in the pairing window\n",
-             d.address.empty() ? d.path.c_str() : d.address.c_str());
+             bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str());
 }
 
 void BtCore::pick_bond(const BtDevice& d, int64_t now)
@@ -4233,7 +4241,7 @@ void BtCore::select_phone(const BtDevice& d)
     if (!change)
         return;
     const char* addr = d.address.empty() ? d.path.c_str() : d.address.c_str();
-    log_info("funeos: bluetooth phone %s selected\n", addr);
+    log_info("funeos: bluetooth phone %s selected\n", bt_masked(addr).c_str());
     trust_.fails.clear();
     trust_.given.clear();
     trust_.due.clear();
@@ -4325,7 +4333,9 @@ void BtCore::apply_pcm(BtPcm& c, const BtProps& p, int64_t now)
     if (!c.supported && c.format != 0 && (before || c.format != f || c.channels != ch)) {
         const BtDevice* d = dev(c.device);
         printf("funeos: bluetooth %s pcm format 0x%04x, %u channels unsupported, %s\n", c.transport.c_str(), c.format,
-               c.channels, d && !d->address.empty() ? d->address.c_str() : c.device.empty() ? "?" : c.device.c_str());
+               c.channels,
+               bt_masked(d && !d->address.empty() ? d->address.c_str() : c.device.empty() ? "?" : c.device.c_str())
+                   .c_str());
         post(BtEvent::Unsupported, c.path);
     }
 }
@@ -4819,7 +4829,7 @@ void BtCore::rx_decide(BtDevice& d, int64_t now)
     while (!mem.sent.empty() && now - mem.sent.front() >= 60000)
         mem.sent.pop_front();
     if (mem.sent.size() >= 2) {
-        log_info("funeos: bluetooth codec %s %s capped\n", addr, tiers[pick].c_str());
+        log_info("funeos: bluetooth codec %s %s capped\n", bt_masked(addr).c_str(), tiers[pick].c_str());
         return;
     }
     mem.sent.push_back(now);
@@ -4830,8 +4840,8 @@ void BtCore::rx_decide(BtDevice& d, int64_t now)
     d.rx.sent_at = now;
     if (watch_.dev == d.path)
         watch_ = Watch();
-    log_info("funeos: bluetooth codec %s %s to %s (tier %zu, %s)\n", addr, d.rx.from.c_str(), d.rx.to.c_str(),
-             pick + 1, apple ? "apple" : "other");
+    log_info("funeos: bluetooth codec %s %s to %s (tier %zu, %s)\n", bt_masked(addr).c_str(), d.rx.from.c_str(),
+             d.rx.to.c_str(), pick + 1, apple ? "apple" : "other");
     d.rx.call = call(kBluealsa, c->path, "org.bluealsa.PCM1", "SelectCodec",
                      {BtArg::str(d.rx.to), BtArg::empty_dict()});
 }
@@ -4855,8 +4865,8 @@ void BtCore::rx_reply(BtDevice& d, uint32_t id, const BtReply& r, int64_t now)
         bool quiet = late || r.error == "org.freedesktop.DBus.Error.NoReply";
         bool again = r.message == "No BlueZ SEP support" || r.message == "SEP codec not available";
         if (quiet)
-            printf("funeos: bluetooth codec %s %s no reply\n", d.address.empty() ? d.path.c_str() : d.address.c_str(),
-                   d.rx.to.c_str());
+            printf("funeos: bluetooth codec %s %s no reply\n",
+                   bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str(), d.rx.to.c_str());
         d.rx.retrying = again && !quiet;
         rx_fail(d, !r.ok && !quiet && !again && d.rx.removed);
     }
@@ -4873,8 +4883,8 @@ void BtCore::rx_fail(BtDevice& d, bool record)
     if (!record && ++mem.fails[d.rx.to] < 2)
         return;
     if (mem.refused.insert(d.rx.to).second)
-        printf("funeos: bluetooth codec %s %s refused\n", d.address.empty() ? d.path.c_str() : d.address.c_str(),
-               d.rx.to.c_str());
+        printf("funeos: bluetooth codec %s %s refused\n",
+               bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str(), d.rx.to.c_str());
 }
 
 void BtCore::rx_check(BtDevice& d, int64_t now)
@@ -5003,8 +5013,8 @@ void BtCore::src_select(BtDevice& d, int64_t now)
             return;
         }
         log_info("funeos: bluetooth codec %s %s to %s at %lld ms\n",
-                 d.address.empty() ? d.path.c_str() : d.address.c_str(), c.codec.empty() ? "?" : c.codec.c_str(),
-                 want.c_str(), (long long)now);
+                 bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str(),
+                 c.codec.empty() ? "?" : c.codec.c_str(), want.c_str(), (long long)now);
         if (uint32_t id = call(kBluealsa, c.path, "org.bluealsa.PCM1", "SelectCodec",
                                {BtArg::str(want), BtArg::empty_dict()})) {
             src_mem(d).sent++;
@@ -5267,7 +5277,7 @@ void BtCore::tick(int64_t now)
             if (m_.window == BtWindow::Source && pair_held()) {
                 const BtDevice* d = dev(m_.pair_target);
                 printf("funeos: bluetooth pair %s still running at the search end, cancelled\n",
-                       d && !d->address.empty() ? d->address.c_str() : m_.pair_target.c_str());
+                       bt_masked(d && !d->address.empty() ? d->address.c_str() : m_.pair_target.c_str()).c_str());
                 call(kBluez, m_.pair_target, "org.bluez.Device1", "CancelPairing");
             }
             close_window();
@@ -5630,7 +5640,7 @@ void BtCore::con_probe_check(int64_t now)
         return;
     }
     if (r == EINVAL) {
-        printf("funeos: console channel %d probe: adapter address %s malformed\n", con::kChannel, m_.address.c_str());
+        printf("funeos: console channel %d probe: adapter address malformed\n", con::kChannel);
         return;
     }
     printf("funeos: console channel %d not held by bluetoothd (%s), unregistering\n", con::kChannel,
@@ -5650,7 +5660,8 @@ void BtCore::con_resort(int64_t now)
             c.bonded = m_.devices[i].bonded;
             c.connected = m_.devices[i].connected;
             cons_.push_back(c);
-            log_info("funeos: console device %s adopted\n", c.address.empty() ? c.path.c_str() : c.address.c_str());
+            log_info("funeos: console device %s adopted\n",
+                     bt_masked(c.address.empty() ? c.path.c_str() : c.address.c_str()).c_str());
             m_.devices.erase(m_.devices.begin() + i);
         } else {
             i++;
@@ -5678,7 +5689,8 @@ void BtCore::con_resort(int64_t now)
 void BtCore::con_remove(const std::string& path, const char* why)
 {
     const BtConDevice* d = con_dev(path);
-    printf("funeos: console forget %s (%s)\n", d && !d->address.empty() ? d->address.c_str() : path.c_str(), why);
+    printf("funeos: console forget %s (%s)\n",
+           bt_masked(d && !d->address.empty() ? d->address.c_str() : path.c_str()).c_str(), why);
     if (!m_.adapter.empty())
         removes_[call(kBluez, m_.adapter, "org.bluez.Adapter1", "RemoveDevice", {BtArg::path(path)})] = path;
     removing_.insert(path);
@@ -5746,7 +5758,7 @@ bool BtCore::con_bond_add(const std::string& addr, int64_t now)
         con_bonds_.push_back(addr);
     if (con::write_list(con_paths().bonds(), con_uid_, con_bonds_)) {
         con_bonds_ok_ = true;
-        log_info("funeos: console bond %s written\n", addr.c_str());
+        log_info("funeos: console bond %s written\n", bt_masked(addr).c_str());
         return true;
     }
     if (added)
@@ -5864,7 +5876,7 @@ void BtCore::con_pair_poll(int64_t now)
     bool ok = yes && con_bond_add(addr, now);
     port_.agent_reply(tok, ok, "");
     cpair_.held = 0;
-    log_info("funeos: console pairing confirm %s for %s\n", ok ? "accepted" : "rejected", addr.c_str());
+    log_info("funeos: console pairing confirm %s for %s\n", ok ? "accepted" : "rejected", bt_masked(addr).c_str());
     con_pair_close(ok ? "paired" : "rejected", now);
 }
 
@@ -5879,12 +5891,13 @@ bool BtCore::con_agent(uint32_t token, const std::string& method, const std::str
         cpair_.passkey = passkey;
         cpair_.hold_rt = con_realtime();
         cpair_.poll_at = 0;
-        log_info("funeos: console pairing confirm held from %s\n", addr.c_str());
+        log_info("funeos: console pairing confirm held from %s\n", bt_masked(addr).c_str());
         dirty_ = true;
         return true;
     }
     port_.agent_reply(token, false, "");
-    printf("funeos: console agent %s from %s refused\n", method.c_str(), addr.empty() ? device.c_str() : addr.c_str());
+    printf("funeos: console agent %s from %s refused\n", method.c_str(),
+           bt_masked(addr.empty() ? device.c_str() : addr.c_str()).c_str());
     return true;
 }
 

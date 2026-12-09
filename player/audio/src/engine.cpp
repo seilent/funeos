@@ -16,6 +16,7 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <utility>
+#include "../../lib/util.h"
 #include "decoder.h"
 #include "seekidx.h"
 #include "thread.h"
@@ -2447,7 +2448,7 @@ void Engine::decode_loop()
                 err = "seek failed";
             }
             if (!dec) {
-                fprintf(stderr, "funeos: decode %s: %s\n", p.c_str(), err.c_str());
+                fprintf(stderr, "funeos: decode %s: %s\n", fd::bt_masked(p).c_str(), err.c_str());
                 dry_up(key_of(i));
                 event(EngineEvent::DecodeFailed, key_of(i), stream && stream_fails);
                 if (failed(stream))
@@ -2704,7 +2705,7 @@ void Engine::decode_loop()
                         preload_next();
                 } else if (here && !(cs && cs->ready(1) != Ready::Failed &&
                                      (cs->aborted() || dec->error() == kTimedChanged))) {
-                    fprintf(stderr, "funeos: decode %s: seek failed\n", queue[cur].path.c_str());
+                    fprintf(stderr, "funeos: decode %s: seek failed\n", fd::bt_masked(queue[cur].path).c_str());
                     dry_up(key_of(cur));
                     event(EngineEvent::DecodeFailed, key_of(cur));
                     stream_fails = cs ? 1 : 0;
@@ -3095,7 +3096,7 @@ void Engine::decode_loop()
                 dry_up(key_of(cur));
             uint64_t ends = at_ms(queue[cur].begin_ms) + frame;
             if (n < 0 || (dec->length() && ends < dec->length() && dec->length() - ends > dec->end_slack())) {
-                fprintf(stderr, "funeos: decode %s: %s at frame %llu\n", queue[cur].path.c_str(),
+                fprintf(stderr, "funeos: decode %s: %s at frame %llu\n", fd::bt_masked(queue[cur].path).c_str(),
                         dec->error().empty() ? "read failed" : dec->error().c_str(), (unsigned long long)frame);
                 event(EngineEvent::DecodeFailed, key_of(cur), cs && stream_fails);
                 if (cs && stream_fails) {

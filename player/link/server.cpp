@@ -161,7 +161,7 @@ void LinkServer::open_peer(int fd, const std::string& device, const std::string&
         web_open(*p);
 #endif
     }
-    log_info("funeos: companion session %u from %s%s\n", p->gen, device.c_str(), refused ? ", refused" : "");
+    log_info("funeos: companion session %u from %s%s\n", p->gen, bt_masked(device).c_str(), refused ? ", refused" : "");
     if (refused)
         p->s->bye(proto::val::BYE_REASON::refused, now);
     peers_.push_back(std::move(p));
@@ -1211,7 +1211,7 @@ void LinkServer::hello_peer(Peer& p, const LinkCommand& c, int64_t now)
                 o->hello && !o->refused && o->s->open();
     if (held) {
         p.refused = true;
-        printf("funeos: companion session %u refused, streaming from %s\n", p.gen, owner.c_str());
+        printf("funeos: companion session %u refused, streaming from %s\n", p.gen, bt_masked(owner).c_str());
         p.s->bye(p.s->app_bit(proto::feature::phoneFiles) ? br::streaming : br::refused, now);
         return;
     }

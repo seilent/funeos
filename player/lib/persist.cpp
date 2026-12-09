@@ -714,7 +714,8 @@ void Persist::run()
             bool gated = card_begin_ && !j.ungated;
             if (gated && !card_begin_()) {
                 ok = gated = false;
-                fprintf(stderr, "funeos: persist %s waited for the computer's card writes\n", j.path.c_str());
+                fprintf(stderr, "funeos: persist %s waited for the computer's card writes\n",
+                        bt_masked(j.path).c_str());
             } else {
                 j.fn();
             }
@@ -733,7 +734,8 @@ void Persist::run()
             } else if (gated && !card_begin_()) {
                 made.err = EBUSY;
                 gated = false;
-                fprintf(stderr, "funeos: persist %s waited for the computer's card writes\n", j.path.c_str());
+                fprintf(stderr, "funeos: persist %s waited for the computer's card writes\n",
+                        bt_masked(j.path).c_str());
             } else {
                 made.name = j.tree ? write_tree(j.dir, j.base, j.files, made.err, stop)
                                    : write_new_file(j.dir, j.base, j.ext, j.data, made.err);
@@ -743,7 +745,7 @@ void Persist::run()
             if (made.name.empty() && !made.err)
                 made.err = EIO;
             if (made.err)
-                fprintf(stderr, "funeos: persist %s failed: %s\n", j.path.c_str(), strerror(made.err));
+                fprintf(stderr, "funeos: persist %s failed: %s\n", bt_masked(j.path).c_str(), strerror(made.err));
         } else if (j.unlink) {
             ok = stat(j.keep.c_str(), &st) == 0;
             if (ok && ::unlink(j.path.c_str()) == 0)
@@ -759,11 +761,11 @@ void Persist::run()
             if (ok && !rofs_.empty()) {
                 rofs_.erase(std::remove(rofs_.begin(), rofs_.end(), fs_dev(j.path)), rofs_.end());
             } else if (!ok && err != EROFS) {
-                fprintf(stderr, "funeos: persist %s failed\n", j.path.c_str());
+                fprintf(stderr, "funeos: persist %s failed\n", bt_masked(j.path).c_str());
             } else if (!ok) {
                 dev_t dv = fs_dev(j.path);
                 if (std::find(rofs_.begin(), rofs_.end(), dv) == rofs_.end()) {
-                    fprintf(stderr, "funeos: persist %s failed, read only\n", j.path.c_str());
+                    fprintf(stderr, "funeos: persist %s failed, read only\n", bt_masked(j.path).c_str());
                     rofs_.push_back(dv);
                 }
             }

@@ -48228,8 +48228,8 @@ void App::apply_bt_prefs(int64_t now)
     bool forgot_headset = p.bt_last_headset.empty() && !prefs().bt_last_headset.empty();
     const std::string& was = prefs().bt_last_phone;
     if (p.bt_last_phone != was)
-        printf("funeos: settings btLastPhone %s -> %s\n", was.empty() ? "none" : was.c_str(),
-               p.bt_last_phone.empty() ? "none" : p.bt_last_phone.c_str());
+        printf("funeos: settings btLastPhone %s -> %s\n", was.empty() ? "none" : bt_masked(was).c_str(),
+               p.bt_last_phone.empty() ? "none" : bt_masked(p.bt_last_phone).c_str());
     apply_prefs(p, now);
     settings_.set_prefs(p, now);
     if (forgot_headset)
@@ -49058,7 +49058,7 @@ bool App::link_hello(const std::string& device, int64_t now)
         return bind_ == device;
     bind_ = device;
     bind_at_ = at;
-    printf("funeos: companion phone %s bound\n", bt_address(device).c_str());
+    printf("funeos: companion phone %s bound\n", bt_masked(bt_address(device)).c_str());
     BtCommand c;
     c.type = BtCommand::Companion;
     c.n = 1;

@@ -208,7 +208,7 @@ bool holds_other(const std::string& folder, const std::string& key, std::string*
     if (unread)
         unread->clear();
     const char* const files[] = {kJournalFile, "parts.txt", "unit.txt"};
-    const uint64_t caps[] = {kRecordMax, kRecordMax, kReadMax};
+    const uint64_t caps[] = {kRecordMax, kReadMax, kReadMax};
     std::vector<std::string>* const outs[] = {&journal, &parts, &unit};
     for (size_t i = 0; i < std::size(files); i++) {
         std::string path = path_join(folder, files[i]);

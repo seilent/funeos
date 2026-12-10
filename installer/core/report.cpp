@@ -476,7 +476,7 @@ std::string log_text(const ReportIn& in)
     for (const std::string& r : in.reads)
         put(head, {r, "\n"});
     head += "\n[parts.txt]\n";
-    if (in.folder.empty() || !read_file(path_join(in.folder, "parts.txt"), parts)) {
+    if (in.folder.empty() || !read_file(path_join(in.folder, "parts.txt"), parts, kReadMax)) {
         head += "none\n";
     } else {
         std::vector<std::string> lines = lines_of(parts);

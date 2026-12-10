@@ -597,8 +597,14 @@ public:
     bool blocked(uint64_t key)
     {
         std::lock_guard<std::mutex> l(mu_);
-        return std::binary_search(blocked_.begin(), blocked_.end(), key);
+        return !blocks_read_ || std::binary_search(blocked_.begin(), blocked_.end(), key);
     }
+    uint32_t blocks_gen()
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        return blocks_gen_;
+    }
+    void recheck_blocks();
     uint32_t imports() const { return imports_.load(); }
     void set_bt_playing(bool on) { bt_play_ = on; }
     void set_art_free(int64_t bytes)
@@ -781,6 +787,7 @@ private:
     void prune_job(ArtistKeys k);
     void push_busy(const PushJob& j);
     void publish_blocks();
+    void publish_read();
     void decode_backdrop_job(uint64_t key, uint32_t crc);
     void art_nice(int n);
     bool ui_fifo() const
@@ -970,6 +977,8 @@ private:
     std::deque<ImportDone> import_done_;
     std::deque<BanDone> ban_done_;
     std::vector<uint64_t> blocked_;
+    bool blocks_read_ = true, recheck_due_ = false;
+    uint32_t blocks_gen_ = 0;
     std::atomic<uint32_t> imports_{0};
     std::atomic<bool> pushing_{false};
     std::deque<BackdropDone> bd_done_;

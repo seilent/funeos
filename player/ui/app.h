@@ -6121,6 +6121,7 @@ private:
     uint64_t bd_want_ = 0, bd_shown_ = 0;
     uint32_t bd_crc_ = 0, bd_shown_crc_ = 0, bd_track_ = kNone;
     bool bd_phone_ = false, bd_dirty_ = false, bd_on_ = true, bd_ask_ = false, bd_cover_ = false, bd_hold_ = false;
+    uint32_t bd_blocks_gen_ = 0;
     RoomWait bd_room_, lay_room_;
     bool bd_view_ = false, bd_exit_view_ = false, cover_wait_ = false;
     uint64_t cover_want_ = 0, cover_asked_ = 0, cover_shown_ = 0, cover_fail_ = 0, cover_held_ = 0;

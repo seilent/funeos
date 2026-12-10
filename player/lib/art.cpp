@@ -4450,12 +4450,15 @@ void ArtService::ask_state(const FetchRec& a, uint32_t at, LrcDone& d)
     } else {
         PushCode g = artists_ ? walk_gate() : PushCode::Failed;
         int ub = g == PushCode::Ok ? store_.unit_block(a.key) : 0;
+        int sb = g == PushCode::Ok ? store_.svc_block(a.key) : 0;
+        if (g == PushCode::Ok)
+            publish_read();
         if (g != PushCode::Ok)
             h = g == PushCode::Busy ? -1 : 1;
-        else if (store_.drawn(a.key).key || store_.source(a.key) || store_.blocked(a.key) || ub > 0)
+        else if (store_.drawn(a.key).key || store_.source(a.key) || sb > 0 || ub > 0)
             h = 1;
         else
-            h = ub < 0 ? -1 : 0;
+            h = ub < 0 || sb < 0 ? -1 : 0;
     }
     d.holds.push_back(h);
     if (!h)
@@ -5289,9 +5292,42 @@ void ArtService::clear_svc(const std::string& id)
 void ArtService::publish_blocks()
 {
     std::vector<uint64_t> b = store_.blocks();
+    bool read = store_.svc_read();
     std::sort(b.begin(), b.end());
     std::lock_guard<std::mutex> l(mu_);
     blocked_ = std::move(b);
+    if (read && !blocks_read_) {
+        blocks_gen_++;
+        keys_new_ = true;
+    }
+    blocks_read_ = read;
+}
+
+void ArtService::publish_read()
+{
+    bool was;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        was = blocks_read_;
+    }
+    if (was != store_.svc_read())
+        publish_blocks();
+}
+
+void ArtService::recheck_blocks()
+{
+    if (sync_) {
+        if (artists_)
+            publish_blocks();
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (blocks_read_ || recheck_due_)
+            return;
+        recheck_due_ = true;
+    }
+    cv_.notify_one();
 }
 
 bool unit_fits(int w, int h, int bw, int bh)
@@ -5350,10 +5386,13 @@ PushCode ArtService::import_job(PushJob& j)
                             [&](const ArtistEntry& e) { return e.key == key; });
     auto holds = [&](const std::string& s) { return s != j.head.source && (unit || !unit_source(s)); };
     int ub = unit ? store_.unit_block(key) : 0;
-    if ((src && holds(src->source)) || (art != store_.entries().end() && holds(art->source)) || store_.blocked(key) ||
-        ub > 0)
+    int sb = store_.svc_block(key);
+    publish_read();
+    if ((src && holds(src->source)) || (art != store_.entries().end() && holds(art->source)) || sb > 0 || ub > 0)
         return PushCode::Refused;
-    if (ub < 0 || active_push_ || store_.pushing())
+    if (sb < 0 && !unit)
+        return PushCode::Failed;
+    if (ub < 0 || sb < 0 || active_push_ || store_.pushing())
         return PushCode::Busy;
     if (!arena_ready())
         return PushCode::Busy;
@@ -5788,6 +5827,7 @@ void ArtService::push_job(PushJob& j)
         }
         active_push_ = 0;
         d.code = store_.end(j.crc, made_now());
+        publish_read();
         keys = d.code == PushCode::Ok || d.code == PushCode::NoSpace || d.code == PushCode::WriteError;
         if (keys)
             log_photo(artist_key(push_name_), push_prov_);
@@ -8123,7 +8163,7 @@ void ArtService::run()
                        (boot_file() && !decode_hold_.load()) ||
                        ((decodes() || !thumb_writes_.empty() || !reads_.empty() || pushes() || bd_keep_ ||
                          reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() || !upds_.empty() || !puts_.empty() ||
-                         upd_sweep_ || copy_.on || ix_work() || plays_new_ || finds_due_ ||
+                         upd_sweep_ || copy_.on || ix_work() || plays_new_ || finds_due_ || recheck_due_ ||
                          (artists_ && store_.walking()) || (writable_ && (sweep_due_ || thumb_sweep_))) &&
                         !held_);
             };
@@ -8271,6 +8311,9 @@ void ArtService::run()
                 sweep = upd_sweep_;
                 stat_due_ = upd_sweep_ = false;
                 task = 4;
+            } else if (recheck_due_) {
+                recheck_due_ = false;
+                task = 23;
             } else if (!upds_.empty()) {
                 uj = std::move(upds_.front());
                 upds_.pop_front();
@@ -8528,6 +8571,9 @@ void ArtService::run()
             photo_finds();
             if (named_ok_ && !naming_)
                 lrc_finds();
+        } else if (task == 23) {
+            if (artists_)
+                publish_blocks();
         } else if (task == 6) {
             wake();
             get_job(gj);

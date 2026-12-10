@@ -212,7 +212,8 @@ public:
     uint64_t bytes() const;
     uint64_t svc_bytes() const;
     bool block(uint64_t key, PushCode& code);
-    bool blocked(uint64_t key);
+    int svc_block(uint64_t key);
+    bool svc_read() const { return blocks_loaded_; }
     int unit_block(uint64_t key);
     const std::vector<uint64_t>& blocks();
     uint32_t drop_svc(const std::string& source, std::vector<uint64_t>* gone = nullptr);
@@ -308,7 +309,7 @@ private:
     std::vector<ArtistEntry> found_;
     std::vector<uint64_t> touched_;
     std::vector<uint64_t> blocks_, unit_blocks_, unit_held_;
-    bool blocks_loaded_ = false, unit_loaded_ = false, unit_said_ = false, unit_fail_said_ = false;
+    bool blocks_loaded_ = false, unit_loaded_ = false, unit_said_ = false, svc_said_ = false, unit_fail_said_ = false;
     std::vector<Ban> bans_;
     bool bans_loaded_ = false, bans_bad_ = false;
     std::string error_;

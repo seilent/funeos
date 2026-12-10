@@ -419,7 +419,7 @@ void ArtistStore::open(const std::string& art, int w, int h, uint32_t chunk, uin
     h_ = h;
     blocks_.clear();
     unit_blocks_.clear();
-    blocks_loaded_ = unit_loaded_ = unit_said_ = unit_fail_said_ = false;
+    blocks_loaded_ = unit_loaded_ = unit_said_ = svc_said_ = unit_fail_said_ = false;
     bans_.clear();
     bans_loaded_ = false;
     chunk_ = std::max<uint32_t>(1, chunk);
@@ -474,7 +474,7 @@ void ArtistStore::clear()
     origins_.clear();
     origins_dirty_ = origins_failed_ = index_dirty_ = index_failed_ = trusted_ = src_dirty_ = walk_failed_ = false;
     src_trusted_ = true;
-    blocks_loaded_ = bans_loaded_ = unit_loaded_ = unit_said_ = unit_fail_said_ = false;
+    blocks_loaded_ = bans_loaded_ = unit_loaded_ = unit_said_ = svc_said_ = unit_fail_said_ = false;
     drop_held();
     have_a_ = mtimes_stale_ = sum_ok_ = sum_due_ = false;
     pass_a_ = TreePass{};
@@ -582,16 +582,17 @@ void ArtistStore::load_blocks(bool unit)
     bool got = read_any(path, b, cap);
     int err = errno;
     ArtStat st;
-    bool over = unit && !got && !err && stat_any(path, st) && st.size > cap;
-    if (unit && !got && err != ENOENT && !over) {
-        if (!unit_said_)
+    bool over = !got && !err && stat_any(path, st) && st.size > cap;
+    bool& said = unit ? unit_said_ : svc_said_;
+    if (!got && err != ENOENT && !over) {
+        if (!said)
             fprintf(stderr, "funeos: art %s not read: %s\n", path.c_str(), err ? strerror(err) : "shrank");
-        unit_said_ = true;
+        said = true;
+        errno = err;
         return;
     }
     loaded = true;
-    if (unit)
-        unit_said_ = false;
+    said = false;
     bool ours = got && b.size() >= 6 && (unit || (b.size() - 6) % 8 == 0) && memcmp(b.data(), kArtBlockMagic, 6) == 0;
     size_t n = ours ? (b.size() - 6) / 8 : 0;
     if (n) {
@@ -668,8 +669,9 @@ void ArtistStore::drop_held()
 bool ArtistStore::add_block(uint64_t key, bool unit)
 {
     load_blocks(unit);
-    if (unit && !unit_loaded_) {
-        add_key(unit_held_, key, kUnitBlocks);
+    if (!(unit ? unit_loaded_ : blocks_loaded_)) {
+        if (unit)
+            add_key(unit_held_, key, kUnitBlocks);
         return false;
     }
     std::vector<uint64_t>& keys = unit ? unit_blocks_ : blocks_;
@@ -681,10 +683,12 @@ bool ArtistStore::add_block(uint64_t key, bool unit)
     return false;
 }
 
-bool ArtistStore::blocked(uint64_t key)
+int ArtistStore::svc_block(uint64_t key)
 {
     load_blocks();
-    return std::find(blocks_.begin(), blocks_.end(), key) != blocks_.end();
+    if (!blocks_loaded_)
+        return -1;
+    return std::find(blocks_.begin(), blocks_.end(), key) != blocks_.end() ? 1 : 0;
 }
 
 int ArtistStore::unit_block(uint64_t key)
@@ -847,7 +851,7 @@ uint32_t ArtistStore::drop_svc(const std::string& source, std::vector<uint64_t>*
     for (uint64_t key : keys)
         drop(key);
     load_blocks();
-    if (!blocks_.empty()) {
+    if (!blocks_.empty() || !blocks_loaded_) {
         blocks_.clear();
         save_blocks();
     }

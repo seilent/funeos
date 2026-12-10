@@ -27862,6 +27862,10 @@ void App::backdrop_tick(int64_t now)
                     : ban.err == ENOSPC              ? "card full"
                                                      : eq_card_note(ban.err, sys_ && sys_->card_unfinished()).first,
                     ban.name);
+    if (uint32_t g = bd_src_->blocks_gen(); g != bd_blocks_gen_) {
+        bd_blocks_gen_ = g;
+        svc_asked_.clear();
+    }
     bd_dirty_ = bd_src_->take_keys(bd_keys_) || bd_dirty_ || prefs().artist_photo != bd_on_;
     bd_on_ = prefs().artist_photo;
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
@@ -27907,9 +27911,10 @@ void App::backdrop_tick(int64_t now)
             }
         }
         std::string asked = sv.service + "\n" + sv.artist_art;
-        if (!want && svc && svc_art_ && !sv.artist_art.empty() && !artists.empty() &&
-            !bd_src_->blocked(artist_key(artists[0])) && !svc_asked_.count(asked) &&
-            svc_art_->artist(sv.service, sv.artist_art, artists[0]))
+        bool ask = !want && svc && svc_art_ && !sv.artist_art.empty() && !artists.empty() && !svc_asked_.count(asked);
+        if (ask && bd_src_->blocked(artist_key(artists[0])))
+            bd_src_->recheck_blocks();
+        else if (ask && svc_art_->artist(sv.service, sv.artist_art, artists[0]))
             svc_asked_.insert(asked);
         if (want != bd_want_ || crc != bd_crc_) {
             bd_want_ = want;

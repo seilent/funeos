@@ -312,7 +312,7 @@ static_assert(layer_in(LayerBlock::Pivot, kRestPage) && layer_in(LayerBlock::Piv
               "the rest frame layers sit in the Pivot block past the pivot switch layers");
 constexpr uint16_t kPressHalo = 274, kPressStep = 276, kPressRingHalo = 279, kPressRingDisc = 280, kPressOver = 281,
                    kPressCell = 283;
-constexpr int kPressStepIds = 3, kPressStepPart = kPressStep - kPressHalo, kPressParts = 11;
+constexpr int kPressStepIds = 3, kPressStepPart = kPressStep - kPressHalo, kPressParts = 11, kPressRings = 3;
 static_assert(layer_ids(LayerBlock::Press).first == kPressHalo && kPressStep == kPressHalo + 2 &&
                   kPressRingHalo == kPressStep + kPressStepIds && kPressOver == kPressRingDisc + 1 &&
                   kPressCell == kPressOver + 2 && layer_ids(LayerBlock::Press).count == kPressParts,
@@ -5601,7 +5601,9 @@ private:
         Rect r, clip, title, part[2];
         int part_a[2] = {};
         std::vector<GlowText> t;
-        RingAt ring;
+        RingAt ring[kPressRings];
+        Rect ring_r[kPressRings];
+        int ring_a[kPressRings] = {}, rings = 0;
         GlowRec g;
         RestLook look;
         int step = -1, fade = -1;
@@ -5646,8 +5648,8 @@ private:
     Rect press_body(PageId id);
     template <class V> int press_rows_in(V& v, int64_t now, int rest, int* rows);
     bool press_due(PageId id, int64_t now);
-    int press_ring(PageId id, ListView* v, int count, int64_t now, const RestLook& named, RingAt& at, fx& lit,
-                   int& rr);
+    int press_ring(PageId id, ListView* v, int count, int64_t now, const RestLook& named, RingAt& row, fx& row_lit,
+                   int& rr, RingAt* at, fx* lit);
     Rect press_ink_box(const GlowText& t);
     bool press_parts(PageId id, int64_t now, uint32_t qv);
     template <class V> bool press_parts_on(PageId id, V* v, int64_t now, uint32_t qv);

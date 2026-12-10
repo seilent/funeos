@@ -121,7 +121,7 @@ struct RingRow {
     void draw(Canvas& c, GlyphCache& g, int cy, int size, int focused, int64_t now, bool lit, int a256 = 256);
     void draw_press(Canvas& c, GlyphCache& g, int cy, int size, int64_t now, int a256);
     bool pressing(int64_t now) const;
-    int lit_ring(int64_t now) const;
+    int lit_row(int cy, int size, int focus, int64_t now, RingAt* at, fx* lit, int cap) const;
     RingAt ring_at(int i, int cy, int size, int focus) const;
     void shown(int64_t now);
     int64_t due(int64_t now, int64_t w) const;
@@ -231,6 +231,7 @@ public:
         return 0;
     }
     virtual bool tile_rows() const { return false; }
+    virtual bool row_steps() const { return true; }
     virtual bool tile_text(int row, int top, int64_t now, TileText& t)
     {
         (void)row;
@@ -254,12 +255,13 @@ public:
         (void)row;
         return false;
     }
-    virtual int ring_press(int64_t now, int focus, RingAt& at, fx& lit)
+    virtual int ring_press(int64_t now, int focus, RingAt* at, fx* lit, int cap)
     {
         (void)now;
         (void)focus;
         (void)at;
         (void)lit;
+        (void)cap;
         return 0;
     }
     virtual bool row_ring(int row, bool focused, RingAt& at)
@@ -400,11 +402,11 @@ public:
     bool page_moving(int64_t now) const override { return motion_.active(now) || chrome_.moving(now); }
     uint64_t row_art(int row) override;
     bool tile_rows() const override { return pivot_ == 0; }
+    bool row_steps() const override { return !rings_.on; }
     bool tile_text(int row, int top, int64_t now, TileText& t) override;
     bool cell_glow(int row, int col, bool focused, fx level, GlowRec& g) override;
     void glow_holes(std::vector<Rect>& out) override;
-    bool press_served(int64_t now) override;
-    int ring_press(int64_t now, int focus, RingAt& at, fx& lit) override;
+    int ring_press(int64_t now, int focus, RingAt* at, fx* lit, int cap) override;
     bool row_ring(int row, bool focused, RingAt& at) override;
     bool ring_presses_rest(int64_t now) const override { return rings_.rest(now); }
     int ring_focus() const override { return rings_.on ? rings_.ring : -1; }
@@ -692,7 +694,7 @@ public:
         DetailPage::cancel_touch();
     }
     bool pressing(int64_t now) const override { return ring_alpha() == 256 && rings_.pressing(now); }
-    int ring_press(int64_t now, int focus, RingAt& at, fx& lit) override;
+    int ring_press(int64_t now, int focus, RingAt* at, fx* lit, int cap) override;
     bool ring_presses_rest(int64_t now) const override { return rings_.rest(now); }
     int ring_focus() const override { return rings_.on ? rings_.ring : -1; }
     void rings_shown(int64_t now) override

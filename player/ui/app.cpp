@@ -47293,9 +47293,8 @@ bool App::press_due(PageId id, int64_t now)
 }
 
 int App::press_ring(PageId id, ListView* v, int count, int64_t now, const RestLook& named, RingAt& at, fx& lit,
-                    int& rr)
+                    int& rr, RingAt* page, fx* page_lit)
 {
-    int found = 0;
     if (v) {
         int r = v->ring_row();
         fx l = r >= 0 && r < count ? v->row_lit(r, now) : 0;
@@ -47315,27 +47314,16 @@ int App::press_ring(PageId id, ListView* v, int count, int64_t now, const RestLo
             if (col || hr || d) {
                 lit = l;
                 rr = r;
-                found = 1;
             }
         }
     }
-    RingAt pa;
-    fx pl = 0;
-    int pn = 0;
     if (DetailPage* d = rest_detail(id))
-        pn = d->ring_press(now, named.ring, pa, pl);
-    else if (id == PageId::CompanionPair)
-        pn = pair_page_.press_ring(now, pa, pl);
-    else if (id == PageId::Bt)
-        pn = bt_page_.press_ring(now, pa, pl);
-    if (pn < 0 || (pn > 0 && found))
-        return -1;
-    if (pn > 0) {
-        at = pa;
-        lit = pl;
-        found = 1;
-    }
-    return found;
+        return d->ring_press(now, named.ring, page, page_lit, kPressRings);
+    if (id == PageId::CompanionPair)
+        return pair_page_.press_ring(now, page[0], page_lit[0]);
+    if (id == PageId::Bt)
+        return bt_page_.press_ring(now, page[0], page_lit[0]);
+    return 0;
 }
 
 namespace {
@@ -47361,6 +47349,8 @@ bool App::press_step_row(PageId id, ListView& v, int r, int64_t now, const RestL
         return false;
     Hub* hub = hub_page(id) ? &hub_at(id) : nullptr;
     DetailPage* d = hub ? nullptr : rest_detail(id);
+    if (d && !d->row_steps())
+        return false;
     if (d && d->tile_rows())
         return press_tile_row(*d, v, r, now, named, band, pr);
     Row& row = v.slot(r);
@@ -47650,6 +47640,7 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
             q.ver++;
         }
         q.list = false;
+        q.rings = 0;
     };
     uint64_t look = stamp_mix({(uint64_t)scheme_gen(), (uint64_t)(accent(ui_scheme()) & 0xFFFFFFu),
                                (uint64_t)accent_off(), (uint64_t)rest_gen_, (uint64_t)(v ? v->gen() : 0)});
@@ -47729,38 +47720,67 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
                 pp[k].layer = true;
             }
         }
-        RingAt at;
-        fx lit = 0;
-        int rr = -1, src = press_ring(id, v, count, now, named, at, lit, rr);
-        if (src < 0)
-            return end(false);
-        if (src > 0) {
-            if (rr >= 0)
-                at.clip = at.clip.intersect(body);
-            rr = std::max(rr, 0);
-            int in = at.d - 2 * at.stroke;
-            const Coverage& hc = glyphs_.halo(at.d, at.stroke, ring_halo(at.d), 0);
-            Rect parts[2] = {Rect{at.cx - hc.w / 2, at.cy - hc.h / 2, at.cx - hc.w / 2 + hc.w, at.cy - hc.h / 2 + hc.h},
-                             {}};
-            if (in > 0) {
-                const Coverage& dc = glyphs_.ring(in, in / 2);
-                parts[1] = Rect{at.cx - dc.w / 2, at.cy - dc.h / 2, at.cx - dc.w / 2 + dc.w, at.cy - dc.h / 2 + dc.h};
-            }
-            int alpha[2] = {alpha256(lit), alpha256(fx_mul(lit, tok::vol_discAlpha))};
+        auto ring_layers = [&](int k0, const RingAt* a, const fx* l, int c, int row) {
             for (int j = 0; j < 2; j++) {
-                Rect r = parts[j].intersect(at.clip);
-                if (r.empty() || alpha[j] <= 0)
+                int k = k0 + j, m = 0;
+                RingAt ra[kPressRings];
+                Rect rect[kPressRings], u;
+                int alpha[kPressRings] = {};
+                uint64_t key = stamp_mix({look, (uint64_t)row, (uint64_t)j});
+                for (int i = 0; i < c; i++) {
+                    const RingAt& g = a[i];
+                    int in = g.d - 2 * g.stroke;
+                    Rect r;
+                    if (j == 0) {
+                        const Coverage& hc = glyphs_.halo(g.d, g.stroke, ring_halo(g.d), 0);
+                        r = Rect{g.cx - hc.w / 2, g.cy - hc.h / 2, g.cx - hc.w / 2 + hc.w, g.cy - hc.h / 2 + hc.h};
+                    } else if (in > 0) {
+                        const Coverage& dc = glyphs_.ring(in, in / 2);
+                        r = Rect{g.cx - dc.w / 2, g.cy - dc.h / 2, g.cx - dc.w / 2 + dc.w, g.cy - dc.h / 2 + dc.h};
+                    }
+                    if ((r = r.intersect(g.clip)).empty())
+                        continue;
+                    for (int t = 0; t < m; t++)
+                        if (!rect[t].intersect(r).empty())
+                            return false;
+                    ra[m] = g;
+                    rect[m] = r;
+                    alpha[m++] = alpha256(j ? fx_mul(l[i], tok::vol_discAlpha) : l[i]);
+                    u = u.unite(r);
+                    key = stamp_mix({key, (uint64_t)g.d, (uint64_t)g.stroke, (uint64_t)g.cx, (uint64_t)g.cy,
+                                     (uint64_t)g.clip.y0, (uint64_t)g.clip.y1});
+                }
+                if (!m)
                     continue;
-                int k = kPressRingHalo - kPressHalo + j;
-                set(k, rr,
-                    stamp_mix({look, (uint64_t)rr, (uint64_t)at.d, (uint64_t)at.stroke, (uint64_t)at.cx,
-                               (uint64_t)at.cy, (uint64_t)j}),
-                    r, alpha[j]);
-                pp[k].ring = at;
-                pp[k].layer = true;
-                press_ring_ = press_ring_.unite(r);
+                if (used[k])
+                    return false;
+                set(k, row, key, u, 256);
+                PressPart& q = pp[k];
+                q.rings = m;
+                for (int t = 0; t < m; t++) {
+                    q.ring[t] = ra[t];
+                    q.ring_r[t] = rect[t];
+                    q.ring_a[t] = alpha[t];
+                    if (alpha[t] > 0)
+                        press_ring_ = press_ring_.unite(rect[t]);
+                }
+                q.layer = true;
             }
+            return true;
+        };
+        RingAt row, at[kPressRings];
+        fx row_lit = 0, lit[kPressRings] = {};
+        int rr = -1, n = press_ring(id, v, count, now, named, row, row_lit, rr, at, lit);
+        if (n < 0)
+            return end(false);
+        if (rr >= 0) {
+            row.clip = row.clip.intersect(body);
+            int k = !hub && id != PageId::AlbumCol ? kPressOver - kPressHalo : kPressRingHalo - kPressHalo;
+            if (!ring_layers(k, &row, &row_lit, 1, rr))
+                return end(false);
         }
+        if (n > 0 && !ring_layers(kPressRingHalo - kPressHalo, at, lit, n, 0))
+            return end(false);
         if (!v)
             return end(true);
         const PressSlots& ps = v->presses();
@@ -47829,6 +47849,21 @@ void App::press_ops(Frame& f) const
                         o->clip = clip[j];
                         o->a = a[j];
                     }
+            continue;
+        }
+        if (q.rings > 0) {
+            for (int m = 0; m < q.rings; m++) {
+                uint16_t op = (uint16_t)(m ? 70 + 3 * (id - kPressRingHalo) + m : 20 + k);
+                if (q.ring_a[m] > 0)
+                    if (Op* o = f.add(OpKind::Quad, op)) {
+                        o->layer = id;
+                        o->version = q.ver;
+                        o->src = q.ring_r[m];
+                        o->bounds = q.ring_r[m];
+                        o->a = q.ring_a[m];
+                        o->rgb = press_cover(id) ? kWhite : 0;
+                    }
+            }
             continue;
         }
         if (q.a > 0)
@@ -47965,17 +48000,19 @@ void App::press_drew(PageId id, int64_t now)
 Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a)
 {
     int k = id - kPressHalo;
-    if (id >= kPressRingHalo && id < kPressOver) {
+    if (id >= kPressRingHalo && id < kPressCell && press_part_[k].rings > 0) {
         const PressPart& q = press_part_[k];
         if (q.row < 0 || !q.layer || v != q.ver)
             return Painted::Gone;
-        const RingAt& at = q.ring;
         Rect keep = c.clip();
-        c.set_clip(Rect{at.clip.x0 + ox, at.clip.y0 + oy, at.clip.x1 + ox, at.clip.y1 + oy}.intersect(keep));
-        if (id == kPressRingHalo)
-            draw_ring_halo(c, glyphs_, at.d, at.stroke, at.cx + ox, at.cy + oy, a, ring_halo(at.d), 0);
-        else
-            draw_ring_disc(c, glyphs_, at.d, at.stroke, at.cx + ox, at.cy + oy, a);
+        for (int m = 0; m < q.rings; m++) {
+            const RingAt& at = q.ring[m];
+            c.set_clip(Rect{at.clip.x0 + ox, at.clip.y0 + oy, at.clip.x1 + ox, at.clip.y1 + oy}.intersect(keep));
+            if (id == kPressRingHalo || id == kPressOver)
+                draw_ring_halo(c, glyphs_, at.d, at.stroke, at.cx + ox, at.cy + oy, a, ring_halo(at.d), 0);
+            else
+                draw_ring_disc(c, glyphs_, at.d, at.stroke, at.cx + ox, at.cy + oy, a);
+        }
         c.set_clip(keep);
         return Painted::Done;
     }

@@ -1240,13 +1240,7 @@ Rect SvcPage::focus_box(int row, int col)
 bool SvcPage::press_served(int64_t now)
 {
     const ListView& p = pane();
-    if (mode_ == Mode::Artist && rings_.on &&
-        (p.focus_moving(now) || p.focus_moving(drawn_at_) || p.press_stale(now) || p.press_stale(drawn_at_) ||
-         !p.presses().rest(now) || p.glow_live(now)))
-        return false;
-    RingAt at;
-    fx lit = 0;
-    return ring_press(now, -1, at, lit) >= 0 && (rows_[pivot_].grid || p.presses_on_items(now, tile_rows()));
+    return rows_[pivot_].grid || p.presses_on_items(now, tile_rows());
 }
 
 void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
@@ -1375,18 +1369,13 @@ void SvcPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
                 !rest_);
 }
 
-int SvcPage::ring_press(int64_t now, int focus, RingAt& at, fx& lit)
+int SvcPage::ring_press(int64_t now, int focus, RingAt* at, fx* lit, int cap)
 {
     if (mode_ != Mode::Artist)
         return 0;
-    int i = rings_.lit_ring(now);
-    if (i < 0)
-        return i == -1 ? 0 : -1;
     Scope scope(Fit::Std, "svc.block");
     int ring = px(tok::detailBlockRing);
-    at = rings_.ring_at(i, px(tok::detailRingTop) + ring / 2, ring, focus);
-    lit = rings_.press[i].lit(now);
-    return 1;
+    return rings_.lit_row(px(tok::detailRingTop) + ring / 2, ring, focus, now, at, lit, cap);
 }
 
 void SvcPage::block_rings(Canvas& c, int dy, bool focused)

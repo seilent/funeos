@@ -191,7 +191,8 @@ lockpid() {
 }
 
 gate() {
-    local g=$t/${lk##*/}.gate um i=0 rc
+    local g=$t/${lk##*/}.gate um i=0 rc fl=$r/usr/bin/funeos-flock
+    [ "${FUNEOS_FLOCK:-}" != "$r/data/funeos-flash/funeos-flock" ] || fl=$FUNEOS_FLOCK
     rootdir "$t" || { say "run dir $t missing, lock ${lk##*/} not taken"; return 1; }
     um=$(umask)
     umask 077
@@ -199,7 +200,7 @@ gate() {
     umask "$um"
     while :; do
         rc=0
-        "${FUNEOS_FLOCK:-$r/usr/bin/funeos-flock}" -n 8 || rc=$?
+        "$fl" -n 8 || rc=$?
         [ $rc != 0 ] || return 0
         [ $rc = 1 ] || { command exec 8>&-; say "lock gate ${g##*/}: funeos-flock exit $rc"; return 1; }
         i=$((i + 1))
@@ -1733,7 +1734,7 @@ vol0() {
 start_as() {
     if [ "$1" != run ]; then
         echo "left stopped, as found"
-    elif "$r/usr/bin/funeos.sh" restart < /dev/null > /dev/null 2>&1; then
+    elif (unset FUNEOS_FLOCK; "$r/usr/bin/funeos.sh" restart < /dev/null > /dev/null 2>&1); then
         echo restarted
     else
         echo "restart failed, exit $?"

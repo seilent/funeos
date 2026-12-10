@@ -37,19 +37,22 @@ bcd=
 blk=/dev
 kick=1
 comp=
+lun=
 as=$r/etc/init.d/adb/S440adb
 inq=$k/functions/mass_storage.0/inquiry_string
 case $board in
-    v1) fam=x1600 ;;
-    r1) fam=x1600 kick=0 ;;
+    v1) fam=x1600 lun=$k/functions/mass_storage.0/lun.0/file ;;
+    r1) fam=x1600 kick=0 lun=$k/functions/mass_storage.0/lun.0/file ;;
     a105)
         fam=a105 k=$r/sys/kernel/config/usb_gadget/funeos chost=30b50000.mmc
         as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
+        lun=$k/functions/mass_storage.0/lun.0/file
         bl=$r/sys/class/backlight/backlight/brightness blv=89
         ;;
     dx160)
         fam=dx160 k=$r/sys/kernel/config/usb_gadget/funeos chost=ff0c0000.dwmmc comp=$g/state
         as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
+        lun=$k/functions/mass_storage.0/lun.0/file
         bl=$r/sys/class/backlight/backlight/brightness blv=50
         ;;
     a30 | a40 | a50)
@@ -58,7 +61,10 @@ case $board in
         chost=mtk-msdc.1 blk=/dev/block
         bl=$r/sys/class/leds/lcd-backlight/brightness blv=89
         ;;
-    ap80) fam=ap80 bl=$r/sys/class/backlight/pwm-backlight.0/brightness blv=140 as=$r/usr/libexec/funeos-adb ;;
+    ap80)
+        fam=ap80 lun=$g/f_mass_storage/lun/file as=$r/usr/libexec/funeos-adb
+        bl=$r/sys/class/backlight/pwm-backlight.0/brightness blv=140
+        ;;
     *) fam=none ;;
 esac
 dname="fune ${board:-noboard}"
@@ -1594,7 +1600,7 @@ recovery_gate() {
         v=$asd
     else
         x=
-        read -r x 2>/dev/null < "$g/f_mass_storage/lun/file"
+        read -r x 2>/dev/null < "$lun"
         [ -z "$x" ] || { gate_msg "card exported" "usb storage on"; return 1; }
         [ $hung = 0 ] || { gate_msg "card device hung" "card not responding"; return 1; }
         dev=$r/dev/mmcblk0p1
@@ -1843,7 +1849,7 @@ cardfw_mark() {
     [ -e "$t/funeos.scanned" ] || [ -e "$t/funeos.healthy" ] || return 0
     sd_rw || return 0
     x=
-    read -r x 2> /dev/null < "$k/functions/mass_storage.0/lun.0/file"
+    read -r x 2> /dev/null < "$lun"
     [ -z "$x" ] || return 0
     ! umtprd_on || return 0
     [ ! -e "$t/funeos.fatfix" ] && [ ! -e "$t/funeos.fatck" ] && [ ! -e "$t/funeos.mkfs" ] || return 0
@@ -1998,7 +2004,7 @@ card() {
     [ -e "$t/funeos.fatck" ] && return 0
     [ "$1" != force ] && [ -e "$t/funeos.fatfix" ] && return 0
     x=
-    read -r x 2>/dev/null < "$k/functions/mass_storage.0/lun.0/file"
+    read -r x 2>/dev/null < "$lun"
     [ -z "$x" ] || return 0
     sd_strays
     while read -r x m x; do
@@ -2268,7 +2274,7 @@ adb_want() {
 
 lun_set() {
     local f=
-    read -r f 2> /dev/null < "$k/functions/mass_storage.0/lun.0/file"
+    read -r f 2> /dev/null < "$lun"
     [ -n "$f" ]
 }
 
@@ -2544,6 +2550,11 @@ gadget() {
     [ $fam != ap80 ] && { gadget_v1; return 0; }
     [ -w "$g/functions" ] || return 0
     adb_want || { fn=mass_storage; a=off; }
+    if lun_set && [ "$(cat "$g/enable" 2> /dev/null)" = 1 ]; then
+        say "gadget kept, usb storage exported"
+        adbs $a
+        return 0
+    fi
     case $(cat "$g/functions") in
         *uac_sa*) ;;
         *adb*) [ $a = off ] || [ "$(cat "$g/enable" 2>/dev/null)" = 0 ] || { adbs on; return 0; } ;;
@@ -2957,7 +2968,7 @@ rkey() {
 
 lun_clear() {
     lun_set || return 0
-    echo 2> /dev/null > "$k/functions/mass_storage.0/lun.0/file"
+    echo 2> /dev/null > "$lun"
     if lun_set; then
         say "usb storage not cleared"
     else
@@ -3553,6 +3564,11 @@ rexit() {
                 say "rescue exit 13, recovery"
                 vwait
                 lun_clear
+                if lun_set; then
+                    rums=1
+                    rrec exported
+                    return 0
+                fi
                 runmount
                 gone_wait
                 put_n 0
@@ -4052,7 +4068,7 @@ launch() {
         if [ -e "$t/funeos.recovery" ]; then
             put_n 0
             ul=
-            read -r ul 2> /dev/null < "$g/f_mass_storage/lun/file"
+            read -r ul 2> /dev/null < "$lun"
             if [ -n "$ul" ]; then
                 gate_msg "card exported" "usb storage on"
                 quit "exit $status, recovery not taken, card exported"

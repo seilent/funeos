@@ -1,0 +1,33 @@
+rfcomm_security_cfm leaves a DLC waiting for its authentication above BT_SECURITY_LOW pending on a status 0 confirm
+until the link is both authenticated and encrypted, as l2cap-y5-cfm-no-auth.patch does for L2CAP channels. Before, an
+Encryption Change with status 0 and encryption off, or an Encryption Key Refresh Complete with status 0, accepted such
+a DLC with no security run, as hci_conn_check_secure passes every level below BT_SECURITY_HIGH.
+
+CVE: none
+Upstream: none
+Taken from: none, our own fix, written beside the V1 and R1 form, "Bluetooth: RFCOMM: Keep a channel pending on a
+ security confirm without authentication"
+Dropped: none
+Changes: our own fix, as no upstream, 4.4.y or CIP commit makes this check and no CNA record names it. This tree
+ tests HCI_LM_AUTH and HCI_LM_ENCRYPT in conn->link_mode (rfcomm/core.c:2179-2182), the test of l2cap-y5, where 4.4
+ tests the encrypt argument and HCI_CONN_AUTH. The test sits before the RFCOMM_AUTH_PENDING test (:2185) and leaves
+ the bit set. A held DLC goes on as before: a later confirm with both bits accepts it (:2189) and a failure rejects
+ it (:2191), each taken by krfcommd (:1890, :1908); with neither, its 25 s RFCOMM_AUTH_TIMEOUT timer (armed at
+ :1296, :1813) marks it timed out (:262) and krfcommd closes it (:1880).
+Needs: none
+
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -2176,6 +2176,12 @@
+ 			}
+ 		}
+ 
++		if (!status && d->sec_level > BT_SECURITY_LOW &&
++		    (conn->link_mode & (HCI_LM_AUTH | HCI_LM_ENCRYPT)) !=
++		    (HCI_LM_AUTH | HCI_LM_ENCRYPT) &&
++		    test_bit(RFCOMM_AUTH_PENDING, &d->flags))
++			continue;
++
+ 		if (!test_and_clear_bit(RFCOMM_AUTH_PENDING, &d->flags))
+ 			continue;
+ 

@@ -3611,7 +3611,7 @@ private:
         GpuLayer* twin(uint16_t layer) override;
         int key(uint16_t layer) const override;
         int op_key(const Op& o) const override;
-        void evicted(uint16_t key) override;
+        void evicted(uint16_t key, bool flat) override;
         bool bad() const override { return app->gpu_bad_; }
         bool page_twin(int page) const override;
         bool mix_recipe(uint32_t ver, GpuMix& out) const override;

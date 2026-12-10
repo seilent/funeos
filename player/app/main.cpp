@@ -3319,7 +3319,7 @@ template <class P> struct PageLoop {
             s.hold = !back->held(k, gpu_key((uint16_t)k, l), l.ver);
             return true;
         }
-        void evicted(uint16_t k) override
+        void evicted(uint16_t k, bool) override
         {
             if (GpuLayer* l = k == gl::OvPage ? &page : k == gl::OvPanel ? &panel : nullptr)
                 l->rows = 0;

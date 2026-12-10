@@ -3828,8 +3828,6 @@ namespace {
 
 constexpr int kFocusCols = 256;
 
-constexpr int np_snap_key() { return board::kGlUpSpans > 0 ? kGpuNpFlatKey : (int)gl::Np; }
-
 constexpr uint32_t hud_layer(int key) { return (uint32_t)key | 1u << 16; }
 
 int hud_text_h(const Role& r)
@@ -4089,18 +4087,13 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsNpText] = {gl::kScreenSlotW, NowPlaying::kTextBoxH + 2};
     s[kClsNpGlow] = {gl::kScreenSlotW, NowPlaying::kGlowBoxH + 2};
     s[kClsNpMix] = {kGpuPackW, kGpuPackH, true};
-    s[kClsNpMix].group = board::kGlUpSpans == 0;
+    s[kClsNpMix].group = true;
     s[kClsNpSnap] = {gl::kScreenSlotW, gl::kScreenSlotH};
-    s[kClsNpSnap].group = board::kGlUpSpans == 0;
+    s[kClsNpSnap].group = true;
     s[kClsNpStrip] = {gl::kScreenSlotW, kNpStripRows + 2};
-    if constexpr (board::kGlUpSpans > 0) {
-        s[kClsNpFlat] = {gl::kScreenSlotW, gl::kScreenSlotH};
-        s[kClsNpFlat].group = true;
-        s[kClsNpMixFlat] = {kGpuPackW, kGpuPackH, true};
-        s[kClsNpMixFlat].group = true;
-    }
     for (int c = 0; c < kGpuClassesAll; c++)
         s[(size_t)c].bufs = counts[c] + (probe && c == kClsScreen ? kGpuProbeBufs : 0);
+    gpu_twin_classes(s);
     return s;
 }
 
@@ -31219,10 +31212,10 @@ int App::Twins::op_key(const Op& o) const
     return key(layer);
 }
 
-void App::Twins::evicted(uint16_t key)
+void App::Twins::evicted(uint16_t key, bool flat)
 {
     App& a = *app;
-    if (GpuLayer* l = a.gpu_twin_key(key))
+    if (GpuLayer* l = flat ? nullptr : a.gpu_twin_key(key))
         l->rows = 0;
     if (key == gl::Tile)
         a.gpu_alb_art_.rows = 0;
@@ -31232,7 +31225,7 @@ void App::Twins::evicted(uint16_t key)
         a.home_owed_.clear();
         a.leave_owed_.clear();
     }
-    if (key == gl::Np || (board::kGlUpSpans > 0 && key == kGpuNpFlatKey)) {
+    if (key == gl::Np) {
         a.np_rows_owed_.clear();
         GpuLayer& n = a.gpu_mv_[gl::Np - gl::MvB0];
         if ((n.stamp >> 1 & 7) == 4)
@@ -33601,11 +33594,8 @@ bool App::np_snap_current(bool bare) const
     const GpuLayer& l = gpu_mv_[gl::Np - gl::MvB0];
     const Frame& f = np_snap_ops(bare);
     uint32_t ver = bare ? np_snap_ver(f) : np_ops_ver_;
-    bool owed = false;
-    if constexpr (board::kGlUpSpans > 0)
-        owed = l.owed;
-    return l.painted && l.rows >= l.t.h && l.stamp == np_snap_stamp(ver, bare) && !owed &&
-           backend_.held(np_snap_key(), gpu_key((uint16_t)gl::Np, l), l.ver);
+    return l.painted && l.rows >= l.t.h && l.stamp == np_snap_stamp(ver, bare) && !l.owed &&
+           backend_.held(gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver);
 }
 
 bool App::np_snap_now(bool bare)
@@ -33627,12 +33617,9 @@ bool App::np_snap_step(bool leaving, bool bare)
     GpuLayer& l = gpu_mv_[gl::Np - gl::MvB0];
     uint32_t stamp = np_snap_stamp(bare ? np_snap_ver(f) : np_ops_ver_, bare);
     bool base = np_snap_ok_ && np_snap_fr_ && l.painted && l.rows >= l.t.h && (l.stamp >> 1 & 7) == 4 &&
-                (l.stamp & 1u) == (stamp & 1u) && backend_.held(np_snap_key(), gpu_key((uint16_t)gl::Np, l), l.ver) &&
+                (l.stamp & 1u) == (stamp & 1u) && backend_.held(gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver) &&
                 np_band_owed_.empty();
-    bool owed = false;
-    if constexpr (board::kGlUpSpans > 0)
-        owed = l.owed;
-    if (base && l.stamp == stamp && !owed)
+    if (base && l.stamp == stamp && !l.owed)
         return true;
     AppSrc src(*this, np_rest_src_);
     Rect d = base ? frame_damage(*np_snap_fr_, f, src) : Rect{};
@@ -33650,7 +33637,7 @@ bool App::np_snap_step(bool leaving, bool bare)
     }
     np_snap_ok_ = false;
     l.stamp = 0;
-    if (!backend_.snapshot(f, src, np_snap_key(), gpu_key((uint16_t)gl::Np, l), l.ver, d, !base)) {
+    if (!backend_.snapshot(f, src, gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver, d, !base)) {
         l.rows = 0;
         l.painted = false;
         np_snap_failed_ = backend_.snap_step() >= 3;
@@ -33659,8 +33646,7 @@ bool App::np_snap_step(bool leaving, bool bare)
     l.painted = true;
     l.rows = l.t.h;
     l.stamp = stamp;
-    if constexpr (board::kGlUpSpans > 0)
-        l.owed = false;
+    l.owed = false;
     if (!np_snap_fr_)
         np_snap_fr_ = std::make_unique<Frame>();
     *np_snap_fr_ = f;
@@ -33690,7 +33676,7 @@ bool App::shot_np_flatten(const Surface& dst)
 bool App::shot_np_snap_write()
 {
     GpuLayer& l = gpu_mv_[gl::Np - gl::MvB0];
-    return backend_.snapshot(np_rest_ops(), AppSrc(*this, np_rest_src_), np_snap_key(), gpu_key((uint16_t)gl::Np, l),
+    return backend_.snapshot(np_rest_ops(), AppSrc(*this, np_rest_src_), gl::Np, gpu_key((uint16_t)gl::Np, l),
                              l.ver, {}, false);
 }
 
@@ -34467,14 +34453,10 @@ bool App::move_source(const Op& o, GlSrc& s) const
     if (!l || !l->painted || l->over || !gpu_p_ ||
         (role == gl::Np && !np_band_owed_.empty() && move_.kind() != MoveKind::T7 && !np_pose_))
         return false;
-    int slot = role;
-    if constexpr (board::kGlUpSpans > 0)
-        if (role == gl::Np && (l->stamp >> 1 & 7) == 4)
-            slot = kGpuNpFlatKey;
     if (o.kind == OpKind::Strip)
-        s = GlSrc{(uint32_t)slot, 1, 1, 1, kPortraitH, 0, 0, 1, GlFmt::Opaque};
+        s = GlSrc{(uint32_t)role, 1, 1, 1, kPortraitH, 0, 0, 1, GlFmt::Opaque};
     else
-        s = GlSrc{(uint32_t)slot, 0, 0, l->t.w, l->t.h, l->t.x0, l->t.y0, l->t.w > 0 ? l->t.sw / l->t.w : 1,
+        s = GlSrc{(uint32_t)role, 0, 0, l->t.w, l->t.h, l->t.x0, l->t.y0, l->t.w > 0 ? l->t.sw / l->t.w : 1,
                   role == gl::NpRing ? GlFmt::Cover : l->opaque ? GlFmt::Opaque : GlFmt::Premul};
     if (role == gl::NpStrip) {
         size_t i = (size_t)(o.layer - kMvNpStrip);
@@ -34489,18 +34471,18 @@ bool App::move_source(const Op& o, GlSrc& s) const
     else if (pane && !l->opaque)
         s.ink = backend_.ink(role, s.bins);
     uint32_t key = gpu_key((uint16_t)role, *l);
-    bool held = backend_.held(slot, key, l->ver) &&
+    bool held = backend_.held(role, key, l->ver) &&
                 !(role == gl::MvB0 && !mv_.np && l->stamp == twin_stamp() && !leave_owed_.empty());
-    if constexpr (board::kGlUpSpans > 0)
-        if (slot != role && l->owed) {
-            held = false;
-            log_info("funeos: gl np hold on a stale snapshot, %s\n", move_.live() ? "in a motion" : "at rest");
-        }
-    if constexpr (board::kGlUpSpans > 0)
-        if (slot != role) {
-            s.hold = !held;
-            return true;
-        }
+    bool snap = role == gl::Np && (l->stamp >> 1 & 7) == 4;
+    s.snap = snap;
+    if (snap && l->owed) {
+        held = false;
+        log_info("funeos: gl np hold on a stale snapshot, %s\n", move_.live() ? "in a motion" : "at rest");
+    }
+    if (snap) {
+        s.hold = !held;
+        return true;
+    }
     if (!held && (l->band || (role == gl::MvB1 && !mv_.np))) {
         int rows = backend_.rows(role, key, l->ver);
         if (rows > 0) {

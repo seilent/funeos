@@ -639,8 +639,9 @@ void GlBackend::evict(int key, int by)
         master_[(size_t)key].known = false;
     if (gpu_key_def(key).kind == GpuKind::Band && key < (int)paint_.size())
         paint_[(size_t)key] = PaintRec{};
+    bool flat = key != gl::Np && key == snap_twin(gl::Np);
     if (twins_)
-        twins_->evicted((uint16_t)key);
+        twins_->evicted((uint16_t)(flat ? gl::Np : key), flat);
 }
 
 void GlBackend::shrink()
@@ -681,6 +682,7 @@ void GlBackend::buffers_lost()
 bool GlBackend::snapshot(const Frame& f, const FrameSources& src, int key, uint32_t layer, uint32_t version,
                          Rect damage, bool ring)
 {
+    key = snap_twin(key);
     snap_ = SnapWhy{};
     snap_.step = 1;
     if constexpr (board::kGlUpSpans > 0)
@@ -1370,7 +1372,8 @@ const uint32_t* GlBackend::now(int key, int* stride, bool other, Rect* owed, uin
 
 bool GlBackend::held(int key, uint32_t layer, uint32_t version) const
 {
-    return open_ && p_->gpu_up() && table_.held(key, layer, version);
+    return open_ && p_->gpu_up() &&
+           (table_.held(key, layer, version) || (snap_twin(key) != key && table_.held(snap_twin(key), layer, version)));
 }
 
 bool GlBackend::whole(int key, uint32_t layer) const { return open_ && p_->gpu_up() && table_.whole(key, layer); }
@@ -1608,6 +1611,12 @@ bool GlBackend::Src::source(const Op& o, GlSrc& s) const
             return false;
     }
     int key = (int)(s.slot & ~kGpuBandSrc);
+    if (s.snap && snap_twin(key) != key)
+        if (const GpuLayer* l = gl->twins_->twin(o.layer);
+            l && gl->table_.held(snap_twin(key), gpu_key((uint16_t)key, *l), l->ver)) {
+            key = snap_twin(key);
+            s.slot = (uint32_t)key;
+        }
     if (int fold = gpu_fold_rows(gl->shape(key))) {
         s.fold = fold;
         s.fmt = GlFmt::Cover;

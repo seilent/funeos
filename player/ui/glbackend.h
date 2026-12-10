@@ -259,6 +259,23 @@ constexpr GpuKeyDef gpu_key_def(int key)
     return {-1, 0, false};
 }
 
+constexpr int snap_twin(int key) { return board::kGlUpSpans > 0 && key == gl::Np ? kGpuNpFlatKey : key; }
+
+inline void gpu_twin_classes(std::vector<GpuSlotSize>& s)
+{
+    if constexpr (board::kGlUpSpans > 0)
+        for (auto [twin, of] : {std::pair{kClsNpFlat, kClsNpSnap}, std::pair{kClsNpMixFlat, kClsNpMix}}) {
+            GpuSlotSize& t = s[(size_t)twin];
+            const GpuSlotSize& o = s[(size_t)of];
+            t.w = o.w;
+            t.h = o.h;
+            t.opaque = o.opaque;
+            t.fold = o.fold;
+            t.group = true;
+            s[(size_t)of].group = false;
+        }
+}
+
 constexpr int gpu_painted_key(uint16_t layer)
 {
     for (int k = 1; layer && k <= kGpuLastKey; k++) {
@@ -397,7 +414,7 @@ struct GlTwins {
     virtual GpuLayer* twin(uint16_t layer) = 0;
     virtual int key(uint16_t layer) const = 0;
     virtual int op_key(const Op& o) const = 0;
-    virtual void evicted(uint16_t key) = 0;
+    virtual void evicted(uint16_t key, bool flat) = 0;
     virtual bool bad() const = 0;
     virtual bool page_twin(int) const { return false; }
     virtual bool mix_recipe(uint32_t, GpuMix&) const { return false; }

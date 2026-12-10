@@ -15,7 +15,7 @@ struct GlSrc {
     GlFmt fmt = GlFmt::Premul;
     int rows = -1, fold = 0, flat = -1, bins = 0;
     const uint8_t* ink = nullptr;
-    bool stale = false, hold = false, move = false;
+    bool stale = false, hold = false, move = false, snap = false;
 };
 
 struct GlGroup {

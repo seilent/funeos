@@ -8033,7 +8033,25 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         } else {
             at = knob(1000, home_at("playlists")) + 120;
             key(at, Ev::KnobSelect);
-            at = knob(at + 1800, how == "fav" ? 1 : 3);
+            bool named = !how.empty() && how[0] == '@';
+            at = named ? move(at + 1800, 2, [&app]() -> ListView& { return app.playlists_page().pane(); },
+                              [&app] { app.playlists_page().invalidate(); })
+                       : knob(at + 1800, how == "fav" ? 1 : 3);
+            if (named && kind == "plview" && f.back() == "play") {
+                fprintf(stderr, "funeos: shot plview: the @TITLE form takes no play\n");
+                broken = true;
+            }
+            if (named) {
+                std::string title = how.substr(1);
+                std::replace(title.begin(), title.end(), '_', ' ');
+                acts.push_back({at, [&app, &broken, title](int) {
+                                    const Playlist* p = app.playlists_page().focused();
+                                    if (!p || p->name != title) {
+                                        fprintf(stderr, "funeos: shot plview: no playlist row %s\n", title.c_str());
+                                        broken = true;
+                                    }
+                                }});
+            }
             acts.push_back({at, [&](int t) { app.open_sheet(t); }});
             at += 600;
             if (kind == "plview") {
@@ -8055,7 +8073,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                         broken = true;
                                     }
                                 }});
-                at += 1800;
+                if (!named)
+                    at += 1800;
             } else if (how == "delete") {
                 acts.push_back({at, [&app](int t) {
                                     const std::vector<std::string>& v = app.sheet_verbs();
@@ -8905,10 +8924,78 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         bool from = how == "from" || how == "fromdone" || how == "nav" || how == "navdone" || tap_row;
         bool done = how == "fromdone" || how == "navdone" || how == "jumptapdone";
         bool col = from && f.size() > 3 && f[3] == "albcol";
-        int src = from && f.size() > 3 ? pivot_of(f[3]) : -1;
+        bool results = how == "blank" || how == "hits" || how == "toheader" || how == "clear" || how == "cleared";
+        std::string sub = results && f.size() > 3 ? f[3] : "";
+        int src = from && f.size() > 3 ? pivot_of(f[3]) : sub == "albums" || sub == "letter" ? kAlbumPivot : -1;
+        if (sub == "songs" || sub == "fling" || sub == "many")
+            src = kSongPivot;
         enter_hub(col ? kAlbumPivot : src < 0 ? kArtistPivot : src);
         int at = 2600;
-        if (from) {
+        if (results) {
+            std::string q = how == "blank"   ? ""
+                            : sub == "long"  ? "an artist name long enough to clip at the right edge"
+                            : sub == "kana"  ? "ヨミビト"
+                            : sub == "none"  ? "zzqx"
+                            : sub == "rtl"   ? "לילה טוב"
+                            : sub == "fling" ? "the"
+                            : sub == "many"  ? "the"
+                                             : "alpha";
+            bool blank = how == "blank";
+            acts.push_back({at, [&app, q, blank](int t) {
+                                app.shot_query(q);
+                                app.open_search(t);
+                                if (blank)
+                                    app.shot_search_kbd(false);
+                            }});
+            at += 1600;
+            if (blank) {
+                end = at + num(1, 500);
+            } else {
+                int up = at;
+                flick(at, Keyboard::Done, KbDir::Tap, true);
+                at = up + 1600;
+                fx hx = fx_int(120), hy = tok::headerBand / 2;
+                if (how == "toheader") {
+                    end = up + num(1, 0);
+                } else if (how == "clear") {
+                    tap(at, hx, hy);
+                    end = at + num(1, 0);
+                } else if (how == "cleared") {
+                    tap(at, hx, hy);
+                    if (sub == "cancel") {
+                        flick(at + 1600, Keyboard::Cancel, KbDir::Tap, true);
+                        acts.push_back({at + 1610, [&app, &broken](int) {
+                                            if (app.phase() != Phase::PageExit) {
+                                                fprintf(stderr, "funeos: shot search: cancel did not pop\n");
+                                                broken = true;
+                                            }
+                                        }});
+                    }
+                    end = at + 1600 + num(1, 500);
+                } else if (sub == "press") {
+                    acts.push_back({at, [&app, hx, hy](int t) { app.event({Ev::TouchDown, t, hx, hy}, t); }});
+                    end = at + num(1, 500);
+                } else if (sub == "jump") {
+                    acts.push_back({at, [&app](int t) { app.open_jump(t); }});
+                    end = at + num(1, 500);
+                    acts.push_back({end - 50, [&app, &broken](int) {
+                                        if (app.overlay() != Over::Jump) {
+                                            fprintf(stderr, "funeos: shot search: the jump grid did not open\n");
+                                            broken = true;
+                                        }
+                                    }});
+                } else if (sub == "letter") {
+                    fx lx = tok::gridX + tok::gridTile / 2, ly = tok::page_contentTop + tok::gridTile / 2;
+                    acts.push_back({at, [&app, lx, ly](int t) { app.event({Ev::TouchDown, t, lx, ly}, t); }});
+                    end = at + num(1, 500);
+                } else if (sub == "fling") {
+                    at = drag(at, 120, 280, line(120, 280, 120, 180, 3));
+                    end = at + num(1, 0);
+                } else {
+                    end = at + num(1, 500);
+                }
+            }
+        } else if (from) {
             if (col) {
                 acts.push_back({at, [&app](int t) {
                                     const SectionModel* m = app.hub().model();
@@ -12337,7 +12424,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:cancel], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold]|bgpick|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|format[:confirm|unread|screen|done|fail]|recovery|powermenu|suspend[:jackin]|reboot], "
-                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
+                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty|@TITLE (no play)], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT[:FROM[:N|@ROW|tap]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|clipback[:right]|clipstop[:right]|edge|edger|np|nppair:@TITLE:@TITLE|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist|artiststop|hubwrap|hubwrapback|settingswrap|settingswrapback|artistwrap|searchwrap|edgeturn], scan:N[:PIVOT], "
@@ -12350,7 +12437,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
-                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM|hometap:ITEM|hold:bt|hold:wifi|guard:bt], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|wrap|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT], wifi:MS[:STATE], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset|rownolabel|erasenolabel|toastnolabel], webnp:MS[:paused|rings|long|volume|fav|gone|noart|vol0|vol100|wide|saver|savergone|lock|lockgone|locknolabel|nav|volpaused|volgone|volnone|seek|statusvol|nolabel|volnolabel|line|linenolabel|sheet|pull|pullnolabel], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM|hometap:ITEM|hold:bt|hold:wifi|guard:bt], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|wrap|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT|blank|hits:SUB|toheader[:SUB]|clear|cleared[:cancel]], wifi:MS[:STATE], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset|rownolabel|erasenolabel|toastnolabel], webnp:MS[:paused|rings|long|volume|fav|gone|noart|vol0|vol100|wide|saver|savergone|lock|lockgone|locknolabel|nav|volpaused|volgone|volnone|seek|statusvol|nolabel|volnolabel|line|linenolabel|sheet|pull|pullnolabel], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "

@@ -1963,6 +1963,7 @@ demo_cue() {
     local r=$out/demo-cue/root
     mkdir -p "$r/cue"
     cp "$out/fixtures/cue/long.flac" "$r/cue/"
+    (cd "$r" && find . -name '*.flac' | sort | sed -n 1,6p | sed 's|^\./||') > "$r/Long Road Trip Mix.m3u8"
     printf 'FILE "long.flac" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:01:00\nTRACK 03 AUDIO\nINDEX 01 00:03:00\nTRACK 04 AUDIO\nINDEX 01 00:05:00\n' \
         > "$r/cue/long.cue"
     find "$r" -exec touch -h -d @1791640260 {} +

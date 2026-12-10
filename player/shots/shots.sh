@@ -254,6 +254,28 @@ search_list+=(search:500:nav:artists:navon:navsearch search:500:nav:songs:navon:
     search:500:riffsongs)
 [[ $board == v1 || $board == r1 ]] && search_list+=(search:500:rtl)
 shot_list+=("${search_list[@]}")
+searchhits_list=(search:500:blank search:500:hits:artists search:500:hits:albums search:500:hits:songs
+    search:500:hits:long search:500:hits:kana search:500:hits:none search:500:hits:press search:500:cleared
+    search:167:cleared:cancel search:500:hits:many:navon:navsearch search:500:hits:jump search:500:hits:letter)
+[[ $board == v1 || $board == r1 ]] && searchhits_list+=(search:500:hits:rtl)
+for ms in 0 250 500 1000 1500 1750 2000 2250 2800 3200; do searchhits_list+=("search:$ms:hits:fling"); done
+searchhits_frames=()
+for i in $(seq 0 54); do
+    for c in toheader toheader:albums toheader:long; do searchhits_frames+=("search:$((i * 1000 / 60)):$c"); done
+done
+for i in $(seq 0 66); do searchhits_frames+=("search:$((i * 1000 / 60)):clear"); done
+if [[ $board != pb ]]; then
+    for sh in "${searchhits_list[@]}"; do
+        shot_list+=("$sh" "$sh:black:accentoff")
+    done
+    for sh in "${searchhits_frames[@]}"; do
+        shot_list+=("$sh:black:accentoff")
+    done
+    for i in $(seq 0 36); do
+        shot_list+=("cue:artist:$((i * 1000 / 60)):@Image_Album_Artist:black:accentoff"
+            "cue:plview:$((i * 1000 / 60)):@Long_Road_Trip_Mix:black:accentoff")
+    done
+fi
 [[ $board != pb ]] && shot_list+=(settings:1200:pivot:connect settings:1200:pivot:connect:wifion:usbon)
 shot_list+=(home:btoff settings:1200:pivot:system:btoff)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(settings:1200:pivot:connect:wifion:usbon:wifioff)

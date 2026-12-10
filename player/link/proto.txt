@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 43
+const minor 44
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -371,6 +371,7 @@ enum PROV_BY 1 phone
 enum PROV_BY 2 unit
 enum PROV_BY 3 service
 enum PROV_BY 4 dev
+enum PROV_BY 5 web
 msg HELLO 0x01 app req
 tag HELLO 1 magic u32 one
 tag HELLO 2 major u16 one

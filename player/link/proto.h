@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "43"},
+    {"minor", "44"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -425,8 +425,9 @@ inline constexpr EnumValue kEnums[] = {
     {"PROV_BY", 2, "unit"},
     {"PROV_BY", 3, "service"},
     {"PROV_BY", 4, "dev"},
+    {"PROV_BY", 5, "web"},
 };
-inline constexpr int kEnumCount = 212;
+inline constexpr int kEnumCount = 213;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -1366,7 +1367,7 @@ inline constexpr int kTagCount = 833;
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 43;
+inline constexpr int64_t minor = 44;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1916,6 +1917,7 @@ inline constexpr uint8_t phone = 1;
 inline constexpr uint8_t unit = 2;
 inline constexpr uint8_t service = 3;
 inline constexpr uint8_t dev = 4;
+inline constexpr uint8_t web = 5;
 }
 }
 

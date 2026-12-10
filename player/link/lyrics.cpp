@@ -35,6 +35,12 @@ static_assert(proto::val::FETCH_SRC::discogs == (uint8_t)FetchSrc::Discogs);
 static_assert(proto::val::FETCH_SRC::deezer == (uint8_t)FetchSrc::Deezer);
 static_assert(proto::val::FETCH_SRC::hand == (uint8_t)FetchSrc::Hand);
 static_assert(proto::fetchSkipS == kFetchSkipDays * 86400);
+static_assert(proto::val::PROV_BY::unknown == (uint8_t)LogBy::Unknown);
+static_assert(proto::val::PROV_BY::phone == (uint8_t)LogBy::Phone);
+static_assert(proto::val::PROV_BY::unit == (uint8_t)LogBy::Unit);
+static_assert(proto::val::PROV_BY::service == (uint8_t)LogBy::Service);
+static_assert(proto::val::PROV_BY::dev == (uint8_t)LogBy::Dev);
+static_assert(proto::val::PROV_BY::web == (uint8_t)LogBy::Web);
 
 namespace {
 

@@ -32,7 +32,9 @@ if [[ $level == abineg ]]; then
 fi
 rm -f "$o/report.txt" "$o/r1/report.txt"
 
-stamp=$(cd "$k/patches" && ls 0*.patch v1-*.patch | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-64)
+pf=(-p1 -s -F0 -N --batch --no-backup-if-mismatch)
+stamp=$(cd "$k/patches" && { echo "patch ${pf[*]}"; ls 0*.patch v1-*.patch | LC_ALL=C sort | xargs sha256sum; } |
+    sha256sum | cut -c1-64)
 fresh=incremental
 if [[ $(cat "$src/.funeos-patches" 2> /dev/null) != "$stamp" ]]; then
     fresh=fresh
@@ -50,7 +52,7 @@ if [[ $fresh == fresh ]]; then
     printf '+\n' > .scmversion
     for p in "$k"/patches/0*.patch "$k"/patches/v1-*.patch; do
         echo "kernel: patch $(basename "$p")"
-        patch -p1 -s < "$p"
+        patch "${pf[@]}" < "$p"
     done
     echo "$stamp" > .funeos-patches
 fi

@@ -647,9 +647,12 @@ bool Menu::step(int delta, int64_t now, bool hold)
 {
     if (read_only_)
         return scroll_to(first_ + delta, now);
-    if (reveal_focus())
-        return true;
     int n = model_.count(), to = list_.focus_row() + delta;
+    bool above = lead_ > 0 && delta < 0 && !hold && to < lead_ && list_.focus_row() >= first_;
+    if (above && scroll_to(first_ + delta, now))
+        return true;
+    if (!above && reveal_focus())
+        return true;
     if (to >= lead_ && to < n) {
         bool moved = list_.move(delta, now);
         if (moved)

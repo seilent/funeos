@@ -344,7 +344,7 @@ public:
         bool held = false;
     };
     static MvReach mv_travel(const MvLayout& lay, int p, int w, int h, int64_t moved, int lp = 0, int lw = 0,
-                             int lo = 0);
+                             int lo = 0, int ox = -1, int oy = -1);
     static int mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t wide64, int shaped,
                        const std::vector<int>& pitch, int* low);
     static std::vector<uint32_t> mv_score(const std::vector<uint32_t>& map);
@@ -1290,8 +1290,15 @@ private:
         bool cut[4] = {};
         int64_t wide64 = 0;
         bool spill = false;
-        int scanned = 0;
+        int scanned = 0, lack = 0, pin = -1;
+        bool pin_rows = false;
         fx z = 0;
+    };
+    struct MvDisc {
+        int x = 0, y = 0, d = 0, px = 0, over = 0;
+        double peak = 0;
+        Rect g, room;
+        bool on = false;
     };
     struct MvAsk {
         const MvFit* r0 = nullptr;
@@ -1299,6 +1306,10 @@ private:
         bool scan = false, narrow = true;
         int only = -1;
         fx wz = 0;
+        MvDisc* foot = nullptr;
+        const MvDisc* next = nullptr;
+        int pin = -1;
+        bool pin_rows = false;
     };
     bool mv_lay(MvSlot& s, int phrase, int64_t lag = 0);
     bool mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit& f);

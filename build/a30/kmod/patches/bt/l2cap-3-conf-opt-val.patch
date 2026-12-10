@@ -1,0 +1,97 @@
+l2cap_get_conf_opt reads an option's value only once the option's header and value fit in the received data, and the
+option loops of l2cap_parse_conf_req, l2cap_parse_conf_rsp and l2cap_conf_rfc_get stop when they do not
+(CVE-2026-64403), a backport of upstream commit 687617555cedfb74c9e3cb85d759b908dcb17856, "Bluetooth: L2CAP: validate
+option length before reading conf opt value", the fix of 7c9cbd0b5e38, which l2cap-3-conf-opt-len.patch backports.
+Before, the value was read up to 4 bytes past the end of the data and only then thrown away.
+Upstream comment left out: the one it adds in l2cap_get_conf_opt.
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -2907,13 +2907,19 @@
+ 	return NULL;
+ }
+ 
+-static inline int l2cap_get_conf_opt(void **ptr, int *type, int *olen,
+-				     unsigned long *val)
++static inline int l2cap_get_conf_opt(void **ptr, void *end, int *type,
++				     int *olen, unsigned long *val)
+ {
+ 	struct l2cap_conf_opt *opt = *ptr;
+ 	int len;
+ 
++	if (end - *ptr < L2CAP_CONF_OPT_SIZE)
++		return -EINVAL;
++
+ 	len = L2CAP_CONF_OPT_SIZE + opt->len;
++	if (end - *ptr < len)
++		return -EINVAL;
++
+ 	*ptr += len;
+ 
+ 	*type = opt->type;
+@@ -3271,6 +3277,7 @@
+ 	void *ptr = rsp->data;
+ 	void *endptr = data + data_size;
+ 	void *req = chan->conf_req;
++	void *req_end = req + chan->conf_len;
+ 	int len = chan->conf_len;
+ 	int type, hint, olen;
+ 	unsigned long val;
+@@ -3284,9 +3291,11 @@
+ 	BT_DBG("chan %p", chan);
+ 
+ 	while (len >= L2CAP_CONF_OPT_SIZE) {
+-		len -= l2cap_get_conf_opt(&req, &type, &olen, &val);
+-		if (len < 0)
++		int ret = l2cap_get_conf_opt(&req, req_end, &type, &olen, &val);
++
++		if (ret < 0)
+ 			break;
++		len -= ret;
+ 
+ 		hint  = type & L2CAP_CONF_HINT;
+ 		type &= L2CAP_CONF_MASK;
+@@ -3489,6 +3498,7 @@
+ 	struct l2cap_conf_req *req = data;
+ 	void *ptr = req->data;
+ 	void *endptr = data + size;
++	void *rsp_end = rsp + len;
+ 	int type, olen;
+ 	unsigned long val;
+ 	struct l2cap_conf_rfc rfc = { .mode = L2CAP_MODE_BASIC };
+@@ -3497,9 +3507,11 @@
+ 	BT_DBG("chan %p, rsp %p, len %d, req %p", chan, rsp, len, data);
+ 
+ 	while (len >= L2CAP_CONF_OPT_SIZE) {
+-		len -= l2cap_get_conf_opt(&rsp, &type, &olen, &val);
+-		if (len < 0)
++		int ret = l2cap_get_conf_opt(&rsp, rsp_end, &type, &olen, &val);
++
++		if (ret < 0)
+ 			break;
++		len -= ret;
+ 
+ 		switch (type) {
+ 		case L2CAP_CONF_MTU:
+@@ -3644,6 +3656,7 @@
+ {
+ 	int type, olen;
+ 	unsigned long val;
++	void *rsp_end = rsp + len;
+ 	/* Use sane default values in case a misbehaving remote device
+ 	 * did not send an RFC or extended window size option.
+ 	 */
+@@ -3662,9 +3675,11 @@
+ 		return;
+ 
+ 	while (len >= L2CAP_CONF_OPT_SIZE) {
+-		len -= l2cap_get_conf_opt(&rsp, &type, &olen, &val);
+-		if (len < 0)
++		int ret = l2cap_get_conf_opt(&rsp, rsp_end, &type, &olen, &val);
++
++		if (ret < 0)
+ 			break;
++		len -= ret;
+ 
+ 		switch (type) {
+ 		case L2CAP_CONF_RFC:

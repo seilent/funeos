@@ -891,6 +891,11 @@ private:
     Layer band_{0, 0};
     int demand_high_ = 0;
     int64_t paint_tick_ = kGpuPaintTick, painted_ = 0;
+    void painted_add(int64_t bytes)
+    {
+        painted_ += bytes;
+        paths_.painted_px += (uint32_t)(bytes >> 2);
+    }
     std::vector<uint16_t> cur_, posted_, warm_[kWarmOwners], id_layers_;
     std::vector<WarmSet> sets_;
     uint32_t posted_seq_ = 0, frame_ = 0, pool_gen_ = 0;

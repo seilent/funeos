@@ -15722,6 +15722,7 @@ int main(int argc, char** argv)
             p.begin_frame(a, frame ? frame_target : -1);
 #ifdef FD_GL
             GpuStats g0 = app.gpu_stats();
+            GpuPaths a0 = app.gpu_paths();
             uint32_t ts0 = app.table_skips();
             if (depth > 1 && app.gpu_frames())
                 at = p.gpu_due(a) / 1000000;
@@ -15753,7 +15754,8 @@ int main(int argc, char** argv)
             ahead_tskips_seen = app.ahead_tskips();
             if (tsk)
                 st.tskip(ph, tsk);
-            st.gpu(ph, g1, p.gpu_fails(), g0.up && g1.frames == g0.frames && p.frame_presents() > 0, app.gpu_paths());
+            st.gpu(ph, g1, p.gpu_fails(), g0.up && g1.frames == g0.frames && p.frame_presents() > 0, app.gpu_paths(), g0,
+                   a0);
             if (log_info_on()) {
                 if ((ph != carry_ph || carry_end < 0 || a - carry_end >= Stats::kGapNs) && g0.upload >= carry_up + 1024)
                     log_info("funeos: gl carry %s: %llu kB in the %lld ms since the last drawn frame, the frame's "

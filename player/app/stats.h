@@ -75,8 +75,8 @@ static_assert(kMoves <= (kWhyMoveMask >> kWhyMoveShift) + 1, "a motion fits bits
 
 #ifdef FD_GL
 struct GpuTick {
-    uint32_t noform, moved, down, failed, parts, fails[kGpuFails];
-    uint64_t part_px;
+    uint32_t noform, moved, down, failed, parts, painted_frames, fails[kGpuFails];
+    uint64_t part_px, painted_px, upload, win, before_px, before_up, before_win;
 };
 #endif
 
@@ -157,6 +157,12 @@ struct FrameRing {
         r.cls.failed += c.failed;
         r.cls.parts += c.parts;
         r.cls.part_px += c.part_px;
+        bool carry = r.n > 1;
+        uint64_t px = c.painted_px + (carry ? c.before_px : 0);
+        r.cls.painted_px += px;
+        r.cls.painted_frames += px != 0;
+        r.cls.upload += c.upload + (carry ? c.before_up : 0);
+        r.cls.win += c.win + (carry ? c.before_win : 0);
         for (int k = 0; k < kGpuFails; k++)
             r.cls.fails[k] += c.fails[k];
     }
@@ -618,6 +624,10 @@ struct FrameRing {
             a = snprintf(b + k, n - (size_t)k, ")");
             k += a < 0 ? 0 : (size_t)a >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : a;
         }
+        a = snprintf(b + k, n - (size_t)k, ", painted px %llu (%u frames), upload B %llu, win copy B %llu",
+                     (unsigned long long)r.cls.painted_px, r.cls.painted_frames, (unsigned long long)r.cls.upload,
+                     (unsigned long long)r.cls.win);
+        k += a < 0 ? 0 : (size_t)a >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : a;
 #else
         (void)bg;
 #endif
@@ -1080,7 +1090,8 @@ struct Stats {
     GpuTick tick_cls{};
     int fails_last = -1;
 
-    void gpu(const std::string& k, const GpuStats& g, int fails, bool cpu, const GpuPaths& a)
+    void gpu(const std::string& k, const GpuStats& g, int fails, bool cpu, const GpuPaths& a, const GpuStats& g0,
+             const GpuPaths& a0)
     {
         bool fault = fails_last >= 0 && ((g.gone && !gl_last.gone) || g.exits != gl_last.exits ||
                                          g.hung != gl_last.hung || fails != fails_last);
@@ -1130,6 +1141,12 @@ struct Stats {
             tick_cls.down = a.down != paths_last.down;
             tick_cls.parts = a.parts - paths_last.parts;
             tick_cls.part_px = a.part_px - paths_last.part_px;
+            tick_cls.painted_px = (uint32_t)(a.painted_px - a0.painted_px);
+            tick_cls.upload = g.upload - g0.upload;
+            tick_cls.win = g.win_bytes - g0.win_bytes;
+            tick_cls.before_px = (uint32_t)(a0.painted_px - paths_last.painted_px);
+            tick_cls.before_up = g0.upload - gl_last.upload;
+            tick_cls.before_win = g0.win_bytes - gl_last.win_bytes;
             for (int c = 0; c < kGpuFails; c++) {
                 tick_cls.fails[c] = a.failed[c] != paths_last.failed[c];
                 tick_cls.failed |= tick_cls.fails[c];

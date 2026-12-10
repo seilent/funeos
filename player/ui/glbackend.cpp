@@ -2341,7 +2341,7 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
     r.waits = a != Painted::Done;
     r.wait_ver = e.version;
     left = std::max<int64_t>(left - bytes, 0);
-    painted_ += bytes;
+    painted_add(bytes);
     if (a == Painted::Gone || (lead && a == Painted::Owed && whole(key, id)))
         return;
     MipView v = painted_view(sc, e.r);
@@ -2449,7 +2449,7 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         band_b_ = bytes;
         r.calls++;
         left = std::max<int64_t>(left - bytes, 0);
-        painted_ += bytes;
+        painted_add(bytes);
         r.waits = a != Painted::Done;
         r.wait_ver = e.version;
         if (a != Painted::Done)
@@ -2544,7 +2544,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
             r.waits = a != Painted::Done;
             r.wait_ver = r.want;
             left -= (int64_t)(band.x1 - band.x0) * n * (int64_t)sizeof(uint32_t);
-            painted_ += (int64_t)(band.x1 - band.x0) * n * (int64_t)sizeof(uint32_t);
+            painted_add((int64_t)(band.x1 - band.x0) * n * (int64_t)sizeof(uint32_t));
             if (a == Painted::Gone)
                 return;
             if (a == Painted::Owed)

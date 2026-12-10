@@ -255,6 +255,7 @@ void FbGlPresenter::win_frame(Rect p)
         copy_px(px + (size_t)y * kPortraitW + r.x0, src.row(y) + r.x0, r.x1 - r.x0);
     int64_t t1 = mono_ns();
     lk.lock();
+    gpu_win_count(r);
     convert_ns_ += t1 - t0;
     conv_ns_ += t1 - t0;
     if (!held_)
@@ -342,6 +343,8 @@ void FbGlPresenter::win_part(const Rect* parts, const Rect* painted, int n)
     }
     int64_t t2 = mono_ns();
     lk.lock();
+    for (int k = 0; k < n; k++)
+        gpu_win_count(part_rows_[k]);
     part_ns_ = t2 - t1;
     convert_ns_ += part_ns_;
 }
@@ -631,6 +634,11 @@ void GpuDevice::gpu_win_lost(const GlFrameCmd& c)
 }
 
 uint32_t* GpuDevice::gpu_win_px(int b) const { return lay_[b].px; }
+
+void GpuDevice::gpu_win_count(const Rect& r)
+{
+    gstats_.win_bytes += (uint64_t)std::max(r.x1 - r.x0, 0) * (uint64_t)std::max(r.y1 - r.y0, 0) * sizeof(uint32_t);
+}
 
 int GpuDevice::gpu_win_dump(int i) const { return dump_[i].fd; }
 

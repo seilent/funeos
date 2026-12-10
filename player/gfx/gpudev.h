@@ -134,6 +134,7 @@ protected:
     uint32_t* gpu_win_px(int b) const;
     int gpu_win_dump(int i) const;
     void gpu_win_mark(GlFrameCmd* c, uint32_t seq);
+    void gpu_win_count(const Rect& r);
     int gpu_in_flight() const;
 
 private:

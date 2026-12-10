@@ -130,6 +130,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     bt:500:headphones:headphones:open:found:pairing:story bt:500:headphones:headphones:open:found:pairing:bond:story bt:500:headphones:headphones:open:found:pairing:bond:link:story
     bt:500:phone:two:codeneeded
     bt:500:pairing:two:open:nocode:long bt:500:pairing:two:open:nocode:replaces
+    bt:500:pairing:two:open:nocode:replaces:long
     bt:500:headphones:headphones:open:found:pairing:nobond:rejected bt:500:headphones:headphones:open:found:pairing:nobond:noanswer
     bt:500:pairing:two:open:nocode:yes:nobond:notsaved
     bt:500:pairing:two:open:code:long bt:500:pairing:two:open:code:cancel:long

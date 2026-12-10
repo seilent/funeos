@@ -20,8 +20,8 @@ Changes: this tree's three argument hci_encrypt_cfm. The status rewrite (hci_eve
  :2111-2117), and on a nonzero status they may pass 0x00 for an encrypted link (the Authentication Complete's encrypt
  arm at :2052, the local Command Status case at :1675), which no consumer reads: the L2CAP LE arm and the connected
  arms need status 0 (l2cap_core.c:6786, rfcomm/core.c:2168), and RFCOMM drops on the status alone (:2162). Their
- BT_CONFIG arms move a link to BT_CONNECTED only on status 0 (hci_event.c:718, :2155). The link mode test is hci_conn_check_link_mode (hci_conn.c:645) on
- HCI_LM_ENCRYPT; an LE link has no SSP flag and passes it. The security level guard is at hci_core.h:977-983. On a
+ BT_CONFIG arms move a link to BT_CONNECTED only on status 0 (hci_event.c:718, :2155). The link mode test is
+ hci_conn_check_link_mode (hci_conn.c:645) on HCI_LM_ENCRYPT; an LE link has no SSP flag and passes it. The security level guard is at hci_core.h:977-983. On a
  legacy link with encryption off the test passes, and l2cap-y5-cfm-no-auth.patch and rfcomm-y4-cfm-no-auth.patch hold
  the channels still waiting.
 Needs: none

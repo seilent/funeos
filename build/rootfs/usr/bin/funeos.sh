@@ -722,7 +722,7 @@ dreboot() {
         hold_say dreboot "child $child $why, reboot held by dev/holdreboot"
         return 1
     fi
-    if ! reboot_hold_ok "$d/dreboot"; then
+    if ! reboot_hold_ok "$d/dreboot" && [ ! -e "$t/funeos.poweroff" ]; then
         say "child $child $why, reboot held off (last $hold_last, now ${hold_now:-?})"
         return 1
     fi
@@ -2546,7 +2546,7 @@ gadget() {
 }
 
 watch() {
-    local last= polls=0 limit=10 seq rc a b s p x pw= dn=0 dk=0
+    local last= polls=0 limit=10 l seq rc a b s p x pw= dn=0 dk=0
     killed=0
     dkill=0
     while alive_child "$child"; do
@@ -2580,7 +2580,12 @@ watch() {
             fi
             pw=$mw
         fi
-        if [ $polls -ge $limit ]; then
+        l=$limit
+        if [ -e "$t/funeos.poweroff" ] || [ -e "$t/funeos.recovery" ]; then
+            l=15
+            [ $polls = 0 ] || wd_feed
+        fi
+        if [ $polls -ge $l ]; then
             hang_dump
             say "no heartbeat for $polls polls, killing $child"
             dk=0
@@ -2594,6 +2599,10 @@ watch() {
             break
         fi
     done
+    if group; then
+        say "child $child main thread gone, tasks left:$(group_states)"
+        group_wait
+    fi
     wait "$child"
     status=$?
     while [ $status -gt 128 ] && read -r a b s p x 2> /dev/null < "/proc/$child/stat" && [ "$p" = $$ ]; do
@@ -3915,10 +3924,17 @@ launch() {
             put_n 0
             say "exit $status, poweroff"
             [ $fam = a105 ] && [ $hbs = 1 ] && [ -z "$(norefill)" ] && true > "$t/funeos.userdown"
+            rc=0
+            card_close 30 || rc=$?
             fix_card cut
             rm -rf "$lock"
             [ $fam = a105 ] || wdt_stop
-            "$r/sbin/poweroff"
+            if [ $rc = 1 ] && { [ $fam = x1600 ] || [ $fam = ap80 ]; }; then
+                bounded "$r/usr/bin/funeos-syncfs" "$r/data"
+                "$r/sbin/poweroff" -n -f
+            else
+                "$r/sbin/poweroff"
+            fi
             exit 0
         fi
         if [ -e "$t/funeos.reboot" ] && [ $fam = a105 ] && [ "$status" = 0 ]; then

@@ -58,6 +58,10 @@ bool cardfw_lock_root(const std::string& lock);
 bool cardfw_put_back(int run, const std::string& aside, const std::string& lock);
 bool cardfw_lock_clear(const std::string& lock, int run);
 void cardfw_lock_sweep(int run);
+bool card_lock_gated(const std::string& lk, int run);
+bool card_lock();
+void card_unlock();
+bool cardfw_counts();
 
 class CardStore {
 public:

@@ -2191,12 +2191,24 @@ void SdMachine::power_release(int64_t bound, bool repair, bool recovery)
         return hn;
     };
     MountLine m;
-    if (mounted(&m) && lun_empty() && io_.busy()) {
+    if (mounted(&m) && io_.busy()) {
         std::string hn = held(std::string("io ") + io_.name() + " running, ");
-        int e = ops_.detach(p_.mnt);
-        fprintf(stderr, "funeos: sd power off, io %s still running, held by %s, detach: %s\n", io_.name(), hn.c_str(),
-                e ? strerror(e) : "ok");
-    } else if (mounted(&m) && lun_empty()) {
+        fprintf(stderr, "funeos: sd power off, io %s still running, held by %s, mount kept\n", io_.name(), hn.c_str());
+    } else if (mounted(&m)) {
+        bool lock = board::kRescue && cardfw_counts(), took = !lock || card_lock();
+        while (!took && clock_ms(CLOCK_MONOTONIC) < end) {
+            usleep(20000);
+            took = card_lock();
+        }
+        if (!took) {
+            std::string lp = lock_pid(AT_FDCWD, kWebCardfwLock);
+            lp = lp.empty() ? "?" : lp;
+            std::string hn = held("card writer lock held by " + lp + ", ");
+            fprintf(stderr, "funeos: sd power off, card writer lock held by %s, held by %s, not unmounted\n",
+                    lp.c_str(), hn.c_str());
+            park();
+            return;
+        }
         std::string mnt = p_.mnt, part = p_.dev + "/" + disk_ + "p1";
         std::string line = record_line();
         bool vol = !line.empty();
@@ -2211,12 +2223,12 @@ void SdMachine::power_release(int64_t bound, bool repair, bool recovery)
         while (io_.running() && clock_ms(CLOCK_MONOTONIC) < end)
             usleep(20000);
         bool done = j->done.load() && !j->failed;
+        if (lock && (j->done.load() || j->failed))
+            card_unlock();
         if (!done || j->rc[0]) {
             std::string hn = held(done ? "" : j->failed ? "umount refused, " : "umount running, ");
-            int e = ops_.detach(mnt);
-            fprintf(stderr, "funeos: sd power off umount %s, held by %s, detach: %s\n",
-                    done ? strerror(j->rc[0]) : j->failed ? "refused" : "still running", hn.c_str(),
-                    e ? strerror(e) : "ok");
+            fprintf(stderr, "funeos: sd power off umount %s, held by %s, mount kept\n",
+                    done ? strerror(j->rc[0]) : j->failed ? "refused" : "still running", hn.c_str());
         }
         if (done && !j->rc[0] && j->rc[1] == kFatClean && fat_key(j->vol) == fat_key(vol_)) {
             FatRecord was = fat_record(line);

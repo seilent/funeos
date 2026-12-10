@@ -715,7 +715,7 @@ struct WebCards::State {
     std::map<uint32_t, uint32_t> by;
     std::function<uint32_t()> outer;
     std::atomic<uint32_t> mtp{0};
-    std::string lock = kWebCardfwLock, proc = "/proc";
+    std::string proc = "/proc";
     std::vector<WebTrashEntry> trash;
     std::vector<WebSeen> seen;
     uint32_t counter = 1, gone_files = 0;
@@ -947,7 +947,7 @@ void WebCards::set_outer(std::function<uint32_t()> f)
     st_->outer = std::move(f);
 }
 
-bool WebCards::cardfw_held() const { return web_cardfw_held(st_->lock, st_->proc); }
+bool WebCards::cardfw_held() const { return web_cardfw_held(st_->proc); }
 
 bool WebCards::held() const { return persist_ && persist_->holding(); }
 
@@ -2195,7 +2195,7 @@ void run_op(WebCards::State& st, const WebCard& c, const WebOpReq& q, WebCardJob
         return job.fail(proto::err::refused, "outside devtest");
     if (st.mtp.load() != q.mtp)
         return job.fail(proto::err::busy, "mtp");
-    if (web_cardfw_held(st.lock, st.proc))
+    if (web_cardfw_held(st.proc))
         return job.fail(proto::err::busy, "cardfw");
     int root = open_root(o, c, job);
     if (root < 0)
@@ -2460,7 +2460,7 @@ std::shared_ptr<WebCardJob> WebCards::empty(std::vector<uint32_t> ids, uint64_t 
         WebCardOps& o = *st->ops;
         if (st->mtp.load() != mtp)
             return job->fail(proto::err::busy, "mtp");
-        if (web_cardfw_held(st->lock, st->proc))
+        if (web_cardfw_held(st->proc))
             return job->fail(proto::err::busy, "cardfw");
         if (key != c.key)
             return job->fail(proto::err::noCard, "card changed");
@@ -2524,7 +2524,7 @@ std::shared_ptr<WebCardJob> WebCards::drain(uint32_t mtp)
         }
         if (st->mtp.load() != mtp)
             return job->fail(proto::err::busy, "mtp");
-        if (web_cardfw_held(st->lock, st->proc))
+        if (web_cardfw_held(st->proc))
             return job->fail(proto::err::busy, "cardfw");
         int root = open_root(o, c, *job);
         if (root < 0)
@@ -2868,7 +2868,7 @@ std::shared_ptr<WebCardJob> WebCards::prep(uint32_t mtp, std::shared_ptr<const S
         WebCardOps& o = *st->ops;
         if (st->mtp.load() != mtp)
             return job->fail(proto::err::busy, "mtp");
-        if (web_cardfw_held(st->lock, st->proc))
+        if (web_cardfw_held(st->proc))
             return job->fail(proto::err::busy, "cardfw");
         int root = open_root(o, c, *job);
         if (root < 0)
@@ -2915,7 +2915,7 @@ bool card_ok(WebCards::State& st, const WebCard& c, uint32_t mtp, WebCardJob& jo
         job.fail(proto::err::busy, "mtp");
         return false;
     }
-    if (web_cardfw_held(st.lock, st.proc)) {
+    if (web_cardfw_held(st.proc)) {
         job.fail(proto::err::busy, "cardfw");
         return false;
     }
@@ -3175,7 +3175,7 @@ void copy_step(const std::shared_ptr<WebCards::State>& st, Persist* p, const Web
     if (!k || st->copy_gen != gen)
         return;
     WebCardOps& o = *st->ops;
-    if (st->mtp.load() != k->mtp || web_cardfw_held(st->lock, st->proc) || !c.same()) {
+    if (st->mtp.load() != k->mtp || web_cardfw_held(st->proc) || !c.same()) {
         log_info("funeos: web upload %s: copy stopped\n", k->path.c_str());
         st->stop_copy();
         return;

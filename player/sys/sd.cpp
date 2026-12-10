@@ -2201,7 +2201,8 @@ void SdMachine::power_release(int64_t bound, bool repair, bool recovery)
             took = card_lock();
         }
         if (!took) {
-            std::string lp = lock_pid(AT_FDCWD, kWebCardfwLock);
+            std::string lp = lock_pid(AT_FDCWD, kCardfwLock);
+            lp = lp.empty() ? lock_pid(AT_FDCWD, kCardfwLockOld) : lp;
             lp = lp.empty() ? "?" : lp;
             std::string hn = held("card writer lock held by " + lp + ", ");
             fprintf(stderr, "funeos: sd power off, card writer lock held by %s, held by %s, not unmounted\n",

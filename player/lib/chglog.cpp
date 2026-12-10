@@ -1050,7 +1050,7 @@ struct ChgScope {
     uint64_t id = 0, parent = 0, seed_epoch = 0, seen_pos = 0;
     int64_t refused_at = 0;
     bool unit = false, usable = false, ro = false, gone = false, said = false, closed = false;
-    bool compact_due = false;
+    bool compact_due = false, lists_said = false;
     std::atomic<bool> want{false}, queued{false}, reopen{false}, head_due{false};
     LogState state = LogState::NotReady;
     std::unique_ptr<Log> log;
@@ -1352,7 +1352,7 @@ struct ChgLog::Recon {
     uint64_t seen = 0, top = 0, after = 0, me = 0;
     uint32_t track = 0;
     int phase = 0;
-    size_t at = 0;
+    size_t at = 0, list_bytes = 0;
     bool seed = false, inherit = false, over = false, pending = false, first = true, filed = false;
     bool covered = false, lrc_listed = false, lrc_part = false, clean = true, lists_clean = true;
 
@@ -2766,7 +2766,8 @@ void ChgLog::reorigin(const ScopeRef& s, uint64_t old_id, uint64_t new_id, uint6
 namespace {
 
 constexpr char kOwedMagic[6] = {'F', 'D', 'C', 'L', 'O', '1'};
-constexpr size_t kOwedMax = 65536, kOwedRow = 25, kListSlice = 8;
+constexpr size_t kOwedMax = 65536, kOwedRow = 25, kListSlice = 8, kListBytesMax = 4u << 20;
+constexpr size_t kNodeBytes = 2 * sizeof(void*);
 constexpr uint8_t kTypeOther = 0, kTypeAudio = 1, kTypeSide = 2, kTypeArt = 3, kTypeLrc = 4, kOwedOver = 1,
                   kOwedPending = 2;
 
@@ -3697,14 +3698,15 @@ bool ChgLog::recon_lists(Recon& r)
     }
     if (r.phase == kReListScan || r.phase == kReRowScan) {
         bool rows = r.phase == kReRowScan;
-        size_t n = 0;
+        size_t n = 0, bytes = 0;
         uint64_t last = r.after;
         std::vector<LogRec> got;
         int rc = scan_from(card, rows ? LogKind::PlRow : LogKind::Playlist, r.after, r.first,
                            [&](const LogRec& x) {
                                got.push_back(x);
                                last = x.key;
-                               return ++n < kSlice;
+                               bytes += x.entry.size();
+                               return ++n < kSlice && bytes < kReadSlice;
                            });
         if (rc < 0) {
             if (hold_.load() || audible_.load())
@@ -3715,10 +3717,34 @@ bool ChgLog::recon_lists(Recon& r)
         }
         for (LogRec& x : got) {
             LogEntry e;
-            if (!rows)
+            if (!rows) {
+                r.list_bytes += kNodeBytes + sizeof(decltype(r.lists)::value_type) + x.entry.size();
                 r.lists[x.key] = std::move(x);
-            else if (!x.tomb && log_parse(x.entry, e) && !(e.item.flags & kLogGone))
-                r.rows[e.item.name].push_back(x.key);
+            } else if (!x.tomb && log_parse(x.entry, e) && !(e.item.flags & kLogGone)) {
+                auto [it, fresh] = r.rows.try_emplace(e.item.name);
+                if (fresh)
+                    r.list_bytes += kNodeBytes + sizeof(decltype(r.rows)::value_type) + e.item.name.size();
+                size_t was = it->second.capacity();
+                it->second.push_back(x.key);
+                r.list_bytes += (it->second.capacity() - was) * sizeof(uint64_t);
+            }
+        }
+        if (r.list_bytes > kListBytesMax) {
+            bool say;
+            {
+                std::lock_guard<std::mutex> l(mu_);
+                say = !r.s->lists_said;
+                r.s->lists_said = true;
+            }
+            if (say)
+                fprintf(stderr,
+                        "funeos: chglog: %s holds over %zu bytes of list records, its lists are not reconciled\n",
+                        r.s->files.c_str(), kListBytesMax);
+            r.lists.clear();
+            r.rows.clear();
+            r.lists_clean = false;
+            r.phase = kReEnd;
+            return false;
         }
         r.after = rc > 0 ? last : 0;
         r.first = rc == 0;

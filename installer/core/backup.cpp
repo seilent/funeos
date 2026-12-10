@@ -342,7 +342,7 @@ InternalResult backup_internal(BackupIo& io, const std::vector<DeviceFile>& file
     }
     std::map<std::string, std::vector<std::string>> done;
     std::string text;
-    if (read_file(progress, text))
+    if (read_file(progress, text, 3 * kSumsMax))
         for (const std::string& l : lines_of(text)) {
             std::vector<std::string> f = tab_split(l);
             if (f.size() == 4)
@@ -526,7 +526,7 @@ PartsResult backup_parts(BackupIo& io, const std::vector<PartItem>& items, const
     }
     std::map<std::string, std::string> done;
     std::string text;
-    if (read_file(progress, text))
+    if (read_file(progress, text, 3 * kSumsMax))
         for (const std::string& l : lines_of(text)) {
             std::vector<std::string> f;
             size_t at = 0;

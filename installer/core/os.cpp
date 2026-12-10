@@ -16,6 +16,7 @@
 #include <aclapi.h>
 #include <knownfolders.h>
 #include <shlobj.h>
+#include <sys/stat.h>
 #include <winhttp.h>
 #else
 #include <dirent.h>
@@ -402,18 +403,39 @@ FILE* open_new(const std::string& path, bool owner_only)
 }
 #endif
 
-bool read_file(const std::string& path, std::string& out)
+bool read_file(const std::string& path, std::string& out, uint64_t max)
 {
     out.clear();
+#ifdef _WIN32
     FILE* f = open_file(path, "rb");
     if (!f)
         return false;
+    struct _stat64 st;
+    if (_fstat64(_fileno(f), &st) != 0 || (st.st_mode & _S_IFMT) != _S_IFREG || (uint64_t)st.st_size > max) {
+        fclose(f);
+        return false;
+    }
+#else
+    int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    struct stat st;
+    FILE* f = nullptr;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (uint64_t)st.st_size <= max && fcntl(fd, F_SETFL, 0) == 0)
+        f = fdopen(fd, "rb");
+    if (!f) {
+        ::close(fd);
+        return false;
+    }
+#endif
     char buf[65536];
     size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0)
+    while (out.size() <= max && (n = fread(buf, 1, sizeof buf, f)) > 0)
         out.append(buf, n);
-    bool ok = !ferror(f);
+    bool ok = !ferror(f) && out.size() <= max;
     fclose(f);
+    if (!ok)
+        out.clear();
     return ok;
 }
 

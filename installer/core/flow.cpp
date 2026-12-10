@@ -1268,7 +1268,7 @@ bool Flow::pending_start(std::string& why)
         if (read && old.flow_open())
             old.add("stop", "stale");
         std::string text;
-        read_file(path, text);
+        read_file(path, text, kRecordMax);
         for (const std::string& l : lines_of(text))
             io_.log.line("stale " + path + ": " + l);
         if (!bad.empty())

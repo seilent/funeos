@@ -548,8 +548,8 @@ ReportIn newest_log(const std::string& data, const std::string& version, size_t 
     std::vector<std::string> names;
     list_dir(dir, names);
     for (const std::string& n : names) {
-        if (n.size() < 16 || n.compare(n.size() - 4, 4, ".log") != 0 || !read_file(path_join(dir, n), text) ||
-            text.size() < 2)
+        if (n.size() < 16 || n.compare(n.size() - 4, 4, ".log") != 0 ||
+            !read_file(path_join(dir, n), text, kRecordMax) || text.size() < 2)
             continue;
         size_t last = text.rfind('\n', text.size() - 2) + 1;
         if (text.compare(last, 20, at) > 0) {
@@ -586,7 +586,7 @@ std::deque<std::string> unit_log(const std::string& data, const std::string& ser
     std::sort(names.begin(), names.end());
     for (const std::string& n : names) {
         std::string text;
-        if (!read_file(path_join(dir, n), text))
+        if (!read_file(path_join(dir, n), text, kRecordMax))
             continue;
         for (const std::string& l : lines_of(text)) {
             out.push_back(l);

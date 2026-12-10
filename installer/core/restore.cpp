@@ -467,7 +467,7 @@ Flow::Step Flow::r3_fastboot(Fastboot& fb, const Orientation& o)
         std::string data;
         const StockModel* m = rows();
         const StockRelock* b = m ? m->relock_row("boot") : nullptr;
-        if (!b || !read_file(io_.dev_boot_stock, data) || data.size() != b->bytes || file_md5(data) != b->md5)
+        if (!b || !read_file(io_.dev_boot_stock, data, b->bytes) || data.size() != b->bytes || file_md5(data) != b->md5)
             return stop("dev_boot", "The file is not this model's stock boot image.");
         FbReply c = fb.getvar("current-slot");
         FbReply u = c.ok() && slot_index(c.text) == o.f() ? fb.getvar("slot-unbootable:" + o.f_slot()) : FbReply();

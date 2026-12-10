@@ -51,11 +51,11 @@ std::string whole_lines(const std::string& text)
     return cut == std::string::npos ? "" : text.substr(0, cut + 1);
 }
 
-bool file_lines(const std::string& path, std::vector<std::string>& out)
+bool file_lines(const std::string& path, std::vector<std::string>& out, uint64_t max)
 {
     std::string text;
     out.clear();
-    if (!read_file(path, text))
+    if (!read_file(path, text, max))
         return path_missing(path);
     out = lines_of(text.compare(0, 3, "\xef\xbb\xbf") == 0 ? text.substr(3) : text);
     return true;
@@ -208,10 +208,11 @@ bool holds_other(const std::string& folder, const std::string& key, std::string*
     if (unread)
         unread->clear();
     const char* const files[] = {kJournalFile, "parts.txt", "unit.txt"};
+    const uint64_t caps[] = {kRecordMax, kRecordMax, kReadMax};
     std::vector<std::string>* const outs[] = {&journal, &parts, &unit};
     for (size_t i = 0; i < std::size(files); i++) {
         std::string path = path_join(folder, files[i]);
-        if (!file_lines(path, *outs[i])) {
+        if (!file_lines(path, *outs[i], caps[i])) {
             if (unread)
                 *unread = list_dir(folder, names) ? path : folder;
             return true;
@@ -272,7 +273,7 @@ bool Journal::open(const std::string& path, std::string& why, bool write)
     broken_ = false;
     std::string text, bad;
     parse("", bad);
-    if (!read_file(path, text)) {
+    if (!read_file(path, text, kRecordMax)) {
         if (file_exists(path)) {
             why = "cannot read " + path;
             return false;
@@ -487,7 +488,7 @@ bool Journal::load_copy(const std::string& folder, const std::string& key, std::
         return false;
     }
     std::string text, bad, from = path_join(folder, kJournalFile);
-    if (!read_file(from, text)) {
+    if (!read_file(from, text, kRecordMax)) {
         why = std::string("no ") + kJournalFile + " in " + folder;
         return false;
     }

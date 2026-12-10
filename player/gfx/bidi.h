@@ -29,6 +29,7 @@ bool bidi_ignorable(uint32_t cp);
 bool bidi_plain(std::string_view s, Dir base);
 std::vector<std::string_view> bidi_pieces(std::string_view s);
 BidiPara bidi_para(std::string_view s, Dir base);
-std::vector<BidiRun> bidi_runs(const BidiPara& p, size_t b, size_t e);
+void bidi_runs(const BidiPara& p, size_t b, size_t e, std::vector<BidiRun>& out, std::vector<int8_t>& lv,
+               std::vector<int>& map);
 
 }

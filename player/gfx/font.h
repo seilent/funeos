@@ -30,6 +30,7 @@ constexpr int kGlyphCap = 24;
 constexpr int kPressGlyphCap = 48;
 constexpr int kQuietMs = 500;
 constexpr int kGlyphTiltMax = 15;
+constexpr size_t kRunReserve = 64;
 constexpr int kFaceTopMille = 1809, kFaceBottomMille = 1049;
 
 constexpr int face_rows(int px) { return (kFaceTopMille * px + 999) / 1000 + (kFaceBottomMille * px + 999) / 1000 + 1; }
@@ -231,6 +232,8 @@ public:
     std::shared_ptr<const TextLayout> layout(const TextStyle& st, std::string_view s, Dir d, int keep = 1);
     GlyphRun run(const TextStyle& st, const TextLayout& l, size_t b, size_t e);
     GlyphRun run(const TextStyle& st, std::string_view s, Dir d);
+    void run_into(GlyphRun& out, const TextStyle& st, const TextLayout& l, size_t b, size_t e);
+    void run_into(GlyphRun& out, const TextStyle& st, std::string_view s, Dir d);
     VerticalLine vertical(const TextStyle& st, std::string_view s, int max64, int pitch64);
     int span64(const TextStyle& st, const TextLayout& l, size_t b, size_t e);
     bool prefix64(const TextStyle& st, const TextLayout& l, TextPrefix& p);
@@ -424,6 +427,7 @@ private:
     void drop_hb();
     int place(const TextStyle& st, const TextLayout& l, const std::vector<int>& order,
               std::vector<std::pair<int, int>>& at, std::vector<std::pair<int, int>>* starts = nullptr);
+    void visual_order(const TextLayout& l, size_t b, size_t e);
     Face& face(int i);
     bool bounds(Face& f, int gid, int& x0, int& y0, int& x1, int& y1);
     void composite_box(Face& f, int gid, int& x0, int& y0, int& x1, int& y1);
@@ -548,6 +552,13 @@ private:
     bool runs_ = false, sets_ = true;
     uint32_t straight_ = 0, set_glyphs_ = 0;
     std::vector<uint8_t> mask_;
+    std::vector<int> order_;
+    std::vector<std::pair<int, int>> at_, starts_;
+    std::vector<uint32_t> unit_;
+    std::vector<BidiRun> bidi_out_;
+    std::vector<int8_t> bidi_lv_;
+    std::vector<int> bidi_map_;
+    std::unique_ptr<GlyphRun> text_run_;
 };
 
 }

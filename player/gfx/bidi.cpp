@@ -9,7 +9,7 @@
 namespace fd {
 
 static_assert(std::is_same_v<FriBidiChar, uint32_t> && std::is_same_v<FriBidiCharType, uint32_t> &&
-              std::is_same_v<FriBidiLevel, int8_t>);
+              std::is_same_v<FriBidiLevel, int8_t> && std::is_same_v<FriBidiStrIndex, int>);
 
 uint32_t bidi_first_strong(std::string_view s, Dir& d)
 {
@@ -122,25 +122,26 @@ BidiPara bidi_para(std::string_view s, Dir base)
     return p;
 }
 
-std::vector<BidiRun> bidi_runs(const BidiPara& p, size_t b, size_t e)
+void bidi_runs(const BidiPara& p, size_t b, size_t e, std::vector<BidiRun>& out, std::vector<int8_t>& lv,
+               std::vector<int>& map)
 {
-    std::vector<BidiRun> out;
+    out.clear();
     if (p.cp.empty())
-        return out;
+        return;
     auto last = p.at.end() - 1;
     size_t i0 = std::lower_bound(p.at.begin(), last, b) - p.at.begin();
     size_t i1 = std::lower_bound(p.at.begin(), last, e) - p.at.begin();
     if (i1 <= i0)
-        return out;
+        return;
     FriBidiStrIndex n = (FriBidiStrIndex)(i1 - i0);
-    std::vector<FriBidiLevel> lv(p.level.begin() + i0, p.level.begin() + i1);
-    std::vector<FriBidiStrIndex> map(n);
+    lv.assign(p.level.begin() + i0, p.level.begin() + i1);
+    map.resize((size_t)n);
     for (FriBidiStrIndex i = 0; i < n; i++)
         map[i] = i;
     FriBidiParType dir = p.base & 1 ? FRIBIDI_PAR_RTL : FRIBIDI_PAR_LTR;
     if (!fribidi_reorder_line(0, p.type.data() + i0, n, 0, dir, lv.data(), nullptr, map.data())) {
         out.push_back({p.at[i0], p.at[i1], p.base});
-        return out;
+        return;
     }
     for (FriBidiStrIndex v = 0; v < n;) {
         FriBidiLevel l = lv[map[v]];
@@ -152,7 +153,6 @@ std::vector<BidiRun> bidi_runs(const BidiPara& p, size_t b, size_t e)
         out.push_back({p.at[lo], p.at[hi], (uint8_t)l});
         v = w;
     }
-    return out;
 }
 
 }

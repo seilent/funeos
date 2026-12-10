@@ -245,10 +245,18 @@ bool table_hash(int fd, uint64_t& h)
 
 }
 
-Fonts::Fonts()
+Fonts::Fonts() : text_run_(std::make_unique<GlyphRun>())
 {
     plain_.cap = board::kMem.glyphs;
     scaled_.cap = board::kMem.glyphs_scaled;
+    order_.reserve(kRunReserve);
+    at_.reserve(kRunReserve);
+    starts_.reserve(kRunReserve);
+    unit_.reserve(kRunReserve);
+    bidi_out_.reserve(kRunReserve);
+    bidi_lv_.reserve(kRunReserve);
+    bidi_map_.reserve(kRunReserve);
+    text_run_->g.reserve(kRunReserve);
 }
 
 Fonts::~Fonts()
@@ -1571,7 +1579,7 @@ int Fonts::width64(const TextStyle& st, const char* s)
 {
     if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto)) {
         std::shared_ptr<const TextLayout> l = find_layout(st, s, Dir::Auto, band_, 0);
-        return run(st, *l, 0, l->text.size()).width64;
+        return span64(st, *l, 0, l->text.size());
     }
     int pen = 0, prev_face = -1, prev_gid = 0;
     while (*s) {
@@ -1678,7 +1686,8 @@ bool Fonts::line_box(const TextStyle& st, const char* s, int x64, int baseline, 
 {
     if (!runs_ || printable(s) || bidi_plain(s, Dir::Auto))
         return raster_box(st, s, x64, baseline, 0, box);
-    GlyphRun r = run(st, s, Dir::Auto);
+    run_into(*text_run_, st, s, Dir::Auto);
+    const GlyphRun& r = *text_run_;
     if (r.is_plain)
         return raster_box(r.st, r.plain.c_str(), x64, baseline, 0, box);
     box = {};
@@ -1729,8 +1738,10 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
     if (draws_)
         draws_->push_back({x64, baseline, width64(st, s), st.px, c.clip()});
 #endif
-    if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto))
-        return draw(c, run(st, s, Dir::Auto), x64, baseline, rgb, a);
+    if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto)) {
+        run_into(*text_run_, st, s, Dir::Auto);
+        return draw(c, *text_run_, x64, baseline, rgb, a);
+    }
     prof::Scope ps(prof::Glyph);
     bool hold = th_.joinable() && (budget_ >= 0 || band_) && a > 0 && !printable(s);
     bool merge = a > 0;
@@ -1791,8 +1802,10 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
     if (draws_)
         draws_->push_back({x64, baseline, width64(st, s), st.px, c.clip()});
 #endif
-    if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto))
-        return draw(c, run(st, s, Dir::Auto), x64, baseline, rgb, a, z);
+    if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto)) {
+        run_into(*text_run_, st, s, Dir::Auto);
+        return draw(c, *text_run_, x64, baseline, rgb, a, z);
+    }
     prof::Scope ps(prof::Glyph);
     bool hold = th_.joinable() && (budget_ >= 0 || band_) && a > 0 && !printable(s);
     bool merge = a > 0;

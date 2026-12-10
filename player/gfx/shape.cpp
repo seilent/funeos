@@ -29,21 +29,6 @@ size_t first_at(const TextLayout& l, size_t byte)
                     l.g.begin());
 }
 
-std::vector<int> visual_order(const TextLayout& l, size_t b, size_t e)
-{
-    std::vector<int> order;
-    for (const BidiRun& br : bidi_runs(l.para, b, e)) {
-        size_t lo = first_at(l, br.b), hi = first_at(l, br.e);
-        if (br.level & 1)
-            for (size_t k = hi; k > lo; k--)
-                order.push_back((int)k - 1);
-        else
-            for (size_t k = lo; k < hi; k++)
-                order.push_back((int)k);
-    }
-    return order;
-}
-
 enum Orient : uint8_t { kTurn, kUp, kUpOrTurn };
 
 struct OrientRange {
@@ -394,6 +379,21 @@ std::shared_ptr<const TextLayout> Fonts::layout(const TextStyle& st, std::string
     return find_layout(st, s, d, false, keep);
 }
 
+void Fonts::visual_order(const TextLayout& l, size_t b, size_t e)
+{
+    order_.clear();
+    bidi_runs(l.para, b, e, bidi_out_, bidi_lv_, bidi_map_);
+    for (const BidiRun& br : bidi_out_) {
+        size_t lo = first_at(l, br.b), hi = first_at(l, br.e);
+        if (br.level & 1)
+            for (size_t k = hi; k > lo; k--)
+                order_.push_back((int)k - 1);
+        else
+            for (size_t k = lo; k < hi; k++)
+                order_.push_back((int)k);
+    }
+}
+
 int Fonts::place(const TextStyle& st, const TextLayout& l, const std::vector<int>& order,
                  std::vector<std::pair<int, int>>& at, std::vector<std::pair<int, int>>* starts)
 {
@@ -404,9 +404,9 @@ int Fonts::place(const TextStyle& st, const TextLayout& l, const std::vector<int
         return 0;
     auto span = std::minmax_element(order.begin(), order.end());
     size_t lo = (size_t)*span.first, hi = (size_t)*span.second;
-    std::vector<uint32_t> unit(hi - lo + 1);
+    unit_.assign(hi - lo + 1, 0);
     for (size_t i = lo + 1; i <= hi; i++)
-        unit[i - lo] = l.g[i].byte == l.g[i - 1].byte || l.g[i].adv == 0 ? unit[i - 1 - lo] : unit[i - 1 - lo] + 1;
+        unit_[i - lo] = l.g[i].byte == l.g[i - 1].byte || l.g[i].adv == 0 ? unit_[i - 1 - lo] : unit_[i - 1 - lo] + 1;
     int pen = 0, track = 0;
     for (size_t k = 0; k < order.size(); k++) {
         const TextLayout::G& g = l.g[(size_t)order[k]];
@@ -414,7 +414,7 @@ int Fonts::place(const TextStyle& st, const TextLayout& l, const std::vector<int
         int u = upem_at(f, st.px);
         if (k > 0) {
             const TextLayout::G& q = l.g[(size_t)order[k - 1]];
-            if (unit[(size_t)order[k] - lo] != unit[(size_t)order[k - 1] - lo] && !(f.joined && q.face == g.face))
+            if (unit_[(size_t)order[k] - lo] != unit_[(size_t)order[k - 1] - lo] && !(f.joined && q.face == g.face))
                 track += st.track64;
             if (!f.ranged && owner_of(q.face) == owner_of(g.face) && !(g.level & 1) && order[k] == order[k - 1] + 1)
                 pen += scale64(stbtt_GetGlyphKernAdvance(f.info, (int)q.gid, (int)g.gid), st.px, u);
@@ -439,8 +439,8 @@ int Fonts::place(const TextStyle& st, const TextLayout& l, const std::vector<int
 
 int Fonts::span64(const TextStyle& st, const TextLayout& l, size_t b, size_t e)
 {
-    std::vector<std::pair<int, int>> at;
-    return place(st, l, visual_order(l, b, e), at);
+    visual_order(l, b, e);
+    return place(st, l, order_, at_);
 }
 
 bool Fonts::prefix64(const TextStyle& st, const TextLayout& l, TextPrefix& p)
@@ -451,14 +451,13 @@ bool Fonts::prefix64(const TextStyle& st, const TextLayout& l, TextPrefix& p)
     for (int v : l.para.level)
         if (v != (int)l.para.base)
             return false;
-    std::vector<int> order = visual_order(l, 0, l.text.size());
-    std::vector<std::pair<int, int>> at, starts;
-    place(st, l, order, at, &starts);
+    visual_order(l, 0, l.text.size());
+    place(st, l, order_, at_, &starts_);
     p.g.resize(l.g.size());
-    for (size_t k = 0; k < order.size(); k++) {
-        size_t i = (size_t)order[k];
+    for (size_t k = 0; k < order_.size(); k++) {
+        size_t i = (size_t)order_[k];
         const Face& f = face(l.g[i].face);
-        p.g[i] = {at[k].first, at[k].first + at[k].second, starts[k].first, starts[k].second,
+        p.g[i] = {at_[k].first, at_[k].first + at_[k].second, starts_[k].first, starts_[k].second,
                   f.ranged || upem_at(f, st.px) != f.upem_raw};
     }
     p.rtl = l.para.base & 1;
@@ -481,19 +480,22 @@ bool TextPrefix::span64(const TextLayout& l, size_t b, size_t e, int& w) const
     return true;
 }
 
-GlyphRun Fonts::run(const TextStyle& st, const TextLayout& l, size_t b, size_t e)
+void Fonts::run_into(GlyphRun& r, const TextStyle& st, const TextLayout& l, size_t b, size_t e)
 {
-    GlyphRun r;
     r.st = st;
+    r.plain.clear();
+    r.is_plain = false;
+    r.g.clear();
+    r.up = r.down = r.ink_top64 = r.ink_bottom64 = r.ink_right64 = 0;
+    r.ranged = false;
     r.complete = l.complete;
-    std::vector<int> order = visual_order(l, b, e);
-    std::vector<std::pair<int, int>> at;
-    r.width64 = place(st, l, order, at);
-    r.g.reserve(order.size());
-    for (size_t k = 0; k < order.size(); k++) {
-        const TextLayout::G& g = l.g[(size_t)order[k]];
+    visual_order(l, b, e);
+    r.width64 = place(st, l, order_, at_);
+    r.g.reserve(order_.size());
+    for (size_t k = 0; k < order_.size(); k++) {
+        const TextLayout::G& g = l.g[(size_t)order_[k]];
         Face& f = face(g.face);
-        GlyphRun::G o{g.face, g.gid, at[k].first, 0, 0, g.byte};
+        GlyphRun::G o{g.face, g.gid, at_[k].first, 0, 0, g.byte};
         int u = upem_at(f, st.px);
         if (f.ranged) {
             o.dx64 = rpx64(g.dx, st.px, u);
@@ -510,13 +512,26 @@ GlyphRun Fonts::run(const TextStyle& st, const TextLayout& l, size_t b, size_t e
         r.down = std::max(r.down, (f.bottom * st.px + u - 1) / u + 1 + drop);
         r.g.push_back(o);
     }
+}
+
+GlyphRun Fonts::run(const TextStyle& st, const TextLayout& l, size_t b, size_t e)
+{
+    GlyphRun r;
+    run_into(r, st, l, b, e);
     return r;
+}
+
+void Fonts::run_into(GlyphRun& r, const TextStyle& st, std::string_view s, Dir d)
+{
+    std::shared_ptr<const TextLayout> l = find_layout(st, s, d, band_, 1);
+    run_into(r, st, *l, 0, l->text.size());
 }
 
 GlyphRun Fonts::run(const TextStyle& st, std::string_view s, Dir d)
 {
-    std::shared_ptr<const TextLayout> l = find_layout(st, s, d, band_, 1);
-    return run(st, *l, 0, l->text.size());
+    GlyphRun r;
+    run_into(r, st, s, d);
+    return r;
 }
 
 bool Fonts::ink_rows(const GlyphRun& r, int& top, int& bottom)

@@ -1,0 +1,54 @@
+With High Speed off, l2cap_move_channel_rsp, l2cap_move_channel_confirm and l2cap_move_channel_confirm_rsp take a
+Move command no further, as l2cap_move_channel_req already does: the two responses are dropped, and the confirm gets
+a Command Reject. Before, a peer's unsolicited Move Channel Response naming our channel reached l2cap_move_continue,
+which clears the channel timer, or l2cap_move_fail by the peer's own ident, and a Move Channel Confirmation Response
+cleared the timer too. A channel held for its security check then stayed until the ACL dropped: five of them filled
+bluetoothd's listen backlog and shut every phone out of A2DP and AVRCP, and the same clear held an SDP child in
+BT_CONFIG with no authentication.
+
+CVE: none
+Upstream: none for this check; mainline e7b02296fb40, "Bluetooth: Remove BT_HS", removes these handlers with High
+ Speed, so there all four Move commands get a Command Reject as unknown
+Taken from: none, our own fix, written beside the V1 and R1 form, whose name and number are not final
+Dropped: none
+Changes: our own fix. This tree tests enable_hs (l2cap_core.c:5232, :5259, :5304), the module parameter
+ l2cap_move_channel_req tests (:5014), where 4.4 tests conn->local_fixed_chan & L2CAP_FC_A2MP. Each gate sits after
+ the handler's length check and BT_DBG. The signalling switch keeps each handler's return (:5452, :5456, :5460): 0
+ drops a response with no reply, and -EINVAL answers the confirm with a Command Reject, as the request is answered.
+ With High Speed off nothing here starts a move: l2cap_move_start runs only from the BT_CHANNEL_POLICY option, which
+ enable_hs off refuses (l2cap_sock.c:736, the call at :761), and the AMP physical link confirm (amp.c:399) needs an
+ AMP controller, so no legitimate Move response or confirm arrives.
+Needs: none
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -5229,6 +5229,9 @@
+ 
+ 	BT_DBG("icid 0x%4.4x, result 0x%4.4x", icid, result);
+ 
++	if (!enable_hs)
++		return 0;
++
+ 	if (result == L2CAP_MR_SUCCESS || result == L2CAP_MR_PEND)
+ 		l2cap_move_continue(conn, icid, result);
+ 	else
+@@ -5253,6 +5256,9 @@
+ 
+ 	BT_DBG("icid 0x%4.4x, result 0x%4.4x", icid, result);
+ 
++	if (!enable_hs)
++		return -EINVAL;
++
+ 	chan = l2cap_get_chan_by_dcid(conn, icid);
+ 	if (!chan) {
+ 		/* Spec requires a response even if the icid was not found */
+@@ -5295,6 +5301,9 @@
+ 
+ 	BT_DBG("icid 0x%4.4x", icid);
+ 
++	if (!enable_hs)
++		return 0;
++
+ 	chan = l2cap_get_chan_by_scid(conn, icid);
+ 	if (!chan)
+ 		return 0;

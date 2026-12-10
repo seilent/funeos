@@ -1280,6 +1280,7 @@ recovery() {
         { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
+        card_close 30
         bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "stopped" \
             "recovery does not start" "$a" ${b:+"$b"} ${c:+"$c"}
         quit "recovery does not start"
@@ -1525,6 +1526,7 @@ gate_msg() {
     { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
+    card_close 30
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "start failed" "$2" "$a" \
         ${b:+"$b"} ${c:+"$c"}
     return 1
@@ -1642,6 +1644,7 @@ to_rec() {
     local i=0 rc=0 l2="$2" e="$4"
     if ! put_n 0; then
         say "$1, runs not reset"
+        card_close 30
         a105_msg "$l2" "hold volume down at power on" "then pick BOOT ANDROID"
         quit "$3" off
     fi
@@ -1675,9 +1678,11 @@ to_rec() {
     fi
     if [ $rc = 3 ]; then
         say "$1, crash net, no boot try left"
+        card_close 30
         a105_msg "$l2" "android starts at the next power on"
     else
         say "$1, crash net, recovery not written"
+        card_close 30
         a105_msg "$l2" "hold volume down at power on" "then pick BOOT ANDROID"
     fi
     quit "$3" off
@@ -1737,6 +1742,7 @@ crash_dead() {
 $(fix_words)
 EOF
     echo $blv 2> /dev/null > "$bl"
+    card_close 30
     if [ $fam = mt8590 ] && [ -n "$dlm" ]; then
         dlm_watch "${3:-start failed}" ${2:+"$2"}
     else
@@ -2827,6 +2833,7 @@ settle() {
         return 0
     fi
     echo $blv 2> /dev/null > "$bl"
+    card_close 30
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "start failed" \
         "data repair failed"
     quit "data dir not settled" off

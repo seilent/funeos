@@ -897,8 +897,8 @@ PageCase held_case(const Frame& f, int i, int end, const Tgt& t, const FrameSour
 constexpr int kMixRects = 16, kMixCovers = 4;
 
 struct PanPair {
-    int menu = -1, qp = -1, ring = -1, end = -1, cut = -1, nfill = 0, bad = -1;
-    LayerRef ml, ql, rl, cl;
+    int menu = -1, qp = -1, ring = -1, end = -1, cut = -1, mark = -1, nfill = 0, bad = -1;
+    LayerRef ml, ql, rl, cl, kl;
     const Rect* fills = nullptr;
     const char* why = nullptr;
 };
@@ -1767,6 +1767,9 @@ bool plan_pan(const Frame& f, const Tgt& t, const FrameSources& src, int first, 
             p.cl = l;
         } else if (l.fmt != LayerFmt::Mip || !l.mip) {
             return miss(i, "not a mip level");
+        } else if (l.over && p.mark < 0) {
+            p.mark = i;
+            p.kl = l;
         } else if (q.xf == o.xf && p.ring < 0) {
             p.ring = i;
             p.rl = l;
@@ -1802,7 +1805,8 @@ void pan_draw(const Frame& f, const PanPair& p, Tgt& t, FrameScratch& sc)
         sc.mip = std::make_unique<MipScratch>();
     mip_pan(*p.ql.mip, ink, t.s, q.xf.projection(), mip_alpha<LiveF>(q.a), form(q), q.level, m.xf.projection(),
             mip_alpha<LiveF>(m.a), form(m), m.level, f.ground, *sc.mip, r ? *p.rl.mip : MipLayer{},
-            r ? mip_alpha<LiveF>(r->a) : 0, p.ring > p.qp, p.cut >= 0 ? *p.cl.mip : MipLayer{}, p.fills, p.nfill);
+            r ? mip_alpha<LiveF>(r->a) : 0, p.ring > p.qp, p.cut >= 0 ? *p.cl.mip : MipLayer{}, p.fills, p.nfill,
+            p.mark >= 0 ? *p.kl.mip : MipLayer{}, p.mark >= 0 ? mip_alpha<LiveF>(f.ops[p.mark].a) : 0);
 }
 
 void cover_rows(const Op& o, const LayerRef& l, Rect clip, int h, FrameScratch& sc, Plan& pl)

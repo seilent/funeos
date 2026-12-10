@@ -3649,6 +3649,7 @@ private:
     int mark_alpha(fx t) const;
     Rect watermark_rect() const;
     void pan_ring();
+    void pan_mark();
     bool ring_current(Rect rr, bool lit) const;
     Rect pan_qp() const;
     void pan_press_pick(bool front, int64_t now);
@@ -3831,7 +3832,6 @@ private:
         GlSrc src[2];
         int x0 = 0, y0 = 0;
     };
-    Rect gpu_hole(int level) const;
     bool mark_tex(MarkTex& mt);
     static int64_t mark_write(const MarkTex& mt, uint32_t* const* dst, int n, int stride);
     bool gpu_mark();
@@ -3898,7 +3898,6 @@ private:
     bool prebuild_runs() const;
     bool menu_due() const;
     bool menu_wait() const;
-    int menu_side_a() const;
     bool menu_warm_due() const;
     void menu_warm(int64_t now);
     uint32_t warm_blocks(int64_t now, bool np, bool page, int64_t cost);
@@ -5212,11 +5211,14 @@ private:
     uint32_t warm_tracks_ = 0;
     int warm_line_ = -2;
     std::function<int64_t()> warm_clock_;
-    MipLevel qp1_, menu1_;
+    MipLevel qp1_, menu1_, mark1_;
     MipBlocks menu0_, qp0_;
     MipScratch mip_sc_;
-    MipLayer lq_, lm_, lr_;
-    Layer ring_{0, 0};
+    MipLayer lq_, lm_, lr_, lk_;
+    Layer ring_{0, 0}, mark_{0, 0};
+    Rect mark_at_{};
+    uint32_t mark_built_ = 0;
+    bool mark_ok_ = false;
     Rect ring_at_{};
     bool ring_built_ = false, ring_lit_ = false;
     Layer np_ring_{0, 0}, np_ticks_{0, 0}, np_status_{0, 0}, np_art_{0, 0};

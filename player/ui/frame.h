@@ -183,6 +183,7 @@ struct LayerRef {
     const CoverRuns* runs = nullptr;
     bool dither = false, second = false, flat = false;
     LayerBind bind = LayerBind::None;
+    bool over = false;
 };
 
 struct InkCols {

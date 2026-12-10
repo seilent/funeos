@@ -128,7 +128,8 @@ template <class F = LiveF, class L = LiveL>
 void mip_pan(const MipLayerT<MipT<F>>& qp, const MipLayerT<MipT<F>>& menu, const SurfaceT<F, L>& dst,
              const Projection& pq, int qa, MipForm qf, int ql, const Projection& pm, int ma, MipForm mf, int ml,
              uint32_t ground, MipScratch& sc, const MipLayerT<MipT<F>>& ring = {}, int ra = 0, bool ring_over = true,
-             const MipLayerT<MipT<F>>& cut = {}, const Rect* fills = nullptr, int nfill = 0);
+             const MipLayerT<MipT<F>>& cut = {}, const Rect* fills = nullptr, int nfill = 0,
+             const MipLayerT<MipT<F>>& mark = {}, int ka = 0);
 template <class F = LiveF, class L = LiveL>
 int mip_sprite(const MipLayerT<MipT<F>>& l, const Projection& pr, MipForm form, int level, MipScratch& sc,
                SpriteT<F, L>& out, int from = 0, int to = INT_MAX);

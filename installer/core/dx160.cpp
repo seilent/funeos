@@ -728,10 +728,9 @@ bool Flow::dx_bind(const Seen& s, Step& w)
     if (!bound_ && !bind(dx_.key, w))
         return false;
     std::string base = base_folder();
-    if (!base.empty() && holds_other(base, key_)) {
-        io_.log.line("dx160 " + base + " holds the backup of another player");
-        w = told(Outcome::Stopped, "folder", fill(kA30OtherFolder, {base, upper_first(io_.ui.other_folder(true))}),
-                 state_name());
+    std::string bad;
+    if (!base.empty() && holds_other(base, key_, &bad)) {
+        w = told(Outcome::Stopped, "folder", refusal(base, kA30OtherFolder, "dx160 ", bad), state_name());
         return false;
     }
     if (!begin(s, "", w))
@@ -872,9 +871,9 @@ bool Flow::dx_asks(Adb* a, Step& w)
             w = dx_exit(stop("folder", fill(kFolderNoPath, {c.folder, upper_first(io_.ui.other_folder(true))})));
             return false;
         }
-        if (!chosen.empty() && holds_other(chosen, key_)) {
-            io_.log.line("dx160 " + chosen + " holds the backup of another player");
-            w = dx_exit(stop("folder", fill(kA30OtherFolder, {chosen, upper_first(io_.ui.other_folder(true))})));
+        std::string bad;
+        if (!chosen.empty() && holds_other(chosen, key_, &bad)) {
+            w = dx_exit(stop("folder", refusal(chosen, kA30OtherFolder, "dx160 ", bad)));
             return false;
         }
         if (!chosen.empty() && chosen != absolute_path(folder_)) {

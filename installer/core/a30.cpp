@@ -1582,11 +1582,10 @@ bool Flow::a30_labels(Step& w)
 bool Flow::a30_folder(Step& w)
 {
     std::string base = base_folder();
-    if (!holds_other(base, key_))
+    std::string bad;
+    if (!holds_other(base, key_, &bad))
         return true;
-    io_.log.line(base + " holds the backup of another player");
-    w = told(Outcome::Stopped, "folder", fill(kA30OtherFolder, {base, upper_first(io_.ui.other_folder(true))}),
-             state_name());
+    w = told(Outcome::Stopped, "folder", refusal(base, kA30OtherFolder, "", bad), state_name());
     return false;
 }
 

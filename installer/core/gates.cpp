@@ -204,6 +204,8 @@ const char* const kFolderOther = "{0} holds the backup of another player. {1}.";
 const char* const kFolderSaveFailed = "{0} could not be saved. Free space on that drive, or {1}.";
 const char* const kFolderSaveDenied =
     "{0} could not be saved: the installer cannot limit that folder to your account. {1}.";
+const char* const kFolderUnread = "{0} cannot be read. {1}.";
+const char* const kFolderOffline = "{0} cannot be read. Connect the drive it is on, then try again, or {1}.";
 const char* const kA30NoSetFirst =
     "No complete backup of this player's Sony firmware was found. Nothing was written. {0}.";
 const char* const kA30SetBadFirst = "The backup in {0} cannot restore this player ({1}). Nothing was written. {2}.";

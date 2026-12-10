@@ -1369,6 +1369,15 @@ std::string Flow::base_folder() const
     return !io_.folder.empty() && !other_set_ ? io_.folder : !j_.folder().empty() ? j_.folder() : default_folder(key_);
 }
 
+std::string Flow::refusal(const std::string& folder, const char* held, const std::string& tag, const std::string& bad)
+{
+    std::string other = io_.ui.other_folder(true);
+    io_.log.line(tag + (bad.empty() ? folder + " holds the backup of another player" : "cannot read " + bad));
+    if (bad.empty())
+        return fill(held, {folder, upper_first(other)});
+    return bad == folder ? fill(kFolderOffline, {bad, other}) : fill(kFolderUnread, {bad, upper_first(other)});
+}
+
 void Flow::settle()
 {
     std::string base = base_folder();
@@ -1679,7 +1688,10 @@ Flow::Step Flow::dispatch(const Seen& s)
         if (serial.empty())
             return fail(no_serial_text(s.dev));
         bool restore = want_ == "r1" || want_ == "r2" || want_ == "r3" || want_ == "ra";
-        if (restore && !other_set_ && !io_.folder.empty() && holds_other(io_.folder, serial)) {
+        std::string bad;
+        if (restore && !other_set_ && !io_.folder.empty() && holds_other(io_.folder, serial, &bad)) {
+            if (!bad.empty())
+                return told(Outcome::Stopped, "folder", refusal(io_.folder, kA30OtherFolder, "", bad), state_name());
             other_set_ = true;
             io_.log.line(kSetLog + io_.folder, true);
         }
@@ -1690,11 +1702,8 @@ Flow::Step Flow::dispatch(const Seen& s)
                 return w;
         }
         std::string base = base_folder();
-        if (!base.empty() && holds_other(base, key_)) {
-            io_.log.line(base + " holds the backup of another player");
-            return told(Outcome::Stopped, "folder",
-                        fill(kA30OtherFolder, {base, upper_first(io_.ui.other_folder(true))}), state_name());
-        }
+        if (!base.empty() && holds_other(base, key_, &bad))
+            return told(Outcome::Stopped, "folder", refusal(base, kA30OtherFolder, "", bad), state_name());
         Step w;
         if (!begin(s, fmode, w))
             return unstarted(s, fmode);
@@ -1832,10 +1841,9 @@ Flow::Step Flow::stock_step(const Seen& s)
         std::string chosen = c.folder.empty() ? "" : absolute_path(c.folder);
         if (!c.folder.empty() && chosen.empty())
             return stop("folder", fill(kFolderNoPath, {c.folder, upper_first(io_.ui.other_folder(true))}));
-        if (!chosen.empty() && holds_other(chosen, key_)) {
-            io_.log.line(chosen + " holds the backup of another player");
-            return stop("folder", fill(kFolderOther, {chosen, upper_first(io_.ui.other_folder(true))}));
-        }
+        std::string bad;
+        if (!chosen.empty() && holds_other(chosen, key_, &bad))
+            return stop("folder", refusal(chosen, kFolderOther, "", bad));
         if (!chosen.empty() && chosen != absolute_path(folder_)) {
             folder_ = chosen;
             j_.set_folder(folder_);

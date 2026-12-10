@@ -202,13 +202,19 @@ std::string default_folder(const std::string& serial)
 #endif
 }
 
-bool holds_other(const std::string& folder, const std::string& key)
+bool holds_other(const std::string& folder, const std::string& key, std::string* unread)
 {
-    std::vector<std::string> journal, parts, unit;
+    std::vector<std::string> journal, parts, unit, names;
+    std::string path = path_join(folder, "unit.txt");
+    if (unread)
+        unread->clear();
     file_lines(path_join(folder, kJournalFile), journal);
     file_lines(path_join(folder, "parts.txt"), parts);
-    if (!file_lines(path_join(folder, "unit.txt"), unit))
+    if (!file_lines(path, unit)) {
+        if (unread)
+            *unread = list_dir(folder, names) ? path : folder;
         return true;
+    }
     bool a30 = key.rfind(kA30Prefix, 0) == 0;
     return names_other(journal, "unit", key) || names_other(parts, "serial", key) || names_other(unit, "key", key) ||
            (a30 ? names_other(unit, "cid", key.substr(strlen(kA30Prefix)))
@@ -458,9 +464,9 @@ bool Journal::copy() const
     if (folder_.empty())
         return false;
     bool refused = false;
-    std::string why;
-    if (holds_other(folder_, unit_))
-        why = "it holds the backup of another player";
+    std::string why, bad;
+    if (holds_other(folder_, unit_, &bad))
+        why = bad.empty() ? "it holds the backup of another player" : "cannot read " + bad;
     else if (!make_dirs(folder_, true, folder_ == default_folder(unit_) ? Found::Own : Found::Keep, &refused))
         why = refused ? "cannot make the folder owner only" : "cannot make the folder";
     else if (!write_file(path_join(folder_, kJournalFile), text(), true))

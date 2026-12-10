@@ -207,6 +207,12 @@ public:
         (void)now;
         return false;
     }
+    virtual bool page_moving(int64_t now) const
+    {
+        (void)now;
+        return false;
+    }
+    virtual bool tile_rows() const { return false; }
     virtual void hold_presses(int64_t now) { pane().hold_presses(now); }
     virtual bool presses_rest(int64_t now) const { return pane().presses().rest(now); }
     virtual int64_t press_due(int64_t now) const { return pane().press_due(now); }
@@ -215,10 +221,15 @@ public:
     virtual void reset_presses() { pane().reset_presses(); }
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
-    bool rest_busy(int64_t now) const
+    bool rest_busy(int64_t now)
     {
-        return in_motion(now) || in_motion(drawn_at_) || !presses_rest(now) || pane().glow_live(now);
+        const ListView& p = pane();
+        bool press = p.focus_moving(now) || p.focus_moving(drawn_at_) || p.press_stale(now) ||
+                     p.press_stale(drawn_at_) || p.glow_live(now) || !presses_rest(now) || pressing(now) ||
+                     pressing(drawn_at_);
+        return p.moving() || page_moving(now) || page_moving(drawn_at_) || (press && !press_served(now));
     }
+    virtual bool press_served(int64_t now);
     bool content_due(int64_t now) const
     {
         (void)now;
@@ -322,10 +333,9 @@ public:
     }
     ListView& pane() override { return panes_[pivot_]; }
     const ListView& pane() const override { return panes_[pivot_]; }
-    bool in_motion(int64_t now) const override
-    {
-        return DetailPage::in_motion(now) || motion_.active(now) || chrome_.moving(now);
-    }
+    bool page_moving(int64_t now) const override { return motion_.active(now) || chrome_.moving(now); }
+    bool tile_rows() const override { return pivot_ == 0; }
+    bool press_served(int64_t now) override;
     int pivot() const { return pivot_; }
     bool rows_local() const override { return pivot_ == 1; }
     void set_pivot(int p);
@@ -703,7 +713,7 @@ public:
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
-    bool in_motion(int64_t now) const override { return DetailPage::in_motion(now) || chrome_.moving(now); }
+    bool page_moving(int64_t now) const override { return chrome_.moving(now); }
     bool rest_busy(int64_t now)
     {
         const ListView& p = pane();
@@ -711,7 +721,7 @@ public:
                      p.press_stale(drawn_at_) || !p.presses().rest(now) || p.glow_live(now);
         return p.scroll().moving() || p.dragging() || (press && !press_served(now));
     }
-    bool press_served(int64_t now);
+    bool press_served(int64_t now) override;
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;

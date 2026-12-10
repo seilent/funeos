@@ -37423,6 +37423,11 @@ UsbDacPage* App::rest_usb(PageId id)
     return id == PageId::UsbDac && usb_dac_page_.pivot() == UsbDacPage::Settings ? &usb_dac_page_ : nullptr;
 }
 
+BtPage* App::rest_bt(PageId id)
+{
+    return id == PageId::Bt && bt_page_.pivot() == BtPage::Settings ? &bt_page_ : nullptr;
+}
+
 EqPane* App::rest_pane(PageId id)
 {
     if (id == PageId::Eq)
@@ -46583,6 +46588,8 @@ void App::page_rest(int64_t now)
             move(&settings_);
         else if (UsbDacPage* u = rest_usb(id))
             move(u);
+        else if (BtPage* b = rest_bt(id))
+            move(b);
         rest_art(id);
     } else if (rest_arrive_) {
         rest_art(rest_id_);
@@ -46651,6 +46658,8 @@ void App::rest_bind(PageId id, size_t depth, uint64_t key)
         rest_look_ = {settings_.rest_row(), settings_.focus_row(), 0};
     else if (UsbDacPage* u = rest_usb(id))
         rest_look_ = {u->rest_row(), u->focus_row(), 0};
+    else if (BtPage* b = rest_bt(id))
+        rest_look_ = {b->rest_row(), b->focus_row(), 0};
 }
 
 void App::rest_arrive(PageId id, int64_t now)
@@ -46791,7 +46800,8 @@ Painted App::rest_render(Canvas& c, PageId pg, const RestLook& look, int step, b
     ListView* l = rest_list(pg);
     SettingsPage* s = pg == PageId::Settings ? &settings_ : nullptr;
     UsbDacPage* u = rest_usb(pg);
-    int was = l ? l->rest_row() : s ? s->rest_row() : u ? u->rest_row() : -1,
+    BtPage* b = rest_bt(pg);
+    int was = l ? l->rest_row() : s ? s->rest_row() : u ? u->rest_row() : b ? b->rest_row() : -1,
         hid = l ? l->hide_title : s ? s->hide_whole : -1;
     if (l) {
         l->set_rest_row(look.rest);
@@ -46806,6 +46816,8 @@ Painted App::rest_render(Canvas& c, PageId pg, const RestLook& look, int step, b
     }
     if (u)
         u->set_rest_row(look.rest);
+    if (b)
+        b->set_rest_row(look.rest);
     with_row_page(pg, [&](auto& v) { v.set_rest_step(step, up, lit, hide); });
     bool owed = false, moving = move_.live();
     uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
@@ -46845,6 +46857,8 @@ Painted App::rest_render(Canvas& c, PageId pg, const RestLook& look, int step, b
     }
     if (u)
         u->set_rest_row(was);
+    if (b)
+        b->set_rest_row(was);
     with_row_page(pg, [&](auto& v) { v.set_rest_step(-1, false, false, -1); });
     owed = owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
     return owed ? Painted::Owed : Painted::Done;
@@ -46902,9 +46916,7 @@ bool App::page_gate() const
            (press_from_ == PressFrom::None || press_from_ == PressFrom::Page);
 }
 
-bool App::rest_gate() const { return page_gate() && !touch_down_; }
-
-bool App::rest_draws(int64_t now) { return rest_gate() && !list_wait_ && !rest_moving(top(), now); }
+bool App::rest_draws(int64_t now) { return page_gate() && !list_wait_ && !rest_moving(top(), now); }
 
 bool App::rest_stale() const
 {
@@ -47088,10 +47100,12 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         HeldRows owed;
         if (hub_page(id))
             hub_at(id).press_rows(now, owed);
-        else if (id == PageId::Queue)
-            queue_.press_rows(now, owed);
-        else if (id == PageId::AlbumCol)
-            albcol_.press_rows(now, owed);
+        else if (DetailPage* d = rest_detail(id))
+            d->press_rows(now, owed);
+        else if (id == PageId::Wifi)
+            wifi_page_.press_rows(now, owed);
+        else if (id == PageId::Bt)
+            bt_page_.press_rows(now, owed);
         else if (id == PageId::Settings)
             settings_.press_rows(now, owed);
         else
@@ -47148,7 +47162,35 @@ ListView* App::press_list(PageId id)
 {
     if (hub_page(id))
         return &hub_at(id).pane();
-    return id == PageId::Queue ? &queue_.pane() : id == PageId::AlbumCol ? &albcol_.pane() : nullptr;
+    if (DetailPage* d = rest_detail(id))
+        return d->tile_rows() ? nullptr : &d->pane();
+    return id == PageId::Wifi ? &wifi_page_.list() : id == PageId::Bt ? bt_page_.press_list() : nullptr;
+}
+
+DetailPage* App::rest_detail(PageId id)
+{
+    switch (id) {
+    case PageId::Queue:
+        return &queue_;
+    case PageId::AlbumCol:
+        return &albcol_;
+    case PageId::Artist:
+        return &artist_;
+    case PageId::Album:
+        return &album_;
+    case PageId::History:
+        return &history_;
+    case PageId::Playlists:
+        return &playlists_;
+    case PageId::List:
+        return &list_page_;
+    case PageId::Stream:
+        return &stream_page_;
+    case PageId::Apps:
+        return &apps_page_;
+    default:
+        return nullptr;
+    }
 }
 
 Rect App::press_body(PageId id)
@@ -47156,9 +47198,11 @@ Rect App::press_body(PageId id)
     Rect b;
     if (with_row_page(id, [&](auto& v) { b = v.body(); }))
         return b;
+    if (DetailPage* d = rest_detail(id))
+        return d->body();
     return hub_page(id)              ? Hub::content_area()
-           : id == PageId::Queue    ? queue_.body()
-           : id == PageId::AlbumCol ? albcol_.body()
+           : id == PageId::Wifi     ? wifi_page_.body()
+           : id == PageId::Bt       ? bt_page_.body()
            : id == PageId::Settings ? settings_.body()
                                     : Rect{};
 }
@@ -47222,6 +47266,8 @@ int press_count(const EqPane& e) { return e.row_count(); }
 int press_count(const LedPage& e) { return e.row_count(); }
 
 int press_count(const UsbDacPage& e) { return e.row_count(); }
+
+int press_count(const BtPage& e) { return e.row_count(); }
 
 }
 
@@ -47743,10 +47789,12 @@ void App::press_drew(PageId id, int64_t now)
         return;
     if (hub_page(id))
         hub_at(id).rows_rest(now);
-    else if (id == PageId::AlbumCol)
-        albcol_.rows_rest(now);
-    else
-        queue_.rows_rest(now);
+    else if (DetailPage* d = rest_detail(id))
+        d->rows_rest(now);
+    else if (id == PageId::Wifi)
+        wifi_page_.rows_rest(now);
+    else if (id == PageId::Bt)
+        bt_page_.rows_rest(now);
     int rows[8], n = press_rows_in(*v, now, v->rest_row(), rows);
     for (int i = 0; i < n; i++)
         v->glow(rows[i], now);

@@ -599,6 +599,25 @@ void ListView::arm_glow(int row, int64_t now)
     glow_.down(row, now);
 }
 
+bool ListView::presses_on_items(int64_t now) const
+{
+    int n = m_ ? m_->count() : 0;
+    const PressSlots& ps = presses();
+    if ((ps.on.item >= 0 && ps.on.item % 4) || (ps.back.item >= 0 && ps.back.item % 4))
+        return false;
+    auto item = [&](int row) {
+        for (const Row& s : slots_)
+            if (s.index == row && s.gen == gen_)
+                return s.kind == Row::Item;
+        return false;
+    };
+    for (int r : {focus_row(), focus_moving(now) ? prev_row() : -1, rest_row(), glow_.key(), back_glow_.key(),
+                  ps.on.item < 0 ? -1 : ps.on.item / 4, ps.back.item < 0 ? -1 : ps.back.item / 4})
+        if (r >= 0 && (r >= n || !item(r)))
+            return false;
+    return true;
+}
+
 Row& ListView::slot(int row)
 {
     for (Row& r : slots_)

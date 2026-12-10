@@ -642,6 +642,7 @@ void WifiPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     c.set_clip(kScreen);
     drawn_off_ = list_.offset();
     drawn_at_ = now;
+    rows_rest(now);
     dirty_ = retry_ || moving;
 }
 
@@ -696,6 +697,8 @@ Rect WifiPage::update(Canvas& c, int64_t now)
     page_ground(c, area, ui_scheme());
     draw_content(c, now, false);
     draw_thumb(c, t);
+    if (content)
+        rows_rest(now);
     c.set_clip(keep);
     thumb_ = t;
     drawn_at_ = now;

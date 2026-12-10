@@ -54,7 +54,7 @@ public:
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
-    bool in_motion(int64_t now) const override { return DetailPage::in_motion(now) || chrome_.moving(now); }
+    bool page_moving(int64_t now) const override { return chrome_.moving(now); }
     bool on_now_playing() const { return list_.focus_row() == 0; }
     const Playlist* focused() const;
 
@@ -96,7 +96,7 @@ public:
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
-    bool in_motion(int64_t now) const override { return DetailPage::in_motion(now) || chrome_.moving(now); }
+    bool page_moving(int64_t now) const override { return chrome_.moving(now); }
     bool row_target(uint32_t& row, uint32_t& track) const;
 
 protected:
@@ -171,10 +171,7 @@ public:
     }
     ListView& pane() override { return panes_[pivot_]; }
     const ListView& pane() const override { return panes_[pivot_]; }
-    bool in_motion(int64_t now) const override
-    {
-        return DetailPage::in_motion(now) || motion_.active(now) || chrome_.moving(now);
-    }
+    bool page_moving(int64_t now) const override { return motion_.active(now) || chrome_.moving(now); }
     bool idle(int64_t now) const override { return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now); }
     bool still(int64_t now) const override
     {

@@ -324,7 +324,18 @@ bool DetailPage::idle(int64_t now) const
 bool DetailPage::in_motion(int64_t now) const
 {
     const ListView& p = pane();
-    return p.moving() || p.animating(now) || p.animating(drawn_at_) || p.glow_moving(now) || pressing(now);
+    return p.moving() || p.animating(now) || p.animating(drawn_at_) || p.glow_moving(now) || pressing(now) ||
+           page_moving(now);
+}
+
+bool DetailPage::press_served(int64_t now)
+{
+    ListView& p = pane();
+    int rr = p.ring_row();
+    if (tile_rows() || (rr >= 0 && p.row_lit(rr, now) > 0) || pressing(now) || pressing(drawn_at_) ||
+        (!presses_rest(now) && p.presses().rest(now)))
+        return false;
+    return p.presses_on_items(now);
 }
 
 bool DetailPage::still(int64_t now) const
@@ -688,6 +699,8 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
             retry_ = true;
     }
 }
+
+bool ArtistPage::press_served(int64_t now) { return !rings_.on && DetailPage::press_served(now); }
 
 void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
@@ -2150,19 +2163,7 @@ void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cover
     }
 }
 
-bool QueuePage::press_served(int64_t now)
-{
-    ListView& p = pane();
-    int n = p.model() ? p.model()->count() : 0;
-    const PressSlots& ps = p.presses();
-    if ((ps.on.item >= 0 && ps.on.item % 4) || (ps.back.item >= 0 && ps.back.item % 4))
-        return false;
-    for (int r : {p.focus_row(), p.focus_moving(now) ? p.prev_row() : -1, p.rest_row(), p.glow_at(0).key(),
-                  p.glow_at(1).key(), ps.on.item < 0 ? -1 : ps.on.item / 4, ps.back.item < 0 ? -1 : ps.back.item / 4})
-        if (r >= 0 && (r >= n || p.slot(r).kind != Row::Item))
-            return false;
-    return status_.empty();
-}
+bool QueuePage::press_served(int64_t now) { return status_.empty() && DetailPage::press_served(now); }
 
 void QueuePage::draw_count(Canvas& c)
 {

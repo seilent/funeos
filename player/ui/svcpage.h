@@ -203,6 +203,11 @@ public:
         DetailPage::hold_presses(now);
     }
     bool presses_rest(int64_t now) const override { return rings_.rest(now) && DetailPage::presses_rest(now); }
+    bool press_served(int64_t now) override
+    {
+        (void)now;
+        return false;
+    }
     void reset_presses() override
     {
         rings_.reset();
@@ -216,10 +221,7 @@ public:
     void set_bottom(fx b) override;
     ListView& pane() override { return panes_[pivot_]; }
     const ListView& pane() const override { return panes_[pivot_]; }
-    bool in_motion(int64_t now) const override
-    {
-        return DetailPage::in_motion(now) || motion_.active(now) || chrome_.moving(now);
-    }
+    bool page_moving(int64_t now) const override { return motion_.active(now) || chrome_.moving(now); }
     bool idle(int64_t now) const override
     {
         return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now);

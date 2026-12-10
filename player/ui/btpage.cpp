@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 
+#include "../lib/util.h"
 #include "accent.h"
 #include "prefs.h"
 #include "size.h"
@@ -401,7 +402,7 @@ void BtPage::move_setting(int to, int64_t now)
         std::swap(glow_, back_glow_);
         back_glow_.fade(now);
         glow_.down(settings_focus(), now);
-        dirty_ = true;
+        press_dirty_ = true;
     }
 }
 
@@ -444,8 +445,8 @@ void BtPage::cancel_touch()
     phone_press_.drop();
     list_.cancel();
     phones_list_.cancel();
-    dirty_ = glow_.off() || dirty_;
-    dirty_ = back_glow_.off() || dirty_;
+    press_dirty_ = glow_.off() || press_dirty_;
+    press_dirty_ = back_glow_.off() || press_dirty_;
     key_glow_ = false;
     eq_.cancel_touch();
 }
@@ -790,16 +791,90 @@ BtPage::Act BtPage::settings_act(int row) const { return row == settings_rows() 
 
 void BtPage::draw_settings(Canvas& c, int64_t now)
 {
-    int n = settings_rows(), f = settings_focus();
-    fx m = settings_mix_.at(now);
+    int n = settings_rows();
     for (int i = 0; i < n; i++) {
-        int top = px(tok::page_contentTop + i * sz().settingsPitch);
-        bool codec = i == n - 1;
-        fx mix = i == f ? m : i == settings_prev_ ? kOne - m : 0;
+        if (rest_ && i == hide_whole_)
+            continue;
         PressGlow* g = rest_ ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
-        if (!draw_settings_row(c, fonts_, role::pageRowTitle, codec ? "codec" : "bluetooth",
-                               codec ? codec_ : audio_ ? "on" : "off", top, mix, {}, false, g, now))
+        if (!draw_settings_row(c, fonts_, role::pageRowTitle, settings_title(i), settings_value(i), row_px(i),
+                               settings_mix(i, now), {}, false, g, now))
             retry_ = true;
+    }
+}
+
+fx BtPage::settings_mix(int row, int64_t now) const
+{
+    if (rest_)
+        return row == step_row_ ? (step_up_ ? kOne : 0) : row == rest_row_ ? kOne : 0;
+    fx m = settings_mix_.at(now);
+    return row == settings_focus() ? m : row == settings_prev_ ? kOne - m : 0;
+}
+
+int BtPage::row_px(int i) const { return px(tok::page_contentTop + i * sz().settingsPitch); }
+
+Rect BtPage::row_rect(int i, int pad) const
+{
+    if (i < 0 || i >= settings_rows())
+        return {};
+    return Rect{0, row_px(i) - pad, kPortraitW, row_px(i + 1) + pad}.intersect(kScreen);
+}
+
+uint64_t BtPage::row_stamp(int i) const { return stamp_mix({hash64(settings_title(i)), hash64(settings_value(i))}); }
+
+void BtPage::row_parts(int i, int top, SettingsParts& p, const LineBox& box) const
+{
+    p = settings_row_parts(fonts_, role::pageRowTitle, settings_title(i), settings_value(i), top, row_px(i + 1), {},
+                           false, false, box);
+}
+
+bool BtPage::press_served(int64_t now) const
+{
+    int n = settings_rows();
+    for (int r : {settings_focus(), focus_moving(now) ? settings_prev_ : -1, rest_row_, glow_.key(), back_glow_.key()})
+        if (r >= n)
+            return false;
+    return true;
+}
+
+void BtPage::settings_touch(HeldRows& out, int64_t now) const
+{
+    int pad = std::max(glow_.reach(), back_glow_.reach());
+    for (int r : {settings_focus(), focus_moving(now) ? settings_prev_ : -1, glow_.key(), back_glow_.key()})
+        held_add(out, row_rect(r, pad));
+}
+
+void BtPage::mark(int64_t now)
+{
+    rows_drawn_.clear();
+    if (pivot_ == Settings)
+        settings_touch(rows_drawn_, now);
+    else if (ListView* l = press_list())
+        l->touch_rows(rows_drawn_, now);
+}
+
+void BtPage::rows_rest(int64_t now)
+{
+    if (pivot_ == Settings) {
+        press_dirty_ = false;
+        if (glow_.key() >= 0 && !glow_.live(now))
+            glow_.clear();
+        if (back_glow_.key() >= 0 && !back_glow_.live(now))
+            back_glow_.clear();
+        glow_.mark_end(now);
+        back_glow_.mark_end(now);
+    }
+    mark(now);
+}
+
+void BtPage::press_rows(int64_t now, HeldRows& out)
+{
+    if (pivot_ == Settings) {
+        HeldRows drawn;
+        settings_touch(drawn, now);
+        held_owe(rows_drawn_, drawn, content_rect(), out);
+    } else if (ListView* l = press_list()) {
+        HeldRows drawn = rows_drawn_;
+        l->owe_rows(drawn, content_rect(), out, now);
     }
 }
 
@@ -920,12 +995,15 @@ void BtPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     drawn_off_ = list_offset();
     drawn_at_ = now;
     eq_.drawn();
+    mark(now);
+    press_dirty_ = false;
     dirty_ = retry_ || moving;
 }
 
 bool BtPage::animating(int64_t now) const
 {
-    if (dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || glow_.moving(now) || back_glow_.moving(now))
+    if (dirty_ || press_dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || glow_.moving(now) ||
+        back_glow_.moving(now))
         return true;
     if ((pivot_ == Settings && !settings_mix_.done(now)) || now - ring_pulse_ < ms_of(tok::motion_pulse_t4) ||
         (pivot_ == Pairing && press_.stale(now)) || (pivot_ == Phone && phone_.active && phone_press_.stale(now)))
@@ -960,7 +1038,7 @@ void BtPage::key_down(int64_t now)
     else if (pivot_ == Settings) {
         glow_.down(settings_focus(), now);
         key_glow_ = true;
-        dirty_ = true;
+        press_dirty_ = true;
     }
 }
 
@@ -979,6 +1057,31 @@ bool BtPage::idle(int64_t now) const
     return !list_.moving() && !list_.pressed() && !phones_list_.moving() && !phones_list_.pressed() && !touch_down_ &&
            !motion_.active(now) && !chrome_.moving(now) &&
            (pivot_ != Eq || (eq_.settled() && !eq_.animating(now, drawn_at_)));
+}
+
+bool BtPage::rest_busy(int64_t now)
+{
+    ListView* l = press_list();
+    int64_t pulse = ms_of(tok::motion_pulse_t4);
+    bool page = motion_.active(now) || motion_.active(drawn_at_) || chrome_.moving(now) || chrome_.moving(drawn_at_) ||
+                now - ring_pulse_ < pulse || drawn_at_ - ring_pulse_ < pulse;
+    bool other = !press_.rest(now) || !phone_press_.rest(now) || phone_glow_.live(now) || eq_.press_live(now);
+    if (pivot_ == Settings) {
+        bool press = press_stale(now) || focus_moving(now) || focus_moving(drawn_at_) || glow_.live(now) ||
+                     back_glow_.live(now);
+        return page || other || !list_.presses().rest(now) || !phones_list_.presses().rest(now) ||
+               list_.glow_live(now) || phones_list_.glow_live(now) || (press && !press_served(now));
+    }
+    other = other || glow_.live(now) || back_glow_.live(now);
+    if (!l)
+        return in_motion(now) || in_motion(drawn_at_) || !presses_rest(now) || other || list_.glow_live(now) ||
+               phones_list_.glow_live(now);
+    const ListView& o = l == &list_ ? phones_list_ : list_;
+    bool press = l->focus_moving(now) || l->focus_moving(drawn_at_) || l->press_stale(now) ||
+                 l->press_stale(drawn_at_) || !l->presses().rest(now) || l->glow_live(now);
+    return page || (pivot_ == Phone && phone_.active && (phone_press_.stale(now) || phone_press_.stale(drawn_at_))) ||
+           other || !o.presses().rest(now) || o.glow_live(now) || l->moving() || l->offset() != drawn_off_ ||
+           (press && !l->presses_on_items(now));
 }
 
 bool BtPage::in_motion(int64_t now) const
@@ -1045,7 +1148,7 @@ int64_t BtPage::wake_at(int64_t now) const
 
 Rect BtPage::update(Canvas& c, int64_t now)
 {
-    if (dirty_ || motion_.active(now) || chrome_.moving(now) || (pivot_ == Eq && eq_.dirty())) {
+    if (dirty_ || press_dirty_ || motion_.active(now) || chrome_.moving(now) || (pivot_ == Eq && eq_.dirty())) {
         render(c, now, 0, false);
         return kScreen;
     }
@@ -1064,6 +1167,8 @@ Rect BtPage::update(Canvas& c, int64_t now)
     page_ground(c, area, ui_scheme());
     draw_content(c, now, false);
     draw_thumb(c, t);
+    if (content)
+        mark(now);
     c.set_clip(keep);
     thumb_ = t;
     drawn_at_ = now;
@@ -1143,7 +1248,6 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             list_.move(d, now);
         else if (pivot_ == Settings)
             move_setting(std::clamp(settings_focus() + d, 0, settings_rows() - 1), now);
-        dirty_ = true;
         return Act::None;
     }
     case Ev::KnobSelect:
@@ -1177,10 +1281,10 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         touch_phones_ = pivot_ == Phone && !blocked && !phones_.v.empty() && e.y >= phones_top();
         touch_block_ = false;
         was_phone_ = pivot_ == Phone ? phone_focus_ : -1;
-        dirty_ = glow_.off() || dirty_;
+        press_dirty_ = glow_.off() || press_dirty_;
         if (pivot_ == Settings && !blocked && settings_hit(e.x, e.y) >= 0) {
             glow_.down(settings_hit(e.x, e.y), now);
-            dirty_ = true;
+            press_dirty_ = true;
         }
         if (touch_phones_) {
             int wr = phones_list_.focus_row(), wc = phones_list_.focus_col();
@@ -1206,7 +1310,7 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             press_.slop_cancel(now);
             phone_press_.slop_cancel(now, true);
             touch_block_ = false;
-            dirty_ = glow_.off() || dirty_;
+            press_dirty_ = glow_.off() || press_dirty_;
         }
         return Act::None;
     case Ev::TouchUp: {
@@ -1216,14 +1320,14 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         if (touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             if (glow_.key() >= 0) {
                 glow_.idle_up(now);
-                dirty_ = true;
+                press_dirty_ = true;
             }
             press_.tap(now);
             phone_press_.tap(now);
         } else {
             press_.slop_cancel(now);
             phone_press_.slop_cancel(now, true);
-            dirty_ = glow_.off() || dirty_;
+            press_dirty_ = glow_.off() || press_dirty_;
         }
         touch_block_ = false;
         if (touch_list_) {
@@ -1268,7 +1372,7 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             ring_action();
         } else if (pivot_ == Settings && settings_hit(x, y) >= 0) {
             move_setting(settings_hit(x, y), now);
-            dirty_ = true;
+            press_dirty_ = true;
             Act a = settings_act(settings_focus_);
             if (a != Act::None)
                 glow_.off();

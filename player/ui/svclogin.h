@@ -51,7 +51,12 @@ public:
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
-    bool in_motion(int64_t now) const override { return DetailPage::in_motion(now) || chrome_.moving(now); }
+    bool page_moving(int64_t now) const override { return chrome_.moving(now); }
+    bool press_served(int64_t now) override
+    {
+        (void)now;
+        return false;
+    }
     void tick(int64_t now);
     bool idle(int64_t now) const override { return DetailPage::idle(now) && !chrome_.moving(now); }
     DrawMark draw_mark() const

@@ -100,11 +100,41 @@ public:
     bool step(int64_t now);
     bool animating(int64_t now) const;
     bool stale(int64_t now) const { return animating(now) || animating(drawn_at_); }
-    bool rest_busy(int64_t now) const
+    bool rest_busy(int64_t now);
+    ListView* press_list() { return pivot_ == Phone ? &phones_list_ : pivot_ == Headphones ? &list_ : nullptr; }
+    Rect body() const { return content_rect(); }
+    void rows_rest(int64_t now);
+    void press_rows(int64_t now, HeldRows& out);
+    bool press_stale(int64_t now) const { return press_dirty_ || glow_.moving(now) || back_glow_.moving(now); }
+    bool press_served(int64_t now) const;
+    bool focus_moving(int64_t now) const { return !settings_mix_.done(now); }
+    int focus_col() const { return 0; }
+    int prev_row() const { return settings_prev_; }
+    int rest_row() const { return rest_row_; }
+    void set_rest_row(int row) { rest_row_ = row; }
+    PressGlow& glow_at(int k) { return k ? back_glow_ : glow_; }
+    bool lit_on(int row, int64_t now) const
     {
-        return in_motion(now) || in_motion(drawn_at_) || !presses_rest(now) || glow_.live(now) ||
-               back_glow_.live(now) || phone_glow_.live(now) || list_.glow_live(now) || phones_list_.glow_live(now) ||
-               eq_.press_live(now);
+        (void)row;
+        (void)now;
+        return false;
+    }
+    fx row_alpha(int row, int64_t now, fx focused, fx other) const
+    {
+        return fx_lerp(other, focused, settings_mix(row, now));
+    }
+    Rect row_rect(int i, int pad) const;
+    int row_px(int i) const;
+    int row_count() const { return settings_rows(); }
+    uint32_t gen() const { return 0; }
+    uint64_t row_stamp(int i) const;
+    void row_parts(int i, int top, SettingsParts& p, const LineBox& box = {}) const;
+    void set_rest_step(int row, bool up, bool lit, int hide)
+    {
+        (void)lit;
+        step_row_ = row;
+        step_up_ = up;
+        hide_whole_ = hide;
     }
     bool list_lit(int64_t now) const
     {
@@ -204,7 +234,7 @@ public:
     std::string hint() const;
     std::string pairing_state(int64_t now) const;
     bool bond_pending() const;
-    int focus_row() const { return list_.focus_row(); }
+    int focus_row() const { return pivot_ == Settings ? settings_focus() : list_.focus_row(); }
     EqPane& eq_pane() { return eq_; }
     const EqPane& eq_pane() const { return eq_; }
     DrawMark draw_mark() const { return {thumb_, fade_, drawn_at_, 0, drawn_off_, drawn_secs_, dirty_, retry_}; }
@@ -254,6 +284,11 @@ private:
     void draw_settings(Canvas& c, int64_t now);
     int settings_hit(fx x, fx y) const;
     int settings_rows() const { return m_.role == BtRole::Headphones ? 2 : 1; }
+    std::string settings_title(int i) const { return i == settings_rows() - 1 ? "codec" : "bluetooth"; }
+    std::string settings_value(int i) const { return i == settings_rows() - 1 ? codec_ : audio_ ? "on" : "off"; }
+    fx settings_mix(int row, int64_t now) const;
+    void settings_touch(HeldRows& out, int64_t now) const;
+    void mark(int64_t now);
     Act settings_act(int row) const;
     void draw_motion(Canvas& c, int64_t now);
     void pivot_band(int64_t now);
@@ -295,6 +330,9 @@ private:
     bool dirty_ = true, retry_ = false, jack_first_ = false, no_output_ = false, twin_ = false, rest_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
+    HeldRows rows_drawn_;
+    int rest_row_ = -1, step_row_ = -1, hide_whole_ = -1;
+    bool step_up_ = false, press_dirty_ = false;
     Thumb thumb_, from_thumb_;
     ThumbFade fade_;
     bool touch_down_ = false, touch_list_ = false, touch_phones_ = false, touch_block_ = false;

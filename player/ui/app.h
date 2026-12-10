@@ -3248,6 +3248,7 @@ private:
     ListView* rest_list(PageId id);
     EqPane* rest_pane(PageId id);
     UsbDacPage* rest_usb(PageId id);
+    BtPage* rest_bt(PageId id);
     template <class F> bool with_row_page(PageId id, F&& f)
     {
         switch (id) {
@@ -3267,6 +3268,11 @@ private:
                 f(usb_dac_page_);
             else
                 return false;
+            return true;
+        case PageId::Bt:
+            if (bt_page_.pivot() != BtPage::Settings)
+                return false;
+            f(bt_page_);
             return true;
         default:
             return false;
@@ -5634,6 +5640,7 @@ private:
     bool press_short_ = false;
     Rect press_ring_was_, press_ring_;
     ListView* press_list(PageId id);
+    DetailPage* rest_detail(PageId id);
     Rect press_body(PageId id);
     template <class V> int press_rows_in(V& v, int64_t now, int rest, int* rows);
     bool press_due(PageId id, int64_t now);
@@ -5682,7 +5689,6 @@ private:
     bool rest_stale() const;
     bool page_on() const;
     bool page_gate() const;
-    bool rest_gate() const;
     bool rest_screen() const;
     bool rest_draws(int64_t now);
     bool rest_toast(int64_t now) const { return toast_.moving(now) || toast_drawn_ != toast_.visible(now); }

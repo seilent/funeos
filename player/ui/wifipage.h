@@ -76,9 +76,24 @@ public:
     Rect update(Canvas& c, int64_t now);
     bool step(int64_t now) { return list_.step(now); }
     bool animating(int64_t now) const;
-    bool rest_busy(int64_t now) const
+    bool rest_busy(int64_t now)
     {
-        return in_motion(now) || in_motion(drawn_at_) || !list_.presses().rest(now) || list_.glow_live(now);
+        bool press = list_.focus_moving(now) || list_.focus_moving(drawn_at_) || list_.press_stale(now) ||
+                     list_.press_stale(drawn_at_) || !list_.presses().rest(now) || list_.glow_live(now);
+        return motion_.active(now) || motion_.active(drawn_at_) || chrome_.moving(now) || chrome_.moving(drawn_at_) ||
+               list_.moving() || list_.offset() != drawn_off_ || (press && !press_served(now));
+    }
+    bool press_served(int64_t now) { return list_.presses_on_items(now); }
+    Rect body() const { return content_rect(); }
+    void rows_rest(int64_t now)
+    {
+        rows_drawn_.clear();
+        list_.touch_rows(rows_drawn_, now);
+    }
+    void press_rows(int64_t now, HeldRows& out) const
+    {
+        HeldRows drawn = rows_drawn_;
+        list_.owe_rows(drawn, content_rect(), out, now);
     }
     bool content_due(int64_t now) const
     {
@@ -183,6 +198,7 @@ private:
     bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
+    HeldRows rows_drawn_;
     Thumb thumb_, from_thumb_;
     ThumbFade fade_;
     bool touch_down_ = false, touch_list_ = false;

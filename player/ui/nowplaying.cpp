@@ -665,8 +665,7 @@ void NowPlaying::set_lyrics_mode(bool on)
     if (on == lyrics_mode_)
         return;
     lyrics_mode_ = on;
-    for (Press& p : press_)
-        p.reset();
+    settle_presses();
     line_track_ = kNone;
     slide_at_ = -1;
     title_focus_ = false;
@@ -1427,8 +1426,7 @@ void NowPlaying::set_variant(bool v, int64_t now)
         lyrics_mode_ = false;
         web_src_ = web_track_;
     }
-    for (Press& p : press_)
-        p.reset();
+    settle_presses();
     sync(now);
 }
 
@@ -2488,7 +2486,7 @@ bool NowPlaying::animating(int64_t now) const { return (ticking() && now >= next
 bool NowPlaying::in_motion(int64_t now) const
 {
     Scope scope(Fit::Kept, "np");
-    return !idle_fade_.done(now) || backdrop_fading(now) || pressing(now) || title_glow_.moving(now) ||
+    return !idle_fade_.done(now) || backdrop_fading(now) || press_running(now) || title_glow_.moving(now) ||
            (slide_at_ >= 0 && now - slide_at_ < slide_d_);
 }
 
@@ -2522,6 +2520,14 @@ bool NowPlaying::pressing(int64_t now) const
 {
     for (const Press& p : press_)
         if (p.stale(now))
+            return true;
+    return false;
+}
+
+bool NowPlaying::press_running(int64_t now) const
+{
+    for (const Press& p : press_)
+        if (p.moving(now) || p.due(now) >= 0)
             return true;
     return false;
 }
@@ -3776,12 +3782,6 @@ std::string NowPlaying::drop_key(const Shown& t) const
     Scope scope(Fit::Kept, "np");
     int lift = 0, down = 0, drop = std::max(0, artist_drop(t, &lift, &down));
     return std::to_string(drop) + ',' + std::to_string(lift) + ',' + std::to_string(down);
-}
-
-bool NowPlaying::at_rest(int64_t now) const
-{
-    return !variant_ && !lyrics_shown() && !in_motion(now) && !dim_moving(now) && !art_ramping(now) && !slide_busy() &&
-           !drag_.live && drag_.d == 0 && !slide_held(now) && !backdrop_fading(now) && !title_glow_.moving(now);
 }
 
 bool NowPlaying::interacting(int64_t now) const

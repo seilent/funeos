@@ -272,7 +272,6 @@ public:
     void status_step(int64_t now, bool first = false);
     uint32_t status_ver() const { return status_ver_; }
     int status_alpha() const { return status_a_; }
-    bool at_rest(int64_t now) const;
     bool interacting(int64_t now) const;
     bool by_ops() const { return !variant_ && !lyrics_shown(); }
     int text_ahead() const { return ahead_ ? text_slot_ ^ 1 : -1; }
@@ -828,8 +827,8 @@ public:
     void settle_presses()
     {
         for (Press& p : press_) {
-            p.drop();
-            p.draw(p.end());
+            p.reset();
+            p.draw(0);
         }
     }
     const Press& press(int i) const { return press_[i]; }
@@ -980,6 +979,7 @@ private:
     void press_down(fx x, fx y, int64_t now);
     void release_presses(bool tap, int64_t now);
     bool pressing(int64_t now) const;
+    bool press_running(int64_t now) const;
     Act lyrics_event(const Event& e, int64_t now);
     fx idle_alpha(int64_t now) const { return idle_fade_.at(now); }
     int svc_heart() const

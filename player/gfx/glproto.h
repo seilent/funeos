@@ -10,7 +10,7 @@
 
 namespace fd::glproto {
 
-constexpr uint32_t kProto = 13;
+constexpr uint32_t kProto = 14;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -110,6 +110,7 @@ inline uint32_t egl_fourcc(Role role, uint32_t fourcc)
 struct Span {
     uint32_t id = 0;
     uint16_t y0 = 0, y1 = 0, x0 = 0, x1 = 0;
+    uint32_t lanes = 0xF;
 };
 
 template <int N> struct SpansT {
@@ -224,7 +225,8 @@ template <class InfoOf> bool spans_ok(const unsigned char* t, size_t bytes, Info
         Span s;
         memcpy(&s, t + sizeof n + i * sizeof s, sizeof s);
         BufInfo b = info_of(s.id);
-        if (b.role != Role::Layer || s.y0 >= s.y1 || s.x0 >= s.x1 || s.y1 > b.h || s.x1 > b.w)
+        if (b.role != Role::Layer || s.y0 >= s.y1 || s.x0 >= s.x1 || s.y1 > b.h || s.x1 > b.w || !s.lanes ||
+            (s.lanes & ~0xFu))
             return false;
     }
     return true;
@@ -247,13 +249,13 @@ template <class Out> void rebinds(const GlFrameCmd& c, Out out)
         out(first);
 }
 
-static_assert(kProto == 13 && kGlMaxDraws == 96 && sizeof(GlDraw) == 212 && offsetof(Hello, proto) == 4 &&
+static_assert(kProto == 14 && kGlMaxDraws == 96 && sizeof(GlDraw) == 212 && offsetof(Hello, proto) == 4 &&
                   sizeof(Hello) == 84 && sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 &&
                   sizeof(Done) == 16 && sizeof(Quit) == 4 && kFrameHead == 40 && sizeof(Frame) == 20392 &&
                   sizeof(SpanMsg) == 8 && offsetof(SpanMsg, seq) == 4,
-              "the proto 13 wire layout: a layout change needs a kProto bump");
-static_assert(sizeof(Span) == 12 && offsetof(Span, y0) == 4 && offsetof(Span, y1) == 6 && offsetof(Span, x0) == 8 &&
-                  offsetof(Span, x1) == 10 &&
+              "the proto 14 wire layout: a layout change needs a kProto bump");
+static_assert(sizeof(Span) == 16 && offsetof(Span, y0) == 4 && offsetof(Span, y1) == 6 && offsetof(Span, x0) == 8 &&
+                  offsetof(Span, x1) == 10 && offsetof(Span, lanes) == 12 &&
                   kMsgMax == sizeof(Frame) + (board::kGlUpSpans > 0 ? spans_bytes((uint32_t)board::kGlUpSpans) : 0) &&
                   sizeof(SpanMsg) + kSpansMax <= kMsgMax,
               "the a30 frame tail of upload spans: a layout change needs a kProto bump");

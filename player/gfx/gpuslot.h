@@ -61,6 +61,7 @@ struct SlotDamage {
 
 template <int N> struct SlotSpans {
     Rect sp[kGpuBands];
+    uint8_t lanes[kGpuBands] = {};
     int nsp = 0;
 };
 
@@ -156,7 +157,7 @@ private:
     }
     int pick(const Slot& sl, uint32_t layer, uint32_t version, bool both, bool band, uint32_t done, bool cells) const;
     void span_add(Rec& b, Rect r, int fold);
-    void span_join(Rec& b, Rect r);
+    void span_join(Rec& b, Rect r, uint8_t lanes);
     void span_clear(Rec& b);
     void span_emit(const GlFrameCmd& c, uint32_t seq);
     void span_undrawn(Rec* const* drawn, int nd, int64_t left, int room, uint32_t seq);

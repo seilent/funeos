@@ -679,6 +679,7 @@ constexpr bool kGpuSet =
                                                            std::declval<uint32_t&>())),
                    GpuPost> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_posted_seq()), uint32_t> &&
+    std::is_same_v<decltype(std::declval<const P&>().gpu_flats_idle()), bool> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_land(uint32_t{})), GpuLand> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_lost_gen()), uint32_t> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_stats()), GpuStats> &&

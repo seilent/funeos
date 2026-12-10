@@ -751,7 +751,10 @@ void GlBackend::pin(const uint16_t* keys, int n)
 void GlBackend::warm(Warm owner, const uint16_t* keys, int n)
 {
     std::vector<uint16_t>& w = warm_[(int)owner];
+    bool same = w.size() == (size_t)n && std::equal(w.begin(), w.end(), keys);
     w.assign(keys, keys + n);
+    if (!same)
+        warm_spans();
     if (!up())
         return;
     for (uint16_t k : w)
@@ -769,7 +772,22 @@ bool GlBackend::span_post()
 {
     if constexpr (board::kGlUpSpans > 0) {
         uint32_t seq = 0;
-        return up() && p_->gpu_spans_only(seq) == GpuPost::Posted && seq;
+        if (!up() || p_->gpu_spans_only(seq) != GpuPost::Posted || !seq)
+            return false;
+        if (log_info_on()) {
+            const glproto::Spans& t = table_.tail();
+            int64_t bytes = 0;
+            uint32_t ids[board::kGlUpSpans > 0 ? board::kGlUpSpans : 1];
+            int keys = 0;
+            for (uint32_t i = 0; i < t.n; i++) {
+                const glproto::Span& s = t.s[i];
+                bytes += (int64_t)(s.y1 - s.y0) * (s.x1 - s.x0) * (int64_t)sizeof(uint32_t);
+                if (std::find(ids, ids + keys, s.id) == ids + keys)
+                    ids[keys++] = s.id;
+            }
+            log_info("funeos: gl spans only seq %u: %lld bytes, %d keys\n", seq, (long long)bytes, keys);
+        }
+        return true;
     }
     return false;
 }
@@ -1193,7 +1211,8 @@ void GlBackend::warm_rest(const RestTick& tick)
     spend(up, Spend::Ahead);
     warm_spans();
     if constexpr (board::kGlUpSpans > 0)
-        if (table_.ahead_owed())
+        if (table_.ahead_owed() && !tick.input && !tick.finger &&
+            (!posted_seq_ || (int32_t)(p_->gpu_done_seq() - posted_seq_) >= 0) && p_->gpu_flats_idle())
             span_post();
     if ((up > 0 || rest_gate_) && log_info_on())
         log_info("funeos: gl rest: spent %lld of %lld, owed %d, stood down %s\n", (long long)up, (long long)cap,
@@ -1221,6 +1240,10 @@ void GlBackend::warm_spans()
     if constexpr (board::kGlUpSpans > 0) {
         std::vector<uint16_t> ids;
         union_keys(ids);
+        for (Warm owner : kWarmOrder)
+            for (uint16_t k : warm_[(int)owner])
+                if (std::find(ids.begin(), ids.end(), k) == ids.end())
+                    ids.push_back(k);
         span_ahead(ids.data(), (int)ids.size(), kGpuUpTick);
     }
 }

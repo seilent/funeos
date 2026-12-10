@@ -113,6 +113,17 @@ Rect span_fold(Rect r, int fold)
     return y0 < y1 ? Rect{r.x0, y0, r.x1, y1} : Rect{};
 }
 
+uint8_t span_lanes(Rect r, int fold)
+{
+    if (!fold)
+        return 0xF;
+    uint8_t lanes = 0;
+    for (int lane = 0; lane < 4; lane++)
+        if (std::max(r.y0 - lane * fold + 1, 0) < std::min(r.y1 - lane * fold + 1, fold + 2))
+            lanes |= (uint8_t)(1 << lane);
+    return lanes;
+}
+
 bool span_touch(Rect a, Rect b) { return a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1; }
 
 Rect span_wide(Rect s, int ox, int w)
@@ -131,15 +142,16 @@ int64_t span_gap(Rect a, Rect b)
 
 }
 
-void SlotTable::span_join(Rec& b, Rect r)
+void SlotTable::span_join(Rec& b, Rect r, uint8_t lanes)
 {
     while (!r.empty()) {
         int at = -1;
         for (int i = 0; i < b.nsp && at < 0; i++)
-            if (span_touch(b.sp[i], r))
+            if (b.lanes[i] == lanes && span_touch(b.sp[i], r))
                 at = i;
         if (at < 0 && b.nsp < kGpuBands) {
-            b.sp[b.nsp++] = r;
+            b.sp[b.nsp] = r;
+            b.lanes[b.nsp++] = lanes;
             return;
         }
         if (at < 0) {
@@ -149,16 +161,19 @@ void SlotTable::span_join(Rec& b, Rect r)
                     at = i;
         }
         r = r.unite(b.sp[at]);
+        lanes |= b.lanes[at];
         b.sp[at] = b.sp[--b.nsp];
+        b.lanes[at] = b.lanes[b.nsp];
     }
 }
 
 void SlotTable::span_add(Rec& b, Rect r, int fold)
 {
+    uint8_t lanes = span_lanes(r, fold);
     r = span_fold(r, fold).intersect(Rect{0, 0, b.w, fold ? fold + 2 : b.h});
     if (r.empty())
         return;
-    span_join(b, Rect{r.x0 + b.ox, r.y0 + b.oy, r.x1 + b.ox, r.y1 + b.oy});
+    span_join(b, Rect{r.x0 + b.ox, r.y0 + b.oy, r.x1 + b.ox, r.y1 + b.oy}, lanes);
 }
 
 void SlotTable::span_clear(Rec& b) { b.nsp = 0; }
@@ -180,7 +195,7 @@ void SlotTable::spans(int slot, Rect dirty, const Rect* paid, int fold)
 void SlotTable::span_ring(int slot, int j)
 {
     Rec& b = slots_[slot - 1].b[j];
-    span_join(b, Rect{b.ox, b.oy, b.ox + b.w, b.oy + b.h});
+    span_join(b, Rect{b.ox, b.oy, b.ox + b.w, b.oy + b.h}, 0xF);
 }
 
 void SlotTable::respan(const gp::Span* s, size_t n)
@@ -189,7 +204,7 @@ void SlotTable::respan(const gp::Span* s, size_t n)
         for (Slot& sl : slots_)
             for (int j = 0; j < sl.n; j++)
                 if (sl.b[j].id == s[i].id)
-                    span_join(sl.b[j], Rect{s[i].x0, s[i].y0, s[i].x1, s[i].y1});
+                    span_join(sl.b[j], Rect{s[i].x0, s[i].y0, s[i].x1, s[i].y1}, (uint8_t)s[i].lanes);
 }
 
 void SlotTable::span_emit(const GlFrameCmd& c, uint32_t seq)
@@ -209,22 +224,25 @@ void SlotTable::span_emit(const GlFrameCmd& c, uint32_t seq)
     }
     int room = board::kGlUpSpans - ns - parts;
     int64_t own = 0;
-    auto emit = [&](const Rec& r, Rect s) {
+    auto emit = [&](const Rec& r, Rect s, uint8_t lanes) {
         s = span_wide(s, r.ox, r.w);
         own += (int64_t)(s.y1 - s.y0) * (s.x1 - s.x0) * (int64_t)sizeof(uint32_t);
-        t.s[t.n++] = gp::Span{r.id, (uint16_t)s.y0, (uint16_t)s.y1, (uint16_t)s.x0, (uint16_t)s.x1};
+        t.s[t.n++] = gp::Span{r.id, (uint16_t)s.y0, (uint16_t)s.y1, (uint16_t)s.x0, (uint16_t)s.x1, lanes};
     };
     for (int i = 0; i < ns; i++) {
         Rec& r = *src[i];
         if (r.nsp - 1 <= room) {
             room -= r.nsp - 1;
             for (int k = 0; k < r.nsp; k++)
-                emit(r, r.sp[k]);
+                emit(r, r.sp[k], r.lanes[k]);
         } else {
             Rect hull;
-            for (int k = 0; k < r.nsp; k++)
+            uint8_t lanes = 0;
+            for (int k = 0; k < r.nsp; k++) {
                 hull = hull.unite(r.sp[k]);
-            emit(r, hull);
+                lanes |= r.lanes[k];
+            }
+            emit(r, hull, lanes);
         }
         r.nsp = 0;
     }
@@ -247,7 +265,18 @@ void SlotTable::span_undrawn(Rec* const* drawn, int nd, int64_t left, int room, 
             Rec& r = sl.b[j];
             if (!r.nsp || std::find(drawn, drawn + nd, &r) != drawn + nd)
                 continue;
-            std::sort(r.sp, r.sp + r.nsp, [](const Rect& p, const Rect& q) { return p.y0 < q.y0; });
+            int ix[kGpuBands];
+            Rect sp[kGpuBands];
+            uint8_t ln[kGpuBands];
+            for (int k = 0; k < r.nsp; k++)
+                ix[k] = k;
+            std::sort(ix, ix + r.nsp, [&](int p, int q) { return r.sp[p].y0 < r.sp[q].y0; });
+            for (int k = 0; k < r.nsp; k++) {
+                sp[k] = r.sp[ix[k]];
+                ln[k] = r.lanes[ix[k]];
+            }
+            std::copy(sp, sp + r.nsp, r.sp);
+            std::copy(ln, ln + r.nsp, r.lanes);
             int sent = 0;
             for (; sent < r.nsp && left > 0 && room > 0; sent++) {
                 Rect s = span_wide(r.sp[sent], r.ox, r.w);
@@ -255,7 +284,8 @@ void SlotTable::span_undrawn(Rec* const* drawn, int nd, int64_t left, int room, 
                 int take = (int)std::min<int64_t>(s.y1 - s.y0, left / row);
                 if (take <= 0)
                     break;
-                t.s[t.n++] = gp::Span{r.id, (uint16_t)s.y0, (uint16_t)(s.y0 + take), (uint16_t)s.x0, (uint16_t)s.x1};
+                t.s[t.n++] = gp::Span{r.id, (uint16_t)s.y0, (uint16_t)(s.y0 + take), (uint16_t)s.x0, (uint16_t)s.x1,
+                                      r.lanes[sent]};
                 r.last = seq;
                 left -= take * row;
                 room--;
@@ -265,6 +295,7 @@ void SlotTable::span_undrawn(Rec* const* drawn, int nd, int64_t left, int room, 
                 }
             }
             std::copy(r.sp + sent, r.sp + r.nsp, r.sp);
+            std::copy(r.lanes + sent, r.lanes + r.nsp, r.lanes);
             r.nsp -= sent;
         }
     }

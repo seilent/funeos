@@ -528,7 +528,6 @@ public:
     void masters_ahead(const FrameSources& src, int64_t& budget);
     void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget, bool both = false);
     void pin(const uint16_t* keys, int n);
-    void span_ahead(const uint16_t* keys, int n, int64_t cap);
     bool span_post();
     void pack_near(int key) { pack_hint_ = key; }
     bool snapshot(const Frame& f, const FrameSources& src, int key, uint32_t layer, uint32_t version, Rect damage,
@@ -806,6 +805,7 @@ private:
     void warm_said();
     int sets_owed() const;
     void warm_spans();
+    void span_ahead(const uint16_t* keys, int n, int64_t cap);
     int64_t paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
                   int64_t allowance = -1, bool ahead = false, int64_t room = 0);
     int64_t on_time_room(const Presenter& p) const;

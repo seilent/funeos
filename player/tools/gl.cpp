@@ -492,7 +492,7 @@ struct Gpu {
     EGLContext ctx = nullptr;
     Prog fill, tex, expo, strip, cover, ground, box, scrim, mix, mix2, mix3, mix1, list, mixn[3];
     bool strip_on = true, snap_on = true, mix_probe = false, own_tex = false, no_clear = false, slot_read = false;
-    int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0;
+    int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0, tail_lines = 0;
     GLint max_tex = 0;
     std::vector<double> draw_us;
     int mix_form = 0;
@@ -506,10 +506,16 @@ struct Gpu {
     fd::GlRect scissor{-1, -1, -1, -1};
 };
 
+struct PendSrc {
+    uint32_t id = 0;
+    fd::GlRect r;
+    uint32_t lanes = 0xF;
+};
+
 struct Pend {
     uint32_t seq = 0, target = 0;
     void* sync = nullptr;
-    std::vector<uint32_t> src;
+    std::vector<PendSrc> src;
     bool back = false;
     bool show = true;
     bool slot = false;
@@ -528,6 +534,7 @@ struct Win {
     EGLSurface surf = nullptr;
     Prog copy;
     std::vector<Pend> pend;
+    std::vector<std::vector<PendSrc>> src_free;
     std::vector<Span> spans;
     std::vector<uint32_t> pack;
 };
@@ -1617,18 +1624,23 @@ void finish(Gpu& g, size_t wait)
         if (r != kSatisfied)
             return;
         show(g, p);
+        p.src.clear();
+        w.src_free.push_back(std::move(p.src));
         w.pend.erase(w.pend.begin());
         wait -= wait > 0;
     }
 }
 
-void settle(Gpu& g, uint32_t id)
+void settle(Gpu& g, const Span* s, int n)
 {
     const std::vector<Pend>& pend = win().pend;
     size_t last = 0;
     for (size_t i = 0; i < pend.size(); i++)
-        if (std::find(pend[i].src.begin(), pend[i].src.end(), id) != pend[i].src.end())
-            last = i + 1;
+        for (const PendSrc& q : pend[i].src)
+            for (int k = 0; k < n; k++)
+                if (q.id == s[k].id && (q.lanes & s[k].lanes) && q.r.x0 < s[k].x1 && s[k].x0 < q.r.x1 &&
+                    q.r.y0 < s[k].y1 && s[k].y0 < q.r.y1)
+                    last = i + 1;
     if (last)
         finish(g, last);
 }
@@ -1647,6 +1659,10 @@ void queue(Gpu& g, uint32_t seq, const fd::GlFrameCmd& c, double recv, double is
         return;
     }
     Pend p;
+    if (!win().src_free.empty()) {
+        p.src = std::move(win().src_free.back());
+        win().src_free.pop_back();
+    }
     p.seq = seq;
     p.target = c.target;
     p.sync = sync;
@@ -1658,9 +1674,15 @@ void queue(Gpu& g, uint32_t seq, const fd::GlFrameCmd& c, double recv, double is
     p.rect = c.damage;
     auto it = g.bufs.find(c.target);
     p.show = it != g.bufs.end() && it->second.role == gp::Role::Target;
-    for (uint32_t i = 0; i < c.count; i++)
-        for (int k = 0; k < fd::gl_srcs(c.draws[i].op); k++)
-            p.src.push_back(c.draws[i].src[k]);
+    for (uint32_t i = 0; i < c.count; i++) {
+        const GlDraw& d = c.draws[i];
+        int n = fd::gl_srcs(d.op), lane = n == 1 ? fd::gl_lane(d.fmt) : -1, e = d.filter == GlFilter::Linear;
+        for (int k = 0; k < n; k++) {
+            const fd::GlRect& r = fd::gl_tap(d, k);
+            p.src.push_back(PendSrc{d.src[k], fd::GlRect{r.x0 - e, r.y0 - e, r.x1 + e, r.y1 + e},
+                                    lane >= 0 ? 1u << lane : 0xFu});
+        }
+    }
     win().pend.push_back(std::move(p));
 }
 
@@ -1676,7 +1698,7 @@ void upload(Gpu& g, const unsigned char* t)
         uint32_t id = w.spans[i].id, j = i;
         while (j < n && w.spans[j].id == id)
             j++;
-        settle(g, id);
+        settle(g, w.spans.data() + i, (int)(j - i));
         gl_rebind(g, g.bufs[id], w.spans.data() + i, (int)(j - i));
         finish(g, 0);
         i = j;
@@ -1728,6 +1750,18 @@ template <class F> void frame_tail(const gp::Frame& f, size_t n, F info_of)
     const unsigned char* t = (const unsigned char*)&f + head;
     if (!gp::spans_ok(t, n - head, info_of) || undrawn_bytes(t, &f.cmd) > kSpanCap)
         bad("frame spans", f.type, (ssize_t)n);
+}
+
+void tail_say(Gpu& g, const gp::Frame& f, size_t n, double recv, double issued)
+{
+    if (!kUp || !g.frame_time || g.tail_lines >= kFrameLines)
+        return;
+    uint64_t u = undrawn_bytes((const unsigned char*)&f + frame_head(f, n), &f.cmd);
+    if (!u)
+        return;
+    say("tail seq %u: %llu bytes, issued %.2f ms", f.seq, (unsigned long long)u, (issued - recv) / 1000.0);
+    if (++g.tail_lines == kFrameLines)
+        say("tail: %d frames logged, no more", kFrameLines);
 }
 
 void on_frame(Gpu& g, const gp::Frame& f, size_t n)
@@ -1832,6 +1866,7 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     }
     draw_times_say(g, c);
     double issued = g.frame_time ? mono_us() : 0;
+    tail_say(g, f, n, recv, issued);
     if constexpr (!kNative) {
         queue(g, f.seq, c, recv, issued);
         return;

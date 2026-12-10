@@ -766,6 +766,12 @@ uint32_t GpuDevice::gpu_posted_seq() const
     return gpu_seq_;
 }
 
+bool GpuDevice::gpu_flats_idle() const
+{
+    auto lk = static_cast<const Presenter&>(*this).scan_lock();
+    return flat_.empty();
+}
+
 uint32_t GpuDevice::last_flat_seq() const
 {
     auto lk = static_cast<const Presenter&>(*this).scan_lock();

@@ -13943,6 +13943,7 @@ int main(int argc, char** argv)
         app.set_mount_seq([&library] { return library.mount_seq(); });
     }
     app.set_persist(&persist);
+    app.set_home_record(dirs.data + "/home.bin");
     app.set_log(&ident.log());
     app.set_play_log(&playlog);
     app.set_card_log(&cardlog);

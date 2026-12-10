@@ -27,6 +27,7 @@ constexpr char kPinsMagic[8] = {'F', 'D', 'P', 'I', 'N', 'S', '1', 0};
 constexpr char kLyrOffMagic[8] = {'F', 'D', 'L', 'Y', 'O', 'F', '1', 0};
 constexpr char kBooksMagic[8] = {'F', 'D', 'B', 'O', 'O', 'K', 'S', 0};
 constexpr uint32_t kBooksVersion = 1;
+constexpr char kHomeMagic[8] = {'F', 'D', 'H', 'O', 'M', 'E', '1', 0};
 constexpr int kBackupFormat = 1;
 constexpr int kDataTableVersion = 1;
 constexpr uint64_t kArtBadMagic = 0x31444142454e5546ull;
@@ -114,6 +115,7 @@ constexpr IfaceRow kIfaces[] = {
     FD_IFACE(kLyrOffMagic),
     FD_IFACE(kBooksMagic),
     FD_IFACE(kBooksVersion),
+    FD_IFACE(kHomeMagic),
     FD_IFACE(kBackupFormat),
     FD_IFACE(kDataTableVersion),
     FD_IFACE(kArtBadMagic),

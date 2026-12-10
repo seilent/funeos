@@ -1766,6 +1766,7 @@ public:
     void set_boot_target(std::function<std::string(BootTarget)> f) { boot_target_ = std::move(f); }
 #endif
     void set_persist(Persist* p) { persist_ = p; }
+    void set_home_record(std::string path) { home_record_ = std::move(path); }
     void set_log(ChgLog* l) { log_ = l; }
     void sys_event(const SysEvent& e, int64_t now);
     bool storage_shown() const { return storage_; }
@@ -2604,6 +2605,7 @@ private:
     void apply_eq();
     void cap_jack(int64_t now);
     bool card_mounted() const { return !sys_ || sys_->mounted(); }
+    bool mounted_or_changing() const { return sys_ && (sys_->mounted() || sys_->card_changing()); }
     bool working() const
     {
         return sys_ && sys_->releasing() &&
@@ -6066,7 +6068,8 @@ private:
     bool replacing_ = false;
     StreamSend* stream_send_ = nullptr;
     StreamModel stream_m_;
-    std::string stream_sub_, stream_target_, books_sub_;
+    std::string stream_sub_, stream_target_, books_sub_, home_record_;
+    uint32_t books_seen_ = 0;
     StreamKeys keys_on_;
     std::string keys_done_;
     int64_t keys_at_ = -1;

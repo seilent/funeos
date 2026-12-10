@@ -70,6 +70,28 @@ int home_rank(const char* name)
     return n;
 }
 
+std::vector<uint8_t> home_encode(uint32_t books)
+{
+    std::vector<uint8_t> b(kHomeMagic, kHomeMagic + 8);
+    b.resize(16);
+    memcpy(b.data() + 8, &books, 4);
+    uint32_t crc = crc32(b.data(), 12);
+    memcpy(b.data() + 12, &crc, 4);
+    return b;
+}
+
+bool home_decode(const std::vector<uint8_t>& b, uint32_t& books)
+{
+    uint32_t crc;
+    if (b.size() != 16 || memcmp(b.data(), kHomeMagic, 8) != 0)
+        return false;
+    memcpy(&crc, b.data() + 12, 4);
+    if (crc != crc32(b.data(), 12))
+        return false;
+    memcpy(&books, b.data() + 8, 4);
+    return true;
+}
+
 struct RowCase {
     PageId id;
     Case c;
@@ -557,6 +579,14 @@ void App::start(int64_t now)
     nav_.set_order(prefs().nav_order);
     np_.set_nav(prefs().nav_bar);
     fonts_.begin_frame(-1);
+    std::vector<uint8_t> rec;
+    if (!home_record_.empty() && read_file(home_record_, rec, 16))
+        home_decode(rec, books_seen_);
+    if (books_on() && books_seen_ && (!sys_ || mounted_or_changing())) {
+        books_item_ = true;
+        books_sub_ = count_label(books_seen_, "book", "books");
+        home_item("books", books_sub_.c_str(), true, now, "books_start");
+    }
     {
         Scope scope(Fit::Std, "home");
         TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
@@ -7121,7 +7151,14 @@ void App::stream_tick(int64_t now)
 void App::books_tick(int64_t now)
 {
     std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (!lib && mounted_or_changing())
+        return;
     uint32_t n = books_on() && lib ? lib->albums() - lib->music_albums() : 0;
+    if (lib && n != books_seen_ && card_mounted() && lib_ready_ && persist_ && !home_record_.empty() &&
+        (!card_gen_ || lib_gen_ >= card_gen_())) {
+        books_seen_ = n;
+        persist_->write(home_record_, home_encode(n), "", board::kDataMode);
+    }
     std::string sub = n ? count_label(n, "book", "books") : std::string();
     if (books_item_ && n && sub != books_sub_) {
         Scope scope(Fit::Std, "home");
@@ -27114,7 +27151,7 @@ void App::tick_at(int64_t now)
     if (fail_.mounted && !mounted)
         fail_card_out(now);
     fail_.mounted = mounted;
-    bool wait = sys_ && (sys_->mounted() || sys_->card_changing()) && !lib_ready_;
+    bool wait = mounted_or_changing() && !lib_ready_;
     if (wait != idx_wait_) {
         idx_wait_ = wait;
         qp_.set_waiting(wait);

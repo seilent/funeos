@@ -1,0 +1,120 @@
+The global channel lookups by PSM and by SCID take a reference unless the channel is already being freed, and their
+callers l2cap_connect, l2cap_le_conn_ready, l2cap_conless_channel and l2cap_att_channel drop it on every exit, a
+backport of upstream commit a24cce144b9814a17f46006dbad6056f1f5f481e, "Bluetooth: Fix reference counting of global
+L2CAP channels", which changes these six functions and l2cap_le_connect_req, absent here. The reference is taken in
+the form of upstream commit d0be8347c623e0ac4202a1d4e0373882821f56b0, "Bluetooth: L2CAP: Fix use-after-free caused by
+l2cap_chan_put", with its fixes 332f1795ca202489c665a75e62e18ff6284de077 ("Bluetooth: L2CAP: Fix
+l2cap_global_chan_by_psm regression") and b840304fb46cdf7012722f456bce06f151b3e81b ("Bluetooth: L2CAP: Fix build
+errors in some archs") folded in: the l2cap_global_chan_by_psm hunks l2cap-8a-chan-put-uaf.patch leaves out. Upstream
+removed l2cap_global_chan_by_scid before d0be8347c623, so that form there is local. The loops keep list_for_each_entry,
+without 332f1795ca20's list_for_each_entry_safe, as c never goes NULL inside them in b840304fb46c's form. The
+reference form belongs to the fix for CVE-2022-20566; no CVE id is known for a24cce144b98.
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -1337,6 +1337,9 @@
+ 			src_match = !bacmp(&bt_sk(sk)->src, src);
+ 			dst_match = !bacmp(&bt_sk(sk)->dst, dst);
+ 			if (src_match && dst_match) {
++				if (!l2cap_chan_hold_unless_zero(c))
++					continue;
++
+ 				read_unlock(&chan_list_lock);
+ 				return c;
+ 			}
+@@ -1350,6 +1353,9 @@
+ 		}
+ 	}
+ 
++	if (c1)
++		c1 = l2cap_chan_hold_unless_zero(c1);
++
+ 	read_unlock(&chan_list_lock);
+ 
+ 	return c1;
+@@ -1390,6 +1396,7 @@
+ 
+ clean:
+ 	release_sock(parent);
++	l2cap_chan_put(pchan);
+ }
+ 
+ static void l2cap_conn_ready(struct l2cap_conn *conn)
+@@ -1713,6 +1720,9 @@
+ 			src_match = !bacmp(&bt_sk(sk)->src, src);
+ 			dst_match = !bacmp(&bt_sk(sk)->dst, dst);
+ 			if (src_match && dst_match) {
++				if (!l2cap_chan_hold_unless_zero(c))
++					continue;
++
+ 				read_unlock(&chan_list_lock);
+ 				return c;
+ 			}
+@@ -1726,6 +1736,9 @@
+ 		}
+ 	}
+ 
++	if (c1)
++		c1 = l2cap_chan_hold_unless_zero(c1);
++
+ 	read_unlock(&chan_list_lock);
+ 
+ 	return c1;
+@@ -3860,6 +3873,7 @@
+ response:
+ 	release_sock(parent);
+ 	mutex_unlock(&conn->chan_lock);
++	l2cap_chan_put(pchan);
+ 
+ sendresp:
+ 	rsp.scid   = cpu_to_le16(scid);
+@@ -6402,7 +6416,7 @@
+ 
+ 	chan = l2cap_global_chan_by_psm(0, psm, conn->src, conn->dst);
+ 	if (!chan)
+-		goto drop;
++		goto free_skb;
+ 
+ 	BT_DBG("chan %p, len %d", chan, skb->len);
+ 
+@@ -6412,10 +6426,14 @@
+ 	if (chan->imtu < skb->len)
+ 		goto drop;
+ 
+-	if (!chan->ops->recv(chan, skb))
++	if (!chan->ops->recv(chan, skb)) {
++		l2cap_chan_put(chan);
+ 		return;
++	}
+ 
+ drop:
++	l2cap_chan_put(chan);
++free_skb:
+ 	kfree_skb(skb);
+ }
+ 
+@@ -6427,7 +6445,7 @@
+ 	chan = l2cap_global_chan_by_scid(0, L2CAP_CID_LE_DATA,
+ 					 conn->src, conn->dst);
+ 	if (!chan)
+-		goto drop;
++		goto free_skb;
+ 
+ 	BT_DBG("chan %p, len %d", chan, skb->len);
+ 
+@@ -6437,10 +6455,14 @@
+ 	if (chan->imtu < skb->len)
+ 		goto drop;
+ 
+-	if (!chan->ops->recv(chan, skb))
++	if (!chan->ops->recv(chan, skb)) {
++		l2cap_chan_put(chan);
+ 		return;
++	}
+ 
+ drop:
++	l2cap_chan_put(chan);
++free_skb:
+ 	kfree_skb(skb);
+ }
+ 

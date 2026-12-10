@@ -2,8 +2,8 @@ The channel lookups by SCID, DCID and ident take a reference unless the channel 
 caller drops it after the unlock (CVE-2022-20566), a backport of upstream commit
 d0be8347c623e0ac4202a1d4e0373882821f56b0, "Bluetooth: L2CAP: Fix use-after-free caused by l2cap_chan_put", in the
 form of its 4.9.y backport d255c861e268ba342e855244639a15f12d7a0bf2. This tree's l2cap_global_chan_by_psm takes no
-reference, so the hunks there and their regression fix 332f1795ca20 do not apply, and it has no l2cap_le_credits or
-l2cap_global_fixed_chan.
+reference, so its hunks there, with their fixes 332f1795ca20 and b840304fb46c, are in
+l2cap-8c-global-chan-hold.patch, which gives it one. This tree has no l2cap_le_credits or l2cap_global_fixed_chan.
 Upstream comments left out: "Only lock if chan reference is not 0" in each of the three lookups, and the
 rewrite of the SCID and DCID lookups' "Returns locked channel." to "Returns a reference locked channel."; this
 tree's comments stay as they are.

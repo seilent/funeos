@@ -11,14 +11,14 @@ Taken from: kernel/patches/0078-Bluetooth-Refuse-a-pairing-the-peer-starts-while
 Dropped: none, as this tree has no comment above the test
 Changes: our own fix, as no upstream, 4.4.y or CIP commit makes this check and no CNA record names it
  (CVE-2024-27416, the only record on this event, fixes an SSP feature flag). This tree tests HCI_PAIRABLE
- (hci_event.c:3266) where 4.4 tests HCI_BONDABLE, and has no HCI_CONN_AUTH_INITIATOR arm. remote_auth starts 0xff
- (hci_conn.c:375) and only the peer's IO Capability Response sets it (hci_event.c:3313); this tree never resets it,
+ (hci_event.c:3271) where 4.4 tests HCI_BONDABLE, and has no HCI_CONN_AUTH_INITIATOR arm. remote_auth starts 0xff
+ (hci_conn.c:375) and only the peer's IO Capability Response sets it (hci_event.c:3318); this tree never resets it,
  as 4.4's Simple Pairing Complete does. So for the first pairing on a link, one we start outside a window was
  refused by the removed no bonding arm, which read 0xff, and is refused now as before; after a peer's IO Capability
  Response on that ACL, one we start outside a window was answered by that arm and is refused now. hci_io_capa_reply_evt
- caps the peer's authentication requirement at general bonding MITM (:3313-3314), so a reserved value cannot read as
+ caps the peer's authentication requirement at general bonding MITM (:3318-3319), so a reserved value cannot read as
  the 0xff that hci_add_link_key's changed combination test takes for a legacy pairing (hci_core.c:1760).
- hci_get_auth_req (hci_event.c:3232, :3242), the user confirm's MITM bit (:3341) and hci_persistent_key
+ hci_get_auth_req (hci_event.c:3237, :3247), the user confirm's MITM bit (:3346) and hci_persistent_key
  (hci_core.c:1691, :1699) read a capped value as general bonding MITM; at the user confirm an even reserved value
  read no MITM and now reads MITM, so with our IO capability not NoInputNoOutput (the companion window's
  DisplayYesNo) such a peer gets a passkey confirm in place of an auto accept, inside a window only.

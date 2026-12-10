@@ -406,43 +406,47 @@ FILE* open_new(const std::string& path, bool owner_only)
 #ifdef _WIN32
 namespace {
 
-HANDLE read_open(const std::wstring& w, DWORD flags)
+bool same_file(const BY_HANDLE_FILE_INFORMATION& x, HANDLE b)
 {
-    return w.empty() ? INVALID_HANDLE_VALUE
-                     : CreateFileW(w.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-                                   FILE_ATTRIBUTE_NORMAL | flags, nullptr);
+    BY_HANDLE_FILE_INFORMATION y;
+    return GetFileInformationByHandle(b, &y) && x.dwVolumeSerialNumber == y.dwVolumeSerialNumber &&
+           x.nFileIndexHigh == y.nFileIndexHigh && x.nFileIndexLow == y.nFileIndexLow;
 }
 
-bool same_file(HANDLE a, HANDLE b)
+HANDLE named_open(const std::wstring& w, DWORD access, DWORD share, DWORD create)
 {
-    BY_HANDLE_FILE_INFORMATION x, y;
-    return GetFileInformationByHandle(a, &x) && GetFileInformationByHandle(b, &y) &&
-           x.dwVolumeSerialNumber == y.dwVolumeSerialNumber && x.nFileIndexHigh == y.nFileIndexHigh &&
-           x.nFileIndexLow == y.nFileIndexLow;
-}
-
-HANDLE read_handle(const std::string& path, Link link)
-{
-    std::wstring w = wpath(path);
-    if (link == Link::Follow)
-        return read_open(w, 0);
-    HANDLE name = read_open(w, FILE_FLAG_OPEN_REPARSE_POINT);
+    HANDLE name = w.empty() ? INVALID_HANDLE_VALUE
+                            : CreateFileW(w.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                          create, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (name == INVALID_HANDLE_VALUE)
         return name;
+    BY_HANDLE_FILE_INFORMATION fi;
     FILE_ATTRIBUTE_TAG_INFO t;
-    if (!GetFileInformationByHandleEx(name, FileAttributeTagInfo, &t, sizeof t)) {
-        CloseHandle(name);
-        return INVALID_HANDLE_VALUE;
-    }
-    if ((t.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0)
-        return name;
-    HANDLE h = IsReparseTagNameSurrogate(t.ReparseTag) ? INVALID_HANDLE_VALUE : read_open(w, 0);
-    if (h != INVALID_HANDLE_VALUE && !same_file(name, h)) {
+    bool ok = GetFileInformationByHandle(name, &fi);
+    bool reparse = ok && (fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    if (reparse)
+        ok = GetFileInformationByHandleEx(name, FileAttributeTagInfo, &t, sizeof t) &&
+             !IsReparseTagNameSurrogate(t.ReparseTag);
+    HANDLE h = ok ? CreateFileW(w.c_str(), access, share, nullptr, OPEN_EXISTING,
+                                FILE_ATTRIBUTE_NORMAL | (reparse ? 0 : FILE_FLAG_OPEN_REPARSE_POINT), nullptr)
+                  : INVALID_HANDLE_VALUE;
+    if (h != INVALID_HANDLE_VALUE && !same_file(fi, h)) {
         CloseHandle(h);
         h = INVALID_HANDLE_VALUE;
     }
     CloseHandle(name);
     return h;
+}
+
+HANDLE read_handle(const std::string& path, Link link)
+{
+    std::wstring w = wpath(path);
+    DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    if (link == Link::Refuse)
+        return named_open(w, GENERIC_READ, share, OPEN_EXISTING);
+    return w.empty() ? INVALID_HANDLE_VALUE
+                     : CreateFileW(w.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                                   nullptr);
 }
 
 }
@@ -536,14 +540,9 @@ namespace {
 #ifdef _WIN32
 HANDLE append_handle(const std::string& path)
 {
-    std::wstring w = wpath(path);
-    HANDLE h = w.empty() ? INVALID_HANDLE_VALUE
-                         : CreateFileW(w.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
-                                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    HANDLE h = named_open(wpath(path), FILE_APPEND_DATA, FILE_SHARE_READ, OPEN_ALWAYS);
     BY_HANDLE_FILE_INFORMATION fi;
-    if (h != INVALID_HANDLE_VALUE &&
-        (!GetFileInformationByHandle(h, &fi) || (fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
-         fi.nNumberOfLinks != 1)) {
+    if (h != INVALID_HANDLE_VALUE && (!GetFileInformationByHandle(h, &fi) || fi.nNumberOfLinks != 1)) {
         CloseHandle(h);
         h = INVALID_HANDLE_VALUE;
     }
@@ -635,7 +634,14 @@ bool is_link(const std::string& path)
 #ifdef _WIN32
     std::wstring w = wpath(path);
     DWORD a = w.empty() ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(w.c_str());
-    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_REPARSE_POINT) == 0)
+        return false;
+    WIN32_FIND_DATAW fd;
+    HANDLE f = FindFirstFileW(w.c_str(), &fd);
+    if (f == INVALID_HANDLE_VALUE)
+        return true;
+    FindClose(f);
+    return (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0 || IsReparseTagNameSurrogate(fd.dwReserved0);
 #else
     struct stat st;
     return lstat(path.c_str(), &st) == 0 && S_ISLNK(st.st_mode);

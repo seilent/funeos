@@ -1,0 +1,84 @@
+bt_accept_dequeue holds the child's sk_lock.slock, by spin_lock_bh, from its parent test through the unlink and the
+graft, and bt_accept_unlink returns when the child has no parent, or no longer this one, once it holds the queue lock.
+Before, rfcomm_sk_state_change could unlink and kill a queued child under bh_lock_sock alone, which does not wait for
+the lock_sock bt_accept_dequeue holds. Between dequeue's parent test and its own unlink both unlinked: bt_accept_unlink
+then read a NULL parent, or dropped the backlog and the queue's reference twice. Between dequeue's state test and the
+graft the kill took the base reference of a child dequeue then handed out, which sco_conn_del's kill under bh_lock_sock
+could do too.
+
+CVE: none
+Upstream: none for this tree; mainline closes the RFCOMM side by b7ce436a5d798bc59e71797952566608a4b4626b, "Bluetooth:
+ switch to lock_sock in RFCOMM", read in the upstream mirror for this set, which is no drop-in here, as this tree's
+ rfcomm_sk_state_change runs under the DLC spinlock with interrupts off. The record of CVE-2026-98290, read for this
+ set, dates an RFCOMM listener cleanup lock inversion from that commit; the state change here keeps its spinlock, so
+ that inversion does not arise
+Taken from: none, our own fix
+Dropped: none
+Changes: our own fix. A state change that takes the slock first leaves the child with no parent, so dequeue goes back to
+ the head at its parent test; one that comes second finds no parent and neither unlinks nor kills. For an accept child
+ the socket it kills later has sk_socket set; for a cleanup child the state change kills nothing, and the cleanup's own
+ kill is the only one. The slock is taken with spin_lock_bh, not bh_lock_sock, as this tree's sco_sock_timeout takes it
+ from the timer softirq. Under it run only bt_accept_get and bt_accept_unlink, whose queue lock is a leaf, sock_graft,
+ which takes sk_callback_lock with write_lock_bh, and bt_accept_unlink's sock_put of the queue's reference, never the
+ last, as the walk holds its own. It is dropped before each release_sock, which takes it. bt_accept_unlink reads the
+ parent once with ACCESS_ONCE and tests it again under the queue lock.
+Needs: l2cap-z2-accept-q-lock.patch
+
+--- a/net/bluetooth/af_bluetooth.c
++++ b/net/bluetooth/af_bluetooth.c
+@@ -202,12 +202,19 @@
+ 
+ void bt_accept_unlink(struct sock *sk)
+ {
+-	struct sock *parent = bt_sk(sk)->parent;
++	struct sock *parent = ACCESS_ONCE(bt_sk(sk)->parent);
+ 	unsigned long flags;
+ 
+ 	BT_DBG("sk %p state %d", sk, sk->sk_state);
+ 
++	if (!parent)
++		return;
++
+ 	spin_lock_irqsave(&bt_sk(parent)->accept_q_lock, flags);
++	if (bt_sk(sk)->parent != parent) {
++		spin_unlock_irqrestore(&bt_sk(parent)->accept_q_lock, flags);
++		return;
++	}
+ 	list_del_init(&bt_sk(sk)->accept_q);
+ 	parent->sk_ack_backlog--;
+ 	bt_sk(sk)->parent = NULL;
+@@ -266,8 +273,10 @@
+ 		}
+ 
+ 		lock_sock(sk);
++		spin_lock_bh(&sk->sk_lock.slock);
+ 
+ 		if (bt_sk(sk)->parent != parent) {
++			spin_unlock_bh(&sk->sk_lock.slock);
+ 			release_sock(sk);
+ 			sock_put(sk);
+ 			goto restart;
+@@ -278,6 +287,7 @@
+ 		/* FIXME: Is this check still needed */
+ 		if (sk->sk_state == BT_CLOSED) {
+ 			bt_accept_unlink(sk);
++			spin_unlock_bh(&sk->sk_lock.slock);
+ 			release_sock(sk);
+ 			sock_put(sk);
+ 			continue;
+@@ -289,6 +299,7 @@
+ 			bt_accept_unlink(sk);
+ 			if (newsock)
+ 				sock_graft(sk, newsock);
++			spin_unlock_bh(&sk->sk_lock.slock);
+ 
+ 			release_sock(sk);
+ 			if (next)
+@@ -296,6 +307,7 @@
+ 			return sk;
+ 		}
+ 
++		spin_unlock_bh(&sk->sk_lock.slock);
+ 		release_sock(sk);
+ 		sock_put(sk);
+ 	}

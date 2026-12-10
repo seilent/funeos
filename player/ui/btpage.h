@@ -38,7 +38,7 @@ public:
         bool operator!=(const HRow& o) const { return !(*this == o); }
     };
 
-    BtPage(Fonts& f, GlyphCache& g) : fonts_(f), glyphs_(g), eq_(f) {}
+    BtPage(Fonts& f, GlyphCache& g) : fonts_(f), glyphs_(g), eq_(f) { glow_text_room(phone_text_, 1); }
     void start();
     void set_send(BtSend* s) { send_ = s; }
     void set_eq(EqStore* s) { eqs_ = s; }
@@ -110,7 +110,8 @@ public:
     bool ring_stale(int64_t now) const { return pivot_ == Pairing && press_.stale(now); }
     bool phone_stale(int64_t now) const { return pivot_ == Phone && phone_.active && phone_press_.stale(now); }
     bool phone_lit(int64_t now) const { return pivot_ == Phone && (!phone_press_.rest(now) || phone_glow_.live(now)); }
-    PressGlow* phone_glow(int64_t now, std::vector<GlowText>& t, Rect& clip, int& a);
+    PressGlow* phone_glow(int64_t now, size_t& n, Rect& clip, int& a);
+    const std::vector<GlowText>& phone_text() const { return phone_text_; }
     PressGlow& phone_glow_at() { return phone_glow_; }
     void phone_shown(int64_t now)
     {
@@ -338,6 +339,7 @@ private:
     PairingDraw pairing_;
     Press press_, phone_press_;
     PressGlow glow_, back_glow_, phone_glow_;
+    std::vector<GlowText> phone_text_;
     bool key_glow_ = false;
     EqPane eq_;
     EqStore* eqs_ = nullptr;

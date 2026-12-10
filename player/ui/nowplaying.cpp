@@ -1870,7 +1870,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         Ink ink(c, InkRole::Plane, kPartTitle);
         if (title_glow_.key() >= 0) {
             std::vector<GlowText> gt{{ts, t.title, to64(tok::npTextX), px(tok::npTitleY)}};
-            if (!title_glow_.draw(c, fonts_, gt, text_clip, {}, now))
+            if (!title_glow_.draw(c, fonts_, gt, gt.size(), text_clip, {}, now))
                 mark(kSiteGlowDraw);
         }
         draw_text(c, ts, t.title, to64(tok::npTextX), px(tok::npTitleY),
@@ -4069,7 +4069,7 @@ Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
     case kNpGlow: {
         const Shown& t = text_held_ ? held_ : shown_;
         std::vector<GlowText> gt{{title_role().style(), t.title, to64(tok::npTextX), px(tok::npTitleY) + oy}};
-        if (!title_glow_.draw(c, fonts_, gt, text_clip, {}, rest_at_))
+        if (!title_glow_.draw(c, fonts_, gt, gt.size(), text_clip, {}, rest_at_))
             mark(kSiteContentGlow);
         break;
     }

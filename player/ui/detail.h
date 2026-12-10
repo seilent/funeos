@@ -101,11 +101,24 @@ struct TileText {
     TextStyle ts;
     std::vector<std::string> lines;
     std::vector<int> ys;
+    size_t n = 0;
     int x64 = 0;
     Rect clip;
     fx hi = 0, lo = 0;
     bool steps = true, glows = true;
+
+    void reset()
+    {
+        ts = {};
+        n = 0;
+        x64 = 0;
+        clip = {};
+        hi = lo = 0;
+        steps = glows = true;
+    }
 };
+
+void tile_glow_text(const TileText& t, std::vector<GlowText>& out);
 
 struct RingRow {
     const char* const* glyphs = nullptr;
@@ -138,7 +151,12 @@ class DetailPage {
 public:
     enum class Act { None, Back, Open, Play, Add, Shuffle, Jump, PlayAlbum };
 
-    DetailPage(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
+    DetailPage(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g)
+    {
+        lift_ys_.reserve(kRunReserve);
+        kept_tile_.lines.reserve((size_t)(tok::detailTitleLines >> kFxBits));
+        kept_tile_.ys.reserve((size_t)(tok::detailTitleLines >> kFxBits));
+    }
     virtual ~DetailPage() = default;
     virtual void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false) = 0;
     virtual void set_library(std::shared_ptr<const Snapshot> s, int64_t now) = 0;
@@ -354,6 +372,8 @@ protected:
     Act list_touch(const Event& e, int64_t now, int& row);
     void draw_card_status(Canvas& c, pos64 top) { draw_line(c, top, status_); }
     void draw_line(Canvas& c, pos64 top, const std::string& text, int view = 0);
+    bool lift_tile(TileText& t, int top);
+    const std::vector<GlowText>& glow_text(const TileText& t);
 
     Fonts& fonts_;
     TileCache& tiles_;
@@ -371,6 +391,11 @@ protected:
     bool touch_list_ = false, touch_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
     uint32_t target_ = kNone;
+    std::vector<GlyphRun> lift_runs_;
+    std::vector<int> lift_ys_;
+    std::vector<std::string> lift_text_, lift_words_;
+    std::vector<GlowText> lift_glow_;
+    TileText kept_tile_;
 };
 
 class ArtistPage : public DetailPage {

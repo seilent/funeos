@@ -558,7 +558,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
             } else {
                 gt.push_back({s, t, to64(tok::edge), base});
             }
-            glow_.draw(c, f, gt, Rect{0, rt, clip_x, rt + rh}, {}, now);
+            glow_.draw(c, f, gt, gt.size(), Rect{0, rt, clip_x, rt + rh}, {}, now);
         }
         if (swatch) {
             int side = s.px, sx = px(tok::edge), sy = rt + (pitch - side) / 2, b = px(tok::focus_border);
@@ -1187,7 +1187,7 @@ void JumpGrid::draw_letter(Canvas& c, Fonts& f, Rect t, int i, const char* l, fx
                    : i == press_.back.item ? back_glow_.follow(i, lit, press_.framed(i, now))
                                            : nullptr;
     if (g)
-        g->draw(c, f, {{ls, l, x64, base}}, t, {}, 0);
+        g->draw(c, f, {{ls, l, x64, base}}, 1, t, {}, 0);
     f.draw(c, ls, l, x64, base, kWhite, alpha256(a));
     c.set_clip(keep);
 }

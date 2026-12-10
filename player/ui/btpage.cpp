@@ -853,18 +853,17 @@ void BtPage::phone_touch(HeldRows& out, int64_t now) const
         held_add(out, phone_rect());
 }
 
-PressGlow* BtPage::phone_glow(int64_t now, std::vector<GlowText>& t, Rect& clip, int& a)
+PressGlow* BtPage::phone_glow(int64_t now, size_t& n, Rect& clip, int& a)
 {
     if (pivot_ != Phone || !phone_.active)
         return nullptr;
     PressGlow* g = phone_glow_.follow(0, phone_press_.lit(now), phone_press_.framed(now));
-    GlowText l;
-    if (!g || !list_glow_text(fonts_, phone_row(phone_), px(row_top()), true, 0, l, clip))
+    if (!g || !list_glow_text(fonts_, phone_row(phone_), px(row_top()), true, 0, phone_text_[0], clip))
         return nullptr;
     a = g->alpha_at(g->level_at(now), now);
     if (a <= 0)
         return nullptr;
-    t.assign(1, l);
+    n = 1;
     return g;
 }
 

@@ -931,7 +931,7 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     GlowText gt;
     Rect gc;
     if (glow && list_glow_text(f, r, top, r.ring && g, left, gt, gc))
-        ok = glow->draw(c, f, {gt}, gc, {}, now) && ok;
+        ok = glow->draw(c, f, {gt}, 1, gc, {}, now) && ok;
     c.set_clip(clip.intersect(keep));
     if (!c.clip().empty() && !r.hide)
         ok = f.draw(c, ts, r.primary.c_str(), x64, base, r.accent ? accent(ui_scheme()) : kWhite,
@@ -984,7 +984,7 @@ bool draw_search_box(Canvas& c, Fonts& f, const std::string& query, int top, fx 
     GlowText t;
     Rect clip;
     search_glow_text(f, query, top, l, r, t, clip);
-    bool ok = !glow || glow->draw(c, f, {t}, clip, {}, now);
+    bool ok = !glow || glow->draw(c, f, {t}, 1, clip, {}, now);
     return draw_clipped(c, f, t.st, t.s, t.x64, t.base, alpha256(alpha), clip, {}, kWhite) && ok;
 }
 
@@ -1237,7 +1237,7 @@ bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vecto
         std::vector<GlowText> gt;
         Rect gc;
         settings_glow_text(f, role, lines, top, clip_x, h, to64(tok::hubEdge), gt, gc);
-        ok = glow->draw(c, f, gt, gc, {}, now);
+        ok = glow->draw(c, f, gt, gt.size(), gc, {}, now);
     }
     for (size_t l = 0; l < lines.size(); l++)
         ok = draw_clipped(c, f, ts, lines[l], to64(tok::hubEdge), base + (int)l * pitch, a256, clip, {}, kWhite) && ok;
@@ -1319,9 +1319,22 @@ bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::s
     return ok;
 }
 
-bool lift_lines(Fonts& f, const std::vector<GlyphRun>& runs, std::vector<int>& base, int x64, Rect clip, bool rtl)
+GlyphRun reserved_run()
 {
-    for (size_t i = runs.size(); i > 1; i--) {
+    GlyphRun r;
+    r.g.reserve(kRunReserve);
+    return r;
+}
+
+void grow_runs(std::vector<GlyphRun>& runs, size_t n)
+{
+    while (runs.size() < n)
+        runs.push_back(reserved_run());
+}
+
+bool lift_lines(Fonts& f, const GlyphRun* runs, size_t n, int* base, int x64, Rect clip, bool rtl)
+{
+    for (size_t i = n; i > 1; i--) {
         const GlyphRun &up = runs[i - 2], &lo = runs[i - 1];
         int ut = 0, ub = 0, lt = 0, lb = 0, uh = 0, uhb = 0, lh = 0, lhb = 0;
         if (!f.ink_rows(up, rtl ? x64 - up.width64 : x64, clip.x0, clip.x1, ut, ub) ||
@@ -1336,12 +1349,21 @@ bool lift_lines(Fonts& f, const std::vector<GlyphRun>& runs, std::vector<int>& b
     return true;
 }
 
+bool lift_lines(Fonts& f, const std::vector<GlyphRun>& runs, std::vector<int>& base, int x64, Rect clip, bool rtl)
+{
+    return lift_lines(f, runs.data(), runs.size(), base.data(), x64, clip, rtl);
+}
+
 int mark_drop(Fonts& f, const TextStyle& ts, const std::string& s, int x64, Rect clip, int base, int above, int* top)
 {
+    thread_local GlyphRun r = reserved_run();
     int t = 0, b = 0, band = 0;
     if (s.empty())
         return 0;
-    if (above < 0 || !f.ink_rows(f.run(ts, s, Dir::Auto), x64, clip.x0, clip.x1, t, b) || !f.ho_band(ts, band, b))
+    if (above < 0)
+        return -1;
+    f.run_into(r, ts, s, Dir::Auto);
+    if (!f.ink_rows(r, x64, clip.x0, clip.x1, t, b) || !f.ho_band(ts, band, b))
         return -1;
     if (t >= band)
         return 0;
@@ -1362,27 +1384,36 @@ bool draw_box_tile(Canvas& c, Fonts& f, const Role& role, const std::string& nam
     bool rtl = l->para.base & 1;
     int inset64 = to64(tok::boxInset + tok::boxCaptionX);
     int x64 = rtl ? t.x1 * 64 - inset64 : t.x0 * 64 + inset64;
-    TextPrefix pre;
+    thread_local TextPrefix pre;
+    thread_local std::vector<std::pair<size_t, size_t>> rows;
+    thread_local std::vector<GlyphRun> runs;
+    thread_local std::vector<int> base;
+    if (!base.capacity()) {
+        pre.g.reserve(kRunReserve);
+        rows.reserve(kRunReserve);
+        base.reserve(kRunReserve);
+    }
     f.prefix64(ts, *l, pre);
     auto width = [&](size_t b, size_t e) {
         int w = 0;
         return pre.span64(*l, b, e, w) ? w : f.span64(ts, *l, b, e);
     };
     auto step = [&](size_t p, size_t end) { return cluster_next(*l, p, end); };
-    std::vector<std::pair<size_t, size_t>> rows =
-        wrap_ranges(l->text, rtl ? x64 - in.x0 * 64 : in.x1 * 64 - x64, (size_t)lines, width, step);
+    wrap_ranges(rows, l->text, rtl ? x64 - in.x0 * 64 : in.x1 * 64 - x64, (size_t)lines, std::cref(width),
+                std::cref(step));
     Rect keep = c.clip();
     c.set_clip(in.intersect(keep));
     bool ok = l->complete;
     fx pitch = (fx)((int64_t)tok::boxCaptionPitch * role.size / tok::type_boxCaptionLib_size);
     size_t n = rows.size();
-    std::vector<GlyphRun> runs;
-    std::vector<int> base(n);
+    grow_runs(runs, n);
+    if (base.size() < n)
+        base.resize(n);
     for (size_t i = 0; i < n; i++) {
-        runs.push_back(f.run(ts, *l, rows[i].first, i + 1 == n ? l->text.size() : rows[i].second));
+        f.run_into(runs[i], ts, *l, rows[i].first, i + 1 == n ? l->text.size() : rows[i].second);
         base[i] = t.y1 - px(tok::boxInset + tok::boxCaptionBase + (fx)(n - 1 - i) * pitch);
     }
-    ok = lift_lines(f, runs, base, x64, in, rtl) && ok;
+    ok = lift_lines(f, runs.data(), n, base.data(), x64, in, rtl) && ok;
     for (size_t i = 0; i < n; i++)
         ok = f.draw(c, runs[i], rtl ? x64 - runs[i].width64 : x64, base[i], kWhite, alpha256(role.alpha)) && ok;
     c.set_clip(keep);

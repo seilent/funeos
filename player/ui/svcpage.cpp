@@ -1067,13 +1067,19 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
             g.clip = c.clip();
             glows_.push_back(g);
         }
-        std::vector<int> ys{top + tile + px(drop), top + tile + px(drop + pitch)};
-        if (!cell.sub.empty() &&
-            !lift_lines(fonts_, {fonts_.run(cs, cell.title, Dir::Auto), fonts_.run(cs, cell.sub, Dir::Auto)}, ys,
-                        x * 64, cap))
-            retry_ = true;
-        if (!draw_clipped(c, fonts_, cs, cell.title, x * 64, ys[0], ta, cap, {}, kWhite) ||
-            !draw_clipped(c, fonts_, cs, cell.sub, x * 64, ys[1], alpha256(cr.alpha), cap, {}, kWhite))
+        grow_runs(lift_runs_, 2);
+        if (lift_ys_.size() < 2)
+            lift_ys_.resize(2);
+        lift_ys_[0] = top + tile + px(drop);
+        lift_ys_[1] = top + tile + px(drop + pitch);
+        if (!cell.sub.empty()) {
+            fonts_.run_into(lift_runs_[0], cs, cell.title, Dir::Auto);
+            fonts_.run_into(lift_runs_[1], cs, cell.sub, Dir::Auto);
+            if (!lift_lines(fonts_, lift_runs_.data(), 2, lift_ys_.data(), x * 64, cap))
+                retry_ = true;
+        }
+        if (!draw_clipped(c, fonts_, cs, cell.title, x * 64, lift_ys_[0], ta, cap, {}, kWhite) ||
+            !draw_clipped(c, fonts_, cs, cell.sub, x * 64, lift_ys_[1], alpha256(cr.alpha), cap, {}, kWhite))
             retry_ = true;
     }
 }
@@ -1102,7 +1108,7 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
               focused);
     if (!r)
         return;
-    TileText tt;
+    TileText& tt = kept_tile_;
     if (!album_text(*r, top, tt))
         retry_ = true;
     TextStyle ts = tt.ts;
@@ -1114,16 +1120,13 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
     fx pitch = tok::detailTitlePitch;
     fx sub = tok::detailSubPitch;
     PressGlow* glow = pane().glow(row, now);
-    std::vector<GlowText> gt;
-    for (size_t i = 0; glow && i < lines.size(); i++)
-        gt.push_back({ts, lines[i], tx * 64, ys[i]});
-    if (glow && !glow->draw(c, fonts_, gt, clip, {}, now))
+    if (glow && !glow->draw(c, fonts_, glow_text(tt), tt.n, clip, {}, now))
         retry_ = true;
-    for (size_t i = 0; i < lines.size(); i++)
+    for (size_t i = 0; i < tt.n; i++)
         if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, ys[i], alpha256(al), clip, {}, kWhite))
             retry_ = true;
     if (!r->subtitle.empty()) {
-        int n = std::max<int>(1, (int)lines.size());
+        int n = std::max<int>(1, (int)tt.n);
         int base = top + px(tok::detailTitleDrop + (n - 1) * pitch + sub);
         if (!draw_clipped(c, fonts_, role::detailSub.style(), r->subtitle, tx * 64, base,
                           alpha256(role::detailSub.alpha), {tx, top, px(canvas_w() - tok::hubEdge), top + px(tok::detailRow)},
@@ -1134,22 +1137,18 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
 
 bool SvcPage::album_text(const SvcRow& r, int top, TileText& t)
 {
+    t.reset();
     t.ts = role::detailTitle.style();
     int tx = px(tok::detailTextX);
-    t.lines = wrap_lines(fonts_, t.ts, r.title, (kPortraitW - tx) * 64, (size_t)(tok::detailTitleLines >> kFxBits));
+    t.n = wrap_lines(t.lines, fonts_, t.ts, r.title, (kPortraitW - tx) * 64,
+                     (size_t)(tok::detailTitleLines >> kFxBits));
     t.x64 = tx * 64;
     t.clip = Rect{tx, top, kPortraitW, top + px(tok::detailRow)};
     t.hi = tok::alpha_full;
     t.lo = tok::alpha_high;
     t.steps = !rings_.on;
     t.glows = true;
-    t.ys.clear();
-    std::vector<GlyphRun> rs;
-    for (size_t i = 0; i < t.lines.size(); i++) {
-        t.ys.push_back(top + px(tok::detailTitleDrop + (fx)i * tok::detailTitlePitch));
-        rs.push_back(fonts_.run(t.ts, t.lines[i], Dir::Auto));
-    }
-    return lift_lines(fonts_, rs, t.ys, t.x64, t.clip);
+    return lift_tile(t, top);
 }
 
 bool SvcPage::tile_text(int row, int top, int64_t now, TileText& t)
@@ -1265,9 +1264,9 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
         }
         if (row.kind == Row::Label) {
             TextStyle ls = role::sectionLabel.style();
-            std::string shown = fit_path(row.primary, to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge), "...",
-                                         [&](const std::string& x) { return fonts_.width64(ls, x.c_str()); });
-            if (!draw_clipped(c, fonts_, ls, shown, to64(tok::hubEdge),
+            fit_path(label_, row.primary, to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge), "...",
+                     [&](const std::string& x) { return fonts_.width64(ls, x.c_str()); });
+            if (!draw_clipped(c, fonts_, ls, label_, to64(tok::hubEdge),
                               top + px(sz().rowHeight) - px(sz().settingsLabelBaselineInset),
                               alpha256(role::sectionLabel.alpha),
                               {0, top, px(canvas_w() - tok::hubEdge), top + px(sz().rowHeight)}, {}, kWhite))

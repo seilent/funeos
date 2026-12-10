@@ -69,18 +69,31 @@ std::string count_label(uint32_t n, const char* one, const char* many)
     return std::to_string(n) + " " + (n == 1 ? one : many);
 }
 
+void fit_path(std::string& out, const std::string& path, int max64, const std::string& dots,
+              const std::function<int(const std::string&)>& width64)
+{
+    if (width64(path) <= max64) {
+        out.assign(path);
+        return;
+    }
+    for (size_t at = path.find(" / "); at != std::string::npos; at = path.find(" / ", at + 3)) {
+        out.assign(dots).append(path, at, std::string::npos);
+        if (width64(out) <= max64)
+            return;
+    }
+    size_t last = path.rfind(" / ");
+    if (last == std::string::npos)
+        out.assign(path);
+    else
+        out.assign(path, last + 3, std::string::npos);
+}
+
 std::string fit_path(const std::string& path, int max64, const std::string& dots,
                      const std::function<int(const std::string&)>& width64)
 {
-    if (width64(path) <= max64)
-        return path;
-    for (size_t at = path.find(" / "); at != std::string::npos; at = path.find(" / ", at + 3)) {
-        std::string s = dots + path.substr(at);
-        if (width64(s) <= max64)
-            return s;
-    }
-    size_t last = path.rfind(" / ");
-    return last == std::string::npos ? path : path.substr(last + 3);
+    std::string out;
+    fit_path(out, path, max64, dots, width64);
+    return out;
 }
 
 namespace {
@@ -612,7 +625,13 @@ private:
 
 }
 
-Hub::Hub(Fonts& f, TileCache& t, GlyphCache& g, HubSet set) : fonts_(f), tiles_(t), glyphs_(g), set_(set) {}
+Hub::Hub(Fonts& f, TileCache& t, GlyphCache& g, HubSet set)
+    : fonts_(f), tiles_(t), glyphs_(g), set_(set), lift_ys_(2)
+{
+    grow_runs(lift_runs_, 2);
+    label_.reserve(kRunReserve);
+    line_.reserve(kRunReserve);
+}
 
 Hub::~Hub() = default;
 
@@ -1052,13 +1071,16 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         if (cell.accent)
             accent_bold(ts);
         int ta = cell.accent ? 256 : alpha256(focused ? tok::alpha_full : tok::type_gridCaption_alphaName);
-        std::vector<int> ys{top + tile + px(drop), top + tile + px(drop + pitch)};
-        if (!cell.sub.empty() &&
-            !lift_lines(fonts_, {fonts_.run(ts, cell.title, Dir::Auto), fonts_.run(cs, cell.sub, Dir::Auto)}, ys,
-                        x * 64, cap))
-            retry_ = true;
-        draw_text(c, ts, cell.title, x * 64, ys[0], ta, cap, {}, cell.accent ? accent(ui_scheme()) : kWhite);
-        draw_text(c, cs, cell.sub, x * 64, ys[1], alpha256(caption_role().alpha), cap, {}, kWhite);
+        lift_ys_[0] = top + tile + px(drop);
+        lift_ys_[1] = top + tile + px(drop + pitch);
+        if (!cell.sub.empty()) {
+            fonts_.run_into(lift_runs_[0], ts, cell.title, Dir::Auto);
+            fonts_.run_into(lift_runs_[1], cs, cell.sub, Dir::Auto);
+            if (!lift_lines(fonts_, lift_runs_, lift_ys_, x * 64, cap))
+                retry_ = true;
+        }
+        draw_text(c, ts, cell.title, x * 64, lift_ys_[0], ta, cap, {}, cell.accent ? accent(ui_scheme()) : kWhite);
+        draw_text(c, cs, cell.sub, x * 64, lift_ys_[1], alpha256(caption_role().alpha), cap, {}, kWhite);
     }
 }
 
@@ -1066,18 +1088,24 @@ bool Hub::hub_status_shown() const { return !status_.empty() && set_ != HubSet::
 
 bool Hub::scan_shown() const { return scanning_ && snap_ && snap_->tracks() == 0 && status_.empty(); }
 
-std::string Hub::line(int p) const
+const std::string& Hub::line(int p) const
 {
-    if (scan_shown())
-        return "scanning " + count_label((uint32_t)found_, "song", "songs");
+    line_.clear();
+    if (scan_shown()) {
+        line_.assign("scanning ").append(count_label((uint32_t)found_, "song", "songs"));
+        return line_;
+    }
     if (!status_.empty() || set_ == HubSet::Search || !ready_ || !snap_ || (set_ == HubSet::Music && p == kListPivot))
-        return "";
+        return line_;
     int n = panes_[p].model() ? panes_[p].model()->count() : 0;
-    if (set_ == HubSet::Books)
-        return n ? "" : "no books";
-    if (n || (p != kGenrePivot && snap_->music_tracks()))
-        return "";
-    return std::string("no ") + kPivotNames[p];
+    if (set_ == HubSet::Books) {
+        if (!n)
+            line_.assign("no books");
+        return line_;
+    }
+    if (!n && (p == kGenrePivot || !snap_->music_tracks()))
+        line_.assign("no ").append(kPivotNames[p]);
+    return line_;
 }
 
 void Hub::set_scan(bool scanning, int found)
@@ -1199,7 +1227,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
         c.set_clip(keep);
         return;
     }
-    std::string text = line(pivot_);
+    const std::string& text = line(pivot_);
     if (!text.empty()) {
         draw_text(c, role::quickplayHint.style(), text, to64(tok::hubEdge),
                   px64((pos64)tok::page_contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), area, {},
@@ -1349,11 +1377,12 @@ void Hub::warm_track(const std::string& title, const std::string& artist, const 
     warm_list_row(r, out);
 }
 
-std::string Hub::label_text(const std::string& path)
+const std::string& Hub::label_text(const std::string& path)
 {
     TextStyle ls = label_role().style();
-    return fit_path(path, to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge), "...",
-                    [&](const std::string& s) { return fonts_.width64(ls, s.c_str()); });
+    fit_path(label_, path, to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge), "...",
+             [&](const std::string& s) { return fonts_.width64(ls, s.c_str()); });
+    return label_;
 }
 
 void Hub::warm_playing(std::vector<WarmText>& out) const

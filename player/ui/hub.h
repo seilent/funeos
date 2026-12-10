@@ -7,6 +7,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
+#include "../gfx/shape.h"
 #include "../lib/folders.h"
 #include "../lib/index.h"
 #include "../lib/playlists.h"
@@ -72,6 +73,8 @@ public:
 std::string count_label(uint32_t n, const char* one, const char* many);
 std::string fit_path(const std::string& path, int max64, const std::string& dots,
                      const std::function<int(const std::string&)>& width64);
+void fit_path(std::string& out, const std::string& path, int max64, const std::string& dots,
+              const std::function<int(const std::string&)>& width64);
 
 constexpr int kPivots = 6;
 constexpr int kAlbumPivot = 0;
@@ -209,7 +212,7 @@ public:
             dirty_ = true;
         ready_ = r;
     }
-    std::string line(int pivot) const;
+    const std::string& line(int pivot) const;
     bool scanning() const { return scanning_; }
     int found() const { return found_; }
     bool hub_status_shown() const;
@@ -380,7 +383,7 @@ private:
     static bool grid_art(const Cell& c, bool ranked) { return ranked && !c.letter && c.album != kNone; }
     template <class F> void each_row_thumb(const Row& r, F&& f);
     template <class F> void each_art(F&& f, const AskRows& asks = {});
-    std::string label_text(const std::string& path);
+    const std::string& label_text(const std::string& path);
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,
                    const Zoom& z, uint32_t color);
 
@@ -436,6 +439,10 @@ private:
     bool grid_up_ = false, bottom_said_ = false, twin_ = false, rest_ = false;
     bool touch_content_ = false;
     fx touch_x_ = INT32_MIN / 2, touch_y_ = INT32_MIN / 2;
+    std::vector<GlyphRun> lift_runs_;
+    std::vector<int> lift_ys_;
+    std::string label_;
+    mutable std::string line_;
 };
 
 }

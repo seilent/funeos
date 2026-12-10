@@ -5601,6 +5601,7 @@ private:
         Rect r, clip, title, part[2];
         int part_a[2] = {};
         std::vector<GlowText> t;
+        size_t n = 0;
         RingAt ring[kPressRings];
         Rect ring_r[kPressRings];
         int ring_a[kPressRings] = {}, rings = 0;
@@ -5621,6 +5622,8 @@ private:
     };
     std::vector<Rect> press_holes_;
     PressPart press_part_[kPressParts];
+    TileText press_text_;
+    std::vector<GlowText> press_glow_;
     struct HideTest {
         uint64_t key = 0;
         bool strip = false, owed = false;
@@ -5658,12 +5661,14 @@ private:
                         PressRow& pr);
     bool press_step_row(PageId id, SettingsPage& s, int r, int64_t now, const RestLook& named, Rect body,
                         PressRow& pr);
-    bool press_glow_row(PageId id, ListView& v, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a);
-    bool press_glow_row(PageId id, SettingsPage& s, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a);
+    bool press_glow_row(PageId id, ListView& v, int g, int64_t now, std::vector<GlowText>& t, size_t& n, Rect& clip,
+                        int& a);
+    bool press_glow_row(PageId id, SettingsPage& s, int g, int64_t now, std::vector<GlowText>& t, size_t& n, Rect& clip,
+                        int& a);
     template <class V>
     bool press_step_row(PageId id, V& e, int r, int64_t now, const RestLook& named, Rect body, PressRow& pr);
     template <class V>
-    bool press_glow_row(PageId id, V& e, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a);
+    bool press_glow_row(PageId id, V& e, int g, int64_t now, std::vector<GlowText>& t, size_t& n, Rect& clip, int& a);
     template <class V> const SettingsParts& press_set_parts(V& s, int r);
     struct SetParts {
         int row = -1, top = 0;

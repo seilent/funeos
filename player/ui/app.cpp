@@ -512,6 +512,9 @@ App::App(Fonts& fonts, TileCache& tiles)
       svc_page_(fonts, tiles, glyphs_, SvcPage::Mode::Hub), svc_artist_(fonts, tiles, glyphs_, SvcPage::Mode::Artist),
       svc_album_(fonts, tiles, glyphs_, SvcPage::Mode::Album), svc_login_(fonts, tiles, glyphs_)
 {
+    press_text_.lines.reserve((size_t)(tok::detailTitleLines >> kFxBits));
+    press_text_.ys.reserve((size_t)(tok::detailTitleLines >> kFxBits));
+    press_glow_.reserve((size_t)(tok::detailTitleLines >> kFxBits));
     hub_.set_genres(&genre_cache_);
     kbd_.set_qwerty(board::kQwerty);
     qp_.set_art_room([this](size_t bytes) { return gate_room() >= (long)((bytes + 1023) / 1024); });
@@ -26423,7 +26426,7 @@ void App::mini_caption(const Surface& dst, int64_t now)
     int a = (int)(((int64_t)fx_mul(e, tok::overlayLit) * 256) >> kFxBits);
     Canvas c(dst);
     if (PressGlow* g = mini_glow_.follow(0, lit, lit > 0))
-        g->draw(c, fonts_, {{es, "close", x64, base}}, kScreen, {}, 0);
+        g->draw(c, fonts_, {{es, "close", x64, base}}, 1, kScreen, {}, 0);
     fonts_.draw(c, es, "close", x64, base, kWhite, a);
 }
 
@@ -30526,7 +30529,7 @@ bool App::draw_home_item(Canvas& c, size_t i, int part, int x64, int base, int a
 [[gnu::section(".saverstart.draw_home_glow")]]
 bool App::draw_home_glow(Canvas& c, PressGlow& g, size_t i, int x64, int base, Rect r, int a)
 {
-    return a < 0 || g.paint(c, fonts_, {{role::homeItem.style(), items_[i].name, x64, base}}, r, {}, a);
+    return a < 0 || g.paint(c, fonts_, {{role::homeItem.style(), items_[i].name, x64, base}}, 1, r, {}, a);
 }
 
 [[gnu::section(".saverstart.render_home")]]
@@ -47442,8 +47445,8 @@ bool App::press_step_row(PageId id, ListView& v, int r, int64_t now, const RestL
 bool App::press_tile_row(DetailPage& d, ListView& v, int r, int64_t now, const RestLook& named, Rect band,
                          PressRow& pr)
 {
-    TileText tt;
-    if (!d.tile_text(r, v.row_px(r), now, tt) || !tt.steps || tt.lines.empty())
+    TileText& tt = press_text_;
+    if (!d.tile_text(r, v.row_px(r), now, tt) || !tt.steps || !tt.n)
         return false;
     pr.hi = tt.hi;
     pr.lo = tt.lo;
@@ -47454,8 +47457,9 @@ bool App::press_tile_row(DetailPage& d, ListView& v, int r, int64_t now, const R
     pr.up = pr.live > pr.at;
     Rect box;
     uint64_t what = d.row_art(r);
-    for (size_t i = 0; i < tt.lines.size(); i++) {
-        Rect ink = press_ink_box({tt.ts, tt.lines[i], tt.x64, tt.ys[i]});
+    tile_glow_text(tt, press_glow_);
+    for (size_t i = 0; i < tt.n; i++) {
+        Rect ink = press_ink_box(press_glow_[i]);
         box = box.empty() ? ink : box.unite(ink);
         what = stamp_mix({what, hash64(tt.lines[i])});
     }
@@ -47563,7 +47567,7 @@ bool App::press_step_row(PageId, V& e, int r, int64_t now, const RestLook& named
 }
 
 template <class V>
-bool App::press_glow_row(PageId, V& e, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a)
+bool App::press_glow_row(PageId, V& e, int g, int64_t now, std::vector<GlowText>& t, size_t& n, Rect& clip, int& a)
 {
     PressGlow& gl = e.glow_at(g);
     int r = gl.key();
@@ -47571,12 +47575,14 @@ bool App::press_glow_row(PageId, V& e, int g, int64_t now, std::vector<GlowText>
     if (a <= 0 || e.row_rect(r, 0).empty() || (g && e.glow_at(0).key() == r))
         return false;
     const SettingsParts& p = press_set_parts(e, r);
-    t = p.glow;
+    n = p.glow.size();
+    copy_glow_text(p.glow, n, t);
     clip = p.glow_clip;
-    return !t.empty();
+    return n > 0;
 }
 
-bool App::press_glow_row(PageId id, ListView& v, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a)
+bool App::press_glow_row(PageId id, ListView& v, int g, int64_t now, std::vector<GlowText>& t, size_t& n, Rect& clip,
+                         int& a)
 {
     PressGlow& gl = v.glow_at(g);
     int r = gl.key(), top = v.row_px(r);
@@ -47586,25 +47592,25 @@ bool App::press_glow_row(PageId id, ListView& v, int g, int64_t now, std::vector
         return false;
     DetailPage* d = hub_page(id) ? nullptr : rest_detail(id);
     if (d && d->tile_rows()) {
-        TileText tt;
-        if (!d->tile_text(r, top, now, tt) || !tt.glows || tt.lines.empty())
+        TileText& tt = press_text_;
+        if (!d->tile_text(r, top, now, tt) || !tt.glows || !tt.n)
             return false;
-        t.clear();
-        for (size_t i = 0; i < tt.lines.size(); i++)
-            t.push_back({tt.ts, tt.lines[i], tt.x64, tt.ys[i]});
+        tile_glow_text(tt, t);
+        n = tt.n;
         clip = tt.clip;
         return true;
     }
-    GlowText l;
+    glow_text_room(t, 1);
     if (hub_page(id) ? hub_at(id).search_row(r) : d && d->search_row(r))
-        search_glow_text(fonts_, row.primary, top, v.box_l, v.box_r, l, clip);
-    else if (!list_glow_text(fonts_, row, top, row.ring, 0, l, clip))
+        search_glow_text(fonts_, row.primary, top, v.box_l, v.box_r, t[0], clip);
+    else if (!list_glow_text(fonts_, row, top, row.ring, 0, t[0], clip))
         return false;
-    t.assign(1, l);
+    n = 1;
     return true;
 }
 
-bool App::press_glow_row(PageId, SettingsPage& s, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a)
+bool App::press_glow_row(PageId, SettingsPage& s, int g, int64_t now, std::vector<GlowText>& t, size_t& n, Rect& clip,
+                         int& a)
 {
     PressGlow& gl = s.glow_at(g);
     int r = gl.key();
@@ -47612,9 +47618,10 @@ bool App::press_glow_row(PageId, SettingsPage& s, int g, int64_t now, std::vecto
     if (a <= 0 || s.row_rect(r, 0).empty() || (g && s.glow_at(0).key() == r))
         return false;
     const SettingsParts& p = press_set_parts(s, r);
-    t = p.glow;
+    n = p.glow.size();
+    copy_glow_text(p.glow, n, t);
     clip = p.glow_clip;
-    return !t.empty();
+    return n > 0;
 }
 
 template <class V> const SettingsParts& App::press_set_parts(V& s, int r)
@@ -47726,18 +47733,20 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
     for (int g = 0; g < 2 && v && id != PageId::AlbumCol; g++) {
         PressGlow& gl = v->glow_at(g);
         int r = gl.key(), a = 0;
-        std::vector<GlowText> t;
+        std::vector<GlowText>& t = press_glow_;
+        size_t tn = 0;
         Rect clip;
-        if (r < 0 || r >= count || !press_glow_row(id, *v, g, now, t, clip, a))
+        if (r < 0 || r >= count || !press_glow_row(id, *v, g, now, t, tn, clip, a))
             continue;
-        gl.prepare(fonts_, t, clip);
+        gl.prepare(fonts_, t, tn, clip);
         Rect hr = gl.rect(clip).intersect(body);
         int k = take(0, 2, r);
         if (hr.empty() || k < 0)
             continue;
         set(k, r, stamp_mix({look, gl.sig(), (uint64_t)r, (uint64_t)clip.x0, (uint64_t)clip.y0}), hr, a);
         pp[k].glow = g;
-        pp[k].t = std::move(t);
+        copy_glow_text(t, tn, pp[k].t);
+        pp[k].n = tn;
         pp[k].clip = clip;
         pp[k].layer = true;
         Rect tr = hub ? hub->thumbs_rect(r).intersect(body) : Rect{};
@@ -47750,11 +47759,12 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
         }
     }
     if constexpr (std::is_same_v<V, ListView>) {
-        std::vector<GlowText> pt;
+        size_t pn = 0;
         Rect pc;
         int pa = 0;
-        if (PressGlow* gl = id == PageId::Bt ? bt_page_.phone_glow(now, pt, pc, pa) : nullptr) {
-            gl->prepare(fonts_, pt, pc);
+        if (PressGlow* gl = id == PageId::Bt ? bt_page_.phone_glow(now, pn, pc, pa) : nullptr) {
+            const std::vector<GlowText>& pt = bt_page_.phone_text();
+            gl->prepare(fonts_, pt, pn, pc);
             Rect hr = gl->rect(pc).intersect(body);
             int k = hr.empty() ? -1 : take(0, 2, gl->key());
             if (!hr.empty() && k < 0)
@@ -47763,7 +47773,8 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
                 uint64_t key = stamp_mix({look, gl->sig(), (uint64_t)gl->key(), (uint64_t)pc.x0, (uint64_t)pc.y0});
                 set(k, gl->key(), key, hr, pa);
                 pp[k].glow = 2;
-                pp[k].t = std::move(pt);
+                copy_glow_text(pt, pn, pp[k].t);
+                pp[k].n = pn;
                 pp[k].clip = pc;
                 pp[k].layer = true;
             }
@@ -48090,14 +48101,8 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
         PressGlow& g = row_glow ? *row_glow : card ? *card : set ? settings_.glow_at(q.glow) : l->glow_at(q.glow);
         if (g.key() != q.row)
             return Painted::Gone;
-        std::vector<GlowText> t = q.t;
-        for (GlowText& line : t) {
-            line.x64 += 64 * ox;
-            line.base += oy;
-        }
-        return g.paint(c, fonts_, t, Rect{q.clip.x0 + ox, q.clip.y0 + oy, q.clip.x1 + ox, q.clip.y1 + oy}, {}, a)
-                   ? Painted::Done
-                   : Painted::Owed;
+        Canvas o = ox || oy ? origin_canvas(c, ox, oy) : c;
+        return g.paint(o, fonts_, q.t, q.n, q.clip, {}, a) ? Painted::Done : Painted::Owed;
     }
     if (id < kPressRingHalo) {
         if (ox || a < 256)

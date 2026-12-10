@@ -35,7 +35,7 @@ void centered(Canvas& c, Fonts& f, const char* t, Rect r, int a, PressGlow* glow
     int base = r.y0 + (r.y1 - r.y0 - f.ascent(s.px) - f.descent(s.px)) / 2 + f.ascent(s.px);
     int x64 = (r.x0 + r.x1) * 32 - f.width64(s, t) / 2;
     if (glow)
-        glow->draw(c, f, {{s, t, x64, base}}, r, {}, 0);
+        glow->draw(c, f, {{s, t, x64, base}}, 1, r, {}, 0);
     f.draw(c, s, t, x64, base, kWhite, a);
 }
 
@@ -358,7 +358,7 @@ void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect
         tg->draw(c, f,
                  {{ts, info_.title, to64(tok::edge), tb},
                   {as, info_.artist, to64(tok::edge), tb - px(tok::overlayTextPitch)}},
-                 text, {}, 0);
+                 2, text, {}, 0);
     Rect keep = c.clip();
     c.set_clip(text.intersect(keep));
     f.draw(c, ts, info_.title.c_str(), to64(tok::edge), tb, kWhite, alpha256(track_title().alpha));

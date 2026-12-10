@@ -262,43 +262,53 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
     int tx = side + px(tok::albcolTextGap), right = px(canvas_w() - tok::edge);
     Rect clip{tx, top, right, top + side};
     TextStyle ts = role::albcolTitle.style();
-    std::vector<std::string> lines = wrap_lines(fonts_, ts, cell.title, (right - tx) * 64,
-                                                (size_t)(tok::albcolTitleLines >> kFxBits));
+    size_t nl = wrap_lines(lift_text_, fonts_, ts, cell.title, (right - tx) * 64,
+                           (size_t)(tok::albcolTitleLines >> kFxBits));
     int base = top + px(tok::albcolTitleTop + fx_mul(tok::capHeight, tok::type_albcolTitle_size));
     uint32_t color = cell.accent ? accent(ui_scheme()) : kWhite;
-    int n = std::max<int>(1, (int)lines.size());
+    int n = std::max<int>(1, (int)nl);
     int line = base + px((fx)(n - 1) * tok::albcolTitlePitch + tok::albcolArtistPitch);
     const LibAlbum& a = snap_->album(cell.album);
     TextStyle ks = role::sectionLabel.style();
     int tail = tok::albcolTrackTail ? fonts_.descent(ks.px) : 0;
-    std::vector<std::string> tracks;
-    for (int y = line + px(tok::albcolTrackDrop); tracks.size() < a.count && y + tail <= top + side;
-         y += px(tok::albcolTrackPitch))
-        tracks.push_back(snap_->str(snap_->track(snap_->album_track(a.first + (uint32_t)tracks.size())).title));
-    std::vector<int> ys;
-    std::vector<GlyphRun> rs;
-    for (size_t i = 0; i < lines.size(); i++) {
-        ys.push_back(base + px((fx)i * tok::albcolTitlePitch));
-        rs.push_back(fonts_.run(ts, lines[i], Dir::Auto));
+    size_t nt = 0;
+    for (int y = line + px(tok::albcolTrackDrop); nt < a.count && y + tail <= top + side;
+         y += px(tok::albcolTrackPitch)) {
+        if (lift_tracks_.size() <= nt) {
+            lift_tracks_.emplace_back();
+            lift_tracks_.back().reserve(kRunReserve);
+        }
+        lift_tracks_[nt].assign(snap_->str(snap_->track(snap_->album_track(a.first + (uint32_t)nt)).title));
+        nt++;
     }
-    ys.push_back(line);
-    rs.push_back(fonts_.run(role::albcolArtist.style(), cell.sub, Dir::Auto));
-    for (size_t k = 0; k < tracks.size(); k++) {
-        ys.push_back(line + px(tok::albcolTrackDrop) + (int)k * px(tok::albcolTrackPitch));
-        rs.push_back(fonts_.run(ks, tracks[k], Dir::Auto));
+    size_t nr = nl + 1 + nt;
+    grow_runs(lift_runs_, nr);
+    if (lift_ys_.size() < nr)
+        lift_ys_.resize(nr);
+    for (size_t i = 0; i < nl; i++) {
+        lift_ys_[i] = base + px((fx)i * tok::albcolTitlePitch);
+        fonts_.run_into(lift_runs_[i], ts, lift_text_[i], Dir::Auto);
     }
-    if (!lift_lines(fonts_, rs, ys, tx * 64, clip))
+    lift_ys_[nl] = line;
+    fonts_.run_into(lift_runs_[nl], role::albcolArtist.style(), cell.sub, Dir::Auto);
+    for (size_t k = 0; k < nt; k++) {
+        lift_ys_[nl + 1 + k] = line + px(tok::albcolTrackDrop) + (int)k * px(tok::albcolTrackPitch);
+        fonts_.run_into(lift_runs_[nl + 1 + k], ks, lift_tracks_[k], Dir::Auto);
+    }
+    if (!lift_lines(fonts_, lift_runs_.data(), nr, lift_ys_.data(), tx * 64, clip))
         retry_ = true;
-    for (size_t i = 0; i < lines.size(); i++)
-        if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, ys[i], alpha256(role::albcolTitle.alpha), clip, {}, color))
+    for (size_t i = 0; i < nl; i++)
+        if (!draw_clipped(c, fonts_, ts, lift_text_[i], tx * 64, lift_ys_[i], alpha256(role::albcolTitle.alpha), clip,
+                          {}, color))
             retry_ = true;
-    line = ys[lines.size()];
+    line = lift_ys_[nl];
     int aa = alpha256(role::albcolArtist.alpha);
     if (!draw_clipped(c, fonts_, role::albcolArtist.style(), cell.sub, tx * 64, line, aa, clip, {}, kWhite))
         retry_ = true;
-    for (size_t k = 0; k < tracks.size(); k++) {
-        int y = ys[lines.size() + 1 + k];
-        if (!draw_clipped(c, fonts_, ks, tracks[k], tx * 64, y, alpha256(role::sectionLabel.alpha), clip, {}, kWhite))
+    int ka = alpha256(role::sectionLabel.alpha);
+    for (size_t k = 0; k < nt; k++) {
+        int y = lift_ys_[nl + 1 + k];
+        if (!draw_clipped(c, fonts_, ks, lift_tracks_[k], tx * 64, y, ka, clip, {}, kWhite))
             retry_ = true;
     }
 }

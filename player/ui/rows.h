@@ -334,6 +334,9 @@ Zoom tile_zoom(Rect t, fx press);
 void draw_art_tile(Canvas& c, const Image* img, Rect t, int border, const Zoom& z);
 bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::string& name, Rect t, int border,
                    const Role& role = role::boxCaptionLib, int lines = tok::boxLines >> kFxBits);
+GlyphRun reserved_run();
+void grow_runs(std::vector<GlyphRun>& runs, size_t n);
+bool lift_lines(Fonts& f, const GlyphRun* runs, size_t n, int* base, int x64, Rect clip, bool rtl = false);
 bool lift_lines(Fonts& f, const std::vector<GlyphRun>& runs, std::vector<int>& base, int x64, Rect clip,
                 bool rtl = false);
 int mark_drop(Fonts& f, const TextStyle& ts, const std::string& s, int x64, Rect clip, int base, int above,

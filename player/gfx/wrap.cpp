@@ -6,11 +6,10 @@
 
 namespace fd {
 
-std::vector<std::pair<size_t, size_t>> wrap_ranges(std::string_view s, int width64, size_t max_rows,
-                                                   const std::function<int(size_t, size_t)>& width,
-                                                   const std::function<size_t(size_t, size_t)>& step)
+void wrap_ranges(std::vector<std::pair<size_t, size_t>>& out, std::string_view s, int width64, size_t max_rows,
+                 const std::function<int(size_t, size_t)>& width, const std::function<size_t(size_t, size_t)>& step)
 {
-    std::vector<std::pair<size_t, size_t>> out;
+    out.clear();
     size_t lb = 0, le = 0, i = 0;
     bool line = false;
     while (i < s.size() && out.size() < max_rows) {
@@ -55,6 +54,14 @@ std::vector<std::pair<size_t, size_t>> wrap_ranges(std::string_view s, int width
     }
     if (line && out.size() < max_rows)
         out.push_back({lb, le});
+}
+
+std::vector<std::pair<size_t, size_t>> wrap_ranges(std::string_view s, int width64, size_t max_rows,
+                                                   const std::function<int(size_t, size_t)>& width,
+                                                   const std::function<size_t(size_t, size_t)>& step)
+{
+    std::vector<std::pair<size_t, size_t>> out;
+    wrap_ranges(out, s, width64, max_rows, width, step);
     return out;
 }
 
@@ -66,17 +73,38 @@ size_t cluster_next(const TextLayout& l, size_t p, size_t end)
     return std::max(p + 1, std::min(end, i < l.g.size() ? (size_t)l.g[i].byte : end));
 }
 
-std::vector<std::string> wrap_lines(Fonts& f, const TextStyle& st, const std::string& s, int width64, size_t max_lines)
+size_t wrap_lines(std::vector<std::string>& out, Fonts& f, const TextStyle& st, std::string_view s, int width64,
+                  size_t max_lines)
 {
-    std::vector<std::string> out;
-    auto width = [&](size_t b, size_t e) { return f.width64(st, s.substr(b, e - b).c_str()); };
+    thread_local std::string probe;
+    thread_local std::vector<std::pair<size_t, size_t>> rows;
+    if (!rows.capacity()) {
+        probe.reserve(kRunReserve);
+        rows.reserve(kRunReserve);
+    }
+    auto width = [&](size_t b, size_t e) {
+        probe.assign(s.substr(b, e - b));
+        return f.width64(st, probe.c_str());
+    };
     auto step = [&](size_t p, size_t end) {
         const char* q = s.data() + p;
         utf8_next(q, s.data() + end);
         return (size_t)(q - s.data());
     };
-    for (const std::pair<size_t, size_t>& r : wrap_ranges(s, width64, max_lines, width, step))
-        out.push_back(s.substr(r.first, r.second - r.first));
+    wrap_ranges(rows, s, width64, max_lines, std::cref(width), std::cref(step));
+    while (out.size() < rows.size()) {
+        out.emplace_back();
+        out.back().reserve(kRunReserve);
+    }
+    for (size_t i = 0; i < rows.size(); i++)
+        out[i].assign(s.substr(rows[i].first, rows[i].second - rows[i].first));
+    return rows.size();
+}
+
+std::vector<std::string> wrap_lines(Fonts& f, const TextStyle& st, const std::string& s, int width64, size_t max_lines)
+{
+    std::vector<std::string> out;
+    out.resize(wrap_lines(out, f, st, s, width64, max_lines));
     return out;
 }
 

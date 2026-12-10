@@ -21,6 +21,21 @@ Coverage glow_src, glow_dil;
 
 }
 
+void glow_text_room(std::vector<GlowText>& out, size_t n)
+{
+    while (out.size() < n) {
+        out.emplace_back();
+        out.back().s.reserve(kRunReserve);
+    }
+}
+
+void copy_glow_text(const std::vector<GlowText>& src, size_t n, std::vector<GlowText>& out)
+{
+    glow_text_room(out, n);
+    for (size_t i = 0; i < n; i++)
+        out[i] = src[i];
+}
+
 void ListView::attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collapse)
 {
     m_ = m;
@@ -702,11 +717,12 @@ PressGlow* ListView::glow(int row, int64_t now)
     return nullptr;
 }
 
-bool PressGlow::build(Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z)
+bool PressGlow::build(Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z)
 {
     int d = px(dilate_), g = px(blur_);
     Rect box{};
-    for (const GlowText& l : t) {
+    for (size_t i = 0; i < n; i++) {
+        const GlowText& l = t[i];
         int w64 = f.width64(l.st, l.s.c_str());
         Rect r{l.x64 >> 6, l.base - f.ascent(l.st.px), ((l.x64 + w64 + 63) >> 6) + 1, l.base + f.descent(l.st.px)};
         box = box.empty() ? r : Rect{std::min(box.x0, r.x0), std::min(box.y0, r.y0), std::max(box.x1, r.x1),
@@ -727,8 +743,10 @@ bool PressGlow::build(Fonts& f, const std::vector<GlowText>& t, Rect clip, const
     bc.set_clip(Rect{zc.x0 - box.x0, zc.y0 - box.y0, zc.x1 - box.x0, zc.y1 - box.y0}.intersect(bc.clip()));
     Zoom bz{z.s, z.x64 - box.x0 * 64, z.y64 - box.y0 * 64};
     bool ok = true;
-    for (const GlowText& l : t)
+    for (size_t i = 0; i < n; i++) {
+        const GlowText& l = t[i];
         ok = f.draw(bc, l.st, l.s.c_str(), l.x64 - box.x0 * 64, l.base - box.y0, kWhite, 256, bz) && ok;
+    }
     Coverage &src = glow_src, &dil = glow_dil;
     src.w = b.w;
     src.h = b.h;
@@ -746,14 +764,15 @@ bool PressGlow::build(Fonts& f, const std::vector<GlowText>& t, Rect clip, const
     return ok;
 }
 
-bool PressGlow::draw(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z, int64_t now)
+bool PressGlow::draw(Canvas& c, Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z,
+                     int64_t now)
 {
     if (key_ < 0)
         return true;
     ended_ = ended(now);
-    if (t.empty() || ended_)
+    if (!n || ended_)
         return true;
-    return paint(c, f, t, clip, z, alpha256(fx_mul(alpha_, level_at(now))));
+    return paint(c, f, t, n, clip, z, alpha256(fx_mul(alpha_, level_at(now))));
 }
 
 fx PressGlow::level_at(int64_t now) const
@@ -771,7 +790,7 @@ fx PressGlow::level_at(int64_t now) const
 
 bool PressGlow::raster(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip)
 {
-    return key_ < 0 || t.empty() || paint(c, f, t, clip, {}, 256);
+    return key_ < 0 || t.empty() || paint(c, f, t, t.size(), clip, {}, 256);
 }
 
 Rect PressGlow::rect(Rect clip) const
@@ -782,14 +801,16 @@ Rect PressGlow::rect(Rect clip) const
     return Rect{x, y, x + mask_.w, y + mask_.h}.intersect(Rect{clip.x0 - pad, clip.y0, clip.x1, clip.y1});
 }
 
-bool PressGlow::prepare(Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z)
+bool PressGlow::prepare(Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z)
 {
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
-    for (const GlowText& l : t)
+    for (size_t i = 0; i < n; i++) {
+        const GlowText& l = t[i];
         for (uint64_t v : {hash64(l.s), (uint64_t)(l.x64 - clip.x0 * 64), (uint64_t)(l.base - clip.y0),
                            (uint64_t)l.st.px, (uint64_t)l.st.weight, (uint64_t)l.st.track64, (uint64_t)l.st.tcase})
             mix(v);
+    }
     int zx = z.on() ? z.x64 - clip.x0 * 64 : 0, zy = z.on() ? z.y64 - clip.y0 * 64 : 0;
     for (int v : {clip.x1 - clip.x0, clip.y1 - clip.y0, z.s, zx, zy})
         mix((uint64_t)(uint32_t)v);
@@ -797,14 +818,15 @@ bool PressGlow::prepare(Fonts& f, const std::vector<GlowText>& t, Rect clip, con
     if (h == sig_)
         return true;
     uint32_t owed = f.owed_epoch();
-    bool ok = build(f, t, clip, z);
+    bool ok = build(f, t, n, clip, z);
     sig_ = ok && f.owed_epoch() == owed ? h : 0;
     return ok;
 }
 
-bool PressGlow::paint(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z, int a)
+bool PressGlow::paint(Canvas& c, Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z,
+                      int a)
 {
-    bool ok = prepare(f, t, clip, z);
+    bool ok = prepare(f, t, n, clip, z);
     x_ = clip.x0 + ox_;
     y_ = clip.y0 + oy_;
     if (mask_.w <= 0)

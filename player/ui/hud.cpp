@@ -1070,7 +1070,8 @@ void VolumeHud::build_exit_glow(Fonts& f)
     build_part(PExitGlow, r, [&](Canvas& c) {
         PressGlow pg;
         pg.follow(0, kOne, true);
-        owed = !pg.draw(c, f, {{es, "exit", x64 - r.x0 * 64, base - r.y0}}, c.clip(), {}, ms(tok::motion_pressGlow));
+        owed = !pg.draw(c, f, {{es, "exit", x64 - r.x0 * 64, base - r.y0}}, 1, c.clip(), {},
+                        ms(tok::motion_pressGlow));
     });
     part_[PExitGlow].owed = owed;
 }
@@ -2216,12 +2217,12 @@ bool Toast::glow_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx lit)
     if (typed_)
         return !g || g->draw(c, f, {{toast_line().style(), artist_, to64(sz().toastLineX),
                                      y + px(sz().toastLineBaseline)}},
-                             clip, {}, 0);
+                             1, clip, {}, 0);
     int ab = y + px(sz().toastArtistBaseline), tb = y + px(sz().toastTitleBaseline);
     return !g || g->draw(c, f,
                          {{toast_artist().style(), artist_, to64(tok::edge), ab},
                           {toast_title().style(), title_, to64(tok::edge), tb}},
-                         clip, {}, 0);
+                         2, clip, {}, 0);
 }
 
 bool Toast::lines_at(Canvas& c, Fonts& f, int y, Rect clip, fx a)

@@ -36,6 +36,18 @@ void draw_detail_ring(Canvas& c, GlyphCache& g, const char* glyph, int cx, int c
     draw_centered(c, g.glyph(glyph, size / 2), cx, cy, kWhite, a);
 }
 
+void tile_glow_text(const TileText& t, std::vector<GlowText>& out)
+{
+    glow_text_room(out, t.n);
+    for (size_t i = 0; i < t.n; i++) {
+        GlowText& g = out[i];
+        g.st = t.ts;
+        g.s.assign(t.lines[i]);
+        g.x64 = t.x64;
+        g.base = t.ys[i];
+    }
+}
+
 int RingRow::hit(fx sx) const
 {
     fx half = (tok::detailBlockRing + tok::detailRingGap) / 2;
@@ -397,6 +409,24 @@ void DetailPage::draw_line(Canvas& c, pos64 top, const std::string& text, int vi
         retry_ = true;
 }
 
+bool DetailPage::lift_tile(TileText& t, int top)
+{
+    if (t.ys.size() < t.n)
+        t.ys.resize(t.n);
+    grow_runs(lift_runs_, t.n);
+    for (size_t i = 0; i < t.n; i++) {
+        t.ys[i] = top + px(tok::detailTitleDrop + (fx)i * tok::detailTitlePitch);
+        fonts_.run_into(lift_runs_[i], t.ts, t.lines[i], Dir::Auto);
+    }
+    return lift_lines(fonts_, lift_runs_.data(), t.n, t.ys.data(), t.x64, t.clip);
+}
+
+const std::vector<GlowText>& DetailPage::glow_text(const TileText& t)
+{
+    tile_glow_text(t, lift_glow_);
+    return lift_glow_;
+}
+
 void DetailPage::draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, fx lit)
 {
     draw_detail_ring(c, glyphs_, glyph, cx, cy, size, focused, lit);
@@ -698,7 +728,7 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
     if (album != hidden || hidden_ring_)
         draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2,
                   ring, focused, ring_lit);
-    TileText tt;
+    TileText& tt = kept_tile_;
     if (!album_text(album, top, tt))
         retry_ = true;
     TextStyle ts = tt.ts;
@@ -711,17 +741,14 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
     fx pitch = tok::detailTitlePitch;
     fx sub = tok::detailSubPitch;
     PressGlow* glow = lit && !accent_off() ? nullptr : pane().glow(row, now);
-    std::vector<GlowText> gt;
-    for (size_t i = 0; glow && i < lines.size(); i++)
-        gt.push_back({ts, lines[i], tx * 64, ys[i]});
-    if (glow && !glow->draw(c, fonts_, gt, clip, {}, now))
+    if (glow && !glow->draw(c, fonts_, glow_text(tt), tt.n, clip, {}, now))
         retry_ = true;
-    for (size_t i = 0; i < lines.size(); i++)
+    for (size_t i = 0; i < tt.n; i++)
         if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, ys[i],
                           lit ? 256 : alpha256(al), clip, {}, lit ? accent(ui_scheme()) : kWhite))
             retry_ = true;
     if (a.year) {
-        int n = std::max<int>(1, (int)lines.size());
+        int n = std::max<int>(1, (int)tt.n);
         int base = top + px(tok::detailTitleDrop + (n - 1) * pitch + sub);
         if (!draw_clipped(c, fonts_, role::detailSub.style(), std::to_string(a.year), tx * 64, base,
                           alpha256(role::detailSub.alpha), {tx, top, right, top + px(tok::detailRow)}, {}, kWhite))
@@ -731,10 +758,11 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
 
 bool ArtistPage::album_text(uint32_t album, int top, TileText& t)
 {
+    t.reset();
     t.ts = role::detailTitle.style();
     int tx = px(tok::detailTextX + kArtist.list_x), right = px(canvas_w() - tok::hubEdge);
-    t.lines = wrap_lines(fonts_, t.ts, snap_->str(snap_->album(album).title), (right - tx) * 64,
-                         (size_t)(tok::detailTitleLines >> kFxBits));
+    t.n = wrap_lines(t.lines, fonts_, t.ts, snap_->str(snap_->album(album).title), (right - tx) * 64,
+                     (size_t)(tok::detailTitleLines >> kFxBits));
     t.x64 = tx * 64;
     t.clip = Rect{tx, top, right, top + px(tok::detailRow)};
     t.hi = tok::alpha_full;
@@ -742,13 +770,7 @@ bool ArtistPage::album_text(uint32_t album, int top, TileText& t)
     bool lit = lit_.album(album);
     t.steps = !rings_.on && !lit;
     t.glows = !lit || accent_off();
-    t.ys.clear();
-    std::vector<GlyphRun> rs;
-    for (size_t i = 0; i < t.lines.size(); i++) {
-        t.ys.push_back(top + px(tok::detailTitleDrop + (fx)i * tok::detailTitlePitch));
-        rs.push_back(fonts_.run(t.ts, t.lines[i], Dir::Auto));
-    }
-    return lift_lines(fonts_, rs, t.ys, t.x64, t.clip);
+    return lift_tile(t, top);
 }
 
 bool ArtistPage::tile_text(int row, int top, int64_t now, TileText& t)
@@ -1609,11 +1631,13 @@ int pivot_ink_bottom(Fonts& f, const Chrome& ch)
 {
     if (ch.pivots() == 0)
         return std_px(tok::pivotTop);
+    thread_local GlyphRun run = reserved_run();
     int low = 0;
     for (int i = 0; i < ch.pivots(); i++)
         for (const Role* r : {&role::pivotActive, &role::pivotInactive}) {
             int t = 0, b = 0;
-            if (!f.ink_rows(f.run(r->style(), ch.name(i), Dir::Auto), t, b))
+            f.run_into(run, r->style(), ch.name(i), Dir::Auto);
+            if (!f.ink_rows(run, t, b))
                 return -1;
             low = std::max(low, b);
         }

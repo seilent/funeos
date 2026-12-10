@@ -174,21 +174,16 @@ uint64_t AppsPage::row_art(int row)
 
 bool AppsPage::row_text(const AppsRow& r, int top, TileText& t)
 {
+    t.reset();
     t.ts = role::detailTitle.style();
     int tx = px(tok::detailTextX), right = px(canvas_w() - tok::hubEdge);
     int dot = fx_round(fx_mul(tok::capHeight, fx_int(t.ts.px)));
     t.x64 = (tx + dot) * 64 + fonts_.width64(t.ts, " ");
-    t.lines = wrap_lines(fonts_, t.ts, r.name, right * 64 - t.x64, (size_t)(tok::detailTitleLines >> kFxBits));
+    t.n = wrap_lines(t.lines, fonts_, t.ts, r.name, right * 64 - t.x64, (size_t)(tok::detailTitleLines >> kFxBits));
     t.clip = Rect{tx, top, right, top + px(tok::detailRow)};
     t.hi = tok::alpha_full;
     t.lo = tok::alpha_high;
-    t.ys.clear();
-    std::vector<GlyphRun> rs;
-    for (size_t i = 0; i < t.lines.size(); i++) {
-        t.ys.push_back(top + px(tok::detailTitleDrop + (fx)i * tok::detailTitlePitch));
-        rs.push_back(fonts_.run(t.ts, t.lines[i], Dir::Auto));
-    }
-    return lift_lines(fonts_, rs, t.ys, t.x64, t.clip);
+    return lift_tile(t, top);
 }
 
 bool AppsPage::tile_text(int row, int top, int64_t now, TileText& t)
@@ -245,7 +240,7 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
         g.clip = c.clip();
         glows_.push_back(g);
     }
-    TileText tt;
+    TileText& tt = kept_tile_;
     if (!row_text(r, top, tt))
         retry_ = true;
     TextStyle ts = tt.ts;
@@ -260,26 +255,23 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
     fx pitch = tok::detailTitlePitch;
     fx subp = tok::detailSubPitch;
     const std::vector<int>& ys = tt.ys;
-    int base = ys.empty() ? top + px(tok::detailTitleDrop) : ys[0];
+    int base = tt.n ? ys[0] : top + px(tok::detailTitleDrop);
     draw_centered(c, glyphs_.ring(dot, stroke), tx + dot / 2, base - (cap + 1) / 2, kWhite, alpha256(tok::alpha_full));
     PressGlow* glow = list_.glow(row, now);
-    std::vector<GlowText> gt;
-    for (size_t i = 0; glow && i < lines.size(); i++)
-        gt.push_back({ts, lines[i], nx64, ys[i]});
-    if (glow && !glow->draw(c, fonts_, gt, clip, {}, now))
+    if (glow && !glow->draw(c, fonts_, glow_text(tt), tt.n, clip, {}, now))
         retry_ = true;
-    for (size_t i = 0; i < lines.size(); i++)
+    for (size_t i = 0; i < tt.n; i++)
         if (!draw_clipped(c, fonts_, ts, lines[i], nx64, ys[i], alpha256(al), clip, {}, kWhite))
             retry_ = true;
     if (r.word.empty())
         return;
-    int n = std::max<int>(1, (int)lines.size());
+    int n = std::max<int>(1, (int)tt.n);
     TextStyle ws = role::detailSub.style();
-    std::vector<std::string> words =
-        wrap_lines(fonts_, ws, r.word, (right - tx) * 64, (size_t)(tok::detailTitleLines >> kFxBits));
-    for (size_t i = 0; i < words.size(); i++) {
+    size_t nw =
+        wrap_lines(lift_words_, fonts_, ws, r.word, (right - tx) * 64, (size_t)(tok::detailTitleLines >> kFxBits));
+    for (size_t i = 0; i < nw; i++) {
         int sub = top + px(tok::detailTitleDrop + (n - 1) * pitch + (fx)(i + 1) * subp);
-        if (!draw_clipped(c, fonts_, ws, words[i], tx * 64, sub, alpha256(role::detailSub.alpha),
+        if (!draw_clipped(c, fonts_, ws, lift_words_[i], tx * 64, sub, alpha256(role::detailSub.alpha),
                           {tx, top, right, top + px(tok::detailRow)}, {}, kWhite))
             retry_ = true;
     }

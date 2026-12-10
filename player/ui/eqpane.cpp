@@ -646,7 +646,7 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     if (PressGlow* p = rest_ ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr) {
         std::vector<GlowText> gt;
         settings_glow_text(fonts_, role::pageRowTitle, tl, top, kPortraitW, h, x64, gt, gc);
-        ok = p->draw(c, fonts_, gt, gc, {}, now);
+        ok = p->draw(c, fonts_, gt, gt.size(), gc, {}, now);
     }
     for (size_t l = 0; l < tl.size(); l++)
         ok = fonts_.draw(c, ts, tl[l].c_str(), x64, tbase + (int)l * tpitch, kWhite, alpha256(fx_mul(ta, enter))) && ok;

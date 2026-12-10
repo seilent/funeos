@@ -85,6 +85,7 @@ private:
     int top_section_ = -1;
     uint32_t hidden_ = kNone;
     bool books_ = false;
+    std::vector<std::string> lift_tracks_;
 };
 
 }

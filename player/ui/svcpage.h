@@ -77,7 +77,10 @@ public:
     static constexpr int kPivotsMax = 8;
     static constexpr bool kRestFrame = true;
 
-    SvcPage(Fonts& f, TileCache& t, GlyphCache& g, Mode m) : DetailPage(f, t, g), mode_(m) {}
+    SvcPage(Fonts& f, TileCache& t, GlyphCache& g, Mode m) : DetailPage(f, t, g), mode_(m)
+    {
+        label_.reserve(kRunReserve);
+    }
     bool header_hit(fx x, fx y) const
     {
         return mode_ == Mode::Album ? album_header_hit(fonts_, x, y) : chrome_.header_hit(x, y);
@@ -296,6 +299,7 @@ private:
     SvcRow picked_;
     int picked_item_ = -1;
     fx bottom_ = 0;
+    std::string label_;
 };
 
 }

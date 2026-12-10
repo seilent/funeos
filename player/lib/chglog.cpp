@@ -59,6 +59,8 @@ constexpr uint16_t kUnitKinds = bit(LogKind::Preset) | bit(LogKind::EqFile) | bi
 constexpr uint16_t kCardKinds = (uint16_t)(((1u << kLogKinds) - 1) & ~(unsigned)kUnitKinds);
 constexpr uint16_t kStoreKinds = bit(LogKind::Lyric) | bit(LogKind::Artist) | bit(LogKind::Source) |
                                  bit(LogKind::ArtBlock);
+constexpr uint16_t kPathKinds = bit(LogKind::File) | bit(LogKind::Playlist) | bit(LogKind::PlRow) |
+                                bit(LogKind::Preset) | bit(LogKind::EqFile);
 
 const std::atomic<bool> kNever{false};
 
@@ -88,6 +90,22 @@ void put_str(std::vector<uint8_t>& out, const std::string& s)
 }
 
 bool has_kind(uint16_t set, uint8_t kind) { return kind < kLogKinds && (set >> kind & 1); }
+
+bool card_rel_ok(std::string_view rel)
+{
+    if (rel.find('\0') != std::string_view::npos)
+        return false;
+    for (size_t a = 0; a <= rel.size();) {
+        size_t b = rel.find('/', a);
+        if (b == std::string_view::npos)
+            b = rel.size();
+        std::string_view part = rel.substr(a, b - a);
+        if (part.empty() || part == "." || part == "..")
+            return false;
+        a = b + 1;
+    }
+    return true;
+}
 
 bool above(uint64_t hlc, uint64_t origin, uint64_t hlc2, uint64_t origin2)
 {
@@ -1432,7 +1450,7 @@ bool log_parse(const std::vector<uint8_t>& b, LogEntry& e)
         return true;
     };
     return str(e.item.name, kLogNameMax) && str(e.prov.source, kLogMetaMax) && str(e.prov.credit, kLogMetaMax) &&
-           str(e.item.value, kLogValueMax);
+           str(e.item.value, kLogValueMax) && (!has_kind(kPathKinds, p[5]) || card_rel_ok(e.item.name));
 }
 
 bool log_key(LogKind kind, const std::string& name, const std::string& value, uint64_t& key)
@@ -2405,7 +2423,8 @@ LogPut ChgLog::change(uint64_t card, LogKind kind, uint64_t key, const LogItem& 
     uint64_t want = 0;
     if (k >= kLogKinds || item.name.size() > kLogNameMax || item.value.size() > kLogValueMax ||
         prov.source.size() > kLogMetaMax || prov.credit.size() > kLogMetaMax ||
-        !log_key(kind, item.name, item.value, want) || want != key || has_kind(kUnitKinds, k) == (card != 0))
+        !log_key(kind, item.name, item.value, want) || want != key || has_kind(kUnitKinds, k) == (card != 0) ||
+        (has_kind(kPathKinds, k) && !card_rel_ok(item.name)))
         return LogPut::Bad;
     if ((item.flags & kLogFound) && hooks_.held && hooks_.held(kind, key, item))
         return LogPut::Held;
@@ -2898,7 +2917,7 @@ uint8_t file_type(const std::string& name)
 bool gone_from(const std::string& root, const std::string& rel)
 {
     struct stat st;
-    return lstat((root + "/" + rel).c_str(), &st) != 0 && errno == ENOENT;
+    return card_rel_ok(rel) && lstat((root + "/" + rel).c_str(), &st) != 0 && errno == ENOENT;
 }
 
 }

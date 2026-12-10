@@ -10,7 +10,7 @@ d=$dt/funeos
 n=$dt/funeos.new
 o=$dt/funeos.old
 t=$r/tmp/funeos
-lk=$r/tmp/funeos-datafw.lock
+lk=$t/funeos-datafw.lock
 tab=$r/etc/funeos/datatable
 mk=$r/usr/libexec/funeos-logmask.sed
 tw=$r/tmp/funeos-datafw.$$.w
@@ -61,6 +61,11 @@ rootdir() {
     [ -d "$1" ] && [ ! -L "$1" ] && [ "$(find "$1" -maxdepth 0 -type d -user 0 2> /dev/null)" = "$1" ]
 }
 
+rundir() {
+    set -- $(ls -ldn "$t" 2> /dev/null)
+    [ "$1" = drwxr-xr-x ] && [ "$3" = 0 ] && [ "$4" = 0 ]
+}
+
 lock_clear() {
     local f=$1 a
     [ -e "$f" ] || [ -L "$f" ] || return 0
@@ -69,7 +74,7 @@ lock_clear() {
         return
     fi
     rootdir "$f" && return 0
-    rootdir "$t" || { say "run dir $t missing, lock ${f##*/} not cleared"; return 1; }
+    rundir || { say "run dir $t is not a root owned 755 directory, lock ${f##*/} not cleared"; return 1; }
     a=$t/${f##*/}.foreign.$$
     mv "$f" "$a" 2> /dev/null || { say "lock ${f##*/} is not owned by root, not moved to ${a##*/}"; return 1; }
     say "lock ${f##*/} was not owned by root, moved to ${a##*/}"
@@ -133,7 +138,7 @@ lockpid() {
 
 gate() {
     local g=$t/${lk##*/}.gate um i=0 rc
-    rootdir "$t" || { say "run dir $t missing, lock ${lk##*/} not taken"; return 1; }
+    rundir || { say "run dir $t is not a root owned 755 directory, data dir lock not taken"; return 1; }
     um=$(umask)
     umask 077
     command exec 8> "$g" || { umask "$um"; say "lock gate ${g##*/} not opened"; return 1; }
@@ -762,7 +767,7 @@ cmd_logs() {
     [ $? != 1 ] || return 1
     unlock
     run=0
-    lk=$r/tmp/funeos-datafw-logs.lock
+    lk=$t/funeos-datafw-logs.lock
     lock || return 1
     table_ok || return 1
     while read -r x m y o x; do

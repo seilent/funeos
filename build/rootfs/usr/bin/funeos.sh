@@ -2108,8 +2108,23 @@ own_dir() {
 }
 
 run_dir() {
-    local m=
+    local m= l p
+    rdkeep=
     own_dir && return 0
+    set -- $(ls -ldn "$t" 2> /dev/null)
+    case $1:$3 in
+        d*:0)
+            for l in funeos-cardfw.lock funeos-datafw.lock funeos-datafw-logs.lock; do
+                p=$([ ! -L "$t/$l" ] && cd "$t/$l" 2> /dev/null &&
+                    [ "$(find . -maxdepth 0 -type d -user 0 2> /dev/null)" = . ] && [ -f pid ] && [ ! -L pid ] &&
+                    head -c 24 pid 2> /dev/null)
+                named "$p" funeos-cardfw || named "$p" funeos || named "$p" funeos-datafw || continue
+                say "run dir $t is not a private directory, lock $l held by $p, kept"
+                rdkeep=1
+                return 1
+            done
+            ;;
+    esac
     if [ -e "$t" ] || [ -L "$t" ]; then
         mv -f "$t" "$t.bad.$$" 2> /dev/null || return 1
         m=1
@@ -3747,7 +3762,15 @@ launch() {
             fi
         fi
     fi
-    run_dir || { mtp_strays; run_dir; } || { say "run dir $t not usable, not started"; exit 1; }
+    if ! run_dir && { [ -n "$rdkeep" ] || { mtp_strays; ! run_dir; }; }; then
+        say "run dir $t not usable, not started"
+        scr="turn it off and on again"
+        [ $fam != mt8590 ] || scr="hold power for 12 s to restart"
+        echo $blv 2> /dev/null > "$bl"
+        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "start failed" \
+            "temporary files not ready" "$scr"
+        exit 1
+    fi
     if true >> "$log"; then chmod 600 "$log" 2> /dev/null; else nolog; fi
     if [ $fam = none ]; then
         why="board file says '$board'" scr="unknown player model"

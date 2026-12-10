@@ -852,7 +852,7 @@ bt_left() {
 
 bt_down() {
     rm -f "${W:?}/btstop.done"
-    ( setsid sh -c 'sh "$1" stop; true > "$2"' sh "$BX" "$W/btstop.done" < /dev/null > /dev/null 2>&1 6>&- 8>&- & )
+    ( setsid sh -c 'sh "$1" stop && true > "$2"' sh "$BX" "$W/btstop.done" < /dev/null > /dev/null 2>&1 6>&- 8>&- & )
     btw=0
     until bt_left && [ -e "$W/btstop.done" ]; do
         if [ $btw -ge 30 ]; then

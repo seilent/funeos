@@ -1323,13 +1323,23 @@ bool Flow::dx_unit(Step& w)
         v.push_back(j_.kept(keys[i]));
     bool here = !dir.empty() && !base.empty() && absolute_path(dir_of(dir)) == absolute_path(base);
     v.push_back(here ? dir.substr(dir_of(dir).size() + 1) : "");
-    if (read_file(path, old))
+    if (read_file(path, old)) {
+        std::string had;
+        for (const std::string& l : lines_of(old))
+            if (head_word(l) == "key")
+                had = l.size() > 4 ? l.substr(4) : "";
+        if (had != key_) {
+            io_.log.line("dx160 " + path + " names " + (had.empty() ? "no player" : "another player") +
+                         "; it stays as it is");
+            return true;
+        }
         for (const std::string& l : lines_of(old)) {
             std::string k = head_word(l), val = l.size() > k.size() ? l.substr(k.size() + 1) : "";
             for (size_t i = 0; i < v.size(); i++)
                 if (k == keys[i] && v[i].empty())
                     v[i] = val;
         }
+    }
     for (size_t i = 0; i < v.size(); i++)
         if (!v[i].empty())
             text += std::string(keys[i]) + " " + v[i] + "\n";

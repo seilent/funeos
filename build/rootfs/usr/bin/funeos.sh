@@ -115,6 +115,7 @@ rtk=0
 crec=0
 gate_v=
 gate_own=
+dstat=
 dkill=0
 ms=
 mw=
@@ -269,7 +270,8 @@ gl_restart() {
         dx160)
             tell "gl helper stuck, syncfs and sysrq restart"
             bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data"
-            [ $h != 0 ] || bounded_for 5 "$r/usr/bin/funeos-syncfs" "$asd"
+            hung=$h
+            card_close 5
             hung=$h
             [ -w "$r/proc/sysrq-trigger" ] && echo b 2> /dev/null > "$r/proc/sysrq-trigger"
             say "sysrq restart not taken, the crash net goes on"
@@ -739,6 +741,7 @@ dreboot() {
         hold_say dreboot "child $child $why, reboot held by dev/holdreboot at the reboot"
         return 1
     fi
+    card_close 5
     say dreboot
     if [ $fam = mt8590 ]; then
         mt_off "not responding"
@@ -773,6 +776,17 @@ taint_save() {
     "$r/usr/bin/funeos-syncfs" "$r/data" < /dev/null >> "$log" 2>&1
 }
 
+oops_card() {
+    "$r/bin/dmesg" < /dev/null 2> /dev/null | awk '
+        !on && /Oops:|BUG:|Unable to handle/ { on = 1 }
+        on {
+            n++
+            if (/(^|[^a-z0-9])(v|ex)?fat([^a-z]|$)/ || /(^|[^a-z0-9])mmc/) hit = 1
+            if (/Code:/ || n >= 60) exit
+        }
+        END { exit !hit }'
+}
+
 taint_reboot() {
     local x p h tv=$1
     if reboot_held; then
@@ -798,6 +812,11 @@ taint_reboot() {
         hold_say taint "kernel tainted $tv, reboot held by dev/holdreboot at the reboot"
         return 1
     fi
+    if oops_card; then
+        say "kernel tainted $tv, the oops names the card's path, card not closed"
+    else
+        card_close 5
+    fi
     p=$(wdt_pid) && kill -9 "$p"
     "$r/sbin/reboot" -n -f
     return 0
@@ -818,7 +837,8 @@ taint_notice() {
 }
 
 group_wait() {
-    local i=0 next=10 w pw= since=0 kp=0
+    local i=0 next=10 w pw= since=0 kp=0 fed=1
+    dstat=
     while group; do
         sleep 1
         taint_check
@@ -826,8 +846,10 @@ group_wait() {
         w=$(d_wchan)
         if [ -n "$w" ] && [ "$w" = "$pw" ]; then
             since=$((since + 1))
+            [ $since != 1 ] || dstat=$(card_io)
         else
             since=0
+            dstat=
         fi
         pw=$w
         if [ -z "$w" ] && kill_pending; then
@@ -839,15 +861,33 @@ group_wait() {
             say "child $child alive after kill:$(group_states)"
             next=$((next + 60))
         fi
+        [ $fed = 0 ] || [ $((since + kp)) = 0 ] || [ $since -ge 60 ] || [ $kp -ge 60 ] || wd_feed
         if [ $since -ge 60 ]; then
+            fed=0
             dreboot
             since=0
             kp=0
+            dstat=
         elif [ $kp -ge 60 ]; then
+            fed=0
             dreboot "kill pending"
             kp=0
         fi
     done
+    dstat=
+}
+
+card_io() {
+    local c a b x y e f g h n
+    c=$(card_disk) || return 1
+    read -r a b x y e f g h n x 2> /dev/null < "$r/sys/block/$c/stat" || return 1
+    echo "$a $e $n"
+}
+
+card_stuck() {
+    local n
+    [ -n "$dstat" ] && n=$(card_io) || return 1
+    [ "${n% *}" = "${dstat% *}" ] && [ "${n##* }" -gt 0 ]
 }
 
 wd_open() {
@@ -2966,6 +3006,10 @@ card_close() {
     [ $# -gt 0 ] || return 0
     if [ $hung != 0 ]; then
         tell "card close skipped, a bounded call left running"
+        return 2
+    fi
+    if card_stuck; then
+        tell "card stuck: no completions over the D window, not closed"
         return 2
     fi
     mtp_strays

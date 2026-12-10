@@ -1197,7 +1197,7 @@ recovery() {
         hold_say recovery "recovery held by dev/holdreboot"
         return 2
     fi
-    if slot player player.new player.gone player.prev player.allow player.back && ! plslot 30 remove flash; then
+    if slot player player.new player.gone player.prev player.prev.next player.allow player.back && ! plslot 30 remove flash; then
         plfail "player update not removed${pline:+: $pline}" "player update not removed"
         return 1
     fi

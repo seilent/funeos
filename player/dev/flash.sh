@@ -225,13 +225,13 @@ helper() {
 slot_off() {
     local f=$R/usr/bin/funeos-plslot w=$R/data/funeos src want out found left
     local why="no funeos-plslot on the unit to remove its player package or go back records"
-    found=$(D "for p in $w/player $w/player.new $w/player.gone; do [ -e \$p ] || [ -L \$p ] && echo slot; done; for p in $w/player.prev $w/player.allow $w/player.back; do [ -e \$p ] || [ -L \$p ] && echo rec; done; true") ||
+    found=$(D "for p in $w/player $w/player.new $w/player.gone; do [ -e \$p ] || [ -L \$p ] && echo slot; done; for p in $w/player.prev $w/player.prev.next $w/player.allow $w/player.back; do [ -e \$p ] || [ -L \$p ] && echo rec; done; true") ||
         die "the unit's player package not looked for over adb, not flashed"
     [[ -n $found ]] || return 0
     out=$(D "[ -f $f ] && echo yes; true") || die "the unit's funeos-plslot not looked for over adb, not flashed"
     if [[ $out == yes && $found == *rec* ]]; then
-        out=$(D "tr '\000' '\n' < $f | grep -q -F player.allow && echo yes; true") || die "the unit's funeos-plslot not read over adb, not flashed"
-        why="the unit's funeos-plslot predates the go back records"
+        out=$(D "tr '\000' '\n' < $f | grep -q -F 'go back records left' && echo yes; true") || die "the unit's funeos-plslot not read over adb, not flashed"
+        why="the unit's funeos-plslot does not remove every go back record"
     fi
     if [[ $out != yes ]]; then
         src=$(dirname "$(board_factspath)")/$board_arch/funeos-plslot
@@ -247,7 +247,7 @@ slot_off() {
     sed '/^rc [0-9]*$/d; s/^/  /' <<< "$out"
     [[ $(sed -n 's/^rc \([0-9]*\)$/\1/p' <<< "$out" | tail -n 1) == 0 ]] ||
         die "the player package was not removed, not flashed"
-    left=$(D "for p in $w/player.prev $w/player.allow $w/player.back; do [ -e \$p ] || [ -L \$p ] && echo \${p##*/}; done; true") ||
+    left=$(D "for p in $w/player.prev $w/player.prev.next $w/player.allow $w/player.back; do [ -e \$p ] || [ -L \$p ] && echo \${p##*/}; done; true") ||
         die "the unit's go back records not looked for over adb, not flashed"
     [[ -z $left ]] || die "funeos-plslot remove flash left ${left//$'\n'/ } on the unit (the reason is in its" \
         "/tmp/funeos/funeos.log), not flashed"

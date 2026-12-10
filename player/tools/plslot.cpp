@@ -921,16 +921,19 @@ int remove_verb(int argc, char** argv)
     if (argc != 3 || std::find(whys.begin(), whys.end(), argv[2]) == whys.end())
         return usage();
     bool flash = !strcmp(argv[2], "flash"), empty = none(slot) && none(slot + ".new") && none(slot + ".gone");
-    bool recs = flash && !(none(data + "/player.prev") && none(data + "/player.allow") && none(data + "/player.back"));
+    bool recs = false;
+    const char* recn[] = {"player.prev", "player.prev.next", "player.allow", "player.back"};
+    for (const char* n : recn)
+        recs = recs || (flash && !none(data + "/" + n));
     if (empty && !recs)
         return done(kOk, "none");
     int rc = lock();
     std::string left;
-    for (const char* n : {"player.prev", "player.allow", "player.back"})
+    for (const char* n : recn)
         if (rc == kOk && recs && !rm_entry(n))
             left += (left.empty() ? "" : ", ") + std::string(n);
     if (!left.empty()) {
-        note("remove flash: " + left + " not removed");
+        note("remove flash: go back records left: " + left);
         rc = kFile;
     }
     if (rc == kOk && !empty)

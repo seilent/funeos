@@ -279,7 +279,8 @@ std::string player_off()
 {
     struct stat st;
     bool slot = false;
-    for (const char* n : {"player", "player.new", "player.gone", "player.prev", "player.allow", "player.back"})
+    for (const char* n : {"player", "player.new", "player.gone", "player.prev", "player.prev.next", "player.allow",
+                          "player.back"})
         slot = slot || lstat((std::string("/data/funeos/") + n).c_str(), &st) == 0;
     if (!slot)
         return "";

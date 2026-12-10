@@ -2922,6 +2922,16 @@ Rect op_bounds(const Op& o) { return o.bounds.empty() ? geom(o) : o.bounds; }
 
 bool frame_over_scratch(const Frame& f) { return over_scratch(f, 0, f.n, 0, 0, kScreen, 0, 0); }
 
+namespace {
+
+template <class V> void drop_pages(V& v)
+{
+    page_drop(v.data(), v.capacity() * sizeof(v[0]));
+    v.clear();
+}
+
+}
+
 size_t FrameScratch::bytes() const
 {
     size_t n = (work.capacity() + rest.capacity() + solid.capacity() + leave_walk.capacity() + leave_cur.capacity() +
@@ -2936,9 +2946,9 @@ size_t FrameScratch::bytes() const
     for (const KeptTurn& k : turns)
         n += k.cols.capacity() * sizeof(TurnCol);
     for (const Level& l : lv)
-        n += l.px.capacity() * sizeof(Pix) + l.m.capacity();
-    n += twin.px.capacity() * sizeof(Pix) + twin.m.capacity();
-    n += quad.px.capacity() * sizeof(Pix) + quad.m.capacity();
+        n += l.px.size() * sizeof(Pix) + l.m.size();
+    n += twin.px.size() * sizeof(Pix) + twin.m.size();
+    n += quad.px.size() * sizeof(Pix) + quad.m.size();
     n += kept_bytes() + window_bytes();
     n += held ? sizeof(HeldGroup) : 0;
     if (mip)
@@ -2967,13 +2977,13 @@ size_t FrameScratch::kept_bytes() const { return (copy_px.capacity() + copy_unde
 void FrameScratch::release()
 {
     for (Level& l : lv) {
-        std::vector<Pix>().swap(l.px);
-        std::vector<uint8_t>().swap(l.m);
+        drop_pages(l.px);
+        drop_pages(l.m);
     }
-    std::vector<Pix>().swap(twin.px);
-    std::vector<uint8_t>().swap(twin.m);
-    std::vector<Pix>().swap(quad.px);
-    std::vector<uint8_t>().swap(quad.m);
+    drop_pages(twin.px);
+    drop_pages(twin.m);
+    drop_pages(quad.px);
+    drop_pages(quad.m);
     std::vector<Pix>().swap(copy_px);
     std::vector<Pix>().swap(copy_under);
     copy_ok = copy_owing = false;
@@ -3704,8 +3714,8 @@ bool FrameScratch::lend(FramePlane level, FramePlane composite, FramePlane menu)
         held.reset();
     if (start)
         for (Level& l : lv) {
-            std::vector<Pix>().swap(l.px);
-            std::vector<uint8_t>().swap(l.m);
+            drop_pages(l.px);
+            drop_pages(l.m);
         }
     return moved;
 }

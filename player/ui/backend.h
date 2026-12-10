@@ -82,6 +82,12 @@ public:
     static constexpr bool kArtKeep = true;
     static constexpr bool kPanWarp = board::kMipPan && std::is_same_v<LiveF, X888>;
 
+    CpuBackend()
+    {
+        sc_.quad.px.reserve((size_t)kPortraitW * kPortraitH);
+        sc_.quad.m.reserve((size_t)kPortraitW * kPortraitH);
+    }
+
     static constexpr bool lands() { return false; }
     static constexpr bool land_skip(Presenter&, Land&) { return false; }
     static constexpr bool gpu_off() { return false; }

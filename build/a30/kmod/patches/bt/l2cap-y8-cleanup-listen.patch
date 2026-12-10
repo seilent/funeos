@@ -1,0 +1,175 @@
+bt_accept_dequeue hands its caller a reference on the socket it returns, taken while that socket is still locked, and
+every caller drops it: the L2CAP, RFCOMM and SCO accept and listener cleanup paths. sco_sock_close leaves the kill to
+its callers, sco_sock_release and sco_sock_cleanup_listen, which each kill the socket after it.
+l2cap_sock_cleanup_listen pins each child's channel with l2cap_chan_hold_unless_zero under the child's socket lock, and
+closes the channel by its channel timer, armed at 0, in place of its own l2cap_chan_close and l2cap_sock_kill.
+l2cap_sock_state_change_cb, l2cap_sock_ready_cb and l2cap_sock_defer_cb return for a channel with no socket. Before, an
+ACL disconnect in the receive work, timed by the peer, could free a child between bt_accept_dequeue and the pin
+(CVE-2026-53357; its record dates the bug from 15f02b910562, and this tree returns the child the same way),
+l2cap_chan_close unlinked the child from its connection's channel list without conn->chan_lock while the receive work
+could walk that list (CVE-2026-53358), and sco_sock_cleanup_listen killed a child twice when sco_sock_close had zapped
+it, the second time after the first kill had freed it.
+A backport of upstream commit ab1513597c6cf17cd1ad2a21e3b045421b48e022, "Bluetooth: fix UAF in
+l2cap_sock_cleanup_listen() vs l2cap_conn_del()", in the form of its stable backport
+added1213395071470a900cc845a042fb51882a6, and of upstream commit 8c8e620467a7b51562dbcefbd1f09f288d7d710d, "Bluetooth:
+L2CAP: use chan timer to close channels in cleanup_listen()", in the form of its stable backport
+859d3ace791ed878ae9ba5522c7844d960da8f88, with upstream commits 2ff1a41a912de8517b4482e946dd951b7d80edbf, "Bluetooth:
+L2CAP: Fix null-ptr-deref in l2cap_sock_state_change_cb()" (CVE-2026-45834), in the form of its stable backport
+1810e42ff6716f320c7269d5850eca48b07b7427, and b6552e0503973daf6f23bd6ed9273ef131ee364f, "Bluetooth: L2CAP: Fix
+null-ptr-deref on l2cap_sock_ready_cb" (CVE-2026-31510), in the form of its stable backport
+1dc6db047919ecd59493cd51248b37381bbabcbb. The SCO change is the third part of upstream commit
+e1dee2c1de2b4dd00eb44004a4bda6326ed07b59, "Bluetooth: fix repeated calls to sco_sock_kill", which removes the kill from
+sco_sock_close: ab1513597c6c's SCO hunk balances only with it. Its other two parts, the kills it removes from
+sco_sock_timeout and sco_conn_del, are left out: the SCO hunk needs neither, sco_conn_del's kill is the one that frees a
+socket released while its link was up, and the record of CVE-2022-49474 dates a use-after-free in sco_sock_timeout from
+e1dee2c1de2b. Its removal of the SOCK_DEAD test in sco_sock_kill has nothing to act on, as this tree lacks 4e1a720d0312.
+No CVE id is known for e1dee2c1de2b. The timer is armed only for a channel that still has its connection and is not
+deleted, as this tree's l2cap_chan_del marks FLAG_DEL in place of clearing chan->conn; the connection reference the
+timer then needs (CVE-2026-64434) is l2cap-x5-conn-ref.patch. ab1513597c6c's iso.c hunks are left out, as this tree has
+no ISO sockets, and so is its SOCK_DEAD test before the kill, which goes with the kill 8c8e620467a7 removes. The child's
+lock is the plain lock_sock bt_accept_dequeue takes, as this tree has no L2CAP_NESTING_NORMAL. The guard in
+l2cap_sock_defer_cb is a local change for this tree, as upstream has none. Upstream comments left out: the ones
+ab1513597c6c and 8c8e620467a7 add in bt_accept_dequeue, l2cap_sock_cleanup_listen and each caller.
+
+--- a/net/bluetooth/af_bluetooth.c
++++ b/net/bluetooth/af_bluetooth.c
+@@ -237,6 +237,8 @@
+ 			if (newsock)
+ 				sock_graft(sk, newsock);
+ 
++			sock_hold(sk);
++
+ 			release_sock(sk);
+ 			return sk;
+ 		}
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -218,8 +218,10 @@
+ 		}
+ 
+ 		nsk = bt_accept_dequeue(sk, newsock);
+-		if (nsk)
++		if (nsk) {
++			sock_put(nsk);
+ 			break;
++		}
+ 
+ 		if (!timeo) {
+ 			err = -EAGAIN;
+@@ -955,17 +957,23 @@
+ 
+ 	/* Close not yet accepted channels */
+ 	while ((sk = bt_accept_dequeue(parent, NULL))) {
+-		struct l2cap_chan *chan = l2cap_pi(sk)->chan;
+-
+-		l2cap_chan_hold(chan);
+-		l2cap_chan_lock(chan);
++		struct l2cap_chan *chan;
+ 
+-		__clear_chan_timer(chan);
+-		l2cap_chan_close(chan, ECONNRESET);
+-		l2cap_sock_kill(sk);
++		lock_sock(sk);
++		chan = l2cap_chan_hold_unless_zero(l2cap_pi(sk)->chan);
++		release_sock(sk);
++		if (!chan) {
++			sock_put(sk);
++			continue;
++		}
+ 
++		l2cap_chan_lock(chan);
++		if (chan->conn && !test_bit(FLAG_DEL, &chan->flags))
++			__set_chan_timer(chan, 0);
+ 		l2cap_chan_unlock(chan);
++
+ 		l2cap_chan_put(chan);
++		sock_put(sk);
+ 	}
+ }
+ 
+@@ -1091,6 +1099,9 @@
+ {
+ 	struct sock *sk = chan->data;
+ 
++	if (!sk)
++		return;
++
+ 	sk->sk_state = state;
+ }
+ 
+@@ -1120,6 +1131,9 @@
+ 	struct sock *sk = chan->data;
+ 	struct sock *parent;
+ 
++	if (!sk)
++		return;
++
+ 	lock_sock(sk);
+ 
+ 	parent = bt_sk(sk)->parent;
+@@ -1138,7 +1152,12 @@
+ static void l2cap_sock_defer_cb(struct l2cap_chan *chan)
+ {
+ 	struct sock *sk = chan->data;
+-	struct sock *parent = bt_sk(sk)->parent;
++	struct sock *parent;
++
++	if (!sk)
++		return;
++
++	parent = bt_sk(sk)->parent;
+ 
+ 	clear_bit(BT_SK_DEFER_PEND, &bt_sk(sk)->flags);
+ 
+--- a/net/bluetooth/rfcomm/sock.c
++++ b/net/bluetooth/rfcomm/sock.c
+@@ -176,6 +176,7 @@
+ 	while ((sk = bt_accept_dequeue(parent, NULL))) {
+ 		rfcomm_sock_close(sk);
+ 		rfcomm_sock_kill(sk);
++		sock_put(sk);
+ 	}
+ 
+ 	parent->sk_state  = BT_CLOSED;
+@@ -487,8 +488,10 @@
+ 		}
+ 
+ 		nsk = bt_accept_dequeue(sk, newsock);
+-		if (nsk)
++		if (nsk) {
++			sock_put(nsk);
+ 			break;
++		}
+ 
+ 		if (!timeo) {
+ 			err = -EAGAIN;
+--- a/net/bluetooth/sco.c
++++ b/net/bluetooth/sco.c
+@@ -320,6 +320,7 @@
+ 	while ((sk = bt_accept_dequeue(parent, NULL))) {
+ 		sco_sock_close(sk);
+ 		sco_sock_kill(sk);
++		sock_put(sk);
+ 	}
+ 
+ 	parent->sk_state  = BT_CLOSED;
+@@ -381,7 +382,6 @@
+ 	lock_sock(sk);
+ 	__sco_sock_close(sk);
+ 	release_sock(sk);
+-	sco_sock_kill(sk);
+ }
+ 
+ static void sco_sock_init(struct sock *sk, struct sock *parent)
+@@ -592,8 +592,10 @@
+ 		}
+ 
+ 		ch = bt_accept_dequeue(sk, newsock);
+-		if (ch)
++		if (ch) {
++			sock_put(ch);
+ 			break;
++		}
+ 
+ 		if (!timeo) {
+ 			err = -EAGAIN;

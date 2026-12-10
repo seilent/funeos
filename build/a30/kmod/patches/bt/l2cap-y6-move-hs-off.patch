@@ -1,23 +1,30 @@
 With High Speed off, l2cap_move_channel_rsp, l2cap_move_channel_confirm and l2cap_move_channel_confirm_rsp take a
 Move command no further, as l2cap_move_channel_req already does: the two responses are dropped, and the confirm gets
-a Command Reject. Before, a peer's unsolicited Move Channel Response naming our channel reached l2cap_move_continue,
-which clears the channel timer, or l2cap_move_fail by the peer's own ident, and a Move Channel Confirmation Response
-cleared the timer too. A channel held for its security check then stayed until the ACL dropped: five of them filled
+a Command Reject. Before, a peer's unsolicited Move Channel Confirmation Response cleared the channel timer
+(l2cap_core.c:5311-5320), and a Move Channel Response re-armed it to 4 s (:4694, L2CAP_MOVE_TIMEOUT) and rewrote the
+channel's ident (:4686), through l2cap_move_continue's default arm (:5176-5180) or l2cap_move_fail (:5199, :5211), as
+every channel's move state is stable with High Speed off (l2cap.h:704); it also sent an unsolicited Move Channel
+Confirmation (:4691, :4706). A held child's Connection Response (:6835) and the response check (:4051) read that
+ident. A channel held for its security check with no timer stayed until the ACL dropped: five of them filled
 bluetoothd's listen backlog and shut every phone out of A2DP and AVRCP, and the same clear held an SDP child in
 BT_CONFIG with no authentication.
 
 CVE: none
 Upstream: none for this check; mainline e7b02296fb40, "Bluetooth: Remove BT_HS", removes these handlers with High
  Speed, so there all four Move commands get a Command Reject as unknown
-Taken from: none, our own fix, written beside the V1 and R1 form, whose name and number are not final
+Taken from: none, our own fix, written beside the V1 and R1 form, "Bluetooth: L2CAP: Refuse channel move commands
+ without the A2MP channel"
 Dropped: none
-Changes: our own fix. This tree tests enable_hs (l2cap_core.c:5232, :5259, :5304), the module parameter
- l2cap_move_channel_req tests (:5014), where 4.4 tests conn->local_fixed_chan & L2CAP_FC_A2MP. Each gate sits after
- the handler's length check and BT_DBG. The signalling switch keeps each handler's return (:5452, :5456, :5460): 0
- drops a response with no reply, and -EINVAL answers the confirm with a Command Reject, as the request is answered.
- With High Speed off nothing here starts a move: l2cap_move_start runs only from the BT_CHANNEL_POLICY option, which
- enable_hs off refuses (l2cap_sock.c:736, the call at :761), and the AMP physical link confirm (amp.c:399) needs an
- AMP controller, so no legitimate Move response or confirm arrives.
+Changes: our own fix, as no 4.4.y or CIP commit makes this check and no CNA record names it. This tree tests
+ enable_hs (l2cap_core.c:5232, :5259, :5304), the module parameter l2cap_move_channel_req tests (:5014), where 4.4
+ tests conn->local_fixed_chan & L2CAP_FC_A2MP. Each gate sits after the handler's length check and BT_DBG. The
+ signalling switch keeps each handler's return (:5452, :5456, :5460): 0 drops a response with no reply, and -EINVAL
+ answers the confirm with a Command Reject, as the request is answered. With High Speed off nothing here starts or
+ offers a move: l2cap_move_start runs only from the BT_CHANNEL_POLICY option, which enable_hs off refuses
+ (l2cap_sock.c:736, the call at :761); our information response offers the A2MP channel only with High Speed
+ (l2cap_core.c:4477, :4488); an AMP controller is refused with it off (hci_core.c:1155), so the AMP physical link
+ confirm (amp.c:399) and the AMP only logical link confirm (hci_event.c:3616) never run. No legitimate Move response
+ or confirm arrives.
 Needs: none
 
 --- a/net/bluetooth/l2cap_core.c

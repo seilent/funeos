@@ -33,8 +33,8 @@ prepare() {
     else
         fetch "$umtp_url" "$tarball" "$umtp_sha"
     fi
-    local stamp
-    stamp=$( (echo "$umtp_sha"; cat "$here"/patches/*.patch) | md5sum | cut -c1-32)
+    local stamp pf=(-p1 -s -F0 -N --batch --no-backup-if-mismatch)
+    stamp=$( (echo "$umtp_sha"; echo "patch ${pf[*]}"; cat "$here"/patches/*.patch) | md5sum | cut -c1-32)
     src=$out/src
     if [[ -f $src/.stamp && $(cat "$src/.stamp") == "$stamp" ]]; then
         mkdir -p "$out/licenses"
@@ -46,7 +46,7 @@ prepare() {
     tar -C "$out/src.part" --strip-components=1 -xzf "$tarball"
     local p
     for p in "$here"/patches/*.patch; do
-        patch -d "$out/src.part" -p1 -s --no-backup-if-mismatch < "$p" || { echo "mtp/build.sh: $p does not apply" >&2; exit 1; }
+        patch -d "$out/src.part" "${pf[@]}" < "$p" || { echo "mtp/build.sh: $p does not apply" >&2; exit 1; }
     done
     echo "$stamp" > "$out/src.part/.stamp"
     mv "$out/src.part" "$src"

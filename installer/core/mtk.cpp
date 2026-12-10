@@ -755,7 +755,8 @@ MtkError Mtk::flash_reports()
         return fail(MtkStatus::Status, step);
     }
     emmc_.ua_size = get_be64(emmc + 60);
-    memcpy(emmc_.cid, emmc + 68, sizeof emmc_.cid);
+    for (size_t i = 0; i < sizeof emmc_.cid; i++)
+        emmc_.cid[i] = emmc[68 + (i ^ 3)];
     memcpy(emmc_.fw_version, emmc + 84, sizeof emmc_.fw_version);
     uint8_t sdc[0x1c];
     e = recv(sdc, sizeof sdc, kMtkCmdMs, step);

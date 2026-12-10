@@ -17219,7 +17219,7 @@ void App::about_info(SettingsInfo& i) const
         }
     }
 #ifdef FD_GL
-    i.gpu_off = shot_gpu_off_ || (gpu_p_ && gpu_p_->gpu_off());
+    i.gpu_off = shot_gpu_off_ || backend_.gpu_off();
 #endif
 }
 
@@ -49251,7 +49251,7 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
         s.pcm_format = (int)fmt;
     s.adb_off = sys_ && sys_->usb_adb_down();
 #ifdef FD_GL
-    s.gpu_off = shot_gpu_off_ || (gpu_p_ && gpu_p_->gpu_off());
+    s.gpu_off = shot_gpu_off_ || backend_.gpu_off();
 #endif
     s.unit_low = unit_low_;
     bool card_in = !storage_ && card_mounted();

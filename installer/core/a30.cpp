@@ -831,9 +831,9 @@ bool asked(const Journal& j, const std::string& what)
     return false;
 }
 
-std::string restore_sub(const Journal& j, const std::string& folder, bool other)
+std::string restore_sub(const Journal& j, const std::string& folder, bool other, const std::string& key)
 {
-    std::string sub, unit;
+    std::string sub, unit, cid, set;
     for (const auto& l : j.lines()) {
         std::istringstream in(l.second);
         std::string word, s;
@@ -842,10 +842,13 @@ std::string restore_sub(const Journal& j, const std::string& folder, bool other)
             sub = s;
     }
     if (sub.empty() && read_file(path_join(folder, "unit.txt"), unit))
-        for (const std::string& l : lines_of(unit))
+        for (const std::string& l : lines_of(unit)) {
+            if (head_word(l) == "cid" && l.size() > 4)
+                cid = lower(l.substr(4));
             if (head_word(l) == "set" && l.size() > 4 && stamp_form(l.substr(4)))
-                sub = l.substr(4);
-    return sub;
+                set = l.substr(4);
+        }
+    return sub.empty() && (other || kA30Prefix + cid == key) ? set : sub;
 }
 
 std::string unit_value(const std::string& folder, const std::string& key)
@@ -1318,7 +1321,7 @@ bool Flow::a30_first_set(Step& w)
     if (!why.empty() || !set || (file_exists(path) && !j.open(path, bad, false)))
         return true;
     std::string from = !io_.folder.empty() ? io_.folder : a30_tie_.folder;
-    std::string sub = restore_sub(j, from, other_set_);
+    std::string sub = restore_sub(j, from, other_set_, a30_tie_.key);
     if (sub.empty()) {
         w = told(Outcome::Stopped, "no_set", fill(kA30NoSetFirst, {upper_first(io_.ui.set_folder())}),
                  state_name());
@@ -2028,9 +2031,11 @@ bool Flow::a30_unit(bool* refused)
             v[3] = b;
         }
     }
-    if (read_file(path, old))
+    if (read_file(path, old)) {
+        bool named = false;
         for (const std::string& l : lines_of(old)) {
             std::string k = head_word(l), val = l.size() > k.size() ? l.substr(k.size() + 1) : "";
+            named = named || k == "cid";
             if (k == "cid" && val != v[1]) {
                 io_.log.line(path + " names another player; it stays as it is");
                 return true;
@@ -2039,6 +2044,11 @@ bool Flow::a30_unit(bool* refused)
                 if (k == keys[i] && v[i].empty())
                     v[i] = val;
         }
+        if (!named) {
+            io_.log.line(path + " names no player; it stays as it is");
+            return true;
+        }
+    }
     for (size_t i = 0; i < v.size(); i++)
         if (!v[i].empty())
             text += std::string(keys[i]) + " " + v[i] + "\n";
@@ -2591,7 +2601,7 @@ Flow::Step Flow::a30_restore(Mtk& m)
     if (!a30_confirmed(w))
         return w;
     A30Stage st;
-    std::string from = other_set_ ? io_.folder : folder_, sub = restore_sub(j_, from, other_set_);
+    std::string from = other_set_ ? io_.folder : folder_, sub = restore_sub(j_, from, other_set_, key_);
     if (sub.empty())
         return told(Outcome::Stopped, "no_set", fill(kA30NoSetFirst, {upper_first(io_.ui.set_folder())}),
                     state_name());

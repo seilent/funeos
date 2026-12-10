@@ -84,13 +84,11 @@ enum Key : int {
     MenuL1,
     PanRing,
     Mark,
-    Toast,
-    TileGlow0,
-    TileGlow1
+    Toast
 };
 
 enum MoveKey : int {
-    MvB0 = TileGlow1 + 1,
+    MvB0 = gl::Toast + 1,
     MvB1,
     Np,
     NpRing,

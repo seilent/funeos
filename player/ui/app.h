@@ -1707,8 +1707,7 @@ public:
     {
         if (layer == kTailToast || layer == kTailToastGlow)
             return layer == kTailToast ? toast_ver_ : toast_glow_ver_;
-        const GpuLayer* l = gpu_layer(layer);
-        return l ? l->ver : 0;
+        return layer == kLayerTileGlow || layer == kLayerTileGlow + 1 ? tile_glow_[layer - kLayerTileGlow].ver : 0;
     }
     bool shot_panel_put(Presenter& p, int64_t& budget) { return panel_put(p, budget); }
     uint32_t shot_panel_key() const { return gpu_key(gl::OvPanel, gpu_panel_); }
@@ -1716,8 +1715,7 @@ public:
     {
         if (layer == kTailToast || layer == kTailToastGlow)
             return gpu_painted_id(layer == kTailToast ? (int)gl::Toast : (int)gl::ToastGlow, toast_gen_);
-        const GpuLayer* l = gpu_layer(layer);
-        return l ? gpu_key((uint16_t)twins_.key(layer), *l) : 0;
+        return 0;
     }
     uint32_t shot_peek_gen() const { return peek_gen_; }
     bool shot_rest_held(int s) const { return gpu_rest_held(s); }
@@ -3612,6 +3610,8 @@ private:
     const char* front_snap_term(int64_t now);
     void front_stamp(int64_t now, int64_t at);
     void front_marks(int64_t now);
+    void tile_glow_tick(int64_t now);
+    bool tile_glow_rest_shape(int& item, GlowRec& g, std::vector<Rect>& holes) const;
     void front_snapped(int64_t at, const char* why, bool pixels);
     bool front_copy(Canvas& c, int64_t now, int menu_a);
     void pan_prep(int64_t now, fx t);
@@ -3687,8 +3687,6 @@ private:
     bool over_warm_due() const;
     bool over_warm_lag() const;
     void over_warm();
-    GpuLayer* gpu_layer(uint16_t id);
-    const GpuLayer* gpu_layer(uint16_t id) const;
     GpuLayer* gpu_twin_key(int key);
     bool hud_part(bool adjust, int i, Surface& s, const uint8_t*& mask, Rect& r) const;
     uint32_t hud_part_ver(bool adjust, int i) const;
@@ -3791,12 +3789,7 @@ private:
     uint32_t arrive_stamp(bool opaque) const { return content_ver_ << 4 | 1u << 1 | (opaque ? 1u : 0u); }
     GpuSlotSize gpu_size(int key) const { return backend_.shape(key); }
     int64_t gpu_ahead_room() const;
-    void gpu_tile_glows(int64_t now);
-    bool tile_glow_rest_shape(int& item, GlowRec& g, std::vector<Rect>& holes) const;
-    void tile_glow_paint(int gi, int item, const GlowRec& g, const std::vector<Rect>& holes, uint64_t key);
-    bool tile_glow_owed() const;
     bool qp_panel_owed() const;
-    bool gpu_tile_glow_rest();
     void pan_glow_ops(Frame& f);
     int gpu_pan_prep(int64_t now, fx t, Presenter& p);
     int gpu_front_prep(Presenter& p);
@@ -5231,10 +5224,8 @@ private:
     Rect gpu_mark_r_;
     uint32_t gpu_mark_ver_ = 0;
     bool gpu_mark_set_ = false;
-    GpuLayer gpu_tile_glow_[2], gpu_panel_, gpu_ovpage_;
-    std::vector<Rect> tile_at_;
-    uint64_t tile_glow_sig_[2] = {};
-    GpuLayer gpu_mv_[(int)gl::RowTail - (int)gl::TileGlow1];
+    GpuLayer gpu_panel_, gpu_ovpage_;
+    GpuLayer gpu_mv_[(int)gl::RowTail - (int)gl::Toast];
     HudPut hud_put_[4];
     mutable uint32_t hud_used_[4] = {};
     uint64_t shot_hud_seq_ = 0;
@@ -5782,7 +5773,14 @@ private:
         uint32_t ver = 0;
     } qp_drawn_[kQpPageIds];
     bool qp_pending_ = false;
-    mutable std::vector<Rect> tile_holes_;
+    std::vector<Rect> tile_holes_;
+    struct TileGlowRec {
+        GlowRec g;
+        std::vector<Rect> holes;
+        uint64_t key = 0;
+        uint32_t ver = 0;
+    };
+    TileGlowRec tile_glow_[2];
     std::vector<Rec> paint_recs_;
     uint32_t peek_ver_ = 0, mark_ver_ = 0;
     std::vector<uint32_t> item_ver_;

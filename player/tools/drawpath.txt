@@ -35,9 +35,9 @@ ratchet|direct|ui/app.cpp|App::draw_saver|1
 ratchet|direct|ui/app.cpp|App::np_show|1
 ratchet|direct|ui/app.cpp|App::rest_sync|1
 ratchet|direct|ui/app.cpp|App::vol_ops|1
-ratchet|gl|ui/app.cpp|*|600
+ratchet|gl|ui/app.cpp|*|591
 ratchet|gl|ui/app.h|*|49
-ratchet|gl|ui/glroles.h|*|57
+ratchet|gl|ui/glroles.h|*|55
 ratchet|gl|ui/nowplaying.h|*|3
 ratchet|gl|ui/settings.cpp|*|2
 ratchet|gl|ui/settings.h|*|3
@@ -54,12 +54,12 @@ ratchet|hooks|ui/app.cpp|App::show|1
 ratchet|hooks|ui/app.cpp|App::vol_ops|1
 ratchet|hooks|ui/app.h|App|11
 ratchet|owner|ui/app.cpp|App::Twins::evicted|5
-ratchet|owner|ui/app.cpp|App::Twins::key|9
+ratchet|owner|ui/app.cpp|App::Twins::key|8
 ratchet|owner|ui/app.cpp|App::Twins::op_key|10
 ratchet|owner|ui/app.cpp|App::Twins::page_twin|1
 ratchet|owner|ui/app.cpp|App::Twins::refused|2
 ratchet|owner|ui/app.cpp|App::Twins::source|5
-ratchet|owner|ui/app.cpp|App::Twins::twin|6
+ratchet|owner|ui/app.cpp|App::Twins::twin|5
 ratchet|owner|ui/app.cpp|App::Twins::unready|1
 ratchet|paint|tools/gfxbench.cpp|zm_forms|1
 ratchet|paint|tools/zmscene.h|zm_t2_ops|2

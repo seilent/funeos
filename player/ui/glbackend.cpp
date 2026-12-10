@@ -3209,7 +3209,7 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
             want(f.ops[i].layer);
         }
     }
-    uint16_t warm[4], keys[gl::TileGlow1 + 8];
+    uint16_t warm[4], keys[gl::Toast + 8];
     int nk = 0;
     int nw = h.warm(warm, 4);
     for (int k = 0; k < nw; k++) {
@@ -3219,7 +3219,7 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
         if (key > 0 && nk < 4)
             keys[nk++] = (uint16_t)key;
     }
-    nk += h.land(keys + nk, gl::TileGlow1 + 8 - nk);
+    nk += h.land(keys + nk, gl::Toast + 8 - nk);
     if (nk || !warm_[(int)Warm::Move].empty())
         this->warm(Warm::Move, keys, nk);
     ups_.budget = budget;

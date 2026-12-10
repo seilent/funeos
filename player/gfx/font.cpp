@@ -2313,19 +2313,20 @@ bool Fonts::pump()
     uint64_t v;
     ssize_t r = read(efd_, &v, sizeof v);
     (void)r;
-    std::vector<Done> got;
     {
         std::lock_guard<std::mutex> lk(mu_);
-        got.swap(done_);
+        got_.clear();
+        got_.swap(done_);
     }
     bool owed = owed_in_;
     owed_in_ = false;
-    for (Done& d : got) {
+    for (Done& d : got_) {
         uint64_t k = d.job.key;
         Cache& c = key_bucket(k) ? scaled_ : plain_;
         insert(c, k, std::move(d.g), d.job.owed || d.job.need == Need::Hold);
         owed = owed || d.job.owed;
     }
+    got_.clear();
     return owed;
 }
 

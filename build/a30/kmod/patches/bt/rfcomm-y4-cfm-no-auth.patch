@@ -12,8 +12,10 @@ Changes: our own fix, as no upstream, 4.4.y or CIP commit makes this check and n
  tests HCI_LM_AUTH and HCI_LM_ENCRYPT in conn->link_mode (rfcomm/core.c:2179-2182), the test of l2cap-y5, where 4.4
  tests the encrypt argument and HCI_CONN_AUTH. The test sits before the RFCOMM_AUTH_PENDING test (:2185) and leaves
  the bit set. A held DLC goes on as before: a later confirm with both bits accepts it (:2189) and a failure rejects
- it (:2191), each taken by krfcommd (:1890, :1908); with neither, its 25 s RFCOMM_AUTH_TIMEOUT timer (armed at
- :1296, :1813) marks it timed out (:262) and krfcommd closes it (:1880).
+ it (:2191), each taken by krfcommd (:1890, :1908); with neither, its timer marks it timed out (:262) and krfcommd
+ closes it (:1880): the 25 s RFCOMM_AUTH_TIMEOUT of an incoming DLC (armed at :1296, :1813), or the 30 s
+ RFCOMM_CONN_TIMEOUT of an outgoing DLC on a session already up, the third site that sets the bit (:396, the timer at
+ :399, rfcomm.h:29).
 Needs: none
 
 --- a/net/bluetooth/rfcomm/core.c

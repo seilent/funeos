@@ -1545,8 +1545,9 @@ bool Fetch::retry(Want& w, const FetchSource& s, const NetDone& d, int64_t now)
         return false;
     int64_t wait = after > 0 ? after * 1000 : kFetchBackoffMs << (s.tries() - w.a_left - 1);
     int j = s.jitter_pct();
-    if (j > 0)
-        wait += wait * (int64_t)(rnd64() % (uint64_t)(j + 1)) / 100;
+    uint64_t v;
+    if (j > 0 && rand64(v))
+        wait += wait * (int64_t)(v % (uint64_t)(j + 1)) / 100;
     int64_t& at = host_at_[w.a_host];
     at = std::max(at, now + wait);
     return true;

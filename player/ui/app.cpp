@@ -11789,14 +11789,21 @@ MvStyle App::mv_style_want()
     static_assert((int)MvStyle::Count > 1, "a random mv style draws from two styles or more");
     uint64_t id = mv_key();
     std::pair<uint64_t, uint32_t> k{id, id || !player_ ? kNone : player_->track()};
-    auto draw = [](int n, int skip) {
-        int r = (int)(rnd64() % (uint64_t)n);
+    auto draw = [](uint64_t v, int n, int skip) {
+        int r = (int)(v % (uint64_t)n);
         return (MvStyle)(skip >= 0 && r >= skip ? r + 1 : r);
     };
     if (prefs().mv_random && (!mv_drawn_ || k != mv_pick_key_)) {
+        uint64_t a, b;
+        if (now_ < mv_rand_at_)
+            return saver_.mv_style();
+        if (!rand64(a) || !rand64(b)) {
+            mv_rand_at_ = now_ + kMvRandWaitMs;
+            return saver_.mv_style();
+        }
         int n = (int)MvStyle::Count, shown = (int)saver_.mv_style();
-        mv_pick_ = !mv_drawn_ ? draw(n, -1) : shown != (int)mv_pick_ ? draw(n - 1, shown) : mv_next_;
-        mv_next_ = draw(n - 1, (int)mv_pick_);
+        mv_pick_ = !mv_drawn_ ? draw(a, n, -1) : shown != (int)mv_pick_ ? draw(a, n - 1, shown) : mv_next_;
+        mv_next_ = draw(b, n - 1, (int)mv_pick_);
         mv_pick_key_ = k;
         mv_drawn_ = true;
     }

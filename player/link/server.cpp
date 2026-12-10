@@ -67,10 +67,18 @@ std::string pivot_sig(const std::vector<LinkPivot>& pivots)
 LinkServer::LinkServer(App& app, const LinkHello& hello, LinkClock clock)
     : app_(app), hello_(hello), clock_(std::move(clock))
 {
+    bind_ready();
+}
+
+bool LinkServer::bind_ready()
+{
     while (bind_bytes_.size() < (size_t)proto::bindTokenBytes) {
-        uint64_t v = rnd64();
+        uint64_t v;
+        if (!rand64(v))
+            return false;
         bind_bytes_.append((const char*)&v, sizeof v);
     }
+    return true;
 }
 
 LinkServer::~LinkServer()
@@ -2897,7 +2905,7 @@ void LinkServer::bind_issue(LinkHello& reply, uint64_t app_features)
     Peer* p = ticking_;
     bool del = feature(f::libDelete) && (app_features >> f::libDelete & 1);
     bool scrob = scrob_ && feature(f::scrobWifi) && (app_features >> f::scrobWifi & 1);
-    if (p && !p->refused && (del || scrob) && app_.link_bind_bonded(p->device))
+    if (p && !p->refused && (del || scrob) && app_.link_bind_bonded(p->device) && bind_ready())
         reply.bind_token = bind_bytes_;
 }
 
@@ -2926,9 +2934,9 @@ void LinkServer::bind_ask(Peer& p, LinkCommand& c, int64_t now)
 {
     const char* text = "refused";
     uint8_t code = proto::err::refused;
-    if (!p.refused && app_.link_bind_bonded(p.device)) {
+    if (!p.refused && app_.link_bind_bonded(p.device) && bind_ready()) {
         code = 0;
-    } else if (!p.refused && app_.link_bind_pending(p.device, now)) {
+    } else if (!p.refused && (app_.link_bind_bonded(p.device) || app_.link_bind_pending(p.device, now))) {
         text = "busy";
         code = proto::err::busy;
     }

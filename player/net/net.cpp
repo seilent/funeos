@@ -1554,7 +1554,12 @@ void NetService::lookup_send(Lookup* l)
         l->ev = 0;
     }
     l->tcp = false;
-    l->qid = (uint16_t)rnd64();
+    uint64_t v;
+    if (!rand64(v)) {
+        lookup_end(l, 1, 0, "no random bytes");
+        return;
+    }
+    l->qid = (uint16_t)v;
     uint8_t q[512];
     size_t n = dns_query(q, sizeof q, l->qid, l->q);
     l->out.assign(q, q + n);
@@ -1564,7 +1569,11 @@ void NetService::lookup_send(Lookup* l)
         return;
     }
     for (int i = 0; i < 8; i++) {
-        sockaddr_in me = sock_addr(INADDR_ANY, 1024 + (int)(rnd64() % 64512));
+        if (!rand64(v)) {
+            lookup_end(l, 1, 0, "no random bytes");
+            return;
+        }
+        sockaddr_in me = sock_addr(INADDR_ANY, 1024 + (int)(v % 64512));
         if (bind(l->fd, (sockaddr*)&me, sizeof me) == 0)
             break;
     }
@@ -1769,7 +1778,10 @@ void NetService::sntp_send()
         sntp_fd_ = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
         sockaddr_in a = sock_addr(addr, o_.sntp_port);
         uint8_t q[kSntpBytes];
-        sntp_x_ = rnd64();
+        if (!rand64(sntp_x_)) {
+            sntp_end(false, "no random bytes");
+            return;
+        }
         sntp_request(q, sntp_x_);
         if (sntp_fd_ < 0 || ::connect(sntp_fd_, (sockaddr*)&a, sizeof a) != 0 ||
             ::send(sntp_fd_, q, sizeof q, 0) != (ssize_t)sizeof q) {
@@ -1816,7 +1828,9 @@ void NetService::sntp_end(bool ok, const std::string& why)
     sntp_until_ = -1;
     sntp_retry_at_ = -1;
     sntp_got_ = sntp_got_ || ok;
-    if (!ok && (why == "no answer" || why == "send" || why == "recv" || why.compare(0, 4, "dns ") == 0)) {
+    if (!ok && (why == "no random bytes" || why == "dns no random bytes")) {
+        sntp_retry_at_ = mono_ms() + kNetRandWaitMs;
+    } else if (!ok && (why == "no answer" || why == "send" || why == "recv" || why.compare(0, 4, "dns ") == 0)) {
         int64_t now = mono_ms();
         if (sntp_miss_at_ < 0)
             sntp_miss_at_ = now;

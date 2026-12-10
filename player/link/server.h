@@ -742,6 +742,7 @@ private:
     LinkResult pl_edit(Peer& p, LinkCommand& c, int64_t now);
     void pl_poll(int64_t now);
     LinkResult track_info(Peer& p, const LinkCommand& c, int64_t now);
+    bool bind_ready();
     void bind_issue(LinkHello& reply, uint64_t app_features);
     void card_hello(LinkHello& reply, uint64_t app_features);
     LinkResult bind_check(Peer& p, const char* name, bool& said);

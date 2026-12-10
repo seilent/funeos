@@ -162,6 +162,7 @@ constexpr int64_t kEqWaitMs = 3000;
 constexpr int64_t kPageHoldTailMs = 30000;
 constexpr int64_t kPageHoldGiveUpMs = 45000;
 constexpr int64_t kJackSettleMs = 500;
+constexpr int64_t kMvRandWaitMs = 1000;
 constexpr int64_t kLyrOffsetSaveMs = 1000;
 constexpr LogBy kPrefsApplied = LogBy::Unknown;
 constexpr const char* kFavsUnreadable = "favorites not readable";
@@ -4554,6 +4555,7 @@ private:
     MvStyle mv_pick_ = MvStyle::Classic, mv_next_ = MvStyle::Classic;
     std::pair<uint64_t, uint32_t> mv_pick_key_{0, kNone};
     bool mv_drawn_ = false;
+    int64_t mv_rand_at_ = 0;
     uint64_t ground_laid_ = 0;
     const char* ground_word_ = "bg";
     SaverSrc saver_src_;

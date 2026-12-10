@@ -130,18 +130,4 @@ inline bool rand64_wait(uint64_t& v, int stop_fd)
     return got == sizeof v;
 }
 
-inline uint64_t rnd64()
-{
-    uint64_t v = 0;
-    if (rand64(v))
-        return v;
-    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
-    if (fd >= 0) {
-        ssize_t n = read(fd, &v, sizeof v);
-        (void)n;
-        close(fd);
-    }
-    return v;
-}
-
 }

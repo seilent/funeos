@@ -1,6 +1,7 @@
 #include "mtk.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 #include "unit.h"
@@ -263,6 +264,26 @@ MtkError Mtk::keep(MtkError e, uint64_t sent, uint64_t size)
         e.status == MtkStatus::Transfer || e.status == MtkStatus::Checksum)
         cut_ = true;
     return e;
+}
+
+MtkError Mtk::write_answer(uint8_t want, unsigned timeout_ms, const char* step, uint64_t sent, uint64_t size)
+{
+    uint8_t b = 0;
+    MtkError e = recv(&b, 1, timeout_ms, step);
+    if (!e.ok())
+        return keep(e, sent, size);
+    if (b == want)
+        return {};
+    std::string more;
+    char x[3];
+    for (; buf_at_ < buf_len_; buf_at_++) {
+        snprintf(x, sizeof x, "%02x", buf_[buf_at_]);
+        more += x;
+    }
+    log_.say("mtk %s: answer %02x where %02x was due, %llu of %llu bytes sent, then [%s]", step, b, want,
+             (unsigned long long)sent, (unsigned long long)size, more.c_str());
+    cut_ = true;
+    return keep(fail(MtkStatus::WriteAck, step), sent, size);
 }
 
 MtkError Mtk::da_ready(const char* step)
@@ -796,20 +817,24 @@ MtkError Mtk::usb_check_status()
     return recv(&speed_, 1, kMtkCmdMs, step);
 }
 
-MtkError Mtk::switch_part(uint8_t part)
+MtkError Mtk::switch_part(uint8_t part, const char* write_step, uint64_t size)
 {
-    const char* step = "the partition switch";
+    const char* step = write_step ? write_step : "the partition switch";
+    auto answer = [&] {
+        return write_step ? write_answer(kRspAck, kMtkCmdMs, step, 0, size)
+                          : expect(kRspAck, MtkStatus::Ack, kMtkCmdMs, step);
+    };
     uint8_t cmd = kCmdSwitchPart;
     MtkError e = send(&cmd, 1, kMtkCmdMs, step);
     if (!e.ok())
         return e;
-    e = expect(kRspAck, MtkStatus::Ack, kMtkCmdMs, step);
+    e = answer();
     if (!e.ok())
         return e;
     e = send(&part, 1, kMtkCmdMs, step);
     if (!e.ok())
         return e;
-    return expect(kRspAck, MtkStatus::Ack, kMtkCmdMs, step);
+    return answer();
 }
 
 MtkError Mtk::read(uint64_t addr, uint64_t length, const MtkSink& sink)
@@ -882,7 +907,8 @@ MtkError Mtk::write(const MtkAllowlist& allow, const std::string& name, const ui
     if (t->start < kMtkPartBase || t->start % 512 || t->size % 512 || length > t->size ||
         (name == "contents" && n > kMtkContentsMax) || t->start > ua || length > ua - t->start)
         return fail(MtkStatus::Range, step.c_str());
-    e = switch_part(kMtkUserPart);
+    std::string switch_step = "the partition switch for " + name;
+    e = switch_part(kMtkUserPart, switch_step.c_str(), length);
     if (!e.ok())
         return e;
     uint8_t head[23];
@@ -895,9 +921,9 @@ MtkError Mtk::write(const MtkAllowlist& allow, const std::string& name, const ui
     e = send(head, 3 + 8 + 8 + 4, kMtkWriteMs, step.c_str());
     if (!e.ok())
         return keep(e, 0, length);
-    e = expect(kRspAck, MtkStatus::Ack, kMtkWriteMs, step.c_str());
+    e = write_answer(kRspAck, kMtkWriteMs, step.c_str(), 0, length);
     if (!e.ok())
-        return keep(e, 0, length);
+        return e;
     std::vector<uint8_t> buf(kMtkWritePacket);
     uint64_t off = 0;
     while (off < length) {
@@ -919,9 +945,9 @@ MtkError Mtk::write(const MtkAllowlist& allow, const std::string& name, const ui
         e = send(sum, sizeof sum, kMtkWriteMs, step.c_str());
         if (!e.ok())
             return keep(e, off, length);
-        e = expect(kRspCont, MtkStatus::WriteAck, kMtkWriteMs, step.c_str());
+        e = write_answer(kRspCont, kMtkWriteMs, step.c_str(), off + take, length);
         if (!e.ok())
-            return keep(e, off, length);
+            return e;
         off += take;
     }
     return {};

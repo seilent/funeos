@@ -91,6 +91,7 @@ private:
     MtkError recv_u32(uint32_t& v, unsigned timeout_ms, const char* step);
     MtkError expect(uint8_t want, MtkStatus miss, unsigned timeout_ms, const char* step);
     MtkError keep(MtkError e, uint64_t sent, uint64_t size);
+    MtkError write_answer(uint8_t want, unsigned timeout_ms, const char* step, uint64_t sent, uint64_t size);
     MtkError da_ready(const char* step);
 
     MtkError handshake(uint16_t pid);
@@ -105,7 +106,7 @@ private:
     MtkError stage2_send(uint32_t addr, const uint8_t* data, size_t n);
     MtkError flash_reports();
     MtkError usb_check_status();
-    MtkError switch_part(uint8_t part);
+    MtkError switch_part(uint8_t part, const char* write_step = nullptr, uint64_t size = 0);
 
     Transport& t_;
     Clock& c_;

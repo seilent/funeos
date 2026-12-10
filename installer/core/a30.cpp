@@ -37,7 +37,7 @@ struct A30Stage {
     uint64_t total = 0, done = 0, said = 0;
 };
 
-enum class A30Put { Ok, Cut, Failed, Tries, Journal };
+enum class A30Put { Ok, Cut, Refused, Failed, Tries, Journal };
 
 namespace {
 
@@ -2351,10 +2351,11 @@ A30Put Flow::a30_put(Mtk& m, A30Stage& st, const std::string& step, const std::s
         }
         if (!e.ok()) {
             why = mtk_error_text(e);
-            if (!mtk_cut(e) && !lost())
+            bool refused = e.status == MtkStatus::WriteAck;
+            if (!refused && !mtk_cut(e) && !lost())
                 return A30Put::Failed;
             io_.log.line("a30 " + step + " " + part + ": " + why);
-            return A30Put::Cut;
+            return refused ? A30Put::Refused : A30Put::Cut;
         }
     }
     io_.log.line("a30 " + step + " " + part + " written and read back");
@@ -2400,6 +2401,8 @@ Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string
             continue;
         if (r == A30Put::Cut)
             return reconnect();
+        if (r == A30Put::Refused)
+            return told(Outcome::Failed, "refused", fill(kA30WriteStopped, {why}), state_name());
         if (r == A30Put::Journal)
             return journal_failed();
         io_.log.line("a30 write " + p + ": " + why);
@@ -2423,6 +2426,8 @@ Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string
             break;
         if (r == A30Put::Cut)
             return reconnect();
+        if (r == A30Put::Refused)
+            return told(Outcome::Failed, "refused", fill(kA30WriteStopped, {why}), state_name());
         if (r == A30Put::Journal)
             return journal_failed();
         io_.log.line("a30 write contents: " + why);
@@ -2457,6 +2462,11 @@ Flow::Step Flow::a30_back(Mtk& m, A30Stage& st, const std::vector<std::string>& 
                 break;
             if (r == A30Put::Cut)
                 return reconnect();
+            if (r == A30Put::Refused)
+                return told(Outcome::Failed, "refused",
+                            cause.empty() ? fill(kA30BackCut, {why, upper_first(io_.ui.restore_sony(false))})
+                                          : fill(kA30BackFailed, {cause, upper_first(io_.ui.restore_sony(false))}),
+                            state_name());
             if (r == A30Put::Journal)
                 return journal_failed();
             io_.log.line("a30 rollback " + p + ": " + why);
@@ -2639,6 +2649,9 @@ Flow::Step Flow::a30_restore(Mtk& m)
                 break;
             if (r == A30Put::Cut)
                 return reconnect();
+            if (r == A30Put::Refused)
+                return told(Outcome::Failed, "refused",
+                            fill(kA30RestoreStopped, {why, upper_first(io_.ui.restore_sony(true))}), state_name());
             if (r == A30Put::Journal)
                 return journal_failed();
             io_.log.line("a30 restore " + part + ": " + why);

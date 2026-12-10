@@ -30611,6 +30611,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
                                                             : nullptr;
         front_cause_ = why;
 #ifdef FD_GL
+        qp_.look_ahead(now, true, false);
         qp_.presses_shown(now);
         gpu_tile_glows(now);
 #endif

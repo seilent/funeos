@@ -6,7 +6,7 @@ as before, inside a pairing window.
 
 CVE: none
 Upstream: none
-Taken from: kernel/patches/0078-Bluetooth-Refuse-a-pairing-the-peer-starts-while-not-bondable.patch, in its final
+Taken from: kernel/patches/0086-Bluetooth-Refuse-a-pairing-the-peer-starts-while-not-bondable.patch, in its final
  form with the no bonding arm gone
 Dropped: none, as this tree has no comment above the test
 Changes: our own fix, as no upstream, 4.4.y or CIP commit makes this check and no CNA record names it

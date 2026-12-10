@@ -8,8 +8,8 @@ authenticated got a channel on a listener that wants authentication, such as blu
 
 CVE: none
 Upstream: none
-Taken from: kernel/patches/0077-Bluetooth-L2CAP-Do-not-accept-a-deferred-channel-before-its-security-check.patch
- at 92591c7759 on branch v1r1-l2cap-cves, the V1 and R1 form, our own fix
+Taken from: kernel/patches/0077-Bluetooth-L2CAP-Do-not-accept-a-deferred-channel-before-its-security-check.patch,
+ the V1 and R1 form, our own fix
 Dropped: none
 Changes: our own fix, as no upstream, 4.4.y or CIP commit closes it and no CNA record names it. A new L2CAP child
  carries BT_SK_DEFER_PEND from l2cap_sock_new_connection_cb (l2cap_sock.c:990) until l2cap_sock_defer_cb clears it

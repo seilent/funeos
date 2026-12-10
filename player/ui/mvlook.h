@@ -152,6 +152,7 @@ struct MvEvent {
     bool lead = false;
     int32_t last_ms = 0;
     uint8_t held = kMvNone;
+    bool pre_span = false;
 };
 
 struct MvTitleRow {
@@ -308,6 +309,8 @@ constexpr bool mv_valid(const MvLook& k)
             return false;
     for (uint16_t e = 0; e < k.n_events; e++) {
         const MvEvent& v = k.events[e];
+        if (v.pre_span && !v.lead)
+            return false;
         if (!id(v.layout) || !id(v.word) ||
             ((v.kind == MvEvKind::Sprite || v.kind == MvEvKind::Prism) && v.sprite >= k.n_sprites) ||
             (k.n_pages < 16 && (v.hides >> k.n_pages) != 0) || (v.lead && v.at != MvMark::Entry) ||

@@ -15,7 +15,6 @@ constexpr uint32_t kTapeInk = 0xfafefd, kTapeBox = 0x1c2122, kTapeLit = 0x2a3330
 constexpr uint8_t kTapeCol = 0, kTapeMid = 1, kTapeStep = 2, kTapeLeft = 3, kTapeRight = 4, kTapeIndent = 5,
                   kTapeBig = 6, kTapeZig = 7, kTapeSide = 8, kTapeWide = 9, kTapeLow = 10, kTapeTitle = 11,
                   kTapeArtist = 12, kTapeAlbum = 13;
-constexpr uint8_t kTapeIntro = 0, kTapeEnd = 1;
 constexpr int32_t kTapeBlack = 2500;
 
 constexpr MvLayout tape_base(MvForm f, MvPart at)
@@ -179,15 +178,16 @@ constexpr MvEvent tape_card(MvMark at, MvRole role, int32_t dur_ms)
     return e;
 }
 
-constexpr MvEvent tape_bars(MvMark at)
+constexpr MvEvent tape_bars()
 {
-    MvEvent e{MvEvKind::Bars, MvEvGroup::Under, at};
+    MvEvent e{MvEvKind::Bars, MvEvGroup::Under, MvMark::Entry};
     e.dur_ms = -1;
     e.rgb = 0x000000;
-    e.role = MvRole::Chorus;
     e.top = mv_fr(0.122);
     e.bottom = mv_fr(0.122);
-    e.hides = (1 << kTapeIntro) | (1 << kTapeEnd);
+    e.lead = true;
+    e.pre_span = true;
+    e.cut = true;
     return e;
 }
 
@@ -230,8 +230,7 @@ constexpr MvEvent kTapeEvents[] = {
     tape_card(MvMark::Change, MvRole::Verse, 600),
     tape_card(MvMark::Change, MvRole::Chorus, 600),
     tape_card(MvMark::Change, MvRole::Bridge, 600),
-    tape_bars(MvMark::TrackStart),
-    tape_bars(MvMark::Change),
+    tape_bars(),
     {MvEvKind::Fill, MvEvGroup::Over, MvMark::Entry, 0, 0, 1250, (uint8_t)Curve::EaseIn, mv_fr(0.8), 0, kTapeRed},
     {MvEvKind::Fill, MvEvGroup::Over, MvMark::Entry, 0, 0, 420, 0, kOne, 0, 0xffffff},
     tape_wash(0, 300, kOne, mv_fr(0.82)),
@@ -283,9 +282,6 @@ constexpr MvPage tape_span(MvPageSpan span, int32_t lead_ms)
 }
 
 constexpr MvPage kTapePages[] = {tape_span(MvPageSpan::Intro, 0), tape_span(MvPageSpan::Outro, kTapeBlack)};
-
-static_assert(kTapePages[kTapeIntro].span == MvPageSpan::Intro && kTapePages[kTapeEnd].span == MvPageSpan::Outro,
-              "the bars hide under the intro and outro pages");
 
 constexpr MvLook tape_look()
 {

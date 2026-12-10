@@ -9841,8 +9841,18 @@ void Saver::mv_cues(MvPlan& p)
                     j--;
                 if (ev.lead && (j < 0 || group(p.lines[(size_t)j].role) == MvRole::Chorus))
                     continue;
+                if (ev.pre_span && p.lines[(size_t)j].gap)
+                    continue;
+                int from = ev.lead ? p.lines[(size_t)j].part_first : i;
+                if (ev.pre_span && group(p.lines[(size_t)j].role) == MvRole::Pre)
+                    for (int x = j; x >= 0; x--)
+                        if (!p.lines[(size_t)x].blank) {
+                            if (group(p.lines[(size_t)x].role) != MvRole::Pre)
+                                break;
+                            from = x;
+                        }
                 size_t before = p.cues.size();
-                add(p.lines[(size_t)(ev.lead ? p.lines[(size_t)j].part_first : i)].ms, i, (int)r + 1);
+                add(p.lines[(size_t)from].ms, i, (int)r + 1);
                 if (ev.lead && ev.dur_ms < 0 && p.cues.size() > before)
                     p.cues.back().to = mv_hold_to(p, ev, r) + ev.tail_ms;
             }

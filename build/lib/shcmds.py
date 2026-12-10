@@ -80,7 +80,9 @@ def as_found(p):
 
 def lib(m, funcs, done):
     q = real(m)
-    if q is None or q in done or not os.path.isfile(q):
+    if q is None or not os.path.isfile(q):
+        sys.exit(f"shcmds: sourced file {m} not in the image")
+    if q in done:
         return
     done.add(q)
     t = text(q)

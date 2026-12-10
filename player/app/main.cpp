@@ -8037,8 +8037,24 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             acts.push_back({at, [&](int t) { app.open_sheet(t); }});
             at += 600;
             if (kind == "plview") {
-                at = knob(at, 4);
-                key(at, Ev::KnobSelect);
+                acts.push_back({at, [&app, &broken](int t) {
+                                    const std::vector<std::string>& v = app.sheet_verbs();
+                                    size_t n = (size_t)(std::find(v.begin(), v.end(), "open playlist") - v.begin());
+                                    for (size_t i = 0; i < n && n < v.size(); i++)
+                                        app.event({Ev::KnobCw, t}, t);
+                                    if (n < v.size())
+                                        app.event({Ev::KnobSelect, t}, t);
+                                    if (n >= v.size() || app.phase() != Phase::PageExit) {
+                                        fprintf(stderr, "funeos: shot plview: the list push did not start\n");
+                                        broken = true;
+                                    }
+                                }});
+                acts.push_back({at + 300, [&app, &broken](int) {
+                                    if (app.top() != PageId::List) {
+                                        fprintf(stderr, "funeos: shot plview: the list page is not on top\n");
+                                        broken = true;
+                                    }
+                                }});
                 at += 1800;
             } else if (how == "delete") {
                 acts.push_back({at, [&app](int t) {

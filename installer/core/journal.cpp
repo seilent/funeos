@@ -205,15 +205,17 @@ std::string default_folder(const std::string& serial)
 bool holds_other(const std::string& folder, const std::string& key, std::string* unread)
 {
     std::vector<std::string> journal, parts, unit, names;
-    std::string path = path_join(folder, "unit.txt");
     if (unread)
         unread->clear();
-    file_lines(path_join(folder, kJournalFile), journal);
-    file_lines(path_join(folder, "parts.txt"), parts);
-    if (!file_lines(path, unit)) {
-        if (unread)
-            *unread = list_dir(folder, names) ? path : folder;
-        return true;
+    const char* const files[] = {kJournalFile, "parts.txt", "unit.txt"};
+    std::vector<std::string>* const outs[] = {&journal, &parts, &unit};
+    for (size_t i = 0; i < std::size(files); i++) {
+        std::string path = path_join(folder, files[i]);
+        if (!file_lines(path, *outs[i])) {
+            if (unread)
+                *unread = list_dir(folder, names) ? path : folder;
+            return true;
+        }
     }
     bool a30 = key.rfind(kA30Prefix, 0) == 0;
     return names_other(journal, "unit", key) || names_other(parts, "serial", key) || names_other(unit, "key", key) ||

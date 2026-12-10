@@ -11,26 +11,28 @@
  int
 --- a/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_init.c
 +++ b/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_init.c
-@@ -891,7 +891,7 @@
+@@ -891,9 +891,6 @@
      .mgmt_tx                    = mtk_cfg80211_mgmt_tx,
  //    .mgmt_tx_cancel_wait        = mtk_cfg80211_mgmt_tx_cancel_wait,
      .mgmt_frame_register    = mtk_cfg80211_mgmt_frame_register,
 -    #ifdef CONFIG_NL80211_TESTMODE
-+    #ifdef CPTCFG_NL80211_TESTMODE
-     .testmode_cmd               = mtk_cfg80211_testmode_cmd,
-     #endif
+-    .testmode_cmd               = mtk_cfg80211_testmode_cmd,
+-    #endif
  #if (CFG_SUPPORT_TDLS == 1)
+ 	.tdls_mgmt				= TdlsexCfg80211TdlsMgmt,
+ 	.tdls_oper				= TdlsexCfg80211TdlsOper,
 --- a/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_p2p.c
 +++ b/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_p2p.c
-@@ -773,7 +773,7 @@
+@@ -773,9 +773,6 @@
      .set_tx_power           = mtk_p2p_cfg80211_set_txpower,
      .get_tx_power           = mtk_p2p_cfg80211_get_txpower,
      .set_power_mgmt         = mtk_p2p_cfg80211_set_power_mgmt,
 -    #ifdef CONFIG_NL80211_TESTMODE
-+    #ifdef CPTCFG_NL80211_TESTMODE
-     .testmode_cmd           = mtk_p2p_cfg80211_testmode_cmd,
-     #endif
+-    .testmode_cmd           = mtk_p2p_cfg80211_testmode_cmd,
+-    #endif
  #endif
+ };
+ 
 --- a/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_p2p_cfg80211.c
 +++ b/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_p2p_cfg80211.c
 @@ -2229,7 +2229,7 @@

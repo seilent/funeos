@@ -57,6 +57,8 @@ bool file_lines(const std::string& path, std::vector<std::string>& out, uint64_t
     out.clear();
     if (!read_file(path, text, max))
         return path_missing(path);
+    if (text.find('\0') != std::string::npos)
+        return false;
     out = lines_of(text.compare(0, 3, "\xef\xbb\xbf") == 0 ? text.substr(3) : text);
     return true;
 }
@@ -310,7 +312,8 @@ bool Journal::add(const std::string& key, const std::string& value)
         err_ = path_ + " failed a write; open it again";
         return false;
     }
-    if (!journal_key_ok(key) || !value_ok(key, value) || value.find_first_of("\r\n") != std::string::npos) {
+    if (!journal_key_ok(key) || !value_ok(key, value) ||
+        value.find_first_of(std::string("\r\n\0", 3)) != std::string::npos) {
         err_ = "bad journal line " + key;
         return false;
     }

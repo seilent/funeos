@@ -23,7 +23,7 @@ Changes: our own fix, as no 4.4.y or CIP commit makes this check and no CNA reco
  offers a move: l2cap_move_start runs only from the BT_CHANNEL_POLICY option, which enable_hs off refuses
  (l2cap_sock.c:736, the call at :761); our information response offers the A2MP channel only with High Speed
  (l2cap_core.c:4477, :4488); an AMP controller is refused with it off (hci_core.c:1155), so the AMP physical link
- confirm (amp.c:399) and the AMP only logical link confirm (hci_event.c:3616) never run. No legitimate Move response
+ confirm (amp.c:399) and the AMP only logical link confirm (hci_event.c:3621) never run. No legitimate Move response
  or confirm arrives.
 Needs: none
 

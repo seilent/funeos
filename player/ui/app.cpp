@@ -1840,7 +1840,6 @@ bool App::pan_layers(bool front, int64_t now)
     pan_begun_ = now;
 #ifdef FD_GL
     pan_step_ = false;
-    gpu_live_ = gpu_p_ && gpu_p_->gpu_up() && !gpu_pan_lag(false);
 #endif
     knob_at_ = -1;
     qp_.drop_key_focus();
@@ -1967,11 +1966,9 @@ void App::pan_ring()
     }
 }
 
-Rect App::mark_box() const
-{
-    Rect wr = watermark_rect();
-    return Rect{wr.x0 & ~1, wr.y0 & ~1, wr.x1, wr.y1}.intersect(kScreen);
-}
+Rect App::mark_box() const { return mark_box_of(watermark_rect()); }
+
+Rect App::mark_box_of(Rect wr) { return Rect{wr.x0 & ~1, wr.y0 & ~1, wr.x1, wr.y1}.intersect(kScreen); }
 
 bool App::mark_owed() const
 {
@@ -2467,8 +2464,6 @@ const char* App::pan_wait_why(bool front, int64_t now, bool art)
 #ifdef FD_GL
     if (!why && qpb_.l0)
         why = "level";
-    if (!why && gpu_pan_lag(false))
-        why = "gl";
 #endif
     return why;
 }
@@ -2528,7 +2523,7 @@ void App::pan_wait_tick(int64_t now)
     w.ticks++;
     pan_wait_view(w.front, now);
     const char* why = pan_wait_why(w.front, now, false);
-    if (why && std::strcmp(why, "gl") != 0) {
+    if (why) {
         int64_t room = INT64_MAX;
 #ifdef FD_GL
         uint64_t sent = backend_.stats().upload;
@@ -2678,12 +2673,15 @@ const uint8_t* App::qp_mask() { return qp_back() ? mask_of(qp_layer()) : nullptr
 const uint8_t* App::shot_qp_mask() { return qp_back() ? mask_of(qp_layer()) : nullptr; }
 
 [[gnu::section(".saverstart.watermark_rect")]]
-Rect App::watermark_rect() const
+Rect App::watermark_rect() const { return watermark_rect_at(fonts_, px(watermark_baseline()) + home_view_px()); }
+
+[[gnu::section(".saverstart.watermark_rect_at")]]
+Rect App::watermark_rect_at(Fonts& fonts, int wb)
 {
     Scope scope(Fit::Std, "home");
     TextStyle ws = role::watermark.style();
-    int wx = px(kHome.text_x), wb = px(watermark_baseline()) + home_view_px();
-    return {wx, wb - fonts_.ascent(ws.px), wx + (fonts_.width64(ws, kOsName) >> 6) + 2, wb + fonts_.descent(ws.px)};
+    int wx = px(kHome.text_x);
+    return {wx, wb - fonts.ascent(ws.px), wx + (fonts.width64(ws, kOsName) >> 6) + 2, wb + fonts.descent(ws.px)};
 }
 
 int App::mark_alpha(fx t) const { return alpha256(fx_mul(role::watermark.alpha, kOne - t)); }
@@ -4113,6 +4111,57 @@ HudLayout hud_adj_layout()
 }
 }
 
+std::string App::gpu_misfit(Fonts& fonts)
+{
+    std::vector<GpuSlotSize> cls = gpu_classes();
+    auto over = [&](const char* what, Rect r, int shift, int cl) {
+        MipView v;
+        v.shift = shift;
+        v.r = r;
+        GlPanTex t = gl_pan_geom(v);
+        if (t.w <= cls[(size_t)cl].w && t.h <= cls[(size_t)cl].h)
+            return std::string();
+        char b[128];
+        std::snprintf(b, sizeof b, "%s %dx%d over its class %d %dx%d", what, t.w, t.h, cl, cls[(size_t)cl].w,
+                      cls[(size_t)cl].h);
+        return std::string(b);
+    };
+    auto half = [](Rect r) { return Rect{r.x0 >> 1, r.y0 >> 1, (r.x1 + 1) >> 1, (r.y1 + 1) >> 1}; };
+    std::string bad = over("menu level 0", kScreen, 0, kClsScreen);
+    bad = bad.empty() ? over("menu level 1", half(kScreen), 1, kClsHalf) : bad;
+    bad = bad.empty() ? over("pan ring", home_ring_rect(0, false), 0, kClsPanRing) : bad;
+    for (int par = 0; par < 2 && bad.empty(); par++) {
+        Rect box = mark_box_of(watermark_rect_at(fonts, kPortraitH / 2 + par));
+        bad = over("mark level 0", box, 0, kClsMark);
+        bad = bad.empty() ? over("mark level 1", half(box), 1, kClsMark) : bad;
+    }
+    Scope scope(Fit::Std, "home");
+    auto held = [&](const char* what, int w, int h, GpuKind kind, int bufs, bool cover) {
+        for (int k = kGpuIdKey0; k <= kGpuKeys; k++) {
+            GpuKeyDef d = gpu_key_def(k);
+            const GpuSlotSize& r = cls[(size_t)d.cls];
+            if (d.kind == kind && !d.piece && d.bufs == bufs && r.w >= w && r.h >= h && (cover || !r.fold))
+                return std::string();
+        }
+        char b[128];
+        std::snprintf(b, sizeof b, "%s %dx%d fits no %s row", what, w, h, bufs == 2 ? "painted" : "band");
+        return std::string(b);
+    };
+    for (int k = 0; k < 2 && bad.empty(); k++) {
+        Surface v = Keyboard::fan_view(k);
+        bad = held(k ? "fan ring" : "fan sheet", v.w + 2, v.h + 2, GpuKind::Painted, 2, true);
+    }
+    Rect nav = NavBar::band();
+    bad = bad.empty() ? held("nav band", nav.x1 - nav.x0 + 2, nav.y1 - nav.y0 + 2, GpuKind::Painted, 2, false) : bad;
+    bad = bad.empty() ? held("quickplay page", px(tok::qpW) + 2, kPortraitH + 2, GpuKind::Band, 1, false) : bad;
+    {
+        Scope qp(Fit::Kept, "qp");
+        int side = px(Quickplay::playing_art()) + 2 * tile_glow_reach() + 2;
+        bad = bad.empty() ? held("tile glow", side, side, GpuKind::Painted, 2, true) : bad;
+    }
+    return bad;
+}
+
 const HudLayout& App::hud_layout(bool adjust)
 {
     static const HudLayout l[2] = {hud_vol_layout(), hud_adj_layout()};
@@ -4619,8 +4668,6 @@ int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
 {
     Scope scope(Fit::Std, "home");
     if (!board::kMipPan || gpu_bad_ || !p.gpu_up())
-        return 0;
-    if (backend_.path() != GpuPath::Gpu && !gpu_live_)
         return 0;
     uint64_t u0 = backend_.stats().upload;
     pan_ups_ = GlPanUps{backend_.ahead_used()};
@@ -26689,7 +26736,6 @@ void App::tick_at(int64_t now)
         if (lyr_exit_ && over_ == Over::None && !off_ && !saver_.shown() && !lock_shown_)
             lyrics_fade(now, lyr_exit_key_);
         gpu_ahead_due_ = lag;
-        gpu_live_ = up && !gpu_pan_lag(false);
         if (!touch_down_) {
             twin_why_ = twin_why();
             twin_drawn_ = !stack_.empty() && hub_page(top()) ? now - hub_at(top()).drawn_at() : -1;

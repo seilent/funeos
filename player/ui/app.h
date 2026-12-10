@@ -1577,6 +1577,7 @@ public:
     using GpuLayer = fd::GpuLayer;
     static std::vector<GpuSlotSize> gpu_classes(bool probe = false, const int* counts = kGpuClassCounts.data(),
                                                 bool fold = true);
+    static std::string gpu_misfit(Fonts& fonts);
     static const HudLayout& hud_layout(bool adjust);
     static constexpr int kHudPad = 2;
     static bool hud_slot_src(int atlas, int slot, Rect r, GlSrc& s);
@@ -1606,7 +1607,6 @@ public:
     GlHeld gpu_held() const { return backend_.held(); }
     GlPanUps gpu_pan_ups() const { return pan_ups_; }
     void shot_gpu_off(bool on) { shot_gpu_off_ = on; }
-    bool shot_gpu_live() const { return gpu_live_ && gpu_p_ && gpu_p_->gpu_up(); }
     bool shot_gpu_lag() const { return gpu_lag(); }
     int64_t shot_gpu_ahead_wake() const { return gpu_ahead_wake(); }
 #ifndef FD_ALSA
@@ -3644,6 +3644,8 @@ private:
     Rect pan_watermark(fx t);
     int mark_alpha(fx t) const;
     Rect watermark_rect() const;
+    static Rect watermark_rect_at(Fonts& fonts, int baseline_px);
+    static Rect mark_box_of(Rect wr);
     void pan_ring();
     bool pan_mark();
     Rect mark_box() const;
@@ -5219,7 +5221,7 @@ private:
     Presenter* gpu_p_ = nullptr;
     int64_t gpu_ahead_at_ = -1;
     bool gpu_ahead_due_ = false;
-    bool gpu_bad_ = false, gpu_live_ = false, menu_master_ = true, shot_gpu_off_ = false, up_probe_on_ = false;
+    bool gpu_bad_ = false, menu_master_ = true, shot_gpu_off_ = false, up_probe_on_ = false;
     bool fold_on_ = true;
     const FrameSources* gpu_show_src_ = nullptr;
     struct UpProbe {

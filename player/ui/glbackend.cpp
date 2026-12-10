@@ -921,12 +921,43 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
         return d.kind == kind && !d.piece && (!bufs || d.bufs == bufs) && s.w >= w && s.h >= h &&
                (cover || !s.fold);
     };
+    auto misfit = [&] {
+        int near = 0, any = 0;
+        int64_t gap = 0;
+        for (int k = kGpuIdKey0; k <= kGpuKeys; k++) {
+            GpuKeyDef d = gpu_key_def(k);
+            if (d.kind != kind)
+                continue;
+            any = any ? any : k;
+            if (bufs && d.bufs != bufs)
+                continue;
+            int64_t g = std::max(0, w - shape(k).w) + (int64_t)std::max(0, h - shape(k).h);
+            if (!near || g < gap) {
+                near = k;
+                gap = g;
+            }
+        }
+        if (!any)
+            return 0;
+        const char* why = !near ? "bufs" : gap ? "size" : "fold";
+        int row = near ? near : any;
+        char b[160];
+        std::snprintf(b, sizeof b, "gl end: layer %u %dx%d over its class %dx%d (%s)", (unsigned)layer, w, h,
+                      shape(row).w, shape(row).h, why);
+        crash::end(b);
+        return 0;
+    };
     if (kind == GpuKind::Band) {
         bool one = false;
         for (int k = kGpuIdKey0; k <= kGpuKeys && !pieces && !one; k++)
             one = fits(k);
-        if (!one)
-            return piece_make(layer, w);
+        if (!one) {
+            int pk = piece_make(layer, w);
+            bool wide = false;
+            for (int k = kGpuIdKey0; k <= kGpuKeys && !wide; k++)
+                wide = gpu_key_def(k).kind == kind && gpu_key_def(k).piece && shape(k).w >= w;
+            return pk || wide ? pk : misfit();
+        }
     }
     for (size_t i = 0; i < id_layers_.size(); i++)
         if (id_layers_[i] == layer && gpu_key_def(kGpuIdKey0 + (int)i).piece)
@@ -955,8 +986,12 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
             best_vacant = vacant;
         }
     }
-    if (!best)
-        return 0;
+    if (!best) {
+        bool any = false;
+        for (int k = kGpuIdKey0; k <= kGpuKeys && !any; k++)
+            any = fits(k);
+        return any ? 0 : misfit();
+    }
     if (table_.bound(best))
         evict(best);
     id_layers_[(size_t)(best - kGpuIdKey0)] = layer;

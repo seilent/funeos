@@ -36,7 +36,7 @@ ratchet|direct|ui/app.cpp|App::np_show|1
 ratchet|direct|ui/app.cpp|App::rest_sync|1
 ratchet|direct|ui/app.cpp|App::vol_ops|1
 ratchet|gl|ui/app.cpp|*|568
-ratchet|gl|ui/app.h|*|48
+ratchet|gl|ui/app.h|*|47
 ratchet|gl|ui/glroles.h|*|51
 ratchet|gl|ui/nowplaying.h|*|3
 ratchet|gl|ui/settings.cpp|*|2

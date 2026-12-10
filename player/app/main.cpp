@@ -12859,9 +12859,38 @@ int run_scan(int argc, char** argv)
     return 0;
 }
 
+std::string fonts_dir()
+{
+    std::string font_dir = env("FUNEOS_FONTS", "/usr/share/funeos/fonts");
+    if (!getenv("FUNEOS_FONTS") && !is_dir(font_dir))
+        font_dir = exe_dir() + "/fonts";
+    return font_dir;
+}
+
+bool fonts_open(Fonts& fonts, const std::string& font_dir)
+{
+    std::string fall = paths().fall;
+    if (!fonts.open(font_dir, {fall + "/default.otf", fall + "/Korean.ttf"}, rtl_faces(font_dir)))
+        return false;
+    fonts.set_text_runs(env("FUNEOS_TEXT_RUNS", "1") == "1");
+    return true;
+}
+
 #ifdef FD_GL
 int run_pool()
 {
+    RasterScratch scratch;
+    if (!scratch.ok())
+        return 1;
+    scratch.bind();
+    Fonts fonts;
+    if (!fonts_open(fonts, fonts_dir()))
+        return 1;
+    std::string bad = App::gpu_misfit(fonts);
+    if (!bad.empty()) {
+        fprintf(stderr, "funeos: gl %s\n", bad.c_str());
+        return 1;
+    }
     std::vector<GpuSlotSize> cls = App::gpu_classes();
     for (size_t i = 0; i < cls.size(); i++) {
         int w = gpu_alloc_w(cls[i]), h = gpu_alloc_h(cls[i]);
@@ -13060,18 +13089,15 @@ int main(int argc, char** argv)
     if (early && !p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
         return 1;
     int64_t at_open = clock_ms(CLOCK_BOOTTIME);
-    std::string font_dir = env("FUNEOS_FONTS", "/usr/share/funeos/fonts");
-    if (!getenv("FUNEOS_FONTS") && !is_dir(font_dir))
-        font_dir = exe_dir() + "/fonts";
+    std::string font_dir = fonts_dir();
     std::string fall = paths().fall;
     RasterScratch scratch;
     if (!scratch.ok())
         return 1;
     scratch.bind();
     Fonts fonts;
-    if (!fonts.open(font_dir, {fall + "/default.otf", fall + "/Korean.ttf"}, rtl_faces(font_dir)))
+    if (!fonts_open(fonts, font_dir))
         return 1;
-    fonts.set_text_runs(env("FUNEOS_TEXT_RUNS", "1") == "1");
     int64_t at_fonts = clock_ms(CLOCK_BOOTTIME);
 
 #ifdef FD_BOARD_A105

@@ -303,9 +303,9 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
     }
 }
 
-bool AlbumColPage::cell_glow(int row, bool focused, fx level, GlowRec& g)
+bool AlbumColPage::cell_glow(int row, int col, bool focused, fx level, GlowRec& g)
 {
-    if (row < list_.first_visible() || row > list_.last_visible() || row >= rows_.count())
+    if (col || row < list_.first_visible() || row > list_.last_visible() || row >= rows_.count())
         return false;
     const Cell& cell = list_.slot(row).cells[0];
     Scope scope(Fit::Std, "albcol");

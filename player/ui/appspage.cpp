@@ -200,10 +200,10 @@ bool AppsPage::tile_text(int row, int top, int64_t now, TileText& t)
     return row_text(rows_.v[(size_t)row], top, t);
 }
 
-bool AppsPage::cell_glow(int row, bool focused, fx level, GlowRec& g)
+bool AppsPage::cell_glow(int row, int col, bool focused, fx level, GlowRec& g)
 {
     (void)focused;
-    if (row < 0 || row >= (int)rows_.v.size() || row < list_.first_visible() || row > list_.last_visible())
+    if (col || row < 0 || row >= (int)rows_.v.size() || row < list_.first_visible() || row > list_.last_visible())
         return false;
     Scope scope(Fit::Std, "apps.rows");
     const AppsRow& r = rows_.v[(size_t)row];

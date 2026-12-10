@@ -47210,6 +47210,12 @@ DetailPage* App::rest_detail(PageId id)
         return &stream_page_;
     case PageId::Apps:
         return &apps_page_;
+    case PageId::Service:
+        return &svc_page_;
+    case PageId::SvcArtist:
+        return &svc_artist_;
+    case PageId::SvcAlbum:
+        return &svc_album_;
     default:
         return nullptr;
     }
@@ -47235,6 +47241,8 @@ Rect App::rest_focus_box(PageId id, ListView& v, int row, int col)
         return hub_at(id).focus_box(row, col);
     if (id == PageId::AlbumCol)
         return albcol_.focus_box(row);
+    if (SvcPage* s = svc_on(id))
+        return s->focus_box(row, col);
     return id == PageId::Queue ? Rect{} : v.row_rect(row, 0);
 }
 
@@ -47355,7 +47363,7 @@ bool App::press_step_row(PageId id, ListView& v, int r, int64_t now, const RestL
     if (d && d->tile_rows())
         return press_tile_row(*d, v, r, now, named, band, pr);
     Row& row = v.slot(r);
-    bool query = hub && hub->search_row(r);
+    bool query = hub ? hub->search_row(r) : d && d->search_row(r);
     if (!query && (row.kind != Row::Item || row.hide || (row.accent && row.ring)))
         return false;
     bool bold = hub && !query && row.bold;
@@ -47549,7 +47557,7 @@ bool App::press_glow_row(PageId id, ListView& v, int g, int64_t now, std::vector
         return true;
     }
     GlowText l;
-    if (hub_page(id) && hub_at(id).search_row(r))
+    if (hub_page(id) ? hub_at(id).search_row(r) : d && d->search_row(r))
         search_glow_text(fonts_, row.primary, top, v.box_l, v.box_r, l, clip);
     else if (!list_glow_text(fonts_, row, top, row.ring, 0, l, clip))
         return false;
@@ -47745,7 +47753,7 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
             GlowRec g;
             DetailPage* dp = hub ? nullptr : rest_detail(id);
             if (level <= 0 || !(hub ? hub->cell_glow(item / 4, item % 4, foc, level, g)
-                                    : dp && item % 4 == 0 && dp->cell_glow(item / 4, foc, level, g)))
+                                    : dp && dp->cell_glow(item / 4, item % 4, foc, level, g)))
                 continue;
             if (!std::exchange(holes, true)) {
                 if (hub)

@@ -1102,22 +1102,17 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
               focused);
     if (!r)
         return;
-    TextStyle ts = role::detailTitle.style();
-    int tx = px(tok::detailTextX);
-    std::vector<std::string> lines =
-        wrap_lines(fonts_, ts, r->title, (kPortraitW - tx) * 64, (size_t)(tok::detailTitleLines >> kFxBits));
+    TileText tt;
+    if (!album_text(*r, top, tt))
+        retry_ = true;
+    TextStyle ts = tt.ts;
+    int tx = tt.x64 / 64;
+    const std::vector<std::string>& lines = tt.lines;
+    const std::vector<int>& ys = tt.ys;
     fx al = rings_.on ? tok::alpha_high : pane().row_alpha(row, now, tok::alpha_full, tok::alpha_high);
-    Rect clip{tx, top, kPortraitW, top + px(tok::detailRow)};
+    Rect clip = tt.clip;
     fx pitch = tok::detailTitlePitch;
     fx sub = tok::detailSubPitch;
-    std::vector<int> ys;
-    std::vector<GlyphRun> rs;
-    for (size_t i = 0; i < lines.size(); i++) {
-        ys.push_back(top + px(tok::detailTitleDrop + (fx)i * pitch));
-        rs.push_back(fonts_.run(ts, lines[i], Dir::Auto));
-    }
-    if (!lift_lines(fonts_, rs, ys, tx * 64, clip))
-        retry_ = true;
     PressGlow* glow = pane().glow(row, now);
     std::vector<GlowText> gt;
     for (size_t i = 0; glow && i < lines.size(); i++)
@@ -1135,6 +1130,123 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
                           {}, kWhite))
             retry_ = true;
     }
+}
+
+bool SvcPage::album_text(const SvcRow& r, int top, TileText& t)
+{
+    t.ts = role::detailTitle.style();
+    int tx = px(tok::detailTextX);
+    t.lines = wrap_lines(fonts_, t.ts, r.title, (kPortraitW - tx) * 64, (size_t)(tok::detailTitleLines >> kFxBits));
+    t.x64 = tx * 64;
+    t.clip = Rect{tx, top, kPortraitW, top + px(tok::detailRow)};
+    t.hi = tok::alpha_full;
+    t.lo = tok::alpha_high;
+    t.steps = !rings_.on;
+    t.glows = true;
+    t.ys.clear();
+    std::vector<GlyphRun> rs;
+    for (size_t i = 0; i < t.lines.size(); i++) {
+        t.ys.push_back(top + px(tok::detailTitleDrop + (fx)i * tok::detailTitlePitch));
+        rs.push_back(fonts_.run(t.ts, t.lines[i], Dir::Auto));
+    }
+    return lift_lines(fonts_, rs, t.ys, t.x64, t.clip);
+}
+
+bool SvcPage::tile_text(int row, int top, int64_t now, TileText& t)
+{
+    (void)now;
+    int item = tile_rows() ? rows_[pivot_].item(row, 0) : -1;
+    const SvcRow* r = item >= 0 ? feed().row((uint32_t)item) : nullptr;
+    if (!r)
+        return false;
+    Scope scope(Fit::Std, "svc.albums");
+    return album_text(*r, top, t);
+}
+
+bool SvcPage::tile_at(int row, int col, Rect& t, int& side, const SvcRow*& sr)
+{
+    ListView& p = pane();
+    const SvcRows& m = rows_[pivot_];
+    if ((!m.grid && !tile_rows()) || m.label(row) || row < p.first_visible() || row > p.last_visible() ||
+        row >= m.count() || col < 0 || col >= m.cells(row))
+        return false;
+    int top = p.row_px(row), x = m.grid ? px(p.cell_x[(size_t)col]) : 0;
+    if (m.grid) {
+        Scope scope(Fit::Std, "svc.grid");
+        side = std_px(tok::gridTile);
+    } else {
+        Scope scope(Fit::Std, "svc.albums");
+        side = std_px(tok::tileL);
+        x = px(tok::hubEdge);
+    }
+    t = Rect{x, top, x + side, top + side};
+    int item = m.item(row, col);
+    sr = item >= 0 ? feed().row((uint32_t)item) : nullptr;
+    return true;
+}
+
+bool SvcPage::cell_glow(int row, int col, bool focused, fx level, GlowRec& g)
+{
+    (void)focused;
+    Rect t;
+    int side = 0;
+    const SvcRow* sr = nullptr;
+    if (!tile_at(row, col, t, side, sr))
+        return false;
+    g = tile_glow(nullptr, sr && tiles_.service_cover(id_, sr->art, side) == CoverTile::None, t, level);
+    g.clip = content_rect();
+    return true;
+}
+
+void SvcPage::glow_holes(std::vector<Rect>& out)
+{
+    out.clear();
+    ListView& p = pane();
+    for (int r = p.first_visible(); r <= p.last_visible(); r++)
+        for (int i = 0; i < rows_[pivot_].cells(r); i++) {
+            Rect t;
+            int side = 0;
+            const SvcRow* sr = nullptr;
+            if (tile_at(r, i, t, side, sr) && sr && tiles_.service_cover(id_, sr->art, side) == CoverTile::Ready)
+                out.push_back(t);
+        }
+}
+
+uint64_t SvcPage::row_art(int row)
+{
+    Rect t;
+    int side = 0;
+    const SvcRow* sr = nullptr;
+    if (!tile_rows() || !tile_at(row, 0, t, side, sr) || !sr)
+        return 0;
+    uint32_t gen = 0;
+    CoverTile cover = tiles_.service_cover(id_, sr->art, side, &gen);
+    return stamp_text(stamp_mix({(uint64_t)cover, gen}), sr->art);
+}
+
+Rect SvcPage::focus_box(int row, int col)
+{
+    ListView& p = pane();
+    const SvcRows& m = rows_[pivot_];
+    if (!m.grid || m.label(row) || row < 0 || row >= m.count() || col < 0 || col >= m.cells(row))
+        return p.row_rect(row, 0);
+    int x = px(p.cell_x[(size_t)col]), top = p.row_px(row);
+    Scope scope(Fit::Std, "svc.grid");
+    int tile = std_px(tok::gridTile);
+    Rect t{x, top, x + tile, top + tile}, cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
+    return t.grow(px(tok::focus_border)).unite(cap);
+}
+
+bool SvcPage::press_served(int64_t now)
+{
+    const ListView& p = pane();
+    if (mode_ == Mode::Artist && rings_.on &&
+        (p.focus_moving(now) || p.focus_moving(drawn_at_) || p.press_stale(now) || p.press_stale(drawn_at_) ||
+         !p.presses().rest(now) || p.glow_live(now)))
+        return false;
+    RingAt at;
+    fx lit = 0;
+    return ring_press(now, -1, at, lit) >= 0 && (rows_[pivot_].grid || p.presses_on_items(now, tile_rows()));
 }
 
 void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
@@ -1260,7 +1372,21 @@ void SvcPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
     Scope scope(Fit::Std, "svc.block");
     int ring = px(tok::detailBlockRing);
     rings_.draw(c, glyphs_, px(tok::detailRingTop) + ring / 2, ring, rings_.on && !hide_focus ? rings_.ring : -1, now,
-                true);
+                !rest_);
+}
+
+int SvcPage::ring_press(int64_t now, int focus, RingAt& at, fx& lit)
+{
+    if (mode_ != Mode::Artist)
+        return 0;
+    int i = rings_.lit_ring(now);
+    if (i < 0)
+        return i == -1 ? 0 : -1;
+    Scope scope(Fit::Std, "svc.block");
+    int ring = px(tok::detailBlockRing);
+    at = rings_.ring_at(i, px(tok::detailRingTop) + ring / 2, ring, focus);
+    lit = rings_.press[i].lit(now);
+    return 1;
 }
 
 void SvcPage::block_rings(Canvas& c, int dy, bool focused)

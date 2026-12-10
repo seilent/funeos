@@ -203,11 +203,18 @@ public:
         DetailPage::hold_presses(now);
     }
     bool presses_rest(int64_t now) const override { return rings_.rest(now) && DetailPage::presses_rest(now); }
-    bool press_served(int64_t now) override
-    {
-        (void)now;
-        return false;
-    }
+    bool press_served(int64_t now) override;
+    uint64_t row_art(int row) override;
+    bool tile_rows() const override { return mode_ == Mode::Artist && pivot_ == 0; }
+    bool tile_text(int row, int top, int64_t now, TileText& t) override;
+    bool cell_glow(int row, int col, bool focused, fx level, GlowRec& g) override;
+    void glow_holes(std::vector<Rect>& out) override;
+    bool search_row(int row) const override { return rows_[pivot_].query_row && row == 0; }
+    int ring_press(int64_t now, int focus, RingAt& at, fx& lit) override;
+    bool ring_presses_rest(int64_t now) const override { return rings_.rest(now); }
+    int ring_focus() const override { return mode_ == Mode::Artist && rings_.on ? rings_.ring : -1; }
+    void rings_shown(int64_t now) override { rings_.shown(now); }
+    Rect focus_box(int row, int col);
     void reset_presses() override
     {
         rings_.reset();
@@ -258,6 +265,8 @@ private:
     Act pick(int row, int col, int64_t now);
     void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now);
     void draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64_t now, bool focused, fx frame);
+    bool album_text(const SvcRow& r, int top, TileText& t);
+    bool tile_at(int row, int col, Rect& t, int& side, const SvcRow*& sr);
     std::vector<GlowRec> glows_;
     std::vector<Rect> glow_holes_;
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);

@@ -760,11 +760,11 @@ bool ArtistPage::tile_text(int row, int top, int64_t now, TileText& t)
     return album_text(album, top, t);
 }
 
-bool ArtistPage::cell_glow(int row, bool focused, fx level, GlowRec& g)
+bool ArtistPage::cell_glow(int row, int col, bool focused, fx level, GlowRec& g)
 {
     (void)focused;
     uint32_t album = album_at(row);
-    if (album == kNone || album == hidden_ || row == panes_[0].ring_row() || row < panes_[0].first_visible() ||
+    if (col || album == kNone || album == hidden_ || row == panes_[0].ring_row() || row < panes_[0].first_visible() ||
         row > panes_[0].last_visible())
         return false;
     Scope scope(Fit::Std, "artist.albums");

@@ -239,15 +239,21 @@ public:
         (void)t;
         return false;
     }
-    virtual bool cell_glow(int row, bool focused, fx level, GlowRec& g)
+    virtual bool cell_glow(int row, int col, bool focused, fx level, GlowRec& g)
     {
         (void)row;
+        (void)col;
         (void)focused;
         (void)level;
         (void)g;
         return false;
     }
     virtual void glow_holes(std::vector<Rect>& out) { out.clear(); }
+    virtual bool search_row(int row) const
+    {
+        (void)row;
+        return false;
+    }
     virtual int ring_press(int64_t now, int focus, RingAt& at, fx& lit)
     {
         (void)now;
@@ -395,7 +401,7 @@ public:
     uint64_t row_art(int row) override;
     bool tile_rows() const override { return pivot_ == 0; }
     bool tile_text(int row, int top, int64_t now, TileText& t) override;
-    bool cell_glow(int row, bool focused, fx level, GlowRec& g) override;
+    bool cell_glow(int row, int col, bool focused, fx level, GlowRec& g) override;
     void glow_holes(std::vector<Rect>& out) override;
     bool press_served(int64_t now) override;
     int ring_press(int64_t now, int focus, RingAt& at, fx& lit) override;

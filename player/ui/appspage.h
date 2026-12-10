@@ -45,7 +45,7 @@ public:
     uint64_t row_art(int row) override;
     bool tile_rows() const override { return true; }
     bool tile_text(int row, int top, int64_t now, TileText& t) override;
-    bool cell_glow(int row, bool focused, fx level, GlowRec& g) override;
+    bool cell_glow(int row, int col, bool focused, fx level, GlowRec& g) override;
     void glow_holes(std::vector<Rect>& out) override;
 
 protected:

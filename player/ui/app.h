@@ -5589,7 +5589,7 @@ private:
     bool rest_switch_on_ = false, rest_arrive_ = false;
     uint32_t rest_prev_ = 0;
     struct RestLook {
-        int rest = -1, row = -1, col = 0;
+        int rest = -1, row = -1, col = 0, ring = -1;
         bool operator!=(const RestLook& o) const { return rest != o.rest || row != o.row || col != o.col; }
     };
     RestLook rest_look_, rest_prev_look_;
@@ -5641,9 +5641,13 @@ private:
     Rect press_ring_was_, press_ring_;
     ListView* press_list(PageId id);
     DetailPage* rest_detail(PageId id);
+    int rest_ring(PageId id);
+    Rect ring_owed(PageId id, int64_t now);
     Rect press_body(PageId id);
     template <class V> int press_rows_in(V& v, int64_t now, int rest, int* rows);
     bool press_due(PageId id, int64_t now);
+    int press_ring(PageId id, ListView* v, int count, int64_t now, const RestLook& named, RingAt& at, fx& lit,
+                   int& rr);
     Rect press_ink_box(const GlowText& t);
     bool press_parts(PageId id, int64_t now, uint32_t qv);
     template <class V> bool press_parts_on(PageId id, V* v, int64_t now, uint32_t qv);

@@ -88,6 +88,35 @@ int64_t RingRow::due(int64_t now, int64_t w) const
     return w;
 }
 
+int RingRow::lit_ring(int64_t now) const
+{
+    int n = -1;
+    for (int i = 0; i < count; i++)
+        if (press[i].lit(now) > 0) {
+            if (n >= 0)
+                return -2;
+            n = i;
+        }
+    return n;
+}
+
+RingAt RingRow::ring_at(int i, int cy, int size, int focus) const
+{
+    RingAt at;
+    at.d = size;
+    at.stroke = px(focus == i ? tok::ringStrokeFocused : tok::ringStrokeIdle);
+    at.cx = cx(i, size);
+    at.cy = cy;
+    at.clip = kScreen;
+    return at;
+}
+
+void RingRow::shown(int64_t now)
+{
+    for (int i = 0; i < count; i++)
+        press[i].look(now);
+}
+
 bool RingRow::rest(int64_t now) const
 {
     for (int i = 0; i < count; i++)
@@ -332,8 +361,12 @@ bool DetailPage::press_served(int64_t now)
 {
     ListView& p = pane();
     int rr = p.ring_row();
-    if ((rr >= 0 && p.row_lit(rr, now) > 0) || pressing(now) || pressing(drawn_at_) ||
-        (!presses_rest(now) && p.presses().rest(now)))
+    bool lit_row = rr >= 0 && p.row_lit(rr, now) > 0;
+    RingAt at;
+    fx lit = 0;
+    int page = ring_press(now, -1, at, lit);
+    if (page < 0 || (lit_row && (page > 0 || !row_ring(rr, false, at))) ||
+        (!presses_rest(now) && p.presses().rest(now) && ring_presses_rest(now)))
         return false;
     return p.presses_on_items(now, tile_rows());
 }
@@ -731,7 +764,8 @@ bool ArtistPage::cell_glow(int row, bool focused, fx level, GlowRec& g)
 {
     (void)focused;
     uint32_t album = album_at(row);
-    if (album == kNone || album == hidden_ || row < panes_[0].first_visible() || row > panes_[0].last_visible())
+    if (album == kNone || album == hidden_ || row == panes_[0].ring_row() || row < panes_[0].first_visible() ||
+        row > panes_[0].last_visible())
         return false;
     Scope scope(Fit::Std, "artist.albums");
     int side = std_px(tok::tileL), x = px(tok::hubEdge + kArtist.list_x), top = panes_[0].row_px(row);
@@ -755,7 +789,43 @@ void ArtistPage::glow_holes(std::vector<Rect>& out)
     }
 }
 
-bool ArtistPage::press_served(int64_t now) { return !rings_.on && DetailPage::press_served(now); }
+bool ArtistPage::press_served(int64_t now)
+{
+    const ListView& p = pane();
+    if (rings_.on && (p.focus_moving(now) || p.focus_moving(drawn_at_) || p.press_stale(now) ||
+                      p.press_stale(drawn_at_) || !p.presses().rest(now) || p.glow_live(now)))
+        return false;
+    return DetailPage::press_served(now);
+}
+
+int ArtistPage::ring_press(int64_t now, int focus, RingAt& at, fx& lit)
+{
+    int i = rings_.lit_ring(now);
+    if (i < 0)
+        return i == -1 ? 0 : -1;
+    Scope scope(Fit::Std, "artist.block");
+    int ring = px(tok::detailBlockRing);
+    at = rings_.ring_at(i, px(tok::detailRingTop) + ring / 2, ring, focus);
+    lit = rings_.press[i].lit(now);
+    return 1;
+}
+
+bool ArtistPage::row_ring(int row, bool focused, RingAt& at)
+{
+    if (pivot_ != 0)
+        return DetailPage::row_ring(row, focused, at);
+    uint32_t album = album_at(row);
+    if (album == kNone || (album == hidden_ && !hidden_ring_))
+        return false;
+    Scope scope(Fit::Std, "artist.albums");
+    int side = std_px(tok::tileL), x = px(tok::hubEdge + kArtist.list_x), top = panes_[0].row_px(row);
+    at.d = px(tok::detailRing);
+    at.stroke = px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle);
+    at.cx = x + side - px(tok::detailRingInset) - at.d / 2;
+    at.cy = top + px(tok::detailRingInset) + at.d / 2;
+    at.clip = content_rect();
+    return true;
+}
 
 void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
@@ -893,7 +963,7 @@ void ArtistPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
     Scope scope(Fit::Std, "artist.block");
     int ring = px(tok::detailBlockRing);
     rings_.draw(c, glyphs_, px(tok::detailRingTop) + ring / 2, ring, rings_.on && !hide_focus ? rings_.ring : -1, now,
-                true);
+                !rest_);
 }
 
 void ArtistPage::block_rings(Canvas& c, int dy, bool focused)
@@ -1630,6 +1700,23 @@ int AlbumPage::ring_alpha() const
     return (int)(256 * (fade - l) / fade);
 }
 
+int AlbumPage::ring_press(int64_t now, int focus, RingAt& at, fx& lit)
+{
+    if (ring_alpha() != 256)
+        return 0;
+    int i = rings_.lit_ring(now);
+    if (i < 0)
+        return i == -1 ? 0 : -1;
+    int bottom = px(content_bottom()), top = ring_top_px();
+    Rect art{0, px64(rows_top() - kept_u(tok::albumRowsGap)), kPortraitW, bottom};
+    Scope scope(Fit::Std, "album.block");
+    int ring = px(tok::detailBlockRing);
+    at = rings_.ring_at(i, top + ring / 2, ring, focus);
+    at.clip = art;
+    lit = rings_.press[i].lit(now);
+    return 1;
+}
+
 int AlbumPage::ring_hit(fx x, fx y) const
 {
     pos64 bottom = std::min<pos64>(ring_bottom(), content_bottom());
@@ -1668,7 +1755,7 @@ void AlbumPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
     Scope scope(Fit::Std, "album.block");
     int ring = px(tok::detailBlockRing), cy = top + ring / 2;
     c.set_clip(art.intersect(keep));
-    if (a == 256)
+    if (a == 256 && !rest_)
         rings_.draw_press(c, glyphs_, cy, ring, now, a);
     c.set_clip(rows.intersect(keep));
     rings_.draw(c, glyphs_, cy, ring, rings_.on && !hide_focus ? rings_.ring : -1, now, false, a);

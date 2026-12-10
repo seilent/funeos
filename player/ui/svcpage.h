@@ -182,7 +182,7 @@ public:
     int block_bands(Rect* out, int cap) const;
     Rect name_prev_{};
     Rect ring_band() const;
-    Rect ring_area() const;
+    Rect ring_area() const override;
     bool block_draw(Canvas& c, bool focused);
     uint64_t block_version() const;
     uint64_t focus_version() const { return stamp_mix({block_version(), (uint64_t)rings_.ring}); }

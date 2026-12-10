@@ -101,6 +101,13 @@ public:
     bool animating(int64_t now) const;
     bool stale(int64_t now) const { return animating(now) || animating(drawn_at_); }
     bool rest_busy(int64_t now);
+    int press_ring(int64_t now, RingAt& at, fx& lit) const;
+    void ring_shown(int64_t now)
+    {
+        if (pivot_ == Pairing)
+            press_.look(now);
+    }
+    bool ring_stale(int64_t now) const { return pivot_ == Pairing && press_.stale(now); }
     ListView* press_list() { return pivot_ == Phone ? &phones_list_ : pivot_ == Headphones ? &list_ : nullptr; }
     Rect body() const { return content_rect(); }
     void rows_rest(int64_t now);
@@ -280,6 +287,7 @@ private:
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     void draw_phone(Canvas& c, int64_t now, bool hide_focus);
     void draw_pairing(Canvas& c, int64_t now);
+    int pairing_sweep(int64_t now) const;
     void draw_headphones(Canvas& c, int64_t now, bool hide_focus);
     void draw_settings(Canvas& c, int64_t now);
     int settings_hit(fx x, fx y) const;

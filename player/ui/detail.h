@@ -121,6 +121,9 @@ struct RingRow {
     void draw(Canvas& c, GlyphCache& g, int cy, int size, int focused, int64_t now, bool lit, int a256 = 256);
     void draw_press(Canvas& c, GlyphCache& g, int cy, int size, int64_t now, int a256);
     bool pressing(int64_t now) const;
+    int lit_ring(int64_t now) const;
+    RingAt ring_at(int i, int cy, int size, int focus) const;
+    void shown(int64_t now);
     int64_t due(int64_t now, int64_t w) const;
     bool rest(int64_t now) const;
     void hold(int64_t now);
@@ -245,6 +248,29 @@ public:
         return false;
     }
     virtual void glow_holes(std::vector<Rect>& out) { out.clear(); }
+    virtual int ring_press(int64_t now, int focus, RingAt& at, fx& lit)
+    {
+        (void)now;
+        (void)focus;
+        (void)at;
+        (void)lit;
+        return 0;
+    }
+    virtual bool row_ring(int row, bool focused, RingAt& at)
+    {
+        (void)row;
+        (void)focused;
+        (void)at;
+        return false;
+    }
+    virtual bool ring_presses_rest(int64_t now) const
+    {
+        (void)now;
+        return true;
+    }
+    virtual int ring_focus() const { return -1; }
+    virtual Rect ring_area() const { return {}; }
+    virtual void rings_shown(int64_t now) { (void)now; }
     virtual void hold_presses(int64_t now) { pane().hold_presses(now); }
     virtual bool presses_rest(int64_t now) const { return pane().presses().rest(now); }
     virtual int64_t press_due(int64_t now) const { return pane().press_due(now); }
@@ -372,6 +398,11 @@ public:
     bool cell_glow(int row, bool focused, fx level, GlowRec& g) override;
     void glow_holes(std::vector<Rect>& out) override;
     bool press_served(int64_t now) override;
+    int ring_press(int64_t now, int focus, RingAt& at, fx& lit) override;
+    bool row_ring(int row, bool focused, RingAt& at) override;
+    bool ring_presses_rest(int64_t now) const override { return rings_.rest(now); }
+    int ring_focus() const override { return rings_.on ? rings_.ring : -1; }
+    void rings_shown(int64_t now) override { rings_.shown(now); }
     int pivot() const { return pivot_; }
     bool rows_local() const override { return pivot_ == 1; }
     void set_pivot(int p);
@@ -491,7 +522,7 @@ public:
     int block_bands(Rect* out, int cap) const;
     Rect name_prev_{};
     Rect ring_band() const;
-    Rect ring_area() const;
+    Rect ring_area() const override;
     bool block_draw(Canvas& c, bool focused);
     uint64_t block_version() const;
     uint64_t focus_version() const { return stamp_mix({block_version(), (uint64_t)rings_.ring}); }
@@ -626,7 +657,7 @@ public:
     int ring_alpha() const;
     int ring_hit(fx x, fx y) const;
     bool ring_px(int i, int& x, int& y) const;
-    Rect ring_area() const;
+    Rect ring_area() const override;
     void raster_size(AlbumRaster r, int& w, int& h);
     bool paint_raster(AlbumRaster r, Canvas& c, Rect at, int ring = -1, bool focused = false);
     AlbumQuads quads(int64_t now, bool hide_focus = false, bool covered = false);
@@ -655,6 +686,14 @@ public:
         DetailPage::cancel_touch();
     }
     bool pressing(int64_t now) const override { return ring_alpha() == 256 && rings_.pressing(now); }
+    int ring_press(int64_t now, int focus, RingAt& at, fx& lit) override;
+    bool ring_presses_rest(int64_t now) const override { return rings_.rest(now); }
+    int ring_focus() const override { return rings_.on ? rings_.ring : -1; }
+    void rings_shown(int64_t now) override
+    {
+        if (ring_alpha() == 256)
+            rings_.shown(now);
+    }
     void hold_presses(int64_t now) override
     {
         rings_.hold(now);

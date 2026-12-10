@@ -27,6 +27,7 @@ public:
               const std::string& hint, int sweep, fx scale, fx lit = 0);
     bool ring_hit(fx x, fx y) const;
     Rect ring_rect() const;
+    RingAt press_ring() const;
     int ring_lift() const { return lift_; }
 
 private:
@@ -64,7 +65,9 @@ public:
     bool animating(int64_t now) const;
     bool in_motion(int64_t now) const;
     bool idle(int64_t now) const { return !touch_down_ && !chrome_.moving(now); }
-    bool rest_busy(int64_t now) const { return in_motion(now) || in_motion(now_) || !press_.rest(now); }
+    bool rest_busy(int64_t now) const;
+    int press_ring(int64_t now, RingAt& at, fx& lit) const;
+    void ring_shown(int64_t now) { press_.look(now); }
     bool content_due(int64_t now) const;
     Thumb rest_thumb(int64_t now)
     {
@@ -116,6 +119,7 @@ private:
     void refresh_count(int64_t now);
     void draw_count(Canvas& c);
     void draw_content(Canvas& c, int64_t now);
+    int sweep(int64_t now) const;
     Rect content_rect() const;
     Rect count_rect() const;
 

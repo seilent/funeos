@@ -43,6 +43,17 @@ bool PairingDraw::ring_hit(fx x, fx y) const
     return x >= canvas_w() / 2 - half && x < canvas_w() / 2 + half && y >= cy - half && y < cy + half;
 }
 
+RingAt PairingDraw::press_ring() const
+{
+    RingAt at;
+    at.d = px(tok::backRing);
+    at.stroke = px(tok::ringStrokeFocused);
+    at.cx = px(canvas_w() / 2);
+    at.cy = px(kPairRingY) - lift_;
+    at.clip = kScreen;
+    return at;
+}
+
 Rect PairingDraw::ring_rect() const
 {
     int base = px(tok::backRing), r = fx_round((base / 2 + ring_halo(base) + 1) * tok::motion_pulse_s2);
@@ -299,12 +310,16 @@ void PairPage::draw_count(Canvas& c)
         retry_ = true;
 }
 
+int PairPage::sweep(int64_t now) const
+{
+    return m_.window == BtWindow::Companion && m_.approved.empty()
+               ? 360 * bt_seconds(m_, now) / (tok::bt_pairingS >> kFxBits)
+               : 0;
+}
+
 void PairPage::draw_content(Canvas& c, int64_t now)
 {
-    int sweep = m_.window == BtWindow::Companion && m_.approved.empty()
-                    ? 360 * bt_seconds(m_, now) / (tok::bt_pairingS >> kFxBits)
-                    : 0;
-    if (!pairing_.draw(c, fonts_, glyphs_, bt_own_name(m_), "", hint(), sweep, pulse_scale(ring_pulse_, now),
+    if (!pairing_.draw(c, fonts_, glyphs_, bt_own_name(m_), "", hint(), sweep(now), pulse_scale(ring_pulse_, now),
                        rest_ ? 0 : press_.look(now)))
         retry_ = true;
 }
@@ -362,6 +377,25 @@ bool PairPage::animating(int64_t now) const
 bool PairPage::content_due(int64_t now) const
 {
     return dirty_ || retry_ || (m_.window != BtWindow::None && bt_seconds(m_, now) != drawn_secs_);
+}
+
+bool PairPage::rest_busy(int64_t now) const
+{
+    int64_t pulse = ms_of(tok::motion_pulse_t4);
+    return chrome_.moving(now) || chrome_.moving(now_) || now - ring_pulse_ < pulse || now_ - ring_pulse_ < pulse ||
+           (!press_.rest(now) && sweep(now) > 0);
+}
+
+int PairPage::press_ring(int64_t now, RingAt& at, fx& lit) const
+{
+    lit = press_.lit(now);
+    if (lit <= 0)
+        return 0;
+    if (sweep(now) > 0)
+        return -1;
+    at = pairing_.press_ring();
+    at.clip = at.clip.intersect(content_rect());
+    return 1;
 }
 
 bool PairPage::in_motion(int64_t now) const

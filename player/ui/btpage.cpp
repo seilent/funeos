@@ -754,10 +754,14 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
         retry_ = true;
 }
 
+int BtPage::pairing_sweep(int64_t now) const
+{
+    return m_.window == BtWindow::Receiver ? 360 * bt_seconds(m_, now) / (tok::bt_pairingS >> kFxBits) : 0;
+}
+
 void BtPage::draw_pairing(Canvas& c, int64_t now)
 {
-    int sweep = m_.window == BtWindow::Receiver ? 360 * bt_seconds(m_, now) / (tok::bt_pairingS >> kFxBits) : 0;
-    if (!pairing_.draw(c, fonts_, glyphs_, bt_own_name(m_), pairing_state(now), hint(), sweep,
+    if (!pairing_.draw(c, fonts_, glyphs_, bt_own_name(m_), pairing_state(now), hint(), pairing_sweep(now),
                        pulse_scale(ring_pulse_, now), rest_ ? 0 : press_.look(now)))
         retry_ = true;
 }
@@ -1073,6 +1077,10 @@ bool BtPage::rest_busy(int64_t now)
                list_.glow_live(now) || phones_list_.glow_live(now) || (press && !press_served(now));
     }
     other = other || glow_.live(now) || back_glow_.live(now);
+    if (pivot_ == Pairing)
+        return page || !phone_press_.rest(now) || phone_glow_.live(now) || eq_.press_live(now) || glow_.live(now) ||
+               back_glow_.live(now) || !list_.presses().rest(now) || !phones_list_.presses().rest(now) ||
+               list_.glow_live(now) || phones_list_.glow_live(now) || (!press_.rest(now) && pairing_sweep(now) > 0);
     if (!l)
         return in_motion(now) || in_motion(drawn_at_) || !presses_rest(now) || other || list_.glow_live(now) ||
                phones_list_.glow_live(now);
@@ -1082,6 +1090,18 @@ bool BtPage::rest_busy(int64_t now)
     return page || (pivot_ == Phone && phone_.active && (phone_press_.stale(now) || phone_press_.stale(drawn_at_))) ||
            other || !o.presses().rest(now) || o.glow_live(now) || l->moving() || l->offset() != drawn_off_ ||
            (press && !l->presses_on_items(now));
+}
+
+int BtPage::press_ring(int64_t now, RingAt& at, fx& lit) const
+{
+    lit = pivot_ == Pairing ? press_.lit(now) : 0;
+    if (lit <= 0)
+        return 0;
+    if (pairing_sweep(now) > 0)
+        return -1;
+    at = pairing_.press_ring();
+    at.clip = at.clip.intersect(content_rect());
+    return 1;
 }
 
 bool BtPage::in_motion(int64_t now) const

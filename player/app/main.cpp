@@ -6800,6 +6800,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 key(at + 600, Ev::KnobCw);
                 at += 600;
             }
+            if (how == "about" && m == "package" && f.size() > 4 && f[4] == "up") {
+                key(at + 600, Ev::KnobCcw);
+                at += 600;
+            }
             if (how == "about" && f.size() > 4 && f[4] == "drag") {
                 acts.push_back({at + 600, [&app](int t) {
                                     const Menu& m = app.menu();

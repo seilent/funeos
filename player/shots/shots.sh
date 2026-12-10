@@ -198,7 +198,7 @@ shot_list+=(vol:300:lines:marks vol:300:lines:markplain vol:300:lines:marklatin 
     settings:500:package:image settings:500:package:image:norescue settings:500:package:image:older
     settings:500:package:imagenone settings:500:package:quiet settings:500:about:news settings:500:about:package:news
     settings:500:news settings:500:news:16 settings:500:news:16:end settings:500:news:wide settings:500:package:longrun
-    settings:500:package:notice settings:500:package:notice:turn)
+    settings:500:package:notice settings:500:package:notice:turn settings:500:about:package:up)
 [[ $board == v1 ]] && shot_list+=(settings:500:package:prompt:navon settings:500:package:rows:bottom
     settings:500:package:longrun:bottom settings:500:package:longrun:root settings:500:about:sysnews:navon)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package:prompt:turn settings:500:package:prompt16:back

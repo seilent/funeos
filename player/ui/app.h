@@ -286,8 +286,12 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
-constexpr uint16_t kSetupPage = layer_ids(LayerBlock::Setup).first, kSetupPanel = kSetupPage + 1,
-                   kSetupCover = kSetupPage + 2;
+static_assert(layer_ids(LayerBlock::Setup).first == kSetupPage && layer_ids(LayerBlock::Setup).count == 3 &&
+                  kSetupPanel == kSetupPage + 1 && kSetupCover == kSetupPage + 2,
+              "the setup layers are the Setup block");
+static_assert(op_ids(OpFamily::Setup).first == kSetupOpPage && op_ids(OpFamily::Setup).count == 5 &&
+                  kSetupOpToast == kSetupOpPage + 4,
+              "the setup ops are the Setup op block");
 
 constexpr bool layer_in(LayerBlock b, uint16_t id) { return layer_ids(b).has(id); }
 
@@ -324,9 +328,6 @@ constexpr bool press_cover(uint16_t id)
 {
     return id < kPressStep || (id >= kPressRingHalo && id < kPressOver) || id >= kPressCell;
 }
-void np_diff(const Surface& a, const uint8_t* am, const Surface& b, const uint8_t* bm, int boff, Rect rows,
-             std::vector<Rect>& out);
-std::vector<Rect> diff_bands(const std::vector<Rect>& rs);
 template <class P, class = void> inline constexpr bool kRestFramed = false;
 template <class P> inline constexpr bool kRestFramed<P, std::void_t<decltype(P::kRestFrame)>> = P::kRestFrame;
 template <class P, class = void> inline constexpr bool kRestSynced = false;

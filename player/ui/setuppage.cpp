@@ -24,11 +24,6 @@ fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * k
 const char* const kRows[] = {"internal storage", "set up storage", "power off"};
 constexpr int kRowCount = 3;
 
-constexpr uint16_t kOpPage = op_ids(OpFamily::Setup).first, kOpScrim = kOpPage + 1, kOpPanel = kOpPage + 2,
-                   kOpToastScrim = kOpPage + 3, kOpToast = kOpPage + 4;
-
-static_assert(kOpToast < op_ids(OpFamily::Setup).end(), "the setup ops sit in their block");
-
 }
 
 void SetupPage::choose(std::vector<std::string> values, std::vector<std::string> items, int pick)
@@ -322,53 +317,23 @@ void SetupPage::draw_page(Canvas& c, int64_t now)
     }
 }
 
-void SetupPage::toast_step(int64_t now)
-{
-    toast_on_ = toast_.visible(now) && toast_.look(now, toast_look_);
-    if (!toast_on_)
-        return;
-    std::string text = toast_.line(0) + "\n" + toast_.line(1);
-    if (text != toast_text_ || toast_look_.h != toast_h_) {
-        toast_gen_++;
-        toast_ver_++;
-        toast_text_ = std::move(text);
-        toast_h_ = toast_look_.h;
-    }
-}
-
 void SetupPage::ops(int64_t now, Frame& f)
 {
-    uint32_t under = palette(ui_scheme()).bg;
-    f.reset(under, "setup", 0, (int)over_, 0);
-    auto quad = [&f](uint16_t id, uint16_t layer, Rect src, Xform xf, int a, uint32_t ver) {
-        Op* o = f.add(OpKind::Quad, id);
-        if (o) {
-            o->layer = layer;
-            o->src = src;
-            o->xf = xf;
-            o->a = a;
-            o->version = ver;
-        }
-        return o;
-    };
-    auto fill = [&f](uint16_t id, Rect r, uint32_t rgb, int a) {
-        Op* o = f.add(OpKind::Fill, id);
-        if (o) {
-            o->src = r;
-            o->rgb = rgb;
-            o->a = a;
-        }
-        return o;
-    };
-    quad(kOpPage, kSetupPage, kScreen, Xform{}, 256, page_ver_);
+    MenuLook look;
+    look.frame = "setup";
+    look.ground = palette(ui_scheme()).bg;
+    look.over = (int)over_;
     int64_t e = now - over_at_;
     if (over_ == Over::Sheet) {
         SheetLook l = closing_ ? sheet_out(e) : sheet_in(e);
         int h = menu_.panel_h();
         int dy = fx_round(fx_mul(kOne - l.rise, fx_int(h)));
-        fill(kOpScrim, kScreen, under, alpha256(fx_mul(l.scrim, tok::motion_sheetScrim)));
-        Rect at{0, kPortraitH - h, kPortraitW, kPortraitH};
-        quad(kOpPanel, kSetupPanel, at, Xform::at(0, fx_int(dy)), alpha256(l.alpha), panel_ver_);
+        look.kind = MenuLook::Kind::Sheet;
+        look.scrim_rgb = look.ground;
+        look.scrim_a = alpha256(fx_mul(l.scrim, tok::motion_sheetScrim));
+        look.panel_src = Rect{0, kPortraitH - h, kPortraitW, kPortraitH};
+        look.panel_xf = Xform::at(0, fx_int(dy));
+        look.panel_a = alpha256(l.alpha);
     } else if (over_ != Over::None) {
         fx t = progress(e, duration());
         fx pop = curve(Curve::Pop, t);
@@ -377,35 +342,14 @@ void SetupPage::ops(int64_t now, Frame& f)
         fx cx = fx_int(kPortraitW / 2) + kHalf, cy = fx_int(kPortraitH / 2) + kHalf;
         Xform xf = Xform::at(cx - fx_mul(s, cx), cy - fx_mul(s, cy));
         xf.scale = s;
-        fill(kOpScrim, kScreen, palette(dark_scheme()).bg, alpha256(fx_mul(o, tok::motion_dialogScrim)));
-        if (Op* q = quad(kOpPanel, kSetupCover, bounds_, xf, alpha256(o), panel_ver_))
-            q->rgb = kWhite;
+        look.kind = MenuLook::Kind::Dialog;
+        look.scrim_rgb = palette(dark_scheme()).bg;
+        look.scrim_a = alpha256(fx_mul(o, tok::motion_dialogScrim));
+        look.panel_src = mf_.bounds;
+        look.panel_xf = xf;
+        look.panel_a = alpha256(o);
     }
-    if (!toast_on_)
-        return;
-    const Toast::Look& l = toast_look_;
-    if (Op* o = fill(kOpToastScrim, l.strip, tok::color_black, l.scrim))
-        o->clip = kNoClip;
-    if (Op* o = quad(kOpToast, kTailToast, {0, 0, kPortraitW, l.h}, Xform::at(0, fx_int(l.y)), alpha256(l.a),
-                     toast_ver_)) {
-        o->rgb = kWhite;
-        o->clip = l.strip;
-    }
-}
-
-void SetupPage::take(Buffer& dst, DamageLog& log, uint32_t& ver)
-{
-    Surface fresh = scratch_.surface(), to = dst.surface();
-    std::vector<Rect> rs;
-    np_diff(fresh, nullptr, to, nullptr, 0, kScreen, rs);
-    std::vector<Rect> bands = diff_bands(rs);
-    if (bands.empty())
-        return;
-    for (const Rect& r : bands)
-        for (int y = r.y0; y < r.y1; y++)
-            std::copy(fresh.row(y) + r.x0, fresh.row(y) + r.x1, to.row(y) + r.x0);
-    log.add(ver, ver + 1, bands.data(), (int)bands.size());
-    ver++;
+    mf_.ops(f, look);
 }
 
 Shown SetupPage::frame(int64_t now, Frame& f, Backend& b, Presenter& p, FrameHooks& h, uint64_t seq)
@@ -417,69 +361,30 @@ Shown SetupPage::frame(int64_t now, Frame& f, Backend& b, Presenter& p, FrameHoo
         open_next(now);
     bool fade = !mix_.done(now);
     if (page_dirty_ || fade || faded_) {
-        Canvas sc(scratch_.surface());
+        Canvas sc(mf_.scratch.surface());
         draw_page(sc, now);
-        take(page_, page_log_, page_ver_);
+        mf_.take_page();
     }
     page_dirty_ = false;
     faded_ = fade;
     if (over_ != Over::None && (panel_dirty_ || menu_.animating(now))) {
-        Canvas sc(scratch_.surface());
+        Canvas sc(mf_.scratch.surface());
         sc.set_clip(kScreen);
         sc.fill(kScreen, tok::color_black);
-        bounds_ = menu_.render(sc, fonts_, now);
-        take(layer_, panel_log_, panel_ver_);
+        mf_.bounds = menu_.render(sc, fonts_, now);
+        mf_.take_panel();
         panel_dirty_ = false;
     }
-    toast_step(now);
+    mf_.toast_step(now);
     ops(now, f);
     dirty_ = false;
     ShowOpts o;
     o.commit = true;
     o.seq = seq;
-    Shown s = b.show(f, src_, p, now, h, o);
+    Shown s = b.show(f, mf_.sources(), p, now, h, o);
     if (s == Shown::Cpu)
         p.present(f.damage.empty() ? kScreen : f.damage);
     return s;
-}
-
-bool SetupPage::Src::layer(uint16_t id, LayerRef& r) const
-{
-    if (id != kSetupPage && id != kSetupPanel && id != kSetupCover)
-        return false;
-    bool pg = id == kSetupPage;
-    r.s = pg ? page->page_.surface() : page->layer_.surface();
-    r.key = tok::key_layer;
-    r.fmt = id == kSetupCover ? LayerFmt::Cover : LayerFmt::Opaque;
-    r.keyed = false;
-    r.gen = pg ? page->page_ver_ : page->panel_ver_;
-    return true;
-}
-
-bool SetupPage::Src::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
-{
-    return id == kSetupPage ? page->page_log_.span(v0, v1, r)
-                            : (id == kSetupPanel || id == kSetupCover) && page->panel_log_.span(v0, v1, r);
-}
-
-bool SetupPage::Src::extent(uint16_t id, PaintedExt& e) const
-{
-    if (id != kTailToast || !page->toast_on_)
-        return false;
-    e.r = {0, 0, kPortraitW, page->toast_look_.h};
-    e.version = page->toast_ver_;
-    e.gen = page->toast_gen_;
-    return true;
-}
-
-Painted SetupPage::Src::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const
-{
-    if (id != kTailToast || !page->toast_on_ || v != page->toast_ver_)
-        return Painted::Gone;
-    const Toast::Look& l = page->toast_look_;
-    Rect clip{l.clip.x0 + ox, oy, l.clip.x1 + ox, l.h + oy};
-    fx fa = a >= 256 ? kOne : (fx)((int64_t)a * kOne / 256);
-    return page->toast_.lines_at(c, page->fonts_, oy, clip, fa) ? Painted::Done : Painted::Owed;
 }
 
 bool SetupPage::animating(int64_t now) const

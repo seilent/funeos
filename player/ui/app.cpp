@@ -33121,51 +33121,6 @@ uint16_t App::pane_id(bool arrive) const
     return arrive ? kMvArrive : kMvLeave;
 }
 
-template <class Row> void diff_rows(Row row, int w, int half, Rect rows, std::vector<Rect>& out)
-{
-    for (int g = rows.y0; g < rows.y1; g += 16) {
-        Rect span[2] = {};
-        for (int y = g; y < std::min(g + 16, rows.y1); y++) {
-            const Pix *pa = nullptr, *pb = nullptr;
-            const uint8_t *ma = nullptr, *mb = nullptr;
-            row(y, pa, pb, ma, mb);
-            if (std::memcmp(pa, pb, (size_t)w * sizeof *pa) == 0 && (!ma || std::memcmp(ma, mb, (size_t)w) == 0))
-                continue;
-            for (int k = 0; k < 2; k++) {
-                int lo = -1, hi = -1;
-                for (int x = k ? half : 0; x < (k ? w : half); x++)
-                    if (pa[x] != pb[x] || (ma && ma[x] != mb[x])) {
-                        lo = lo < 0 ? x : lo;
-                        hi = x + 1;
-                    }
-                if (lo >= 0)
-                    span[k] = span[k].empty() ? Rect{lo, y, hi, y + 1} : span[k].unite(Rect{lo, y, hi, y + 1});
-            }
-        }
-        for (const Rect& r : span)
-            if (!r.empty())
-                out.push_back(r);
-    }
-}
-
-std::vector<Rect> diff_bands(const std::vector<Rect>& rs)
-{
-    std::vector<Rect> bands;
-    for (const Rect& r : rs) {
-        if (!bands.empty() && r.y0 <= bands.back().y1)
-            bands.back() = bands.back().unite(r);
-        else
-            bands.push_back(r);
-    }
-    if (bands.size() > 4) {
-        Rect all;
-        for (const Rect& b : bands)
-            all = all.empty() ? b : all.unite(b);
-        bands.assign(1, all);
-    }
-    return bands;
-}
-
 #ifdef FD_GL
 int App::move_role(uint16_t id) const
 {
@@ -33466,20 +33421,6 @@ void App::MoveHooks::after(Presenter& p, int64_t& budget)
     a.gpu_bind_arrive(m, a.mv_.arrive_opaque);
     if (!m.over && m.rows < std::min(m.t.h, m.avail))
         a.backend_.upload(gl::MvB1, m, slack);
-}
-
-void np_diff(const Surface& a, const uint8_t* am, const Surface& b, const uint8_t* bm, int boff, Rect rows,
-             std::vector<Rect>& out)
-{
-    int w = kPortraitW;
-    diff_rows(
-        [&](int y, const Pix*& pa, const Pix*& pb, const uint8_t*& ma, const uint8_t*& mb) {
-            pa = a.row(y);
-            pb = b.row(y - boff);
-            ma = am ? am + (size_t)y * w : nullptr;
-            mb = bm ? bm + (size_t)(y - boff) * w : nullptr;
-        },
-        w, w / 2, rows, out);
 }
 
 namespace {

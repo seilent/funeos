@@ -5658,4 +5658,36 @@ template GroundRunCount ground_run<X888, Rows>(const SurfaceT<X888, Rows>&, Rect
 template GroundRunCount ground_run<R565, Rows>(const SurfaceT<R565, Rows>&, Rect, const GroundRunT<R565, Rows>&,
                                                const GroundBandT<R565, Rows>*);
 
+void np_diff(const Surface& a, const uint8_t* am, const Surface& b, const uint8_t* bm, int boff, Rect rows,
+             std::vector<Rect>& out)
+{
+    int w = kPortraitW;
+    diff_rows(
+        [&](int y, const Pix*& pa, const Pix*& pb, const uint8_t*& ma, const uint8_t*& mb) {
+            pa = a.row(y);
+            pb = b.row(y - boff);
+            ma = am ? am + (size_t)y * w : nullptr;
+            mb = bm ? bm + (size_t)(y - boff) * w : nullptr;
+        },
+        w, w / 2, rows, out);
+}
+
+std::vector<Rect> diff_bands(const std::vector<Rect>& rs)
+{
+    std::vector<Rect> bands;
+    for (const Rect& r : rs) {
+        if (!bands.empty() && r.y0 <= bands.back().y1)
+            bands.back() = bands.back().unite(r);
+        else
+            bands.push_back(r);
+    }
+    if (bands.size() > 4) {
+        Rect all;
+        for (const Rect& b : bands)
+            all = all.empty() ? b : all.unite(b);
+        bands.assign(1, all);
+    }
+    return bands;
+}
+
 }

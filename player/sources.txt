@@ -204,6 +204,7 @@ lib ui/recoveryrun.cpp ab
 lib ui/rescuerows.cpp ab
 lib app/rescuerun.cpp ab
 lib ui/setuppage.cpp setup
+lib ui/menuframe.cpp setup
 lib gfx/wayland.cpp hosted
 lib gfx/hostpresent.cpp hosted
 lib app/ctl.cpp hosted

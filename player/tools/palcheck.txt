@@ -247,9 +247,9 @@ ui/settings.cpp|ok = draw_settings_value(c, fonts_, role::pageRowTitle, wide, v,
 ui/settings.cpp|alpha256(sub_alpha(i, now)), clip, {}, kWhite) &&|1
 ui/setuppage.cpp|fonts_.draw(c, role::hubHeader.style(), "setup", to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,|1
 ui/setuppage.cpp|fonts_.draw(c, role::listCount.style(), line_.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline), kWhite,|1
-ui/setuppage.cpp|if (Op* o = fill(kOpToastScrim, l.strip, tok::color_black, l.scrim))|1
-ui/setuppage.cpp|o->rgb = kWhite;|1
-ui/setuppage.cpp|q->rgb = kWhite;|1
+ui/menuframe.cpp|if (Op* o = fill(kSetupOpToastScrim, t.strip, tok::color_black, t.scrim))|1
+ui/menuframe.cpp|o->rgb = kWhite;|1
+ui/menuframe.cpp|q->rgb = kWhite;|1
 ui/setuppage.cpp|sc.fill(kScreen, tok::color_black);|1
 ui/svclogin.cpp|bool ok = c.clip().empty() || fonts_.draw(c, st, s.c_str(), x64, base, kWhite, a);|1
 ui/svclogin.cpp|if (!fonts_.draw(c, role::listCount.style(), count.c_str(), to64(tok::hubEdge), px(tok::page_countBaseline), kWhite,|1

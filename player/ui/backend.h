@@ -28,6 +28,9 @@ constexpr uint16_t kLayerMenu = 1, kLayerQp = 2, kLayerMark = 3, kLayerPanRing =
                    kLayerQp0 = 13, kLayerMenu1 = 14, kLayerMark1 = 15, kLayerItem = 16, kLayerHomeHalo = 189,
                    kLayerHomeDisc = 190;
 constexpr uint16_t kSysHead = 285, kSysLine = 286, kSysRow = 287, kSysLogo = 288, kSysGround = 290;
+constexpr uint16_t kSetupPage = 347, kSetupPanel = 348, kSetupCover = 349;
+constexpr uint16_t kSetupOpPage = 253 + Frame::kOps, kSetupOpScrim = kSetupOpPage + 1, kSetupOpPanel = kSetupOpPage + 2,
+                   kSetupOpToastScrim = kSetupOpPage + 3, kSetupOpToast = kSetupOpPage + 4;
 constexpr uint16_t kLockSheet = 293, kLockPage = 294, kLockLyric0 = 295;
 
 enum class Shown : uint8_t { None, Cpu, Gpu, Held };

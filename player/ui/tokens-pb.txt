@@ -1158,6 +1158,15 @@ mvDarkL 70 lstar
 mvDarkFlat 15 lstar
 mvDarkC 17 chroma
 mvDarkCOver 10 chroma
+mvHueC 12 chroma
+mvHueRamp 8 chroma
+mvHueShare 0.05 ratio
+mvHueShareMin 0.01 ratio
+mvPanelC 24 chroma
+mvPageC 30 chroma
+mvPageL 26 lstar
+mvPageLMax 47 lstar
+mvRimC 4 chroma
 mvDarkL0 36 lstar
 mvDarkMin 6 lstar
 mvDarkStep 2 lstar

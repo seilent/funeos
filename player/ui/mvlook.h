@@ -25,7 +25,7 @@ enum class MvFace : uint8_t { Lyric, Serif, Sans };
 enum class MvPageSpan : uint8_t { Intro, Outro, Both };
 enum class MvPass : uint8_t { Cut, Fade, Blur, BlurFade };
 
-inline constexpr uint8_t kMvAny = 0xFF, kMvNone = 0xFF, kMvSlotMax = 6, kMvPageMax = 12;
+inline constexpr uint8_t kMvAny = 0xFF, kMvNone = 0xFF, kMvSlotMax = 6, kMvPageMax = 12, kMvToneMax = 8;
 inline constexpr uint8_t kMvLeft = 0, kMvMid = 1, kMvRight = 2, kMvTop = 0, kMvBottom = 2;
 inline constexpr const char* kMvRandom = "random";
 
@@ -82,6 +82,11 @@ struct MvSprite {
     uint32_t rgb = 0;
     uint16_t alpha = 256;
     fx tall = 0;
+};
+
+struct MvTone {
+    uint32_t rgb = 0;
+    bool panel = false;
 };
 
 struct MvLayout {
@@ -232,6 +237,8 @@ struct MvLook {
     uint16_t n_events = 0;
     const MvSprite* sprites = nullptr;
     uint8_t n_sprites = 0;
+    const MvTone* tones = nullptr;
+    uint8_t n_tones = 0;
     const uint32_t* hues = nullptr;
     uint8_t n_hues = 0;
     uint8_t blur_levels = 0, slots = 3;
@@ -315,6 +322,12 @@ constexpr bool mv_valid(const MvLook& k)
     for (uint8_t i = 0; i < k.n_sprites; i++)
         if (k.sprites[i].tall && k.sprites[i].shape != MvShape::Arc && k.sprites[i].shape != MvShape::Glow)
             return false;
+    if (k.n_tones > kMvToneMax || (k.n_tones && !k.tones))
+        return false;
+    for (uint8_t i = 0; i < k.n_tones; i++)
+        for (uint8_t j = 0; j < i; j++)
+            if (k.tones[i].rgb == k.tones[j].rgb)
+                return false;
     for (uint16_t e = 0; e < k.n_events; e++) {
         const MvEvent& v = k.events[e];
         if ((v.pre_span && !v.lead) || (v.shown && v.at == MvMark::Change && v.dur_ms <= 0))

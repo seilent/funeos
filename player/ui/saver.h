@@ -1320,11 +1320,22 @@ private:
     struct MvLab {
         std::vector<uint8_t> lab;
         int w = 0, h = 0, cell = 0;
+        double hue[12][5] = {};
         std::atomic<bool> done{false};
+    };
+    struct MvRead {
+        double first_h = 0, first_c = 0, first_share = 0, accent_h = 0, accent_c = 0, accent_share = 0;
+        double rim_l = 0, rim_c = 0, rim_h = 0, panel_c = 0, panel_h = 0, page_c = 0, page_h = 0, page_l = 0;
+        uint32_t rim = 0, page = 0;
+        bool hue = false, moved = false, ok = false;
     };
     std::shared_ptr<MvLab> mv_lab_, mv_card_lab_, mv_lamp_lab_, mv_rim_lab_;
     bool mv_lamp_dark_ = true;
-    uint32_t mv_rim_ = 0;
+    MvRead mv_read_;
+    uint32_t mv_tone_[kMvToneMax] = {};
+    const MvLook* mv_tone_look_ = nullptr;
+    mutable uint32_t mv_art_miss_ = 0;
+    bool mv_read_seen_ = false;
     MvPose mv_old_pose_, mv_next_pose_, mv_shown_;
     int mv_last_mix_ = -1, mv_last_k_ = 256;
     int mv_turn_mix_ = -1, mv_turn_k_ = 256;
@@ -1340,6 +1351,9 @@ private:
     MvExpo mv_expo_at(int64_t now, int a) const;
     void mv_lab_start();
     static void mv_lab_build(MvLab& j, const Image& g);
+    void mv_art_read(const MvLab& j);
+    void mv_art_tones(const MvLook& k);
+    uint32_t mv_art_rgb(uint32_t rgb, bool rim, const MvLook* look) const;
     double mv_gain(const Rect& r) const;
     MvPick mv_pick(const std::vector<Rect>& boxes, int phrase, const std::vector<MvPose>& poses,
                    const std::vector<MvExpo>* ex = nullptr, const uint32_t* on = nullptr, bool washed = false) const;
@@ -1362,10 +1376,10 @@ private:
     void mv_want_pages(int64_t now, int64_t pos);
     MvTime mv_time(const MvSlot& s) const;
     static int64_t mv_age(const MvSlot& s, const MvTime& tm, int64_t pos, int64_t now);
-    void mv_bars_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int ea, uint16_t& op, uint16_t end,
-                     int tail) const;
-    int mv_fill_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op, uint16_t end,
-                    int tail) const;
+    void mv_bars_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, const MvLook& look, int ea, uint16_t& op,
+                     uint16_t end, int tail) const;
+    int mv_fill_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, const MvLook& look, int a, uint16_t& op,
+                    uint16_t end, int tail) const;
     void mv_spot_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op, uint16_t end,
                      int tail) const;
     bool mv_paging(int64_t pos) const;

@@ -752,12 +752,37 @@ double mv_lab_f(double t) { return t > 216.0 / 24389 ? std::cbrt(t) : (24389.0 /
 
 double mv_lab_r(double f) { return f * f * f > 216.0 / 24389 ? f * f * f : (116 * f - 16) * 27 / 24389; }
 
+double mv_num(int32_t v) { return v / 65536.0; }
+
 MvLabC mv_to_lab(double r, double g, double b)
 {
     double x = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b, y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b,
            z = 0.0193339 * r + 0.1191920 * g + 0.9503041 * b;
     double fx = mv_lab_f(x / 0.95047), fy = mv_lab_f(y), fz = mv_lab_f(z / 1.08883);
     return {116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)};
+}
+
+MvLabC mv_lab_of(uint32_t c) { return mv_to_lab(mv_lin(c >> 16 & 255), mv_lin(c >> 8 & 255), mv_lin(c & 255)); }
+
+uint32_t mv_snap565(uint32_t c)
+{
+    MvLabC want = mv_lab_of(c);
+    uint16_t p = pack565(c);
+    int r0 = p >> 11, g0 = p >> 5 & 63, b0 = p & 31;
+    uint32_t best = unpack565(p);
+    double least = 1e9;
+    for (int r = std::max(0, r0 - 1); r <= std::min(31, r0 + 1); r++)
+        for (int g = std::max(0, g0 - 1); g <= std::min(63, g0 + 1); g++)
+            for (int b = std::max(0, b0 - 1); b <= std::min(31, b0 + 1); b++) {
+                uint32_t q = unpack565((uint16_t)(r << 11 | g << 5 | b));
+                MvLabC v = mv_lab_of(q);
+                double d = std::hypot(std::hypot(v.L - want.L, v.a - want.a), v.b - want.b);
+                if (d < least) {
+                    least = d;
+                    best = q;
+                }
+            }
+    return best;
 }
 
 void mv_from_lab(const MvLabC& c, double& r, double& g, double& b)
@@ -10903,6 +10928,11 @@ void Saver::mv_drop()
     mv_restyle_ = false;
     mv_turn_at_ = mv_dip_at_ = mv_up_at_ = mv_in_at_ = -1;
     mv_drop_ground();
+    if (mv_read_seen_ || mv_art_miss_)
+        log_info("funeos: mv art misses %u at drop\n", mv_art_miss_);
+    mv_art_miss_ = 0;
+    mv_read_ = MvRead{};
+    mv_read_seen_ = false;
 }
 
 void Saver::mv_dip(int64_t now)
@@ -11051,6 +11081,10 @@ void Saver::mv_ground(std::shared_ptr<const Image> g, uint64_t key, const std::v
     mv_dip_at_ = -1;
     mv_g_ = std::move(g);
     mv_lab_start();
+    if (!mv_g_) {
+        mv_read_ = MvRead{};
+        mv_read_seen_ = false;
+    }
     mv_map_ = map;
     mv_walk_ = mv_walk(map, mv_look(mv_style_).badge ? kOne : kMvF);
     mv_walk_.landed = std::max<int64_t>(0, mv_pos(now));
@@ -14526,13 +14560,158 @@ void Saver::mv_lab_build(MvLab& j, const Image& g)
         j.lab[3 * c + 1] = (uint8_t)std::lround(std::clamp(v.a + 128, 0.0, 255.0));
         j.lab[3 * c + 2] = (uint8_t)std::lround(std::clamp(v.b + 128, 0.0, 255.0));
     }
+    double vote = tok::mvHueC / 65536.0, ramp = tok::mvHueRamp / 65536.0;
+    for (size_t at = 0; at < n; at++) {
+        double a = j.lab[3 * at + 1] - 128.0, b = j.lab[3 * at + 2] - 128.0, ch = std::hypot(a, b),
+               w = std::clamp((ch - vote) / ramp, 0.0, 1.0);
+        if (w <= 0)
+            continue;
+        double h = std::fmod(std::atan2(b, a) + 2 * M_PI, 2 * M_PI);
+        double* bin = j.hue[std::min(11, (int)(h / (M_PI / 6)))];
+        bin[0] += w;
+        bin[1] += w * a;
+        bin[2] += w * b;
+        bin[3] += w * ch;
+        bin[4] += 1;
+    }
+}
+
+void Saver::mv_art_read(const MvLab& j)
+{
+    std::vector<uint8_t> c[3];
+    for (int y = 0; y < j.h; y++)
+        for (int x = 0; x < j.w; x += y == 0 || y == j.h - 1 ? 1 : std::max(1, j.w - 1))
+            for (int k = 0; k < 3; k++)
+                c[k].push_back(j.lab[3 * ((size_t)y * j.w + x) + k]);
+    if (c[0].empty())
+        return;
+    for (std::vector<uint8_t>& v : c)
+        std::nth_element(v.begin(), v.begin() + (ptrdiff_t)(v.size() / 2), v.end());
+    MvRead r;
+    double ra = c[1][c[1].size() / 2] - 128.0, rb = c[2][c[2].size() / 2] - 128.0, red = 0, green = 0, blue = 0;
+    r.rim_l = c[0][c[0].size() / 2] / 2.55;
+    r.rim_c = std::hypot(ra, rb);
+    r.rim_h = std::atan2(rb, ra);
+    mv_from_lab({r.rim_l, ra, rb}, red, green, blue);
+    auto q = [](double v) { return (uint32_t)std::lround(mv_gam(v)); };
+    r.rim = q(red) << 16 | q(green) << 8 | q(blue);
+    double cells = std::max(1, j.w * j.h), full = mv_num(tok::mvHueShare), cap = mv_num(tok::mvPageC),
+           rc = r.rim_c >= mv_num(tok::mvRimC) ? r.rim_c : 0;
+    auto family = [&](int bin, double& h, double& ch, double& share) {
+        double s[5] = {};
+        for (int d = 11; d <= 13; d++)
+            for (int k = 0; k < 5; k++)
+                s[k] += j.hue[(bin + d) % 12][k];
+        h = std::atan2(s[2], s[1]);
+        ch = s[4] > 0 ? s[3] / s[4] : 0;
+        share = s[0] / cells;
+    };
+    auto blend = [&](double h, double ch, double share, double& to_c, double& to_h) {
+        double cf = std::min(cap, ch) * std::min(1.0, share / full), sum = cf + rc;
+        double a = sum > 0 ? (cf * cf * std::cos(h) + rc * ra) / sum : 0,
+               b = sum > 0 ? (cf * cf * std::sin(h) + rc * rb) / sum : 0;
+        to_c = std::min(cap, std::hypot(a, b));
+        to_h = std::atan2(b, a);
+    };
+    auto apart = [](double x, double y) { return std::abs(std::remainder(x - y, 2 * M_PI)); };
+    int first = -1;
+    for (int b = 0; b < 12; b++)
+        if (j.hue[b][3] > 0 && (first < 0 || j.hue[b][3] > j.hue[first][3]))
+            first = b;
+    r.hue = first >= 0;
+    if (r.hue)
+        family(first, r.first_h, r.first_c, r.first_share);
+    blend(r.first_h, r.first_c, r.first_share, r.panel_c, r.panel_h);
+    int accent = first;
+    if (r.hue && apart(r.first_h, r.panel_h) <= M_PI / 6) {
+        int far = -1;
+        for (int b = 0; b < 12; b++) {
+            double fh = 0, fc = 0, fs = 0;
+            family(b, fh, fc, fs);
+            if (j.hue[b][3] > 0 && fs >= mv_num(tok::mvHueShareMin) &&
+                apart((b + 0.5) * M_PI / 6, r.panel_h) >= M_PI / 3 && (far < 0 || j.hue[b][3] > j.hue[far][3]))
+                far = b;
+        }
+        accent = far >= 0 ? far : first;
+    }
+    r.moved = accent != first;
+    if (r.hue)
+        family(accent, r.accent_h, r.accent_c, r.accent_share);
+    blend(r.accent_h, r.accent_c, r.accent_share, r.page_c, r.page_h);
+    r.page_l = r.rim_l + (std::clamp(r.rim_l, mv_num(tok::mvPageL), mv_num(tok::mvPageLMax)) - r.rim_l) *
+                             std::min(1.0, r.page_c / cap);
+    r.page = mv_lch(r.page_l, r.page_c, r.page_h);
+    r.page = board::kFbBpp == 16 ? mv_snap565(r.page) : r.page;
+    r.ok = true;
+    full_ = full_ || !mv_read_.ok || r.page != mv_read_.page || r.rim != mv_read_.rim;
+    mv_read_ = r;
+    mv_read_seen_ = true;
+    if (!log_info_on())
+        return;
+    auto deg = [](double h) { return std::fmod(h * 180 / M_PI + 360, 360); };
+    char fam[2][64] = {"none", "none"};
+    for (int i = 0; r.hue && i < 2; i++)
+        snprintf(fam[i], sizeof fam[i], "H %.0f C %.1f share %.3f", deg(i ? r.accent_h : r.first_h),
+                 i ? r.accent_c : r.first_c, i ? r.accent_share : r.first_share);
+    log_info("funeos: mv art first %s accent %s%s rim #%06X L %.1f C %.1f H %.0f panel C %.1f H %.0f "
+             "page C %.1f H %.0f L %.1f #%06X\n",
+             fam[0], fam[1], r.moved ? " moved" : "", (unsigned)r.rim, r.rim_l, r.rim_c, deg(r.rim_h), r.panel_c,
+             deg(r.panel_h), r.page_c, deg(r.page_h), r.page_l, (unsigned)r.page);
+    log_info("funeos: mv art misses %u\n", mv_art_miss_);
+}
+
+void Saver::mv_art_tones(const MvLook& k)
+{
+    bool changed = mv_tone_look_ != &k, logs = log_info_on();
+    std::string line;
+    for (uint8_t i = 0; i < k.n_tones; i++) {
+        const MvTone& t = k.tones[i];
+        MvLabC own = mv_lab_of(t.rgb);
+        double c = 0;
+        if (t.panel)
+            c = std::min(mv_read_.panel_c, mv_num(tok::mvPanelC));
+        else if (mv_read_.hue)
+            c = std::min(std::hypot(own.a, own.b),
+                         mv_read_.accent_c * std::min(1.0, mv_read_.accent_share / mv_num(tok::mvHueShare)));
+        uint32_t rgb = mv_lch(own.L, c, t.panel ? mv_read_.panel_h : mv_read_.accent_h);
+        rgb = board::kFbBpp == 16 ? mv_snap565(rgb) : rgb;
+        changed = changed || rgb != mv_tone_[i];
+        mv_tone_[i] = rgb;
+        if (logs) {
+            char b[32];
+            snprintf(b, sizeof b, " #%06X #%06X", (unsigned)t.rgb, (unsigned)rgb);
+            line += b;
+        }
+    }
+    mv_tone_look_ = &k;
+    full_ = full_ || changed;
+    if (logs)
+        log_info("funeos: mv art tones %s%s\n", k.word, line.c_str());
+}
+
+uint32_t Saver::mv_art_rgb(uint32_t rgb, bool rim, const MvLook* look) const
+{
+    bool counted = mv_g_ && mv_read_seen_;
+    if (rim) {
+        if (mv_read_.ok)
+            return mv_read_.page;
+        mv_art_miss_ += counted;
+        return palette(dark_scheme()).bg;
+    }
+    for (uint8_t i = 0; look && i < look->n_tones; i++)
+        if (look->tones[i].rgb == rgb) {
+            if (mv_read_.ok && look == mv_tone_look_)
+                return mv_tone_[i];
+            mv_art_miss_ += counted;
+            return rgb;
+        }
+    return rgb;
 }
 
 Saver::MvPick Saver::mv_pick(const std::vector<Rect>& boxes, int phrase, const std::vector<MvPose>& poses,
                              const std::vector<MvExpo>* ex, const uint32_t* on, bool washed) const
 {
     const MvLab* j = mv_lab_ && mv_lab_->done.load(std::memory_order_acquire) ? mv_lab_.get() : nullptr;
-    auto lab_of = [](uint32_t c) { return mv_to_lab(mv_lin(c >> 16 & 255), mv_lin(c >> 8 & 255), mv_lin(c & 255)); };
     auto med = [](std::vector<double> v) {
         std::nth_element(v.begin(), v.begin() + (ptrdiff_t)(v.size() / 2), v.end());
         return v[v.size() / 2];
@@ -14579,19 +14758,18 @@ Saver::MvPick Saver::mv_pick(const std::vector<Rect>& boxes, int phrase, const s
                     take({c[0] / 2.55, c[1] - 128.0, c[2] - 128.0});
                 }
         if (L.empty())
-            take(lab_of(palette(dark_scheme()).bg));
+            take(mv_lab_of(palette(dark_scheme()).bg));
         MvLabC here = gained({med(L), med(A), med(B)}, e);
         m = here.L < m.L ? here : m;
         lo = std::min(lo, gained({*std::min_element(L.begin(), L.end()), 0, 0}, e).L);
         hi = std::max(hi, gained({*std::max_element(L.begin(), L.end()), 0, 0}, e).L);
     }
     if (poses.empty() || on) {
-        m = gained(lab_of(on ? *on : palette(dark_scheme()).bg), MvExpo{});
+        m = gained(mv_lab_of(on ? *on : palette(dark_scheme()).bg), MvExpo{});
         lo = hi = on ? m.L : gained({m.L, 0, 0}, MvExpo{}).L;
     }
     double yg = y_of(m.L);
-    auto num = [](int32_t v) { return v / 65536.0; };
-    double floor = num(tok::mvContrast);
+    double floor = mv_num(tok::mvContrast);
     MvPick p;
     p.L = m.L;
     p.C = std::hypot(m.a, m.b);
@@ -14600,10 +14778,10 @@ Saver::MvPick Saver::mv_pick(const std::vector<Rect>& boxes, int phrase, const s
     p.hi = hi;
     p.halo = kMvShade;
     double ylo = y_of(p.lo), yhi = y_of(p.hi);
-    if (p.lo >= num(tok::mvDarkL) && p.hi - p.lo <= num(tok::mvDarkFlat)) {
-        double c = std::min(num(tok::mvDarkC), p.C + num(tok::mvDarkCOver)), h = p.H * M_PI / 180;
-        double step = std::max(0.5, num(tok::mvDarkStep)), low = num(tok::mvDarkMin);
-        for (double l = num(tok::mvDarkL0);; l -= step) {
+    if (p.lo >= mv_num(tok::mvDarkL) && p.hi - p.lo <= mv_num(tok::mvDarkFlat)) {
+        double c = std::min(mv_num(tok::mvDarkC), p.C + mv_num(tok::mvDarkCOver)), h = p.H * M_PI / 180;
+        double step = std::max(0.5, mv_num(tok::mvDarkStep)), low = mv_num(tok::mvDarkMin);
+        for (double l = mv_num(tok::mvDarkL0);; l -= step) {
             p.ink = mv_lch(std::max(l, low), c, h);
             p.contrast = mv_contrast(mv_y_of(p.ink), ylo);
             if (p.contrast >= floor || l - step < low)
@@ -14615,7 +14793,7 @@ Saver::MvPick Saver::mv_pick(const std::vector<Rect>& boxes, int phrase, const s
     }
     double yw = mv_y_of(kMvWhite), yf = std::max(0.0, (yw + 0.05) / floor - 0.05), lf = mv_gam(yf), lmed = mv_gam(yg),
            lmax = mv_gam(yhi);
-    double a = std::max(num(tok::mvHaloDark) / std::max(1.0, lmed), lmax > lf ? 1 - lf / lmax : 0.0);
+    double a = std::max(mv_num(tok::mvHaloDark) / std::max(1.0, lmed), lmax > lf ? 1 - lf / lmax : 0.0);
     p.white_a = std::min(256, (int)std::ceil(256 * std::clamp(a, 0.0, 1.0)));
     p.white0 = std::max(1.0, std_to_px(fx_mul(tok::mvHalo, kMvF)) / 65536.0);
     p.white1 = std::max(p.white0 + 1, std_to_px(fx_mul(tok::mvHaloFade, kMvF)) / 65536.0);
@@ -14633,7 +14811,7 @@ Saver::MvPick Saver::mv_pick(const std::vector<Rect>& boxes, int phrase, const s
 
 bool Saver::mv_take_pick(MvSlot& s)
 {
-    if (mv_g_ && !(mv_lab_ && mv_lab_->done.load(std::memory_order_acquire)))
+    if (mv_g_ && !(mv_lab_ && mv_lab_ == mv_rim_lab_))
         return false;
     const MvLine* l = s.plan && s.phrase >= 0 && (size_t)s.phrase < s.plan->lines.size()
                           ? &s.plan->lines[(size_t)s.phrase]
@@ -14654,12 +14832,15 @@ bool Saver::mv_take_pick(MvSlot& s)
     bool card = &s == &mv_card_;
     std::vector<MvExpo> ex;
     std::vector<MvPose> poses = mv_path(s, &ex);
-    bool rim = !card && s.plan && mv_layout(*s.plan->look, s.layout).rim && mv_lab_ && mv_rim_lab_ == mv_lab_;
-    const uint32_t* on = rim ? &mv_rim_ : nullptr;
+    bool rim = !card && s.plan && mv_layout(*s.plan->look, s.layout).rim && mv_read_.ok;
+    uint32_t drawn = rim ? mv_art_rgb(0, true, s.plan->look) : 0;
+    const uint32_t* on = rim ? &drawn : nullptr;
     uint8_t key = l ? l->layout : s.page >= 0 ? mv_time(s).layout : kMvNone;
     for (uint16_t e = 0; !card && key != kMvNone && e < s.plan->look->n_events; e++)
-        if (mv_field(s.plan->look->events[e], key))
-            on = &s.plan->look->events[e].rgb;
+        if (const MvEvent& fe = s.plan->look->events[e]; mv_field(fe, key)) {
+            drawn = mv_art_rgb(fe.rgb, fe.rim, s.plan->look);
+            on = &drawn;
+        }
     bool washed = false;
     for (uint16_t e = 0; !card && s.page < 0 && s.plan && e < s.plan->look->n_events; e++) {
         if (s.plan->look->events[e].kind != MvEvKind::Wash)
@@ -14672,8 +14853,10 @@ bool Saver::mv_take_pick(MvSlot& s)
         const MvPageRec &cr = s.pages->recs[(size_t)s.pages->cues[x].page], &sr = s.pages->recs[(size_t)s.page];
         if (cr.page == sr.page && cr.from == sr.from &&
             ((ev.kind == MvEvKind::Fill && ev.group != MvEvGroup::Over && std::max(ev.a, ev.b) >= kOne) ||
-             mv_field(ev, ev.layout)))
-            on = &ev.rgb;
+             mv_field(ev, ev.layout))) {
+            drawn = mv_art_rgb(ev.rgb, ev.rim, s.plan->look);
+            on = &drawn;
+        }
         washed = washed || (cr.page == sr.page && cr.from == sr.from && ev.kind == MvEvKind::Wash);
     }
     s.pick = mv_pick(mv_boxes(s, card ? 0 : -1), s.phrase, poses, &ex, on, washed);
@@ -16270,25 +16453,13 @@ void Saver::mv_want(int64_t now)
         full_ = true;
     }
     if (mv_lab_ && mv_lab_->done.load(std::memory_order_acquire) && mv_lab_ != mv_rim_lab_) {
-        const MvLab& j = *mv_lab_;
-        std::vector<uint8_t> c[3];
-        for (int y = 0; y < j.h; y++)
-            for (int x = 0; x < j.w; x += y == 0 || y == j.h - 1 ? 1 : std::max(1, j.w - 1))
-                for (int k = 0; k < 3; k++)
-                    c[k].push_back(j.lab[3 * ((size_t)y * j.w + x) + k]);
-        uint32_t was = mv_rim_;
-        if (!c[0].empty()) {
-            for (std::vector<uint8_t>& v : c)
-                std::nth_element(v.begin(), v.begin() + (ptrdiff_t)(v.size() / 2), v.end());
-            double r = 0, g = 0, b = 0;
-            mv_from_lab({c[0][c[0].size() / 2] / 2.55, c[1][c[1].size() / 2] - 128.0, c[2][c[2].size() / 2] - 128.0},
-                        r, g, b);
-            auto q = [](double v) { return (uint32_t)std::lround(mv_gam(v)); };
-            mv_rim_ = q(r) << 16 | q(g) << 8 | q(b);
-        }
+        mv_art_read(*mv_lab_);
         mv_rim_lab_ = mv_lab_;
-        full_ = full_ || was != mv_rim_;
+        if (mv_tone_look_ && mv_read_.ok)
+            mv_art_tones(*mv_tone_look_);
     }
+    if (lk.n_tones && mv_tone_look_ != &lk && mv_read_.ok)
+        mv_art_tones(lk);
     bool flip = false;
     if (mv_card_.picked && mv_lab_ && mv_lab_->done.load(std::memory_order_acquire) &&
         mv_lab_ != mv_card_lab_) {
@@ -17167,12 +17338,13 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         la = pg->out == MvPass::Fade ? (256 - fx_mul(256, q)) * a >> 8 : a;
         q = 0;
     }
-    uint32_t on = mv_ink(lay, s.pick), ink = lay.rgb && !s.pick.dark ? lay.rgb_light : on;
+    uint32_t on = mv_art_rgb(mv_ink(lay, s.pick), false, s.plan->look),
+             ink = lay.rgb && !s.pick.dark ? lay.rgb_light : on, box_ink = mv_art_rgb(s.box_rgb, false, s.plan->look);
     auto ink_of = [&](int run) {
         if (!P || s.inks.empty() || run < 0 || (size_t)run >= s.inks.size())
             return ink;
         const MvLayout& rl = mv_layout(*s.plan->look, s.inks[(size_t)run]);
-        return rl.rgb && !s.pick.dark ? rl.rgb_light : mv_ink(rl, s.pick);
+        return rl.rgb && !s.pick.dark ? rl.rgb_light : mv_art_rgb(mv_ink(rl, s.pick), false, s.plan->look);
     };
     bool glow = lay.glow && ink == lay.rgb_light && !s.legible;
     int sa = glow ? lay.halo : lay.halo == 256 ? s.pick.halo_a : s.pick.halo_a * lay.halo >> 8;
@@ -17354,7 +17526,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         }
         if (on)
             qd.add(j->deco_at, s.x + j->deco.x0 - dm + dft - j->deco_at.x0,
-                   s.y + j->deco.y0 - dm + dfy - j->deco_at.y0, kOne, j->star ? ink : s.box_rgb, da);
+                   s.y + j->deco.y0 - dm + dfy - j->deco_at.y0, kOne, j->star ? ink : box_ink, da);
     }
     if (lay.curve && !j->curve_at.empty() && la > 0) {
         int64_t t = e - lay.curve->at_ms, half = std::max<int32_t>(1, lay.curve->ms / 2);
@@ -17415,7 +17587,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
             f.n < Frame::kOps - tail)
             if (Op* o = f.add(OpKind::Fill, op++)) {
                 o->src = {zoom(r.x0, qd.zx), zoom(r.y0, qd.zy), zoom(r.x1, qd.zx), zoom(r.y1, qd.zy)};
-                o->rgb = s.box_rgb;
+                o->rgb = box_ink;
                 o->a = std::min(lay.box_fade ? (int)(la * std::clamp<int64_t>(going ? left : e, 0, in) / in) : la, 256);
                 if (nc < (int)std::size(cuts))
                     cuts[nc++] = r;
@@ -17450,7 +17622,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         sq.zy = qd.zy;
         const Rect& c =
             sj->cell[(size_t)(s.prof != kOne && sj->big[s.star] >= 0 ? sj->big[s.star] : sj->first[s.star])];
-        uint32_t dot = lay.box.kind == MvBoxKind::Beads ? s.box_rgb : ink;
+        uint32_t dot = lay.box.kind == MvBoxKind::Beads ? box_ink : ink;
         for (const Rect& b : s.stars)
             sq.add(c, b.x0 + dft - c.x0, b.y0 + dfy - c.y0, kOne, dot, la);
     }
@@ -18306,13 +18478,13 @@ void Saver::mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, 
                 int64_t fade = std::max<int64_t>(1, ms(tok::motion_mvOut)), edge = std::min(pos - c.from, c.fade - pos);
                 int ea = edge < fade && !e.cut ? (int)(a * edge / fade) : a;
                 if (e.kind == MvEvKind::Bars)
-                    mv_bars_ops(f, pos, c, e, ea, op, end, tail);
+                    mv_bars_ops(f, pos, c, e, *p.look, ea, op, end, tail);
                 else if (e.kind == MvEvKind::Wash)
                     mv_fx_ops(f, pos, ea, op, end, 1, tail);
                 else if (e.kind == MvEvKind::Sprite)
                     mv_pin_ops(f, pos, c, e, ea, op, end, tail);
                 else if (e.kind == MvEvKind::Fill && (int)x != mv_folded_)
-                    mv_fill_ops(f, pos, c, e, a, op, end, tail);
+                    mv_fill_ops(f, pos, c, e, *p.look, a, op, end, tail);
                 else if (e.kind == MvEvKind::Spot)
                     mv_spot_ops(f, pos, c, e, a, op, end, tail);
             }
@@ -18367,7 +18539,7 @@ void Saver::mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, 
                 else if (e.kind == MvEvKind::Prism)
                     mv_prism_ops(f, pos, c, e, ea, op, end, tail);
                 else if (e.kind == MvEvKind::Bars)
-                    mv_bars_ops(f, pos, c, e, ea, op, end, tail);
+                    mv_bars_ops(f, pos, c, e, *p.look, ea, op, end, tail);
                 break;
             }
         return;
@@ -18380,7 +18552,7 @@ void Saver::mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, 
             mv_spot_ops(f, pos, c, e, a, op, end, tail);
             continue;
         }
-        int qa = mv_fill_ops(f, pos, c, e, a, op, end, tail);
+        int qa = mv_fill_ops(f, pos, c, e, *p.look, a, op, end, tail);
         if (qa <= 0)
             continue;
         const MvAtlas* j =
@@ -18397,8 +18569,8 @@ void Saver::mv_cue_ops(Frame& f, int64_t pos, uint16_t ev, int a, uint16_t& op, 
     }
 }
 
-void Saver::mv_bars_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int ea, uint16_t& op, uint16_t end,
-                        int tail) const
+void Saver::mv_bars_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, const MvLook& look, int ea,
+                        uint16_t& op, uint16_t end, int tail) const
 {
     fx grow = kOne;
     if (e.slide_ms > 0 && e.a > kOne)
@@ -18411,13 +18583,13 @@ void Saver::mv_bars_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e,
         if (!r.empty() && op < end && f.n < Frame::kOps - tail)
             if (Op* o = f.add(OpKind::Fill, op++)) {
                 o->src = r;
-                o->rgb = e.rgb;
+                o->rgb = mv_art_rgb(e.rgb, e.rim, &look);
                 o->a = std::min(ea, 256);
             }
 }
 
-int Saver::mv_fill_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, int a, uint16_t& op, uint16_t end,
-                       int tail) const
+int Saver::mv_fill_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, const MvLook& look, int a,
+                       uint16_t& op, uint16_t end, int tail) const
 {
     fx w = curve((Curve)e.curve, ratio(pos - c.from, c.fade - c.from));
     int qa = fx_mul(256, e.a + fx_mul(e.b - e.a, w)) * a >> 8;
@@ -18425,7 +18597,7 @@ int Saver::mv_fill_ops(Frame& f, int64_t pos, const MvCue& c, const MvEvent& e, 
         return 0;
     if (Op* o = f.add(OpKind::Fill, op++)) {
         o->src = kScreen;
-        o->rgb = !e.rim ? e.rgb : mv_lab_ && mv_rim_lab_ == mv_lab_ ? mv_rim_ : palette(dark_scheme()).bg;
+        o->rgb = mv_art_rgb(e.rgb, e.rim, &look);
         o->a = std::min(qa, 256);
     }
     return qa;
@@ -18616,7 +18788,7 @@ uint16_t Saver::mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, 
         if (live == 1 && at >= 0 && e.kind == MvEvKind::Fill && !e.hides) {
             const MvCue& q = mv_pages_->cues[(size_t)at];
             fa = fx_mul(256, e.a + fx_mul(e.b - e.a, curve((Curve)e.curve, ratio(pos - q.from, q.fade - q.from))));
-            frgb = !e.rim ? e.rgb : mv_lab_ && mv_rim_lab_ == mv_lab_ ? mv_rim_ : palette(dark_scheme()).bg;
+            frgb = mv_art_rgb(e.rgb, e.rim, pp->look);
             fold = fa > 0 ? at : -1;
         }
         break;
@@ -19154,7 +19326,7 @@ void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end, int 
                     return false;
                 q = &c;
             }
-        uint32_t rgb = !ev.rim ? ev.rgb : mv_lab_ && mv_rim_lab_ == mv_lab_ ? mv_rim_ : palette(dark_scheme()).bg;
+        uint32_t rgb = mv_art_rgb(ev.rgb, ev.rim, &look);
         if (!q || (rgb >> 16 & 255) != (rgb & 255) || (rgb >> 8 & 255) != (rgb & 255))
             return false;
         for (size_t x = 0; ev.hides && x < mv_pages_->recs.size(); x++)

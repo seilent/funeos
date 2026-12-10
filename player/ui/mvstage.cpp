@@ -207,6 +207,9 @@ constexpr MvEvent kStageEvents[] = {
 
 constexpr MvSprite kStageSprites[] = {{MvShape::Disc, 0, 1, mv_fr(25.6), 0, 0, 0, kStageDeep, 256}};
 
+constexpr MvTone kStageTones[] = {{kStageDeep, false}, {kStageRed, false}, {kStageFrame, false},
+                                  {kStageNavy, true}, {kStageIndigo, true}, {kStageDark, true}};
+
 constexpr MvLook stage_look()
 {
     MvLook k;
@@ -238,6 +241,8 @@ constexpr MvLook stage_look()
     k.n_events = (uint16_t)std::size(kStageEvents);
     k.sprites = kStageSprites;
     k.n_sprites = (uint8_t)std::size(kStageSprites);
+    k.tones = kStageTones;
+    k.n_tones = (uint8_t)std::size(kStageTones);
     k.engine = true;
     k.slots = 4;
     k.gap_ms = 10000;

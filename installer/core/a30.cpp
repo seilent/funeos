@@ -2640,13 +2640,21 @@ Flow::Step Flow::a30_restore(Mtk& m)
         io_.log.line("a30 contents holds a FAT32 of the class's " + std::to_string(cls.sectors) + " sectors and stays");
     if (io_.ui.cancelled())
         return cancelled();
+    bool fresh = true;
+    for (const auto& l : j_.lines())
+        fresh = fresh && !((l.first == "write" || l.first == "rollback") && l.second.size() > 3 &&
+                           l.second.compare(l.second.size() - 3, 3, " ok") == 0);
+    if (!keep)
+        todo.insert(fresh ? todo.begin() : todo.end(), kContents);
+    if (!keep && fresh)
+        io_.log.line("a30 no write of this player is confirmed on record, so contents goes first");
     st.words = kA30Restoring;
     st.done = st.said = 0;
     st.total = keep ? 0 : 2 * (img.size() + 3 * kSector);
     for (const std::string& p : todo)
-        st.total += 2 * set.row(p)->size;
-    for (size_t i = 0; i < todo.size() + (keep ? 0 : 1); i++) {
-        std::string part = i < todo.size() ? todo[i] : kContents;
+        if (p != kContents)
+            st.total += 2 * set.row(p)->size;
+    for (const std::string& part : todo) {
         for (;;) {
             A30Put r = a30_put(m, st, "write", part, part == kContents ? fat_source(img) : saved_source(set, st, part),
                                why);

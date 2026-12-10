@@ -452,10 +452,7 @@ bool FbGlPresenter::claim()
 
 int FbGlPresenter::frame_wait(int64_t now_ms, int64_t drawn_ms)
 {
-    int64_t period = period_us();
-    if (!claim())
-        return (int)((period + 999) / 1000);
-    return (int)std::clamp<int64_t>(drawn_ms + period / 1000 - now_ms, 0, period / 1000);
+    return frame_wait_ms(period_us(), claim(), now_ms, drawn_ms);
 }
 
 bool FbGlPresenter::take_done(PanDone& d)

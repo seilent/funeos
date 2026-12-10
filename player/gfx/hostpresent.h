@@ -73,6 +73,7 @@ public:
     int event_fd() const { return wl_on_ ? wl_.event_fd() : drm_.event_fd(); }
     bool ready() { return wl_on_ ? wl_.ready() : drm_.ready(); }
     bool claim() { return wl_on_ ? wl_.claim() : drm_.claim(); }
+    int frame_wait(int64_t now_ms, int64_t drawn_ms) { return frame_wait_ms(period_us(), claim(), now_ms, drawn_ms); }
     bool take_done(PanDone& d) { return wl_on_ ? wl_.take_done(d) : drm_.take_done(d); }
     bool pacing() const { return !wl_on_ && drm_.pacing(); }
     uint32_t frame_presents() const { return wl_on_ ? wl_.frame_presents() : drm_.frame_presents(); }

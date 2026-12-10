@@ -120,6 +120,7 @@ public:
     int event_fd() const { return -1; }
     bool ready() { return true; }
     bool claim() { return true; }
+    int frame_wait(int64_t now_ms, int64_t drawn_ms) { return frame_wait_ms(period_us(), claim(), now_ms, drawn_ms); }
     bool take_done(PanDone&) { return false; }
     bool pacing() const { return false; }
     uint32_t frame_presents() const { return frame_presents_; }
@@ -285,6 +286,7 @@ public:
     bool thread_clock(clockid_t* c) const;
     bool ready();
     bool claim();
+    int frame_wait(int64_t now_ms, int64_t drawn_ms) { return frame_wait_ms(period_us(), claim(), now_ms, drawn_ms); }
     bool pacing();
     bool take_done(PanDone& d);
 

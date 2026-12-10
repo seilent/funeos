@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -17,6 +18,13 @@ struct PanDone {
     bool win = false;
 #endif
 };
+
+inline int frame_wait_ms(int64_t period_us, bool claimed, int64_t now_ms, int64_t drawn_ms)
+{
+    if (!claimed)
+        return (int)((period_us + 999) / 1000);
+    return (int)std::clamp<int64_t>(drawn_ms + period_us / 1000 - now_ms, 0, period_us / 1000);
+}
 
 template <class F, class L> class PresenterT;
 

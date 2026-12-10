@@ -100,6 +100,10 @@ public:
     void flip();
     bool posted() const { return posted_; }
     bool claim();
+    int frame_wait(int64_t now_ms, int64_t drawn_ms)
+    {
+        return frame_wait_ms((int64_t)period_ms() * 1000, claim(), now_ms, drawn_ms);
+    }
     bool ready() const;
     bool take_done(PanDone&) { return false; }
     int event_fd() const { return efd_; }

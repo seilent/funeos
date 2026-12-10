@@ -87,7 +87,8 @@ constexpr bool kCore = std::is_same_v<typename P::S, decltype(ref<P>().draw_targ
                        std::is_same_v<decltype(ref<P>().stop()), void> &&
                        std::is_same_v<decltype(ref<P>().show_at(int64_t{})), int64_t> &&
                        std::is_same_v<decltype(ref<P>().period_ms()), int> &&
-                       std::is_same_v<decltype(ref<P>().next_tick(int64_t{}, int64_t{})), int64_t>;
+                       std::is_same_v<decltype(ref<P>().next_tick(int64_t{}, int64_t{})), int64_t> &&
+                       std::is_same_v<decltype(ref<P>().frame_wait(int64_t{}, int64_t{})), int>;
 
 template <class P>
 constexpr bool kMemSet = std::is_same_v<decltype(ref<P>().open(PresentMode::Copy)), void> &&

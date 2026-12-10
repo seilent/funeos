@@ -851,11 +851,13 @@ bt_left() {
 }
 
 bt_down() {
-    ( setsid sh "$BX" stop < /dev/null > /dev/null 2>&1 6>&- 8>&- & )
+    rm -f "${W:?}/btstop.done"
+    ( setsid sh -c 'sh "$1" stop; true > "$2"' sh "$BX" "$W/btstop.done" < /dev/null > /dev/null 2>&1 6>&- 8>&- & )
     btw=0
-    until bt_left; do
-        if [ $btw -ge 15 ]; then
-            say "WALK_BT stack still up after funeos-bt stop:$btl"
+    until bt_left && [ -e "$W/btstop.done" ]; do
+        if [ $btw -ge 30 ]; then
+            [ -e "$W/btstop.done" ] || say "WALK_BT funeos-bt stop not done after 30 s"
+            [ -z "$btl" ] || say "WALK_BT stack up after 30 s:$btl"
             return 1
         fi
         feed
@@ -2276,6 +2278,7 @@ gpu_wait() {
 
 restart() {
     stop_player || { say "WALK_STOP funeos did not stop for the restart"; exit 5; }
+    bt_down || { say "WALK_STOP the Bluetooth stack is up after the restart's stop, nothing else changed"; exit 5; }
     [ -z "$1" ] || true > "$V/$1" || { say "WALK_STOP the write of $V/$1 failed"; exit 5; }
     [ -n "$2" ] && setkey "$2"
     [ -n "$3" ] && setkey "$3"

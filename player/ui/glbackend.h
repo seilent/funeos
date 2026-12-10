@@ -136,7 +136,7 @@ inline constexpr std::array<GpuKeyDef, 63> kGpuIdDefs{{
     {kClsScreen, 1, false, GpuKind::Band},      {kClsScreen, 1, false, GpuKind::Band},
     {kClsScreen, 1, false, GpuKind::Band},      {kClsScreen, 1, false, GpuKind::Band},
     {kClsScreen, 1, false, GpuKind::Band},      {kClsScreen, 1, false, GpuKind::Band},
-    {kClsScreen, 1, false, GpuKind::Painted},   {kClsScreen, 1, false, GpuKind::Painted},
+    {kClsScreen, 2, false, GpuKind::Painted},   {kClsScreen, 2, false, GpuKind::Painted},
     {kClsScreen, 2, false, GpuKind::Painted},   {kClsScreen, 2, false, GpuKind::Painted},
     {kClsScreen, 1, false, GpuKind::Master},    {kClsScreen, 2, false, GpuKind::Painted},
     {kClsScreen, 1, false, GpuKind::Master},    {kClsScreen, 1, false, GpuKind::Master},

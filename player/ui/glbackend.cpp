@@ -891,7 +891,8 @@ int GlBackend::id_ask(uint16_t layer, const FrameSources& src)
         GlPanTex t = gl_pan_geom(mip_view(r.s, r.mask, r.s.rect(), tok::key_layer));
         k = id_make(layer, kind, t.w, t.h, r.bind == LayerBind::Live ? 2 : 1, false, false);
     } else {
-        k = id_make(layer, kind, e.r.x1 - e.r.x0 + 2, e.r.y1 - e.r.y0 + 2, 0, e.fmt == PaintedFmt::Cover, e.pieces);
+        k = id_make(layer, kind, e.r.x1 - e.r.x0 + 2, e.r.y1 - e.r.y0 + 2, e.bind == PaintedBind::Twin ? 2 : 0,
+                    e.fmt == PaintedFmt::Cover, e.pieces);
     }
     return k ? k : -1;
 }

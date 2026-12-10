@@ -5176,11 +5176,11 @@ void ArtService::push_busy(const PushJob& j)
         import_done_.push_back({unit ? j.head.source : j.head.source.substr(4), j.ref, PushCode::Busy, unit});
         return;
     }
-    if (j.kind == PushJob::Ban) {
+    if (j.kind == PushJob::Ban || j.kind == PushJob::Block) {
         ban_done_.push_back({j.name, PushCode::Busy});
         return;
     }
-    if (j.kind == PushJob::Block || j.kind == PushJob::SvcClear)
+    if (j.kind == PushJob::SvcClear)
         return;
     if (j.kind == PushJob::Data && (j.push != active_push_ || !active_push_))
         return;
@@ -5885,7 +5885,7 @@ void ArtService::push_job(PushJob& j)
             d.code = PushCode::NotFound;
             break;
         }
-        keys = store_.remove(j.name);
+        keys = store_.remove(j.name, &d.code);
         if (keys)
             log_photo(key, prov);
         std::lock_guard<std::mutex> l(mu_);
@@ -5927,7 +5927,9 @@ void ArtService::push_job(PushJob& j)
     case PushJob::Block: {
         post = false;
         uint64_t key = artist_key(j.name);
-        keys = store_.block(key);
+        PushCode c = PushCode::Ok;
+        keys = store_.block(key, c);
+        ban = {j.name, c, c == PushCode::WriteError ? errno : 0};
         if (keys)
             log_photo(key, here);
         publish_blocks();
@@ -5975,7 +5977,7 @@ void ArtService::push_job(PushJob& j)
     std::lock_guard<std::mutex> l(mu_);
     if (post)
         push_done_.push_back(std::move(d));
-    if (j.kind == PushJob::Ban)
+    if (j.kind == PushJob::Ban || j.kind == PushJob::Block)
         ban_done_.push_back(std::move(ban));
 }
 

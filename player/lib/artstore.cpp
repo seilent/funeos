@@ -419,7 +419,7 @@ void ArtistStore::open(const std::string& art, int w, int h, uint32_t chunk, uin
     h_ = h;
     blocks_.clear();
     unit_blocks_.clear();
-    blocks_loaded_ = unit_loaded_ = unit_said_ = false;
+    blocks_loaded_ = unit_loaded_ = unit_said_ = unit_fail_said_ = false;
     bans_.clear();
     bans_loaded_ = false;
     chunk_ = std::max<uint32_t>(1, chunk);
@@ -474,7 +474,7 @@ void ArtistStore::clear()
     origins_.clear();
     origins_dirty_ = origins_failed_ = index_dirty_ = index_failed_ = trusted_ = src_dirty_ = walk_failed_ = false;
     src_trusted_ = true;
-    blocks_loaded_ = bans_loaded_ = unit_loaded_ = unit_said_ = false;
+    blocks_loaded_ = bans_loaded_ = unit_loaded_ = unit_said_ = unit_fail_said_ = false;
     drop_held();
     have_a_ = mtimes_stale_ = sum_ok_ = sum_due_ = false;
     pass_a_ = TreePass{};
@@ -601,54 +601,84 @@ void ArtistStore::load_blocks(bool unit)
     bool fault = unit && (over || (got && !(ours && (b.size() - 6) % 8 == 0)));
     if (!unit || (!fault && unit_held_.empty()))
         return;
-    for (uint64_t k : unit_held_)
+    std::vector<uint64_t> held;
+    held.swap(unit_held_);
+    for (uint64_t k : held)
         add_key(keys, k, kUnitBlocks);
-    unit_held_.clear();
+    bool aside = true;
     if (fault) {
-        fprintf(stderr, "funeos: art %s %s, %zu blocks kept\n", path.c_str(),
-                over ? "over its cap" : ours ? "torn" : "not a block list", n);
-        bool aside =
-            fs_->replace(path, path + ".bad") || (errno == ENOENT && fs_->replace(path + ".old", path + ".bad"));
-        if (!aside && errno != ENOENT) {
+        if (!unit_fail_said_)
+            fprintf(stderr, "funeos: art %s %s, %zu blocks kept\n", path.c_str(),
+                    over ? "over its cap" : ours ? "torn" : "not a block list", n);
+        aside = fs_->replace(path, path + ".bad") || (errno == ENOENT && fs_->replace(path + ".old", path + ".bad")) ||
+                errno == ENOENT;
+        if (!aside && !unit_fail_said_)
             fprintf(stderr, "funeos: art %s not set aside: %s\n", path.c_str(), strerror(errno));
-            return;
-        }
+        unit_fail_said_ = unit_fail_said_ || !aside;
+        held = keys;
     }
-    save_blocks(true);
+    if (aside && save_blocks(true))
+        return;
+    unit_held_ = std::move(held);
+    keys.clear();
+    loaded = false;
 }
 
-void ArtistStore::save_blocks(bool unit)
+bool ArtistStore::save_blocks(bool unit)
 {
     const std::vector<uint64_t>& keys = unit ? unit_blocks_ : blocks_;
     std::string path = art_ + (unit ? "/unitblock.bin" : "/svcblock.bin");
+    bool ok = false, landed = false;
     if (keys.empty()) {
         remove_file(path);
-        return;
+        ArtStat st;
+        ok = landed = !stat_any(path, st) && errno == ENOENT;
+    } else {
+        std::vector<uint8_t> b(kArtBlockMagic, kArtBlockMagic + 6);
+        b.resize(6 + keys.size() * 8);
+        memcpy(b.data() + 6, keys.data(), keys.size() * 8);
+        changes_.wrote(b.size());
+        ok = fs_->mkdirs(art_) && fs_->write_atomic(path, b.data(), b.size(), 0644, WriteForm::Replace, &landed);
     }
-    std::vector<uint8_t> b(kArtBlockMagic, kArtBlockMagic + 6);
-    b.resize(6 + keys.size() * 8);
-    memcpy(b.data() + 6, keys.data(), keys.size() * 8);
-    changes_.wrote(b.size());
-    if (!fs_->mkdirs(art_) || !fs_->write_atomic(path, b.data(), b.size()))
-        fprintf(stderr, "funeos: art %s not written\n", path.c_str());
+    if (!landed) {
+        int err = errno;
+        if (!unit || !unit_fail_said_)
+            fprintf(stderr, "funeos: art %s not written: %s\n", path.c_str(), strerror(err));
+        unit_fail_said_ = unit_fail_said_ || unit;
+        if (keys.empty())
+            (unit ? unit_loaded_ : blocks_loaded_) = false;
+        errno = err;
+        return false;
+    }
+    if (unit)
+        unit_fail_said_ = false;
+    if (!ok)
+        fprintf(stderr, "funeos: fsync %s: %s\n", art_.c_str(), strerror(errno));
+    return true;
 }
 
 void ArtistStore::drop_held()
 {
     if (!unit_held_.empty())
-        fprintf(stderr, "funeos: art %s/unitblock.bin not read, %zu blocks dropped\n", art_.c_str(), unit_held_.size());
+        fprintf(stderr, "funeos: art %s/unitblock.bin not read or written, %zu blocks dropped\n", art_.c_str(),
+                unit_held_.size());
     unit_held_.clear();
 }
 
-void ArtistStore::add_block(uint64_t key, bool unit)
+bool ArtistStore::add_block(uint64_t key, bool unit)
 {
     load_blocks(unit);
     if (unit && !unit_loaded_) {
         add_key(unit_held_, key, kUnitBlocks);
-        return;
+        return false;
     }
-    add_key(unit ? unit_blocks_ : blocks_, key, unit ? kUnitBlocks : kSvcBlocks);
-    save_blocks(unit);
+    std::vector<uint64_t>& keys = unit ? unit_blocks_ : blocks_;
+    std::vector<uint64_t> was = keys;
+    add_key(keys, key, unit ? kUnitBlocks : kSvcBlocks);
+    if (save_blocks(unit))
+        return true;
+    keys = std::move(was);
+    return false;
 }
 
 bool ArtistStore::blocked(uint64_t key)
@@ -677,11 +707,13 @@ void ArtistStore::unblock(uint64_t key)
     auto it = std::find(blocks_.begin(), blocks_.end(), key);
     if (it == blocks_.end())
         return;
+    std::vector<uint64_t> was = blocks_;
     blocks_.erase(it);
-    save_blocks();
+    if (!save_blocks() && blocks_loaded_)
+        blocks_ = std::move(was);
 }
 
-bool ArtistStore::block(uint64_t key)
+bool ArtistStore::block(uint64_t key, PushCode& code)
 {
     auto it = find_key(entries_, key);
     bool unit = it != entries_.end() && unit_source(it->source);
@@ -693,7 +725,7 @@ bool ArtistStore::block(uint64_t key)
         remove_file(jpg.substr(0, jpg.size() - 4) + ".inf");
         drop(key);
     }
-    add_block(key, unit);
+    code = add_block(key, unit) ? PushCode::Ok : PushCode::WriteError;
     return gone;
 }
 
@@ -2100,7 +2132,7 @@ void ArtistStore::touch(uint64_t key, int64_t now_s)
         touched_.push_back(key);
 }
 
-bool ArtistStore::remove(const std::string& name)
+bool ArtistStore::remove(const std::string& name, PushCode* code)
 {
     uint64_t key = artist_key(name);
     drop_part(key, false, false);
@@ -2108,8 +2140,8 @@ bool ArtistStore::remove(const std::string& name)
     bool had = false;
     auto it = find_key(entries_, key);
     if (it != entries_.end()) {
-        if (unit_source(it->source))
-            add_block(key, true);
+        if (unit_source(it->source) && !add_block(key, true) && code)
+            *code = errno == ENOSPC ? PushCode::NoSpace : PushCode::WriteError;
         std::string jpg = image_path(key);
         mark(false, key);
         remove_file(jpg, false);

@@ -19951,7 +19951,7 @@ void App::art_ask(uint8_t type, uint8_t cmd, const std::string& name, const std:
 void App::block_local(const std::string& name, uint32_t crc, int64_t now)
 {
     if (!bd_src_ || !bd_src_->block_phone(name, crc))
-        toast_.show(now, "card not available", name);
+        toast_.show(now, eq_card_note(0, sys_ && sys_->card_unfinished()).first, name);
 }
 
 void App::open_artists(int64_t now)
@@ -20044,8 +20044,8 @@ void App::run_sheet_verb(const std::string& verb, int64_t now, bool knob)
 {
     if (sheet_.art) {
         if (verb == "block image" && (svc_source(art_entry_.source) || unit_source(art_entry_.source))) {
-            if (bd_src_ && bd_src_->block_svc(art_entry_.name))
-                toast_.show(now, "image blocked", art_entry_.name);
+            if (!bd_src_ || !bd_src_->block_svc(art_entry_.name))
+                toast_.show(now, eq_card_note(0, sys_ && sys_->card_unfinished()).first, art_entry_.name);
         } else if (verb == "pick image" && !art_names_.empty())
             art_ask(proto::msg::ART_PICK, 0, art_names_[0], art_mbids_[0], now);
         else if ((verb == "block image" || verb == "wrong artist") && !(link_ && link_->can_ask(proto::msg::ART_BLOCK)))

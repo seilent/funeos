@@ -148,7 +148,7 @@ public:
     PushCode begin(const ImgHead& h, uint32_t& offset, uint32_t& prefix_crc, const PushGate* gate = nullptr);
     PushCode data(uint32_t offset, const uint8_t* p, size_t n);
     PushCode end(uint32_t crc, int64_t made = 0);
-    bool remove(const std::string& name);
+    bool remove(const std::string& name, PushCode* code = nullptr);
     PushCode ban(const std::string& name, uint32_t crc, std::vector<ArtBan>* added = nullptr,
                  std::vector<ArtBan>* dropped = nullptr);
     std::vector<ArtBan> bans();
@@ -211,7 +211,7 @@ public:
     std::string part_path(uint64_t key, bool full = false) const;
     uint64_t bytes() const;
     uint64_t svc_bytes() const;
-    bool block(uint64_t key);
+    bool block(uint64_t key, PushCode& code);
     bool blocked(uint64_t key);
     int unit_block(uint64_t key);
     const std::vector<uint64_t>& blocks();
@@ -246,9 +246,9 @@ private:
     void drop_part(uint64_t key, bool full, bool now = true);
     bool make_dirs(const std::string& path);
     void load_blocks(bool unit = false);
-    void save_blocks(bool unit = false);
+    bool save_blocks(bool unit = false);
     void drop_held();
-    void add_block(uint64_t key, bool unit);
+    bool add_block(uint64_t key, bool unit);
     void unblock(uint64_t key);
     void load_bans();
     bool banned(uint64_t key, uint32_t crc, uint32_t size);
@@ -308,7 +308,7 @@ private:
     std::vector<ArtistEntry> found_;
     std::vector<uint64_t> touched_;
     std::vector<uint64_t> blocks_, unit_blocks_, unit_held_;
-    bool blocks_loaded_ = false, unit_loaded_ = false, unit_said_ = false;
+    bool blocks_loaded_ = false, unit_loaded_ = false, unit_said_ = false, unit_fail_said_ = false;
     std::vector<Ban> bans_;
     bool bans_loaded_ = false, bans_bad_ = false;
     std::string error_;

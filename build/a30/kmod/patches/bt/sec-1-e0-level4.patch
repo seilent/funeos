@@ -1,0 +1,59 @@
+An Encryption Change that leaves an SSP link without encryption is an authentication failure: on a connected link the
+failure is confirmed to L2CAP and RFCOMM, and the ACL is then disconnected with HCI_ERROR_AUTH_FAILURE.
+hci_encrypt_cfm raises the connection's security level only on a status 0 confirm, so a failed confirm no longer lifts
+it to the pending level.
+
+CVE: none named by the source
+Upstream: 8746f135bb01872ff412d408ea1aa9ebd328c1f5
+Taken from: linux-4.4.y cbb6274d5b72c1380e593ea9eb15763f1e2f71c3, with the V1 and R1 form, "Bluetooth: Disconnect if E0
+ is used for Level 4"
+Dropped: the FIPS and AES-CCM test in hci_conn_check_link_mode and the removal of the Secure Connections Only block it
+ replaces, as this tree has no BT_SECURITY_FIPS, no HCI_CONN_AES_CCM and no HCI_SC_ONLY
+Changes: this tree's three argument hci_encrypt_cfm. The failure confirm (hci_event.c:2126-2127) reads the encrypt
+ value from conn->link_mode, as 4.4.y's 554ab8c6e143 (upstream 3ca44c16b0dc, "Bluetooth: Consolidate encryption
+ handling in hci_encrypt_cfm") reads it. That consolidation and its fix 0ae6ea94c69d (upstream 339ddaa62699,
+ "Bluetooth: Fix update of connection state in hci_encrypt_cfm") are not taken: this tree's callers already pass the
+ link's state (the Authentication Complete's encrypt arm 0x00 at :2052, the key size answer at :723 after a failure
+ cleared encryption at :714, the local Command Status case 0x00 at :1675, and the Encryption Change's notify at :2160
+ with the event's value, which on status 0 is the link's, :2111-2117), and their BT_CONFIG arms move a link to
+ BT_CONNECTED only on status 0 (:718, :2155). The link mode test is hci_conn_check_link_mode (hci_conn.c:645) on
+ HCI_LM_ENCRYPT; an LE link has no SSP flag and passes it. The security level guard is at hci_core.h:977-983. On a
+ legacy link with encryption off the test passes, and l2cap-y5-cfm-no-auth.patch and rfcomm-y4-cfm-no-auth.patch hold
+ the channels still waiting.
+Needs: none
+
+--- a/include/net/bluetooth/hci_core.h
++++ b/include/net/bluetooth/hci_core.h
+@@ -974,11 +974,13 @@
+ {
+ 	struct hci_cb *cb;
+ 
+-	if (conn->sec_level == BT_SECURITY_SDP)
+-		conn->sec_level = BT_SECURITY_LOW;
++	if (!status) {
++		if (conn->sec_level == BT_SECURITY_SDP)
++			conn->sec_level = BT_SECURITY_LOW;
+ 
+-	if (conn->pending_sec_level > conn->sec_level)
+-		conn->sec_level = conn->pending_sec_level;
++		if (conn->pending_sec_level > conn->sec_level)
++			conn->sec_level = conn->pending_sec_level;
++	}
+ 
+ 	hci_proto_encrypt_cfm(conn, status, encrypt);
+ 
+--- a/net/bluetooth/hci_event.c
++++ b/net/bluetooth/hci_event.c
+@@ -2119,7 +2119,12 @@
+ 
+ 		clear_bit(HCI_CONN_ENCRYPT_PEND, &conn->flags);
+ 
++		if (!hci_conn_check_link_mode(conn))
++			ev->status = HCI_ERROR_AUTH_FAILURE;
++
+ 		if (ev->status && conn->state == BT_CONNECTED) {
++			hci_encrypt_cfm(conn, ev->status,
++				(conn->link_mode & HCI_LM_ENCRYPT) ? 0x01 : 0x00);
+ 			hci_disconnect(conn, HCI_ERROR_AUTH_FAILURE);
+ 			hci_conn_drop(conn);
+ 			goto unlock;

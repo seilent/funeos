@@ -1283,7 +1283,7 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
                    ? tok::type_listPrimary_alphaDim
                    : p.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
         if (m.query_row && r == 0) {
-            if (!draw_search_box(c, fonts_, m.query, top, p.box_l, p.box_r, a, p.glow(r, now), now))
+            if (!draw_search_box(c, fonts_, m.query, top, p.box_l, p.box_r, a, p.glow(r, now), now, row.hide))
                 retry_ = true;
             continue;
         }

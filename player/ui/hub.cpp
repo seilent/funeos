@@ -1295,7 +1295,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
             if (query_row(r)) {
                 fx a = pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
                 if (!draw_search_box(c, fonts_, row.primary, top, pane.box_l, pane.box_r, a, pane.glow(r, now),
-                                     now))
+                                     now, row.hide))
                     retry_ = true;
             } else if (grid_row(r, grid)) {
                 c.set_clip((top >= area.y0 ? edge : area).intersect(keep));
@@ -1455,9 +1455,10 @@ void Hub::warm_pivot(int p, std::vector<WarmText>& out)
     int n = pane.model() && pane.pitch() > 0 ? pane.model()->count() : 0;
     for (int r = pane.first_drawn(); n > 0 && r <= pane.last_visible(); r++) {
         Row& row = pane.slot(r);
-        if (query_row(r))
-            warm_search_box(row.primary, out);
-        else if (grid_pivot(p))
+        if (query_row(r)) {
+            if (!row.hide)
+                warm_search_box(row.primary, out);
+        } else if (grid_pivot(p))
             warm_grid_row(row, tiles_, out);
         else if (row.kind == Row::Label)
             warm_add(out, label_role().style(), label_text(row.primary));

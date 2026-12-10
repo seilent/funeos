@@ -23,6 +23,14 @@ const std::string kSearchHint = "search";
 
 const Role& search_box_role(const std::string& query) { return query.empty() ? sz().listPlaylist : sz().listPrimary; }
 
+int search_box_base(Fonts& f, int top)
+{
+    return top + px(tok::searchBoxH) - px(tok::searchBoxBorder) - px(tok::searchBoxDescentGap) -
+           f.descent(sz().listPrimary.style().px);
+}
+
+int search_box_right(fx l, fx r) { return px(r - (tok::hubEdge - l)); }
+
 const Role& primary_role(const Row& r)
 {
     return r.collection ? role::listCollection
@@ -976,11 +984,13 @@ void search_box_frame(Canvas& c, Rect box, uint32_t rgb)
 }
 
 bool draw_search_box(Canvas& c, Fonts& f, const std::string& query, int top, fx l, fx r, fx alpha, PressGlow* glow,
-                     int64_t now)
+                     int64_t now, bool hide)
 {
     int w = px(tok::searchBoxBorder);
     Rect in{px(l) + w, top + w, px(r) - w, top + px(tok::searchBoxH) - w};
     search_box_frame(c, in.grow(w), kWhite);
+    if (hide)
+        return true;
     GlowText t;
     Rect clip;
     search_glow_text(f, query, top, l, r, t, clip);
@@ -995,8 +1005,8 @@ void search_glow_text(Fonts& f, const std::string& query, int top, fx l, fx r, G
     t.st = search_box_role(query).style();
     t.s = query.empty() ? kSearchHint : query;
     t.x64 = to64(tok::hubEdge);
-    t.base = in.y1 - px(tok::searchBoxDescentGap) - f.descent(sz().listPrimary.style().px);
-    clip = Rect{in.x0, in.y0, px(r - (tok::hubEdge - l)), in.y1};
+    t.base = search_box_base(f, top);
+    clip = Rect{in.x0, in.y0, search_box_right(l, r), in.y1};
 }
 
 void warm_search_box(const std::string& query, std::vector<WarmText>& out)
@@ -1004,9 +1014,11 @@ void warm_search_box(const std::string& query, std::vector<WarmText>& out)
     warm_add(out, search_box_role(query).style(), query.empty() ? kSearchHint : query);
 }
 
-bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look)
+bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look,
+                   int* cut)
 {
-    if (!v.model() || row < 0 || row >= v.model()->count() || !v.cell_x.empty())
+    bool box = v.box_row && row == 0;
+    if (!v.model() || row < 0 || row >= v.model()->count() || (!v.cell_x.empty() && !box))
         return false;
     pos64 y = (pos64)v.top() + (pos64)row * v.pitch() - v.offset();
     if (y < (pos64)v.top() || y + v.pitch() > (pos64)v.bottom())
@@ -1015,6 +1027,16 @@ bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle&
     if (r.kind != Row::Item || r.accent || r.primary.empty())
         return false;
     int top = v.row_px(row);
+    if (box) {
+        st = search_box_role(r.primary).style();
+        text = r.primary;
+        x = (fx)((int64_t)to64(tok::hubEdge) * 1024);
+        base = fx_int(search_box_base(f, top));
+        look = search_box_role(r.primary).alpha;
+        if (cut)
+            *cut = search_box_right(v.box_l, v.box_r);
+        return true;
+    }
     st = primary_role(r).style();
     int base_px = list_row_base(f, r, top, st);
     int x64 = row_title_x64(f, r, r.ring) + px(v.left) * 64, right = px(canvas_w() - tok::hubEdge);

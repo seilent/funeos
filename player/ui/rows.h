@@ -295,9 +295,11 @@ void search_glow_text(Fonts& f, const std::string& q, int top, fx l, fx r, GlowT
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx primary_alpha, bool focused = false,
                    PressGlow* glow = nullptr, int64_t now = 0, bool focus_shown = false, int left = 0);
 void search_box_frame(Canvas& c, Rect box, uint32_t rgb);
-bool draw_search_box(Canvas& c, Fonts& f, const std::string& q, int top, fx l, fx r, fx a, PressGlow* g, int64_t now);
+bool draw_search_box(Canvas& c, Fonts& f, const std::string& q, int top, fx l, fx r, fx a, PressGlow* g, int64_t now,
+                     bool hide);
 void warm_search_box(const std::string& query, std::vector<WarmText>& out);
-bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look);
+bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look,
+                   int* cut = nullptr);
 void warm_list_row(const Row& r, std::vector<WarmText>& out);
 std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const std::string& title,
                                               const std::string& value, bool editable = true, bool mixed = false);

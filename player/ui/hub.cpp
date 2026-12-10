@@ -153,6 +153,8 @@ public:
     }
     void fill(int row, Row& out) const override
     {
+        if (row < 0 || row >= count())
+            return;
         HubRow h = rows_[row];
         uint32_t v = h.v;
         out.collection = true;
@@ -225,6 +227,8 @@ public:
     }
     void fill(int row, Row& out) const override
     {
+        if (row < 0 || row >= count())
+            return;
         HubRow h = rows_[row];
         uint32_t v = h.v;
         out.song = true;
@@ -310,6 +314,8 @@ public:
     int cells(int row) const override { return std::min(kCols, (int)cells_.size() - row * kCols); }
     void fill(int row, Row& out) const override
     {
+        if (row < 0 || row >= count())
+            return;
         out.kind = Row::Grid;
         out.ncells = cells(row);
         for (int c = 0; c < out.ncells; c++) {
@@ -406,6 +412,8 @@ public:
     }
     void fill(int row, Row& out) const override
     {
+        if (row < 0 || row >= count())
+            return;
         uint32_t v = rows_[row].v;
         out.collection = true;
         out.kind = Row::Item;
@@ -490,6 +498,8 @@ public:
     }
     void fill(int row, Row& out) const override
     {
+        if (row < 0 || row >= count())
+            return;
         if (label(row)) {
             out.kind = Row::Label;
             out.primary.clear();

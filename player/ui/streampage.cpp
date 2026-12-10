@@ -61,6 +61,8 @@ std::vector<std::string> stream_split_clip(const std::string& text, int max64,
 
 void ServiceRows::fill(int row, Row& out) const
 {
+    if (row < 0 || row >= count())
+        return;
     const StreamRow& r = v[(size_t)row];
     out.kind = Row::Item;
     out.primary = r.name;

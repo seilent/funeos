@@ -248,6 +248,8 @@ bool album_header_hit(Fonts& f, fx x, fx y, const char* word, fx right)
 
 void TrackRows::fill(int row, Row& out) const
 {
+    if (row < 0 || row >= count())
+        return;
     const LibTrack& t = s->track(tracks[row]);
     out.kind = Row::Item;
     out.song = mode == Mode::Artist;
@@ -285,6 +287,8 @@ bool TrackRows::find(uint64_t k, int& row, int& col) const
 
 void AlbumRows::fill(int row, Row& out) const
 {
+    if (row < 0 || row >= count())
+        return;
     const LibAlbum& a = s->album(albums[row]);
     out.kind = Row::Item;
     out.primary = s->str(a.title);
@@ -2191,6 +2195,8 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
 
 void QueueRows::fill(int row, Row& out) const
 {
+    if (row < 0 || row >= count())
+        return;
     out.kind = Row::Item;
     out.number = std::to_string(row + 1);
     TrackView v = player->info(player->track_at((uint32_t)row));

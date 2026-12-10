@@ -404,6 +404,8 @@ DetailPage::Act ListPage::event(const Event& e, int64_t now)
 
 void HistoryRows::fill(int row, Row& out) const
 {
+    if (row < 0 || row >= count())
+        return;
     out.kind = Row::Item;
     uint32_t i = items[(size_t)row];
     if (remote_track(i)) {

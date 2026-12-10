@@ -29,6 +29,8 @@ uint64_t hash_id(const std::string& s)
 
 void AppRows::fill(int row, Row& out) const
 {
+    if (row < 0 || row >= count())
+        return;
     const AppsRow& r = v[(size_t)row];
     out.kind = Row::Item;
     out.primary = r.name;

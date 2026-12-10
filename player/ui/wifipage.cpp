@@ -33,6 +33,8 @@ int wifi_level(int dbm)
 
 void WifiPage::Rows::fill(int row, Row& out) const
 {
+    if (row < 0 || row >= count())
+        return;
     const WRow& w = v[(size_t)row];
     out.primary = w.scan ? "scan" : w.other ? "other network" : wifi_shown(w.ssid);
     out.secondary = w.state;

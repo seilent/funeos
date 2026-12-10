@@ -30,6 +30,8 @@ int AlbumColRows::count() const
 
 void AlbumColRows::fill(int row, Row& out) const
 {
+    if (row < 0 || row >= count())
+        return;
     Row grid;
     int n = cols();
     src()->fill(row / n, grid);

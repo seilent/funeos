@@ -370,6 +370,7 @@ private:
     bool grabbed_ = false;
     Velocity vel_;
     std::vector<Row> slots_;
+    Row outside_;
     uint32_t gen_ = 1;
     int fills_ = 0;
     PressSlots press_;

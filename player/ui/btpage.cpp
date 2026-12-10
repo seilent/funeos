@@ -49,6 +49,8 @@ Row phone_row(const BtPhone& p)
 
 void BtPage::Rows::fill(int row, Row& out) const
 {
+    if (row < 0 || row >= count())
+        return;
     const HRow& h = v[(size_t)row];
     out.primary = h.name;
     out.secondary = h.state;

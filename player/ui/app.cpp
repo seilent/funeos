@@ -48085,7 +48085,7 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
         return Painted::Gone;
     const PressPart& q = press_part_[k];
     if (q.list) {
-        if (a < 256)
+        if (a < 256 || !l->model() || q.row >= l->model()->count())
             return Painted::Gone;
         press_part_[k].drawn = q.ver;
         if (!q.clip.empty())
@@ -48288,7 +48288,7 @@ Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx m
 int App::list_pure(PageId id, ListView& v, int row, Rect box, const RestLook& look, bool test)
 {
     ListGeom g;
-    if (box.empty() || !list_geom(id, g))
+    if (box.empty() || row < 0 || !v.model() || row >= v.model()->count() || !list_geom(id, g))
         return 0;
     int top = v.row_px(row) - g.view;
     uint64_t key = stamp_mix({(uint64_t)row, (uint64_t)box.x0, (uint64_t)box.x1, (uint64_t)(int64_t)(box.y0 - top),

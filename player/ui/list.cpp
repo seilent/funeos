@@ -635,6 +635,10 @@ bool ListView::presses_on_items(int64_t now, bool all_items) const
 
 Row& ListView::slot(int row)
 {
+    if (row < 0 || row >= m_->count()) {
+        outside_ = Row{};
+        return outside_;
+    }
     for (Row& r : slots_)
         if (r.index == row && r.gen == gen_) {
             r.hide = row == hide_title;

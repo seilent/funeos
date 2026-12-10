@@ -16,7 +16,11 @@ class ItemsModel : public ListModel {
 public:
     std::vector<std::string> items;
     int count() const override { return (int)items.size(); }
-    void fill(int row, Row& out) const override { out.primary = items[row]; }
+    void fill(int row, Row& out) const override
+    {
+        if (row >= 0 && row < count())
+            out.primary = items[row];
+    }
     uint64_t key(int row, int) const override { return (uint64_t)row + 1; }
     bool find(uint64_t key, int& row, int& col) const override
     {

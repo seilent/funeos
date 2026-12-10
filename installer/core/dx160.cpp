@@ -730,7 +730,8 @@ bool Flow::dx_bind(const Seen& s, Step& w)
     std::string base = base_folder();
     std::string bad;
     if (!base.empty() && holds_other(base, key_, &bad)) {
-        w = told(Outcome::Stopped, "folder", refusal(base, kA30OtherFolder, "dx160 ", bad), state_name());
+        const char* held = flow_wrote() ? kFolderOther : kA30OtherFolder;
+        w = told(Outcome::Stopped, "folder", refusal(base, held, "dx160 ", bad), state_name());
         return false;
     }
     if (!begin(s, "", w))

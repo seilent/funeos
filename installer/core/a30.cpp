@@ -1585,7 +1585,8 @@ bool Flow::a30_folder(Step& w)
     std::string bad;
     if (!holds_other(base, key_, &bad))
         return true;
-    w = told(Outcome::Stopped, "folder", refusal(base, kA30OtherFolder, "", bad), state_name());
+    w = told(Outcome::Stopped, "folder", refusal(base, flow_wrote() ? kFolderOther : kA30OtherFolder, "", bad),
+             state_name());
     return false;
 }
 

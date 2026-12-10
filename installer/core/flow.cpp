@@ -1703,7 +1703,8 @@ Flow::Step Flow::dispatch(const Seen& s)
         }
         std::string base = base_folder();
         if (!base.empty() && holds_other(base, key_, &bad))
-            return told(Outcome::Stopped, "folder", refusal(base, kA30OtherFolder, "", bad), state_name());
+            return told(Outcome::Stopped, "folder",
+                        refusal(base, flow_wrote() ? kFolderOther : kA30OtherFolder, "", bad), state_name());
         Step w;
         if (!begin(s, fmode, w))
             return unstarted(s, fmode);

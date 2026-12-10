@@ -1571,7 +1571,7 @@ void Keyboard::fan_ops(Frame& fr, const KbFanLook& l, uint16_t first, uint16_t l
     };
     const KbFan::Place& pl = lay_.place[l.place];
     fx x = at(pl.x, lay_.down_x), y = at(pl.y, lay_.down_y);
-    if (l.rest) {
+    if (l.k == kOne) {
         x = fx_int(fx_round(x));
         y = fx_int(fx_round(y));
     }
@@ -1605,8 +1605,15 @@ void Keyboard::fan_ops(Frame& fr, const KbFanLook& l, uint16_t first, uint16_t l
         quad(4 + 3 * i, 0, sheet_.square, cx, cy, fx_div(fx_mul(to_px(cell), l.size), q), p.key_pressed, l.parts);
         quad(5 + 3 * i, 0, sheet_.small[i], cx, cy, l.size, p.key_text, fx_mul(l.parts, lit));
     }
-    if (picked)
-        quad(15, 0, sheet_.big[l.tap ? 4 : l.pick], x, y, fx_mul(l.pop, l.size), p.pick_text, l.parts);
+    if (picked) {
+        const FanSprite& b = sheet_.big[l.tap ? 4 : l.pick];
+        fx bx = x, by = y;
+        if (l.k == kOne) {
+            bx = fx_int(fx_round(x - fxd(b.cx))) + fxd(b.cx);
+            by = fx_int(fx_round(y - fxd(b.cy))) + fxd(b.cy);
+        }
+        quad(15, 0, b, bx, by, fx_mul(l.pop, l.size), p.pick_text, l.parts);
+    }
 }
 
 void Keyboard::render_layer(Canvas& c, Fonts& f, bool toast)

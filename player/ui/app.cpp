@@ -47287,7 +47287,8 @@ bool App::press_due(PageId id, int64_t now)
     else if (id == PageId::CompanionPair)
         due = due || pair_page_.press().stale(now) || pair_page_.press().stale(m.at);
     else if (id == PageId::Bt)
-        due = due || bt_page_.ring_stale(now) || bt_page_.ring_stale(m.at);
+        due = due || bt_page_.ring_stale(now) || bt_page_.ring_stale(m.at) || bt_page_.phone_stale(now) ||
+              bt_page_.phone_stale(m.at);
     return due;
 }
 
@@ -47710,6 +47711,24 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
         }
     }
     if constexpr (std::is_same_v<V, ListView>) {
+        std::vector<GlowText> pt;
+        Rect pc;
+        int pa = 0;
+        if (PressGlow* gl = id == PageId::Bt ? bt_page_.phone_glow(now, pt, pc, pa) : nullptr) {
+            gl->prepare(fonts_, pt, pc);
+            Rect hr = gl->rect(pc).intersect(body);
+            int k = hr.empty() ? -1 : take(0, 2, gl->key());
+            if (!hr.empty() && k < 0)
+                return end(false);
+            if (k >= 0) {
+                uint64_t key = stamp_mix({look, gl->sig(), (uint64_t)gl->key(), (uint64_t)pc.x0, (uint64_t)pc.y0});
+                set(k, gl->key(), key, hr, pa);
+                pp[k].glow = 2;
+                pp[k].t = std::move(pt);
+                pp[k].clip = pc;
+                pp[k].layer = true;
+            }
+        }
         RingAt at;
         fx lit = 0;
         int rr = -1, src = press_ring(id, v, count, now, named, at, lit, rr);
@@ -47920,8 +47939,10 @@ void App::press_drew(PageId id, int64_t now)
         d->rings_shown(now);
     else if (id == PageId::CompanionPair)
         pair_page_.ring_shown(now);
-    else if (id == PageId::Bt)
+    else if (id == PageId::Bt) {
         bt_page_.ring_shown(now);
+        bt_page_.phone_shown(now);
+    }
     if (!v)
         return;
     if (hub_page(id))
@@ -47980,7 +48001,8 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
     if (id < kPressStep) {
         PressGlow* row_glow = nullptr;
         with_row_page(pg, [&](auto& r) { row_glow = &r.glow_at(q.glow); });
-        PressGlow& g = row_glow ? *row_glow : set ? settings_.glow_at(q.glow) : l->glow_at(q.glow);
+        PressGlow* card = pg == PageId::Bt && q.glow == 2 ? &bt_page_.phone_glow_at() : nullptr;
+        PressGlow& g = row_glow ? *row_glow : card ? *card : set ? settings_.glow_at(q.glow) : l->glow_at(q.glow);
         if (g.key() != q.row)
             return Painted::Gone;
         std::vector<GlowText> t = q.t;
@@ -48061,7 +48083,8 @@ bool App::list_busy(PageId id, int64_t now)
         if constexpr (kListLit<std::decay_t<decltype(pg)>>)
             lit = pg.list_lit(now);
     });
-    return busy || lit || (ch && ch->moving(now)) || (v && (v->glow_live(now) || !v->presses().rest(now)));
+    return busy || lit || (ch && ch->moving(now)) || (v && (v->glow_live(now) || !v->presses().rest(now))) ||
+           (id == PageId::Bt && bt_page_.phone_lit(now));
 }
 
 bool App::lift_list(int64_t now)

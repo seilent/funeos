@@ -108,6 +108,15 @@ public:
             press_.look(now);
     }
     bool ring_stale(int64_t now) const { return pivot_ == Pairing && press_.stale(now); }
+    bool phone_stale(int64_t now) const { return pivot_ == Phone && phone_.active && phone_press_.stale(now); }
+    bool phone_lit(int64_t now) const { return pivot_ == Phone && (!phone_press_.rest(now) || phone_glow_.live(now)); }
+    PressGlow* phone_glow(int64_t now, std::vector<GlowText>& t, Rect& clip, int& a);
+    PressGlow& phone_glow_at() { return phone_glow_; }
+    void phone_shown(int64_t now)
+    {
+        if (pivot_ == Phone && phone_.active)
+            phone_press_.look(now);
+    }
     ListView* press_list() { return pivot_ == Phone ? &phones_list_ : pivot_ == Headphones ? &list_ : nullptr; }
     Rect body() const { return content_rect(); }
     void rows_rest(int64_t now);
@@ -296,6 +305,7 @@ private:
     std::string settings_value(int i) const { return i == settings_rows() - 1 ? codec_ : audio_ ? "on" : "off"; }
     fx settings_mix(int row, int64_t now) const;
     void settings_touch(HeldRows& out, int64_t now) const;
+    void phone_touch(HeldRows& out, int64_t now) const;
     void mark(int64_t now);
     Act settings_act(int row) const;
     void draw_motion(Canvas& c, int64_t now);

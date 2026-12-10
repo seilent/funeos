@@ -847,6 +847,27 @@ void BtPage::settings_touch(HeldRows& out, int64_t now) const
         held_add(out, row_rect(r, pad));
 }
 
+void BtPage::phone_touch(HeldRows& out, int64_t now) const
+{
+    if (pivot_ == Phone && phone_.active && (!phone_press_.rest(now) || phone_glow_.key() >= 0))
+        held_add(out, phone_rect());
+}
+
+PressGlow* BtPage::phone_glow(int64_t now, std::vector<GlowText>& t, Rect& clip, int& a)
+{
+    if (pivot_ != Phone || !phone_.active)
+        return nullptr;
+    PressGlow* g = phone_glow_.follow(0, phone_press_.lit(now), phone_press_.framed(now));
+    GlowText l;
+    if (!g || !list_glow_text(fonts_, phone_row(phone_), px(row_top()), true, 0, l, clip))
+        return nullptr;
+    a = g->alpha_at(g->level_at(now), now);
+    if (a <= 0)
+        return nullptr;
+    t.assign(1, l);
+    return g;
+}
+
 void BtPage::mark(int64_t now)
 {
     rows_drawn_.clear();
@@ -854,6 +875,7 @@ void BtPage::mark(int64_t now)
         settings_touch(rows_drawn_, now);
     else if (ListView* l = press_list())
         l->touch_rows(rows_drawn_, now);
+    phone_touch(rows_drawn_, now);
 }
 
 void BtPage::rows_rest(int64_t now)
@@ -877,8 +899,10 @@ void BtPage::press_rows(int64_t now, HeldRows& out)
         settings_touch(drawn, now);
         held_owe(rows_drawn_, drawn, content_rect(), out);
     } else if (ListView* l = press_list()) {
-        HeldRows drawn = rows_drawn_;
-        l->owe_rows(drawn, content_rect(), out, now);
+        HeldRows drawn;
+        l->touch_rows(drawn, now);
+        phone_touch(drawn, now);
+        held_owe(rows_drawn_, drawn, content_rect(), out);
     }
 }
 
@@ -1065,31 +1089,24 @@ bool BtPage::idle(int64_t now) const
 
 bool BtPage::rest_busy(int64_t now)
 {
-    ListView* l = press_list();
     int64_t pulse = ms_of(tok::motion_pulse_t4);
-    bool page = motion_.active(now) || motion_.active(drawn_at_) || chrome_.moving(now) || chrome_.moving(drawn_at_) ||
-                now - ring_pulse_ < pulse || drawn_at_ - ring_pulse_ < pulse;
-    bool other = !press_.rest(now) || !phone_press_.rest(now) || phone_glow_.live(now) || eq_.press_live(now);
+    if (motion_.active(now) || motion_.active(drawn_at_) || chrome_.moving(now) || chrome_.moving(drawn_at_) ||
+        now - ring_pulse_ < pulse || drawn_at_ - ring_pulse_ < pulse)
+        return true;
     if (pivot_ == Settings) {
         bool press = press_stale(now) || focus_moving(now) || focus_moving(drawn_at_) || glow_.live(now) ||
                      back_glow_.live(now);
-        return page || other || !list_.presses().rest(now) || !phones_list_.presses().rest(now) ||
-               list_.glow_live(now) || phones_list_.glow_live(now) || (press && !press_served(now));
+        return press && !press_served(now);
     }
-    other = other || glow_.live(now) || back_glow_.live(now);
     if (pivot_ == Pairing)
-        return page || !phone_press_.rest(now) || phone_glow_.live(now) || eq_.press_live(now) || glow_.live(now) ||
-               back_glow_.live(now) || !list_.presses().rest(now) || !phones_list_.presses().rest(now) ||
-               list_.glow_live(now) || phones_list_.glow_live(now) || (!press_.rest(now) && pairing_sweep(now) > 0);
+        return !press_.rest(now) && pairing_sweep(now) > 0;
+    ListView* l = press_list();
     if (!l)
-        return in_motion(now) || in_motion(drawn_at_) || !presses_rest(now) || other || list_.glow_live(now) ||
-               phones_list_.glow_live(now);
-    const ListView& o = l == &list_ ? phones_list_ : list_;
+        return eq_.in_motion(now, drawn_at_) || eq_.in_motion(drawn_at_, drawn_at_) ||
+               eq_.list().offset() != drawn_off_ || eq_.press_live(now);
     bool press = l->focus_moving(now) || l->focus_moving(drawn_at_) || l->press_stale(now) ||
                  l->press_stale(drawn_at_) || !l->presses().rest(now) || l->glow_live(now);
-    return page || (pivot_ == Phone && phone_.active && (phone_press_.stale(now) || phone_press_.stale(drawn_at_))) ||
-           other || !o.presses().rest(now) || o.glow_live(now) || l->moving() || l->offset() != drawn_off_ ||
-           (press && !l->presses_on_items(now));
+    return l->moving() || l->offset() != drawn_off_ || (press && !l->presses_on_items(now));
 }
 
 int BtPage::press_ring(int64_t now, RingAt& at, fx& lit) const

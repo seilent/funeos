@@ -925,8 +925,14 @@ int remove_verb(int argc, char** argv)
     if (empty && !recs)
         return done(kOk, "none");
     int rc = lock();
-    if (rc == kOk && recs && !(rm_entry("player.prev") && rm_entry("player.allow") && rm_entry("player.back")))
-        note("remove flash: player.prev, player.allow or player.back not removed");
+    std::string left;
+    for (const char* n : {"player.prev", "player.allow", "player.back"})
+        if (rc == kOk && recs && !rm_entry(n))
+            left += (left.empty() ? "" : ", ") + std::string(n);
+    if (!left.empty()) {
+        note("remove flash: " + left + " not removed");
+        rc = kFile;
+    }
     if (rc == kOk && !empty)
         rc = remove_locked(argv[2]);
     unlock();

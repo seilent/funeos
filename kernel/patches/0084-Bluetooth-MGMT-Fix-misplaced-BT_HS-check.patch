@@ -1,0 +1,41 @@
+From: Guillaume Bertholon <guillaume.bertholon@ens.fr>
+Date: Tue, 1 Feb 2022 15:24:50 +0100
+Subject: [PATCH] Bluetooth: MGMT: Fix misplaced BT_HS check
+
+set_hs answers Set High Speed with Not Supported while CONFIG_BT_HS is
+off, so HCI_HS_ENABLED stays clear and no link offers the A2MP fixed
+channel. The check leaves set_link_security, where 0083 put it.
+
+CVE: none named by the source
+Upstream: the source names none; it restores b560a208cda0's check in
+ set_hs
+Taken from: linux-4.4.y bfd9dcb36526a86a3b00c3e0d72dcb306de970b2 (v4.4.302)
+Dropped: none
+Changes: none, the hunks at this tree's line numbers
+Needs: 0083
+---
+diff --git a/net/bluetooth/mgmt.c b/net/bluetooth/mgmt.c
+--- a/net/bluetooth/mgmt.c
++++ b/net/bluetooth/mgmt.c
+@@ -2282,10 +2282,6 @@ static int set_link_security(struct sock *sk, struct hci_dev *hdev, void *data,
+ 
+ 	BT_DBG("request for %s", hdev->name);
+ 
+-	if (!IS_ENABLED(CONFIG_BT_HS))
+-		return mgmt_cmd_status(sk, hdev->id, MGMT_OP_SET_HS,
+-				       MGMT_STATUS_NOT_SUPPORTED);
+-
+ 	status = mgmt_bredr_support(hdev);
+ 	if (status)
+ 		return mgmt_cmd_status(sk, hdev->id, MGMT_OP_SET_LINK_SECURITY,
+@@ -2435,6 +2431,10 @@ static int set_hs(struct sock *sk, struct hci_dev *hdev, void *data, u16 len)
+ 
+ 	BT_DBG("request for %s", hdev->name);
+ 
++	if (!IS_ENABLED(CONFIG_BT_HS))
++		return mgmt_cmd_status(sk, hdev->id, MGMT_OP_SET_HS,
++				       MGMT_STATUS_NOT_SUPPORTED);
++
+ 	status = mgmt_bredr_support(hdev);
+ 	if (status)
+ 		return mgmt_cmd_status(sk, hdev->id, MGMT_OP_SET_HS, status);

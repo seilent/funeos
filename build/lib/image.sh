@@ -1341,6 +1341,8 @@ tar_rows() {
         die "usr/libexec/funeos-cardfw is missing or takes its tar excludes from elsewhere than etc/funeos/datatable"
     "$@" grep -qF -- '    named "$1" funeos-cardfw funeos' "$r/usr/libexec/funeos-cardfw" 2> /dev/null ||
         die "usr/libexec/funeos-cardfw does not count funeos as a live holder, so the player takes no card writer lock"
+    "$@" grep -qxF -- 'lk=$t/funeos-cardfw.lock' "$r/usr/libexec/funeos-cardfw" 2> /dev/null ||
+        die "usr/libexec/funeos-cardfw has no line lk=\$t/funeos-cardfw.lock, so later card writers keep taking the old lock path on this image"
     for p in 'path secret wifi*' 'path secret bt/companion.token*' 'path secret scrob/auth*' 'path secret web/' \
         'path secret svc/*.store*' 'path secret svc/*.format*' 'path secret svc/*.floor' 'path secret svc/apps/' \
         'path secret ident/' 'path secret cards/*/chglog.*' 'never *.tmp'; do

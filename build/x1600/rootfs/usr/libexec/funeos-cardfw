@@ -7,7 +7,8 @@ c=$r/usr/data/mnt/sd_0
 d=$r/data/funeos
 u=$r/usr/data/funeos
 t=$r/tmp/funeos
-lk=$r/tmp/funeos-cardfw.lock
+lk=$t/funeos-cardfw.lock
+lko=$r/tmp/funeos-cardfw.lock
 mk=$d/cardfw.restore
 said=$d/cardfw.said
 note=$d/cardfw.charge
@@ -165,6 +166,7 @@ sweep() {
 
 unlock() {
     [ $locked = 1 ] || return 0
+    [ "$(lockpid "$lko")" = $$ ] && rm -rf "${lko:?}"
     [ "$(lockpid "$lk")" = $$ ] && rm -rf "${lk:?}"
     locked=0
 }
@@ -173,18 +175,23 @@ rootdir() {
     [ -d "$1" ] && [ ! -L "$1" ] && [ "$(find "$1" -maxdepth 0 -type d -user 0 2> /dev/null)" = "$1" ]
 }
 
+rundir() {
+    set -- $(ls -ldn "$t" 2> /dev/null)
+    [ "$1" = drwxr-xr-x ] && [ "$3" = 0 ] && [ "$4" = 0 ]
+}
+
 lock_clear() {
     local f=$1 a
     [ -e "$f" ] || [ -L "$f" ] || return 0
     if [ -L "$f" ] || [ ! -d "$f" ]; then
-        rm -f "$f" && say "lock ${f##*/} was not a directory, removed"
+        rm -f "$f" && say "lock ${f#"$r"} was not a directory, removed"
         return
     fi
     rootdir "$f" && return 0
-    rootdir "$t" || { say "run dir $t missing, lock ${f##*/} not cleared"; return 1; }
-    a=$t/${f##*/}.foreign.$$
-    mv "$f" "$a" 2> /dev/null || { say "lock ${f##*/} is not owned by root, not moved to ${a##*/}"; return 1; }
-    say "lock ${f##*/} was not owned by root, moved to ${a##*/}"
+    rundir || { say "run dir $t is not a root owned 755 directory, lock ${f#"$r"} not cleared"; return 1; }
+    a=$t/${f##*/}.foreign.$2$$
+    mv "$f" "$a" 2> /dev/null || { say "lock ${f#"$r"} is not owned by root, not moved to ${a##*/}"; return 1; }
+    say "lock ${f#"$r"} was not owned by root, moved to ${a##*/}"
 }
 
 lockpid() {
@@ -195,7 +202,7 @@ lockpid() {
 gate() {
     local g=$t/${lk##*/}.gate um i=0 rc fl=$r/usr/bin/funeos-flock
     [ "${FUNEOS_FLOCK:-}" != "$r/data/funeos-flash/funeos-flock" ] || fl=$FUNEOS_FLOCK
-    rootdir "$t" || { say "run dir $t missing, lock ${lk##*/} not taken"; return 1; }
+    rundir || { say "run dir $t is not a root owned 755 directory, card writer lock not taken"; return 1; }
     um=$(umask)
     umask 077
     command exec 8> "$g" || { umask "$um"; say "lock gate ${g##*/} not opened"; return 1; }
@@ -221,54 +228,74 @@ up_s() {
     echo "${u%%.*}"
 }
 
+take() {
+    local f=$1 o=$2 n=$3 q s
+    lock_clear "$f" "$o" || return 1
+    if mkdir "$f" 2> /dev/null; then
+        echo $$ > "$f/pid.$$" && mv -f "$f/pid.$$" "$f/pid" && return 0
+        rm -rf "${f:?}"
+        say "card writer lock not written"
+        return 1
+    fi
+    rootdir "$f" || return 3
+    p=$(lockpid "$f")
+    if [ -z "$p" ] && [ -z "$(find "$f" -maxdepth 0 -mmin +1 2> /dev/null)" ]; then
+        [ -z "$(find "$f" -maxdepth 0 -mmin -0 2> /dev/null)" ] || touch -c "$f" 2> /dev/null
+    elif ! live "$p"; then
+        s=$t/${f##*/}.stale.$o$$.$n
+        if mv "$f" "$s" 2> /dev/null; then
+            q=$(lockpid "$s")
+            if [ "$q" = "$p" ]; then
+                if ! rootdir "$s"; then
+                    mv "$s" "$t/${f##*/}.foreign.$o$$.s" 2> /dev/null
+                    say "stale lock ${f#"$r"} is not owned by root, moved aside"
+                    return 1
+                fi
+                rm -rf "${s:?}"
+                case $p in
+                    '' | *[!0-9]*) say "stale card writer lock ${f#"$r"} of no pid removed" ;;
+                    *) say "stale card writer lock ${f#"$r"} of $p removed" ;;
+                esac
+                return 4
+            fi
+            [ -e "$f" ] || mv "$s" "$f"
+        fi
+    fi
+    return 2
+}
+
 lock() {
-    local i=0 p q s
+    local i=0 n=0 p rc
     [ $locked = 0 ] || return 0
     while :; do
+        n=$((n + 1))
         gate || return 1
-        lock_clear "$lk" || { ungate; return 1; }
-        if mkdir "$lk" 2> /dev/null; then
-            if echo $$ > "$lk/pid.$$" && mv -f "$lk/pid.$$" "$lk/pid"; then
+        take "$lk" '' "$n"
+        rc=$?
+        if [ $rc = 0 ]; then
+            take "$lko" old. "$n"
+            rc=$?
+            [ $rc = 0 ] || rm -rf "${lk:?}"
+        fi
+        case $rc in
+            0)
                 locked=1
                 ungate
                 sweep
                 return 0
-            fi
-            rm -rf "${lk:?}"
-            ungate
-            say "card writer lock not written"
-            return 1
-        fi
-        if ! rootdir "$lk"; then
-            ungate
-            i=$((i + 1))
-            [ $i -lt "$wait_s" ] || { say "card writer lock not owned by root"; return 1; }
-            continue
-        fi
-        p=$(lockpid "$lk")
-        if [ -z "$p" ] && [ -z "$(find "$lk" -maxdepth 0 -mmin +1 2> /dev/null)" ]; then
-            [ -z "$(find "$lk" -maxdepth 0 -mmin -0 2> /dev/null)" ] || touch -c "$lk" 2> /dev/null
-        elif ! live "$p"; then
-            s=$t/${lk##*/}.stale.$$.$i
-            if mv "$lk" "$s" 2> /dev/null; then
-                q=$(lockpid "$s")
-                if [ "$q" = "$p" ]; then
-                    if ! rootdir "$s"; then
-                        mv "$s" "$t/${lk##*/}.foreign.$$.s" 2> /dev/null
-                        ungate
-                        say "stale lock ${lk##*/} is not owned by root, moved aside"
-                        return 1
-                    fi
-                    rm -rf "${s:?}"
-                    case $p in
-                        '' | *[!0-9]*) say "stale card writer lock of no pid removed" ;;
-                        *) say "stale card writer lock of $p removed" ;;
-                    esac
-                    continue
-                fi
-                [ -e "$lk" ] || mv "$s" "$lk"
-            fi
-        fi
+                ;;
+            1)
+                ungate
+                return 1
+                ;;
+            3)
+                ungate
+                i=$((i + 1))
+                [ $i -lt "$wait_s" ] || { say "card writer lock not owned by root"; return 1; }
+                continue
+                ;;
+            4) continue ;;
+        esac
         ungate
         if [ $i -ge "$wait_s" ] || { [ -n "$dl" ] && [ "$(up_s)" -ge "$dl" ]; }; then
             say "card writer lock held by ${p:-no pid}"
@@ -1968,7 +1995,7 @@ cmd_logs() {
 }
 
 unit_light() {
-    local x m l
+    local x m l y s f
     m=$(mount_opts "$c")
     case ,$m, in
         *,rw,*) echo "card rw" ;;
@@ -2010,15 +2037,21 @@ unit_light() {
         echo "marker none"
     fi
     x=
+    y=
+    s=none
     ! rootdir "$lk" || x=$(lockpid "$lk")
-    if [ ! -e "$lk" ] && [ ! -L "$lk" ]; then
-        echo "cardlock none"
-    elif ! rootdir "$lk"; then
-        echo "cardlock foreign"
-    elif live "$x"; then
+    ! rootdir "$lko" || y=$(lockpid "$lko")
+    for f in "$lk" "$lko"; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        rootdir "$f" || s=foreign
+        [ $s = foreign ] || s=stale
+    done
+    if live "$x"; then
         echo "cardlock $x"
+    elif live "$y"; then
+        echo "cardlock $y"
     else
-        echo "cardlock stale"
+        echo "cardlock $s"
     fi
 }
 

@@ -3076,6 +3076,46 @@ card_rec() {
     bleft=$l
 }
 
+card_told_save() {
+    local f=$d/sd.close l= a x b=
+    rm -f "$d"/sd.close.*.tmp
+    [ -f "$f" ] || return 0
+    read -r l 2> /dev/null < "$f"
+    a=${l%% *}
+    [ "$a" != told ] || return 0
+    x=${l#"$a"}
+    x=${x# }
+    read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
+    if [ -n "$b" ] && [ "$a" = "$b" ]; then
+        cardrec_drop "$d" "$b"
+        case $? in
+            0) say "card close record of this boot dropped at the start" ;;
+            2) say "card close record removed, /data not synced" ;;
+            *) say "card close record not dropped from $f" ;;
+        esac
+        return 0
+    fi
+    case $a in
+        none) tell "card close record of boot $a: $x" ;;
+        ????????-????-????-????-????????????)
+            case $a in
+                *[!0-9a-f-]*) tell "card close record of an unknown boot: $l" ;;
+                *) tell "card close record of boot $a: $x" ;;
+            esac
+            ;;
+        *) tell "card close record of an unknown boot: $l" ;;
+    esac
+    cardrec_put "$d" "$1" "told $l" || say "card close record not marked told"
+}
+
+card_told() {
+    local h=$hung l=$bleft
+    crecn=$((crecn + 1))
+    bounded_for 5 card_told_save "$$.$crecn"
+    hung=$h
+    bleft=$l
+}
+
 card_said() {
     local h=
     case $2 in
@@ -3703,6 +3743,7 @@ launch() {
     dlm_stop
     [ $fam = mt8590 ] && [ -z "$r" ] && { gadget_mt; data_mt; }
     data_here
+    card_told
     { [ -e "$t/funeos.touchoff" ] || [ $orphan = 1 ]; } && touch_pair
     wd_open
     rkey $b1

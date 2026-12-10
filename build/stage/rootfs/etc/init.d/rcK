@@ -4,6 +4,8 @@ r=${FUNEOS_ROOT:-}
 t=$r/tmp/funeos
 left=
 gone=
+cout=
+ckill=
 . "$r/usr/libexec/funeos-bounded.sh"
 
 say() {
@@ -25,10 +27,11 @@ bnd() {
 
 card() {
     local m=$r/mnt/sd_0 i=0 h=$t/funeos.rck.held lp= p s n
-    grep -q "^[^ ]* $m " "$r/proc/mounts" 2> /dev/null || { say "card not mounted"; return 0; }
+    grep -q "^[^ ]* $m " "$r/proc/mounts" 2> /dev/null || { cout="card not mounted"; say "$cout"; return 0; }
     until bnd 5 "$r/bin/umount" "$m"; do
         if [ -n "$gone" ]; then
-            say "card unmounted from the tree, its fs shutdown left running"
+            cout="card unmounted from the tree, its fs shutdown left running"
+            say "$cout"
             return 0
         fi
         i=$((i + 1))
@@ -40,21 +43,26 @@ card() {
                 [ -n "$p" ] && [ "$(card_start "$p" "$r/proc")" = "$s" ] && card_holds "$p" "$m" "$r/proc" || continue
                 say "card busy, killing $p:$n"
                 kill -9 "$p" 2> /dev/null
+                ckill="$ckill${ckill:+ }$p:$n"
             done 2> /dev/null < "$h"
             rm -f "$h"
+            ckill=${ckill:-none}
+            [ -z "$gone" ] || ckill="$ckill, scan left running after 5 s"
         elif [ $i -ge 25 ]; then
             if bnd 10 "$r/bin/umount" -r "$m"; then
-                say "card busy, remounted read only"
+                cout="card busy, remounted read only"
             elif [ -n "$gone" ]; then
-                say "card read only remount left running after 10 s"
+                cout="card read only remount left running after 10 s"
             else
-                say "card busy, left mounted"
+                cout="card busy, left mounted"
             fi
+            say "$cout"
             return 0
         fi
         sleep 0.2
     done
-    say "card unmounted"
+    cout="card unmounted"
+    say "$cout"
 }
 
 refill() {
@@ -173,6 +181,25 @@ touch_off
 down_mark
 bnd 10 sync || [ -z "$gone" ] || say "sync left running after 10 s"
 card
+b=
+read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
+case $cout in
+    "card not mounted" | "card unmounted")
+        if [ "$cout" = "card unmounted" ] || [ -z "$left" ]; then
+            bnd 5 cardrec_drop "$r/data/funeos" "${b:-none}"
+            case $? in
+                0) ;;
+                2) say "card close record removed, /data not synced" ;;
+                *) say "card close record not dropped" ;;
+            esac
+        fi
+        ;;
+    *)
+        bnd 5 cardrec_put "$r/data/funeos" "rck.$$" \
+            "$(cardrec_line rck "the shutdown end" "$cout${ckill:+, killed at try 10: $ckill}")" ||
+            say "card close record not written"
+        ;;
+esac
 for m in /data /vendor; do
     grep -q "^[^ ]* $r$m " "$r/proc/mounts" 2> /dev/null || continue
     bnd 10 "$r/bin/umount" -r "$r$m" || [ -z "$gone" ] || say "$m read only remount left running after 10 s"

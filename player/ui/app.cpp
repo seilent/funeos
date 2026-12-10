@@ -574,6 +574,7 @@ App::App(Fonts& fonts, TileCache& tiles)
     np_rest_src_.np = &np_;
     pivot_src_.app = this;
     rest_src_.app = this;
+    nav_src_.app = this;
     sys_src_.app = this;
     home_src_.app = this;
 #ifdef FD_GL
@@ -32965,6 +32966,8 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
     if constexpr (board::kReader)
         if (layer_in(LayerBlock::Read, id))
             return &app.read_src_;
+    if (layer_in(LayerBlock::Nav, id))
+        return &app.nav_src_;
     return layer_in(LayerBlock::Saver, id) || layer_in(LayerBlock::Mv, id) ? &app.saver_src_ : nullptr;
 }
 
@@ -54838,6 +54841,160 @@ Rect App::nav_tail(Presenter& p, Rect d, int64_t now, bool was)
     nav_paint(c, top(), l, 0);
     nav_drawn_ = l;
     return d.unite(band);
+}
+
+void App::nav_note(uint16_t layer, int64_t at)
+{
+    size_t i = (size_t)(layer - kNavBand);
+    bool strip = layer == kNavStrip;
+    NavRec n;
+    n.page = strip ? PageId::Np : top();
+    fx a[NavBar::kSlots];
+    nav_alpha(at, a);
+    for (int s = 0; s < NavBar::kSlots; s++) {
+        n.look.alpha[s] = a[s];
+        n.look.lit[s] = nav_.press.lit(s, at);
+    }
+    n.look.custom = nav_custom();
+    n.look.y = 0;
+    n.look.ppu = ppu();
+    n.fade = strip ? alpha256(strip_.fade(at)) : 256;
+    uint64_t shared = 1469598103934665603ull;
+    for (uint64_t v : {(uint64_t)accent(ui_scheme()), (uint64_t)accent_off(), (uint64_t)scheme_gen(),
+                       (uint64_t)palette(ui_scheme()).bg, (uint64_t)nav_.order(), (uint64_t)n.look.ppu})
+        shared = (shared ^ v) * 1099511628211ull;
+    n.shared = shared;
+    uint64_t flat = shared;
+    for (uint64_t v : {(uint64_t)page_gradient(n.page), (uint64_t)prefs().nav_button, (uint64_t)n.page,
+                       (uint64_t)layer})
+        flat = (flat ^ v) * 1099511628211ull;
+    n.flat = flat;
+    uint64_t h = flat;
+    for (uint64_t v : {hash64(n.look.custom), (uint64_t)n.fade})
+        h = (h ^ v) * 1099511628211ull;
+    for (int s = 0; s < NavBar::kSlots; s++)
+        for (uint64_t v : {(uint64_t)alpha256(n.look.alpha[s]), (uint64_t)n.look.lit[s]})
+            h = (h ^ v) * 1099511628211ull;
+    n.ver = (uint32_t)(h ^ h >> 32);
+    n.ver = n.ver ? n.ver : 1;
+    NavRec& c = nav_cur_[i];
+    if (n.ver == c.ver)
+        return;
+    if (c.ver) {
+        Rect parts[NavBar::kSlots];
+        int np = 0;
+        bool whole = c.flat != n.flat;
+        bool glyph = strcmp(c.look.custom, n.look.custom) != 0, fade = c.fade != n.fade;
+        for (int s = 0; s < NavBar::kSlots && !whole; s++) {
+            bool moved = alpha256(c.look.alpha[s]) != alpha256(n.look.alpha[s]) || c.look.lit[s] != n.look.lit[s];
+            bool shown = alpha256(c.look.alpha[s]) > 0 || alpha256(n.look.alpha[s]) > 0;
+            bool custom = glyph && s == NavBar::Custom;
+            if (!moved && !custom && !(fade && shown))
+                continue;
+            Rect b = nav_slot_box(s, n.look, strip);
+            if (custom)
+                b = b.unite(nav_slot_box(s, c.look, strip));
+            parts[np++] = b;
+        }
+        if (whole)
+            nav_log_[i].add(c.ver, n.ver, NavBar::band());
+        else
+            nav_log_[i].add(c.ver, n.ver, parts, np);
+    } else {
+        nav_log_[i].clear();
+    }
+    nav_prev_[i] = c;
+    c = n;
+}
+
+Rect App::nav_slot_box(int slot, const NavBar::Look& l, bool rings)
+{
+    int gs = px(tok::navGlyph), cy = px(NavBar::top() + tok::navH / 2);
+    nav_.set_rings(rings);
+    int cx = px(nav_.center(slot));
+    nav_.set_rings(false);
+    const char* names[2] = {slot == NavBar::Back ? "back" : slot == NavBar::Home ? "home" : l.custom, nullptr};
+    if (slot == NavBar::Custom && strcmp(names[0], "search") == 0) {
+        names[0] = "searchRing";
+        names[1] = "searchHandle";
+    }
+    Rect box;
+    for (const char* name : names) {
+        if (!name)
+            continue;
+        const Coverage& cv = glyphs_.glow(name, gs, px(tok::pressGlowDilate), px(tok::pressGlow));
+        box = box.unite(Rect{cx - cv.w / 2, cy - cv.h / 2, cx - cv.w / 2 + cv.w, cy - cv.h / 2 + cv.h});
+    }
+    return box.intersect(NavBar::band());
+}
+
+void App::nav_ops(Frame& f, uint16_t layer, int64_t at)
+{
+    if (layer == kNavStrip && (strip_.eased(at) <= 0 || strip_.fade(at) <= 0))
+        return;
+    nav_note(layer, at);
+    const NavRec& r = nav_cur_[layer - kNavBand];
+    int y = layer == kNavStrip ? strip_offset(at) : 0;
+    Rect band = NavBar::band();
+    if (layer == kNavStrip)
+        if (Op* o = f.add(OpKind::Fill, (uint16_t)(op_ids(OpFamily::Nav).first + 1))) {
+            o->rgb = tok::color_black;
+            o->src = Rect{0, band.y0 + y, kPortraitW, kPortraitH + y};
+            o->a = alpha256(fx_mul(strip_.fade(at), tok::scrim_overlay_alpha));
+        }
+    if (Op* o = f.add(OpKind::Quad, op_ids(OpFamily::Nav).first)) {
+        o->layer = layer;
+        o->src = band;
+        o->xf = Xform::at(0, fx_int(y));
+        o->a = 256;
+        o->version = r.ver;
+    }
+}
+
+bool App::NavSrc::extent(uint16_t id, PaintedExt& e) const
+{
+    if (!layer_in(LayerBlock::Nav, id))
+        return false;
+    const NavRec& r = app->nav_cur_[id - kNavBand];
+    if (!r.ver)
+        return false;
+    e.r = NavBar::band();
+    e.version = r.ver;
+    e.gen = 1;
+    e.keyed = id != kNavBand;
+    e.bind = PaintedBind::Twin;
+    return true;
+}
+
+bool App::NavSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
+{
+    return layer_in(LayerBlock::Nav, id) && app->nav_log_[id - kNavBand].span(v0, v1, r);
+}
+
+int App::NavSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const
+{
+    return layer_in(LayerBlock::Nav, id) ? app->nav_log_[id - kNavBand].bands(v0, v1, out, cap) : -1;
+}
+
+Painted App::NavSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const
+{
+    if (!layer_in(LayerBlock::Nav, id))
+        return Painted::Gone;
+    size_t i = (size_t)(id - kNavBand);
+    const NavRec& r = app->nav_cur_[i].ver == v ? app->nav_cur_[i] : app->nav_prev_[i];
+    if (ox || a < 256 || !r.ver || r.ver != v || r.shared != app->nav_cur_[i].shared)
+        return Painted::Gone;
+    app->nav_.set_rings(false);
+    if (id == kNavBand) {
+        app->nav_paint(c, r.page, r.look, oy);
+        return Painted::Done;
+    }
+    NavBar::Look at = r.look;
+    at.y += oy;
+    app->nav_.set_rings(id == kNavStrip);
+    app->nav_.draw(c, app->glyphs_, at, r.fade);
+    app->nav_.set_rings(false);
+    return Painted::Done;
 }
 
 int App::strip_offset(int64_t now) const { return fx_round(to_px(fx_mul(tok::navH, kOne - strip_.eased(now)))); }

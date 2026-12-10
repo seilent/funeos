@@ -216,6 +216,7 @@ enum class OpFamily : uint8_t {
     MoveChrome,
     MoveHome,
     Style,
+    Nav,
     Count
 };
 
@@ -232,13 +233,14 @@ inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},   {16, 64}, {1, 
                                                        {160, 4},  {164, 16}, {180, 92}, {252, Frame::kOps},
                                                        {252 + Frame::kOps, 1}, {253 + Frame::kOps, 5},
                                                        {258 + Frame::kOps, 2 * (Chrome::kMaxLabels + 2)},
-                                                       {294 + Frame::kOps, 21}, {315 + Frame::kOps, Frame::kOps}};
+                                                       {294 + Frame::kOps, 21}, {315 + Frame::kOps, Frame::kOps},
+                                                       {315 + 2 * Frame::kOps, 2}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
-                                        OpFamily::Adjust};
+                                        OpFamily::Adjust, OpFamily::Nav};
 inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands, OpFamily::MoveLeaveBands,
                                         OpFamily::Np,       OpFamily::Overlay,   OpFamily::Hud,
                                         OpFamily::MoveRows, OpFamily::Adjust,    OpFamily::NpParts,
-                                        OpFamily::MoveHead, OpFamily::MoveChrome, OpFamily::MoveHome};
+                                        OpFamily::MoveHead, OpFamily::MoveChrome, OpFamily::MoveHome, OpFamily::Nav};
 inline constexpr OpFamily kMvOps[] = {OpFamily::Np, OpFamily::Mv};
 inline constexpr OpFamily kVolMvOps[] = {OpFamily::Np, OpFamily::Mv, OpFamily::Hud};
 inline constexpr OpFamily kStyleOps[] = {OpFamily::Style};
@@ -284,6 +286,7 @@ enum class LayerBlock : uint8_t {
     Lock,
     Style,
     Read,
+    Nav,
     Count
 };
 
@@ -292,7 +295,7 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
                                                             {80, 16},  {96, 16},  {112, 16}, {298, 15},
                                                             {382, 42}, {180, 8},  {188, 3},  {347, 2},
                                                             {274, 11}, {285, 8},  {293, 4},  {349, 12},
-                                                            {kReadPage0, kReadPages}};
+                                                            {kReadPage0, kReadPages}, {364, 3}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -347,6 +350,9 @@ template <class P, class = void> inline constexpr bool kRestFramed = false;
 template <class P> inline constexpr bool kRestFramed<P, std::void_t<decltype(P::kRestFrame)>> = P::kRestFrame;
 template <class P, class = void> inline constexpr bool kRestSynced = false;
 template <class P> inline constexpr bool kRestSynced<P, std::void_t<decltype(P::kRestSync)>> = P::kRestSync;
+static_assert(layer_ids(LayerBlock::Nav).first == kNavBand && layer_ids(LayerBlock::Nav).count == 3 &&
+                  kNavGlyphs == kNavBand + 1 && kNavStrip == kNavBand + 2,
+              "the nav band layers are the Nav block");
 static_assert(layer_in(LayerBlock::Sys, kSysHead) && layer_in(LayerBlock::Sys, kSysLogo + 1) &&
                   layer_in(LayerBlock::Sys, kSysGround),
               "the system screen layers sit in the Sys block");
@@ -3760,6 +3766,9 @@ private:
     void nav_settle(int64_t now);
     NavBar::Look nav_glyphs(int64_t now, int y);
     void nav_paint(Canvas& c, PageId id, const NavBar::Look& l, int oy);
+    void nav_note(uint16_t layer, int64_t at);
+    void nav_ops(Frame& f, uint16_t layer, int64_t at);
+    Rect nav_slot_box(int slot, const NavBar::Look& l, bool rings);
     void np_leave_nav(PageId id, const NavBar::Look& l);
     void nav_rest_look(NavBar::Look& l, PageId id) const;
     void np_t8_nav();
@@ -5011,6 +5020,15 @@ private:
     NavBar nav_;
     NavStrip strip_;
     NavBar::Look nav_drawn_;
+    struct NavRec {
+        uint32_t ver = 0;
+        PageId page = PageId::Hub;
+        uint64_t flat = 0, shared = 0;
+        NavBar::Look look;
+        int fade = 256;
+    };
+    NavRec nav_cur_[3], nav_prev_[3];
+    DamageLog nav_log_[3];
     Tween nav_fade_[NavBar::kSlots];
     const char* nav_glyph_ = nullptr;
     unsigned nav_leave_ = 0, nav_set_drawn_ = 0;
@@ -5952,6 +5970,14 @@ private:
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
     };
     RestSrc rest_src_;
+    struct NavSrc : FrameSources {
+        App* app = nullptr;
+        bool extent(uint16_t id, PaintedExt& e) const override;
+        bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
+        int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override;
+        Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
+    };
+    NavSrc nav_src_;
     DamageLog rest_log_;
     uint32_t rest_ver_ = 1, rest_shown_ = 0, rest_gen_ = 0, rest_gens_ = 0;
     PageId rest_id_ = PageId::Np;

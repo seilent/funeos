@@ -299,7 +299,7 @@ bool walk_tree(Adb& a, const std::string& root, std::vector<DeviceFile>& out, st
         auto it = sp == std::string::npos ? at.end() : at.find(one_slash(l.substr(sp + 1)));
         if (it == at.end() || sp == 0 || l.find_first_not_of("0123456789") != sp || !fb_number(l.substr(0, sp), n) ||
             n >= kFileMax || (n & 0xffffffffull) != out[it->second].size) {
-            why = "the size of a large file does not read ('" + l + "')";
+            why = "the size of a large file does not read ('" + journal_shown(l) + "')";
             return false;
         }
         out[it->second].size = n;

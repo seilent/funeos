@@ -354,7 +354,7 @@ size_t CpuBackend::lock_saver_code()
         return n;
     int e = errno;
     munlock(__saverstart_start, n);
-    fprintf(stderr, "funeos: saver start text lock failed: %s\n", strerror(e));
+    fprintf(stderr, "funeos: motion text lock failed: %s\n", strerror(e));
     return 0;
 }
 

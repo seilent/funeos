@@ -347,6 +347,7 @@ bool balance_parse(const std::string& s, int& halves)
 
 constexpr HomeLay kHome = home_lay();
 
+[[gnu::section(".saverstart.item_baseline")]]
 fx item_baseline(int i) { return kHome.first + i * kHome.pitch; }
 
 constexpr bool kPanFront = board::kMipPan && std::is_same_v<LiveF, X888>;
@@ -545,7 +546,7 @@ void App::start(int64_t now)
     last_input_ = now;
     input_by_ = "start";
     if (size_t n = backend_.lock_saver_code())
-        log_info("funeos: saver start text locked, %zu KiB\n", n >> 10);
+        log_info("funeos: motion text locked, %zu KiB\n", n >> 10);
     if constexpr (!board::kMoveMaskResident)
         content_mask_drop();
     fonts_.input();
@@ -741,12 +742,15 @@ void App::qp_dirty()
     front_dirty_ = true;
 }
 
+[[gnu::section(".saverstart.peek_alpha")]]
 fx App::peek_alpha(int64_t now) const { return fx_mul(kHome.peek_alpha, peek_enter_.at(now)); }
 
 void App::knob_focus(int64_t now, bool on) { knob_at_ = on ? now : -1; }
 
+[[gnu::section(".saverstart.ring_level")]]
 fx App::ring_level() const { return np_track() || home_press_.held() ? tok::alpha_full : tok::alpha_mid; }
 
+[[gnu::section(".saverstart.ring_alpha")]]
 int App::ring_alpha(int64_t now) const { return alpha256(fx_mul(ring_level(), peek_enter_.at(now))); }
 
 namespace {
@@ -766,6 +770,7 @@ FwImage upt_image(const UptInfo& u)
     return m;
 }
 
+[[gnu::section(".saverstart.home_ring_rect")]]
 Rect home_ring_rect(int view, bool halo = true)
 {
     Scope scope(Fit::Std, "home");
@@ -774,6 +779,7 @@ Rect home_ring_rect(int view, bool halo = true)
     return Rect{cx - r, cy - r, cx + r, cy + r};
 }
 
+[[gnu::section(".saverstart.home_glow_reach")]]
 int home_glow_reach() { return px(tok::homeGlowDilate) + px(tok::homeGlow); }
 
 constexpr int kMissGlow = 8, kMissMark = kMissGlow + 2;
@@ -781,6 +787,7 @@ constexpr int kMissGlow = 8, kMissMark = kMissGlow + 2;
 static_assert(layer_ids(LayerBlock::HomeItems).count / 2 <= kMissGlow,
               "a missed glyph bit for each Home item below the glows' and the watermark's");
 
+[[gnu::section(".saverstart.ring_part_a")]]
 int ring_part_a(uint16_t id, fx lit, int a)
 {
     if (id == kLayerHomeRing)
@@ -933,6 +940,7 @@ void App::sprite_menu(const PanForm& f, Sprite& out)
     }
 }
 
+[[gnu::section(".saverstart.peek_mask")]]
 const uint8_t* App::peek_mask(LayerBuf& b)
 {
     return LiveF::pack(palette(ui_scheme()).bg) == LiveF::pack(tok::key_layer) ? nullptr : mask_of(b);
@@ -1068,6 +1076,7 @@ bool App::menu_held(int64_t now, int watermark_a)
     return true;
 }
 
+[[gnu::section(".saverstart.qp_terms")]]
 uint64_t App::qp_terms(uint64_t h) const
 {
     for (uint64_t v : {(uint64_t)pan_form_.qp, (uint64_t)(int64_t)pan_form_.sw, (uint64_t)(int64_t)accent_hue(),
@@ -1076,6 +1085,7 @@ uint64_t App::qp_terms(uint64_t h) const
     return h;
 }
 
+[[gnu::section(".saverstart.peek_stamp")]]
 uint64_t App::peek_stamp(int64_t now)
 {
     uint64_t h = stamp_off_ ? 0 : qp_.stamp(now, qp_.offset(), true, qp_rows());
@@ -1133,6 +1143,7 @@ uint64_t App::menu_sig(int64_t now, bool glows)
     return h ? h : 1;
 }
 
+[[gnu::section(".saverstart.peek_holds")]]
 bool App::peek_holds(int64_t now)
 {
     return peek_sig_ && !peek_run_.rows && !peek_sprite_.px.empty() && peek_stamp(now) == peek_sig_;
@@ -1143,6 +1154,7 @@ bool App::menu_holds(int64_t now)
     return menu_sig_ && !menu_run_.rows && !menu_sprite_.px.empty() && menu_sig(now) == menu_sig_;
 }
 
+[[gnu::section(".saverstart.qp_layer_render")]]
 void App::qp_layer_render(int64_t now, bool active, pos64 off, bool presses, Rect band)
 {
     Canvas c = layer_canvas(qp_layer());
@@ -1153,6 +1165,7 @@ void App::qp_layer_render(int64_t now, bool active, pos64 off, bool presses, Rec
     qp_.render_at(c, now, active, false, off, presses, qp_rows());
 }
 
+[[gnu::section(".saverstart.build_peek")]]
 void App::build_peek(int64_t now, LayerBuf& l, const char* site)
 {
     int64_t a = prof::mono_ns();
@@ -1216,6 +1229,7 @@ void App::move_peek(int64_t now)
     }
 }
 
+[[gnu::section(".saverstart.peek_live")]]
 void App::peek_live(int64_t now)
 {
     if (qp_front_ || !prefs().quickplay || !peek_stale_ ||
@@ -1293,11 +1307,13 @@ bool App::sprite_room(int64_t cost, int bands, bool whole) const
     return cost > 0 ? cost <= left : left > 0;
 }
 
+[[gnu::section(".saverstart.peek_home_next")]]
 bool App::peek_home_next() const
 {
     return stack_.empty() || (stack_.size() == 1 && stack_[0].id == PageId::Np);
 }
 
+[[gnu::section(".saverstart.peek_t8")]]
 bool App::peek_t8() const
 {
     return phase_ == Phase::NpExit && move_.live() && move_.kind() == MoveKind::T8 && mv_.to_home && !qp_front_ &&
@@ -1395,6 +1411,7 @@ const char* App::peek_whole(int64_t now)
     return nullptr;
 }
 
+[[gnu::section(".saverstart.peek_slices")]]
 void App::peek_slices(int64_t now, bool all)
 {
     if constexpr (board::kMipPan) {
@@ -1499,6 +1516,7 @@ void App::peek_slices(int64_t now, bool all)
     }
 }
 
+[[gnu::section(".saverstart.peek_shown")]]
 void App::peek_shown(pos64 off)
 {
     peek_off_ = off;
@@ -1925,6 +1943,7 @@ bool App::ring_current(Rect rr, bool lit) const
            rr.y1 == ring_at_.y1;
 }
 
+[[gnu::section(".saverstart.pan_qp")]]
 Rect App::pan_qp() const
 {
 #ifdef FD_GL
@@ -2570,6 +2589,7 @@ const uint8_t* App::qp_mask() { return qp_back() ? mask_of(qp_layer()) : nullptr
 
 const uint8_t* App::shot_qp_mask() { return qp_back() ? mask_of(qp_layer()) : nullptr; }
 
+[[gnu::section(".saverstart.watermark_rect")]]
 Rect App::watermark_rect() const
 {
     Scope scope(Fit::Std, "home");
@@ -2605,6 +2625,7 @@ Rect App::pan_watermark(fx t)
     return wr;
 }
 
+[[gnu::section(".saverstart.level_start")]]
 void App::level_start(MipLevel& lv, Rect src, bool coverage, uint32_t key, int& done)
 {
     if constexpr (board::kMipPan) {
@@ -2619,6 +2640,7 @@ void App::level_start(MipLevel& lv, Rect src, bool coverage, uint32_t key, int& 
     }
 }
 
+[[gnu::section(".saverstart.level_bands")]]
 bool App::level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* m, uint32_t key, MipBlocks* b0,
                       bool all, int bands)
 {
@@ -2871,6 +2893,7 @@ void App::menu_warm(int64_t now)
     menu_tried_ = layer1_gen_;
 }
 
+[[gnu::section(".saverstart.stale_tag")]]
 const char* App::stale_tag(const char* why) const { return why && std::strcmp(why, "stale") == 0 ? stale_by_ : ""; }
 
 bool App::shot_warm_fit() const { return (wbands_.blocked & kWarmFit) != 0; }
@@ -5686,6 +5709,7 @@ void App::move_focus(int to, int64_t now, bool animate)
     }
 }
 
+[[gnu::section(".saverstart.home_view_px")]]
 int App::home_view_px() const
 {
     Scope scope(Fit::Std, "home");
@@ -5697,6 +5721,7 @@ pos64 App::home_view() const
     return (pos64)kHome.mark_y - tok::homeWatermarkGap - kHome.first + kHome.pitch;
 }
 
+[[gnu::section(".saverstart.watermark_baseline")]]
 fx App::watermark_baseline() const
 {
     return std::max(kHome.mark_y, item_baseline((int)items_.size() - 1) + tok::homeWatermarkGap);
@@ -30380,11 +30405,13 @@ void App::item_measure(Item& it)
     item_versions();
 }
 
+[[gnu::section(".saverstart.item_sub_drop")]]
 int App::item_sub_drop(const Item& it) const
 {
     return px(it.drop + fx_mul(tok::capHeight, role::homeSubtitle.size));
 }
 
+[[gnu::section(".saverstart.item_rect")]]
 Rect App::item_rect(const Item& it, int x64, int base) const
 {
     Scope scope(Fit::Std, "home");
@@ -30396,6 +30423,7 @@ Rect App::item_rect(const Item& it, int x64, int base) const
     return Rect{x, base - fonts_.ascent(ip) - reach, x + w, sub_base + fonts_.descent(sp)}.grow(3);
 }
 
+[[gnu::section(".saverstart.home_recs")]]
 void App::home_recs(int64_t now, std::vector<Rec>& recs)
 {
     Scope scope(Fit::Std, "home");
@@ -30415,6 +30443,7 @@ void App::home_recs(int64_t now, std::vector<Rec>& recs)
     }
 }
 
+[[gnu::section(".saverstart.draw_home_ring")]]
 void App::draw_home_ring(Canvas& c, int a, fx lit, int ox, int oy)
 {
     if (lit > 0)
@@ -30423,6 +30452,7 @@ void App::draw_home_ring(Canvas& c, int a, fx lit, int ox, int oy)
     draw_home_ring_part(c, kLayerHomeRing, a, ox, oy);
 }
 
+[[gnu::section(".saverstart.draw_home_ring_part")]]
 void App::draw_home_ring_part(Canvas& c, uint16_t id, int a, int ox, int oy)
 {
     Scope scope(Fit::Std, "home");
@@ -30440,6 +30470,7 @@ void App::draw_home_ring_part(Canvas& c, uint16_t id, int a, int ox, int oy)
 
 namespace {
 
+[[gnu::section(".saverstart.home_peek_rect")]]
 bool home_peek_rect(Rect panel, Rect sprite, Rect& r)
 {
     bool land = landscape();
@@ -30449,6 +30480,7 @@ bool home_peek_rect(Rect panel, Rect sprite, Rect& r)
 
 }
 
+[[gnu::section(".saverstart.draw_home_peek")]]
 void App::draw_home_peek(Canvas& c, int64_t now, int pa, int ox, int oy)
 {
     if (!prefs().quickplay)
@@ -30470,11 +30502,13 @@ void App::draw_home_peek(Canvas& c, int64_t now, int pa, int ox, int oy)
     c.set_clip(dmg);
 }
 
+[[gnu::section(".saverstart.draw_home_mark")]]
 bool App::draw_home_mark(Canvas& c, int x64, int base, int a)
 {
     return fonts_.draw(c, role::watermark.style(), kOsName, x64, base, kWhite, a);
 }
 
+[[gnu::section(".saverstart.draw_home_item")]]
 bool App::draw_home_item(Canvas& c, size_t i, int part, int x64, int base, int a)
 {
     const Item& it = items_[i];
@@ -30484,11 +30518,13 @@ bool App::draw_home_item(Canvas& c, size_t i, int part, int x64, int base, int a
     return fonts_.draw(c, role::homeItem.style(), it.name, x64, base, kWhite, a);
 }
 
+[[gnu::section(".saverstart.draw_home_glow")]]
 bool App::draw_home_glow(Canvas& c, PressGlow& g, size_t i, int x64, int base, Rect r, int a)
 {
     return a < 0 || g.paint(c, fonts_, {{role::homeItem.style(), items_[i].name, x64, base}}, r, {}, a);
 }
 
+[[gnu::section(".saverstart.render_home")]]
 void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, bool peek, int watermark_a, int64_t press_at,
                       int peek_a, bool ground, int ring_a, Rect walk, int64_t ring_at)
 {
@@ -32262,6 +32298,7 @@ void App::home_scratch(int64_t now)
     home_seq_ = frame_seq_;
 }
 
+[[gnu::section(".saverstart.home_held")]]
 const char* App::home_held(const std::vector<Rec>& recs, Rect* rs, int& n, int cap)
 {
     Scope scope(Fit::Std, "home");
@@ -32304,6 +32341,7 @@ const char* App::home_held(const std::vector<Rec>& recs, Rect* rs, int& n, int c
     return nullptr;
 }
 
+[[gnu::section(".saverstart.home_snap")]]
 bool App::home_snap(Canvas& c, int64_t now, const std::vector<Rec>& recs)
 {
     Scope scope(Fit::Std, "home");
@@ -38252,6 +38290,7 @@ void App::turn_home(int64_t at, Rect band)
     fonts_.begin_frame(kGlyphCap);
 }
 
+[[gnu::section(".saverstart.turn_sub_bands")]]
 void App::turn_sub_bands(int64_t at)
 {
     MoveCtx& m = mv_;
@@ -40703,6 +40742,7 @@ bool App::np_art_step(Rect a, const std::function<void()>& band)
 #endif
 }
 
+[[gnu::section(".saverstart.band_begin")]]
 void App::band_begin(int kind)
 {
     band_kind_ = kind;
@@ -40710,6 +40750,7 @@ void App::band_begin(int kind)
     fonts_.set_band(true);
 }
 
+[[gnu::section(".saverstart.band_end")]]
 bool App::band_end()
 {
     fonts_.set_band(false);
@@ -41043,6 +41084,7 @@ int64_t App::np_out_area(int64_t at) const
     return area;
 }
 
+[[gnu::section(".saverstart.home_sub_row")]]
 Rect App::home_sub_row(const Rec& r, const Item& it)
 {
     Scope scope(Fit::Std, "home");
@@ -41051,6 +41093,7 @@ Rect App::home_sub_row(const Rec& r, const Item& it)
     return Rect{0, base - fonts_.ascent(ss.px), kPortraitW, base + fonts_.descent(ss.px)}.intersect(kScreen);
 }
 
+[[gnu::section(".saverstart.np_home_render")]]
 void App::np_home_render(Rect band)
 {
     int64_t t0 = move_.t0();

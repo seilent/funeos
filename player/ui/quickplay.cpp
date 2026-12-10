@@ -417,6 +417,7 @@ void Quickplay::cut_rows(std::vector<Rect>& out) const
         out.push_back(tile_rect(i, off));
 }
 
+[[gnu::section(".saverstart.qp_panel")]]
 Rect Quickplay::panel() const { return {0, 0, std_px(tok::qpW), kPortraitH}; }
 
 int Quickplay::border_reach() const
@@ -471,6 +472,7 @@ const std::vector<QpRec>& Quickplay::look_ahead(int64_t now, bool active, bool h
     return recs_;
 }
 
+[[gnu::section(".saverstart.render_at")]]
 void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses, int rows)
 {
     Scope scope(Fit::Kept, "qp");

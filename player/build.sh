@@ -1077,7 +1077,6 @@ compile() {
         [[ $s == gfx/stb.cpp ]] && extra=(-w)
         [[ $s == gfx/bidi.cpp ]] && extra=(-I"$fb_dir/lib")
         [[ $s == gfx/shape.cpp ]] && extra=(-I"$hb_dir/src")
-        [[ $s == gfx/font.cpp ]] && extra=(-ffunction-sections -fdata-sections)
         [[ $s == bt/* ]] && extra=(-Os)
         [[ $s == bt/core.cpp || $s == bt/conctl.cpp ]] && ((con)) && extra+=(-DFD_CON)
         [[ $s == con/proto.cpp ]] && extra=("${sflags[@]}" -I"$out/sig")
@@ -1093,6 +1092,8 @@ compile() {
         [[ $s == lib/seal.cpp || $s == link/webauth.cpp || $s == web/srv/http.cpp || $s == sys/avb.cpp ]] &&
             extra=("${mflags[@]}")
         [[ $s == tools/blitbench.cpp ]] && extra=(-I"$pixman_dir/pixman")
+        [[ ($s == ui/* || $s == gfx/*) && " ${rescue_lib[*]} " == *" $s "* ]] &&
+            extra+=(-ffunction-sections -fdata-sections)
         [[ ($s == ui/app.cpp || $s == app/main.cpp) &&
             ($dir == "$host" || $hooks == 1) ]] && extra+=(-DFD_WEB_HOOKS)
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"

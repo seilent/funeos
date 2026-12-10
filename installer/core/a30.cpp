@@ -1611,12 +1611,18 @@ Flow::Step Flow::a30_session(Mtk& m)
                            : fill(wrote ? kFolderSaveFailed : kA30SaveFailed, {unit, other}),
                     state_name());
     };
-    if (!a30_unit(&denied))
+    auto saved = [&] {
+        if (a30_unit(&denied))
+            return true;
+        io_.log.line("cannot write " + unit + (denied ? " (owner only refused)" : ""));
+        return kind_ == "a30-restore";
+    };
+    if (!saved())
         return unsaved();
     Step w;
     if (!a30_guard(m, w))
         return w;
-    if (!a30_unit(&denied))
+    if (!saved())
         return unsaved();
     if (kind_ == "a30-resume")
         return a30_resume(m);

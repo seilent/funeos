@@ -2,6 +2,8 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/random.h>
@@ -13,19 +15,52 @@ namespace fd {
 
 inline std::atomic<bool> g_random_ready{false};
 
+constexpr size_t kRandomSeed = 16;
+
 inline ssize_t urandom_fill(void* b, size_t n)
 {
     int fd;
     if (!g_random_ready.load(std::memory_order_acquire)) {
+        char t[16];
+        fd = open("/proc/sys/kernel/random/entropy_avail", O_RDONLY | O_CLOEXEC);
+        if (fd < 0)
+            return -1;
+        ssize_t r = read(fd, t, sizeof t - 1);
+        int e = errno;
+        close(fd);
+        if (r < 0) {
+            errno = e;
+            return -1;
+        }
+        t[r] = 0;
+        char* end;
+        errno = 0;
+        long bits = strtol(t, &end, 10);
+        if (errno || end == t || (*end && *end != '\n')) {
+            errno = EIO;
+            return -1;
+        }
+        if (bits < (long)kRandomSeed * 8) {
+            errno = EAGAIN;
+            return -1;
+        }
+        uint8_t s[kRandomSeed];
         fd = open("/dev/random", O_RDONLY | O_CLOEXEC | O_NONBLOCK);
         if (fd < 0)
             return -1;
-        pollfd p{fd, POLLIN, 0};
-        int ready = poll(&p, 1, 0);
-        int e = errno;
+        r = read(fd, s, sizeof s);
+        e = r < 0 ? errno : EAGAIN;
         close(fd);
-        if (ready != 1) {
-            errno = ready == 0 ? EAGAIN : e;
+        if (r == (ssize_t)sizeof s) {
+            fd = open("/dev/urandom", O_WRONLY | O_CLOEXEC);
+            r = fd < 0 ? -1 : write(fd, s, sizeof s);
+            e = r < 0 ? errno : EIO;
+            if (fd >= 0)
+                close(fd);
+        }
+        explicit_bzero(s, sizeof s);
+        if (r != (ssize_t)sizeof s) {
+            errno = e;
             return -1;
         }
         g_random_ready.store(true, std::memory_order_release);

@@ -1,0 +1,39 @@
+From: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+Date: Thu, 6 Aug 2020 11:17:14 -0700
+Subject: [PATCH] Bluetooth: MGMT: Fix not checking if BT_HS is enabled
+
+get_supported_settings lists High Speed only when CONFIG_BT_HS is built.
+The Set High Speed check sits in set_link_security, where 4.4.y put it,
+so Set Link Security answers Not Supported while CONFIG_BT_HS is off
+until 0084 moves the check to set_hs.
+
+CVE: none named by the source
+Upstream: b560a208cda0297fef6ff85bbfd58a8f0a52a543
+Taken from: linux-4.4.y 5abe9f99f5129bee5492072ff76b91ec4fad485b (v4.4.240)
+Dropped: none
+Changes: none, the hunks at this tree's line numbers
+---
+diff --git a/net/bluetooth/mgmt.c b/net/bluetooth/mgmt.c
+--- a/net/bluetooth/mgmt.c
++++ b/net/bluetooth/mgmt.c
+@@ -628,7 +628,8 @@ static u32 get_supported_settings(struct hci_dev *hdev)
+ 
+ 		if (lmp_ssp_capable(hdev)) {
+ 			settings |= MGMT_SETTING_SSP;
+-			settings |= MGMT_SETTING_HS;
++			if (IS_ENABLED(CONFIG_BT_HS))
++				settings |= MGMT_SETTING_HS;
+ 		}
+ 
+ 		if (lmp_sc_capable(hdev))
+@@ -2281,6 +2282,10 @@ static int set_link_security(struct sock *sk, struct hci_dev *hdev, void *data,
+ 
+ 	BT_DBG("request for %s", hdev->name);
+ 
++	if (!IS_ENABLED(CONFIG_BT_HS))
++		return mgmt_cmd_status(sk, hdev->id, MGMT_OP_SET_HS,
++				       MGMT_STATUS_NOT_SUPPORTED);
++
+ 	status = mgmt_bredr_support(hdev);
+ 	if (status)
+ 		return mgmt_cmd_status(sk, hdev->id, MGMT_OP_SET_LINK_SECURITY,

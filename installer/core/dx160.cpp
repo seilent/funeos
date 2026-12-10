@@ -1892,15 +1892,15 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
     st.dir = dx_.dir;
     st.list = "stock.sha256";
     wait_line(fill(kA30Checking, {st.dir}));
-    std::string why = dx_rehash(st, dx_.other ? names(kSmallParts) : names(kStockParts)), rows;
+    std::string why = dx_rehash(st, dx_.other ? names(kSmallParts) : names(kStockParts)), rows, list;
+    if (why.empty() && !read_file(path_join(st.dir, st.list), list))
+        why = "the " + st.list + " in that folder did not read";
     if (!why.empty()) {
         io_.log.line("dx160 the saved copy " + st.dir + ": " + why);
         return told(Outcome::Stopped, "rehash", fill(flow_wrote() ? kDX160SetBadCut : kA30SetBad, {st.dir, why}),
                     state_name());
     }
     uint64_t image = 0, room = part_len(kUserdata, rk.emmc());
-    std::string list;
-    read_file(path_join(st.dir, st.list), list);
     std::string image_sha = dx_.other ? "" : list_sha(list, "userdata.img", image);
     std::vector<std::pair<uint64_t, uint64_t>> windows;
     std::vector<std::string> wsha;

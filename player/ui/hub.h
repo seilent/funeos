@@ -100,7 +100,7 @@ public:
     static constexpr bool kRestFrame = true;
     static constexpr bool kRestSync = true;
 
-    Hub(Fonts& f, TileCache& t, GlyphCache& g, HubSet set = HubSet::Music);
+    Hub(Fonts& f, TileCache& t, GlyphCache& g, HubSet set = HubSet::Music, bool box = true);
     ~Hub();
     void start();
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now, std::shared_ptr<const Folders> f = nullptr);
@@ -373,11 +373,10 @@ private:
     std::vector<Rect> glow_holes_;
     ArtCells art_cells_;
     bool grid_pivot(int p) const { return p == album_pivot(); }
-    const char* grid_name() const
-    {
-        return set_ == HubSet::Search ? "search albums" : set_ == HubSet::Books ? "books" : "albums";
-    }
-    bool query_row(int r) const { return set_ == HubSet::Search && r == 0; }
+    const char* pane_name(int p) const;
+    bool boxed() const { return set_ == HubSet::Search && box_; }
+    bool query_row(int r) const { return boxed() && r == 0; }
+    int hit_rows(int p) const;
     bool grid_row(int r, bool grid) const { return grid && !query_row(r); }
     static bool thumbs_row(const Row& r, bool grid) { return !grid && r.kind == Row::Item && r.thumbs; }
     static bool grid_art(const Cell& c, bool ranked) { return ranked && !c.letter && c.album != kNone; }
@@ -391,6 +390,7 @@ private:
     TileCache& tiles_;
     GlyphCache& glyphs_;
     HubSet set_;
+    bool box_;
     std::shared_ptr<const SearchHits> hits_;
     std::string query_;
     uint64_t keep_[kPivots] = {};
@@ -417,6 +417,8 @@ private:
     std::vector<FolderLevel> levels_;
     void show_folder(uint32_t d, uint32_t focus, int64_t now, const FolderLevel* at = nullptr);
     std::unique_ptr<SectionModel> artist_model(std::shared_ptr<const SearchHits> h) const;
+    std::unique_ptr<SectionModel> wrap_query(std::unique_ptr<SectionModel> m) const;
+    void measure(const char* word);
     bool skip_label(int64_t now);
     bool on_label(int row) const;
     void build(int64_t now, const uint64_t* keys = nullptr);

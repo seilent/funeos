@@ -32,6 +32,8 @@ constexpr int kBandRank = 1 << 20;
 
 const char* kPivotNames[kPivots] = {"albums", "artists", "playlists", "songs", "genres", "folders"};
 const char* kSearchNames[kSearchPivots] = {"artists", "albums", "songs"};
+const char* kSearchPanes[2][kSearchPivots] = {{"searchhits artists", "searchhits albums", "searchhits songs"},
+                                              {"search artists", "search albums", "search songs"}};
 const char* kBookNames[kBookPivots] = {"books"};
 
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
@@ -635,8 +637,8 @@ private:
 
 }
 
-Hub::Hub(Fonts& f, TileCache& t, GlyphCache& g, HubSet set)
-    : fonts_(f), tiles_(t), glyphs_(g), set_(set), lift_ys_(2)
+Hub::Hub(Fonts& f, TileCache& t, GlyphCache& g, HubSet set, bool box)
+    : fonts_(f), tiles_(t), glyphs_(g), set_(set), box_(box), lift_ys_(2)
 {
     grow_runs(lift_runs_, 2);
     label_.reserve(kRunReserve);
@@ -645,12 +647,16 @@ Hub::Hub(Fonts& f, TileCache& t, GlyphCache& g, HubSet set)
 
 Hub::~Hub() = default;
 
-void Hub::start()
+void Hub::measure(const char* word)
 {
     const char** names = set_ == HubSet::Search ? kSearchNames : set_ == HubSet::Books ? kBookNames : kPivotNames;
-    chrome_.measure(fonts_, set_ == HubSet::Search ? "search" : set_ == HubSet::Books ? "books" : "music",
-                    std::vector<const char*>(names, names + pivots()));
+    chrome_.measure(fonts_, word, std::vector<const char*>(names, names + pivots()));
     chrome_.set_active(pivot_);
+}
+
+void Hub::start()
+{
+    measure(set_ == HubSet::Search ? "search" : set_ == HubSet::Books ? "books" : "music");
     if (!snap_)
         set_library(Snapshot::empty(), 0);
 }
@@ -694,7 +700,14 @@ std::unique_ptr<SectionModel> Hub::artist_model(std::shared_ptr<const SearchHits
 {
     if (!h)
         return std::make_unique<ArtistModel>(snap_, &lit_, list_);
-    return std::make_unique<QueryModel>(std::make_unique<ArtistModel>(snap_, &lit_, list_, std::move(h)), query_);
+    return wrap_query(std::make_unique<ArtistModel>(snap_, &lit_, list_, std::move(h)));
+}
+
+std::unique_ptr<SectionModel> Hub::wrap_query(std::unique_ptr<SectionModel> m) const
+{
+    if (!boxed())
+        return m;
+    return std::make_unique<QueryModel>(std::move(m), query_);
 }
 
 void Hub::set_artists(std::shared_ptr<const AlbumArtistList> l, int64_t now, bool rebuild)
@@ -723,8 +736,8 @@ void Hub::build(int64_t now, const uint64_t* keys)
     if (set_ == HubSet::Search) {
         std::shared_ptr<const SearchHits> h = hits_ ? hits_ : std::make_shared<const SearchHits>();
         next[kSearchArtistPivot] = artist_model(h);
-        next[kSearchAlbumPivot] = std::make_unique<QueryModel>(std::make_unique<AlbumModel>(snap_, &lit_, h), query_);
-        next[kSearchSongPivot] = std::make_unique<QueryModel>(std::make_unique<SongModel>(snap_, playing_, h), query_);
+        next[kSearchAlbumPivot] = wrap_query(std::make_unique<AlbumModel>(snap_, &lit_, h));
+        next[kSearchSongPivot] = wrap_query(std::make_unique<SongModel>(snap_, playing_, h));
     } else if (set_ == HubSet::Books) {
         next[kAlbumPivot] = std::make_unique<AlbumModel>(snap_, &lit_, nullptr, true);
     } else {
@@ -752,7 +765,7 @@ void Hub::build(int64_t now, const uint64_t* keys)
             panes_[i].box_l = tok::hubEdge - tok::searchBoxInset;
             panes_[i].box_r = canvas_w() - tok::hubEdge;
             panes_[i].box_h = tok::searchBoxH;
-            panes_[i].box_row = set_ == HubSet::Search;
+            panes_[i].box_row = boxed();
             if (grid) {
                 panes_[i].cell_h = kept_u(kGrid.cell_h);
                 panes_[i].cell_w = kGrid.tile;
@@ -786,31 +799,45 @@ void Hub::set_search(std::shared_ptr<const Snapshot> s, std::shared_ptr<const Se
     snap_ = std::move(s);
     hits_ = std::move(h);
     query_ = query;
+    if (set_ == HubSet::Search && !box_ && query_ != chrome_.word())
+        measure(query_.c_str());
     build(now, keep ? keep_ : nullptr);
 }
 
-bool Hub::on_query() const { return set_ == HubSet::Search && models_[pivot_] && panes_[pivot_].focus_row() == 0; }
+bool Hub::on_query() const { return boxed() && models_[pivot_] && panes_[pivot_].focus_row() == 0; }
 
 bool Hub::letter_pressed() const
 {
     const ListView& pane = panes_[pivot_];
     const SectionModel* m = scan_shown() ? nullptr : models_[pivot_].get();
     int r = pane.pressed_row();
-    return m && r >= 0 && !(set_ == HubSet::Search && r == 0) && m->is_letter(r, pane.pressed_col());
+    return m && r >= 0 && !query_row(r) && m->is_letter(r, pane.pressed_col());
 }
 
 bool Hub::query_pressed() const
 {
-    return set_ == HubSet::Search && !scan_shown() && models_[pivot_] && panes_[pivot_].pressed_row() == 0;
+    return boxed() && !scan_shown() && models_[pivot_] && panes_[pivot_].pressed_row() == 0;
+}
+
+int Hub::hit_rows(int p) const
+{
+    const SectionModel* m = models_[p].get();
+    if (!m)
+        return 0;
+    return boxed() ? static_cast<const QueryModel*>(m)->hits() : m->count();
+}
+
+const char* Hub::pane_name(int p) const
+{
+    return set_ == HubSet::Search ? kSearchPanes[box_][p] : set_ == HubSet::Books ? "books" : kPivotNames[p];
 }
 
 int Hub::hit_pivot() const
 {
-    auto hits = [&](int i) { return models_[i] && static_cast<const QueryModel*>(models_[i].get())->hits(); };
-    if (set_ == HubSet::Search && carry_ >= 0 && hits(carry_))
+    if (set_ == HubSet::Search && carry_ >= 0 && hit_rows(carry_))
         return carry_;
     for (int i = 0; set_ == HubSet::Search && i < pivots(); i++)
-        if (hits(i))
+        if (hit_rows(i))
             return i;
     return -1;
 }
@@ -1294,12 +1321,13 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
         tile_tail(asks, grid, thumb_rank > 0 || band_rank > kBandRank, now);
         if (grid && !twin_)
             grid_bottom(last, n);
-        if (set_ == HubSet::Search && hits_ && !static_cast<const QueryModel*>(pane.model())->hits()) {
-            std::string word = std::string("no ") + chrome_.name(pivot_) + " found";
-            draw_text(c, role::quickplayHint.style(), word, to64(tok::hubEdge),
-                      px64((pos64)pane.pitch() + tok::qpHintDrop) + pane.view_px(),
-                      alpha256(role::quickplayHint.alpha), area, {}, kWhite);
-        }
+    }
+    if (set_ == HubSet::Search && hits_ && pane.model() && !scan_shown() && !hit_rows(pivot_)) {
+        std::string word = std::string("no ") + chrome_.name(pivot_) + " found";
+        draw_text(c, role::quickplayHint.style(), word, to64(tok::hubEdge),
+                  boxed() ? px64((pos64)pane.pitch() + tok::qpHintDrop) + pane.view_px()
+                          : px64((pos64)tok::page_contentTop + tok::qpHintDrop),
+                  alpha256(role::quickplayHint.alpha), area, {}, kWhite);
     }
     c.set_clip(keep);
 }
@@ -1316,10 +1344,10 @@ void Hub::tile_tail(const AskRows& asks, bool grid, bool rows, int64_t now)
                 tiles_.ask(album, std_px(kGrid.tile), asks.rank[i] * cols + col);
         }
     if (grid) {
-        pane.log_fling(grid_name());
-        tiles_.keep(&pane, grid_name(), now, pane.offset(), !pane.moving());
+        pane.log_fling(pane_name(pivot_));
+        tiles_.keep(&pane, pane_name(pivot_), now, pane.offset(), !pane.moving());
     } else if (rows)
-        tiles_.keep(&pane, kPivotNames[pivot_], now, pane.offset(), !pane.moving());
+        tiles_.keep(&pane, pane_name(pivot_), now, pane.offset(), !pane.moving());
 }
 
 void Hub::grid_bottom(int last, int n)
@@ -1327,7 +1355,7 @@ void Hub::grid_bottom(int last, int n)
     if (last != n - 1 || bottom_said_ || !log_info_on())
         return;
     bottom_said_ = true;
-    log_info("funeos: %s grid bottom row %d shown\n", grid_name(), last);
+    log_info("funeos: %s grid bottom row %d shown\n", pane_name(pivot_), last);
 }
 
 bool Hub::cell_rects(int row, int col, Rect& tile, Rect& title)
@@ -1872,8 +1900,7 @@ bool Hub::pressed_item() const
     const ListView& pane = panes_[pivot_];
     const SectionModel* m = models_[pivot_].get();
     return touch_content_ && !scan_shown() && pane.pressed_row() >= 0 && !on_label(pane.pressed_row()) &&
-           !(set_ == HubSet::Search && pane.pressed_row() == 0) && m &&
-           !m->is_letter(pane.focus_row(), pane.focus_col());
+           !query_row(pane.pressed_row()) && m && !m->is_letter(pane.focus_row(), pane.focus_col());
 }
 
 bool Hub::on_label(int row) const
@@ -1919,7 +1946,7 @@ void Hub::prewarm(int64_t now)
             if (m->item(r, c, k, album) && k == Kind::Album)
                 tiles_.ask(album, tile, rank++);
         }
-    tiles_.keep(&pane, grid_name(), now, pane.offset(), true);
+    tiles_.keep(&pane, pane_name(album_pivot()), now, pane.offset(), true);
 }
 
 void Hub::jump(int section, int64_t now)
@@ -2023,7 +2050,7 @@ Hub::Act Hub::event(const Event& e, int64_t now)
             }
             if (!pane.release(e.x, e.y, e.ms, now, r, c) || !m)
                 return Act::None;
-            if (set_ == HubSet::Search && r == 0)
+            if (query_row(r))
                 return Act::Query;
             if (m->is_letter(r, c))
                 return Act::Jump;

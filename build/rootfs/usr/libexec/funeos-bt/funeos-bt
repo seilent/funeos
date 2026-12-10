@@ -260,7 +260,8 @@ uart_wake() {
 
 stop_body() {
     down
-    rm -f "$run/bluealsad.role" "$sock"
+    rm -f "$run/bluealsad.role"
+    [ -e "$run/bus.own" ] && rm -f "$sock" "$run/bus.own"
     [ $fam = a105 ] && uart_wake disabled
     [ $fam = mt8590 ] || { rf_off && say "rfkill 0"; }
     rm -f "$ok"
@@ -501,6 +502,7 @@ cmd_init() {
     fi
     rm -f "$sock" "$r"/data/funeos/bt/lib/bluetooth/*/admin_policy_settings
     case $fam in a105 | mt8590 | dx160 | ap80) machine_id ;; esac
+    true > "$run/bus.own" || failed "$run/bus.own not written"
     start bus "$r/usr/bin/dbus-daemon" --config-file="$etc/system.conf" --nofork --nopidfile
     wait_for 2 bus_up || failed "no bus socket"
     say "bus socket up"

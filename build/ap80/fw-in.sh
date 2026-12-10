@@ -271,6 +271,8 @@ cmd_verify() {
         mdevseq_check "$tmp/rootfs" "the packed $variant rootfs"
         python3 "$src/build/lib/audiopath.py" "$b" "$tmp/rootfs" "$dir/$variant.overlay" "$dir/rootfs" ||
             die "the audio path holds stock bytes"
+        python3 "$src/build/lib/shcmds.py" --stock "$dir/rootfs" "$tmp/rootfs" "$dir/rootfs/bin/busybox" "$b" ||
+            die "shcmds.py failed, see its lines above"
     fi
     echo "fw: verify ok $out ($variant, $lebs LEBs, rootfs md5 $r)"
 }

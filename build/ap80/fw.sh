@@ -16,7 +16,7 @@ fi
 ovl=$work/overlay
 sources=(adb:build/ap80/adb player:build/rootfs player:build/ap80/rootfs)
 lists=(build/ap80/player.base build/ap80/player.delete)
-tools=(funeos funeos-fbmsg funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt)
+tools=(funeos funeos-fbmsg funeos-fatck funeos-syncfs funeos-flock funeos-fwsig funeos-wdt)
 
 die() {
     echo "fw: $*" >&2
@@ -136,7 +136,8 @@ fi
 
 run() {
     local c=()
-    [[ $1 != verify || $3 != player ]] || c=(-v "$cache:/cache:ro" -e FUNEOS_CACHE=/cache)
+    [[ $1 != verify || $3 != player ]] || c=(-v "$cache:/cache:ro" -e FUNEOS_CACHE=/cache
+        -v "$(realpath "${FUNEOS_PLAYER_OUT:-$repo/player/out}"):/player-out:ro" -e FUNEOS_PLAYER_OUT=/player-out)
     "${pm[@]}" run --rm --network none -e SOURCE_DATE_EPOCH="$epoch" -v "$repo:/src:ro" -v "$work:/work" "${kmount[@]}" "${c[@]}" \
         "$image" bash /src/build/ap80/fw-in.sh "$@"
 }
